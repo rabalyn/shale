@@ -26,3 +26,7 @@ lcov.info
 
 # build output of the standalone tool crates
 /tools/*/target
+
+# Python bytecode of the scripts (scripts/perf-window, scripts/perf-memory)
+__pycache__/
+*.pyc

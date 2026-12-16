@@ -82,6 +82,45 @@ fn dev_084_the_network_script_has_no_other_way_out() {
     }
 }
 
+// spec: DEV-206
+#[test]
+fn dev_181_the_profile_can_be_a_folder_on_disk_and_the_default_stays_the_memory_disk() {
+    let dir = TestDir::new("ui-env-profile");
+    let shale = fake_binary(&dir);
+    let home = dir.join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    let tmpfs = "/profile:rw,mode=0700,size=1g,nosuid,nodev,U";
+    let default = lines(&dry(&home, &shale, &["run", "--", "x"]));
+    assert!(default.windows(2).any(|w| w[0] == "--tmpfs" && w[1] == tmpfs), "{default:?}");
+    // an empty folder: mounted at /profile, and the memory disk is gone
+    let profile = dir.join("profile");
+    std::fs::create_dir_all(&profile).unwrap();
+    let out = dry(&home, &shale, &["run", "--profile", profile.to_str().unwrap(), "--", "x"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let l = lines(&out);
+    let real = std::fs::canonicalize(&profile).unwrap();
+    assert!(l.windows(2).any(|w| w[0] == "-v" && w[1] == format!("{}:/profile:rw", real.display())), "{l:?}");
+    assert!(!l.iter().any(|x| x == tmpfs), "{l:?}");
+    // a folder with something in it and no marker is not a profile of ours
+    let other = dir.join("other");
+    std::fs::create_dir_all(&other).unwrap();
+    std::fs::write(other.join("file"), "x").unwrap();
+    let out = dry(&home, &shale, &["run", "--profile", other.to_str().unwrap(), "--", "x"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(stderr(&out).contains("has no .shale-ui-env-profile"), "{}", stderr(&out));
+    // the marker of an earlier run makes it reusable
+    std::fs::write(other.join(".shale-ui-env-profile"), "").unwrap();
+    assert!(dry(&home, &shale, &["run", "--profile", other.to_str().unwrap(), "--", "x"]).status.success());
+    // the fence of every mount applies: a dot folder of the home folder, a system folder
+    std::fs::create_dir_all(home.join(".cache/prof")).unwrap();
+    let out = dry(&home, &shale, &["run", "--profile", home.join(".cache/prof").to_str().unwrap(), "--", "x"]);
+    assert!(!out.status.success() && stderr(&out).contains("dot folder of the home folder"), "{}", stderr(&out));
+    let out = dry(&home, &shale, &["run", "--profile", "/etc/profile-x", "--", "x"]);
+    assert!(!out.status.success() && stderr(&out).contains("a system folder"), "{}", stderr(&out));
+    // a dry run changes nothing on disk
+    assert!(!profile.join(".shale-ui-env-profile").exists());
+}
+
 // spec: DEV-085
 #[test]
 fn dev_085_an_unknown_stack_is_refused_and_the_known_ones_have_host_names() {

@@ -12,6 +12,9 @@
 #       --mount SRC:DST[:ro]     one more mount (never the home folder, a dot folder of it, or a system folder)
 #       --env NAME=VALUE         one more environment variable; `SHALE_UI_NO_GIT=1` is no variable: it runs on a computer without git
 #                                (an empty file that cannot be run is mounted over /usr/bin/git and /usr/bin/git-lfs, DEV-108)
+#       --profile DIR            keep the profile (HOME and the XDG folders) in DIR on disk instead of the 1 GB memory disk (DEV-206): DIR
+#                                must be empty or hold the marker `.shale-ui-env-profile` of an earlier run with --profile (it is then
+#                                reused: accounts and caches stay); never the home folder, a dot folder of it or a system folder
 #       --config FILE            put FILE as the settings file (config.toml) of the fresh profile, and tell the run to keep it (DEV-101)
 #       --shale FILE             the binary (default: $SHALE, else target/release/shale, else target/debug/shale)
 #       --no-display             run the command as it is, without the virtual X display (the self-check uses it)
@@ -29,9 +32,11 @@ NET="shale-ui-net"
 PROBE="shale-ui-probe"
 PROBE_IMAGE=docker.io/library/alpine:3.24.2
 dry=${SHALE_UI_ENV_DRY_RUN:-}
+PROFILE_MARKER=".shale-ui-env-profile"
+profile_dir="" # --profile: a folder on disk for /profile (run_container)
 
 die() { echo "ui-env: $*" >&2; exit 1; }
-usage() { sed -n '2,24p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '2,27p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 
 # the base image for the CPU of the host: the Containerfile pins one per CPU by digest
 base_arg() {
@@ -187,6 +192,10 @@ run_container() {
         if [ "$a" = "--" ] && [ "$part" = e ]; then part=c; continue; fi
         case $part in m) mounts+=("$a") ;; e) envs+=("$a") ;; c) cmd+=("$a") ;; esac
     done
+    # the profile: a memory disk made for the run (default), or the folder of --profile, bind-mounted (DEV-206)
+    # shellcheck disable=SC2054 # the commas are in the mount options
+    local profile_args=(--tmpfs /profile:rw,mode=0700,size=1g,nosuid,nodev,U)
+    if [ -n "$profile_dir" ]; then profile_args=(-v "$profile_dir:/profile:rw"); fi
     # shellcheck disable=SC2054 # the commas are in the mount options
     local args=(run --rm --pull=never
         --name "shale-ui-run-$$"
@@ -194,7 +203,7 @@ run_container() {
         --read-only --cap-drop=all --security-opt no-new-privileges --security-opt label=disable --pids-limit 1024
         --userns=keep-id
         --tmpfs /tmp:rw,mode=1777,size=512m
-        --tmpfs /profile:rw,mode=0700,size=1g,nosuid,nodev,U
+        "${profile_args[@]}"
         --hostname shale-ui
         -v "$shale:/usr/local/bin/shale:ro"
         -e HOME=/profile/home -e XDG_CONFIG_HOME=/profile/config -e XDG_DATA_HOME=/profile/data
@@ -217,8 +226,25 @@ run_container() {
 }
 
 # ---- run -------------------------------------------------------------------------------------------------------------------
+# --profile DIR: the folder is made when it is missing (not in a dry run), must be empty or carry the marker of an earlier run, and is
+# marked; it passes the same refusals as any mount (deny_mount_source). Sets profile_dir.
+use_profile() {
+    local dir=$1 real
+    deny_mount_source "$dir"
+    real=$(realpath -m -- "$dir")
+    if [ -e "$real" ] && [ ! -d "$real" ]; then die "run: --profile $dir is not a folder"; fi
+    if [ -d "$real" ] && [ -n "$(ls -A -- "$real")" ] && [ ! -f "$real/$PROFILE_MARKER" ]; then
+        die "run: --profile $dir is not empty and has no $PROFILE_MARKER: it is not a profile of an earlier run, so it is not used"
+    fi
+    if [ -z "$dry" ]; then
+        mkdir -p -m 0700 -- "$real"
+        : > "$real/$PROFILE_MARKER"
+    fi
+    profile_dir=$real
+}
+
 do_run() {
-    local stacks="" vault="" out="" shale="" config="" display=yes no_git=no mounts=() envs=() s
+    local stacks="" vault="" out="" shale="" config="" profile="" display=yes no_git=no mounts=() envs=() s
     while [ $# -gt 0 ]; do
         case $1 in
             --stacks) stacks=${2:?--stacks needs a value}; shift 2 ;;
@@ -233,6 +259,7 @@ do_run() {
                 shift 2
                 ;;
             --config) config=${2:?--config needs a file}; shift 2 ;;
+            --profile) profile=${2:?--profile needs a folder}; shift 2 ;;
             --shale) shale=${2:?--shale needs a file}; shift 2 ;;
             --no-display) display=no; shift ;;
             --) shift; break ;;
@@ -249,6 +276,7 @@ do_run() {
     done
     if [ -n "$vault" ]; then deny_mount_source "$vault"; mounts+=(-v "$(realpath -m -- "$vault"):/vault:rw"); fi
     if [ -n "$out" ]; then deny_mount_source "$out"; mounts+=(-v "$(realpath -m -- "$out"):/out:rw"); fi
+    if [ -n "$profile" ]; then use_profile "$profile"; fi
     if [ -n "$config" ]; then
         [ -f "$config" ] || die "run: --config $config is not a file"
         deny_mount_source "$config"
