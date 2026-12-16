@@ -42,7 +42,7 @@ impl Launchers for Processes {
 }
 
 /// The ids of the add-ons that this build runs inside the process instead of as a helper: none on Linux and macOS (EXT-107), the Zammad, CalDAV and Matrix
-/// add-ons on Windows (temporary, #1046; the Matrix one is the owner's decision of 2026-12-12, EXT-178). The XWiki sink, the DokuWiki importer and the Typst and LaTeX engines run in process there too, each by its own launcher below.
+/// add-ons on Windows (temporary, #1046; the Matrix one is the owner's decision of 2026-12-12, EXT-178). The XWiki sink, the DokuWiki importer, the Typst and LaTeX engines and the draw.io diagram helper run in process there too, each by its own launcher below.
 #[cfg(any(test, windows))]
 pub fn in_process_ids() -> &'static [&'static str] {
     #[cfg(windows)]
@@ -125,6 +125,15 @@ impl Launchers for Mixed {
                 }
             })));
         }
+        // the diagram helper of the draw.io add-on runs in process there as well (EXT-359, DIO-096, #1046): it reads one file of its input folder and writes new files into its
+        // output folder, which it is given in each `diagram/open`
+        if id == shale_addon_drawio::server::ID {
+            return Ok(Box::new(crate::extension::launch::InProcessPipes::new(|reader, writer| {
+                if let Err(e) = shale_addon_drawio::server::serve(reader, writer) {
+                    tracing::warn!("the draw.io add-on ended: {e}");
+                }
+            })));
+        }
         if in_process_ids().contains(&id) {
             return self.launcher(id, helper, caps);
         }
@@ -198,6 +207,23 @@ mod tests {
             assert!(link.process.is_none(), "the add-on runs on a thread of this process");
         } else {
             // a program of its own, in the sandbox: nothing falls back to running LuaLaTeX in Shale's process (EXT-107)
+            assert!(launched.is_err());
+        }
+    }
+
+    // spec: DIO-096
+    #[test]
+    fn dio_096_the_diagram_helper_of_the_drawio_add_on_runs_in_process_on_windows_and_as_its_own_program_on_linux_and_macos() {
+        let dir = test_dir::TestDir::new("launchers-diagram");
+        let launchers = system(dir.to_path_buf());
+        // (the id is the add-on's: on Linux and macOS `shale` links none of its code, so the test names it as the host does, by its id)
+        let mut launcher = launchers.sink_launcher("drawio", PathBuf::from("no-such-helper"), Capabilities::default(), Vec::new(), Vec::new()).expect("a launcher is made");
+        let launched = launcher.launch();
+        if cfg!(windows) {
+            let link = launched.unwrap_or_else(|e| panic!("in process no program is needed: {e}"));
+            assert!(link.process.is_none(), "the add-on runs on a thread of this process");
+        } else {
+            // a program of its own, in the sandbox: nothing falls back to running the draw.io reader in Shale's process (EXT-107)
             assert!(launched.is_err());
         }
     }

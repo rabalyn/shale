@@ -3,26 +3,45 @@ name = "shale-addon-drawio"
 version.workspace = true
 edition = "2021"
 license = "GPL-3.0-or-later"
-description = "The draw.io add-on of Shale: the reader that turns the bytes of a .drawio, .dio, .drawio.svg or .drawio.png file into a checked model, and the display list made from a page (#1436, ADR-0083, DIO-001 to DIO-089)"
+description = "The draw.io add-on of Shale: the reader that turns the bytes of a .drawio, .dio, .drawio.svg or .drawio.png file into a checked model, the display list made from a page, and the helper that serves both through the Shale Source Protocol, view only (#1436, ADR-0083, DIO-001 to DIO-099)"
 publish = false
 
-# One add-on, one crate (BUILD-054): the library holds everything the helper will do, so the host's tests can run it in process. The binary
-# `shale-source-drawio` and the manifest come with the third piece (#1436); the reader and the display list (`scene/`) are bytes in, values out.
+# One add-on, one crate (BUILD-054): the library holds everything the helper does, so the host's tests can run it in process; the binary
+# `shale-source-drawio` only serves the protocol on stdio. The reader and the display list (`scene/`) are bytes in, values out; only the
+# server's `input.rs` reads a file and only its `output.rs` writes one (`tests/crate_rules.rs`).
 [lib]
 name = "shale_addon_drawio"
 path = "src/lib.rs"
 
-# External crates (BUILD-056) and the protocol crate, all of them already in Cargo.lock:
+[[bin]]
+name = "shale-source-drawio"
+path = "src/main.rs"
+
+# External crates (BUILD-056), the protocol crate, the add-on SDK (EXT-250, EXT-254) and the file crate (#1366), all of them already in Cargo.lock:
 #  - roxmltree: reads the XML of a file, always through `xml.rs`, which refuses a DTD and limits depth and nodes (DEV-038, DIO-015)
 #  - miniz_oxide: inflates compressed pages and compressed PNG text, always with a limit (`compress.rs`, DIO-012)
 #  - base64: decodes the text of a compressed page (`compress.rs`)
+#  - serde_json: the messages of the server (the protocol crate uses it too)
 [dependencies]
 roxmltree = "0.20"
 miniz_oxide = "0.8"
 base64 = "0.22"
 # the display list the second half makes (`scene/`, #1436): plain data types and `DisplayPage::validate`, no I/O (EXT-073)
 shale-source-protocol = { path = "../shale-source-protocol" }
+# the request loop of the helper (`server.rs`)
+shale-addon-sdk = { path = "../shale-addon-sdk" }
+# the safe file functions the program uses too: the read of the diagram without a link followed and the new files of the output folder (#1366)
+shale-fsio = { path = "../shale-fsio" }
+serde_json = "1"
 
 [dev-dependencies]
-# reads the Cargo.toml of the crate in the guard of `tests/crate_rules.rs`
+# the conformance kit and the in-process pipe of the helper's tests (EXT-252, EXT-254)
+shale-addon-sdk = { path = "../shale-addon-sdk", features = ["testing"] }
+# unique temporary folders for the tests (DEV-052)
+test-dir = { path = "../test-dir" }
+# reads the manifest and the Cargo.toml files in the guards of `tests/crate_rules.rs`
 toml = { version = "1", default-features = false, features = ["parse", "serde"] }
+
+# a FIFO in the place of the diagram file, made by the tests of the input (`mkfifo`; Unix only)
+[target.'cfg(unix)'.dev-dependencies]
+libc = "0.2"

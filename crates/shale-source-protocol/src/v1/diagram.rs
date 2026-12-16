@@ -317,6 +317,10 @@ pub struct DiagramPageFile {
     pub file: String,
     /// Its size in bytes, at most [`MAX_DISPLAY_LIST_BYTES`]; the host checks it against the file.
     pub bytes: u64,
+    /// Things the person should know about this page (a shape shown as a box, a picture not shown), at most [`MAX_OPEN_NOTES`], each at most [`MAX_OPEN_TEXT`] characters,
+    /// like the notes of [`DiagramOpened`]. Left out of the JSON when empty; a helper that has none sends none (the feature `diagrams` is not released, so this is no break).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<String>,
 }
 
 impl Validate for DiagramPageFile {
@@ -325,6 +329,8 @@ impl Validate for DiagramPageFile {
         if self.bytes > MAX_DISPLAY_LIST_BYTES {
             return Err(fail("page.bytes", format!("is {}, more than the {MAX_DISPLAY_LIST_BYTES} bytes of a display list", self.bytes)));
         }
+        check_len("page.notes", self.notes.len(), MAX_OPEN_NOTES)?;
+        self.notes.iter().try_for_each(|n| check_chars("page.notes", n, MAX_OPEN_TEXT, true))?;
         Ok(())
     }
 }

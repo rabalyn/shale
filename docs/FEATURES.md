@@ -604,6 +604,8 @@ section of Settings → Keybindings that holds them.
 
 ![An ER diagram](userguide/z_media/screenshots/diagram-er.webp)
 
+- **draw.io files are read by the draw.io add-on, view only** (#1436, DIO-064, DIO-090 to DIO-097, ADR-0083): the add-on (`crates/shale-addon-drawio`, helper `shale-source-drawio`, not installed by default) claims `.drawio`, `.dio`, `.drawio.svg` and `.drawio.png`. It reads the file in a sandbox with no network and no access to the vault, turns each page into a drawing Shale paints (shapes, edges with their routes and arrow heads, labels, containers and swimlanes, pictures that are part of the file) and gives the texts and links of every page to the search. What it cannot draw (the shape libraries of draw.io, stencils) is shown as a box with its label and counted in a note of the page; a picture at a web address is never fetched. The file is never written, moved or removed; its pictures and display lists are made as new files in a folder of Shale's own. Windows runs the add-on in the program until the sandboxes are verified (#1046). A draw.io file opens in a **diagram tab** (#1438): the page is painted from the drawing the add-on made, with the page list, the layers and the pictures of the file, and the tab says why the diagram is read-only; reloading it opens the file again. The notes the add-on has about a page are sent with the page, but the tab does not show them yet (#1439).
+
 ## Tabs
 
 - Drag a tab left or right to reorder it; a marker shows where it will land. A click without

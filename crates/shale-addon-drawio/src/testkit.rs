@@ -141,3 +141,17 @@ pub fn png_base64(w: u32, h: u32) -> String {
     bytes.extend_from_slice(&[8, 6, 0, 0, 0, 0, 0, 0, 0]);
     STANDARD.encode(bytes)
 }
+
+/// A PNG that passes the signature check of a picture and has the size `w` by `h` in its header; two sizes make two different pictures.
+pub fn tiny_png(w: u32, h: u32) -> Vec<u8> {
+    let mut header = Vec::new();
+    header.extend_from_slice(&w.to_be_bytes());
+    header.extend_from_slice(&h.to_be_bytes());
+    header.extend_from_slice(&[8, 6, 0, 0, 0]);
+    png_file(&[png_chunk(b"IHDR", &header)])
+}
+
+/// A vertex that shows `png` as its picture.
+pub fn picture_cell(id: &str, png: &[u8]) -> String {
+    shape(id, &format!("shape=image;image=data:image/png,{};", STANDARD.encode(png)), 10.0, 10.0, 40.0, 40.0)
+}

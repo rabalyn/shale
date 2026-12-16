@@ -295,7 +295,7 @@ cargo build --release
 ./target/release/shale --vault ~/Notes    # opens a folder as vault
 ```
 
-The Matrix chat is the add-on `crates/shale-addon-matrix` (the helper `shale-source-matrix`, built with the rest of the workspace, which needs a C compiler); it is not installed by default, and there is no cargo feature for it. The Typst compiler is not part of Shale on Linux: the PDF export with Typst is made by the **Typst** add-on (`crates/shale-addon-typst`, the helper `shale-source-typst`, built with the rest of the workspace), which is not installed by default; Windows and macOS run it inside the program for now.
+The Matrix chat is the add-on `crates/shale-addon-matrix` (the helper `shale-source-matrix`, built with the rest of the workspace, which needs a C compiler); it is not installed by default, and there is no cargo feature for it. The Typst compiler is not part of Shale on Linux: the PDF export with Typst is made by the **Typst** add-on (`crates/shale-addon-typst`, the helper `shale-source-typst`, built with the rest of the workspace), which is not installed by default; Windows and macOS run it inside the program for now. The draw.io add-on (`crates/shale-addon-drawio`, the helper `shale-source-drawio`) reads `.drawio`, `.dio`, `.drawio.svg` and `.drawio.png` files, view only; it is built with the rest of the workspace and is not installed by default, and Windows runs it inside the program for now.
 
 You need a Rust toolchain (1.89 or newer; CI uses the version in `rust-toolchain.toml`). On Linux also
 the usual desktop libraries (Wayland or X11, plus OpenGL/Vulkan drivers, and a C compiler for the

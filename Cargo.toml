@@ -243,6 +243,9 @@ tokio = { version = "1", default-features = false, features = ["rt"] }
 # and the Typst add-on's engine (ADR-0073 decision 8, #1046, EXT-224); on Linux and macOS the add-on is
 # a helper program and the Typst crates are not in `shale` at all (EXT-229, tests/typst_feature.rs). This is the only table in which `shale` may name them.
 shale-addon-typst = { path = "crates/shale-addon-typst" }
+# and the draw.io add-on's diagram helper (EXT-359, DIO-096, #1046): served in process on Windows until the sandboxes are verified; on Linux and macOS the add-on is the
+# helper program `shale-source-drawio` and `shale` links none of it (`tests/drawio_feature.rs`). Only this table of the Windows target names the crate.
+shale-addon-drawio = { path = "crates/shale-addon-drawio" }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # drag and drop from other programs on Wayland (the window toolkit only does it on X11)
