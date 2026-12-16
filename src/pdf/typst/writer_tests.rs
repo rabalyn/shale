@@ -374,3 +374,12 @@ fn typ_001_a_footnote_that_names_itself_or_a_pair_that_name_each_other_ends_and_
     assert_eq!(b.matches("#footnote[").count(), 3, "{b}");
     assert!(b.contains("#footnote[one ") && b.contains("#footnote[two "), "{b}");
 }
+
+// spec: EDIT-318
+#[test]
+fn edit_318_a_footnote_inside_a_footnote_is_in_parentheses_in_the_typst_footnote() {
+    let o = typst("# T\n\na[^1]\n\n[^1]: x[^2] end\n\n[^2]: inner wörds\n", &template::THESIS, None);
+    let b = body(&o);
+    assert!(b.contains("a#footnote[x (inner wörds) end]"), "{b}");
+    assert_eq!(b.matches("#footnote[").count(), 1, "{b}");
+}
