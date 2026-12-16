@@ -122,7 +122,7 @@ fn lines_of(vault: &Vault, listed: &Listed, table: bool, columns: &[String]) -> 
             // the matching lines of an Obsidian search, under their note (QUERY-049)
             // (a line of a version of the person's, or of a note whose markers cannot be told, is never listed: OWN-020)
             // (and a line of a comment of that note neither: EDIT-316)
-            let raw = vault.notes.get(&e.rel).filter(|_| !e.lines.is_empty()).map_or("", |n| &*n.text);
+            let raw = vault.notes.get(&e.rel).filter(|_| !e.lines.is_empty()).map_or("", |n| n.text.as_str());
             let private = crate::own::output::private_lines(raw);
             let open = crate::markdown::comments::strip(raw);
             out.extend(e.lines.iter().filter(|l| !private.get(l.line).copied().unwrap_or(false)).filter_map(|l| line_shown(l, raw, &open)).map(|t| format!("  - {}", escape(&t))));
