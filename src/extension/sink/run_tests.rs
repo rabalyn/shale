@@ -399,7 +399,10 @@ fn ext_203_a_push_whose_add_on_gave_no_result_after_it_wrote_its_state_or_status
             assert_eq!(report.result.outcome, SinkOutcome::Partly, "{tag} {ends}: {s}");
             assert_eq!(report.result.outcome.exit_code(), 3);
             assert!(s.starts_with("Some notes may have been sent: the add-on gave no result ("), "{s}");
-            assert!(s.contains("the file list shows what was sent, and the next push leaves those notes alone"), "{s}");
+            // the break: say both sentences whatever was taken: a state alone then claims that the file list shows what was sent
+            let (said_state, said_status, late) = (s.contains("the next push leaves those notes alone"), s.contains("the file list shows what was sent"), s.contains("A note sent just before the end may be refused at the next push."));
+            assert_eq!((said_state, said_status, late), (state.is_some(), status.is_some(), state.is_some()), "{s}");
+            assert!(s.chars().count() < 500, "{}", s.chars().count());
             assert!(!s.to_lowercase().contains("failed") && !s.contains("Nothing was sent"), "{s}");
             if !ends {
                 assert!(s.contains("the answer was not sent"), "the add-on's own reason stays readable: {s}");
@@ -467,4 +470,17 @@ fn ext_203_an_older_add_on_with_more_than_2000_lines_that_still_fit_the_wire_kee
     assert_eq!(said.len(), 2, "{said:?}");
     assert!(said[0].ends_with("others") && said[1].ends_with("others"), "{said:?}");
     assert_eq!(lines[0].text, said[0]);
+}
+
+// spec: EXT-203
+#[test]
+fn ext_203_the_words_of_a_push_with_no_result_stay_under_the_500_characters_of_a_summary_with_the_longest_reason() {
+    use crate::sinks::writeback::Taken;
+    for (state, status) in [(true, false), (false, true), (true, true)] {
+        let mut result = super::run::failed("x", SinkOutcome::Failed);
+        // the break: raise the 260 in `say_no_result` to 600: the summary is then cut by `cleaned` in the middle of the sentence that follows the reason
+        super::run::say_no_result(&mut result, &"y".repeat(900), &Taken { state, status, lines: Vec::new() });
+        assert!(result.summary.chars().count() < 500, "{}", result.summary.chars().count());
+        assert!(result.summary.ends_with('.') && result.summary.contains("What it had recorded was kept: "), "{}", result.summary);
+    }
 }

@@ -247,3 +247,33 @@ fn ext_203_thousands_of_refused_notes_over_several_homes_make_a_result_that_fits
     assert_eq!(c.counts.iter().find(|n| n.label == "refused").map(|n| n.n), Some(3000), "the counts are the whole run's");
     assert_eq!(c.outcome, shale_source_protocol::SinkOutcome::Partly);
 }
+
+// spec: EXT-203
+#[test]
+fn ext_203_a_run_that_stops_on_the_way_says_what_it_did_before_in_its_summary_and_one_that_sent_nothing_has_the_message_alone() {
+    use crate::client::{Error, Kind};
+    let cfg = cfg("");
+    let lay = layout(&cfg, &[]);
+    let stop = Error { kind: Kind::Server, message: "the server could not be reached".into() };
+    let said = |out: &Outcome, error: &Error, dry_run: bool| result::of(&cfg, &lay, out, Some(error), dry_run, &[], false);
+    let sent = Outcome { created: (0..400).map(|i| format!("Docs.N{i}")).collect(), changed: (0..3).map(|i| format!("Docs.C{i}")).collect(), ..Outcome::default() };
+    // the break: leave `stopped_words` out of the two error arms of `of`: the summary is the message alone, as if nothing had gone
+    let r = said(&sent, &stop, false);
+    assert_eq!((r.outcome, r.summary.as_str()), (shale_source_protocol::SinkOutcome::Failed, "the server could not be reached. Before it stopped: 400 created, 3 changed. The next push leaves them alone."));
+    let login = Error { kind: Kind::Login, message: "the XWiki did not sign the user in.".into() };
+    let r = said(&Outcome { changed: vec!["Docs.C".into()], ..Outcome::default() }, &login, false);
+    assert_eq!((r.outcome, r.summary.as_str()), (shale_source_protocol::SinkOutcome::Auth, "the XWiki did not sign the user in. Before it stopped: 1 changed. The next push leaves them alone."));
+    // nothing sent, or a dry run: the message alone
+    // the break: drop the `parts.is_empty()` test: the summary then ends with "Before it stopped: ."
+    assert_eq!(said(&Outcome::default(), &stop, false).summary, "the server could not be reached");
+    assert_eq!(said(&sent, &stop, true).summary, "the server could not be reached");
+    // the state could not be saved: the next push does not leave them alone, so the sentence is left out
+    let lost = Error { kind: Kind::Server, message: "the server went away; and what was already pushed could not be recorded: disk full".into() };
+    assert_eq!(said(&sent, &lost, false).summary, "the server went away; and what was already pushed could not be recorded: disk full. Before it stopped: 400 created, 3 changed.");
+    let warned = Outcome { warnings: vec!["the state of the pages could not be recorded: disk full".into()], ..Outcome::default() };
+    assert!(!said(&Outcome { created: sent.created.clone(), ..warned }, &stop, false).summary.contains("leaves them alone"));
+    // a long message is cut and the whole stays under the 500 characters of a summary
+    let long = Error { kind: Kind::Server, message: "x".repeat(900) };
+    let summary = said(&sent, &long, false).summary;
+    assert!(summary.chars().count() < 500 && summary.ends_with("The next push leaves them alone."), "{}", summary.chars().count());
+}

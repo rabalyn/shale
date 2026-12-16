@@ -144,7 +144,7 @@ pub struct Report {
     pub left_out: usize,
 }
 
-fn failed(summary: impl Into<String>, outcome: SinkOutcome) -> SinkResult {
+pub(super) fn failed(summary: impl Into<String>, outcome: SinkOutcome) -> SinkResult {
     SinkResult { outcome, counts: Vec::new(), summary: summary.into(), lines: Vec::new() }
 }
 
@@ -222,10 +222,14 @@ fn short(text: &str, most: usize) -> String {
 /// too long, after it has sent the pages. The state and the status it writes while it works (the state every 50 pages, the status right before its result) say whether it did: when
 /// the host took one of them, the notes may have been sent and what the add-on recorded is kept, so the push is `Partly`; when it took none nothing shows that anything was sent, the
 /// push stays `Failed`, and the summary does not say that nothing was sent. The output folder is new for each run, so a file in it is of this run.
-fn say_no_result(result: &mut SinkResult, why: &str, taken: &writeback::Taken) {
+pub(super) fn say_no_result(result: &mut SinkResult, why: &str, taken: &writeback::Taken) {
     if taken.state || taken.status {
         result.outcome = SinkOutcome::Partly;
-        result.summary = format!("Some notes may have been sent: the add-on gave no result ({}). What it had recorded was kept: the file list shows what was sent, and the next push leaves those notes alone.", short(why, 260));
+        // what was recorded says what is true: the state, so the next push leaves those notes alone; the status, so the file list shows what was sent. A state with no status means the
+        // add-on ended in the middle: the state is saved every 50 pages, so a note sent after the last save is not in it, and the next push takes it for changed on the target and refuses it.
+        let kept: Vec<&str> = [(taken.state, "the next push leaves those notes alone"), (taken.status, "the file list shows what was sent")].iter().filter(|(on, _)| *on).map(|(_, words)| *words).collect();
+        let late = if taken.state && !taken.status { " A note sent just before the end may be refused at the next push." } else { "" };
+        result.summary = format!("Some notes may have been sent: the add-on gave no result ({}). What it had recorded was kept: {}.{late}", short(why, 260), kept.join(" and "));
     } else {
         let said = short(&result.summary, 300);
         let stop = if said.ends_with(['.', '!', '?']) { "" } else { "." };

@@ -31,12 +31,12 @@ fn ext_203_the_lines_that_do_not_fit_are_counted_by_level_and_the_rest_says_wher
     assert_eq!(view.lines.len(), 10);
     assert_eq!(texts(&view.lines[..4]), ["refused 0", "refused 1", "refused 2", "a warning"], "all errors and warnings are in the first lines, though they were last");
     assert_eq!(texts(&view.lines[4..6]), ["created 0", "created 1"]);
-    assert_eq!(view.rest.as_deref(), Some("… and 94 more lines: 94 others. In the file list a note marked ! was refused, and a note that failed still shows N or M. The command line lists every line."));
+    assert_eq!(view.rest.as_deref(), Some("… and 94 more lines: 94 others. In the file list a note marked ! was refused, and a note that failed still shows N or M."));
     // errors left out are counted, and a dry run has no marks to point at
     let errors: Vec<SinkLine> = (0..5).map(|i| line(LineLevel::Error, &format!("refused {i}"))).chain([line(LineLevel::Warn, "w"), line(LineLevel::Info, "i")]).collect();
     let view = shown(&errors, 2, false);
     assert_eq!(texts(&view.lines), ["refused 0", "refused 1"], "the first ones of a level");
     // the break: count every line left out as "others": the errors and the warning are then not named
-    assert_eq!(view.rest.as_deref(), Some("… and 5 more lines: 3 errors, 1 warning, 1 other. The command line lists every line."));
-    assert_eq!(shown(&errors, 6, false).rest.as_deref(), Some("… and 1 more line: 1 other. The command line lists every line."));
+    assert_eq!(view.rest.as_deref(), Some("… and 5 more lines: 3 errors, 1 warning, 1 other. A dry run on the command line lists more of them."));
+    assert_eq!(shown(&errors, 6, false).rest.as_deref(), Some("… and 1 more line: 1 other. A dry run on the command line lists more of them."));
 }
