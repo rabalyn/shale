@@ -376,3 +376,49 @@ fn data_030_the_close_of_the_window_is_the_same_function_with_the_waits_it_alway
     assert!(crate::note_props::unstamped(&w.on_disk(&note)).contains(EDIT), "on_exit saves");
     assert!(!w.app.program_end.ended_by_system(), "a close leaves the window alive for what follows");
 }
+
+/// A window whose box holds a post typed this very moment (the 1.5 s of the rest have not passed, so nothing was written yet) and a keeper that writes below `store`.
+fn with_unsent_post(w: &mut W, dir: &Path) -> PathBuf {
+    w.app.social.keep = crate::social::draft_keep::Keeper::at(dir.to_path_buf());
+    let mut c = crate::social::compose::Compose::new(1, "mastodon:ada@demo.social", "home");
+    c.text = EDIT.into();
+    w.app.social.compose = Some(c);
+    dir.join("draft.json")
+}
+
+// spec: SOC-085, DATA-028
+#[test]
+fn soc_085_the_end_of_a_session_keeps_the_post_that_is_being_written_without_the_lock_of_the_vault_and_with_no_time_left() {
+    let (mut w, state, _recovery) = window("post-session");
+    let store = test_dir::TestDir::new("program-end-post-session");
+    let file = with_unsent_post(&mut w, &store.join("post-draft"));
+    assert!(!file.exists(), "nothing written yet");
+    // a merge holds the vault's files and there is no time at all: the post is in no vault, so it needs neither
+    w.app.program_end.deadline = Duration::ZERO;
+    let held = w.app.sync.tree.try_hold().expect("the tree is free");
+    let seen = record_steps(&mut w);
+    state.request();
+    logic(&mut w);
+    assert!(std::fs::read_to_string(&file).unwrap().contains(EDIT), "the post is kept");
+    assert!(seen.lock().unwrap().iter().any(|s| s == "the unsent post"));
+    assert_eq!(w.app.social.compose.as_ref().map(|c| c.text.as_str()), Some(EDIT), "the box is as it was");
+    assert!(state.wait_finished(Duration::ZERO));
+    drop(held);
+}
+
+// spec: SOC-085, DATA-028
+#[test]
+fn soc_085_the_close_of_the_window_keeps_the_post_that_is_being_written_and_a_post_that_cannot_be_kept_goes_to_the_recovery_folder() {
+    let (mut w, _state, _recovery) = window("post-close");
+    let store = test_dir::TestDir::new("program-end-post-close");
+    let file = with_unsent_post(&mut w, &store.join("post-draft"));
+    eframe::App::on_exit(&mut w.app);
+    assert!(std::fs::read_to_string(&file).unwrap().contains(EDIT), "kept at a close too");
+    // a folder that cannot be made: the text is not lost
+    let (mut w, _state, recovery) = window("post-close-failing");
+    std::fs::write(store.join("blocked"), b"in the way").unwrap();
+    let file = with_unsent_post(&mut w, &store.join("blocked").join("post-draft"));
+    eframe::App::on_exit(&mut w.app);
+    assert!(!file.exists());
+    assert_eq!(count_holding(&recovery, EDIT), 1, "the text is in the recovery folder");
+}

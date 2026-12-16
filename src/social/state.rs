@@ -315,6 +315,10 @@ pub struct SocialState {
     pub writes: Writes,
     /// the compose box (SOC-051)
     pub compose: Option<Compose>,
+    /// the file that keeps the post being written (SOC-085): off unless this is a real start that holds the lock of the single instance
+    pub keep: super::draft_keep::Keeper,
+    /// a post that an earlier run kept, waiting for "Continue writing" or "Discard" (SOC-085)
+    pub kept: Option<super::draft_keep::Kept>,
     /// pictures coming into the compose box: the file dialog, drops (SOC-058)
     pub intake: super::compose_pictures::Intake,
     /// the options ticked in the polls on screen, before the vote is sent (SOC-062)
@@ -396,6 +400,8 @@ impl SocialState {
             threads: Threads::default(),
             writes: Writes::default(),
             compose: None,
+            keep: super::draft_keep::Keeper::off(),
+            kept: None,
             intake: Default::default(),
             polls: Default::default(),
             scheduled: Default::default(),

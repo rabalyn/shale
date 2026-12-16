@@ -56,6 +56,8 @@ pub struct Compose {
     pub focus: bool,
     /// the key of the draft sent last and what it was (`draft`, SOC-057)
     pub attempt: Option<(String, String)>,
+    /// the box was kept from a send that had begun (SOC-085): the post may be out already
+    pub maybe_out: bool,
 }
 
 /// Characters of a text as Mastodon counts them: an address counts 23, a mention `@user@host` only `@user`.
@@ -102,6 +104,7 @@ impl Compose {
             stage: Stage::Edit,
             error: None,
             attempt: None,
+            maybe_out: false,
             focus: true,
         }
     }
@@ -310,7 +313,7 @@ impl SocialState {
     }
 
     /// Ask a Mastodon server what it allows (once per account and run).
-    fn ensure_info(&mut self, ctx: &Context, e: &SocialAccountEntry) {
+    pub(super) fn ensure_info(&mut self, ctx: &Context, e: &SocialAccountEntry) {
         let id = e.account.id.clone();
         if e.account.network != Network::Mastodon || self.writes.info.contains_key(&id) || !self.writes.asking.insert(id.clone()) {
             return;
@@ -347,6 +350,11 @@ impl SocialState {
             self.messages.push("Finish or cancel the post you are writing first".into());
             return;
         }
+        // a post that was kept waits for its answer, like a box with something written (SOC-085)
+        if self.kept.is_some() {
+            self.messages.push("Continue writing or discard the kept post first".into());
+            return;
+        }
         self.ensure_info(ctx, e);
         let mut c = Compose::new(tab, &e.account.id, feed);
         c.visibility = self.writes.last_visibility;
@@ -380,6 +388,9 @@ impl SocialState {
         c.stage = Stage::Sending;
         c.error = None;
         let (draft, feed) = (c.draft(e.account.network, &info), c.feed.clone());
+        // the file says "may be out already" before the job starts: a crash before the answer must not lead to a second post without a warning (SOC-085)
+        let told = self.keep.save_now(c, std::slice::from_ref(e), crate::scheduler::now());
+        self.messages.extend(told);
         let (client, src) = (self.client_source(e), self.source.clone());
         let account = e.account.id.clone();
         let (account2, feed2) = (account.clone(), feed.clone());
@@ -408,6 +419,8 @@ impl SocialState {
             Ok(sent) => {
                 if let Some(mut c) = self.compose.take_if(|c| c.account == account) {
                     c.forget_pasted();
+                    // the server has confirmed: the kept copy goes (SOC-085)
+                    self.keep_forget();
                     if account.starts_with("mastodon:") {
                         self.writes.last_visibility = c.visibility;
                     }

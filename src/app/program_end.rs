@@ -183,6 +183,7 @@ impl ShaleApp {
             a.rescue_unsaved();
         });
         self.step("the mail draft", ShaleApp::save_mail_draft_at_exit);
+        self.step("the unsent post", ShaleApp::keep_post_at_exit);
         self.step("the open tabs", ShaleApp::remember_open_files);
         // every save first: the settings of the vault wait for a sync that holds the tree lock, and are kept for the next start when they cannot be saved (CFG-094)
         self.step("the settings of the vault", |a| {
@@ -190,6 +191,18 @@ impl ShaleApp {
             a.save_vault_data_final();
         });
         self.step("the configuration", ShaleApp::save_config);
+    }
+
+    /// The post that is being written (SOC-085): what the window has not written yet is written now, in the folder of the data (never in a vault, so no lock of the vault's
+    /// files is taken, and no program is started). When that fails the text goes to the recovery folder, as the mail draft does.
+    fn keep_post_at_exit(&mut self) {
+        let accounts = self.cfg.social_accounts.clone();
+        let Err(e) = self.social.keep_flush(&accounts) else { return };
+        let text = self.social.compose.as_ref().map(crate::social::draft_keep::rescue_text).unwrap_or_default();
+        match crate::recovery::rescue(&self.recovery.root, &crate::today::today_string(), std::path::Path::new("social-post.txt"), text.as_bytes()) {
+            Ok(_) => eprintln!("the post that was being written could not be kept ({e}); its text is in the recovery folder"),
+            Err(e2) => eprintln!("the post that was being written could not be kept ({e}) and could not be rescued either: {e2}"),
+        }
     }
 
     /// What comes after the saves: the wait until the client has stored the chat messages that were handed over (bounded by the time that is left), and what may

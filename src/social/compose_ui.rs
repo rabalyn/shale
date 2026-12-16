@@ -113,6 +113,8 @@ pub fn show(ctx: &egui::Context, tab_rect: Rect, st: &mut SocialState, entry: &S
     }
     if out.close {
         c.forget_pasted();
+        // closed on purpose: the kept copy goes too (SOC-085)
+        st.keep_forget();
     } else {
         st.compose = Some(c);
     }
@@ -124,6 +126,7 @@ pub fn show(ctx: &egui::Context, tab_rect: Rect, st: &mut SocialState, entry: &S
 fn edit(ui: &mut Ui, c: &mut Compose, entry: &SocialAccountEntry, info: &super::actions::InstanceInfo, env: Env, rects: &mut Vec<(String, Rect)>, out: &mut Out) {
     let network = entry.account.network;
     let sending = c.stage == Stage::Sending;
+    maybe_out_note(ui, c, rects);
     if let Some(r) = &c.reply {
         ui.add(egui::Label::new(muted(format!("Replying to @{}: {}", r.author.handle, short(&crate::html_markdown::plain_text(&r.text_markdown), 120)))).wrap());
         ui.add_space(4.0);
@@ -247,6 +250,15 @@ fn edit(ui: &mut Ui, c: &mut Compose, entry: &SocialAccountEntry, info: &super::
     });
 }
 
+/// The line of a post that was kept from a send that had begun (SOC-085): it may be out already.
+fn maybe_out_note(ui: &mut Ui, c: &Compose, rects: &mut Vec<(String, Rect)>) {
+    if c.maybe_out {
+        let r = ui.add(egui::Label::new(RichText::new("This post may be out already. Look at your feed before you send it again.").color(theme::palette().link_missing)).wrap());
+        rects.push(("compose:maybe-out".into(), r.rect));
+        ui.add_space(4.0);
+    }
+}
+
 /// "Post this?": the account and who may see it, the text, Post and Cancel (SOC-055).
 fn confirm(ui: &mut Ui, c: &Compose, entry: &SocialAccountEntry, info: &super::actions::InstanceInfo, rects: &mut Vec<(String, Rect)>, out: &mut Out) {
     let network = entry.account.network;
@@ -257,6 +269,7 @@ fn confirm(ui: &mut Ui, c: &Compose, entry: &SocialAccountEntry, info: &super::a
     };
     let r = ui.label(muted(who));
     rects.push(("compose:confirm-who".into(), r.rect));
+    maybe_out_note(ui, c, rects);
     inset(ui, |ui| {
         if c.cw_on && network == Network::Mastodon && !c.cw.trim().is_empty() {
             ui.label(muted(format!("Content warning: {}", c.cw.trim())));
