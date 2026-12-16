@@ -13,7 +13,7 @@
 
 use crate::own::blocks::{self, Rules};
 use crate::own::canon::value;
-use crate::own::line::{self, attach, State};
+use crate::own::line::{self, attach, Entry, State};
 use crate::own::parts::{decide, entries_of, needs_copy, settle, Current, Decision, Settle};
 
 pub use crate::own::kinds::{title_at, WHOLE_PART as PART};
@@ -157,18 +157,18 @@ pub fn merge(old: &str, v: &Version, proven: bool) -> Result<Made, Foreign> {
     let held: Vec<String> = spans.iter().filter(|s| s.0 >= at).map(|s| rest[s.0 + 1..s.1].join("\n")).collect();
     let body_lines: Vec<&str> = blocks::outside(rest, &spans, at);
     let body = body_lines.join("\n").trim_end().to_string();
-    let stored = match (&taken.state, proven) {
-        (State::Entries(e), _) => e.iter().find(|e| e.id == PART).map(|e| e.value.clone()),
-        (_, true) => Some(value(&body)),
+    let stored: Option<Entry> = match (&taken.state, proven) {
+        (State::Entries(e), _) => e.iter().find(|e| e.id == PART).cloned(),
+        (_, true) => Some(Entry::new(PART, value(&body))),
         _ => None,
     };
     let new = v.body();
     let cur = Current { body: &body, shown: None, heading: None, odd_heading: false };
-    let d = with_rules(|r| decide(stored.as_deref(), &cur, &new, &held, r));
+    let d = with_rules(|r| decide(stored.as_ref(), &cur, &new, &held, r));
     let copy = needs_copy(std::slice::from_ref(&d));
     let replaced = matches!(d, Decision::Replace { .. } | Decision::ReplaceAfterCopy { .. });
     let final_body = if replaced { new.clone() } else { body.clone() };
-    let known = d.value(stored.as_deref());
+    let known = d.entry(PART, stored.as_ref());
     let entries = settle(&[Settle { id: PART.to_string(), known, of_text: value(&final_body) }], copy);
     let front_text: Vec<String> = front.iter().map(|l| (*l).to_string()).collect();
     let front_edit = if front_text.len() >= 2 { edit_front(&front_text, v) } else { None };
@@ -402,6 +402,65 @@ mod tests {
         let n = new_note(F, &w("one", &[])).replace("\n# T", "\n```\n# not a title\n```\n\n# T");
         let m = go(&n, "two", false);
         assert!(m.text.contains("```\n# not a title\n```\n\n# T\n\ntwo"), "{}", m.text);
+    }
+
+    fn entry_of(text: &str) -> Entry {
+        match line::take(text, &is_start).state {
+            State::Entries(e) => e.into_iter().find(|e| e.id == PART).expect("the part has an entry"),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// The note after a rename made the host rewrite the link in it, as `Vault::write_rewrite` does.
+    fn renamed(note: &str) -> String {
+        crate::note_rules::rewritten(note, &note.replace("[[Old]]", "[[New]]"))
+    }
+
+    // spec: OWN-013
+    #[test]
+    fn own_013_a_link_the_host_corrected_stays_when_the_source_sends_the_same_text_again() {
+        let n = first("see [[Old]]");
+        let r = renamed(&n);
+        assert!(r.contains("see [[New]]") && !r.contains("[[Old]]"), "{r}");
+        // the source sends the text it sent before: nothing is written and the link stays
+        let again = merge(&r, &v("One", "see [[Old]]", &[]), false).unwrap();
+        assert_eq!((again.text.as_str(), again.copy, again.blocks), (r.as_str(), false, 0));
+        // (the line holds the value of what the source gave)
+        assert_eq!(entry_of(&r).source.as_deref(), Some(entry_of(&n).value.as_str()));
+        // a real update of the source replaces the part with no block, and the line forgets the old source value
+        let real = merge(&r, &v("One", "see [[Old]], and more", &[]), false).unwrap();
+        assert!(real.text.contains("see [[Old]], and more") && !real.text.contains("[[New]]") && (real.blocks, real.copy) == (0, false), "{}", real.text);
+        assert_eq!(entry_of(&real.text), Entry::new(PART, value("# One\n\nsee [[Old]], and more")));
+        // the source gives the corrected text: only the line changes (it forgets the source value), so that a later return to the old text is an update
+        let adopted = merge(&r, &v("One", "see [[New]]", &[]), false).unwrap();
+        assert_eq!(line::take(&adopted.text, &is_start).text, line::take(&r, &is_start).text);
+        assert_eq!(entry_of(&adopted.text).source, None);
+        let back = merge(&adopted.text, &v("One", "see [[Old]]", &[]), false).unwrap();
+        assert!(back.text.contains("see [[Old]]") && !back.text.contains("[[New]]") && back.blocks == 0, "{}", back.text);
+    }
+
+    // spec: OWN-013
+    #[test]
+    fn own_013_an_edit_and_a_rewrite_of_the_link_in_either_order_leave_the_edit_the_persons() {
+        let n = first("see [[Old]]");
+        // edit, then rewrite: the part did not match, so its entry stays whole
+        let edited = n.replace("see [[Old]]", "my words, see [[Old]]");
+        let r = renamed(&edited);
+        assert_eq!(entry_of(&r), entry_of(&n));
+        assert_eq!(merge(&r, &v("One", "see [[Old]]", &[]), false).unwrap().text, r, "the same source text again: the edit stays");
+        let m = merge(&r, &v("One", "other", &[]), false).unwrap();
+        assert!(m.blocks == 1 && m.text.contains("my words, see [[New]]") && m.text.contains("other"), "a real update keeps the person's version: {}", m.text);
+        // rewrite, then edit
+        let r = renamed(&n);
+        let edited = r.replace("see [[New]]", "my words, see [[New]]");
+        assert_eq!(merge(&edited, &v("One", "see [[Old]]", &[]), false).unwrap().text, edited);
+        let m = merge(&edited, &v("One", "other", &[]), false).unwrap();
+        assert!(m.blocks == 1 && m.text.contains("my words, see [[New]]"), "{}", m.text);
+        // two renames keep the first source value, renamed back drops it
+        let twice = crate::note_rules::rewritten(&r, &r.replace("[[New]]", "[[Newer]]"));
+        assert_eq!(entry_of(&twice).source, entry_of(&n).source.clone().or(Some(entry_of(&n).value)));
+        let back = crate::note_rules::rewritten(&twice, &twice.replace("[[Newer]]", "[[Old]]"));
+        assert_eq!(entry_of(&back), entry_of(&n));
     }
 
     // spec: OWN-024

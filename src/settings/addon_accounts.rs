@@ -47,8 +47,6 @@ pub enum Action {
 /// What a list draws for its row action: the button of each row and what the last press said.
 struct RowUi<'a> {
     action: &'a RowAction,
-    /// Why the button cannot be pressed now; none: it can.
-    blocked: Option<&'static str>,
     /// What each row shows.
     states: Vec<RowState>,
     /// The row whose button was pressed in this frame.
@@ -171,10 +169,7 @@ fn list(ui: &mut Ui, salt: &str, f: &SchemaField, value: &mut Value, mut row_ui:
             if let Some(r) = row_ui.as_deref_mut() {
                 ui.horizontal(|ui| {
                     let running = r.states.get(i) == Some(&RowState::Running);
-                    let button = ui.add_enabled(r.blocked.is_none() && !running, egui::Button::new(&r.action.label).small());
-                    if let Some(why) = r.blocked {
-                        button.clone().on_disabled_hover_text(why);
-                    }
+                    let button = ui.add_enabled(!running, egui::Button::new(&r.action.label).small());
                     if crate::clickable::pointer(button).clicked() {
                         r.pressed = Some(i);
                     }
@@ -296,7 +291,7 @@ fn form_ui(ui: &mut Ui, f: &mut Form, manifest: &shale_source_protocol::Manifest
         let mut row_ui = sf.row_action.as_ref().filter(|_| sf.kind == FieldKind::List).map(|action| {
             let rows = value.as_array().map_or(0, Vec::len);
             let states = (0..rows).map(|i| f.row_state(&sf.id, i, f.asked(action, &sf.id, i).as_ref())).collect();
-            RowUi { action, blocked: (!f.editing).then_some("Save the account first: the token is kept for a saved account only."), states, pressed: None }
+            RowUi { action, states, pressed: None }
         });
         if field(ui, &salt, sf, &mut value, row_ui.as_mut(), registry, actions) {
             f.account.values.insert(sf.id.clone(), value);
@@ -325,8 +320,8 @@ fn form_ui(ui: &mut Ui, f: &mut Form, manifest: &shale_source_protocol::Manifest
     });
 }
 
-/// The buttons of the manifest's account actions (EXT-104, #1101): each asks the add-on in the background (a spinner beside it) and what it said
-/// is written under the buttons. The add-on is asked with the token kept for a saved account, so a new account says to save first.
+/// The buttons of the manifest's account actions (EXT-104, #1101, EXT-390): each makes its call in the background (a spinner beside it, no second press while it
+/// runs) from the account as the form holds it, with the secret typed or the stored one, and what it said is written under the buttons; a new account has them too.
 fn account_actions(ui: &mut Ui, f: &Form, manifest: &shale_source_protocol::Manifest, actions: &mut Vec<Action>) {
     let buttons: Vec<_> = manifest.actions.iter().filter(|a| a.account).collect();
     if buttons.is_empty() {
@@ -335,10 +330,7 @@ fn account_actions(ui: &mut Ui, f: &Form, manifest: &shale_source_protocol::Mani
     ui.horizontal(|ui| {
         for a in &buttons {
             let running = f.action_state(&a.id) == RowState::Running;
-            let button = ui.add_enabled(f.editing && !running, egui::Button::new(&a.label));
-            if !f.editing {
-                button.clone().on_disabled_hover_text("Save the account first: the token is kept for a saved account only.");
-            }
+            let button = ui.add_enabled(!running, egui::Button::new(&a.label));
             if crate::clickable::pointer(button).clicked() {
                 actions.push(Action::PressButton(a.id.clone()));
             }

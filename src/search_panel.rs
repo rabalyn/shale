@@ -12,6 +12,17 @@ use crate::theme;
 use eframe::egui::{self, CornerRadius, Key, Modifiers, Sense, Ui};
 use std::path::Path;
 
+/// The hint under an empty list: the search failed because of an error in Shale (CRASH-012), nothing was found, or nothing was asked yet.
+fn empty_list_hint(results: &Results) -> String {
+    if results.failed() {
+        crate::i18n::tr("search-failed-list")
+    } else if results.is_made() {
+        "Nothing found".to_string()
+    } else {
+        String::new()
+    }
+}
+
 /// The search box of the left sidebar, the list it made and the keyboard state of the list.
 #[derive(Default)]
 pub struct SearchBox {
@@ -292,13 +303,7 @@ impl ShaleApp {
             } else if self.search.sel.is_some() {
                 format!("j/k hit to hit, Shift+J/K next/previous file or group{source_keys}, Enter opens, Esc back")
             } else if hits.is_empty() {
-                if self.search.results.failed() {
-                    crate::i18n::tr("search-failed-list")
-                } else if self.search.results.is_made() {
-                    "Nothing found".to_string()
-                } else {
-                    String::new()
-                }
+                empty_list_hint(&self.search.results)
             } else {
                 // (the arrows are the way into the list; the other keys of the list windows choose a hit from the box)
                 let keys = |a| self.keymap.bindings(a).iter().map(|b| b.display()).filter(|k| k != "↓" && k != "↑").collect::<Vec<_>>().join(" / ");

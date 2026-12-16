@@ -18,7 +18,14 @@
 //!   message and so names it: it is matched by room and text, and kept as "not sent".
 //! * **At the next start** the messages are back in their boxes (a new message, an edit, a reply, a thread's box), with a notice that names
 //!   the room, and are **never sent by themselves**. A message that came back **stays in the file with its first text** until a message is sent from
-//!   its box (it leaves the file when that is handed over) or its box is empty at the end. The entries of an account that is not there stay, unplaced.
+//!   its box (it leaves the file when that is handed over) or its box is empty at the end. The entries of an account that is not there stay, unplaced, and are shown (CHAT-575).
+//! * **An account that drops out of the list** (the settings file was edited, damaged, rolled back or synced; CHAT-575, #1495) takes nothing with it. Its held messages
+//!   and the ones it had not confirmed become entries that **wait**, unplaced, `withheld`, and are written **at once**, also when no file was there before (a plain
+//!   send writes nothing). They are never handed over by the timer. A write that fails leaves them in memory, says so once, and is tried again at the end and when something
+//!   changes. What is only typed in a box stays in memory for the run (CHAT-502), and moves with the Matrix user if they sign in again under a new id. The entry records the
+//!   user ID (`user`) and the room's name (`room_name`) to be shown and matched: when the account is back under its own id (and the same user), or under a new id with exactly
+//!   one listed account of the same user, the message goes to its box with a notice, and is never sent. **Only the person's own Remove, Sign out or Forget** deletes, after a
+//!   question that counts what goes (`state/waiting.rs`, `waiting_ui.rs`); "Sign in again" does not.
 //! * **A confirmation that never comes** (a source that was replaced) freezes the unconfirmed entries of its account: kept, out of the count.
 //! * **Read back** the file is untrusted: a size limit, a version, a strict parse. A damaged file is set aside once
 //!   ([`crate::fsutil::set_aside`]) and told; one that cannot be set aside, one that cannot be read and one of a newer Shale are **never written over**
@@ -62,6 +69,13 @@ pub struct ReplyRef {
     pub preview: String,
 }
 
+/// Whose message it is and where, as far as the window knows it when the entry is made (CHAT-575).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Who {
+    pub user: Option<String>,
+    pub room_name: Option<String>,
+}
+
 /// One message that could not leave.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Entry {
@@ -82,6 +96,15 @@ pub struct Entry {
     /// handed to the client and not confirmed: it may have been sent after all
     #[serde(default)]
     pub may_have_been_sent: bool,
+    /// the Matrix user ID of the account when the message was written: a new sign-in of the same user gets the message back under its new id (CHAT-575)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user: Option<String>,
+    /// the name of the room when the message was written, to show it while its account is not there (CHAT-575)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub room_name: Option<String>,
+    /// withheld because its account was not in the settings: the notice of its return says so (CHAT-575)
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub withheld: bool,
     /// what was handed over (a refusal names its message by it): for matching only, never kept
     #[serde(skip)]
     body: String,
@@ -102,9 +125,19 @@ impl Entry {
             reply: held.reply.as_ref().map(|r| ReplyRef { event: r.event.clone(), sender: r.sender.clone(), preview: r.preview.clone() }),
             encrypted: held.encrypted,
             may_have_been_sent,
+            user: None,
+            room_name: None,
+            withheld: false,
             body: held.message.body.clone(),
             frozen: false,
         }
+    }
+
+    /// The entry with the user ID of its account and the name of its room, as far as they are known (CHAT-575).
+    pub fn named(mut self, who: Who) -> Entry {
+        self.user = who.user;
+        self.room_name = who.room_name;
+        self
     }
 
     /// The box it came from.
@@ -123,6 +156,8 @@ impl Entry {
         short(&self.account)
             && short(&self.room)
             && opt(&self.thread)
+            && opt(&self.user)
+            && opt(&self.room_name)
             && !self.text.trim().is_empty()
             && self.text.len() <= crate::limits::MAX_CHAT_UNDELIVERED_BYTES
             && self.edit.as_ref().is_none_or(|e| e.event.len() <= MAX_FIELD_BYTES)
@@ -158,6 +193,8 @@ impl Versioned for Doc {
 
 /// A message that is back in its box since this start.
 pub struct Restored {
+    /// tells it from the others while the list changes (a window acts on it, never on a place in the list)
+    pub id: u64,
     pub entry: Entry,
     /// the window's clock when it went back into its box; none while its account is not there
     pub placed_at: Option<f64>,
@@ -194,6 +231,8 @@ pub struct Undelivered {
     pub(super) ending: bool,
     /// `sent` or `restored` changed since the file was written
     pub(super) dirty: bool,
+    /// the last `Restored::id` that was given
+    next_id: u64,
     /// a file may be there (it was found at the start, or written)
     file_on_disk: bool,
 }
@@ -201,7 +240,7 @@ pub struct Undelivered {
 impl Undelivered {
     /// A window that keeps nothing: no file.
     pub fn none() -> Undelivered {
-        Undelivered { place: None, writable: true, loaded: None, notice: None, sent: vec![], restored: vec![], confirmed: HashMap::new(), ending: false, dirty: false, file_on_disk: false }
+        Undelivered { place: None, writable: true, loaded: None, notice: None, sent: vec![], restored: vec![], confirmed: HashMap::new(), ending: false, dirty: false, next_id: 0, file_on_disk: false }
     }
 
     /// The real window: the file in Shale's data folder.
@@ -233,18 +272,18 @@ impl Undelivered {
 
     /// A held message was handed over to the client: it may be sent from now on, until the client confirms it. A message that came back at the start and
     /// is in this box has gone out with it (the text of the box is what was sent): it leaves the file now, not only at the end.
-    pub fn handed(&mut self, held: &Held) {
+    pub fn handed(&mut self, held: &Held, who: Who) {
         let b = held.boxref();
         let before = self.restored.len();
         self.restored.retain(|r| !(r.placed_at.is_some() && r.entry.boxref() == b));
         self.dirty |= self.restored.len() < before;
-        self.sent.push(Entry::from_held(held, true));
+        self.sent.push(Entry::from_held(held, true).named(who));
     }
 
     /// A held message could not be handed over. After the file was written for the end it is kept as not sent; before, it is back in its box.
-    pub fn not_handed(&mut self, held: &Held) {
+    pub fn not_handed(&mut self, held: &Held, who: Who) {
         if self.ending {
-            self.sent.push(Entry::from_held(held, false));
+            self.sent.push(Entry::from_held(held, false).named(who));
             self.dirty = true;
         }
     }
@@ -268,7 +307,7 @@ impl Undelivered {
             let mut entry = self.sent.remove(i);
             if self.file_on_disk {
                 entry.may_have_been_sent = false;
-                self.restored.push(Restored { entry, placed_at: Some(0.0), told: true });
+                self.keep_restored(entry, Some(0.0), true);
             }
         }
         self.dirty = true;
@@ -298,15 +337,58 @@ impl Undelivered {
         self.confirmed.retain(|(a, _), _| a != account);
     }
 
-    /// The account is not in the list of accounts any more, **without an act of the person** (the settings file was replaced, an old copy put back, a session that
-    /// the server ended): nothing is deleted. What it has not confirmed stays, out of the count, and what came back at the start waits unplaced, until the
-    /// account is there again (then it goes to its box, with the notice).
-    pub fn account_gone(&mut self, account: &str) {
-        self.source_replaced(account);
+    /// A message that is back since this start, or that waits for its account (CHAT-565, CHAT-575).
+    pub fn keep_restored(&mut self, entry: Entry, placed_at: Option<f64>, told: bool) {
+        self.next_id += 1;
+        self.restored.push(Restored { id: self.next_id, entry, placed_at, told });
+    }
+
+    /// The account is not in the list of accounts any more, **without an act of the person** (the settings file was edited, damaged, rolled back or synced, a session that
+    /// the server ended): nothing is deleted. Its messages that were handed over and not confirmed, and `held` (its held ones, oldest first), become entries that wait
+    /// **unplaced** and are not sent by themselves: older first, what was handed over before what was held. What came back at the start keeps its place (the text
+    /// is in its box, which stays in memory) and is told again when the account is back. How many entries were withheld (CHAT-575).
+    pub fn account_gone(&mut self, account: &str, held: Vec<Entry>) -> usize {
+        self.confirmed.retain(|(a, _), _| a != account);
+        let (mine, rest): (Vec<Entry>, Vec<Entry>) = std::mem::take(&mut self.sent).into_iter().partition(|e| e.account == account);
+        self.sent = rest;
+        let withheld: Vec<Entry> = mine
+            .into_iter()
+            .chain(held)
+            .map(|mut e| {
+                e.withheld = true;
+                e.frozen = false;
+                e
+            })
+            .collect();
+        let n = withheld.len();
+        for e in withheld {
+            // (a message that came back and was sent again from its box, with more text, is listed once: the newer form, as in `ChatState::undelivered_list`)
+            self.restored.retain(|r| !(r.placed_at.is_some() && r.entry.boxref() == e.boxref() && e.text.contains(&r.entry.text)));
+            self.keep_restored(e, None, false);
+        }
         for r in self.restored.iter_mut().filter(|r| r.entry.account == account) {
-            r.placed_at = None;
             r.told = false;
         }
+        self.dirty = true;
+        n
+    }
+
+    /// How many messages wait because their account was not in the settings and the person was not told that they are back yet (they are written at once, CHAT-575).
+    pub fn withheld(&self) -> usize {
+        self.restored.iter().filter(|r| r.entry.withheld).count()
+    }
+
+    /// Does a file have to be looked after: it is there, the end wrote it, or a message is kept in memory that has no file (the write at a drop-out failed, and the
+    /// notice of its return cleared `withheld`, so that flag cannot tell)? Writing an empty list with no file there removes nothing and creates nothing.
+    pub fn needs_file(&self) -> bool {
+        self.has_file() || !self.restored.is_empty()
+    }
+
+    /// The person deleted one waiting message (CHAT-575): exactly this one, by its id. The entry, when it was still there.
+    pub fn delete_waiting(&mut self, id: u64) -> Option<Entry> {
+        let i = self.restored.iter().position(|r| r.id == id)?;
+        self.dirty = true;
+        Some(self.restored.remove(i).entry)
     }
 
     /// The person removed, signed out or forgot the account: its messages go (CHAT-565).

@@ -128,7 +128,7 @@ list stays in the form it had (`[a, b]` stays a flow list, a `- a` list stays a 
 stays, the line ends of the note stay, and every other line is the same as before. It is one undo step (Ctrl+Z in
 the editor brings the old value back) and it is saved like typing. **A card edit is an edit of the note**, so it sets
 `modified:` to the time of the change. A note that cannot be written (it could not be read, or has a conflict copy that
-is not settled yet) is left as it is and a message says that the property was not saved.
+is not settled yet) is left as it is and a message says that the property was not saved. A NUL character in pasted text is replaced by �, and the paste says so once.
 
 ### Completing properties
 
@@ -366,7 +366,7 @@ the size. They follow the rules of the colour tags above: any letter case, they 
 are hidden by the Markdown preview. In a table cell, `<br>` (also `<br/>` and `<br />`) starts a new
 line in the cell, where the table is drawn as a grid; the cell editor keeps the tag as you wrote it.
 
-`<img src="pic.png" alt="text" width="300">` shows the picture like `![[pic.png|text|300]]` does (an address on the web stays text for now). `<iframe src="https://…"></iframe>` shows no web content; it is a link to the address. `<kbd>Ctrl</kbd>` is a key: it is drawn as code in the preview, the [[Reading view]] and the PDF.
+`<img src="pic.png" alt="text" width="300">` shows the picture like `![[pic.png|text|300]]` does (an address on the web stays text for now); the [[Import#Export to Word|Word export]] writes it as a picture too. `<iframe src="https://…"></iframe>` shows no web content; it is a link to the address. `<kbd>Ctrl</kbd>` is a key: it is drawn as code in the preview, the [[Reading view]] and the PDF.
 
 `<details>` is a block you can fold:
 

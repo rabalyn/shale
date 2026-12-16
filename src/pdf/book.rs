@@ -94,6 +94,24 @@ pub struct Line {
 }
 
 impl Plan {
+    /// The words for every note of the plan that is left out because the vault cannot read it, a chapter or a part's folder note (#1488): one for each, for the export's warnings.
+    pub fn unreadable_warnings(&self, vault: &Vault) -> Vec<String> {
+        fn walk(vault: &Vault, items: &[Item], out: &mut Vec<String>) {
+            for item in items {
+                match item {
+                    Item::Chapter(c) => out.extend(markdown::export_prep::unreadable_left_out(vault, &c.rel)),
+                    Item::Part(p) => {
+                        out.extend(p.folder_note.as_deref().and_then(|n| markdown::export_prep::unreadable_left_out(vault, n)));
+                        walk(vault, &p.items, out);
+                    }
+                }
+            }
+        }
+        let mut out = Vec::new();
+        walk(vault, &self.items, &mut out);
+        out
+    }
+
     /// The reading order as numbered lines: every part and chapter, in order, the notes that are left
     /// out greyed in their place and without a number.
     pub fn lines(&self) -> Vec<Line> {
@@ -437,7 +455,7 @@ impl Ctx<'_> {
             // a book of its own has its front matter first and its appendix last (PDF-033)
             thesis_order(&mut items);
         }
-        let printed = note.clone().filter(|n| !left_out(&self.text(n)));
+        let printed = note.clone().filter(|n| !left_out(&self.text(n)) && markdown::export_prep::unreadable(self.vault, n).is_none());
         Some(Part { dir: dir.to_path_buf(), title, note: printed, items, nested: if book { Nested::Included } else { Nested::No }, folder_note: note })
     }
 
@@ -445,10 +463,24 @@ impl Ctx<'_> {
         self.ordered(dir, note)
             .into_iter()
             .filter_map(|e| match e {
-                Entry::Note(rel) => Some(Item::Chapter(Chapter { title: self.chapter_title(&rel), left_out: left_out(&self.text(&rel)), part: Role::of_note(&self.text(&rel)), rel })),
+                // (a note that cannot be read is left out like one with `export: false`, and the export says so, #1488)
+                Entry::Note(rel) => {
+                    Some(Item::Chapter(Chapter { title: self.chapter_title(&rel), left_out: left_out(&self.text(&rel)) || markdown::export_prep::unreadable(self.vault, &rel).is_some(), part: Role::of_note(&self.text(&rel)), rel }))
+                }
                 Entry::Folder(f) => self.part(&f).map(Item::Part),
             })
             .collect()
+    }
+}
+
+/// The chapters of `items` (parts too) that the vault cannot read.
+fn unreadable_chapters(vault: &Vault, items: &[Item], out: &mut Vec<PathBuf>) {
+    for item in items {
+        match item {
+            Item::Chapter(c) if markdown::export_prep::unreadable(vault, &c.rel).is_some() => out.push(c.rel.clone()),
+            Item::Chapter(_) => {}
+            Item::Part(p) => unreadable_chapters(vault, &p.items, out),
+        }
     }
 }
 
@@ -491,11 +523,19 @@ pub fn plan_ordered(vault: &Vault, dir: &Path, include_books: bool, order: &Orde
     }
     let cx = Ctx { vault, include_books, order };
     let note = cx.folder_note(dir);
+    let name = cx.folder_name(dir);
+    // the top note gives the book its title, its fields and its order: without it the book would lose them without a word (#1488)
+    if let Some((n, why)) = note.as_deref().and_then(|n| Some((n, markdown::export_prep::unreadable(vault, n)?))) {
+        return Err(format!("{}, and the book takes its title and settings from it, so “{name}” is not exported", markdown::export_prep::could_not_read(&crate::vault::rel_to_string(n), &why)));
+    }
     let mut items = cx.items(dir, note.as_deref());
     thesis_order(&mut items);
-    let name = cx.folder_name(dir);
     if !has_chapter(&items) {
-        return Err(format!("“{name}” has no notes to export"));
+        // a folder whose notes cannot be read says which, so it is not taken for an empty one (#1488)
+        let mut bad = Vec::new();
+        unreadable_chapters(vault, &items, &mut bad);
+        let why = markdown::export_prep::unreadable_phrase(vault, &bad).map(|w| format!(": {w}")).unwrap_or_default();
+        return Err(format!("“{name}” has no notes to export{why}"));
     }
     let text = note.as_deref().map(|n| cx.text(n)).unwrap_or_default();
     let text = &*text;
@@ -584,14 +624,15 @@ pub fn picked_bibliography(vault: &Vault, dir: &Path) -> Option<PathBuf> {
     crate::bibliography::resolve::picked(vault, Some((&note, &*cx.text(&note))), &default)
 }
 
-/// What a note has that only a folder's note reads (BOOK-034): the reading order, the template and the
-/// bibliography of a book, its parts' kind and its title page's subtitle and picture.
-const FOLDER_NOTE_KEYS: [&str; 6] = ["order", "latex-template", "bibliography", "thesis-part", "subtitle", "logo"];
+/// What a folder's PDF reads only from the folder's note (BOOK-034): the reading order, the template and the
+/// bibliography of a book and its title page's subtitle and picture. Not `thesis-part:`, which is read from every chapter.
+const FOLDER_NOTE_KEYS: [&str; 5] = ["order", "latex-template", "bibliography", "subtitle", "logo"];
 
 /// Something the export dialog says before the export starts (BOOK-034, BOOK-035).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Warning {
-    /// The note has properties of a book but is not the note of its folder, so they are not used.
+    /// The note has properties of a book but is not the note of its folder, so a PDF of the whole folder does not read them
+    /// (the export of the note on its own does not depend on that).
     NotFolderNote {
         note: PathBuf,
         /// the note's name without `.md`
@@ -613,8 +654,9 @@ impl Warning {
     pub fn text(&self) -> String {
         match self {
             Warning::NotFolderNote { name, keys, .. } => {
+                let them = if keys.len() == 1 { "it" } else { "them" };
                 let keys = keys.iter().map(|k| format!("`{k}:`")).collect::<Vec<_>>().join(", ");
-                format!("“{name}” has {keys} but isn't this folder's note, so its order and template are not used. Mark it with `folder-note: true` or name it like the folder.")
+                format!("“{name}” has {keys} but isn't this folder's note, so a PDF of the whole folder does not read {them}. Mark it with `folder-note: true` or name it like the folder.")
             }
             Warning::MissingBibliography { file, found, .. } if found.is_empty() => format!("The bibliography “{file}” is not a file of the vault; the folder has no .bib file."),
             Warning::MissingBibliography { file, found, .. } => format!("The bibliography “{file}” is not a file of the vault. The .bib files here: {}.", found.join(", ")),

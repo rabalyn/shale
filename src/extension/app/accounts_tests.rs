@@ -4,9 +4,11 @@
 //! in-process source of `testkit`; the add-ons are `zammad` (shipped, no manifest) and `paper` (downloaded, with accounts).
 
 use super::scheduler::Outcome;
-use super::testkit::{plain, wait_for, waker, with_settings, PAPER_ACCOUNTS};
+use super::testkit::{plain, strings, wait_for, waker, with_settings, Fixture, PAPER_ACCOUNTS};
 use super::RunEnv;
+use crate::extension::accounts::form::RowState;
 use crate::extension::accounts::{model, Account};
+use crate::http_curl::tests::{has_curl, mock_http};
 use serde_json::{json, Map, Value};
 use shale_source_protocol::methods::{self, ACCOUNT_REMOVED};
 use shale_source_protocol::AccountSchema;
@@ -26,6 +28,28 @@ fn addons_with(addon: &str, id: &str) -> Map<String, Value> {
     let mut addons = Map::new();
     model::upsert(&mut addons, addon, account(id));
     addons
+}
+
+// spec: EXT-410
+#[test]
+fn ext_410_a_question_of_a_big_first_sync_is_withdrawn_when_its_vault_is_left_and_stays_while_it_is_open() {
+    let mut f = plain("askgoes");
+    let (a, b) = (TestDir::new("askgoes-a"), TestDir::new("askgoes-b"));
+    let ask = || shale_source_protocol::NeedsConfirm { count: 3, what: Some("tickets".into()) };
+    f.app.bind_vault(Some(a.path()), "addons");
+    f.app.scheduler.asks.insert(("zammad".into(), "a1".into()), ask());
+    // the same vault every frame, and another addons folder of it: the question is the person's still
+    f.app.bind_vault(Some(a.path()), "addons");
+    f.app.bind_vault(Some(a.path()), "notes-from-addons");
+    assert!(f.app.scheduler.ask("zammad", "a1").is_some());
+    // another vault: it goes
+    f.app.bind_vault(Some(b.path()), "addons");
+    assert!(f.app.scheduler.ask("zammad", "a1").is_none(), "a yes in the other vault would run the sync there");
+    // no vault open: the same
+    f.app.bind_vault(Some(a.path()), "addons");
+    f.app.scheduler.asks.insert(("zammad".into(), "a1".into()), ask());
+    f.app.bind_vault(None, "addons");
+    assert!(f.app.scheduler.ask("zammad", "a1").is_none());
 }
 
 // spec: EXT-105, ZAM-033, ZAM-030, ZAM-044, EXT-099
@@ -136,6 +160,62 @@ fn ext_104_removing_an_account_clears_its_secrets_tells_the_add_on_and_keeps_the
     wait_for("the keyring entries to go", || crate::secrets::addon_secret("paper", "r1", "token").is_none());
     assert!(crate::secrets::addon_secret("paper", "r2", "token").is_some(), "another account keeps its secret");
     assert!(!f.app.remove_account(&mut addons, "paper", "r1", &enabled, &waker()), "an account that is not there changes nothing");
+}
+
+/// The person allowed redirects of account `id` of `paper` to one host, and refused another; a question about a third waits.
+fn redirect_answers(id: &str) -> String {
+    use crate::connector_hosts::{allow_redirects, entry_of, pending, post, refuse};
+    use crate::http_curl::Origin;
+    let key = crate::extension::accounts::credential::redirect_key("paper", id);
+    let at = |url: &str| Origin::parse(url).unwrap();
+    let ask = |to: &str| post(Some(&key), &crate::http_redirect::HttpError::NeedsApproval { connector: "Work".into(), from: Box::new(at("https://helpdesk.example.com/")), to: Box::new(at(to)), with_body: false });
+    allow_redirects(&key, &at("https://allowed1455.example/")).unwrap();
+    ask("https://refused1455.example/");
+    refuse(&pending().expect("the question"));
+    ask("https://waiting1455.example/");
+    assert!(pending().is_some_and(|q| q.key == key), "the question that waits is this account's");
+    assert_eq!(crate::connector_hosts::approved(&key), ["allowed1455.example"]);
+    assert!(crate::connector_hosts::refused().contains(&(key.clone(), entry_of(&at("https://refused1455.example/")))));
+    key
+}
+
+/// Nothing of the answers for `key` is left.
+fn no_answers(key: &str) -> bool {
+    use crate::connector_hosts::{approved, pending, refused};
+    approved(key).is_empty() && pending().is_none_or(|q| q.key != key) && !refused().iter().any(|(k, _)| k == key)
+}
+
+// spec: SEC-066, EXT-104
+#[test]
+fn sec_066_removing_an_account_forgets_what_was_allowed_for_its_redirects_and_keeps_another_accounts() {
+    let mut f = with_settings("gone-removed", PAPER_ACCOUNTS);
+    let enabled = strings(&["paper"]);
+    let mut addons = addons_with("paper", "s1455a");
+    model::upsert(&mut addons, "paper", account("s1455b"));
+    let gone = redirect_answers("s1455a");
+    let kept = crate::extension::accounts::credential::redirect_key("paper", "s1455b");
+    crate::connector_hosts::allow_redirects(&kept, &crate::http_curl::Origin::parse("https://allowed1455.example/").unwrap()).unwrap();
+    assert!(f.app.remove_account(&mut addons, "paper", "s1455a", &enabled, &waker()));
+    assert!(no_answers(&gone));
+    assert_eq!(crate::connector_hosts::approved(&kept), ["allowed1455.example"], "another account keeps its list");
+    crate::connector_hosts::account_gone(&kept).unwrap();
+}
+
+// spec: SEC-066, EXT-390
+#[test]
+fn sec_066_cancelling_the_form_of_a_new_account_forgets_its_redirects_and_cancelling_an_edit_keeps_them() {
+    let mut f = with_settings("gone-cancelled", PAPER_ACCOUNTS);
+    assert!(f.app.add_account("paper"));
+    let gone = redirect_answers(&f.app.form().unwrap().account.id.clone());
+    f.app.close_form();
+    assert!(f.app.form().is_none() && no_answers(&gone));
+    // the account of an edit is still there, and so is its list
+    let addons = addons_with("paper", "s1455c");
+    let kept = redirect_answers("s1455c");
+    f.app.edit_account(&addons, "paper", "s1455c");
+    f.app.close_form();
+    assert_eq!(crate::connector_hosts::approved(&kept), ["allowed1455.example"]);
+    crate::connector_hosts::account_gone(&kept).unwrap();
 }
 
 // spec: EXT-104
@@ -321,4 +401,209 @@ fn ext_118_the_busy_list_says_writing_the_notes_of_name_n_of_m_and_drops_the_ent
     super::accounts::sync_writing(&busy, &mut writing, &[("zammad".to_string(), Some((1, 2)))]);
     super::accounts::sync_writing(&busy, &mut writing, &[]);
     assert!(labels(&busy).is_empty());
+}
+
+// ---------------------------------------------------------------- the calls of the account form (EXT-390)
+
+/// The tail of a manifest with a token and a button of the form.
+const CALL_ACCOUNTS: &str = "
+[credential]
+field = \"token\"
+scheme = \"token\"
+[[actions]]
+id = \"check\"
+label = \"Check the account\"
+account = true
+[account_schema]
+[[account_schema.fields]]
+id = \"note\"
+label = \"Note\"
+kind = \"text\"
+";
+
+/// The folder in which each call keeps its big answers: empty again when every call has ended and dropped its helper.
+fn runs_folder(f: &Fixture) -> std::path::PathBuf {
+    f.data.join("shale").join("runs").join("paper")
+}
+
+fn nothing_runs(f: &Fixture) -> bool {
+    std::fs::read_dir(runs_folder(f)).map_or(true, |mut d| d.next().is_none())
+}
+
+/// A fixture whose add-on `paper` is on and known to the runner, and the account `id` that is saved (address `url`, secret `stored` in the keyring; the id is the
+/// test's own, the pretend keyring is shared).
+fn call_fixture(tag: &str, id: &str, url: &str, stored: &str) -> (Fixture, Map<String, Value>) {
+    let mut f = with_settings(tag, CALL_ACCOUNTS);
+    let mut addons = addons_with("paper", id);
+    let mut a = model::read(&addons, "paper").remove(0);
+    a.url = url.to_string();
+    model::upsert(&mut addons, "paper", a);
+    assert!(crate::secrets::set_addon_secret("paper", id, "token", stored));
+    f.app.tick(&strings(&["paper"]));
+    (f, addons)
+}
+
+/// The answer of the button `check` of the open form, waited for.
+fn answered(f: &mut Fixture) -> RowState {
+    wait_for("the answer of the button", || {
+        f.app.form_mut().unwrap().poll_calls();
+        f.app.form().unwrap().action_state("check") != RowState::Running
+    });
+    f.app.form().unwrap().action_state("check")
+}
+
+/// `invoke` of `check` that makes the helper ask the host for `GET <base><path>` for the account `id`: the answer is what the host said.
+fn get(call: &mut super::runs::RunCall, id: &str, base: &str, path: &str) -> Value {
+    let send = json!({"send": {"method": "http/request", "params": {"account": id, "method": "GET", "url": format!("{base}{path}")}}});
+    call.invoke("check", send).expect("the helper answers")
+}
+
+// spec: EXT-390, EXT-094, EXT-042
+#[test]
+fn ext_390_the_request_of_a_call_of_the_form_carries_the_typed_token_to_the_typed_address_or_the_stored_one() {
+    if !has_curl() {
+        return;
+    }
+    let (base, server) = mock_http(3, |_m, path, headers, _body| {
+        let want = match path {
+            "/typed" => "tok-typed",
+            "/retyped" => "tok-retyped",
+            "/stored" => "tok-stored",
+            other => panic!("a request to {other}"),
+        };
+        assert!(headers.to_ascii_lowercase().contains(&format!("authorization: token token={want}")), "{path}: {headers}");
+        (200, "{}".into())
+    });
+    // (the saved accounts are at an address nobody listens at: a request that goes there fails)
+    let (mut f, mut addons) = call_fixture("form-http", "f390old", "https://old.example.invalid", "tok-stored-for-the-old-address");
+    let mut other = model::read(&addons, "paper").remove(0);
+    (other.id, other.name, other.url) = ("f390same".into(), "Same address".into(), base.clone());
+    model::upsert(&mut addons, "paper", other);
+    assert!(crate::secrets::set_addon_secret("paper", "f390same", "token", "tok-stored"));
+    let before = addons.clone();
+    // a new account with a typed token: the typed one goes to the typed address, the keyring is not asked and holds nothing for it
+    assert!(f.app.add_account("paper"));
+    let id = {
+        let form = f.app.form_mut().unwrap();
+        (form.account.name, form.account.url) = ("New".into(), base.clone());
+        form.secrets.insert("token".into(), crate::secret::Secret::new("tok-typed"));
+        form.account.id.clone()
+    };
+    let mut call = f.app.form_call().expect("a call");
+    assert_eq!(get(&mut call, &id, &base, "/typed")["ok"]["status"], 200);
+    drop(call);
+    assert_eq!((crate::secrets::addon_secret_lookups("paper", &id, "token"), crate::secrets::addon_secret("paper", &id, "token")), (0, None));
+    // a saved account at another address, with a newly typed token: the typed token, for the typed address
+    f.app.edit_account(&addons, "paper", "f390old");
+    {
+        let form = f.app.form_mut().unwrap();
+        form.account.url.clone_from(&base);
+        form.secrets.insert("token".into(), crate::secret::Secret::new("tok-retyped"));
+    }
+    let mut call = f.app.form_call().expect("a call");
+    assert_eq!(get(&mut call, "f390old", &base, "/retyped")["ok"]["status"], 200);
+    drop(call);
+    assert_eq!(crate::secrets::addon_secret_lookups("paper", "f390old", "token"), 0, "the stored token of the old address was not read");
+    // a saved account at its own address and nothing typed: the stored token
+    f.app.edit_account(&addons, "paper", "f390same");
+    let mut call = f.app.form_call().expect("a call");
+    assert_eq!(get(&mut call, "f390same", &base, "/stored")["ok"]["status"], 200);
+    drop(call);
+    assert_eq!(crate::secrets::addon_secret_lookups("paper", "f390same", "token"), 1);
+    assert_eq!(server.join().unwrap().len(), 3);
+    assert_eq!(addons, before, "the settings were not touched");
+    assert!(!format!("{:?}", f.script.seen.lock().unwrap()).contains("tok-"), "the add-on never saw a token");
+}
+
+// spec: EXT-390, EXT-042
+#[test]
+fn ext_390_a_saved_account_whose_address_changed_and_a_new_account_without_a_token_start_nothing_and_say_why() {
+    let (mut f, addons) = call_fixture("form-nothing", "f390nothing", "https://helpdesk.example.com", "tok-stored");
+    let launched = |f: &Fixture| f.made.lock().unwrap().len();
+    let start = launched(&f);
+    // the address changed and no token typed
+    f.app.edit_account(&addons, "paper", "f390nothing");
+    f.app.form_mut().unwrap().account.url = "https://elsewhere.example.com".into();
+    f.app.press_action("check", || {});
+    assert_eq!(f.app.form().unwrap().action_state("check"), RowState::Said(Err("The address changed: type the token or password again.".to_string())));
+    // a new account without a token: the missing field is named
+    assert!(f.app.add_account("paper"));
+    f.app.form_mut().unwrap().account.url = "https://helpdesk.example.com".into();
+    f.app.press_action("check", || {});
+    assert_eq!(f.app.form().unwrap().action_state("check"), RowState::Said(Err("Token or password is required.".to_string())));
+    // a wrong address is told before anything starts
+    f.app.form_mut().unwrap().account.url = "not an address".into();
+    f.app.press_action("check", || {});
+    assert!(matches!(f.app.form().unwrap().action_state("check"), RowState::Said(Err(why)) if why.starts_with("The address")));
+    assert_eq!((launched(&f), f.script.seen(methods::INVOKE).len()), (start, 0), "no helper was launched and nothing was asked");
+}
+
+// spec: EXT-390, EXT-094
+#[test]
+fn ext_390_a_button_of_the_form_asks_a_helper_of_its_own_and_the_running_add_on_gets_nothing() {
+    let (mut f, addons) = call_fixture("form-own", "f390own", "https://helpdesk.example.com", "tok-stored");
+    assert!(f.app.add_account("paper"));
+    let id = {
+        let form = f.app.form_mut().unwrap();
+        form.account.url = "https://helpdesk.example.com".into();
+        form.secrets.insert("token".into(), crate::secret::Secret::new("tok-never-sent"));
+        form.account.id.clone()
+    };
+    f.app.press_action("check", || {});
+    assert!(matches!(answered(&mut f), RowState::Said(Ok(_))));
+    // the helper of the call got the invoke, with the account as the form holds it; the add-on that runs all the time was never started
+    let seen = f.script.seen(methods::INVOKE);
+    assert_eq!((seen.len(), seen[0]["action"].as_str(), seen[0]["account"].as_str()), (1, Some("check"), Some(id.as_str())), "{seen:?}");
+    assert!(f.app.hosts.is_empty() && f.app.status("paper").is_none(), "nothing went to the running add-on");
+    assert_eq!(f.made.lock().unwrap().len(), 1, "one helper, for the call");
+    // nothing about the account stays behind: not in the settings, not in the keyring, not in what the add-on got
+    assert_eq!(model::read(&addons, "paper").len(), 1);
+    assert!(crate::secrets::addon_secret("paper", &id, "token").is_none());
+    assert!(!format!("{:?}", f.script.seen.lock().unwrap()).contains("tok-never-sent"));
+    wait_for("the helper to end", || nothing_runs(&f));
+}
+
+// spec: EXT-390
+#[test]
+fn ext_390_a_button_pressed_twice_starts_no_second_call_and_a_closed_form_drops_the_answer() {
+    let (mut f, addons) = call_fixture("form-twice", "f390twice", "https://helpdesk.example.com", "tok-stored");
+    f.app.edit_account(&addons, "paper", "f390twice");
+    // the helper holds the call until it is let go
+    let (release, gate) = std::sync::mpsc::channel();
+    *f.script.gate.lock().unwrap() = Some(gate);
+    f.app.press_action("check", || {});
+    wait_for("the helper to get the call", || !f.script.seen(methods::INVOKE).is_empty());
+    let launched = f.made.lock().unwrap().len();
+    assert_eq!(f.app.form().unwrap().action_state("check"), RowState::Running);
+    f.app.press_action("check", || {});
+    assert_eq!((f.made.lock().unwrap().len(), f.script.seen(methods::INVOKE).len()), (launched, 1), "a second press while one runs starts nothing");
+    release.send(()).unwrap();
+    assert!(matches!(answered(&mut f), RowState::Said(Ok(_))));
+    wait_for("the helper to end", || nothing_runs(&f));
+    // a call that is running when the form is closed: its answer is dropped, also for the form that is opened next
+    let (release, gate) = std::sync::mpsc::channel();
+    *f.script.gate.lock().unwrap() = Some(gate);
+    f.app.press_action("check", || {});
+    wait_for("the helper to get the second call", || f.script.seen(methods::INVOKE).len() == 2);
+    f.app.close_form();
+    release.send(()).unwrap();
+    wait_for("the helper to end", || nothing_runs(&f));
+    f.app.edit_account(&addons, "paper", "f390twice");
+    assert!(!f.app.form_mut().unwrap().poll_calls());
+    assert_eq!(f.app.form().unwrap().action_state("check"), RowState::Idle);
+}
+
+// spec: EXT-390
+#[test]
+fn ext_390_an_add_on_that_is_off_or_not_installed_says_so_in_words_and_a_calendar_add_on_announces_what_it_needs() {
+    let (mut f, addons) = call_fixture("form-off", "f390off", "https://helpdesk.example.com", "tok-stored");
+    f.app.edit_account(&addons, "paper", "f390off");
+    f.app.tick(&[]);
+    f.app.press_action("check", || {});
+    assert_eq!(f.app.form().unwrap().action_state("check"), RowState::Said(Err("Paper is switched off: turn it on in Settings \u{2192} Add-ons".to_string())));
+    assert!(f.made.lock().unwrap().is_empty());
+    let calendar: shale_source_protocol::Manifest = serde_json::from_value(json!({"id": "caldav", "version": "0.1.0", "protocol": {"min": "1.0", "max": "1.1"}, "families": ["icalendar"]})).unwrap();
+    assert_eq!(super::accounts::form_needs(&calendar), ["item-versions", "item-write", "collection-discovery"]);
+    let other: shale_source_protocol::Manifest = serde_json::from_value(json!({"id": "zammad", "version": "0.1.0", "protocol": {"min": "1.0", "max": "1.1"}})).unwrap();
+    assert!(super::accounts::form_needs(&other).is_empty());
 }

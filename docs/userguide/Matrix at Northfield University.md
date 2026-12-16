@@ -97,7 +97,8 @@ are decrypted when they are saved and then lie in your vault as plain text.
 
 **Settings → Matrix → Sign out** ends this device at the server and removes the account from this
 computer. Element's list of sessions no longer shows the Shale session. (If the server cannot be reached,
-nothing is removed and **Forget locally** removes the account here only.)
+nothing is removed and **Forget locally** removes the account here only.) If messages of that account were not sent yet, Shale asks **Delete unsent messages?**
+first and says how many; they are deleted only after the sign-out worked.
 
 # Matrix in general
 

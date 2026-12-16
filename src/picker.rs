@@ -297,6 +297,15 @@ struct Frame<'a> {
     save: bool,
 }
 
+/// Why the list is empty: the search failed because of an error in Shale (CRASH-012), or nothing was found.
+fn empty_list_line(ui: &mut Ui, results: &Results) {
+    if results.failed() {
+        ui.label(RichText::new(crate::i18n::tr("search-failed-list")).color(theme::palette().link_missing).size(12.5));
+    } else if results.hits().is_empty() && results.is_made() {
+        ui.label(RichText::new("Nothing found").color(theme::palette().muted).size(12.5));
+    }
+}
+
 /// Draw the window: the field, the key hint and the source buttons are its header (NAV-049, they
 /// stay in view), the list scrolls below them. The list is made in the header, so that the
 /// counts of its buttons are those of the list below. `rendered`: the lines of notes are drawn
@@ -427,11 +436,7 @@ pub fn show(ctx: &Context, p: &mut Picker, data: &Ctx, worker: &mut SearchWorker
                     pick = Some(i);
                 }
             }
-            if p.results.failed() {
-                ui.label(RichText::new(crate::i18n::tr("search-failed-list")).color(theme::palette().link_missing).size(12.5));
-            } else if p.results.hits().is_empty() && p.results.is_made() {
-                ui.label(RichText::new("Nothing found").color(theme::palette().muted).size(12.5));
-            }
+            empty_list_line(ui, &p.results);
             out.pick = pick.map(|i| p.results.take(i));
             out.close = keys.esc;
         },

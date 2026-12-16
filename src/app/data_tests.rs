@@ -3,7 +3,7 @@
 
 use super::*;
 
-fn app_in(tag: &str, files: &[(&str, &[u8])]) -> (ShaleApp, test_dir::TestDir) {
+pub(super) fn app_in(tag: &str, files: &[(&str, &[u8])]) -> (ShaleApp, test_dir::TestDir) {
     let d = test_dir::TestDir::new(&format!("data-{tag}"));
     for (name, bytes) in files {
         let p = d.join(name);
@@ -26,7 +26,7 @@ fn names(d: &Path, prefix: &str) -> Vec<String> {
 }
 
 /// Type into the buffer the way the editor does: the text changes and the note is dirty.
-fn type_text(app: &mut ShaleApp, rel: &str, text: &str) {
+pub(super) fn type_text(app: &mut ShaleApp, rel: &str, text: &str) {
     let doc = app.notes.get_mut(Path::new(rel)).unwrap();
     doc.text = (text.to_string()).into();
     doc.dirty = true;
@@ -34,7 +34,7 @@ fn type_text(app: &mut ShaleApp, rel: &str, text: &str) {
     app.vault.as_mut().unwrap().set_note_text(Path::new(rel), text);
 }
 
-fn toasted(app: &ShaleApp, part: &str) -> bool {
+pub(super) fn toasted(app: &ShaleApp, part: &str) -> bool {
     app.toasts.iter().any(|(t, _)| t.contains(part))
 }
 
@@ -94,7 +94,9 @@ fn a_note_that_cannot_be_read_opens_read_only_and_is_never_overwritten() {
     assert!(v.notes[Path::new("Good.md")].unreadable.is_none());
     app.open(Path::new("Bad.md"), false);
     let doc = &app.notes[Path::new("Bad.md")];
-    assert!(doc.unreadable.as_deref().unwrap_or("").contains("Bad.md"), "the reason names the file: {:?}", doc.unreadable);
+    // the screen names the note; the reason says what is wrong and where, without the path of the file (#1487)
+    let why = doc.unreadable.as_deref().unwrap_or("");
+    assert!(why.contains("NUL character in line 1") && !why.contains("Bad.md"), "{:?}", doc.unreadable);
     assert_eq!(doc.text, "");
 
     // a keystroke that got into the buffer anyway, then autosave, then every other way to save
@@ -275,7 +277,7 @@ fn a_drawing_with_edits_over_an_outside_change_becomes_a_conflict_copy() {
 /// Make a folder read-only (`on`) or writable again. Only on Unix does that close the folder: a
 /// read-only folder on Windows still takes new files, so there this does nothing and the tests
 /// that need a closed folder skip themselves with a note (`locks_do_not_hold`).
-fn locked(dir: &Path, on: bool) {
+pub(super) fn locked(dir: &Path, on: bool) {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -286,7 +288,7 @@ fn locked(dir: &Path, on: bool) {
 }
 
 /// Can this process write into a read-only folder (running as root, for example)?
-fn locks_do_not_hold(d: &Path) -> bool {
+pub(super) fn locks_do_not_hold(d: &Path) -> bool {
     locked(d, true);
     let works = crate::fsutil::create_new(&d.join("probe.tmp"), b"x").is_ok();
     locked(d, false);
@@ -768,4 +770,79 @@ fn data_034_an_unsaved_text_survives_a_file_that_was_replaced_by_a_text_that_fai
     app.save_note(Path::new("N.md"));
     assert_eq!(read(&d, "N.md"), bad);
     assert!(app.notes[Path::new("N.md")].save_error.is_some());
+}
+
+// spec: DATA-008, #1487
+#[test]
+fn data_008_pasted_text_with_a_nul_is_replaced_in_the_hook_and_said_once() {
+    let (mut app, _d) = app_in("nul-paste", &[("N.md", b"base\n")]);
+    let ctx = egui::Context::default();
+    let mut raw = egui::RawInput {
+        events: vec![egui::Event::Paste("a\0b".into()), egui::Event::Paste("c\0\0d".into()), egui::Event::Text("e\0".into()), egui::Event::Ime(egui::ImeEvent::Commit("\0f".into())), egui::Event::Text("plain".into())],
+        ..Default::default()
+    };
+    // the break: in `raw_input_hook` take out the `replace_nul_in_input` call: the events keep their NUL characters, and nothing is said
+    eframe::App::raw_input_hook(&mut app, &ctx, &mut raw);
+    let texts: Vec<String> = raw
+        .events
+        .iter()
+        .map(|e| match e {
+            egui::Event::Paste(t) | egui::Event::Text(t) | egui::Event::Ime(egui::ImeEvent::Commit(t)) => t.clone(),
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    assert_eq!(texts, ["a\u{fffd}b", "c\u{fffd}\u{fffd}d", "e\u{fffd}", "\u{fffd}f", "plain"]);
+    assert_eq!(app.toasts.iter().filter(|(t, _)| t.contains("NUL character in the pasted text")).count(), 1, "two pastes say it once");
+    // typed and IME text is replaced without a message, and a paste without a NUL says nothing
+    let before = app.toasts.len();
+    raw.events = vec![egui::Event::Paste("fine".into()), egui::Event::Text("x\0".into())];
+    eframe::App::raw_input_hook(&mut app, &ctx, &mut raw);
+    assert_eq!(app.toasts.len(), before);
+}
+
+// spec: DATA-008, #1487
+#[test]
+fn data_008_an_open_note_that_becomes_unreadable_keeps_its_text_read_only_and_takes_the_file_when_it_is_readable_again() {
+    let utf16 = crate::encoding::Charset::encode_utf16("# Title\n\nhello there\n", true, false);
+    let (mut app, d) = app_in("nul-keeps", &[("N.md", b"words to keep\n"), ("E.md", b"edited\n"), ("Never.md", &utf16)]);
+    app.open(Path::new("N.md"), false);
+    app.open(Path::new("Never.md"), true);
+    // a note that was never loaded shows only the message
+    assert_eq!(app.notes[Path::new("Never.md")].kept, None);
+    // a clean buffer: the file becomes UTF-16 text without a mark
+    crate::fsutil::write_atomic(&d.join("N.md"), &utf16).unwrap();
+    app.rescan();
+    let doc = &app.notes[Path::new("N.md")];
+    assert!(doc.unreadable.is_some() && !doc.dirty);
+    // the break: in `NoteDoc::reload_dropping_edits` take out the `(Some(_), false) => self.kept = …` arm: the person's text is gone
+    assert_eq!(doc.kept.as_deref(), Some("words to keep\n"));
+    assert_eq!(doc.text, "", "the buffer's own text is empty, so nothing saves or indexes the kept text");
+    app.autosave();
+    app.flush_all();
+    app.save_note(Path::new("N.md"));
+    assert_eq!(std::fs::read(d.join("N.md")).unwrap(), utf16, "the file is never touched");
+    // a reload that leaves it unreadable, for another reason, keeps the text too
+    crate::fsutil::write_atomic(&d.join("N.md"), b"x\ny\0\n").unwrap();
+    app.rescan();
+    let doc = &app.notes[Path::new("N.md")];
+    assert_eq!(doc.kept.as_deref(), Some("words to keep\n"));
+    assert!(doc.unreadable.as_deref().is_some_and(|why| why.contains("line 2")), "{:?}", doc.unreadable);
+    // readable again: the buffer takes the file
+    crate::fsutil::write_atomic(&d.join("N.md"), b"now text\n").unwrap();
+    app.rescan();
+    let doc = &app.notes[Path::new("N.md")];
+    assert_eq!((doc.unreadable.clone(), doc.kept.clone(), doc.text.to_string()), (None, None, "now text\n".to_string()));
+
+    // a buffer with unsaved edits: the save is a conflict, the edits are in the copy and stay in the buffer, read-only
+    app.open(Path::new("E.md"), true);
+    type_text(&mut app, "E.md", "my unsaved edits\n");
+    crate::fsutil::write_atomic(&d.join("E.md"), &utf16).unwrap();
+    app.save_note(Path::new("E.md"));
+    let doc = &app.notes[Path::new("E.md")];
+    assert!(doc.unreadable.is_some() && !doc.dirty);
+    assert_eq!(doc.kept.as_deref(), Some("my unsaved edits\n"));
+    assert_eq!(std::fs::read(d.join("E.md")).unwrap(), utf16, "the file is untouched");
+    let copies = names(&d, "E (");
+    assert_eq!(copies.len(), 1, "{copies:?}");
+    assert_eq!(std::fs::read(d.join(&copies[0])).unwrap(), b"my unsaved edits\n", "the copy holds the edits");
 }

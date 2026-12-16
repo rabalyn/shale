@@ -346,7 +346,36 @@ fn check_outside_change(label: &str, root: &Path) {
     }
     // another device's atomic replace: a new inode, the same length
     fsutil::write_atomic(&w.0.join("N.md"), same_len("c").as_bytes()).unwrap();
-    assert_eq!(vault.rescan(), [rel.to_path_buf()], "{label}: an atomic replace of the same length is detected");
+    // The mount keeps the old modification time of the replaced file until its upload is done (measured: 13 of 40 replaces on rclone with the default
+    // write-back of 5 s showed the old time at once, and it was right after about the write-back time, 5 s; with 1 s after 1.2 s; with 0s never old). The
+    // size and the inode do not tell a replace of the same length either, so the scan finds it when the time is right, and not before: it is waited for,
+    // for a bound, and it must be found (#1425). The read gives the new bytes at once (see the checked save below).
+    let mut found = vault.rescan() == [rel.to_path_buf()];
+    if !found && label == SMB_FUSE_LABEL {
+        let waited = wait_until(20, "the scan finds the atomic replace of the same length", || {
+            found = vault.rescan() == [rel.to_path_buf()];
+            found
+        });
+        observe(label, &format!("the scan found the atomic replace of the same length after {} ms", waited.as_millis()));
+    }
+    assert!(found, "{label}: an atomic replace of the same length is detected");
+    // A checked save in exactly that window, whatever the scan has seen: it compares the BYTES with what it was based on, not the attributes of the
+    // mount. Another device replaces the note (the same length again), and our save, based on the old text, becomes a conflict copy: the other text
+    // stays, ours is in the copy.
+    let rel2 = Path::new("N2.md");
+    let Saved::Written(base2) = vault.save_checked(rel2, "known text\n", Stamp::of("")).unwrap() else { panic!("{label}") };
+    let known2 = fsutil::read_to_string(w.0.join("N2.md")).unwrap();
+    let theirs2 = format!("{}\n", "z".repeat(known2.len() - 1));
+    assert_eq!(theirs2.len(), known2.len());
+    fsutil::write_atomic(&w.0.join("N2.md"), theirs2.as_bytes()).unwrap();
+    match vault.save_checked(rel2, "ours, typed meanwhile\n", base2).unwrap() {
+        Saved::Conflict { copy, theirs } => {
+            assert_eq!(theirs.as_deref(), Ok(theirs2.as_str()), "{label}: the other text is what the file holds");
+            assert!(fsutil::read_to_string(w.0.join(&copy)).unwrap().contains("ours, typed meanwhile"), "{label}: ours is in the copy");
+        }
+        other => panic!("{label}: a checked save over a replace of the same length is a conflict, not {other:?}"),
+    }
+    assert_eq!(fsutil::read_to_string(w.0.join("N2.md")).unwrap(), theirs2, "{label}: the other text stays");
     // the modification time's granularity of this file system
     let ns: Vec<u32> = (0..3)
         .map(|i| {

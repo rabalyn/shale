@@ -612,7 +612,10 @@ group-insert-link = Den Link zur Gruppe einfügen
 group-insert-people = Alle Personen der Gruppe einfügen
 group-insert-none = In den Adressbüchern gibt es keine Gruppe
 palette-insert-group = Gruppe einfügen…
-group-update-failed = Die Gruppenlisten in den Notizen wurden nicht aktualisiert: { $why }
+group-update-failed = Die Gruppenlisten in den Notizen wurden nicht aktualisiert ({ $why }). Notizen: { $notes }. Ändere die Gruppe oder die Person noch einmal oder setze die Markierungen von Hand.
+group-update-more = und { $n } weitere
+group-update-left = Die Gruppenlisten in diesen Notizen von „{ $vault }“ wurden nicht aktualisiert: { $notes }. Ändere die Gruppe oder die Person noch einmal oder setze die Markierungen von Hand.
+group-leave-still-updating = Die Gruppenlisten in den Notizen werden noch aktualisiert, der Vault wird deshalb nicht verlassen. Versuche es noch einmal, wenn das fertig ist
 group-update-note-failed = Die Gruppenliste in „{ $name }“ konnte nicht aktualisiert werden: { $why }
 
 # Ein PDF in einer Notiz: Seiten, die die Grenzen eines Dokuments auslassen (PDF-048, #1277).
@@ -803,6 +806,8 @@ crash-try-again = Noch einmal versuchen
 crash-quit = Beenden
 crash-unclean = Shale wurde beim letzten Mal nicht ordentlich beendet. Ein Grund ist nicht bekannt: Das System kann es beendet haben, zum Beispiel weil der Speicher voll war.
 crash-old-running-maybe = Ein Shale hält deine Notizen noch fest, vielleicht das abgestürzte, das nicht beendet ist. Darum startet kein zweites Shale: zwei davon auf einem Vault könnten ihn beschädigen. Beende das alte im Task-Manager oder im Systemmonitor oder starte den Computer neu, dann versuche es noch einmal.
+update-old-running = Das alte Shale ist nach dem Update nicht beendet. Es hält deine Notizen noch fest, darum startet kein zweites Shale: zwei davon auf einem Vault könnten ihn beschädigen. Beende das alte im Task-Manager oder im Systemmonitor oder starte den Computer neu, dann versuche es noch einmal.
+update-old-running-maybe = Ein Shale hält deine Notizen noch fest, vielleicht das alte, das nach dem Update nicht beendet ist. Darum startet kein zweites Shale: zwei davon auf einem Vault könnten ihn beschädigen. Beende das alte im Task-Manager oder im Systemmonitor oder starte den Computer neu, dann versuche es noch einmal.
 crash-exec-failed = Das alte Shale ist beendet, aber Shale konnte sich nicht selbst neu starten: { $why }. Bitte starte Shale von Hand.
 job-failed-search = Die Suche ist wegen eines Fehlers in Shale fehlgeschlagen.
 job-failed-chat-accounts = Ein Befehl für ein Chat-Konto ist wegen eines Fehlers in Shale fehlgeschlagen.

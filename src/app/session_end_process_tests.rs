@@ -1,4 +1,4 @@
-//! The real signals (DATA-026, DATA-028, #1456): the test starts its own test program again as a child (`child` below, which does nothing without the
+//! The real signals (DATA-038, DATA-028, #1456): the test starts its own test program again as a child (`child` below, which does nothing without the
 //! variable), the child opens a window of the app on a vault in the parent's folder with unsaved text in a note, a drawing and a text file, installs the
 //! real handler and runs `logic` each time the window is woken. The parent sends a signal to exactly that child and looks at the files and at how the child ended.
 //! Nothing here depends on elapsed time: the parent waits for lines of the child, with a long guard against a hang. Without the fix there is no handler: a
@@ -212,27 +212,27 @@ fn saves_on(signal: libc::c_int, tag: &str) {
     child.ended_well();
 }
 
-// spec: DATA-026, DATA-028
+// spec: DATA-038, DATA-028
 #[test]
-fn data_026_a_sigterm_saves_a_note_a_drawing_and_a_text_file_and_the_program_ends_in_good_order() {
+fn data_038_a_sigterm_saves_a_note_a_drawing_and_a_text_file_and_the_program_ends_in_good_order() {
     saves_on(libc::SIGTERM, "session-end-term");
 }
 
-// spec: DATA-026, DATA-028
+// spec: DATA-038, DATA-028
 #[test]
-fn data_026_a_sighup_a_closed_terminal_saves_everything_too() {
+fn data_038_a_sighup_a_closed_terminal_saves_everything_too() {
     saves_on(libc::SIGHUP, "session-end-hup");
 }
 
-// spec: DATA-026, DATA-028
+// spec: DATA-038, DATA-028
 #[test]
-fn data_026_a_sigint_ctrl_c_saves_everything_too() {
+fn data_038_a_sigint_ctrl_c_saves_everything_too() {
     saves_on(libc::SIGINT, "session-end-int");
 }
 
-// spec: DATA-026
+// spec: DATA-038
 #[test]
-fn data_026_a_second_signal_during_the_saving_does_not_end_the_program() {
+fn data_038_a_second_signal_during_the_saving_does_not_end_the_program() {
     let dir = test_dir::TestDir::new("session-end-second");
     let (child, mut stdin, rx) = start("second", &dir, false);
     let r = ready(&rx);
@@ -246,7 +246,7 @@ fn data_026_a_second_signal_during_the_saving_does_not_end_the_program() {
     child.ended_well();
 }
 
-// spec: DATA-026, DATA-028, DATA-011
+// spec: DATA-038, DATA-028, DATA-011
 #[test]
 fn data_028_a_signal_while_the_vault_s_files_are_held_changes_nothing_in_the_vault_and_rescues_each_text_once() {
     let dir = test_dir::TestDir::new("session-end-held");
@@ -261,9 +261,9 @@ fn data_028_a_signal_while_the_vault_s_files_are_held_changes_nothing_in_the_vau
     child.ended_well();
 }
 
-// spec: DATA-026
+// spec: DATA-038
 #[test]
-fn data_026_a_sighup_that_was_ignored_at_the_start_stays_ignored() {
+fn data_038_a_sighup_that_was_ignored_at_the_start_stays_ignored() {
     let dir = test_dir::TestDir::new("session-end-ignored");
     let (child, mut stdin, rx) = start("ignored", &dir, true);
     line_with(&rx, "ready");

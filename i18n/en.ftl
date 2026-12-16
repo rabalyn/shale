@@ -613,7 +613,10 @@ group-insert-link = Insert the link to the group
 group-insert-people = Insert all its people
 group-insert-none = There is no group in the address books
 palette-insert-group = Insert group…
-group-update-failed = The group lists in the notes were not updated: { $why }
+group-update-failed = The group lists in the notes were not updated ({ $why }). Notes: { $notes }. Change the group or the person again, or add the markers by hand.
+group-update-more = and { $n } more
+group-update-left = The group lists in these notes of “{ $vault }” were not updated: { $notes }. Change the group or the person again, or add the markers by hand.
+group-leave-still-updating = The group lists in the notes are still being updated, so the vault is not left. Try again when that is done
 group-update-note-failed = Could not update the group list in “{ $name }”: { $why }
 
 # A PDF shown in a note: pages left out by the limits of one document (PDF-048, #1277).
@@ -804,6 +807,8 @@ crash-try-again = Try again
 crash-quit = Quit
 crash-unclean = Shale did not end properly last time. No reason is known: the system may have ended it, for example because memory ran out.
 crash-old-running-maybe = A Shale still holds your notes, perhaps the one that crashed, which has not ended. A second Shale does not start: two of them on one vault could damage it. End the old one in the task manager or the system monitor, or restart the computer, then try again.
+update-old-running = The old Shale has not ended after the update. It still holds your notes, so a second Shale does not start: two of them on one vault could damage it. End the old one in the task manager or the system monitor, or restart the computer, then try again.
+update-old-running-maybe = A Shale still holds your notes, perhaps the old one, which has not ended after the update. A second Shale does not start: two of them on one vault could damage it. End the old one in the task manager or the system monitor, or restart the computer, then try again.
 crash-exec-failed = The old Shale has ended, but Shale could not start itself again: { $why }. Please start Shale by hand.
 job-failed-search = The search failed because of an error in Shale.
 job-failed-chat-accounts = A command for a chat account failed because of an error in Shale.

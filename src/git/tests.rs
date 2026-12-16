@@ -525,9 +525,9 @@ fn data_019_the_whole_vault_checkout_gets_only_files_that_are_still_pointers_in_
     crate::fsutil::write_atomic(&dir.join("odd [1].mp3"), lfs::test_pointer(10).as_bytes()).unwrap();
     // `deleted.mp3` is listed by git but the person deleted it during the download
     let listed = "a.mp3\nedited.mp3\ndeleted.mp3\nodd [1].mp3\n\n";
-    assert_eq!(lfs::pointer_patterns(&dir, listed.lines()), ["a.mp3", "odd ?1?.mp3"]);
-    assert!(lfs::pointer_patterns(&dir, "edited.mp3\ndeleted.mp3\n".lines()).is_empty(), "nothing left: the caller makes no call");
-    let items: Vec<String> = ["aaaa", "bbbb", "cc", "dddddddddd"].iter().map(|s| s.to_string()).collect();
+    assert_eq!(lfs::pointer_patterns(&dir, listed.as_bytes()), ["a.mp3", "odd ?1?.mp3"]);
+    assert!(lfs::pointer_patterns(&dir, b"edited.mp3\ndeleted.mp3\n").is_empty(), "nothing left: the caller makes no call");
+    let items: Vec<OsString> = ["aaaa", "bbbb", "cc", "dddddddddd"].iter().map(|s| OsString::from(*s)).collect();
     assert_eq!(lfs::chunked(&items, 8), [&items[0..2], &items[2..3], &items[3..4]]);
     assert!(lfs::chunked(&[], 8).is_empty());
 }

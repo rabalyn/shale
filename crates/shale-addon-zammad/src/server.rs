@@ -169,7 +169,8 @@ impl Zammad {
         let vault = p.vault.as_deref().ok_or_else(|| RpcError::new(INVALID_PARAMS, "the request names no vault id"))?;
         let settings = p.record.as_ref().map(|r| settings_of(Some(r))).transpose()?.unwrap_or_default();
         let contacts = conn.has(feature::VAULT_FAMILIES);
-        let mut host = conn.session(None);
+        // (the key of the account's sync: a run and a retention of one account never overlap, and the host stops either with `tasks/cancel` when it leaves the vault, EXT-410)
+        let mut host = conn.session(Some(shale_source_protocol::sync_task_key(account)));
         let job = retention::Prune { account, vault, settings: &settings, months: p.months, action: &p.action, now: now(), contacts };
         let done = retention::prune(&mut host, &self.data_dir, &job).map_err(internal)?;
         match done.first_error {

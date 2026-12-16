@@ -994,6 +994,49 @@ fn book_023_a_comment_is_in_no_chapter_of_the_book_but_a_percent_sign_in_code_is
     }
 }
 
+// spec: PDF-051
+#[test]
+fn pdf_051_a_raw_tag_with_an_address_is_not_printed_in_a_chapter_of_the_book_and_the_warning_is_one_line_for_the_note() {
+    use crate::markdown::html_out_tests::{KEPT, NOTE, PRIVATE_BITS};
+    let files = [("Book/Book.md", "Intro words\n"), ("Book/One.md", NOTE), ("Book/Two.md", "# Two\n\nSecond <mark>markedword</mark> chapter\n")];
+    let (v, _d) = vault_with("pdf051", &files);
+    // (taking `markdown::export_prep::raw_html_out` out of `book_export::sections` prints every address)
+    let m = crate::pdf::book_export::export_book_made(&v, Path::new("Book"), &opts(), None).unwrap();
+    let t = crate::pdf::thesis_tests::drawn(&m.bytes);
+    for bit in PRIVATE_BITS {
+        assert!(!t.contains(bit), "{bit} is in the book: {t}");
+    }
+    for word in KEPT.iter().chain(&["markedword"]) {
+        assert!(t.contains(word), "{word} is not in the book: {t}");
+    }
+    let said: Vec<&String> = m.warnings.iter().filter(|w| w.contains("not a web address")).collect();
+    assert!(said.len() == 1 && said[0].contains("One.md") && said[0].contains("lines 3, 5, 7, 9"), "{:?}", m.warnings);
+    assert!(m.warnings.iter().all(|w| !w.contains("Private") && !w.contains("anna")), "{:?}", m.warnings);
+}
+
+// spec: EDIT-317
+#[test]
+fn edit_317_a_book_says_the_doubtful_comments_of_its_chapters_once() {
+    let files = [("Book/Book.md", "Intro\n"), ("Book/One.md", "# One\n\nFirst <!-- never closed\n\n%%ONESECRET%% x\n"), ("Book/Two.md", "# Two\n\nSecond chapter\n")];
+    let (v, _d) = vault_with("e317", &files);
+    let m = crate::pdf::book_export::export_book_made(&v, Path::new("Book"), &opts(), None).unwrap();
+    let said: Vec<&String> = m.warnings.iter().filter(|w| w.contains(", line ")).collect();
+    assert_eq!(said.len(), 1, "{:?}", m.warnings);
+    assert!(said[0].contains("One.md") && said[0].contains("line 3") && said[0].contains("never closed") && !said[0].contains("ONESECRET"), "{said:?}");
+    assert!(!crate::pdf::thesis_tests::drawn(&m.bytes).contains("ONESECRET"));
+}
+
+// spec: EDIT-316
+#[test]
+fn edit_316_no_comment_mark_pairs_across_the_notes_of_the_built_in_book() {
+    use crate::block_cuts_tests::cross_note::*;
+    let files = [("E.md", E), ("E2.md", E2), ("Book/Book.md", "Intro words\n"), ("Book/One.md", HOST_ONE), ("Book/Two.md", HOST_TWO)];
+    let (v, _d) = vault_with("e316", &files);
+    let m = crate::pdf::book_export::export_book_made(&v, Path::new("Book"), &opts(), None).unwrap();
+    let t = crate::pdf::thesis_tests::drawn(&m.bytes);
+    check("the built-in book", &|w| t.contains(w), &|w| t.contains(w));
+}
+
 // spec: BOOK-024
 #[test]
 fn book_024_the_built_in_book_lists_the_figures_and_tables_of_all_chapters_at_the_markers() {

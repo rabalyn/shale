@@ -9,9 +9,10 @@ use crate::app::muted;
 use crate::clickable::ComboBoxPointer;
 use crate::config::Config;
 use crate::keys::Action as KeyAction;
-use crate::mail::compose::{Confirm, Draft};
+use crate::mail::compose::{Confirm, Draft, PrivateChoice};
 use crate::mail::outbox::{DraftInfo, Item, State};
 use crate::mail::ui::MailView;
+use crate::markdown::private_count::{self, PrivateCount};
 use crate::theme;
 use eframe::egui::{self, Key, Modifiers, Pos2, Rect, RichText, Ui, UiBuilder, Vec2};
 use std::path::PathBuf;
@@ -19,6 +20,32 @@ use std::time::Instant;
 
 /// How long after the last keystroke the draft is saved (MAIL-130).
 pub const AUTOSAVE_AFTER: std::time::Duration = std::time::Duration::from_millis(1500);
+
+/// How many files of the vault the attach pickers list and search (MAIL-127, #1527). The picker filters the whole list again in
+/// every frame and `ensure_mail_vault` makes it again whenever the vault changes, so both would grow with the vault in the window's
+/// thread; a vault with more files says so in the picker instead (`VaultInfo::cut`).
+pub const VAULT_LIST_MAX: usize = 50_000;
+
+/// The first `max` of `files`, and whether there were more than that (`VaultInfo::cut`, #1527).
+pub fn listed(files: impl IntoIterator<Item = (String, bool)>, max: usize) -> (Vec<(String, bool)>, bool) {
+    let mut list: Vec<(String, bool)> = files.into_iter().take(max + 1).collect();
+    let cut = list.len() > max;
+    list.truncate(max);
+    (list, cut)
+}
+
+/// The line of the pickers for a vault with more files than they list: the number is `VAULT_LIST_MAX`, with a comma between the thousands.
+fn cut_note() -> String {
+    let digits = VAULT_LIST_MAX.to_string();
+    let mut number = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            number.push(',');
+        }
+        number.push(c);
+    }
+    format!("Only the first {number} files of this vault are searched. Any other file can be attached with a drag from the file list.")
+}
 
 /// What the mail view knows of the open vault, for attachments and for completing addresses.
 #[derive(Clone, Debug, Default)]
@@ -30,6 +57,8 @@ pub struct VaultInfo {
     pub books: Vec<String>,
     /// Vault paths and whether the file is a note.
     pub files: Vec<(String, bool)>,
+    /// The vault has more files than `files` holds (`VAULT_LIST_MAX`): the pickers say that only the first ones are searched.
+    pub cut: bool,
     /// Name and e-mail address of the people notes.
     pub people: Vec<(String, String)>,
 }
@@ -81,6 +110,13 @@ pub struct AttAlertState {
     pub dismissed: bool,
 }
 
+/// A copy of the open draft that is still in the folder of an account it was saved under before the sender was changed (MAIL-256).
+pub struct OldCopy {
+    pub account: String,
+    /// The line in `Compose::notes` that tells why it waits, so that it is told once and taken away when the copy is.
+    note: Option<String>,
+}
+
 pub struct Compose {
     pub draft: Draft,
     /// Counts every change the person made; 0 = untouched since it was opened.
@@ -89,7 +125,11 @@ pub struct Compose {
     pub saved_rev: Option<u64>,
     /// The account folder the draft files are in now (it changes when the sender does).
     pub saved_account: Option<String>,
+    /// The copies under the accounts the draft was saved under before, that wait to be put away until the draft under `saved_account` is whole (MAIL-256).
+    pub old_copies: Vec<OldCopy>,
     pub last_edit: Option<Instant>,
+    /// Since when something is unsaved and what failed: the limit of the autosave and its waits after a failure (MAIL-130, #1458)
+    pub retry: crate::scheduler::Retry,
     pub error: Option<String>,
     pub ask: Option<Ask>,
     /// Attachments that could not be read back from a saved draft, and the like.
@@ -116,6 +156,19 @@ pub struct Compose {
     pub keys_running: bool,
     /// Where the window and the text of the body were drawn last: what a file dragged from the file list lands on (MAIL-246)
     pub drop_areas: Option<crate::file_drag::ComposeAreas>,
+    /// What the notes among the attachments hold of comments and own versions, counted once for each attachment (by its bytes, `Arc::ptr_eq`), not for each
+    /// frame (MAIL-127, #1482): the count of [`crate::markdown::private_count`], or `None` when the text cannot be read
+    private: Vec<(std::sync::Arc<Vec<u8>>, Option<PrivateCount>)>,
+    /// The notes from disk (a chosen file or a typed path) that hold comments or versions of the person's own and wait for the answer to what is attached of
+    /// them (MAIL-253, #1491). They are no attachments of the draft, so a saved draft never holds an undecided file. While there is one, the mail cannot be sent or closed.
+    pub disk_asks: Vec<Box<crate::mail::disk_note::Question>>,
+    /// Files came while the mail was being signed or encrypted and stopped that job (MAIL-253): its error says so instead of "Cancelled.".
+    pub stopped_by_files: bool,
+}
+
+/// Whether an attachment is a note by its name: `.md`, any case.
+pub(crate) fn is_note_name(name: &str) -> bool {
+    name.len() >= 3 && name.get(name.len() - 3..).is_some_and(|e| e.eq_ignore_ascii_case(".md"))
 }
 
 impl Compose {
@@ -125,7 +178,9 @@ impl Compose {
             rev: 0,
             saved_rev: None,
             saved_account: None,
+            old_copies: vec![],
             last_edit: None,
+            retry: Default::default(),
             error: None,
             ask: None,
             notes: vec![],
@@ -144,7 +199,52 @@ impl Compose {
             keys_wanted: None,
             keys_running: false,
             drop_areas: None,
+            private: vec![],
+            disk_asks: vec![],
+            stopped_by_files: false,
         }
+    }
+
+    /// Count what the notes among the attachments of the draft **as they are now** hold (MAIL-127, #1482): the bytes that go out, whichever way they came
+    /// (Attach note, the vault, a drop, a path, a draft opened again, a forwarded mail). An attachment whose bytes were counted before is not counted again,
+    /// and one that is gone is forgotten.
+    pub fn refresh_private(&mut self) {
+        let mut old = std::mem::take(&mut self.private);
+        let mut now: Vec<(std::sync::Arc<Vec<u8>>, Option<PrivateCount>)> = vec![];
+        for a in self.draft.attachments.iter().filter(|a| is_note_name(&a.name)) {
+            if now.iter().any(|(d, _)| std::sync::Arc::ptr_eq(d, &a.data)) {
+                continue;
+            }
+            let seen = match old.iter().position(|(d, _)| std::sync::Arc::ptr_eq(d, &a.data)) {
+                Some(i) => old.swap_remove(i).1,
+                // an unreadable text stays as it is (a warning only, MAIL-127, #1486); never silent, never the text
+                None => crate::mail::compose::note_text_for_count(&a.data).ok().map(|text| private_count::count(&text)),
+            };
+            now.push((a.data.clone(), seen));
+        }
+        self.private = now;
+    }
+
+    /// One line for each note among the attachments that holds a comment or an own version (or a mark in doubt): `Plan.md: This note holds …`. Never the text.
+    /// A note from disk that the person decided about says what was chosen (MAIL-253): "attached without 2 comments and 1 version of your own" only while the bytes
+    /// really hold none, "the whole note is attached, with …" for the whole note; in every other case the normal warning. Call [`Compose::refresh_private`] first.
+    pub fn private_notices(&self) -> Vec<String> {
+        let line = |a: &crate::mail::compose::Att| {
+            let seen = &self.private.iter().find(|(d, _)| std::sync::Arc::ptr_eq(d, &a.data))?.1;
+            let words = match (seen, a.choice) {
+                (None, _) => Some("Shale could not check this note for comments and versions of your own. It is sent as it is.".to_string()),
+                (Some(c), Some(PrivateChoice::Stripped { comments, versions })) if c.comments == 0 && c.versions == 0 && c.doubt.is_none() => private_count::phrase(comments, versions).map(|l| format!("attached without {l}.")),
+                (Some(c), Some(PrivateChoice::Whole)) if c.doubt.is_none() => private_count::phrase(c.comments, c.versions).map(|l| format!("the whole note is attached, with {l}.")),
+                (Some(c), _) => c.words(),
+            };
+            words.map(|w| format!("{}: {w}", a.name))
+        };
+        self.draft.attachments.iter().filter(|a| is_note_name(&a.name)).filter_map(line).collect()
+    }
+
+    /// The words that stop sending and closing while a note from disk waits for its answer (MAIL-253), `None` when none does.
+    pub fn undecided_words(&self) -> Option<String> {
+        self.disk_asks.first().map(|q| format!("Decide first what is attached of “{}”.", q.name()))
     }
 
     /// What the key lookup is about: the standard and the addresses.
@@ -162,9 +262,85 @@ impl Compose {
         c
     }
 
+    /// The draft is on disk under `account` now (MAIL-256). The account it was saved under before holds an old copy that waits to be put away (nothing is
+    /// forgotten when the sender is changed several times); the account it is under now holds none, also when it was an old copy before (the sender was changed back).
+    pub fn saved_under(&mut self, account: &str) {
+        if let Some(prev) = self.saved_account.replace(account.to_string()) {
+            if prev != account && !self.old_copies.iter().any(|o| o.account == prev) {
+                self.old_copies.push(OldCopy { account: prev, note: None });
+            }
+        }
+        let notes = &mut self.notes;
+        self.old_copies.retain(|o| {
+            if o.account != account {
+                return true;
+            }
+            if let Some(n) = &o.note {
+                notes.retain(|x| x != n);
+            }
+            false
+        });
+    }
+
+    /// Every account folder an old copy of the draft may be in (the ones that wait, and the one it was last saved under when that is not `except`).
+    pub fn old_accounts(&self, except: &str) -> Vec<String> {
+        let mut out: Vec<String> = self.old_copies.iter().map(|o| o.account.clone()).collect();
+        if let Some(a) = self.saved_account.clone() {
+            if !out.contains(&a) {
+                out.push(a);
+            }
+        }
+        out.retain(|a| a != except);
+        out
+    }
+
+    /// Look at the old copies again (MAIL-256): each one is put away when the draft under `saved_account` is whole, checked on disk. One that is not put away
+    /// stays, and the window says why once (a line in `notes`, as long as the reason is the same); the line goes when the copy does. Cheap when no copy waits.
+    /// `titles` holds the names of the accounts that the words use (the account id when one is not in it); the state keeps the ids.
+    pub fn settle_old_copies(&mut self, ob: &crate::mail::outbox::Outbox, date: &str, titles: &std::collections::HashMap<String, String>) {
+        if self.old_copies.is_empty() {
+            return;
+        }
+        let Some(here) = self.saved_account.clone() else { return };
+        let title = |id: &str| titles.get(id).cloned().unwrap_or_else(|| id.to_string());
+        let id = self.draft.id.clone();
+        let mut waiting = vec![];
+        for mut o in std::mem::take(&mut self.old_copies) {
+            let words = match ob.retire_draft(&o.account, &here, &id, date) {
+                Ok(crate::mail::outbox::Retired::Done) => None,
+                Ok(crate::mail::outbox::Retired::Kept(names)) => {
+                    let list = names.iter().map(|n| format!("“{n}”")).collect::<Vec<_>>().join(", ");
+                    Some(format!(
+                        "The attachment {list} could not be read, so it is not in the saved draft under “{}”. The old draft stays as it is under “{}”. Attach the file again or remove it, and the old draft is put away.",
+                        title(&here),
+                        title(&o.account)
+                    ))
+                }
+                Err(e) => Some(format!(
+                    "The old draft under “{}” could not be moved to the trash: {e}. Shale tries again at the next save. Until then it, or a part of it, may still be in the folder {}.",
+                    title(&o.account),
+                    ob.drafts_folder(&o.account).display()
+                )),
+            };
+            if o.note != words {
+                if let Some(n) = o.note.take() {
+                    self.notes.retain(|x| *x != n);
+                }
+                if let Some(w) = &words {
+                    self.notes.push(w.clone());
+                }
+                o.note = words.clone();
+            }
+            if words.is_some() {
+                waiting.push(o);
+            }
+        }
+        self.old_copies = waiting;
+    }
+
     pub fn touch(&mut self) {
         self.rev += 1;
-        self.last_edit = Some(Instant::now());
+        self.last_edit = Some(crate::scheduler::now());
         self.error = None;
     }
 
@@ -177,6 +353,16 @@ impl Compose {
     /// Changes that are not on disk.
     pub fn unsaved(&self) -> bool {
         self.saved_rev != Some(self.rev) && (self.rev > 0 || self.saved_rev.is_some())
+    }
+
+    /// Is the draft due for the autosave at `now`? It has changes that are not on disk, no question is open over it, no send has begun
+    /// (the mail is on its way to the outbox: a draft saved now would come back as a stale one), and either 1.5 s have passed since the
+    /// last change or 5 s since the first change that is not saved, whichever is first; after a failed save later, by the waits of
+    /// [`crate::scheduler::backoff`] (MAIL-130, #1458). Looks at the draft first, so that "since when" is known.
+    pub fn autosave_due(&mut self, now: Instant) -> bool {
+        let last = self.last_edit.unwrap_or(now);
+        self.retry.look(self.unsaved(), last);
+        self.unsaved() && self.ask.is_none() && self.crypting.is_none() && now >= self.retry.due(last, AUTOSAVE_AFTER, crate::app::autosave_limit())
     }
 
     pub fn add_attachment(&mut self, a: crate::mail::compose::Att) -> Result<(), String> {
@@ -262,6 +448,32 @@ pub struct ComposeOut {
     pub account: Option<String>,
     /// Stop the signing or encrypting that is going on.
     pub cancel_crypt: bool,
+    /// The answer to a question about a note from disk (MAIL-253): its place in `Compose::disk_asks` and what was chosen.
+    pub disk_answer: Option<(usize, DiskAnswer)>,
+    /// Esc, the ✕ or "Do not attach any of them": leave out every note that still waits.
+    pub disk_cancel_all: bool,
+}
+
+/// What one click decides about a note from disk that holds comments or versions of the person's own (MAIL-253).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DiskAnswer {
+    Stripped,
+    Whole,
+    Cancel,
+}
+
+/// The Send button: disabled while a question is open or the mail is asked about, with the reason on hover (MAIL-253).
+fn send_button(ui: &mut Ui, c: &Compose, asking: bool, rects: &mut Vec<(String, Rect)>, out: &mut ComposeOut) {
+    let undecided = c.undecided_words();
+    let r = ui.add_enabled(!asking && undecided.is_none(), egui::Button::new(RichText::new("Send").strong()));
+    rec(rects, "mail:compose:send", &r);
+    let r = match undecided {
+        Some(words) => r.on_disabled_hover_text(words),
+        None => r.on_hover_text("Send (Ctrl+Enter). The mail waits in the outbox for a few seconds, so you can still take it back."),
+    };
+    if r.clicked() {
+        out.send = true;
+    }
 }
 
 /// The Sign / Encrypt toggles, the standard and the key found for every recipient (MAIL-192, MAIL-193). Only the local keyrings
@@ -341,6 +553,48 @@ fn security_row(ui: &mut Ui, c: &mut Compose, acct: Option<&crate::config::MailA
     }
 }
 
+/// The error, the notes, the private notices and the alerts of missing attachments above the fields of the compose view (MAIL-127, MAIL-216, MAIL-217).
+fn compose_notices(ui: &mut Ui, c: &mut Compose, rects: &mut Vec<(String, Rect)>, out: &mut ComposeOut) {
+    if let Some(e) = &c.error {
+        ui.label(RichText::new(e.as_str()).color(theme::palette().link_missing));
+    }
+    for n in &c.notes {
+        ui.label(RichText::new(n.as_str()).size(12.5).color(theme::palette().link_missing));
+    }
+    // the comments and own versions of a note that goes out as a file: said, from the attachments as they are now (MAIL-127, #1482)
+    c.refresh_private();
+    for (i, n) in c.private_notices().iter().enumerate() {
+        let r = ui.label(RichText::new(n.as_str()).size(12.5).color(theme::palette().warn));
+        rec(rects, format!("mail:compose:att-private:{i}"), &r);
+    }
+    // an attachment that a cut-off replacement left missing (MAIL-216, MAIL-217)
+    for (i, al) in c.att_alerts.iter().enumerate() {
+        if al.dismissed {
+            continue;
+        }
+        ui.label(RichText::new(al.alert.message()).size(12.5).color(theme::palette().link_missing));
+        ui.horizontal(|ui| {
+            if al.alert.trash_present {
+                let r = ui.small_button("Restore the old file");
+                rec(rects, format!("mail:compose:att-restore:{i}"), &r);
+                if r.clicked() {
+                    out.att_restore = Some(al.alert.file.clone());
+                }
+            }
+            let r = ui.small_button("Remove the attachment");
+            rec(rects, format!("mail:compose:att-alert-remove:{i}"), &r);
+            if r.clicked() {
+                out.att_remove_missing = Some(al.alert.file.clone());
+            }
+            let r = ui.small_button("Dismiss");
+            rec(rects, format!("mail:compose:att-dismiss:{i}"), &r);
+            if r.clicked() {
+                out.att_dismiss = Some(al.alert.file.clone());
+            }
+        });
+    }
+}
+
 impl MailView {
     /// Draw the compose view into `body` (replacing the three panes). Returns what was asked for.
     pub fn compose_view(&mut self, ui: &mut Ui, cfg: &Config, body: Rect, rects: &mut Vec<(String, Rect)>) -> ComposeOut {
@@ -358,6 +612,9 @@ impl MailView {
         if esc {
             if asking {
                 out.cancel_ask = true;
+            } else if self.compose.as_ref().is_some_and(|c| !c.disk_asks.is_empty()) {
+                // the question about a note from disk: Esc leaves it out (MAIL-253)
+                out.disk_cancel_all = true;
             } else if self.compose.as_ref().is_some_and(|c| c.picker.is_some()) {
                 if let Some(c) = self.compose.as_mut() {
                     c.picker = None;
@@ -373,6 +630,8 @@ impl MailView {
         let consent = self.consent;
         let acct = self.compose.as_ref().and_then(|c| cfg.mail_accounts.iter().find(|a| a.id == c.draft.account)).cloned();
         let accounts: Vec<(String, String)> = cfg.mail_accounts.iter().map(|a| (a.id.clone(), if a.name.is_empty() { a.host.clone() } else { a.name.clone() })).collect();
+        // the account of a draft that is not in the settings: it is named as such in From, never as the first account (MAIL-255)
+        let away_title = self.compose.as_ref().filter(|c| !accounts.iter().any(|a| a.0 == c.draft.account)).map(|c| format!("Not in the settings: {}", self.account_title(&c.draft.account)));
         let have_vault = self.vault.is_some();
         let Some(c) = self.compose.as_mut() else { return out };
         ui.painter().line_segment([body.left_top(), body.right_top()], egui::Stroke::new(1.0, theme::palette().border));
@@ -380,11 +639,7 @@ impl MailView {
             ui.set_clip_rect(body.intersect(ui.clip_rect()));
             let mut touched = false;
             ui.horizontal(|ui| {
-                let r = ui.add_enabled(!asking, egui::Button::new(RichText::new("Send").strong()));
-                rec(rects, "mail:compose:send", &r);
-                if r.on_hover_text("Send (Ctrl+Enter). The mail waits in the outbox for a few seconds, so you can still take it back.").clicked() {
-                    out.send = true;
-                }
+                send_button(ui, c, asking, rects, &mut out);
                 let r = ui.add_enabled(!asking, egui::Button::new("Save draft"));
                 rec(rects, "mail:compose:save", &r);
                 if r.on_hover_text("Drafts are also saved by themselves after a pause").clicked() {
@@ -413,38 +668,7 @@ impl MailView {
                 };
                 crate::theme::hint(ui, status);
             });
-            if let Some(e) = &c.error {
-                ui.label(RichText::new(e.as_str()).color(theme::palette().link_missing));
-            }
-            for n in &c.notes {
-                ui.label(RichText::new(n.as_str()).size(12.5).color(theme::palette().link_missing));
-            }
-            // an attachment that a cut-off replacement left missing (MAIL-216, MAIL-217)
-            for (i, al) in c.att_alerts.iter().enumerate() {
-                if al.dismissed {
-                    continue;
-                }
-                ui.label(RichText::new(al.alert.message()).size(12.5).color(theme::palette().link_missing));
-                ui.horizontal(|ui| {
-                    if al.alert.trash_present {
-                        let r = ui.small_button("Restore the old file");
-                        rec(rects, format!("mail:compose:att-restore:{i}"), &r);
-                        if r.clicked() {
-                            out.att_restore = Some(al.alert.file.clone());
-                        }
-                    }
-                    let r = ui.small_button("Remove the attachment");
-                    rec(rects, format!("mail:compose:att-alert-remove:{i}"), &r);
-                    if r.clicked() {
-                        out.att_remove_missing = Some(al.alert.file.clone());
-                    }
-                    let r = ui.small_button("Dismiss");
-                    rec(rects, format!("mail:compose:att-dismiss:{i}"), &r);
-                    if r.clicked() {
-                        out.att_dismiss = Some(al.alert.file.clone());
-                    }
-                });
-            }
+            compose_notices(ui, c, rects, &mut out);
             ui.add_space(4.0);
             // nothing is editable while GnuPG works: what is signed is what was typed
             ui.add_enabled_ui(!crypting, |ui| {
@@ -458,8 +682,8 @@ impl MailView {
                             if c.draft.from_name.is_empty() { String::new() } else { format!("{} ", c.draft.from_name) },
                             if c.draft.from_addr.is_empty() { "(no address: see the account settings)".to_string() } else { format!("<{}>", c.draft.from_addr) }
                         );
-                        if accounts.len() > 1 {
-                            let cur = accounts.iter().find(|a| a.0 == c.draft.account).map(|a| a.1.clone()).unwrap_or_default();
+                        if accounts.len() > 1 || (away_title.is_some() && !accounts.is_empty()) {
+                            let cur = accounts.iter().find(|a| a.0 == c.draft.account).map(|a| a.1.clone()).or_else(|| away_title.clone()).unwrap_or_default();
                             let r = egui::ComboBox::from_id_salt("mail-compose-account").selected_text(format!("{cur}  ·  {from}")).show_pointer(ui, |ui| {
                                 for (id, name) in &accounts {
                                     let r = ui.selectable_label(&c.draft.account == id, name.clone());
@@ -570,9 +794,10 @@ impl MailView {
                     let h = ui.available_height().max(240.0);
                     // (as `add_sized` does it, but with the text box's output: its text and where it was laid out)
                     let size = Vec2::new(ui.available_width(), h);
+                    // (while a note from disk waits for its answer Tab leaves the text of the mail, so that it reaches the buttons of the question, MAIL-253)
                     let shown = ui
                         .allocate_ui_with_layout(size, egui::Layout::centered_and_justified(ui.layout().main_dir()), |ui| {
-                            egui::TextEdit::multiline(&mut c.draft.body).id(field_id(Field::Body)).desired_width(f32::INFINITY).lock_focus(true).show(ui)
+                            egui::TextEdit::multiline(&mut c.draft.body).id(field_id(Field::Body)).desired_width(f32::INFINITY).lock_focus(c.disk_asks.is_empty()).show(ui)
                         })
                         .inner;
                     let r = shown.response;
@@ -724,6 +949,7 @@ impl MailView {
                 out.cancel_ask = true;
             }
         }
+        disk_window(ctx, c, rects, out);
         if let (Some(p), Some(v)) = (c.picker.as_mut(), vault) {
             let mut close = false;
             let title = if p.notes_only { "Attach a note" } else { "Attach a file from the vault" };
@@ -743,6 +969,9 @@ impl MailView {
                 if hits.is_empty() {
                     ui.label(muted("Nothing matches."));
                 }
+                if v.cut {
+                    ui.label(muted(cut_note()));
+                }
                 if ui.button("Cancel").clicked() {
                     close = true;
                 }
@@ -752,6 +981,96 @@ impl MailView {
                 c.picker = None;
             }
         }
+    }
+}
+
+/// The window of the questions about notes from disk (MAIL-253): one section for each, one click decides a file.
+fn disk_window(ctx: &egui::Context, c: &Compose, rects: &mut Vec<(String, Rect)>, out: &mut ComposeOut) {
+    if c.disk_asks.is_empty() {
+        return;
+    }
+    let enabled = c.crypting.is_none();
+    let mut answer = None;
+    let mut all = false;
+    let asks = &c.disk_asks;
+    // (the title holds no text of the note, nor its name)
+    let resp = crate::dialog::Dialog::new("compose-disk-note", "What should go with this note?").width(520.0).non_modal().show(ctx, |ui| {
+        for (i, q) in asks.iter().enumerate() {
+            if i > 0 {
+                ui.separator();
+            }
+            ui.push_id(("mail-disk-note", i), |ui| disk_question(ui, i, q, enabled, asks.len() > 1, rects, &mut answer));
+        }
+        if asks.len() > 1 {
+            ui.separator();
+            let r = ui.add_enabled(enabled, egui::Button::new("Do not attach any of them"));
+            rec(rects, "mail:compose:disk:cancel-all", &r);
+            if r.clicked() {
+                all = true;
+            }
+        }
+    });
+    // the ✕ in the title bar: leave out what is open, as Esc
+    if all || resp.should_close() {
+        out.disk_cancel_all = true;
+    } else {
+        out.disk_answer = answer;
+    }
+}
+
+/// One note from disk that waits for its answer: its name, what it holds (kind, lines and text of each part, the text cut when it is very long), why no copy
+/// without the parts is offered, and the buttons. No widget holds the text in its id or its key (MAIL-253).
+fn disk_question(ui: &mut Ui, i: usize, q: &crate::mail::disk_note::Question, enabled: bool, many: bool, rects: &mut Vec<(String, Rect)>, answer: &mut Option<(usize, DiskAnswer)>) {
+    use crate::mail::disk_note::{part_label, shown_text, Offer};
+    ui.label(RichText::new(q.name()).strong().color(theme::palette().text));
+    if let Some(summary) = q.summary() {
+        crate::theme::prose(ui, muted(summary).size(12.5));
+    }
+    if let Some(words) = q.doubt_words() {
+        crate::theme::prose(ui, RichText::new(words).size(12.5).color(theme::palette().warn));
+    }
+    let (listed, rest) = q.listed();
+    if !listed.is_empty() {
+        egui::ScrollArea::vertical().id_salt("mail-disk-parts").max_height(220.0).auto_shrink([false, true]).show(ui, |ui| {
+            for p in listed {
+                ui.label(RichText::new(part_label(p)).strong().size(12.0));
+                let (text, more) = shown_text(p);
+                ui.add(egui::Label::new(RichText::new(text).monospace().size(12.5)).wrap());
+                if more > 0 {
+                    crate::theme::hint(ui, format!("… and {more} more characters that are not shown here."));
+                }
+            }
+            if rest > 0 {
+                crate::theme::hint(ui, format!("… and {rest} more parts that are not listed here."));
+            }
+        });
+    }
+    if let Some(reason) = q.reason() {
+        crate::theme::prose(ui, muted(reason).size(12.5));
+    }
+    ui.add_space(4.0);
+    ui.horizontal_wrapped(|ui| {
+        if matches!(q.offer, Offer::Stripped(_)) {
+            let r = ui.add_enabled(enabled, egui::Button::new(RichText::new("Attach without them").strong()));
+            rec(rects, format!("mail:compose:disk:{i}:strip"), &r);
+            if r.on_hover_text("Attach a copy of the note without its comments and versions of your own. The file on your disk is not changed.").clicked() {
+                *answer = Some((i, DiskAnswer::Stripped));
+            }
+        }
+        let r = ui.add_enabled(enabled, egui::Button::new("Attach the whole note"));
+        rec(rects, format!("mail:compose:disk:{i}:whole"), &r);
+        let whole_tip = if q.parts.is_empty() { "Attach the note as it is" } else { "Attach the note as it is: the parts listed above go to the recipient with it" };
+        if r.on_hover_text(whole_tip).clicked() {
+            *answer = Some((i, DiskAnswer::Whole));
+        }
+        let r = ui.add_enabled(enabled, egui::Button::new(if many { "Do not attach" } else { "Cancel" }));
+        rec(rects, format!("mail:compose:disk:{i}:cancel"), &r);
+        if r.clicked() {
+            *answer = Some((i, DiskAnswer::Cancel));
+        }
+    });
+    if let Some(e) = &q.error {
+        ui.label(RichText::new(e.as_str()).size(12.5).color(theme::palette().link_missing));
     }
 }
 
@@ -818,7 +1137,9 @@ impl MailView {
                     ui.label(RichText::new(format!("Drafts  ·  {}", self.account_title(&account))).size(13.0).color(theme::palette().muted));
                 });
                 let list: Vec<DraftInfo> = self.local_drafts.iter().filter(|d| d.account == account).cloned().collect();
-                if list.is_empty() {
+                let damage = self.damage_line("drafts", &account);
+                damage_label(ui, damage.as_deref());
+                if list.is_empty() && damage.is_none() {
                     ui.horizontal(|ui| {
                         ui.add_space(10.0);
                         ui.label(muted("No drafts."));
@@ -857,7 +1178,9 @@ impl MailView {
                     ui.label(RichText::new(format!("Outbox  ·  {}", self.account_title(&account))).size(13.0).color(theme::palette().muted));
                 });
                 let list: Vec<Item> = self.local_items.iter().filter(|i| i.account == account).cloned().collect();
-                if list.is_empty() {
+                let damage = self.damage_line("outbox", &account);
+                damage_label(ui, damage.as_deref());
+                if list.is_empty() && damage.is_none() {
                     ui.horizontal(|ui| {
                         ui.add_space(10.0);
                         ui.label(muted("Nothing waits to be sent."));
@@ -866,11 +1189,13 @@ impl MailView {
                 for (i, it) in list.iter().enumerate() {
                     let selected = self.outbox_sel.as_ref() == Some(&(it.account.clone(), it.id.clone()));
                     let state = match it.state {
+                        State::Queued if self.waits_for_person(it) => "waits for you: not sent".to_string(),
                         State::Queued => wait_text(it.send_after, now),
                         s => s.label().to_string(),
                     };
                     let color = match it.state {
                         State::Failed | State::Unsure => theme::palette().link_missing,
+                        State::Queued if self.waits_for_person(it) => theme::palette().link_missing,
                         _ => theme::palette().text,
                     };
                     let r = ui.add(
@@ -909,7 +1234,12 @@ impl MailView {
             ui.add_space(6.0);
             match it.state {
                 State::Queued => {
-                    ui.label(RichText::new(format!("Waiting: {}.", wait_text(it.send_after, now))).color(theme::palette().text));
+                    if self.waits_for_person(&it) {
+                        ui.label(RichText::new("This mail waits for you.").size(15.0).color(theme::palette().link_missing));
+                        crate::theme::prose(ui, muted("It is not sent by itself: its mail account is not in Shale's settings, or Shale could not mark it as waiting yet. Take it back into the editor to change it."));
+                    } else {
+                        ui.label(RichText::new(format!("Waiting: {}.", wait_text(it.send_after, now))).color(theme::palette().text));
+                    }
                     let r = self.key_button(ui, "Undo send", KeyAction::MAIL_UNDO_SEND);
                     rec(rects, "mail:outbox:undo", &r);
                     if r.on_hover_text(self.tip("Take the mail back into the editor", KeyAction::MAIL_UNDO_SEND)).clicked() {
@@ -930,15 +1260,19 @@ impl MailView {
                 State::Failed => {
                     ui.label(RichText::new("This mail was not sent.").size(15.0).color(theme::palette().link_missing));
                     crate::theme::prose(ui, muted(it.error.clone().unwrap_or_default()));
+                    let away = self.is_away(&it.account);
                     ui.horizontal_wrapped(|ui| {
                         for (k, label, slot, action, tip) in [
                             ("mail:outbox:retry", "Retry", 0, KeyAction::MAIL_RETRY, self.tip("Send the mail again", KeyAction::MAIL_RETRY)),
                             ("mail:outbox:edit", "Edit", 1, KeyAction::MAIL_EDIT, self.tip("Take the mail back into the editor", KeyAction::MAIL_EDIT)),
                             ("mail:outbox:discard", "Discard", 2, KeyAction::MAIL_DELETE, self.tip("Remove this mail from the outbox", KeyAction::MAIL_DELETE)),
                         ] {
-                            let r = self.key_button(ui, label, action);
+                            // Retry is off for an account that is not in the settings, with the reason (MAIL-255)
+                            let off = away && slot == 0;
+                            let r = ui.add_enabled_ui(!off, |ui| self.key_button(ui, label, action)).inner;
                             rec(rects, k, &r);
-                            if r.on_hover_text(tip).clicked() {
+                            let r = if off { r.on_disabled_hover_text(crate::mail::ui::AWAY_NO_SEND) } else { r.on_hover_text(tip) };
+                            if r.clicked() {
                                 match slot {
                                     0 => out.retry = Some(key.clone()),
                                     1 => out.edit = Some(key.clone()),
@@ -949,28 +1283,7 @@ impl MailView {
                     });
                 }
                 State::Unsure => {
-                    ui.label(RichText::new("This mail may have been sent.").size(15.0).color(theme::palette().link_missing));
-                    ui.label(RichText::new("Shale does not know whether the server received it: the connection ended before the server answered. Check your Sent folder (on the server or in another program). If it is there, discard this entry; if it is not, send it again.").color(theme::palette().text));
-                    if let Some(e) = &it.error {
-                        crate::theme::hint(ui, e.clone());
-                    }
-                    ui.horizontal_wrapped(|ui| {
-                        for (k, label, slot, action, tip) in [
-                            ("mail:outbox:send-again", "Send again", 0, KeyAction::MAIL_RETRY, self.tip("Send the mail again, after you looked in Sent", KeyAction::MAIL_RETRY)),
-                            ("mail:outbox:edit", "Edit", 1, KeyAction::MAIL_EDIT, self.tip("Take the mail back into the editor", KeyAction::MAIL_EDIT)),
-                            ("mail:outbox:discard", "Discard", 2, KeyAction::MAIL_DELETE, self.tip("Remove this mail from the outbox", KeyAction::MAIL_DELETE)),
-                        ] {
-                            let r = self.key_button(ui, label, action);
-                            rec(rects, k, &r);
-                            if r.on_hover_text(tip).clicked() {
-                                match slot {
-                                    0 => out.send_again = Some(key.clone()),
-                                    1 => out.edit = Some(key.clone()),
-                                    _ => out.discard = Some(key.clone()),
-                                }
-                            }
-                        }
-                    });
+                    self.outbox_unsure(ui, &it, &key, rects, out);
                 }
                 State::Undone => {
                     ui.label(muted("Taken back."));
@@ -982,18 +1295,64 @@ impl MailView {
         });
     }
 
-    fn account_title(&self, id: &str) -> String {
-        self.account_names.get(id).cloned().unwrap_or_else(|| id.to_string())
+    /// The detail of an outbox entry whose sending ended without an answer: what is not known, and Send again, Edit and Discard.
+    fn outbox_unsure(&self, ui: &mut Ui, it: &Item, key: &(String, String), rects: &mut Vec<(String, Rect)>, out: &mut LocalOut) {
+        ui.label(RichText::new("This mail may have been sent.").size(15.0).color(theme::palette().link_missing));
+        ui.label(RichText::new("Shale does not know whether the server received it: the connection ended before the server answered. Check your Sent folder (on the server or in another program). If it is there, discard this entry; if it is not, send it again.").color(theme::palette().text));
+        if let Some(e) = &it.error {
+            crate::theme::hint(ui, e.clone());
+        }
+        let away = self.is_away(&it.account);
+        ui.horizontal_wrapped(|ui| {
+            for (k, label, slot, action, tip) in [
+                ("mail:outbox:send-again", "Send again", 0, KeyAction::MAIL_RETRY, self.tip("Send the mail again, after you looked in Sent", KeyAction::MAIL_RETRY)),
+                ("mail:outbox:edit", "Edit", 1, KeyAction::MAIL_EDIT, self.tip("Take the mail back into the editor", KeyAction::MAIL_EDIT)),
+                ("mail:outbox:discard", "Discard", 2, KeyAction::MAIL_DELETE, self.tip("Remove this mail from the outbox", KeyAction::MAIL_DELETE)),
+            ] {
+                let off = away && slot == 0;
+                let r = ui.add_enabled_ui(!off, |ui| self.key_button(ui, label, action)).inner;
+                rec(rects, k, &r);
+                let r = if off { r.on_disabled_hover_text(crate::mail::ui::AWAY_NO_SEND) } else { r.on_hover_text(tip) };
+                if r.clicked() {
+                    match slot {
+                        0 => out.send_again = Some(key.clone()),
+                        1 => out.edit = Some(key.clone()),
+                        _ => out.discard = Some(key.clone()),
+                    }
+                }
+            }
+        });
+    }
+
+    /// The name of an account for the lists: its name in the settings (as seen in this run), else the sender address of one of its mails or
+    /// drafts (an account that is not in the settings, MAIL-255), else its id.
+    pub(crate) fn account_title(&self, id: &str) -> String {
+        if let Some(n) = self.account_names.get(id) {
+            return n.clone();
+        }
+        let from = self.local_items.iter().find(|i| i.account == id).map(|i| i.from.clone()).or_else(|| self.local_drafts.iter().find(|d| d.account == id).map(|d| d.from.clone()));
+        from.filter(|f| !f.trim().is_empty()).unwrap_or_else(|| id.to_string())
     }
 }
 
 /// A strip above the panes while a mail waits in the outbox: the countdown and Undo (MAIL-134).
-pub fn queued_text(items: &[Item], now: i64) -> Option<(String, String, String)> {
+/// A mail that waits for the person (its account is not in the settings) is not in it: it is not sent, so no countdown promises it (MAIL-255).
+pub fn queued_text(items: &[Item], now: i64, waits_for_person: impl Fn(&Item) -> bool) -> Option<(String, String, String)> {
     items
         .iter()
-        .filter(|i| i.state == State::Queued && i.send_after > now)
+        .filter(|i| i.state == State::Queued && i.send_after > now && !waits_for_person(i))
         .max_by_key(|i| i.created)
         .map(|i| (i.account.clone(), i.id.clone(), format!("“{}” will be sent {}.", if i.subject.trim().is_empty() { "(no subject)" } else { i.subject.as_str() }, wait_text(i.send_after, now).replace("sent ", ""))))
+}
+
+/// The line above a list for what cannot be read (#1516): plain text in the warning colour, wrapped and selectable, so the path can be copied.
+/// It offers nothing that deletes, moves, repairs or sends.
+fn damage_label(ui: &mut Ui, words: Option<&str>) {
+    let Some(words) = words else { return };
+    ui.horizontal_wrapped(|ui| {
+        ui.add_space(10.0);
+        ui.add(egui::Label::new(RichText::new(words).size(13.0).color(theme::palette().link_missing)).wrap().selectable(true));
+    });
 }
 
 /// A colour for the unsure and failed entries of the folder list.
@@ -1004,6 +1363,28 @@ pub fn attention(items: &[Item], account: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // spec: MAIL-127, #1527
+    // Take `take(max + 1)` back to `take(max)` in `listed` and a list of exactly `max + 1` files is not told to be cut: this fails.
+    #[test]
+    fn mail_127_the_vault_list_is_cut_only_above_its_limit() {
+        let files = |n: usize| (0..n).map(|i| (format!("f{i}.md"), true));
+        let (list, cut) = listed(files(3), 3);
+        assert_eq!((list.len(), cut), (3, false), "a vault of exactly the limit is not cut");
+        let (list, cut) = listed(files(4), 3);
+        assert_eq!((list.len(), cut), (3, true), "one file more is cut");
+        assert_eq!(list.last().map(|f| f.0.as_str()), Some("f2.md"), "the first files are kept");
+        let (list, cut) = listed(files(0), 3);
+        assert_eq!((list.len(), cut), (0, false));
+    }
+
+    // spec: MAIL-127, #1527
+    // Take the comma grouping out of `cut_note` and the line says "50000": this fails.
+    #[test]
+    fn mail_127_the_line_of_a_cut_list_names_the_limit() {
+        assert_eq!(VAULT_LIST_MAX, 50_000);
+        assert!(cut_note().starts_with("Only the first 50,000 files of this vault are searched."), "{}", cut_note());
+    }
 
     // spec: MAIL-128
     #[test]

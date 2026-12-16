@@ -491,6 +491,8 @@ struct Cli {
     without_tabs: bool,
     /// `--after-crash <start of the crashed run>`: started by the crash window's "Start again"; waits for the old Shale like `--restarted`, but hands nothing to a Shale that crashed (CRASH-007)
     after_crash: Option<Option<u64>>,
+    /// `--after-update <start of the run that updated>`: given by an update's "Restart now" after `--restarted`, so the new Shale can tell the old one from another Shale (UPD-019, #1494)
+    after_update: Option<u64>,
 }
 
 /// The result of reading the command line.
@@ -529,6 +531,7 @@ fn read_args(args: impl IntoIterator<Item = String>) -> Result<Parsed, String> {
         restarted: false,
         without_tabs: false,
         after_crash: None,
+        after_update: None,
     };
     let mut args = args.into_iter();
     while let Some(opt) = args.next() {
@@ -552,6 +555,10 @@ fn read_args(args: impl IntoIterator<Item = String>) -> Result<Parsed, String> {
             "--after-crash" => {
                 let v = value()?;
                 cli.after_crash = Some(if v == "unknown" { None } else { Some(v.parse::<u64>().map_err(|_| format!("--after-crash needs the start of the crashed run in seconds since 1970, or unknown, not {v}"))?) });
+            }
+            "--after-update" => {
+                let v = value()?;
+                cli.after_update = Some(v.parse::<u64>().map_err(|_| format!("--after-update needs the start of the run that updated in seconds since 1970, not {v}"))?);
             }
             "--vault" => cli.vault = Some(PathBuf::from(value()?)),
             "--view" => cli.view = Some(value()?),
@@ -582,6 +589,13 @@ fn read_args(args: impl IntoIterator<Item = String>) -> Result<Parsed, String> {
             },
         }
     }
+    check_together(&cli)?;
+    script::parse(cli.keys.as_deref().unwrap_or("")).map_err(|e| format!("--keys: {e}"))?;
+    Ok(Parsed::Run(Box::new(cli)))
+}
+
+/// The options that do not go together, or go only with another one.
+fn check_together(cli: &Cli) -> Result<(), String> {
     if cli.screenshot.is_some() && cli.record.is_some() {
         return Err("--screenshot and --record are two modes; use one of them".into());
     }
@@ -606,8 +620,7 @@ fn read_args(args: impl IntoIterator<Item = String>) -> Result<Parsed, String> {
     if cli.dev && (cli.screenshot.is_some() || cli.record.is_some()) {
         return Err("--dev is for a normal window, not --screenshot or --record (--events writes the log of a script run)".into());
     }
-    script::parse(cli.keys.as_deref().unwrap_or("")).map_err(|e| format!("--keys: {e}"))?;
-    Ok(Parsed::Run(Box::new(cli)))
+    Ok(())
 }
 
 /// What a run adds to the app besides its options: the files and switches of the testing aids and of `--dev`.
@@ -706,17 +719,18 @@ fn main() -> eframe::Result {
     }
     // the commands and helpers that never open a window (askpass, Matrix, the crash window, the command line)
     windowless_modes();
-    let Cli { screenshot, record, vault, view, keys, size, result, events, events_content, replay, overlay_keys, record_limit, dev, dev_content, restarted, without_tabs, after_crash } = match parse_args(std::env::args().skip(1)) {
-        Parsed::Run(cli) => *cli,
-        Parsed::Help => {
-            println!("{USAGE}");
-            return Ok(());
-        }
-        Parsed::Bad(message) => {
-            eprintln!("shale: {message}\n{USAGE}");
-            std::process::exit(2);
-        }
-    };
+    let Cli { screenshot, record, vault, view, keys, size, result, events, events_content, replay, overlay_keys, record_limit, dev, dev_content, restarted, without_tabs, after_crash, after_update } =
+        match parse_args(std::env::args().skip(1)) {
+            Parsed::Run(cli) => *cli,
+            Parsed::Help => {
+                println!("{USAGE}");
+                return Ok(());
+            }
+            Parsed::Bad(message) => {
+                eprintln!("shale: {message}\n{USAGE}");
+                std::process::exit(2);
+            }
+        };
 
     // a log to replay is read first: another format or version ends the run before a window opens (DEV-147)
     let (replay, keys) = read_replay(replay.as_deref(), keys);
@@ -732,14 +746,10 @@ fn main() -> eframe::Result {
 
     // Not for screenshots: they use their own temporary folders and may run beside the real app. A script run of the UI
     // tests that asks for it (SHALE_SCRIPT_INSTANCE=1, in the fence's profile of its own) is the one exception (DEV-103).
-    let start = match (after_crash, restarted) {
-        (Some(started), _) => instance::Start::AfterCrash { started },
-        (None, true) => instance::Start::AfterUpdate,
-        (None, false) => instance::Start::Normal,
-    };
+    let start = start_of(after_crash, restarted, after_update);
     let (_instance_lock, handover) = claim_instance(screenshot.is_none() || script_live::keeps_instance(true, keys.is_some()), start, vault.as_slice());
 
-    // the system ending the session (logout, shutdown, kill, a closed terminal) is heard in a window run only, never in a script or picture run (DATA-026)
+    // the system ending the session (logout, shutdown, kill, a closed terminal) is heard in a window run only, never in a script or picture run (DATA-038)
     let windowed = screenshot.is_none();
     if windowed {
         session_end::install();
@@ -880,8 +890,18 @@ fn windowless_modes() {
     }
 }
 
+/// How this start came about, from its options: `--after-crash` wins over `--restarted` and `--after-update`; a bare `--restarted` is a start after an update whose old run
+/// is not known (an older Shale started it).
+fn start_of(after_crash: Option<Option<u64>>, restarted: bool, after_update: Option<u64>) -> instance::Start {
+    match (after_crash, restarted || after_update.is_some()) {
+        (Some(started), _) => instance::Start::AfterCrash { started },
+        (None, true) => instance::Start::AfterUpdate { started: after_update },
+        (None, false) => instance::Start::Normal,
+    }
+}
+
 /// Takes the lock of the single instance when `wanted` and starts the hand-over socket; a second start hands its folders `vault` to the running Shale and ends
-/// (DATA-015). A start after an update waits for the old Shale to let go of the lock (UPD-019). A start from the crash window waits too, but hands nothing to the
+/// (DATA-015). A start after an update waits for the old Shale to let go of the lock (UPD-019) and, when it does not, hands nothing to it either (#1494). A start from the crash window waits too, but hands nothing to the
 /// Shale that crashed, and when it does not let go says so in a window with "Try again" (CRASH-007). What each kind does is `instance::decide`.
 fn claim_instance(wanted: bool, start: instance::Start, vault: &[PathBuf]) -> (Option<fsutil::FileLock>, Option<instance::Handover>) {
     // (before anything else of the start: the run's start time is the one a crash report and `shale/hello` tell)
@@ -892,10 +912,7 @@ fn claim_instance(wanted: bool, start: instance::Start, vault: &[PathBuf]) -> (O
     }
     let dir = instance::default_dir();
     let claim = instance::claim(&dir, start.wait());
-    let step = instance::decide(instance::Found::from(&claim), start, || match start {
-        instance::Start::AfterCrash { started: Some(started) } => instance::who_holds(&dir, started),
-        _ => instance::Who::Other,
-    });
+    let step = instance::decide(instance::Found::from(&claim), start, || start.old().map_or(instance::Who::Other, |old| instance::who_holds(&dir, old)));
     // DATA-015: the running Shale takes the folder or file and comes forward
     let hand_over_and_end = || -> Option<fsutil::FileLock> {
         if instance::hand_over(&dir, vault) {
@@ -919,7 +936,7 @@ fn claim_instance(wanted: bool, start: instance::Start, vault: &[PathBuf]) -> (O
             eprintln!("Shale could not check whether it is already running ({e}); starting anyway.");
             None
         }
-        (_, instance::Step::StillRunning(_)) => match instance::wait_for_old(&dir, if let instance::Start::AfterCrash { started } = start { started } else { None }) {
+        (_, instance::Step::StillRunning(old, pid)) => match instance::wait_for_old(&dir, old, pid) {
             // Linux: winit allows one event loop per process and the wait made it, so Shale starts itself again (`instance::go_on_after_wait`); elsewhere it goes on here
             #[cfg(target_os = "linux")]
             instance::Waited::Got(lock) => instance::go_on_after_wait(lock),
@@ -1093,6 +1110,40 @@ mod tests {
         assert!(c.restarted && c.vault == Some(PathBuf::from("/v")), "the vault folder is not eaten by the flag");
     }
 
+    // spec: UPD-019
+    #[test]
+    fn upd_019_after_update_is_an_option_with_the_start_of_the_run_that_updated() {
+        assert_eq!(cli(parse(&[])).after_update, None);
+        let c = cli(parse(&["--restarted", "--after-update", "1765900000", "--without-tabs", "--vault", "/v"]));
+        assert_eq!((c.after_update, c.restarted, c.without_tabs, c.vault), (Some(1_765_900_000), true, true, Some(PathBuf::from("/v"))));
+        // the strictness of `--after-crash`: a number of seconds, nothing else (there is no "unknown": the old Shale always knows its start)
+        for bad in [&["--after-update"][..], &["--after-update", "soon"], &["--after-update", "-1"], &["--after-update", "unknown"]] {
+            assert!(matches!(parse(bad), Parsed::Bad(_)), "{bad:?}");
+        }
+        // the kind of start: a bare `--restarted` does not know the old run, `--after-crash` wins when both are given
+        let start = |args: &[&str]| {
+            let c = cli(parse(args));
+            start_of(c.after_crash, c.restarted, c.after_update)
+        };
+        assert_eq!(start(&[]), instance::Start::Normal);
+        assert_eq!(start(&["--restarted"]), instance::Start::AfterUpdate { started: None });
+        assert_eq!(start(&["--restarted", "--after-update", "77"]), instance::Start::AfterUpdate { started: Some(77) });
+        assert_eq!(start(&["--restarted", "--after-update", "77", "--after-crash", "88"]), instance::Start::AfterCrash { started: Some(88) });
+        assert_eq!(start(&["--restarted", "--after-update", "77", "--after-crash", "unknown"]), instance::Start::AfterCrash { started: None });
+    }
+
+    // spec: UPD-019
+    #[test]
+    fn upd_019_the_arguments_after_the_wait_of_an_update_parse_as_a_normal_start() {
+        let original = ["--restarted", "--after-update", "1765900000", "--without-tabs", "--view", "--after-update", "--vault", "/v"];
+        let before = cli(parse(&original));
+        assert!(before.restarted && before.after_update == Some(1_765_900_000), "the start after an update");
+        let after: Vec<String> = instance::args_after_wait(original.iter().map(std::ffi::OsString::from)).into_iter().map(|a| a.into_string().unwrap()).collect();
+        let c = cli(parse_args(after));
+        assert_eq!((c.restarted, c.after_update, c.after_crash), (false, None, None), "a normal start: it never waits in a window");
+        assert_eq!((c.without_tabs, c.view, c.vault), (before.without_tabs, before.view, before.vault), "everything else is as it was: the value `--after-update` of `--view` too");
+    }
+
     // spec: BUILD-019 (#85: an old build skipped --size and opened "1360x840" as a new vault)
     #[test]
     fn an_unknown_option_is_an_error_not_a_vault() {
@@ -1219,7 +1270,8 @@ mod tests {
                 dev_content: false,
                 restarted: false,
                 without_tabs: false,
-                after_crash: None
+                after_crash: None,
+                after_update: None
             }
         );
     }
@@ -1247,7 +1299,8 @@ mod tests {
                 dev_content: false,
                 restarted: false,
                 without_tabs: false,
-                after_crash: None
+                after_crash: None,
+                after_update: None
             }
         );
     }

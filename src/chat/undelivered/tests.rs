@@ -6,8 +6,10 @@ use crate::chat::rooms::room;
 use crate::chat::state::testing::entry;
 use crate::chat::state::{ChatState, QuitAnswer};
 use crate::chat::{ChatCommand, ChatSource, ChatUpdate, Encryption, Outgoing, RoomDiff, RoomKind, RoomSummary};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use test_dir::TestDir;
+
+mod waiting;
 
 /// A source the test drives: the messages it was given (each with whether the file was on disk at that moment), and the updates to give back.
 #[derive(Clone)]
@@ -352,8 +354,21 @@ fn chat_565_a_confirmation_that_never_comes_does_not_hold_back_the_later_message
 fn chat_565_the_writer_keeps_the_newest_messages_that_the_reader_accepts() {
     let dir = TestDir::new("chat-565-limits");
     let mut u = Undelivered::new(dir.path().join(FILE_NAME));
-    u.settle();
-    let entry_of = |text: String| Entry { account: "acct".into(), room: "!r".into(), thread: None, text, edit: None, reply: None, encrypted: true, may_have_been_sent: true, body: String::new(), frozen: false };
+    let entry_of = |text: String| Entry {
+        account: "acct".into(),
+        room: "!r".into(),
+        thread: None,
+        text,
+        edit: None,
+        reply: None,
+        encrypted: true,
+        may_have_been_sent: true,
+        user: None,
+        room_name: None,
+        withheld: false,
+        body: String::new(),
+        frozen: false,
+    };
     let many: Vec<Entry> = (0..600).map(|i| entry_of(format!("m{i}"))).collect();
     u.write(&many).unwrap();
     let list = kept(&dir).unwrap();

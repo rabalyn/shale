@@ -6,6 +6,7 @@
 //! the add-on knows whether the note was found; the add-on's retention runs on its own thread. Both name a family (EXT-112): none means the
 //! main one, an unknown one is refused with `-32602` naming the declared ones.
 
+use super::binding::{Binding, STALE_REQUEST};
 use super::folders::AccountFolders;
 use crate::addons::layout_note::Families;
 use crate::addons::retire::Retirer;
@@ -17,7 +18,7 @@ use shale_source_protocol::{VaultList, VaultListed, VaultRetire, VaultRetired};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 /// How long a retirement waits for the vault's lock (a sync, a save) before it answers an error that the add-on can repeat (SYNC-013, #1390).
@@ -37,6 +38,9 @@ pub struct VaultService {
     tree: Mutex<TreeLock>,
     /// The source folders are being moved (ADDON-028): a retirement answers an error that the add-on can repeat.
     paused: AtomicBool,
+    /// The binding of the services to this vault (EXT-410); none for a service that is used on its own. A retirement that waited for the vault's lock
+    /// and finds the binding changed when it has it changes nothing.
+    binding: OnceLock<Arc<Binding>>,
 }
 
 fn invalid(why: impl Into<String>) -> RpcError {
@@ -50,12 +54,31 @@ fn failed(why: impl Into<String>) -> RpcError {
 impl VaultService {
     /// `addons_folder` is the vault's addons folder setting and `folders` the folders of the accounts below it (EXT-038).
     pub fn new(root: &Path, addons_folder: &str, folders: Arc<AccountFolders>, families: Families) -> Arc<VaultService> {
-        Arc::new(VaultService { root: root.to_path_buf(), addons_folder: addons_folder.to_string(), folders, families, retirers: Mutex::new(HashMap::new()), tree: Mutex::new(TreeLock::default()), paused: AtomicBool::new(false) })
+        Arc::new(VaultService {
+            root: root.to_path_buf(),
+            addons_folder: addons_folder.to_string(),
+            folders,
+            families,
+            retirers: Mutex::new(HashMap::new()),
+            tree: Mutex::new(TreeLock::default()),
+            paused: AtomicBool::new(false),
+            binding: OnceLock::new(),
+        })
     }
 
     /// The source folders are being moved, or were moved by a newer Shale: nothing is retired until it goes on (ADDON-028, #1389).
     pub fn set_paused(&self, paused: bool) {
         self.paused.store(paused, Ordering::SeqCst);
+    }
+
+    /// The binding these services belong to (EXT-410), set once by the services of the app before the first request.
+    pub fn set_binding(&self, binding: Arc<Binding>) {
+        let _ = self.binding.set(binding);
+    }
+
+    /// The number of the binding now: none for a service that has no binding, 0 when it is closed.
+    fn number(&self) -> Option<u64> {
+        self.binding.get().map(|b| b.number())
     }
 
     /// The vault's lock of the window, which a retirement holds while it moves, trashes or rewrites notes.
@@ -94,7 +117,20 @@ impl VaultService {
         listed.map_err(|_| failed("a note could not be read because of an error in Shale, so the list is not given"))?.map_err(failed)
     }
 
+    /// A retirement. Its vault is the one of the binding it was asked of: a binding that is closed refuses it at once, and [`VaultService::retire_at`]
+    /// looks again when it has the vault's lock (EXT-410).
     pub fn retire(&self, params: &Value) -> Result<VaultRetired, RpcError> {
+        let at = self.number();
+        if at == Some(0) {
+            return Err(failed(STALE_REQUEST));
+        }
+        self.retire_at(params, at)
+    }
+
+    /// [`VaultService::retire`] for the binding that had number `at` when the request came in. The retirement may wait for the vault's lock for a long time
+    /// (a sync or a save holds it), and the vault may be switched meanwhile: it is refused, and nothing is changed, when the number is another one by the
+    /// time it has the lock (EXT-410, EXT-118).
+    fn retire_at(&self, params: &Value, at: Option<u64>) -> Result<VaultRetired, RpcError> {
         let r: VaultRetire = serde_json::from_value(params.clone()).map_err(|e| invalid(e.to_string()))?;
         r.validate().map_err(|e| invalid(e.to_string()))?;
         if self.paused.load(Ordering::SeqCst) {
@@ -103,6 +139,9 @@ impl VaultService {
         let tree = self.tree.lock().unwrap_or_else(|e| e.into_inner()).clone();
         // (the whole carrying out, the keeping of shared files, the trash and the replace, is inside one hold: no save lands in between)
         let _held = tree.hold_for(TREE_WAIT).ok_or_else(|| failed("the vault's files are being changed (a sync or a save): nothing was changed, try again in a moment"))?;
+        if self.number() != at {
+            return Err(failed(STALE_REQUEST));
+        }
         self.with_retirer(&r.account, r.family.as_deref(), |ret| ret.retire(&r))?.map_err(failed)
     }
 }
@@ -112,7 +151,7 @@ mod tests {
     use super::*;
     use crate::addons::layout_note::zammad_fixture::item;
     use crate::addons::layout_note::zammad_layout;
-    use crate::extension::services::propose::{Grant, Propose};
+    use crate::extension::services::propose::{Grant, Outcome, Propose};
     use crate::vault::Vault;
     use serde_json::json;
 
@@ -161,6 +200,35 @@ mod tests {
         assert_eq!(list(&json!({"account": "Work"})).unwrap()["notes"], json!([]));
     }
 
+    // spec: DATA-034, EXT-102
+    #[test]
+    fn data_034_a_panic_while_one_note_is_read_is_an_error_for_the_whole_list_and_never_a_list_without_it() {
+        let (s, d) = service("panic");
+        let mut v = Vault::open(&d).unwrap();
+        let propose = Propose::with_layout("zammad", "Zammad", zammad_layout(), None, 1000).unwrap();
+        propose.set_grant(Grant { folders: vec!["addons".into()] });
+        for id in [7, 8] {
+            propose.propose(&json!({"account": "Work", "id": id.to_string(), "layout": item(id, "Printer")})).unwrap();
+        }
+        let out = propose.apply(&mut v, "addons");
+        let Outcome::Layout { path, .. } = &out[0] else { panic!("{out:?}") };
+        let all = || s.list(&json!({"account": "Work"})).map(|l| l.notes.len());
+        assert_eq!(all().unwrap(), 2);
+        // the front matter of one note makes the reading fail; the text of the panic holds the text of the note
+        let good = std::fs::read_to_string(d.join(path)).unwrap();
+        let bad = good.replacen("---\n", &format!("---\nremark: \"SECRET {}\"\n", crate::vault::PANIC_MARKER), 1);
+        assert_ne!(good, bad);
+        std::fs::write(d.join(path), &bad).unwrap();
+        // the break: in `list` call `r.list(&l)` without `catch_job`: the panic goes through the handler of the request
+        let refused = all().unwrap_err();
+        assert_eq!(refused.code, INTERNAL_ERROR);
+        assert!(refused.message.contains("error in Shale") && !refused.message.contains("SECRET"), "{refused:?}");
+        assert_eq!(std::fs::read_to_string(d.join(path)).unwrap(), bad);
+        // the same service lists again when the note reads
+        std::fs::write(d.join(path), &good).unwrap();
+        assert_eq!(all().unwrap(), 2);
+    }
+
     // spec: ADDON-028, ADDON-040
     #[test]
     fn addon_028_a_retirement_waits_while_the_source_folders_move_and_nothing_is_changed() {
@@ -202,5 +270,34 @@ mod tests {
         assert_eq!(s.list(&json!({"account": "Work"})).unwrap().notes.len(), 1);
         assert_eq!(s.retire(&json!({"account": "Work", "id": "7", "family": "contact", "mode": "trash"})).unwrap(), VaultRetired { found: false });
         assert_eq!(s.retire(&json!({"account": "Work", "id": "7", "mode": "trash"})).unwrap(), VaultRetired { found: true });
+    }
+
+    // spec: EXT-410
+    #[test]
+    fn ext_410_a_retirement_that_has_the_lock_after_the_vault_was_switched_changes_nothing() {
+        use crate::extension::services::binding::Works;
+        let (s, d) = service("switched");
+        let mut v = Vault::open(&d).unwrap();
+        let propose = Propose::with_layout("zammad", "Zammad", zammad_layout(), None, 1000).unwrap();
+        propose.set_grant(Grant { folders: vec!["addons".into()] });
+        propose.propose(&json!({"account": "Work", "id": "7", "layout": item(7, "Printer")})).unwrap();
+        propose.apply(&mut v, "addons");
+        let works = Works::default();
+        let binding = Arc::new(Binding::default());
+        works.open(&binding);
+        s.set_binding(Arc::clone(&binding));
+        let params = json!({"account": "Work", "id": "7", "mode": "trash"});
+        let at = s.number();
+        assert!(at.is_some_and(|n| n > 0));
+        // another vault is bound while the retirement waits for the lock: when it has it, the number is another one
+        works.open(&binding);
+        let refused = s.retire_at(&params, at).unwrap_err();
+        assert_eq!((refused.code, refused.message.as_str()), (INTERNAL_ERROR, STALE_REQUEST));
+        assert_eq!(s.list(&json!({"account": "Work"})).unwrap().notes.len(), 1, "the note is where it was");
+        // a binding that is closed refuses at once; a retirement that is asked of the bound one goes through
+        binding.close();
+        assert_eq!(s.retire(&params).unwrap_err().message, STALE_REQUEST);
+        works.open(&binding);
+        assert_eq!(s.retire(&params).unwrap(), VaultRetired { found: true });
     }
 }

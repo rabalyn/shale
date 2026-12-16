@@ -224,6 +224,8 @@ fn write_staged(plan: &Plan, vault_root: &Path, stage: &Path) -> Result<(), Stri
         if let Some(parent) = to.parent() {
             std::fs::create_dir_all(parent).map_err(|e| format!("{} could not be made ({e})", parent.display()))?;
         }
+        // a note that holds a NUL is never written (#1487)
+        crate::vault::check_note_text(&n.text).map_err(|e| format!("{} could not be written ({e})", to.display()))?;
         crate::fsutil::create_new(&to, n.text.as_bytes()).map_err(|e| format!("{} could not be written ({e})", to.display()))?;
     }
     let media_stage = stage.join("media");

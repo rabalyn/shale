@@ -187,7 +187,9 @@ impl Registry {
 
 /// The `type:` of the front matter of a note, lower case without quotes; none without front matter or with an empty value.
 pub fn type_value(text: &str) -> Option<String> {
-    if !text.starts_with("---") {
+    // a byte order mark in front of the text (the text of a file that was not read by the vault) hides the front matter (#1479)
+    let text = crate::vault::without_mark(text);
+    if !text.trim_start().starts_with("---") {
         return None;
     }
     let (_, values) = crate::markdown::front_matter_values(text).into_iter().find(|(k, _)| k == "type")?;

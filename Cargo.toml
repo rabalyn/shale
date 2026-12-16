@@ -104,6 +104,7 @@ hayagriva = { version = "0.10", default-features = false, features = ["biblatex"
 citationberg = "0.7"
 # the CommonMark reader of the chat's input box (CHAT-503, #847): Shale's own walk over its events writes the HTML subset
 # of the Matrix spec, so no markup it does not know can come out; without the `html` writer and the command-line parser
+# (and the finder of the HTML blocks of a note in the website export, SITE-103: it reads the blocks as Goldmark does)
 pulldown-cmark = { version = "0.13", default-features = false }
 # the length of a post in graphemes, as Bluesky counts it (SOC-052)
 unicode-segmentation = "1"

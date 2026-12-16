@@ -1,4 +1,4 @@
-//! The end of the program without a process (DATA-026, DATA-028, DATA-029, DATA-030, #1456): the window's `logic` does the work when the system asks, with a
+//! The end of the program without a process (DATA-038, DATA-028, DATA-029, DATA-030, #1456): the window's `logic` does the work when the system asks, with a
 //! `State` of the test's own (never the process's), so no test sets a flag that another reads. The real signals are in `session_end_process_tests.rs`.
 //! No test depends on elapsed time: a deadline of zero is spent at once; a lock that is held is held for the whole test.
 
@@ -48,9 +48,9 @@ fn record_steps(w: &mut W) -> Arc<Mutex<Vec<String>>> {
     seen
 }
 
-// spec: DATA-026
+// spec: DATA-038
 #[test]
-fn data_026_a_window_that_was_not_asked_to_end_does_nothing_in_logic() {
+fn data_038_a_window_that_was_not_asked_to_end_does_nothing_in_logic() {
     let (mut w, state, recovery) = window("none");
     let (note, ..) = typed(&mut w);
     logic(&mut w);
@@ -60,7 +60,7 @@ fn data_026_a_window_that_was_not_asked_to_end_does_nothing_in_logic() {
     assert_eq!(count_holding(&recovery, EDIT), 0);
 }
 
-// spec: DATA-026, DATA-028
+// spec: DATA-038, DATA-028
 #[test]
 fn data_028_the_request_saves_a_note_a_drawing_and_a_text_file_in_logic_and_says_it_is_done() {
     let (mut w, state, recovery) = window("saves");
@@ -90,6 +90,7 @@ fn data_028_the_steps_run_in_the_order_of_what_a_loss_would_cost_and_the_end_of_
     assert!(at("the held chat messages") < at("the open files"), "text that was sent is handed over before the files are saved");
     assert!(at("the open files") < at("the rescue of unsaved text") && at("the rescue of unsaved text") < at("the settings of the vault"));
     assert!(at("the settings of the vault") < at("the configuration") && at("the configuration") < at("the wait for the chat queue"));
+    assert!(at("the configuration") < at("the group lists in closed notes") && at("the group lists in closed notes") < at("the hold of the vault's files"), "what the person typed goes first (PPL-057)");
     assert!(at("the wait for the chat queue") < at("the hold of the vault's files"));
     assert_eq!(steps.last().map(String::as_str), Some("the hold of the vault's files"), "nothing saves after the hold");
     assert!(!steps.iter().any(|s| s == "the restart of an update" || s == "the history snapshot"), "no program is started and no git runs at a logout: {steps:?}");
@@ -185,9 +186,9 @@ fn data_028_a_step_that_panics_does_not_stop_the_rescue_or_the_steps_after_it() 
     assert!(state.wait_finished(Duration::ZERO));
 }
 
-// spec: DATA-026, DATA-028
+// spec: DATA-038, DATA-028
 #[test]
-fn data_026_after_the_end_of_a_session_the_window_draws_nothing_and_saves_nothing_and_the_work_is_not_done_again() {
+fn data_038_after_the_end_of_a_session_the_window_draws_nothing_and_saves_nothing_and_the_work_is_not_done_again() {
     let (mut w, state, recovery) = window("after");
     let (note, ..) = typed(&mut w);
     state.request();
@@ -277,9 +278,9 @@ fn data_028_a_shared_drawing_that_waits_for_its_question_stays_unsaved_and_goes_
     assert!(w.app.dirty_buffers().contains(&drawing), "the buffer is still unsaved in the window");
 }
 
-// spec: DATA-026, SYNC-013
+// spec: DATA-038, SYNC-013
 #[test]
-fn data_026_a_wait_for_the_lock_ends_at_once_when_the_system_has_asked_and_a_free_lock_is_taken() {
+fn data_038_a_wait_for_the_lock_ends_at_once_when_the_system_has_asked_and_a_free_lock_is_taken() {
     let (mut w, state, _recovery) = window("wait");
     let (note, ..) = typed(&mut w);
     // a wait of the guard's length (a hang without the fix) that only the request can end
@@ -484,4 +485,51 @@ fn soc_085_the_close_of_the_window_keeps_the_post_that_is_being_written_and_a_po
     eframe::App::on_exit(&mut w.app);
     assert!(!file.exists());
     assert_eq!(count_holding(&recovery, EDIT), 1, "the text is in the recovery folder");
+}
+
+// spec: SOC-085, DATA-028, #1511
+#[test]
+fn soc_085_the_end_writes_a_parked_post_that_was_not_written_yet_and_a_parked_post_that_cannot_be_kept_goes_to_the_recovery_folder() {
+    let store = test_dir::TestDir::new("program-end-parked");
+    // the place is in the way when the box is parked and free again at the end: the end writes what was not written
+    std::fs::write(store.join("blocked"), b"in the way").unwrap();
+    let (mut w, _state, _recovery) = window("parked-late");
+    let file = with_unsent_post(&mut w, &store.join("blocked").join("post-draft"));
+    // the tab of the box is not in the list: the box is parked
+    w.app.social.park_lost(&[], &[], crate::scheduler::now());
+    assert!(w.app.social.compose.is_none() && w.app.social.kept.is_some(), "parked");
+    assert!(!file.exists(), "it could not be written");
+    std::fs::remove_file(store.join("blocked")).unwrap();
+    eframe::App::on_exit(&mut w.app);
+    // to see it fail: in `keep_flush` leave a parked box alone (`Some(_) => Ok(())` for every kept post)
+    assert!(std::fs::read_to_string(&file).unwrap().contains(EDIT), "the end wrote the parked post");
+    // a place that stays in the way: the text of the parked box (not of `compose`, which is empty) is in the recovery folder
+    let (mut w, _state, recovery) = window("parked-failing");
+    std::fs::write(store.join("blocked-for-good"), b"in the way").unwrap();
+    let file = with_unsent_post(&mut w, &store.join("blocked-for-good").join("post-draft"));
+    w.app.social.park_lost(&[], &[], crate::scheduler::now());
+    eframe::App::on_exit(&mut w.app);
+    // to see it fail: in `unsent_text` read `compose` only
+    assert!(!file.exists());
+    assert_eq!(count_holding(&recovery, EDIT), 1, "the text is in the recovery folder");
+}
+
+// spec: SOC-085, DATA-028, #1511
+#[test]
+fn soc_085_the_text_of_a_box_goes_to_the_recovery_folder_when_the_kept_file_is_of_a_newer_shale_and_that_file_is_not_touched() {
+    let store = test_dir::TestDir::new("program-end-newer");
+    let dir = store.join("post-draft");
+    std::fs::create_dir_all(&dir).unwrap();
+    let newer = r#"{"version": 99, "account": "mastodon:ada@demo.social", "server": "https://demo.social", "handle": "ada@demo.social", "network": "mastodon", "text": "from a newer Shale", "extra": true}"#;
+    std::fs::write(dir.join("draft.json"), newer).unwrap();
+    let (mut w, _state, recovery) = window("newer-file");
+    w.app.social.keep = crate::social::draft_keep::Keeper::at(dir.clone());
+    assert!(w.app.social.keep.load().0.is_some());
+    let mut c = crate::social::compose::Compose::new(1, "mastodon:ada@demo.social", "home");
+    c.text = EDIT.into();
+    w.app.social.compose = Some(c);
+    eframe::App::on_exit(&mut w.app);
+    // to see it fail: make `Keeper::flush` return Ok when `writable` is false
+    assert_eq!(count_holding(&recovery, EDIT), 1, "the text is in the recovery folder");
+    assert_eq!(std::fs::read_to_string(dir.join("draft.json")).unwrap(), newer, "the kept file has the same bytes");
 }

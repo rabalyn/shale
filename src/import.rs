@@ -651,7 +651,25 @@ pub fn items_from_paths(paths: &[PathBuf]) -> (Vec<Item>, Vec<String>) {
                 Err(e) => notes.push(format!("Could not read “{name}”: {e}")),
             },
             "md" | "markdown" => match crate::fsutil::read_to_string(p) {
-                Ok(text) => items.push(markdown_item(name, text)),
+                Ok(mut text) => {
+                    // it becomes a new note: its properties would be put above a byte order mark (#1479)
+                    crate::vault::strip_mark(&mut text);
+                    // UTF-16 without a mark is no text of a note: refused with the reason of the vault, not read with a replacement after every letter
+                    if let Some(why) = crate::vault::utf16_reason(text.as_bytes()) {
+                        notes.push(format!("Could not read “{name}”: {why}"));
+                        continue;
+                    }
+                    // a NUL becomes U+FFFD (nothing is lost, #1487), and the person is told
+                    let fixed = match crate::vault::replace_nul(&text) {
+                        std::borrow::Cow::Owned(fixed) => Some(fixed),
+                        std::borrow::Cow::Borrowed(_) => None,
+                    };
+                    if let Some(fixed) = fixed {
+                        notes.push(format!("A NUL character in “{name}” was replaced by \u{fffd}."));
+                        text = fixed;
+                    }
+                    items.push(markdown_item(name, text));
+                }
                 Err(e) => notes.push(format!("Could not read “{name}”: {e}")),
             },
             _ if p.is_file() => match media::media_kind(p) {
@@ -713,7 +731,15 @@ pub fn clean_folder(s: &str) -> Result<PathBuf, String> {
 }
 
 pub(crate) fn yaml(s: &str) -> String {
-    let one_line: String = s.chars().map(|c| if c == '\n' || c == '\r' { ' ' } else { c }).collect();
+    // a NUL becomes U+FFFD: a note that holds one is not read (#1487)
+    let one_line: String = s
+        .chars()
+        .map(|c| match c {
+            '\n' | '\r' => ' ',
+            '\0' => '\u{fffd}',
+            c => c,
+        })
+        .collect();
     format!("\"{}\"", one_line.replace('\\', "\\\\").replace('"', "\\\""))
 }
 
@@ -2130,5 +2156,18 @@ mod tests {
         assert!(text.contains(".md.txt]]"), "{text}");
         v.rescan();
         assert!(v.files.iter().all(|f| !f.rel.to_string_lossy().contains("z_media") || f.kind == crate::vault::FileKind::Other), "no attachment is a note");
+    }
+
+    // spec: IMP-033, DATA-026
+    #[test]
+    fn data_026_a_markdown_file_with_a_byte_order_mark_is_imported_without_it() {
+        let d = test_dir::TestDir::new("import-md-mark");
+        let file = d.join("Idea.md");
+        std::fs::write(&file, "\u{feff}---\ntitle: T\n---\n# Idea\n").unwrap();
+        // the break: in `items_from_paths` take out the `strip_mark` of the text of a Markdown file (the only guard: `markdown_item` keeps the text as it is)
+        let (items, notes) = items_from_paths(std::slice::from_ref(&file));
+        assert!(notes.is_empty(), "{notes:?}");
+        let Source::Markdown { text, .. } = &items[0].source else { panic!("a Markdown item") };
+        assert_eq!(text, "---\ntitle: T\n---\n# Idea\n");
     }
 }

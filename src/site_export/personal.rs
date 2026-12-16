@@ -17,6 +17,8 @@ pub const SCOPE: &str = crate::publish_rules::PERSONAL_SCOPE;
 /// site copies (media and other files; those from a library outside the vault are not the vault's).
 pub fn published_files(vault: &Vault, export: &Export) -> Vec<PathBuf> {
     let mut rels: Vec<PathBuf> = export.notes.iter().map(|(note, _)| PathBuf::from(note)).collect();
+    // the text files that were written into pages as code blocks are published text too (SITE-106)
+    rels.extend(export.text_files.iter().cloned());
     for f in &export.files {
         if let Content::Copy(p) = &f.content {
             if let Ok(rel) = p.strip_prefix(&vault.root) {
