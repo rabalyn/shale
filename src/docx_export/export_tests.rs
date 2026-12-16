@@ -1618,6 +1618,38 @@ fn sec_095_a_link_of_the_word_file_goes_to_a_web_mail_or_phone_address_or_a_plac
     assert!(words.contains("f u j r"), "a link of another scheme is its words: {words}");
 }
 
+// spec: DOCX-029
+#[test]
+fn docx_029_a_link_in_angle_brackets_to_a_file_is_a_word_not_its_address_and_the_other_links_are_as_before() {
+    // (taking the line of `vet_link` that tests whether the words are the address out of the filter prints `file:///home/anna/x.md` in the Word file)
+    assert!(FILTER.contains("(link to a file)"), "the filter has the word");
+    let Some(pandoc) = real_pandoc() else { return };
+    let dir = temp_dir("filelink");
+    let text = "Link <file:///home/anna/x.md> and [words](file:///home/anna/y.md) and [file:///home/anna/z.md](file:///home/anna/z.md) and <https://example.org/a> and <a@example.org>\n".to_string();
+    let job = Job {
+        pandoc,
+        root: dir.to_path_buf(),
+        text,
+        look: PrintLook::default(),
+        original: None,
+        toc: false,
+        timeout: TIMEOUT,
+        thesis: None,
+        warnings: vec![],
+        web_images: false,
+        web_warnings: Default::default(),
+        refused: None,
+        note: String::new(),
+    };
+    let bytes = export_valid(&job);
+    let document = part(&bytes, "word/document.xml");
+    let words = text_of(&document);
+    assert!(!document.contains("anna") && !part(&bytes, "word/_rels/document.xml.rels").contains("anna"), "{words}");
+    assert!(words.contains("Link (link to a file) and words and (link to a file) and"), "{words}");
+    assert!(words.contains("https://example.org/a") && words.contains("a@example.org"), "a web and a mail link keep their words: {words}");
+    assert!(part(&bytes, "word/_rels/document.xml.rels").contains("https://example.org/a"), "and stay links");
+}
+
 // ---------------------------------------------------------------- DOCX-008: a note without an original
 
 // spec: DOCX-008, DOCX-009

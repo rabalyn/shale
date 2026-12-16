@@ -25,6 +25,8 @@ pub struct Ctx<'a> {
     pub vault_settings: &'a VaultSettings,
     pub notes: &'a HashSet<String>,
     pub files: &'a HashSet<String>,
+    /// the files held back because a private note links them: the same set the plan's trees were made with, so the hash is the plan's (ADDON-044)
+    pub held: &'a HashSet<String>,
 }
 
 /// The notes of the vault outside every one of `homes` that have the front matter property `property`, the first [`MAX_OUTSIDE`] by key, and
@@ -61,7 +63,7 @@ pub fn of(ctx: &Ctx, homes: &[PathBuf], property: &str, warnings: &mut Vec<Strin
         match ctx.make_doc {
             Some(make) => {
                 let (_, drawn) = renders_of(&gated.text, &key, ctx.render, ctx.render_version, &mut Vec::new());
-                let (json, _) = make(ctx.vault, rel, &note.text, &DocInputs { notes: ctx.notes, files: ctx.files, drawn: &drawn, page_keys: &ctx.decl.page_keys });
+                let (json, _) = make(ctx.vault, rel, &note.text, &DocInputs { notes: ctx.notes, files: ctx.files, held: ctx.held, drawn: &drawn, page_keys: &ctx.decl.page_keys });
                 out.push(SinkOutside { key, sha256: crate::digest::sha256_hex(&json) });
             }
             None => out.push(SinkOutside { key, sha256: crate::digest::sha256_hex(gated.text.as_bytes()) }),

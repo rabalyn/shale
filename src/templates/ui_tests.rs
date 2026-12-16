@@ -330,6 +330,19 @@ fn tpl_023_editing_a_shipped_template_makes_the_copy_and_restore_original_puts_i
     assert!(w.painted("Hello") && !w.painted("↺"), "the original is offered again: {:?}", w.hl.text);
 }
 
+// spec: TPL-023, DATA-026
+#[test]
+fn data_026_a_copy_of_a_shipped_template_that_another_program_saved_with_a_byte_order_mark_is_still_a_copy_of_it() {
+    let w = W::new("restore-mark", &[("Host.md", HOST)]);
+    let root = w.dir.to_path_buf();
+    let copy: PathBuf = super::edit_path(&root, &super::shipped(), TEST_KEY).unwrap();
+    assert_eq!(w.app.template_copy_key(&copy).as_deref(), Some(TEST_KEY));
+    let text = std::fs::read_to_string(root.join(&copy)).unwrap();
+    std::fs::write(root.join(&copy), format!("\u{feff}{text}")).unwrap();
+    // the break: in `template_copy_key` read the file with `fsutil::read_to_string` instead of `read_note_file`: the front matter is not at the start of the text and the copy is not known any more
+    assert_eq!(w.app.template_copy_key(&copy).as_deref(), Some(TEST_KEY));
+}
+
 // spec: TPL-024
 #[test]
 fn tpl_024_a_copy_whose_original_changed_says_so_and_shows_the_changes_and_nothing_changes_without_the_person() {

@@ -19,8 +19,26 @@ pub mod export_embeds;
 #[cfg(test)]
 mod export_embeds_tests;
 pub mod export_prep;
+pub mod export_scope;
 #[cfg(test)]
 pub(crate) mod export_unreadable_tests;
+pub mod footnote_embed;
+#[cfg(test)]
+mod footnote_embed_tests;
+pub mod footnote_nest;
+#[cfg(test)]
+mod footnote_nest_tests;
+pub mod footnote_unused;
+#[cfg(test)]
+mod footnote_unused_tests;
+pub mod html_attrs;
+pub mod html_out;
+#[cfg(test)]
+pub(crate) mod html_out_tests;
+pub mod html_raw;
+#[cfg(test)]
+mod html_raw_tests;
+pub mod html_url;
 pub mod labels;
 pub mod line_edit;
 #[cfg(test)]
@@ -534,6 +552,60 @@ pub fn find_links(text: &str) -> Vec<LinkSpan> {
     out
 }
 
+/// An `<img>` tag of a text (EDIT-174), whatever its `src` is: `find_links` gives the ones of the vault and of `file://` as
+/// embeds, this gives every one, so that an export can say what it makes of a web address too (DOCX-027).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ImgTag {
+    /// the whole tag (bytes of the text); for a tag that is not closed on its line: from `<img` to the end of the line
+    pub range: Range<usize>,
+    /// the `src` as written, empty for a tag that is not closed
+    pub src: String,
+    /// the `alt` as written (entities not decoded)
+    pub alt: Option<String>,
+    /// the `width` in pixels, when it is a number (`300` or `300px`)
+    pub width: Option<u32>,
+    /// false: the tag spreads over several lines, which is not read as a picture anywhere in Shale
+    pub closed: bool,
+}
+
+/// The `<img src="…">` tags of `text`, not in fenced or inline code and not in a comment, in the order of the text. A tag with no
+/// `src` is none; one whose `>` is not on its line is given with `closed` false.
+pub fn img_tags(text: &str) -> Vec<ImgTag> {
+    let mut out = Vec::new();
+    if !text.as_bytes().windows(4).any(|w| w.eq_ignore_ascii_case(b"<img")) {
+        return out;
+    }
+    let code = fenced_code_lines(text);
+    for (li, (off, line)) in lines_with_offsets(text).into_iter().enumerate() {
+        if code.get(li).copied().unwrap_or(false) {
+            continue;
+        }
+        let lower = line.to_ascii_lowercase();
+        let codes = inline_code_ranges(line);
+        let mut from = 0;
+        for (i, _) in lower.match_indices("<img") {
+            if i < from || in_sorted_ranges(i, &codes) || !line.as_bytes().get(i + 4).is_none_or(|c| c.is_ascii_whitespace() || *c == b'/') {
+                continue;
+            }
+            let Some(end) = line[i..].find('>').map(|e| i + e + 1) else {
+                out.push(ImgTag { range: off + i..off + line.len(), src: String::new(), alt: None, width: None, closed: false });
+                continue;
+            };
+            from = end;
+            let tag = &line[i..end];
+            let Some((_, src)) = html_attr(tag, "src").filter(|(_, v)| !v.trim().is_empty()) else { continue };
+            let alt = html_attr(tag, "alt").map(|(_, v)| v.to_string());
+            let width = html_attr(tag, "width").and_then(|(_, v)| v.trim().trim_end_matches("px").parse::<u32>().ok()).filter(|w| *w > 0);
+            out.push(ImgTag { range: off + i..off + end, src: src.to_string(), alt, width, closed: true });
+        }
+    }
+    let comments = comments::find(text);
+    if !comments.is_empty() {
+        out.retain(|t| !comments::contains(&comments, t.range.start));
+    }
+    out
+}
+
 /// The value of the attribute `name` in an HTML tag, quoted with `"` or `'` (any case of the name), and
 /// where the value starts in the tag.
 pub(crate) fn html_attr<'a>(tag: &'a str, name: &str) -> Option<(usize, &'a str)> {
@@ -891,9 +963,13 @@ pub struct InlineNote {
 /// definition (EDIT-167): `shale-inline-<number>`.
 pub const INLINE_LABEL_PREFIX: &str = "shale-inline-";
 
-/// What a footnote mark shows for `label`: the label, and for the label of an inline footnote that an
-/// export wrote (EDIT-167) its number.
+/// What a footnote mark shows for `label`: the label, for the label of an inline footnote that an
+/// export wrote (EDIT-167) its number, and for that of a note embedded in an export (EDIT-320) the label of that note.
 pub fn footnote_mark_text(label: &str) -> &str {
+    // the label of a footnote of an embedded note (EDIT-320) shows as it is written in that note
+    if let Some(own) = footnote_embed::embed_label_parts(label) {
+        return own;
+    }
     label.strip_prefix(INLINE_LABEL_PREFIX).filter(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())).unwrap_or(label)
 }
 

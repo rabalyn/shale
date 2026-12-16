@@ -20,6 +20,8 @@ pub(crate) struct World {
     pub(crate) settings: serde_json::Value,
     /// the name of the vault's folder the host tells (EXT-134)
     pub(crate) vault_name: String,
+    /// the files the host says it holds back, per note (EXT-200, XWIKI-191)
+    pub(crate) held: Vec<shale_source_protocol::SinkHeld>,
 }
 
 pub(crate) fn world(tag: &str) -> World {
@@ -29,7 +31,7 @@ pub(crate) fn world(tag: &str) -> World {
     std::fs::create_dir_all(&output).unwrap();
     let mut host = FakeHost::new(input.clone());
     host.output = Some(output.clone());
-    World { _dir: dir, host, input, output, vault_name: "Office".into(), settings: json!({"url": SERVER, "wiki": "", "space": "Docs", "login": "basic", "user": "shale", "password": {"stored": true}}) }
+    World { _dir: dir, host, input, output, vault_name: "Office".into(), held: Vec::new(), settings: json!({"url": SERVER, "wiki": "", "space": "Docs", "login": "basic", "user": "shale", "password": {"stored": true}}) }
 }
 
 pub(crate) fn text_doc(title: &str, text: &str) -> Doc {
@@ -54,6 +56,7 @@ impl World {
             only: None,
             outside: Vec::new(),
             outside_truncated: false,
+            held_back: self.held.clone(),
         }
     }
 
@@ -666,7 +669,7 @@ fn xwiki_003_the_state_is_written_every_50_pages_and_at_the_end_also_after_a_can
         let entries = crate::sink::read_plan(&mut w.host, &p.run).unwrap();
         let by = Entries::of(&entries);
         let lay = layout(&cfg, &Entries::note_keys(&entries));
-        let run = Run { run: &p.run, input: &p.input, output: &p.output, dry_run: false, cfg: &cfg, entries: &by, layout: &lay, task: "xwiki/push-push", now: 1, only: None, outside: &[] };
+        let run = Run { run: &p.run, input: &p.input, output: &p.output, dry_run: false, cfg: &cfg, entries: &by, layout: &lay, task: "xwiki/push-push", now: 1, only: None, outside: &[], held: &[] };
         let mut client = Client::new("push", &cfg);
         push::run(&mut w.host, &mut client, &run, State::default())
     };

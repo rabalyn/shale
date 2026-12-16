@@ -36,7 +36,7 @@ pub(super) struct Failed {
     /// The copies of our side that an earlier try made and this run used again (`Made::reused`).
     pub reused: Vec<PathBuf>,
     /// What the last look before the abort needs (`first_unkept` again, after the copies are out of the index).
-    pub recheck: Recheck,
+    pub recheck: Box<Recheck>,
 }
 
 /// What [`first_unkept`] looks at, kept for a second look right before the undo (#1432): the undo takes the copies out of the index first, and the look that decides
@@ -53,7 +53,7 @@ impl Failed {
     /// A failure with no conflict behind it (a clean merge whose check or commit failed, #1465): no copy was made and no file holds a text of ours that the undo could replace.
     pub(super) fn plain(vault: &Path, message: String) -> Failed {
         let recheck = Recheck { vault: vault.to_path_buf(), safe: BTreeMap::new(), seen: BTreeMap::new(), unmerged: vec![] };
-        Failed { message, unkept: None, copies: vec![], reused: vec![], recheck }
+        Failed { message, unkept: None, copies: vec![], reused: vec![], recheck: Box::new(recheck) }
     }
 }
 

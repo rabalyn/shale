@@ -21,6 +21,20 @@ pub trait Targets {
     fn file(&mut self, target: &str) -> Option<FileTarget>;
     /// Whether the host drew the `n`-th diagram of the note (counted from 1): there is a `render` entry for it.
     fn drawn(&mut self, n: u32) -> bool;
+    /// The file a link or an embed names when the host holds it back because a private note that is not sent links it too (ADDON-044): the tree then has the person's
+    /// own words for it and never its name or address. None for a file that is in the plan, one that is not held back for this reason and everything else.
+    fn held(&mut self, _target: &str) -> Option<Held> {
+        None
+    }
+}
+
+/// A file the plan holds back (ADDON-044).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Held {
+    /// a file: an embed of it is the person's own words for it, if any
+    File,
+    /// a picture of a formula (an SVG that Shale drew from TeX): the embed is the formula's source, so the formula does not vanish
+    Formula { tex: String },
 }
 
 /// A file of the plan.
@@ -106,6 +120,14 @@ struct Ctx<'a> {
     diagrams: u32,
 }
 
+/// What a held-back file is in a tree (ADDON-044): the formula's source for a formula picture, else the words the person gave it (the alt text), which may be none.
+fn held_inline(held: Held, alt: String) -> Inline {
+    match held {
+        Held::Formula { tex } => Inline::Math { tex },
+        Held::File => Inline::Text { text: alt },
+    }
+}
+
 /// Pushes text, joining it to the text before it.
 fn push_text(out: &mut Vec<Inline>, text: &str) {
     if text.is_empty() {
@@ -176,6 +198,9 @@ impl Ctx<'_> {
         if src.starts_with("http://") || src.starts_with("https://") {
             return Some((Inline::Embed { key: String::new(), url: Some(src.to_string()), alt, title: title.unwrap_or_default(), width: None }, used));
         }
+        if let Some(held) = self.t.held(src) {
+            return Some((held_inline(held, alt), used));
+        }
         let f = self.file(src).filter(|f| f.image)?;
         Some((Inline::Embed { key: f.key, url: None, alt, title: title.unwrap_or_default(), width: None }, used))
     }
@@ -183,6 +208,10 @@ impl Ctx<'_> {
     fn embed_inline(&mut self, link: &markdown::LinkSpan) -> Inline {
         if link.target.starts_with("http://") || link.target.starts_with("https://") {
             return Inline::Embed { key: String::new(), url: Some(link.target.clone()), alt: String::new(), title: link.title.clone().unwrap_or_default(), width: None };
+        }
+        if let Some(held) = self.t.held(&link.target) {
+            // an embed shows the file and nothing else: its name is not written where the note shows only the embed (ADDON-044)
+            return held_inline(held, split_alias(link.alias.as_deref()).0);
         }
         if let Some(f) = self.file(&link.target) {
             let (alt, width) = split_alias(link.alias.as_deref());
@@ -446,6 +475,13 @@ impl Ctx<'_> {
 
     /// An embed alone on its line: a picture is a figure (with the caption lines that follow), a file a link, a pushed note an include.
     fn embed_block(&mut self, link: &markdown::LinkSpan) -> B {
+        if let Some(held) = self.t.held(&link.target) {
+            return match held_inline(held, split_alias(link.alias.as_deref()).0) {
+                Inline::Math { tex } => B::Math { tex },
+                Inline::Text { text } if !text.is_empty() => B::Paragraph { content: vec![Inline::Text { text }] },
+                _ => B::Paragraph { content: Vec::new() },
+            };
+        }
         if let Inline::Embed { key, url, alt, title, width } = self.embed_inline(link) {
             return B::Figure { key, url, alt, title, caption: Vec::new(), width };
         }
@@ -678,6 +714,8 @@ pub struct VaultTargets<'a> {
     pub notes: &'a HashSet<String>,
     /// The keys of the files of the plan.
     pub files: &'a HashSet<String>,
+    /// The keys of the files held back because a private note that is not sent links them (ADDON-044).
+    pub held: &'a HashSet<String>,
     pub drawn: &'a HashSet<u32>,
 }
 
@@ -705,6 +743,15 @@ impl Targets for VaultTargets<'_> {
     fn drawn(&mut self, n: u32) -> bool {
         self.drawn.contains(&n)
     }
+
+    fn held(&mut self, target: &str) -> Option<Held> {
+        let Shown::Vault(rel) = self.vault.resolve_media(target, Some(self.from)) else { return None };
+        if !self.held.contains(&rel_to_string(&rel)) {
+            return None;
+        }
+        let formula = crate::math::svg::is_svg_target(target).then(|| crate::math::svg::cached(&self.vault.abs(&rel))).flatten().filter(|f| !f.tex.is_empty());
+        Some(formula.map_or(Held::File, |f| Held::Formula { tex: f.tex.clone() }))
+    }
 }
 
 /// The tree of one note of a vault as JSON, for `sinks::choose` (EXT-149): checked before it goes; a tree that is not valid is sent as one `protected` block of
@@ -715,7 +762,7 @@ pub fn make_json(vault: &Vault, rel: &Path, text: &str, inputs: &crate::sinks::c
         // the callers refuse such a note before; this is the guard behind them
         Err(why) => return (serde_json::to_vec(&Doc { version: DOC_VERSION, ..Doc::default() }).unwrap_or_default(), vec![why]),
     };
-    let mut targets = VaultTargets { vault, from: rel, notes: inputs.notes, files: inputs.files, drawn: inputs.drawn };
+    let mut targets = VaultTargets { vault, from: rel, notes: inputs.notes, files: inputs.files, held: inputs.held, drawn: inputs.drawn };
     let Built { mut doc, mut warnings } = build_gated(&gated.text, gated.left, inputs.page_keys, &mut targets);
     if let Err(why) = doc.validate() {
         warnings.push(format!("the tree of the note is not valid ({why}): it is sent as one block of its own Markdown"));

@@ -11,11 +11,11 @@ use super::services::ServiceHandler;
 use super::supervise::{idle_expired, Next, Restarts, Timing};
 use crate::chat::Waker;
 use serde_json::Value;
-use shale_source_protocol::framing::{write_message, FrameError, Id, Message, RpcError, INTERNAL_ERROR, METHOD_NOT_FOUND};
+use shale_source_protocol::framing::{message_line, FrameError, Id, LineError, Message, RpcError, INTERNAL_ERROR, MAX_LINE, MESSAGE_TOO_LONG, METHOD_NOT_FOUND};
 use shale_source_protocol::transport::Endpoint;
 use shale_source_protocol::{feature, methods, negotiate, Hello, Negotiated, ProtocolVersion};
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::io;
+use std::io::{self, Write};
 use std::process::Child;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{channel, sync_channel, Receiver, RecvTimeoutError, Sender, SyncSender};
@@ -82,6 +82,11 @@ pub struct Config {
 impl Config {
     pub fn new(id: &str, waker: Waker) -> Config {
         Config { id: id.to_string(), features: Vec::new(), allow_experimental: false, timing: Timing::default(), waker, services: None, net: None }
+    }
+
+    /// The `ssp/hello` the host sends with this configuration: the versions its features need and the features it admits.
+    pub fn hello(&self) -> Hello {
+        Hello { features: admit_features(self.features.clone(), self.allow_experimental), ..Hello::new(versions_for(&self.features), &[]) }
     }
 }
 
@@ -185,8 +190,7 @@ impl Host {
             wake: config.waker.clone(),
         });
         let (tx, rx) = sync_channel(INBOX);
-        let ours = Hello::new(versions_for(&config.features), &[]);
-        let ours = Hello { features: admit_features(config.features.clone(), config.allow_experimental), ..ours };
+        let ours = config.hello();
         let supervisor = Supervisor {
             cfg: config,
             ours,
@@ -313,8 +317,49 @@ enum Phase {
 
 struct Live {
     gen: u64,
+    /// The finished lines the writer thread writes (EXT-201): a message is made JSON, and its length checked, before it is queued here.
+    lines: Sender<Vec<u8>>,
+    /// The messages of the host's services (the connection service, [`NetService`]); a thread of the link makes their lines the same way ([`answer_line`]).
     out: Sender<Message>,
     process: Option<Child>,
+}
+
+/// Why a message of the host did not go out.
+enum Unsent {
+    /// There is no link, or its writer ended.
+    Closed,
+    /// The message is `.0` bytes as a line, more than one line holds (EXT-201).
+    TooLong(usize),
+}
+
+/// The error of a message of the host that is too long (EXT-201): the code is its own and the size is in `data`, so a caller can say it in its own words.
+fn too_long(bytes: usize, what: &str) -> RpcError {
+    RpcError { data: Some(serde_json::json!({ "bytes": bytes })), ..RpcError::new(MESSAGE_TOO_LONG, format!("{what} was not sent: its message is {bytes} bytes, more than the {MAX_LINE} bytes one line holds")) }
+}
+
+/// The error answer in place of an answer of the host that is too long (EXT-201): the helper that waits for the answer to `id` gets this, in words, and goes on.
+fn too_long_answer(id: Id, bytes: usize) -> Message {
+    Message::err(id, too_long(bytes, "the host's answer"))
+}
+
+/// The line of a message that is no request of the host's own (an answer, a notification, the hello, a ping), or none (EXT-201): an answer that is too long is the
+/// error answer with the same id; a notification that is too long is dropped and said in the log (method and size, never content).
+pub(super) fn answer_line(message: &Message) -> Option<Vec<u8>> {
+    match message_line(message) {
+        Ok(line) => Some(line),
+        Err(LineError::TooLong { bytes }) => match message {
+            Message::Response(r) => message_line(&too_long_answer(r.id.clone(), bytes)).ok(),
+            Message::Notification(n) => {
+                tracing::warn!("a notification {} of {bytes} bytes was not sent: more than one line holds", n.method);
+                None
+            }
+            Message::Request(r) => {
+                tracing::warn!("a request {} of {bytes} bytes was not sent: more than one line holds", r.method);
+                None
+            }
+        },
+        Err(LineError::Invalid(_)) => None,
+    }
 }
 
 type Reply = Sender<Result<Value, RpcError>>;
@@ -461,17 +506,34 @@ impl Supervisor {
         id
     }
 
+    /// Sends a message that is no request (an answer, the hello, a ping); an answer that is too long goes as an error answer (EXT-201).
     fn send(&self, message: Message) -> bool {
-        self.link.as_ref().is_some_and(|l| l.out.send(message).is_ok())
+        answer_line(&message).is_some_and(|line| self.send_line(line).is_ok())
     }
 
+    fn send_line(&self, line: Vec<u8>) -> Result<(), Unsent> {
+        self.link.as_ref().ok_or(Unsent::Closed)?.lines.send(line).map_err(|_| Unsent::Closed)
+    }
+
+    /// Sends a request of the host and keeps its reply for the answer. A request that cannot go out (too long, or no link) fails alone, at once, with the reason
+    /// and nothing left in `pending`; the link, the ping and the other requests go on (EXT-201).
     fn send_request(&mut self, method: String, params: Value, reply: Reply) {
         let params = for_negotiated(&method, params, lock(&self.shared.negotiated).as_ref());
         let id = self.take_id();
-        if self.send(Message::request(id, &method, params)) {
-            self.pending.insert(id, reply);
-        } else {
-            let _ = reply.send(Err(stopped()));
+        let sent = match message_line(&Message::request(id, &method, params)) {
+            Ok(line) => self.send_line(line),
+            Err(LineError::TooLong { bytes }) => Err(Unsent::TooLong(bytes)),
+            Err(LineError::Invalid(_)) => Err(Unsent::Closed),
+        };
+        match sent {
+            Ok(()) => {
+                self.pending.insert(id, reply);
+            }
+            Err(Unsent::TooLong(bytes)) => {
+                tracing::warn!(extension = %self.cfg.id, "the request {method} of {bytes} bytes was not sent: more than one line holds");
+                let _ = reply.send(Err(too_long(bytes, &format!("the request {method}"))));
+            }
+            Err(Unsent::Closed) => drop(reply.send(Err(stopped()))),
         }
     }
 
@@ -499,9 +561,10 @@ impl Supervisor {
         };
         self.gen += 1;
         let gen = self.gen;
+        let (lines, lines_rx) = channel::<Vec<u8>>();
         let (out, out_rx) = channel::<Message>();
         // from here on the process, if any, belongs to `self.link`, so a failure below kills it
-        self.link = Some(Live { gen, out, process });
+        self.link = Some(Live { gen, lines: lines.clone(), out, process });
         let tx = self.tx.clone();
         let reading = std::thread::Builder::new().name("extension-reader".into()).spawn(move || {
             let mut endpoint = Endpoint::new(reader, io::sink());
@@ -521,13 +584,21 @@ impl Supervisor {
         });
         let writing = std::thread::Builder::new().name("extension-writer".into()).spawn(move || {
             let mut writer = writer;
-            for message in out_rx {
-                if write_message(&mut writer, &message).is_err() {
+            for line in lines_rx {
+                if writer.write_all(&line).and_then(|()| writer.flush()).is_err() {
                     return;
                 }
             }
         });
-        if let Err(e) = reading.and(writing) {
+        // the messages of the host's services become lines the same way, on a thread of their own (EXT-201)
+        let answering = std::thread::Builder::new().name("extension-answers".into()).spawn(move || {
+            for message in out_rx {
+                if answer_line(&message).is_some_and(|line| lines.send(line).is_err()) {
+                    return;
+                }
+            }
+        });
+        if let Err(e) = reading.and(writing).and(answering) {
             return self.failed(now, &format!("could not start threads: {e}"));
         }
         let id = self.take_id();
@@ -541,6 +612,7 @@ impl Supervisor {
     fn stop_link(&mut self) {
         if let Some(live) = self.link.take() {
             drop(live.out);
+            drop(live.lines);
             if let Some(mut child) = live.process {
                 let end = Instant::now() + self.cfg.timing.stop_grace;
                 loop {

@@ -29,10 +29,20 @@ fn manifest() -> Manifest {
 
 /// A runner over a table with the add-on `caldav`, on or off, and one account that names a login; the pretend add-on is `script`.
 fn runner(script: &Arc<Script>, on: bool) -> Runner {
+    let script = Arc::clone(script);
+    let launch: Launch = Arc::new(move |_id, _helper, _caps| {
+        let script = Arc::clone(&script);
+        Ok(Box::new(InProcessLauncher::new(move |end| source("caldav", &script, end))))
+    });
+    runner_of(manifest(), launch, on)
+}
+
+/// The same over the add-on that `launch` starts, with its `manifest`.
+fn runner_of(manifest: Manifest, launch: Launch, on: bool) -> Runner {
     let table = Arc::new(Mutex::new(Table::default()));
     {
         let mut t = table.lock().unwrap();
-        t.set_installed(1, || BTreeMap::from([("caldav".to_string(), (PathBuf::from("shale-source-caldav"), manifest()))]));
+        t.set_installed(1, || BTreeMap::from([("caldav".to_string(), (PathBuf::from("shale-source-caldav"), manifest))]));
         t.set_enabled(&if on { vec!["caldav".to_string()] } else { vec![] });
         let mut addons = Map::new();
         let mut account = crate::extension::accounts::Account::new(&Default::default());
@@ -43,11 +53,6 @@ fn runner(script: &Arc<Script>, on: bool) -> Runner {
         crate::extension::accounts::model::upsert(&mut addons, "caldav", account);
         t.set_accounts(&addons, &[Login { id: "link195".into(), name: "Work server".into(), url: "https://dav.link195.example".into(), user: "ada".into() }]);
     }
-    let script = Arc::clone(script);
-    let launch: Launch = Arc::new(move |_id, _helper, _caps| {
-        let script = Arc::clone(&script);
-        Ok(Box::new(InProcessLauncher::new(move |end| source("caldav", &script, end))))
-    });
     Runner::new(table, launch, crate::userdirs::temp_dir().join("shale-link195"))
 }
 
@@ -59,7 +64,7 @@ fn script(features: &[&'static str]) -> Arc<Script> {
     s
 }
 
-const FEATURES: [&str; 5] = ["credential-stored", "account-schema", "sync-confirm", "item-versions", "item-write"];
+const FEATURES: [&str; 6] = ["credential-stored", "account-schema", "sync-confirm", "item-versions", "item-write", "collection-discovery"];
 
 // spec: EXT-195, EXT-194, EXT-192
 #[test]
@@ -98,6 +103,24 @@ fn ext_195_an_add_on_that_does_not_list_the_item_features_is_refused_in_words_an
     cancel.cancel();
     let mut stopped = HostLink(runner(&s, true)).call("caldav", "acct").unwrap();
     assert_eq!(stopped.sync(CAL, None, &cancel).unwrap_err(), crate::calendar::store::STOPPED);
+}
+
+// spec: EXT-195, EXT-192, EXT-197
+#[test]
+fn ext_195_the_real_caldav_add_on_takes_the_syncs_and_the_writes_of_the_calendars_calls() {
+    // the pretend add-on above takes any host; the real one refuses a host that does not announce all it needs (#1454). Nothing here asks a server: the sync of
+    // `*` has nothing to do, and an action the add-on does not know is refused only after it took the host
+    let launch: Launch = Arc::new(|_id, _helper, _caps| {
+        Ok(Box::new(InProcessLauncher::new(|mut end| {
+            let _ = shale_addon_caldav::server::serve(&mut end);
+        })))
+    });
+    let link = HostLink(runner_of(toml::from_str(shale_addon_caldav::MANIFEST).unwrap(), launch, true));
+    let mut call = link.call("caldav", "acct").expect("a call");
+    let synced = call.sync("*", None, &Cancel::default()).expect("the add-on takes the sync");
+    assert!(synced.upserts.is_empty() && synced.deletes.is_empty() && !synced.reset);
+    let err = call.invoke("no-such-action", json!({})).unwrap_err();
+    assert!(err.contains("no action"), "the add-on takes the call and refuses only the action: {err}");
 }
 
 // spec: EXT-195, EXT-187

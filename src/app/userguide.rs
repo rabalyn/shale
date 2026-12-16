@@ -47,7 +47,8 @@ impl ShaleApp {
         let copy = userguide::copy_dir(&root, VERSION);
         let open = self.vault.as_ref().is_some_and(|v| crate::known_vaults::canonical(&v.root) == crate::known_vaults::canonical(&copy));
         if open {
-            if !self.prepare_vault_switch() {
+            // a running sync and the group list updates end first, as for every leave (PPL-057)
+            if !self.leave_ready(&super::vault_close::Leave::RestoreGuide) {
                 return;
             }
             self.drop_open_vault();

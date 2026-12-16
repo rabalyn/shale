@@ -21,6 +21,10 @@ thread_local! {
     static COMMENT_NOTICES: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
     /// The notes whose comments were checked since the export began: a note that is read twice (embedded in two places) is said once.
     static CHECKED: std::cell::RefCell<std::collections::BTreeSet<String>> = const { std::cell::RefCell::new(std::collections::BTreeSet::new()) };
+    /// The notices about footnote definitions that nothing uses, of the notes read since the list was last taken (EDIT-319). Only the exports that leave such a definition out take them.
+    static FOOTNOTE_NOTICES: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// The notes whose footnotes were checked since the export began: a note that is read twice (embedded in two places) is said once.
+    static FOOTNOTES_CHECKED: std::cell::RefCell<std::collections::BTreeSet<String>> = const { std::cell::RefCell::new(std::collections::BTreeSet::new()) };
     /// Set while a text is read for something that is not the output (a title, an anchor, a property): nothing is counted or recorded then.
     static QUIET: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
@@ -40,6 +44,8 @@ pub fn begin() {
     COUNTED.with(|c| c.borrow_mut().clear());
     COMMENT_NOTICES.with(|c| c.borrow_mut().clear());
     CHECKED.with(|c| c.borrow_mut().clear());
+    FOOTNOTE_NOTICES.with(|c| c.borrow_mut().clear());
+    FOOTNOTES_CHECKED.with(|c| c.borrow_mut().clear());
 }
 
 /// Look at the comments of the note `name` before an export reads it (EDIT-154, #1461): the note's own text, so that the lines are those of its file (not those of the
@@ -55,6 +61,39 @@ pub fn check_comments(text: &str, name: &str) {
     }
 }
 
+/// Look at the footnote definitions of the note `name` before an export reads it (EDIT-319, #1472): a definition that no mark uses is not in a Word, LaTeX, Typst or website
+/// export, and the export says so, with the note, the label and the line, never the words. The note's own stored text is read, as for [`check_comments`], so that the line is
+/// that of the file: without the person's versions and the comments (the line is left out when the lines of the text are not those of the file any more). Once for a note in an
+/// export, nothing for a quiet reading or an empty name. What is kept comes out through [`take_footnote_notices`]: the built-in PDF prints definitions where they stand and never takes it.
+pub fn check_footnotes(text: &str, name: &str) {
+    if name.is_empty() || QUIET.with(|q| q.get()) || !text.contains("]:") {
+        return;
+    }
+    if FOOTNOTES_CHECKED.with(|c| c.borrow_mut().insert(name.to_string())) {
+        let said = footnote_notices(text, name, &|_| false);
+        FOOTNOTE_NOTICES.with(|c| c.borrow_mut().extend(said));
+    }
+}
+
+/// The notices about the unused definitions of the text of a note, counting no mark at an offset for which `skip` is true (see [`super::footnote_unused::unused_where`]).
+pub fn footnote_notices(text: &str, name: &str, skip: &dyn Fn(usize) -> bool) -> Vec<String> {
+    let own = quietly(|| private_out(text, "").into_owned());
+    let same_lines = own.matches('\n').count() == text.matches('\n').count();
+    // (a mark in a comment uses nothing, and a definition in one is not written anyway; the lines stay)
+    super::footnote_unused::unused_where(&super::comments::strip(&own), skip)
+        .into_iter()
+        .map(|u| {
+            let at = if same_lines { format!(" (line {})", u.line + 1) } else { String::new() };
+            format!("“{name}”: footnote “{}”{at} is not used and is left out", u.label)
+        })
+        .collect()
+}
+
+/// What [`check_footnotes`] kept since the last call, and the list starts again: for an export that leaves such a definition out to put into its warnings.
+pub fn take_footnote_notices() -> Vec<String> {
+    FOOTNOTE_NOTICES.with(|c| std::mem::take(&mut *c.borrow_mut()))
+}
+
 /// An export wrote other notes into the note `name` (embeds, query blocks): when the comments of the finished text are not empty, marks without a partner of two notes met
 /// and the last strip takes the text between them out. Said once for a note, with its name, never with a line (the lines are those of several notes) or the text (#1461).
 pub fn check_met(done: &str, name: &str) {
@@ -64,6 +103,41 @@ pub fn check_met(done: &str, name: &str) {
     if matches!(super::comments::strip(done), Cow::Owned(_)) && CHECKED.with(|c| c.borrow_mut().insert(format!("{name}\0met"))) {
         COMMENT_NOTICES.with(|c| c.borrow_mut().push(format!("“{name}”: marks of comments of two notes met when the notes were written together; the text between them is left out as a comment")));
     }
+}
+
+/// The step of the built-in PDF, LaTeX and Typst exports for raw HTML tags with an address (PDF-051, #1504): `text` as [`super::html_out::without_addresses`] leaves it, to be called
+/// on the text after [`prepare_for_export`]. What it took out is said once for the note `name` (with the lines of it when `own`, the note's own text, has as many lines as
+/// `text`: no embedded note was written into it), in the notices that [`take_comment_notices`] and [`notices`] give; never the address. Nothing is said for a quiet reading or an
+/// empty name. The website and Word do not call it.
+pub fn raw_html_out<'a>(text: &'a str, name: &str, own: &str) -> Cow<'a, str> {
+    let done = super::html_out::without_addresses(text);
+    if done.lines.is_empty() || name.is_empty() || QUIET.with(|q| q.get()) || !CHECKED.with(|c| c.borrow_mut().insert(format!("{name}\0html"))) {
+        return done.text;
+    }
+    let lines: Vec<usize> = if text.matches('\n').count() == own.matches('\n').count() { done.lines.clone() } else { Vec::new() };
+    COMMENT_NOTICES.with(|c| c.borrow_mut().push(raw_html_notice(name, done.lines.len(), &lines)));
+    done.text
+}
+
+/// The notice of [`raw_html_out`]: how many tags, and the first lines where they stood.
+fn raw_html_notice(name: &str, count: usize, lines: &[usize]) -> String {
+    const NAMED: usize = 5;
+    let mut lines = lines.to_vec();
+    lines.dedup();
+    let shown: Vec<String> = lines.iter().take(NAMED).map(usize::to_string).collect();
+    let more = lines.len().saturating_sub(NAMED);
+    let at = match (shown.len(), more) {
+        (0, _) => String::new(),
+        (1, 0) => format!(" (line {})", shown[0]),
+        (_, 0) => format!(" (lines {})", shown.join(", ")),
+        _ => format!(" (lines {} and more)", shown.join(", ")),
+    };
+    let what = if count == 1 {
+        "1 HTML tag or link that cannot be printed (its address is not a web address, or it plays or loads a file) is".to_string()
+    } else {
+        format!("{count} HTML tags or links that cannot be printed (the address is not a web address, or the tag plays or loads a file) are")
+    };
+    format!("“{name}”: {what} left out{at}; the words stay")
 }
 
 /// What [`check_comments`] kept since the last call, and the list starts again: for an export to put into its warnings.

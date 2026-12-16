@@ -2052,24 +2052,27 @@ fn empty_wait() -> (u32, std::time::Duration) {
 /// `Ok` only when the file reads back **empty**. The truncation is done and synced, and the file system the next read goes through may still show the
 /// old text for a moment; a save that reported "done" at that moment would be taken for a change of another program by the next scan (the old text
 /// comes back into the editor, or the person's text becomes a conflict copy). So the file is read until it is empty, for a bounded time; an error that
-/// names the file when it is not (the caller keeps the edit as unsaved and tries again, DATA-009). Only called where the folder has no rename that
-/// never replaces.
+/// names the file when it is not (the caller keeps the edit as unsaved and tries again, DATA-009). An `EIO` of a look counts as "not yet" within the
+/// same bound: rclone (`--vfs-cache-mode off`) answers the first read of a file that was just emptied with `EIO`, because it seeks to the size it
+/// still has in its directory cache in a file that is empty now (#1421); the next look is fine. Every other error ends the wait at once, and when the
+/// bound ends on an `EIO` that is the error. Only called where the folder has no rename that never replaces.
 #[cfg(unix)]
 fn wait_until_empty(target: &Path) -> io::Result<()> {
     let (tries, pause) = empty_wait();
+    let mut eio = None;
     for attempt in 0..tries {
         if attempt > 0 {
             std::thread::sleep(pause);
         }
-        // a test leaves the old text in place here (the file system that does not catch up)
-        hit!(EmptyCheck).map_err(|e| named(target, e))?;
-        match fs::read(target) {
+        // a test leaves the old text in place here (the file system that does not catch up), or fails the look
+        match hit!(EmptyCheck).and_then(|_| fs::read(target)) {
             Ok(b) if b.is_empty() => return Ok(()),
-            Ok(_) => {}
+            Ok(_) => eio = None,
+            Err(e) if e.raw_os_error() == Some(libc::EIO) => eio = Some(e),
             Err(e) => return Err(named(target, e)),
         }
     }
-    Err(named(target, io::Error::other("it was emptied, but it still shows its old text: the file system has not caught up, and the save will be tried again")))
+    Err(named(target, eio.unwrap_or_else(|| io::Error::other("it was emptied, but it still shows its old text: the file system has not caught up, and the save will be tried again"))))
 }
 
 /// The checked save of an empty text where the folder cannot exchange and has no rename that never replaces: look at the note again, and

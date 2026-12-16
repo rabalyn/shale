@@ -47,7 +47,7 @@ decide for itself with a property, which wins over every rule: `publish: true` o
 
 A private note (mail, event, post, chat, contact, ticket, or a note in the people folder) is published only by its own
 `publish: true` or because its kind is ticked in **Also publish**. "All notes", a folder rule and a tag rule never choose
-it; the Publishing page counts the private notes the rules would have chosen and says they are held back. A file that a private note that is not published links (a ticket's PDF that a public note shares) counts as private too: it is not copied, wherever it lies, and the public note shows the link as text with a warning.
+it; the Publishing page counts the private notes the rules would have chosen and says they are held back. A file that a private note that is not published links (a ticket's PDF that a public note shares) counts as private too: it is not copied, wherever it lies, and the public note shows the link as text with a warning. The push to an XWiki asks the same rule (see below).
 
 A note that Shale cannot read (damaged text) is not published. The result says so in one line, naming the notes that the
 rules would have chosen; what such a note says about itself (`publish: false`) cannot be known.
@@ -58,6 +58,21 @@ Changing a rule changes no note. Shale reads the rules and your notes and never 
 
 - Only the chosen notes. A link from a published note to a note that is **not** published is written as its text,
   without the address, and nothing of the other note (its text, name, tags, links, backlinks) is in the site.
+- An **embed of a note that is not published** (`![[Plan]]`, one section or one block of it, also through another note) is not
+  written out: the page shows only "Embedded note not available", the same words for a note that is held back, excluded,
+  not there, unreadable or has a name two notes share, and no name, folder or text of it. The same holds for a **list or
+  table of a query block** and a **base**: only published notes are in it, "and 3 more" counts only those, and a link,
+  backlink or property in a cell that names a note that is not published is left out, as is a matching line that is part of an
+  HTML tag over several lines. The publish summary lists which
+  embeds were left out and why; the names are only there, never in the site. To show the text, publish the note.
+  Embedding a note does not publish it. A **text file** that you embed as code (`![[tool.rs]]`) is written only when the
+  site would also copy it (not a hidden file, not one that a private note links); otherwise "Embedded file not available".
+  A **drawing** gets the same test (one that a private note links is "Embedded file not available"), and so does each **picture
+  inside a drawing**: one that would not be copied is the dashed box of a missing picture, without its name (a picture saved
+  inside the drawing itself stays). The **file cards of a canvas** show the title of a published note; a card of a note that is
+  not published, not there or a file shows "Embedded note not available" or "Embedded file not available", never its path.
+  A **`.bib` file** that would not be copied is not used: no bibliography is in effect and the citations stay as written.
+  The publish summary names the drawing, note and file; the site never does.
 - A picture, sound, video, PDF or other file is written only when a published note embeds or links it, also when it lies outside the note's folder (in `z_media/`, `addons/shared/` or another folder).
 - Never written: files and folders that start with a dot (`.shale`, `.trash`), conflict copies (`Name (conflict
   2026-11-20 1005).md`), temporary files, and mail originals (`.eml`, `.ics`).
@@ -84,6 +99,32 @@ Changing a rule changes no note. Shale reads the rules and your notes and never 
   language, and math (`$x^2$`, `$$…$$`, a `math` block) are shown; math is typeset when the site is built, so the
   browser runs no script for it. A formula SVG (see [[Editor#A formula as an SVG file]]) is copied as a picture and set
   on the baseline of its line, or as a centred block when it stands alone on its line. Page-break lines are left out, and a `<div align="center">` block stays aligned.
+- **HTML in a note** stays HTML on the page. A browser reads no Markdown inside an HTML block (a line that starts with a tag
+  such as `<div>`, `<p align="center">` or `<picture>`), so the export writes links and pictures there as HTML too: `[[Note]]`
+  and `[text](Note.md)` become links, `![[sea.png]]` and `<img src="sea.png">` become pictures at the address of the site (also
+  when the site lives below a path), and the text of a link is the text as you typed it. An `<img>` keeps its alt text, title,
+  width, height, class, alignment and a simple `style`; its other attributes (`onerror` and the like, `srcset`) are left out, as
+  they always were. Inside a tag, a `<script>`, `<style>` or `<textarea>` nothing can be a link, so a link there is only its
+  text, never the place of the note.
+- **Addresses in HTML tags** are looked up in the vault like the links of Markdown. `<a href="Note.md">`, `<source srcset="sea.png 1x,
+  Note.md 2x">`, `<video src poster>`, `<object data>`, `<form action>`, `<meta http-equiv=refresh>` and every other attribute that holds
+  an address (also with the address written with `%20`, `&#47;`, `\` or capital letters, in a quote, a list or over several lines) become
+  the address of the site when the note or file is published (also when the site lives below a path). A web, mail or phone address and
+  a place on the same page (`#top`) stay as typed. Anything else (a note or picture that is not published, one that is not there or that
+  two notes share, a path of your computer, `file:///home/…`, `javascript:` and every other kind of address) is taken out of the tag: the
+  tag and its words stay, and the summary of the export names the note, the tag and the line, never the address. In the same way a
+  `style` that loads a file which is not a web address, a `srcdoc` and any other attribute that is only the path of a note or file
+  that is not published (`title="Private/Plan.md"`), begins with `file:` or loads a file with `url(…)` are taken out, as are the
+  attributes of an end tag (`</a title="x">`), and so are a reference link `[r]: Private/Plan.md` that points
+  there and a link in angle brackets such as `<file:///home/…>`. What stays as you typed it: a path in the middle of a sentence
+  (`title="see Private/Plan.md"`), the text of a `<script>` or `<style>`, a comment that stays on the page, the title of a Markdown
+  link, and a tag that Markdown does not read as a tag (no blank between its attributes, in a paragraph), which shows as characters.
+  Keep a path that must not be published out of such text.
+- **A tag that is never closed** (`<script>`, `<style>`, `<textarea>`, `<title>`, `<svg>`, `<video>`, `<details>`, `<!--`, a `<div class="…` with no
+  `>`, and the like) would take the rest of the page for its content in a browser, so the words below it would be gone. The export
+  writes such a tag as text, so you see the characters and the rest of the page is the page, and the summary of the export names the
+  note, the tag and the line (the line as it is stored in the note, when the export can tell it). Close the tag, or take it out, to
+  have the HTML you meant.
 - A picture keeps its width and its alias (`![[sea.png|Sea at dusk|300]]`). An embedded sound, video or PDF
   (`![[song.mp3]]`, `![[clip.mp4|480]]`, `![[paper.pdf]]`) is shown with a player in the page (the PDF as a link that downloads
   it, opening at its page when you name one); the width works for sounds and videos. A picture or a video with a width and a height (`![[sea.png|300x200]]`) is shown exactly that size, and a PDF with `#page=3` opens at that page and with `#height=400` is that high, as in the editor. A plain link
@@ -365,6 +406,19 @@ The same settings can be written in `<vault>/.shale/settings.json`:
   that went is deleted like any picture; a changed one keeps its name and is replaced. **Dry run** lists what would be deleted and the
   push lists what was. If the XWiki refuses the delete (you may not delete there) that is one line of the report and the push goes on.
   Only files listed in `.shale/sinks/xwiki/push.json` can be cleaned up, so attachments left by an older Shale stay.
+- **A file that a private note links is not sent, and one sent earlier is kept** (the same rule as for the website, see above): if a note that goes to the XWiki shows a picture or file that a private note (a mail, a ticket, a
+  contact…) that does not go to the XWiki links too, the file is not attached and the page is written without it; the
+  result says `Note.md: z_media/plan.pdf is not sent: a private note links it`, once for each note and file, and never names the
+  private note. The private note goes with its files when it goes to the XWiki itself (its kind is ticked and it lies in a home
+  folder). A file that was sent earlier **stays in the XWiki** and is not deleted: the result lists it as "not deleted" and says that
+  the note still shows it but a private note links it too, that the XWiki still has the version sent earlier, and that you can delete
+  it there if nobody should see it there, or publish the private note too. Shale does not delete it for you. A sink that is set to send
+  the whole vault sends every file as before.
+  A note may also **write the name** of such a file itself, where no link is read: in a front-matter property (`cover: z_media/plan.pdf`), in
+  HTML (`<a href="z_media/plan.pdf">`), or anywhere in a note that Shale has to send whole because it cannot map it. The note is sent as
+  you wrote it, and the result says `A.md: the page still holds the name of plan.pdf, which is not sent, in the property “cover”` (or `in HTML`,
+  or `in the text of the note, which is sent as it is written`) once for each note, file and place, so that you can take the name out.
+  If the XWiki add-on is older than Shale and cannot keep such a file, nothing is sent and the result says `Nothing was sent: this add-on is too old`: update the add-on, then push again.
   Before a delete Shale asks the XWiki's search which other pages show the file and keeps a file that one of them shows. The search
   index is filled a moment after a page is saved, and it lists only pages you may see, so a link that somebody made seconds ago, or on a page
   you cannot read, is not seen (the recycle bin below is the safety). If the XWiki has no search at all, the

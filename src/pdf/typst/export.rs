@@ -81,11 +81,15 @@ pub fn export_note(vault: &Vault, rel: &Path, text: &str, opts: &ExportOptions, 
     markdown::export_prep::begin();
     let id = opts.typst.unwrap_or("thesis");
     let template = template::named(id).ok_or_else(|| format!("There is no Typst template “{id}”: thesis, pub or beamer"))?;
-    let embedded = markdown::export_embeds::expand(vault, rel, text);
+    let embedded = markdown::export_embeds::expand(vault, rel, text, crate::markdown::export_scope::Scope::All);
     let web = crate::web_images::for_export(&embedded, opts.web_images, None);
     let flat = markdown::export_prep::prepare_for_export(&web.text);
+    // a raw HTML tag with an address is not printed as characters (PDF-051, #1504)
+    let flat = markdown::export_prep::raw_html_out(&flat, &crate::vault::rel_to_string(rel), text);
     let mut warnings = web.warnings;
+    warnings.extend(markdown::footnote_nest::warnings(&crate::vault::rel_to_string(rel), &markdown::footnote_nest::nested_texts(&flat).left));
     warnings.extend(markdown::export_prep::take_comment_notices());
+    warnings.extend(markdown::export_prep::take_footnote_notices());
     warnings.extend(markdown::export_prep::left_out_words(markdown::export_prep::take_left_out(), "exported"));
     markdown::export_prep::refused_as_error()?;
     // the bibliography of the note, else the vault's default: the files are one `.bib` for the compile

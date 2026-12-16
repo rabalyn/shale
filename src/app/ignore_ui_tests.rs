@@ -224,3 +224,30 @@ fn files_that_are_tracked_and_ignored_are_listed_and_stop_tracking_asks_first() 
     assert!(!run(&git, &v, &["ls-files"]).contains("Adressbuch"));
     assert!(v.join("Adressbuch/Max.md").exists());
 }
+
+// spec: SYNC-144, SYNC-093
+#[cfg(unix)]
+#[test]
+fn sync_144_stop_tracking_that_git_did_not_do_is_said_in_the_error_style_and_the_list_is_read_again() {
+    let (mut app, root, v, _remote, git) = app_with_remote("ignore-ui-untrack-honest");
+    app.start_sync();
+    wait(&mut app);
+    let rules = app.ignore_sources().rules();
+    app.ignore_apply(vec![Act::PushAnyway], &v, &rules);
+    wait(&mut app);
+    app.ignore_apply(vec![Act::AddMissing], &v, &rules);
+    let _ = page(&mut app);
+    wait(&mut app);
+    assert!(has(&page(&mut app), "Adressbuch/Max.md"), "the file is listed");
+    // a git that does nothing for `rm --cached` and says nothing
+    let script = root.join("no-rm");
+    crate::test_exec::write_script(&script, "#!/bin/sh\ncase \" $* \" in\n  *\" rm --cached \"*) exit 0;;\nesac\nexec git \"$@\"\n");
+    app.sync.git = Git { program: script, env: git.env.clone() };
+    app.ignore_apply(vec![Act::Untrack], &v, &rules);
+    wait(&mut app);
+    // the break: in `ignore::stop_tracking` take the look-up with `ls-files` out and answer `Ok(files.len())`: the message says "1 file(s) are not tracked any more" while git tracks the file
+    let (said, ok) = app.sync.ignore.message.clone().expect("the button says what happened");
+    assert!(!ok && said.contains("still tracks 1 of the 1 file(s)") && said.contains("“Adressbuch/Max.md”"), "{said}");
+    assert!(run(&git, &v, &["ls-files"]).contains("Adressbuch/Max.md") && v.join("Adressbuch/Max.md").exists(), "git tracks it still, and it is in the vault");
+    assert!(app.sync.ignore.tracked.is_none(), "the list is read again");
+}

@@ -1111,6 +1111,8 @@ pub fn adopt(repo: &Repo, opts: &Options, tree: &TreeLock, before: Option<&str>,
     if !really_rewritten(repo, &reds, before, theirs)? {
         return Ok(false);
     }
+    // SYNC-143: before a file is scrubbed, a commit made or a ref moved: two names that this disk takes as one stop the rewrite, nothing is changed
+    super::same_name::refuse_adopt(&repo.git, &repo.vault, theirs)?;
     let _tree = tree.hold();
     let ident = repo.identity()?;
     scrub_tree(&repo.vault, &reds).map_err(|e| format!("could not take the deleted messages out of the files: {e}"))?;

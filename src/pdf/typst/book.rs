@@ -83,7 +83,7 @@ impl Walk<'_> {
             (Some(r), _) => format!("![[{}]]", r.to_string_lossy()),
             // the embedded notes, the images from the web and the comments are read as every export reads them (LINK-019, EDIT-186, EDIT-154)
             (None, Some((r, text))) => {
-                let embedded = markdown::export_embeds::expand(self.vault, r, text);
+                let embedded = markdown::export_embeds::expand(self.vault, r, text, crate::markdown::export_scope::Scope::All);
                 let web = crate::web_images::for_export(&embedded, self.web_images, None);
                 self.web_files.extend(web.files);
                 for w in web.warnings {
@@ -91,8 +91,11 @@ impl Walk<'_> {
                         self.warnings.push(w);
                     }
                 }
-                let text = labels::strip_heading_classes(&markdown::export_prep::prepare_for_export(&web.text)).0;
+                let prepared = markdown::export_prep::prepare_for_export(&web.text);
+                // a raw HTML tag with an address is not printed as characters (PDF-051, #1504)
+                let text = labels::strip_heading_classes(&markdown::export_prep::raw_html_out(&prepared, &r.to_string_lossy(), text)).0;
                 self.warnings.extend(markdown::export_prep::notices(&r.to_string_lossy()));
+                self.warnings.extend(markdown::export_prep::take_footnote_notices());
                 text
             }
             (None, None) => String::new(),
@@ -295,7 +298,12 @@ pub(super) fn write_book(vault: &Vault, dir: &Path, opts: &ExportOptions, progre
         let level = level_of(s.rank);
         w.ns = if s.seg > 0 { format!("b{}-", s.seg) } else { String::new() };
         w.image_prefix = format!("s{n}/");
-        w.notes = blocks::footnote_texts(&s.text);
+        // a footnote in a footnote is written into the outer one (EDIT-318)
+        let nested = markdown::footnote_nest::nested_texts(&s.text);
+        for m in markdown::footnote_nest::warnings(&s.rel.as_deref().map(crate::vault::rel_to_string).unwrap_or_default(), &nested.left) {
+            w.warn(m);
+        }
+        w.notes = nested.texts;
         w.base = level;
         if let Some(b) = &mut w.book_links {
             b.from = s.rel.clone();
