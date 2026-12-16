@@ -133,12 +133,8 @@ impl ShaleApp {
                 self.open_addon_page(&id, None);
                 continue;
             }
-            let added = a == crate::chat::accounts_ui::Action::AddDemo;
-            let did = crate::chat::accounts_ui::apply(&mut self.cfg.chat_accounts, &mut self.chat, a);
-            // the first account brings the Chat icon to the ribbon (CHAT-109)
-            if added && did && self.side.layout.restore(crate::sidebar::Item::CHAT) {
-                self.side.layout.store(&mut self.cfg);
-            }
+            // Remove, Sign out and Forget locally ask first when they would delete messages that could not be sent (CHAT-575)
+            let did = self.chat_account_action(a, false);
             changed |= did;
         }
         changed

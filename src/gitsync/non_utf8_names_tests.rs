@@ -138,7 +138,7 @@ fn diverge_bad(tag: &str, conflict: bool) -> (Env, PathBuf, PathBuf, String, Str
 #[test]
 fn sync_140_text_typed_into_such_a_file_during_a_cut_off_merge_is_kept_before_the_undo() {
     let (env, remote, b, ours, theirs) = diverge_bad("nu-cut-off", true);
-    interrupted::begin(&env.git, &b, &ours, &theirs, &[]).unwrap();
+    interrupted::begin(&env.git, &b, &ours, &theirs, &[], &[]).unwrap();
     let m = env.git.run(&b, &[OsStr::new("-c"), OsStr::new("user.name=t"), OsStr::new("-c"), OsStr::new("user.email=t@example.org"), OsStr::new("merge"), OsStr::new("--no-ff"), OsStr::new("--no-commit"), OsStr::new(&theirs)]).unwrap();
     assert!(!m.ok && b.join(".git").join("MERGE_HEAD").exists(), "the merge stops with a conflict: {}", m.stderr);
     assert!(get(&b, CAFE).contains("<<<<<<<"), "the file shows markers");
@@ -266,12 +266,12 @@ fn sync_140_the_note_of_a_merge_keeps_names_that_are_text_as_before_and_the_othe
     let (env, _remote, b, ours, theirs) = diverge_bad("nu-note", false);
     let kept = vec![(PathBuf::from("Adressbuch/Max.md"), PathBuf::from("Adressbuch/Max (conflict 1).md")), (bad(CAFE), bad(b"caf\xe9 (conflict 1).md"))];
     // the break: in `interrupted::begin` put every pair into `kept` (a name that is not UTF-8 makes `serde_json` fail, so no merge can start while such a file is ignored here)
-    interrupted::begin(&env.git, &b, &ours, &theirs, &kept).unwrap();
+    interrupted::begin(&env.git, &b, &ours, &theirs, &kept, &[]).unwrap();
     let note: serde_json::Value = serde_json::from_slice(&fs::read(b.join(".git").join("shale-merge.json")).unwrap()).unwrap();
     assert_eq!(note["kept"], serde_json::json!([["Adressbuch/Max.md", "Adressbuch/Max (conflict 1).md"]]), "names that are text keep their form of before");
     assert_eq!(note["kept_raw"].as_array().map(Vec::len), Some(1));
     let none = vec![(PathBuf::from("a.md"), PathBuf::from("b.md"))];
-    interrupted::begin(&env.git, &b, &ours, &theirs, &none).unwrap();
+    interrupted::begin(&env.git, &b, &ours, &theirs, &none, &[]).unwrap();
     let note: serde_json::Value = serde_json::from_slice(&fs::read(b.join(".git").join("shale-merge.json")).unwrap()).unwrap();
     assert!(note.get("kept_raw").is_none(), "a note without such names is the note of before: {note}");
 }

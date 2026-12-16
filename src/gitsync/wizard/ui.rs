@@ -55,10 +55,14 @@ impl ShaleApp {
     /// Open the wizard on the open vault (SYNC-047).
     pub(crate) fn open_sync_wizard(&mut self) {
         let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) else { return };
+        // another dialog that holds something stays, and the wizard that is there keeps its state (#1519)
+        if self.refuse_for_dialog() {
+            return;
+        }
         let ctx = self.ctx.clone().unwrap_or_default();
         self.sync.setup.detect_for(&root, &ctx, &self.busy);
         self.sync.setup.wizard = Some(Wizard::default());
-        self.modal = Some(Modal::SyncWizard);
+        self.open_modal(Modal::SyncWizard);
     }
 
     /// Draw the dialog and do what was clicked; false: close it.

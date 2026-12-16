@@ -6,6 +6,7 @@
 
 use super::archive::{consent, ui as aui};
 use super::signin_ui::{Change, Phase};
+use super::state::waiting::{Act, Removal};
 use super::state::ChatState;
 use super::{fake, ChatAccountEntry};
 use crate::theme;
@@ -66,6 +67,7 @@ pub fn show(ui: &mut Ui, entries: &[ChatAccountEntry], st: &mut ChatState, archi
     for e in entries {
         account(ui, e, st, rects, &mut actions);
     }
+    super::waiting_ui::line(ui, st, rects);
     theme::section_break(ui);
     if st.has_backend() {
         sign_in(ui, st, rects, &mut actions);
@@ -512,6 +514,56 @@ pub fn apply(entries: &mut Vec<ChatAccountEntry>, st: &mut ChatState, action: Ac
     }
 }
 
+/// What the client said, taken in: the list of accounts changes as `apply_change` says, and a sign-out or forget that the **person asked for** deletes what could not be sent
+/// for that account (`ChatState::account_removed`, CHAT-565, CHAT-575). "Sign in again" and an end that nobody asked for delete nothing.
+pub fn take_change(entries: &mut Vec<ChatAccountEntry>, st: &mut ChatState, change: Change) -> (bool, Option<String>) {
+    let removed = match &change {
+        Change::Remove { account, by_person: true } => Some(account.clone()),
+        _ => None,
+    };
+    let out = apply_change(entries, change);
+    if let Some(id) = removed {
+        st.account_removed(&id, entries.is_empty());
+    }
+    out
+}
+
+/// The act of a click that ends an account, when it is one.
+fn ending(action: &Action) -> Option<(String, Act)> {
+    match action {
+        Action::Remove(id) => Some((id.clone(), Act::Remove)),
+        Action::SignOut(id) => Some((id.clone(), Act::SignOut)),
+        Action::Forget(id) => Some((id.clone(), Act::Forget)),
+        _ => None,
+    }
+}
+
+/// What the dialog of the question confirmed: the click again, without asking.
+pub fn action_of(removal: &Removal) -> Action {
+    match removal.act {
+        Act::Remove => Action::Remove(removal.account.clone()),
+        Act::SignOut => Action::SignOut(removal.account.clone()),
+        Act::Forget => Action::Forget(removal.account.clone()),
+    }
+}
+
+/// Do what a click asked for, and **ask first** when it ends an account and something would be deleted with it (CHAT-575): `confirmed` is the answer of that question. The
+/// one place that the settings and the dialog both use. True when the list of accounts changed. A sign-out or forget deletes when the client has done it
+/// (`take_change`); Remove has no client, so it deletes at once. The held messages of the account go back to their boxes when the act is confirmed, so none goes out while
+/// the sign-out runs, and a sign-out that fails leaves the texts in their boxes and in the file.
+pub fn act(entries: &mut Vec<ChatAccountEntry>, st: &mut ChatState, action: Action, confirmed: bool) -> bool {
+    let Some((id, what)) = ending(&action) else { return apply(entries, st, action) };
+    if !confirmed && !st.begin_end(&id, what) {
+        return false;
+    }
+    st.give_back_held(&id);
+    let did = apply(entries, st, action);
+    if what == Act::Remove {
+        st.account_removed(&id, entries.is_empty());
+    }
+    did
+}
+
 /// Put what the client said into the list of accounts. Returns whether the list changed and the sentences for the
 /// person; the first real account brings the Chat icon (the caller does that).
 pub fn apply_change(entries: &mut Vec<ChatAccountEntry>, change: Change) -> (bool, Option<String>) {
@@ -523,9 +575,9 @@ pub fn apply_change(entries: &mut Vec<ChatAccountEntry>, change: Change) -> (boo
             entries.push(e);
             (true, None)
         }
-        Change::Remove(id) => {
+        Change::Remove { account, .. } => {
             let before = entries.len();
-            entries.retain(|e| e.id != id);
+            entries.retain(|e| e.id != account);
             (entries.len() != before, None)
         }
         Change::Notice(n) => (false, Some(n)),
@@ -624,8 +676,8 @@ mod tests {
         assert_eq!(apply_change(&mut list, Change::Add(real("ada"))), (true, None));
         assert_eq!(apply_change(&mut list, Change::Add(real("ada"))), (false, None), "once");
         assert_eq!(apply_change(&mut list, Change::Notice("hi".into())), (false, Some("hi".into())));
-        assert_eq!(apply_change(&mut list, Change::Remove("id-nobody".into())), (false, None));
-        assert_eq!(apply_change(&mut list, Change::Remove("id-ada".into())), (true, None));
+        assert_eq!(apply_change(&mut list, Change::Remove { account: "id-nobody".into(), by_person: true }), (false, None));
+        assert_eq!(apply_change(&mut list, Change::Remove { account: "id-ada".into(), by_person: false }), (true, None));
         assert!(list.is_empty());
     }
 

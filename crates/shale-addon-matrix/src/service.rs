@@ -7,7 +7,7 @@
 
 use crate::accounts::{self, Layout};
 use crate::browser::Browser;
-use crate::model::{ChatCommand, ChatUpdate, MediaKey, TimelineDiff, TimelineId};
+use crate::model::{ChatCommand, ChatUpdate, MediaKey, RoomDiff, RoomSummary, TimelineDiff, TimelineId};
 use crate::net::{BoxFuture, Grants, Network, Redirect, Resolver, Route, SystemResolver};
 use crate::server::{request_async, Outbox};
 use crate::sessions::{Handover, Session, Sessions};
@@ -226,6 +226,8 @@ pub struct Service {
     builders: Mutex<HashMap<(String, TimelineId), TimelineBuilder>>,
     open: Mutex<HashSet<(String, TimelineId)>>,
     waiters: Mutex<Waiters>,
+    /// The rooms (by host account and room id; "" is the list itself) that the person was told were too big to be listed whole (EXT-309): told once, not at every list.
+    told: Mutex<HashSet<(String, String)>>,
     flow: Mutex<Option<Flow>>,
     blobs: AtomicU64,
     stop: Arc<AtomicBool>,
@@ -271,6 +273,7 @@ impl Service {
             builders: Mutex::new(HashMap::new()),
             open: Mutex::new(HashSet::new()),
             waiters: Mutex::new(Waiters::default()),
+            told: Mutex::new(HashSet::new()),
             flow: Mutex::new(None),
             blobs: AtomicU64::new(0),
             stop: Arc::new(AtomicBool::new(false)),
@@ -323,14 +326,14 @@ impl Service {
     fn on_event(&self, event: Event) {
         match event {
             Event::Chat { account, update } => self.on_update(&account, *update),
-            Event::SessionEnded { account, message } => self.out.notify(CHAT_UPDATE, ChatNotification { account: self.host(&account), notice: ChatNotice::Account { info: ended(&message) } }),
+            Event::SessionEnded { account, message } => self.out.notify(CHAT_UPDATE, ChatNotification { account: self.host(&account), notice: ChatNotice::Account { info: ended(&message) }, connection: None }),
             Event::SignedIn { account, restored: false } => self.flow_done(Ok(account_json(&account))),
-            Event::Failed { command: "sign in", message } => self.flow_done(Err(message)),
+            Event::Failed { command: AccountCommand::SignIn, message } => self.flow_done(Err(message)),
             Event::ServerVersions { versions, .. } => self.versions_done(Ok(versions)),
-            Event::Failed { command: "server versions", message } => self.versions_done(Err(message)),
+            Event::Failed { command: AccountCommand::ServerVersions, message } => self.versions_done(Err(message)),
             Event::SignInProgress { .. } | Event::SignedIn { .. } => {}
-            Event::Failed { command, message } => self.out.notify(CHAT_UPDATE, ChatNotification { account: "none".to_string(), notice: ChatNotice::Error { message: format!("{command}: {message}") } }),
-            Event::RestoreFailed { account, message } => self.out.notify(CHAT_UPDATE, ChatNotification { account: self.host(&account.id), notice: ChatNotice::Error { message } }),
+            Event::Failed { command, message } => self.out.notify(CHAT_UPDATE, ChatNotification { account: "none".to_string(), notice: ChatNotice::Error { message: format!("{command}: {message}") }, connection: None }),
+            Event::RestoreFailed { account, message } => self.out.notify(CHAT_UPDATE, ChatNotification { account: self.host(&account.id), notice: ChatNotice::Error { message }, connection: None }),
             Event::Accounts(_) | Event::WhoAmI { .. } | Event::SignedOut { .. } | Event::Forgotten { .. } | Event::MediaCacheCleared { .. } => {}
         }
     }
@@ -355,7 +358,10 @@ impl Service {
         match update {
             ChatUpdate::Rooms(diffs) => {
                 for diff in &diffs {
-                    self.out.notify(CHAT_ROOMS, wire::rooms_diff_to_proto(&account, diff));
+                    match diff {
+                        RoomDiff::Reset(list) => self.send_room_list(&account, list),
+                        RoomDiff::Upsert(_) => self.out.notify(CHAT_ROOMS, wire::rooms_diff_to_proto(&account, diff)),
+                    }
                 }
             }
             ChatUpdate::Timeline { id, diffs } => self.on_timeline(&account, local, id, diffs),
@@ -366,14 +372,43 @@ impl Service {
             ChatUpdate::Restarted => {
                 let open: Vec<TimelineId> = lock(&self.open).iter().filter(|(a, _)| a == local).map(|(_, t)| t.clone()).collect();
                 for id in open {
-                    self.send(Command::Chat { account: local.to_string(), command: open_command(&id) });
+                    self.send(Command::Chat { account: local.to_string(), command: open_command(&id), connection: None });
+                }
+            }
+            // what became of a command of the host: the number it came with goes back on the notice, unchanged (#1532)
+            ChatUpdate::Outcome { connection, update } => {
+                if let Some(notice) = wire::notice_of(&update) {
+                    self.out.notify(CHAT_UPDATE, ChatNotification { account, notice, connection: Some(connection) });
                 }
             }
             other => {
                 if let Some(notice) = wire::notice_of(&other) {
-                    self.out.notify(CHAT_UPDATE, ChatNotification { account, notice });
+                    self.out.notify(CHAT_UPDATE, ChatNotification { account, notice, connection: None });
                 }
             }
+        }
+    }
+
+    /// A whole room list: one message when it fits in a line, else its parts in order (EXT-309). A room that had to be listed with fewer children, and rooms
+    /// left out of a list that is far bigger than any account's, are told to the person once in words, after the list.
+    fn send_room_list(&self, account: &str, list: &[RoomSummary]) {
+        let sent = wire::rooms_reset_to_proto(account, list);
+        for message in sent.messages {
+            self.out.notify(CHAT_ROOMS, message);
+        }
+        let mut told = lock(&self.told);
+        let mut words = Vec::new();
+        for (id, name) in sent.shortened {
+            if told.insert((account.to_string(), id)) {
+                words.push(format!("The space {name} names more rooms than fit in one message to Shale, so Shale shows only some of them."));
+            }
+        }
+        if sent.left_out > 0 && told.insert((account.to_string(), String::new())) {
+            words.push(format!("This account has more rooms than Shale can list: {} of them are not shown.", sent.left_out));
+        }
+        drop(told);
+        for message in words {
+            self.out.notify(CHAT_UPDATE, ChatNotification { account: account.to_string(), notice: ChatNotice::Error { message }, connection: None });
         }
     }
 
@@ -407,10 +442,10 @@ impl Service {
             };
             if let Err(message) = outcome {
                 // a position the builder does not hold: the host's copy cannot be trusted, so it is asked for again from the start
-                self.out.notify(CHAT_UPDATE, ChatNotification { account: account.to_string(), notice: ChatNotice::Error { message: format!("A timeline went out of step ({message}); it is opened again.") } });
+                self.out.notify(CHAT_UPDATE, ChatNotification { account: account.to_string(), notice: ChatNotice::Error { message: format!("A timeline went out of step ({message}); it is opened again.") }, connection: None });
                 builders.remove(&(local.to_string(), id.clone()));
                 drop(builders);
-                self.send(Command::Chat { account: local.to_string(), command: open_command(&id) });
+                self.send(Command::Chat { account: local.to_string(), command: open_command(&id), connection: None });
                 return;
             }
         }
@@ -420,7 +455,7 @@ impl Service {
         let changes = builder.finish();
         match check_timeline_changes(&changes) {
             Ok(()) => self.out.notify(methods::CHANGES, changes),
-            Err(e) => self.out.notify(CHAT_UPDATE, ChatNotification { account: account.to_string(), notice: ChatNotice::Error { message: format!("A timeline batch was not sent: {e}") } }),
+            Err(e) => self.out.notify(CHAT_UPDATE, ChatNotification { account: account.to_string(), notice: ChatNotice::Error { message: format!("A timeline batch was not sent: {e}") }, connection: None }),
         }
     }
 
@@ -482,7 +517,7 @@ impl Service {
         lock(&self.open).insert((local.clone(), id.clone()));
         // a fresh builder: the first batch is a reset
         lock(&self.builders).remove(&(local.clone(), id.clone()));
-        self.send(Command::Chat { account: local, command: open_command(&id) });
+        self.send(Command::Chat { account: local, command: open_command(&id), connection: None });
         serde_json::to_value(ChatTimelineState { collection: open.timeline.collection_id(), pagination: ChatPagination::Idle }).map_err(internal)
     }
 
@@ -491,13 +526,13 @@ impl Service {
         let (local, id) = (self.local(&close.account), wire::timeline_from_proto(&close.timeline));
         lock(&self.open).remove(&(local.clone(), id.clone()));
         lock(&self.builders).remove(&(local.clone(), id.clone()));
-        self.send(Command::Chat { account: local, command: ChatCommand::CloseTimeline(id) });
+        self.send(Command::Chat { account: local, command: ChatCommand::CloseTimeline(id), connection: None });
         Self::ack()
     }
 
     fn chat_paginate(&self, p: &Value) -> Result<Value, RpcError> {
         let page: ChatPaginate = params(p)?;
-        self.send(Command::Chat { account: self.local(&page.account), command: ChatCommand::Paginate(wire::timeline_from_proto(&page.timeline)) });
+        self.send(Command::Chat { account: self.local(&page.account), command: ChatCommand::Paginate(wire::timeline_from_proto(&page.timeline)), connection: None });
         // the pagination state is part of the answer (EXT-164): the page is being loaded; where it ends (more to ask, or the start of the room) the helper tells by a notice
         serde_json::to_value(ChatTimelineState { collection: page.timeline.collection_id(), pagination: ChatPagination::Loading }).map_err(internal)
     }
@@ -510,14 +545,14 @@ impl Service {
             return Self::ack();
         }
         let command = wire::command_from_proto(&c.command, &|blob| self.read_blob(blob)).map_err(invalid)?;
-        self.send(Command::Chat { account: local, command });
+        self.send(Command::Chat { account: local, command, connection: c.connection });
         Self::ack()
     }
 
     fn chat_trust(&self, p: &Value) -> Result<Value, RpcError> {
         let t: ChatTrustParams = params(p)?;
         let command = ChatCommand::Trust(wire::trust_cmd_from_proto(&t.command).map_err(invalid)?);
-        self.send(Command::Chat { account: self.local(&t.account), command });
+        self.send(Command::Chat { account: self.local(&t.account), command, connection: None });
         Self::ack()
     }
 
@@ -532,7 +567,7 @@ impl Service {
             map.entry((local.clone(), ask.key.clone())).or_default().push(tx);
         }
         let command = if archive { ChatCommand::ArchiveFile(key, ask.max) } else { ChatCommand::FetchMedia(key) };
-        self.send(Command::Chat { account: local, command });
+        self.send(Command::Chat { account: local, command, connection: None });
         let bytes = rx.recv_timeout(ANSWER_WAIT).map_err(|_| internal("the file did not come in time"))?.map_err(internal)?;
         if bytes.len() as u64 > ask.max {
             return Err(internal("the file is bigger than the most the host asked for"));
@@ -553,7 +588,7 @@ impl Service {
         let local = self.local(&account);
         let (tx, rx) = channel();
         lock(&self.waiters).events.entry((local.clone(), room.clone())).or_default().push(tx);
-        self.send(Command::Chat { account: local, command });
+        self.send(Command::Chat { account: local, command, connection: None });
         let (events, failed) = rx.recv_timeout(ANSWER_WAIT).map_err(|_| internal("the archive's events did not come in time"))?;
         let answer = ChatArchiveEvents { room, events: events.iter().map(wire::event_to_proto).collect(), failed };
         answer.validate().map_err(internal)?;

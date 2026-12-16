@@ -22,6 +22,9 @@ pub enum Why {
     OpensForTheUser,
     /// Shale replaces or starts itself again (the updater, the relaunch)
     InstallsShale,
+    /// a message program of the desktop (`zenity`, `kdialog`, `xmessage`, `osascript`) that shows one text at the end of the program, when the window could not open (BUILD-080): it reads no file and gets the text as an argument
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    ShowsMessage,
     /// a second Shale that a `--keys` script of the UI tests starts (`shale mcp`, DEV-104): our own binary, in the fence of the test run
     ScriptSecondProcess,
     /// a tool of the person's own that needs their home and their keys (`ssh-keygen`, `ssh-add`, `secret-tool`, the host key probe)
@@ -134,7 +137,7 @@ fn hide_console(cmd: &mut Command) {
 fn hide_console(_: &mut Command) {}
 
 /// The one exception to [`command`] (BUILD-043): a command that starts Shale itself again after
-/// an update. The new Shale is a program with a window of its own and no console to hide (a debug
+/// an update, or after a crash (the crash window and "Start again", CRASH-005, CRASH-007). The new Shale is a program with a window of its own and no console to hide (a debug
 /// build keeps the console it is started with, BUILD-042); on macOS the program is `open`.
 pub fn relaunch_command(program: impl AsRef<OsStr>) -> Command {
     Command::new(program)

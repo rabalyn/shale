@@ -380,7 +380,7 @@ enum CopyState {
 
 /// The copy `rel` (vault-relative) of a note, cleaned by `f` and written back in its own encoding by the checked writer (`vault::replace_file_bytes`: a copy that another program
 /// saved meanwhile is read again, at most `NOTE_TRIES` times, never overwritten). A copy that cannot be decoded is `Left` when its bytes may hold the block id `key`.
-fn clean_copy(root: &Path, rel: &Path, key: &str, f: &dyn Fn(&str) -> Option<String>) -> io::Result<CopyState> {
+fn clean_copy(root: &Path, rel: &Path, key: &str, f: &dyn Fn(&str) -> Option<String>, todo: &mut Vec<PathBuf>) -> io::Result<CopyState> {
     for _ in 0..crate::vault::NOTE_TRIES {
         let bytes = match crate::fsutil::read(root.join(rel)) {
             Ok(b) => b,
@@ -397,12 +397,13 @@ fn clean_copy(root: &Path, rel: &Path, key: &str, f: &dyn Fn(&str) -> Option<Str
         let Ok(new_bytes) = crate::vault::encode_note(&new, form) else { return Ok(CopyState::Left(Reason::FileUnencodable)) };
         match crate::vault::replace_file_bytes(root, rel, &bytes, &new_bytes) {
             Ok(crate::vault::BytesWrite::Written) => return Ok(CopyState::Cleaned),
-            Ok(crate::vault::BytesWrite::Changed { .. }) => {}
+            // (a third version that the replace kept as a conflict copy may hold the deleted text as well: it is cleaned too, #1433)
+            Ok(crate::vault::BytesWrite::Changed { copy }) => todo.extend(copy),
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(CopyState::Clean),
             Err(e) => return Err(e),
         }
     }
-    Ok(CopyState::Left(Reason::NotChanged))
+    Err(io::Error::other(format!("“{}” was changed by another program again and again while the deleted text was taken out; it may still be in it", rel.display())))
 }
 
 /// [`scrub_trash`] for any change `f` of the text of a note's copy; `anchor` is the block id of the message. What cannot be cleaned or looked through is added to `left`; the error is the
@@ -436,14 +437,19 @@ pub(super) fn scrub_trash_with(root: &Path, rel: &Path, anchor: &str, f: &dyn Fn
         let in_day = |copy: &Path| day_rel.join(copy.strip_prefix(day.path()).unwrap_or(copy));
         let mut unlisted = vec![];
         for copy in variants(root, &day.path(), rel, &mut unlisted) {
-            let copy_rel = in_day(&copy);
-            match clean_copy(root, &copy_rel, &key, f) {
-                Ok(CopyState::Cleaned) => also.push(names::key(&copy_rel)),
-                Ok(CopyState::Clean) => {}
-                Ok(CopyState::Left(reason)) => leave(left, &copy_rel, reason),
-                Err(e) => {
-                    leave(left, &copy_rel, why_left(root, &copy_rel, &e));
-                    failure.get_or_insert(e);
+            // a conflict copy that a replace of a copy made holds the deleted text as well: it is scrubbed too, and listed (#1433)
+            let mut todo = vec![in_day(&copy)];
+            while let Some(copy_rel) = todo.pop() {
+                match clean_copy(root, &copy_rel, &key, f, &mut todo) {
+                    Ok(CopyState::Cleaned) => also.push(names::key(&copy_rel)),
+                    Ok(CopyState::Clean) => {}
+                    Ok(CopyState::Left(reason)) => leave(left, &copy_rel, reason),
+                    Err(e) => {
+                        // (a copy that was saved again and again, or could not be written, may hold the text in the history: it is listed all the same)
+                        leave(left, &copy_rel, why_left(root, &copy_rel, &e));
+                        also.push(names::key(&copy_rel));
+                        failure.get_or_insert(e);
+                    }
                 }
             }
         }
@@ -567,6 +573,86 @@ mod tests {
         assert_eq!(std::fs::read(&marked).unwrap(), "\u{feff}---\ntype: chat-thread\n---\n... words\n".as_bytes());
         assert_eq!(std::fs::read(&plain).unwrap(), b"---\ntype: chat-thread\n---\n... words\n", "a copy without a mark gets none");
         assert_eq!(also.len(), 2);
+    }
+
+    /// A trash with one copy of `Day.md` holding a secret, and a picture of the same day.
+    fn trash_with_secret(tag: &str) -> (test_dir::TestDir, PathBuf) {
+        let d = test_dir::TestDir::new(tag);
+        let dir = d.join(crate::vault::TRASH_DIR).join("2026-11-28").join("Chat");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("Day.md"), "secret orig\n").unwrap();
+        std::fs::write(dir.join("a.png"), "picture").unwrap();
+        (d, dir)
+    }
+
+    fn scrub_secret(d: &Path, files: &mut Vec<String>, also: &mut Vec<String>) -> io::Result<()> {
+        let f = |t: &str| t.contains("secret").then(|| t.replace("secret", "..."));
+        scrub_trash_with(d, &Path::new("Chat").join("Day.md"), "m-1", &f, files, also, &mut Left::default())
+    }
+
+    // spec: DATA-032, CHAT-445
+    #[test]
+    fn data_032_a_copy_in_the_trash_that_another_program_saves_meanwhile_is_scrubbed_in_its_new_version_too() {
+        use crate::vault::race_tests::{hidden_in, saves, their_moments};
+        for plain in [false, true] {
+            let (d, dir) = trash_with_secret(&format!("chat-purge-race-{plain}"));
+            if !plain && !shale_fsio::exchange_supported(&dir) {
+                continue;
+            }
+            // the break: in `scrub_copy` replace the `replace_file_bytes(...)` call by `crate::fsutil::write_atomic_in(root, copy, &bytes)?` (the unchecked write): their text is overwritten by our text of the first read
+            let armed = their_moments(&dir.join("Day.md"), &[saves("secret theirs\n")], plain, 0);
+            let (mut files, mut also) = (vec![], vec![]);
+            scrub_secret(&d, &mut files, &mut also).unwrap();
+            drop(armed);
+            assert_eq!(std::fs::read_to_string(dir.join("Day.md")).unwrap(), "... theirs\n", "their text, scrubbed, plain {plain}");
+            assert_eq!(also.len(), 1);
+            assert!(hidden_in(&dir).is_empty());
+        }
+    }
+
+    // spec: DATA-032, CHAT-445
+    #[test]
+    fn data_032_a_third_version_that_the_replace_kept_as_a_conflict_copy_is_scrubbed_and_listed_too() {
+        use shale_fsio::fault::{self, Fault, Step};
+        let (d, dir) = trash_with_secret("chat-purge-third");
+        if !shale_fsio::exchange_supported(&dir) {
+            return;
+        }
+        let day = dir.join("Day.md");
+        let write = |text: &'static str| {
+            let day = day.clone();
+            Fault::Run(Box::new(move || std::fs::write(&day, text).unwrap()))
+        };
+        // the break: in `scrub_copy` do not extend `todo` with the conflict copy (`Changed { .. } => {}`): the copy still holds "secret third"
+        let armed = fault::arm(Step::Exchange, 0, write("secret theirs\n"));
+        fault::also(Step::Exchange, 1, write("secret third\n"));
+        let (mut files, mut also) = (vec![], vec![]);
+        scrub_secret(&d, &mut files, &mut also).unwrap();
+        drop(armed);
+        assert_eq!(std::fs::read_to_string(&day).unwrap(), "... theirs\n");
+        let copies: Vec<PathBuf> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().path()).filter(|p| p.file_name().unwrap().to_string_lossy().starts_with("Day (conflict ")).collect();
+        assert_eq!(copies.len(), 1, "{copies:?}");
+        assert_eq!(std::fs::read_to_string(&copies[0]).unwrap(), "... third\n", "the conflict copy is scrubbed");
+        assert_eq!(also.len(), 2, "both are listed for the history: {also:?}");
+    }
+
+    // spec: DATA-032, CHAT-445
+    #[test]
+    fn data_032_a_copy_that_is_saved_at_every_try_is_an_error_and_the_other_files_of_the_trash_are_still_done() {
+        use crate::vault::race_tests::{saves, their_moments, Theirs};
+        let (d, dir) = trash_with_secret("chat-purge-tries");
+        if !shale_fsio::exchange_supported(&dir) {
+            return;
+        }
+        let theirs: Vec<Theirs> = (0..crate::vault::NOTE_TRIES).map(|i| saves(&format!("secret saved {i}\n"))).collect();
+        // the break: in `scrub_trash_with` return the error at once with `?` (the picture is not removed), or end `scrub_copy` with `Ok(true)` after the loop
+        let armed = their_moments(&dir.join("Day.md"), &theirs, false, 0);
+        let (mut files, mut also) = (vec!["Chat/a.png".to_string()], vec![]);
+        let e = scrub_secret(&d, &mut files, &mut also).unwrap_err();
+        drop(armed);
+        assert!(e.to_string().contains("may still be in it"), "{e}");
+        assert!(!dir.join("a.png").exists(), "the other files are still done");
+        assert_eq!(also.len(), 1, "the copy is listed: its text may be in the history");
     }
 
     #[test]

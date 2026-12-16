@@ -240,13 +240,13 @@ impl ShaleApp {
             return;
         }
         // a note is read as the vault reads it, in its own encoding (DATA-008): a Windows-1252 note shows its text, not an empty read-only buffer (#1372)
-        let read = if self.notes.contains_key(rel) { crate::vault::read_note_file(&abs).map(|(text, _)| text) } else { crate::fsutil::read_to_string(&abs) };
+        let read = if self.notes.contains_key(rel) { crate::vault::scan_note_file(&abs).map(|(text, _)| text) } else { crate::fsutil::read_to_string(&abs).map_err(|e| e.to_string()) };
         let text = match read {
             Ok(t) => t,
             Err(e) => {
                 // read-only with the reason, never an empty buffer (DATA-008)
                 if let Some(doc) = self.notes.get_mut(rel) {
-                    doc.reload_dropping_edits(String::new(), Some(e.to_string()));
+                    doc.reload_dropping_edits(String::new(), Some(e));
                 }
                 return;
             }

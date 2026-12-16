@@ -3,13 +3,15 @@
 //! makes of it are `ssp/hello`, `invoke` and `sync`. What the add-on sends as `changes` is kept.
 
 use crate::connect::{ConnectAccount, Credentials};
+use crate::extension::accounts::CALENDAR_NEEDS;
+use crate::extension::app::runs::call_config;
 use crate::extension::launch::{InProcessLauncher, Launcher};
 use crate::extension::net::{NetAccount, NetService};
 use crate::http_curl::server_grant;
 use serde_json::{json, Value};
 use shale_source_protocol::framing::{Id, Message, RpcError, INTERNAL_ERROR, METHOD_NOT_FOUND};
 use shale_source_protocol::transport::Endpoint;
-use shale_source_protocol::{feature, methods, Changes, Collection, CollectionsResult, DeleteParams, Hello, Item, ProtocolVersion, PutParams, SyncResult, WriteResult, ACTION_COLLECTIONS, ACTION_DELETE, ACTION_PUT};
+use shale_source_protocol::{methods, Changes, Collection, CollectionsResult, DeleteParams, Hello, Item, PutParams, SyncResult, WriteResult, ACTION_COLLECTIONS, ACTION_DELETE, ACTION_PUT};
 use std::io::{Read, Write};
 use std::sync::mpsc::channel;
 use std::sync::Arc;
@@ -55,8 +57,8 @@ fn helper_path() -> std::path::PathBuf {
 }
 
 impl Rig {
-    /// The add-on of `mode` with an account for `server` and the login `user` and `password`, after the hello of a host that speaks
-    /// everything the add-on needs.
+    /// The add-on of `mode` with an account for `server` and the login `user` and `password`, after the hello that the calendar's
+    /// own calls say (`call_config` with `CALENDAR_NEEDS`, #1454): what Shale does not announce, the suite does not have either.
     pub(super) fn new(mode: Mode, tag: &str, server: &str, user: &str, password: &str) -> Rig {
         let dir = TestDir::new(&format!("addon-caldav-{tag}"));
         let data = dir.join("data");
@@ -74,7 +76,7 @@ impl Rig {
         let link = launcher.launch().unwrap_or_else(|e| panic!("the add-on did not start: {e}"));
         let mut rig = Rig { end: Some(Endpoint::new(link.reader, link.writer)), net: Arc::new(NetService::new()), child: link.process, next: 0, server: server.to_string(), user: user.to_string(), changes: Vec::new(), _dir: dir };
         rig.set_password(password);
-        let ours = Hello::new(vec![ProtocolVersion::CURRENT, ProtocolVersion::new(1, 1)], &[feature::ITEM_VERSIONS, feature::ITEM_WRITE, feature::COLLECTION_DISCOVERY, feature::ACCOUNT_SCHEMA, feature::CREDENTIAL_STORED]);
+        let ours = call_config(shale_addon_caldav::ID, &CALENDAR_NEEDS).hello();
         let theirs: Hello = serde_json::from_value(rig.call(methods::HELLO, serde_json::to_value(&ours).unwrap()).expect("the hello")).unwrap();
         assert_eq!(theirs.extension.as_ref().map(|e| e.id.as_str()), Some(shale_addon_caldav::ID));
         rig

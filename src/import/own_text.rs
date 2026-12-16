@@ -11,7 +11,7 @@ use super::{Item, Source};
 use crate::own::blocks::{self, Rules};
 use crate::own::canon::{unix, uses_crlf, value, with_ends};
 use crate::own::kinds::{Foreign, Made};
-use crate::own::line::{self, attach, State};
+use crate::own::line::{self, attach, Entry, State};
 use crate::own::parts::{decide, needs_copy, settle, Current, Decision, Settle};
 use crate::vault::Vault;
 use std::path::PathBuf;
@@ -54,7 +54,7 @@ pub fn again(old: &str, made: &str) -> Result<Made, Foreign> {
         State::Entries(e) => e.clone(),
         _ => vec![],
     };
-    let get = |id: &str| stored.iter().find(|e| e.id == id).map(|e| e.value.clone());
+    let get = |id: &str| stored.iter().find(|e| e.id == id).cloned();
     let (n, ro) = (unix(made), read(&taken.text));
     let rn = read(&n);
     let new_front = front_text(&rn.front);
@@ -62,8 +62,8 @@ pub fn again(old: &str, made: &str) -> Result<Made, Foreign> {
     let held: Vec<String> = ro.spans.iter().filter(|s| s.0 >= ro.at).map(|s| ro.rest[s.0 + 1..s.1].join("\n")).collect();
     let (old_front, old_body) = (front_text(&ro.front), body_text(&ro));
     let (sf, sb) = (get(FRONT), get(BODY));
-    let df = with_rules(|r| decide(sf.as_deref(), &Current { body: &old_front, shown: None, heading: None, odd_heading: false }, &new_front, &[], r));
-    let db = with_rules(|r| decide(sb.as_deref(), &Current { body: &old_body, shown: None, heading: None, odd_heading: false }, &new_body, &held, r));
+    let df = with_rules(|r| decide(sf.as_ref(), &Current { body: &old_front, shown: None, heading: None, odd_heading: false }, &new_front, &[], r));
+    let db = with_rules(|r| decide(sb.as_ref(), &Current { body: &old_body, shown: None, heading: None, odd_heading: false }, &new_body, &held, r));
     // the front matter holds no block: an edited one stays as the person has it
     let front_edited = matches!(df, Decision::Replace { block: Some(_), .. });
     let front_new = matches!(df, Decision::ReplaceAfterCopy { .. } | Decision::Replace { block: None, .. }) && !front_edited;
@@ -75,13 +75,18 @@ pub fn again(old: &str, made: &str) -> Result<Made, Foreign> {
     let known_front = if front_edited {
         sf.clone()
     } else if front_new {
-        // what is written is the new front matter with what was carried over: that is what the part is now
-        Some(value(&front_text(&final_refs)))
+        // what is written is the new front matter with what was carried over: that is what the part is now. What the item gave is not that when keys were carried over, and
+        // it is remembered as the source value, so that a link the host corrects later is not undone by the next import of the same item (#1408)
+        let written = Entry::new(FRONT, value(&front_text(&final_refs)));
+        let sent = value(&new_front);
+        Some(Entry { source: (sent != written.value).then_some(sent), ..written })
     } else {
-        df.value(sf.as_deref())
+        df.entry(FRONT, sf.as_ref())
     };
-    let entries =
-        settle(&[Settle { id: FRONT.into(), known: known_front, of_text: value(&front_text(&final_refs)) }, Settle { id: BODY.into(), known: db.value(sb.as_deref()), of_text: value(if body_new { &new_body } else { &old_body }) }], copy);
+    let entries = settle(
+        &[Settle { id: FRONT.into(), known: known_front, of_text: value(&front_text(&final_refs)) }, Settle { id: BODY.into(), known: db.entry(BODY, sb.as_ref()), of_text: value(if body_new { &new_body } else { &old_body }) }],
+        copy,
+    );
     let same_line = matches!(&taken.state, State::Entries(e) if *e == entries);
     if !front_new && !body_new && same_line {
         return Ok(Made { text: old.to_string(), copy: false, blocks: 0 });
@@ -405,6 +410,83 @@ mod tests {
         assert!(c.copy && c.text.contains("second"), "{}", c.text);
         // a line of a newer Shale
         assert_eq!(again(&n.replace("shale: check 1 ", "shale: check 2 "), &one("second")), Err(Foreign));
+    }
+
+    /// The note after a rename made the host rewrite the link `[[Old]]` (`Vault::write_rewrite`).
+    fn renamed(note: &str) -> String {
+        crate::note_rules::rewritten(note, &note.replace("[[Old]]", "[[New]]"))
+    }
+
+    /// The source values of the two parts of a note.
+    fn sources(text: &str) -> Vec<Option<String>> {
+        match line::take(&unix(text), &is_start).state {
+            State::Entries(e) => e.into_iter().map(|e| e.source).collect(),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    // spec: OWN-013, OWN-028
+    #[test]
+    fn own_013_a_link_the_host_corrected_in_the_body_is_not_put_back_by_the_same_item_and_a_real_update_replaces_it() {
+        let n = first(&one("see [[Old]]"));
+        let r = renamed(&n);
+        assert!(r.contains("see [[New]]") && !r.contains("[[Old]]"), "{r}");
+        assert_eq!(sources(&r), [None, Some(entries(&n)[1].1.clone())], "the line remembers what the item gave");
+        // the same item again, another day: nothing is written
+        let same = again(&r, &made("Plans", "see [[Old]]", "", "2026-12-24")).unwrap();
+        assert_eq!((same.text.as_str(), same.copy, same.blocks), (r.as_str(), false, 0));
+        // a real update replaces the body with no block, and the line forgets the source value
+        let m = again(&r, &one("see [[Old]], and more")).unwrap();
+        assert!(m.text.contains("see [[Old]], and more") && !m.text.contains("[[New]]") && (m.blocks, m.copy) == (0, false), "{}", m.text);
+        assert_eq!(sources(&m.text), [None, None]);
+        // the item gives the corrected text: only the line changes; the old text coming back later is an update
+        let adopted = again(&r, &one("see [[New]]")).unwrap();
+        assert_eq!(line::take(&adopted.text, &is_start).text, line::take(&r, &is_start).text);
+        assert_eq!(sources(&adopted.text), [None, None]);
+        let back = again(&adopted.text, &one("see [[Old]]")).unwrap();
+        assert!(back.text.contains("see [[Old]]") && !back.text.contains("[[New]]"), "{}", back.text);
+    }
+
+    // spec: OWN-013, OWN-028
+    #[test]
+    fn own_013_an_edit_of_the_body_and_a_rewrite_of_its_link_in_either_order_leave_the_edit_the_persons() {
+        let n = first(&one("see [[Old]]"));
+        // edit, then rewrite
+        let edited = n.replace("see [[Old]]", "my words, see [[Old]]");
+        let r = renamed(&edited);
+        assert_eq!(entries(&r), entries(&n), "an edited part keeps its entry");
+        assert_eq!(again(&r, &one("see [[Old]]")).unwrap().text, r);
+        let m = again(&r, &one("other")).unwrap();
+        assert!(m.blocks == 1 && m.text.contains("my words, see [[New]]"), "{}", m.text);
+        // rewrite, then edit
+        let r = renamed(&n);
+        let edited = r.replace("see [[New]]", "my words, see [[New]]");
+        assert_eq!(again(&edited, &one("see [[Old]]")).unwrap().text, edited);
+        let m = again(&edited, &one("other")).unwrap();
+        assert!(m.blocks == 1 && m.text.contains("my words, see [[New]]"), "{}", m.text);
+    }
+
+    // spec: OWN-013, OWN-028
+    #[test]
+    fn own_013_a_link_the_host_corrected_in_the_front_matter_is_not_put_back_and_a_carried_over_key_does_not_hide_it() {
+        let item = |extra: &str, body: &str| made("Plans", body, extra, "2026-12-01");
+        let n = first(&item("link: \"[[Old]]\"\n", "x"));
+        let r = renamed(&n);
+        assert!(r.contains("link: \"[[New]]\"") && sources(&r)[0].is_some(), "{r}");
+        assert_eq!(again(&r, &item("link: \"[[Old]]\"\n", "x")).unwrap().text, r, "the same item again changes nothing");
+        // a real update of the item: the front matter is untouched, so it is replaced, and the line forgets the source value
+        let m = again(&r, &item("link: \"[[Old]]\"\nfrom: me\n", "x")).unwrap();
+        assert!(m.text.contains("from: me\n") && !m.text.contains("[[New]]"), "{}", m.text);
+        // a key the host carried over (the thread link) makes what is written differ from what the item gave: that is remembered too
+        let linked = crate::note_rules::rewritten(&first(&item("link: \"[[Old]]\"\n", "x")), &crate::thread::set_property(&first(&item("link: \"[[Old]]\"\n", "x")), "next", "\"[[B]]\"").unwrap());
+        let m = again(&linked, &item("link: \"[[Old]]\"\nfrom: me\n", "x")).unwrap();
+        assert!(m.text.contains("next: \"[[B]]\"\n") && m.text.contains("from: me\n"), "carried over: {}", m.text);
+        assert!(sources(&m.text)[0].is_some(), "what the item gave is not what was written");
+        // the host renames the link in it; the next import of the same item does not undo that
+        let renamed_once = renamed(&m.text);
+        assert!(renamed_once.contains("link: \"[[New]]\"") && renamed_once.contains("next: \"[[B]]\""), "{renamed_once}");
+        let same = again(&renamed_once, &item("link: \"[[Old]]\"\nfrom: me\n", "x")).unwrap();
+        assert_eq!(same.text, renamed_once, "the same item again leaves the corrected link as it is");
     }
 
     // spec: OWN-013, OWN-028

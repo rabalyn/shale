@@ -150,6 +150,20 @@ your own.
 - **Post this?** Sending always asks first, with your handle, who may see the post (and the time, for a scheduled one): **Post**
   sends, **Cancel** (or Esc) goes back to your text. While it is sent the box is busy and nothing goes out twice. If it
   fails the box stays open with your text and the message.
+- **An unsent post is kept.** While you write, Shale keeps the post on this computer (not in your vault, and
+  not synced; only you can read the file). If Shale closes or crashes, the next start shows a notice:
+  **Continue writing** opens the box again with everything in it (text, content warning, who may see it, poll,
+  pictures and descriptions, the time to send), and **Discard** removes it. Nothing opens by itself, and the
+  notice stays until you choose. The post is never sent for you and never more public than it was. If you
+  signed out of the account meanwhile, the notice offers **Copy the text** instead. For a reply or a quote Shale keeps only a reference to the post, never its text (it may be a private post); after **Continue writing** it loads the post again, and if that fails the box says so, with **Try again**, and you can still send your answer or press **Make this a new post**. A post that was being sent
+  when Shale closed is marked: it may be out already, so look at your feed first. The kept post goes when it
+  is out or when you press **Cancel**. **Data usage → Saved** shows it as "Unsent post".
+  The same notice appears at once, without a restart, when the account of the post you are writing is not in Shale's settings any more
+  (a settings file that was edited or synced) or when you close the tab of the box: **Continue writing** puts the post back as it was (for the
+  same account only, in the Feeds tab you are in), without that account
+  **Copy the text** is there instead, and **Discard** always. Nothing is sent and nothing is lost; until you
+  choose, **New post** asks you to continue or discard the kept post first.
+  When Shale cannot keep the post you are writing (the file in its folder cannot be read or set aside, or is of a newer Shale), the box says so in a red line with the path of that file: the post is not saved while you write, so copy it before you close Shale. The line goes when the box is empty again or the file can be written.
 - When it is out, the box closes and the post waits behind the "N new posts" button of your own
   feed (Home or Following, and Your posts), so the list does not move; a reply also appears in the conversation you wrote it in.
 

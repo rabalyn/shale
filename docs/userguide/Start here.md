@@ -136,6 +136,27 @@ On Arch Linux, the package `shale-bin` installs the same download system-wide: b
 `packaging/aur/shale-bin/` in the source with `makepkg -si`, or install it with `yay -S shale-bin` or
 `paru -S shale-bin` once it is on the AUR.
 
+# If Shale does not open
+
+When the window cannot open, Shale tells you why and ends with exit code 1. In a terminal the
+message is on screen. If you started Shale from the app menu, the desktop shows it as a
+notification or a small dialog. It has three parts: what happened, what is missing, and what to
+try. In a terminal there is a last line, `Details:`, with the words of the system.
+
+- **There is no screen.** Shale was started without a desktop session, for example over ssh.
+  Start it from your desktop. The commands without a window (`shale help` lists them) work anywhere.
+- **It cannot connect to the screen.** On Linux the Wayland or X11 libraries are missing, or the
+  desktop session does not answer. The message lists the packages for Arch, Debian or Ubuntu and Fedora.
+- **A keyboard library is missing.** On Linux, `libxkbcommon`, and in an X11 session `libxkbcommon-x11`.
+  The message names the packages.
+- **No usable graphics driver.** Shale draws its window with Vulkan or OpenGL (DirectX 12, Vulkan or
+  OpenGL on Windows, Metal on macOS). Install or update the graphics driver. If Shale worked before,
+  you can try another way to draw: start it as `WGPU_BACKEND=gl shale` or `WGPU_BACKEND=vulkan shale`.
+- **Shale had to close its window.** An error ended the window while Shale was running. Start Shale
+  again. If it keeps happening, start it from a terminal and tell the Shale project what it prints.
+
+The message never holds a password or the path of a note or vault. Your own folder is shown as `~`.
+
 # How to read this guide
 
 Each note names the setting or key you need, and every picture was made by the app itself

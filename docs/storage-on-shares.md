@@ -182,7 +182,7 @@ conflicts. Consequences (*documented* behaviour of git and of the clients, and t
   seems to be running"), or a stale one is created by a restored copy.
 - Packs and loose objects are written read-only and renamed; Dropbox/OneDrive may hold them open while uploading
   (sharing violation on Windows), and a delete-and-recreate by `git gc` shows up as conflicts.
-- `core.fsmonitor`, file modes and `core.ignorecase` differ between the machines sharing the folder.
+- `core.fsmonitor`, file modes and `core.ignorecase` differ between the machines sharing the folder. (Shale itself no longer trusts the repository's `core.ignorecase`: every git call it makes says what the disk of the vault does, found by looking up `.git` as `.GIT`, SYNC-142, and a sync stops before two names that this disk takes as one could meet in one file, SYNC-143.)
 
 I did **not** corrupt a repository on purpose in a test: the Syncthing pair could do it
 (`git init` in the shared folder, commit on both sides while paused, resume) but the outcome would be a

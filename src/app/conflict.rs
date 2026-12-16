@@ -122,7 +122,7 @@ impl ShaleApp {
             return;
         };
         let view = View { copy: copy.to_path_buf(), original, client: client.label(), mode: Mode::Changes, rows: diff::compare(&old, &new), side: diff::side_by_side(&old, &new), same: old == new };
-        self.modal = Some(super::Modal::Conflict(Box::new(view)));
+        self.open_modal(super::Modal::Conflict(Box::new(view)));
     }
 
     /// "Keep the other": the original stays, the copy goes to the trash.
@@ -171,7 +171,7 @@ impl ShaleApp {
                 doc.text = (text.clone()).into();
                 self.undo.of(&original).checkpoint(&doc.text);
                 doc.dirty = true;
-                doc.last_edit = std::time::Instant::now();
+                doc.last_edit = crate::scheduler::now();
                 self.save_note(&original);
                 self.notes.get(&original).is_some_and(|d| !d.dirty)
             } else {

@@ -300,6 +300,35 @@ pub fn for_file<T: PasswordAccount>(sources: &[T]) -> Vec<T> {
     out
 }
 
+/// The passwords of the entries of a list by account (server, user name), the first of an account; entries without a login or a password are left out.
+pub type Passwords = HashMap<(String, String), Secret>;
+
+/// See [`Passwords`]. Reads only; never touches the keyring.
+pub fn passwords_of<T: PasswordAccount>(list: &[T]) -> Passwords {
+    let mut map = Passwords::new();
+    for s in list {
+        let mut s = s.clone();
+        if let Some((url, user, password)) = s.login() {
+            if let (false, Some(acct)) = (password.is_empty(), account_of(url, user)) {
+                map.entry(acct).or_insert_with(|| password.clone());
+            }
+        }
+    }
+    map
+}
+
+/// Give the entries of `list` the password of their account from `from`, except the accounts that `skip` has (#1534): after a merge of the settings, the file's password
+/// wins where the file has one, else the one that only memory holds survives. Never touches the keyring (that is `for_file`, at the text that is written).
+pub fn put_passwords<T: PasswordAccount>(list: &mut [T], from: &Passwords, skip: &Passwords) {
+    for s in list.iter_mut() {
+        let Some((url, user, password)) = s.login() else { continue };
+        let Some(acct) = account_of(url, user) else { continue };
+        if let (Some(found), false) = (from.get(&acct), skip.contains_key(&acct)) {
+            *password = found.clone();
+        }
+    }
+}
+
 /// Is there a keyring to keep mail passwords in? (Without one they are asked for per session.)
 pub fn keyring_available() -> bool {
     backend::available()

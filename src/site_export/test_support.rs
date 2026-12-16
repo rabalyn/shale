@@ -104,6 +104,11 @@ pub fn everything(e: &Export) -> String {
     all
 }
 
+/// The texts of an SVG picture in order, joined with blanks: a label that breaks into lines is one text here (`>` is `&gt;`).
+pub fn svg_words(svg: &str) -> String {
+    svg.split("</text>").filter_map(|part| part.rsplit_once('>').map(|(_, words)| words.trim())).collect::<Vec<_>>().join(" ")
+}
+
 /// The page of a note (the file below `content/`): its text with the front matter.
 pub fn page(e: &Export, content: &str) -> String {
     text(e, &format!("content/{content}"))

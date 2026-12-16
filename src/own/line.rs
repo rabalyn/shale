@@ -13,6 +13,16 @@ const ALGORITHM: &str = "sha256-64";
 pub struct Entry {
     pub id: String,
     pub value: String,
+    /// The value of the text the **source** last gave for the part, kept only while a rewrite by the host made the part differ from it (OWN-013, #1408): the source sends
+    /// that text again and it is nothing new. Never equal to `value`. In the line it follows the value after a slash (OWN-003).
+    pub source: Option<String>,
+}
+
+impl Entry {
+    /// An entry with no source value.
+    pub fn new(id: impl Into<String>, value: impl Into<String>) -> Entry {
+        Entry { id: id.into(), value: value.into(), source: None }
+    }
 }
 
 /// What a note says about its parts.
@@ -31,8 +41,14 @@ impl State {
     /// The value of a part, when the note has one.
     #[cfg(test)]
     pub fn get(&self, id: &str) -> Option<&str> {
+        self.entry(id).map(|e| e.value.as_str())
+    }
+
+    /// The entry of a part, when the note has one.
+    #[cfg(test)]
+    pub fn entry(&self, id: &str) -> Option<&Entry> {
         match self {
-            State::Entries(e) => e.iter().find(|e| e.id == id).map(|e| e.value.as_str()),
+            State::Entries(e) => e.iter().find(|e| e.id == id),
             _ => None,
         }
     }
@@ -45,6 +61,10 @@ fn inner(line: &str) -> Option<&str> {
 /// Whether a line has the shape of the check line.
 pub fn is_shaped(line: &str) -> bool {
     inner(line).is_some()
+}
+
+fn is_hex16(t: &str) -> bool {
+    t.len() == 16 && t.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 fn word(t: &str) -> bool {
@@ -64,19 +84,24 @@ pub fn parse(line: &str) -> State {
     }
     let mut entries: Vec<Entry> = vec![];
     for t in tokens {
-        let Some((id, value)) = t.split_once('=') else { return State::Damaged };
-        let hex = value.len() == 16 && value.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
-        if !valid_id(id) || !hex || entries.iter().any(|e| e.id == id) {
+        let Some((id, rest)) = t.split_once('=') else { return State::Damaged };
+        // `<value>` or `<value>/<source>` (OWN-003): a second slash, an empty or short side, upper case or a source equal to the value is damaged
+        let (value, source) = match rest.split_once('/') {
+            Some((v, s)) => (v, Some(s)),
+            None => (rest, None),
+        };
+        if !valid_id(id) || !is_hex16(value) || source.is_some_and(|s| !is_hex16(s) || s == value) || entries.iter().any(|e| e.id == id) {
             return State::Damaged;
         }
-        entries.push(Entry { id: id.to_string(), value: value.to_string() });
+        entries.push(Entry { id: id.to_string(), value: value.to_string(), source: source.map(String::from) });
     }
     State::Entries(entries)
 }
 
 /// The line for these entries.
 pub fn render(entries: &[Entry]) -> String {
-    format!("{PREFIX}{VERSION} {ALGORITHM}{}{SUFFIX}", entries.iter().map(|e| format!(" {}={}", e.id, e.value)).collect::<String>())
+    let token = |e: &Entry| format!(" {}={}{}", e.id, e.value, e.source.as_ref().map(|s| format!("/{s}")).unwrap_or_default());
+    format!("{PREFIX}{VERSION} {ALGORITHM}{}{SUFFIX}", entries.iter().map(token).collect::<String>())
 }
 
 /// A line where the person typed right at the end of the check line (`<!-- shale: check … -->my words`), in front of it (`my words<!-- shale: check … -->`) or both: the
@@ -127,7 +152,16 @@ pub fn is_cut(line: &str) -> bool {
     }
     let mut tokens = r.split(' ');
     let header = tokens.by_ref().take(2).all(|w| w.is_empty() || word(w));
-    header && tokens.all(|t| t.split_once('=').is_some_and(|(id, hex)| valid_id(id) && hex.len() <= 16 && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))))
+    header && tokens.all(|t| t.split_once('=').is_some_and(|(id, rest)| valid_id(id) && is_cut_value(rest)))
+}
+
+/// What can follow `id=` in a cut line: a value that is whole or cut off, or a whole value, a slash and a source value that is whole or cut off (OWN-003).
+fn is_cut_value(rest: &str) -> bool {
+    let hex = |t: &str| t.len() <= 16 && t.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+    match rest.split_once('/') {
+        Some((value, source)) => is_hex16(value) && hex(source),
+        None => hex(rest),
+    }
 }
 
 /// `text` without the entry of a part in every check line of it, a broken or cut one included (OWN-016: a value would confirm a guessed text). The lines inside a block are
@@ -227,7 +261,6 @@ pub fn attach(text: &str, entries: &[Entry]) -> String {
 /// changed on both sides to different values the entry is dropped (the part is of unknown state); the same on both sides is kept. The result
 /// has the order of `ours`, then the ids that only `theirs` has, in their order; the caller puts them in the order of the merged note.
 pub fn merge_entries(base: &[Entry], ours: &[Entry], theirs: &[Entry]) -> Vec<Entry> {
-    let get = |list: &[Entry], id: &str| list.iter().find(|e| e.id == id).map(|e| e.value.clone());
     let mut ids: Vec<&str> = ours.iter().map(|e| e.id.as_str()).collect();
     for e in theirs {
         if !ids.contains(&e.id.as_str()) {
@@ -236,17 +269,44 @@ pub fn merge_entries(base: &[Entry], ours: &[Entry], theirs: &[Entry]) -> Vec<En
     }
     ids.into_iter()
         .filter_map(|id| {
-            let (b, o, t) = (get(base, id), get(ours, id), get(theirs, id));
-            let value = if o == t || t == b {
-                o
-            } else if o == b {
-                t
+            let (b, o, t) = (entry_of(base, id), entry_of(ours, id), entry_of(theirs, id));
+            let (vb, vo, vt) = (b.map(|e| e.value.as_str()), o.map(|e| e.value.as_str()), t.map(|e| e.value.as_str()));
+            let settled = if vo == vt || vt == vb {
+                vo
+            } else if vo == vb {
+                vt
             } else {
                 None
             };
-            value.map(|value| Entry { id: id.to_string(), value })
+            let value = settled?;
+            Some(Entry { id: id.to_string(), value: value.to_string(), source: merged_source(value, b, o, t) })
         })
         .collect()
+}
+
+fn entry_of<'a>(list: &'a [Entry], id: &str) -> Option<&'a Entry> {
+    list.iter().find(|e| e.id == id)
+}
+
+fn with_value<'a>(e: Option<&'a Entry>, value: &str) -> Option<&'a Entry> {
+    e.filter(|e| e.value == value)
+}
+
+/// The source value of a merged entry (OWN-025): it belongs to the value it was stored with, never to another. When one side only has the merged value, that side's source; when both have it, the
+/// same source on both is kept, a source that only one side changed (against the ancestor, when that has this value) is that one, and anything else is none. A source is a help to
+/// tell "nothing new" and never a reason to drop a value, so a source that differs never drops the entry.
+fn merged_source(value: &str, base: Option<&Entry>, ours: Option<&Entry>, theirs: Option<&Entry>) -> Option<String> {
+    match (with_value(ours, value), with_value(theirs, value)) {
+        (Some(o), None) => o.source.clone(),
+        (None, Some(t)) => t.source.clone(),
+        (Some(o), Some(t)) if o.source == t.source => o.source.clone(),
+        (Some(o), Some(t)) => match with_value(base, value) {
+            Some(b) if o.source == b.source => t.source.clone(),
+            Some(b) if t.source == b.source => o.source.clone(),
+            _ => None,
+        },
+        (None, None) => None,
+    }
 }
 
 #[cfg(test)]
@@ -291,7 +351,7 @@ mod tests {
     }
 
     fn e(id: &str, v: u8) -> Entry {
-        Entry { id: id.into(), value: format!("{v:016x}") }
+        Entry::new(id, format!("{v:016x}"))
     }
 
     // spec: OWN-003
@@ -326,6 +386,78 @@ mod tests {
         assert_eq!(parse(&format!("<!-- shale: check 2 sha256-64 a={ok} -->")), State::Foreign);
         assert_eq!(parse(&format!("<!-- shale: check 1 blake3-128 a={ok} -->")), State::Foreign);
         assert_eq!(parse("<!-- shale: check 1 sha256-64 -->"), State::Entries(vec![]));
+    }
+
+    fn with_source(id: &str, v: u8, source: u8) -> Entry {
+        Entry { source: Some(format!("{source:016x}")), ..e(id, v) }
+    }
+
+    // spec: OWN-003, OWN-013
+    #[test]
+    fn own_003_an_entry_can_hold_the_value_of_the_source_after_a_slash_and_only_in_this_form() {
+        let entries = vec![with_source("a", 1, 2), e("b", 3)];
+        let l = render(&entries);
+        assert_eq!(l, "<!-- shale: check 1 sha256-64 a=0000000000000001/0000000000000002 b=0000000000000003 -->");
+        assert_eq!(parse(&l), State::Entries(entries.clone()));
+        assert_eq!(State::Entries(entries).entry("a").and_then(|x| x.source.as_deref()), Some("0000000000000002"));
+        // a source equal to the value, upper case, a short or empty side, a second slash: damaged, never read in part
+        let (v, s) = ("0000000000000001", "0000000000000002");
+        for bad in [format!("a={v}/{v}"), format!("a={v}/000000000000000A"), format!("a={v}/0000000000000"), format!("a={v}/"), format!("a=/{s}"), format!("a={v}/{s}/{s}"), format!("a=00000000000001/{s}"), format!("a={v}/{s}/")] {
+            assert_eq!(parse(&format!("<!-- shale: check 1 sha256-64 {bad} -->")), State::Damaged, "{bad}");
+        }
+    }
+
+    // spec: OWN-003
+    #[test]
+    fn own_003_every_prefix_of_a_line_with_a_source_is_a_line_that_lost_its_end() {
+        let l = render(&[with_source("a", 1, 2), with_source("b", 3, 4)]);
+        let whole = &l[..l.len() - SUFFIX.len()];
+        for n in PREFIX.len() + 1..=whole.len() {
+            // (a last word without an `=` could be the person's, so it is not cut: only the cuts inside a value or a source)
+            let head = &whole[..n];
+            if head.rsplit(' ').next().is_some_and(|w| w.contains('=')) {
+                assert!(is_cut(head), "{head:?}");
+            }
+        }
+        // in doubt it is the person's: a word after a source, a second slash
+        assert!(!is_cut(&format!("{whole} hello")) && !is_cut("<!-- shale: check 1 sha256-64 a=0000000000000001/0000000000000002/00"));
+        let t = take(&format!("## a\nbody\n\n{whole}\n"), &start);
+        assert_eq!((t.text.as_str(), &t.state), ("## a\nbody\n", &State::Damaged));
+    }
+
+    // spec: OWN-016
+    #[test]
+    fn own_016_forgetting_a_part_takes_its_value_and_its_source_value() {
+        let m = "m-0123456789abcdef";
+        let l = render(&[with_source(m, 1, 2), with_source("b", 3, 4)]);
+        assert_eq!(forget(&l, m, &start), render(&[with_source("b", 3, 4)]));
+        let cut = format!("<!-- shale: check 1 sha256-64 {m}=0000000000000001/00000 b=0000000000000003");
+        assert_eq!(forget(&cut, m, &start), "<!-- shale: check 1 sha256-64 b=0000000000000003");
+    }
+
+    // spec: OWN-025
+    #[test]
+    fn own_025_the_source_value_follows_the_value_it_was_stored_with() {
+        let ids = |m: &[Entry]| m.iter().map(|x| (x.id.clone(), x.value.clone(), x.source.clone())).collect::<Vec<_>>();
+        let src = |x: &Entry| x.source.clone();
+        // one side changed the value: that side's source, or none; the source of the old value is not carried to the new one
+        let m = merge_entries(&[e("a", 1)], &[with_source("a", 2, 7)], &[e("a", 1)]);
+        assert_eq!(src(&m[0]), with_source("a", 2, 7).source);
+        let m = merge_entries(&[with_source("a", 1, 7)], &[with_source("a", 1, 7)], &[e("a", 3)]);
+        assert_eq!((m[0].value.as_str(), src(&m[0])), ("0000000000000003", None));
+        // both sides hold the value: the same source is kept, one that only a side changed is that one, any other is none, and the value stays
+        let m = merge_entries(&[e("a", 2)], &[with_source("a", 2, 7)], &[with_source("a", 2, 7)]);
+        assert_eq!(src(&m[0]), with_source("a", 2, 7).source);
+        let m = merge_entries(&[e("a", 2)], &[with_source("a", 2, 7)], &[e("a", 2)]);
+        assert_eq!(src(&m[0]), with_source("a", 2, 7).source, "only ours changed it");
+        let m = merge_entries(&[with_source("a", 2, 5)], &[with_source("a", 2, 5)], &[with_source("a", 2, 8)]);
+        assert_eq!(src(&m[0]), with_source("a", 2, 8).source, "only theirs changed it");
+        let m = merge_entries(&[e("a", 2)], &[with_source("a", 2, 7)], &[with_source("a", 2, 8)]);
+        assert_eq!(ids(&m), vec![("a".to_string(), "0000000000000002".to_string(), None)], "a source that differs drops the source and never the value");
+        let m = merge_entries(&[], &[with_source("a", 2, 7)], &[with_source("a", 2, 8)]);
+        assert_eq!(m, vec![e("a", 2)], "no ancestor with this value");
+        // both sides changed the value differently: dropped, sources and all
+        assert_eq!(merge_entries(&[e("a", 1)], &[with_source("a", 2, 7)], &[with_source("a", 3, 7)]), vec![]);
     }
 
     // spec: OWN-003
