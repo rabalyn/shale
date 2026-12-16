@@ -468,7 +468,7 @@ pub(super) fn resolve(git: &Git, vault: &Path, opts: &Options, ident: &[String],
     match settle_all(git, vault, ident, &mut made, seen, &mut unmerged) {
         Ok(()) => Ok(()),
         // (`unkept` is the first look; the undo looks again, as its last step, after the copies are out of the index: `Failed::recheck`)
-        Err(message) => Err(Failed { message, unkept: conflict_file::first_unkept(&made, seen, &unmerged), copies: made.taken.clone(), reused: made.reused.clone(), recheck: Recheck::of(&made, seen, &unmerged) }),
+        Err(message) => Err(Failed { message, unkept: conflict_file::first_unkept(&made, seen, &unmerged), copies: made.taken.clone(), reused: made.reused.clone(), recheck: Box::new(Recheck::of(&made, seen, &unmerged)) }),
     }
 }
 
