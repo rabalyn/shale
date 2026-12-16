@@ -13,8 +13,16 @@
 //! - `sidebar`: the section "Forges" of the sidebar. `view`: the tab (the list and the detail pane); `list`, `detail`: their drawing.
 //! - `composer`: the writes (FRG-180 to FRG-187): the boxes for a comment, a new issue and a new pull request, the one-line confirms, the reactions, the preview and
 //!   the outcomes. `drafts`: the file of unsent texts. `secret`: the warning for text that looks like a token.
+//! - `index`: the typed, immutable snapshot of the index of the add-on (FRG-212); `search`: `g:` offline and the state machine of the server search (FRG-202); `completion`: the
+//!   rows of `[[g ` and the Markdown link a pick writes (FRG-204); `chip`: the chips of forge addresses in notes (FRG-206).
 //! - `fake`: the made-up source.
 
+pub mod chip;
+#[cfg(test)]
+mod chip_tests;
+pub mod completion;
+#[cfg(test)]
+mod completion_tests;
 pub mod composer;
 #[cfg(test)]
 mod composer_tests;
@@ -27,9 +35,15 @@ mod drafts_tests;
 pub mod fake;
 #[cfg(test)]
 mod fake_tests;
+pub mod index;
+#[cfg(test)]
+pub(crate) mod index_tests;
 pub mod list;
 #[cfg(test)]
 mod list_tests;
+pub mod search;
+#[cfg(test)]
+mod search_tests;
 pub mod secret;
 pub mod sidebar;
 #[cfg(test)]

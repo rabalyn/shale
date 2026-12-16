@@ -1,0 +1,140 @@
+//! The `[[x ` registry of add-ons (EXT-024): who owns a prefix, what a query is, when the rows are made, and the link a pick writes (FRG-205).
+//! The registry is one per process: each test uses owners and prefixes of its own.
+
+use crate::link_prefix::*;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::Arc;
+
+/// A source that counts how often it is asked and lists one row per typed word.
+#[derive(Default)]
+struct Counting {
+    asked: AtomicUsize,
+    revision: AtomicU64,
+}
+
+impl Source for Counting {
+    fn list(&self, typed: &str) -> Listing {
+        self.asked.fetch_add(1, Ordering::Relaxed);
+        let rows = typed.split_whitespace().map(|w| Row { label: w.to_string(), detail: String::new(), link: markdown_link(w, "https://example.test/x") }).collect();
+        Listing { header: "Test".into(), rows, hint: None }
+    }
+
+    fn revision(&self) -> u64 {
+        self.revision.load(Ordering::Relaxed)
+    }
+}
+
+fn source() -> Arc<Counting> {
+    Arc::default()
+}
+
+// spec: EXT-024
+#[test]
+fn ext_024_a_query_belongs_to_the_prefix_and_a_blank_and_nothing_else() {
+    register("lp-a", "tqa", None, source());
+    let found = |q: &str| context(q).map(|f| (f.owner, f.typed));
+    assert_eq!(found("tqa shale"), Some(("lp-a".into(), "shale".into())));
+    assert_eq!(found("TQA Shale"), Some(("lp-a".into(), "Shale".into())), "any case");
+    assert_eq!(found("tqa "), Some(("lp-a".into(), String::new())), "the prefix and the blank are a query for everything");
+    assert_eq!(found("tqa"), None, "the prefix alone is a note");
+    assert_eq!(found("tqashale"), None, "`[[tqashale` is a note named so");
+    assert_eq!(found(" tqa x"), None);
+    assert_eq!(found("tq x"), None);
+    assert_eq!(found("t"), None);
+    assert!(unregister("lp-a") && !unregister("lp-a"));
+    assert_eq!(found("tqa shale"), None, "an add-on that is off leaves `[[tqa x` the plain list of notes");
+}
+
+// spec: EXT-024
+#[test]
+fn ext_024_shale_keeps_p_and_d_and_the_first_add_to_declare_a_prefix_keeps_it_while_the_second_waits_for_another_one() {
+    register("lp-p", "p", None, source());
+    register("lp-d", "D", None, source());
+    register("lp-one", "tqb", None, source());
+    register("lp-two", "tqb", None, source());
+    let clashing: Vec<(String, String)> = clashes().into_iter().filter(|(o, _)| o.starts_with("lp-")).collect();
+    assert_eq!(clashing.iter().map(|(o, _)| o.as_str()).collect::<Vec<_>>(), ["lp-p", "lp-d", "lp-two"], "{clashing:?}");
+    assert_eq!(prefix_of("lp-one").as_deref(), Some("tqb"));
+    assert_eq!((prefix_of("lp-two"), prefix_of("lp-p")), (None, None));
+    assert_eq!(context("tqb x").map(|f| f.owner), Some("lp-one".into()));
+    assert!(context("p x").is_none_or(|f| !f.owner.starts_with("lp-")) && context("d x").is_none_or(|f| !f.owner.starts_with("lp-")), "`[[p ` and `[[d ` are Shale's");
+    // the second one still installs: the person picks another prefix for it
+    register("lp-two", "tqb", Some(" tqc "), source());
+    assert_eq!(prefix_of("lp-two").as_deref(), Some("tqc"));
+    assert_eq!(context("tqc y").map(|f| f.owner), Some("lp-two".into()));
+    assert!(!clashes().iter().any(|(o, _)| o == "lp-two"));
+    // a choice that is not a prefix, or is taken, leaves it waiting; an empty choice is the declared prefix
+    register("lp-two", "tqb", Some("t q"), source());
+    assert_eq!(prefix_of("lp-two"), None);
+    register("lp-two", "tqb", Some("  "), source());
+    assert_eq!(prefix_of("lp-two"), None, "the declared prefix is still lp-one's");
+    for owner in ["lp-p", "lp-d", "lp-one", "lp-two"] {
+        unregister(owner);
+    }
+}
+
+// spec: EXT-024, FRG-207
+#[test]
+fn frg_207_the_rows_are_made_when_the_text_the_registry_or_the_source_changes_and_not_in_every_frame() {
+    let src = source();
+    register("lp-open", "tqd", None, src.clone());
+    let mut open = Open::default();
+    let found = |q: &str| context(q).expect("a source");
+    assert!(open.update(&found("tqd one two")));
+    assert_eq!(open.listing.rows.len(), 2);
+    for _ in 0..50 {
+        assert!(!open.update(&found("tqd one two")), "a frame with the same text and data asks nobody");
+    }
+    assert_eq!(src.asked.load(Ordering::Relaxed), 1);
+    open.sel = 1;
+    assert!(open.update(&found("tqd one")), "another text");
+    assert_eq!((open.sel, open.listing.rows.len()), (0, 1), "the choice starts again");
+    src.revision.store(5, Ordering::Relaxed);
+    assert!(open.update(&found("tqd one")), "what the source reads changed");
+    register("lp-other", "tqe", None, source());
+    assert!(!open.update(&found("tqd one")), "another add-on registering changes nothing here");
+    register("lp-open", "tqd", None, src.clone());
+    assert!(open.update(&found("tqd one")), "the source was registered again");
+    assert_eq!(src.asked.load(Ordering::Relaxed), 4);
+    open.close();
+    assert!(!open.open && open.listing.rows.is_empty());
+    assert!(open.update(&found("tqd one")), "a closed list is made again when it opens");
+    let many = "w ".repeat(40);
+    assert!(open.update(&found(&format!("tqd {many}"))));
+    assert_eq!(open.listing.rows.len(), MAX_ROWS, "a list is never longer than the rows it may show");
+    unregister("lp-open");
+    unregister("lp-other");
+}
+
+// spec: FRG-205
+#[test]
+fn frg_205_a_label_and_an_address_from_outside_can_neither_end_the_link_nor_begin_another_construct() {
+    let url = "https://git.example.test/ada/shale/issues/1";
+    assert_eq!(markdown_link("shale#1 Title", url), "[shale#1 Title](https://git.example.test/ada/shale/issues/1)");
+    // a title that tries to end the label and give the link another address
+    for label in ["x](https://evil.example.test/) y", "x\\](https://evil.example.test/) y", "x]\n(https://evil.example.test/)", "[[Secret note]] ![[pic.png]] [y](z)", "a | b", "`code` <b>html</b> $x$", "\u{202e}ab\u{200b}c\u{7}"] {
+        let link = markdown_link(label, url);
+        let found = crate::lists::find_web_links(&link);
+        assert_eq!(found.len(), 1, "one link: {link:?}");
+        assert_eq!((found[0].url.as_str(), found[0].range.clone()), (url, 0..link.len()), "{link:?}");
+        assert!(!link.contains(['\n', '|', '`', '<', '>', '$', '\u{202e}', '\u{200b}', '\u{7}']), "{link:?}");
+        assert!(!link[1..link.len() - url.len() - 3].contains(['[', ']']), "no bracket inside the label: {link:?}");
+        assert!(crate::markdown::find_links(&link).is_empty(), "no link of the vault: {link:?}");
+    }
+    assert_eq!(markdown_link("", url), format!("[link]({url})"), "a label that is nothing still makes a link");
+    assert_eq!(markdown_link(&"w".repeat(500), url).chars().filter(|c| *c == 'w').count(), 200, "a long label is cut");
+    // an address that tries to end the destination or add a title
+    let link = markdown_link("x", "https://a.example.test/p(q) r\"s\\t<u>v|w`z'\u{7}");
+    let found = crate::lists::find_web_links(&link);
+    assert_eq!(found.len(), 1, "{link:?}");
+    assert_eq!(found[0].url, "https://a.example.test/p%28q%29%20r%22s%5Ct%3Cu%3Ev%7Cw%60z%27%07");
+}
+
+// spec: EXT-024
+#[test]
+fn ext_024_a_source_with_nothing_registered_costs_nothing_and_a_query_of_another_add_on_is_not_ours() {
+    // (the other tests of this file register their own prefixes; this one asks for one nobody has)
+    assert!(context("tqzzzz something").is_none());
+    assert!(prefix_of("lp-nobody").is_none());
+    assert!(!unregister("lp-nobody"));
+}

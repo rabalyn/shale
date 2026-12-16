@@ -93,6 +93,8 @@ impl ShaleApp {
             let records = crate::extension::accounts::model::read(&self.cfg.addons, ADDON).iter().map(|a| (a.id.clone(), crate::extension::app::target::record_of(a, manifest.as_ref()))).collect();
             crate::extension::forge::set_records(records);
             self.forge.sync_accounts(&entries);
+            let declared = manifest.as_ref().and_then(|m| m.link_assist.clone());
+            self.forge_links(ctx, &entries, declared);
             self.forge_drafts();
             if !entries.is_empty() {
                 let ids: Vec<String> = entries.iter().map(|e| e.id.clone()).collect();
@@ -115,6 +117,59 @@ impl ShaleApp {
         }
         for m in std::mem::take(&mut self.forge.messages) {
             self.toast(m);
+        }
+    }
+
+    /// Every frame: the snapshot of the index follows the accounts and the add-on being on, the sources that read it (`g:`, `[[g `, the chips of notes) are there while it is,
+    /// and the server search of `g:` is asked when its pause is over (FRG-202, FRG-204, FRG-206, FRG-212). Each does something only when what it is given changed.
+    fn forge_links(&mut self, ctx: &Context, entries: &[AccountEntry], declared: Option<String>) {
+        use crate::extension::forge_index::{remote_tick_real, remote_wake_in, sync_sources, sync_state, Wanted};
+        let on = self.addons_app.index(ADDON).is_some() && !entries.is_empty();
+        sync_state(on, entries);
+        let setting = |key: &str| self.cfg.addons.get(ADDON).and_then(|v| v.get(key)).and_then(|v| v.as_str()).map(str::to_string);
+        sync_sources(&Wanted { on, prefix: declared, chosen: setting("link_prefix"), label: setting("link_label").unwrap_or_default() });
+        self.tell_link_clash();
+        if on {
+            let ids: Vec<String> = entries.iter().map(|e| e.id.clone()).collect();
+            let now = crate::scheduler::now();
+            remote_tick_real(&ids, now);
+            if let Some(wait) = remote_wake_in(now) {
+                ctx.request_repaint_after(wait);
+            }
+        }
+    }
+
+    /// A prefix of `[[` that the forge add-on declares and another add-on has (EXT-024): the add-on is installed and its completion waits for the person to choose another prefix;
+    /// the person is told once for as long as it is so.
+    pub(crate) fn tell_link_clash(&mut self) {
+        match crate::link_prefix::clashes().into_iter().find(|(owner, _)| owner == ADDON) {
+            Some((_, prefix)) => {
+                if !std::mem::replace(&mut self.forge.link_clash_told, true) {
+                    self.toast(tr_args("forge-link-clash", &[("prefix", prefix.as_str())]));
+                }
+            }
+            None => self.forge.link_clash_told = false,
+        }
+    }
+
+    /// Shows the list of `r` with `id` selected in it (none: the list alone): what a pick of `g:` and a click on a chip open (FRG-202, FRG-206).
+    pub fn show_forge_item(&mut self, r: ForgeRef, id: String) {
+        if !id.is_empty() {
+            self.forge.ui_of(&r).sel = Some(id);
+        }
+        self.open_forge(r, false);
+    }
+
+    /// A click on an address that the forge add-on knows (a chip): the item opens in the forge window; an address that is not known any more opens the browser as it always did.
+    pub fn open_chip(&mut self, url: &str) {
+        let target = crate::forge::index::current().and_then(|s| s.find_address(url).map(crate::forge::index::target_of));
+        match target {
+            Some((r, id)) => self.show_forge_item(r, id),
+            None => {
+                if let Err(e) = crate::opener::open_url(url) {
+                    self.toast(e);
+                }
+            }
         }
     }
 

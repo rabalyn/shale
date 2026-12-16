@@ -90,6 +90,19 @@ pub trait AddonSearch: Send + Sync {
     }
 }
 
+/// How many times hits arrived late for a text that was searched already (the server search of an add-on that fills in below its local hits, FRG-202).
+static LATE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// An add-on has hits for a text that was searched already: the lists are made again for the text they show (the state of the data they read moved, [`late_hits`]).
+pub fn late_hits_arrived() {
+    LATE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The number of times [`late_hits_arrived`] was called: part of the state a list of hits is made for.
+pub fn late_hits() -> u64 {
+    LATE.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// The prefix of a source that has none: no letter starts a query for it (an add-on's manifest names a letter or
 /// does not, EXT-091).
 pub const NO_PREFIX: char = ' ';
@@ -1188,5 +1201,14 @@ mod tests {
         assert_eq!(titles, ["printer 0", "printer 1"]);
         assert!(field_words().all(|w| w != "printer"), "an add-on has no field words");
         assert!(unregister_live(&key));
+    }
+
+    // spec: FRG-202
+    #[test]
+    fn frg_202_hits_that_come_late_move_the_state_a_list_is_made_for() {
+        let before = late_hits();
+        late_hits_arrived();
+        late_hits_arrived();
+        assert!(late_hits() >= before + 2, "the picker and the sidebar search put it in the state their lists are made for (`search_all::Ctx::stamp`)");
     }
 }

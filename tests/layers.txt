@@ -121,7 +121,9 @@ latex_engine shell
 layout shell
 limits base
 link_assist shared
+link_chip shared
 link_list shared
+link_prefix shared
 link_preview shared
 link_row shared
 linkage shared

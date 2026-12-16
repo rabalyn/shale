@@ -72,6 +72,8 @@ pub enum ReaderAction {
     OpenInProgram(PathBuf),
     /// A web link: open in the default browser.
     OpenUrl(String),
+    /// A click on a chip (an address an add-on knows, `link_chip`, FRG-206): open the thing it names in the window of the add-on.
+    OpenChip(String),
     /// A date of a property card: show this day (a day number, `time`) in the calendar (EDIT-108).
     OpenDay(i64),
     /// "Copy into the vault" on an outside embed: the link target whose file is to be copied (MEDIA-021)
@@ -576,7 +578,7 @@ fn painted(line: &str, links: &[(LinkSpan, bool)], size: f32, base_color: Color3
             }
         }
         if let Some((l, ok)) = links.iter().chain(web.iter()).find(|(l, _)| l.range.start == i) {
-            let shown = l.display();
+            let (shown, chip) = link_words(l, line);
             let start = job.text.len();
             // a formula SVG: the math of its TeX in place of the embed, which stays in the text, hidden (EDIT-146)
             if let Some((svg, done)) = l.embed.then(|| crate::math::svg::embedded(&l.target)).flatten().and_then(|svg| crate::math::typeset(&svg.tex, size, false).ok().map(|done| (svg, done))) {
@@ -596,10 +598,11 @@ fn painted(line: &str, links: &[(LinkSpan, bool)], size: f32, base_color: Color3
                 let extra = if is_small_inline(pic.size, l, size * 1.5) { crate::embed_size::inline_row_extra(drawn, size * 1.5) } else { 0.0 };
                 append_picture_room(&mut job, &shown, drawn.x, size * 1.5, extra);
             } else {
-                let color = if *ok { theme::palette().link } else { theme::palette().link_missing };
+                // (an address an add-on knows is a chip: its state in colour, glyph and words, FRG-206)
+                let color = chip.map_or(if *ok { theme::palette().link } else { theme::palette().link_missing }, crate::link_chip::colour_of);
                 let mut f = fmt(&st, color);
                 f.color = if st.strike { theme::palette().done } else { color };
-                f.underline = Stroke::new(1.0, color.gamma_multiply(0.5));
+                chip_look(&mut f, color, chip.is_some());
                 job.append(&shown, 0.0, f);
             }
             link_spans.push((start..job.text.len(), l.clone(), *ok));
@@ -670,6 +673,32 @@ fn painted(line: &str, links: &[(LinkSpan, bool)], size: f32, base_color: Color3
         }
     }
     (job, link_spans, paints, maths)
+}
+
+/// The words a link is drawn with, and the tone of its chip: the words of the link, or for an address an add-on knows (FRG-206) the state as glyph and words in front of the
+/// words of the link, or in place of a bare address. Only the look: the text of the note is the same.
+fn link_words(l: &LinkSpan, line: &str) -> (String, Option<crate::link_chip::Tone>) {
+    let shown = l.display();
+    // (a picture `![alt](address)` is found among the web links too: it is no chip)
+    if l.embed || !crate::lists::is_web_url(&l.target) || line.get(l.range.start..).is_some_and(|t| t.starts_with('!')) {
+        return (shown, None);
+    }
+    match crate::link_chip::chip(&l.target) {
+        Some(chip) => {
+            let words = if l.alias.as_deref() == Some(l.target.as_str()) { chip.bare } else { shown };
+            (format!("{} {words}", chip.icon), Some(chip.tone))
+        }
+        None => (shown, None),
+    }
+}
+
+/// The look of a link's text: underlined, or for a chip on a background of its own.
+fn chip_look(f: &mut TextFormat, color: Color32, chip: bool) {
+    if chip {
+        f.background = theme::palette().faint_bg;
+    } else {
+        f.underline = Stroke::new(1.0, color.gamma_multiply(0.5));
+    }
 }
 
 /// `f` as sub or superscript (EDIT-051): smaller, placed at the top or the bottom of the row, which
@@ -935,18 +964,22 @@ fn follow_span(ui: &Ui, resp: &egui::Response, (byte, row): (usize, Rect), spans
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         // a link to the vault's Paperless server: a preview of the document and a menu (DMS-058, DMS-059)
         let paperless = crate::dms::links::recognise_in(ui.ctx(), &l.target);
+        // an address an add-on knows (a chip, FRG-206): its card says what it is; a click opens it there, Ctrl+click (Cmd on a Mac) or a middle click the browser
+        let card = if l.embed { Vec::new() } else { crate::link_chip::card(&l.target) };
         resp.clone().on_hover_ui_at_pointer(|ui| {
             if let Some(doc) = &paperless {
                 crate::dms::links::preview_ui(ui, &crate::dms::links::peek_in(ui.ctx(), doc), l.alias.as_deref().unwrap_or(&l.target));
             }
-            ui.label(egui::RichText::new(&l.target).color(theme::palette().link));
-            ui.label(egui::RichText::new("Opens in your browser").small().color(theme::palette().muted));
+            crate::link_chip::card_ui(ui, &card, &l.target);
+            let hint = if card.is_empty() { "Opens in your browser".to_string() } else { crate::i18n::tr("link-chip-hint") };
+            ui.label(egui::RichText::new(hint).small().color(theme::palette().muted));
         });
         if let (true, true, Some(p)) = (paperless.is_some(), resp.secondary_clicked(), ui.input(|i| i.pointer.interact_pos())) {
             crate::dms::links::open_menu(ui.ctx(), p, links.from, &l.target);
         }
         if resp.clicked() || resp.middle_clicked() {
-            *out = Some(ReaderAction::OpenUrl(l.target.clone()));
+            let browser = resp.middle_clicked() || ui.input(|i| i.modifiers.command);
+            *out = Some(if card.is_empty() || browser { ReaderAction::OpenUrl(l.target.clone()) } else { ReaderAction::OpenChip(l.target.clone()) });
         }
     } else if let Some((_, l, ok)) = spans.iter().find(|(r, _, _)| r.contains(&byte)) {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -2761,5 +2794,49 @@ mod tests {
         let links = markdown::find_links(t);
         let in_line: Vec<bool> = links.iter().map(|l| embed_is_in_a_line(t, &l.range)).collect();
         assert_eq!(in_line, [false, true, true, false]);
+    }
+
+    /// Knows the addresses of one host and says their state in words and with a glyph: what an add-on's decorator does for the chips of the reading view.
+    struct Chips(&'static str);
+
+    impl crate::link_chip::Decorator for Chips {
+        fn chip(&self, url: &str) -> Option<crate::link_chip::Chip> {
+            url.contains(self.0).then(|| crate::link_chip::Chip { icon: "●", bare: "shale#1062 Add-on search, open".into(), tone: crate::link_chip::Tone::Good })
+        }
+
+        fn card(&self, url: &str) -> Vec<String> {
+            if url.contains(self.0) {
+                vec!["Add-on search".to_string(), "● open".to_string()]
+            } else {
+                Vec::new()
+            }
+        }
+    }
+
+    fn painted_line(line: &str) -> (String, Vec<(Range<usize>, LinkSpan, bool)>) {
+        let (job, spans, _, _) = inline_painted(line, &[], 15.0, theme::palette().text, false);
+        (job.text, spans)
+    }
+
+    // spec: FRG-206
+    #[test]
+    fn frg_206_a_bare_address_an_add_on_knows_is_a_chip_with_the_state_and_the_words_of_a_link_keep_their_state_in_front() {
+        crate::link_chip::register("reader-chip-test", std::sync::Arc::new(Chips("readerchip.example")));
+        let known = "https://readerchip.example.test/ada/shale/issues/1062";
+        let (text, spans) = painted_line(&format!("see {known} now"));
+        assert_eq!(text, "see ● shale#1062 Add-on search, open now", "the address is drawn as the chip");
+        assert_eq!((spans.len(), spans[0].1.target.as_str()), (1, known), "a click on it still has the address to follow");
+        // the person's own words stay, with the state before them
+        let (text, spans) = painted_line(&format!("see [my words]({known}) now"));
+        assert_eq!(text, "see ● my words now");
+        assert_eq!(spans[0].1.target, known);
+        // an address nobody knows, a link of a note, an embed and code are what they were
+        let unknown = "https://elsewhere.example.test/ada/shale/issues/1062";
+        assert_eq!(painted_line(&format!("see {unknown} now")).0, format!("see {unknown} now"));
+        assert_eq!(painted_line(&format!("[words]({unknown})")).0, "words");
+        assert_eq!(painted_line(&format!("`{known}`")).0, known, "in code nothing is a link");
+        assert_eq!(painted_line(&format!("![pic]({known})")).0, "pic", "a picture is no chip");
+        crate::link_chip::unregister("reader-chip-test");
+        assert_eq!(painted_line(&format!("see {known} now")).0, format!("see {known} now"), "with the add-on off the link is the plain link of today");
     }
 }

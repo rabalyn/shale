@@ -1,0 +1,291 @@
+//! The `[[x ` completions of add-ons (EXT-024, FRG-204, #1336): a registry of prefixes. An add-on that declares `link_assist` in its manifest has a source that lists
+//! rows for what is typed after `[[x ` out of what the host keeps for it (its index): no network, nothing asked of the add-on. The editor's `[[` list ([`crate::link_assist`])
+//! asks [`context`] for the typed query and draws the rows of the source it finds; a pick replaces `[[query` and the `]]` the editor put after it with the link
+//! the row says, and nothing else in the note.
+//!
+//! * **The prefixes.** `p` (people) and `d` (documents) are taken by Shale. Two add-ons that declare the same prefix: the first keeps it, the second still installs and is
+//!   inactive until the person chooses another prefix for it in Settings (`over` of [`register`]); [`clashes`] lists them so the window can say so.
+//! * **The rows** are made when the typed text or what the source reads changes ([`Open::update`]), never in every frame.
+//! * **The link** of a row is made by [`markdown_link`]: the label and the address are text from a forge and are made so that they can neither end the link nor begin
+//!   another construct of a note.
+
+use crate::theme;
+use eframe::egui::{self, text::LayoutJob, RichText, TextFormat, Ui};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+
+/// The prefixes Shale itself uses after `[[`: people and documents.
+pub const TAKEN: [&str; 2] = ["p", "d"];
+/// The most rows of a list.
+pub const MAX_ROWS: usize = 8;
+/// The longest label of a link, in characters.
+const MAX_LABEL: usize = 200;
+
+/// One row of the list.
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub struct Row {
+    /// what the list shows, one plain line
+    pub label: String,
+    /// a muted line after it (may be empty)
+    pub detail: String,
+    /// what a pick writes in place of `[[query` and the `]]` after it: a complete link, made by [`markdown_link`]
+    pub link: String,
+}
+
+/// What a source lists for the typed text.
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub struct Listing {
+    /// the heading of the list ("Forges")
+    pub header: String,
+    pub rows: Vec<Row>,
+    /// one muted line, drawn when there are no rows or under them: what to do when the list is empty
+    pub hint: Option<String>,
+}
+
+/// What an add-on gives the `[[x ` completion. It reads what the host holds, on the thread that draws, so it must be quick: it is asked once per typed text.
+pub trait Source: Send + Sync {
+    /// The rows for `typed` (what follows the prefix and its blank, as typed), at most [`MAX_ROWS`].
+    fn list(&self, typed: &str) -> Listing;
+
+    /// A number that moves when what [`Source::list`] reads changes: a list that is open is made again then.
+    fn revision(&self) -> u64;
+}
+
+struct Registered {
+    owner: String,
+    declared: String,
+    chosen: Option<String>,
+    source: Arc<dyn Source>,
+    /// the number of the registration: a list made for an older one is made again
+    generation: u64,
+}
+
+#[derive(Default)]
+struct Registry {
+    entries: Vec<Registered>,
+    /// counts the registrations
+    count: u64,
+}
+
+fn registry() -> MutexGuard<'static, Registry> {
+    static REGISTRY: OnceLock<Mutex<Registry>> = OnceLock::new();
+    REGISTRY.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// A prefix as it is compared: letters and digits only, lower case, at most 8 of them; none for anything else.
+fn clean(prefix: &str) -> Option<String> {
+    let p = prefix.trim().to_lowercase();
+    (!p.is_empty() && p.chars().count() <= 8 && p.chars().all(char::is_alphanumeric)).then_some(p)
+}
+
+/// The prefix each entry has now, in the order they were registered: none for an entry whose prefix is Shale's, is not a prefix or is an earlier entry's.
+fn effective(entries: &[Registered]) -> Vec<Option<String>> {
+    let mut have: Vec<String> = TAKEN.iter().map(|t| t.to_string()).collect();
+    entries
+        .iter()
+        .map(|e| {
+            let wanted = e.chosen.as_deref().and_then(clean).or_else(|| clean(&e.declared))?;
+            if have.contains(&wanted) {
+                return None;
+            }
+            have.push(wanted.clone());
+            Some(wanted)
+        })
+        .collect()
+}
+
+/// Registers the source of add-on `owner` under the prefix its manifest declares; `chosen` is the prefix the person chose in Settings instead (empty or none: the
+/// declared one). An add-on that is registered again keeps its place. Whether the prefix is free is [`clashes`]'s to say.
+pub fn register(owner: &str, declared: &str, chosen: Option<&str>, source: Arc<dyn Source>) {
+    let mut reg = registry();
+    reg.count += 1;
+    let chosen = chosen.map(str::trim).filter(|c| !c.is_empty()).map(str::to_string);
+    let new = Registered { owner: owner.to_string(), declared: declared.to_string(), chosen, source, generation: reg.count };
+    match reg.entries.iter_mut().find(|e| e.owner == owner) {
+        Some(e) => *e = new,
+        None => reg.entries.push(new),
+    }
+}
+
+/// Takes the source of `owner` back (the add-on is switched off or removed). Whether there was one.
+pub fn unregister(owner: &str) -> bool {
+    let mut reg = registry();
+    let before = reg.entries.len();
+    reg.entries.retain(|e| e.owner != owner);
+    reg.entries.len() != before
+}
+
+/// The add-ons whose prefix is not theirs, with the prefix they wanted: for the words in Settings that ask the person for another one.
+pub fn clashes() -> Vec<(String, String)> {
+    let reg = registry();
+    let eff = effective(&reg.entries);
+    reg.entries.iter().zip(eff).filter(|(_, e)| e.is_none()).map(|(r, _)| (r.owner.clone(), r.chosen.clone().unwrap_or_else(|| r.declared.clone()))).collect()
+}
+
+/// The prefix `owner` completes after `[[` now; none when it has none (it is not registered or the prefix is not free).
+/// Built for tests only: the window reads [`context`] and [`clashes`].
+#[cfg(test)]
+pub fn prefix_of(owner: &str) -> Option<String> {
+    let reg = registry();
+    let at = reg.entries.iter().position(|e| e.owner == owner)?;
+    effective(&reg.entries).into_iter().nth(at).flatten()
+}
+
+/// A source that owns the text typed after `[[`.
+#[derive(Clone)]
+pub struct Found {
+    pub owner: String,
+    /// what follows the prefix and its blank
+    pub typed: String,
+    pub source: Arc<dyn Source>,
+    /// the number of the registration of the source when it was found: with the source's own, what a list is kept for (another add-on registering does not change it)
+    pub revision: u64,
+}
+
+/// The source the text after `[[` is a query for: it starts with a registered prefix and a blank (`[[g shale` is a query, `[[gshale` is a note and `[[p ` is not ours).
+/// None while nothing is registered, which is every note of a person who has no such add-on.
+pub fn context(query: &str) -> Option<Found> {
+    let reg = registry();
+    if reg.entries.is_empty() {
+        return None;
+    }
+    let eff = effective(&reg.entries);
+    reg.entries.iter().zip(eff).find_map(|(e, prefix)| {
+        let prefix = prefix?;
+        let head = query.get(..prefix.len())?;
+        let rest = query.get(prefix.len()..)?.strip_prefix(' ')?;
+        head.eq_ignore_ascii_case(&prefix).then(|| Found { owner: e.owner.clone(), typed: rest.to_string(), source: Arc::clone(&e.source), revision: e.generation })
+    })
+}
+
+// ---------------------------------------------------------------- the link a pick writes
+
+/// A label as it may stand in `[…]` of a link: control and invisible characters gone, blanks as one, and the characters that could end the label or begin another
+/// construct replaced by their look-alikes (`[` and `]` by parentheses, a backslash by a slash, `|` by a broken bar, a backtick by an apostrophe, `<` and `>` by
+/// single angle quotes, `$` by the full-width one: it could begin a formula that swallows the end of the link). A backslash escape is no help here: Shale reads `x\](a)` as the label `x\` and the address `a`.
+fn label_text(label: &str) -> String {
+    let mapped: String = label
+        .chars()
+        .filter(|c| !crate::opener::is_invisible(*c))
+        .map(|c| match c {
+            '[' => '(',
+            ']' => ')',
+            '\\' => '/',
+            '|' => '¦',
+            '`' => '\'',
+            '<' => '‹',
+            '>' => '›',
+            '$' => '＄',
+            c if c.is_control() => ' ',
+            c => c,
+        })
+        .collect();
+    let line = mapped.split_whitespace().collect::<Vec<_>>().join(" ");
+    let cut: String = line.chars().take(MAX_LABEL).collect();
+    if cut.is_empty() {
+        "link".to_string()
+    } else {
+        cut
+    }
+}
+
+/// An address as it may stand in `(…)` of a link: what could end it or make a title or another construct (`(`, `)`, blanks, `<`, `>`, `"`, a backslash, `[`, `]`, `|`,
+/// a backtick and control characters) as `%XX`.
+fn destination(url: &str) -> String {
+    let mut out = String::with_capacity(url.len());
+    for c in url.trim().chars() {
+        if c.is_control() || c.is_whitespace() || crate::opener::is_invisible(c) || matches!(c, '(' | ')' | '<' | '>' | '"' | '\\' | '[' | ']' | '|' | '`' | '\'') {
+            let mut buf = [0u8; 4];
+            for b in c.encode_utf8(&mut buf).bytes() {
+                out.push_str(&format!("%{b:02X}"));
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// The Markdown link `[label](address)` of a pick: the label and the address come from outside, and neither can end the link or begin another one (FRG-205).
+pub fn markdown_link(label: &str, url: &str) -> String {
+    format!("[{}]({})", label_text(label), destination(url))
+}
+
+// ---------------------------------------------------------------- the list on screen
+
+/// What a text box keeps of the open `[[x ` list.
+#[derive(Default)]
+pub struct Open {
+    /// the list was drawn in the last frame
+    pub open: bool,
+    pub sel: usize,
+    pub listing: Listing,
+    /// the byte where the query of the list starts (after its `[[`)
+    pub start: Option<usize>,
+    /// what the rows were made for: the owner, the typed text and the numbers of the registry and the source
+    made: Option<(String, String, u64, u64)>,
+}
+
+impl Open {
+    /// Makes the rows again when the typed text, the registry or what the source reads changed; true when it did.
+    pub fn update(&mut self, found: &Found) -> bool {
+        let key = (found.owner.clone(), found.typed.clone(), found.revision, found.source.revision());
+        if self.made.as_ref() == Some(&key) {
+            return false;
+        }
+        let mut listing = found.source.list(&found.typed);
+        listing.rows.truncate(MAX_ROWS);
+        self.listing = listing;
+        self.sel = 0;
+        self.made = Some(key);
+        true
+    }
+
+    /// The list is not wanted (the query is another one or the box lost it).
+    pub fn close(&mut self) {
+        self.open = false;
+        self.start = None;
+        self.made = None;
+        self.listing = Listing::default();
+    }
+
+    /// Draws the list at `pos`: the heading, the rows, the muted line and the keys. Only text is drawn: what a forge said never renders as markup. Gives the row clicked.
+    pub fn popup(&self, ui: &Ui, id: egui::Id, pos: egui::Pos2) -> Option<usize> {
+        let mut clicked = None;
+        let p = theme::palette();
+        egui::Area::new(id).order(egui::Order::Foreground).fixed_pos(pos).show(ui.ctx(), |ui| {
+            egui::Frame::popup(ui.style()).show(ui, |ui| {
+                ui.set_min_width(260.0);
+                if !self.listing.header.is_empty() {
+                    ui.label(RichText::new(&self.listing.header).small().color(p.muted));
+                }
+                for (i, row) in self.listing.rows.iter().enumerate() {
+                    let mut job = LayoutJob::default();
+                    let font = egui::TextStyle::Body.resolve(ui.style());
+                    job.append(&row.label, 0.0, TextFormat { font_id: font.clone(), color: p.text, ..Default::default() });
+                    if !row.detail.is_empty() {
+                        job.append(&format!("  {}", row.detail), 0.0, TextFormat { font_id: egui::FontId::new(font.size * 0.85, font.family.clone()), color: p.muted, ..Default::default() });
+                    }
+                    let r = ui.selectable_label(i == self.sel, job);
+                    r.widget_info(|| egui::WidgetInfo::selected(egui::Role::MenuItem, true, i == self.sel, row_words(row)));
+                    if r.clicked() {
+                        clicked = Some(i);
+                    }
+                }
+                if let Some(hint) = &self.listing.hint {
+                    ui.label(RichText::new(hint).small().color(p.muted));
+                }
+                ui.label(RichText::new(crate::i18n::tr("link-prefix-keys")).small().color(p.faint));
+            });
+        });
+        clicked
+    }
+}
+
+/// The words a screen reader reads for a row.
+fn row_words(row: &Row) -> String {
+    if row.detail.is_empty() {
+        row.label.clone()
+    } else {
+        format!("{} · {}", row.label, row.detail)
+    }
+}

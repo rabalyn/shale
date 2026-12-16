@@ -118,6 +118,10 @@ pub struct LinkAssist {
     pub(crate) dms: crate::dms::completion::Completion,
     /// this frame: the Paperless row picked by keyboard
     dms_pick: Option<usize>,
+    /// the `[[x ` list of an add-on that declares a prefix (EXT-024, FRG-204): idle while no add-on does
+    pub(crate) ext: crate::link_prefix::Open,
+    /// this frame: the row of that list picked by keyboard
+    ext_pick: Option<usize>,
     /// the tag list for `#ta` and `tags:` (EDIT-120)
     pub(crate) tags: crate::tag_assist::ListAssist,
     /// the list of citation keys and labels after `@` (EDIT-124)
@@ -209,6 +213,8 @@ impl LinkAssist {
             media: MediaPicker::default(),
             dms: Default::default(),
             dms_pick: None,
+            ext: Default::default(),
+            ext_pick: None,
             tags: Default::default(),
             cites: Default::default(),
             callouts: Default::default(),
@@ -229,7 +235,7 @@ impl LinkAssist {
 
     /// Is a suggestion list or the file picker open?
     pub fn is_open(&self) -> bool {
-        self.media.active || self.ac_active || self.dms.open || self.tags.active || self.cites.is_open() || self.callouts.is_open() || self.bang.is_open() || self.template.is_open() || self.front.is_open()
+        self.media.active || self.ac_active || self.dms.open || self.ext.open || self.tags.active || self.cites.is_open() || self.callouts.is_open() || self.bang.is_open() || self.template.is_open() || self.front.is_open()
     }
 
     /// Short description of the picker state (testing aid).
@@ -312,7 +318,15 @@ impl LinkAssist {
             });
         }
         self.take_list_keys(ui);
-        out.picking = self.ac_pick.is_some() || self.dms_pick.is_some() || self.tags.pick.is_some() || self.cites.pick.is_some() || self.callouts.pick.is_some() || self.bang.pick.is_some() || self.template.picking() || self.front.picking();
+        out.picking = self.ac_pick.is_some()
+            || self.dms_pick.is_some()
+            || self.ext_pick.is_some()
+            || self.tags.pick.is_some()
+            || self.cites.pick.is_some()
+            || self.callouts.pick.is_some()
+            || self.bang.pick.is_some()
+            || self.template.picking()
+            || self.front.picking();
 
         // `[!path` file picker: Tab completes, arrows choose, Enter picks, Esc closes.
         let home = crate::userdirs::home_dir().unwrap_or_default();
@@ -454,7 +468,8 @@ impl LinkAssist {
         let query = query.filter(|(qs, _)| Some(*qs) != self.ac_dismissed);
         // after `[[d ` (the prefix of the vault's Paperless server) the list is the server's, not the notes' (DMS-031)
         let paperless = query.as_ref().and_then(|(qs, q)| self.dms.context(q).map(|t| (*qs, t.to_string())));
-        let query = query.filter(|_| paperless.is_none());
+        // after `[[g ` (the prefix an add-on declares, EXT-024) the list is the add-on's, made from what the host holds of it (FRG-204)
+        let query = self.external_step(ui, text, out, cursor, query.filter(|_| paperless.is_none()), (&mut changed, &mut action));
         match query {
             Some((qstart_byte, q)) => {
                 self.ac_start = Some(qstart_byte);
@@ -688,9 +703,36 @@ impl LinkAssist {
         }
     }
 
+    /// The keys of the open `[[x ` list of an add-on (EXT-024): the arrows move, Enter and Tab pick, Esc closes it for this `[[`.
+    fn take_ext_keys(&mut self, ui: &mut Ui) {
+        self.ext_pick = None;
+        if !self.ext.open {
+            return;
+        }
+        let n = self.ext.listing.rows.len();
+        ui.input_mut(|i| {
+            if n > 0 {
+                if down_key(i) {
+                    self.ext.sel = (self.ext.sel + 1) % n;
+                }
+                if up_key(i) {
+                    self.ext.sel = (self.ext.sel + n - 1) % n;
+                }
+                if i.consume_key(Modifiers::NONE, Key::Enter) || i.consume_key(Modifiers::NONE, Key::Tab) {
+                    self.ext_pick = Some(self.ext.sel.min(n - 1));
+                }
+            }
+            if i.consume_key(Modifiers::NONE, Key::Escape) {
+                self.ext.open = false;
+                self.ac_dismissed = self.ext.start;
+            }
+        });
+    }
+
     /// The keys of the open list of tags, citations, callout types, the `!` menu and, in a template note, the placeholders and keys:
     /// each takes its keys before the text box sees them.
     fn take_list_keys(&mut self, ui: &mut Ui) {
+        self.take_ext_keys(ui);
         self.tags.take_keys(ui, self.id.with("tags"));
         self.cites.take_keys(ui, self.id.with("cites"));
         self.callouts.take_keys(ui, self.id.with("callout-types"));
@@ -755,6 +797,51 @@ impl LinkAssist {
         ui.ctx().request_repaint();
         // the app decides link or download from the note and the vault's setting (DMS-039); the link written above is the placeholder
         (true, Some(EditorAction::PaperlessPick { id: row.id, title: row.title.clone(), flip: std::mem::take(&mut self.dms.flip) }))
+    }
+
+    /// The `[[x ` list of an add-on, when the query is one (EXT-024): the list is drawn and a pick writes its link (`changed` and `action` say so), and the query is none of the notes' list
+    /// any more (it comes back as none); any other query comes back as it was, and an open list of an add-on is closed.
+    fn external_step(&mut self, ui: &mut Ui, text: &mut String, out: &crate::editor::BoxOut, cursor: Option<usize>, query: Option<(usize, String)>, (changed, action): (&mut bool, &mut Option<EditorAction>)) -> Option<(usize, String)> {
+        let found = query.as_ref().filter(|_| !self.links_only).and_then(|(qs, q)| crate::link_prefix::context(q).map(|f| (*qs, f)));
+        let Some((qstart_byte, found)) = found else {
+            self.ext.close();
+            return query;
+        };
+        self.ext.start = Some(qstart_byte);
+        let (c, a) = self.external_list(ui, text, out, cursor, qstart_byte, &found);
+        *changed |= c;
+        *action = action.take().or(a);
+        None
+    }
+
+    /// The `[[g ` list of an add-on (EXT-024, FRG-204): the rows of its source, made when the typed text changes, drawn under the cursor, and the link of a pick written in
+    /// place of `[[query` and the `]]` after it, as one change of the text. Nothing else in the note is touched (FRG-205).
+    fn external_list(&mut self, ui: &mut Ui, text: &mut String, out: &crate::editor::BoxOut, cursor: Option<usize>, qstart_byte: usize, found: &crate::link_prefix::Found) -> (bool, Option<EditorAction>) {
+        self.ac_active = false;
+        self.ext.update(found);
+        self.ext.open = true;
+        let picked = match self.ext_pick.take() {
+            Some(p) => Some(p),
+            None => {
+                let c = cursor.unwrap_or(0);
+                let pos = out.below(c);
+                let clicked = self.ext.popup(ui, self.id.with("ext"), pos);
+                if clicked.is_some() {
+                    ui.ctx().memory_mut(|m| m.request_focus(self.id));
+                }
+                clicked
+            }
+        };
+        let Some(row) = picked.and_then(|i| self.ext.listing.rows.get(i).cloned()) else { return (false, None) };
+        let cur_byte = markdown::char_to_byte(text, cursor.unwrap_or(0));
+        // the `]]` a typed `[[` may have closed already goes with the query
+        let end = if text[cur_byte..].starts_with("]]") { cur_byte + 2 } else { cur_byte };
+        let start = qstart_byte - 2;
+        text.replace_range(start..end, &row.link);
+        self.set_cursor_byte(ui, text, start + row.link.len());
+        self.ext.close();
+        ui.ctx().request_repaint();
+        (true, None)
     }
 
     /// The headings for a query with a `#` (LINK-016): `Note#fil` or `#fil` (the text being typed,

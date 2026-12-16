@@ -131,6 +131,8 @@ pub struct ForgeState {
     pub demo: bool,
     /// An account was seen once: the icon of the Forges section came to the ribbon then, and a person who took it off does not get it back.
     pub accounts_seen: bool,
+    /// The person was told that the prefix of `[[` that the add-on declares is another add-on's (EXT-024): once for as long as it is so.
+    pub link_clash_told: bool,
     /// The boxes of the writes and the file of unsent texts (FRG-180 to FRG-187).
     pub composer: Composer,
     /// The comments the window posted (or found on the forge after a write that was not known), by item: they are drawn after the comments that arrived until a page that arrives has
@@ -195,6 +197,7 @@ impl ForgeState {
             offered: Vec::new(),
             demo: false,
             accounts_seen: false,
+            link_clash_told: false,
             composer: Composer::default(),
             posted: HashMap::new(),
             removal_told: None,
@@ -343,6 +346,8 @@ impl ForgeState {
     }
 
     pub fn want_detail(&mut self, key: &ItemKey) {
+        // (what the window shows, `[[g ` lists before the others, FRG-204)
+        super::index::viewed(&key.r, &key.id);
         if !self.details.contains_key(key) {
             self.ask(ForgeCommand::Item(key.clone()));
         }
