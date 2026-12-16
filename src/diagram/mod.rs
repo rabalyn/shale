@@ -11,7 +11,7 @@
 //!
 //! The parts: `colors` (roles, opacity, gradients), `path` (commands to polylines, rotation, the caps), `fill` (the inside of a path
 //! as a mesh), `stroke` (lines, dashes), `heads` (the heads of an edge and the cut of the line behind a hollow one), `text` (a text box as a galley), `pictures` (pictures and their placeholders), `index`
-//! (the boxes), `paint` (the page) and `hit`.
+//! (the boxes), `paint` (the page), `hit`, and `svg` with `svg_text` (the page as SVG text for the exports, EXT-392).
 
 mod colors;
 mod fill;
@@ -21,7 +21,10 @@ mod index;
 mod paint;
 mod path;
 mod pictures;
+mod raster;
 mod stroke;
+mod svg;
+mod svg_text;
 mod text;
 
 #[cfg(test)]
@@ -35,6 +38,10 @@ mod path_tests;
 #[cfg(test)]
 mod pictures_tests;
 #[cfg(test)]
+mod raster_tests;
+#[cfg(test)]
+mod svg_tests;
+#[cfg(test)]
 mod test_pages;
 #[cfg(test)]
 mod text_tests;
@@ -44,3 +51,5 @@ pub use hit::{hit_test, Hit};
 pub use index::{fit_page, PageIndex};
 pub use paint::{page_shapes, paint_page, PageView};
 pub use pictures::{decode_picture, PictureState};
+pub use raster::{png, render, render_layers};
+pub use svg::{page_layers, page_svg, plain_web_link, Layers, Svg, SvgOptions, TooBig, DEFAULT_MAX_BYTES};

@@ -9,6 +9,7 @@
 //! * `worker`: the thread of one add-on, its helper process, its sessions and the restart rule (EXT-360). `files`: the folders and the safe reading of what the helper leaves.
 //! * [`index_run`]: [`Diagrams::index`] asks the add-on for the texts and links of many diagrams in the background, in small batches between the calls of the open diagrams, each file copied into a
 //!   folder of the run (EXT-363, EXT-400); [`index_cache`] keeps the answers by the digest of the file and the add-on's id and version and does the first step that hashes only what changed (EXT-401).
+//! * `pages`: [`DiagramPages`], the page source of the embeds and the exports (EXT-362): one short session per page, blocking, for a job or an export's thread.
 //! * [`reload`]: [`reload::decide`] says from two fingerprints whether an open diagram must be opened again; [`Session::reopen`] does it.
 //! * [`error`]: [`DiagramError`].
 //!
@@ -19,6 +20,7 @@ mod files;
 pub mod formats;
 pub mod index_cache;
 pub mod index_run;
+mod pages;
 pub mod reload;
 pub mod service;
 mod worker;
@@ -26,6 +28,7 @@ mod worker;
 pub use error::DiagramError;
 pub use formats::{Disabled, Format, Formats, Match, Unavailable};
 pub use index_run::{IndexEvent, IndexFile, IndexJob, IndexOutcome};
+pub use pages::{find_page, DiagramPages};
 pub use reload::{decide, Reload};
 pub use service::{ClockMaker, Diagrams, Opened, Opening, Reply, Rules, Session, Source, CALL_SECONDS};
 
@@ -35,6 +38,7 @@ mod files_tests;
 mod formats_tests;
 #[cfg(test)]
 mod index_tests;
+mod pages_tests;
 #[cfg(test)]
 mod reload_tests;
 #[cfg(test)]

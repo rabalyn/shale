@@ -98,6 +98,7 @@ mod device_local;
 mod diag;
 mod diagram;
 mod diagram_canvas;
+mod diagram_embed;
 mod diagram_links;
 mod dialog;
 mod digest;

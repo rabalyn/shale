@@ -26,6 +26,8 @@ mod book_tests;
 #[cfg(test)]
 mod compare_tests;
 #[cfg(test)]
+mod diagram_embed_tests;
+#[cfg(test)]
 mod export_fonts_tests;
 #[cfg(test)]
 mod hayro_tests;

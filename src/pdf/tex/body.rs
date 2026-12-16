@@ -286,6 +286,10 @@ impl<'a> Body<'a> {
         let column = self.opts.column();
         let kind = vault.file(&rel).map(|f| f.kind).unwrap_or(FileKind::Other);
         let frame = |file: &str, extra: &str, share: f32| format!("\\includegraphics[{extra}width={:.3}\\linewidth,height=0.8\\textheight,keepaspectratio]{{{file}}}", share.clamp(0.02, 1.0));
+        // a diagram of an add-on's format: its page as a picture file of the work folder (EXT-393)
+        if let Some(shown) = self.diagram_picture(link, (&rel, &abs), column) {
+            return shown;
+        }
         if kind == FileKind::Drawing {
             let Ok(scene) = Scene::read_file(&abs) else { return Err(self.placeholder(&format!("not readable: {}", link.target))) };
             let Some(b) = scene.bounds() else { return Err(self.placeholder(&format!("empty drawing: {}", link.target))) };
@@ -365,6 +369,28 @@ impl<'a> Body<'a> {
             Some(label) => format!("\\begin{{equation}}\n{label}\n{}\n\\end{{equation}}\n\n", crate::math::latex_of(tex)),
             None => format!("\\[\n{}\n\\]\n\n", crate::math::latex_of(tex)),
         }
+    }
+
+    /// The page of a diagram that a usable format of an add-on claims (EXT-393) as an `\includegraphics` of a PNG of the work folder, named by a digest of the page (a diagram used twice is one
+    /// file). None when no usable format claims the file: it is then what it always was. A diagram that fails is a line in the place of it and a warning of the export.
+    fn diagram_picture(&self, link: &LinkSpan, (rel, abs): (&std::path::Path, &std::path::Path), column: f32) -> Option<Result<Vec<String>, String>> {
+        use crate::diagram_embed::{for_export, Exported};
+        let made = match for_export(rel, abs, link.heading.as_deref(), crate::diagram_embed::Form::Pixels, &|| false) {
+            Exported::Unclaimed => return None,
+            Exported::Failed(why) => Err(why),
+            Exported::Picture(p) => p.pixels(2.0, &|| false).and_then(|img| crate::diagram::png(&img)).map(|png| (p.size_in(link.embed_width(), link.embed_ask().height, column), format!("{}.png", p.name), png)),
+        };
+        Some(match made {
+            Ok((size, name, png)) => {
+                self.look.files.borrow_mut().keep_diagram(&name, png);
+                Ok(vec![format!("\\includegraphics[width={:.3}\\linewidth,height=0.8\\textheight,keepaspectratio]{{{name}}}", (size.x / column).clamp(0.02, 1.0))])
+            }
+            Err(why) => {
+                let note = crate::vault::rel_to_string(self.look.rel);
+                self.look.files.borrow_mut().warnings.push(format!("{note}: {why}"));
+                Err(self.placeholder(&format!("not shown: {}", link.target)))
+            }
+        })
     }
 
     /// A line of red italic text in place of a file that could not be used.

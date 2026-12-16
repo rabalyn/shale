@@ -690,3 +690,134 @@ fn ext_379_the_cursor_of_the_canvas_is_only_set_over_the_canvas() {
     assert!(!tab.canvas.contains(elsewhere));
     assert_eq!(rig.frame(&mut tab, vec![Event::PointerMoved(elsewhere)]).cursor, egui::CursorIcon::Default, "the rest of the window keeps its cursor");
 }
+
+// spec: EXT-382
+#[test]
+fn ext_382_a_reopen_while_the_person_is_switching_asks_for_the_page_the_person_chose() {
+    let rig = rig("diagram-tab-reopen-target", Script::default());
+    rig.file("a.boxes", b"boxes");
+    let mut tab = rig.tab("a.boxes");
+    rig.settled(&mut tab);
+    tab.goto("p2");
+    assert_eq!(tab.target.as_deref(), Some("p2"));
+    let opened = tab.opened.clone().unwrap();
+    tab.reopened(opened);
+    assert_eq!(tab.target.as_deref(), Some("p2"), "the switch of the person is not cancelled");
+    let want = tab.want.as_ref().expect("a page is on its way");
+    assert_eq!((want.id.as_str(), want.why), ("p2", Why::Switch));
+    assert!(tab.cache.iter().all(|(_, s)| s.stale), "the page shown stays and is marked old");
+    rig.show(&mut tab, "p2");
+    rig.settled(&mut tab);
+    assert!(tab.target.is_none() && !tab.shown().unwrap().stale);
+    rig.assert_untouched();
+}
+
+// spec: EXT-382
+#[test]
+fn ext_382_a_reopen_without_the_page_the_person_chose_drops_the_switch_and_reloads_the_page_shown() {
+    let rig = rig("diagram-tab-reopen-gone-target", Script::default());
+    rig.file("a.boxes", b"boxes");
+    let mut tab = rig.tab("a.boxes");
+    rig.settled(&mut tab);
+    tab.goto("p2");
+    let mut opened = tab.opened.clone().unwrap();
+    opened.pages.retain(|p| p.id == "p1");
+    tab.reopened(opened);
+    assert!(tab.target.is_none(), "the page is gone: nobody waits for it");
+    let want = tab.want.as_ref().expect("the page shown is read again");
+    assert_eq!((want.id.as_str(), want.why), ("p1", Why::Reload));
+    rig.settled(&mut tab);
+    assert_eq!(tab.current.as_deref(), Some("p1"));
+    rig.assert_untouched();
+}
+
+// spec: EXT-380
+#[test]
+fn ext_380_the_pictures_of_a_page_that_is_asked_for_again_are_loading_and_failed_only_when_the_request_failed() {
+    use crate::diagram::PictureState;
+    let script = Script { page: PageOut::Picture { png: png(), from: 1, until: usize::MAX }, ..Script::default() };
+    let rig = rig("diagram-tab-loading-after-release", script);
+    rig.file("a.boxes", b"boxes");
+    let mut tab = rig.tab("a.boxes");
+    rig.settled(&mut tab);
+    tab.goto("p2");
+    rig.settled(&mut tab);
+    let pic = tab.cache.iter().find(|(k, _)| k == "p1").unwrap().1.page.items[0].picture.clone().unwrap();
+    let (_, hidden) = tab.cache.iter().find(|(k, _)| k == "p1").unwrap();
+    assert!(matches!(hidden.pictures.state(&pic), PictureState::Loading), "let go is not failed");
+    // the page is shown again and on its way: loading, until it arrives
+    tab.goto("p1");
+    assert!(tab.want.is_some());
+    assert!(matches!(tab.shown().unwrap().pictures.state(&pic), PictureState::Loading));
+    rig.settled(&mut tab);
+    assert_eq!(tab.shown().unwrap().pictures.textures().len(), 1, "arrived");
+}
+
+// spec: EXT-380
+#[test]
+fn ext_380_a_failed_request_and_a_file_over_the_limit_are_failed_pictures_and_a_released_page_is_loading() {
+    use super::pictures::{Pictures, MAX_PICTURES};
+    use crate::diagram::PictureState;
+    use shale_source_protocol::{Picture, PictureMedia};
+    let pic = |name: &str| Picture { file: name.to_string(), bytes: 1, media: PictureMedia::Png, rect: None };
+    let mut none = Pictures::default();
+    assert!(matches!(none.state(&pic("a.png")), PictureState::Loading), "a page that was let go: on its way");
+    none.request_failed();
+    assert!(matches!(none.state(&pic("a.png")), PictureState::Failed), "its request failed");
+    none.release();
+    assert!(matches!(none.state(&pic("a.png")), PictureState::Loading), "asked for again");
+    let rig = rig("diagram-tab-picture-limit", Script::default());
+    rig.file("a.boxes", b"boxes");
+    let mut tab = rig.tab("a.boxes");
+    rig.settled(&mut tab);
+    let mut page = tab.shown().unwrap().page.clone();
+    page.items = (0..=MAX_PICTURES)
+        .map(|i| {
+            let mut item = boxed(&format!("i{i}"), [0.0, 0.0, 10.0, 10.0]);
+            item.picture = Some(pic(&format!("f{i}.png")));
+            item
+        })
+        .collect();
+    let mut many = Pictures::start(&page, tab.session.as_ref().unwrap(), None);
+    assert!(matches!(many.state(&pic("f0.png")), PictureState::Loading));
+    assert!(matches!(many.state(&pic(&format!("f{MAX_PICTURES}.png"))), PictureState::Failed), "over the limit");
+    many.request_failed();
+    assert!(matches!(many.state(&pic("f0.png")), PictureState::Loading), "a page whose pictures were asked for is not failed by it");
+}
+
+// spec: EXT-395
+#[test]
+fn ext_395_a_link_to_a_page_by_its_name_shows_that_page_when_the_diagram_is_open_and_an_unknown_name_is_said() {
+    let rig = rig("diagram-tab-want-page", Script::default());
+    rig.file("a.boxes", b"boxes");
+    let mut tab = rig.tab("a.boxes");
+    tab.want_page = Some("Page 2".to_string());
+    rig.until(&mut tab, "page two is shown", |t| t.current.as_deref() == Some("p2") && t.want.is_none());
+    assert!(tab.want_page.is_none(), "the link was followed once");
+    tab.want_page = Some("Nope".to_string());
+    rig.frame(&mut tab, vec![]);
+    assert!(tab.notes.page_error.as_deref().is_some_and(|e| e.contains("There is no page named Nope.")), "{:?}", tab.notes.page_error);
+    assert_eq!(tab.current.as_deref(), Some("p2"), "the page that was shown stays");
+    let mut tabs = super::DiagramTabs::default();
+    tabs.ask_page(Path::new("b.boxes"), "Page 2");
+    assert_eq!(tabs.want_pages.get(Path::new("b.boxes")).map(String::as_str), Some("Page 2"), "a tab that is not made yet takes it with its first frame");
+    rig.assert_untouched();
+}
+
+// spec: EXT-395
+#[test]
+fn ext_395_a_page_asked_for_by_a_link_is_forgotten_when_the_vault_is_left_or_the_file_goes_and_a_name_is_found_trimmed() {
+    let mut tabs = super::DiagramTabs::default();
+    tabs.ask_page(Path::new("a.boxes"), "Page 2");
+    tabs.ask_page(Path::new("Folder/b.boxes"), "Page 2");
+    tabs.drop_below(Path::new("Folder"));
+    assert!(tabs.want_pages.contains_key(Path::new("a.boxes")) && !tabs.want_pages.contains_key(Path::new("Folder/b.boxes")), "a file that went to the trash");
+    tabs.clear();
+    assert!(tabs.want_pages.is_empty(), "the vault was left: a file of the same name in the next one does not jump to the old page");
+    let script = Script { pages: vec![("p1", "Page 1"), ("p2", "Page 2 ")], ..Script::default() };
+    let rig = rig("diagram-tab-trimmed", script);
+    rig.file("a.boxes", b"boxes");
+    let mut tab = rig.tab("a.boxes");
+    tab.want_page = Some("Page 2".to_string());
+    rig.until(&mut tab, "page two is shown", |t| t.current.as_deref() == Some("p2") && t.want.is_none());
+}
