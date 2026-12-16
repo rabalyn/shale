@@ -5,7 +5,7 @@ use super::launch::InProcessLauncher;
 use super::services::{Dispatch, ServiceHandler};
 use super::supervise::Timing;
 use serde_json::{json, Value};
-use shale_source_protocol::framing::{message_line, FrameError, Id, Message, Response, RpcError, INTERNAL_ERROR, MAX_LINE, MESSAGE_TOO_LONG};
+use shale_source_protocol::framing::{message_line, FrameError, Id, Message, Response, RpcError, ANSWER_MISSING, INTERNAL_ERROR, MAX_LINE, MESSAGE_TOO_LONG};
 use shale_source_protocol::transport::PipeEndpoint;
 use shale_source_protocol::{methods, ExtensionInfo, Hello, ProtocolVersion};
 use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
@@ -184,5 +184,15 @@ fn ext_201_an_add_on_that_sends_the_hosts_own_code_is_not_believed_it_is_an_ordi
     let host = source.host(Duration::from_secs(600), None);
     let e = answer(&host, json!({})).unwrap_err();
     // the break: take the `MESSAGE_TOO_LONG` test out of the `Checked::Response` arm of `on_message` and the code comes through as the host's own
+    assert_eq!((e.code, e.message.as_str()), (INTERNAL_ERROR, "an error of the add-on"));
+}
+
+// spec: EXT-325, #1541
+#[test]
+fn ext_325_an_add_on_that_sends_the_code_of_a_missing_answer_is_not_believed_it_cannot_make_a_refusal_look_like_a_doubt() {
+    let source = Source { fails_with: Some(ANSWER_MISSING), ..Source::default() };
+    let host = source.host(Duration::from_secs(600), None);
+    let e = answer(&host, json!({})).unwrap_err();
+    // the break: take `|| e.code == ANSWER_MISSING` out of the `Checked::Response` arm of `on_message` and the add-on's refusal reads as "stopped before it answered"
     assert_eq!((e.code, e.message.as_str()), (INTERNAL_ERROR, "an error of the add-on"));
 }

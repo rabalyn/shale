@@ -288,6 +288,111 @@ fn ext_165_a_message_the_add_on_refuses_goes_back_to_its_box_with_the_reason() {
     assert!(got.contains(&ChatUpdate::NotSent { room: "!r:x".into(), message: text, why: "the server said no".into() }), "{got:?}");
 }
 
+/// The failure of a message that the add-on did not answer for, with the wrappers it comes in: bare (the stop was not seen yet) or from a connection that is over.
+fn unanswered_failure(u: &ChatUpdate) -> Option<&ChatUpdate> {
+    let inner = match u {
+        ChatUpdate::Earlier(e) => &**e,
+        u => u,
+    };
+    match inner {
+        ChatUpdate::Unanswered(e) => Some(&**e),
+        _ => None,
+    }
+}
+
+/// A link the test drives: the requests it was given (each with its answer's sender), and the status and the start number it shows.
+struct ScriptLink {
+    asked: Mutex<Vec<(String, std::sync::mpsc::Sender<Result<Value, shale_source_protocol::framing::RpcError>>)>>,
+    status: Mutex<crate::extension::host::Status>,
+    generation: std::sync::atomic::AtomicU64,
+}
+
+impl ScriptLink {
+    fn new() -> Arc<ScriptLink> {
+        Arc::new(ScriptLink { asked: Mutex::default(), status: Mutex::new(crate::extension::host::Status::Running), generation: std::sync::atomic::AtomicU64::new(1) })
+    }
+
+    /// Answers the request that waits at place `at` (counted from the last of method `method`).
+    fn answer(&self, method: &str, result: Result<Value, shale_source_protocol::framing::RpcError>) {
+        let asked = self.asked.lock().unwrap();
+        let (_, reply) = asked.iter().rev().find(|(m, _)| m == method).expect("a request of that method");
+        let _ = reply.send(result);
+    }
+
+    /// The add-on stops: the status and the number of starts change, as the host's do.
+    fn stop(&self) {
+        *self.status.lock().unwrap() = crate::extension::host::Status::Stopped;
+        self.generation.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+impl super::source::ChatLink for ScriptLink {
+    fn request(&self, method: &str, _params: Value) -> crate::extension::host::Pending {
+        let (reply, pending) = crate::extension::host::Pending::channel();
+        self.asked.lock().unwrap().push((method.to_string(), reply));
+        pending
+    }
+    fn start(&self) {}
+    fn status(&self) -> crate::extension::host::Status {
+        self.status.lock().unwrap().clone()
+    }
+    fn restart(&self) {}
+    fn generation(&self) -> u64 {
+        self.generation.load(std::sync::atomic::Ordering::SeqCst)
+    }
+    fn support(&self) -> shale_source_protocol::ChatSupport {
+        shale_source_protocol::ChatSupport::default()
+    }
+    fn allow_account(&self, _id: &str) {}
+}
+
+/// A source over `link` whose account is open (answered) and whose room has one message given to it, not answered yet.
+fn source_with_a_message_in_flight(rig: &Rig, link: &Arc<ScriptLink>) -> crate::extension::chat::source::ProtocolChatSource {
+    let mut source = crate::extension::chat::source::ProtocolChatSource::new(super::source::SourceEnv { link: link.clone(), ..rig.env() }, Rig::entry("m1"), None);
+    source.poll();
+    link.answer(ACCOUNT_OPEN, Ok(json!({})));
+    source.poll();
+    assert!(source.is_open());
+    source.command(ChatCommand::Send { room: "!r:x".into(), message: outgoing("in flight") });
+    source
+}
+
+// spec: EXT-325, #1541
+#[test]
+fn ext_325_a_command_with_no_answer_is_unanswered_whether_the_stop_is_seen_before_or_after_and_a_refusal_is_bare() {
+    // To fail: take the `Fate::Unanswered` test out of `ProtocolChatSource::failed` (it wraps nothing), or compare the code with another one in `answer`.
+    let rig = Rig::new("unanswered-order");
+    let lost = || shale_source_protocol::framing::RpcError::new(shale_source_protocol::framing::ANSWER_MISSING, "the add-on stopped before it answered");
+    let not_sent = |u: &ChatUpdate| matches!(u, ChatUpdate::NotSent { message, .. } if message.body == "in flight");
+    // the stop is not seen yet when the failure is: the connection is live and the failure is its own
+    let link = ScriptLink::new();
+    let mut source = source_with_a_message_in_flight(&rig, &link);
+    link.answer(CHAT_COMMAND, Err(lost()));
+    let got = source.poll();
+    assert!(got.iter().any(|u| matches!(u, ChatUpdate::Unanswered(e) if not_sent(e))), "bare Unanswered: {got:?}");
+    assert!(!got.iter().any(|u| matches!(u, ChatUpdate::ConnectionOver { .. })));
+    link.stop();
+    let got = source.poll();
+    assert!(got.iter().any(|u| matches!(u, ChatUpdate::ConnectionOver { held_messages: 0, held_files: 0 })), "{got:?}");
+    // the stop is seen first (`watch` runs before the flights are settled): the failure belongs to a connection that is over
+    let link = ScriptLink::new();
+    let mut source = source_with_a_message_in_flight(&rig, &link);
+    link.answer(CHAT_COMMAND, Err(lost()));
+    link.stop();
+    let got = source.poll();
+    let over = got.iter().position(|u| matches!(u, ChatUpdate::ConnectionOver { .. }));
+    let failed = got.iter().position(|u| matches!(u, ChatUpdate::Earlier(e) if matches!(&**e, ChatUpdate::Unanswered(i) if not_sent(i))));
+    assert!(over.is_some() && failed.is_some() && over < failed, "ConnectionOver first, then Earlier(Unanswered(..)): {got:?}");
+    assert!(got.iter().all(|u| unanswered_failure(u).is_none_or(not_sent)));
+    // the add-on refused: certain, bare, nothing wrapped
+    let link = ScriptLink::new();
+    let mut source = source_with_a_message_in_flight(&rig, &link);
+    // To fail: wrap every failure in `Unanswered`.
+    link.answer(CHAT_COMMAND, Err(shale_source_protocol::framing::RpcError::new(-32000, "the server said no")));
+    let got = source.poll();
+    assert!(got.iter().any(not_sent) && !got.iter().any(|u| matches!(u, ChatUpdate::Unanswered(_) | ChatUpdate::Earlier(_))), "{got:?}");
+}
+
 /// A notice of the add-on that tells the outcome of a command of the connection `connection`, put into the inbox as the host's pump does.
 fn push_outcome(rig: &Rig, account: &str, notice: ChatNotice, connection: Option<u64>) {
     rig.inbox.push(Inbound::Notice(ChatNotification { account: account.into(), notice, connection }));
@@ -390,8 +495,9 @@ fn ext_308_a_restart_of_the_add_on_is_a_new_number_and_tells_once_that_the_conne
     assert_eq!(over, [&ChatUpdate::ConnectionOver { held_messages: 0, held_files: 0 }], "once, with nothing held: {all:?}");
     // the command that failed belongs to the old number: it is told as an earlier one, after the end of the connection
     let at = |f: &dyn Fn(&ChatUpdate) -> bool| all.iter().position(f);
-    let (end, failed) = (at(&|u| matches!(u, ChatUpdate::ConnectionOver { .. })), at(&|u| matches!(u, ChatUpdate::Earlier(e) if matches!(&**e, ChatUpdate::NotSent { message, .. } if message.body == "lost?"))));
-    assert!(end.is_some() && failed.is_some() && end < failed, "{all:?}");
+    // (the stop may be seen before or after the failure of the command: `ChatUpdate::Unanswered` bare, or inside `Earlier`)
+    let failed = at(&|u| matches!(unanswered_failure(u), Some(ChatUpdate::NotSent { message, .. }) if message.body == "lost?"));
+    assert!(failed.is_some(), "the add-on died without an answer: in doubt, never plainly not sent: {all:?}");
     // a connection after it has its own number again
     let second = source.connection();
     source.command(ChatCommand::Send { room: "!r:x".into(), message: outgoing("again") });
@@ -448,8 +554,8 @@ fn ext_308_an_upload_that_the_add_on_died_on_is_refused_as_an_earlier_one_and_it
     let mut source = opened(&rig, "m1");
     *rig.fake.die_on.lock().unwrap() = Some(CHAT_COMMAND.to_string());
     source.command(ChatCommand::SendFile { room: "!r:x".into(), file: crate::chat::FileOut { name: "a.png".into(), mime: "image/png".into(), bytes: Arc::new(vec![1, 2, 3]) } });
-    let got = collect(&rig, &mut source, "the failure of the upload", |u| u.iter().any(|u| matches!(u, ChatUpdate::Earlier(e) if matches!(&**e, ChatUpdate::FileNotSent { .. }))));
-    assert!(!got.iter().any(|u| matches!(u, ChatUpdate::FileNotSent { .. })), "{got:?}");
+    let got = collect(&rig, &mut source, "the failure of the upload", |u| u.iter().any(|u| matches!(unanswered_failure(u), Some(ChatUpdate::FileNotSent { .. }))));
+    assert!(!got.iter().any(|u| matches!(u, ChatUpdate::FileNotSent { .. })), "in doubt, never plainly not sent: {got:?}");
     wait_for("the blob to be dropped", || {
         rig.pump();
         source.poll();
@@ -714,7 +820,8 @@ fn ext_170_a_helper_that_dies_gives_the_message_back_shows_the_account_as_not_co
         let reset_again = all.iter().any(|u| matches!(u, ChatUpdate::Timeline { diffs, .. } if matches!(diffs.first(), Some(crate::chat::TimelineDiff::Reset(_)))));
         rig.fake.runs.load(std::sync::atomic::Ordering::SeqCst) == 2 && rig.fake.requests(ACCOUNT_OPEN).len() == 2 && rig.fake.requests(CHAT_OPEN).len() == 2 && reset_again
     });
-    assert!(all.iter().any(|u| matches!(u, ChatUpdate::Earlier(e) if matches!(&**e, ChatUpdate::NotSent { message, .. } if message.body == "lost?"))), "the text is back in its box, as the failure of the connection that is over: {all:?}");
+    assert!(all.iter().any(|u| matches!(unanswered_failure(u), Some(ChatUpdate::NotSent { message, .. }) if message.body == "lost?")), "the text is back in its box, told as unanswered (bare or from the connection that is over): {all:?}");
+    assert!(!all.iter().any(|u| matches!(u, ChatUpdate::NotSent { .. } | ChatUpdate::Earlier(_) if !matches!(unanswered_failure(u), Some(_)))), "never plainly not sent: {all:?}");
     assert!(all.iter().any(|u| matches!(u, ChatUpdate::Account(a) if matches!(&a.sync, SyncState::Error(m) if m.contains("not running")))), "the account says it has no connection");
 }
 
