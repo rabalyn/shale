@@ -118,6 +118,12 @@ pub struct ForgeState {
     /// The keys drawn in this frame; the next [`ForgeState::tick`] tells the source when they differ from the ones it knows.
     visible: Vec<String>,
     last_view: Vec<String>,
+    /// The accounts whose repositories the source said changed while a request for them was in flight: that answer may be older than the change, so they are asked
+    /// once more when it comes (or fails), not once for every notice.
+    repos_dirty: HashSet<String>,
+    /// The repositories the palette command that is running offered, as `(account id, repository, the words of the line)`: the answer is an index into this, so a list that
+    /// changes while the box is open cannot make it name another repository.
+    pub offered: Vec<(String, String, String)>,
     /// The made-up accounts and source (`--view forge`): the settings' accounts are not read.
     pub demo: bool,
     /// An account was seen once: the icon of the Forges section came to the ribbon then, and a person who took it off does not get it back.
@@ -175,6 +181,8 @@ impl ForgeState {
             messages: Vec::new(),
             visible: Vec::new(),
             last_view: Vec::new(),
+            repos_dirty: HashSet::new(),
+            offered: Vec::new(),
             demo: false,
             accounts_seen: false,
             ctx: Arc::default(),
@@ -343,6 +351,7 @@ impl ForgeState {
             ForgeUpdate::Running(on) => self.running = on,
             ForgeUpdate::Repos { account, mut repos } => {
                 self.asked.remove(&req_id(&ForgeCommand::Repos { account: account.clone(), page: 1 }));
+                self.ask_again_if_changed(&account);
                 for r in &mut repos {
                     r.full_name = text::line(&r.full_name);
                     r.description = text::line(&r.description);
@@ -397,8 +406,12 @@ impl ForgeState {
     fn changed(&mut self, account: &str, keys: &[String]) {
         if keys.contains(&format!("{account}//repos")) {
             let cmd = ForgeCommand::Repos { account: account.into(), page: 1 };
-            self.failed.remove(&req_id(&cmd));
-            self.ask(cmd);
+            if self.asked.contains(&req_id(&cmd)) {
+                self.repos_dirty.insert(account.to_string());
+            } else {
+                self.failed.remove(&req_id(&cmd));
+                self.ask(cmd);
+            }
         }
         let covered = |own: &str, is_list: bool| keys.iter().any(|k| affects(k, own, is_list));
         let lists: Vec<ListKey> = self.lists.keys().filter(|k| k.r.account == account && covered(&k.r.list_key(), true)).cloned().collect();
@@ -439,6 +452,19 @@ impl ForgeState {
         };
         let id = req_id(&cmd);
         self.asked.remove(&id);
-        self.failed.insert(id, why);
+        self.failed.insert(id.clone(), why);
+        if let ForgeCommand::Repos { account, .. } = &cmd {
+            if self.repos_dirty.contains(account) {
+                self.failed.remove(&id);
+                self.ask_again_if_changed(account);
+            }
+        }
+    }
+
+    /// The answer (or failure) of the repositories of `account` came after the source had said they changed: asks exactly once more.
+    fn ask_again_if_changed(&mut self, account: &str) {
+        if self.repos_dirty.remove(account) {
+            self.ask(ForgeCommand::Repos { account: account.into(), page: 1 });
+        }
     }
 }

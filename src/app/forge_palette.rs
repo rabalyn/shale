@@ -29,6 +29,7 @@ impl ShaleApp {
     pub(crate) fn register_forge_palette(&mut self) {
         let accounts: Vec<String> = self.forge.accounts.iter().map(|a| a.entry.id.clone()).collect();
         accounts.iter().for_each(|id| self.forge.want_repos(id));
+        self.forge.offered.clear();
         let listed = if accounts.is_empty() { Vec::new() } else { commands() };
         self.palette.set_source(SOURCE, listed);
         self.register_palette_handler(SOURCE, Arc::new(|app, flow| app.run_forge_command(flow)));
@@ -63,13 +64,21 @@ impl ShaleApp {
         out
     }
 
+    /// The repositories the running command offers: made when the flow asks its first question and kept until it ends, so the index of the answer names what was shown.
+    fn forge_offer(&mut self, flow: &Flow, all: bool) -> Vec<(String, String, String)> {
+        if flow.choice(0).is_none() {
+            self.forge.offered = self.forge_choices(all);
+        }
+        self.forge.offered.clone()
+    }
+
     fn forge_pick_step(&self, choices: &[(String, String, String)]) -> Step {
         Step::Choice { label: crate::i18n::tr("forge-cmd-pick-repo"), options: choices.iter().map(|c| c.2.clone()).collect(), header: String::new(), footer: String::new() }
     }
 
     /// "Forge: open issue…": the repository from a list of the followed ones, then the number; the issue opens in its list with its detail.
     fn forge_palette_open_issue(&mut self, flow: &Flow) {
-        let choices = self.forge_choices(false);
+        let choices = self.forge_offer(flow, false);
         let Some(index) = flow.choice(0) else {
             if choices.is_empty() {
                 self.toast(crate::i18n::tr("forge-cmd-no-repos"));
@@ -89,13 +98,14 @@ impl ShaleApp {
             return;
         };
         let r = ForgeRef::new(account, repo, ItemKind::Issue);
+        self.forge.offered.clear();
         self.forge.ui_of(&r).sel = Some(number);
         self.open_forge(r, false);
     }
 
     /// "Forge: open repo…": the repository from the followed ones and the others the accounts list; its issues open.
     fn forge_palette_open_repo(&mut self, flow: &Flow) {
-        let choices = self.forge_choices(true);
+        let choices = self.forge_offer(flow, true);
         let Some(index) = flow.choice(0) else {
             if choices.is_empty() {
                 self.toast(crate::i18n::tr("forge-cmd-no-repos"));
@@ -105,6 +115,7 @@ impl ShaleApp {
             }
             return;
         };
+        self.forge.offered.clear();
         if let Some((account, repo, _)) = choices.get(index) {
             self.open_forge(ForgeRef::new(account, repo, ItemKind::Issue), false);
         }

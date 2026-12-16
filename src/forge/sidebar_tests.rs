@@ -113,3 +113,39 @@ fn frg_132_when_the_source_says_the_repositories_changed_the_sidebar_asks_for_th
     h.pane_frame(vec![]);
     assert_eq!(asked(FORGEJO), 2, "the repositories of the account are asked for again");
 }
+
+// spec: FRG-132
+#[test]
+fn frg_132_a_change_that_comes_while_the_repositories_are_on_their_way_asks_once_more_when_they_arrive_and_never_per_notice() {
+    let own = format!("{FORGEJO}//repos");
+    for second_notice in [true, false] {
+        let (mut h, log) = H::silent();
+        let asked = || log.lock().unwrap().iter().filter(|c| matches!(c, ForgeCommand::Repos { account, .. } if account == FORGEJO)).count();
+        h.pane_frame(vec![]);
+        h.extra.lock().unwrap().push(ForgeUpdate::Repos { account: FORGEJO.into(), repos: vec![repo_with(Some(3), None)] });
+        h.pane_frame(vec![]);
+        h.pane_frame(vec![]);
+        assert_eq!(asked(), 1);
+        // the first notice asks; the second comes before the answer and is only remembered
+        h.extra.lock().unwrap().push(ForgeUpdate::Changed { account: FORGEJO.into(), keys: vec![own.clone()] });
+        h.pane_frame(vec![]);
+        h.pane_frame(vec![]);
+        assert_eq!(asked(), 2);
+        if second_notice {
+            h.extra.lock().unwrap().push(ForgeUpdate::Changed { account: FORGEJO.into(), keys: vec![own.clone()] });
+            h.pane_frame(vec![]);
+            h.pane_frame(vec![]);
+            assert_eq!(asked(), 2, "a request is on its way: no second one for the second notice");
+        }
+        // the answer arrives; it may be older than the second notice, so exactly one more request follows in that case
+        h.extra.lock().unwrap().push(ForgeUpdate::Repos { account: FORGEJO.into(), repos: vec![repo_with(Some(3), Some(4))] });
+        h.pane_frame(vec![]);
+        h.pane_frame(vec![]);
+        assert_eq!(asked(), if second_notice { 3 } else { 2 });
+        h.extra.lock().unwrap().push(ForgeUpdate::Repos { account: FORGEJO.into(), repos: vec![repo_with(Some(3), Some(5))] });
+        h.pane_frame(vec![]);
+        h.pane_frame(vec![]);
+        assert_eq!(asked(), if second_notice { 3 } else { 2 }, "and then no more");
+        assert_eq!(h.st.account(FORGEJO).unwrap().repo(MAIN_REPO).and_then(|r| r.open_pulls), Some(5), "the last answer is what is shown");
+    }
+}

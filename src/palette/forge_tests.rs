@@ -122,3 +122,22 @@ fn frg_138_refresh_asks_for_the_list_of_the_tab_again_and_says_so_when_there_is_
     assert_eq!(lists_of(&log, &r), before + 1, "refresh asks once more");
     assert!(w.app.modal.is_none());
 }
+
+// spec: FRG-138
+#[test]
+fn frg_138_the_answer_names_the_repository_that_was_shown_even_when_the_list_changes_while_the_box_is_open() {
+    let mut w = W::new("forge-offer-kept");
+    with_accounts(&mut w);
+    run(&mut w, "Forge: open issue");
+    assert!(w.shows("ada/docs (git.home.example.test)"));
+    // the account's followed repositories change meanwhile: every index of the new list names another repository
+    w.app.forge.accounts[0].entry.repos.insert(0, "ada/first".into());
+    w.hl.frames(&mut w.app, 2);
+    w.type_text("ada/docs");
+    w.press(Key::Enter, NONE);
+    assert!(w.shows("Number of the issue"));
+    w.type_text("5");
+    w.press(Key::Enter, NONE);
+    assert_eq!(shown_list(&w), Some(ForgeRef::new(fake::FORGEJO, "ada/docs", ItemKind::Issue)), "the repository that was shown opens, not the one at its place in the new list");
+    assert!(w.app.forge.offered.is_empty(), "what was offered goes with the flow");
+}
