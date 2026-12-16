@@ -582,7 +582,7 @@ impl ProtocolForgeSource {
         Ok(params)
     }
 
-    /// The look on the forge for a write that was not answered (EXT-309): reads only, no write permission needed.
+    /// The look on the forge for a write that was not answered (EXT-327): reads only, no write permission needed.
     fn lookup(&mut self, send: u64, account: String, act: &forge::Act, since: i64) {
         self.sync_records();
         let params = ForgeActLookupParams { account, action: action_out(act), since: forge::rfc3339(since) };

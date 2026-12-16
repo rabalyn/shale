@@ -132,7 +132,7 @@ fn ext_300_a_1_2_peer_keeps_working_and_gets_no_forge_feature() {
     assert!(!ForgeSupport::of(&negotiate(&ours, &silent).unwrap()).forge);
 }
 
-// spec: EXT-300, EXT-309
+// spec: EXT-300, EXT-327
 #[test]
 fn ext_300_the_forge_methods_are_new_names_and_the_frozen_list_of_1_0_is_unchanged() {
     assert_eq!(FORGE_METHODS.len(), 11);
@@ -468,9 +468,9 @@ fn ext_303_a_check_refuses_a_bad_write_and_an_unknown_one() {
     assert!(ForgeActAnswer { result: ForgeActResult::Item { item: changed } }.validate().is_err());
 }
 
-// spec: EXT-308
+// spec: EXT-326
 #[test]
-fn ext_308_a_write_has_three_typed_outcomes_and_a_refused_or_unsure_one_carries_one_checked_line() {
+fn ext_326_a_write_has_three_typed_outcomes_and_a_refused_or_unsure_one_carries_one_checked_line() {
     for result in [ForgeActResult::Refused { message: "The forge answered with status 422.".into() }, ForgeActResult::Unsure { message: "The connection broke after the request went out.".into() }] {
         let answer = ForgeActAnswer { result: result.clone() };
         round_trip(&answer);
@@ -496,9 +496,9 @@ fn ext_308_a_write_has_three_typed_outcomes_and_a_refused_or_unsure_one_carries_
     assert_eq!(r.result, ForgeActResult::Unknown);
 }
 
-// spec: EXT-309
+// spec: EXT-327
 #[test]
-fn ext_309_the_lookup_takes_the_action_and_a_time_and_answers_what_was_found_or_nothing() {
+fn ext_327_the_lookup_takes_the_action_and_a_time_and_answers_what_was_found_or_nothing() {
     for action in actions() {
         let params = ForgeActLookupParams { account: "gh".into(), action, since: "2026-12-16T09:50:00Z".into() };
         round_trip(&params);

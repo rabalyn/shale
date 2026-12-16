@@ -364,7 +364,7 @@ pub enum ForgeCommand {
         account: String,
         act: Act,
     },
-    /// Looks on the forge for what `act` would have made (EXT-309), after an outcome that was not known; `since` is seconds since 1970 (the first press minus ten minutes).
+    /// Looks on the forge for what `act` would have made (EXT-327), after an outcome that was not known; `since` is seconds since 1970 (the first press minus ten minutes).
     ActLookup {
         send: u64,
         account: String,

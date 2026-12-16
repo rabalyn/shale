@@ -1,4 +1,4 @@
-//! The requests of the forge of protocol 1.3 (#1329, EXT-301, EXT-302, EXT-303, EXT-308, EXT-309, ADR-0081): the method names, the params and answers of the reads, the typed
+//! The requests of the forge of protocol 1.3 (#1329, EXT-301, EXT-302, EXT-303, EXT-326, EXT-327, ADR-0081): the method names, the params and answers of the reads, the typed
 //! `forge/act` for the writes, `forge/act_lookup` for looking on the forge whether a write that was not answered arrived, and the notification `forge/changed`. The model is in `forge`. [`ForgeSupport`] says whether two sides agreed on the feature.
 //!
 //! A read is answered at once from the add-on's cache when it is warm; `stale` says the data is older than its time to live and a refresh is on its way
@@ -434,7 +434,7 @@ pub struct ForgeActAnswer {
     pub result: ForgeActResult,
 }
 
-/// The params of `forge/act_lookup` (EXT-309): look on the forge for what `action` would have made, by the account's own login.
+/// The params of `forge/act_lookup` (EXT-327): look on the forge for what `action` would have made, by the account's own login.
 ///
 /// What counts as found, per action: `comment`: a comment of the account's user on that item with the same text; `create_issue`: an issue of the user with the same title
 /// and body; `create_pull`: an open pull request of the user with the same head, base and title; `set_state`, `set_labels` and `react`: the item already is in the wanted

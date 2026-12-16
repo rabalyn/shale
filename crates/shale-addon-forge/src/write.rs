@@ -37,7 +37,7 @@ impl From<Fail> for ForgeActResult {
     }
 }
 
-/// The words of a refusal or an unsure write: one clean line, never empty (the protocol checks it, EXT-308).
+/// The words of a refusal or an unsure write: one clean line, never empty (the protocol checks it, EXT-326).
 fn words(text: &str, fallback: &str) -> String {
     let line = sanitize::line(text, MAX_FORGE_MESSAGE);
     if line.is_empty() {
