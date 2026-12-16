@@ -198,7 +198,8 @@ impl ShaleApp {
     fn keep_post_at_exit(&mut self) {
         let accounts = self.cfg.social_accounts.clone();
         let Err(e) = self.social.keep_flush(&accounts) else { return };
-        let text = self.social.compose.as_ref().map(crate::social::draft_keep::rescue_text).unwrap_or_default();
+        // the box, or the parked box when its account or tab was gone (#1511)
+        let text = self.social.unsent_text();
         match crate::recovery::rescue(&self.recovery.root, &crate::today::today_string(), std::path::Path::new("social-post.txt"), text.as_bytes()) {
             Ok(_) => eprintln!("the post that was being written could not be kept ({e}); its text is in the recovery folder"),
             Err(e2) => eprintln!("the post that was being written could not be kept ({e}) and could not be rescued either: {e2}"),
