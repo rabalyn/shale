@@ -711,6 +711,8 @@ impl Supervisor {
     fn lose_rooms(&self, account: Option<String>) {
         if let Some(account) = account {
             lock(&self.shared.lost_rooms).insert(account);
+            // (the window is told at once, not at the next repaint that something else asks for)
+            (self.shared.wake)();
         }
     }
 
