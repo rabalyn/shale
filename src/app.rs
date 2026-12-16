@@ -1905,9 +1905,11 @@ impl ShaleApp {
         }
         // nothing of the vault being left stays (VAULT-037)
         self.drop_vault_state();
+        // the lock of this vault: a job of a vault that was left keeps its own, and a job of this same vault that still runs has this one (SYNC-145)
+        self.sync.tree.set(crate::git::TreeLock::for_vault(&v.root));
         self.load_vault_data(&v.root);
         self.calendar.vault_root = Some(v.root.clone());
-        self.calendar.tree = Some(self.sync.tree.clone());
+        self.calendar.tree = self.sync.tree.clone();
         self.vault = Some(v);
         if known {
             // a folder that is new to the list and lies in or around another vault: warned once (VAULT-039)
@@ -2976,6 +2978,7 @@ impl ShaleApp {
         let v = self.vault.as_mut().ok_or("no vault")?;
         let is_dir = v.abs(rel).is_dir();
         let changed = v.rename(rel, to, update_links).map_err(|e| e.to_string())?;
+        _tree.moved();
         let failed = v.failed_rewrites.clone();
         self.after_move(rel, to, is_dir, &changed.changed);
         let failed = self.rewrite_reasons(failed);
@@ -3110,6 +3113,7 @@ impl ShaleApp {
             None => v.move_into(rel, into),
         }
         .map_err(|e| e.to_string())?;
+        _tree.moved();
         let failed = v.failed_rewrites.clone();
         self.after_move(rel, &to, is_dir, &changed.changed);
         let failed = self.rewrite_reasons(failed);
@@ -3150,6 +3154,7 @@ impl ShaleApp {
         let Some(v) = self.vault.as_mut() else { return };
         match v.trash(rel) {
             Ok(in_trash) => {
+                _tree.moved();
                 self.history_trashed(rel);
                 self.trashed.push(in_trash);
                 self.drop_buffers_below(rel);
@@ -3186,6 +3191,7 @@ impl ShaleApp {
             }
             match v.restore(&t) {
                 Ok(back) => {
+                    _tree.moved();
                     self.trashed.pop();
                     self.toast(format!("Restored “{}”", rel_to_string(&back)));
                 }
@@ -5032,6 +5038,8 @@ mod graph_views_tests;
 mod idle_tests;
 #[cfg(test)]
 mod rescan_tests;
+#[cfg(test)]
+mod tree_vault_tests;
 #[cfg(test)]
 mod tree_wake_tests;
 #[cfg(test)]

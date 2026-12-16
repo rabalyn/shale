@@ -75,6 +75,7 @@ impl ShaleApp {
         let Some(v) = self.vault.as_mut() else { return };
         match v.restore_to(trash_rel, orig) {
             Ok(back) => {
+                _tree.moved();
                 self.trashed.retain(|t| t != trash_rel);
                 let linking = v.backlinks(&back).len();
                 let again = match linking {

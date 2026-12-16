@@ -349,7 +349,16 @@ fn integrate(git: &Git, vault: &Path, opts: &Options, ident: &[String], heads: H
             return Ok(()); // the remote is behind: just push
         }
     }
-    let _tree = tree.hold();
+    let held = tree.hold();
+    let done = integrate_held(git, vault, opts, ident, heads, report);
+    // the files may have changed, also when it ended with an error: a path that a writer worked out before this hold is worked out again (SYNC-145)
+    held.moved();
+    done
+}
+
+/// [`integrate`] under the lock of the vault's files.
+fn integrate_held(git: &Git, vault: &Path, opts: &Options, ident: &[String], heads: Heads, report: &mut Report) -> Result<(), String> {
+    let Heads { local, theirs } = heads;
     // SYNC-121: an ignored file of this device that the incoming commit has too is kept as a copy first
     let kept = git::incoming::keep_clashing(git, vault, &opts.stamp, theirs)?;
     // (in the report at once: an error later must not hide that a copy was made)

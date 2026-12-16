@@ -167,11 +167,8 @@ fn in_vault(file: &std::path::Path, vault: Option<&std::path::Path>) -> bool {
 /// Change the events of a local calendar file under its locks (CAL-053): the vault's tree lock when the file is in the vault, then the file's own. `change` gets the events
 /// as the file holds them now and says what to write (None: nothing). The file is read again under the lock, so a change that another program or a sync made since the
 /// window loaded it is seen by `change`, which refuses or keeps a copy.
-fn local_update(file: &std::path::Path, vault: Option<&std::path::Path>, tree: Option<&crate::git::TreeLock>, name: &str, change: impl FnOnce(Vec<Event>) -> Result<Option<Vec<Event>>, String>) -> Result<(), String> {
-    let _tree = match tree.filter(|_| in_vault(file, vault)) {
-        Some(t) => Some(t.hold_for(Duration::from_secs(30)).ok_or("the sync is still changing files in the vault; try again in a moment")?),
-        None => None,
-    };
+fn local_update(file: &std::path::Path, vault: Option<&std::path::Path>, tree: &crate::git::TreeLock, name: &str, change: impl FnOnce(Vec<Event>) -> Result<Option<Vec<Event>>, String>) -> Result<(), String> {
+    let _tree = if in_vault(file, vault) { Some(tree.hold_for(Duration::from_secs(30)).ok_or("the sync is still changing files in the vault; try again in a moment")?) } else { None };
     let lock = file_lock(file);
     let _one = lock.lock().unwrap_or_else(|e| e.into_inner());
     match change(local_read_all(file)?)? {
@@ -345,8 +342,9 @@ pub struct CalendarStore {
     /// the root of the open vault (set by the app): a local calendar file inside it is written with
     /// the vault as the base of the link check (SEC-056)
     pub vault_root: Option<PathBuf>,
-    /// The vault's tree lock (SYNC-013), which a write to a calendar file in the vault holds; set by the app with `vault_root`.
-    pub tree: Option<crate::git::TreeLock>,
+    /// The vault's tree lock (SYNC-013), which a write to a calendar file in the vault holds; set by the app with `vault_root` (until a vault is open it
+    /// belongs to none, and no file is in a vault then).
+    pub tree: crate::git::TreeLock,
     /// the ranges asked for since the last change of the events (PERF-005)
     ranges: Mutex<RangeCache>,
     /// the moves and resizes that can be undone, the last one at the end (CAL-040)
@@ -409,7 +407,7 @@ impl CalendarStore {
             trash_dir: local_dir.join(".calendar-trash"),
             local_dir,
             vault_root: None,
-            tree: None,
+            tree: crate::git::TreeLock::unbound(),
             ranges: Default::default(),
             undo: vec![],
             pending: vec![],
@@ -896,7 +894,7 @@ impl CalendarStore {
         let sample = sample_events(t::today());
         let n = sample.len();
         let tree = self.tree.clone();
-        local_update(file, self.vault_root.as_deref(), tree.as_ref(), &s.name, |mut now| {
+        local_update(file, self.vault_root.as_deref(), &tree, &s.name, |mut now| {
             if reschedule::content(&now) != loaded {
                 return Err(CHANGED_IN_FILE.to_string());
             }
@@ -1373,7 +1371,7 @@ pub(crate) mod tests {
         let tree = crate::git::TreeLock::default();
         let held = tree.try_hold().unwrap();
         let (file, root, t2) = (inside.clone(), vault.to_path_buf(), tree.clone());
-        let writer = std::thread::spawn(move || local_update(&file, Some(&root), Some(&t2), "A", |_| Ok(Some(vec![]))));
+        let writer = std::thread::spawn(move || local_update(&file, Some(&root), &t2, "A", |_| Ok(Some(vec![]))));
         drop(held);
         writer.join().unwrap().unwrap();
         assert!(inside.exists());
@@ -1391,7 +1389,7 @@ pub(crate) mod tests {
         }
         text.push_str("END:VCALENDAR\r\n");
         crate::fsutil::write_atomic(&file, text.as_bytes()).unwrap();
-        let err = local_update(&file, None, None, "Big", |mut evs| {
+        let err = local_update(&file, None, &crate::git::TreeLock::default(), "Big", |mut evs| {
             evs.push(Event { uid: "more".into(), ..Default::default() });
             Ok(Some(evs))
         })

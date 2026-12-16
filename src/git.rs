@@ -6,8 +6,8 @@
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
-use std::time::{Duration, Instant};
+use std::sync::{Mutex, PoisonError};
+use std::time::Duration;
 
 use crate::sandbox::Policy;
 
@@ -558,103 +558,6 @@ impl Options {
     }
 }
 
-/// The lock on the vault's working tree. The sync holds it while git changes files; the window
-/// holds it while it writes notes, so a save never lands inside a merge (SYNC-013). The guard
-/// owns its handle, so a window function can keep it across `&mut self` calls.
-#[derive(Clone, Default)]
-pub struct TreeLock(Arc<(Mutex<TreeState>, Condvar)>);
-
-/// What the mutex of a [`TreeLock`] guards: whether the tree is held, and the call that a waiter left to be told when it is let go.
-#[derive(Default)]
-struct TreeState {
-    held: bool,
-    wake: Option<Box<dyn FnOnce() + Send>>,
-}
-
-/// Releases the lock when dropped, also when the holder panics.
-pub struct TreeGuard(TreeLock);
-
-impl TreeLock {
-    fn state(&self) -> MutexGuard<'_, TreeState> {
-        // the state is only ever flipped or replaced whole, so a poisoned mutex still holds a true answer
-        self.0 .0.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    /// The lock if it is free right now (the window never blocks on it).
-    pub fn try_hold(&self) -> Option<TreeGuard> {
-        let mut state = self.state();
-        if state.held {
-            return None;
-        }
-        state.held = true;
-        Some(TreeGuard(self.clone()))
-    }
-
-    /// The lock if it is free right now; if not, `wake` is kept (a later one replaces it) and called once, by the thread that
-    /// lets the lock go, with the mutex free again (#1364). Taking the lock and keeping `wake` happen under one lock of the
-    /// mutex, so a release between the check and the keeping is never missed: the lock is then simply taken.
-    pub fn try_hold_or_wake(&self, wake: impl FnOnce() + Send + 'static) -> Option<TreeGuard> {
-        let mut state = self.state();
-        if state.held {
-            state.wake = Some(Box::new(wake));
-            return None;
-        }
-        state.held = true;
-        Some(TreeGuard(self.clone()))
-    }
-
-    /// Whether somebody has the lock right now: for work that can wait for a better time. It says nothing about the next moment, so what
-    /// changes files still takes the lock.
-    pub fn is_held(&self) -> bool {
-        self.state().held
-    }
-
-    /// Whether the next release calls a wake that was kept.
-    #[cfg(test)]
-    pub(crate) fn wakes_on_release(&self) -> bool {
-        self.state().wake.is_some()
-    }
-
-    /// Wait for the lock for at most `limit`.
-    pub fn hold_for(&self, limit: Duration) -> Option<TreeGuard> {
-        let end = Instant::now() + limit;
-        let mut state = self.state();
-        while state.held {
-            let left = end.saturating_duration_since(Instant::now());
-            if left.is_zero() {
-                return None;
-            }
-            state = self.0 .1.wait_timeout(state, left).unwrap_or_else(PoisonError::into_inner).0;
-        }
-        state.held = true;
-        Some(TreeGuard(self.clone()))
-    }
-
-    /// Wait as long as it takes (the sync job, which has no window to keep alive).
-    pub fn hold(&self) -> TreeGuard {
-        loop {
-            if let Some(g) = self.hold_for(Duration::from_secs(3600)) {
-                return g;
-            }
-        }
-    }
-}
-
-impl Drop for TreeGuard {
-    fn drop(&mut self) {
-        let wake = {
-            let mut state = self.0.state();
-            state.held = false;
-            state.wake.take()
-        };
-        self.0 .0 .1.notify_all();
-        // with the mutex free: the call may take the lock itself
-        if let Some(wake) = wake {
-            wake();
-        }
-    }
-}
-
 /// `:(exclude,literal)path`: the pathspec that leaves one file out of an add.
 /// Whether git tracks something at or below `rel` (a vault-relative folder): `git ls-files -z -- :(literal)rel`. A failed call counts as tracked.
 pub(crate) fn tracks_below(git: &Git, vault: &Path, rel: &Path) -> bool {
@@ -898,6 +801,8 @@ pub mod scan;
 pub mod sources;
 pub mod status;
 pub mod taken_in;
+mod tree_lock;
+pub use tree_lock::{TreeGuard, TreeLock};
 
 /// Marks a `Git` whose `git lfs …` calls fail (see `hide_lfs`).
 #[cfg(test)]

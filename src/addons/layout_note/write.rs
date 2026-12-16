@@ -228,10 +228,11 @@ fn replace_note(root: &Path, rel: &Path, read: &[u8], text: &str, form: Option<c
     }
 }
 
-/// The part of [`write`] that holds the vault's lock (`_tree` is the proof): read again, plan again, place the files, keep the person's version,
-/// write the note.
-fn commit(_tree: &TreeGuard, job: &Job, index: &mut Index, got: &Fetched) -> Result<Attempt, String> {
+/// The part of [`write`] that holds the vault's lock (`tree` is the proof, and it must be the lock of this vault, SYNC-145): read again, plan again, place the
+/// files, keep the person's version, write the note.
+fn commit(tree: &TreeGuard, job: &Job, index: &mut Index, got: &Fetched) -> Result<Attempt, String> {
     let Job { root, ctx, proposal, .. } = *job;
+    tree.covers(root).map_err(|e| e.to_string())?;
     let layout = ctx.layout;
     let found = locate(layout, ctx, index, &job.identity)?;
     let p = prepare(job, found)?;

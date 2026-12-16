@@ -508,7 +508,10 @@ impl ShaleApp {
                 if let (Some(repo), Some((.., opts))) = (&repo, &hist) {
                     let _ = history::snapshot_held(repo, opts, &Request::new(Reason::Initial, vec![]));
                 }
-                let report = migrate::run(&job_root, &inputs, &skip, &cancel, &|done, total| labeller.step(&format!("{done} of {total}")))?;
+                let ran = migrate::run(&job_root, &inputs, &skip, &cancel, &|done, total| labeller.step(&format!("{done} of {total}")));
+                // folders may have moved even when the run ended with an error: a path worked out before this hold is not to be trusted (SYNC-145)
+                _tree.moved();
+                let report = ran?;
                 let paths = paths_of(&report);
                 // the journal is gone now: a panic of the history part must not lose the report the window follows (#1372)
                 let snapshot = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match (&repo, &hist) {
