@@ -552,8 +552,8 @@ impl ShaleApp {
             ui.label(muted("Open a note to see its links."));
             return;
         };
-        // the note of a ticket that a view shows is read, never changed from here (EXT-126)
-        let writable = self.current_path().as_deref() == Some(rel.as_path());
+        // the note of a ticket that a view shows is read, never changed from here (EXT-126); nor is a diagram, which is only read (EXT-363)
+        let writable = self.current_path().as_deref() == Some(rel.as_path()) && !self.vault.as_ref().is_some_and(|v| v.has_diagram(&rel));
         match panel {
             RightPanel::Backlinks => self.backlinks_panel(ui, &rel),
             RightPanel::Outgoing => self.outgoing_panel(ui, &rel, writable),

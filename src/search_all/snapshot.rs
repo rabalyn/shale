@@ -55,7 +55,7 @@ impl Snapshot {
             .map(|f| {
                 let formula = vault.formulas.get(&f.rel).and_then(|e| e.svg.clone());
                 let embedded_by = if formula.is_some() { embeds.remove(&f.rel).unwrap_or_default() } else { Vec::new() };
-                SnapNote { file: f.clone(), note: vault.notes.get(&f.rel).cloned(), formula, embedded_by }
+                SnapNote { file: f.clone(), note: vault.notes.get(&f.rel).cloned().or_else(|| vault.diagram_note(&f.rel)), formula, embedded_by }
             })
             .collect();
         let drawing_links = vault.drawings.iter().filter(|(rel, _)| !vault.is_shadow_copy(rel)).map(|(rel, d)| (rel.clone(), d.resolved.iter().flatten().cloned().collect())).collect();

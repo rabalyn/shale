@@ -12,6 +12,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
+mod diagrams;
+pub use diagrams::Found;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum FileKind {
     Note,
@@ -509,6 +512,14 @@ pub struct Vault {
     source_folders: Vec<PathBuf>,
     /// What a search reads of the notes, kept while nothing changed (QUERY-015, [`Vault::search_snapshot`]).
     snapshot: crate::search_all::SnapCache,
+    /// The diagrams of the add-ons' file formats in the link index, by path (EXT-363, #1439); see `vault/diagrams.rs`. Never part of what a rename rewrites.
+    diagrams: HashMap<PathBuf, diagrams::DiagramEntry>,
+    /// The suffixes the file formats of the installed add-ons claim, lower case and sorted: what makes a file a diagram candidate.
+    diagram_suffixes: Vec<String>,
+    /// The candidates and their times as the last scan saw them, as one number.
+    diagram_print: u64,
+    /// Moves when a candidate came, went or changed its time, or when the suffixes changed: the window looks at its diagrams again then.
+    diagram_epoch: u64,
 }
 
 /// From this many notes on, a vault is parsed on several threads.
@@ -599,6 +610,9 @@ pub struct LinkUpdate {
     pub formulas: Vec<PathBuf>,
     /// the formula SVGs that could not follow, with the reason (VAULT-049); the note's rename was done
     pub formula_failures: Vec<(PathBuf, String)>,
+    /// the diagrams that point at the old name or place after a rename or move with "update links" on: their links are never rewritten (EXT-363, #1439), so the
+    /// message names them; from the link index of the diagrams, also of an add-on that is off when its last index is known
+    pub diagrams: Vec<PathBuf>,
 }
 
 /// Where the path `p` is after `from` became `to` (`from` a folder when `is_dir`); `None` when it did not move.
@@ -1398,6 +1412,9 @@ impl Vault {
         if before != self.notes.len() + self.drawings.len() {
             structure_changed = true;
         }
+        if self.track_diagrams(&files) {
+            structure_changed = true;
+        }
         self.files = files;
         self.folders = folders;
         if structure_changed || !changed.is_empty() || !drawings_changed.is_empty() {
@@ -1671,6 +1688,7 @@ impl Vault {
         for k in keys {
             self.reparse_drawing(&k);
         }
+        self.reparse_diagrams();
     }
 
     /// Read a drawing's links again if the file changed. Returns true if its links changed.
@@ -2112,8 +2130,13 @@ impl Vault {
     /// Notes and drawings linking to `rel`: (source, [(line number, line text)]). For a drawing
     /// the line is the text of the element with the link.
     pub fn backlinks(&self, rel: &Path) -> Vec<(PathBuf, Vec<(usize, String)>)> {
+        self.backlinks_among(rel, self.visible_linkers())
+    }
+
+    /// The files of `linkers` that link to `rel`, with the lines of their text that do: [`Vault::backlinks`] over the notes and drawings, [`Vault::backlinks_shown`] with the diagrams.
+    fn backlinks_among<'a>(&self, rel: &Path, linkers: impl Iterator<Item = (&'a PathBuf, &'a NoteIndex)>) -> Vec<(PathBuf, Vec<(usize, String)>)> {
         let mut out = Vec::new();
-        for (src, n) in self.visible_linkers() {
+        for (src, n) in linkers {
             let mut lines = Vec::new();
             for (l, r) in n.links.iter().zip(n.resolved.iter()) {
                 if r.as_deref() == Some(rel) && src != rel {
@@ -2235,7 +2258,7 @@ impl Vault {
 
     /// The links of a note or drawing, each target once, with what it resolves to.
     fn outgoing_links(&self, rel: &Path) -> Vec<(&LinkSpan, Option<PathBuf>)> {
-        let Some(n) = self.notes.get(rel).map(|n| &**n).or_else(|| self.drawings.get(rel)) else { return vec![] };
+        let Some(n) = self.notes.get(rel).map(|n| &**n).or_else(|| self.drawings.get(rel)).or_else(|| self.diagram_index(rel)) else { return vec![] };
         let mut seen = HashSet::new();
         n.links.iter().zip(n.resolved.iter()).filter(|(l, _)| !l.target.is_empty() && seen.insert(name_key(&l.target))).map(|(l, r)| (l, r.clone())).collect()
     }
@@ -2630,7 +2653,13 @@ impl Vault {
     fn relocate(&mut self, from: &Path, to: &Path, update_links: bool) -> io::Result<LinkUpdate> {
         let is_dir = self.abs(from).is_dir();
         let formulas = self.formulas_to_follow(&|p| moved_path(p, from, to, is_dir));
+        // the diagrams are only read (EXT-363): the ones that point at what moves are noted now and looked at again after, and an entry of a diagram that moves moves with it
+        let moved = |p: &Path| moved_path(p, from, to, is_dir);
+        let plan = if update_links { self.diagram_plan(&moved) } else { Vec::new() };
+        let carried = self.carry_diagrams(&moved);
         let mut done = self.relocate_files(from, to, update_links)?;
+        self.restore_diagrams(carried);
+        done.diagrams = self.diagram_broken(plan);
         if !formulas.is_empty() {
             self.follow_formulas(formulas, update_links, &mut done);
         }
@@ -3226,9 +3255,10 @@ impl Vault {
             let modified_day = crate::note_props::modified_day(text, file_time);
             nodes.push(GraphNode { key: rel_to_string(&f.rel), label: f.display_name(), rel: Some(f.rel.clone()), kind: f.kind, day: crate::note_props::created_day(&f.rel, text), modified_day, ty: String::new() });
         }
+        self.add_diagram_nodes(&mut nodes, &mut idx);
         let mut edges = HashSet::new();
         // in the order of the paths: the missing notes get the same places in the graph every start
-        let mut linkers: Vec<_> = self.visible_linkers().collect();
+        let mut linkers: Vec<_> = self.visible_readers().collect();
         linkers.sort_by(|a, b| a.0.cmp(b.0));
         for (src, n) in linkers {
             let Some(&a) = idx.get(&rel_to_string(src)) else { continue };

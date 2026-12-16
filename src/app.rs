@@ -251,6 +251,7 @@ mod closed_tabs;
 pub mod conflict;
 #[cfg(test)]
 mod conflict_ui_tests;
+mod diagram_index;
 mod diagram_tab;
 mod dms;
 mod dms_links;
@@ -832,6 +833,8 @@ pub struct ShaleApp {
     pub text_tabs: HashMap<PathBuf, crate::text_view::ui::TextTab>,
     /// The diagram tabs: their sessions with the add-ons' helpers, the pages read, the view and the layers shown (EXT-378)
     pub diagram_tabs: diagram_tab::DiagramTabs,
+    /// The index of the diagrams of the add-ons' file formats for the links, the graph and the search (EXT-363)
+    pub diagram_index: diagram_index::DiagramIndexer,
     /// The icons of the ribbon and the right sidebar, and a drag of one of them (LAY-001).
     pub side: crate::sidebar_ui::SideState,
     /// the file list: the open folders and the row the keyboard is on
@@ -1350,6 +1353,7 @@ impl ShaleApp {
             base_tabs: HashMap::new(),
             text_tabs: HashMap::new(),
             diagram_tabs: Default::default(),
+            diagram_index: Default::default(),
             side: crate::sidebar_ui::SideState::new(crate::sidebar::Layout::from_config(&cfg)),
             tree: FileTree::default(),
             search: SearchBox::default(),
@@ -2891,11 +2895,11 @@ impl ShaleApp {
         let notice = to.file_name().and_then(|n| fsutil::portable_notice("Renamed to", new_name, &n.to_string_lossy(), fsutil::TYPED_NAME_MAX));
         let (changed, failed) = self.rename_path(rel, &to)?;
         if let Some(m) = rewrite_problems("Renamed", &changed.changed, &failed) {
-            self.toast(format!("{m}{}", formula_problems(&changed)));
+            self.toast(format!("{m}{}{}", formula_problems(&changed), diagram_index::diagram_problems(&changed)));
         } else {
             let shown = to.file_name().map(|n| markdown::strip_md_ext(&n.to_string_lossy()).to_string()).unwrap_or_default();
             let head = notice.unwrap_or_else(|| format!("Renamed to “{shown}”"));
-            self.toast(format!("{head}{}{}{}", links_message(&changed), formula_problems(&changed), self.left_addons_notice(rel, &to)));
+            self.toast(format!("{head}{}{}{}{}", links_message(&changed), formula_problems(&changed), diagram_index::diagram_problems(&changed), self.left_addons_notice(rel, &to)));
         }
         Ok(())
     }
@@ -3081,14 +3085,14 @@ impl ShaleApp {
         self.after_move(rel, &to, is_dir, &changed.changed);
         let failed = self.rewrite_reasons(failed);
         if let Some(m) = rewrite_problems("Moved", &changed.changed, &failed) {
-            self.toast(format!("{m}{}", formula_problems(&changed)));
+            self.toast(format!("{m}{}{}", formula_problems(&changed), diagram_index::diagram_problems(&changed)));
         }
         if !into.as_os_str().is_empty() {
             self.tree.expanded.insert(into.to_path_buf());
         }
         let name = rel.file_name().map(|n| markdown::strip_md_ext(&n.to_string_lossy()).to_string()).unwrap_or_default();
         let place = if into.as_os_str().is_empty() { "the vault".to_string() } else { format!("“{}”", rel_to_string(into)) };
-        self.toast(format!("Moved “{name}” to {place}{}{}{}", links_message(&changed), formula_problems(&changed), self.left_addons_notice(rel, &to)));
+        self.toast(format!("Moved “{name}” to {place}{}{}{}{}", links_message(&changed), formula_problems(&changed), diagram_index::diagram_problems(&changed), self.left_addons_notice(rel, &to)));
         self.remember_open_files();
         // the note edit takes the lock on the vault's files itself, so it is let go first
         drop(_tree);
@@ -4716,6 +4720,7 @@ impl ShaleApp {
         self.media_tick(&ctx);
         self.outside_copy_tick();
         self.media_index_tick(&ctx);
+        self.diagram_index_tick(&ctx);
         self.clip_import_tick(&ctx);
         self.outside_open_tick();
         self.tex_tick(&ctx);

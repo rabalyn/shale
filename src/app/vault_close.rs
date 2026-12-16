@@ -111,6 +111,7 @@ impl ShaleApp {
         self.trashed.clear();
         self.outside_copy = None;
         self.media_index.stop();
+        self.diagram_index.stop();
         self.outside_opens.clear();
         self.link_preview.open = None;
         self.mail.restore = None;
