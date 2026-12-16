@@ -1880,7 +1880,7 @@ a made-up university, Northfield University (`matrix.northfield.example`, login 
   browser (the password is typed there, never in Shale), the steps are shown, with the address as a link when the
   browser did not open, and **Cancel** (CHAT-151). The older single sign-on is under **Advanced**. Accounts come back
   at the next start; **Sign out** ends the device on the server, **Forget locally** removes it here only, and a
-  session the server ended offers **Sign in again**. **Add demo account** adds a made-up account with made-up
+  session the server ended offers **Sign in again** (which keeps the messages that were not sent yet). **Sign out**, **Forget locally** and **Remove** ask **Delete unsent messages?** first when messages, typed text or files of the account would be deleted (CHAT-575). **Add demo account** adds a made-up account with made-up
   rooms (no server is asked). The first account puts the speech-bubble **Chat** icon in the ribbon (it can be moved to
   the right sidebar like Mail and Feeds) (CHAT-104).
 - The real account's rooms, spaces (with their rooms), direct messages and timelines come from the Matrix server
@@ -1974,7 +1974,8 @@ a made-up university, Northfield University (`matrix.northfield.example`, login 
   message for six quick emoji and the full picker, or **React…** in its menu; a click on a chip toggles your own reaction, with no undo window and no question).
   The vault's notes follow all of it as they follow other people's messages (CHAT-538). A room's notification mode
   (all messages, mentions only, mute) can be changed from the room's menu.
-- **A message that could not leave** (CHAT-565, SEC-102, #1477): a sent message that the client did not confirm before Shale ended is kept in a plain, owner-only file in the data folder: not encrypted, readable by whoever can read your files or backups and comes back into its box at the next start with a notice that names the room, marked "may have been sent" when it was handed over; it is never sent by itself. Only sent messages are kept; Discard keeps nothing; removing the account deletes them; the file goes when no message is left.
+- **A message that could not leave** (CHAT-565, SEC-102, #1477): a sent message that the client did not confirm before Shale ended is kept in a plain, owner-only file in the data folder: not encrypted, readable by whoever can read your files or backups and comes back into its box at the next start with a notice that names the room, marked "may have been sent" when it was handed over; it is never sent by itself. Only sent messages are kept; Discard keeps nothing; the person's own sign-out, forget or removal deletes them after a question that counts them; the file goes when no message is left.
+- **Messages that wait for their account** (CHAT-575, #1495): when an account drops out of the settings (edited, damaged, rolled back or synced file) its held and unconfirmed messages are kept in that file at once, with the Matrix user ID and the room's name, shown by a line "N messages wait for an account that is not in the settings." and a window with Copy and Delete…, and go back to their boxes (never sent by themselves) when the account is back under its own id or the same Matrix user signs in again. Typed text stays in memory only.
 - **Files as attachments** (CHAT-524 to CHAT-529, #847): a `[[link]]` or an embed `![[…]]` in the box that names **exactly one file of the vault**
   becomes a chip under the box (name, kind, size, a cross to take it out); a link that names none, several or a folder is shown
   in red with the reason and goes as plain text. Pressing Send asks about **every** file in a dialog of its own, one after the
