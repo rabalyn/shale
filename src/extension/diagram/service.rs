@@ -16,8 +16,8 @@ use crate::extension::engine::run::{Clock, WallClock};
 use shale_source_protocol::{DiagramPageInfo, DisplayPage};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::{channel, Receiver, Sender, TryRecvError};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::{channel, Receiver, SendError, Sender, TryRecvError};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -51,6 +51,8 @@ pub(super) struct Shared {
     pub(super) rules: Rules,
     pub(super) disabled: Disabled,
     pub(super) next: AtomicU64,
+    /// The run folders of earlier processes have been looked at ([`super::files::sweep`]).
+    pub(super) swept: AtomicBool,
 }
 
 /// Where the bytes of a diagram come from.
@@ -76,11 +78,39 @@ pub struct Opened {
 
 /// A request to a worker.
 pub(super) enum Command {
-    Open { session: String, format: Box<Format>, suffix: String, source: Source, answer: Answer<Opened>, cancel: Cancel },
-    Reopen { session: String, source: Source, answer: Answer<Opened>, cancel: Cancel },
-    Page { session: String, page: String, answer: Answer<DisplayPage>, cancel: Cancel },
-    Picture { session: String, file: String, bytes: u64, answer: Answer<Vec<u8>>, cancel: Cancel },
-    Close { session: String },
+    Open {
+        session: String,
+        format: Box<Format>,
+        suffix: String,
+        source: Source,
+        answer: Answer<Opened>,
+        cancel: Cancel,
+    },
+    Reopen {
+        session: String,
+        source: Source,
+        answer: Answer<Opened>,
+        cancel: Cancel,
+    },
+    Page {
+        session: String,
+        page: String,
+        answer: Answer<DisplayPage>,
+        cancel: Cancel,
+    },
+    Picture {
+        session: String,
+        file: String,
+        bytes: u64,
+        answer: Answer<Vec<u8>>,
+        cancel: Cancel,
+    },
+    Close {
+        session: String,
+    },
+    /// A test ends the worker, as a panic would.
+    #[cfg(test)]
+    Stop,
 }
 
 /// The sending half of a [`Reply`].
@@ -154,6 +184,10 @@ impl Session {
     }
 
     /// The bytes of the picture `file` of an item (`Picture::file`, with its `bytes`), read from the session's output folder under the rules of the display list, at most 64 MiB. Only on request.
+    ///
+    /// **Ask for the pictures when the page arrives.** The output folder of a session is emptied whenever the diagram is opened again in a helper (after [`Session::reopen`], or after a helper that failed
+    /// was started again), so a picture of a page read before is gone then: the answer is [`DiagramError::Gone`], and the tab asks for the page again (`Session::page`), which makes the helper write its pictures
+    /// anew, and then for the pictures.
     pub fn picture(&self, file: &str, bytes: u64) -> Reply<Vec<u8>> {
         let (answer, reply, cancel) = make_reply(&self.waker);
         self.send(Command::Picture { session: self.id.clone(), file: file.to_string(), bytes, answer, cancel });
@@ -207,7 +241,7 @@ impl Diagrams {
     /// The service over `data_root` (`userdirs::data_dir()`): `make` makes the launcher of a helper (the sandbox of EXT-031 with the folders it may read and write), `waker` is called when a
     /// reply is ready.
     pub fn new(data_root: PathBuf, make: MakeLauncher, waker: Waker) -> Diagrams {
-        let shared = Shared { data_root, make, waker, clock: Arc::new(|| Box::new(WallClock::start()) as Box<dyn Clock>), rules: Rules::default(), disabled: Disabled::default(), next: AtomicU64::new(1) };
+        let shared = Shared { data_root, make, waker, clock: Arc::new(|| Box::new(WallClock::start()) as Box<dyn Clock>), rules: Rules::default(), disabled: Disabled::default(), next: AtomicU64::new(1), swept: AtomicBool::new(false) };
         Diagrams { shared: Arc::new(shared), workers: Mutex::new(HashMap::new()) }
     }
 
@@ -237,24 +271,47 @@ impl Diagrams {
     /// file, starts the helper if it is not running, copies the bytes into the helper's input folder and calls `diagram/open`.
     pub fn open(&self, found: Match<'_>, source: Source) -> Opening {
         let id = format!("s{}", self.shared.next.fetch_add(1, Ordering::Relaxed));
-        let tx = self.worker_of(&found.format.addon);
         let (answer, reply, cancel) = make_reply(&self.shared.waker);
         let command = Command::Open { session: id.clone(), format: Box::new(found.format.clone()), suffix: found.suffix.to_string(), source, answer, cancel };
-        let _ = tx.send(command);
+        let tx = self.send_to_worker(&found.format.addon, command);
         Opening { session: Session { id, tx, waker: Arc::clone(&self.shared.waker), closed: false }, reply }
     }
 
-    /// The sender of the worker of `addon`, which is started when there is none (or when its thread has ended).
-    fn worker_of(&self, addon: &str) -> Sender<Command> {
-        let mut workers = self.workers.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(tx) = workers.get(addon) {
-            return tx.clone();
+    /// Sends `command` to the worker of `addon` and returns the sender that took it. A worker whose thread has ended (a panic, a thread that could not be started) answers nothing for
+    /// ever and would leave the add-on dead until Shale restarts, so when the send fails the worker is replaced and the command (which the error gives back) is sent once more.
+    fn send_to_worker(&self, addon: &str, command: Command) -> Sender<Command> {
+        let tx = self.worker_of(addon);
+        match tx.send(command) {
+            Ok(()) => tx,
+            Err(SendError(command)) => {
+                let fresh = self.start_worker(addon);
+                let _ = fresh.send(command);
+                fresh
+            }
         }
+    }
+
+    /// The worker of `addon` that is stopped, for a test: its sender, which a test polls until the thread is gone.
+    #[cfg(test)]
+    pub(super) fn stop_worker(&self, addon: &str) -> Sender<Command> {
+        let tx = self.worker_of(addon);
+        let _ = tx.send(Command::Stop);
+        tx
+    }
+
+    /// The sender of the worker of `addon`, which is started when there is none.
+    fn worker_of(&self, addon: &str) -> Sender<Command> {
+        let existing = self.workers.lock().unwrap_or_else(|e| e.into_inner()).get(addon).cloned();
+        existing.unwrap_or_else(|| self.start_worker(addon))
+    }
+
+    /// A new worker for `addon`, which takes the place of the one in the map (if there is one).
+    fn start_worker(&self, addon: &str) -> Sender<Command> {
         let (tx, rx) = channel();
         let worker = Worker::new(Arc::clone(&self.shared), rx);
-        // (a worker that cannot be started leaves its channel without a reader: every reply of it says the diagram is closed)
+        // (a thread that cannot be started drops the channel's reader: the next send fails and the worker is replaced once more)
         let _ = std::thread::Builder::new().name("diagram-worker".into()).spawn(move || worker.run());
-        workers.insert(addon.to_string(), tx.clone());
+        self.workers.lock().unwrap_or_else(|e| e.into_inner()).insert(addon.to_string(), tx.clone());
         tx
     }
 }

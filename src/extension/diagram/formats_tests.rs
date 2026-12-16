@@ -32,12 +32,16 @@ fn ext_340_the_formats_of_an_installed_add_on_are_listed_with_key_name_version_a
     let off = f.app.file_formats(&[], &disabled);
     assert!(!off.all()[0].on && key_of(&off, "Plan.boxes").is_none());
     assert_eq!(off.unavailable_for(Path::new("Plan.boxes"), &[]), Some(Unavailable::Off { addon: "paper".into(), addon_name: "Paper".into() }));
-    // a helper that lacked the feature stays disabled when the list is made again
-    disabled.set("paper", "no `diagrams`".to_string());
+    // a helper that lacked the feature stays disabled when the list is made again, for the version it was asked at
+    let version = format.version.clone();
+    disabled.set("paper", &version, "no `diagrams`".to_string());
     let again = f.app.file_formats(&strings(&["paper"]), &disabled);
     assert_eq!(again.all()[0].disabled.as_deref(), Some("no `diagrams`"));
-    disabled.clear("paper");
-    assert!(f.app.file_formats(&strings(&["paper"]), &disabled).all()[0].usable());
+    // ... and an add-on that is updated is asked again by itself: the entry of the old version does not count for the new one
+    let other = Disabled::default();
+    other.set("paper", "0.0.0-older", "no `diagrams`".to_string());
+    assert!(f.app.file_formats(&strings(&["paper"]), &other).all()[0].usable());
+    assert_eq!(disabled.get("paper", "0.0.0-older"), None);
 }
 
 // spec: EXT-340, EXT-342

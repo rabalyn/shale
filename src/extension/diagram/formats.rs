@@ -51,28 +51,23 @@ impl Format {
 }
 
 /// The add-ons whose helper was started and did not negotiate the feature `diagrams`, with the reason; shared between the window and the workers, so that a format
-/// stays disabled when the list is made again (EXT-343).
+/// stays disabled when the list is made again (EXT-343). An entry is for **one version** of the add-on: an add-on that is updated is asked again by itself.
 #[derive(Clone, Default)]
-pub struct Disabled(Arc<Mutex<BTreeMap<String, String>>>);
+pub struct Disabled(Arc<Mutex<BTreeMap<(String, String), String>>>);
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 impl Disabled {
-    /// The formats of `addon` are disabled: `why` is the message the person reads.
-    pub fn set(&self, addon: &str, why: String) {
-        lock(&self.0).insert(addon.to_string(), why);
+    /// The formats of `addon` at `version` are disabled: `why` is the message the person reads.
+    pub fn set(&self, addon: &str, version: &str, why: String) {
+        lock(&self.0).insert((addon.to_string(), version.to_string()), why);
     }
 
-    /// The reason the formats of `addon` are disabled, when they are.
-    pub fn get(&self, addon: &str) -> Option<String> {
-        lock(&self.0).get(addon).cloned()
-    }
-
-    /// The add-on was updated or switched on again: it is asked again the next time.
-    pub fn clear(&self, addon: &str) {
-        lock(&self.0).remove(addon);
+    /// The reason the formats of `addon` at `version` are disabled, when they are.
+    pub fn get(&self, addon: &str, version: &str) -> Option<String> {
+        lock(&self.0).get(&(addon.to_string(), version.to_string())).cloned()
     }
 }
 
@@ -151,7 +146,7 @@ impl Formats {
                 continue;
             }
             let name = addon_name(manifest.name.as_deref(), &s.id);
-            let off = disabled.get(&s.id);
+            let off = disabled.get(&s.id, &s.version);
             formats.extend(manifest.file_formats.into_iter().map(|decl| Format {
                 addon: s.id.clone(),
                 addon_name: name.clone(),

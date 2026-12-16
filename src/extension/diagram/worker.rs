@@ -25,6 +25,7 @@ use shale_source_protocol::framing::{RpcError, INTERNAL_ERROR};
 use shale_source_protocol::validate::Validate;
 use shale_source_protocol::{feature, DiagramClose, DiagramOpen, DiagramOpened, DiagramPage, DiagramPageFile, DiagramPageInfo, DisplayPage, Negotiated, DIAGRAM_CLOSE, DIAGRAM_OPEN, DIAGRAM_PAGE, MAX_DISPLAY_LIST_BYTES, MAX_PICTURE_BYTES};
 use std::collections::BTreeMap;
+use std::sync::atomic::Ordering;
 use std::sync::mpsc::Receiver;
 use std::sync::Arc;
 
@@ -70,6 +71,9 @@ pub(super) struct Worker {
     live: Option<Live>,
     generation: u64,
     sessions: BTreeMap<String, State>,
+    /// A test asked the worker to end.
+    #[cfg(test)]
+    stopped: bool,
 }
 
 /// The host's own words for a helper that is not there, which no helper may use for an error of its own that makes it a dead one.
@@ -105,13 +109,30 @@ fn require_diagrams(negotiated: Option<&Negotiated>, addon_name: &str) -> Result
 
 impl Worker {
     pub(super) fn new(shared: Arc<Shared>, rx: Receiver<Command>) -> Worker {
-        Worker { shared, rx, space: None, live: None, generation: 0, sessions: BTreeMap::new() }
+        Worker {
+            shared,
+            rx,
+            space: None,
+            live: None,
+            generation: 0,
+            sessions: BTreeMap::new(),
+            #[cfg(test)]
+            stopped: false,
+        }
     }
 
     /// Serves the commands one after the other until nobody can send one any more; the helper and the folders go with the worker.
     pub(super) fn run(mut self) {
+        // (the first worker of this process removes the run folders that earlier processes left behind, EXT-359)
+        if !self.shared.swept.swap(true, Ordering::SeqCst) {
+            super::files::sweep(&self.shared.data_root);
+        }
         while let Ok(command) = self.rx.recv() {
             self.handle(command);
+            #[cfg(test)]
+            if self.stopped {
+                return;
+            }
         }
     }
 
@@ -122,6 +143,8 @@ impl Worker {
             Command::Page { session, page, answer, cancel } => answer.send(self.page(&session, &page, &cancel)),
             Command::Picture { session, file, bytes, answer, cancel } => answer.send(self.picture(&session, &file, bytes, &cancel)),
             Command::Close { session } => self.close(&session),
+            #[cfg(test)]
+            Command::Stop => self.stopped = true,
         }
     }
 
@@ -186,8 +209,7 @@ impl Worker {
         file.validate().map_err(|e| rejected_answer(&e.to_string()))?;
         let dir = self.space.as_ref().ok_or(DiagramError::Closed)?.session_out(session);
         let bytes = read_output(&dir, &file.file, file.bytes, MAX_DISPLAY_LIST_BYTES).map_err(|e| DiagramError::Rejected(format!("The add-on's page was not taken: {}", inert(&e))))?;
-        // (the list is taken: the file would only take room until the diagram is closed)
-        let _ = std::fs::remove_file(dir.join(&file.file));
+        // (the file is **not** removed here: the host never deletes, writes or creates a file by a path below `out/`, which the helper may write to and swap for a link; the file goes with the session)
         let parsed = DisplayPage::parse(&bytes).map_err(|e| DiagramError::Rejected(format!("The add-on's page is not a display list: {}", inert(&e.to_string()))))?;
         let max_items = self.sessions.get(session).map_or(0, |s| s.format.decl.limits.max_items);
         if parsed.items.len() as u64 > max_items {
@@ -205,7 +227,13 @@ impl Worker {
             return Err(DiagramError::Closed);
         }
         let dir = self.space.as_ref().ok_or(DiagramError::Closed)?.session_out(session);
-        read_output(&dir, file, bytes, MAX_PICTURE_BYTES).map_err(|e| DiagramError::Rejected(format!("The picture was not taken: {}", inert(&e))))
+        read_output(&dir, file, bytes, MAX_PICTURE_BYTES).map_err(|e| {
+            // (a look at the path to tell what the person has to do; it decides nothing about what is read)
+            if std::fs::symlink_metadata(dir.join(file)).is_err() {
+                return DiagramError::Gone("The picture is no longer there: the add-on was started again or the diagram was opened again. Ask for the page again.".to_string());
+            }
+            DiagramError::Rejected(format!("The picture was not taken: {}", inert(&e)))
+        })
     }
 
     /// Closes the session: the helper is told, then its copy and its output are removed. A worker with no session left ends its helper (EXT-359).
@@ -231,6 +259,14 @@ impl Worker {
         let _ = self.request(DIAGRAM_CLOSE, json!(params), &Cancel::default());
         if let Some(state) = self.sessions.get_mut(session) {
             state.open_in = None;
+        }
+    }
+
+    /// `diagram/close` after an open that did not end well, when the helper is up and still the one the open was sent to; the answer is ignored.
+    fn forget_in_helper(&mut self, session: &str) {
+        if self.live.as_ref().is_some_and(Live::healthy) {
+            let params = DiagramClose { session: session.to_string() };
+            let _ = self.request(DIAGRAM_CLOSE, json!(params), &Cancel::default());
         }
     }
 
@@ -283,7 +319,7 @@ impl Worker {
         watch.started_for(&host, |_| Ok(()))?;
         if let Err(e) = require_diagrams(host.negotiated().as_ref(), &format.addon_name) {
             if let DiagramError::Feature(why) = &e {
-                self.shared.disabled.set(&format.addon, why.clone());
+                self.shared.disabled.set(&format.addon, &format.version, why.clone());
             }
             return Err(e);
         }
@@ -300,7 +336,14 @@ impl Worker {
         if self.sessions.get(session).ok_or(DiagramError::Closed)?.open_in == Some(generation) {
             return Ok(());
         }
-        let opened = self.open_in_helper(session, cancel)?;
+        let opened = match self.open_in_helper(session, cancel) {
+            Ok(opened) => opened,
+            Err(e) => {
+                // (the helper may hold the session after an open that was cancelled, refused by the checks or failed: it is told to forget it; the answer does not matter)
+                self.forget_in_helper(session);
+                return Err(e);
+            }
+        };
         let state = self.sessions.get_mut(session).ok_or(DiagramError::Closed)?;
         state.opened = Some(opened);
         state.open_in = Some(generation);

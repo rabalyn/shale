@@ -1,7 +1,7 @@
 //! The folders of the diagram helper and the reading of what it leaves (EXT-345, EXT-359, EXT-360): what a session's folders hold, that they are removed, and that a file is read only by a plain
 //! name, never through a link, never more than its declared size and the limit. No test looks at a clock.
 
-use super::files::{is_plain_name, read_output, Workspace};
+use super::files::{is_plain_name, read_output, sweep, Workspace};
 use std::path::Path;
 use test_dir::TestDir;
 
@@ -115,4 +115,110 @@ fn ext_345_a_link_is_not_followed_not_for_the_file_and_not_for_the_folder() {
     let why = read_output(&linked, "secret.json", 6, 100).unwrap_err();
     assert!(why.contains("link or not a folder"), "{why}");
     assert!(read_output(&dir.join("gone"), "x", 0, 1).unwrap_err().contains("gone"));
+}
+
+// spec: EXT-359
+#[test]
+fn ext_359_a_link_in_the_place_of_an_output_folder_is_removed_as_a_link_and_what_it_points_to_stays() {
+    let dir = TestDir::new("diagram-files-swap");
+    let outside = dir.join("outside");
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::write(outside.join("precious.txt"), b"a person's file").unwrap();
+    let space = Workspace::create(&dir.join("data")).unwrap();
+    // the helper swaps the output folder of a session for a link to a folder of the person's: closing the session removes the link and nothing it points to
+    space.put_session("s1", "diagram.boxes", b"x").unwrap();
+    let out = space.session_out("s1");
+    std::fs::remove_dir_all(&out).unwrap();
+    crate::fsutil::must_link(&outside, &out);
+    space.drop_session("s1");
+    assert!(std::fs::symlink_metadata(&out).is_err(), "the link is gone");
+    assert_eq!(std::fs::read(outside.join("precious.txt")).unwrap(), b"a person's file");
+    // so does the end of the whole run
+    space.put_session("s2", "diagram.boxes", b"x").unwrap();
+    let out = space.session_out("s2");
+    std::fs::remove_dir_all(&out).unwrap();
+    crate::fsutil::must_link(&outside, &out);
+    let base = space.dirs().base.clone();
+    drop(space);
+    assert!(!base.exists());
+    assert_eq!(std::fs::read(outside.join("precious.txt")).unwrap(), b"a person's file");
+}
+
+// spec: EXT-345
+#[cfg(unix)]
+#[test]
+fn ext_345_a_fifo_in_the_place_of_a_file_is_refused_at_once_and_does_not_block() {
+    use std::os::unix::ffi::OsStrExt;
+    let dir = TestDir::new("diagram-files-fifo");
+    let path = std::ffi::CString::new(dir.join("page.json").as_os_str().as_bytes()).unwrap();
+    // SAFETY: `path` is a NUL-terminated string that lives through the call.
+    assert_eq!(unsafe { libc::mkfifo(path.as_ptr(), 0o600) }, 0);
+    let why = read_output(&dir, "page.json", 0, 10).unwrap_err();
+    assert!(why.contains("not a file"), "{why}");
+}
+
+// spec: EXT-345
+#[cfg(unix)]
+#[test]
+fn ext_345_a_folder_that_is_a_link_is_not_followed_even_when_the_file_in_it_is_real() {
+    let dir = TestDir::new("diagram-files-folder-link");
+    let (real, linked) = (dir.join("real"), dir.join("linked"));
+    std::fs::create_dir_all(&real).unwrap();
+    std::fs::write(real.join("page.json"), b"secret").unwrap();
+    crate::fsutil::must_link(&real, &linked);
+    assert!(read_output(&linked, "page.json", 6, 100).is_err());
+    assert_eq!(read_output(&real, "page.json", 6, 100).unwrap(), b"secret");
+}
+
+// spec: EXT-359
+#[test]
+fn ext_359_a_run_folder_is_named_with_the_process_id_is_never_adopted_and_is_private() {
+    let dir = TestDir::new("diagram-files-run");
+    let data = dir.join("data");
+    let (a, b) = (Workspace::create(&data).unwrap(), Workspace::create(&data).unwrap());
+    assert_ne!(a.dirs().base, b.dirs().base);
+    let name = a.dirs().base.file_name().unwrap().to_string_lossy().into_owned();
+    assert!(name.starts_with(&format!("d{}-", std::process::id())), "{name}");
+    // a folder that is there is an error, whoever made it
+    let taken = Workspace::create_named(&data, &name).err().expect("a run folder that exists is not adopted");
+    assert_eq!(taken.kind(), std::io::ErrorKind::AlreadyExists, "{taken}");
+    // private: the folders owner-only, the copy owner-only
+    let (input, _) = a.put_session("s1", "diagram.boxes", b"x").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        assert_eq!((mode(&a.dirs().base), mode(&a.dirs().input()), mode(&a.dirs().output()), mode(&input.join("diagram.boxes"))), (0o700, 0o700, 0o700, 0o600));
+    }
+    assert!(input.join("diagram.boxes").exists());
+}
+
+// spec: EXT-359
+#[test]
+fn ext_359_a_sweep_removes_the_run_folders_of_processes_that_ended_and_only_those() {
+    let dir = TestDir::new("diagram-files-sweep");
+    let data = dir.join("data");
+    let runs = data.join("shale").join("diagrams");
+    let live = Workspace::create(&data).unwrap();
+    live.put_session("s1", "diagram.boxes", b"live copy").unwrap();
+    // a run of a process that ended: copies and a lock nobody holds
+    let stale = runs.join("d1-1-1");
+    std::fs::create_dir_all(stale.join("in").join("s1")).unwrap();
+    std::fs::write(stale.join("in").join("s1").join("diagram.boxes"), b"stale copy").unwrap();
+    std::fs::write(stale.join("lock"), b"").unwrap();
+    // a folder with no lock file holds no copy and is left, a plain file is left, and a link is never followed or removed
+    let no_lock = runs.join("d2-2-2");
+    std::fs::create_dir_all(&no_lock).unwrap();
+    std::fs::write(runs.join("a-file"), b"x").unwrap();
+    let outside = dir.join("outside");
+    std::fs::create_dir_all(outside.join("in")).unwrap();
+    std::fs::write(outside.join("lock"), b"").unwrap();
+    std::fs::write(outside.join("in").join("keep.txt"), b"keep").unwrap();
+    crate::fsutil::must_link(&outside, &runs.join("link"));
+    sweep(&data);
+    assert!(!stale.exists(), "the run of the ended process is removed");
+    assert_eq!(std::fs::read(live.session_in("s1").join("diagram.boxes")).unwrap(), b"live copy", "the run of a living Shale stays");
+    assert!(no_lock.exists() && runs.join("a-file").exists());
+    assert_eq!(std::fs::read(outside.join("in").join("keep.txt")).unwrap(), b"keep");
+    assert!(std::fs::symlink_metadata(runs.join("link")).is_ok());
 }

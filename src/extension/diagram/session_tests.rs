@@ -4,7 +4,7 @@
 
 use super::error::DiagramError;
 use super::formats::Formats;
-use super::service::{Diagrams, Opened, Opening, Reply, Source};
+use super::service::{Command, Diagrams, Opened, Opening, Reply, Source};
 use super::testkit::{clock, format, make, page_json, Fault, OpenSeen, PageOut, Plan, Script, Seen, ADDON, MAX_ITEMS};
 use crate::ui_test_support::poll_until;
 use crate::vault::FileStamp;
@@ -28,17 +28,31 @@ struct Rig {
 }
 
 fn start(tag: &str, script: Script, faults: &[(&'static str, Fault)]) -> Rig {
-    start_with(tag, script, faults, None)
+    build(tag, script, faults, |_| {})
 }
 
 /// A rig whose calls have `call` counted seconds (a test that cancels must not meet the limit first).
 fn start_with(tag: &str, script: Script, faults: &[(&'static str, Fault)], call: Option<Duration>) -> Rig {
+    build(tag, script, faults, |rules| {
+        if let Some(call) = call {
+            rules.call = call;
+        }
+    })
+}
+
+/// A rig whose helper has all the time of the world to answer a call and to answer Cancel.
+fn start_patient(tag: &str, script: Script, faults: &[(&'static str, Fault)]) -> Rig {
+    build(tag, script, faults, |rules| {
+        rules.call = Duration::from_secs(1_000_000);
+        rules.cancel_grace = Duration::from_secs(1_000_000);
+    })
+}
+
+fn build(tag: &str, script: Script, faults: &[(&'static str, Fault)], rules_of: impl FnOnce(&mut super::service::Rules)) -> Rig {
     let dir = TestDir::new(tag);
     let (seen, plan) = (Arc::new(Seen::default()), Plan::new(faults));
     let (maker, mut rules) = clock(&seen);
-    if let Some(call) = call {
-        rules.call = call;
-    }
+    rules_of(&mut rules);
     let diagrams = Diagrams::new(dir.join("data"), make(script, &plan, &seen), Arc::new(|| {})).with_clock(maker, rules);
     let vault = dir.join("vault");
     std::fs::create_dir_all(&vault).unwrap();
@@ -141,10 +155,10 @@ fn ext_344_open_page_and_close_give_the_pages_and_leave_nothing_on_disk_and_the_
     // the helper is confined as an engine is: no network, no program, the input folder to read, the output folder to write (EXT-359)
     let confinement = rig.seen.confinement.lock().unwrap().clone();
     assert_eq!(confinement, [(shale_source_protocol::Capabilities::default(), vec![run.join("in")], vec![run.join("out")])]);
-    // a page: the display list of the output folder, checked; the file is taken
+    // a page: the display list of the output folder, checked
     let page = wait("page one", session.page("p1")).expect("the page");
     assert_eq!((page.id.as_str(), page.items.len()), ("p1", 1));
-    assert!(!first.out_dir.join("page.json").exists());
+    assert!(first.out_dir.join("page.json").exists(), "the host deletes nothing below out/: the file goes with the session");
     assert_eq!(*rig.seen.pages.lock().unwrap(), [(session.id().to_string(), "p1".to_string())]);
     // a page the diagram does not have is not asked of the helper
     assert!(rejected(wait("no such page", session.page("zz"))).contains("no page"));
@@ -240,7 +254,7 @@ fn ext_343_a_helper_without_the_feature_diagrams_is_not_asked_and_its_formats_ar
     assert!(rig.seen.opens().is_empty(), "the helper was not asked for a diagram");
     poll_until("the helper ended", || rig.ended() == 1);
     // the window's list stays disabled when it is made again
-    let why = rig.diagrams.disabled().get(ADDON).expect("the add-on is marked");
+    let why = rig.diagrams.disabled().get(ADDON, "1.0.0").expect("the add-on is marked");
     assert!(why.contains("`diagrams`"));
     let mut disabled = format(&[]);
     disabled.disabled = Some(why);
@@ -421,11 +435,17 @@ fn ext_345_a_picture_is_read_from_the_output_folder_only_on_request_by_a_plain_n
     let out = rig.seen.opens()[0].out_dir.clone();
     std::fs::write(out.join("logo.png"), b"PNGDATA").unwrap();
     assert_eq!(wait("picture", session.picture("logo.png", 7)).unwrap(), b"PNGDATA");
-    for (name, declared, expected) in [("logo.png", 3, "said 3"), ("../logo.png", 7, "not a plain name"), ("none.png", 0, "left no file"), ("a/b.png", 7, "not a plain name")] {
+    for (name, declared, expected) in [("logo.png", 3, "said 3"), ("../logo.png", 7, "not a plain name"), ("a/b.png", 7, "not a plain name")] {
         match wait(name, session.picture(name, declared)) {
             Err(DiagramError::Rejected(why)) => assert!(why.contains(expected), "{name}: {why}"),
             other => panic!("{name}: {other:?}"),
         }
+    }
+    // after the diagram is opened again the output folder is empty: the picture is gone, and the error says to ask for the page again
+    wait("reopen", session.reopen(Source::Bytes(b"new".to_vec()))).unwrap();
+    match wait("gone", session.picture("logo.png", 7)) {
+        Err(DiagramError::Gone(why)) => assert!(why.contains("Ask for the page again"), "{why}"),
+        other => panic!("{other:?}"),
     }
     // a picture of a session that is closed is no picture
     let closed = session.id().to_string();
@@ -451,4 +471,37 @@ fn ext_359_the_service_of_this_system_makes_its_helpers_with_the_launchers_of_th
     let runs = dir.join("data").join("shale").join("diagrams");
     poll_until("no folder of a run is left", || std::fs::read_dir(&runs).map(|mut d| d.next().is_none()).unwrap_or(true));
     assert_eq!(std::fs::read(&path).unwrap(), b"x");
+}
+
+// spec: EXT-377
+#[test]
+fn ext_377_a_worker_whose_thread_has_ended_is_replaced_and_the_open_is_sent_again() {
+    let rig = start("diagram-session-replace", Script::default(), &[]);
+    let (first, _) = opened(&rig, "a.boxes", b"first");
+    first.close();
+    poll_until("the helper ended", || rig.ended() == 1);
+    // the worker ends as a panic would end it, and the window still holds its sender
+    let tx = rig.diagrams.stop_worker(ADDON);
+    poll_until("the worker is gone", || tx.send(Command::Close { session: "none".into() }).is_err());
+    let (second, answer) = opened(&rig, "b.boxes", b"second");
+    assert_eq!(answer.pages.len(), 2, "the add-on is not dead until Shale restarts");
+    assert_eq!(wait("page", second.page("p1")).unwrap().id, "p1");
+}
+
+// spec: EXT-360
+#[test]
+fn ext_360_after_an_open_that_was_refused_or_cancelled_the_helper_is_told_to_forget_the_session() {
+    // refused by the host's checks (a read-only suffix with no reason): the helper holds the session and is told to close it
+    let rig = start("diagram-session-forget", Script::default(), &[]);
+    let path = rig.file("b.boxes.txt", b"y");
+    assert!(matches!(wait("open", rig.open(&path).reply), Err(DiagramError::Rejected(_))));
+    assert_eq!(rig.seen.closes.lock().unwrap().len(), 1);
+    // cancelled while the helper works: it answers after the cancel, and the session is closed as well
+    let rig = start_patient("diagram-session-forget-cancel", Script::default(), &[("diagram/open", Fault::AfterCancel)]);
+    let path = rig.file("a.boxes", b"x");
+    let Opening { session, reply } = rig.open(&path);
+    poll_until("the helper works", || rig.seen.armed.load(Ordering::SeqCst));
+    reply.cancel();
+    assert_eq!(wait("cancelled", reply).unwrap_err(), DiagramError::Cancelled);
+    assert_eq!(rig.seen.closes.lock().unwrap().as_slice(), [session.id().to_string()]);
 }

@@ -38,6 +38,8 @@ enum Ctx {
     Run,
     Ports,
     Edge,
+    /// A layer, a port, a picture, an end of an edge: small structs, which are objects as well.
+    Small,
     Waypoints,
     Stroke,
     Dash,
@@ -56,6 +58,7 @@ impl Ctx {
             (Ctx::Item, "texts") => Ctx::Texts,
             (Ctx::Item, "ports") => Ctx::Ports,
             (Ctx::Item, "edge") => Ctx::Edge,
+            (Ctx::Item, "picture") | (Ctx::Edge, "from") | (Ctx::Edge, "to") => Ctx::Small,
             (Ctx::Edge, "waypoints") => Ctx::Waypoints,
             (Ctx::Path, "cmds") => Ctx::Cmds,
             (Ctx::Path, "stroke") => Ctx::Stroke,
@@ -72,8 +75,15 @@ impl Ctx {
             Ctx::Paths => Ctx::Path,
             Ctx::Texts => Ctx::Text,
             Ctx::Runs => Ctx::Run,
+            Ctx::Layers | Ctx::Ports => Ctx::Small,
             _ => Ctx::Other,
         }
+    }
+
+    /// Whether the value of this kind is a struct of the list. serde reads a struct from a JSON array of its fields as well, in order, and the fields hold the vectors the scan counts:
+    /// a struct written as an array is refused wherever an object is expected, so no count is bypassed.
+    fn is_struct(self) -> bool {
+        matches!(self, Ctx::Root | Ctx::Item | Ctx::Path | Ctx::Text | Ctx::Run | Ctx::Edge | Ctx::Stroke | Ctx::Small)
     }
 
     /// Whether the elements of an array of this kind are parts that count towards [`MAX_DISPLAY_PARTS`] and [`MAX_ITEM_PARTS`].
@@ -184,6 +194,9 @@ fn open(stack: &mut Vec<Frame>, tally: &mut Tally<'_>, array: bool) -> Result<()
     }
     if ctx == Ctx::Paint && array {
         return Err(fail("display_list", "has a paint that is not a colour or a gradient of colours"));
+    }
+    if array && ctx.is_struct() {
+        return Err(fail("display_list", "has a part written as an array where an object is expected"));
     }
     if stack.len() >= MAX_NESTING {
         return Err(not_a_list("the brackets are nested too deep"));

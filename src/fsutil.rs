@@ -27,8 +27,8 @@ pub(crate) use shale_fsio::winacl;
 #[cfg(unix)]
 use shale_fsio::PRIVATE_MODE;
 pub use shale_fsio::{
-    copy_new, create_new, create_new_private, create_new_scratch, create_new_scratch_with, ensure_no_links, is_case_only_rename, is_link, open_append, open_read, read, read_small, read_small_to_string, read_to_string, rename_noreplace,
-    rename_replace, replace_if_unchanged_in, sync_file, write_atomic, write_atomic_follow, write_atomic_in, write_atomic_private,
+    copy_new, create_new, create_new_private, create_new_scratch, create_new_scratch_with, ensure_no_links, is_case_only_rename, is_link, open_append, open_in_folder_no_follow, open_read, read, read_small, read_small_to_string,
+    read_to_string, rename_noreplace, rename_replace, replace_if_unchanged_in, sync_file, write_atomic, write_atomic_follow, write_atomic_in, write_atomic_private,
 };
 use shale_fsio::{named, refuse_link_at};
 

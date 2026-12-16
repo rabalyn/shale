@@ -123,7 +123,7 @@ fn ext_376_a_paint_is_a_colour_or_an_object_of_strings_and_never_a_buffer_of_any
 // spec: EXT-376, EXT-348
 #[test]
 fn ext_376_brackets_nested_too_deep_are_refused_and_bytes_that_are_no_list_do_not_panic() {
-    let deep = "[".repeat(10_000);
+    let deep = format!(r#"{{"x":{}"#, "[".repeat(10_000));
     assert!(refused(&deep, &DisplayLimits::STANDARD).reason.contains("nested too deep"));
     for odd in ["", "}{][\"", "{\"items\":[", "\"\\", "{\"a\":\"b\\\"c\",\"items\":[1,2]}", "[,,,]", "{:}"] {
         let _ = scan(odd.as_bytes(), &small());
@@ -144,4 +144,32 @@ fn ext_376_parse_refuses_a_list_over_a_limit_with_the_count_and_a_list_at_the_li
     assert_eq!(DisplayPage::parse_with(three.as_bytes(), &limits).unwrap_err().field, "display.items");
     // the standard limits are the ones of EXT-360
     assert_eq!(DisplayPage::parse(three.as_bytes()).unwrap().items.len(), 3);
+}
+
+// spec: EXT-376, EXT-348
+#[test]
+fn ext_376_a_struct_written_as_an_array_is_refused_wherever_an_object_is_expected() {
+    let all = DisplayLimits::STANDARD;
+    // serde reads a struct from an array of its fields too, and the fields hold the vectors that are counted: none of these may get past the scan
+    for text in [
+        r#"["x"]"#,
+        r#"{"items":[["x"]]}"#,
+        r#"{"items":[{"paths":[["x"]]}]}"#,
+        r#"{"items":[{"texts":[["x"]]}]}"#,
+        r#"{"items":[{"texts":[{"runs":[["x"]]}]}]}"#,
+        r#"{"items":[{"edge":["x"]}]}"#,
+        r#"{"items":[{"paths":[{"stroke":["x"]}]}]}"#,
+        r#"{"layers":[["l","L"]]}"#,
+        r#"{"items":[{"ports":[["p"]]}]}"#,
+        r#"{"items":[{"picture":["f"]}]}"#,
+        r#"{"items":[{"edge":{"from":["a"]}}]}"#,
+        r#"{"items":[{"edge":{"to":["a"]}}]}"#,
+    ] {
+        assert!(refused(text, &all).reason.contains("written as an array"), "{text}");
+    }
+    // the same parts as objects, and a field that is an array by its type, are fine
+    scan(br#"{"layers":[{"id":"l"}],"items":[{"ports":[{"id":"p","pos":[0,0]}],"picture":{"file":"f"},"edge":{"from":{"item":"a"},"waypoints":[[1,2]]},"bounds":[0,0,1,1]}]}"#, &all).unwrap();
+    // a hostile page of arrays of tiny commands is refused at its first bracket and not counted in memory
+    let hostile = format!(r#"[[],[],[[{}]]]"#, repeat(r#""Z""#, 1000));
+    assert!(refused(&hostile, &all).reason.contains("written as an array"));
 }

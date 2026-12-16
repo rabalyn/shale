@@ -70,6 +70,8 @@ pub(crate) enum Fault {
     Hang,
     /// The helper ends, as a crashed process does.
     Die,
+    /// It waits for `tasks/cancel` and then does the call as it would have (the answer comes after the person has cancelled).
+    AfterCancel,
 }
 
 #[derive(Clone)]
@@ -224,6 +226,19 @@ impl Peer {
         }
     }
 
+    /// Reads until `tasks/cancel` came; false when the host is gone.
+    fn until_cancel(&mut self, seen: &Seen) -> bool {
+        seen.armed.store(true, Ordering::SeqCst);
+        while seen.got_cancel.load(Ordering::SeqCst) == 0 {
+            match self.end.recv() {
+                Ok(Some(Message::Request(r))) => self.misc(&r, seen),
+                Ok(Some(_)) => {}
+                Ok(None) | Err(_) => return false,
+            }
+        }
+        true
+    }
+
     /// Reads until the host ends the helper, answering pings and `tasks/cancel` only.
     fn hang(&mut self, seen: &Seen) {
         seen.armed.store(true, Ordering::SeqCst);
@@ -313,6 +328,11 @@ fn serve(end: PipeEndpoint, script: &Script, plan: &Plan, seen: &Arc<Seen>) {
                 break;
             }
             Some(Fault::Die) => break,
+            Some(Fault::AfterCancel) => {
+                if !peer.until_cancel(seen) {
+                    break;
+                }
+            }
             None => {}
         }
         match r.method.as_str() {

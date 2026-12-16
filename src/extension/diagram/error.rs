@@ -20,6 +20,8 @@ pub enum DiagramError {
     Helper(String),
     /// The helper's answer or its file did not pass the checks of the host (EXT-345, EXT-348).
     Rejected(String),
+    /// A picture that was there is gone: the helper was started again or the diagram was opened again, which empties the session's output folder. Ask for the page again.
+    Gone(String),
     /// The person cancelled.
     Cancelled,
     /// The session is closed, or the add-on ended before it answered.
@@ -29,7 +31,9 @@ pub enum DiagramError {
 impl fmt::Display for DiagramError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            DiagramError::Start(why) | DiagramError::Feature(why) | DiagramError::File(why) | DiagramError::Timeout(why) | DiagramError::Died(why) | DiagramError::Helper(why) | DiagramError::Rejected(why) => write!(f, "{why}"),
+            DiagramError::Start(why) | DiagramError::Feature(why) | DiagramError::File(why) | DiagramError::Timeout(why) | DiagramError::Died(why) | DiagramError::Helper(why) | DiagramError::Rejected(why) | DiagramError::Gone(why) => {
+                write!(f, "{why}")
+            }
             DiagramError::Cancelled => write!(f, "Cancelled."),
             DiagramError::Closed => write!(f, "The diagram is closed."),
         }
