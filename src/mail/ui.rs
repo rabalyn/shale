@@ -3229,8 +3229,11 @@ impl MailView {
     /// Attach the file `rel` of the vault to the mail being written: a note as "Attach note" (its markdown as
     /// `text/markdown`), any other file as it is (MAIL-127). The one routine of the picker, of a drop from the file
     /// list and of its menu (MAIL-246, MAIL-249). True when it was attached; a failure is the compose window's error.
+    /// Whether the file is a note is decided by its own name (`vault::kind_of`), never by `VaultInfo::files`: that list holds
+    /// only the first files of the vault, but a drop and the menu give any path, and a note beyond the list would go out as a
+    /// plain file with its check line and own versions (OWN-020, #1500).
     pub fn attach_from_vault(&mut self, rel: &str) -> bool {
-        let note = self.vault.as_ref().is_some_and(|v| v.files.iter().any(|(f, n)| f == rel && *n));
+        let note = crate::vault::kind_of(std::path::Path::new(rel)) == crate::vault::FileKind::Note;
         let r = self.vault.as_ref().map(|v| read_for_attachment(&v.root.join(rel)).and_then(|a| if note { attach_note_checked(&a) } else { Ok((a, None)) })).unwrap_or_else(|| Err("No vault is open.".into()));
         let Some(c) = self.compose.as_mut() else { return false };
         match r.and_then(|(a, said)| c.add_attachment(a).map(|()| said)) {

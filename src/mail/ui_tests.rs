@@ -2889,6 +2889,128 @@ fn mail_127_a_windows_1252_note_is_attached_as_whole_utf8_text_without_its_own_v
     assert_eq!(std::fs::read(w.dir.join(name)).unwrap(), bytes, "the file on disk is not changed");
 }
 
+// spec: MAIL-127, #1527
+// Take `if v.cut {` away in the picker of `compose_ui.rs` (or set `cut` never) and the line is missing in every case: this fails;
+// show the line only under `hits.is_empty()` and the case with hits fails; drop the condition and the case without `cut` fails.
+#[test]
+fn mail_127_a_cut_vault_list_says_so_in_both_pickers_with_hits_and_with_none() {
+    let (mut w, _smtp) = compose_world("picker-cut", 0);
+    std::fs::write(w.dir.join("Plan.md"), "# The plan\n").unwrap();
+    w.app.actions.push(crate::app::Action::Rescan);
+    w.until("the vault knows the note", |a| a.mail.vault.as_ref().is_some_and(|v| v.files.iter().any(|f| f.0 == "Plan.md")));
+    w.press_text(Key::C, Modifiers::NONE, "c");
+    let line = "files of this vault are searched. Any other file can be attached with a drag from the file list.";
+    for (cut, button) in [(false, "mail:compose:att-vault"), (true, "mail:compose:att-vault"), (false, "mail:compose:att-note"), (true, "mail:compose:att-note")] {
+        w.app.mail.vault.as_mut().unwrap().cut = cut;
+        w.click(button);
+        w.settle();
+        w.type_text("plan");
+        w.frame(vec![]);
+        assert!(w.has("mail:picker:0"), "a hit for plan");
+        assert_eq!(w.shows(line), cut, "with a hit, cut = {cut}, {button}");
+        w.type_text("zzzzqq");
+        w.frame(vec![]);
+        assert!(!w.has("mail:picker:0"), "no hit");
+        assert_eq!(w.shows(line), cut, "with no hit, cut = {cut}, {button}");
+        w.app.mail.compose.as_mut().unwrap().picker = None;
+        w.frame(vec![]);
+    }
+}
+
+/// What the menu of the file list does for the file `rel` ("Attach to mail", MAIL-249), whether the mail view's list of vault files holds it or not.
+fn attach_by_menu(w: &mut W, rel: &str) {
+    w.app.actions.push(crate::app::Action::AttachToMail(PathBuf::from(rel)));
+    w.frame(vec![]);
+    w.frame(vec![]);
+}
+
+/// Make the mail view's list of vault files lack `name`, as a vault of more than 50,000 files does for the files after the first 50,000 (the list is not made again while the vault does not change).
+fn forget_in_list(w: &mut W, name: &str) {
+    let v = w.app.mail.vault.as_mut().expect("the mail view knows the vault");
+    assert!(v.files.iter().any(|f| f.0 == name), "{name} was in the list");
+    v.files.retain(|f| f.0 != name);
+}
+
+// spec: MAIL-127, OWN-020, MAIL-249, #1500
+// Put `v.files.iter().any(|(f, n)| f == rel && *n)` back in `MailView::attach_from_vault` (instead of `vault::kind_of`): the note beyond the list keeps its own version and its check line, and the notice about what was left out is missing.
+#[test]
+fn mail_127_a_note_that_the_capped_list_lacks_is_attached_as_a_note_just_like_one_in_the_list() {
+    let (mut w, _smtp) = compose_world("attach-beyond", 0);
+    let text = "# Plan\nhello %%SECRET%%\n\n<!-- shale: mine -->\nSECRET2\n<!-- /shale: mine -->\nend\n\n<!-- shale: check 1 sha256-64 a=0123456789abcdef -->\n";
+    std::fs::write(w.dir.join("Plan.md"), text).unwrap();
+    w.app.actions.push(crate::app::Action::Rescan);
+    w.until("the vault knows the note", |a| a.mail.vault.as_ref().is_some_and(|v| v.files.iter().any(|f| f.0 == "Plan.md")));
+    w.press_text(Key::C, Modifiers::NONE, "c");
+    // the note is in the list: the bytes and the notices to compare with
+    attach_by_menu(&mut w, "Plan.md");
+    assert_eq!(att_names(&w), ["Plan.md"]);
+    let listed = compose_of(&w).draft.attachments[0].data.to_vec();
+    let listed_notices = compose_of(&w).private_notices();
+    let listed_said = compose_of(&w).notes.clone();
+    assert!(!String::from_utf8_lossy(&listed).contains("SECRET2"), "the own version is left out");
+    assert!(w.shows("1 of your versions was not attached"), "{:?}", w.texts);
+    // the same note, now missing from the list
+    let c = w.app.mail.compose.as_mut().unwrap();
+    c.draft.attachments.clear();
+    c.notes.clear();
+    w.frame(vec![]);
+    forget_in_list(&mut w, "Plan.md");
+    attach_by_menu(&mut w, "Plan.md");
+    assert!(compose_of(&w).error.is_none(), "{:?}", compose_of(&w).error);
+    assert_eq!(att_names(&w), ["Plan.md"]);
+    let beyond = compose_of(&w).draft.attachments[0].data.to_vec();
+    assert_eq!(beyond, listed, "the same bytes as for a note in the list");
+    assert_eq!(compose_of(&w).private_notices(), listed_notices, "the same notices of the comment");
+    assert_eq!(compose_of(&w).notes, listed_said, "the same notice about what was left out");
+    assert!(listed_notices.iter().any(|n| n == "Plan.md: This note holds 1 comment. It is sent with the file."), "{listed_notices:?}");
+    assert!(w.shows("1 of your versions was not attached"), "{:?}", w.texts);
+    let beyond = String::from_utf8(beyond).unwrap();
+    assert!(!beyond.contains("SECRET2") && !beyond.contains("shale: check") && beyond.contains("%%SECRET%%"), "{beyond:?}");
+    assert_eq!(std::fs::read_to_string(w.dir.join("Plan.md")).unwrap(), text, "the file on disk is not changed");
+}
+
+// spec: MAIL-127, OWN-020, #1500
+// Same line as above: the note beyond the list with a marker without its partner is attached as a plain file, with the marker and the text after it.
+#[test]
+fn mail_127_a_note_beyond_the_list_with_a_marker_without_partner_is_not_attached_and_the_error_names_it() {
+    let (mut w, _smtp) = compose_world("attach-beyond-bad", 0);
+    std::fs::write(w.dir.join("Bad.md"), "# Bad\n<!-- shale: mine -->\nSECRET\n").unwrap();
+    w.app.actions.push(crate::app::Action::Rescan);
+    w.until("the vault knows the note", |a| a.mail.vault.as_ref().is_some_and(|v| v.files.iter().any(|f| f.0 == "Bad.md")));
+    w.press_text(Key::C, Modifiers::NONE, "c");
+    forget_in_list(&mut w, "Bad.md");
+    attach_by_menu(&mut w, "Bad.md");
+    let c = compose_of(&w);
+    assert!(c.draft.attachments.is_empty(), "nothing is attached");
+    let e = c.error.clone().unwrap_or_default();
+    assert!(e.contains("“Bad”") && e.contains("line 2") && !e.contains("SECRET"), "{e}");
+    assert!(!w.shows("SECRET"), "{:?}", w.texts);
+}
+
+// spec: MAIL-127, OWN-020, #1500
+// Make the note test `name.ends_with(".md")` (case sensitive): `Plan.MD` goes as a plain file. Make it `ends_with(".md")` without the drawing test: `Draw.excalidraw.md` loses its version.
+#[test]
+fn mail_127_beyond_the_list_the_kind_comes_from_the_name_a_note_in_any_case_a_drawing_and_a_data_file_as_they_are() {
+    let (mut w, _smtp) = compose_world("attach-beyond-kinds", 0);
+    let files: [(&str, &[u8]); 3] = [("Plan.MD", PRIVATE_NOTE.as_bytes()), ("Draw.excalidraw.md", PRIVATE_NOTE.as_bytes()), ("data.csv", b"a,b\n%%x%%\n")];
+    for (name, bytes) in files {
+        std::fs::write(w.dir.join(name), bytes).unwrap();
+    }
+    w.app.actions.push(crate::app::Action::Rescan);
+    w.until("the vault knows the files", |a| a.mail.vault.as_ref().is_some_and(|v| files.iter().all(|f| v.files.iter().any(|g| g.0 == f.0))));
+    w.press_text(Key::C, Modifiers::NONE, "c");
+    for (name, _) in files {
+        forget_in_list(&mut w, name);
+        attach_by_menu(&mut w, name);
+    }
+    let atts = compose_of(&w).draft.attachments.clone();
+    assert_eq!(atts.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(), ["Plan.MD", "Draw.excalidraw.md", "data.csv"], "{:?}", compose_of(&w).error);
+    let plan = String::from_utf8(atts[0].data.to_vec()).unwrap();
+    assert!(plan.contains("%%SECRET%%") && !plan.contains("SECRET2") && !plan.contains("shale: mine"), "Plan.MD is a note: {plan:?}");
+    assert_eq!(atts[1].data.as_slice(), PRIVATE_NOTE.as_bytes(), "a drawing goes as it is");
+    assert_eq!(atts[2].data.as_slice(), b"a,b\n%%x%%\n", "a data file goes as it is");
+}
+
 // spec: MAIL-127, OWN-020, #1486
 // With `from_utf8_lossy` back, every one of these is attached (damaged, own versions not recognised): the error is missing and the attachment list is not empty.
 // Without the NUL check of `compose::note_text`, the two files without a byte order mark are attached with their NUL bytes.
