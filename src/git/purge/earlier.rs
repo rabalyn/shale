@@ -57,6 +57,19 @@ impl Candidates {
         notes.into_iter().map(|n| Redaction { note: n.note.clone(), block_ids: n.messages.iter().map(|m| m.id.clone()).collect(), ..Default::default() }).collect()
     }
 
+    /// Only the messages of `keep` ((note, block id)): what a yes runs, the messages that were shown and nothing else.
+    pub fn only(&self, keep: &BTreeSet<(String, String)>) -> Candidates {
+        let notes = self
+            .notes
+            .iter()
+            .filter_map(|n| {
+                let messages: Vec<Gone> = n.messages.iter().filter(|m| keep.contains(&(n.note.clone(), m.id.clone()))).cloned().collect();
+                (!messages.is_empty()).then(|| Candidate { note: n.note.clone(), messages })
+            })
+            .collect();
+        Candidates { notes, ..self.clone() }
+    }
+
     /// (note, block id) of every message: what a run checks again under the lock.
     pub fn pairs(&self) -> BTreeSet<(String, String)> {
         self.notes.iter().flat_map(|n| n.messages.iter().map(|m| (n.note.clone(), m.id.clone()))).collect()
@@ -88,6 +101,8 @@ pub struct Found {
     pub commits: usize,
     /// how many versions of notes the search looked at
     pub looked: usize,
+    /// the other notes whose quote of one of these messages loses the quoted text too, as a person reads their names
+    pub quoting: Vec<String>,
     /// what holds a block id of these messages and is counted, not changed (CHAT-571): never passed over
     pub remains: Vec<Remain>,
     /// the deleted messages searched for (the notes of the disk)
@@ -143,6 +158,7 @@ fn fill(found: &mut Found, cands: &Candidates, t: &Targets, s: &Scan) {
     found.versions = s.fixed.len();
     found.commits = s.commits.iter().filter(|c| c.bad(&s.fixed)).count();
     found.looked = s.looked;
+    found.quoting = s.quoting.iter().map(|p| String::from_utf8_lossy(p).into_owned()).collect::<BTreeSet<_>>().into_iter().collect();
     found.remains = s.remains.clone();
     found.asked = Asked { digest: digest(t, s), touched };
 }
@@ -171,6 +187,10 @@ pub fn look(repo: &Repo, cands: &Candidates, cancel: &Cancel) -> Result<Found, S
     let scope = search::scope(repo, &t, search::Mode::Own)?;
     let s = search::scan_with(repo, &t, &tips(&refs), &scope, &mut |_: &search::Visit<'_>| {}, false)?;
     fill(&mut found, cands, &t, &s);
+    // a version that changes and that no listed message explains is never asked about and never rewritten: it is an error that is said
+    if found.versions > 0 && found.messages.is_empty() {
+        return Err(format!("{} version(s) of notes would change that no message of the list explains; nothing was changed", found.versions));
+    }
     Ok(found)
 }
 
@@ -237,6 +257,12 @@ mod tests {
         assert_eq!(c.pairs().len(), 3);
         assert_eq!(c.stamp("a.md", "m-0000000000000003"), "2026-11-26 10:01");
         assert_eq!(c.stamp("a.md", "m-00000000000000ff"), "");
+        // a yes runs the messages that were shown and none of the others
+        // the break: in `only` keep every message of a note that has one of them
+        let keep: BTreeSet<(String, String)> = [("a.md".to_string(), "m-0000000000000003".to_string())].into();
+        let one = c.only(&keep);
+        assert_eq!(one.pairs(), keep);
+        assert_eq!(one.redactions()[0].block_ids, vec!["m-0000000000000003".to_string()]);
     }
 
     // spec: CHAT-576

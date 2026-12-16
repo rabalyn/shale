@@ -203,6 +203,8 @@ struct Run<'a> {
     decisive: HashSet<(Vec<u8>, String)>,
     /// block id → the deletions (places in `Targets::deletions`) that name it
     by_id: HashMap<String, Vec<usize>>,
+    /// the paths of the notes in which only a quote of a message changes (no deletion applies to the note itself)
+    quoting: BTreeSet<Vec<u8>>,
     /// (deletion, block id) of the messages whose text a version that changes shows: the message itself, or the preview of a quote (CHAT-576)
     touched: BTreeSet<(usize, String)>,
 }
@@ -386,6 +388,9 @@ impl Run<'_> {
         }
         if now != text {
             self.note_touched(&text, &apply, hits);
+            if apply.is_empty() {
+                self.quoting.insert(v.path.clone());
+            }
         }
         if now != text {
             match crate::vault::encode_note(&now, form) {
@@ -494,7 +499,7 @@ thread_local!(pub(crate) static HELD: std::cell::Cell<usize> = const { std::cell
 /// of the new blob. Without it nothing is written and the id is empty: the search only needs to know that the version changes.
 pub(super) fn scan_with(repo: &super::Repo, t: &Targets, tips: &[String], scope: &Scope, visit: &mut dyn FnMut(&Visit<'_>), store: bool) -> Result<Scan, String> {
     if tips.is_empty() || (t.notes.is_empty() && t.files.is_empty()) {
-        return Ok(Scan { commits: vec![], unclear: vec![], fixed: HashMap::new(), remains: vec![], decisive: HashSet::new(), file_blobs: BTreeSet::new(), touched: BTreeSet::new(), looked: 0 });
+        return Ok(Scan { commits: vec![], unclear: vec![], fixed: HashMap::new(), remains: vec![], decisive: HashSet::new(), file_blobs: BTreeSet::new(), touched: BTreeSet::new(), looked: 0, quoting: BTreeSet::new() });
     }
     let mut commits: Vec<Seen> = list_commits(repo, tips)?.into_iter().map(|(sha, parents)| Seen { sha, parents, notes: vec![], files: vec![] }).collect();
     let shas: Vec<String> = commits.iter().map(|c| c.sha.clone()).collect();
@@ -521,6 +526,7 @@ pub(super) fn scan_with(repo: &super::Repo, t: &Targets, tips: &[String], scope:
         later: BTreeSet::new(),
         decisive: HashSet::new(),
         by_id,
+        quoting: BTreeSet::new(),
         touched: BTreeSet::new(),
     };
     let walk = if t.deletions.is_empty() { None } else { Some(objects::walk_notes(repo, &shas)?) };
@@ -557,5 +563,5 @@ pub(super) fn scan_with(repo: &super::Repo, t: &Targets, tips: &[String], scope:
     }
     let unclear = run.unclear.into_iter().map(|(p, b)| (String::from_utf8_lossy(&p).into_owned(), b.len())).collect();
     let looked = walk.as_ref().map_or(0, |w| w.versions.len());
-    Ok(Scan { commits, unclear, fixed: run.fixed, remains: remains_of(run.remains), decisive: run.decisive, file_blobs, touched: run.touched, looked })
+    Ok(Scan { commits, unclear, fixed: run.fixed, remains: remains_of(run.remains), decisive: run.decisive, file_blobs, touched: run.touched, looked, quoting: run.quoting })
 }

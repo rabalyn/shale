@@ -7,12 +7,32 @@
 use super::earlier::{Candidate, Candidates, Gone};
 use super::names;
 use crate::busy::Cancel;
+use std::collections::BTreeSet;
 use std::io;
 use std::path::Path;
+
+/// (note, block id) of the deletions that wait in the queue of the device: a message of the queue is dealt with by its own run and is not asked about twice (CHAT-576). An entry that
+/// names an event gives the block id of that event, for its note and the copies it names. No queue folder: none. A queue that cannot be read is an error.
+pub fn queued_in(root: &Path) -> Result<BTreeSet<(String, String)>, String> {
+    let Some(dir) = super::existing_store(root) else { return Ok(BTreeSet::new()) };
+    let mut out = BTreeSet::new();
+    for r in super::pending_checked(&dir)? {
+        let Some(id) = (!r.event_id.is_empty()).then(|| crate::note_rules::block_id(&r.event_id)).flatten() else { continue };
+        for note in std::iter::once(&r.note).chain(&r.also) {
+            out.insert((note.clone(), id.clone()));
+        }
+    }
+    Ok(out)
+}
 
 /// The notes of the vault at `root` that are saved chat notes, with the deleted messages in them that nothing vouches for as typed by a person (`note_rules::deleted_items`), and how many
 /// were left out because their entry is still in a readable check line. A note that cannot be read is counted. Stops with `earlier::stopped()` when `cancel` says so.
 pub fn on_disk(root: &Path, cancel: &Cancel) -> Result<Candidates, String> {
+    on_disk_except(root, cancel, &BTreeSet::new())
+}
+
+/// [`on_disk`] without the messages in `queued` ((note, block id), see [`queued_in`]): they are in the queue and are not asked about twice.
+pub fn on_disk_except(root: &Path, cancel: &Cancel, queued: &BTreeSet<(String, String)>) -> Result<Candidates, String> {
     let mut paths = vec![];
     crate::git::holding::notes_below(root, Path::new(""), &mut paths);
     let mut out = Candidates::default();
@@ -34,8 +54,10 @@ pub fn on_disk(root: &Path, cancel: &Cancel) -> Result<Candidates, String> {
         out.chat_notes += 1;
         let (found, typed) = crate::note_rules::deleted_items(&read.text);
         out.typed += typed;
-        if !found.is_empty() {
-            out.notes.push(Candidate { note: names::key(&rel), messages: found.into_iter().map(|(id, stamp)| Gone { id, stamp }).collect() });
+        let note = names::key(&rel);
+        let messages: Vec<Gone> = found.into_iter().filter(|(id, _)| !queued.contains(&(note.clone(), id.clone()))).map(|(id, stamp)| Gone { id, stamp }).collect();
+        if !messages.is_empty() {
+            out.notes.push(Candidate { note, messages });
         }
     }
     Ok(out)

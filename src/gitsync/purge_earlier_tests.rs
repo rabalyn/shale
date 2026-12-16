@@ -505,3 +505,83 @@ fn chat_576_the_git_programs_of_a_search_do_not_grow_with_the_number_of_deleted_
     assert!(few > 0, "{few}");
     assert_eq!(few, many, "3 messages: {few} programs, 24 messages: {many}");
 }
+
+/// The notes of the disk without the messages of the queue, as the window reads them.
+fn cands_without_queue(lab: &Lab) -> earlier::Candidates {
+    earlier_disk::on_disk_except(&lab.vault, &Cancel::default(), &earlier_disk::queued_in(&lab.vault).unwrap()).unwrap()
+}
+
+// spec: CHAT-576, CHAT-447
+#[test]
+fn chat_576_a_message_that_is_in_the_queue_is_not_asked_about_twice_and_one_queued_between_the_question_and_the_yes_asks_again() {
+    let lab = Lab::new("pe-queued");
+    let (name, second) = (now_name(), "$second:x");
+    let id2 = anchor(second);
+    let two = |first: &str, other: &str| format!("{}\n*09:13*\n\n{first} ^{}\n\n*09:15*\n\n{other} ^{id2}\n", head(), anchor(EVENT));
+    lab.put(&name, head());
+    lab.commit("one");
+    lab.put(&name, &two(SECRET, "second secret"));
+    lab.commit("two");
+    lab.put(&name, &two(DELETED, DELETED));
+    let dir = store_dir(&lab.vault).unwrap();
+    let entry = Redaction { note: shown(&name), event_id: second.into(), ..Default::default() };
+    // the question is asked about both
+    let both = earlier::look(&lab.repo, &cands_without_queue(&lab), &Cancel::default()).unwrap();
+    assert_eq!(both.messages.len(), 2);
+    // the second one is queued meanwhile (an entry that waits for a consent, for example): the set is another one, and nothing is changed
+    queue(&dir, entry).unwrap();
+    let vault = lab.vault.clone();
+    let fresh = move || -> Result<_, String> { Ok(earlier_disk::on_disk_except(&vault, &Cancel::default(), &earlier_disk::queued_in(&vault)?)?.pairs()) };
+    let expect = Expect { asked: both.asked.clone(), fresh: &fresh };
+    let reds = cands_without_queue(&lab).only(&both.asked.touched).redactions();
+    let refs = lab.refs();
+    // the break: in `earlier_disk::on_disk_except` do not leave out the messages of the queue, or in `queued_in` read no `also`
+    let out = run_asked(&lab.repo, &lab.env.opts("laptop"), &TreeLock::default(), &reds, &Consent::No, &Cancel::default(), &expect).unwrap();
+    assert!(matches!(out, Asking::Different), "{out:?}");
+    assert_eq!((lab.refs(), lab.all().contains("second secret")), (refs, true));
+    // asked again: only the message that is not in the queue, and it is cleaned; the other one is left to its queue entry
+    let one = earlier::look(&lab.repo, &cands_without_queue(&lab), &Cancel::default()).unwrap();
+    assert_eq!(one.messages.len(), 1);
+    let vault = lab.vault.clone();
+    let fresh = move || -> Result<_, String> { Ok(earlier_disk::on_disk_except(&vault, &Cancel::default(), &earlier_disk::queued_in(&vault)?)?.pairs()) };
+    let expect = Expect { asked: one.asked.clone(), fresh: &fresh };
+    let reds = cands_without_queue(&lab).only(&one.asked.touched).redactions();
+    let out = run_asked(&lab.repo, &lab.env.opts("laptop"), &TreeLock::default(), &reds, &Consent::No, &Cancel::default(), &expect).unwrap();
+    assert!(matches!(out, Asking::Ran(Outcome::Purged { .. })), "{out:?}");
+    assert!(!lab.all().contains("hunter2") && lab.all().contains("second secret"), "the queue's own run does the other one");
+    assert_eq!(pending(&dir).len(), 1, "the entry of the queue was not touched");
+}
+
+// spec: CHAT-576, CHAT-448
+#[test]
+fn chat_576_the_yes_runs_only_the_messages_that_were_shown_and_the_marker_names_no_other_mark() {
+    let d = devices("pe-only-shown");
+    let repo = a_repo(&d);
+    let id2 = anchor("$second:x");
+    // a second mark that no version here holds the text of
+    write(&d.a, SYNCED_NOTE, &format!("{}\n*09:15*\n\n{DELETED} ^{id2}\n", read(&d.a, SYNCED_NOTE)));
+    // another device has an unsynced version that shows the text of that message
+    write(&d.b, SYNCED_NOTE, &format!("{}\n*09:15*\n\nsecond secret ^{id2}\n", read(&d.b, SYNCED_NOTE)));
+    d.env.git(&d.b, &["add", "-A"]);
+    d.env.git(&d.b, &["-c", "user.name=b", "-c", "user.email=b@x", "commit", "-q", "-m", "b's own version"]);
+    let cands = earlier_disk::on_disk(&d.a, &Cancel::default()).unwrap();
+    assert_eq!(cands.marks(), 2);
+    let found = earlier::look(&repo, &cands, &Cancel::default()).unwrap();
+    assert_eq!(found.messages.len(), 1, "only the message with a text in a version is in the list: {found:?}");
+    let opts = d.env.opts("a");
+    let run = |consent: &Consent| {
+        let vault = d.a.clone();
+        let fresh = move || -> Result<_, String> { Ok(earlier_disk::on_disk(&vault, &Cancel::default())?.pairs()) };
+        let expect = Expect { asked: found.asked.clone(), fresh: &fresh };
+        let reds = cands.only(&found.asked.touched).redactions();
+        run_asked(&repo, &opts, &TreeLock::default(), &reds, consent, &Cancel::default(), &expect).unwrap()
+    };
+    let Asking::Ran(Outcome::NeedsConsent(a)) = run(&Consent::No) else { panic!("asks the second question") };
+    // the break: in `clean_job` (or here) hand all the marks of the disk to the run: the marker then names the second one too
+    let Asking::Ran(Outcome::Purged { pushed, .. }) = run(&Consent::Given { tip: a.tip.unwrap() }) else { panic!("purged") };
+    assert!(pushed);
+    let marker = d.env.git(&d.remote, &["show", "main:.shale/rewrites.json"]);
+    assert!(marker.contains(&anchor(EVENT)) && !marker.contains(&id2), "the marker names the message that was shown and no other mark: {marker}");
+    d.env.sync(&d.b);
+    assert!(objects(&d.env, &d.b).contains("second secret"), "the unsynced version of the other device keeps the text of a message that was never in the list");
+}

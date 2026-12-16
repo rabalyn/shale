@@ -5,7 +5,7 @@
 use super::purge::{left_words, settled, unclear_words};
 use super::ShaleApp;
 use crate::busy::{self, Cancel, Key};
-use crate::git::purge::earlier::{self, Asked, Asking, Expect, Found};
+use crate::git::purge::earlier::{self, Asked, Asking, Candidates, Expect, Found};
 use crate::git::purge::earlier_state::{self, Phase, State, When};
 use crate::git::purge::{self, earlier_disk, earlier_words, Consent, Outcome};
 use crate::git::{history, Git, Options, TreeLock};
@@ -66,9 +66,14 @@ impl EarlierState {
     }
 }
 
+/// The notes of the disk without the messages that wait in the queue (they are not asked about twice).
+fn disk(root: &Path, cancel: &Cancel) -> Result<Candidates, String> {
+    earlier_disk::on_disk_except(root, cancel, &earlier_disk::queued_in(root)?)
+}
+
 /// The search for the messages of the notes on the disk (a vault with none needs no history).
 fn look_job(git: &Git, root: &Path, history_root: &Path, cancel: &Cancel) -> Result<Found, String> {
-    let cands = earlier_disk::on_disk(root, cancel)?;
+    let cands = disk(root, cancel)?;
     if cands.marks() == 0 {
         return Ok(Found::of(&cands));
     }
@@ -76,24 +81,36 @@ fn look_job(git: &Git, root: &Path, history_root: &Path, cancel: &Cancel) -> Res
     earlier::look(&repo, &cands, cancel)
 }
 
-/// The yes: the set that was asked about is made again and run (`purge::run_asked`), also under the lock before the refs move. With `confirmed` the person said yes to the synced history
-/// too (CHAT-448): it is synced first, so the rewrite starts from what the remote has, and pushed with a lease. A set that is another one changes nothing and is asked about anew.
+/// The yes: the set that was asked about is made again, in full, and compared; then **only the messages that were shown** are run (`purge::run_asked`), also under the lock before the
+/// refs move, so a mark that no version holds the text of never reaches the marker or another device. With `confirmed` the person said yes to the synced history too (CHAT-448): it is
+/// synced first, so the rewrite starts from what the remote has, and pushed with a lease. A set that is another one changes nothing and is asked about anew.
 fn clean_job(data: &Data, tree: &TreeLock, asked: Asked, confirmed: bool, cancel: &Cancel) -> Result<Step, String> {
     let (git, root, history_root, opts) = data;
     let repo = history::locate(git, root, history_root)?;
     if confirmed {
         gitsync::sync(git, root, opts, tree)?;
     }
-    let cands = earlier_disk::on_disk(root, cancel)?;
-    let reds = cands.redactions();
+    let cands = disk(root, cancel)?;
+    let full = earlier::look(&repo, &cands, cancel)?;
+    if full.asked != asked {
+        return Ok(Step::Differs(full));
+    }
+    let reds = cands.only(&asked.touched).redactions();
     let consent = match confirmed.then(|| purge::assess(&repo, &reds)).transpose()?.and_then(|a| a.tip) {
         Some(tip) => Consent::Given { tip },
         None => Consent::No,
     };
-    let fresh = || -> Result<_, String> { Ok(earlier_disk::on_disk(root, cancel)?.pairs()) };
-    let expect = Expect { asked, fresh: &fresh };
+    let fresh = || -> Result<_, String> { Ok(disk(root, cancel)?.pairs()) };
+    let expect = Expect { asked: asked.clone(), fresh: &fresh };
     match purge::run_asked(&repo, opts, tree, &reds, &consent, cancel, &expect)? {
-        Asking::Different => Ok(Step::Differs(earlier::look(&repo, &earlier_disk::on_disk(root, cancel)?, cancel)?)),
+        Asking::Different => {
+            let now = earlier::look(&repo, &disk(root, cancel)?, cancel)?;
+            if now.asked != asked {
+                return Ok(Step::Differs(now));
+            }
+            // the full set is the one that was shown, and the messages of it alone make another set: nothing was changed, and it is said (never asked again in a loop)
+            Err("the messages that were shown could not be cleaned on their own: the set that the other marks leave is not the one that was asked about; nothing was changed".into())
+        }
         Asking::Ran(out) => {
             // what was left is in the lasting report before the note that held it goes (CHAT-571)
             if settled(&out) {
@@ -109,7 +126,7 @@ fn clean_job(data: &Data, tree: &TreeLock, asked: Asked, confirmed: bool, cancel
 }
 
 impl ShaleApp {
-    /// A look at a quiet moment (nothing is queued, no note of a stopped run, no sync, no LFS job, no snapshot): shows the state in the settings and starts the search when it is due.
+    /// A look at a quiet moment (no run of the queue is due or going on, no note of a stopped run, no sync, no LFS job, no snapshot): shows the state in the settings and starts the search when it is due.
     pub(crate) fn earlier_tick(&mut self, root: &Path, quiet: bool) {
         let now = crate::time::now();
         let opened = match &self.sync.purge.earlier.opened {
@@ -321,6 +338,9 @@ impl ShaleApp {
             egui::ScrollArea::vertical().max_height(220.0).show(ui, |ui| {
                 for (note, stamp) in &found.messages {
                     ui.label(format!("{stamp}  ·  {note}"));
+                }
+                for note in &found.quoting {
+                    ui.label(format!("quote  ·  {note}"));
                 }
             });
             crate::theme::hint(ui, purge::LIMITS);
@@ -588,5 +608,91 @@ mod tests {
         app.earlier_found(&root, found, false);
         assert_eq!(earlier_state::read(&purge::store_dir(&root).unwrap()).phase, Phase::NothingFound);
         assert!(app.sync.purge.status.as_deref().is_some_and(|s| s.contains("1 chat note(s)") && s.contains("nothing to clean")), "{:?}", app.sync.purge.status);
+    }
+
+    // spec: CHAT-576, CHAT-447
+    #[test]
+    fn chat_576_an_entry_of_the_queue_that_waits_for_a_consent_does_not_stop_the_search() {
+        // the break: in `purge_tick` make the quiet moment `waiting == 0` again: the search never starts while an entry waits
+        let mut s = scene("earlier-queue-waits");
+        let dir = purge::store_dir(&s.root).unwrap();
+        purge::queue(&dir, purge::Redaction { note: NOTE.into(), event_id: "$another:x".into(), ..Default::default() }).unwrap();
+        // the queue ran just now and waits for its hour: nothing of it is due
+        purge::done(&dir, &[], T0 + 300).unwrap();
+        let found = open_and_ask(&mut s, T0 + 300);
+        assert_eq!(s.app.sync.purge.waiting, 1, "the entry is still queued");
+        assert_eq!(found.messages.len(), 1, "the search asks about the message that is not in the queue: {found:?}");
+        assert_eq!(purge::pending(&dir).len(), 1);
+        // a damaged queue still holds the search back
+        let mut s = scene("earlier-queue-damaged");
+        let dir = purge::store_dir(&s.root).unwrap();
+        std::fs::write(dir.join("pending.json"), "{ not json").unwrap();
+        let mut clock = crate::time::pin_now(T0);
+        tick(&mut s);
+        drop(clock);
+        clock = crate::time::pin_now(T0 + 400);
+        tick(&mut s);
+        drop(clock);
+        assert!(!s.app.sync.purge.earlier.running(), "a queue that cannot be read is no quiet moment");
+    }
+
+    // spec: CHAT-576
+    #[test]
+    fn chat_576_another_vault_is_opened_with_the_first_question_the_second_question_and_a_job_open_and_nothing_of_it_reaches_the_new_vault() {
+        // the break: in `SyncState::drop_vault` leave `purge` as it is, or in `earlier_collect` write the state of whatever vault is open when a job ends
+        let mut s = scene("earlier-switch");
+        let found = open_and_ask(&mut s, T0);
+        let before = std::fs::read_to_string(purge::store_dir(&s.root).unwrap().join("earlier.json")).unwrap();
+        s.app.sync.purge.earlier.question = Some(found.clone());
+        s.app.sync.purge.earlier.synced = Some(found);
+        s.app.sync.purge.ask = Some(Assessment { commits: 1, pushed: true, branch: "main".into(), remote: None, tip: Some("abc".into()), unclear: vec![], remains: vec![], digest: String::new() });
+        let (go, wait_for) = std::sync::mpsc::channel::<()>();
+        s.app.sync.purge.earlier.job = s.app.busy.spawn(
+            EARLIER,
+            "test",
+            move || -> Result<Step, String> {
+                let _ = wait_for.recv();
+                Err(earlier::stopped())
+            },
+            || {},
+        );
+        assert!(s.app.sync.purge.running());
+        // another vault is opened: what the window kept for this one goes (`drop_vault_state` calls this)
+        s.app.sync.drop_vault();
+        let e = &s.app.sync.purge.earlier;
+        assert!(e.question.is_none() && e.synced.is_none() && !e.running() && s.app.sync.purge.ask.is_none() && !s.app.sync.purge.running());
+        // the job goes on and ends: its result is not taken by the new vault, and the state of the vault it ran for is as it was (still waiting: it is asked again at the next opening)
+        go.send(()).unwrap();
+        let end = Instant::now() + Duration::from_secs(30);
+        while s.app.busy.is_running(&EARLIER) {
+            assert!(Instant::now() < end, "the job ends");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        s.app.purge_tick(&s.ctx);
+        assert!(s.app.sync.purge.status.is_none() && s.app.sync.purge.earlier.question.is_none());
+        assert_eq!(std::fs::read_to_string(purge::store_dir(&s.root).unwrap().join("earlier.json")).unwrap(), before, "not written by the job that ended after the switch");
+        assert_eq!(phase(&s), Phase::Waiting);
+        // the new vault can search: nothing was kept that holds it back
+        let again = open_and_ask(&mut s, T0 + 50_000);
+        assert!(again.something());
+    }
+
+    // spec: CHAT-576
+    #[test]
+    fn chat_576_the_event_log_sees_the_kind_of_the_task_and_no_span_of_the_search_and_no_text_or_id() {
+        // the break: put the text, an event id or a block id into the label of the task, or into a span of the search
+        let mut s = scene("earlier-log");
+        let (event, block) = (EVENT.to_string(), id());
+        let quiet = |text: &str| !text.contains("hunter2") && !text.contains(&event) && !text.contains(&block);
+        let (subscriber, queue) = crate::events::spans::FlowSpans::new();
+        let found = tracing::subscriber::with_default(subscriber, || look_job(&s.app.sync.git, &s.root, &s.app.usage.places.history, &Cancel::default()).unwrap());
+        let spans = queue.drain();
+        assert!(found.something());
+        assert!(spans.iter().all(|(name, phase)| quiet(name) && quiet(phase)) && spans.iter().all(|(name, _)| !name.contains("earlier")), "the search writes no span of its own: {spans:?}");
+        s.app.earlier_clean(found, false);
+        let kinds = s.app.busy.kinds();
+        assert!(kinds.iter().any(|k| k.1 == "history-earlier") && kinds.iter().all(|k| quiet(&k.1)), "{kinds:?}");
+        wait(&mut s);
+        assert!(s.app.toasts.iter().all(|(t, _)| quiet(t)));
     }
 }

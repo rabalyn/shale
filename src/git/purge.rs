@@ -624,6 +624,8 @@ struct Scan {
     touched: BTreeSet<(usize, String)>,
     /// How many versions of notes the search looked at (every note of every commit, each blob once per path): the number the result of a new search says (CHAT-576).
     looked: usize,
+    /// The paths of the notes in which only a quote of a message changes (CHAT-576).
+    quoting: BTreeSet<Vec<u8>>,
 }
 
 /// (path, old blob) → the id of the new blob of a changed version (empty when the search wrote nothing).

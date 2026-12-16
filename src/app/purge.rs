@@ -65,8 +65,9 @@ pub struct PurgeState {
 }
 
 impl PurgeState {
+    /// Does a run of the queue or the new search for messages deleted earlier work on the repository (a sync, a snapshot and the vault's jobs wait for it)?
     pub fn running(&self) -> bool {
-        self.job.is_some()
+        self.job.is_some() || self.earlier.running()
     }
 
     /// The next frame looks at the queue and at the new search at once, not after the pause (the button of the settings).
@@ -213,6 +214,8 @@ impl ShaleApp {
             self.sync.purge.status = Some(msg.clone());
             self.toast(msg);
         }
+        // quiet for the new search: no run of the queue is due or going on, no note of a stopped run, and the queue can be read (an entry that waits for a consent is no reason to wait)
+        let queue_ok = queue.is_ok() && purge::damaged(&dir).is_empty();
         let entries = queue.unwrap_or_default();
         let waiting = entries.len();
         self.sync.purge.waiting = waiting;
@@ -226,8 +229,8 @@ impl ShaleApp {
         let stopped = history::locate(&self.sync.git, &root, &self.usage.places.history).is_ok_and(|repo| purge::note_pending(&repo));
         let blocked = self.purge_blocked();
         if !run_wanted(waiting, stopped, due, self.sync.purge.ran) || blocked {
-            // a quiet moment (nothing queued, no note of a stopped run, no sync, no LFS job, no snapshot): the new search for messages deleted earlier may be due (CHAT-576)
-            self.earlier_tick(&root, !blocked && waiting == 0 && !stopped);
+            // a quiet moment (no run of the queue due or going on, no note of a stopped run, no sync, no LFS job, no snapshot): the new search for messages deleted earlier may be due (CHAT-576)
+            self.earlier_tick(&root, !blocked && queue_ok && !stopped);
             ctx.request_repaint_after(LOOK);
             return;
         }

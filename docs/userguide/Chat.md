@@ -478,10 +478,10 @@ left this computer**: how many messages, notes and commits, and the list of the 
 sender's words or an event id.** Look at the list: a vault that is synced or shared can hold a note whose "Message deleted" did not come from you, and Shale cannot tell. **Clean the
 history** replaces the text of exactly those messages in every older version and removes the old objects, as a normal purge does; what you wrote below those messages, and every note
 as it is now, keep their bytes (a version whose check line cannot be read for sure is counted and left as it is). The pictures and files of these messages are not known any more, so
-none is removed. If the history changed since you were asked (a new version with the text, another deleted message, a version taken away), nothing is changed and you are asked again;
+none is removed. A quote of such a message in another chat note loses the quoted text too; those notes are named in the question as quotes. A deletion that waits in the queue does not hold the search back, and a message that is in the queue is not asked about twice. If the history changed since you were asked (a new version with the text, another deleted message, a version taken away), nothing is changed and you are asked again;
 an unrelated commit or an autosave does not ask again. If the vault is synced, the first yes alone rewrites and pushes nothing: its own question (the one above, with the commit
 count, the branch and the remote) comes after it, and only the setting with the typed sentence allows it. **Not now** (or closing the window) is not asked again at a start; **Settings →
-Matrix → Deleted messages** shows a line with the numbers and **Search again and ask**. What the search finds is said once, with numbers, also when there is nothing to clean. **Update
+Matrix → Deleted messages** shows a line with the numbers and **Search again and ask** (also after it found nothing: a later sync can bring such messages in). What the search finds is said once, with numbers, also when there is nothing to clean. **Update
 every device first:** a device with an older Shale takes in the rewritten history, but does not know the block ids in the marker and cleans nothing of its own unsynced commits.
 
 Most of this is not even needed: **chat notes wait before the history takes them.** A note of a chat and the

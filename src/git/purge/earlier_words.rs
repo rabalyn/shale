@@ -32,15 +32,18 @@ pub fn counted(remains: &[Remain]) -> Option<String> {
 pub fn question(f: &Found) -> Vec<String> {
     let mut out = vec![
         format!(
-            "{} deleted chat message(s) in {} note(s) of this vault still have their text in older versions: in {} commit(s) of the history ({} version(s) of those notes). The list below names the notes and the day and time of each message; it never shows a text.",
+            "{} deleted chat message(s) in {} note(s) of this vault still have their text in older versions: in {} commit(s) of the history ({} version(s) of notes). The list below names the notes and the day and time of each message; it never shows a text.",
             f.messages.len(),
             f.notes,
             f.commits,
             f.versions
         ),
-        "A yes replaces the text of these messages with “Message deleted” in every older version, then removes the old versions from the repository, so that no object holds it. The notes as they are now, and what you wrote below those messages, are not changed. Nothing is changed before you say yes, and only what is in the list is cleaned: if the history changed meanwhile, Shale asks again.".to_string(),
-        "Look at the list. A vault that is synced or shared can hold a note whose “Message deleted” did not come from you (anybody who can write a note, or a sender, can put that text there), and Shale cannot tell. Only these messages are cleaned, and nothing else.".to_string(),
+        "A yes replaces the text of these messages with “Message deleted” in every older version, then removes the old versions from the repository, so that no object holds it. The notes as they are now, and what you wrote below those messages, are not changed. Nothing is changed before you say yes, and only what is in the list is cleaned (these messages, and the quotes of them in the notes listed as quotes): if the history changed meanwhile, Shale asks again.".to_string(),
+        "Look at the list. A vault that is synced or shared can hold a note whose “Message deleted” did not come from you (anybody who can write a note, or a sender, can put that text there), and Shale cannot tell. Only these messages and their quotes are cleaned, and nothing else.".to_string(),
     ];
+    if !f.quoting.is_empty() {
+        out.push(format!("{} other chat note(s) quote these messages: the quoted text goes from those quotes too (their names are listed below as quotes).", f.quoting.len()));
+    }
     if f.typed > 0 {
         out.push(format!("{} message(s) that look deleted were left out: the note says that a person typed that text (the entry of a message that Shale deleted is not in its check line any more).", f.typed));
     }
@@ -85,19 +88,21 @@ pub fn held_back(f: &Found, commits: usize) -> String {
 /// The line of the settings for the state of the search; None while there is nothing to say.
 pub fn settings(s: &State) -> Option<String> {
     let found = format!("{} message(s) in {} note(s), in {} commit(s)", s.messages, s.notes, s.commits);
-    match s.phase {
-        Phase::NotFinished => None,
-        Phase::NothingFound => Some(format!("{NAME} found nothing to clean (it looked through {} version(s) of notes).", s.looked)),
-        Phase::Waiting => Some(format!("{NAME} found {found} that still have their text in older versions. The question waits for your answer.")),
-        Phase::NotNow => Some(format!("{NAME} found {found} that still have their text in older versions. You said “Not now”: nothing was changed.")),
-        Phase::HeldBack => Some(format!("{NAME} found {found} in the synced history. Rewriting the synced history is off, so nothing was changed.")),
-        Phase::Done => Some(format!("{NAME} is done: it cleaned {found} (it looked through {} version(s) of notes).", s.looked)),
-    }
+    let line = match s.phase {
+        Phase::NotFinished => return None,
+        Phase::NothingFound => format!("{NAME} found nothing to clean (it looked through {} version(s) of notes).", s.looked),
+        Phase::Waiting => format!("{NAME} found {found} that still have their text in older versions. The question waits for your answer."),
+        Phase::NotNow => format!("{NAME} found {found} that still have their text in older versions. You said “Not now”: nothing was changed."),
+        Phase::HeldBack => format!("{NAME} found {found} in the synced history. Rewriting the synced history is off, so nothing was changed."),
+        Phase::Done => format!("{NAME} is done: it cleaned {found} (it looked through {} version(s) of notes).", s.looked),
+    };
+    let unread = if s.unread > 0 { format!(" {} note(s) could not be read and were not searched.", s.unread) } else { String::new() };
+    Some(format!("{line}{unread}"))
 }
 
-/// Does the settings line come with the button that searches again and asks? Not for a search that is finished.
+/// Does the settings line come with the button that searches again and asks? For every state but "not finished": a later sync can bring such messages in, and the search changes nothing.
 pub fn can_search_again(s: &State) -> bool {
-    matches!(s.phase, Phase::Waiting | Phase::NotNow | Phase::HeldBack)
+    s.phase != Phase::NotFinished
 }
 
 #[cfg(test)]
@@ -141,6 +146,9 @@ mod tests {
             assert!(text.contains(part), "{part}: {text}");
         }
         assert!(text.contains("replaces the text of these messages with “Message deleted” in every older version") && text.contains("Nothing is changed before you say yes"));
+        assert!(!text.contains("other chat note(s) quote"), "no quote, no sentence");
+        let quoted = question(&Found { quoting: vec!["Reply.md".into()], ..found() }).join("\n");
+        assert!(quoted.contains("1 other chat note(s) quote these messages") && quoted.contains("quoted text goes from those quotes too"), "{quoted}");
         let plain = Found { typed: 0, unread: 0, remains: vec![], ..found() };
         let text = question(&plain).join("\n");
         assert!(!text.contains("look deleted") && !text.contains("could not be read") && !text.contains("Counted"));
@@ -164,14 +172,17 @@ mod tests {
 
     // spec: CHAT-576
     #[test]
-    fn chat_576_the_line_of_the_settings_has_the_numbers_for_every_phase_and_the_button_only_where_the_question_is_open() {
-        // the break: in `can_search_again` allow `Done`, or in `settings` leave out the numbers of a phase
-        let s = |phase| State { phase, messages: 2, notes: 1, commits: 4, versions: 3, looked: 25, typed: 0, last_try: 0 };
+    fn chat_576_the_line_of_the_settings_has_the_numbers_for_every_phase_and_the_button_for_every_phase_that_is_finished_or_waits() {
+        // the break: in `can_search_again` refuse a finished phase, or in `settings` leave out the numbers of a phase or the notes that could not be read
+        let s = |phase| State { phase, messages: 2, notes: 1, commits: 4, versions: 3, looked: 25, typed: 0, unread: 0, last_try: 0 };
         assert_eq!(settings(&s(Phase::NotFinished)), None);
+        assert!(!can_search_again(&s(Phase::NotFinished)));
+        let unread = settings(&State { unread: 3, ..s(Phase::NothingFound) }).unwrap();
+        assert!(unread.contains("3 note(s) could not be read"), "{unread}");
         for (phase, word) in [(Phase::NothingFound, "found nothing to clean"), (Phase::Waiting, "waits for your answer"), (Phase::NotNow, "Not now"), (Phase::HeldBack, "is off"), (Phase::Done, "is done")] {
             let line = settings(&s(phase)).unwrap();
             assert!(line.contains(word) && (phase == Phase::NothingFound || line.contains("2 message(s) in 1 note(s), in 4 commit(s)")), "{phase:?}: {line}");
-            assert_eq!(can_search_again(&s(phase)), matches!(phase, Phase::Waiting | Phase::NotNow | Phase::HeldBack));
+            assert!(can_search_again(&s(phase)), "{phase:?}");
         }
     }
 }

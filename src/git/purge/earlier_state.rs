@@ -55,6 +55,9 @@ pub struct State {
     pub looked: usize,
     #[serde(default)]
     pub typed: usize,
+    /// notes that could not be read in the last search
+    #[serde(default)]
+    pub unread: usize,
     /// seconds since 1970 of the last try
     #[serde(default)]
     pub last_try: i64,
@@ -63,7 +66,7 @@ pub struct State {
 impl State {
     /// The state `phase` with the numbers of what a search found.
     pub fn of(phase: Phase, f: &Found, last_try: i64) -> State {
-        State { phase, messages: f.messages.len(), notes: f.notes, commits: f.commits, versions: f.versions, looked: f.looked, typed: f.typed, last_try }
+        State { phase, messages: f.messages.len(), notes: f.notes, commits: f.commits, versions: f.versions, looked: f.looked, typed: f.typed, unread: f.unread, last_try }
     }
 }
 
@@ -127,6 +130,7 @@ mod tests {
         write(&dir, &state).unwrap();
         assert_eq!(read(&dir), state);
         assert_eq!((state.messages, state.notes, state.commits, state.versions, state.looked, state.typed, state.last_try), (1, 1, 3, 2, 40, 1, 77));
+        assert_eq!(state.unread, 0);
         let text = std::fs::read_to_string(dir.join(FILE)).unwrap();
         assert!(text.contains("not_now") && !text.contains("a.md") && !text.contains("09:13"), "numbers and a word only: {text}");
         std::fs::write(dir.join(FILE), "{ not json").unwrap();

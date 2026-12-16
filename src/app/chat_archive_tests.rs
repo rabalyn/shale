@@ -844,6 +844,38 @@ fn chat_571_the_report_of_what_a_purge_left_is_shown_where_the_status_is_and_a_b
     assert!(s.app.chat.rects.iter().all(|r| r.0 != "archive-purge-report-dismiss"));
 }
 
+// spec: CHAT-576
+#[test]
+fn chat_576_the_line_of_the_new_search_and_its_button_are_shown_in_the_settings_and_a_click_asks_the_window_to_search() {
+    let mut s = setup("chat-archive-earlier");
+    s.consent();
+    let size = Vec2::new(1000.0, 4000.0);
+    let mut t = 0.0;
+    let mut run = |s: &mut Setup, events: Vec<Event>| -> bool {
+        t += 0.05;
+        let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)), time: Some(t), events, ..Default::default() };
+        let mut changed = false;
+        let mut out = s.ctx.run_ui(raw, |ui| changed = s.app.chat_tab(ui));
+        out.textures_delta.clear();
+        changed
+    };
+    run(&mut s, vec![]);
+    assert!(s.app.chat.rects.iter().all(|r| r.0 != "archive-earlier-again"), "no state, no button");
+    // the break: in `settings::mail_social::chat_tab` leave `earlier` and `earlier_again` empty, or in `accounts_ui::purge_section` leave out the button or the action
+    s.app.sync.purge.earlier.line = Some("The one-time search found nothing to clean (it looked through 12 version(s) of notes). 2 note(s) could not be read and were not searched.".into());
+    run(&mut s, vec![]);
+    assert!(s.app.chat.rects.iter().all(|r| r.0 != "archive-earlier-again"), "a line without the button for a state that is not finished: only when the window says so");
+    s.app.sync.purge.earlier.again = true;
+    run(&mut s, vec![]);
+    let p = s.app.chat.rects.iter().find(|r| r.0 == "archive-earlier-again").expect("the button is drawn").1.center();
+    let b = |pressed| Event::PointerButton { pos: p, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+    assert!(!s.app.sync.purge.earlier.search_now);
+    run(&mut s, vec![Event::PointerMoved(p)]);
+    run(&mut s, vec![b(true)]);
+    run(&mut s, vec![b(false)]);
+    assert!(s.app.sync.purge.earlier.search_now, "the click asks the window to search again");
+}
+
 // spec: CHAT-461, CHAT-420
 #[test]
 fn chat_461_a_room_with_its_own_say_on_attachments_does_not_follow_the_account() {
