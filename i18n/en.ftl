@@ -772,6 +772,11 @@ forge-picker-hint = Find a repository
 forge-addon-missing = The forge views need the add-on { $name }, which is not installed.
 forge-addon-off = The forge views need the add-on { $name }, which is switched off.
 
+# The settings file (config.toml) changed by another program (CFG-095, #1534).
+settings-file-won = The settings file was changed by another program at the same time as these settings were changed here: { $names }. The value in the file is used.
+settings-file-kept = Another version of the settings file is kept as { $path }.
+settings-file-tab-changed = The file was changed by another program. Saving here replaces its text; that version is kept first as a copy beside the file.
+
 # The window after a crash and what the next start says (#1451).
 crash-title = Shale crashed
 crash-intro = Shale had to stop because of an error in the program.

@@ -186,7 +186,9 @@ impl ShaleApp {
             a.flush_all();
         });
         // a valid text of the settings tab is saved now; what is left is rescued (CFG-015)
-        self.step("the text of the settings tab", |a| a.settings_file_flush(true));
+        // the settings as the window has them, before a version of the file by another program is taken in: what does not reach the file is rescued (CFG-095)
+        let settings = self.keeps_config_file().then(|| self.cfg.clone());
+        self.step("the text of the settings tab", ShaleApp::settings_file_at_exit);
         self.step("the undo histories", |a| a.undo.flush_all());
         // what is still unsaved (the lock was not free, a save failed) goes to the recovery folder: it takes no lock (DATA-011)
         self.step("the rescue of unsaved text", |a| {
@@ -200,7 +202,7 @@ impl ShaleApp {
             a.limit_tree_wait(budget);
             a.save_vault_data_final();
         });
-        self.step("the configuration", ShaleApp::save_config);
+        self.step("the configuration", |a| a.save_config_at_exit(settings.as_ref()));
         // the updates of the group lists in closed notes that are left (PPL-057): after everything the person typed, because it may wait for the lock once more, and
         // before the history snapshot. It leaves no buffer unsaved and runs no git; what it cannot do in time is written as text into the recovery folder
         self.step("the group lists in closed notes", |a| {
