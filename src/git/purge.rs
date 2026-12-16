@@ -921,14 +921,22 @@ fn run_usable(repo: &Repo, opts: &Options, tree: &TreeLock, reds: &[Redaction], 
         // the last look: the same search on the new history
         let after = assess_completed(repo, reds)?;
         let left = after.commits;
-        return Ok((if left > 0 { Outcome::Incomplete { left } } else { Outcome::Purged { commits: r.commits, pushed: false, stashes, unclear: a.unclear, note: None } }, after.remains));
+        return Ok((if left > 0 { Outcome::Incomplete { left } } else { Outcome::Purged { commits: r.commits, pushed: false, stashes, unclear: a.unclear, note: None } }, with_in_vault(after.remains, &a.remains)));
     }
     let Consent::Given { tip } = consent else { return Ok((Outcome::NeedsConsent(a), vec![])) };
     let unclear = a.unclear.clone();
     let (commits, stashes, note) = synced(repo, opts, reds, &branch, tip)?;
     let after = assess_completed(repo, reds)?;
     let left = after.commits;
-    Ok((if left > 0 { Outcome::Incomplete { left } } else { Outcome::Purged { commits, pushed: true, stashes, unclear, note } }, after.remains))
+    Ok((if left > 0 { Outcome::Incomplete { left } } else { Outcome::Purged { commits, pushed: true, stashes, unclear, note } }, with_in_vault(after.remains, &a.remains)))
+}
+
+/// The remains of the last look with the files that were still in the vault when the search began: after a rewrite a quote preview that is cleaned is not matched any more, so the
+/// search of the new history cannot say that its file is still in the vault.
+fn with_in_vault(mut after: Vec<Remain>, before: &[Remain]) -> Vec<Remain> {
+    let kept: Vec<Remain> = before.iter().filter(|r| r.reason == Reason::InVault).cloned().collect();
+    merge_remains(&mut after, &kept);
+    after
 }
 
 fn synced(repo: &Repo, opts: &Options, reds: &[Redaction], branch: &str, tip: &str) -> Result<(usize, usize, Option<String>), String> {

@@ -378,10 +378,11 @@ impl Run<'_> {
         }
     }
 
-    /// The files of the vault that are still there under a path that is not one of the deletions, of which a version was changed: when the same rules would still change them,
-    /// or they cannot be judged and hold the block id, they are said (the working tree is not changed here, and the next save would commit the text again).
-    fn still_in_vault(&mut self, vault: &std::path::Path) {
-        let paths: BTreeSet<Vec<u8>> = self.fixed.keys().map(|(p, _)| p.clone()).filter(|p| !self.t.notes.contains_key(p)).collect();
+    /// The files of the vault that are still there under a path that is not one of the deletions, of which a version was matched (one that changes, or one that is the same note
+    /// by its identity and has nothing to change any more, as in the search after a rewrite): when the same rules would still change them, or they cannot be judged and hold the
+    /// block id, they are said (the working tree is not changed here, and the next save would commit the text again).
+    fn still_in_vault(&mut self, vault: &std::path::Path, walk: &NoteWalk) {
+        let paths: BTreeSet<Vec<u8>> = self.matched.iter().map(|vi| walk.versions[*vi as usize].path.clone()).filter(|p| !self.t.notes.contains_key(p)).collect();
         for path in paths {
             let Some(abs) = super::names::path_of(&path).ok().and_then(|rel| super::confined(vault, &rel)) else { continue };
             let Ok(raw) = crate::fsutil::read(&abs) else { continue };
@@ -461,7 +462,7 @@ pub(super) fn scan(repo: &super::Repo, t: &Targets, tips: &[String], scope: &Sco
                 Ok(())
             })?;
         }
-        run.still_in_vault(&repo.vault);
+        run.still_in_vault(&repo.vault, walk);
         let mut has = HashMap::new();
         for (i, c) in commits.iter_mut().enumerate() {
             for vi in walk.held_by(i, &run.matched, &mut has) {
