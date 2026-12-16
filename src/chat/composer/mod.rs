@@ -33,7 +33,7 @@ pub mod reply;
 pub mod typing;
 pub mod ui;
 
-use super::state::AccountRt;
+use super::state::{AccountRt, ChatState};
 use super::{ChatRef, Encryption, Outgoing, ReceiptMode, RoomKind, RoomSummary, TrustState};
 use eframe::egui::{Event, ImeEvent, Key};
 use std::collections::HashMap;
@@ -210,6 +210,19 @@ pub fn box_availability(account: &AccountRt, room: &RoomSummary, thread: Option<
     Availability::On
 }
 
+/// The one gate of a box for everything that leaves it (CHAT-502, CHAT-575): the room's encryption and whether the box is on. It is off, with the reason, while the
+/// account is being signed out, forgotten or signed in again (`SignInState::busy`): what a send then took out of the box would be deleted by the sign-out without
+/// the question having counted it. The drawn box (it then has no field, so nothing can be typed), `send_message`, `send_box` and `confirm_file` all ask here.
+/// `None` while the account or the room is not known.
+pub fn box_gate(st: &ChatState, b: &BoxRef) -> Option<(Encryption, Availability)> {
+    let account = st.account(&b.chat.account)?;
+    let room = account.rooms.get(&b.chat.room)?;
+    if st.signin.busy(&account.entry.id) {
+        return Some((room.encryption, Availability::Off("This account is being signed out or signed in again: nothing is sent. Your text stays in the box.".into())));
+    }
+    Some((room.encryption, box_availability(account, room, b.thread.as_deref())))
+}
+
 /// The permanent line of the box about the room's encryption (CHAT-514): the warning for a room that is not encrypted,
 /// the quiet "Encrypted" for one that is. `None` while it is not known (the box is off then).
 pub fn encryption_line(encryption: Encryption) -> Option<&'static str> {
@@ -278,8 +291,7 @@ impl Composer {
         self.drafts.entry(chat.into()).or_default()
     }
 
-    /// What is typed in a room's box (the tests look at it; the window draws it from the draft).
-    #[cfg(test)]
+    /// What is typed in a room's box (the window draws it from the draft; the end of the program looks at it, CHAT-565).
     pub fn text(&self, chat: impl Into<BoxRef>) -> &str {
         self.drafts.get(&chat.into()).map_or("", |d| d.text.as_str())
     }
@@ -373,9 +385,29 @@ impl Composer {
         self.pending.extend(bar::Button::of_action(action));
     }
 
-    /// Forget the drafts of an account that is gone.
+    /// Forget the drafts of an account that is gone: the person ended it (CHAT-575).
     pub fn forget_account(&mut self, account: &str) {
         self.drafts.retain(|c, _| c.chat.account != account);
+    }
+
+    /// The boxes of an account with text in them that is not only white space (CHAT-575).
+    pub fn boxes_with_text(&self, account: &str) -> Vec<BoxRef> {
+        self.drafts.iter().filter(|(b, d)| b.chat.account == account && !d.text.trim().is_empty()).map(|(b, _)| b.clone()).collect()
+    }
+
+    /// The same Matrix user signed in again under a new id: the drafts of the old id, thread boxes too, move to the new one (CHAT-575). What the new id's box
+    /// already holds stays, the old text goes in front of it.
+    pub fn rename_account(&mut self, old: &str, new: &str) {
+        let moving: Vec<BoxRef> = self.drafts.keys().filter(|b| b.chat.account == old).cloned().collect();
+        for from in moving {
+            let Some(draft) = self.drafts.remove(&from) else { continue };
+            let to = BoxRef { chat: ChatRef { account: new.into(), room: from.chat.room }, thread: from.thread };
+            if self.drafts.get(&to).is_some_and(|d| !d.text.trim().is_empty()) {
+                self.put_back(&to, &draft.text);
+            } else {
+                self.drafts.insert(to, draft);
+            }
+        }
     }
 }
 

@@ -285,7 +285,7 @@ impl DrawingDoc {
             }
         };
         self.text_buf = self.scene.elements.iter().find(|e| e.id == id).and_then(|e| e.text.clone()).unwrap_or_default();
-        self.editing_text = Some(id);
+        self.open_box(id);
         self.selection = vec![shape_id.to_string()];
     }
 

@@ -71,9 +71,10 @@ pub fn fetch(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
         let cancel = ctx.cancel.flag();
         let summary = std::thread::scope(|s| {
             let job = s.spawn(|| {
-                let r = imap_sync::sync_account(&store, &account.id, &display, connector.as_ref(), &SyncOptions::default(), &tx, &cancel);
+                // (a panic is an error in Shale: it ends the wait below, and it is a failure of this account, never "0 new messages", CRASH-012)
+                let r = crate::jobs::catch_job(crate::job_failure::Job::MailSync, || imap_sync::sync_account(&store, &account.id, &display, connector.as_ref(), &SyncOptions::default(), &tx, &cancel));
                 done.store(true, Ordering::SeqCst);
-                r
+                r.unwrap_or_else(|why| imap_sync::SyncSummary { errors: vec![why], folders_failed: 1, ..Default::default() })
             });
             loop {
                 match rx.recv_timeout(Duration::from_millis(50)) {
@@ -84,7 +85,7 @@ pub fn fetch(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
                     Err(_) => break,
                 }
             }
-            job.join().unwrap_or_default()
+            job.join().unwrap_or_else(|_| imap_sync::SyncSummary { errors: vec!["the fetch stopped unexpectedly".to_string()], folders_failed: 1, ..Default::default() })
         });
         if summary.cancelled {
             return Err(Failure::new(Exit::Interrupted, "interrupted"));

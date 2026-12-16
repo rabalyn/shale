@@ -20,6 +20,7 @@ Hand-drawn style sketches, saved as standard `.excalidraw` files. The drawing on
 - Select several shapes (Shift+click, or drag a frame around them) and drag a corner of the box
   around them: every shape, line, arrow, scribble and text in it scales from the opposite corner.
   Undo takes the whole resize back in one step. A single line or arrow is changed by its ends.
+- Text you type into a text box or a label is saved while the box is still open, like every other change, so you do not have to click away first. The box stays open and Esc still closes it; one undo takes the whole text back.
 - "Auto arrange" untangles a diagram; "Spread out" and "Pull together" change the spacing.
 - Insert a new drawing from the note menu, or embed one with `![[Name.excalidraw]]`.
 

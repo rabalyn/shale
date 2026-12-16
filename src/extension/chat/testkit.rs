@@ -117,6 +117,8 @@ pub struct FakeChat {
     versions: Vec<ProtocolVersion>,
     features: Vec<String>,
     blobs: Arc<AtomicUsize>,
+    /// false: an add-on that does not know the connection number and returns none on an outcome (#1532)
+    returns_connection: bool,
 }
 
 impl FakeChat {
@@ -137,7 +139,19 @@ impl FakeChat {
             versions: vec![ProtocolVersion::CURRENT, ProtocolVersion::new(1, 1), ProtocolVersion::V1_2],
             features: feature::V1_2.iter().map(|f| (*f).to_string()).collect(),
             blobs: Arc::default(),
+            returns_connection: true,
         }
+    }
+
+    /// An add-on that does not know the connection number of `chat/command` (#1532): the outcome of a command has none.
+    pub fn without_connection_number(mut self) -> FakeChat {
+        self.returns_connection = false;
+        self
+    }
+
+    /// The connection numbers the host put on its `chat/command`s, in order.
+    pub fn connections(&self) -> Vec<Option<u64>> {
+        self.requests(CHAT_COMMAND).into_iter().filter_map(|p| serde_json::from_value::<ChatCommandParams>(p).ok()).map(|p| p.connection).collect()
     }
 
     /// The same add-on under another id: a test that shares a global of the process (the list of hosts of an add-on) gives its own.
@@ -237,7 +251,13 @@ impl FakeChat {
     }
 
     fn notice(end: &mut PipeEndpoint, account: &str, notice: ChatNotice) {
-        FakeChat::notify(end, CHAT_UPDATE, ChatNotification { account: account.to_string(), notice });
+        FakeChat::notify(end, CHAT_UPDATE, ChatNotification { account: account.to_string(), notice, connection: None });
+    }
+
+    /// The outcome of a command: the number the command came with goes back on it, unchanged (#1532), unless this add-on does not know the field.
+    fn outcome(&self, end: &mut PipeEndpoint, account: &str, notice: ChatNotice, connection: Option<u64>) {
+        let connection = connection.filter(|_| self.returns_connection);
+        FakeChat::notify(end, CHAT_UPDATE, ChatNotification { account: account.to_string(), notice, connection });
     }
 
     fn answer(&self, r: &shale_source_protocol::framing::Request, end: &mut PipeEndpoint, builders: &mut HashMap<String, TimelineBuilder>, echoes: &mut usize) -> Result<Value, RpcError> {
@@ -330,7 +350,7 @@ impl FakeChat {
                     return Err(RpcError::new(-32000, "the server said no"));
                 }
                 *echoes += 1;
-                FakeChat::notice(end, &p.account, ChatNotice::Queued { room: room.clone() });
+                self.outcome(end, &p.account, ChatNotice::Queued { room: room.clone() }, p.connection);
                 if let Some(b) = builders.get_mut(&ChatTimeline::room(&room).collection_id()) {
                     // the local echo first, then the same message with the event id the server gave it: one remove and one insert in a batch (EXT-164)
                     let mut echo = text_event(&format!("txn-{echoes}"), NOON + 100, &message.body);
@@ -346,7 +366,7 @@ impl FakeChat {
             ChatCmd::SendFile { room, file } => {
                 let bytes = std::fs::read(self.spool_dir.join(&file.blob.path)).map_err(|e| RpcError::new(-32000, format!("no such blob: {e}")))?;
                 self.uploads.lock().unwrap_or_else(|e| e.into_inner()).push((file.name.clone(), bytes));
-                FakeChat::notice(end, &p.account, ChatNotice::FileQueued { room, name: file.name });
+                self.outcome(end, &p.account, ChatNotice::FileQueued { room, name: file.name }, p.connection);
             }
             ChatCmd::UploadLimit => FakeChat::notice(end, &p.account, ChatNotice::UploadLimit { bytes: Some(50 << 20) }),
             ChatCmd::Other => return Err(RpcError::new(INVALID_PARAMS, "a command this add-on does not know")),

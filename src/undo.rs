@@ -150,13 +150,26 @@ impl History {
     /// The text changed from `old` to `new` without a step of the person's: a save added `created:` and
     /// `modified:` to the front matter (VAULT-045). The steps after the changed place move with the text,
     /// and no step is made for the change, so one undo does not take the properties away.
+    ///
+    /// A save never ends a step (EDIT-021): when the text typed since the last checkpoint lies wholly behind the changed place, the same
+    /// change is made to the text of the checkpoint, so the typing goes on as the same step and, when it ends, holds what was typed and
+    /// nothing of the save. Only when the typing touches or comes before the changed place (typing in the front matter itself) the typing
+    /// so far is a step first.
     pub fn rebase(&mut self, old: &str, new: &str) {
-        self.checkpoint(old);
         let (a, b): (Vec<char>, Vec<char>) = (old.chars().collect(), new.chars().collect());
         let prefix = a.iter().zip(&b).take_while(|(x, y)| x == y).count();
         let max_suffix = a.len().min(b.len()) - prefix;
         let suffix = a.iter().rev().zip(b.iter().rev()).take(max_suffix).take_while(|(x, y)| x == y).count();
         let (end, delta) = (a.len() - suffix, b.len() as isize - a.len() as isize);
+        // the checkpoint holds the old text up to the end of the changed place: what was typed since is behind it
+        let behind = self.known.as_deref().filter(|k| *k != old).filter(|k| k.chars().take(end).eq(a[..end].iter().copied()));
+        let known_after: String = match behind {
+            Some(k) => k.chars().take(prefix).chain(b[prefix..b.len() - suffix].iter().copied()).chain(k.chars().skip(end)).collect(),
+            None => {
+                self.checkpoint(old);
+                new.to_string()
+            }
+        };
         // what was put in (a pure insertion, as when the properties are new): a step that starts right there takes it along
         let put: String = if end == prefix { b[prefix..b.len() - suffix].iter().collect() } else { String::new() };
         // the last step reaches over the changed place (an edit of the front matter and of the text below it in one step, as a capture makes
@@ -173,7 +186,7 @@ impl History {
                 e.inserted.insert_str(0, &put);
             }
         }
-        self.known = Some(new.to_string());
+        self.known = Some(known_after);
         self.touch();
     }
 
@@ -922,5 +935,117 @@ mod tests {
         assert_eq!(t, "---\ncreated: x\n---\nold text", "no second front matter on top of the old one");
         h.redo(&mut t);
         assert_eq!(t, "---\ncreated: y\n---\npasted over everything");
+    }
+
+    /// The text of `h` after `text` is typed, undone once.
+    fn undone(h: &mut History, text: &str) -> (String, Option<usize>) {
+        let mut t = text.to_string();
+        let at = h.undo(&mut t);
+        (t, at)
+    }
+
+    // spec: EDIT-021, VAULT-045
+    #[test]
+    fn a_save_in_the_middle_of_typing_makes_no_step_and_the_typing_goes_on_as_one() {
+        let mut h = History::default();
+        h.checkpoint("one\ntwo");
+        // typing since the checkpoint (not a step yet), then a save that adds the properties, then more typing
+        let typed = "one\ntwo und drüben";
+        let stamped = format!("---\ncreated: x\n---\n{typed}");
+        h.rebase(typed, &stamped);
+        let more = format!("{stamped} und mehr");
+        let (t, _) = undone(&mut h, &more);
+        assert_eq!(t, "---\ncreated: x\n---\none\ntwo", "one undo takes all of the typing away, from before and after the save, and leaves the properties");
+        assert_eq!(undone(&mut h, &t).1, None, "no step of the save, and no second step of the typing");
+        let mut t = t;
+        h.redo(&mut t);
+        assert_eq!(t, more, "and redo brings it all back");
+    }
+
+    // spec: EDIT-021, VAULT-045
+    #[test]
+    fn a_save_changes_the_checkpoint_the_same_way_as_the_text_so_a_crash_in_the_middle_of_a_step_loads_well() {
+        let mut h = History::default();
+        h.checkpoint("---\nmodified: a\n---\nbody");
+        let typed = "---\nmodified: a\n---\nbody and more";
+        let saved = "---\nmodified: bb\n---\nbody and more";
+        h.rebase(typed, saved);
+        // the stored text of the checkpoint holds the new properties: what the note differs by is only what was typed
+        assert_eq!(h.known.as_deref(), Some("---\nmodified: bb\n---\nbody"));
+        h.checkpoint(saved);
+        assert_eq!(h.undo.back(), Some(&Edit { at: 25, removed: String::new(), inserted: " and more".into(), time: 0 }));
+    }
+
+    // spec: EDIT-021, VAULT-045
+    #[test]
+    fn a_save_with_no_checkpoint_yet_and_a_save_with_nothing_typed_make_no_step() {
+        let mut h = History::default();
+        h.rebase("typed", "---\nc: x\n---\ntyped");
+        assert!(h.undo.is_empty(), "nothing was known: no step");
+        assert_eq!(h.known.as_deref(), Some("---\nc: x\n---\ntyped"), "the new text is where the next typing goes on from");
+        let (t, at) = undone(&mut h, "---\nc: x\n---\ntyped!");
+        assert_eq!((t.as_str(), at), ("---\nc: x\n---\ntyped", Some(18)));
+        let mut h = History::default();
+        h.checkpoint("a");
+        h.rebase("a", "---\nc: x\n---\na");
+        assert!(h.undo.is_empty(), "nothing typed since the checkpoint: no step");
+    }
+
+    // spec: EDIT-021, VAULT-045
+    #[test]
+    fn a_save_puts_the_properties_before_the_typing_in_a_new_empty_note() {
+        let mut h = History::default();
+        h.checkpoint("");
+        let stamps = "---\ncreated: x\nmodified: y\n---\n";
+        h.rebase("hello", &format!("{stamps}hello"));
+        let (t, at) = undone(&mut h, &format!("{stamps}hello world"));
+        assert_eq!((t.as_str(), at), (stamps, Some(stamps.chars().count())), "the typing at the start of the note is behind the properties");
+        assert_eq!(undone(&mut h, &t).1, None);
+    }
+
+    // spec: EDIT-021, VAULT-045
+    #[test]
+    fn typing_in_the_front_matter_itself_is_a_step_before_the_save_as_it_was() {
+        let mut h = History::default();
+        h.checkpoint("---\ntags: a\n---\nbody");
+        let typed = "---\ntags: ab\n---\nbody";
+        let saved = "---\ntags: ab\ncreated: x\n---\nbody";
+        h.rebase(typed, saved);
+        assert_eq!(h.undo.len(), 1, "the typing so far is a step of its own");
+        let (t, _) = undone(&mut h, &format!("{saved}!"));
+        assert_eq!(t, saved, "the typing after the save is the next step");
+        let (t, _) = undone(&mut h, &t);
+        assert_eq!(t, "---\ntags: a\ncreated: x\n---\nbody", "and the first one takes the b away, not the properties");
+    }
+
+    // spec: EDIT-021, VAULT-045
+    #[test]
+    fn a_step_that_reaches_over_the_changed_place_takes_the_stamps_along_while_typing_goes_on_behind_it() {
+        let mut h = History::default();
+        h.checkpoint("---\ntags: [a]\n---\nold\n");
+        let capture = "---\ntags: [a, b]\n---\nold\n\n- x\n";
+        h.checkpoint(capture);
+        let typed = format!("{capture}more");
+        let stamped = "---\ntags: [a, b]\ncreated: x\nmodified: y\n---\nold\n\n- x\nmore".to_string();
+        h.rebase(&typed, &stamped);
+        let (t, _) = undone(&mut h, &stamped);
+        assert_eq!(t, "---\ntags: [a, b]\ncreated: x\nmodified: y\n---\nold\n\n- x\n", "the typing is the last step");
+        let (t, _) = undone(&mut h, &t);
+        assert_eq!(t, "---\ntags: [a]\n---\nold\n", "and the capture goes with its stamps");
+    }
+
+    // spec: EDIT-021, VAULT-045
+    #[test]
+    fn a_save_after_an_undo_moves_the_redo_steps_with_the_text() {
+        let mut h = History::default();
+        h.checkpoint("one\ntwo");
+        h.checkpoint("one\ntwo and three");
+        let (t, _) = undone(&mut h, "one\ntwo and three");
+        assert_eq!(t, "one\ntwo");
+        let stamped = format!("---\ncreated: x\n---\n{t}");
+        h.rebase(&t, &stamped);
+        let mut t = stamped.clone();
+        h.redo(&mut t);
+        assert_eq!(t, format!("{stamped} and three"));
     }
 }

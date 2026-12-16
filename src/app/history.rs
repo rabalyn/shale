@@ -722,7 +722,7 @@ impl ShaleApp {
                 doc.text = (text).into();
                 self.undo.of(rel).checkpoint(&doc.text);
                 doc.dirty = true;
-                doc.last_edit = std::time::Instant::now();
+                doc.last_edit = crate::scheduler::now();
             }
             self.save_note(rel);
             self.notes.get(rel).is_some_and(|d| !d.dirty)
@@ -829,6 +829,10 @@ impl ShaleApp {
     pub(crate) fn history_keep_original(&mut self, rel: &Path) -> Original {
         if !self.history_active() {
             return Original::Kept;
+        }
+        // the end of a session runs no git (it may be gone, and it may take longer than the time there is): the caller keeps the bytes in the trash (DATA-028)
+        if self.program_end.runs_no_git() {
+            return Original::Failed;
         }
         #[cfg(test)]
         {
