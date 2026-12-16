@@ -55,7 +55,7 @@ pub struct Nested {
 }
 
 /// The footnote marks of a line that are not in a formula: what looks like one there (`$x[^2]$`) is TeX.
-pub(super) fn marks_in_line(line: &str) -> Vec<(std::ops::Range<usize>, String)> {
+pub(crate) fn marks_in_line(line: &str) -> Vec<(std::ops::Range<usize>, String)> {
     let mut marks = footnote_refs_in_line(line);
     if !marks.is_empty() && line.contains('$') {
         let math = super::find_math(line);

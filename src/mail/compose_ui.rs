@@ -128,6 +128,8 @@ pub struct Compose {
     /// The copies under the accounts the draft was saved under before, that wait to be put away until the draft under `saved_account` is whole (MAIL-256).
     pub old_copies: Vec<OldCopy>,
     pub last_edit: Option<Instant>,
+    /// Since when something is unsaved and what failed: the limit of the autosave and its waits after a failure (MAIL-130, #1458)
+    pub retry: crate::scheduler::Retry,
     pub error: Option<String>,
     pub ask: Option<Ask>,
     /// Attachments that could not be read back from a saved draft, and the like.
@@ -178,6 +180,7 @@ impl Compose {
             saved_account: None,
             old_copies: vec![],
             last_edit: None,
+            retry: Default::default(),
             error: None,
             ask: None,
             notes: vec![],
@@ -337,7 +340,7 @@ impl Compose {
 
     pub fn touch(&mut self) {
         self.rev += 1;
-        self.last_edit = Some(Instant::now());
+        self.last_edit = Some(crate::scheduler::now());
         self.error = None;
     }
 
@@ -350,6 +353,16 @@ impl Compose {
     /// Changes that are not on disk.
     pub fn unsaved(&self) -> bool {
         self.saved_rev != Some(self.rev) && (self.rev > 0 || self.saved_rev.is_some())
+    }
+
+    /// Is the draft due for the autosave at `now`? It has changes that are not on disk, no question is open over it, no send has begun
+    /// (the mail is on its way to the outbox: a draft saved now would come back as a stale one), and either 1.5 s have passed since the
+    /// last change or 5 s since the first change that is not saved, whichever is first; after a failed save later, by the waits of
+    /// [`crate::scheduler::backoff`] (MAIL-130, #1458). Looks at the draft first, so that "since when" is known.
+    pub fn autosave_due(&mut self, now: Instant) -> bool {
+        let last = self.last_edit.unwrap_or(now);
+        self.retry.look(self.unsaved(), last);
+        self.unsaved() && self.ask.is_none() && self.crypting.is_none() && now >= self.retry.due(last, AUTOSAVE_AFTER, crate::app::autosave_limit())
     }
 
     pub fn add_attachment(&mut self, a: crate::mail::compose::Att) -> Result<(), String> {
@@ -540,6 +553,48 @@ fn security_row(ui: &mut Ui, c: &mut Compose, acct: Option<&crate::config::MailA
     }
 }
 
+/// The error, the notes, the private notices and the alerts of missing attachments above the fields of the compose view (MAIL-127, MAIL-216, MAIL-217).
+fn compose_notices(ui: &mut Ui, c: &mut Compose, rects: &mut Vec<(String, Rect)>, out: &mut ComposeOut) {
+    if let Some(e) = &c.error {
+        ui.label(RichText::new(e.as_str()).color(theme::palette().link_missing));
+    }
+    for n in &c.notes {
+        ui.label(RichText::new(n.as_str()).size(12.5).color(theme::palette().link_missing));
+    }
+    // the comments and own versions of a note that goes out as a file: said, from the attachments as they are now (MAIL-127, #1482)
+    c.refresh_private();
+    for (i, n) in c.private_notices().iter().enumerate() {
+        let r = ui.label(RichText::new(n.as_str()).size(12.5).color(theme::palette().warn));
+        rec(rects, format!("mail:compose:att-private:{i}"), &r);
+    }
+    // an attachment that a cut-off replacement left missing (MAIL-216, MAIL-217)
+    for (i, al) in c.att_alerts.iter().enumerate() {
+        if al.dismissed {
+            continue;
+        }
+        ui.label(RichText::new(al.alert.message()).size(12.5).color(theme::palette().link_missing));
+        ui.horizontal(|ui| {
+            if al.alert.trash_present {
+                let r = ui.small_button("Restore the old file");
+                rec(rects, format!("mail:compose:att-restore:{i}"), &r);
+                if r.clicked() {
+                    out.att_restore = Some(al.alert.file.clone());
+                }
+            }
+            let r = ui.small_button("Remove the attachment");
+            rec(rects, format!("mail:compose:att-alert-remove:{i}"), &r);
+            if r.clicked() {
+                out.att_remove_missing = Some(al.alert.file.clone());
+            }
+            let r = ui.small_button("Dismiss");
+            rec(rects, format!("mail:compose:att-dismiss:{i}"), &r);
+            if r.clicked() {
+                out.att_dismiss = Some(al.alert.file.clone());
+            }
+        });
+    }
+}
+
 impl MailView {
     /// Draw the compose view into `body` (replacing the three panes). Returns what was asked for.
     pub fn compose_view(&mut self, ui: &mut Ui, cfg: &Config, body: Rect, rects: &mut Vec<(String, Rect)>) -> ComposeOut {
@@ -584,7 +639,7 @@ impl MailView {
             ui.set_clip_rect(body.intersect(ui.clip_rect()));
             let mut touched = false;
             ui.horizontal(|ui| {
-                send_button(ui, c, asking, rects, out);
+                send_button(ui, c, asking, rects, &mut out);
                 let r = ui.add_enabled(!asking, egui::Button::new("Save draft"));
                 rec(rects, "mail:compose:save", &r);
                 if r.on_hover_text("Drafts are also saved by themselves after a pause").clicked() {
@@ -613,44 +668,7 @@ impl MailView {
                 };
                 crate::theme::hint(ui, status);
             });
-            if let Some(e) = &c.error {
-                ui.label(RichText::new(e.as_str()).color(theme::palette().link_missing));
-            }
-            for n in &c.notes {
-                ui.label(RichText::new(n.as_str()).size(12.5).color(theme::palette().link_missing));
-            }
-            // the comments and own versions of a note that goes out as a file: said, from the attachments as they are now (MAIL-127, #1482)
-            c.refresh_private();
-            for (i, n) in c.private_notices().iter().enumerate() {
-                let r = ui.label(RichText::new(n.as_str()).size(12.5).color(theme::palette().warn));
-                rec(rects, format!("mail:compose:att-private:{i}"), &r);
-            }
-            // an attachment that a cut-off replacement left missing (MAIL-216, MAIL-217)
-            for (i, al) in c.att_alerts.iter().enumerate() {
-                if al.dismissed {
-                    continue;
-                }
-                ui.label(RichText::new(al.alert.message()).size(12.5).color(theme::palette().link_missing));
-                ui.horizontal(|ui| {
-                    if al.alert.trash_present {
-                        let r = ui.small_button("Restore the old file");
-                        rec(rects, format!("mail:compose:att-restore:{i}"), &r);
-                        if r.clicked() {
-                            out.att_restore = Some(al.alert.file.clone());
-                        }
-                    }
-                    let r = ui.small_button("Remove the attachment");
-                    rec(rects, format!("mail:compose:att-alert-remove:{i}"), &r);
-                    if r.clicked() {
-                        out.att_remove_missing = Some(al.alert.file.clone());
-                    }
-                    let r = ui.small_button("Dismiss");
-                    rec(rects, format!("mail:compose:att-dismiss:{i}"), &r);
-                    if r.clicked() {
-                        out.att_dismiss = Some(al.alert.file.clone());
-                    }
-                });
-            }
+            compose_notices(ui, c, rects, &mut out);
             ui.add_space(4.0);
             // nothing is editable while GnuPG works: what is signed is what was typed
             ui.add_enabled_ui(!crypting, |ui| {
@@ -1265,31 +1283,7 @@ impl MailView {
                     });
                 }
                 State::Unsure => {
-                    ui.label(RichText::new("This mail may have been sent.").size(15.0).color(theme::palette().link_missing));
-                    ui.label(RichText::new("Shale does not know whether the server received it: the connection ended before the server answered. Check your Sent folder (on the server or in another program). If it is there, discard this entry; if it is not, send it again.").color(theme::palette().text));
-                    if let Some(e) = &it.error {
-                        crate::theme::hint(ui, e.clone());
-                    }
-                    let away = self.is_away(&it.account);
-                    ui.horizontal_wrapped(|ui| {
-                        for (k, label, slot, action, tip) in [
-                            ("mail:outbox:send-again", "Send again", 0, KeyAction::MAIL_RETRY, self.tip("Send the mail again, after you looked in Sent", KeyAction::MAIL_RETRY)),
-                            ("mail:outbox:edit", "Edit", 1, KeyAction::MAIL_EDIT, self.tip("Take the mail back into the editor", KeyAction::MAIL_EDIT)),
-                            ("mail:outbox:discard", "Discard", 2, KeyAction::MAIL_DELETE, self.tip("Remove this mail from the outbox", KeyAction::MAIL_DELETE)),
-                        ] {
-                            let off = away && slot == 0;
-                            let r = ui.add_enabled_ui(!off, |ui| self.key_button(ui, label, action)).inner;
-                            rec(rects, k, &r);
-                            let r = if off { r.on_disabled_hover_text(crate::mail::ui::AWAY_NO_SEND) } else { r.on_hover_text(tip) };
-                            if r.clicked() {
-                                match slot {
-                                    0 => out.send_again = Some(key.clone()),
-                                    1 => out.edit = Some(key.clone()),
-                                    _ => out.discard = Some(key.clone()),
-                                }
-                            }
-                        }
-                    });
+                    self.outbox_unsure(ui, &it, &key, rects, out);
                 }
                 State::Undone => {
                     ui.label(muted("Taken back."));
@@ -1298,6 +1292,35 @@ impl MailView {
             ui.add_space(6.0);
             ui.separator();
             crate::theme::prose(ui, muted(it.draft.body.clone()).size(13.0));
+        });
+    }
+
+    /// The detail of an outbox entry whose sending ended without an answer: what is not known, and Send again, Edit and Discard.
+    fn outbox_unsure(&self, ui: &mut Ui, it: &Item, key: &(String, String), rects: &mut Vec<(String, Rect)>, out: &mut LocalOut) {
+        ui.label(RichText::new("This mail may have been sent.").size(15.0).color(theme::palette().link_missing));
+        ui.label(RichText::new("Shale does not know whether the server received it: the connection ended before the server answered. Check your Sent folder (on the server or in another program). If it is there, discard this entry; if it is not, send it again.").color(theme::palette().text));
+        if let Some(e) = &it.error {
+            crate::theme::hint(ui, e.clone());
+        }
+        let away = self.is_away(&it.account);
+        ui.horizontal_wrapped(|ui| {
+            for (k, label, slot, action, tip) in [
+                ("mail:outbox:send-again", "Send again", 0, KeyAction::MAIL_RETRY, self.tip("Send the mail again, after you looked in Sent", KeyAction::MAIL_RETRY)),
+                ("mail:outbox:edit", "Edit", 1, KeyAction::MAIL_EDIT, self.tip("Take the mail back into the editor", KeyAction::MAIL_EDIT)),
+                ("mail:outbox:discard", "Discard", 2, KeyAction::MAIL_DELETE, self.tip("Remove this mail from the outbox", KeyAction::MAIL_DELETE)),
+            ] {
+                let off = away && slot == 0;
+                let r = ui.add_enabled_ui(!off, |ui| self.key_button(ui, label, action)).inner;
+                rec(rects, k, &r);
+                let r = if off { r.on_disabled_hover_text(crate::mail::ui::AWAY_NO_SEND) } else { r.on_hover_text(tip) };
+                if r.clicked() {
+                    match slot {
+                        0 => out.send_again = Some(key.clone()),
+                        1 => out.edit = Some(key.clone()),
+                        _ => out.discard = Some(key.clone()),
+                    }
+                }
+            }
         });
     }
 

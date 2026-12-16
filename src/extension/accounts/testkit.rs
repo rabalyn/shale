@@ -23,7 +23,7 @@ pub(crate) struct Script {
     pub features: Vec<&'static str>,
     /// The results of `sync`, one for each call; the last one repeats. None: `{}`.
     pub sync_results: Mutex<VecDeque<Value>>,
-    /// `sync` is not answered until `tasks/cancel` comes.
+    /// `sync` is not answered until `tasks/cancel` comes, and then with the next result of `sync_results`.
     pub hold_sync: bool,
     /// The `changes` notifications sent before each answer of `sync`, one list for each call; the last one repeats (EXT-011).
     pub changes: Mutex<VecDeque<Vec<Value>>>,
@@ -103,8 +103,9 @@ pub(crate) fn source(id: &str, script: &Script, mut end: PipeEndpoint) {
             }
             methods::TASKS_CANCEL => {
                 let _ = end.send(&Message::ok(r.id, json!({})));
+                // (the held `sync` is answered with the next result of the script: `{}` when it has none)
                 match held.take() {
-                    Some(h) => Message::ok(h, json!({})),
+                    Some(h) => Message::ok(h, script.next_sync()),
                     None => continue,
                 }
             }

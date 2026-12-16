@@ -300,3 +300,35 @@ fn addon_020_no_matching_starts_while_the_source_folders_wait_for_the_answer_and
     let t = r.settle(&here);
     assert!(t.changed && r.contact().contains(LINKED), "{}", r.contact());
 }
+
+// spec: EXT-410, EXT-115
+#[test]
+fn ext_410_a_matching_that_was_started_in_one_vault_and_ends_after_another_was_opened_writes_the_first_vaults_contact_and_not_the_others() {
+    let mut a = Rig::new("contacts-service-switch-a");
+    let mut b = Rig::new("contacts-service-switch-b");
+    // both vaults hold the same contact and an own note that fits it: a matching in either would write the keys of the matching
+    for r in [&mut a, &mut b] {
+        r.own("Max M.md", "---\ntype: person\nemail: max@kunde.example\n---\n\n# Max\n");
+    }
+    let tree = TreeLock::default();
+    a.matching.set_tree(tree.clone());
+    let held = tree.hold();
+    a.matching.runs_ended(&[ended(Outcome::Done)]);
+    let waker: Waker = Arc::new(|| {});
+    a.tick(&[candidate(true, true)]);
+    assert!(a.matching.running("zammad"), "started in the first vault, it waits for the vault's lock");
+    // the other vault is opened while it waits, and the lock is let go there (the add-on is not idle in that vault, so no matching of its own starts there)
+    let not_idle = [candidate(true, false)];
+    a.matching.tick(Some(&b.vault), &b.settings, &a.busy, &waker, &not_idle);
+    drop(held);
+    for _ in 0..6000 {
+        a.matching.tick(Some(&b.vault), &b.settings, &a.busy, &waker, &not_idle);
+        if !a.matching.running("zammad") {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(!a.matching.running("zammad"), "the matching ended");
+    assert!(a.contact().contains(LINKED), "the contact of the vault it was started in has the keys: {}", a.contact());
+    assert_eq!(b.contact(), CONTACT, "the contact of the vault that was opened meanwhile is not touched");
+}

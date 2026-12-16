@@ -6,6 +6,8 @@ use crate::encoding::base64_decode;
 use crate::time as t;
 
 pub(crate) mod agent_cache;
+#[cfg(test)]
+mod autosave_limit_tests;
 pub(crate) mod compose;
 pub(crate) mod compose_ui;
 pub(crate) mod crypto;
@@ -16,6 +18,8 @@ pub(crate) mod disk_note;
 #[cfg(test)]
 mod env_tests;
 pub(crate) mod gpg;
+#[cfg(test)]
+mod queued_truth_tests;
 // the sign-ins for `connect::stream` (EXT-042, EXT-085): the mail sync and the mail sender open their connections through it
 pub(crate) mod host_connect;
 pub(crate) mod imap_client;

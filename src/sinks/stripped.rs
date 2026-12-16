@@ -119,6 +119,12 @@ fn kept_lines(text: &str) -> String {
     lines.iter().zip(private).map(|(l, p)| if p || crate::own::line::is_cut(l) { "" } else { *l }).collect::<Vec<_>>().join("\n")
 }
 
+/// The note as it was stored, for the line of a footnote that [`super::footnotes`] names: the person's versions and the check line emptied ([`kept_lines`]) and the
+/// comments taken out (`comments::strip`), every line staying where it was, and no byte order mark (the gate reads none, and a mark moves no line).
+pub(super) fn comment_free_lines(text: &str) -> String {
+    crate::markdown::comments::strip(&kept_lines(without_bom(text))).into_owned()
+}
+
 /// The line, 1 based, of the original note that `find_line` names in the note's text as the scan reads it (marked, the person's versions and check lines emptied): none when
 /// the original has none (a glued check line shifts the lines, a join may form it only in a later round).
 fn line_in_original(text: &str, find_line: impl Fn(&str) -> Option<usize>) -> Option<usize> {

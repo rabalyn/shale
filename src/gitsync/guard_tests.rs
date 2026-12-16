@@ -679,3 +679,140 @@ fn sync_141_a_picture_added_in_one_unpushed_commit_and_changed_in_a_later_one_is
     let held = guard::findings(&env.git, &v, &o.private_folders, &files, true);
     assert_eq!(held.iter().filter(|f| f.path == "z_media/new.png" && matches!(f.why, guard::Why::LinkedUnknown(_))).count(), 2);
 }
+
+// What the remote's tip already holds is not asked about again (#1476, SYNC-092, SYNC-120)
+
+const TIP_SECRET: &str = "---\ntype: email\n---\nprivate offer\n";
+
+fn commit_all(env: &Env, v: &Path, message: &str) {
+    env.git(v, &["add", "-A"]);
+    env.git(v, &["-c", "user.name=t", "-c", "user.email=t@example.org", "commit", "-q", "-m", message]);
+}
+
+/// A vault whose remote already holds `Note.md` and the private `Secret.md` (put there by hand, so nothing was checked or approved on this device). Returns the environment,
+/// the remote, the vault and the remote's tip.
+fn with_private_tip(tag: &str) -> (Env, PathBuf, PathBuf, String) {
+    let env = Env::new(tag);
+    let remote = env.bare();
+    let v = env.vault("v", &remote);
+    write(&v, "Note.md", "one\n");
+    write(&v, "Secret.md", TIP_SECRET);
+    commit_all(&env, &v, "tip");
+    env.git(&v, &["push", "-q", "origin", "HEAD:refs/heads/main"]);
+    let tip = env.git(&v, &["rev-parse", "HEAD"]);
+    (env, remote, v, tip)
+}
+
+fn paths_of(r: &Report) -> Vec<String> {
+    r.blocked.iter().map(|f| f.path.clone()).collect()
+}
+
+// spec: SYNC-092, SYNC-120, #1476
+#[test]
+fn sync_092_the_same_path_with_other_content_than_the_tip_is_held() {
+    let (env, remote, v, tip) = with_private_tip("guard-tip-content");
+    write(&v, "Secret.md", "---\ntype: email\n---\nanother private offer\n");
+    commit_all(&env, &v, "changed");
+    // the break: in `guard::unpushed` compare only the path of the tip's entry, not its blob id (`oid == blob`): the changed note is left out and goes to the remote
+    let r = sync_with(&env, &v, &opts(&env));
+    assert!(!r.pushed, "{r:?}");
+    assert_eq!(paths_of(&r), vec!["Secret.md"]);
+    assert_eq!(env.git(&remote, &["rev-parse", "main"]), tip, "nothing was pushed");
+}
+
+// spec: SYNC-092, SYNC-120, #1476
+#[test]
+fn sync_092_the_same_content_at_another_path_than_the_tip_is_held() {
+    let (env, remote, v, tip) = with_private_tip("guard-tip-path");
+    write(&v, "Copy.md", TIP_SECRET);
+    commit_all(&env, &v, "copied");
+    // the break: in `guard::unpushed` look the blob id up among all the tip's blobs instead of the entry of the same path (`at_tip.get(p)`): the copy is left out
+    let r = sync_with(&env, &v, &opts(&env));
+    assert!(!r.pushed, "{r:?}");
+    assert_eq!(paths_of(&r), vec!["Copy.md"]);
+    assert_eq!(env.git(&remote, &["rev-parse", "main"]), tip, "nothing was pushed");
+}
+
+// spec: SYNC-092, SYNC-120, #1476
+#[test]
+fn sync_092_a_version_in_an_earlier_commit_is_held_although_a_later_commit_has_the_tips_text_again() {
+    let (env, remote, v, tip) = with_private_tip("guard-tip-versions");
+    write(&v, "Secret.md", "---\ntype: email\n---\nthe middle version\n");
+    commit_all(&env, &v, "first");
+    write(&v, "Secret.md", TIP_SECRET);
+    commit_all(&env, &v, "the tip's text again");
+    // the break: in `guard::unpushed` judge the files by the last tree of `HEAD` (leave out every version of a path whose last version is the tip's): the first version is sent
+    let files = guard::unpushed(&env.git, &v, Some(&tip)).unwrap();
+    assert_eq!(files.len(), 1, "{files:?}");
+    assert_eq!(files[0].0, PathBuf::from("Secret.md"));
+    assert_ne!(files[0].1, env.git(&v, &["rev-parse", &format!("{tip}:Secret.md")]), "the version that is listed is not the tip's");
+    let r = sync_with(&env, &v, &opts(&env));
+    assert!(!r.pushed, "{r:?}");
+    assert_eq!(paths_of(&r), vec!["Secret.md"]);
+    assert_eq!(env.git(&remote, &["rev-parse", "main"]), tip, "nothing was pushed");
+}
+
+// spec: SYNC-092, SYNC-120, #1476
+#[test]
+fn sync_092_a_version_that_is_the_tips_is_left_out_and_the_new_flag_is_worked_out_before_that() {
+    let (env, _remote, v, tip) = with_private_tip("guard-tip-same");
+    // a commit deletes the note and the next one brings it back as the tip has it (status A: the remote's tree has it, but a list of the commits alone calls it new)
+    std::fs::remove_file(v.join("Secret.md")).unwrap();
+    commit_all(&env, &v, "deleted");
+    write(&v, "Secret.md", TIP_SECRET);
+    write(&v, "Other.md", "other\n");
+    commit_all(&env, &v, "back");
+    // the break: in `guard::unpushed` take the `retain` out: the note of the tip is listed again
+    let files = guard::unpushed(&env.git, &v, Some(&tip)).unwrap();
+    assert_eq!(files.iter().map(|(p, _, _)| p.clone()).collect::<Vec<_>>(), vec![PathBuf::from("Other.md")]);
+    // a later version of the note: it stays, and it is new in this push because an earlier commit of it (the one that brought it back) added it again (the flag comes from the full list)
+    write(&v, "Secret.md", "---\ntype: email\n---\na later version\n");
+    commit_all(&env, &v, "later");
+    // the break: in `guard::unpushed` work the `added` set out after the `retain` (the later version is then marked as a change, not as new)
+    let files = guard::unpushed(&env.git, &v, Some(&tip)).unwrap();
+    assert_eq!(files.iter().map(|(p, _, new)| (p.clone(), *new)).collect::<Vec<_>>(), vec![(PathBuf::from("Other.md"), true), (PathBuf::from("Secret.md"), true)]);
+    // no tip (the remote has no branch): the whole history is listed, nothing is left out
+    let all = guard::unpushed(&env.git, &v, None).unwrap();
+    assert!(all.iter().any(|(p, _, _)| p == Path::new("Secret.md")), "{all:?}");
+}
+
+#[cfg(unix)]
+// spec: SYNC-092, SYNC-120, #1476
+#[test]
+fn sync_092_a_tip_whose_tree_cannot_be_read_leaves_the_list_whole_and_gives_no_error() {
+    let (env, _remote, v, tip) = with_private_tip("guard-tip-unreadable");
+    std::fs::remove_file(v.join("Secret.md")).unwrap();
+    commit_all(&env, &v, "deleted");
+    write(&v, "Secret.md", TIP_SECRET);
+    commit_all(&env, &v, "back");
+    let blob = env.git(&v, &["rev-parse", "HEAD:Secret.md"]);
+    // a git that works leaves the note out (it is the tip's own)
+    assert!(guard::unpushed(&env.git, &v, Some(&tip)).unwrap().is_empty());
+    let refusing = super::no_loss_fault_tests::refusing_git(&env, &env.folder("refusing"), " ls-tree ");
+    // the break: in `guard::unpushed` put a `?` behind `tree_entries(…)` in the place of the `if let Ok` (an error comes back), or clear the list when the tree cannot be read (the note is let through)
+    let files = guard::unpushed(&refusing, &v, Some(&tip)).unwrap();
+    assert_eq!(files, vec![(PathBuf::from("Secret.md"), blob, true)]);
+}
+
+#[cfg(target_os = "linux")]
+// spec: SYNC-092, SYNC-120, SYNC-140, #1476
+#[test]
+fn sync_092_two_names_that_are_shown_alike_are_told_apart_by_their_bytes() {
+    let env = Env::new("guard-tip-names");
+    let remote = env.bare();
+    let v = env.vault("v", &remote);
+    let at_tip = names::path_of(b"caf\xe9.md").unwrap();
+    let other = names::path_of(b"caf\xe8.md").unwrap();
+    assert_eq!(names::show(&at_tip), names::show(&other), "both are shown the same");
+    write(&v, "Plain.md", TIP_SECRET);
+    std::fs::write(v.join(&at_tip), TIP_SECRET).unwrap();
+    commit_all(&env, &v, "tip");
+    env.git(&v, &["push", "-q", "origin", "HEAD:refs/heads/main"]);
+    let tip = env.git(&v, &["rev-parse", "HEAD"]);
+    let blob = env.git(&v, &["rev-parse", "HEAD:Plain.md"]);
+    std::fs::write(v.join(&other), TIP_SECRET).unwrap();
+    commit_all(&env, &v, "the other name");
+    // the break: in `guard::unpushed` compare the shown text of the paths (`names::show`) instead of the paths: the other name is taken for the tip's
+    let files = guard::unpushed(&env.git, &v, Some(&tip)).unwrap();
+    assert_eq!(files, vec![(other, blob, true)]);
+}

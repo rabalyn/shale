@@ -176,7 +176,7 @@ mod tests {
     // spec: OWN-020
     #[test]
     fn own_020_the_output_has_no_line_no_marker_and_no_block_and_says_how_many_were_left_out() {
-        let e = vec![Entry { id: "a".into(), value: "0123456789abcdef".into() }];
+        let e = vec![Entry::new("a", "0123456789abcdef")];
         let note = attach(&format!("## a\nbody\n\n{}\n\n{}\n\n## b\nmore\n", make("my version of a mail"), make("another")), &e);
         let (out, left) = strip(&note, &|l| l.starts_with("## ")).unwrap();
         assert_eq!(left, 2);
@@ -189,7 +189,7 @@ mod tests {
     // spec: OWN-021
     #[test]
     fn own_021_search_count_find_and_reading_see_the_text_of_a_block_and_never_the_check_line() {
-        let e = vec![Entry { id: "a".into(), value: "0123456789abcdef".into() }];
+        let e = vec![Entry::new("a", "0123456789abcdef")];
         let note = attach(&format!("# T\n\nbody\n\n{}\n", make("my version with #tag and [[Link]]")), &e);
         // search: the block is text, the line is an empty line, the line numbers stay
         let lines: Vec<&str> = search_lines(&note).collect();

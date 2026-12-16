@@ -141,6 +141,9 @@ pub struct AwayAccount {
     pub title: String,
 }
 
+/// What the compose window says when a save of the draft failed (the reason follows).
+const SAVE_FAILED: &str = "The draft could not be saved";
+
 /// The check of the mail index when the store opens (MAIL-006, JOB-015): started at app start, shown by the mail view through this key.
 pub const MAIL_INDEX: Key = Key::new("mail-index");
 
@@ -564,13 +567,10 @@ pub struct MailView {
     pub gnupg: Gnupg,
     /// The person has typed the consent to decrypted local storage (set from the settings every frame).
     pub consent: bool,
-    crypto_cancel: Option<Arc<AtomicBool>>,
-    /// The message GnuPG is being asked about (a result for another message is not the running one's).
-    crypto_id: Option<i64>,
-    crypto_running: bool,
+    /// The signing or encrypting that GnuPG is doing.
+    crypto: CryptoRun,
     /// What GnuPG is and has (read when the settings open).
     pub gnupg_info: Option<GnupgInfo>,
-    gnupg_probing: bool,
     /// How long the agent keeps a passphrase, and the write that changes it (MAIL-235, MAIL-236).
     pub agent: crate::mail::agent_cache::AgentState,
     pub vault: Option<VaultInfo>,
@@ -579,18 +579,8 @@ pub struct MailView {
     pub(crate) vault_builds: usize,
     /// Drafts and outbox entries were announced once at start.
     announced_local: bool,
-    /// The ids of the accounts in the settings, as of the last frame (`None` before the first one).
-    live_accounts: Option<HashSet<String>>,
-    /// The accounts that were in the settings in every frame since Shale started, or since the last finished check (`None` after a check took it, until
-    /// the next frame while no check is done). A queued mail of any other account is held back when the next check is done, though its account may be
-    /// back by then (MAIL-255). `tick` makes and narrows it while `recovered` is false; `start_recovery` does not touch it, so two checks cannot reset it.
-    live_throughout: Option<HashSet<String>>,
-    /// The look for drafts and mails without an account in the settings was made (once per run, MAIL-255).
-    away_checked: bool,
-    /// When the mark that holds a queued mail of an away account failed last (it is tried again after `HOLD_RETRY`).
-    hold_retry: Option<Instant>,
-    /// The line about a failed mark was shown (not once per frame).
-    hold_problem_shown: bool,
+    /// Which accounts are in the settings and what is held back for the ones that are not (MAIL-255).
+    away_state: AwayState,
     /// Local sent copies that the server does not have and nothing uploads (MAIL-210).
     pub unsent: Vec<crate::mail::db::UnsentCopy>,
     pub unsent_open: bool,
@@ -615,6 +605,34 @@ pub struct MailView {
     pub media: crate::media::MediaPlayer,
     /// The private temp copies of the audio attachments of the open message, which the player plays from (MAIL-240).
     pub(crate) att_audio: Option<AttAudio>,
+}
+
+/// What the signing or encrypting of the open message is doing, and the look at GnuPG's keys.
+#[derive(Default)]
+struct CryptoRun {
+    cancel: Option<Arc<AtomicBool>>,
+    /// The message GnuPG is being asked about (a result for another message is not the running one's).
+    id: Option<i64>,
+    running: bool,
+    /// GnuPG is being asked what it is and has.
+    probing: bool,
+}
+
+/// The accounts in the settings, as seen by `tick`, and the held-back mail of the ones that are not (MAIL-255).
+#[derive(Default)]
+struct AwayState {
+    /// The ids of the accounts in the settings, as of the last frame (`None` before the first one).
+    live_accounts: Option<HashSet<String>>,
+    /// The accounts that were in the settings in every frame since Shale started, or since the last finished check (`None` after a check took it, until
+    /// the next frame while no check is done). A queued mail of any other account is held back when the next check is done, though its account may be
+    /// back by then (MAIL-255). `tick` makes and narrows it while `recovered` is false; `start_recovery` does not touch it, so two checks cannot reset it.
+    live_throughout: Option<HashSet<String>>,
+    /// The look for drafts and mails without an account in the settings was made (once per run, MAIL-255).
+    checked: bool,
+    /// When the mark that holds a queued mail of an away account failed last (it is tried again after `HOLD_RETRY`).
+    hold_retry: Option<Instant>,
+    /// The line about a failed mark was shown (not once per frame).
+    hold_problem_shown: bool,
 }
 
 /// The audio attachments of one open message as private temp files (SEC-006): the player reads files, a mail's
@@ -755,21 +773,14 @@ impl MailView {
             account_names: HashMap::new(),
             gnupg: Gnupg::default(),
             consent: false,
-            crypto_cancel: None,
-            crypto_id: None,
-            crypto_running: false,
+            crypto: Default::default(),
             gnupg_info: None,
             agent: Default::default(),
-            gnupg_probing: false,
             vault: None,
             #[cfg(test)]
             vault_builds: 0,
             announced_local: false,
-            live_accounts: None,
-            live_throughout: None,
-            away_checked: false,
-            hold_retry: None,
-            hold_problem_shown: false,
+            away_state: Default::default(),
             unsent: vec![],
             unsent_open: false,
             kbd: Default::default(),
@@ -908,9 +919,9 @@ impl MailView {
         let live: HashSet<String> = cfg.mail_accounts.iter().map(|a| a.id.clone()).collect();
         // from the first frame, and again after a new check began, until a check is done: nothing that happens in between can reset the set
         if !self.recovered {
-            self.live_throughout.get_or_insert_with(|| live.clone()).retain(|id| live.contains(id));
+            self.away_state.live_throughout.get_or_insert_with(|| live.clone()).retain(|id| live.contains(id));
         }
-        self.live_accounts = Some(live);
+        self.away_state.live_accounts = Some(live);
         if wanted || !cfg.mail_accounts.is_empty() {
             self.open_store();
         } else {
@@ -1041,8 +1052,8 @@ impl MailView {
             || self.tests.values().any(|t| matches!(t, TestState::Running))
             || self.signins.values().any(|t| matches!(t, SignInState::Waiting { .. }))
             || matches!(self.open.as_ref().map(|o| &o.body), Some(Body::Loading))
-            || self.crypto_running
-            || self.gnupg_probing
+            || self.crypto.running
+            || self.crypto.probing
             || self.read_timer.is_some()
             || !self.ops_running.is_empty()
             || self.pending_total > 0
@@ -1108,10 +1119,10 @@ impl MailView {
                 }
             }
             Event::Crypto { id, result } => {
-                if self.crypto_id == Some(id) {
-                    self.crypto_running = false;
-                    self.crypto_id = None;
-                    self.crypto_cancel = None;
+                if self.crypto.id == Some(id) {
+                    self.crypto.running = false;
+                    self.crypto.id = None;
+                    self.crypto.cancel = None;
                 }
                 if self.open.as_ref().is_some_and(|o| o.msg.id == id) {
                     if let Some(o) = self.open.as_mut() {
@@ -1152,7 +1163,7 @@ impl MailView {
                 }
             }
             Event::Gnupg(r) => {
-                self.gnupg_probing = false;
+                self.crypto.probing = false;
                 if let Ok(info) = r {
                     self.gnupg_info = Some(info);
                 }
@@ -1810,26 +1821,26 @@ impl MailView {
         let Some(store) = self.ready_store() else { return };
         self.cancel_crypto();
         let cancel = Arc::new(AtomicBool::new(false));
-        self.crypto_cancel = Some(cancel.clone());
-        self.crypto_id = Some(msg.id);
-        self.crypto_running = true;
+        self.crypto.cancel = Some(cancel.clone());
+        self.crypto.id = Some(msg.id);
+        self.crypto.running = true;
         let (g, consent, id) = (self.gnupg.clone(), self.consent, msg.id);
         self.spawn(move || crypto_job(&store, &g, &msg, consent, &cancel).map(Arc::new), move |r| Event::Crypto { id, result: flatten(r) });
     }
 
     /// The Cancel button of the status strip, and leaving the message: stop what GnuPG is doing (the child is killed).
     pub fn cancel_crypto(&mut self) {
-        if let Some(c) = self.crypto_cancel.take() {
+        if let Some(c) = self.crypto.cancel.take() {
             c.store(true, Ordering::SeqCst);
         }
     }
 
     /// Find out what GnuPG is and has (a job): the settings show it (MAIL-191).
     pub fn detect_gnupg(&mut self) {
-        if self.gnupg_probing {
+        if self.crypto.probing {
             return;
         }
-        self.gnupg_probing = true;
+        self.crypto.probing = true;
         let g = self.gnupg.clone();
         self.spawn(move || Ok::<_, String>(probe_gnupg(&g)), |r| Event::Gnupg(flatten(r)));
         self.read_agent();
@@ -2417,7 +2428,7 @@ impl MailView {
         self.local_dirty = true;
         self.refresh_local();
         // a queued mail of an account that was missing in any frame while the check ran is held back, though the account may be back (MAIL-255)
-        if let (Some(ob), Some(live)) = (self.outbox.clone(), self.live_throughout.take()) {
+        if let (Some(ob), Some(live)) = (self.outbox.clone(), self.away_state.live_throughout.take()) {
             for i in self.local_items.iter().filter(|i| i.state == State::Queued && !live.contains(&i.account)) {
                 ob.hold_back(&i.account, &i.id);
             }
@@ -2444,17 +2455,17 @@ impl MailView {
     /// run must still be marked, or it would go out by itself when the account is back in the next run (MAIL-255). Once per run, off the UI
     /// thread, and nothing is created: it only looks whether `drafts/` or `outbox/` hold anything, and starts the check of drafts and outbox if so.
     fn look_for_away_mail(&mut self) {
-        if self.away_checked || self.outbox.is_some() || !matches!(self.store, StoreState::Closed) {
+        if self.away_state.checked || self.outbox.is_some() || !matches!(self.store, StoreState::Closed) {
             return;
         }
-        self.away_checked = true;
+        self.away_state.checked = true;
         let root = self.root.clone();
         self.spawn(move || Outbox::new(&root).holds_mail(), |r| Event::AwayMail(r.unwrap_or(true)));
     }
 
     /// Is the account of this mail not in the settings? (False until the first frame has told which accounts there are.)
     pub fn is_away(&self, account: &str) -> bool {
-        self.live_accounts.as_ref().is_some_and(|s| !s.contains(account))
+        self.away_state.live_accounts.as_ref().is_some_and(|s| !s.contains(account))
     }
 
     /// A mail that waits for the person: its account is away, or the mark that holds it could not be written yet (MAIL-255).
@@ -2517,7 +2528,7 @@ impl MailView {
     fn hold_away_mail(&mut self) {
         let Some(ob) = self.outbox.clone() else { return };
         let held = ob.held_mails();
-        if held.is_empty() || self.hold_retry.is_some_and(|t| t.elapsed() < HOLD_RETRY) {
+        if held.is_empty() || self.away_state.hold_retry.is_some_and(|t| t.elapsed() < HOLD_RETRY) {
             return;
         }
         let (mut marked, mut failed) = (0usize, vec![]);
@@ -2528,7 +2539,7 @@ impl MailView {
                 Err(e) => failed.push(e),
             }
         }
-        self.hold_retry = if failed.is_empty() { None } else { Some(Instant::now()) };
+        self.away_state.hold_retry = if failed.is_empty() { None } else { Some(Instant::now()) };
         if marked > 0 {
             self.notices.push(format!(
                 "{marked} mail{} for an account that is not in Shale's settings {} not sent. {} in Mail, under “Not in the settings” (or under the account, when it is back), in the Outbox: check {} and choose Retry to send {}.",
@@ -2540,11 +2551,11 @@ impl MailView {
             ));
         }
         if let Some(first) = failed.first() {
-            if !std::mem::replace(&mut self.hold_problem_shown, true) {
+            if !std::mem::replace(&mut self.away_state.hold_problem_shown, true) {
                 self.problems.push(format!("A mail for an account that is not in the settings could not be marked as waiting for you, so it is held back and not sent; Shale tries again: {first}"));
             }
         } else {
-            self.hold_problem_shown = false;
+            self.away_state.hold_problem_shown = false;
         }
         self.refresh_local();
     }
@@ -2568,7 +2579,7 @@ impl MailView {
     }
 
     /// Every frame: the lists, the autosave of the draft, and sending what is due.
-    fn tick_local(&mut self, cfg: &Config) {
+    pub(super) fn tick_local(&mut self, cfg: &Config) {
         for a in &cfg.mail_accounts {
             if !self.account_names.contains_key(&a.id) {
                 self.account_names.insert(a.id.clone(), if a.name.is_empty() { a.host.clone() } else { a.name.clone() });
@@ -2581,11 +2592,9 @@ impl MailView {
         if self.local_dirty || (busy_lists && self.last_local.is_none_or(|t| t.elapsed() >= Duration::from_millis(500))) {
             self.refresh_local();
         }
-        // the draft is saved after a pause in typing (MAIL-130)
-        if let Some(c) = &self.compose {
-            if c.unsaved() && c.ask.is_none() && c.last_edit.is_some_and(|t| t.elapsed() >= crate::mail::compose_ui::AUTOSAVE_AFTER) {
-                self.compose_save();
-            }
+        // the draft is saved after a pause in typing, or at the latest 5 s after the first change that is not saved (MAIL-130, #1458)
+        if self.compose.as_mut().is_some_and(|c| c.autosave_due(crate::scheduler::now())) {
+            self.compose_save();
         }
         self.hold_back_away();
         if !self.recovered {
@@ -2755,6 +2764,7 @@ impl MailView {
         let titles = self.compose_titles();
         let (Some(ob), Some(c)) = (self.outbox.clone(), self.compose.as_mut()) else { return false };
         if !c.has_content() && c.saved_rev.is_none() {
+            c.retry.clear();
             return true; // nothing typed that anyone would miss: no draft file
         }
         let now = crate::time::now();
@@ -2767,11 +2777,19 @@ impl MailView {
                 c.settle_old_copies(&ob, &crate::today::today_string(), &titles);
                 c.saved_rev = Some(c.rev);
                 c.saved_at = Some(now);
+                c.retry.clear();
+                // the failure of an earlier try is over: the window is as at the start
+                if c.error.as_deref().is_some_and(|e| e.starts_with(SAVE_FAILED)) {
+                    c.error = None;
+                }
                 self.local_dirty = true;
                 true
             }
             Err(e) => {
-                c.error = Some(format!("The draft could not be saved: {e}"));
+                // the next try is later and later, also while the person goes on writing (PERF-025)
+                let at = crate::scheduler::now();
+                c.retry.failed(c.last_edit.unwrap_or(at), at);
+                c.error = Some(format!("{SAVE_FAILED}: {e}"));
                 false
             }
         }
@@ -2908,6 +2926,11 @@ impl MailView {
     }
 
     fn compose_queue(&mut self, cfg: &Config) {
+        // the job below may wait for a passphrase for as long as the person likes, and no autosave runs meanwhile: what is not on disk yet is
+        // saved first (MAIL-130, #1458). A save that fails does not stop the mail, the outbox writes its own copy
+        if self.compose.as_ref().is_some_and(|c| (c.draft.sign || c.draft.encrypt) && c.unsaved()) {
+            self.compose_save();
+        }
         let (Some(ob), Some(c)) = (self.outbox.clone(), self.compose.as_mut()) else { return };
         let Some(a) = cfg.mail_accounts.iter().find(|a| a.id == c.draft.account) else { return };
         // "Send anyway" and the shortcut end here too (MAIL-253)
@@ -2979,6 +3002,10 @@ impl MailView {
             }
             None => {
                 c.stopped_by_files = false;
+                // the job put the draft's files away and the entry cannot be read: the window was saved just before it, so nothing would count as unsaved and the
+                // text would be in no draft any more; the change makes autosave and the flush write it again (`save_draft` does not refuse an entry that cannot be read), and
+                // comes before the words, as it clears the error (the save only clears errors of a failed save)
+                c.touch();
                 c.error = Some("Shale could not tell whether the mail was sent. Look in the Outbox and in Sent before you send it again.".into());
             }
         }
@@ -3000,6 +3027,14 @@ impl MailView {
                         ob.drafts_folder(&old).display()
                     ));
                 }
+            }
+            // the mail is queued, but its draft (or a part of it) could not be put away (MAIL-257): said as it is, whatever the reason; the mail may be waiting
+            if let Some(why) = &item.draft_left {
+                told.push(format!(
+                    "The mail is queued and will be sent from the Outbox, but its draft under “{}” could not be moved to the trash ({why}). The draft, or a part of it, may still be in the folder {}: do not send it again.",
+                    self.account_title(&item.account),
+                    ob.drafts_folder(&item.account).display()
+                ));
             }
         }
         self.problems.extend(told);
@@ -4030,7 +4065,7 @@ mod tests {
         assert!(on_disk(State::Queued), "still not written");
         // the write works again; the pause before the next try is ended by the test
         v.outbox.as_ref().unwrap().no_crash();
-        v.hold_retry = None;
+        v.away_state.hold_retry = None;
         pump(&mut v, &back, true, "the mark is written although the account is back", |_| on_disk(State::Failed));
         for _ in 0..100 {
             v.tick(&back, true);
@@ -4073,7 +4108,7 @@ mod tests {
     }
 
     // spec: MAIL-255, #1510
-    // Put `self.live_throughout = Some(…)` back into `start_recovery` (the second start overwrites the set with one that has the account): the mail is not held and `is_held` fails.
+    // Put `self.away_state.live_throughout = Some(…)` back into `start_recovery` (the second start overwrites the set with one that has the account): the mail is not held and `is_held` fails.
     // Take out the `live_throughout.take()` in `on_recovered`'s loop: the same.
     #[test]
     fn mail_255_two_starts_of_the_check_do_not_reset_the_accounts_that_were_away() {
@@ -4085,7 +4120,7 @@ mod tests {
         let back = Config { mail_accounts: vec![acct], mail_sync_minutes: 0, ..Config::default() };
         // the first frame has no account; then the account is back, the store opens and the check starts a second time; the answer of the first one arrives
         v.tick(&away, false);
-        v.live_accounts = Some(back.mail_accounts.iter().map(|a| a.id.clone()).collect());
+        v.away_state.live_accounts = Some(back.mail_accounts.iter().map(|a| a.id.clone()).collect());
         v.start_recovery();
         v.start_recovery();
         // the answers are taken in by hand, with no tick in between that could hold the mail back by itself

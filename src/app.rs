@@ -5074,6 +5074,8 @@ mod rescan_tests;
 mod session_end_process_tests;
 #[cfg(test)]
 mod tree_wake_tests;
+#[cfg(test)]
+mod write_failure_tests;
 
 #[cfg(test)]
 pub(crate) mod tests {
