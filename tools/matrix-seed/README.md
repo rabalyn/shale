@@ -49,6 +49,8 @@ The Forgejo CI has a tenant of its own (#1103, CHAT-560): other users (`alice-ci
   encrypts rooms by default (gaia-ansible role `matrix_test`, `encryption_enabled_by_default_for_room_type: off`, #920),
   so `send_open` is made. On a server that still encrypts every room, the seeder writes the note `unencrypted_room`
   into `send_second` and does not try again until that note is deleted.
+- `seed-bulk --plan FILE` (#1448, not built or run when it was written): the encrypted rooms and messages of the large seeding of the memory measurement (`scripts/perf-memory/seed/seed.py matrix`) from a JSON plan
+  (rooms, messages wanted, messages the server already has, `max_new`); needs `seed-stack` first; exit status 3 when `max_new` ran out.
 - `receipt-seen --room R --event E [--wait-secs N]` (#862): bob's client waits for alice's **public** read receipt on
   the event and prints `receipt: seen` or `receipt: none` (bob never sees a private one), the observer of CHAT-517.
 - The suite: `.forgejo/scripts/env-tests.sh run` with `SHALE_ENV_TESTS_SUITES=matrix_env` sources the files, builds
