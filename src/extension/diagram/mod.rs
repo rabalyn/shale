@@ -15,6 +15,7 @@
 pub mod error;
 mod files;
 pub mod formats;
+pub mod index_cache;
 pub mod index_run;
 pub mod reload;
 pub mod service;
