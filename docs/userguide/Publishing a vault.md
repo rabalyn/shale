@@ -410,7 +410,7 @@ The same settings can be written in `<vault>/.shale/settings.json`:
   in a list, a table, a heading or a footnote) stays in your vault: it is in no page, title, picture or list of files, and a
   diagram or a link inside a comment is sent as nothing. A comment sign in code stays as it is. A note whose comment is
   **never closed** is not sent: the result says "is not sent" with the line where the comment starts, so you can close it
-  or put the sign in code. A page that an earlier Shale (0.9.0) pushed with a comment is sent again, even when the note did
+  or put the sign in code; the same line is the answer when you push only that note. The page of a note that is not sent stays as it is in the XWiki, so a comment that an earlier push sent stays on it until the note can be pushed. A page that an earlier Shale (0.9.0) pushed with a comment is sent again, even when the note did
   not change, and the result says "a private comment was sent before" for it. **The XWiki keeps every old version of a page in its history**,
   so the comment can still be read there. To remove it, open the page's History in the XWiki, select the old versions that
   hold the comment and delete them. Deleting versions needs a right that an ordinary user may not have (in the XWiki's
