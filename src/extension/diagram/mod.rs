@@ -7,6 +7,8 @@
 //!   and [`Formats::unavailable_for`] answers what the note without the add-on needs, EXT-365).
 //! * [`service`]: [`Diagrams`] opens a diagram ([`Diagrams::open`]) and gives a [`Session`]; every call returns a [`Reply`] that the window polls and never blocks.
 //! * `worker`: the thread of one add-on, its helper process, its sessions and the restart rule (EXT-360). `files`: the folders and the safe reading of what the helper leaves.
+//! * [`index_run`]: [`Diagrams::index`] asks the add-on for the texts and links of many diagrams in the background, in small batches between the calls of the open diagrams, each file copied into a
+//!   folder of the run (EXT-363, EXT-400); [`index_cache`] keeps the answers by the digest of the file and the add-on's id and version and does the first step that hashes only what changed (EXT-401).
 //! * [`reload`]: [`reload::decide`] says from two fingerprints whether an open diagram must be opened again; [`Session::reopen`] does it.
 //! * [`error`]: [`DiagramError`].
 //!
