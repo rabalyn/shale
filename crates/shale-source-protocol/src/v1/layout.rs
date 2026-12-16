@@ -337,6 +337,10 @@ pub struct LayoutProposal {
     /// Not used by `vault/retire`.
     #[serde(default)]
     pub month: String,
+    /// The proposal is an update of a note that is there (EXT-312): when the host finds no note of the identity right before it writes, it writes nothing and says so, and
+    /// never makes the note (a note the person deleted stays deleted). Not used by `vault/retire`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub update_only: bool,
 }
 
 /// The `{{file:<key>}}` placeholders of a text, in order.
@@ -793,6 +797,7 @@ mod tests {
             too_big: vec![TooBigFile { key: "f2".into(), section: "a2".into(), name: "big.iso".into(), size: 90_000_000, url: "https://z.example/#ticket/zoom/1".into() }],
             name: "10042 Printer".into(),
             month: "2026-11".into(),
+            update_only: false,
         }
     }
 

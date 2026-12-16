@@ -1,6 +1,6 @@
 //! The helper's side of the protocol (FRG-100, EXT-300 to EXT-304): `serve` reads the host's requests from a pipe (stdio for the helper binary, an in-process pipe for tests,
 //! EXT-008) on the SDK's threaded loop, so a read that waits for a forge never holds up the next request, and answers `ssp/hello`, `ssp/ping` and `tasks/cancel` (the SDK's),
-//! `invoke` (`account`, `check`, `account_removed`) and the forge requests `forge/repos`, `forge/list`, `forge/item`, `forge/comments`, `forge/runs`, `forge/statuses`,
+//! `sync` (the index of the followed repositories, `sync.rs`), `invoke` (`account`, `check`, `follow`, `account_removed`) and the forge requests `forge/repos`, `forge/list`, `forge/item`, `forge/comments`, `forge/runs`, `forge/statuses`,
 //! `forge/search`, `forge/view`, `forge/act` and `forge/act_lookup`. Every answer is checked with the protocol's own `validate` before it goes out, so a forge's odd data is an error here, not a
 //! refused message at the host.
 //!
@@ -13,6 +13,7 @@ use crate::clock::SystemClock;
 use crate::engine::{Config, Engine};
 use crate::error::ForgeError;
 use crate::exec::{Exec, MAX_IN_FLIGHT};
+use crate::follow::FollowRequest;
 use crate::net::{Net, OutboxNet};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
@@ -23,16 +24,16 @@ use shale_addon_sdk::threaded::{self, Call, Handled, Options, Service};
 use shale_source_protocol::framing::RpcError;
 use shale_source_protocol::validate::Validate;
 use shale_source_protocol::{
-    feature, methods, ForgeAck, ForgeActAnswer, ForgeActLookupParams, ForgeActParams, ForgeActResult, ForgeCommentsParams, ForgeItemParams, ForgeListParams, ForgeReposParams, ForgeRunsParams, ForgeSearchParams, ForgeStatusesParams,
-    ForgeViewParams, Hello, InvokeParams, ProtocolVersion, FORGE_ACT, FORGE_ACT_LOOKUP, FORGE_COMMENTS, FORGE_ITEM, FORGE_LIST, FORGE_REPOS, FORGE_RUNS, FORGE_SEARCH, FORGE_STATUSES, FORGE_VIEW,
+    feature, methods, sync_task_key, ForgeAck, ForgeActAnswer, ForgeActLookupParams, ForgeActParams, ForgeActResult, ForgeCommentsParams, ForgeItemParams, ForgeListParams, ForgeReposParams, ForgeRunsParams, ForgeSearchParams,
+    ForgeStatusesParams, ForgeViewParams, Hello, InvokeParams, ProtocolVersion, SyncParams, FORGE_ACT, FORGE_ACT_LOOKUP, FORGE_COMMENTS, FORGE_ITEM, FORGE_LIST, FORGE_REPOS, FORGE_RUNS, FORGE_SEARCH, FORGE_STATUSES, FORGE_VIEW,
 };
 use std::io::{Read, Write};
 use std::sync::Arc;
 
-/// Our `ssp/hello`: protocol 1.0 to 1.3 and the features the add-on needs of the host: the stored credential, the account's record and the forge itself (EXT-004).
+/// Our `ssp/hello`: protocol 1.0 to 1.3 and the features the add-on needs of the host: the stored credential, the account's record, the forge itself, the layout notes of Follow and the counts of a sync (EXT-004).
 pub fn hello() -> Hello {
     let versions = [ProtocolVersion::CURRENT, ProtocolVersion::new(1, 1), ProtocolVersion::V1_2, ProtocolVersion::V1_3];
-    build_hello(crate::ID, env!("CARGO_PKG_VERSION"), "", &versions, &[feature::CREDENTIAL_STORED, feature::ACCOUNT_SCHEMA, feature::FORGE])
+    build_hello(crate::ID, env!("CARGO_PKG_VERSION"), "", &versions, &[feature::CREDENTIAL_STORED, feature::ACCOUNT_SCHEMA, feature::FORGE, feature::VAULT_LAYOUT, feature::SYNC_CONFIRM])
 }
 
 /// A request of the host: its params read and checked, the work done, the answer checked and written as JSON.
@@ -89,6 +90,19 @@ impl ForgeService {
         result(&answer)
     }
 
+    /// `sync` of the collection `*` (FRG-201): the index of the followed repositories. `cancelled` says whether the task `sync:<account>` was cancelled (`tasks/cancel`).
+    fn sync(&self, net: &Arc<dyn Net>, params: Value, cancelled: &dyn Fn(&str) -> bool) -> Result<Value, RpcError> {
+        let p: SyncParams = read_params(params)?;
+        p.validate().map_err(invalid)?;
+        if p.collection != crate::index::ALL {
+            return Err(invalid(format!("the forge add-on syncs the collection {:?} only", crate::index::ALL)));
+        }
+        let key = sync_task_key(&p.account);
+        let answer = crate::sync::run(&self.engine, &**net, &p, &|| cancelled(&key))?;
+        answer.validate().map_err(internal)?;
+        result(&answer)
+    }
+
     fn invoke(&self, net: &Arc<dyn Net>, params: Value) -> Result<Value, RpcError> {
         let p: InvokeParams = read_params(params)?;
         match p.action.as_str() {
@@ -105,6 +119,15 @@ impl ForgeService {
                 self.open(&p)?;
                 let checked = self.engine.check(&**net, &p.account)?;
                 Ok(json!({"login": checked.login, "name": checked.name, "lines": checked.lines, "summary": checked.lines.join(" ")}))
+            }
+            // Follow (FRG-203): the note of one item, after a click; the host's layout merge writes it
+            "follow" => {
+                let request: FollowRequest = serde_json::from_value(p.params.clone()).map_err(|e| invalid(format!("the params of `follow` are not an item: {e}")))?;
+                if p.record.is_some() {
+                    self.open(&p)?;
+                }
+                let done = crate::follow::run(&self.engine, &**net, &p.account, &request)?;
+                Ok(json!({"forge_id": done.forge_id, "status": done.status.as_str()}))
             }
             other => Err(invalid(format!("no action {other:?}"))),
         }
@@ -125,6 +148,7 @@ impl ForgeService {
             FORGE_VIEW => self.view(params),
             FORGE_ACT => self.act(net, params),
             FORGE_ACT_LOOKUP => typed(params, |p: ForgeActLookupParams| e.act_lookup(net, &p.account, &p.action, &p.since)),
+            methods::SYNC => self.sync(net, params, &|_| false),
             _ => return Handled::Unknown,
         })
     }
@@ -137,6 +161,15 @@ impl Service for ForgeService {
 
     fn handle(&self, call: Call) -> Handled {
         let net: Arc<dyn Net> = Arc::new(OutboxNet(Arc::clone(&call.out)));
+        // a sync can be cancelled: it asks the outbox before each of its requests
+        if call.method == methods::SYNC {
+            let out = Arc::clone(&call.out);
+            if let Some(account) = call.params.get("account").and_then(Value::as_str) {
+                // (a cancel from before this run does not stop it)
+                out.clear_cancel(&sync_task_key(account));
+            }
+            return Handled::Answer(self.sync(&net, call.params, &|key| out.is_cancelled(key)));
+        }
         self.dispatch(&net, &call.method, call.params)
     }
 }

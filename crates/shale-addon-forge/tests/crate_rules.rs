@@ -46,7 +46,16 @@ fn frg_003_the_manifest_is_valid_asks_for_no_network_and_declares_the_bearer_cre
     assert_eq!((m.id.as_str(), m.name.as_deref(), m.version.as_str()), ("forge", Some("Forges"), env!("CARGO_PKG_VERSION")), "the manifest and the crate are of one version");
     assert_eq!((m.protocol.min.to_string(), m.protocol.max.to_string()), ("1.0".to_string(), "1.3".to_string()));
     assert!(!m.capabilities.network && !m.capabilities.programs && !m.capabilities.oauth, "it reaches the forges only through the host (FRG-002): {:?}", m.capabilities);
-    assert!(m.families.is_empty() && m.note_layout.is_none() && m.sinks.is_empty() && m.engines.is_empty(), "no notes yet: the views are the host's");
+    assert!(m.families.is_empty() && m.sinks.is_empty() && m.engines.is_empty(), "the views are the host's, and only Follow makes notes (FRG-203)");
+    // FRG-203: the notes of Follow are the layout notes of the host, found by the account and the id and owned by the prefix `forge-`
+    let layout = m.note_layout.as_ref().expect("a layout of the notes of Follow");
+    assert_eq!(
+        (layout.identity_keys.as_slice(), layout.owned_prefixes.as_slice(), layout.hash_key.as_deref(), layout.source_url_key.as_deref()),
+        (&["forge-account".to_string(), "forge-id".to_string()][..], &["forge-".to_string()][..], Some("forge-hash"), Some("forge-url"))
+    );
+    assert!(layout.owned_keys.is_empty() && m.note_layouts.is_empty(), "one family, owned by its prefix alone");
+    // FRG-202, FRG-204: the prefix `g` of the search and of the completion
+    assert_eq!((m.search_prefix.as_deref(), m.link_assist.as_deref()), (Some("g"), Some("g")));
     // FRG-005, FRG-004: the token is the host's, as `Authorization: Bearer`; github.com is served by api.github.com
     let c = m.credential.as_ref().expect("a credential declaration");
     assert_eq!((c.field.as_str(), &c.scheme), ("token", &CredentialScheme::Bearer));
@@ -55,7 +64,8 @@ fn frg_003_the_manifest_is_valid_asks_for_no_network_and_declares_the_bearer_cre
     // EXT-104: the form
     let s = m.account_schema.as_ref().expect("an account schema");
     let field = |id: &str| s.fields.iter().find(|f| f.id == id).unwrap_or_else(|| panic!("no field {id}"));
-    assert_eq!(s.fields.iter().map(|f| f.id.as_str()).collect::<Vec<_>>(), ["token", "kind", "repos", "write"], "no field for the poll interval (#1336) until it does something");
+    assert_eq!(s.fields.iter().map(|f| f.id.as_str()).collect::<Vec<_>>(), ["token", "kind", "repos", "poll_minutes", "write"], "the poll interval is the reserved field of the host's scheduler (EXT-310)");
+    assert_eq!((field("poll_minutes").kind.clone(), field("poll_minutes").default.clone()), (FieldKind::Number, Some(serde_json::json!(5))), "five minutes unless the person says otherwise (FRG-201)");
     assert_eq!((field("token").kind.clone(), field("token").required), (FieldKind::Secret, true));
     assert_eq!(field("kind").kind, FieldKind::Text);
     assert_eq!(field("repos").kind, FieldKind::List);

@@ -6,7 +6,7 @@
 use shale_source_protocol::{cap_forge_body, MAX_FORGE_URL};
 
 /// A character that is invisible or reorders text: the bidi controls of the protocol check and the zero-width characters.
-fn is_hidden(c: char) -> bool {
+pub(crate) fn is_hidden(c: char) -> bool {
     matches!(c, '\u{061C}' | '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}' | '\u{2066}'..='\u{2069}' | '\u{FEFF}')
 }
 

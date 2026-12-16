@@ -18,11 +18,13 @@ use serde_json::Value;
 use shale_addon_sdk::retry::{Retry, RetryPolicy};
 use shale_source_protocol::framing::{RpcError, INVALID_PARAMS};
 use shale_source_protocol::{ForgeKind, Header, HttpRequest, HttpResponse};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 /// The tries after the first one (FRG-011).
 pub const MAX_RETRIES: u32 = 3;
+/// The quota an account has left when the index sync stops asking (FRG-201): the views and the person's own requests keep what is left.
+pub const QUOTA_FLOOR: u64 = 200;
 /// The longest a quota's reset or a `Retry-After` is obeyed, in seconds.
 pub const MAX_WAIT_SECS: u64 = 300;
 /// The version of the GitHub REST API every request names (FRG-020).
@@ -167,11 +169,13 @@ enum Verdict {
 pub struct Client {
     clock: Arc<dyn Clock>,
     blocked: Mutex<HashMap<String, u64>>,
+    /// The accounts whose last answer said that less than [`QUOTA_FLOOR`] requests are left.
+    low: Mutex<HashSet<String>>,
 }
 
 impl Client {
     pub fn new(clock: Arc<dyn Clock>) -> Client {
-        Client { clock, blocked: Mutex::new(HashMap::new()) }
+        Client { clock, blocked: Mutex::new(HashMap::new()), low: Mutex::new(HashSet::new()) }
     }
 
     /// Whether the quota of the account is used up and the time (RFC 3339) Shale asks again, from the last answer.
@@ -192,6 +196,14 @@ impl Client {
     fn note_quota(&self, account: &str, reply: &Reply) {
         let Some(remaining) = reply.header("x-ratelimit-remaining").and_then(|v| v.trim().parse::<u64>().ok()) else { return };
         let now = self.clock.now_ms();
+        {
+            let mut low = lock(&self.low);
+            if remaining < QUOTA_FLOOR {
+                low.insert(account.to_string());
+            } else {
+                low.remove(account);
+            }
+        }
         let mut blocked = lock(&self.blocked);
         if remaining == 0 {
             let cap = now + MAX_WAIT_SECS * 1000;
@@ -200,6 +212,11 @@ impl Client {
         } else {
             blocked.remove(account);
         }
+    }
+
+    /// Whether the quota of the account is nearly used up (the last answer that told it, FRG-201): the index sync stops, the views do not.
+    pub fn quota_low(&self, account: &str) -> bool {
+        lock(&self.low).contains(account)
     }
 
     fn rate_limited(&self, account: &str, message: String) -> ForgeError {
