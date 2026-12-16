@@ -519,7 +519,7 @@ fn settle_all(git: &Git, vault: &Path, ident: &[String], made: &mut Made, seen: 
     let n = made.report.conflicts.len();
     // SYNC-120, #1465: before the commit, never after it
     foreign::check_merge(git, vault)?;
-    let msg = opts.message(&format!("Sync from {}: merge, {n} conflict copy/copies", opts.host), history::Reason::Merge);
+    let msg = made.opts.message(&format!("Sync from {}: merge, {n} conflict copy/copies", made.opts.host), history::Reason::Merge);
     commit(git, vault, ident, &["commit", "--quiet", "-m", &msg])?;
     Ok(())
 }
