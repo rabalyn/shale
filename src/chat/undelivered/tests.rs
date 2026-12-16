@@ -68,13 +68,13 @@ fn restart(dir: &TestDir) -> (ChatState, Probe) {
     (st, probe)
 }
 
-/// The person writes `text` in the box of `room` and sends it: it is held, and the key is asked for.
+/// The person writes `text` in the box of `room` and sends it: it is held.
 fn send(st: &mut ChatState, room: &str, text: &str) {
     st.composer.draft(&chat_of(room)).text = text.into();
     assert!(st.send_message(&chat_of(room)), "the message was taken out of the box");
 }
 
-/// The end: the key has had its time, then what the end of the program does (the file first, then the hand over).
+/// The end: what the end of the program does (the file first, then the hand over).
 fn end(st: &mut ChatState) {
     st.answer_quit(QuitAnswer::SendNow);
     st.poll();
@@ -495,7 +495,8 @@ fn chat_565_the_persons_act_deletes_the_messages_of_the_account_and_removing_the
     let (mut again, _) = restart(&dir);
     again.attach(entry("b"), Ok(Box::new(other.clone())));
     again.poll();
-    // a signed out, or removed, or forgotten: only b's message stays in the file
+    // a signed out, or removed, or forgotten: only b's message stays in the file (the notices of the restore are out of the way)
+    again.messages.clear();
     again.account_removed(&entry("a").id, false);
     let bytes = file_bytes(&dir).unwrap();
     assert!(has(&bytes, "of account b") && !has(&bytes, "of account a"), "the bytes of the file: only b's message is left");
@@ -521,7 +522,8 @@ fn chat_565_a_replaced_list_of_accounts_an_empty_one_and_a_session_ended_by_the_
     again.finish_undelivered();
     let bytes = file_bytes(&dir).unwrap();
     assert!(has(&bytes, "of account a") && has(&bytes, "of account b"), "an empty list deletes nothing, and the end writes both again");
-    // the accounts are back: the messages go to their boxes, with the notice
+    // the accounts are back: the messages go to their boxes, with the notice again (the one of the start is out of the way)
+    again.messages.clear();
     again.sync_accounts(&[entry("a"), entry("b")]);
     again.poll();
     assert_eq!(again.composer.text(&chat_of("!a")), "of account a");
