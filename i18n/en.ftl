@@ -491,6 +491,7 @@ search-show-in-graph = Graph
 search-show-in-graph-tip = Show this search in a graph view
 graph-view-save-failed = Could not save the graph view “{ $name }”: { $why }
 graph-view-forget-failed = Could not delete the saved graph view: { $why }
+graph-view-kept = The graph view “{ $name }” was changed elsewhere in the meantime. Yours was saved; the other version is kept as { $copies }.
 
 # settings: the Graph tab (LINK-065, LINK-066)
 settings-graph-colours = Colours of the note types
@@ -771,6 +772,11 @@ forge-picker-hint = Find a repository
 forge-addon-missing = The forge views need the add-on { $name }, which is not installed.
 forge-addon-off = The forge views need the add-on { $name }, which is switched off.
 
+# The settings file (config.toml) changed by another program (CFG-095, #1534).
+settings-file-won = The settings file was changed by another program at the same time as these settings were changed here: { $names }. The value in the file is used.
+settings-file-kept = Another version of the settings file is kept as { $path }.
+settings-file-tab-changed = The file was changed by another program. Saving here replaces its text; that version is kept first as a copy beside the file.
+
 # The window after a crash and what the next start says (#1451).
 crash-title = Shale crashed
 crash-intro = Shale had to stop because of an error in the program.
@@ -807,6 +813,8 @@ crash-try-again = Try again
 crash-quit = Quit
 crash-unclean = Shale did not end properly last time. No reason is known: the system may have ended it, for example because memory ran out.
 crash-old-running-maybe = A Shale still holds your notes, perhaps the one that crashed, which has not ended. A second Shale does not start: two of them on one vault could damage it. End the old one in the task manager or the system monitor, or restart the computer, then try again.
+update-old-running = The old Shale has not ended after the update. It still holds your notes, so a second Shale does not start: two of them on one vault could damage it. End the old one in the task manager or the system monitor, or restart the computer, then try again.
+update-old-running-maybe = A Shale still holds your notes, perhaps the old one, which has not ended after the update. A second Shale does not start: two of them on one vault could damage it. End the old one in the task manager or the system monitor, or restart the computer, then try again.
 crash-exec-failed = The old Shale has ended, but Shale could not start itself again: { $why }. Please start Shale by hand.
 job-failed-search = The search failed because of an error in Shale.
 job-failed-chat-accounts = A command for a chat account failed because of an error in Shale.

@@ -292,52 +292,112 @@ impl Doc {
     }
 }
 
-/// The vault's `.gitignore` as text; empty when there is none.
-pub fn read_raw(vault: &Path) -> Result<String, String> {
+/// The vault's `.gitignore` as it is on disk: its bytes (`None`: there is no file) and its text (empty when there is none). A link is neither read nor
+/// written (SEC-047); a file that cannot be read, or is no UTF-8 text, is an error: it is never taken for an empty one.
+fn read_state(vault: &Path) -> Result<(Option<Vec<u8>>, String), String> {
     let p = vault.join(FILE);
     // a link is neither read nor written: its target is somebody else's file (SEC-047)
     if std::fs::symlink_metadata(&p).is_ok_and(|m| crate::fsutil::is_link(&m)) {
         return Err(format!("The .gitignore is a link, and Shale does not read or write through links in a vault ({})", p.display()));
     }
-    match crate::fsutil::read_to_string(&p) {
-        Ok(t) => Ok(t),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+    match crate::fsutil::read(&p) {
+        Ok(bytes) => {
+            let text = String::from_utf8(bytes.clone()).map_err(|_| format!("The .gitignore could not be read: {}: not valid UTF-8 text", p.display()))?;
+            Ok((Some(bytes), text))
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok((None, String::new())),
         Err(e) => Err(format!("The .gitignore could not be read: {e}")),
     }
 }
 
-/// Write the `.gitignore` as it is (the expert's raw editor); an empty text with no file there leaves no file.
-pub fn write_raw(vault: &Path, text: &str) -> Result<(), String> {
-    let p = vault.join(FILE);
-    if text.is_empty() && !p.exists() {
+/// The vault's `.gitignore` as text; empty when there is none.
+pub fn read_raw(vault: &Path) -> Result<String, String> {
+    read_state(vault).map(|(_, text)| text)
+}
+
+/// Replace the `.gitignore` with `new` only if it still holds the bytes `read` (`None`: there was no file, and there is none still), once (#1433).
+fn replace_checked(vault: &Path, read: Option<&[u8]>, new: &str) -> Result<crate::vault::BytesWrite, String> {
+    crate::vault::write_file_bytes(vault, Path::new(FILE), read, new.as_bytes()).map_err(|e| match (read, e.kind()) {
+        (Some(_), std::io::ErrorKind::NotFound) => "The .gitignore was deleted by another program meanwhile; nothing was saved.".to_string(),
+        _ => format!("The .gitignore could not be saved: {e}"),
+    })
+}
+
+/// Write the `.gitignore` as the expert's raw editor has it: `opened` is the text the editor was opened with, `text` what is in it now. The file is replaced
+/// only if it still holds `opened`, and then only if it still holds the bytes that were just read (#1433): a file that another program changed while the
+/// editor was open (minutes) is **not** replaced, nothing is written, and the error says what to do; the text stays in the editor. An empty text with no file
+/// there leaves no file.
+pub fn write_raw(vault: &Path, opened: &str, text: &str) -> Result<(), String> {
+    let (read, now) = read_state(vault)?;
+    let changed = "The .gitignore was changed by another program while this editor was open. Nothing was saved. Copy your text, close the editor and open it again.";
+    if now != opened {
+        return Err(changed.into());
+    }
+    if text.is_empty() && read.is_none() {
         return Ok(());
     }
-    crate::fsutil::write_atomic_in(vault, &p, text.as_bytes()).map_err(|e| format!("The .gitignore could not be saved: {e}"))
+    match replace_checked(vault, read.as_deref(), text)? {
+        crate::vault::BytesWrite::Written => Ok(()),
+        crate::vault::BytesWrite::Changed { copy } => {
+            if let Some(copy) = copy {
+                tracing::warn!("the .gitignore was changed by two programs at once; a version of one is kept as {}", vault.join(copy).display());
+            }
+            Err(changed.into())
+        }
+    }
 }
 
 pub fn read(vault: &Path) -> Result<Doc, String> {
     read_raw(vault).map(|t| Doc::parse(&t))
 }
 
-/// Write a document, but only when the text differs (the file's time stays).
-pub fn write(vault: &Path, doc: &Doc) -> Result<(), String> {
-    let text = doc.render();
-    if read_raw(vault)? == text {
-        return Ok(());
+/// Change the `.gitignore` (#1433): it is read once, `change` changes the document made from exactly that text and may answer a message, and the file is
+/// replaced only if it still holds the bytes that were read, only when the text differs (the file's time stays; no file is made for an empty text). When another
+/// program saved it meanwhile its version stays and the whole change is made again on it (so `change` may run more than once), at most `NOTE_TRIES` times in
+/// all; then the answer is an error that says nothing was saved. A file deleted meanwhile is an error and is not made again.
+pub fn edit(vault: &Path, mut change: impl FnMut(&mut Doc) -> Result<Option<String>, String>) -> Result<Option<String>, String> {
+    for _ in 0..crate::vault::NOTE_TRIES {
+        let (read, text) = read_state(vault)?;
+        let mut doc = Doc::parse(&text);
+        let said = change(&mut doc)?;
+        let new = doc.render();
+        if new == text {
+            return Ok(said);
+        }
+        match replace_checked(vault, read.as_deref(), &new)? {
+            crate::vault::BytesWrite::Written => return Ok(said),
+            crate::vault::BytesWrite::Changed { copy } => {
+                if let Some(copy) = copy {
+                    tracing::warn!("the .gitignore was changed by two programs at once; a version of one is kept as {}", vault.join(copy).display());
+                }
+            }
+        }
     }
-    write_raw(vault, &text)
+    Err("The .gitignore was changed by another program again and again. Nothing was saved; try again.".into())
+}
+
+/// Write a document as the file's content (for the tests of what a document renders to).
+#[cfg(test)]
+pub fn write(vault: &Path, doc: &Doc) -> Result<(), String> {
+    edit(vault, |d| {
+        *d = doc.clone();
+        Ok(None)
+    })
+    .map(|_| ())
 }
 
 /// Put Shale's block with these rules into the vault's `.gitignore` when the file has none yet (SYNC-089): the
 /// vault is turning git sync on. True: the file changed. A block that is there is left as the person has it.
 pub fn apply_defaults(vault: &Path, rules: &[DefaultRule]) -> Result<bool, String> {
-    let mut doc = read(vault)?;
-    if doc.block().is_some() {
-        return Ok(false);
-    }
-    doc.ensure_block(rules);
-    write(vault, &doc)?;
-    Ok(true)
+    let mut applied = false;
+    edit(vault, |doc| {
+        applied = doc.block().is_none();
+        if applied {
+            doc.ensure_block(rules);
+        }
+        Ok(None)
+    })?;
+    Ok(applied)
 }
 
 /// The default rules a document's block lacks (a changed people folder, a new default).

@@ -509,8 +509,33 @@ impl Validate for ChatRoom {
     }
 }
 
+/// The most parts one room list may come in (EXT-309).
+pub const MAX_ROOM_PARTS: u32 = 256;
+/// The most rooms one list holds when its parts are put together; the host throws away a list that grows past it (EXT-309).
+pub const MAX_LIST_ROOMS: usize = 100_000;
+
+/// Which part of a room list a `chat/rooms` notification is (EXT-309): `index` counts from 0, `of` is the number of parts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChatRoomsPart {
+    pub index: u32,
+    pub of: u32,
+}
+
+impl Validate for ChatRoomsPart {
+    fn validate(&self) -> Result<(), ValidationError> {
+        if self.of < 2 || self.of > MAX_ROOM_PARTS {
+            return Err(fail("chat.rooms.part.of", format!("is not a number of parts from 2 to {MAX_ROOM_PARTS}")));
+        }
+        if self.index >= self.of {
+            return Err(fail("chat.rooms.part.index", "is not less than the number of parts"));
+        }
+        Ok(())
+    }
+}
+
 /// The `chat/rooms` notification (add-on to host): the room list, or a change of it. `reset` means `rooms` is the whole list (also when a room is gone);
-/// otherwise each room is an upsert by id.
+/// otherwise each room is an upsert by id. A list that does not fit in one line comes in `part`s (EXT-309): the first has `reset` true, the others
+/// false, in order; the host puts them together and shows the list only when the last part is there. A list without `part` is whole, as it always was.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ChatRooms {
     pub account: String,
@@ -518,12 +543,20 @@ pub struct ChatRooms {
     pub reset: bool,
     #[serde(default)]
     pub rooms: Vec<ChatRoom>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub part: Option<ChatRoomsPart>,
 }
 
 impl Validate for ChatRooms {
     fn validate(&self) -> Result<(), ValidationError> {
         check_id("chat.rooms.account", &self.account)?;
         check_len("chat.rooms.rooms", self.rooms.len(), MAX_ENTRIES)?;
+        if let Some(part) = &self.part {
+            part.validate()?;
+            if self.reset != (part.index == 0) {
+                return Err(fail("chat.rooms.reset", "is true for the first part and for no other"));
+            }
+        }
         self.rooms.iter().try_for_each(Validate::validate)
     }
 }

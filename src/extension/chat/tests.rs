@@ -179,6 +179,136 @@ fn ext_163_the_room_list_comes_as_a_reset_and_then_as_upserts() {
     assert!(matches!(&got[..], [ChatUpdate::Rooms(d)] if matches!(&d[..], [RoomDiff::Upsert(r)] if r.name == "Cooking club")), "{got:?}");
 }
 
+// spec: EXT-309
+#[test]
+fn ext_309_a_room_list_in_parts_reaches_the_window_whole_at_its_last_part_and_never_with_a_room_missing() {
+    // take out `self.rooms(rooms, &mut out)` for a part in `RoomsParts::feed` (or the `feed` call in `Rig::pump`): the parts reach the inbox one by one and the first poll shows a short list
+    use shale_source_protocol::{ChatRoom, ChatRoomSummary, ChatRooms, ChatRoomsPart, CHAT_ROOMS};
+    let rig = Rig::new("rooms-parts");
+    let mut source = rig.source("m1");
+    wait_for("the account to be open", || {
+        rig.pump();
+        source.poll();
+        source.is_open()
+    });
+    rig.emit_rooms("m1", true, &[("!old1:x", "Old one"), ("!old2:x", "Old two")]);
+    collect(&rig, &mut source, "the old list", |u| u.iter().any(|u| matches!(u, ChatUpdate::Rooms(_))));
+    let room = |id: &str| ChatRoom::new("m1", id, id, None, 3, ChatRoomSummary::default());
+    let part = |index: u32, ids: &[&str]| (CHAT_ROOMS, serde_json::to_value(ChatRooms { account: "m1".into(), reset: index == 0, rooms: ids.iter().map(|i| room(i)).collect(), part: Some(ChatRoomsPart { index, of: 3 }) }).expect("part"));
+    // the first two parts, and then a notice that is passed on at once: when it is there, the parts before it were drained
+    rig.emit(vec![part(0, &["!a:x", "!b:x"]), part(1, &["!c:x"]), (shale_source_protocol::CHAT_UPDATE, json!({"account": "m1", "notice": serde_json::to_value(ChatNotice::Error { message: "between".into() }).unwrap()}))]);
+    let got = collect(&rig, &mut source, "the notice between the parts", |u| u.iter().any(|u| matches!(u, ChatUpdate::Error(_))));
+    assert!(!got.iter().any(|u| matches!(u, ChatUpdate::Rooms(_))), "no list yet, so the old one stays whole in the window: {got:?}");
+    rig.emit(vec![part(2, &["!d:x"])]);
+    let got = collect(&rig, &mut source, "the whole list", |u| u.iter().any(|u| matches!(u, ChatUpdate::Rooms(_))));
+    let lists: Vec<&Vec<RoomDiff>> = got.iter().filter_map(|u| if let ChatUpdate::Rooms(d) = u { Some(d) } else { None }).collect();
+    let [diffs] = &lists[..] else { panic!("one update: {lists:?}") };
+    let [RoomDiff::Reset(list)] = &diffs[..] else { panic!("one reset: {diffs:?}") };
+    assert_eq!(list.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), ["!a:x", "!b:x", "!c:x", "!d:x"], "in order, and the old rooms are gone");
+}
+
+/// A room that fails the checks of the host (its topic is too long), so that the whole message it is in is refused.
+fn bad_room(id: &str) -> shale_source_protocol::ChatRoom {
+    let summary = shale_source_protocol::ChatRoomSummary { topic: "x".repeat(5000), ..shale_source_protocol::ChatRoomSummary::default() };
+    shale_source_protocol::ChatRoom::new("m1", id, id, None, 0, summary)
+}
+
+/// What the fake sends: a `chat/rooms` message of `m1`, with `part` or without.
+fn rooms_message(reset: bool, part: Option<(u32, u32)>, rooms: Vec<shale_source_protocol::ChatRoom>) -> (&'static str, Value) {
+    let part = part.map(|(index, of)| shale_source_protocol::ChatRoomsPart { index, of });
+    (shale_source_protocol::CHAT_ROOMS, serde_json::to_value(shale_source_protocol::ChatRooms { account: "m1".into(), reset, rooms, part }).expect("rooms"))
+}
+
+fn marker(text: &str) -> (&'static str, Value) {
+    (CHAT_UPDATE, json!({"account": "m1", "notice": serde_json::to_value(ChatNotice::Error { message: text.into() }).unwrap()}))
+}
+
+/// How many of the errors in `updates` are the words about a list that did not arrive whole.
+fn told_not_whole(updates: &[ChatUpdate]) -> usize {
+    updates.iter().filter(|u| matches!(u, ChatUpdate::Error(m) if m.contains("did not arrive whole"))).count()
+}
+
+/// The rig with an open account `m1` that shows the list `!old:x`.
+fn rig_with_old_list(tag: &str) -> (Rig, super::source::ProtocolChatSource) {
+    let rig = Rig::new(tag);
+    let mut source = rig.source("m1");
+    wait_for("the account to be open", || {
+        rig.pump();
+        source.poll();
+        source.is_open()
+    });
+    rig.emit_rooms("m1", true, &[("!old:x", "Old")]);
+    collect(&rig, &mut source, "the old list", |u| u.iter().any(|u| matches!(u, ChatUpdate::Rooms(_))));
+    (rig, source)
+}
+
+// spec: EXT-309
+#[test]
+fn ext_309_a_last_part_that_the_host_refuses_leaves_the_old_list_and_is_told_once_and_a_whole_list_ends_it() {
+    // take out the `self.lose_rooms(rooms_of)` of the `Err` arm of `Host::on_message`: the last part is gone and nothing is said
+    let (rig, mut source) = rig_with_old_list("rooms-refused-last");
+    let good = |i: &str| shale_source_protocol::ChatRoom::new("m1", i, i, None, 0, shale_source_protocol::ChatRoomSummary::default());
+    rig.emit(vec![rooms_message(true, Some((0, 2)), vec![good("!a:x")]), rooms_message(false, Some((1, 2)), vec![bad_room("!b:x")]), marker("one")]);
+    let got = collect(&rig, &mut source, "the words", |u| told_not_whole(u) >= 1 && u.iter().any(|u| matches!(u, ChatUpdate::Error(m) if m == "one")));
+    assert_eq!(told_not_whole(&got), 1);
+    assert!(!got.iter().any(|u| matches!(u, ChatUpdate::Rooms(_))), "the old list stays: {got:?}");
+    // a second refused list is not told again
+    rig.emit(vec![rooms_message(true, None, vec![bad_room("!c:x")]), marker("two")]);
+    let got = collect(&rig, &mut source, "the second marker", |u| u.iter().any(|u| matches!(u, ChatUpdate::Error(m) if m == "two")));
+    assert_eq!(told_not_whole(&got), 0, "told once");
+    // a whole list arrives and ends it; a later refusal is told again
+    rig.emit(vec![rooms_message(true, None, vec![good("!new:x")])]);
+    collect(&rig, &mut source, "the new list", |u| u.iter().any(|u| matches!(u, ChatUpdate::Rooms(_))));
+    rig.emit(vec![rooms_message(true, None, vec![bad_room("!d:x")]), marker("three")]);
+    let got = collect(&rig, &mut source, "the third marker", |u| u.iter().any(|u| matches!(u, ChatUpdate::Error(m) if m == "three")));
+    assert_eq!(told_not_whole(&got), 1, "told again");
+}
+
+// spec: EXT-309
+#[test]
+fn ext_309_a_whole_list_in_one_message_with_one_bad_room_is_refused_the_old_list_stays_and_the_person_is_told() {
+    // take out the `self.lose_rooms(rooms_of)` of the `Err` arm of `Host::on_message`
+    let (rig, mut source) = rig_with_old_list("rooms-refused-whole");
+    let good = shale_source_protocol::ChatRoom::new("m1", "!a:x", "A", None, 0, shale_source_protocol::ChatRoomSummary::default());
+    rig.emit(vec![rooms_message(true, None, vec![good, bad_room("!b:x")]), marker("one")]);
+    let got = collect(&rig, &mut source, "the words", |u| u.iter().any(|u| matches!(u, ChatUpdate::Error(m) if m == "one")) && told_not_whole(u) >= 1);
+    assert_eq!(told_not_whole(&got), 1);
+    assert!(!got.iter().any(|u| matches!(u, ChatUpdate::Rooms(_))), "{got:?}");
+}
+
+// spec: EXT-309
+#[test]
+fn ext_309_a_room_message_that_finds_the_queue_full_is_told() {
+    // take out the `self.lose_rooms(rooms_of)` after `queue.len() >= MAX_INCOMING` in `Host::on_message`
+    let (rig, mut source) = rig_with_old_list("rooms-queue-full");
+    // more notices than the host keeps waiting, with nobody draining: the room message after them finds the queue full
+    // (in batches, so that no request of the test is longer than one line)
+    for _ in 0..5 {
+        rig.emit((0..2_000).map(|_| marker("f")).collect());
+    }
+    rig.emit(vec![marker("f"), rooms_message(true, None, vec![shale_source_protocol::ChatRoom::new("m1", "!a:x", "A", None, 0, shale_source_protocol::ChatRoomSummary::default())])]);
+    let got = collect(&rig, &mut source, "the words", |u| told_not_whole(u) >= 1);
+    assert_eq!(told_not_whole(&got), 1);
+    assert!(!got.iter().any(|u| matches!(u, ChatUpdate::Rooms(_))), "the list that was dropped is not shown");
+}
+
+// spec: EXT-309
+#[test]
+fn ext_309_a_dropped_room_message_of_an_unknown_account_is_not_remembered_and_a_dropped_message_that_is_no_room_list_tells_nothing() {
+    // take out the `filter(|a| accounts.contains(*a))` in `rooms_account` for the first check, the `n.method != CHAT_ROOMS` test for the second
+    let rig = Rig::new("rooms-dropped-unknown");
+    rig.host.allow_account("m1");
+    let stranger = (shale_source_protocol::CHAT_ROOMS, json!({"account": "stranger", "reset": true, "rooms": [], "part": {"index": 0, "of": 1}}));
+    let no_account = (shale_source_protocol::CHAT_ROOMS, json!({"reset": true, "rooms": 5}));
+    let not_rooms = (CHAT_UPDATE, json!({"account": "m1", "notice": {"notice": "error"}}));
+    rig.emit(vec![stranger, no_account, not_rooms]);
+    assert!(rig.host.take_dropped_rooms().is_empty());
+    // a known account is remembered, once, and taken once
+    rig.emit(vec![rooms_message(true, None, vec![bad_room("!b:x")])]);
+    assert_eq!(rig.host.take_dropped_rooms(), ["m1".to_string()].into_iter().collect::<HashSet<_>>());
+    assert!(rig.host.take_dropped_rooms().is_empty());
+}
+
 // spec: EXT-165
 #[test]
 fn ext_165_the_notices_of_the_add_on_reach_the_window_and_an_unknown_one_does_not_stop_the_rest() {
@@ -863,7 +993,7 @@ fn ext_164_the_host_admits_the_chat_notifications_and_requests_and_refuses_what_
         i.payload = None;
     }
     assert!(matches!(check(Message::notification(methods::CHANGES, &plain), &known), Ok(Checked::Incoming(Incoming::Changes(_)))));
-    let rooms = shale_source_protocol::ChatRooms { account: "m1".into(), reset: true, rooms: vec![] };
+    let rooms = shale_source_protocol::ChatRooms { account: "m1".into(), reset: true, rooms: vec![], part: None };
     assert!(matches!(check(Message::notification(shale_source_protocol::CHAT_ROOMS, &rooms), &known), Ok(Checked::Incoming(Incoming::ChatRooms(_)))));
     assert!(check(Message::notification(shale_source_protocol::CHAT_ROOMS, shale_source_protocol::ChatRooms { account: "other".into(), ..rooms }), &known).is_err(), "an account the host never saw");
     let note = ChatNotification { account: "m1".into(), notice: ChatNotice::Queued { room: "!r:x".into() }, connection: None };

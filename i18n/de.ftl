@@ -490,6 +490,7 @@ search-show-in-graph = Graph
 search-show-in-graph-tip = Zeigt diese Suche in einer Graph-Ansicht
 graph-view-save-failed = Die Graph-Ansicht „{ $name }“ konnte nicht gespeichert werden: { $why }
 graph-view-forget-failed = Die gespeicherte Graph-Ansicht konnte nicht gelöscht werden: { $why }
+graph-view-kept = Die Graph-Ansicht „{ $name }“ wurde zwischenzeitlich woanders geändert. Deine wurde gespeichert; die andere Version bleibt als { $copies } erhalten.
 
 # Einstellungen: der Reiter Graph (LINK-065, LINK-066)
 settings-graph-colours = Farben der Notiztypen
@@ -770,6 +771,11 @@ forge-picker-hint = Repository suchen
 forge-addon-missing = Die Forge-Ansichten brauchen das Add-on { $name }, das nicht installiert ist.
 forge-addon-off = Die Forge-Ansichten brauchen das Add-on { $name }, das ausgeschaltet ist.
 
+# Die Einstellungsdatei (config.toml), von einem anderen Programm geändert (CFG-095, #1534).
+settings-file-won = Die Einstellungsdatei wurde von einem anderen Programm gleichzeitig mit diesen Einstellungen geändert: { $names }. Der Wert aus der Datei gilt.
+settings-file-kept = Eine andere Fassung der Einstellungsdatei ist als { $path } gesichert.
+settings-file-tab-changed = Die Datei wurde von einem anderen Programm geändert. Speichern ersetzt ihren Text; diese Fassung wird vorher als Kopie neben der Datei gesichert.
+
 # Das Fenster nach einem Absturz und was der nächste Start sagt (#1451).
 crash-title = Shale ist abgestürzt
 crash-intro = Shale musste wegen eines Fehlers im Programm anhalten.
@@ -806,6 +812,8 @@ crash-try-again = Noch einmal versuchen
 crash-quit = Beenden
 crash-unclean = Shale wurde beim letzten Mal nicht ordentlich beendet. Ein Grund ist nicht bekannt: Das System kann es beendet haben, zum Beispiel weil der Speicher voll war.
 crash-old-running-maybe = Ein Shale hält deine Notizen noch fest, vielleicht das abgestürzte, das nicht beendet ist. Darum startet kein zweites Shale: zwei davon auf einem Vault könnten ihn beschädigen. Beende das alte im Task-Manager oder im Systemmonitor oder starte den Computer neu, dann versuche es noch einmal.
+update-old-running = Das alte Shale ist nach dem Update nicht beendet. Es hält deine Notizen noch fest, darum startet kein zweites Shale: zwei davon auf einem Vault könnten ihn beschädigen. Beende das alte im Task-Manager oder im Systemmonitor oder starte den Computer neu, dann versuche es noch einmal.
+update-old-running-maybe = Ein Shale hält deine Notizen noch fest, vielleicht das alte, das nach dem Update nicht beendet ist. Darum startet kein zweites Shale: zwei davon auf einem Vault könnten ihn beschädigen. Beende das alte im Task-Manager oder im Systemmonitor oder starte den Computer neu, dann versuche es noch einmal.
 crash-exec-failed = Das alte Shale ist beendet, aber Shale konnte sich nicht selbst neu starten: { $why }. Bitte starte Shale von Hand.
 job-failed-search = Die Suche ist wegen eines Fehlers in Shale fehlgeschlagen.
 job-failed-chat-accounts = Ein Befehl für ein Chat-Konto ist wegen eines Fehlers in Shale fehlgeschlagen.

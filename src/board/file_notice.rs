@@ -40,7 +40,9 @@ fn number(query: &str) -> u64 {
 pub fn marked(root: &Path, rel: &Path, board: &Board) -> Vec<bool> {
     let terms: Vec<bool> = board.lanes.iter().map(|l| has_file_term(l.query())).collect();
     let path = file_of(root);
-    let mut seen: HashMap<String, u64> = crate::fsutil::read_to_string(&path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+    // the bytes that were read: the file is replaced only if it still holds them (#1433); `None`: there was no file, or it could not be read
+    let read = crate::fsutil::read(&path).ok();
+    let mut seen: HashMap<String, u64> = read.as_deref().and_then(|b| serde_json::from_slice(b).ok()).unwrap_or_default();
     let mut changed = false;
     let key = |name: &str| format!("{}\u{1}{}", crate::vault::rel_to_string(rel), name);
     let marks = board
@@ -73,10 +75,11 @@ pub fn marked(root: &Path, rel: &Path, board: &Board) -> Vec<bool> {
             // folder is inside the vault, else from the folder itself (SEC-056)
             let dir = path.parent().unwrap_or(Path::new(""));
             let base = if path.starts_with(root) { root } else { dir };
-            // (a note kept only to say what changed: when it cannot be written, the notice shows again next time)
-            if crate::fsutil::ensure_no_links(base, &path).is_ok() {
+            // (a note kept only to say what changed: when it cannot be written, or another program saved it meanwhile, it is left and the notice shows again next
+            // time; one try, #1433)
+            if let (true, Ok(name)) = (crate::fsutil::ensure_no_links(base, &path).is_ok(), path.strip_prefix(base)) {
                 let _ = std::fs::create_dir_all(dir);
-                let _ = crate::fsutil::write_atomic_in(base, &path, text.as_bytes());
+                let _ = crate::vault::write_file_bytes(base, name, read.as_deref(), text.as_bytes());
             }
         }
     }
@@ -139,5 +142,26 @@ mod tests {
         std::os::unix::fs::symlink(&*outside, d.join(".shale")).unwrap();
         marked(&d, rel, &first);
         assert!(!outside.join("board-file-terms.json").exists(), "nothing is written behind a linked folder");
+    }
+    // spec: DATA-032, QUERY-040
+    #[test]
+    fn data_032_a_notice_note_that_another_program_saves_meanwhile_is_left_as_it_saved_it() {
+        use crate::vault::race_tests::{hidden_in, saves, their_moments};
+        for plain in [false, true] {
+            let d = test_dir::TestDir::new(&format!("board-file-notice-race-{plain}"));
+            let rel = Path::new("Boards/Work.md");
+            assert_eq!(marked(&d, rel, &board(&["file:plan"])), [true]);
+            let folder = file_of(&d).parent().unwrap().to_path_buf();
+            if !plain && !shale_fsio::exchange_supported(&folder) {
+                continue;
+            }
+            // the query is saved again: the lane is let go, which changes the note; another program saves it in that moment
+            // the break: in `marked` replace the `write_file_bytes(...)` call by `crate::fsutil::write_atomic_in(base, &path, text.as_bytes())` (the unchecked write): their text is overwritten
+            let armed = their_moments(&file_of(&d), &[saves("{\"theirs\":1}")], plain, 0);
+            assert_eq!(marked(&d, rel, &board(&["file:plan AND x:y"])), [false], "the answer does not depend on the write");
+            drop(armed);
+            assert_eq!(std::fs::read_to_string(file_of(&d)).unwrap(), "{\"theirs\":1}", "left as it was saved, plain {plain}");
+            assert!(hidden_in(&folder).is_empty());
+        }
     }
 }

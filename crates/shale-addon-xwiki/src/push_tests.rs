@@ -625,6 +625,22 @@ fn xwiki_041_the_mode_files_writes_the_pages_and_their_attachments_into_the_outp
     assert_eq!(std::fs::read_dir(&d.output).unwrap().count(), 0);
 }
 
+// spec: EXT-203, EXT-133
+#[test]
+fn ext_203_the_answer_of_sink_push_is_cleaned_before_the_helper_gives_it_so_a_long_export_list_fits() {
+    let mut w = world("xwiki-push-fits");
+    for i in 0..2100 {
+        w.host.note(&format!("N{i}.md"), &text_doc("T", "t"));
+    }
+    let p = w.params(true, SinkMode::Files);
+    // the break: give `sink::push` the result of `export::run` and `result::of` without `.cleaned()`: the list then has 2100 lines
+    let r = push(&mut w.host, &p);
+    assert_eq!(r.lines.len(), shale_source_protocol::MAX_LINES);
+    assert_eq!(r.lines[0].text, "101 more lines are not shown: 101 others");
+    assert!(r.summary.starts_with("2100 page(s)"), "{}", r.summary);
+    assert_eq!(count(&r, "pages"), 2100);
+}
+
 // spec: XWIKI-049, EXT-135
 #[test]
 fn xwiki_049_with_a_cookie_login_the_writes_carry_the_form_token_and_the_helper_never_sets_a_login_header_itself() {

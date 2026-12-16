@@ -30,6 +30,7 @@ pub mod session;
 
 pub mod accounts_file;
 pub mod redirects;
+pub mod rooms_parts;
 pub mod usage;
 
 mod backend;
@@ -37,6 +38,8 @@ mod backend;
 mod env_tests;
 pub(crate) mod map;
 pub(crate) mod migrate;
+#[cfg(test)]
+mod rooms_parts_tests;
 mod source;
 #[cfg(test)]
 pub(crate) mod testkit;

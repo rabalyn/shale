@@ -150,6 +150,7 @@ a number of hours (0: not regularly), then the fields the add-on asks for. A fie
   [[Background work]]). A result is told on the account ("The last sync finished", or why it failed). A first sync that would fetch a lot
   asks "Go on?" and fetches only after your yes. A sync belongs to the vault it was started in: when you open another vault (or change the
   addons folder) while it runs, it is stopped, writes nothing into the other vault, and runs again in its own vault later.
+  An add-on does one sync (or cleanup) at a time: when you press **Sync now** on a second account while another one of the same add-on is syncing, the second row says "Waiting for another sync of this add-on to end" (**Cancel sync** takes it out) and it starts when the first has ended; a sync that waits is dropped when you open another vault.
 - **Which computer syncs**: an add-on syncs in a vault only on one computer, so two computers do not write the same notes. The first account
   you add makes this computer the one (the name is kept in `.shale/addon-sync.json` in the vault, which travels with it); on another
   computer the line under the accounts says so and **Sync on this computer** takes over. On that computer an account syncs when Shale

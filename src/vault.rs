@@ -587,9 +587,14 @@ pub fn encode_note(text: &str, form: Option<NoteForm>) -> io::Result<std::borrow
 //   a file and writes it back changed, through the byte core `replace_file_bytes`: the files of a merge conflict (`gitsync/cycle.rs`), the files with
 //   conflict markers that a pull shelved (`git/incoming.rs`), the contacts run (`contacts/engine.rs`), the layout note (`addons/layout_note/write.rs`),
 //   canvases and drawings (`rewrite_canvas`, `rewrite_drawing`), the scrub of purged text (`git/purge.rs`) and the after-create properties
-//   (`sinks/new_note.rs`); a writer of a note compares with the bytes it read and writes `encode_note(text, form)` with the form of that read, so a byte
-//   order mark or an encoding stays (#1479); the copies in the trash (`chat/archive/purge.rs`: `read_note_bytes`, `encode_note` with the form of that read, then
-//   `write_atomic_in`) are no checked write: a copy of a note is made, no note is replaced, and the mark or the encoding of the bytes read still stays;
+//   (`sinks/new_note.rs`) and the scrub of the copies in the trash (`chat/archive/purge.rs`, #1479); a writer of a note compares with the bytes it read and writes
+//   `encode_note(text, form)` with the form of that read, so a byte order mark or an encoding stays (#1479); since #1433 the same holds for the other files that are read
+//   and written back (`write_file_bytes` for a file that was not there): local calendar files (`calendar/store.rs`), the vault settings (`vault_state.rs`), the formula SVG
+//   after a rename (`follow_formulas`) and in the formula dialog (`formula_builder/open.rs`, no retry), the repeated import (`import/save_again.rs`), `.gitignore` and its
+//   raw editor (`git/ignore.rs`), `.gitattributes` (`git/lfs.rs`), the template sets (`pdf/tex/sets.rs`), the origin record (`dms/origin.rs`), the trash manifest
+//   (`trash.rs`), the board notice (`board/file_notice.rs`) and `known_hosts` (`git/host/hostkey.rs`); the state of a sink (`sinks/writeback.rs`, a conflict copy first), its status (read, merged and replaced as one checked step), the details of the setup (only the fields
+//   that were touched) and the graph views (`graph/views.rs`, a conflict copy first, a newer Shale's file never written); left on purpose: `import/tagwords.rs` (learned anew, derives nothing from the file), `autostart.rs` (Shale's own entry, written on the
+//   person's click), the site export, caches and other data of Shale's own;
 // - read with `read_to_string`, so a non-UTF-8 note fails before anything is written (safe): the add-on migrations that read notes as text;
 // - bytes copied as they are, never re-encoded: git merge and conflict copies (`gitsync/cycle.rs`), `addons/migrate_*` (files moved), history restore of a
 //   deleted note (the blob's own bytes, a new file at a free name), the trash;
@@ -647,6 +652,22 @@ pub fn replace_file_bytes(root: &Path, rel: &Path, read: &[u8], bytes: &[u8]) ->
         fsutil::Replaced::Done => Ok(BytesWrite::Written),
         replaced => Ok(BytesWrite::Changed { copy: settle_replaced(root, rel, &abs, replaced, bytes)? }),
     }
+}
+
+/// [`replace_file_bytes`] for a caller that also looked at a file that **was not there** (#1433): `read` is `Some(bytes)` for a file that held them (the
+/// same as [`replace_file_bytes`]: a file deleted meanwhile is an error of kind `NotFound`, not made again) and `None` for a file that was not there
+/// when it was looked at: it is made only if it is still not there (`fsutil::replace_if_unchanged_in` with no expected bytes, a rename that never
+/// replaces), else the answer is [`BytesWrite::Changed`], with the conflict copy that [`settle_replaced`] made of a version that came out of it. It makes no
+/// folder; a path that is no vault path (`..`, a root) is an error.
+pub fn write_file_bytes(root: &Path, rel: &Path, read: Option<&[u8]>, bytes: &[u8]) -> io::Result<BytesWrite> {
+    let Some(read) = read else {
+        let abs = abs_checked_in(root, rel)?;
+        return match fsutil::replace_if_unchanged_in(root, &abs, None, bytes)? {
+            fsutil::Replaced::Done => Ok(BytesWrite::Written),
+            replaced => Ok(BytesWrite::Changed { copy: settle_replaced(root, rel, &abs, replaced, bytes)? }),
+        };
+    };
+    replace_file_bytes(root, rel, read, bytes)
 }
 
 /// Where the version of another program is kept hidden after a checked replace that did not end `Done` (nothing otherwise).
@@ -2961,7 +2982,7 @@ impl Vault {
         let mut failed = std::mem::take(&mut self.failed_rewrites);
         for (svg, old_note, new_note) in plan {
             // nothing is touched of a file that is not what the index says
-            let bytes = match self.formula_with_source(&svg, &old_note, &new_note) {
+            let (read, bytes) = match self.formula_with_source(&svg, &old_note, &new_note) {
                 Ok(b) => b,
                 Err(e) => {
                     done.formula_failures.push((svg, e));
@@ -2988,24 +3009,39 @@ impl Vault {
                 }
                 failed.append(&mut self.failed_rewrites);
             }
-            match fsutil::write_atomic_in(&self.root, &self.abs(&at), &bytes) {
+            match self.write_formula(&at, (&old_note, &new_note), read, bytes) {
                 Ok(()) => done.formulas.push(at),
-                Err(e) => done.formula_failures.push((at, format!("could not be written: {e}"))),
+                Err(e) => done.formula_failures.push((at, e)),
             }
         }
         self.failed_rewrites = failed;
         self.rescan();
     }
 
-    /// The bytes of the formula SVG at `rel` with `source=` set to the note `new`, when the file
-    /// still names the note `old`.
-    fn formula_with_source(&self, rel: &Path, old: &Path, new: &Path) -> Result<Vec<u8>, String> {
+    /// Replace the formula SVG at `at` (after the relocation) with `bytes` only if it still holds `read`, the bytes `bytes` were made from (#1433). When another
+    /// program saved it meanwhile its version stays, it is read again **at the new path** and checked again (it must still be a formula SVG of the note `notes.0`), and
+    /// `source=` is applied to the new bytes, at most `NOTE_TRIES` times in all. Changed to something else, deleted, or out of tries: an error (a line of
+    /// `formula_failures`), and the file stays as it is.
+    fn write_formula(&self, at: &Path, notes: (&Path, &Path), mut read: Vec<u8>, mut bytes: Vec<u8>) -> Result<(), String> {
+        for _ in 0..NOTE_TRIES {
+            match replace_file_bytes(&self.root, at, &read, &bytes) {
+                Ok(BytesWrite::Written) => return Ok(()),
+                Ok(BytesWrite::Changed { .. }) => (read, bytes) = self.formula_with_source(at, notes.0, notes.1)?,
+                Err(e) => return Err(format!("could not be written: {e}")),
+            }
+        }
+        Err("was changed by another program again and again, so it was left as it is".into())
+    }
+
+    /// The bytes of the formula SVG at `rel` as they were read, and with `source=` set to the note `new`, when the file still names the note `old`.
+    fn formula_with_source(&self, rel: &Path, old: &Path, new: &Path) -> Result<(Vec<u8>, Vec<u8>), String> {
         let bytes = fsutil::read(self.abs(rel)).map_err(|e| format!("could not be read: {e}"))?;
         let Some(f) = crate::math::svg::read(&bytes) else { return Err("is not a formula SVG any more, so it was left as it is".into()) };
         if f.source != rel_to_string(old) {
             return Err("was changed by another program meanwhile, so it was left as it is".into());
         }
-        crate::math::svg::with_source(&bytes, &rel_to_string(new)).ok_or_else(|| "holds no source= that could be changed".to_string())
+        let new_bytes = crate::math::svg::with_source(&bytes, &rel_to_string(new)).ok_or_else(|| "holds no source= that could be changed".to_string())?;
+        Ok((bytes, new_bytes))
     }
 
     /// Point every link to the file `from` at `to`, a copy of it that is in the vault already (ADDON-033): the links
