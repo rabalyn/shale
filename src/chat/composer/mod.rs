@@ -346,9 +346,29 @@ impl Composer {
         self.pending.extend(bar::Button::of_action(action));
     }
 
-    /// Forget the drafts of an account that is gone.
+    /// Forget the drafts of an account that is gone: the person ended it (CHAT-575).
     pub fn forget_account(&mut self, account: &str) {
         self.drafts.retain(|c, _| c.chat.account != account);
+    }
+
+    /// The boxes of an account with text in them that is not only white space (CHAT-575).
+    pub fn boxes_with_text(&self, account: &str) -> Vec<BoxRef> {
+        self.drafts.iter().filter(|(b, d)| b.chat.account == account && !d.text.trim().is_empty()).map(|(b, _)| b.clone()).collect()
+    }
+
+    /// The same Matrix user signed in again under a new id: the drafts of the old id, thread boxes too, move to the new one (CHAT-575). What the new id's box
+    /// already holds stays, the old text goes in front of it.
+    pub fn rename_account(&mut self, old: &str, new: &str) {
+        let moving: Vec<BoxRef> = self.drafts.keys().filter(|b| b.chat.account == old).cloned().collect();
+        for from in moving {
+            let Some(draft) = self.drafts.remove(&from) else { continue };
+            let to = BoxRef { chat: ChatRef { account: new.into(), room: from.chat.room }, thread: from.thread };
+            if self.drafts.get(&to).is_some_and(|d| !d.text.trim().is_empty()) {
+                self.put_back(&to, &draft.text);
+            } else {
+                self.drafts.insert(to, draft);
+            }
+        }
     }
 }
 

@@ -297,6 +297,15 @@ impl Files {
         Some(p.cand.rel.clone())
     }
 
+    /// The names of the files of an account that the account's client was not given yet (CHAT-575): the ones that wait for their question, the ones of a send that
+    /// is not confirmed whole, and the uploads that are not given. Their bytes are not kept, so these are lost when the account is gone.
+    pub fn unsent_names(&self, account: &str) -> Vec<String> {
+        let asking = self.asking.iter().filter(|p| p.chat.account == account).map(|p| p.cand.name.clone());
+        let sessions = self.sessions.values().filter(|s| s.chat.account == account).flat_map(|s| s.confirmed.iter().map(|(c, _)| c.name.clone()));
+        let uploads = self.uploads.iter().filter(|u| u.chat.account == account && !u.is_given()).map(|u| u.name.clone());
+        asking.chain(sessions).chain(uploads).collect()
+    }
+
     /// Drop the files of an account that is gone.
     pub fn forget_account(&mut self, account: &str) {
         self.asking.retain(|p| p.chat.account != account);

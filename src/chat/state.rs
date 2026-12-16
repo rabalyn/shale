@@ -20,6 +20,7 @@ const NOT_STARTED: &str = "The Matrix client is not started in this window";
 
 pub mod files;
 mod undelivered;
+pub mod waiting;
 
 /// The note under the accounts of Settings when the Matrix add-on cannot be used, with the button that opens the add-on's page (EXT-186, EXT-187).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -155,6 +156,8 @@ pub struct ChatState {
     pub(crate) in_flight: usize,
     /// the messages that could not leave when the session ended, kept in a plain owner-only file (CHAT-565)
     pub(crate) undelivered: super::undelivered::Undelivered,
+    /// messages that wait for their account, and the question of an act that would delete something (CHAT-575)
+    pub waiting: waiting::Waiting,
     /// the moment (of `scheduler::now`) by which the window has to be gone after "Send now" was answered: the one time budget of the leaving (CHAT-509)
     pub(crate) leave_by: Option<std::time::Instant>,
     /// the question that closing the window asks while messages are held (CHAT-509)
@@ -225,6 +228,7 @@ impl ChatState {
             receipts: Default::default(),
             in_flight: 0,
             undelivered: super::undelivered::Undelivered::none(),
+            waiting: Default::default(),
             leave_by: None,
             quit: Default::default(),
             receipt_drawn: false,
@@ -336,19 +340,19 @@ impl ChatState {
 
     /// Make the runtimes match the settings: a new entry gets its source, a removed one is dropped
     /// with its source (the fake source's thread ends), and the order is the settings' (CHAT-104).
+    /// An account that is not in the list any more loses nothing it holds (CHAT-575): the list also shrinks when the settings file is edited, damaged, rolled back
+    /// or synced. Only the person's own removal deletes (`account_removed`).
     pub fn sync_accounts(&mut self, entries: &[ChatAccountEntry]) {
-        for gone in self.accounts.iter().filter(|a| !entries.iter().any(|e| e.id == a.entry.id)) {
-            self.media.forget_account(&gone.entry.id);
-            self.composer.forget_account(&gone.entry.id);
-            self.receipts.forget_account(&gone.entry.id);
-            self.files.forget_account(&gone.entry.id);
-            // (not deleted: only the person's own act does that, `account_removed`; a replaced list of accounts is none)
-            self.undelivered.account_gone(&gone.entry.id);
-            // a sign-out or the removal of an account discards its held messages, and says so (CHAT-509)
-            let n = self.hold.discard_account(&gone.entry.id);
-            if n > 0 {
-                self.messages.push(format!("{n} held {} for {} {} discarded.", if n == 1 { "message" } else { "messages" }, gone.entry.user_id, if n == 1 { "was" } else { "were" }));
-            }
+        let gone: Vec<String> = self.accounts.iter().filter(|a| !entries.iter().any(|e| e.id == a.entry.id)).map(|a| a.entry.id.clone()).collect();
+        for id in &gone {
+            self.media.forget_account(id);
+            self.receipts.forget_account(id);
+            self.drop_out(id);
+            self.files.forget_account(id);
+        }
+        // (the question about an account that is not listed any more is over: nothing is deleted)
+        if self.waiting.removal.as_ref().is_some_and(|r| !entries.iter().any(|e| e.id == r.account)) {
+            self.waiting.removal = None;
         }
         self.accounts.retain(|a| entries.iter().any(|e| e.id == a.entry.id));
         for e in entries {
@@ -361,6 +365,8 @@ impl ChatState {
             }
         }
         self.accounts.sort_by_key(|a| entries.iter().position(|e| e.id == a.entry.id));
+        // (the same Matrix user signed in again under a new id: the text typed in the old boxes moves along)
+        self.follow_users();
         self.flush_undelivered();
     }
 
@@ -395,9 +401,13 @@ impl ChatState {
     pub fn tick_hold(&mut self) {
         for held in self.hold.due(self.clock) {
             match self.hand_over(&held) {
-                Ok(()) => self.undelivered.handed(&held),
+                Ok(()) => {
+                    let who = self.who(&held.chat);
+                    self.undelivered.handed(&held, who);
+                }
                 Err(why) => {
-                    self.undelivered.not_handed(&held);
+                    let who = self.who(&held.chat);
+                    self.undelivered.not_handed(&held, who);
                     self.put_back_held(&held);
                     self.messages.push(format!("{why} Your message is back in the box."));
                 }

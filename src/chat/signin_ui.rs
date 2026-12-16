@@ -21,8 +21,9 @@ pub enum Phase {
 pub enum Change {
     /// the account is on this computer: it is in the list
     Add(ChatAccountEntry),
-    /// the account is gone (signed out, or forgotten)
-    Remove(String),
+    /// the account is gone (signed out, or forgotten). `by_person`: the person asked to end it (Sign out, Forget locally); then what could not be sent goes with it
+    /// (CHAT-575). "Sign in again" forgets the old session and is no removal by the person, and neither is an end the person did not ask for: nothing is deleted.
+    Remove { account: String, by_person: bool },
     /// a sentence for the person (a toast)
     Notice(String),
     /// the client emptied (or could not empty) the media cache of an account: Data usage tells the person (CHAT-426)
@@ -46,6 +47,8 @@ pub struct SignInState {
     broken: HashMap<String, String>,
     /// accounts whose sign-out or forgetting is under way
     ending: HashSet<String>,
+    /// the accounts whose forgetting is the first step of "Sign in again": no act of the person to end the account (CHAT-575)
+    again: HashSet<String>,
 }
 
 /// "Looks like a user ID, a server or an address": nothing but a non-empty line.
@@ -77,6 +80,7 @@ impl SignInState {
         self.error = None;
         self.phase = Phase::Starting;
         self.ending.insert(account.to_string());
+        self.again.insert(account.to_string());
         vec![AccountCmd::ForgetLocally { account: account.to_string() }, AccountCmd::SignIn { target: user_id.to_string(), legacy: self.legacy }]
     }
 
@@ -87,6 +91,8 @@ impl SignInState {
     pub fn end(&mut self, account: &str, forget_only: bool) -> AccountCmd {
         self.error = None;
         self.ending.insert(account.to_string());
+        // (a sign-out that the person asks for now is theirs, whatever an earlier "Sign in again" left)
+        self.again.remove(account);
         if forget_only {
             AccountCmd::ForgetLocally { account: account.to_string() }
         } else {
@@ -150,8 +156,10 @@ impl SignInState {
             AccountEvent::SignedOut(row) | AccountEvent::Forgotten(row) => {
                 self.rows.retain(|r| r.id != row.id);
                 self.broken.remove(&row.id);
-                self.ending.remove(&row.id);
-                vec![Change::Remove(row.id.clone())]
+                // the person's act: one that they asked for with Sign out or Forget locally, and not as a step of "Sign in again"
+                let asked = self.ending.remove(&row.id);
+                let again = self.again.remove(&row.id);
+                vec![Change::Remove { account: row.id.clone(), by_person: asked && !again }]
             }
             AccountEvent::SessionEnded { account, message } => {
                 self.broken.insert(account, message);
@@ -170,6 +178,7 @@ impl SignInState {
                     }
                     "sign out" | "forget locally" => {
                         self.ending.clear();
+                        self.again.clear();
                         self.error = Some(message);
                     }
                     _ => self.error = Some(message),
@@ -246,7 +255,7 @@ mod tests {
         assert!(s.running() && s.busy("id-ben"));
         assert!(s.start_again("@ben:x.org", "id-ben").is_empty(), "one sign-in at a time");
         let out = s.handle(AccountEvent::Forgotten(row("ben")));
-        assert_eq!(out, [Change::Remove("id-ben".into())]);
+        assert_eq!(out, [Change::Remove { account: "id-ben".into(), by_person: false }], "sign in again forgets the old session and is no removal by the person (CHAT-575)");
         assert!(!s.busy("id-ben") && s.broken("id-ben").is_none());
         let out = s.handle(AccountEvent::SignedIn { account: AccountRow { id: "id-ben2".into(), ..row("ben") }, restored: false });
         assert_eq!(out.len(), 2);
@@ -265,11 +274,36 @@ mod tests {
         assert_eq!(s.error.as_deref(), Some("The server could not end this sign-in"));
         assert_eq!(s.end("id-ada", true), AccountCmd::ForgetLocally { account: "id-ada".into() });
         let out = s.handle(AccountEvent::Forgotten(row("ada")));
-        assert_eq!(out, [Change::Remove("id-ada".into())]);
+        assert_eq!(out, [Change::Remove { account: "id-ada".into(), by_person: true }]);
         assert!(!s.known("id-ada"));
         let out = s.handle(AccountEvent::SignedOut(row("ada")));
-        assert_eq!(out, [Change::Remove("id-ada".into())], "idempotent");
+        assert_eq!(out, [Change::Remove { account: "id-ada".into(), by_person: false }], "idempotent, and an end that nobody asked for is no act of the person");
         s.handle(AccountEvent::Failed { command: "restore".into(), message: "x".into() });
         assert_eq!(s.error.as_deref(), Some("x"));
+    }
+
+    // spec: CHAT-575
+    #[test]
+    fn chat_575_only_a_sign_out_or_forget_that_the_person_asked_for_is_their_removal() {
+        let mut s = SignInState::default();
+        s.handle(AccountEvent::Accounts(vec![row("ada")]));
+        // Take out `self.again.insert(...)` in `start_again` and the first answer is a removal by the person: the messages of the account would be deleted by "Sign in again".
+        s.start_again("@ada:x.org", "id-ada");
+        assert_eq!(s.handle(AccountEvent::Forgotten(row("ada"))), [Change::Remove { account: "id-ada".into(), by_person: false }]);
+        // the forget failed: the buttons are back, and a later Sign out of the same account is the person's act
+        s.handle(AccountEvent::SignedIn { account: row("ada"), restored: false });
+        s.start_again("@ada:x.org", "id-ada");
+        s.handle(AccountEvent::Failed { command: "forget locally".into(), message: "no".into() });
+        assert!(!s.busy("id-ada"));
+        s.handle(AccountEvent::Failed { command: "sign in".into(), message: "The sign-in was cancelled.".into() });
+        // Take out `self.again.clear()` of the failed forget (or the `again.remove` in `end`) and this removal is taken for a step of "Sign in again" and deletes nothing.
+        assert_eq!(s.end("id-ada", false), AccountCmd::SignOut { account: "id-ada".into() });
+        assert_eq!(s.handle(AccountEvent::SignedOut(row("ada"))), [Change::Remove { account: "id-ada".into(), by_person: true }]);
+        // a forget that is answered while the sign-in again is still going, and then a real Sign out: the mark of "again" does not outlive the request of the person
+        s.start_again("@ada:x.org", "id-ada");
+        s.end("id-ada", false);
+        assert_eq!(s.handle(AccountEvent::SignedOut(row("ada"))), [Change::Remove { account: "id-ada".into(), by_person: true }]);
+        // an end that was not asked for at all (another window, the server) is no act of the person
+        assert_eq!(s.handle(AccountEvent::Forgotten(row("ben"))), [Change::Remove { account: "id-ben".into(), by_person: false }]);
     }
 }

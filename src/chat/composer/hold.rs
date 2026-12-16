@@ -89,11 +89,12 @@ impl Hold {
         self.queue.is_empty()
     }
 
-    /// Drop the messages of an account that is signed out or removed (CHAT-509): how many there were.
-    pub fn discard_account(&mut self, account: &str) -> usize {
-        let before = self.queue.len();
-        self.queue.retain(|h| h.chat.account != account);
-        before - self.queue.len()
+    /// Take the messages of an account out of the hold, oldest first; the others stay in their order (CHAT-509, CHAT-575). What happens to them is the caller's:
+    /// an account that dropped out of the settings keeps them as waiting messages, the person's own sign-out puts them back in their boxes.
+    pub fn take_account(&mut self, account: &str) -> Vec<Held> {
+        let (taken, kept): (VecDeque<Held>, VecDeque<Held>) = std::mem::take(&mut self.queue).into_iter().partition(|h| h.chat.account == account);
+        self.queue = kept;
+        taken.into()
     }
 
     /// Drop every held message (the person chose Discard when quitting): how many there were.
@@ -194,17 +195,17 @@ mod tests {
 
     // spec: CHAT-509
     #[test]
-    fn chat_509_quitting_with_held_messages_asks_and_a_removed_account_discards_them() {
+    fn chat_509_quitting_with_held_messages_asks_and_an_account_takes_its_messages_out_in_order() {
         let mut hold = Hold::default();
         hold.push(held("a", "!r", "x", 1.0));
         hold.push(held("b", "!r", "y", 1.0));
         hold.push(held("a", "!s", "z", 1.0));
         assert_eq!(quit_question(1), "1 message is waiting to be sent.");
         assert_eq!(quit_question(hold.len()), "3 messages are waiting to be sent.");
-        // a sign-out or the removal of an account discards its messages, the others stay
-        assert_eq!(hold.discard_account("a"), 2);
+        // the messages of an account are taken out, oldest first (CHAT-575 decides what becomes of them); the others stay
+        assert_eq!(hold.take_account("a").iter().map(|h| h.text.as_str()).collect::<Vec<_>>(), ["x", "z"]);
         assert_eq!(hold.iter().map(|h| h.text.as_str()).collect::<Vec<_>>(), ["y"]);
-        assert_eq!(hold.discard_account("a"), 0);
+        assert!(hold.take_account("a").is_empty());
         // Discard when quitting drops the rest
         assert_eq!(hold.discard_all(), 1);
         assert!(hold.is_empty());
