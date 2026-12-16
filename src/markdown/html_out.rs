@@ -4,12 +4,14 @@
 //!
 //! 1. `<a href="…">words</a>`: a web, mail or phone address (the rule of [`html_url::kind`], the one place that says what that is) becomes the Markdown link
 //!    `[words](address)` when that is safe (on one line, no bracket or tag in the words), otherwise the words alone. Any other address gives the words alone. The end tag
-//!    goes too; an `<a>` without `href` is its words.
+//!    goes too; an `<a name="…">words</a>` is its words. In the front matter it is always the words alone: `title: [words](address)` would begin a list for YAML.
 //! 2. A tag that loads something and cannot be drawn (`<source>`, `<video>`, `<audio>`, `<iframe>`, `<object>`, `<embed>`, `<picture>`, `<track>`, `<link>`, `<base>`, `<meta>`, an
 //!    `<img>` that `markdown::find_links` does not read) goes, with its end tag; the words between the tags stay. An `<img>` that is drawn stays as it is.
 //! 3. Any other tag with an address attribute that is not a web, mail or phone address ([`holds_address`]: the list `ADDRESS_ATTRS`, a `url(…)`
 //!    in any attribute, a `srcdoc`, or a value that is a `file:` address) goes, and so does its end tag. All other tags stay as they are (`<mark>`, `<sub>`, `<br>`, an unknown `<foo>`).
 //! 4. A link in angle brackets whose address is no web, mail or phone address (`<file:///home/anna/x.md>`) is the words `(link to a file)`.
+//! 5. A start tag of 1 or 2 with no attribute at all and no end tag of its own stays as typed: `cp <source> <dest>` and `the <link> field` are words of the person, and no
+//!    address is in them. An end tag goes only when the start tag it belongs to ([`pairs`]) went; a lone `</a>` stays.
 //!
 //! Code and math stay as they are (the tags are those `html_raw::analyse` finds, which reads none in code, and math is masked), and the lines stay: a line that would
 //! be empty, or would begin a quote, a list or a heading it did not, gets a no-break space (Markdown takes it for a letter; the line rules of the writers take a line of it alone for a
@@ -20,7 +22,7 @@ use super::html_attrs::{drawn_images, holds_address, parse_attrs, tag_name, Attr
 use super::html_raw::{analyse, TagText};
 use super::html_url::{self, Kind};
 use std::borrow::Cow;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
 /// Tags that load something and cannot be drawn.
@@ -56,8 +58,14 @@ struct Run<'a> {
     edits: Vec<(Range<usize>, String)>,
     /// where each thing that was taken out stood (a byte of `text`)
     at: Vec<usize>,
-    /// how many start tags of each name were taken out and have no end tag yet: their end tags go too
-    removed: BTreeMap<String, usize>,
+    /// where the front matter ends (0: there is none)
+    front: usize,
+    /// the start tag of each end tag, by where they begin
+    pairs: BTreeMap<usize, usize>,
+    /// the start tags that have an end tag
+    paired: BTreeSet<usize>,
+    /// the start tags that were taken out: their end tags go too
+    gone: BTreeSet<usize>,
     link: Option<Pending>,
 }
 
@@ -84,8 +92,12 @@ fn pass(text: &str) -> Done<'_> {
     let math: Vec<Range<usize>> = super::find_math(text).iter().map(|m| m.range.clone()).collect();
     let raw = analyse(text, &math);
     let drawn = drawn_images(text);
-    let mut run = Run { text, edits: Vec::new(), at: Vec::new(), removed: BTreeMap::new(), link: None };
-    for tag in raw.texts.iter().filter(|t| !drawn.contains(&(t.start, t.start + t.joined.len()))) {
+    let tags: Vec<&TagText> = raw.texts.iter().filter(|t| !drawn.contains(&(t.start, t.start + t.joined.len()))).collect();
+    let pairs = pairs(&tags);
+    let paired = pairs.values().copied().collect();
+    let front = super::front_matter_head(text).len();
+    let mut run = Run { text, edits: Vec::new(), at: Vec::new(), front, pairs, paired, gone: BTreeSet::new(), link: None };
+    for tag in tags {
         run.tag(tag);
     }
     for (range, address) in &raw.autolinks {
@@ -114,11 +126,37 @@ fn lines_of(text: &str, mut at: Vec<usize>) -> Vec<usize> {
         .collect()
 }
 
+/// The name of an end tag in lower case; `None` for another tag.
+fn end_name(joined: &str) -> Option<String> {
+    let rest = joined.strip_prefix("</")?;
+    Some(rest.chars().take_while(|c| !c.is_ascii_whitespace() && !matches!(c, '/' | '>')).collect::<String>().to_ascii_lowercase())
+}
+
+/// The start tag of each end tag (where the one and the other begin): the last one of the name before it that has no end tag yet.
+fn pairs(tags: &[&TagText]) -> BTreeMap<usize, usize> {
+    let mut open: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+    let mut found = BTreeMap::new();
+    for tag in tags {
+        let joined = tag.joined.as_str();
+        if let Some(name) = end_name(joined) {
+            if let Some(start) = open.get_mut(&name).and_then(Vec::pop) {
+                found.insert(tag.start, start);
+            }
+            continue;
+        }
+        let name = tag_name(joined);
+        // (a browser reads `<video … />` as a tag that is open)
+        if name == "a" || LOADING.contains(&name.as_str()) || (!VOID.contains(&name.as_str()) && !joined.ends_with("/>")) {
+            open.entry(name).or_default().push(tag.start);
+        }
+    }
+    found
+}
+
 impl Run<'_> {
     fn tag(&mut self, tag: &TagText) {
         let joined = tag.joined.as_str();
-        if let Some(end) = joined.strip_prefix("</") {
-            let name: String = end.chars().take_while(|c| !c.is_ascii_whitespace() && !matches!(c, '/' | '>')).collect::<String>().to_ascii_lowercase();
+        if let Some(name) = end_name(joined) {
             return self.end_tag(tag, &name);
         }
         let name = tag_name(joined);
@@ -126,21 +164,26 @@ impl Run<'_> {
             return;
         }
         let attrs = parse_attrs(joined);
+        let loads = LOADING.contains(&name.as_str());
+        if (loads || name == "a") && attrs.is_empty() && !self.paired.contains(&tag.start) {
+            // `cp <source> <dest>`: a word of the person, not a tag
+            return;
+        }
         if name == "a" {
             return self.anchor(tag, &attrs);
         }
-        let loads = LOADING.contains(&name.as_str());
         if loads || holds_address(joined, &attrs) {
             self.put(tag, "");
             self.at.push(tag.start);
-            if !loads && !VOID.contains(&name.as_str()) && !joined.ends_with("/>") {
-                *self.removed.entry(name).or_insert(0) += 1;
-            }
+            self.gone.insert(tag.start);
         }
     }
 
-    /// An end tag: that of an `<a>` always goes (a pair that makes a link is written by the end tag of it), and that of a tag that was taken out or that loads something.
+    /// An end tag: it goes when its start tag went (a pair of `<a>` that makes a link is written here).
     fn end_tag(&mut self, tag: &TagText, name: &str) {
+        if !self.pairs.get(&tag.start).is_some_and(|start| self.gone.contains(start)) {
+            return;
+        }
         if name == "a" {
             let pending = self.link.take();
             let words = pending.as_ref().map(|p| (p, &self.text[p.from..tag.start]));
@@ -151,10 +194,7 @@ impl Run<'_> {
             } else {
                 self.put(tag, "");
             }
-        } else if LOADING.contains(&name) {
-            self.put(tag, "");
-        } else if let Some(n) = self.removed.get_mut(name).filter(|n| **n > 0) {
-            *n -= 1;
+        } else {
             self.put(tag, "");
         }
     }
@@ -162,6 +202,7 @@ impl Run<'_> {
     /// A start tag `<a …>`: it goes, and when it has a web, mail or phone address it may come back as the `[` of a link when its end tag is met.
     fn anchor(&mut self, tag: &TagText, attrs: &[Attr]) {
         self.link = None;
+        self.gone.insert(tag.start);
         let joined = tag.joined.as_str();
         let typed = attrs.iter().find(|a| joined[a.name.clone()].eq_ignore_ascii_case("href")).and_then(|a| a.value.clone()).map(|v| &joined[v]);
         let first = self.edits.len();
@@ -172,7 +213,7 @@ impl Run<'_> {
             return;
         }
         let dest = html_url::decode_entities(typed).map(|d| d.trim().to_string()).unwrap_or_default();
-        if !dest.is_empty() && !dest.starts_with('#') && dest_is_safe(&dest) && !self.text[..tag.start].ends_with('!') {
+        if tag.start >= self.front && !dest.is_empty() && !dest.starts_with('#') && dest_is_safe(&dest) && !self.text[..tag.start].ends_with('!') {
             self.link = Some(Pending { edit: first, dest, from });
         }
     }
