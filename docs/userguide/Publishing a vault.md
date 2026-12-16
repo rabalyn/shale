@@ -452,6 +452,11 @@ The same settings can be written in `<vault>/.shale/settings.json`:
   the notes show are attached to the page; code, callouts (`info`, `success`, `warning`, `error` boxes), tables, lists,
   footnotes and links become what XWiki 2.1 has. What has none (a formula, a table's alignment) is written as plainly as it goes and
   listed with the command's warnings.
+- **Footnotes nobody uses, and footnotes inside footnotes, are told.** A note that goes to the XWiki holds only the footnotes that
+  a mark in the text leads to, so a definition no mark uses is not sent, and a footnote mark inside another footnote may not show on
+  the page. The result says it with the footnote and its line, for example `footnote “3” (line 14) is not used and is not sent`
+  or `footnote “2” is used inside footnote “1” (line 9): the page may not show it there`, and never with the words of the
+  footnote. A mark that stands only in a comment, in code or in a formula does not count as a mark. A long list names the first five and counts the rest.
 - **Comments are not sent.** What you write between `%%` and `%%` or between `<!--` and `-->` (also over several lines,
   in a list, a table, a heading or a footnote) stays in your vault: it is in no page, title, picture or list of files, and a
   diagram or a link inside a comment is sent as nothing. A comment sign in code stays as it is. A note whose comment is
