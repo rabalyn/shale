@@ -147,7 +147,7 @@ fn lookup_plan(git: &Git, dir: &Path, args: &[&OsStr], process_env: impl Fn(&str
     let mut policy = rules::remote(&run, &target(&w.words, &config, dir));
     if lfs_transfer {
         // the named exception (SEC-071): git-lfs looks up names itself, so it also reads the files of the lookup (SEC-101)
-        rules::lfs_transfer(&mut policy);
+        rules::lfs_transfer(&mut policy, &run);
     }
     Plan { policy, server, lfs_transfer }
 }

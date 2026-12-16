@@ -77,9 +77,18 @@ fn sec_101_git_reads_the_certificate_files_that_the_persons_configuration_names_
     std::fs::write(vault.join(".git").join("config"), format!("[http]\n\tsslCAInfo = {0}/theirs.pem\n[core]\n\tattributesFile = {0}/theirs.attr\n", dir.display())).unwrap();
     let env = lookup(&[("HOME", home.path())]);
     let run = GitRun { program: Path::new("/usr/bin/git"), dir: &vault, git_dirs: &[], temp: &temp, env: &env };
-    for (what, p) in [("local", local(&run)), ("https", remote(&run, &Remote::Web(443)))] {
-        for file in ["ca.pem", "cas", "client.pem", "client.key", "attributes", "ignore"] {
+    let mut lfs_ssh = remote(&run, &Remote::Ssh(None));
+    lfs_transfer(&mut lfs_ssh, &run);
+    let tls_files = ["ca.pem", "cas", "client.pem", "client.key"];
+    for (what, p, tls) in
+        [("local", local(&run), false), ("ssh", remote(&run, &Remote::Ssh(None)), false), ("https", remote(&run, &Remote::Web(443)), true), ("unknown", remote(&run, &Remote::Unknown), true), ("lfs over ssh", lfs_ssh, true)]
+    {
+        for file in ["attributes", "ignore"] {
             assert!(has(&p.read, &home.join(file)), "{what}: {file} named by the person's configuration is read: {:?}", p.read);
+        }
+        // the person's TLS key is for the runs that use https: a filter of a repository runs in a local run and could copy it into the vault
+        for file in tls_files {
+            assert_eq!(has(&p.read, &home.join(file)), tls, "{what}: {file}: {:?}", p.read);
         }
         assert!(!p.read.iter().any(|r| r.starts_with(dir.join("theirs.pem")) || r.starts_with(dir.join("theirs.attr"))), "{what}: the repository's configuration widens nothing: {:?}", p.read);
     }
@@ -98,7 +107,7 @@ fn sec_101_the_lfs_transfer_gets_the_name_lookup_files_and_the_certificates_over
     let ssh = remote(&run, &Remote::Ssh(None));
     assert!(!has(&ssh.read, &etc.join("ssl").join("certs")), "git over ssh has no certificate store of its own");
     let mut lfs_ssh = ssh.clone();
-    lfs_transfer(&mut lfs_ssh);
+    lfs_transfer(&mut lfs_ssh, &run);
     assert!(has(&lfs_ssh.read, &etc.join("ssl").join("certs")), "git-lfs talks https to the server whose remote is ssh");
     for file in lookup_files {
         assert!(has(&lfs_ssh.read, &etc.join(file)) && !has(&ssh.read, &etc.join(file)), "{file}: only the LFS transfer looks up names");
@@ -106,7 +115,7 @@ fn sec_101_the_lfs_transfer_gets_the_name_lookup_files_and_the_certificates_over
     // a policy with no network is not widened (a remote in a folder of this computer)
     let mut local_remote = remote(&run, &Remote::Local(vault.clone()));
     let before = local_remote.read.clone();
-    lfs_transfer(&mut local_remote);
+    lfs_transfer(&mut local_remote, &run);
     assert_eq!(local_remote.read, before);
 }
 

@@ -43,7 +43,7 @@ fn git_policies(dir: &Path) -> Policies {
     let run = GitRun { program: Path::new("/usr/bin/git"), dir: &vault, git_dirs: &[], temp: &temp, env: &env };
     let lfs = |remote: &Remote| {
         let mut p = git::remote(&run, remote);
-        git::lfs_transfer(&mut p);
+        git::lfs_transfer(&mut p, &run);
         p
     };
     Policies {
@@ -337,12 +337,32 @@ mod layouts {
         put(&etc.join("ssh/ssh_config.d/10-a.conf"), "Host a\n");
         put(&etc.join("ssh/local.conf"), "Host l\n");
         put(&etc.join("ssh/sshd_config"), "PermitRootLogin no\n");
+        // compared through the real paths: where the folder of a test is reached through a link (macOS) a file has two forms
+        let reals = |got: Vec<PathBuf>| got.iter().map(|p| real(p)).collect::<std::collections::BTreeSet<_>>();
+        let want = |files: &[PathBuf]| files.iter().map(|p| real(p)).collect::<std::collections::BTreeSet<_>>();
         let got = extra(&dir, Need::GIT_SSH, &[]);
-        assert_eq!(got, vec![real(&dir.join("srv/ssh/extra.conf")), real(&etc.join("ssh/local.conf"))], "the files the chain names that no entry covers; not ssh_config.d (listed), not sshd_config");
+        assert_eq!(reals(got), want(&[dir.join("srv/ssh/extra.conf"), etc.join("ssh/local.conf")]), "the files the chain names that no entry covers; not ssh_config.d (listed), not sshd_config");
         // an included file below a folder that the policy reads is covered
-        assert_eq!(extra(&dir, Need::GIT_SSH, &["srv"]), vec![real(&etc.join("ssh/local.conf"))]);
+        assert_eq!(reals(extra(&dir, Need::GIT_SSH, &["srv"])), want(&[etc.join("ssh/local.conf")]));
         // a run without ssh does not look at ssh_config
         assert_eq!(extra(&dir, Need::GIT_WEB, &[]), Vec::<PathBuf>::new());
+    }
+
+    // spec: SEC-101
+    #[test]
+    fn sec_101_an_included_link_is_added_as_ssh_opens_it_and_as_the_real_file_where_that_is_not_covered() {
+        let dir = test_dir::TestDir::new("etc-include-link");
+        let etc = dir.join("etc");
+        put(&dir.join("srv/a.conf"), "Host a\n");
+        put(&dir.join("usr/lib/b.conf"), "Host b\n");
+        link(&dir.join("srv/a.conf"), &etc.join("corp/a.conf"));
+        link(&dir.join("usr/lib/b.conf"), &etc.join("corp/b.conf"));
+        put(&etc.join("ssh/ssh_config"), &format!("Include {0}/corp/a.conf\nInclude {0}/corp/b.conf\n", etc.display()));
+        let got = extra(&dir, Need::GIT_SSH, &["usr"]);
+        assert!(got.contains(&etc.join("corp/a.conf")), "the path ssh opens, so that the overlay of the user namespace finds it readable: {got:?}");
+        assert!(got.iter().any(|p| real(p) == real(&dir.join("srv/a.conf")) && !p.is_symlink()), "and the real file Landlock follows it to: {got:?}");
+        assert!(got.contains(&etc.join("corp/b.conf")), "a link whose target is covered is still added as written: {got:?}");
+        assert!(!got.iter().any(|p| real(p) == real(&dir.join("usr/lib/b.conf")) && !p.is_symlink()), "the covered real file is not added: {got:?}");
     }
 
     // spec: SEC-101
@@ -405,4 +425,19 @@ fn sec_101_a_store_named_by_a_variable_or_by_the_persons_git_configuration_is_na
     assert!(!config_names_store("[core]\n\tsslCAInfo = /x\n"), "only the http section");
     assert!(!config_names_store("[http]\n\tsslCAInfo =\n\tproxy = x\n"), "an empty value names nothing");
     assert!(store_named(&none, &["[user]\n name = a\n".into(), "[http]\n sslcainfo = /x\n".into()]));
+}
+
+// spec: SEC-101
+#[test]
+fn sec_101_the_one_hint_function_adds_the_hint_only_after_exit_60_and_77_and_after_the_words() {
+    for code in [0, 1, 6, 7, 28, 35, 97] {
+        assert_eq!(with_store_hint(code, "words".into()), "words", "curl {code}");
+    }
+    for code in [60, 77] {
+        let told = with_store_hint(code, "words.".into());
+        match certificate_hint() {
+            Some(hint) => assert_eq!(told, format!("words. {hint}")),
+            None => assert_eq!(told, "words."),
+        }
+    }
 }

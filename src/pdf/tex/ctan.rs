@@ -51,7 +51,7 @@ fn redirect_target(handle: &Handle, url: &str) -> Result<Option<String>, String>
                 Ok(None)
             }
         }
-        Ending::Exited(_) => Err(format!("{url} could not be reached: {}", run.tail_text())),
+        Ending::Exited(code) => Err(crate::sandbox::policies::etc::with_store_hint(code.unwrap_or(0), format!("{url} could not be reached: {}", run.tail_text()))),
     }
 }
 
@@ -98,7 +98,8 @@ fn describe(err: &str) -> String {
         Some(6) => "its name could not be resolved".into(),
         Some(7) => "it could not be connected to".into(),
         Some(28) => "it did not answer in time".into(),
-        Some(35 | 51 | 60) => "no secure connection could be made to it".into(),
+        Some(60) => crate::sandbox::policies::etc::with_store_hint(60, "no secure connection could be made to it".into()),
+        Some(35 | 51) => "no secure connection could be made to it".into(),
         Some(18 | 52 | 55 | 56 | 92) => "the transfer broke off".into(),
         Some(22) => http_status(err).map_or_else(|| "it refused the download".into(), |s| format!("it answered with the error {s}")),
         _ => err.split_once("failed: ").map_or(err, |(_, why)| why).trim().to_string(),

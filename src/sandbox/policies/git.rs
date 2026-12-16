@@ -194,8 +194,9 @@ fn xdg_git(env: &dyn Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
 
 /// What a config file says that names another file: `path` of an `[include]`/`[includeIf]` (followed to a depth of
 /// four), `excludesFile`, `attributesFile` and the certificate files of `http` (`sslCAInfo`, `sslCAPath`, `sslCert`, `sslKey`, also
-/// `http.<url>.…`). `~/` is the home, a relative `path` is relative to the file.
-fn config_paths(file: &Path, home: Option<&Path>, depth: u8, out: &mut Vec<PathBuf>) {
+/// `http.<url>.…`) only when `tls` says the run uses https (a local run, where a repository's filter can run, must not read the person's TLS key).
+/// `~/` is the home, a relative `path` is relative to the file.
+fn config_paths(file: &Path, home: Option<&Path>, depth: u8, tls: bool, out: &mut Vec<PathBuf>) {
     let Ok(text) = crate::fsutil::read_to_string(file) else { return };
     let (mut include, mut http) = (false, false);
     for line in text.lines() {
@@ -210,7 +211,7 @@ fn config_paths(file: &Path, home: Option<&Path>, depth: u8, out: &mut Vec<PathB
         let key = key.trim().to_ascii_lowercase();
         let is_include = include && key == "path";
         // the certificate files of `[http]` and `[http "<url>"]` (SEC-101): of the person's and the system's configuration, never the repository's
-        let is_tls_file = http && matches!(key.as_str(), "sslcainfo" | "sslcapath" | "sslcert" | "sslkey");
+        let is_tls_file = tls && http && matches!(key.as_str(), "sslcainfo" | "sslcapath" | "sslcert" | "sslkey");
         if !is_include && !is_tls_file && key != "excludesfile" && key != "attributesfile" {
             continue;
         }
@@ -225,7 +226,7 @@ fn config_paths(file: &Path, home: Option<&Path>, depth: u8, out: &mut Vec<PathB
         if !out.contains(&path) {
             out.push(path.clone());
             if is_include && depth < 4 {
-                config_paths(&path, home, depth + 1, out);
+                config_paths(&path, home, depth + 1, tls, out);
             }
         }
     }
@@ -250,7 +251,7 @@ pub(crate) fn person_config_files(env: &dyn Fn(&str) -> Option<OsString>) -> Vec
 }
 
 /// The files of the person's git configuration and what they include, and the folders of git's own data.
-fn config_reads(run: &GitRun) -> Vec<PathBuf> {
+fn config_reads(run: &GitRun, tls: bool) -> Vec<PathBuf> {
     let home = home(run.env);
     let mut files: Vec<PathBuf> = vec![];
     // `GIT_CONFIG_GLOBAL` replaces the person's file for git itself, but a program git starts (the helper of git-lfs) may not see the variable and read the file
@@ -264,11 +265,17 @@ fn config_reads(run: &GitRun) -> Vec<PathBuf> {
     }
     let mut out = files.clone();
     for f in &files {
-        config_paths(f, home.as_deref(), 0, &mut out);
+        config_paths(f, home.as_deref(), 0, tls, &mut out);
     }
     // the ignore, attributes and credential files of the folder of git in the person's configuration
     out.extend(xdg);
     out
+}
+
+/// The certificate files that the person's and the system's git configuration name (`http.sslCAInfo`, `sslCAPath`, `sslCert`, `sslKey`) and the
+/// files they include: read only by the runs that use https (SEC-101), never by a local run, where a repository's filter could copy a key.
+fn tls_files(run: &GitRun) -> Vec<PathBuf> {
+    config_reads(run, true)
 }
 
 impl GitRun<'_> {
@@ -323,7 +330,7 @@ pub fn local(run: &GitRun) -> Policy {
     let mut p = narrow_base(run.program, Need::GIT);
     p.read.extend(install_roots(run.program));
     p.read.extend(run.path_dirs());
-    p.read.extend(config_reads(run));
+    p.read.extend(config_reads(run, false));
     p.read.extend(run.variable_files());
     p.write.push(run.dir.to_path_buf());
     p.write.extend(run.git_dirs.iter().cloned());
@@ -347,7 +354,7 @@ fn goes_elsewhere(run: &GitRun) -> bool {
         }
     }
     // `proxy`, `sshCommand` and `insteadOf` in a config the person has (they can rewrite an address to another host or port)
-    let configs = config_reads(run);
+    let configs = config_reads(run, false);
     let config_says = configs.iter().filter(|f| f.is_file()).any(|f| {
         let text = crate::fsutil::read_to_string(f).unwrap_or_default().to_ascii_lowercase();
         ["proxy", "sshcommand", "insteadof"].iter().any(|k| text.contains(k))
@@ -429,9 +436,8 @@ fn refuse_places(run: &GitRun, folder: &Path) -> Result<(), String> {
 /// folder of this computer is read and written and has no network.
 pub fn remote(run: &GitRun, remote: &Remote) -> Policy {
     let mut p = local(run);
-    let need;
     let ports = |list: &[u16]| if goes_elsewhere(run) { vec![] } else { list.to_vec() };
-    match remote {
+    let need = match remote {
         Remote::Local(path) => {
             // the address is the repository's own `config`: hostile input, so a folder is granted only when it is a repository that is safe to write
             match remote_folder(run, path) {
@@ -446,18 +452,20 @@ pub fn remote(run: &GitRun, remote: &Remote) -> Policy {
         Remote::Ssh(port) => {
             p.network = true;
             p.ports = ports(&[port.unwrap_or(22), 443, 80]);
-            need = Need::GIT_SSH;
+            Need::GIT_SSH
         }
         Remote::Web(port) => {
             p.network = true;
             p.ports = ports(&[*port, 443, 80]);
-            need = Need::GIT_WEB;
+            p.read.extend(tls_files(run));
+            Need::GIT_WEB
         }
         Remote::Unknown => {
             p.network = true;
-            need = Need::GIT_ANY;
+            p.read.extend(tls_files(run));
+            Need::GIT_ANY
         }
-    }
+    };
     // of `/etc` the entries of this kind of remote only (SEC-101): the certificate stores for https, the system `ssh_config` and the account files for ssh
     add_etc(&mut p.read, need);
     // opt in to unix sockets (SEC-060): ssh talks to the person's ssh-agent, and the credential helpers to Shale's askpass channel, over sockets;
@@ -494,9 +502,10 @@ pub fn remote(run: &GitRun, remote: &Remote) -> Policy {
 /// up names itself, so `p`, the policy of its remote ([`remote`]), also gets the files of the name lookup (`resolv.conf`, `hosts`,
 /// `nsswitch.conf`, `host.conf`, `gai.conf`, `services`) and the certificate stores also when the remote is ssh (SEC-101, #1244).
 /// Nothing is added to a policy without a network.
-pub fn lfs_transfer(p: &mut Policy) {
+pub fn lfs_transfer(p: &mut Policy, run: &GitRun) {
     if p.network {
         add_etc(&mut p.read, Need::LFS);
+        p.read.extend(tls_files(run));
     }
 }
 

@@ -252,13 +252,19 @@ impl Etc {
     }
 
     /// The files of the `Include` chain of the system `ssh_config` (only ones that root owns and nobody else may write,
-    /// `overlay::ssh_includes`), as the kernel resolves them, that the guards do not cover. A link is followed by every rule, so the
-    /// real file is the one that is named.
+    /// `overlay::ssh_includes`) that the guards do not cover: the path as `ssh` opens it (the overlay of the user namespace asks
+    /// whether that path is readable, `hide.rs::config_overlays`) and, when it is a link, the real file it leads to (Landlock follows
+    /// the link, so the rule is on the real file). Neither is added when it is a secret.
     fn add_includes(&self, guards: &[PathBuf], found: &mut Vec<PathBuf>) {
         for file in self.include_files() {
-            let real = std::fs::canonicalize(&file).map(crate::fsutil::plain_path).unwrap_or(file);
-            if !covered_by(guards, &real) && !self.secret(&real) && !found.contains(&real) && found.len() < MAX_ADDED {
-                found.push(real);
+            let real = std::fs::canonicalize(&file).map(crate::fsutil::plain_path).unwrap_or_else(|_| file.clone());
+            if self.secret(&file) || self.secret(&real) {
+                continue;
+            }
+            for path in [file, real] {
+                if !covered_by(guards, &path) && !found.contains(&path) && found.len() < MAX_ADDED {
+                    found.push(path);
+                }
             }
         }
     }
@@ -368,6 +374,16 @@ pub fn certificate_hint() -> Option<String> {
     let env = |name: &str| std::env::var(name).ok();
     let configs: Vec<String> = super::git::person_config_files(&|name| std::env::var_os(name)).iter().filter_map(|f| crate::fsutil::read_to_string(f).ok()).collect();
     Etc::system().certificate_hint(store_named(&env, &configs))
+}
+
+/// `text`, the words of a failed curl run, with the hint of SEC-101 after them when the run ended with the exit code 60 (the certificate
+/// check failed) or 77 (the file with the certificates could not be read) and [`certificate_hint`] has one: the one function the messages of
+/// `http_curl`, `download` and the CTAN mirrors use. The code stays where `curl: (60)` of the text says it is.
+pub fn with_store_hint(code: i32, text: String) -> String {
+    match matches!(code, 60 | 77).then(certificate_hint).flatten() {
+        Some(hint) => format!("{}. {hint}", text.trim_end().trim_end_matches('.')),
+        None => text,
+    }
 }
 
 #[cfg(test)]

@@ -215,10 +215,10 @@ pub fn ssh_includes(ssh_dir: &Path, trust: &Trust) -> Vec<PathBuf> {
     found
 }
 
-#[cfg(any(target_os = "linux", test))]
 /// The overlays for the system `ssh_config` of `ssh_dir`: `(copy, target)` for each file of [`ssh_includes`] that `readable`
 /// allows (a file the policy does not let the program read needs nothing), with the copies in `copies` (see [`copy_files`]).
 /// Empty when the main file is not readable either, or nothing is included.
+#[cfg(any(target_os = "linux", test))]
 pub fn overlays(ssh_dir: &Path, copies: &Path, trust: &Trust, readable: impl Fn(&Path) -> bool) -> Vec<Overlay> {
     if !readable(&ssh_dir.join("ssh_config")) {
         return vec![];
@@ -227,11 +227,11 @@ pub fn overlays(ssh_dir: &Path, copies: &Path, trust: &Trust, readable: impl Fn(
     copy_files(&targets, copies, trust).unwrap_or_default()
 }
 
-#[cfg(any(target_os = "linux", test))]
 /// The copy of `targets` in `copies`: a folder named by a hash of the names and the text, one file per target. The name is
 /// not trusted: a copy that is there is compared with the real files and made again when it differs in a name or a byte
 /// (a tampered copy cannot carry a `ProxyCommand` into the next run), and when a copy is written the older ones go.
 /// A file that changed or went since [`ssh_includes`] looked fails the whole copy (no overlay at all, never half).
+#[cfg(any(target_os = "linux", test))]
 pub fn copy_files(targets: &[PathBuf], copies: &Path, trust: &Trust) -> Option<Vec<Overlay>> {
     if targets.is_empty() {
         return Some(vec![]);

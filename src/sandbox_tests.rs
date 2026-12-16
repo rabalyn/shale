@@ -468,7 +468,7 @@ fn lfs_policy(dir: &Path) -> Policy {
     let (vault, tmp) = (dir.join("vault"), dir.join("tmp"));
     let run = GitRun { program: Path::new("/usr/bin/git"), dir: &vault, git_dirs: &[], temp: &tmp, env: &none };
     let mut policy = git::remote(&run, &Remote::Web(443));
-    git::lfs_transfer(&mut policy);
+    git::lfs_transfer(&mut policy, &run);
     policy
 }
 
@@ -491,6 +491,11 @@ fn sec_060_names_are_resolved_and_the_resolver_files_read_under_the_lfs_policy_w
     if std::fs::read("/etc/hosts").is_ok() {
         assert!(attempt_narrow(&policy, "read:/etc/hosts"), "the lookup's own files are read");
         assert!(!attempt_narrow(&curl(&fetch), "read:/etc/hosts"), "a curl run has no resolver file");
+    }
+    // /etc/resolv.conf is a link into /run/systemd/resolve on a system with systemd-resolved, and `/run` is a hidden root
+    if std::fs::read("/etc/resolv.conf").is_ok() {
+        assert!(attempt_narrow(&policy, "read:/etc/resolv.conf"), "the resolver's file is read ({:?})", std::fs::read_link("/etc/resolv.conf"));
+        assert!(!attempt_narrow(&curl(&fetch), "read:/etc/resolv.conf"), "a curl run cannot read the resolver's file");
     }
     // and in the same run the desktop's sockets are not reached
     let got = reached(&policy, &d.others);
@@ -685,9 +690,9 @@ fn sec_060_ssh_reads_the_whole_system_configuration_chain_under_the_hiding_of_a_
     assert!(String::from_utf8_lossy(&out.stdout).contains("hostname localhost"), "{}", String::from_utf8_lossy(&out.stdout));
 }
 
-/// A file of `/etc` that anyone may read and that no policy of curl or git lists (SEC-101), if this system has one.
+/// A regular file of `/etc` (not a link into a folder the policy reads) that anyone may read and that no policy of curl or git lists (SEC-101), if this system has one.
 fn unlisted_etc_file() -> Option<PathBuf> {
-    ["/etc/hostname", "/etc/os-release", "/etc/fstab", "/etc/shells", "/etc/profile", "/etc/issue"].iter().map(PathBuf::from).find(|p| std::fs::read(p).is_ok())
+    ["/etc/hostname", "/etc/fstab", "/etc/shells", "/etc/profile", "/etc/issue"].iter().map(PathBuf::from).find(|p| std::fs::symlink_metadata(p).is_ok_and(|m| m.is_file()) && std::fs::read(p).is_ok())
 }
 
 // spec: SEC-101

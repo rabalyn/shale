@@ -559,7 +559,7 @@ pub(crate) fn request_hop(hop: &http_redirect::Hop, headers: &[&str], acct: &Acc
                 }
             }
             return Err(local_network_hint(code, hint_target(&origin, pin.target, crate::sandbox::curl::proxy_for(&|n| std::env::var(n).ok(), origin.scheme == "https", &origin.host)), cfg!(target_os = "macos"))
-                .unwrap_or_else(|| with_store_hint(code, curl_failure(code, max_bytes))));
+                .unwrap_or_else(|| crate::sandbox::policies::etc::with_store_hint(code, curl_failure(code, max_bytes))));
         }
         None => return Err("curl was stopped before it got an answer".into()),
     }
@@ -806,16 +806,6 @@ fn curl_failure(code: i32, max_bytes: u64) -> String {
     }
 }
 
-/// `text`, the words of [`curl_failure`], with the hint of SEC-101 when the certificate check failed (curl exit 60 or 77) and this
-/// system has none of the known certificate stores and nothing names one: the places that were looked at and `SSL_CERT_FILE`. The same
-/// function as the message of a git sync (`sandbox::policies::etc::certificate_hint`).
-fn with_store_hint(code: i32, text: String) -> String {
-    match matches!(code, 60 | 77).then(crate::sandbox::policies::etc::certificate_hint).flatten() {
-        Some(hint) => format!("{text}. {hint}"),
-        None => text,
-    }
-}
-
 /// The words for a connection that failed on macOS to an address of the local network (SEC-068): macOS 15 and newer
 /// ask once before a program connects to the local network and give a program that was refused no error of its own, only a
 /// connection that does not come (curl exit 7, 97 through the connection broker, or 28 when nothing answered), so the message names both causes. `None`
@@ -952,15 +942,15 @@ pub(crate) mod tests {
     fn sec_101_only_a_failed_certificate_check_gets_the_hint_about_the_missing_store() {
         for code in [1, 6, 7, 28, 35, 52, 97] {
             let text = curl_failure(code, 1000);
-            assert_eq!(with_store_hint(code, text.clone()), text, "curl {code} has nothing to do with a certificate store");
+            assert_eq!(crate::sandbox::policies::etc::with_store_hint(code, text.clone()), text, "curl {code} has nothing to do with a certificate store");
         }
         // on a system that has a store (or names one) the words stay as they are; on one that has none the hint follows them
         for code in [60, 77] {
             let text = curl_failure(code, 1000);
-            let told = with_store_hint(code, text.clone());
-            assert!(told.starts_with(&text), "{told}");
+            let told = crate::sandbox::policies::etc::with_store_hint(code, text.clone());
+            assert!(told.starts_with(text.trim_end_matches('.')), "{told}");
             match crate::sandbox::policies::etc::certificate_hint() {
-                Some(hint) => assert_eq!(told, format!("{text}. {hint}")),
+                Some(hint) => assert_eq!(told, format!("{}. {hint}", text.trim_end_matches('.'))),
                 None => assert_eq!(told, text),
             }
         }
