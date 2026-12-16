@@ -8,6 +8,9 @@
 
 use super::{ChatAccountEntry, ChatSource};
 
+/// The name of a command of the accounts: one value for the add-on, this backend and the settings (#1464).
+pub use shale_source_protocol::AccountCommand;
+
 /// An account as the Matrix client knows it (no secret in it).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AccountRow {
@@ -106,10 +109,16 @@ pub enum AccountEvent {
         account: String,
         result: Result<u64, String>,
     },
-    /// a command did not work (`command` names it), in words
+    /// a command did not work (`command` names it), in words. Every command ends with its result or with this, also when it panicked (#1464).
     Failed {
-        command: String,
+        command: AccountCommand,
         message: String,
+    },
+    /// a command panicked, which is an error in Shale: it ends with this answer, and the window says it in its own language (a thread of the backend has none). For the clear of
+    /// a media cache `account` names the account, whose answer it is (#1464)
+    Panicked {
+        command: AccountCommand,
+        account: Option<String>,
     },
 }
 
