@@ -753,6 +753,9 @@ impl std::fmt::Debug for SettingsBase {
 pub struct SaveOutcome {
     /// The file was replaced.
     pub written: bool,
+    /// The file holds these settings now (CFG-096, #1547): it was replaced, or it already held them. `Ok(())` alone does not say it: a save of read-only settings, of a file that does not parse
+    /// and without a settings path return it too. What waits for the settings to be in the file (the keyring entries of removed accounts) goes only when this is set.
+    pub in_file: bool,
     /// The file had been changed by another program, and its changes were taken into the settings in memory.
     pub took_in: bool,
     /// The settings that were changed here and in the file to different values: the file's value is used (named so the person is told).
@@ -1157,6 +1160,7 @@ impl Config {
             let text = self.file_text();
             if let Some(d) = disk.as_deref().filter(|d| same_file(d, text.as_bytes())) {
                 self.base.0 = Some(d.to_vec());
+                out.in_file = true;
                 // the file holds these settings: the keyring entries of the accounts no calendar uses any more go now, not before (CFG-095)
                 crate::secrets::forget_unused(&self.calendars);
                 return Ok(());
@@ -1187,6 +1191,7 @@ impl Config {
         }
         self.base.0 = Some(text.as_bytes().to_vec());
         out.written = true;
+        out.in_file = true;
         // the file holds these settings: the keyring entries of the accounts no calendar uses any more go now, not before (CFG-095)
         crate::secrets::forget_unused(&self.calendars);
         Ok(true)
@@ -2323,6 +2328,43 @@ mod tests {
         // the text for show (the tab's fallback) removes nothing either
         let _ = Config::default().file_text();
         assert_eq!(keyring_password(url, user), "broken-pw");
+    }
+
+    // spec: CFG-096, CFG-095
+    #[test]
+    fn cfg_096_the_outcome_says_the_file_holds_the_settings_after_a_replace_and_when_it_already_did_and_not_otherwise() {
+        use shale_fsio::fault::{self, Fault, Step};
+        let (t, mut c) = fresh("in-file");
+        // the file holds the settings and nothing is written
+        // the break: in `save_to` leave out `out.in_file = true` of the branch of `same_file`
+        let out = save_ok(&mut c);
+        assert!(!out.written && out.in_file, "{out:?}");
+        // a change: the file is replaced
+        c.ctrl_to_follow = true;
+        // the break: in `replace_file` leave out `out.in_file = true`
+        let out = save_ok(&mut c);
+        assert!(out.written && out.in_file, "{out:?}");
+        // another program wrote the value that is in memory: taken in, the file holds the settings as it is, nothing is written
+        c.toolbar_size = 21;
+        write_private(&t.file(), disk(&t).replace("toolbar_size = 110", "toolbar_size = 21").as_bytes()).unwrap();
+        let out = save_ok(&mut c);
+        assert!(out.took_in && !out.written && out.in_file, "{out:?}");
+        // the replace fails: the file does not hold them
+        if shale_fsio::exchange_supported(t.file().parent().unwrap()) {
+            c.ctrl_to_follow = false;
+            let armed = fault::arm(Step::Exchange, 0, Fault::Error);
+            let mut out = SaveOutcome::default();
+            // the break: set `in_file` when the replace is only begun
+            assert!(c.save(&mut out).is_err());
+            drop(armed);
+            assert!(!out.in_file && !out.written, "{out:?}");
+        }
+        // a file that does not parse, then the settings are read-only: neither is `Ok(())` a sign that the file holds the settings
+        write_private(&t.file(), b"toolbar_size = [\n").unwrap();
+        let out = save_ok(&mut c);
+        assert!(out.broken.is_some() && !out.in_file && !out.written, "{out:?}");
+        let out = save_ok(&mut c);
+        assert!(c.read_only && !out.in_file && !out.written, "{out:?}");
     }
 
     /// The first lines of the rescued text name the settings that are not in the file.

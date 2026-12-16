@@ -25,7 +25,7 @@ pub struct MailDialog {
     pub passwords: HashMap<String, crate::secret::Secret>,
     /// Client secrets typed this time, by account id; saved to the keyring with Done.
     pub client_secrets: HashMap<String, crate::secret::Secret>,
-    /// Ids of accounts that were removed (their keyring entries are cleared with Done).
+    /// Ids of accounts that were removed (their keyring entries are noted with Done and go after the save that holds the list without them in the settings file, CFG-096).
     pub removed: Vec<String>,
     /// The question asked before accounts with drafts or unsent mails are removed (MAIL-255); `Some` while it is open.
     pub remove_ask: Option<String>,

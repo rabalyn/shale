@@ -486,27 +486,29 @@ impl AddonsApp {
         true
     }
 
-    /// Removes the login `id` from `registry` and its password from the keyring (on a thread of its own: a keyring may ask for a password), unless an
-    /// account uses it: then the reason names the accounts. Whether `registry` changed.
+    /// Removes the login `id` from `registry`, unless an account uses it: then the reason names the accounts. Whether `registry` changed. Its password is **not** removed from the
+    /// keyring here: the caller notes it (`Leaving::note_login`), and it goes once the settings file holds the registry without the login (CFG-096, #1547).
     pub fn remove_login(&mut self, addons: &Map<String, Value>, registry: &mut Vec<Login>, id: &str) -> Result<bool, String> {
         if let Some(why) = accounts::logins::removal_blocked(addons, id) {
             return Err(why);
         }
         let before = registry.len();
         registry.retain(|l| l.id != id);
-        if registry.len() == before {
-            return Ok(false);
-        }
-        let id = id.to_string();
-        crate::jobs::run(move || crate::logins::clear(&id), |_| {});
-        Ok(true)
+        Ok(registry.len() != before)
     }
 
     // ---------------------------------------------------------------- removal
 
-    /// Removes account `account` of add-on `id` (EXT-104, ZAM-010): it leaves the settings, its keyring entries are cleared (on a
-    /// thread of its own: a keyring may ask for a password), what the person allowed for its redirects is forgotten (SEC-066), a run of it is asked to
-    /// stop, and the add-on is told to drop what it kept for it. Its notes, files and contacts stay in the vault. Whether `addons` changed.
+    /// The names of the secret fields of add-on `id`'s accounts (its manifest's; none when it is not installed): the entries `shale-addon/<id>/<account>/<field>` that the removal of
+    /// an account leaves to be deleted (`Leaving::note_addon_account`).
+    pub fn account_secret_fields(&self, id: &str) -> Vec<String> {
+        self.manifest(id).map(|m| secret_fields(&m).into_iter().map(|f| f.id).collect()).unwrap_or_default()
+    }
+
+    /// Removes account `account` of add-on `id` (EXT-104, ZAM-010): it leaves the settings, what the person allowed for its redirects is forgotten (SEC-066), a run of it is asked to
+    /// stop, and the add-on is told to drop what it kept for it. Its notes, files and contacts stay in the vault. Whether `addons` changed. Its keyring entries are **not** cleared
+    /// here: the caller notes them (`Leaving::note_addon_account` with [`account_secret_fields`](Self::account_secret_fields)), and they go once the settings file holds the accounts
+    /// without it (CFG-096, #1547).
     pub fn remove_account(&mut self, addons: &mut Map<String, Value>, id: &str, account: &str, enabled: &[String], waker: &Waker) -> bool {
         if !model::remove(addons, id, account) {
             return false;
@@ -524,11 +526,6 @@ impl AddonsApp {
                     tracing::warn!("the index of an add-on could not be cleaned of a removed account: {e}");
                 }
             }
-        }
-        if let Some(m) = self.manifest(id) {
-            let fields: Vec<String> = secret_fields(&m).into_iter().map(|f| f.id).collect();
-            let (addon, acct) = (id.to_string(), account.to_string());
-            crate::jobs::run(move || credential::clear(&addon, &acct, &fields), |_| {});
         }
         if self.start(id, enabled, waker).is_ok() {
             if let (Some(r), Ok(params)) = (self.hosts.get(id), serde_json::to_value(InvokeParams { account: account.to_string(), action: methods::ACCOUNT_REMOVED.to_string(), items: vec![], params: json!({}), record: None })) {
