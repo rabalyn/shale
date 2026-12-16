@@ -27,7 +27,7 @@ use matrix_sdk::ruma::serde::Raw;
 use matrix_sdk::ruma::UserId;
 use matrix_sdk::utils::UrlOrQuery;
 use matrix_sdk::Client;
-use shale_source_protocol::RedirectGive;
+use shale_source_protocol::{AccountCommand, RedirectGive};
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
@@ -52,7 +52,7 @@ impl Hub {
     pub(super) async fn sign_in(&self, account: Option<&str>, input: &str, legacy: bool) {
         match self.sign_in_inner(account, input, legacy).await {
             Ok(record) => self.out.send(Event::SignedIn { account: AccountInfo::of(&record), restored: false }),
-            Err(message) => self.out.failed("sign in", message),
+            Err(message) => self.out.failed(AccountCommand::SignIn, message),
         }
     }
 

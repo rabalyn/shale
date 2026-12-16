@@ -311,7 +311,7 @@ fn chat_230_without_a_keyring_nothing_is_signed_in() {
     let hub = hub::Hub::new(Layout::new(dir.path().join("matrix")), hub::Out { events, notify: Arc::new(|| {}) }, services, WAIT, true);
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
     runtime.block_on(hub.sign_in(None, "example.org", false));
-    assert_eq!(seen.try_recv().unwrap(), Event::Failed { command: "sign in", message: signin::NO_KEYRING.to_string() });
+    assert_eq!(seen.try_recv().unwrap(), Event::Failed { command: AccountCommand::SignIn, message: signin::NO_KEYRING.to_string() });
     assert!(!dir.path().join("matrix").exists());
 }
 

@@ -705,6 +705,26 @@ fn query_019_lanes_search_on_the_worker_and_the_view_shows_it_while_waiting() {
     assert_eq!(w.lane("Backlog"), strs(&["Alpha"]));
 }
 
+// spec: CRASH-012
+#[test]
+fn crash_012_a_lane_whose_search_failed_says_so_in_its_header_and_the_next_search_works() {
+    fn crashes(_: &mut crate::search_all::worker::Conns, _: &crate::search_all::Request, _: &std::sync::atomic::AtomicBool) -> Option<crate::search_all::Found> {
+        panic!("the search crashed")
+    }
+    let mut w = W::new("failed", &FILES);
+    w.app.search_worker = SearchWorker::with_runner(crashes);
+    w.app.boards.runs = Default::default();
+    w.settle();
+    let said = "The search failed, so this is not a result: notes that match may exist.";
+    let lanes = w.app.boards.shown.lanes().to_vec();
+    assert!(lanes[..2].iter().all(|l| l.error.as_deref() == Some(said) && !l.waiting && l.cards.is_empty()), "the header says it, the lane does not wait: {:?}", &lanes[..2]);
+    assert!(w.painted(said), "and it is drawn");
+    w.app.search_worker = Default::default();
+    w.app.boards.runs = Default::default();
+    w.settle();
+    assert_eq!(w.lane("Backlog"), strs(&["Alpha"]), "the next search works");
+}
+
 // spec: QUERY-019
 #[test]
 fn query_019_a_change_asks_again_only_the_lanes_it_can_change() {

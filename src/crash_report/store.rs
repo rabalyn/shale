@@ -2,12 +2,14 @@
 //! and how a report file is read as input. A report is a file `crash-<time>-<n>.txt` in `<data folder>/shale/crashes/`; the mark `crash-<time>-<n>.unseen` beside it
 //! says that the crash window could not show it, so the next normal start does (CRASH-006).
 
-use super::{Report, Times, KEEP, MAX_FILE_BYTES};
+use super::{Report, Times, JOB_KEEP, KEEP, MAX_FILE_BYTES};
 use crate::fsutil;
 use std::io;
 use std::path::{Path, PathBuf};
 
 const PREFIX: &str = "crash-";
+/// The files of the reports of failed jobs (CRASH-012). A reader that knows only `crash-` files never sees them, and they are pruned apart from the reports of crashes.
+const JOB_PREFIX: &str = "job-";
 const EXT: &str = ".txt";
 const MARK_EXT: &str = "unseen";
 
@@ -27,7 +29,16 @@ fn report_name(crashed: u64, n: u32) -> String {
 
 /// The time in the name of a report file; none when the name is no report's.
 fn crashed_in(name: &str) -> Option<u64> {
-    let (secs, n) = name.strip_prefix(PREFIX)?.strip_suffix(EXT)?.split_once('-')?;
+    time_in(name, PREFIX)
+}
+
+/// The time in the name of a file of the report of a failed job; none when the name is none of those.
+fn job_time_in(name: &str) -> Option<u64> {
+    time_in(name, JOB_PREFIX)
+}
+
+fn time_in(name: &str, prefix: &str) -> Option<u64> {
+    let (secs, n) = name.strip_prefix(prefix)?.strip_suffix(EXT)?.split_once('-')?;
     n.parse::<u32>().ok()?;
     secs.parse().ok()
 }
@@ -43,6 +54,37 @@ pub fn list(dir: &Path) -> Vec<PathBuf> {
     let mut found: Vec<PathBuf> = entries.flatten().filter(|e| e.file_name().to_str().and_then(crashed_in).is_some() && e.file_type().is_ok_and(|t| t.is_file())).map(|e| e.path()).collect();
     found.sort();
     found
+}
+
+/// The files of the reports of failed jobs in `dir` (plain files only), oldest first (CRASH-012).
+pub fn list_jobs(dir: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(dir) else { return vec![] };
+    let mut found: Vec<PathBuf> = entries.flatten().filter(|e| e.file_name().to_str().and_then(job_time_in).is_some() && e.file_type().is_ok_and(|t| t.is_file())).map(|e| e.path()).collect();
+    found.sort();
+    found
+}
+
+/// Write the report of a failed job as a new file `job-<time>-<n>.txt` of `dir`, for the user only, never over a file that is there (CRASH-012). It has no mark: the
+/// window tells the person itself. The [`JOB_KEEP`] newest reports of jobs stay; the reports of crashes are not touched, so a job that fails again and again cannot
+/// push out the report of a crash.
+pub fn write_job(dir: &Path, report: &Report) -> io::Result<PathBuf> {
+    fsutil::ensure_private_dir(dir)?;
+    let bytes = report.to_text().into_bytes();
+    for n in 1..100 {
+        let path = dir.join(format!("{JOB_PREFIX}{:012}-{n}{EXT}", report.crashed));
+        match fsutil::create_new_private(&path, &bytes) {
+            Ok(()) => {
+                let all = list_jobs(dir);
+                for old in all.iter().take(all.len().saturating_sub(JOB_KEEP)) {
+                    let _ = std::fs::remove_file(old);
+                }
+                return Ok(path);
+            }
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    Err(io::Error::other("too many reports of one second"))
 }
 
 /// Write `report` as a new file of `dir`, for the user only; a file that is there is never replaced (a second crash in the same second gets the next number). The
@@ -109,7 +151,7 @@ pub fn load(dir: &Path, file: &Path) -> Result<Report, String> {
     }
     let dir = std::fs::canonicalize(dir).map_err(|e| format!("the folder of crash reports cannot be read ({e})"))?;
     let file = std::fs::canonicalize(file).map_err(|e| format!("the report cannot be read ({e})"))?;
-    let named = file.file_name().and_then(|n| n.to_str()).and_then(crashed_in).is_some();
+    let named = file.file_name().and_then(|n| n.to_str()).is_some_and(|n| crashed_in(n).is_some() || job_time_in(n).is_some());
     if file.parent() != Some(dir.as_path()) || !named {
         return Err("the file is not in the folder of crash reports".to_string());
     }

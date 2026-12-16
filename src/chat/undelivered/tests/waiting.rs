@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::chat::accounts_ui::{self, Action};
-use crate::chat::backend::{AccountCmd, AccountEvent, AccountRow};
+use crate::chat::backend::{AccountCmd, AccountCommand, AccountEvent, AccountRow};
 use crate::chat::composer::edit::EditOf;
 use crate::chat::composer::BoxRef;
 use crate::chat::state::testing::FakeBackend;
@@ -379,7 +379,7 @@ fn chat_575_a_sign_out_asks_with_the_counts_and_deletes_only_after_the_client_su
     st.clock = 1000.0;
     st.tick_hold();
     // the client could not sign out: the account is still there, the texts are in their boxes and in the file
-    assert!(st.signin.handle(AccountEvent::Failed { command: "sign out".into(), message: "The server could not end this sign-in".into() }).is_empty());
+    assert!(st.signin.handle(AccountEvent::Failed { command: AccountCommand::SignOut, message: "The server could not end this sign-in".into() }).is_empty());
     assert!(has(&file_bytes(&dir).unwrap(), "of account a") && st.composer.text(typed_box.clone()) == "typed only");
     // the second try works: the client says so, and only now is it deleted, with the typed text and the file's entry of this account only
     assert!(!accounts_ui::act(&mut list, &mut st, Action::SignOut(id.clone()), true));
@@ -461,8 +461,8 @@ fn chat_575_sign_in_again_keeps_everything_and_after_a_failed_forget_a_real_sign
     assert_eq!((st.composer.text(&at("!a")), st.composer.text(&at("!b"))), ("kept by sign in again", "typed in a box"));
     // "Sign in again" once more: the forget fails and the sign-in is cancelled; the person then clicks Sign out of that account, and that deletes
     accounts_ui::act(&mut list, &mut st, Action::SignInAgain(fresh.id.clone()), false);
-    st.signin.handle(AccountEvent::Failed { command: "forget locally".into(), message: "no".into() });
-    st.signin.handle(AccountEvent::Failed { command: "sign in".into(), message: "The sign-in was cancelled.".into() });
+    st.signin.handle(AccountEvent::Failed { command: AccountCommand::ForgetLocally, message: "no".into() });
+    st.signin.handle(AccountEvent::Failed { command: AccountCommand::SignIn, message: "The sign-in was cancelled.".into() });
     assert!(!accounts_ui::act(&mut list, &mut st, Action::SignOut(fresh.id.clone()), false), "it asks: a message waits in its box");
     assert!(!accounts_ui::act(&mut list, &mut st, Action::SignOut(fresh.id.clone()), true));
     let change = st.signin.handle(AccountEvent::SignedOut(fresh.clone())).remove(0);
@@ -491,7 +491,7 @@ fn chat_575_a_box_of_an_account_that_is_being_signed_out_sends_nothing_and_keeps
     assert!(!st.send_box(&chat_of("!a")));
     assert_eq!(st.composer.text(&chat_of("!a")), "typed while signing out");
     // the client could not sign out: `ending` is clear, and the same send works
-    assert!(st.signin.handle(AccountEvent::Failed { command: "sign out".into(), message: "no".into() }).is_empty());
+    assert!(st.signin.handle(AccountEvent::Failed { command: AccountCommand::SignOut, message: "no".into() }).is_empty());
     assert!(!st.signin.busy(&id));
     // Keep `ending` set after a failure and this send is still refused.
     assert!(st.send_message(&chat_of("!a")));

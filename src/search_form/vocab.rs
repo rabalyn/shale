@@ -175,10 +175,11 @@ impl Feed {
             self.asked = Some((stamp, id));
         }
         let Some((at, id)) = self.asked else { return false };
-        if let Some(vocab) = worker.take(queue, id).and_then(|f| f.vocab) {
+        let answer = worker.take(queue, id);
+        if let Some(vocab) = answer.as_ref().and_then(|f| f.vocab.clone()) {
             self.vocab = Some((at, vocab));
-        } else if worker.gave_up(queue, id) {
-            // (a build that ended without an answer is not asked again for the same state)
+        } else if answer.is_some() || worker.gave_up(queue, id) {
+            // (a build that ended without an answer, or that failed because of an error in Shale, is not asked again for the same state: the lists stay as they were, CRASH-012)
             let old = self.vocab.take().map(|v| v.1);
             self.vocab = Some((at, old.unwrap_or_default()));
         } else {

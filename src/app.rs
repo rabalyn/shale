@@ -279,6 +279,7 @@ mod heading_jump;
 mod importer;
 #[cfg(all(test, target_os = "linux"))]
 mod importer_tests;
+mod job_note;
 mod key_moves;
 mod key_overlay;
 mod program_end;
@@ -999,6 +1000,8 @@ pub struct ShaleApp {
     pub(crate) crash_notice: Option<PathBuf>,
     /// the last run did not end properly and no crash report explains it: the notice stays until the person closes it (CRASH-009)
     pub(crate) unclean_notice: bool,
+    /// the jobs in the background that failed because of an error in Shale, and the notices of those that do not say it themselves (CRASH-012)
+    pub(crate) job_notes: job_note::JobNotes,
     /// The preview of the link under vim's cursor and the web pages it read (EDIT-033).
     pub link_preview: crate::link_preview::LinkPreview,
 }
@@ -1470,6 +1473,7 @@ impl ShaleApp {
             recovery: crate::recovery::RecoveryState { root: recovery_root, notice: vec![] },
             crash_notice: None,
             unclean_notice: false,
+            job_notes: Default::default(),
             link_preview: Default::default(),
             usage: crate::data_usage::DataUsage::new(places),
             outside_copy: None,
@@ -4831,6 +4835,7 @@ impl ShaleApp {
         self.paint_recovery_notice(ui);
         self.paint_crash_notice(ui);
         self.paint_unclean_notice(ui);
+        self.paint_job_notices(ui);
         self.paint_kept_post_notice(ui.ctx());
         self.paint_update_notice(ui);
         self.observers_end(ui.ctx());
@@ -4997,6 +5002,8 @@ mod graph_left_out_tests;
 mod graph_views_tests;
 #[cfg(test)]
 mod idle_tests;
+#[cfg(test)]
+mod job_note_tests;
 #[cfg(test)]
 mod program_end_tests;
 #[cfg(test)]
