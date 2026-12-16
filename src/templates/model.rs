@@ -247,10 +247,12 @@ pub fn read_limited(path: &Path) -> Result<String, String> {
     if bytes.len() > MAX_BYTES {
         return Err(format!("it is larger than {} KB", MAX_BYTES / 1024));
     }
-    let text = String::from_utf8(bytes).map_err(|_| "it is not valid UTF-8".to_string())?;
+    let mut text = String::from_utf8(bytes).map_err(|_| "it is not valid UTF-8".to_string())?;
     if text.contains('\0') {
         return Err("it contains a NUL character".into());
     }
+    // a byte order mark in front of the template is no part of its text: a new note made of it would hold the mark in its middle (#1479)
+    crate::vault::strip_mark(&mut text);
     Ok(text)
 }
 

@@ -9,13 +9,13 @@ use eframe::egui::{RichText, Ui};
 use std::path::Path;
 
 impl ShaleApp {
-    /// The banner of the note `rel` when it is not UTF-8: the question, and the reason a save was refused (a character that the encoding
-    /// cannot hold, with its line). Does what the answer says.
+    /// The reason a save of the note `rel` was refused (a character that the encoding cannot hold, a NUL character, with its line), for every note; and for a
+    /// note that is not UTF-8 the banner with the question. Does what the answer says.
     pub(crate) fn note_encoding_bar(&mut self, ui: &mut Ui, rel: &Path) {
-        let Some(set) = self.vault.as_ref().and_then(|v| v.note_charset(rel)) else { return };
         if let Some(why) = self.notes.get(rel).and_then(|d| d.save_error.as_deref()) {
             ui.label(RichText::new(why).small().color(crate::theme::palette().link_missing));
         }
+        let Some(set) = self.vault.as_ref().and_then(|v| v.note_charset(rel)) else { return };
         let key = rel_to_string(rel);
         if self.vdata.state.keep_encoding.contains(&key) {
             return;

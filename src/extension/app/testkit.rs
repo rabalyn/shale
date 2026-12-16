@@ -11,7 +11,7 @@ use crate::extension::package::target::{Arch, Target};
 use crate::extension::supervise::Timing;
 use crate::update::kind::Os;
 use serde_json::{json, Value};
-use shale_source_protocol::framing::Message;
+use shale_source_protocol::framing::{Id, Message};
 use shale_source_protocol::transport::PipeEndpoint;
 use shale_source_protocol::{methods, Capabilities, ExtensionInfo, Hello, ProtocolVersion};
 use std::io;
@@ -78,6 +78,8 @@ pub(crate) struct Script {
     pub(crate) features: Mutex<Vec<String>>,
     /// What `invoke` refuses for an action, one refusal (its message) each time, in order, before any answer is given.
     pub(crate) refusals: Mutex<std::collections::HashMap<String, std::collections::VecDeque<String>>>,
+    /// While it holds a receiver, the next `invoke` waits for a message on it before it answers: a call that is running (EXT-390).
+    pub(crate) gate: Mutex<Option<std::sync::mpsc::Receiver<()>>>,
 }
 
 impl Script {
@@ -93,6 +95,28 @@ impl Script {
     /// `invoke` of `action` is refused with each of `messages` in turn (EXT-104: the preview of a query that Zammad does not take).
     pub(crate) fn refuse(&self, action: &str, messages: &[&str]) {
         self.refusals.lock().unwrap().insert(action.to_string(), messages.iter().map(|m| m.to_string()).collect());
+    }
+}
+
+/// The fake add-on asks the host for the service that `send` names (`{"method", "params"}`, the way an add-on asks for `http/request`) and gives what the host said
+/// as `{"ok": ...}` or `{"error": ...}`; none when the host's side is gone.
+fn ask_host(end: &mut PipeEndpoint, send: &Value) -> Option<Value> {
+    let method = send["method"].as_str().unwrap_or("").to_string();
+    let _ = end.send(&Message::request(900, &method, send["params"].clone()));
+    loop {
+        match end.recv() {
+            Ok(Some(Message::Response(x))) if x.id == Id::Number(900) => {
+                return Some(match x.outcome {
+                    Ok(v) => json!({"ok": v}),
+                    Err(e) => json!({"error": {"code": e.code, "message": e.message}}),
+                });
+            }
+            Ok(Some(Message::Request(p))) if p.method == methods::PING => {
+                let _ = end.send(&Message::ok(p.id, json!({})));
+            }
+            Ok(None) | Err(_) => return None,
+            _ => {}
+        }
     }
 }
 
@@ -114,6 +138,20 @@ pub(crate) fn source(id: String, broken: Arc<AtomicBool>, script: Arc<Script>, m
                 script.seen.lock().unwrap().push((r.method.clone(), r.params.clone()));
                 for m in script.on_invoke.lock().unwrap().iter() {
                     let _ = end.send(m);
+                }
+                let gate = script.gate.lock().unwrap().take();
+                if let Some(gate) = gate {
+                    let _ = gate.recv();
+                }
+                // (`send` in the params of the action: the call asks the host for a service, EXT-390)
+                if let Some(send) = r.params.get("params").and_then(|p| p.get("send")).cloned() {
+                    match ask_host(&mut end, &send) {
+                        Some(said) => {
+                            let _ = end.send(&Message::ok(r.id, said));
+                            continue;
+                        }
+                        None => return,
+                    }
                 }
                 let action = r.params.get("action").and_then(Value::as_str).unwrap_or_default().to_string();
                 let refusal = script.refusals.lock().unwrap().get_mut(&action).and_then(|a| a.pop_front());

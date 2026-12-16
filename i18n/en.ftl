@@ -613,7 +613,10 @@ group-insert-link = Insert the link to the group
 group-insert-people = Insert all its people
 group-insert-none = There is no group in the address books
 palette-insert-group = Insert group…
-group-update-failed = The group lists in the notes were not updated: { $why }
+group-update-failed = The group lists in the notes were not updated ({ $why }). Notes: { $notes }. Change the group or the person again, or add the markers by hand.
+group-update-more = and { $n } more
+group-update-left = The group lists in these notes of “{ $vault }” were not updated: { $notes }. Change the group or the person again, or add the markers by hand.
+group-leave-still-updating = The group lists in the notes are still being updated, so the vault is not left. Try again when that is done
 group-update-note-failed = Could not update the group list in “{ $name }”: { $why }
 
 # A PDF shown in a note: pages left out by the limits of one document (PDF-048, #1277).

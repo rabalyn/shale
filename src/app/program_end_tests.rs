@@ -1,4 +1,4 @@
-//! The end of the program without a process (DATA-026, DATA-028, DATA-029, DATA-030, #1456): the window's `logic` does the work when the system asks, with a
+//! The end of the program without a process (DATA-038, DATA-028, DATA-029, DATA-030, #1456): the window's `logic` does the work when the system asks, with a
 //! `State` of the test's own (never the process's), so no test sets a flag that another reads. The real signals are in `session_end_process_tests.rs`.
 //! No test depends on elapsed time: a deadline of zero is spent at once; a lock that is held is held for the whole test.
 
@@ -48,9 +48,9 @@ fn record_steps(w: &mut W) -> Arc<Mutex<Vec<String>>> {
     seen
 }
 
-// spec: DATA-026
+// spec: DATA-038
 #[test]
-fn data_026_a_window_that_was_not_asked_to_end_does_nothing_in_logic() {
+fn data_038_a_window_that_was_not_asked_to_end_does_nothing_in_logic() {
     let (mut w, state, recovery) = window("none");
     let (note, ..) = typed(&mut w);
     logic(&mut w);
@@ -60,7 +60,7 @@ fn data_026_a_window_that_was_not_asked_to_end_does_nothing_in_logic() {
     assert_eq!(count_holding(&recovery, EDIT), 0);
 }
 
-// spec: DATA-026, DATA-028
+// spec: DATA-038, DATA-028
 #[test]
 fn data_028_the_request_saves_a_note_a_drawing_and_a_text_file_in_logic_and_says_it_is_done() {
     let (mut w, state, recovery) = window("saves");
@@ -90,6 +90,7 @@ fn data_028_the_steps_run_in_the_order_of_what_a_loss_would_cost_and_the_end_of_
     assert!(at("the held chat messages") < at("the open files"), "text that was sent is handed over before the files are saved");
     assert!(at("the open files") < at("the rescue of unsaved text") && at("the rescue of unsaved text") < at("the settings of the vault"));
     assert!(at("the settings of the vault") < at("the configuration") && at("the configuration") < at("the wait for the chat queue"));
+    assert!(at("the configuration") < at("the group lists in closed notes") && at("the group lists in closed notes") < at("the hold of the vault's files"), "what the person typed goes first (PPL-057)");
     assert!(at("the wait for the chat queue") < at("the hold of the vault's files"));
     assert_eq!(steps.last().map(String::as_str), Some("the hold of the vault's files"), "nothing saves after the hold");
     assert!(!steps.iter().any(|s| s == "the restart of an update" || s == "the history snapshot"), "no program is started and no git runs at a logout: {steps:?}");
@@ -185,9 +186,9 @@ fn data_028_a_step_that_panics_does_not_stop_the_rescue_or_the_steps_after_it() 
     assert!(state.wait_finished(Duration::ZERO));
 }
 
-// spec: DATA-026, DATA-028
+// spec: DATA-038, DATA-028
 #[test]
-fn data_026_after_the_end_of_a_session_the_window_draws_nothing_and_saves_nothing_and_the_work_is_not_done_again() {
+fn data_038_after_the_end_of_a_session_the_window_draws_nothing_and_saves_nothing_and_the_work_is_not_done_again() {
     let (mut w, state, recovery) = window("after");
     let (note, ..) = typed(&mut w);
     state.request();
@@ -277,9 +278,9 @@ fn data_028_a_shared_drawing_that_waits_for_its_question_stays_unsaved_and_goes_
     assert!(w.app.dirty_buffers().contains(&drawing), "the buffer is still unsaved in the window");
 }
 
-// spec: DATA-026, SYNC-013
+// spec: DATA-038, SYNC-013
 #[test]
-fn data_026_a_wait_for_the_lock_ends_at_once_when_the_system_has_asked_and_a_free_lock_is_taken() {
+fn data_038_a_wait_for_the_lock_ends_at_once_when_the_system_has_asked_and_a_free_lock_is_taken() {
     let (mut w, state, _recovery) = window("wait");
     let (note, ..) = typed(&mut w);
     // a wait of the guard's length (a hang without the fix) that only the request can end

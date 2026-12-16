@@ -139,16 +139,22 @@ impl ShaleApp {
         };
         let recorded = origin::record(&root, upload_ui::origin_of(&r.request.rel, &r.base, id, crate::time::now(), sha256));
         let mut linked = false;
+        let mut failed = None;
         if let Some((note, local)) = &r.request.local {
             let replacement = upload_ui::linked_text(local, &r.base, id, &r.title);
             let seen = self.notes.get(note).map(|d| d.text.clone()).or_else(|| self.vault.as_ref().and_then(|v| v.notes.get(note)).map(|n| n.text.clone())).unwrap_or_default();
-            self.edit_note_text(note, &seen, |t| {
-                linked = t.contains(local.as_str());
-                linked.then(|| t.replacen(local.as_str(), &replacement, 1))
-            });
+            failed = self
+                .try_edit_note_text(note, &seen, |t| {
+                    linked = t.contains(local.as_str());
+                    linked.then(|| t.replacen(local.as_str(), &replacement, 1))
+                })
+                .err();
         }
         let mut said = format!("Paperless: “{}” is uploaded as document {id}: {url}", r.title);
-        if r.request.local.is_some() && !linked {
+        if let Some(why) = &failed {
+            // the change was made for a text that is gone and was not written
+            said.push_str(&format!(" (its link could not be put in the note: {why})"));
+        } else if r.request.local.is_some() && !linked {
             said.push_str(" (its link is not in the note any more)");
         }
         if let Err(e) = recorded {

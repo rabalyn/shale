@@ -210,7 +210,7 @@ fn an_ignored_file_that_cannot_be_put_back_after_the_reset_keeps_the_note_and_th
     let (orig, copy) = (PathBuf::from("Gone.md"), PathBuf::from("Gone (conflict 2026-11-14 1200).md"));
     write(&b, &copy.to_string_lossy(), "the ignored text\n");
     let (ours, theirs) = (head(&env, &b), fs::read_to_string(b.join(".git").join("MERGE_HEAD")).unwrap().trim().to_string());
-    super::interrupted::begin(&env.git, &b, &ours, &theirs, &[(orig.clone(), copy.clone())]).unwrap();
+    super::interrupted::begin(&env.git, &b, &ours, &theirs, &[(orig.clone(), copy.clone())], &[]).unwrap();
     // writes of the undo, in order: the marked text of Note.md goes to the git folder (0), Other.md is not edited, the put back (1)
     let armed = fault::arm(Step::OpenTemp, 1, Fault::Error);
     let e = env.try_sync(&b).unwrap_err();

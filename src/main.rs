@@ -739,7 +739,7 @@ fn main() -> eframe::Result {
     };
     let (_instance_lock, handover) = claim_instance(screenshot.is_none() || script_live::keeps_instance(true, keys.is_some()), start, vault.as_slice());
 
-    // the system ending the session (logout, shutdown, kill, a closed terminal) is heard in a window run only, never in a script or picture run (DATA-026)
+    // the system ending the session (logout, shutdown, kill, a closed terminal) is heard in a window run only, never in a script or picture run (DATA-038)
     let windowed = screenshot.is_none();
     if windowed {
         session_end::install();

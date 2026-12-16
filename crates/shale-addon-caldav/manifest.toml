@@ -23,10 +23,12 @@ scheme = "basic"
 user_field = "login"
 
 # The action of the account form (EXT-059): the check of the account (CAL-019): the server is asked for its calendars and the answer
-# says how many there are, or what is wrong, in words.
+# says how many there are, or what is wrong, in words. `account`: it is a button of the form (EXT-104), which asks in a helper of its own with the
+# login the form has chosen (EXT-390), also for an account that is not saved yet.
 [[actions]]
 id = "check"
 label = "Check the account"
+account = true
 
 # The fields of an account besides the host's own (`id`, `name`, `url`, `folder`, `sync_on_start`, `sync_hours`, EXT-104). The account's
 # `url` is the login's: the server.

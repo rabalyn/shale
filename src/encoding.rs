@@ -70,6 +70,18 @@ fn pct_push(out: &mut String, s: &str) {
     }
 }
 
+/// `s` as a path in a URL: every byte that is not unreserved (`A-Z a-z 0-9 - . _ ~`) is `%XX`, the `/` between the parts stays (SITE-019, DOCX-026).
+pub fn percent_path(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for (i, part) in s.split('/').enumerate() {
+        if i > 0 {
+            out.push('/');
+        }
+        pct_push(&mut out, part);
+    }
+    out
+}
+
 fn pct_decode(s: &str) -> String {
     let b = s.as_bytes();
     let mut out = Vec::with_capacity(b.len());
@@ -400,6 +412,14 @@ mod tests {
         assert_eq!(base64_encode(b"ab"), "YWI=");
         assert_eq!(base64url(&[0xfb, 0xff, 0xfe]), "-__-", "no padding, - and _");
         assert_eq!(base64_decode(b"-__-"), [0xfb, 0xff, 0xfe]);
+    }
+
+    // spec: EXT-040, DOCX-026
+    #[test]
+    fn a_path_is_percent_encoded_except_its_slashes() {
+        assert_eq!(percent_path("C# no (1)/ä 50%.png"), "C%23%20no%20%281%29/%C3%A4%2050%25.png");
+        assert_eq!(percent_path("a?b<c>d/e.png"), "a%3Fb%3Cc%3Ed/e.png");
+        assert_eq!(percent_path("plain-name_1.~x/y.png"), "plain-name_1.~x/y.png");
     }
 
     // spec: EXT-040

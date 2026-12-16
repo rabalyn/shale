@@ -21,6 +21,20 @@ pub trait Targets {
     fn file(&mut self, target: &str) -> Option<FileTarget>;
     /// Whether the host drew the `n`-th diagram of the note (counted from 1): there is a `render` entry for it.
     fn drawn(&mut self, n: u32) -> bool;
+    /// The file a link or an embed names when the host holds it back because a private note that is not sent links it too (ADDON-044): the tree then has the person's
+    /// own words for it and never its name or address. None for a file that is in the plan, one that is not held back for this reason and everything else.
+    fn held(&mut self, _target: &str) -> Option<Held> {
+        None
+    }
+}
+
+/// A file the plan holds back (ADDON-044).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Held {
+    /// a file: an embed of it is the person's own words for it, if any
+    File,
+    /// a picture of a formula (an SVG that Shale drew from TeX): the embed is the formula's source, so the formula does not vanish
+    Formula { tex: String },
 }
 
 /// A file of the plan.
@@ -106,6 +120,14 @@ struct Ctx<'a> {
     diagrams: u32,
 }
 
+/// What a held-back file is in a tree (ADDON-044): the formula's source for a formula picture, else the words the person gave it (the alt text), which may be none.
+fn held_inline(held: Held, alt: String) -> Inline {
+    match held {
+        Held::Formula { tex } => Inline::Math { tex },
+        Held::File => Inline::Text { text: alt },
+    }
+}
+
 /// Pushes text, joining it to the text before it.
 fn push_text(out: &mut Vec<Inline>, text: &str) {
     if text.is_empty() {
@@ -123,6 +145,12 @@ impl Ctx<'_> {
         if !self.warnings.iter().any(|w| w == m) {
             self.warnings.push(m.to_string());
         }
+    }
+
+    /// Says that the value of the property `key` is left out because a comment sign in it never closes (the text is never named); none, for `or_else`.
+    fn warn_value(&mut self, key: &str) -> Option<String> {
+        self.warn(&format!("the value of {key} has a comment sign that is never closed and is left out"));
+        None
     }
 
     fn file(&mut self, target: &str) -> Option<FileTarget> {
@@ -170,6 +198,9 @@ impl Ctx<'_> {
         if src.starts_with("http://") || src.starts_with("https://") {
             return Some((Inline::Embed { key: String::new(), url: Some(src.to_string()), alt, title: title.unwrap_or_default(), width: None }, used));
         }
+        if let Some(held) = self.t.held(src) {
+            return Some((held_inline(held, alt), used));
+        }
         let f = self.file(src).filter(|f| f.image)?;
         Some((Inline::Embed { key: f.key, url: None, alt, title: title.unwrap_or_default(), width: None }, used))
     }
@@ -177,6 +208,10 @@ impl Ctx<'_> {
     fn embed_inline(&mut self, link: &markdown::LinkSpan) -> Inline {
         if link.target.starts_with("http://") || link.target.starts_with("https://") {
             return Inline::Embed { key: String::new(), url: Some(link.target.clone()), alt: String::new(), title: link.title.clone().unwrap_or_default(), width: None };
+        }
+        if let Some(held) = self.t.held(&link.target) {
+            // an embed shows the file and nothing else: its name is not written where the note shows only the embed (ADDON-044)
+            return held_inline(held, split_alias(link.alias.as_deref()).0);
         }
         if let Some(f) = self.file(&link.target) {
             let (alt, width) = split_alias(link.alias.as_deref());
@@ -440,6 +475,13 @@ impl Ctx<'_> {
 
     /// An embed alone on its line: a picture is a figure (with the caption lines that follow), a file a link, a pushed note an include.
     fn embed_block(&mut self, link: &markdown::LinkSpan) -> B {
+        if let Some(held) = self.t.held(&link.target) {
+            return match held_inline(held, split_alias(link.alias.as_deref()).0) {
+                Inline::Math { tex } => B::Math { tex },
+                Inline::Text { text } if !text.is_empty() => B::Paragraph { content: vec![Inline::Text { text }] },
+                _ => B::Paragraph { content: Vec::new() },
+            };
+        }
         if let Inline::Embed { key, url, alt, title, width } = self.embed_inline(link) {
             return B::Figure { key, url, alt, title, caption: Vec::new(), width };
         }
@@ -578,18 +620,53 @@ fn property(key: &str, value: &str) -> Option<PropValue> {
     (!v.is_empty() && v.chars().count() <= 200 && !v.chars().any(char::is_control) && !key.is_empty()).then(|| PropValue::Text(v.to_string()))
 }
 
-/// The tree of the note `text` (with its front matter): `page_keys` are the front-matter keys the sink reads.
+/// A line of the front matter without its YAML comment: a `#` at the start of the line or after white space, outside quotes, ends it (`title: x # private`). The tree reads
+/// only the values of the keys it needs, but a value is the text up to the end of the line, so the comment would be part of it (#1460).
+fn cut_yaml_comment(line: &str) -> &str {
+    let (mut quote, mut escaped, mut before, mut last) = (None::<char>, false, true, '\0');
+    for (i, c) in line.char_indices() {
+        match quote {
+            Some('"') if escaped => escaped = false,
+            Some('"') if c == '\\' => escaped = true,
+            Some(q) if c == q => quote = None,
+            Some(_) => {}
+            // a quote opens a value only where a value can start
+            None if (c == '"' || c == '\'') && matches!(last, '\0' | ':' | '-' | '[' | ',') => quote = Some(c),
+            None if c == '#' && before => return line[..i].trim_end(),
+            None => {}
+        }
+        before = c.is_whitespace();
+        if !before {
+            last = c;
+        }
+    }
+    line
+}
+
+/// The text with the YAML comments of its front matter cut off, to read the properties from.
+fn without_yaml_comments(text: &str) -> String {
+    let front = markdown::front_matter_lines(text);
+    text.split('\n').enumerate().map(|(i, l)| if i < front { cut_yaml_comment(l) } else { l }).collect::<Vec<_>>().join("\n")
+}
+
+/// The tree of the note `text` (with its front matter): `page_keys` are the front-matter keys the sink reads. The text is gated first (EXT-159): the check line, the
+/// person's versions and the comments are not in the tree; a note the gate refuses has an empty tree and the words as its warning.
 pub fn build(text: &str, page_keys: &[String], targets: &mut dyn Targets) -> Built {
-    // the check line and the person's versions are not in the tree (OWN-020); a note without them is read as it is
-    let own = crate::sinks::stripped::bytes(text);
-    let (text, left_out, refused) = match &own {
-        Ok(Some((bytes, left))) => (std::str::from_utf8(bytes).unwrap_or(""), *left, None),
-        Ok(None) => (text, 0, None),
-        // a marker without a partner: nothing of the note is read (the callers do not send it; this is the guard behind them)
-        Err(why) => ("", 0, Some(why.clone())),
-    };
+    match crate::sinks::stripped::gate(text) {
+        Ok(g) => build_gated(&g.text, g.left, page_keys, targets),
+        // a marker without a partner or a comment that never closes: nothing of the note is read (the callers do not send it; this is the guard behind them)
+        Err(why) => {
+            let mut built = build_gated("", 0, page_keys, targets);
+            built.warnings.push(why);
+            built
+        }
+    }
+}
+
+/// [`build`] of a text the gate has passed (`left` is the number of versions it left out): it is not gated again, which could join two comment signs.
+fn build_gated(text: &str, left_out: usize, page_keys: &[String], targets: &mut dyn Targets) -> Built {
     let parsed = blocks::parse_anchored(text, &Default::default());
-    let fm = markdown::front_matter_values(text);
+    let fm = markdown::front_matter_values(&without_yaml_comments(text));
     let nodes = tag(&crate::callout::model::find(text), parsed);
     let mut cx = Ctx { t: targets, warnings: Vec::new(), notes: blocks::footnote_texts(text), used: Vec::new(), opened: HashSet::new(), files: Vec::new(), diagrams: 0 };
     let body = cx.blocks(&nodes);
@@ -598,7 +675,8 @@ pub fn build(text: &str, page_keys: &[String], targets: &mut dyn Targets) -> Bui
         Block::Heading { level: 1, text, .. } => Some(markdown::heading_plain(text)),
         _ => None,
     });
-    let title = first(&fm, "title").filter(|t| !t.is_empty()).map(String::from).or(heading);
+    // a value with a comment sign that never closes is left out, with the key named and never the text; the title is then the heading or the file name
+    let title = first(&fm, "title").and_then(|v| crate::sinks::stripped::value(v).or_else(|| cx.warn_value("title"))).filter(|t| !t.is_empty()).or(heading);
     let mut footnotes: Vec<Footnote> = Vec::new();
     let mut at = 0;
     while at < cx.used.len() {
@@ -613,7 +691,11 @@ pub fn build(text: &str, page_keys: &[String], targets: &mut dyn Targets) -> Bui
     let mut properties = Vec::new();
     for key in page_keys {
         if let Some(v) = first(&fm, key) {
-            match property(key, v) {
+            let Some(clean) = crate::sinks::stripped::value(v) else {
+                cx.warn_value(key);
+                continue;
+            };
+            match property(key, &clean) {
                 Some(value) => properties.push(Property { key: key.clone(), value }),
                 None => cx.warn(&format!("the value of {key} is not a switch, a number or a short text and is left out")),
             }
@@ -621,7 +703,6 @@ pub fn build(text: &str, page_keys: &[String], targets: &mut dyn Targets) -> Bui
     }
     let mut warnings = cx.warnings;
     warnings.extend(crate::sinks::stripped::words(left_out));
-    warnings.extend(refused);
     Built { doc: Doc { version: DOC_VERSION, title, properties, blocks: body, footnotes, files: cx.files }, warnings }
 }
 
@@ -633,6 +714,8 @@ pub struct VaultTargets<'a> {
     pub notes: &'a HashSet<String>,
     /// The keys of the files of the plan.
     pub files: &'a HashSet<String>,
+    /// The keys of the files held back because a private note that is not sent links them (ADDON-044).
+    pub held: &'a HashSet<String>,
     pub drawn: &'a HashSet<u32>,
 }
 
@@ -660,18 +743,37 @@ impl Targets for VaultTargets<'_> {
     fn drawn(&mut self, n: u32) -> bool {
         self.drawn.contains(&n)
     }
+
+    fn held(&mut self, target: &str) -> Option<Held> {
+        let Shown::Vault(rel) = self.vault.resolve_media(target, Some(self.from)) else { return None };
+        if !self.held.contains(&rel_to_string(&rel)) {
+            return None;
+        }
+        let formula = crate::math::svg::is_svg_target(target).then(|| crate::math::svg::cached(&self.vault.abs(&rel))).flatten().filter(|f| !f.tex.is_empty());
+        Some(formula.map_or(Held::File, |f| Held::Formula { tex: f.tex.clone() }))
+    }
 }
 
 /// The tree of one note of a vault as JSON, for `sinks::choose` (EXT-149): checked before it goes; a tree that is not valid is sent as one `protected` block of
-/// the note's own Markdown with a warning, so nothing is lost.
+/// the note's own Markdown with a warning, so nothing is lost. The text is gated once (EXT-159): what the fallback sends is the gated text too.
 pub fn make_json(vault: &Vault, rel: &Path, text: &str, inputs: &crate::sinks::choose::DocInputs) -> (Vec<u8>, Vec<String>) {
-    let mut targets = VaultTargets { vault, from: rel, notes: inputs.notes, files: inputs.files, drawn: inputs.drawn };
-    let Built { mut doc, mut warnings } = build(text, inputs.page_keys, &mut targets);
+    let gated = match crate::sinks::stripped::gate(text) {
+        Ok(g) => g,
+        // the callers refuse such a note before; this is the guard behind them
+        Err(why) => return (serde_json::to_vec(&Doc { version: DOC_VERSION, ..Doc::default() }).unwrap_or_default(), vec![why]),
+    };
+    let mut targets = VaultTargets { vault, from: rel, notes: inputs.notes, files: inputs.files, held: inputs.held, drawn: inputs.drawn };
+    let Built { mut doc, mut warnings } = build_gated(&gated.text, gated.left, inputs.page_keys, &mut targets);
     if let Err(why) = doc.validate() {
         warnings.push(format!("the tree of the note is not valid ({why}): it is sent as one block of its own Markdown"));
-        doc = Doc { version: DOC_VERSION, title: doc.title, blocks: vec![B::Protected { syntax: "markdown".into(), source: text.to_string() }], ..Doc::default() };
+        doc = protected(doc.title, &gated.text);
     }
     (serde_json::to_vec(&doc).unwrap_or_default(), warnings)
+}
+
+/// The tree that holds a note as one `protected` block of its own Markdown (what a tree that is not valid is replaced by): `text` is what the gate passed.
+fn protected(title: Option<String>, text: &str) -> Doc {
+    Doc { version: DOC_VERSION, title, blocks: vec![B::Protected { syntax: "markdown".into(), source: text.to_string() }], ..Doc::default() }
 }
 
 #[cfg(test)]

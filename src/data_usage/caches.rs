@@ -137,13 +137,10 @@ fn in_vault(places: &Places, f: impl FnOnce(&std::path::Path) -> Result<Freed, S
     }
 }
 
-/// The registry with the caches built into Shale, in the order of the dialog.
-pub fn builtin() -> Registry<CacheDesc> {
-    use super::{empty_log, file_entry, mb};
-    use crate::image_cache::cache_files;
-    let core = |name: &str| Key::core(name).expect("a built-in key is valid");
-    let base = |name: &str| CacheDesc {
-        key: core(name),
+/// A built-in cache that does nothing yet: each cache of [`builtin`] names what it changes.
+fn base(name: &str) -> CacheDesc {
+    CacheDesc {
+        key: Key::core(name).expect("a built-in key is valid"),
         name: "",
         clear_label: "Clear",
         confirm_text: None,
@@ -156,7 +153,13 @@ pub fn builtin() -> Registry<CacheDesc> {
         prune: no_prune,
         addon: None,
         retention: false,
-    };
+    }
+}
+
+/// The registry with the caches built into Shale, in the order of the dialog.
+pub fn builtin() -> Registry<CacheDesc> {
+    use super::{empty_log, file_entry, mb};
+    use crate::image_cache::cache_files;
     let all = [
         CacheDesc {
             name: "Social pictures",
