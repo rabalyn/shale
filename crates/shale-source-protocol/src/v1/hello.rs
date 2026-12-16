@@ -157,6 +157,13 @@ pub mod feature {
     /// The manifest's `[[sinks]]` and the methods `sink/check`, `sink/push`, `sink/entries` and `sink/open` (EXT-132 to EXT-139, #1146).
     /// Used only when both sides list it; within a major it changes only by adding.
     pub const SINKS: &str = "sinks";
+    /// The manifest's sink key `review = true`, the method `sink/review` and the push's `overwrite` and the result's `stale` (EXT-328, EXT-329, #1414, #1179). Needs
+    /// `sinks`. Used only when both sides list it; within a major it changes only by adding. It is not one of [`V1_1`]: like `sinks` it has no minor of its own.
+    pub const SINK_REVIEW: &str = "sink-review";
+
+    /// The helper of a sink knows the `held_back` list of `sink/push` and keeps a file on the target that the list names (EXT-200, #1515). A helper that does not
+    /// list it ignores the list and deletes such a file, so the host does not push to it while a file is held back. Used only when both sides list it; it needs `sinks`.
+    pub const SINK_HELD_BACK: &str = "sink-held-back";
 
     /// The chat timeline: `chat/open`, `chat/close`, `chat/paginate`, the `chat_event` payload, the room list and the notices (EXT-163, EXT-164, #1021).
     pub const CHAT_TIMELINE: &str = "chat-timeline";
@@ -179,8 +186,8 @@ pub mod feature {
     /// only by adding. It is not one of [`V1_1`], like `sinks` and `importers`.
     pub const SYNC_PENDING: &str = "sync-pending";
 
-    /// The forge requests, `forge/repos`, `forge/list`, `forge/item`, `forge/comments`, `forge/runs`, `forge/statuses`, `forge/search`, `forge/view` and
-    /// `forge/act`, and the notification `forge/changed` (EXT-301 to EXT-304, #1329). Used only when both sides list it.
+    /// The forge requests, `forge/repos`, `forge/list`, `forge/item`, `forge/comments`, `forge/runs`, `forge/run`, `forge/statuses`, `forge/search`, `forge/view`,
+    /// `forge/act` and `forge/act_lookup`, and the notification `forge/changed` (EXT-301 to EXT-304, EXT-326, EXT-327, #1329, #1335). Used only when both sides list it.
     pub const FORGE: &str = "forge";
 
     /// Every feature of 1.3, in the order of the rows. Each is used only when both sides list it (EXT-300).

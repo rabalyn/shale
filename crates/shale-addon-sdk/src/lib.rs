@@ -18,6 +18,7 @@
 pub mod error;
 pub mod hello;
 pub mod host;
+mod long;
 pub mod manifest;
 pub mod retry;
 pub mod serve;
@@ -35,5 +36,7 @@ pub use serve::{serve, serve_stdio, Addon, Conn, Session, Wire};
 mod boundary_tests;
 #[cfg(test)]
 mod example;
+#[cfg(test)]
+mod long_tests;
 #[cfg(test)]
 mod serve_tests;

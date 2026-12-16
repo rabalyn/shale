@@ -189,6 +189,17 @@ impl Config {
         Ok(Config { server, wiki, homes, old_settings, login })
     }
 
+    /// The part of the download paths of this wiki that comes before `/bin/download/…` (XWIKI-146): the path of the server's address (`https://host/ctx` gives
+    /// `/ctx`, an address with no path gives nothing), so a page holds a root-relative path and no host name. `None` for a wiki other than the main one (`xwiki`):
+    /// a sub-wiki has other paths, so a video there is a link.
+    pub fn download_base(&self) -> Option<String> {
+        if !self.wiki.eq_ignore_ascii_case("xwiki") {
+            return None;
+        }
+        let rest = self.server.split_once("://").map_or(self.server.as_str(), |(_, rest)| rest);
+        Some(rest.find('/').map_or("", |at| &rest[at..]).trim_end_matches('/').to_string())
+    }
+
     /// The targets as a person reads them: `Main / Departments / Team X`, several one after the other with `; ` between.
     pub fn spaces(&self) -> String {
         self.homes.iter().map(Home::space).collect::<Vec<_>>().join("; ")

@@ -28,7 +28,7 @@ on:
   workflow_dispatch:
     inputs:
       env_suites:
-        description: 'The env suites to run on a manual run, space-separated (e.g. zammad::env_tests extension_env); empty keeps the normal run'
+        description: 'The env suites to run on a manual run, space-separated (e.g. zammad::env_tests extension_env forge_env); empty keeps the normal run'
         type: string
         required: false
         default: ''
@@ -159,6 +159,7 @@ jobs:
           bash scripts/test-land.sh
           bash scripts/test-env-tests.sh
           bash scripts/test-bench-wanted.sh
+          bash scripts/test-check-linked-libs.sh
           bash scripts/test-dev-metrics.sh
           bash scripts/test-release.sh
 
@@ -526,7 +527,7 @@ jobs:
           SHALE_ENV_TESTS_TEX_IMPORT: ${{ (github.event_name == 'schedule' || (startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-'))) && 'yes' || 'no' }}
           # and the TeX image built again from the current TeX Live, so upstream breakage shows up within a week (ADR-0020, ADR-0026); only the weekly run:
           SHALE_ENV_TESTS_TEX_REFRESH: ${{ github.event_name == 'schedule' && 'yes' || 'no' }}
-          # explicit and narrower than the all_suites default of `run`: the extension (#872), UI-test and XWiki stacks are untried on the runner; scripts/land.sh runs them
+          # explicit and narrower than the all_suites default of `run`: the extension (#872), UI-test, XWiki and forge (#1522) stacks are untried on the runner; scripts/land.sh runs them
           SHALE_ENV_TESTS_SUITES: addon_caldav::env_tests mail_env tex_env forgejo_env smb_fuse_env matrix_env zammad::env_tests
           # the cargo builds (warm-up, seeding tool, Zammad helper) finish before any server stack starts: rustc was killed (SIGKILL,
           # probably out of memory) while it built next to the running stacks on the arm64 runner (#1087)

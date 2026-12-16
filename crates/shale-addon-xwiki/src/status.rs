@@ -85,11 +85,13 @@ pub fn entries(pages: &[(String, String)], state: &Pushed, out: &Outcome) -> Vec
     }
     // XWIKI-004, XWIKI-099: a page whose note is gone stays in the XWiki; its former vault path is the key, only drawn
     let mut orphans = 0;
+    // EXT-204: a page whose note exists and is not sent in this run is no orphan: the note has no entry
+    let not_sent: HashSet<&str> = out.not_sent.iter().map(|(page, _)| page.as_str()).collect();
     for (reference, stored) in &state.pages {
         if orphans >= MAX_ORPHANS {
             break;
         }
-        if !planned.contains(reference.as_str()) && key_ok(&stored.note) && keys.insert(stored.note.clone()) {
+        if !planned.contains(reference.as_str()) && !not_sent.contains(reference.as_str()) && key_ok(&stored.note) && keys.insert(stored.note.clone()) {
             orphans += 1;
             entries.push(Entry { entry: stored.note.clone(), state: State::Orphan, sent: None, text: cut(reference), url: None });
         }

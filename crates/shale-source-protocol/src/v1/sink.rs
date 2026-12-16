@@ -7,6 +7,8 @@ use crate::validate::{check_id, check_key, check_len, check_text, fail, Validate
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use super::sink_review::{check_overwrite, cut_stale, SinkOverwrite};
+
 /// `sink/check` (host to helper): "Check the connection", one line back (EXT-140).
 pub const SINK_CHECK: &str = "sink/check";
 /// `sink/push` (host to helper): the run; its answer is the [`SinkResult`] (EXT-137).
@@ -17,8 +19,11 @@ pub const SINK_ENTRIES: &str = "sink/entries";
 pub const SINK_OPEN: &str = "sink/open";
 /// `sink/describe` (host to helper): the description lines drawn under the sink's settings, answered from the settings alone (EXT-150).
 pub const SINK_DESCRIBE: &str = "sink/describe";
+/// `sink/review` (host to helper): what a push of some notes would do to each page, read-only; the answer is a [`SinkReviewed`] (EXT-328). Used only when
+/// the manifest says `review = true` and both sides list the feature `sink-review`; never a mode of `sink/push`.
+pub const SINK_REVIEW: &str = "sink/review";
 /// Every method of the sink point.
-pub const SINK_METHODS: [&str; 5] = [SINK_CHECK, SINK_PUSH, SINK_ENTRIES, SINK_OPEN, SINK_DESCRIBE];
+pub const SINK_METHODS: [&str; 6] = [SINK_CHECK, SINK_PUSH, SINK_ENTRIES, SINK_OPEN, SINK_DESCRIBE, SINK_REVIEW];
 /// The most lines a `sink/describe` answer may hold (EXT-150).
 pub const MAX_DESCRIBE_LINES: usize = 3;
 /// The most characters of one such line (EXT-150).
@@ -38,16 +43,56 @@ pub const MAX_COPIED_BYTES: u64 = 4 << 30;
 pub const MAX_ONLY: usize = 1000;
 /// The most notes of the `outside` list of a push (EXT-156).
 pub const MAX_OUTSIDE: usize = 1000;
+/// The most notes of the `held_back` list of a push (EXT-200). Lower than the plan: the list travels in the one line of `sink/push`, see [`MAX_HELD_BYTES`].
+pub const MAX_HELD: usize = 5000;
+/// The most file keys of the `held_back` list of a push, all notes together (EXT-200).
+pub const MAX_HELD_FILES: usize = 5000;
+/// The most bytes of the `held_back` list as JSON (EXT-200): `sink/push` is one line of at most `MAX_LINE` (1 MiB, `framing.rs`), and beside this list it holds `outside`
+/// (up to 1000 notes), `only` (up to 1000 keys) and the settings, which must still fit.
+pub const MAX_HELD_BYTES: usize = 512 * 1024;
+
+/// The most notes of the `left_out` list of a push (EXT-204); the first ones by key, the rest is `left_out_truncated`.
+pub const MAX_LEFT_OUT: usize = 1000;
+/// The most bytes of the `left_out` list as JSON (EXT-204). The line of `sink/push` is at most `MAX_LINE` = 1 MiB = 1 048 576 bytes (`framing.rs`). `held_back` may take 512 KiB
+/// ([`MAX_HELD_BYTES`]) and `left_out` 64 KiB, which leaves 448 KiB for `outside` (up to 1000 notes of a key and 64 hex digits: 200 bytes each with keys of 100 characters, 200 KB),
+/// `only` (up to 1000 keys of that size, 100 KB), `overwrite` (up to 200 pages of about 700 bytes, 140 KB) and the settings (a few KB): 440 KB, so the line still fits. Keys much longer
+/// than 100 characters in all of them can make it too long; the host then refuses the push with its words (EXT-201) and a list is never cut by it.
+pub const MAX_LEFT_OUT_BYTES: usize = 64 * 1024;
+
+/// The first keys of `keys` (in the order given: by key) that [`MAX_LEFT_OUT`] and [`MAX_LEFT_OUT_BYTES`] allow, and whether some were left off (EXT-204). A key is never cut.
+pub fn bound_left_out(keys: Vec<String>) -> (Vec<String>, bool) {
+    // the brackets, and a comma more than there are keys for each key: the sum is the list as JSON
+    let (mut kept, mut bytes) = (Vec::new(), 1usize);
+    let total = keys.len();
+    for key in keys {
+        let cost = json_len(&key).saturating_add(1);
+        if kept.len() >= MAX_LEFT_OUT || bytes.saturating_add(cost) > MAX_LEFT_OUT_BYTES {
+            break;
+        }
+        bytes += cost;
+        kept.push(key);
+    }
+    let cut = kept.len() < total;
+    (kept, cut)
+}
+
+/// The size of a `held_back` list as JSON, the bytes it takes in the line of `sink/push` (measured, not estimated).
+pub fn held_json_len(held: &[SinkHeld]) -> usize {
+    serde_json::to_vec(held).map_or(usize::MAX, |bytes| bytes.len())
+}
 /// The longest name or button text of a sink, in characters (EXT-132).
 pub const MAX_SINK_LABEL: usize = 80;
 /// The most counts of a result (EXT-137).
 pub const MAX_COUNTS: usize = 20;
 /// The longest label of a count, in characters (EXT-137).
 pub const MAX_COUNT_LABEL: usize = 40;
-/// The most lines of a result (EXT-137).
+/// The most lines of a result, the line that says what is left out included (EXT-137, EXT-203).
 pub const MAX_LINES: usize = 2000;
 /// The longest line or summary of a result, in characters (EXT-137).
 pub const MAX_LINE: usize = 500;
+/// The most bytes of a whole result as JSON (EXT-203): the answer of `sink/push` is one line of at most 1 MiB (`MAX_LINE` of `framing.rs`, not the one above), and
+/// this leaves room for its envelope. 2000 lines of 500 four-byte characters are 4 MB, so [`MAX_LINES`] alone does not keep a result in one line.
+pub const MAX_RESULT_BYTES: usize = 768 * 1024;
 
 /// The most response headers a sink may name in `response_headers` (EXT-135).
 pub const MAX_RESPONSE_HEADERS: usize = 8;
@@ -227,6 +272,9 @@ pub struct SinkDecl {
     /// The sink gives the host description lines to draw under its settings: the host asks `sink/describe` (EXT-150). An older host ignores it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub describe: bool,
+    /// The sink answers `sink/review` (EXT-328): the host asks it for a review before a push and draws the window of XWIKI-179. An older host ignores it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub review: bool,
     /// Where the sink's home folders are in its settings (EXT-152): a plain key (`"home"`) or the key of a field of the rows of a list
     /// (`"homes[].home"`). The host's plan and the marks of the file list then hold the notes of the union of those folders; none or an empty
     /// folder is the whole vault. Absent: the host reads the plain key `home` for the marks and does not narrow the plan (an older host ignores it).
@@ -532,6 +580,33 @@ pub struct SinkPush {
     /// There were more notes outside the homes than `outside` holds (EXT-156).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub outside_truncated: bool,
+    /// The pages the person confirmed to overwrite, as they were shown in a review (EXT-329, XWIKI-183): only these refused pages may be written, and only when the
+    /// page is still exactly what was shown. Absent: nothing is overwritten. An older helper ignores the field and refuses as always; the host sends it only when
+    /// both sides list `sink-review`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub overwrite: Vec<SinkOverwrite>,
+    /// The files a note of the plan still shows but that the host holds back because a private note that is not sent links them too (EXT-200, ADDON-044):
+    /// per note its key and the keys of those files. They are no entries of the plan, so `sink/open` never serves them; a helper that took a file for gone
+    /// from the page because the page no longer names it must not delete it from the target when it is listed here. Only notes of the plan; at most
+    /// [`MAX_HELD`] notes, [`MAX_HELD_FILES`] keys and [`MAX_HELD_BYTES`] bytes of JSON (the host refuses a push that would need more, so a list is never cut). An older helper ignores the field.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub held_back: Vec<SinkHeld>,
+    /// The notes that exist and are chosen, or carry the sink's note property outside the home folders, but that the host does **not send in this run** (EXT-204, #1470): the gate
+    /// refuses them (a marker of a version without its partner, a comment that never closes), or they are over the size limit. They are no entries of the plan, so a helper
+    /// that finds a page of its state whose note is not in the plan must not call that note **gone** when its key is here: the page stays as it was. Keys only, in the order of the
+    /// keys, at most [`MAX_LEFT_OUT`] and [`MAX_LEFT_OUT_BYTES`] bytes of JSON (arithmetic at [`MAX_LEFT_OUT_BYTES`]); more are `left_out_truncated`. An older helper ignores the field.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub left_out: Vec<String>,
+    /// There were more such notes than `left_out` holds: a page whose note is not in the plan and not in the list may be gone or may be left out (EXT-204).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub left_out_truncated: bool,
+}
+
+/// The files of one note of the plan that the host holds back (EXT-200): the note's key and the keys of the files, in the order of the keys.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SinkHeld {
+    pub note: String,
+    pub files: Vec<String>,
 }
 
 /// A note outside every home folder that carries the sink's note property (EXT-156): its key and the hash the plan would give it (of the file, or
@@ -586,12 +661,28 @@ fn hex64(field: &str, s: &str) -> Result<(), ValidationError> {
     Ok(())
 }
 
+/// A key of the plan: a vault-relative path with `/` (EXT-134).
+fn check_plan_key(field: &str, key: &str) -> Result<(), ValidationError> {
+    check_text(field, key, MAX_TEXT)?;
+    if key.is_empty() || key.starts_with('/') || key.contains(['\\', '\0']) || key.split('/').any(|s| s.is_empty() || s == "..") {
+        return Err(fail(field, "is not a vault-relative path with /"));
+    }
+    Ok(())
+}
+
+/// A key of the `held_back` list: only what a helper needs to compare it with a name, so it is not stricter than the host's plan, which does not check an entry's key
+/// either. A file whose name has a backslash (allowed on Linux) is a plan entry as an ordinary file, and the push must not fail because it is held back (EXT-200).
+fn check_held_key(field: &str, key: &str) -> Result<(), ValidationError> {
+    check_text(field, key, MAX_TEXT)?;
+    if key.is_empty() || key.contains('\0') {
+        return Err(fail(field, "is empty or has a NUL"));
+    }
+    Ok(())
+}
+
 impl Validate for SinkEntry {
     fn validate(&self) -> Result<(), ValidationError> {
-        check_text("entry.key", &self.key, MAX_TEXT)?;
-        if self.key.is_empty() || self.key.starts_with('/') || self.key.contains(['\\', '\0']) || self.key.split('/').any(|s| s.is_empty() || s == "..") {
-            return Err(fail("entry.key", "is not a vault-relative path with /"));
-        }
+        check_plan_key("entry.key", &self.key)?;
         if let EntryKind::Other(k) = &self.kind {
             return Err(fail("entry.kind", format!("{k:?} is not a kind of entry")));
         }
@@ -675,6 +766,10 @@ pub struct SinkResult {
     pub summary: String,
     #[serde(default)]
     pub lines: Vec<SinkLine>,
+    /// The keys of the notes whose confirmed overwrite was **not** written because the page is no longer what was shown (EXT-329): the host shows them again.
+    /// An older host ignores it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stale: Vec<String>,
 }
 
 fn plain(text: &str, max: usize) -> String {
@@ -684,14 +779,15 @@ fn plain(text: &str, max: usize) -> String {
 
 impl SinkResult {
     /// The result as the host shows it (EXT-137): the lists and texts cut at their limits, control characters made plain, an unknown
-    /// level a warning, and a `url` that is not https (or `http://` of this computer) dropped.
+    /// level a warning, and a `url` that is not https (or `http://` of this computer) dropped. Too many lines, or too many bytes of them, are not cut in list
+    /// order: the errors are kept before the warnings before the rest, and a first line says how many are left out (EXT-203). Cleaning a cleaned result changes nothing.
     pub fn cleaned(mut self) -> SinkResult {
         self.counts.truncate(MAX_COUNTS);
         for c in &mut self.counts {
             c.label = plain(&c.label, MAX_COUNT_LABEL);
         }
         self.summary = plain(&self.summary, MAX_LINE);
-        self.lines.truncate(MAX_LINES);
+        self.stale = cut_stale(std::mem::take(&mut self.stale));
         for l in &mut self.lines {
             l.text = plain(&l.text, MAX_LINE);
             l.entry = l.entry.take().map(|e| plain(&e, MAX_LINE)).filter(|e| !e.is_empty());
@@ -700,7 +796,85 @@ impl SinkResult {
                 l.level = LineLevel::Warn;
             }
         }
+        self.fit_lines();
         self
+    }
+
+    /// EXT-203: the lines within [`MAX_LINES`] lines and, with the rest of the result, [`MAX_RESULT_BYTES`] bytes of JSON (each line measured once, a comma
+    /// counted for each, so the sum is at most one byte over). What fits stays as it is. Otherwise the first lines of the errors, then of the warnings, then of
+    /// the rest are kept, up to the first one that does not fit, in their old order, and a line first in the list says how many are left out.
+    fn fit_lines(&mut self) {
+        let costs: Vec<usize> = self.lines.iter().map(|l| json_len(l).saturating_add(1)).collect();
+        let bare = SinkResult { outcome: self.outcome.clone(), counts: self.counts.clone(), summary: self.summary.clone(), lines: Vec::new(), stale: self.stale.clone() };
+        let room = MAX_RESULT_BYTES.saturating_sub(json_len(&bare));
+        if self.lines.len() <= MAX_LINES && costs.iter().fold(0usize, |sum, c| sum.saturating_add(*c)) <= room {
+            return;
+        }
+        let worst = Left { errors: usize::MAX, warnings: usize::MAX, others: usize::MAX };
+        let (mut bytes, mut kept) = (json_len(&worst.line()).saturating_add(1), 0usize);
+        let mut keep = vec![false; self.lines.len()];
+        let mut order: Vec<usize> = (0..self.lines.len()).collect();
+        order.sort_by_key(|i| Left::rank(&self.lines[*i].level));
+        for i in order {
+            if kept + 1 >= MAX_LINES || bytes.saturating_add(costs[i]) > room {
+                break;
+            }
+            (keep[i], kept, bytes) = (true, kept + 1, bytes + costs[i]);
+        }
+        let mut left = Left::default();
+        let mut lines = Vec::with_capacity(kept + 1);
+        lines.push(left.line());
+        for (line, keep) in std::mem::take(&mut self.lines).into_iter().zip(keep) {
+            if keep {
+                lines.push(line);
+            } else {
+                left.add(&line.level);
+            }
+        }
+        lines[0] = left.line();
+        self.lines = lines;
+    }
+}
+
+/// The bytes of a value as JSON (measured, not estimated).
+fn json_len<T: Serialize>(value: &T) -> usize {
+    serde_json::to_vec(value).map_or(usize::MAX, |bytes| bytes.len())
+}
+
+/// How many lines of each level a result leaves out (EXT-203).
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+struct Left {
+    errors: usize,
+    warnings: usize,
+    others: usize,
+}
+
+impl Left {
+    /// The order lines are kept in: errors, warnings, the rest.
+    fn rank(level: &LineLevel) -> u8 {
+        match level {
+            LineLevel::Error => 0,
+            LineLevel::Warn | LineLevel::Other(_) => 1,
+            LineLevel::Info => 2,
+        }
+    }
+
+    fn add(&mut self, level: &LineLevel) {
+        match Self::rank(level) {
+            0 => self.errors += 1,
+            1 => self.warnings += 1,
+            _ => self.others += 1,
+        }
+    }
+
+    /// The line that says what is missing: an error when errors are, else a warning.
+    fn line(self) -> SinkLine {
+        let part = |n: usize, one: &str, many: &str| (n > 0).then(|| format!("{n} {}", if n == 1 { one } else { many }));
+        let parts: Vec<String> = [part(self.errors, "error", "errors"), part(self.warnings, "warning", "warnings"), part(self.others, "other", "others")].into_iter().flatten().collect();
+        let n = self.errors.saturating_add(self.warnings).saturating_add(self.others);
+        let (lines, are) = if n == 1 { ("line", "is") } else { ("lines", "are") };
+        let level = if self.errors > 0 { LineLevel::Error } else { LineLevel::Warn };
+        SinkLine { level, entry: None, text: format!("{n} more {lines} {are} not shown: {}", parts.join(", ")), url: None }
     }
 }
 
@@ -726,7 +900,24 @@ impl Validate for SinkPush {
         if let Some(only) = &self.only {
             check_only(only).map_err(|why| fail("push.only", why))?;
         }
+        check_overwrite(&self.overwrite, self.only.as_deref()).map_err(|why| fail("push.overwrite", why))?;
         check_len("outside", self.outside.len(), MAX_OUTSIDE)?;
+        check_len("held_back", self.held_back.len(), MAX_HELD)?;
+        check_len("held_back.files", self.held_back.iter().map(|h| h.files.len()).sum(), MAX_HELD_FILES)?;
+        let bytes = held_json_len(&self.held_back);
+        if bytes > MAX_HELD_BYTES {
+            return Err(fail("held_back", format!("takes {bytes} bytes as JSON, more than the {MAX_HELD_BYTES} that one line of a push has room for")));
+        }
+        for held in &self.held_back {
+            check_held_key("held_back.note", &held.note)?;
+            held.files.iter().try_for_each(|f| check_held_key("held_back.files", f))?;
+        }
+        check_len("left_out", self.left_out.len(), MAX_LEFT_OUT)?;
+        let bytes = json_len(&self.left_out);
+        if bytes > MAX_LEFT_OUT_BYTES {
+            return Err(fail("left_out", format!("takes {bytes} bytes as JSON, more than the {MAX_LEFT_OUT_BYTES} that one line of a push has room for")));
+        }
+        self.left_out.iter().try_for_each(|k| check_held_key("left_out", k))?;
         Ok(())
     }
 }

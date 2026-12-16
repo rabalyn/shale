@@ -362,3 +362,37 @@ fn ext_289_a_run_is_told_at_most_the_most_entries_a_request_may_hold() {
     assert_eq!(ledger.end_run("Work", true), MAX_ENTRIES);
     assert_eq!(ledger.entries().len(), 5);
 }
+
+// spec: EXT-410
+#[test]
+fn ext_410_a_closed_ledger_accepts_nothing_and_never_writes_the_file_that_another_ledger_of_it_goes_on_with() {
+    let dir = TestDir::new("ledger-closed");
+    let path = ledger_path(&dir);
+    let first = Ledger::open(&path);
+    // many accepted and written proposals: the file is mostly dead lines, which the idle writer would compact
+    for n in 0..40 {
+        let k = key("Work", &n.to_string());
+        first.accept(&k).unwrap();
+        first.settle(&k, true);
+    }
+    let held = key("Work", "held");
+    first.accept(&held).unwrap();
+    assert!(first.lines() > first.entries().len() * 2 + SLACK_LINES, "the file would be compacted");
+    // the services of its vault are bound to another addons folder: a new ledger of the same file is opened and takes a note
+    first.close();
+    let second = Ledger::open(&path);
+    second.accept(&key("Work", "new")).unwrap();
+    // (a newer proposal of the item whose older note the old writer is still writing: its entry is in the file already)
+    second.accept(&held).unwrap();
+    let before = lines_of(&path);
+    first.compact();
+    assert_eq!(lines_of(&path), before, "a rewrite from the closed ledger would lose the note of the new one");
+    let refused = first.accept(&key("Work", "late")).unwrap_err();
+    assert!(refused.contains("given up"), "{refused}");
+    assert_eq!(lines_of(&path), before, "nothing was appended for it");
+    // the old writer has written its older note, and a run of its time ends clean: the entry the newer proposal counts on stays in the file
+    first.settle(&held, true);
+    first.end_run("Work", true);
+    assert_eq!(lines_of(&path), before, "a closed ledger drops nothing");
+    assert_eq!(Ledger::open(&path).entries(), vec![held, key("Work", "new")]);
+}

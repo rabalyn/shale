@@ -101,6 +101,16 @@ impl NoteEditor {
             self.plan_file_embed(ui, cx, l, slide_of, (&mut images, &mut outside_embeds));
         }
         self.plan_web_images(ui, cx, (focused, &sel), &mut images);
+        // a shown slide with nothing to draw (a note, a file the editor has no preview of, a PDF still rendering) is a strip that names
+        // the file, so its buttons stay (EDIT-208)
+        for (c, shown) in cars.iter().zip(&car_shown) {
+            let Some(slide) = shown.map(|n| &c.slides[n]) else { continue };
+            let found = cx.links.iter().find(|(l, _)| l.embed && cx.base_line + text[base_byte..l.range.start].matches('\n').count() == slide.line);
+            if let Some((l, _)) = found.filter(|(l, _)| car_links.iter().any(|(r, _)| *r == l.range) && !images.iter().any(|i| i.0 == l.range)) {
+                let size = crate::embed_size::not_downloaded(max_w);
+                images.push((l.range.clone(), size.y + 6.0 + caption_h, Art::Notice(format!("{} can't be shown here", slide.target)), size));
+            }
+        }
         Embeds { images, outside_embeds, car_shown, car_links }
     }
 

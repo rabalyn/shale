@@ -14,7 +14,7 @@ use crate::own::line::Entry;
 use crate::own::parts::{decide, on_delete, Current, Decision};
 use std::cell::Cell;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// The text of a message that is hashed (OWN-004).
 pub fn hashed(m: &Msg) -> String {
@@ -36,6 +36,10 @@ pub fn is_part_start(l: &str) -> bool {
 /// damaged line (its blocks and values cannot be told for sure), one in which the blocks below the message are not the ones the reader of the note finds, and one that has no
 /// such message. Nothing is written anew: the lines of the blocks go out of the text, so every other byte stays. The blocks of another message and the person's blocks outside the messages are never touched.
 pub fn redact_history(text: &str, anchor: &str, blocks: &[String]) -> Option<String> {
+    super::notes::behind_mark(text, |bare| redact_history_bare(bare, anchor, blocks))
+}
+
+fn redact_history_bare(text: &str, anchor: &str, blocks: &[String]) -> Option<String> {
     if !line_is_readable(text) {
         return None;
     }
@@ -65,6 +69,7 @@ fn line_is_readable(text: &str) -> bool {
 
 /// Whether an earlier version holds the message `anchor` and cannot be cleaned of it for sure (a foreign, damaged or cut line): the purge counts and names such versions.
 pub fn history_unclear(text: &str, anchor: &str, blocks: &[String]) -> bool {
+    let text = crate::vault::without_mark(text);
     text.contains(&format!("^{anchor}")) && (!line_is_readable(text) || still_holds_blocks(&redact_history(text, anchor, blocks).unwrap_or_else(|| text.to_string()), anchor, blocks))
 }
 
@@ -88,77 +93,83 @@ fn still_holds_blocks(text: &str, anchor: &str, blocks: &[String]) -> bool {
 
 /// The check values of the blocks below the message `anchor` in a text (the person's versions, never read as text by anything else).
 pub fn block_values(text: &str, anchor: &str) -> Vec<String> {
-    transcript::parse(&crate::own::canon::unix(text)).msgs.into_iter().find(|m| m.anchor == anchor).map(|m| m.blocks.iter().map(|b| value(b)).collect()).unwrap_or_default()
+    transcript::parse(&crate::own::canon::unix(crate::vault::without_mark(text))).msgs.into_iter().find(|m| m.anchor == anchor).map(|m| m.blocks.iter().map(|b| value(b)).collect()).unwrap_or_default()
 }
 
-/// The check values of the blocks that the note on disk **and its copies** hold below the message `anchor` now: the note `rel` of the vault `root` (or, when it is not there or has no
-/// such message, the one that holds the message: the person moved it), its conflict copies and the copies `also` names. What the person wrote after the answer is in it. **A
-/// note, a copy or a folder that cannot be read is an error**, never an empty answer: the purge stops and says so.
-pub fn held_values(root: &Path, rel: &str, also: &[String], anchor: &str) -> Result<std::collections::BTreeSet<String>, String> {
-    let read = |p: &Path| match crate::fsutil::read(p) {
-        Ok(b) => Ok(Some(String::from_utf8_lossy(&b).into_owned())),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(format!("{} cannot be read: {e}", p.display())),
-    };
+/// The check values of the blocks that the notes on disk hold below the message `anchor` now (OWN-016, CHAT-577): **every file that a block can be cut from has its blocks here**, so that
+/// what the person wrote after the answer is never taken for an older draft. They are
+/// - the note `rel`, and the copies `also` names (only a note path of the vault, SEC-032, and not through a link),
+/// - **every note of the vault outside `.trash/` that holds the message** (the note moved or renamed, a second copy, its conflict copies); `.trash/` at the root of the vault is not walked.
+///
+/// A copy in `.trash/` that `rel` or `also` names is read and its values are held (`scrub_tree` can cut there), but **it is not the real note**: where the person's note is now is not known
+/// (another device, behind a link, deleted), so a copy in `.trash/` alone does not make the answer `Some`.
+///
+/// A note is read as the vault reads it (`decode_note`: a single-byte encoding and a byte order mark are read as they are, so the values agree with those of the history). A note that cannot be
+/// decoded and whose bytes hold the block id (also as UTF-16, with or without a mark) is an **error that names it**: its blocks cannot be told, so nothing is rewritten. One whose bytes do not hold the id holds
+/// no block of this message and is passed over. A note or folder that cannot be read is an error, and so are more than 50,000 notes. Every run reads the bytes of every note of the vault once for
+/// each deletion that takes blocks out. **`None` when no note outside the trash holds the message** (nothing is known of what the person holds); a note that holds it and no block is `Some` of an empty set.
+pub fn held_values(root: &Path, rel: &str, also: &[String], anchor: &str) -> Result<Option<std::collections::BTreeSet<String>>, String> {
+    let of = |p: &str| crate::git::purge::note_path(p).and_then(|rel| crate::git::purge::confined(root, &rel));
+    let in_trash = |p: &Path| p.strip_prefix(root).is_ok_and(|r| r.starts_with(crate::vault::TRASH_DIR));
     let mut held = std::collections::BTreeSet::new();
-    let mut note = root.join(rel);
-    let found = read(&note)?.filter(|t| transcript::parse(&crate::own::canon::unix(t)).msgs.iter().any(|m| m.anchor == anchor));
-    match found {
-        Some(text) => held.extend(block_values(&text, anchor)),
-        None => {
-            // moved or renamed: found by the block id of the message
-            let mut stack = vec![root.to_path_buf()];
-            let mut seen = 0usize;
-            'walk: while let Some(dir) = stack.pop() {
-                let entries = std::fs::read_dir(&dir).map_err(|e| format!("the folder {} cannot be read: {e}", dir.display()))?;
-                for e in entries {
-                    let e = e.map_err(|e| format!("the folder {} cannot be read: {e}", dir.display()))?;
-                    let (path, name) = (e.path(), e.file_name().to_string_lossy().into_owned());
-                    if e.file_type().is_ok_and(|t| t.is_dir()) {
-                        if name != ".git" && name != ".shale" {
-                            stack.push(path);
-                        }
-                    } else if name.ends_with(".md") && crate::conflict::original_of(&name).is_none() {
-                        seen += 1;
-                        if seen > 50_000 {
-                            return Err("too many notes to look for the moved note".into());
-                        }
-                        if let Some(text) = read(&path)?.filter(|t| t.contains(&format!("^{anchor}"))) {
-                            if transcript::parse(&crate::own::canon::unix(&text)).msgs.iter().any(|m| m.anchor == anchor) {
-                                held.extend(block_values(&text, anchor));
-                                note = path;
-                                break 'walk;
-                            }
-                        }
-                    }
+    let note = of(rel);
+    let mut any = false;
+    // (a named copy is read wherever it is; only one outside the trash is the real note)
+    for named in note.iter().cloned().chain(also.iter().filter_map(|c| of(c))) {
+        any |= values_in(&named, anchor, &mut held)? && !in_trash(&named);
+    }
+    let mut outside = vec![];
+    md_files(root, &mut outside)?;
+    for p in outside.iter().filter(|p| Some(*p) != note.as_ref()) {
+        any |= values_in(p, anchor, &mut held)?;
+    }
+    Ok(any.then_some(held))
+}
+
+/// The values of the blocks below the message `anchor` in the note file `path`, added to `held`; true when the file holds the message. A file that is not there, or whose bytes do not hold the
+/// block id, holds none; one that cannot be read, or cannot be decoded and may hold the id, is an error that names it.
+fn values_in(path: &Path, anchor: &str, held: &mut std::collections::BTreeSet<String>) -> Result<bool, String> {
+    let bytes = match crate::fsutil::read(path) {
+        Ok(b) => b,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(format!("{} cannot be read: {e}", path.display())),
+    };
+    if !crate::vault::bytes_may_hold(&bytes, anchor) {
+        return Ok(false);
+    }
+    let (text, _form) = crate::vault::decode_note(bytes).map_err(|why| format!("{} cannot be read as text ({why}) and may hold the message; nothing was changed", path.display()))?;
+    if !transcript::parse(&crate::own::canon::unix(&text)).msgs.iter().any(|m| m.anchor == anchor) {
+        return Ok(false);
+    }
+    held.extend(block_values(&text, anchor));
+    Ok(true)
+}
+
+/// The Markdown files of the vault below `root` (no link followed, not `.git` and `.shale`, not `.trash/` at the root). An error when a folder cannot be listed or there are too many.
+fn md_files(root: &Path, files: &mut Vec<PathBuf>) -> Result<(), String> {
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let entries = std::fs::read_dir(&dir).map_err(|e| format!("the folder {} cannot be read: {e}", dir.display()))?;
+        for e in entries {
+            let e = e.map_err(|e| format!("the folder {} cannot be read: {e}", dir.display()))?;
+            let (path, name) = (e.path(), e.file_name().to_string_lossy().into_owned());
+            let kind = e.file_type().map_err(|e| format!("{} cannot be read: {e}", path.display()))?;
+            if kind.is_symlink() {
+                continue;
+            }
+            if kind.is_dir() {
+                if name != ".git" && name != ".shale" && !(dir == root && name == crate::vault::TRASH_DIR) {
+                    stack.push(path);
                 }
+            } else if name.to_lowercase().ends_with(".md") {
+                if files.len() >= 50_000 {
+                    return Err("too many notes to look for the moved note".into());
+                }
+                files.push(path);
             }
         }
     }
-    // its conflict copies (the same folder, the name the copy was made from)
-    if let (Some(dir), Some(name)) = (note.parent(), note.file_name().map(|n| n.to_string_lossy().into_owned())) {
-        match std::fs::read_dir(dir) {
-            Ok(entries) => {
-                for e in entries {
-                    let e = e.map_err(|e| format!("the folder {} cannot be read: {e}", dir.display()))?;
-                    let n = e.file_name().to_string_lossy().into_owned();
-                    if crate::conflict::original_of(&n).is_some_and(|(_, base)| base == name) {
-                        if let Some(text) = read(&e.path())? {
-                            held.extend(block_values(&text, anchor));
-                        }
-                    }
-                }
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(format!("the folder {} cannot be read: {e}", dir.display())),
-        }
-    }
-    for copy in also {
-        if let Some(text) = read(&root.join(copy))? {
-            held.extend(block_values(&text, anchor));
-        }
-    }
-    Ok(held)
+    Ok(())
 }
 
 /// The numbers of the lines to cut for the blocks below the message `anchor` of a note: the lines of each block (its two markers and what is between them) and one blank line
@@ -232,14 +243,15 @@ fn with_rules<R>(f: impl FnOnce(&Rules) -> R) -> R {
     f(&Rules { is_structure: &structure, cut_id: &cut_id })
 }
 
-fn stored(doc: &Doc, anchor: &str) -> Option<String> {
-    doc.line.iter().find(|e| e.id == anchor).map(|e| e.value.clone())
+fn stored(doc: &Doc, anchor: &str) -> Option<Entry> {
+    doc.line.iter().find(|e| e.id == anchor).cloned()
 }
 
-fn set_entry(doc: &mut Doc, anchor: &str, value: String) {
-    match doc.line.iter_mut().find(|e| e.id == anchor) {
-        Some(e) => e.value = value,
-        None => doc.line.push(Entry { id: anchor.to_string(), value }),
+/// The entry of a message as it is now: the one there is replaced whole (value and source value), or it is added.
+fn set_entry(doc: &mut Doc, entry: Entry) {
+    match doc.line.iter_mut().find(|e| e.id == entry.id) {
+        Some(e) => *e = entry,
+        None => doc.line.push(entry),
     }
 }
 
@@ -248,6 +260,8 @@ fn set_entry(doc: &mut Doc, anchor: &str, value: String) {
 pub enum Update {
     /// The message stays as it is (the source says nothing new, or it is the same).
     Same,
+    /// The text stays and only the entry changed: the source gives what the note holds, so the source value the entry kept for a link the host corrected is dropped (OWN-009, #1408).
+    Line,
     /// The message was replaced. `copy`: its state was unknown, so the note must be copied whole before it is written (OWN-017).
     Changed { copy: bool },
 }
@@ -264,21 +278,26 @@ pub fn update(doc: &mut Doc, i: usize, new: &Msg) -> Update {
     let (old, s) = (doc.msgs[i].clone(), stored(doc, &doc.msgs[i].anchor));
     let text = hashed(&old);
     let cur = Current { body: &text, shown: Some(&old.body), heading: None, odd_heading: false };
-    let d = with_rules(|r| decide(s.as_deref(), &cur, &hashed(new), &old.blocks, r));
+    let d = with_rules(|r| decide(s.as_ref(), &cur, &hashed(new), &old.blocks, r));
     match d {
         Decision::Keep => Update::Same,
         Decision::Adopt { value } => {
-            set_entry(doc, &old.anchor, value);
-            Update::Same
+            // (an Adopt of a message with no value stays unwritten until a change writes the note, as before; one that had a value only drops its source value: the line is written)
+            set_entry(doc, Entry::new(old.anchor.clone(), value));
+            if s.is_some() {
+                Update::Line
+            } else {
+                Update::Same
+            }
         }
         Decision::Replace { value, block } => {
             replace(doc, i, new, block);
-            set_entry(doc, &old.anchor, value);
+            set_entry(doc, Entry::new(old.anchor.clone(), value));
             Update::Changed { copy: false }
         }
         Decision::ReplaceAfterCopy { value } => {
             replace(doc, i, new, None);
-            set_entry(doc, &old.anchor, value);
+            set_entry(doc, Entry::new(old.anchor.clone(), value));
             Update::Changed { copy: true }
         }
     }
@@ -293,7 +312,7 @@ fn replace(doc: &mut Doc, i: usize, new: &Msg, block: Option<String>) {
 /// A message that the note does not have is added, with the value of what Shale wrote (a deleted one has none).
 pub fn add(doc: &mut Doc, new: &Msg) {
     if new.body != DELETED {
-        set_entry(doc, &new.anchor, value(&hashed(new)));
+        set_entry(doc, Entry::new(new.anchor.clone(), value(&hashed(new))));
     }
     doc.msgs.push(Msg { blocks: vec![], ..new.clone() });
 }
@@ -317,15 +336,23 @@ pub fn merge(text: &str, msgs: &[Msg], by_day: bool) -> Merged {
         return same();
     }
     let (mut added, mut changed) = (0, 0);
+    let mut line_only = false;
     let mut updates = vec![];
     for m in msgs {
         match doc.msgs.iter().position(|o| o.anchor == m.anchor) {
             Some(i) => {
                 let u = update(&mut doc, i, m);
-                doc.msgs[i].sec = m.sec;
-                if u != Update::Same {
-                    updates.push(u);
-                    changed += 1;
+                // (a message that only lost its source value is not touched: its time stays as the note has it)
+                if u != Update::Line {
+                    doc.msgs[i].sec = m.sec;
+                }
+                match u {
+                    Update::Same => {}
+                    Update::Line => line_only = true,
+                    Update::Changed { .. } => {
+                        updates.push(u);
+                        changed += 1;
+                    }
                 }
             }
             None => {
@@ -335,7 +362,8 @@ pub fn merge(text: &str, msgs: &[Msg], by_day: bool) -> Merged {
         }
     }
     if added + changed == 0 {
-        return same();
+        // (nothing but entries changed: the note is written as it is, with its new line)
+        return if line_only { Merged { text: with_line(text, &doc), ..same() } } else { same() };
     }
     let copy = copy_of(&updates);
     if copy {
@@ -345,10 +373,19 @@ pub fn merge(text: &str, msgs: &[Msg], by_day: bool) -> Merged {
     Merged { text: transcript::render(&doc, by_day), added, changed, copy }
 }
 
+/// `text` with the line of `doc` in place of its own and nothing else changed: the write of an update that only changed entries (`Update::Line`).
+pub fn with_line(text: &str, doc: &Doc) -> String {
+    use crate::own::canon::{unix, uses_crlf, with_ends};
+    let taken = crate::own::line::take(&unix(text), &|l| anchor_of_line(l).is_some());
+    let entries: Vec<Entry> = doc.msgs.iter().filter_map(|m| doc.line.iter().find(|e| e.id == m.anchor).cloned()).collect();
+    let body = if entries.is_empty() { taken.text } else { crate::own::line::attach(&taken.text, &entries) };
+    with_ends(&body, uses_crlf(text))
+}
+
 /// The note was copied whole in this write: a message of unknown state that was not named has its text in the copy, so it takes the value of its text (OWN-017).
 pub fn after_copy(doc: &mut Doc) {
-    let unknown: Vec<(String, String)> = doc.msgs.iter().filter(|m| m.body != DELETED && stored(doc, &m.anchor).is_none()).map(|m| (m.anchor.clone(), value(&hashed(m)))).collect();
-    unknown.into_iter().for_each(|(a, v)| set_entry(doc, &a, v));
+    let unknown: Vec<Entry> = doc.msgs.iter().filter(|m| m.body != DELETED && stored(doc, &m.anchor).is_none()).map(|m| Entry::new(m.anchor.clone(), value(&hashed(m)))).collect();
+    unknown.into_iter().for_each(|e| set_entry(doc, e));
 }
 
 /// Whether any of these updates needs the copy.
@@ -357,14 +394,18 @@ pub fn copy_of(updates: &[Update]) -> bool {
 }
 
 /// A rewrite by the host that is no edit (the quote of a reply forgets a deleted message's text, OWN-013): the body becomes `body`, and a message that matched its value
-/// keeps matching; one that did not stays an edit.
+/// keeps matching; one that did not stays an edit. **The source value of the entry is dropped either way**: it is the hash of a text that has the words of the deleted message,
+/// and no value of those words stays in the note (OWN-016).
 pub fn rewrite(doc: &mut Doc, i: usize, body: String) {
     let (old, s) = (doc.msgs[i].clone(), stored(doc, &doc.msgs[i].anchor));
-    let matched = s.as_deref() == Some(value(&hashed(&old)).as_str());
+    let matched = s.as_ref().map(|e| e.value.as_str()) == Some(value(&hashed(&old)).as_str());
     doc.msgs[i].body = body;
-    if matched {
-        let v = value(&hashed(&doc.msgs[i]));
-        set_entry(doc, &old.anchor, v);
+    if let Some(mut e) = s {
+        e.source = None;
+        if matched {
+            e.value = value(&hashed(&doc.msgs[i]));
+        }
+        set_entry(doc, e);
     }
 }
 
@@ -378,7 +419,7 @@ pub fn delete(doc: &mut Doc, i: usize, keep: bool) -> bool {
     if keep && old.body != DELETED {
         let text = hashed(&old);
         let cur = Current { body: &text, shown: Some(&old.body), heading: None, odd_heading: false };
-        let d = with_rules(|r| on_delete(s.as_deref(), &cur, &tombstone(&old), &old.blocks, r));
+        let d = with_rules(|r| on_delete(s.as_ref().map(|e| e.value.as_str()), &cur, &tombstone(&old), &old.blocks, r));
         if let Some(b) = d.block {
             doc.msgs[i].blocks.push(escape_markers(b.trim_matches('\n')));
         }
@@ -480,14 +521,16 @@ pub fn replace_legacy(text: &str, new: &Msg) -> Option<(String, bool)> {
         return None;
     }
     let i = doc.msgs.iter().position(|m| m.anchor == new.anchor)?;
-    let copy = match update(&mut doc, i, new) {
+    let (copy, anchors) = match update(&mut doc, i, new) {
         Update::Same => return None,
-        Update::Changed { copy } => copy,
+        // (only the line is written: the message itself is not written again)
+        Update::Line => (false, vec![]),
+        Update::Changed { copy } => (copy, vec![new.anchor.clone()]),
     };
     if copy {
         after_copy(&mut doc);
     }
-    Some((splice_legacy(&base_of(text), &doc, std::slice::from_ref(&new.anchor)), copy))
+    Some((splice_legacy(&base_of(text), &doc, &anchors), copy))
 }
 
 /// A deletion in a note of the first version: the same steps as [`delete`] on a note of today, written where the messages are. `forget` takes the preview of the deleted
@@ -582,7 +625,7 @@ pub(crate) mod tests {
 
     /// A note of one day as the archive writes it: its messages, and the line with what was written.
     fn note(msgs: &[Msg]) -> String {
-        let line = msgs.iter().filter(|m| m.body != DELETED).map(|m| Entry { id: m.anchor.clone(), value: value(&hashed(m)) }).collect();
+        let line = msgs.iter().filter(|m| m.body != DELETED).map(|m| Entry::new(m.anchor.clone(), value(&hashed(m)))).collect();
         transcript::render(&Doc { pre: "---\ndate: 2026-11-27\n---\n\n# Room".into(), msgs: msgs.to_vec(), nav: None, line, foreign: None }, false)
     }
 
@@ -702,6 +745,36 @@ pub(crate) mod tests {
         // a message nobody touched: nothing is kept and nobody is asked
         let mut doc = transcript::parse(&t);
         assert!(!delete(&mut doc, 1, true) && doc.msgs[1].blocks.is_empty());
+    }
+
+    // spec: OWN-016, DATA-026
+    #[test]
+    fn data_026_an_earlier_version_with_a_byte_order_mark_loses_the_blocks_and_keeps_the_mark() {
+        let mut msgs = three();
+        msgs[1].blocks = vec!["secret below two".into()];
+        let t = note(&msgs);
+        let marked = format!("\u{feff}{t}");
+        let list = vec![value("secret below two")];
+        // traced: a version with a front matter keeps working behind the mark without `behind_mark` (the first line is no part header, `parse` ignores it), so the asserts on `t`
+        // below are no proof of any line. A version that is cut so that the HEADER of the first message is byte 0 is one: behind the mark the heading is no group heading, the first
+        // message is not parsed, `blocks_below` finds no `held` blocks and `redact_history` says None, and `block_values` finds none. Without `behind_mark` in `redact_history`
+        // the `cut` asserts fail; without `without_mark` in `block_values` the `block_values` assert fails. `history_unclear`'s own `without_mark` is a guard that no test can show:
+        // its `redact_history` strips by itself and its `line_is_readable`, `contains` and `still_holds_blocks` give the same answer with or without the mark.
+        let mut first = three();
+        first[0].blocks = vec!["secret below one".into()];
+        let full = note(&first);
+        let cut = &full[full.find("#### ").expect("a heading")..];
+        let (list_one, marked_cut) = (vec![value("secret below one")], format!("\u{feff}{cut}"));
+        let plain_cut = redact_history(cut, &first[0].anchor, &list_one).expect("a version that starts at its first message loses the block");
+        assert!(!plain_cut.contains("secret below one"));
+        assert_eq!(redact_history(&marked_cut, &first[0].anchor, &list_one), Some(format!("\u{feff}{plain_cut}")));
+        assert_eq!(block_values(&marked_cut, &first[0].anchor), vec![value("secret below one")]);
+        let plain = redact_history(&t, &msgs[1].anchor, &list).unwrap();
+        assert_eq!(redact_history(&marked, &msgs[1].anchor, &list), Some(format!("\u{feff}{plain}")));
+        assert_eq!(crate::note_rules::redact_blocks(&marked, &msgs[1].anchor, &list), Some(format!("\u{feff}{plain}")));
+        assert_eq!(block_values(&marked, &msgs[1].anchor), block_values(&t, &msgs[1].anchor));
+        assert_eq!(history_unclear(&marked, &msgs[1].anchor, &list), history_unclear(&t, &msgs[1].anchor, &list));
+        assert_eq!(redact_history(&format!("\u{feff}{plain}"), &msgs[1].anchor, &list), None);
     }
 
     // spec: OWN-016
@@ -1047,6 +1120,96 @@ pub(crate) mod tests {
         assert!(!done.contains("second") && done.contains("*Message deleted*"), "{done}");
         // an update of the last message of such a note changes nothing
         assert_eq!(replace_legacy(&plain, &legacy_msg(2, "Ben", "second, new")), None);
+    }
+
+    /// The note after a rename made the host rewrite the link `[[Old]]` (`Vault::write_rewrite`).
+    fn renamed(note: &str) -> String {
+        crate::note_rules::rewritten(note, &note.replace("[[Old", "[[New"))
+    }
+
+    fn linked() -> Vec<Msg> {
+        vec![msg(1, "2026-11-27 09:00", "ada", "hello"), msg(2, "2026-11-27 09:10", "ben", "see [[Old]]"), msg(3, "2026-11-27 09:20", "ada", "bye")]
+    }
+
+    fn state_of(text: &str) -> State {
+        crate::own::line::take(text, &|l| anchor_of_line(l).is_some()).state
+    }
+
+    // spec: OWN-013
+    #[test]
+    fn own_013_a_link_the_host_corrected_in_a_message_stays_when_the_source_sends_the_same_text_again() {
+        let t = note(&linked());
+        let r = renamed(&t);
+        assert!(r.contains("see [[New]]") && !r.contains("[[Old]]"), "{r}");
+        // the same messages again: not a byte, and nothing counted
+        let again = merge_day(&r, &linked());
+        assert_eq!((again.text.as_str(), again.added, again.changed, again.copy), (r.as_str(), 0, 0, false));
+        // a real update replaces the message with no block, and the source value is gone from the line
+        let mut src = linked();
+        src[1].body = "see [[Old]], more".into();
+        let m = merge_day(&r, &src);
+        assert!(m.changed == 1 && !m.copy && m.text.contains("see [[Old]], more") && !m.text.contains("[[New]]") && !m.text.contains(OPEN), "{}", m.text);
+        let State::Entries(e) = state_of(&m.text) else { panic!("a line") };
+        assert!(e.iter().all(|x| x.source.is_none()), "{e:?}");
+        // the source gives the corrected text: only the line changes, so that the old text coming back later is an update
+        let mut corrected = linked();
+        corrected[1].body = "see [[New]]".into();
+        let adopted = merge_day(&r, &corrected);
+        assert_eq!((adopted.added, adopted.changed, adopted.copy), (0, 0, false));
+        assert_ne!(adopted.text, r);
+        assert_eq!(crate::own::line::without_line(&adopted.text), crate::own::line::without_line(&r), "nothing but the line");
+        let State::Entries(e) = state_of(&adopted.text) else { panic!("a line") };
+        assert!(e.iter().all(|x| x.source.is_none()), "{e:?}");
+        let back = merge_day(&adopted.text, &linked());
+        assert!(back.changed == 1 && back.text.contains("see [[Old]]") && !back.text.contains("[[New]]"), "{}", back.text);
+        // the update that finds only the line to write goes through the single-message way too
+        let one = super::super::notes::replace_message_owned(&r, &corrected[1]).expect("the line is written");
+        assert_eq!(one, (adopted.text.clone(), false));
+        assert_eq!(super::super::notes::replace_message_owned(&r, &linked()[1]), None, "the source value: nothing new");
+    }
+
+    // spec: OWN-013
+    #[test]
+    fn own_013_an_edit_of_a_message_and_a_rewrite_of_its_link_in_either_order_leave_the_edit_the_persons() {
+        let t = note(&linked());
+        let mut src = linked();
+        src[1].body = "other".into();
+        // edit, then rewrite
+        let edited = t.replace("see [[Old]] ^m-0000000000000002", "my words, see [[Old]] ^m-0000000000000002");
+        let r = renamed(&edited);
+        assert_eq!(state_of(&r), state_of(&t), "an edited message keeps its entry");
+        assert_eq!(merge_day(&r, &linked()).text, r);
+        let m = merge_day(&r, &src);
+        assert!(m.changed == 1 && m.text.contains(OPEN) && m.text.contains("my words, see [[New]]"), "{}", m.text);
+        // rewrite, then edit
+        let r = renamed(&t);
+        let edited = r.replace("see [[New]] ^m-0000000000000002", "my words, see [[New]] ^m-0000000000000002");
+        assert_eq!(merge_day(&edited, &linked()).text, edited);
+        let m = merge_day(&edited, &src);
+        assert!(m.changed == 1 && m.text.contains(OPEN) && m.text.contains("my words, see [[New]]"), "{}", m.text);
+    }
+
+    // spec: OWN-016, OWN-013
+    #[test]
+    fn own_016_no_value_of_a_deleted_text_is_left_in_the_line_after_a_link_was_rewritten() {
+        let (event, a) = ("$secret", crate::chat::archive::render::anchor("$secret"));
+        let mut secret = msg(1, "2026-11-27 09:00", "ada", "the secret plan, see [[Old]]");
+        secret.anchor = a.clone();
+        let reply = msg(2, "2026-11-27 09:10", "ben", &format!("> ↩ [[Old#^{a}|the secret plan]]\n\nok"));
+        let r = renamed(&note(&[secret, reply]));
+        let State::Entries(before) = state_of(&r) else { panic!("a line") };
+        assert!(before.len() == 2 && before.iter().all(|e| e.source.is_some()), "both messages were corrected by the host: {before:?}");
+        let out = super::super::follow::redact_text(&r, event).expect("the deletion changes the note");
+        let State::Entries(after) = state_of(&out) else { panic!("a line: {out}") };
+        // the reply is one entry, matching its new text, with no source value; no value of the old texts is anywhere in the note
+        assert_eq!(after.len(), 1, "{after:?}");
+        assert!(after[0].source.is_none() && after[0].id != a, "{after:?}");
+        for e in &before {
+            for v in [Some(&e.value), e.source.as_ref()].into_iter().flatten() {
+                assert!(!out.contains(v.as_str()), "{v} is still in the note: {out}");
+            }
+        }
+        assert!(out.contains("[[New#^") && out.contains("|message]]") && !out.contains("the secret plan"), "{out}");
     }
 
     // spec: OWN-024

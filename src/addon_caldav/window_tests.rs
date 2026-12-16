@@ -31,7 +31,7 @@ impl Launchers for InProcess {
     }
 }
 
-// spec: EXT-197, EXT-192, EXT-105
+// spec: EXT-197, EXT-195, EXT-192, EXT-105
 #[test]
 fn ext_197_a_run_of_the_accounts_schedule_through_the_windows_host_is_taken_by_the_add_on() {
     let dir = TestDir::new("addon-caldav-window");

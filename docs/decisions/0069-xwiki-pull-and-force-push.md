@@ -2,7 +2,7 @@
 
 - **Status**: Accepted (owner decisions of 2026-12-11 on #1173)
 - **Date**: 2026-12-11
-- **Specs**: [XWIKI-110 and following, XWIKI-150 to XWIKI-155](../spec/xwiki-export.md) (all `SHOULD BE`); changes XWIKI-005 and amends XWIKI-093
+- **Specs**: [XWIKI-110 and following, XWIKI-150 to XWIKI-155, XWIKI-179 to XWIKI-188](../spec/xwiki-export.md) (all `SHOULD BE`); changes XWIKI-005 and amends XWIKI-093
 - **Issues**: rabalyn/shale#1173 (the epic), #1174 (note bar), #1175 (session cookie), #1176 (pull), #1177 (reader), #1178 (conflicts), #1179 (force push), #1180 (source contribution point); #1146 (the XWiki export becomes an add-on), #1172 (default-flavor test stack)
 - **Amends**: [ADR-0062](0062-xwiki-export.md) (the export is one way) and [ADR-0068](0068-note-templates-and-capture.md) decision 7 (no raw `xwiki` block), for content that came from the wiki only
 - **Builds on**: [ADR-0056](0056-addon-api-source-protocol.md) (the add-on API)
@@ -76,6 +76,14 @@ target (the scope of decision 1) and asks whether to fetch it, with "Fetch all" 
 gets the same dialog (unchanged pages shown as "already here"). The CLI prints the same list with `pull xwiki --dry-run`
 The same dry fetch can also be started from "Fetch from the XWiki…" in the context menu of the home folder, the palette and Settings: three entries, one function (XWIKI-154); the folder entry exists on every folder below the home too, narrowing the scope to that folder's page and below, never widening it (XWIKI-155). (XWIKI-150 to XWIKI-155, #1176). *Why:* a first pull can bring hundreds of pages into a vault; the person sees the size and
 the clashes before a single note is written.
+
+**Amendment of 2026-12-15 (owner, #1179 and #1414; decision 8).** The force dialog is built first, before the pull, and it is **one window with the
+review of the linked notes** (XWIKI-179 to XWIKI-188): what it shows is asked from the add-on in a read-only review (EXT-328), the confirmation carries
+what was seen (EXT-329), and the save is the guarded save of XWIKI-173 with the seen version and date, so a page that changes again between the window
+and the save is not written and is shown anew. It does not wait for the reader (#1177): until then the diff shows the XWiki text of both sides, what is on
+the page now against what Shale would write. The conflict view (#1178) and the pull (#1176) stay as decided. *Why:* a dialog that shows a page and then
+sends a plain `PUT` would overwrite whatever a colleague saved in between; the product's first rule is no data at risk, in the vault and in the wiki. The
+command line still has no flag that forces; it lists the plain-text links and the pages that are not up to date as warnings (XWIKI-185).
 
 ## Alternatives considered
 

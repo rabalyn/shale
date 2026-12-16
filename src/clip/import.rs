@@ -154,6 +154,8 @@ pub fn write_clip_limited(root: &Path, addons: &str, folder: &str, clip: &Clip, 
         let name = layout::free_name(&root.join(&dir), &fitted, false);
         let files = place.files_rel(root, &name)?;
         let (text, images) = prepare(root, clip, now, &[], &files)?;
+        // a note that holds a NUL is never written (#1487)
+        crate::vault::check_note_text(&text).map_err(|e| Cannot::Io(e.to_string()))?;
         match crate::fsutil::create_new(&root.join(&dir).join(&name), text.as_bytes()) {
             Ok(()) => return Ok(Written { root: root.to_path_buf(), note: dir.join(name), images }),
             // someone made the name since it was free: the next number
@@ -192,6 +194,7 @@ pub fn prepare(root: &Path, clip: &Clip, now: i64, tags: &[String], files: &Path
     let (day, secs) = t::utc_to_local(now);
     let date = t::civil_from_days(day);
     let title: String = clip.title.split_whitespace().collect::<Vec<_>>().join(" ");
+    let title = crate::vault::replace_nul(&title).into_owned();
     let mut lines = vec![("type", yaml("web-clip")), ("url", yaml(&clip.url)), ("title", yaml(&title)), ("date", format!("{:04}-{:02}-{:02} {}", date.0, date.1, date.2, t::hhmm(secs)))];
     if clip.scope == super::Scope::Selection {
         lines.push(("selection", "true".into()));
@@ -275,7 +278,8 @@ pub fn render_body(root: &Path, clip: &Clip, media_dir: &Path) -> Result<(String
         }
         _ => image_link(src, alt),
     };
-    let body = to_markdown(&clip.html, &mut sink);
+    // a NUL of the page becomes U+FFFD: a note that holds one is not read (#1487)
+    let body = crate::vault::replace_nul(&to_markdown(&clip.html, &mut sink)).into_owned();
     // the index is written once the pictures are (IMP-100)
     let _ = crate::media::dedup::flush(root);
     Ok((body, images))

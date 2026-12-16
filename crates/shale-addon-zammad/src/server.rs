@@ -47,7 +47,7 @@ fn settings_of(record: Option<&AccountRecord>) -> Result<AccountConfig, RpcError
 
 /// What a run did, for the host to show as before (ZAM-035): counts and the rights the token lacked; no title and no name.
 fn counts_of(r: &RunResult) -> SyncCounts {
-    SyncCounts { new: r.new, changed: r.changed, unchanged: r.unchanged, gone: r.vanished, failed: r.failed, files: r.files, too_big: r.too_big, skipped: r.skipped, conflicts: r.conflicts, lacked: r.lacked.clone() }
+    SyncCounts { new: r.new, changed: r.changed, unchanged: r.unchanged, gone: r.vanished, failed: r.failed, files: r.files, too_big: r.too_big, skipped: r.skipped, conflicts: r.conflicts, lacked: r.lacked.clone(), notes: vec![] }
 }
 
 /// A whole number of the params of an action.
@@ -169,7 +169,8 @@ impl Zammad {
         let vault = p.vault.as_deref().ok_or_else(|| RpcError::new(INVALID_PARAMS, "the request names no vault id"))?;
         let settings = p.record.as_ref().map(|r| settings_of(Some(r))).transpose()?.unwrap_or_default();
         let contacts = conn.has(feature::VAULT_FAMILIES);
-        let mut host = conn.session(None);
+        // (the key of the account's sync: a run and a retention of one account never overlap, and the host stops either with `tasks/cancel` when it leaves the vault, EXT-410)
+        let mut host = conn.session(Some(shale_source_protocol::sync_task_key(account)));
         let job = retention::Prune { account, vault, settings: &settings, months: p.months, action: &p.action, now: now(), contacts };
         let done = retention::prune(&mut host, &self.data_dir, &job).map_err(internal)?;
         match done.first_error {

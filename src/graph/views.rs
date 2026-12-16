@@ -237,20 +237,32 @@ pub fn next_file(last: Option<&SavedView>, name: &str, look: &Look, unix: u64) -
     Some(file)
 }
 
+/// What a save of a view did (LINK-072): whether a file was written, and the other versions of it that were kept beside it as a copy (full paths) because the file
+/// held something this view had not read or written (#1433).
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Saved {
+    pub wrote: bool,
+    pub kept: Vec<PathBuf>,
+}
+
 /// When a view is written (LINK-072): a change marks it, the write comes [`SAVE_AFTER`] the first change that is not written yet. It
-/// holds the file as it was last read or written, for the comparison and for the history the menus list. Nothing here works anything
-/// out while no change is marked.
+/// holds the file as it was last read or written, for the comparison and for the history the menus list, and the **bytes** of it
+/// (`known`): the file is replaced only if it still holds them (LINK-046, #1433). A file that was skipped when it was read has none, so
+/// what is there at the first write counts as another version. Nothing here works anything out while no change is marked.
 #[derive(Debug, Default)]
 pub struct Autosave {
     last: Option<SavedView>,
+    /// the bytes of the file as they were read or written last; none when it was not read (not there, or skipped)
+    known: Option<Vec<u8>>,
     dirty: Option<Instant>,
     /// the file is from a newer Shale: never written (LINK-046)
     locked: bool,
 }
 
 impl Autosave {
-    pub fn loaded(file: SavedView) -> Autosave {
-        Autosave { locked: file.newer(), last: Some(file), dirty: None }
+    /// A view that was read from its file, which held `bytes`.
+    pub fn loaded(file: SavedView, bytes: Vec<u8>) -> Autosave {
+        Autosave { locked: file.newer(), last: Some(file), known: Some(bytes), dirty: None }
     }
 
     /// The view changed at `now`.
@@ -274,22 +286,72 @@ impl Autosave {
         self.due().is_some_and(|t| now >= t)
     }
 
+    /// The bytes the file would get if the change that waits were written now: none when nothing waits, the file is locked, or nothing differs. For the last net
+    /// that puts a view into the recovery folder when the file cannot be written (SYNC-146).
+    pub fn pending_bytes(&self, name: &str, look: &Look, unix: u64) -> Option<Vec<u8>> {
+        if self.dirty.is_none() || self.locked {
+            return None;
+        }
+        next_file(self.last.as_ref(), name, look, unix).map(|f| crate::vault_state::to_bytes(&f))
+    }
+
     /// The earlier versions of the file, the newest first.
     pub fn history(&self) -> &[Version] {
         self.last.as_ref().map_or(&[], |l| &l.history)
     }
 
     /// Write the view when it differs from the file: what is marked as changed is written now, however early. A failed write is not tried
-    /// again by itself; the next change marks it again.
-    pub fn save(&mut self, store: &Store, id: &GraphId, name: &str, look: &Look, unix: u64) -> std::io::Result<bool> {
+    /// again by itself; the next change marks it again. The file is replaced only if it still holds what was read or written last
+    /// ([`Store::write`]): another version is kept beside it first and named in the answer; a file of a newer Shale is not written, the view is locked
+    /// and the answer is an error.
+    pub fn save(&mut self, store: &Store, id: &GraphId, name: &str, look: &Look, unix: u64) -> std::io::Result<Saved> {
         self.dirty = None;
         if self.locked {
-            return Ok(false);
+            return Ok(Saved::default());
         }
-        let Some(next) = next_file(self.last.as_ref(), name, look, unix) else { return Ok(false) };
-        store.write(id, &next)?;
+        let Some(next) = next_file(self.last.as_ref(), name, look, unix) else { return Ok(Saved::default()) };
+        let Some(done) = store.write(id, &next, self.known.as_deref())? else {
+            self.locked = true;
+            return Err(std::io::Error::other("the file was changed elsewhere by a newer version of Shale, so it is left as it is and this change is not saved"));
+        };
         self.last = Some(next);
-        Ok(true)
+        self.known = Some(done.bytes);
+        Ok(Saved { wrote: true, kept: done.kept })
+    }
+}
+
+/// What [`Store::write`] did: the bytes that the file holds now, and the other versions of it that were kept beside it (full paths).
+#[derive(Debug, PartialEq, Eq)]
+pub struct Wrote {
+    pub bytes: Vec<u8>,
+    pub kept: Vec<PathBuf>,
+}
+
+/// The file at `abs` as bytes: none when it is not there; an error, said in words, for a link, a folder, a file that is too big or one that cannot be read.
+fn look_at(abs: &Path) -> std::io::Result<Option<Vec<u8>>> {
+    let meta = match std::fs::symlink_metadata(abs) {
+        Ok(m) => m,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    if !meta.is_file() {
+        return Err(std::io::Error::other(format!("{} is not a regular file (a link or a folder), so it is left as it is", abs.display())));
+    }
+    match crate::fsutil::read_small(abs, FILE_MAX) {
+        Some(bytes) => Ok(Some(bytes)),
+        None => Err(std::io::Error::other(format!("{} cannot be read or is {FILE_MAX} bytes or more, so it is left as it is", abs.display()))),
+    }
+}
+
+/// Keep `bytes`, the version of the file `abs` that this view has not seen, beside it as `<name>.json.conflict-<date>` (never over a file); the path of the copy.
+fn keep_copy(abs: &Path, bytes: &[u8]) -> std::io::Result<PathBuf> {
+    loop {
+        let copy = crate::vault_state::aside_name(abs, "conflict");
+        match crate::fsutil::create_new(&copy, bytes) {
+            Ok(()) => return Ok(copy),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(std::io::Error::new(e.kind(), format!("the other version of {} could not be kept ({e}), so nothing was written", abs.display()))),
+        }
     }
 }
 
@@ -333,6 +395,11 @@ impl Store {
 
     /// The file of `id`; none when it is not there, or when it is skipped with a log line: a link or a folder, too big, not valid (LINK-046).
     pub fn load(&self, id: &GraphId) -> Option<SavedView> {
+        self.load_raw(id).map(|(file, _)| file)
+    }
+
+    /// [`load`](Self::load) with the bytes the file was read from, for [`Autosave::loaded`] (#1433).
+    pub fn load_raw(&self, id: &GraphId) -> Option<(SavedView, Vec<u8>)> {
         let path = self.path(id);
         let meta = match std::fs::symlink_metadata(&path) {
             Ok(m) => m,
@@ -351,7 +418,7 @@ impl Store {
             return None;
         };
         match serde_json::from_slice::<SavedView>(&bytes) {
-            Ok(file) => Some(file.checked()),
+            Ok(file) => Some((file.checked(), bytes)),
             Err(e) => {
                 tracing::warn!("the graph view {} is skipped: {e}", path.display());
                 None
@@ -359,15 +426,48 @@ impl Store {
         }
     }
 
-    /// Write the file of `id`: atomically, never through a link and never out of the vault (SEC-056). Nothing when writing is off.
-    pub fn write(&self, id: &GraphId, file: &SavedView) -> std::io::Result<()> {
+    /// Write the file of `id` (#1433): never through a link and never out of the vault (SEC-056), and only over what the view has seen. `known` is the file as the view
+    /// read or wrote it last (none: it was not read). The file is looked at, at most `NOTE_TRIES` times in all:
+    /// - not there: it is made (also when it was there before: deleted, made anew);
+    /// - it holds `known` (or already exactly what is to be written): it is replaced, only if it still holds them (`vault::write_file_bytes`);
+    /// - another version of a newer Shale: nothing is written, the answer is `None`;
+    /// - another version (a sync, another program, a file that was skipped when it was read): it is first kept beside as `<name>.json.conflict-<date>` (`create_new`), then
+    ///   replaced only if it still holds exactly the copied bytes; when it changed again meanwhile the file is looked at again, and the earlier copy stays and is named too.
+    ///
+    /// No copy, no write. A link, a folder, a file that is too big or cannot be read is an error and nothing is written. Nothing is written while writing is off.
+    pub fn write(&self, id: &GraphId, file: &SavedView, known: Option<&[u8]>) -> std::io::Result<Option<Wrote>> {
+        let bytes = crate::vault_state::to_bytes(file);
         if !self.write {
-            return Ok(());
+            return Ok(Some(Wrote { bytes, kept: vec![] }));
         }
         let dir = self.dir();
         crate::fsutil::ensure_no_links(&self.root, &dir)?;
         std::fs::create_dir_all(&dir)?;
-        crate::fsutil::write_atomic_in(&self.root, &self.path(id), &crate::vault_state::to_bytes(file))
+        let (abs, rel) = (self.path(id), Path::new(".shale").join("graphs").join(format!("{}.json", id.as_str())));
+        let mut kept: Vec<PathBuf> = Vec::new();
+        for _ in 0..crate::vault::NOTE_TRIES {
+            let now = look_at(&abs)?;
+            let read = match &now {
+                None => None,
+                Some(b) if known == Some(b.as_slice()) || *b == bytes => Some(b.as_slice()),
+                Some(b) if serde_json::from_slice::<SavedView>(b).is_ok_and(|f| f.newer()) => return Ok(None),
+                Some(b) => {
+                    kept.push(keep_copy(&abs, b)?);
+                    Some(b.as_slice())
+                }
+            };
+            if read == Some(bytes.as_slice()) {
+                return Ok(Some(Wrote { bytes, kept }));
+            }
+            match crate::vault::write_file_bytes(&self.root, &rel, read, &bytes) {
+                Ok(crate::vault::BytesWrite::Written) => return Ok(Some(Wrote { bytes, kept })),
+                Ok(crate::vault::BytesWrite::Changed { copy }) => kept.extend(copy.map(|c| self.root.join(c))),
+                // deleted meanwhile: the next look finds none and makes it anew, as before
+                Err(e) if read.is_some() && e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(e),
+            }
+        }
+        Err(std::io::Error::other(format!("{} was changed by another program again and again, so this change is not saved", abs.display())))
     }
 
     /// Delete the file of `id`; whether there was one (LINK-045). A link is removed as a link, never followed.
@@ -428,11 +528,17 @@ pub struct Graphs {
     /// the saved views of the vault: what the Open menu lists (LINK-045); read when the vault opens and when the menu does
     pub saved: Vec<Entry>,
     store: Option<Store>,
+    /// The lock on the vault's files (SYNC-013), told by the window when the vault is opened: what writes a view holds it, tried once (SYNC-146). None: no lock is
+    /// asked for (a test of the views on their own).
+    tree: Option<crate::git::TreeLock>,
+    /// The window found the lock busy when a write was due: the views stay due, but nothing asks for a frame at the due time (the lock wakes the window when
+    /// it is let go, PERF-027), so there is no loop of repaints.
+    waiting: bool,
 }
 
 impl Graphs {
     pub fn new() -> Self {
-        let mut g = Self { global: GraphView::new(false), local: GraphView::new(true), more: vec![], open: None, live: vec![], saved: vec![], store: None };
+        let mut g = Self { global: GraphView::new(false), local: GraphView::new(true), more: vec![], open: None, live: vec![], saved: vec![], store: None, tree: None, waiting: false };
         g.refresh_live();
         g
     }
@@ -442,21 +548,33 @@ impl Graphs {
     pub fn open_vault(&mut self, root: &Path, write: bool, settings: &mut VaultSettings) -> (bool, Vec<String>) {
         let store = Store { root: root.to_path_buf(), write };
         let had_file = store.exists(&GraphId::main());
-        let old = take_old(settings);
+        // the first view is written from the old keys of the settings under the lock, tried once: while another job has it the look is worked out from a copy of the
+        // settings and set in the view at once, marked as changed (the tick writes it when the lock is free), and the keys stay in the settings, taken at the next
+        // opening, when the file is there (SYNC-146)
+        let held = if had_file { None } else { self.tree.as_ref().map(crate::git::TreeLock::try_hold) };
+        let busy = matches!(held, Some(None));
+        let old = if busy { take_old(&mut settings.clone()) } else { take_old(settings) };
         for v in [&mut self.global, &mut self.local] {
-            if let Some(file) = store.load(&v.id) {
-                v.apply_file(file);
+            if let Some((file, bytes)) = store.load_raw(&v.id) {
+                v.apply_file(file, bytes);
             }
         }
         let mut problems = vec![];
         if let Some(look) = old.as_ref().filter(|_| !had_file) {
             self.global.set_look(look);
-            problems.extend(self.global.write(&store, crate::scheduler::now(), crate::scheduler::unix_now(), true).err());
+            if busy {
+                self.global.save.changed(crate::scheduler::now());
+            } else {
+                match self.global.write(&store, crate::scheduler::now(), crate::scheduler::unix_now(), true) {
+                    Ok((_, said)) => problems.extend(said),
+                    Err(e) => problems.push(e),
+                }
+            }
         }
         self.saved = store.list();
         self.store = Some(store);
         self.refresh_live();
-        (old.is_some(), problems)
+        (old.is_some() && !busy, problems)
     }
 
     pub fn view(&self, id: &GraphId) -> Option<&GraphView> {
@@ -516,8 +634,8 @@ impl Graphs {
             return;
         }
         let mut view = GraphView::with_id(id.clone(), false);
-        match self.store.as_ref().and_then(|s| s.load(id)) {
-            Some(file) => view.apply_file(file),
+        match self.store.as_ref().and_then(|s| s.load_raw(id)) {
+            Some((file, bytes)) => view.apply_file(file, bytes),
             None => view.name = self.free_name(),
         }
         self.more.push(view);
@@ -562,9 +680,14 @@ impl Graphs {
     }
 
     /// The tab of the view `id` was the last one that shows it: it is written when it has a change that waits, and dropped from memory.
-    /// Its file stays (LINK-070). `main` and `side` stay in memory. What could not be written.
+    /// Its file stays (LINK-070). `main` and `side` stay in memory. What could not be written, and the other versions that were kept as a copy (#1433).
     pub fn close(&mut self, id: &GraphId) -> Vec<String> {
         let Some(at) = self.more.iter().position(|v| v.id == *id) else { return vec![] };
+        // a change that waits is written under the lock, tried once: while another job has it the view stays in memory and the tick of the window writes it later (SYNC-146)
+        let held = if self.more[at].save.pending() { self.tree.as_ref().map(crate::git::TreeLock::try_hold) } else { None };
+        if matches!(held, Some(None)) {
+            return vec![];
+        }
         let mut view = self.more.remove(at);
         let problems = self.store.as_ref().and_then(|s| view.flush(s)).into_iter().collect();
         self.refresh_live();
@@ -603,6 +726,12 @@ impl Graphs {
 
     /// Delete the saved file of `id` (LINK-045): a view that is open stays, and is saved again at its next change. What went wrong.
     pub fn forget(&mut self, id: &GraphId) -> Option<String> {
+        // the file is removed under the lock, tried once: while another job has it the entry stays and the message says so (SYNC-146)
+        let _held = match self.tree.as_ref().map(crate::git::TreeLock::try_hold) {
+            Some(None) => return Some(crate::i18n::tr("graph-view-busy")),
+            Some(held) => held,
+            None => None,
+        };
         let result = self.store.as_ref().map(|s| s.forget(id));
         self.saved.retain(|e| e.id != *id);
         if let Some(v) = self.view_mut(id) {
@@ -614,16 +743,26 @@ impl Graphs {
         }
     }
 
-    /// Save the view `id` now, with its history (Ctrl+S, LINK-072); the problem when it could not be written.
+    /// Save the view `id` now, with its history (Ctrl+S, LINK-072); what is to be told: the problem when it could not be written, or that the other version of
+    /// the file was kept as a copy (#1433; the view was saved then).
     pub fn save_now(&mut self, id: &GraphId) -> Option<String> {
         let store = self.store.clone()?;
-        let problem = self.view_mut(id)?.write(&store, crate::scheduler::now(), crate::scheduler::unix_now(), true).err();
+        // under the lock, tried once: while another job has it nothing is written and the change stays marked (SYNC-146)
+        let _held = match self.tree.as_ref().map(crate::git::TreeLock::try_hold) {
+            Some(None) => return Some(crate::i18n::tr("graph-view-busy")),
+            Some(held) => held,
+            None => None,
+        };
+        let told = match self.view_mut(id)?.write(&store, crate::scheduler::now(), crate::scheduler::unix_now(), true) {
+            Ok((_, said)) => said,
+            Err(e) => Some(e),
+        };
         self.refresh_saved();
-        problem
+        told
     }
 
     /// The step of a frame: the views whose time has come are written (LINK-072). Nothing is looked at but one comparison for each view
-    /// while nothing was changed. The problems of the writes.
+    /// while nothing was changed. The problems of the writes, and the other versions that were kept as a copy (#1433).
     pub fn tick(&mut self, now: Instant, unix: u64) -> Vec<String> {
         let Graphs { global, local, more, store, .. } = self;
         let Some(store) = store.as_ref().filter(|s| s.write) else { return vec![] };
@@ -631,7 +770,10 @@ impl Graphs {
         let mut wrote = false;
         for v in [global, local].into_iter().chain(more.iter_mut()) {
             match v.write(store, now, unix, false) {
-                Ok(w) => wrote |= w,
+                Ok((w, said)) => {
+                    wrote |= w;
+                    problems.extend(said);
+                }
                 Err(e) => problems.push(e),
             }
         }
@@ -641,13 +783,46 @@ impl Graphs {
         problems
     }
 
-    /// When the next write is due, for the scheduler (PERF-020); none while nothing waits or writing is off.
+    /// The lock on the vault's files, which the writes of the views hold (SYNC-146).
+    pub fn set_tree(&mut self, tree: crate::git::TreeLock) {
+        self.tree = Some(tree);
+    }
+
+    /// Whether a write is due now, whatever the window found about the lock (what its frame asks before it takes the lock).
+    pub fn is_due(&self, now: Instant) -> bool {
+        self.store.as_ref().is_some_and(|s| s.write) && [&self.global, &self.local].into_iter().chain(self.more.iter()).any(|v| v.save.is_due(now))
+    }
+
+    /// The window tried the lock for a write that is due: `waiting` when it was busy. While it is, no frame is asked for at the due time.
+    pub fn set_waiting(&mut self, waiting: bool) {
+        self.waiting = waiting;
+    }
+
+    /// When the next write is due, for the scheduler (PERF-020); none while nothing waits or writing is off, and none while the lock was busy for a write that is
+    /// due (the lock wakes the window).
     pub fn due(&self) -> Option<Instant> {
         self.store.as_ref().filter(|s| s.write)?;
+        if self.waiting {
+            return None;
+        }
         [&self.global, &self.local].into_iter().chain(self.more.iter()).filter_map(|v| v.save.due()).min()
     }
 
-    /// Write every view that has a change that waits (the vault closes, LINK-072); the problems.
+    /// Whether a view has a change that waits and writing is on, whatever `waiting` says (the vault is not left while the lock is held by another job, and
+    /// a change is never dropped without a word, SYNC-146).
+    pub fn has_unsaved(&self) -> bool {
+        self.store.as_ref().is_some_and(|s| s.write) && [&self.global, &self.local].into_iter().chain(self.more.iter()).any(|v| v.save.pending())
+    }
+
+    /// The views with a change that waits: the id, the title and the bytes of the file they would be written as.
+    pub fn unsaved_files(&self, unix: u64) -> Vec<(GraphId, String, Vec<u8>)> {
+        if !self.store.as_ref().is_some_and(|s| s.write) {
+            return vec![];
+        }
+        [&self.global, &self.local].into_iter().chain(self.more.iter()).filter_map(|v| v.save.pending_bytes(&v.name, &v.look(), unix).map(|b| (v.id.clone(), v.title().to_string(), b))).collect()
+    }
+
+    /// Write every view that has a change that waits (the vault closes, LINK-072); the problems, and the other versions that were kept as a copy (#1433).
     pub fn flush_all(&mut self) -> Vec<String> {
         let Graphs { global, local, more, store, .. } = self;
         let Some(store) = store.as_ref() else { return vec![] };
@@ -720,9 +895,9 @@ mod tests {
         assert!(a.is_due(t0 + SAVE_AFTER));
         let (s, _dir) = store("autosave");
         let id = GraphId::main();
-        assert!(a.save(&s, &id, "Graph", &rings(), 100).unwrap());
+        assert!(a.save(&s, &id, "Graph", &rings(), 100).unwrap().wrote);
         assert!(!a.pending(), "written: nothing waits");
-        let mut locked = Autosave::loaded(SavedView { version: VERSION + 1, ..Default::default() });
+        let mut locked = Autosave::loaded(SavedView { version: VERSION + 1, ..Default::default() }, Vec::new());
         locked.changed(t0);
         assert!(!locked.pending(), "a file of a newer Shale is not marked");
     }
@@ -761,16 +936,16 @@ mod tests {
         let id = GraphId::parse("g0123abcd").unwrap();
         let mut a = Autosave::default();
         a.changed(Instant::now());
-        assert!(a.save(&s, &id, "Mine, with / and : and .. in it", &rings(), 77).unwrap());
+        assert!(a.save(&s, &id, "Mine, with / and : and .. in it", &rings(), 77).unwrap().wrote);
         assert_eq!(s.path(&id), dir.join(".shale").join("graphs").join("g0123abcd.json"), "the id, never the name, is the file name");
-        let back = s.load(&id).unwrap();
+        let (back, bytes) = s.load_raw(&id).unwrap();
         assert_eq!((back.name.as_str(), back.at, back.look.clone()), ("Mine, with / and : and .. in it", 77, rings()));
-        let mut a = Autosave::loaded(back);
+        let mut a = Autosave::loaded(back, bytes);
         a.changed(Instant::now());
-        assert!(a.save(&s, &id, "Mine", &rings(), 99).unwrap());
+        assert!(a.save(&s, &id, "Mine", &rings(), 99).unwrap().wrote);
         assert_eq!(s.load(&id).unwrap().history.len(), 1, "the history is in the file of the view");
         let off = Store { write: false, ..s.clone() };
-        off.write(&GraphId::side(), &SavedView::default()).unwrap();
+        off.write(&GraphId::side(), &SavedView::default(), None).unwrap();
         assert!(!off.exists(&GraphId::side()), "nothing is written while writing is off");
     }
 
@@ -779,7 +954,7 @@ mod tests {
     fn link_045_the_list_of_saved_views_is_by_the_newest_save_and_cut_at_two_hundred() {
         let (s, dir) = store("list");
         for (id, name, at) in [("g00000001", "Old", 10), ("g00000002", "New", 30), ("main", "", 20)] {
-            s.write(&GraphId::parse(id).unwrap(), &SavedView { name: name.into(), at, ..Default::default() }).unwrap();
+            s.write(&GraphId::parse(id).unwrap(), &SavedView { name: name.into(), at, ..Default::default() }, None).unwrap();
         }
         let list = s.list();
         assert_eq!(list.iter().map(|e| (e.id.as_str(), e.name.as_str())).collect::<Vec<_>>(), [("g00000002", "New"), ("main", "Graph"), ("g00000001", "Old")]);
@@ -794,8 +969,8 @@ mod tests {
     fn link_045_forgetting_a_view_deletes_its_file_and_nothing_else() {
         let (s, dir) = store("forget");
         let (a, b) = (GraphId::parse("g00000001").unwrap(), GraphId::parse("g00000002").unwrap());
-        s.write(&a, &SavedView::default()).unwrap();
-        s.write(&b, &SavedView::default()).unwrap();
+        s.write(&a, &SavedView::default(), None).unwrap();
+        s.write(&b, &SavedView::default(), None).unwrap();
         std::fs::write(dir.join("note.md"), "x").unwrap();
         assert!(s.forget(&a).unwrap());
         assert!(!s.forget(&a).unwrap(), "no file, nothing deleted");
@@ -824,7 +999,7 @@ mod tests {
         std::fs::write(folder.join("con.json"), "{}").unwrap();
         std::fs::write(folder.join("..json"), "{}").unwrap();
         std::fs::write(folder.join("g1.json"), "{}").unwrap();
-        s.write(&GraphId::main(), &SavedView { name: "Fine".into(), ..Default::default() }).unwrap();
+        s.write(&GraphId::main(), &SavedView { name: "Fine".into(), ..Default::default() }, None).unwrap();
         assert_eq!(s.list().iter().map(|e| e.id.as_str()).collect::<Vec<_>>(), ["main"], "the files the id rule does not allow are not even opened");
         #[cfg(unix)]
         {
@@ -833,7 +1008,7 @@ mod tests {
             let linked = GraphId::parse("g00000004").unwrap();
             std::os::unix::fs::symlink(&target, s.path(&linked)).unwrap();
             assert!(s.load(&linked).is_none(), "a link is not followed");
-            assert!(s.write(&linked, &SavedView::default()).is_err() || std::fs::read_to_string(&target).unwrap().contains("outside"), "and never written through");
+            assert!(s.write(&linked, &SavedView::default(), None).is_err() || std::fs::read_to_string(&target).unwrap().contains("outside"), "and never written through");
         }
     }
 
@@ -869,12 +1044,12 @@ mod tests {
         std::fs::create_dir_all(s.path(&id).parent().unwrap()).unwrap();
         let text = "{\"version\": 7, \"name\": \"From the future\", \"look\": {\"follow\": true}}";
         std::fs::write(s.path(&id), text).unwrap();
-        let file = s.load(&id).unwrap();
+        let (file, bytes) = s.load_raw(&id).unwrap();
         assert_eq!((file.name.as_str(), file.look.follow), ("From the future", true), "read as far as it is understood");
-        let mut a = Autosave::loaded(file);
+        let mut a = Autosave::loaded(file, bytes);
         a.changed(Instant::now());
         assert!(!a.pending());
-        assert!(!a.save(&s, &id, "Mine", &Look::default(), 1).unwrap());
+        assert!(!a.save(&s, &id, "Mine", &Look::default(), 1).unwrap().wrote);
         assert_eq!(std::fs::read_to_string(s.path(&id)).unwrap(), text, "the file is as it was");
     }
 
@@ -905,7 +1080,7 @@ mod tests {
     #[test]
     fn link_047_an_existing_main_view_wins_over_the_old_settings() {
         let (s, dir) = store("migrate-wins");
-        s.write(&GraphId::main(), &SavedView { name: "Mine".into(), look: Look::new(Layout::Force, GraphFilter { years_off: vec![2020], ..Default::default() }, false), at: 3, ..Default::default() }).unwrap();
+        s.write(&GraphId::main(), &SavedView { name: "Mine".into(), look: Look::new(Layout::Force, GraphFilter { years_off: vec![2020], ..Default::default() }, false), at: 3, ..Default::default() }, None).unwrap();
         let mut settings = VaultSettings { graph_layout: "rings".into(), ..Default::default() };
         let mut g = Graphs::new();
         let (migrated, _) = g.open_vault(&dir, true, &mut settings);
@@ -914,5 +1089,220 @@ mod tests {
         assert_eq!((g.global.layout, g.global.filter.years_off.clone(), g.global.name.as_str()), (Layout::Force, vec![2020], "Mine"), "the file wins");
         let mut none = VaultSettings::default();
         assert!(!Graphs::new().open_vault(&dir, true, &mut none).0, "nothing in the settings: nothing to save");
+    }
+
+    // spec: SYNC-146, LINK-047
+    #[test]
+    fn sync_146_the_old_look_is_shown_at_once_while_another_job_has_the_lock_and_is_written_by_the_tick_and_the_keys_go_at_the_next_opening() {
+        let (s, dir) = store("busy-migrate");
+        let mut settings = VaultSettings { graph_layout: "rings".into(), ..Default::default() };
+        let tree = crate::git::TreeLock::for_vault(&dir);
+        let other = tree.try_hold().unwrap();
+        let mut g = Graphs::new();
+        g.set_tree(tree.clone());
+        // the break: take the keys out of the settings (`take_old(settings)`) when the lock is busy, or leave out the `save.changed` of the view
+        let (migrated, problems) = g.open_vault(&dir, true, &mut settings);
+        assert!((migrated, problems.is_empty()) == (false, true) && settings.graph_layout == "rings", "the keys stay in the settings");
+        assert_eq!(g.global.layout, Layout::Rings, "the look is in the view at once");
+        assert!(g.has_unsaved() && !s.exists(&GraphId::main()), "marked as changed, and nothing was written");
+        drop(other);
+        assert!(g.tick(Instant::now() + SAVE_AFTER * 2, 10).is_empty());
+        assert_eq!(s.load(&GraphId::main()).unwrap().look.layout(), Layout::Rings, "written by the tick, when the lock is free");
+        let mut again = Graphs::new();
+        again.set_tree(tree);
+        let (migrated, _) = again.open_vault(&dir, true, &mut settings);
+        assert!(migrated && settings.graph_layout.is_empty(), "the next opening clears the keys");
+        assert_eq!(again.global.layout, Layout::Rings);
+    }
+
+    // spec: SYNC-146, LINK-045, LINK-072
+    #[test]
+    fn sync_146_the_save_and_the_delete_of_a_view_say_so_while_another_job_has_the_lock_and_change_nothing() {
+        let (s, dir) = store("busy-save-forget");
+        let mut settings = VaultSettings::default();
+        let tree = crate::git::TreeLock::for_vault(&dir);
+        let mut g = Graphs::new();
+        g.set_tree(tree.clone());
+        g.open_vault(&dir, true, &mut settings);
+        let main = GraphId::main();
+        g.view_mut(&main).unwrap().set_layout(Layout::Rings);
+        g.view_mut(&main).unwrap().save.changed(Instant::now());
+        let other = tree.try_hold().unwrap();
+        // the break: write in `save_now` and `forget` without the lock
+        let said = g.save_now(&main);
+        assert!(said.is_some_and(|m| m.contains("in use")), "the person is told");
+        assert!(!s.exists(&main) && g.view(&main).unwrap().save.pending(), "nothing was written and the change is still marked");
+        drop(other);
+        assert_eq!(g.save_now(&main), None);
+        assert!(s.exists(&main));
+        let other = tree.try_hold().unwrap();
+        assert!(g.forget(&main).is_some_and(|m| m.contains("in use")));
+        assert!(s.exists(&main) && g.saved.iter().any(|e| e.id == main), "the file and its entry stay");
+        drop(other);
+        assert_eq!(g.forget(&main), None);
+        assert!(!s.exists(&main));
+    }
+
+    // spec: SYNC-146
+    #[test]
+    fn sync_146_closing_a_tab_with_a_change_that_waits_keeps_the_view_in_memory_while_another_job_has_the_lock() {
+        let (_s, dir) = store("busy-close");
+        let mut settings = VaultSettings::default();
+        let tree = crate::git::TreeLock::for_vault(&dir);
+        let mut g = Graphs::new();
+        g.set_tree(tree.clone());
+        g.open_vault(&dir, true, &mut settings);
+        let id = g.create();
+        let other = tree.try_hold().unwrap();
+        // the break: in `close` leave out the `return vec![]` for a busy lock (the view is then written without the lock and dropped)
+        assert!(g.close(&id).is_empty());
+        assert!(g.view(&id).is_some(), "the view stays, and the tick of the window writes it when the lock is free");
+        drop(other);
+        assert!(g.close(&id).is_empty() && g.view(&id).is_none(), "now it is written and dropped");
+    }
+
+    // ----- the file is replaced only over what the view has seen (LINK-046, DATA-032, #1433) -----
+
+    /// A view `main` that was written once and read again, as the window does it: the autosave of it, and the file's path.
+    fn loaded_main(s: &Store) -> (Autosave, PathBuf) {
+        let id = GraphId::main();
+        let mut first = Autosave::default();
+        first.changed(Instant::now());
+        assert!(first.save(s, &id, "Graph", &rings(), 5).unwrap().wrote);
+        let (file, bytes) = s.load_raw(&id).unwrap();
+        (Autosave::loaded(file, bytes), s.path(&id))
+    }
+
+    /// The text of a file of a view that another program saved.
+    fn theirs(name: &str) -> String {
+        String::from_utf8(crate::vault_state::to_bytes(&SavedView { name: name.into(), at: 9, ..Default::default() })).unwrap()
+    }
+
+    /// The conflict copies beside the files of the views in `dir`, by text.
+    fn copies(dir: &Path) -> Vec<String> {
+        let mut texts: Vec<String> =
+            std::fs::read_dir(dir.join(".shale").join("graphs")).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().contains(".json.conflict-")).map(|e| std::fs::read_to_string(e.path()).unwrap()).collect();
+        texts.sort();
+        texts
+    }
+
+    // spec: LINK-046, DATA-032
+    #[test]
+    fn data_032_a_file_that_was_changed_by_hand_since_it_was_read_is_kept_as_a_copy_and_the_view_is_saved() {
+        let (s, dir) = store("hand");
+        let id = GraphId::main();
+        let (mut a, path) = loaded_main(&s);
+        std::fs::write(&path, theirs("Theirs")).unwrap();
+        a.changed(Instant::now());
+        // the break: in `Store::write` let every version count as the known one (`Some(b) => Some(b.as_slice())` as the second arm, no `keep_copy`): no copy, theirs is gone
+        let saved = a.save(&s, &id, "Mine", &rings(), 20).unwrap();
+        assert!(saved.wrote && saved.kept.len() == 1, "{saved:?}");
+        assert_eq!(std::fs::read_to_string(&saved.kept[0]).unwrap(), theirs("Theirs"), "their version is whole in the copy");
+        assert!(saved.kept[0].file_name().unwrap().to_string_lossy().starts_with("main.json.conflict-"), "{:?}", saved.kept);
+        assert_eq!(s.load(&id).unwrap().name, "Mine", "ours is the file");
+        assert_eq!(s.list().iter().map(|e| e.id.as_str()).collect::<Vec<_>>(), ["main"], "the copy is no view of the list");
+        assert!(GraphId::parse("main.json.conflict-2026-12-16-101010").is_none());
+        // an ordinary save after that makes no copy
+        a.changed(Instant::now());
+        // the break: in `Autosave::save` do not set `self.known` after the write: the file now differs from what is known and is copied again
+        let again = a.save(&s, &id, "Mine again", &rings(), 30).unwrap();
+        assert!(again.wrote && again.kept.is_empty(), "{again:?}");
+        assert_eq!(copies(&dir).len(), 1);
+    }
+
+    // spec: LINK-046, DATA-032
+    #[test]
+    fn data_032_a_file_that_was_skipped_when_it_was_read_is_kept_as_a_copy_before_the_first_write_and_one_that_was_deleted_is_made_anew() {
+        let (s, dir) = store("skipped");
+        let id = GraphId::main();
+        std::fs::create_dir_all(s.path(&id).parent().unwrap()).unwrap();
+        std::fs::write(s.path(&id), "{ not json").unwrap();
+        assert!(s.load_raw(&id).is_none(), "skipped at the read: the view holds no bytes");
+        let mut a = Autosave::default();
+        a.changed(Instant::now());
+        // the break: in `Store::write` read `known.is_none() ||` into the guard of the second arm: the unreadable file is overwritten
+        let saved = a.save(&s, &id, "Mine", &rings(), 1).unwrap();
+        assert!(saved.wrote && saved.kept.len() == 1, "{saved:?}");
+        assert_eq!(copies(&dir), ["{ not json".to_string()], "the file that could not be read is kept whole");
+        assert_eq!(s.load(&id).unwrap().name, "Mine");
+        // deleted since it was read: not there, made anew, no copy
+        let (s2, _dir2) = store("deleted");
+        let (mut b, path) = loaded_main(&s2);
+        std::fs::remove_file(&path).unwrap();
+        b.changed(Instant::now());
+        // the break: in `Store::write` answer a file that is not there with an error
+        let saved = b.save(&s2, &id, "Mine", &rings(), 40).unwrap();
+        assert!(saved.wrote && saved.kept.is_empty(), "{saved:?}");
+        assert_eq!(s2.load(&id).unwrap().name, "Mine");
+    }
+
+    // spec: LINK-046, DATA-032
+    #[test]
+    fn data_032_a_file_of_a_newer_shale_that_appears_is_not_written_over_and_the_view_is_locked() {
+        let (s, dir) = store("newer-appears");
+        let id = GraphId::main();
+        let (mut a, path) = loaded_main(&s);
+        let newer = "{\"version\": 7, \"name\": \"From the future\"}";
+        std::fs::write(&path, newer).unwrap();
+        a.changed(Instant::now());
+        // the break: delete the arm of `Store::write` that answers `Ok(None)` for a newer file: it is copied and replaced
+        let err = a.save(&s, &id, "Mine", &rings(), 20).unwrap_err();
+        assert!(err.to_string().contains("newer version of Shale"), "{err}");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), newer, "the file is as it was");
+        assert!(copies(&dir).is_empty(), "no copy is made of it");
+        a.changed(Instant::now());
+        assert!(!a.pending(), "the view is locked");
+    }
+
+    // spec: LINK-046, DATA-032
+    #[test]
+    fn data_032_a_file_saved_at_the_moment_of_the_replace_is_kept_as_a_copy_too_and_nothing_is_left_hidden() {
+        use crate::vault::race_tests::{hidden_in, saves, their_moments};
+        for plain in [false, true] {
+            let (s, dir) = store(&format!("race-{plain}"));
+            let id = GraphId::main();
+            let (mut a, path) = loaded_main(&s);
+            if !plain && !shale_fsio::exchange_supported(path.parent().unwrap()) {
+                continue;
+            }
+            a.changed(Instant::now());
+            // the break: in `Store::write` replace the `write_file_bytes(...)` call by `crate::fsutil::write_atomic_in(&self.root, &abs, &bytes)?` (the unchecked write): their version is gone and `kept` is empty
+            let armed = their_moments(&path, &[saves(&theirs("Theirs"))], plain, 0);
+            let saved = a.save(&s, &id, "Mine", &rings(), 20).unwrap();
+            drop(armed);
+            assert!(saved.wrote && saved.kept.len() == 1, "plain {plain}: {saved:?}");
+            assert_eq!(copies(&dir), [theirs("Theirs")], "plain {plain}");
+            assert_eq!(s.load(&id).unwrap().name, "Mine");
+            assert!(hidden_in(path.parent().unwrap()).is_empty());
+        }
+    }
+
+    // spec: LINK-046, DATA-032
+    #[test]
+    fn data_032_a_file_deleted_at_the_moment_of_the_replace_is_made_anew_and_one_saved_at_every_try_is_an_error() {
+        use crate::vault::race_tests::{saves, their_moments, Theirs};
+        let (s, dir) = store("race-gone");
+        let id = GraphId::main();
+        let (mut a, path) = loaded_main(&s);
+        if !shale_fsio::exchange_supported(path.parent().unwrap()) {
+            return;
+        }
+        a.changed(Instant::now());
+        // the break: in `Store::write` delete the arm `Err(e) if read.is_some() && e.kind() == NotFound => {}` (the error of the deleted file goes up)
+        let armed = their_moments(&path, &[None], false, 0);
+        let saved = a.save(&s, &id, "Mine", &rings(), 20).unwrap();
+        drop(armed);
+        assert!(saved.wrote && saved.kept.is_empty(), "{saved:?}");
+        assert_eq!(s.load(&id).unwrap().name, "Mine");
+        // saved at every try
+        a.changed(Instant::now());
+        let every: Vec<Theirs> = (0..crate::vault::NOTE_TRIES).map(|i| saves(&theirs(&format!("T{i}")))).collect();
+        // the break: in `Store::write` read `for _ in 0..1`, or end the function with `Ok(Some(Wrote { bytes, kept }))` after the loop
+        let armed = their_moments(&path, &every, false, 0);
+        let err = a.save(&s, &id, "Mine too", &rings(), 30).unwrap_err();
+        drop(armed);
+        assert!(err.to_string().contains("again and again") && err.to_string().contains("not saved"), "{err}");
+        assert_eq!(s.load(&id).unwrap().name, format!("T{}", crate::vault::NOTE_TRIES - 1), "their last version stays");
+        assert_eq!(copies(&dir), [theirs("T0"), theirs("T1")], "the versions that were replaced over are kept");
     }
 }

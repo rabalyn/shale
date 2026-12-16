@@ -2,7 +2,8 @@
 //!
 //! A bare `thread::spawn` that panics never reports back, so its spinner would run forever
 //! (a malformed PDF can make the renderer panic, for example). Every slow job in Shale starts
-//! through this module instead.
+//! through this module instead. A panic that is an error in Shale, not an expected result, is also told to the person once
+//! ([`catch_job`], `job_failure`).
 
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::mpsc::{channel, Receiver};
@@ -43,6 +44,18 @@ pub fn wake_window() {
 /// Run `f` here, turning a panic into an error message.
 pub fn catch<T>(f: impl FnOnce() -> T) -> Result<T, String> {
     catch_unwind(AssertUnwindSafe(f)).map_err(|p| format!("the background job crashed: {}", panic_text(&*p)))
+}
+
+/// Run `f` here, turning a panic into an error message **and telling that a job of Shale failed** (CRASH-012): the report of the place (one for each place and run) and, for
+/// a job that does not say its failure itself, the notice of the window ([`crate::job_failure`]). Use it where a panic is an error in Shale. A panic that is an
+/// expected result (a damaged file, a picture a library cannot read) stays with [`catch`], which says nothing of its own.
+pub fn catch_job<T>(job: crate::job_failure::Job, f: impl FnOnce() -> T) -> Result<T, String> {
+    catch_unwind(AssertUnwindSafe(f)).map_err(|p| {
+        let text = panic_text(&*p);
+        crate::job_failure::failed(job, &text);
+        wake_window();
+        format!("the background job crashed: {text}")
+    })
 }
 
 /// What a panic said.
@@ -88,5 +101,14 @@ mod tests {
         run(|| -> () { panic!("boom") }, move |r| tx.send(r).unwrap());
         assert!(rx.recv_timeout(Duration::from_secs(5)).unwrap().is_err());
         assert!(rx.recv_timeout(Duration::from_millis(100)).is_err(), "only one result");
+    }
+
+    // spec: CRASH-012
+    #[test]
+    fn a_panic_caught_as_a_job_is_an_error_and_a_job_that_works_is_not_touched() {
+        use crate::job_failure::Job;
+        let told = std::thread::spawn(|| catch_job(Job::Search, || -> u8 { panic!("bad search {}", 1) })).join().expect("the thread ends");
+        assert!(told.unwrap_err().contains("bad search 1"));
+        assert_eq!(catch_job(Job::Search, || 5), Ok(5));
     }
 }

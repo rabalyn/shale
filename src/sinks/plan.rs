@@ -3,7 +3,7 @@
 //! `sink/entries` in pages of 500 and finds an entry for `sink/open`. The helper gets no path of the vault, only keys.
 
 use crate::digest::sha256_hex;
-use shale_source_protocol::{check_only, EntryKind, SinkEntriesPage, SinkEntry, SinkLimits, SinkOutside, MAX_PLAN, PLAN_PAGE};
+use shale_source_protocol::{check_only, EntryKind, SinkEntriesPage, SinkEntry, SinkHeld, SinkLimits, SinkOutside, MAX_PLAN, PLAN_PAGE};
 use std::collections::{HashMap, HashSet};
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -25,11 +25,13 @@ pub struct PlanEntry {
     pub content: Content,
 }
 
-/// An entry that was left out of the plan and why; the result of the run says it (EXT-134: never cut, the others go on).
+/// An entry that was left out of the plan and why (too big, or a note the gate of EXT-159 refuses); the result of the run says it (EXT-134: never cut, the others go on).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LeftOut {
     pub key: String,
     pub reason: String,
+    /// the entry is a note (not a file or a picture): only notes are told to the helper (EXT-204)
+    pub note: bool,
 }
 
 /// The plan of one run.
@@ -44,6 +46,11 @@ pub struct Plan {
     pub outside: Vec<SinkOutside>,
     /// More notes were outside than `outside` holds.
     pub outside_truncated: bool,
+    /// The notes with the property outside the homes that the gate refuses, so they are not in `outside` (EXT-204): their keys.
+    pub outside_refused: Vec<String>,
+    /// The files a note of the plan shows but that are held back because a private note that is not sent links them (EXT-200, ADDON-044): not entries of the plan, so
+    /// `sink/open` never serves them; the helper is told, so that it does not take a file it sent earlier for one the page dropped.
+    pub held: Vec<SinkHeld>,
 }
 
 impl Plan {
@@ -55,7 +62,7 @@ impl Plan {
         for item in items {
             let max = if item.entry.kind == EntryKind::Note { note_max } else { file_max };
             if item.entry.size > max {
-                plan.left_out.push(LeftOut { key: item.entry.key.clone(), reason: format!("too big: {} MB is over the limit of {} MB", mb(item.entry.size), mb(max)) });
+                plan.left_out.push(LeftOut { key: item.entry.key.clone(), note: item.entry.kind == EntryKind::Note, reason: format!("too big: {} MB is over the limit of {} MB", mb(item.entry.size), mb(max)) });
             } else {
                 plan.entries.push(item);
             }
@@ -70,6 +77,15 @@ impl Plan {
         self.entries.len()
     }
 
+    /// The keys, by key, of the notes that exist and are chosen, or carry the sink's property outside the homes, but are not sent in this run (EXT-204): too big, or refused
+    /// by the gate. The helper is told these, so a page it sent earlier is not called gone.
+    pub fn left_out_notes(&self) -> Vec<String> {
+        let mut keys: Vec<String> = self.left_out.iter().filter(|l| l.note).map(|l| l.key.clone()).chain(self.outside_refused.iter().cloned()).collect();
+        keys.sort();
+        keys.dedup();
+        keys
+    }
+
     /// Records that the note `note` shows the file `file` (EXT-151); a file that is not an entry of the plan is not recorded.
     pub fn show(&mut self, note: &str, file: &str) {
         if self.find(file, None).is_some_and(|(_, e)| e.entry.kind == EntryKind::File) {
@@ -81,6 +97,10 @@ impl Plan {
     /// and each the key of a **note** entry of this plan (a file, a picture or a key the plan does not have is refused with its name).
     pub fn check_only(&self, only: &[String]) -> Result<(), String> {
         check_only(only)?;
+        // a note the gate refused or that was too big is not in the plan: the reason is the answer, not "not a note of this push"
+        if let Some(l) = only.iter().find_map(|k| self.left_out.iter().find(|l| l.key == *k)) {
+            return Err(format!("only: {} is not sent: {}", l.key, l.reason));
+        }
         match only.iter().find(|k| self.find(k, None).is_none_or(|(_, e)| e.entry.kind != EntryKind::Note)) {
             Some(bad) => Err(format!("only: {bad} is not a note of this push")),
             None => Ok(()),
@@ -98,6 +118,16 @@ impl Plan {
     /// The keys of the notes and files of the plan (a render entry has the key of its note): what a status entry may name (EXT-138).
     pub fn keys(&self) -> HashSet<String> {
         self.entries.iter().map(|e| e.entry.key.clone()).collect()
+    }
+
+    /// The hash of each **note** entry's copy by key: what a review was made from and a push is compared with (XWIKI-184).
+    pub fn note_hashes(&self) -> std::collections::BTreeMap<String, String> {
+        self.entries.iter().filter(|e| e.entry.kind == EntryKind::Note).map(|e| (e.entry.key.clone(), e.entry.sha256.clone())).collect()
+    }
+
+    /// The keys of the **note** entries of the plan (the notes a review may be asked about, EXT-330).
+    pub fn note_keys(&self) -> HashSet<String> {
+        self.entries.iter().filter(|e| e.entry.kind == EntryKind::Note).map(|e| e.entry.key.clone()).collect()
     }
 
     /// The page of `sink/entries` that starts at `offset`: at most [`PLAN_PAGE`] entries; past the end it is empty.

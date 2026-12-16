@@ -104,6 +104,7 @@ hayagriva = { version = "0.10", default-features = false, features = ["biblatex"
 citationberg = "0.7"
 # the CommonMark reader of the chat's input box (CHAT-503, #847): Shale's own walk over its events writes the HTML subset
 # of the Matrix spec, so no markup it does not know can come out; without the `html` writer and the command-line parser
+# (and the finder of the HTML blocks of a note in the website export, SITE-103: it reads the blocks as Goldmark does)
 pulldown-cmark = { version = "0.13", default-features = false }
 # the length of a post in graphemes, as Bluesky counts it (SOC-052)
 unicode-segmentation = "1"
@@ -144,6 +145,8 @@ shale-addon-caldav = { path = "crates/shale-addon-caldav", features = ["fake"] }
 shale-addon-dokuwiki = { path = "crates/shale-addon-dokuwiki" }
 # the XWiki add-on, run in process by the host-side suites of the sink point (EXT-141), with its pretend XWiki; the add-on never depends on `shale`
 shale-addon-xwiki = { path = "crates/shale-addon-xwiki", features = ["fake"] }
+# the forge add-on, run in process with its pretend GitHub behind the window's own host by `addon_forge` (#1467); the add-on never depends on `shale`
+shale-addon-forge = { path = "crates/shale-addon-forge", features = ["fake"] }
 # the time zone database that Windows builds bundle (below): the tests read it on every system
 jiff-tzdb = "1"
 # the patched oauth2 of `[patch.crates-io]` (jiff instead of chrono, BUILD-061, #853), the same copy matrix-sdk uses; tests/oauth2_jiff.rs
@@ -217,8 +220,8 @@ libc = "0.2"
 jiff-tzdb = "1"
 # system notifications of Windows (NOTIF-158): the toast; without the D-Bus code, which only Linux needs
 notify-rust = { version = "4.19", default-features = false }
-# the few Win32 calls Shale needs: the keyboard layout (KEY-071), no-replace rename, VirtualLock, local time zone, opening files, the parent console, owner-only access lists
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Networking_WinSock", "Win32_Security", "Win32_Security_Authorization", "Win32_Security_Credentials", "Win32_Security_Isolation", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_System_Console", "Win32_System_ErrorReporting", "Win32_System_JobObjects", "Win32_System_IO", "Win32_System_Memory", "Win32_System_Pipes", "Win32_System_Registry", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_System_Time", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+# the few Win32 calls Shale needs: the keyboard layout (KEY-071), no-replace rename, VirtualLock, local time zone, opening files, the parent console, owner-only access lists, the hidden window that hears the end of the session (DATA-027: Gdi for the window class, LibraryLoader for the module handle)
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Networking_WinSock", "Win32_Security", "Win32_Security_Authorization", "Win32_Security_Credentials", "Win32_Security_Isolation", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_System_Console", "Win32_System_ErrorReporting", "Win32_System_JobObjects", "Win32_System_IO", "Win32_System_LibraryLoader", "Win32_System_Memory", "Win32_System_Pipes", "Win32_System_Registry", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_System_Time", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 # The add-ons Windows runs in process until its sandbox is verified for them (#1046). Linux and macOS link none of them: every add-on runs as its own helper
 # program in the sandbox there (EXT-107; on macOS since #1046, under the Seatbelt profile of EXT-079), so `shale` has no add-on crate and no add-on SDK (EXT-250).
@@ -251,6 +254,10 @@ wayland-client = "0.31"
 wayland-backend = { version = "0.3", features = ["client_system"] }
 # the freedesktop notification service (NOTIF-151): Notify and the ActionInvoked signal; the version the window toolkit's accessibility bridge already uses
 zbus = "5"
+# the keyboard libraries that winit loads when it makes the window: Shale looks for them first and says what is missing (BUILD-079); the `x11` feature is the one winit turns on, so the same names are tried
+xkbcommon-dl = { version = "0.4", features = ["x11"] }
+# the logger that keeps the one error the window toolkit logs when it ends the window (BUILD-079); the version the tree already has
+log = "0.4"
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 # a fake compositor in the tests of the drop glue (DEV-022)

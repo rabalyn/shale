@@ -161,6 +161,12 @@ fn dev_011_test_env_tests_script_passes() {
     run("scripts/test-env-tests.sh");
 }
 
+// spec: BUILD-078
+#[test]
+fn build_078_test_check_linked_libs_script_passes() {
+    run("scripts/test-check-linked-libs.sh");
+}
+
 // spec: BUILD-025: BSD install (macOS) has no `-D` (create the leading folders), so the installer
 // makes them with `mkdir -p` (#439)
 #[test]

@@ -10,9 +10,10 @@
 //! Whether this computer runs the syncs of a vault is the caller's (`device.rs`); [`Scheduler::due`] only counts the time.
 
 use crate::extension::accounts::Account;
-use crate::extension::host::Requester;
-use serde_json::to_value;
-use shale_source_protocol::{methods, AccountRecord, NeedsConfirm, PendingProposal, SyncCounts, SyncParams, SyncResult, TaskCancel, UsagePrune, UsagePruned};
+use crate::extension::host::{Pending, Requester};
+use serde_json::{to_value, Value};
+use shale_source_protocol::framing::RpcError;
+use shale_source_protocol::{methods, AccountRecord, AccountSchema, NeedsConfirm, PendingProposal, SyncCounts, SyncParams, SyncResult, TaskCancel, UsagePrune, UsagePruned};
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -32,6 +33,40 @@ const SLICE: Duration = Duration::from_millis(100);
 /// The key of a run's task: what the add-on reports `progress` under and what Cancel names in `tasks/cancel`.
 pub fn cancel_key(account: &str) -> String {
     shale_source_protocol::sync_task_key(account)
+}
+
+/// The reserved name of the field of an `account_schema` that says how often the account's run is made, in minutes (EXT-310): 0 is "only when Shale starts and by
+/// hand", anything else is taken as at least [`MIN_POLL_MINUTES`] and at most [`MAX_POLL_MINUTES`]. No add-on is named: any add-on that declares a field of this name has it.
+pub const POLL_FIELD: &str = "poll_minutes";
+/// The fewest minutes between two runs a person may ask for.
+pub const MIN_POLL_MINUTES: u64 = 2;
+/// The most minutes between two runs a person may ask for: a day.
+pub const MAX_POLL_MINUTES: u64 = 1440;
+
+/// The time between two runs of an account: the value of the reserved field `poll_minutes` when the account has one (EXT-310), else its `sync_hours` (EXT-105); none: no
+/// regular run.
+fn interval(account: &Account) -> Option<Duration> {
+    let minutes = account.values.get(POLL_FIELD).and_then(|v| v.as_u64().or_else(|| v.as_f64().filter(|f| f.is_finite() && *f >= 0.0).map(|f| f as u64)));
+    match minutes {
+        Some(0) => None,
+        Some(m) => Some(Duration::from_secs(m.clamp(MIN_POLL_MINUTES, MAX_POLL_MINUTES) * 60)),
+        None => (account.sync_hours > 0).then(|| Duration::from_secs(u64::from(account.sync_hours) * 3600)),
+    }
+}
+
+/// The fewest time between two tries to start a run of an account, whatever the caller asks: a try that fails before the run starts (the folder is refused, the add-on does
+/// not start) is not made again every frame (FRG-201).
+pub const TRY_GAP: Duration = Duration::from_secs(60);
+
+/// The account as the scheduler counts its time: one saved before its add-on declared `poll_minutes` has no value for it, and the `default` of the add-on's own field counts (EXT-310).
+/// An add-on that does not declare the field is counted as before (its `sync_hours`).
+pub fn with_poll_default(mut account: Account, schema: Option<&AccountSchema>) -> Account {
+    if account.values.get(POLL_FIELD).is_none_or(serde_json::Value::is_null) {
+        if let Some(default) = schema.and_then(|s| s.fields.iter().find(|f| f.id == POLL_FIELD)).and_then(|f| f.default.clone()) {
+            account.values.insert(POLL_FIELD.to_string(), default);
+        }
+    }
+    account
 }
 
 /// An add-on and one of its accounts.
@@ -75,6 +110,9 @@ pub struct Target {
     /// the proposals that the host accepted and has not written yet, which the add-on proposes again whatever its sync point says (feature
     /// `sync-pending`, EXT-289)
     pub pending: Vec<PendingProposal>,
+    /// The token the host's index holds for the collection `*` (EXT-310): an add-on that keeps its cursors there (the forge add-on) gets them back with the
+    /// first `sync` of the run, so a lost or cleared index is a full run and the cursor and the data cannot disagree. None for an add-on that sends no such token.
+    pub token: Option<String>,
 }
 
 /// A run that ended, as the window takes it in.
@@ -93,7 +131,24 @@ type Finished = (Outcome, Option<SyncCounts>);
 struct Run {
     cancel: Arc<AtomicBool>,
     rx: Receiver<Finished>,
+    /// The vault it was started for.
+    vault: PathBuf,
+    /// Another vault was bound, or none (EXT-410): the run was asked to stop and ends as cancelled whatever it answers.
+    left: bool,
 }
+
+/// A retention that runs (`usage/prune`).
+struct Retention {
+    /// The id of the cache it is for.
+    cache: String,
+    rx: Receiver<Result<u64, String>>,
+    cancel: Arc<AtomicBool>,
+    /// Another vault was bound, or none (EXT-410): the retention was asked to stop and ends with words, unless it had ended well.
+    left: bool,
+}
+
+/// What a retention that was left says when it did not end well (EXT-410).
+const LEFT_RETENTION: &str = "the retention was stopped because another vault was opened (or this one was closed): what it retired stays retired, the next cleanup goes on";
 
 /// The counts of a run in one line for the account's row, as the line of ZAM-035 has always been (`7 new, 0 changed, ...`).
 /// `conflicts` and `logos` are what the host counted when it wrote the notes (EXT-098, EXT-101) and are added to the add-on's.
@@ -112,6 +167,11 @@ pub fn counts_line(c: &SyncCounts, conflicts: u32, logos: u32) -> String {
     more(c.conflicts + conflicts, "conflict copies");
     more(c.failed, "failed");
     let mut line = parts.join(", ");
+    // what the run says in words (a repository that was not found, a limit that cut a list, EXT-313)
+    for note in &c.notes {
+        line.push_str(". ");
+        line.push_str(note.trim().trim_end_matches('.'));
+    }
     if !c.lacked.is_empty() {
         line.push_str(&format!(". The token could not read: {}", c.lacked.join(", ")));
     }
@@ -130,9 +190,12 @@ pub struct Scheduler {
     pub(super) asks: BTreeMap<Key, NeedsConfirm>,
     /// when each account started in each vault, for the interval
     started: HashMap<(PathBuf, Key), Instant>,
+    /// when a start of each account in each vault last failed before the run began ([`Scheduler::tried`]): it is not made again before [`TRY_GAP`]
+    tried: HashMap<(PathBuf, Key), Instant>,
+    /// The time the caller gave last ([`Scheduler::tell_time`], [`Scheduler::due`], [`Scheduler::tried`]): the time a run that starts after it is counted from, so the clock is the one the caller gives (DEV-130).
+    now: Option<Instant>,
     /// the retentions that run (`usage/prune`, EXT-102): one per account, never together with a sync of it (ZAM-049)
-    /// (with the id of the cache each one is for)
-    prunes: HashMap<Key, (String, Receiver<Result<u64, String>>)>,
+    prunes: HashMap<Key, Retention>,
 }
 
 /// A retention run that ended.
@@ -150,6 +213,22 @@ fn key(addon: &str, account: &str) -> Key {
     (addon.to_string(), account.to_string())
 }
 
+/// Waits for the answer to `pending`. When `cancel` is set (Cancel on the account, or the vault of the work was left, EXT-410) it asks the add-on once, with
+/// `sent` remembering that it did, to stop the task of `account` (`tasks/cancel`, key [`cancel_key`]: a run and a retention of one account never overlap).
+fn wait_cancelling(requester: &Requester, pending: &Pending, cancel: &AtomicBool, sent: &mut bool, account: &str) -> Result<Value, RpcError> {
+    loop {
+        if cancel.load(Ordering::SeqCst) && !*sent {
+            *sent = true;
+            if let Ok(c) = to_value(TaskCancel { key: cancel_key(account) }) {
+                let _ = requester.request(methods::TASKS_CANCEL, c);
+            }
+        }
+        if let Some(answer) = pending.wait(SLICE) {
+            return answer;
+        }
+    }
+}
+
 /// One run: `sync` until the add-on has no more (`more`), asking `tasks/cancel` once when Cancel was pressed.
 fn work(requester: &Requester, mut params: SyncParams, cancel: &AtomicBool) -> Finished {
     let mut cancel_sent = false;
@@ -157,17 +236,7 @@ fn work(requester: &Requester, mut params: SyncParams, cancel: &AtomicBool) -> F
     for _ in 0..MAX_ROUNDS {
         let Ok(value) = to_value(&params) else { return (Outcome::Failed("the sync request could not be made".into()), None) };
         let pending = requester.request(methods::SYNC, value);
-        let answer = loop {
-            if cancel.load(Ordering::SeqCst) && !cancel_sent {
-                cancel_sent = true;
-                if let Ok(c) = to_value(TaskCancel { key: cancel_key(&params.account) }) {
-                    let _ = requester.request(methods::TASKS_CANCEL, c);
-                }
-            }
-            if let Some(a) = pending.wait(SLICE) {
-                break a;
-            }
-        };
+        let answer = wait_cancelling(requester, &pending, cancel, &mut cancel_sent, &params.account);
         let result: SyncResult = match answer {
             Ok(v) => match serde_json::from_value(v) {
                 Ok(r) => r,
@@ -197,6 +266,21 @@ fn work(requester: &Requester, mut params: SyncParams, cancel: &AtomicBool) -> F
 impl Scheduler {
     pub fn is_running(&self, addon: &str, account: &str) -> bool {
         self.runs.contains_key(&key(addon, account))
+    }
+
+    /// A retention of the account's notes is going (a sync waits for it, EXT-105).
+    pub fn is_pruning(&self, addon: &str, account: &str) -> bool {
+        self.prunes.contains_key(&key(addon, account))
+    }
+
+    /// Why a retention of the account's notes cannot start now, or none: a sync of the account runs or waits for the person's yes, or its retention runs already
+    /// (ZAM-049). The host asks it before it lets a retention wait (EXT-412), and [`Scheduler::prune`] refuses with the same words.
+    pub fn prune_refusal(&self, addon: &str, account: &str) -> Option<&'static str> {
+        let k = key(addon, account);
+        if self.runs.contains_key(&k) || self.asks.contains_key(&k) {
+            return Some("a sync of this account is running: the retention waits for it");
+        }
+        self.prunes.contains_key(&k).then_some("the retention of this account is running already")
     }
 
     /// A run of an account of `addon` or a retention of its notes is going (the matching of its contacts waits, EXT-115).
@@ -241,14 +325,45 @@ impl Scheduler {
         self.asks.get(&key(addon, account))
     }
 
+    /// The time of this frame: a run that starts from now on counts its interval from it, so the clock is the one the caller gives (DEV-130).
+    pub fn tell_time(&mut self, now: Instant) {
+        self.now = Some(now);
+    }
+
+    /// The time the caller gave last (the real one when none did).
+    fn clock(&self) -> Instant {
+        self.now.unwrap_or_else(Instant::now)
+    }
+
+    /// A start of a run of the account in the vault failed at `now` before the run began: [`Scheduler::due`] and [`Scheduler::stale`] say no for [`TRY_GAP`], so it is not tried
+    /// every frame. A run that did start has its own time (`started`); one that waits for the add-on to be free (EXT-412) did not fail and is not noted here.
+    pub fn tried(&mut self, addon: &str, account: &str, vault: &Path, now: Instant) {
+        self.now = Some(now);
+        self.tried.insert((vault.to_path_buf(), key(addon, account)), now);
+    }
+
+    /// When the last try of the account in the vault was, for the tests.
+    #[cfg(test)]
+    pub fn tried_at(&self, at: &(PathBuf, Key)) -> Option<Instant> {
+        self.tried.get(at).copied()
+    }
+
+    fn just_tried(&self, at: &(PathBuf, Key), now: Instant) -> bool {
+        self.tried.get(at).is_some_and(|t| now.saturating_duration_since(*t) < TRY_GAP)
+    }
+
     /// Whether the account is due in the vault at `vault`: never run there in this session and `sync_on_start`, or its interval
     /// has passed since the start of the last run (ZAM-033). An account that is running or waits for a yes is not due.
     pub fn due(&mut self, addon: &str, account: &Account, vault: &Path, now: Instant) -> bool {
+        self.now = Some(now);
         let k = key(addon, &account.id);
         if self.runs.contains_key(&k) || self.asks.contains_key(&k) {
             return false;
         }
         let at = (vault.to_path_buf(), k);
+        if self.just_tried(&at, now) {
+            return false;
+        }
         match self.started.get(&at) {
             None if account.sync_on_start => true,
             None => {
@@ -256,8 +371,19 @@ impl Scheduler {
                 self.started.insert(at, now);
                 false
             }
-            Some(t) => account.sync_hours > 0 && now.saturating_duration_since(*t) >= Duration::from_secs(u64::from(account.sync_hours) * 3600),
+            Some(t) => interval(account).is_some_and(|every| now.saturating_duration_since(*t) >= every),
         }
+    }
+
+    /// Whether a view that is on screen should ask for a run of the account in the vault (FRG-201): none is going, none waits for a yes, and the last one started at least
+    /// `age` ago or never in this session. The caller starts it like any other run, so there is still one run per account.
+    pub fn stale(&self, addon: &str, account: &str, vault: &Path, now: Instant, age: Duration) -> bool {
+        let k = key(addon, account);
+        if self.runs.contains_key(&k) || self.asks.contains_key(&k) || self.prunes.contains_key(&k) {
+            return false;
+        }
+        let at = (vault.to_path_buf(), k);
+        !self.just_tried(&at, now) && self.started.get(&at).is_none_or(|t| now.saturating_duration_since(*t) >= age)
     }
 
     /// Starts a run of `account`; `vault` is the folder it is for (the interval counts from now). `notify` is called when it
@@ -272,11 +398,11 @@ impl Scheduler {
         }
         self.asks.remove(&k);
         self.written.remove(&k);
-        self.started.insert((vault.to_path_buf(), k.clone()), Instant::now());
+        self.started.insert((vault.to_path_buf(), k.clone()), self.clock());
         let params = SyncParams {
             account: account.to_string(),
             collection: COLLECTION.to_string(),
-            token: None,
+            token: target.token.clone(),
             vault: target.vault.clone(),
             time_zone: target.time_zone.clone(),
             confirmed: target.confirmed,
@@ -295,7 +421,7 @@ impl Scheduler {
                 notify();
             },
         );
-        self.runs.insert(k, Run { cancel, rx });
+        self.runs.insert(k, Run { cancel, rx, vault: vault.to_path_buf(), left: false });
         Ok(())
     }
 
@@ -304,30 +430,27 @@ impl Scheduler {
     pub fn prune(&mut self, requester: Requester, addon: &str, params: UsagePrune, notify: impl FnOnce() + Send + 'static) -> Result<(), String> {
         let account = params.account.clone().ok_or("the retention names no account")?;
         let k = key(addon, &account);
-        if self.runs.contains_key(&k) || self.asks.contains_key(&k) {
-            return Err("a sync of this account is running: the retention waits for it".to_string());
-        }
-        if self.prunes.contains_key(&k) {
-            return Err("the retention of this account is running already".to_string());
+        if let Some(why) = self.prune_refusal(addon, &account) {
+            return Err(why.to_string());
         }
         let params_id = params.id.clone();
         let value = to_value(&params).map_err(|e| e.to_string())?;
         let (tx, rx) = std::sync::mpsc::channel();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&cancel);
         crate::jobs::run(
             move || {
                 let pending = requester.request(methods::USAGE_PRUNE, value);
-                loop {
-                    if let Some(answer) = pending.wait(SLICE) {
-                        break answer.map_err(|e| e.message).and_then(|v| serde_json::from_value::<UsagePruned>(v).map(|p| p.retired).map_err(|e| e.to_string()));
-                    }
-                }
+                let mut cancel_sent = false;
+                let answer = wait_cancelling(&requester, &pending, &flag, &mut cancel_sent, &account);
+                answer.map_err(|e| e.message).and_then(|v| serde_json::from_value::<UsagePruned>(v).map(|p| p.retired).map_err(|e| e.to_string()))
             },
             move |r| {
                 let _ = tx.send(r.and_then(|r| r));
                 notify();
             },
         );
-        self.prunes.insert(k, (params_id, rx));
+        self.prunes.insert(k, Retention { cache: params_id, rx, cancel, left: false });
         Ok(())
     }
 
@@ -335,12 +458,17 @@ impl Scheduler {
     pub fn poll_prunes(&mut self) -> Vec<PruneDone> {
         let mut done = Vec::new();
         for k in self.prunes.keys().cloned().collect::<Vec<_>>() {
-            let result = match self.prunes.get(&k).map(|(_, r)| r.try_recv()) {
+            let result = match self.prunes.get(&k).map(|r| r.rx.try_recv()) {
                 Some(Err(TryRecvError::Empty)) | None => continue,
                 Some(Ok(r)) => r,
                 Some(Err(TryRecvError::Disconnected)) => Err("the retention stopped without a result".to_string()),
             };
-            let cache = self.prunes.remove(&k).map(|(c, _)| c).unwrap_or_default();
+            let (cache, left) = self.prunes.remove(&k).map(|r| (r.cache, r.left)).unwrap_or_default();
+            // a retention of a vault that was left says so, unless it had ended well (what it retired is retired, EXT-410)
+            let result = match result {
+                Err(_) if left => Err(LEFT_RETENTION.to_string()),
+                other => other,
+            };
             done.push(PruneDone { addon: k.0, cache, account: k.1, result });
         }
         done
@@ -351,6 +479,50 @@ impl Scheduler {
         if let Some(r) = self.runs.get(&key(addon, account)) {
             r.cancel.store(true, Ordering::SeqCst);
         }
+    }
+
+    /// The vault the run or the retention of `account` was started for is not the bound one any more (EXT-410): it is asked to stop (`tasks/cancel`,
+    /// once), and it ends as cancelled (a retention: with words) whatever the add-on answers, without a question and with its counts. The account is due in
+    /// that vault as if none had run there in this session. The window says it at every frame until the work has ended, so asking again changes nothing.
+    pub fn leave(&mut self, addon: &str, account: &str) {
+        let k = key(addon, account);
+        if let Some(run) = self.runs.get_mut(&k) {
+            run.left = true;
+            run.cancel.store(true, Ordering::SeqCst);
+            self.started.remove(&(run.vault.clone(), k.clone()));
+        }
+        if let Some(retention) = self.prunes.get_mut(&k) {
+            retention.left = true;
+            retention.cancel.store(true, Ordering::SeqCst);
+        }
+    }
+
+    /// The account is due in the vault at `vault` as if none had run there in this session: a sync that waited for the add-on and was dropped (EXT-412).
+    pub fn forget_started(&mut self, vault: &Path, addon: &str, account: &str) {
+        let at = (vault.to_path_buf(), key(addon, account));
+        self.started.remove(&at);
+        self.tried.remove(&at);
+    }
+
+    /// The person took a sync that waited out of the line (EXT-412): an account that is due counts as started now, so it is not asked for again in the
+    /// same second; one that is not due keeps its interval.
+    pub fn counts_as_started(&mut self, addon: &str, account: &Account, vault: &Path) {
+        let now = self.clock();
+        let at = (vault.to_path_buf(), key(addon, &account.id));
+        let due = match self.started.get(&at) {
+            None => account.sync_on_start,
+            Some(t) => interval(account).is_some_and(|every| now.saturating_duration_since(*t) >= every),
+        };
+        if due {
+            self.started.insert(at, now);
+        }
+    }
+
+    /// The vault at `vault` is not the open one any more: every question that waits for a yes goes, and the account is due in that vault as if none had run
+    /// there (EXT-410). A yes would start the run in the vault that is open then.
+    pub fn leave_asks(&mut self, vault: &Path) {
+        let asked: Vec<Key> = std::mem::take(&mut self.asks).into_keys().collect();
+        self.started.retain(|(v, k), _| v != vault || !asked.contains(k));
     }
 
     /// The person's answer to a question: the run is over either way; the caller starts it again with `confirmed` after a yes.
@@ -369,7 +541,9 @@ impl Scheduler {
                 Some(Ok(finished)) => finished,
                 Some(Err(TryRecvError::Disconnected)) => (Outcome::Failed("the sync stopped without a result".to_string()), None),
             };
-            self.runs.remove(&k);
+            // a run that left its vault is cancelled, whatever came, and puts no question to the person (EXT-410)
+            let left = self.runs.remove(&k).is_some_and(|r| r.left);
+            let got = if left { Outcome::Cancelled } else { got };
             match &got {
                 Outcome::NeedsConfirm(n) => {
                     self.asks.insert(k.clone(), n.clone());
@@ -392,6 +566,7 @@ impl Scheduler {
         self.written.remove(&k);
         self.asks.remove(&k);
         self.started.retain(|(_, a), _| *a != k);
+        self.tried.retain(|(_, a), _| *a != k);
     }
 }
 

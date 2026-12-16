@@ -3,18 +3,21 @@
 //! it has with `If-None-Match` (FRG-107) and reads the CI state of a commit from its statuses and its check runs. GitHub's list of issues and of pull requests holds each
 //! item's body, so the details of a page come with it ([`Listed`]).
 
+pub(crate) mod lookup;
 pub(crate) mod map;
+pub(crate) mod write;
 
 use crate::account::Checked;
 use crate::backend::{Backend, Cx, Fetch, Listed};
+use crate::cache::RepoCounts;
 use crate::client::{encode, Reply};
 use crate::error::ForgeError;
-use crate::page::next_page;
+use crate::page::{count_of_one_per_page, next_page};
 use map::Ctx;
 use serde_json::Value;
 use shale_source_protocol::{
-    ForgeActResult, ForgeAction, ForgeCommentsAnswer, ForgeCommentsParams, ForgeItemDetail, ForgeItemKind, ForgeItemParams, ForgeListAnswer, ForgeListFilter, ForgeListParams, ForgeReposAnswer, ForgeReposParams, ForgeRunsAnswer,
-    ForgeRunsParams, ForgeSearchParams, ForgeStateFilter, ForgeStatusesAnswer, ForgeStatusesParams,
+    ForgeActResult, ForgeAction, ForgeCommentsAnswer, ForgeCommentsParams, ForgeItemDetail, ForgeItemKind, ForgeItemParams, ForgeListAnswer, ForgeListFilter, ForgeListParams, ForgeReposAnswer, ForgeReposParams, ForgeRunAnswer,
+    ForgeRunParams, ForgeRunsAnswer, ForgeRunsParams, ForgeSearchParams, ForgeStateFilter, ForgeStatusesAnswer, ForgeStatusesParams,
 };
 
 /// The GitHub backend: no state, everything it needs is in the [`Cx`].
@@ -210,6 +213,19 @@ impl Backend for Github {
         })
     }
 
+    /// The pull requests are the pages of a list of one a page (`rel="last"`); the repository's own `open_issues_count` holds them too, so the issues are what is left of it.
+    /// Without the number of pull requests the issues are not known either, and a failed second request leaves only them unknown.
+    fn counts(&self, cx: &Cx, repo: &str) -> Result<RepoCounts, ForgeError> {
+        let path = cx.account.repo_path(repo);
+        let reply = cx.get(&format!("/repos/{path}/pulls?state=open&per_page=1"), None)?;
+        let pulls = count_of_one_per_page(reply.header("link"), array(&reply)?.len());
+        let issues = pulls.and_then(|p| {
+            let whole = cx.get(&format!("/repos/{path}"), None).ok()?.json().ok()?;
+            crate::parse::count_opt(&whole, "open_issues_count").map(|n| n.saturating_sub(p))
+        });
+        Ok(RepoCounts { issues, pulls })
+    }
+
     fn list(&self, cx: &Cx, p: &ForgeListParams, etag: Option<&str>) -> Result<Fetch<Listed>, ForgeError> {
         match p.kind {
             ForgeItemKind::Issue | ForgeItemKind::Pull if wants_search(p.kind, &p.filter) => {
@@ -228,7 +244,7 @@ impl Backend for Github {
             ForgeItemKind::Issue => (format!("/repos/{repo}/issues/{}", number_id(&p.id)?), ForgeItemKind::Issue),
             ForgeItemKind::Pull => (format!("/repos/{repo}/pulls/{}", number_id(&p.id)?), ForgeItemKind::Pull),
             ForgeItemKind::Commit => (format!("/repos/{repo}/commits/{}", sha_id(&p.id)?), ForgeItemKind::Commit),
-            ForgeItemKind::Run => return Err(ForgeError::NotBuilt("Opening a single CI run is not built yet: the runs are listed.".into())),
+            ForgeItemKind::Run => return Err(ForgeError::NotBuilt("Opening a single CI run is asked with its own request, forge/run.".into())),
             ForgeItemKind::Unknown => return Err(ForgeError::Setup("an item of a kind this add-on does not know".into())),
         };
         let reply = cx.get(&target, etag)?;
@@ -271,6 +287,23 @@ impl Backend for Github {
         })
     }
 
+    /// One workflow run, then its jobs (`/actions/runs/{id}/jobs`): a token that may not read the jobs, or a forge without them, gives the run without jobs. The run is asked
+    /// without its `ETag`: the state of its jobs moves while the run itself still says it is in progress.
+    fn run(&self, cx: &Cx, p: &ForgeRunParams, _etag: Option<&str>) -> Result<Fetch<ForgeRunAnswer>, ForgeError> {
+        let repo = cx.account.repo_path(&p.repo);
+        let id = number_id(&p.id)?;
+        let mut run = map::run(&cx.get(&format!("/repos/{repo}/actions/runs/{id}"), None)?.json()?).map_err(ForgeError::Parse)?;
+        match cx.get(&format!("/repos/{repo}/actions/runs/{id}/jobs?per_page=100"), None) {
+            Ok(reply) => {
+                let v = reply.json()?;
+                run.jobs = map::jobs(v.get("jobs").and_then(Value::as_array).map(Vec::as_slice).unwrap_or(&[]));
+            }
+            Err(ForgeError::NotFound(_) | ForgeError::Forbidden(_)) => {}
+            Err(e) => return Err(e),
+        }
+        Ok(Fetch::Fresh { value: ForgeRunAnswer { run, stale: false, fetched_at: String::new() }, etag: None })
+    }
+
     fn statuses(&self, cx: &Cx, p: &ForgeStatusesParams, _etag: Option<&str>) -> Result<Fetch<ForgeStatusesAnswer>, ForgeError> {
         let repo = cx.account.repo_path(&p.repo);
         let sha = sha_id(&p.sha)?;
@@ -307,8 +340,12 @@ impl Backend for Github {
         self.search_page(cx, &Search { text: format!("{}{kind_term}", q.trim()), page: p.page, per_page: 30, repo: None, kind }, etag)
     }
 
-    fn act(&self, _cx: &Cx, _action: &ForgeAction) -> Result<ForgeActResult, ForgeError> {
-        Err(ForgeError::NotBuilt("Writing to GitHub is not built yet: this version of the add-on only reads.".into()))
+    fn act(&self, cx: &Cx, action: &ForgeAction) -> ForgeActResult {
+        write::act(cx, write::Dialect::Github, action)
+    }
+
+    fn act_lookup(&self, cx: &Cx, action: &ForgeAction, since_ms: u64) -> Result<Option<ForgeActResult>, ForgeError> {
+        lookup::lookup(cx, write::Dialect::Github, action, since_ms)
     }
 
     fn check(&self, cx: &Cx) -> Result<Checked, ForgeError> {

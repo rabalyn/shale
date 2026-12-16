@@ -284,6 +284,15 @@ impl Vim {
         self.cursor = clamp_normal(&c, cursor);
     }
 
+    /// The text before `shift`'s first character changed length without a step of the person's (a save put `created:` and `modified:` into the front
+    /// matter, VAULT-045): every place vim remembers moves with the text, in insert mode too (EDIT-021): the cursor, where visual mode started and the
+    /// jump list. `shift` maps a char of the old text to its place in `text`.
+    pub fn follow(&mut self, text: &str, shift: &dyn Fn(usize) -> usize) {
+        self.set_cursor(text, shift(self.cursor));
+        self.anchor = shift(self.anchor);
+        self.jumps.shift(shift);
+    }
+
     /// Back to normal mode with the cursor on a character (e.g. the note got the keyboard). The search and the jump list stay.
     pub fn reset(&mut self, text: &str, cursor: usize) {
         let c: Vec<char> = text.chars().collect();

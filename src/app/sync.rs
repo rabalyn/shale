@@ -35,6 +35,30 @@ struct PullJob {
 /// How long the window waits for a running sync's merge step before it saves (SYNC-013).
 pub(crate) const TREE_WAIT: Duration = Duration::from_secs(30);
 
+/// The lock of the open vault's files in the window: [`TreeLock::unbound`] until a vault is open, and again when it is left (SYNC-145). What
+/// a job of the vault that was left holds stays that vault's lock; the vault opened again gets the same lock as that job.
+pub struct VaultTree(TreeLock);
+
+impl Default for VaultTree {
+    fn default() -> Self {
+        VaultTree(TreeLock::unbound())
+    }
+}
+
+impl std::ops::Deref for VaultTree {
+    type Target = TreeLock;
+    fn deref(&self) -> &TreeLock {
+        &self.0
+    }
+}
+
+impl VaultTree {
+    /// The lock of the vault that was just opened, or the one of none when it is left.
+    pub(crate) fn set(&mut self, lock: TreeLock) {
+        self.0 = lock;
+    }
+}
+
 /// The sync's state in the app.
 #[derive(Default)]
 pub struct SyncState {
@@ -45,7 +69,7 @@ pub struct SyncState {
     pub(crate) job: Option<(PathBuf, busy::Job<Result<Report, SyncFailure>>)>,
     /// Held by the job while it changes files in the vault, and by the window while it writes
     /// notes (SYNC-013).
-    pub tree: TreeLock,
+    pub tree: VaultTree,
     /// Held from the end of `on_exit` until the process ends: a sync job that is about to merge waits on it and never starts a
     /// merge that the exit would cut off (SYNC-124).
     pub(crate) exit_hold: Option<crate::git::TreeGuard>,
@@ -140,6 +164,7 @@ impl SyncState {
         self.convert = Default::default();
         self.ignore.forget();
         self.tree_told = false;
+        self.tree.set(TreeLock::unbound());
     }
 
     /// The git changed (SYNC-024): `git --version` is looked up again.
@@ -299,7 +324,9 @@ impl ShaleApp {
 
     /// The lock of [`Self::hold_sync_tree`] and what to do about a move of the source folders that ended while it waited (#1372).
     pub(super) fn hold_or_follow(&mut self) -> TreeHold {
-        let Some(g) = self.sync.tree.hold_for(self.sync.tree_wait.unwrap_or(self.tree_wait)) else {
+        // a wait for the lock ends when the system asks the program to end (DATA-038), unless it is the work of the end itself that waits
+        let give_up = self.program_end.give_up_waiting();
+        let Some(g) = self.sync.tree.hold_for_until(self.sync.tree_wait.unwrap_or(self.tree_wait), give_up) else {
             if !std::mem::replace(&mut self.sync.tree_told, true) {
                 self.toast("The sync is still changing files in the vault, so nothing was saved yet. Your edits are kept and are saved when it is done".to_string());
             }

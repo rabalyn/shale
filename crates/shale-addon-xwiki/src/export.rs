@@ -56,5 +56,5 @@ pub fn run(host: &mut dyn Host, r: &Run) -> SinkResult {
     }
     let where_to = if r.dry_run { " would be written" } else { " written" };
     let summary = format!("{pages} page(s), {attachments} attachment(s){where_to}.");
-    SinkResult { outcome: if problems == 0 { SinkOutcome::Done } else { SinkOutcome::Partly }, counts: vec![count("pages", pages), count("attachments", attachments), count("failed", problems)], summary, lines }
+    SinkResult { outcome: if problems == 0 { SinkOutcome::Done } else { SinkOutcome::Partly }, counts: vec![count("pages", pages), count("attachments", attachments), count("failed", problems)], summary, lines, stale: Vec::new() }
 }

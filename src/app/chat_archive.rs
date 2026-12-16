@@ -56,7 +56,7 @@ impl NoteIo for AppIo<'_> {
         self.undo.of(rel).checkpoint(&doc.text);
         doc.text = new.into();
         doc.dirty = true;
-        doc.last_edit = Instant::now() - Duration::from_secs(10);
+        doc.last_edit = crate::scheduler::now() - Duration::from_secs(10);
         self.undo.of(rel).checkpoint(&doc.text);
         Ok(true)
     }
@@ -77,6 +77,34 @@ impl NoteIo for AppIo<'_> {
     fn purge_store(&self) -> io::Result<PathBuf> {
         crate::git::purge::store_dir(&self.vault.root).map_err(io::Error::other)
     }
+}
+
+/// The record of the questions that were answered, for a scan: empty without a folder of the queue (nothing was answered, #1508). A record that cannot be read
+/// asks nothing now and says so once; a damaged one was set aside and says so once; a Delete that was interrupted is finished first (the purge of the history
+/// must not be lost). `Err` when nothing is asked now (what was told is in `told`).
+fn question_records(io: &mut AppIo, st: &mut crate::chat::archive::state::ArchiveState, dir: Option<&std::path::Path>, now: i64, told: &mut Vec<String>) -> Result<Vec<crate::chat::archive::questions::Record>, ()> {
+    use crate::chat::archive::questions;
+    let Some(dir) = dir else { return Ok(vec![]) };
+    let records = match questions::read(dir) {
+        Ok(r) => r,
+        Err(e) => {
+            // really nothing is asked: what was answered Keep is not known now
+            if !st.questions_damaged_told {
+                st.questions_damaged_told = true;
+                told.push(format!("The record of the questions about deleted messages could not be read, so nothing is asked now: {e}"));
+            }
+            st.questions_show = false;
+            return Err(());
+        }
+    };
+    if !st.questions_damaged_told && !questions::damaged(dir).is_empty() {
+        st.questions_damaged_told = true;
+        told.push("The record of the questions about deleted messages was damaged and was set aside as questions.json.broken-… beside the purge queue; what you answered Keep is asked again.".to_string());
+    }
+    if records.iter().any(|r| r.deleting && !r.deleted) && questions::finish(io, dir, now).is_err() {
+        told.push("Taking your text out of the copies of a note was not finished; Shale tries again.".to_string());
+    }
+    Ok(questions::read(dir).unwrap_or(records))
 }
 
 /// Does the clipboard hold one of the texts of a deleted message?
@@ -358,10 +386,21 @@ impl ShaleApp {
         let Some(_tree) = self.archive_tree(ctx) else { return };
         let Some(vault) = self.vault.as_mut() else { return };
         let mut io = AppIo { vault, notes: &mut self.notes, undo: &mut self.undo };
-        let Ok(dir) = io.purge_store() else { return };
+        // The folder of the queue has the ID of the vault, and an ID is written into the vault: only an answer that is carried out makes it. A scan looks at the
+        // folder that is there; a vault without an ID has none, nothing was ever queued, and opening it writes nothing (#1508). An answer stays in the state when the
+        // folder cannot be made.
+        let dir = if answering {
+            let Ok(dir) = io.purge_store() else { return };
+            Some(dir)
+        } else {
+            crate::git::purge::existing_store(&io.vault.root)
+        };
         let mut told = vec![];
         let answers = if answering { std::mem::take(&mut self.chat.archive.answers) } else { vec![] };
-        let waiting = do_answers(&mut io, &mut self.chat.archive, &dir, answers, now, &mut told);
+        let waiting = match &dir {
+            Some(dir) => do_answers(&mut io, &mut self.chat.archive, dir, answers, now, &mut told),
+            None => vec![],
+        };
         if !waiting.is_empty() {
             self.chat.archive.answers_retry = Some(Instant::now());
         }
@@ -372,32 +411,16 @@ impl ShaleApp {
         if scan || !told.is_empty() {
             let st = &mut self.chat.archive;
             st.questions_key = Some(key);
-            let records = match questions::read(&dir) {
-                Ok(r) => r,
-                Err(e) => {
-                    // really nothing is asked: what was answered Keep is not known now
-                    if !st.questions_damaged_told {
-                        st.questions_damaged_told = true;
-                        told.push(format!("The record of the questions about deleted messages could not be read, so nothing is asked now: {e}"));
-                    }
-                    st.questions_show = false;
-                    for t in told {
-                        self.toast(t);
-                    }
-                    return;
+            let Ok(records) = question_records(&mut io, st, dir.as_deref(), now, &mut told) else {
+                for t in told {
+                    self.toast(t);
                 }
+                return;
             };
-            if !st.questions_damaged_told && !questions::damaged(&dir).is_empty() {
-                st.questions_damaged_told = true;
-                told.push("The record of the questions about deleted messages was damaged and was set aside as questions.json.broken-… beside the purge queue; what you answered Keep is asked again.".to_string());
-            }
-            // a Delete that was interrupted is finished first (the purge of the history must not be lost)
-            if records.iter().any(|r| r.deleting && !r.deleted) && questions::finish(&mut io, &dir, now).is_err() {
-                told.push("Taking your text out of the copies of a note was not finished; Shale tries again.".to_string());
-            }
-            let records = questions::read(&dir).unwrap_or(records);
             let all = questions::scan(&io, &records);
-            let _ = questions::reconcile(&dir, &records, &all);
+            if let Some(dir) = &dir {
+                let _ = questions::reconcile(dir, &records, &all);
+            }
             st.questions_total = all.len();
             let unanswered: Vec<_> = all.iter().filter(|q| !q.kept).cloned().collect();
             let fresh = unanswered.iter().any(|q| !st.questions_later.contains(&(q.note.clone(), q.anchor.clone())));
@@ -580,13 +603,15 @@ impl ShaleApp {
             if let Some((w, result)) = self.chat.archive.files.poll_write() {
                 match result {
                     Ok(rel) => self.archive_link_file(&w, &rel),
+                    // a folder of the vault moved after the file's folder was worked out: nothing was written, and the file is asked for again (SYNC-145)
+                    Err(why) if why == files::FOLDER_MOVED => self.chat.archive.files.requeue(&w),
                     Err(why) => self.chat.archive.files.failed(&w, &format!("Could not save {}: {why}", w.name)),
                 }
             }
         }
         // the next file that arrived is written
         while on && self.chat.archive.files.can_write() {
-            let Some(_tree) = self.archive_tree(ctx) else { return };
+            let Some(tree) = self.archive_tree(ctx) else { return };
             let Some((w, bytes)) = self.chat.archive.files.next_write() else { break };
             let Some(entry) = self.cfg.chat_accounts.iter().find(|e| e.id == w.chat.account).cloned() else { continue };
             let event = state::loaded_events(&self.chat, &w.chat).into_iter().find(|e| e.event_id == w.event_id && save::attachment_of(e).is_some_and(|a| a.source == w.key));
@@ -607,7 +632,10 @@ impl ShaleApp {
                 continue;
             };
             let (name, wake) = (w.name.clone(), ctx.clone());
-            let rx = crate::jobs::spawn(move || crate::media::in_folder::save_private(&root, &dir, &name, &bytes, true).map(|r| r.0).map_err(|e| e.to_string()), move || wake.request_repaint());
+            // the folder was worked out under the lock, which is let go before the job writes: the job takes the lock in steps and compares the count of moves with the one
+            // of now (SYNC-145)
+            let (lock, noted) = (self.sync.tree.clone(), tree.moves());
+            let rx = crate::jobs::spawn(move || write_file(&lock, noted, &root, &dir, &name, &bytes), move || wake.request_repaint());
             self.chat.archive.files.begin_write(&w, rx);
             break;
         }
@@ -627,4 +655,16 @@ impl ShaleApp {
             Err(e) => self.chat.archive.files.failed(w, &e),
         }
     }
+}
+
+/// The write of a file of the archive, on a thread of its own: under the lock on the vault's files, taken in steps, and only when no folder was moved since `noted`
+/// (the count of moves when the folder `dir` was worked out). Otherwise nothing is written and the answer says so (`files::FOLDER_MOVED`).
+pub(super) fn write_file(tree: &crate::git::TreeLock, noted: u64, root: &Path, dir: &Path, name: &str, bytes: &[u8]) -> Result<PathBuf, String> {
+    let never = std::sync::atomic::AtomicBool::new(false);
+    let held = tree.hold_in_steps(&never).ok_or("the vault's files could not be taken")?;
+    if held.moves() != noted {
+        return Err(files::FOLDER_MOVED.to_string());
+    }
+    held.covers(root).map_err(|e| e.to_string())?;
+    crate::media::in_folder::save_private(root, dir, name, bytes, true).map(|r| r.0).map_err(|e| e.to_string())
 }

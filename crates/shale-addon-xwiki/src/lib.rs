@@ -27,9 +27,12 @@ pub mod moment;
 pub mod multipart;
 pub mod names;
 pub mod one_version;
+pub mod overwrite;
 pub mod plan;
 pub mod push;
 pub mod result;
+pub mod review;
+pub mod sent_before;
 pub mod server;
 pub mod sink;
 pub mod status;
@@ -43,13 +46,19 @@ mod client_tests;
 #[cfg(test)]
 mod files_tests;
 #[cfg(test)]
+mod held_tests;
+#[cfg(test)]
 mod names_tests;
 #[cfg(test)]
 mod one_version_tests;
 #[cfg(test)]
+mod overwrite_tests;
+#[cfg(test)]
 mod plan_tests;
 #[cfg(test)]
 mod push_tests;
+#[cfg(test)]
+mod sent_before_tests;
 #[cfg(test)]
 mod writer_tests;
 

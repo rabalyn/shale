@@ -37,6 +37,20 @@ fn by_home(lay: &Layout, out: &Outcome, dry_run: bool) -> Vec<SinkLine> {
     lines
 }
 
+/// The words of a run that stopped at an error (EXT-203): the error's message, and when pages were already created or changed (no dry run) what they were, since the command
+/// prints nothing but this summary for a failed push. The sentence that the next push leaves them alone is true when the state was saved; when the message or a warning says it
+/// could not be recorded it is left out. The message is cut at 400 characters, so the whole stays below the 500 of a summary.
+fn stopped_words(message: &str, out: &Outcome, dry_run: bool) -> String {
+    let parts: Vec<String> = [(out.created.len(), "created"), (out.changed.len(), "changed")].iter().filter(|(n, _)| *n > 0).map(|(n, what)| format!("{n} {what}")).collect();
+    if dry_run || parts.is_empty() {
+        return message.to_string();
+    }
+    let said: String = if message.chars().count() > 400 { message.chars().take(399).chain(std::iter::once('…')).collect() } else { message.to_string() };
+    let stop = if said.ends_with(['.', '!', '?']) { "" } else { "." };
+    let lost = message.contains("could not be recorded") || out.warnings.iter().any(|w| w.contains("could not be recorded"));
+    format!("{said}{stop} Before it stopped: {}.{}", parts.join(", "), if lost { "" } else { " The next push leaves them alone." })
+}
+
 /// The result of a run: `error` is why it stopped, if it did; `lay` says which notes are in which home; `outside` are the notes of the plan, and the ones the host
 /// lists (EXT-156), that are not below a home folder and so not pushed (XWIKI-053), `outside_truncated` that the host's list is cut (XWIKI-159). With several homes the lines are grouped by home (XWIKI-161); a dry run of the settings of the time
 /// before the list of homes says so (XWIKI-160).
@@ -55,6 +69,12 @@ pub fn of(cfg: &Config, lay: &Layout, out: &Outcome, error: Option<&Error>, dry_
     for p in &out.failed {
         lines.push(line(LineLevel::Error, Some(&p.note), format!("failed {}: {}", p.reference, p.why)));
     }
+    for (key, why) in &out.stale {
+        lines.push(line(LineLevel::Warn, Some(key), why.clone()));
+    }
+    for (key, said) in &out.overwritten {
+        lines.push(line(LineLevel::Info, Some(key), said.clone()));
+    }
     for w in &out.warnings {
         lines.push(line(LineLevel::Warn, None, w.clone()));
     }
@@ -67,8 +87,17 @@ pub fn of(cfg: &Config, lay: &Layout, out: &Outcome, error: Option<&Error>, dry_
     for (page, note) in &out.orphans {
         let was = if note.is_empty() { String::new() } else { format!(" (was {note})") };
         // XWIKI-159: a note that still exists outside the home folder is not gone: it moved out
-        let why = if out.moved_out.contains(page) { "its note moved out of the home folder and is not pushed any more" } else { "its note is gone" };
+        let why = match (out.moved_out.contains(page), out.left_out_truncated) {
+            (true, _) => "its note moved out of the home folder and is not pushed any more",
+            // the host's list of notes it does not send is cut: nothing is claimed that is not known
+            (false, true) => "its note is gone or was not sent",
+            (false, false) => "its note is gone",
+        };
         lines.push(line(LineLevel::Info, Some(note), format!("stays in the XWiki, {why}: {page}{was}")));
+    }
+    // EXT-204: the note exists and is not sent in this run: the page is as it was, and the host says why the note is not sent
+    for (page, note) in &out.not_sent {
+        lines.push(line(LineLevel::Warn, Some(note), format!("{page}: stays in the XWiki as it was; its note {note} is not sent in this run")));
     }
     if !outside.is_empty() {
         lines.push(line(LineLevel::Warn, None, format!("{} chosen note(s) outside the XWiki home folder, not pushed: {}", outside.len(), outside.join(", "))));
@@ -85,6 +114,7 @@ pub fn of(cfg: &Config, lay: &Layout, out: &Outcome, error: Option<&Error>, dry_
         count("attachments sent", out.attachments),
         count("attachments deleted", out.deleted.len()),
         count("stay in the XWiki", out.orphans.len()),
+        count("not sent, stay as they were", out.not_sent.len()),
     ];
     let line_of_counts = format!(
         "XWiki {} at {}, space {}: {} {would}created, {} {would}changed, {} unchanged, {} attachment(s) {would}sent.",
@@ -97,11 +127,11 @@ pub fn of(cfg: &Config, lay: &Layout, out: &Outcome, error: Option<&Error>, dry_
         out.attachments
     );
     let (outcome, summary) = match error {
-        Some(e) if matches!(e.kind, Kind::Login | Kind::Session) => (SinkOutcome::Auth, e.message.clone()),
-        Some(e) => (SinkOutcome::Failed, e.message.clone()),
+        Some(e) if matches!(e.kind, Kind::Login | Kind::Session) => (SinkOutcome::Auth, stopped_words(&e.message, out, dry_run)),
+        Some(e) => (SinkOutcome::Failed, stopped_words(&e.message, out, dry_run)),
         None if out.cancelled => (SinkOutcome::Partly, format!("{line_of_counts} Cancelled before the end.")),
-        None if !out.refused.is_empty() || !out.failed.is_empty() => (SinkOutcome::Partly, line_of_counts),
+        None if !out.refused.is_empty() || !out.failed.is_empty() || !out.stale.is_empty() => (SinkOutcome::Partly, line_of_counts),
         None => (SinkOutcome::Done, line_of_counts),
     };
-    SinkResult { outcome, counts, summary, lines }
+    SinkResult { outcome, counts, summary, lines, stale: out.stale.iter().map(|(k, _)| k.clone()).collect() }
 }

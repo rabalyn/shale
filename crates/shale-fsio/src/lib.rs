@@ -1620,7 +1620,15 @@ pub enum Replaced {
 /// swap name, then over the note) lost the text or left a hidden file per save there. The read of the temporary file before the rename
 /// is what settles the upload; it also proves that what is on disk is what the caller meant to write.
 pub fn replace_if_unchanged_in(root: &Path, path: &Path, expected: Option<&[u8]>, bytes: &[u8]) -> io::Result<Replaced> {
-    replace_checked(root, path, expected, bytes, Gone::Renew)
+    replace_checked(Some(root), path, expected, bytes, Gone::Renew, Perms::Normal)
+}
+
+/// [`replace_if_unchanged_in`] for a file of Shale's own outside any vault that holds secrets (the settings file, #1534): owner-only like
+/// [`write_atomic_private`], and a link at `path` is followed like there (a dotfile manager keeps the file as a link): the temporary file is made
+/// beside what the link points at and the checked replace is made there. The same outcomes, the same one implementation. Never for a path inside a vault:
+/// those go through [`replace_if_unchanged_in`], which refuses a link.
+pub fn replace_if_unchanged_private(path: &Path, expected: Option<&[u8]>, bytes: &[u8]) -> io::Result<Replaced> {
+    replace_checked(None, path, expected, bytes, Gone::Renew, Perms::Private)
 }
 
 /// [`replace_if_unchanged_in`] for a file that must be there: the same checked replace with the same outcomes, but a file that is not there when
@@ -1628,7 +1636,7 @@ pub fn replace_if_unchanged_in(root: &Path, path: &Path, expected: Option<&[u8]>
 /// [`io::ErrorKind::NotFound`] that names the path, and no temporary or swap file stays. For a caller that edits a file that it read: a note that
 /// the person or another program deleted must stay deleted (DATA-003, #1430).
 pub fn replace_existing_if_unchanged_in(root: &Path, path: &Path, expected: &[u8], bytes: &[u8]) -> io::Result<Replaced> {
-    replace_checked(root, path, Some(expected), bytes, Gone::Refuse)
+    replace_checked(Some(root), path, Some(expected), bytes, Gone::Refuse, Perms::Normal)
 }
 
 /// What a checked replace does with a file that is gone: write it anew ([`replace_if_unchanged_in`]) or refuse
@@ -1644,9 +1652,20 @@ fn deleted_meanwhile(path: &Path) -> io::Error {
     named(path, io::Error::new(io::ErrorKind::NotFound, "it was deleted meanwhile"))
 }
 
-/// The one implementation of [`replace_if_unchanged_in`] and [`replace_existing_if_unchanged_in`].
-fn replace_checked(root: &Path, path: &Path, expected: Option<&[u8]>, bytes: &[u8], gone: Gone) -> io::Result<Replaced> {
-    ensure_no_links(root, path)?;
+/// The one implementation of [`replace_if_unchanged_in`], [`replace_existing_if_unchanged_in`] and [`replace_if_unchanged_private`]. `root`: the vault the
+/// file is in, and a link at the path or in a folder of it below `root` is refused; `None`: a file of Shale's own, and a link at `path` is followed.
+fn replace_checked(root: Option<&Path>, path: &Path, expected: Option<&[u8]>, bytes: &[u8], gone: Gone, perms: Perms) -> io::Result<Replaced> {
+    let followed;
+    let path = match root {
+        Some(root) => {
+            ensure_no_links(root, path)?;
+            path
+        }
+        None => {
+            followed = resolve(path)?;
+            followed.as_path()
+        }
+    };
     let existing = match fs::metadata(path) {
         Ok(m) if m.is_dir() => return Err(named(path, io::Error::other("is a folder"))),
         Ok(m) => Some(m.permissions()),
@@ -1658,7 +1677,7 @@ fn replace_checked(root: &Path, path: &Path, expected: Option<&[u8]>, bytes: &[u
     // no file, and a file system that has neither a rename that never replaces nor a link: the file is made in place (#1423)
     #[cfg(unix)]
     if expected.is_none() && !folder_renames_noreplace(dir) {
-        return match create_in_place(path, Perms::Normal, true, None, Some(bytes), |f| f.write_all(bytes)) {
+        return match create_in_place(path, perms, true, None, Some(bytes), |f| f.write_all(bytes)) {
             Ok(()) => Ok(Replaced::Done),
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ok(Replaced::Changed { kept: None }),
             Err(e) => Err(e),
@@ -1670,10 +1689,10 @@ fn replace_checked(root: &Path, path: &Path, expected: Option<&[u8]>, bytes: &[u
     #[cfg(unix)]
     if let (Some(want), true, false) = (expected, bytes.is_empty(), exchange) {
         if !folder_renames_noreplace(dir) {
-            return replace_empty_in_place(path, want, gone);
+            return replace_empty_in_place(path, want, gone, perms);
         }
     }
-    let (mut guard, tmp) = write_temp(path, Perms::Normal, existing.as_ref(), existing.as_ref().map(|_| path), true, Some(bytes), |f| f.write_all(bytes))?;
+    let (mut guard, tmp) = write_temp(path, perms, existing.as_ref(), existing.as_ref().map(|_| path), true, Some(bytes), |f| f.write_all(bytes))?;
     let Some(want) = expected else {
         // there was no file: the rename that never replaces decides, so nothing of another program can be replaced
         return match rename_noreplace(&tmp, path) {
@@ -1688,20 +1707,20 @@ fn replace_checked(root: &Path, path: &Path, expected: Option<&[u8]>, bytes: &[u
     };
     if !exchange {
         // one rename, from the temporary name: the guard (it holds `tmp`) removes the file when the save does not happen
-        return replace_without_exchange(path, want, bytes, &tmp, &mut guard, gone);
+        return replace_without_exchange(path, want, bytes, &tmp, &mut guard, (gone, perms));
     }
-    replace_by_exchange(path, want, bytes, &tmp, guard, gone)
+    replace_by_exchange(path, want, bytes, &tmp, guard, (gone, perms))
 }
 
 /// The exchange way of [`replace_checked`]: the new file `tmp` (held by `guard`) gets its swap name and is exchanged with `path`.
-fn replace_by_exchange(path: &Path, want: &[u8], bytes: &[u8], tmp: &Path, mut guard: TempGuard, gone: Gone) -> io::Result<Replaced> {
+fn replace_by_exchange(path: &Path, want: &[u8], bytes: &[u8], tmp: &Path, mut guard: TempGuard, (gone, perms): (Gone, Perms)) -> io::Result<Replaced> {
     let dir = path.parent().unwrap_or(Path::new(""));
     let swap = swap_name(path).map_err(|e| named(path, e))?;
     rename_noreplace(tmp, &swap).map_err(|e| named(path, e))?;
     // until the exchange the swap file holds only the new text: the guard removes it when the save fails
     guard.0 = Some(swap.clone());
     match exchange_files(&swap, path) {
-        None => replace_without_exchange(path, want, bytes, &swap, &mut guard, gone),
+        None => replace_without_exchange(path, want, bytes, &swap, &mut guard, (gone, perms)),
         // deleted meanwhile (the guard removes the swap file when this returns)
         Some(Err(e)) if gone == Gone::Refuse && e.kind() == io::ErrorKind::NotFound => Err(deleted_meanwhile(path)),
         Some(Err(e)) if e.kind() == io::ErrorKind::NotFound => {
@@ -1762,9 +1781,9 @@ fn put_back(path: &Path, bytes: &[u8], theirs_at: &Path) -> io::Result<Replaced>
 /// [`replace_if_unchanged_in`] where the file system cannot exchange: look again, then rename `from` over the note, once (the window is
 /// documented there). `from` is the temporary file, or, where the exchange was tried and refused after the file had its swap name (only a
 /// system whose answer of [`folder_exchanges`] was wrong or is not asked, Windows), the swap file.
-fn replace_without_exchange(path: &Path, want: &[u8], bytes: &[u8], from: &Path, guard: &mut TempGuard, gone: Gone) -> io::Result<Replaced> {
+fn replace_without_exchange(path: &Path, want: &[u8], bytes: &[u8], from: &Path, guard: &mut TempGuard, (gone, perms): (Gone, Perms)) -> io::Result<Replaced> {
     #[cfg(not(unix))]
-    let _ = bytes;
+    let _ = (bytes, perms);
     let dir = path.parent().unwrap_or(Path::new(""));
     match fs::read(path) {
         Ok(now) if now == want => {
@@ -1779,7 +1798,7 @@ fn replace_without_exchange(path: &Path, want: &[u8], bytes: &[u8], from: &Path,
         // deleted meanwhile: written anew. Where the file system has no rename that never replaces the file is made in place; the guard
         // removes `from` when this returns
         #[cfg(unix)]
-        Err(e) if e.kind() == io::ErrorKind::NotFound && !folder_renames_noreplace(dir) => match create_in_place(path, Perms::Normal, true, None, Some(bytes), |f| f.write_all(bytes)) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound && !folder_renames_noreplace(dir) => match create_in_place(path, perms, true, None, Some(bytes), |f| f.write_all(bytes)) {
             Ok(()) => Ok(Replaced::Done),
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ok(Replaced::Changed { kept: None }),
             Err(e) => Err(e),
@@ -2052,36 +2071,39 @@ fn empty_wait() -> (u32, std::time::Duration) {
 /// `Ok` only when the file reads back **empty**. The truncation is done and synced, and the file system the next read goes through may still show the
 /// old text for a moment; a save that reported "done" at that moment would be taken for a change of another program by the next scan (the old text
 /// comes back into the editor, or the person's text becomes a conflict copy). So the file is read until it is empty, for a bounded time; an error that
-/// names the file when it is not (the caller keeps the edit as unsaved and tries again, DATA-009). Only called where the folder has no rename that
-/// never replaces.
+/// names the file when it is not (the caller keeps the edit as unsaved and tries again, DATA-009). An `EIO` of a look counts as "not yet" within the
+/// same bound: rclone (`--vfs-cache-mode off`) answers the first read of a file that was just emptied with `EIO`, because it seeks to the size it
+/// still has in its directory cache in a file that is empty now (#1421); the next look is fine. Every other error ends the wait at once, and when the
+/// bound ends on an `EIO` that is the error. Only called where the folder has no rename that never replaces.
 #[cfg(unix)]
 fn wait_until_empty(target: &Path) -> io::Result<()> {
     let (tries, pause) = empty_wait();
+    let mut eio = None;
     for attempt in 0..tries {
         if attempt > 0 {
             std::thread::sleep(pause);
         }
-        // a test leaves the old text in place here (the file system that does not catch up)
-        hit!(EmptyCheck).map_err(|e| named(target, e))?;
-        match fs::read(target) {
+        // a test leaves the old text in place here (the file system that does not catch up), or fails the look
+        match hit!(EmptyCheck).and_then(|_| fs::read(target)) {
             Ok(b) if b.is_empty() => return Ok(()),
-            Ok(_) => {}
+            Ok(_) => eio = None,
+            Err(e) if e.raw_os_error() == Some(libc::EIO) => eio = Some(e),
             Err(e) => return Err(named(target, e)),
         }
     }
-    Err(named(target, io::Error::other("it was emptied, but it still shows its old text: the file system has not caught up, and the save will be tried again")))
+    Err(named(target, eio.unwrap_or_else(|| io::Error::other("it was emptied, but it still shows its old text: the file system has not caught up, and the save will be tried again"))))
 }
 
 /// The checked save of an empty text where the folder cannot exchange and has no rename that never replaces: look at the note again, and
 /// truncate it in place when it still is what the caller expected (the window between the look and the truncation is the one of the rename
 /// way); a note that was deleted meanwhile is made anew, only into a free name.
 #[cfg(unix)]
-fn replace_empty_in_place(path: &Path, want: &[u8], gone: Gone) -> io::Result<Replaced> {
+fn replace_empty_in_place(path: &Path, want: &[u8], gone: Gone, perms: Perms) -> io::Result<Replaced> {
     match fs::read(path) {
-        Ok(now) if now == want => truncate_in_place(path, Perms::Normal).map(|()| Replaced::Done),
+        Ok(now) if now == want => truncate_in_place(path, perms).map(|()| Replaced::Done),
         Ok(_) => Ok(Replaced::Changed { kept: None }),
         Err(e) if gone == Gone::Refuse && e.kind() == io::ErrorKind::NotFound => Err(deleted_meanwhile(path)),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => match create_in_place(path, Perms::Normal, true, None, Some(b""), |_| Ok(())) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => match create_in_place(path, perms, true, None, Some(b""), |_| Ok(())) {
             Ok(()) => Ok(Replaced::Done),
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ok(Replaced::Changed { kept: None }),
             Err(e) => Err(e),
@@ -2425,6 +2447,58 @@ mod tests {
         write_atomic_follow(&link, b"new").unwrap();
         assert!(fs::symlink_metadata(&link).unwrap().file_type().is_symlink());
         assert_eq!(fs::read(&real).unwrap(), b"new");
+    }
+
+    // spec: CFG-095, DATA-003, SEC-047
+    #[test]
+    fn cfg_095_the_private_checked_replace_follows_a_link_at_the_path_and_the_vault_one_still_refuses_it() {
+        // the break: in `replace_checked` let the `None` arm of `root` read `followed = path.to_path_buf();` (the link is replaced, not followed)
+        let d = tmp("private-link");
+        let outside = tmp("private-link-outside");
+        let real = outside.join("real.toml");
+        fs::write(&real, b"old").unwrap();
+        let link = d.join("config.toml");
+        if !try_link(&real, &link) {
+            println!("cfg_095: no link can be made here, skipped");
+            return;
+        }
+        assert_eq!(replace_if_unchanged_private(&link, Some(b"old"), b"new").unwrap(), Replaced::Done);
+        assert!(is_link(&fs::symlink_metadata(&link).unwrap()), "the link stays a link");
+        assert_eq!(fs::read(&real).unwrap(), b"new", "its target got the text");
+        // a vault never follows: the same link is refused and nothing is written behind it
+        let err = replace_if_unchanged_in(&d, &link, Some(b"new"), b"again").unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
+        assert_eq!(fs::read(&real).unwrap(), b"new");
+    }
+
+    // spec: CFG-095, DATA-003
+    #[test]
+    fn cfg_095_the_private_checked_replace_leaves_a_changed_file_alone_and_makes_an_owner_only_file() {
+        // the break: in `replace_checked` pass `Perms::Normal` to the `write_temp` call (the file is not owner-only, on unix); or delete the comparison of the bytes (the changed file is replaced)
+        let d = tmp("private-changed");
+        let p = d.join("config.toml");
+        fs::write(&p, b"theirs").unwrap();
+        assert_eq!(replace_if_unchanged_private(&p, Some(b"old"), b"new").unwrap(), Replaced::Changed { kept: None });
+        assert_eq!(fs::read(&p).unwrap(), b"theirs");
+        assert_eq!(names(&d), vec!["config.toml"], "nothing of ours is left behind");
+        fs::write(&p, b"old").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&p, fs::Permissions::from_mode(0o644)).unwrap();
+        }
+        assert_eq!(replace_if_unchanged_private(&p, Some(b"old"), b"new").unwrap(), Replaced::Done);
+        assert_eq!(fs::read(&p).unwrap(), b"new");
+        // no file: it is made, owner-only
+        let q = d.join("fresh.toml");
+        assert_eq!(replace_if_unchanged_private(&q, None, b"x").unwrap(), Replaced::Done);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            for f in [&p, &q] {
+                assert_eq!(fs::metadata(f).unwrap().permissions().mode() & 0o777, PRIVATE_MODE, "{} is owner-only", f.display());
+            }
+        }
     }
 
     // spec: SEC-047, SEC-056, SEC-079

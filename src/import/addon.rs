@@ -139,19 +139,13 @@ fn name_taken(dir: &Path, name: &str) -> bool {
 
 /// Save `data` as a file called `name` in the vault-relative folder `dir` (made when needed): a
 /// portable name, a taken name gets a number and nothing is overwritten (ADDON-013, DATA-013),
-/// never through a link (SEC-047), never a note (SEC-041). With `replace` (a re-import, ADDON-012) a
-/// file of that name is replaced instead of numbered, (the caller keeps a copy of what differs in the trash first, [`keep_before_replacing`]). The file comes from a server (a mail, a calendar, a
+/// never through a link (SEC-047), never a note (SEC-041). A file of that name is never replaced here: a re-import (ADDON-012) goes through
+/// `save_again::save`, which replaces only a file that still holds what it looked at (#1433). The file comes from a server (a mail, a calendar, a
 /// post), so a type that does not open at once gets the harmless suffix and the file is marked as downloaded
 /// (SEC-091). Returns the vault-relative path.
-pub fn save(root: &Path, dir: &Path, name: &str, data: &[u8], replace: bool) -> io::Result<PathBuf> {
+pub fn save(root: &Path, dir: &Path, name: &str, data: &[u8]) -> io::Result<PathBuf> {
     let abs = files_folder(root, dir)?;
     let portable = portable_of(name);
-    if replace {
-        // (what is there and differs went to the trash before the item began, `keep_before_replacing`, #1376)
-        crate::fsutil::write_atomic_in(root, &abs.join(&portable), data)?;
-        let _ = crate::opener::mark_downloaded(&abs.join(&portable), None);
-        return Ok(dir.join(&portable));
-    }
     for _ in 0..10_000 {
         // two names that differ in case are one file on Windows and macOS: they are numbered here on every system, so a vault gives the same names everywhere
         let free = layout::free_name_with(&portable, false, |n| name_taken(&abs, n));

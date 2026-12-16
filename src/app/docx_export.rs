@@ -20,7 +20,7 @@ impl ShaleApp {
         let original = crate::docx_export::original_of(v, rel, &text);
         let path = v.root.join("exports").join(format!("{name}.docx"));
         let pandoc = crate::import::docx::locate(&self.cfg.pandoc_path);
-        self.modal = Some(Modal::ExportDocx(Box::new(DocxDialog::new(rel.to_path_buf(), name, path, pandoc, original, opts.toc, opts.toc_break).with_busy(&self.busy))));
+        self.open_modal(Modal::ExportDocx(Box::new(DocxDialog::new(rel.to_path_buf(), name, path, pandoc, original, opts.toc, opts.toc_break).with_busy(&self.busy))));
     }
 
     /// Run the export of the dialog as a job (DOCX-002). The text is the note as the window has it.
@@ -30,6 +30,7 @@ impl ShaleApp {
             return Err("Choose where to save the Word file".into());
         }
         let pandoc = d.pandoc.clone().ok_or(crate::import::docx::MISSING)?;
+        self.refuse_unreadable(&d.rel)?;
         let v = self.vault.as_ref().ok_or("No vault is open")?;
         let original = d.original.as_deref().filter(|_| d.use_original);
         let mut job = crate::docx_export::Job::new(pandoc, v, &d.rel, &self.note_text(&d.rel), original, d.toc, d.toc_break);
@@ -91,5 +92,26 @@ impl ShaleApp {
             self.export_replace = None;
         }
         keep && !close_asked
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // spec: DOCX-002, DATA-008, #1488
+    #[test]
+    fn docx_002_the_word_export_of_a_note_that_cannot_be_read_is_an_error_that_names_it_and_starts_nothing() {
+        let d = test_dir::TestDir::new("docx-unreadable");
+        crate::userguide::write_demo_vault(&d).unwrap();
+        std::fs::write(d.join("Bad.md"), crate::markdown::export_unreadable_tests::DAMAGED).unwrap();
+        let mut app = ShaleApp::build(crate::app::Options { screenshot: None, vault: Some(d.to_path_buf()), view: None, keys: None }, false);
+        let why = app.vault.as_ref().unwrap().notes[Path::new("Bad.md")].unreadable.clone().unwrap();
+        let out = d.join("exports").join("Bad.docx");
+        let mut dialog = DocxDialog::new(PathBuf::from("Bad.md"), "Bad".into(), out.clone(), Some(PathBuf::from("pandoc")), None, false, false).with_busy(&app.busy);
+        // (removing `refuse_unreadable` in `start_docx_export` makes an empty Word file)
+        let e = app.start_docx_export(&mut dialog, &egui::Context::default()).unwrap_err();
+        assert!(e.contains("“Bad.md”") && e.contains(&why), "{e}");
+        assert!(!dialog.working() && !out.exists());
     }
 }

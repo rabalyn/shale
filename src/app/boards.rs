@@ -15,13 +15,12 @@ use crate::link_preview::{clamp_size, size_of};
 use crate::note_props;
 use eframe::egui::{self, Pos2, Rect, Ui, Vec2};
 use std::path::{Path, PathBuf};
-use std::time::Instant;
 
 /// The name of the lane that "Add lane" makes; it is renamed right away.
 const NEW_LANE: &str = "New lane";
 
 /// The note a new board starts as: the front matter that makes it a board, a title and one lane.
-fn starter(title: &str) -> String {
+pub(in crate::app) fn starter(title: &str) -> String {
     format!("---\ntype: board\n---\n# {title}\n\n## To do\nquery: #todo\n")
 }
 
@@ -227,7 +226,7 @@ impl ShaleApp {
     /// Write what a drop of the card `card` plans: the property into its note first, then the new pin
     /// lists into the board file. False when the note cannot be changed (it changed on disk since the
     /// view drew it): nothing else is then, and the user is told.
-    fn carry_out(&mut self, card: &Path, plan: &drag::Plan) -> bool {
+    pub(in crate::app) fn carry_out(&mut self, card: &Path, plan: &drag::Plan) -> bool {
         if let Some((key, value)) = &plan.property {
             let Some(seen) = self.vault.as_ref().and_then(|v| v.notes.get(card)).map(|n| n.text.clone()) else { return false };
             self.edit_note_text(card, &seen, |t| Some(note_props::set_property(t, key, value)));
@@ -337,7 +336,7 @@ impl ShaleApp {
 
     /// Change the board file as `f` changes the lanes: read from the note as it is now, written back
     /// as it is, so that every line the view does not know stays (BOARD-006). Gives the board as written.
-    fn edit_board(&mut self, mut f: impl FnMut(&mut Board)) -> Option<Board> {
+    pub(in crate::app) fn edit_board(&mut self, mut f: impl FnMut(&mut Board)) -> Option<Board> {
         let mut made = None;
         let written = self.edit_board_text_ok(|text| {
             let mut b = Board::parse(text);
@@ -385,8 +384,14 @@ impl ShaleApp {
     /// saved **after `f` made its change** (the replace found other bytes and the next read says something else than `expected`) is an `Err`, not an `Ok`:
     /// the change was made for a text that is gone and was never written. A caller that tells the person "done" calls this, so that a failure is never
     /// reported as success (#1373).
-    pub(crate) fn try_edit_note_text(&mut self, rel: &Path, expected: &str, mut f: impl FnMut(&str) -> Option<String>) -> Result<(), String> {
-        let Some(_tree) = self.hold_sync_tree() else { return Err("The sync is still changing files in the vault; try again in a moment".to_string()) };
+    pub(crate) fn try_edit_note_text(&mut self, rel: &Path, expected: &str, f: impl FnMut(&str) -> Option<String>) -> Result<(), String> {
+        let Some(tree) = self.hold_sync_tree() else { return Err("The sync is still changing files in the vault; try again in a moment".to_string()) };
+        self.edit_note_text_held(&tree, rel, expected, f)
+    }
+
+    /// [`Self::try_edit_note_text`] for a caller that has the lock on the vault's files already (`_tree` is the proof): it takes none, so a caller that holds it
+    /// across more than one step (a move, and what follows it) never waits for itself (#1540, SYNC-145).
+    pub(crate) fn edit_note_text_held(&mut self, _tree: &crate::git::TreeGuard, rel: &Path, expected: &str, mut f: impl FnMut(&str) -> Option<String>) -> Result<(), String> {
         if let Some(doc) = self.notes.get_mut(rel) {
             if doc.unreadable.is_some() {
                 return Err(format!("“{}” could not be read, so it is not changed", crate::vault::rel_to_string(rel)));
@@ -398,7 +403,7 @@ impl ShaleApp {
             self.undo.of(rel).checkpoint(&doc.text);
             doc.text = new.into();
             doc.dirty = true;
-            doc.last_edit = Instant::now();
+            doc.last_edit = crate::scheduler::now();
             let text = doc.text.clone();
             if let Some(v) = self.vault.as_mut() {
                 v.set_note_text(rel, &text);
@@ -429,7 +434,7 @@ impl ShaleApp {
     }
 
     /// Make a board note with one starter lane in the current folder and show it (BOARD-001).
-    fn new_board(&mut self) {
+    pub(in crate::app) fn new_board(&mut self) {
         let name = self.with_date_prefix("Board");
         let folder = self.boards.current.as_deref().and_then(Path::parent).map(Path::to_path_buf).unwrap_or_else(|| self.current_folder());
         let text = starter("Board");
@@ -531,7 +536,7 @@ impl ShaleApp {
         if out.changed {
             if let Some(doc) = self.notes.get_mut(&rel) {
                 doc.dirty = true;
-                doc.last_edit = Instant::now();
+                doc.last_edit = crate::scheduler::now();
                 let text = doc.text.clone();
                 if let Some(v) = self.vault.as_mut() {
                     v.set_note_text(&rel, &text);

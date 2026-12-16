@@ -163,7 +163,8 @@ fn link_051_the_colour_mode_is_the_views_own_saved_in_its_file_and_not_copied_by
     assert!(text.contains("\"colours\": \"age\"") || text.contains("\"colours\":\"age\""), "{text}");
     let mut again = crate::graph::GraphView::with_id(main.clone(), false);
     let store = crate::graph::views::Store { root: app.vdata.root.clone(), write: false };
-    again.apply_file(store.load(&main).unwrap());
+    let (file, bytes) = store.load_raw(&main).unwrap();
+    again.apply_file(file, bytes);
     assert_eq!(again.colour_mode(), Mode::Age);
 }
 
@@ -178,4 +179,175 @@ fn link_053_the_three_dots_become_the_action_that_opens_settings_on_the_graph_ta
     app.actions = actions;
     app.process_actions();
     assert!(matches!(&app.modal, Some(Modal::Settings { tab: SettingsTab::Graph, .. })), "Settings is open on the Graph tab");
+}
+
+// spec: SYNC-146, LINK-072
+#[test]
+fn sync_146_a_graph_view_that_is_due_is_not_written_while_another_job_has_the_lock_and_is_written_once_when_it_is_let_go() {
+    let (mut app, _d) = writing("graph-busy-tick");
+    app.graphs.set_tree(app.sync.tree.clone());
+    // a window that its jobs can wake: the lock keeps a wake for the release
+    app.ctx = Some(eframe::egui::Context::default());
+    app.show_view(View::graph(), false);
+    let main = GraphId::main();
+    event(&mut app, &main, GraphClick::Layout(Layout::Rings));
+    crate::scheduler::advance(Duration::from_secs(3));
+    let other = app.sync.tree.try_hold().expect("the lock is free");
+    // the break: in `graphs_tick` call `self.graphs.tick` without the lock
+    app.graphs_tick();
+    assert!(!graph_file(&app, &main).exists(), "nothing was written while the other job had the lock");
+    assert!(app.graphs.is_due(crate::scheduler::now()), "the change is still due");
+    assert!(app.graphs.due().is_none(), "but no frame is asked for at its time: no loop of repaints");
+    assert!(app.sync.tree.wakes_on_release(), "the release will wake the window");
+    drop(other);
+    app.graphs_tick();
+    assert!(graph_file(&app, &main).exists(), "written when the lock was let go");
+    assert!(!app.graphs.is_due(crate::scheduler::now()) && app.graphs.due().is_none());
+    assert_eq!(app.sync.tree.waits(), 0, "the window waited for nobody");
+}
+
+// spec: SYNC-146, LINK-072
+#[test]
+fn sync_146_the_save_key_on_a_busy_lock_writes_nothing_tells_so_and_keeps_the_change_marked() {
+    let (mut app, _d) = writing("graph-busy-key");
+    app.graphs.set_tree(app.sync.tree.clone());
+    app.show_view(View::graph(), false);
+    let main = GraphId::main();
+    event(&mut app, &main, GraphClick::Layout(Layout::Rings));
+    let other = app.sync.tree.try_hold().expect("the lock is free");
+    app.toasts.clear();
+    app.save_graph_view();
+    assert!(!graph_file(&app, &main).exists());
+    assert!(app.toasts.iter().any(|(t, _)| t.contains("in use")), "{:?}", app.toasts);
+    assert!(app.graphs.due().is_some(), "the change is still marked");
+    drop(other);
+    app.save_graph_view();
+    assert!(graph_file(&app, &main).exists(), "written when the lock is free");
+}
+
+// spec: LINK-046, LINK-072, DATA-032
+#[test]
+fn data_032_a_graph_view_that_was_changed_elsewhere_is_saved_and_the_other_version_is_told_as_a_kept_copy() {
+    let (mut app, _d) = writing("graph-kept");
+    let main = GraphId::main();
+    let file = graph_file(&app, &main);
+    assert!(event(&mut app, &main, GraphClick::Layout(Layout::Rings)));
+    assert!(app.graphs.save_now(&main).is_none(), "nothing to tell: the file is as it was written");
+    let copies = || std::fs::read_dir(file.parent().unwrap()).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().contains(".conflict-")).count();
+    assert_eq!(copies(), 0);
+    // a sync brings another version of the file; the Save key writes this view, and the person is told where the other one is
+    std::fs::write(&file, r#"{"name": "From a sync"}"#).unwrap();
+    assert!(event(&mut app, &main, GraphClick::Follow(true)));
+    // the break: in `GraphView::write` answer `None` for `said` (the copy is made, the person is not told)
+    let told = app.graphs.save_now(&main).expect("the kept copy is told");
+    assert!(told.contains(".conflict-") && told.contains("changed elsewhere"), "{told}");
+    assert_eq!(copies(), 1);
+    assert!(std::fs::read_to_string(&file).unwrap().contains("\"follow\": true"), "this view is the file");
+    // the frame step tells it too, and the save is counted as done (the Open menu is read again)
+    std::fs::write(&file, r#"{"name": "From a sync again"}"#).unwrap();
+    assert!(event(&mut app, &main, GraphClick::Follow(false)));
+    let problems = app.graphs.tick(crate::scheduler::now() + Duration::from_secs(60), crate::scheduler::unix_now());
+    assert!(problems.len() == 1 && problems[0].contains(".conflict-"), "{problems:?}");
+    assert_eq!(copies(), 2);
+    // closing the vault tells it too
+    std::fs::write(&file, r#"{"name": "And once more"}"#).unwrap();
+    assert!(event(&mut app, &main, GraphClick::Follow(true)));
+    let problems = app.graphs.flush_all();
+    assert!(problems.len() == 1 && problems[0].contains(".conflict-"), "{problems:?}");
+    assert_eq!(copies(), 3);
+    // the Save now button of the menu tells it as a toast too
+    std::fs::write(&file, r#"{"name": "Before the click"}"#).unwrap();
+    assert!(event(&mut app, &main, GraphClick::Follow(false)));
+    let mut actions = vec![];
+    // the break: in `graph_event` log the told text for `SaveNow` and push no `Action::Toast`
+    graph_event(&mut app.graphs, &main, &mut app.vdata, false, &mut actions, GraphClick::SaveNow);
+    assert!(matches!(actions.as_slice(), [super::Action::Toast(t)] if t.contains(".conflict-")), "a toast with the kept copy");
+    assert_eq!(copies(), 4);
+    // a file of a newer Shale is told as a problem, in words, and is not touched
+    let newer = r#"{"version": 9, "name": "Future"}"#;
+    std::fs::write(&file, newer).unwrap();
+    assert!(event(&mut app, &main, GraphClick::Follow(true)));
+    let told = app.graphs.save_now(&main).expect("told");
+    assert!(told.contains("newer version of Shale"), "{told}");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), newer);
+    assert_eq!(copies(), 4);
+}
+
+/// The files below the recovery folder of the window called `name`, with their text.
+fn recovered(app: &ShaleApp, name: &str) -> Vec<String> {
+    let mut found = vec![];
+    let mut stack = vec![app.recovery.root.clone()];
+    while let Some(dir) = stack.pop() {
+        for e in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+            if e.path().is_dir() {
+                stack.push(e.path());
+            } else if e.file_name().to_string_lossy() == name {
+                found.push(std::fs::read_to_string(e.path()).unwrap());
+            }
+        }
+    }
+    found
+}
+
+// spec: SYNC-146, VAULT-037
+#[test]
+fn sync_146_leaving_with_nothing_unsaved_asks_for_no_lock_while_another_job_holds_it() {
+    let (mut app, _d) = writing("graph-leave-clean");
+    app.graphs.set_tree(app.sync.tree.clone());
+    let left = app.sync.tree.clone();
+    let other = left.try_hold().expect("the lock is free");
+    let takes = left.takes();
+    // the break: in `drop_vault_state` take the lock (`hold_for`) before `has_unsaved` is asked
+    assert!(!app.graphs_wait_for_lock(), "nothing unsaved: the leave is not put off");
+    app.drop_vault_state();
+    assert_eq!((left.waits(), left.takes()), (0, takes), "the lock of the vault that was left was not asked for");
+    drop(other);
+}
+
+// spec: SYNC-146, VAULT-037
+#[test]
+fn sync_146_leaving_with_an_unsaved_view_is_put_off_while_another_job_holds_the_lock_and_done_after_its_release() {
+    let (mut app, _d) = writing("graph-leave-wait");
+    app.graphs.set_tree(app.sync.tree.clone());
+    app.show_view(View::graph(), false);
+    let main = GraphId::main();
+    event(&mut app, &main, GraphClick::Layout(Layout::Rings));
+    let file = graph_file(&app, &main);
+    let left = app.sync.tree.clone();
+    let other = left.try_hold().expect("the lock is free");
+    // the break: leave out `graphs_wait_for_lock` in `leave_blocked`
+    assert!(app.graphs_wait_for_lock());
+    assert!(!app.leave_ready(&super::vault_close::Leave::Start), "put off");
+    assert!(app.pending_leave.is_some() && !file.exists(), "it waits, as for a sync, and nothing was written");
+    app.vault_leave_step(std::time::Instant::now());
+    assert!(app.pending_leave.is_some(), "still waiting while the lock is held");
+    drop(other);
+    app.vault_leave_step(std::time::Instant::now());
+    assert!(app.pending_leave.is_none() && app.vault.is_none(), "the vault was left after the release");
+    assert!(file.exists(), "and the view was written");
+    assert_eq!(left.waits(), 0, "without a wait on the window's thread");
+}
+
+// spec: SYNC-146, DATA-011
+#[test]
+fn sync_146_the_last_net_puts_an_unsaved_view_into_the_recovery_folder_when_the_lock_is_held_and_tells_where() {
+    let (mut app, _d) = writing("graph-leave-net");
+    app.graphs.set_tree(app.sync.tree.clone());
+    let main = GraphId::main();
+    event(&mut app, &main, GraphClick::Layout(Layout::Rings));
+    let file = graph_file(&app, &main);
+    let left = app.sync.tree.clone();
+    let other = left.try_hold().expect("the lock is free");
+    app.toasts.clear();
+    // the break: in `drop_vault_state` drop the views without `keep_unsaved_graph_views` when the lock is not got
+    app.drop_vault_state();
+    assert!(!file.exists(), "nothing was written into the vault");
+    let kept = recovered(&app, "main.json");
+    assert!(kept.len() == 1 && kept[0].contains("rings"), "{kept:?}");
+    // the message names the view by its shown name and gives the full path of the file, and says why it is not in the vault
+    let title = app.graphs.view(&main).unwrap().title().to_string();
+    let path = app.recovery.root.clone();
+    assert!(app.toasts.iter().any(|(t, _)| t.contains(&format!("“{title}”")) && t.contains(&path.display().to_string()) && t.contains("main.json") && t.contains("files were in use")), "{:?}", app.toasts);
+    assert_eq!(left.waits(), 0, "no wait");
+    drop(other);
 }

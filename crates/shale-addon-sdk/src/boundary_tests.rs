@@ -177,7 +177,7 @@ fn ext_250_the_sdk_does_no_file_network_process_or_environment_io() {
     let mut files = Vec::new();
     rust_files(&src, &mut files);
     assert!(files.len() >= 8, "the sources were found");
-    let own_tests = ["boundary_tests.rs", "example.rs", "serve_tests.rs"];
+    let own_tests = ["boundary_tests.rs", "example.rs", "long_tests.rs", "serve_tests.rs"];
     let mut found = Vec::new();
     for p in files.iter().filter(|p| !own_tests.iter().any(|t| p.file_name().is_some_and(|n| n == *t))) {
         for u in io_uses(&code(&std::fs::read_to_string(p).expect("a source file"))) {

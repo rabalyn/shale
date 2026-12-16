@@ -1,0 +1,23 @@
+# Ignored tests that no suite of `env-tests.sh run` runs, and who runs them (DEV-173, #1345; checked by `env-tests.sh check-covered`).
+# One line each: <file>::<test fn, or a prefix ending in *> | <who runs it and how>
+# "by hand" means that nobody runs it on a schedule, in CI or in a landing: it runs when a person asks for it.
+src/docx_export/export_tests.rs::dev_004_roundtrip* | developer tool, run by scripts/roundtrip-docx.sh and scripts/docx-corpus.sh (DEV-037)
+src/pdf/compare_tests.rs::dev_024_* | developer tool, run by scripts/compare-docx-pdf.sh (DEV-024)
+src/pdf/tex/catalogue_env_tests.rs::tex_catalogue_* | run by scripts/tex-catalogue.sh (fetch, image, run), not by a suite (TEX-062)
+src/pdf/tex/writer_env_tests.rs::$name | the macro kind_tests!: its tests are named tex_env_rich_note_*, so the suite tex_env runs them
+src/netshare_env_tests.rs::net_004_lock_probe_child | not a test of its own: the child process of the lock check of the other netshare tests, started with --exact and SHALE_NET_LOCK_PROBE
+src/netshare_env_tests.rs::smb_env_* | by hand: the kernel CIFS mount needs sudo, `cargo test --bin shale -- --ignored smb_env --test-threads=1` (docs/storage-on-shares.md, NET-006, NET-011)
+src/netshare_env_tests.rs::nfs_env_* | by hand, never run yet: a privileged nfsd container and a kernel mount, `cargo test --bin shale -- --ignored nfs_env --test-threads=1` (docs/storage-on-shares.md, NET-012)
+src/netshare_env_tests.rs::syncthing_env_* | by hand: `cargo test -- --ignored syncthing_env --test-threads=1` with tests/syncthing-env/syncthing-env.sh up (header of the file, docs/storage-on-shares.md)
+src/fuzz_tests.rs::dev_fuzz_* | by hand: `cargo test --release -- --ignored dev_fuzz_` (DEV-121); no script, CI or landing runs it
+src/git/install_tests.rs::real_* | by hand, needs the internet: `cargo test --locked real_ -- --ignored` (SYNC-025, SYNC-029)
+src/extension/shipped_helpers_tests.rs::ext_178_the_matrix_helper_checks_the_tls* | by hand, needs the internet (a TLS connection to matrix.org, #1046)
+src/mail/gpg_confine_tests.rs::sec_063_bench* | by hand: a one-off measurement that needs SHALE_BENCH_KEYS
+src/pdf/tex/tool_policy_tests.rs::sec_060_a_real_install* | by hand, needs the internet (about 100 MB): `cargo test -- --ignored sec_060_a_real_install`; the suite tex_install runs another test
+src/pdf/typst/packages_tests.rs::typ_010_real_* | by hand, needs packages.typst.org
+src/sandbox/curl_tests.rs::sec_060_a_confined_curl_resolves* | by hand, needs the internet: run with --run-ignored only
+src/note_blocks_tests.rs::edit_232_timing* | by hand, a timing: `cargo nextest run --release edit_232_timing --run-ignored all --no-capture`
+src/fold_ui_tests.rs::large_note_timing | by hand, a timing: `cargo test --release large_note_timing -- --ignored --nocapture`
+src/pdf/export.rs::write_previews | by hand: writes page previews as PNGs for a look, `cargo test write_previews -- --ignored`
+crates/shale-addon-forge/tests/env.rs::$name | the macro each!: its tests are in the modules forge_env and forge_gitlab_env, so the suites forge_env and (by name only, FRG-220) forge_gitlab_env run them
+crates/shale-addon-forge/tests/github_live.rs::frg_223_github_live_smoke* | by hand, needs the internet and a token of a GitHub test repository: it runs only with SHALE_FORGE_LIVE_TOKEN_FILE (FRG-223)

@@ -17,7 +17,7 @@
 #                                reused: accounts and caches stay); never the home folder, a dot folder of it or a system folder
 #       --config FILE            put FILE as the settings file (config.toml) of the fresh profile, and tell the run to keep it (DEV-101)
 #       --secrets FILE           put the entries of FILE into the pretend keyring of the fresh profile before the program starts
-#                                (`application|server|user|value` per line, tests/ui-env/seed-secrets, DEV-173)
+#                                (`application|server|user|value` per line, tests/ui-env/seed-secrets, DEV-222)
 #       --name NAME              the container's name (default shale-ui-run-<pid>); only `shale-ui-run-mem-<letters, digits, ->` (the memory harness, DEV-208)
 #       --label KEY=VALUE        a label of the container (the memory harness finds its own containers by it); repeatable
 #       --stack-project S=PROJECT  attach the copy of stack S that has this compose project (`shale-<S>-mem-<name>`, DEV-208); default: the stack's own project
@@ -54,7 +54,7 @@ labels=()                  # --label
 memory_cap=""              # --memory (DEV-215)
 cpuset=""                  # --cpuset-cpus (DEV-218)
 declare -A proj_override dir_override # --stack-project, --stack-dir (DEV-208)
-# the stacks `stack_info` knows (DEV-085, DEV-173)
+# the stacks `stack_info` knows (DEV-085, DEV-222)
 STACKS="mail caldav forgejo paperless zammad xwiki matrix feeds"
 
 die() { echo "ui-env: $*" >&2; exit 1; }
@@ -93,7 +93,7 @@ stack_info_default() {
         mail) echo "shale-mail-env oauth dovecot mailpit oauth tests/mail-env/certs/ca.crt" ;;
         caldav) echo "shale-caldav-env radicale radicale tests/caldav-env/certs/ca.crt" ;;
         forgejo) echo "shale-forgejo-env forgejo forgejo tests/forgejo-env/certs/ca.crt" ;;
-        # plain http on the stack's own port, no certificate (DEV-173): the programs take http:// for localhost only, see stack_forward
+        # plain http on the stack's own port, no certificate (DEV-222): the programs take http:// for localhost only, see stack_forward
         paperless) echo "shale-paperless-env paperless paperless -" ;;
         zammad) echo "shale-zammad-env zammad-nginx zammad -" ;;
         xwiki) echo "shale-xwiki-env xwiki xwiki -" ;;
@@ -111,7 +111,7 @@ stack_info_default() {
 stack_forward() {
     case $1 in
         mail) echo "18080=oauth:18080" ;;
-        # the same for the stacks that speak plain http (DEV-173): the port the host publishes (18100, 18095, 18190) is the address of the
+        # the same for the stacks that speak plain http (DEV-222): the port the host publishes (18100, 18095, 18190) is the address of the
         # stack in its own tests and in the recipes of the guide, and the clients take plain http:// for localhost only
         paperless) echo "18100=paperless:8000" ;;
         zammad) echo "18095=zammad:8080" ;;
@@ -415,7 +415,7 @@ do_run() {
     if [ -n "$secrets" ]; then
         [ -f "$secrets" ] || die "run: --secrets $secrets is not a file"
         deny_mount_source "$secrets"
-        # read-only at a fixed place; run_container's setup puts the entries into the pretend keyring of the profile (DEV-173)
+        # read-only at a fixed place; run_container's setup puts the entries into the pretend keyring of the profile (DEV-222)
         mounts+=(-v "$(realpath -- "$secrets"):/seed/secrets:ro")
     fi
     local forward=""

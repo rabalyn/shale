@@ -163,7 +163,7 @@ impl TextDoc {
             convert: None,
             bytes: bytes.len(),
             dirty: false,
-            last_edit: Instant::now(),
+            last_edit: crate::scheduler::now(),
             base: Stamp::of_bytes(bytes),
             save_error: None,
             blocked: None,

@@ -128,14 +128,16 @@ fn mark_note(root: &Path, rel: &Path, file: &Path, homes: &[(String, PathBuf)]) 
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
             Err(e) => return Err(e),
         };
-        let text = String::from_utf8(bytes.clone()).map_err(|_| io::Error::new(io::ErrorKind::InvalidData, format!("{}: not valid UTF-8 text", file.display())))?;
+        // read as a note: a byte order mark that a program put in front is no part of the text and stays in the file (#1479); the form is taken again at every read
+        let (text, form) = crate::vault::decode_note(bytes.clone()).map_err(|why| io::Error::new(io::ErrorKind::InvalidData, format!("{}: {why}", file.display())))?;
         let new = with_properties(rel, &text, homes);
         if new == text {
             return Ok(());
         }
         // the properties of a sink are a rewrite by the host, no edit of the front matter of an import or an add-on's note (OWN-013)
         let new = crate::note_rules::rewritten(&text, &new);
-        match crate::vault::replace_file_bytes(root, rel, &bytes, new.as_bytes()) {
+        let out = crate::vault::encode_note(&new, form)?;
+        match crate::vault::replace_file_bytes(root, rel, &bytes, &out) {
             Ok(crate::vault::BytesWrite::Written) => return Ok(()),
             Ok(crate::vault::BytesWrite::Changed { .. }) => {}
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),

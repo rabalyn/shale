@@ -2,7 +2,7 @@
 
 - **Status**: Accepted (owner, 2026-12-14; all recommendations confirmed the same day)
 - **Date**: 2026-12-14
-- **Specs**: FRG-001 to FRG-279 ([`docs/spec/forges.md`](../spec/forges.md), all SHOULD BE); EXT-300 to EXT-319 (the protocol and host rows of this work, in [`docs/spec/addon-api.md`](../spec/addon-api.md))
+- **Specs**: FRG-001 to FRG-279 ([`docs/spec/forges.md`](../spec/forges.md), all SHOULD BE); EXT-300 to EXT-307, EXT-310 to EXT-324, EXT-326 and EXT-327 (the protocol and host rows of this work, in [`docs/spec/addon-api.md`](../spec/addon-api.md))
 - **Issues**: #1327 (epic), #1328 (this decision and the spec), #1329 (protocol), #1330 (host http), #1331 (helper and GitHub), #1332 (host UI), #1333 (Gitea and Forgejo), #1334 (GitLab), #1335 (writes), #1336 (index and links), #1337 (CI), #1338 (test stack), #1339 to #1341 (code view), #1342 (guide)
 - **Builds on**: [ADR-0072](0072-matrix-out-of-process.md) (the pattern: UI in the host, protocol feature, helper), [ADR-0077](0077-addon-sdk-and-two-classes.md) (the SDK), [ADR-0056](0056-addon-api-source-protocol.md) (the protocol, no secret to an add-on), [ADR-0064](0064-network-allowlist-and-socket-relay.md) (allowlist)
 - **Research**: the session "research-forges" of 2026-12-14, round 1 (CLIs, fit, linking, security) and round 2 (live measurements against GitHub and local containers, the UI proposal); the lab scripts and raw results are kept by the owner
@@ -71,7 +71,7 @@ The numbered decisions below give the reasons and the details.
 - The base `shale` gains only the UI and the seam (no HTTP client beyond what exists); the helper is compiled only where the add-on is installed.
 - The cache is the add-on's, so the host stays free of forge types, and a stopped helper means no live data; the index and followed notes are the offline copy.
 - The host protocol grows additively (feature `forge`, `Link`, a typed 304); the version is still soft until the freeze (ADR-0077 decision 4).
-- A weekly contract run against the containers catches API drift before users do; GitLab is not run on every tag because of its size.
+- A weekly contract run against the containers catches API drift before users do; GitLab is not run on every tag because of its size. Until the CI runner was tried with the stack, neither suite is in a CI list: `forge_env` runs at the landing of a change of the add-on, GitLab by name only (#1522).
 - The write path is the largest risk (a message sent to the wrong place): hence the preview with account and target, the per-account switch and no write from a scheduled run.
 
 ## Open questions

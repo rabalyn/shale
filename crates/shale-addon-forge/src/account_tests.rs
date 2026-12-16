@@ -12,7 +12,7 @@ fn account(url: &str, kind: &str) -> Result<AccountConfig, ForgeError> {
 #[test]
 fn frg_003_the_settings_come_from_the_hosts_record_with_defaults_and_one_wrong_value_costs_no_other() {
     let a = account("https://github.com", "github").unwrap();
-    assert_eq!((a.id.as_str(), a.kind, a.url.as_str(), a.write, a.poll_minutes), ("acct", ForgeKind::Github, "https://github.com", false, 10));
+    assert_eq!((a.id.as_str(), a.kind, a.url.as_str(), a.write, a.poll_minutes), ("acct", ForgeKind::Github, "https://github.com", false, 5));
     assert!(a.repos.is_empty(), "none followed: the repositories the token sees");
     let rec: AccountRecord = serde_json::from_value(json!({
         "name": "Work", "url": "https://git.example.org/", "folder": "", "kind": "Forgejo", "write": true, "poll_minutes": 0,
@@ -29,11 +29,12 @@ fn frg_003_the_settings_come_from_the_hosts_record_with_defaults_and_one_wrong_v
     // a wrong kind of value takes the default: the write permission is off unless it is the boolean true
     let rec: AccountRecord = serde_json::from_value(json!({"url": "https://github.com", "write": "yes", "poll_minutes": "soon"})).unwrap();
     let a = AccountConfig::from_record("x", &rec).unwrap();
-    assert_eq!((a.write, a.poll_minutes), (false, 10));
+    assert_eq!((a.write, a.poll_minutes), (false, 5));
     // several accounts of one kind and one instance are several settings with their own ids
     assert_ne!(account("https://github.com", "github").unwrap().id, AccountConfig::from_record("other", &record("https://github.com", "github")).unwrap().id);
 }
 
+// spec: FRG-003, FRG-020
 #[test]
 fn frg_003_the_kind_is_named_or_taken_from_a_well_known_address_and_otherwise_asked_for_in_words() {
     for (url, kind, want) in [

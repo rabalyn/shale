@@ -1436,6 +1436,82 @@ fn edit_079_a_renamed_note_keeps_its_folds() {
     assert!(kept.contains_key("C.md") && !kept.contains_key(NOTE), "{kept:?}");
 }
 
+/// A fold key as the vault state keeps it.
+fn fold_key(title: &str, line: usize) -> crate::fold::Key {
+    serde_json::from_value(serde_json::json!({"kind": "heading", "title": title, "nth": 0, "line": line})).unwrap()
+}
+
+// spec: EDIT-079
+#[test]
+fn edit_079_moving_one_note_or_folder_keeps_the_folds_of_the_other_notes_in_the_editor() {
+    use std::path::PathBuf;
+    let (a, b, c) = (vec![fold_key("A", 1)], vec![fold_key("B", 2)], vec![fold_key("C", 3)]);
+    let mut ui = crate::fold_ui::FoldUi::default();
+    ui.restore(Path::new("A.md"), &a);
+    ui.restore(Path::new("B.md"), &b);
+    ui.restore(&Path::new("sub").join("C.md"), &c);
+    let of = |ui: &crate::fold_ui::FoldUi, rel: &Path| ui.snapshot().into_iter().find(|(p, _)| p == rel).map(|(_, k)| k);
+    // a single file: its folds follow, the others stay
+    ui.moved(|p| (p == Path::new("A.md")).then(|| PathBuf::from("Z.md")));
+    assert_eq!(of(&ui, Path::new("Z.md")), Some(Some(a.clone())), "the moved note's folds follow it");
+    assert_eq!(of(&ui, Path::new("A.md")), None, "nothing is left under the old path");
+    assert_eq!(of(&ui, Path::new("B.md")), Some(Some(b.clone())), "a note that did not move keeps its folds");
+    assert_eq!(of(&ui, &Path::new("sub").join("C.md")), Some(Some(c.clone())));
+    // a folder: the folds of what is below it follow; an entry already at a target (stale) is replaced
+    let stale = vec![fold_key("Old", 9)];
+    ui.restore(&Path::new("moved").join("C.md"), &stale);
+    ui.moved(|p| p.strip_prefix("sub").ok().map(|rest| Path::new("moved").join(rest)));
+    assert_eq!(of(&ui, &Path::new("moved").join("C.md")), Some(Some(c)), "the moved note's folds replace the stale entry");
+    assert_eq!(of(&ui, &Path::new("sub").join("C.md")), None);
+    assert_eq!(of(&ui, Path::new("B.md")), Some(Some(b)));
+    assert_eq!(of(&ui, Path::new("Z.md")), Some(Some(a)));
+}
+
+// spec: EDIT-079
+#[test]
+fn edit_079_renaming_or_moving_one_note_keeps_the_stored_folds_of_all_the_others() {
+    let mut w = W::new("others", SECTIONS, true);
+    let dir = Path::new("dir");
+    {
+        let v = w.app.vault.as_mut().unwrap();
+        v.create_file(Path::new("C.md"), "# C\nx\ny").unwrap();
+        v.create_file(&dir.join("D.md"), "# D\nx\ny").unwrap();
+    }
+    w.hl.frames(&mut w.app, 2);
+    w.cursor_in("## Sub");
+    w.fold();
+    // B.md was never opened in this session: its folds are only in the vault state
+    let stored = |t: &str, l: usize| vec![fold_key(t, l)];
+    let state = &mut w.app.vdata.state.folds;
+    state.insert("B.md".to_string(), stored("Other", 1));
+    state.insert("C.md".to_string(), stored("C", 1));
+    state.insert("dir/D.md".to_string(), stored("D", 1));
+    w.app.remember_open_files();
+    let (a, b) = (w.app.vdata.state.folds[NOTE].clone(), stored("Other", 1));
+    assert_eq!(a.len(), 1, "A.md is shown and folded");
+
+    w.app.rename(Path::new("C.md"), "C2").unwrap();
+    w.hl.frames(&mut w.app, 4);
+    w.app.remember_open_files();
+    let kept = &w.app.vdata.state.folds;
+    assert_eq!(kept.get(NOTE), Some(&a), "the shown note keeps its folds: {kept:?}");
+    assert_eq!(kept.get("B.md"), Some(&b), "the note never opened keeps its folds: {kept:?}");
+    assert_eq!(kept.get("C2.md"), Some(&stored("C", 1)), "{kept:?}");
+    assert!(!kept.contains_key("C.md"), "{kept:?}");
+    assert_eq!(w.hidden(), 1, "the shown note is still folded");
+
+    w.app.rename(dir, "dir2").unwrap();
+    w.hl.frames(&mut w.app, 4);
+    w.app.remember_open_files();
+    let kept = &w.app.vdata.state.folds;
+    assert_eq!(kept.get(NOTE), Some(&a), "{kept:?}");
+    assert_eq!(kept.get("B.md"), Some(&b), "{kept:?}");
+    assert_eq!(kept.get("C2.md"), Some(&stored("C", 1)), "{kept:?}");
+    assert_eq!(kept.get("dir2/D.md"), Some(&stored("D", 1)), "{kept:?}");
+    assert!(!kept.contains_key("dir/D.md"), "{kept:?}");
+    assert_eq!(w.hidden(), 1);
+}
+
 // spec: EDIT-079
 #[test]
 fn edit_079_folds_that_are_what_a_note_starts_with_are_not_written() {

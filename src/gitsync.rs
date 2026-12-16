@@ -65,13 +65,19 @@ mod ignore_sync_tests;
 mod interrupted_tests;
 #[cfg(all(test, unix))]
 mod no_loss_fault_tests;
+#[cfg(all(test, target_os = "linux"))]
+mod non_utf8_names_tests;
 #[cfg(test)]
 mod purge_blocks_tests;
+#[cfg(test)]
+mod purge_held_tests;
 #[cfg(all(test, unix))]
 mod purge_race_tests;
 #[cfg(test)]
 mod purge_sync_tests;
 #[cfg(test)]
 mod random_sync_tests;
+#[cfg(all(test, target_os = "linux"))]
+mod same_name_sync_tests;
 #[cfg(all(test, unix))]
 mod trust_sync_tests;

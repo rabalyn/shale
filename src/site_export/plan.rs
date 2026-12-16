@@ -36,6 +36,8 @@ pub struct Export {
     pub notes: Vec<(String, String)>,
     /// the media files that are written (their paths in the tree)
     pub media: Vec<String>,
+    /// the text files of the vault whose text is written into pages as code blocks (PDF-046, SITE-106): the personal-data check reads them too
+    pub text_files: Vec<PathBuf>,
     /// links written as links, and links written as plain text (SITE-015)
     pub links: usize,
     pub plain: usize,
@@ -80,7 +82,7 @@ fn hello_page(exported: i64) -> String {
 
 /// The site without a note: the config, the theme, empty data files and the hello-world page. The
 /// site is called after Shale, not after the vault, so that nothing of the vault is in it.
-fn empty_site(why: String, address: Option<&str>) -> Export {
+fn empty_site(why: String, address: Option<&str>, warnings: Vec<String>) -> Export {
     let mut files = theme::files("Shale site", address).into_iter().map(|(path, text)| OutFile { path, content: Content::Text(text) }).collect::<Vec<_>>();
     for name in ["backlinks", "graph"] {
         let text = if name == "graph" { "{\"nodes\": [], \"links\": []}\n" } else { "{}\n" };
@@ -88,17 +90,12 @@ fn empty_site(why: String, address: Option<&str>) -> Export {
     }
     files.push(OutFile { path: "content/_index.md".into(), content: Content::Text(hello_page(crate::time::now())) });
     files.sort_by(|a, b| a.path.cmp(&b.path));
-    Export { files, notes: vec![], media: vec![], links: 0, plain: 0, warnings: vec![], empty_because: Some(why) }
+    Export { files, notes: vec![], media: vec![], text_files: vec![], links: 0, plain: 0, warnings, empty_because: Some(why) }
 }
 
 /// The notes of `vault` the publishing rules choose and those they hold back (SITE-002, SITE-056).
 pub fn choice(vault: &Vault, settings: &crate::vault_state::VaultSettings) -> Choice {
     choice_by(vault, settings, &settings.publish, "publish")
-}
-
-/// The notes of `vault` the publishing rules choose, in path order (SITE-002).
-pub fn chosen_notes(vault: &Vault, settings: &crate::vault_state::VaultSettings) -> Vec<PathBuf> {
-    choice(vault, settings).chosen
 }
 
 /// Work out the site of `vault`, whose libraries (MEDIA-014) are set. Reads the vault, never writes it.
@@ -121,7 +118,8 @@ fn page_titles(vault: &Vault, published: &[PathBuf], layout: &Layout, folder_tit
             };
             // a title with a link in it could name a note that is not published: the title line is the title then
             let title = if title.contains("[[") || title.contains("](") { crate::vault::title_of(&rel.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()).to_string() } else { title };
-            (rel.clone(), title)
+            // (and a title is text: a tag in it that holds an address is not shown with it, SITE-107)
+            (rel.clone(), super::html_addr::without_address_tags(&title))
         })
         .collect()
 }
@@ -132,13 +130,16 @@ pub fn build_with(vault: &Vault, web_images: bool) -> Result<Export, String> {
     let settings = rules::read_settings(&vault.root)?;
     let address = super::address::check(&settings.publish.site_address).map_err(|e| format!("{e} (publish.site_address in .shale/settings.json)"))?;
     if !settings.publish.enabled {
-        return Ok(empty_site("Publishing is off for this vault (publish.enabled in .shale/settings.json), so the site has no note".into(), address.as_deref()));
+        return Ok(empty_site("Publishing is off for this vault (publish.enabled in .shale/settings.json), so the site has no note".into(), address.as_deref(), vec![]));
     }
     // a note with a marker of the person's version that has no partner is left out of the site, and the result says so (OWN-020)
-    let (published, refused): (Vec<PathBuf>, Vec<PathBuf>) = chosen_notes(vault, &settings).into_iter().partition(|rel| markdown::export_prep::refusal(vault, rel).is_none());
-    let refused: Vec<String> = refused.iter().filter_map(|rel| markdown::export_prep::refusal(vault, rel)).collect();
+    let chosen = choice(vault, &settings);
+    let (published, refused): (Vec<PathBuf>, Vec<PathBuf>) = chosen.chosen.iter().cloned().partition(|rel| markdown::export_prep::refusal(vault, rel).is_none());
+    let mut refused: Vec<String> = refused.iter().filter_map(|rel| markdown::export_prep::refusal(vault, rel)).collect();
+    // a note that cannot be read is not published, and the result says so (#1488)
+    refused.extend(chosen.unreadable_words(vault));
     if published.is_empty() {
-        return Ok(empty_site("No note is chosen for publishing by the rules of this vault, so the site has no note".into(), address.as_deref()));
+        return Ok(empty_site("No note is chosen for publishing by the rules of this vault, so the site has no note".into(), address.as_deref(), refused));
     }
     // what is read of a note for its title, its flags and its place is read without its versions of the person's (OWN-020); the page itself is made by `expand`, which strips first
     let text_of = |rel: &Path| markdown::export_prep::note_text_quiet(vault, rel);
@@ -151,23 +152,32 @@ pub fn build_with(vault: &Vault, web_images: bool) -> Result<Export, String> {
     let chosen: std::collections::HashSet<&Path> = published.iter().map(PathBuf::as_path).collect();
     let private_files = rules::private_linked_files(vault, &settings, &chosen);
     let env = Env { vault, layout: &layout, titles: &titles, outside_media: settings.publish.outside_media, private_files: &private_files };
+    // the notes the expansion may write into a page: the published ones, and no other (SITE-106)
+    let judge = super::scope::Site(&env);
+    let shown = markdown::export_scope::Published::new(&judge);
     let mut st = State::default();
     st.warnings.extend(refused);
     let mut files: Vec<OutFile> = Vec::new();
     let mut notes = Vec::new();
     let mut board_data: BTreeMap<String, Value> = BTreeMap::new();
-    let mut bibliographies = crate::thesis::export::Bibliographies::new(vault);
+    let mut bibliographies = crate::thesis::export::Bibliographies::for_site(vault, &private_files);
     for rel in &published {
         // the comments are gone, a carousel of images shows every image, with its caption (SITE-085, SITE-083)
         // (a block that has an ID gets an anchor where the marker was, LINK-009)
         // the embedded notes are written out first (LINK-019, #766)
-        let embedded = markdown::export_embeds::expand(vault, rel, raw_of(rel));
+        let embedded = markdown::export_embeds::expand(vault, rel, raw_of(rel), markdown::export_scope::Scope::Only(&shown));
+        st.warnings.extend(shown.take_warnings());
         // the images from the web are fetched into the cache and published with the site, or stay links (EDIT-186, #793)
         let web = crate::web_images::for_export(&embedded, web_images || settings.publish.web_images, None);
+        // (the lines of the note are those of its text when no note was written into it and none was taken out, so a warning can name a line, SITE-103)
+        let own_lines = web.text.matches('\n').count() == raw_of(rel).matches('\n').count();
         st.warnings.extend(web.warnings.into_iter().map(|w| format!("{}: {w}", rel_to_string(rel))));
         let embedded = web.text;
         let prepared = markdown::export_prep::prepare_with_block_marks(&embedded, &|id| format!("<a id=\"{}\"></a>", anchor::block_id(id)));
         st.warnings.extend(markdown::export_prep::notices(&rel_to_string(rel)));
+        // the definitions that no mark uses, and those that only a mark inside an HTML block uses (EDIT-319)
+        st.warnings.extend(markdown::export_prep::take_footnote_notices());
+        st.warnings.extend(super::footnote_notes::lost_in_html(raw_of(rel), &rel_to_string(rel)));
         let text = &*prepared;
         let place = &layout.notes[rel];
         let lastmod = crate::note_props::modified(text, secs(vault.file(rel).and_then(|f| f.modified))).map(crate::note_props::format_timestamp);
@@ -185,6 +195,7 @@ pub fn build_with(vault: &Vault, web_images: bool) -> Result<Export, String> {
             super::thesis::apply(view, text)
         });
         st.lang = crate::thesis::Lang::property(text).unwrap_or_default();
+        st.source = (own_lines && marked.is_none() && !is_board).then(|| (markdown::front_matter_lines(text), raw_of(rel).to_string()));
         let converted = body::convert(&env, &mut st, rel, if is_board { &intro } else { body_of(marked.as_deref().unwrap_or(text)) });
         if is_board {
             let (snap, warnings) = boards::snapshot(&env, rel);
@@ -203,6 +214,14 @@ pub fn build_with(vault: &Vault, web_images: bool) -> Result<Export, String> {
     }
     files.extend(data_files(&layout, &titles, &st.edges));
     files.push(OutFile { path: "data/boards.json".into(), content: Content::Text(format!("{}\n", serde_json::to_string_pretty(&json!(board_data)).unwrap_or_default())) });
+    let media = media_files(vault, &mut st, &mut files);
+    files.extend(theme::files(&name, address.as_deref()).into_iter().map(|(path, text)| OutFile { path, content: Content::Text(text) }));
+    files.sort_by(|a, b| a.path.cmp(&b.path));
+    Ok(Export { files, notes, media, text_files: shown.files(), links: st.links, plain: st.plain, warnings: st.warnings, empty_because: None })
+}
+
+/// Adds the pictures, sounds and other files that the pages name to `files`; their paths in the tree.
+fn media_files(vault: &Vault, st: &mut State, files: &mut Vec<OutFile>) -> Vec<String> {
     let mut media = Vec::new();
     for rel in &st.vault_media {
         let path = format!("static/{}", body::vault_media_path(rel));
@@ -232,9 +251,7 @@ pub fn build_with(vault: &Vault, web_images: bool) -> Result<Export, String> {
         files.push(OutFile { path: path.clone(), content: Content::Copy(abs.clone()) });
         media.push(path);
     }
-    files.extend(theme::files(&name, address.as_deref()).into_iter().map(|(path, text)| OutFile { path, content: Content::Text(text) }));
-    files.sort_by(|a, b| a.path.cmp(&b.path));
-    Ok(Export { files, notes, media, links: st.links, plain: st.plain, warnings: st.warnings, empty_because: None })
+    media
 }
 
 /// `data/backlinks.json` and `data/graph.json` (SITE-039, SITE-040): the published notes only.

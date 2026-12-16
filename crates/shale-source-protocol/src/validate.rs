@@ -9,6 +9,9 @@ use std::fmt;
 pub const MAX_ID: usize = 256;
 /// The longest label, title, name or hint, in bytes.
 pub const MAX_TEXT: usize = 4 * 1024;
+/// The longest sync token, in bytes (EXT-311): an add-on that keeps its cursors in the token of the host's index (the forge add-on: one per followed repository, at most 200
+/// repositories of at most 200 bytes) needs more than a title does. The token is the add-on's own text, never a credential.
+pub const MAX_TOKEN: usize = 64 * 1024;
 /// The longest snippet, in bytes.
 pub const MAX_SNIPPET: usize = 16 * 1024;
 /// The most entries of any list (upserts, deletes, tags, features, ...).
@@ -292,7 +295,7 @@ impl Validate for Changes {
         check_len("changes.list_diffs", self.list_diffs.len(), MAX_ENTRIES)?;
         self.deletes.iter().try_for_each(|d| check_id("changes.deletes", d))?;
         if let Some(t) = &self.new_token {
-            check_text("changes.new_token", t, MAX_TEXT)?;
+            check_text("changes.new_token", t, MAX_TOKEN)?;
         }
         self.upserts.iter().try_for_each(Validate::validate)
     }
@@ -381,7 +384,9 @@ mod tests {
         c.upserts[0].attachments = vec![blob("../x", &"0".repeat(64))];
         assert_eq!(c.validate().unwrap_err().field, "blob.path");
         c.upserts.clear();
-        c.new_token = Some("t".repeat(MAX_TEXT + 1));
+        c.new_token = Some("t".repeat(MAX_TOKEN));
+        assert!(c.validate().is_ok(), "a token of the longest size is taken (EXT-311)");
+        c.new_token = Some("t".repeat(MAX_TOKEN + 1));
         assert!(c.validate().is_err());
     }
 

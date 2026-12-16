@@ -11,8 +11,9 @@ use std::path::{Path, PathBuf};
 /// The file, below the vault's `.shale` folder.
 pub const FILE: &str = "personal-scan.json";
 
-/// Bump when a detector changes: older results are then not used.
-pub const DETECTORS: u32 = 2;
+/// Bump when a detector changes: older results are then not used. 3: files are read as the vault reads them (Windows-1252, UTF-16), so every
+/// earlier "clean" result, made from a lossy reading, is dropped (#1487).
+pub const DETECTORS: u32 = 3;
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
 #[serde(default)]

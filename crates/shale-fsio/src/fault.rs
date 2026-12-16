@@ -72,8 +72,10 @@ pub enum Step {
 
 /// What happens at the step.
 pub enum Fault {
-    /// a plain I/O error (EIO)
+    /// a plain I/O error (no code of the system)
     Error,
+    /// the I/O error that the system names EIO (`raw_os_error() == Some(EIO)`): what a mount answers for a read that goes wrong in the mount itself
+    Eio,
     /// the disk is full (ENOSPC)
     NoSpace,
     /// the file system cannot do this (ENOTSUP): for the syncs this is no failure
@@ -156,6 +158,10 @@ fn error_of(fault: &Fault) -> io::Error {
         Fault::NoSpace => io::Error::from_raw_os_error(libc::ENOSPC),
         #[cfg(not(unix))]
         Fault::NoSpace => io::Error::from_raw_os_error(112),
+        #[cfg(unix)]
+        Fault::Eio => io::Error::from_raw_os_error(libc::EIO),
+        #[cfg(not(unix))]
+        Fault::Eio => io::Error::from_raw_os_error(5),
         Fault::Unsupported => io::Error::new(io::ErrorKind::Unsupported, "injected: not supported here"),
         Fault::Crash => io::Error::other("injected crash"),
         _ => io::Error::other("injected I/O error"),

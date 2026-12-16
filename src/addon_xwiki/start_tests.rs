@@ -201,8 +201,8 @@ fn xwiki_104_publish_this_note_pushes_the_open_note_alone_through_the_same_job_a
     if !crate::http_curl::tests::has_curl() {
         return;
     }
-    // GET /rest/ and /rest/wikis, then a GET and a PUT of the one note (a full push of the two notes of the vault is six requests)
-    let (base, xwiki, server) = serve(4, FakeXwiki::default());
+    // the review before the push (XWIKI-179: GET /rest/, /rest/wikis and the page), then GET /rest/ and /rest/wikis, a GET and a PUT of the one note
+    let (base, xwiki, server) = serve(7, FakeXwiki::default());
     let mut t = T::new(Kit::new("ui-publish-one", &base, true));
     // the marks of the file list say which notes the sink takes, and the note bar needs them; the clock of the marks is the test's own (DEV-130)
     t.app.sink_marks.clock = Some(0.0);
@@ -227,5 +227,5 @@ fn xwiki_104_publish_this_note_pushes_the_open_note_alone_through_the_same_job_a
         let x = xwiki.lock().unwrap();
         assert_eq!(x.pages.keys().collect::<Vec<_>>(), ["Docs.Guide"], "the other note of the vault was not sent");
     }
-    assert_eq!(server.join().unwrap().len(), 4);
+    assert_eq!(server.join().unwrap().len(), 7);
 }

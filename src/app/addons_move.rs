@@ -401,7 +401,7 @@ impl ShaleApp {
     }
 
     /// Record the yes of this device for the vault at `root` in the device settings and save them, before the first change of a move.
-    fn addons_move_keep_yes(&mut self, root: &Path) -> Result<(), String> {
+    pub(super) fn addons_move_keep_yes(&mut self, root: &Path) -> Result<(), String> {
         if consent::is_given(&self.cfg.addons_move_yes, root) {
             return Ok(());
         }
@@ -411,11 +411,15 @@ impl ShaleApp {
         }
         consent::give(&mut self.cfg.addons_move_yes, root);
         if saves {
-            if let Err(e) = self.cfg.save() {
+            // taken in first, never over a change of another program (CFG-095): the file's value may win over the yes, so it is looked at after the save
+            if let Err(e) = self.save_settings_merged() {
                 consent::withdraw(&mut self.cfg.addons_move_yes, root);
                 return Err(e);
             }
             self.settings_file_written();
+            if self.cfg.read_only || !consent::is_given(&self.cfg.addons_move_yes, root) {
+                return Err("the yes could not be kept in the settings file of this computer: another program changed it, or it cannot be read".into());
+            }
         }
         Ok(())
     }
@@ -474,7 +478,7 @@ impl ShaleApp {
     /// The question is a dialog; it opens as soon as no other dialog is open, and not again after Not now.
     fn addons_move_show_question(&mut self) {
         if self.addons_move.phase == Phase::Asking && self.addons_move.question.is_some() && self.modal.is_none() {
-            self.modal = Some(super::Modal::AddonsMove);
+            self.open_modal(super::Modal::AddonsMove);
         }
     }
 
@@ -501,20 +505,23 @@ impl ShaleApp {
         let marked = locked.clone();
         let job = task.run(
             move || {
-                let _tree = tree.hold();
+                let tree = tree.hold();
                 marked.store(true, Ordering::SeqCst);
                 // a history that does not exist yet starts with the vault as it is *before* the move, so that the move is one entry of it (ADDON-023)
                 let repo = hist.as_ref().and_then(|(git, vault, history_root, _)| history::locate(git, vault, history_root).ok());
                 if let (Some(repo), Some((.., opts))) = (&repo, &hist) {
                     let _ = history::snapshot_held(repo, opts, &Request::new(Reason::Initial, vec![]));
                 }
-                let report = migrate::run(&job_root, &inputs, &skip, &cancel, &|done, total| labeller.step(&format!("{done} of {total}")))?;
+                let ran = migrate::run(&job_root, &inputs, &skip, &cancel, &|done, total| labeller.step(&format!("{done} of {total}")));
+                // folders may have moved even when the run ended with an error: a path worked out before this hold is not to be trusted (SYNC-145)
+                tree.moved();
+                let report = ran?;
                 let paths = paths_of(&report);
                 // the journal is gone now: a panic of the history part must not lose the report the window follows (#1372)
                 let snapshot = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match (&repo, &hist) {
                     // a vault with its own git: one commit that holds the old and the new places of everything that moved, the data files
                     // included, made before the next sync (ADDON-023)
-                    (Some(repo), Some((git, vault, _, opts))) if !paths.is_empty() && repo.git_dir.is_none() => git::commit_move(git, vault, opts, &paths),
+                    (Some(repo), Some((git, vault, _, opts))) if !paths.is_empty() && repo.git_dir.is_none() => git::commit_move(&tree, git, vault, opts, &paths),
                     // without git: one snapshot of the notes in the history of its own
                     (Some(repo), Some((.., opts))) if !paths.is_empty() => history::snapshot_held(repo, opts, &Request::new(Reason::Move, paths)).map(|o| match o {
                         Outcome::Committed(id) => Some(id),

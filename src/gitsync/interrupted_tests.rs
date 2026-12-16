@@ -36,7 +36,7 @@ pub(super) fn diverge(tag: &str, conflict: bool) -> (Env, PathBuf, PathBuf, Stri
 
 /// The note of the sync's merge, then git's merge, and the program ends there (`--no-commit`: the merge stops before its commit even without a conflict).
 fn start_merge(env: &Env, b: &std::path::Path, ours: &str, theirs: &str, kept: &[(PathBuf, PathBuf)]) -> bool {
-    super::interrupted::begin(&env.git, b, ours, theirs, kept).unwrap();
+    super::interrupted::begin(&env.git, b, ours, theirs, kept, &[]).unwrap();
     let m = env.git.run(b, &[OsStr::new("-c"), OsStr::new("user.name=t"), OsStr::new("-c"), OsStr::new("user.email=t@example.org"), OsStr::new("merge"), OsStr::new("--no-ff"), OsStr::new("--no-commit"), OsStr::new(theirs)]).unwrap();
     assert!(b.join(".git").join("MERGE_HEAD").exists(), "the merge is going: {} {}", m.stderr, m.text());
     m.ok
@@ -165,7 +165,7 @@ fn a_crash_while_git_wrote_the_files_before_the_merge_began_restores_the_marked_
     env.sync(&a);
     let head = env.git(&a, &["rev-parse", "HEAD"]);
     // the note is there, `HEAD` is the note's commit, there is no MERGE_HEAD, and a file holds git's markers
-    super::interrupted::begin(&env.git, &a, &head, &head, &[]).unwrap();
+    super::interrupted::begin(&env.git, &a, &head, &head, &[], &[]).unwrap();
     write(&a, "Note.md", "<<<<<<< HEAD\none\n=======\ntwo\n>>>>>>> origin/main\n");
     write(&a, "Mine.md", "typed after the crash\n");
     // the line to undo: the `going.is_none() && at_ours` branch of `interrupted::recover` (without it the next commit takes the marker text as the person's)

@@ -122,7 +122,7 @@ impl ShaleApp {
             return;
         };
         let view = View { copy: copy.to_path_buf(), original, client: client.label(), mode: Mode::Changes, rows: diff::compare(&old, &new), side: diff::side_by_side(&old, &new), same: old == new };
-        self.modal = Some(super::Modal::Conflict(Box::new(view)));
+        self.open_modal(super::Modal::Conflict(Box::new(view)));
     }
 
     /// "Keep the other": the original stays, the copy goes to the trash.
@@ -141,58 +141,54 @@ impl ShaleApp {
             self.toast(format!("“{}” could not be read, so nothing is changed", rel_to_string(copy)));
             return;
         };
-        // what is open is saved under the lock (SYNC-013), which is let go before the one below takes it again
-        {
-            let Some(_tree) = self.hold_sync_tree() else { return };
-            self.flush_dirty();
-        }
+        // one hold from the save of what is open to the trash of the copy: a sync cannot get in between (SYNC-013, SYNC-145)
+        let Some(tree) = self.hold_sync_tree() else { return };
+        self.flush_dirty();
         if self.is_dirty_at(copy) {
             return;
         }
-        {
-            let Some(_tree) = self.hold_sync_tree() else { return };
-            // what the original says now (saved by the flush) goes to the trash first: nothing is lost
-            let old = match self.notes.get(&original) {
-                Some(d) if d.unreadable.is_some() => None,
-                Some(d) => Some(d.text.clone()),
-                None => self.vault.as_ref().and_then(|v| crate::fsutil::read_to_string(v.abs(&original)).ok()),
-            };
-            let kept = old.and_then(|old| self.vault.as_ref()?.trash_text(&original, "before the copy replaced it", &old).ok());
-            if kept.is_none() {
-                self.toast(format!("The text of \u{201c}{name}\u{201d} could not be put in the trash first, so nothing is changed"));
+        // what the original says now (saved by the flush) goes to the trash first: nothing is lost
+        let old = match self.notes.get(&original) {
+            Some(d) if d.unreadable.is_some() => None,
+            Some(d) => Some(d.text.clone()),
+            None => self.vault.as_ref().and_then(|v| crate::vault::read_note_file(&v.abs(&original)).ok()).map(|(text, _)| text),
+        };
+        let kept = old.and_then(|old| self.vault.as_ref()?.trash_text(&original, "before the copy replaced it", &old).ok());
+        if kept.is_none() {
+            self.toast(format!("The text of \u{201c}{name}\u{201d} could not be put in the trash first, so nothing is changed"));
+            return;
+        }
+        let saved = if let Some(doc) = self.notes.get_mut(&original) {
+            if doc.unreadable.is_some() {
+                self.toast(format!("“{name}” could not be read, so it is not changed"));
                 return;
             }
-            let saved = if let Some(doc) = self.notes.get_mut(&original) {
-                if doc.unreadable.is_some() {
-                    self.toast(format!("“{name}” could not be read, so it is not changed"));
+            self.undo.of(&original).checkpoint(&doc.text);
+            doc.text = (text.clone()).into();
+            self.undo.of(&original).checkpoint(&doc.text);
+            doc.dirty = true;
+            doc.last_edit = crate::scheduler::now();
+            self.save_note(&original);
+            self.notes.get(&original).is_some_and(|d| !d.dirty)
+        } else {
+            let Some(v) = self.vault.as_mut() else { return };
+            // the stamp of a note is over its text, which has no byte order mark (#1479)
+            let base = crate::vault::read_note_file(&v.abs(&original)).map(|(text, _)| Stamp::of(&text)).unwrap_or_default();
+            match v.save_checked(&original, &text, base) {
+                Ok(Saved::Written(_)) => true,
+                Ok(Saved::Conflict { .. }) => false,
+                Err(e) => {
+                    self.toast(format!("Could not change “{name}”: {e}"));
                     return;
                 }
-                self.undo.of(&original).checkpoint(&doc.text);
-                doc.text = (text.clone()).into();
-                self.undo.of(&original).checkpoint(&doc.text);
-                doc.dirty = true;
-                doc.last_edit = std::time::Instant::now();
-                self.save_note(&original);
-                self.notes.get(&original).is_some_and(|d| !d.dirty)
-            } else {
-                let Some(v) = self.vault.as_mut() else { return };
-                let base = crate::fsutil::read(v.abs(&original)).map(|b| Stamp::of_bytes(&b)).unwrap_or_default();
-                match v.save_checked(&original, &text, base) {
-                    Ok(Saved::Written(_)) => true,
-                    Ok(Saved::Conflict { .. }) => false,
-                    Err(e) => {
-                        self.toast(format!("Could not change “{name}”: {e}"));
-                        return;
-                    }
-                }
-            };
-            if !saved {
-                self.toast(format!("“{name}” could not be saved yet, so the copy stays where it is"));
-                return;
             }
+        };
+        if !saved {
+            self.toast(format!("“{name}” could not be saved yet, so the copy stays where it is"));
+            return;
         }
         self.open(&original, false);
-        self.trash(copy);
+        self.trash_held(&tree, copy);
         self.toast(format!("“{name}” has the text of the copy now; the copy and its old text are in the trash"));
     }
 

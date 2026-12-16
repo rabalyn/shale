@@ -175,6 +175,9 @@ impl ShaleApp {
         self.sync.remote = self.vault.as_ref().and_then(|v| git::remote_url(&self.sync.git, &v.root)).map(|u| git::hide_passwords(&u));
         let mut copies: Vec<PathBuf> = vec![];
         let mut failures: Vec<String> = vec![];
+        // the conflict copies are written under the lock on the vault's files, tried once for the whole loop and never waited for (SYNC-146): while another job
+        // has it, a buffer with unsaved edits is left as it is, and its next save finds the other version and makes the copy (DATA-003)
+        let tree = self.try_hold_sync_tree_or_wake(self.ctx.clone());
         for rel in &report.changed {
             if rel == Path::new(".shale").join(crate::vault_state::SETTINGS_FILE).as_path() {
                 if let Some(p) = self.vdata.reload_settings() {
@@ -182,8 +185,9 @@ impl ShaleApp {
                 }
                 continue;
             }
-            self.sync_buffer(root, rel, &mut copies, &mut failures);
+            self.sync_buffer(tree.as_ref(), root, rel, &mut copies, &mut failures);
         }
+        drop(tree);
         if let Some(v) = self.vault.as_mut() {
             v.rescan();
         }
@@ -206,8 +210,14 @@ impl ShaleApp {
     }
 
     /// One file the sync changed: an open note or drawing with unsaved edits goes to a conflict copy first, then the buffer takes the file (SYNC-013).
-    /// A buffer whose edits could not be put in a copy stays as it is, and the failure is told.
-    fn sync_buffer(&mut self, root: &Path, rel: &Path, copies: &mut Vec<PathBuf>, failures: &mut Vec<String>) {
+    /// A buffer whose edits could not be put in a copy stays as it is, and the failure is told. Without the lock on the vault's files (`tree`: another job has
+    /// it) nothing is written: a buffer with unsaved edits is left exactly as it is, still unsaved, and its next save finds the other version (DATA-003, a note's and
+    /// a drawing's save both compare with the stamp they were read with) and makes the one copy then (SYNC-146).
+    fn sync_buffer(&mut self, tree: Option<&git::TreeGuard>, root: &Path, rel: &Path, copies: &mut Vec<PathBuf>, failures: &mut Vec<String>) {
+        let unsaved = self.notes.get(rel).is_some_and(|d| d.dirty) || self.drawings.get(rel).is_some_and(|d| d.dirty);
+        if unsaved && tree.is_none() {
+            return;
+        }
         let abs = root.join(rel);
         // edited while the sync ran: the buffer goes to a conflict copy, never over the file
         let note_copy = match self.notes.get(rel) {
@@ -240,13 +250,13 @@ impl ShaleApp {
             return;
         }
         // a note is read as the vault reads it, in its own encoding (DATA-008): a Windows-1252 note shows its text, not an empty read-only buffer (#1372)
-        let read = if self.notes.contains_key(rel) { crate::vault::read_note_file(&abs).map(|(text, _)| text) } else { crate::fsutil::read_to_string(&abs) };
+        let read = if self.notes.contains_key(rel) { crate::vault::scan_note_file(&abs).map(|(text, _)| text) } else { crate::fsutil::read_to_string(&abs).map_err(|e| e.to_string()) };
         let text = match read {
             Ok(t) => t,
             Err(e) => {
                 // read-only with the reason, never an empty buffer (DATA-008)
                 if let Some(doc) = self.notes.get_mut(rel) {
-                    doc.reload_dropping_edits(String::new(), Some(e.to_string()));
+                    doc.reload_dropping_edits(String::new(), Some(e));
                 }
                 return;
             }
@@ -259,3 +269,6 @@ impl ShaleApp {
         }
     }
 }
+
+#[cfg(test)]
+mod busy_tests;

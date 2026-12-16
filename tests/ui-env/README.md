@@ -51,7 +51,7 @@ stack, not the ones published on `127.0.0.1`.
 host name works for a tool that takes `http://` for any host. Shale's clients take plain `http://` for `localhost` only, so the fence forwards (as for the mail
 stack) the port the stack has on the host to the stack's own port: a recipe and a scenario use `http://localhost:18100` (Paperless),
 `http://localhost:18095` (Zammad) and `http://localhost:18190` (XWiki) in the fence as outside it. (The names, ports and projects of these three are those of
-their compose files and scripts, which `tests/ui_env_script.rs` compares; **they were not tried in podman yet**, DEV-173.) `ui-env.sh stacks` prints the known names.
+their compose files and scripts, which `tests/ui_env_script.rs` compares; **they were not tried in podman yet**, DEV-222.) `ui-env.sh stacks` prints the known names.
 
 `matrix` (DEV-177, **not tried in podman yet**) also mounts two files of the stack, read-only: its pretend browser as `/usr/local/bin/xdg-open`, because
 Shale signs in to Matrix through the browser and the fence has none, and its CA over the system's bundle (`/etc/ssl/certs/ca-certificates.crt`), because the
@@ -85,7 +85,7 @@ no ssh-agent. The home folder, a dot folder of it and system folders cannot be m
 or `SHALE=FILE` picks the binary. `--config FILE` seeds the profile with a settings file (DEV-101): the file is mounted
 read-only at `/seed/config.toml`, the container copies it to `$XDG_CONFIG_HOME/shale/config.toml` (mode `0600`) before the
 program starts, and `SHALE_KEEP_CONFIG=1` tells the program (a `--keys` script run only) to read and write that file; without
-`--config` a script run keeps no settings file. `--secrets FILE` seeds the pretend keyring of the profile (DEV-173): the file is mounted
+`--config` a script run keeps no settings file. `--secrets FILE` seeds the pretend keyring of the profile (DEV-222): the file is mounted
 read-only at `/seed/secrets`, and the container runs `/usr/local/bin/seed-secrets` on it (`tests/ui-env/seed-secrets`, in the image) before the program starts.
 A line is `application|server|user|value` (the three attributes `src/secrets/secret_tool.rs` asks the keyring for; the value is the rest of the line; empty lines
 and lines starting with `#` are skipped); the script calls the pretend `secret-tool store` with the value on its standard input, so it is on no command line, and a
@@ -111,7 +111,7 @@ reproducible to the byte, and two builds weeks apart may carry another Mesa. Kee
 from the guide's pictures (`docs/screenshots/regen.sh` does not use the container, DEV-007). The run itself
 has no network.
 
-### ffmpeg and fonts in the image (DEV-173, #1347)
+### ffmpeg and fonts in the image (DEV-222, #1347)
 
 Shale encodes the video of a recording by starting the system's `ffmpeg`, so the image has the Arch package `ffmpeg` (a recording in the fence needs nothing of the host
 but the container engine; the image tag is made from the Containerfile, so this change builds the image once). The pictures of a fenced take match those of a take
@@ -128,7 +128,7 @@ WenQuanYi Micro Hei) for such a recipe, or put the font into the vault (`fonts/`
 fallback of missing glyphs, so no further package is needed for the default look. The sizes of the Mesa software renderer (llvmpipe) are the ones a host without a
 graphics driver draws; a host with a driver may anti-alias a pixel differently, so compare takes only within the fence or only on the host.
 
-### Recording in the fence (DEV-173, DEV-174)
+### Recording in the fence (DEV-222, DEV-174)
 
 `scripts/guide-video.sh` runs a recipe of `docs/screenshots/videos.conf` through `ui-env.sh run` when it says `fence = yes` (or names `stacks`): the same arguments of
 `shale` (`--record`, `--events`, `--result` ... with the take's folder mounted at `/out` and nothing else of the host's folders: not the home folder, not the review folder), the same take
@@ -160,3 +160,14 @@ more than 100). The image tag is made from the Containerfile, so this change bui
 fresh profile, the seeding of secrets, the stack table) and `cargo test --test guide_video_scripts` (a recipe in the fence, with a stand-in for this script). The podman tests are the suite `ui_env`: `cargo test --test ui_env_script -- --ignored ui_env`
 The ignored tests share one network and must run with `--test-threads=1`, as the env suite does
 (`.forgejo/scripts/env-tests.sh` runs it when these files change; `scripts/land.sh` calls that).
+
+## Scenarios that need a display
+
+Two scripts start an Xvfb inside the fence (`ui-env.sh run --no-display`) and drive a real window of Shale; each has a test in `tests/ui_env_script.rs` that parses it (no podman) and an
+ignored `ui_env_` test that runs it (the suite `ui_env`):
+
+- `session-end-x11.sh`: the X server goes away under a running Shale, and the typed text must be saved (DATA-029).
+- `start-again-x11.sh`: "Start again" after a crash while the old Shale still holds the instance lock. The script holds `<data folder>/shale/instance.lock` from outside with `flock -F`
+  (the kind of lock Shale takes), starts Shale as the crash window does (`--restarted --after-crash unknown`, as a script run with `SHALE_SCRIPT_INSTANCE=1` and a picture, which ends by
+  itself), waits for the line `shale: waiting for the old Shale to end`, lets the lock go, and Shale must reach its steps, make its picture and end with 0 (CRASH-007). It fails without
+  the new start of the program after the wait, because winit allows one event loop per process.

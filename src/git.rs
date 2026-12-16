@@ -6,8 +6,8 @@
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
-use std::time::{Duration, Instant};
+use std::sync::{Mutex, PoisonError};
+use std::time::Duration;
 
 use crate::sandbox::Policy;
 
@@ -120,6 +120,8 @@ impl Git {
             None => {}
         }
         c.args(hardening(args.first().is_some_and(|a| *a == "lfs") && args.get(1).is_some_and(|a| *a == "install"), &pins));
+        // SYNC-142: git is told what the disk of the vault does with names that differ only in case, whatever the repository's own configuration says
+        c.args(same_name::core_ignorecase(dir));
         c.arg("-C").arg(dir);
         // hidden git-lfs (tests): `git lfs …` becomes an unknown git command, which fails everywhere
         #[cfg(test)]
@@ -460,9 +462,9 @@ pub fn hide_passwords(text: &str) -> String {
     out
 }
 
-/// A user name in a web address that is a secret token (`https://ghp_…@github.com/…`): the usual
+/// A user name in a web address that is a secret token (`https://ghp_…@github.com/…`), or any word of a text (the forge composer, FRG-016): the usual
 /// prefixes of the big hosts, or a long run of letters and digits (SEC-031).
-fn looks_like_token(user: &str) -> bool {
+pub fn looks_like_token(user: &str) -> bool {
     let lower = user.to_ascii_lowercase();
     ["ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_", "glpat-", "gldt-", "glptt-"].iter().any(|p| lower.starts_with(p))
         || (user.len() >= 32 && user.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') && user.chars().any(|c| c.is_ascii_digit()) && user.chars().any(|c| c.is_ascii_alphabetic()))
@@ -556,112 +558,19 @@ impl Options {
     }
 }
 
-/// The lock on the vault's working tree. The sync holds it while git changes files; the window
-/// holds it while it writes notes, so a save never lands inside a merge (SYNC-013). The guard
-/// owns its handle, so a window function can keep it across `&mut self` calls.
-#[derive(Clone, Default)]
-pub struct TreeLock(Arc<(Mutex<TreeState>, Condvar)>);
-
-/// What the mutex of a [`TreeLock`] guards: whether the tree is held, and the call that a waiter left to be told when it is let go.
-#[derive(Default)]
-struct TreeState {
-    held: bool,
-    wake: Option<Box<dyn FnOnce() + Send>>,
-}
-
-/// Releases the lock when dropped, also when the holder panics.
-pub struct TreeGuard(TreeLock);
-
-impl TreeLock {
-    fn state(&self) -> MutexGuard<'_, TreeState> {
-        // the state is only ever flipped or replaced whole, so a poisoned mutex still holds a true answer
-        self.0 .0.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    /// The lock if it is free right now (the window never blocks on it).
-    pub fn try_hold(&self) -> Option<TreeGuard> {
-        let mut state = self.state();
-        if state.held {
-            return None;
-        }
-        state.held = true;
-        Some(TreeGuard(self.clone()))
-    }
-
-    /// The lock if it is free right now; if not, `wake` is kept (a later one replaces it) and called once, by the thread that
-    /// lets the lock go, with the mutex free again (#1364). Taking the lock and keeping `wake` happen under one lock of the
-    /// mutex, so a release between the check and the keeping is never missed: the lock is then simply taken.
-    pub fn try_hold_or_wake(&self, wake: impl FnOnce() + Send + 'static) -> Option<TreeGuard> {
-        let mut state = self.state();
-        if state.held {
-            state.wake = Some(Box::new(wake));
-            return None;
-        }
-        state.held = true;
-        Some(TreeGuard(self.clone()))
-    }
-
-    /// Whether somebody has the lock right now: for work that can wait for a better time. It says nothing about the next moment, so what
-    /// changes files still takes the lock.
-    pub fn is_held(&self) -> bool {
-        self.state().held
-    }
-
-    /// Whether the next release calls a wake that was kept.
-    #[cfg(test)]
-    pub(crate) fn wakes_on_release(&self) -> bool {
-        self.state().wake.is_some()
-    }
-
-    /// Wait for the lock for at most `limit`.
-    pub fn hold_for(&self, limit: Duration) -> Option<TreeGuard> {
-        let end = Instant::now() + limit;
-        let mut state = self.state();
-        while state.held {
-            let left = end.saturating_duration_since(Instant::now());
-            if left.is_zero() {
-                return None;
-            }
-            state = self.0 .1.wait_timeout(state, left).unwrap_or_else(PoisonError::into_inner).0;
-        }
-        state.held = true;
-        Some(TreeGuard(self.clone()))
-    }
-
-    /// Wait as long as it takes (the sync job, which has no window to keep alive).
-    pub fn hold(&self) -> TreeGuard {
-        loop {
-            if let Some(g) = self.hold_for(Duration::from_secs(3600)) {
-                return g;
-            }
-        }
-    }
-}
-
-impl Drop for TreeGuard {
-    fn drop(&mut self) {
-        let wake = {
-            let mut state = self.0.state();
-            state.held = false;
-            state.wake.take()
-        };
-        self.0 .0 .1.notify_all();
-        // with the mutex free: the call may take the lock itself
-        if let Some(wake) = wake {
-            wake();
-        }
-    }
-}
-
 /// `:(exclude,literal)path`: the pathspec that leaves one file out of an add.
 /// Whether git tracks something at or below `rel` (a vault-relative folder): `git ls-files -z -- :(literal)rel`. A failed call counts as tracked.
 pub(crate) fn tracks_below(git: &Git, vault: &Path, rel: &Path) -> bool {
-    let spec = OsString::from(format!(":(literal){}", crate::vault::rel_to_string(rel)));
+    let spec = names::literal(rel);
     match git.run(vault, &[OsStr::new("ls-files"), OsStr::new("-z"), OsStr::new("--"), spec.as_os_str()]) {
         Ok(o) => !o.ok || !o.stdout.is_empty(),
         Err(_) => true,
     }
 }
+
+/// The pathspecs of `git add -A --` for the whole vault without what belongs to one device only: the undo histories, what the
+/// personal-data check remembers, and the caches. These files hold paths of notes, people's names among them (SYNC-006, PPL-008).
+pub(crate) const WHOLE_VAULT: &[&str] = &[".", ":(exclude).shale/undo", ":(exclude).shale/personal-data.json", ":(exclude).shale/personal-scan.json", ":(exclude).shale/media-hashes.json"];
 
 /// The pathspecs of `git add` that leave out the hidden names of `shale-fsio` (`shale_fsio::HIDDEN_GLOBS`, DATA-021).
 pub(crate) fn temp_excludes() -> Vec<String> {
@@ -671,8 +580,16 @@ pub(crate) fn temp_excludes() -> Vec<String> {
 /// Before a commit takes the whole tree: a file or folder that an interrupted rename left under a hidden `.shale-case-*` name is given its
 /// name back. Without that it would be left out of the commit like any hidden name and look deleted to the sync, which would pass the
 /// deletion on to the other devices (DATA-021). A rename that may be running right now (the name is too young) stops the sync with an error;
-/// the next cycle finds it settled.
-pub(crate) fn settle_hidden_names(vault: &Path, tracked: &dyn Fn(&Path) -> bool) -> Result<(), String> {
+/// the next cycle finds it settled. It gives names back, so it is a write in the vault: the caller holds the lock on the vault's files and says so with
+/// `tree` (SYNC-146).
+pub(crate) fn settle_hidden_names(tree: &TreeGuard, vault: &Path, tracked: &dyn Fn(&Path) -> bool) -> Result<(), String> {
+    tree.covers(vault).map_err(|e| e.to_string())?;
+    settle_hidden_names_held(vault, tracked)
+}
+
+/// [`settle_hidden_names`] for a caller that holds the lock but has no guard to hand over: the first snapshot of a history (`history::snapshot_held`, reached from
+/// the window's saves of text files, which get their guard in the second phase of #1367).
+pub(crate) fn settle_hidden_names_held(vault: &Path, tracked: &dyn Fn(&Path) -> bool) -> Result<(), String> {
     let s = crate::vault::settle_hidden(vault, std::time::SystemTime::now());
     crate::device_local::tell(s.told);
     // a folder that cannot be read (the `lost+found` of a disk that holds only the vault) hides nothing git knows; one with tracked files below it
@@ -694,7 +611,7 @@ pub(crate) fn settle_hidden_names(vault: &Path, tracked: &dyn Fn(&Path) -> bool)
 }
 
 pub(crate) fn literal_exclude(rel: &Path) -> OsString {
-    OsString::from(format!(":(exclude,literal){}", crate::vault::rel_to_string(rel)))
+    names::exclude_literal(rel)
 }
 
 /// SYNC-005: never step into someone else's unfinished operation. The current branch's name.
@@ -737,26 +654,25 @@ pub(crate) fn identity(git: &Git, vault: &Path) -> Result<Vec<String>, String> {
 /// ones, vault-relative, data files included) that git tracks or may track is added and committed with the subject of the move, and nothing
 /// else (other staged changes stay as they are). What the ignore rules keep out of git (the addons folder is one rule, ZAM-011) is not in it. Returns
 /// the commit, None when the paths change nothing in git. The caller holds the tree lock; nothing is fetched or pushed.
-pub fn commit_move(git: &Git, vault: &Path, opts: &Options, paths: &[PathBuf]) -> Result<Option<String>, String> {
+pub fn commit_move(tree: &TreeGuard, git: &Git, vault: &Path, opts: &Options, paths: &[PathBuf]) -> Result<Option<String>, String> {
     if !is_repo(vault) || !known::is_trusted(vault) {
         return Err("The vault is no trusted git repository".into());
     }
     ensure_idle(git, vault)?;
     let ident = identity(git, vault)?;
-    settle_hidden_names(vault, &|rel| tracks_below(git, vault, rel))?;
+    settle_hidden_names(tree, vault, &|rel| tracks_below(git, vault, rel))?;
+    // SYNC-143: the names of a pair that this disk takes as one are never committed (the one file would be committed under both)
+    let pair_names = same_name::head_pair_names(git, vault)?;
     let all_specs = |keep: &dyn Fn(&Path) -> bool| -> Vec<OsString> {
-        paths
-            .iter()
-            .filter(|p| !p.as_os_str().is_empty() && !p.starts_with(".shale") && !p.components().any(|c| shale_fsio::is_hidden_name(&c.as_os_str().to_string_lossy())) && keep(p))
-            .map(|p| OsString::from(format!(":(literal){}", crate::vault::rel_to_string(p))))
-            .collect()
+        paths.iter().filter(|p| !p.as_os_str().is_empty() && !p.starts_with(".shale") && !p.components().any(|c| shale_fsio::is_hidden_name(&c.as_os_str().to_string_lossy())) && keep(p)).map(|p| names::literal(p)).collect()
     };
     // a path that is gone and that git never knew would make `git add` fail as a whole: only what is there or tracked is named
     let mut ls: Vec<OsString> = ["ls-files", "-z", "--"].iter().map(OsString::from).collect();
     ls.extend(all_specs(&|_| true));
     let ls: Vec<&OsStr> = ls.iter().map(OsString::as_os_str).collect();
-    let tracked: Vec<String> = if ls.len() > 3 { git.ok(vault, &ls)?.stdout.split(|b| *b == 0).filter(|s| !s.is_empty()).map(|s| String::from_utf8_lossy(s).into_owned()).collect() } else { vec![] };
-    let specs = all_specs(&|p| vault.join(p).symlink_metadata().is_ok() || tracked.contains(&crate::vault::rel_to_string(p)));
+    // (the names git lists are bytes and stay paths, #1475: a file whose name is not UTF-8 is added and committed under exactly its name)
+    let tracked: Vec<PathBuf> = if ls.len() > 3 { names::paths(&git.ok(vault, &ls)?.stdout)? } else { vec![] };
+    let specs = all_specs(&|p| vault.join(p).symlink_metadata().is_ok() || tracked.iter().any(|t| t == p));
     if specs.is_empty() {
         return Ok(None);
     }
@@ -769,8 +685,8 @@ pub fn commit_move(git: &Git, vault: &Path, opts: &Options, paths: &[PathBuf]) -
     diff.extend(specs.iter().cloned());
     let diff: Vec<&OsStr> = diff.iter().map(OsString::as_os_str).collect();
     let staged = git.ok(vault, &diff)?;
-    let names: Vec<OsString> = staged.stdout.split(|b| *b == 0).filter(|s| !s.is_empty()).map(|s| OsString::from(format!(":(literal){}", String::from_utf8_lossy(s)))).collect();
-    if names.is_empty() {
+    let staged_specs: Vec<OsString> = names::paths(&staged.stdout)?.iter().filter(|p| !pair_names.contains(p)).map(|p| names::literal(p)).collect();
+    if staged_specs.is_empty() {
         return Ok(None);
     }
     let msg = opts.message(crate::addons::migrate::COMMIT_SUBJECT, history::Reason::Move);
@@ -778,7 +694,7 @@ pub fn commit_move(git: &Git, vault: &Path, opts: &Options, paths: &[PathBuf]) -
     args.extend(["commit", "--quiet", "-m"].iter().map(OsString::from));
     args.push(OsString::from(msg));
     args.push(OsString::from("--"));
-    args.extend(names);
+    args.extend(staged_specs);
     let args: Vec<&OsStr> = args.iter().map(OsString::as_os_str).collect();
     git.ok(vault, &args)?;
     rev(git, vault, "HEAD")
@@ -802,23 +718,40 @@ pub fn conflict_name(path: &Path, stamp: &str, taken: impl Fn(&Path) -> bool) ->
     numbered_name(path, &format!("conflict {stamp}"), taken)
 }
 
-/// `dir/Name (label).md`, then `Name (label 2).md` while the name is taken.
+/// `dir/Name (label).md`, then `Name (label 2).md` while the name is taken. The name is read as text, so a name that is not UTF-8 shows U+FFFD in the copy
+/// (the conflict copies of SYNC-140 keep exactly that). [`numbered_name_exact`] keeps the bytes.
 pub(crate) fn numbered_name(path: &Path, label: &str, taken: impl Fn(&Path) -> bool) -> PathBuf {
-    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let (stem, ext) = if name.to_ascii_lowercase().ends_with(".excalidraw.md") {
-        let i = name.len() - ".excalidraw.md".len();
-        (name[..i].to_string(), name[i..].to_string())
+    numbered(path, label, taken, false)
+}
+
+/// [`numbered_name`] that keeps the bytes of the name: a copy of `caf\xe9.md` is `caf\xe9 (label).md`, never a name with U+FFFD that the original did not
+/// have (a restored note, #1484, SYNC-144). The folder is the path's own in both.
+pub(crate) fn numbered_name_exact(path: &Path, label: &str, taken: impl Fn(&Path) -> bool) -> PathBuf {
+    numbered(path, label, taken, true)
+}
+
+fn numbered(path: &Path, label: &str, taken: impl Fn(&Path) -> bool, exact: bool) -> PathBuf {
+    let name: Vec<u8> = match path.file_name() {
+        Some(n) if exact => names::raw_bytes(Path::new(n)),
+        Some(n) => n.to_string_lossy().into_owned().into_bytes(),
+        None => vec![],
+    };
+    let (stem, ext) = if name.to_ascii_lowercase().ends_with(b".excalidraw.md") {
+        name.split_at(name.len() - ".excalidraw.md".len())
     } else {
-        match name.rfind('.') {
-            Some(i) if i > 0 => (name[..i].to_string(), name[i..].to_string()),
-            _ => (name.clone(), String::new()),
+        match name.iter().rposition(|b| *b == b'.') {
+            Some(i) if i > 0 => name.split_at(i),
+            _ => name.split_at(name.len()),
         }
     };
     let dir = path.parent().unwrap_or(Path::new(""));
     let mut n = 1;
     loop {
         let num = if n == 1 { String::new() } else { format!(" {n}") };
-        let p = dir.join(format!("{stem} ({label}{num}){ext}"));
+        let mut bytes = stem.to_vec();
+        bytes.extend(format!(" ({label}{num})").bytes());
+        bytes.extend_from_slice(ext);
+        let p = dir.join(names::os_string(bytes));
         if !taken(&p) {
             return p;
         }
@@ -873,11 +806,15 @@ pub mod install_ui;
 pub mod known;
 pub mod lfs;
 pub mod managed;
+pub mod names;
 pub mod purge;
+pub mod same_name;
 pub mod scan;
 pub mod sources;
 pub mod status;
 pub mod taken_in;
+mod tree_lock;
+pub use tree_lock::{TreeGuard, TreeLock};
 
 /// Marks a `Git` whose `git lfs …` calls fail (see `hide_lfs`).
 #[cfg(test)]
@@ -935,6 +872,12 @@ mod install_ui_tests;
 mod known_tests;
 #[cfg(test)]
 mod managed_tests;
+#[cfg(all(test, target_os = "linux"))]
+mod non_utf8_tests;
+#[cfg(all(test, unix))]
+mod rewrite_race_tests;
+#[cfg(test)]
+mod same_name_tests;
 #[cfg(test)]
 mod scan_tests;
 #[cfg(test)]

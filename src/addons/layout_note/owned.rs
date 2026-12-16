@@ -67,22 +67,35 @@ pub fn parts_of(layout: &NoteLayout, e: &Existing) -> Vec<(String, String)> {
     out
 }
 
-/// What the note knows about its parts (OWN-017): the entries of its line; or, when the legacy hash of the note matches its owned text (or the host just stamped
-/// it, `trust`), every part as it is, because the hash proves that nobody edited it since Shale wrote it.
-pub fn stored(layout: &NoteLayout, e: Option<&Existing>, trust: bool) -> Vec<Entry> {
-    let Some(e) = e else { return vec![] };
-    let proven = trust || (layout.hash().is_some() && e.hash.as_deref() == Some(fingerprint(&owned_text(layout, e)).as_str()));
-    if proven {
-        return entries_of(&parts_of(layout, e));
-    }
-    match &e.state {
-        State::Entries(v) => v.clone(),
-        _ => vec![],
-    }
+/// Whether the legacy hash of the note matches its owned text: it proves that nobody edited the note since Shale wrote it (OWN-017 a).
+pub fn is_proven(layout: &NoteLayout, e: &Existing) -> bool {
+    layout.hash().is_some() && e.hash.as_deref() == Some(fingerprint(&owned_text(layout, e)).as_str())
 }
 
-fn get<'a>(stored: &'a [Entry], id: &str) -> Option<&'a str> {
-    stored.iter().find(|e| e.id == id).map(|e| e.value.as_str())
+/// What the note knows about its parts (OWN-017): the entries of its line; or, when the legacy hash of the note matches its owned text (or the host just stamped
+/// it, `trust`), every part as it is, because the hash proves that nobody edited it since Shale wrote it. An entry of the line that has the same id **and the same value**
+/// as the part as it is gives its source value (OWN-013, #1408): the proof says nothing against it.
+pub fn stored(layout: &NoteLayout, e: Option<&Existing>, trust: bool) -> Vec<Entry> {
+    let Some(e) = e else { return vec![] };
+    let line: &[Entry] = match &e.state {
+        State::Entries(v) => v.as_slice(),
+        _ => &[],
+    };
+    if trust || is_proven(layout, e) {
+        return entries_of(&parts_of(layout, e))
+            .into_iter()
+            .map(|mut en| {
+                en.source = line.iter().find(|l| l.id == en.id && l.value == en.value).and_then(|l| l.source.clone());
+                en
+            })
+            .collect();
+    }
+    line.to_vec()
+}
+
+/// The entry of a part among the entries `stored` made.
+pub fn entry<'a>(stored: &'a [Entry], id: &str) -> Option<&'a Entry> {
+    stored.iter().find(|e| e.id == id)
 }
 
 /// The rules of the person's version in a layout note (OWN-009): a line that would start a section or end the owned part, or open an owned block, gets a backslash.
@@ -98,10 +111,10 @@ pub fn section_verdict(layout: &NoteLayout, proposal: &LayoutProposal, e: Option
     let x = e?.sections.iter().find(|x| x.id.as_deref() == Some(s.id.as_str()))?;
     let new = core(layout, &render_section(layout, x.n, s, proposal, &Resolved::default()));
     let hashed = core(layout, &x.text);
-    let odd = get(stored, &heading_part(&s.id)).is_some_and(|h| h != value(&heading_text(&x.text)));
+    let odd = entry(stored, &heading_part(&s.id)).is_some_and(|h| h.value != value(&heading_text(&x.text)));
     let (heading, shown) = x.text.split_once('\n').map_or((x.text.as_str(), ""), |(h, r)| (h, r));
     let cur = Current { body: &hashed, shown: Some(shown), heading: Some(heading), odd_heading: odd };
-    Some(with_rules(layout, |rules| decide(get(stored, &section_part(&s.id)), &cur, &new, &x.blocks, rules)))
+    Some(with_rules(layout, |rules| decide(entry(stored, &section_part(&s.id)), &cur, &new, &x.blocks, rules)))
 }
 
 /// The same for an anonymising run (`vault/retire`, replace mode): what is the same stays, what differs is replaced, and no version of the person's is kept, because the
@@ -117,7 +130,7 @@ pub fn title_verdict(layout: &NoteLayout, title: &str, e: Option<&Existing>, sto
     let e = e.filter(|e| !e.title.is_empty())?;
     let new = format!("# {title}");
     let cur = Current { body: &e.title, shown: Some(""), heading: Some(&e.title), odd_heading: false };
-    Some(with_rules(layout, |rules| decide(get(stored, TITLE), &cur, &new, &e.title_blocks, rules)))
+    Some(with_rules(layout, |rules| decide(entry(stored, TITLE), &cur, &new, &e.title_blocks, rules)))
 }
 
 /// The entries of a generated front matter: the key and its lines (a line that does not start with a blank, a dash or a hash and holds a colon starts one).
@@ -153,7 +166,7 @@ pub fn field_verdicts(layout: &NoteLayout, front: &str, e: Option<&Existing>, st
         let shown = en.lines.join("\n");
         let there: Vec<String> = e.head_blocks.iter().filter_map(|b| field_block(b)).filter(|(k, _)| *k == key).map(|(_, v)| v).collect();
         let cur = Current { body: &cur_text, shown: Some(&shown), heading: None, odd_heading: false };
-        let d = with_rules(layout, |rules| decide(get(stored, &field_part(&key)), &cur, &new, &there, rules));
+        let d = with_rules(layout, |rules| decide(entry(stored, &field_part(&key)), &cur, &new, &there, rules));
         let block = match &d {
             Decision::Replace { block: Some(b), .. } => Some(format!("```yaml\n{b}\n```")),
             _ => None,
@@ -172,7 +185,7 @@ pub fn field_verdicts(layout: &NoteLayout, front: &str, e: Option<&Existing>, st
         let shown = en.lines.join("\n");
         let there: Vec<String> = e.head_blocks.iter().filter_map(|b| field_block(b)).filter(|(k, _)| *k == key).map(|(_, v)| v).collect();
         let cur = Current { body: &cur_text, shown: Some(&shown), heading: None, odd_heading: false };
-        let d = with_rules(layout, |rules| decide(get(stored, &field_part(&key)), &cur, &new, &there, rules));
+        let d = with_rules(layout, |rules| decide(entry(stored, &field_part(&key)), &cur, &new, &there, rules));
         let block = match &d {
             Decision::Replace { block: Some(b), .. } => Some(format!("```yaml\n{b}\n```")),
             _ => None,
@@ -180,6 +193,12 @@ pub fn field_verdicts(layout: &NoteLayout, front: &str, e: Option<&Existing>, st
         out.push((key, d, block));
     }
     out
+}
+
+/// Whether a field stays as the note has it after this decision (OWN-009): when the source says nothing new, and also when it only forgets a source value (an `Adopt` of a field
+/// that has a value), because its text may be the person's; only an `Adopt` of a field with no value is known to hold what the source gives.
+pub fn field_stays(stored: &[Entry], key: &str, d: &Decision) -> bool {
+    matches!(d, Decision::Keep) || (matches!(d, Decision::Adopt { .. }) && entry(stored, &field_part(key)).is_some())
 }
 
 /// `front` with the lines of these keys as the note has them.

@@ -12,6 +12,7 @@
 
 use crate::error::{internal, invalid};
 use crate::host::Host;
+use crate::long;
 use serde_json::{json, Value};
 use shale_source_protocol::framing::{FrameError, Id, Message, RpcError, INTERNAL_ERROR, METHOD_NOT_FOUND, NO_COMMON_VERSION};
 use shale_source_protocol::transport::Endpoint;
@@ -120,7 +121,12 @@ impl Host for Session<'_> {
     fn call(&mut self, method: &str, params: Value) -> Result<Value, RpcError> {
         let id = self.state.next_id;
         self.state.next_id += 1;
-        self.wire.send(&Message::request(id, method, params)).map_err(internal)?;
+        let request = Message::request(id, method, params);
+        // a request that is too long fails alone, with its method and size, and the run goes on (EXT-202)
+        match self.wire.send(&request) {
+            Err(FrameError::TooLong) => return Err(long::request_not_sent(method, &request)),
+            sent => sent.map_err(internal)?,
+        }
         loop {
             match self.wire.recv() {
                 Ok(Some(Message::Response(r))) if r.id == Id::Number(id) => return r.outcome,
@@ -129,7 +135,8 @@ impl Host for Session<'_> {
                         Ok(v) => Message::ok(r.id, v),
                         Err(e) => Message::err(r.id, e),
                     };
-                    self.wire.send(&reply).map_err(internal)?;
+                    let wire = &mut *self.wire;
+                    long::send_answer(&mut |m| wire.send(m), &reply).map_err(internal)?;
                 }
                 Ok(Some(_)) => {}
                 Ok(None) => {
@@ -147,8 +154,12 @@ impl Host for Session<'_> {
     }
 
     fn notify(&mut self, method: &str, params: Value) {
-        if self.wire.send(&Message::notification(method, params)).is_err() {
-            self.closed = true;
+        let message = Message::notification(method, params);
+        match self.wire.send(&message) {
+            Ok(()) => {}
+            // one line too long is dropped and said; only an I/O error means the host is gone (EXT-202)
+            Err(FrameError::TooLong) => long::note_dropped(&message),
+            Err(_) => self.closed = true,
         }
     }
 
@@ -187,7 +198,7 @@ pub fn serve(wire: &mut impl Wire, addon: &mut impl Addon) -> Result<(), FrameEr
                     Ok(v) => Message::ok(r.id, v),
                     Err(e) => Message::err(r.id, e),
                 };
-                wire.send(&reply)?;
+                long::send_answer(&mut |m| wire.send(m), &reply)?;
             }
             Ok(Some(Message::Notification(n))) => addon.notification(&n.method, n.params),
             Ok(Some(Message::Response(_))) => {}

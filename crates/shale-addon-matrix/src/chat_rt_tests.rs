@@ -31,3 +31,17 @@ fn ext_285_the_other_states_keep_their_words() {
     assert_eq!(sync_state(&SyncServiceState::Offline, &failed(), None), SyncState::Error("the server cannot be reached; trying again".into()));
     assert_eq!(sync_state(&SyncServiceState::Idle, &ListState::Init, None), SyncState::Offline);
 }
+
+// spec: EXT-165, #1532
+#[test]
+fn ext_165_an_outcome_carries_the_number_of_its_command_and_one_without_a_number_is_bare() {
+    // to fail: return `update` unchanged for `Some(_)` in `numbered`
+    use crate::chat_rt::numbered;
+    use crate::model::ChatUpdate;
+    let queued = || ChatUpdate::Queued { room: "!r:x".into() };
+    assert_eq!(format!("{:?}", numbered(None, queued())), format!("{:?}", queued()));
+    match numbered(Some(9), queued()) {
+        ChatUpdate::Outcome { connection, update } => assert_eq!((connection, format!("{update:?}")), (9, format!("{:?}", queued()))),
+        other => panic!("{other:?}"),
+    }
+}

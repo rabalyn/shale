@@ -79,11 +79,14 @@ impl ShaleApp {
     }
 
     /// The note `to` was just moved into an own address book: it becomes a person note, with the keys of the contact card empty
-    /// and `created:` from its old date prefix when it has none (PPL-024, [`people::as_person`]). One undo step of the note when it is open.
-    pub(super) fn make_person_note(&mut self, to: &Path, created: Option<&str>) {
+    /// and `created:` from its old date prefix when it has none (PPL-024, [`people::as_person`]). One undo step of the note when it is open. The caller holds the
+    /// lock on the vault's files (`tree`): the move and the person note are one hold (SYNC-145).
+    pub(super) fn make_person_note(&mut self, tree: &crate::git::TreeGuard, to: &Path, created: Option<&str>) {
         let shown = self.notes.get(to).map(|d| d.text.clone()).or_else(|| self.vault.as_ref().and_then(|v| v.notes.get(to).map(|n| n.text.clone())));
         let Some(shown) = shown else { return };
         let created = created.map(str::to_string);
-        self.edit_note_text(to, &shown, |text| Some(people::as_person(text, created.as_deref())));
+        if let Err(why) = self.edit_note_text_held(tree, to, &shown, |text| Some(people::as_person(text, created.as_deref()))) {
+            self.toast(why);
+        }
     }
 }
