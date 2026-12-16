@@ -1011,3 +1011,5 @@ settings-file-start-left-alone = Änderungen im Einstellungsfenster werden nicht
 paste-tree-busy = Es wurde nichts eingefügt: Die Dateien des Vaults sind gerade von einer Synchronisierung oder einem Speichern in Benutzung, daher wurde keine Datei kopiert und die Notiz ist unverändert. Füge gleich noch einmal ein
 mail-tree-busy = Der Anhang wurde nicht gespeichert: Die Dateien des Vaults sind gerade von einer Synchronisierung oder einem Speichern in Benutzung. Die Mail bleibt offen; versuche es gleich noch einmal
 paperless-tree-busy = Paperless: Die Datei ist angekommen, aber die Dateien des Vaults sind gerade von einer Synchronisierung oder einem Speichern in Benutzung. Sie wird aufbewahrt und in den Vault gelegt, sobald sie frei sind
+clip-tree-busy = Die Dateien des Vaults sind gerade von einer Synchronisierung oder einem Speichern in Benutzung, daher warten die gespeicherten Webseiten und werden importiert, sobald sie frei sind
+import-tree-busy = Es wurde nichts importiert: Die Dateien des Vaults sind gerade von einer Synchronisierung oder einem Speichern in Benutzung. Deine Auswahl bleibt erhalten; drücke gleich noch einmal auf Importieren

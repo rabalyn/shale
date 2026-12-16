@@ -1012,3 +1012,5 @@ settings-file-start-left-alone = Changes made in the settings window are not sav
 paste-tree-busy = Nothing was pasted: the vault's files are in use by a sync or a save, so no file was copied and the note is unchanged. Paste again in a moment
 mail-tree-busy = The attachment was not saved: the vault's files are in use by a sync or a save. The mail is still open; try again in a moment
 paperless-tree-busy = Paperless: the file has arrived, but the vault's files are in use by a sync or a save. It is kept and saved into the vault as soon as they are free
+clip-tree-busy = the vault's files are in use by a sync or a save, so the saved web pages wait and are imported when they are free
+import-tree-busy = Nothing was imported: the vault's files are in use by a sync or a save. Your choices are kept; press Import again in a moment

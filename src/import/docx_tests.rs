@@ -410,7 +410,10 @@ fn pandoc_runs_in_the_folder_of_the_pictures_and_the_folder_is_renamed_into_plac
     assert_eq!(p.original.as_deref(), Some(Path::new("z_media/2026/11/import_docx_My-Report/My Report.docx")));
     assert_eq!(p.text, "## Fake\n\n![[z_media/2026/11/import_docx_My-Report/media/image1.png]]\n", "the filter gets the vault path of the final folder");
     assert!(!root.join("z_media/2026/11/import_docx_My-Report").exists(), "nothing in its place before the commit");
-    p.commit(&root).unwrap();
+    let tree = crate::git::TreeLock::for_vault(&root).hold();
+    let placed = p.commit(&tree, &root).unwrap();
+    drop(tree);
+    assert_eq!(placed.folder.as_deref(), p.folder.as_deref(), "the month folder is the same as it was worked out");
     assert_eq!(std::fs::read(root.join("z_media/2026/11/import_docx_My-Report/media/image1.png")).unwrap(), b"PNG");
     assert_eq!(std::fs::read(root.join("z_media/2026/11/import_docx_My-Report/My Report.docx")).unwrap(), b"PK fake docx");
     let left: Vec<String> = std::fs::read_dir(root.join("z_media/2026/11")).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
@@ -425,6 +428,74 @@ fn pandoc_runs_in_the_folder_of_the_pictures_and_the_folder_is_renamed_into_plac
     drop((p2, p3));
     let left: Vec<String> = std::fs::read_dir(root.join("z_media/2026/11")).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
     assert_eq!(left, vec!["import_docx_My-Report"], "{left:?}");
+}
+
+/// The names directly below `dir`, sorted.
+fn names_below(dir: &Path) -> Vec<String> {
+    let mut v: Vec<String> = std::fs::read_dir(dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+    v.sort();
+    v
+}
+
+// spec: SYNC-148, IMP-038
+#[cfg(unix)]
+#[test]
+fn sync_148_the_conversion_makes_nothing_in_the_vault_and_the_commit_works_the_folder_out_under_the_lock() {
+    let dir = temp_dir("fake-late");
+    let root = temp_dir("fake-late-vault");
+    let pandoc = fake::script(&dir, "pandoc", fake::WRITES_A_PICTURE);
+    let docx = fake::word_file(&dir, "My Report.docx");
+    let cancel = AtomicBool::new(false);
+    // the break: make the temporary folder below `month_abs` again in `prepare`
+    let p = docx::prepare(&convert(&pandoc, &docx, &root, true, docx::TIMEOUT, &cancel), &mut HashSet::new()).unwrap();
+    let p2 = docx::prepare(&convert(&pandoc, &docx, &root, false, docx::TIMEOUT, &cancel), &mut HashSet::new()).unwrap();
+    assert_eq!(names_below(&root), Vec::<String>::new(), "no folder, not even a hidden one, in the vault while pandoc has run");
+    // the media folder is set to another place before the commit: the folder is worked out again under the lock and the paths follow
+    std::fs::create_dir_all(root.join(".shale")).unwrap();
+    std::fs::write(root.join(".shale/settings.json"), r#"{"media": {"folder": "Word", "dated": false}}"#).unwrap();
+    let tree = crate::git::TreeLock::for_vault(&root).hold();
+    let placed = p.commit(&tree, &root).unwrap();
+    drop(tree);
+    assert_eq!(placed.folder.as_deref(), Some(Path::new("Word/import_docx_My-Report")));
+    assert_eq!(placed.original.as_deref(), Some(Path::new("Word/import_docx_My-Report/My Report.docx")));
+    assert!(placed.text.contains("![[Word/import_docx_My-Report/media/image1.png]]"), "{}", placed.text);
+    assert_eq!(std::fs::read(root.join("Word/import_docx_My-Report/media/image1.png")).unwrap(), b"PNG");
+    assert!(!root.join("z_media").exists(), "nothing was made at the old place");
+    // the second result was made for the same name: the folder of that name is there now, so it gets the next free name
+    let tree = crate::git::TreeLock::for_vault(&root).hold();
+    let placed2 = p2.commit(&tree, &root).unwrap();
+    assert_eq!(placed2.folder.as_deref(), Some(Path::new("Word/import_docx_My-Report-2")));
+    assert!(placed2.text.contains("![[Word/import_docx_My-Report-2/media/image1.png]]"), "{}", placed2.text);
+    // the guard of another vault is no proof for this one
+    let other = temp_dir("fake-late-other");
+    let p3 = docx::prepare(&convert(&pandoc, &docx, &root, false, docx::TIMEOUT, &cancel), &mut HashSet::new()).unwrap();
+    let wrong = crate::git::TreeLock::for_vault(&other).hold();
+    assert!(p3.commit(&wrong, &root).is_err());
+    assert_eq!(names_below(&root.join("Word")), vec!["import_docx_My-Report", "import_docx_My-Report-2"]);
+}
+
+// spec: SYNC-148, IMP-035
+#[cfg(unix)]
+#[test]
+fn sync_148_a_word_import_while_the_files_are_busy_makes_nothing_and_says_so() {
+    let dir = temp_dir("fake-busy");
+    let root = temp_dir("fake-busy-vault");
+    let pandoc = fake::script(&dir, "pandoc", fake::WRITES_A_PICTURE);
+    let docx = fake::word_file(&dir, "My Report.docx");
+    let mut vault = Vault::open(&root).unwrap();
+    let before = names_below(&root);
+    let item = docx::docx_item(docx, Some(pandoc));
+    let lock = crate::git::TreeLock::for_vault(&root);
+    let held = lock.hold();
+    // the break: take the `try_hold` out of `import_item` and commit without the lock
+    let e = docx::import_item(&mut vault, &item, &Options::default()).unwrap_err();
+    assert_eq!(e, crate::i18n::tr("import-tree-busy"));
+    assert_eq!(names_below(&root), before, "no folder and no note");
+    assert_eq!(lock.waits(), 0, "nothing waited for the lock");
+    drop(held);
+    docx::import_item(&mut vault, &item, &Options::default()).unwrap();
+    assert!(!lock.is_held(), "the lock is let go");
+    assert!(root.join("z_media").exists());
 }
 
 // spec: VAULT-053, IMP-038
@@ -442,7 +513,9 @@ fn vault_053_the_import_folder_of_a_word_file_is_in_the_media_folder_of_the_vaul
         let p = docx::prepare(&convert(&pandoc, &docx, &root, true, docx::TIMEOUT, &cancel), &mut HashSet::new()).unwrap();
         let folder = Path::new(want).join("import_docx_My-Report");
         assert_eq!(p.folder.as_deref(), Some(folder.as_path()), "{setting}");
-        p.commit(&root).unwrap();
+        let tree = crate::git::TreeLock::for_vault(&root).hold();
+        p.commit(&tree, &root).unwrap();
+        drop(tree);
         assert!(root.join(&folder).join("My Report.docx").is_file());
         std::fs::remove_dir_all(root.join("Word")).unwrap();
     }

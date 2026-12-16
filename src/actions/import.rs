@@ -83,6 +83,7 @@ pub fn files(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
         other_books: books,
         header_list: cfg.import_header_list,
         cut: import::mail_segments::TextCut { skip_signatures: cfg.import_skip_signatures, leave_out_quoted: cfg.import_leave_out_quoted },
+        tree: None,
     };
     let done = import::import(&mut vault, &todo_items, &opts);
     drop(lock);

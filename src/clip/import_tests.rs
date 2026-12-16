@@ -196,12 +196,35 @@ fn clip_009_every_file_of_the_spool_becomes_a_note_and_the_spool_is_empty_after(
     let vault = dir.path().join("vault");
     fs::create_dir(&vault).unwrap();
     let spool = spool_with(dir.path(), &[message("One", "<p>1</p>", json!({})), message("Two", "<p>2</p>", json!({"images": [{"src": "https://e.org/1.png", "mime": "image/png", "data": png(5)}]}))]);
-    let report = import_spool(&spool, &|| Some(target(&vault, false)), NOW);
+    let report = import_spool(&spool, &|| Some(target(&vault, false)), NOW, &std::sync::atomic::AtomicBool::new(false));
     assert_eq!(report.imported.len(), 2);
     assert!(report.quarantined.is_empty() && report.for_dialog.is_empty() && report.waiting.is_none() && report.requests.is_empty());
     assert!(files(&spool).is_empty());
     assert_eq!(files(&vault.join(notes_of("Clips"))).len(), 2);
     assert_eq!(report.imported.iter().map(|w| w.images.len()).sum::<usize>(), 1);
+}
+
+// spec: SYNC-148, CLIP-009
+#[test]
+fn sync_148_a_clip_waits_in_the_spool_while_the_files_of_its_vault_are_busy_and_is_written_once_when_they_are_free() {
+    let dir = TestDir::new("clip-spool-busy");
+    let vault = dir.path().join("vault");
+    fs::create_dir(&vault).unwrap();
+    let spool = spool_with(dir.path(), &[message("One", "<p>1</p>", json!({}))]);
+    let lock = crate::git::TreeLock::for_vault(&crate::known_vaults::canonical(&vault));
+    let held = lock.hold();
+    // the job is told to stop at once, as when the program ends: it gives up the wait
+    // the break: write the clip without `hold_in_steps` in `import_spool`
+    let report = import_spool(&spool, &|| Some(target(&vault, false)), NOW, &std::sync::atomic::AtomicBool::new(true));
+    assert!(report.imported.is_empty() && report.waiting.is_some(), "{:?}", report.waiting);
+    assert_eq!(files(&spool).len(), 1, "the clip stays in the spool");
+    assert!(!vault.join(notes_of("Clips")).exists(), "no folder was made");
+    drop(held);
+    let report = import_spool(&spool, &|| Some(target(&vault, false)), NOW, &std::sync::atomic::AtomicBool::new(false));
+    assert_eq!(report.imported.len(), 1);
+    assert!(files(&spool).is_empty());
+    assert_eq!(files(&vault.join(notes_of("Clips"))).len(), 1, "written once");
+    assert!(!lock.is_held(), "the lock is let go");
 }
 
 // spec: CLIP-009
@@ -212,12 +235,12 @@ fn clip_009_the_setting_and_the_action_decide_whether_a_clip_waits_for_the_dialo
     fs::create_dir(&vault).unwrap();
     let spool = spool_with(dir.path(), &[message("Save", "<p>1</p>", json!({"action": "save"})), message("Dialog", "<p>2</p>", json!({"action": "dialog"}))]);
     // the setting is off: save is written at once, dialog still waits
-    let report = import_spool(&spool, &|| Some(target(&vault, false)), NOW);
+    let report = import_spool(&spool, &|| Some(target(&vault, false)), NOW, &std::sync::atomic::AtomicBool::new(false));
     assert_eq!((report.imported.len(), report.for_dialog.len()), (1, 1));
     assert_eq!(report.for_dialog[0].clip.title, "Dialog");
     assert_eq!(files(&spool).len(), 1, "a clip for the dialog stays in the spool until it is confirmed");
     // the setting is on: both wait, nothing is written
-    let again = import_spool(&spool, &|| Some(target(&vault, true)), NOW);
+    let again = import_spool(&spool, &|| Some(target(&vault, true)), NOW, &std::sync::atomic::AtomicBool::new(false));
     assert_eq!((again.imported.len(), again.for_dialog.len()), (0, 1));
     assert_eq!(files(&vault.join(notes_of("Clips"))).len(), 1);
 }
@@ -239,7 +262,7 @@ fn clip_010_a_bad_file_is_quarantined_and_never_blocks_the_good_ones() {
             fs::set_permissions(f, fs::Permissions::from_mode(0o600)).unwrap();
         }
     }
-    let report = import_spool(&spool, &|| Some(target(&vault, false)), NOW);
+    let report = import_spool(&spool, &|| Some(target(&vault, false)), NOW, &std::sync::atomic::AtomicBool::new(false));
     assert_eq!((report.imported.len(), report.quarantined.len()), (1, 3));
     assert!(files(&spool).is_empty());
     let kept = files(&spool.join(QUARANTINE));
@@ -250,7 +273,7 @@ fn clip_010_a_bad_file_is_quarantined_and_never_blocks_the_good_ones() {
         assert_eq!(fs::metadata(f).unwrap().permissions().mode() & 0o777, 0o600);
     }
     // a second run does not read them again
-    assert_eq!(import_spool(&spool, &|| Some(target(&vault, false)), NOW), Default::default());
+    assert_eq!(import_spool(&spool, &|| Some(target(&vault, false)), NOW, &std::sync::atomic::AtomicBool::new(false)), Default::default());
     // a name that is taken is not overwritten
     fs::write(spool.join("0-garbage.json"), b"{").unwrap();
     quarantine(&spool, &spool.join("0-garbage.json")).unwrap();
@@ -263,14 +286,14 @@ fn clip_012_a_clip_that_cannot_land_stays_in_the_spool_and_lands_when_it_can() {
     let dir = TestDir::new("clip-waits");
     let vault = dir.path().join("vault");
     let spool = spool_with(dir.path(), &[message("Late", "<p>1</p>", json!({}))]);
-    let none = import_spool(&spool, &|| None, NOW);
+    let none = import_spool(&spool, &|| None, NOW, &std::sync::atomic::AtomicBool::new(false));
     assert!(none.waiting.is_some() && none.imported.is_empty());
-    let missing = import_spool(&spool, &|| Some(target(&vault, false)), NOW);
+    let missing = import_spool(&spool, &|| Some(target(&vault, false)), NOW, &std::sync::atomic::AtomicBool::new(false));
     assert!(missing.waiting.unwrap().contains("missing"));
     assert_eq!(files(&spool).len(), 1);
     assert!(!vault.exists());
     fs::create_dir(&vault).unwrap();
-    assert_eq!(import_spool(&spool, &|| Some(target(&vault, false)), NOW).imported.len(), 1);
+    assert_eq!(import_spool(&spool, &|| Some(target(&vault, false)), NOW, &std::sync::atomic::AtomicBool::new(false)).imported.len(), 1);
     assert!(files(&spool).is_empty());
 }
 
@@ -279,7 +302,7 @@ fn clip_012_a_clip_that_cannot_land_stays_in_the_spool_and_lands_when_it_can() {
 fn clip_009_a_target_request_is_left_in_the_spool() {
     let dir = TestDir::new("clip-request");
     let spool = spool_with(dir.path(), &[br#"{"version":1,"type":"set_target","vault":"abc","folder":"Clips","rev":0}"#.to_vec()]);
-    let report = import_spool(&spool, &|| None, NOW);
+    let report = import_spool(&spool, &|| None, NOW, &std::sync::atomic::AtomicBool::new(false));
     assert_eq!((report.requests.len(), report.quarantined.len(), report.waiting.is_none()), (1, 0, true));
     assert_eq!(files(&spool).len(), 1);
 }
@@ -295,7 +318,7 @@ fn clip_063_a_request_file_that_does_not_parse_is_quarantined_and_a_good_one_is_
         use std::os::unix::fs::PermissionsExt;
         fs::set_permissions(spool.join("0-broken.json"), fs::Permissions::from_mode(0o600)).unwrap();
     }
-    let report = import_spool(&spool, &|| None, NOW);
+    let report = import_spool(&spool, &|| None, NOW, &std::sync::atomic::AtomicBool::new(false));
     assert_eq!(report.quarantined.len(), 1);
     assert_eq!(report.requests.len(), 1);
     assert_eq!(report.requests[0].1, super::SetTarget { vault: "abc".into(), folder: "Web".into(), rev: 3 });
@@ -349,7 +372,7 @@ fn clip_073_the_spool_is_read_in_the_order_the_files_arrived_not_by_name() {
     let titles = |dir: &Path| -> Vec<String> {
         let vault = dir.join("vault");
         fs::create_dir_all(&vault).unwrap();
-        let report = import_spool(dir.join("spool").as_path(), &|| Some(target(&vault, true)), NOW);
+        let report = import_spool(dir.join("spool").as_path(), &|| Some(target(&vault, true)), NOW, &std::sync::atomic::AtomicBool::new(false));
         report.for_dialog.iter().map(|p| p.clip.title.clone()).collect()
     };
     // give the files times in the order of the names, then against it: the order follows the times
@@ -371,7 +394,7 @@ fn clip_066_a_vault_gets_the_note_and_the_pictures_and_nothing_else() {
     let vault = dir.path().join("vault");
     fs::create_dir(&vault).unwrap();
     let spool = spool_with(dir.path(), &[message("P", "<img src=\"https://e.org/1.png\">", json!({"images": [{"src": "https://e.org/1.png", "mime": "image/png", "data": png(2)}]}))]);
-    import_spool(&spool, &|| Some(target(&vault, false)), NOW);
+    import_spool(&spool, &|| Some(target(&vault, false)), NOW, &std::sync::atomic::AtomicBool::new(false));
     let mut top: Vec<String> = fs::read_dir(&vault).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
     top.sort();
     assert_eq!(top, ["addons"], "the pictures are below the clip folder, not in z_media/");
@@ -497,7 +520,7 @@ fn addon_006_a_clip_path_that_fails_the_check_on_use_writes_nothing_and_names_th
     #[cfg(unix)]
     {
         let spool = spool_with(dir.path(), &[message("Late", "<p>1</p>", json!({}))]);
-        let report = import_spool(&spool, &|| Some(Target { root: vault.clone(), addons: ADDONS.into(), folder: "Clips".into(), show_dialog: Some(false) }), NOW);
+        let report = import_spool(&spool, &|| Some(Target { root: vault.clone(), addons: ADDONS.into(), folder: "Clips".into(), show_dialog: Some(false) }), NOW, &std::sync::atomic::AtomicBool::new(false));
         assert!(report.imported.is_empty() && report.waiting.as_deref().is_some_and(|w| w.contains("Clip folder")), "{report:?}");
         assert_eq!(files(&spool).len(), 1);
         assert_eq!(fs::read_dir(&outside).unwrap().count(), 0);

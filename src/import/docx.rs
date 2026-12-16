@@ -2,10 +2,12 @@
 //! user's (BUILD-018), run like the other programs: an argument list, no shell, stdin closed, no
 //! console window on Windows, a time limit. Shale's Lua filter (`assets/import/shale-docx.lua`)
 //! shapes its Markdown. Nothing reaches the vault before pandoc has ended with success: the
-//! pictures are extracted into a hidden folder next to the import folder, which is then renamed
-//! into place; a run that fails or is cancelled leaves nothing behind.
+//! pictures are extracted into a temporary folder **outside the vault**, which [`Prepared::commit`] then moves into place under
+//! the lock on the vault's files (SYNC-148): it works the month folder out there, a rename or, across disks, a copy that
+//! is whole before the temporary folder goes; a run that fails or is cancelled leaves nothing behind.
 
 use super::{docx_look, front, yaml, Item, Options, Source};
+use crate::git::TreeGuard;
 use crate::proc_run::{self, Ending};
 use crate::vault::{rel_to_string, Vault};
 use std::collections::HashSet;
@@ -122,32 +124,90 @@ pub fn args(docx: &Path, filter: &Path, media: &str, text_width: f64, out: &Path
 }
 
 /// A run of pandoc on one Word file that has ended with success: the note's text, and the files
-/// that go with it in a hidden folder waiting to be renamed into place by [`Prepared::commit`].
-/// A value that is dropped without a commit removes that folder.
+/// that go with it in a temporary folder outside the vault, waiting to be moved into place by [`Prepared::commit`].
+/// A value that is dropped without a commit removes that folder. `text`, `folder` and `original` are for the month folder as it is
+/// now; the folder is worked out again by `commit`, which says where it really went ([`Placed`]).
 #[derive(Debug)]
 pub struct Prepared {
     /// pandoc's Markdown
     pub text: String,
     /// the look of the file as properties (`print-*`, IMP-040)
     pub look: Vec<(&'static str, String)>,
-    /// the import folder (vault-relative), when there is a file for it
+    /// the import folder (vault-relative) as it is worked out now, when there is a file for it
     pub folder: Option<PathBuf>,
     /// the kept original inside it
     pub original: Option<PathBuf>,
-    /// the hidden folder: its `files` become `folder`
+    /// the date of the import, which names the month folder
+    date: (i32, u32, u32),
+    /// the name of the Word file without its ending, for a new folder name when the first one is taken at the commit
+    stem: String,
+    /// the name of the import folder as `text` has it
+    name: String,
+    /// the temporary folder: its `files` become `folder`
     temp: Mutex<Option<PathBuf>>,
 }
 
+/// Where the files of a Word file went and what the note says about them, as the commit made it.
+#[derive(Debug, Clone)]
+pub struct Placed {
+    /// pandoc's Markdown, with the paths of the pictures where they are
+    pub text: String,
+    pub folder: Option<PathBuf>,
+    pub original: Option<PathBuf>,
+}
+
 impl Prepared {
-    /// Move the files into the vault. They are in place whole or not at all.
-    pub fn commit(&self, root: &Path) -> Result<(), String> {
-        let Some(temp) = self.temp.lock().unwrap_or_else(|e| e.into_inner()).take() else { return Ok(()) };
-        let moved = match &self.folder {
-            Some(f) => crate::fsutil::rename_noreplace(&temp.join("files"), &root.join(f)).map_err(|e| format!("could not make the folder “{}”: {e}", rel_to_string(f))),
-            None => Ok(()),
+    /// Move the files into the vault, under the lock on its files (`tree`). The month folder is worked out here, not before the lock; a folder name that
+    /// is taken meanwhile is numbered on, and the paths in the text follow. They are in place whole or not at all, and no folder is made when they are not.
+    pub fn commit(&self, tree: &TreeGuard, root: &Path) -> Result<Placed, String> {
+        tree.covers(root).map_err(|e| e.to_string())?;
+        let same = Placed { text: self.text.clone(), folder: self.folder.clone(), original: self.original.clone() };
+        let Some(temp) = self.temp.lock().unwrap_or_else(|e| e.into_inner()).take() else { return Ok(same) };
+        let placed = match &self.folder {
+            Some(provisional) => self.place(root, &temp, provisional),
+            None => Ok(same),
         };
         remove_temp(&temp);
-        moved
+        placed
+    }
+
+    fn place(&self, root: &Path, temp: &Path, provisional: &Path) -> Result<Placed, String> {
+        let month = crate::media::MediaFolder::load(root).rel_dir(self.date);
+        let month_abs = root.join(&month);
+        let fail = |e: std::io::Error, what: &Path| format!("could not make the folder “{}”: {e}", rel_to_string(what));
+        // a linked `z_media` (or year or month folder) would lead the import out of the vault: it fails, nothing is made (SEC-056)
+        crate::vault::write_path(root, &month_abs).map_err(|e| fail(e, &month))?;
+        let made = !month_abs.exists();
+        let mut name = self.name.clone();
+        for _ in 0..5 {
+            if month_abs.join(&name).exists() {
+                name = import_folder_name(&self.stem, |n| month_abs.join(n).exists());
+            }
+            let target = month.join(&name);
+            if let Err(e) = std::fs::create_dir_all(&month_abs) {
+                remove_empty_above(&month_abs, made);
+                return Err(fail(e, &month));
+            }
+            match move_folder(&temp.join("files"), &root.join(&target)) {
+                Ok(()) => return Ok(self.placed_at(provisional, &target)),
+                // the name was taken a moment ago: the next free one
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => name = import_folder_name(&self.stem, |n| n == name || month_abs.join(n).exists()),
+                Err(e) => {
+                    remove_empty_above(&month_abs, made);
+                    return Err(fail(e, &target));
+                }
+            }
+        }
+        remove_empty_above(&month_abs, made);
+        Err(format!("could not make the folder “{}”: every name was taken", rel_to_string(&month)))
+    }
+
+    /// The text and paths for the folder `target`, when the text was made for `provisional`.
+    fn placed_at(&self, provisional: &Path, target: &Path) -> Placed {
+        let (old, new) = (rel_to_string(provisional), rel_to_string(target));
+        let text = if old == new { self.text.clone() } else { self.text.replace(&format!("![[{old}/"), &format!("![[{new}/")) };
+        let original = self.original.as_ref().and_then(|o| o.file_name()).map(|n| target.join(n));
+        Placed { text, folder: Some(target.to_path_buf()), original }
     }
 }
 
@@ -159,12 +219,18 @@ impl Drop for Prepared {
     }
 }
 
-/// Remove the hidden folder, and the month, year and media folders above it when that leaves them
-/// empty, so that an import that makes no folder leaves no trace.
+/// Remove the temporary folder (outside the vault).
 fn remove_temp(temp: &Path) {
     let _ = std::fs::remove_dir_all(temp);
-    let mut up = temp.parent();
-    // the month, the year and the media folder (`remove_dir` takes only empty ones)
+}
+
+/// Remove the month, year and media folders above `month_abs` when this commit made them and that leaves them empty, so that a Word file that was
+/// not placed leaves no folder in the vault (`remove_dir` takes only empty ones).
+fn remove_empty_above(month_abs: &Path, made: bool) {
+    if !made {
+        return;
+    }
+    let mut up = Some(month_abs);
     for _ in 0..3 {
         let Some(dir) = up else { return };
         if std::fs::remove_dir(dir).is_err() {
@@ -174,7 +240,41 @@ fn remove_temp(temp: &Path) {
     }
 }
 
-/// Removes the hidden folder unless it was handed on.
+/// Move the folder `from` to `to`, which must not exist: a rename, and across disks (the temporary folder is outside the vault) a copy beside `to` that is
+/// whole before it takes its name; `from` stays for the caller to remove, so nothing of it is lost before the copy is whole.
+fn move_folder(from: &Path, to: &Path) -> std::io::Result<()> {
+    match crate::fsutil::rename_noreplace(from, to) {
+        Err(e) if e.kind() == std::io::ErrorKind::CrossesDevices => {
+            let part = to.with_file_name(format!(".{}.copying", to.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()));
+            let done = copy_folder(from, &part).and_then(|()| crate::fsutil::rename_noreplace(&part, to));
+            if done.is_err() {
+                let _ = std::fs::remove_dir_all(&part);
+            }
+            done
+        }
+        other => other,
+    }
+}
+
+/// Copy the folder `from` with everything in it to the new folder `to`: files and folders only.
+fn copy_folder(from: &Path, to: &Path) -> std::io::Result<()> {
+    std::fs::create_dir(to)?;
+    for entry in std::fs::read_dir(from)? {
+        let entry = entry?;
+        let kind = entry.file_type()?;
+        let dest = to.join(entry.file_name());
+        if kind.is_dir() {
+            copy_folder(&entry.path(), &dest)?;
+        } else if kind.is_file() {
+            crate::fsutil::copy_new(&entry.path(), &dest)?;
+        } else {
+            return Err(std::io::Error::other("the converted files hold something that is not a file"));
+        }
+    }
+    Ok(())
+}
+
+/// Removes the temporary folder unless it was handed on.
 struct TempFolder(Option<PathBuf>);
 
 impl TempFolder {
@@ -219,19 +319,20 @@ pub fn prepare(c: &Convert, reserved: &mut HashSet<String>) -> Result<Prepared, 
     let name = import_folder_name(&stem, |n| reserved.contains(n) || month_abs.join(n).exists());
     let folder = month.join(&name);
     // a linked `z_media` (or year or month folder) would lead the import out of the vault: it fails, nothing is made (SEC-056)
+    // nothing is made in the vault here: the temporary folder is outside it, and the month folder is made by the commit, under the lock (SYNC-148)
     crate::vault::write_path(c.root, &month_abs).map_err(|e| format!("could not make the folder “{}”: {e}", rel_to_string(&month)))?;
-    std::fs::create_dir_all(&month_abs).map_err(|e| format!("could not make the folder “{}”: {e}", rel_to_string(&month)))?;
+    let base = crate::fsutil::private_temp_root("shale-import-docx").map_err(|e| format!("could not make a temporary folder: {e}"))?;
     let temp = loop {
-        let t = month_abs.join(format!(".import-docx-{}-{}", std::process::id(), COUNT.fetch_add(1, Ordering::SeqCst)));
+        let t = base.join(format!("{}-{}", std::process::id(), COUNT.fetch_add(1, Ordering::SeqCst)));
         match std::fs::create_dir(&t) {
             Ok(()) => break TempFolder(Some(t)),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(e) => return Err(format!("could not make a folder in the vault: {e}")),
+            Err(e) => return Err(format!("could not make a temporary folder: {e}")),
         }
     };
     let dir = temp.0.clone().expect("held");
     let files = dir.join("files");
-    std::fs::create_dir(&files).map_err(|e| format!("could not make a folder in the vault: {e}"))?;
+    std::fs::create_dir(&files).map_err(|e| format!("could not make a temporary folder: {e}"))?;
     let filter = dir.join("filter.lua");
     crate::fsutil::create_new(&filter, FILTER.as_bytes()).map_err(|e| format!("could not write the filter: {e}"))?;
     let out = dir.join("note.md");
@@ -248,7 +349,7 @@ pub fn prepare(c: &Convert, reserved: &mut HashSet<String>) -> Result<Prepared, 
     }
     // pandoc's own home and temporary folder: in the import's temporary folder, the one place it may write (SEC-060)
     let home = dir.join("home");
-    std::fs::create_dir(&home).map_err(|e| format!("could not make a folder in the vault: {e}"))?;
+    std::fs::create_dir(&home).map_err(|e| format!("could not make a temporary folder: {e}"))?;
     let mut last = None;
     for input in &inputs {
         let policy = crate::sandbox::policies::pandoc_import(c.pandoc, input, &filter, &dir, c.timeout);
@@ -286,9 +387,9 @@ pub fn prepare(c: &Convert, reserved: &mut HashSet<String>) -> Result<Prepared, 
         tracing::info_span!("flow.import_docx.keep_original", peer = "vault").in_scope(|| crate::fsutil::copy_new(c.docx, &files.join(&kept))).map_err(|e| format!("could not keep “{file}”: {e}"))?;
     }
     let any = std::fs::read_dir(&files).map(|mut d| d.next().is_some()).unwrap_or(false);
-    reserved.insert(name);
+    reserved.insert(name.clone());
     let folder_used = any.then_some(folder);
-    Ok(Prepared { text, look: analysis.look.props(), original: folder_used.as_ref().filter(|_| c.keep_original).map(|f| f.join(&kept)), folder: folder_used, temp: Mutex::new(Some(temp.release())) })
+    Ok(Prepared { text, look: analysis.look.props(), original: folder_used.as_ref().filter(|_| c.keep_original).map(|f| f.join(&kept)), folder: folder_used, date: c.date, stem, name, temp: Mutex::new(Some(temp.release())) })
 }
 
 /// The extracted files of `dir` must add up to at most `max_bytes` in at most `max_files` files; the
@@ -359,10 +460,10 @@ pub(crate) fn inert_text(text: &str, folder: &str) -> String {
 
 /// The text of the note: the properties (the original, when kept, then the look of the file,
 /// IMP-038, IMP-040, then the tags), the headings lifted when asked (IMP-034, only when the
-/// document has no `#` heading) and pandoc's Markdown.
-pub fn note_text(p: &Prepared, lift: bool, tags: &[String]) -> String {
-    let body = crate::markdown::lift_headings(&p.text).filter(|_| lift).unwrap_or_else(|| p.text.clone());
-    let source = p.original.as_ref().map(|o| ("source", yaml(&format!("[[{}]]", rel_to_string(o)))));
+/// document has no `#` heading) and pandoc's Markdown. `placed` is where the commit put the files.
+pub fn note_text(p: &Prepared, placed: &Placed, lift: bool, tags: &[String]) -> String {
+    let body = crate::markdown::lift_headings(&placed.text).filter(|_| lift).unwrap_or_else(|| placed.text.clone());
+    let source = placed.original.as_ref().map(|o| ("source", yaml(&format!("[[{}]]", rel_to_string(o)))));
     let mut props: Vec<(&str, String)> = source.into_iter().collect();
     props.extend(p.look.iter().map(|(k, v)| (*k, v.clone())));
     if props.is_empty() && tags.is_empty() {
@@ -371,8 +472,9 @@ pub fn note_text(p: &Prepared, lift: bool, tags: &[String]) -> String {
     format!("{}\n{body}", front(&props, tags))
 }
 
-/// Make the note of a Word item (IMP-035): the files of its folder are put in place, then the note
-/// is written; when that fails the folder is taken out again. Returns the note's path.
+/// Make the note of a Word item (IMP-035): the files of its folder are put in place under the lock on the vault's files, then the note
+/// is written; when that fails the folder is taken out again. Returns the note's path. The lock is the caller's (`o.tree`); a caller
+/// that has none (a test) tries it here: a lock that is busy is an error, and nothing is made.
 pub fn import_item(vault: &mut Vault, it: &Item, o: &Options) -> Result<PathBuf, String> {
     let Source::Docx { name, path, pandoc: Some(pandoc), lift, ready } = &it.source else { unreachable!("only Word items with pandoc come here") };
     let _flow = tracing::info_span!("flow.import_docx", peer = "import").entered();
@@ -387,13 +489,21 @@ pub fn import_item(vault: &mut Vault, it: &Item, o: &Options) -> Result<PathBuf,
     };
     let title = crate::fsutil::portable_name(&super::safe_title(&it.title), MAX_NAME - 3);
     let title = if title.is_empty() { "Imported".to_string() } else { title };
-    let text = note_text(&prepared, *lift, &o.tags);
-    tracing::info_span!("flow.import_docx.commit", peer = "vault").in_scope(|| prepared.commit(&vault.root))?;
+    let own;
+    let tree = match o.tree {
+        Some(t) => t,
+        None => {
+            own = crate::git::TreeLock::for_vault(&vault.root).try_hold().ok_or_else(|| crate::i18n::tr("import-tree-busy"))?;
+            &own
+        }
+    };
+    let placed = tracing::info_span!("flow.import_docx.commit", peer = "vault").in_scope(|| prepared.commit(tree, &vault.root))?;
+    let text = note_text(&prepared, &placed, *lift, &o.tags);
     let rel = vault.new_note_path_max(&o.folder, &title, crate::fsutil::MADE_NAME_MAX);
     match tracing::info_span!("flow.import_docx.write_note", peer = "vault").in_scope(|| vault.create_file(&rel, &text)) {
         Ok(r) => Ok(r),
         Err(e) => {
-            if let Some(f) = &prepared.folder {
+            if let Some(f) = &placed.folder {
                 let _ = std::fs::remove_dir_all(vault.root.join(f));
             }
             Err(format!("could not write the note for “{name}”: {e}"))
