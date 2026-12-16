@@ -324,7 +324,7 @@ that you know who can read it.
   what, where and a preview, and **Send anyway (I checked)** works only after you used **Open the note** (it opens in a tab) and the
   question was asked again. Notes of the chat archive (below your chat folder, `type: chat-messages`) and guarded data (address books,
   the ticket folder, imported mail and tickets) always need this step, finding or not. A choice that publishing remembers is not used
-  here. If the check cannot run, fails or takes too long, the note is **not sent** and the question says why; there is no switch that
+  here. A note is read the way the vault reads it, so a note in Windows-1252 is checked with its umlauts; one that cannot be read as text (for example UTF-16 or damaged text) is **not sent** and the question says why. If the check cannot run, fails or takes too long, the note is **not sent** and the question says why; there is no switch that
   skips it. A picture, a PDF or an archive is not read for personal data ("Not checked for personal data (a picture)"); it is only
   checked by where it lies.
 - **While it uploads**: the file is a task in the **corner indicator** ("Sending *name*… (40 %)") with **Cancel**, and the timeline

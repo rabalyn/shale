@@ -328,6 +328,50 @@ fn scan_file(f: &ScanFile, private_folders: &[String], dirs: &[&str], known: &Kn
     out
 }
 
+/// The text of a file for a check, the one reader of the personal-data check, the push guard and the chat's file check (#1487): a note
+/// (`.md`) as the vault reads it, [`crate::vault::decode_note`] (UTF-8, or a single-byte set; UTF-16, damaged UTF-8 and NUL bytes are no text of a note);
+/// another text file (up to 4 MB) as valid UTF-8 without NUL bytes, else by [`Charset::detect`] as UTF-16 or a single-byte set, never as a single-byte
+/// set when it is damaged UTF-8. The reason when it cannot be read: such a file is "not looked into", never treated as checked and never as clean.
+/// A byte order mark is not part of the text.
+pub fn file_text(path: &str, bytes: &[u8]) -> Result<String, String> {
+    use crate::encoding::Charset;
+    if is_note(path) {
+        return crate::vault::decode_note(bytes.to_vec()).map(|(text, _)| text);
+    }
+    if bytes.len() as u64 > MAX_TEXT {
+        return Err("bigger than 4 MB".to_string());
+    }
+    let text = if let Ok(text) = std::str::from_utf8(bytes) {
+        text.to_string()
+    } else {
+        match Charset::detect(bytes) {
+            None => return Err("not text (NUL bytes or UTF-32)".to_string()),
+            Some(set @ (Charset::Utf16Le | Charset::Utf16Be)) => {
+                let le = set == Charset::Utf16Le;
+                let mark: &[u8] = if le { &[0xff, 0xfe] } else { &[0xfe, 0xff] };
+                let body = bytes.strip_prefix(mark).unwrap_or(bytes);
+                Charset::decode_utf16(body, le).ok_or_else(|| "not valid UTF-16".to_string())?
+            }
+            Some(set) if set.is_single_byte() => match Charset::damaged_utf8(bytes) {
+                Some(at) => return Err(format!("damaged UTF-8 (byte {at})")),
+                None => set.decode_single(bytes),
+            },
+            Some(_) => return Err("not valid UTF-8".to_string()),
+        }
+    };
+    if text.contains('\0') {
+        return Err("not text (NUL bytes)".to_string());
+    }
+    Ok(text)
+}
+
+/// What tells a file that could not be read as text from another one of the same length: the start of the SHA-256 of its bytes. A decision "allowed"
+/// about such a file (a finding of kind [`Kind::Unread`]) is bound to it and does not hold for a changed file (#1487).
+pub fn bytes_stamp(bytes: &[u8]) -> u64 {
+    let sum = crate::digest::sha256(bytes);
+    sum.first_chunk::<8>().map_or(0, |b| u64::from_be_bytes(*b))
+}
+
 /// Whether [`scan_vault`] reads a file for what it says (a text file of up to 4 MB) and not only for the place it
 /// lies in. A caller that must not send what it could not read (CHAT-526) asks this before it relies on the result.
 pub fn reads_content(rel: &Path, len: u64) -> bool {
@@ -362,7 +406,16 @@ pub fn scan_vault(root: &Path, rels: &[&Path], private_folders: &[String], known
             return None;
         }
         let full = root.join(rel);
-        let Ok(len) = std::fs::metadata(&full).map(|m| m.len()) else { continue };
+        let len = match std::fs::metadata(&full) {
+            Ok(m) => m.len(),
+            // a file that is gone since the list was made is no file; one that cannot be looked at is not checked (#1487)
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(_) => {
+                unreadable.push(unread(path, 0, "the file could not be looked at: not looked into"));
+                files.push(ScanFile::other(path, 0));
+                continue;
+            }
+        };
         if !is_text_name(rel) {
             files.push(ScanFile::other(path, len));
         } else if len > MAX_TEXT {
@@ -375,8 +428,18 @@ pub fn scan_vault(root: &Path, rels: &[&Path], private_folders: &[String], known
                     if clean.is_clean(path, &hash) {
                         continue;
                     }
-                    files.push(ScanFile::text(path, String::from_utf8_lossy(&bytes).into_owned()));
-                    hashes.push((path.clone(), hash));
+                    match file_text(path, &bytes) {
+                        Ok(text) => {
+                            files.push(ScanFile::text(path, text));
+                            hashes.push((path.clone(), hash));
+                        }
+                        // not read as text: held as "not looked into", bound to these bytes, and never remembered as clean (#1487)
+                        Err(why) => {
+                            let stamp = bytes_stamp(&bytes);
+                            unreadable.push(unread(path, stamp, &format!("the file cannot be read as text ({why}): not looked into")));
+                            files.push(ScanFile::other(path, stamp));
+                        }
+                    }
                 }
                 Err(_) => {
                     unreadable.push(unread(path, len, "the file could not be read: not looked into"));

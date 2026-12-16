@@ -137,7 +137,7 @@ Open **Settings → Publishing**. With the switch off the page shows only the sw
   contacts) and in notes of the type `person` or `contact`, and for phone numbers and postal addresses in the common
   European formats. It would rather find too much than too little. It reads notes and text files (also your
   attachments, up to 4 MB) and looks at every file name; **it does not look into pictures, PDFs or other files**, and it
-  does not find everything, so look at what you publish. It works in the background with a progress and Cancel, and skips
+  does not find everything, so look at what you publish. It reads a file the way the vault does (Windows-1252 and the other single-byte encodings too); a file it cannot read as text (for example UTF-16, or a note with damaged text) is listed as not looked into, so the dialog asks about it, and it is never remembered as clean. It works in the background with a progress and Cancel, and skips
   notes that were clean and have not changed; Shale keeps that list, and what you allowed, on this computer only (in
   `.shale/`, never published and never synced), without any name, address or number in it. The same check runs before a
   push of git sync ([[Git sync]]).

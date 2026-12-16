@@ -409,3 +409,142 @@ fn data_026_a_marked_mail_and_a_marked_saved_chat_are_held_back_and_a_marked_com
     assert!(r.blocked.len() == 1 && r.blocked[0].committed && r.blocked[0].why == guard::Why::Kind("email".into()), "{r:?}");
     assert!(!r.pushed && remote_files(&env, &remote).is_empty());
 }
+
+/// A file with these bytes (the `write` of the helpers takes text, and these tests need bytes that are no text).
+fn write_bytes(vault: &Path, rel: &str, bytes: &[u8]) {
+    let p = vault.join(rel);
+    std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+    crate::fsutil::write_atomic(&p, bytes).unwrap();
+}
+
+fn utf16(text: &str, le: bool, bom: bool) -> Vec<u8> {
+    crate::encoding::Charset::encode_utf16(text, le, bom)
+}
+
+/// A name with an umlaut is a known contact (a note of type `contact`, UTF-8): "Hans Müller".
+fn known_hans(v: &Path) {
+    write(v, "People/Hans Müller.md", "---\ntype: contact\nname: Hans Müller\n---\nFriend\n");
+}
+
+// spec: SYNC-092, SYNC-102, SYNC-141, #1487
+#[test]
+fn sync_141_a_known_name_with_an_umlaut_is_found_in_a_windows_1252_note_and_text_file_staged_and_committed() {
+    use crate::personal_data::Kind;
+    let env = Env::new("guard-1252");
+    let remote = env.bare();
+    let v = env.vault("vault", &remote);
+    known_hans(&v);
+    // the break: in `classify` read the text with `String::from_utf8_lossy` again: the 0xFC is U+FFFD, the name is not found and both files go through
+    write_bytes(&v, "Brief.md", b"Hans M\xfcller called.\n");
+    write_bytes(&v, "Docs/list.csv", b"name,mail\nHans M\xfcller,x\n");
+    let r = sync_with(&env, &v, &opts(&env));
+    assert!(!r.pushed);
+    let why = |r: &Report, p: &str| r.blocked.iter().find(|f| f.path == p).map(|f| (f.why.clone(), f.committed));
+    assert_eq!(why(&r, "Brief.md"), Some((guard::Why::Found(Kind::KnownContact, 1), false)));
+    assert_eq!(why(&r, "Docs/list.csv"), Some((guard::Why::Found(Kind::KnownContact, 2), false)));
+    assert!(!env.git(&v, &["ls-files"]).contains("Brief.md"), "held back, not committed");
+    // the same files in a commit that is not pushed yet: the blob is read
+    let env = Env::new("guard-1252-blob");
+    let v = env.folder("vault");
+    env.git(&v, &["init", "--quiet"]);
+    write_bytes(&v, "Brief.md", b"Hans M\xfcller called.\n");
+    write_bytes(&v, "Docs/list.csv", b"name,mail\nHans M\xfcller,x\n");
+    assert_eq!(sync_with(&env, &v, &opts(&env)).committed, 2);
+    known_hans(&v);
+    let remote = env.bare();
+    connect(&env.git, &v, remote.to_str().unwrap()).unwrap();
+    let r = sync_with(&env, &v, &opts(&env));
+    assert!(!r.pushed);
+    assert_eq!(why(&r, "Brief.md"), Some((guard::Why::Found(Kind::KnownContact, 1), true)));
+    assert_eq!(why(&r, "Docs/list.csv"), Some((guard::Why::Found(Kind::KnownContact, 2), true)));
+}
+
+// spec: SYNC-092, SYNC-102, SYNC-141, #1487
+#[test]
+fn sync_141_a_file_that_cannot_be_read_as_text_is_held_named_allowed_for_that_blob_and_asked_again_when_it_changes() {
+    use crate::personal_data::Kind;
+    let env = Env::new("guard-unread");
+    let remote = env.bare();
+    let v = env.vault("vault", &remote);
+    let text = "Beispielstra\u{df}e 12\n";
+    let damaged = b"Gr\xc3\xbc\xc3\x9fe aus K\xc3\xb6ln, ein \xff Byte\n".to_vec();
+    let files: [(&str, Vec<u8>); 6] = [
+        ("Le.md", utf16(text, true, true)),
+        ("LeNoMark.md", utf16(text, true, false)),
+        ("Be.md", utf16(text, false, true)),
+        ("BeNoMark.md", utf16(text, false, false)),
+        ("Damaged.md", damaged.clone()),
+        ("Docs/damaged.csv", damaged.clone()),
+    ];
+    for (name, bytes) in &files {
+        write_bytes(&v, name, bytes);
+    }
+    write(&v, "Plain.md", "nothing here\n");
+    // the break: in `classify` turn the `Err` of `personal_data::file_text` into "nothing found": the files go through unchecked
+    let r = sync_with(&env, &v, &opts(&env));
+    assert!(!r.pushed);
+    let mut held: Vec<(String, guard::Why)> = r.blocked.iter().map(|f| (f.path.clone(), f.why.clone())).collect();
+    held.sort_by(|a, b| a.0.cmp(&b.0));
+    let mut want: Vec<String> = files.iter().map(|(n, _)| n.to_string()).collect();
+    want.sort();
+    assert_eq!(held.iter().map(|(p, _)| p.clone()).collect::<Vec<_>>(), want);
+    assert!(held.iter().all(|(_, w)| *w == guard::Why::Found(Kind::Unread, 0)), "{held:?}");
+    let words = guard::Why::Found(Kind::Unread, 0).words();
+    assert!(words.contains("cannot be read as text") && words.contains("UTF-16") && words.contains("damaged UTF-8"), "{words}");
+    // the usual way out: "push anyway (I checked)" is for this version of each file (its blob) only
+    guard::approve(&v, &r.blocked).unwrap();
+    let r = sync_with(&env, &v, &opts(&env));
+    assert!(r.blocked.is_empty() && r.pushed, "{:?}", r.blocked);
+    assert!(remote_files(&env, &remote).contains(&"Damaged.md".to_string()));
+    // a changed file (another blob, the same length) is asked again
+    let mut other = damaged.clone();
+    let at = other.iter().position(|b| *b == 0xff).unwrap();
+    other[at] = 0xfe;
+    write_bytes(&v, "Damaged.md", &other);
+    let r = sync_with(&env, &v, &opts(&env));
+    assert_eq!(r.blocked.iter().map(|f| (f.path.as_str(), f.why.clone())).collect::<Vec<_>>(), [("Damaged.md", guard::Why::Found(Kind::Unread, 0))]);
+    assert!(!r.pushed);
+    // the same, in a commit that is not pushed yet
+    let env = Env::new("guard-unread-blob");
+    let v = env.folder("vault");
+    env.git(&v, &["init", "--quiet"]);
+    write_bytes(&v, "Le.md", &utf16(text, true, true));
+    assert_eq!(sync_with(&env, &v, &opts(&env)).committed, 1);
+    let remote = env.bare();
+    connect(&env.git, &v, remote.to_str().unwrap()).unwrap();
+    let r = sync_with(&env, &v, &opts(&env));
+    assert!(r.blocked.len() == 1 && r.blocked[0].committed && r.blocked[0].why == guard::Why::Found(Kind::Unread, 0), "{r:?}");
+    assert!(!r.pushed && remote_files(&env, &remote).is_empty());
+}
+
+// spec: SYNC-102, SYNC-141, #1487
+#[test]
+fn sync_141_a_file_or_a_blob_that_cannot_be_read_is_held_and_never_let_through() {
+    use crate::personal_data::Kind;
+    let env = Env::new("guard-readfail");
+    let remote = env.bare();
+    let v = env.vault("vault", &remote);
+    // the break: in `classify` turn the failed `open_read` or `cat-file` back into `.ok()?` (nothing found): both are then let through
+    let missing = [(PathBuf::from("Gone.md"), "0".repeat(40)), (PathBuf::from("Gone.csv"), "1".repeat(40))];
+    let held = guard::findings(&env.git, &v, &[], &missing, false);
+    assert_eq!(held.iter().map(|f| (f.path.as_str(), f.why.clone())).collect::<Vec<_>>(), [("Gone.md", guard::Why::Found(Kind::Unread, 0)), ("Gone.csv", guard::Why::Found(Kind::Unread, 0))]);
+    let held = guard::findings(&env.git, &v, &[], &missing, true);
+    assert_eq!(held.iter().map(|f| (f.path.as_str(), f.why.clone())).collect::<Vec<_>>(), [("Gone.md", guard::Why::Found(Kind::Unread, 0)), ("Gone.csv", guard::Why::Found(Kind::Unread, 0))]);
+}
+
+// spec: SYNC-092, SYNC-141, #1487
+#[test]
+fn sync_141_a_note_bigger_than_4_kib_keeps_its_type_in_the_front_matter_and_a_nul_byte_holds_the_note() {
+    use crate::personal_data::Kind;
+    let env = Env::new("guard-big");
+    let remote = env.bare();
+    let v = env.vault("vault", &remote);
+    // the type is read from the decoded text and not only from the first 4 KiB: a front matter with a long first key
+    write(&v, "Mail/Long.md", &format!("---\nnote: {}\ntype: email\n---\nHello\n", "x".repeat(6000)));
+    // needs `decode_note` to refuse every NUL (#1487)
+    write_bytes(&v, "Nul.md", b"valid\0utf8\n");
+    let r = sync_with(&env, &v, &opts(&env));
+    let why = |p: &str| r.blocked.iter().find(|f| f.path == p).map(|f| f.why.clone());
+    assert_eq!(why("Mail/Long.md"), Some(guard::Why::Kind("email".into())));
+    assert_eq!(why("Nul.md"), Some(guard::Why::Found(Kind::Unread, 0)));
+}

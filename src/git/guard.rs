@@ -35,7 +35,7 @@ impl Why {
         match self {
             Why::Folder(f) => format!("in the folder {f}, which holds personal data"),
             Why::Kind(t) => format!("a note of the type {t}, which holds personal data"),
-            Why::Found(crate::personal_data::Kind::Unread, _) => "a file the check could not finish (too big, too many findings, or the list of contacts could not be read or is too long), so it is held".to_string(),
+            Why::Found(crate::personal_data::Kind::Unread, _) => "a file the check could not finish (too big, too many findings, it cannot be read as text such as UTF-16 or a damaged UTF-8 note, it could not be read, or the list of contacts could not be read or is too long), so it is held".to_string(),
             Why::Found(k, 0) => format!("a {} in its name or as a whole", k.label()),
             Why::Found(k, line) => format!("a {} on line {line}", k.label()),
             Why::Linked => "linked by a private note, so it counts as private".to_string(),
@@ -122,9 +122,6 @@ fn in_folder(path: &str, folder: &str) -> bool {
 /// ADDON-039).
 const KINDS: [&str; 6] = ["email", "event", "post", "social-post", "person", "zammad-ticket"];
 
-/// How much of a note is read to find its type.
-const HEAD: usize = 4096;
-
 /// How much of a note the text check reads (SITE-099).
 const MAX_SCAN: u64 = crate::limits::MAX_PERSONAL_FILE_BYTES;
 
@@ -147,25 +144,21 @@ impl LazyKnown<'_> {
     }
 }
 
-/// The private type of a note (one of [`KINDS`]) that its first bytes name.
-fn private_type(bytes: &[u8]) -> Option<String> {
-    // a cut in the middle of a character is harmless: only the front matter is read for the type
-    let head = String::from_utf8_lossy(&bytes[..bytes.len().min(HEAD)]);
-    crate::note_types::type_value(&head).filter(|t| KINDS.contains(&t.as_str()))
+/// The private type of a note (one of [`KINDS`]) that its text names (the front matter only; the text is the decoded note, #1487).
+fn private_type(text: &str) -> Option<String> {
+    crate::note_types::type_value(text).filter(|t| KINDS.contains(&t.as_str()))
 }
 
-/// The `chat-*` type of a saved chat that its first bytes name (ADDON-039).
-fn chat_type(bytes: &[u8]) -> Option<String> {
-    // a cut in the middle of a character is harmless: only the front matter is read for the type
-    let head = String::from_utf8_lossy(&bytes[..bytes.len().min(HEAD)]);
-    crate::note_types::type_value(&head).filter(|t| t.starts_with("chat-"))
+/// The `chat-*` type of a saved chat that its text names (ADDON-039).
+fn chat_type(text: &str) -> Option<String> {
+    crate::note_types::type_value(text).filter(|t| t.starts_with("chat-"))
 }
 
 /// The files that a private note of the vault links (ADDON-036): a note in one of the private `folders`, or of a private
 /// type. The link index (`Vault::linked_by`) decides, so the file may lie anywhere (`z_media/`, `addons/shared/`).
 fn private_links(vault: &Path, folders: &[String]) -> std::collections::BTreeSet<PathBuf> {
     let Ok(index) = crate::vault::Vault::open(vault) else { return Default::default() };
-    index.linked_by(&|rel, text| in_any_folder(&crate::vault::rel_to_string(rel), folders) || private_type(text.as_bytes()).is_some())
+    index.linked_by(&|rel, text| in_any_folder(&crate::vault::rel_to_string(rel), folders) || private_type(text).is_some())
 }
 
 fn in_any_folder(path: &str, folders: &[String]) -> bool {
@@ -195,29 +188,37 @@ fn classify(j: &Judge, addons: &str, path: &str, at: &Path, blob: &str, committe
         let named = crate::personal_data::scan_files_with(&[crate::personal_data::ScanFile::other(path, 0)], &[], contacts, &mut |_| true).unwrap_or_default();
         return named.into_iter().next().map(|f| Why::Found(f.kind, f.line));
     }
+    // a file that cannot be read, or not as text, was not looked into: it is held, never let through (SYNC-102, #1487)
+    let unread = || Some(Why::Found(crate::personal_data::Kind::Unread, 0));
     // the version that is pushed is the blob, whatever the file on disk is now
     let bytes = if committed {
-        git.ok(vault, args!["cat-file", "blob", blob]).ok()?.stdout
+        match git.ok(vault, args!["cat-file", "blob", blob]) {
+            Ok(o) => o.stdout,
+            Err(_) => return unread(),
+        }
     } else {
         let mut buf = Vec::new();
-        std::io::Read::read_to_end(&mut std::io::Read::take(crate::fsutil::open_read(vault.join(at)).ok()?, MAX_SCAN + 1), &mut buf).ok()?;
+        let read = crate::fsutil::open_read(vault.join(at)).and_then(|f| std::io::Read::read_to_end(&mut std::io::Read::take(f, MAX_SCAN + 1), &mut buf));
+        if read.is_err() {
+            return unread();
+        }
         buf
     };
     if bytes.len() as u64 > MAX_SCAN {
-        return Some(Why::Found(crate::personal_data::Kind::Unread, 0));
+        return unread();
     }
+    // the text as the vault reads it (UTF-8, Windows-1252 and the other single-byte sets, UTF-16 of a file that is no note); what it cannot read is not looked into
+    let Ok(text) = crate::personal_data::file_text(path, &bytes) else { return unread() };
     if !is_md {
-        let text = String::from_utf8_lossy(&bytes).into_owned();
         let found = crate::personal_data::scan_files_with(&[crate::personal_data::ScanFile::text(path, text)], &[], contacts, &mut |_| true).unwrap_or_default();
         return found.into_iter().find(|f| f.kind != crate::personal_data::Kind::ImportedNote).map(|f| Why::Found(f.kind, f.line));
     }
     // (the folders were looked at first: a chat note that gets here lies outside them, in a vault not moved yet, ADDON-039; one below
     // the addons folder whose rule the person turned off is synced on purpose, CHAT-443, CHAT-448, so only the private types hold it there)
-    if let Some(t) = private_type(&bytes).or_else(|| chat_type(&bytes).filter(|_| !in_folder(path, addons))) {
+    if let Some(t) = private_type(&text).or_else(|| chat_type(&text).filter(|_| !in_folder(path, addons))) {
         return Some(Why::Kind(t));
     }
     // the check of #835 (SITE-090, ZAM-082): what the text says, locally; the first finding is named by kind and line
-    let text = String::from_utf8_lossy(&bytes[..bytes.len().min(MAX_SCAN as usize)]).into_owned();
     crate::personal_data::scan_files_with(&[crate::personal_data::ScanFile::text(path, text)], &[], contacts, &mut |_| true)
         .unwrap_or_default()
         .into_iter()
