@@ -45,31 +45,18 @@ pub fn load(root: &Path) -> Vec<Origin> {
 }
 
 /// The record as it is on disk, with the bytes it was read from (`None`: there is no record). A record that is there and does not parse, or is over its limits, is
-/// **not replaced**: it is kept beside as `paperless.json.broken-…` and a new record is started, and a warning says so (#1433).
-fn read_record(p: &Path) -> std::io::Result<(Option<Vec<u8>>, Vec<Origin>)> {
+/// **not replaced**: it is kept beside as `paperless.json.broken-…` (`fsutil::keep_beside`: never through a link of the vault) and a new record is started, and a warning says so (#1433).
+fn read_record(root: &Path, p: &Path) -> std::io::Result<(Option<Vec<u8>>, Vec<Origin>)> {
     let bytes = match crate::limits::read_capped(p, MAX_BYTES) {
         Ok(bytes) => bytes,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok((None, Vec::new())),
         // over the limit (the only `InvalidData` of the read)
-        Err(e) if e.kind() == std::io::ErrorKind::InvalidData => return keep_beside(p).map(|()| (None, Vec::new())),
+        Err(e) if e.kind() == std::io::ErrorKind::InvalidData => return crate::fsutil::keep_beside(root, p, "the record of downloaded files").map(|_| (None, Vec::new())),
         Err(e) => return Err(e),
     };
     match serde_json::from_slice::<Store>(&bytes) {
         Ok(store) if store.files.len() <= MAX_ENTRIES => Ok((Some(bytes), store.files)),
-        _ => keep_beside(p).map(|()| (None, Vec::new())),
-    }
-}
-
-/// Move the record that cannot be used to a name of its own next to it (never over a file), so the next record starts from nothing and nothing is lost.
-fn keep_beside(p: &Path) -> std::io::Result<()> {
-    let kept = crate::fsutil::broken_name(p);
-    match crate::fsutil::rename_noreplace(p, &kept) {
-        Ok(()) => {
-            tracing::warn!("the record of downloaded files could not be used; it is kept as {}", kept.display());
-            Ok(())
-        }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(e) => Err(e),
+        _ => crate::fsutil::keep_beside(root, p, "the record of downloaded files").map(|_| (None, Vec::new())),
     }
 }
 
@@ -80,7 +67,7 @@ pub fn record(root: &Path, origin: Origin) -> std::io::Result<()> {
     let p = path(root);
     let rel = Path::new(".shale").join("paperless.json");
     for _ in 0..crate::vault::NOTE_TRIES {
-        let (read, mut files) = read_record(&p)?;
+        let (read, mut files) = read_record(root, &p)?;
         files.retain(|o| o.file != origin.file);
         files.push(origin.clone());
         let bytes = serde_json::to_vec_pretty(&Store { version: 1, files }).map_err(std::io::Error::other)?;

@@ -169,8 +169,9 @@ fn write_block(vault: &Path, routes: Routes) -> Result<(), String> {
 /// `NOTE_TRIES` times in all; then the answer is an error that says nothing was written. A file that was deleted meanwhile is not made again.
 fn edit_attributes(vault: &Path, mut change: impl FnMut(&str) -> Result<Option<String>, String>) -> Result<(), String> {
     let words = |e: &dyn std::fmt::Display| format!("{ATTRIBUTES} could not be written: {e}");
-    // `.gitattributes` as a link is refused by the write below (SEC-047)
     for _ in 0..crate::vault::NOTE_TRIES {
+        // `.gitattributes` as a link would send the read, and the write, out of the vault: refused before the read (SEC-047)
+        crate::vault::write_path(vault, &vault.join(ATTRIBUTES)).map_err(|e| words(&e))?;
         let read = match crate::fsutil::read(vault.join(ATTRIBUTES)) {
             Ok(bytes) => Some(bytes),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
@@ -634,5 +635,19 @@ mod link_tests {
         std::os::unix::fs::symlink(outside.join("target"), vault.join(super::ATTRIBUTES)).unwrap();
         assert!(super::write_block(&vault, super::Routes::Vault).is_err());
         assert_eq!(std::fs::read_to_string(outside.join("target")).unwrap(), "keep\n", "the file behind the link is as it was");
+    }
+
+    // spec: SEC-047
+    #[cfg(unix)]
+    #[test]
+    fn sec_047_the_attributes_file_that_is_a_link_is_refused_also_when_nothing_is_to_change() {
+        let vault = test_dir::TestDir::new("lfs-attributes-link-idle");
+        let outside = test_dir::TestDir::new("lfs-attributes-link-idle-outside");
+        // a file behind the link with no block of Shale: `refresh_block` has nothing to change there
+        std::fs::write(outside.join("target"), "keep\n").unwrap();
+        std::os::unix::fs::symlink(outside.join("target"), vault.join(super::ATTRIBUTES)).unwrap();
+        // the break: in `edit_attributes` delete the `write_path(...)` line before the read: the file is read through the link and the answer is `Ok(())`
+        assert!(super::refresh_block(&vault).is_err(), "a link is refused before the read");
+        assert_eq!(std::fs::read_to_string(outside.join("target")).unwrap(), "keep\n");
     }
 }

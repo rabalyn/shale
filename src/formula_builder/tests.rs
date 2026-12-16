@@ -314,7 +314,8 @@ fn edit_149_an_svg_that_was_opened_is_rewritten_in_place_without_a_second_embed_
     assert_eq!((w.edit.unwrap().result.as_str(), w.file), ("see $a+b+c$ here", None));
     assert_eq!(crate::fsutil::read(root.join(file)).unwrap(), after, "the file is left as it is");
     // a file alone: SVG rewrites it, LaTeX has no place to go
-    let alone = Place::on_file(file.to_path_buf(), svg::cached(&root.join(file)).unwrap());
+    let (parsed, bytes) = svg::open(&root.join(file)).unwrap();
+    let alone = Place::on_file(file.to_path_buf(), parsed, bytes);
     assert!(insert(&root, file, &alone, &req(How::Latex, "x", false), DATE).is_err());
     assert_eq!(insert(&root, file, &alone, &req(How::Svg, "x", false), DATE).unwrap().edit, None);
     assert_eq!(svg::read(&crate::fsutil::read(root.join(file)).unwrap()).unwrap().tex, "x");
@@ -334,10 +335,11 @@ fn edit_149_a_failed_write_changes_nothing_and_a_formula_that_cannot_be_rendered
     let root = dir.join("vault");
     std::fs::create_dir_all(&root).unwrap();
     let gone = Path::new("gone/f.svg");
-    let svg = std::sync::Arc::new(svg::read(&svg::write("a", false, "n.md").unwrap()).unwrap());
-    let on = Place::on_file(gone.to_path_buf(), svg);
+    let old = svg::write("a", false, "n.md").unwrap();
+    let svg = std::sync::Arc::new(svg::read(&old).unwrap());
+    let on = Place::on_file(gone.to_path_buf(), svg, std::sync::Arc::new(old));
     let err = insert(&root, Path::new("n.md"), &on, &req(How::Svg, "b", false), DATE).unwrap_err();
-    assert!(err.contains("could not write"), "{err}");
+    assert!(err.contains("deleted by another program") && err.contains("Nothing was written"), "{err}");
     assert!(!root.join("gone").exists(), "nothing was made");
     // a formula that does not typeset is never written, and a placeholder is one
     for tex in ["\\frac{a}", "x + □", ""] {
@@ -368,7 +370,8 @@ fn edit_149_which_insert_is_the_default_and_which_are_allowed() {
     assert_eq!((b.tex.as_str(), b.default_insert()), ("a+b", Some(How::Svg)));
     b.tex = "\\frac{a}".into();
     assert_eq!(b.default_insert(), Some(How::Latex), "not renderable: the SVG cannot be rewritten");
-    let file = Place::on_file(PathBuf::from("z_media/f.svg"), svg::cached(&root.join("z_media/f.svg")).unwrap());
+    let (parsed, bytes) = svg::open(&root.join("z_media/f.svg")).unwrap();
+    let file = Place::on_file(PathBuf::from("z_media/f.svg"), parsed, bytes);
     let mut b = FormulaBuilder::new(PathBuf::from("z_media/f.svg"), file);
     assert_eq!((b.allowed(How::Latex), b.default_insert()), (false, Some(How::Svg)), "a file alone has no LaTeX");
     b.display = true;

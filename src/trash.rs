@@ -76,30 +76,17 @@ const MANIFEST_MAX: u64 = 1 << 20;
 
 /// The manifest at `path` as it is on disk: its bytes (`None`: there is none) and its entries as they are stored (the folders that are gone included). A manifest that
 /// is there and cannot be parsed, or is over its limit, is **not replaced**: it is kept beside as `.shale-trash.json.broken-…` and a new one starts (#1433).
-fn stored_state(path: &Path) -> io::Result<(Option<Vec<u8>>, Vec<FolderEntry>)> {
+fn stored_state(root: &Path, path: &Path) -> io::Result<(Option<Vec<u8>>, Vec<FolderEntry>)> {
     let bytes = match crate::limits::read_capped(path, MANIFEST_MAX) {
         Ok(bytes) => bytes,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok((None, Vec::new())),
         // over the limit (the only `InvalidData` of the read)
-        Err(e) if e.kind() == io::ErrorKind::InvalidData => return keep_beside(path).map(|()| (None, Vec::new())),
+        Err(e) if e.kind() == io::ErrorKind::InvalidData => return fsutil::keep_beside(root, path, "a manifest of the trash").map(|_| (None, Vec::new())),
         Err(e) => return Err(e),
     };
     match serde_json::from_slice::<Manifest>(&bytes) {
         Ok(m) => Ok((Some(bytes), m.folders)),
-        Err(_) => keep_beside(path).map(|()| (None, Vec::new())),
-    }
-}
-
-/// Move the manifest that cannot be used to a name of its own next to it (never over a file), so a new one starts and nothing is lost.
-fn keep_beside(path: &Path) -> io::Result<()> {
-    let kept = fsutil::broken_name(path);
-    match fsutil::rename_noreplace(path, &kept) {
-        Ok(()) => {
-            tracing::warn!("a manifest of the trash could not be used; it is kept as {}", kept.display());
-            Ok(())
-        }
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
-        Err(e) => Err(e),
+        Err(_) => fsutil::keep_beside(root, path, "a manifest of the trash").map(|_| (None, Vec::new())),
     }
 }
 
@@ -111,7 +98,7 @@ fn change_manifest(root: &Path, day_rel: &Path, mut change: impl FnMut(Vec<Folde
     let rel = day_rel.join(MANIFEST);
     let path = root.join(&rel);
     for _ in 0..crate::vault::NOTE_TRIES {
-        let (read, stored) = stored_state(&path)?;
+        let (read, stored) = stored_state(root, &path)?;
         let Some(folders) = change(stored) else { return Ok(()) };
         if folders.is_empty() {
             let Some(read) = &read else { return Ok(()) };
@@ -731,12 +718,34 @@ mod tests {
         let day = d.join(&day_rel);
         fs::create_dir_all(&day).unwrap();
         fs::write(day.join(MANIFEST), "{ not json").unwrap();
-        // the break: in `stored_state` answer the unparsable manifest with `Ok((None, Vec::new()))` and no `keep_beside` call: it is replaced and its text is gone
+        // the break: in `stored_state` answer the unparsable manifest with `Ok((None, Vec::new()))` and no `fsutil::keep_beside` call: it is replaced and its text is gone
         note_folder(&d, &day_rel, Path::new("b"), Path::new("from/b"));
         assert_eq!(manifest_of(&day.join(MANIFEST)), ["b"]);
         let kept: Vec<PathBuf> = fs::read_dir(&day).unwrap().map(|e| e.unwrap().path()).filter(|p| p.file_name().unwrap().to_string_lossy().starts_with(&format!("{MANIFEST}.broken-"))).collect();
         assert_eq!(kept.len(), 1, "{kept:?}");
         assert_eq!(fs::read_to_string(&kept[0]).unwrap(), "{ not json");
+    }
+
+    // spec: DATA-032, VAULT-059, SEC-056
+    #[test]
+    fn data_032_a_manifest_that_cannot_be_parsed_is_not_moved_through_a_linked_trash() {
+        let d = TestDir::new("trash-manifest-link");
+        let behind = TestDir::new("trash-manifest-link-behind");
+        let day_rel = Path::new(".trash").join("2026-01-02");
+        fs::create_dir_all(behind.join("2026-01-02")).unwrap();
+        fs::write(behind.join("2026-01-02").join(MANIFEST), "{ not json").unwrap();
+        if !crate::test_links::link_dir(&behind, &d.join(".trash")) {
+            return;
+        }
+        // the break: in `fsutil::keep_beside` delete the `ensure_no_links(root, path)?` line: the manifest behind the link is renamed and a new one is written there
+        assert!(change_manifest(&d, &day_rel, |mut e| {
+            e.push(entry("b"));
+            Some(e)
+        })
+        .is_err());
+        let names: Vec<String> = fs::read_dir(behind.join("2026-01-02")).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        assert_eq!(names, [MANIFEST], "nothing was moved or written behind the link");
+        assert_eq!(fs::read_to_string(behind.join("2026-01-02").join(MANIFEST)).unwrap(), "{ not json");
     }
 
     // spec: DATA-032, VAULT-059

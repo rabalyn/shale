@@ -43,7 +43,7 @@ fn data_032_a_record_that_cannot_be_used_is_kept_beside_and_a_new_one_is_started
     let many = serde_json::to_string(&Store { version: 1, files: (0..MAX_ENTRIES as u64 + 1).map(|i| entry("a.pdf", i, "aa")).collect() }).unwrap();
     for (n, bad) in [many.as_str(), "{ not json"].into_iter().enumerate() {
         std::fs::write(&file, bad).unwrap();
-        // the break: in `read_record` answer the broken record with `Ok((None, Vec::new()))` and no `keep_beside` call: it is replaced and its text is gone
+        // the break: in `read_record` answer the broken record with `Ok((None, Vec::new()))` and no `fsutil::keep_beside` call: it is replaced and its text is gone
         record(dir.path(), entry("b.pdf", 7, "bb")).unwrap();
         assert_eq!(load(dir.path()).len(), 1, "a new record");
         let kept: Vec<String> = shale_files(dir.path()).into_iter().filter(|n| n.starts_with("paperless.json.broken-")).collect();
@@ -120,4 +120,20 @@ fn dms_044_a_copy_is_found_again_only_when_id_server_and_bytes_agree_and_the_fil
         record(dir.path(), entry(bad, 9, "zz")).unwrap();
         assert_eq!(existing(dir.path(), 9, "https://p.example", "zz"), None, "{bad:?}");
     }
+}
+
+// spec: DATA-032, DMS-042, SEC-047
+#[test]
+fn data_032_a_record_that_cannot_be_used_is_not_moved_through_a_linked_dot_shale() {
+    let dir = test_dir::TestDir::new("dms-origin-link");
+    let behind = test_dir::TestDir::new("dms-origin-link-behind");
+    std::fs::write(behind.join("paperless.json"), "{ not json").unwrap();
+    if !crate::test_links::link_dir(&behind, &dir.join(".shale")) {
+        return;
+    }
+    // the break: in `fsutil::keep_beside` delete the `ensure_no_links(root, path)?` line: the file behind the link is renamed
+    assert!(record(dir.path(), entry("b.pdf", 7, "bb")).is_err());
+    let names: Vec<String> = std::fs::read_dir(&*behind).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+    assert_eq!(names, ["paperless.json"], "nothing was moved or written behind the link");
+    assert_eq!(std::fs::read_to_string(behind.join("paperless.json")).unwrap(), "{ not json");
 }

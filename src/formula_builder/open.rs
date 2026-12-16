@@ -60,7 +60,7 @@ fn rewrite_in_place(root: &Path, file: &Path, read: &[u8], bytes: &[u8]) -> Resu
     }
 }
 
-/// Write `bytes` to a new formula SVG for `note" (VAULT-048): the first free name, asked for again when it was taken in
+/// Write `bytes` to a new formula SVG for `note` (VAULT-048): the first free name, asked for again when it was taken in
 /// the meantime. The path in the vault.
 fn new_file(root: &Path, note: &Path, bytes: &[u8], date: (i32, u32, u32)) -> Result<PathBuf, String> {
     for _ in 0..TRIES {

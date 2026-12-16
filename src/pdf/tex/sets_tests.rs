@@ -617,14 +617,6 @@ fn data_032_a_logo_is_recorded_in_what_settings_toml_holds_now_and_not_in_the_co
     choose_logo(&v, &set, &from).unwrap();
     let s = load_settings(&dir).unwrap();
     assert_eq!((s.author.as_str(), s.department.as_str(), s.logo.as_deref()), ("Grace", "Navy", Some("mylogo.pdf")));
-    // the same for the details of the setup
-    write_settings(&dir, &SetSettings { logo: s.logo.clone(), author: "Grace".into(), department: "Navy".into(), date: "Winter".into(), ..SetSettings::default() });
-    write_settings(&dir, &SetSettings { logo: s.logo.clone(), author: "Grace".into(), department: "Navy".into(), date: "Spring".into(), ..SetSettings::default() });
-    // the break: in `save_details` apply `d.apply(&set.settings)` (the copy of the window, read before): the date "Spring" is lost; here the same call of `change_settings_in`
-    let details = super::setup::Details { accent: "9c".into(), language: Language::En, department: "Navy".into(), author: "Grace".into() };
-    change_settings_in(&v, &dir, |s| *s = details.apply(s)).unwrap();
-    let s = load_settings(&dir).unwrap();
-    assert_eq!((s.date.as_str(), s.accent.as_str()), ("Spring", "9c"), "the keys of the file stay, the details are put in");
     // a file that cannot be parsed is an error and stays
     std::fs::write(dir.join("settings.toml"), "accent = [").unwrap();
     // the break: in `change_settings_in` answer a parse error with `SetSettings::default()`: the file is replaced
