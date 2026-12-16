@@ -33,7 +33,7 @@ pub enum Why {
     /// (#1487). Carries the path of the (first) unreadable note.
     LinkedUnknown(String),
     /// A note of an address book cannot be read (#1544), so its names and addresses were not looked for in this file, which has no other reason to be held; carries
-    /// the path of the (first) such note. Not given to a path with a component that starts with a dot (`.shale/…`, `.gitignore`): the sync's own files.
+    /// the path of the (first) such note. Not given to the sync's own files ([`of_the_sync`]).
     ContactUnread(String),
 }
 
@@ -43,7 +43,7 @@ impl Why {
             Why::Folder(f) => format!("in the folder {f}, which holds personal data"),
             Why::Kind(t) => format!("a note of the type {t}, which holds personal data"),
             Why::Found(crate::personal_data::Kind::Unread, _) => {
-                "a file the check could not finish (too big, too many findings, it cannot be read as text such as UTF-16 or a damaged UTF-8 note, it could not be read, or the list of contacts is too long), so it is held".to_string()
+                "a file the check could not finish (too big, too many findings, it cannot be read as text such as UTF-16 or a damaged UTF-8 note, it could not be read, or the list of contacts could not be read or is too long), so it is held".to_string()
             }
             Why::Found(k, 0) => format!("a {} in its name or as a whole", k.label()),
             Why::Found(k, line) => format!("a {} on line {line}", k.label()),
@@ -155,19 +155,23 @@ impl LazyKnown<'_> {
     }
 }
 
-/// Whether a path has a component that starts with a dot (`.gitattributes`, `.gitignore`, `.shale/…`, the sync's own files): `walk` skips every such name, so no note links it
-/// and no list of contacts is about it.
+/// Whether a path has a component that starts with a dot (`.gitattributes`, `.gitignore`, `.shale/…`, the sync's own files): `walk` skips every such name, so no note links it.
 fn dotted(p: &Path) -> bool {
     p.components().any(|c| c.as_os_str().to_string_lossy().starts_with('.'))
 }
 
+/// Whether a path is one that Shale itself writes into the vault for the sync: below `.shale/`, or a `.gitignore` or `.gitattributes`. A hidden folder of the person is not.
+fn of_the_sync(p: &Path) -> bool {
+    p.starts_with(".shale") || p.file_name().is_some_and(|n| n == super::ignore::FILE || n == super::lfs::ATTRIBUTES)
+}
+
 /// The last reason a file is held, when nothing else holds it (#1544, SYNC-102): the list of known contacts is not whole, so the file may hold a name or an address that
-/// was not looked for. The list was cut at its limit: `Found(Unread, 0)`; notes of an address book cannot be read: [`Why::ContactUnread`] with the first one. A dotted path is
-/// exempt: `.shale/push-checked.json` is synced and rewritten by every "Push anyway", and `.gitignore` by "Exclude them", so holding them would hold a file for ever (they are
+/// was not looked for. The list was cut at its limit: `Found(Unread, 0)`; notes of an address book cannot be read: [`Why::ContactUnread`] with the first one. The sync's own files
+/// ([`of_the_sync`]) are exempt: `.shale/push-checked.json` is synced and rewritten by every "Push anyway", and `.gitignore` by "Exclude them", so holding them would hold a file for ever (they are
 /// still looked into for names by `classify`).
 fn list_reason(known: &LazyKnown, p: &Path) -> Option<Why> {
     let k = known.get()?;
-    if dotted(p) {
+    if of_the_sync(p) {
         return None;
     }
     if k.truncated {

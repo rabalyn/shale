@@ -833,13 +833,16 @@ fn sync_102_a_contact_note_that_cannot_be_read_holds_the_files_that_nothing_else
     write(&v, "Docs/list.csv", "name,mail\nBob,bob@example.org\n");
     write(&v, ".gitattributes", "*.png binary\n");
     write(&v, ".shale/settings.json", "{}\n");
-    // the break: in `list_reason` take out the test `dotted(p)`, or in `findings` take out the `list_reason` step: the files of the sync are held, or the ordinary ones are let through
+    // a hidden folder of the person is none of the sync's own files
+    write(&v, ".hidden/pic.png", "picture");
+    // the break: in `list_reason` take out the test `of_the_sync(p)` (or use `dotted(p)`: the picture in the hidden folder is let through), or in `findings` take out the `list_reason` step: the files of the sync are held, or the ordinary ones are let through
     let r = sync_with(&env, &v, &opts(&env));
     assert!(!r.pushed);
     let unread = || guard::Why::ContactUnread("Adressbuch/Anna Schmidt.md".into());
     assert_eq!(
         held(&r),
         vec![
+            (".hidden/pic.png".to_string(), unread()),
             ("Adressbuch/Anna Schmidt.md".to_string(), guard::Why::Folder("Adressbuch".into())),
             ("Docs/list.csv".to_string(), guard::Why::Found(Kind::Email, 2)),
             ("Docs/picture.png".to_string(), unread()),

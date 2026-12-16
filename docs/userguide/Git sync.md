@@ -102,8 +102,8 @@ reads which files it leaves alone.
   names that note. Make the note readable (convert it to UTF-8), **exclude** the file, or push it anyway after you looked at it.
   The same holds for a note in one of your address books that cannot be read (damaged text, for example): Shale cannot tell
   whether another file holds that person's name or address, so a file that nothing else holds waits too, and the list names the
-  note. Convert the contact note to UTF-8 to end it, **exclude** the files, or push them anyway. Files whose name starts with a
-  dot (`.gitignore`, `.shale/…`, which Shale itself writes) are not held for this.
+  note. Convert the contact note to UTF-8 to end it, **exclude** the files, or push them anyway. Shale's own files
+  (`.gitignore`, `.gitattributes`, `.shale/…`) are not held for this.
 - **Shale's rules for personal data are on from the start.** When you turn sync on, Shale adds a block to the
   `.gitignore` (between `# shale-ignore-begin` and `# shale-ignore-end`) for the folders that hold other people's data:
   your address books (every folder in Settings → Vault → Address books, [[Tags and people]]) and **one rule for the addons folder**

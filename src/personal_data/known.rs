@@ -227,10 +227,10 @@ thread_local! {
 
 /// Takes the limit of the thread off again.
 #[cfg(test)]
-struct ResetLimit;
+pub struct LimitOfThread;
 
 #[cfg(test)]
-impl Drop for ResetLimit {
+impl Drop for LimitOfThread {
     fn drop(&mut self) {
         TEST_LIMIT.with(|l| l.set(None));
     }
@@ -258,9 +258,9 @@ impl KnownSource {
     /// For the tests of a caller that builds the list itself (the push check of git sync): until the guard is dropped, a source made on this thread by
     /// [`KnownSource::of_vault`] has this limit, so a few notes cut the list.
     #[cfg(test)]
-    pub fn limit_on_this_thread(max: usize) -> impl Drop {
+    pub fn limit_on_this_thread(max: usize) -> LimitOfThread {
         TEST_LIMIT.with(|l| l.set(Some(max)));
-        ResetLimit
+        LimitOfThread
     }
 
     /// A source with no notes: no contacts (tests that do not look for them).
