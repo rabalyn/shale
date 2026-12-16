@@ -238,7 +238,7 @@ impl ShaleApp {
         if let Some(doc) = self.notes.get_mut(&rel) {
             doc.text = new.clone().into();
             doc.dirty = true;
-            doc.last_edit = Instant::now();
+            doc.last_edit = crate::scheduler::now();
         }
         if let Some(v) = self.vault.as_mut() {
             v.set_note_text(&rel, &new);
