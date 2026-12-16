@@ -410,6 +410,19 @@ impl Wired {
         self.tasks.end(key);
     }
 
+    /// An account was removed (FRG-010): its items and its tokens leave the index, which is saved without the helper's help, and a batch of it that comes later is ignored.
+    pub(super) fn forget_account(&mut self, account: &str) {
+        lock(&self.handle.index).forget(account);
+        self.dirty = true;
+        self.save_now();
+        self.sync_views();
+    }
+
+    /// An account runs again: the batches of it are taken again.
+    pub(super) fn readmit_account(&self, account: &str) {
+        lock(&self.handle.index).readmit(account);
+    }
+
     /// Asks the add-on for its caches again (the data usage is opened).
     pub(super) fn refresh_usage(&mut self) {
         self.usage_asked = false;

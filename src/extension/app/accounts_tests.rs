@@ -322,3 +322,27 @@ fn ext_118_the_busy_list_says_writing_the_notes_of_name_n_of_m_and_drops_the_ent
     super::accounts::sync_writing(&busy, &mut writing, &[]);
     assert!(labels(&busy).is_empty());
 }
+
+// spec: FRG-010, EXT-021
+#[test]
+fn frg_010_removing_an_account_takes_its_rows_and_its_token_out_of_the_index_file_when_the_add_on_is_not_wired_and_leaves_the_others() {
+    use crate::extension::services::index::Index;
+    use shale_source_protocol::{Changes, Family, Item};
+    let mut f = with_settings("remove-index", PAPER_ACCOUNTS);
+    let enabled = vec!["paper".to_string()];
+    let file = crate::extension::launch::work_dir(&f.data, "paper").join("index.json");
+    let item = |id: &str| Item { id: id.into(), collection: "o/n".into(), family: Family::Generic, envelope: Default::default(), body: None, attachments: vec![], payload: None };
+    let mut index = Index::new();
+    for account in ["r1", "r2"] {
+        index.apply(&Changes { account: account.into(), collection: "o/n".into(), upserts: vec![item("issue/1"), item("issue/2")], ..Changes::default() });
+        index.apply(&Changes { account: account.into(), collection: "*".into(), new_token: Some(format!("cursors of {account}")), ..Changes::default() });
+    }
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    index.save(&file).unwrap();
+    let mut addons = addons_with("paper", "r1");
+    model::upsert(&mut addons, "paper", account("r2"));
+    assert!(f.app.remove_account(&mut addons, "paper", "r1", &enabled, &waker()));
+    let back = Index::load(&file).unwrap();
+    assert_eq!((back.len(), back.token("r1", "*"), back.token("r2", "*")), (2, None, Some("cursors of r2")), "the removed account's items and token are gone, the other account's stay");
+    assert!(back.get("r1", "o/n", "issue/1").is_none() && back.get("r2", "o/n", "issue/1").is_some());
+}

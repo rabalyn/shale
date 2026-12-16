@@ -801,6 +801,21 @@ mod tests {
         }
     }
 
+    // spec: EXT-312
+    #[test]
+    fn ext_312_a_proposal_says_whether_it_is_an_update_and_an_older_one_is_not() {
+        let mut p = proposal();
+        assert!(serde_json::to_value(&p).unwrap().get("update_only").is_none(), "not sent when false: a proposal of an older add-on is unchanged");
+        p.update_only = true;
+        let v = serde_json::to_value(&p).unwrap();
+        assert_eq!(v["update_only"], json!(true));
+        assert_eq!(serde_json::from_value::<LayoutProposal>(v).unwrap(), p);
+        let mut old = serde_json::to_value(proposal()).unwrap();
+        old.as_object_mut().unwrap().remove("update_only");
+        assert!(!serde_json::from_value::<LayoutProposal>(old).unwrap().update_only);
+        p.validate().expect("an update is a proposal like another");
+    }
+
     // spec: EXT-095
     #[test]
     fn ext_095_a_note_layout_round_trips_with_every_knob_and_its_defaults() {

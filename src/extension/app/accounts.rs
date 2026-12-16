@@ -21,7 +21,10 @@ use shale_source_protocol::{methods, InvokeParams, Manifest, NeedsConfirm};
 use std::collections::BTreeMap;
 use std::io;
 use std::path::Path;
-use std::time::Instant;
+use std::time::{Duration, Instant};
+
+/// How old the last run of an account may be before a view that is on screen asks for another (FRG-201).
+const STALE_AFTER: Duration = Duration::from_secs(60);
 
 /// What a scheduled cleanup asks of an add-on's cache (USE-029, EXT-102): which cache, how old a note may be and what happens to an older one.
 pub struct Prune<'a> {
@@ -422,6 +425,17 @@ impl AddonsApp {
             return false;
         }
         self.scheduler.forget(id, account);
+        // the account's rows and its token leave the index, whether or not the helper runs (FRG-010): a wired add-on drops them from its index in memory and saves it, one
+        // that is not wired (switched off) has them taken out of its index file
+        match self.wired.get_mut(id) {
+            Some(w) => w.forget_account(account),
+            None => {
+                let file = crate::extension::launch::work_dir(&self.env.data_root, id).join("index.json");
+                if let Err(e) = crate::extension::services::index::Index::forget_in_file(&file, account) {
+                    tracing::warn!("the index of an add-on could not be cleaned of a removed account: {e}");
+                }
+            }
+        }
         if let Some(m) = self.manifest(id) {
             let fields: Vec<String> = secret_fields(&m).into_iter().map(|f| f.id).collect();
             let (addon, acct) = (id.to_string(), account.to_string());
@@ -499,13 +513,18 @@ impl AddonsApp {
         let running = self.hosts.get(id).ok_or("the add-on did not start")?;
         running.services.bind(Some(vault), &addons_folder);
         let requester = running.host.requester();
+        // the run asks for the cursors the index holds for `*` (EXT-310); an account that runs again takes its batches again (FRG-010)
+        if let Some(w) = self.wired.get(id) {
+            w.readmit_account(account);
+        }
+        let token = self.index(id).and_then(|handle| handle.with(|index| index.token(account, super::scheduler::COLLECTION).map(str::to_string)));
         // the proposals the host accepted and has not written (EXT-289): named to the run; never while a run of the account is going, whose
         // own list this would replace
         if self.scheduler.is_running(id, account) {
             return Err("a sync of this account is running already".to_string());
         }
         let pending = running.services.pending(account);
-        let target = Target { confirmed, manual, pending, ..target_of(vault, &record, self.env.installer.manifest(id).as_ref(), self.horizons.get(id).copied()) };
+        let target = Target { confirmed, manual, pending, token, ..target_of(vault, &record, self.env.installer.manifest(id).as_ref(), self.horizons.get(id).copied()) };
         let waker = env.waker.clone();
         self.scheduler.start(requester, id, account, vault, &target, move || waker())
     }
@@ -527,6 +546,21 @@ impl AddonsApp {
             }
         }
         started
+    }
+
+    /// A view of add-on `id` is on screen: its accounts whose last run started a minute ago or more (or none in this session) are run again (FRG-201), like any run: one per
+    /// account, only on the computer that syncs the vault, and never while one goes or waits for a yes. The add-on is named by the caller; nothing here knows it.
+    pub fn refresh_when_stale(&mut self, addons: &Map<String, Value>, enabled: &[String], vault: Option<&Path>, me: &str, waker: &Waker, (now, id): (Instant, &str)) {
+        let Some(root) = vault else { return };
+        if !enabled.iter().any(|e| e == id) || !self.is_installed(id) || self.is_stopped_by_person(id) || !self.syncs_here(root, id, me) {
+            return;
+        }
+        for account in model::read(addons, id) {
+            if self.scheduler.stale(id, &account.id, root, now, STALE_AFTER) {
+                // (a run that cannot start says why in the account's row at the next try; the view does not tell the person)
+                let _ = self.sync_now(addons, id, &account.id, root, false, &RunEnv { enabled, waker });
+            }
+        }
     }
 
     /// Every frame: the syncs that ended (the window tells a failure once, ZAM-035).

@@ -50,7 +50,7 @@ fn ext_105_a_run_asks_for_everything_of_the_account_until_there_is_no_more_and_o
     assert_eq!(calls, vec![json!({"account": "a1", "collection": "*"}); 2]);
     // the vault, the time zone, the account's record and the horizon are sent when the caller has them (EXT-099, EXT-103, EXT-104)
     let record = AccountRecord { name: "Work".into(), url: "https://zammad.example".into(), folder: "Tickets".into(), values: serde_json::Map::from_iter([("max_file_mb".to_string(), json!(25))]) };
-    let target = Target { vault: Some("v1".into()), time_zone: Some("UTC0".into()), record: Some(record), horizon_months: Some(6), confirmed: false, manual: false, pending: Vec::new() };
+    let target = Target { vault: Some("v1".into()), time_zone: Some("UTC0".into()), record: Some(record), horizon_months: Some(6), confirmed: false, manual: false, pending: Vec::new(), token: None };
     s.start(host.requester(), "ext105run", "a2", vault, &target, || {}).unwrap();
     finished(&mut s);
     assert_eq!(
@@ -252,4 +252,84 @@ fn ext_289_a_run_names_the_pending_proposals_to_an_add_on_that_listed_the_featur
     s.start(host.requester(), "ext289none", "a1", Path::new("v"), &Target::default(), || {}).unwrap();
     finished(&mut s);
     assert_eq!(script.seen(methods::SYNC), vec![json!({"account": "a1", "collection": "*"})]);
+}
+
+// spec: EXT-310, FRG-201
+#[test]
+fn ext_310_the_reserved_field_poll_minutes_sets_the_interval_in_minutes_from_the_time_the_caller_gives() {
+    let vault = Path::new("vault-poll");
+    let t0 = Instant::now();
+    let minutes = |m: u64| Duration::from_secs(m * 60);
+    // (the value of the field, the shortest time after which the account is due again; none: never)
+    let cases: [(serde_json::Value, Option<Duration>); 6] =
+        [(json!(5), Some(minutes(5))), (json!(1), Some(minutes(2))), (json!(0), None), (json!(99_999), Some(minutes(1440))), (json!(2.5), Some(minutes(2))), (json!("soon"), Some(minutes(60)))];
+    for (value, every) in cases {
+        let mut s = Scheduler::default();
+        let mut a = account("p1", true, 1);
+        a.values.insert(POLL_FIELD.into(), value.clone());
+        assert!(s.due("x", &a, vault, t0), "at the start of Shale: {value}");
+        s.started.insert((vault.to_path_buf(), key("x", "p1")), t0);
+        match every {
+            Some(every) => {
+                assert!(!s.due("x", &a, vault, t0 + every - Duration::from_secs(1)), "not yet: {value}");
+                assert!(s.due("x", &a, vault, t0 + every), "now: {value}");
+            }
+            None => assert!(!s.due("x", &a, vault, t0 + Duration::from_secs(10 * 24 * 3600)), "only at the start and by hand: {value}"),
+        }
+    }
+    // an account without the field keeps its hours; 0 hours and no field is no regular run
+    let mut s = Scheduler::default();
+    let a = account("p2", true, 2);
+    s.started.insert((vault.to_path_buf(), key("x", "p2")), t0);
+    assert!(!s.due("x", &a, vault, t0 + Duration::from_secs(2 * 3600 - 1)) && s.due("x", &a, vault, t0 + Duration::from_secs(2 * 3600)));
+    let a = account("p3", true, 0);
+    s.started.insert((vault.to_path_buf(), key("x", "p3")), t0);
+    assert!(!s.due("x", &a, vault, t0 + Duration::from_secs(30 * 24 * 3600)));
+}
+
+// spec: EXT-310, FRG-201
+#[test]
+fn ext_310_a_run_that_starts_is_counted_from_the_time_the_scheduler_was_given_and_a_view_asks_when_the_last_run_is_a_minute_old() {
+    let script = Script::with_sync(&FEATURES, vec![json!({})], false);
+    let host = testkit::host("ext310now", &script, None);
+    let vault = Path::new("vault-now");
+    let mut s = Scheduler::default();
+    let a = account("p1", true, 1);
+    let t0 = Instant::now() + Duration::from_secs(10_000);
+    let minute = Duration::from_secs(60);
+    assert!(s.stale("ext310now", "p1", vault, t0, minute), "never run in this session");
+    assert!(s.due("ext310now", &a, vault, t0));
+    s.start(host.requester(), "ext310now", "p1", vault, &Target::default(), || {}).unwrap();
+    assert!(!s.stale("ext310now", "p1", vault, t0 + minute, minute), "one run per account: not while it goes");
+    finished(&mut s);
+    assert_eq!(s.started[&(vault.to_path_buf(), key("ext310now", "p1"))], t0, "counted from the time the caller gave, never from the machine's clock (DEV-130)");
+    assert!(!s.stale("ext310now", "p1", vault, t0 + minute - Duration::from_secs(1), minute));
+    assert!(s.stale("ext310now", "p1", vault, t0 + minute, minute), "the last run is a minute old");
+    assert!(s.stale("ext310now", "p1", Path::new("another-vault"), t0, minute), "a run in another vault is another run");
+    s.asks.insert(key("ext310now", "p1"), NeedsConfirm { count: 1, what: None });
+    assert!(!s.stale("ext310now", "p1", vault, t0 + minute * 10, minute), "a run that waits for a yes is not asked again");
+}
+
+// spec: EXT-310, FRG-201
+#[test]
+fn ext_310_the_token_of_the_index_goes_with_the_first_sync_of_a_run_and_a_run_without_one_sends_none() {
+    let script = Script::with_sync(&FEATURES, vec![json!({"more": true}), json!({})], false);
+    let host = testkit::host("ext310token", &script, None);
+    let mut s = Scheduler::default();
+    let vault = Path::new("vault-token");
+    s.start(host.requester(), "ext310token", "a1", vault, &Target { token: Some("cursors".into()), ..Target::default() }, || {}).unwrap();
+    finished(&mut s);
+    // the second call of a run that says `more` carries no token, as before
+    assert_eq!(script.seen(methods::SYNC), vec![json!({"account": "a1", "collection": "*", "token": "cursors"}), json!({"account": "a1", "collection": "*"})]);
+    s.start(host.requester(), "ext310token", "a2", vault, &Target::default(), || {}).unwrap();
+    finished(&mut s);
+    assert_eq!(script.seen(methods::SYNC).last().unwrap(), &json!({"account": "a2", "collection": "*"}), "no token for an add-on that keeps none: nothing changes for it");
+}
+
+// spec: EXT-313
+#[test]
+fn ext_313_the_notes_of_a_run_follow_its_counts_in_words() {
+    let c = SyncCounts { new: 3, notes: vec!["o/gone was not found on the forge.".into(), "o/big has more than 5000 items: the newest are in the index.".into()], ..SyncCounts::default() };
+    assert_eq!(counts_line(&c, 0, 0), "3 new, 0 changed, 0 unchanged. o/gone was not found on the forge. o/big has more than 5000 items: the newest are in the index");
+    assert_eq!(counts_line(&SyncCounts::default(), 0, 0), "0 new, 0 changed, 0 unchanged");
 }

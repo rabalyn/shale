@@ -133,6 +133,8 @@ pub struct ForgeState {
     pub accounts_seen: bool,
     /// The boxes of the writes and the file of unsent texts (FRG-180 to FRG-187).
     pub composer: Composer,
+    /// Follow (FRG-203): the requests of the note of an item, and the notes of the vault.
+    pub follow: super::follow::FollowState,
     /// The comments the window posted (or found on the forge after a write that was not known), by item: they are drawn after the comments that arrived until a page that arrives has
     /// their id, so a refresh of the item (which brings the first page only) does not make a new comment vanish, and nobody posts it twice (FRG-185).
     posted: HashMap<ItemKey, Vec<Comment>>,
@@ -196,6 +198,7 @@ impl ForgeState {
             demo: false,
             accounts_seen: false,
             composer: Composer::default(),
+            follow: super::follow::FollowState::default(),
             posted: HashMap::new(),
             removal_told: None,
             ctx: Arc::default(),
@@ -228,6 +231,11 @@ impl ForgeState {
         })
     }
 
+    /// Whether a forge view is on screen (the keys the last frame showed were told to the source): the index asks for a run when the last one is old (FRG-201).
+    pub fn showing(&self) -> bool {
+        !self.last_view.is_empty()
+    }
+
     /// Whether a request is on its way: the window looks again soon, whether or not the source wakes it.
     pub fn waiting(&self) -> bool {
         !self.asked.is_empty() || self.composer.waiting()
@@ -246,6 +254,11 @@ impl ForgeState {
             }
             ForgeCommand::ActLookup { send, .. } => {
                 self.composer.on_looked(send, Lookup::Failed(why));
+            }
+            // nothing was written to the vault or to the forge: the button is free again and says why
+            ForgeCommand::Follow { key, .. } => {
+                let words = self.follow.finished(&key, &Err(why));
+                self.messages.push(words);
             }
             _ => {}
         }
@@ -479,6 +492,10 @@ impl ForgeState {
                 if let Some(a) = self.composer.on_acted(send, outcome) {
                     self.applied(a);
                 }
+            }
+            ForgeUpdate::Followed { key, update: _, result } => {
+                let words = self.follow.finished(&key, &result);
+                self.messages.push(words);
             }
             ForgeUpdate::Looked { send, found } => {
                 if let Some(a) = self.composer.on_looked(send, found) {

@@ -430,6 +430,41 @@ mod tests {
         assert_eq!(refused.unwrap_err().code, METHOD_NOT_FOUND);
     }
 
+    // spec: EXT-312
+    #[test]
+    fn ext_312_an_update_proposal_makes_no_note_and_a_note_that_the_person_deleted_stays_deleted() {
+        use shale_source_protocol::LayoutProposal;
+        let d = TestDir::new("services-update-only");
+        let s = services(&d, true);
+        s.bind(Some(&d), "addons");
+        let grant = Grant { folders: vec!["addons".into()] };
+        let send = |update: bool| {
+            let layout = LayoutProposal { update_only: update, ..item(5, "Printer") };
+            let p = VaultPropose { account: "Work".into(), id: "5".into(), title: String::new(), text: String::new(), tags: vec![], time: None, folder: None, layout: Some(layout), family: None };
+            s.handle(&request(methods::VAULT_PROPOSE, serde_json::to_value(p).unwrap()), &work(), &features(&[feature::VAULT_LAYOUT])).unwrap();
+        };
+        let mut v = Vault::open(&d).unwrap();
+        // an update of a note that was never made makes none, and says so
+        send(true);
+        let out = s.apply(&mut v, grant.clone());
+        assert!(matches!(&out[..], [Outcome::Refused { why, .. }] if why.contains("an update does not make it")), "{out:?}");
+        // a proposal that is no update makes it (the click of Follow), and an update then changes it where it is
+        send(false);
+        let out = s.apply(&mut v, grant.clone());
+        let [Outcome::Layout { path, .. }] = &out[..] else { panic!("one note: {out:?}") };
+        let file = d.join(path);
+        assert!(file.is_file());
+        send(true);
+        let out = s.apply(&mut v, grant.clone());
+        assert!(matches!(&out[..], [Outcome::Layout { .. }]), "{out:?}");
+        // the person deletes the note: the next update does not make it again
+        std::fs::remove_file(&file).unwrap();
+        send(true);
+        let out = s.apply(&mut v, grant);
+        assert!(matches!(&out[..], [Outcome::Refused { why, .. }] if why.contains("not there any more")), "{out:?}");
+        assert!(!file.exists(), "nothing was written");
+    }
+
     // spec: EXT-118
     #[test]
     fn ext_118_a_vault_that_is_closed_keeps_what_waits_for_the_same_vault_and_drops_it_with_another() {

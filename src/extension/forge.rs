@@ -143,6 +143,11 @@ enum What {
     Lookup {
         send: u64,
     },
+    /// The note of an item (FRG-203): a click, or an update of a note that is there.
+    Follow {
+        key: ItemKey,
+        update: bool,
+    },
     /// The keys on screen: the answer is of no use.
     Quiet,
 }
@@ -156,7 +161,7 @@ impl What {
             What::Item(k) => Some(format!("item|{k:?}")),
             What::Comments(k, page) => Some(format!("comments|{k:?}|{page}")),
             What::Runs { account, repo } => Some(format!("runs|{account}|{repo}")),
-            What::Act { .. } | What::Lookup { .. } | What::Quiet => None,
+            What::Act { .. } | What::Lookup { .. } | What::Follow { .. } | What::Quiet => None,
         }
     }
 }
@@ -430,6 +435,11 @@ impl ProtocolForgeSource {
                 self.out.push(ForgeUpdate::Looked { send, found: Lookup::Failed(why) });
                 return;
             }
+            // nothing was written to the forge, and a note is made only by the host's merge after the helper's proposal: the words say it did not work
+            What::Follow { key, update } => {
+                self.out.push(ForgeUpdate::Followed { key, update, result: Err(why) });
+                return;
+            }
             What::Quiet => return,
         };
         self.out.push(ForgeUpdate::Failed { what: failed, why });
@@ -442,6 +452,7 @@ impl ProtocolForgeSource {
             ForgeCommand::List(k) => Some(k.r.account.clone()),
             ForgeCommand::Item(k) | ForgeCommand::Comments { key: k, .. } => Some(k.r.account.clone()),
             ForgeCommand::Act { account, .. } | ForgeCommand::ActLookup { account, .. } => Some(account.clone()),
+            ForgeCommand::Follow { key, .. } => Some(key.r.account.clone()),
             ForgeCommand::View { .. } => None,
         };
         if let Some(a) = account {
@@ -473,7 +484,27 @@ impl ProtocolForgeSource {
             ForgeCommand::View { visible } => self.send(FORGE_VIEW, &ForgeViewParams { visible }, What::Quiet),
             ForgeCommand::Act { send, account, act } => self.act(send, account, &act),
             ForgeCommand::ActLookup { send, account, act, since } => self.lookup(send, account, &act, since),
+            ForgeCommand::Follow { key, update } => self.follow(key, update),
         }
+    }
+
+    /// The note of an item: the helper's `invoke` action `follow` reads the item and proposes the note (FRG-203); the host's layout merge writes it. The params name the
+    /// item and say whether this is an update, which never makes a note.
+    fn follow(&mut self, key: ItemKey, update: bool) {
+        let params = InvokeParams { account: key.r.account.clone(), action: "follow".to_string(), items: vec![], params: serde_json::json!({"repo": key.r.repo, "kind": kind_out(key.r.kind), "id": key.id, "update": update}), record: None };
+        self.send(methods::INVOKE, &params, What::Follow { key, update });
+    }
+
+    /// The answer of the helper to a Follow: the name the note carries, or why it was not made.
+    fn follow_done(&mut self, key: ItemKey, update: bool, result: Result<Value, RpcError>) {
+        let result = match result {
+            Err(e) => Err(failure(&e)),
+            Ok(value) => match value.get("forge_id").and_then(Value::as_str) {
+                Some(id) => Ok(id.to_string()),
+                None => Err(unreadable()),
+            },
+        };
+        self.out.push(ForgeUpdate::Followed { key, update, result });
     }
 
     /// A write (FRG-180, FRG-184): checked once more here (the account is known and may write, the write is well formed), then sent once. Whatever happens after it left is
@@ -550,6 +581,7 @@ impl ProtocolForgeSource {
         match what {
             What::Act { send, generation } => self.act_done(send, generation, result),
             What::Lookup { send } => self.lookup_done(send, result),
+            What::Follow { key, update } => self.follow_done(key, update, result),
             what => {
                 if let Some(id) = what.ident() {
                     if self.used.get(&id).is_some_and(|u| seq < *u) || self.newest.get(&id).is_some_and(|n| seq < *n) {
@@ -621,7 +653,7 @@ impl ProtocolForgeSource {
                 self.keep_runs(account, repo, &a.runs);
                 ForgeUpdate::Runs { account: account.clone(), repo: repo.clone(), items: a.runs.iter().map(run_item).collect() }
             }),
-            What::Act { .. } | What::Lookup { .. } | What::Quiet => return,
+            What::Act { .. } | What::Lookup { .. } | What::Follow { .. } | What::Quiet => return,
         };
         match update {
             Some(u) => self.out.push(u),

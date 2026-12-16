@@ -27,6 +27,9 @@ mod drafts_tests;
 pub mod fake;
 #[cfg(test)]
 mod fake_tests;
+pub mod follow;
+#[cfg(test)]
+mod follow_tests;
 pub mod list;
 #[cfg(test)]
 mod list_tests;
@@ -339,6 +342,12 @@ pub enum ForgeCommand {
         act: Act,
         since: i64,
     },
+    /// The note of an issue or a pull request (FRG-203): only after a click of Follow (`update` false), or to bring a note that is there up to date (`update` true, which
+    /// never makes a note). The helper reads the item and proposes the note; the host's layout merge writes it.
+    Follow {
+        key: ItemKey,
+        update: bool,
+    },
 }
 
 /// What a source delivers.
@@ -396,6 +405,12 @@ pub enum ForgeUpdate {
     Looked {
         send: u64,
         found: Lookup,
+    },
+    /// What became of a [`ForgeCommand::Follow`]: the name the note carries in `forge-id`, or the words of why the note was not made (nothing was written to the forge).
+    Followed {
+        key: ItemKey,
+        update: bool,
+        result: Result<String, String>,
     },
 }
 

@@ -66,6 +66,10 @@ impl ShaleApp {
         self.calendar_logins_tick();
         self.addons_serve(ctx, root.as_deref());
         let started = self.addons_app.schedule(&self.cfg.addons, &self.cfg.enabled_addons, root.as_deref(), &me, &waker, Instant::now());
+        // a forge view that is on screen asks for a run of the index when the last one is a minute old (FRG-201)
+        if self.forge.showing() {
+            self.addons_app.refresh_when_stale(&self.cfg.addons, &self.cfg.enabled_addons, root.as_deref(), &me, &waker, (Instant::now(), crate::forge::ADDON));
+        }
         if started.into_iter().fold(false, |any, id| requires::record(&mut self.vdata.settings, &id) | any) {
             self.save_config();
         }

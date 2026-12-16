@@ -40,9 +40,9 @@ fn frg_135_a_pull_request_has_one_ci_chip_per_check_in_words_and_its_branch() {
     assert!(h.has("Branch fix/topic-3") && h.has("● open"), "{:?}", h.text);
 }
 
-// spec: FRG-135
+// spec: FRG-135, FRG-203
 #[test]
-fn frg_135_the_buttons_open_in_the_browser_copy_the_link_and_copy_a_markdown_link_and_there_is_no_follow_yet() {
+fn frg_135_the_buttons_open_in_the_browser_copy_the_link_and_copy_a_markdown_link_and_follow_asks_for_the_note_only_after_a_click() {
     let mut h = open(ItemKind::Issue, "1");
     assert_eq!(h.click("forge:open-browser"), [Ask::OpenUrl(URL_1.into())], "the address passed check_url");
     h.click("forge:copy-link");
@@ -50,8 +50,33 @@ fn frg_135_the_buttons_open_in_the_browser_copy_the_link_and_copy_a_markdown_lin
     h.click("forge:copy-md-link");
     // the fake's title of item 1 is TITLES[1 % 6]; the link is that of the open item (the address is URL_1 too)
     assert_eq!(h.copied.as_deref(), Some(format!("[ada/shale#1 Held writes survive a restart (1)]({URL_1})").as_str()));
-    // decision: Follow is hidden until #1336 delivers the note per item (FRG-203): no button, no toast
-    assert!(h.rect("forge:follow").is_none() && !h.has("Follow"), "{:?}", h.text);
+    // FRG-203 reverses the decision that Follow stays hidden until the note is there: the button is drawn, it is off while no vault is open, and nothing is asked before a click
+    assert!(h.rect("forge:follow").is_some() && h.has("Follow"), "{:?}", h.text);
+    let follows = |h: &H| h.commands().iter().filter(|c| matches!(c, ForgeCommand::Follow { .. })).count();
+    assert!(h.click("forge:follow").is_empty() && follows(&h) == 0, "no vault: the button is off and nothing is asked");
+    h.st.follow.vault_open = true;
+    h.frame(vec![]);
+    assert_eq!(follows(&h), 0, "nothing is asked until the person clicks");
+    h.click("forge:follow");
+    let asked: Vec<ForgeCommand> = h.commands().into_iter().filter(|c| matches!(c, ForgeCommand::Follow { .. })).collect();
+    assert!(matches!(asked.as_slice(), [ForgeCommand::Follow { key, update: false }] if key.id == "1"), "{asked:?}");
+    h.settle("the note on its way", |h| h.has("Note on its way"));
+    h.click("forge:follow");
+    assert_eq!(follows(&h), 1, "a button that waits for the note asks nothing more");
+    assert!(h.st.messages.iter().any(|m| m.contains("is on its way into your vault")), "{:?}", h.st.messages);
+}
+
+// spec: FRG-135, FRG-203
+#[test]
+fn frg_203_an_item_that_has_its_note_in_the_vault_says_open_the_note_and_opens_it() {
+    let mut h = open(ItemKind::Issue, "1");
+    h.st.follow.vault_open = true;
+    let r = h.r.clone().unwrap();
+    h.st.follow.set_notes(std::collections::HashMap::from([((r.account.clone(), format!("{}#1", r.repo)), std::path::PathBuf::from("Forges/1.md"))]));
+    h.frame(vec![]);
+    assert!(h.has("Open the note") && !h.has("Follow"), "{:?}", h.text);
+    assert_eq!(h.click("forge:follow"), [Ask::OpenNote(std::path::PathBuf::from("Forges/1.md"))]);
+    assert!(h.commands().iter().all(|c| !matches!(c, ForgeCommand::Follow { .. })), "opening a note asks the forge for nothing");
 }
 
 // spec: FRG-136

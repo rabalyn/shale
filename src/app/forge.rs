@@ -63,6 +63,7 @@ impl ShaleApp {
             Ask::Open { r, new_tab } => self.open_forge(r, new_tab),
             Ask::OpenUrl(url) => crate::ui_text::open_web(&url),
             Ask::OpenAddon(id) => self.open_addon_page(&id, None),
+            Ask::OpenNote(rel) => self.actions.push(crate::app::Action::Open { rel, new_tab: false }),
         }
     }
 
@@ -124,6 +125,9 @@ impl ShaleApp {
             self.forge.composer.store = crate::forge::drafts::default_path().map(crate::forge::drafts::Store::at).unwrap_or_default();
         }
         self.forge.composer.store.set_vault(self.vault.as_ref().map(|v| v.root.as_path()));
+        // Follow makes a note in the open vault (FRG-203): without one the button is off, with the reason
+        self.forge.follow.vault_open = self.vault.is_some();
+        self.forge.follow.refresh(self.vault.as_ref());
     }
 
     /// `--view forge…`: the made-up accounts (a Forgejo one and a GitHub one) with a list and its detail: `forge` (issues), `forge-hostile` (the issue with hostile

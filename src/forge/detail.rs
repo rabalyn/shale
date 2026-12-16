@@ -142,7 +142,7 @@ fn buttons(ui: &mut Ui, st: &mut ForgeState, key: &ItemKey, data: &DetailData, a
         st.rects.push(("forge:copy-link".into(), copy.rect));
         let md = ui.add_enabled(checked.is_ok(), egui::Button::new(crate::i18n::tr("forge-copy-md-link")));
         st.rects.push(("forge:copy-md-link".into(), md.rect));
-        // no Follow button until #1336 writes the note (FRG-203): a button that only shows a toast is not shown
+        follow_button(ui, st, key, asks);
         if let Ok(u) = &checked {
             if open.clicked() {
                 asks.push(Ask::OpenUrl(u.clone()));
@@ -155,6 +155,40 @@ fn buttons(ui: &mut Ui, st: &mut ForgeState, key: &ItemKey, data: &DetailData, a
             }
         }
     });
+}
+
+/// The Follow button (FRG-203): a click, and only a click, makes the note of the item. It says "Open the note" when the vault holds the note, is off while the request is on its
+/// way and when no vault is open (with the reason), and its hover text says when the note will not be kept up to date because the repository is not in the account's list.
+fn follow_button(ui: &mut Ui, st: &mut ForgeState, key: &ItemKey, asks: &mut Vec<Ask>) {
+    use super::follow::Look;
+    if !matches!(key.r.kind, ItemKind::Issue | ItemKind::Pull) {
+        return;
+    }
+    let account = st.account(&key.r.account);
+    let (bang, listed) = account.map_or((false, false), |a| (a.entry.kind == Kind::Gitlab, a.entry.repos.iter().any(|r| r == &key.r.repo)));
+    let look = st.follow.look(key, bang, listed);
+    let (label, hover, enabled) = match &look {
+        Look::Follow { kept_up_to_date: true } => (crate::i18n::tr("forge-follow"), crate::i18n::tr("forge-follow-hover"), true),
+        Look::Follow { kept_up_to_date: false } => (crate::i18n::tr("forge-follow"), crate::i18n::tr("forge-follow-hover-unlisted"), true),
+        Look::Busy => (crate::i18n::tr("forge-following"), crate::i18n::tr("forge-following-hover"), false),
+        Look::Handed => (crate::i18n::tr("forge-follow-handed"), crate::i18n::tr("forge-follow-handed-hover"), false),
+        Look::Open(_) => (crate::i18n::tr("forge-open-note"), crate::i18n::tr("forge-open-note-hover"), true),
+        Look::NoVault => (crate::i18n::tr("forge-follow"), crate::i18n::tr("forge-follow-no-vault"), false),
+    };
+    let button = ui.add_enabled(enabled, egui::Button::new(label)).on_hover_text(hover.as_str()).on_disabled_hover_text(hover.as_str());
+    st.rects.push(("forge:follow".into(), button.rect));
+    if !button.clicked() {
+        return;
+    }
+    match look {
+        Look::Open(path) => asks.push(Ask::OpenNote(path)),
+        Look::Follow { .. } => {
+            if let Some(cmd) = st.follow.click(key) {
+                st.send_cmd(cmd);
+            }
+        }
+        Look::Busy | Look::Handed | Look::NoVault => {}
+    }
 }
 
 /// The comment timeline: the comments that arrived, then the button for the next page (FRG-136).
