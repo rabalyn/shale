@@ -3,7 +3,9 @@
 //! it has with `If-None-Match` (FRG-107) and reads the CI state of a commit from its statuses and its check runs. GitHub's list of issues and of pull requests holds each
 //! item's body, so the details of a page come with it ([`Listed`]).
 
+pub(crate) mod lookup;
 pub(crate) mod map;
+pub(crate) mod write;
 
 use crate::account::Checked;
 use crate::backend::{Backend, Cx, Fetch, Listed};
@@ -321,8 +323,12 @@ impl Backend for Github {
         self.search_page(cx, &Search { text: format!("{}{kind_term}", q.trim()), page: p.page, per_page: 30, repo: None, kind }, etag)
     }
 
-    fn act(&self, _cx: &Cx, _action: &ForgeAction) -> Result<ForgeActResult, ForgeError> {
-        Err(ForgeError::NotBuilt("Writing to GitHub is not built yet: this version of the add-on only reads.".into()))
+    fn act(&self, cx: &Cx, action: &ForgeAction) -> ForgeActResult {
+        write::act(cx, write::Dialect::Github, action)
+    }
+
+    fn act_lookup(&self, cx: &Cx, action: &ForgeAction, since_ms: u64) -> Result<Option<ForgeActResult>, ForgeError> {
+        lookup::lookup(cx, write::Dialect::Github, action, since_ms)
     }
 
     fn check(&self, cx: &Cx) -> Result<Checked, ForgeError> {

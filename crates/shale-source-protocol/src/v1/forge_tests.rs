@@ -130,7 +130,7 @@ fn ext_300_a_1_2_peer_keeps_working_and_gets_no_forge_feature() {
     assert!(!ForgeSupport::of(&negotiate(&ours, &silent).unwrap()).forge);
 }
 
-// spec: EXT-300
+// spec: EXT-300, EXT-309
 #[test]
 fn ext_300_the_forge_methods_are_new_names_and_the_frozen_list_of_1_0_is_unchanged() {
     assert_eq!(FORGE_METHODS.len(), 10);

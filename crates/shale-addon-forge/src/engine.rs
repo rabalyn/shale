@@ -4,7 +4,7 @@
 //! through the [`Net`] of the call, so the tests count requests and move the clock by hand (DEV-130).
 
 use crate::account::{AccountConfig, Checked};
-use crate::backend::{backend_for, Backend, Cx, Fetch};
+use crate::backend::{backend_for, Cx, Fetch};
 use crate::cache::{Cache, Entry, Limits, Payload, RepoCounts};
 use crate::client::Client;
 use crate::clock::{rfc3339, Clock};
@@ -13,10 +13,11 @@ use crate::exec::Exec;
 use crate::net::Net;
 use crate::prefetch;
 use crate::req::{is_counts_key, CountsParams, Req, DETAIL_TTL_MS};
+use crate::write::{refused, result_of};
 use serde_json::json;
 use shale_source_protocol::{
-    forge_key, ForgeActResult, ForgeAction, ForgeChanged, ForgeCommentsAnswer, ForgeCommentsParams, ForgeItemAnswer, ForgeItemDetail, ForgeItemKind, ForgeItemParams, ForgeKind, ForgeListAnswer, ForgeListParams, ForgeReposAnswer,
-    ForgeReposParams, ForgeRunsAnswer, ForgeRunsParams, ForgeSearchParams, ForgeStatusesAnswer, ForgeStatusesParams, ForgeTarget, FORGE_CHANGED,
+    forge_key, ForgeActLookupAnswer, ForgeActResult, ForgeAction, ForgeChanged, ForgeCommentsAnswer, ForgeCommentsParams, ForgeItemAnswer, ForgeItemDetail, ForgeItemKind, ForgeItemParams, ForgeKind, ForgeListAnswer, ForgeListParams,
+    ForgeReposAnswer, ForgeReposParams, ForgeRunsAnswer, ForgeRunsParams, ForgeSearchParams, ForgeStatusesAnswer, ForgeStatusesParams, ForgeTarget, FORGE_CHANGED,
 };
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -175,17 +176,26 @@ impl Engine {
         })
     }
 
-    /// Keeps a fetched answer, and the details its page held (they are as fresh as the page).
-    fn store(&self, req: &Req, got: Got, now: u64) -> Served {
+    /// What `drop`s of the account's entries there were so far: a fetch notes it before its request leaves (see [`Cache::generation`]).
+    fn seen(&self, req: &Req) -> u64 {
+        lock(&self.cache).generation(&req.key())
+    }
+
+    /// Keeps a fetched answer, and the details its page held (they are as fresh as the page), **unless entries of the account were dropped since `seen`** (a write, a changed
+    /// account, FRG-104): the answer was asked before and shows the state from before; it goes to its caller and nowhere else. The check and every put are under one lock.
+    /// The flag says whether it was still current (no drop since `seen`); an answer that is too big for the cache is current too, so the view is not told to ask again for it
+    /// over and over.
+    fn store(&self, req: &Req, got: Got, now: u64, seen: u64) -> (Served, bool) {
         let mut cache = lock(&self.cache);
+        let current = cache.generation(&req.key()) == seen;
         for detail in got.seeds {
             let key = detail.item.key();
             let entry = Entry::new(Payload::Detail(Box::new(detail)), None, now, DETAIL_TTL_MS, key.clone());
-            cache.put(&key, entry);
+            cache.put_since(&key, entry, seen);
         }
         let payload = got.payload.clone();
-        cache.put(&req.key(), Entry::new(got.payload, got.etag, now, req.ttl_ms(), req.public_key()));
-        Served { payload, stale: false, fetched_ms: now }
+        cache.put_since(&req.key(), Entry::new(got.payload, got.etag, now, req.ttl_ms(), req.public_key()), seen);
+        (Served { payload, stale: false, fetched_ms: now }, current)
     }
 
     /// The answer to a read: from the cache when it is there (a stale one at once, with a refresh queued), else from the forge.
@@ -200,8 +210,9 @@ impl Engine {
             }
             return Ok(Served { payload: entry.payload.clone(), stale: !fresh, fetched_ms: entry.fetched_ms });
         }
+        let seen = self.seen(req);
         let got = self.fetch(&**net, req, None)?.ok_or_else(|| ForgeError::Parse("the forge answered 304 to a request without an ETag".into()))?;
-        Ok(self.store(req, got, now))
+        Ok(self.store(req, got, now, seen).0)
     }
 
     /// Queues the refresh or prefetch of `req`; nothing when it is queued already.
@@ -223,17 +234,25 @@ impl Engine {
             return;
         }
         let etag = old.as_ref().and_then(|e| e.etag.clone());
+        let seen = self.seen(req);
+        let told = ForgeChanged { account: req.account().to_string(), keys: vec![req.public_key()] };
+        let tell = || net.notify(FORGE_CHANGED, serde_json::to_value(&told).unwrap_or_else(|_| json!({})));
         match self.fetch(&**net, req, etag.as_deref()) {
-            Ok(None) => lock(&self.cache).renew(&key, self.clock.now_ms()),
-            Ok(Some(fetched)) => {
-                let changed = old.as_ref().is_some_and(|o| o.payload != fetched.payload);
-                self.store(req, fetched, self.clock.now_ms());
-                if changed {
-                    let told = ForgeChanged { account: req.account().to_string(), keys: vec![req.public_key()] };
-                    net.notify(FORGE_CHANGED, serde_json::to_value(&told).unwrap_or_else(|_| json!({})));
+            Ok(None) => {
+                // a 304: the entry is as old as now again, unless a drop came meanwhile; then the view asks again (the forge's state is what the entry would not show)
+                if !lock(&self.cache).renew_since(&key, self.clock.now_ms(), seen) {
+                    tell();
                 }
             }
-            Err(_) => lock(&self.cache).defer(&key, self.clock.now_ms(), RETRY_AFTER_ERROR_MS),
+            Ok(Some(fetched)) => {
+                let changed = old.as_ref().is_some_and(|o| o.payload != fetched.payload);
+                let (_, current) = self.store(req, fetched, self.clock.now_ms(), seen);
+                // an answer that was not kept was asked before a write or a change of the account: the view that is told asks again and gets the forge's state
+                if changed || !current {
+                    tell();
+                }
+            }
+            Err(_) => lock(&self.cache).defer_since(&key, self.clock.now_ms(), RETRY_AFTER_ERROR_MS, seen),
         }
     }
 
@@ -298,10 +317,11 @@ impl Engine {
             return;
         }
         let before = old.as_deref().map(counts_of).unwrap_or_default();
+        let seen = self.seen(req);
         match self.fetch(&**net, req, None) {
             Ok(Some(fetched)) => {
                 let after = if let Payload::Counts(c) = &fetched.payload { *c } else { RepoCounts::default() };
-                self.store(req, fetched, self.clock.now_ms());
+                self.store(req, fetched, self.clock.now_ms(), seen);
                 if after != before {
                     let told = ForgeChanged { account: req.account().to_string(), keys: vec![req.public_key()] };
                     net.notify(FORGE_CHANGED, serde_json::to_value(&told).unwrap_or_else(|_| json!({})));
@@ -310,7 +330,7 @@ impl Engine {
             Ok(None) => {}
             Err(_) => {
                 let kept = Entry::new(Payload::Counts(before), None, self.clock.now_ms(), RETRY_AFTER_ERROR_MS, req.public_key());
-                lock(&self.cache).put(&key, kept);
+                lock(&self.cache).put_since(&key, kept, seen);
             }
         }
     }
@@ -361,14 +381,30 @@ impl Engine {
         Ok(ForgeItemAnswer { detail, comments, comments_next_page: next, stale, fetched_at: rfc3339(fetched) })
     }
 
-    /// A write (FRG-007): refused unless the account may write; the entries it touched leave the cache once it went through (FRG-104).
-    pub fn act(self: &Arc<Self>, net: &Arc<dyn Net>, account: &str, action: &ForgeAction) -> Result<ForgeActResult, ForgeError> {
-        let config = self.account(account)?;
-        let backend: Arc<dyn Backend> = backend_for(config.kind)?;
+    /// A write (FRG-007, FRG-188): the typed outcome. An account the host did not describe and a kind of forge without a backend are refusals like the write gate: nothing was
+    /// sent. The entries the write touched leave the cache when it was done **and when it is not sure** (FRG-104), so the next view is the forge's, not the old one.
+    pub fn act(self: &Arc<Self>, net: &Arc<dyn Net>, account: &str, action: &ForgeAction) -> ForgeActResult {
+        let prepared = self.account(account).and_then(|config| Ok((backend_for(config.kind)?, config)));
+        let (backend, config) = match prepared {
+            Ok(both) => both,
+            Err(e) => return result_of(Err(refused(format!("{e} Nothing was written.")))),
+        };
         let cx = Cx { net: &**net, client: &self.client, account: &config };
-        let result = crate::act::act(&*backend, &cx, action)?;
-        self.after_write(account, action);
-        Ok(result)
+        let result = crate::act::act(&*backend, &cx, action);
+        if !matches!(result, ForgeActResult::Refused { .. }) {
+            self.after_write(account, action);
+        }
+        result
+    }
+
+    /// `forge/act_lookup` (FRG-189): whether the write is on the forge now, past the cache. It sends `GET` requests only and needs no write permission.
+    pub fn act_lookup(self: &Arc<Self>, net: &Arc<dyn Net>, account: &str, action: &ForgeAction, since: &str) -> Result<ForgeActLookupAnswer, ForgeError> {
+        let since_ms = crate::clock::parse_rfc3339(since).ok_or_else(|| ForgeError::Setup("`since` is not an RFC 3339 time".into()))?;
+        let config = self.account(account)?;
+        let backend = backend_for(config.kind)?;
+        let cx = Cx { net: &**net, client: &self.client, account: &config };
+        let found = crate::act::lookup(&*backend, &cx, action, since_ms)?;
+        Ok(ForgeActLookupAnswer { found, checked_at: rfc3339(self.clock.now_ms()) })
     }
 
     /// Drops what a confirmed write touched: the item and everything of it, and the pages of the list of its kind, whose rows show its state and its comment count (FRG-104).
@@ -397,6 +433,9 @@ impl Engine {
     }
 }
 
+#[cfg(test)]
+#[path = "stale_tests.rs"]
+mod stale_tests;
 #[cfg(test)]
 #[path = "engine_tests.rs"]
 mod tests;

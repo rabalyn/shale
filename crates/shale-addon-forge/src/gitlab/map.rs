@@ -64,6 +64,15 @@ pub fn reactions_of_awards(awards: &[Value]) -> Vec<ForgeReaction> {
     out
 }
 
+/// [`reactions_of_awards`] with `mine` set for the reactions that `login` gave (the awards of a write's target, which list who gave each).
+pub fn reactions_with_mine(awards: &[Value], login: &str) -> Vec<ForgeReaction> {
+    let mut out = reactions_of_awards(awards);
+    for r in &mut out {
+        r.mine = awards.iter().any(|a| reaction_name(text(a, "name")) == r.content && a.get("user").is_some_and(|u| text(u, "username").eq_ignore_ascii_case(login)));
+    }
+    out
+}
+
 /// What a list answer says of the reactions: the counts of thumbs up and down.
 fn votes(v: &Value) -> Vec<ForgeReaction> {
     [("+1", "upvotes"), ("-1", "downvotes")].iter().filter_map(|(name, key)| Some(count(v, key)).filter(|n| *n > 0).map(|n| ForgeReaction { content: (*name).to_string(), count: n, mine: false })).collect()

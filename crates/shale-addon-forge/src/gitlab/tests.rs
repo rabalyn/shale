@@ -155,8 +155,9 @@ fn frg_170_repos_search_the_account_check_and_a_write_that_is_not_built_yet() {
     assert!(checked.lines[0].contains("Lab Owner (labowner)") && checked.lines[1].contains("19.6.3") && checked.lines[1].contains("version 4") && checked.lines[2].contains("only reads"));
     b.fake.answer("/version", "{\"version\": \"15.0.1\"}");
     assert!(Gitlab.check(&b.cx()).unwrap().lines[1].contains("may differ"));
-    let act = Gitlab.act(&b.cx(), &ForgeAction::Comment { repo: REPO.into(), kind: ForgeItemKind::Issue, number: 1, body: "x".into() });
-    assert!(matches!(act, Err(ForgeError::NotBuilt(_))));
+    let before_write = b.fake.requests().len();
+    assert!(matches!(Gitlab.act(&b.cx(), &ForgeAction::Unknown), ForgeActResult::Refused { .. }));
+    assert_eq!(b.fake.requests().len(), before_write, "a refusal sends nothing");
 }
 
 #[test]

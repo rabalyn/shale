@@ -4,14 +4,14 @@
 //! with `type=issues`, pull requests from `/pulls` (FRG-163). The CI state of a commit is its combined status, the runs come from `/actions/runs` (FRG-164), and
 //! "Check the account" tells Gitea and Forgejo apart by `/version` (FRG-165). Issues, pull requests, comments, commits and repositories are mapped by `github::map`.
 
-mod map;
+pub(crate) mod map;
 
 use crate::account::Checked;
 use crate::backend::{Backend, Cx, Fetch, Listed};
 use crate::client::{encode, Reply};
 use crate::error::ForgeError;
 use crate::github::map::{self as shared, Ctx};
-use crate::github::{array, fetched, number_id, rows, sha_id, state_word};
+use crate::github::{array, fetched, lookup, number_id, rows, sha_id, state_word, write};
 use crate::page::{next_page, INDEX_PAGE_GITEA, VIEW_PAGE};
 use serde_json::Value;
 use shale_source_protocol::{
@@ -323,8 +323,12 @@ impl Backend for Gitea {
         self.search_page(cx, &Search { text: q.trim(), page: p.page, repo: None, kind, extra: "" }, etag)
     }
 
-    fn act(&self, _cx: &Cx, _action: &ForgeAction) -> Result<ForgeActResult, ForgeError> {
-        Err(ForgeError::NotBuilt("Writing to Gitea, Forgejo and Codeberg is not built yet: this version of the add-on only reads.".into()))
+    fn act(&self, cx: &Cx, action: &ForgeAction) -> ForgeActResult {
+        write::act(cx, write::Dialect::Gitea, action)
+    }
+
+    fn act_lookup(&self, cx: &Cx, action: &ForgeAction, since_ms: u64) -> Result<Option<ForgeActResult>, ForgeError> {
+        lookup::lookup(cx, write::Dialect::Gitea, action, since_ms)
     }
 
     fn check(&self, cx: &Cx) -> Result<Checked, ForgeError> {

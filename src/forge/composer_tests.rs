@@ -606,7 +606,8 @@ fn frg_183_a_look_after_send_again_still_reaches_back_to_the_first_press_and_a_f
     let key2 = next.open("acc", Act::Comment { repo: "o/r".into(), kind: ItemKind::Issue, number: 1, body: String::new() }).unwrap();
     assert_eq!(look(&mut next, &key2).1, 10_000 - 600);
     // a write that was found is a new write: the next press is a first press again
-    let mut c = composer_at(file_of(&test_dir::TestDir::new("forge-first-press-found")));
+    let found_dir = test_dir::TestDir::new("forge-first-press-found");
+    let mut c = composer_at(file_of(&found_dir));
     let key = ready(&mut c, 1, "text");
     let (send, _) = sent(c.apply(&key, Intent::Send, &at(10_000)));
     c.on_acted(send, ActOutcome::Unsure("broke".into()));
@@ -618,7 +619,8 @@ fn frg_183_a_look_after_send_again_still_reaches_back_to_the_first_press_and_a_f
     c.on_acted(send, ActOutcome::Unsure("again".into()));
     assert_eq!(look(&mut c, &key).1, 20_000 - 600);
     // and editing the text starts over as well
-    let mut c = composer_at(file_of(&test_dir::TestDir::new("forge-first-press-edit")));
+    let edit_dir = test_dir::TestDir::new("forge-first-press-edit");
+    let mut c = composer_at(file_of(&edit_dir));
     let key = ready(&mut c, 1, "text");
     let (send, _) = sent(c.apply(&key, Intent::Send, &at(10_000)));
     c.on_acted(send, ActOutcome::Unsure("broke".into()));

@@ -94,11 +94,49 @@ pub struct Cache {
     order: BTreeMap<u64, String>,
     tick: u64,
     bytes: usize,
+    /// Per account: how often entries of it were dropped on purpose (a write, a changed account). A fetch notes the number before its request leaves and keeps its answer in the
+    /// cache only when the number is the same afterwards (FRG-104): an answer that was asked before a drop shows the state from before it.
+    drops: HashMap<String, u64>,
+}
+
+/// The account a key belongs to: its first part (every key starts with `account/`).
+fn account_of(key: &str) -> &str {
+    key.split('/').next().unwrap_or("")
 }
 
 impl Cache {
     pub fn new(limits: Limits) -> Cache {
-        Cache { limits, map: HashMap::new(), order: BTreeMap::new(), tick: 0, bytes: 0 }
+        Cache { limits, map: HashMap::new(), order: BTreeMap::new(), tick: 0, bytes: 0, drops: HashMap::new() }
+    }
+
+    /// How many drops of entries of the account of `key` there were so far; a fetch reads it before it asks the forge.
+    pub fn generation(&self, key: &str) -> u64 {
+        self.drops.get(account_of(key)).copied().unwrap_or(0)
+    }
+
+    fn dropped(&mut self, key_or_prefix: &str) {
+        *self.drops.entry(account_of(key_or_prefix).to_string()).or_insert(0) += 1;
+    }
+
+    /// [`Cache::put`] when no entry of the account was dropped since `seen` (the check and the put are one step under the caller's lock); whether it was kept.
+    pub fn put_since(&mut self, key: &str, entry: Entry, seen: u64) -> bool {
+        self.generation(key) == seen && self.put(key, entry)
+    }
+
+    /// [`Cache::renew`] when nothing of the account was dropped since `seen`; whether it was done.
+    pub fn renew_since(&mut self, key: &str, now_ms: u64, seen: u64) -> bool {
+        let same = self.generation(key) == seen;
+        if same {
+            self.renew(key, now_ms);
+        }
+        same
+    }
+
+    /// [`Cache::defer`] when nothing of the account was dropped since `seen`.
+    pub fn defer_since(&mut self, key: &str, now_ms: u64, retry_in_ms: u64, seen: u64) {
+        if self.generation(key) == seen {
+            self.defer(key, now_ms, retry_in_ms);
+        }
     }
 
     pub fn len(&self) -> usize {
@@ -180,6 +218,7 @@ impl Cache {
 
     /// Drops every entry whose key starts with `prefix`; how many went.
     pub fn drop_prefix(&mut self, prefix: &str) -> usize {
+        self.dropped(prefix);
         let gone: Vec<String> = self.map.keys().filter(|k| k.starts_with(prefix)).cloned().collect();
         gone.iter().for_each(|k| self.remove(k));
         gone.len()
@@ -187,6 +226,7 @@ impl Cache {
 
     /// Drops an item and everything of it (its comments, its statuses), not another item whose number starts the same (FRG-104).
     pub fn drop_item(&mut self, item_key: &str) -> usize {
+        self.dropped(item_key);
         let gone: Vec<String> = self.map.keys().filter(|k| k.as_str() == item_key || k.strip_prefix(item_key).is_some_and(|rest| rest.starts_with(['/', '?']))).cloned().collect();
         gone.iter().for_each(|k| self.remove(k));
         gone.len()

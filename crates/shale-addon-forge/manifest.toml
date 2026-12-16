@@ -35,7 +35,7 @@ id = "token"
 label = "Access token"
 kind = "secret"
 required = true
-help = "A personal access token of the forge. A token that may only read is enough (GitHub fine-grained: Issues and Pull requests read; GitLab read_api; Gitea and Forgejo read:issue and read:repository). It is kept in the system's keyring and never written to a file."
+help = "A personal access token of the forge. A token that may only read is enough to read (GitHub fine-grained: Issues and Pull requests read; GitLab read_api; Gitea and Forgejo read:issue and read:repository). It is kept in the system's keyring and never written to a file."
 
 [[account_schema.fields]]
 id = "kind"
@@ -57,5 +57,12 @@ label = "Repository"
 kind = "text"
 required = true
 
-# No field for the write permission (`write`, FRG-007, #1335) and none for the poll interval (`poll_minutes`, #1336) until the code behind them is there: every write answers "not built yet" and
-# nothing polls with the interval. The helper keeps its defaults (write off, 10 minutes) when a record has no such value.
+# The write permission (`write`, FRG-007, #1335) is off by default and the only way to turn writes on: with it off the helper answers every write with a refusal that sends no
+# request. There is no field for the poll interval (`poll_minutes`, #1336) until the code behind it is there: nothing polls with the interval, and the helper keeps its
+# default (10 minutes) when a record has no such value.
+[[account_schema.fields]]
+id = "write"
+label = "May write"
+kind = "checkbox"
+default = false
+help = "Off: Shale only reads. On: Shale may comment, react, open issues and pull requests, close and reopen them and set their labels, each time after you confirmed it. A token that may only read cannot write whatever this says (GitHub fine-grained: Issues and Pull requests read and write; GitLab api; Gitea and Forgejo write:issue and write:repository)."

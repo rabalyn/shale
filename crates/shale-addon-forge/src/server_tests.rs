@@ -14,7 +14,9 @@ use shale_addon_sdk::conformance::{assert_conforms, Helper, Subject};
 use shale_addon_sdk::retry::RetryPolicy;
 use shale_source_protocol::framing::{Id, Message, INVALID_PARAMS, METHOD_NOT_FOUND};
 use shale_source_protocol::transport::{pipe, Endpoint, PipeEndpoint};
-use shale_source_protocol::{negotiate, ForgeCommentsAnswer, ForgeItemAnswer, ForgeListAnswer, ForgeReposAnswer, ForgeRunsAnswer, ForgeStatusesAnswer, ForgeSupport, HttpRequest, Manifest};
+use shale_source_protocol::{
+    negotiate, ForgeActAnswer, ForgeActLookupAnswer, ForgeActResult, ForgeCommentsAnswer, ForgeItemAnswer, ForgeListAnswer, ForgeReposAnswer, ForgeRunsAnswer, ForgeStatusesAnswer, ForgeSupport, HttpRequest, Manifest,
+};
 use std::sync::Arc;
 
 /// The helper on a thread with a manual executor (its prefetch waits for the tests), the host's end of its pipes, and the pretend forge that answers for the host.
@@ -137,11 +139,44 @@ fn frg_100_a_request_the_helper_cannot_serve_is_an_error_in_words_with_the_right
     // a forge that does not have the thing: the forge's words
     let gone = w.call("forge/item", json!({"account": "gh", "repo": REPO, "kind": "issue", "id": "9999"})).unwrap_err();
     assert!(gone.message.contains("does not have this") && gone.message.contains("Not Found"), "{gone:?}");
-    // a write of an account that may not write is refused in words and sends nothing
+    // a lookup for a bad time is refused as bad params, with no request
     let before = w.fake.count();
-    let refused = w.call("forge/act", json!({"account": "gh", "action": {"type": "comment", "repo": REPO, "kind": "issue", "number": 1, "body": "hi"}})).unwrap_err();
-    assert!(refused.message.contains("May write"), "{refused:?}");
+    let bad = json!({"account": "gh", "action": {"type": "comment", "repo": REPO, "kind": "issue", "number": 1, "body": "hi"}, "since": ""});
+    assert_eq!(w.call("forge/act_lookup", bad).unwrap_err().code, INVALID_PARAMS);
     assert_eq!(w.fake.count(), before);
+    w.finish();
+}
+
+// spec: FRG-188
+#[test]
+fn frg_188_forge_act_answers_every_certain_refusal_as_a_typed_result_and_never_as_an_error() {
+    let mut w = wire();
+    w.open();
+    let before = w.fake.count();
+    let comment = json!({"type": "comment", "repo": REPO, "kind": "issue", "number": 1, "body": "hi"});
+    // the write gate: an account that may not write is refused in words and nothing is sent
+    let gate: ForgeActAnswer = serde_json::from_value(w.call("forge/act", json!({"account": "gh", "action": comment})).unwrap()).unwrap();
+    assert!(matches!(&gate.result, ForgeActResult::Refused { message } if message.contains("May write")), "{gate:?}");
+    // so is everything else that is certain to have sent nothing: params that do not read, an action the protocol refuses or does not know, an account that is not described
+    let bad = [
+        json!({"account": "gh"}),
+        json!("text"),
+        json!({"account": "gh", "action": {"type": "comment", "repo": REPO, "kind": "issue", "number": 1, "body": "  "}}),
+        json!({"account": "gh", "action": {"type": "merge_pull", "repo": REPO}}),
+        json!({"account": "nobody", "action": comment}),
+    ];
+    for params in bad {
+        let answer: ForgeActAnswer = serde_json::from_value(w.call("forge/act", params.clone()).unwrap_or_else(|e| panic!("{params}: an error of the request is read as unsure: {e:?}"))).unwrap();
+        assert!(matches!(&answer.result, ForgeActResult::Refused { message } if message.contains("Nothing was written") || message.contains("May write")), "{params}: {answer:?}");
+        answer.validate().unwrap();
+    }
+    assert_eq!(w.fake.count(), before, "no request for any of them");
+    // the lookup answers with the time it looked (the pretend GitHub of the fixtures is asked for the issue only)
+    let looked: ForgeActLookupAnswer =
+        serde_json::from_value(w.call("forge/act_lookup", json!({"account": "gh", "action": {"type": "set_state", "repo": REPO, "kind": "issue", "number": 3, "state": "open"}, "since": "2027-01-15T07:50:00Z"})).unwrap()).unwrap();
+    looked.validate().unwrap();
+    assert_eq!(looked.checked_at, "2027-01-15T08:00:00Z");
+    assert!(w.fake.requests().iter().skip(before).all(|r| r.starts_with("GET ")), "the lookup reads only");
     w.finish();
 }
 

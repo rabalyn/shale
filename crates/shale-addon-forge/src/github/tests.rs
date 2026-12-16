@@ -251,12 +251,13 @@ fn frg_108_repos_runs_and_a_missing_actions_endpoint_map_to_plain_answers() {
 }
 
 #[test]
-fn frg_108_the_check_of_the_account_and_a_write_that_is_not_built_yet() {
+fn frg_108_the_check_of_the_account_and_a_write_that_is_not_known_is_refused() {
     let b = bench();
     let checked = Github.check(&b.cx()).unwrap();
     assert_eq!(checked.login, "labowner");
-    let e = Github.act(&b.cx(), &shale_source_protocol::ForgeAction::Unknown).unwrap_err();
-    assert!(matches!(e, ForgeError::NotBuilt(_)));
+    let before_write = b.fake.count();
+    assert!(matches!(Github.act(&b.cx(), &shale_source_protocol::ForgeAction::Unknown), ForgeActResult::Refused { .. }));
+    assert_eq!(b.fake.count(), before_write, "a refusal sends nothing");
     // ids that are not numbers or shas are refused before a request
     let before = b.fake.count();
     for kind in [ForgeItemKind::Issue, ForgeItemKind::Pull] {

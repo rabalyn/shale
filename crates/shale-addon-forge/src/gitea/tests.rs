@@ -479,7 +479,7 @@ fn frg_165_the_check_of_the_account_names_the_forge_its_version_and_the_user_and
 }
 
 #[test]
-fn frg_015_an_item_that_cannot_be_read_is_a_row_of_its_own_and_a_write_is_not_built_yet() {
+fn frg_015_an_item_that_cannot_be_read_is_a_row_of_its_own_and_a_write_that_is_not_known_is_refused() {
     let b = bench(Flavour::Gitea127);
     let page = json!([{"number": 3, "title": "fine", "state": "open", "pull_request": null}, {"title": "no number"}, "a string", {"number": 2, "title": 5, "state": ["open"]}]);
     b.fake.server(|s| s.overrides.insert(issues_target(1), page.to_string()));
@@ -490,8 +490,9 @@ fn frg_015_an_item_that_cannot_be_read_is_a_row_of_its_own_and_a_write_is_not_bu
     // a list that is no list is an error for the request, not a page
     b.fake.server(|s| s.overrides.insert(issues_target(2), "{\"message\": \"odd\"}".to_string()));
     assert!(matches!(Gitea.list(&b.cx(), &params(ForgeItemKind::Issue, 2), None), Err(ForgeError::Parse(_))));
-    let e = Gitea.act(&b.cx(), &shale_source_protocol::ForgeAction::Unknown).unwrap_err();
-    assert!(matches!(&e, ForgeError::NotBuilt(m) if m.contains("Writing to Gitea, Forgejo and Codeberg is not built yet")), "{e}");
+    let before_write = b.fake.count();
+    assert!(matches!(Gitea.act(&b.cx(), &ForgeAction::Unknown), ForgeActResult::Refused { .. }));
+    assert_eq!(b.fake.count(), before_write, "a refusal sends nothing");
 }
 
 #[test]
