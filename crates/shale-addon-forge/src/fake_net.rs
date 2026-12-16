@@ -5,7 +5,7 @@ use crate::fake_server::FakeGithub;
 use crate::net::Net;
 use serde_json::Value;
 use shale_source_protocol::framing::RpcError;
-use shale_source_protocol::{HttpRequest, HttpResponse};
+use shale_source_protocol::{HttpRequest, HttpResponse, ProposeStatus, VaultPropose, VaultProposed};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -26,6 +26,8 @@ pub struct FakeNet {
     opened: Condvar,
     in_flight: AtomicUsize,
     max_in_flight: AtomicUsize,
+    proposals: Mutex<Vec<VaultPropose>>,
+    refuse_proposals: Mutex<bool>,
 }
 
 impl FakeNet {
@@ -53,6 +55,16 @@ impl FakeNet {
 
     pub fn waits(&self) -> Vec<Duration> {
         lock(&self.waits).clone()
+    }
+
+    /// The notes proposed with `vault/propose` so far, in order.
+    pub fn proposals(&self) -> Vec<VaultPropose> {
+        lock(&self.proposals).clone()
+    }
+
+    /// The host takes no more proposals: it answers them with an error.
+    pub fn refuse_proposals(&self) {
+        *lock(&self.refuse_proposals) = true;
     }
 
     /// Every request waits at the gate until [`FakeNet::open_gate`].
@@ -97,6 +109,14 @@ impl Net for FakeNet {
 
     fn notify(&self, method: &str, params: Value) {
         lock(&self.notices).push((method.to_string(), params));
+    }
+
+    fn propose(&self, proposal: &VaultPropose) -> Result<VaultProposed, RpcError> {
+        if *lock(&self.refuse_proposals) {
+            return Err(RpcError::new(shale_source_protocol::framing::INTERNAL_ERROR, "the write was not allowed"));
+        }
+        lock(&self.proposals).push(proposal.clone());
+        Ok(VaultProposed { status: ProposeStatus::Queued, conflicts: 0, files_skipped: 0 })
     }
 
     fn wait(&self, duration: Duration) {

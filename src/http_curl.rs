@@ -782,7 +782,7 @@ const LOST_52: &str = "the server closed the connection without an answer";
 const LOST_55: &str = "the connection broke while the request was going out";
 const LOST_56: &str = "the connection broke while the answer was coming in";
 
-/// The words for a curl exit code other than 0 (CAL-030). Unknown codes say the number, so a report can name it.
+/// The words for a curl exit code other than 0 (CAL-030). **The forge add-on reads the words of the codes 6, 7, 35, 60 and 97** (`BEFORE_SENDING` in `crates/shale-addon-forge/src/client.rs`, checked by a test there that reads this file) to tell a write that was never sent from one that may have been made. Change those words and that list needs the new ones, or a refused write becomes "not sure" (safe, but a worse message). Unknown codes say the number, so a report can name it.
 fn curl_failure(code: i32, max_bytes: u64) -> String {
     match code {
         1 => "the server sent the request on to a kind of address that is not allowed (for example from https to plain http)".into(),

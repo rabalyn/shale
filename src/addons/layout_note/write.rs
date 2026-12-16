@@ -177,6 +177,10 @@ fn prepare(job: &Job, found: Located) -> Result<Prepared, String> {
     if ctx.item.is_some() && path.is_none() {
         return Err("a part after the first of a note needs the note its first part wrote".into());
     }
+    // (an update makes no note: one that is not there now, because the person deleted or moved it away, stays as it is, EXT-312)
+    if proposal.update_only && path.is_none() {
+        return Err("the note is not there any more: an update does not make it again".into());
+    }
     let opts = Options { append: ctx.item.is_some(), ..Options::default() };
     let plan = plan(layout, proposal, existing.as_ref(), &opts);
     // the note's place comes first: its files folder is named like it (ADR-0058 §3)

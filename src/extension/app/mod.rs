@@ -512,6 +512,10 @@ impl AddonsApp {
         let services = Services::new(id, manifest.as_ref(), Arc::clone(&net), spool);
         services.set_tree(self.tree.clone());
         services.set_paused(self.paused);
+        // the notes of the forge add-on come only from a click of Follow: never into another vault than the one of the click (EXT-324)
+        if let Some(clicks) = super::forge::clicks_for(id) {
+            services.set_clicks(clicks);
+        }
         if let Some((root, addons_folder)) = &self.vault {
             services.bind(Some(root), addons_folder);
         }

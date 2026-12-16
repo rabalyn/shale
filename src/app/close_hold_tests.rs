@@ -6,11 +6,11 @@
 use super::close_hold::{confirming, listed, PICK_KEY};
 use super::dialog_text_tests::{capture_modal, dialogs_with_secrets, CAPTURE_TEXT, SECRET, USER_NAME};
 use super::idle_tests::W;
-use super::program_end_tests::{count_holding, hold_a_message, typed, window, with_unsent_post, EDIT};
+use super::program_end_tests::{count_holding, hold_a_message, type_comment, typed, window, with_unsent_comment, with_unsent_post, EDIT};
 use super::vault_load::After;
 use crate::chat::composer::hold::Quit;
 use crate::file_picker::{Answers, Host, Native, Outcome, Request};
-use crate::i18n::tr;
+use crate::i18n::{tr, tr_args};
 use crate::ui_test_support::Headless;
 use crate::vault::rel_to_string;
 use eframe::egui::{self, ViewportCommand};
@@ -130,6 +130,13 @@ impl Native for Cancels {
     }
 }
 
+/// The id of the text typed for issue `number` (`type_comment`).
+fn forge_id(w: &W, number: u64) -> String {
+    let target = format!("ada/shale #{number}");
+    let text = w.app.forge.composer.unsaved().into_iter().find(|u| u.target == target).expect("an unsaved text for the issue");
+    format!("forge:{}", text.id)
+}
+
 fn day_folder(recovery: &Path) -> std::path::PathBuf {
     recovery.join(crate::today::today_string())
 }
@@ -143,13 +150,14 @@ fn data_037_when_nothing_can_be_saved_or_rescued_the_close_is_held_and_every_tex
     type_mail(&mut w);
     let store = test_dir::TestDir::new("close-hold-post");
     with_unsent_post(&mut w, &store.join("post-draft"));
+    with_unsent_comment(&mut w, &store.join("forge-drafts"));
     let _full = disk_full();
     let commands = pass(&mut w, vec![], true);
     // break: in `close_hold_begin` (close_hold.rs) take out the line that sends `CancelClose`
     assert!(held(&commands), "{commands:?}");
     assert!(commands.contains(&ViewportCommand::Minimized(false)) && commands.contains(&ViewportCommand::Focus), "the window is brought to the front: {commands:?}");
     let file = |p: &Path| format!("file:{}", rel_to_string(p));
-    let mut want = vec![file(&note), file(&drawing), file(&text), "settings".into(), "dialog".into(), "mail-draft".into(), "post".into()];
+    let mut want = vec![file(&note), file(&drawing), file(&text), "settings".into(), "dialog".into(), "mail-draft".into(), "post".into(), forge_id(&w, 7)];
     want.sort();
     // break: in `keep_texts` (keep_texts.rs) take out the step "the unsent post" (or any other step): that text is not listed
     assert_eq!(ids(&w), want);
@@ -663,4 +671,48 @@ fn data_037_a_vault_that_has_been_read_waits_while_the_question_of_a_close_is_op
     press(&mut w, &tr("close-hold-cancel"));
     pass(&mut w, vec![], false);
     assert!(is_open(&w, &other), "taken in when the question is answered");
+}
+
+// spec: FRG-187, DATA-037
+#[test]
+fn frg_187_forge_texts_that_cannot_be_saved_are_rescued_once_each_and_the_window_closes() {
+    let (mut w, _state, recovery) = window("hold-forge-rescued");
+    let store = test_dir::TestDir::new("close-hold-forge-rescued");
+    with_unsent_comment(&mut w, &store.join("forge-drafts"));
+    type_comment(&mut w, 8, "another text");
+    // the folder of the drafts cannot be made any more
+    std::fs::write(store.join("forge-drafts"), b"in the way").unwrap();
+    let commands = pass(&mut w, vec![], true);
+    // break: in `keep_forge_drafts` (keep_texts.rs) return every text of `unsaved` without `place_text`
+    assert!(!commands.contains(&ViewportCommand::CancelClose), "{commands:?}");
+    assert_eq!((count_holding(&recovery, EDIT), count_holding(&recovery, "another text")), (1, 1), "two texts with the same file name are two files");
+    eframe::App::on_exit(&mut w.app);
+    // break: in `keep_forge_drafts` call `recovery::rescue` instead of `place_text`
+    assert_eq!((count_holding(&recovery, EDIT), count_holding(&recovery, "another text")), (1, 1), "the end writes no second copy");
+}
+
+// spec: FRG-187, DATA-037
+#[test]
+fn frg_187_forge_texts_that_can_be_kept_nowhere_hold_the_close_and_a_copy_elsewhere_has_each_of_them() {
+    let (mut w, _state, _recovery) = window("hold-forge");
+    let store = test_dir::TestDir::new("close-hold-forge");
+    with_unsent_comment(&mut w, &store.join("forge-drafts"));
+    type_comment(&mut w, 8, "another text");
+    std::fs::write(store.join("forge-drafts"), b"in the way").unwrap();
+    let _place = block_recovery(&mut w);
+    let commands = pass(&mut w, vec![], true);
+    // break: in `keep_forge_drafts` (keep_texts.rs) take out the `unkept.push`
+    assert!(held(&commands), "{commands:?}");
+    let mut want = vec![forge_id(&w, 7), forge_id(&w, 8)];
+    want.sort();
+    assert_eq!(ids(&w), want, "two texts with the same file name are two entries");
+    let list = listed(&w.app.close_hold);
+    let name = |n: u64| tr_args("keep-name-forge-text", &[("target", format!("ada/shale #{n}").as_str())]);
+    assert!(list.iter().any(|u| u.name == name(7)) && list.iter().any(|u| u.name == name(8)), "each is named with its issue");
+    assert!(!format!("{list:?}").contains(EDIT), "no text in a `Debug` output");
+    let target = test_dir::TestDir::new("close-hold-forge-copy");
+    pick_with(&mut w, Arc::new(Answers(vec![target.to_path_buf()])));
+    press(&mut w, &tr("close-hold-copy"));
+    pass_until_closed(&mut w);
+    assert_eq!((count_holding(&target, EDIT), count_holding(&target, "another text")), (1, 1));
 }

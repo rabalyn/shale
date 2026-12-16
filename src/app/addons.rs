@@ -66,10 +66,18 @@ impl ShaleApp {
         self.calendar_logins_tick();
         self.addons_serve(ctx, root.as_deref());
         let started = self.addons_app.schedule(&self.cfg.addons, &self.cfg.enabled_addons, root.as_deref(), &me, &waker, Instant::now());
+        // a forge view that is on screen asks for a run of the index when the last one is a minute old (FRG-201)
+        if self.forge.showing() {
+            self.addons_app.refresh_when_stale(&self.cfg.addons, &self.cfg.enabled_addons, root.as_deref(), &me, &waker, (Instant::now(), crate::forge::ADDON));
+        }
         if started.into_iter().fold(false, |any, id| requires::record(&mut self.vdata.settings, &id) | any) {
             self.save_config();
         }
         for done in self.addons_app.poll_syncs() {
+            // a run of the forge index that ended well: the followed notes are compared with it (FRG-203)
+            if done.addon == crate::forge::ADDON && done.outcome == Outcome::Done {
+                self.forge.follow.run_ended();
+            }
             let name = crate::extension::app::page::name_of(&done.addon);
             // (a run that failed still says what it did, ZAM-035)
             let counted = done.counts.as_ref().map(|c| format!(" ({})", crate::extension::app::scheduler::counts_line(c, 0, 0))).unwrap_or_default();
@@ -118,7 +126,11 @@ impl ShaleApp {
         if let Some(vault) = self.vault.as_mut() {
             let outcomes = self.addons_app.apply_proposals(vault, &self.vdata.settings.addon_grants);
             for (addon, outcome) in &outcomes {
-                if let crate::extension::services::propose::Outcome::Refused { why, .. } = outcome {
+                if let crate::extension::services::propose::Outcome::Refused { id, why } = outcome {
+                    // the button of a forge note that the host refused asks again; the refusal of an update (the note is gone) is told to nobody (FRG-203)
+                    if addon.as_str() == crate::forge::ADDON && self.forge.follow.refused(id) {
+                        continue;
+                    }
                     let name = crate::extension::app::page::name_of(addon);
                     self.toast(format!("A note of {name} was not written: {why}"));
                 }
@@ -389,7 +401,17 @@ impl ShaleApp {
                 false
             }
             AccountAction::Remove(id, account) => {
+                // the unsent texts of a forge account go with it: the person is told first, and the next press removes it (FRG-010)
+                if id == crate::forge::ADDON {
+                    if let Some(words) = self.forge.warn_removal(&account) {
+                        self.toast(words);
+                        return false;
+                    }
+                }
                 let removed = self.addons_app.remove_account(&mut self.cfg.addons, &id, &account, &self.cfg.enabled_addons, &waker);
+                if removed && id == crate::forge::ADDON {
+                    self.forge.account_removed(&account);
+                }
                 if removed {
                     self.toast("Removed the account. Its notes stay in the vault; its stored secrets are gone from the keyring.".to_string());
                     // (what waited for the account was answered: the next frame takes it in, EXT-412)

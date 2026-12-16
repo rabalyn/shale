@@ -47,7 +47,7 @@ fn settings_of(record: Option<&AccountRecord>) -> Result<AccountConfig, RpcError
 
 /// What a run did, for the host to show as before (ZAM-035): counts and the rights the token lacked; no title and no name.
 fn counts_of(r: &RunResult) -> SyncCounts {
-    SyncCounts { new: r.new, changed: r.changed, unchanged: r.unchanged, gone: r.vanished, failed: r.failed, files: r.files, too_big: r.too_big, skipped: r.skipped, conflicts: r.conflicts, lacked: r.lacked.clone() }
+    SyncCounts { new: r.new, changed: r.changed, unchanged: r.unchanged, gone: r.vanished, failed: r.failed, files: r.files, too_big: r.too_big, skipped: r.skipped, conflicts: r.conflicts, lacked: r.lacked.clone(), notes: vec![] }
 }
 
 /// A whole number of the params of an action.

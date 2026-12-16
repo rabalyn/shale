@@ -36,3 +36,26 @@ fn frg_019_a_page_that_brings_no_new_item_ends_the_query() {
     assert!(!brings_new(&mut seen, ["1".to_string(), "3".to_string()]), "a server that ignores `page` repeats the first");
     assert!(!brings_new(&mut seen, Vec::<String>::new()));
 }
+
+// spec: FRG-132
+#[test]
+fn frg_132_a_count_is_the_last_page_of_a_query_of_one_item_a_page() {
+    let many = "<https://api.github.com/repositories/1/pulls?state=open&per_page=1&page=2>; rel=\"next\", <https://api.github.com/repositories/1/pulls?state=open&per_page=1&page=137>; rel=\"last\"";
+    assert_eq!(link_last_page(many), Some(137), "`per_page=1` is not the `page` parameter");
+    assert_eq!(count_of_one_per_page(Some(many), 1), Some(137));
+    // GitLab's header names the first and the last page even when there is one
+    let gitlab = "<https://gitlab.example/x?page=1&per_page=1&state=opened>; rel=\"first\", <https://gitlab.example/x?page=1&per_page=1&state=opened>; rel=\"last\"";
+    assert_eq!(count_of_one_per_page(Some(gitlab), 1), Some(1));
+    // no header: the items of the page itself
+    assert_eq!((count_of_one_per_page(None, 0), count_of_one_per_page(None, 1)), (Some(0), Some(1)));
+    assert_eq!(count_of_one_per_page(Some(gitlab), 0), Some(0), "an empty first page is 0, whatever the header says");
+    // a next page and no last one (GitLab leaves it out of a very long list): not known, never a guess
+    let open_ended = "<https://gitlab.example/x?page=2&per_page=1>; rel=\"next\"";
+    assert_eq!(count_of_one_per_page(Some(open_ended), 1), None);
+    // a header without next and last is the end of a list of one page
+    assert_eq!(count_of_one_per_page(Some("<https://gitlab.example/x?page=1>; rel=\"first\""), 1), Some(1));
+    // a last page that is no number, or a `last` without a page, is not known either
+    assert_eq!(link_last_page("<https://x/y?page=abc>; rel=\"last\""), None);
+    assert_eq!(link_last_page("<https://x/y>; rel=\"last\""), None);
+    assert_eq!(link_last_page(""), None);
+}

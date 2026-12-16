@@ -473,3 +473,75 @@ fn ext_412_a_scheduled_sync_that_waits_is_dropped_when_another_computer_syncs_an
     assert!(!r.f.app.has_waiting(), "the one after it was tried in the same frame: a scheduled sync is for the computer that syncs, which is not this one");
     assert_eq!(r.f.script.events(), ["start:sync:a1", "end:sync:a1"]);
 }
+
+// spec: EXT-412, DEV-130
+#[test]
+fn ext_412_the_interval_of_a_sync_that_waited_counts_from_the_frame_in_which_it_started() {
+    let mut r = Rig::new("q-clock", &["a1", "a2"]);
+    hold_sync(&r);
+    let t0 = Instant::now();
+    let frame = |r: &mut Rig, now: Instant| r.f.app.schedule(&r.addons, &r.enabled, Some(&r.root), "laptop", &r.w, now);
+    assert_eq!(frame(&mut r, t0), [ADD_ON]);
+    r.started(1);
+    r.f.script.hold(&[]);
+    r.release();
+    assert_eq!(r.ended(1)[0].account, "a1");
+    // a2 starts ten minutes after it was asked for
+    let late = t0 + Duration::from_secs(600);
+    // the break: take `tell_time` out of `schedule` and the run counts from the frame before, t0
+    assert_eq!(frame(&mut r, late), [ADD_ON]);
+    assert_eq!(r.ended(1)[0].account, "a2");
+    assert!(!r.due("a2", t0 + Duration::from_secs(3601)), "an hour after it was asked for it is not due");
+    assert!(r.due("a2", late + Duration::from_secs(3600)), "an hour after it started it is");
+}
+
+// spec: EXT-412, EXT-310
+#[test]
+fn ext_412_a_cancelled_sync_that_waits_of_an_account_with_poll_minutes_comes_back_after_its_interval_and_not_at_once() {
+    let mut r = Rig::new("q-cancel-poll", &["a1", "a2"]);
+    let mut polled = account("a2");
+    polled.sync_hours = 0;
+    polled.values.insert("poll_minutes".into(), json!(2));
+    model::upsert(&mut r.addons, ADD_ON, polled);
+    let frame = |r: &mut Rig, now: Instant| r.f.app.schedule(&r.addons, &r.enabled, Some(&r.root), "laptop", &r.w, now);
+    // both have run once
+    r.until(2, 0);
+    hold_sync(&r);
+    r.by_hand("a1").unwrap();
+    r.started(3);
+    // its two minutes have passed: a2 waits behind a1
+    let later = Instant::now() + Duration::from_secs(130);
+    frame(&mut r, later);
+    assert!(r.row("a2").waiting);
+    r.f.app.cancel_sync(&r.addons, ADD_ON, "a2");
+    assert!(!r.row("a2").waiting);
+    // the break: count with `sync_hours` in `counts_as_started` and the next frame asks for it again
+    for second in 0..3 {
+        frame(&mut r, later + Duration::from_secs(second));
+        assert!(!r.row("a2").waiting, "{second} s after the cancel");
+    }
+    frame(&mut r, later + Duration::from_secs(120));
+    assert!(r.row("a2").waiting, "two minutes after the cancel it is due again");
+    assert_eq!(r.asked(), 3);
+}
+
+// spec: EXT-412, FRG-201
+#[test]
+fn ext_412_a_view_that_asks_for_a_fresh_index_puts_one_sync_in_the_line_and_starts_nothing_past_it() {
+    let mut r = Rig::new("q-view", &["a1", "a2"]);
+    hold_sync(&r);
+    r.sync("a1").unwrap();
+    r.started(1);
+    let t0 = Instant::now();
+    // the view is drawn for ten minutes while the add-on is at the first run
+    for minute in 0..10 {
+        r.f.app.refresh_when_stale(&r.addons, &r.enabled, Some(&r.root), "laptop", &r.w, (t0 + Duration::from_secs(minute * 60), ADD_ON));
+        assert!(r.row("a2").waiting && !r.row("a2").syncing, "minute {minute}");
+    }
+    assert_eq!(r.f.script.events(), ["start:sync:a1"], "nothing left for the add-on while it has a run");
+    r.f.script.hold(&[]);
+    r.release();
+    r.until(2, 0);
+    assert!(!r.f.app.has_waiting());
+    assert_eq!(r.f.script.events(), ["start:sync:a1", "end:sync:a1", "start:sync:a2", "end:sync:a2"], "one sync of a2, in its turn");
+}

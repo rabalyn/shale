@@ -139,5 +139,6 @@ pub fn sample() -> LayoutProposal {
         too_big: vec![],
         name: "20264711 Printer".into(),
         month: "2026-10".into(),
+        update_only: false,
     }
 }

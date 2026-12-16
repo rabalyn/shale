@@ -62,7 +62,7 @@ pub struct Place<'a> {
 /// note (`ToggleTask`, `SetProperty`, `RemoveProperty`, `AddProperty`, `DeclareType`, `ToggleCallout`), or into the vault for it
 /// (`CopyOutside`, `MatchContact`), does not.
 pub fn allowed(action: &ReaderAction) -> bool {
-    matches!(action, ReaderAction::OpenLink { .. } | ReaderAction::OpenFile(_) | ReaderAction::OpenInProgram(_) | ReaderAction::OpenUrl(_) | ReaderAction::OpenDay(_))
+    matches!(action, ReaderAction::OpenLink { .. } | ReaderAction::OpenFile(_) | ReaderAction::OpenInProgram(_) | ReaderAction::OpenUrl(_) | ReaderAction::OpenChip(_) | ReaderAction::OpenDay(_))
 }
 
 /// What the drawing of a part needs.
@@ -266,6 +266,7 @@ mod tests {
             ReaderAction::OpenFile("a.png".into()),
             ReaderAction::OpenInProgram("a.pdf".into()),
             ReaderAction::OpenUrl("https://example.org".into()),
+            ReaderAction::OpenChip("https://example.org".into()),
             ReaderAction::OpenDay(1),
         ];
         assert!(opens.iter().all(allowed));

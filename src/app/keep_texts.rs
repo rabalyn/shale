@@ -2,7 +2,7 @@
 //! could not be saved into the recovery folder, and returns what is kept in no place at all.
 //!
 //! The end of the program (`program_end::end_saves`) and the check of a close (`close_hold`) both call it, so there is no second list of texts: the open notes,
-//! drawings and text files, the text of the settings tab, the text of the open dialog, the mail draft and the unsent post. It knows nothing of a close request,
+//! drawings and text files, the text of the settings tab, the text of the open dialog, the mail draft, the unsent post and the unsent forge texts. It knows nothing of a close request,
 //! the window or the chat; how long it waits for the lock of the vault's files is a parameter.
 //!
 //! **No second copy.** [`Placed`] remembers, for each text (by a stable id), the file it was put in. A text counts as kept when that file can be read now and holds
@@ -19,7 +19,7 @@ use std::time::Duration;
 /// A text of the person that is kept in no file now.
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct Unkept {
-    /// Stable between two checks: the kind of the text and its path (`file:Notes/A.md`, `settings`, `dialog`, `mail-draft`, `post`, `step:…`).
+    /// Stable between two checks: the kind of the text and its path (`file:Notes/A.md`, `settings`, `dialog`, `mail-draft`, `post`, `forge:…`, `step:…`).
     pub(crate) id: String,
     /// What the person knows it as: the path in the vault, "Settings file", the name of the dialog.
     pub(crate) name: String,
@@ -124,6 +124,7 @@ impl ShaleApp {
         self.keep_step(&mut out, "the text of the open dialog", tr("keep-name-dialog-step"), ShaleApp::keep_dialog_text_at_exit);
         self.keep_step(&mut out, "the mail draft", tr("keep-name-mail-plain"), ShaleApp::keep_mail_draft);
         self.keep_step(&mut out, "the unsent post", tr("keep-name-post"), ShaleApp::keep_post_at_exit);
+        self.keep_step(&mut out, "the unsent forge texts", tr("keep-name-forge"), ShaleApp::keep_forge_drafts);
         (self.tree_wait, self.sync.tree_wait) = before;
         out
     }
@@ -185,7 +186,7 @@ impl ShaleApp {
     /// How long [`ShaleApp::keep_texts`] waits for the lock of the vault's files; one rule for the check of a close and for the end of the program. None when the person gave
     /// the texts up (a close after "Close without them" never waits for a lock), and one try when every unsaved buffer is already in a file with its bytes of now (the
     /// chat sends `Close` every frame while it leaves: not a wait per frame). Else `normal`, the window's usual wait. Only the open files need the lock: the settings
-    /// tab, the dialog, the mail draft and the post take none, so the zero wait holds also when no buffer is unsaved.
+    /// tab, the dialog, the mail draft, the post and the forge texts take none, so the zero wait holds also when no buffer is unsaved.
     pub(crate) fn keep_lock_wait(&self, given_up: bool, normal: Duration) -> Duration {
         if given_up || self.buffers_all_placed() {
             Duration::ZERO
@@ -218,6 +219,25 @@ impl ShaleApp {
                 vec![Unkept::new("post", tr("keep-name-post"), why, rel, Some(text.into_bytes()))]
             }
         }
+    }
+
+    /// The comments, issues and pull requests that are being written in the forge views (FRG-187): what waits for its write is written now into the file of the drafts, in
+    /// the folder of the data (never in a vault, no lock, no program). A text that cannot be kept there goes to the recovery folder, each in a file of its own, and one that
+    /// cannot be kept there either is returned. The words on stderr never hold a text.
+    fn keep_forge_drafts(&mut self) -> Vec<Unkept> {
+        self.forge.flush_drafts();
+        let mut unkept = Vec::new();
+        for text in self.forge.composer.unsaved() {
+            let (id, rel) = (format!("forge:{}", text.id), PathBuf::from(text.file));
+            match self.place_text(&id, &rel, text.text.as_bytes()) {
+                Ok(_) => eprintln!("a text for a forge that was not sent could not be kept; it is in the recovery folder"),
+                Err(why) => {
+                    eprintln!("a text for a forge that was not sent could not be kept and could not be rescued either: {why}");
+                    unkept.push(Unkept::new(&id, tr_args("keep-name-forge-text", &[("target", text.target.as_str())]), why, rel, Some(text.text.into_bytes())));
+                }
+            }
+        }
+        unkept
     }
 
     /// The mail draft that is open is saved; when that fails its text goes to the recovery folder (MAIL-201), and when that fails too it is returned.

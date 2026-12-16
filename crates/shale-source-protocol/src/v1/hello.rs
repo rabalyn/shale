@@ -183,8 +183,8 @@ pub mod feature {
     /// only by adding. It is not one of [`V1_1`], like `sinks` and `importers`.
     pub const SYNC_PENDING: &str = "sync-pending";
 
-    /// The forge requests, `forge/repos`, `forge/list`, `forge/item`, `forge/comments`, `forge/runs`, `forge/statuses`, `forge/search`, `forge/view` and
-    /// `forge/act`, and the notification `forge/changed` (EXT-301 to EXT-304, #1329). Used only when both sides list it.
+    /// The forge requests, `forge/repos`, `forge/list`, `forge/item`, `forge/comments`, `forge/runs`, `forge/run`, `forge/statuses`, `forge/search`, `forge/view`,
+    /// `forge/act` and `forge/act_lookup`, and the notification `forge/changed` (EXT-301 to EXT-304, EXT-326, EXT-327, #1329, #1335). Used only when both sides list it.
     pub const FORGE: &str = "forge";
 
     /// Every feature of 1.3, in the order of the rows. Each is used only when both sides list it (EXT-300).
