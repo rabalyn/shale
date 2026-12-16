@@ -3125,13 +3125,13 @@ impl Vault {
         let pairs: Vec<(String, String)> = triples.iter().map(|(old, new, _)| (old.clone(), new.clone())).collect();
         let file_edit = |f: &str| triples.iter().find(|(old, ..)| old == f).map(|(.., want)| rel_to_string(want));
         let text_edit = |t: &str| replace_link_targets(t, &pairs);
-        self.rewrite_checked(rel, done, &|original| crate::drawing::canvas_rewrite::rewrite_links(original, &file_edit, &text_edit).map_err(io::Error::other))
+        self.rewrite_checked(rel, done, &|original: &str| crate::drawing::canvas_rewrite::rewrite_links(original, &file_edit, &text_edit).map_err(io::Error::other))
     }
 
     /// Rewrite the link texts of the drawing at `rel` with `edit` (a canvas goes through
     /// [`Vault::rewrite_canvas`]).
     fn rewrite_drawing(&mut self, rel: &Path, done: &mut LinkUpdate, edit: &dyn Fn(&str) -> String) -> io::Result<()> {
-        self.rewrite_checked(rel, done, &|original| crate::drawing::rewrite_link_texts(rel, original, edit).map_err(io::Error::other))
+        self.rewrite_checked(rel, done, &|original: &str| crate::drawing::rewrite_link_texts(rel, original, edit).map_err(io::Error::other))
     }
 
     /// The write of [`Vault::rewrite_canvas`] and [`Vault::rewrite_drawing`] (#1432): the file is read, `make` gives its new text (None: nothing to change), and the file is

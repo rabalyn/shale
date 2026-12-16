@@ -19,7 +19,8 @@ use std::path::Path;
 /// Returns what git left in the conflicted files, as `merge_fingerprints` takes it.
 fn merge_stopped(env: &Env, b: &Path, ours: &str, theirs: &str) -> BTreeMap<String, Option<u64>> {
     super::interrupted::begin(&env.git, b, ours, theirs, &[]).unwrap();
-    let args: Vec<&OsStr> = ["-c", "user.name=t", "-c", "user.email=t@example.org", "merge", "--no-ff", "--no-edit", theirs].iter().map(OsStr::new).collect();
+    let words = ["-c", "user.name=t", "-c", "user.email=t@example.org", "merge", "--no-ff", "--no-edit", theirs];
+    let args: Vec<&OsStr> = words.iter().map(|w| OsStr::new(*w)).collect();
     assert!(!env.git.run(b, &args).unwrap().ok, "the merge stops with a conflict");
     assert!(read(b, "Note.md").contains("<<<<<<<"));
     merge_fingerprints(&env.git, b).unwrap()
