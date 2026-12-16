@@ -486,7 +486,8 @@ local function flush_br(st)
   if st.heading then
     emit(st, ' ')
   else
-    emit(st, string.rep('\\\n' .. cont(st), n))
+    -- as the tag, which `inlines` reads: after a line break, words such as `- x`, `1. x` or `# x` would start a block of their own
+    emit(st, string.rep('<br>', n))
   end
 end
 

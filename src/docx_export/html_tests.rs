@@ -329,9 +329,19 @@ fn docx_028_when_the_filter_cannot_write_a_warning_it_stops_instead_of_losing_it
 // spec: DOCX-028
 #[test]
 fn docx_028_a_br_is_a_line_break_between_words_nothing_at_the_end_of_a_paragraph_and_never_a_backslash() {
-    let text = "<p>a<br>\nb<br>c<br></p>\n\n<p>d<br><br>\ne</p>\n\n<ul><li>x<br>\ny</li></ul>\n\n<h2>h<br>\ni</h2>\n\n<p><br></p>\n\nafter br\n\n<p>before block<br><p>block words</p></p>\n\n<p>z<br>`code`<br><b>bold</b><br>![](a.png)<br>![](b.png)<br>[l1](https://e.com/1)<br>[l2](https://e.com/2)</p>\n";
+    let text = "<p>a<br>\nb<br>c<br></p>\n\n<p>d<br><br>\ne</p>\n\n<ul><li>x<br>\ny</li></ul>\n\n<h2>h<br>\ni</h2>\n\n<p><br></p>\n\nafter br\n\n<p>before block<br><p>block words</p></p>\n\n<p>z<br>`code`<br><b>bold</b><br>![](a.png)<br>![](b.png)<br>[l1](https://e.com/1)<br>[l2](https://e.com/2)</p>\n\n<p>Steps:<br>\n- first<br>1. second<br># third<br>> fourth</p>\n";
     let Some(m) = made("docx028-br", text) else { return };
-    for (words, shown) in [("a", "a\nb\nc"), ("d", "d\n\ne"), ("x", "x\ny"), ("h", "h i"), ("after br", "after br"), ("before", "before block"), ("block words", "block words"), ("z", "z\ncode\nbold\n\n\nl1\nl2")] {
+    for (words, shown) in [
+        ("a", "a\nb\nc"),
+        ("d", "d\n\ne"),
+        ("x", "x\ny"),
+        ("h", "h i"),
+        ("after br", "after br"),
+        ("before", "before block"),
+        ("block words", "block words"),
+        ("z", "z\ncode\nbold\n\n\nl1\nl2"),
+        ("Steps", "Steps:\n- first\n1. second\n# third\n> fourth"),
+    ] {
         assert!(m.paragraphs.iter().any(|p| p == shown), "{words:?} as {shown:?}: {:?}", m.paragraphs);
     }
     assert!(m.paragraphs.iter().all(|p| !p.contains('\\')), "no backslash is text: {:?}", m.paragraphs);
