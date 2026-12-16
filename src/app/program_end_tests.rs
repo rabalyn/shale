@@ -546,6 +546,66 @@ fn chat_509_a_replaced_source_is_not_waited_for_but_a_message_given_to_the_new_o
     assert!(is_whole_wait(rounds()), "{} rounds", rounds());
 }
 
+/// Account "a" had one message that its first source never confirmed; then its source was replaced (`drop_out`: it dropped out of the settings and came back), and a new message
+/// was handed to the new source. The new source is returned.
+fn old_source_gone_new_message_handed_over(tag: &str, drop_out: bool) -> (W, test_dir::TestDir, crate::ui_test_support::HeldClock, crate::chat::state::testing::Script) {
+    let (mut w, recovery, clock, _old) = handed_over(tag, &["a"]);
+    if drop_out {
+        w.app.chat.sync_accounts(&[]);
+    }
+    let fresh = crate::chat::state::testing::Script::default();
+    w.app.chat.attach(crate::chat::state::testing::entry("a"), Ok(Box::new(fresh.clone())));
+    give_room(&mut w, &fresh);
+    hold_for(&mut w, "a", "second");
+    w.app.chat.answer_quit(crate::chat::state::QuitAnswer::SendNow);
+    assert_eq!(w.app.chat.in_flight(), 1, "only the new message is waited for");
+    (w, recovery, clock, fresh)
+}
+
+// spec: CHAT-509, DATA-028
+#[test]
+fn chat_509_a_late_confirmation_of_a_replaced_source_does_not_shorten_the_wait_for_a_new_message() {
+    let (mut w, _recovery, _clock, fresh) = old_source_gone_new_message_handed_over("chat-wait-late-replaced", false);
+    // the first Queued is the old connection's late notice (the inbox is by account id)
+    fresh.push(crate::chat::ChatUpdate::Queued { room: "!a".into() });
+    w.app.chat.poll();
+    // (take out `self.note_late(&entry.id)` in `attach`: the notice lowers the new count to 0 and the window may close)
+    assert_eq!(w.app.chat.in_flight(), 1);
+    assert!(!w.app.chat.may_close());
+    fresh.push(crate::chat::ChatUpdate::Queued { room: "!a".into() });
+    w.app.chat.poll();
+    assert_eq!(w.app.chat.in_flight(), 0);
+    assert!(w.app.chat.may_close());
+}
+
+// spec: CHAT-509, DATA-028
+#[test]
+fn chat_509_a_late_confirmation_after_a_drop_out_and_a_return_does_not_shorten_the_wait_for_a_new_message() {
+    let (mut w, _recovery, _clock, fresh) = old_source_gone_new_message_handed_over("chat-wait-late-dropout", true);
+    fresh.push(crate::chat::ChatUpdate::Queued { room: "!a".into() });
+    w.app.chat.poll();
+    // (take out `self.note_late(id)` in `sync_accounts`: the drop-out forgets the old count and the notice lowers the new one to 0)
+    assert_eq!(w.app.chat.in_flight(), 1);
+    assert!(!w.app.chat.may_close());
+    fresh.push(crate::chat::ChatUpdate::Queued { room: "!a".into() });
+    w.app.chat.poll();
+    assert_eq!(w.app.chat.in_flight(), 0);
+    assert!(w.app.chat.may_close());
+}
+
+// spec: CHAT-509, CHAT-565, DATA-028
+#[test]
+fn chat_509_a_late_refusal_of_a_replaced_source_does_not_shorten_the_wait_and_its_text_is_back_in_the_box() {
+    let (mut w, _recovery, _clock, fresh) = old_source_gone_new_message_handed_over("chat-wait-late-refused", false);
+    fresh.push(crate::chat::ChatUpdate::NotSent { room: "!a".into(), message: crate::chat::Outgoing { body: "second".into(), html: None }, why: "The room is gone.".into() });
+    w.app.chat.poll();
+    // (take out `self.note_late(&entry.id)` in `attach`: the refusal lowers the count to 0)
+    assert_eq!(w.app.chat.in_flight(), 1);
+    assert!(!w.app.chat.may_close());
+    let chat = crate::chat::ChatRef { account: crate::chat::state::testing::entry("a").id, room: "!a".into() };
+    assert_eq!(w.app.chat.composer.text(&chat), "second", "the refused text is back in its box");
+}
+
 // spec: CHAT-509, DATA-028
 #[test]
 fn chat_509_a_confirmation_of_one_account_does_not_lower_the_count_of_another() {
