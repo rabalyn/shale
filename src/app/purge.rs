@@ -18,6 +18,12 @@ pub(crate) const PURGE: Key = Key::new("history-purge");
 /// The queue is run at most this often (CHAT-447), unless the person asks.
 const EVERY_SECS: i64 = 3600;
 
+/// Does a look at the queue start a run? Something waits (a queued deletion, or the note of a stopped run) and the hour is up; the note of a stopped run does not wait for the hour
+/// the first time after the window opened (`ran`), but a run that failed does not start the next one at once (CHAT-573).
+pub(crate) fn run_wanted(waiting: usize, note: bool, due: bool, ran: bool) -> bool {
+    (waiting > 0 || note) && (due || (note && !ran))
+}
+
 /// How often a frame looks at the queue.
 const LOOK: Duration = Duration::from_secs(30);
 
@@ -40,6 +46,10 @@ pub struct PurgeState {
     left_told: (Vec<String>, Vec<Remain>),
     /// The lines of the lasting report of what a purge left (CHAT-571), as the settings show them; empty when there is none.
     pub(crate) report: Vec<String>,
+    /// A run was started since the window opened: the note of a stopped run starts one run at once only the first time, after that the hourly pace holds (CHAT-573).
+    ran: bool,
+    /// The error the last run ended with, so that the same one is told once.
+    last_error: Option<String>,
 }
 
 impl PurgeState {
@@ -103,11 +113,21 @@ pub(crate) fn run_job_with(git: &Git, root: &Path, history_root: &Path, opts: &O
     let reds = purge::pending_checked(&dir)?;
     let repo = history::locate(git, root, history_root)?;
     // a run that was stopped is finished first, also when nothing is queued (a file test when there is none), and before anything is searched (CHAT-573)
-    let kept = purge::finish_stopped(&repo, tree)?;
+    let kept = match purge::finish_stopped(&repo, tree) {
+        Ok(k) => k,
+        Err(e) => {
+            // the time of this run is written also when it fails, so that the next one waits for its hour
+            let _ = purge::done(&dir, &[], crate::time::now());
+            return Err(e);
+        }
+    };
     if !kept.is_empty() {
         purge::write_report(&dir, &kept, &[], crate::time::now()).map_err(|e| format!("the report of what could not be cleaned could not be kept ({e})"))?;
+        // what git keeps is in the report now: the note of the stopped run (it held it until now) goes
+        purge::release_note(&repo)?;
     }
     if reds.is_empty() {
+        let _ = purge::done(&dir, &[], crate::time::now());
         return Ok(Outcome::Clean);
     }
     if confirmed {
@@ -130,6 +150,8 @@ pub(crate) fn run_job_with(git: &Git, root: &Path, history_root: &Path, opts: &O
                 }
             }
             let _ = purge::done(&dir, &reds, now);
+            // the remains of this run are in the report: the note that held them goes
+            let _ = purge::release_note(&repo);
         }
         _ => {
             let _ = purge::done(&dir, &[], now);
@@ -171,7 +193,7 @@ impl ShaleApp {
         let due = asked || crate::time::now() - purge::last_run(&dir) >= EVERY_SECS;
         // the note of a run that was stopped is finished at once, also when nothing is queued (a file test, CHAT-573)
         let stopped = history::locate(&self.sync.git, &root, &self.usage.places.history).is_ok_and(|repo| purge::note_pending(&repo));
-        if (waiting == 0 && !stopped) || (!due && !stopped) || self.sync.running() || self.sync.lfs_job_running() || self.history.busy() || self.git_version().is_none() {
+        if !run_wanted(waiting, stopped, due, self.sync.purge.ran) || self.sync.running() || self.sync.lfs_job_running() || self.history.busy() || self.git_version().is_none() {
             ctx.request_repaint_after(LOOK);
             return;
         }
@@ -206,6 +228,7 @@ impl ShaleApp {
             },
         );
         self.sync.purge.job = job;
+        self.sync.purge.ran |= self.sync.purge.job.is_some();
         self.sync.purge.job.is_some()
     }
 
@@ -222,6 +245,10 @@ impl ShaleApp {
         };
         self.sync.purge.job = None;
         self.sync.purge.looked = None;
+        let failed = r.as_ref().err().cloned();
+        if failed.is_none() {
+            self.sync.purge.last_error = None;
+        }
         // paths that cannot be searched and versions that were not cleaned are said besides what the run found (the toast only when they are other than the ones the last toast named)
         let (r, refused, remains) = match r {
             Ok(Outcome::Left { paths, remains, rest }) => (Ok(*rest), paths, remains),
@@ -287,8 +314,13 @@ impl ShaleApp {
             // (the paths and the remains were taken off above; a run never wraps a wrapper)
             Ok(Outcome::Left { paths, remains, .. }) => self.sync.purge.status = left_words(&paths, &remains),
             Err(e) => {
-                self.sync.purge.status = Some(format!("Could not remove deleted chat messages from the history: {e}"));
-                self.toast(format!("Could not remove deleted chat messages from the history: {e}"));
+                let msg = format!("Could not remove deleted chat messages from the history: {e}");
+                self.sync.purge.status = Some(msg.clone());
+                // the same error is told once, not at every run
+                if self.sync.purge.last_error.as_deref() != Some(msg.as_str()) {
+                    self.sync.purge.last_error = Some(msg.clone());
+                    self.toast(msg);
+                }
             }
         }
         true
@@ -482,6 +514,58 @@ mod tests {
         // the break: in `run_job_with` return `Clean` for an empty queue before `finish_stopped`: the note and the old objects stay
         assert_eq!(run_job(&git, &root, &history_root, &app.sync_options(), &app.sync.tree, false).unwrap(), Outcome::Clean);
         assert!(!holds(&repo) && !purge::note_pending(&repo));
+    }
+
+    // spec: CHAT-573, CHAT-447
+    #[test]
+    fn chat_573_a_note_that_cannot_be_finished_starts_one_run_and_then_waits_for_its_hour() {
+        // the break: in `run_wanted` let `note` start a run whatever `ran` and `due` say: a note that cannot be finished starts a run at every look
+        assert!(run_wanted(0, true, false, false), "a note starts one run right after the window opened");
+        assert!(!run_wanted(0, true, false, true), "after a run the hour holds");
+        assert!(run_wanted(0, true, true, true) && run_wanted(2, false, true, true));
+        assert!(!run_wanted(0, false, true, false) && !run_wanted(3, false, false, false));
+        // the runs, counted: the looks of one hour start one
+        let looks = |due: bool, ran: &mut bool| -> usize {
+            (0..10)
+                .filter(|_| {
+                    run_wanted(0, true, due, *ran) && {
+                        *ran = true;
+                        true
+                    }
+                })
+                .count()
+        };
+        let mut ran = false;
+        assert_eq!(looks(false, &mut ran), 1);
+        assert_eq!(looks(false, &mut ran), 0);
+
+        // a run that fails to finish the note writes the time of the run all the same, and the queue is not touched
+        let (mut app, d) = test_app("purge-note-fails");
+        app.sync.git = hermetic();
+        app.cfg.chat_hold_hours = 0;
+        let root = d.to_path_buf();
+        let (git, history_root) = (app.sync.git.clone(), app.usage.places.history.clone());
+        let repo = history::locate(&git, &root, &history_root).unwrap();
+        history::ensure(&repo).unwrap();
+        for text in [note(false), note(true)] {
+            std::fs::create_dir_all(root.join(NOTE).parent().unwrap()).unwrap();
+            std::fs::write(root.join(NOTE), text).unwrap();
+            history::snapshot(&repo, &app.sync_options(), &Request::new(Reason::Save, vec![PathBuf::from(NOTE)]), &app.sync.tree, Duration::from_secs(5)).unwrap();
+        }
+        let dir = purge::store_dir(&root).unwrap();
+        purge::queue(&dir, red()).unwrap();
+        {
+            let _hook = purge::on_point(|p| if p == purge::Point::Moved { Err(purge::CRASH.into()) } else { Ok(()) });
+            run_job(&git, &root, &history_root, &app.sync_options(), &app.sync.tree, false).unwrap_err();
+        }
+        assert!(purge::note_pending(&repo));
+        let before = purge::last_run(&dir);
+        // the clean-up of the note fails (not a crash: an error)
+        let _hook = purge::on_point(|p| if p == purge::Point::Cleaned { Err("the collection failed".into()) } else { Ok(()) });
+        let e = run_job(&git, &root, &history_root, &app.sync_options(), &app.sync.tree, false).unwrap_err();
+        assert!(e.contains("the collection failed"), "{e}");
+        assert!(purge::last_run(&dir) >= before && purge::last_run(&dir) > 0 && purge::pending(&dir) == vec![red()], "the time is written, the queue is as it was");
+        assert!(purge::note_pending(&repo), "the note stays");
     }
 
     // spec: CHAT-563, CHAT-447, CHAT-571

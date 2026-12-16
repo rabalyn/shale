@@ -3,11 +3,12 @@
 //! the run as if the program had died; no test looks at a clock, only at what the run did.
 
 use super::purge_blocks_tests::{red as blocks_red, with_blocks, ANSWERED, DRAFT, SECRET as BLOCK_SECRET};
+use super::purge_search_tests::{reply_lines, OTHER_ROOM};
 use super::purge_sync_tests::{a_repo, devices, head, red, secret_note, NOTE, SECRET};
 use crate::busy::Cancel;
 use crate::git::history::{self, Reason as Why, Request};
 use crate::git::purge::*;
-use crate::git::tests::{write, Env};
+use crate::git::tests::{read, write, Env};
 use crate::git::TreeLock;
 use std::cell::{Cell, RefCell};
 use std::ffi::OsString;
@@ -423,6 +424,12 @@ fn chat_573_a_blob_written_after_the_cut_stays_the_same_content_written_in_betwe
     assert_eq!((remains[0].note.as_str(), remains[0].versions, remains[0].reason), (NOTE, 2, Reason::KeptByGit));
     let words = remains[0].words();
     assert!(words.contains(NOTE) && !words.chars().collect::<Vec<_>>().windows(40).any(|w| w.iter().all(char::is_ascii_hexdigit)), "no id in the report: {words}");
+    // what git keeps waits in the note until the report has it: a stop before that does not lose it, and the next run says it again
+    // the break: in `recovery::settle_note` remove the note whatever the remains are
+    assert!(note_pending(&r.repo));
+    assert_eq!(finish_stopped(&r.repo, &TreeLock::default()).unwrap(), remains);
+    release_note(&r.repo).unwrap();
+    assert!(!note_pending(&r.repo));
 }
 
 // spec: CHAT-573
@@ -564,8 +571,15 @@ fn chat_573_a_synced_rewrite_that_was_cut_off_after_the_push_is_finished_forward
     assert_eq!(d.env.git(&d.a, &["rev-parse", "HEAD"]), remote_tip, "a is on what the remote has");
     let note = d.a.join(".git").join("shale-purge-recovery.json");
     assert!(note.exists());
-    // the next sync does not put the refs back over a push that went through (it did before)
+    // another device takes the rewrite in and pushes a commit of its own; this device fetches it by hand and its sync is the next thing that happens
+    write(&d.b, "Other.md", "from the other device\n");
+    d.env.sync(&d.b);
+    d.env.git(&d.a, &["fetch", "-q", "origin"]);
+    let remote_tip = d.env.git(&d.remote, &["rev-parse", "main"]);
+    // the next sync does not put the refs back over a push that went through (it did before), and does not take the fetched commit for one it has taken in
+    // the break: in `recovery::took_in` move the note of the tip to the remote-tracking branch instead of the marker commit of the note
     d.env.sync(&d.a);
+    assert_eq!(read(&d.a, "Other.md"), "from the other device\n", "the commit of the other device and its text arrived");
     // the break: in `recovery::recover` leave out the `pushed_through` look (a synced note is then rolled back whatever the remote has: the branch goes back to the old tip, which the remote lacks)
     assert_eq!(d.env.git(&d.a, &["rev-parse", "HEAD"]), remote_tip, "the rewrite was not rolled back");
     assert!(note.exists(), "the note stays until the clean-up is done");
@@ -580,4 +594,213 @@ fn chat_573_a_synced_rewrite_that_was_cut_off_after_the_push_is_finished_forward
 
 fn objects(d: &super::purge_sync_tests::Devices) -> String {
     super::purge_sync_tests::objects(&d.env, &d.a)
+}
+
+/// A version of `path` that only the staging area holds: staged with `text`, and the file on disk then holds something else.
+fn stage_only(repo: &history::Repo, path: &str, text: &str) {
+    write(&repo.vault, path, text);
+    g(repo, &["add", "--", path]);
+    write(&repo.vault, path, "what the file holds now\n");
+}
+
+/// The text the index holds for `path`.
+fn staged(repo: &history::Repo, path: &str) -> String {
+    repo.run_for_test(&["show", &format!(":{path}")])
+}
+
+const ONLY_STAGED: &str = "a version that only the staging area holds";
+
+// spec: CHAT-573
+#[test]
+fn chat_573_a_version_that_only_the_staging_area_holds_stops_every_path_that_would_reset_the_index_and_the_normal_case_purges() {
+    // (1) the local purge: nothing moves, the error names the file, the staged bytes are still in the index; staged like the file, it purges
+    let r = rig("staged-local", true);
+    history3(&r);
+    stage_only(&r.repo, NOTE, ONLY_STAGED);
+    let before = g(&r.repo, &["for-each-ref"]);
+    // the break: in `purge::decide` and `local::check` leave out `guard_staged`: the refs move, the index is reset and the staged version is lost
+    let e = run(&r.repo, &r.env.opts("laptop"), &TreeLock::default(), &[red()], &Consent::No).unwrap_err();
+    assert!(e.contains(NOTE) && e.contains("staging area"), "{e}");
+    assert_eq!(g(&r.repo, &["for-each-ref"]), before, "own: nothing moved, no temporary ref");
+    assert!(staged(&r.repo, NOTE).contains(ONLY_STAGED) && !note_file(&r).exists());
+    g(&r.repo, &["add", "--", NOTE]);
+    assert!(matches!(go(&r, &TreeLock::default()), Outcome::Purged { .. }));
+
+    // (2) a stop after the refs moved: the index holds the old commit's entry, which is not the person's; a staged-only version stops the clean-up and the note stays
+    let r = rig("staged-stop", true);
+    history3(&r);
+    g(&r.repo, &["branch", "side", "HEAD~1"]);
+    stopped_run(&r, Stop::At(Point::Moved));
+    stage_only(&r.repo, NOTE, ONLY_STAGED);
+    // the break: in `recovery::finish` leave out `guard_staged` (the `reset` then takes the staged version)
+    let e = finish_stopped(&r.repo, &TreeLock::default()).unwrap_err();
+    assert!(e.contains(NOTE), "{e}");
+    assert!(note_file(&r).exists() && staged(&r.repo, NOTE).contains(ONLY_STAGED), "the note stays, the version stays");
+    assert!(recover(&r.repo).is_ok() && staged(&r.repo, NOTE).contains(ONLY_STAGED), "the sync does not reset either");
+    g(&r.repo, &["add", "--", NOTE]);
+    assert!(finish_stopped(&r.repo, &TreeLock::default()).unwrap().is_empty());
+    assert!(!note_file(&r).exists() && !all(&r).contains(SECRET));
+
+    // (3) the synced purge and its roll back, and a device that takes a rewrite in
+    let d = devices("purge-staged");
+    let repo = a_repo(&d);
+    let opts = d.env.opts("a");
+    let Outcome::NeedsConsent(a) = run(&repo, &opts, &TreeLock::default(), &[red()], &Consent::No).unwrap() else { panic!("asks") };
+    let tip = a.tip.unwrap();
+    let remote_before = d.env.git(&d.remote, &["rev-parse", "main"]);
+    stage_only(&repo, NOTE, ONLY_STAGED);
+    let e = run(&repo, &opts, &TreeLock::default(), &[red()], &Consent::Given { tip: tip.clone() }).unwrap_err();
+    assert!(e.contains(NOTE), "{e}");
+    assert_eq!(d.env.git(&d.remote, &["rev-parse", "main"]), remote_before, "nothing was pushed");
+    assert!(staged(&repo, NOTE).contains(ONLY_STAGED));
+    g(&repo, &["add", "--", NOTE]);
+    // a cut-off run that is rolled back: the version is not lost by the reset of the roll back
+    tests_crash::arm();
+    run(&repo, &opts, &TreeLock::default(), &[red()], &Consent::Given { tip }).unwrap_err();
+    stage_only(&repo, NOTE, ONLY_STAGED);
+    // the break: in `purge::recover_synced` leave out `guard_staged` before the refs go back
+    assert!(recover(&repo).unwrap_err().contains(NOTE));
+    assert!(staged(&repo, NOTE).contains(ONLY_STAGED));
+    g(&repo, &["add", "--", NOTE]);
+    assert!(recover(&repo).unwrap());
+    // (a device that takes a rewrite in commits everything first (`add -A`) in the sync's own commit step and in `adopt`: `adopt` looks at the staging area too, `guard_staged`)
+}
+
+// spec: CHAT-573
+#[test]
+fn chat_573_a_commit_made_during_the_build_that_changes_an_older_commit_is_built_again_and_nothing_is_left() {
+    for own in [false, true] {
+        let r = rig("reuse", own);
+        let repo = r.repo.clone();
+        let put = |files: &[(&str, String)], msg: &str| {
+            for (path, text) in files {
+                write(&repo.vault, path, text);
+            }
+            g(&repo, &["add", "-A"]);
+            g(&repo, &["-c", "user.name=a", "-c", "user.email=a@x", "commit", "-q", "--no-verify", "-m", msg]);
+            for (path, _) in files {
+                std::fs::remove_file(repo.vault.join(path)).unwrap();
+            }
+        };
+        // an older commit with a reply that quotes the message by a name that is no name of its note yet
+        put(&[(NOTE, secret_note()), ("Replies/Old.md", reply_lines(OTHER_ROOM, &[("Dev", SECRET)]))], "one");
+        put(&[(NOTE, later())], "two");
+        write(&repo.vault, NOTE, &later());
+        scrub_tree(&repo.vault, &[red()]).unwrap();
+        let (done, again) = (Rc::new(Cell::new(false)), repo.clone());
+        let d2 = done.clone();
+        let hook = on_point(move |p| {
+            if p == Point::Built && !d2.replace(true) {
+                // a commit that shows that "Dev" is a name of the same note: the quote of the older commit is now one that goes
+                write(&again.vault, "Inbox/Dev.md", &secret_note());
+                g(&again, &["add", "--", "Inbox/Dev.md"]);
+                g(&again, &["-c", "user.name=a", "-c", "user.email=a@x", "commit", "-q", "--no-verify", "-m", "a new name"]);
+                std::fs::remove_file(again.vault.join("Inbox/Dev.md")).unwrap();
+            }
+            Ok(())
+        });
+        // the break: in `build::signature` leave out the new blobs of the notes (a commit is then kept by its old id alone): the older commit keeps its preview and the text is left
+        let out = go(&r, &TreeLock::default());
+        drop(hook);
+        assert!(matches!(out, Outcome::Purged { .. }), "own {own}: {out:?}");
+        assert_eq!(TRIES_MADE.with(Cell::get), 2, "own {own}");
+        assert!(!all(&r).contains(SECRET), "own {own}: nothing is left");
+    }
+}
+
+// spec: CHAT-573
+#[test]
+fn chat_573_a_commit_between_the_list_of_the_blocks_and_the_search_makes_a_new_try() {
+    let r = rig("listed", true);
+    history3(&r);
+    let (done, repo) = (Rc::new(Cell::new(false)), r.repo.clone());
+    let hook = on_point(move |p| {
+        if p == Point::Listed && !done.replace(true) {
+            commit_with(&repo, &format!("{}\nmade after the list\n", secret_note()), "after the list");
+        }
+        Ok(())
+    });
+    // the break: in `local::prepare` leave out the comparison of `built.seen` with the refs of `First`: the list of the blocks is not known to cover the new commit and the number of tries is 1
+    let out = go(&r, &TreeLock::default());
+    drop(hook);
+    assert!(matches!(out, Outcome::Purged { .. }), "{out:?}");
+    assert_eq!(TRIES_MADE.with(Cell::get), 2);
+    assert!(!all(&r).contains(SECRET));
+}
+
+// spec: CHAT-573
+#[test]
+fn chat_573_the_cleaned_texts_are_written_as_they_are_made_and_the_longest_held_does_not_grow_with_the_versions() {
+    let peak = |n: usize| {
+        let r = rig(&format!("held-{n}"), false);
+        for i in 0..n {
+            save(&r, &format!("{}\nversion {i}\n", secret_note()));
+        }
+        crate::git::purge::HELD.with(|h| h.set(0));
+        // the break: in `search::Run::store_text` keep the text in `fixed` (a `Vec<u8>` for every version): the peak then grows with the number of versions
+        let done = rewrite(&r.repo, &[red()]).unwrap();
+        assert_eq!(done.commits, n);
+        crate::git::purge::HELD.with(Cell::get)
+    };
+    let (small, double) = (peak(4), peak(8));
+    assert!(small > 0, "a text was held while it was written");
+    assert_eq!(small / 8, double / 8, "n: {small}, 2n: {double}: one text at a time (the versions differ by a few bytes)");
+}
+
+// spec: CHAT-573
+#[test]
+fn chat_573_a_note_that_cannot_be_read_is_an_error_and_one_that_is_not_understood_is_cleaned_up_after_and_removed() {
+    let r = rig("damaged", true);
+    history3(&r);
+    g(&r.repo, &["branch", "side", "HEAD~1"]);
+    stopped_run(&r, Stop::At(Point::Moved));
+    let moved = tip(&r, "main");
+    // a note that is there and cannot be read (here: a folder) is no "nothing to do"
+    // the break: in `recovery::read_note` count every read error as `Seen::None`
+    let file = note_file(&r);
+    std::fs::remove_file(&file).unwrap();
+    std::fs::create_dir(&file).unwrap();
+    assert!(finish_stopped(&r.repo, &TreeLock::default()).is_err());
+    assert!(recover(&r.repo).is_err());
+    std::fs::remove_dir(&file).unwrap();
+    // one that is not understood: the refs are not touched, the clean-up runs with the lock held, the note goes (the index is made like the files first: with no old tip
+    // known, the old index entries could not be told from a version of the person's)
+    g(&r.repo, &["add", "-A"]);
+    std::fs::write(&file, b"{ not json").unwrap();
+    assert!(!recover(&r.repo).unwrap() && file.exists(), "a sync leaves it");
+    // the break: in `recovery::finish_stopped` treat a note that is not understood as an empty synced note (it is then removed and the old objects stay)
+    assert!(finish_stopped(&r.repo, &TreeLock::default()).unwrap().is_empty());
+    assert!(!file.exists() && !all(&r).contains(SECRET));
+    assert_eq!(tip(&r, "main"), moved, "no ref was touched");
+}
+
+// spec: CHAT-573
+#[test]
+fn chat_573_a_clock_that_does_not_get_past_the_cut_is_waited_for_only_a_bounded_time() {
+    use crate::git::purge::wait_past;
+    let mut stuck = || 5_000u128;
+    // the break: in `recovery::wait_past` leave out the bound (the loop then never ends for a clock that was set back)
+    assert!(!wait_past(100, &mut stuck, Duration::from_millis(60)), "the clock stands at 5 s and the cut is at 101 s");
+    let mut late = || 200_000u128;
+    assert!(wait_past(100, &mut late, Duration::from_millis(60)));
+}
+
+// spec: CHAT-573, CHAT-448
+#[test]
+fn chat_573_what_git_still_keeps_after_a_synced_purge_is_said_and_waits_in_the_note_for_the_report() {
+    let d = devices("purge-synced-kept");
+    let repo = a_repo(&d);
+    let opts = d.env.opts("a");
+    let Outcome::NeedsConsent(a) = run(&repo, &opts, &TreeLock::default(), &[red()], &Consent::No).unwrap() else { panic!("asks") };
+    // a stash that holds an old version of the note
+    write(&d.a, NOTE, &secret_note());
+    d.env.git(&d.a, &["-c", "user.name=a", "-c", "user.email=a@x", "stash", "push", "-q"]);
+    // the break: in `purge::synced` leave out the `still_there` look after `collect`: the purge is said to be done and nothing says that git keeps the old version
+    let out = run(&repo, &opts, &TreeLock::default(), &[red()], &Consent::Given { tip: a.tip.unwrap() }).unwrap();
+    let Outcome::Left { remains, rest, .. } = out else { panic!("said: {out:?}") };
+    assert!(matches!(*rest, Outcome::Purged { pushed: true, .. }), "{rest:?}");
+    assert!(remains.iter().any(|r| r.note == NOTE && r.reason == Reason::KeptByGit), "{remains:?}");
+    assert!(note_pending(&repo), "the note waits for the report");
+    release_note(&repo).unwrap();
+    assert!(!note_pending(&repo));
 }

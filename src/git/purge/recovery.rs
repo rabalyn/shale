@@ -55,6 +55,9 @@ pub(super) struct Recovery {
     /// the old blobs that held the text: (id, the name of the note or file as a person reads it)
     #[serde(default)]
     pub blobs: Vec<(String, String)>,
+    /// the clean-up is done and these old versions are still kept by git: they wait here until the report has them (`release_note`)
+    #[serde(default)]
+    pub kept: Option<Vec<Remain>>,
 }
 
 /// Write the note atomically and to the disk (the file and then the folder, `fsutil::write_atomic`).
@@ -175,7 +178,7 @@ pub(super) fn parse_present(out: &[u8], asked: &[String]) -> Result<Vec<bool>, S
 
 /// The old blobs of `blobs` (id, name) that are still in the repository and that the history does not hold: a blob that a commit of a branch, a tag or a remote-tracking branch
 /// reaches is held rightly (a commit that was not rewritten may have the same bytes under another name). What a stash, an annotated tag or a pack that is kept holds is not.
-fn still_there(repo: &Repo, blobs: &[(String, String)]) -> Result<Vec<(String, String)>, String> {
+pub(super) fn still_there(repo: &Repo, blobs: &[(String, String)]) -> Result<Vec<(String, String)>, String> {
     if blobs.is_empty() {
         return Ok(vec![]);
     }
@@ -196,7 +199,7 @@ fn still_there(repo: &Repo, blobs: &[(String, String)]) -> Result<Vec<(String, S
 }
 
 /// The remains for old blobs that git keeps: one for each note, with how many versions of it.
-fn kept_remains(left: &[(String, String)]) -> Vec<Remain> {
+pub(super) fn kept_remains(left: &[(String, String)]) -> Vec<Remain> {
     let mut by: std::collections::BTreeMap<&str, usize> = std::collections::BTreeMap::new();
     for (_, name) in left {
         *by.entry(name.as_str()).or_default() += 1;
@@ -208,75 +211,170 @@ fn now_ms() -> u128 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis())
 }
 
-/// The time T in whole seconds, after waiting until the clock is more than a second past it: what a collection with `--prune=@T` takes is not newer than T, and a file that
-/// is written after the lock is let go (the caller does that right after) is newer than T on every file system, whatever the resolution of its times.
-fn cut_time() -> i64 {
-    let t = (now_ms() / 1000) as i64;
-    while now_ms() <= (t as u128 + 1) * 1000 {
+/// Wait until `now()` (milliseconds) is past `(t + 1)` seconds, at most `bound`: false when the bound was reached first (the clock was set back).
+pub(super) fn wait_past(t: i64, now: &mut dyn FnMut() -> u128, bound: Duration) -> bool {
+    let began = std::time::Instant::now();
+    while now() <= (t as u128 + 1) * 1000 {
+        if began.elapsed() > bound {
+            return false;
+        }
         std::thread::sleep(Duration::from_millis(20));
     }
-    t
+    true
 }
 
-/// Steps 5 to 7 of CHAT-573 for the refs `names` (the ones the purge moved), holding the lock `guard`: the index follows the branch, the reflogs are expired and the left-overs removed;
-/// then the lock is let go (after the cut time T is taken and the clock is past it), the repository is collected with `--prune=@T`, the old `blobs` are looked for and, when some are
-/// left, collected once more with `--prune=now` under the lock. With `throughout` the lock is held to the end and the collection is `--prune=now` (the last try of a run). The
-/// remains are the old blobs that git still keeps.
-pub(super) fn finish(repo: &Repo, tree: &TreeLock, guard: TreeGuard, names: &[String], blobs: &[(String, String)], throughout: bool) -> Result<Vec<Remain>, String> {
-    // the index follows the branch (the working tree stays as it is): an entry of the old index would keep an old blob alive
+/// The time T in whole seconds, after waiting until the clock is more than a second past it: what a collection with `--prune=@T` takes is not newer than T, and a file that
+/// is written after the lock is let go (the caller does that right after) is newer than T on every file system, whatever the resolution of its times. None when the clock did not get
+/// there within three seconds (it was set back): the caller keeps the lock and collects as the last try does.
+fn cut_time() -> Option<i64> {
+    let t = (now_ms() / 1000) as i64;
+    wait_past(t, &mut now_ms, Duration::from_secs(3)).then_some(t)
+}
+
+/// The old id of the branch that `HEAD` names, from `(ref, old id)` pairs.
+pub(super) fn head_old(repo: &Repo, pairs: &[(String, String)]) -> Option<String> {
+    let head = repo.run(&os(&["symbolic-ref", "--quiet", "HEAD"])).ok().filter(|o| o.ok)?.text();
+    pairs.iter().find(|(n, _)| *n == head).map(|(_, old)| old.clone())
+}
+
+/// A version that only the staging area of the person holds (CHAT-573): in a vault's own `.git`, the paths whose index entry differs from `HEAD` (and from the commit `old`, when the
+/// refs have moved already: an entry that is the old commit's is not the person's) **and** from the file on disk (a file that is gone counts). The index is made to follow the branch by
+/// `git reset`, and the collection would then take that version: so nothing moves, and the error names the files. The names are read as bytes (`-z`).
+pub(super) fn guard_staged(repo: &Repo, old: Option<&str>) -> Result<(), String> {
+    if repo.git_dir.is_some() {
+        return Ok(());
+    }
+    let list = |args: &[&str]| -> Result<std::collections::BTreeSet<Vec<u8>>, String> { Ok(repo.ok(&os(args))?.stdout.split(|b| *b == 0).filter(|p| !p.is_empty()).map(<[u8]>::to_vec).collect()) };
+    let mut only = list(&["diff", "--cached", "--name-only", "-z", "--no-renames"])?;
+    let disk = list(&["diff", "--name-only", "-z", "--no-renames"])?;
+    only.retain(|p| disk.contains(p));
+    if let Some(old) = old.filter(|_| !only.is_empty()) {
+        let against = list(&["diff", "--cached", "--name-only", "-z", "--no-renames", old])?;
+        only.retain(|p| against.contains(p));
+    }
+    if only.is_empty() {
+        return Ok(());
+    }
+    let shown: Vec<String> = only.iter().take(5).map(|p| String::from_utf8_lossy(p).into_owned()).collect();
+    let more = only.len().saturating_sub(5);
+    let tail = if more > 0 { format!(" and {more} more") } else { String::new() };
+    Err(format!(
+        "{} file(s) hold a version that only git's staging area has ({}{tail}); the clean-up would take it. Nothing was changed: commit those files, or unstage them (git restore --staged), and the purge is tried again",
+        only.len(),
+        shown.join(", ")
+    ))
+}
+
+/// Steps 5 to 7 of CHAT-573 for the refs `refs` (`(ref, old id)` of the ones the purge moved), holding the lock `guard`: the index follows the branch (after a look at what only the
+/// staging area holds), the reflogs are expired and the left-overs removed; then the lock is let go (after the cut time T is taken and the clock is past it), the repository is collected
+/// with `--prune=@T`, the old `blobs` are looked for and, when some are left, collected once more with `--prune=now` under the lock. With `throughout`, or when the clock does not get past
+/// T, the lock is held to the end and the collection is `--prune=now` (the last try of a run). The remains are the old blobs that git still keeps.
+pub(super) fn finish(repo: &Repo, tree: &TreeLock, guard: TreeGuard, refs: &[(String, String)], blobs: &[(String, String)], throughout: bool) -> Result<Vec<Remain>, String> {
+    // the index follows the branch (the working tree stays as it is): an entry of the old index would keep an old blob alive; a version only the index holds is the person's
+    guard_staged(repo, head_old(repo, refs).as_deref())?;
     let _ = repo.run(&os(&["reset", "--quiet"]));
-    super::forget_old(repo, names)?;
+    let names: Vec<String> = refs.iter().map(|(n, _)| n.clone()).collect();
+    super::forget_old(repo, &names)?;
     control::at(Point::Cleaned)?;
-    let left = if throughout {
-        gc(repo, "now")?;
-        control::at(Point::Collected)?;
-        let left = still_there(repo, blobs)?;
-        drop(guard);
-        left
-    } else {
-        let cut = cut_time();
-        drop(guard);
-        control::at(Point::Released)?;
-        gc(repo, &format!("@{cut}"))?;
-        control::at(Point::Collected)?;
-        let mut left = still_there(repo, blobs)?;
-        if !left.is_empty() {
-            // git keeps an old packed blob when somebody wrote the same bytes meanwhile: once more, with the lock, taking everything that no ref reaches
-            let again = lock(tree)?;
+    let cut = if throughout { None } else { cut_time() };
+    let left = match cut {
+        None => {
             gc(repo, "now")?;
-            left = still_there(repo, blobs)?;
-            drop(again);
+            control::at(Point::Collected)?;
+            let left = still_there(repo, blobs)?;
+            drop(guard);
+            left
         }
-        left
+        Some(cut) => {
+            drop(guard);
+            control::at(Point::Released)?;
+            gc(repo, &format!("@{cut}"))?;
+            control::at(Point::Collected)?;
+            let mut left = still_there(repo, blobs)?;
+            if !left.is_empty() {
+                // git keeps an old packed blob when somebody wrote the same bytes meanwhile: once more, with the lock, taking everything that no ref reaches
+                let again = lock(tree)?;
+                gc(repo, "now")?;
+                left = still_there(repo, blobs)?;
+                drop(again);
+            }
+            left
+        }
     };
     control::at(Point::Checked)?;
     Ok(kept_remains(&left))
 }
 
-/// Finish what a stopped run left, at the start of every run (and of a sync, with less, see [`recover`]): the remains are the old blobs that git keeps. Nothing is searched
-/// before this is done. Costs a file test when there is no note.
+/// What the note is: none (`NotFound`), readable, or there and not understood. A read error that is not `NotFound` is an error: it is never taken for "nothing to do".
+enum Seen {
+    None,
+    Note(Box<Recovery>),
+    Damaged,
+}
+
+fn read_note(file: &Path) -> Result<Seen, String> {
+    match crate::fsutil::read(file) {
+        Ok(bytes) => Ok(serde_json::from_slice(&bytes).map_or(Seen::Damaged, |n| Seen::Note(Box::new(n)))),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Seen::None),
+        Err(e) => Err(format!("the note of the purge cannot be read ({e}); nothing was changed")),
+    }
+}
+
+/// The note is done with: its remains (old versions that git keeps) are kept **in the note** until the caller has written them into the report and calls [`release_note`], so that a
+/// stop in between loses nothing; without remains the note goes at once. The temporary refs go in both cases, the note last.
+pub(super) fn settle_note(repo: &Repo, file: &Path, note: &mut Recovery, remains: &[Remain]) -> Result<(), String> {
+    if remains.is_empty() {
+        return remove_note(repo, file);
+    }
+    note.kept = Some(remains.to_vec());
+    write_recovery(file, note)?;
+    clear_temp(repo)
+}
+
+/// The report of the remains is written: the note of the run goes (none is fine).
+pub fn release_note(repo: &Repo) -> Result<(), String> {
+    if !note_pending(repo) {
+        return Ok(());
+    }
+    remove_note(repo, &recovery_file(repo)?)
+}
+
+/// Finish what a stopped run left, at the start of every run (and of a sync, with less, see [`recover`]): the remains are the old blobs that git keeps; they stay in the note until
+/// [`release_note`]. Nothing is searched before this is done. Costs a file test when there is no note.
 pub fn finish_stopped(repo: &Repo, tree: &TreeLock) -> Result<Vec<Remain>, String> {
     if !note_pending(repo) {
         return Ok(vec![]);
     }
     let guard = lock(tree)?;
     let file = recovery_file(repo)?;
-    let Ok(bytes) = crate::fsutil::read(&file) else { return Ok(vec![]) };
-    let note: Recovery = serde_json::from_slice(&bytes).unwrap_or_default();
-    match note.kind {
-        Kind::Local => finish_local(repo, tree, guard, &file, &note),
+    let mut note = match read_note(&file)? {
+        Seen::None => return Ok(vec![]),
+        Seen::Damaged => {
+            // not understood: no ref is touched; the clean-up runs with the lock held throughout, then the note goes
+            let remains = finish(repo, tree, guard, &[], &[], true)?;
+            let mut empty = Recovery::default();
+            settle_note(repo, &file, &mut empty, &remains)?;
+            return Ok(remains);
+        }
+        Seen::Note(n) => *n,
+    };
+    if let Some(kept) = note.kept.take() {
+        // the clean-up was done; only the report is waiting
+        return Ok(kept);
+    }
+    let remains = match note.kind {
+        Kind::Local => finish_local(repo, tree, guard, &file, &note)?,
         Kind::Synced if pushed_through(repo, &note)? => {
             took_in(repo, &note)?;
-            let names: Vec<String> = note.refs.iter().map(|(n, _)| n.clone()).collect();
-            let remains = finish(repo, tree, guard, &names, &note.blobs, false)?;
-            remove_note(repo, &file)?;
-            Ok(remains)
+            finish(repo, tree, guard, &note.refs, &note.blobs, false)?
         }
         Kind::Synced => {
             super::recover_synced(repo, &file, note)?;
-            Ok(vec![])
+            return Ok(vec![]);
         }
-    }
+    };
+    settle_note(repo, &file, &mut note, &remains)?;
+    Ok(remains)
 }
 
 fn finish_local(repo: &Repo, tree: &TreeLock, guard: TreeGuard, file: &Path, note: &Recovery) -> Result<Vec<Remain>, String> {
@@ -285,10 +383,8 @@ fn finish_local(repo: &Repo, tree: &TreeLock, guard: TreeGuard, file: &Path, not
         remove_note(repo, file)?;
         return Ok(vec![]);
     }
-    let names: Vec<String> = note.moves.iter().map(|(n, _, _)| n.clone()).collect();
-    let remains = finish(repo, tree, guard, &names, &note.blobs, false)?;
-    remove_note(repo, file)?;
-    Ok(remains)
+    let refs: Vec<(String, String)> = note.moves.iter().map(|(n, o, _)| (n.clone(), o.clone())).collect();
+    finish(repo, tree, guard, &refs, &note.blobs, false)
 }
 
 /// A local purge whose refs could not be moved: the refs are brought to one state, and when none moved the note and the temporary refs are removed (when they did move the next run
@@ -302,11 +398,17 @@ pub(super) fn abandon(repo: &Repo, file: &Path, note: &Recovery) -> Result<(), S
 }
 
 /// The sync's part (it holds no tree lock and collects nothing): a local note is brought to one state (all refs moved, which the next run finishes, or all back, which removes the
-/// note); a synced note is rolled back, or, when its push went through, is only noted as taken in (`took_in`) and left for the next run to finish. True when it rolled back.
+/// note); a synced note is rolled back, or, when its push went through, is only noted as taken in (`took_in`) and left for the next run to finish; a note that is not understood or
+/// waits only for its report is left. True when it rolled back.
 pub fn recover(repo: &Repo) -> Result<bool, String> {
     let file = recovery_file(repo)?;
-    let Ok(bytes) = crate::fsutil::read(&file) else { return Ok(false) };
-    let note: Recovery = serde_json::from_slice(&bytes).unwrap_or_default();
+    let note = match read_note(&file)? {
+        Seen::None | Seen::Damaged => return Ok(false),
+        Seen::Note(n) => *n,
+    };
+    if note.kept.is_some() {
+        return Ok(false);
+    }
     match note.kind {
         Kind::Local if settle_refs(repo, &note)? => Ok(false),
         Kind::Local => {
@@ -335,19 +437,20 @@ fn pushed_through(repo: &Repo, note: &Recovery) -> Result<bool, String> {
     Ok(repo.run(&os(&["merge-base", "--is-ancestor", marker, &tracking]))?.ok)
 }
 
-/// What the end of `synced` does after a push that went through: the rewrite is recorded as applied (once) and the note of the tip taken in moves on to the pushed tip. Both can be
-/// done again without harm.
+/// What the end of `synced` does after a push that went through, for a run that was cut off: the note of the tip taken in moves on to **the marker commit of the note** (never the
+/// remote-tracking branch, which a fetch may have moved past commits this device has not taken in), and only while the rewrite is not recorded as applied; then it is recorded.
+/// In this order: a failure of the first leaves the second undone and is tried again.
 fn took_in(repo: &Repo, note: &Recovery) -> Result<(), String> {
     if let Some(id) = &note.id {
-        let applied = repo.run(&os(&["config", "--get-all", APPLIED]))?.text();
-        if !applied.lines().any(|l| l == id) {
-            repo.ok(&os(&["config", "--add", APPLIED, id]))?;
+        if repo.run(&os(&["config", "--get-all", APPLIED]))?.text().lines().any(|l| l == id) {
+            return Ok(());
         }
     }
-    if let (Some(branch), Some(tracking)) = (&note.branch, tracking(note)) {
-        if let Ok(pushed) = repo.ok(&os(&["rev-parse", &tracking])) {
-            let _ = crate::git::taken_in::moved_on(&repo.git, &repo.vault, branch, &pushed.text(), true);
-        }
+    if let (Some(branch), Some(marker)) = (&note.branch, &note.marker) {
+        crate::git::taken_in::moved_on(&repo.git, &repo.vault, branch, marker, true)?;
+    }
+    if let Some(id) = &note.id {
+        repo.ok(&os(&["config", "--add", APPLIED, id]))?;
     }
     Ok(())
 }

@@ -5,7 +5,7 @@
 //! outside `refs/heads`, `refs/tags` and `refs/remotes`, which is all that the search, the push and the fetch of Shale look at.
 
 use super::control::check_cancel;
-use super::{exec_ok, fix_key, os, text_of, Fixed, Remain, Repo, Scan, Seen};
+use super::{exec_ok, fix_key, os, text_of, Remain, Repo, Scan, Seen};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
 
@@ -18,6 +18,8 @@ pub(super) struct Built {
     pub seen: Vec<(String, String)>,
     /// old commit → new commit, of every commit that is new (those kept from an earlier try too)
     pub map: HashMap<String, String>,
+    /// the signature of each new commit (what it was made from), to tell whether a later try may keep it
+    pub sigs: HashMap<String, String>,
     /// how many commits were made in this try
     pub made: usize,
     /// what holds a block id and was not cleaned
@@ -26,7 +28,15 @@ pub(super) struct Built {
     pub old_blobs: Vec<(String, String)>,
 }
 
+/// Commits of an earlier try: old commit → (new commit, its signature).
+pub(super) type Reuse = HashMap<String, (String, String)>;
+
 impl Built {
+    /// What a later try may keep of this one.
+    pub(super) fn reuse(&self) -> Reuse {
+        self.map.iter().filter_map(|(old, new)| self.sigs.get(old).map(|s| (old.clone(), (new.clone(), s.clone())))).collect()
+    }
+
     /// `(ref, old, new)` of the refs whose commit is new.
     pub(super) fn moves(&self) -> Vec<(String, String, String)> {
         self.seen.iter().filter_map(|(name, old)| self.map.get(old).map(|new| (name.clone(), old.clone(), new.clone()))).collect()
@@ -48,16 +58,6 @@ impl Built {
 fn old_blobs_of(keys: &HashSet<(Vec<u8>, String)>, files: &BTreeSet<(Vec<u8>, String)>) -> Vec<(String, String)> {
     let all: BTreeSet<(String, String)> = keys.iter().chain(files.iter()).map(|(path, oid)| (oid.clone(), String::from_utf8_lossy(path).into_owned())).collect();
     all.into_iter().collect()
-}
-
-/// Write the new text of every changed version into the repository (`hash-object -w`), dropping each text as it is written: (path, old blob) → new blob.
-fn hash_blobs(repo: &Repo, fixed: Fixed) -> Result<HashMap<(Vec<u8>, String), String>, String> {
-    let mut made = HashMap::with_capacity(fixed.len());
-    for (key, content) in fixed {
-        check_cancel()?;
-        made.insert(key, text_of(&exec_ok(repo, &["hash-object", "-w", "--stdin"], &[], Some(content))?));
-    }
-    Ok(made)
 }
 
 /// The new tree of a commit that holds something of the deletions: its notes with the new blobs, its files removed.
@@ -105,7 +105,25 @@ struct Plan<'a> {
     is_bad: &'a dyn Fn(&Seen) -> bool,
     new_blob: &'a HashMap<(Vec<u8>, String), String>,
     env: &'a [(&'a str, String)],
-    reuse: &'a HashMap<String, String>,
+    reuse: &'a Reuse,
+    /// what the deletions are (their digest): the same list makes the same texts
+    key: &'a str,
+}
+
+/// What a commit is made from: its new parents, the new blobs of its notes, the files it loses and the deletions. Two tries make the same commit only from the same.
+fn signature(plan: &Plan, c: &Seen, parents: &[String], bad: bool) -> String {
+    let mut sig = format!("{}|{}", plan.key, parents.join(","));
+    if bad {
+        for n in &c.notes {
+            if let Some(new) = plan.new_blob.get(&fix_key(&n.path, &n.blob)) {
+                sig.push_str(&format!("|{}={new}", String::from_utf8_lossy(&n.path)));
+            }
+        }
+        for f in &c.files {
+            sig.push_str(&format!("|-{}", String::from_utf8_lossy(f)));
+        }
+    }
+    sig
 }
 
 /// The commits of `commits` (parents first) that are bad or have a new parent, made new one after the other; the stop request is looked at between two commits.
@@ -117,14 +135,17 @@ fn rebuild(repo: &Repo, commits: &[Seen], plan: &Plan, built: &mut Built) -> Res
         if !bad && parents == c.parents {
             continue;
         }
-        if let Some(kept) = plan.reuse.get(&c.sha) {
-            // made in an earlier try: the same commit with the same parents comes out of the same search
+        let sig = signature(plan, c, &parents, bad);
+        if let Some((kept, _)) = plan.reuse.get(&c.sha).filter(|(_, was)| *was == sig) {
+            // made in an earlier try from the same parents, texts, files and deletions
             built.map.insert(c.sha.clone(), kept.clone());
+            built.sigs.insert(c.sha.clone(), sig);
             continue;
         }
         let tree = if bad { new_tree(repo, c, plan.new_blob, plan.env)? } else { text_of(&exec_ok(repo, &["rev-parse", &format!("{}^{{tree}}", c.sha)], &[], None)?) };
         let new = new_commit(repo, c, &tree, &parents)?;
         built.map.insert(c.sha.clone(), new);
+        built.sigs.insert(c.sha.clone(), sig);
         built.made += 1;
     }
     Ok(())
@@ -133,20 +154,21 @@ fn rebuild(repo: &Repo, commits: &[Seen], plan: &Plan, built: &mut Built) -> Res
 /// Build the new history for the refs `refs` from what the search found (`scan`). The commits of `frozen` are never rewritten (a marker's, `adopt`), the commits of `reuse` (old →
 /// new, made by an earlier try) are not made again. Nothing is moved; `map` is empty when no commit holds anything of the deletions. The index file of the build has its own name in
 /// the git folder and is removed.
-pub(super) fn build(repo: &Repo, scan: Scan, refs: &[(String, String)], frozen: Option<&HashSet<String>>, reuse: &HashMap<String, String>) -> Result<Built, String> {
+pub(super) fn build(repo: &Repo, scan: Scan, refs: &[(String, String)], frozen: Option<&HashSet<String>>, reuse: &Reuse, key: &str) -> Result<Built, String> {
     let Scan { commits, fixed, remains, file_blobs, .. } = scan;
     let keys: HashSet<(Vec<u8>, String)> = fixed.keys().cloned().collect();
     let is_bad = |c: &Seen| (!c.files.is_empty() || c.notes.iter().any(|n| keys.contains(&fix_key(&n.path, &n.blob)))) && !frozen.is_some_and(|f| f.contains(&c.sha));
-    let mut built = Built { seen: refs.to_vec(), map: HashMap::new(), made: 0, remains, old_blobs: vec![] };
+    let mut built = Built { seen: refs.to_vec(), map: HashMap::new(), sigs: HashMap::new(), made: 0, remains, old_blobs: vec![] };
     if !commits.iter().any(&is_bad) {
         return Ok(built);
     }
     built.old_blobs = old_blobs_of(&keys, &file_blobs);
-    let new_blob = hash_blobs(repo, fixed)?;
+    // the new texts were written as the search made them: `fixed` holds the ids
+    let new_blob = fixed;
     let gitdir = PathBuf::from(text_of(&repo.ok(&os(&["rev-parse", "--absolute-git-dir"]))?));
     let index = gitdir.join("shale-purge-index");
     let env = [("GIT_INDEX_FILE", index.to_string_lossy().into_owned())];
-    let result = rebuild(repo, &commits, &Plan { is_bad: &is_bad, new_blob: &new_blob, env: &env, reuse }, &mut built);
+    let result = rebuild(repo, &commits, &Plan { is_bad: &is_bad, new_blob: &new_blob, env: &env, reuse, key }, &mut built);
     let _ = std::fs::remove_file(&index);
     result?;
     Ok(built)

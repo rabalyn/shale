@@ -43,6 +43,8 @@ pub(super) fn check_cancel() -> Result<(), String> {
 /// The steps of a local run that a test can name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Point {
+    /// the list of the blocks is made, the search has not looked at the refs yet
+    Listed,
     /// the search of the history is done, nothing is built yet
     Searched,
     /// the new objects are built and the temporary refs point at them, the lock is not taken yet

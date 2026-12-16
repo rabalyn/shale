@@ -33,9 +33,13 @@ pub(crate) use control::{on_point, Point, CRASH};
 pub(crate) use local::{TRIES as TRIES_LIMIT, TRIES_MADE};
 #[cfg(test)]
 pub(crate) use objects::BLOBS_READ;
-pub use recovery::{finish_stopped, note_pending, recover};
-use recovery::{recovery_file, write_recovery, Recovery};
+#[cfg(test)]
+pub(crate) use recovery::wait_past;
+pub use recovery::{finish_stopped, note_pending, recover, release_note};
+use recovery::{guard_staged, head_old, recovery_file, still_there, write_recovery, Recovery};
 pub use report::{dismiss as dismiss_report, merge_remains, read as read_report, write as write_report, Reason, Remain, Report};
+#[cfg(test)]
+pub(crate) use search::HELD;
 #[cfg(test)]
 pub(crate) use search::{set_limit, PARSED};
 
@@ -600,7 +604,8 @@ struct Scan {
     file_blobs: BTreeSet<(Vec<u8>, String)>,
 }
 
-type Fixed = HashMap<(Vec<u8>, String), Vec<u8>>;
+/// (path, old blob) → the id of the new blob of a changed version (empty when the search wrote nothing).
+type Fixed = HashMap<(Vec<u8>, String), String>;
 
 fn fix_key(path: &[u8], blob: &str) -> (Vec<u8>, String) {
     (path.to_vec(), blob.to_string())
@@ -750,11 +755,13 @@ fn rewrite_in(repo: &Repo, reds: &[Redaction], adopt: Option<(&search::Scope, &H
             &own
         }
     };
-    let s = search::scan(repo, &t, &tips(&refs), scope, &mut |_: &search::Visit<'_>| {})?;
-    let built = build::build(repo, s, &refs, frozen, &HashMap::new())?;
+    let s = search::scan_with(repo, &t, &tips(&refs), scope, &mut |_: &search::Visit<'_>| {}, true)?;
+    let built = build::build(repo, s, &refs, frozen, &HashMap::new(), "")?;
     if built.map.is_empty() {
         return Ok(Rewritten { old_refs: vec![], commits: 0, remains: built.remains, blobs: vec![] });
     }
+    // a version that only the staging area holds is the person's: nothing moves (the index is made to follow the branch below)
+    guard_staged(repo, None)?;
     // all refs in one transaction: a ref that moved meanwhile moves none (CHAT-573)
     let moves = built.moves();
     let step: Vec<(&str, &str, Option<&str>)> = moves.iter().map(|(name, old, new)| (name.as_str(), new.as_str(), Some(old.as_str()))).collect();
@@ -767,6 +774,7 @@ fn rewrite_in(repo: &Repo, reds: &[Redaction], adopt: Option<(&search::Scope, &H
 
 /// Put the refs back as they were before [`rewrite`].
 pub fn restore(repo: &Repo, done: &Rewritten) -> Result<(), String> {
+    guard_staged(repo, head_old(repo, &done.old_refs).as_deref())?;
     // one transaction: all refs go back or none
     let step: Vec<(&str, &str, Option<&str>)> = done.old_refs.iter().map(|(name, old)| (name.as_str(), old.as_str(), None)).collect();
     build::move_refs(repo, &step)?;
@@ -911,34 +919,42 @@ fn run_usable(repo: &Repo, opts: &Options, tree: &TreeLock, reds: &[Redaction], 
 /// The look at the history, and the way of the run: nothing to do, a local history (without the lock for the long parts), or a synced one (with the person's consent).
 fn decide(repo: &Repo, opts: &Options, tree: &TreeLock, reds: &[Redaction], consent: &Consent) -> Result<(Outcome, Vec<Remain>), String> {
     // the complete list of the blocks that go is made before anything is rewritten (it goes into the marker); a note that cannot be read stops the run
+    let refs = commit_refs(repo)?;
     let (completed, held) = complete_held(repo, reds)?;
+    control::at(control::Point::Listed)?;
     let a = assess_completed(repo, &completed)?;
     if a.commits == 0 {
         return Ok((if a.unclear.is_empty() { Outcome::Clean } else { Outcome::Unclear(a.unclear) }, a.remains));
     }
+    // before the work is done for nothing: a version that only the staging area holds stops the run (it is looked at again under the lock)
+    guard_staged(repo, None)?;
     if !a.pushed {
-        return local::run(repo, tree, reds, Some(local::First { reds: completed, held, a }), None);
+        return local::run(repo, tree, reds, Some(local::First { refs, reds: completed, held, a }), None);
     }
     let Consent::Given { tip } = consent else { return Ok((Outcome::NeedsConsent(a), vec![])) };
     // the lock is held to the end of a synced purge, and it cannot be stopped
     control::unwatch();
     let Some(guard) = tree.hold_for(Duration::from_secs(60)) else { return Err("the vault's files are in use".into()) };
+    let refs = commit_refs(repo)?;
     let (completed, held) = complete_held(repo, reds)?;
     let branch = if repo.git_dir.is_none() { ensure_idle(&repo.git, &repo.vault)? } else { String::new() };
+    guard_staged(repo, None)?;
     let a = assess_completed(repo, &completed)?;
     if a.commits == 0 {
         return Ok((if a.unclear.is_empty() { Outcome::Clean } else { Outcome::Unclear(a.unclear) }, a.remains));
     }
     if !a.pushed {
         // no remote has the commits any more: the local purge, with the lock held throughout
-        return local::run(repo, tree, reds, Some(local::First { reds: completed, held, a }), Some(guard));
+        return local::run(repo, tree, reds, Some(local::First { refs, reds: completed, held, a }), Some(guard));
     }
     let unclear = a.unclear.clone();
-    let (commits, stashes, note) = synced(repo, opts, &completed, &branch, tip)?;
+    let (commits, stashes, note, kept) = synced(repo, opts, &completed, &branch, tip)?;
     let after = assess_completed(repo, &completed)?;
     let left = after.commits;
     drop(guard);
-    Ok((if left > 0 { Outcome::Incomplete { left } } else { Outcome::Purged { commits, pushed: true, stashes, unclear, note } }, with_in_vault(after.remains, &a.remains)))
+    let mut remains = with_in_vault(after.remains, &a.remains);
+    merge_remains(&mut remains, &kept);
+    Ok((if left > 0 { Outcome::Incomplete { left } } else { Outcome::Purged { commits, pushed: true, stashes, unclear, note } }, remains))
 }
 
 /// The remains of the last look with the files that were still in the vault when the search began: after a rewrite a quote preview that is cleaned is not matched any more, so the
@@ -949,7 +965,7 @@ fn with_in_vault(mut after: Vec<Remain>, before: &[Remain]) -> Vec<Remain> {
     after
 }
 
-fn synced(repo: &Repo, opts: &Options, reds: &[Redaction], branch: &str, tip: &str) -> Result<(usize, usize, Option<String>), String> {
+fn synced(repo: &Repo, opts: &Options, reds: &[Redaction], branch: &str, tip: &str) -> Result<(usize, usize, Option<String>, Vec<Remain>), String> {
     if !repo.run(&os(&["merge-base", "--is-ancestor", tip, "HEAD"]))?.ok {
         return Err("this device has not taken in what the remote has yet; sync first, then purge again".into());
     }
@@ -1043,17 +1059,21 @@ fn synced(repo: &Repo, opts: &Options, reds: &[Redaction], branch: &str, tip: &s
         }
         return Err(format!("{e} (NOT undone completely: {}; the next sync tries to put the branches back)", failed.join("; ")));
     }
-    let _ = repo.run(&os(&["config", "--add", APPLIED, &id]));
     // the rewritten tip is on the remote and is this device's: the note of the tip taken in moves on to it (the tip before the rewrite is no ancestor of it)
     // (the tip the push moved, not HEAD). The purge is done and is not rolled back when the note cannot be kept: the person is told, and the next sync does not believe the old note
-    let notice = match repo.ok(&os(&["rev-parse", &format!("refs/remotes/{REMOTE}/{branch}")])) {
-        Ok(pushed) => super::taken_in::moved_on(&repo.git, &repo.vault, branch, &pushed.text(), true).err(),
-        Err(e) => Some(e),
+    // (the marker commit of the note, never the remote-tracking branch: a fetch may have moved that past commits this device has not taken in). First the note of the tip, then the
+    // record that the rewrite is applied, as a run that was cut off does it
+    let notice = match &note.marker {
+        Some(marker) => super::taken_in::moved_on(&repo.git, &repo.vault, branch, marker, true).err(),
+        None => Some("the commit of the marker is not known".to_string()),
     };
+    let _ = repo.run(&os(&["config", "--add", APPLIED, &id]));
     collect(repo, &rewritten)?;
-    // the note goes last: a stop before this point is finished forward by the next run or sync (the push is on the remote)
-    let _ = std::fs::remove_file(&file);
-    Ok((rewritten.commits, stashes_holding(repo, reds)?, notice))
+    // what git still keeps of the old versions (a stash, an annotated tag, a pack that is kept) is said
+    let kept = recovery::kept_remains(&still_there(repo, &rewritten.blobs)?);
+    // the note goes last: a stop before this point is finished forward by the next run or sync (the push is on the remote); old versions that are kept stay in it until the report has them
+    recovery::settle_note(repo, &file, &mut note, &kept)?;
+    Ok((rewritten.commits, stashes_holding(repo, reds)?, notice, kept))
 }
 
 /// A synced rewrite that was interrupted (the program ended after the refs moved and before the push was settled) is
@@ -1080,6 +1100,7 @@ fn recover_synced(repo: &Repo, file: &Path, note: Recovery) -> Result<bool, Stri
             skipped = true;
         }
     }
+    guard_staged(repo, head_old(repo, &note.refs).as_deref())?;
     // one transaction: the refs that go back go back together, each only while it stands where it was seen
     let step: Vec<(&str, &str, Option<&str>)> = back.iter().map(|(n, o, c)| (*n, *o, c.as_deref())).collect();
     build::move_refs(repo, &step)?;
@@ -1277,6 +1298,8 @@ pub fn adopt(repo: &Repo, opts: &Options, tree: &TreeLock, before: Option<&str>,
     // the commits of the remote are never rewritten here: they are the remote's, and a commit with another id would part the two histories again
     let frozen: HashSet<String> = list_commits(repo, &[theirs.to_string()])?.into_iter().map(|(sha, _)| sha).collect();
     let _tree = tree.hold();
+    // adopt commits everything first (`add -A`), which would replace a version that only the staging area holds: it stops instead, and the sync says why
+    guard_staged(repo, None)?;
     let ident = repo.identity()?;
     scrub_tree_report(&repo.vault, &reds, &mut adopted.remains).map_err(|e| format!("could not take the deleted messages out of the files: {e}"))?;
     let head = repo.run(&os(&["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]))?;

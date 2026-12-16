@@ -14,7 +14,7 @@ use std::fs;
 const SAME: &str = "account: \"@ada:x\"\nroom-id: \"!r:x\"\ndate: 2026-11-27";
 /// The same room another day, another room and another account.
 const OTHER_DAY: &str = "account: \"@ada:x\"\nroom-id: \"!r:x\"\ndate: 2026-11-28";
-const OTHER_ROOM: &str = "account: \"@ada:x\"\nroom-id: \"!other:x\"\ndate: 2026-11-27";
+pub(super) const OTHER_ROOM: &str = "account: \"@ada:x\"\nroom-id: \"!other:x\"\ndate: 2026-11-27";
 const OTHER_ACCOUNT: &str = "account: \"@bob:x\"\nroom-id: \"!r:x\"\ndate: 2026-11-27";
 
 /// A chat note with the front matter `front` that holds the message of `EVENT` with the text `body`.
@@ -176,7 +176,7 @@ fn chat_571_a_missing_field_on_either_side_widens_nothing_and_is_reported() {
 }
 
 /// A chat note of another room with one quote line for each of `links` (the name of the note it links to and the preview shown).
-fn reply_lines(front: &str, links: &[(&str, &str)]) -> String {
+pub(super) fn reply_lines(front: &str, links: &[(&str, &str)]) -> String {
     let id = anchor(EVENT);
     let quotes: String = links.iter().map(|(name, preview)| format!("> ↩ **Ben**: [[{name}#^{id}|{preview}]]\n")).collect();
     format!("---\ntype: chat-archive\nnetwork: matrix\n{front}\n---\n\n# Dev\n\n#### 09:12 · ada:x\n\n*@ada:x*\n\nhello ^m-0000000000000001\n\n{quotes}\nthanks ^m-0000000000000009\n")

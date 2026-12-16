@@ -9,9 +9,9 @@
 //!
 //! A run that is stopped anywhere is finished by the next one (`recovery::finish_stopped`).
 
-use super::build::{build, clear_temp, move_refs, set_temp, Built};
+use super::build::{build, clear_temp, move_refs, set_temp, Built, Reuse};
 use super::control::{self, crashed, unwatch, Point};
-use super::recovery::{abandon, complete_history, finish, lock, recovery_file, write_recovery, Kind, Recovery};
+use super::recovery::{abandon, complete_history, finish, guard_staged, lock, recovery_file, settle_note, write_recovery, Kind, Recovery};
 use super::{addons_of, assess_completed, commit_refs, complete_held, ensure_idle, held_sets, merge_remains, search, stashes_holding, targets, tips, with_in_vault, Assessment, MediaFolder, Outcome, Redaction, Remain, Repo};
 use crate::git::{TreeGuard, TreeLock};
 use std::collections::{BTreeSet, HashMap};
@@ -26,6 +26,8 @@ thread_local!(pub(crate) static TRIES_MADE: std::cell::Cell<usize> = const { std
 /// What a try starts from: the complete list of the deletions, what the notes on disk held when it was made (`held_values`, for each deletion that takes blocks out) and the
 /// look at the history.
 pub(super) struct First {
+    /// the refs as they were before the list was made: a commit between the list and the search is a ref that moved
+    pub refs: Vec<(String, String)>,
     pub reds: Vec<Redaction>,
     pub held: Vec<Option<BTreeSet<String>>>,
     pub a: Assessment,
@@ -62,14 +64,16 @@ enum Check {
 
 /// The first look of a try that is not the first: the list of the blocks and the look at the history, made again.
 fn first_of(repo: &Repo, reds0: &[Redaction]) -> Result<First, String> {
+    let refs = commit_refs(repo)?;
     let (reds, held) = complete_held(repo, reds0)?;
+    control::at(Point::Listed)?;
     let a = assess_completed(repo, &reds)?;
-    Ok(First { reds, held, a })
+    Ok(First { refs, reds, held, a })
 }
 
 /// Run the purge of the local history of `reds0`; `first` is what the caller looked at already, `guard` is the lock when the caller holds it (then there is one try and the lock stays).
 pub(super) fn run(repo: &Repo, tree: &TreeLock, reds0: &[Redaction], mut first: Option<First>, mut guard: Option<TreeGuard>) -> Result<(Outcome, Vec<Remain>), String> {
-    let mut reuse: HashMap<String, String> = HashMap::new();
+    let mut reuse: Reuse = HashMap::new();
     for attempt in 1..=TRIES + 1 {
         #[cfg(test)]
         TRIES_MADE.with(|c| c.set(attempt));
@@ -98,8 +102,8 @@ fn cleaned<T>(repo: &Repo, r: Result<T, String>) -> Result<T, String> {
 }
 
 /// Without the lock: the search and the new objects; then the lock and the check.
-fn prepare(repo: &Repo, tree: &TreeLock, reds0: &[Redaction], f: First, guard: Option<TreeGuard>, reuse: &mut HashMap<String, String>) -> Result<Prep, String> {
-    let First { reds, held, a } = f;
+fn prepare(repo: &Repo, tree: &TreeLock, reds0: &[Redaction], f: First, guard: Option<TreeGuard>, reuse: &mut Reuse) -> Result<Prep, String> {
+    let First { refs, reds, held, a } = f;
     // what an earlier try made, or a run that was cut off while it built, is taken away first
     clear_temp(repo)?;
     if a.commits == 0 {
@@ -113,12 +117,20 @@ fn prepare(repo: &Repo, tree: &TreeLock, reds0: &[Redaction], f: First, guard: O
         ensure_idle(&repo.git, &repo.vault)?;
     }
     let built = make(repo, &reds, reuse)?;
+    let throughout = guard.is_some();
+    if built.seen != refs {
+        // a commit came between the list of the blocks and the search: the list does not cover it
+        if throughout {
+            return Err("the history changed while it was rewritten".into());
+        }
+        *reuse = built.reuse();
+        return Ok(Prep::Again);
+    }
     if built.map.is_empty() {
         return Ok(Prep::Done((Outcome::Clean, built.remains)));
     }
     set_temp(repo, &built.new_tips())?;
     control::at(Point::Built)?;
-    let throughout = guard.is_some();
     let guard = match guard {
         Some(g) => g,
         None => lock(tree)?,
@@ -129,7 +141,7 @@ fn prepare(repo: &Repo, tree: &TreeLock, reds0: &[Redaction], f: First, guard: O
         found => {
             drop(guard);
             // what was built stays useful when only a ref moved; when an object is missing or the notes changed it is built again from the start
-            *reuse = if matches!(found, Check::Moved) { built.map } else { HashMap::new() };
+            *reuse = if matches!(found, Check::Moved) { built.reuse() } else { HashMap::new() };
             return Ok(Prep::Again);
         }
     }
@@ -138,13 +150,22 @@ fn prepare(repo: &Repo, tree: &TreeLock, reds0: &[Redaction], f: First, guard: O
 }
 
 /// Without the lock: the search of the history and the new blobs, trees and commits.
-fn make(repo: &Repo, reds: &[Redaction], reuse: &HashMap<String, String>) -> Result<Built, String> {
+fn make(repo: &Repo, reds: &[Redaction], reuse: &Reuse) -> Result<Built, String> {
     let t = targets(reds, &MediaFolder::load(&repo.vault), &addons_of(&repo.vault));
     let refs = commit_refs(repo)?;
     let scope = search::scope(repo, &t, search::Mode::Own)?;
-    let s = search::scan(repo, &t, &tips(&refs), &scope, &mut |_: &search::Visit<'_>| {})?;
+    // every cleaned text is written as the search makes it, and none is kept
+    let s = search::scan_with(repo, &t, &tips(&refs), &scope, &mut |_: &search::Visit<'_>| {}, true)?;
     control::at(Point::Searched)?;
-    build(repo, s, &refs, None, reuse)
+    build(repo, s, &refs, None, reuse, &digest(reds))
+}
+
+/// What the deletions are, as a short text: two builds of one commit are the same only for the same list.
+fn digest(reds: &[Redaction]) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    format!("{reds:?}").hash(&mut h);
+    format!("{:x}", h.finish())
 }
 
 /// Under the lock: is everything as the search saw it, and is the new history complete?
@@ -152,6 +173,7 @@ fn check(repo: &Repo, built: &Built, reds0: &[Redaction], held: &[Option<BTreeSe
     if repo.git_dir.is_none() {
         ensure_idle(&repo.git, &repo.vault)?;
     }
+    guard_staged(repo, None)?;
     if commit_refs(repo)? != built.seen {
         return Ok(Check::Moved);
     }
@@ -169,7 +191,7 @@ fn commit(repo: &Repo, tree: &TreeLock, go: Go) -> Result<(Outcome, Vec<Remain>)
     let Go { built, guard, reds, a, throughout } = go;
     let file = recovery_file(repo)?;
     let moves = built.moves();
-    let note = Recovery { kind: Kind::Local, moves: moves.clone(), blobs: built.old_blobs.clone(), ..Default::default() };
+    let mut note = Recovery { kind: Kind::Local, moves: moves.clone(), blobs: built.old_blobs.clone(), ..Default::default() };
     write_recovery(&file, &note)?;
     // from the note on the run cannot be stopped
     unwatch();
@@ -181,14 +203,14 @@ fn commit(repo: &Repo, tree: &TreeLock, go: Go) -> Result<(Outcome, Vec<Remain>)
         return Err(e);
     }
     control::at(Point::Moved)?;
-    let names: Vec<String> = moves.iter().map(|(name, _, _)| name.clone()).collect();
-    let kept = finish(repo, tree, guard, &names, &built.old_blobs, throughout)?;
+    let olds: Vec<(String, String)> = moves.iter().map(|(name, old, _)| (name.clone(), old.clone())).collect();
+    let kept = finish(repo, tree, guard, &olds, &built.old_blobs, throughout)?;
     let stashes = stashes_holding(repo, &reds)?;
     // the last look: the same search on the new history
     let after = assess_completed(repo, &reds)?;
     control::at(Point::Looked)?;
-    clear_temp(repo)?;
-    std::fs::remove_file(&file).map_err(|e| format!("the note of the purge could not be removed: {e}"))?;
+    // the note goes last; when old versions are kept it stays until the report of them is written (`release_note`)
+    settle_note(repo, &file, &mut note, &kept)?;
     let mut remains = with_in_vault(after.remains, &a.remains);
     merge_remains(&mut remains, &kept);
     let outcome = if after.commits > 0 { Outcome::Incomplete { left: after.commits } } else { Outcome::Purged { commits: built.map.len(), pushed: false, stashes, unclear: a.unclear, note: None } };

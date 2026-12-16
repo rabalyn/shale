@@ -185,6 +185,10 @@ struct Run<'a> {
     t: &'a Targets<'a>,
     scope: &'a Scope,
     fixed: Fixed,
+    /// where the cleaned text of a changed version is written at once (`hash-object -w`) so that none is kept in memory; None: only the key is kept
+    store: Option<&'a super::Repo>,
+    /// the first error of the store
+    err: Option<String>,
     /// the versions that were looked at and are of the deletions or change (indexes into the walk's versions)
     matched: HashSet<u32>,
     unclear: BTreeMap<Vec<u8>, BTreeSet<String>>,
@@ -354,7 +358,8 @@ impl Run<'_> {
                     if plain && self.t.notes.contains_key(&v.path) {
                         self.decisive.insert(fix_key(&v.path, &v.oid));
                     }
-                    self.fixed.insert(fix_key(&v.path, &v.oid), bytes.into_owned());
+                    let id = self.store_text(bytes.into_owned());
+                    self.fixed.insert(fix_key(&v.path, &v.oid), id);
                 }
                 Err(_) => self.remain(v, Reason::Unencodable),
             }
@@ -364,11 +369,25 @@ impl Run<'_> {
         }
     }
 
+    /// The id of the blob that holds the cleaned text: written at once when the search has a place to write (the text is not kept), else empty.
+    fn store_text(&mut self, bytes: Vec<u8>) -> String {
+        #[cfg(test)]
+        HELD.with(|h| h.set(h.get().max(bytes.len())));
+        let Some(repo) = self.store else { return String::new() };
+        match super::check_cancel().and_then(|()| super::exec_ok(repo, &["hash-object", "-w", "--stdin"], &[], Some(bytes))) {
+            Ok(o) => super::text_of(&o),
+            Err(e) => {
+                self.err.get_or_insert(e);
+                String::new()
+            }
+        }
+    }
+
     /// A blob that was read: if its raw bytes mention a deletion, every version that has it is judged.
-    fn look(&mut self, blob: &Obj, walk: &NoteWalk, by_oid: &HashMap<String, Vec<u32>>) {
+    fn look(&mut self, blob: &Obj, walk: &NoteWalk, by_oid: &HashMap<String, Vec<u32>>) -> Result<(), String> {
         let hits = self.mentions(&blob.content);
         if hits.is_empty() {
-            return;
+            return Ok(());
         }
         for vi in &by_oid[&blob.oid] {
             if self.pass == Pass::Second && !self.later.contains(vi) {
@@ -376,6 +395,7 @@ impl Run<'_> {
             }
             self.judge(*vi, &walk.versions[*vi as usize], &blob.content, &hits);
         }
+        self.err.take().map_or(Ok(()), Err)
     }
 
     /// The files of the vault that are still there under a path that is not one of the deletions, of which a version was matched (one that changes, or one that is the same note
@@ -427,6 +447,16 @@ fn fill_files(repo: &super::Repo, t: &Targets, shas: &[String], commits: &mut [S
 /// Every commit reachable from `tips` with the files it holds and the notes of interest (the versions of the deletions, and those that change), what the deletions make of them,
 /// and what holds a block id and is not cleaned. `visit` is shown every version of the deletions while its text is at hand.
 pub(super) fn scan(repo: &super::Repo, t: &Targets, tips: &[String], scope: &Scope, visit: &mut dyn FnMut(&Visit<'_>)) -> Result<Scan, String> {
+    scan_with(repo, t, tips, scope, visit, false)
+}
+
+/// Tests: the longest text of a changed version that was held at once on this thread (what is kept after the version is done is nothing: only its key and the id of its new blob).
+#[cfg(test)]
+thread_local!(pub(crate) static HELD: std::cell::Cell<usize> = const { std::cell::Cell::new(0) });
+
+/// [`scan`] that writes the cleaned text of every changed version into the repository as soon as it is made (`store`: the build of a rewrite) and keeps only (path, old blob) → the id
+/// of the new blob. Without it nothing is written and the id is empty: the search only needs to know that the version changes.
+pub(super) fn scan_with(repo: &super::Repo, t: &Targets, tips: &[String], scope: &Scope, visit: &mut dyn FnMut(&Visit<'_>), store: bool) -> Result<Scan, String> {
     if tips.is_empty() || (t.notes.is_empty() && t.files.is_empty()) {
         return Ok(Scan { commits: vec![], unclear: vec![], fixed: HashMap::new(), remains: vec![], decisive: HashSet::new(), file_blobs: BTreeSet::new() });
     }
@@ -434,7 +464,21 @@ pub(super) fn scan(repo: &super::Repo, t: &Targets, tips: &[String], scope: &Sco
     let shas: Vec<String> = commits.iter().map(|c| c.sha.clone()).collect();
     let file_blobs = fill_files(repo, t, &shas, &mut commits)?;
     let names = vec![BTreeSet::new(); t.deletions.len()];
-    let mut run = Run { t, scope, fixed: HashMap::new(), matched: HashSet::new(), unclear: BTreeMap::new(), remains: BTreeMap::new(), visit, pass: Pass::First, names, later: BTreeSet::new(), decisive: HashSet::new() };
+    let mut run = Run {
+        t,
+        scope,
+        fixed: HashMap::new(),
+        store: store.then_some(repo),
+        err: None,
+        matched: HashSet::new(),
+        unclear: BTreeMap::new(),
+        remains: BTreeMap::new(),
+        visit,
+        pass: Pass::First,
+        names,
+        later: BTreeSet::new(),
+        decisive: HashSet::new(),
+    };
     let walk = if t.deletions.is_empty() { None } else { Some(objects::walk_notes(repo, &shas)?) };
     if let Some(walk) = &walk {
         let mut by_oid: HashMap<String, Vec<u32>> = HashMap::new();
@@ -446,10 +490,7 @@ pub(super) fn scan(repo: &super::Repo, t: &Targets, tips: &[String], scope: &Sco
             }
             e.push(i as u32);
         }
-        let big = objects::stream_blobs(repo, &order, limit(), &mut |blob: &Obj| {
-            run.look(blob, walk, &by_oid);
-            Ok(())
-        })?;
+        let big = objects::stream_blobs(repo, &order, limit(), &mut |blob: &Obj| run.look(blob, walk, &by_oid))?;
         for oid in &big {
             for vi in &by_oid[oid] {
                 run.remain(&walk.versions[*vi as usize], Reason::TooLarge);
@@ -459,10 +500,7 @@ pub(super) fn scan(repo: &super::Repo, t: &Targets, tips: &[String], scope: &Sco
         if !run.later.is_empty() {
             run.pass = Pass::Second;
             let again: Vec<String> = run.later.iter().map(|vi| walk.versions[*vi as usize].oid.clone()).collect::<BTreeSet<_>>().into_iter().collect();
-            objects::stream_blobs(repo, &again, limit(), &mut |blob: &Obj| {
-                run.look(blob, walk, &by_oid);
-                Ok(())
-            })?;
+            objects::stream_blobs(repo, &again, limit(), &mut |blob: &Obj| run.look(blob, walk, &by_oid))?;
         }
         run.still_in_vault(&repo.vault, walk);
         let mut has = HashMap::new();
