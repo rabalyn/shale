@@ -84,6 +84,34 @@ fn frg_205_a_hostile_title_or_address_can_neither_end_the_link_nor_begin_another
     assert!(!link.contains(['|', '`', '<', '>', '\\', '$']), "{link}");
 }
 
+// spec: FRG-205
+#[test]
+fn frg_205_a_title_can_make_no_tag_comment_task_date_citation_or_address_of_its_own_in_the_note() {
+    use crate::markdown;
+    let evil = "bug #secret %% hidden ==hl== **b** __u__ ~~s~~ {{date}} [^1] ^blockid @ada @a@b.social @doe2020 📅 2026-01-01 ✅ 2026-02-02 due:2026-03-03 @due(2026-04-04) https://evil.example.test/x mailto:a@b.test key:: value";
+    let s = snap(&[issue("ada/shale", "1", evil, 1, ItemState::Open)]);
+    let link = link_of(&s.entries()[0], LabelStyle::WithTitle).expect("an address on the origin");
+    assert!(link.contains("bug ＃secret") && link.contains("％％ hidden"), "the words stay readable: {link}");
+    // the link stands in a line of text, in a task line, in a quote and at the end of the note, each with text around it, and a tag of the person's own stands beside it
+    let note = format!("before {link} after\n- [ ] task {link} tail\n> quote {link} #realtag\nlast {link}");
+    let tags: Vec<String> = markdown::find_tags(&note).into_iter().map(|(_, t)| t).collect();
+    assert_eq!(tags, ["realtag"], "the title made no tag of the vault: {note}");
+    assert!(markdown::comments::find(&note).is_empty(), "no `%%` comment that swallows the note");
+    assert!(matches!(markdown::comments::mask(&note), std::borrow::Cow::Borrowed(_)));
+    let tasks = markdown::find_tasks(&note);
+    assert_eq!(tasks.len(), 1);
+    assert!(tasks[0].due.is_none() && !tasks[0].done && markdown::done_stamp(&tasks[0].text).is_none(), "no date and no done stamp from a title: {:?}", tasks[0]);
+    let has = |_: &str| true;
+    assert!(markdown::citations::scan(&note, Some(&has)).is_empty(), "no citation, reference, label or mention");
+    let notes = markdown::find_footnotes(&note);
+    assert!(notes.refs.is_empty() && notes.defs.is_empty() && notes.inline.is_empty(), "no footnote");
+    assert!(markdown::find_math(&note).is_empty() && markdown::find_links(&note).is_empty(), "no formula and no link of the vault");
+    let found = crate::lists::find_web_links(&note);
+    assert_eq!(found.len(), 4, "only the four links themselves, no address of the title: {note}");
+    assert!(found.iter().all(|w| w.url == "https://git.example.test/ada/shale/issues/1"));
+    assert!(!note.contains("{{") && !note.contains("[^") && !note.contains("=="), "{note}");
+}
+
 // spec: FRG-204
 #[test]
 fn frg_204_an_empty_index_and_a_text_that_finds_nothing_say_what_to_do() {

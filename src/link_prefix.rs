@@ -205,6 +205,32 @@ fn destination(url: &str) -> String {
     out
 }
 
+/// Words from outside (the title of an issue) as they may stand in the label of a link in a note: every character that Shale itself acts on in a line of a note becomes its
+/// look-alike, so the title can make no tag (`#`), no comment that swallows the note (`%%`), no highlight, bold, underline or strike-through (`=`, `*`, `_`, `~`), no
+/// template placeholder (`{{`), no block id (`^`), no mention or citation (`@`), no task date or done stamp (`📅`, `✅`, `due:`), no inline field (`::`) and no bare address
+/// (`://`, `mailto:`) of its own. Only for the words, not for a tag such as `shale#1062`, whose `#` stands after a letter and is no tag; [`markdown_link`] then cleans what
+/// is left (brackets, backslash, `|`, backticks, angle brackets, `$`, control characters).
+pub fn inert_words(text: &str) -> String {
+    text.chars()
+        .map(|c| match c {
+            '#' => '＃',
+            '%' => '％',
+            '=' => '＝',
+            '*' => '∗',
+            '_' => '＿',
+            '~' => '∼',
+            '{' => '｛',
+            '}' => '｝',
+            '^' => 'ˆ',
+            '@' => '＠',
+            ':' => '∶',
+            // (the marks of the task plugin, Shale reads two of them: a date and a done stamp)
+            '📅' | '✅' | '⏳' | '🛫' | '➕' | '❌' | '🔁' => ' ',
+            c => c,
+        })
+        .collect()
+}
+
 /// The Markdown link `[label](address)` of a pick: the label and the address come from outside, and neither can end the link or begin another one (FRG-205).
 pub fn markdown_link(label: &str, url: &str) -> String {
     format!("[{}]({})", label_text(label), destination(url))

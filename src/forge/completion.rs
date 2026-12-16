@@ -72,7 +72,8 @@ pub fn link_of(e: &Entry, style: LabelStyle) -> Option<String> {
     let label = match style {
         LabelStyle::Short => e.tag(),
         LabelStyle::WithTitle if e.title.is_empty() || e.thing == index::Thing::Repo => e.tag(),
-        LabelStyle::WithTitle => format!("{} {}", e.tag(), e.title),
+        // (the title is from a forge: it must not begin a tag, a comment, a task date or any other construct of a note, FRG-205)
+        LabelStyle::WithTitle => format!("{} {}", e.tag(), crate::link_prefix::inert_words(&e.title)),
     };
     Some(crate::link_prefix::markdown_link(&label, address))
 }
