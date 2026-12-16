@@ -13,8 +13,8 @@ use crate::remote_text::{neutralise, plain_name};
 use serde_json::{json, Map, Value};
 use shale_source_protocol::validate::Validate;
 use shale_source_protocol::{
-    compile_task_key, feature, methods, Diagnostic, DiagnosticLevel, EngineAccepts, EngineCheck, EngineChecked, EngineCompile, EngineLimits, EngineOutcome, EngineResult, LatexOptions, TaskCancel, TaskProgress, ENGINE_CHECK, ENGINE_COMPILE,
-    LOG_FILE, MAIN_LATEX, MAIN_TYPST, MAX_LOG_BYTES, OUT_FILE,
+    compile_task_key, feature, methods, Diagnostic, DiagnosticLevel, EngineAccepts, EngineCheck, EngineChecked, EngineCompile, EngineLimits, EngineOutcome, EngineResult, LatexOptions, Negotiated, TaskCancel, TaskProgress, ENGINE_CHECK,
+    ENGINE_COMPILE, LOG_FILE, MAIN_LATEX, MAIN_TYPST, MAX_LOG_BYTES, OUT_FILE,
 };
 use std::fmt;
 use std::path::Path;
@@ -123,7 +123,7 @@ impl Compile {
 }
 
 /// What the wait of the answer came to.
-pub(super) enum Waited {
+pub(crate) enum Waited {
     Answer(Result<Value, shale_source_protocol::framing::RpcError>),
     /// The wall limit passed: the helper has to be ended.
     Limit,
@@ -132,12 +132,12 @@ pub(super) enum Waited {
 }
 
 /// What the wait looks at: the clock, the limit, the grace, the person's Cancel and where the helper's progress goes.
-pub(super) struct Watch<'a> {
-    pub(super) clock: &'a dyn Clock,
-    pub(super) wall: Duration,
-    pub(super) grace: Duration,
-    pub(super) cancel: &'a Cancel,
-    pub(super) progress: &'a dyn Fn(&TaskProgress),
+pub(crate) struct Watch<'a> {
+    pub(crate) clock: &'a dyn Clock,
+    pub(crate) wall: Duration,
+    pub(crate) grace: Duration,
+    pub(crate) cancel: &'a Cancel,
+    pub(crate) progress: &'a dyn Fn(&TaskProgress),
 }
 
 impl Watch<'_> {
@@ -149,8 +149,13 @@ impl Watch<'_> {
         }
     }
 
-    /// Waits for the hello of the helper; Cancel and the wall limit end the wait.
+    /// Waits for the hello of the helper; Cancel and the wall limit end the wait. The helper must speak the feature `engines` (EXT-221).
     pub(super) fn started(&self, host: &Host) -> Result<(), EngineError> {
+        self.started_for(host, require_feature)
+    }
+
+    /// [`Watch::started`] for a helper of another feature: `require` says whether what the helper negotiated is enough (the diagram sessions ask for `diagrams`, EXT-343).
+    pub(crate) fn started_for(&self, host: &Host, require: fn(Option<&Negotiated>) -> Result<(), String>) -> Result<(), EngineError> {
         let ping = host.request(methods::PING, json!({}));
         loop {
             match ping.wait(TICK) {
@@ -161,12 +166,12 @@ impl Watch<'_> {
                 None => {}
             }
         }
-        require_feature(host.negotiated().as_ref()).map_err(EngineError::Start)
+        require(host.negotiated().as_ref()).map_err(EngineError::Start)
     }
 
     /// Waits for the answer of `pending`, passing the helper's progress on and sending `tasks/cancel` once when the person cancels. Returns what the wait came to and whether Cancel
     /// was asked. The clock is asked once per turn.
-    pub(super) fn answer(&self, host: &Host, pending: &Pending, key: &str) -> (Waited, bool) {
+    pub(crate) fn answer(&self, host: &Host, pending: &Pending, key: &str) -> (Waited, bool) {
         let mut asked: Option<Duration> = None;
         loop {
             self.hear(host);
@@ -190,13 +195,18 @@ impl Watch<'_> {
     }
 }
 
-pub(super) fn limit_error(wall: Duration) -> EngineError {
+pub(crate) fn limit_error(wall: Duration) -> EngineError {
     EngineError::Limit(format!("The add-on took longer than {} seconds and was ended.", wall.as_secs()))
 }
 
 pub(super) fn config(addon: &str) -> Config {
+    config_for(addon, feature::ENGINES)
+}
+
+/// The configuration of a helper that is offered the one feature `name` (the diagram sessions offer `diagrams`, EXT-343).
+pub(crate) fn config_for(addon: &str, name: &str) -> Config {
     let mut config = Config::new(addon, std::sync::Arc::new(|| {}));
-    config.features = vec![feature::ENGINES.to_string()];
+    config.features = vec![name.to_string()];
     // a compile has nothing left to say when its input is closed: a helper that does not end is killed soon (EXT-225)
     config.timing.stop_grace = END_GRACE;
     config
@@ -208,7 +218,7 @@ pub(super) fn first_error(diagnostics: &[Diagnostic], otherwise: &str) -> String
 }
 
 /// The text of the add-on as the host shows it: one line, its links and file addresses inert (EXT-017, EXT-226).
-pub(super) fn inert(text: &str) -> String {
+pub(crate) fn inert(text: &str) -> String {
     plain_name(&neutralise(text))
 }
 
