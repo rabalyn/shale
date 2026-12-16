@@ -1,0 +1,115 @@
+{
+  "gotosocial_version": "0.22.6",
+  "gaps": [
+    {
+      "id": "notification-ids",
+      "title": "Notifications have numbers as ids, so the read marker works",
+      "kind": "answer",
+      "feature": "Unread dots in the Notifications feed and marking notifications as read (SOC-079)",
+      "catches": [
+        "GET /api/v1/notifications: the field id of each entry is a number; the parameters max_id, min_id and since_id are turned back",
+        "GET /api/v1/markers: notifications.last_read_id is a number",
+        "POST /api/v1/markers: notifications.last_read_id is turned back before it goes on"
+      ],
+      "evidence": [
+        "https://codeberg.org/superseriousbusiness/gotosocial/raw/tag/v0.22.6/docs/api/swagger.yaml (get /api/v1/notifications: ids such as 01FC0SKA48HNSVR6YKZCQGS2V8)",
+        "src/social/notifications.rs:278, :289, :327"
+      ],
+      "checked_by": "source",
+      "clip": "feeds-tour"
+    },
+    {
+      "id": "quote-posts-read",
+      "title": "Posts that quote another post",
+      "kind": "answer",
+      "feature": "A quoted post shown inside a post, with its counts and buttons (SOC-060)",
+      "catches": [
+        "every answer that holds a status (timelines, statuses/{id}, context, accounts/{id}/statuses, notifications): the field quote with state and quoted_status is added to the statuses that the seed named"
+      ],
+      "evidence": [
+        "internal/typeutils/internaltoas.go:1889 at tag v0.22.6: GtS doesn't support quote posts yet",
+        "swagger.yaml of v0.22.6: the model status has no field quote",
+        "src/social/mastodon.rs:290"
+      ],
+      "checked_by": "source",
+      "clip": "feeds-tour"
+    },
+    {
+      "id": "quote-posts-write",
+      "title": "Writing a post that quotes another post",
+      "kind": "request",
+      "feature": "The Quote button and the post box with a quoted post (SOC-060)",
+      "catches": [
+        "POST /api/v1/statuses with the field quoted_status_id: the field is taken out (GoToSocial would drop it without a word), the post is made, and the answer gets the field quote"
+      ],
+      "evidence": [
+        "swagger.yaml of v0.22.6: POST /api/v1/statuses has no parameter quoted_status_id",
+        "src/social/mastodon.rs:400"
+      ],
+      "checked_by": "source",
+      "clip": "feeds-tour"
+    },
+    {
+      "id": "quote-notifications",
+      "title": "Notification: somebody quoted your post",
+      "kind": "answer",
+      "feature": "The Notifications feed row 'quoted your post' (SOC-068)",
+      "catches": [
+        "GET /api/v1/notifications: an entry of the type status whose post the seed named as a quote of a post of the signed-in account gets the type quote"
+      ],
+      "evidence": [
+        "swagger.yaml of v0.22.6: the notification types are follow, follow_request, mention, reblog, favourite, poll, status, admin.sign_up",
+        "internal/gtsmodel/notification.go at v0.22.6: no type quote",
+        "src/social/notifications.rs:265"
+      ],
+      "checked_by": "source",
+      "clip": "feeds-tour"
+    },
+    {
+      "id": "instance-api-versions",
+      "title": "The server says it knows quotes",
+      "kind": "answer",
+      "feature": "Shale offers Quote on a Mastodon server only when the server names api_versions.mastodon of 7 or more (SOC-060)",
+      "catches": [
+        "GET /api/v2/instance: the field api_versions with mastodon 7 is added"
+      ],
+      "evidence": [
+        "internal/api/model/instancev2.go at v0.22.6: no field api_versions",
+        "src/social/mastodon.rs:381"
+      ],
+      "checked_by": "source",
+      "clip": "feeds-tour"
+    },
+    {
+      "id": "retry-key",
+      "title": "A post sent twice is posted once",
+      "kind": "request",
+      "feature": "The retry key of a send: a retry of the same draft gives the post of the first try (SOC-057)",
+      "catches": [
+        "POST /api/v1/statuses with the header Idempotency-Key: the first answer is kept for an hour; the same key again gets that answer and makes no second post"
+      ],
+      "evidence": [
+        "internal/gtsmodel/scheduledstatus.go:42 at v0.22.6: Idempotency 'Currently unused'",
+        "internal/middleware/cors.go:60 at v0.22.6: the header is only allowed, never read",
+        "src/social/mastodon.rs:434"
+      ],
+      "checked_by": "source",
+      "clip": "planned"
+    },
+    {
+      "id": "link-cards",
+      "title": "Link previews under a post",
+      "kind": "answer",
+      "feature": "The link card (title and description of a linked page) under a post",
+      "catches": [
+        "every answer that holds a status: the field card is added to the statuses that the seed named"
+      ],
+      "evidence": [
+        "internal/typeutils/internaltofrontend.go:1338 at v0.22.6: Card: nil, // TODO: implement cards",
+        "src/social/mastodon.rs:287"
+      ],
+      "checked_by": "source",
+      "clip": "feeds-tour"
+    }
+  ]
+}
