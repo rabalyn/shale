@@ -172,7 +172,6 @@ impl Formats {
     }
 
     /// The format with the key `<addon-id>/<id>`, usable or not.
-    #[cfg(test)]
     pub fn find(&self, key: &str) -> Option<&Format> {
         self.formats.iter().find(|f| f.key() == key)
     }
@@ -184,6 +183,22 @@ impl Formats {
         let claim = self.claims.iter().filter(|c| !c.refused && self.formats[c.format].usable() && ends_with_suffix(&name, &c.suffix)).max_by_key(|c| c.suffix.len())?;
         let format = &self.formats[claim.format];
         Some(Match { format, suffix: &claim.suffix, read_only: format.decl.is_read_only(&claim.suffix) })
+    }
+
+    /// The suffixes the kept claims name, lower case, each once: what makes a file of the vault a diagram candidate for the link index (EXT-363), whether its add-on is on or off.
+    pub fn suffixes(&self) -> Vec<String> {
+        let mut out: Vec<String> = self.claims.iter().filter(|c| !c.refused).map(|c| c.suffix.clone()).collect();
+        out.sort();
+        out.dedup();
+        out
+    }
+
+    /// The format that keeps the longest suffix of `path`, **usable or not**, with that suffix (EXT-363): who the file belongs to when its add-on is off, so that what was indexed
+    /// of it stays known. [`Formats::format_for`] is the one that opens a file.
+    pub fn owner_of(&self, path: &Path) -> Option<(&Format, &str)> {
+        let name = lower_name(path)?;
+        let claim = self.claims.iter().filter(|c| !c.refused && ends_with_suffix(&name, &c.suffix)).max_by_key(|c| c.suffix.len())?;
+        Some((&self.formats[claim.format], claim.suffix.as_str()))
     }
 
     /// Why no format opens `path` (EXT-365), or none when one does or nobody claims the suffix.

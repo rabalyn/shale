@@ -15,6 +15,7 @@
 use super::error::{helper_said, DiagramError};
 use super::files::{read_output, Workspace};
 use super::formats::Format;
+use super::index_run::IndexRun;
 use super::service::{Command, Opened, Shared, Source};
 use crate::busy::Cancel;
 use crate::extension::engine::folder::Confinement;
@@ -24,10 +25,13 @@ use serde_json::{json, Value};
 use shale_source_protocol::framing::{RpcError, INTERNAL_ERROR};
 use shale_source_protocol::validate::Validate;
 use shale_source_protocol::{feature, DiagramClose, DiagramOpen, DiagramOpened, DiagramPage, DiagramPageFile, DiagramPageInfo, DisplayPage, Negotiated, DIAGRAM_CLOSE, DIAGRAM_OPEN, DIAGRAM_PAGE, MAX_DISPLAY_LIST_BYTES, MAX_PICTURE_BYTES};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::atomic::Ordering;
-use std::sync::mpsc::Receiver;
+use std::sync::mpsc::{Receiver, TryRecvError};
 use std::sync::Arc;
+use std::time::Duration;
+
+mod index;
 
 /// A helper that is running.
 struct Live {
@@ -71,6 +75,10 @@ pub(super) struct Worker {
     live: Option<Live>,
     generation: u64,
     sessions: BTreeMap<String, State>,
+    /// The runs of `diagram/index` that wait or are under way, one batch at a time between the commands of the sessions (EXT-363).
+    indexes: VecDeque<IndexRun>,
+    /// How many folders for a batch were made (their names).
+    batches: u64,
     /// A test asked the worker to end.
     #[cfg(test)]
     stopped: bool,
@@ -118,6 +126,8 @@ impl Worker {
             live: None,
             generation: 0,
             sessions: BTreeMap::new(),
+            indexes: VecDeque::new(),
+            batches: 0,
             #[cfg(test)]
             stopped: false,
         }
@@ -129,7 +139,7 @@ impl Worker {
         if !self.shared.swept.swap(true, Ordering::SeqCst) {
             super::files::sweep(&self.shared.data_root);
         }
-        while let Ok(command) = self.rx.recv() {
+        while let Some(command) = self.next_command() {
             self.handle(command);
             #[cfg(test)]
             if self.stopped {
@@ -138,8 +148,24 @@ impl Worker {
         }
     }
 
+    /// The next command. While a run of `diagram/index` is under way the commands that wait come first, and one batch of the run is made when none waits, so a call of an open diagram
+    /// waits for one small batch at most (EXT-363). None when nobody can send a command any more.
+    fn next_command(&mut self) -> Option<Command> {
+        loop {
+            if self.indexes.is_empty() {
+                return self.rx.recv().ok();
+            }
+            match self.rx.try_recv() {
+                Ok(command) => return Some(command),
+                Err(TryRecvError::Empty) => self.index_step(),
+                Err(TryRecvError::Disconnected) => return None,
+            }
+        }
+    }
+
     fn handle(&mut self, command: Command) {
         match command {
+            Command::Index(run) => self.indexes.push_back(*run),
             Command::Open { session, format, suffix, source, answer, cancel } => answer.send(self.open(session, *format, &suffix, source, &cancel)),
             Command::Reopen { session, source, answer, cancel } => answer.send(self.reopen(&session, source, &cancel)),
             Command::Page { session, page, answer, cancel } => answer.send(self.page(&session, &page, &cancel)),
@@ -245,7 +271,8 @@ impl Worker {
             space.drop_session(session);
         }
         self.sessions.remove(session);
-        if self.sessions.is_empty() {
+        // (a run of `diagram/index` that is under way keeps the helper: it ends with the run, EXT-363)
+        if self.sessions.is_empty() && self.indexes.is_empty() {
             self.live = None;
             self.space = None;
         }
@@ -306,6 +333,11 @@ impl Worker {
         }
         self.live = None;
         let format = self.sessions.get(session).ok_or(DiagramError::Closed)?.format.clone();
+        self.start_helper(&format, cancel)
+    }
+
+    /// A new helper for `format` in the sandbox of an engine, which has said hello and speaks `diagrams`: for a session, or for a run of `diagram/index`.
+    fn start_helper(&mut self, format: &Format, cancel: &Cancel) -> Result<(), DiagramError> {
         if format.capabilities.network || format.capabilities.programs {
             tracing::warn!(addon = %format.addon, "the manifest of a file format asks for the network or for programs: a file format gets neither");
         }
@@ -375,7 +407,11 @@ impl Worker {
     /// One request to the helper, waited for with the clock of the call (EXT-360) and Cancel (EXT-225). A helper that does not answer in time, or does not answer Cancel in its
     /// grace, is ended; one that ended is dropped; an answer that is an error is the helper's words and no failure of the helper.
     fn request(&mut self, method: &str, params: Value, cancel: &Cancel) -> Result<Value, DiagramError> {
-        let wall = self.shared.rules.call;
+        self.request_within(method, params, cancel, self.shared.rules.call)
+    }
+
+    /// [`Worker::request`] with the time `wall` for the answer: a call over many files has the time of one call for each of them (EXT-360).
+    fn request_within(&mut self, method: &str, params: Value, cancel: &Cancel, wall: Duration) -> Result<Value, DiagramError> {
         let outcome = {
             let live = self.live.as_ref().filter(|l| l.healthy()).ok_or_else(died)?;
             let clock = (self.shared.clock)();

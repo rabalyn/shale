@@ -109,6 +109,8 @@ pub(super) enum Command {
     Close {
         session: String,
     },
+    /// A run of `diagram/index` over many files, served one batch at a time between the other commands (EXT-363, [`super::index_run`]).
+    Index(Box<super::index_run::IndexRun>),
     /// A test ends the worker, as a panic would.
     #[cfg(test)]
     Stop,
@@ -235,7 +237,7 @@ pub struct Opening {
 
 /// The diagram sessions of the window: one worker, with its helper process, per add-on (EXT-359).
 pub struct Diagrams {
-    shared: Arc<Shared>,
+    pub(super) shared: Arc<Shared>,
     workers: Mutex<HashMap<String, Sender<Command>>>,
 }
 
@@ -281,7 +283,7 @@ impl Diagrams {
 
     /// Sends `command` to the worker of `addon` and returns the sender that took it. A worker whose thread has ended (a panic, a thread that could not be started) answers nothing for
     /// ever and would leave the add-on dead until Shale restarts, so when the send fails the worker is replaced and the command (which the error gives back) is sent once more.
-    fn send_to_worker(&self, addon: &str, command: Command) -> Sender<Command> {
+    pub(super) fn send_to_worker(&self, addon: &str, command: Command) -> Sender<Command> {
         let tx = self.worker_of(addon);
         match tx.send(command) {
             Ok(()) => tx,

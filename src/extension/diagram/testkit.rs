@@ -13,8 +13,8 @@ use serde_json::json;
 use shale_source_protocol::framing::{Message, Request, RpcError, METHOD_NOT_FOUND};
 use shale_source_protocol::transport::PipeEndpoint;
 use shale_source_protocol::{
-    feature, methods, Capabilities, DiagramClose, DiagramOpen, DiagramOpened, DiagramPage, DiagramPageFile, DiagramPageInfo, DisplayItem, DisplayLayer, DisplayPage, ExtensionInfo, FileFormatDecl, FileFormatKind, FileFormatLimits, Hello,
-    ItemKind, Picture, PictureMedia, ProtocolVersion, DIAGRAM_CLOSE, DIAGRAM_OPEN, DIAGRAM_PAGE,
+    feature, methods, Capabilities, DiagramClose, DiagramIndex, DiagramIndexed, DiagramOpen, DiagramOpened, DiagramPage, DiagramPageFile, DiagramPageInfo, DisplayItem, DisplayLayer, DisplayPage, ExtensionInfo, FileFormatDecl,
+    FileFormatKind, FileFormatLimits, Hello, IndexedFile, IndexedPage, ItemKind, Picture, PictureMedia, ProtocolVersion, DIAGRAM_CLOSE, DIAGRAM_INDEX, DIAGRAM_OPEN, DIAGRAM_PAGE,
 };
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
@@ -79,6 +79,16 @@ pub(crate) enum Fault {
     AfterCancel,
 }
 
+/// What `diagram/index` answers (EXT-363).
+#[derive(Clone)]
+pub(crate) enum IndexOut {
+    /// For each file asked: the pages the lines of its bytes make (a line `page:Name` begins a page, `link:target` is a link of the page, any other line a text), or the error `the file is
+    /// damaged` for a file that holds `BAD`. A batch that holds a file that holds `CRASH` ends the helper before it answers.
+    Lines,
+    /// This JSON as the answer, whatever was asked (a hostile or a broken answer).
+    Fixed(serde_json::Value),
+}
+
 #[derive(Clone)]
 pub(crate) struct Script {
     pub features: Vec<&'static str>,
@@ -89,11 +99,13 @@ pub(crate) struct Script {
     pub page: PageOut,
     /// `diagram/open` is answered with this error.
     pub open_error: Option<&'static str>,
+    /// What `diagram/index` answers.
+    pub index: IndexOut,
 }
 
 impl Default for Script {
     fn default() -> Script {
-        Script { features: vec![feature::DIAGRAMS], pages: vec![("p1", "Page 1"), ("p2", "Page 2")], read_only: None, notes: Vec::new(), page: PageOut::Good, open_error: None }
+        Script { features: vec![feature::DIAGRAMS], pages: vec![("p1", "Page 1"), ("p2", "Page 2")], read_only: None, notes: Vec::new(), page: PageOut::Good, open_error: None, index: IndexOut::Lines }
     }
 }
 
@@ -134,9 +146,21 @@ pub(crate) struct OpenSeen {
     pub bytes: Vec<u8>,
 }
 
+/// One `diagram/index` as the helper got it: the folder and, for each name asked, the bytes it found there.
+#[derive(Clone, Debug)]
+pub(crate) struct IndexSeen {
+    pub format: String,
+    pub in_dir: PathBuf,
+    pub files: Vec<(String, Vec<u8>)>,
+}
+
 /// What the helper saw and did, and what the host handed the launcher.
 #[derive(Default)]
 pub(crate) struct Seen {
+    /// Every `diagram/index` the helpers got, in order.
+    pub indexes: Mutex<Vec<IndexSeen>>,
+    /// The calls of `diagram/page` (`page`) and `diagram/index` (`index`) in the order they were made.
+    pub order: Mutex<Vec<&'static str>>,
     /// How many times the host asked for a launcher (a helper is started for each).
     pub made: AtomicUsize,
     /// How many helpers ran (their `hello` was asked).
@@ -289,6 +313,7 @@ fn on_page(peer: &mut Peer, r: &Request, script: &Script, seen: &Seen, open: &Op
     let Ok(p) = serde_json::from_value::<DiagramPage>(r.params.clone()) else { return peer.refuse(r, "bad params") };
     let Some((_, out)) = open.get(&p.session) else { return peer.refuse(r, "unknown session") };
     seen.pages.lock().unwrap().push((p.session.clone(), p.page.clone()));
+    seen.order.lock().unwrap().push("page");
     let write = |name: &str, bytes: &[u8]| std::fs::write(out.join(name), bytes).unwrap();
     let file = match &script.page {
         PageOut::Good => {
@@ -339,6 +364,51 @@ fn on_page(peer: &mut Peer, r: &Request, script: &Script, seen: &Seen, open: &Op
     peer.answer(r, json!({"file": file.file, "bytes": file.bytes}));
 }
 
+/// The index of the bytes of one file as [`IndexOut::Lines`] says.
+fn indexed(name: &str, bytes: &[u8]) -> IndexedFile {
+    let text = String::from_utf8_lossy(bytes);
+    if text.trim() == "BAD" {
+        return IndexedFile { file: name.to_string(), pages: Vec::new(), error: Some("the file is damaged".to_string()) };
+    }
+    let page = |id: usize, name: &str| IndexedPage { id: format!("p{id}"), name: name.to_string(), texts: Vec::new(), links: Vec::new() };
+    let mut pages = vec![page(1, "Page 1")];
+    for line in text.lines() {
+        if let Some(title) = line.strip_prefix("page:") {
+            if pages.len() == 1 && pages[0].texts.is_empty() && pages[0].links.is_empty() {
+                pages[0].name = title.to_string();
+            } else {
+                pages.push(page(pages.len() + 1, title));
+            }
+        } else if let Some(page) = pages.last_mut() {
+            match line.strip_prefix("link:") {
+                Some(target) => page.links.push(target.to_string()),
+                None => page.texts.push(line.to_string()),
+            }
+        }
+    }
+    IndexedFile { file: name.to_string(), pages, error: None }
+}
+
+/// `diagram/index`: records what was asked and answers as the script says; false when the helper ends instead (a file that holds `CRASH`).
+fn on_index(peer: &mut Peer, r: &Request, script: &Script, seen: &Seen) -> bool {
+    let Ok(p) = serde_json::from_value::<DiagramIndex>(r.params.clone()) else {
+        peer.refuse(r, "bad params");
+        return true;
+    };
+    let dir = PathBuf::from(&p.in_dir);
+    let files: Vec<(String, Vec<u8>)> = p.files.iter().map(|name| (name.clone(), std::fs::read(dir.join(name)).unwrap_or_default())).collect();
+    seen.indexes.lock().unwrap().push(IndexSeen { format: p.format.clone(), in_dir: dir, files: files.clone() });
+    seen.order.lock().unwrap().push("index");
+    if files.iter().any(|(_, bytes)| bytes == b"CRASH") {
+        return false;
+    }
+    match &script.index {
+        IndexOut::Lines => peer.answer(r, DiagramIndexed { files: files.iter().map(|(name, bytes)| indexed(name, bytes)).collect() }),
+        IndexOut::Fixed(value) => peer.answer(r, value),
+    }
+    true
+}
+
 fn on_close(peer: &mut Peer, r: &Request, seen: &Seen, open: &mut Open) {
     if let Ok(p) = serde_json::from_value::<DiagramClose>(r.params.clone()) {
         open.remove(&p.session);
@@ -375,6 +445,11 @@ fn serve(end: PipeEndpoint, script: &Script, plan: &Plan, seen: &Arc<Seen>) {
             DIAGRAM_OPEN => on_open(&mut peer, &r, script, seen, &mut open),
             DIAGRAM_PAGE => on_page(&mut peer, &r, script, seen, &open),
             DIAGRAM_CLOSE => on_close(&mut peer, &r, seen, &mut open),
+            DIAGRAM_INDEX => {
+                if !on_index(&mut peer, &r, script, seen) {
+                    break;
+                }
+            }
             _ => peer.misc(&r, seen),
         }
     }

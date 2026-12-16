@@ -15,6 +15,7 @@
 pub mod error;
 mod files;
 pub mod formats;
+pub mod index_run;
 pub mod reload;
 pub mod service;
 mod worker;
@@ -22,12 +23,15 @@ mod worker;
 pub use error::DiagramError;
 pub use formats::{Disabled, Format, Formats, Match, Unavailable};
 pub use reload::{decide, Reload};
+pub use index_run::{IndexEvent, IndexFile, IndexJob, IndexOutcome};
 pub use service::{ClockMaker, Diagrams, Opened, Opening, Reply, Rules, Session, Source, CALL_SECONDS};
 
 #[cfg(test)]
 mod files_tests;
 #[cfg(test)]
 mod formats_tests;
+#[cfg(test)]
+mod index_tests;
 #[cfg(test)]
 mod reload_tests;
 #[cfg(test)]
