@@ -76,6 +76,11 @@ impl Vault {
         if self.diagram_suffixes.is_empty() {
             return false;
         }
+        // (only a file of the kind `Text` or `Other`, the kinds `ShaleApp::open` asks the registry about: a note, drawing or base whose name ends with a claimed longer suffix, `x.plan.md`, is
+        // none, so that candidates, the print and the guard of the writers agree, and the edits of a note always reach the disk)
+        if !matches!(kind_of(rel), FileKind::Text | FileKind::Other) {
+            return false;
+        }
         let Some(name) = rel.file_name() else { return false };
         let name = name.to_string_lossy().to_ascii_lowercase();
         self.diagram_suffixes.iter().any(|s| name.len() > s.len() && name.ends_with(s.as_str()))

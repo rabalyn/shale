@@ -205,3 +205,30 @@ fn ext_363_a_diagram_is_a_note_for_no_lane_block_or_vocabulary_but_the_search_pa
     assert!(v.save_checked(Path::new(CHART), "changed", crate::vault::Stamp::default()).is_err());
     assert_eq!((std::fs::read(d.join(CHART)).unwrap(), FileStamp::of(&d.join(CHART))), before);
 }
+
+// spec: EXT-363, EXT-403
+#[test]
+fn ext_363_a_claimed_longer_suffix_of_a_note_a_drawing_or_a_base_makes_no_candidate_and_its_writers_work() {
+    let d = test_dir::TestDir::new("diagram-vault-owned-kinds");
+    std::fs::write(d.join("x.plan.md"), "# X\n").unwrap();
+    std::fs::write(d.join("y.plan.excalidraw"), crate::drawing::SAMPLE_SCENE).unwrap();
+    std::fs::write(d.join("z.plan.base"), "views: []\n").unwrap();
+    std::fs::write(d.join("real.plan"), "x").unwrap();
+    let mut v = Vault::open(&d).unwrap();
+    v.set_diagram_suffixes(vec![".plan.md".to_string(), ".plan.excalidraw".to_string(), ".plan.base".to_string(), ".plan".to_string()]);
+    assert_eq!(v.diagram_candidates(), vec![PathBuf::from("real.plan")], "only a file of the kind Other or Text");
+    assert!(!v.put_diagrams(vec![found("x.plan.md", "(P) [[Other]]", true)]) && !v.has_diagram(Path::new("x.plan.md")));
+    // the note is a note: edit, save and a rename rewrite reach the disk, and it is in the index
+    assert!(v.notes.contains_key(Path::new("x.plan.md")));
+    assert!(v.edit_note(Path::new("x.plan.md"), |t| Some(format!("{t}edited\n"))).unwrap());
+    assert_eq!(std::fs::read_to_string(d.join("x.plan.md")).unwrap(), "# X\nedited\n");
+    let disk = std::fs::read(d.join("x.plan.md")).unwrap();
+    let stamp = crate::vault::Stamp::of_bytes(&disk);
+    assert!(v.save_checked(Path::new("x.plan.md"), "# X\nsaved\n", stamp).is_ok());
+    assert_eq!(std::fs::read_to_string(d.join("x.plan.md")).unwrap(), "# X\nsaved\n");
+    std::fs::write(d.join("Linker.md"), "see [[x.plan]]\n").unwrap();
+    v.rescan();
+    let update = v.rename(Path::new("x.plan.md"), Path::new("w.md"), true).unwrap();
+    assert!(update.changed.contains(&PathBuf::from("Linker.md")), "a rename rewrites the links to it: {update:?}");
+    assert!(v.edit_note(Path::new("real.plan"), |_| Some("y".to_string())).is_err(), "a real candidate is still refused");
+}
