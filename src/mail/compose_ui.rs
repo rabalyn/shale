@@ -1081,7 +1081,9 @@ impl MailView {
                     ui.label(RichText::new(format!("Drafts  ·  {}", self.account_title(&account))).size(13.0).color(theme::palette().muted));
                 });
                 let list: Vec<DraftInfo> = self.local_drafts.iter().filter(|d| d.account == account).cloned().collect();
-                if list.is_empty() {
+                let damage = self.damage_line("drafts", &account);
+                damage_label(ui, damage.as_deref());
+                if list.is_empty() && damage.is_none() {
                     ui.horizontal(|ui| {
                         ui.add_space(10.0);
                         ui.label(muted("No drafts."));
@@ -1120,7 +1122,9 @@ impl MailView {
                     ui.label(RichText::new(format!("Outbox  ·  {}", self.account_title(&account))).size(13.0).color(theme::palette().muted));
                 });
                 let list: Vec<Item> = self.local_items.iter().filter(|i| i.account == account).cloned().collect();
-                if list.is_empty() {
+                let damage = self.damage_line("outbox", &account);
+                damage_label(ui, damage.as_deref());
+                if list.is_empty() && damage.is_none() {
                     ui.horizontal(|ui| {
                         ui.add_space(10.0);
                         ui.label(muted("Nothing waits to be sent."));
@@ -1278,6 +1282,16 @@ pub fn queued_text(items: &[Item], now: i64, waits_for_person: impl Fn(&Item) ->
         .filter(|i| i.state == State::Queued && i.send_after > now && !waits_for_person(i))
         .max_by_key(|i| i.created)
         .map(|i| (i.account.clone(), i.id.clone(), format!("“{}” will be sent {}.", if i.subject.trim().is_empty() { "(no subject)" } else { i.subject.as_str() }, wait_text(i.send_after, now).replace("sent ", ""))))
+}
+
+/// The line above a list for what cannot be read (#1516): plain text in the warning colour, wrapped and selectable, so the path can be copied.
+/// It offers nothing that deletes, moves, repairs or sends.
+fn damage_label(ui: &mut Ui, words: Option<&str>) {
+    let Some(words) = words else { return };
+    ui.horizontal_wrapped(|ui| {
+        ui.add_space(10.0);
+        ui.add(egui::Label::new(RichText::new(words).size(13.0).color(theme::palette().link_missing)).wrap().selectable(true));
+    });
 }
 
 /// A colour for the unsure and failed entries of the folder list.

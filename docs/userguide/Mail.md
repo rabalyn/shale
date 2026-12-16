@@ -131,6 +131,14 @@ out: Shale never sends it again by itself.
 
 ![[outbox-unsure.webp]]
 
+- **Drafts and mails that cannot be read.** If a file of a draft or of an outbox mail is damaged, Shale has no
+  permission for it, or its folder cannot be read, the **Drafts** and **Outbox** lists show a line in the warning
+  colour above the list, also when nothing else is there: how many cannot be read, where their files are (the
+  path, or the folder when there are several), and for the Outbox that a mail may have been **sent already**, so
+  look in **Sent** before you send it again. The number beside **Drafts** and **Outbox** counts them too. Shale only
+  tells you: it never deletes, moves, repairs or sends these files. The line goes away when the file can be read
+  again or is gone. Removing an account whose mails cannot be read asks first and counts them too.
+
 - **When an account is missing.** If a mail account is not in Shale's settings any more (the settings file
   was edited, damaged, rolled back or synced from another computer), its drafts and unsent mails stay on
   your computer. Mail shows them below your accounts under **Not in the settings** with the same **Drafts**

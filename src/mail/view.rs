@@ -659,10 +659,12 @@ impl MailView {
 
     /// The entries Drafts and Outbox of one account, with their counts (MAIL-151): the same drawing for an account of the settings and for one that is not (MAIL-255).
     fn local_entries(&self, ui: &mut Ui, id: &str, rects: &mut Vec<(String, Rect)>, chosen_local: &mut Option<LocalView>) {
-        let drafts = self.local_drafts.iter().filter(|d| d.account == id).count();
+        let drafts = self.drafts_count(id);
         let out = self.outbox_count(id);
-        let attention = crate::mail::compose_ui::attention(&self.local_items, id);
-        for (key, label, view, n, warn) in [("drafts", "Drafts", LocalView::Drafts(id.to_string()), drafts, false), ("outbox", "Outbox", LocalView::Outbox(id.to_string()), out, attention)] {
+        // an entry that cannot be read counts in the number and colours the row (#1516)
+        let attention = crate::mail::compose_ui::attention(&self.local_items, id) || self.damage_line("outbox", id).is_some();
+        let damaged_drafts = self.damage_line("drafts", id).is_some();
+        for (key, label, view, n, warn) in [("drafts", "Drafts", LocalView::Drafts(id.to_string()), drafts, damaged_drafts), ("outbox", "Outbox", LocalView::Outbox(id.to_string()), out, attention)] {
             let text = if n > 0 { format!("{label}  ({n})") } else { label.to_string() };
             let rt = if warn {
                 RichText::new(text).color(theme::palette().link_missing).strong()
@@ -672,6 +674,7 @@ impl MailView {
                 RichText::new(text).color(theme::palette().muted)
             };
             let r = ui.selectable_label(self.local_view.as_ref() == Some(&view), rt);
+            let r = if self.damage_line(key, id).is_some() { r.on_hover_text("Something here cannot be read. It is counted in the number; open the list to see where it is.") } else { r };
             rec(rects, format!("mail:{key}:{id}"), &r);
             if r.clicked() {
                 *chosen_local = Some(view);
