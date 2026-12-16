@@ -889,3 +889,21 @@ fn xwiki_146_a_hostile_file_name_cannot_end_the_macro_a_cell_or_the_element() {
     assert!(shown("space").contains("src=\"/ctx/bin/download/Space/Note/WebHome/my%20clip.mp4\""));
     assert!(shown("umlaut").contains("Gr%C3%B6%C3%9Fe%20%C3%A4.mp4\""));
 }
+
+// spec: XWIKI-146, XWIKI-037
+#[test]
+fn xwiki_146_the_text_of_a_video_embed_is_said_and_never_written_into_the_html() {
+    let said = "the text of an embedded video is not shown by its player: write it as a caption line below the video";
+    let run = |alt: &str, no_player: bool| {
+        let mut s = stub();
+        s.no_player = no_player;
+        write(&doc(vec![para(vec![embed("clip.mp4", alt, None), t(" "), embed("clip.mp4", alt, None)])]), &mut s)
+    };
+    let o = run("A clip", false);
+    assert_eq!(o.warnings, [said], "once, however often it happens");
+    assert!(!o.text.contains("A clip"), "{}", o.text);
+    assert!(run("clip.mp4", false).warnings.is_empty(), "the name the host sends when there is no text");
+    assert!(run("", false).warnings.is_empty());
+    let link = run("A clip", true);
+    assert!(link.warnings.is_empty() && link.text.contains("[[A clip>>attach:clip.mp4]]"), "{link:?}");
+}

@@ -500,7 +500,14 @@ impl Writer<'_> {
         }
         let kind = video_type(&a.name)?;
         Some(match self.res.download_path(&a.name) {
-            Some(path) => video(&a.name, &path, kind, width),
+            Some(path) => {
+                // XWIKI-037: the player shows no text of the embed (`![[clip.mp4|A clip]]`); the host sends the file name as `alt` when there is none
+                let (shown, file) = (alt.trim(), key.rsplit('/').next().unwrap_or(key));
+                if !shown.is_empty() && shown != a.name && shown != file {
+                    self.warn("the text of an embedded video is not shown by its player: write it as a caption line below the video");
+                }
+                video(&a.name, &path, kind, width)
+            }
             // no path to play it from (a sub-wiki, XWIKI-146): the link the video was
             None => {
                 let label = Some(alt.trim()).filter(|t| !t.is_empty()).unwrap_or(&a.name);

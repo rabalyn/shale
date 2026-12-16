@@ -301,8 +301,9 @@ The same settings can be written in `<vault>/.shale/settings.json`:
   `![[clip.mp4|480]]`, is the width of the player) is a **player** on the XWiki page, with its controls, and the file is attached to the page.
   The page names the download address of the file without the wiki's host name, so it works for whoever opens the page. A video that is only
   **linked** (`[[clip.mp4]]`), a file of another kind (`mkv`, `avi`) and every **sound** are **links** to the attachment; sounds have no
-  player yet. A page you move or rename in the XWiki keeps the old address in its player until the next push writes the new one, and in a
-  wiki other than the main one a video is a link. A file link that has no text of its own is labelled with the file name (`talk.pdf`), not its folder in the vault.
+  player yet. A page you move or rename in the XWiki keeps the old download address, so its player no longer finds the file: move the note in the
+  vault and push instead. In a wiki other than the main one a video is a link. A text after the bar (`![[clip.mp4|A clip]]`) is not shown by
+  the player and is reported as a warning; write it as a caption line below the video. A file link that has no text of its own is labelled with the file name (`talk.pdf`), not its folder in the vault.
 - **The office's five templates**: while **Push notes of this vault to an XWiki** is ticked, **New note from template** has a
   group **XWiki** with **Enzyklopädie**, **Besprechungsprotokoll**, **Artikel**, **Einfache Seite** and **Technische Dokumentation**:
   the templates of the office's wiki, as Markdown notes that the XWiki add-on brings. Each notes its page layout in the property
