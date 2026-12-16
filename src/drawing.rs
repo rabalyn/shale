@@ -16,12 +16,14 @@ pub(crate) mod canvas;
 pub(crate) mod canvas_rewrite;
 mod connect;
 use connect::*;
+use text_box::{close_box, measure_box, BoxEdit};
 #[cfg(test)]
 mod canvas_rewrite_tests;
 pub(crate) mod excalidraw_md;
 mod layout;
 mod links;
 pub(crate) mod pictures;
+mod text_box;
 #[cfg(test)]
 mod ui_tests;
 pub use links::{element_link, link_lines, rewrite_link_texts, DrawingAction, ElementLink};
@@ -710,6 +712,8 @@ pub struct DrawingDoc {
     drag: Drag,
     editing_text: Option<String>,
     text_buf: String,
+    /// what the open text box started with and what the last frame saw of it (DATA-031)
+    box_edit: BoxEdit,
     /// the char the text box's cursor goes to at the next frame (a link rewritten under it, EDIT-001)
     text_cursor: Option<usize>,
     marquee: Option<Rect>,
@@ -768,6 +772,7 @@ impl DrawingDoc {
             drag: Drag::None,
             editing_text: None,
             text_buf: String::new(),
+            box_edit: BoxEdit::default(),
             text_cursor: None,
             marquee: None,
             rng: Rng::new(now_ms()),
@@ -790,7 +795,7 @@ impl DrawingDoc {
         d
     }
 
-    /// What to write to the file: JSON, or the Obsidian plugin's markdown layout.
+    /// What to write to the file: JSON, or the Obsidian plugin's markdown layout. The text of an open text box is in it (DATA-031).
     pub fn file_text(&self) -> Result<String, String> {
         if self.error.is_some() {
             return Err("the drawing could not be read, so it is not written".into());
@@ -798,9 +803,10 @@ impl DrawingDoc {
         if self.read_only.is_some() {
             return Err("an Obsidian canvas is shown read-only and never written".into());
         }
+        let scene = self.scene_as_closed();
         match &self.plugin_file {
-            Some(original) => crate::drawing::excalidraw_md::write(original, &self.scene),
-            None => Ok(self.scene.to_json()),
+            Some(original) => crate::drawing::excalidraw_md::write(original, &scene),
+            None => Ok(scene.to_json()),
         }
     }
 
@@ -838,6 +844,7 @@ impl DrawingDoc {
 
     pub fn undo(&mut self) {
         if self.history.undo(&mut self.scene.elements) {
+            self.drop_box();
             self.selection.clear();
             self.changed();
         }
@@ -845,6 +852,7 @@ impl DrawingDoc {
 
     pub fn redo(&mut self) {
         if self.history.redo(&mut self.scene.elements) {
+            self.drop_box();
             self.selection.clear();
             self.changed();
         }
@@ -1017,36 +1025,13 @@ impl DrawingDoc {
     fn commit_text(&mut self, ui: &Ui) {
         let Some(id) = self.editing_text.take() else { return };
         let text = std::mem::take(&mut self.text_buf);
-        let mut measured = self.scene.elements.iter().find(|e| e.id == id).cloned();
-        if let Some(m) = measured.as_mut() {
-            m.text = Some(text.clone());
+        let edit = std::mem::take(&mut self.box_edit);
+        // a box that was opened and not changed changes nothing (DATA-031)
+        if text == edit.base && !text.trim().is_empty() {
+            return;
         }
-        let galley = match &measured {
-            Some(m) => ui.ctx().fonts_mut(|f| f.layout_job(text_job(m, 1.0, Color32::WHITE, None))),
-            None => ui.painter().layout_no_wrap(text.clone(), FontId::proportional(20.0), Color32::WHITE),
-        };
-        let container = measured.as_ref().and_then(container_of);
-        if text.trim().is_empty() {
-            if let Some(c) = &container {
-                if let Some(sh) = self.scene.elements.iter_mut().find(|e| e.id == *c) {
-                    let list: Vec<Value> = sh.extra.get("boundElements").and_then(|v| v.as_array()).cloned().unwrap_or_default().into_iter().filter(|b| b.get("id").and_then(|v| v.as_str()) != Some(id.as_str())).collect();
-                    sh.extra.insert("boundElements".into(), if list.is_empty() { Value::Null } else { Value::Array(list) });
-                }
-            }
-        }
-        if let Some(e) = self.scene.elements.iter_mut().find(|e| e.id == id) {
-            if text.trim().is_empty() {
-                e.is_deleted = true;
-            } else {
-                e.width = galley.size().x as f64;
-                e.height = galley.size().y as f64;
-                e.extra.insert("originalText".into(), json!(text.clone()));
-                // the Obsidian plugin keeps the text with link markup here; keep it in step
-                if e.extra.contains_key("rawText") {
-                    e.extra.insert("rawText".into(), json!(text.clone()));
-                }
-                e.text = Some(text);
-            }
+        if let Some(size) = measure_box(ui.ctx(), &self.scene.elements, &id, &text) {
+            close_box(&mut self.scene.elements, &id, &text, size);
         }
         self.touch_ids(&[id]);
         self.changed();
@@ -1221,7 +1206,7 @@ impl DrawingDoc {
         }
 
         // inline text editor
-        if let Some(id) = self.editing_text.clone() {
+        if let Some(id) = self.box_of_a_live_element() {
             if let Some(e) = self.scene.elements.iter().find(|e| e.id == id).cloned() {
                 let size = e.font_size.unwrap_or(20.0) as f32 * self.camera.zoom;
                 let fid = font_id_for(font_family_of(&e), size);
@@ -1267,10 +1252,11 @@ impl DrawingDoc {
                     .event_filter(egui::EventFilter { tab: true, horizontal_arrows: true, vertical_arrows: true, escape: true })
                     .id(te_id)
                     .show(&mut child);
-                let (_, a) = self.assist.after(&mut child, &mut self.text_buf, vault, &out, true, keys.handled);
-                if let Some(a) = a {
+                if let (_, Some(a)) = self.assist.after(&mut child, &mut self.text_buf, vault, &out, true, keys.handled) {
                     action = Some(DrawingAction::Editor(a));
                 }
+                // from the first key on the typed text is an unsaved edit (DATA-031)
+                self.sync_box(ui.ctx());
                 let out = out.response.response;
                 painter.rect_stroke(r, CornerRadius::same(2), Stroke::new(1.0, ACCENT), StrokeKind::Outside);
                 let popup = self.assist.is_open();
@@ -1785,7 +1771,7 @@ impl DrawingDoc {
         self.snapshot();
         if let Some(id) = existing {
             self.text_buf = self.scene.elements.iter().find(|e| e.id == id).and_then(|e| e.text.clone()).unwrap_or_default();
-            self.editing_text = Some(id.clone());
+            self.open_box(id.clone());
             self.selection = vec![id];
         } else {
             let fs = self.style.font_size;
@@ -1794,8 +1780,8 @@ impl DrawingDoc {
             e.height = fs * 1.25;
             let id = e.id.clone();
             self.scene.elements.push(e);
-            self.editing_text = Some(id.clone());
             self.text_buf.clear();
+            self.open_box(id.clone());
             self.selection = vec![id];
         }
         if !self.tool_locked {
