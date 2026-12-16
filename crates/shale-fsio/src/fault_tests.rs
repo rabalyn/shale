@@ -1264,6 +1264,65 @@ fn data_004_a_note_that_was_emptied_but_still_reads_as_its_old_text_is_an_error_
     assert!(fs::read(d.join(TARGET)).unwrap().is_empty());
 }
 
+/// The number of looks that the wait for an emptied note made.
+#[cfg(unix)]
+fn empty_looks() -> usize {
+    fault::seen().iter().filter(|s| **s == Step::EmptyCheck).count()
+}
+
+// spec: DATA-004, DATA-022, DATA-021
+#[cfg(unix)]
+#[test]
+fn data_004_an_eio_at_a_look_at_an_emptied_note_is_waited_out_and_nothing_else_is() {
+    // rclone with no cache answers EIO to the first read of a file that was just emptied: the next look is fine, and it is the empty file that counts
+    let (d, armed) = no_rename_folder("empty-eio-once");
+    let p = d.join(TARGET);
+    fault::also(Step::EmptyCheck, 0, Fault::Eio);
+    write_atomic(&p, b"").unwrap();
+    assert_eq!((fs::read(&p).unwrap().len(), empty_looks()), (0, 2), "one EIO, then the empty file");
+    drop(armed);
+    // EIO at every look of the bounded wait: an error that is that EIO and names the file, never a "done"
+    let (d, armed) = no_rename_folder("empty-eio-always");
+    let p = d.join(TARGET);
+    for k in 0..3 {
+        fault::also(Step::EmptyCheck, k, Fault::Eio);
+    }
+    // the break: make the arm `Err(e) if e.raw_os_error() == Some(libc::EIO)` of `wait_until_empty` answer `Err(named(target, e))` (the EIO is fatal at once)
+    let e = write_atomic(&p, b"").unwrap_err();
+    assert_eq!((e.raw_os_error(), empty_looks()), (Some(libc::EIO), 3), "{e}");
+    assert!(e.to_string().contains(TARGET), "{e}");
+    drop(armed);
+    // an EIO, then the old text at every later look: an error, and never an `Ok` over the old text
+    // the break: make the EIO arm of `wait_until_empty` answer `Ok(())` (an EIO taken for an empty file)
+    let (d, armed) = no_rename_folder("empty-eio-then-old");
+    let p = d.join(TARGET);
+    fault::also(Step::EmptyCheck, 0, Fault::Eio);
+    for k in 1..3 {
+        let again = p.clone();
+        fault::also(Step::EmptyCheck, k, Fault::Run(Box::new(move || fs::write(&again, OLD).unwrap())));
+    }
+    let e = write_atomic(&p, b"").unwrap_err();
+    assert!(e.to_string().contains("still shows its old text") && e.to_string().contains(TARGET), "{e}");
+    assert_eq!(fs::read(&p).unwrap(), OLD);
+    drop(armed);
+    // the same for the checked save
+    let (d, armed) = no_rename_folder("empty-eio-checked");
+    let p = d.join(TARGET);
+    fault::also(Step::EmptyCheck, 0, Fault::Eio);
+    assert_eq!(replace_if_unchanged_in(&d, &p, Some(OLD), b"").unwrap(), Replaced::Done);
+    assert!(fs::read(&p).unwrap().is_empty());
+    drop(armed);
+    // every other error ends the wait at the first look: a full disk, and the crash of a test
+    for (tag, fault_kind) in [("empty-enospc", Fault::NoSpace), ("empty-crash", Fault::Crash)] {
+        let (d, armed) = no_rename_folder(tag);
+        let p = d.join(TARGET);
+        fault::also(Step::EmptyCheck, 0, fault_kind);
+        write_atomic(&p, b"").unwrap_err();
+        assert_eq!(empty_looks(), 1, "{tag}: no second look");
+        drop(armed);
+    }
+}
+
 // spec: DATA-003, DATA-022, DATA-021
 #[test]
 fn data_003_a_file_that_appears_where_none_was_is_not_replaced() {
