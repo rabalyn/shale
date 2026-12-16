@@ -51,6 +51,19 @@ echo z > "$TMP/notafolder"
 ui --profile "$TMP/notafolder" > /dev/null 2> "$TMP/err"; [ $? -ne 0 ] && grep -q 'is not a folder' "$TMP/err"; ok $? "a file is refused"
 [ ! -e "$TMP/p1/.shale-ui-env-profile" ]; ok $? "a dry run marks nothing"
 
+# --name, --label, --stack-project, --stack-dir and image-tag of ui-env.sh (DEV-208), in the dry run
+mkdir -p "$TMP/mx/certs"
+ui --stacks matrix --stack-project matrix=shale-matrix-mem-large --stack-dir "matrix=$TMP/mx" --name shale-ui-run-mem-ab12 --label shale.memory-harness=r1 > "$TMP/o.txt" 2> /dev/null; ok $? "--name, --label, --stack-project and --stack-dir are accepted"
+grep -qx -- 'shale-ui-run-mem-ab12' "$TMP/o.txt" && grep -qx -- 'shale.memory-harness=r1' "$TMP/o.txt"; ok $? "the container has the name and the label that were asked"
+grep -qx -- "$TMP/mx/certs/ca.crt:/certs/matrix/ca.crt:ro" "$TMP/o.txt" && grep -qx -- "$TMP/mx/certs/ca-bundle.crt:/etc/ssl/certs/ca-certificates.crt:ro" "$TMP/o.txt"; ok $? "the CA and its bundle come from the folder of the copy"
+ui --stack-project matrix=shale-matrix-env > /dev/null 2> "$TMP/err"; [ $? -ne 0 ] && grep -q 'must begin with shale-matrix-mem-' "$TMP/err"; ok $? "the normal project of a stack is refused as an override"
+ui --stack-project mail=shale-matrix-mem-x > /dev/null 2> "$TMP/err"; [ $? -ne 0 ]; ok $? "a project of another stack is refused"
+ui --name shale-ui-run-1 > /dev/null 2> "$TMP/err"; [ $? -ne 0 ] && grep -q 'must begin with shale-ui-run-mem-' "$TMP/err"; ok $? "a name that is not ours is refused"
+ui --label 'a b=c' > /dev/null 2> /dev/null; [ $? -ne 0 ]; ok $? "a label with a space is refused"
+ui --stack-dir mail=/x > /dev/null 2> /dev/null; [ $? -ne 0 ]; ok $? "--stack-dir is for matrix and feeds only"
+ui --stack-dir matrix=relative/dir > /dev/null 2> /dev/null; [ $? -ne 0 ]; ok $? "--stack-dir must be an absolute folder"
+bash "$UI" image-tag 2> /dev/null | grep -q '^localhost/shale-ui-env:[0-9a-f]\{12\}$'; ok $? "image-tag prints the tag and builds nothing"
+
 if command -v shellcheck > /dev/null 2>&1; then
   shellcheck -S warning "$0" > "$TMP/sc" 2>&1; ok $? "shellcheck of this script"
 else
