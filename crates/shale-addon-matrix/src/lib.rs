@@ -135,7 +135,7 @@ pub enum Command {
     /// Empty the SDK's cache of media of an account, and only that (CHAT-426): [`Event::MediaCacheCleared`].
     ClearMediaCache { account: String },
     /// A command of the chat view for an account's chat (CHAT-100, CHAT-501): it waits for [`Command::ChatStart`]
-    /// to be through when that is still under way. `tag` is what the command came with (EXT-165, #1532, EXT-340): the number of the host's connection and the
+    /// to be through when that is still under way. `tag` is what the command came with (EXT-165, #1532, EXT-328): the number of the host's connection and the
     /// message's ID travel with the command, also while it waits for the start, and come back on the outcome of a message, an edit or a file ([`ChatUpdate::Outcome`]).
     Chat { account: String, command: ChatCommand, tag: Tag },
     /// The sending settings (CHAT-516, CHAT-517), sent before the first account starts and when they change: a changed

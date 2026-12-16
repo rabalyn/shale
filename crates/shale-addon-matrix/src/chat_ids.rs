@@ -1,4 +1,4 @@
-//! The IDs of the messages Shale gave to the send queue (EXT-340, #1545).
+//! The IDs of the messages Shale gave to the send queue (EXT-328, #1545).
 //!
 //! Shale makes a random ID for each message, reply, thread message, edit and file (`ChatCommandParams::send_id`). **The order of the writes** in the add-on is: the SDK
 //! stores the request (the `Timeline` call returned `Ok`), then [`IdBook::record`] writes the ID into the account's own store, then `queued` is told with the ID. After a stop

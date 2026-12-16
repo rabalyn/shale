@@ -206,7 +206,7 @@ struct Waiters {
     media: HashMap<(String, String), Vec<Sender<FileAnswer>>>,
     archive_file: HashMap<(String, String), Vec<Sender<FileAnswer>>>,
     events: HashMap<(String, String), Vec<Sender<EventsAnswer>>>,
-    /// who waits for the answer of `chat/stored`, by account (EXT-340)
+    /// who waits for the answer of `chat/stored`, by account (EXT-328)
     stored: HashMap<String, Vec<Sender<Vec<String>>>>,
     /// The one question about the versions of a server that is under way (the `versions` action, EXT-182).
     versions: Option<Sender<Result<Vec<String>, String>>>,
@@ -600,7 +600,7 @@ impl Service {
         serde_json::to_value(answer).map_err(internal)
     }
 
-    /// `chat/stored` (EXT-340, #1545): which of the asked IDs the account's own store knows, and the IDs the host has settled are dropped. Reads the local store only, so it
+    /// `chat/stored` (EXT-328, #1545): which of the asked IDs the account's own store knows, and the IDs the host has settled are dropped. Reads the local store only, so it
     /// needs neither the server nor an up-to-date room; the chat of the account has to be running (else the answer is an error, which the host reads as "not known").
     fn stored(&self, p: &Value) -> Result<Value, RpcError> {
         let ask: ChatStored = params(p)?;

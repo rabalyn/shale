@@ -30,7 +30,7 @@ pub const CHAT_ARCHIVE_FILE: &str = "chat/archive_file";
 pub const CHAT_ARCHIVE_REFRESH: &str = "chat/archive_refresh";
 /// Host to add-on: the events of a room edited or deleted since Shale was closed ([`ChatArchiveCatchUp`], answered with [`ChatArchiveEvents`]).
 pub const CHAT_ARCHIVE_CATCH_UP: &str = "chat/archive_catch_up";
-/// Host to add-on: which of these message IDs are stored, and forget these ([`ChatStored`], answered with [`ChatStoredAnswer`]); only with the feature `chat-stored` (EXT-340).
+/// Host to add-on: which of these message IDs are stored, and forget these ([`ChatStored`], answered with [`ChatStoredAnswer`]); only with the feature `chat-stored` (EXT-328).
 pub const CHAT_STORED: &str = "chat/stored";
 /// Add-on to host, notification: the room list ([`ChatRooms`](super::ChatRooms)).
 pub const CHAT_ROOMS: &str = "chat/rooms";
@@ -180,7 +180,7 @@ pub struct ChatCommandParams {
     /// It travels with the command and is never kept as state of the account. Absent: the host does not name its connection (the settings do not).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub connection: Option<u64>,
-    /// A random ID that Shale made for this message, reply, thread message, edit or file (EXT-340, #1545; 32 lower-case hex digits, 128 bits, [`check_send_id`]), only
+    /// A random ID that Shale made for this message, reply, thread message, edit or file (EXT-328, #1545; 32 lower-case hex digits, 128 bits, [`check_send_id`]), only
     /// when the add-on listed `chat-stored`. It says nothing of account, room or text, never goes into the event or to a server, and the add-on writes it into the account's own
     /// store after the client has stored the request and before it tells `queued`, then returns it **unchanged** on that command's outcome ([`ChatNotification::send_id`]).
     /// Absent: an add-on that does not know the field, or a command that is none of these.
@@ -188,7 +188,7 @@ pub struct ChatCommandParams {
     pub send_id: Option<String>,
 }
 
-/// The length of a send ID: 128 random bits as lower-case hex (EXT-340).
+/// The length of a send ID: 128 random bits as lower-case hex (EXT-328).
 pub const SEND_ID_LEN: usize = 32;
 /// The most IDs one `chat/stored` asks, forgets or answers (the host asks in pages of this size).
 pub const MAX_SEND_IDS: usize = 200;
@@ -391,7 +391,7 @@ pub struct ChatNotification {
     /// that came without one. The host takes a notice of another number, or without one when its account had an earlier connection, as late.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub connection: Option<u64>,
-    /// On the same six notices: the [`ChatCommandParams::send_id`] of that command, unchanged (EXT-340, #1545). Every other notice carries none, and so does the outcome of a
+    /// On the same six notices: the [`ChatCommandParams::send_id`] of that command, unchanged (EXT-328, #1545). Every other notice carries none, and so does the outcome of a
     /// command that came without one. The host takes it for certain: the notice is about exactly the entry with that ID, also when it is late.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub send_id: Option<String>,
@@ -735,7 +735,7 @@ impl Validate for ChatArchiveEvents {
     }
 }
 
-/// The params of `chat/stored` (EXT-340, #1545): which of the `ask` IDs the account's own store knows (answered with [`ChatStoredAnswer`]), and the `forget` IDs
+/// The params of `chat/stored` (EXT-328, #1545): which of the `ask` IDs the account's own store knows (answered with [`ChatStoredAnswer`]), and the `forget` IDs
 /// that the host has settled and the add-on may drop from its list. Reads the local store only: no server is asked.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChatStored {

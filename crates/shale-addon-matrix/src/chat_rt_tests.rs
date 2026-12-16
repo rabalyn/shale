@@ -44,7 +44,7 @@ fn ext_165_an_outcome_carries_the_number_of_its_command_and_one_without_a_number
         ChatUpdate::Outcome { tag, update } => assert_eq!((tag, format!("{update:?}")), (Tag::connection(9), format!("{:?}", queued()))),
         other => panic!("{other:?}"),
     }
-    // the ID of the message (EXT-340) alone makes an outcome too, and comes back with the number
+    // the ID of the message (EXT-328) alone makes an outcome too, and comes back with the number
     let both = Tag { connection: Some(2), send_id: Some("0123456789abcdef0123456789abcdef".into()) };
     assert!(matches!(numbered(Tag { connection: None, send_id: both.send_id.clone() }, queued()), ChatUpdate::Outcome { tag, .. } if tag.send_id == both.send_id && tag.connection.is_none()));
     assert!(matches!(numbered(both.clone(), queued()), ChatUpdate::Outcome { tag, .. } if tag == both));

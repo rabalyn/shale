@@ -316,9 +316,9 @@ fn ext_169_the_archive_requests_and_their_answers_round_trip_and_are_checked() {
 
 const GOOD_ID: &str = "0123456789abcdef0123456789abcdef";
 
-// spec: EXT-340
+// spec: EXT-328
 #[test]
-fn ext_340_the_send_id_is_optional_on_the_wire_comes_back_and_is_32_lower_case_hex_digits() {
+fn ext_328_the_send_id_is_optional_on_the_wire_comes_back_and_is_32_lower_case_hex_digits() {
     // to fail: take `skip_serializing_if` or `default` off a `send_id` field, or let `check_send_id` accept any text
     let cmd = json!({"account": "a", "command": {"command": "upload_limit"}});
     let read: ChatCommandParams = serde_json::from_value(cmd.clone()).unwrap();
@@ -346,9 +346,9 @@ fn with_command() -> ChatCommandParams {
     ChatCommandParams { account: "a".into(), command: ChatCmd::UploadLimit, connection: None, send_id: None }
 }
 
-// spec: EXT-340
+// spec: EXT-328
 #[test]
-fn ext_340_chat_stored_checks_the_count_and_the_form_of_every_id_in_both_directions() {
+fn ext_328_chat_stored_checks_the_count_and_the_form_of_every_id_in_both_directions() {
     // to fail: take the `check_len` out of `check_send_ids`, or the `forget` line out of `ChatStored::validate`
     let ids = |n: usize| (0..n).map(|i| format!("{i:032x}")).collect::<Vec<_>>();
     let ok = ChatStored { account: "a".into(), ask: ids(MAX_SEND_IDS), forget: ids(MAX_SEND_IDS) };

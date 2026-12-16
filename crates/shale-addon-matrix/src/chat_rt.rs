@@ -80,7 +80,7 @@ pub(super) struct ChatRt {
     policy: Arc<Mutex<SendPolicy>>,
     /// told when message keys were saved: the previews of the room list may be readable now (CHAT-320, CHAT-325)
     pub(super) keys: Arc<Notify>,
-    /// the IDs of the messages given to the send queue, in the account's own store (EXT-340, #1545)
+    /// the IDs of the messages given to the send queue, in the account's own store (EXT-328, #1545)
     pub(super) ids: super::chat_ids::IdBook,
 }
 
@@ -404,7 +404,7 @@ impl ChatRt {
     pub(super) fn command(self: &Arc<Self>, command: ChatCommand, tag: Tag) {
         let rt = self.clone();
         match command {
-            // which of the IDs does the account's store know (EXT-340): the local store only, no server
+            // which of the IDs does the account's store know (EXT-328): the local store only, no server
             ChatCommand::Stored { ask, forget } => rt.answer_stored(ask, forget),
             ChatCommand::OpenRoom { room } => {
                 tokio::spawn(async move { rt.open(TimelineId::room(&room)).await });
@@ -632,7 +632,7 @@ impl ChatRt {
         }
     }
 
-    /// The answer of `chat/stored` (EXT-340): the IDs of `ask` that the account's store knows, then `forget` is dropped; the local store only.
+    /// The answer of `chat/stored` (EXT-328): the IDs of `ask` that the account's store knows, then `forget` is dropped; the local store only.
     fn answer_stored(self: &Arc<Self>, ask: Vec<String>, forget: Vec<String>) {
         let rt = self.clone();
         tokio::spawn(async move {
