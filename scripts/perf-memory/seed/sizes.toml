@@ -74,6 +74,10 @@ repos = 2
 [forgejo.small]
 issues = 50
 repos = 1
+[forgejo.medium]
+# the joint run F2 (everything on, all accounts medium) needs one: 500 issues in 5 repositories
+issues = 500
+repos = 5
 [forgejo.large]
 issues = 2000
 repos = 20

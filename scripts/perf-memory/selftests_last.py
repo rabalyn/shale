@@ -6,7 +6,9 @@ import os
 import struct
 
 import accounts
+import drivers
 import forgeview
+import memory
 import syncwatch
 from selftests import Tmp, test, write
 from selftests_acct import FakeSampler, acct_env, seeded
@@ -41,7 +43,7 @@ def the_issues_row_is_found_from_the_dump_of_a_script_start_and_refused_when_it_
 
 class Proc:
     def __init__(self, rc):
-        self.rc = rc
+        self.rc = self.returncode = rc
 
     def poll(self):
         return self.rc
@@ -170,3 +172,863 @@ def the_forge_restart_opens_and_scrolls_the_list_like_the_first_sync_and_the_fee
         p = {**env.p, "kind": "forgejo"}
         pl = accounts.plan("forgejo", seeded("forgejo", tmp, counts={"issues": 50}, issues_per_repo={"mem-repo-00": 50}), p, {"post_index_keep": 1}, tmp, token_of=lambda n: "tok")
         assert pl["expect"]["patterns"] == [syncwatch.FORGE_LIST] and pl["expect"]["pages_of"] == syncwatch.FORGE_LIST and pl["workload"] == "forge" and pl["views"] == ["forge"]
+
+
+# ---------------------------------------------------------------- the checks of the system: cores, graphics, kernel peaks, the cap
+
+
+def fake_cpus(tmp, spec):
+    """A /sys/devices/system/cpu: spec = {cpu: (core id, max kHz)}."""
+    root = os.path.join(tmp, "cpu")
+    os.makedirs(root)
+    write(root, "online", f"0-{max(spec)}")
+    for cpu, (core, khz) in spec.items():
+        d = os.path.join(root, f"cpu{cpu}")
+        os.makedirs(os.path.join(d, "topology"))
+        os.makedirs(os.path.join(d, "cpufreq"))
+        write(os.path.join(d, "topology"), "core_id", str(core))
+        write(os.path.join(d, "topology"), "physical_package_id", "0")
+        write(os.path.join(d, "cpufreq"), "cpuinfo_max_freq", str(khz))
+    return root
+
+
+@test
+def four_separate_performance_cores_are_picked_by_the_topology_and_every_process_must_have_them_and_no_others():
+    """pick_cores: one logical processor of each of the n fastest physical cores (SMT siblings and efficiency cores left out), a machine with fewer is refused; check_affinity: Cpus_allowed_list of every process below the roots must equal the list"""
+    import checks
+    from selftests import FakeProc
+
+    with Tmp() as tmp:
+        # 6 performance cores with 2 threads each (cpus 0-11, 5.6 and 5.5 GHz) and 4 efficiency cores (12-15, 4.3 GHz)
+        spec = {c: (c // 2, 5600000 if c < 4 else 5500000) for c in range(12)} | {c: (c, 4300000) for c in range(12, 16)}
+        root = fake_cpus(tmp, spec)
+        assert checks.pick_cores(4, root) == "0,2,4,6" and checks.pick_cores(6, root) == "0,2,4,6,8,10"
+        try:
+            checks.pick_cores(7, root)
+            raise AssertionError("only 6")
+        except checks.CheckFailed as e:
+            assert "6 separate performance cores" in str(e)
+    assert checks.expand("0-3,8,10-11") == {0, 1, 2, 3, 8, 10, 11} and checks.expand("") == set()
+    with Tmp() as tmp:
+        fp = FakeProc(os.path.join(tmp, "proc"))
+        os.makedirs(fp.root)
+        fp.add(10, 1, "shale", "shale", kids=(11, 12))
+        fp.add(11, 10, "helper", "shale-source-matrix")
+        fp.add(12, 10, "git", "git")
+        for pid, lst in ((10, "0,2,4,6"), (11, "0,2,4,6"), (12, "0,2,4,6")):
+            write(os.path.join(fp.root, str(pid)), "status", f"Name:\tx\nVmSize:\t1 kB\nCpus_allowed_list:\t{lst}\n")
+        ms = __import__("memsample").ProcFS(fp.root)
+        assert checks.check_affinity(ms, [10], "0,2,4,6") == 3
+        write(os.path.join(fp.root, "11"), "status", "Name:\tx\nCpus_allowed_list:\t0-27\n")
+        try:
+            checks.check_affinity(ms, [10], "0,2,4,6")
+            raise AssertionError("a helper on every core")
+        except checks.CheckFailed as e:
+            assert "1 of 3 processes" in str(e) and "helper:matrix" in str(e)
+        write(os.path.join(fp.root, "11"), "status", "Name:\tx\n")  # unreadable list
+        try:
+            checks.check_affinity(ms, [10], "0,2,4,6")
+            raise AssertionError("no list")
+        except checks.CheckFailed as e:
+            assert "unreadable" in str(e)
+
+
+@test
+def the_renderer_is_the_card_only_when_a_render_node_is_open_and_no_software_driver_is_mapped_and_the_kernels_peaks_are_read_once():
+    """renderer_of: hardware needs an open DRM node and no software library; lavapipe, llvmpipe or no node is software and the text has no path; kernel_peaks: per kind the largest values of the tree"""
+    import checks
+    import memsample
+    from selftests import FakeProc
+
+    with Tmp() as tmp:
+        fp = FakeProc(os.path.join(tmp, "proc"))
+        os.makedirs(fp.root)
+        fp.add(10, 1, "shale", "shale", vm=(3000000, 3500000, 700000), kids=(11,))
+        fp.add(11, 10, "helper", "shale-source-typst", vm=(1000000, 6000000, 250000))
+        sysfs = os.path.join(tmp, "drm")
+        os.makedirs(os.path.join(sysfs, "renderD128", "device"))
+        write(os.path.join(sysfs, "renderD128", "device"), "uevent", "DRIVER=amdgpu\nPCI_ID=1002:7550\n")
+        fs = memsample.ProcFS(fp.root)
+        write(os.path.join(fp.root, "10"), "maps", "7f00-7f01 r-xp 0 0:0 0 /usr/lib/libvulkan_radeon.so\n7f02-7f03 r-xp 0 0:0 0 /usr/lib/libc.so.6\n")
+        os.makedirs(os.path.join(fp.root, "10", "fd"))
+        os.symlink("/dev/dri/renderD128", os.path.join(fp.root, "10", "fd", "9"))
+        text, hardware = checks.renderer_of(fs, 10, sysfs)
+        assert hardware and "amdgpu" in text and "renderD128" in text and "libvulkan_radeon" in text and "/" not in text
+        write(os.path.join(fp.root, "10"), "maps", "7f00-7f01 r-xp 0 0:0 0 /usr/lib/libvulkan_lvp.so\n")
+        text, hardware = checks.renderer_of(fs, 10, sysfs)
+        assert not hardware and "libvulkan_lvp" in text
+        os.unlink(os.path.join(fp.root, "10", "fd", "9"))
+        write(os.path.join(fp.root, "10"), "maps", "7f00-7f01 r-xp 0 0:0 0 /usr/lib/libgallium-25.so\n")
+        text, hardware = checks.renderer_of(fs, 10, sysfs)
+        assert not hardware and "no DRM render node" in text
+        peaks = checks.kernel_peaks(fs, [10])
+        assert peaks == {"helper:typst": {"vmhwm_kb": 250000, "vmpeak_kb": 6000000, "vmsize_max_kb": 1000000, "procs": 1}, "shale": {"vmhwm_kb": 700000, "vmpeak_kb": 3500000, "vmsize_max_kb": 3000000, "procs": 1}}
+
+
+def fake_cgroup(tmp, limit_bytes, events="low 0\nhigh 0\nmax 3\noom 1\noom_kill 1\noom_group_kill 0\n", peak=3900000000):
+    """/proc/<pid>/cgroup and a cgroup folder (the scope has the limit, the container's own folder below it has none)."""
+    proc, root = os.path.join(tmp, "p"), os.path.join(tmp, "cg")
+    os.makedirs(os.path.join(proc, "50"))
+    scope = os.path.join(root, "user.slice", "libpod-abc.scope")
+    os.makedirs(os.path.join(scope, "container"))
+    write(os.path.join(proc, "50"), "cgroup", "0::/user.slice/libpod-abc.scope/container\n")
+    write(scope, "memory.max", str(limit_bytes))
+    write(os.path.join(scope, "container"), "memory.max", "max")
+    for name, text in (("memory.events", events), ("memory.peak", str(peak)), ("memory.current", "3800000000"), ("memory.swap.current", "0")):
+        write(scope, name, text)
+    return proc, root, scope
+
+
+@test
+def the_cap_is_read_from_the_cgroup_that_has_the_limit_and_the_first_kill_is_kept_when_the_cgroup_is_gone():
+    """CapWatch: the scope (the container's folder has no limit) is found by memory.max; the last good read stays when the folder is removed; oom_kill rising is the first kill; an unreadable cgroup is said"""
+    import checks
+
+    with Tmp() as tmp:
+        proc, root, scope = fake_cgroup(tmp, 4096 * 1024 * 1024)
+        w = checks.CapWatch(4096, 50, proc, root)
+        assert w.dir == scope
+        w.poll(10.0)
+        r = w.record()
+        assert w.first_kill == 10.0 and r["readable"] and r["oom_kill"] == 1 and r["memory_events"]["max"] == 3 and r["memory_peak_kb"] == 3900000000 // 1024 and r["swap_current_kb"] == 0
+        shutil_rmtree(scope)
+        w.poll(20.0)
+        assert w.record()["last_read_s"] == 10.0 and w.first_kill == 10.0  # the container is gone: what was read stays
+        no = checks.CapWatch(4096, 99, proc, root)
+        assert no.dir is None and no.record()["readable"] is False and "could not be found" in no.record()["why"]
+        proc2, root2, _ = fake_cgroup(os.path.join(tmp, "x") if os.makedirs(os.path.join(tmp, "x")) is None else tmp, 8192 * 1024 * 1024)
+        assert checks.CapWatch(4096, 50, proc2, root2).dir is None  # a limit that is not the cap's
+
+
+def shutil_rmtree(path):
+    import shutil
+
+    shutil.rmtree(path)
+
+
+@test
+def a_capped_record_is_valid_with_its_cap_block_and_a_kernel_only_record_without_a_sampled_value():
+    """memdata: outcome capped needs the cap block and a reason; a kernel_only ok run needs kernel peaks and no sampled value; a record with a path in the cap block is refused"""
+    import memdata
+    from selftests import sample_record
+
+    r = sample_record(point="G3", part="G", outcome="capped", reason="the memory cap of 4096 MB ended the run")
+    assert any("cap block" in x for x in memdata.validate(r, words=[]))
+    r["cap"] = {"limit_mb": 4096, "ended": [{"kind": "helper:matrix", "at_s": 812.4}], "shale_lived": True}
+    assert memdata.validate(r, words=[]) == []
+    r["cap"]["container_log_tail"] = ["killed at /var/tmp/x"]
+    assert any("absolute path" in x for x in memdata.validate(r, words=[]))
+    k = sample_record(point="H5", part="H")
+    k.update({"kernel_only": True, "settled": None, "peak": None, "pss_ok": False})
+    assert memdata.validate(k, words=[]) == []
+    k["kernel_peaks"] = {}
+    assert any("kernel-only" in x for x in memdata.validate(k, words=[]))
+
+
+# ---------------------------------------------------------------- several accounts in one profile
+
+
+def joint_copies(tmp, kinds):
+    """The seeded copies of a joint run: every kind with the files its plan reads."""
+    out = {}
+    for k in kinds:
+        c = seeded(k, tmp, **{"mail": {"in_window": 900, "counts": {"messages": 1000}}, "calendar": {"in_window": 100, "calendars": {"cal-01": 100}}, "matrix": {"counts": {"messages": 1000}},
+                              "zammad": {"tickets_made_here": 0, "counts": {"tickets": 22}}, "forgejo": {"issues_per_repo": {"mem-repo-00": 50}, "counts": {"issues": 50}}, "mastodon": {"counts": {"posts": 100}}}[k])
+        c["port"] = 19448
+        out[k] = c
+    write(os.path.join(out["zammad"]["dir"], ".work"), "tokens.env", "AGENT_TOKEN=agt-secret\n") if "zammad" in out else None
+    if "mastodon" in out:
+        d = out["mastodon"]["dir"]
+        os.makedirs(os.path.join(d, "out", "fake-secrets"))
+        write(os.path.join(d, "out"), "accounts.toml", '[[social_accounts]]\nid = "mastodon:anna@social.shale.test"\nhandle = "anna"\n')
+        write(os.path.join(d, "out", "fake-secrets"), "12345", "masto-secret")
+    for k in ("matrix", "mastodon"):
+        if k in out:
+            os.makedirs(os.path.join(out[k]["dir"], "certs"), exist_ok=True)
+            write(os.path.join(out[k]["dir"], "certs"), "ca.crt", f"-----BEGIN CERTIFICATE-----\n{k}\n-----END CERTIFICATE-----\n")
+    write(os.path.join(out["matrix"]["dir"], "certs"), "ca-bundle.crt", "-----BEGIN CERTIFICATE-----\nsystem\n-----END CERTIFICATE-----\n")
+    return out
+
+
+ALL6 = ["mail", "matrix", "mastodon", "calendar", "zammad", "forgejo"]
+
+
+@test
+def a_joint_plan_merges_the_settings_the_secrets_and_the_stacks_and_uses_one_ca_bundle_and_one_keyring():
+    """plan_joint: one enabled_addons with the helpers of the accounts and the switched-on add-ons, every block once (the forge's sidebar too), all secrets, one SSL_CERT_FILE and no CA or keyring mount of a single stack, the per-kind
+    expectations, Matrix required; append_cas adds a certificate once"""
+    import tomllib
+
+    with Tmp() as tmp:
+        copies = joint_copies(tmp, ALL6)
+        p = {"kinds": ALL6}
+        pl = accounts.plan_joint(ALL6, copies, p, {"post_index_keep": 10000}, tmp, extra_addons=["xwiki", "dokuwiki", "typst", "latex"], root=tmp, token_of=lambda n: "fj-secret")
+        cfg = tomllib.loads(pl["config"])
+        assert cfg["enabled_addons"] == ["caldav", "dokuwiki", "forge", "latex", "matrix", "typst", "xwiki", "zammad"], cfg["enabled_addons"]
+        assert [a["id"] for a in cfg["mail_accounts"]] == ["mem-mail"] and cfg["social_accounts"][0]["id"].startswith("mastodon:anna") and cfg["sidebars"]["right"] == [{"icons": ["forge"], "active": "forge", "weight": 0}]
+        assert cfg["addons"]["forge"]["accounts"][0]["id"] == "mem-forge" and cfg["addons"]["zammad"]["accounts"][0]["id"] == "mem-zammad" and cfg["addons"]["caldav"]["accounts"][0]["id"] == "mem-cal"
+        assert len(pl["secrets"]) == 4 and all(x in "\n".join(pl["secrets"]) for x in ("fj-secret", "agt-secret", "shale-test-pw")) and "agt-secret" not in pl["config"]
+        assert [e for e in pl["env"] if e.startswith(("SSL_CERT_FILE", "FAKE_SECRET"))] == ["SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt"]
+        assert not [m for m in pl["mounts"] if m[1] in ("/etc/ssl/certs/ca-certificates.crt", "/fake-secrets")] and pl["fake_secrets"] == os.path.join(copies["mastodon"]["dir"], "out", "fake-secrets")
+        assert pl["stacks"] == ["mail", "matrix", "feeds", "caldav", "zammad", "forgejo"] and [a for a in pl["stack_args"] if a == "--stack-project"] == ["--stack-project"] * 6
+        assert set(pl["parts"]) == set(ALL6) and pl["parts"]["forgejo"]["pages_of"] == syncwatch.FORGE_LIST and pl["workloads"]["mastodon"] == "scroll" and pl["feeds"][0]["feed"] == "home" and pl["views"] == []
+        assert pl["address"] == "https://matrix.shale.test:19448" and pl["ca_bundle"].endswith(os.path.join("certs", "ca-bundle.crt"))
+        names = sorted(os.path.basename(os.path.dirname(os.path.dirname(f))) if f.endswith("ca.crt") and "certs" in f else os.path.basename(f) for f in pl["ca_files"])
+        assert len(pl["ca_files"]) == 4 and any(f.endswith(os.path.join("mastodon", "certs", "ca.crt")) for f in pl["ca_files"])
+        for f in pl["ca_files"]:
+            os.makedirs(os.path.dirname(f), exist_ok=True)
+            if not os.path.exists(f):
+                write(os.path.dirname(f), os.path.basename(f), f"-----BEGIN CERTIFICATE-----\n{f}\n-----END CERTIFICATE-----\n")
+        assert accounts.append_cas(pl["ca_bundle"], pl["ca_files"]) == 4 and accounts.append_cas(pl["ca_bundle"], pl["ca_files"]) == 0
+        assert open(pl["ca_bundle"]).read().startswith("-----BEGIN CERTIFICATE-----\nsystem")
+        del names
+        try:
+            accounts.plan_joint(["mail"], {"mail": copies["mail"]}, p, {"post_index_keep": 1}, tmp)
+            raise AssertionError("no matrix")
+        except ValueError as e:
+            assert "needs the Matrix copy" in str(e)
+
+
+@test
+def the_joint_points_of_the_table_are_consistent_and_a_point_that_does_not_fit_the_machine_is_skipped_with_the_numbers():
+    """points.toml: E2 (stage 1, 4 kinds, large, idle 35 minutes, 2 runs), F1-F3 (stage 2, 1 + 3 runs), G1-G8 (the caps 4 and 8 GB, the works), H1-H5; need_mem_mb is shale_mb plus the servers; needs.fits: F3 does not fit 32 GB by the estimates, the others do; the order of copies saves seeding"""
+    import needs
+
+    cfg = memory.load_cfg()
+    by = {p["id"]: p for p in cfg["point"]}
+    e2 = by["E2"]
+    assert (e2["stage"], e2["kinds"], e2["size"], e2["mode"], e2["idle_minutes"], e2["runs"], e2["first_runs"]) == (1, ["matrix", "calendar", "zammad", "forgejo"], "large", "idle", 35, 2, 2)
+    for i, size, n in (("F1", "small", 1000), ("F2", "medium", 10000), ("F3", "large", 50000)):
+        f = by[i]
+        assert (f["stage"], f["size"], f["notes"], f["kinds"], f["first_runs"], f["restart_runs"], f["git"]) == (2, size, n, ALL6, 1, 3, True) and set(f["addons"]) >= {"xwiki", "dokuwiki", "typst", "latex"}
+    caps = {i: (by[i]["cap_mb"], by[i]["work"], by[i]["size"]) for i in ("G1", "G2", "G3", "G4", "G5", "G6", "G7", "G8")}
+    assert caps == {"G1": (4096, "settled", "small"), "G2": (8192, "settled", "small"), "G3": (4096, "settled", "medium"), "G4": (8192, "settled", "medium"), "G5": (4096, "book", "medium"), "G6": (8192, "book", "medium"),
+                    "G7": (4096, "first-sync", "medium"), "G8": (8192, "first-sync", "medium")}
+    assert by["G5"]["book_pages"] == 500 and by["G5"]["engine"] == "latex" and by["G3"]["profile_from"] == "F2" and by["G1"]["profile_from"] == "F1" and "profile_from" not in by["G7"] and all(by[f"G{i}"]["again_if_capped"] for i in range(1, 9))
+    assert (by["H1"]["cpus"], by["H1"]["kind"], by["H1"]["size"], by["H1"]["stage"], by["H1"]["runs"]) == (4, "matrix", "medium", 1, 3) and by["H2"]["cpus"] == by["H3"]["cpus"] == 4 and by["H2"]["book_pages"] == 500
+    assert (by["H4"]["display"], by["H4"]["stage"], by["H4"]["runs"]) == ("kwin", 2, 3) and (by["H5"]["kernel_only"], by["H5"]["hold_s"], by["H5"]["runs"]) == (True, 150, 3)
+    for p in cfg["point"]:
+        if needs.is_joint(p):
+            assert p["need_mem_mb"] == p["shale_mb"] + needs.servers_mb(cfg, p) and p["seed_minutes"] == sum(p["seed_by_kind"].values()), p["id"]
+    total = 32625664 // 1024
+    assert needs.fits(cfg, by["F1"], total) == (True, "") and needs.fits(cfg, by["F2"], total)[0] and needs.fits(cfg, by["E2"], total)[0]
+    ok, why = needs.fits(cfg, by["F3"], total)
+    assert not ok and "29500" in why and "does not fit" in why and str(total) in why
+    # the order of the table saves seeding: H1 stands on C2-medium's Matrix copy, C2-large on E2's, the G rows on F's
+    order = [p for p in cfg["point"] if p["stage"] == 1 and p["id"] != "D14"]
+    ids = [p["id"] for p in order]
+    assert ids.index("C2-medium") + 1 == ids.index("H1") and ids.index("H1") + 1 == ids.index("E2") and ids.index("E2") + 1 == ids.index("C2-large")
+    assert needs.seed_total([by["C2-medium"], by["H1"]]) == needs.seed_total([by["C2-medium"]]) and needs.seed_total([by["E2"], by["C2-large"]]) == 98
+    assert needs.seed_total([by["F2"], by["G3"], by["G4"], by["G5"]]) == 26 and needs.seed_total([by["G3"], by["F2"]]) == 26
+    assert [p["id"] for p in cfg["point"] if p["part"] == "G"] == [f"G{i}" for i in (1, 2, 3, 4, 5, 6, 7, 8)] and [p["id"] for p in cfg["point"] if p["stage"] == 2 and p["part"] in "FG"][:4] == ["F1", "G1", "G2", "F2"]
+
+
+@test
+def copies_of_the_next_point_are_kept_and_the_copies_of_a_joint_point_stand_side_by_side():
+    """stacks: ensure_many makes every kind of a joint point without taking the others away; release_except keeps what is named; a copy of the same kind and another size is taken away"""
+    import runenv
+    import stacks as st
+    from selftests_acct import FakeEngine
+
+    with Tmp() as tmp:
+        eng = FakeEngine()
+        root = os.path.join(tmp, "checkout")
+        os.makedirs(os.path.join(tmp, "runs"))
+        pool = st.Stacks(root, runenv.RunFolders(os.path.join(tmp, "runs"), home="/nonexistent-home"), runner=eng)
+        pool.check = lambda kind, size: None
+        pool.up_steps = lambda copy, now, extra, limit: {"complete": True, "counts": {}}
+        pool.release = lambda copy: pool.copies.pop(copy["key"], None) and eng.cmds.append((["release", copy["kind"], copy["size"]], {}))
+        got = pool.ensure_many([("mail", "small", ()), ("calendar", "small", ())], "2026-12-01", {"mail": 10, "calendar": 10})
+        assert set(got) == {"mail", "calendar"} and len(pool.copies) == 2
+        pool.release_except({("mail", "small", ())})
+        assert list(pool.copies) == [("mail", "small", ())]
+        pool.ensure("mail", "medium", "2026-12-01", 10)
+        assert list(pool.copies) == [("mail", "medium", ())], "a copy of the same kind and another size does not stand beside it"
+        assert [c[0] for c in eng.cmds if c[0][0] == "release"] == [["release", "calendar", "small"], ["release", "mail", "small"]]
+
+
+class FakeWatch:
+    """What `sync_all` asks of a Watch: its state from a script, the arming of the wait for the proof, the fraction reached."""
+
+    def __init__(self, expect, states):
+        self.kind_expect, self.states, self.armed, self.count, self.stuck_s = expect, list(states), None, 0, 1200
+
+    def state(self):
+        return self.states.pop(0) if len(self.states) > 1 else self.states[0]
+
+    def arm(self, t):
+        self.armed = t
+
+    def reached(self):
+        return 0.5
+
+
+@test
+def the_window_shows_one_tab_at_a_time_so_the_feed_is_scrolled_first_then_the_forge_list_and_each_kind_is_done_by_its_own_sign():
+    """sync_all: the feed is scrolled until the mastodon count is done, then the Issues row is clicked (the forge watch starts waiting for its proof then) and scrolled until no new page; every kind's done time is in the record; stuck or nothing names the kind; the stop time gives the fractions"""
+    import jointrun
+    import runone
+
+    with Tmp() as tmp:
+        acctrun, env = acct_env(tmp)
+        env.plan = {"parts": {"mastodon": {"sign": "posts-index", "count": 100}, "mail": {"sign": "mail-index", "count": 9}, "forgejo": {"sign": "server-log", "count": 50}}, "feeds": []}
+        env.win, env.forge_place, env.t_sync0 = Win(), (1170, 150), 0.0
+        env.sampler = FakeSampler(lambda: None)
+        env.expect = env.plan["parts"]["mastodon"]
+        mastodon_done, pages_asked = [False], [[]]
+        calls = {"n": 0}
+
+        def observe(e, w, expect, kind, since, tag=""):
+            calls["n"] += 1
+            if kind == "mastodon" and len(e.win.sent) >= 3:
+                mastodon_done[0] = True
+            if kind == "forgejo":
+                pages_asked[0] = [1, 2, 3, 4] if len(e.win.sent) >= 6 else [1, 2] if len(e.win.sent) >= 5 else []
+            return (None if kind == "forgejo" else calls["n"]), (pages_asked[0] if kind == "forgejo" else [])
+
+        class W(FakeWatch):
+            def state(self):
+                kind = self.kind_expect["sign"]
+                if kind == "posts-index":
+                    return "done" if mastodon_done[0] else "going"
+                if kind == "server-log":
+                    return "done" if self.armed is not None and pages_asked[0] else "going"
+                return "done"
+
+        watches = {"mail": W(env.plan["parts"]["mail"], ["done"]), "mastodon": W(env.plan["parts"]["mastodon"], []), "forgejo": W(env.plan["parts"]["forgejo"], [])}
+        real = acctrun.observe
+        acctrun.observe = observe
+        try:
+            jointrun.sync_all(env, watches, env.forge_place, 1.0)
+        finally:
+            acctrun.observe = real
+        a = env.acct
+        wheels = [x for x in env.win.sent if len(x) == 2]
+        click = [i for i, x in enumerate(env.win.sent) if x == ["1000 C 1170 150"]]
+        assert len(click) == 1 and watches["forgejo"].armed is not None and watches["mail"].armed is None
+        assert all(w == [f"0 M {a['feed_pointer']}", f"200 W d {a['feed_wheel_clicks']}"] for w in wheels[: click[0]]), "the feed is scrolled with its pointer before the click"
+        assert all(w == [f"0 M {a['forge_pointer']}", f"200 W d {a['feed_wheel_clicks']}"] for w in wheels[click[0] :]) and len(wheels) > click[0]
+        d = env.rec["durations"]
+        assert {"done_at_mail", "done_at_mastodon", "done_at_forgejo"} <= set(d) and d["done_at_mail"] <= d["done_at_mastodon"] <= d["done_at_forgejo"]
+        # a kind that is stuck or that the server never showed is named; the stop time gives what was reached
+        for state, word in (("stuck", "nothing was added"), ("nothing", "none of the requests")):
+            acctrun2, env2 = acct_env(os.path.join(tmp, state)) if os.makedirs(os.path.join(tmp, state)) is None else (None, None)
+            env2.plan, env2.win, env2.t_sync0, env2.sampler, env2.forge_place = {"parts": {"mail": {"sign": "mail-index", "count": 9}}, "feeds": []}, Win(), 0.0, FakeSampler(lambda: None), None
+            acctrun2.observe = lambda e, w, expect, kind, since, tag="": (None, [])
+            try:
+                jointrun.sync_all(env2, {"mail": FakeWatch({"sign": "mail-index", "count": 9}, [state])}, None, 1.0)
+                raise AssertionError(state)
+            except RuntimeError as e:
+                assert "mail: " in str(e) and word in str(e), str(e)
+            finally:
+                acctrun2.observe = real
+        acctrun3, env3 = acct_env(os.path.join(tmp, "late")) if os.makedirs(os.path.join(tmp, "late")) is None else (None, None)
+        env3.cfg["run"]["stop_s"] = -1
+        env3.plan, env3.win, env3.t_sync0, env3.sampler = {"parts": {"mail": {"sign": "mail-index", "count": 9}}, "feeds": []}, Win(), 0.0, FakeSampler(lambda: None)
+        acctrun3.observe = lambda e, w, expect, kind, since, tag="": (1, [])
+        try:
+            jointrun.sync_all(env3, {"mail": FakeWatch({"sign": "mail-index", "count": 9}, ["going"])}, None, 1.0)
+            raise AssertionError("longer")
+        except runone.LongerThan:
+            assert env3.rec["durations"]["reached_pct_mail"] == 50.0
+        finally:
+            acctrun3.observe = real
+
+
+@test
+def a_restart_waits_for_the_stores_and_the_log_and_not_for_matrix_and_the_wait_for_the_proof_counts_from_the_arming():
+    """watches_for: a restart takes restart_min_fraction of every count and has no Matrix watch; a fresh run watches every kind; Watch.arm moves the start of the wait for the proof"""
+    import jointrun
+
+    with Tmp() as tmp:
+        acctrun, env = acct_env(tmp)
+        env.plan = {"parts": {"mail": {"sign": "mail-index", "count": 1000}, "matrix": {"sign": "quiet", "count": 5}, "forgejo": {"sign": "server-log", "count": 50, "patterns": ["x"]}}}
+        fresh, again = jointrun.watches_for(env, False), jointrun.watches_for(env, True)
+        assert set(fresh) == {"mail", "matrix", "forgejo"} and set(again) == {"mail", "forgejo"} and fresh["mail"].kind_expect["count"] == 1000 and again["mail"].kind_expect["count"] == 980
+    w = syncwatch.Watch({"sign": "server-log", "count": 0}, 300, 0.1, proof_wait_s=300)
+    for t in (0, 200, 400):
+        w.feed(t, 0, 0)
+    assert w.state() == "nothing"
+    w2 = syncwatch.Watch({"sign": "server-log", "count": 0}, 300, 0.1, proof_wait_s=300)
+    w2.arm(350)
+    for t in (0, 200, 400):
+        w2.feed(t, 0, 0)
+    assert w2.state() == "going"
+
+
+class FakeFence:
+    def __init__(self, rc=None, log=None):
+        self.proc, self.log_path, self.name = Proc(rc), log, "shale-ui-run-mem-x"
+
+
+class FakeCap:
+    def __init__(self, first_kill=None, record=None):
+        self.first_kill, self._record = first_kill, record or {"readable": True, "oom_kill": 1}
+        self.polled = []
+
+    def poll(self, t):
+        self.polled.append(t)
+
+    def record(self):
+        return self._record
+
+
+@test
+def a_process_that_the_cap_ended_is_a_result_with_the_cgroups_words_and_a_container_that_is_gone_is_a_failure_without_a_cap():
+    """on_tick: the cap's first kill ends the run after cap_after_s, a container that is gone ends a capped run as a result and an uncapped one as a failure; cap_result: outcome capped, the reason names what ended and whether Shale lived on, the cap block validates"""
+    import jointrun
+    import memdata
+    import runone
+    from selftests import sample_record
+
+    with Tmp() as tmp:
+        acctrun, env = acct_env(tmp)
+        env.sampler = FakeSampler(lambda: None)
+        env.sampler.t = 100.0
+        env.sampler.ended_since = lambda t0: [("helper:matrix", 95.0), ("program:git", 96.0)]
+        env.sampler.root_alive = lambda: True
+        env.sampler.run_time = lambda: 100.0
+        env.p = {**env.p, "cap_mb": 4096, "id": "G3"}
+        env.fence, env.cap, env.cap_t0 = FakeFence(None, os.path.join(tmp, "log")), FakeCap(None), 0.0
+        write(tmp, "log", "a\nkilled /var/tmp/x\nthe last line\n")
+        jointrun.on_tick(env)  # nothing happened
+        assert env.cap.polled == [100.0]
+        env.cap.first_kill = 95.0
+        jointrun.on_tick(env)  # 5 s after the first kill: the run goes on to see whether Shale lives
+        env.cap.first_kill = 100.0 - env.acct["cap_after_s"]
+        try:
+            jointrun.on_tick(env)
+            raise AssertionError("ended")
+        except runone.CapEnded as e:
+            assert "after the first process was ended by the cap" in e.why
+            env.rec = sample_record(point="G3", part="G", outcome="failed", reason="x")
+            env.win = None
+            jointrun.cap_result(env, e)
+        r = env.rec
+        assert r["outcome"] == "capped" and "4096 MB" in r["reason"] and "helper:matrix at 95.0 s" in r["reason"] and "Shale lived on" in r["reason"] and r["cap"]["shale_lived"] is True and r["cap"]["limit_mb"] == 4096
+        assert r["cap"]["container_log_tail"][-1] == "the last line" and "<path>" in r["cap"]["container_log_tail"][-2] and "memory plus swap" in r["cap"]["swap"]
+        r.update({"settled": None, "peak": None, "pss_ok": False})
+        assert memdata.validate(r, words=[]) == [], memdata.validate(r, words=[])
+        env.fence, env.cap = FakeFence(137), FakeCap(None)  # the container is gone
+        try:
+            jointrun.on_tick(env)
+            raise AssertionError("gone")
+        except runone.CapEnded as e:
+            assert e.why == "the container ended"
+        env.cap = None  # no cap: an unexpected end is a failure with the exit code
+        try:
+            jointrun.on_tick(env)
+            raise AssertionError("gone")
+        except RuntimeError as e:
+            assert "exit code 137" in str(e)
+
+
+@test
+def the_options_of_the_sampled_start_carry_the_cap_the_git_remote_and_a_tex_tree_that_is_in_a_folder_of_its_own():
+    """run_options: --memory in MB, the remote repository mounted at its own path; tex_options: a self-contained TeX Live is mounted read-only at the same path and put on PATH, a TeX in /usr or none is a skipped point with the reason"""
+    import jointrun
+
+    with Tmp() as tmp:
+        acctrun, env = acct_env(tmp)
+        env.p = {**env.p, "cap_mb": 8192, "git": True, "work": "settled"}
+        env.dir = os.path.join(tmp, "run")
+        assert jointrun.run_options(env) == ["--memory", "8192m", "--mount", f"{env.dir}/remote.git:{env.dir}/remote.git"]
+        tex = os.path.join(tmp, "texlive", "2025")
+        os.makedirs(os.path.join(tex, "bin", "x86_64-linux"))
+        os.makedirs(os.path.join(tex, "texmf-dist"))
+        write(os.path.join(tex, "bin", "x86_64-linux"), "lualatex", "#!/bin/sh\n")
+        os.chmod(os.path.join(tex, "bin", "x86_64-linux", "lualatex"), 0o755)
+        env.spec["tools"] = {"lualatex": os.path.join(tex, "bin", "x86_64-linux")}
+        root = os.path.realpath(tex)
+        assert jointrun.tex_options(env) == ["--mount", f"{root}:{root}:ro", "--env", f"PATH={os.path.join(root, 'bin', 'x86_64-linux')}:/usr/local/bin:/usr/bin:/bin"]
+        env.acct["tex_refused_roots"] = [root]
+        try:
+            jointrun.tex_options(env)
+            raise AssertionError("refused")
+        except drivers.Skipped as e:
+            assert "not a TeX Live in a folder of its own" in str(e)
+        env.acct["tex_refused_roots"] = []
+        env.spec["tools"] = {}
+        real = drivers.find_tool
+        drivers.find_tool = lambda n, t, search_path=None: None
+        try:
+            jointrun.tex_options(env)
+            raise AssertionError("none")
+        except drivers.Skipped as e:
+            assert "lualatex was not found" in str(e)
+        finally:
+            drivers.find_tool = real
+        env.p = {**env.p, "work": "book"}
+        env.spec["tools"] = {"lualatex": os.path.join(tex, "bin", "x86_64-linux")}
+        assert jointrun.run_options(env)[-4:-2] == ["--mount", f"{root}:{root}:ro"]
+
+
+def bare_sampler(members, t_first=1000.0, t_last=1000.0 + 4000.0):
+    """A Sampler that holds only members (no /proc): what `cpu_since`, `ended_since` and `root_alive` read."""
+    import threading
+
+    import memsample
+
+    s = object.__new__(memsample.Sampler)
+    s.members, s.lock, s.t_first, s.t_last, s.p, s.roots = members, threading.Lock(), t_first, t_last, {"cpu_windows_min": [15, 30]}, [("root", 1)]
+    return s
+
+
+@test
+def the_processor_time_of_a_stretch_is_counted_from_its_start_and_who_ended_and_whether_the_root_lives_is_known():
+    """cpu_since: the busy time before the stretch is taken off, a window longer than the stretch gives the total and not filled; ended_since lists the kinds that ended after a time; root_alive follows the first root"""
+    import memsample
+
+    m = memsample.Member(("root", 1), "helper:matrix", 1000.0)
+    # busy for the first 1000 s (1 s of processor time a second), then 0.02 s a second until 4000 s
+    m.cpu = [(1000.0, 0.0), (2000.0, 1000.0)] + [(2000.0 + 100 * i, 1000.0 + 2.0 * i) for i in range(1, 21)]
+    s = bare_sampler({("root", 1): m})
+    whole = s.cpu_since(0.0)["helper:matrix"]
+    idle = s.cpu_since(1500.0)["helper:matrix"]
+    assert whole["max_15min_s"] > 800.0 and idle["max_15min_s"] < 25.0 and idle["window_15min_filled"] is True and idle["total_s"] < 600.0
+    shorter = s.cpu_since(3500.0)["helper:matrix"]
+    assert shorter["window_15min_filled"] is False and shorter["total_s"] == shorter["max_15min_s"]
+    assert s.root_alive() is True
+    m.ended, m.last = True, 3000.0
+    other = memsample.Member(("x", 2), "program:git", 1000.0)
+    other.ended, other.last = True, 1500.0
+    s.members[("x", 2)] = other
+    assert s.root_alive() is False and s.ended_since(2000.0) == [("helper:matrix", 2000.0)] and [k for k, _ in s.ended_since(0.0)] == ["program:git", "helper:matrix"]
+
+
+@test
+def a_capped_point_is_made_again_only_when_the_first_run_was_capped_and_a_point_that_does_not_fit_is_skipped_and_the_profile_of_f_is_kept_for_g():
+    """Stage.one_joint: skipped with the numbers when it does not fit; run 2 of a capped point only after a capped run 1; profile_of: the kept profile of F, or F's first sync made and not recorded, or a reason; end_row keeps F's profile and the next point's copies"""
+    import needs
+    from selftests_acct import FakeEngine, stage_with
+
+    with Tmp() as tmp:
+        st, cfg, folders, pts = stage_with(tmp, FakeEngine(), "F3,G1,F1")
+        by = {p["id"]: p for p in pts}
+        stub = lambda p, n: memory.runone.skeleton(memory.make_spec(st.a, cfg, p, n, "", "", {"version": "0.9.0", "commit": "abc", "profile": "release"}))  # noqa: E731
+        build = {"version": "0.9.0", "commit": "abc", "profile": "release"}
+        rec, _ = st.one_joint(folders, by["F3"], 1, {}, build, stub(by["F3"], 1))
+        assert rec["outcome"] == "skipped" and "does not fit" in rec["reason"] and "29500" in rec["reason"] and "<path>" not in rec["reason"]
+        st.outcomes[("G1", 1)] = "ok"
+        rec, _ = st.one_joint(folders, by["G1"], 2, {}, build, stub(by["G1"], 2))
+        assert rec["outcome"] == "skipped" and "not ended by the cap" in rec["reason"]
+        # the profile of F1: kept by the stage (no run is made), or made by a first sync that is not recorded, or a reason
+        keep = st.keeps.setdefault("F1", folders.make())
+        os.makedirs(os.path.join(keep, "profile"))
+        got, why = st.profile_of(folders, by["G1"], "", build, {})
+        assert why is None and got == {"dir": keep, "save": False, "cut_off": False}
+        import shutil
+
+        shutil.rmtree(os.path.join(keep, "profile"))
+        made = []
+
+        def fake_one_record(a, c, f, p, n, vault, b, extra=None):
+            made.append((p["id"], n, extra["keep"]))
+            if extra["keep"]["save"]:
+                os.makedirs(os.path.join(extra["keep"]["dir"], "profile"))
+            return {"outcome": "ok", "reason": ""}, None
+
+        real_one, real_seed = memory.one_record, memory.seed_vault
+        memory.one_record, memory.seed_vault = fake_one_record, lambda *a, **k: "/vault-src"
+        try:
+            got, why = st.profile_of(folders, by["G1"], "", build, {"mail": 1})
+            assert why is None and made == [("F1", 1, {"dir": keep, "save": True})] and got["dir"] == keep
+            shutil.rmtree(os.path.join(keep, "profile"))
+            memory.one_record = lambda *a, **k: ({"outcome": "failed", "reason": "no mail"}, None)
+            got, why = st.profile_of(folders, by["G1"], "", build, {})
+            assert got == {} and "could not be made (failed: no mail)" in why
+        finally:
+            memory.one_record, memory.seed_vault = real_one, real_seed
+        # F1 and G1 stand on the same copies and G1 restarts from F1's profile: F1's row end keeps both, G1's row end (no later user) takes the profile away
+        os.makedirs(os.path.join(keep, "profile"))
+        st.pool.release_except = lambda keys: made.append(("release_except", sorted(keys)))
+        made.clear()
+        st.end_row(folders, by["F1"], [by["G1"]])
+        assert os.path.isdir(keep) and made == [("release_except", sorted(needs.copy_keys(by["G1"])))]
+        st.end_row(folders, by["G1"], [])
+        assert not os.path.exists(keep) and made[-1] == ("release_except", [])
+
+
+@test
+def the_dry_run_makes_one_run_of_every_joint_point_with_tiny_accounts_and_shortened_waits_and_a_capped_run_is_no_failure():
+    """apply_dry: F one first sync and one restart, E2 and G one run, tiny sizes, idle_minutes and cap_after_s from [dry_run]; the dry summary names a capped run as a result"""
+    import io
+    import contextlib
+
+    import memdata
+    from selftests import sample_record
+
+    cfg = memory.load_cfg()
+    dry, small = memory.apply_dry(cfg, memory.select(cfg, None, None))
+    by = {p["id"]: p for p in small}
+    assert (by["F1"]["runs"], by["F1"]["first_runs"], by["F1"]["restart_runs"], by["F1"]["size"]) == (2, 1, 1, "tiny")
+    assert (by["E2"]["runs"], by["E2"]["first_runs"], by["E2"]["idle_minutes"]) == (1, 1, 1) and (by["G3"]["runs"], by["G3"]["first_runs"], by["G3"]["restart_runs"]) == (1, 0, 1) and (by["G7"]["runs"], by["G7"]["first_runs"]) == (1, 1)
+    assert dry["accounts"]["cap_after_s"] == 20 and cfg["accounts"]["cap_after_s"] == 60 and by["H1"]["size"] == "tiny" and by["H5"]["hold_s"] == 150
+    with Tmp() as tmp:
+        path = os.path.join(tmp, "d.jsonl")
+        r = sample_record(point="G1", part="G", outcome="capped", reason="the cap ended it")
+        r["cap"] = {"limit_mb": 4096}
+        memdata.append(path, r)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = memory.print_dry_summary(path)
+        assert code == 0 and out.getvalue().startswith("capped ")
+
+
+@test
+def the_cores_the_card_and_the_kernel_only_run_are_checked_by_the_run_itself():
+    """acctrun.launch asks for the cpuset of 4 cores and pinned_tick fails a run whose process has another list; runone: the renderer check fails a software window and gives the text of a card, the export is wrapped in taskset, the kernel-only run has no sampled value"""
+    import checks
+    import runone
+    from selftests import FakeProc
+
+    with Tmp() as tmp:
+        acctrun, env = acct_env(tmp)
+        fp = FakeProc(os.path.join(tmp, "proc"))
+        os.makedirs(fp.root)
+        fp.add(10, 1, "shale", "shale", kids=(11,))
+        fp.add(11, 10, "helper", "shale-source-matrix")
+        for pid, lst in ((10, "0,2,4,6"), (11, "0,2,4,6")):
+            write(os.path.join(fp.root, str(pid)), "status", f"Name:\tx\nVmHWM:\t5 kB\nCpus_allowed_list:\t{lst}\n")
+        env.fs, env.root_pid, env.cores = __import__("memsample").ProcFS(fp.root), 10, "0,2,4,6"
+        acctrun.pinned_tick(env)
+        write(os.path.join(fp.root, "11"), "status", "Name:\tx\nCpus_allowed_list:\t0-27\n")
+        try:
+            acctrun.pinned_tick(env)
+            raise AssertionError("not pinned")
+        except RuntimeError as e:
+            assert "do not run on exactly the cores 0,2,4,6" in str(e)
+        # the cpuset option of every start of an H1 run
+        env.p = {**env.p, "cpus": 4}
+        env.cores = None
+        real = checks.pick_cores
+        checks.pick_cores = lambda n, root=checks.SYS_CPU: "1,3,5,7"
+        launched = []
+        try:
+            env.plan = {"cli": None, "stacks": [], "stack_args": [], "mounts": [], "env": [], "secrets": [], "config": ""}
+            env.fence = None
+
+            class F:
+                def __init__(self, *a, **k):
+                    self.proc = Proc(None)
+
+                def start(self, options, args, e, log):
+                    launched.append(options)
+                    raise RuntimeError("stop after the options")
+
+            real_fence = acctrun.fence.Fence
+            acctrun.fence.Fence = F
+            env.vault, env.out, env.shale = tmp, tmp, os.path.join(tmp, "bin", "shale")
+            os.makedirs(os.path.join(tmp, "bin"))
+            try:
+                acctrun.launch(env, False, ["--vault", "/vault"], sampled=False)
+            except RuntimeError as e:
+                assert "stop after the options" in str(e)
+            finally:
+                acctrun.fence.Fence = real_fence
+        finally:
+            checks.pick_cores = real
+        assert launched and launched[0][-2:] == ["--cpuset-cpus", "1,3,5,7"]
+        # H4: the card is read from the process; software drawing fails the run
+        real_r = checks.renderer_of
+        env.fs = None
+        checks.renderer_of = lambda fs, pid: ("software drawing: no DRM render node is held open", False)
+        try:
+            runone.check_renderer(env, 10)
+            raise AssertionError("software")
+        except RuntimeError as e:
+            assert "does not draw on the graphics card" in str(e) and "no DRM render node" in str(e)
+        checks.renderer_of = lambda fs, pid: ("graphics card (amdgpu), node renderD128, libraries: libvulkan_radeon", True)
+        try:
+            assert runone.check_renderer(env, 10).startswith("graphics card (amdgpu)")
+        finally:
+            checks.renderer_of = real_r
+        # H5: no sampler, the kernel's peaks once
+        e5 = runone.Env({"point": {**env.p, "kernel_only": True, "hold_s": 0, "driver": "settle"}, "cfg": env.cfg, "run_dir": tmp})
+        e5.fs, e5.proc, e5.rec = __import__("memsample").ProcFS(fp.root), type("P", (), {"pid": 10})(), {"durations": {}}
+        write(os.path.join(fp.root, "11"), "status", "Name:\tx\nVmHWM:\t5 kB\nCpus_allowed_list:\t0,2,4,6\n")
+        real_cs, real_p = runone.check_start, runone.pause
+        runone.check_start, runone.pause = lambda e: None, lambda e, s: None
+        try:
+            runone.read_kernel_only(e5)
+        finally:
+            runone.check_start, runone.pause = real_cs, real_p
+        r = e5.rec
+        assert r["outcome"] == "ok" and r["kernel_only"] is True and r["settled"] is None and r["peak"] is None and "shale" in r["kernel_peaks"] and r["roles"]["shale"] == "Shale"
+
+
+def joint_env(tmp, point_id, run_no=1, keep=None):
+    """An AEnv of a joint point of the table with seeded copies, a vault source with one note and a kept profile when asked."""
+    import acctrun
+
+    cfg = memory.load_cfg()
+    p = next(q for q in cfg["point"] if q["id"] == point_id)
+    src = os.path.join(tmp, "src")
+    os.makedirs(src)
+    write(src, "Note.md", "\n".join(["line"] * 20))
+    __import__("subprocess").run(["git", "init", "-q", src], check=True, env={**drivers.GIT_ENV, "HOME": tmp})  # a vault of a git point is a repository
+    spec = {"point": p, "run_no": run_no, "cfg": cfg, "run_dir": os.path.join(tmp, "run"), "podman": "podman", "token": "rabc", "ui_env": "/x/ui-env.sh", "build": {"version": "0.9.0", "commit": "abc", "profile": "release"},
+            "binary": os.path.join(tmp, "shale"), "addons": None, "tools": {}, "vault_src": src, "series_dir": None, "copies": joint_copies(os.path.join(tmp, "copies"), p["kinds"]), "keep": keep or {}}
+    os.makedirs(os.path.join(tmp, "run"))
+    env = acctrun.AEnv(spec)
+    env.rec = {"disturbances": [], "durations": {}}
+    return acctrun, env
+
+
+@test
+def a_joint_run_folder_has_the_accounts_the_feed_tab_the_merged_keyring_the_bundle_and_a_git_remote_that_is_trusted_as_the_vault_in_the_container():
+    """prepare: a first run starts from an empty profile with the merged keyring and the state file of the feed tab; the CA bundle has every CA; the git remote and its trust (path /vault); a restart copies the kept profile and vault, the book's run keeps its own vault"""
+    import json as js
+
+    with Tmp() as tmp:
+        acctrun, env = joint_env(tmp, "F1")
+        import jointrun
+
+        jointrun.acctrun.install_tools = lambda e: None
+        for k in ("calendar", "forgejo", "mail"):  # the certificates the bundle gets (the checkout's own for these)
+            ca = accounts.ca_file_of(k, env.copies[k], drivers.ROOT)
+            assert ca and ca.startswith(drivers.ROOT)
+        real_ca = accounts.ca_file_of
+        accounts.ca_file_of = lambda kind, copy, root: os.path.join(tmp, f"{kind}-ca.crt") if kind in ("mail", "calendar", "forgejo") else real_ca(kind, copy, root)
+        for k in ("mail", "calendar", "forgejo"):
+            write(tmp, f"{k}-ca.crt", f"-----BEGIN CERTIFICATE-----\n{k}\n-----END CERTIFICATE-----\n")
+        real_token, accounts.forgejo_token = accounts.forgejo_token, lambda port, **k: "fj-token"
+        try:
+            jointrun.prepare(env)
+        finally:
+            accounts.ca_file_of, accounts.forgejo_token = real_ca, real_token
+        st = js.load(open(os.path.join(env.vault, ".shale", "state.json")))
+        assert [t for t in st["tabs"] if "feed" in t] and st["panes"][0]["active"] == 1 and not [t for t in st["tabs"] if t.get("view")]
+        assert os.stat(env.profile).st_mode & 0o777 == 0o700 and open(os.path.join(env.profile, "data", "fake-secrets", "12345")).read() == "masto-secret"
+        bundle = open(env.plan["ca_bundle"]).read()
+        assert all(f"\n{k}\n" in bundle for k in ("mastodon", "mail", "calendar", "forgejo")) and bundle.startswith("-----BEGIN CERTIFICATE-----\nsystem")
+        assert os.path.isdir(os.path.join(env.dir, "remote.git"))
+        trust = os.path.join(env.profile, "data", "shale", "git-trust")
+        assert len(os.listdir(trust)) == 1 and js.load(open(os.path.join(trust, os.listdir(trust)[0])))["path"] == "/vault"
+        assert env.expect == env.plan["parts"]["mastodon"] and env.first_run is True
+        # a restart: the kept profile and vault (G settled), the vault of the point for the book (G5), a new remote for the kept repository
+        keep = os.path.join(tmp, "keep")
+        os.makedirs(os.path.join(keep, "profile", "data"))
+        write(os.path.join(keep, "profile", "data"), "marker", "kept")
+        os.makedirs(os.path.join(keep, "vault"))
+        write(os.path.join(keep, "vault"), "Kept.md", "\n".join(["x"] * 20))
+        __import__("subprocess").run(["git", "init", "-q", os.path.join(keep, "vault")], check=True, env={**drivers.GIT_ENV, "HOME": tmp})
+        for pid, expect_note in (("G1", "Kept.md"), ("G5", "Note.md")):
+            with Tmp() as t2:
+                acctrun2, env2 = joint_env(t2, pid, 1, {"dir": keep, "save": False})
+                accounts.forgejo_token = lambda port, **k: "fj-token"
+                accounts.ca_file_of = lambda kind, copy, root: None if kind != "mastodon" else real_ca(kind, copy, root)
+                try:
+                    jointrun.prepare(env2)
+                finally:
+                    accounts.ca_file_of, accounts.forgejo_token = real_ca, real_token
+                assert env2.first_run is False and os.path.exists(os.path.join(env2.vault, expect_note)) and open(os.path.join(env2.profile, "data", "marker")).read() == "kept"
+                assert not os.path.exists(os.path.join(env2.profile, "data", "fake-secrets"))
+
+
+@test
+def the_joint_work_signs_in_first_finds_the_click_then_starts_sampled_and_ends_by_its_mode():
+    """jointrun.work: a first run signs Matrix in (unsampled), finds the Issues row, starts the sampled window and syncs; a restart does neither of the first; E2 waits idle after the sync; the book is exported only by G5 and G6; a cap that was not reached is in the record"""
+    import jointrun
+    import runone
+
+    steps = []
+    saved = {n: getattr(jointrun, n) for n in ("prepare", "sync_phase", "idle", "run_book", "start_cap")} | {"cli_signin": jointrun.acctrun.cli_signin, "launch": jointrun.acctrun.launch, "locate": jointrun.forgeview.locate, "settle": runone.settle}
+    jointrun.prepare = lambda e: steps.append("prepare")
+    jointrun.acctrun.cli_signin = lambda e: steps.append("signin")
+    jointrun.forgeview.locate = lambda e, first, launch, extra: steps.append(f"locate first={first}") or (1170, 150)
+    jointrun.acctrun.launch = lambda e, first, args, sampled=True, extra=(): steps.append(f"launch first={first} extra={list(extra)}")
+    jointrun.start_cap = lambda e: steps.append("start_cap")
+    jointrun.sync_phase = lambda e, restart, names: steps.append(f"sync restart={restart} {names[0]}") or 7.0
+    jointrun.idle = lambda e, t: steps.append("idle")
+    jointrun.run_book = lambda e: steps.append("book")
+    runone.settle = lambda e, since=None: {"state": "settled", "values": None}
+    jointrun.run_options = lambda e: []
+    try:
+        for pid, run_no, keep, want in (("F1", 1, {}, ["prepare", "signin", "locate first=False", "launch first=False extra=[]", "start_cap", "sync restart=False first-sync"]),
+                                         ("F1", 2, {"dir": "k"}, ["prepare", "locate first=False", "launch first=False extra=[]", "start_cap", "sync restart=True restart"]),
+                                         ("E2", 1, {}, ["prepare", "signin", "locate first=False", "launch first=False extra=[]", "start_cap", "sync restart=False first-sync", "idle"]),
+                                         ("G7", 1, {}, ["prepare", "signin", "locate first=False", "launch first=False extra=[]", "start_cap", "sync restart=False first-sync"]),
+                                         ("G5", 1, {"dir": "k"}, ["prepare", "locate first=False", "launch first=False extra=[]", "start_cap", "sync restart=True restart", "book"])):
+            with Tmp() as tmp:
+                acctrun, env = joint_env(tmp, pid, run_no, keep)
+                env.sampler = FakeSampler(lambda: None)
+                env.sampler.root_alive = lambda: True
+                env.sampler.rows_since = lambda t=None: [{"t": 1.0, "total": 5, "kinds": {"shale": 5}, "cpu": 0.0}]
+                env.cap = FakeCap(None, {"readable": False, "why": "none"}) if env.p.get("cap_mb") else None
+                env.fence = FakeFence(None)
+                env.rec["phases"] = {}
+                steps.clear()
+                jointrun.work(env)
+                assert steps == want, (pid, run_no, steps)
+                assert ("cap" in env.rec) == bool(env.p.get("cap_mb")) and (not env.p.get("cap_mb") or "was not reached" in env.rec["cap"]["outcome"])
+                assert any("One window shows one tab" in n for n in env.rec["notes"]) and any("undecryptable" in n for n in env.rec["notes"])
+    finally:
+        for n in ("prepare", "sync_phase", "idle", "run_book", "start_cap"):
+            setattr(jointrun, n, saved[n])
+        jointrun.acctrun.cli_signin, jointrun.acctrun.launch, jointrun.forgeview.locate, runone.settle = saved["cli_signin"], saved["launch"], saved["locate"], saved["settle"]
+        del jointrun.run_options
+    import importlib
+
+    importlib.reload(jointrun)
+
+
+@test
+def the_idle_stretch_of_e2_is_waited_for_with_the_guards_and_has_its_own_processor_time():
+    """idle: waits idle_minutes (guards looked at), every helper must live to the end, the phase `idle` has the processor time of the stretch only; a helper that is gone fails the run"""
+    import jointrun
+    import runone
+
+    with Tmp() as tmp:
+        acctrun, env = joint_env(tmp, "E2", 1)
+        env.p = {**env.p, "idle_minutes": 0}
+        env.plan = {"parts": {"matrix": {"helper": "helper:matrix"}, "forgejo": {"helper": "helper:forge"}}}
+        env.rec["phases"] = {}
+        kinds = {"helper:matrix", "helper:forge"}
+        env.sampler = type("S", (), {"has_kind": lambda self, k: k in kinds, "run_time": lambda self: 2400.0, "rows_since": lambda self, t=None: [{"t": 2000.0, "total": 1000, "kinds": {"shale": 1000}, "cpu": 0.0, "n": 1, "unreadable": []}], "cpu_since": lambda self, t: {"helper:matrix": {"total_s": 3.0, "max_15min_s": 3.0, "window_15min_filled": True}}})()
+        real_settle, real_shot = runone.settle, runone.shot
+        runone.settle = lambda e, since=None: {"state": "settled", "values": {"total_kb": 1000, "kinds_kb": {"shale": 1000}}, "quiet_at_s": 5.0}
+        runone.shot = lambda e, name: None
+        try:
+            jointrun.idle(env, 100.0)
+            idle = env.rec["phases"]["idle"]
+            assert idle["cpu"]["helper:matrix"]["max_15min_s"] == 3.0 and idle["settled"]["total_kb"] == 1000 and env.rec["durations"]["idle_s"] == 2300.0
+            kinds.discard("helper:forge")
+            try:
+                jointrun.idle(env, 100.0)
+                raise AssertionError("a helper is gone")
+            except RuntimeError as e:
+                assert "no helper:forge process after 0 minutes" in str(e)
+        finally:
+            runone.settle, runone.shot = real_settle, real_shot
+
+
+@test
+def the_charts_have_the_tables_of_the_cap_the_idle_helpers_and_the_checks_and_a_joint_first_sync_shows_its_peak_and_its_restarts_their_settled_value():
+    """charts: G table (what ended, whether Shale lived on, the cgroup's words), E2 table (the busiest 15 and 30 minutes of the idle stretch), H table (renderer, kernel peak, no sampled value for H5); F's first run counts for the peak and its restarts for the settled value; H5 is not a bar"""
+    import charts
+    from selftests import sample_record
+
+    g = sample_record(point="G3", part="G", outcome="capped", reason="the memory cap of 4096 MB ended the run")
+    g.update({"settled": None, "peak": None, "pss_ok": False, "params": {"driver": "acct-joint", "kind": "joint", "kinds": ALL6, "size": "medium", "mode": "capped", "work": "settled", "cap_mb": 4096, "first_runs": 0}})
+    g["cap"] = {"limit_mb": 4096, "ended": [{"kind": "helper:matrix", "at_s": 812.4}], "shale_lived": True, "memory_events": {"max": 9, "oom_kill": 1}, "memory_peak_kb": 4194304, "last_total_kb": 3000000}
+    e2 = sample_record(point="E2", part="E", helpers={"helper:matrix": ("Chat", 1, 3000000)})
+    e2["params"] = {"driver": "acct-joint", "kind": "joint", "kinds": ["matrix"], "size": "large", "mode": "idle", "first_runs": 2}
+    e2["phases"] = {"idle": {"cpu": {"helper:matrix": {"max_15min_s": 12.5, "window_15min_filled": True, "max_30min_s": 20.0, "window_30min_filled": True}}}}
+    h4 = sample_record(point="H4", part="H")
+    h4["machine"]["renderer"] = "graphics card (amdgpu), node renderD128, libraries: libvulkan_radeon"
+    h5 = sample_record(point="H5", part="H")
+    h5.update({"kernel_only": True, "settled": None, "peak": None, "pss_ok": False})
+    f1, f1r = sample_record(point="F1", part="F", run=1), sample_record(point="F1", part="F", run=2)
+    for r in (f1, f1r):
+        r["params"] = {"driver": "acct-joint", "kind": "joint", "kinds": ALL6, "size": "small", "mode": "first-restart", "first_runs": 1}
+    f1["peak"]["total_kb"], f1r["settled"]["total_kb"] = 999999, 888888
+    out = charts.make_all([g, e2, h4, h5, f1, f1r])
+    cap = out["memory-small-computer.md"]
+    assert "| G3 | 1 | 4096 MB | capped | helper:matrix at 812.4 s | yes | max 9, oom_kill 1 | 4,096 MB |" in cap and "the memory cap of 4096 MB ended the run" in cap
+    assert "| matrix | 1 | 12.5 s | 20.0 s | yes |" in out["memory-idle.md"]
+    chk = out["memory-checks.md"]
+    assert "| H4 | 1 | ok |" in chk and "libvulkan_radeon" in chk and "| H5 | 1 | ok |" in chk
+    assert "H5" not in out["memory-settled.md"] and "H5" not in out["memory-peak.md"] and "F1" in out["memory-peak.md"] and "F1" in out["memory-settled.md"]
+    assert "| F1 |" in out["memory-peak.md"] and "977 MB" in out["memory-peak.md"] and "868 MB" in out["memory-settled.md"] and "G3" in out["memory-settled.md"] and "not measured" in out["memory-settled.md"]
+    assert charts.short_of(g["params"]) == "settled 4 GB cap medium" and charts.short_of(e2["params"]) == "Helpers idle large" and charts.short_of(f1["params"]) == "All accounts small"

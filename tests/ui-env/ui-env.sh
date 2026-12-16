@@ -24,6 +24,8 @@
 #       --stack-dir S=DIR        matrix and feeds: the folder of that copy, whose `certs/` hold the CA (DEV-208); default: the stack's own folder
 #       --memory SIZE            cap the container's memory at SIZE (a number and m or g: 4g, 8192m) with the same amount of memory plus swap, so there is no swap; only with a
 #                                `shale-ui-run-mem-` name (the memory harness, DEV-215); the tmpfs of /tmp (512 MB) and the X server count against it
+#       --cpuset-cpus LIST       run the container on these processors only (an affinity, `0,2,4,6` or `0-3`: digits, commas and dashes), not a share of processor time; only with a
+#                                `shale-ui-run-mem-` name (the memory harness, DEV-218)
 #       --shale FILE             the binary (default: $SHALE, else target/release/shale, else target/debug/shale)
 #       --no-display             run the command as it is, without the virtual X display (the self-check uses it)
 #   ui-env.sh check                 prove the fence and the fresh profile in a throw-away container
@@ -50,12 +52,13 @@ profile_dir="" # --profile: a folder on disk for /profile (run_container)
 run_name="shale-ui-run-$$" # --name (DEV-208)
 labels=()                  # --label
 memory_cap=""              # --memory (DEV-215)
+cpuset=""                  # --cpuset-cpus (DEV-218)
 declare -A proj_override dir_override # --stack-project, --stack-dir (DEV-208)
 # the stacks `stack_info` knows (DEV-085, DEV-173)
 STACKS="mail caldav forgejo paperless zammad xwiki matrix feeds"
 
 die() { echo "ui-env: $*" >&2; exit 1; }
-usage() { sed -n '2,35p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '2,37p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 
 # the base image for the CPU of the host: the Containerfile pins one per CPU by digest
 base_arg() {
@@ -261,6 +264,8 @@ run_container() {
     # the memory cap (DEV-215): the same amount of memory + swap is no swap at all
     local memory_args=()
     if [ -n "$memory_cap" ]; then memory_args=(--memory "$memory_cap" --memory-swap "$memory_cap"); fi
+    # the processors (DEV-218): a cpuset is an affinity of every process of the container, whatever its own `taskset` says
+    if [ -n "$cpuset" ]; then memory_args+=(--cpuset-cpus "$cpuset"); fi
     # shellcheck disable=SC2054 # the commas are in the mount options
     local args=(run --rm --pull=never
         --name "$run_name"
@@ -333,6 +338,12 @@ use_memory() {
     memory_cap=$1
 }
 
+# --cpuset-cpus LIST (DEV-218): digits, commas and dashes, and only for the memory harness's own containers
+use_cpuset() {
+    [[ $1 =~ ^[0-9]+([,-][0-9]+)*$ ]] || die "run: --cpuset-cpus $1 is not a list of processors (0,2,4,6 or 0-3)"
+    cpuset=$1
+}
+
 use_stack_project() {
     local stack=${1%%=*} project=${1#*=}
     stack_info_default "$stack" > /dev/null || die "run: --stack-project: unknown stack '$stack' (known: $STACKS)"
@@ -373,6 +384,7 @@ do_run() {
             --name) use_name "${2:?--name needs a name}"; shift 2 ;;
             --label) use_label "${2:?--label needs KEY=VALUE}"; shift 2 ;;
             --memory) use_memory "${2:?--memory needs a size}"; shift 2 ;;
+            --cpuset-cpus) use_cpuset "${2:?--cpuset-cpus needs a list}"; shift 2 ;;
             --stack-project) use_stack_project "${2:?--stack-project needs STACK=PROJECT}"; shift 2 ;;
             --stack-dir) use_stack_dir "${2:?--stack-dir needs STACK=DIR}"; shift 2 ;;
             --shale) shale=${2:?--shale needs a file}; shift 2 ;;
@@ -382,7 +394,7 @@ do_run() {
         esac
     done
     [ $# -gt 0 ] || die "run: nothing to run; give the arguments of shale after --"
-    case $run_name in shale-ui-run-mem-*) ;; *) [ -z "$memory_cap" ] || die "run: --memory is for the memory harness's containers only (--name shale-ui-run-mem-…)" ;; esac
+    case $run_name in shale-ui-run-mem-*) ;; *) [ -z "$memory_cap" ] || die "run: --memory is for the memory harness's containers only (--name shale-ui-run-mem-…)"; [ -z "$cpuset" ] || die "run: --cpuset-cpus is for the memory harness's containers only (--name shale-ui-run-mem-…)" ;; esac
     # a --mount source is the part before the first colon
     local m i=0
     while [ $i -lt ${#mounts[@]} ]; do

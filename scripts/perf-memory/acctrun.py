@@ -22,6 +22,7 @@ import subprocess
 import time
 
 import accounts
+import checks
 import drivers
 import fence
 import forgeview
@@ -31,7 +32,7 @@ import runenv
 import runone
 import stacks
 import syncwatch
-from runone import GuardStop, LongerThan, settle, tick
+from runone import CapEnded, GuardStop, LongerThan, settle, tick
 
 PLACE = "podman"
 
@@ -52,6 +53,8 @@ class AEnv(runone.Env):
         self.keep = spec.get("keep") or {}
         self.expect = {}
         self.forge_place = None
+        self.copies, self.cap, self.on_tick, self.done_at = spec.get("copies"), None, None, {}
+        self.cores = self.root_pid = None
 
 
 # ---------------------------------------------------------------- the run folder
@@ -72,14 +75,19 @@ def prepare(env):
         first = drivers.pick_open_note(env.vault) if p["kind"] != "xwiki" else None
         if first:
             drivers.write_state(env.vault, [first], active=1 if env.plan["feeds"] or env.plan["views"] else 0, feeds=env.plan["feeds"], views=env.plan["views"])
-    os.makedirs(env.out, exist_ok=True)
-    env.shale = drivers.install_bin(env.dir, spec["binary"], spec["addons"], p)
-    xr = os.path.join(env.dir, "xrig")
-    os.makedirs(xr)
-    shutil.copy(drivers.measure.build_xrig(), os.path.join(xr, "xrig"))
+    install_tools(env)
     env.expect = env.plan["expect"]
     if env.expect["sign"] in syncwatch.COUNTED and env.expect["count"] <= 0:
         raise RuntimeError(f"the expected count of the {env.p['kind']} sync is {env.expect['count']}: a run that expects nothing would measure nothing, so it is not started")
+
+
+def install_tools(env):
+    """The output folder, the program with its helpers (a copy beside which a shipped helper is found) and xrig."""
+    os.makedirs(env.out, exist_ok=True)
+    env.shale = drivers.install_bin(env.dir, env.spec["binary"], env.spec["addons"], env.p)
+    xr = os.path.join(env.dir, "xrig")
+    os.makedirs(xr)
+    shutil.copy(drivers.measure.build_xrig(), os.path.join(xr, "xrig"))
 
 
 def seed_files(env):
@@ -131,6 +139,9 @@ def launch(env, first, args, sampled=True, extra=()):
     env.fence = fence.Fence(env.spec["ui_env"], env.podman, env.run, token, env.profile, env.spec.get("popen") or subprocess.Popen)
     env.fences.append(env.fence)
     shale_args = ["sh", "-c", f"sleep {env.acct['cli_pre_s']}; exec shale {shlex.join(args)}"] if env.plan["cli"] else args
+    if env.p.get("cpus"):  # H1: the container is held to 4 separate performance cores by a cpuset (an affinity, DEV-218), also for the starts that are not sampled
+        env.cores = env.cores or checks.pick_cores(env.p["cpus"])
+        extra = list(extra) + ["--cpuset-cpus", env.cores]
     env.fence.start(options(env, first) + list(extra), shale_args, harness_env(), os.path.join(env.dir, f"ui-env-{token[-4:]}.log"))
     env.reg.add(env.fence.proc, "infra")
     env.fence.wait_running(env.g["start_timeout_s"])
@@ -139,9 +150,22 @@ def launch(env, first, args, sampled=True, extra=()):
     if sampled:
         init, init_start = env.fence.init_key(env.fs)
         env.sampler = memsample.Sampler([pid], fence.PROFILE, env.cfg["sampler"], harness_pid=os.getpid(), members_file=os.path.join(env.dir, "members.json"),
-                                        root_check=memsample.container_root_check(init, init_start), home_ok=lambda h: h == fence.HOME_IN or h.startswith(fence.PROFILE + "/"), fs=env.fs)
+                                        root_check=memsample.container_root_check(init, init_start, by_cgroup=env.p.get("work") == "book"), home_ok=lambda h: h == fence.HOME_IN or h.startswith(fence.PROFILE + "/"), fs=env.fs)
         env.sampler.start()
+        env.root_pid = pid
+        if env.cores:
+            env.rec.setdefault("notes", []).append(f"run on 4 cores by affinity (a cpuset of the container, the list {env.cores}: separate performance cores); `Cpus_allowed_list` of Shale and of every process below it is checked at every look of the run, "
+                                                   "a different one fails the run; the limit of EXT-368 counts online cores, which an affinity does not change")
+            env.on_tick = pinned_tick
     return pid
+
+
+def pinned_tick(env):
+    """H1: every process of Shale's tree must run on exactly the cores that were asked for; a failure ends the run (`checks.CheckFailed` becomes the reason)."""
+    try:
+        checks.check_affinity(env.fs, [env.root_pid], env.cores)
+    except checks.CheckFailed as e:
+        raise RuntimeError(str(e)) from e
 
 
 def wait_window(env):
@@ -205,7 +229,7 @@ def data_dir(env):
     return os.path.join(env.profile, "data")
 
 
-def observe(env, watch, expect, kind, since):
+def observe(env, watch, expect, kind, since, tag=""):
     """One look at the sign of one kind: feeds `watch` with the processor time of the tree, the store and the count, reads the server's log for a kind that has no store and
     returns the distinct pages of the list requests seen (the record gets the number of requests, of pages and the last page)."""
     rows = env.sampler.rows_since()
@@ -217,10 +241,10 @@ def observe(env, watch, expect, kind, since):
     if expect["sign"] == "server-log":
         hits, pages = syncwatch.log_seen(env.run, env.podman, expect["project"], expect["service"], since, expect["patterns"], expect.get("pages_of"))
         watch.proof = all(n >= 1 for n in hits.values())
-        d = env.rec["durations"]
-        d["requests_seen"] = sum(hits.values())
+        d, suffix = env.rec["durations"], ("_" + tag if tag else "")
+        d["requests_seen" + suffix] = sum(hits.values())
         if expect.get("pages_of"):
-            d["pages_seen"], d["last_page"] = len(pages), max(pages, default=0)
+            d["pages_seen" + suffix], d["last_page" + suffix] = len(pages), max(pages, default=0)
     return count, pages
 
 
@@ -396,6 +420,10 @@ ENCRYPTED_NOTE = ("the encrypted half of the rooms is listed but its messages ar
 
 
 def work(env):
+    if env.p["driver"] == "acct-joint":
+        import jointrun  # several accounts in one profile (DEV-216)
+
+        return jointrun.work(env)
     if env.p["kind"] == "matrix" and env.p["driver"] == "acct-sync":
         env.rec.setdefault("notes", []).append("Matrix: the sign-in was made before the sampled start by `shale matrix-signin` (it syncs no room), no room is opened: this is the memory of the first sync with the room list; " + ENCRYPTED_NOTE)
     prepare(env)
@@ -437,6 +465,10 @@ def execute(spec):
     except LongerThan:
         env.rec["outcome"], env.rec["reason"] = "longer-than", f"longer than {env.cfg['run']['stop_s']} s"
         env.rec["longer_than_s"] = env.cfg["run"]["stop_s"]
+    except CapEnded as e:  # the memory cap ended a process: a result (DEV-217)
+        import jointrun
+
+        jointrun.cap_result(env, e)
     except (fence.FenceError, memsample.Refused, RuntimeError, OSError) as e:
         env.rec["outcome"], env.rec["reason"] = "failed", memdata.scrub(f"{type(e).__name__}: {e}")[:300]
     finally:

@@ -240,16 +240,17 @@ class Stacks:
                     raise StackFailed(f"`matrix-env.sh e2ee` failed (exit {rc}): {(err.strip().splitlines() or ['no message'])[-1][:200]}")
         return result
 
-    def ensure(self, kind, size, now, limit_s, extra=(), tag=None):
-        """The copy of `kind` and `size`, made and seeded (a second call returns the same one; a seeding that failed is not tried again in this stage).
+    def ensure(self, kind, size, now, limit_s, extra=(), tag=None, keep=()):
+        """The copy of `kind` and `size`, made and seeded (a second call returns the same one; a seeding that failed is not tried again in this stage). The copies that are not this one
+        and not in `keep` (keys `(kind, size, extra)`) are taken away first: a copy of the same kind and another size never stands beside it (their host names would be the same).
         Raises `StackSkipped` or `StackFailed`; a failed copy is taken away again at once."""
         key = (kind, size, tuple(extra))
+        self.release_except({key, *keep})
         if key in self.copies:
             return self.copies[key]
         if key in self.failed:
             raise StackFailed(self.failed[key])
         self.check(kind, size)
-        self.release_all()  # one copy at a time
         outer = self.folders.make()
         folder = data_dir(kind, outer)
         copy = {"kind": kind, "size": size, "dir": folder, "outer": outer, "project": project_of(kind, size) if KINDS[kind]["stack"] else None,
@@ -268,6 +269,20 @@ class Stacks:
             self.release(copy)
             raise
         return copy
+
+    def ensure_many(self, wanted, now, limits, tag=None):
+        """The copies of several kinds at once (a joint run: `wanted` is [(kind, size, extra)], `limits` {kind: seconds of seeding}); {kind: copy}. They stand side by side, so the
+        servers are all up while the run goes on; one that cannot be made raises its `StackSkipped` or `StackFailed` and the point is not run (the others stay for the next point)."""
+        keys = {(k, sz, tuple(ex)) for k, sz, ex in wanted}
+        for kind, size, extra in wanted:
+            self.ensure(kind, size, now, limits[kind], extra, tag, keep=keys)
+        return {k: self.copies[(k, sz, tuple(ex))] for k, sz, ex in wanted}
+
+    def release_except(self, keys):
+        """Takes away every copy whose key is not in `keys` (the copy of the next point is kept, so it is not seeded twice)."""
+        for copy in list(self.copies.values()):
+            if copy["key"] not in keys:
+                self.release(copy)
 
     # ---- taking a copy away
     def release(self, copy):

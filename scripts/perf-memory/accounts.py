@@ -171,6 +171,7 @@ def plan(kind, copy, p, run, secrets_dir, token_of=None):
         # inside the fence the server is `localhost:18190` whatever the port of the copy, because ui-env forwards that port to `xwiki:8080`
         secrets.append(f"shale-addon/xwiki|push|password|{XWIKI_PASSWORD}")
         out["expect"] = {"sign": "cli-rest", "count": int(seed.get("counts", {}).get("pages", 0)), "port": copy.get("port"), "space": "MemorySeed"}
+    out["blocks"] = cfg
     out["config"] = "".join(["enabled_addons = " + lit(out["addons"]) + "\n\n" if out["addons"] else ""] + cfg)
     out["secrets"], out["env"], out["mounts"], out["stacks"] = secrets, env, mounts, stacks
     if copy.get("project") and stacks:
@@ -242,3 +243,68 @@ def matrix_room(copy, name, opener=urllib.request.urlopen):
         except OSError:
             continue
     raise ValueError(f"anna is in no room called {name}")
+
+
+# ---------------------------------------------------------------- several accounts in one profile (E2, F, G; DEV-216)
+
+CA_BUNDLE = "/etc/ssl/certs/ca-certificates.crt"  # one file in the container that holds every CA of the run: the helpers read it, and so does Shale through SSL_CERT_FILE
+JOINT_ORDER = ("mail", "matrix", "mastodon", "calendar", "zammad", "forgejo")
+
+
+CHECKOUT_CA = {"mail": "tests/mail-env/certs/ca.crt", "calendar": "tests/caldav-env/certs/ca.crt", "forgejo": "tests/forgejo-env/certs/ca.crt"}
+
+
+def ca_file_of(kind, copy, root):
+    """The CA file of a stack's copy on the host (None: the stack speaks plain http): the checkout's own for mail, CalDAV and Forgejo, the copy's `certs/` for Matrix and Mastodon."""
+    if kind in ("matrix", "mastodon"):
+        return os.path.join(copy["dir"], "certs", "ca.crt")
+    return os.path.join(root, CHECKOUT_CA[kind]) if kind in CHECKOUT_CA else None
+
+
+def append_cas(bundle, ca_files):
+    """Adds the certificates of `ca_files` to the bundle of the Matrix copy (`<copy>/certs/ca-bundle.crt`, a file of our own copy: ui-env mounts it over the system bundle for
+    the matrix stack, and only one file can be mounted there). A certificate that is in the bundle already is not added again. Returns how many were added."""
+    with open(bundle, encoding="utf-8") as f:
+        text = f.read()
+    added = 0
+    for path in ca_files:
+        with open(path, encoding="utf-8") as f:
+            pem = f.read().strip()
+        if pem and pem not in text:
+            text = text.rstrip("\n") + "\n" + pem + "\n"
+            added += 1
+    if added:
+        tmp = bundle + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(text)
+        os.replace(tmp, bundle)
+    return added
+
+
+def plan_joint(kinds, copies, p, run, secrets_dir, extra_addons=(), root=None, token_of=None):
+    """What one run with several accounts needs: the plans of the kinds, merged. One settings file (`enabled_addons` of the helpers of the accounts and of the switched-on add-ons that
+    have no account here, then every block), one secrets file, the stacks and their copies, one CA bundle (the Matrix copy's, with the others' certificates added: `ca_bundle` is
+    its place and `ca_files` the certificates to add) in place of one `SSL_CERT_FILE` and one CA mount for each stack, the keyring of Mastodon's copy merged into the profile
+    (`fake_secrets`) instead of `FAKE_SECRET_DIR` (which would hide the other accounts' secrets), and per kind its expectation and workload. `ValueError` when Matrix is not
+    among the kinds (its bundle is the one that ui-env mounts) or a kind is not known."""
+    import drivers
+
+    root = root or drivers.ROOT
+    if "matrix" not in kinds:
+        raise ValueError("a joint run needs the Matrix copy: its CA bundle is the one that ui-env mounts over the system's, and the other certificates are added to it")
+    subs = {k: plan(k, copies[k], p, run, secrets_dir, token_of) for k in JOINT_ORDER if k in kinds}
+    if set(kinds) - set(subs):
+        raise ValueError("a joint run knows the kinds " + ", ".join(JOINT_ORDER))
+    addons = sorted({a for sp in subs.values() for a in sp["addons"]} | set(extra_addons))
+    out = {"kind": "joint", "cli": None, "kinds": list(subs), "parts": {k: sp["expect"] for k, sp in subs.items()}, "workloads": {k: sp["workload"] for k, sp in subs.items()},
+           "addons": addons, "feeds": [f for sp in subs.values() for f in sp["feeds"]], "views": [], "workload": "joint", "expect": {"sign": "joint", "count": 1}, "address": subs["matrix"].get("address")}
+    out["config"] = "enabled_addons = " + lit(addons) + "\n\n" + "".join(b for sp in subs.values() for b in sp["blocks"])
+    out["secrets"] = [x for sp in subs.values() for x in sp["secrets"]]
+    out["env"] = [f"SSL_CERT_FILE={CA_BUNDLE}"] + [e for sp in subs.values() for e in sp["env"] if not e.startswith(("SSL_CERT_FILE=", "FAKE_SECRET_DIR="))]
+    out["mounts"] = [m for sp in subs.values() for m in sp["mounts"] if m[1] not in (CA_BUNDLE, "/fake-secrets")]
+    out["stacks"] = [st for sp in subs.values() for st in sp["stacks"]]
+    out["stack_args"] = [a for sp in subs.values() for a in sp["stack_args"]]
+    out["fake_secrets"] = os.path.join(copies["mastodon"]["dir"], "out", "fake-secrets") if "mastodon" in subs else None
+    out["ca_bundle"] = os.path.join(copies["matrix"]["dir"], "certs", "ca-bundle.crt")
+    out["ca_files"] = [f for k in subs if k != "matrix" for f in [ca_file_of(k, copies[k], root)] if f]
+    return out

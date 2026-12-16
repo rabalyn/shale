@@ -151,6 +151,20 @@ class ProcFS:
                 return item[5:]
         return None
 
+    def fd_links(self, pid):
+        """Where the open files of the process point (`/dev/dri/renderD128`, a path or `socket:[n]`); empty when they cannot be read."""
+        out = []
+        try:
+            names = os.listdir(f"{self.root}/{pid}/fd")
+        except OSError:
+            return out
+        for n in names:
+            try:
+                out.append(os.readlink(f"{self.root}/{pid}/fd/{n}"))
+            except OSError:
+                pass
+        return out
+
     def children(self, pid):
         out = []
         try:
@@ -219,7 +233,13 @@ def check_root(fs, pid, harness_pid, home_dir):
     return (pid, st["start"])
 
 
-def container_root_check(init_pid, init_start, home="/profile/home", program="shale"):
+def cgroup_of(fs, pid):
+    """The cgroup path of a process (`0::/…` of its `cgroup` file); None when it cannot be read."""
+    text, _ = fs.read(pid, "cgroup")
+    return next((line[3:] for line in (text or "").splitlines() if line.startswith("0::")), None)
+
+
+def container_root_check(init_pid, init_start, home="/profile/home", program="shale", by_cgroup=False):
     """The second form of proof (DEV-209), for a program in a container that the harness made itself: the processes of a container are children of
     conmon, not of the harness. The harness gave the container a name and a label of its own, `podman inspect` gave the first pid (`init_pid`, and
     its start time `init_start` so a reused pid is not taken for it), and a root is accepted only when it descends from that pid, runs the program
@@ -232,7 +252,9 @@ def container_root_check(init_pid, init_start, home="/profile/home", program="sh
         init, _ = fs.stat(init_pid)
         if init is None or init["start"] != init_start:
             raise Refused(f"the first process of the container (pid {init_pid}) is gone or is another process now: {pid} is not read")
-        if not descends_from(fs, pid, init_pid):
+        # `by_cgroup`: a program that `podman exec` started (the book of G5 and G6) is no child of the first process but lies in the same cgroup
+        cg_init, cg = (cgroup_of(fs, init_pid), cgroup_of(fs, pid)) if by_cgroup else (None, None)
+        if not descends_from(fs, pid, init_pid) and not (cg_init and cg and (cg == cg_init or cg.startswith(cg_init.rstrip("/") + "/"))):
             raise Refused(f"process {pid} is not below the first process of our container: it is not read")
         if fs.exe_name(pid) != program:
             raise Refused(f"process {pid} is not the program `{program}` of the container: it is not read")
@@ -548,6 +570,30 @@ class Sampler(threading.Thread):
                 k["vmhwm_kb"], k["vmpeak_kb"], k["vmsize_max_kb"], k["procs"] = max(k["vmhwm_kb"], m.vmhwm), max(k["vmpeak_kb"], m.vmpeak), max(k["vmsize_max_kb"], m.vmsize_max), k["procs"] + 1
             return {"pss_ok": not self.problems and all(r["total"] is not None for r in self.series) and bool(self.series), "problems": dict(sorted(self.problems.items())), "skipped": sorted(set(self.skipped.values())),
                     "duration_s": round(t_end, 1), "samples": len(self.series), "settled": find_settled(self.series, self.p, final=final_settled), "peak": peak_of(self.series), "kernel_peaks": dict(sorted(kernel.items())), "cpu": cpu}
+
+    def cpu_since(self, t_from):
+        """Per kind the processor time and the most in any window of `cpu_windows_min`, counted from `t_from` (seconds of the run) on: the time before it is taken off, so a quiet
+        stretch after a busy one (E2: connected with nothing new) is its own number. A window longer than the stretch gives the total of the stretch and `filled` false."""
+        with self.lock:
+            ms = list(self.members.values())
+            t_end = (self.t_last or 0.0) - (self.t_first or 0.0)
+            cut = []
+            for m in ms:
+                pts = [(t - self.t_first, v) for t, v in m.cpu]
+                base = interp(pts, t_from) if pts else 0.0
+                cut.append(_Shifted(m, [(t_from, 0.0)] + [(t, v - base) for t, v in pts if t > t_from]))
+            return cpu_summary(cut, self.p["cpu_windows_min"], t_end)
+
+    def ended_since(self, t_from):
+        """[(kind, seconds of the run it was last seen)] of the processes that ended after `t_from` (seconds of the run): who is gone, and when."""
+        with self.lock:
+            return sorted(((m.kind, round(m.last - self.t_first, 1)) for m in self.members.values() if m.ended and m.last - self.t_first >= t_from), key=lambda x: x[1])
+
+    def root_alive(self):
+        """Whether the first root process still lives (a start time that is the same one as when it was admitted)."""
+        with self.lock:
+            m = self.members.get(self.roots[0]) if self.roots else None
+            return m is not None and not m.ended
 
     def write_series(self, path):
         """The time series, one JSON line per PSS sample: for the run folder or `--series DIR`, never for the repository."""

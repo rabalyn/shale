@@ -171,7 +171,11 @@ class Watch:
         self.hist, self.count, self.last_growth = [], None, None
         # `server-log`: there is no store on disk to grow (the forge helper's cache is in memory, the calendar's events are not cached), so the end is: the server's log shows the
         # requests the kind must have made (`proof`), then the processors quiet. Without a proof after `proof_wait_s` the state is `nothing`, not two hours of waiting.
-        self.proof, self.proof_wait_s = False, proof_wait_s
+        self.proof, self.proof_wait_s, self.armed_at = False, proof_wait_s, None
+
+    def arm(self, t):
+        """The time the wait for the proof counts from (a list that is opened later than the start of the run: the forge of a joint run is clicked after the feed was scrolled)."""
+        self.armed_at = t
 
     def feed(self, t, cpu_s, nbytes, count=None):
         self.hist.append((t, cpu_s, nbytes))
@@ -208,7 +212,8 @@ class Watch:
         """`done`, `going`, `stuck` or `nothing` (a count that has not grown for `stuck_s` seconds and is short of the expected number)."""
         if self.expect["sign"] == "server-log":
             if not self.proof:
-                return "nothing" if self.proof_wait_s is not None and self.hist and self.hist[-1][0] - self.hist[0][0] >= self.proof_wait_s else "going"
+                start = self.hist[0][0] if self.armed_at is None and self.hist else self.armed_at
+                return "nothing" if self.proof_wait_s is not None and self.hist and start is not None and self.hist[-1][0] - start >= self.proof_wait_s else "going"
             return "done" if self.quiet() else "going"
         frac = self.reached()
         if frac is not None:

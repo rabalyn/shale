@@ -16,14 +16,16 @@ import re
 import socket
 
 SCHEMA = 1
-OUTCOMES = ("ok", "did-not-settle", "longer-than", "failed", "skipped")
+# `capped`: a process of a run under a memory cap was ended by the cap (DEV-217): a result, not a failed run
+OUTCOMES = ("ok", "did-not-settle", "longer-than", "failed", "skipped", "capped")
 ROLES = ("Shale", "Chat", "Source", "Importer", "Sink", "Engine", "Other helper", "program")
 TOP = {
     "schema": int, "point": str, "part": str, "stage": int, "run": int, "title": str, "params": dict, "shale": dict, "machine": dict, "date": str,
     "outcome": str, "reason": str, "pss_ok": bool, "settled": (dict, type(None)), "peak": (dict, type(None)), "kernel_peaks": dict, "cpu": dict,
     "roles": dict, "profile_disk": dict, "durations": dict, "disturbances": list,
 }
-OPTIONAL = {"phases": dict, "longer_than_s": (int, float), "attempt": dict, "harness": dict, "notes": list}
+# `cap`: the memory cap of a G point and what the kernel said (DEV-217); `kernel_only`: a run without a sampler, only the kernel's peaks at the end (H5, DEV-219)
+OPTIONAL = {"phases": dict, "longer_than_s": (int, float), "attempt": dict, "harness": dict, "notes": list, "cap": dict, "kernel_only": bool}
 SHALE_KEYS = ("version", "commit", "profile")
 MACHINE_KEYS = ("cpu", "cores", "memory_kb", "kernel", "renderer")
 # an absolute path in a text: a slash that starts the text or follows a space, a quote, `=`, `(` or `:` and is followed by a name; `~/`; a drive
@@ -105,9 +107,14 @@ def validate(rec, words=None):
         problems.append("outcome longer-than needs longer_than_s")
     problems += [f"shale.{k}: missing" for k in SHALE_KEYS if not isinstance(rec["shale"].get(k), str)]
     problems += [f"machine.{k}: missing" for k in MACHINE_KEYS if k not in rec["machine"]]
-    if rec["outcome"] == "ok":
+    if rec["outcome"] == "ok" and rec.get("kernel_only"):
+        if not rec["kernel_peaks"] or rec["settled"] is not None or rec["peak"] is not None:
+            problems.append("a kernel-only ok run needs the kernel's peaks and has no sampled value")
+    elif rec["outcome"] == "ok":
         if not rec["pss_ok"] or rec["settled"] is None or rec["peak"] is None:
             problems.append("an ok run needs readable PSS, a settled value and a peak")
+    if rec["outcome"] == "capped" and not isinstance(rec.get("cap"), dict):
+        problems.append("outcome capped needs the cap block")
     for name in ("settled", "peak"):
         if rec[name] is not None:
             check_values(rec[name], name, problems)

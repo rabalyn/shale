@@ -70,6 +70,12 @@ bad=0
 for v in 4 4gb 0g -4g 4.5g '4g;ls' '$(id)' g 99999999m; do ui --name shale-ui-run-mem-ab12 --memory "$v" > /dev/null 2> "$TMP/err"; { [ $? -ne 0 ] && grep -q 'not a plain size' "$TMP/err"; } || bad=1; done
 ok $bad "a size that is not a number and m or g is refused"
 ui --memory 4g > /dev/null 2> "$TMP/err"; [ $? -ne 0 ] && grep -q "is for the memory harness's containers only" "$TMP/err"; ok $? "a name that is not ours may not cap the memory"
+# --cpuset-cpus of ui-env.sh (DEV-218): an affinity by a list of processors, for the harness's own names only
+ui --name shale-ui-run-mem-ab12 --cpuset-cpus 0,2,4,6 > "$TMP/o.txt" 2> /dev/null; grep -qx -- '--cpuset-cpus' "$TMP/o.txt" && grep -qx -- '0,2,4,6' "$TMP/o.txt"; ok $? "--cpuset-cpus passes the list of processors"
+bad=0
+for v in a '0;ls' '0,' -1 '0-' '$(id)'; do ui --name shale-ui-run-mem-ab12 --cpuset-cpus "$v" > /dev/null 2> /dev/null; [ $? -ne 0 ] || bad=1; done
+ok $bad "a list that is not digits, commas and dashes is refused"
+ui --cpuset-cpus 0-3 > /dev/null 2> "$TMP/err"; [ $? -ne 0 ] && grep -q "is for the memory harness's containers only" "$TMP/err"; ok $? "a name that is not ours may not pick processors"
 bash "$UI" image-tag 2> /dev/null | grep -q '^localhost/shale-ui-env:[0-9a-f]\{12\}$'; ok $? "image-tag prints the tag and builds nothing"
 
 # the XWiki stack's copy (DEV-213): the refusals happen before anything is started

@@ -10,6 +10,7 @@ import os
 import subprocess
 import time
 
+import checks
 import drivers
 import guards
 import memdata
@@ -33,6 +34,14 @@ class LongerThan(Exception):
     """The work did not end within the stop time."""
 
 
+class CapEnded(Exception):
+    """The memory cap of the container ended a process (or the container): a result of a capped point (DEV-217), with what was seen."""
+
+    def __init__(self, why):
+        super().__init__(why)
+        self.why = why
+
+
 class Env:
     """Everything one run holds."""
 
@@ -42,6 +51,7 @@ class Env:
         self.vault = self.shale = self.app_env = None
         self.last_check, self.guard, self.t0 = 0.0, None, time.monotonic()
         self.first, self.after = {"state": "none", "values": None}, None
+        self.cores = self.proc = self.fs = None
         self.g = self.cfg["guards"]
 
 
@@ -64,6 +74,9 @@ def skeleton(spec):
 
 def tick(env):
     """About every `guard_poll_s`: a build that starts is a disturbance; disk or memory trouble raises `GuardStop`."""
+    hook = getattr(env, "on_tick", None)
+    if hook:
+        hook(env)  # a capped or pinned run looks at its cgroup and its processes at every look, and may end the run
     now = time.monotonic()
     if now - env.last_check < env.g["guard_poll_s"]:
         return
@@ -131,17 +144,24 @@ def start(env):
     drivers.write_profile(env.dir, p)
     env.shale = drivers.install_bin(env.dir, spec["binary"], spec["addons"], p)
     w, h = (int(x) for x in env.cfg["run"]["display"].split("x"))
-    env.rig = measure.Rig("xvfb", env.dir, cores=None, net=False, geometry=(w, h))
+    env.fs = memsample.ProcFS()
+    env.cores = checks.pick_cores(p["cpus"]) if p.get("cpus") else None  # H2, H3: 4 separate performance cores by `taskset -c` (an affinity, not a quota)
+    kwin = p.get("display") == "kwin"  # H4: a window of kwin_wayland --virtual --xwayland of its own, as scripts/perf-window makes it, drawn by the card
+    env.rig = measure.Rig("kwin" if kwin else "xvfb", env.dir, cores=env.cores, net=False, geometry=(w, h))
     env.reg = Registry(memsample.ProcFS())
-    env.rig.start_display()  # no session bus: the rig starts one only when asked, and this harness never asks
+    if kwin:
+        env.rig.start_bus()  # its own private bus below the run folder (the owner's session bus is never used)
+    env.rig.start_display()  # no session bus for Xvfb: the rig starts one only when asked
     for pr, _ in env.rig.procs:
         env.reg.add(pr, "infra")
     dirs = [d for d in (drivers.find_tool(n, spec["tools"]) for n in p.get("needs", []) if n not in drivers.ADDON_POINTS) if d]
     env.app_env = env.rig.app_env({"PATH": drivers.tool_path(dirs)})
-    proc = env.rig.spawn([env.shale, "--vault", env.vault], env.app_env, "shale")
+    proc = env.rig.spawn(env.rig.wrap([env.shale, "--vault", env.vault]), env.app_env, "shale")
     env.reg.add(proc, "root")
-    env.sampler = memsample.Sampler([proc.pid], env.dir, env.cfg["sampler"], harness_pid=os.getpid(), orphans_of=os.getpid(), ignore=env.reg.infra_pids, members_file=os.path.join(env.dir, "members.json"))
-    env.sampler.start()
+    env.proc = proc
+    if not p.get("kernel_only"):  # H5 has no sampler: the kernel's peaks are read once at the end
+        env.sampler = memsample.Sampler([proc.pid], env.dir, env.cfg["sampler"], harness_pid=os.getpid(), orphans_of=os.getpid(), ignore=env.reg.infra_pids, members_file=os.path.join(env.dir, "members.json"))
+        env.sampler.start()
     env.win = drivers.Window(env.rig, proc.pid, env.dir, env.reg)
     t = time.monotonic()
     try:
@@ -149,8 +169,21 @@ def start(env):
     except (subprocess.SubprocessError, OSError) as e:
         raise RuntimeError(f"the Shale window did not appear within {env.g['start_timeout_s']} s ({type(e).__name__})") from e
     env.rec["durations"]["start_s"] = round(time.monotonic() - t, 1)
+    if env.cores:
+        env.rec.setdefault("notes", []).append(f"run on 4 cores by affinity (taskset, the list {env.cores}: separate performance cores); {checks.check_affinity(env.fs, [proc.pid], env.cores)} process(es) checked at the start, "
+                                               "and every process below Shale and the export about every second during the export; the limit of EXT-368 counts online cores, which an affinity does not change")
+    if kwin:
+        env.rec["machine"]["renderer"] = check_renderer(env, proc.pid)
     if p["driver"] == "tabs":
         env.win.next_tab(len(env.expect["files"]) - 1)  # every restored tab is shown once, so its note is loaded and drawn
+
+
+def check_renderer(env, pid):
+    """H4: what Shale draws with, read from the process (a DRM render node held open, no software driver mapped); the run is `failed` when it is still software drawing. The text for the record."""
+    text, hardware = checks.renderer_of(env.fs, pid)
+    if not hardware:
+        raise RuntimeError(f"the window does not draw on the graphics card: {text}")
+    return text
 
 
 def shot(env, name):
@@ -212,6 +245,8 @@ def work_tabs(env):
 
 def work_export(env):
     cmd = drivers.export_command(env.shale, env.vault, env.p, os.path.join(env.dir, "out"))
+    if env.cores:
+        cmd = ["taskset", "-c", env.cores] + cmd
     os.makedirs(os.path.join(env.dir, "out"), exist_ok=True)
     log = os.path.join(env.dir, "export.log")
     with open(log, "wb") as out:
@@ -223,6 +258,11 @@ def work_export(env):
         if time.monotonic() > end:
             raise LongerThan()
         tick(env)
+        if env.cores:
+            try:
+                checks.check_affinity(env.fs, [proc.pid, env.proc.pid], env.cores)
+            except checks.CheckFailed as e:
+                raise RuntimeError(str(e)) from e
         time.sleep(1.0)
     if proc.returncode != 0:
         with open(log, errors="replace") as f:
@@ -279,6 +319,19 @@ def run_phases(env):
     env.after = after
 
 
+def read_kernel_only(env):
+    """H5: no sampler. Shale runs for `hold_s` seconds with the guards looked at, and the kernel's own peaks of every process below it are read once; the run is `ok` when it has them."""
+    check_start(env)
+    pause(env, env.p["hold_s"])
+    peaks = checks.kernel_peaks(env.fs, [env.proc.pid])
+    if not peaks or "shale" not in peaks:
+        raise RuntimeError("Shale was gone when the kernel's peaks were to be read")
+    rec = env.rec
+    rec.update({"outcome": "ok", "reason": "", "kernel_only": True, "kernel_peaks": peaks, "settled": None, "peak": None, "pss_ok": False, "roles": {k: memsample.role_of(k, env.cfg["roles"]) for k in peaks}})
+    rec["durations"]["run_s"] = round(time.monotonic() - env.t0, 1)
+    rec.setdefault("notes", []).append("no sampler ran: the kernel's VmHWM, VmPeak and VmSize of every process, read once after the hold; compare with the sampled base (A2), whose kernel peaks are the same numbers")
+
+
 def finish(env, res):
     """Fill the record from the sampler's results and decide the outcome of a run that reached its end."""
     rec, first = env.rec, env.first
@@ -316,6 +369,9 @@ def execute(spec):
     env.rec = skeleton(spec)
     try:
         start(env)
+        if spec["point"].get("kernel_only"):
+            read_kernel_only(env)
+            return {"record": env.rec, "guard": env.guard}
         run_phases(env)
         env.sampler.stop()
         res = env.sampler.results()

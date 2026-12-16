@@ -11,6 +11,7 @@ import signal
 import statistics
 import time
 
+import needs
 import runenv
 
 STATUS = "status.json"
@@ -98,8 +99,9 @@ def seconds_left(remaining, records):
     for p in remaining:
         total += statistics.median(measured[p["id"]]) if p["id"] in measured else p["minutes"] * 60.0 / max(1, p["runs"])
     # making and seeding the stack copy of an account point: once per stage and point that has a run left
-    total += sum(p.get("seed_minutes", 0) * 60.0 for p in {q["id"]: q for q in remaining}.values())
-    return total
+    # (a copy that the point before it stands on too is not seeded again: needs.seed_total)
+    order = list({q["id"]: q for q in remaining}.values())
+    return total + needs.seed_total(order) * 60.0
 
 
 def status_line(status, proc="/proc", now=None):

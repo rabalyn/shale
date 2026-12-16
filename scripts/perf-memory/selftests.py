@@ -363,8 +363,9 @@ def the_table_is_valid_and_a_stage_is_planned_and_resumed():
     cfg = memory.load_cfg()
     assert len({p["id"] for p in cfg["point"]}) == len(cfg["point"]) and cfg["guards"]["min_free_gb"] == 50 and cfg["run"]["stop_s"] == 7200
     pts = memory.select(cfg, None, 1)
-    old = [p["id"] for p in pts if p["part"] != "C" and p["id"] != "D14"]
-    assert old == ["A2", "D2", "D3", "D5", "D6"]
+    old = [p["id"] for p in pts if p["part"] not in ("C", "E", "H") or p["id"] in ("H2", "H3")]
+    old = [i for i in old if i != "D14"]
+    assert old == ["A2", "D2", "D3", "D5", "D6", "H2", "H3"]
     assert {p["id"] for p in pts if p["part"] == "C" or p["id"] == "D14"} == {f"{c}-{s}" for c in ("C2", "C4", "C5") for s in ("small", "medium", "large", "very-large")} | {"C6-small", "C6-large", "C7-small", "C7-medium", "C7-large", "C8-small", "C8-medium", "C8-large", "D14"}
     pts = [p for p in pts if p["id"] in old]
     build = {"version": "0.9.0", "commit": "abc1234", "profile": "release"}
@@ -401,7 +402,7 @@ def the_dry_run_uses_small_sizes_one_run_and_short_waits():
     cfg = memory.load_cfg()
     big, small = memory.apply_dry(cfg, cfg["point"])
     by = {p["id"]: p for p in small}
-    assert all(p["runs"] == 1 for p in small if p["driver"] not in ("acct-sync",)) and by["C1-medium"]["runs"] == 2 and by["C1-medium"]["first_runs"] == 1 and by["C1-medium"]["size"] == "tiny" and by["A4"]["notes"] == 100 and by["D1"]["book_pages"] == 10 and by["A6"]["pictures"] == 20 and by["D8"]["video_height"] == 360
+    assert all(p["runs"] == 1 for p in small if p["driver"] != "acct-sync" and p.get("mode") != "first-restart") and by["C1-medium"]["runs"] == 2 and by["C1-medium"]["first_runs"] == 1 and by["C1-medium"]["size"] == "tiny" and by["A4"]["notes"] == 100 and by["D1"]["book_pages"] == 10 and by["A6"]["pictures"] == 20 and by["D8"]["video_height"] == 360
     assert "pictures" not in by["A2"] and big["sampler"]["settle_quiet_s"] == 5 and big["run"]["stop_s"] == 300
     assert cfg["sampler"]["settle_quiet_s"] == 30 and cfg["point"][3]["notes"] == 50000
 
@@ -410,7 +411,7 @@ def the_dry_run_uses_small_sizes_one_run_and_short_waits():
 def every_point_has_a_known_driver_and_the_sizes_the_plan_names():
     """the points of the plan: A1-A6, B1-B5, D1-D13 (not D14), the stages of the plan, B and A5/A6 as asked"""
     cfg = memory.load_cfg()
-    ids = [p["id"] for p in cfg["point"] if p["part"] != "C" and p["id"] != "D14"]
+    ids = [p["id"] for p in cfg["point"] if p["part"] in ("A", "B", "D") and p["id"] != "D14"]
     assert ids == [f"A{i}" for i in range(1, 7)] + [f"B{i}" for i in range(1, 6)] + [f"D{i}" for i in range(1, 11)] + ["D11", "D11-all", "D12", "D12-all", "D13", "D13-all"]
     by = {p["id"]: p for p in cfg["point"]}
     assert by["A2"]["runs"] == 5 and by["A2"]["stage"] == 1 and by["A6"]["pictures"] == 5000 and by["A6"]["pdfs"] == 500 and by["D2"]["book_pages"] == 500 and by["D5"]["book_pages"] == 100
@@ -648,7 +649,7 @@ def charts_are_deterministic_by_role_and_show_failed_points_as_text():
     recs[-1]["longer_than_s"] = 7200
     recs.append(sample_record("D7", "D", 1, outcome="skipped", reason="ffmpeg was not found"))
     first, second = charts.make_all(recs), charts.make_all(json.loads(json.dumps(recs)))
-    assert first == second and sorted(first) == ["memory-address-space.md", "memory-address-space.svg", "memory-cpu.md", "memory-cpu.svg", "memory-peak.md", "memory-peak.svg", "memory-settled.md", "memory-settled.svg"]
+    assert first == second and sorted(first) == ["memory-address-space.md", "memory-address-space.svg", "memory-checks.md", "memory-cpu.md", "memory-cpu.svg", "memory-idle.md", "memory-peak.md", "memory-peak.svg", "memory-settled.md", "memory-settled.svg", "memory-small-computer.md"]
     svg = first["memory-settled.svg"]
     assert 'class="r0"' in svg and 'class="r5"' in svg and 'class="r1"' not in svg  # Shale is slot 0 and Engine slot 5 however many roles are present
     only_shale = charts.make_all([r for r in recs if r["point"] == "A2"])["memory-settled.svg"]

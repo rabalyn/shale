@@ -5,6 +5,8 @@
     memory-peak.svg / .md           the same for the peak, as a chart of its own (its own scale from 0, never two scales on one axis)
     memory-address-space.svg / .md  the peak address space (VmPeak) per helper: the number the limit of EXT-368 counts
     memory-cpu.svg / .md            the most processor time a helper used in any 15 and any 30 minutes
+    memory-small-computer.md        G: what the memory cap did (a process the cap ended is a result); memory-idle.md: E2, the helpers connected with nothing new;
+    memory-checks.md                H: the checks of the measurement itself (cores, graphics card, no sampler)
 
 Made from the data file only and deterministic: the same data gives the same bytes. A point that has no good run (failed,
 skipped, did not settle, longer than the stop time) is a line of text with the reason, never a bar of zero length. Colour
@@ -78,7 +80,7 @@ def fit(label):
 def used(r, metric, params):
     """Whether a record counts for a metric of the chart. An account point (first sync and restart) shows the peak of its first syncs and the settled memory of
     its restarts, as the plan says; every other record counts for both."""
-    if params.get("driver") != "acct-sync":
+    if params.get("driver") != "acct-sync" and params.get("mode") != "first-restart":  # F is a joint first sync and its restarts
         return True
     first = r["run"] <= params.get("first_runs", 0)
     return first if metric == "peak" else not first
@@ -87,11 +89,20 @@ def used(r, metric, params):
 # ---------------------------------------------------------------- what the records say about a point
 
 
+def short_of(params):
+    """The short name of an account point in a chart: the kind and size, or for a joint point what it is (all accounts, the helpers idle, a capped run)."""
+    if params.get("kinds"):
+        what = {"idle": "Helpers idle", "first-restart": "All accounts"}.get(params.get("mode"), f"{params.get('work', '')} {params.get('cap_mb', 0) // 1024} GB cap".strip())
+        return f'{what} {params["size"]}'
+    return f'{params["kind"].capitalize()} {params["size"]}' if params.get("kind") else None
+
+
 def summarize(records, metric, incomplete=None):
     """Per point: {title, part, runs, good: [records with the metric], status, segments, lo, hi, total}; `metric` is settled or peak."""
     by = {}
     for r in records:
-        by.setdefault(r["point"], []).append(r)
+        if not r.get("kernel_only"):  # H5 has no sampled value: it is in the table of the checks
+            by.setdefault(r["point"], []).append(r)
     out = {}
     for pid in sorted(by, key=pid_key):
         rs = sorted(by[pid], key=lambda r: r["run"])
@@ -99,7 +110,7 @@ def summarize(records, metric, incomplete=None):
         if not rs:
             continue
         good = [r for r in rs if r["outcome"] == "ok" and r.get(metric)]
-        entry = {"id": pid, "part": rs[0]["part"], "title": rs[0]["title"], "runs": len(rs), "good": len(good), "roles": {}, "short": f'{rs[0]["params"]["kind"].capitalize()} {rs[0]["params"]["size"]}' if rs[0]["params"].get("kind") else None}
+        entry = {"id": pid, "part": rs[0]["part"], "title": rs[0]["title"], "runs": len(rs), "good": len(good), "roles": {}, "short": short_of(rs[0]["params"])}
         if good:
             kinds = sorted({k for r in good for k in r[metric]["kinds_kb"]})
             segs = {k: int(statistics.median(r[metric]["kinds_kb"].get(k, 0) for r in good)) for k in kinds}
@@ -274,6 +285,57 @@ def chart_cpu(records):
     return {"memory-cpu.svg": svg, "memory-cpu.md": f"# {title}\n\n{what}\n\n" + "\n".join(tab) + "\n"}
 
 
+def table_cap(records):
+    """G (DEV-217): what the memory cap did, one row per run: the cap, what ended and when, whether Shale lived on, what the cgroup said, the last values. A run that was ended by the cap is a result."""
+    rows = [r for r in records if r["point"].startswith("G")]
+    lines = ["| Point | Run | Cap | Outcome | Ended by the cap | Shale lived on | memory.events | memory.peak | Last total (PSS) | Said |", "|---|---|---|---|---|---|---|---|---|---|"]
+    for r in sorted(rows, key=lambda r: (pid_key(r["point"]), r["run"])):
+        c = r.get("cap") or {}
+        ended = ", ".join(f'{e["kind"]} at {e["at_s"]} s' for e in c.get("ended", [])) or ("none" if c else "")
+        events = ", ".join(f"{k} {v}" for k, v in c.get("memory_events", {}).items() if v) or ("all 0" if c.get("memory_events") else "not readable")
+        peak = mb(c["memory_peak_kb"]) if c.get("memory_peak_kb") else ""
+        last = mb(c["last_total_kb"]) if c.get("last_total_kb") else (mb(r["peak"]["total_kb"]) + " (peak)" if r.get("peak") else "")
+        lived = {True: "yes", False: "no"}.get(c.get("shale_lived"), "")
+        lines.append(f'| {r["point"]} | {r["run"]} | {c.get("limit_mb", "")} MB | {r["outcome"]} | {ended} | {lived} | {events} | {peak} | {last} | {r["reason"]} |')
+    return lines
+
+
+def table_idle(records):
+    """E2: the processor time of each helper in the busiest 15 and 30 minutes of the stretch in which the accounts were connected with nothing new, the highest of the runs (EXT-368, #1317)."""
+    out = {}
+    for r in records:
+        if r["point"] != "E2":
+            continue
+        for kind, c in ((r.get("phases") or {}).get("idle", {}).get("cpu") or {}).items():
+            if kind.startswith("helper:"):
+                e = out.setdefault(kind, {"runs": 0})
+                e["runs"] += 1
+                for w in ("15", "30"):
+                    if f"max_{w}min_s" in c:
+                        e[w] = max(e.get(w, 0.0), c[f"max_{w}min_s"])
+                        e[w + "f"] = c.get(f"window_{w}min_filled", False)
+    lines = ["| Helper | Runs | Busiest 15 minutes | Busiest 30 minutes | Window filled |", "|---|---|---|---|---|"]
+    for kind, e in sorted(out.items()):
+        lines.append(f'| {kind.removeprefix("helper:")} | {e["runs"]} | {e.get("15", 0):,.1f} s | {e.get("30", 0):,.1f} s | {"yes" if e.get("15f") and e.get("30f") else "no (the stretch was shorter)"} |')
+    return lines if out else lines + ["| none | 0 | | | |"]
+
+
+def table_checks(records):
+    """H (DEV-218, DEV-219): the checks of the measurement itself, with the note of each (cores, renderer, no sampler)."""
+    lines = ["| Point | Run | Outcome | Settled | Peak | Kernel peak of Shale (VmHWM) | Renderer | Note |", "|---|---|---|---|---|---|---|---|"]
+    for r in sorted((r for r in records if r["part"] == "H"), key=lambda r: (pid_key(r["point"]), r["run"])):
+        sh = r["kernel_peaks"].get("shale", {}).get("vmhwm_kb")
+        lines.append(f'| {r["point"]} | {r["run"]} | {r["outcome"]} | {mb(r["settled"]["total_kb"]) if r.get("settled") else ""} | {mb(r["peak"]["total_kb"]) if r.get("peak") else ""} | {mb(sh) if sh else ""} | {r["machine"].get("renderer", "")} | {r["reason"] or "; ".join(r.get("notes", []))[:160]} |')
+    return lines
+
+
+def chart_tables(records):
+    """The three tables of facts that have no bar: G, E2 and H."""
+    return {"memory-small-computer.md": "# A small computer: the memory cap\n\nG1 to G8 run with the memory of the container capped (4 and 8 GB) and no swap. A process that the cap ended is a result.\n\n" + "\n".join(table_cap(records)) + "\n",
+            "memory-idle.md": "# Connected with nothing new\n\nE2: the most processor time of each helper in any 15 and any 30 minutes of the stretch after the joint first sync.\n\n" + "\n".join(table_idle(records)) + "\n",
+            "memory-checks.md": "# Checks of the measurement\n\nH1 to H5: 4 cores instead of all, the real graphics card instead of software drawing, no sampler.\n\n" + "\n".join(table_checks(records)) + "\n"}
+
+
 def make_all(records, incomplete=None):
     """{file name: text} of every chart and table for these records (the newest complete attempt of each point: `memdata.usable`; `incomplete` names the points whose attempt was interrupted)."""
     out = {}
@@ -281,6 +343,7 @@ def make_all(records, incomplete=None):
     out.update(chart_memory(records, "peak", "memory-peak", "Peak memory", "The highest sum of PSS over all processes at one moment of the run.", incomplete))
     out.update(chart_address_space(records))
     out.update(chart_cpu(records))
+    out.update(chart_tables(records))
     return out
 
 

@@ -1,0 +1,351 @@
+"""One run with several accounts in one profile (#1448, E2, F and G, DEV-216, DEV-217): called by `acctrun.work` for the driver `acct-joint`.
+
+The profile holds the accounts of all the kinds of the point (mail, Matrix, Mastodon, calendar, Zammad, forge; E2: Matrix, calendar, Zammad, forge) and the add-ons that are only switched
+on (XWiki, DokuWiki, Typst, LaTeX); the vault is a git repository with a local remote (git sync on). A run is one of
+
+  * a joint first sync (run 1 of F, the first runs of E2 and of G7, G8): every kind until its OWN sign says done (`syncwatch`: a count in the store for mail, feeds and Zammad, the
+    server's log and a quiet tree for the calendar and the forge, a quiet tree and a growing store for Matrix), the moment each was done in `durations.done_at_<kind>`; the stop time of
+    2 hours applies to the whole. The window shows ONE tab at a time, so the views are used one after the other: it starts on the Feeds tab and presses the wheel until the post index has its
+    count, then clicks the Issues row of the first repository (the list opens in a tab of its own, at the end) and scrolls it until no new page was asked, then the note again for settling;
+  * E2 (`mode = "idle"`): after the joint first sync the accounts stay connected for `idle_minutes` with nothing new, and the processor time of each helper in the busiest 15 and 30 minutes
+    of THAT stretch is in `phases.idle.cpu`;
+  * a restart (the other runs of F, and G settled or with the book): a normal start from the profile of F's first sync, the forge list opened again, every kind proved by its store or the log;
+  * G (`mode = "capped"`): the container has a memory cap and no swap; a process that the cap ends is a result (`CapEnded`, outcome `capped`), see `cap_result`.
+The servers of the kinds all stand beside Shale (`stacks.ensure_many`), their CAs are in one bundle (`accounts.plan_joint`).
+"""
+import os
+import shutil
+import time
+
+import accounts
+import acctrun
+import checks
+import drivers
+import forgeview
+import memdata
+import memsample
+import runone
+import syncwatch
+from runone import CapEnded, tick
+
+PAGE_UP, PAGE_DOWN = "ff55", "ff56"  # xrig keysyms: Ctrl+PageUp and Ctrl+PageDown change the tab (global.next_tab, src/keys.rs)
+
+
+# ---------------------------------------------------------------- the run folder
+
+
+def merge_keyring(src, dest):
+    """Mastodon's pretend keyring (files named by the checksum of the attributes) into the profile's own, so the other accounts' secrets stay: the joint run does not set FAKE_SECRET_DIR."""
+    os.makedirs(dest, mode=0o700, exist_ok=True)
+    for name in os.listdir(src):
+        shutil.copyfile(os.path.join(src, name), os.path.join(dest, name))
+        os.chmod(os.path.join(dest, name), 0o600)
+
+
+def prepare(env):
+    """The vault (the book's vault of G5 and G6, else the point's, or the kept one of a restart), the profile (empty, or the kept one), the settings and the secrets, the git remote and its trust, the
+    CA bundle, the program with its helpers and xrig."""
+    spec, p = env.spec, env.p
+    env.vault = os.path.join(env.dir, "vault")
+    env.plan = accounts.plan_joint(p["kinds"], env.copies, p, env.cfg["run"] | {"post_index_keep": env.acct["post_index_keep"]}, os.path.join(env.dir, "seed"), extra_addons=p["addons"])
+    fresh = env.first_run or p.get("work") == "first-sync"
+    keep_vault = os.path.join(env.keep.get("dir", ""), "vault")
+    drivers.copy_tree(spec["vault_src"] if fresh or p.get("work") == "book" else keep_vault, env.vault)
+    if fresh:
+        os.makedirs(env.profile, mode=0o700)
+    else:
+        drivers.copy_tree(os.path.join(env.keep["dir"], "profile"), env.profile)
+    drivers.write_state(env.vault, [drivers.pick_open_note(env.vault)], active=1, feeds=env.plan["feeds"])
+    if fresh and env.plan["fake_secrets"]:
+        merge_keyring(env.plan["fake_secrets"], os.path.join(env.profile, "data", "fake-secrets"))
+    accounts.append_cas(env.plan["ca_bundle"], env.plan["ca_files"])
+    if p.get("git"):
+        drivers.local_remote(env.dir, env.vault)
+        drivers.trust_repo(os.path.join(env.profile, "data"), env.vault, as_path="/vault")  # the trust names `.git` by device and inode: the copy has new ones every run
+    acctrun.install_tools(env)
+    env.expect = env.plan["parts"].get("mastodon", env.plan["expect"])  # (the feed's own count is in the message of a feed that does not grow)
+    bad = [k for k, e in env.plan["parts"].items() if e["sign"] in syncwatch.COUNTED and e["count"] <= 0]
+    if bad:
+        raise RuntimeError(f"the expected count of {', '.join(bad)} is 0: a run that expects nothing would measure nothing, so it is not started")
+
+
+def tex_options(env):
+    """The options that give the container a TeX tree (G5, G6): the folder of the `lualatex` that `--tool lualatex=` names, if it is a self-contained TeX Live in a folder of its own, mounted
+    read-only at the same place and put on PATH. `RuntimeError` (the point is skipped by the caller) with the reason when there is none."""
+    tool = drivers.find_tool("lualatex", env.spec["tools"])
+    if not tool:
+        raise drivers.Skipped("lualatex was not found (give --tool lualatex=PATH; nothing is downloaded)")
+    real = os.path.realpath(os.path.join(tool, "lualatex"))
+    root = os.path.dirname(os.path.dirname(real))
+    if os.path.basename(os.path.dirname(os.path.dirname(real))) == "bin" or os.path.isdir(os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(real))), "texmf-dist")):
+        root = os.path.dirname(os.path.dirname(os.path.dirname(real)))  # <root>/bin/<system>/lualatex
+    if root in env.acct["tex_refused_roots"] or not os.path.isdir(os.path.join(root, "texmf-dist")):
+        raise drivers.Skipped("the TeX of this machine is not a TeX Live in a folder of its own (it is in the system's folders), so the container cannot be given it: give --tool lualatex= the lualatex of such a tree, for example one in /usr/local/texlive/<year>/bin/<system>")
+    return ["--mount", f"{root}:{root}:ro", "--env", f"PATH={os.path.dirname(real)}:/usr/local/bin:/usr/bin:/bin"]
+
+
+def run_options(env):
+    """The options of the sampled start that are not the plan's: the cap, the git remote, the TeX tree."""
+    p, extra = env.p, []
+    if p.get("cap_mb"):
+        extra += ["--memory", f"{p['cap_mb']}m"]
+    if p.get("git"):
+        remote = os.path.join(env.dir, "remote.git")
+        extra += ["--mount", f"{remote}:{remote}"]
+    if p.get("work") == "book":
+        extra += tex_options(env)
+    return extra
+
+
+# ---------------------------------------------------------------- the cap
+
+
+def start_cap(env):
+    """After the container runs: the cgroup of its first process is watched at every look (`on_tick`); a capped run ends when the container is gone or `cap_after_s` have passed since the
+    first kill; any run ends with a reason when the container is gone."""
+    p = env.p
+    init, _ = env.fence.init_key(env.fs)
+    env.cap = checks.CapWatch(p["cap_mb"], init) if p.get("cap_mb") else None
+    env.cap_t0 = env.sampler.run_time()
+    env.on_tick = on_tick
+
+
+def on_tick(env):
+    t = env.sampler.run_time() if env.sampler else 0.0
+    if env.cap:
+        env.cap.poll(t)
+    gone = env.fence is not None and env.fence.proc is not None and env.fence.proc.poll() is not None
+    killed = env.cap is not None and env.cap.first_kill is not None
+    if env.cap and (gone or (killed and t - env.cap.first_kill >= env.acct["cap_after_s"])):
+        raise CapEnded("the container ended" if gone else f"{env.acct['cap_after_s']} s after the first process was ended by the cap")
+    if gone:
+        raise RuntimeError(f"the container ended (exit code {env.fence.proc.returncode}) before the run was over")
+
+
+def cap_block(env, ended):
+    """The `cap` block of the record: the limit, what the cgroup said (or why it could not be read), the processes that ended, whether Shale lived on, the exit code of the container's command."""
+    p = env.p
+    out = {"limit_mb": p["cap_mb"], "swap": "none (memory plus swap are the same size)", **(env.cap.record() if env.cap else {"readable": False, "why": "no cap"})}
+    rows = env.sampler.rows_since() if env.sampler else []
+    out.update({"ended": [{"kind": k, "at_s": t} for k, t in ended], "shale_lived": bool(env.sampler and env.sampler.root_alive() and env.fence.proc.poll() is None),
+                "last_total_kb": next((r["total"] for r in reversed(rows) if r["total"] is not None), None), "exit_code": env.fence.proc.poll() if env.fence and env.fence.proc else None,
+                "last_kinds_kb": rows[-1].get("kinds", {}) if rows else {}})
+    out["counts_against_the_cap"] = "Shale, its helpers and programs, the virtual X server with Mesa's software drawing, the memory disk for temporary files (512 MB) and the page cache of what the container writes; the servers are other containers"
+    return out
+
+
+def cap_result(env, exc):
+    """A run that the cap ended is a RESULT: the outcome `capped`, the reason in words, the `cap` block, a picture. Called by `acctrun.execute`."""
+    t0 = getattr(env, "cap_t0", 0.0)
+    ended = [(k, t) for k, t in env.sampler.ended_since(t0) if k.startswith(("shale", "helper:")) or (env.cap and env.cap.first_kill is not None and t >= env.cap.first_kill - 5)] if env.sampler else []
+    try:
+        runone.shot(env, "capped")
+    except Exception:  # noqa: BLE001  (a picture of a window that the cap may have ended: never a reason to lose the result)
+        pass
+    block = cap_block(env, ended)
+    env.rec["cap"], env.rec["outcome"] = block, "capped"
+    first = ", ".join(f"{k} at {t} s" for k, t in ended[:4]) or "no process was seen to end (see the cgroup's numbers)"
+    env.rec["reason"] = f"the memory cap of {env.p['cap_mb']} MB ended the run ({exc.why}); ended: {first}; Shale {'lived on' if block['shale_lived'] else 'did not live on'}"
+    log = env.fence.log_path if env.fence else None
+    try:
+        tail = [x for x in open(log, errors="replace").read().strip().splitlines()[-3:]] if log else []
+        env.rec["cap"]["container_log_tail"] = [memdata.scrub(x)[:160] for x in tail]
+    except OSError:
+        pass
+
+
+# ---------------------------------------------------------------- the first sync of all the kinds
+
+
+class Views:
+    """The one window shows one tab: the Feeds tab is scrolled first, then the forge list is opened (a click on its Issues row) and scrolled. `round` is called once per poll."""
+
+    def __init__(self, env, place, watches):
+        self.env, self.place, self.watches = env, place, watches
+        self.feed = forgeview.FeedScroll(env) if "mastodon" in watches else None
+        self.forge, self.stage = None, "feed" if self.feed else "forge" if "forgejo" in watches else "end"
+        self.finished = "forgejo" not in watches and not self.feed
+
+    def round(self, counts, pages, done_at):
+        if self.stage == "feed":
+            if "mastodon" in done_at:
+                self.stage = "forge" if "forgejo" in self.watches else "end"
+            else:
+                self.feed.round(counts.get("mastodon"), [])
+        if self.stage == "forge" and self.forge is None:
+            self.forge = forgeview.ForgeScroll(self.env, self.place)
+            self.watches["forgejo"].arm(self.env.sampler.run_time())  # the wait for the list's first request counts from the click
+            runone.shot(self.env, "forge-list")
+        elif self.stage == "forge":
+            self.forge.round(None, pages.get("forgejo", []))
+        self.finished = self.stage == "end" or (self.forge is not None and self.forge.finished)
+        if self.forge is not None and self.forge.finished:
+            self.stage = "end"
+
+
+def watches_for(env, restart):
+    """A `Watch` for every kind that has a sign to wait for. A restart waits for the stores to show what the first sync fetched (`restart_min_fraction` of the count) and for the log
+    of the calendar and the forge; Matrix is proved by its store on disk (its sign, a growing store, cannot hold in a restart)."""
+    a, out = env.acct, {}
+    for kind, expect in env.plan["parts"].items():
+        if restart and kind == "matrix":
+            continue
+        e = {**expect, "count": int(expect["count"] * a["restart_min_fraction"])} if restart and expect["sign"] in syncwatch.COUNTED else expect
+        out[kind] = syncwatch.Watch(e, a["quiet_min"] * 60, env.cfg["sampler"]["settle_cpu_low_cores"], stuck_s=a["stuck_min"] * 60, proof_wait_s=a["proof_wait_min"] * 60)
+        out[kind].kind_expect = e
+    return out
+
+
+def sync_all(env, watches, place, since):
+    """Polls every kind about every `sync_poll_s` until each is done and the scrolling has ended; `LongerThan` at the stop time (with the fraction of each count in the record), a
+    `RuntimeError` naming the kind that is stuck or that the server's log never showed."""
+    a, end = env.acct, time.monotonic() + env.cfg["run"]["stop_s"]
+    views, done = Views(env, place, watches), env.done_at
+    while True:
+        tick(env)
+        counts, pages = {}, {}
+        for kind, w in watches.items():
+            counts[kind], pages[kind] = acctrun.observe(env, w, w.kind_expect, kind, since, tag=kind)
+            state = w.state()
+            if state in ("nothing", "stuck"):
+                raise RuntimeError(f"{kind}: " + (f"the server's log showed none of the requests of the add-on within {a['proof_wait_min']} min" if state == "nothing" else f"stopped at {w.count} of {w.kind_expect['count']}: nothing was added for {w.stuck_s} s"))
+            if state == "done" and kind not in done:
+                done[kind] = round(env.sampler.run_time() - env.t_sync0, 1)
+        views.round(counts, pages, done)
+        if len(done) == len(watches) and views.finished:
+            for kind, secs in done.items():
+                env.rec["durations"][f"done_at_{kind}"] = secs
+            return
+        if time.monotonic() > end:
+            for kind, w in watches.items():
+                if w.reached() is not None:
+                    env.rec["durations"][f"reached_pct_{kind}"] = round(100 * w.reached(), 1)
+            raise runone.LongerThan()
+        time.sleep(a["sync_poll_s"])
+
+
+def go_to_note(env, tabs_right):
+    """Back to the note tab (the first), for the settling: Ctrl+PageUp for every tab to its right."""
+    if tabs_right:
+        env.win.xr([f"{300 * i} K {PAGE_UP} 2" for i in range(tabs_right)], 1, wait=60, focus=False)
+
+
+def sync_phase(env, restart, names):
+    """The first sync of all the kinds (or the restart's proof), the settling and the phases of the record."""
+    acctrun.wait_window(env)
+    env.first = {"state": "none", "values": None}
+    watches = watches_for(env, restart)
+    runone.shot(env, "start")
+    since = time.time() - 1
+    env.t_sync0 = t0 = env.sampler.run_time()
+    sync_all(env, watches, env.forge_place, since)
+    t1 = env.sampler.run_time()
+    env.rec["durations"]["sync_s"] = round(t1 - t0, 1)
+    if restart:
+        prove_matrix(env)
+    runone.shot(env, "after-sync")
+    for kind, e in env.plan["parts"].items():
+        if e.get("helper") and not env.sampler.has_kind(e["helper"]):
+            raise RuntimeError(f"no {e['helper']} process was seen below Shale: the {kind} account fetched nothing, so this run measured nothing")
+    go_to_note(env, ("mastodon" in env.plan["parts"]) + ("forgejo" in env.plan["parts"]))  # the tabs to the right of the note: the feed, the forge list
+    rows = env.sampler.rows_since(t0)
+    after = runone.settle(env, since=t1)
+    env.rec["phases"] = {names[0]: {"peak": memsample.peak_of(rows)}, names[1]: runone.phase_record(after, env.sampler.rows_since(t1))}
+    env.first = after
+    return t1
+
+
+def prove_matrix(env):
+    """A restart of Matrix: the store of the kept profile is on disk and not empty (its first sync is not repeated)."""
+    if "matrix" in env.plan["parts"] and syncwatch.store_rows(os.path.join(acctrun.data_dir(env), "shale", "addons", "matrix")) <= 0:
+        raise RuntimeError("after the restart the Matrix store on disk is empty: the account is not there")
+
+
+def idle(env, t_from):
+    """E2: connected with nothing new for `idle_minutes`; the guards are looked at, the helpers must live to the end; the processor time of the stretch is its own number."""
+    p, a = env.p, env.acct
+    end = time.monotonic() + p["idle_minutes"] * 60
+    while time.monotonic() < end:
+        tick(env)
+        time.sleep(min(a["idle_poll_s"], max(0.0, end - time.monotonic())))
+    for kind, e in env.plan["parts"].items():
+        if e.get("helper") and not env.sampler.has_kind(e["helper"]):
+            raise RuntimeError(f"no {e['helper']} process after {p['idle_minutes']} minutes of waiting")
+    runone.shot(env, "after-idle")
+    env.rec["durations"]["idle_s"] = round(env.sampler.run_time() - t_from, 1)
+    after = runone.settle(env, since=t_from)
+    block = runone.phase_record(after, env.sampler.rows_since(t_from))
+    block["cpu"] = env.sampler.cpu_since(t_from)
+    env.rec["phases"]["idle"] = block
+    env.first = after
+
+
+def run_book(env):
+    """G5, G6: the book of about 500 pages exported by LaTeX in the same container, by `podman exec` (its process is a root of the sampler by its cgroup, `by_cgroup`); the export must have
+    written its file, and the cap may end it (a result)."""
+    argv = ["shale", "export", "pdf", "/vault/Buch", "--vault", "/vault", "--instance", "never", "--wait", "--replace", "-o", "/out/book.pdf", "--engine", "latex", "--template", env.p["template"]]
+    rc, _, err = env.run([env.podman, "exec", "-d", env.fence.name, *argv], None, 120)
+    if rc != 0:
+        raise RuntimeError(f"the export could not be started in the container (exit {rc}): {err.strip()[-120:]}")
+    end, root = time.monotonic() + env.cfg["run"]["stop_s"], None
+    t0 = env.sampler.run_time()
+    while time.monotonic() < end:
+        tick(env)
+        root = root or next((pid for pid in exec_roots(env)), None)
+        if root and not env.fs.stat(root)[0]:
+            break
+        time.sleep(1.0)
+    else:
+        raise runone.LongerThan()
+    out = os.path.join(env.out, "book.pdf")
+    if not os.path.isfile(out) or os.path.getsize(out) == 0:
+        raise RuntimeError("the export in the container ended but wrote no file (see the picture of the window)")
+    env.rec["durations"].update({"export_s": round(env.sampler.run_time() - t0, 1), "output_bytes": os.path.getsize(out)})
+
+
+def exec_roots(env):
+    """The pids (on the host) of a `shale export` below the container's cgroup that the sampler does not have yet; each is added as a root (checked by the cgroup of the container)."""
+    init, _ = env.fence.init_key(env.fs)
+    found = []
+    for name in os.listdir(env.fs.root):
+        if name.isdigit() and env.fs.exe_name(int(name)) == "shale" and "export" in env.fs.cmdline0(int(name)) and memsample.cgroup_of(env.fs, int(name)) == memsample.cgroup_of(env.fs, init):
+            pid = int(name)
+            if not getattr(env, "book_root", None):
+                env.sampler.add_root(pid)
+                env.book_root = pid
+            found.append(pid)
+    return found
+
+
+# ---------------------------------------------------------------- the run
+
+
+NOTE = ("Joint run: the accounts of {kinds} are in one profile, the add-ons XWiki, DokuWiki, Typst and LaTeX are switched on without an account, git sync is on. One window shows one tab: the Feeds tab "
+        "is scrolled first, then the forge list (the Issues row of its first repository) is opened and scrolled, then the note is shown for the settling. {extra}")
+
+
+def work(env):
+    """The run of a joint point (`acctrun.work` calls this): prepare, the Matrix sign-in and the start of the forge click place (both unsampled), the sampled start, and the work of the mode."""
+    p = env.p
+    env.fs = memsample.ProcFS()
+    env.rec.setdefault("notes", []).append(NOTE.format(kinds=", ".join(p["kinds"]), extra=acctrun.ENCRYPTED_NOTE if "matrix" in p["kinds"] else ""))
+    prepare(env)
+    fresh = env.first_run or p.get("work") == "first-sync"
+    first = fresh
+    if fresh:
+        acctrun.cli_signin(env)  # the first start of the profile: its settings and secrets are copied in, the account is signed in, nothing is sampled
+        first = False
+    env.forge_place = forgeview.locate(env, first, acctrun.launch, ["--env", "SHALE_KEEP_CONFIG=1"]) if "forgejo" in p["kinds"] else None
+    acctrun.launch(env, False, ["--vault", "/vault"], extra=run_options(env))
+    start_cap(env)
+    t1 = sync_phase(env, restart=not fresh, names=("first-sync", "after-sync") if fresh else ("restart", "after-start"))
+    if p["mode"] == "idle":
+        idle(env, env.sampler.run_time())
+    if p.get("work") == "book":
+        run_book(env)
+        env.rec["phases"]["book"] = {"peak": memsample.peak_of(env.sampler.rows_since(t1))}
+        env.first = runone.settle(env, since=env.sampler.run_time())
+    if env.cap:
+        env.cap.poll(env.sampler.run_time())
+        env.rec["cap"] = cap_block(env, [])
+        env.rec["cap"]["outcome"] = "the cap was not reached: no process was ended by it"

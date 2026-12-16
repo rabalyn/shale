@@ -30,11 +30,13 @@ import tomllib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+import accounts  # noqa: E402
 import drivers  # noqa: E402
 import fence  # noqa: E402
 import guards  # noqa: E402
 import memdata  # noqa: E402
 import memsample  # noqa: E402
+import needs  # noqa: E402
 import runenv  # noqa: E402
 import runone  # noqa: E402
 import stacks  # noqa: E402
@@ -46,11 +48,11 @@ PUBLISHED = os.path.join(ROOT, "docs", "perf", "memory.jsonl")  # copied in on p
 NS_ENV = "SHALE_MEMORY_NS"
 UI_ENV = os.path.join(ROOT, "tests", "ui-env", "ui-env.sh")
 PODMAN = os.environ.get("SHALE_UI_ENV_PODMAN", "podman")
-ACCOUNT_KEYS = ("sync_poll_s", "quiet_min", "stuck_min", "post_index_keep", "restart_min_fraction", "min_store_bytes", "cli_pre_s", "signin_timeout_s", "feed_pointer", "feed_wheel_clicks", "proof_wait_min", "forge_rounds", "forge_stall_rounds", "forge_pointer", "window", "locate_timeout_s", "feed_stall_rounds", "archive_consent_date", "seed_timeout_s")
+ACCOUNT_KEYS = ("sync_poll_s", "quiet_min", "stuck_min", "post_index_keep", "restart_min_fraction", "min_store_bytes", "cli_pre_s", "signin_timeout_s", "feed_pointer", "feed_wheel_clicks", "proof_wait_min", "forge_rounds", "forge_stall_rounds", "forge_pointer", "window", "locate_timeout_s", "feed_stall_rounds", "cap_after_s", "tex_refused_roots", "idle_poll_s", "archive_consent_date", "seed_timeout_s")
 POINT_KEYS = ("id", "part", "stage", "title", "driver", "runs", "minutes", "need_mem_mb", "notes")
 GUARD_KEYS = ("min_free_gb", "mem_floor_mb", "psi_some_avg10_max", "guard_poll_s", "clear_wait_s", "busy_wait_s", "quit_timeout_s", "seed_timeout_s", "start_timeout_s", "repeat_on_disturbance", "run_dir")
 RUN_KEYS = ("stop_s", "base_notes", "links_per_note", "vault_seed", "display", "work_hold_s", "video_seconds")
-DRIVER_NAMES = ("settle", "settle-open", "export", "video", "tabs", "graph", "acct-sync", "acct-cli", "acct-archive")
+DRIVER_NAMES = ("settle", "settle-open", "export", "video", "tabs", "graph", "acct-sync", "acct-cli", "acct-archive", "acct-joint")
 
 
 # ---------------------------------------------------------------- the table
@@ -78,10 +80,27 @@ def load_cfg(path=None):
     for p in cfg["point"]:
         if p["driver"] in drivers.ACCOUNT_DRIVERS:
             bad = [k for k in ("kind", "size", "first_runs", "restart_runs", "seed_minutes") if k not in p]
-            if bad or p["kind"] not in stacks.KINDS or p["first_runs"] + p["restart_runs"] != p["runs"] or p["kind"] not in cfg["accounts"]["seed_timeout_s"]:
+            joint = needs.is_joint(p)
+            if bad or (p["kind"] not in stacks.KINDS and not joint) or p["first_runs"] + p["restart_runs"] != p["runs"] or (not joint and p["kind"] not in cfg["accounts"]["seed_timeout_s"]):
                 raise ValueError(f"points.toml: account point {p['id']} lacks {bad}, has an unknown kind, runs that are not first_runs + restart_runs, or no seeding time limit")
+            if joint:
+                check_joint(cfg, p)
+    cfg["accounts"].setdefault("tex_refused_roots", [])
     cfg["sampler"] = {k: cfg["sampler"][k] for k in memsample.SAMPLER_KEYS}
     return cfg
+
+
+def check_joint(cfg, p):
+    """A joint point (E2, F, G) names its kinds and their seeding, and its memory is Shale's plus the servers' (needs.py), so a change of one number cannot leave the other behind."""
+    bad = [k for k in ("kinds", "mode", "seed_by_kind", "shale_mb") if k not in p]
+    if not bad and (set(p["kinds"]) - set(accounts.JOINT_ORDER) or set(p["seed_by_kind"]) != set(p["kinds"]) or p["seed_minutes"] != sum(p["seed_by_kind"].values()) or "matrix" not in p["kinds"]):
+        bad = ["kinds that fit (Matrix among them, seed_by_kind for each, seed_minutes as their sum)"]
+    if not bad and (p["mode"] not in ("idle", "first-restart", "capped") or p["size"] not in cfg["servers_mb"].get(p["kinds"][0], {}) or p["need_mem_mb"] != needs.need_mb(cfg, p)):
+        bad = [f"a mode, a size with servers' memory, and need_mem_mb = shale_mb + servers ({needs.need_mb(cfg, p) if 'size' in p else '?'})"]
+    if not bad and p["mode"] == "capped" and (p.get("work") not in ("settled", "book", "first-sync") or not p.get("cap_mb") or (p["work"] != "first-sync" and not p.get("profile_from"))):
+        bad = ["work (settled, book or first-sync), cap_mb and, for a restart, profile_from"]
+    if bad:
+        raise ValueError(f"points.toml: joint point {p['id']} lacks or has wrong {bad}")
 
 
 def select(cfg, ids=None, stage=None):
@@ -102,12 +121,15 @@ def apply_dry(cfg, points):
     sizes = cfg["dry_run"]["sizes"]
     out["sampler"].update({k: v for k, v in cfg["dry_run"].items() if k in out["sampler"]})
     out["run"]["stop_s"] = cfg["dry_run"]["stop_s"]
+    out["accounts"]["cap_after_s"] = sizes.get("cap_after_s", out["accounts"]["cap_after_s"])
     small = []
     for p in points:
         q = {**p, "runs": 1, "minutes": 2}
         q.update({k: v for k, v in sizes.items() if k in p})
-        if p["driver"] == "acct-sync":
+        if p["driver"] == "acct-sync" or (needs.is_joint(p) and p["mode"] == "first-restart"):
             q.update(runs=2, first_runs=1, restart_runs=1)  # one first sync and one restart
+        elif needs.is_joint(p):
+            q.update(runs=1, first_runs=min(1, p["first_runs"]), restart_runs=min(1, p["restart_runs"]))  # E2 and G: one run of the work
         elif p["driver"] in drivers.ACCOUNT_DRIVERS:
             q.update(first_runs=1, restart_runs=0)
         small.append(q)
@@ -306,7 +328,7 @@ class Stage:
     def __init__(self, a, cfg, points, label):
         self.a, self.cfg, self.points, self.label = a, cfg, points, label
         self.sdir = state.state_dir(a.state_dir)
-        self.pool, self.keeps, self.now, self.attempts, self.harness = None, {}, None, {}, None
+        self.pool, self.keeps, self.now, self.attempts, self.harness, self.outcomes = None, {}, None, {}, None, {}
         self.status = {"stage": label, "pid": os.getpid(), "start": runenv.start_ticks(os.getpid()), "state": "running", "done": 0, "failed": 0, "skipped": 0, "left": 0, "current": None, "est_left_s": 0, "updated": time.time()}
 
     def update(self, **kw):
@@ -372,8 +394,9 @@ class Stage:
             safe_append(a.data, rec[0])
             records.append(rec[0])
             self.refresh(records, todo[i + 1 :], wanted)
+            self.outcomes[(p["id"], n)] = rec[0]["outcome"]
             if not any(q["id"] == p["id"] for q, _ in todo[i + 1 :]):
-                self.end_row(folders, p)
+                self.end_row(folders, p, [q for q, _ in todo[i + 1 :]])
             if rec[1] == "disk":
                 raise StageStop("stopped: " + rec[0]["reason"])
             if rec[1] == "memory":
@@ -389,7 +412,7 @@ class Stage:
     def announce_images(self, todo):
         """At the start of the stage: which images the account points need that are not here (said in the log and in the status; nothing is pulled)."""
         missing = {}
-        for kind in sorted({p["kind"] for p, _ in todo if drivers.place_of(p) == "podman" and stacks.KINDS[p["kind"]]["stack"]}):
+        for kind in sorted({k for p, _ in todo for k, _, _ in needs.copy_keys(p) if stacks.KINDS[k]["stack"]}):
             miss = self.pool.missing_images(kind)
             if miss:
                 missing[kind] = miss
@@ -406,12 +429,14 @@ class Stage:
             self.update(note="waiting: other containers are on shale-ui-net: " + ", ".join(foreign)[:120])
             time.sleep(30)
 
-    def end_row(self, folders, p):
-        """The last run of a point is done: its kept profile and its stack copy are taken away."""
-        keep = self.keeps.pop(p["id"], None)
-        if keep:
-            folders.remove(keep)
-        self.pool.release_all()
+    def end_row(self, folders, p, rest=()):
+        """The last run of a point is done: its kept profile stays while a later point restarts from it (`profile_from`: G from F), else it is taken away; the stack copies stay when the next
+        point stands on the same ones (they are not seeded twice), else they are taken away."""
+        wanted = {q.get("profile_from") for q in rest}
+        for pid in {p["id"], p.get("profile_from")} - {None}:
+            if pid in self.keeps and pid not in wanted:
+                folders.remove(self.keeps.pop(pid))
+        self.pool.release_except(set(needs.copy_keys(rest[0])) if rest else set())
 
     def one_account(self, folders, p, n, vaults, build, stub):
         """An account point: the copy of the stack (made and seeded once per stage), the kept profile, then the run in the fence."""
@@ -438,8 +463,10 @@ class Stage:
     def keep_for(self, folders, p, n, vault_src, build, copy):
         """The kept profile of an acct-sync point: ({dir, save, cut_off}, None) or ({}, reason). Run 1 saves its profile. A restart whose kept profile is gone (a
         resume after a crash starts the whole point again from run 1, so a lost kept profile is not made again); when the first sync of the attempt failed there is nothing to start on and the restart is `failed` with that reason."""
-        if p["driver"] != "acct-sync":
+        if p["driver"] not in ("acct-sync", "acct-joint"):
             return {}, None
+        if p.get("profile_from"):
+            return self.profile_of(folders, p, vault_src, build, copy)
         folder = self.keeps.get(p["id"]) or self.keeps.setdefault(p["id"], folders.make())
         keep = {"dir": folder, "save": n == 1}
         if n > p["first_runs"] and not os.path.isdir(os.path.join(folder, "profile")):
@@ -450,6 +477,52 @@ class Stage:
         except (OSError, ValueError):
             keep["cut_off"] = False
         return keep, None
+
+    def profile_of(self, folders, p, vault_src, build, copies):
+        """The kept profile that a capped point restarts from (`profile_from`: the joint first sync of F): the one the stage kept, else it is made now by that first sync, uncapped and not
+        recorded. ({dir, save: False, cut_off}, None) or ({}, reason)."""
+        src = p["profile_from"]
+        folder = self.keeps.get(src)
+        if folder and os.path.isdir(os.path.join(folder, "profile")):
+            return {"dir": folder, "save": False, "cut_off": False}, None
+        pf = next((q for q in self.points + self.cfg["point"] if q["id"] == src), None)
+        if pf is None:
+            return {}, f"the point {src} that this one restarts from is not in the table"
+        folder = self.keeps.setdefault(src, folders.make())
+        rec, _ = one_record(self.a, self.cfg, folders, pf, 1, seed_vault(self.cfg, folders, {}, pf), build, {"copies": copies, "keep": {"dir": folder, "save": True}})
+        if rec["outcome"] not in ("ok", "longer-than", "did-not-settle") or not os.path.isdir(os.path.join(folder, "profile")):
+            return {}, f"the profile of {src} could not be made ({rec['outcome']}: {rec['reason']})"
+        return {"dir": folder, "save": False, "cut_off": rec["outcome"] == "longer-than"}, None
+
+    def one_joint(self, folders, p, n, vaults, build, stub):
+        """A joint point (E2, F, G): the machine must have the memory for the servers and Shale (else it is skipped with the numbers), a second run of a capped point is made only when the first was
+        ended by the cap, the copies of every kind stand side by side, then the run."""
+        a, cfg = self.a, self.cfg
+        ok, why = needs.fits(cfg, p, memdata.machine_info()["memory_kb"] // 1024)
+        if not ok:
+            stub.update(outcome="skipped", reason=memdata.scrub(why))
+            return stub, None
+        if p.get("again_if_capped") and n >= 2 and self.outcomes.get((p["id"], 1)) != "capped":
+            stub.update(outcome="skipped", reason="the first run was not ended by the cap, so it is not made again")
+            return stub, None
+        foreign = self.wait_net_clear()
+        if foreign:
+            stub.update(outcome="failed", reason="other containers stayed on the network of the fence (shale-ui-net): " + ", ".join(foreign)[:200])
+            return stub, None
+        try:
+            copies = self.pool.ensure_many([(k, p["size"], ()) for k in p["kinds"]], self.now, cfg["accounts"]["seed_timeout_s"], tag=self.label)
+        except stacks.StackSkipped as e:
+            stub.update(outcome="skipped", reason=memdata.scrub(str(e)))
+            return stub, None
+        except (stacks.StackFailed, OSError, subprocess.SubprocessError) as e:
+            stub.update(outcome="failed", reason=memdata.scrub(str(e))[:300])
+            return stub, None
+        vault_src = seed_vault(cfg, folders, vaults, p)
+        keep, why = self.keep_for(folders, p, n, vault_src, build, copies)
+        if why:
+            stub.update(outcome="failed", reason=memdata.scrub(why)[:300])
+            return stub, None
+        return one_record(self.a, cfg, folders, p, n, vault_src, build, {"copies": copies, "keep": keep})
 
     def one(self, folders, p, n, vaults, build):
         a, cfg = self.a, self.cfg
@@ -462,6 +535,8 @@ class Stage:
         if busy:
             stub.update(outcome="failed", reason=busy)
             return stub, None
+        if needs.is_joint(p):
+            return self.one_joint(folders, p, n, vaults, build, stub)
         if drivers.place_of(p) == "podman":
             return self.one_account(folders, p, n, vaults, build, stub)
         self.pool.release_all()
@@ -561,7 +636,7 @@ def cmd_list(a):
 def cmd_estimate(a):
     cfg = load_cfg()
     pts = select(cfg, a.points, a.stage)
-    mins, seed = sum(p["minutes"] for p in pts), sum(p.get("seed_minutes", 0) for p in pts)
+    mins, seed = sum(p["minutes"] for p in pts), needs.seed_total(pts)  # a copy that the point before it stands on too is seeded once
     print(f"{len(pts)} points, {sum(p['runs'] for p in pts)} runs, about {mins + seed} min ({(mins + seed) / 60:.1f} h), of them {seed} min ({seed / 60:.1f} h) for making and seeding the stacks; the table's estimates until a stage has measured them")
     return 0
 
@@ -594,7 +669,7 @@ def print_dry_summary(path):
     """ok / failed / skipped per workload; a failed, hung, did-not-settle or longer-than run is a failure."""
     bad = 0
     for r in memdata.load(path) if os.path.exists(path) else []:
-        word = {"ok": "ok", "skipped": "skipped"}.get(r["outcome"], "failed")
+        word = {"ok": "ok", "skipped": "skipped", "capped": "capped"}.get(r["outcome"], "failed")  # a capped run is a result, not a failure (DEV-217)
         bad += word == "failed"
         print(f"{word:8} {r['point']:4} {r['title']}" + (f": {r['reason']}" if r["reason"] else ""))
     return 1 if bad else 0
