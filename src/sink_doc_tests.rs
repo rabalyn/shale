@@ -263,7 +263,7 @@ fn xwiki_190_the_protected_fallback_has_neither_comments_nor_the_versions_of_the
     std::fs::write(dir.join("A.md"), "x").unwrap();
     let vault = crate::vault::Vault::open(&dir).unwrap();
     let (notes, files, drawn): (HashSet<String>, HashSet<String>, HashSet<u32>) = Default::default();
-    let inputs = DocInputs { notes: &notes, files: &files, drawn: &drawn, page_keys: &[] };
+    let inputs = DocInputs { notes: &notes, files: &files, held: &HashSet::new(), drawn: &drawn, page_keys: &[] };
     // a tree that is nested deeper than a tree may be does not validate
     let deep = format!("{}deep KEEP %%SECRET%%\n\n<!-- shale: mine -->\nMINE\n<!-- /shale: mine -->\n\n<!-- shale: check 1 sha256-64 a=0123456789abcdef -->\n", "> ".repeat(40));
     let (json, warnings) = super::make_json(&vault, std::path::Path::new("A.md"), &deep, &inputs);
@@ -314,7 +314,7 @@ fn xwiki_190_the_fallback_and_the_tree_have_no_comment_that_looks_like_a_marker_
     std::fs::write(dir.join("A.md"), "x").unwrap();
     let vault = crate::vault::Vault::open(&dir).unwrap();
     let (notes, files, drawn): (HashSet<String>, HashSet<String>, HashSet<u32>) = Default::default();
-    let inputs = DocInputs { notes: &notes, files: &files, drawn: &drawn, page_keys: &[] };
+    let inputs = DocInputs { notes: &notes, files: &files, held: &HashSet::new(), drawn: &drawn, page_keys: &[] };
     let tail = "deep KEEP <!-- shale: SECRET --> <!-- dataflow:x SECRET --> %% ` %% x %%SECRET%% `y`\n\n<!-- shale-table SECRET -->\n";
     let (json, warnings) = super::make_json(&vault, std::path::Path::new("A.md"), &format!("{}{tail}", "> ".repeat(40)), &inputs);
     let json = String::from_utf8(json).unwrap();

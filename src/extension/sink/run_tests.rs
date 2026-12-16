@@ -284,6 +284,30 @@ fn ext_156_the_push_and_its_dry_run_carry_outside_whatever_only_says() {
     }
 }
 
+// spec: EXT-200
+#[test]
+fn ext_200_the_push_and_its_dry_run_carry_the_files_held_back_and_never_open_them() {
+    use shale_source_protocol::SinkHeld;
+    let r = rig("sink-run-held");
+    let held = vec![SinkHeld { note: "A.md".into(), files: vec!["z_media/plan.pdf".into()] }];
+    for dry_run in [false, true] {
+        let (launcher, seen) = sink(Script::default());
+        let mut job = r.job(&[("A.md", "# A")]);
+        job.plan.held = held.clone();
+        job.dry_run = dry_run;
+        push(launcher, job, &Cancel::default(), &no_progress).unwrap();
+        // the break: leave `held_back` out of the params in `run::push` and the helper is not told, so it deletes the file it sent earlier
+        let p = seen.params.lock().unwrap().clone().unwrap();
+        assert_eq!(p.held_back, held, "in the run and in the dry run (dry_run {dry_run})");
+        let opened: Vec<String> = seen.contents.lock().unwrap().iter().map(|(k, _)| k.clone()).collect();
+        assert_eq!(opened, ["A.md"], "a held-back file is no entry: nothing of it is copied");
+    }
+    // none held: the field is empty
+    let (launcher, seen) = sink(Script::default());
+    push(launcher, r.job(&[("A.md", "# A")]), &Cancel::default(), &no_progress).unwrap();
+    assert!(seen.params.lock().unwrap().clone().unwrap().held_back.is_empty());
+}
+
 // spec: EXT-159
 #[test]
 fn ext_159_the_warnings_of_the_plan_are_in_the_result_of_the_window_and_the_command_line_leaves_the_field_empty() {

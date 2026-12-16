@@ -31,6 +31,8 @@ mod new_note_tests;
 #[cfg(test)]
 mod plan_tests;
 #[cfg(test)]
+mod private_files_tests;
+#[cfg(test)]
 mod settings_tests;
 #[cfg(test)]
 mod spool_tests;

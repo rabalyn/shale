@@ -213,6 +213,7 @@ pub fn push(launcher: Box<dyn Launcher>, mut job: Push, cancel: &Cancel, progres
     let keys: HashSet<String> = job.plan.keys();
     let total = job.plan.len() as u64;
     let (outside, outside_truncated) = (job.plan.outside.clone(), job.plan.outside_truncated);
+    let held_back = job.plan.held.clone();
     let mut copies = Spool::new(input.clone(), job.plan, job.copy_cap);
     if let Some(only) = &job.only {
         copies.restrict(only);
@@ -250,6 +251,7 @@ pub fn push(launcher: Box<dyn Launcher>, mut job: Push, cancel: &Cancel, progres
         only: job.only.clone(),
         outside,
         outside_truncated,
+        held_back,
     };
     let key = push_task_key(&job.addon, &job.decl.id);
     let (outcome, cancelled) = {
