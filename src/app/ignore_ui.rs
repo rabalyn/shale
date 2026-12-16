@@ -361,7 +361,7 @@ impl ShaleApp {
         theme::paragraph(ui, format!("{} file(s) match a rule but git tracks them, so the rule does nothing for them: they stay in the history and are synced.", files.len()));
         egui::ScrollArea::vertical().id_salt("ignore-tracked").max_height(120.0).show(ui, |ui| {
             for f in files.iter().take(200) {
-                ui.label(egui::RichText::new(git::names::show(f)).size(12.0));
+                ui.label(egui::RichText::new(git::names::show_exact(f)).size(12.0));
             }
         });
         if self.sync.ignore.confirm_untrack {
