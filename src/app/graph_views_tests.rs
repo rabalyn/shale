@@ -344,7 +344,10 @@ fn sync_146_the_last_net_puts_an_unsaved_view_into_the_recovery_folder_when_the_
     assert!(!file.exists(), "nothing was written into the vault");
     let kept = recovered(&app, "main.json");
     assert!(kept.len() == 1 && kept[0].contains("rings"), "{kept:?}");
-    assert!(app.toasts.iter().any(|(t, _)| t.contains("is kept in")), "{:?}", app.toasts);
+    // the message names the view by its shown name and gives the full path of the file, and says why it is not in the vault
+    let title = app.graphs.view(&main).unwrap().title().to_string();
+    let path = app.recovery.root.clone();
+    assert!(app.toasts.iter().any(|(t, _)| t.contains(&format!("“{title}”")) && t.contains(&path.display().to_string()) && t.contains("main.json") && t.contains("files were in use")), "{:?}", app.toasts);
     assert_eq!(left.waits(), 0, "no wait");
     drop(other);
 }
