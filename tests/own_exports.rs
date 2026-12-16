@@ -98,16 +98,19 @@ fn own_020_every_reader_of_a_note_for_an_export_or_a_sink_goes_through_the_pass_
     }
 }
 
-/// The code of the exports (and the paths that send a note out): every line that reads the text of a note raw (`n.text`, `note.text` of a vault note, `read_to_string`) is listed with
+/// The code of the exports (and the paths that send a note out): every line that reads the text of a note raw (`n.text`, `note.text` of a vault note, `read_to_string`, and the readers of a note file of the vault, [`FILE_READS`]) is listed with
 /// the reason it is safe, or the test fails. The accessor for what is read is `markdown::export_prep::note_text` (counted) and `note_text_quiet` (a title, an anchor, a property);
 /// a raw read is only safe when the text goes straight into `export_embeds::expand` (which strips first), into `sinks::stripped::gate` or `sink_doc::build` (which strip), or is no note.
-const RAW_READS: [(&str, usize, &str); 19] = [
+const RAW_READS: [(&str, usize, &str); 22] = [
     ("src/actions/export.rs", 2, "the command line reads the file and gives the text to the export, whose `expand` strips it before anything else reads it"),
     ("src/actions/export_tex.rs", 1, "the top note's properties, read through `private_out` quietly"),
     ("src/drawing/canvas.rs", 1, "the file of a converted canvas is looked at for its mark; its text is not output"),
+    ("src/docx_export/html_warnings.rs", 1, "the report of Shale's own Word filter (names of tags), not a note"),
+    ("src/mail/compose.rs", 1, "the person attaches the note as its file, and the window says what goes along (MAIL-127)"),
+    ("src/markdown/export_embeds.rs", 2, "the notices about comments and footnotes of the note: lines and labels, never the text"),
     ("src/markdown/export_prep.rs", 1, "the accessor itself"),
-    ("src/pdf/book_export.rs", 2, "a note straight into `expand`, which strips first (the other read is the anchors of the same text, in `note_block_ids`, read quietly; the two places that read them before are one function now)"),
-    ("src/pdf/tex/book.rs", 2, "a note straight into `expand`, which strips first (the second reads the anchors of the same text quietly)"),
+    ("src/pdf/book_export.rs", 3, "a note straight into `expand`, which strips first (one is given to `raw_html_out`, which only counts its lines; the other read is the anchors of the same text, in `note_block_ids`, read quietly; the two places that read them before are one function now)"),
+    ("src/pdf/tex/book.rs", 3, "a note straight into `expand`, which strips first (the second is given to `raw_html_out`, which only counts its lines, the third reads the anchors of the same text quietly)"),
     ("src/pdf/tex/newdoc.rs", 1, "a starter file of a set, not a note"),
     ("src/pdf/tex/sets.rs", 3, "files of a set, not notes"),
     ("src/pdf/tex/settings_ui.rs", 2, "a notice of the settings window, not a note"),
@@ -125,6 +128,9 @@ const RAW_READS: [(&str, usize, &str); 19] = [
 
 /// More raw reads of the same code that are state files of the publishing, not notes.
 const RAW_READS_OTHER: [(&str, usize, &str); 1] = [("src/site_export/publish.rs", 2, "the files of the publishing state, not notes")];
+
+/// What reads a file of the vault as the text of a note: without these an export that reads a note through them would not be seen (#1479 put them where `read_to_string` was).
+const FILE_READS: [&str; 4] = ["read_to_string(", "read_note_file(", "read_note_bytes(", "decode_note("];
 
 fn raw_reads() -> Vec<(String, usize)> {
     let roots = [
@@ -160,7 +166,9 @@ fn raw_reads() -> Vec<(String, usize)> {
         let n = code_of(&text)
             .lines()
             .filter(|l| !l.trim_start().starts_with("//"))
-            .filter(|l| l.contains("read_to_string(") || ["n.text", "note.text"].iter().any(|p| l.match_indices(p).any(|(i, _)| !l[..i].chars().next_back().is_some_and(is_word) && !l[i + p.len()..].chars().next().is_some_and(is_word))))
+            .filter(|l| {
+                FILE_READS.iter().any(|p| l.contains(p)) || ["n.text", "note.text"].iter().any(|p| l.match_indices(p).any(|(i, _)| !l[..i].chars().next_back().is_some_and(is_word) && !l[i + p.len()..].chars().next().is_some_and(is_word)))
+            })
             .count();
         if n > 0 {
             let rel = f.strip_prefix(base).unwrap().to_string_lossy().replace('\\', "/");

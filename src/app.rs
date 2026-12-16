@@ -5558,6 +5558,24 @@ pub(crate) mod tests {
         assert_eq!(std::fs::read_to_string(d.join("Maps/Network.canvas")).unwrap(), CANVAS);
     }
 
+    // spec: DRAW-012, DRAW-013, DATA-026
+    #[test]
+    fn data_026_a_canvas_converted_before_is_offered_again_when_another_program_saved_the_drawing_with_a_byte_order_mark() {
+        let (mut app, d) = app_with_canvas("canvas-twice-mark");
+        let canvas = Path::new("Maps/Map.canvas");
+        let to = app.convert_canvas(canvas, false).unwrap();
+        // another program saves the drawing with a mark in front
+        let made = std::fs::read_to_string(d.join(&to)).unwrap();
+        std::fs::write(d.join(&to), format!("\u{feff}{made}")).unwrap();
+        app.drawings.remove(&to);
+        app.modal = None;
+        app.rescan();
+        app.open(canvas, false);
+        // the break: take `without_mark` out of `is_converted_from` (drawing/canvas.rs): `existing` is `None` and a second drawing "Map 1" can be made
+        assert!(matches!(&app.modal, Some(Modal::ConvertCanvas { existing: Some(e), .. }) if *e == to), "the first drawing is offered");
+        assert!(!d.join("Maps/Map 1.excalidraw.md").exists());
+    }
+
     // spec: DRAW-013
     #[test]
     fn a_canvas_tab_restored_at_start_opens_read_only_without_asking_also_with_the_setting_on() {
