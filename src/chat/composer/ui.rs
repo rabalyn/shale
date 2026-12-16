@@ -11,8 +11,9 @@ use super::emoji;
 use super::hold::seconds_left;
 use super::links;
 use super::preview::{self, Preview};
+use super::private;
 use super::BoxRef;
-use super::{box_availability, device_hints, encryption_line, server_of, take_send_key, Availability};
+use super::{box_gate, device_hints, encryption_line, server_of, take_send_key, Availability};
 use crate::chat::item_ui;
 use crate::chat::state::ChatState;
 use crate::chat::{Encryption, IdentityAction};
@@ -35,11 +36,7 @@ const PREVIEW_HEIGHT: f32 = 220.0;
 /// `rects` collects the controls by name for the UI tests.
 pub fn show(ui: &mut Ui, st: &mut ChatState, b: &BoxRef, vault: Option<&Vault>, rects: &mut Vec<(String, Rect)>) -> bool {
     let chat = &b.chat;
-    let avail = {
-        let Some(a) = st.accounts.iter().find(|a| a.entry.id == chat.account) else { return false };
-        let Some(room) = a.rooms.get(&chat.room) else { return false };
-        box_availability(a, room, b.thread.as_deref())
-    };
+    let Some((_, avail)) = box_gate(st, b) else { return false };
     let mut ask = false;
     egui::Panel::bottom(egui::Id::unique(("chat-composer", &b.thread))).resizable(false).show(ui, |ui| {
         ui.add_space(4.0);
@@ -271,7 +268,15 @@ fn field(ui: &mut Ui, st: &mut ChatState, b: &BoxRef, vault: Option<&Vault>, rec
     draft.completion.after(ui, id, &mut draft.text, &emoji::Shortcodes(&draws), &out, true);
     draft.link_list.after(ui, id, &mut draft.text, &names, &out, true);
     let blank = draft.text.trim().is_empty();
-    let mut ask = key_sent && !blank;
+    // what stays with the writer, for the text as it is **now** (a key, the bar, a completion changed it in this frame): its links are resolved first, as the
+    // chips' are, so the text that would be sent is the one that is checked. A doubt sends nothing: not the button, not the key (CHAT-570)
+    st.composer.refresh_links(&|text| super::attach::resolve_or_refuse(vault, text));
+    let held = st.composer.held_back(b);
+    let doubt = held.as_ref().err().copied();
+    let kept = held.unwrap_or(0);
+    let composer = &mut st.composer;
+    let draft = composer.drafts.entry(b.clone()).or_default();
+    let mut ask = key_sent && !blank && doubt.is_none();
     let mut preview_on = preview_was_on;
     ui.horizontal_wrapped(|ui| {
         // a room that is not encrypted: the button carries the open lock (CHAT-514)
@@ -281,7 +286,10 @@ fn field(ui: &mut Ui, st: &mut ChatState, b: &BoxRef, vault: Option<&Vault>, rec
             (true, false) => "🔓 Send",
             (false, false) => "Send",
         };
-        let mut send = ui.add_enabled(!blank, egui::Button::new(label));
+        let mut send = ui.add_enabled(!blank && doubt.is_none(), egui::Button::new(label));
+        if let Some(d) = &doubt {
+            send = send.on_disabled_hover_text(d.words());
+        }
         if encryption == Encryption::Plain {
             send = send.on_hover_text("This room is not encrypted.");
         }
@@ -302,6 +310,14 @@ fn field(ui: &mut Ui, st: &mut ChatState, b: &BoxRef, vault: Option<&Vault>, rec
         let h = ui.label(RichText::new(hint).size(12.0).color(pal.faint));
         rects.push(("composer-hint".into(), h.rect));
     });
+    // under the buttons, before the chips: why nothing is sent, or how many private parts stay (CHAT-570)
+    if let Some(d) = &doubt {
+        let l = ui.label(RichText::new(d.words()).size(12.0).color(pal.warn));
+        rects.push(("composer-private-doubt".into(), l.rect));
+    } else if let Some(line) = private::kept_line(kept) {
+        let l = ui.label(RichText::new(line).size(12.0).color(pal.faint));
+        rects.push(("composer-private".into(), l.rect));
+    }
     chips_now(ui, st, b, vault, rects);
     // typing notices (CHAT-518): the focused box and its text; none is issued here when the setting is off
     let text = st.composer.draft(b).text.clone();
@@ -311,8 +327,10 @@ fn field(ui: &mut Ui, st: &mut ChatState, b: &BoxRef, vault: Option<&Vault>, rec
     let draft = st.composer.draft(b);
     draft.preview = Some(preview_on);
     if preview_on {
-        match preview::preview(&draft.text) {
-            Preview::Blank => {}
+        // (a text that is in doubt after its files came out has no preview either: nothing is sent)
+        let shown = if doubt.is_some() { Preview::Doubt } else { preview::preview(&draft.text) };
+        match shown {
+            Preview::Blank | Preview::Doubt => {}
             Preview::TooLong => drop(ui.label(RichText::new("Preview off for long text").size(12.0).color(pal.faint))),
             Preview::Html(html) => {
                 let frame = egui::Frame::new().fill(pal.faint_bg).corner_radius(egui::CornerRadius::same(4)).inner_margin(egui::Margin::symmetric(8, 4));

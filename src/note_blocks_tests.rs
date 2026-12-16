@@ -3,7 +3,8 @@
 //! window and its conversions hold at the edges.
 
 use crate::block_cuts::State;
-use crate::block_cuts_tests::{random_edit, random_note, rule_cuts, Rng};
+use crate::block_cuts_tests::{random_edit, random_note, rule_cuts, soup, Rng};
+use crate::markdown;
 use crate::markdown::line_edit::Span;
 use crate::note_blocks::{span_of_edit, BlockId, Metrics, NoteBlocks};
 
@@ -290,6 +291,99 @@ fn edit_232_a_front_matter_that_turns_the_comments_off_changes_the_cuts_below_it
     assert!(t.block_count() > table(&text, 0).block_count(), "the comment is cut now");
     t.edit(&drawing, &text);
     assert_eq!(t.shape(), table(&text, 0).shape());
+}
+
+// spec: EDIT-316
+#[test]
+fn edit_316_the_comments_of_a_text_are_those_of_its_blocks_read_alone_and_a_closer_typed_far_below_is_read_again() {
+    // (1) the comments of every block read alone (with the comments off for the blocks of an Excalidraw drawing) are those of the whole text
+    let mut r = Rng::new(3162);
+    let (mut with_comments, mut blocked) = (0, 0);
+    for round in 0..600 {
+        let n = 10 + r.below(50);
+        let mut text = soup(&mut r, n, true);
+        if r.chance(20) {
+            text = text.replace('\n', "\r\n");
+        }
+        let min = *r.pick(&[0, 1, 40]);
+        let t = table(&text, min);
+        let whole = markdown::comments::find(&text);
+        let (mut from, mut joined) = (0, Vec::new());
+        for (bytes, _, _, state, _) in t.shape() {
+            let _off = markdown::comments::Off::set(state.comments_off);
+            joined.extend(markdown::comments::find(&text[from..from + bytes]).into_iter().map(|c| c.start + from..c.end + from));
+            from += bytes;
+        }
+        assert_eq!(joined, whole, "round {round}, min {min}, {text:?}");
+        with_comments += usize::from(!whole.is_empty());
+        blocked += usize::from(t.block_count() > 1);
+    }
+    assert!(with_comments > 300 && blocked > 100, "{with_comments} texts with comments, {blocked} cut into blocks");
+    // (2) three openers in three blocks, none closed: a closer typed in the last block pairs with the FIRST opener (the others are inside that
+    // comment), so the blocks from the first one are read again and no cut is left in between; deleting it brings the cuts back
+    let text = "a\n\n<!-- one\n\nb\n\n<!-- two\n\nc\n\nd\n\ne\n";
+    let mut t = table(text, 0);
+    assert_eq!(t.block_count(), 7);
+    let typed = text.replacen("d\n", "d -->\n", 1);
+    for by_range in [false, true] {
+        let mut t = table(text, 0);
+        if by_range {
+            t.edit_span(&typed, &span_of_edit(&typed, text.find("d\n").unwrap() + 1, 0, 4));
+        } else {
+            t.edit(text, &typed);
+        }
+        assert_eq!(t.shape(), table(&typed, 0).shape(), "by_range {by_range}");
+        assert_eq!(t.block_count(), 3, "a, the comment from the first opener to the closer, and what follows it: by_range {by_range}");
+    }
+    t.edit(text, &typed);
+    t.edit(&typed, text);
+    assert_eq!(t.shape(), table(text, 0).shape(), "the closer taken away again");
+    assert_eq!(t.block_count(), 7);
+    // the same with `%%`: only the last `%%` of a note can have no partner, and a second one typed above it pairs with it
+    let pct = "a\n\nb\n\n%%\nc\n\nd\n";
+    let mut t = table(pct, 0);
+    let above = "a\n\n%%\nb\n\n%%\nc\n\nd\n";
+    t.edit(pct, above);
+    assert_eq!(t.shape(), table(above, 0).shape());
+    assert_eq!((table(pct, 0).block_count(), t.block_count()), (4, 3), "the comment holds the blank line between the marks");
+}
+
+// spec: EDIT-316
+#[test]
+fn edit_316_after_every_edit_of_a_text_of_comment_marks_the_table_is_the_one_made_new_from_the_text() {
+    let (mut edits, mut never_closed, mut shorter) = (0, 0, 0);
+    for seed in 0..5 {
+        for min in [0, 40] {
+            let mut r = Rng::new(3163 + seed);
+            for _ in 0..4 {
+                let n = 10 + r.below(40);
+                let front = if r.chance(25) { "---\ntitle: x\n---\n\n" } else { "" };
+                let mut text = format!("{front}{}", soup(&mut r, n, true));
+                let mut t = table(&text, min);
+                for _ in 0..80 {
+                    // now and then the front matter turns the comments of the whole note off, or on again
+                    let new = if r.chance(6) && text.starts_with("---\n") {
+                        if text.contains("excalidraw-plugin") {
+                            text.replacen("excalidraw-plugin: parsed", "title: y", 1)
+                        } else {
+                            text.replacen("title: x", "excalidraw-plugin: parsed", 1)
+                        }
+                    } else {
+                        random_edit(&mut r, &text).0
+                    };
+                    let before = t.block_count();
+                    t.edit(&text, &new);
+                    let fresh = table(&new, min);
+                    assert_eq!(t.shape(), fresh.shape(), "min {min}, {text:?} -> {new:?}");
+                    edits += 1;
+                    never_closed += usize::from(markdown::comments::unclosed(&new).is_some());
+                    shorter += usize::from(t.block_count() < before);
+                    text = new;
+                }
+            }
+        }
+    }
+    assert!(edits > 1_500 && never_closed > 300 && shorter > 50, "{edits} edits, {never_closed} texts with an opener never closed, {shorter} joined blocks");
 }
 
 // spec: EDIT-236

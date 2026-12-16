@@ -9,6 +9,11 @@ use std::time::{Duration, Instant};
 /// Most bytes one decoder may produce from one input (a decompressed drawing, a decoded picture).
 pub const MAX_DECODED_BYTES: usize = 64 << 20;
 
+/// Largest file of chat messages that could not leave (CHAT-565, SEC-102) that is read back.
+pub const MAX_CHAT_UNDELIVERED_BYTES: usize = 4 << 20;
+/// Most messages that such a file may hold when it is read back.
+pub const MAX_CHAT_UNDELIVERED_ENTRIES: usize = 500;
+
 /// Largest `.excalidraw.md` file read as a drawing.
 pub const MAX_DRAWING_FILE_BYTES: usize = 32 << 20;
 

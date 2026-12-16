@@ -136,7 +136,7 @@ impl Sections<'_> {
             // (the comments and the ID markers are not text, EDIT-154, LINK-009)
             None => match rel.as_deref().and_then(|r| self.vault.notes.get(r)) {
                 Some(n) => {
-                    let embedded = markdown::export_embeds::expand(self.vault, rel.as_deref().unwrap_or(std::path::Path::new("")), &n.text);
+                    let embedded = markdown::export_embeds::expand(self.vault, rel.as_deref().unwrap_or(std::path::Path::new("")), &n.text, crate::markdown::export_scope::Scope::All);
                     // the images from the web are fetched into the cache and printed, or stay links (EDIT-186, #804)
                     let web = crate::web_images::for_export(&embedded, self.web_images, None);
                     for w in web.warnings {
@@ -144,8 +144,12 @@ impl Sections<'_> {
                             self.warnings.push(w);
                         }
                     }
-                    let text = markdown::labels::strip_heading_classes(&markdown::export_prep::prepare_for_export(&web.text)).0;
+                    let prepared = markdown::export_prep::prepare_for_export(&web.text);
+                    // a raw HTML tag with an address is not printed as characters (PDF-051, #1504)
+                    let rel_name = rel.as_deref().map(|r| r.to_string_lossy().into_owned()).unwrap_or_default();
+                    let text = markdown::labels::strip_heading_classes(&markdown::export_prep::raw_html_out(&prepared, &rel_name, &n.text)).0;
                     self.warnings.extend(markdown::export_prep::notices(&rel.as_deref().map(|r| r.to_string_lossy().into_owned()).unwrap_or_default()));
+                    self.warnings.extend(markdown::export_prep::take_footnote_notices());
                     text
                 }
                 None => String::new(),
@@ -153,7 +157,9 @@ impl Sections<'_> {
         };
         let anchor = format!("shale-{}", self.out.len() + 1);
         let found = match (drawing, rel.as_deref().and_then(|r| self.vault.notes.get(r))) {
-            (None, Some(n)) => super::inline::block_anchors(&markdown::export_prep::quietly(|| markdown::export_embeds::expand(self.vault, rel.as_deref().unwrap_or(std::path::Path::new("")), &n.text)), &anchor),
+            (None, Some(n)) => {
+                super::inline::block_anchors(&markdown::export_prep::quietly(|| markdown::export_embeds::expand(self.vault, rel.as_deref().unwrap_or(std::path::Path::new("")), &n.text, crate::markdown::export_scope::Scope::All)), &anchor)
+            }
             _ => Vec::new(),
         };
         let lines: HashMap<usize, String> = found.iter().map(|(line, _, name)| (*line, name.clone())).collect();
@@ -324,6 +330,8 @@ fn write_book_in_shale(req: &BookRequest, board: Option<&Resolved>) -> Result<Do
     // one list of files for all notes: the work folder's files are named by it, so they never collide
     let files = RefCell::new(Files::default());
     files.borrow_mut().warnings.extend(web_warnings);
+    // the notes the book left out because they cannot be read are named, once each (#1488)
+    files.borrow_mut().warnings.extend(plan.unreadable_warnings(vault));
     // the headings have the book's anchors, not those of a single note (TEX-032)
     let no_anchors = HashSet::new();
     let no_blocks = HashMap::new();
@@ -400,6 +408,9 @@ fn write_book_in_shale(req: &BookRequest, board: Option<&Resolved>) -> Result<Do
             }
         }
         let Some(rel) = &s.rel else { continue };
+        // a footnote in a footnote is written into the outer one (EDIT-318)
+        let nested = markdown::footnote_nest::nested_texts(&s.text);
+        files.borrow_mut().warnings.extend(markdown::footnote_nest::warnings(&crate::vault::rel_to_string(rel), &nested.left));
         let look = Look {
             vault,
             rel,
@@ -408,7 +419,7 @@ fn write_book_in_shale(req: &BookRequest, board: Option<&Resolved>) -> Result<Do
             block_anchors: &no_blocks,
             embeds: req.opts.embeds,
             files: &files,
-            notes: blocks::footnote_texts(&s.text),
+            notes: nested.texts,
             deferred: RefCell::new(None),
             targets: Some(&targets),
             thesis: (!citations::is_foreign(&s.text)).then_some(th),

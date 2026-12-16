@@ -75,5 +75,7 @@ mod purge_race_tests;
 mod purge_sync_tests;
 #[cfg(test)]
 mod random_sync_tests;
+#[cfg(all(test, target_os = "linux"))]
+mod same_name_sync_tests;
 #[cfg(all(test, unix))]
 mod trust_sync_tests;

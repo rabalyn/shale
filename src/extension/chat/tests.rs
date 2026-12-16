@@ -7,7 +7,8 @@ use super::backend::{AccountBook, BackendEnv, ProtocolChatBackend, ACTION_FORGET
 use super::inbox::{Inbound, MAX_WAITING};
 use super::session;
 use super::testkit::{collect, first_events, wait_for, FakeChat, Rig};
-use crate::chat::backend::{AccountCmd, AccountEvent, AccountRow, RealBackend, SignInStep};
+use crate::chat::backend::{AccountCmd, AccountCommand, AccountEvent, AccountRow, RealBackend, SignInStep};
+use crate::chat::signin_ui::{Change, SignInState};
 use crate::chat::timeline::TimelineState;
 use crate::chat::trust::{Emoji, Recover, Secret, TrustCmd, TrustUpdate, Verify};
 use crate::chat::{ChatCommand, ChatSource, ChatUpdate, MediaKey, Outgoing, Pagination, ReceiptMode, RoomDiff, SendPolicy, SyncState, TimelineId, TimelineItem};
@@ -669,7 +670,7 @@ fn ext_176_a_sign_in_the_add_on_refuses_or_the_person_cancels_is_a_failure_in_wo
     let (b, book) = backend(&rig, vec![], browser_that_answers("X"));
     b.account(AccountCmd::SignIn { target: "@nobody:example.org".into(), legacy: false });
     let events = events_until(&b, "the failure", |e| e.iter().any(|e| matches!(e, AccountEvent::Failed { .. })));
-    assert!(events.contains(&AccountEvent::Failed { command: "sign in".into(), message: "no such server".into() }), "{events:?}");
+    assert!(events.contains(&AccountEvent::Failed { command: AccountCommand::SignIn, message: "no such server".into() }), "{events:?}");
     assert!(book.rows().is_empty());
     // the person cancels while the browser waits
     let waiting: super::backend::OpenUrl = Arc::new(|_| Ok(()));
@@ -678,7 +679,7 @@ fn ext_176_a_sign_in_the_add_on_refuses_or_the_person_cancels_is_a_failure_in_wo
     events_until(&b, "the browser step", |e| e.iter().any(|e| matches!(e, AccountEvent::Progress(SignInStep::WaitingForBrowser { .. }))));
     b.account(AccountCmd::CancelSignIn);
     let events = events_until(&b, "the end", |e| e.iter().any(|e| matches!(e, AccountEvent::Failed { .. })));
-    assert!(matches!(&events[..], [AccountEvent::Failed { command, .. }] if command == "sign in"), "{events:?}");
+    assert!(matches!(&events[..], [AccountEvent::Failed { command, .. }] if *command == AccountCommand::SignIn), "{events:?}");
     assert!(book.rows().is_empty() && rig.fake.codes.lock().unwrap().is_empty(), "no account, and no code reached the add-on");
 }
 
@@ -719,7 +720,66 @@ fn ext_176_signing_out_ends_the_device_and_removes_the_account_and_forgetting_on
     assert!(session::read(&rig.addon, "o2").unwrap().is_none() && book.rows().is_empty());
     b.account(AccountCmd::SignOut { account: "nobody".into() });
     let events = events_until(&b, "the failure", |e| !e.is_empty());
-    assert!(matches!(&events[..], [AccountEvent::Failed { command, .. }] if command == "sign out"));
+    assert!(matches!(&events[..], [AccountEvent::Failed { command, .. }] if *command == AccountCommand::SignOut));
+}
+
+// spec: CRASH-012
+#[test]
+fn crash_012_a_failed_sign_out_or_forgetting_with_the_real_names_gives_the_buttons_of_the_settings_back() {
+    let rig = Rig::new("chat-names");
+    let (b, _book) = backend(&rig, vec![row("o1")], Arc::new(|_| Ok(())));
+    let mut state = SignInState::default();
+    for forget_only in [false, true] {
+        // (an account the backend does not know: the command fails with the name the backend itself gives it)
+        b.account(state.end("nobody", forget_only));
+        assert!(state.busy("nobody"), "the buttons are off while the command runs");
+        let events = events_until(&b, "the failure", |e| !e.is_empty());
+        let want = if forget_only { AccountCommand::ForgetLocally } else { AccountCommand::SignOut };
+        assert!(matches!(&events[..], [AccountEvent::Failed { command, .. }] if *command == want), "{events:?}");
+        for event in events {
+            state.handle(event);
+        }
+        assert!(!state.busy("nobody"), "forget_only {forget_only}: the buttons are back");
+        assert!(state.error.is_some());
+    }
+}
+
+// spec: CRASH-012
+#[test]
+fn crash_012_a_command_that_panics_still_ends_with_an_answer_and_the_next_command_works() {
+    let rig = Rig::new("chat-panics");
+    let (b, _book) = backend(&rig, vec![row("o1")], Arc::new(|_| Ok(())));
+    let said = crate::job_failure::Job::ChatAccounts.sentence();
+    let mut state = SignInState { target: "@ada:example.org".into(), ..Default::default() };
+    for command in [AccountCommand::SignIn, AccountCommand::Restore, AccountCommand::SignOut, AccountCommand::ForgetLocally] {
+        match command {
+            AccountCommand::SignIn => assert!(state.start().is_some() && state.running()),
+            AccountCommand::SignOut => {
+                state.end("o1", false);
+            }
+            AccountCommand::ForgetLocally => {
+                state.end("o1", true);
+            }
+            _ => {}
+        }
+        b.run_panicking(command.clone(), None);
+        let events = events_until(&b, "the answer", |e| !e.is_empty());
+        assert_eq!(events, [AccountEvent::Panicked { command: command.clone(), account: None }], "one answer for {command}");
+        for event in events {
+            assert!(state.handle(event).is_empty());
+        }
+        assert!(!state.running(), "{command}: the sign-in is not left running");
+        assert!(!state.busy("o1"), "{command}: no account is left with its buttons off");
+        assert_eq!(state.error.as_deref(), Some(said.as_str()), "{command}: the person is told in words");
+    }
+    // the clear of a media cache has an answer of its own, which names the account
+    b.run_panicking(AccountCommand::ClearMedia, Some("m1".into()));
+    let events = events_until(&b, "the answer of the clear", |e| !e.is_empty());
+    assert_eq!(state.handle(events.into_iter().next().unwrap()), [Change::MediaCleared { account: "m1".into(), result: Err(said) }]);
+    // the thread of the command is gone and the next command is a new one: the backend works
+    b.account(AccountCmd::SignOut { account: "nobody".into() });
+    let events = events_until(&b, "the failure", |e| !e.is_empty());
+    assert!(matches!(&events[..], [AccountEvent::Failed { command, .. }] if *command == AccountCommand::SignOut));
 }
 
 // spec: EXT-175, EXT-176

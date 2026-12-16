@@ -243,9 +243,9 @@ fn a_file_name_with_special_characters_is_stopped_literally() {
     write(&v, name, "1\n");
     write(&v, "A/x.md", "2\n");
     env.git(&v, &["add", "-A"]);
-    ignore::stop_tracking(&env.git, &v, &[name.to_string()]).unwrap();
+    assert_eq!(ignore::stop_tracking(&env.git, &v, &[PathBuf::from(name)]).unwrap(), 1);
     assert_eq!(env.git(&v, &["ls-files"]), "A/x.md");
-    ignore::stop_tracking(&env.git, &v, &[]).unwrap();
+    assert_eq!(ignore::stop_tracking(&env.git, &v, &[]).unwrap(), 0);
 }
 
 // spec: SYNC-094

@@ -3,7 +3,7 @@
 //! `sink/entries` in pages of 500 and finds an entry for `sink/open`. The helper gets no path of the vault, only keys.
 
 use crate::digest::sha256_hex;
-use shale_source_protocol::{check_only, EntryKind, SinkEntriesPage, SinkEntry, SinkLimits, SinkOutside, MAX_PLAN, PLAN_PAGE};
+use shale_source_protocol::{check_only, EntryKind, SinkEntriesPage, SinkEntry, SinkHeld, SinkLimits, SinkOutside, MAX_PLAN, PLAN_PAGE};
 use std::collections::{HashMap, HashSet};
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -25,7 +25,7 @@ pub struct PlanEntry {
     pub content: Content,
 }
 
-/// An entry that was left out of the plan and why; the result of the run says it (EXT-134: never cut, the others go on).
+/// An entry that was left out of the plan and why (too big, or a note the gate of EXT-159 refuses); the result of the run says it (EXT-134: never cut, the others go on).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LeftOut {
     pub key: String,
@@ -44,6 +44,9 @@ pub struct Plan {
     pub outside: Vec<SinkOutside>,
     /// More notes were outside than `outside` holds.
     pub outside_truncated: bool,
+    /// The files a note of the plan shows but that are held back because a private note that is not sent links them (EXT-200, ADDON-044): not entries of the plan, so
+    /// `sink/open` never serves them; the helper is told, so that it does not take a file it sent earlier for one the page dropped.
+    pub held: Vec<SinkHeld>,
 }
 
 impl Plan {
@@ -81,6 +84,10 @@ impl Plan {
     /// and each the key of a **note** entry of this plan (a file, a picture or a key the plan does not have is refused with its name).
     pub fn check_only(&self, only: &[String]) -> Result<(), String> {
         check_only(only)?;
+        // a note the gate refused or that was too big is not in the plan: the reason is the answer, not "not a note of this push"
+        if let Some(l) = only.iter().find_map(|k| self.left_out.iter().find(|l| l.key == *k)) {
+            return Err(format!("only: {} is not sent: {}", l.key, l.reason));
+        }
         match only.iter().find(|k| self.find(k, None).is_none_or(|(_, e)| e.entry.kind != EntryKind::Note)) {
             Some(bad) => Err(format!("only: {bad} is not a note of this push")),
             None => Ok(()),

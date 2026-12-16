@@ -27,7 +27,7 @@ keyring (never to a file: without a keyring Shale tells you so and does not save
 3. Add at least one **query**. Only tickets that a query finds are synced: there is no "everything I can see".
    A query is written the way you write it in Zammad's search box, for example `tags:vpn`,
    `group.name:"2nd Level" AND state.name:closed` or `owner.login:"me"`. **Add an example** (under the
-   list, once the account is saved) puts one of the usual ones in for you to edit; press it again for the next one. Once the account is saved, **Preview** on the row of a query tells how
+   list) puts one of the usual ones in for you to edit; press it again for the next one. **Preview** on the row of a query tells how
    many tickets it finds and the first titles, counted the way a sync would count them (with the age limit below).
    It asks in the background, so the window stays usable; a query that Zammad refuses shows Zammad's own words.
    **Only tickets updated in the last (days)** limits the account to recent tickets: a ticket that was last
@@ -37,8 +37,10 @@ keyring (never to a file: without a keyring Shale tells you so and does not save
    one counts.
 4. **Check the account** (below the list, with a spinner while Shale asks Zammad). It says who the token belongs to, whether it may read tickets and whether
    the search has the index the queries need. A refused token, an address that is not reachable or is no
-   Zammad, and a certificate that is not trusted each have their own message. Like **Add an example** and **Preview**, it works for a saved account only, because the token is kept for a saved account:
-   on a new account the buttons are greyed out and say so. Save the account (step 5), then choose **Edit** to check it.
+   Zammad, and a certificate that is not trusted each have their own message. Like **Add an example** and **Preview**, it works before the account is saved: each press asks Zammad
+   through a helper that is started just for it, with the address and the token as they stand in the form (a token you typed is held in memory only and
+   is not saved by the press). When you edit a saved account, leave the token empty to use the stored one; if you changed the address, type the token
+   again: a stored token is never sent to another server. On a new account without a token the answer says that the token is required.
 5. **Save.** The computer you saved on becomes the one that syncs this vault (below). The first time the add-on has a note to write into a vault, Shale **asks you** ("Let Zammad write notes into this vault?", naming every folder it would write to, the tickets' folder and the contacts' folder): **Allow** lets it write into exactly those folders, **Not now** holds the notes back until the next start. If you later rename a folder or an update adds a kind of note, Shale asks again for the new folder only. You can take the permission back in Settings → Add-ons.
 
 # What the sync does

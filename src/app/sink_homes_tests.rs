@@ -42,3 +42,36 @@ fn xwiki_148_a_note_moved_into_the_home_gets_false_and_one_with_the_key_keeps_it
     assert!(read(&dir, "Out/Plain.md").starts_with("---\nmoved-prop: false\n"), "it keeps the key out of the home");
     new_note::set_known(vec![]);
 }
+
+// spec: XWIKI-148, DATA-026
+#[test]
+fn data_026_a_marked_note_moved_into_the_home_gets_false_in_its_one_block_and_a_marked_one_with_the_key_keeps_it() {
+    let _turn = TEST_TURN.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = test_dir::TestDir::new("sink-home-move-mark");
+    for (name, text) in [("Work/Old.md", "w\n"), ("Out/Plain.md", "\u{feff}plain\n"), ("Out/Keyed.md", "\u{feff}---\nmoved-prop: true\n---\nk\n"), ("Out/Blocked.md", "\u{feff}---\ntitle: T\n---\nb\n")] {
+        let file = dir.join(Path::new(name));
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, text).unwrap();
+    }
+    let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.to_path_buf()), view: None, keys: None }, false);
+    let mut mine = SinkSettings { enabled: true, ..SinkSettings::default() };
+    mine.values.insert("home".into(), "Work".into());
+    settings::write(&mut app.vdata.settings, "moved-addon", "push", &mine);
+    new_note::set_known(vec![Known { addon: "moved-addon".into(), sink: "push".into(), property: "moved-prop".into(), home_keys: None }]);
+    app.vault.as_mut().unwrap().rescan();
+    let work = Path::new("Work");
+    // the break: in `mark_moved_into_homes` take the text for the `has_key` check from `fsutil::read_to_string` (the mark hides the block: the key of a marked note is not seen and its `true` is overwritten); or `write_form` of `save_checked` without the file's mark
+    for name in ["Plain", "Keyed", "Blocked"] {
+        app.move_into(&Path::new("Out").join(format!("{name}.md")), work).unwrap();
+    }
+    let bytes = |name: &str| std::fs::read_to_string(dir.join(Path::new("Work").join(format!("{name}.md")))).unwrap();
+    assert_eq!(bytes("Keyed"), "\u{feff}---\nmoved-prop: true\n---\nk\n", "the key and the mark stay as they are");
+    for (name, rest) in [("Plain", "plain\n"), ("Blocked", "title: T\n")] {
+        let text = bytes(name);
+        assert_eq!(text.matches('\u{feff}').count(), 1, "one mark: {name}: {text:?}");
+        assert!(text.starts_with("\u{feff}---\n") && text.contains("moved-prop: false\n"), "{name}: {text:?}");
+        assert_eq!(text.matches("---\n").count(), 2, "one block: {name}: {text:?}");
+        assert!(text.contains(rest.trim_end()), "their words stay: {name}: {text:?}");
+    }
+    new_note::set_known(vec![]);
+}
