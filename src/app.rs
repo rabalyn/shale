@@ -2795,7 +2795,7 @@ impl ShaleApp {
                 d.dirty = false;
                 d.save_error = None;
                 d.retry.clear();
-                self.scenes.put(rel, d.scene.clone());
+                self.scenes.put(rel, d.scene_as_closed().into_owned());
                 self.history.note_saved(rel);
                 None
             }
@@ -3570,7 +3570,7 @@ impl ShaleApp {
         let drawing = f.kind == FileKind::Drawing;
         let name = f.display_name();
         let opts = if drawing {
-            let scene = self.drawings.get(rel).map(|d| d.scene.clone()).or_else(|| crate::drawing::Scene::read_file(&v.abs(rel)).ok()).unwrap_or_default();
+            let scene = self.drawings.get(rel).map(|d| d.scene_as_closed().into_owned()).or_else(|| crate::drawing::Scene::read_file(&v.abs(rel)).ok()).unwrap_or_default();
             crate::pdf::export::ExportOptions::for_drawing(&scene)
         } else {
             // the dialog starts with what the note's `print-*` properties say (PDF-013, PDF-019)
@@ -3712,7 +3712,7 @@ impl ShaleApp {
         let v = self.vault.as_ref().ok_or("No vault is open")?;
         let (what, opts) = if d.drawing {
             let scene = match self.drawings.get(&d.rel) {
-                Some(doc) => doc.scene.clone(),
+                Some(doc) => doc.scene_as_closed().into_owned(),
                 None => crate::drawing::Scene::read_file(&v.abs(&d.rel))?,
             };
             (What::Drawing(Box::new(scene)), d.opts.clone())
@@ -4958,6 +4958,8 @@ mod autosave_limit_tests;
 mod data_fuzz_tests;
 #[cfg(test)]
 mod data_tests;
+#[cfg(test)]
+mod drawing_text_tests;
 #[cfg(test)]
 mod graph_back_tests;
 #[cfg(test)]
