@@ -93,12 +93,17 @@ user_name() {
 }
 
 PASSWORD=Quay-lantern-77-ferry-orchard
-# make_accounts: the five invented accounts, with GoToSocial's own admin command (once each)
+# make_accounts: the five invented accounts, with GoToSocial's own admin command (a second run finds them made)
 make_accounts() {
   for u in anna tom grace mira harbourpost; do
-    if curl_front -f -o /dev/null "$(url)/api/v1/accounts/lookup?acct=$u" 2>/dev/null; then continue; fi
-    compose exec -T gotosocial /gotosocial/gotosocial admin account create --username "$u" --email "$u@example.test" --password "$PASSWORD" 7>&-
-    compose exec -T gotosocial /gotosocial/gotosocial admin account confirm --username "$u" 7>&- || true
+    if ! out=$(compose exec -T gotosocial /gotosocial/gotosocial admin account create --username "$u" --email "$u@example.test" --password "$PASSWORD" 2>&1 7>&-); then
+      case $out in
+        *"already in use"*) ;;
+        *) printf '%s\n' "$out" >&2; echo "the account $u could not be made" >&2; exit 1 ;;
+      esac
+    fi
+    # an account that is confirmed already stays so; one that is not shows at the sign-in of the seed
+    compose exec -T gotosocial /gotosocial/gotosocial admin account confirm --username "$u" >/dev/null 2>&1 7>&- || true
   done
 }
 
@@ -170,7 +175,7 @@ case "${1:-}" in
     ;;
   now)
     [ -f "$DIR/state/seeded-at" ] || { echo "not seeded yet (feeds-env.sh up)" >&2; exit 1; }
-    date -u -d "$(head -n 1 "$DIR/state/seeded-at") + 1 hour" +%Y-%m-%dT%H:%M:%S
+    date -u -d "$(head -n 1 "$DIR/state/seeded-at") UTC + 1 hour" +%Y-%m-%dT%H:%M:%S
     ;;
   *) usage ;;
 esac

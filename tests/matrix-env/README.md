@@ -70,9 +70,19 @@ UTC, the clock the recordings freeze with `SHALE_FAKE_NOW`; set the variable bef
   `matrix-env.sh e2ee` and `matrix-env.sh responder` (below).
 
 **Dates.** Synapse lets only an application service give an event a time (`?ts=`). So the stack registers one (`.work/secrets/appservice.yaml`, no
-URL, it receives nothing) and the Python seeding acts as it: messages, edits and reactions carry the dates of the story. Rooms, joins and accounts
+URL, it receives nothing) and the Python seeding acts as it: messages, edits, reactions and joins carry the dates of the story (a join is sent
+as a state event: Synapse drops the date of the join call). The creation of a room, its maker's own join and the accounts
 carry the real time of the seeding. What a **client** sends (the encrypted room, made with the real SDK) carries the real time too: show it with a
 `SHALE_FAKE_NOW` later than the moment of `e2ee`, or not in the same clip as the dated rooms.
+
+With the default clock one such row is left for Anna at the very top of each room: its maker "joined", dated the day of the seeding, above older
+messages. (The invitations, the name and the topic do not reach her: members see only what came after their own join.) **For a clip, put the story
+after the day of the seeding**: `SHALE_MATRIX_STACK_NOW` at least 7 days later, for example
+
+    SHALE_MATRIX_STACK_NOW=$(date -u -d '+8 days' +%Y-%m-%dT08:30:00) tests/matrix-env/matrix-env.sh up
+
+(after a `reset` when it was seeded before) and the same value as `SHALE_FAKE_NOW`. Then every row is in order, and what `e2ee` sends is older than
+the frozen clock too. Synapse takes dates of the future (tried on 2026-12-16). Otherwise do not scroll to the top of a room in a picture.
 
 ## The encrypted room and the second device (DEV-178)
 
@@ -109,8 +119,7 @@ containers take about 160 MB of memory.
 Still to look at:
 
 1. In the fence: the bundle's mount lands on the target of the link, the add-on's helper trusts it, Shale signs in and syncs.
-2. The events of a room's creation and the joins carry the real time while the messages after them are older: look at how Shale shows the day lines of
-   such a room before a clip uses it.
+2. How Shale shows a room whose story lies after the day of the seeding ("Dates" above).
 3. A second copy next to the first, and `reset` of one of them.
 4. `matrix-env.sh e2ee` and `responder`, once `tools/matrix-seed` is built.
 

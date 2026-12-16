@@ -2,16 +2,16 @@
 
 A local Mastodon-API server (GoToSocial 0.22.6), a small front that fills the few things GoToSocial lacks, and a
 stand-in for Bluesky, for the Feeds view of Shale: the tests, and the clips of `docs/screenshots/` (RECORDING-PLAN.md,
-domain 10). Everything here was written without running it (#1350 stays open until the first start).
+domain 10). First started on the host on 2026-12-16 ("The first start" below); not used with Shale yet (#1350).
 
 
 ## What Shale asks a Mastodon server, and what GoToSocial 0.22.6 answers
 
 Every request of `src/social/` to a Mastodon server, with the place in the source (`file:line` in this checkout), and the
 verdict for GoToSocial 0.22.6. Sources of GoToSocial: `docs/api/swagger.yaml` and the files at the tag `v0.22.6` of
-<https://codeberg.org/superseriousbusiness/gotosocial>. **Nothing here was run against a server**: every verdict is
-"by documentation, not run" (the swagger file and the source at the tag) until the stack has been started; the verdicts of the
-stub are made certain by the tests of the stub (`tests/feeds_env_script.rs`).
+<https://codeberg.org/superseriousbusiness/gotosocial>. The verdicts come from the swagger file and the source at the tag. The running server
+confirmed rows 1 to 9, 11 to 18 and 21 to 27 on 2026-12-16 (for 25: which kinds arrived is listed under "The first start"); the others are by
+documentation. What the stub does is checked by its tests (`tests/feeds_env_script.rs`).
 
 Verdicts: **served** (GoToSocial answers as Shale reads it), **differs** (answers, but not quite as Mastodon does: listed in
 `docs/screenshots/mastodon-gaps.md` under "Worth a look"), **missing** (the stub fills it; one entry in `gaps.json` and in the report).
@@ -90,7 +90,7 @@ Accounts (invented; all five exist on both sides; the first two are the ones to 
 
 Invented, believable English: a self-thread of three posts (Grace, the ferry timetable board), a post with three pictures with descriptions (Tom, generated PNGs), a post with a video (Tom; `src/testdata/media/clip.mp4`, mounted), a content warning (Grace, "Book club spoilers"), a quote (Tom quotes Anna), a link post with a preview card, replies, a mention, a poll with two votes and a second poll that ends five minutes after the seeding (its "poll ended" notification arrives then), boosts, favourites (grouped), an edit of a boosted post (the "update" notification), a follow request (Anna's account is locked; Mira asked), a list "Harbour people". Bluesky: the same people with a thread, three pictures, a video, a quote, replies, a repost, likes, a follow, a mention and a custom feed "Harbour news".
 
-**Dates.** GoToSocial 0.22.6 accepts a `scheduled_at` in the past and then backdates the status (swagger text of `POST /api/v1/statuses`; `internal/processing/status/create.go:105-135`; allowed by default, `instance-allow-backdating-statuses: true`). The seed uses it: every post is 5 to 40 hours before the day of seeding, so the days that the clips show are real days, not "now". Things GoToSocial makes at the moment of the action (a boost, a favourite, a follow, every notification) carry the seeding time. Why not the recordings' frozen clock directly: a backdated status needs a date in the past of the server's real clock, and the server's clock cannot be frozen. So the seed is relative to the day it ran, and `feeds-env.sh now` prints the value for `SHALE_FAKE_NOW`: one hour after the seeding, so no notification lies in the future of the frozen clock. `SHALE_FEEDS_NO_BACKDATE=1` seeds without past dates if a server refuses them. Bluesky's records carry their dates in the same way (hours before the first start). To be checked at the first start: that backdated posts show in the Home feed of the follower (GoToSocial does "not push" them; a timeline loaded after the seeding reads them from the database).
+**Dates.** GoToSocial 0.22.6 accepts a `scheduled_at` in the past and then backdates the status (swagger text of `POST /api/v1/statuses`; `internal/processing/status/create.go:105-135`; allowed by default, `instance-allow-backdating-statuses: true`). The seed uses it: most posts are 10 to 40 hours before the seeding, so the days that the clips show are real days, not "now". The server refuses a past date for a reply to somebody else, a mention and a poll (`internal/processing/status/create.go`), so those carry the seeding time; so does the quoting post, because a back-dated post notifies nobody. Things GoToSocial makes at the moment of the action (a boost, a favourite, a follow, every notification) carry the seeding time. Why not the recordings' frozen clock directly: a backdated status needs a date in the past of the server's real clock, and the server's clock cannot be frozen. So the seed is relative to the day it ran, and `feeds-env.sh now` prints the value for `SHALE_FAKE_NOW`: one hour after the seeding, so no notification lies in the future of the frozen clock. `SHALE_FEEDS_NO_BACKDATE=1` seeds without past dates if a server refuses them. Bluesky's records carry their dates in the same way (hours before the first start). Back-dated posts are in the Home feed of the follower, in the order of their dates.
 
 ## The fence (tests/ui-env)
 
@@ -106,13 +106,21 @@ Invented, believable English: a self-thread of three posts (Grace, the ferry tim
 
 ## Tests
 
-`tests/feeds_env_script.rs` (no container, no network; `python3` is needed for the Python checks, a test without it says so and passes): images pinned, ports on 127.0.0.1, unknown verbs refused, the lock, two copies and the marker, the project prefix, the sign-in entries read back by the real pretend `secret-tool`, no real names or hosts in the seed, the front passes a request through unchanged and fills only listed gaps, refuses a gap in one place only, `gaps.json` and `docs/screenshots/mastodon-gaps.md` hold the same ids, and the Bluesky stand-in keeps a like, a post and its deletion. The running stack is proven only by its first start (#1350).
+`tests/feeds_env_script.rs` (no container, no network; `python3` is needed for the Python checks, a test without it says so and passes): images pinned, ports on 127.0.0.1, unknown verbs refused, the lock, two copies and the marker, the project prefix, the sign-in entries read back by the real pretend `secret-tool`, no real names or hosts in the seed, the front passes a request through unchanged and fills only listed gaps, refuses a gap in one place only, `gaps.json` and `docs/screenshots/mastodon-gaps.md` hold the same ids, and the Bluesky stand-in keeps a like, a post and its deletion. The running stack is proven by "The first start" below.
 
-## First start: what to look at, in order of risk
+## The first start (2026-12-16)
 
-1. `podman-compose` with `name:` and `${…:?}` in `compose.yaml`, and the bind mounts of `./` and of the one file over it.
-2. GoToSocial starts as user 1000 on named volumes (`/gotosocial/storage`, `/gotosocial/.cache`) and `admin account create` / `confirm` work through `compose exec`.
-3. The sign-in by forms (`seed.py: authorize_code`): the redirects and the Allow page of `v0.22.6`.
-4. Backdated posts appear in the Home feed; the poll, edit and follow-request notifications arrive.
-5. The public-looking subnet of the fence (above), then pictures and a video in a post.
-6. `compose exec` prints only the token on standard output for `token`.
+Done on the host, without Shale: GoToSocial starts as user 1000 with SQLite; accounts, the sign-in by forms, `token`, `code` (a foreign address is
+refused), the whole seed, a second `up` ("already seeded") and `reset`. Anna's Home has 14 posts. Her notifications: two follows, a follow request, three mentions, a
+quote, three favourites, a boost, an edit, and "poll ended" five minutes later. The pictures and the video load, with their descriptions. Every gap of `gaps.json` was asked of
+GoToSocial directly and through the front: the server lacks all seven, the front fills them. The Bluesky stand-in answers over TLS: sign-in, the timeline,
+notifications, pictures, the DID document. The stack takes about 260 MB of memory.
+
+Found and corrected there: the clip's mount, the key identifiers of the certificate (Python 3.14 asks for them), accounts that are locked when new, the posts
+that take no past date, and the `User-Agent` the front's own look-ups need (without it GoToSocial answers 418 and no quote was shown).
+
+Still to look at:
+
+1. In the fence: the public-looking subnet, the names, the CA, then pictures and a video in a post, all with Shale itself.
+2. Shale's sign-in dialog with the pretend browser and `code`.
+3. A second copy next to the first.

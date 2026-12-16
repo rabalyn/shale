@@ -7,7 +7,7 @@ The test stack for the Feeds view (`tests/feeds-env/`) uses GoToSocial as its Ma
 part, so that the clips of the guide can show the feature. This file lists every such gap, one entry each.
 
 **Nothing in this file was tried on a real Mastodon server.** What is said about GoToSocial comes from its
-published API description and its source code; what is said about Mastodon comes from what Shale expects. Until you
+published API description and its source code, and for every gap below also from the running server (tried on 2026-12-16: it lacks all seven); what is said about Mastodon comes from what Shale expects. Until you
 have checked an entry, its status is "not checked", and the clip that uses it shows something nobody has seen on a real server.
 
 ## How to fill it in
@@ -83,7 +83,7 @@ The same ids are in `tests/feeds-env/gaps.json`; a test keeps the two in step.
 ### `quote-notifications`
 
 - **Feature in Shale:** a row in Notifications: "<name> quoted your post", with the quoting post.
-- **GoToSocial 0.22.6:** never sends this kind; its kinds are follow, follow request, mention, boost, favourite, poll, status, sign-up (`docs/api/swagger.yaml`, `internal/gtsmodel/notification.go`, tag v0.22.6).
+- **GoToSocial 0.22.6:** never sends this kind; its kinds are follow, follow request, mention, boost, favourite, poll, status, sign-up, and edited post (`docs/api/swagger.yaml`, `internal/gtsmodel/notification.go`, tag v0.22.6).
 - **What the stub invents:** it renames the "a person you follow posted" notification of a seeded quoting post to the quote kind.
 - **Clip:** `feeds-tour`.
 - **Check it yourself:**
@@ -99,7 +99,7 @@ The same ids are in `tests/feeds-env/gaps.json`; a test keeps the two in step.
 ### `notification-ids`
 
 - **Feature in Shale:** the dots of unread notifications, and telling the server that you have read them.
-- **GoToSocial 0.22.6:** gives every notification an id made of letters and digits (for example `01FC0SKA48HNSVR6YKZCQGS2V8`). Shale reads ids of notifications as numbers (Mastodon's are): it would show no dots and refuse to mark anything as read (`src/social/notifications.rs:278`, `:327`).
+- **GoToSocial 0.22.6:** gives every notification an id made of letters and digits (for example `01FC0SKA48HNSVR6YKZCQGS2V8`). Shale reads ids of notifications as numbers (Mastodon's are): it would show no dots and refuse to mark anything as read (`src/social/notifications.rs:278`, `:327`; filed as #1471).
 - **What the stub invents:** numbers for the ids of notifications, and the way back to GoToSocial's ids.
 - **Clip:** `feeds-tour`.
 - **Check it yourself:**

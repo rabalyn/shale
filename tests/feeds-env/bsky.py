@@ -398,7 +398,7 @@ class Bsky:
         for i, alt in enumerate(["The restored ferry board with brass hands, seen from the quay", "A close view of the painted Sunday boat after cleaning", "Two volunteers holding the old key to the harbour office"]):
             pics.append({"alt": alt, "image": self.put_blob(media_gen.png(640, 400, 60 + i * 70), "image/png")})
         p3 = post("tom", "Three pictures from Saturday's open day at the harbour office.", 20, embed={"$type": "app.bsky.embed.images", "images": pics})
-        clip = os.path.join(HERE, "clip.mp4")
+        clip = os.environ.get("FEEDS_CLIP", "")
         if os.path.exists(clip):
             with open(clip, "rb") as f:
                 vid = self.put_blob(f.read(), "video/mp4")
@@ -408,7 +408,7 @@ class Bsky:
         post("mira", "I finished it on the ferry. Worth the weight.", 12, reply={"root": ref(a1), "parent": ref(r1)})
         post("tom", "Exactly this: small boards, small libraries, small joys.", 10, embed={"$type": "app.bsky.embed.record", "record": ref(a1)})
         post("harbourpost", "New this week: ferry times, tide tables and a call for volunteers.", 8, embed={"$type": "app.bsky.embed.external", "external": {"uri": "https://harbourpost.example.test/week-47", "title": "Harbour Post, week 47", "description": "Ferry times, tide tables and a call for volunteers"}})
-        loaf = "Sourdough at the quay market: bring your own jar. @anna.bsky.shale.test saved you a loaf."
+        loaf = "Sourdough at the quay market: bring your own jar. @anna.bsky.shale.test, I saved you a loaf."
         start = loaf.index("@anna")
         post("grace", loaf, 6, facets=[{"index": {"byteStart": start, "byteEnd": start + len("@anna.bsky.shale.test")}, "features": [{"$type": "app.bsky.richtext.facet#mention", "did": d["anna"]}]}])
         self.add_record(d["mira"], REPOST, {"$type": REPOST, "subject": ref(g1), "createdAt": iso(t0 - 5 * h)}, at=t0 - 5 * h)

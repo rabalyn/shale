@@ -22,6 +22,11 @@ again when nothing is on it, else `net up` says to run `net down`. The program's
 read-only, no capabilities, no proxy variables, and no published port. It runs as the host user (`--userns=keep-id`, the profile folder is made over to it): a root user without capabilities cannot write its own id maps, which the confinement of every program Shale starts (git, pandoc) needs (DEV-108). A wrong URL in a scenario fails
 with "no route" / "name not known" instead of reaching a real host.
 
+**What the fence cannot show:** how Shale treats a server in the local network. Every stack has an address that counts as public there (the test
+`dev_084_the_range_of_the_ui_test_network_counts_as_public` in `src/netguard.rs` keeps it so), so the refusal of private addresses (SEC-050), the rules for a
+redirect into the local network and the hint of macOS about access to the local network never appear. Those stay with the unit tests (`src/netguard.rs`,
+`src/http_redirect.rs`, `src/http_curl.rs`).
+
 `check` proves it from a container on the network: a stand-in stack container (`probe`) is reached by
 name; `1.1.1.1:443` and `8.8.8.8:53` are not; `example.com` does not resolve; there is no default route;
 the host has no address in the subnet; no session variable (D-Bus, Wayland, X, ssh-agent) and no session

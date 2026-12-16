@@ -149,6 +149,8 @@ def part_fills():
     tl = json.loads(out)
     check(tl[0]["quote"]["quoted_status"]["id"] == "S1" and "quote" not in tl[1], "a timeline shows the quote of the remembered post only")
     ok("quote-posts-read")
+    looked_up = last(stand, "GET", "/api/v1/statuses/S1")[2]
+    check({k.lower(): v for k, v in looked_up.items()}.get("user-agent"), "the front's own look-ups name a program (GoToSocial refuses them otherwise)")
     ov = f.store.read("overlay.json", {})
     ov["cards"] = {"S3": {"url": "https://example.test/page", "title": "A page", "description": "About a page"}}
     f.store.write("overlay.json", ov)
