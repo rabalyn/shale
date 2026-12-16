@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The memory harness (#1448, DEV-201 to DEV-207): measures how much memory Shale and its helpers use at the points of points.toml.
+"""The memory harness (#1448, DEV-201 to DEV-221): measures how much memory Shale and its helpers use at the points of points.toml.
 
     memory.py list [--stage N]                     the points
     memory.py estimate [--stage N | --points A1,D2]   runs and time of a selection (the table's estimates)
@@ -9,9 +9,11 @@
     memory.py status [--list]                      one line: stage, done / failed / skipped / left, the current run, time left, alive
     memory.py stop                                 end the stage after cleaning up (only the recorded process)
     memory.py publish [--data FILE] [--out FILE]   copy the complete attempts of the data file into docs/perf/memory.jsonl (after the check for private data)
+    memory.py tex                                  copy the TeX Live of the local test image into the state folder (the LaTeX points need it; nothing is built or downloaded)
+    memory.py estimate --measured                  the measured minutes, seeding minutes and servers' memory of a result file next to the estimates
     memory.py selftest                             the tests of the harness's own parts (no Shale, no display)
 
-Linux only. A run of the points of parts A, B and D is made inside `unshare -rn`, one of the account points of part C (acct-* drivers) inside
+Linux only. The points of part E (accounts connected and idle), F (everything on), G (memory capped) and H (4 cores, the real graphics card, no sampler) are described in docs/perf/README.md. A run of the points of parts A, B and D is made inside `unshare -rn`, one of the account points of part C (acct-* drivers) inside
 `podman unshare` with Shale in the container of tests/ui-env (the place is a property of the driver, `drivers.place_of`): Shale is undumpable, so its PSS can be read only from
 inside the user namespace. The stage itself runs outside both, because the stacks of part C need podman and the network of 127.0.0.1. Everything is in a run folder below /var/tmp (never /tmp, which is memory,
 never in the home folder), with its own HOME and XDG folders, no session bus, no ssh-agent and only an explicit environment. Each run holds
@@ -30,15 +32,18 @@ import tomllib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+import accounts  # noqa: E402
 import drivers  # noqa: E402
 import fence  # noqa: E402
 import guards  # noqa: E402
 import memdata  # noqa: E402
 import memsample  # noqa: E402
+import needs  # noqa: E402
 import runenv  # noqa: E402
 import runone  # noqa: E402
 import stacks  # noqa: E402
 import state  # noqa: E402
+import texprep  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(HERE))
 LOCK_SCRIPT = os.path.join(ROOT, "scripts", "test-lock.sh")
@@ -46,11 +51,11 @@ PUBLISHED = os.path.join(ROOT, "docs", "perf", "memory.jsonl")  # copied in on p
 NS_ENV = "SHALE_MEMORY_NS"
 UI_ENV = os.path.join(ROOT, "tests", "ui-env", "ui-env.sh")
 PODMAN = os.environ.get("SHALE_UI_ENV_PODMAN", "podman")
-ACCOUNT_KEYS = ("sync_poll_s", "quiet_min", "stuck_min", "post_index_keep", "restart_min_fraction", "min_store_bytes", "cli_pre_s", "signin_timeout_s", "feed_pointer", "feed_wheel_clicks", "proof_wait_min", "forge_rounds", "forge_steps", "feed_stall_rounds", "archive_consent_date", "seed_timeout_s")
+ACCOUNT_KEYS = ("sync_poll_s", "quiet_min", "stuck_min", "post_index_keep", "restart_min_fraction", "min_store_bytes", "cli_pre_s", "signin_timeout_s", "feed_pointer", "feed_wheel_clicks", "proof_wait_min", "forge_rounds", "forge_stall_rounds", "forge_pointer", "window", "locate_timeout_s", "feed_stall_rounds", "cap_after_s", "tex_refused_roots", "idle_poll_s", "archive_consent_date", "seed_timeout_s")
 POINT_KEYS = ("id", "part", "stage", "title", "driver", "runs", "minutes", "need_mem_mb", "notes")
 GUARD_KEYS = ("min_free_gb", "mem_floor_mb", "psi_some_avg10_max", "guard_poll_s", "clear_wait_s", "busy_wait_s", "quit_timeout_s", "seed_timeout_s", "start_timeout_s", "repeat_on_disturbance", "run_dir")
 RUN_KEYS = ("stop_s", "base_notes", "links_per_note", "vault_seed", "display", "work_hold_s", "video_seconds")
-DRIVER_NAMES = ("settle", "settle-open", "export", "video", "tabs", "graph", "acct-sync", "acct-cli", "acct-archive")
+DRIVER_NAMES = ("settle", "settle-open", "export", "video", "tabs", "graph", "acct-sync", "acct-cli", "acct-archive", "acct-joint")
 
 
 # ---------------------------------------------------------------- the table
@@ -78,10 +83,32 @@ def load_cfg(path=None):
     for p in cfg["point"]:
         if p["driver"] in drivers.ACCOUNT_DRIVERS:
             bad = [k for k in ("kind", "size", "first_runs", "restart_runs", "seed_minutes") if k not in p]
-            if bad or p["kind"] not in stacks.KINDS or p["first_runs"] + p["restart_runs"] != p["runs"] or p["kind"] not in cfg["accounts"]["seed_timeout_s"]:
+            joint = needs.is_joint(p)
+            if bad or (p["kind"] not in stacks.KINDS and not joint) or p["first_runs"] + p["restart_runs"] != p["runs"] or (not joint and p["kind"] not in cfg["accounts"]["seed_timeout_s"]):
                 raise ValueError(f"points.toml: account point {p['id']} lacks {bad}, has an unknown kind, runs that are not first_runs + restart_runs, or no seeding time limit")
+            if joint:
+                check_joint(cfg, p)
+    cfg["accounts"].setdefault("tex_refused_roots", [])
     cfg["sampler"] = {k: cfg["sampler"][k] for k in memsample.SAMPLER_KEYS}
     return cfg
+
+
+def capped_run(rec):
+    """Whether the memory cap ended a process in a run (jointrun.capped_run): outcome `capped`, or a `cap` block that saw the kernel end one."""
+    return rec["outcome"] == "capped" or bool((rec.get("cap") or {}).get("oom_kill"))
+
+
+def check_joint(cfg, p):
+    """A joint point (E2, F, G) names its kinds and their seeding, and its memory is Shale's plus the servers' (needs.py), so a change of one number cannot leave the other behind."""
+    bad = [k for k in ("kinds", "mode", "seed_by_kind", "shale_mb") if k not in p]
+    if not bad and (set(p["kinds"]) - set(accounts.JOINT_ORDER) or set(p["seed_by_kind"]) != set(p["kinds"]) or p["seed_minutes"] != sum(p["seed_by_kind"].values()) or "matrix" not in p["kinds"]):
+        bad = ["kinds that fit (Matrix among them, seed_by_kind for each, seed_minutes as their sum)"]
+    if not bad and (p["mode"] not in ("idle", "first-restart", "capped") or p["size"] not in cfg["servers_mb"].get(p["kinds"][0], {}) or p["need_mem_mb"] != needs.need_mb(cfg, p)):
+        bad = [f"a mode, a size with servers' memory, and need_mem_mb = shale_mb + servers ({needs.need_mb(cfg, p) if 'size' in p else '?'})"]
+    if not bad and p["mode"] == "capped" and (p.get("work") not in ("settled", "book", "first-sync") or not p.get("cap_mb") or (p["work"] != "first-sync" and not p.get("profile_from"))):
+        bad = ["work (settled, book or first-sync), cap_mb and, for a restart, profile_from"]
+    if bad:
+        raise ValueError(f"points.toml: joint point {p['id']} lacks or has wrong {bad}")
 
 
 def select(cfg, ids=None, stage=None):
@@ -102,12 +129,15 @@ def apply_dry(cfg, points):
     sizes = cfg["dry_run"]["sizes"]
     out["sampler"].update({k: v for k, v in cfg["dry_run"].items() if k in out["sampler"]})
     out["run"]["stop_s"] = cfg["dry_run"]["stop_s"]
+    out["accounts"]["cap_after_s"] = sizes.get("cap_after_s", out["accounts"]["cap_after_s"])
     small = []
     for p in points:
         q = {**p, "runs": 1, "minutes": 2}
         q.update({k: v for k, v in sizes.items() if k in p})
-        if p["driver"] == "acct-sync":
+        if p["driver"] == "acct-sync" or (needs.is_joint(p) and p["mode"] == "first-restart"):
             q.update(runs=2, first_runs=1, restart_runs=1)  # one first sync and one restart
+        elif needs.is_joint(p):
+            q.update(runs=1, first_runs=min(1, p["first_runs"]), restart_runs=min(1, p["restart_runs"]))  # E2 and G: one run of the work
         elif p["driver"] in drivers.ACCOUNT_DRIVERS:
             q.update(first_runs=1, restart_runs=0)
         small.append(q)
@@ -306,7 +336,7 @@ class Stage:
     def __init__(self, a, cfg, points, label):
         self.a, self.cfg, self.points, self.label = a, cfg, points, label
         self.sdir = state.state_dir(a.state_dir)
-        self.pool, self.keeps, self.now, self.attempts, self.harness = None, {}, None, {}, None
+        self.pool, self.keeps, self.now, self.attempts, self.harness, self.outcomes, self.vaults = None, {}, None, {}, None, {}, {}
         self.status = {"stage": label, "pid": os.getpid(), "start": runenv.start_ticks(os.getpid()), "state": "running", "done": 0, "failed": 0, "skipped": 0, "left": 0, "current": None, "est_left_s": 0, "updated": time.time()}
 
     def update(self, **kw):
@@ -359,7 +389,7 @@ class Stage:
         todo = plan(self.points, cfg["run"], records, build, a.retry_failed)
         wanted = {(p["id"], n, json.dumps(runone.point_params(p, cfg["run"]), sort_keys=True)) for p in self.points for n in range(1, p["runs"] + 1)}
         self.refresh(records, todo, wanted)
-        vaults = {}
+        vaults = self.vaults = {}
         self.now = stage_now(self.sdir)
         self.harness = {**a.inputs, "now": self.now}
         self.announce_images(todo)
@@ -372,8 +402,9 @@ class Stage:
             safe_append(a.data, rec[0])
             records.append(rec[0])
             self.refresh(records, todo[i + 1 :], wanted)
+            self.outcomes[(p["id"], n)] = "capped" if needs.is_joint(p) and capped_run(rec[0]) else rec[0]["outcome"]
             if not any(q["id"] == p["id"] for q, _ in todo[i + 1 :]):
-                self.end_row(folders, p)
+                self.end_row(folders, p, [q for q, _ in todo[i + 1 :]])
             if rec[1] == "disk":
                 raise StageStop("stopped: " + rec[0]["reason"])
             if rec[1] == "memory":
@@ -389,7 +420,7 @@ class Stage:
     def announce_images(self, todo):
         """At the start of the stage: which images the account points need that are not here (said in the log and in the status; nothing is pulled)."""
         missing = {}
-        for kind in sorted({p["kind"] for p, _ in todo if drivers.place_of(p) == "podman" and stacks.KINDS[p["kind"]]["stack"]}):
+        for kind in sorted({k for p, _ in todo for k, _, _ in needs.copy_keys(p) if stacks.KINDS[k]["stack"]}):
             miss = self.pool.missing_images(kind)
             if miss:
                 missing[kind] = miss
@@ -406,12 +437,14 @@ class Stage:
             self.update(note="waiting: other containers are on shale-ui-net: " + ", ".join(foreign)[:120])
             time.sleep(30)
 
-    def end_row(self, folders, p):
-        """The last run of a point is done: its kept profile and its stack copy are taken away."""
-        keep = self.keeps.pop(p["id"], None)
-        if keep:
-            folders.remove(keep)
-        self.pool.release_all()
+    def end_row(self, folders, p, rest=()):
+        """The last run of a point is done: its kept profile stays while a later point restarts from it (`profile_from`: G from F), else it is taken away; the stack copies stay when the next
+        point stands on the same ones (they are not seeded twice), else they are taken away."""
+        wanted = {q.get("profile_from") for q in rest}
+        for pid in {p["id"], p.get("profile_from")} - {None}:
+            if pid in self.keeps and pid not in wanted:
+                folders.remove(self.keeps.pop(pid))
+        self.pool.release_except(set(needs.copy_keys(rest[0])) if rest else set())
 
     def one_account(self, folders, p, n, vaults, build, stub):
         """An account point: the copy of the stack (made and seeded once per stage), the kept profile, then the run in the fence."""
@@ -433,13 +466,15 @@ class Stage:
         if why:
             stub.update(outcome="failed", reason=memdata.scrub(why)[:300])
             return stub, None
-        return one_record(a, cfg, folders, p, n, vault_src, build, {"copy": copy, "keep": keep})
+        return self.with_seed_time(one_record(a, cfg, folders, p, n, vault_src, build, {"copy": copy, "keep": keep}), [copy])
 
     def keep_for(self, folders, p, n, vault_src, build, copy):
         """The kept profile of an acct-sync point: ({dir, save, cut_off}, None) or ({}, reason). Run 1 saves its profile. A restart whose kept profile is gone (a
         resume after a crash starts the whole point again from run 1, so a lost kept profile is not made again); when the first sync of the attempt failed there is nothing to start on and the restart is `failed` with that reason."""
-        if p["driver"] != "acct-sync":
+        if p["driver"] not in ("acct-sync", "acct-joint"):
             return {}, None
+        if p.get("profile_from"):
+            return self.profile_of(folders, p, vault_src, build, copy)
         folder = self.keeps.get(p["id"]) or self.keeps.setdefault(p["id"], folders.make())
         keep = {"dir": folder, "save": n == 1}
         if n > p["first_runs"] and not os.path.isdir(os.path.join(folder, "profile")):
@@ -451,6 +486,81 @@ class Stage:
             keep["cut_off"] = False
         return keep, None
 
+    def profile_of(self, folders, p, vault_src, build, copies):
+        """The kept profile that a capped point restarts from (`profile_from`: the joint first sync of F): the one the stage kept, else it is made now by that first sync, uncapped and not
+        recorded. ({dir, save: False, cut_off}, None) or ({}, reason)."""
+        src = p["profile_from"]
+        folder = self.keeps.get(src)
+        if folder and os.path.isdir(os.path.join(folder, "profile")):
+            return {"dir": folder, "save": False, "cut_off": False}, None
+        pf = next((q for q in self.points + self.cfg["point"] if q["id"] == src), None)
+        if pf is None:
+            return {}, f"the point {src} that this one restarts from is not in the table"
+        folder = self.keeps.setdefault(src, folders.make())
+        rec, _ = one_record(self.a, self.cfg, folders, pf, 1, seed_vault(self.cfg, folders, self.vaults, pf), build, {"copies": copies, "keep": {"dir": folder, "save": True}})
+        if rec["outcome"] not in ("ok", "longer-than", "did-not-settle") or not os.path.isdir(os.path.join(folder, "profile")):
+            return {}, f"the profile of {src} could not be made ({rec['outcome']}: {rec['reason']})"
+        return {"dir": folder, "save": False, "cut_off": rec["outcome"] == "longer-than"}, None
+
+    @staticmethod
+    def with_seed_time(result, copies):
+        """The seconds the copies of this point took to make and seed (once per copy: a copy kept for the next point counts for the point that made it) go into the record."""
+        rec, guard = result
+        secs = sum(c.get("seed_s", 0) for c in copies if not c.get("seed_counted"))
+        for c in copies:
+            c["seed_counted"] = True
+        if secs:
+            rec["durations"]["seed_s"] = round(secs, 1)
+        return rec, guard
+
+    def gate(self, p):
+        """The memory guard of the seeding of a joint point: before a server is started MemAvailable must hold the servers already up (it shows), this one's estimate and the floor of
+        the machine; else wait up to `clear_wait_s`, then `StackFailed` (the point is failed and recorded, the stage goes on). The same floor and pressure end a run (`runone.tick`)."""
+        g = self.cfg["guards"]
+
+        def wait(kind, size):
+            need, end = self.cfg["servers_mb"][kind][size] + g["mem_floor_mb"], time.monotonic() + g["clear_wait_s"]
+            while guards.mem_available_mb() < need or guards.psi_memory() > g["psi_some_avg10_max"]:
+                if time.monotonic() > end:
+                    raise stacks.StackFailed(f"the memory of the machine stayed too tight to start the {kind} server (MemAvailable {guards.mem_available_mb()} MB, it needs about {need} MB with the floor)")
+                self.update(note=f"waiting for memory before the {kind} server")
+                time.sleep(10)
+        return wait
+
+    def one_joint(self, folders, p, n, vaults, build, stub):
+        """A joint point (E2, F, G): the machine must have the memory for the servers and Shale (else it is skipped with the numbers), a second run of a capped point is made only when the first was
+        ended by the cap, the copies of every kind stand side by side, then the run."""
+        a, cfg = self.a, self.cfg
+        ok, why = needs.fits(cfg, p, memdata.machine_info()["memory_kb"] // 1024)
+        if not ok:
+            stub.update(outcome="skipped", reason=memdata.scrub(why))
+            return stub, None
+        if p.get("again_if_capped") and n >= 2 and self.outcomes.get((p["id"], 1)) != "capped":
+            stub.update(outcome="skipped", reason="the first run was not ended by the cap, so it is not made again")
+            return stub, None
+        foreign = self.wait_net_clear()
+        if foreign:
+            stub.update(outcome="failed", reason="other containers stayed on the network of the fence (shale-ui-net): " + ", ".join(foreign)[:200])
+            return stub, None
+        try:
+            copies = self.pool.ensure_many([(k, p["size"], ()) for k in p["kinds"]], self.now, cfg["accounts"]["seed_timeout_s"], tag=self.label, gate=self.gate(p))
+        except stacks.StackSkipped as e:
+            stub.update(outcome="skipped", reason=memdata.scrub(str(e)))
+            return stub, None
+        except (stacks.StackFailed, OSError, subprocess.SubprocessError) as e:
+            stub.update(outcome="failed", reason=memdata.scrub(str(e))[:300])
+            return stub, None
+        low = guards.during(guards.quick(a.run_dir), cfg["guards"])
+        if low and low[0] == "memory":  # the servers are up and the machine is tight: this point is failed, the stage waits and goes on
+            stub.update(outcome="failed", reason=memdata.scrub(low[1]))
+            return stub, "memory"
+        vault_src = seed_vault(cfg, folders, vaults, p)
+        keep, why = self.keep_for(folders, p, n, vault_src, build, copies)
+        if why:
+            stub.update(outcome="failed", reason=memdata.scrub(why)[:300])
+            return stub, None
+        return self.with_seed_time(one_record(self.a, cfg, folders, p, n, vault_src, build, {"copies": copies, "keep": keep}), list(copies.values()))
+
     def one(self, folders, p, n, vaults, build):
         a, cfg = self.a, self.cfg
         stub = runone.skeleton(make_spec(a, cfg, p, n, "", "", build))
@@ -458,10 +568,17 @@ class Stage:
         if miss:
             stub.update(outcome="skipped", reason=memdata.scrub("; ".join(miss)))
             return stub, None
+        if needs.is_joint(p):  # a point that can never fit is recorded before the machine is waited for
+            ok, why = needs.fits(cfg, p, memdata.machine_info()["memory_kb"] // 1024)
+            if not ok:
+                stub.update(outcome="skipped", reason=memdata.scrub(why))
+                return stub, None
         busy = wait_ready(a, cfg, p, lambda why: self.update(note=why))
         if busy:
             stub.update(outcome="failed", reason=busy)
             return stub, None
+        if needs.is_joint(p):
+            return self.one_joint(folders, p, n, vaults, build, stub)
         if drivers.place_of(p) == "podman":
             return self.one_account(folders, p, n, vaults, build, stub)
         self.pool.release_all()
@@ -498,6 +615,7 @@ def add_run_args(ap):
     ap.add_argument("--build-version")
     ap.add_argument("--build-commit")
     ap.add_argument("--build-profile")
+    ap.add_argument("--skip-latex", action="store_true", help="start although the LaTeX points have no TeX (run `memory.py tex` first): they are recorded as skipped")
     ap.add_argument("--check-only", action="store_true", help="look at the guards once and say whether a run would start")
 
 
@@ -549,7 +667,22 @@ def prepare(a):
     points = select(cfg, a.points, a.stage)
     if not points:
         sys.exit("memory.py: no point selected (--stage N or --points A1,D2)")
+    use_prepared_tex(a, points)
     return cfg, points
+
+
+def use_prepared_tex(a, points):
+    """The LaTeX points use the TeX Live that `memory.py tex` copied out of the local image, unless `--tool lualatex=` names another. Without either the start is refused and says what to do
+    (five points would be skipped without a number otherwise); `--skip-latex` starts anyway."""
+    ids = texprep.needs_latex(points)
+    if not ids or any(t.startswith("lualatex=") for t in getattr(a, "tool", [])):
+        return
+    tool = texprep.tool_dir(a.state_dir)
+    if tool:
+        a.tool = list(a.tool) + [f"lualatex={tool}"]
+    elif not getattr(a, "skip_latex", False) and not getattr(a, "check_only", False) and getattr(a, "cmd", "") in ("run", "start", "dry-run"):
+        sys.exit(f"memory.py: the points {', '.join(ids)} need a LaTeX and this machine has none of its own: run `memory.py tex` first (it copies the TeX Live out of the local image {texprep.IMAGE}; nothing is built or "
+                 "downloaded), or give --tool lualatex=PATH, or start with --skip-latex to have these points recorded as skipped")
 
 
 def cmd_list(a):
@@ -561,8 +694,51 @@ def cmd_list(a):
 def cmd_estimate(a):
     cfg = load_cfg()
     pts = select(cfg, a.points, a.stage)
-    mins, seed = sum(p["minutes"] for p in pts), sum(p.get("seed_minutes", 0) for p in pts)
+    mins, seed = sum(p["minutes"] for p in pts), needs.seed_total(pts)  # a copy that the point before it stands on too is seeded once
     print(f"{len(pts)} points, {sum(p['runs'] for p in pts)} runs, about {mins + seed} min ({(mins + seed) / 60:.1f} h), of them {seed} min ({seed / 60:.1f} h) for making and seeding the stacks; the table's estimates until a stage has measured them")
+    if a.measured:
+        return print_measured(cfg, pts, a.data or os.path.join(state.state_dir(a.state_dir), "memory.jsonl"))
+    return 0
+
+
+def measured_rows(cfg, pts, records):
+    """Per finished point (the newest complete attempt, DEV-212): runs, estimated and measured minutes (the runs' own `run_s` summed), estimated and measured seeding minutes, and the servers' memory
+    per kind and size (the highest `peak_kb` over the runs, in MB) next to `[servers_mb]`. Pure: the records are given."""
+    good, _ = memdata.usable(records)
+    rows, servers = [], {}
+    for p in pts:
+        rs = [r for r in good if r["point"] == p["id"] and r["outcome"] != "skipped"]
+        if not rs:
+            continue
+        run_min = sum(r["durations"].get("run_s", 0) for r in rs) / 60
+        seed_min = sum(r["durations"].get("seed_s", 0) for r in rs) / 60
+        rows.append({"id": p["id"], "runs": f"{len(rs)}/{p['runs']}", "est_min": p["minutes"], "run_min": round(run_min, 1), "est_seed": p.get("seed_minutes", 0), "seed_min": round(seed_min, 1)})
+        for r in rs:
+            for kind, s in (r.get("servers") or {}).items():
+                if s.get("peak_kb"):
+                    key = (kind, s.get("size") or p.get("size"))
+                    servers[key] = max(servers.get(key, 0), s["peak_kb"])
+    return rows, {k: -(-v // 1024) for k, v in sorted(servers.items())}
+
+
+def print_measured(cfg, pts, path):
+    """The command that replaces the estimates after a stage: from the result file, per finished point the measured minutes and seeding minutes next to the table's, and the servers' memory
+    in the shape of `[servers_mb]` of points.toml (the peak of the containers' cgroups, which includes their seeding)."""
+    try:
+        records = memdata.load(path)
+    except (OSError, ValueError) as e:
+        print(f"memory.py: no result file to read ({e})")
+        return 1
+    rows, servers = measured_rows(cfg, pts, records)
+    print(f"{'point':14} {'runs':5} {'estimated min':>14} {'measured min':>13} {'est. seeding':>13} {'measured seeding':>17}")
+    for r in rows:
+        print(f"{r['id']:14} {r['runs']:5} {r['est_min']:>14} {r['run_min']:>13} {r['est_seed']:>13} {r['seed_min']:>17}")
+    print("\n[servers_mb] measured (MB, the highest peak of the containers of a copy; replace the estimates in points.toml):")
+    for (kind, size), mb in servers.items():
+        est = cfg["servers_mb"].get(kind, {}).get(size)
+        print(f"  servers_mb.{kind}.{size} = {mb}" + (f"   # estimate {est}" if est else ""))
+    if not servers:
+        print("  none recorded yet")
     return 0
 
 
@@ -594,7 +770,7 @@ def print_dry_summary(path):
     """ok / failed / skipped per workload; a failed, hung, did-not-settle or longer-than run is a failure."""
     bad = 0
     for r in memdata.load(path) if os.path.exists(path) else []:
-        word = {"ok": "ok", "skipped": "skipped"}.get(r["outcome"], "failed")
+        word = {"ok": "ok", "skipped": "skipped", "capped": "capped"}.get(r["outcome"], "failed")  # a capped run is a result, not a failure (DEV-217)
         bad += word == "failed"
         print(f"{word:8} {r['point']:4} {r['title']}" + (f": {r['reason']}" if r["reason"] else ""))
     return 1 if bad else 0
@@ -669,6 +845,10 @@ def main(argv=None):
         s = sub.add_parser(name)
         s.add_argument("--stage", type=int)
         s.add_argument("--points")
+        if name == "estimate":
+            s.add_argument("--measured", action="store_true", help="read-only: per finished point of the result file the measured minutes, seeding minutes and the servers' memory next to the estimates")
+            s.add_argument("--data", help="the result file (default <state folder>/memory.jsonl)")
+            s.add_argument("--state-dir", default=state.default_state_dir())
     for name in ("run", "start", "dry-run"):
         s = sub.add_parser(name)
         add_run_args(s)
@@ -683,6 +863,10 @@ def main(argv=None):
     s.add_argument("--data", help="the data file of a stage (default <state folder>/memory.jsonl)")
     s.add_argument("--state-dir", default=state.default_state_dir())
     s.add_argument("--out", default=PUBLISHED, help="the file in the repository that gets only the complete attempts")
+    s = sub.add_parser("tex")
+    s.add_argument("--state-dir", default=state.default_state_dir())
+    s.add_argument("--image", default=texprep.IMAGE, help="the local image that has a self-contained TeX Live in /opt/texlive (tests/tex-env)")
+    s.add_argument("--podman", default=PODMAN)
     sub.add_parser("selftest")
     one = sub.add_parser("_one")
     one.add_argument("spec")
@@ -698,6 +882,13 @@ def main(argv=None):
         return cmd_stop(a)
     if a.cmd == "publish":
         return cmd_publish(a)
+    if a.cmd == "tex":
+        try:
+            runenv.refuse_volatile(a.state_dir)
+        except ValueError as e:
+            sys.exit("memory.py: " + str(e))
+        os.makedirs(a.state_dir, mode=0o700, exist_ok=True)
+        return texprep.main(a, stacks.default_runner_env, a.state_dir)
     if a.cmd == "selftest":
         import selftests
 

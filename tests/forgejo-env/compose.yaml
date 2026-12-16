@@ -32,7 +32,8 @@ services:
       FORGEJO__repository__DEFAULT_BRANCH: main
       FORGEJO__actions__ENABLED: "true"
       FORGEJO__mailer__ENABLED: "false"
-      FORGEJO__log__LEVEL: Warn
+      # Warn by default; the memory measurement (#1448) sets Info for its own copy, whose router log is the proof that the forge add-on asked
+      FORGEJO__log__LEVEL: ${SHALE_FORGEJO_ENV_LOG_LEVEL:-Warn}
       FORGEJO__openid__ENABLE_OPENID_SIGNIN: "false"
     volumes:
       - forgejodata:/var/lib/gitea

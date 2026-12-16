@@ -50,6 +50,11 @@ case $PROJECT in
 esac
 PORT=${SHALE_FORGEJO_ENV_PORT:-13000}
 case $PORT in '' | *[!0-9]*) echo "SHALE_FORGEJO_ENV_PORT must be a port number" >&2; exit 2 ;; esac
+# SHALE_FORGEJO_ENV_LOG_LEVEL (Trace, Debug, Info, Warn or Error; default Warn, as before): Forgejo's log level. The memory measurement sets Info for its own copy,
+# because the router's `completed GET ...` lines are Info and are its proof that the forge add-on asked.
+LOG_LEVEL=${SHALE_FORGEJO_ENV_LOG_LEVEL:-Warn}
+case $LOG_LEVEL in Trace | Debug | Info | Warn | Error) ;; *) echo "SHALE_FORGEJO_ENV_LOG_LEVEL must be Trace, Debug, Info, Warn or Error" >&2; exit 2 ;; esac
+export SHALE_FORGEJO_ENV_LOG_LEVEL=$LOG_LEVEL
 export SHALE_FORGEJO_ENV_PROJECT=$PROJECT SHALE_FORGEJO_ENV_P_HTTP=$PORT SHALE_FORGEJO_ENV_P_SSH=$((PORT + 22)) SHALE_FORGEJO_ENV_P_TLS=$((PORT + 443))
 URL=${SHALE_FORGEJO_ENV_URL:-http://127.0.0.1:$PORT} # a test of add-key names a stand-in server
 USER_NAME=shale

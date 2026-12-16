@@ -83,8 +83,8 @@ class Sizes(Base):
     def test_dev_190_a_size_a_kind_does_not_have_is_refused_with_the_ones_it_has_and_count_replaces_the_main_number(self):
         s = common.load_sizes()
         with self.assertRaises(common.UsageError) as e:
-            common.plan("forgejo", "medium", None, s)
-        self.assertIn("tiny, small, large", str(e.exception))
+            common.plan("forgejo", "very-large", None, s)
+        self.assertIn("tiny, small, medium, large", str(e.exception))
         self.assertEqual(common.plan("mail", "small", 7, s), {"messages": 7})
         with self.assertRaises(common.UsageError):
             common.plan("matrix", "tiny", 1, s)  # fewer messages than rooms

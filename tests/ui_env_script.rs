@@ -169,6 +169,73 @@ fn dev_206_the_profile_can_be_a_folder_on_disk_and_the_default_stays_the_memory_
     assert!(!profile.join(".shale-ui-env-profile").exists());
 }
 
+// spec: DEV-215
+#[test]
+fn dev_215_the_memory_of_the_container_can_be_capped_without_swap_for_the_memory_harness_only() {
+    let dir = TestDir::new("ui-env-memory");
+    let shale = fake_binary(&dir);
+    let home = dir.join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    let run = |extra: &[&str]| {
+        let mut args = vec!["run"];
+        args.extend_from_slice(extra);
+        args.extend_from_slice(&["--", "x"]);
+        dry(&home, &shale, &args)
+    };
+    // without the option the command has no memory argument at all
+    let plain = lines(&run(&[]));
+    assert!(!plain.iter().any(|l| l.starts_with("--memory")), "{plain:?}");
+    // the cap and an equal memory + swap, so there is no swap
+    for size in ["4g", "8192m", "12g"] {
+        let out = run(&["--name", "shale-ui-run-mem-a1", "--memory", size]);
+        assert!(out.status.success(), "{size}: {}", stderr(&out));
+        let l = lines(&out);
+        assert!(l.windows(2).any(|w| w[0] == "--memory" && w[1] == size), "{l:?}");
+        assert!(l.windows(2).any(|w| w[0] == "--memory-swap" && w[1] == size), "{l:?}");
+    }
+    // a plain size only: a number and m or g
+    for bad in ["4", "4gb", "0g", "-4g", "4.5g", "4g;ls", "$(id)", "g", "1e3m", "99999999m"] {
+        let out = run(&["--name", "shale-ui-run-mem-a1", "--memory", bad]);
+        assert!(!out.status.success() && stderr(&out).contains("not a plain size"), "{bad:?}: {}", stderr(&out));
+    }
+    // only the harness's own names, whatever the order of the options
+    for args in [vec!["--memory", "4g"], vec!["--memory", "4g", "--name", "shale-ui-run-1"], vec!["--name", "shale-ui-run-1", "--memory", "4g"]] {
+        let out = run(&args);
+        assert!(!out.status.success() && stderr(&out).contains("--memory is for the memory harness"), "{args:?}: {}", stderr(&out));
+    }
+    let l = lines(&run(&["--memory", "8g", "--name", "shale-ui-run-mem-zz"]));
+    assert!(l.windows(2).any(|w| w[0] == "--memory" && w[1] == "8g"), "{l:?}");
+}
+
+// spec: DEV-218
+#[test]
+fn dev_218_the_container_can_be_held_to_processors_by_an_affinity_for_the_memory_harness_only() {
+    let dir = TestDir::new("ui-env-cpuset");
+    let shale = fake_binary(&dir);
+    let home = dir.join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    let run = |extra: &[&str]| {
+        let mut args = vec!["run"];
+        args.extend_from_slice(extra);
+        args.extend_from_slice(&["--", "x"]);
+        dry(&home, &shale, &args)
+    };
+    assert!(!lines(&run(&[])).iter().any(|l| l.starts_with("--cpuset")), "no processor argument without the option");
+    for list in ["0,2,4,6", "0-3", "5", "0-3,8,10-11"] {
+        let out = run(&["--name", "shale-ui-run-mem-a1", "--cpuset-cpus", list]);
+        assert!(out.status.success(), "{list}: {}", stderr(&out));
+        assert!(lines(&out).windows(2).any(|w| w[0] == "--cpuset-cpus" && w[1] == list), "{list}");
+    }
+    // a list of processors only; no quota option exists
+    for bad in ["", "a", "0;ls", "0,", "-1", "0-", "$(id)", "0 1"] {
+        let out = run(&["--name", "shale-ui-run-mem-a1", "--cpuset-cpus", bad]);
+        assert!(!out.status.success(), "{bad:?} must be refused");
+    }
+    let out = run(&["--cpuset-cpus", "0-3"]);
+    assert!(!out.status.success() && stderr(&out).contains("--cpuset-cpus is for the memory harness"), "{}", stderr(&out));
+    assert!(!run(&["--name", "shale-ui-run-mem-a1", "--cpus", "4"]).status.success(), "a share of processor time is not offered");
+}
+
 // spec: DEV-085
 #[test]
 fn dev_085_an_unknown_stack_is_refused_and_the_known_ones_have_host_names() {

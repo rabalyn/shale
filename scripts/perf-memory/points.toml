@@ -51,15 +51,15 @@ feed_pointer = "700 500"      # xrig `M x y`: the pointer is moved into the feed
 feed_wheel_clicks = 15        # xrig `W d n`: wheel clicks down per round of scrolling the Feeds view (src/social/feed_ui.rs loads more when the end of the list is in view)
 proof_wait_min = 5            # a sign that needs the server's log (forge, calendar): none of the requests seen within this time fails the run, not two hours of waiting
 forge_rounds = 60             # rounds of the wheel in the forge issue list (30 items a page): at most this many, the log says how many pages were asked
-# The clicks that choose one repository's issue list in the forge tab, as xrig lines (`<ms> C <x> <y>`): NOT VERIFIED (a ForgeRef is not saved in state.json, so a click is the only
-# way); derived from the 1360 x 840 layout: the account row, then the repository row, then the Issues row of the list the tab shows. The dry run's picture `forge-list` shows
-# whether they hit; a run whose log shows no request fails after proof_wait_min with that reason.
-forge_steps = [
-  "1000 C 200 140",
-  "2500 C 220 175",
-  "4000 C 240 210",
-]
+forge_stall_rounds = 6        # the scrolling of the forge list ends when no new page was asked for this many rounds
+forge_pointer = "700 500"     # xrig `M x y`: the pointer is moved into the list (the main area right of the sidebar of the 1360 x 840 window)
+window = "1360x840"           # the size of the window of a normal start (src/main.rs) and of the unsampled start that finds the Issues row (`--size`): they must be the same
+locate_timeout_s = 90         # that start waits this long for the label "Issues" (a start of Shale in script mode: `shale --screenshot … --keys 'waitfor:@Issues|dump'`, scripts/perf-memory/forgeview.py)
 feed_stall_rounds = 12        # rounds with no new post in the index: the scrolling has reached the end of what the server gives
+cap_after_s = 60              # a run under a memory cap goes on this long after the cap ended a process (a picture, whether Shale lives on), then ends as `capped`
+idle_poll_s = 30              # how often a joint run that holds a connection (E2) looks at its guards and the server's log while it waits
+# the folders that are never given to a container as a TeX tree (G5, G6: `--tool lualatex=` must name a TeX Live in a folder of its own, mounted read-only at the same path)
+tex_refused_roots = ["/", "/usr", "/usr/local", "/bin", "/lib", "/opt"]
 archive_consent_date = "2026-12-01 00:00:00"   # the date kept with the consent of D14 (the sentence is typed by a person; the harness writes the answer as Shale stores it)
 # Matrix signs in before the measured start, without a window and not sampled: `shale matrix-signin --legacy https://matrix.shale.test:<port of the copy>` in the same fence and
 # the same profile (src/extension/chat/cli.rs, CHAT-241, EXT-182). Its exit code and the add-on's `accounts.json` say whether it worked; no key and no pixel is involved. The
@@ -438,6 +438,40 @@ notes = 50000
 graph_notes = 50000
 graph_show_all = true
 
+# ---- the memory of the servers of the joint points (E2, F, G; needs.py, DEV-216): the stacks run beside Shale, all at once. ESTIMATES in MB (no stack was measured here), per kind and size;
+# a joint point needs `shale_mb` (also an estimate: Shale with all its accounts) plus the servers of its kinds, and is skipped, never forced, when that and `mem_floor_mb` are more than
+# the memory of the machine. The first real run of a stack replaces them (podman stats of its containers).
+[servers_mb.mail]
+tiny = 300
+small = 400
+medium = 700
+large = 1200
+[servers_mb.calendar]
+tiny = 100
+small = 150
+medium = 200
+large = 300
+[servers_mb.matrix]
+tiny = 500
+small = 700
+medium = 1300
+large = 2600
+[servers_mb.zammad]
+tiny = 4500
+small = 4500
+medium = 5000
+large = 6000
+[servers_mb.forgejo]
+tiny = 250
+small = 250
+medium = 300
+large = 500
+[servers_mb.mastodon]
+tiny = 300
+small = 300
+medium = 450
+large = 900
+
 # ---- the dry run (memory.py dry-run): every point once, at these sizes where it has the parameter, with these sampler values
 [dry_run]
 stop_s = 300
@@ -454,6 +488,8 @@ tabs = 3
 graph_notes = 100
 video_height = 360
 size = "tiny"
+idle_minutes = 1
+cap_after_s = 20
 
 # ---- part C: the size of the accounts (#1448, DEV-208, DEV-209). driver acct-sync: first_runs first syncs, then restart_runs normal starts on a copy of the profile kept
 # from the first first sync; acct-cli: a command of Shale (import, push) as the root; acct-archive: D14. kind: the kind of the seeding (scripts/perf-memory/seed), size: its size.
@@ -557,6 +593,54 @@ size = "medium"
 first_runs = 3
 restart_runs = 3
 addons = ["matrix"]
+
+# H1 (#1448): the Matrix point of the medium size again, with 4 cores instead of all 28 (the cores of the machine: `cpus`). The container gets a CPU SET of 4 separate performance cores
+# (`ui-env.sh run --cpuset-cpus`, an affinity, not a quota); the harness checks `Cpus_allowed_list` of Shale and of every helper and fails the run when one differs. The limit of EXT-368
+# counts online cores (`cores()` in src/extension/limits.rs of claude/helper-budget-1317: the most of `available_parallelism` and `sysconf(_SC_NPROCESSORS_ONLN)`), which an affinity
+# does not change: what the 4 cores change is what a helper does with `available_parallelism` (threads, arenas), and that is what is measured. It stands right after C2-medium: its copy is the same.
+[[point]]
+id = "H1"
+part = "H"
+stage = 1
+title = "Matrix: 100 rooms, 10,000 messages with 4 cores (affinity of 4 separate performance cores instead of 28)"
+driver = "acct-sync"
+runs = 3
+minutes = 12
+seed_minutes = 8
+need_mem_mb = 5000
+notes = 1000
+kind = "matrix"
+size = "medium"
+first_runs = 3
+restart_runs = 0
+addons = ["matrix"]
+cpus = 4
+
+# E2 (#1448): every add-on whose account runs in a helper (Matrix, CalDAV, Zammad, Forge), the large size, in one profile; after the joint first sync they stay connected for `idle_minutes`
+# with nothing new, and the processor time of each helper in the busiest 15 and 30 minutes of THAT stretch is the number EXT-368 (#1317) needs (`phases.idle.cpu` of the record, `charts.py`).
+# It stands right before C2-large so that the 80 minutes of seeding the large Matrix copy are made once (C2-large starts on this copy); the three other copies are seeded again for their rows.
+# The plan's 70 minutes counted the idle time only: each run is the first sync (about 20 minutes with four helpers, an estimate), 35 minutes idle and the start and settling.
+[[point]]
+id = "E2"
+part = "E"
+stage = 1
+title = "All add-ons with an account in a helper (Matrix, CalDAV, Zammad, Forge), large, connected for 35 minutes with nothing new"
+driver = "acct-joint"
+runs = 2
+minutes = 130
+seed_minutes = 98
+seed_by_kind = { matrix = 80, calendar = 1, zammad = 12, forgejo = 5 }
+shale_mb = 8000
+need_mem_mb = 17400
+notes = 1000
+kind = "joint"
+kinds = ["matrix", "calendar", "zammad", "forgejo"]
+size = "large"
+mode = "idle"
+idle_minutes = 35
+first_runs = 2
+restart_runs = 0
+addons = ["matrix", "caldav", "zammad", "forge"]
 
 [[point]]
 id = "C2-large"
@@ -796,7 +880,7 @@ addons = ["zammad"]
 id = "C6-small"
 part = "C"
 stage = 1
-title = "Forge: 50 issues in 1 repository, the issue list of one repository scrolled through (pages asked: in the record)"
+title = "Forge: 50 issues in 1 repository, the issue list of its repository opened and scrolled to the last page (pages asked: in the record; a restart does the same)"
 driver = "acct-sync"
 runs = 6
 minutes = 6
@@ -813,7 +897,7 @@ addons = ["forge"]
 id = "C6-large"
 part = "C"
 stage = 1
-title = "Forge: 2,000 issues in 20 repositories, the issue list of one repository scrolled through (pages asked: in the record)"
+title = "Forge: 2,000 issues in 20 repositories, the issue list of the first repository opened and scrolled to the last page (pages asked: in the record; a restart does the same)"
 driver = "acct-sync"
 runs = 6
 minutes = 18
@@ -945,3 +1029,360 @@ first_runs = 3
 restart_runs = 0
 addons = ["matrix"]
 archive_room = "Mem Room 0000"
+
+# H2 and H3 (#1448): the book of about 500 pages, Typst and LaTeX, with 4 cores: the harness and the export run on 4 separate performance cores by `taskset -c` (an affinity), and
+# `Cpus_allowed_list` of Shale, the export and every helper and program below them is checked about every second during the export. Not a CPU quota: see H1 for what the limit counts.
+[[point]]
+id = "H2"
+part = "H"
+stage = 1
+title = "Book of about 500 pages: Typst, with 4 cores"
+driver = "export"
+runs = 3
+minutes = 15
+need_mem_mb = 6000
+notes = 1000
+engine = "typst"
+book_pages = 500
+book_pictures = 100
+needs = ["typst"]
+cpus = 4
+
+[[point]]
+id = "H3"
+part = "H"
+stage = 1
+title = "Book of about 500 pages: LaTeX, with 4 cores"
+driver = "export"
+runs = 3
+minutes = 15
+need_mem_mb = 6000
+notes = 1000
+engine = "latex"
+template = "thesis/thesis-book"
+book_pages = 500
+book_pictures = 100
+needs = ["latex", "lualatex"]
+cpus = 4
+
+# F1 to F3 (#1448): everything switched on in one profile, with several accounts: the notes of the vault, git sync on, the accounts mail, Matrix, Mastodon, calendar, Zammad and the forge, and the
+# add-ons XWiki, DokuWiki, Typst and LaTeX switched on without a run (their helpers are installed, `addons`). One joint first sync (run 1: every kind until its own sign says done, the time of
+# each in `durations.done_at_*`), then restarts from its profile. The Feeds view and the forge list need to be open and scrolled to load anything, and a window shows one tab: the window starts
+# on the Feeds tab and presses the wheel until the post index has its count, then clicks the Issues row (which opens the list in a tab of its own) and scrolls it, then shows the note again for
+# the settling; the other kinds need no view. `shale_mb` and `[servers_mb]` are estimates. A point whose servers and Shale do not fit the machine is skipped with the numbers, never forced. `shale_mb` of F3 is a plain guess (10,000): nothing measured says more, and F3 is the number a heavy
+# user looks for, so the RUNTIME guard protects the machine instead of the guess: MemAvailable under `mem_floor_mb` or memory pressure ends the point (failed, recorded, the stage waits for the machine and goes on), and the same
+# gate waits before each server of a joint point is started (needs.py, memory.py `Stage.gate`).
+[[point]]
+id = "F1"
+part = "F"
+stage = 2
+title = "Everything on: 1,000 notes, all accounts small"
+driver = "acct-joint"
+runs = 4
+minutes = 20
+seed_minutes = 9
+seed_by_kind = { mail = 1, matrix = 2, mastodon = 3, calendar = 1, zammad = 1, forgejo = 1 }
+shale_mb = 4000
+need_mem_mb = 10300
+notes = 1000
+kind = "joint"
+kinds = ["mail", "matrix", "mastodon", "calendar", "zammad", "forgejo"]
+size = "small"
+mode = "first-restart"
+first_runs = 1
+restart_runs = 3
+addons = ["matrix", "caldav", "zammad", "forge", "xwiki", "dokuwiki", "typst", "latex"]
+git = true
+
+# G1 and G2: F1 settled (a restart from the profile of F1) with the memory of the container capped at 4 and at 8 GB, no swap. G3 to G8 the same for F2 (settled), F2 with the book of 500
+# pages exported by LaTeX in the same container (the harness gives the container's TeX tree, see docs/perf/README.md), and F2's joint first sync. `runs` is 2: the second run is made only when
+# the first one was ended by the cap ("again where one fails"), else it is recorded as skipped. A process that the cap killed is a RESULT (outcome `capped`, the `cap` block of the record).
+[[point]]
+id = "G1"
+part = "G"
+stage = 2
+title = "F1 settled, memory capped at 4 GB"
+driver = "acct-joint"
+runs = 2
+minutes = 5
+seed_minutes = 9
+seed_by_kind = { mail = 1, matrix = 2, mastodon = 3, calendar = 1, zammad = 1, forgejo = 1 }
+shale_mb = 4000
+need_mem_mb = 10300
+notes = 1000
+kind = "joint"
+kinds = ["mail", "matrix", "mastodon", "calendar", "zammad", "forgejo"]
+size = "small"
+mode = "capped"
+work = "settled"
+cap_mb = 4096
+profile_from = "F1"
+first_runs = 0
+restart_runs = 2
+again_if_capped = true
+addons = ["matrix", "caldav", "zammad", "forge", "xwiki", "dokuwiki", "typst", "latex"]
+git = true
+
+[[point]]
+id = "G2"
+part = "G"
+stage = 2
+title = "F1 settled, memory capped at 8 GB"
+driver = "acct-joint"
+runs = 2
+minutes = 5
+seed_minutes = 9
+seed_by_kind = { mail = 1, matrix = 2, mastodon = 3, calendar = 1, zammad = 1, forgejo = 1 }
+shale_mb = 4000
+need_mem_mb = 10300
+notes = 1000
+kind = "joint"
+kinds = ["mail", "matrix", "mastodon", "calendar", "zammad", "forgejo"]
+size = "small"
+mode = "capped"
+work = "settled"
+cap_mb = 8192
+profile_from = "F1"
+first_runs = 0
+restart_runs = 2
+again_if_capped = true
+addons = ["matrix", "caldav", "zammad", "forge", "xwiki", "dokuwiki", "typst", "latex"]
+git = true
+
+[[point]]
+id = "F2"
+part = "F"
+stage = 2
+title = "Everything on: 10,000 notes, all accounts medium"
+driver = "acct-joint"
+runs = 4
+minutes = 33
+seed_minutes = 26
+seed_by_kind = { mail = 1, matrix = 8, mastodon = 11, calendar = 1, zammad = 3, forgejo = 2 }
+shale_mb = 9000
+need_mem_mb = 16950
+notes = 10000
+kind = "joint"
+kinds = ["mail", "matrix", "mastodon", "calendar", "zammad", "forgejo"]
+size = "medium"
+mode = "first-restart"
+first_runs = 1
+restart_runs = 3
+addons = ["matrix", "caldav", "zammad", "forge", "xwiki", "dokuwiki", "typst", "latex"]
+git = true
+
+[[point]]
+id = "G3"
+part = "G"
+stage = 2
+title = "F2 settled, memory capped at 4 GB"
+driver = "acct-joint"
+runs = 2
+minutes = 8
+seed_minutes = 26
+seed_by_kind = { mail = 1, matrix = 8, mastodon = 11, calendar = 1, zammad = 3, forgejo = 2 }
+shale_mb = 9000
+need_mem_mb = 16950
+notes = 10000
+kind = "joint"
+kinds = ["mail", "matrix", "mastodon", "calendar", "zammad", "forgejo"]
+size = "medium"
+mode = "capped"
+work = "settled"
+cap_mb = 4096
+profile_from = "F2"
+first_runs = 0
+restart_runs = 2
+again_if_capped = true
+addons = ["matrix", "caldav", "zammad", "forge", "xwiki", "dokuwiki", "typst", "latex"]
+git = true
+
+[[point]]
+id = "G4"
+part = "G"
+stage = 2
+title = "F2 settled, memory capped at 8 GB"
+driver = "acct-joint"
+runs = 2
+minutes = 8
+seed_minutes = 26
+seed_by_kind = { mail = 1, matrix = 8, mastodon = 11, calendar = 1, zammad = 3, forgejo = 2 }
+shale_mb = 9000
+need_mem_mb = 16950
+notes = 10000
+kind = "joint"
+kinds = ["mail", "matrix", "mastodon", "calendar", "zammad", "forgejo"]
+size = "medium"
+mode = "capped"
+work = "settled"
+cap_mb = 8192
+profile_from = "F2"
+first_runs = 0
+restart_runs = 2
+again_if_capped = true
+addons = ["matrix", "caldav", "zammad", "forge", "xwiki", "dokuwiki", "typst", "latex"]
+git = true
+
+[[point]]
+id = "G5"
+part = "G"
+stage = 2
+title = "F2 with the LaTeX book of 500 pages, memory capped at 4 GB"
+driver = "acct-joint"
+runs = 2
+minutes = 13
+seed_minutes = 26
+seed_by_kind = { mail = 1, matrix = 8, mastodon = 11, calendar = 1, zammad = 3, forgejo = 2 }
+shale_mb = 9000
+need_mem_mb = 16950
+notes = 10000
+kind = "joint"
+kinds = ["mail", "matrix", "mastodon", "calendar", "zammad", "forgejo"]
+size = "medium"
+mode = "capped"
+work = "book"
+cap_mb = 4096
+profile_from = "F2"
+first_runs = 0
+restart_runs = 2
+again_if_capped = true
+engine = "latex"
+template = "thesis/thesis-book"
+book_pages = 500
+book_pictures = 100
+needs = ["latex", "lualatex"]
+addons = ["matrix", "caldav", "zammad", "forge", "xwiki", "dokuwiki", "typst", "latex"]
+git = true
+
+[[point]]
+id = "G6"
+part = "G"
+stage = 2
+title = "F2 with the LaTeX book of 500 pages, memory capped at 8 GB"
+driver = "acct-joint"
+runs = 2
+minutes = 13
+seed_minutes = 26
+seed_by_kind = { mail = 1, matrix = 8, mastodon = 11, calendar = 1, zammad = 3, forgejo = 2 }
+shale_mb = 9000
+need_mem_mb = 16950
+notes = 10000
+kind = "joint"
+kinds = ["mail", "matrix", "mastodon", "calendar", "zammad", "forgejo"]
+size = "medium"
+mode = "capped"
+work = "book"
+cap_mb = 8192
+profile_from = "F2"
+first_runs = 0
+restart_runs = 2
+again_if_capped = true
+engine = "latex"
+template = "thesis/thesis-book"
+book_pages = 500
+book_pictures = 100
+needs = ["latex", "lualatex"]
+addons = ["matrix", "caldav", "zammad", "forge", "xwiki", "dokuwiki", "typst", "latex"]
+git = true
+
+[[point]]
+id = "G7"
+part = "G"
+stage = 2
+title = "F2's joint first sync, memory capped at 4 GB"
+driver = "acct-joint"
+runs = 2
+minutes = 15
+seed_minutes = 26
+seed_by_kind = { mail = 1, matrix = 8, mastodon = 11, calendar = 1, zammad = 3, forgejo = 2 }
+shale_mb = 9000
+need_mem_mb = 16950
+notes = 10000
+kind = "joint"
+kinds = ["mail", "matrix", "mastodon", "calendar", "zammad", "forgejo"]
+size = "medium"
+mode = "capped"
+work = "first-sync"
+cap_mb = 4096
+first_runs = 2
+restart_runs = 0
+again_if_capped = true
+addons = ["matrix", "caldav", "zammad", "forge", "xwiki", "dokuwiki", "typst", "latex"]
+git = true
+
+[[point]]
+id = "G8"
+part = "G"
+stage = 2
+title = "F2's joint first sync, memory capped at 8 GB"
+driver = "acct-joint"
+runs = 2
+minutes = 15
+seed_minutes = 26
+seed_by_kind = { mail = 1, matrix = 8, mastodon = 11, calendar = 1, zammad = 3, forgejo = 2 }
+shale_mb = 9000
+need_mem_mb = 16950
+notes = 10000
+kind = "joint"
+kinds = ["mail", "matrix", "mastodon", "calendar", "zammad", "forgejo"]
+size = "medium"
+mode = "capped"
+work = "first-sync"
+cap_mb = 8192
+first_runs = 2
+restart_runs = 0
+again_if_capped = true
+addons = ["matrix", "caldav", "zammad", "forge", "xwiki", "dokuwiki", "typst", "latex"]
+git = true
+
+[[point]]
+id = "F3"
+part = "F"
+stage = 2
+title = "Everything on: 50,000 notes, all accounts large"
+driver = "acct-joint"
+runs = 4
+minutes = 90
+seed_minutes = 150
+seed_by_kind = { mail = 2, matrix = 80, mastodon = 50, calendar = 1, zammad = 12, forgejo = 5 }
+shale_mb = 10000
+need_mem_mb = 21500
+notes = 50000
+kind = "joint"
+kinds = ["mail", "matrix", "mastodon", "calendar", "zammad", "forgejo"]
+size = "large"
+mode = "first-restart"
+first_runs = 1
+restart_runs = 3
+addons = ["matrix", "caldav", "zammad", "forge", "xwiki", "dokuwiki", "typst", "latex"]
+git = true
+
+# H4 (#1448): the base (A2) with the real graphics card: the window is a `kwin_wayland --virtual --xwayland` of its own as `scripts/perf-window/measure.py --display kwin` makes it (own runtime
+# folder and own private D-Bus, never the owner's session), and Shale draws through the card. The renderer is read from Shale itself (a DRM render node held open, no software driver mapped,
+# checks.renderer_of) and written into the record's `machine.renderer`; a run that still draws in software is `failed`.
+[[point]]
+id = "H4"
+part = "H"
+stage = 2
+title = "Base with the real graphics card instead of software drawing"
+driver = "settle"
+runs = 3
+minutes = 9
+need_mem_mb = 2500
+notes = 1000
+display = "kwin"
+
+# H5 (#1448): the base without the sampler: Shale runs for `hold_s` seconds and the kernel's own peaks (VmHWM, VmPeak, VmSize) of every process are read once, at the end. It shows
+# whether sampling changes what Shale uses.
+[[point]]
+id = "H5"
+part = "H"
+stage = 2
+title = "Base without the sampler, the kernel's peaks only"
+driver = "settle"
+runs = 3
+minutes = 9
+need_mem_mb = 2000
+notes = 1000
+kernel_only = true
+hold_s = 150

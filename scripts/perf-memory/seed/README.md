@@ -118,7 +118,7 @@ All numbers below for servers are **estimates from the plan's assumptions and wh
 |---|---|---|---|---|---|---|---|---|
 | tiny | seconds | seconds | 1 min | 1 min | 1 min | 1 min | seconds | seconds |
 | small | 1 s, 20 MB | 1 s | 1 min, 10 MB | none to add | 1 min | 2 min, 50 MB | 1 s | 1 s |
-| medium | 5 s, 0.2 GB | 1 s | 6 min (10,000 at 30/s), 0.1 GB | 3 min, 0.4 GB | - | 6 min + pictures 5 min, 0.5 GB | 5 s | 1 s |
+| medium | 5 s, 0.2 GB | 1 s | 6 min (10,000 at 30/s), 0.1 GB | 3 min, 0.4 GB | 2 min (500 issues in 5 repositories, for the joint run F2) | 6 min + pictures 5 min, 0.5 GB | 5 s | 1 s |
 | large | 25 s, 1 GB | 2 s | 1 h 15 (25,000 plain at 30/s about 15 min; 25,000 encrypted at 5/s about 80 min), 0.5 GB | 12 min, 1.5 GB | 5 min | 30 min + pictures 20 min, 1.7 GB | 5 s | 2 s |
 | very large | 2 min, 3.6 GB | 10 s | 2 h 20 (50,000 plain about 30 min; 50,000 encrypted at 5/s about 2 h 45 on one tool), 1 GB | 30 min, 3 GB | - | 1 h + pictures 40 min, 3.5 GB | - | - |
 

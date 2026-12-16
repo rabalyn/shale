@@ -487,7 +487,7 @@ def a_restart_needs_the_account_to_be_there_and_says_when_the_first_sync_was_cut
         acctrun, env = acct_env(tmp)
         index = os.path.join(env.profile, "data", "shale", "mail", "index.sqlite")
         make_mail_index(index, 100)
-        env.expect, env.keep = {"sign": "mail-index", "count": 100}, {"cut_off": True}
+        env.expect, env.keep, env.plan = {"sign": "mail-index", "count": 100}, {"cut_off": True}, {"workload": "none"}
         env.win = type("W", (), {"xr": lambda *a, **k: None, "screenshot": lambda *a, **k: None})()
         acctrun.wait_window = lambda e: None
         acctrun.settle = lambda e, since=None: {"state": "settled", "values": {"total_kb": 1, "kinds_kb": {"shale": 1}}}
@@ -515,13 +515,14 @@ def part_c_has_the_runs_sizes_and_stages_of_the_plan_and_every_account_driver_ha
     assert (by["C6-small"]["first_runs"], by["C6-small"]["restart_runs"], by["C6-large"]["first_runs"]) == (3, 3, 3) and sum(by[f"C6-{s}"]["minutes"] for s in ("small", "large")) == 24
     assert [by[f"C7-{s}"]["runs"] for s in ("small", "medium", "large")] == [3, 3, 2] and [by[f"C8-{s}"]["runs"] for s in ("small", "medium", "large")] == [3, 3, 2]
     assert by["D14"]["driver"] == "acct-archive" and by["D14"]["runs"] == 3 and by["D14"]["size"] == "archive" and "seed_extra" not in by["D14"]
-    assert all(drivers.place_of(p) == "podman" for p in cfg["point"] if p["driver"].startswith("acct-")) and all(drivers.place_of(p) == "unshare" for p in cfg["point"] if not p["driver"].startswith("acct-"))
+    assert all(drivers.place_of(p) == "podman" for p in cfg["point"] if p["driver"].startswith("acct-")) and all(drivers.place_of(p) == "unshare" for p in cfg["point"] if not p["driver"].startswith("acct-"))  # (the joint driver too)
     assert drivers.PLACES == {"unshare": ["unshare", "-rn"], "podman": ["podman", "unshare"]}
     assert {p["id"] for p in cfg["point"] if p["stage"] == 1 and (p["part"] == "C" or p["id"] == "D14")} == {i for i in by if i.split("-")[0] in ("C2", "C4", "C5", "C6", "C7", "C8", "D14")}
     sizes = __import__("tomllib").load(open(os.path.join(os.path.dirname(memory.__file__), "seed", "sizes.toml"), "rb"))
     for p in cfg["point"]:
         if p["driver"].startswith("acct-"):
-            assert p["size"] in sizes[p["kind"]] and p["kind"] in cfg["accounts"]["seed_timeout_s"], p["id"]
+            for k in p.get("kinds") or [p["kind"]]:
+                assert p["size"] in sizes[k] and k in cfg["accounts"]["seed_timeout_s"], (p["id"], k)
     assert cfg["accounts"]["seed_timeout_s"]["matrix"] >= 3 * 3600 * 1.5 and by["C2-very-large"]["seed_minutes"] >= 180
 
 
@@ -870,7 +871,7 @@ def the_workloads_are_built_from_the_state_file_the_keys_and_the_wheel_and_nothi
         book = os.path.join(env.profile, "data", "shale", "addons", "matrix")
         launched = []
 
-        def fake_launch(e, first, args, sampled=True):
+        def fake_launch(e, first, args, sampled=True, extra=()):
             launched.append((first, args, sampled))
             e.fence = Fx(0)
 
@@ -885,7 +886,7 @@ def the_workloads_are_built_from_the_state_file_the_keys_and_the_wheel_and_nothi
             write(book, "accounts.json", '[{"user_id": "@anna:shale.test"}]')
             acctrun.cli_signin(env)
             assert launched[-1] == (True, ["matrix-signin", "--legacy", "https://matrix.shale.test:19458"], False) and env.fence.stopped
-            acctrun.launch = lambda e, first, args, sampled=True: setattr(e, "fence", Fx(1))
+            acctrun.launch = lambda e, first, args, sampled=True, extra=(): setattr(e, "fence", Fx(1))
             try:
                 acctrun.cli_signin(env)
                 raise AssertionError("exit 1")
@@ -895,7 +896,9 @@ def the_workloads_are_built_from_the_state_file_the_keys_and_the_wheel_and_nothi
             acctrun.launch = real_launch
         sent = []
         env.win = type("W", (), {"xr": lambda self, lines, *a, **k: sent.append(lines)})()
-        acctrun.scroll_feed(env)()
+        import forgeview
+
+        forgeview.FeedScroll(env).round(0, [])
         assert sent == [[f"0 M {env.acct['feed_pointer']}", f"200 W d {env.acct['feed_wheel_clicks']}"]]
         env.p, env.copy = {**env.p, "kind": "zammad"}, seeded("zammad", tmp, tickets_made_here=0)
         write(os.path.join(env.copy["dir"], ".work"), "tokens.env", "AGENT_TOKEN=t-1234\n")
@@ -989,7 +992,7 @@ def the_xwiki_proof_asks_for_every_note_as_a_nested_page_without_a_cap():
 @test
 def a_kind_without_a_store_is_done_on_the_servers_log_and_quiet_and_fails_fast_without_it():
     """server-log: proof + quiet processors without growth = done; no proof = `nothing` after proof_wait_s (data), never two hours; the log is read from our copy's container only"""
-    expect = {"sign": "server-log", "count": 0, "helper": "helper:forge", "project": "shale-forgejo-mem-small", "service": "forgejo", "patterns": [r"GET /api/v1/repos/\S+/issues"]}
+    expect = {"sign": "server-log", "count": 0, "helper": "helper:forge", "project": "shale-forgejo-mem-small", "service": "forgejo", "patterns": [syncwatch.FORGE_LIST], "pages_of": syncwatch.FORGE_LIST}
     w = syncwatch.Watch(expect, 300, 0.1, proof_wait_s=300)
     for t, cpu in ((0, 0), (150, 50), (300, 52), (450, 52)):
         w.feed(t, cpu, 0)
@@ -1010,12 +1013,24 @@ def a_kind_without_a_store_is_done_on_the_servers_log_and_quiet_and_fails_fast_w
     assert early.state() == "going"
     seen = []
 
+    forge = "/api/v1/repos/shale/mem-repo-00/issues?state=open&type=issues&sort=recentupdate"
+    log = (f"2026/12/16 10:00:00 \x1b[36mrouter\x1b[0m: completed GET {forge}&limit=30&page=1 for 10.0.0.2:1, 200 OK in 4ms\n"
+           f"2026/12/16 10:00:01 router: completed \x1b[1;32mGET\x1b[0m {forge}&limit=30&page=2 for 10.0.0.2:1, 200 OK in 4ms\n"
+           f"2026/12/16 10:00:02 router: completed GET {forge}&limit=1&page=1&since=2026-12-16T09%3A00%3A00Z for 10.0.0.2:1, 200 OK in 2ms\n"
+           f"2026/12/16 10:00:03 router: completed GET {forge}&limit=30&page=2 for 10.0.0.2:1, 200 OK in 4ms\n"
+           "2026/12/16 10:00:04 router: completed GET /api/v1/repos/shale/mem-repo-00/actions/runs?limit=30&page=1 for x, 200 OK in 1ms\n")
+
     def run(cmd, env=None, timeout=None):
         seen.append(cmd)
         if cmd[1] == "ps":
             return 0, "shale-forgejo-mem-small-forgejo-1\n", ""
-        return 0, "x completed GET /api/v1/repos/shale/mem-repo-00/issues?page=1\ncompleted GET /api/v1/repos/shale/mem-repo-00/issues?page=2\nPOST /other\n", ""
+        return 0, log, ""
 
-    hits = syncwatch.log_hits(run, "podman", "shale-forgejo-mem-small", "forgejo", 1700000000.5, expect["patterns"])
-    assert hits == {expect["patterns"][0]: 2} and "label=com.docker.compose.project=shale-forgejo-mem-small" in seen[0] and seen[1][:4] == ["podman", "logs", "--since", "1700000000"]
+    # the list requests only (limit 30), the colour codes of a terminal logger removed; the poll with `since` and the runs are no list; the pages are the distinct numbers
+    hits, pages = syncwatch.log_seen(run, "podman", "shale-forgejo-mem-small", "forgejo", 1700000000.5, expect["patterns"], expect["pages_of"])
+    assert hits == {expect["patterns"][0]: 3} and pages == [1, 2], (hits, pages)
+    assert syncwatch.log_hits(run, "podman", "shale-forgejo-mem-small", "forgejo", 1700000000.5, expect["patterns"]) == hits
+    assert "label=com.docker.compose.project=shale-forgejo-mem-small" in seen[0] and seen[1][:4] == ["podman", "logs", "--since", "1700000000"]
     assert syncwatch.log_hits(lambda *a, **k: (1, "", ""), "podman", "p", "s", 0, ["x"]) == {"x": 0}
+    only_poll = lambda cmd, env=None, timeout=None: (0, "n\n", "") if cmd[1] == "ps" else (0, f"completed GET {forge}&limit=1&page=1&since=2026\n", "")  # noqa: E731
+    assert syncwatch.log_seen(only_poll, "podman", "p", "forgejo", 0, expect["patterns"], expect["pages_of"]) == ({expect["patterns"][0]: 0}, [])

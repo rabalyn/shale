@@ -28,7 +28,7 @@ import measure  # noqa: E402  (the window rig: Rig, xr_run, build_xrig, keysym)
 
 
 ADDON_POINTS = ("typst", "latex", "xwiki", "dokuwiki", "caldav", "zammad", "forge", "matrix")
-ACCOUNT_DRIVERS = ("acct-sync", "acct-cli", "acct-archive")
+ACCOUNT_DRIVERS = ("acct-sync", "acct-cli", "acct-archive", "acct-joint")
 # where the one-run process of a driver runs (DEV-209): the old drivers under `unshare -rn` (no network, the PSS of the undumpable Shale is readable there), the account
 # drivers under `podman unshare` (the container of ui-env lies in a child user namespace of it, and podman works inside it)
 PLACES = {"unshare": ["unshare", "-rn"], "podman": ["podman", "unshare"]}
@@ -84,7 +84,7 @@ def vault_args(p, run):
     for key, flag in (("pictures", "--pictures"), ("pdfs", "--pdfs"), ("book_pages", "--book-pages"), ("book_pictures", "--book-pictures")):
         if p.get(key):
             args += [flag, str(p[key])]
-    if p.get("feature") == "git":
+    if p.get("feature") == "git" or p.get("git"):
         args.append("--repo")
     return args
 
@@ -150,7 +150,8 @@ def local_remote(run_dir, vault):
     remote = os.path.join(run_dir, "remote.git")
     env = {**GIT_ENV, "HOME": run_dir}
     subprocess.run(["git", "init", "-q", "--bare", "-b", "main", remote], check=True, env=env)
-    subprocess.run(["git", "-C", vault, "remote", "add", "origin", remote], check=True, env=env)
+    if subprocess.run(["git", "-C", vault, "remote", "add", "origin", remote], env=env, capture_output=True).returncode != 0:  # a vault that was kept from an earlier run has an origin already
+        subprocess.run(["git", "-C", vault, "remote", "set-url", "origin", remote], check=True, env=env)
 
 
 def dir_size(path):
@@ -248,11 +249,11 @@ def note_files(vault, n):
     return out
 
 
-def trust_repo(data_dir, vault):
+def trust_repo(data_dir, vault, as_path=None):
     """The answer "Use git sync" for the vault's `.git`, as Shale stores it (SYNC-076, src/git/known.rs): `<data>/shale/git-trust/<sha256 of the
     canonical path, 16 bytes in hex>.json` = path, identity of `.git` (`unix:<dev>:<inode>`), trusted, and the digest of the risky settings
     (SHA-256 of the empty list: a repository made by `git init` with a remote has none). Without it Shale asks and runs no sync."""
-    path = os.path.realpath(vault)
+    path = as_path or os.path.realpath(vault)  # `as_path`: where Shale sees the vault (`/vault` in a container); the identity of `.git` is read where the harness sees it
     st = os.stat(os.path.join(vault, ".git"))
     folder = os.path.join(data_dir, "shale", "git-trust")
     os.makedirs(folder, exist_ok=True)
