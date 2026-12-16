@@ -120,6 +120,8 @@ impl Git {
             None => {}
         }
         c.args(hardening(args.first().is_some_and(|a| *a == "lfs") && args.get(1).is_some_and(|a| *a == "install"), &pins));
+        // SYNC-142: git is told what the disk of the vault does with names that differ only in case, whatever the repository's own configuration says
+        c.args(same_name::core_ignorecase(dir));
         c.arg("-C").arg(dir);
         // hidden git-lfs (tests): `git lfs …` becomes an unknown git command, which fails everywhere
         #[cfg(test)]
@@ -744,6 +746,8 @@ pub fn commit_move(git: &Git, vault: &Path, opts: &Options, paths: &[PathBuf]) -
     ensure_idle(git, vault)?;
     let ident = identity(git, vault)?;
     settle_hidden_names(vault, &|rel| tracks_below(git, vault, rel))?;
+    // SYNC-143: the names of a pair that this disk takes as one are never committed (the one file would be committed under both)
+    let pair_names = same_name::head_pair_names(git, vault)?;
     let all_specs = |keep: &dyn Fn(&Path) -> bool| -> Vec<OsString> {
         paths.iter().filter(|p| !p.as_os_str().is_empty() && !p.starts_with(".shale") && !p.components().any(|c| shale_fsio::is_hidden_name(&c.as_os_str().to_string_lossy())) && keep(p)).map(|p| names::literal(p)).collect()
     };
@@ -766,7 +770,7 @@ pub fn commit_move(git: &Git, vault: &Path, opts: &Options, paths: &[PathBuf]) -
     diff.extend(specs.iter().cloned());
     let diff: Vec<&OsStr> = diff.iter().map(OsString::as_os_str).collect();
     let staged = git.ok(vault, &diff)?;
-    let staged_specs: Vec<OsString> = names::paths(&staged.stdout)?.iter().map(|p| names::literal(p)).collect();
+    let staged_specs: Vec<OsString> = names::paths(&staged.stdout)?.iter().filter(|p| !pair_names.contains(p)).map(|p| names::literal(p)).collect();
     if staged_specs.is_empty() {
         return Ok(None);
     }
@@ -872,6 +876,7 @@ pub mod lfs;
 pub mod managed;
 pub mod names;
 pub mod purge;
+pub mod same_name;
 pub mod scan;
 pub mod sources;
 pub mod status;
@@ -933,6 +938,8 @@ mod install_ui_tests;
 mod known_tests;
 #[cfg(test)]
 mod managed_tests;
+#[cfg(test)]
+mod same_name_tests;
 #[cfg(test)]
 mod scan_tests;
 #[cfg(test)]
