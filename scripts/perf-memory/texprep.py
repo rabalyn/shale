@@ -144,4 +144,3 @@ def main(args, run, state_dir, say=print):
         say("memory.py: " + re.sub(r"\s+", " ", str(e)))
         return 1
     return 0
-
