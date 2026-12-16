@@ -12,7 +12,7 @@ use crate::extension::sink::state::key_of;
 use crate::history::compare_ui::source_view;
 use crate::history::diff::{self, Side};
 use crate::sinks::links::{self, Finder, Linked, Standing};
-use crate::sinks::review_window::{Go, LinkSource, Mode, Window};
+use crate::sinks::review_window::{Go, LinkSource, Listing, Mode, Window};
 use crate::sinks::{choose, confirmed, plan::HashCache, settings, writeback};
 use crate::theme;
 use crate::vault::Vault;
@@ -34,11 +34,13 @@ pub(crate) struct Confirmed {
     pub expect: BTreeMap<String, String>,
 }
 
-/// What a review task came to: the keys it was asked for, the add-on's answer (none for a comparison alone) and the hashes of the plan it was made from.
+/// What a review task came to: the keys it was asked for, the add-on's answer (none for a comparison alone), the hashes of the plan it was made from and the notes among those
+/// keys that the plan leaves out (too big, or refused by the gate), with the reason (XWIKI-192).
 struct Done {
     keys: Vec<String>,
     reviewed: Option<Reviewed>,
     hashes: BTreeMap<String, String>,
+    left_out: Vec<(String, String)>,
 }
 
 type Task = busy::Job<Result<Done, String>>;
@@ -266,13 +268,14 @@ impl ShaleApp {
                 let built = choose::build_with(&vault, &vault_settings, &mine, &decl, &crate::actions::sink::render, docs, &mut HashCache::default())?;
                 let mut hashes = built.plan.note_hashes();
                 hashes.retain(|k, _| keys.contains(k));
+                let left_out: Vec<(String, String)> = built.plan.left_out.iter().filter(|l| keys.contains(&l.key)).map(|l| (l.key.clone(), l.reason.clone())).collect();
                 if !review {
-                    return Ok(Done { keys, reviewed: None, hashes });
+                    return Ok(Done { keys, reviewed: None, hashes, left_out });
                 }
                 let notes = built.plan.note_keys();
                 let ask: Vec<String> = keys.iter().filter(|k| notes.contains(*k)).cloned().collect();
                 let job = host_review::Review::new(&addon, decl, mine.values.clone(), root, built.plan, (run_id, dirs), ask);
-                Ok(Done { keys, reviewed: Some(host_review::review(launcher, job, cancel)), hashes })
+                Ok(Done { keys, reviewed: Some(host_review::review(launcher, job, cancel)), hashes, left_out })
             },
             move || {
                 if let Some(c) = ctx {
@@ -460,10 +463,10 @@ fn arrived_in(ui: &mut ReviewUi, (keys, done): (Vec<String>, Result<Done, String
     }
     match done {
         Ok(d) => {
-            ui.window.review_arrived(&d.keys, d.reviewed.unwrap_or_else(|| Reviewed::failed("no review")), d.hashes, src);
+            ui.window.review_arrived(&d.keys, d.reviewed.unwrap_or_else(|| Reviewed::failed("no review")), d.hashes, d.left_out, src);
         }
         Err(why) => {
-            ui.window.review_arrived(&keys, Reviewed::failed(why), BTreeMap::new(), src);
+            ui.window.review_arrived(&keys, Reviewed::failed(why), BTreeMap::new(), Vec::new(), src);
         }
     }
 }
@@ -491,7 +494,7 @@ fn decide(ctx: &egui::Context, ui: &mut ReviewUi, src: &dyn LinkSource, polled: 
     if ui.stage == Stage::Asking && !ui.window.pending(src) && ui.task.is_none() {
         let l = ui.window.listing(src);
         // (a review that failed is said in the window: the push is not started behind it, XWIKI-186)
-        if l.plain_asked.is_empty() && l.along.is_empty() && l.refused.is_empty() && ui.window.failure().is_none() {
+        if nothing_to_decide(&l, ui.window.failure().is_some()) {
             return ui.window.go(src).map_or(Step::Close, Step::Launch);
         }
         ui.stage = Stage::Shown;
@@ -520,6 +523,12 @@ fn decide(ctx: &egui::Context, ui: &mut ReviewUi, src: &dyn LinkSource, polled: 
         }
     }
     Step::Keep
+}
+
+/// Whether the push goes on at once, with no window: no link to confirm, no page behind, nothing refused and **no note the plan leaves out** (it is said, XWIKI-192), and a
+/// review that did not fail (it is said in the window, the push is not started behind it, XWIKI-186).
+fn nothing_to_decide(l: &Listing, review_failed: bool) -> bool {
+    l.plain_asked.is_empty() && l.along.is_empty() && l.refused.is_empty() && l.left_out.is_empty() && !review_failed
 }
 
 /// The open diff stands for the page as it is now: when the page has other texts than the picture was made from (a new review, a page that moved), the picture is made
@@ -614,7 +623,20 @@ fn body(ui: &mut Ui, st: &ReviewUi, src: &dyn LinkSource, acts: &mut Vec<Act>) {
         marking_section(ui, st, &l, acts);
         plain_section(ui, st, &l, src, acts);
         refused_section(ui, st, &l.refused, src, acts);
+        left_out_section(ui, &l.left_out);
     });
+}
+
+/// The notes the plan leaves out (too big, or refused by the gate), each with its reason: they are not sent and cannot be ticked (XWIKI-192).
+fn left_out_section(ui: &mut Ui, left_out: &[(String, String)]) {
+    if left_out.is_empty() {
+        return;
+    }
+    ui.separator();
+    ui.strong("Not sent");
+    for (key, why) in left_out {
+        theme::hint(ui, format!("{} is not sent: {}", shown_line(key.rsplit('/').next().unwrap_or(key).trim_end_matches(".md")), shown_line(why)));
+    }
 }
 
 fn along_section(ui: &mut Ui, st: &ReviewUi, rows: &[crate::sinks::review_window::Row], acts: &mut Vec<Act>) {
@@ -817,12 +839,12 @@ mod tests {
     fn review(ui: &mut ReviewUi, pages: Vec<ReviewPage>, hashes: &[(&str, &str)]) {
         let keys = ui.window.want_review(&links).expect("a review is wanted");
         let reviewed = Reviewed { outcome: SinkOutcome::Done, summary: String::new(), pages, dropped: Vec::new() };
-        let done = Done { keys: keys.clone(), reviewed: Some(reviewed), hashes: hashes.iter().map(|(k, h)| (k.to_string(), h.to_string())).collect() };
+        let done = Done { keys: keys.clone(), reviewed: Some(reviewed), hashes: hashes.iter().map(|(k, h)| (k.to_string(), h.to_string())).collect(), left_out: Vec::new() };
         arrived(ui, (keys, Ok(done)), &links);
     }
 
     fn compared(ui: &mut ReviewUi, keys: Vec<String>, hashes: &[(&str, &str)]) {
-        let done = Done { keys: keys.clone(), reviewed: None, hashes: hashes.iter().map(|(k, h)| (k.to_string(), h.to_string())).collect() };
+        let done = Done { keys: keys.clone(), reviewed: None, hashes: hashes.iter().map(|(k, h)| (k.to_string(), h.to_string())).collect(), left_out: Vec::new() };
         arrived(ui, (keys, Ok(done)), &links);
     }
 
@@ -880,6 +902,40 @@ mod tests {
         u.window.tick_overwrite("a.md", true, &links).unwrap();
         let keys = spawned(press(&mut u, &links));
         assert!(u.loading.is_none() && keys == ["a.md"], "a comparison starts with no page marked as loading");
+    }
+
+    // spec: XWIKI-192
+    #[test]
+    fn xwiki_192_a_note_the_plan_leaves_out_is_said_in_the_window_and_the_push_is_not_started_behind_it() {
+        let mut u = ui(Mode::BeforePush, &["a.md", "big.md"]);
+        let keys = u.window.want_review(&links).unwrap();
+        assert_eq!(keys, ["a.md", "big.md", "p.md"]);
+        let reviewed = Reviewed { outcome: SinkOutcome::Done, summary: String::new(), pages: vec![page("a.md", ReviewState::Same, (H2, "x")), page("p.md", ReviewState::Same, (H2, "x"))], dropped: Vec::new() };
+        let done = Done { keys: keys.clone(), reviewed: Some(reviewed), hashes: BTreeMap::new(), left_out: vec![("big.md".to_string(), "too big: 11 MB is over the limit of 10 MB".to_string())] };
+        arrived(&mut u, (keys, Ok(done)), &links);
+        // the break: pass `Vec::new()` instead of `d.left_out` to `review_arrived` in `arrived_in` and the note is not said, and it goes
+        let l = u.window.listing(&links);
+        assert_eq!(l.left_out, [("big.md".to_string(), "too big: 11 MB is over the limit of 10 MB".to_string())]);
+        assert!(!nothing_to_decide(&l, false), "this alone opens the window: nothing else is to decide");
+        assert!(nothing_to_decide(&Listing::default(), false) && !nothing_to_decide(&Listing::default(), true));
+        // the review of the smaller set follows (it is the only one more), and then the window is stable
+        review(&mut u, vec![page("a.md", ReviewState::Same, (H2, "x")), page("p.md", ReviewState::Same, (H2, "x"))], &[("a.md", "h-a")]);
+        assert!(u.window.want_review(&links).is_none());
+        assert_eq!(u.window.going(&links), ["a.md"]);
+        assert!(!nothing_to_decide(&u.window.listing(&links), false), "still said: the list is sticky until a note changes");
+        // every note that goes is left out: nothing goes, the button is off and says 0
+        let mut none = ui(Mode::BeforePush, &["big.md"]);
+        let keys = none.window.want_review(&links).unwrap();
+        let done = Done {
+            keys: keys.clone(),
+            reviewed: Some(Reviewed { outcome: SinkOutcome::Done, summary: String::new(), pages: Vec::new(), dropped: Vec::new() }),
+            hashes: BTreeMap::new(),
+            left_out: vec![("big.md".to_string(), "too big".to_string())],
+        };
+        arrived(&mut none, (keys, Ok(done)), &links);
+        assert!(none.window.want_review(&links).is_none(), "nothing is asked about: no review");
+        let b = none.window.button(&links);
+        assert!(!b.enabled && b.label == "Publish 0 pages" && press(&mut none, &links).is_none());
     }
 
     // spec: XWIKI-183

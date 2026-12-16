@@ -5,7 +5,8 @@
 //! Rules it keeps (each is a test): nothing is ticked by default; a tick brings the note's own links in and an untick takes back what only it brought, a link
 //! cycle is followed once; an unticked, unmarked note is never asked about; a review for an older set of ticks is dropped; while a review is on its way the button
 //! is off; an overwrite tick is taken back when the text shown with it changed; no overwrite is offered when there is no review; the confirmation of plain-text links
-//! needs no review at all.
+//! needs no review at all; a note the plan leaves out (too big, or refused by the gate: `left_out`) is in neither the notes that go nor the ticks, and the window
+//! says so (XWIKI-192).
 
 use super::links::{Linked, Standing};
 use crate::extension::sink::review::Reviewed;
@@ -70,6 +71,8 @@ pub struct Listing {
     pub plain_folded: Vec<(String, Linked)>,
     /// the keys of the pages that go and that the push would refuse
     pub refused: Vec<String>,
+    /// the notes the plan leaves out, with the reason: they are not sent and have no tick (XWIKI-192)
+    pub left_out: Vec<(String, String)>,
 }
 
 /// What the button is.
@@ -118,6 +121,9 @@ pub struct Window {
     pub taken_back: Vec<(String, String)>,
     /// notes or pages that changed while the window was open (XWIKI-184)
     pub changed_meanwhile: BTreeSet<String>,
+    /// the notes the plan leaves out (key, reason), as the reviews told, of the roots, the ticked and the linked published notes: **sticky until [`Window::changed`]**, because the plan's
+    /// list depends on the ticks and the window must not flip between two reviews (XWIKI-192)
+    left_out: BTreeMap<String, String>,
 }
 
 fn plural(n: usize) -> String {
@@ -128,7 +134,21 @@ impl Window {
     /// A window for `roots`, the notes that go (`BeforePush`) or the refused pages (`OverwriteOnly`). `offered` is whether the sink gives a review at all
     /// (XWIKI-186); `remembered` the links confirmed once before (XWIKI-181). Nothing is ticked.
     pub fn new(mode: Mode, roots: Vec<String>, offered: bool, remembered: BTreeSet<(String, String)>) -> Window {
-        Window { mode, roots, ticked: BTreeSet::new(), overwrite: BTreeMap::new(), confirmed_plain: None, remembered, offered, answer: None, in_flight: None, failed: None, taken_back: Vec::new(), changed_meanwhile: BTreeSet::new() }
+        Window {
+            mode,
+            roots,
+            ticked: BTreeSet::new(),
+            overwrite: BTreeMap::new(),
+            confirmed_plain: None,
+            remembered,
+            offered,
+            answer: None,
+            in_flight: None,
+            failed: None,
+            taken_back: Vec::new(),
+            changed_meanwhile: BTreeSet::new(),
+            left_out: BTreeMap::new(),
+        }
     }
 
     pub fn mode(&self) -> Mode {
@@ -141,21 +161,34 @@ impl Window {
         self.walk(src).0
     }
 
+    /// The roots the plan does not leave out: the notes that go, or the refused pages.
+    fn live_roots(&self) -> Vec<String> {
+        self.roots.iter().filter(|r| !self.left_out.contains_key(*r)).cloned().collect()
+    }
+
+    /// A link to a note the plan leaves out is plain text in the page, so it stands as a note that cannot be published, with the plan's reason (XWIKI-192, XWIKI-181).
+    fn as_left_out(&self, mut l: Linked) -> Linked {
+        if let Some(why) = self.left_out.get(&l.key) {
+            l.standing = Standing::Cannot(why.clone());
+        }
+        l
+    }
+
     fn walk(&self, src: &dyn LinkSource) -> (Vec<String>, Vec<(String, Linked)>) {
         if self.mode == Mode::OverwriteOnly {
             return (Vec::new(), Vec::new());
         }
         let mut going: Vec<String> = Vec::new();
-        for r in &self.roots {
-            if !going.contains(r) {
-                going.push(r.clone());
+        for r in self.live_roots() {
+            if !going.contains(&r) {
+                going.push(r);
             }
         }
         let mut edges: Vec<(String, Linked)> = Vec::new();
         let mut i = 0;
         while i < going.len() {
             let from = going[i].clone();
-            for l in src.links(&from) {
+            for l in src.links(&from).into_iter().map(|l| self.as_left_out(l)) {
                 if self.ticked.contains(&l.key) && !matches!(l.standing, Standing::Cannot(_)) && !going.contains(&l.key) {
                     going.push(l.key.clone());
                 }
@@ -173,7 +206,7 @@ impl Window {
             return Vec::new();
         }
         let mut keys: Vec<String> = match self.mode {
-            Mode::OverwriteOnly => self.roots.clone(),
+            Mode::OverwriteOnly => self.live_roots(),
             Mode::BeforePush => {
                 let (going, edges) = self.walk(src);
                 let mut keys = going.clone();
@@ -197,7 +230,7 @@ impl Window {
         let asked: BTreeSet<String> = self.ask_keys(src).into_iter().collect();
         let (going, edges) = self.walk(src);
         let all = match self.mode {
-            Mode::OverwriteOnly => self.roots.clone(),
+            Mode::OverwriteOnly => self.live_roots(),
             Mode::BeforePush => going.into_iter().chain(edges.iter().filter(|(_, l)| l.standing == Standing::Published).map(|(_, l)| l.key.clone())).collect(),
         };
         all.into_iter().filter(|k| !asked.contains(k)).collect()
@@ -210,7 +243,7 @@ impl Window {
             Mode::BeforePush => Some(self.going(src)),
             Mode::OverwriteOnly => None,
         };
-        self.overwrite.keys().filter(|k| going.as_ref().is_none_or(|g| g.contains(k)) && (self.mode == Mode::BeforePush || self.roots.contains(k))).cloned().collect()
+        self.overwrite.keys().filter(|k| going.as_ref().is_none_or(|g| g.contains(k)) && (self.mode == Mode::BeforePush || (!self.left_out.contains_key(*k) && self.roots.contains(k)))).cloned().collect()
     }
 
     /// The keys that are sent: the notes that go and the pages to overwrite (XWIKI-184).
@@ -269,14 +302,16 @@ impl Window {
     }
 
     /// A review ended. One for another set than the one asked now is dropped (its keys differ from the current ones, or the person ticked since): `true` when it
-    /// was taken. `hashes` are those of the plan it was made from.
-    pub fn review_arrived(&mut self, keys: &[String], reviewed: Reviewed, hashes: BTreeMap<String, String>, src: &dyn LinkSource) -> bool {
+    /// was taken. `hashes` are those of the plan it was made from, `left_out` the notes among `keys` that plan leaves out, with the reason (XWIKI-192). The set is compared with
+    /// the one asked now **before** `left_out` is applied: the review answered what was asked; with the notes left out the next set is smaller, and one more review follows.
+    pub fn review_arrived(&mut self, keys: &[String], reviewed: Reviewed, hashes: BTreeMap<String, String>, left_out: Vec<(String, String)>, src: &dyn LinkSource) -> bool {
         self.in_flight = None;
         let set: BTreeSet<String> = keys.iter().cloned().collect();
         let now: BTreeSet<String> = self.ask_keys(src).into_iter().collect();
         if set != now {
             return false;
         }
+        self.leave_out(&set, left_out);
         if !reviewed.done() {
             self.failed = Some(if reviewed.summary.is_empty() { "the review could not be made".to_string() } else { reviewed.summary });
             self.answer = None;
@@ -304,6 +339,18 @@ impl Window {
         true
     }
 
+    /// The notes of `asked` that the plan leaves out stay out of the window until [`Window::changed`] (XWIKI-192): they lose their tick, an overwrite tick of their page is
+    /// taken back with words, and they are in neither the notes that go nor the asked ones.
+    fn leave_out(&mut self, asked: &BTreeSet<String>, left_out: Vec<(String, String)>) {
+        for (key, why) in left_out.into_iter().filter(|(k, _)| asked.contains(k)) {
+            self.ticked.remove(&key);
+            if self.overwrite.remove(&key).is_some() {
+                self.taken_back.push((key.clone(), format!("its note is not sent: {why}")));
+            }
+            self.left_out.insert(key, why);
+        }
+    }
+
     /// The page with the texts that were left out of the answer, asked for alone (EXT-320): it replaces the shown page only when it is the same page (same version, date and
     /// hashes of both texts), and then it can be ticked; `false` when it is not, and the caller shows the page anew.
     pub fn loaded(&mut self, page: ReviewPage) -> bool {
@@ -321,6 +368,9 @@ impl Window {
             self.ticked.remove(key);
             self.drop_unlisted_overwrites(src);
             return Ok(());
+        }
+        if let Some(why) = self.left_out.get(key) {
+            return Err(format!("this note is not sent: {why}"));
         }
         let (_, edges) = self.walk(src);
         match edges.iter().find(|(_, l)| l.key == key) {
@@ -408,6 +458,8 @@ impl Window {
                 continue;
             }
             match &l.standing {
+                // (a note the plan leaves out is in its own section, not here)
+                Standing::Cannot(_) if self.left_out.contains_key(&l.key) => {}
                 Standing::Cannot(_) => out.cannot.push(l.clone()),
                 Standing::Unmarked => out.unmarked.push(Row { linked: l.clone(), ticked, state, unchecked: unchecked.contains(&l.key) }),
                 Standing::Published => {
@@ -419,10 +471,11 @@ impl Window {
             }
         }
         let candidates: Vec<String> = match self.mode {
-            Mode::OverwriteOnly => self.roots.clone(),
+            Mode::OverwriteOnly => self.live_roots(),
             Mode::BeforePush => going,
         };
         out.refused = candidates.into_iter().filter(|k| self.page(k).is_some_and(|p| p.state == ReviewState::Refused)).collect();
+        out.left_out = self.left_out.iter().map(|(k, why)| (k.clone(), why.clone())).collect();
         out
     }
 
@@ -477,6 +530,7 @@ impl Window {
     pub fn changed(&mut self, keys: &[String]) {
         self.answer = None;
         self.in_flight = None;
+        self.left_out.clear();
         for k in keys {
             self.changed_meanwhile.insert(k.clone());
             if self.overwrite.remove(k).is_some() {

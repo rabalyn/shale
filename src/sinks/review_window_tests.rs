@@ -54,7 +54,7 @@ fn window() -> Window {
 /// Asks and answers the review for what the window wants now.
 fn answer(w: &mut Window, v: &Vault, pages: Vec<ReviewPage>) {
     let keys = w.want_review(v).expect("a review is wanted");
-    assert!(w.review_arrived(&keys, reviewed(pages), BTreeMap::from([("a.md".to_string(), "h-a".to_string())]), v));
+    assert!(w.review_arrived(&keys, reviewed(pages), BTreeMap::from([("a.md".to_string(), "h-a".to_string())]), Vec::new(), v));
 }
 
 // spec: XWIKI-179
@@ -111,11 +111,11 @@ fn xwiki_179_after_a_tick_the_review_is_asked_again_until_it_is_there_the_button
     assert!(w.pending(&v) && !w.button(&v).enabled, "checking…");
     assert!(w.want_review(&v).is_none(), "one review is on its way");
     w.tick("b.md", true, &v).unwrap();
-    assert!(!w.review_arrived(&first, reviewed(vec![]), BTreeMap::new(), &v), "an answer for the set before the tick is dropped");
+    assert!(!w.review_arrived(&first, reviewed(vec![]), BTreeMap::new(), Vec::new(), &v), "an answer for the set before the tick is dropped");
     assert!(w.pending(&v));
     let second = w.want_review(&v).unwrap();
     assert!(second.contains(&"b.md".to_string()));
-    assert!(w.review_arrived(&second, reviewed(vec![page("a.md", ReviewState::Changed, NEW)]), BTreeMap::new(), &v));
+    assert!(w.review_arrived(&second, reviewed(vec![page("a.md", ReviewState::Changed, NEW)]), BTreeMap::new(), Vec::new(), &v));
     assert!(!w.pending(&v));
 }
 
@@ -200,7 +200,7 @@ fn xwiki_186_a_failed_review_offers_the_plain_push_and_no_overwrite() {
     w.confirm_plain(true, &v);
     let keys = w.want_review(&v).unwrap();
     let failed = Reviewed { outcome: SinkOutcome::Failed, summary: "no network".into(), pages: Vec::new(), dropped: Vec::new() };
-    assert!(w.review_arrived(&keys, failed, BTreeMap::new(), &v));
+    assert!(w.review_arrived(&keys, failed, BTreeMap::new(), Vec::new(), &v));
     assert_eq!(w.failure(), Some("no network"));
     assert!(w.want_review(&v).is_none(), "it is not asked again in a loop");
     assert!(w.button(&v).enabled, "the plain push stays possible");
@@ -297,7 +297,7 @@ fn xwiki_180_a_private_note_that_nobody_ticked_is_not_asked_about_and_ticked_it_
 /// Asks and answers the review for what the window wants now, with the hashes `hashes`.
 fn answer_with(w: &mut Window, v: &Vault, pages: Vec<ReviewPage>, hashes: &[(&str, &str)]) {
     let keys = w.want_review(v).expect("a review is wanted");
-    assert!(w.review_arrived(&keys, reviewed(pages), hashes.iter().map(|(k, h)| (k.to_string(), h.to_string())).collect(), v));
+    assert!(w.review_arrived(&keys, reviewed(pages), hashes.iter().map(|(k, h)| (k.to_string(), h.to_string())).collect(), Vec::new(), v));
 }
 
 // spec: XWIKI-183
@@ -430,7 +430,7 @@ fn xwiki_184_more_than_200_notes_that_go_are_compared_as_far_as_the_review_was_a
     let hashes: Vec<(String, String)> = roots.iter().take(MAX_REVIEW_PAGES).map(|k| (k.clone(), format!("h-{k}"))).collect();
     let keys = w.want_review(&v).unwrap();
     assert_eq!(keys.len(), MAX_REVIEW_PAGES);
-    assert!(w.review_arrived(&keys, reviewed(pages), hashes.iter().cloned().collect(), &v));
+    assert!(w.review_arrived(&keys, reviewed(pages), hashes.iter().cloned().collect(), Vec::new(), &v));
     let go = w.go(&v).expect("a push of 201 notes is possible");
     assert_eq!(go.sent.len(), MAX_REVIEW_PAGES + 1);
     // the plan has a hash for every note, the 201st too: unchanged, nothing moved
@@ -467,4 +467,98 @@ fn xwiki_183_a_page_with_a_text_too_large_to_show_has_no_tick_a_tick_that_was_is
     answer(&mut w, &v, vec![large("a.md"), page("b.md", ReviewState::New, NEW), page("p.md", ReviewState::Same, NEW)]);
     assert!(!w.is_overwrite_ticked("a.md") && w.taken_back.iter().any(|(k, why)| k == "a.md" && why.contains("too large")), "{:?}", w.taken_back);
     assert!(w.go(&v).unwrap().overwrite.is_empty(), "the push carries no overwrite for it");
+}
+
+/// Answers the reviews the window wants until it wants none, as the app does: `left` is what the first one says is left out (the plan's list does not change with the
+/// set that is asked, so a later review has none of the keys it is no longer asked about). Returns how many reviews were asked, and fails when it does not end.
+fn settle(w: &mut Window, v: &Vault, left: Vec<(String, String)>) -> usize {
+    let mut asked = 0;
+    let mut left = Some(left);
+    while let Some(keys) = w.want_review(v) {
+        asked += 1;
+        assert!(asked <= 4, "the reviews do not end");
+        let pages = keys.iter().map(|k| page(k, ReviewState::Changed, NEW)).collect();
+        let now: Vec<(String, String)> = left.take().unwrap_or_default().into_iter().filter(|(k, _)| keys.contains(k)).collect();
+        assert!(w.review_arrived(&keys, reviewed(pages), BTreeMap::new(), now, v));
+    }
+    asked
+}
+
+// spec: XWIKI-192, XWIKI-181
+#[test]
+fn xwiki_192_a_ticked_note_the_plan_leaves_out_loses_its_tick_stays_out_of_the_push_and_its_link_is_plain_text() {
+    let v = vault();
+    let mut w = window();
+    w.tick("b.md", true, &v).unwrap();
+    assert_eq!(w.going(&v), ["a.md", "b.md"]);
+    let why = "has a marker that never closes".to_string();
+    let asked = settle(&mut w, &v, vec![("b.md".into(), why.clone())]);
+    // the first review answered [a, b, p]; the set without b is one more review, and then it is stable
+    assert_eq!(asked, 2, "one more review, then no more");
+    assert!(w.want_review(&v).is_none());
+    // the break: take the call of `leave_out` out of `review_arrived` and b goes
+    assert_eq!(w.going(&v), ["a.md"]);
+    assert!(!w.is_ticked("b.md") && w.ask_keys(&v) == ["a.md", "p.md"]);
+    assert!(w.tick("b.md", true, &v).unwrap_err().contains(&why), "refused with the reason");
+    let l = w.listing(&v);
+    assert_eq!(l.left_out, [("b.md".to_string(), why.clone())]);
+    // the break: take `as_left_out` out of `walk` and b is listed as a note that can be marked
+    assert!(l.unmarked.iter().all(|r| r.linked.key != "b.md") && l.cannot.iter().all(|c| c.key != "b.md"), "it is in its own section only");
+    assert!(l.plain_asked.iter().any(|(from, to)| from == "a.md" && to.key == "b.md" && to.standing == Standing::Cannot(why.clone())), "the link to it is plain text, and asked");
+    assert!(!w.plain_confirmed(&v), "so it needs the confirmation of the plain-text links");
+    w.confirm_plain(true, &v);
+    let (b, go) = (w.button(&v), w.go(&v).unwrap());
+    assert_eq!(b.label, "Publish 1 page");
+    assert_eq!((go.only, go.sent, go.mark), (vec!["a.md".to_string()], vec!["a.md".to_string()], Vec::<String>::new()));
+    // sticky until a note changes: a later review that does not name it does not bring it back; `changed` clears it
+    assert_eq!(w.listing(&v).left_out.len(), 1);
+    w.changed(&[]);
+    // the break: take `self.left_out.clear()` out of `changed`
+    assert!(w.listing(&v).left_out.is_empty() && w.tick("b.md", true, &v).is_ok());
+}
+
+// spec: XWIKI-192
+#[test]
+fn xwiki_192_a_root_the_plan_leaves_out_does_not_go_and_when_nothing_goes_the_button_is_off() {
+    let v = Vault(HashMap::from([("a.md", vec![linked("p.md", Standing::Published)])]));
+    let mut w = Window::new(Mode::BeforePush, vec!["a.md".into(), "big.md".into()], true, BTreeSet::new());
+    assert_eq!(w.ask_keys(&v), ["a.md", "big.md", "p.md"]);
+    let left = vec![("big.md".to_string(), "too big: 11 MB is over the limit of 10 MB".to_string()), ("elsewhere.md".to_string(), "not asked".to_string())];
+    assert_eq!(settle(&mut w, &v, left), 2);
+    // the break: let `walk` take `self.roots` in place of `self.live_roots()` and big.md goes
+    assert_eq!(w.going(&v), ["a.md"]);
+    assert_eq!(w.listing(&v).left_out.len(), 1, "a key that was not asked about is not in the window");
+    assert_eq!(w.go(&v).unwrap().only, ["a.md"]);
+    let mut none = Window::new(Mode::BeforePush, vec!["big.md".into()], true, BTreeSet::new());
+    assert_eq!(settle(&mut none, &v, vec![("big.md".into(), "too big".into())]), 1);
+    let b = none.button(&v);
+    assert!(!b.enabled && b.label == "Publish 0 pages" && none.go(&v).is_none());
+    assert_eq!(none.listing(&v).left_out.len(), 1, "it is there to be said");
+}
+
+// spec: XWIKI-192, XWIKI-183
+#[test]
+fn xwiki_192_in_the_window_of_a_report_a_page_whose_note_is_left_out_is_not_asked_and_its_overwrite_tick_is_taken_back_with_words() {
+    let v = vault();
+    let mut w = Window::new(Mode::OverwriteOnly, vec!["a.md".into(), "p.md".into()], true, BTreeSet::new());
+    let keys = w.want_review(&v).unwrap();
+    assert!(w.review_arrived(&keys, reviewed(vec![page("a.md", ReviewState::Refused, NEW), page("p.md", ReviewState::Refused, NEW)]), BTreeMap::new(), Vec::new(), &v));
+    w.tick_overwrite("a.md", true, &v).unwrap();
+    w.tick_overwrite("p.md", true, &v).unwrap();
+    // the notes changed; the review for the same set is asked again, and now the plan leaves p out
+    w.changed(&[]);
+    let keys = w.want_review(&v).unwrap();
+    assert!(w.review_arrived(&keys, reviewed(vec![page("a.md", ReviewState::Refused, NEW), page("p.md", ReviewState::Refused, NEW)]), BTreeMap::new(), vec![("p.md".into(), "too big".into())], &v));
+    // the break: take the removal of the overwrite tick out of `leave_out` and the words are the general ones of `drop_unlisted_overwrites`
+    assert_eq!(w.taken_back, [("p.md".to_string(), "its note is not sent: too big".to_string())]);
+    assert!(w.is_overwrite_ticked("a.md") && !w.is_overwrite_ticked("p.md"));
+    assert_eq!(w.ask_keys(&v), ["a.md"], "it is left out of the asked keys too");
+    let keys = w.want_review(&v).unwrap();
+    assert_eq!(keys, ["a.md"]);
+    assert!(w.review_arrived(&keys, reviewed(vec![page("a.md", ReviewState::Refused, NEW)]), BTreeMap::new(), Vec::new(), &v));
+    assert!(w.want_review(&v).is_none(), "and then it is stable");
+    assert_eq!(w.listing(&v).refused, ["a.md"]);
+    assert_eq!(w.listing(&v).left_out, [("p.md".to_string(), "too big".to_string())]);
+    assert_eq!(w.button(&v).label, "Overwrite 1 page");
+    assert!(w.tick_overwrite("p.md", true, &v).is_err());
 }
