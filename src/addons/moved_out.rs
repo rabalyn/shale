@@ -19,7 +19,7 @@ pub fn notice(addons: &str, from: &Path, to: &Path, notes: &[(PathBuf, String)])
     if !below(addons, from) || below(addons, to) {
         return None;
     }
-    let mut types: Vec<String> = notes.iter().filter_map(|(_, text)| crate::publish_rules::rules::note_type(text)).filter(|t| crate::publish_rules::rules::PRIVATE_TYPES.contains(&t.as_str())).collect();
+    let mut types: Vec<String> = notes.iter().filter_map(|(_, text)| crate::note_types::type_value(text)).filter(|t| crate::publish_rules::rules::PRIVATE_TYPES.contains(&t.as_str())).collect();
     types.sort();
     types.dedup();
     if types.is_empty() {

@@ -94,7 +94,8 @@ fn locate(layout: &NoteLayout, ctx: &Ctx, index: &mut Index, identity: &[String]
     loop {
         let known = index.get(identity).cloned();
         if let Some(p) = &known {
-            match crate::fsutil::read_to_string(p) {
+            // read as a note: the text has no byte order mark, so its front matter is seen (#1479)
+            match crate::vault::read_note_file(p).map(|(text, _)| text) {
                 Ok(text) if carries(layout, &text, identity) => return Ok(Located { path: Some(p.clone()), text: Some(text) }),
                 Ok(_) => index.forget(identity, p),
                 Err(_) if !p.is_file() => index.forget(identity, p),
@@ -213,6 +214,20 @@ pub fn write(root: &Path, ctx: &Ctx, index: &mut Index, proposal: &LayoutProposa
     Err("the note changed again and again while its files were fetched: nothing was written, the next run tries again".into())
 }
 
+/// Replace the note `rel`, which held the bytes `read` when it was merged, with `text` in the form `form` of that read (a byte order mark or an encoding, #1479),
+/// **only if it still holds `read`** (`vault::replace_file_bytes`, #1432). The comparison is with the bytes that were read, never with the text encoded again: the text has
+/// no mark, so its bytes would never match a marked file. False: another program saved it since, its version stays and nothing was written (the caller reads it
+/// again). A note that was deleted meanwhile is an error and is not made again: nothing is written, and the next run decides as it does for any note it does not find.
+fn replace_note(root: &Path, rel: &Path, read: &[u8], text: &str, form: Option<crate::vault::NoteForm>) -> Result<bool, String> {
+    let bytes = crate::vault::encode_note(text, form).map_err(|e| format!("could not write {}: {e}", rel.display()))?;
+    match crate::vault::replace_file_bytes(root, rel, read, &bytes) {
+        Ok(crate::vault::BytesWrite::Written) => Ok(true),
+        Ok(crate::vault::BytesWrite::Changed { .. }) => Ok(false),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(format!("{} was deleted while it was written: nothing was written", rel.display())),
+        Err(e) => Err(format!("could not write {}: {e}", rel.display())),
+    }
+}
+
 /// The part of [`write`] that holds the vault's lock (`_tree` is the proof): read again, plan again, place the files, keep the person's version,
 /// write the note.
 fn commit(_tree: &TreeGuard, job: &Job, index: &mut Index, got: &Fetched) -> Result<Attempt, String> {
@@ -237,11 +252,15 @@ fn commit(_tree: &TreeGuard, job: &Job, index: &mut Index, got: &Fetched) -> Res
     }
     let place_rel = rel_of(&p.place_abs)?;
     let mut conflicts = 0;
+    // the bytes of the note on disk that were compared and their form (a byte order mark or an encoding), which the write keeps (#1479)
+    let mut on_disk = None;
     if let Some(old) = &p.old_text {
         // what is on disk right now is what was merged: a note saved since is read again, never replaced
-        if crate::fsutil::read_to_string(&p.place_abs).map_err(|e| format!("could not read {}: {e}", place_rel.display()))? != *old {
+        let now = crate::vault::read_note_bytes(&p.place_abs).map_err(|e| format!("could not read {}: {e}", place_rel.display()))?;
+        if now.text != *old {
             return Ok(Attempt::Again);
         }
+        on_disk = Some((now.bytes, now.form));
         // a part of unknown state is replaced: the note is copied whole first, in its own write (OWN-017, OWN-018)
         if merged.copy {
             keep_copy(root, &p.place_abs, old)?;
@@ -253,8 +272,11 @@ fn commit(_tree: &TreeGuard, job: &Job, index: &mut Index, got: &Fetched) -> Res
     // a note the add-on makes has `created:` and `modified:` when it is made (VAULT-069): from the source (the ticket's own `created:` and
     // `updated:`), else the month folder, else now; the add-on keeps owning the keys it names, the dates are the host's
     let mut text = merged.text;
-    let change = if p.old_text.is_some() {
-        crate::fsutil::write_atomic_in(root, &abs, text.as_bytes()).map_err(|e| format!("could not write {}: {e}", place_rel.display()))?;
+    let change = if let Some((read, form)) = &on_disk {
+        // only if the note still holds the bytes that were merged: a save in the moment since the comparison above is not replaced (#1432)
+        if !replace_note(root, &place_rel, read, &text, *form)? {
+            return Ok(Attempt::Again);
+        }
         Change::Changed
     } else {
         if let Some(stamped) = crate::note_props::stamp(&place_rel, &text, None, crate::time::now()) {

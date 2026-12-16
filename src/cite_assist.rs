@@ -64,7 +64,7 @@ pub fn cite_query(text: &str, cursor: usize) -> Option<CiteQuery> {
     if text[..cursor].matches("$$").count() % 2 == 1 || head.replace("$$", "").matches('$').count() % 2 == 1 {
         return None;
     }
-    if markdown::front_matter_values(text).iter().any(|(k, v)| k == "type" && v.first().is_some_and(|t| matches!(t.trim().to_lowercase().as_str(), "email" | "social-post"))) {
+    if matches!(crate::note_types::type_value(text).as_deref(), Some("email" | "social-post")) {
         return None;
     }
     Some(CiteQuery { start, typed: text[start..cursor].to_string(), bracketed: in_bracket(head) })
