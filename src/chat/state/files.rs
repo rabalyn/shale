@@ -148,8 +148,9 @@ pub struct Files {
     pub uploads: Vec<Upload>,
     next: u64,
     /// the notes of the open vault for the check that is about to start (CHAT-526): offered by the window for the file in front, taken
-    /// by the check's job (which builds the list of known contacts from it), and dropped when that file is no longer waiting for its check
-    contacts: Option<KnownSource>,
+    /// by the check's job (which builds the list of known contacts from it), and dropped when that file is no longer waiting for its check;
+    /// with the root of the vault they are of, so those of a vault that was left are not used for the next one
+    contacts: Option<(Option<PathBuf>, KnownSource)>,
     /// test: a read of the file of this name waits until its sender sends (or is dropped)
     #[cfg(test)]
     pub(in crate::chat) read_gates: HashMap<String, Receiver<()>>,
@@ -171,14 +172,14 @@ impl Files {
     }
 
     /// Every frame, the window offers the notes of the open vault (`None`: no vault is open). `snapshot` is called only when a check is
-    /// about to start (the file in front is being checked and its job has not begun) and none is held yet: once per check, and on every
-    /// other frame nothing is taken. One that was taken for a file that no longer waits for its check is dropped (CHAT-526).
+    /// about to start (the file in front is being checked and its job has not begun) and none of this vault is held yet: once per check,
+    /// and on every other frame nothing is taken. One that was taken for a file that no longer waits for its check is dropped (CHAT-526).
     pub fn offer_contacts(&mut self, snapshot: impl FnOnce() -> Option<KnownSource>) {
         let starting = self.asking.front().is_some_and(|p| p.stage == Stage::Checking && p.job.is_none());
         if !starting {
             self.contacts = None;
-        } else if self.contacts.is_none() {
-            self.contacts = snapshot();
+        } else if self.contacts.as_ref().is_none_or(|(root, _)| *root != self.env.root) {
+            self.contacts = snapshot().map(|known| (self.env.root.clone(), known));
         }
     }
 
@@ -351,14 +352,14 @@ impl Files {
                 return;
             };
             // the notes to look for contacts in come from the window's next frame; a check never starts without them (CHAT-526)
-            let Some(known) = contacts.take() else {
+            let Some((of, known)) = contacts.take() else {
                 if now - p.since > CHECK_TIMEOUT {
                     p.stage = Stage::Unsendable("The check could not start, so the file is not sent.".into());
                 }
                 return;
             };
             let Some(mut task) = env.busy.begin(CHECK.with(&p.id.to_string()), format!("Checking {}…", p.cand.name)) else {
-                *contacts = Some(known);
+                *contacts = Some((of, known));
                 return;
             };
             let flag = task.cancellable().flag();
@@ -663,6 +664,28 @@ mod tests {
         // the notes that were offered are dropped when no file waits for its check
         files.offer_contacts(|| Some(KnownSource::empty()));
         assert!(files.contacts.is_none());
+    }
+
+    // spec: CHAT-526
+    #[test]
+    fn chat_526_the_notes_of_a_vault_that_was_left_are_not_used_for_the_next_one() {
+        let mut files = Files { env: Env { root: Some("first".into()), ..Default::default() }, ..Default::default() };
+        // (the account's limit is not known yet, so the check waits and the notes are held meanwhile)
+        files.begin(&ChatRef { account: "a".into(), room: "!r".into() }, vec![note("N.md")], false, false, 0.0);
+        let mut taken = 0;
+        let mut offer = |files: &mut Files| {
+            files.offer_contacts(|| {
+                taken += 1;
+                Some(KnownSource::empty())
+            });
+            taken
+        };
+        assert_eq!((offer(&mut files), offer(&mut files)), (1, 1), "once while it waits");
+        files.env.root = Some("second".into());
+        assert_eq!((offer(&mut files), offer(&mut files)), (2, 2), "the other vault's notes are taken");
+        files.env.root = None;
+        files.offer_contacts(|| None);
+        assert!(files.contacts.is_none(), "and none when no vault is open");
     }
 
     // spec: CHAT-525, CHAT-526

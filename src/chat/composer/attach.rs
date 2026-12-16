@@ -369,11 +369,12 @@ pub fn prepare(root: &Path, c: &Candidate, env: &CheckEnv, contacts: KnownSource
         ScanFile::other(&c.rel, size)
     };
     let known = contacts.read();
-    if cancel.load(Ordering::SeqCst) {
+    // (a scan that was stopped is no answer, never "nothing found")
+    let Some(found) = personal_data::scan_files_with(&[file], &env.private_folders, &known, &mut |_| !cancel.load(Ordering::SeqCst)) else {
         return Err("The check was stopped.".into());
-    }
-    let mut findings = personal_data::scan_files_with(&[file], &env.private_folders, &known, &mut |_| true).unwrap_or_default();
-    findings.extend(personal_data::list_cut_finding(&known));
+    };
+    // what is about the whole check comes first: the dialog lists only the first findings
+    let findings: Vec<Finding> = personal_data::list_cut_finding(&known).into_iter().chain(found).collect();
     if guarded.is_none() {
         guarded = findings.iter().find(|f| matches!(f.kind, Kind::ImportedNote | Kind::Attachment | Kind::Contact)).map(|f| format!("it is {}", f.kind.label()));
     }
@@ -769,13 +770,17 @@ mod tests {
     // spec: CHAT-526, SITE-100
     #[test]
     fn chat_526_a_list_of_contacts_that_was_cut_is_a_finding_for_a_note_and_for_a_picture() {
-        let (dir, vault) = vault_with("chat526-cut", &[("People/Anna Schmidt.md", b"---\nname: Anna Schmidt\n---\n"), ("People/Bernd Vogel.md", b"---\nname: Bernd Vogel\n---\n"), ("Clean.md", b"nothing\n"), ("pic.png", b"\x89PNG....")]);
+        let (dir, vault) = vault_with(
+            "chat526-cut",
+            &[("People/Anna Schmidt.md", b"---\nname: Anna Schmidt\n---\n"), ("People/Bernd Vogel.md", b"---\nname: Bernd Vogel\n---\n"), ("Clean.md", b"nothing\n"), ("Mail.md", b"anna@example.org\n"), ("pic.png", b"\x89PNG....")],
+        );
         let no = AtomicBool::new(false);
         // the limit is a parameter of the source: two names are enough to reach it
         let cut = contacts_of(&vault).with_limit(1);
-        for rel in ["Clean.md", "pic.png"] {
+        // (first in the list, also before what is found in the file: the dialog shows only the first findings)
+        for rel in ["Clean.md", "Mail.md", "pic.png"] {
             let p = prepare(dir.path(), &cand(dir.path(), rel), &env(), cut.clone(), FALLBACK_CAP, &no).unwrap();
-            assert!(p.needs_check() && p.findings.iter().any(|f| f.kind == Kind::Unread && f.path == personal_data::VAULT_WIDE), "{rel}: {p:?}");
+            assert!(p.needs_check() && p.findings.first().is_some_and(|f| f.kind == Kind::Unread && f.path == personal_data::VAULT_WIDE), "{rel}: {p:?}");
         }
         // a list that holds everything adds nothing
         let whole = prepare(dir.path(), &cand(dir.path(), "Clean.md"), &env(), contacts_of(&vault), FALLBACK_CAP, &no).unwrap();
