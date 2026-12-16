@@ -23,7 +23,8 @@ impl ChatState {
     /// What the file holds now: the messages that came back at the start and stay (their account is not there, or the box is not empty and no message was
     /// sent from it since), the ones handed over and not confirmed, and, when `with_hold`, the held ones (the file is written before they are handed over).
     /// The rule that an empty box lets a restored message go is for the end (`at_end`); during the run a restored message stays until a message is sent from
-    /// its box, so a change of another room or a box just cleared loses nothing if the program dies now.
+    /// its box, so a change of another room or a box just cleared loses nothing if the program dies now. **Except** a message that may have been sent (#1541): its mark ends
+    /// when the person clears the text (`end_marks`).
     /// A message that is both (a restored one that was sent again from its box) is listed once, in its newer form.
     pub(super) fn undelivered_list(&self, with_hold: bool, at_end: bool) -> Vec<Entry> {
         let mut newer: Vec<Entry> = self.undelivered.sent.clone();
@@ -35,7 +36,8 @@ impl ChatState {
             .restored
             .iter()
             .filter(|r| {
-                let again = newer.iter().any(|e| e.boxref() == r.entry.boxref() && e.text.contains(&r.entry.text));
+                // (only a message that is placed in its box went out with the box; one that is offered, or waits for its account, was never in it: it stays, #1541)
+                let again = r.placed_at.is_some() && newer.iter().any(|e| e.boxref() == r.entry.boxref() && e.text.contains(&r.entry.text));
                 !again && (!at_end || r.placed_at.is_none() || !self.composer.text(r.entry.boxref()).trim().is_empty())
             })
             .map(|r| r.entry.clone())
@@ -212,9 +214,13 @@ impl ChatState {
         self.undelivered.dirty |= self.undelivered.restored.len() < before;
     }
 
-    /// Whether the box shows that its text may have been sent already (#1541): an entry that may have been sent is placed in it and the box still holds text.
+    /// Whether the box shows that its text may have been sent already (#1541): an entry that may have been sent is placed in it and the box still shows text (not while an
+    /// edit has parked it: the strip would speak of the text of the edit).
     pub fn doubt_mark(&self, b: &BoxRef) -> bool {
-        self.composer.holds_text(b) && self.undelivered.restored.iter().any(|r| r.placed_at.is_some() && r.entry.may_have_been_sent && r.entry.boxref() == *b)
+        // (while an edit is under way the box shows the edit's text: only an entry that is that very edit is marked)
+        let editing = self.composer.editing(b.clone()).map(|e| e.event.as_str());
+        self.composer.shows_text(b)
+            && self.undelivered.restored.iter().any(|r| r.placed_at.is_some() && r.entry.may_have_been_sent && r.entry.boxref() == *b && (editing.is_none() || editing == r.entry.edit.as_ref().map(|e| e.event.as_str())))
     }
 
     /// The messages offered above this box (#1541): the id and the text of each, in the order they came back.
@@ -222,9 +228,17 @@ impl ChatState {
         self.undelivered.restored.iter().filter(|r| r.offered && r.placed_at.is_none() && r.entry.boxref() == *b).map(|r| (r.id, r.entry.text.clone())).collect()
     }
 
+    /// Whether "Put in the box" may be used for an offered message now: it must not change what the message is (`Composer::can_take`). One rule for the button and the act.
+    pub fn can_put_offered(&self, id: u64) -> bool {
+        self.undelivered.restored.iter().find(|r| r.id == id && r.offered && r.placed_at.is_none()).is_some_and(|r| self.composer.can_take(&r.entry.boxref(), &r.entry))
+    }
+
     /// The person chose "Put in the box" for an offered message (#1541): it goes in front of what is typed (their own act), and is marked like any message that may have been sent.
     pub fn put_offered_in_box(&mut self, id: u64) {
         let clock = self.clock;
+        if !self.can_put_offered(id) {
+            return;
+        }
         let Some(r) = self.undelivered.restored.iter_mut().find(|r| r.id == id && r.offered && r.placed_at.is_none()) else { return };
         place_back(&mut self.composer, &r.entry);
         r.placed_at = Some(clock);
@@ -268,7 +282,7 @@ fn notice(a: &AccountRt, e: &Entry, offered: bool, waited: bool) -> Option<Strin
         None => return None,
     };
     let why = if e.withheld { "was not sent because the account was not in the settings." } else { "did not leave before Shale closed." };
-    let back = if offered { "The box of that room holds other text, so it is offered above the box and was not sent again." } else { "It is back in the box of that room and was not sent again." };
+    let back = if offered { "Its text was not put in the box, because something else was in it: it is offered above the box and was not sent again." } else { "It is back in the box of that room and was not sent again." };
     let mut text = format!("{}: Your message to {name} {why} {back}", a.entry.user_id);
     if e.may_have_been_sent {
         text.push(' ');

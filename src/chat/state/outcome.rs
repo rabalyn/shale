@@ -12,7 +12,7 @@ use crate::chat::undelivered::Fate;
 const LATE_REFUSAL: &str = "An earlier message was not sent. Its text is in its box or in the list of messages that wait.";
 
 /// The same for an earlier message that the add-on did not answer for (#1541): it may have been sent, and nothing is said of its text but where it is.
-const LATE_UNANSWERED: &str = "An earlier message may have been sent after all. Look in the room first: its text is in its box or in the list of messages that wait.";
+const LATE_UNANSWERED: &str = "An earlier message may have been sent after all: look in the room before you write it again.";
 
 /// A reason ends with a full stop before the next sentence.
 fn sentence(why: &str) -> String {
@@ -123,7 +123,11 @@ impl ChatState {
         let room = self.room_words(n, &timeline.room);
         if how.fate == Fate::Unanswered {
             let to = if what == "edit" { "in" } else { "to" };
-            self.messages.push(format!("{user}: The add-on stopped before it answered your {what} {to} {room}. {MAY_HAVE_BEEN_SENT} Its text is back in the box of that room, or offered above it when the box holds other text."));
+            // (the entry waits unplaced; placing it now says which of the two happened)
+            self.restore_undelivered();
+            let words =
+                if self.undelivered.restored.last().is_some_and(|r| r.offered) { "Its text was not put in the box, because something else was in it: it is offered above the box." } else { "Its text is back in the box of that room." };
+            self.messages.push(format!("{user}: The add-on stopped before it answered your {what} {to} {room}. {MAY_HAVE_BEEN_SENT} {words}"));
             return;
         }
         // (back in the box it came from: the room's, or the thread's panel, #871)

@@ -518,6 +518,31 @@ fn chat_565_a_message_the_add_on_did_not_answer_for_goes_to_the_file_at_once_kee
 
 // spec: CHAT-565, EXT-325, #1541
 #[test]
+fn chat_565_an_offered_message_stays_in_the_file_when_a_longer_text_that_contains_it_is_sent() {
+    let dir = TestDir::new("chat-565-offered-again");
+    let (mut st, probe) = start(&dir);
+    let b = crate::chat::composer::BoxRef::from(&chat_of("!a"));
+    hand_over(&mut st, "!a", "ok");
+    st.composer.draft(&b).text = "typed meanwhile".into();
+    probe.push(unanswered("!a", "ok"));
+    st.poll();
+    assert_eq!(st.offered_in(&b).len(), 1, "the box was busy: the message is offered");
+    // the person sends a longer text that contains the words of the offered message; it never went out
+    st.composer.draft(&b).text = "ok then".into();
+    assert!(st.send_message(b.clone()));
+    end(&mut st);
+    // To fail: drop the `r.placed_at.is_some() &&` of `again` in `undelivered_list`.
+    let texts: Vec<String> = kept(&dir).unwrap().into_iter().map(|e| e.text).collect();
+    assert_eq!(texts, ["ok", "ok then"], "before the confirmation");
+    probe.push(ChatUpdate::Queued { room: "!a".into() });
+    st.poll();
+    st.finish_undelivered();
+    let texts: Vec<String> = kept(&dir).unwrap().into_iter().map(|e| e.text).collect();
+    assert_eq!(texts, ["ok"], "the new message was confirmed; the offered one never went out and stays");
+}
+
+// spec: CHAT-565, EXT-325, #1541
+#[test]
 fn chat_565_an_unanswered_message_at_the_end_stays_in_the_file_as_may_have_been_sent_and_is_back_marked_at_the_next_start() {
     let dir = TestDir::new("chat-565-unanswered-end");
     let (mut st, probe) = start(&dir);
@@ -835,7 +860,7 @@ fn chat_565_the_data_usage_lists_the_file() {
 
 // spec: CHAT-565
 #[test]
-fn chat_565_a_change_in_the_run_keeps_a_restored_message_whose_box_was_just_emptied_and_the_end_lets_it_go() {
+fn chat_565_a_restored_message_that_may_have_been_sent_goes_when_its_box_is_emptied_in_the_run_and_the_file_with_it() {
     let dir = TestDir::new("chat-565-flush");
     let (mut st, _probe) = start(&dir);
     send(&mut st, "!a", "restored one");
@@ -851,9 +876,10 @@ fn chat_565_a_change_in_the_run_keeps_a_restored_message_whose_box_was_just_empt
     probe.push(ChatUpdate::Queued { room: "!b".into() });
     second.poll();
     let texts: Vec<String> = kept(&dir).unwrap().into_iter().map(|e| e.text).collect();
-    assert_eq!(texts, ["restored one"], "still in the file: a crash now loses nothing");
+    // (#1541: the mark of a message that may have been sent ends when the person has cleared the text, so the entry goes at once, from the file too; before, it stayed until the end)
+    assert!(texts.is_empty(), "{texts:?}");
     second.finish_undelivered();
-    assert!(kept(&dir).unwrap().is_empty(), "at the end the empty box lets it go");
+    assert!(kept(&dir).unwrap().is_empty(), "and nothing comes back at the end");
 }
 
 // spec: CHAT-565

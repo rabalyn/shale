@@ -152,3 +152,85 @@ fn chat_565_two_messages_in_doubt_for_one_box_the_first_goes_in_and_the_second_i
     assert_eq!((h.st.composer.text(thread.clone()), h.st.doubt_mark(&thread)), ("in the thread", true));
     assert_eq!(h.st.composer.text(b.clone()), "one", "the room's box is not touched");
 }
+
+fn offered_id(h: &H, b: &BoxRef) -> u64 {
+    h.st.offered_in(b).first().expect("an offered message").0
+}
+
+// spec: CHAT-565, EXT-325, #1541
+#[test]
+fn chat_565_put_in_the_box_does_not_change_what_a_message_is_a_plain_one_may_join_typed_text_but_not_an_edit_or_a_reply_under_way() {
+    // To fail: let `Composer::can_take` answer true for every box.
+    let (mut h, s, b) = window("chat-565-put-plain");
+    send(&mut h, &b, "hello");
+    h.st.composer.begin_edit(&b, crate::chat::composer::edit::EditOf { event: "$m:x".into(), original: "mine".into() });
+    s.push(unanswered("hello"));
+    h.frame(vec![]);
+    let id = offered_id(&h, &b);
+    assert!(!h.st.can_put_offered(id) && h.has("Send or clear what is in the box first."), "an edit is under way: its text must not become another message's: {:?}", h.text);
+    h.st.put_offered_in_box(id);
+    assert_eq!((h.st.composer.text(b.clone()), h.st.offered_in(&b).len()), ("mine", 1), "the act checks the same rule as the button");
+    h.st.composer.cancel_edit(&b);
+    h.frame(vec![]);
+    assert!(h.st.can_put_offered(id), "a plain message may go in once the edit is over");
+    // a reply under way: a plain message may not go under another reply's strip
+    h.st.composer.begin_reply(&b, crate::chat::composer::reply::ReplyOf { event: "$e:x".into(), sender: "Ben".into(), preview: "hi".into() });
+    h.frame(vec![]);
+    assert!(!h.st.can_put_offered(id));
+    h.st.composer.cancel_reply(&b);
+    h.st.composer.draft(&b).text = "typed".into();
+    h.frame(vec![]);
+    assert!(h.st.can_put_offered(id), "typed text only: a plain message goes in front of it");
+}
+
+// spec: CHAT-565, EXT-325, #1541
+#[test]
+fn chat_565_an_offered_reply_or_edit_goes_only_into_a_free_box_and_keeps_what_it_is() {
+    // To fail: let `Composer::can_take` ignore the `edit` and `reply` of the entry.
+    let (mut h, s, b) = window("chat-565-put-reply");
+    h.st.composer.begin_reply(&b, crate::chat::composer::reply::ReplyOf { event: "$e:x".into(), sender: "Ben".into(), preview: "hi".into() });
+    send(&mut h, &b, "answer");
+    h.st.composer.draft(&b).text = "typed".into();
+    s.push(ChatUpdate::Unanswered(Box::new(ChatUpdate::NotSentIn { timeline: TimelineId::room("!a"), reply: Some("$e:x".into()), message: Outgoing { body: "answer".into(), html: None }, why: "x".into() })));
+    h.frame(vec![]);
+    let id = offered_id(&h, &b);
+    assert!(!h.st.can_put_offered(id), "typed text is in the box: a reply would join it as a new message");
+    h.st.composer.draft(&b).text.clear();
+    h.frame(vec![]);
+    assert!(h.st.can_put_offered(id));
+    h.click(&format!("doubt-put:{id}"));
+    assert_eq!((h.st.composer.text(b.clone()), h.st.composer.replying(&b).map(|r| r.event.clone())), ("answer", Some("$e:x".to_string())));
+    // an edit
+    h.st.composer.draft(&b).text.clear();
+    h.st.composer.cancel_reply(&b);
+    h.frame(vec![]);
+    h.st.composer.begin_edit(&b, crate::chat::composer::edit::EditOf { event: "$m:x".into(), original: "old".into() });
+    send(&mut h, &b, "new");
+    h.st.composer.draft(&b).text = "typed".into();
+    s.push(ChatUpdate::Unanswered(Box::new(ChatUpdate::EditNotSent { timeline: TimelineId::room("!a"), item: "$m:x".into(), message: Outgoing { body: "new".into(), html: None }, why: "x".into() })));
+    h.frame(vec![]);
+    let id = h.st.offered_in(&b).last().expect("offered").0;
+    assert!(!h.st.can_put_offered(id));
+    h.st.composer.draft(&b).text.clear();
+    h.frame(vec![]);
+    h.click(&format!("doubt-put:{id}"));
+    assert_eq!((h.st.composer.text(b.clone()), h.st.composer.editing(&b).map(|e| e.event.clone())), ("new", Some("$m:x".to_string())), "it is an edit again");
+}
+
+// spec: CHAT-565, EXT-325, #1541
+#[test]
+fn chat_565_the_mark_is_not_shown_over_the_text_of_an_edit_and_is_back_when_the_edit_ends() {
+    // To fail: let `ChatState::doubt_mark` use `Composer::holds_text` (it counts parked text).
+    let (mut h, s, b) = window("chat-565-mark-edit");
+    send(&mut h, &b, "hello");
+    s.push(unanswered("hello"));
+    h.frame(vec![]);
+    assert!(h.rect("doubt-mark").is_some());
+    h.st.composer.begin_edit(&b, crate::chat::composer::edit::EditOf { event: "$m:x".into(), original: "mine".into() });
+    h.frame(vec![]);
+    assert!(h.rect("doubt-mark").is_none(), "the box shows the text of the edit");
+    assert_eq!(h.st.undelivered.restored.len(), 1, "the entry stays: the parked text counts as held");
+    h.st.composer.cancel_edit(&b);
+    h.frame(vec![]);
+    assert!(h.rect("doubt-mark").is_some() && h.st.composer.text(b.clone()) == "hello");
+}
