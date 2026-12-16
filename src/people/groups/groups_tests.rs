@@ -155,7 +155,7 @@ fn ppl_042_a_block_is_found_by_its_group_link_and_ends_at_the_first_line_that_is
     assert_eq!(&NOTE[b.lines.clone()], "> [!group] [[Team A]]\n> - [[Anna]]\n> - [[Ben]]", "the blank line ends it");
     assert_eq!(b.items.iter().map(|i| i.target.as_str()).collect::<Vec<_>>(), ["Anna", "Ben"]);
     assert_eq!(&NOTE[b.items[1].link.clone()], "[[Ben]]");
-    assert_eq!(b.items[0].prefix, "> - ");
+    assert_eq!(&NOTE[b.items[0].line.start..b.items[0].link.start], "> - ", "what stands before the link");
     // the end of the text ends it too, with or without a line break; CRLF is kept apart from the lines
     let b = &block::find("> [!group] [[Team A]]\n> - [[Anna]]")[0];
     assert_eq!(b.lines.end, "> [!group] [[Team A]]\n> - [[Anna]]".len());
@@ -694,11 +694,11 @@ fn ppl_045_the_same_person_on_two_lines_has_only_the_first_line_marked_and_a_nes
     // the break: in `update::line_of` take every matching item, or in `block::find` give nested lines no item
     let twice = block_of(&["> - [[Anna]] one", "> - [[Anna]] two"]);
     assert_eq!(anna(&twice, Mark::Removed), block_of(&[&format!("> - ~~[[Anna]]~~ (removed {DAY}) one"), "> - [[Anna]] two"]));
-    // `block::find` reads a nested line `>   - …` as a line of the block (the quote marks and blanks are the prefix); a nested line without a link has no item
+    // `block::find` reads a nested line `>   - …` as a line of the block (the quote marks and blanks stand before the link); a nested line without a link has no item
     let nested = block_of(&["> - [[Anna]] one", ">   - phone 123", ">   - [[Ben]] two"]);
     let items = block::find(&nested).remove(0).items;
     assert_eq!(items.len(), 2);
-    assert_eq!(items[1].prefix, ">   - ");
+    assert_eq!(&nested[items[1].line.start..items[1].link.start], ">   - ", "the quote marks and blanks stand before the link");
     assert_eq!(anna(&nested, Mark::Removed), block_of(&[&format!("> - ~~[[Anna]]~~ (removed {DAY}) one"), ">   - phone 123", ">   - [[Ben]] two"]));
     assert_eq!(mark_in(&nested, Mark::Changed, &["Ben"], &english()).unwrap(), block_of(&["> - [[Anna]] one", ">   - phone 123", &format!(">   - {Y_OPEN}[[Ben]] (changed {DAY}){CLOSE_MARK} two")]));
 }
