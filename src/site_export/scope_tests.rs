@@ -284,3 +284,29 @@ fn site_106_an_embed_in_a_tag_or_a_script_shows_no_name_of_a_note_that_is_not_pu
     assert!(b.contains(&format!("<span title=\"see {NOT_AVAILABLE}\">w1</span>")) && b.contains(&format!("var a = \"{NOT_AVAILABLE} pic.png\";")), "{b}");
     assert!(!b.contains("Geheim") && !b.contains("Anna"), "{b}");
 }
+
+// spec: SITE-106, SITE-107
+#[test]
+fn site_106_a_raw_tag_in_an_embedded_note_keeps_its_words_and_loses_an_address_that_is_not_published() {
+    // one tag in a line, one over two lines, a source and a link of Markdown; the note is written out whole, by its section, as a slide and through another note
+    let raw = "RAWTOP\n\n## Part\nRAWTEXT <a href=\"Geheim/Plan%20f%C3%BCr%20Anna.md\">RAWONE</a> and <a href=\"Ok.md\">RAWOK</a>\n\n<a\nhref=\"Geheim/Plan für Anna.md\">RAWTWO</a>\n\n<picture><source srcset=\"Geheim/photo.png 2x\"></picture>\n\n[RAWMD](<Geheim/Plan für Anna.md>)\n";
+    let hosts = [("Whole.md", "![[Raw]]\n"), ("Section.md", "![[Raw#Part]]\n"), ("Slide.md", "> [!carousel] Show\n> ![[Raw]]\n> ![[Ok]]\n"), ("Through.md", "![[Whole]]\n")];
+    let f = fixture("s106l");
+    f.file("Raw.md", raw);
+    f.bytes("Geheim/photo.png", &std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/icon/shale-256.png")).unwrap());
+    for (name, text) in hosts {
+        f.file(name, text);
+    }
+    let e = f.export();
+    for (name, _) in hosts {
+        let page = page_of(&e, name);
+        let low = page.to_lowercase();
+        assert!(!low.contains("geheim") && !low.contains("plan f") && !low.contains("plan%20f") && !low.contains("photo.png"), "{name}: {page}");
+        for word in ["RAWTEXT", "RAWONE", "RAWTWO", "RAWMD"] {
+            assert!(page.contains(word), "{name} lost {word}: {page}");
+        }
+        assert!(page.contains("<a href=\"{{< shale-url \""), "the link to a published note stays a link in {name}: {page}");
+    }
+    let all = everything(&e).to_lowercase();
+    assert!(!all.contains("geheim/") && !all.contains("photo.png"), "a file of the site holds the address");
+}
