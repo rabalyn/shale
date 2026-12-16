@@ -34,6 +34,9 @@ KINDS = {
     "xwiki": {"stack": "xwiki", "script": "tests/xwiki-env/xwiki-env.sh", "order": "seed", "fence": "xwiki",
                "no_copy": "the xwiki stack has no setting for a project or a port of its own (tests/xwiki-env/xwiki-env.sh), so a copy cannot be made without touching the normal stack"},
 }
+# the kinds whose folder the seeding makes itself and refuses to use when it is not empty and has no marker of its own (DEV-192): the harness's marker and the run
+# folder's marker are in the outer folder, the seeding gets a folder `data` below it
+OWN_FOLDER = ("mail", "calendar", "dokuwiki", "xwiki", "forgejo")
 SEED_KIND = {"mail": "mail", "calendar": "calendar", "matrix": "matrix", "zammad": "zammad", "forgejo": "forgejo", "mastodon": "mastodon", "dokuwiki": "dokuwiki", "xwiki": "xwiki"}
 
 
@@ -54,6 +57,11 @@ def default_runner(cmd, env=None, timeout=None, cwd=None):
         return 124, e.stdout.decode() if isinstance(e.stdout, bytes) else (e.stdout or ""), "timed out after %s s" % timeout
     except OSError as e:
         return 127, "", f"{type(e).__name__}: {e.strerror or e}"
+
+
+def data_dir(kind, outer):
+    """The folder the seeding of a kind gets: `<outer>/data` when it makes the folder itself (it must not exist yet), else the outer folder (the stack's own data folder)."""
+    return os.path.join(outer, "data") if kind in OWN_FOLDER else outer
 
 
 def project_of(kind, size):
@@ -229,15 +237,16 @@ class Stacks:
             raise StackFailed(self.failed[key])
         self.check(kind, size)
         self.release_all()  # one copy at a time
-        folder = self.folders.make()
-        copy = {"kind": kind, "size": size, "dir": folder, "project": project_of(kind, size) if KINDS[kind]["stack"] else None,
+        outer = self.folders.make()
+        folder = data_dir(kind, outer)
+        copy = {"kind": kind, "size": size, "dir": folder, "outer": outer, "project": project_of(kind, size) if KINDS[kind]["stack"] else None,
                 "port": port_of(kind, size) if KINDS[kind]["stack"] else None, "env": {}, "key": key, "root": self.root}
         copy["env"] = self.env_of(kind, size, folder)
-        with open(os.path.join(folder, STACK_MARKER), "w") as f:
+        with open(os.path.join(outer, STACK_MARKER), "w") as f:
             json.dump({"kind": kind, "size": size, "project": copy["project"], "pid": os.getpid(), "start": runenv.start_ticks(os.getpid()), "tag": tag}, f)
         if KINDS[kind].get("upstream"):
             self.say(f"zammad copy: the compose project is copied from {os.path.basename(self.upstream)}, not cloned")
-            shutil.copytree(self.upstream, os.path.join(folder, ".work", "upstream"), symlinks=True)
+            shutil.copytree(self.upstream, os.path.join(outer, ".work", "upstream"), symlinks=True)
         self.copies[key] = copy
         try:
             copy["seed"] = self.up_steps(copy, now, extra, limit_s)
@@ -251,13 +260,13 @@ class Stacks:
     def release(self, copy):
         """Takes the copy away: `reset` of its stack (containers and volumes of its project), the leftovers of the project by label, and its folder."""
         self.copies.pop(copy["key"], None)
-        marker = os.path.join(copy["dir"], STACK_MARKER)
+        marker = os.path.join(copy["outer"], STACK_MARKER)
         if not os.path.isfile(marker):
             return False
         if copy["project"] and ours(copy["project"], copy["kind"]):
             rc, _, _ = self.run(self.script(copy, "reset"), self.script_env(copy), timeout=1800)
             self.remove_project(copy["project"])
-        self.remove_dir(copy["dir"])
+        self.remove_dir(copy["outer"])
         return True
 
     def remove_project(self, project):
@@ -302,7 +311,7 @@ class Stacks:
                 continue
             kind = mark.get("kind")
             if kind in KINDS and ours(mark.get("project"), kind):
-                copy = {"kind": kind, "size": mark.get("size"), "dir": path, "project": mark["project"], "env": self.env_of(kind, mark.get("size"), path), "key": ("stale", path)}
+                copy = {"kind": kind, "size": mark.get("size"), "dir": data_dir(kind, path), "outer": path, "project": mark["project"], "env": self.env_of(kind, mark.get("size"), data_dir(kind, path)), "key": ("stale", path)}
                 self.run(self.script(copy, "reset"), self.script_env(copy), timeout=1800)
                 self.remove_project(mark["project"])
             self.remove_dir(path)

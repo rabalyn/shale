@@ -27,8 +27,8 @@ from selftests import Counter, FakeProc, P, Tmp, sample_record, test, write
 class FakeEngine:
     """A runner that records every command: images that exist, containers and volumes of a project, the result line of the seeding."""
 
-    def __init__(self, images=(), seed_rc=0):
-        self.images, self.seed_rc, self.cmds, self.projects = set(images), seed_rc, [], {}
+    def __init__(self, images=(), seed_rc=0, real_seed=False):
+        self.images, self.seed_rc, self.cmds, self.projects, self.real_seed = set(images), seed_rc, [], {}, real_seed
 
     def __call__(self, cmd, env=None, timeout=None, cwd=None):
         self.cmds.append((list(cmd), dict(env or {})))
@@ -37,7 +37,17 @@ class FakeEngine:
             return (0 if cmd[3] in self.images else 1), "", ""
         if word == "podman" and cmd[1] in ("ps", "volume"):
             return 0, "", ""
+        if cmd[1].endswith("seed.py") and self.real_seed:  # the real seeding with its own refusals; only podman and the env scripts are fake
+            import subprocess
+
+            p = subprocess.run(cmd, capture_output=True, text=True, env=env, timeout=300)
+            return p.returncode, p.stdout, p.stderr
         if cmd[1].endswith("seed.py"):
+            folder = cmd[cmd.index("--dir") + 1]  # the real seeding's refusal (DEV-192), also for the fake
+            if cmd[2] in stacks.OWN_FOLDER and os.path.isdir(folder) and os.listdir(folder) and not os.path.exists(os.path.join(folder, ".shale-memory-seed")):
+                return 2, "", "seed: refused: --dir is not empty and was not made by this seeding (no .shale-memory-seed)\n"
+            os.makedirs(folder, exist_ok=True)
+            write(folder, ".shale-memory-seed", "{}")
             line = json.dumps({"kind": cmd[2], "size": cmd[4], "complete": self.seed_rc == 0, "counts": {"messages": 20}, "in_window": 20})
             return self.seed_rc, line + "\n", "" if self.seed_rc == 0 else "seed: failed: the server said no\n"
         return 0, "", ""
@@ -49,6 +59,13 @@ def fake_root(tmp, kind="mail", image="docker.io/test/dovecot:1"):
     os.makedirs(os.path.join(root, "tests", f"{stack}-env"))
     write(os.path.join(root, "tests", f"{stack}-env"), "compose.yaml", f"services:\n  a:\n    image: {image}\n  b:\n    image: ${{B_IMAGE:-docker.io/test/b:2}}\n  c:\n    image: ${{NODEFAULT}}\n")
     return root
+
+
+def pool_for(tmp, engine, kind):
+    """A pool whose checkout has the compose file of the kind's stack (the dokuwiki seeding has no stack: the mail one stands in for the images)."""
+    sp, root = pool(tmp, engine, kind if stacks.KINDS[kind]["stack"] else "mail")
+    os.symlink(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), os.path.join(root, "scripts"))
+    return sp
 
 
 def pool(tmp, engine, kind="mail", **kw):
@@ -105,7 +122,7 @@ def a_copy_is_taken_away_by_its_own_project_only_and_a_failed_seeding_is_not_tri
         resets = [c for c, _ in eng.cmds if c[0] != "podman" and c[1:2] == ["reset"]]
         assert len(resets) == 1 and not os.path.exists(copy["dir"]) and os.listdir(os.path.join(tmp, "runs")) == []
         assert stacks.ours("shale-mail-mem-small", "mail") and not stacks.ours("shale-mail-env", "mail") and not stacks.ours("shale-caldav-mem-x", "mail") and not stacks.ours("shale-mail-mem-", "mail")
-        normal = {"kind": "mail", "size": "small", "dir": os.path.join(tmp, "runs"), "project": "shale-mail-env", "env": {}, "key": ("x",)}
+        normal = {"kind": "mail", "size": "small", "dir": os.path.join(tmp, "runs"), "outer": os.path.join(tmp, "runs"), "project": "shale-mail-env", "env": {}, "key": ("x",)}
         before = len(eng.cmds)
         assert sp.release(normal) is False and len(eng.cmds) == before  # no marker, not ours: nothing is run
         bad = FakeEngine(images={"docker.io/test/dovecot:1", "docker.io/test/b:2"}, seed_rc=1)
@@ -684,3 +701,28 @@ def containers_that_are_not_ours_on_the_fence_network_are_found_by_name_and_proj
     out = "shale-ui-run-mem-rabc \nshale-mail-mem-small-dovecot-1 shale-mail-mem-small\nshale-mail-env-dovecot-1 shale-mail-env\nshale-ui-run-4242 \n"
     assert fence.foreign_on_net(lambda cmd, *a, **k: (0, out, ""), "podman") == ["shale-mail-env-dovecot-1", "shale-ui-run-4242"]
     assert fence.foreign_on_net(lambda cmd, *a, **k: (1, "", ""), "podman") == []
+
+
+@test
+def the_real_seeding_accepts_the_folder_that_the_stack_copy_gives_it_and_the_plan_expects_what_it_made():
+    """end to end with the real seed.py at tiny (dokuwiki, calendar, mail), only podman and the env scripts faked: the markers of the harness are outside the seeding's folder,
+    the files are there, the expected count is more than 0 and a release removes everything"""
+    with Tmp() as tmp:
+        for kind in ("dokuwiki", "calendar", "mail"):
+            d = os.path.join(tmp, kind)
+            os.makedirs(d)
+            eng = FakeEngine(images={"docker.io/test/dovecot:1", "docker.io/test/b:2"}, real_seed=True)
+            sp = pool_for(d, eng, kind)
+            copy = sp.ensure(kind, "tiny", "2026-12-01", 300)
+            assert os.path.isfile(os.path.join(copy["outer"], stacks.STACK_MARKER)) and copy["dir"] == os.path.join(copy["outer"], "data") and os.path.isfile(os.path.join(copy["dir"], ".shale-memory-seed"))
+            assert not os.path.exists(os.path.join(copy["dir"], stacks.STACK_MARKER)) and copy["seed"]["complete"] is True
+            plan = accounts.plan(kind, copy, {}, RUN, tmp, token_of=lambda n: "t")
+            assert plan["expect"]["count"] > 0, (kind, plan["expect"])
+            if kind == "dokuwiki":
+                assert plan["mounts"][0][0] == copy["dir"] and any(f.endswith(".txt") for _, _, fs in os.walk(os.path.join(copy["dir"], "data", "pages")) for f in fs)
+            if kind == "calendar":
+                assert any(f.endswith(".ics") for _, _, fs in os.walk(copy["dir"]) for f in fs) and copy["env"]["SHALE_CALDAV_ENV_DATA"] == copy["dir"]
+            if kind == "mail":
+                assert copy["env"]["SHALE_MAIL_ENV_DATA"] == os.path.join(copy["dir"], "vmail") and any(True for _, _, fs in os.walk(os.path.join(copy["dir"], "vmail")) for f in fs)
+            sp.release(copy)
+            assert not os.path.exists(copy["outer"]), kind
