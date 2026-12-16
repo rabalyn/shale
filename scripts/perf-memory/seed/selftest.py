@@ -48,12 +48,12 @@ def run(*argv, env=None):
 
 
 def tree_hash(folder, times=False):
-    """What is in a folder: names and bytes of every file; the modification times only where they are data (the received date of a mail)."""
+    """What is in a folder: names and bytes of every file; the modification times (`times`) only where they are data: the received date of a message in `cur` or `new`."""
     out = {}
     for root, _, files in os.walk(folder):
         for f in sorted(files):
             p = Path(root, f)
-            out[str(p.relative_to(folder))] = (p.read_bytes(), int(p.stat().st_mtime) if times else 0)
+            out[str(p.relative_to(folder))] = (p.read_bytes(), int(p.stat().st_mtime) if times and p.parent.name in ("cur", "new") else 0)
     return out
 
 
