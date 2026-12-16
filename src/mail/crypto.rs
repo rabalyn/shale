@@ -1454,7 +1454,7 @@ mod tests {
         }
         let (alice, a, bob, b) = pgp_pair();
         let mut d = draft("bob@example.org", "", "", "Schöne Grüße — 日本語");
-        d.attachments.push(crate::mail::compose::Att { name: "data.bin".into(), mime: "application/octet-stream".into(), data: std::sync::Arc::new((0..=255u8).cycle().take(5000).collect()), file: String::new() });
+        d.attachments.push(crate::mail::compose::Att { name: "data.bin".into(), mime: "application/octet-stream".into(), data: std::sync::Arc::new((0..=255u8).cycle().take(5000).collect()), file: String::new(), choice: None });
         for (sign, encrypt) in [(true, false), (false, true), (true, true)] {
             let plan = Plan { standard: CryptoStandard::OpenPgp, sign: sign.then(|| a.clone()), encrypt: encrypt.then(|| vec![recip("bob@example.org", &b, false), recip("(you)", &a, false)]) };
             let out = made(&alice.g, &plan, &d);
