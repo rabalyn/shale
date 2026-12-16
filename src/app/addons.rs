@@ -422,6 +422,7 @@ impl ShaleApp {
                 }
                 let fields = self.addons_app.account_secret_fields(&id);
                 let removed = self.addons_app.remove_account(&mut self.cfg.addons, &id, &account, &self.cfg.enabled_addons, &waker);
+                // (its unsent texts are noted like its secrets below: they go when the settings file holds the accounts without it, #1551)
                 if removed && id == crate::forge::ADDON {
                     self.forge.account_removed(&account);
                 }

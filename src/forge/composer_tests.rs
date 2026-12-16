@@ -686,6 +686,7 @@ fn frg_010_unsent_texts_that_cannot_be_counted_or_removed_are_told_with_the_file
     assert!(told.contains("drafts.json") && told.contains("could not be counted"), "{told}");
     assert_eq!(st.warn_removal("acc"), None, "the next press removes");
     st.account_removed("acc");
+    st.settings_saved(|_| false);
     assert!(st.messages.iter().any(|m| m.contains("drafts.json") && m.contains("could not be removed")), "{:?}", st.messages);
     // the file can be read again: the removal that was remembered is done
     std::fs::remove_dir(&path).unwrap();
@@ -802,9 +803,74 @@ fn frg_010_removing_an_account_with_unsent_texts_tells_the_person_first_and_remo
     assert_eq!(on_disk(&dir).len(), 1);
     assert_eq!(h.st.warn_removal(FORGEJO), None, "the next press goes through");
     h.st.account_removed(FORGEJO);
+    assert_eq!(on_disk(&dir).len(), 1, "only noted: the settings without the account are not in their file yet");
+    h.st.settings_saved(|_| false);
     assert!(on_disk(&dir).is_empty(), "its drafts are gone");
     assert_eq!(Store::at(file_of(&dir)).of_account("other").unwrap().len(), 1, "another account's draft stays");
     assert_eq!(h.st.warn_removal("nobody"), None, "an account without drafts is removed at once");
+}
+
+// spec: FRG-010, FRG-187, #1551
+#[test]
+fn frg_010_the_texts_of_an_account_that_is_being_removed_are_kept_but_not_shown_sent_or_counted_and_are_back_with_the_account() {
+    let _held = crate::ui_test_support::HeldClock::new();
+    let dir = test_dir::TestDir::new("forge-leaving");
+    let path = file_of(&dir);
+    let mut st = ForgeState::new();
+    st.composer = composer_at(path.clone());
+    let key = ready(&mut st.composer, 1, "typed a moment ago");
+    assert!(Store::at(path.clone()).of_account("acc").unwrap().is_empty(), "not written yet: the text waits for the debounce");
+    st.account_removed("acc");
+    // the break: in `note_removal` leave out the writing of what waits
+    let saved = Store::at(path.clone()).of_account("acc").unwrap();
+    assert!(matches!(&saved[..], [Draft { act: Act::Comment { body, .. }, .. }] if body == "typed a moment ago"), "the text is in the file");
+    // the break: take the `is_leaving` tests out of `open`, `apply`, `send`
+    assert!(st.composer.open("acc", comment_act(1, "")).is_none() && st.composer.open("acc", comment_act(2, "")).is_none(), "no box of it is shown");
+    assert!(st.composer.apply(&key, Intent::Send, &env()).is_none() && st.composer.send(&key, &env()).is_none(), "nothing of it is sent");
+    st.composer.apply(&key, Intent::Discard, &env());
+    st.composer.entry_mut(&key).unwrap().edited();
+    assert!(st.composer.unsaved().is_empty() && !st.composer.waiting(), "nothing of it counts as unsent");
+    st.composer.apply(&key, Intent::Preview, &env());
+    assert_eq!(Store::at(path.clone()).of_account("acc").unwrap().len(), 1, "and nothing of it was thrown away");
+    // the settings file brought the account back: the save that goes through deletes nothing
+    st.settings_saved(|a| a == "acc");
+    assert!(st.messages.is_empty());
+    assert_eq!(Store::at(path.clone()).of_account("acc").unwrap().len(), 1);
+    let again = ready(&mut st.composer, 1, "typed a moment ago");
+    assert_eq!(again, key);
+    assert!(st.composer.send(&key, &env()).is_some(), "its box works again");
+    // a later save deletes nothing either
+    st.settings_saved(|_| false);
+    assert_eq!(Store::at(path).of_account("acc").unwrap().len(), 1);
+}
+
+// spec: FRG-010, #1551
+#[test]
+fn frg_010_a_deletion_that_failed_is_not_tried_again_for_an_account_that_is_back() {
+    let _held = crate::ui_test_support::HeldClock::new();
+    let dir = test_dir::TestDir::new("forge-removal-back");
+    let path = file_of(&dir);
+    let mut st = ForgeState::new();
+    st.composer = composer_at(path.clone());
+    for (n, account) in [(1, "back"), (2, "gone")] {
+        let key = format!("{account}|o/r|comment|issue|{n}");
+        st.composer.store.put(Draft { key, account: account.into(), act: comment_act(n, "kept text"), sending_since: None, first_press: None, updated: 1 }).unwrap();
+        st.account_removed(account);
+    }
+    let kept = path.with_extension("kept");
+    std::fs::rename(&path, &kept).unwrap();
+    std::fs::create_dir_all(&path).unwrap();
+    st.settings_saved(|_| false);
+    assert_eq!(st.messages.len(), 2, "told for both: {:?}", st.messages);
+    std::fs::remove_dir(&path).unwrap();
+    std::fs::rename(&kept, &path).unwrap();
+    // the settings have one of them again before the next try
+    // the break: in `accounts_back` leave `unremoved` alone
+    st.composer.accounts_back(|a| a == "back");
+    crate::scheduler::advance(DEBOUNCE * 6);
+    st.composer.tick(crate::scheduler::now(), 1);
+    let store = Store::at(path);
+    assert_eq!((store.of_account("back").unwrap().len(), store.of_account("gone").unwrap().len()), (1, 0));
 }
 
 // spec: FRG-180
