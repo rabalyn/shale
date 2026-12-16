@@ -4,11 +4,11 @@
 use crate::client::MAX_ATTACHMENT;
 use crate::config::{home_of, Config, Home, Login};
 use crate::plan::{build_page, layout, Entries};
-use crate::push::Outcome;
+use crate::push::{Outcome, Problem};
 use crate::result;
 use serde_json::json;
 use shale_source_protocol::doc::{Block as B, Doc, FileRef, Inline as I};
-use shale_source_protocol::{EntryKind, SinkEntry};
+use shale_source_protocol::{EntryKind, LineLevel, SinkEntry, MAX_LINES, MAX_RESULT_BYTES};
 
 fn entry(key: &str, kind: EntryKind, size: u64, sha: &str) -> SinkEntry {
     SinkEntry { key: key.into(), kind, size, sha256: sha.repeat(64)[..64].to_string(), title: key.into(), block: None, source_sha256: None, format: None }
@@ -225,4 +225,25 @@ fn xwiki_161_a_link_to_a_note_of_another_home_points_at_that_homes_page() {
     let page = build_page("Team A/One.md", &entries[0], &doc, &l, &by).unwrap();
     assert_eq!(page.page.reference(), "Main.A.One.WebHome");
     assert_eq!(page.content, "[[b>>doc:Main.B.Two.WebHome]] and l", "the other home's page; a note in no home is its text");
+}
+
+// spec: EXT-203, XWIKI-161
+#[test]
+fn ext_203_thousands_of_refused_notes_over_several_homes_make_a_result_that_fits_with_the_full_counts_and_says_what_is_left_out() {
+    let cfg = two_homes();
+    let notes: Vec<String> = (0..1500).flat_map(|i| [format!("Team A/Note {i}.md"), format!("Team B/Docs/Note {i}.md")]).collect();
+    let lay = layout(&cfg, &notes);
+    let refused: Vec<Problem> = notes.iter().map(|n| Problem { note: n.clone(), reference: lay.refs[n].reference(), why: "the page was changed in the XWiki since the last push, so it is not overwritten".into() }).collect();
+    let out = Outcome { refused, ..Outcome::default() };
+    let r = result::of(&cfg, &lay, &out, None, false, &[], false);
+    assert_eq!(r.lines.len(), 3000 + 2, "two headings, one for each home, and one line for each refused note");
+    // the break: leave `self.fit_lines()` out of `cleaned` in the protocol crate: the lines stay 3002 and the answer is no longer cut
+    let c = r.cleaned();
+    assert_eq!(c.lines.len(), MAX_LINES);
+    assert!(serde_json::to_vec(&c).unwrap().len() <= MAX_RESULT_BYTES);
+    assert_eq!(c.lines[0].level, LineLevel::Error);
+    assert_eq!(c.lines[0].text, "1003 more lines are not shown: 1001 errors, 2 others", "the refused notes are counted, none is cut without a word");
+    assert!(c.lines[1..].iter().all(|l| l.level == LineLevel::Error), "the errors come before the headings of the homes");
+    assert_eq!(c.counts.iter().find(|n| n.label == "refused").map(|n| n.n), Some(3000), "the counts are the whole run's");
+    assert_eq!(c.outcome, shale_source_protocol::SinkOutcome::Partly);
 }

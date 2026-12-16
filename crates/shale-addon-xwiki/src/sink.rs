@@ -36,8 +36,13 @@ fn now() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(0))
 }
 
-/// `sink/push` (EXT-133): one push, one dry run, or in the mode `files` the export of the pages into the output folder.
+/// `sink/push` (EXT-133): one push, one dry run, or in the mode `files` the export of the pages into the output folder. The answer is cleaned here, the one place
+/// every answer of a push leaves by, so that it fits one line of the wire and no refused note is cut without a word (EXT-203).
 pub fn push(host: &mut dyn Host, p: &SinkPush) -> SinkResult {
+    push_run(host, p).cleaned()
+}
+
+fn push_run(host: &mut dyn Host, p: &SinkPush) -> SinkResult {
     let cfg = match Config::from_settings(&p.settings, &p.vault_name) {
         Ok(c) => c,
         Err(why) => return failed(SinkOutcome::Failed, why),

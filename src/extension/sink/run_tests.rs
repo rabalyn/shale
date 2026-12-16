@@ -6,7 +6,8 @@ use super::testkit::{decl, launcher as sink, plan_of, values, Script, ADDON};
 use crate::busy::Cancel;
 use crate::sinks::writeback::{state_path, status_path};
 use crate::ui_test_support::poll_until;
-use shale_source_protocol::{feature, LineLevel, SinkOutcome};
+use shale_source_protocol::framing::INTERNAL_ERROR;
+use shale_source_protocol::{feature, LineLevel, SinkLine, SinkMode, SinkOutcome};
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 use std::sync::Mutex;
@@ -334,7 +335,9 @@ fn ext_201_the_hosts_own_code_in_an_answer_of_the_add_on_is_the_add_ons_error_an
     let (launcher, _) = sink(Script { push_error: Some(shale_source_protocol::framing::MESSAGE_TOO_LONG), ..Script::default() });
     let report = push(launcher, r.job(&[("A.md", "# A")]), &Cancel::default(), &no_progress).unwrap();
     // the break: take the `MESSAGE_TOO_LONG` test out of the answer arm of `on_message` (host.rs) and `ask_push` says "Nothing was sent" although the add-on may have sent pages
-    assert_eq!(report.result.summary, "the add-on stopped the push: an error of the add-on");
+    // (nothing was written, so it is not known whether anything was sent, EXT-203)
+    assert!(report.result.summary.starts_with("the add-on stopped the push: an error of the add-on."), "{}", report.result.summary);
+    assert!(!report.result.summary.contains("Nothing was sent"), "{}", report.result.summary);
 }
 
 // spec: EXT-159
@@ -375,4 +378,93 @@ fn ext_159_a_note_the_gate_refused_is_said_once_as_not_sent_and_a_push_of_only_t
     let why = push(launcher, job, &Cancel::default(), &no_progress).unwrap_err();
     assert_eq!(why, "only: Open.md is not sent: the comment that starts with %% in line 3 is never closed");
     assert!(seen.params.lock().unwrap().is_none(), "the helper was never asked");
+}
+
+fn status_of_a_refusal() -> String {
+    serde_json::json!({"at": 5, "entries": [{"entry": "A.md", "state": "refused", "sent": hash('a'), "text": "edited remotely"}]}).to_string()
+}
+
+// spec: EXT-203, EXT-202
+#[test]
+fn ext_203_a_push_whose_add_on_gave_no_result_after_it_wrote_its_state_or_status_is_partly_and_not_failed() {
+    for (tag, state, status) in [("state", Some(r#"{"A": {"version": "1.1"}}"#.to_string()), None), ("status", None, Some(status_of_a_refusal()))] {
+        // an add-on that answers with an error (the SDK's answer for a result over one line) and one that ends without a word
+        for ends in [false, true] {
+            let r = rig(&format!("sink-run-no-result-{tag}-{ends}"));
+            let script = Script { state: state.clone(), status: status.clone(), error_after_work: (!ends).then_some(INTERNAL_ERROR), end_after_work: ends, ..Script::default() };
+            let (launcher, _) = sink(script);
+            let report = push(launcher, r.job(&[("A.md", "# A")]), &Cancel::default(), &no_progress).unwrap();
+            let s = &report.result.summary;
+            // the break: make `say_no_result` test `false` instead of `taken.state || taken.status`: the push is then Failed
+            assert_eq!(report.result.outcome, SinkOutcome::Partly, "{tag} {ends}: {s}");
+            assert_eq!(report.result.outcome.exit_code(), 3);
+            assert!(s.starts_with("Some notes may have been sent: the add-on gave no result ("), "{s}");
+            assert!(s.contains("the file list shows what was sent, and the next push leaves those notes alone"), "{s}");
+            assert!(!s.to_lowercase().contains("failed") && !s.contains("Nothing was sent"), "{s}");
+            if !ends {
+                assert!(s.contains("the answer was not sent"), "the add-on's own reason stays readable: {s}");
+            }
+            assert_eq!(state_path(&r.vault, ADDON, "push").is_file(), state.is_some(), "what the add-on recorded is kept");
+            assert_eq!(status_path(&r.vault, ADDON, "push").is_file(), status.is_some());
+        }
+    }
+}
+
+// spec: EXT-203
+#[test]
+fn ext_203_a_push_whose_add_on_gave_no_result_and_left_nothing_stays_failed_and_says_it_is_not_known_what_was_sent() {
+    for ends in [false, true] {
+        let r = rig(&format!("sink-run-no-result-nothing-{ends}"));
+        let (launcher, _) = sink(Script { error_after_work: (!ends).then_some(INTERNAL_ERROR), end_after_work: ends, ..Script::default() });
+        let report = push(launcher, r.job(&[("A.md", "# A")]), &Cancel::default(), &no_progress).unwrap();
+        let s = &report.result.summary;
+        assert_eq!(report.result.outcome, SinkOutcome::Failed, "{s}");
+        assert_eq!(report.result.outcome.exit_code(), 1);
+        // the break: leave the `else` branch of `say_no_result` empty: the summary is then the bare error and says nothing of what was sent
+        assert!(s.ends_with("It is not known whether any note was sent: do a dry run before you push again."), "{s}");
+        assert!(!s.contains("Nothing was sent") && !s.contains("nothing was sent"), "{s}");
+        assert!(s.starts_with("the add-on stopped the push: "), "the reason stays readable: {s}");
+    }
+}
+
+// spec: EXT-203
+#[test]
+fn ext_203_a_dry_run_and_the_mode_files_keep_their_words_and_their_outcome_whatever_the_add_on_wrote() {
+    let state = Some(r#"{"A": {"version": "1.1"}}"#.to_string());
+    let r = rig("sink-run-no-result-dry");
+    let (launcher, _) = sink(Script { state: state.clone(), error_after_work: Some(INTERNAL_ERROR), ..Script::default() });
+    let mut job = r.job(&[("A.md", "# A")]);
+    job.dry_run = true;
+    let report = push(launcher, job, &Cancel::default(), &no_progress).unwrap();
+    // the break: leave `!job.dry_run` out of the test before `say_no_result`: a dry run then reads Partly with the words of a real push
+    assert_eq!((report.result.outcome.clone(), report.result.summary.as_str()), (SinkOutcome::Failed, "the add-on stopped the push: the answer was not sent"));
+    let r = rig("sink-run-no-result-files");
+    let (launcher, _) = sink(Script { state, error_after_work: Some(INTERNAL_ERROR), ..Script::default() });
+    let mut job = r.job(&[("A.md", "# A")]);
+    job.mode = SinkMode::Files;
+    let report = push(launcher, job, &Cancel::default(), &no_progress).unwrap();
+    assert_eq!((report.result.outcome.clone(), report.result.summary.as_str()), (SinkOutcome::Failed, "the add-on stopped the push: the answer was not sent"));
+}
+
+// spec: EXT-203, EXT-137
+#[test]
+fn ext_203_an_older_add_on_with_more_than_2000_lines_that_still_fit_the_wire_keeps_its_errors_and_the_hosts_warnings_and_says_what_is_left_out() {
+    let r = rig("sink-run-many-lines");
+    let line = |level, text: String| SinkLine { level, entry: None, text, url: None };
+    let mut extra: Vec<SinkLine> = (0..2400).map(|i| line(LineLevel::Info, format!("created page {i}"))).collect();
+    extra.extend((0..7).map(|i| line(LineLevel::Error, format!("refused page {i}: edited in the wiki"))));
+    let (launcher, _) = sink(Script { extra_lines: extra, ..Script::default() });
+    let mut job = r.job(&[("A.md", "# A")]);
+    job.warnings = vec!["B.md is left out by Shale".to_string()];
+    let report = push(launcher, job, &Cancel::default(), &no_progress).unwrap();
+    let lines = &report.result.lines;
+    // the break: cut the lines in list order again (`truncate(MAX_LINES)` in `SinkResult::cleaned`): the seven refused notes at the end are gone
+    assert_eq!(lines.iter().filter(|l| l.level == LineLevel::Error && l.text.starts_with("refused page")).count(), 7);
+    assert!(lines.iter().any(|l| l.text == "B.md is left out by Shale"), "the host's own warning is kept");
+    assert_eq!(lines.len(), shale_source_protocol::MAX_LINES);
+    // the helper's result was cut once and the host's lines made a second cut: each says how many are left out, the first of them first
+    let said: Vec<&str> = lines.iter().map(|l| l.text.as_str()).filter(|t| t.contains("not shown")).collect();
+    assert_eq!(said.len(), 2, "{said:?}");
+    assert!(said[0].ends_with("others") && said[1].ends_with("others"), "{said:?}");
+    assert_eq!(lines[0].text, said[0]);
 }
