@@ -157,19 +157,19 @@ fn dev_177_a_second_copy_has_its_own_project_port_and_folder_and_reset_touches_o
     let data = dir.join("second");
     std::fs::create_dir_all(data.join(".work/seed-state")).unwrap();
     let env = [("SHALE_MATRIX_ENV_COMPOSE", fake.as_path()), ("FAKE_LOG", log.as_path()), ("SHALE_ENV_LOCK_FILE", lock.as_path()), ("SHALE_MATRIX_ENV_DIR", data.as_path())];
-    let copy = [("SHALE_MATRIX_ENV_PROJECT", "copy-two"), ("SHALE_MATRIX_ENV_PORT", "19000")];
+    let copy = [("SHALE_MATRIX_ENV_PROJECT", "shale-matrix-two"), ("SHALE_MATRIX_ENV_PORT", "19000")];
     // a folder that was not made by the script is refused, and nothing is stopped
     let refused = script(&["reset"], &env, &copy);
     assert_eq!(refused.status.code(), Some(1), "{}", text(&refused.stderr));
     assert!(text(&refused.stderr).contains("not touching it") && data.join(".work/seed-state").exists() && !log.exists());
     // the folder of the copy, made by the script (the marker), is reset: its project only, its seeding sessions go
-    std::fs::write(data.join(".work/.shale-matrix-env"), "copy-two\n").unwrap();
+    std::fs::write(data.join(".work/.shale-matrix-env"), "shale-matrix-two\n").unwrap();
     let done = script(&["reset"], &env, &copy);
     assert!(done.status.success(), "{}", text(&done.stderr));
     let calls = std::fs::read_to_string(&log).unwrap();
-    assert!(calls.contains("-p copy-two -f ") && calls.contains("down -v"), "{calls}");
-    assert!(calls.contains(&format!("project=copy-two port=19000 oidc=19032 dir={}", data.display())), "the copy's own port, its provider port and folder: {calls}");
-    assert!(!calls.contains("shale-matrix-env") && !calls.contains("18448"), "nothing of the first copy: {calls}");
+    assert!(calls.contains("-p shale-matrix-two -f ") && calls.contains("down -v"), "{calls}");
+    assert!(calls.contains(&format!("project=shale-matrix-two port=19000 oidc=19032 dir={}", data.display())), "the copy's own port, its provider port and folder: {calls}");
+    assert!(!calls.contains("-p shale-matrix-env ") && !calls.contains("project=shale-matrix-env") && !calls.contains("18448"), "nothing of the first copy: {calls}");
     assert!(!data.join(".work/seed-state").exists());
     // the defaults are the first copy's
     std::fs::remove_file(&log).unwrap();
@@ -179,7 +179,14 @@ fn dev_177_a_second_copy_has_its_own_project_port_and_folder_and_reset_touches_o
     assert!(calls.contains("-p shale-matrix-env ") && calls.contains("port=18448 oidc=18480"), "{calls}");
     // a bad value is refused before anything starts
     std::fs::remove_file(&log).unwrap();
-    for bad in [[("SHALE_MATRIX_ENV_PROJECT", "Bad Name")], [("SHALE_MATRIX_ENV_PORT", "80x")], [("SHALE_MATRIX_ENV_DIR", "relative/folder")]] {
+    for bad in [
+        [("SHALE_MATRIX_ENV_PROJECT", "Bad Name")],
+        [("SHALE_MATRIX_ENV_PROJECT", "shale-matrix-Two")],
+        [("SHALE_MATRIX_ENV_PROJECT", "somebodys-project")],
+        [("SHALE_MATRIX_ENV_PROJECT", "shale-matrix-")],
+        [("SHALE_MATRIX_ENV_PORT", "80x")],
+        [("SHALE_MATRIX_ENV_DIR", "relative/folder")],
+    ] {
         let out = script(&["status"], &env[..2], &bad);
         assert_eq!(out.status.code(), Some(2), "{bad:?}: {}", text(&out.stderr));
     }

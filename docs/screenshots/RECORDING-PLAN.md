@@ -32,9 +32,9 @@ These must be done, or decided, before the unattended days start. Without them a
 
 | # | Item | State |
 |---|------|-------|
-| #1347 | `guide-video.sh` records inside the fence. Recipe keys `stacks`, `config`, `secrets`, `fence`; ffmpeg in the ui-env image; the fonts of a fenced take match those of a host take. | open |
-| #1348 | `guide-video.sh --coverage` and `--stale` | open |
-| #1349 | a local Matrix homeserver stack (decided: local stack: Synapse). Written (`tests/matrix-env/`, DEV-177), not started yet; wiring into `ui-env.sh` is #1347's | written, first start open |
+| #1347 | `guide-video.sh` records inside the fence. Recipe keys `fence`, `stacks`, `config`, `secrets`, `addons` (DEV-173, DEV-174); ffmpeg in the ui-env image; the fonts of a fenced take match those of a host take as far as the binary draws them (`tests/ui-env/README.md`); paperless, zammad and xwiki in the host table. | written on `claude/fenced-recording-1347`, not compiled or run yet; the three new stacks and a take in a real container are untried |
+| #1348 | `guide-video.sh --coverage` and `--stale` (`scripts/guide-video-report.sh`, DEV-175, DEV-176): `scripts/guide-video.sh --coverage` lists the uncovered `IS NOW` rows and FEATURES sections and exits 1 on an unknown ID, section or bad entry of `docs/screenshots/not-showable.conf`; `scripts/guide-video.sh --stale ~/Videos/shale-review` names the takes to record again. Both need no program, ffmpeg or display. | done, needs the merge |
+| #1349 | a local Matrix homeserver stack (decided: local stack: Synapse). `tests/matrix-env/` (DEV-177), in the ui-env host table as `matrix`. | written on `claude/matrix-stack-1349`, never compiled or started; the order of the first start is in `tests/matrix-env/README.md` |
 | #1350 | a local Mastodon-API and Bluesky stack (decided: GoToSocial plus a Bluesky stub) | open |
 | — | the open #1315 and #1320 lanes compiled and ready (the `tuda-thesis` clip needs #1320) | waiting for the build turn |
 | — | release binary of the branch that is recorded, built once per day after fixes merged | — |
@@ -58,7 +58,7 @@ These must be done, or decided, before the unattended days start. Without them a
 3. **Recipe.** Write the recipe in `videos.conf`:
    - `title`, `feature` (the FEATURES.md section) and `spec` (every row it shows);
    - `vault`, `view`, `env` (`SHALE_FAKE_NOW`);
-   - `stacks`, `config` and `secrets` for fenced runs.
+   - `fence = yes`, `stacks`, `config` and `secrets` for fenced runs (a stack implies the fence; secrets are the stack's test credentials, only in the fence), `addons = latex typst` for the add-ons a take needs, on the host and in the fence. The keys are described in the header of `videos.conf`.
    The steps use `pace:`, `pointer:on`, `say:` (a caption per idea), `type:` for what a person types, `text:` for long pastes, and `waitfor:@…` rather than long `wait:` before server results. Set `overlay = keys` where keys matter.
 4. **Take.** Run `SHALE=<release bin> scripts/guide-video.sh <name>`, then check the take:
    - watch the video at 2x;
@@ -159,16 +159,16 @@ The machine has 31 GB, of which about 12 GB are free while builds run. Run at mo
 | mail | `tests/mail-env/mail-env.sh` | `dovecot`, `mailpit`, `oauth` | small | 8, 9 |
 | caldav | `tests/caldav-env/caldav-env.sh` | `radicale` | small | 7, 9 |
 | forgejo | `tests/forgejo-env/forgejo-env.sh` | `forgejo` | ~1 GB | 13 |
-| paperless | `tests/paperless-env/paperless-env.sh` | (attach) | ~1.5 GB | 11 |
-| zammad | `tests/zammad-env/zammad-env.sh` | (attach) | ~4 GB | 11 |
-| xwiki | `tests/xwiki-env/xwiki-env.sh` | (attach) | ~2 GB | 12 |
+| paperless | `tests/paperless-env/paperless-env.sh` | `paperless`, forwarded as `localhost:18100` | ~1.5 GB | 11 |
+| zammad | `tests/zammad-env/zammad-env.sh` | `zammad`, forwarded as `localhost:18095` | ~4 GB | 11 |
+| xwiki | `tests/xwiki-env/xwiki-env.sh` | `xwiki`, forwarded as `localhost:18190` | ~2 GB | 12 |
 | tex | `tests/tex-env/tex-env.sh` (image) | — | build only | 6 |
-| matrix | #1349 | `matrix` | ~1 GB | 10 |
+| matrix | `tests/matrix-env/matrix-env.sh` | `matrix.shale.test` (`https://matrix.shale.test:18448`) | ~1 GB | 10 |
 | feeds | #1350 | `gts`, `bsky` | ~1 GB | 10 |
 | ext (Firefox) | `tests/ext-env/ext-env.sh` | — | ~1 GB | 9 (clipper side) |
 | smb, nfs, syncthing | need root (#477) | — | — | 14, only with decision 3 |
 
-A stack that is not in the ui-env host table yet (paperless, zammad, xwiki) gets its alias and CA mount as part of #1347.
+paperless, zammad and xwiki are in the ui-env host table (#1347, DEV-173). They speak plain HTTP and have no certificate, so the fence forwards the port they have on the host to `localhost` inside (as for the mail stack's provider): the settings of a recipe use `http://localhost:18100`, `:18095` and `:18190`, the addresses of the stacks' own tests. Their names, ports and compose projects come from the stacks' files and are compared by a test, but they were not tried in podman: the first fenced take against each is also its test.
 
 ## The domains, in recording order
 

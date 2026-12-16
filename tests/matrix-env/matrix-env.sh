@@ -13,7 +13,7 @@
 #                     `matrix-seed seed-stack` (the binary: the argument, else $SHALE_MATRIX_SEED_BIN)
 #   responder [binary] the other device of anna (`matrix-seed verify-responder`): runs until it has verified a new device of anna
 # Environment (a second copy of the stack shares nothing with the first, DEV-177): SHALE_MATRIX_ENV_PROJECT (compose project and volume name,
-# default shale-matrix-env), SHALE_MATRIX_ENV_PORT (the TLS port, the same on 127.0.0.1 and in the fence; default 18448), SHALE_MATRIX_ENV_OIDC_PORT
+# begins with shale-matrix-, default shale-matrix-env), SHALE_MATRIX_ENV_PORT (the TLS port, the same on 127.0.0.1 and in the fence; default 18448), SHALE_MATRIX_ENV_OIDC_PORT
 # (the pretend provider, default the TLS port + 32), SHALE_MATRIX_ENV_DIR (the folder of certs/ and .work/, default this folder),
 # SHALE_MATRIX_STACK_NOW (the frozen clock of the history, tests/matrix-env/README.md), SHALE_MATRIX_ENV_COMPOSE (e.g. "docker compose").
 # up, down and reset take the machine-wide lock of the podman stacks (tests/env-lock.sh, DEV-034).
@@ -34,7 +34,12 @@ fi
 
 PROJECT=${SHALE_MATRIX_ENV_PROJECT:-shale-matrix-env}
 PORT=${SHALE_MATRIX_ENV_PORT:-18448}
-case $PROJECT in '' | *[!a-z0-9_-]*) echo "SHALE_MATRIX_ENV_PROJECT must be lower case letters, digits, - and _" >&2; exit 2 ;; esac
+# `reset` deletes the volume <project>-data, so a project of another kind is never taken: its data would go
+case $PROJECT in
+  *[!a-z0-9_-]*) echo "SHALE_MATRIX_ENV_PROJECT must be lower case letters, digits, - and _" >&2; exit 2 ;;
+  shale-matrix-?*) ;;
+  *) echo "SHALE_MATRIX_ENV_PROJECT must begin with shale-matrix- (reset deletes the project's volume)" >&2; exit 2 ;;
+esac
 case $PORT in '' | *[!0-9]*) echo "SHALE_MATRIX_ENV_PORT must be a port number" >&2; exit 2 ;; esac
 OIDC_PORT=${SHALE_MATRIX_ENV_OIDC_PORT:-$((PORT + 32))}
 case $OIDC_PORT in '' | *[!0-9]*) echo "SHALE_MATRIX_ENV_OIDC_PORT must be a port number" >&2; exit 2 ;; esac
@@ -131,7 +136,7 @@ case "${1:-}" in
     # shellcheck disable=SC2086 # COMPOSE is a command and its words
     shale_env_limited "${COMPOSE%% *}" "$PROJECT" $COMPOSE -p "$PROJECT" -f "$here/compose.yaml" up -d 7>&-
     wait_up
-    compose exec -T synapse python -I /seed/seed.py 7>&- || { echo "the seeding failed (see: $0 logs)" >&2; exit 1; }
+    compose exec -T -e "SHALE_MATRIX_STACK_NOW=${SHALE_MATRIX_STACK_NOW:-}" synapse python -I /seed/seed.py 7>&- || { echo "the seeding failed (see: $0 logs)" >&2; exit 1; }
     write_seed_env
     echo "Matrix test environment is up: https://$HOST:$PORT (127.0.0.1:$PORT; users: $(users | tr '\n' ' '), server name shale.test). See tests/matrix-env/README.md."
     ;;

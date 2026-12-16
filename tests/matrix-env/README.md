@@ -50,9 +50,9 @@ so that Shale's listener gets it. It refuses every address that is not of the st
 names only host and path in an error, never a query. Variables: `SHALE_MATRIX_PRETEND_USER` (default `anna`), `SHALE_MATRIX_PRETEND_CA`
 (default `/certs/matrix/ca.crt`), `SHALE_MATRIX_PRETEND_LOCAL=1` (the stack's name is `127.0.0.1` of this computer: a run on the host).
 
-**Wiring into the fence** (for `ui-env.sh`, #1347): the stack is `shale-matrix-env`, service `synapse`, host name `matrix.shale.test`, CA
-`tests/matrix-env/certs/ca.crt` (`/certs/matrix/ca.crt`), no forwarded port; the pretend browser is mounted as `/usr/local/bin/xdg-open:ro`, with
-`--env SHALE_MATRIX_PRETEND_USER=anna`. **The add-on's helper does not see `SSL_CERT_FILE`** (`src/extension/chat/broker.rs` clears its
+**In the fence** (`ui-env.sh run --stacks matrix` does all of this): the stack is `shale-matrix-env`, service `synapse`, host name `matrix.shale.test`, CA
+`tests/matrix-env/certs/ca.crt` (`/certs/matrix/ca.crt`), no forwarded port; the pretend browser is mounted as `/usr/local/bin/xdg-open:ro` (it
+picks `anna`; `--env SHALE_MATRIX_PRETEND_USER=tom` picks another). **The add-on's helper does not see `SSL_CERT_FILE`** (`src/extension/chat/broker.rs` clears its
 environment) and reads the system's bundle only, so the fence also mounts `certs/ca-bundle.crt` over `/etc/ssl/certs/ca-certificates.crt:ro` (the
 image's bundle is a link on Arch: the engine mounts onto its target).
 
@@ -89,7 +89,7 @@ a seeding script needs no browser. **Rate limits are off** for everyone on this 
 
 ## A second copy
 
-`SHALE_MATRIX_ENV_PROJECT` (compose project and volume name, default `shale-matrix-env`), `SHALE_MATRIX_ENV_PORT` (TLS port, default `18448`; the
+`SHALE_MATRIX_ENV_PROJECT` (compose project and volume name, default `shale-matrix-env`; it must begin with `shale-matrix-`, because `reset` deletes the volume `<project>-data`), `SHALE_MATRIX_ENV_PORT` (TLS port, default `18448`; the
 provider's port is that plus 32 unless `SHALE_MATRIX_ENV_OIDC_PORT` says otherwise) and `SHALE_MATRIX_ENV_DIR` (an absolute folder for `certs/` and
 `.work/`, default this folder) give a copy that shares no container, volume or file with the first. `down` and `reset` touch only the chosen project;
 `reset` refuses a folder whose `.work/` has no `.shale-matrix-env` file (one it did not make itself). No compose container has a fixed name.
@@ -98,3 +98,16 @@ provider's port is that plus 32 unless `SHALE_MATRIX_ENV_OIDC_PORT` says otherwi
 
 Nothing here reaches the internet or the homelab: the container needs no outside address after the image is there, Synapse has no federation
 resource and an empty list of federation domains, no trusted key servers, no identity server, no e-mail, no statistics, no URL previews.
+
+## The first start (not done yet)
+
+Nothing here was started when it was written. What to look at, the least certain first:
+
+1. Synapse starts with TLS on its own listener. If not: a TLS front as in `tests/forgejo-env/` (DEV-170).
+2. `up` seeds: the registration with the shared secret, `?ts=` on messages, edits and reactions, the uploads, the unread counts named above. Rooms and
+   joins carry the real time while the messages are older: look at how Shale shows the day lines of such a room before a clip uses it.
+3. `SHALE_MATRIX_PRETEND_LOCAL=1 SHALE_MATRIX_PRETEND_CA=…/certs/ca.crt pretend-browser.sh <sign-in address>` ends at the loopback answer (one provider, no
+   page in between, the provider's `anna` is the seeded `@anna:shale.test`).
+4. In the fence: the bundle's mount lands on the target of the link, the add-on's helper trusts it, Shale signs in and syncs.
+5. A second copy next to the first, and `reset` of one of them.
+6. `matrix-env.sh e2ee` and `responder`, once `tools/matrix-seed` is built.

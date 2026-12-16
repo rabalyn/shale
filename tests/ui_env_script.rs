@@ -564,3 +564,166 @@ mkdir /tmp/r && git init -q --bare /tmp/r/x.git && git ls-remote /tmp/r/x.git &&
     let no_git = String::from_utf8_lossy(&hidden.stdout);
     assert!(!no_git.contains("git version") && !no_git.contains("status=0"), "git cannot be run with SHALE_UI_NO_GIT=1: {no_git}");
 }
+
+// ---- recording in the fence: secrets, more stacks, ffmpeg (DEV-173, #1347) ----
+
+/// `seed-secrets FILE` with the pretend `secret-tool` of the image, its entries in `keyring`.
+fn seed(file: &Path, keyring: &Path) -> Output {
+    Command::new("sh").arg(root().join("tests/ui-env/seed-secrets")).arg(file).env("SHALE_SEED_SECRET_TOOL", root().join("tests/ui-env/secret-tool")).env("FAKE_SECRET_DIR", keyring).output().expect("sh runs")
+}
+
+/// What the pretend `secret-tool` finds for the attributes the program asks the keyring for (`--`, then application, server, user).
+fn lookup(keyring: &Path, application: &str, server: &str, user: &str) -> Option<String> {
+    let out = Command::new("sh").arg(root().join("tests/ui-env/secret-tool")).args(["lookup", "--", "application", application, "server", server, "user", user]).env("FAKE_SECRET_DIR", keyring).output().expect("sh runs");
+    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).to_string())
+}
+
+// spec: DEV-173
+#[test]
+fn dev_173_seeded_secrets_are_found_by_the_pretend_secret_tool_under_the_attributes_the_program_uses() {
+    // the program asks the keyring for `application`, `server` and `user`, in this order, after `--`
+    let source = std::fs::read_to_string(root().join("src/secrets/secret_tool.rs")).unwrap();
+    assert!(source.contains(r#"["--", "application", app, "server", server, "user", user]"#), "src/secrets/secret_tool.rs asks for other attributes; fix seed-secrets and the format of `secrets`");
+    let dir = TestDir::new("ui-env-seed-secrets");
+    let keyring = dir.join("keyring");
+    let file = dir.join("secrets.txt");
+    std::fs::write(&file, "# test credentials of the stacks only\n\nshale-paperless|http://localhost:18100|admin|pw|with|bars\nshale-addon/zammad|acct 1|token|tok-1\nlast|s|u|no-newline-at-the-end").unwrap();
+    let out = seed(&file, &keyring);
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(out.stdout.is_empty() && !stderr(&out).contains("pw|with"), "a value is printed nowhere");
+    assert_eq!(lookup(&keyring, "shale-paperless", "http://localhost:18100", "admin").as_deref(), Some("pw|with|bars"), "the value is the rest of the line, with no newline");
+    assert_eq!(lookup(&keyring, "shale-addon/zammad", "acct 1", "token").as_deref(), Some("tok-1"));
+    assert_eq!(lookup(&keyring, "last", "s", "u").as_deref(), Some("no-newline-at-the-end"), "a last line without a newline counts");
+    assert_eq!(lookup(&keyring, "shale-paperless", "http://localhost:18100", "other"), None, "only what the file says");
+    assert_eq!(std::fs::read_dir(&keyring).unwrap().count(), 3, "a comment and an empty line make no entry");
+    // a line without its four parts stops the run, names its number and never prints its text
+    let bad = dir.join("bad.txt");
+    std::fs::write(&bad, "ok|s|u|v\nsecretvalue-only|two\n").unwrap();
+    let out = seed(&bad, &dir.join("keyring2"));
+    assert_eq!(out.status.code(), Some(2));
+    assert!(stderr(&out).contains("line 2 of") && !stderr(&out).contains("secretvalue-only"), "{}", stderr(&out));
+    assert_eq!(seed(&dir.join("nothing"), &keyring).status.code(), Some(2));
+}
+
+// spec: DEV-173
+#[test]
+fn dev_173_secrets_are_mounted_read_only_put_into_the_profile_by_the_image_and_are_on_no_command_line() {
+    let dir = TestDir::new("ui-env-secrets");
+    let shale = fake_binary(&dir);
+    let home = dir.join("home");
+    std::fs::create_dir_all(home.join(".config")).unwrap();
+    let file = dir.join("secrets.txt");
+    std::fs::write(&file, "shale-paperless|http://localhost:18100|admin|the-test-password\n").unwrap();
+    let out = dry(&home, &shale, &["run", "--secrets", file.to_str().unwrap(), "--", "--screenshot", "/out/a.png"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let l = lines(&out);
+    assert!(l.iter().any(|x| x == &format!("{}:/seed/secrets:ro", file.display())), "read-only, at a fixed place: {l:?}");
+    let setup = l.iter().find(|x| x.contains("exec \"$@\"")).expect("the setup script");
+    assert!(setup.contains("/usr/local/bin/seed-secrets /seed/secrets || exit 125"), "{setup}");
+    assert!(setup.find("seed-secrets").unwrap() < setup.find("exec \"$@\"").unwrap() && setup.find("seed-secrets").unwrap() > setup.find("mkdir -p -m 0700").unwrap(), "{setup}");
+    assert!(!String::from_utf8_lossy(&out.stdout).contains("the-test-password"), "the value is not in the engine command");
+    // without --secrets nothing is mounted, and the profile has no entries
+    let plain = lines(&dry(&home, &shale, &["run", "--", "x"]));
+    assert!(!plain.iter().any(|x| x.contains("/seed/secrets")), "{plain:?}");
+    // a file that is not there, and one in a dot folder of the home folder, are refused
+    let missing = dry(&home, &shale, &["run", "--secrets", dir.join("nope.txt").to_str().unwrap(), "--", "x"]);
+    assert_eq!(missing.status.code(), Some(1));
+    assert!(stderr(&missing).contains("is not a file"), "{}", stderr(&missing));
+    std::fs::write(home.join(".config/s.txt"), "a|b|c|d\n").unwrap();
+    let dot = dry(&home, &shale, &["run", "--secrets", home.join(".config/s.txt").to_str().unwrap(), "--", "x"]);
+    assert_eq!(dot.status.code(), Some(1));
+    assert!(stderr(&dot).contains("dot folder"), "{}", stderr(&dot));
+}
+
+// spec: DEV-085, DEV-173
+#[test]
+fn dev_173_paperless_zammad_and_xwiki_have_a_host_name_and_a_forward_to_the_port_the_tests_use() {
+    let dir = TestDir::new("ui-env-more-stacks");
+    let shale = fake_binary(&dir);
+    let listed = Command::new("bash").arg(ui_env_sh()).arg("stacks").output().expect("bash runs");
+    assert_eq!(String::from_utf8_lossy(&listed.stdout).trim(), "mail caldav forgejo paperless zammad xwiki matrix");
+    let refused = dry(&dir, &shale, &["run", "--stacks", "nonesuch", "--", "x"]);
+    assert!(stderr(&refused).contains("(known: mail caldav forgejo paperless zammad xwiki matrix)"), "{}", stderr(&refused));
+    let tests = root().join("tests");
+    let text = |f: &str| std::fs::read_to_string(tests.join(f)).unwrap();
+    // (stack, forward, what the stack's own files say: the compose project, the service, the port inside and the one on 127.0.0.1)
+    let paperless = text("paperless-env/compose.yaml");
+    let xwiki = text("xwiki-env/compose.yaml");
+    let zammad = text("zammad-env/zammad-env.sh");
+    assert!(paperless.contains("name: shale-paperless-env") && paperless.contains("\n  paperless:\n") && paperless.contains("\"127.0.0.1:18100:8000\""), "paperless");
+    assert!(xwiki.contains("name: shale-xwiki-env") && xwiki.contains("\n  xwiki:\n") && xwiki.contains("\"127.0.0.1:18190:8080\""), "xwiki");
+    assert!(zammad.contains("PORT=18095") && zammad.contains("PROJECT=shale-zammad-env") && text("zammad-env/podmanize_compose.py").contains("\"zammad-nginx\"") && text("zammad-env/podmanize_compose.py").contains("8095:8080"), "zammad");
+    let script = std::fs::read_to_string(ui_env_sh()).unwrap();
+    for (stack, line) in
+        [("paperless", "paperless) echo \"shale-paperless-env paperless paperless -\" ;;"), ("zammad", "zammad) echo \"shale-zammad-env zammad-nginx zammad -\" ;;"), ("xwiki", "xwiki) echo \"shale-xwiki-env xwiki xwiki -\" ;;")]
+    {
+        assert!(script.contains(line), "{stack}: {line}");
+    }
+    for (stack, forward) in [("paperless", "UI_ENV_FORWARD=18100=paperless:8000"), ("zammad", "UI_ENV_FORWARD=18095=zammad:8080"), ("xwiki", "UI_ENV_FORWARD=18190=xwiki:8080")] {
+        let out = dry(&dir, &shale, &["run", "--stacks", stack, "--", "x"]);
+        assert!(out.status.success(), "{stack}: {}", stderr(&out));
+        let l = lines(&out);
+        assert!(env_of(&l).iter().any(|e| e == forward), "{stack}: {forward} in {l:?}");
+        assert!(!l.iter().any(|x| x.contains("/certs/")), "{stack}: plain http, no certificate to mount: {l:?}");
+    }
+    // the three stacks together: one list of forwards, and the others add none
+    let all = dry(&dir, &shale, &["run", "--stacks", "mail paperless xwiki", "--", "x"]);
+    assert!(env_of(&lines(&all)).iter().any(|e| e == "UI_ENV_FORWARD=18080=oauth:18080 18100=paperless:8000 18190=xwiki:8080"), "{:?}", lines(&all));
+}
+
+// spec: DEV-085, DEV-177
+#[test]
+fn dev_177_the_matrix_stack_brings_its_ca_its_pretend_browser_and_its_bundle_into_the_fence() {
+    let dir = TestDir::new("ui-env-matrix");
+    let shale = fake_binary(&dir);
+    let out = dry(&dir, &shale, &["run", "--stacks", "matrix", "--", "x"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let l = lines(&out);
+    let mounts: Vec<&String> = l.windows(2).filter(|w| w[0] == "-v").map(|w| &w[1]).collect();
+    for (file, place) in [("certs/ca.crt", "/certs/matrix/ca.crt"), ("pretend-browser.sh", "/usr/local/bin/xdg-open"), ("certs/ca-bundle.crt", "/etc/ssl/certs/ca-certificates.crt")] {
+        let wanted = format!("{}/tests/matrix-env/{file}:{place}:ro", root().display());
+        assert!(mounts.iter().any(|m| **m == wanted), "{wanted} in {mounts:?}");
+    }
+    assert!(!env_of(&l).iter().any(|e| e.starts_with("UI_ENV_FORWARD")), "the stack has TLS and its own name: no forward");
+    // what the table says is what the stack's own files say
+    let compose = std::fs::read_to_string(root().join("tests/matrix-env/compose.yaml")).unwrap();
+    let script = std::fs::read_to_string(root().join("tests/matrix-env/matrix-env.sh")).unwrap();
+    assert!(compose.contains("\n  synapse:\n") && script.contains("SHALE_MATRIX_ENV_PROJECT:-shale-matrix-env}") && script.contains("HOST=matrix.shale.test\n"), "project, service and host name");
+    assert!(std::fs::read_to_string(ui_env_sh()).unwrap().contains("matrix) echo \"shale-matrix-env synapse matrix.shale.test tests/matrix-env/certs/ca.crt\" ;;"));
+    // another stack gets none of it
+    let other = dry(&dir, &shale, &["run", "--stacks", "caldav", "--", "x"]);
+    assert!(!lines(&other).iter().any(|x| x.contains("xdg-open") || x.contains("ca-certificates")), "{:?}", lines(&other));
+}
+
+// spec: DEV-173
+#[test]
+fn dev_173_the_image_has_ffmpeg_and_the_seeding_script_and_a_change_of_either_builds_it_again() {
+    let text = std::fs::read_to_string(root().join("tests/ui-env/Containerfile")).unwrap();
+    let packages: Vec<&str> = text.lines().filter(|l| l.starts_with("        ")).flat_map(|l| l.trim().trim_end_matches('\\').split_whitespace()).collect();
+    assert!(packages.contains(&"ffmpeg"), "the program encodes its videos with the system's ffmpeg: {packages:?}");
+    assert!(text.lines().any(|l| l == "COPY seed-secrets /usr/local/bin/seed-secrets"), "the seeding script is in the image");
+    assert!(text.contains("chmod 0755 /usr/local/bin/secret-tool /usr/local/bin/seed-secrets"));
+    let script = std::fs::read_to_string(ui_env_sh()).unwrap();
+    assert!(script.contains("\"$here/secret-tool\" \"$here/seed-secrets\""), "every file the Containerfile copies is part of the tag");
+    for copied in text.lines().filter_map(|l| l.strip_prefix("COPY ")).filter_map(|l| l.split_whitespace().next()) {
+        assert!(script.contains(&format!("\"$here/{copied}\"")), "{copied} is copied into the image but is not part of image_tag");
+    }
+    assert_ne!(std::fs::metadata(root().join("tests/ui-env/seed-secrets")).unwrap().permissions().mode() & 0o111, 0, "executable");
+}
+
+// spec: DEV-173
+#[test]
+#[ignore = "needs podman: a seeded secret is found by the pretend secret-tool of the image"]
+fn ui_env_dev_173_a_seeded_secret_is_found_by_the_pretend_secret_tool_in_the_container() {
+    let dir = TestDir::new("ui-env-seeded");
+    let file = dir.join("secrets.txt");
+    std::fs::write(&file, "shale-paperless|http://localhost:18100|admin|a-seeded-test-value\n").unwrap();
+    let _ = ui_env(&["down"]);
+    let run = ui_env(&["run", "--no-display", "--secrets", file.to_str().unwrap(), "--", "secret-tool", "lookup", "--", "application", "shale-paperless", "server", "http://localhost:18100", "user", "admin"]);
+    let _ = ui_env(&["down"]);
+    assert!(run.status.success(), "{}", stderr(&run));
+    assert_eq!(String::from_utf8_lossy(&run.stdout), "a-seeded-test-value");
+    let ffmpeg = ui_env(&["run", "--no-display", "--", "ffmpeg", "-version"]);
+    let _ = ui_env(&["down"]);
+    assert!(ffmpeg.status.success() && String::from_utf8_lossy(&ffmpeg.stdout).starts_with("ffmpeg version"), "{}", stderr(&ffmpeg));
+}

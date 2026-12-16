@@ -22,9 +22,14 @@ fn executable(path: &Path, text: &str) {
 }
 
 /// The program as a recording run sees it: it logs its arguments and the profile it got, and (by `FAKE_MODE`) records or fails.
+/// It reads its standard input to the end, so a script that hands it the list of the recipes would lose the recipes after it.
 const FAKE_SHALE: &str = r#"#!/bin/sh
+cat > /dev/null
 echo "args $*" >> "$FAKE_LOG"
 echo "env HOME=$HOME XDG_CONFIG_HOME=$XDG_CONFIG_HOME TZ=$TZ NOW=$SHALE_FAKE_NOW BUS=${DBUS_SESSION_BUS_ADDRESS:-none}" >> "$FAKE_LOG"
+echo "prog $0 [$(ls "$(dirname "$0")" 2>/dev/null | tr '\n' ' ')]" >> "$FAKE_LOG"
+cfg="$XDG_CONFIG_HOME/shale/config.toml"
+echo "config keep=${SHALE_KEEP_CONFIG:-no} mode=$(stat -c %a "$cfg" 2>/dev/null || echo none) text=$(tr '\n' '~' < "$cfg" 2>/dev/null)" >> "$FAKE_LOG"
 while [ $# -gt 0 ]; do
     case $1 in
         --record) video=$2; shift ;;
@@ -373,4 +378,348 @@ fn dev_146_promotion_refuses_a_missing_note_a_bad_or_taken_name_and_a_folder_tha
     }
     assert_eq!(std::fs::read_to_string(repo.join("docs/screenshots/clips.conf")).unwrap(), before);
     assert_eq!(std::fs::read_dir(repo.join("docs/userguide/z_media/clips")).unwrap().count(), 0);
+}
+
+// ---- the fence, stacks, settings, secrets and add-ons of a recipe (DEV-173, DEV-174, #1347) ----
+
+/// The fence script as the script calls it (`SHALE_GUIDE_VIDEO_UI_ENV`): it logs its arguments, lists the stacks, and makes the files a
+/// recording run makes in the folder it was given with `--out`, where the program of the container would see `/out`.
+const FAKE_UI_ENV: &str = r#"#!/bin/sh
+echo "ui-env $*" >> "$FAKE_LOG"
+if [ "$1" = stacks ]; then echo "mail caldav forgejo paperless zammad xwiki matrix"; exit 0; fi
+while [ $# -gt 0 ]; do
+    case $1 in
+        --out) out=$2; shift ;;
+        --config) echo "fence-config $(tr '\n' '~' < "$2")" >> "$FAKE_LOG"; shift ;;
+        --) shift; break ;;
+    esac
+    shift
+done
+echo "args $*" >> "$FAKE_LOG"
+while [ $# -gt 0 ]; do
+    case $1 in
+        --record) video=$2; shift ;;
+        --result) result=$2; shift ;;
+        --events) events=$2; shift ;;
+    esac
+    shift
+done
+video=$out${video#/out}; result=$out${result#/out}; events=$out${events#/out}
+if [ "$FAKE_MODE" = fail ]; then
+    echo '{"version":1,"ok":false,"failure":"expected @A"}' > "$result"
+    echo png > "${video%.webm}-failed.png"
+    echo "script: step 2 failed" >&2
+    exit 4
+fi
+echo '{"version":1,"ok":true}' > "$result"
+echo '{"format":"shale-events","version":1}' > "$events"
+printf 'webm bytes of the take' > "$video"
+echo "record: 281 frames (9.4 s) to /out/video.webm" >&2
+"#;
+
+/// A copy of the script beside `conf` and the `fixtures` (paths below `docs/screenshots/fixtures/`, with their text), run with `args` and `envs`.
+fn run_repo(s: &Setup, conf: &str, fixtures: &[(&str, &str)], args: &[&str], envs: &[(&str, &str)]) -> Output {
+    let repo = s.dir.join("repo");
+    for d in ["scripts", "docs/screenshots/fixtures", "src"] {
+        std::fs::create_dir_all(repo.join(d)).unwrap();
+    }
+    std::fs::copy(root().join("scripts/guide-video.sh"), repo.join("scripts/guide-video.sh")).unwrap();
+    std::fs::write(repo.join("docs/screenshots/videos.conf"), conf).unwrap();
+    for (rel, text) in fixtures {
+        let path = repo.join("docs/screenshots/fixtures").join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    let path = format!("{}:{}", s.dir.join("bin").display(), std::env::var("PATH").unwrap_or_default());
+    let mut cmd = Command::new("bash");
+    cmd.arg(repo.join("scripts/guide-video.sh")).args(args).env("PATH", path).env("HOME", s.dir.join("home")).env("SHALE", &s.shale).env("SHALE_REGEN_DISPLAY", "host");
+    cmd.env("SHALE_REVIEW_DIR", s.dir.join("review")).env("FAKE_LOG", s.dir.join("log")).env("FAKE_MODE", "pass");
+    for unset in ["SHALE_ADDONS_DIR", "SHALE_GUIDE_VIDEO_UI_ENV", "SHALE_UI_ENV_DRY_RUN"] {
+        cmd.env_remove(unset);
+    }
+    for (k, v) in envs {
+        cmd.env(k, v);
+    }
+    cmd.output().expect("bash runs")
+}
+
+/// The fence script of the test: [`FAKE_UI_ENV`] in a file.
+fn fake_fence(s: &Setup) -> PathBuf {
+    let path = s.dir.join("fake-ui-env.sh");
+    executable(&path, FAKE_UI_ENV);
+    path
+}
+
+/// A folder of built add-on helpers: latex (with its manifest and a data folder), typst and one that no recipe names.
+fn addons_folder(s: &Setup, ids: &[&str]) -> PathBuf {
+    let dir = s.dir.join("addons");
+    std::fs::create_dir_all(&dir).unwrap();
+    for id in ids {
+        executable(&dir.join(format!("shale-source-{id}")), "#!/bin/sh\n");
+        std::fs::write(dir.join(format!("shale-source-{id}.toml")), format!("id = \"{id}\"\n")).unwrap();
+    }
+    std::fs::create_dir_all(dir.join("shale-source-latex.sets")).unwrap();
+    std::fs::write(dir.join("shale-source-latex.sets/index.toml"), "").unwrap();
+    dir
+}
+
+/// The names in the folder of the program, from a `prog` line of the stand-in: `<program> [<names>]`.
+fn listing_of(prog: &str) -> std::collections::BTreeSet<&str> {
+    let (_, names) = prog.split_once(" [").expect("a prog line");
+    names.trim_end_matches(']').split_whitespace().collect()
+}
+
+/// What the stand-in program or fence logged, line by line, for the lines that start with `prefix `.
+fn logged(s: &Setup, prefix: &str) -> Vec<String> {
+    s.log().lines().filter_map(|l| l.strip_prefix(&format!("{prefix} ")).map(str::to_string)).collect()
+}
+
+const FENCED: &str = "[fenced]\ntitle = T\nfeature = F\nspec = DEV-173\nsize = 1280x720\nfence = yes\nstacks = mail caldav\nlimit = 90\noverlay = keys\nvault = fixtures/v\nview = open:A.md\nenv = SHALE_FAKE_NOW=2026-11-16T08:30:00 FIX={fixtures}/x PATH={fixtures}/bin:/usr/bin:/bin\nsteps = pace:step=1|open:{fixtures}/f.txt|wait:1\n";
+
+/// The recipe `[name]` with the keys every review recipe has, and `extra` lines.
+fn recipe(name: &str, extra: &str) -> String {
+    format!("[{name}]\ntitle = T\nfeature = F\nspec = DEV-173\nsteps = wait:1\n{extra}\n")
+}
+
+// spec: DEV-173
+#[test]
+fn dev_173_a_fenced_recipe_is_recorded_through_the_fence_with_the_paths_inside_and_gives_the_same_take() {
+    let s = Setup::new("fence-take");
+    let fence = fake_fence(&s);
+    let fixtures = [("v/A.md", "# A\n"), ("f.txt", "x")];
+    let out = run_repo(&s, FENCED, &fixtures, &[], &[("SHALE_GUIDE_VIDEO_UI_ENV", fence.to_str().unwrap())]);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{err}");
+    let take = PathBuf::from(stdout_lines(&out).remove(0));
+    for f in ["video.webm", "events.jsonl", "result.json", "run.log", "manifest.json"] {
+        assert!(take.join(f).is_file(), "{f} is in the take");
+    }
+    let manifest: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(take.join("manifest.json")).unwrap()).unwrap();
+    assert_eq!((manifest["frames"].as_u64(), manifest["overlay"].as_str(), manifest["size"].as_str()), (Some(281), Some("keys"), Some("1280x720")));
+    // the same arguments of the program as outside, with the paths of the container
+    assert_eq!(
+        logged(&s, "args"),
+        ["--record /out/video.webm --size 1280x720 --result /out/result.json --events /out/events.jsonl --events-content --view open:A.md --keys pace:step=1|open:/fixtures/f.txt|wait:1 --record-limit 90 --overlay keys --vault /vault"]
+    );
+    let fence_line = logged(&s, "ui-env").into_iter().find(|l| l.starts_with("run ")).expect("the run");
+    let words: Vec<&str> = fence_line.split(' ').collect();
+    let after = |flag: &str| words.iter().position(|w| *w == flag).map(|i| words[i + 1]).unwrap_or_else(|| panic!("{flag} in {fence_line}"));
+    assert_eq!(after("--out"), take.to_str().unwrap(), "only the take's folder is the output");
+    assert_eq!(after("--shale"), s.shale.to_str().unwrap());
+    assert!(fence_line.contains("--stacks mail caldav"), "{fence_line}");
+    assert!(fence_line.contains("--env FIX=/fixtures/x") && fence_line.contains("--env PATH=/fixtures/bin:/usr/bin:/bin:/usr/local/bin"), "{fence_line}");
+    assert!(fence_line.contains("--env SHALE_FAKE_NOW=2026-11-16T08:30:00") && fence_line.contains("--env TZ=UTC"), "{fence_line}");
+    assert!(words.iter().any(|w| w.ends_with(":/fixtures")), "the copy of the fixtures is mounted: {fence_line}");
+    // the vault is a copy outside the repository, never the fixture itself
+    let vault = after("--vault");
+    assert!(vault.ends_with("/v") && !Path::new(vault).starts_with(s.dir.join("repo")), "{vault}");
+    assert!(logged(&s, "prog").is_empty(), "the program of this computer did not run: {}", s.log());
+}
+
+// spec: DEV-173
+#[test]
+fn dev_173_a_fenced_take_that_fails_keeps_what_a_failed_take_keeps() {
+    let s = Setup::new("fence-fail");
+    let fence = fake_fence(&s);
+    let fixtures = [("v/A.md", "# A\n"), ("f.txt", "x")];
+    let out = run_repo(&s, FENCED, &fixtures, &[], &[("SHALE_GUIDE_VIDEO_UI_ENV", fence.to_str().unwrap()), ("FAKE_MODE", "fail")]);
+    assert_eq!(out.status.code(), Some(1));
+    let take = PathBuf::from(stdout_lines(&out).remove(0));
+    for kept in ["result.json", "run.log", "video-failed.png"] {
+        assert!(take.join(kept).is_file(), "{kept}");
+    }
+    assert!(!take.join("video.webm").exists() && !take.join("manifest.json").exists());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("fenced FAILED"), "{}", String::from_utf8_lossy(&out.stderr));
+}
+
+// spec: DEV-173
+#[test]
+fn dev_173_the_real_fence_script_gets_the_stack_config_and_secrets_and_the_secret_is_on_no_command_line() {
+    let s = Setup::new("fence-dry");
+    let conf = recipe("mailer", "stacks = paperless\nconfig = c.toml\nsecrets = s.txt");
+    let secret = "pw-of-the-test-stack-4711";
+    let secrets_text = format!("# test credentials of the stack only\nshale-paperless|http://localhost:18100|admin|{secret}\n");
+    let fixtures: [(&str, &str); 2] = [("c.toml", "toolbar_size = 120\n"), ("s.txt", secrets_text.as_str())];
+    let ui_env = root().join("tests/ui-env/ui-env.sh");
+    let out = run_repo(&s, &conf, &fixtures, &[], &[("SHALE_GUIDE_VIDEO_UI_ENV", ui_env.to_str().unwrap()), ("SHALE_UI_ENV_DRY_RUN", "1")]);
+    // the dry run starts nothing, so the take has no video; its log is the engine command
+    assert_eq!(out.status.code(), Some(1), "{}", String::from_utf8_lossy(&out.stderr));
+    let take = PathBuf::from(stdout_lines(&out).remove(0));
+    let command = std::fs::read_to_string(take.join("run.log")).unwrap();
+    let lines: Vec<&str> = command.lines().collect();
+    let repo_fixtures = s.dir.join("repo").canonicalize().unwrap().join("docs/screenshots/fixtures");
+    for want in [
+        "shale-ui-net".to_string(),
+        "UI_ENV_FORWARD=18100=paperless:8000".to_string(),
+        "SHALE_KEEP_CONFIG=1".to_string(),
+        format!("{}:/seed/config.toml:ro", repo_fixtures.join("c.toml").display()),
+        format!("{}:/seed/secrets:ro", repo_fixtures.join("s.txt").display()),
+        format!("{}:/out:rw", take.display()),
+        "--read-only".to_string(),
+        "/out/video.webm".to_string(),
+        "--events-content".to_string(),
+    ] {
+        assert!(lines.contains(&want.as_str()), "{want} in {command}");
+    }
+    let setup = lines.iter().find(|l| l.contains("exec \"$@\"")).expect("the setup script");
+    assert!(setup.contains("/usr/local/bin/seed-secrets /seed/secrets") && setup.find("seed-secrets").unwrap() < setup.find("exec \"$@\"").unwrap(), "{setup}");
+    let all = format!("{command}{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    assert!(!all.contains(secret), "the value is on no command line, in no log and not on the screen");
+}
+
+// spec: DEV-173
+#[test]
+fn dev_173_a_recipe_that_asks_for_something_that_is_not_there_is_refused_before_any_take() {
+    let fixtures = [("c.toml", "x = 1\n"), ("s.txt", "a|b|c|d\n"), ("bad.txt", "# fine\n\na|b|c|d\na|b|topsecretvalue\n")];
+    let cases: [(&str, &str); 9] = [
+        ("fence = no", "fence = no is not known"),
+        ("stacks = mail nonesuch", "nonesuch is not a known stack"),
+        ("config = missing.toml", "there is no file docs/screenshots/fixtures/missing.toml"),
+        ("config = ../vault/x.toml", "not a file below docs/screenshots/fixtures/"),
+        ("config = /etc/passwd", "not a file below docs/screenshots/fixtures/"),
+        ("secrets = s.txt", "secrets needs the fence"),
+        ("secrets = bad.txt\nfence = yes", "line 4 of"),
+        ("secrets = nope.txt\nfence = yes", "there is no file docs/screenshots/fixtures/nope.txt"),
+        ("addons = La.Tex", "is no add-on id"),
+    ];
+    for (n, &(key, message)) in cases.iter().enumerate() {
+        let s = Setup::new(&format!("refuse-{n}"));
+        let fence = fake_fence(&s);
+        let conf = format!("{}{}", recipe("good", ""), recipe("bad", key));
+        let out = run_repo(&s, &conf, &fixtures, &[], &[("SHALE_GUIDE_VIDEO_UI_ENV", fence.to_str().unwrap())]);
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(1), "{key}: {err}");
+        assert!(err.contains("[bad]") && err.contains(message), "{key}: {err}");
+        assert!(!err.contains("topsecretvalue"), "a value is never printed: {err}");
+        assert!(stdout_lines(&out).is_empty() && logged(&s, "args").is_empty(), "{key}: no take is made");
+        assert!(std::fs::read_dir(s.dir.join("review")).map_or(true, |mut d| d.next().is_none()), "{key}: no folder of a take");
+    }
+    // a missing fence script is told, not a failed take
+    let s = Setup::new("refuse-no-fence");
+    let none = s.dir.join("none.sh");
+    let out = run_repo(&s, &recipe("a", "fence = yes"), &fixtures, &[], &[("SHALE_GUIDE_VIDEO_UI_ENV", none.to_str().unwrap())]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("the fence script") && stdout_lines(&out).is_empty());
+}
+
+// spec: DEV-173
+#[test]
+fn dev_173_a_recipe_without_the_new_keys_is_recorded_as_before_and_a_config_is_the_profiles_settings_file() {
+    let s = Setup::new("plain-host");
+    let fence = fake_fence(&s);
+    let out = run_repo(&s, &recipe("plain", ""), &[], &[], &[("SHALE_GUIDE_VIDEO_UI_ENV", fence.to_str().unwrap())]);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let take = stdout_lines(&out).remove(0);
+    assert_eq!(logged(&s, "args"), [format!("--record {take}/video.webm --size 1920x1080 --result {take}/result.json --events {take}/events.jsonl --events-content --keys wait:1")]);
+    assert!(logged(&s, "ui-env").is_empty(), "the fence is not asked: {}", s.log());
+    assert_eq!(logged(&s, "config"), ["keep=no mode=none text="], "no settings file, as before");
+    let prog = &logged(&s, "prog")[0];
+    assert!(prog.starts_with(&format!("{} [", s.shale.display())), "the program is the one of SHALE: {prog}");
+    // a `config` is the settings file of the fresh profile, owner-only, and the run keeps it
+    let s = Setup::new("config-host");
+    let settings = "[keybindings]\n\"capture.open\" = [\"Ctrl+Alt+C\"]\n";
+    let out = run_repo(&s, &recipe("c", "config = k.toml"), &[("k.toml", settings)], &[], &[]);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(logged(&s, "config"), ["keep=1 mode=600 text=[keybindings]~\"capture.open\" = [\"Ctrl+Alt+C\"]~"]);
+}
+
+// spec: DEV-145, DEV-173
+#[test]
+fn dev_173_every_recipe_is_recorded_when_the_program_reads_its_standard_input() {
+    let s = Setup::new("all-recipes");
+    let fence = fake_fence(&s);
+    let conf = format!("{}{}{}", recipe("one", ""), recipe("two", "fence = yes"), recipe("three", ""));
+    let out = run_repo(&s, &conf, &[], &[], &[("SHALE_GUIDE_VIDEO_UI_ENV", fence.to_str().unwrap())]);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(stdout_lines(&out).len(), 3, "{}", String::from_utf8_lossy(&out.stderr));
+}
+
+// spec: DEV-174
+#[test]
+fn dev_174_a_take_on_this_computer_runs_a_program_folder_with_exactly_the_named_add_ons_and_switches_them_on() {
+    let s = Setup::new("addons-host");
+    let helpers = addons_folder(&s, &["latex", "typst", "other"]);
+    let envs = [("SHALE_ADDONS_DIR", helpers.to_str().unwrap())];
+    let out = run_repo(&s, &recipe("a", "addons = latex typst\nconfig = k.toml"), &[("k.toml", "theme = 1\n")], &[], &envs);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let prog = logged(&s, "prog").remove(0);
+    let path = prog.split_once(" [").unwrap().0;
+    assert!(path.ends_with("/program-a/shale"), "{path}");
+    let found = listing_of(&prog);
+    let want = std::collections::BTreeSet::from(["shale", "shale-source-latex", "shale-source-latex.toml", "shale-source-latex.sets", "shale-source-typst", "shale-source-typst.toml"]);
+    assert_eq!(found, want, "the program and exactly the named add-ons, with their manifests and data folders");
+    assert!(!Path::new(path).exists(), "the folder is gone after the take");
+    // a script run does not switch on what ships switched on: the list is written, in front of the recipe's own settings
+    assert_eq!(logged(&s, "config"), ["keep=1 mode=600 text=enabled_addons = [\"latex\", \"typst\"]~theme = 1~"]);
+    // without SHALE_ADDONS_DIR the helpers are those beside the program
+    let s = Setup::new("addons-beside");
+    for id in ["latex", "typst"] {
+        executable(&s.dir.join(format!("shale-source-{id}")), "#!/bin/sh\n");
+        std::fs::write(s.dir.join(format!("shale-source-{id}.toml")), "").unwrap();
+    }
+    let out = run_repo(&s, &recipe("a", "addons = typst"), &[], &[], &[]);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let prog = logged(&s, "prog").remove(0);
+    assert_eq!(listing_of(&prog), std::collections::BTreeSet::from(["shale", "shale-source-typst", "shale-source-typst.toml"]), "{prog}");
+}
+
+// spec: DEV-174
+#[test]
+fn dev_174_a_missing_helper_names_the_package_and_a_config_with_its_own_list_is_refused_before_any_take() {
+    let s = Setup::new("addons-missing");
+    let helpers = addons_folder(&s, &["latex"]);
+    let envs = [("SHALE_ADDONS_DIR", helpers.to_str().unwrap())];
+    let out = run_repo(&s, &recipe("a", "addons = latex typst"), &[], &[], &envs);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{err}");
+    assert!(err.contains("[a]") && err.contains("cargo build -p shale-addon-typst") && !err.contains("shale-addon-latex"), "{err}");
+    assert!(stdout_lines(&out).is_empty() && s.log().is_empty(), "no take is made");
+    // a recipe that names no add-on is recorded, whatever the other ones need
+    let conf = format!("{}{}", recipe("plain", ""), recipe("a", "addons = latex typst"));
+    let only = run_repo(&s, &conf, &[], &["plain"], &envs);
+    assert!(only.status.success(), "{}", String::from_utf8_lossy(&only.stderr));
+    assert_eq!(stdout_lines(&only).len(), 1);
+    // the add-ons are switched on by the key: a settings file that does it as well would name the list twice
+    let out = run_repo(&s, &recipe("b", "addons = latex\nconfig = k.toml"), &[("k.toml", "theme = 1\nenabled_addons = [\"zammad\"]\n")], &[], &envs);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("names enabled_addons itself"), "{}", String::from_utf8_lossy(&out.stderr));
+}
+
+// spec: DEV-174
+#[test]
+fn dev_174_in_the_fence_each_named_helper_is_mounted_read_only_next_to_the_program_and_nothing_else() {
+    let s = Setup::new("addons-fence");
+    let fence = fake_fence(&s);
+    let helpers = addons_folder(&s, &["latex", "typst", "other"]);
+    let envs = [("SHALE_GUIDE_VIDEO_UI_ENV", fence.to_str().unwrap()), ("SHALE_ADDONS_DIR", helpers.to_str().unwrap())];
+    let out = run_repo(&s, &recipe("a", "fence = yes\naddons = latex"), &[], &[], &envs);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let line = logged(&s, "ui-env").into_iter().find(|l| l.starts_with("run ")).unwrap();
+    let mounts: Vec<&str> = line.split(" --mount ").skip(1).map(|m| m.split(' ').next().unwrap()).collect();
+    let mut want: Vec<String> = ["shale-source-latex", "shale-source-latex.toml", "shale-source-latex.sets"].iter().map(|f| format!("{}/{f}:/usr/local/bin/{f}:ro", helpers.display())).collect();
+    let mut have: Vec<String> = mounts.iter().map(|m| m.to_string()).collect();
+    want.sort();
+    have.sort();
+    assert_eq!(have, want, "{line}");
+    assert!(!line.contains("typst") && !line.contains("other"), "{line}");
+    assert_eq!(logged(&s, "fence-config"), ["enabled_addons = [\"latex\"]~"]);
+    assert!(logged(&s, "prog").is_empty(), "the program of this computer did not run");
+}
+
+// spec: DEV-173, DEV-174, DEV-146
+#[test]
+fn dev_173_promotion_refuses_a_recipe_that_needs_the_fence_or_add_ons() {
+    let (dir, repo) = promote_setup("fence");
+    let before = std::fs::read_to_string(repo.join("docs/screenshots/clips.conf")).unwrap();
+    std::fs::write(repo.join("docs/screenshots/videos.conf"), "[calm]\nsize = 1280x720\nsteps = wait:1\nstacks = mail\naddons = latex\n\n[plain]\nsize = 1280x720\nsteps = wait:1\n").unwrap();
+    let take = make_take(&dir, 100, "calm", "1280x720");
+    let out = promote(&repo, &take, "calm-clip", "Editor");
+    assert_eq!(out.status.code(), Some(1));
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("[calm] uses stacks,addons") && err.contains("regen-clips.sh"), "{err}");
+    assert!(!repo.join("docs/userguide/z_media/clips/calm-clip.webm").exists());
+    assert_eq!(std::fs::read_to_string(repo.join("docs/screenshots/clips.conf")).unwrap(), before);
+    // a recipe without them is promoted as before
+    let take = make_take(&dir, 100, "plain", "1280x720");
+    assert!(promote(&repo, &take, "plain-clip", "Editor").status.success());
 }
