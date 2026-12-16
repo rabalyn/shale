@@ -73,19 +73,24 @@ impl GroupWatch {
     }
 }
 
-/// The job: every note of the batch read, changed and written once, while the tree lock keeps a sync out.
+/// The job: every note of the batch read, changed and written once, while the tree lock keeps a sync out. A note is replaced only if it still holds
+/// the bytes that were read (`vault::replace_note_file`): another program that saved it in between is kept, and the note is read again (#1430).
 fn run_batch(root: &Path, tree: &TreeLock, batch: &Batch) -> Result<update::Done, String> {
     let Some(_held) = tree.hold_for(TREE_WAIT) else { return Err("the sync was still changing files".to_string()) };
-    // a note in another encoding is read and written back in it, as everywhere (EDIT-315)
-    let sets = std::cell::RefCell::new(std::collections::HashMap::new());
+    // a note in another encoding is read and written back in it, as everywhere (EDIT-315); the bytes that were read are what the write checks against
+    let reads = std::cell::RefCell::new(std::collections::HashMap::new());
     let mut read = |rel: &Path| {
-        let (text, set) = crate::vault::read_note_file(&root.join(rel)).map_err(|e| e.to_string())?;
-        sets.borrow_mut().insert(rel.to_path_buf(), set);
-        Ok(text)
+        let note = crate::vault::read_note_bytes(&root.join(rel)).map_err(|e| e.to_string())?;
+        reads.borrow_mut().insert(rel.to_path_buf(), (note.bytes, note.charset));
+        Ok(note.text)
     };
     let mut write = |rel: &Path, text: &str| {
-        let set = sets.borrow().get(rel).copied().flatten();
-        crate::vault::abs_checked_in(root, rel).and_then(|abs| crate::vault::write_note_file(root, &abs, text, set)).map_err(|e| e.to_string())
+        let reads = reads.borrow();
+        let (bytes, set) = reads.get(rel).ok_or_else(|| "the note was not read".to_string())?;
+        match crate::vault::replace_note_file(root, rel, bytes, text, *set).map_err(|e| e.to_string())? {
+            crate::vault::NoteWrite::Written => Ok(update::Wrote::Done),
+            crate::vault::NoteWrite::Changed => Ok(update::Wrote::Changed),
+        }
     };
     Ok(update::run(&batch.plans, &batch.date, &batch.words, &mut read, &mut write))
 }
@@ -208,3 +213,6 @@ impl ShaleApp {
         }
     }
 }
+
+#[cfg(test)]
+mod race_tests;

@@ -50,7 +50,9 @@ pub(super) fn cut_off(tag: &str) -> (Env, PathBuf, PathBuf) {
     (env, remote, b)
 }
 
-/// [`diverge`] without a conflict, then the merge cut off before its commit: every file merged cleanly (staged), none has markers.
+/// [`diverge`] without a conflict, then the merge cut off before its commit: every file merged cleanly (staged), none has markers. Only the fault tests
+/// use it, and they are Unix only.
+#[cfg(unix)]
 pub(super) fn cut_off_clean(tag: &str) -> (Env, PathBuf, PathBuf, String) {
     let (env, remote, b, ours, theirs) = diverge(tag, false);
     assert!(start_merge(&env, &b, &ours, &theirs, &[]), "the merge has no conflict");

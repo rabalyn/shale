@@ -53,6 +53,8 @@ pub enum Step {
     Truncate,
     /// each look at a note that was emptied in place, whether it reads empty yet (`Fault::Run`: the file system shows the old text again)
     EmptyCheck,
+    /// a wait of the read before a folder is moved, for a name that is listed and not found (`Fault::Run`: it shows up now)
+    SettleWait,
     /// the read of one recent file below a folder before the folder is renamed (#1424)
     SettleRead,
     /// the question, asked once per folder before a new file is made, whether its file system has a rename that never replaces or a hard link
