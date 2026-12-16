@@ -13,8 +13,6 @@ const TYPE: &str = "[!group]";
 pub struct Item {
     /// the bytes of the line, without its line break
     pub line: Range<usize>,
-    /// the line up to its content: `> - `
-    pub prefix: String,
     /// the target of the person's link as written (`Anna` of `[[Anna|A.]]`)
     pub target: String,
     /// the bytes of the whole link, `[[Anna|A.]]`
@@ -94,7 +92,7 @@ pub fn find(text: &str) -> Vec<Block> {
                 if let Some(b) = bullet {
                     let prefix_len = c_at + b.len();
                     if let Some(link) = first_link(&l[prefix_len..]) {
-                        block.items.push(Item { line: s..s + l.len(), prefix: l[..prefix_len].to_string(), target: link.target, link: s + prefix_len + link.range.start..s + prefix_len + link.range.end });
+                        block.items.push(Item { line: s..s + l.len(), target: link.target, link: s + prefix_len + link.range.start..s + prefix_len + link.range.end });
                     }
                 }
             }
