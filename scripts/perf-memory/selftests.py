@@ -1055,6 +1055,7 @@ def point_ids_with_a_suffix_sort_after_their_number():
 
 
 import selftests_acct  # noqa: E402,F401  (part C: its tests register themselves)
+import selftests_last  # noqa: E402,F401  (the last workloads: their tests register themselves)
 
 
 def run_all():

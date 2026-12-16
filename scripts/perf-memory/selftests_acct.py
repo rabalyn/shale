@@ -487,7 +487,7 @@ def a_restart_needs_the_account_to_be_there_and_says_when_the_first_sync_was_cut
         acctrun, env = acct_env(tmp)
         index = os.path.join(env.profile, "data", "shale", "mail", "index.sqlite")
         make_mail_index(index, 100)
-        env.expect, env.keep = {"sign": "mail-index", "count": 100}, {"cut_off": True}
+        env.expect, env.keep, env.plan = {"sign": "mail-index", "count": 100}, {"cut_off": True}, {"workload": "none"}
         env.win = type("W", (), {"xr": lambda *a, **k: None, "screenshot": lambda *a, **k: None})()
         acctrun.wait_window = lambda e: None
         acctrun.settle = lambda e, since=None: {"state": "settled", "values": {"total_kb": 1, "kinds_kb": {"shale": 1}}}
@@ -870,7 +870,7 @@ def the_workloads_are_built_from_the_state_file_the_keys_and_the_wheel_and_nothi
         book = os.path.join(env.profile, "data", "shale", "addons", "matrix")
         launched = []
 
-        def fake_launch(e, first, args, sampled=True):
+        def fake_launch(e, first, args, sampled=True, extra=()):
             launched.append((first, args, sampled))
             e.fence = Fx(0)
 
@@ -885,7 +885,7 @@ def the_workloads_are_built_from_the_state_file_the_keys_and_the_wheel_and_nothi
             write(book, "accounts.json", '[{"user_id": "@anna:shale.test"}]')
             acctrun.cli_signin(env)
             assert launched[-1] == (True, ["matrix-signin", "--legacy", "https://matrix.shale.test:19458"], False) and env.fence.stopped
-            acctrun.launch = lambda e, first, args, sampled=True: setattr(e, "fence", Fx(1))
+            acctrun.launch = lambda e, first, args, sampled=True, extra=(): setattr(e, "fence", Fx(1))
             try:
                 acctrun.cli_signin(env)
                 raise AssertionError("exit 1")
@@ -895,7 +895,9 @@ def the_workloads_are_built_from_the_state_file_the_keys_and_the_wheel_and_nothi
             acctrun.launch = real_launch
         sent = []
         env.win = type("W", (), {"xr": lambda self, lines, *a, **k: sent.append(lines)})()
-        acctrun.scroll_feed(env)()
+        import forgeview
+
+        forgeview.FeedScroll(env).round(0, [])
         assert sent == [[f"0 M {env.acct['feed_pointer']}", f"200 W d {env.acct['feed_wheel_clicks']}"]]
         env.p, env.copy = {**env.p, "kind": "zammad"}, seeded("zammad", tmp, tickets_made_here=0)
         write(os.path.join(env.copy["dir"], ".work"), "tokens.env", "AGENT_TOKEN=t-1234\n")

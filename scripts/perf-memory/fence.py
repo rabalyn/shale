@@ -86,13 +86,14 @@ class Fence:
 
     def __init__(self, ui_env, podman, run, token, profile_dir, popen=subprocess.Popen):
         self.ui_env, self.podman, self.run, self.token, self.profile_dir, self.popen = ui_env, podman, run, token, profile_dir, popen
-        self.name, self.proc, self.info = container_name(token), None, None
+        self.name, self.proc, self.info, self.log_path = container_name(token), None, None, None
 
     def command(self, options, shale_args):
         return [self.ui_env, "run", "--name", self.name, "--label", f"{LABEL}={self.token}", "--profile", self.profile_dir, *options, "--", *shale_args]
 
     def start(self, options, shale_args, env, log_path):
         """Starts `ui-env.sh run` (a child of the harness, in a session of its own); its output goes to a log in the run folder."""
+        self.log_path = log_path
         log = open(log_path, "ab")
         self.proc = self.popen(self.command(options, shale_args), env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
         log.close()

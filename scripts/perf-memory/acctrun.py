@@ -24,6 +24,7 @@ import time
 import accounts
 import drivers
 import fence
+import forgeview
 import memdata
 import memsample
 import runenv
@@ -50,6 +51,7 @@ class AEnv(runone.Env):
         self.first_run = spec["run_no"] <= self.p.get("first_runs", self.p["runs"])
         self.keep = spec.get("keep") or {}
         self.expect = {}
+        self.forge_place = None
 
 
 # ---------------------------------------------------------------- the run folder
@@ -123,13 +125,13 @@ def harness_env():
 # ---------------------------------------------------------------- starting and sampling
 
 
-def launch(env, first, args, sampled=True):
-    """Starts the container, proves it, finds Shale in it and, when `sampled`, starts the sampler on it (a root of the second form of proof)."""
+def launch(env, first, args, sampled=True, extra=()):
+    """Starts the container, proves it, finds Shale in it and, when `sampled`, starts the sampler on it (a root of the second form of proof). `extra`: more options of `ui-env.sh run`."""
     token = env.spec["token"] + ("" if sampled else "-prep")
     env.fence = fence.Fence(env.spec["ui_env"], env.podman, env.run, token, env.profile, env.spec.get("popen") or subprocess.Popen)
     env.fences.append(env.fence)
     shale_args = ["sh", "-c", f"sleep {env.acct['cli_pre_s']}; exec shale {shlex.join(args)}"] if env.plan["cli"] else args
-    env.fence.start(options(env, first), shale_args, harness_env(), os.path.join(env.dir, f"ui-env-{token[-4:]}.log"))
+    env.fence.start(options(env, first) + list(extra), shale_args, harness_env(), os.path.join(env.dir, f"ui-env-{token[-4:]}.log"))
     env.reg.add(env.fence.proc, "infra")
     env.fence.wait_running(env.g["start_timeout_s"])
     pid = env.fence.wait_shale(env.fs, env.g["start_timeout_s"], poll_s=0.1 if env.plan["cli"] else 0.5)
@@ -199,67 +201,44 @@ def wait_chat_entry(env):
     raise RuntimeError(f"the window did not write the chat account into the settings within {env.acct['signin_timeout_s']} s after its start")
 
 
-def drive_forge(env):
-    """Forge: the helper fetches only when a list is shown. The tab `{"view": "forge"}` is restored (a ForgeRef is not saved: src/vault_state.rs `SavedTab` has no forge field), so the
-    clicks of `[accounts] forge_steps` (xrig lines, NOT VERIFIED: derived from the 1360 x 840 layout, the dry run's picture shows them) choose the repository's issue list, then
-    the wheel is turned in `forge_rounds` rounds (a page of a list is 30 items, `VIEW_PAGE` of crates/shale-addon-forge/src/page.rs; the list asks the next page when its end is in
-    view, src/forge/list.rs). What is loaded is not readable on disk: the record says how many requests of the list the server's log showed (`requests_seen`)."""
-    a = env.acct
-    env.win.xr(a["forge_steps"], 1, wait=env.g["start_timeout_s"])
-    runone.shot(env, "forge-list")
-    left = [a["forge_rounds"]]
-
-    def step():
-        if left[0] > 0:
-            left[0] -= 1
-            env.win.xr([f"0 M {a['feed_pointer']}", f"200 W d {a['feed_wheel_clicks']}"], 1, wait=60, focus=False)
-
-    return step
-
-
-def scroll_feed(env):
-    """Mastodon: Shale loads what is scrolled to. The Feeds tab is restored from the vault's state file (no keys to open it); the pointer is moved into the feed and the
-    wheel is turned down in rounds (xrig `M`, `W`), until the post index has the posts of the seeding, or has not grown for `feed_stall_rounds` rounds."""
-    a = env.acct
-
-    def step():
-        env.win.xr([f"0 M {a['feed_pointer']}", f"200 W d {a['feed_wheel_clicks']}"], 1, wait=60, focus=False)
-
-    return step
-
-
 def data_dir(env):
     return os.path.join(env.profile, "data")
 
 
-def sync_loop(env, watch, step=None):
-    """Polls the sign of the kind about every `sync_poll_s` until it says done; `LongerThan` at the stop time; `RuntimeError` when it is stuck."""
+def observe(env, watch, expect, kind, since):
+    """One look at the sign of one kind: feeds `watch` with the processor time of the tree, the store and the count, reads the server's log for a kind that has no store and
+    returns the distinct pages of the list requests seen (the record gets the number of requests, of pages and the last page)."""
+    rows = env.sampler.rows_since()
+    cpu_s = (rows[-1]["cpu"] / memsample.CLK) if rows else 0.0
+    count = syncwatch.read_count(expect, data_dir(env), env.vault)
+    counted = expect["sign"] in syncwatch.SQL or expect["sign"] in ("notes", "cli-notes", "server-log")
+    watch.feed(env.sampler.run_time(), cpu_s, 0 if counted else syncwatch.growth(kind, data_dir(env), env.vault), count)
+    pages = []
+    if expect["sign"] == "server-log":
+        hits, pages = syncwatch.log_seen(env.run, env.podman, expect["project"], expect["service"], since, expect["patterns"], expect.get("pages_of"))
+        watch.proof = all(n >= 1 for n in hits.values())
+        d = env.rec["durations"]
+        d["requests_seen"] = sum(hits.values())
+        if expect.get("pages_of"):
+            d["pages_seen"], d["last_page"] = len(pages), max(pages, default=0)
+    return count, pages
+
+
+def sync_loop(env, watch, step=None, since=None):
+    """Polls the sign of the kind about every `sync_poll_s` until it says done (and the scrolling `step`, when there is one, has ended); `LongerThan` at the stop time;
+    `RuntimeError` when it is stuck. `since`: the time from which the server's log counts (before the click that opens a list)."""
     a, end = env.acct, time.monotonic() + env.cfg["run"]["stop_s"]
-    counted = env.expect["sign"] in syncwatch.SQL or env.expect["sign"] in ("notes", "cli-notes", "server-log")
-    since = time.time()
-    flat, best = 0, -1
+    since = since or time.time()
     while True:
         tick(env)
-        rows = env.sampler.rows_since()
-        cpu_s = (rows[-1]["cpu"] / memsample.CLK) if rows else 0.0
-        count = syncwatch.read_count(env.expect, data_dir(env), env.vault)
-        nbytes = 0 if counted else syncwatch.growth(env.p["kind"], data_dir(env), env.vault)
-        watch.feed(env.sampler.run_time(), cpu_s, nbytes, count)
-        if env.expect["sign"] == "server-log":
-            hits = syncwatch.log_hits(env.run, env.podman, env.expect["project"], env.expect["service"], since, env.expect["patterns"])
-            watch.proof = all(n >= 1 for n in hits.values())
-            env.rec["durations"]["requests_seen"] = sum(hits.values())
+        count, pages = observe(env, watch, env.expect, env.p["kind"], since)
         state = watch.state()
         if state == "nothing":
             raise RuntimeError(f"the server's log showed none of the requests of the add-on within {a['proof_wait_min']} min (seen: {env.rec['durations'].get('requests_seen', 0)}): nothing was fetched, so this run measured nothing")
-        if state == "done":
+        if state == "done" and (step is None or step.finished):
             return
         if step:
-            step()
-            flat = flat + 1 if (count or 0) <= best else 0
-            best = max(best, count or 0)
-            if flat >= a["feed_stall_rounds"]:
-                raise RuntimeError(f"the first sync stopped at {count} of {env.expect['count']}: the feed did not grow for {flat} rounds of scrolling")
+            step.round(count, pages)
         if state == "stuck":
             raise RuntimeError(f"the first sync stopped at {watch.count} of {env.expect['count']}: nothing was added for {watch.stuck_s} s")
         if time.monotonic() > end:
@@ -269,20 +248,26 @@ def sync_loop(env, watch, step=None):
         time.sleep(a["sync_poll_s"])
 
 
-def first_sync(env):
-    """A first sync until its end, then settling; the peak of the sync and the time it took are in the record."""
+FORGE_NOTE = ("Forge: the Forges section of the sidebar and the issue list of the FIRST followed repository (a click on its Issues row, whose place an unsampled start of Shale in script mode printed) "
+              "scrolled with the wheel until no new page was asked for `forge_stall_rounds` rounds; the forge cache is in memory only, so a restart opens and scrolls the list the same way "
+              "(a restart that only showed the sidebar would measure an empty cache); `pages_seen` of the record is how many pages of the list the server's log shows")
+
+
+def first_sync(env, names=("first-sync", "after-sync")):
+    """A first sync until its end, then settling; the peak of the sync and the time it took are in the record. A forge start (first sync or restart) opens its list and scrolls it."""
     rec, a = env.rec, env.acct
     wait_window(env)
     env.first = {"state": "none", "values": None}
     watch = syncwatch.Watch(env.expect, a["quiet_min"] * 60, env.cfg["sampler"]["settle_cpu_low_cores"], stuck_s=a["stuck_min"] * 60, proof_wait_s=a["proof_wait_min"] * 60)
     runone.shot(env, "start")
-    step = None
+    since, step = time.time() - 1, None
     if env.plan["workload"] == "forge":
-        step = drive_forge(env)
+        step = forgeview.ForgeScroll(env, env.forge_place)
+        runone.shot(env, "forge-list")
     if env.plan["workload"] == "scroll":
-        step = scroll_feed(env)
+        step = forgeview.FeedScroll(env)
     t0 = env.sampler.run_time()
-    sync_loop(env, watch, step)
+    sync_loop(env, watch, step, since)
     t1 = env.sampler.run_time()
     rec["durations"]["sync_s"] = round(t1 - t0, 1)
     if watch.reached() is not None:
@@ -292,7 +277,7 @@ def first_sync(env):
     require_helper(env)
     rows = env.sampler.rows_since(t0)
     after = settle(env, since=t1)
-    rec["phases"] = {"first-sync": {"peak": memsample.peak_of(rows)}, "after-sync": runone.phase_record(after, env.sampler.rows_since(t1))}
+    rec["phases"] = {names[0]: {"peak": memsample.peak_of(rows)}, names[1]: runone.phase_record(after, env.sampler.rows_since(t1))}
     env.first = after
 
 
@@ -305,7 +290,12 @@ def require_helper(env):
 
 
 def restart(env):
-    """A normal start on the kept profile: settled, and the account must still show what the first sync fetched."""
+    """A normal start on the kept profile: settled, and the account must still show what the first sync fetched. The forge (a cache in memory only) opens its list
+    again and scrolls it as the first sync did, and its proof is the server's log of that start."""
+    if env.plan["workload"] == "forge":
+        if env.keep.get("cut_off"):
+            env.rec["disturbances"].append("restart from a first sync that was cut off at the stop time")
+        return first_sync(env, ("restart-list", "after-list"))
     since = time.time()
     wait_window(env)
     runone.shot(env, "start")
@@ -416,6 +406,10 @@ def work(env):
     if env.plan["workload"] == "cli-signin" and env.first_run:
         cli_signin(env)  # unsampled, in the same fence and profile
         first_start = False  # the profile holds the settings file the sign-in start copied
+    if env.plan["workload"] == "forge":
+        env.rec.setdefault("notes", []).append(FORGE_NOTE)
+        env.forge_place = forgeview.locate(env, first_start, launch, ["--env", "SHALE_KEEP_CONFIG=1"])  # unsampled, same fence and profile; a start the profile has had
+        first_start = False
     launch(env, first_start, args)
     if env.plan["cli"]:
         run_command(env)
