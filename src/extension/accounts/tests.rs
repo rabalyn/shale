@@ -486,6 +486,15 @@ fn ext_105_the_host_announces_the_features_it_serves_and_the_add_on_uses_the_one
     assert!(host.negotiated().unwrap().features.is_empty());
 }
 
+// spec: EXT-192, EXT-195
+#[test]
+fn ext_192_the_host_announces_the_calendar_features_to_an_add_on_that_offers_calendars_and_to_no_other() {
+    let caldav: Manifest = toml::from_str(shale_addon_caldav::MANIFEST).unwrap();
+    assert_eq!(family_features(Some(&caldav)), ["item-versions", "item-write", "collection-discovery"]);
+    let zammad: Manifest = toml::from_str(shale_addon_zammad::MANIFEST).unwrap();
+    assert!(family_features(Some(&zammad)).is_empty() && family_features(None).is_empty());
+}
+
 // ---------------------------------------------------------------- the logins registry (EXT-194)
 
 fn login_manifest(id: &str) -> Manifest {

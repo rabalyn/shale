@@ -39,6 +39,14 @@ const MAX_ROUNDS: usize = 1000;
 /// The biggest answer of a server that the add-on may get through `http/read` (EXT-110, EXT-084).
 const MAX_ANSWER: u64 = 52_428_800;
 
+/// How the host of a call on add-on `addon` is set up, with the features `needs` beside the accounts': what a call says in its `ssp/hello`
+/// ([`Config::hello`]) is made here and nowhere else, so a test that plays the host says the same (#1454).
+pub fn call_config(addon: &str, needs: &[&'static str]) -> Config {
+    let mut config = Config::new(addon, Arc::new(|| {}));
+    config.features = accounts::FEATURES.iter().copied().chain([feature::HTTP_READ]).chain(needs.iter().copied()).map(str::to_string).collect();
+    config
+}
+
 /// Makes the launcher of an add-on's helper: the same as the window's (EXT-107).
 pub type Launch = Arc<dyn Fn(&str, PathBuf, Capabilities) -> io::Result<Box<dyn Launcher>> + Send + Sync>;
 
@@ -226,8 +234,7 @@ impl RunCall {
     fn start(&mut self, cancel: &Cancel) -> Result<&Host, String> {
         if self.host.is_none() {
             let launcher = self.launcher.take().ok_or("the add-on was ended")?;
-            let mut config = Config::new(&self.addon, Arc::new(|| {}));
-            config.features = accounts::FEATURES.iter().copied().chain([feature::HTTP_READ]).chain(self.needs.iter().copied()).map(str::to_string).collect();
+            let mut config = call_config(&self.addon, &self.needs);
             config.net = Some(Arc::clone(&self.net));
             let host = Host::new(config, launcher).map_err(|e| format!("the add-on could not be started ({e})"))?;
             host.set_accounts(HashSet::from([self.account.clone()]));
