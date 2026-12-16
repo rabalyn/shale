@@ -85,7 +85,7 @@ pub fn install(launch: fn(&Path) -> Result<(), String>) {
         return;
     }
     let _ = LAUNCH.set(launch);
-    STARTED.store(now_secs(), Ordering::SeqCst);
+    STARTED.store(crate::instance::run_started(), Ordering::SeqCst);
     let previous = panic::take_hook();
     panic::set_hook(Box::new(move |info| {
         note_place(info);
@@ -164,7 +164,7 @@ impl Crashed {
                 eprintln!("shale: the window with the reason could not be started ({why}); the report is {}", path.display());
             }
         }
-        std::process::exit(EXIT_CODE)
+        end_now(EXIT_CODE)
     }
 }
 
@@ -202,6 +202,31 @@ fn write_report(dir: &Path, message: &str) -> Crashed {
             eprintln!("shale: the report of the crash could not be written ({e}). It would have said:\n{}", report.render(false));
             Crashed { report: None }
         }
+    }
+}
+
+/// End the process **now**, with the exit code `code` and no exit handlers: stdout and stderr are flushed, then the system call that ends the process (`_exit` on Unix,
+/// `TerminateProcess` of the own process on Windows). `std::process::exit` would run the exit handlers of the C library and of every library that registered
+/// one (the graphics driver, C++ statics) in the middle of a callback of the window, while other threads still run, and those can hang or crash after the crash
+/// window is open. Shale registers no handler of its own (no `atexit`, no `Drop` of ours runs on `exit`), the lock of the single instance is the system's and goes
+/// with the process, and a socket file or a temporary folder is left behind with `exit` too: nothing is lost by ending this way.
+pub fn end_now(code: i32) -> ! {
+    use std::io::Write;
+    let _ = std::io::stdout().flush();
+    let _ = std::io::stderr().flush();
+    #[cfg(unix)]
+    // SAFETY: `_exit` only ends the process; it takes no pointer and returns never
+    unsafe {
+        libc::_exit(code)
+    }
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
+        // SAFETY: the pseudo handle of this process, ended with the code; the call does not return
+        unsafe {
+            TerminateProcess(GetCurrentProcess(), code as u32);
+        }
+        std::process::abort()
     }
 }
 

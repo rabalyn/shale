@@ -4,6 +4,9 @@
 //! [`socket`] (CLI-015), which also answers the command line (CLI-016).
 
 pub mod socket;
+mod start;
+
+pub use start::{decide, run_started, wait_for_old, who_holds, Found, Start, Step, Waited, Who};
 
 use crate::actions::remote::{failure_of, outcome_of, reply_json, Call, Event, Request};
 use crate::actions::{Failure, Outcome};
@@ -410,7 +413,7 @@ impl Outbox {
         let sent = match method {
             "shale/hello" => {
                 let vault = self.shared.vault.lock().unwrap_or_else(PoisonError::into_inner).clone();
-                return Ok(serde_json::json!({ "protocol": PROTOCOL, "version": crate::update::CURRENT, "vault": vault }));
+                return Ok(serde_json::json!({ "protocol": PROTOCOL, "version": crate::update::CURRENT, "vault": vault, "pid": std::process::id(), "started": run_started() }));
             }
             "actions/list" => return Ok(actions_list()),
             "tasks/list" => {
@@ -462,6 +465,9 @@ pub struct Running {
     pub version: String,
     /// the vault the window has open
     pub vault: Option<PathBuf>,
+    /// the process id of that Shale and the start of its run (seconds since 1970): a Shale from before them leaves both out
+    pub pid: Option<u32>,
+    pub started: Option<u64>,
 }
 
 /// Ask the Shale of `dir` who it is.
@@ -470,7 +476,13 @@ pub fn hello(dir: &Path) -> Result<Running, CallError> {
     let (Some(protocol), Some(version)) = (v.get("protocol").and_then(serde_json::Value::as_u64), v.get("version").and_then(serde_json::Value::as_str)) else {
         return Err(CallError::Failed("the answer of Shale is not understood".into()));
     };
-    Ok(Running { protocol: u32::try_from(protocol).unwrap_or(u32::MAX), version: version.to_string(), vault: v.get("vault").and_then(serde_json::Value::as_str).map(PathBuf::from) })
+    Ok(Running {
+        protocol: u32::try_from(protocol).unwrap_or(u32::MAX),
+        version: version.to_string(),
+        vault: v.get("vault").and_then(serde_json::Value::as_str).map(PathBuf::from),
+        pid: v.get("pid").and_then(serde_json::Value::as_u64).and_then(|p| u32::try_from(p).ok()),
+        started: v.get("started").and_then(serde_json::Value::as_u64),
+    })
 }
 
 /// Hand `paths` (made absolute here, the other Shale has another working folder) to the Shale
@@ -601,6 +613,9 @@ pub fn show_already_running() {
         }
     });
 }
+
+#[cfg(test)]
+mod start_tests;
 
 #[cfg(test)]
 mod tests {
@@ -1049,7 +1064,8 @@ mod tests {
             k.sort();
             k
         };
-        assert_eq!(keys(&c.answer().unwrap()), ["protocol", "vault", "version"]);
+        // (the process id and the start of the run: no secret, and what a start from the crash window needs to know which run it is, CRASH-007)
+        assert_eq!(keys(&c.answer().unwrap()), ["pid", "protocol", "started", "vault", "version"]);
         // a token in the parameters is not looked at, and no method answers with more than it did
         c.send(r#"{"jsonrpc":"2.0","id":2,"method":"window/open","params":{"paths":[],"token":"x"}}"#);
         assert_eq!(keys(&c.answer().unwrap()), ["ok"]);

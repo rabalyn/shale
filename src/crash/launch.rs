@@ -14,6 +14,8 @@ use std::path::{Path, PathBuf};
 pub const WINDOW_ARG: &str = "--crash-window";
 /// The option that makes the first vault open no tab (CRASH-008).
 pub const WITHOUT_TABS_ARG: &str = "--without-tabs";
+/// The option of a start from the crash window, with the start of the run that crashed: the new Shale hands nothing to a Shale that crashed (CRASH-007).
+pub const AFTER_CRASH_ARG: &str = "--after-crash";
 
 /// The report named by the arguments of a start as the crash window (exactly `--crash-window <report>`), none for any other start.
 pub fn requested(args: &[String]) -> Option<PathBuf> {
@@ -46,13 +48,17 @@ pub fn window_plan(own: &Own, report: &Path) -> Relaunch {
     Relaunch { program: own.program(), args: vec![WINDOW_ARG.into(), report.as_os_str().to_os_string()] }
 }
 
-/// How to start Shale again: the restart of an update for this kind of install, else this program with `--restarted`; `without_tabs` adds `--without-tabs`.
-pub fn restart_plan(own: &Own, kind: &InstallKind, without_tabs: bool) -> Relaunch {
+/// How to start Shale again: the restart of an update for this kind of install, else this program with `--restarted`; `crashed_started` (the start of the run that
+/// crashed, from its report) adds `--after-crash <it>`, and `without_tabs` adds `--without-tabs`.
+pub fn restart_plan(own: &Own, kind: &InstallKind, without_tabs: bool, crashed_started: Option<u64>) -> Relaunch {
     let mut plan = match (&own.appimage, relaunch_for(kind)) {
         (Some(image), _) => Relaunch { program: image.clone(), args: vec![RESTARTED.into()] },
         (None, Some(plan)) => plan,
         (None, None) => Relaunch { program: own.exe.clone(), args: vec![RESTARTED.into()] },
     };
+    if let Some(started) = crashed_started {
+        plan.args.extend([OsString::from(AFTER_CRASH_ARG), OsString::from(started.to_string())]);
+    }
     if without_tabs {
         plan.args.push(OsString::from(WITHOUT_TABS_ARG));
     }
@@ -75,8 +81,8 @@ pub fn start_window(report: &Path) -> Result<(), String> {
 }
 
 /// Start Shale again, as the button "Start again" (`without_tabs` false) or "Start without the open tabs" (true) says.
-pub fn start_again(without_tabs: bool) -> Result<(), String> {
+pub fn start_again(without_tabs: bool, crashed_started: Option<u64>) -> Result<(), String> {
     let own = Own::here();
     let kind = detect(&own.exe, &Facts::gather(&own.exe));
-    spawn(&restart_plan(&own, &kind, without_tabs), false)
+    spawn(&restart_plan(&own, &kind, without_tabs, crashed_started), false)
 }

@@ -1,4 +1,4 @@
-use super::launch::{requested, restart_plan, window_plan, Own, WINDOW_ARG, WITHOUT_TABS_ARG};
+use super::launch::{requested, restart_plan, window_plan, Own, AFTER_CRASH_ARG, WINDOW_ARG, WITHOUT_TABS_ARG};
 use super::*;
 use crate::update::install::RESTARTED;
 use crate::update::kind::InstallKind;
@@ -82,21 +82,21 @@ fn crash_007_start_again_is_the_restart_of_an_update_for_every_kind_of_install()
     let kinds =
         [InstallKind::LinuxInstalled { prefix: PathBuf::from("/opt/shale"), user_default: false }, InstallKind::LinuxPortable { dir: PathBuf::from("/opt/shale"), whole: true }, InstallKind::Windows { dir: PathBuf::from("/opt/shale") }];
     for kind in &kinds {
-        let plan = restart_plan(&own(None), kind, false);
+        let plan = restart_plan(&own(None), kind, false, None);
         assert_eq!(plan.args, vec![restarted.clone()], "{kind:?}: it waits for the old Shale to let go of the lock");
         assert!(plan.program.starts_with("/opt/shale"), "{kind:?}: {}", plan.program.display());
     }
     // a macOS bundle is started with `open`, the option after `--args`
     let bundle = InstallKind::MacApp { bundle: PathBuf::from("/Applications/Shale.app") };
-    let plan = restart_plan(&own(None), &bundle, false);
+    let plan = restart_plan(&own(None), &bundle, false, None);
     assert_eq!((plan.program, plan.args), (PathBuf::from("open"), vec![OsString::from("-n"), OsString::from("/Applications/Shale.app"), OsString::from("--args"), restarted.clone()]));
     // an install that an update never replaces (a package, a cargo build) is still started again, from the running program
     for kind in [InstallKind::PackageManaged, InstallKind::Development] {
-        let plan = restart_plan(&own(None), &kind, false);
+        let plan = restart_plan(&own(None), &kind, false, None);
         assert_eq!((plan.program, plan.args), (PathBuf::from("/opt/shale/shale"), vec![restarted.clone()]), "{kind:?}");
     }
     // from an AppImage: the AppImage
-    let plan = restart_plan(&own(Some("/home/ann/Shale.AppImage")), &InstallKind::PackageManaged, false);
+    let plan = restart_plan(&own(Some("/home/ann/Shale.AppImage")), &InstallKind::PackageManaged, false, None);
     assert_eq!((plan.program, plan.args), (PathBuf::from("/home/ann/Shale.AppImage"), vec![restarted]));
 }
 
@@ -104,8 +104,8 @@ fn crash_007_start_again_is_the_restart_of_an_update_for_every_kind_of_install()
 #[test]
 fn crash_008_the_start_without_tabs_adds_its_option_to_the_restart() {
     for kind in [InstallKind::PackageManaged, InstallKind::MacApp { bundle: PathBuf::from("/Applications/Shale.app") }] {
-        let with = restart_plan(&own(None), &kind, true);
-        let without = restart_plan(&own(None), &kind, false);
+        let with = restart_plan(&own(None), &kind, true, None);
+        let without = restart_plan(&own(None), &kind, false, None);
         assert_eq!(with.args.last(), Some(&OsString::from(WITHOUT_TABS_ARG)));
         assert_eq!(with.args[..with.args.len() - 1], without.args[..], "{kind:?}: the rest is the restart as it is");
         assert!(!without.args.contains(&OsString::from(WITHOUT_TABS_ARG)), "the plain start does not drop the tabs");
@@ -138,4 +138,25 @@ fn crash_008_the_old_tab_list_is_kept_as_a_complete_copy_before_the_tabs_are_dro
     tabs::ask_without_tabs();
     assert!(!std::thread::spawn(tabs::take_without_tabs).join().unwrap(), "another thread does not see it");
     assert!(tabs::take_without_tabs() && !tabs::take_without_tabs());
+}
+
+// spec: CRASH-007
+#[test]
+fn crash_007_a_start_from_the_crash_window_tells_which_run_crashed() {
+    let after = |kind: &InstallKind, tabs| restart_plan(&own(None), kind, tabs, Some(1_765_900_000)).args;
+    let option = [OsString::from(AFTER_CRASH_ARG), OsString::from("1765900000")];
+    assert_eq!(after(&InstallKind::PackageManaged, false), [OsString::from(RESTARTED), option[0].clone(), option[1].clone()], "it is the restart of an update with the option after it");
+    let mac = InstallKind::MacApp { bundle: PathBuf::from("/Applications/Shale.app") };
+    assert_eq!(after(&mac, true)[2..], [OsString::from("--args"), OsString::from(RESTARTED), option[0].clone(), option[1].clone(), OsString::from(WITHOUT_TABS_ARG)], "after `--args` on macOS, the option of the tabs last");
+    // without a run to name (a report that could not be read) it is the plain restart
+    assert_eq!(restart_plan(&own(None), &InstallKind::PackageManaged, false, None).args, [OsString::from(RESTARTED)]);
+}
+
+// spec: CRASH-001
+#[test]
+fn crash_001_every_end_of_a_crash_goes_through_the_one_function_that_runs_no_exit_handler() {
+    // the end itself is tried in a child process (app/crash_process_tests.rs); here only that every end of a crash goes through it
+    let module: String = include_str!("mod.rs").lines().filter(|l| !l.trim_start().starts_with("//")).collect::<Vec<_>>().join("\n");
+    assert_eq!(module.matches("process::exit").count(), 0, "no crash path calls the exit that runs handlers");
+    assert_eq!(module.matches("end_now(EXIT_CODE)").count(), 1, "one place ends a crash");
 }

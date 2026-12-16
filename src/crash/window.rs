@@ -28,7 +28,7 @@ pub enum Action {
 /// What an action does outside the window: a test gives its own.
 pub trait Outside {
     /// Start Shale again, without the open tabs when `without_tabs`.
-    fn restart(&mut self, without_tabs: bool) -> Result<(), String>;
+    fn restart(&mut self, without_tabs: bool, crashed_started: Option<u64>) -> Result<(), String>;
     /// Show the folder of the reports in the file manager.
     fn open_folder(&mut self, folder: &Path) -> Result<(), String>;
     /// Put `text` on the clipboard.
@@ -145,7 +145,7 @@ impl CrashWindow {
     pub fn apply(&mut self, action: Action, outside: &mut dyn Outside) -> bool {
         match action {
             Action::Close => true,
-            Action::StartAgain | Action::StartWithoutTabs => match outside.restart(action == Action::StartWithoutTabs) {
+            Action::StartAgain | Action::StartWithoutTabs => match outside.restart(action == Action::StartWithoutTabs, self.report.as_ref().ok().map(|r| r.started)) {
                 Ok(()) => true,
                 Err(why) => {
                     self.status = Some(tr_args("crash-restart-failed", &[("why", &why)]));
@@ -200,8 +200,8 @@ struct Real {
 }
 
 impl Outside for Real {
-    fn restart(&mut self, without_tabs: bool) -> Result<(), String> {
-        launch::start_again(without_tabs)
+    fn restart(&mut self, without_tabs: bool, crashed_started: Option<u64>) -> Result<(), String> {
+        launch::start_again(without_tabs, crashed_started)
     }
 
     fn open_folder(&mut self, folder: &Path) -> Result<(), String> {

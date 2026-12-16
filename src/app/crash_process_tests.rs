@@ -37,6 +37,7 @@ fn child() {
         "drop_panics" | "drop_blocks" => child_bad_drop(&case),
         "caught" => child_caught(),
         "stale" => child_stale(),
+        "end_now" => child_end_now(),
         "double_unbordered" => child_double(),
         #[cfg(target_os = "linux")]
         "display_gone" => child_display_gone(),
@@ -169,6 +170,30 @@ fn boom(message: &str) -> u8 {
     panic!("{message}")
 }
 
+/// An exit handler of the C library, which `std::process::exit` would run.
+#[cfg(unix)]
+extern "C" fn at_exit() {
+    say("the exit handler ran");
+}
+
+/// How the child starts the crash window: it says so and leaves its last words on stderr.
+fn last_words(report: &Path) -> Result<(), String> {
+    say(&format!("shown\t{}", report.display()));
+    eprintln!("last words");
+    Ok(())
+}
+
+/// A crash with an exit handler registered: the process ends without running it.
+fn child_end_now() {
+    crate::crash::install(last_words);
+    #[cfg(unix)]
+    // SAFETY: registers a function of this program that only prints
+    assert_eq!(unsafe { libc::atexit(at_exit) }, 0);
+    ready_and_wait(Path::new(""), Path::new(""), Path::new(""), "");
+    crate::crash::border(|| boom("the lamp broke"));
+    say("returned");
+}
+
 /// A panic that is caught at one place, then a fatal one at another: the report names the second.
 fn child_stale() {
     crate::crash::install(shown);
@@ -243,7 +268,8 @@ fn start(case: &str, dir: &Path) -> (Kid, ChildStdin, Receiver<String>) {
         .env("XDG_CONFIG_HOME", dir.join("config"))
         .env("XDG_DATA_HOME", dir.join("data"))
         .env("XDG_CACHE_HOME", dir.join("cache"));
-    cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
+    let errors = std::fs::File::create(dir.join("stderr.txt")).unwrap();
+    cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::from(errors));
     let mut child = program::spawn(&mut cmd).expect("the child starts");
     let stdin = child.stdin.take().unwrap();
     let out = BufReader::new(child.stdout.take().unwrap());
@@ -300,6 +326,9 @@ struct Ran {
     after: BTreeMap<String, Vec<u8>>,
     shown: Option<PathBuf>,
     status: ExitStatus,
+    /// the lines the child said after it was ready, and everything it wrote to stderr
+    rest: Vec<String>,
+    stderr: String,
 }
 
 /// Start the child as `case`, let it go on once it is ready, and wait for its end.
@@ -313,12 +342,14 @@ fn run(tag: &str, case: &str) -> Ran {
     writeln!(stdin, "go").unwrap();
     stdin.flush().unwrap();
     let shown = match case {
-        "fatal" | "fatal_unwound" | "show_fails" | "drop_panics" | "drop_blocks" | "stale" => Some(PathBuf::from(line_with(&rx, "shown").split('\t').nth(1).unwrap())),
+        "fatal" | "fatal_unwound" | "show_fails" | "drop_panics" | "drop_blocks" | "stale" | "end_now" => Some(PathBuf::from(line_with(&rx, "shown").split('\t').nth(1).unwrap())),
         _ => None,
     };
     let status = kid.wait();
     let after = if ready.vault.as_os_str().is_empty() { BTreeMap::new() } else { files_of(&ready.vault) };
-    Ran { ready, before, after, shown, status }
+    let rest: Vec<String> = rx.iter().collect();
+    let stderr = std::fs::read_to_string(dir.join("stderr.txt")).unwrap_or_default();
+    Ran { ready, before, after, shown, status, rest, stderr }
 }
 
 // spec: CRASH-002
@@ -426,4 +457,16 @@ fn crash_006_a_failure_to_start_the_window_marks_the_report_for_the_next_start()
     let files = crash_report::list(&ran.ready.reports);
     assert_eq!(files.len(), 1);
     assert_eq!(crash_report::unseen(&ran.ready.reports), files, "the next start of the normal window shows the report");
+}
+
+// spec: CRASH-001
+#[cfg(unix)]
+#[test]
+fn crash_001_the_end_of_a_crash_runs_no_exit_handler_and_leaves_the_last_words_on_stderr() {
+    let ran = run("crash-process-end-now", "end_now");
+    assert_eq!(ran.status.code(), Some(crate::crash::EXIT_CODE), "the exit code is that of a panic");
+    assert!(ran.shown.is_some(), "the crash window was started before the end");
+    assert!(!ran.rest.iter().any(|l| l.contains("the exit handler ran")), "the handler of the C library did not run: {:?}", ran.rest);
+    let last = ran.stderr.lines().rev().find(|l| !l.trim().is_empty());
+    assert_eq!(last, Some("last words"), "what was written to stderr before the end is there, and nothing came after it: {}", ran.stderr);
 }

@@ -485,6 +485,8 @@ struct Cli {
     restarted: bool,
     /// `--without-tabs`: started by the crash window's "Start without the open tabs"; the first vault opens no tab (CRASH-008)
     without_tabs: bool,
+    /// `--after-crash <start of the crashed run>`: started by the crash window's "Start again"; waits for the old Shale like `--restarted`, but hands nothing to a Shale that crashed (CRASH-007)
+    after_crash: Option<u64>,
 }
 
 /// The result of reading the command line.
@@ -522,6 +524,7 @@ fn read_args(args: impl IntoIterator<Item = String>) -> Result<Parsed, String> {
         dev_content: false,
         restarted: false,
         without_tabs: false,
+        after_crash: None,
     };
     let mut args = args.into_iter();
     while let Some(opt) = args.next() {
@@ -542,6 +545,7 @@ fn read_args(args: impl IntoIterator<Item = String>) -> Result<Parsed, String> {
             }
             "--restarted" => cli.restarted = true,
             "--without-tabs" => cli.without_tabs = true,
+            "--after-crash" => cli.after_crash = Some(value()?.parse::<u64>().map_err(|_| "--after-crash needs the start of the crashed run, in seconds since 1970".to_string())?),
             "--vault" => cli.vault = Some(PathBuf::from(value()?)),
             "--view" => cli.view = Some(value()?),
             "--keys" => cli.keys = Some(value()?),
@@ -695,7 +699,7 @@ fn main() -> eframe::Result {
     }
     // the commands and helpers that never open a window (askpass, Matrix, the crash window, the command line)
     windowless_modes();
-    let Cli { screenshot, record, vault, view, keys, size, result, events, events_content, replay, overlay_keys, record_limit, dev, dev_content, restarted, without_tabs } = match parse_args(std::env::args().skip(1)) {
+    let Cli { screenshot, record, vault, view, keys, size, result, events, events_content, replay, overlay_keys, record_limit, dev, dev_content, restarted, without_tabs, after_crash } = match parse_args(std::env::args().skip(1)) {
         Parsed::Run(cli) => *cli,
         Parsed::Help => {
             println!("{USAGE}");
@@ -721,7 +725,12 @@ fn main() -> eframe::Result {
 
     // Not for screenshots: they use their own temporary folders and may run beside the real app. A script run of the UI
     // tests that asks for it (SHALE_SCRIPT_INSTANCE=1, in the fence's profile of its own) is the one exception (DEV-103).
-    let (_instance_lock, handover) = claim_instance(screenshot.is_none() || script_live::keeps_instance(true, keys.is_some()), restarted, vault.as_slice());
+    let start = match (after_crash, restarted) {
+        (Some(started), _) => instance::Start::AfterCrash { started },
+        (None, true) => instance::Start::AfterUpdate,
+        (None, false) => instance::Start::Normal,
+    };
+    let (_instance_lock, handover) = claim_instance(screenshot.is_none() || script_live::keeps_instance(true, keys.is_some()), start, vault.as_slice());
 
     // the system ending the session (logout, shutdown, kill, a closed terminal) is heard in a window run only, never in a script or picture run (DATA-026)
     let windowed = screenshot.is_none();
@@ -857,36 +866,48 @@ fn windowless_modes() {
 }
 
 /// Takes the lock of the single instance when `wanted` and starts the hand-over socket; a second start hands its folders `vault` to the running Shale and ends
-/// (DATA-015). A start after an update or a crash (`restarted`) waits for the old Shale to let go of the lock (UPD-019, CRASH-007).
-fn claim_instance(wanted: bool, restarted: bool, vault: &[PathBuf]) -> (Option<fsutil::FileLock>, Option<instance::Handover>) {
+/// (DATA-015). A start after an update waits for the old Shale to let go of the lock (UPD-019). A start from the crash window waits too, but hands nothing to the
+/// Shale that crashed, and when it does not let go says so in a window with "Try again" (CRASH-007). What each kind does is `instance::decide`.
+fn claim_instance(wanted: bool, start: instance::Start, vault: &[PathBuf]) -> (Option<fsutil::FileLock>, Option<instance::Handover>) {
+    // (before anything else of the start: the run's start time is the one a crash report and `shale/hello` tell)
+    instance::run_started();
     let mut handover = None;
-    let lock = if wanted {
-        let dir = instance::default_dir();
-        match instance::claim(&dir, if restarted { instance::RESTART_WAIT } else { instance::GRACE }) {
-            instance::Claim::Owner(lock) => {
-                instance::mark_owner();
-                match instance::listen(&dir) {
-                    Ok(h) => handover = Some(h),
-                    Err(e) => eprintln!("Shale could not open its hand-over socket ({e}); a second start cannot pass its files on."),
-                }
-                Some(lock)
-            }
-            instance::Claim::AlreadyRunning => {
-                // DATA-015: the running Shale takes the folder or file and comes forward
-                if instance::hand_over(&dir, vault) {
-                    std::process::exit(0);
-                }
-                instance::show_already_running();
-                std::process::exit(1);
-            }
-            instance::Claim::Unchecked(e) => {
-                // a broken data folder must not lock the person out of their notes
-                eprintln!("Shale could not check whether it is already running ({e}); starting anyway.");
-                None
-            }
+    if !wanted {
+        return (None, handover);
+    }
+    let dir = instance::default_dir();
+    let claim = instance::claim(&dir, start.wait());
+    let step = instance::decide(instance::Found::from(&claim), start, || match start {
+        instance::Start::AfterCrash { started } => instance::who_holds(&dir, started),
+        _ => instance::Who::Other,
+    });
+    let owned = |lock, handover: &mut Option<instance::Handover>| {
+        instance::mark_owner();
+        match instance::listen(&dir) {
+            Ok(h) => *handover = Some(h),
+            Err(e) => eprintln!("Shale could not open its hand-over socket ({e}); a second start cannot pass its files on."),
         }
-    } else {
-        None
+        Some(lock)
+    };
+    let lock = match (claim, step) {
+        (instance::Claim::Owner(lock), _) => owned(lock, &mut handover),
+        (instance::Claim::Unchecked(e), _) => {
+            // a broken data folder must not lock the person out of their notes
+            eprintln!("Shale could not check whether it is already running ({e}); starting anyway.");
+            None
+        }
+        (_, instance::Step::StillRunning(pid)) => match instance::wait_for_old(&dir, pid) {
+            instance::Waited::Got(lock) => owned(lock, &mut handover),
+            instance::Waited::Quit => std::process::exit(1),
+        },
+        (_, _) => {
+            // DATA-015: the running Shale takes the folder or file and comes forward
+            if matches!(step, instance::Step::HandOver) && instance::hand_over(&dir, vault) {
+                std::process::exit(0);
+            }
+            instance::show_already_running();
+            std::process::exit(1);
+        }
     };
     (lock, handover)
 }
@@ -1010,6 +1031,17 @@ mod tests {
         assert!(!cli(parse(&["--restarted"])).without_tabs && !cli(parse(&[])).without_tabs);
         let c = cli(parse(&["--restarted", "--without-tabs", "--vault", "/v"]));
         assert!(c.restarted && c.without_tabs && c.vault == Some(PathBuf::from("/v")));
+    }
+
+    // spec: CRASH-007
+    #[test]
+    fn crash_007_after_crash_is_an_option_with_the_start_of_the_crashed_run() {
+        assert_eq!(cli(parse(&[])).after_crash, None);
+        let c = cli(parse(&["--restarted", "--after-crash", "1765900000", "--without-tabs"]));
+        assert_eq!((c.after_crash, c.restarted, c.without_tabs), (Some(1_765_900_000), true, true));
+        for bad in [&["--after-crash"][..], &["--after-crash", "soon"], &["--after-crash", "-1"]] {
+            assert!(matches!(parse(bad), Parsed::Bad(_)), "{bad:?}");
+        }
     }
 
     // spec: UPD-019
@@ -1145,7 +1177,9 @@ mod tests {
                 record_limit: None,
                 dev: false,
                 dev_content: false,
-                restarted: false
+                restarted: false,
+                without_tabs: false,
+                after_crash: None
             }
         );
     }
@@ -1171,7 +1205,9 @@ mod tests {
                 record_limit: None,
                 dev: false,
                 dev_content: false,
-                restarted: false
+                restarted: false,
+                without_tabs: false,
+                after_crash: None
             }
         );
     }

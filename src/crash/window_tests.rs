@@ -11,14 +11,16 @@ use std::path::{Path, PathBuf};
 #[derive(Default)]
 struct Fake {
     restarts: Vec<bool>,
+    crashed_started: Vec<Option<u64>>,
     folders: Vec<PathBuf>,
     copied: Vec<String>,
     fail_restart: bool,
 }
 
 impl Outside for Fake {
-    fn restart(&mut self, without_tabs: bool) -> Result<(), String> {
+    fn restart(&mut self, without_tabs: bool, crashed_started: Option<u64>) -> Result<(), String> {
         self.restarts.push(without_tabs);
+        self.crashed_started.push(crashed_started);
         if self.fail_restart {
             Err("no program".to_string())
         } else {
@@ -115,7 +117,7 @@ fn crash_005_the_window_says_what_happened_what_was_open_the_version_the_report_
     }
 }
 
-// spec: CRASH-005
+// spec: CRASH-005, CRASH-007
 #[test]
 fn crash_005_every_button_does_what_it_says() {
     let (_tmp, dir, mut window) = window_on("crash-window-buttons", &[report(100, 130, "boom")]);
@@ -126,6 +128,7 @@ fn crash_005_every_button_does_what_it_says() {
     assert_eq!(asked, Some(Action::StartAgain));
     assert!(window.apply(asked.unwrap(), &mut fake));
     assert_eq!(fake.restarts, [false]);
+    assert_eq!(fake.crashed_started, [Some(100)], "the restart is told which run crashed: the start of its report");
     // Copy report: puts the report on the clipboard and keeps the window; it says so
     let asked = screen.click(&mut window, "Copy report");
     assert_eq!(asked, Some(Action::Copy));
