@@ -59,7 +59,7 @@
 #       runs the suites of SHALE_ENV_TESTS_SUITES (space separated, from `suites`; unset: all ten (the tag CI sets its own list, ci.yml);
 #       empty or an unknown name: `run` fails at once) and starts only the stacks they need
 #       (CalDAV for `addon_caldav::env_tests`, mail for `mail_env`, Zammad for `zammad::env_tests`, XWiki for `xwiki_env`, Paperless for `dms::env_tests`, the Samba server mounted by rclone over FUSE for `smb_fuse_env`; none for `matrix_env`, which builds the helper `shale-source-matrix` first (`cargo build -p shale-addon-matrix`, for the host's part that runs it through the broker and the sandbox, EXT-183) and runs
-#       `cargo test --locked -- --ignored matrix_env`, after `run` sourced `matrix-env.env` and `matrix-seed.env` from `/etc/shale-test/`
+#       `cargo test --locked --no-fail-fast -- --ignored matrix_env`, after `run` sourced `matrix-env.env` and `matrix-seed.env` from `/etc/shale-test/`
 #       or `~/.config/shale-test/`, CHAT-240: a run of that suite alone needs no container engine and does not take the lock of the stacks, but the machine-wide Matrix lock, #897, #921) and builds the TeX image only when a TeX suite
 #       (`tex_env`, `tex_install`, `tex_import`) runs: `cargo test -- --ignored addon_caldav::env_tests`,
 #       `… mail_env` and `… tex_env` (SHALE_TEX_ENV_REPOSITORY and SHALE_TEX_INSTALL_REPOSITORY, when set (the CI job sets them for v* tags from vars.SHALE_TEX_MIRROR, DEV-025), reach the TeX build and the tex_install test through the environment; the TeX image is built with --refresh when SHALE_ENV_TESTS_TEX_REFRESH=yes, as the weekly run of the CI job does, not tags, ADR-0021, ADR-0026, so a change of the current TeX Live shows up; `… tex_install` with SHALE_ENV_TESTS_TEX_INSTALL=yes and `… tex_import` with SHALE_ENV_TESTS_TEX_IMPORT=yes), and always takes the stacks down again; exits 1 if a stack or a test fails or no test ran
@@ -452,7 +452,7 @@ EOF
     texenv=${SHALE_TEX_ENV_SH:-tests/tex-env/tex-env.sh}
     log=$(mktemp)
     trap 'rm -f "$log" "$log.rc"' EXIT
-    cargo_logged "$log" test --locked -- --ignored tex_env --test-threads="$threads"
+    cargo_logged "$log" test --locked --no-fail-fast -- --ignored tex_env --test-threads="$threads"
     if passed "$log" "$(cargo_rc "$log")"; then exit 0; fi
     if grep -Eiq "$font_signature" "$log"; then
       echo "The tex_env suite failed with a font that could not be loaded: this looks like a TeX environment problem, not a code error" >&2
@@ -460,7 +460,7 @@ EOF
       sh "$texenv" status || true
       echo "Building the TeX image again from a fresh mirror, then running tex_env once more." >&2
       if sh "$texenv" build --refresh; then
-        cargo_logged "$log" test --locked -- --ignored tex_env --test-threads="$threads"
+        cargo_logged "$log" test --locked --no-fail-fast -- --ignored tex_env --test-threads="$threads"
         if passed "$log" "$(cargo_rc "$log")"; then exit 0; fi
         echo "tex_env failed again on the fresh image." >&2
       else
@@ -799,7 +799,7 @@ EOF
       _slog=$(mktemp "$wd/suite.XXXXXX")
       _src=0
       # one stack or one install per suite: one thread; cargo's own status counts (#1362)
-      cargo_logged "$_slog" test --locked -- --ignored "$1" --test-threads=1
+      cargo_logged "$_slog" test --locked --no-fail-fast -- --ignored "$1" --test-threads=1
       if ! passed "$_slog" "$(cargo_rc "$_slog")"; then
         echo "no $1 test passed" >&2
         _src=1
