@@ -48,6 +48,8 @@ impl ChatPane {
         self.asks.clear();
         if entries.is_empty() {
             ui.label(muted("No chat account yet. Add one in Settings → Matrix."));
+            // messages that wait for an account that is not in the settings (CHAT-575)
+            super::waiting_ui::line(ui, st, &mut self.rects);
             return None;
         }
         let current = self.account.clone().filter(|id| entries.iter().any(|e| e.id == *id)).unwrap_or_else(|| entries[0].id.clone());

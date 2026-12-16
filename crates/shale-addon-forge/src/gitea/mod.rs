@@ -4,19 +4,19 @@
 //! with `type=issues`, pull requests from `/pulls` (FRG-163). The CI state of a commit is its combined status, the runs come from `/actions/runs` (FRG-164), and
 //! "Check the account" tells Gitea and Forgejo apart by `/version` (FRG-165). Issues, pull requests, comments, commits and repositories are mapped by `github::map`.
 
-mod map;
+pub(crate) mod map;
 
 use crate::account::Checked;
 use crate::backend::{Backend, Cx, Fetch, Listed};
 use crate::client::{encode, Reply};
 use crate::error::ForgeError;
 use crate::github::map::{self as shared, Ctx};
-use crate::github::{array, fetched, number_id, rows, sha_id, state_word};
+use crate::github::{array, fetched, lookup, number_id, rows, sha_id, state_word, write};
 use crate::page::{next_page, INDEX_PAGE_GITEA, VIEW_PAGE};
 use serde_json::Value;
 use shale_source_protocol::{
-    ForgeActResult, ForgeAction, ForgeCommentsAnswer, ForgeCommentsParams, ForgeItem, ForgeItemDetail, ForgeItemKind, ForgeItemParams, ForgeKind, ForgeListAnswer, ForgeListParams, ForgeReposAnswer, ForgeReposParams, ForgeRunsAnswer,
-    ForgeRunsParams, ForgeSearchParams, ForgeStatusesAnswer, ForgeStatusesParams,
+    ForgeActResult, ForgeAction, ForgeCommentsAnswer, ForgeCommentsParams, ForgeItem, ForgeItemDetail, ForgeItemKind, ForgeItemParams, ForgeJob, ForgeKind, ForgeListAnswer, ForgeListParams, ForgeReposAnswer, ForgeReposParams,
+    ForgeRunAnswer, ForgeRunParams, ForgeRunsAnswer, ForgeRunsParams, ForgeSearchParams, ForgeStatusesAnswer, ForgeStatusesParams,
 };
 
 /// The Gitea backend: no state, everything it needs is in the [`Cx`].
@@ -252,7 +252,7 @@ impl Backend for Gitea {
             ForgeItemKind::Issue => format!("/repos/{repo}/issues/{}", number_id(&p.id)?),
             ForgeItemKind::Pull => format!("/repos/{repo}/pulls/{}", number_id(&p.id)?),
             ForgeItemKind::Commit => format!("/repos/{repo}/git/commits/{}?stat=true&files=true&verification=false", sha_id(&p.id)?),
-            ForgeItemKind::Run => return Err(ForgeError::NotBuilt("Opening a single CI run is not built yet: the runs are listed.".into())),
+            ForgeItemKind::Run => return Err(ForgeError::NotBuilt("Opening a single CI run is asked with its own request, forge/run.".into())),
             ForgeItemKind::Unknown => return Err(ForgeError::Setup("an item of a kind this add-on does not know".into())),
         };
         let reply = cx.get(&target, etag)?;
@@ -297,6 +297,26 @@ impl Backend for Gitea {
         })
     }
 
+    /// One run, then its jobs: Gitea 1.27 and Forgejo 17 answer `/actions/runs/{id}/jobs`; Forgejo 15 has no such address (a 404), and its jobs are then the statuses of the run's commit.
+    /// A token that may not read them gives the run without jobs; the jobs are never an error of the view.
+    fn run(&self, cx: &Cx, p: &ForgeRunParams, _etag: Option<&str>) -> Result<Fetch<ForgeRunAnswer>, ForgeError> {
+        let repo = cx.account.repo_path(&p.repo);
+        let id = number_id(&p.id)?;
+        let mut run = map::run(&cx.get(&format!("/repos/{repo}/actions/runs/{id}"), None)?.json()?).map_err(ForgeError::Parse)?;
+        match cx.get(&format!("/repos/{repo}/actions/runs/{id}/jobs"), None) {
+            Ok(reply) => run.jobs = map::jobs(&cx.account.url, &reply.json()?),
+            Err(ForgeError::NotFound(_)) if !run.sha.is_empty() => {
+                let asked = ForgeStatusesParams { account: p.account.clone(), repo: p.repo.clone(), sha: run.sha.clone() };
+                if let Ok(Fetch::Fresh { value, .. }) = self.statuses(cx, &asked, None) {
+                    run.jobs = value.statuses.into_iter().take(shale_source_protocol::MAX_FORGE_JOBS).map(|s| ForgeJob { name: s.context, ci: s.ci, url: s.url }).collect();
+                }
+            }
+            Err(ForgeError::NotFound(_) | ForgeError::Forbidden(_)) => {}
+            Err(e) => return Err(e),
+        }
+        Ok(Fetch::Fresh { value: ForgeRunAnswer { run, stale: false, fetched_at: String::new() }, etag: None })
+    }
+
     fn statuses(&self, cx: &Cx, p: &ForgeStatusesParams, _etag: Option<&str>) -> Result<Fetch<ForgeStatusesAnswer>, ForgeError> {
         let repo = cx.account.repo_path(&p.repo);
         let sha = sha_id(&p.sha)?;
@@ -323,8 +343,12 @@ impl Backend for Gitea {
         self.search_page(cx, &Search { text: q.trim(), page: p.page, repo: None, kind, extra: "" }, etag)
     }
 
-    fn act(&self, _cx: &Cx, _action: &ForgeAction) -> Result<ForgeActResult, ForgeError> {
-        Err(ForgeError::NotBuilt("Writing to Gitea, Forgejo and Codeberg is not built yet: this version of the add-on only reads.".into()))
+    fn act(&self, cx: &Cx, action: &ForgeAction) -> ForgeActResult {
+        write::act(cx, write::Dialect::Gitea, action)
+    }
+
+    fn act_lookup(&self, cx: &Cx, action: &ForgeAction, since_ms: u64) -> Result<Option<ForgeActResult>, ForgeError> {
+        lookup::lookup(cx, write::Dialect::Gitea, action, since_ms)
     }
 
     fn check(&self, cx: &Cx) -> Result<Checked, ForgeError> {

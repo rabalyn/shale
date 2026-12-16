@@ -83,6 +83,7 @@ pub use sessions::{Session, Sessions};
 use accounts::{Layout, Method, Record};
 use hub::{Hub, Out};
 use model::{ChatCommand, ChatUpdate, SendPolicy};
+use shale_source_protocol::AccountCommand;
 use std::fmt;
 use std::sync::mpsc::{channel, Receiver};
 use std::sync::Arc;
@@ -133,8 +134,9 @@ pub enum Command {
     /// Empty the SDK's cache of media of an account, and only that (CHAT-426): [`Event::MediaCacheCleared`].
     ClearMediaCache { account: String },
     /// A command of the chat view for an account's chat (CHAT-100, CHAT-501): it waits for [`Command::ChatStart`]
-    /// to be through when that is still under way.
-    Chat { account: String, command: ChatCommand },
+    /// to be through when that is still under way. `connection` is the number of the host's connection that gave the command (EXT-165, #1532): it travels
+    /// with the command, also while the command waits for the start, and comes back on the outcome of a message, an edit or a file ([`ChatUpdate::Outcome`]).
+    Chat { account: String, command: ChatCommand, connection: Option<u64> },
     /// The sending settings (CHAT-516, CHAT-517), sent before the first account starts and when they change: a changed
     /// key recipient strategy ends the running clients and builds them again; the chats say [`ChatUpdate::Restarted`].
     SetPolicy(SendPolicy),
@@ -192,7 +194,7 @@ pub enum Event {
     /// The answer to [`Command::ServerVersions`]: the versions as the server names them (`v1.5`), oldest first.
     ServerVersions { server: String, versions: Vec<String> },
     /// A command did not work: which one and why, in words.
-    Failed { command: &'static str, message: String },
+    Failed { command: AccountCommand, message: String },
     /// A step of [`Command::SignIn`].
     SignInProgress { step: SignInStep },
     /// An account is signed in: it just signed in (`restored` false) or came back from the keyring and the store.
@@ -217,22 +219,22 @@ pub enum Event {
 }
 
 impl Command {
-    /// The name of a command in messages.
-    fn name(&self) -> &'static str {
+    /// The name of a command in messages: the one value that the window knows too (`AccountCommand`, #1464).
+    fn account_command(&self) -> AccountCommand {
         match self {
-            Command::ServerVersions { .. } => "server versions",
-            Command::SignIn { .. } => "sign in",
-            Command::CancelSignIn => "cancel sign-in",
-            Command::Restore => "restore",
-            Command::ListAccounts => "list accounts",
-            Command::WhoAmI { .. } => "who am I",
-            Command::SignOut { .. } => "sign out",
-            Command::ForgetLocally { .. } => "forget locally",
-            Command::ChatStart { .. } => "start chat",
-            Command::ChatStop { .. } => "stop chat",
-            Command::Chat { .. } => "chat",
-            Command::ClearMediaCache { .. } => "clear media cache",
-            Command::SetPolicy(_) => "sending settings",
+            Command::ServerVersions { .. } => AccountCommand::ServerVersions,
+            Command::SignIn { .. } => AccountCommand::SignIn,
+            Command::CancelSignIn => AccountCommand::CancelSignIn,
+            Command::Restore => AccountCommand::Restore,
+            Command::ListAccounts => AccountCommand::ListAccounts,
+            Command::WhoAmI { .. } => AccountCommand::WhoAmI,
+            Command::SignOut { .. } => AccountCommand::SignOut,
+            Command::ForgetLocally { .. } => AccountCommand::ForgetLocally,
+            Command::ChatStart { .. } => AccountCommand::StartChat,
+            Command::ChatStop { .. } => AccountCommand::StopChat,
+            Command::Chat { .. } => AccountCommand::Chat,
+            Command::ClearMediaCache { .. } => AccountCommand::ClearMedia,
+            Command::SetPolicy(_) => AccountCommand::SendingSettings,
         }
     }
 }
@@ -352,14 +354,21 @@ async fn serve(mut commands: UnboundedReceiver<Input>, hub: Arc<Hub>) {
             tokio::spawn(async move { hub.policy_changed(old, new).await });
             continue;
         }
-        tokio::spawn(async move { run(&hub, command).await });
+        let name = command.account_command();
+        tokio::spawn(async move {
+            let inner = hub.clone();
+            // (a command that panics ends its task and tells nothing: the window would wait for ever, so the end of the task is told as a failure, #1464)
+            if tokio::spawn(async move { run(&inner, command).await }).await.is_err() {
+                hub.out.failed(name, "The command stopped because of an error in the Matrix add-on.".to_string());
+            }
+        });
     }
     hub.cancel_signin();
 }
 
 /// One command: it tells its events to the window itself (a sign-in has several).
 async fn run(hub: &Hub, command: Command) {
-    let name = command.name();
+    let name = command.account_command();
     match command {
         Command::ServerVersions { server } => match server_versions(&hub.services.net, &server, true).await {
             Ok(versions) => hub.out.send(Event::ServerVersions { server, versions }),
@@ -388,7 +397,7 @@ async fn run(hub: &Hub, command: Command) {
         },
         Command::ChatStart { account } => hub.chat_start(&account).await,
         Command::ChatStop { account } => hub.chat_stop(&account).await,
-        Command::Chat { account, command } => hub.chat_command(&account, command).await,
+        Command::Chat { account, command, connection } => hub.chat_command(&account, command, connection).await,
         Command::SetPolicy(_) => {}
         Command::ClearMediaCache { account } => {
             let result = match hub.record(&account) {

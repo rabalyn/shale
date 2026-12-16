@@ -28,6 +28,7 @@ use crate::busy::Busy;
 use crate::data_usage::caches::{addon_cache, register_live as register_cache, unregister_live as unregister_cache, AddonCache};
 use crate::data_usage::{CacheStats, Freed};
 use crate::extension::chat::inbox::{inbox_for, ChatInbox, Inbound};
+use crate::extension::chat::rooms_parts::RoomsParts;
 use crate::extension::check::Incoming;
 use crate::extension::host::{Host, Pending, Requester, Status};
 use crate::extension::services::index::Index;
@@ -83,6 +84,9 @@ pub struct IndexHandle {
     /// and while it is not wired. The window sets it every frame, the search worker reads it.
     /// What the scope was made from (`family_notes::search_key`), so the window makes it again only when that changes.
     scope: Mutex<(String, Option<Arc<NoteScope>>)>,
+    /// The search of an add-on that has a window of its own (`view_sources::has_window`): it replaces the generic search of the index, which opens the generic view of a family
+    /// (FRG-202); none for the others.
+    own: Mutex<Option<Arc<dyn AddonSearch>>>,
 }
 
 impl IndexHandle {
@@ -106,6 +110,14 @@ impl AddonSearch for IndexHandle {
     }
 
     fn run(&self, text: &str, limit: usize) -> Vec<Hit> {
+        self.run_chosen(text, limit, false)
+    }
+
+    fn run_chosen(&self, text: &str, limit: usize, chosen: bool) -> Vec<Hit> {
+        let own = lock(&self.own).clone();
+        if let Some(own) = own {
+            return own.run_chosen(text, limit, chosen);
+        }
         let index = lock(&self.index);
         index
             .search(None, text, limit)
@@ -135,7 +147,7 @@ fn handle_for(addon: &str) -> &'static IndexHandle {
     let mut handles = lock(HANDLES.get_or_init(Default::default));
     handles.entry(addon.to_string()).or_insert_with(|| {
         let name = name_of(addon);
-        Box::leak(Box::new(IndexHandle { addon: addon.to_string(), group: leak_str(&name), name, index: Mutex::new(Index::new()), open: Mutex::new(None), scope: Mutex::new((String::new(), None)) }))
+        Box::leak(Box::new(IndexHandle { addon: addon.to_string(), group: leak_str(&name), name, index: Mutex::new(Index::new()), open: Mutex::new(None), scope: Mutex::new((String::new(), None)), own: Mutex::new(None) }))
     })
 }
 
@@ -298,6 +310,8 @@ pub(super) struct Wired {
     last_save: Option<Instant>,
     /// Where the chat notifications of this add-on wait for the source of their account (EXT-170).
     chat: Arc<ChatInbox>,
+    /// The parts of a room list wait here until the last one is there, before the inbox and the index see the list (EXT-309).
+    room_parts: RoomsParts,
 }
 
 impl Wired {
@@ -310,6 +324,12 @@ impl Wired {
             if index.len() == 0 {
                 *index = load_index(&index_path);
             }
+        }
+        // an add-on with a window of its own searches its index itself and decodes it into the snapshot of that window (FRG-202, FRG-212)
+        let own_window = crate::addon_ui::register::has_window(id);
+        *lock(&handle.own) = own_window.then(|| crate::extension::forge_index::own_search(id, handle.group)).flatten();
+        if own_window {
+            crate::extension::forge_index::index_changed(id, handle);
         }
         let search_key = Key::new(id, "items").ok().and_then(|key| {
             let src = SearchSource { key: key.clone(), group: handle.group, word: leak_str(key.as_str()), prefix: prefix.unwrap_or(NO_PREFIX), prefix_setting: None, gate: Gate::Always, how: Searches::Addon(handle) };
@@ -346,6 +366,7 @@ impl Wired {
             dirty: false,
             last_save: None,
             chat: inbox_for(id),
+            room_parts: RoomsParts::default(),
         };
         wired.sync_views();
         wired
@@ -355,7 +376,10 @@ impl Wired {
     /// registered yet (EXT-090); the open action is told to the search's handle.
     fn sync_views(&mut self) {
         let mut facets = self.facets.clone();
-        facets.families.extend(lock(&self.handle.index).families());
+        // (an add-on that has a window of its own draws its items there: the families of its index get no generic view, EXT-017)
+        if !crate::addon_ui::register::has_window(&self.id) {
+            facets.families.extend(lock(&self.handle.index).families());
+        }
         self.registered.sync(&self.id, &facets);
         *lock(&self.handle.open) = self.registered.open_op();
     }
@@ -386,6 +410,7 @@ impl Wired {
         self.save_now();
         self.registered.detach();
         *lock(&self.handle.open) = None;
+        *lock(&self.handle.own) = None;
         self.handle.set_scope("detached".to_string(), || None);
         if let Some(key) = &self.search_key {
             unregister_search(key);
@@ -408,6 +433,23 @@ impl Wired {
     /// The run of the task `key` ended: it leaves the busy list at the next frame (EXT-058).
     pub(super) fn end_task(&mut self, key: &str) {
         self.tasks.end(key);
+    }
+
+    /// An account was removed (FRG-010): its items and its tokens leave the index, which is saved without the helper's help, and a batch of it that comes later is ignored.
+    pub(super) fn forget_account(&mut self, account: &str) {
+        lock(&self.handle.index).forget(account);
+        self.dirty = true;
+        self.save_now();
+        // (the snapshot the window searches and draws chips from is made from the index: the removed account leaves it too)
+        if crate::addon_ui::register::has_window(&self.id) {
+            crate::extension::forge_index::index_changed(&self.id, self.handle);
+        }
+        self.sync_views();
+    }
+
+    /// An account runs again: the batches of it are taken again.
+    pub(super) fn readmit_account(&self, account: &str) {
+        lock(&self.handle.index).readmit(account);
     }
 
     /// Asks the add-on for its caches again (the data usage is opened).
@@ -435,7 +477,11 @@ impl Wired {
         match host {
             Some(host) => {
                 let status = host.status();
-                let incoming = host.drain();
+                // (a room list that came in parts is one message here, at its last part, for the chat and for the index alike, EXT-309)
+                let incoming = {
+                    let drained = host.drain();
+                    self.room_parts.feed(host.starts(), drained, host.take_dropped_rooms())
+                };
                 if !incoming.is_empty() {
                     self.tasks.absorb(&incoming, now);
                     let changed = incoming.iter().any(|i| matches!(i, Incoming::Changes(_) | Incoming::ChatRooms(_)));
@@ -451,6 +497,9 @@ impl Wired {
                         }
                     }
                     self.dirty |= changed;
+                    if changed && crate::addon_ui::register::has_window(&self.id) {
+                        crate::extension::forge_index::index_changed(&self.id, self.handle);
+                    }
                     // the index takes each batch in the order it came, so a notification finds the item of the batch before it
                     let found = notifications(&self.id, &incoming, &mut lock(&self.handle.index));
                     posts.extend(found.into_iter().filter_map(|n| self.post_of(n)));
@@ -474,6 +523,7 @@ impl Wired {
                 self.usage(host, status == Status::Running);
             }
             None => {
+                self.room_parts.clear();
                 if self.tasks.len() > 0 {
                     self.tasks.finish_all();
                 }

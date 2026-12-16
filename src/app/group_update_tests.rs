@@ -10,26 +10,26 @@ use std::path::{Path, PathBuf};
 
 const GROUP: &str = "---\ntype: group\nmembers:\n  - \"[[Anna]]\"\n  - \"[[Ben]]\"\n---\n\n# Team A\n";
 const PERSON: &str = "---\ntype: person\n---\n\n# Anna\n";
-const MEETING: &str = "# Meeting\n\n> [!group] [[Team A]]\n> - [[Anna]]\n> - [[Ben]]\n\nEnd\n";
+pub(super) const MEETING: &str = "# Meeting\n\n> [!group] [[Team A]]\n> - [[Anna]]\n> - [[Ben]]\n\nEnd\n";
 const PLAN: &str = "> [!group] [[Team A]]\n> - [[Anna]]\n> - [[Ben]]\n";
 const UNRELATED: &str = "No group here.\n";
 
-struct W {
-    app: ShaleApp,
-    hl: Headless,
-    dir: test_dir::TestDir,
+pub(super) struct W {
+    pub(super) app: ShaleApp,
+    pub(super) hl: Headless,
+    pub(super) dir: test_dir::TestDir,
     /// the day of the markers, with the clock pinned at midday UTC so that every time zone has the same day
-    day: String,
+    pub(super) day: String,
     _clock: crate::time::PinGuard,
 }
 
 impl W {
-    fn new(tag: &str) -> W {
+    pub(super) fn new(tag: &str) -> W {
         W::with(tag, &[])
     }
 
     /// The window with the notes above, and `more` written over them or beside them.
-    fn with(tag: &str, more: &[(&str, &str)]) -> W {
+    pub(super) fn with(tag: &str, more: &[(&str, &str)]) -> W {
         let clock = crate::time::pin_now(crate::time::days_from_civil(2026, 12, 14) * 86_400 + 12 * 3600);
         let dir = test_dir::TestDir::new(&format!("group-update-{tag}"));
         let files = [
@@ -54,11 +54,11 @@ impl W {
         w
     }
 
-    fn read(&self, rel: &str) -> String {
+    pub(super) fn read(&self, rel: &str) -> String {
         std::fs::read_to_string(self.dir.join(Path::new(rel))).unwrap_or_else(|e| panic!("{rel}: {e}"))
     }
 
-    fn buffer(&self, rel: &str) -> String {
+    pub(super) fn buffer(&self, rel: &str) -> String {
         self.app.notes[Path::new(rel)].text.to_string()
     }
 
@@ -79,11 +79,30 @@ impl W {
         self.hl.settle(&mut self.app);
     }
 
-    fn removed(&self, name: &str) -> String {
+    /// [`Self::edit`] without the frames: the note is saved, and the update it makes is left waiting (no tick runs, #1431).
+    pub(super) fn quiet_edit(&mut self, rel: &str, f: impl Fn(&str) -> String) {
+        let rel = Path::new(rel);
+        self.dirty_edit(rel, f);
+        self.app.save_note(rel);
+    }
+
+    /// The buffer of `rel` changed by `f`, not saved.
+    pub(super) fn dirty_edit(&mut self, rel: &Path, f: impl Fn(&str) -> String) {
+        if !self.app.notes.contains_key(rel) {
+            self.app.open(rel, false);
+        }
+        let new = f(&self.buffer(&rel.to_string_lossy()));
+        let doc = self.app.notes.get_mut(rel).unwrap();
+        doc.text = new.clone().into();
+        doc.dirty = true;
+        self.app.vault.as_mut().unwrap().set_note_text(rel, &new);
+    }
+
+    pub(super) fn removed(&self, name: &str) -> String {
         format!("> - ~~[[{name}]]~~ (removed {})", self.day)
     }
 
-    fn added(&self, name: &str) -> String {
+    pub(super) fn added(&self, name: &str) -> String {
         format!("> - <mark style=\"background: #c6efce;\">[[{name}]] (added {})</mark>", self.day)
     }
 
@@ -93,7 +112,7 @@ impl W {
 }
 
 /// Team A without Ben and with Cara.
-fn swapped(text: &str) -> String {
+pub(super) fn swapped(text: &str) -> String {
     text.replace("  - \"[[Ben]]\"", "  - \"[[Cara]]\"")
 }
 

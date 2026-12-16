@@ -88,10 +88,14 @@ shows a **Groups** line with a link to each group the person is in.
   in the notes that link to the group (the backlinks of the group), and nothing else in those notes:
   `~~[[Anna]]~~ (removed 2026-12-14)` for a person who left, a green `(added 2026-12-14)` line at the end of the block for a new member, a
   yellow `(changed 2026-12-14)` line for a member whose note changed. The word is in the language of the window, and a line shows only the
-  latest state; the earlier ones are in the file history ([[File history]]). A person you deleted from a block by hand is not written
+  latest state; the earlier ones are in the file history ([[File history]]). Text you wrote on a person's line (a note after the name, a tick box) stays: Shale replaces only the link and its own marker, and leaves a line alone whose
+  `~~` or `<mark>` is not exactly its own. A person you deleted from a block by hand is not written
   again. A change is a real one only when the note differs in more than `created`, `modified`, `updated` and `synced` (and the `synced` of
   an identity), so saving without an edit changes no note. A note that is open gets the change as one undo step (Ctrl+Z takes it back);
   the other notes are updated in the background.
+- **Leaving while it updates**: switching to another vault, closing a vault and going back to the start screen wait for the notes that are
+  still being updated, as they wait for a sync. If Shale closes before it could update a note, it writes the notes and what to do into the
+  recovery folder (`group-updates.txt`); the next start tells you about it, and the markers are not added later by themselves.
 
 ![[people-import.webp]]
 

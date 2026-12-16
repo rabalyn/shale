@@ -1,7 +1,8 @@
 //! The detail pane of a forge tab (FRG-135, FRG-136, FRG-137): the title, the state, the labels, the people, one chip per CI check, the body through Shale's
 //! Markdown after it was made inert ([`text`]), the comments in pages and the buttons. Links of a body and of a check open only through `opener::check_url`.
-//! Nothing here writes to the forge (the composer is another lane's, FRG-180).
+//! What writes to the forge (the comment box, close, reopen, labels, reactions) is the composer's (FRG-180), drawn here for an account that may write only.
 
+use super::ci::{is_live, DetailRow, ShaKey};
 use super::list::{ci_chip, label_chips, state_text};
 use super::state::{DetailData, ForgeState};
 use super::text::{self, ago};
@@ -57,8 +58,10 @@ pub fn show(ui: &mut Ui, st: &mut ForgeState, key: &ItemKey, asks: &mut Vec<Ask>
             return;
         };
         header(ui, st, key, &data);
-        checks(ui, st, &data, asks);
+        checks(ui, st, key, &data, asks);
         buttons(ui, st, key, &data, asks);
+        super::composer::item_actions(ui, st, key, &data);
+        super::composer::reactions_row(ui, st, key, None, &data.detail.reactions);
         ui.separator();
         if key.r.kind == ItemKind::Commit && !data.detail.message.is_empty() {
             ui.add(egui::Label::new(RichText::new(text::multiline(&data.detail.message)).monospace().size(13.0)).wrap());
@@ -66,6 +69,7 @@ pub fn show(ui: &mut Ui, st: &mut ForgeState, key: &ItemKey, asks: &mut Vec<Ask>
             open_checked(st, asks, &url);
         }
         comments(ui, st, key, &data, asks);
+        super::composer::comment_box(ui, st, key);
     });
 }
 
@@ -92,7 +96,14 @@ fn header(ui: &mut Ui, st: &mut ForgeState, key: &ItemKey, data: &DetailData) {
         }
     });
     let opened = ago(st.now, d.created);
-    ui.label(RichText::new(crate::i18n::tr_args("forge-opened-by", &[("author", d.item.author.as_str()), ("age", opened.as_str())])).color(pal.muted).size(12.5));
+    if key.r.kind == ItemKind::Run {
+        // (a run: what started it, the branch, how long it took, and when it started)
+        let duration = d.item.duration_s.map(|secs| format!(" · {}", super::ci::duration_words(secs))).unwrap_or_default();
+        let line = crate::i18n::tr_args("forge-run-line", &[("event", d.item.author.as_str()), ("branch", d.item.head.as_str()), ("duration", duration.as_str()), ("age", opened.as_str())]);
+        ui.label(RichText::new(line).color(pal.muted).size(12.5));
+    } else {
+        ui.label(RichText::new(crate::i18n::tr_args("forge-opened-by", &[("author", d.item.author.as_str()), ("age", opened.as_str())])).color(pal.muted).size(12.5));
+    }
     if !d.item.labels.is_empty() {
         let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 22.0), Sense::hover());
         label_chips(ui, rect, &d.item.labels);
@@ -108,10 +119,56 @@ fn header(ui: &mut Ui, st: &mut ForgeState, key: &ItemKey, data: &DetailData) {
     }
 }
 
-/// The CI row: one chip per check, with its words, linking to the run (FRG-135). Without checks, the one state of the item.
-fn checks(ui: &mut Ui, st: &mut ForgeState, data: &DetailData, asks: &mut Vec<Ask>) {
+/// The commit whose checks the detail of `key` shows: a pull request's head, a commit itself; none for an issue, a run (it has its jobs) and a pull request without a head.
+fn detail_sha(key: &ItemKey, d: &Detail) -> Option<ShaKey> {
+    let sha = match key.r.kind {
+        ItemKind::Pull => d.item.sha.as_str(),
+        ItemKind::Commit => key.id.as_str(),
+        ItemKind::Issue | ItemKind::Run => "",
+    };
+    (!sha.is_empty()).then(|| ShaKey::new(&key.r.account, &key.r.repo, sha))
+}
+
+/// The CI row: one chip per check, with its words, linking to the run (FRG-135). The checks of a pull request or a commit are asked for once when it is shown (FRG-236): while
+/// they are on the way the row says so, and when the request failed it says the state is not known, with Try again; it never says passed for what it does not know. A run has its
+/// jobs in the detail. A run or a commit that is going on is asked for again every 10 s while it is drawn (FRG-232).
+fn checks(ui: &mut Ui, st: &mut ForgeState, key: &ItemKey, data: &DetailData, asks: &mut Vec<Ask>) {
     let d = &data.detail;
-    let shown: Vec<Check> = if d.checks.is_empty() && d.item.ci != Ci::None { vec![Check { name: crate::i18n::tr("forge-ci-overall"), ci: d.item.ci, url: d.item.url.clone() }] } else { d.checks.clone() };
+    if key.r.kind == ItemKind::Run && (is_live(d.item.ci) || d.checks.iter().any(|c| is_live(c.ci))) {
+        st.note_poll(ForgeCommand::Item(key.clone()));
+    }
+    let sha = detail_sha(key, d).filter(|_| d.checks.is_empty());
+    let row = sha.as_ref().map(|k| {
+        st.want_checks(k);
+        st.checks_row(k)
+    });
+    let shown: Vec<Check> = match &row {
+        Some(DetailRow::Checks { state, checks }) if checks.is_empty() && *state != Ci::None => vec![Check { name: crate::i18n::tr("forge-ci-overall"), ci: *state, url: d.item.url.clone() }],
+        Some(DetailRow::Checks { checks, .. }) => checks.clone(),
+        Some(DetailRow::Loading | DetailRow::NotKnown) => Vec::new(),
+        None if d.checks.is_empty() && d.item.ci != Ci::None => vec![Check { name: crate::i18n::tr("forge-ci-overall"), ci: d.item.ci, url: d.item.url.clone() }],
+        None => d.checks.clone(),
+    };
+    let pal = theme::palette();
+    match (&row, &sha) {
+        (Some(DetailRow::Loading), _) => {
+            ui.label(RichText::new(format!("{} {}", crate::i18n::tr("forge-ci"), crate::i18n::tr("forge-ci-loading"))).color(pal.muted).size(12.5));
+        }
+        (Some(DetailRow::NotKnown), Some(k)) => {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(format!("{} {}", crate::i18n::tr("forge-ci"), crate::i18n::tr("forge-ci-not-known"))).color(pal.warn).size(12.5));
+                let retry = ui.small_button(crate::i18n::tr("forge-retry"));
+                st.rects.push(("forge:ci-retry".into(), retry.rect));
+                if retry.clicked() {
+                    st.retry_checks(k);
+                }
+            });
+        }
+        (Some(DetailRow::Checks { state: Ci::None, checks }), _) if checks.is_empty() => {
+            ui.label(RichText::new(format!("{} {}", crate::i18n::tr("forge-ci"), crate::i18n::tr("forge-ci-hover-none"))).color(pal.muted).size(12.5));
+        }
+        _ => {}
+    }
     if shown.is_empty() {
         return;
     }
@@ -139,7 +196,7 @@ fn buttons(ui: &mut Ui, st: &mut ForgeState, key: &ItemKey, data: &DetailData, a
         st.rects.push(("forge:copy-link".into(), copy.rect));
         let md = ui.add_enabled(checked.is_ok(), egui::Button::new(crate::i18n::tr("forge-copy-md-link")));
         st.rects.push(("forge:copy-md-link".into(), md.rect));
-        // no Follow button until #1336 writes the note (FRG-203): a button that only shows a toast is not shown
+        follow_button(ui, st, key, asks);
         if let Ok(u) = &checked {
             if open.clicked() {
                 asks.push(Ask::OpenUrl(u.clone()));
@@ -154,21 +211,51 @@ fn buttons(ui: &mut Ui, st: &mut ForgeState, key: &ItemKey, data: &DetailData, a
     });
 }
 
+/// The Follow button (FRG-203): a click, and only a click, makes the note of the item. It says "Open the note" when the vault holds the note, is off while the request is on its
+/// way and when no vault is open (with the reason), and its hover text says when the note will not be kept up to date because the repository is not in the account's list.
+fn follow_button(ui: &mut Ui, st: &mut ForgeState, key: &ItemKey, asks: &mut Vec<Ask>) {
+    use super::follow::Look;
+    if !matches!(key.r.kind, ItemKind::Issue | ItemKind::Pull) {
+        return;
+    }
+    let account = st.account(&key.r.account);
+    let (bang, listed) = account.map_or((false, false), |a| (a.entry.kind == Kind::Gitlab, a.entry.repos.iter().any(|r| r == &key.r.repo)));
+    let look = st.follow.look(key, bang, listed);
+    let (label, hover, enabled) = match &look {
+        Look::Follow { kept_up_to_date: true } => (crate::i18n::tr("forge-follow"), crate::i18n::tr("forge-follow-hover"), true),
+        Look::Follow { kept_up_to_date: false } => (crate::i18n::tr("forge-follow"), crate::i18n::tr("forge-follow-hover-unlisted"), true),
+        Look::Busy => (crate::i18n::tr("forge-following"), crate::i18n::tr("forge-following-hover"), false),
+        Look::Handed => (crate::i18n::tr("forge-follow-handed"), crate::i18n::tr("forge-follow-handed-hover"), false),
+        Look::Open(_) => (crate::i18n::tr("forge-open-note"), crate::i18n::tr("forge-open-note-hover"), true),
+        Look::NoVault => (crate::i18n::tr("forge-follow"), crate::i18n::tr("forge-follow-no-vault"), false),
+    };
+    let button = ui.add_enabled(enabled, egui::Button::new(label)).on_hover_text(hover.as_str()).on_disabled_hover_text(hover.as_str());
+    st.rects.push(("forge:follow".into(), button.rect));
+    if !button.clicked() {
+        return;
+    }
+    match look {
+        Look::Open(path) => asks.push(Ask::OpenNote(path)),
+        Look::Follow { .. } => {
+            if let Some(cmd) = st.follow.click(key) {
+                st.send_cmd(cmd);
+            }
+        }
+        Look::Busy | Look::Handed | Look::NoVault => {}
+    }
+}
+
 /// The comment timeline: the comments that arrived, then the button for the next page (FRG-136).
 fn comments(ui: &mut Ui, st: &mut ForgeState, key: &ItemKey, data: &DetailData, asks: &mut Vec<Ask>) {
-    let pal = theme::palette();
-    if data.comments.is_empty() && data.next_page.is_none() {
+    // the comments this window posted that no page has brought yet are drawn after the others, once each (FRG-185)
+    let posted = st.posted_of(key, &data.comments);
+    if data.comments.is_empty() && data.next_page.is_none() && posted.is_empty() {
         return;
     }
     ui.add_space(6.0);
     ui.label(RichText::new(crate::i18n::tr_count("forge-comments-title", data.detail.item.comments as usize)).strong());
-    for c in &data.comments {
-        ui.separator();
-        let when = ago(st.now, c.created);
-        ui.label(RichText::new(format!("{} · {when}", c.author)).color(pal.muted).size(12.5));
-        if let Some(url) = text::draw_body(ui, &c.body, c.body_truncated) {
-            open_checked(st, asks, &url);
-        }
+    for c in data.comments.iter().chain(posted.iter()) {
+        one_comment(ui, st, key, c, asks);
     }
     if data.next_page.is_some() {
         let label = if data.more_asked { crate::i18n::tr("forge-loading") } else { crate::i18n::tr("forge-more-comments") };
@@ -178,4 +265,15 @@ fn comments(ui: &mut Ui, st: &mut ForgeState, key: &ItemKey, data: &DetailData, 
             st.more_comments(key);
         }
     }
+}
+
+fn one_comment(ui: &mut Ui, st: &mut ForgeState, key: &ItemKey, c: &Comment, asks: &mut Vec<Ask>) {
+    let pal = theme::palette();
+    ui.separator();
+    let when = ago(st.now, c.created);
+    ui.label(RichText::new(format!("{} · {when}", c.author)).color(pal.muted).size(12.5));
+    if let Some(url) = text::draw_body(ui, &c.body, c.body_truncated) {
+        open_checked(st, asks, &url);
+    }
+    super::composer::reactions_row(ui, st, key, Some(&c.id), &c.reactions);
 }

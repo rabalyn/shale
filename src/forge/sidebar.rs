@@ -86,7 +86,8 @@ impl ForgePane {
         let pal = theme::palette();
         let a = st.account(id)?.clone();
         let open = !self.closed.contains(id);
-        let failed = a.followed().iter().any(|r| st.ci_of(id, r) == Ci::Failed);
+        let snapshot = super::index::current();
+        let failed = a.followed().iter().any(|r| st.ci_in(snapshot.as_deref(), id, r) == Ci::Failed);
         let mut pick = None;
         ui.horizontal(|ui| {
             let head = ui.selectable_label(false, format!("{} {} ({})", if open { "▾" } else { "▸" }, a.entry.name, a.entry.kind.label())).on_hover_text(a.entry.url.as_str());
@@ -103,7 +104,7 @@ impl ForgePane {
         }
         st.want_repos(id);
         for repo in a.followed() {
-            st.want_runs(id, &repo);
+            st.want_head_ci(id, &repo);
             pick = pick.or(self.repo(ui, st, &a, &repo));
         }
         let all = ui.small_button(crate::i18n::tr("forge-all-repos"));
@@ -125,8 +126,8 @@ impl ForgePane {
         let mut pick = None;
         for kind in ItemKind::ALL {
             let count = match (kind, a.repo(repo)) {
-                (ItemKind::Issue, Some(r)) => Some(r.open_issues),
-                (ItemKind::Pull, Some(r)) => Some(r.open_pulls),
+                (ItemKind::Issue, Some(r)) => r.open_issues,
+                (ItemKind::Pull, Some(r)) => r.open_pulls,
                 _ => None,
             };
             ui.horizontal(|ui| {

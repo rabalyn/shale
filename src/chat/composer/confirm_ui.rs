@@ -10,11 +10,22 @@ use crate::chat::composer::BoxRef;
 use crate::chat::state::files::Stage;
 use crate::chat::state::ChatState;
 use crate::chat::Encryption;
+use crate::personal_data::Finding;
 use crate::theme;
 use eframe::egui::{self, Rect, RichText, Ui};
 
 /// The most findings the dialog lists (the rest is counted).
 const SHOWN_FINDINGS: usize = 8;
+
+/// A finding in words for the person: the one that is about the whole check and no file (the list of contacts is cut at its limit, SITE-100)
+/// has no file to name.
+fn finding_words(f: &Finding) -> String {
+    if f.path == crate::personal_data::VAULT_WIDE {
+        "The list of your contacts is too long to be checked to the end, so the names and addresses of some of them were not looked for.".to_string()
+    } else {
+        f.words()
+    }
+}
 
 /// A line of the dialog, remembered by name for the tests.
 fn put(ui: &mut Ui, named: &mut Vec<(String, Rect)>, name: &str, text: RichText) {
@@ -117,6 +128,10 @@ pub fn dialog(ctx: &egui::Context, st: &mut ChatState) -> Option<String> {
                 } else if p.findings.is_empty() {
                     put(ui, &mut named, "file-scanned", RichText::new("Checked for personal data: nothing found.").color(pal.muted));
                 }
+                // the comments and own versions that the bytes hold go along with the file: said, never what they say (#1482); a warning, it blocks nothing
+                if let Some(words) = p.private.words() {
+                    put(ui, &mut named, "file-private", RichText::new(words).color(pal.warn));
+                }
                 if opened {
                     put(ui, &mut named, "file-looked", RichText::new("You opened it, and it was looked at again. Send it only if everyone in the room may have it.").color(pal.muted));
                 }
@@ -124,7 +139,7 @@ pub fn dialog(ctx: &egui::Context, st: &mut ChatState) -> Option<String> {
                     put(ui, &mut named, "file-guarded", RichText::new(format!("Check it yourself first: {why}.")).strong().color(pal.warn));
                 }
                 for (i, f) in p.findings.iter().take(SHOWN_FINDINGS).enumerate() {
-                    put(ui, &mut named, &format!("file-finding:{i}"), RichText::new(format!("• {}", f.words())).size(12.5).color(pal.warn));
+                    put(ui, &mut named, &format!("file-finding:{i}"), RichText::new(format!("• {}", finding_words(f))).size(12.5).color(pal.warn));
                 }
                 if p.findings.len() > SHOWN_FINDINGS {
                     ui.label(RichText::new(format!("… and {} more.", p.findings.len() - SHOWN_FINDINGS)).size(12.5).color(pal.warn));

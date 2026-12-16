@@ -185,3 +185,20 @@ fn link_067_the_values_are_cleaned_and_limited_and_counted_in_one_pass() {
     assert!(list.iter().any(|(v, n)| *v == ok && *n == 2), "the most frequent stay");
     assert!(list.windows(2).all(|w| w[0].0 < w[1].0), "in the order of the values");
 }
+
+// spec: LINK-060, DATA-026
+#[test]
+fn data_026_the_readers_of_the_type_see_it_in_a_text_that_starts_with_a_byte_order_mark() {
+    let mark = |ty: &str| format!("\u{feff}{}", text(ty));
+    // the break: take `without_mark` out of `type_value` (note_types.rs): each of the four readers below stops seeing the type
+    assert_eq!(type_value(&mark("board")).as_deref(), Some("board"));
+    assert!(crate::board::file::is_board(&mark("board")) && !crate::board::file::is_board(&mark("note")));
+    assert!(crate::fold::is_mail(&mark("email")) && crate::fold::is_ticket(&mark("zammad-ticket")) && !crate::fold::is_mail(&mark("note")));
+    assert!(crate::contacts::contact_view::is_contact(&mark("person")) && !crate::contacts::contact_view::is_contact(&mark("note")));
+    // no citation is offered in a mail or a post, and one is in a note
+    let typed = |ty: &str| format!("{}see @a", mark(ty));
+    for (ty, offered) in [("email", false), ("social-post", false), ("note", true)] {
+        let t = typed(ty);
+        assert_eq!(crate::cite_assist::cite_query(&t, t.len()).is_some(), offered, "{ty}");
+    }
+}

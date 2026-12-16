@@ -14,7 +14,7 @@
 //! A merge without our note (one the person started in git) is left alone (SYNC-005).
 
 use crate::git::incoming::{self, Saved};
-use crate::git::{rev, Git, Options, TreeLock};
+use crate::git::{names, rev, same_name, Git, Options, TreeLock};
 use serde::{Deserialize, Serialize};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -33,16 +33,43 @@ struct Note {
     /// (file, copy) of the ignored files the sync copied aside before the merge (SYNC-121).
     #[serde(default)]
     kept: Vec<(PathBuf, PathBuf)>,
+    /// The same for a pair of which a name is not valid UTF-8 (the bytes, #1475): JSON text cannot hold such a name, so the pairs of names that are text keep their form of
+    /// before (an older Shale reads them as it did), and only these go here. A note of an older Shale has none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    kept_raw: Vec<(Vec<u8>, Vec<u8>)>,
+    /// The names of the one file that stood for two names this disk takes as one, which the sync removed before its merge (SYNC-143), as bytes. A cut-off merge puts the file back
+    /// (`same_name::write_missing`) once the tree is as it was. A note of an older Shale has none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    released: Vec<Vec<u8>>,
+}
+
+impl Note {
+    /// The pairs of both lists, as paths.
+    fn kept_pairs(&self) -> Result<Vec<(PathBuf, PathBuf)>, String> {
+        let mut all = self.kept.clone();
+        for (file, copy) in &self.kept_raw {
+            all.push((names::path_of(file)?, names::path_of(copy)?));
+        }
+        Ok(all)
+    }
+
+    /// The names of the files removed before the merge, as paths.
+    fn released_paths(&self) -> Result<Vec<PathBuf>, String> {
+        self.released.iter().map(|bytes| names::path_of(bytes)).collect()
+    }
 }
 
 fn note_path(git: &Git, vault: &Path) -> Result<PathBuf, String> {
     Ok(vault.join(git.ok(vault, args!["rev-parse", "--git-path", NOTE])?.text()))
 }
 
-/// Before the sync's merge of `theirs` into `ours`.
-pub(super) fn begin(git: &Git, vault: &Path, ours: &str, theirs: &str, kept: &[(PathBuf, PathBuf)]) -> Result<(), String> {
+/// Before the sync's merge of `theirs` into `ours`. `released` are the names of the files the sync is about to remove for the merge (SYNC-143): written down first, so a cut-off puts them back.
+pub(super) fn begin(git: &Git, vault: &Path, ours: &str, theirs: &str, kept: &[(PathBuf, PathBuf)], released: &[PathBuf]) -> Result<(), String> {
     let path = note_path(git, vault)?;
-    let bytes = serde_json::to_vec(&Note { ours: ours.into(), theirs: theirs.into(), kept: kept.to_vec() }).map_err(|e| e.to_string())?;
+    let (text, raw): (Vec<_>, Vec<_>) = kept.iter().cloned().partition(|(file, copy)| file.to_str().is_some() && copy.to_str().is_some());
+    let kept_raw = raw.iter().map(|(file, copy)| (names::raw_bytes(file), names::raw_bytes(copy))).collect();
+    let released = released.iter().map(|p| names::raw_bytes(p)).collect();
+    let bytes = serde_json::to_vec(&Note { ours: ours.into(), theirs: theirs.into(), kept: text, kept_raw, released }).map_err(|e| e.to_string())?;
     crate::fsutil::write_atomic(&path, &bytes).map_err(|e| format!("could not write {}: {e}", path.display()))
 }
 
@@ -63,6 +90,9 @@ pub(super) fn recover(git: &Git, vault: &Path, opts: &Options, tree: &TreeLock) 
         end(git, vault)?;
         return Ok(Saved::default());
     };
+    // (read before anything is undone: a name that cannot be read here is an error then, not after the reset)
+    let kept = note.kept_pairs()?;
+    let released = note.released_paths()?;
     let merge_head = vault.join(git.ok(vault, args!["rev-parse", "--git-path", "MERGE_HEAD"])?.text());
     let going = crate::fsutil::read_to_string(&merge_head).ok().map(|t| t.trim().to_string());
     let head = rev(git, vault, "HEAD")?;
@@ -76,14 +106,18 @@ pub(super) fn recover(git: &Git, vault: &Path, opts: &Options, tree: &TreeLock) 
         if !undo.ok || merge_head.exists() {
             return Err(format!("a merge of the sync was cut off and git could not undo it: {}; your texts are kept as copies; run `git reset --hard` in the vault folder", undo.stderr));
         }
-        incoming::restore_kept(vault, &note.kept)?;
+        incoming::restore_kept(vault, &kept)?;
+        // SYNC-143: the one file that was removed for the merge (the reset writes a missing file again; this is for a git that did not)
+        same_name::write_missing(git, vault, &released)?;
         end(git, vault)?;
         return Ok(saved);
     }
     if going.is_none() && at_ours {
         let _tree = tree.hold();
         let saved = incoming::restore_marker_files(git, vault, &opts.stamp)?;
-        incoming::restore_kept(vault, &note.kept)?;
+        incoming::restore_kept(vault, &kept)?;
+        // SYNC-143: the merge never started (or stopped before it touched anything): the file that was removed for it is written again
+        same_name::write_missing(git, vault, &released)?;
         end(git, vault)?;
         return Ok(saved);
     }

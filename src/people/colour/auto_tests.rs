@@ -204,7 +204,7 @@ fn ppl_008_the_choice_is_kept_in_the_vaults_shale_folder_and_a_cache_that_cannot
     assert_eq!(file_in(&d), d.join(".shale").join("person-colours.json"));
     assert_eq!(load(&d), Assigned::default(), "no file");
     let a = made(&[("Adressbuch/Anna.md", 4)]);
-    save(&d, &a).unwrap();
+    save_choice(&d, &a);
     assert_eq!(load(&d), a);
     std::fs::write(file_in(&d), "{ nonsense").unwrap();
     assert_eq!(load(&d), Assigned::default(), "a damaged file only loses the stickiness");
@@ -227,12 +227,13 @@ fn ppl_008_the_count_runs_in_the_background_the_result_is_kept_and_a_second_stat
     let v = Vault::open(&d).unwrap();
     let books = vec!["Adressbuch".to_string()];
     let busy = Busy::default();
+    let tree = TreeLock::for_vault(&v.root);
     let mut state = State::new();
     let now = Instant::now();
     assert!(state.pending(Some(&v), Mode::Auto) && !state.pending(Some(&v), Mode::Set), "a vault not seen yet is counted at once, in auto only");
     let mut rounds = 0;
     loop {
-        assert!(state.tick(Some(&v), Mode::Auto, &books, &busy, now, today()).is_empty());
+        assert!(state.tick(Some((&v, &tree)), Mode::Auto, &books, &busy, now, today()).is_empty());
         if state.job.is_none() && state.at.is_some() {
             break;
         }
@@ -245,7 +246,7 @@ fn ppl_008_the_count_runs_in_the_background_the_result_is_kept_and_a_second_stat
     assert_eq!(load(&d), state.assigned, "written when the count has ended");
     // a window that starts later takes what was kept, and does not count in the setting `set`
     let mut second = State::new();
-    assert!(second.tick(Some(&v), Mode::Set, &books, &busy, now, today()).is_empty());
+    assert!(second.tick(Some((&v, &tree)), Mode::Set, &books, &busy, now, today()).is_empty());
     assert_eq!((second.assigned.clone(), second.job.is_none()), (state.assigned.clone(), true));
     // a deleted cache (Data usage) is forgotten and counted again at once
     second.forget();
@@ -258,13 +259,13 @@ fn ppl_008_in_a_vault_that_another_app_syncs_the_cache_is_outside_the_vault_and_
     let (d, base) = (test_dir::TestDir::new("person-colours-synced"), test_dir::TestDir::new("person-colours-base"));
     let a = made(&[("Adressbuch/Anna.md", 4)]);
     // a vault that nobody syncs: in the vault
-    save(&d, &a).unwrap();
+    save_choice(&d, &a);
     assert_eq!(load_unplaced(&d, &base), a);
     std::fs::remove_file(file_in(&d)).unwrap();
     // found synced: below the folder of this device, and nothing in the vault
     assert_eq!(crate::device_local::place(&d, true, &base), None);
     let b = made(&[("Adressbuch/Bob.md", 2)]);
-    save(&d, &b).unwrap();
+    save_choice(&d, &b);
     assert!(file_in(&d).starts_with(&*base) && file_in(&d).is_file());
     assert!(!d.join(".shale").join(FILE).exists(), "the names do not travel with the vault");
     assert_eq!(load(&d), b);
@@ -286,11 +287,12 @@ fn ppl_008_a_vault_without_a_shale_folder_keeps_the_choice_in_memory_until_it_ha
     state.unsaved = true;
     state.generation = v.generation;
     let busy = Busy::default();
+    let tree = TreeLock::for_vault(&v.root);
     let books = vec![];
-    assert!(state.tick(Some(&v), Mode::Set, &books, &busy, Instant::now(), today()).is_empty());
+    assert!(state.tick(Some((&v, &tree)), Mode::Set, &books, &busy, Instant::now(), today()).is_empty());
     assert!(!file_in(&d).exists(), "a folder that is only opened gets no .shale/ for the colours");
     std::fs::create_dir_all(d.join(".shale")).unwrap();
-    assert!(state.tick(Some(&v), Mode::Set, &books, &busy, Instant::now(), today()).is_empty());
+    assert!(state.tick(Some((&v, &tree)), Mode::Set, &books, &busy, Instant::now(), today()).is_empty());
     assert_eq!(load(&d), made(&[("Anna.md", 2)]));
 }
 
@@ -328,4 +330,119 @@ fn ppl_008_a_rename_done_in_shale_moves_the_entry_and_a_folder_moves_its_people(
     // nothing of it moved: nothing changed
     let gen = state.assigned_gen;
     assert!(!state.moved(|_| None) && state.assigned_gen == gen);
+}
+
+/// A vault with a `.shale/` of its own and a state of it that has the choice `a`, not saved yet; nothing is counted (the setting `set`).
+fn unsaved(tag: &str, a: &Assigned) -> (test_dir::TestDir, Vault, State) {
+    let d = test_dir::TestDir::new(tag);
+    std::fs::create_dir_all(d.join(".shale")).unwrap();
+    std::fs::write(d.join("Anna.md"), "# Anna\n").unwrap();
+    let v = Vault::open(&d).unwrap();
+    let mut state = State::new();
+    state.root = Some(v.root.clone());
+    state.assigned = a.clone();
+    state.unsaved = true;
+    (d, v, state)
+}
+
+/// One tick that only saves; what went wrong is returned.
+fn save_tick(state: &mut State, v: &Vault, tree: &TreeLock) -> Vec<String> {
+    state.tick(Some((v, tree)), Mode::Set, &[], &Busy::default(), Instant::now(), today())
+}
+
+/// The names in the `.shale/` of `d` that have to do with the cache, hidden ones of an interrupted save too.
+fn cache_names(d: &Path) -> Vec<String> {
+    let names = std::fs::read_dir(d.join(".shale")).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned());
+    names.filter(|n| n.contains("person-colours") || shale_fsio::is_hidden_name(n)).collect()
+}
+
+// spec: PPL-008, SYNC-145
+#[test]
+fn ppl_008_the_choice_is_written_only_under_the_lock_of_the_vault_and_a_tick_never_waits_for_it() {
+    let a = made(&[("Anna.md", 2)]);
+    let (d, v, mut state) = unsaved("person-colours-lock", &a);
+    let tree = TreeLock::for_vault(&v.root);
+    // a sync has the lock: nothing is written, and the choice stays to be saved
+    let sync = tree.hold();
+    assert!(save_tick(&mut state, &v, &tree).is_empty());
+    assert!(!file_in(&v.root).exists() && state.unsaved);
+    assert_eq!(tree.waits(), 0, "the window does not wait");
+    drop(sync);
+    // the lock of another vault, and the one of no vault, are no lock for this one
+    let other = test_dir::TestDir::new("person-colours-lock-other");
+    for wrong in [TreeLock::for_vault(&other), TreeLock::no_vault()] {
+        assert!(save_tick(&mut state, &v, &wrong).is_empty());
+        assert!(!file_in(&v.root).exists() && state.unsaved);
+    }
+    let held = TreeLock::for_vault(&other).hold();
+    assert!(save(&held, &v.root, &a, None).is_err(), "the writer itself refuses the guard of another vault");
+    assert!(!file_in(&v.root).exists());
+    // free again: the next tick writes it
+    assert!(save_tick(&mut state, &v, &tree).is_empty());
+    assert_eq!((load(&v.root), state.unsaved), (a, false));
+    assert_eq!(cache_names(&d), [FILE]);
+}
+
+// spec: PPL-008, DATA-003
+#[test]
+fn ppl_008_a_choice_that_another_window_wrote_meanwhile_is_kept_and_taken_over_and_one_that_makes_no_sense_is_replaced() {
+    let (first, theirs, mine) = (made(&[("Anna.md", 2)]), made(&[("Anna.md", 7)]), made(&[("Anna.md", 5)]));
+    let (d, v, mut state) = unsaved("person-colours-two", &first);
+    let tree = TreeLock::for_vault(&v.root);
+    assert!(save_tick(&mut state, &v, &tree).is_empty());
+    // the second window saves; this one, which has not seen that, has a new choice
+    let written = serde_json::to_vec(&theirs).unwrap();
+    std::fs::write(file_in(&v.root), &written).unwrap();
+    (state.assigned, state.unsaved) = (mine.clone(), true);
+    let gen = state.assigned_gen;
+    assert!(save_tick(&mut state, &v, &tree).is_empty());
+    assert_eq!(std::fs::read(file_in(&v.root)).unwrap(), written, "the other window's bytes stay");
+    assert_eq!((&state.assigned, state.unsaved), (&theirs, false));
+    assert!(state.assigned_gen > gen, "the views are made again");
+    // its bytes are known now: the next change is written
+    (state.assigned, state.unsaved) = (mine.clone(), true);
+    assert!(save_tick(&mut state, &v, &tree).is_empty());
+    assert_eq!(load(&v.root), mine);
+    // what cannot be read is not taken over: the next tick replaces it
+    std::fs::write(file_in(&v.root), "{ nonsense").unwrap();
+    (state.assigned, state.unsaved) = (first.clone(), true);
+    assert!(save_tick(&mut state, &v, &tree).is_empty());
+    assert_eq!((&state.assigned, state.unsaved), (&first, true));
+    assert!(save_tick(&mut state, &v, &tree).is_empty());
+    assert_eq!((load(&v.root), state.unsaved), (first, false));
+    assert_eq!(cache_names(&d), [FILE], "no hidden file and no copy is left");
+}
+
+/// A count that has ended with the choice `a`, as the job hands it over.
+fn counted(a: &Assigned) -> Counting {
+    let (tx, rx) = std::sync::mpsc::channel();
+    tx.send(Ok(Some(a.clone()))).unwrap();
+    Counting { rx, _task: Busy::default().begin_listed_after(PERSON_COLOURS, "test", LISTED_AFTER).unwrap() }
+}
+
+// spec: PPL-008, SYNC-145
+#[test]
+fn ppl_008_a_count_from_before_a_rename_or_of_the_vault_that_was_left_is_never_taken() {
+    let (old, new) = (made(&[("Anna.md", 2)]), made(&[("Anna Berg.md", 2)]));
+    let (_d, v, mut state) = unsaved("person-colours-move", &old);
+    let tree = TreeLock::for_vault(&v.root);
+    (state.generation, state.at) = (v.generation, Some(Instant::now()));
+    // a count with the old path has ended, and the window has not taken it yet, when the note is renamed
+    state.job = Some(counted(&old));
+    assert!(state.moved(|p: &Path| (p == Path::new("Anna.md")).then(|| pb("Anna Berg.md"))));
+    assert!(state.job.is_none() && state.due_at(v.generation, Instant::now()), "dropped, and counted again at once");
+    assert!(save_tick(&mut state, &v, &tree).is_empty());
+    assert_eq!((&state.assigned, load(&v.root)), (&new, new.clone()), "the old path does not come back");
+    // another vault is opened while a count of this one runs: its people are not the ones of the new vault
+    let other = test_dir::TestDir::new("person-colours-move-other");
+    std::fs::create_dir_all(other.join(".shale")).unwrap();
+    let w = Vault::open(&other).unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    state.job = Some(Counting { rx, ..counted(&old) });
+    let tree = TreeLock::for_vault(&w.root);
+    assert!(save_tick(&mut state, &w, &tree).is_empty());
+    let _ = tx.send(Ok(Some(old)));
+    assert!(save_tick(&mut state, &w, &tree).is_empty());
+    assert_eq!(state.assigned, Assigned::default());
+    assert!(!file_in(&w.root).exists(), "no name of the other vault is written");
 }

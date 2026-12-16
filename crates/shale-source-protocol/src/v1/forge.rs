@@ -12,6 +12,8 @@ pub const MAX_FORGE_TITLE: usize = 512;
 pub const MAX_FORGE_LABEL: usize = 64;
 /// The longest one-line field that is not a title (a name, a branch, a login, a context), in characters.
 pub const MAX_FORGE_LINE: usize = 256;
+/// The longest message of a refused or unsure write (`ForgeActResult`), in characters.
+pub const MAX_FORGE_MESSAGE: usize = 1000;
 /// The longest address, in bytes.
 pub const MAX_FORGE_URL: usize = 2048;
 /// The longest body of an item or a comment in an answer, in bytes (256 KiB). A longer body is cut and `body_truncated` is set.
@@ -106,6 +108,14 @@ pub fn check_forge_repo(field: &str, repo: &str) -> Result<(), ValidationError> 
         return Err(fail(field, "has a space"));
     }
     Ok(())
+}
+
+/// A commit id: empty, or 7 to 64 hex digits (a short or a whole sha).
+pub fn check_forge_sha(field: &str, sha: &str) -> Result<(), ValidationError> {
+    if sha.is_empty() || ((7..=64).contains(&sha.len()) && sha.bytes().all(|b| b.is_ascii_hexdigit())) {
+        return Ok(());
+    }
+    Err(fail(field, "is not a commit id of 7 to 64 hex digits"))
 }
 
 /// A cache key shared by both sides (EXT-304): `account/repo/kind/id`. A list uses the empty id (`a/o/n/issue/`), so that dropping a prefix drops
@@ -213,10 +223,12 @@ pub struct ForgeRepo {
     pub archived: bool,
     #[serde(default)]
     pub url: String,
-    #[serde(default)]
-    pub open_issues: u32,
-    #[serde(default)]
-    pub open_pulls: u32,
+    /// The open issues, when the add-on knows the number; left out: not known, and a view does not draw a number (#1417).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub open_issues: Option<u32>,
+    /// The open pull requests, with the same meaning of "left out".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub open_pulls: Option<u32>,
     /// RFC 3339.
     #[serde(default)]
     pub updated: String,
@@ -328,6 +340,9 @@ pub struct ForgeItem {
     /// The branch a pull request goes into.
     #[serde(default)]
     pub base: Option<String>,
+    /// The commit a pull request's branch is at (its head): the host asks for the CI of it (#1337). Left out when the forge says none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub head_sha: Option<String>,
 }
 
 impl ForgeItem {
@@ -346,7 +361,7 @@ impl ForgeItem {
         for (field, branch) in [("forge.item.head", &self.head), ("forge.item.base", &self.base)] {
             check_forge_line(field, branch.as_deref().unwrap_or(""), MAX_FORGE_LINE, true)?;
         }
-        Ok(())
+        check_forge_sha("forge.item.head_sha", self.head_sha.as_deref().unwrap_or(""))
     }
 
     /// The cache key of this item (EXT-304).
@@ -470,6 +485,9 @@ pub struct ForgeRun {
     pub url: String,
     #[serde(default)]
     pub jobs: Vec<ForgeJob>,
+    /// The commit the run is for (#1337): the host puts the state of a run on the pull request and the commit rows of that sha. Empty when the forge says none.
+    #[serde(default)]
+    pub sha: String,
 }
 
 impl ForgeRun {
@@ -480,6 +498,7 @@ impl ForgeRun {
         check_forge_line("forge.run.event", &self.event, MAX_FORGE_LINE, true)?;
         check_forge_time("forge.run.started", &self.started)?;
         check_forge_url("forge.run.url", &self.url)?;
+        check_forge_sha("forge.run.sha", &self.sha)?;
         check_len("forge.run.jobs", self.jobs.len(), MAX_FORGE_JOBS)?;
         for j in &self.jobs {
             check_forge_line("forge.run.jobs.name", &j.name, MAX_FORGE_TITLE, true)?;

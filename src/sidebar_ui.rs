@@ -281,8 +281,8 @@ impl ShaleApp {
         if reset.clicked() {
             self.side.layout = Layout::default();
             self.side.peek = None;
-            self.cfg.left_sidebar_width = None;
-            self.cfg.right_sidebar_width = None;
+            self.cfg.widths.left_sidebar_width = None;
+            self.cfg.widths.right_sidebar_width = None;
             self.side.reset_widths = [true, true];
             self.layout_changed();
             ui.close();

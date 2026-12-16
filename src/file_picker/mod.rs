@@ -270,6 +270,10 @@ impl Hub {
         self.0.lock().unwrap_or_else(|e| e.into_inner()).answered.remove(key)
     }
 
+    fn is_asked(&self, key: &str) -> bool {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).asked.iter().any(|(k, _)| k == key)
+    }
+
     fn drain_asks(&self) -> Vec<(String, Request)> {
         std::mem::take(&mut self.0.lock().unwrap_or_else(|e| e.into_inner()).asked)
     }
@@ -413,6 +417,12 @@ impl Host {
     /// The answer to the ask `key`, once.
     pub fn take(&self, key: &str) -> Option<Picked> {
         self.hub.take(key)
+    }
+
+    /// Is the ask `key` still waiting for its answer (not taken in yet, queued, or open now)? False after the person cancelled, which `take` does not tell apart from
+    /// "not answered yet". An answer that came is not pending: take it first.
+    pub fn pending(&self, key: &str) -> bool {
+        self.hub.is_asked(key) || self.queue.iter().any(|(k, _)| k == key) || self.active.as_ref().is_some_and(|a| a.key == key)
     }
 
     /// Whether the system's dialog is open or Shale's own picker is looking at the disk: what the

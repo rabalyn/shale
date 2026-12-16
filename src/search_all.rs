@@ -183,7 +183,8 @@ impl Ctx<'_> {
     /// removed (or the vault is another). The mail and post indexes do not count their changes,
     /// so a new mail or post (and a chat message that was loaded) shows when the text is typed again.
     pub fn stamp(&self) -> (u64, u64) {
-        (self.vault.uid, self.vault.generation)
+        // (hits that an add-on's server search gave late move the second number too, so the list is made again for the same text, FRG-202)
+        (self.vault.uid, self.vault.generation ^ crate::search_sources::late_hits().rotate_left(40))
     }
 
     /// Is a chat account set up? Then Chat has a button and its loaded messages are searched.
@@ -512,6 +513,15 @@ pub struct Found {
     pub skipped: Vec<Skipped>,
     /// The tags and properties of the notes, for a vocabulary request (QUERY-030); no hits.
     pub vocab: Option<std::sync::Arc<crate::search_form::vocab::Vocab>>,
+    /// The search failed because of an error in Shale (CRASH-012, #1463): there is no result. It is not "nothing found", and a view says so in plain words.
+    pub failed: bool,
+}
+
+impl Found {
+    /// What the worker answers when a search panicked: no result, marked as a failure.
+    pub fn failure() -> Found {
+        Found { failed: true, ..Found::default() }
+    }
 }
 
 /// What a source with only text and a few fields takes of a query: its terms side by side, as
@@ -543,6 +553,28 @@ fn foreign_text(checked: &Checked, expr: &Expr, fields: &[(&str, &str)]) -> Resu
         parts.push(checked.source(term));
     }
     Ok(parts.join(" "))
+}
+
+/// The one add-on source that `query` lists alone and the text [`search_within`] gives it, none when it lists anything else, is blank or is not valid. It gets the text the very
+/// same way, so what a view says is asked is what the search of its list is for. No add-on is named: the source is any whose search is an add-on's (FRG-202).
+pub fn chosen_addon(query: &Query) -> Option<(crate::registry::Key, String)> {
+    if query.is_blank() {
+        return None;
+    }
+    let checked = &*query.check();
+    let expr = checked.expr()?;
+    let listed = query.listed();
+    let kind = Kind::all().find(|k| matches!(k.source().how, Searches::Addon(_)) && listed == Selection::only(*k))?;
+    let text = foreign_text(checked, expr, &[]).ok()?;
+    let text = text.trim();
+    (!text.is_empty()).then(|| (kind.source().key.clone(), text.to_string()))
+}
+
+/// A view of the search draws `query`: says what it asks of an add-on's server ([`crate::search_sources::search_drawn`]) and gives the query back, so that a caller that must
+/// not grow has no line to add.
+pub fn note_drawn(query: Query<'_>) -> Query<'_> {
+    crate::search_sources::search_drawn(chosen_addon(&query));
+    query
 }
 
 /// Search every source for the query, without its prefix: notes, then mail (while the mail
@@ -597,7 +629,8 @@ pub fn search_within(notes: &Snapshot, mail: Option<&Connection>, posts: Option<
             Ok(text) => {
                 let found = match how {
                     Searches::Text { run, .. } => run(&stores, &Query { text: &text, ..*query }),
-                    Searches::Addon(addon) => Some(addon.run(&text, query.limit)),
+                    // (an add-on is told whether the person chose it alone: only then may it ask a server for the text, FRG-202)
+                    Searches::Addon(addon) => Some(addon.run_chosen(&text, query.limit, query.listed() == Selection::only(kind))),
                     Searches::Notes => None,
                 };
                 if let Some(mut found) = found {
@@ -616,7 +649,7 @@ pub fn search_within(notes: &Snapshot, mail: Option<&Connection>, posts: Option<
             Err(_) => {}
         }
     }
-    (!cancel.load(Ordering::Relaxed)).then_some(Found { hits, counts: Some(counts), stopped_early: own_stopped || run.stopped == Some(Stop::Budget), lane: Vec::new(), lines: MatchLines::new(), skipped, vocab: None })
+    (!cancel.load(Ordering::Relaxed)).then_some(Found { hits, counts: Some(counts), stopped_early: own_stopped || run.stopped == Some(Stop::Budget), lane: Vec::new(), lines: MatchLines::new(), skipped, vocab: None, failed: false })
 }
 
 /// [`search_in`] of what a [`Ctx`] reads, here and now (tests).
@@ -742,6 +775,8 @@ pub struct Results {
     /// the list is partial: the search ended early (QUERY-010)
     stopped_early: bool,
     skipped: Vec<Skipped>,
+    /// the search that made the list failed: there is no result, and the list is empty (CRASH-012, #1463)
+    failed: bool,
     listed: Option<Selection>,
     made_for: Option<(String, (u64, u64))>,
     made_at: Option<Instant>,
@@ -865,6 +900,7 @@ impl Results {
         self.counts = found.counts;
         self.stopped_early = found.stopped_early;
         self.skipped = found.skipped;
+        self.failed = found.failed;
         (self.hits, self.unlisted) = found.hits.into_iter().partition(|h| is_listed(h, listed));
         self.listed = Some(listed);
         self.made_for = Some((text, stamp));
@@ -898,6 +934,11 @@ impl Results {
     #[cfg(test)]
     pub fn made_for_text(&self) -> Option<&str> {
         self.made_for.as_ref().map(|(t, _)| t.as_str())
+    }
+
+    /// Did the search that made the list fail because of an error in Shale? Then the empty list is no result: a view says so and never "nothing found" (CRASH-012, #1463).
+    pub fn failed(&self) -> bool {
+        self.failed
     }
 
     /// Has a list been made at all (an empty one is "nothing found")?
@@ -1226,6 +1267,18 @@ mod tests {
         assert_eq!(hits.iter().map(|h| h.title.as_str()).collect::<Vec<_>>(), ["banana task", "more banana"]);
         assert_eq!(all_hits(&ctx, &Query::picker("m: subject:banana")).iter().map(|h| h.title.as_str()).collect::<Vec<_>>(), ["Banana order"], "a prefix, then a field of mail");
     }
+    // spec: FRG-202
+    #[test]
+    fn frg_202_the_state_of_the_data_moves_when_hits_of_an_add_on_come_late() {
+        let (v, _dir) = properties_fixture();
+        let posts = PostIndex::in_memory();
+        let ctx = Ctx { vault: &v, mail: None, posts: &posts, chat: None };
+        let before = ctx.stamp();
+        crate::search_sources::late_hits_arrived();
+        assert_ne!(ctx.stamp(), before, "late hits: the list is made again for the same text");
+        assert_eq!(ctx.stamp().0, before.0, "it is still the same vault");
+    }
+
     // spec: QUERY-006, QUERY-031
     // spec: QUERY-006
     #[test]
@@ -1357,6 +1410,37 @@ mod tests {
         assert_eq!(asked.get(), 2);
         assert!(r.is_pending());
         w.cancel(Slot::PICKER);
+    }
+
+    // spec: CRASH-012, QUERY-014
+    #[test]
+    fn crash_012_a_list_that_a_failed_search_made_says_so_and_the_next_search_works() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static CALLS: AtomicUsize = AtomicUsize::new(0);
+        fn first_panics(_: &mut worker::Conns, _: &Request, _: &std::sync::atomic::AtomicBool) -> Option<Found> {
+            assert!(CALLS.fetch_add(1, Ordering::SeqCst) > 0, "the search crashed");
+            Some(Found { hits: vec![hit(NOTES, "a")], ..Default::default() })
+        }
+        let (v, _dir) = fixture();
+        let posts = PostIndex::in_memory();
+        let ctx = Ctx { vault: &v, mail: None, posts: &posts, chat: None };
+        let mut w = SearchWorker::with_runner(first_panics);
+        let mut r = Results::default();
+        let queue = |w: &mut SearchWorker| Start::Queued(w.submit(Slot::PICKER, Request::new(&ctx, &Query::picker("b"))));
+        let wait = |r: &mut Results, w: &mut SearchWorker, text: &str| {
+            r.refresh(w, &ask(text, (1, 1), false, true, Selection::all()), queue);
+            let end = Instant::now() + Duration::from_secs(30);
+            while r.is_pending() {
+                assert!(Instant::now() < end, "the worker never answered");
+                std::thread::sleep(Duration::from_millis(1));
+                r.refresh(w, &ask(text, (1, 1), false, false, Selection::all()), queue);
+            }
+        };
+        wait(&mut r, &mut w, "b");
+        assert!(r.is_made() && r.hits().is_empty(), "there is a list and it is empty");
+        assert!(r.failed(), "and the list says that the search failed: an empty list of a failed search is not \"nothing found\"");
+        wait(&mut r, &mut w, "c");
+        assert!(!r.failed() && r.hits().len() == 1, "the next search works, and the failure is gone");
     }
 
     // spec: QUERY-007

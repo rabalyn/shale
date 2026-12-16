@@ -43,6 +43,7 @@ fn item() -> ForgeItem {
         draft: true,
         head: Some("feature".into()),
         base: Some("main".into()),
+        head_sha: Some("0123456789abcdef0123456789abcdef01234567".into()),
     }
 }
 
@@ -84,6 +85,7 @@ fn run() -> ForgeRun {
         duration_s: Some(95),
         url: "https://github.com/rabalyn/shale/actions/runs/77".into(),
         jobs: vec![ForgeJob { name: "build".into(), ci: ForgeCiState::Success, url: String::new() }],
+        sha: "0123456789abcdef0123456789abcdef01234567".into(),
     }
 }
 
@@ -130,10 +132,12 @@ fn ext_300_a_1_2_peer_keeps_working_and_gets_no_forge_feature() {
     assert!(!ForgeSupport::of(&negotiate(&ours, &silent).unwrap()).forge);
 }
 
-// spec: EXT-300
+// spec: EXT-300, EXT-327
 #[test]
 fn ext_300_the_forge_methods_are_new_names_and_the_frozen_list_of_1_0_is_unchanged() {
-    assert_eq!(FORGE_METHODS.len(), 9);
+    assert_eq!(FORGE_METHODS.len(), 11);
+    assert!(FORGE_METHODS.contains(&FORGE_RUN) && FORGE_RUN == "forge/run");
+    assert!(FORGE_METHODS.contains(&FORGE_ACT_LOOKUP) && FORGE_ACT_LOOKUP == "forge/act_lookup");
     for m in FORGE_METHODS {
         assert!(m.starts_with("forge/"), "{m}");
         assert!(!methods::ALL.contains(&m));
@@ -161,8 +165,8 @@ fn ext_301_the_model_round_trips_and_checks() {
         private: true,
         archived: false,
         url: "https://github.com/rabalyn/shale".into(),
-        open_issues: 5,
-        open_pulls: 2,
+        open_issues: Some(5),
+        open_pulls: Some(2),
         updated: "2026-12-14T10:00:00Z".into(),
     };
     repo.check().unwrap();
@@ -177,6 +181,20 @@ fn ext_301_the_model_round_trips_and_checks() {
     assert_eq!((lean.state, lean.ci, lean.comment_count, lean.draft), (ForgeItemState::Open, ForgeCiState::None, 0, false));
     lean.check().unwrap();
     assert_eq!(item().key(), "gh/rabalyn/shale/pull/42");
+}
+
+// spec: EXT-301
+#[test]
+fn ext_301_a_repo_count_that_is_left_out_is_not_known_and_a_zero_is_a_count() {
+    let lean: ForgeRepo = serde_json::from_value(json!({"account": "gh", "full_name": "o/n"})).unwrap();
+    assert_eq!((lean.open_issues, lean.open_pulls), (None, None), "a count that is not there is not known, it is not 0");
+    lean.check().unwrap();
+    let text = serde_json::to_string(&lean).unwrap();
+    assert!(!text.contains("open_issues") && !text.contains("open_pulls"), "an unknown count is left out of what is sent: {text}");
+    let zero: ForgeRepo = serde_json::from_value(json!({"account": "gh", "full_name": "o/n", "open_issues": 0, "open_pulls": 0})).unwrap();
+    assert_eq!((zero.open_issues, zero.open_pulls), (Some(0), Some(0)));
+    round_trip(&zero);
+    round_trip(&lean);
 }
 
 // spec: EXT-301
@@ -450,6 +468,67 @@ fn ext_303_a_check_refuses_a_bad_write_and_an_unknown_one() {
     assert!(ForgeActAnswer { result: ForgeActResult::Item { item: changed } }.validate().is_err());
 }
 
+// spec: EXT-326
+#[test]
+fn ext_326_a_write_has_three_typed_outcomes_and_a_refused_or_unsure_one_carries_one_checked_line() {
+    for result in [ForgeActResult::Refused { message: "The forge answered with status 422.".into() }, ForgeActResult::Unsure { message: "The connection broke after the request went out.".into() }] {
+        let answer = ForgeActAnswer { result: result.clone() };
+        round_trip(&answer);
+        answer.validate().unwrap();
+        assert!(serde_json::to_value(&answer).unwrap()["result"]["message"].is_string());
+    }
+    assert_eq!(serde_json::to_value(ForgeActResult::Refused { message: "m".into() }).unwrap()["type"], "refused");
+    assert_eq!(serde_json::to_value(ForgeActResult::Unsure { message: "m".into() }).unwrap()["type"], "unsure");
+    let bad = |message: &str, unsure: bool| {
+        let result = if unsure { ForgeActResult::Unsure { message: message.into() } } else { ForgeActResult::Refused { message: message.into() } };
+        assert!(ForgeActAnswer { result }.validate().is_err(), "{message:?}");
+    };
+    for unsure in [false, true] {
+        bad("", unsure);
+        bad("two\nlines", unsure);
+        bad("bell\u{7}", unsure);
+        bad("bidi\u{202E}", unsure);
+        bad(&"x".repeat(MAX_FORGE_MESSAGE + 1), unsure);
+    }
+    ForgeActAnswer { result: ForgeActResult::Refused { message: "x".repeat(MAX_FORGE_MESSAGE) } }.validate().unwrap();
+    // an older reader takes a new outcome as Unknown, which the host must treat as unsure (the type says so)
+    let r: ForgeActAnswer = serde_json::from_value(json!({"result": {"type": "deferred", "message": "later"}})).unwrap();
+    assert_eq!(r.result, ForgeActResult::Unknown);
+}
+
+// spec: EXT-327
+#[test]
+fn ext_327_the_lookup_takes_the_action_and_a_time_and_answers_what_was_found_or_nothing() {
+    for action in actions() {
+        let params = ForgeActLookupParams { account: "gh".into(), action, since: "2026-12-16T09:50:00Z".into() };
+        round_trip(&params);
+        params.validate().unwrap();
+    }
+    for found in [None, Some(ForgeActResult::Item { item: item() }), Some(ForgeActResult::Comment { comment: comment() }), Some(ForgeActResult::Reactions { reactions: vec![ForgeReaction { content: "eyes".into(), count: 1, mine: true }] })]
+    {
+        let answer = ForgeActLookupAnswer { found, checked_at: "2026-12-16T10:00:00Z".into() };
+        round_trip(&answer);
+        answer.validate().unwrap();
+    }
+    // `found` may be left out: it is "not there"
+    let lean: ForgeActLookupAnswer = serde_json::from_value(json!({"checked_at": "2026-12-16T10:00:00Z"})).unwrap();
+    assert_eq!(lean.found, None);
+    let params = |action: ForgeAction, since: &str, account: &str| ForgeActLookupParams { account: account.into(), action, since: since.into() };
+    assert!(params(actions().remove(0), "", "gh").validate().is_err(), "a lookup without a time");
+    assert!(params(actions().remove(0), "yesterday", "gh").validate().is_err());
+    assert!(params(actions().remove(0), "2026-12-16T09:50:00Z", "").validate().is_err());
+    assert!(params(ForgeAction::Unknown, "2026-12-16T09:50:00Z", "gh").validate().is_err(), "a bad action is refused as for forge/act");
+    assert!(params(ForgeAction::Comment { repo: "o/n".into(), kind: ForgeItemKind::Issue, number: 1, body: " ".into() }, "2026-12-16T09:50:00Z", "gh").validate().is_err());
+    // what is found is a done result: a refusal or an unsure write is no find, and the time of the check is needed
+    for found in [ForgeActResult::Refused { message: "m".into() }, ForgeActResult::Unsure { message: "m".into() }] {
+        assert!(ForgeActLookupAnswer { found: Some(found), checked_at: "2026-12-16T10:00:00Z".into() }.validate().is_err());
+    }
+    assert!(ForgeActLookupAnswer { found: None, checked_at: String::new() }.validate().is_err());
+    let mut changed = item();
+    changed.title = "x\u{202E}".into();
+    assert!(ForgeActLookupAnswer { found: Some(ForgeActResult::Item { item: changed }), checked_at: "2026-12-16T10:00:00Z".into() }.validate().is_err());
+}
+
 // spec: EXT-304
 #[test]
 fn ext_304_the_cache_key_is_the_same_on_both_sides_and_view_and_changed_carry_keys() {
@@ -499,4 +578,53 @@ fn ext_300_the_recording_host_carries_a_forge_request_and_the_fake_source_record
         }
     }
     assert_eq!(refusals, 2);
+}
+
+// spec: EXT-321
+#[test]
+fn ext_321_head_sha_and_run_sha_are_checked_like_a_commit_id_and_may_be_left_out() {
+    let mut i = item();
+    i.check().unwrap();
+    for ok in [None, Some(String::new()), Some("abcdef0".to_string()), Some("A".repeat(64))] {
+        i.head_sha = ok;
+        i.check().unwrap();
+    }
+    let too_long = "a".repeat(65);
+    for bad in ["abc", "xyz1234", "abcdef0 ", "abcdef0\n", too_long.as_str()] {
+        i.head_sha = Some(bad.to_string());
+        assert!(i.check().unwrap_err().field.contains("head_sha"), "{bad:?}");
+    }
+    let mut r = run();
+    r.check().unwrap();
+    r.sha = String::new();
+    r.check().unwrap();
+    r.sha = "not a sha".into();
+    assert!(r.check().unwrap_err().field.contains("sha"));
+    // an add-on that does not know the fields sends none, and an item without one reads back without one
+    let mut plain = item();
+    plain.head_sha = None;
+    let text = serde_json::to_string(&plain).unwrap();
+    assert!(!text.contains("head_sha"), "{text}");
+    assert_eq!(serde_json::from_str::<ForgeItem>(&text).unwrap().head_sha, None);
+    let old_run: ForgeRun = serde_json::from_value(json!({"id": "1", "name": "ci"})).unwrap();
+    assert_eq!(old_run.sha, "");
+}
+
+// spec: EXT-320
+#[test]
+fn ext_320_forge_run_params_and_answer_validate_and_round_trip() {
+    let p = ForgeRunParams { account: "gh".into(), repo: "rabalyn/shale".into(), id: "77".into() };
+    p.validate().unwrap();
+    round_trip(&p);
+    refused(&ForgeRunParams { id: String::new(), ..p.clone() }, "id");
+    refused(&ForgeRunParams { repo: "a b".into(), ..p.clone() }, "repo");
+    let a = ForgeRunAnswer { run: run(), stale: true, fetched_at: "2026-12-14T10:00:00Z".into() };
+    a.validate().unwrap();
+    round_trip(&a);
+    let mut bad = a.clone();
+    bad.run.jobs[0].url = "javascript:alert(1)".into();
+    assert!(bad.validate().is_err());
+    let mut late = a;
+    late.fetched_at = "yesterday".into();
+    refused(&late, "fetched_at");
 }

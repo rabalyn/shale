@@ -135,7 +135,7 @@ pub fn pdf(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
             ("folder", crate::pdf::book_export::export_folder_as(&root, &rel, &file, web_images, typst, slot, replace)?)
         }
     } else if from.is_file() && from.extension().is_some_and(|e| e.eq_ignore_ascii_case("md")) {
-        let text = crate::fsutil::read_to_string(&from).map_err(|e| Failure::failed(format!("could not read {}: {e}", from.display())))?;
+        let (text, _) = crate::vault::read_note_file(&from).map_err(|e| Failure::failed(format!("could not read {}: {e}", from.display())))?;
         if engine == Engine::Latex {
             let made = export_tex::export(ctx, &root, &rel, Some(&text), web_images, template)?;
             crate::pdf::book_export::write_file_as(&root, &file, &made.pdf, replace)?;
@@ -179,7 +179,7 @@ pub fn docx(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
     let root = ctx.vault(Some(source))?;
     let rel = from.strip_prefix(&root).map_err(|_| Failure::failed(format!("{} is not in the vault {}", from.display(), root.display())))?.to_path_buf();
     let pandoc = crate::import::docx::locate(&ctx.env.config.pandoc_path).ok_or_else(|| Failure::failed(format!("{}. Word files are made by pandoc.", crate::import::docx::MISSING)))?;
-    let text = crate::fsutil::read_to_string(&from).map_err(|e| Failure::failed(format!("could not read {}: {e}", from.display())))?;
+    let (text, _) = crate::vault::read_note_file(&from).map_err(|e| Failure::failed(format!("could not read {}: {e}", from.display())))?;
     let mut vault = crate::vault::Vault::open(&root).map_err(|e| Failure::failed(format!("could not open {}: {e}", root.display())))?;
     vault.set_libraries(&ctx.env.config.media_libraries);
     // no window gives the colours of the people here (PPL-019)

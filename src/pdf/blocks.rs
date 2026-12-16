@@ -371,14 +371,7 @@ fn figure_label(line: &str, link: &markdown::LinkSpan) -> Option<String> {
 /// The footnotes a note defines: label → the text of the definition, its first line after the label
 /// and the lines that go on with it joined by spaces (TEX-029). The first definition of a label counts.
 pub fn footnote_texts(text: &str) -> std::collections::HashMap<String, String> {
-    let lines = markdown::lines_with_offsets(text);
-    let mut out = std::collections::HashMap::new();
-    for d in markdown::find_footnotes(text).defs {
-        let first = lines[d.lines.start].1;
-        let parts = std::iter::once(first[d.marker.end..].trim()).chain(lines[d.lines.start + 1..d.lines.end].iter().map(|l| l.1.trim()));
-        out.entry(d.label).or_insert_with(|| parts.filter(|p| !p.is_empty()).collect::<Vec<_>>().join(" "));
-    }
-    out
+    markdown::footnote_nest::raw_texts(text)
 }
 
 #[cfg(test)]

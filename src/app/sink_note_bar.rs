@@ -27,6 +27,8 @@ pub(crate) enum Act {
     Cookie,
     /// push this note alone (XWIKI-104)
     Publish,
+    /// the page of this note is refused: the window that overwrites it on purpose (XWIKI-129)
+    Overwrite,
 }
 
 /// What the dialog says when the manifest gives no words of its own.
@@ -129,7 +131,8 @@ impl ShaleApp {
                     }
                 }
             }
-            Act::Publish if usable(&t) => self.start_sink_push(&t.addon, &t.decl.id, false, Some(vec![crate::vault::rel_to_string(rel)])),
+            Act::Publish if usable(&t) => self.sink_publish(&t.addon, &t.decl.id, Some(vec![crate::vault::rel_to_string(rel)])),
+            Act::Overwrite if usable(&t) => self.sink_overwrite_window(&t.addon, &t.decl.id, vec![crate::vault::rel_to_string(rel)]),
             Act::Cookie if cookie_offered(&t) && usable(&t) => self.sink_marks.cookie.open = Some(Open { addon: t.addon, decl: t.decl, pasted: Secret::default(), problem: None, checking: false }),
             _ => {}
         }
@@ -207,6 +210,14 @@ impl ShaleApp {
             }
             if ui.add_enabled(usable && !pushing, egui::Button::new("Publish this note")).on_hover_text(format!("Send this note alone to {}, with the same checks as a push of the whole vault", t.source)).clicked() {
                 act = Some(Act::Publish);
+            }
+            if note.mark == crate::push_status::marks::Mark::Refused
+                && usable
+                && !pushing
+                && crate::extension::sink::review::offered(&t.decl)
+                && ui.button(format!("Overwrite in {}…", t.source)).on_hover_text("Shows what is in the page now against what Shale would write; nothing is ticked").clicked()
+            {
+                act = Some(Act::Overwrite);
             }
             if let Some(url) = page_of(&t, &note) {
                 if ui.button("Open page").on_hover_text(url).clicked() {

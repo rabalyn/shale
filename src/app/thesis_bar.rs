@@ -59,7 +59,7 @@ impl ShaleApp {
                     return;
                 }
                 let rows = thesis.bib.entries().map(|e| KeyRow { key: e.key.clone(), text: crate::bibliography::format::summary(e) }).collect();
-                self.modal = Some(Modal::Thesis(Box::new(Dialog { rel: rel.to_path_buf(), at, ask: Ask::Cite { rows, query: String::new(), sel: 0 } })));
+                self.open_modal(Modal::Thesis(Box::new(Dialog { rel: rel.to_path_buf(), at, ask: Ask::Cite { rows, query: String::new(), sel: 0 } })));
             }
             Request::Reference => {
                 let thesis = self.thesis_view(rel, false);
@@ -73,14 +73,14 @@ impl ShaleApp {
                         LabelRow { kind: e.kind, id: e.id.clone(), text: if e.caption.is_empty() { head } else { format!("{head} · {}", e.caption) } }
                     })
                     .collect();
-                self.modal = Some(Modal::Thesis(Box::new(Dialog { rel: rel.to_path_buf(), at, ask: Ask::Reference { rows, query: String::new(), sel: 0, number_only: false } })));
+                self.open_modal(Modal::Thesis(Box::new(Dialog { rel: rel.to_path_buf(), at, ask: Ask::Reference { rows, query: String::new(), sel: 0, number_only: false } })));
             }
             Request::Label => {
                 let Some(site) = edit::site(&text, at.clone()).filter(|s| !s.labelled) else { return };
                 let thesis = self.thesis_view(rel, false);
                 let used: Vec<String> = thesis.labels.entries.iter().filter(|e| e.kind == site.kind).map(|e| e.id.clone()).collect();
                 let id = edit::unique_id(&site.suggestion, &|i| used.iter().any(|u| u == i));
-                self.modal = Some(Modal::Thesis(Box::new(Dialog { rel: rel.to_path_buf(), at, ask: Ask::Label { kind: site.kind, id, used } })));
+                self.open_modal(Modal::Thesis(Box::new(Dialog { rel: rel.to_path_buf(), at, ask: Ask::Label { kind: site.kind, id, used } })));
             }
             Request::Formula => {
                 let place = self.tabbar.tabs[active].editor.formula_place(&ctx, &text);
@@ -129,25 +129,25 @@ impl ShaleApp {
         let place = match self.vault.as_ref() {
             Some(v) => place.with_embed(|target| {
                 let file = v.resolve(target, Some(rel))?;
-                let svg = crate::math::svg::cached(&v.abs(&file))?;
-                Some((file, svg))
+                let (svg, bytes) = crate::math::svg::open(&v.abs(&file))?;
+                Some((file, svg, bytes))
             }),
             None => place,
         };
         let builder = self.with_uses(FormulaBuilder::new(rel.to_path_buf(), place));
-        self.modal = Some(Modal::Formula(Box::new(builder)));
+        self.open_modal(Modal::Formula(Box::new(builder)));
     }
 
     /// Open the formula builder on the formula SVG file `file` (a path in the vault) without a note (EDIT-149): from a hit
     /// of the search (#720) or a right click (#718). Its insert rewrites the file in place. Says so in a toast when the
     /// file is not a formula SVG.
     pub fn open_formula_on_svg(&mut self, file: &Path) {
-        let Some(svg) = self.vault.as_ref().and_then(|v| crate::math::svg::cached(&v.abs(file))) else {
+        let Some((svg, bytes)) = self.vault.as_ref().and_then(|v| crate::math::svg::open(&v.abs(file))) else {
             self.toast(format!("{} is not a formula SVG made by Shale.", crate::vault::rel_to_string(file)));
             return;
         };
-        let builder = self.with_uses(FormulaBuilder::new(file.to_path_buf(), Place::on_file(file.to_path_buf(), svg)));
-        self.modal = Some(Modal::Formula(Box::new(builder)));
+        let builder = self.with_uses(FormulaBuilder::new(file.to_path_buf(), Place::on_file(file.to_path_buf(), svg, bytes)));
+        self.open_modal(Modal::Formula(Box::new(builder)));
     }
 
     /// `builder` with the uses of the formula SVG it is on (EDIT-152): read from the link index when it opens.

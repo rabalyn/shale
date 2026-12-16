@@ -12,7 +12,7 @@ impl ShaleApp {
     /// when it cannot. A copy with edits asks first (DEV-050).
     pub fn open_user_guide(&mut self) {
         match userguide::inspect(&self.guide, VERSION) {
-            Ok(CopyState::Edited(edits)) => self.modal = Some(Modal::UserGuide(Box::new(edits))),
+            Ok(CopyState::Edited(edits)) => self.open_modal(Modal::UserGuide(Box::new(edits))),
             Ok(_) => self.open_guide_copy(),
             Err(e) => self.toast(e),
         }
@@ -22,7 +22,7 @@ impl ShaleApp {
     /// edits; with no copy the guide is made and opened, with an unchanged one it says so.
     pub fn restore_user_guide(&mut self) {
         match userguide::inspect(&self.guide, VERSION) {
-            Ok(CopyState::Edited(edits)) => self.modal = Some(Modal::UserGuide(Box::new(edits))),
+            Ok(CopyState::Edited(edits)) => self.open_modal(Modal::UserGuide(Box::new(edits))),
             Ok(CopyState::Same) => self.toast("Your copy of the user guide has no changes, so there is nothing to restore."),
             Ok(CopyState::Missing) => self.open_guide_copy(),
             Err(e) => self.toast(e),
@@ -47,7 +47,8 @@ impl ShaleApp {
         let copy = userguide::copy_dir(&root, VERSION);
         let open = self.vault.as_ref().is_some_and(|v| crate::known_vaults::canonical(&v.root) == crate::known_vaults::canonical(&copy));
         if open {
-            if !self.prepare_vault_switch() {
+            // a running sync and the group list updates end first, as for every leave (PPL-057)
+            if !self.leave_ready(&super::vault_close::Leave::RestoreGuide) {
                 return;
             }
             self.drop_open_vault();

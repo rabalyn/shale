@@ -8,6 +8,7 @@ use crate::bases::plan::{self, Plan};
 use crate::bases::{eval, GroupBy};
 use crate::board::card::{day_text, Card};
 use crate::board::deps::{self, Graph};
+use crate::markdown::export_scope::Scope;
 use crate::search_all::{MatchLine, MatchLines};
 use crate::search_form::sort::{self, Field};
 use crate::vault::Vault;
@@ -134,7 +135,7 @@ fn cover_of(ctx: &eval::Ctx, key: &str) -> Option<Cover> {
 /// QUERY-048): the notes the filters that the query could not say are true for, ordered by the view's
 /// sort, cut at its limit and put into groups, with the cells of its columns, the covers of cards and
 /// the summaries. A note with no sort key tells from the others comes by title.
-pub fn arrange_base(vault: &Vault, host: &Path, notes: &[PathBuf], plan: &Plan, partial: bool) -> Listed {
+pub fn arrange_base(vault: &Vault, host: &Path, notes: &[PathBuf], plan: &Plan, partial: bool, scope: Scope) -> Listed {
     let now_ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0);
     let mut partial = partial;
     let mut cards: Vec<Card> = notes.iter().filter(|r| r.as_path() != host).filter_map(|r| Card::of(vault, r)).collect();
@@ -145,17 +146,17 @@ pub fn arrange_base(vault: &Vault, host: &Path, notes: &[PathBuf], plan: &Plan, 
             cards.truncate(MAX_EVALUATED);
             partial = true;
         }
-        cards.retain(|c| residual.iter().all(|e| eval::eval(&ctx_for(vault, host, plan, &c.rel, now_ms), e).is_ok_and(|v| eval::truthy(&v))));
+        cards.retain(|c| residual.iter().all(|e| eval::eval(&ctx_for(vault, host, plan, &c.rel, now_ms, scope), e).is_ok_and(|v| eval::truthy(&v))));
     }
     crate::board::sort::sort(&mut cards, &[], &HashMap::new());
     if !plan.sort.is_empty() {
-        let mut keyed: Vec<(Vec<String>, Card)> = cards.into_iter().map(|c| (plan.sort.iter().map(|(p, _)| plan::cell(&ctx_for(vault, host, plan, &c.rel, now_ms), p).0).collect(), c)).collect();
+        let mut keyed: Vec<(Vec<String>, Card)> = cards.into_iter().map(|c| (plan.sort.iter().map(|(p, _)| plan::cell(&ctx_for(vault, host, plan, &c.rel, now_ms, scope), p).0).collect(), c)).collect();
         // (a stable sort: what the keys do not tell apart stays by title)
         keyed.sort_by(|(a, _), (b, _)| plan.sort.iter().enumerate().map(|(i, (_, desc))| plan::compare(&a[i], &b[i], *desc)).find(|o| o.is_ne()).unwrap_or(std::cmp::Ordering::Equal));
         cards = keyed.into_iter().map(|(_, c)| c).collect();
     }
     // the summaries are of every note the filters leave, not of the part the limit shows
-    let summaries = summaries_of(vault, host, plan, &cards, now_ms);
+    let summaries = summaries_of(vault, host, plan, &cards, now_ms, scope);
     let limit = plan.limit.unwrap_or(super::MAX_LIMIT).clamp(1, super::MAX_LIMIT);
     let more = cards.len().saturating_sub(limit);
     cards.truncate(limit);
@@ -163,7 +164,7 @@ pub fn arrange_base(vault: &Vault, host: &Path, notes: &[PathBuf], plan: &Plan, 
     let mut entries: Vec<Entry> = cards
         .iter()
         .map(|c| {
-            let ctx = ctx_for(vault, host, plan, &c.rel, now_ms);
+            let ctx = ctx_for(vault, host, plan, &c.rel, now_ms, scope);
             let made: Vec<(String, Option<String>)> = plan.columns.iter().map(|p| plan::cell(&ctx, p)).collect();
             let errors = if made.iter().any(|(_, e)| e.is_some()) { made.iter().map(|(_, e)| e.clone()).collect() } else { Vec::new() };
             let cover = if is_cards { plan.image.as_deref().and_then(|k| cover_of(&ctx, k)) } else { None };
@@ -199,7 +200,7 @@ fn grouped(entries: Vec<Entry>, g: &GroupBy) -> Vec<Entry> {
 }
 
 /// The summary of each column of the view, as text (QUERY-047); a summary that fails is "error: …".
-fn summaries_of(vault: &Vault, host: &Path, plan: &Plan, cards: &[Card], now_ms: i64) -> Vec<String> {
+fn summaries_of(vault: &Vault, host: &Path, plan: &Plan, cards: &[Card], now_ms: i64, scope: Scope) -> Vec<String> {
     if plan.summaries.is_empty() || plan::is_cards(&plan.kind) {
         return Vec::new();
     }
@@ -211,11 +212,11 @@ fn summaries_of(vault: &Vault, host: &Path, plan: &Plan, cards: &[Card], now_ms:
             let values: Vec<eval::Value> = cards
                 .iter()
                 .map(|c| {
-                    let ctx = eval::Ctx { vault, file: &c.rel, this: host, formulas: &plan.formulas, now_ms };
+                    let ctx = eval::Ctx { vault, file: &c.rel, this: host, formulas: &plan.formulas, now_ms, scope };
                     eval::key_value(&ctx, column).unwrap_or(eval::Value::Null)
                 })
                 .collect();
-            let ctx = eval::Ctx { vault, file: host, this: host, formulas: &plan.formulas, now_ms };
+            let ctx = eval::Ctx { vault, file: host, this: host, formulas: &plan.formulas, now_ms, scope };
             match eval::summarize(&ctx, &base, name, &values) {
                 Ok(v) => eval::show(&v),
                 Err(why) => format!("error: {why}"),
@@ -225,8 +226,8 @@ fn summaries_of(vault: &Vault, host: &Path, plan: &Plan, cards: &[Card], now_ms:
 }
 
 /// What an evaluation for the note `rel` is about: the view's formulas, `this` the note of the block or the base.
-fn ctx_for<'a>(vault: &'a Vault, host: &'a Path, plan: &'a Plan, rel: &'a Path, now_ms: i64) -> eval::Ctx<'a> {
-    eval::Ctx { vault, file: rel, this: host, formulas: &plan.formulas, now_ms }
+fn ctx_for<'a>(vault: &'a Vault, host: &'a Path, plan: &'a Plan, rel: &'a Path, now_ms: i64, scope: Scope<'a>) -> eval::Ctx<'a> {
+    eval::Ctx { vault, file: rel, this: host, formulas: &plan.formulas, now_ms, scope }
 }
 
 /// Do two names say the same property (`status`, `note.status`)?

@@ -5,6 +5,7 @@
 //! gets its place back and its leaked entry again.
 
 use super::{panel, sign_in, view};
+use crate::app::dialog_text::DialogText;
 use crate::extension::app::page::name_of;
 use crate::layout::Icon;
 use crate::modal_sources::{self, ModalDesc};
@@ -39,6 +40,12 @@ pub struct Registered {
     panel: Option<Key>,
     open: Option<(Key, OpenOp)>,
     dialog: Option<Key>,
+}
+
+/// Whether Shale has a window of its own that is named like the add-on (`shale/<id>`, EXT-090): the app draws that window, and the families of the add-on's index get no generic
+/// view of their own (the generic list and detail of EXT-017 are for an add-on that has no window).
+pub fn has_window(addon: &str) -> bool {
+    Key::core(addon).ok().is_some_and(|key| view_sources::ViewSource::of_key(&key).is_some())
 }
 
 fn view_desc(key: Key) -> ViewSourceDesc {
@@ -86,7 +93,7 @@ impl Registered {
         }
         if facets.sign_in && self.dialog.is_none() {
             if let Ok(key) = Key::new(addon, SIGN_IN) {
-                match modal_sources::register_live(ModalDesc { key: key.clone(), draw: sign_in::draw, secret_input: true }, |a, b| a.key == b.key) {
+                match modal_sources::register_live(ModalDesc { key: key.clone(), draw: sign_in::draw, secret_input: true, held: |_| DialogText::unwritten("Add-on sign-in") }, |a, b| a.key == b.key) {
                     Ok(_) => self.dialog = Some(key),
                     Err(e) => warn("dialog", &key, e),
                 }

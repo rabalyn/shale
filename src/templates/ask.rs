@@ -45,6 +45,8 @@ pub struct Flow {
     group_asked: Option<String>,
     /// the groups picked so far: the entry of the list and whether all its people are inserted, not the link (PPL-041)
     groups: Vec<(String, bool)>,
+    /// a question was answered with text (a name, a choice, people) or a text was handed in from outside, so what the flow makes holds more than the template (#1509)
+    given: bool,
 }
 
 impl Flow {
@@ -52,7 +54,7 @@ impl Flow {
         let mode = target.mode();
         let name = (mode == Mode::NewNote && expand::uses_title(&template, mode)).then(|| Prompt { label: "Name".into(), choices: vec![], people: false, event: false });
         let asks = expand::prompts(&template, mode);
-        Flow { template, target, ctx, asks, name, answers: Vec::new(), picked: Vec::new(), group_asked: None, groups: Vec::new() }
+        Flow { template, target, ctx, asks, name, answers: Vec::new(), picked: Vec::new(), group_asked: None, groups: Vec::new(), given: false }
     }
 
     /// The question to ask now: the name of a new note first, then the prompts of the template in the order of their first
@@ -80,8 +82,20 @@ impl Flow {
         self.current().is_none()
     }
 
+    /// A text was handed in from outside (`shale capture <key> <text>`), not the selection of the open note, which is still in the note (#1509).
+    pub fn handed_in(mut self, text: Option<&str>) -> Flow {
+        self.given |= text.is_some_and(|t| !t.trim().is_empty());
+        self
+    }
+
+    /// Does what the flow makes hold text that is nowhere else: a question was answered with non-blank text, or a text was handed in (#1509)?
+    pub fn gave_text(&self) -> bool {
+        self.given
+    }
+
     /// Answer `current()` and go on to the next.
     pub fn answer(&mut self, text: String) {
+        self.given |= !text.trim().is_empty();
         if self.name.take().is_some() {
             self.ctx.title = text;
         } else if self.answers.len() < self.asks.len() {

@@ -7,7 +7,10 @@ use crate::git::{check_url, lfs, Git, TreeLock};
 use std::path::Path;
 
 pub mod action;
+mod conflict_file;
+mod copy_undo;
 mod cycle;
+mod foreign;
 mod interrupted;
 pub mod movein;
 pub mod moveout;
@@ -38,12 +41,18 @@ mod moveout_tests;
 
 #[cfg(test)]
 mod before_tests;
+#[cfg(all(test, unix))]
+mod conflict_file_tests;
+#[cfg(all(test, unix))]
+mod copy_undo_tests;
 #[cfg(test)]
 mod cycle_tests;
 #[cfg(test)]
 mod decisions_tests;
 #[cfg(test)]
 mod env_support_tests;
+#[cfg(test)]
+mod foreign_tests;
 #[cfg(test)]
 mod guard_tests;
 #[cfg(test)]
@@ -56,11 +65,19 @@ mod ignore_sync_tests;
 mod interrupted_tests;
 #[cfg(all(test, unix))]
 mod no_loss_fault_tests;
+#[cfg(all(test, target_os = "linux"))]
+mod non_utf8_names_tests;
 #[cfg(test)]
 mod purge_blocks_tests;
+#[cfg(test)]
+mod purge_held_tests;
+#[cfg(all(test, unix))]
+mod purge_race_tests;
 #[cfg(test)]
 mod purge_sync_tests;
 #[cfg(test)]
 mod random_sync_tests;
+#[cfg(all(test, target_os = "linux"))]
+mod same_name_sync_tests;
 #[cfg(all(test, unix))]
 mod trust_sync_tests;

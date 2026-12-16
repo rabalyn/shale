@@ -56,6 +56,7 @@ fn ext_045_the_caches_are_registered_from_inside_the_binary_under_core_keys_in_t
             "shale/typst_packages",
             "shale/mermaid_fonts",
             "shale/media_hashes",
+            "shale/crash_reports",
             "shale/person_colours",
         ]
     );
@@ -72,6 +73,7 @@ fn ext_045_the_caches_are_registered_from_inside_the_binary_under_core_keys_in_t
         CacheId::TYPST_PACKAGES,
         CacheId::MERMAID_FONTS,
         CacheId::MEDIA_HASHES,
+        CacheId::CRASH_REPORTS,
         CacheId::PERSON_COLOURS,
     ];
     assert_eq!(CacheId::all(), consts);
@@ -219,4 +221,28 @@ fn ext_091_the_cache_of_an_add_on_registers_and_unregisters_while_the_app_runs_a
     assert_eq!(register_live(addon_cache(key.clone(), "Live: Thumbnails", &FAKE, false)), Ok(id));
     assert_eq!(cleanup::load(&file).value.caches.keys().copied().collect::<Vec<_>>(), [CacheId::DEBUG_LOG, id]);
     assert!(unregister_live(&key));
+}
+
+// spec: CRASH-003
+#[test]
+fn crash_003_data_usage_lists_the_crash_reports_and_clears_them() {
+    use crate::crash_report::{write, Parts, Report};
+    let tmp = test_dir::TestDir::new("usage-crash");
+    let places = super::Places::in_folder(&tmp);
+    assert_eq!(places.location(CacheId::CRASH_REPORTS), places.crashes.display().to_string());
+    assert_eq!(CacheId::CRASH_REPORTS.name(), "Crash reports");
+    assert!(CacheId::CRASH_REPORTS.kept_current(), "the writer keeps the 10 newest: there is no retention setting");
+    assert!(CacheId::CRASH_REPORTS.confirm_text().is_some(), "a clear is asked first: a report cannot be made again");
+    assert_eq!(super::stats(CacheId::CRASH_REPORTS, &places).unwrap().entries, 0);
+    let report = |crashed| Report::new(&Parts { version: "0.9.0", build: "b", started: crashed - 5, crashed, place: "src/app.rs:1:1", view: "note", facts: "", message: "boom" }, None);
+    for crashed in [100, 200] {
+        write(&places.crashes, &report(crashed)).unwrap();
+    }
+    let held = super::stats(CacheId::CRASH_REPORTS, &places).unwrap();
+    assert_eq!(held.entries, 2);
+    assert!(held.bytes > 0);
+    let freed = super::clear(CacheId::CRASH_REPORTS, &places, None).unwrap();
+    assert_eq!((freed.entries, freed.bytes), (2, held.bytes));
+    assert!(crate::crash_report::list(&places.crashes).is_empty());
+    write(&places.crashes, &report(300)).expect("a report can be written again after a clear");
 }

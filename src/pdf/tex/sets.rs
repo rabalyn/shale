@@ -265,11 +265,16 @@ fn plain_file_name(name: &str) -> bool {
 /// `settings.toml` of a set folder; a missing file is the defaults.
 pub fn load_settings(set_dir: &Path) -> Result<SetSettings, String> {
     let path = set_dir.join("settings.toml");
-    let s: SetSettings = match crate::fsutil::read_to_string(&path) {
-        Ok(text) => toml::from_str(&text).map_err(|e| format!("settings.toml: {}", e.message()))?,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => SetSettings::default(),
-        Err(e) => return Err(e.to_string()),
-    };
+    match crate::fsutil::read_to_string(&path) {
+        Ok(text) => parse_settings(&text),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => parse_settings(""),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+/// The settings a `settings.toml` text holds (an empty text: the defaults), checked; the error names the file.
+fn parse_settings(text: &str) -> Result<SetSettings, String> {
+    let s: SetSettings = toml::from_str(text).map_err(|e| format!("settings.toml: {}", e.message()))?;
     s.check().map_err(|e| format!("settings.toml: {e}"))?;
     Ok(s)
 }
@@ -280,17 +285,45 @@ pub fn settings_text(s: &SetSettings) -> Result<String, String> {
     Ok(format!("# The choices for this template set. Shale keeps this file when the set is updated.\n# accent: the accent colour of the templates (tuda-ci: 0a to 9d); language: en, de, fr, es, it or nl; date: the text of a kind's date field when a note gives none;\n# department and author: used when a note does not name one; logo and department_logo: set by\n# \"Choose logo…\" and \"Choose department logo…\"; font, font_sans and font_mono: the fonts of this\n# set (a family name or a path to a font file of the vault), used when a note names none.\n{text}"))
 }
 
-/// Write `settings.toml` (atomically).
+/// Write `settings.toml` of a set that was **just made** (a fresh folder of `import.rs`): never over a file that is there (`create_new`).
 pub fn save_settings(set_dir: &Path, s: &SetSettings) -> Result<(), String> {
     let text = settings_text(s)?;
-    crate::fsutil::write_atomic(&set_dir.join("settings.toml"), text.as_bytes()).map_err(|e| format!("settings.toml could not be written ({e})"))
+    crate::fsutil::create_new(&set_dir.join("settings.toml"), text.as_bytes()).map_err(|e| format!("settings.toml could not be written ({e})"))
 }
 
-/// [`save_settings`] for a set folder in the vault at `vault`: a link in the way (the set folder, `templates/tex`, the
-/// file) is an error and nothing is written behind it (SEC-047).
-pub fn save_settings_in(vault: &Path, set_dir: &Path, s: &SetSettings) -> Result<(), String> {
-    crate::vault::write_path(vault, &set_dir.join("settings.toml")).map_err(|e| format!("settings.toml could not be written ({e})"))?;
-    save_settings(set_dir, s)
+/// Change `settings.toml` of a set folder in the vault at `vault` (#1433): the file is read **fresh**, `change` is applied to the settings the file holds now (never to
+/// the copy that a window read earlier), they are checked, and the file is replaced only if it still holds the bytes that were read (`vault::write_file_bytes`). When another
+/// program saved it meanwhile its version stays and the change is made on it (so `change` may run more than once), at most `NOTE_TRIES` times in all; then it is an error
+/// and nothing was written. A file that cannot be parsed is an error and stays as it is; one that was deleted meanwhile is not made again; one that is not there is
+/// made. A link in the way (the set folder, `templates/tex`, the file) is an error and nothing is written behind it (SEC-047).
+pub fn change_settings_in(vault: &Path, set_dir: &Path, mut change: impl FnMut(&mut SetSettings)) -> Result<(), String> {
+    let path = set_dir.join("settings.toml");
+    let rel = path.strip_prefix(vault).map_err(|_| "settings.toml could not be written (it is not in the vault)".to_string())?;
+    for _ in 0..crate::vault::NOTE_TRIES {
+        let read = match crate::fsutil::read(&path) {
+            Ok(bytes) => Some(bytes),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) => return Err(format!("settings.toml could not be read ({e})")),
+        };
+        let text = match &read {
+            Some(bytes) => std::str::from_utf8(bytes).map_err(|_| "settings.toml: it is not valid UTF-8 text".to_string())?,
+            None => "",
+        };
+        let mut s = parse_settings(text)?;
+        change(&mut s);
+        s.check()?;
+        let new = settings_text(&s)?;
+        if read.as_deref() == Some(new.as_bytes()) {
+            return Ok(());
+        }
+        match crate::vault::write_file_bytes(vault, rel, read.as_deref(), new.as_bytes()) {
+            Ok(crate::vault::BytesWrite::Written) => return Ok(()),
+            Ok(crate::vault::BytesWrite::Changed { .. }) => {}
+            Err(e) if read.is_some() && e.kind() == std::io::ErrorKind::NotFound => return Err("settings.toml was deleted meanwhile; nothing was written".into()),
+            Err(e) => return Err(format!("settings.toml could not be written ({e})")),
+        }
+    }
+    Err("settings.toml was changed by another program again and again; nothing was written".into())
 }
 
 // ---------------------------------------------------------------- kinds
@@ -765,14 +798,27 @@ fn put_logo(vault: &Path, set: &SetInfo, stem: &str, from: &Path) -> Result<Stri
     let dir = set.dir.join("logo");
     crate::vault::write_path(vault, &dir).map_err(|e| format!("the logo folder could not be made ({e})"))?;
     std::fs::create_dir_all(&dir).map_err(|e| format!("the logo folder could not be made ({e})"))?;
-    // whatever file the classes could pick instead is moved away first, so exactly one logo is there
-    for old in ["pdf", "png"].map(|e| format!("{stem}.{e}")) {
-        if std::fs::symlink_metadata(dir.join(&old)).is_ok() && !(old == name && crate::fsutil::read(dir.join(&old)).is_ok_and(|b| b == bytes)) {
-            trash_logo(vault, set, &old)?;
+    let target = dir.join(&name);
+    let rel = target.strip_prefix(vault).map_err(|_| "the logo could not be written (it is not in the vault)".to_string())?;
+    for _ in 0..crate::vault::NOTE_TRIES {
+        // whatever file the classes could pick instead is moved away first, so exactly one logo is there
+        for old in ["pdf", "png"].map(|e| format!("{stem}.{e}")) {
+            if std::fs::symlink_metadata(dir.join(&old)).is_ok() && !(old == name && crate::fsutil::read(dir.join(&old)).is_ok_and(|b| b == bytes)) {
+                trash_logo(vault, set, &old)?;
+            }
+        }
+        // the name is free now: the logo is made only if it is still free (#1433); the same bytes already there are nothing to write
+        if crate::fsutil::read(&target).is_ok_and(|b| b == bytes) {
+            return Ok(name);
+        }
+        match crate::vault::write_file_bytes(vault, rel, None, &bytes) {
+            Ok(crate::vault::BytesWrite::Written) => return Ok(name),
+            // a file appeared meanwhile: it goes to the trash too, and the logo is written again
+            Ok(crate::vault::BytesWrite::Changed { .. }) => {}
+            Err(e) => return Err(format!("the logo could not be written ({e})")),
         }
     }
-    crate::fsutil::write_atomic_in(vault, &dir.join(&name), &bytes).map_err(|e| format!("the logo could not be written ({e})"))?;
-    Ok(name)
+    Err("the logo folder was changed by another program again and again; the logo was not written".into())
 }
 
 /// Move a file of the set's `logo/` to the vault's trash.
@@ -786,7 +832,7 @@ fn trash_logo(vault: &Path, set: &SetInfo, file: &str) -> Result<(), String> {
 pub fn choose_logo(vault: &Path, set: &SetInfo, from: &Path) -> Result<String, String> {
     let stem = set.meta.logo_file.as_deref().ok_or("this set has no logo slot")?;
     let name = put_logo(vault, set, stem, from)?;
-    save_settings_in(vault, &set.dir, &SetSettings { logo: Some(name.clone()), ..set.settings.clone() })?;
+    change_settings_in(vault, &set.dir, |s| s.logo = Some(name.clone()))?;
     Ok(name)
 }
 
@@ -794,7 +840,7 @@ pub fn choose_logo(vault: &Path, set: &SetInfo, from: &Path) -> Result<String, S
 /// `logo/department_logo.pdf` or `.png`, recorded as `department_logo`.
 pub fn choose_department_logo(vault: &Path, set: &SetInfo, from: &Path) -> Result<String, String> {
     let name = put_logo(vault, set, DEPARTMENT_LOGO, from)?;
-    save_settings_in(vault, &set.dir, &SetSettings { department_logo: Some(name.clone()), ..set.settings.clone() })?;
+    change_settings_in(vault, &set.dir, |s| s.department_logo = Some(name.clone()))?;
     Ok(name)
 }
 
@@ -805,7 +851,7 @@ pub fn remove_department_logo(vault: &Path, set: &SetInfo) -> Result<(), String>
             trash_logo(vault, set, &old)?;
         }
     }
-    save_settings_in(vault, &set.dir, &SetSettings { department_logo: None, ..set.settings.clone() })
+    change_settings_in(vault, &set.dir, |s| s.department_logo = None)
 }
 
 // ---------------------------------------------------------------- compiling against a set

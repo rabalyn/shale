@@ -37,10 +37,12 @@ pub struct Ctx<'a> {
     pub hold: &'a dyn Fn() -> Result<TreeGuard, String>,
     /// A folder of Shale outside the vault where the downloads wait for the lock (#1377); the write makes a folder of its own below it and removes it.
     pub scratch: &'a Path,
+    /// The texts that Shale's reading failed on (DATA-034): a note that holds one is never written over, nor are files placed for it.
+    pub failed: &'a crate::vault::FailedTexts,
 }
 
 /// How often the note is read and planned again when it changed, or needs a file that was not fetched, between the fetch and the write.
-const ROUNDS: usize = 3;
+pub const ROUNDS: usize = 3;
 
 /// A lock that is free, for the tests that write without a window (a test that wants a held lock builds its own).
 #[cfg(test)]
@@ -94,7 +96,8 @@ fn locate(layout: &NoteLayout, ctx: &Ctx, index: &mut Index, identity: &[String]
     loop {
         let known = index.get(identity).cloned();
         if let Some(p) = &known {
-            match crate::fsutil::read_to_string(p) {
+            // read as a note: the text has no byte order mark, so its front matter is seen (#1479)
+            match crate::vault::read_note_file(p).map(|(text, _)| text) {
                 Ok(text) if carries(layout, &text, identity) => return Ok(Located { path: Some(p.clone()), text: Some(text) }),
                 Ok(_) => index.forget(identity, p),
                 Err(_) if !p.is_file() => index.forget(identity, p),
@@ -108,6 +111,14 @@ fn locate(layout: &NoteLayout, ctx: &Ctx, index: &mut Index, identity: &[String]
             }
             _ => return Ok(Located { path: None, text: None }),
         }
+    }
+}
+
+/// A note that holds a text Shale's reading failed on is refused (DATA-034): an `Err`, so the proposal stays in the ledger and is written when the note reads again.
+fn refuse_failed(ctx: &Ctx, root: &Path, found: &Located) -> Result<(), String> {
+    match (&found.path, &found.text) {
+        (Some(path), Some(text)) => ctx.failed.refuse(&path.strip_prefix(root).unwrap_or(path).display().to_string(), text),
+        _ => Ok(()),
     }
 }
 
@@ -166,6 +177,10 @@ fn prepare(job: &Job, found: Located) -> Result<Prepared, String> {
     if ctx.item.is_some() && path.is_none() {
         return Err("a part after the first of a note needs the note its first part wrote".into());
     }
+    // (an update makes no note: one that is not there now, because the person deleted or moved it away, stays as it is, EXT-312)
+    if proposal.update_only && path.is_none() {
+        return Err("the note is not there any more: an update does not make it again".into());
+    }
     let opts = Options { append: ctx.item.is_some(), ..Options::default() };
     let plan = plan(layout, proposal, existing.as_ref(), &opts);
     // the note's place comes first: its files folder is named like it (ADR-0058 §3)
@@ -199,6 +214,7 @@ pub fn write(root: &Path, ctx: &Ctx, index: &mut Index, proposal: &LayoutProposa
     for _ in 0..ROUNDS {
         // no lock: what the plan needs is downloaded (SYNC-013), and nothing is written into the vault
         let found = locate(layout, ctx, index, &job.identity)?;
+        refuse_failed(ctx, root, &found)?;
         let p = prepare(&job, found)?;
         if !p.plan.frozen {
             let target = Target { root, dir: &p.dir, rel_dir: &p.rel_dir, max_bytes: ctx.max_file_bytes };
@@ -213,12 +229,29 @@ pub fn write(root: &Path, ctx: &Ctx, index: &mut Index, proposal: &LayoutProposa
     Err("the note changed again and again while its files were fetched: nothing was written, the next run tries again".into())
 }
 
-/// The part of [`write`] that holds the vault's lock (`_tree` is the proof): read again, plan again, place the files, keep the person's version,
-/// write the note.
-fn commit(_tree: &TreeGuard, job: &Job, index: &mut Index, got: &Fetched) -> Result<Attempt, String> {
+/// Replace the note `rel`, which held the bytes `read` when it was merged, with `text` in the form `form` of that read (a byte order mark or an encoding, #1479),
+/// **only if it still holds `read`** (`vault::replace_file_bytes`, #1432). The comparison is with the bytes that were read, never with the text encoded again: the text has
+/// no mark, so its bytes would never match a marked file. False: another program saved it since, its version stays and nothing was written (the caller reads it
+/// again). A note that was deleted meanwhile is an error and is not made again: nothing is written, and the next run decides as it does for any note it does not find.
+fn replace_note(root: &Path, rel: &Path, read: &[u8], text: &str, form: Option<crate::vault::NoteForm>) -> Result<bool, String> {
+    let bytes = crate::vault::encode_note(text, form).map_err(|e| format!("could not write {}: {e}", rel.display()))?;
+    match crate::vault::replace_file_bytes(root, rel, read, &bytes) {
+        Ok(crate::vault::BytesWrite::Written) => Ok(true),
+        Ok(crate::vault::BytesWrite::Changed { .. }) => Ok(false),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(format!("{} was deleted while it was written: nothing was written", rel.display())),
+        Err(e) => Err(format!("could not write {}: {e}", rel.display())),
+    }
+}
+
+/// The part of [`write`] that holds the vault's lock (`tree` is the proof, and it must be the lock of this vault, SYNC-145): read again, plan again, place the
+/// files, keep the person's version, write the note.
+fn commit(tree: &TreeGuard, job: &Job, index: &mut Index, got: &Fetched) -> Result<Attempt, String> {
     let Job { root, ctx, proposal, .. } = *job;
+    tree.covers(root).map_err(|e| e.to_string())?;
     let layout = ctx.layout;
     let found = locate(layout, ctx, index, &job.identity)?;
+    // (read again under the lock: nothing is placed, kept or written for a note whose text failed)
+    refuse_failed(ctx, root, &found)?;
     let p = prepare(job, found)?;
     let rel_of = |abs: &Path| abs.strip_prefix(root).map(Path::to_path_buf).map_err(|_| format!("{} is not in the vault", abs.display()));
     if p.plan.frozen {
@@ -237,11 +270,15 @@ fn commit(_tree: &TreeGuard, job: &Job, index: &mut Index, got: &Fetched) -> Res
     }
     let place_rel = rel_of(&p.place_abs)?;
     let mut conflicts = 0;
+    // the bytes of the note on disk that were compared and their form (a byte order mark or an encoding), which the write keeps (#1479)
+    let mut on_disk = None;
     if let Some(old) = &p.old_text {
         // what is on disk right now is what was merged: a note saved since is read again, never replaced
-        if crate::fsutil::read_to_string(&p.place_abs).map_err(|e| format!("could not read {}: {e}", place_rel.display()))? != *old {
+        let now = crate::vault::read_note_bytes(&p.place_abs).map_err(|e| format!("could not read {}: {e}", place_rel.display()))?;
+        if now.text != *old {
             return Ok(Attempt::Again);
         }
+        on_disk = Some((now.bytes, now.form));
         // a part of unknown state is replaced: the note is copied whole first, in its own write (OWN-017, OWN-018)
         if merged.copy {
             keep_copy(root, &p.place_abs, old)?;
@@ -253,8 +290,11 @@ fn commit(_tree: &TreeGuard, job: &Job, index: &mut Index, got: &Fetched) -> Res
     // a note the add-on makes has `created:` and `modified:` when it is made (VAULT-069): from the source (the ticket's own `created:` and
     // `updated:`), else the month folder, else now; the add-on keeps owning the keys it names, the dates are the host's
     let mut text = merged.text;
-    let change = if p.old_text.is_some() {
-        crate::fsutil::write_atomic_in(root, &abs, text.as_bytes()).map_err(|e| format!("could not write {}: {e}", place_rel.display()))?;
+    let change = if let Some((read, form)) = &on_disk {
+        // only if the note still holds the bytes that were merged: a save in the moment since the comparison above is not replaced (#1432)
+        if !replace_note(root, &place_rel, read, &text, *form)? {
+            return Ok(Attempt::Again);
+        }
         Change::Changed
     } else {
         if let Some(stamped) = crate::note_props::stamp(&place_rel, &text, None, crate::time::now()) {
@@ -267,6 +307,8 @@ fn commit(_tree: &TreeGuard, job: &Job, index: &mut Index, got: &Fetched) -> Res
         if let Some(dir) = abs.parent() {
             std::fs::create_dir_all(dir).map_err(|e| format!("could not make {}: {e}", dir.display()))?;
         }
+        // a note that holds a NUL is never written (#1487)
+        crate::vault::check_note_text(&text).map_err(|e| format!("could not write {}: {e}", place_rel.display()))?;
         crate::fsutil::create_new(&abs, text.as_bytes()).map_err(|e| format!("could not write {}: {e}", place_rel.display()))?;
         Change::New
     };

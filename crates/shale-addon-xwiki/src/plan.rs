@@ -67,6 +67,8 @@ pub struct Layout {
     pub refs: HashMap<String, PageRef>,
     /// one group for each home of the settings, in their order
     pub groups: Vec<Group>,
+    /// where a page's attachments are downloaded from, before `/bin/download/…` ([`Config::download_base`], XWIKI-146); none: no player for a video
+    pub download_base: Option<String>,
 }
 
 /// The [`Layout`] of the notes of the plan: only the notes of a home folder go, each below its home's target, the others are said. A note is in
@@ -81,7 +83,7 @@ pub fn layout(cfg: &Config, notes: &[String]) -> Layout {
         inside.extend(mine.iter().cloned());
         groups.push(Group { home: home.clone(), notes: mine });
     }
-    Layout { inside, outside: rest, refs, groups }
+    Layout { inside, outside: rest, refs, groups, download_base: cfg.download_base() }
 }
 
 /// The title of a page: the note's own, else its file name.
@@ -131,6 +133,9 @@ impl<'a> Entries<'a> {
 /// Answers the writer from the plan: the pages of the notes inside the home folder, the files and the pictures of the plan, nothing else.
 struct PlanResolver<'a> {
     from: &'a str,
+    /// the page of the note `from`, for the download paths of its attachments (XWIKI-146)
+    page: &'a PageRef,
+    download_base: Option<&'a str>,
     refs: &'a HashMap<String, PageRef>,
     entries: &'a Entries<'a>,
     /// the name of each file the note shows (`Doc::files`), by key
@@ -169,6 +174,10 @@ impl Resolver for PlanResolver<'_> {
         Some(Attachment { image: is_image(&name), name })
     }
 
+    fn download_path(&mut self, name: &str) -> Option<String> {
+        Some(format!("{}{}", self.download_base?, self.page.download_path(name)))
+    }
+
     fn render(&mut self, block: u32) -> Option<Attachment> {
         let entry = *self.entries.renders.get(&(self.from, block))?;
         let name = format!("mermaid-{block}.{}", entry.format.as_deref().unwrap_or("png"));
@@ -185,10 +194,19 @@ impl Resolver for PlanResolver<'_> {
 
 /// The page of the note `key` with the tree `doc`: its text as XWiki 2.1, its title, its attachments and what was written plainly.
 pub fn build_page(key: &str, entry: &SinkEntry, doc: &Doc, layout: &Layout, entries: &Entries) -> Option<Page> {
-    let page = layout.refs.get(key)?.clone();
-    let mut res = PlanResolver { from: key, refs: &layout.refs, entries, file_names: doc.files.iter().map(|f| (f.key.as_str(), f.name.as_str())).collect(), attachments: Vec::new(), warnings: Vec::new() };
+    let page = layout.refs.get(key)?;
+    let mut res = PlanResolver {
+        from: key,
+        page,
+        download_base: layout.download_base.as_deref(),
+        refs: &layout.refs,
+        entries,
+        file_names: doc.files.iter().map(|f| (f.key.as_str(), f.name.as_str())).collect(),
+        attachments: Vec::new(),
+        warnings: Vec::new(),
+    };
     let out = writer::write(doc, &mut res);
     let title = title_of(out.title, key);
     let warnings = out.warnings.into_iter().chain(res.warnings).map(|w| format!("{key}: {w}")).collect();
-    Some(Page { note: key.to_string(), page, title, content: out.text, attachments: res.attachments, entry_hash: entry.sha256.clone(), warnings })
+    Some(Page { note: key.to_string(), page: page.clone(), title, content: out.text, attachments: res.attachments, entry_hash: entry.sha256.clone(), warnings })
 }

@@ -26,8 +26,9 @@ pub enum ForgeError {
     TooLarge,
     /// A kind of forge or a call that is not built yet (FRG-027).
     NotBuilt(String),
-    /// A write the account's settings do not allow (FRG-007).
-    Refused(String),
+    /// A search of `forge/act_lookup` that could not be finished: a request of it failed, or the forge holds more pages than the add-on follows. It says "still not known",
+    /// never "not found" (FRG-189).
+    Lookup(String),
 }
 
 /// `head`, and the forge's own words after it when it had some.
@@ -42,7 +43,7 @@ fn with(f: &mut fmt::Formatter<'_>, head: &str, message: &str) -> fmt::Result {
 impl fmt::Display for ForgeError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            ForgeError::Setup(m) | ForgeError::Network(m) | ForgeError::NotBuilt(m) | ForgeError::Refused(m) => f.write_str(m),
+            ForgeError::Setup(m) | ForgeError::Network(m) | ForgeError::NotBuilt(m) | ForgeError::Lookup(m) => f.write_str(m),
             ForgeError::Unauthorized(m) => with(f, "The forge refused the token. Check that it is correct, not expired and has the scopes the forge needs.", m),
             ForgeError::Forbidden(m) => with(f, "The token may not do this.", m),
             ForgeError::NotFound(m) => with(f, "The forge does not have this (or the token cannot see it).", m),

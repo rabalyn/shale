@@ -53,7 +53,8 @@ pub fn write_with(text: &str, opts: &Options, people: Option<People>) -> Output 
     let mut blocks = blocks::parse_anchored(text, &Default::default());
     let mut w = Writer::new(opts, lang);
     w.people = people;
-    w.notes = blocks::footnote_texts(text);
+    // a footnote in a footnote is written into the outer one (EDIT-318)
+    w.notes = markdown::footnote_nest::nested_texts(text).texts;
     w.glossary = Glossary::of_texts(&[text]);
     for m in citations::malformed_labels(text) {
         w.warn(m.warning(text, None));
@@ -565,7 +566,11 @@ impl<'a> Writer<'a> {
         if let Some(r) = rest.strip_prefix("[^") {
             let end = r.find(']')?;
             let note = self.notes.get(&r[..end]).cloned()?;
+            // the text of a footnote is written with no footnote in reach (#1492): a mark inside it, one that names its own footnote or one
+            // of a pair that name each other, is no call and stays as characters, so that no text can recurse; the notes are back after it
+            let kept = std::mem::take(&mut self.notes);
             let inner = self.inline(&note);
+            self.notes = kept;
             return Some((format!("#footnote[{inner}]"), end + 3));
         }
         // a picture from the web that the export fetched: `![alt](<file:///…>)`

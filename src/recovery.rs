@@ -25,8 +25,9 @@ pub fn default_root() -> PathBuf {
     crate::userdirs::data_dir().unwrap_or_else(crate::userdirs::no_home_dir).join("shale").join("recovery")
 }
 
-/// Keep only the normal parts of a vault-relative path, so a rescue can never leave its folder.
-fn safe_rel(rel: &Path) -> PathBuf {
+/// Keep only the normal parts of a vault-relative path, so a rescue can never leave its folder (the copy that "Save a copy elsewhere" makes, DATA-037,
+/// is put below its folder by the same rule).
+pub fn safe_rel(rel: &Path) -> PathBuf {
     let p: PathBuf = rel.components().filter_map(|c| if let Component::Normal(n) = c { Some(n) } else { None }).collect();
     if p.as_os_str().is_empty() {
         PathBuf::from("note.md")
@@ -54,11 +55,17 @@ pub fn rescue(root: &Path, date: &str, rel: &Path, bytes: &[u8]) -> io::Result<P
         fsutil::ensure_private_dir(root)?;
         std::fs::create_dir_all(dir)?;
     }
-    let mut candidate = target.clone();
+    create_numbered(&target, bytes)
+}
+
+/// Create the file `target` with `bytes`, or when the name is taken `Name (2).md`, `Name (3).md`…: never over a file that is there. The path that was made. The folder
+/// of `target` is there already.
+pub fn create_numbered(target: &Path, bytes: &[u8]) -> io::Result<PathBuf> {
+    let mut candidate = target.to_path_buf();
     for n in 2..1000 {
         match tracing::info_span!("flow.recovery_rescue.write_copy", peer = "disk").in_scope(|| fsutil::create_new(&candidate, bytes)) {
             Ok(()) => return Ok(candidate),
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => candidate = numbered(&target, n),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => candidate = numbered(target, n),
             Err(e) => return Err(e),
         }
     }

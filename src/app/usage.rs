@@ -24,8 +24,11 @@ impl ShaleApp {
 
     /// Open the dialog and count again (USE-001, USE-005).
     pub fn open_data_usage(&mut self) {
+        if self.refuse_for_dialog() {
+            return;
+        }
         self.usage_count();
-        self.modal = Some(Modal::DataUsage);
+        self.open_modal(Modal::DataUsage);
     }
 
     /// Count again in the background, for the vault that is open now: its outside links come from
@@ -135,7 +138,7 @@ impl ShaleApp {
         let (addon, cache) = key.split_once('/').map(|(a, c)| (a.to_string(), c.to_string())).unwrap_or_default();
         let accounts = crate::extension::accounts::model::read(&self.cfg.addons, &addon).len();
         let root = self.vault.as_ref().map(|v| v.root.clone());
-        let (Some(months), true, Some(root), true) = (setting.months, setting.confirmed, root, accounts > 0) else {
+        let (Some((months, action)), Some(root), true) = (setting.prune_job(), root, accounts > 0) else {
             // (nothing to do is a clean end, as a prune of a cache that is within its limits)
             let f = Finished { id, kind, result: Ok(crate::data_usage::Freed::default()) };
             self.usage.record.note(&f, crate::time::now());
@@ -147,10 +150,6 @@ impl ShaleApp {
         if !self.usage.start_external(id, kind, accounts) {
             return;
         }
-        let action = match setting.action {
-            crate::config::RetentionAction::Delete => shale_source_protocol::PruneAction::Delete,
-            crate::config::RetentionAction::Anonymize => shale_source_protocol::PruneAction::Anonymize,
-        };
         let ctx = self.ctx.clone();
         let waker: crate::chat::Waker = std::sync::Arc::new(move || {
             if let Some(c) = &ctx {
@@ -165,10 +164,24 @@ impl ShaleApp {
         }
     }
 
+    /// The retentions of the add-ons that are on now (EXT-412): for each add-on and cache of `caches.addons` that is switched on and that the person said yes to,
+    /// the months and the action the start of a retention uses (`AddonRetention::prune_job`). A retention that waits for its add-on reads this when its turn comes.
+    pub(crate) fn addon_retentions(caches: &crate::config::CacheRetention) -> crate::extension::app::queue::Retentions {
+        let on = caches.addons.iter().filter_map(|(key, r)| Some((key.split_once('/')?, r.prune_job()?)));
+        on.map(|((addon, cache), job)| ((addon.to_string(), cache.to_string()), job)).collect()
+    }
+
     /// Every frame: the retentions of the add-ons' accounts that ended are taken into the jobs of the data usage, and the add-ons are told
     /// the age limit of their fetch from the settings (ZAM-049).
     fn usage_addons(&mut self) {
-        for done in self.addons_app.poll_prunes() {
+        let ended = self.addons_app.poll_prunes();
+        // a retention ended and another sync or retention of its add-on waits: the window comes back, and the next one starts at the top of that frame (EXT-412)
+        if !ended.is_empty() && self.addons_app.has_waiting() {
+            if let Some(c) = &self.ctx {
+                c.request_repaint();
+            }
+        }
+        for done in ended {
             let id = crate::registry::Key::new(&done.addon, &done.cache).ok().and_then(|k| CacheId::of_key(&k));
             if let Some(id) = id {
                 self.usage.external_answer(id, done.result);

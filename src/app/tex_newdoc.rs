@@ -14,7 +14,7 @@ impl ShaleApp {
     /// Open the wizard for a new document in `folder` (the vault's top when empty).
     pub fn open_new_tex_document(&mut self, folder: &Path) {
         let Some(v) = self.vault.as_ref() else { return };
-        self.modal = Some(Modal::NewTexDocument(Box::new(Wizard::new(&v.root, folder.to_path_buf()))));
+        self.open_modal(Modal::NewTexDocument(Box::new(Wizard::new(&v.root, folder.to_path_buf()))));
     }
 
     /// The dialog of the wizard, one frame. Returns whether it stays open.

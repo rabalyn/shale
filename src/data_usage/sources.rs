@@ -64,7 +64,7 @@ pub const SOURCES: &[Source] = &[
     },
     Source {
         name: "Social",
-        saved: Point::Has(&["Saved social posts"]),
+        saved: Point::Has(&["Saved social posts", "Unsent post"]),
         caches: Point::Has(&["social_pictures", "post_index"]),
         retention: Point::Has(&["caches.picture_days", "caches.picture_mb", "caches.post_days", "caches.posts_per_account"]),
         cleanup: Point::Has(&["social_pictures", "post_index"]),
@@ -72,7 +72,7 @@ pub const SOURCES: &[Source] = &[
     },
     Source {
         name: "Matrix",
-        saved: Point::Has(&["Matrix store of "]),
+        saved: Point::Has(&["Matrix store of ", "Chat messages that could not be sent"]),
         caches: Point::Gap("the media cache row of an account is not a `CacheId` (CHAT-426): no prune routine and no last-cleanup record on its row (USE-006, USE-007)"),
         retention: Point::Gap("1 GiB and 30 days are fixed in the client (CHAT-423), not in the `caches` settings or in Settings -> How long caches are kept (USE-020)"),
         cleanup: Point::Gap("the SDK cleans its media cache itself once a day; the scheduled cleanup (USE-023) and its record (USE-024) do not know it"),
@@ -143,7 +143,7 @@ mod tests {
         let named: Vec<&str> = SOURCES.iter().flat_map(|s| ids(s.caches)).collect();
         for id in &all {
             // (the tag words, the undo histories and the debug log keep Shale's own data, not an outside source's)
-            let own = ["tag_words", "undo_histories", "debug_log", "media_hashes", "person_colours"];
+            let own = ["tag_words", "undo_histories", "debug_log", "media_hashes", "crash_reports", "person_colours"];
             assert!(named.contains(&id.as_str()) || own.contains(&id.as_str()), "the cache {id} belongs to no source in data_usage/sources.rs");
         }
         for n in &named {

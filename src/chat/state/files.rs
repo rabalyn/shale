@@ -18,6 +18,7 @@ use super::{AccountRt, ChatState};
 use crate::busy::{Busy, Cancel, Job, Key, Labeller, Task};
 use crate::chat::composer::attach::{self, Candidate, CheckEnv, Prepared, ReadError};
 use crate::chat::{ChatCommand, ChatRef, Content, FileOut, SendState, TimelineId, TimelineItem};
+use crate::personal_data::KnownSource;
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, TryRecvError};
@@ -146,6 +147,10 @@ pub struct Files {
     sessions: HashMap<u64, Session>,
     pub uploads: Vec<Upload>,
     next: u64,
+    /// the notes of the open vault for the check that is about to start (CHAT-526): offered by the window for the file in front, taken
+    /// by the check's job (which builds the list of known contacts from it), and dropped when that file is no longer waiting for its check;
+    /// with the root of the vault they are of, so those of a vault that was left are not used for the next one
+    contacts: Option<(Option<PathBuf>, KnownSource)>,
     /// test: a read of the file of this name waits until its sender sends (or is dropped)
     #[cfg(test)]
     pub(in crate::chat) read_gates: HashMap<String, Receiver<()>>,
@@ -163,6 +168,18 @@ impl Files {
         self.begin(chat, vec![cand], true, false, 0.0);
         if let Some(p) = self.asking.back_mut() {
             p.stage = Stage::Ready(prepared);
+        }
+    }
+
+    /// Every frame, the window offers the notes of the open vault (`None`: no vault is open). `snapshot` is called only when a check is
+    /// about to start (the file in front is being checked and its job has not begun) and none of this vault is held yet: once per check,
+    /// and on every other frame nothing is taken. One that was taken for a file that no longer waits for its check is dropped (CHAT-526).
+    pub fn offer_contacts(&mut self, snapshot: impl FnOnce() -> Option<KnownSource>) {
+        let starting = self.asking.front().is_some_and(|p| p.stage == Stage::Checking && p.job.is_none());
+        if !starting {
+            self.contacts = None;
+        } else if self.contacts.as_ref().is_none_or(|(root, _)| *root != self.env.root) {
+            self.contacts = snapshot().map(|known| (self.env.root.clone(), known));
         }
     }
 
@@ -297,6 +314,15 @@ impl Files {
         Some(p.cand.rel.clone())
     }
 
+    /// The names of the files of an account that the account's client was not given yet (CHAT-575): the ones that wait for their question, the ones of a send that
+    /// is not confirmed whole, and the uploads that are not given. Their bytes are not kept, so these are lost when the account is gone.
+    pub fn unsent_names(&self, account: &str) -> Vec<String> {
+        let asking = self.asking.iter().filter(|p| p.chat.account == account).map(|p| p.cand.name.clone());
+        let sessions = self.sessions.values().filter(|s| s.chat.account == account).flat_map(|s| s.confirmed.iter().map(|(c, _)| c.name.clone()));
+        let uploads = self.uploads.iter().filter(|u| u.chat.account == account && !u.is_given()).map(|u| u.name.clone());
+        asking.chain(sessions).chain(uploads).collect()
+    }
+
     /// Drop the files of an account that is gone.
     pub fn forget_account(&mut self, account: &str) {
         self.asking.retain(|p| p.chat.account != account);
@@ -309,7 +335,7 @@ impl Files {
     /// Start the check of the file whose dialog is shown, and take its answer (CHAT-526). Only the first file is looked at.
     fn check_tick(&mut self, now: f64, wake: &crate::chat::Waker) {
         let env = self.env.clone();
-        let limits = &self.limits;
+        let (limits, contacts) = (&self.limits, &mut self.contacts);
         let Some(p) = self.asking.front_mut() else { return };
         if p.stage != Stage::Checking {
             return;
@@ -325,10 +351,20 @@ impl Files {
                 p.stage = Stage::Unsendable("No vault is open, so the file cannot be read.".into());
                 return;
             };
-            let Some(mut task) = env.busy.begin(CHECK.with(&p.id.to_string()), format!("Checking {}…", p.cand.name)) else { return };
+            // the notes to look for contacts in come from the window's next frame; a check never starts without them (CHAT-526)
+            let Some((of, known)) = contacts.take() else {
+                if now - p.since > CHECK_TIMEOUT {
+                    p.stage = Stage::Unsendable("The check could not start, so the file is not sent.".into());
+                }
+                return;
+            };
+            let Some(mut task) = env.busy.begin(CHECK.with(&p.id.to_string()), format!("Checking {}…", p.cand.name)) else {
+                *contacts = Some((of, known));
+                return;
+            };
             let flag = task.cancellable().flag();
             let (cand, check, wake) = (p.cand.clone(), env.check.clone(), wake.clone());
-            p.job = Some(task.run(move || attach::prepare(&root, &cand, &check, cap, &flag), move || wake()));
+            p.job = Some(task.run(move || attach::prepare(&root, &cand, &check, known, cap, &flag), move || wake()));
             p.since = now;
         }
         let Some(job) = &p.job else { return };
@@ -468,6 +504,7 @@ impl ChatState {
                 let sent = match self.accounts.iter_mut().find(|a| a.entry.id == u.chat.account) {
                     Some(a) if a.problem.is_none() && a.has_source() => {
                         a.send(ChatCommand::SendFile { room: u.chat.room.clone(), file });
+                        a.in_flight += 1;
                         true
                     }
                     _ => false,
@@ -476,7 +513,6 @@ impl ChatState {
                     self.messages.push(format!("{} was not sent: this account is not connected.", u.name));
                     continue;
                 }
-                self.in_flight += 1;
                 u.stage = UploadStage::Given(now);
                 u.labeller.step("waiting for the server");
                 keep.push(u);
@@ -542,8 +578,7 @@ impl ChatState {
         if files.is_empty() {
             return self.send_message(chat);
         }
-        let blocked = self.account(&chat.account).and_then(|a| a.rooms.get(&chat.room).map(|r| super::composer::availability(a, r)));
-        if let Some(super::composer::Availability::Off(why)) = blocked {
+        if let Some((_, super::composer::Availability::Off(why))) = super::composer::box_gate(self, &chat.into()) {
             self.messages.push(why);
             return false;
         }
@@ -557,6 +592,11 @@ impl ChatState {
     pub fn confirm_file(&mut self) {
         let Some(session) = self.files.confirm_front() else { return };
         let chat = session.chat.clone();
+        // an account that is being signed out starts no upload, and its box keeps its text (CHAT-575)
+        if let Some((_, super::composer::Availability::Off(why))) = super::composer::box_gate(self, &(&chat).into()) {
+            self.messages.push(why);
+            return;
+        }
         if session.with_text {
             // the box must still hold what was confirmed: if the text or its links changed meanwhile, nothing is sent
             let same = self.composer.candidates(&chat).iter().map(|c| &c.rel).eq(session.confirmed.iter().map(|(c, _)| &c.rel));
@@ -607,10 +647,51 @@ mod tests {
         assert!(files.confirm_front().is_none() && files.uploads.is_empty());
     }
 
+    // spec: CHAT-526
+    #[test]
+    fn chat_526_a_check_does_not_start_without_the_notes_of_the_vault_and_is_not_sendable_when_they_never_come() {
+        let busy = Busy::default();
+        let mut files = Files { env: Env { busy: busy.clone(), root: Some(std::env::temp_dir()), check: CheckEnv::default() }, ..Default::default() };
+        let chat = ChatRef { account: "a".into(), room: "!r".into() };
+        files.limits.insert("a".into(), None);
+        files.begin(&chat, vec![note("N.md")], false, false, 0.0);
+        let wake: crate::chat::Waker = std::sync::Arc::new(|| {});
+        files.check_tick(1.0, &wake);
+        assert!(busy.list().is_empty() && files.front().unwrap().job.is_none(), "no check runs as if there were no contacts");
+        assert_eq!(files.front().unwrap().stage, Stage::Checking, "it waits for the next frame");
+        files.check_tick(CHECK_TIMEOUT + 1.0, &wake);
+        assert!(matches!(&files.front().unwrap().stage, Stage::Unsendable(why) if why.contains("could not start")), "{:?}", files.front().unwrap().stage);
+        // the notes that were offered are dropped when no file waits for its check
+        files.offer_contacts(|| Some(KnownSource::empty()));
+        assert!(files.contacts.is_none());
+    }
+
+    // spec: CHAT-526
+    #[test]
+    fn chat_526_the_notes_of_a_vault_that_was_left_are_not_used_for_the_next_one() {
+        let mut files = Files { env: Env { root: Some("first".into()), ..Default::default() }, ..Default::default() };
+        // (the account's limit is not known yet, so the check waits and the notes are held meanwhile)
+        files.begin(&ChatRef { account: "a".into(), room: "!r".into() }, vec![note("N.md")], false, false, 0.0);
+        let mut taken = 0;
+        let mut offer = |files: &mut Files| {
+            files.offer_contacts(|| {
+                taken += 1;
+                Some(KnownSource::empty())
+            });
+            taken
+        };
+        assert_eq!((offer(&mut files), offer(&mut files)), (1, 1), "once while it waits");
+        files.env.root = Some("second".into());
+        assert_eq!((offer(&mut files), offer(&mut files)), (2, 2), "the other vault's notes are taken");
+        files.env.root = None;
+        files.offer_contacts(|| None);
+        assert!(files.contacts.is_none(), "and none when no vault is open");
+    }
+
     // spec: CHAT-525, CHAT-526
     #[test]
     fn chat_525_what_blocks_the_confirmation_is_said_in_words() {
-        let ready = |needs: bool, size: u64| Stage::Ready(Prepared { size, hash: 0, findings: vec![], guarded: needs.then(|| "it is in the folder of your saved chats".to_string()), scanned: true });
+        let ready = |needs: bool, size: u64| Stage::Ready(Prepared { size, hash: 0, findings: vec![], guarded: needs.then(|| "it is in the folder of your saved chats".to_string()), scanned: true, private: Default::default() });
         let mut pending = Pending::for_test(note("N.md"), Stage::Checking, false);
         let p = &mut pending;
         assert_eq!(p.blocked(None).as_deref(), Some("Checking…"));

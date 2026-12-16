@@ -9,6 +9,8 @@
 use super::snapshot::{self, Snapshot};
 use super::{is_person, own_of, Mode, Own};
 use crate::busy::{Busy, Cancel, LISTED_AFTER};
+use crate::fsutil::{replace_if_unchanged_in, Replaced};
+use crate::git::{TreeGuard, TreeLock};
 use crate::vault::{rel_to_string, NoteIndex, Vault};
 use crate::vault_state::VaultSettings;
 use serde::{Deserialize, Serialize};
@@ -51,31 +53,74 @@ pub fn file_in(vault_root: &Path) -> PathBuf {
     crate::device_local::local_dir(vault_root).join(FILE)
 }
 
-/// The kept choice; empty when there is none or it cannot be read (the cache is made again).
+/// The choice kept for the vault; empty when there is none or it cannot be read (the cache is made again).
+#[cfg(test)]
 pub fn load(vault_root: &Path) -> Assigned {
-    read(&file_in(vault_root))
+    parse(read(&file_in(vault_root)).as_deref())
 }
 
-/// [`load`] without a window, which is what decides where the device's files of a vault are: the file in the vault, else the one below
-/// `base` (`device_local::default_base`), where the window keeps it for a vault that another app syncs.
+/// The choice that a command without a window finds. The window is what decides where the device's files of a vault are: the file in the
+/// vault, else the one below `base` (`device_local::default_base`), where the window keeps it for a vault that another app syncs.
 pub(super) fn load_unplaced(vault_root: &Path, base: &Path) -> Assigned {
     let here = file_in(vault_root);
-    match crate::git::history::vault_id(vault_root) {
+    let found = match crate::git::history::vault_id(vault_root) {
         Some(id) if !here.exists() => read(&base.join(id).join(FILE)),
         _ => read(&here),
-    }
+    };
+    parse(found.as_deref())
 }
 
-fn read(file: &Path) -> Assigned {
-    crate::fsutil::read_to_string(file).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+/// The bytes of the cache file `file`; `None` when there is none or it cannot be read.
+fn read(file: &Path) -> Option<Vec<u8>> {
+    crate::fsutil::read(file).ok()
 }
 
-pub fn save(vault_root: &Path, a: &Assigned) -> std::io::Result<()> {
+/// The choice in the bytes of the cache; empty for none and for bytes that make no sense.
+fn parse(bytes: Option<&[u8]>) -> Assigned {
+    bytes.and_then(|b| serde_json::from_slice(b).ok()).unwrap_or_default()
+}
+
+/// How a [`save`] ended, with the bytes that are in the file now.
+enum Saved {
+    /// the choice is in the file
+    Written(Vec<u8>),
+    /// another program (a second window of Shale) wrote the file after it was read: its bytes stay, the choice was not written
+    Theirs(Vec<u8>),
+}
+
+/// Write the choice `a` for the vault at `vault_root`, under the lock `held` of that vault (SYNC-145), and only when the file still holds
+/// `seen`, the bytes that were read or written last (`None`: there was no file). The path is worked out here, so under the lock.
+/// A version that the checked write set aside under a hidden name is removed: this is a cache with the names of people, which is counted
+/// again, and the sweep would make a conflict copy of it.
+fn save(held: &TreeGuard, vault_root: &Path, a: &Assigned, seen: Option<&[u8]>) -> std::io::Result<Saved> {
+    held.covers(vault_root)?;
     let p = crate::device_local::write_path(vault_root, &file_in(vault_root))?;
-    if let Some(d) = p.parent() {
-        std::fs::create_dir_all(d)?;
+    let folder = p.parent().unwrap_or(vault_root);
+    std::fs::create_dir_all(folder)?;
+    // (a vault that another app syncs has its device files outside, in a folder of Shale's own, NET-016)
+    let root = if p.starts_with(vault_root) { vault_root } else { folder };
+    let bytes = serde_json::to_vec_pretty(a).map_err(std::io::Error::other)?;
+    match replace_if_unchanged_in(root, &p, seen, &bytes)? {
+        Replaced::Done => Ok(Saved::Written(bytes)),
+        Replaced::Swapped { theirs } => {
+            std::fs::remove_file(theirs)?;
+            Ok(Saved::Written(bytes))
+        }
+        Replaced::Changed { kept } => {
+            if let Some(k) = kept {
+                std::fs::remove_file(k)?;
+            }
+            crate::fsutil::read(&p).map(Saved::Theirs)
+        }
     }
-    crate::fsutil::write_atomic(&p, serde_json::to_string_pretty(a).unwrap_or_default().as_bytes())
+}
+
+/// [`save`] for a test that has no window: `a` is kept for the vault, whatever was there.
+#[cfg(test)]
+pub fn save_choice(vault_root: &Path, a: &Assigned) {
+    let held = crate::git::TreeLock::default().hold();
+    let seen = read(&file_in(vault_root));
+    assert!(matches!(save(&held, vault_root, a, seen.as_deref()), Ok(Saved::Written(_))), "the choice is written");
 }
 
 /// The order of two people that are linked equally often: by name (the file name without its extension, any case), then by path.
@@ -200,8 +245,10 @@ pub struct State {
     generation: u64,
     /// when the last count started
     at: Option<Instant>,
-    /// changed, but not saved because the vault has no `.shale/` of its own yet (VAULT-033, #595)
+    /// changed, but not saved yet: the vault has no `.shale/` of its own (VAULT-033, #595), or somebody else has its lock (SYNC-145)
     unsaved: bool,
+    /// the bytes of the cache file as they were read or written last: what a save compares with (`None`: no file)
+    on_disk: Option<Vec<u8>>,
     /// the key of the snapshot that was set last; `None` before the first frame
     snapshot_key: Option<SnapshotKey>,
 }
@@ -224,11 +271,17 @@ impl State {
         self.generation = u64::MAX;
         self.at = None;
         self.unsaved = false;
+        self.on_disk = None;
     }
 
     /// The entries follow a rename or move done in Shale (PPL-008): `remap` gives the new path of a path that moved (a folder moves its notes
-    /// with it). A rename done outside Shale is a new person.
+    /// with it). A rename done outside Shale is a new person. A count that runs has the old paths: it is dropped and started again with the
+    /// next tick, so that its result never brings an old path back into the cache.
     pub fn moved(&mut self, remap: impl Fn(&Path) -> Option<PathBuf>) -> bool {
+        if self.job.take().is_some() {
+            self.generation = u64::MAX;
+            self.at = None;
+        }
         let mut changed = false;
         let mut people = BTreeMap::new();
         for (key, idx) in &self.assigned.people {
@@ -262,21 +315,41 @@ impl State {
     }
 
     /// Keep the choice in the vault: only when the vault has a `.shale/` of its own, so that opening a folder as a vault writes nothing into it
-    /// (VAULT-033, #595); until then it stays in memory and the next tick after the folder is there saves it.
-    fn keep(&mut self, root: &Path, problems: &mut Vec<String>) {
-        if !root.join(".shale").is_dir() {
-            self.unsaved = true;
+    /// (VAULT-033, #595), and only under the lock of that vault, which is tried once and never waited for (SYNC-145). Until then the choice
+    /// stays in memory, and a later tick saves it. When another program wrote the file meanwhile, its choice is taken over, so that two
+    /// windows on one vault show the same colours; a file that makes no sense is replaced with the next tick.
+    fn keep(&mut self, root: &Path, tree: &TreeLock, problems: &mut Vec<String>) {
+        let has_folder = || root.join(".shale").is_dir();
+        if !has_folder() {
+            return;
+        }
+        let Some(held) = tree.try_hold_for(root) else { return };
+        // (looked at again under the lock: a sync may have changed the folder)
+        if !has_folder() {
             return;
         }
         self.unsaved = false;
-        if let Err(e) = save(root, &self.assigned) {
-            problems.push(format!("Could not save the person colours: {e}"));
+        match save(&held, root, &self.assigned, self.on_disk.as_deref()) {
+            Ok(Saved::Written(bytes)) => self.on_disk = Some(bytes),
+            Ok(Saved::Theirs(bytes)) => {
+                match serde_json::from_slice::<Assigned>(&bytes) {
+                    Ok(theirs) if theirs != self.assigned => {
+                        self.assigned = theirs;
+                        self.assigned_gen += 1;
+                    }
+                    Ok(_) => {}
+                    Err(_) => self.unsaved = true,
+                }
+                self.on_disk = Some(bytes);
+            }
+            Err(e) => problems.push(format!("Could not save the person colours: {e}")),
         }
     }
 
     /// One step of the counting: take in the result of a finished count, load the cache of a vault not seen yet, save, and start a count when
-    /// the vault changed and the last one is old enough (PPL-008). `now` and `today` are given. What went wrong is returned, for the person to see.
-    pub fn tick(&mut self, vault: Option<&Vault>, mode: Mode, books: &[String], busy: &Busy, now: Instant, today: i64) -> Vec<String> {
+    /// the vault changed and the last one is old enough (PPL-008). `tree` is the lock of the open vault; `now` and `today` are given. What went
+    /// wrong is returned, for the person to see.
+    pub fn tick(&mut self, vault: Option<(&Vault, &TreeLock)>, mode: Mode, books: &[String], busy: &Busy, now: Instant, today: i64) -> Vec<String> {
         let mut problems = Vec::new();
         if let Some(c) = &self.job {
             match c.rx.try_recv() {
@@ -297,18 +370,20 @@ impl State {
                 Err(std::sync::mpsc::TryRecvError::Empty) => {}
             }
         }
-        let Some(v) = vault else { return problems };
+        let Some((v, tree)) = vault else { return problems };
         if self.root.as_deref() != Some(v.root.as_path()) {
-            // another vault: start with what was kept there before
+            // another vault: start with what was kept there before; a count of the vault that was left is dropped, its people are not of this one
+            self.job = None;
             self.root = Some(v.root.clone());
-            self.assigned = load(&v.root);
+            self.on_disk = read(&file_in(&v.root));
+            self.assigned = parse(self.on_disk.as_deref());
             self.assigned_gen += 1;
             self.unsaved = false;
             self.generation = u64::MAX;
             self.at = None;
         }
         if self.unsaved {
-            self.keep(&v.root, &mut problems);
+            self.keep(&v.root, tree, &mut problems);
         }
         if mode == Mode::Auto && self.due_at(v.generation, now) {
             if let Some(mut task) = busy.begin_listed_after(PERSON_COLOURS, "Counting who is linked most…", LISTED_AFTER) {
@@ -337,11 +412,12 @@ impl State {
         self.snapshot_key = Some(key);
     }
 
-    /// One frame of the window: count (in the background), save, and keep the snapshot current. What went wrong is returned.
-    pub fn frame(&mut self, vault: Option<&Vault>, settings: &VaultSettings, busy: &Busy) -> Vec<String> {
+    /// One frame of the window: count (in the background), save under the lock `tree` of the open vault, and keep the snapshot current. What went
+    /// wrong is returned.
+    pub fn frame(&mut self, vault: Option<&Vault>, tree: &TreeLock, settings: &VaultSettings, busy: &Busy) -> Vec<String> {
         let (mode, books) = (settings.person_colours, settings.book_folders());
         let today = crate::time::now().div_euclid(86_400);
-        let problems = self.tick(vault, mode, &books, busy, Instant::now(), today);
+        let problems = self.tick(vault.map(|v| (v, tree)), mode, &books, busy, Instant::now(), today);
         self.refresh(vault, mode, &books);
         problems
     }

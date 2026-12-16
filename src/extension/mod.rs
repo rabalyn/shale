@@ -30,6 +30,7 @@ pub mod chat;
 pub mod check;
 pub mod engine;
 pub mod forge;
+pub mod forge_index;
 pub mod helper_log;
 pub mod host;
 pub mod jar;
@@ -43,6 +44,8 @@ pub mod supervise;
 
 #[cfg(test)]
 mod helper_log_tests;
+#[cfg(test)]
+mod host_long_tests;
 #[cfg(test)]
 mod host_tests;
 #[cfg(test)]

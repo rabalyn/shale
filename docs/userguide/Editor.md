@@ -128,7 +128,7 @@ list stays in the form it had (`[a, b]` stays a flow list, a `- a` list stays a 
 stays, the line ends of the note stay, and every other line is the same as before. It is one undo step (Ctrl+Z in
 the editor brings the old value back) and it is saved like typing. **A card edit is an edit of the note**, so it sets
 `modified:` to the time of the change. A note that cannot be written (it could not be read, or has a conflict copy that
-is not settled yet) is left as it is and a message says that the property was not saved.
+is not settled yet) is left as it is and a message says that the property was not saved. A NUL character in pasted text is replaced by �, and the paste says so once.
 
 ### Completing properties
 
@@ -366,7 +366,7 @@ the size. They follow the rules of the colour tags above: any letter case, they 
 are hidden by the Markdown preview. In a table cell, `<br>` (also `<br/>` and `<br />`) starts a new
 line in the cell, where the table is drawn as a grid; the cell editor keeps the tag as you wrote it.
 
-`<img src="pic.png" alt="text" width="300">` shows the picture like `![[pic.png|text|300]]` does (an address on the web stays text for now). `<iframe src="https://…"></iframe>` shows no web content; it is a link to the address. `<kbd>Ctrl</kbd>` is a key: it is drawn as code in the preview, the [[Reading view]] and the PDF.
+`<img src="pic.png" alt="text" width="300">` shows the picture like `![[pic.png|text|300]]` does (an address on the web stays text for now); the [[Import#Export to Word|Word export]] writes it as a picture too. `<iframe src="https://…"></iframe>` shows no web content; it is a link to the address. `<kbd>Ctrl</kbd>` is a key: it is drawn as code in the preview, the [[Reading view]] and the PDF.
 
 `<details>` is a block you can fold:
 
@@ -761,5 +761,18 @@ What you may notice:
   keys you typed before and after it; a very long burst (hundreds of cursor keys held down after the program stalled) is done over a few
   frames.
 - **A screen reader reads the part in the text box**, not the whole note (a tree of the whole note for screen readers is planned, #914).
+
+# A note that cannot be read
+
+Shale never replaces a file it could not read. A note whose bytes are not text, and a note that makes Shale itself fail while it reads it
+(an error in Shale, not in your note), are both opened as **a note that cannot be read**: it stays in the file list, it opens read-only with
+the reason ("Shale had an error while reading it"), and Shale does not change the file. No save, rename of a note it links to, checkbox,
+property change or link fix touches it, and no sync or push treats it as deleted (a push to a wiki waits and names the note). A toast
+names it once: “Plan” could not be read because of an error in Shale. Its file is unchanged. Several at once are one toast with the count.
+When you change the file with another program, or fix it in a text editor, Shale reads it again and it is a normal note. Shale writes a report of the error in its folder of
+crash reports; please send it so that the error can be fixed.
+
+If the text you **type** makes the reading fail, nothing you typed is lost: the note stays open and editable, and it is saved as usual. Until
+the text reads again, search and the link lists do not see it.
 
 #userguide #editor

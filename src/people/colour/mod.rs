@@ -331,8 +331,7 @@ pub(crate) fn head(text: &str) -> &str {
 
 /// The note has `type: person` in its front matter.
 pub fn typed_person(text: &str) -> bool {
-    let h = head(text);
-    h.starts_with("---") && crate::markdown::front_matter_values(h).iter().any(|(k, v)| k == "type" && v.first().is_some_and(|t| t.trim() == "person"))
+    crate::note_types::type_value(head(text)).as_deref() == Some("person")
 }
 
 /// Is the note `rel` with this `text` a person note (PPL-004)? In a folder of an address book (`books`, the vault's

@@ -65,6 +65,7 @@ impl OpenOp {
     pub const CHAT_MESSAGE: OpenOp = OpenOp(6);
     pub const MAIL_MESSAGE: OpenOp = OpenOp(7);
     pub const MAIL_FOLDER: OpenOp = OpenOp(8);
+    pub const FORGE_ITEM: OpenOp = OpenOp(9);
 
     /// The open action of a key.
     pub fn of_key(key: &Key) -> Option<OpenOp> {

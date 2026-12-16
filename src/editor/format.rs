@@ -739,40 +739,39 @@ fn format_chunk(text: &str, input: &Input, defined: &HashSet<String>, fonts: &Ed
         if f != cur || i == text.len() {
             if let Some(&c) = cur {
                 if i > start {
+                    // the room that a head left goes to the section that comes next, whatever it is, and is not carried further (FRG-217)
+                    let carried = f32::from(std::mem::take(&mut room_due)) / 4.0;
                     let (leading_space, format) = match marks.get((c.math as usize).wrapping_sub(1)).map(|m| (m, &m.formula)) {
-                        Some((m, Ok(f))) if m.block => (0.0, crate::math::paint::block_format(f, m.em)),
+                        Some((m, Ok(f))) if m.block => (carried, crate::math::paint::block_format(f, m.em)),
                         Some((m, Ok(f))) => {
                             // the first character is a section of its own; the room is before the rest
                             let at = start + crate::math::paint::room_starts(&text[start..i]);
-                            sections.push(egui::text::LayoutSection { leading_space: 0.0, byte_range: egui::text::ByteIndex(start)..egui::text::ByteIndex(at), format: crate::math::paint::hidden_format(f, m.em) });
+                            sections.push(egui::text::LayoutSection { leading_space: carried, byte_range: egui::text::ByteIndex(start)..egui::text::ByteIndex(at), format: crate::math::paint::hidden_format(f, m.em) });
                             start = at;
                             (f.layout.width, crate::math::paint::hidden_format(f, m.em))
                         }
                         _ if c.pic_room > 0 => {
                             // the first character of a picture inside the line has no room; the next piece of its link text has it (EDIT-191)
-                            let leading = if c.pic_head {
+                            if c.pic_head {
                                 room_due = c.pic_room;
-                                0.0
-                            } else {
-                                std::mem::take(&mut room_due) as f32 / 4.0
-                            };
+                            }
                             // as small as the hidden TeX of a formula, which no task box or bullet is painted in (`task_box::gaps`)
                             let mut format = to_format(c, fonts);
                             format.font_id.size = crate::math::paint::HIDDEN_SIZE;
                             // a picture taller than the line makes its row taller
                             format.line_height = format.line_height.map(|h| h + c.math_extra as f32 / 4.0);
-                            (leading, format)
+                            (carried, format)
                         }
                         _ if c.painted => {
                             // the first character is a section of its own: the room is before the rest, as a section that begins a row loses it
                             let at = start + text[start..].chars().next().map_or(0, char::len_utf8);
                             let format = to_format(c, fonts);
-                            sections.push(egui::text::LayoutSection { leading_space: 0.0, byte_range: egui::text::ByteIndex(start)..egui::text::ByteIndex(at), format: format.clone() });
+                            sections.push(egui::text::LayoutSection { leading_space: carried, byte_range: egui::text::ByteIndex(start)..egui::text::ByteIndex(at), format: format.clone() });
                             start = at;
                             (crate::task_box::room(fonts.rendered.size), format)
                         }
-                        _ if c.math_rest => (0.0, TextFormat { font_id: FontId::proportional(crate::math::paint::HIDDEN_SIZE), color: Color32::TRANSPARENT, line_height: Some(1.0), ..Default::default() }),
-                        _ => (0.0, to_format(c, fonts)),
+                        _ if c.math_rest => (carried, TextFormat { font_id: FontId::proportional(crate::math::paint::HIDDEN_SIZE), color: Color32::TRANSPARENT, line_height: Some(1.0), ..Default::default() }),
+                        _ => (carried, to_format(c, fonts)),
                     };
                     sections.push(egui::text::LayoutSection { leading_space, byte_range: egui::text::ByteIndex(start)..egui::text::ByteIndex(i), format });
                 }
@@ -1197,5 +1196,28 @@ mod tests {
                 assert!((a - b).abs() <= room, "{marked:?}: the line ends at x {a}, without the markup at {b}");
             }
         }
+    }
+    /// The sections of `text` in the preview (no raw line) with the room `marks` ask for, in blocks of at least `min` bytes.
+    fn rooms(text: &str, marks: &[(Range<usize>, f32)], min: usize) -> Vec<(usize, f32)> {
+        let (job, _) = FormatCache::with_min_block(min).highlight(text, &[], &fonts(), marks, Some(99..99));
+        job.sections.iter().map(|s| (s.byte_range.start.0, s.leading_space)).collect()
+    }
+
+    // spec: FRG-217
+    #[test]
+    fn frg_217_the_room_a_head_leaves_goes_to_the_section_that_comes_next_whatever_it_is_and_no_further() {
+        let room = inline_mark(20.0, 0.0);
+        // a lone head before plain words: the words have the room
+        assert_eq!(rooms("[x tail", &[(0..1, room)], usize::MAX), [(0, 0.0), (1, 20.0)]);
+        // a lone head at the end of the text: nothing to give it to, nothing leaks
+        assert_eq!(rooms("ab [", &[(3..4, room)], usize::MAX), [(0, 0.0), (3, 0.0)]);
+        // a lone head before an inline formula: the first piece of the formula has the room, nothing after it
+        let sections = rooms("[$x^2$] z", &[(0..1, room)], usize::MAX);
+        assert!(sections.contains(&(1, 20.0)), "{sections:?}");
+        assert!(sections.iter().filter(|(at, _)| *at >= 6).all(|(_, room)| *room == 0.0), "{sections:?}");
+        // a lone head at the end of a block: the next block has none of it
+        let sections = rooms("ab [\n\n# cd\nef\n", &[(3..4, room)], 5);
+        assert!(sections.contains(&(4, 20.0)), "{sections:?}");
+        assert!(sections.iter().filter(|(at, _)| *at >= 6).all(|(_, room)| *room == 0.0), "{sections:?}");
     }
 }

@@ -28,7 +28,8 @@ needs it, the address of the calendars. In the Calendars… dialog, **Add a CalD
 Settings → Add-ons (what you changed in the dialog is kept first, as with **Done**); when it is saved, open Calendars… again, choose
 the account, press **Find calendars** and tick the calendars to add. A calendar of an account has an **Account** button that opens
 the account's page: its address, user name and password are changed there once for all of its calendars, and the calendars are
-loaded again. Local calendars have no Account button.
+loaded again. Local calendars have no Account button. The form of the account has a button **Check the account**: it asks the server for its
+calendars with the login chosen in the form, also before the account is saved, and says how many it found or what is wrong (it tells you when no login is chosen).
 
 If you used CalDAV calendars before the add-on, they moved by themselves at the first start: each kept its name, colour, place and
 sync interval, and its events, reminders and saved views work as before. One that could not move yet (the keyring refused the

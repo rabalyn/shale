@@ -169,13 +169,10 @@ fn person_colours(base: CacheDesc) -> CacheDesc {
     }
 }
 
-/// The registry with the caches built into Shale, in the order of the dialog.
-pub fn builtin() -> Registry<CacheDesc> {
-    use super::{empty_log, file_entry, mb};
-    use crate::image_cache::cache_files;
-    let core = |name: &str| Key::core(name).expect("a built-in key is valid");
-    let base = |name: &str| CacheDesc {
-        key: core(name),
+/// A built-in cache that does nothing yet: each cache of [`builtin`] names what it changes.
+fn base(name: &str) -> CacheDesc {
+    CacheDesc {
+        key: Key::core(name).expect("a built-in key is valid"),
         name: "",
         clear_label: "Clear",
         confirm_text: None,
@@ -188,7 +185,13 @@ pub fn builtin() -> Registry<CacheDesc> {
         prune: no_prune,
         addon: None,
         retention: false,
-    };
+    }
+}
+
+/// The registry with the caches built into Shale, in the order of the dialog.
+pub fn builtin() -> Registry<CacheDesc> {
+    use super::{empty_log, file_entry, mb};
+    use crate::image_cache::cache_files;
     let all = [
         CacheDesc {
             name: "Social pictures",
@@ -322,6 +325,16 @@ pub fn builtin() -> Registry<CacheDesc> {
             ..base("mermaid_fonts")
         },
         media_hashes(base("media_hashes")),
+        // the reports of crashes of the window (CRASH-003, #1451): the 10 newest are kept by the writer, so there is no retention setting
+        CacheDesc {
+            name: "Crash reports",
+            confirm_text: Some("The reports of crashes of Shale are deleted. They cannot be made again. Shale never needs them: they are kept so that you can look at them or send them to the Shale project."),
+            kept_current: true,
+            location: |p| p.crashes.clone(),
+            stats: |p| Ok(files::tree_stats(&p.crashes)),
+            clear: |p, _| files::tree_clear(&p.crashes),
+            ..base("crash_reports")
+        },
         person_colours(base("person_colours")),
     ];
     let mut reg = Registry::new();
@@ -361,7 +374,8 @@ impl CacheId {
     pub const TYPST_PACKAGES: CacheId = CacheId(9);
     pub const MERMAID_FONTS: CacheId = CacheId(10);
     pub const MEDIA_HASHES: CacheId = CacheId(11);
-    pub const PERSON_COLOURS: CacheId = CacheId(12);
+    pub const CRASH_REPORTS: CacheId = CacheId(12);
+    pub const PERSON_COLOURS: CacheId = CacheId(13);
 
     /// Every registered cache, in the order of the dialog.
     pub fn all() -> Vec<CacheId> {

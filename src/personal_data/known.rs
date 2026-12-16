@@ -11,9 +11,11 @@ use super::detect::Hit;
 use super::{below, nfc, Kind};
 use crate::limits::MAX_PERSONAL_KNOWN_PHRASES;
 use crate::markdown;
-use crate::vault::{rel_to_string, title_of, Vault};
+use crate::vault::{rel_to_string, title_of, NoteIndex, Vault};
 use crate::vault_state::VaultSettings;
 use std::collections::HashSet;
+use std::path::PathBuf;
+use std::sync::Arc;
 
 /// The most words of one phrase that are looked for.
 const MAX_WORDS: usize = 6;
@@ -154,8 +156,7 @@ impl Known {
 
     /// The known contacts of the open vault (`vault.notes`), with the address books of its settings.
     pub fn of_vault(vault: &Vault, settings: &VaultSettings) -> Known {
-        let books = settings.book_folders();
-        Known::from_notes(vault.notes.iter().filter(|(p, _)| !vault.is_shadow_copy(p)).map(|(p, n)| (rel_to_string(p), n.text.as_str())), &books)
+        KnownSource::of_vault(vault, settings).read()
     }
 
     fn of(phrases: HashSet<String>, truncated: bool) -> Known {
@@ -196,6 +197,44 @@ impl Known {
             i += step;
         }
         out
+    }
+}
+
+/// What [`Known`] is made from, taken from the open vault without reading anything (CHAT-526, SITE-100): the index entries of
+/// its notes (shared, not copied) and the address book folders. A window takes it in one frame, in the time of walking the
+/// notes, and the list itself is built later, on a worker thread, by [`KnownSource::read`]. This is the one definition of which
+/// notes count: a conflict copy with an original does not (NET-015).
+#[derive(Clone, Debug)]
+pub struct KnownSource {
+    notes: Vec<(PathBuf, Arc<NoteIndex>)>,
+    books: Vec<String>,
+    /// the most phrases the list keeps
+    max: usize,
+}
+
+impl KnownSource {
+    /// The notes of the open vault and the address books of its settings.
+    pub fn of_vault(vault: &Vault, settings: &VaultSettings) -> KnownSource {
+        let notes = vault.notes.iter().filter(|(p, _)| !vault.is_shadow_copy(p)).map(|(p, n)| (p.clone(), Arc::clone(n))).collect();
+        KnownSource { notes, books: settings.book_folders(), max: MAX_PERSONAL_KNOWN_PHRASES }
+    }
+
+    /// A source with no notes: no contacts (tests that do not look for them).
+    #[cfg(test)]
+    pub fn empty() -> KnownSource {
+        KnownSource { notes: Vec::new(), books: Vec::new(), max: MAX_PERSONAL_KNOWN_PHRASES }
+    }
+
+    /// The same source with a smaller limit of phrases (the tests of a list that is cut).
+    #[cfg(test)]
+    pub fn with_limit(mut self, max: usize) -> KnownSource {
+        self.max = max;
+        self
+    }
+
+    /// Build the list: reads the text of every note of the source, so it belongs on a worker thread.
+    pub fn read(self) -> Known {
+        Known::from_notes_limited(self.notes.iter().map(|(p, n)| (rel_to_string(p), n.text.as_str())), &self.books, self.max)
     }
 }
 

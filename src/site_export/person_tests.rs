@@ -33,7 +33,7 @@ fn ppl_020_a_link_to_a_published_person_carries_the_computed_colours_and_the_sty
     // the theme's hook and the stylesheet turn the mark into the class and the colours
     let theme = super::theme::files("Site", None);
     let get = |name: &str| theme.iter().find(|(p, _)| p.ends_with(name)).map(|(_, t)| t.clone()).unwrap_or_default();
-    let hook = get("render-link.html");
+    let hook = get("shale-link.html");
     assert!(hook.contains("shale:person=") && hook.contains("shale-person") && hook.contains("#[0-9a-f]{6}") && hook.contains("--person-light") && hook.contains("--person-dark"), "{hook}");
     let css = get("shale-site.css");
     assert!(css.contains("a.shale-person") && css.contains("linear-gradient") && css.contains("--person-light") && css.contains("--person-group-light"), "{css}");
@@ -73,7 +73,7 @@ fn ppl_019_a_colour_value_that_is_junk_gives_no_colour_and_none_of_its_text_is_w
     assert!(b.contains("[Eve](/eve/)") && !b.contains("shale:person"), "{b}");
     let linking = page(&e, "note.md");
     assert!(!linking.contains("onmouseover") && !linking.contains("alert(1)") && !linking.contains("style="), "nothing of the value is in the page that links: {linking}");
-    let hook = super::theme::files("Site", None).into_iter().find(|(p, _)| p.ends_with("render-link.html")).map(|(_, t)| t).unwrap_or_default();
+    let hook = super::theme::files("Site", None).into_iter().find(|(p, _)| p.ends_with("shale-link.html")).map(|(_, t)| t).unwrap_or_default();
     assert!(hook.contains("{6}"), "the hook accepts only six hex digits");
     // a hue is written in the one form `#rrggbb`, whatever the note held
     assert!(Hue::parse(junk).is_none());

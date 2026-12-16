@@ -194,7 +194,7 @@ pub(super) fn limit_error(wall: Duration) -> EngineError {
     EngineError::Limit(format!("The add-on took longer than {} seconds and was ended.", wall.as_secs()))
 }
 
-pub(super) fn config(addon: &str) -> Config {
+pub(crate) fn config(addon: &str) -> Config {
     let mut config = Config::new(addon, std::sync::Arc::new(|| {}));
     config.features = vec![feature::ENGINES.to_string()];
     // a compile has nothing left to say when its input is closed: a helper that does not end is killed soon (EXT-225)

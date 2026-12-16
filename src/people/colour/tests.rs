@@ -363,7 +363,7 @@ fn ppl_008_data_usage_lists_the_cache_and_clearing_it_loses_only_the_file() {
     let mut places = Places::in_folder(&d.join("data"));
     places.vault = Some(d.path().to_path_buf());
     assert_eq!(crate::data_usage::stats(CacheId::PERSON_COLOURS, &places).unwrap().bytes, 0);
-    super::auto::save(&d, &Assigned { people: [("A.md".to_string(), 1)].into() }).unwrap();
+    super::auto::save_choice(&d, &Assigned { people: [("A.md".to_string(), 1)].into() });
     assert!(crate::data_usage::stats(CacheId::PERSON_COLOURS, &places).unwrap().bytes > 0);
     crate::data_usage::clear(CacheId::PERSON_COLOURS, &places, None).unwrap();
     assert!(!super::auto::file_in(&d).exists());
