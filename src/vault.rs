@@ -2363,6 +2363,7 @@ impl Vault {
     /// The index follows for notes. (Another program can still write between the check and the
     /// rename; that window is microseconds, and the loser is then a conflict at the next save.)
     pub fn save_checked(&mut self, rel: &Path, text: &str, base: Stamp) -> io::Result<Saved> {
+        self.refuse_diagram(rel)?;
         let abs = self.abs_checked(rel)?;
         let disk = Self::read_disk(&abs)?;
         // a note that is not UTF-8 is written in its own encoding, whoever writes it: the stamps of a note are over its text (EDIT-315)
@@ -2539,6 +2540,7 @@ impl Vault {
     /// index) and returns the new text, or `None` for no change. A note that can't be read is
     /// an error and stays as it is. Returns whether the file changed.
     pub fn edit_note(&mut self, rel: &Path, f: impl FnOnce(&str) -> Option<String>) -> io::Result<bool> {
+        self.refuse_diagram(rel)?;
         let abs = self.abs_checked(rel)?;
         let (old, charset) = read_note_file(&abs)?;
         let Some(new) = f(&old) else { return Ok(false) };
@@ -3101,6 +3103,7 @@ impl Vault {
 
     /// Write `new` over the note `rel` if it still holds `old` on disk, and update the index.
     fn write_rewrite(&mut self, rel: &Path, old: &str, new: &str) -> io::Result<()> {
+        self.refuse_diagram(rel)?;
         let abs = self.abs(rel);
         let (on_disk, charset) = read_note_file(&abs)?;
         if on_disk != old {

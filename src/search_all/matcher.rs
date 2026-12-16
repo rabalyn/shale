@@ -70,6 +70,9 @@ pub struct Run<'a> {
     shape: Option<(usize, Shape)>,
     /// why the search ended early, once it did
     pub stopped: Option<Stop>,
+    /// Whether the text of a diagram is read (EXT-363): set by the search panel's request only. A lane, a query block, a table and the graph search leave it off, and see a diagram
+    /// as the file of the kind `Other` it is.
+    pub diagrams: bool,
 }
 
 /// The line ranges of the blocks and the sections of one note.
@@ -80,7 +83,7 @@ struct Shape {
 
 impl<'a> Run<'a> {
     pub fn new(snapshot: &'a Snapshot, cancel: &'a AtomicBool, budget: Budget) -> Run<'a> {
-        Run { snapshot, cancel, budget, today: None, deps: None, ticks: std::cell::Cell::new(0), shape: None, stopped: None }
+        Run { snapshot, cancel, budget, today: None, deps: None, ticks: std::cell::Cell::new(0), shape: None, stopped: None, diagrams: false }
     }
 
     /// Stop here when a newer query came or the budget is used up.
@@ -215,7 +218,7 @@ impl<'a> Run<'a> {
         let snapshot = self.snapshot;
         let note = &snapshot.notes[idx];
         // (the TeX of a formula SVG is its text, NAV-075)
-        for line in note.note.iter().flat_map(|n| crate::own::output::search_lines(&n.text)).chain(note.formula.iter().flat_map(|f| f.tex.lines())) {
+        for line in note.text_note(self.diagrams).into_iter().flat_map(|n| crate::own::output::search_lines(&n.text)).chain(note.formula.iter().flat_map(|f| f.tex.lines())) {
             if self.find_needle(line, needle)?.is_some() {
                 return Ok(true);
             }

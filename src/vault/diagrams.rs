@@ -62,6 +62,15 @@ impl Vault {
         self.files.iter().filter(|f| self.is_candidate(&f.rel)).map(|f| f.rel.clone()).collect()
     }
 
+    /// The second wall of EXT-363: the writers of a note's text by path (`edit_note`, `write_rewrite`, `save_checked`, which every write of a note goes through) refuse the path of a diagram
+    /// of an add-on's file format, whatever list the path came from (a lane, a query block, a task, a property, a mention). A diagram is only read.
+    pub(super) fn refuse_diagram(&self, rel: &Path) -> io::Result<()> {
+        if self.is_candidate(rel) {
+            return Err(io::Error::new(io::ErrorKind::PermissionDenied, "a diagram is only read: Shale does not write it"));
+        }
+        Ok(())
+    }
+
     /// Whether the name of `rel` ends with a suffix a file format claims (and is longer than it).
     fn is_candidate(&self, rel: &Path) -> bool {
         if self.diagram_suffixes.is_empty() {
@@ -135,6 +144,15 @@ impl Vault {
         changed
     }
 
+    /// Sets whether the add-on of the diagram `rel` is on, keeping its entry as it is. Whether that changed anything.
+    pub fn set_diagram_on(&mut self, rel: &Path, on: bool) -> bool {
+        let changed = self.diagrams.get_mut(rel).is_some_and(|e| std::mem::replace(&mut e.on, on) != on);
+        if changed {
+            self.bump_diagrams();
+        }
+        changed
+    }
+
     /// Takes the entries of these diagrams away (their index is not known any more). Whether there were any.
     pub fn forget_diagrams(&mut self, rels: &[PathBuf]) -> bool {
         let changed = rels.iter().fold(false, |any, rel| self.diagrams.remove(rel).is_some() || any);
@@ -181,6 +199,11 @@ impl Vault {
     /// The index of a diagram that is on, shared with a search snapshot (QUERY-015).
     pub fn diagram_note(&self, rel: &Path) -> Option<Arc<NoteIndex>> {
         self.diagrams.get(rel).filter(|e| e.on).map(|e| Arc::clone(&e.index))
+    }
+
+    /// The files each diagram that is on links to (resolved links only), for the linkage of a search snapshot: a diagram counts like a drawing.
+    pub fn diagram_links(&self) -> impl Iterator<Item = (PathBuf, Vec<PathBuf>)> + '_ {
+        self.diagrams.iter().filter(|(_, e)| e.on).map(|(rel, e)| (rel.clone(), e.index.resolved.iter().flatten().cloned().collect()))
     }
 
     /// Whether the index holds the diagram `rel`, its add-on on or off: such a file is never edited from a panel.

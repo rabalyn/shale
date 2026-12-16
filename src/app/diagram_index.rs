@@ -43,6 +43,8 @@ struct Registry {
 /// A run at one add-on, with the add-on and version its answers are cached under.
 struct Running {
     job: IndexJob,
+    /// The key of the format (`<addon>/<id>`).
+    format: String,
     addon: String,
     version: String,
 }
@@ -59,7 +61,7 @@ pub struct DiagramIndexer {
     planned: Option<(u64, u64, u64)>,
     /// The folder of the add-ons' data and the waker of the window, taken at the first tick of a vault.
     env: Option<(PathBuf, Waker)>,
-    /// The service with a worker of its own for each add-on; made with the first run.
+    /// The service with a worker of its own for each add-on, made with the first run. **Apart from the tabs' service on purpose:** an index run must never delay a page of an open diagram.
     diagrams: Option<Diagrams>,
     cache: Option<Shared>,
     prepare: Option<Prepare>,
@@ -130,6 +132,8 @@ impl DiagramIndexer {
     /// A new plan (see the top of this file): what runs is replaced, what the vault holds of what is no diagram of an add-on any more goes, the vault gets what is known, and the first step starts.
     fn plan(&mut self, v: &mut Vault, open: &[PathBuf]) {
         self.planned = Some((v.uid, v.diagram_epoch(), self.registry_id));
+        // (what the runs finished is taken in before they are dropped: nothing learned is thrown away)
+        self.poll_jobs();
         self.prepare = None;
         self.jobs.clear();
         self.in_flight.clear();
@@ -212,7 +216,7 @@ impl DiagramIndexer {
         let Some(diagrams) = self.diagrams.as_ref() else { return };
         for (key, files) in groups {
             if let Some(format) = formats.find(&key) {
-                self.jobs.push(Running { job: diagrams.index(format, files), addon: format.addon.clone(), version: format.version.clone() });
+                self.jobs.push(Running { job: diagrams.index(format, files), format: key.clone(), addon: format.addon.clone(), version: format.version.clone() });
             }
         }
     }
@@ -223,7 +227,7 @@ impl DiagramIndexer {
         for (i, run) in self.jobs.iter().enumerate() {
             while let Some(event) = run.job.poll() {
                 match event {
-                    IndexEvent::Files(list) => batches.push((run.addon.clone(), run.version.clone(), list)),
+                    IndexEvent::Files(list) => batches.push((run.addon.clone(), run.version.clone(), run.format.clone(), list)),
                     IndexEvent::Done => {
                         finished.push(i);
                         break;
@@ -231,9 +235,13 @@ impl DiagramIndexer {
                 }
             }
         }
-        for (addon, version, list) in batches {
+        for (addon, version, format, list) in batches {
+            let unavailable = list.iter().any(|(_, o)| matches!(o, IndexOutcome::Unavailable(_)));
             for (digest, outcome) in list {
                 self.settle(&addon, &version, digest, outcome);
+            }
+            if unavailable {
+                self.learn_feature(&addon, &version, &format);
             }
         }
         for i in finished.into_iter().rev() {
@@ -241,13 +249,28 @@ impl DiagramIndexer {
         }
     }
 
+    /// A run could not be used because the helper lacks the feature `diagrams` (the service has noted it, EXT-343): the registry is made again once, so that the format is disabled and no run asks
+    /// for it any more. It cannot loop: a format that is disabled is not usable, so no run is made for it and nothing can be unavailable again for that reason.
+    fn learn_feature(&mut self, addon: &str, version: &str, format: &str) {
+        let noted = self.diagrams.as_ref().is_some_and(|d| d.disabled().get(addon, version).is_some());
+        let still_usable = self.registry.as_ref().and_then(|r| r.formats.find(format)).is_some_and(|f| f.disabled.is_none());
+        if noted && still_usable {
+            self.registry = None;
+        }
+    }
+
     /// What came of the file with these bytes: the lines of its index (made flat and bounded, [`crate::diagram_links`]) or why it failed; kept in the cache and for every file that waits.
     fn settle(&mut self, addon: &str, version: &str, digest: String, outcome: IndexOutcome) {
+        let key = TextKey { digest, addon: addon.to_string(), version: version.to_string() };
         let cached = match outcome {
             IndexOutcome::Indexed(file) => Cached::Text(crate::diagram_links::index_text(&file)),
             IndexOutcome::Failed(why) => Cached::Failed(crate::diagram_links::flat(&why, WHY_CHARS)),
+            // not the file's doing: nothing is kept, not even for this session's results; the next plan or start asks again
+            IndexOutcome::Unavailable(_) => {
+                self.in_flight.remove(&key);
+                return;
+            }
         };
-        let key = TextKey { digest, addon: addon.to_string(), version: version.to_string() };
         for rel in self.in_flight.remove(&key).unwrap_or_default() {
             self.touched.insert(rel.clone());
             self.results.insert(rel, cached.clone());
@@ -266,6 +289,10 @@ impl DiagramIndexer {
         for rel in self.touched.drain() {
             match (self.results.get(&rel), self.usable.get(&rel)) {
                 (Some(Cached::Text(text)), Some(on)) => found.push(Found { text: text.clone(), on: *on, rel }),
+                // no result yet (a file just renamed or moved, a run that is still under way): the entry the vault has stays, only its state is set
+                (None, Some(on)) => {
+                    v.set_diagram_on(&rel, *on);
+                }
                 _ => gone.push(rel),
             }
         }

@@ -144,7 +144,7 @@ fn ext_363_a_call_that_does_not_answer_ends_the_helper_and_its_files_are_tried_a
     let rig = rig("diagram-index-hang", Script::default(), &[(DIAGRAM_INDEX, Fault::Hang)]);
     let files = vec![rig.file("a.boxes", b"a"), rig.file("b.boxes", b"b")];
     let (batches, all) = finish(&rig.run(files));
-    assert_eq!(batches, vec![vec!["a.boxes".to_string(), "b.boxes".to_string()]], "the files of a batch that failed are told together, each from its own call");
+    assert_eq!(batches, vec![vec!["a.boxes".to_string()], vec!["b.boxes".to_string()]], "the files of a batch that failed are tried one for each step");
     assert!(all.iter().all(|(_, o)| matches!(o, IndexOutcome::Indexed(_))), "{all:?}");
     assert_eq!(rig.plan.left(), 0);
     assert_eq!(rig.seen.indexes.lock().unwrap().len(), 2, "the hung call was never answered, then one call for each file");
@@ -178,7 +178,7 @@ fn ext_363_a_file_that_is_too_large_is_failed_without_the_helper_and_one_that_ch
     let changed = IndexFile { digest: crate::digest::sha256_hex(b"old bytes"), ..rig.file("changed.boxes", b"new bytes") };
     let (_, all) = finish(&rig.run(vec![huge, changed]));
     assert!(failed(outcome(&all, "huge.boxes")).contains("limit"));
-    assert!(failed(outcome(&all, "changed.boxes")).contains("changed"));
+    assert!(matches!(outcome(&all, "changed.boxes"), IndexOutcome::Unavailable(why) if why.contains("changed")), "a file that changed meanwhile is not the file's doing: it is not kept");
     assert!(rig.seen.indexes.lock().unwrap().is_empty(), "nothing was left for the helper to read");
     assert_eq!(rig.seen.made.load(Ordering::SeqCst), 0, "no helper was started for files that cannot be read");
 }
@@ -215,4 +215,29 @@ fn ext_363_a_call_of_an_open_diagram_waits_for_one_batch_at_most() {
     let at = order.iter().position(|c| *c == "page").expect("the page was asked");
     assert!(at <= 1, "{order:?}: the page came after at most one batch of the run");
     assert!(order.iter().filter(|c| **c == "index").count() == 4 && order.iter().rposition(|c| *c == "index").unwrap() > at, "{order:?}: the run went on afterwards");
+}
+
+// spec: EXT-363, EXT-400
+#[test]
+fn ext_363_a_helper_that_lacks_the_feature_ends_the_run_at_once_and_every_file_is_unavailable_with_one_start() {
+    let script = Script { features: Vec::new(), ..Script::default() };
+    let rig = rig("diagram-index-feature", script, &[]);
+    let files: Vec<IndexFile> = (0..40).map(|i| rig.file(&format!("f{i:02}.boxes"), b"x")).collect();
+    let (batches, all) = finish(&rig.run(files));
+    assert_eq!(all.len(), 40, "{batches:?}");
+    assert!(all.iter().all(|(_, o)| matches!(o, IndexOutcome::Unavailable(why) if why.contains("diagrams"))), "not the files' doing, so none is Failed");
+    assert_eq!(rig.seen.made.load(Ordering::SeqCst), 1, "one start, not one for each batch or file");
+    assert!(rig.seen.indexes.lock().unwrap().is_empty());
+    assert!(rig.diagrams.disabled().get(super::testkit::ADDON, "1.0.0").is_some(), "the window learns it from the service");
+}
+
+// spec: EXT-363, EXT-400
+#[test]
+fn ext_363_a_batch_that_failed_is_tried_one_file_for_each_step_and_a_file_that_timed_out_alone_is_unavailable() {
+    let rig = rig("diagram-index-steps", Script::default(), &[(DIAGRAM_INDEX, Fault::Hang), (DIAGRAM_INDEX, Fault::Hang)]);
+    let files = vec![rig.file("a.boxes", b"a"), rig.file("b.boxes", b"b"), rig.file("c.boxes", b"c")];
+    let (batches, all) = finish(&rig.run(files));
+    assert_eq!(batches, [["a.boxes"], ["b.boxes"], ["c.boxes"]], "the batch told nothing, then one file for each step");
+    assert!(matches!(outcome(&all, "a.boxes"), IndexOutcome::Unavailable(_)), "no answer in time is not the file's doing: {all:?}");
+    assert!(matches!(outcome(&all, "b.boxes"), IndexOutcome::Indexed(_)) && matches!(outcome(&all, "c.boxes"), IndexOutcome::Indexed(_)));
 }

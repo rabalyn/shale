@@ -7,7 +7,8 @@
 //!   cancels the run.
 //! * The worker (`worker/index.rs`) takes **one batch at a time** between the commands of the open diagrams, so a page call waits for at most one small batch. A batch has at most
 //!   [`BATCH_FILES`] files and [`BATCH_BYTES`] bytes (the answer may be 1 MiB). A batch that fails (a call that times out, a helper that ends, an answer that is refused) is split and each
-//!   file is tried **alone once**; a file that fails alone is [`IndexOutcome::Failed`] and the caller does not ask again until the file or the add-on's version changes. The others go on.
+//!   file is tried **alone once**, one file for each step of the worker; a file that fails alone by its own doing is [`IndexOutcome::Failed`] (the caller keeps that until the file or the add-on's version
+//!   changes), one that fails for any other reason is [`IndexOutcome::Unavailable`] (never kept). A helper that cannot be started or lacks the feature ends the run at once. The others go on.
 //! * The helper is ended when the last run and the last session of the worker are over.
 
 use super::formats::Format;
@@ -40,8 +41,12 @@ pub struct IndexFile {
 pub enum IndexOutcome {
     /// The pages with their texts and links, as the helper answered and the checks of the protocol passed (the text is still the add-on's: [`crate::diagram_links`] makes lines of it).
     Indexed(IndexedFile),
-    /// The file could not be indexed, with the sentence for the person.
+    /// The file could not be indexed **and that is the file's doing**: the helper answered an error for it, its answer for this file alone was refused, or the helper ended on this file alone.
+    /// The caller may keep this until the file or the add-on's version changes.
     Failed(String),
+    /// The file could not be indexed **for a reason that is not the file's**: the helper could not be started or lacks the feature, it did not answer in time, the file could not be read
+    /// or changed while it was read, the worker went. Known for this session only: the caller never keeps it, and the next plan or start asks again.
+    Unavailable(String),
 }
 
 /// What a run tells the window.
@@ -57,12 +62,22 @@ pub enum IndexEvent {
 pub(super) struct IndexRun {
     pub(super) format: Format,
     pub(super) files: VecDeque<IndexFile>,
+    /// Files of a batch that failed as a whole, to be tried one at a time, one for each step of the worker (so that the commands of the open diagrams and Cancel are looked at between them).
+    pub(super) singles: VecDeque<IndexFile>,
     pub(super) tx: Sender<IndexEvent>,
     pub(super) waker: Waker,
     pub(super) cancel: Cancel,
 }
 
 impl IndexRun {
+    /// The next step's files and whether they are a file on its own (after a batch failed): the first of `singles`, else a batch.
+    pub(super) fn take_step(&mut self) -> (Vec<IndexFile>, bool) {
+        match self.singles.pop_front() {
+            Some(one) => (vec![one], true),
+            None => (self.take_batch(), false),
+        }
+    }
+
     /// The next batch: files from the front while there are at most [`BATCH_FILES`] of them and their bytes are at most [`BATCH_BYTES`] (the first file is always taken).
     pub(super) fn take_batch(&mut self) -> Vec<IndexFile> {
         let mut batch = Vec::new();
@@ -114,7 +129,7 @@ impl Diagrams {
     pub fn index(&self, format: &Format, files: Vec<IndexFile>) -> IndexJob {
         let (tx, events) = channel();
         let cancel = Cancel::default();
-        let run = IndexRun { format: format.clone(), files: files.into(), tx, waker: Arc::clone(&self.shared.waker), cancel: cancel.clone() };
+        let run = IndexRun { format: format.clone(), files: files.into(), singles: VecDeque::new(), tx, waker: Arc::clone(&self.shared.waker), cancel: cancel.clone() };
         self.send_to_worker(&format.addon, Command::Index(Box::new(run)));
         IndexJob { events, cancel }
     }

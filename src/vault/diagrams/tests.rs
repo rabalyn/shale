@@ -178,3 +178,30 @@ fn ext_363_a_diagram_that_is_renamed_or_moved_keeps_its_entry_without_a_new_inde
     assert!(v.has_diagram(Path::new("Sub/Renamed.boxes")));
     assert_eq!(std::fs::read(d.join("Sub").join("Renamed.boxes")).unwrap(), bytes, "the file is as it was");
 }
+
+// spec: EXT-363, EXT-403
+#[test]
+fn ext_363_a_diagram_is_a_note_for_no_lane_block_or_vocabulary_but_the_search_panel_reads_it_and_it_links_like_a_drawing() {
+    use crate::search_all::matcher::{Budget, Run};
+    let (d, mut v) = vault("diagram-vault-never-a-note");
+    assert!(v.search_snapshot().linkage().is_orphan(Path::new("Other.md")), "nothing links to it yet");
+    v.put_diagrams(vec![found(CHART, "(P) unicornword [[Other]]", true)]);
+    let snapshot = v.search_snapshot();
+    let entry = snapshot.notes.iter().find(|n| n.file.rel == Path::new(CHART)).unwrap();
+    assert!(entry.note.is_none() && entry.diagram.is_some(), "`note` is the notes' only");
+    let query = Query::picker("unicornword");
+    let checked = query.check();
+    let expr = checked.expr().unwrap();
+    let cancel = std::sync::atomic::AtomicBool::new(false);
+    // a lane, and the lines of a query block: the text of a diagram is nobody's
+    let mut run = Run::new(&snapshot, &cancel, Budget::standard());
+    assert!(run.match_notes(expr).is_empty(), "a lane does not list a diagram");
+    assert!(crate::search_all::match_lines(&snapshot, expr, &[PathBuf::from(CHART)], 5, &mut run).is_empty(), "a query block lists no line of it");
+    assert!(!note_hits(&v, &query).is_empty(), "the panel finds it");
+    assert!(!snapshot.linkage().is_orphan(Path::new("Other.md")), "a note that only a diagram links to is no orphan");
+    // the second wall: no writer of a note's text takes the path of a diagram, and the file stays as it was
+    let before = (std::fs::read(d.join(CHART)).unwrap(), FileStamp::of(&d.join(CHART)));
+    assert!(v.edit_note(Path::new(CHART), |_| Some("changed".to_string())).is_err());
+    assert!(v.save_checked(Path::new(CHART), "changed", crate::vault::Stamp::default()).is_err());
+    assert_eq!((std::fs::read(d.join(CHART)).unwrap(), FileStamp::of(&d.join(CHART))), before);
+}

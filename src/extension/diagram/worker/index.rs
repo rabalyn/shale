@@ -6,8 +6,10 @@
 //! A file that cannot be read is failed at once. The call has the time of one call (EXT-360) for each file of the batch. The answer is checked by `DiagramIndexed::validate_for`
 //! (only files asked for, each once, bounded texts and ids); one that is refused fails the batch.
 //!
-//! **A failure.** A batch that fails (the helper did not answer in time, ended, or gave an answer that is refused) is split and every file is tried **alone once**, with a helper that is
-//! started again when it ended; a file that fails alone is `Failed` and the others go on. Cancel (the vault is left, Shale ends) ends the run at its next step.
+//! **A failure.** A batch that fails (the helper did not answer in time, ended, or gave an answer that is refused) is split: its files go to the front of the run and are tried **alone once,
+//! one file for each step**, so the commands of the open diagrams and Cancel are looked at between them. A file that fails alone by its own doing (the helper's error, a refused answer, a helper
+//! that ended on it) is `Failed`; one that fails for any other reason (no answer in time, it could not be read, it changed meanwhile) is `Unavailable`. A helper that cannot be started or lacks
+//! the feature ends the run at once: every file left is `Unavailable` and no start is tried again. Cancel (the vault is left, Shale ends) ends the run at its next step.
 
 use super::{inert, read_source, rejected_answer, Cancel, DiagramError, Format, Live, Worker};
 use crate::extension::diagram::index_run::{IndexEvent, IndexFile, IndexOutcome};
@@ -23,22 +25,38 @@ type Outcomes = Vec<(String, IndexOutcome)>;
 type Sent<'a> = (String, &'a IndexFile, Vec<u8>);
 
 impl Worker {
-    /// One batch of the run in front, or the end of it (a run that was cancelled just goes). The helper ends with the last run when no session is open.
+    /// One step of the run in front: a batch, or one file on its own after a batch failed (so the commands of the open diagrams and Cancel are looked at between files), or the end of the run
+    /// (a run that was cancelled just goes). The helper ends with the last run when no session is open.
     pub(super) fn index_step(&mut self) {
         let Some(mut run) = self.indexes.pop_front() else { return };
         if run.cancel.is_cancelled() {
             self.index_over();
             return;
         }
-        let batch = run.take_batch();
-        if batch.is_empty() {
+        let (step, alone) = run.take_step();
+        if step.is_empty() {
             run.tell(IndexEvent::Done);
             self.index_over();
             return;
         }
-        let done = self.index_files(&run.format, &batch, &run.cancel);
-        if !done.is_empty() {
-            run.tell(IndexEvent::Files(done));
+        match self.index_batch(&run.format, &step, &run.cancel) {
+            Ok(done) => run.tell(IndexEvent::Files(done)),
+            Err(DiagramError::Cancelled) => {}
+            // a helper that cannot be started or lacks the feature fails every file the same way: the run ends here, its files are unavailable, and no more starts are tried
+            Err(e @ (DiagramError::Start(_) | DiagramError::Feature(_))) => {
+                let rest: Vec<IndexFile> = step.into_iter().chain(run.singles.drain(..)).chain(run.files.drain(..)).collect();
+                run.tell(IndexEvent::Files(rest.into_iter().map(|f| (f.key, IndexOutcome::Unavailable(e.to_string()))).collect()));
+                run.tell(IndexEvent::Done);
+                self.index_over();
+                return;
+            }
+            // a batch that failed as a whole: each file is tried alone, once, one at a time
+            Err(_) if step.len() > 1 && !alone => {
+                for file in step.into_iter().rev() {
+                    run.singles.push_front(file);
+                }
+            }
+            Err(e) => run.tell(IndexEvent::Files(step.into_iter().map(|f| (f.key, alone_outcome(&e))).collect())),
         }
         self.indexes.push_front(run);
     }
@@ -48,34 +66,6 @@ impl Worker {
         if self.indexes.is_empty() && self.sessions.is_empty() {
             self.live = None;
             self.space = None;
-        }
-    }
-
-    /// The batch, and when it fails as a whole each of its files alone.
-    fn index_files(&mut self, format: &Format, batch: &[IndexFile], cancel: &Cancel) -> Outcomes {
-        match self.index_batch(format, batch, cancel) {
-            Ok(done) => done,
-            Err(DiagramError::Cancelled) => Vec::new(),
-            Err(_) if batch.len() > 1 => {
-                let mut out = Vec::new();
-                for one in batch {
-                    if cancel.is_cancelled() {
-                        break;
-                    }
-                    out.extend(self.index_alone(format, one, cancel));
-                }
-                out
-            }
-            Err(e) => batch.iter().map(|f| (f.key.clone(), IndexOutcome::Failed(e.to_string()))).collect(),
-        }
-    }
-
-    /// One file on its own, after a batch failed: what comes of it is final.
-    fn index_alone(&mut self, format: &Format, one: &IndexFile, cancel: &Cancel) -> Outcomes {
-        match self.index_batch(format, std::slice::from_ref(one), cancel) {
-            Ok(done) => done,
-            Err(DiagramError::Cancelled) => Vec::new(),
-            Err(e) => vec![(one.key.clone(), IndexOutcome::Failed(e.to_string()))],
         }
     }
 
@@ -89,9 +79,11 @@ impl Worker {
                 return Err(DiagramError::Cancelled);
             }
             match read_source(file.source.clone(), format.decl.limits.max_bytes) {
-                Ok(bytes) if crate::digest::sha256_hex(&bytes) != file.digest => out.push((file.key.clone(), IndexOutcome::Failed("The file changed while it was read.".to_string()))),
+                Ok(bytes) if crate::digest::sha256_hex(&bytes) != file.digest => out.push((file.key.clone(), IndexOutcome::Unavailable("The file changed while it was read.".to_string()))),
                 Ok(bytes) => sent.push((format!("f{i}{}", file.suffix), file, bytes)),
-                Err(e) => out.push((file.key.clone(), IndexOutcome::Failed(e.to_string()))),
+                // (a file over the limit of its format is the file's doing; one that cannot be read now is not)
+                Err(e) if file.len > format.decl.limits.max_bytes => out.push((file.key.clone(), IndexOutcome::Failed(e.to_string()))),
+                Err(e) => out.push((file.key.clone(), IndexOutcome::Unavailable(e.to_string()))),
             }
         }
         if !sent.is_empty() {
@@ -150,6 +142,15 @@ fn put_copies(dir: &Path, sent: &[Sent]) -> std::io::Result<()> {
         crate::fsutil::create_new_private(&dir.join(name), bytes)?;
     }
     Ok(())
+}
+
+/// What a failure of a file that was asked for on its own is: the helper's error, an answer for it that is refused, and a helper that ended on it are the file's doing; no answer in time, a
+/// helper that cannot be used and every other cause are not.
+fn alone_outcome(e: &DiagramError) -> IndexOutcome {
+    match e {
+        DiagramError::Helper(_) | DiagramError::Rejected(_) | DiagramError::Died(_) => IndexOutcome::Failed(e.to_string()),
+        _ => IndexOutcome::Unavailable(e.to_string()),
+    }
 }
 
 /// What the answer says of the file named `name`: its pages, the sentence why it could not be indexed, or that it gave nothing.

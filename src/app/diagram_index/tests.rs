@@ -49,20 +49,31 @@ impl Rig {
 
     /// A window over the vault with a service over the test helper (a start of Shale: nothing is known but the cache file).
     fn start(dir: TestDir, vault: Vault) -> Rig {
+        Rig::start_with(dir, vault, Script::default())
+    }
+
+    fn start_with(dir: TestDir, vault: Vault, script: Script) -> Rig {
         let (seen, plan) = (Arc::new(Seen::default()), Plan::new(&[]));
-        let diagrams = Diagrams::new(dir.join("data"), make(Script::default(), &plan, &seen), Arc::new(|| {}));
+        let diagrams = Diagrams::new(dir.join("data"), make(script, &plan, &seen), Arc::new(|| {}));
         Rig { dir, vault, ix: DiagramIndexer { diagrams: Some(diagrams), ..DiagramIndexer::default() }, seen, ctx: egui::Context::default() }
     }
 
     /// Frames of the window until nothing is left to do (`open`: the diagrams that are open in a tab).
     fn settle(&mut self, open: &[PathBuf]) {
+        self.settle_keeping(open, None);
+    }
+
+    /// [`Rig::settle`], and with `keep` the entry of that diagram is in the vault before and after every step.
+    fn settle_keeping(&mut self, open: &[PathBuf], keep: Option<&Path>) {
         let (ix, vault, data, ctx) = (&mut self.ix, &mut self.vault, self.dir.join("data"), &self.ctx);
         poll_until("the index is current", || {
+            assert!(keep.is_none_or(|k| vault.has_diagram(k)), "the entry was gone before a step");
             let replan = ix.needs_plan(vault);
             if !replan && !ix.active() {
                 return true;
             }
             ix.step(vault, &data, if replan { open.to_vec() } else { Vec::new() }, replan, ctx);
+            assert!(keep.is_none_or(|k| vault.has_diagram(k)), "the entry was gone after a step");
             false
         });
     }
@@ -228,4 +239,56 @@ fn ext_363_the_tick_of_the_window_makes_the_registry_once_does_nothing_for_a_vau
     app.vault = None;
     app.diagram_index_tick(&ctx);
     assert!(app.diagram_index.vault.is_none() && app.diagram_index.results.is_empty(), "the vault was left: nothing of it is kept");
+}
+
+// spec: EXT-363, EXT-405
+#[test]
+fn ext_363_an_entry_the_vault_carried_with_a_rename_is_there_in_every_step() {
+    let mut rig = Rig::new("diagram-index-ui-flicker", &[("Plan.md", "# Plan\n"), (CHART, "see [[Plan]]")]);
+    rig.settle(&[]);
+    rig.vault.rename(Path::new(CHART), Path::new("Renamed.boxes"), true).unwrap();
+    rig.settle_keeping(&[], Some(Path::new("Renamed.boxes")));
+    assert_eq!(rig.text("Renamed.boxes").unwrap(), "(Page 1) see [[Plan]]");
+    // an add-on switched off and on again with no result known yet for the path keeps the entry, only its state moves
+    use_format(&mut rig.ix, &mut rig.vault, "1.0.0", false);
+    rig.settle_keeping(&[], Some(Path::new("Renamed.boxes")));
+    use_format(&mut rig.ix, &mut rig.vault, "1.0.0", true);
+    rig.settle_keeping(&[], Some(Path::new("Renamed.boxes")));
+    assert!(rig.vault.diagram_note(Path::new("Renamed.boxes")).is_some());
+    assert_eq!(rig.asked(), 1);
+}
+
+// spec: EXT-363, EXT-405
+#[test]
+fn ext_363_a_helper_that_lacks_the_feature_leaves_no_entry_keeps_nothing_in_the_cache_and_the_registry_is_made_again_once() {
+    let dir = TestDir::new("diagram-index-ui-feature");
+    put(&dir, "Plan.md", "# Plan\n");
+    put(&dir, CHART, "see [[Plan]]");
+    let vault = Vault::open(&dir).unwrap();
+    let mut rig = Rig::start_with(dir, vault, Script { features: Vec::new(), ..Script::default() });
+    use_format(&mut rig.ix, &mut rig.vault, "1.0.0", true);
+    rig.settle(&[]);
+    assert!(!rig.vault.has_diagram(Path::new(CHART)));
+    assert_eq!(rig.seen.made.load(std::sync::atomic::Ordering::SeqCst), 1, "one start of the helper for the whole run");
+    assert!(rig.ix.registry.is_none(), "the registry is made again, so that the format is disabled");
+    let cache = rig.ix.cache.as_ref().expect("the cache was made");
+    assert_eq!(cache.lock().unwrap().counts().1, 0, "a failure that is not the file's doing is never kept");
+    let before = rig.ix.registry_id;
+    rig.settle(&[]);
+    assert_eq!((rig.ix.registry_id, rig.seen.made.load(std::sync::atomic::Ordering::SeqCst)), (before, 1), "nothing loops");
+}
+
+// spec: EXT-363, EXT-403
+#[test]
+fn ext_363_a_diagram_is_never_asked_to_write_by_the_second_wall_of_the_vault_or_the_window() {
+    let d = TestDir::new("diagram-index-ui-wall");
+    put(&d, "x.boxes", "(P) [[A]]");
+    let before = std::fs::read(d.join("x.boxes")).unwrap();
+    let stamp = crate::vault::FileStamp::of(&d.join("x.boxes"));
+    let mut app = ShaleApp::build(crate::app::Options { screenshot: None, vault: Some(d.to_path_buf()), view: None, keys: None }, false);
+    app.vault.as_mut().unwrap().set_diagram_suffixes(vec![".boxes".to_string()]);
+    app.edit_note_text(Path::new("x.boxes"), "(P) [[A]]", |_| Some("changed".to_string()));
+    let v = app.vault.as_mut().unwrap();
+    assert!(v.edit_note(Path::new("x.boxes"), |_| Some("changed".to_string())).is_err(), "the writer of a note's text by path refuses it");
+    assert_eq!((std::fs::read(d.join("x.boxes")).unwrap(), crate::vault::FileStamp::of(&d.join("x.boxes"))), (before, stamp));
 }
