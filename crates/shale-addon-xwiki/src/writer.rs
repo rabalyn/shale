@@ -183,6 +183,16 @@ fn callout_label(kind: &str, german: bool) -> String {
     (if german { de } else { en }).to_string()
 }
 
+/// `text` with its white space folded to single spaces (a label is one line, XWIKI-146).
+fn words(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// `text` as `words` and in lower case, to tell whether two captions say the same words (XWIKI-146).
+fn fold(text: &str) -> String {
+    words(text).to_lowercase()
+}
+
 /// The text of inlines with no markup at all.
 fn plain(list: &[Inline]) -> String {
     let mut out = String::new();
@@ -489,51 +499,84 @@ impl Writer<'_> {
         Some(image(&name, alt, title, width))
     }
 
-    /// What an embed shows: a picture, or a video file as its player (XWIKI-146); `None` when it is neither.
-    fn embed(&mut self, key: &str, url: Option<&str>, alt: &str, title: &str, width: Option<u32>) -> Option<String> {
+    /// What an embed shows: a picture, or a video file as its player (XWIKI-146); `None` when it is neither. For a player the second part is the label of
+    /// the embed (`![[clip.mp4|A clip]]`) as plain text on one line, when it is neither empty nor the file name: the player has no place for it, so the
+    /// caller writes it as a caption or in italics after the player, and it never goes into the `{{html}}`.
+    fn embed(&mut self, key: &str, url: Option<&str>, alt: &str, title: &str, width: Option<u32>) -> Option<(String, Option<String>)> {
         if url.is_some() {
-            return self.picture(key, url, alt, title, width);
+            return self.picture(key, url, alt, title, width).map(|p| (p, None));
         }
         let a = self.attachment(key)?;
         if a.image {
-            return Some(image(&a.name, alt, title, width));
+            return Some((image(&a.name, alt, title, width), None));
         }
         let kind = video_type(&a.name)?;
         Some(match self.res.download_path(&a.name) {
             Some(path) => {
-                // XWIKI-037: the player shows no text of the embed (`![[clip.mp4|A clip]]`); the host sends the file name as `alt` when there is none
-                let (shown, file) = (alt.trim(), key.rsplit('/').next().unwrap_or(key));
-                if !shown.is_empty() && shown != a.name && shown != file {
-                    self.warn("the text of an embedded video is not shown by its player: write it as a caption line below the video");
-                }
-                video(&a.name, &path, kind, width)
+                // the host sends the file name as `alt` when there is no label
+                let (shown, file) = (words(alt), key.rsplit('/').next().unwrap_or(key));
+                let label = Some(shown).filter(|t| !t.is_empty() && *t != a.name && t != file);
+                (video(&a.name, &path, kind, width), label)
             }
-            // no path to play it from (a sub-wiki, XWIKI-146): the link the video was
+            // no path to play it from (a sub-wiki, XWIKI-146): the link the video was, with the label as its text and no caption
             None => {
                 let label = Some(alt.trim()).filter(|t| !t.is_empty()).unwrap_or(&a.name);
-                format!("[[{}>>attach:{}]]", self.label(label), a.name)
+                (format!("[[{}>>attach:{}]]", self.label(label), a.name), None)
             }
         })
     }
 
-    /// A picture alone on its line: with caption lines it is a figure (XWIKI-087).
+    /// The label of a video as one piece of italic text, escaped like any text of the note: no bar of a cell, no `//`, `]]` or `{{/html}}` can break out
+    /// of it. A slash at its end is escaped too, so that it cannot join the closing `//` (XWIKI-146).
+    fn label_text(&self, label: &str) -> String {
+        let (body, last) = match label.strip_suffix('/') {
+            Some(body) => (body, "~/"),
+            None => (label, ""),
+        };
+        format!("{}{last}", self.esc(body, "//"))
+    }
+
+    /// The caption of a picture or a video: the label of a video (plain text) first, then `other`, the caption or title written as `(plain text, written
+    /// form)`; when both say the same words (whitespace folded, case ignored) the written one is shown once. Two lines are each their own `//…//`,
+    /// since `layout::figure` wraps the whole caption in one pair (XWIKI-146, XWIKI-087). Empty when there is nothing.
+    fn caption_text(&self, label: Option<&str>, other: Option<(String, String)>) -> String {
+        match (label, other) {
+            (None, None) => String::new(),
+            (None, Some((_, written))) => written,
+            (Some(l), None) => self.label_text(l),
+            (Some(l), Some((plain, written))) => {
+                if fold(l) == fold(&plain) {
+                    written
+                } else {
+                    format!("{}//\n//{written}", self.label_text(l))
+                }
+            }
+        }
+    }
+
+    /// A picture alone on its line: with caption lines it is a figure (XWIKI-087); a video with a label has the label as its caption (XWIKI-146).
     fn figure_block(&mut self, key: &str, url: Option<&str>, alt: &str, title: &str, caption: &[Inline], width: Option<u32>) {
-        let Some(image) = self.embed(key, url, alt, title, width) else {
+        let Some((image, label)) = self.embed(key, url, alt, title, width) else {
             self.warn("an embed of something that is not pushed is written as its text");
             let t = escape(alt, false);
             self.out.push_str(&format!("{t}\n\n"));
             return;
         };
-        let caption = self.inline(caption);
-        if !caption.is_empty() {
-            return self.figure(&image, &caption);
+        let written = self.inline(caption);
+        // with `xwiki-captions: true` the title of a picture is its caption, where no caption line is written
+        let other = if !written.is_empty() {
+            Some((plain(caption), written))
+        } else if self.captions && !title.trim().is_empty() {
+            Some((title.trim().to_string(), escape(title.trim(), false)))
+        } else {
+            None
+        };
+        let caption = self.caption_text(label.as_deref(), other);
+        if caption.is_empty() {
+            self.out.push_str(&format!("{image}\n\n"));
+        } else {
+            self.figure(&image, &caption);
         }
-        // with `xwiki-captions: true` the title of a picture is its caption
-        if self.captions && !title.trim().is_empty() {
-            let caption = escape(title.trim(), false);
-            return self.figure(&image, &caption);
-        }
-        self.out.push_str(&format!("{image}\n\n"));
     }
 
     /// A picture with its caption (XWIKI-087). In the article the captioned pictures go to the side column.
@@ -606,15 +649,17 @@ impl Writer<'_> {
         self.flush(&mut text);
     }
 
-    /// The picture and caption of a line that is one picture with a title, when the page's captions are on.
+    /// The picture and caption of a line that is one picture with a title when the page's captions are on, or one video with a label (XWIKI-087, XWIKI-146).
     fn lone_picture(&mut self, line: &[&Inline]) -> Option<(String, String)> {
         let mut shown = line.iter().filter(|i| !matches!(i, Inline::Text { text } if text.trim().is_empty()));
         let Some(Inline::Embed { key, url, alt, title, width }) = shown.next() else { return None };
-        if shown.next().is_some() || !self.captions || title.trim().is_empty() {
+        if shown.next().is_some() {
             return None;
         }
-        let image = self.embed(key, url.as_deref(), alt, title, *width)?;
-        Some((image, escape(title.trim(), false)))
+        let (image, label) = self.embed(key, url.as_deref(), alt, title, *width)?;
+        let other = (self.captions && !title.trim().is_empty()).then(|| (title.trim().to_string(), escape(title.trim(), false)));
+        let caption = self.caption_text(label.as_deref(), other);
+        (!caption.is_empty()).then_some((image, caption))
     }
 
     /// The inlines of a paragraph as one paragraph.
@@ -808,7 +853,9 @@ impl Writer<'_> {
             Inline::Highlight { content } => self.inline(content),
             Inline::Link { key, url, content, .. } => self.link(key.as_deref(), url.as_deref(), content),
             Inline::Embed { key, url, alt, title, width } => match self.embed(key, url.as_deref(), alt, title, *width) {
-                Some(p) => p,
+                // a video with a label: the player, a space and the label in italics, no group (XWIKI-146)
+                Some((p, Some(label))) => format!("{p} //{}//", self.label_text(&label)),
+                Some((p, None)) => p,
                 None => {
                     self.warn("an embed of something that is not pushed is written as its text");
                     self.esc(alt, "")

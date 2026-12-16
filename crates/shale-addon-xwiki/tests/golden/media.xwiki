@@ -84,7 +84,12 @@ missing.png
 
 {{html}}<video controls preload="metadata" style="max-width:100%"><source src="/wiki/bin/download/Space/WebHome/clip.webm" type="video/webm"><a href="/wiki/bin/download/Space/WebHome/clip.webm">clip.webm</a></video>{{/html}}
 
+(% class="figure" %)
+(((
 {{html}}<video controls preload="metadata" style="max-width:100%"><source src="/wiki/bin/download/Space/WebHome/clip.mp4" type="video/mp4"><a href="/wiki/bin/download/Space/WebHome/clip.mp4">clip.mp4</a></video>{{/html}}
+
+//A clip//
+)))
 
 {{html}}<video controls preload="metadata" style="max-width:100%" width="200"><source src="/wiki/bin/download/Space/WebHome/clip.mp4" type="video/mp4"><a href="/wiki/bin/download/Space/WebHome/clip.mp4">clip.mp4</a></video>{{/html}}
 
@@ -103,6 +108,32 @@ Text {{html}}<video controls preload="metadata" style="max-width:100%"><source s
 
 |=Video
 |{{html}}<video controls preload="metadata" style="max-width:100%"><source src="/wiki/bin/download/Space/WebHome/clip.mp4" type="video/mp4"><a href="/wiki/bin/download/Space/WebHome/clip.mp4">clip.mp4</a></video>{{/html}}
+
+(% class="figure" %)
+(((
+{{html}}<video controls preload="metadata" style="max-width:100%" width="300"><source src="/wiki/bin/download/Space/WebHome/clip.webm" type="video/webm"><a href="/wiki/bin/download/Space/WebHome/clip.webm">clip.webm</a></video>{{/html}}
+
+//A talk//
+)))
+
+(% class="figure" %)
+(((
+{{html}}<video controls preload="metadata" style="max-width:100%"><source src="/wiki/bin/download/Space/WebHome/clip.mp4" type="video/mp4"><a href="/wiki/bin/download/Space/WebHome/clip.mp4">clip.mp4</a></video>{{/html}}
+
+//A clip//
+)))
+
+(% class="figure" %)
+(((
+{{html}}<video controls preload="metadata" style="max-width:100%"><source src="/wiki/bin/download/Space/WebHome/clip.mp4" type="video/mp4"><a href="/wiki/bin/download/Space/WebHome/clip.mp4">clip.mp4</a></video>{{/html}}
+
+//A clip//
+//Another caption//
+)))
+
+Text {{html}}<video controls preload="metadata" style="max-width:100%"><source src="/wiki/bin/download/Space/WebHome/clip.mp4" type="video/mp4"><a href="/wiki/bin/download/Space/WebHome/clip.mp4">clip.mp4</a></video>{{/html}} //The clip// in a line.
+
+* item with {{html}}<video controls preload="metadata" style="max-width:100%" width="320"><source src="/wiki/bin/download/Space/WebHome/clip.mp4" type="video/mp4"><a href="/wiki/bin/download/Space/WebHome/clip.mp4">clip.mp4</a></video>{{/html}} //Item//
 
 [[clip.mkv>>attach:clip.mkv]]
 

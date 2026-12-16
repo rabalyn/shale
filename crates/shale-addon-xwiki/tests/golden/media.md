@@ -82,6 +82,18 @@ Text ![[clip.mp4]] in a line.
 |---|
 | ![[clip.mp4]] |
 
+![[clip.webm|A talk|300]]
+
+![[clip.mp4|A clip]]
+*A clip*
+
+![[clip.mp4|A clip]]
+*Another caption*
+
+Text ![[clip.mp4|The clip]] in a line.
+
+- item with ![[clip.mp4|Item|320]]
+
 ![[clip.mkv]]
 
 ![[sound.mp3]]

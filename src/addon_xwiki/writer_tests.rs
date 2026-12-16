@@ -648,8 +648,14 @@ fn xwiki_169_a_size_after_the_bar_is_a_width_of_a_picture_and_never_the_text_of_
     assert_eq!(text("![[doc.pdf|200x100]]\n"), "[[doc.pdf>>attach:doc.pdf]]");
     assert_eq!(text("![[doc.pdf|A paper|200]]\n"), "[[A paper>>attach:doc.pdf]]");
     assert_eq!(text("![[doc.pdf|A paper]]\n"), "[[A paper>>attach:doc.pdf]]");
-    assert_eq!(text("![[clip.mp4|A clip|200]]\n"), player("clip.mp4", "video/mp4", " width=\"200\""));
-    assert_eq!(text("![[clip.mp4|A clip]]\n"), player("clip.mp4", "video/mp4", ""));
+    // a text with the size is the caption of the video (XWIKI-146)
+    assert_eq!(text("![[clip.mp4|A clip|200]]\n"), figure(&player("clip.mp4", "video/mp4", " width=\"200\""), "//A clip//"));
+    assert_eq!(text("![[clip.mp4|A clip]]\n"), figure(&player("clip.mp4", "video/mp4", ""), "//A clip//"));
+}
+
+/// A figure group of `image` and its caption lines, already in italics.
+fn figure(image: &str, caption: &str) -> String {
+    format!("(% class=\"figure\" %)\n(((\n{image}\n\n{caption}\n)))")
 }
 
 /// The player of the stub's attachment `name`.
@@ -664,10 +670,11 @@ fn player(name: &str, kind: &str, width: &str) -> String {
 fn xwiki_146_only_an_embed_of_a_video_is_a_player_a_link_a_sound_and_a_file_that_is_no_web_video_stay_links() {
     let mp4 = player("clip.mp4", "video/mp4", "");
     assert_eq!(text("![[clip.mp4]]\n"), mp4);
-    assert_eq!(text("![A clip](clip.mp4)\n"), mp4, "the Markdown form of an embed too");
-    assert_eq!(text("Words ![A clip](clip.mp4) here.\n"), format!("Words {mp4} here."));
+    assert_eq!(text("![A clip](clip.mp4)\n"), figure(&mp4, "//A clip//"), "the Markdown form of an embed too");
+    assert_eq!(text("![](clip.mp4)\n"), mp4, "no text, no caption");
+    assert_eq!(text("Words ![A clip](clip.mp4) here.\n"), format!("Words {mp4} //A clip// here."));
     assert_eq!(text("![[clip.mp4|480]]\n"), player("clip.mp4", "video/mp4", " width=\"480\""));
-    assert_eq!(text("![[clip.mov|A talk|320x180]]\n"), player("clip.mov", "", " width=\"320\""));
+    assert_eq!(text("![[clip.mov|A talk|320x180]]\n"), figure(&player("clip.mov", "", " width=\"320\""), "//A talk//"));
     assert_eq!(text("![[clip.mp4]]\n*The talk*\n"), format!("(% class=\"figure\" %)\n(((\n{mp4}\n\n//The talk//\n)))"));
     // a plain link to the same file stays a link, and so does an embed of what a browser does not play
     assert_eq!(text("[[clip.mp4]]\n"), "[[clip.mp4>>attach:clip.mp4]]");
@@ -696,4 +703,38 @@ fn xwiki_147_a_file_without_a_text_is_labelled_with_its_file_name_and_an_alias_w
     assert_eq!(text("[[z_media/2026/12/talk.pdf|The talk]]\n"), "[[The talk>>attach:talk.pdf]]");
     // on its own line it is a paragraph and no list item
     assert!(!text("![[z_media/2026/12/talk.pdf]]\n").starts_with(['*', '1']));
+}
+
+// spec: XWIKI-146, XWIKI-169
+#[test]
+fn xwiki_146_the_label_of_a_video_embed_from_markdown_is_its_caption_and_a_size_is_no_label() {
+    let mp4 = player("clip.mp4", "video/mp4", "");
+    let wide = |w: u32| player("clip.mp4", "video/mp4", &format!(" width=\"{w}\""));
+    // a size alone is a width and no text; the file name the host sends when there is no text is none either
+    assert_eq!(text("![[clip.mp4|300]]\n"), wide(300));
+    assert_eq!(text("![[clip.mp4|300x200]]\n"), wide(300));
+    assert_eq!(text("![[clip.mp4]]\n"), mp4);
+    assert_eq!(text("![[clip.mp4|clip.mp4]]\n"), mp4);
+    assert_eq!(text("Words ![[clip.mp4|300]] here.\n"), format!("Words {} here.", wide(300)));
+    // a label with a width, and with the size written in the other order of the bar
+    assert_eq!(text("![[clip.mp4|A clip|300]]\n"), figure(&wide(300), "//A clip//"));
+    assert_eq!(text("![[clip.mp4|A clip|300x200]]\n"), figure(&wide(300), "//A clip//"));
+    assert!(xw("![[clip.mp4|A clip|300]]\n").warnings.is_empty());
+    // the caption line below the video: once when it says the same, else the label and the line
+    assert_eq!(text("![[clip.mp4|A clip]]\n*a  clip*\n"), figure(&mp4, "//a  clip//"));
+    assert_eq!(text("![[clip.mp4|A clip]]\n*Another caption*\n"), figure(&mp4, "//A clip//\n//Another caption//"));
+    // the title of a video is a caption only where the page says so, and follows the same rule
+    assert_eq!(text("![A clip](clip.mp4 \"A clip\")\n"), figure(&mp4, "//A clip//"));
+    assert_eq!(text("---\nxwiki-captions: true\n---\n![A clip](clip.mp4 \"A clip\")\n"), figure(&mp4, "//A clip//"));
+    assert_eq!(text("---\nxwiki-captions: true\n---\n![A clip](clip.mp4 \"The title\")\n"), figure(&mp4, "//A clip//\n//The title//"));
+    // inside a line, a list item, a table cell and a quote: the player, a space and the label in italics
+    assert_eq!(text("- ![[clip.mp4|A clip]]\n"), format!("* {mp4} //A clip//"));
+    assert_eq!(text("| V |\n|---|\n| ![[clip.mp4\\|A clip]] |\n"), format!("|=V\n|{mp4} //A clip//"));
+    assert_eq!(text("> ![[clip.mp4|A clip]]\n"), format!("> {mp4} //A clip//"));
+    // what could break the markup is escaped and is not in the html
+    let o = text("Words ![[clip.mp4|a // b]] here.\n");
+    assert_eq!(o, format!("Words {mp4} //a ~/~/ b// here."));
+    // a gallery that holds a video is an ordinary callout
+    let g = text("> [!gallery]\n> ![[pic.png]]\n>\n> ![[clip.mp4|A clip]]\n");
+    assert!(g.starts_with("{{info}}") && !g.contains("{{gallery}}") && g.contains(&figure(&mp4, "//A clip//")), "{g}");
 }
