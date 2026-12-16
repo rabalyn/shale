@@ -292,7 +292,9 @@ impl ShaleApp {
             } else if self.search.sel.is_some() {
                 format!("j/k hit to hit, Shift+J/K next/previous file or group{source_keys}, Enter opens, Esc back")
             } else if hits.is_empty() {
-                if self.search.results.is_made() {
+                if self.search.results.failed() {
+                    crate::i18n::tr("search-failed-list")
+                } else if self.search.results.is_made() {
                     "Nothing found".to_string()
                 } else {
                     String::new()

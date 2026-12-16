@@ -377,6 +377,69 @@ fn data_030_the_close_of_the_window_is_the_same_function_with_the_waits_it_alway
     assert!(!w.app.program_end.ended_by_system(), "a close leaves the window alive for what follows");
 }
 
+thread_local! {
+    /// The rounds the wait for the chat queue made on this thread (a count of work, never a time).
+    static ROUNDS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// The wait's pause in a test: the held clock moves by it, and the round is counted.
+fn count_round(by: Duration) {
+    ROUNDS.with(|r| r.set(r.get() + 1));
+    crate::scheduler::advance(by);
+}
+
+/// A window whose chat account takes a message and never says that it is in the send queue; one message is held.
+fn never_confirming(tag: &str) -> (W, test_dir::TestDir, crate::ui_test_support::HeldClock) {
+    let clock = crate::ui_test_support::HeldClock::new();
+    let (mut w, _state, recovery) = window(tag);
+    let script = crate::chat::state::testing::Script::default();
+    let account = crate::chat::state::testing::entry("a");
+    let chat = crate::chat::ChatRef { account: account.id.clone(), room: "!a".into() };
+    w.app.chat.attach(account, Ok(Box::new(script.clone())));
+    let room = crate::chat::RoomSummary { encryption: crate::chat::Encryption::Encrypted, ..crate::chat::rooms::room("!a", "Room A", crate::chat::RoomKind::Room, 5) };
+    script.push(crate::chat::ChatUpdate::Rooms(vec![crate::chat::RoomDiff::Upsert(room)]));
+    w.app.chat.poll();
+    let held = crate::chat::composer::hold::Held { chat, message: crate::chat::Outgoing { body: "hello".into(), html: None }, text: "hello".into(), edit: None, reply: None, thread: None, encrypted: true, due: f64::INFINITY };
+    w.app.chat.hold.push(held);
+    w.app.program_end.pause = count_round;
+    ROUNDS.with(|r| r.set(0));
+    (w, recovery, clock)
+}
+
+// spec: CHAT-509, DATA-028, CHAT-565
+#[test]
+fn chat_509_a_close_whose_question_time_ran_out_does_not_wait_for_the_chat_queue_a_second_time() {
+    let (mut w, _recovery, _clock) = never_confirming("chat-wait-spent");
+    w.app.chat.answer_quit(crate::chat::state::QuitAnswer::SendNow);
+    assert_eq!(w.app.chat.in_flight, 1, "handed over, never confirmed");
+    // the 10 seconds of the question are used up
+    crate::scheduler::advance(Duration::from_secs_f64(crate::chat::composer::hold::LEAVE_AFTER));
+    eframe::App::on_exit(&mut w.app);
+    assert_eq!(ROUNDS.with(std::cell::Cell::get), 0, "no round of waiting: the time was spent by the question");
+    assert_eq!(w.app.chat.in_flight, 1, "the message is not confirmed, and the end went on");
+}
+
+// spec: CHAT-509, DATA-028, CHAT-565
+#[test]
+fn chat_509_a_close_whose_question_time_is_partly_used_waits_for_the_rest_only() {
+    let (mut w, _recovery, _clock) = never_confirming("chat-wait-rest");
+    w.app.chat.answer_quit(crate::chat::state::QuitAnswer::SendNow);
+    crate::scheduler::advance(Duration::from_secs(6));
+    eframe::App::on_exit(&mut w.app);
+    let rounds = ROUNDS.with(std::cell::Cell::get);
+    // 4 seconds are left, in rounds of 20 ms: 200 rounds (a whole second more would be 250)
+    assert!((1..=200).contains(&rounds), "{rounds} rounds");
+}
+
+// spec: CHAT-509, DATA-028
+#[test]
+fn chat_509_a_close_without_a_question_keeps_the_whole_wait() {
+    let (mut w, _recovery, _clock) = never_confirming("chat-wait-whole");
+    eframe::App::on_exit(&mut w.app);
+    let rounds = ROUNDS.with(std::cell::Cell::get);
+    assert!(rounds > 250 && rounds <= 500, "the 10 seconds from the end, in rounds of 20 ms: {rounds}");
+}
+
 /// A window whose box holds a post typed this very moment (the 1.5 s of the rest have not passed, so nothing was written yet) and a keeper that writes below `store`.
 fn with_unsent_post(w: &mut W, dir: &Path) -> PathBuf {
     w.app.social.keep = crate::social::draft_keep::Keeper::at(dir.to_path_buf());

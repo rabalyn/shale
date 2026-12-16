@@ -72,6 +72,8 @@ pub struct Places {
     pub cleanup_file: PathBuf,
     /// `<data folder>/shale/typst-packages`: the packages of the Typst templates that were installed on request (USE-028, TYP-010)
     pub typst_packages: PathBuf,
+    /// `<data folder>/shale/crashes`: the reports of crashes of the window (CRASH-003)
+    pub crashes: PathBuf,
     /// `<cache folder>/shale/mermaid`: the cache home of the Mermaid layout helper, whose `mmdr/font-cache` holds the fonts it measured text with (USE-035)
     pub mermaid: PathBuf,
     /// the open vault
@@ -82,6 +84,8 @@ pub struct Places {
     pub linked: crate::media::linked::Links,
     /// `<data folder>/shale/addons/matrix`: the accounts of the Matrix add-on and their stores (CHAT-427)
     pub matrix_root: PathBuf,
+    /// `<data folder>/shale/chat-undelivered.json`: the plain owner-only file of chat messages that could not leave (CHAT-565, SEC-102)
+    pub chat_held: PathBuf,
 }
 
 impl Places {
@@ -100,11 +104,13 @@ impl Places {
             history: root.join("history"),
             cleanup_file: root.join("cache-cleanup.json"),
             typst_packages: root.join("typst-packages"),
+            crashes: root.join("crashes"),
             mermaid: root.join("mermaid"),
             vault: None,
             addons: vec![],
             linked: Default::default(),
             matrix_root: root.join("matrix"),
+            chat_held: root.join(crate::chat::undelivered::FILE_NAME),
         }
     }
 

@@ -45,9 +45,11 @@ pub mod state;
 pub mod timeline;
 pub mod trust;
 pub mod trust_ui;
+pub mod undelivered;
 pub mod view;
 #[cfg(test)]
 mod view_tests;
+pub mod waiting_ui;
 
 use notify::NotifyMode;
 use serde::{Deserialize, Serialize};

@@ -41,7 +41,9 @@ Matrix is an add-on ([[Add-ons]]): a helper program that Shale starts when you s
   server and removes the account from this computer; if the server cannot be reached nothing is
   removed, and the message points to **Forget locally**, which removes the account here only (the
   device stays on the server, where you can end it in the account service). An account whose session
-  the server ended shows why and **Sign in again**.
+  the server ended shows why and **Sign in again**, which keeps the messages you had not sent yet and puts them back into their boxes once you are signed in again. When
+  **Sign out**, **Forget locally** or **Remove** would delete messages that were not sent yet (held ones, ones that did not leave, text you typed in a box, files that were not
+  handed over), Shale first asks **Delete unsent messages?** and says how many; **Cancel** (or Esc) changes nothing. While the sign-out runs, the boxes of that account are off and keep their text; if the sign-out fails they work again.
 - **Add demo account** (under Advanced, or on its own, next to the note above, while the Matrix add-on is not installed or is switched off) adds a
   made-up account with made-up rooms that talks to no server. **Remove** takes it off.
 
@@ -151,7 +153,7 @@ told so; set them up in another Matrix client. A QR code is not offered, the pic
 
 Pictures load when they come into view. A file shows its name and size; **Download** fetches it
 (decrypted), then **Save to…** copies it to a place you choose. Files of 25 MB or more say "Large
-file" first. Decrypted files stay in memory (a bounded cache; nothing decrypted is written to disk by Shale) until you save one. Formatted messages keep bold, italic, code and code blocks.
+file" first. Decrypted files stay in memory (a bounded cache; nothing decrypted is written to disk by Shale, except the file of a message that could not be delivered, see below) until you save one. Formatted messages keep bold, italic, code and code blocks.
 
 Try it without an account: `shale --screenshot out.png --view chat` shows made-up rooms.
 
@@ -214,8 +216,25 @@ that you know who can read it.
   with **Undo** (the text comes back into the box and nothing has left your computer) and **Send now**. Messages leave
   in the order you wrote them, also when you change room, tab or view meanwhile (the line then names the room). When you
   close the window with messages waiting, Shale asks "N messages are waiting to be sent: Send now, Discard, Cancel"; signing
-  out or removing the account discards them and says so. A message that cannot be handed over when its time is up
+  out or removing the account asks first (see Accounts above); an account that only disappears from the settings keeps them (see below). A message that cannot be handed over when its time is up
   (the account is not connected, or the room is not encrypted any more) is not lost: it goes back into the box with the reason.
+- **A message that could not leave when Shale closed**: when Shale ends (a shutdown, a logout, an error, or a close after
+  **Send now**), messages that were waiting are sent at once. If the chat program does not confirm that it stored a message
+  in time, Shale keeps it in a file in its data folder and puts it back into its box at the next start, with a notice that
+  names the room. It is **never sent by itself**. If the notice says it **may have been sent**, look in the room first.
+  Files that went with it are not kept: add them again. Only messages you sent are kept, never what you merely typed.
+  **The file is not encrypted.** A message that could not be delivered lies readable on this computer until it is
+  delivered or you delete it, also one for an encrypted room, and whoever can read your files or your backups can read it.
+  Only your own account can open the file by the system's rules, and it is deleted as soon as no message is left in it.
+  Removing an account, signing out of it or forgetting it (after the question **Delete unsent messages?**) deletes that account's messages from it; removing the last account deletes the file unless messages of another account that only dropped out of the settings are in it. A settings file that is edited, damaged, rolled back or replaced, or an empty list of accounts, deletes nothing. A damaged file that was set aside (its name has `.broken-` and a date) also holds readable messages: it is removed only when you remove the last account, and Shale names it when you sign out of one of several. If the file is damaged you are told and it
+  is kept aside; a file of a newer Shale is left as it is.
+- **Messages that wait for their account** (an account that is missing from the settings): when an account disappears from the settings while messages were held or not
+  confirmed, Shale does not drop them and does not send them through another account. It writes them to the same file at once (so the file now holds the Matrix user ID
+  and the room's name too, readable like the rest), says "2 messages for @you:example.org were not sent…" and shows a line **"2 messages wait for an account that is not in the
+  settings."** with **Show…** at the top of the chat view, in the chat pane of the sidebar and in Settings → Matrix. The window **Messages that wait for their account** lists each
+  one with its user, its room, the text and **Copy** and **Delete…**. When the account is there again, under the same id or when you sign in again as the same Matrix user, the
+  messages go back into their boxes with a notice and are **never sent by themselves**. Text you merely typed stays in its box for as long as Shale runs and is never written to the
+  file. If the file cannot be written (a full disk, a file of a newer Shale), Shale says that the messages are kept only until Shale is closed.
 - **Sending, failing, retrying**: once the hold is over the message shows in the timeline at once, as yours, with
   "Sending…". When the server has it, it is a normal message (no second copy). If the connection is down it says "Waiting for
   the connection…" and goes out by itself when it is back; a message still waiting when you quit goes out the next time the

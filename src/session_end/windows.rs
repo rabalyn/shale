@@ -68,8 +68,10 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
         // yes, the session may end: nothing is done until it does end
         WM_QUERYENDSESSION => 1,
         WM_ENDSESSION => {
-            // wParam TRUE: the session ends. FALSE: another program said no, and the program goes on as it was.
-            if wparam != 0 {
+            // wParam TRUE: the session ends. FALSE: another program said no, and the program goes on as it was (with its mark of the run, CRASH-010).
+            if wparam == 0 {
+                crate::run_mark::restore();
+            } else {
                 if let Some((state, wait)) = REPORT.with(Cell::get) {
                     state.request();
                     state.wait_finished(wait);

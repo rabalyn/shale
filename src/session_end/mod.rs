@@ -79,6 +79,13 @@ impl State {
     pub fn request(&self) {
         let _ = self.asked.set(Instant::now());
         self.requested.store(true, Ordering::SeqCst);
+        // A logout or a shutdown is never a crash: the system may end this process while it saves, so the mark of the run goes the moment the end is heard (CRASH-010).
+        // The flag is set FIRST and the mark taken away after it, on purpose: `run_mark::start` writes the mark and then looks at the flag. A request that comes before the
+        // mark is held finds nothing to take away, and the start then sees the flag and takes it away; one that comes after finds it. With the order the other way round, a
+        // request between the two steps would be missed by both and the next start would report a crash after a logout.
+        if std::ptr::eq(self, &PROCESS) {
+            crate::run_mark::settle();
+        }
         crate::jobs::wake_window();
     }
 
@@ -117,6 +124,19 @@ impl State {
     pub fn wait_finished(&self, limit: Duration) -> bool {
         let guard = self.finished.lock().unwrap_or_else(PoisonError::into_inner);
         *self.changed.wait_timeout_while(guard, limit, |done| !*done).unwrap_or_else(PoisonError::into_inner).0
+    }
+}
+
+/// Is the X server gone (DATA-029)? A panic of a callback then belongs to the session end and makes no crash report (`crash::border`). Only X11 on Linux loses its
+/// display this way; the answer looks at the flag of Xlib's handler and at the connection itself.
+pub fn display_gone() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        x11::display_gone()
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        false
     }
 }
 

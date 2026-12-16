@@ -6,7 +6,7 @@ use super::draft_keep::{Kept, Status, Why};
 use super::state::SocialState;
 use super::SocialAccountEntry;
 use crate::theme;
-use eframe::egui::{self, CornerRadius, Pos2, Stroke};
+use eframe::egui;
 
 /// What the person chose.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -40,41 +40,38 @@ pub fn notice(ctx: &egui::Context, st: &mut SocialState, accounts: &[SocialAccou
     let head = head(kept, &status);
     let (what, text) = (kept.describe(), kept.saved.plain_text());
     st.rects.retain(|r| !r.0.starts_with("kept-post:"));
-    let screen = ctx.content_rect();
     let (mut act, mut copied, mut rects) = (None, false, vec![]);
-    egui::Area::new(egui::Id::new("kept-post-notice")).order(egui::Order::Tooltip).fixed_pos(Pos2::new(screen.min.x + 60.0, screen.max.y - 270.0)).show(ctx, |ui| {
-        egui::Frame::new().fill(theme::palette().banner_notice_bg).stroke(Stroke::new(1.0, theme::palette().accent.gamma_multiply(0.6))).corner_radius(CornerRadius::same(8)).inner_margin(egui::Margin::symmetric(12, 8)).show(ui, |ui| {
-            ui.set_max_width(420.0);
-            let r = ui.add(egui::Label::new(egui::RichText::new(&head).color(theme::palette().text)).wrap());
-            rects.push(("kept-post:text".to_string(), r.rect));
-            ui.add(egui::Label::new(egui::RichText::new(&what).color(theme::palette().muted)).wrap());
-            if let Status::TextOnly(why) = &status {
-                ui.add(egui::Label::new(egui::RichText::new(why).color(theme::palette().text)).wrap());
+    // the notices at the bottom left stand one above the other by their measured height (`notice_stack`)
+    crate::notice_stack::notice(ctx, "kept-post", crate::notice_stack::Look::Plain, |ui| {
+        let r = ui.add(egui::Label::new(egui::RichText::new(&head).color(theme::palette().text)).wrap());
+        rects.push(("kept-post:text".to_string(), r.rect));
+        ui.add(egui::Label::new(egui::RichText::new(&what).color(theme::palette().muted)).wrap());
+        if let Status::TextOnly(why) = &status {
+            ui.add(egui::Label::new(egui::RichText::new(why).color(theme::palette().text)).wrap());
+        }
+        ui.horizontal(|ui| {
+            match &status {
+                Status::Ready => {
+                    let r = ui.button("Continue writing");
+                    rects.push(("kept-post:continue".to_string(), r.rect));
+                    if r.clicked() {
+                        act = Some(Act::Continue);
+                    }
+                }
+                Status::TextOnly(_) => {
+                    let r = ui.button("Copy the text");
+                    rects.push(("kept-post:copy".to_string(), r.rect));
+                    if r.clicked() {
+                        ui.ctx().copy_text(text.clone());
+                        copied = true;
+                    }
+                }
             }
-            ui.horizontal(|ui| {
-                match &status {
-                    Status::Ready => {
-                        let r = ui.button("Continue writing");
-                        rects.push(("kept-post:continue".to_string(), r.rect));
-                        if r.clicked() {
-                            act = Some(Act::Continue);
-                        }
-                    }
-                    Status::TextOnly(_) => {
-                        let r = ui.button("Copy the text");
-                        rects.push(("kept-post:copy".to_string(), r.rect));
-                        if r.clicked() {
-                            ui.ctx().copy_text(text.clone());
-                            copied = true;
-                        }
-                    }
-                }
-                let r = ui.button("Discard");
-                rects.push(("kept-post:discard".to_string(), r.rect));
-                if r.clicked() {
-                    act = Some(Act::Discard);
-                }
-            });
+            let r = ui.button("Discard");
+            rects.push(("kept-post:discard".to_string(), r.rect));
+            if r.clicked() {
+                act = Some(Act::Discard);
+            }
         });
     });
     st.rects.extend(rects);

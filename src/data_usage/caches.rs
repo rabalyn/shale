@@ -309,6 +309,16 @@ pub fn builtin() -> Registry<CacheDesc> {
             },
             ..base("media_hashes")
         },
+        // the reports of crashes of the window (CRASH-003, #1451): the 10 newest are kept by the writer, so there is no retention setting
+        CacheDesc {
+            name: "Crash reports",
+            confirm_text: Some("The reports of crashes of Shale are deleted. They cannot be made again. Shale never needs them: they are kept so that you can look at them or send them to the Shale project."),
+            kept_current: true,
+            location: |p| p.crashes.clone(),
+            stats: |p| Ok(files::tree_stats(&p.crashes)),
+            clear: |p, _| files::tree_clear(&p.crashes),
+            ..base("crash_reports")
+        },
     ];
     let mut reg = Registry::new();
     for cache in all {
@@ -347,6 +357,7 @@ impl CacheId {
     pub const TYPST_PACKAGES: CacheId = CacheId(9);
     pub const MERMAID_FONTS: CacheId = CacheId(10);
     pub const MEDIA_HASHES: CacheId = CacheId(11);
+    pub const CRASH_REPORTS: CacheId = CacheId(12);
 
     /// Every registered cache, in the order of the dialog.
     pub fn all() -> Vec<CacheId> {

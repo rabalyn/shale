@@ -160,7 +160,8 @@ your own.
   is out or when you press **Cancel**. **Data usage → Saved** shows it as "Unsent post".
   The same notice appears at once, without a restart, when the account of the post you are writing is not in Shale's settings any more
   (a settings file that was edited or synced) or when you close the tab of the box: **Continue writing** puts the post back as it was (for the
-  same account only, in the Feeds tab you are in), **Copy the text** and **Discard** are there too. Nothing is sent and nothing is lost; until you
+  same account only, in the Feeds tab you are in), without that account
+  **Copy the text** is there instead, and **Discard** always. Nothing is sent and nothing is lost; until you
   choose, **New post** asks you to continue or discard the kept post first.
 - When it is out, the box closes and the post waits behind the "N new posts" button of your own
   feed (Home or Following, and Your posts), so the list does not move; a reply also appears in the conversation you wrote it in.

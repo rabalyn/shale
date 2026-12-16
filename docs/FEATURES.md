@@ -1880,7 +1880,7 @@ a made-up university, Northfield University (`matrix.northfield.example`, login 
   browser (the password is typed there, never in Shale), the steps are shown, with the address as a link when the
   browser did not open, and **Cancel** (CHAT-151). The older single sign-on is under **Advanced**. Accounts come back
   at the next start; **Sign out** ends the device on the server, **Forget locally** removes it here only, and a
-  session the server ended offers **Sign in again**. **Add demo account** adds a made-up account with made-up
+  session the server ended offers **Sign in again** (which keeps the messages that were not sent yet). **Sign out**, **Forget locally** and **Remove** ask **Delete unsent messages?** first when messages, typed text or files of the account would be deleted (CHAT-575). **Add demo account** adds a made-up account with made-up
   rooms (no server is asked). The first account puts the speech-bubble **Chat** icon in the ribbon (it can be moved to
   the right sidebar like Mail and Feeds) (CHAT-104).
 - The real account's rooms, spaces (with their rooms), direct messages and timelines come from the Matrix server
@@ -1974,6 +1974,8 @@ a made-up university, Northfield University (`matrix.northfield.example`, login 
   message for six quick emoji and the full picker, or **React…** in its menu; a click on a chip toggles your own reaction, with no undo window and no question).
   The vault's notes follow all of it as they follow other people's messages (CHAT-538). A room's notification mode
   (all messages, mentions only, mute) can be changed from the room's menu.
+- **A message that could not leave** (CHAT-565, SEC-102, #1477): a sent message that the client did not confirm before Shale ended is kept in a plain, owner-only file in the data folder: not encrypted, readable by whoever can read your files or backups and comes back into its box at the next start with a notice that names the room, marked "may have been sent" when it was handed over; it is never sent by itself. Only sent messages are kept; Discard keeps nothing; the person's own sign-out, forget or removal deletes them after a question that counts them; the file goes when no message is left.
+- **Messages that wait for their account** (CHAT-575, #1495): when an account drops out of the settings (edited, damaged, rolled back or synced file) its held and unconfirmed messages are kept in that file at once, with the Matrix user ID and the room's name, shown by a line "N messages wait for an account that is not in the settings." and a window with Copy and Delete…, and go back to their boxes (never sent by themselves) when the account is back under its own id or the same Matrix user signs in again. Typed text stays in memory only.
 - **Files as attachments** (CHAT-524 to CHAT-529, #847): a `[[link]]` or an embed `![[…]]` in the box that names **exactly one file of the vault**
   becomes a chip under the box (name, kind, size, a cross to take it out); a link that names none, several or a folder is shown
   in red with the reason and goes as plain text. Pressing Send asks about **every** file in a dialog of its own, one after the
@@ -2211,6 +2213,9 @@ installer and `tlmgr` connect to the mirror only (SEC-060).
   are kept"): social pictures 30 days and 500 MB, social posts 365 days and 10 000 per account,
   the newest 3 mail index backups, damaged copies forever, undo histories 30 days, the debug log 10 MB. Every value can
   also be "forever" / "no limit".
+- **The mark of a run** (`<data folder>/shale/run-mark.json`, a few bytes: the version, when the run started and when the computer started) is written by the window of the one Shale that runs and removed when it ends in good order, at a logout or a shutdown, and for the restart after an update. A mark that is still there at the next start, of the same run of the computer and with no crash report of that run, gives the notice "Shale did not end properly last time" (no reason is known; the system may have ended it), which stays until it is closed. Nothing is said after a restart of the computer.
+- **Crash reports** (`<data folder>/shale/crashes`) are the reports that Shale writes when the window stops because of an error in the program (see the guide note "Notes and links", "When Shale crashes"). The row lists their size and clears them after asking; the writer keeps the 10 newest, so there is no retention setting. They are readable by you only and are never sent.
+- **Jobs in the background that fail** (#1451): a job that fails because of an error in Shale (the search, a command for a chat account, a chat file, the mail index, fetching mail, reading a font, the keyboard layout, a network request of an add-on) does not end Shale. It ends with an error, one report per place in the source and run is written beside the crash reports (`job-<time>-<n>.txt`, first line "Shale job report", kept apart: the 10 newest of each kind), and the window shows one notice for the kind of job, with how often and where the report is; a job whose feature shows its own error gets only the report. A search that failed says so in the lists and never "Nothing found"; every command of the chat accounts ends with a result or an error.
 - A cleanup runs in the background a minute after the start (when the last one is more than a
   day ago) and then daily, and 2 seconds after you change a setting. It never touches your notes,
   files or mail.

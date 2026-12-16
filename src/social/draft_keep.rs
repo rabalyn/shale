@@ -27,7 +27,6 @@ use crate::vault_state::Versioned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::collections::HashMap;
-use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -692,17 +691,7 @@ impl Keeper {
 
 /// Read a file of at most [`MAX_FILE`] bytes: none when it is not there, an `InvalidData` error when it is bigger.
 fn read_bounded(path: &Path) -> std::io::Result<Option<Vec<u8>>> {
-    let file = match crate::fsutil::open_read(path) {
-        Ok(f) => f,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(e),
-    };
-    let mut bytes = vec![];
-    file.take(MAX_FILE + 1).read_to_end(&mut bytes)?;
-    if bytes.len() as u64 > MAX_FILE {
-        return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "too big"));
-    }
-    Ok(Some(bytes))
+    crate::kept_file::read_bounded(path, MAX_FILE)
 }
 
 /// Keep a damaged file beside itself and say so.
@@ -791,11 +780,7 @@ fn prune_media(dir: &Path, out: &Saved, cache: &mut MediaCache) {
 }
 
 fn remove(dir: &Path) -> Option<String> {
-    let failed = match std::fs::remove_file(dir.join(FILE)) {
-        Ok(()) => None,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-        Err(e) => Some(e.to_string()),
-    };
+    let failed = crate::kept_file::remove_file(&dir.join(FILE)).err();
     let _ = std::fs::remove_dir_all(dir.join(MEDIA));
     failed.map(|e| format!("The kept copy of the post could not be removed ({e}). It is offered again at the next start."))
 }

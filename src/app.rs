@@ -251,6 +251,7 @@ mod closed_tabs;
 pub mod conflict;
 #[cfg(test)]
 mod conflict_ui_tests;
+mod crash_note;
 mod dms;
 mod dms_links;
 #[cfg(test)]
@@ -278,6 +279,7 @@ mod heading_jump;
 mod importer;
 #[cfg(all(test, target_os = "linux"))]
 mod importer_tests;
+mod job_note;
 mod key_moves;
 mod key_overlay;
 mod program_end;
@@ -994,6 +996,12 @@ pub struct ShaleApp {
     pub(crate) key_overlay: crate::key_overlay::KeyOverlay,
     /// where unsaved text is rescued to, and the rescues not dismissed yet (DATA-011)
     pub recovery: crate::recovery::RecoveryState,
+    /// the report of a crash whose window could not be shown, until the person dismisses the notice (CRASH-006)
+    pub(crate) crash_notice: Option<PathBuf>,
+    /// the last run did not end properly and no crash report explains it: the notice stays until the person closes it (CRASH-009)
+    pub(crate) unclean_notice: bool,
+    /// the jobs in the background that failed because of an error in Shale, and the notices of those that do not say it themselves (CRASH-012)
+    pub(crate) job_notes: job_note::JobNotes,
     /// The preview of the link under vim's cursor and the web pages it read (EDIT-033).
     pub link_preview: crate::link_preview::LinkPreview,
 }
@@ -1062,11 +1070,13 @@ fn data_places(persist: bool, tag: &str, n: u64, social_dir: &Path, mail_root: &
             history: crate::git::history::default_root(),
             cleanup_file: crate::data_usage::cleanup::default_path(),
             typst_packages: crate::userdirs::data_dir().unwrap_or_else(crate::userdirs::no_home_dir).join("shale").join("typst-packages"),
+            crashes: crate::crash_report::default_dir(),
             mermaid: crate::mermaid::fonts::cache_home(),
             vault: None,
             addons: vec![],
             linked: Default::default(),
             matrix_root: crate::extension::chat::accounts_root(),
+            chat_held: crate::userdirs::data_dir().unwrap_or_else(crate::userdirs::no_home_dir).join("shale").join(crate::chat::undelivered::FILE_NAME),
         }
     } else {
         let mut places = crate::data_usage::Places {
@@ -1461,6 +1471,9 @@ impl ShaleApp {
                 script
             },
             recovery: crate::recovery::RecoveryState { root: recovery_root, notice: vec![] },
+            crash_notice: None,
+            unclean_notice: false,
+            job_notes: Default::default(),
             link_preview: Default::default(),
             usage: crate::data_usage::DataUsage::new(places),
             outside_copy: None,
@@ -1500,6 +1513,10 @@ impl ShaleApp {
         app.mail.media = app.media.clone();
         app.start_persistent(persist);
         app.recovery.notice = crate::recovery::unseen(&app.recovery.root);
+        if persist {
+            app.crash_notice = crate::crash_report::unseen(&crate::crash_report::default_dir()).pop();
+            app.unclean_notice = crate::instance::is_owner() && crate::run_mark::notice(&crate::run_mark::dir()).is_some();
+        }
         if let Some(p) = cfg_problem {
             app.toast(p);
         }
@@ -1914,14 +1931,18 @@ impl ShaleApp {
                 self.toast(n.warning());
             }
         }
-        // (opening a note rewrites the saved list, so read it first)
-        let saved_panes: Vec<crate::vault_state::SavedPane> = if self.vdata.state.panes.is_empty() {
+        // (opening a note rewrites the saved list, so read it first; "Start without the open tabs" after a crash drops it, after a copy, CRASH-008)
+        let root = self.vault.as_ref().map_or_else(|| path.to_path_buf(), |v| v.root.clone());
+        let skip_tabs = self.drop_tabs_for_crash(&root);
+        let saved_panes: Vec<crate::vault_state::SavedPane> = if skip_tabs {
+            vec![]
+        } else if self.vdata.state.panes.is_empty() {
             // (a file from before panes: its last tab was the open one)
             vec![crate::vault_state::SavedPane { tabs: self.vdata.state.tabs.clone(), active: self.vdata.state.tabs.len().saturating_sub(1), ..Default::default() }]
         } else {
             self.vdata.state.panes.clone()
         };
-        let saved_focus = self.vdata.state.focused_pane;
+        let saved_focus = if skip_tabs { 0 } else { self.vdata.state.focused_pane };
         for (pi, sp) in saved_panes.iter().enumerate() {
             if pi > 0 {
                 self.add_pane_right();
@@ -1933,7 +1954,7 @@ impl ShaleApp {
             }
         }
         if self.tabbar.tabs.is_empty() && self.panes.len() == 1 {
-            let first = self.vault.as_ref().and_then(|v| v.files.iter().find(|f| f.link_name.eq_ignore_ascii_case("welcome")).or_else(|| v.files.iter().find(|f| f.kind == FileKind::Note)).map(|f| f.rel.clone()));
+            let first = self.vault.as_ref().filter(|_| !skip_tabs).and_then(|v| v.files.iter().find(|f| f.link_name.eq_ignore_ascii_case("welcome")).or_else(|| v.files.iter().find(|f| f.kind == FileKind::Note)).map(|f| f.rel.clone()));
             match first {
                 Some(r) => self.open(&r, false),
                 None => self.tabbar.new_tab(View::Empty),
@@ -4664,6 +4685,7 @@ impl eframe::App for ShaleApp {
     /// Every pass, also one without a frame: the system may have asked the program to end (DATA-026).
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.session_end_tick(ctx);
+        self.note_for_crash(ctx);
     }
 
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
@@ -4811,6 +4833,9 @@ impl ShaleApp {
         self.sandbox_notice_toast();
         self.paint_toasts(ui);
         self.paint_recovery_notice(ui);
+        self.paint_crash_notice(ui);
+        self.paint_unclean_notice(ui);
+        self.paint_job_notices(ui);
         self.paint_kept_post_notice(ui.ctx());
         self.paint_update_notice(ui);
         self.observers_end(ui.ctx());
@@ -4960,6 +4985,10 @@ pub fn muted(t: impl Into<String>) -> egui::RichText {
 #[cfg(test)]
 mod autosave_limit_tests;
 #[cfg(test)]
+mod crash_note_tests;
+#[cfg(test)]
+mod crash_process_tests;
+#[cfg(test)]
 mod data_fuzz_tests;
 #[cfg(test)]
 mod data_tests;
@@ -4973,6 +5002,8 @@ mod graph_left_out_tests;
 mod graph_views_tests;
 #[cfg(test)]
 mod idle_tests;
+#[cfg(test)]
+mod job_note_tests;
 #[cfg(test)]
 mod program_end_tests;
 #[cfg(test)]
