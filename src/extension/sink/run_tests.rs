@@ -327,6 +327,16 @@ fn ext_201_a_push_whose_line_is_too_long_says_so_in_its_own_words_and_the_helper
     assert!(seen.params.lock().unwrap().is_none(), "the helper never got sink/push");
 }
 
+// spec: EXT-201
+#[test]
+fn ext_201_the_hosts_own_code_in_an_answer_of_the_add_on_is_the_add_ons_error_and_not_nothing_was_sent() {
+    let r = rig("sink-run-own-code");
+    let (launcher, _) = sink(Script { push_error: Some(shale_source_protocol::framing::MESSAGE_TOO_LONG), ..Script::default() });
+    let report = push(launcher, r.job(&[("A.md", "# A")]), &Cancel::default(), &no_progress).unwrap();
+    // the break: take the `MESSAGE_TOO_LONG` test out of the answer arm of `on_message` (host.rs) and `ask_push` says "Nothing was sent" although the add-on may have sent pages
+    assert_eq!(report.result.summary, "the add-on stopped the push: an error of the add-on");
+}
+
 // spec: EXT-159
 #[test]
 fn ext_159_the_warnings_of_the_plan_are_in_the_result_of_the_window_and_the_command_line_leaves_the_field_empty() {

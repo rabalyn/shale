@@ -5,7 +5,7 @@ use super::launch::InProcessLauncher;
 use super::services::{Dispatch, ServiceHandler};
 use super::supervise::Timing;
 use serde_json::{json, Value};
-use shale_source_protocol::framing::{message_line, FrameError, Id, Message, Response, MAX_LINE};
+use shale_source_protocol::framing::{message_line, FrameError, Id, Message, Response, RpcError, INTERNAL_ERROR, MAX_LINE, MESSAGE_TOO_LONG};
 use shale_source_protocol::transport::PipeEndpoint;
 use shale_source_protocol::{methods, ExtensionInfo, Hello, ProtocolVersion};
 use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
@@ -40,6 +40,8 @@ fn wait_for(what: &str, mut done: impl FnMut() -> bool) {
 struct Source {
     runs: Arc<AtomicUsize>,
     asks: bool,
+    /// It answers `invoke` with an error of this code.
+    fails_with: Option<i64>,
     heard: Arc<Mutex<Vec<Response>>>,
 }
 
@@ -72,7 +74,10 @@ impl Source {
                             }
                         }
                     }
-                    Message::ok(r.id, json!("done"))
+                    match self.fails_with {
+                        Some(code) => Message::err(r.id, RpcError::new(code, "an error of the add-on")),
+                        None => Message::ok(r.id, json!("done")),
+                    }
                 }
                 _ => Message::ok(r.id, json!({})),
             };
@@ -153,6 +158,8 @@ fn ext_201_an_answer_of_the_host_that_is_too_long_becomes_an_error_answer_with_t
     assert_eq!(heard[0].id, Id::Number(5));
     let e = heard[0].outcome.as_ref().unwrap_err();
     assert!(e.message.contains(&MAX_LINE.to_string()) && !e.message.contains("yyyy"), "{}", e.message);
+    // the break: use `MESSAGE_TOO_LONG` in `too_long_answer` again and this code is the host's own one that goes over the wire
+    assert_eq!(e.code, INTERNAL_ERROR, "the code of a request the host did not send never goes over the wire");
     assert_eq!(answer(&host, json!({})), Ok(json!("done")), "and the next request on the link works");
     assert_eq!((host.starts(), host.status()), (1, Status::Running));
 }
@@ -168,4 +175,14 @@ fn ext_201_the_line_of_a_message_of_the_services_is_its_own_or_an_error_answer_o
     let text = String::from_utf8(line).unwrap();
     assert!(text.ends_with('\n') && text.contains("\"id\":4") && text.contains("\"error\"") && !text.contains("zzzz"), "{text}");
     assert_eq!(answer_line(&Message::notification("progress", long)), None, "a notification has nobody waiting");
+}
+
+// spec: EXT-201
+#[test]
+fn ext_201_an_add_on_that_sends_the_hosts_own_code_is_not_believed_it_is_an_ordinary_error() {
+    let source = Source { fails_with: Some(MESSAGE_TOO_LONG), ..Source::default() };
+    let host = source.host(Duration::from_secs(600), None);
+    let e = answer(&host, json!({})).unwrap_err();
+    // the break: take the `MESSAGE_TOO_LONG` test out of the `Checked::Response` arm of `on_message` and the code comes through as the host's own
+    assert_eq!((e.code, e.message.as_str()), (INTERNAL_ERROR, "an error of the add-on"));
 }
