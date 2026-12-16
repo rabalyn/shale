@@ -61,7 +61,7 @@ fn book() -> IdBook {
 }
 
 async fn stored(book: &IdBook, kv: &Mem, ids: &[String]) -> Vec<String> {
-    book.known(kv, ids).await
+    book.known(kv, ids).await.unwrap()
 }
 
 // spec: EXT-328
@@ -141,7 +141,18 @@ fn ext_328_a_store_that_cannot_be_read_is_never_written_over_and_knows_nothing()
     let rt = current_thread();
     assert!(rt.block_on(book().record(&kv, &id(2))).is_err());
     assert_eq!(kv.sets.load(Ordering::SeqCst), 0);
-    assert!(rt.block_on(stored(&book(), &kv, &[id(1)])).is_empty());
+    assert!(rt.block_on(book().known(&kv, &[id(1)])).is_err(), "an unreadable store is an error of the question, not an empty list");
+}
+
+// spec: EXT-328
+#[test]
+fn ext_328_a_store_that_cannot_be_read_is_an_error_of_the_request_and_nothing_is_forgotten() {
+    // to fail: return an empty list from `answer` when `read` fails, or forget before the read
+    let held = IdList(vec![Record { id: id(1), at: Some(1) }]).to_bytes();
+    let kv = Mem { fail_get: true, ..Mem::holding(&held) };
+    let rt = current_thread();
+    assert!(rt.block_on(book().answer(&kv, &[id(1)], &[id(1)])).is_err());
+    assert_eq!((kv.sets.load(Ordering::SeqCst), kv.value.lock().unwrap().clone()), (0, Some(held)));
 }
 
 // spec: EXT-328
@@ -189,7 +200,7 @@ fn ext_328_the_list_is_bounded_oldest_dropped_and_each_record_has_its_time_and_o
 // spec: EXT-328
 #[test]
 fn ext_328_forget_takes_the_ids_out_and_the_question_is_answered_first() {
-    // to fail: run `forget` before `known` in `answer`, or leave `list.remove` out of `forget`
+    // to fail: remove before the question in `answer`, or leave `list.remove` out of `forget`
     let kv = Mem::default();
     let book = book();
     let rt = current_thread();
@@ -199,10 +210,10 @@ fn ext_328_forget_takes_the_ids_out_and_the_question_is_answered_first() {
         book.record(&kv, &b).await.unwrap();
     });
     let answered = rt.block_on(book.answer(&kv, &[a.clone(), b.clone()], &[a.clone()]));
-    assert_eq!(answered, vec![a.clone(), b.clone()]);
+    assert_eq!(answered, Ok(vec![a.clone(), b.clone()]));
     assert_eq!(rt.block_on(stored(&book, &kv, &[a.clone(), b.clone()])), vec![b], "the forgotten one is gone");
     let sets = kv.sets.load(Ordering::SeqCst);
-    rt.block_on(book.forget(&kv, &[id(77)]));
+    rt.block_on(book.answer(&kv, &[], &[id(77)])).unwrap();
     assert_eq!(kv.sets.load(Ordering::SeqCst), sets, "an ID that was not there writes nothing");
 }
 

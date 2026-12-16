@@ -391,3 +391,23 @@ fn ext_309_a_room_list_that_is_too_big_goes_out_in_parts_and_the_room_that_had_t
     }
     service.shutdown();
 }
+
+// spec: EXT-328
+#[test]
+fn ext_328_two_overlapping_stored_requests_each_get_their_own_answer_and_a_late_one_is_ignored() {
+    // to fail: key the waiter by the account alone, or deliver one answer to every waiter
+    let (_dir, _out, service, _host) = started();
+    let (first, second) = (channel(), channel());
+    {
+        let mut waiters = lock(&service.waiters);
+        waiters.stored.insert(("acct1".to_string(), 5), first.0);
+        waiters.stored.insert(("acct1".to_string(), 6), second.0);
+    }
+    let answer = |request, answer| service.on_event(Event::Chat { account: "acct1".into(), update: Box::new(ChatUpdate::Stored { request, answer }) });
+    answer(6, Ok(vec![]));
+    answer(5, Ok(vec!["0123456789abcdef0123456789abcdef".to_string()]));
+    answer(5, Err("late".into()));
+    assert_eq!((first.1.recv().unwrap(), second.1.recv().unwrap()), (Ok(vec!["0123456789abcdef0123456789abcdef".to_string()]), Ok(vec![])));
+    assert!(lock(&service.waiters).stored.is_empty(), "an answered waiter is taken out");
+    service.shutdown();
+}

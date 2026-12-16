@@ -128,33 +128,23 @@ impl IdBook {
         kv.set(KEY, list.to_bytes()).await
     }
 
-    /// Which of `ask` are stored. A store that cannot be read knows nothing: the answer is empty, which is the cautious one (the host then says "may have been sent").
-    pub(crate) async fn known<K: Kv + ?Sized>(&self, kv: &K, ask: &[String]) -> Vec<String> {
+    /// Which of `ask` are stored. A store that cannot be read is an **error**, not an empty list: the host then asks again (an empty list would say "not stored").
+    pub(crate) async fn known<K: Kv + ?Sized>(&self, kv: &K, ask: &[String]) -> Result<Vec<String>, String> {
         let _held = self.lock.lock().await;
-        match Self::read(kv).await {
-            Ok(list) => ask.iter().filter(|i| list.contains(i)).cloned().collect(),
-            Err(_) => Vec::new(),
-        }
+        let list = Self::read(kv).await?;
+        Ok(ask.iter().filter(|i| list.contains(i)).cloned().collect())
     }
 
-    /// Drops these IDs, which the host has settled. A failure is ignored: the list is bounded anyway.
-    pub(crate) async fn forget<K: Kv + ?Sized>(&self, kv: &K, ids: &[String]) {
-        if ids.is_empty() {
-            return;
-        }
+    /// The answer of `chat/stored`: under one lock, the question first, then the IDs the host has settled are dropped (an ID that is asked and forgotten in one request is still
+    /// answered). When the store cannot be read it is an error and nothing is forgotten. A failed write of the forgetting is ignored: the list is bounded anyway.
+    pub(crate) async fn answer<K: Kv + ?Sized>(&self, kv: &K, ask: &[String], forget: &[String]) -> Result<Vec<String>, String> {
         let _held = self.lock.lock().await;
-        if let Ok(mut list) = Self::read(kv).await {
-            if list.remove(ids) {
-                let _ = kv.set(KEY, list.to_bytes()).await;
-            }
+        let mut list = Self::read(kv).await?;
+        let stored = ask.iter().filter(|i| list.contains(i)).cloned().collect();
+        if !forget.is_empty() && list.remove(forget) {
+            let _ = kv.set(KEY, list.to_bytes()).await;
         }
-    }
-
-    /// The answer of `chat/stored`: the question first, then the forgetting (an ID that is asked and forgotten in one request is still answered).
-    pub(crate) async fn answer<K: Kv + ?Sized>(&self, kv: &K, ask: &[String], forget: &[String]) -> Vec<String> {
-        let stored = self.known(kv, ask).await;
-        self.forget(kv, forget).await;
-        stored
+        Ok(stored)
     }
 
     /// The order of the steps for one message: `send` is the call that makes the SDK store the request; only when it returned `Ok` is the ID written down; the result of `send`

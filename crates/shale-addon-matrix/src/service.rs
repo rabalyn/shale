@@ -207,7 +207,7 @@ struct Waiters {
     archive_file: HashMap<(String, String), Vec<Sender<FileAnswer>>>,
     events: HashMap<(String, String), Vec<Sender<EventsAnswer>>>,
     /// who waits for the answer of `chat/stored`, by account (EXT-328)
-    stored: HashMap<String, Vec<Sender<Vec<String>>>>,
+    stored: HashMap<(String, u64), Sender<Result<Vec<String>, String>>>,
     /// The one question about the versions of a server that is under way (the `versions` action, EXT-182).
     versions: Option<Sender<Result<Vec<String>, String>>>,
 }
@@ -228,6 +228,8 @@ pub struct Service {
     builders: Mutex<HashMap<(String, TimelineId), TimelineBuilder>>,
     open: Mutex<HashSet<(String, TimelineId)>>,
     waiters: Mutex<Waiters>,
+    /// the next number of a `chat/stored` request (EXT-328)
+    stored_requests: AtomicU64,
     /// The rooms (by host account and room id; "" is the list itself) that the person was told were too big to be listed whole (EXT-309): told once, not at every list.
     told: Mutex<HashSet<(String, String)>>,
     flow: Mutex<Option<Flow>>,
@@ -275,6 +277,7 @@ impl Service {
             builders: Mutex::new(HashMap::new()),
             open: Mutex::new(HashSet::new()),
             waiters: Mutex::new(Waiters::default()),
+            stored_requests: AtomicU64::new(0),
             told: Mutex::new(HashSet::new()),
             flow: Mutex::new(None),
             blobs: AtomicU64::new(0),
@@ -370,7 +373,11 @@ impl Service {
             ChatUpdate::Media { key, result } => deliver(&mut lock(&self.waiters).media, (local.to_string(), key.0), result),
             ChatUpdate::ArchiveFile { key, result } => deliver(&mut lock(&self.waiters).archive_file, (local.to_string(), key.0), result),
             ChatUpdate::ArchiveEvents { room, events, failed } => deliver(&mut lock(&self.waiters).events, (local.to_string(), room), (events, failed)),
-            ChatUpdate::Stored { ids } => deliver(&mut lock(&self.waiters).stored, local.to_string(), ids),
+            ChatUpdate::Stored { request, answer } => {
+                if let Some(waiter) = lock(&self.waiters).stored.remove(&(local.to_string(), request)) {
+                    let _ = waiter.send(answer);
+                }
+            }
             // the client was built again: the host's open timelines are asked for again, as the window would (CHAT-516)
             ChatUpdate::Restarted => {
                 let open: Vec<TimelineId> = lock(&self.open).iter().filter(|(a, _)| a == local).map(|(_, t)| t.clone()).collect();
@@ -606,9 +613,15 @@ impl Service {
         let ask: ChatStored = params(p)?;
         let local = self.local(&ask.account);
         let (tx, rx) = channel();
-        lock(&self.waiters).stored.entry(local.clone()).or_default().push(tx);
-        self.send(Command::Chat { account: local, command: ChatCommand::Stored { ask: ask.ask.clone(), forget: ask.forget }, tag: Tag::default() });
-        let known = rx.recv_timeout(ANSWER_WAIT).map_err(|_| internal("the store did not answer in time"))?;
+        let request = self.stored_requests.fetch_add(1, Ordering::Relaxed);
+        lock(&self.waiters).stored.insert((local.clone(), request), tx);
+        self.send(Command::Chat { account: local.clone(), command: ChatCommand::Stored { request, ask: ask.ask.clone(), forget: ask.forget }, tag: Tag::default() });
+        let answered = rx.recv_timeout(ANSWER_WAIT);
+        if answered.is_err() {
+            // a request that timed out takes its waiter out
+            lock(&self.waiters).stored.remove(&(local, request));
+        }
+        let known = answered.map_err(|_| internal("the store did not answer in time"))?.map_err(internal)?;
         // only what was asked can be answered
         let answer = ChatStoredAnswer { stored: known.into_iter().filter(|i| ask.ask.contains(i)).collect() };
         answer.validate().map_err(internal)?;

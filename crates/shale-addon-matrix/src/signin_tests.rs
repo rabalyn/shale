@@ -420,6 +420,23 @@ fn chat_156_a_command_for_a_chat_that_is_not_running_is_answered_with_an_error()
     assert_eq!(seen.try_recv().unwrap(), Event::Chat { account: "nobody".into(), update: Box::new(crate::model::ChatUpdate::Error("This account's chat is not running.".into())) });
 }
 
+// spec: EXT-328
+#[test]
+fn ext_328_a_question_about_ids_with_no_running_chat_is_answered_at_once_with_an_error_and_not_shown() {
+    // to fail: send the generic error of `chat_command` for a `Stored` command, or push it into `Slot::Starting`
+    let dir = TestDir::new("matrix-chat-stored-not-running");
+    let (hub, seen) = restarted_hub(&dir, &Browser::new(Browse::Nothing), Arc::new(Handover::new(Box::new(|_, _, _| {}))));
+    let ask = || crate::model::ChatCommand::Stored { request: 4, ask: vec![], forget: vec![] };
+    let rt = current_thread();
+    rt.block_on(hub.chat_command("nobody", ask(), crate::model::Tag::default()));
+    hub.chats.lock().unwrap().insert("starting".into(), crate::chat_rt::Slot::Starting(Vec::new()));
+    rt.block_on(hub.chat_command("starting", ask(), crate::model::Tag::default()));
+    let answer = |account: &str| Event::Chat { account: account.into(), update: Box::new(crate::model::ChatUpdate::Stored { request: 4, answer: Err("This account's chat is not running.".into()) }) };
+    assert_eq!((seen.try_recv().unwrap(), seen.try_recv().unwrap()), (answer("nobody"), answer("starting")));
+    assert!(seen.try_recv().is_err(), "no error line for the window");
+    assert!(matches!(hub.chats.lock().unwrap().get("starting"), Some(crate::chat_rt::Slot::Starting(w)) if w.is_empty()), "a question does not wait for the start");
+}
+
 // spec: EXT-165, #1532
 #[test]
 fn ext_165_a_command_that_waits_for_the_start_keeps_the_number_it_came_with() {

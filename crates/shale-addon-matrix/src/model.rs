@@ -384,6 +384,8 @@ impl std::fmt::Debug for Outgoing {
 pub enum ChatCommand {
     /// which of these message IDs does the account's store know, and drop these (EXT-328, #1545): answered as `ChatUpdate::Stored`. Reads the local store only.
     Stored {
+        /// the number of the request, so that two requests at once each get their own answer
+        request: u64,
         ask: Vec<String>,
         forget: Vec<String>,
     },
@@ -715,7 +717,9 @@ pub enum ChatUpdate {
     },
     /// The answer to `ChatCommand::Stored` (EXT-328, #1545): the IDs of the question that the account's store knows.
     Stored {
-        ids: Vec<String>,
+        request: u64,
+        /// the IDs that are stored, or why the store could not be asked (the chat is not running, the store cannot be read): the host asks again
+        answer: Result<Vec<String>, String>,
     },
 }
 
@@ -764,7 +768,7 @@ impl std::fmt::Debug for ChatUpdate {
             ChatUpdate::DeleteFailed { room, item, why } => f.debug_struct("DeleteFailed").field("room", room).field("item", item).field("why", why).finish(),
             ChatUpdate::Error(e) => f.debug_tuple("Error").field(e).finish(),
             ChatUpdate::Outcome { tag, update } => f.debug_struct("Outcome").field("tag", tag).field("update", update).finish(),
-            ChatUpdate::Stored { ids } => f.debug_struct("Stored").field("ids", &ids.len()).finish(),
+            ChatUpdate::Stored { request, answer } => f.debug_struct("Stored").field("request", request).field("answer", &answer.as_ref().map(Vec::len)).finish(),
         }
     }
 }

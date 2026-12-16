@@ -145,6 +145,13 @@ impl Hub {
     }
 
     pub(super) async fn chat_command(&self, account: &str, command: ChatCommand, tag: Tag) {
+        // a question about stored IDs is nobody's typing: with no running chat it is answered at once with an error, which the host reads as "not now" (EXT-328)
+        if let ChatCommand::Stored { request, .. } = &command {
+            if !matches!(lock(&self.chats).get(account), Some(Slot::Running(_))) {
+                self.tell(account, ChatUpdate::Stored { request: *request, answer: Err("This account's chat is not running.".to_string()) });
+                return;
+            }
+        }
         let rt = {
             let mut chats = lock(&self.chats);
             match chats.get_mut(account) {
@@ -405,7 +412,7 @@ impl ChatRt {
         let rt = self.clone();
         match command {
             // which of the IDs does the account's store know (EXT-328): the local store only, no server
-            ChatCommand::Stored { ask, forget } => rt.answer_stored(ask, forget),
+            ChatCommand::Stored { request, ask, forget } => rt.answer_stored(request, ask, forget),
             ChatCommand::OpenRoom { room } => {
                 tokio::spawn(async move { rt.open(TimelineId::room(&room)).await });
             }
@@ -633,11 +640,11 @@ impl ChatRt {
     }
 
     /// The answer of `chat/stored` (EXT-328): the IDs of `ask` that the account's store knows, then `forget` is dropped; the local store only.
-    fn answer_stored(self: &Arc<Self>, ask: Vec<String>, forget: Vec<String>) {
+    fn answer_stored(self: &Arc<Self>, request: u64, ask: Vec<String>, forget: Vec<String>) {
         let rt = self.clone();
         tokio::spawn(async move {
-            let ids = rt.ids.answer(rt.client.state_store(), &ask, &forget).await;
-            rt.tell(ChatUpdate::Stored { ids });
+            let answer = rt.ids.answer(rt.client.state_store(), &ask, &forget).await;
+            rt.tell(ChatUpdate::Stored { request, answer });
         });
     }
 
