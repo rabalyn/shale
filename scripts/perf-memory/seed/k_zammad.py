@@ -30,15 +30,15 @@ def api(ctx, base, token):
 
 
 def pages(http, path):
-    """Every object of a list endpoint, page by page."""
+    """Every object of a list endpoint, page by page until an empty one: the server may give fewer per page than asked."""
     page = 1
     while True:
         status, rows = http.request("GET", path, params={"page": page, "per_page": PER_PAGE})
         if status != 200 or not isinstance(rows, list):
             raise common.SeedError("GET %s answered %d%s" % (path, status, common.reason_of(rows)))
-        yield from rows
-        if len(rows) < PER_PAGE:
+        if not rows:
             return
+        yield from rows
         page += 1
 
 

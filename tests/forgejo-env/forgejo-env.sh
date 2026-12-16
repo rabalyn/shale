@@ -112,11 +112,13 @@ case "${1:-}" in
     echo "Forgejo test environment is up on $URL. See tests/forgejo-env/README.md for the account."
     ;;
   down)
-    SHALE_FORGEJO_WWW=/tmp $COMPOSE -f runner.yaml down 7>&- 2>/dev/null || true
+    # the runner belongs to the normal stack: a copy leaves it alone
+    [ "$PROJECT" != shale-forgejo-env ] || SHALE_FORGEJO_WWW=/tmp $COMPOSE -f runner.yaml down 7>&- 2>/dev/null || true
     $COMPOSE -p "$PROJECT" -f compose.yaml down 7>&-
     ;;
   reset)
-    SHALE_FORGEJO_WWW=/tmp $COMPOSE -f runner.yaml down 7>&- 2>/dev/null || true
+    # the runner belongs to the normal stack: a copy leaves it alone
+    [ "$PROJECT" != shale-forgejo-env ] || SHALE_FORGEJO_WWW=/tmp $COMPOSE -f runner.yaml down 7>&- 2>/dev/null || true
     $COMPOSE -p "$PROJECT" -f compose.yaml down -v 7>&-
     ;;
   runner-up)

@@ -33,6 +33,15 @@ out=$(SHALE_FORGEJO_ENV_COMPOSE="$TMP/show.sh" SHALE_FORGEJO_ENV_PROJECT=shale-f
 case "$out" in *"-p shale-forgejo-mem-t"*"forgejo=14000/14022/14443"*) r=0 ;; *) r=1; echo "# $out" ;; esac; ok $r "forgejo-env.sh: a copy has its own project and ports (SSH +22, TLS +443)"
 out=$(SHALE_FORGEJO_ENV_COMPOSE="$TMP/show.sh" sh "$ROOT/tests/forgejo-env/forgejo-env.sh" status)
 case "$out" in *"-p shale-forgejo-env"*"forgejo=13000/13022/13443"*) r=0 ;; *) r=1; echo "# $out" ;; esac; ok $r "forgejo-env.sh: without the variables the ports are the old ones"
+# a stand-in for compose that writes down what it was asked: nothing is stopped
+cat > "$TMP/log.sh" <<'SH'
+#!/bin/sh
+echo "$*" >> "$LOG"
+SH
+chmod +x "$TMP/log.sh"
+LOG="$TMP/copy.log" SHALE_FORGEJO_ENV_COMPOSE="$TMP/log.sh" SHALE_FORGEJO_ENV_PROJECT=shale-forgejo-mem-t SHALE_FORGEJO_ENV_PORT=14000 SHALE_ENV_LOCK_FILE="$TMP/lock" sh "$ROOT/tests/forgejo-env/forgejo-env.sh" reset >/dev/null
+LOG="$TMP/normal.log" SHALE_FORGEJO_ENV_COMPOSE="$TMP/log.sh" SHALE_ENV_LOCK_FILE="$TMP/lock" sh "$ROOT/tests/forgejo-env/forgejo-env.sh" reset >/dev/null
+if [ "$(cat "$TMP/copy.log")" = "-p shale-forgejo-mem-t -f compose.yaml down -v" ] && grep -q '^-f runner.yaml down' "$TMP/normal.log"; then r=0; else r=1; cat "$TMP/copy.log" "$TMP/normal.log"; fi; ok $r "forgejo-env.sh: reset of a copy leaves the runner of the normal stack alone"
 bad=0
 SHALE_MAIL_ENV_COMPOSE=true SHALE_MAIL_ENV_PROJECT=other-x sh "$ROOT/tests/mail-env/mail-env.sh" status >/dev/null 2>&1; [ $? -eq 2 ] || bad=1
 SHALE_MAIL_ENV_COMPOSE=true SHALE_MAIL_ENV_DATA=relative sh "$ROOT/tests/mail-env/mail-env.sh" status >/dev/null 2>&1; [ $? -eq 2 ] || bad=1
