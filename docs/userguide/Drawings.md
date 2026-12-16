@@ -55,4 +55,20 @@ cards and in the labels of its groups and arrows follow, as in Obsidian, and the
 names change; every other byte of the canvas file stays as it was. Settings → Editor → Drawings ("Convert Obsidian
 canvases … instead of asking") skips the question. "Dark drawing canvas" is in Appearance.
 
+## Diagrams of an add-on (view only)
+
+An add-on can bring a **file format** of diagrams to Shale (say, the add-on of another drawing program). Its files open in
+their own tab: the pages as tabs (or a menu when there are many), zoom with the buttons or **+**, **-** and **0**, **Page up**
+and **Page down** for the page before and after, **Layers** to show or hide a layer in this tab (the file does not change),
+and the notes of the add-on about what it could not show. **Open in …** opens the file in the program the add-on names, and
+**Reload** reads it again; Shale also reads it again by itself when it changes on disk, and keeps the page, the zoom and the
+layers you chose. Hover shows a shape's tooltip and link, a click follows the link (a page of the diagram, a web or mail
+address, a note of the vault).
+
+This tab is **view only**: Shale never writes, renames or deletes the file of a diagram from it. Without the add-on (or
+with it switched off) a file of such a format shows a note with the button that fits, and a picture such as `Name.format.png`
+stays a picture. The page is drawn by Shale itself; the add-on only reads the file.
+
+(Screenshot: not made yet.)
+
 #userguide #drawings
