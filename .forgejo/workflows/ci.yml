@@ -28,7 +28,7 @@ on:
   workflow_dispatch:
     inputs:
       env_suites:
-        description: 'The env suites to run on a manual run, space-separated (e.g. zammad::env_tests extension_env); empty keeps the normal run'
+        description: 'The env suites to run on a manual run, space-separated (e.g. zammad::env_tests extension_env forge_gitlab_env); empty keeps the normal run'
         type: string
         required: false
         default: ''
@@ -527,12 +527,13 @@ jobs:
           # and the TeX image built again from the current TeX Live, so upstream breakage shows up within a week (ADR-0020, ADR-0026); only the weekly run:
           SHALE_ENV_TESTS_TEX_REFRESH: ${{ github.event_name == 'schedule' && 'yes' || 'no' }}
           # explicit and narrower than the all_suites default of `run`: the extension (#872), UI-test and XWiki stacks are untried on the runner; scripts/land.sh runs them
-          SHALE_ENV_TESTS_SUITES: addon_caldav::env_tests mail_env tex_env forgejo_env smb_fuse_env matrix_env zammad::env_tests
+          SHALE_ENV_TESTS_SUITES: addon_caldav::env_tests mail_env tex_env forgejo_env smb_fuse_env matrix_env zammad::env_tests forge_env
           # the cargo builds (warm-up, seeding tool, Zammad helper) finish before any server stack starts: rustc was killed (SIGKILL,
           # probably out of memory) while it built next to the running stacks on the arm64 runner (#1087)
           SHALE_ENV_TESTS_BUILD_FIRST: 'yes'
           # the suites a manual run names (empty on every other run); checked below, never put into the script text
           ENV_SUITES_INPUT: ${{ github.event.inputs.env_suites }}
+          EVENT_NAME: ${{ github.event_name }}
         run: |
           # An empty SHALE_ENV_TESTS_SUITES would run no suite at all, so it is exported only when the input is set.
           # The words are suite names: letters, digits, `_` and `:`.
@@ -545,6 +546,12 @@ jobs:
             SHALE_ENV_TESTS_SUITES=$ENV_SUITES_INPUT
             export SHALE_ENV_TESTS_SUITES
             echo "Suites of this manual run: $SHALE_ENV_TESTS_SUITES"
+          fi
+          # only the weekly run also runs the contract cases of the forge add-on against GitLab CE (FRG-220: about 5 GB of memory and minutes to start, so no tag and no
+          # change names it; a manual run can, by `env_suites`)
+          if [ "$EVENT_NAME" = schedule ] && [ -z "$ENV_SUITES_INPUT" ]; then
+            SHALE_ENV_TESTS_SUITES="$SHALE_ENV_TESTS_SUITES forge_gitlab_env"
+            export SHALE_ENV_TESTS_SUITES
           fi
           # Tags (release and check) take TeX Live from the homelab mirror next to the runner, as the public
           # CTAN mirror answers the runner with 403 (#424); the address is the repository variable

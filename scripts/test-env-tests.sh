@@ -189,7 +189,7 @@ suites_case() {
     FAILED=1
   fi
 }
-ALL="addon_caldav::env_tests mail_env tex_env forgejo_env smb_fuse_env extension_env matrix_env zammad::env_tests dms::env_tests xwiki_env ui_env"
+ALL="addon_caldav::env_tests mail_env tex_env forgejo_env smb_fuse_env extension_env matrix_env zammad::env_tests dms::env_tests xwiki_env forge_env ui_env"
 suites_case "CalDAV code" "addon_caldav::env_tests" src/calendar/ui.rs
 suites_case "CalDAV environment" "addon_caldav::env_tests" tests/caldav-env/caldav-env.sh
 suites_case "the CalDAV add-on, its host-side suite and its helper crate" "addon_caldav::env_tests" src/addon_caldav/env_tests/store.rs
@@ -209,7 +209,7 @@ suites_case "the publish of a vault" "forgejo_env" src/site_export/publish/env_t
 suites_case "the LFS code of git sync" "forgejo_env" src/git/lfs.rs
 suites_case "other git sync code needs none" "" src/git/detect.rs
 suites_case "CalDAV and TeX together, in a fixed order" "addon_caldav::env_tests tex_env" src/pdf/tex/a.rs src/calendar/b.rs
-suites_case "CalDAV, mail, TeX, Forgejo, Samba, the extension, Matrix, Zammad, Paperless, XWiki and the UI tests together" "$ALL" src/calendar/b.rs src/mail/c.rs tests/tex-env/d src/gitsync/wizard/e.rs tests/smb-env/f extension/h.js tests/ui-env/i crates/shale-addon-matrix/src/g.rs src/addon_zammad/h.rs src/addon_xwiki/i.rs src/dms/j.rs
+suites_case "CalDAV, mail, TeX, Forgejo, Samba, the extension, Matrix, Zammad, Paperless, XWiki and the UI tests together" "$ALL" src/calendar/b.rs src/mail/c.rs tests/tex-env/d src/gitsync/wizard/e.rs tests/smb-env/f extension/h.js tests/ui-env/i crates/shale-addon-matrix/src/g.rs src/addon_zammad/h.rs src/addon_xwiki/i.rs src/dms/j.rs crates/shale-addon-forge/src/k.rs
 suites_case "the Zammad add-on, its host-side suite and its helper crate" "zammad::env_tests" src/addon_zammad/env_tests.rs
 suites_case "the layout merge of the host" "zammad::env_tests" src/addons/layout_note/write.rs
 suites_case "the Zammad helper crate" "zammad::env_tests" crates/shale-addon-zammad/src/sync.rs
@@ -223,6 +223,13 @@ suites_case "the move of the XWiki export" "zammad::env_tests xwiki_env" src/add
 suites_case "the XWiki env suite" "xwiki_env" src/xwiki_env_tests/export.rs
 suites_case "the XWiki env recorder" "xwiki_env" src/xwiki_env_tests/recorder.rs
 suites_case "the XWiki environment" "xwiki_env" tests/xwiki-env/xwiki-env.sh
+suites_case "the forge add-on crate" "forge_env" crates/shale-addon-forge/src/engine.rs
+suites_case "the contract cases of the forge add-on" "forge_env" crates/shale-addon-forge/tests/env.rs
+suites_case "the host's seam of the forge add-on" "forge_env" src/extension/forge.rs
+suites_case "the forge environment" "forge_env" tests/forge-env/forge-env.sh
+suites_case "the seeder of the forge environment" "forge_env" tests/forge-env/seed_forge.py
+suites_case "the live test needs no suite (it is in none, FRG-223) but its crate does" "forge_env" crates/shale-addon-forge/tests/github_live.rs
+suites_case "a change never names the GitLab suite, the weekly run does (FRG-220)" "forge_env" tests/forge-env/compose.yaml crates/shale-addon-forge/src/sync.rs
 suites_case "Zammad and XWiki together, in a fixed order" "zammad::env_tests xwiki_env" tests/xwiki-env/compose.yaml src/addon_zammad/a.rs
 suites_case "mail, the Matrix client and Zammad together, in a fixed order" "mail_env matrix_env zammad::env_tests" src/addon_zammad/a.rs crates/shale-addon-matrix/src/b.rs src/mail/c.rs
 suites_case "the SMB storage checks" "smb_fuse_env" src/netshare_env_tests.rs
@@ -341,7 +348,7 @@ case "$*" in *matrix_env*) echo "env_file=${SHALE_MATRIX_TEST_ENV_FILE:-} config
 case "$*" in *matrix_env*) echo "state=${SHALE_MATRIX_TEST_STATE_DIR:-} manifest=${SHALE_MATRIX_TEST_SEED_MANIFEST:-} recovery=${SHALE_MATRIX_TEST_ALICE_RECOVERY_KEY_FILE:-}" >> "$SCENARIO/matrix-tenant" ;; esac
 echo 'test result: ok. 3 passed; 0 failed; 0 ignored'
 CARGO
-for name in caldav mail tex forgejo smb ui zammad paperless xwiki; do
+for name in caldav mail tex forgejo smb ui zammad paperless xwiki forge; do
   cat > "$TMP/runbin/$name-env.sh" <<'ENVSH'
 #!/bin/sh
 echo "$(basename "$0" -env.sh) $*" >> "$SCENARIO/calls"
@@ -367,7 +374,7 @@ run_case() {
   : > "$SCENARIO/calls"
   OUT=$(env -u SHALE_ENV_TESTS_SUITES "$@" PATH="$TMP/runbin:$PATH" SCENARIO="$SCENARIO" \
     SHALE_CALDAV_ENV_SH="$TMP/runbin/caldav-env.sh" SHALE_MAIL_ENV_SH="$TMP/runbin/mail-env.sh" \
-    SHALE_TEX_ENV_SH="$TMP/runbin/tex-env.sh" SHALE_FORGEJO_ENV_SH="$TMP/runbin/forgejo-env.sh" SHALE_SMB_ENV_SH="$TMP/runbin/smb-env.sh" SHALE_UI_ENV_SH="$TMP/runbin/ui-env.sh" SHALE_ZAMMAD_ENV_SH="$TMP/runbin/zammad-env.sh" SHALE_PAPERLESS_ENV_SH="$TMP/runbin/paperless-env.sh" SHALE_XWIKI_ENV_SH="$TMP/runbin/xwiki-env.sh" SHALE_TEX_FAILED_LOGS="$SCENARIO/failed" \
+    SHALE_TEX_ENV_SH="$TMP/runbin/tex-env.sh" SHALE_FORGEJO_ENV_SH="$TMP/runbin/forgejo-env.sh" SHALE_SMB_ENV_SH="$TMP/runbin/smb-env.sh" SHALE_UI_ENV_SH="$TMP/runbin/ui-env.sh" SHALE_ZAMMAD_ENV_SH="$TMP/runbin/zammad-env.sh" SHALE_FORGE_ENV_SH="$TMP/runbin/forge-env.sh" SHALE_PAPERLESS_ENV_SH="$TMP/runbin/paperless-env.sh" SHALE_XWIKI_ENV_SH="$TMP/runbin/xwiki-env.sh" SHALE_TEX_FAILED_LOGS="$SCENARIO/failed" \
     sh "$SCRIPT" run podman 2>&1)
   code=$?
   # the helpers and the suites run at the same time (#448): the calls are compared as a set, the order is tested below
@@ -412,6 +419,17 @@ run_case "an XWiki list starts only the XWiki stack, no image (DEV-100)" \
   "$WARM,$XW_DOWN,$XW_UP,$XW_RUN,$XW_DOWN" "SHALE_ENV_TESTS_SUITES=xwiki_env"
 run_case "a Zammad list starts only the Zammad stack, no image (ZAM-088)" \
   "$WARM,$ZAM_BUILD,$ZAM_DOWN,$ZAM_UP,$ZAM_RUN,$ZAM_DOWN" "SHALE_ENV_TESTS_SUITES=zammad::env_tests"
+FG_UP="forge up forgejo lts gitea"
+FG_RUN="cargo test --locked -- --ignored forge_env --test-threads=1"
+FG_DOWN="forge reset"
+GL_UP="forge up gitlab"
+GL_RUN="cargo test --locked -- --ignored forge_gitlab_env --test-threads=1"
+run_case "a forge list starts the three small forges, builds no helper (the cases run it in process), no image (FRG-220)" \
+  "$WARM,$FG_DOWN,$FG_UP,$FG_RUN,$FG_DOWN" "SHALE_ENV_TESTS_SUITES=forge_env"
+run_case "the GitLab suite starts GitLab alone, and only when it is named (FRG-220)" \
+  "$WARM,$FG_DOWN,$GL_UP,$GL_RUN,$FG_DOWN" "SHALE_ENV_TESTS_SUITES=forge_gitlab_env"
+run_case "both forge suites share one start of the stack that names all four forges, one reset at each end (FRG-220)" \
+  "$WARM,$FG_DOWN,forge up forgejo lts gitea gitlab,$FG_RUN,$GL_RUN,$FG_DOWN" "SHALE_ENV_TESTS_SUITES=forge_env forge_gitlab_env"
 run_case "a Matrix list starts no stack and no image, builds the seeding tool, and builds and runs it like the others (CHAT-240)" \
   "$WARM,$SEED_BUILD,$MATRIX_HELPER,$MATRIX_RUN" "SHALE_ENV_TESTS_SUITES=matrix_env"
 # the seeding tool reads the files the run sourced, not its default under ~/.config (CHAT-240, #975); HOME is a test folder
@@ -541,11 +559,14 @@ run_case "an extension list runs the environment's setup and its tests, and neit
   "ext setup,ext test" "SHALE_ENV_TESTS_SUITES=extension_env"
 run_case "the extension suite runs beside another one and the warm-up is for the other" \
   "$WARM,$MAIL_DOWN,$MAIL_UP,$MAIL_RUN,$MAIL_DOWN,ext setup,ext test" "SHALE_ENV_TESTS_SUITES=mail_env extension_env"
-run_case "unset runs every suite of the one list: the four stacks, Zammad, Paperless, XWiki, the image, the extension and Matrix (#880)" \
-  "$WARM,$SEED_BUILD,$MATRIX_HELPER,$ZAM_BUILD,$CAL_BUILD,caldav reset,mail reset,$FJ_DOWN,$SMB_DOWN,$CAL_UP,$MAIL_UP,$FJ_UP,$SMB_UP,tex build,$CAL_RUN,$MAIL_RUN,$FJ_RUN,$SMB_RUN,$TEX_RUN,$MATRIX_RUN,$CAL_DOWN,$MAIL_DOWN,$FJ_DOWN,$SMB_DOWN,ext setup,ext test,ui down,ui down,ui image,cargo test --locked -- --ignored ui_env --test-threads=1,$ZAM_RUN,$ZAM_DOWN,$ZAM_DOWN,$ZAM_UP,$PAP_RUN,$PAP_DOWN,$PAP_DOWN,$PAP_UP,$XW_RUN,$XW_DOWN,$XW_DOWN,$XW_UP"
+run_case "unset runs every suite of the one list: the four stacks, Zammad, Paperless, XWiki, the forges, the image, the extension and Matrix, but not GitLab (#880, FRG-220)" \
+  "$WARM,$SEED_BUILD,$MATRIX_HELPER,$ZAM_BUILD,$CAL_BUILD,caldav reset,mail reset,$FJ_DOWN,$SMB_DOWN,$CAL_UP,$MAIL_UP,$FJ_UP,$SMB_UP,tex build,$CAL_RUN,$MAIL_RUN,$FJ_RUN,$SMB_RUN,$TEX_RUN,$MATRIX_RUN,$CAL_DOWN,$MAIL_DOWN,$FJ_DOWN,$SMB_DOWN,ext setup,ext test,ui down,ui down,ui image,cargo test --locked -- --ignored ui_env --test-threads=1,$ZAM_RUN,$ZAM_DOWN,$ZAM_DOWN,$ZAM_UP,$PAP_RUN,$PAP_DOWN,$PAP_DOWN,$PAP_UP,$XW_RUN,$XW_DOWN,$XW_DOWN,$XW_UP,$FG_UP,$FG_RUN,$FG_DOWN,$FG_DOWN"
 # spec: DEV-011 (#880): `suites` for a change of the CI files and the default of `run` come from ONE list, and every suite the
 # `case` of `run` knows is in it (a suite added to `run` and forgotten in the list would not run when the CI files change)
 known=$(awk '/^  run\)/ {r=1} r && /for suite in \$suites; do/ {f=1} f && /^ +[a-z_:]+\) need_[a-z]+=yes/ {n=$1; sub(/\)$/, "", n); print n} f && /^    done/ {exit}' "$SCRIPT")
+# `forge_gitlab_env` is a suite `run` knows and is in no list a change or the default names: only the weekly run and a person name it (FRG-220)
+if printf '%s\n' "$known" | grep -qx forge_gitlab_env; then echo "ok - dev_011: run knows the weekly GitLab suite"; else echo "not ok - dev_011: run does not know forge_gitlab_env"; FAILED=1; fi
+known=$(printf '%s\n' $known | grep -vx forge_gitlab_env)
 git -C "$REPO" reset -q --hard "$BASE"
 mkdir -p "$REPO/.forgejo/workflows"
 echo "# x" >> "$REPO/.forgejo/workflows/ci.yml"
@@ -570,6 +591,14 @@ else
   echo "not ok - dev_011: the tag CI's list in ci.yml ('$ci_list') names unknown suites:$ci_bad"
   FAILED=1
 fi
+# spec: FRG-220: the tag CI runs the three small forges (forge_env), and only the weekly run adds GitLab CE
+CI_YML="$(dirname "$SCRIPT")/../workflows/ci.yml"
+if printf '%s\n' "$ci_list" | grep -qw forge_env && ! printf '%s\n' "$ci_list" | grep -qw forge_gitlab_env && grep -q 'if \[ "\$EVENT_NAME" = schedule \] && \[ -z "\$ENV_SUITES_INPUT" \]' "$CI_YML" && grep -q 'SHALE_ENV_TESTS_SUITES="\$SHALE_ENV_TESTS_SUITES forge_gitlab_env"' "$CI_YML"; then
+  echo "ok - frg_220: the tag CI names forge_env, and forge_gitlab_env only on the weekly run"
+else
+  echo "not ok - frg_220: ci.yml must name forge_env in its tag list and forge_gitlab_env only for the schedule"
+  FAILED=1
+fi
 # a failing extension test fails the suite, a run with no passed test too
 mkdir -p "$TMP/x1"
 OUT=$(SCENARIO="$TMP/x1" FAKE_EXT_FAIL=1 sh "$SCRIPT" ext-suite 2>&1); CODE=$?
@@ -587,7 +616,7 @@ run_fails() {
   : > "$SCENARIO/calls"
   OUT=$(env -u SHALE_ENV_TESTS_SUITES "$@" PATH="$TMP/runbin:$PATH" SCENARIO="$SCENARIO" \
     SHALE_CALDAV_ENV_SH="$TMP/runbin/caldav-env.sh" SHALE_MAIL_ENV_SH="$TMP/runbin/mail-env.sh" \
-    SHALE_TEX_ENV_SH="$TMP/runbin/tex-env.sh" SHALE_FORGEJO_ENV_SH="$TMP/runbin/forgejo-env.sh" SHALE_SMB_ENV_SH="$TMP/runbin/smb-env.sh" SHALE_UI_ENV_SH="$TMP/runbin/ui-env.sh" SHALE_ZAMMAD_ENV_SH="$TMP/runbin/zammad-env.sh" SHALE_PAPERLESS_ENV_SH="$TMP/runbin/paperless-env.sh" SHALE_XWIKI_ENV_SH="$TMP/runbin/xwiki-env.sh" SHALE_TEX_FAILED_LOGS="$SCENARIO/failed" \
+    SHALE_TEX_ENV_SH="$TMP/runbin/tex-env.sh" SHALE_FORGEJO_ENV_SH="$TMP/runbin/forgejo-env.sh" SHALE_SMB_ENV_SH="$TMP/runbin/smb-env.sh" SHALE_UI_ENV_SH="$TMP/runbin/ui-env.sh" SHALE_ZAMMAD_ENV_SH="$TMP/runbin/zammad-env.sh" SHALE_FORGE_ENV_SH="$TMP/runbin/forge-env.sh" SHALE_PAPERLESS_ENV_SH="$TMP/runbin/paperless-env.sh" SHALE_XWIKI_ENV_SH="$TMP/runbin/xwiki-env.sh" SHALE_TEX_FAILED_LOGS="$SCENARIO/failed" \
     sh "$SCRIPT" run podman 2>&1)
   code=$?
   if [ "$code" = 1 ] && [ ! -s "$SCENARIO/calls" ] && printf '%s' "$OUT" | grep -Fq -- "$needle"; then
@@ -612,7 +641,7 @@ mkdir -p "$SCENARIO"
 : > "$SCENARIO/calls"
 OUT=$(env -u SHALE_ENV_TESTS_SUITES SHALE_ENV_TESTS_SUITES=mail_env PATH="$TMP/runbin:$PATH" SCENARIO="$SCENARIO" \
   SHALE_CALDAV_ENV_SH="$TMP/runbin/caldav-env.sh" SHALE_MAIL_ENV_SH="$TMP/runbin/mail-env.sh" \
-  SHALE_TEX_ENV_SH="$TMP/runbin/tex-env.sh" SHALE_FORGEJO_ENV_SH="$TMP/runbin/forgejo-env.sh" SHALE_SMB_ENV_SH="$TMP/runbin/smb-env.sh" SHALE_UI_ENV_SH="$TMP/runbin/ui-env.sh" SHALE_ZAMMAD_ENV_SH="$TMP/runbin/zammad-env.sh" SHALE_PAPERLESS_ENV_SH="$TMP/runbin/paperless-env.sh" SHALE_XWIKI_ENV_SH="$TMP/runbin/xwiki-env.sh" SHALE_TEX_FAILED_LOGS="$SCENARIO/failed" \
+  SHALE_TEX_ENV_SH="$TMP/runbin/tex-env.sh" SHALE_FORGEJO_ENV_SH="$TMP/runbin/forgejo-env.sh" SHALE_SMB_ENV_SH="$TMP/runbin/smb-env.sh" SHALE_UI_ENV_SH="$TMP/runbin/ui-env.sh" SHALE_ZAMMAD_ENV_SH="$TMP/runbin/zammad-env.sh" SHALE_FORGE_ENV_SH="$TMP/runbin/forge-env.sh" SHALE_PAPERLESS_ENV_SH="$TMP/runbin/paperless-env.sh" SHALE_XWIKI_ENV_SH="$TMP/runbin/xwiki-env.sh" SHALE_TEX_FAILED_LOGS="$SCENARIO/failed" \
   sh "$SCRIPT" run podman 2>&1)
 code=$?
 if [ "$code" = 1 ] && [ "$(paste -sd, "$SCENARIO/calls")" = "mail reset,mail up,mail status,mail reset" ]; then
@@ -654,7 +683,7 @@ if [ "$suite" = "${FAKE_FAIL:-}" ]; then echo 'test result: FAILED. 0 passed; 1 
 if [ "$suite" = "${FAKE_NONE:-}" ]; then echo 'test result: ok. 0 passed; 0 failed; 0 ignored'; exit 0; fi
 echo 'test result: ok. 3 passed; 0 failed; 0 ignored'
 CARGO
-for name in caldav mail tex forgejo smb ui zammad paperless xwiki; do
+for name in caldav mail tex forgejo smb ui zammad paperless xwiki forge; do
   cat > "$TMP/pbin/$name-env.sh" <<'ENVSH'
 #!/bin/sh
 n=$(basename "$0" -env.sh)
@@ -679,7 +708,7 @@ par_run() {
   t0=$(date +%s%N)
   OUT=$(env -u SHALE_ENV_TESTS_SUITES SHALE_ENV_TESTS_SUITES="addon_caldav::env_tests mail_env tex_env forgejo_env smb_fuse_env matrix_env zammad::env_tests" "$@" PATH="$TMP/pbin:$PATH" SCENARIO="$SCENARIO" \
     SHALE_CALDAV_ENV_SH="$TMP/pbin/caldav-env.sh" SHALE_MAIL_ENV_SH="$TMP/pbin/mail-env.sh" \
-    SHALE_TEX_ENV_SH="$TMP/pbin/tex-env.sh" SHALE_FORGEJO_ENV_SH="$TMP/pbin/forgejo-env.sh" SHALE_SMB_ENV_SH="$TMP/pbin/smb-env.sh" SHALE_ZAMMAD_ENV_SH="$TMP/pbin/zammad-env.sh" SHALE_PAPERLESS_ENV_SH="$TMP/pbin/paperless-env.sh" SHALE_XWIKI_ENV_SH="$TMP/pbin/xwiki-env.sh" SHALE_TEX_FAILED_LOGS="$SCENARIO/failed" \
+    SHALE_TEX_ENV_SH="$TMP/pbin/tex-env.sh" SHALE_FORGEJO_ENV_SH="$TMP/pbin/forgejo-env.sh" SHALE_SMB_ENV_SH="$TMP/pbin/smb-env.sh" SHALE_ZAMMAD_ENV_SH="$TMP/pbin/zammad-env.sh" SHALE_FORGE_ENV_SH="$TMP/pbin/forge-env.sh" SHALE_PAPERLESS_ENV_SH="$TMP/pbin/paperless-env.sh" SHALE_XWIKI_ENV_SH="$TMP/pbin/xwiki-env.sh" SHALE_TEX_FAILED_LOGS="$SCENARIO/failed" \
     sh "$SCRIPT" run podman 2>&1)
   CODE=$?
   t1=$(date +%s%N)
