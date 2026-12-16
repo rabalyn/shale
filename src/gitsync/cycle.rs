@@ -4,7 +4,8 @@
 //! commit, the history, the ignore rules, LFS, the purge's rollback and adoption) and is the add-on's part:
 //! the core never calls it.
 
-use super::conflict_file::{self, Failed, Made, Wanted};
+use super::conflict_file::{self, Failed, Made, Recheck, Wanted};
+use super::copy_undo;
 use super::interrupted;
 use super::own_merge;
 use crate::git::incoming::Saved;
@@ -350,8 +351,7 @@ fn integrate(git: &Git, vault: &Path, opts: &Options, ident: &[String], heads: H
         }
         let m = tracing::info_span!("flow.git_sync.merge", peer = "git").in_scope(|| git.run(vault, &all))?;
         if !m.ok {
-            let in_merge = vault.join(git.ok(vault, args!["rev-parse", "--git-path", "MERGE_HEAD"])?.text()).exists();
-            if !in_merge {
+            if !merge_going(git, vault)? {
                 // refused before touching anything (e.g. a changed file it would overwrite)
                 interrupted::end(git, vault)?;
                 return Err(format!("git merge: {}", m.stderr));
@@ -368,7 +368,9 @@ fn integrate(git: &Git, vault: &Path, opts: &Options, ident: &[String], heads: H
         // SYNC-120: a merge the sync made never deletes a file of the others that the person never had here
         let foreign = foreign_deletions(git, vault, l, theirs, &new)?;
         if !foreign.is_empty() {
-            git.ok(vault, args!["reset", "--keep", "--quiet", l])?;
+            // the conflict copies of the merge commit stay on the disk (`copy_undo::undo_commit`, #1432): a bare `reset --keep` deletes them, an edit kept nowhere else too
+            copy_undo::undo_commit(git, vault, ident, l, theirs, &new)
+                .map_err(|e| format!("the merge would have deleted {} file(s) of the others that were never here (for example “{}”), but it could not be undone: {e}; nothing was pushed", foreign.len(), foreign[0]))?;
             // an ignored file of this device that the merge had replaced is back under its own name
             git::incoming::restore_kept(vault, &kept_pairs)?;
             return Err(format!("the merge would have deleted {} file(s) of the others that were never here (for example “{}”); it was undone and nothing was pushed", foreign.len(), foreign[0]));
@@ -386,15 +388,39 @@ fn integrate(git: &Git, vault: &Path, opts: &Options, ident: &[String], heads: H
     Ok(())
 }
 
+/// Is a merge going in the vault (`MERGE_HEAD` is there)?
+fn merge_going(git: &Git, vault: &Path) -> Result<bool, String> {
+    Ok(vault.join(git.ok(vault, args!["rev-parse", "--git-path", "MERGE_HEAD"])?.text()).exists())
+}
+
+/// The message of a merge that is left going, and not undone, for the next sync (`interrupted::recover`).
+fn left_going(message: &str, why: &str) -> String {
+    format!("{message} (the merge was NOT undone: {why}; the next sync keeps your texts as copies first and then undoes the merge)")
+}
+
 /// The merge went wrong while its conflicts were settled (`resolve` failed). SYNC-123: the undo is checked, and the message says what is true. #1432: when a
 /// conflicted file holds a text that is kept nowhere else (`Failed::unkept`, found by `resolve` by looking at every file: tries used up, a copy that could not be
 /// written, a file saved after it was settled or before its turn), `git merge --abort` would put the commit's text over it, so nothing is undone, and the note of
 /// the merge stays: the next sync finds the merge going (`interrupted::recover`), keeps that text as a copy first (`incoming::save_edits`, SYNC-124) and then
-/// resets the tree.
+/// resets the tree. **A text that was kept as a conflict copy is safe only if the copy survives the abort**, and `git merge --abort` deletes a file that is in the index
+/// and not in `HEAD`, which `git add` made every copy of this run: so, while the merge is still going (`MERGE_HEAD`; if the commit went through, the index is not touched and the
+/// abort says that there is nothing to undo), **(1)** every copy made in this run is taken out of the index, **(2)** it is shown that none is in the index or in `HEAD` and each is a
+/// plain file (`copy_undo::keep_out_of_abort`), and **(3)** `first_unkept` looks at the files once more, as the last thing before the abort. If any of this cannot be shown, or a git
+/// call fails, there is no abort, the note stays and the message says so, as for an edit kept nowhere else. After a successful undo the copies are untracked files (the report
+/// names them, `Made::kept`); the next sync commits them.
 fn undo_failed_merge(git: &Git, vault: &Path, e: Failed) -> String {
-    let message = e.message;
-    if let Some(path) = e.unkept {
-        return format!("{message} (the merge was NOT undone: “{path}” holds a text that is kept nowhere else and the undo would replace it; the next sync keeps that text as a copy first and then undoes the merge)");
+    let Failed { message, unkept, copies, reused, recheck } = e;
+    if let Some(path) = unkept {
+        return left_going(&message, &format!("“{path}” holds a text that is kept nowhere else and the undo would replace it"));
+    }
+    match merge_going(git, vault) {
+        Ok(false) => {}
+        Ok(true) => {
+            if let Err(why) = prepare_abort(git, vault, &copies, &reused, &recheck) {
+                return left_going(&message, &why);
+            }
+        }
+        Err(why) => return left_going(&message, &format!("git could not say whether a merge is going: {why}")),
     }
     match git.run(vault, args!["merge", "--abort"]) {
         Ok(o) if o.ok => {
@@ -406,17 +432,30 @@ fn undo_failed_merge(git: &Git, vault: &Path, e: Failed) -> String {
     }
 }
 
+/// What must be true right before `git merge --abort`: the copies of this run are out of the index and shown safe (`copy_undo::keep_out_of_abort`), and then, as the last thing,
+/// no conflicted file holds a text kept nowhere else (`Recheck::first_unkept`). The error is the reason, in words.
+fn prepare_abort(git: &Git, vault: &Path, copies: &[PathBuf], reused: &[PathBuf], recheck: &Recheck) -> Result<(), String> {
+    copy_undo::keep_out_of_abort(git, vault, copies, reused)?;
+    match recheck.first_unkept() {
+        Some(path) => Err(format!("“{path}” holds a text that is kept nowhere else and the undo would replace it")),
+        None => Ok(()),
+    }
+}
+
 /// Resolve every conflicted path without markers (SYNC-008…SYNC-010) and commit the merge. The files are settled one by one by `conflict_file::settle`
 /// (#1432). When anything fails (a git call, a link, a write, the `git add`, the commit), every conflicted file is looked at once, right before the caller undoes the
 /// merge (`conflict_file::first_unkept`): `Failed::unkept` names the first one that holds a text kept nowhere else, and then the caller must not undo the merge.
+/// A copy that keeps an edit is `git add`ed, and `git merge --abort` deletes such a file: `Failed::copies` (every copy made in this run) and `Failed::reused` are what the
+/// caller takes out of the index, and shows safe, before the abort (`undo_failed_merge`, `copy_undo`); `Failed::recheck` is the look it takes after that, as its last step.
 /// If the commit itself went through and only a later step failed, `MERGE_HEAD` is gone: the undo then fails ("there is no merge to abort") and says so, and the
 /// next sync finds the note stale and removes it; nothing is replaced. The few microseconds between the look and the undo stay open (see `first_unkept`).
 pub(super) fn resolve(git: &Git, vault: &Path, opts: &Options, ident: &[String], report: &mut Report, seen: &BTreeMap<String, Option<u64>>) -> Result<(), Failed> {
-    let mut made = Made { vault, opts, add: vec![], taken: vec![], safe: BTreeMap::new(), report };
+    let mut made = Made { vault, opts, add: vec![], taken: vec![], reused: vec![], conflicted: seen, safe: BTreeMap::new(), report };
     let mut unmerged: Vec<String> = vec![];
     match settle_all(git, vault, ident, &mut made, seen, &mut unmerged) {
         Ok(()) => Ok(()),
-        Err(message) => Err(Failed { message, unkept: conflict_file::first_unkept(&made, seen, &unmerged) }),
+        // (`unkept` is the first look; the undo looks again, as its last step, after the copies are out of the index: `Failed::recheck`)
+        Err(message) => Err(Failed { message, unkept: conflict_file::first_unkept(&made, seen, &unmerged), copies: made.taken.clone(), reused: made.reused.clone(), recheck: Recheck::of(&made, seen, &unmerged) }),
     }
 }
 

@@ -8,6 +8,7 @@ use std::path::Path;
 
 pub mod action;
 mod conflict_file;
+mod copy_undo;
 mod cycle;
 mod interrupted;
 pub mod movein;
@@ -41,6 +42,8 @@ mod moveout_tests;
 mod before_tests;
 #[cfg(all(test, unix))]
 mod conflict_file_tests;
+#[cfg(all(test, unix))]
+mod copy_undo_tests;
 #[cfg(test)]
 mod cycle_tests;
 #[cfg(test)]
