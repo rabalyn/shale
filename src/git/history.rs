@@ -687,7 +687,9 @@ pub fn versions(repo: &Repo, path: &Path, limit: usize) -> Result<Vec<Version>, 
             name
         };
         let lines = line_count(added).zip(line_count(removed));
-        list.push(Version { commit, time, meta: parse_message(&message), path: names::path_of(at)?, lines, binary: lines.is_none() });
+        // a name that this system cannot hold (not UTF-8 on Windows) names no file that could be read here: that version is left out, the others are listed
+        let Ok(path) = names::path_of(at) else { continue };
+        list.push(Version { commit, time, meta: parse_message(&message), path, lines, binary: lines.is_none() });
     }
     Ok(list)
 }

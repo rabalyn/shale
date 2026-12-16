@@ -68,7 +68,7 @@ fn sync_144_a_request_with_such_a_name_and_a_normal_one_snapshots_both_and_the_v
     let first = committed(h.snap(&repo, Reason::Save, &[odd.clone(), plain]));
     assert_eq!(in_head(&repo), [b"Plain.md".to_vec(), CAFE.to_vec()], "both are in the commit");
     put(&h.vault, CAFE, "one\ntwo\n");
-    let second = committed(h.snap(&repo, Reason::Save, &[odd.clone()]));
+    let second = committed(h.snap(&repo, Reason::Save, std::slice::from_ref(&odd)));
 
     // the break: in `versions` read the numstat names as lossy text again (`names::path_of(at)` replaced by `PathBuf::from(String::from_utf8_lossy(at))`): the path of a version is a name that exists nowhere
     let list = versions(&repo, &odd, 10).unwrap();
@@ -92,8 +92,8 @@ fn sync_144_a_file_called_with_the_replacement_character_is_another_file_for_the
     put(&h.vault, ALIKE.as_bytes(), "alike\n");
     let repo = h.repo();
     // the break: in `plan` give `git add` the lossy text of the name again (see the first test): the snapshot of `odd` takes the text of `alike`, and `odd` is never in the history
-    let first = committed(h.snap(&repo, Reason::Save, &[odd.clone()]));
-    let second = committed(h.snap(&repo, Reason::Save, &[alike.clone()]));
+    let first = committed(h.snap(&repo, Reason::Save, std::slice::from_ref(&odd)));
+    let second = committed(h.snap(&repo, Reason::Save, std::slice::from_ref(&alike)));
     assert_eq!(in_head(&repo), [CAFE.to_vec(), ALIKE.as_bytes().to_vec()]);
     assert_eq!(content_at(&repo, &first, &odd).unwrap(), b"odd\n");
     assert_eq!(content_at(&repo, &second, &odd).unwrap(), b"odd\n");
@@ -139,11 +139,11 @@ fn sync_144_a_rename_from_and_to_such_names_is_followed_by_the_versions() {
     let (start, mid, end) = (PathBuf::from("Start.md"), bad(b"mid\xe9.md"), bad(b"end\xe8.md"));
     put(&h.vault, b"Start.md", "one\ntwo\nthree\n");
     let repo = h.repo();
-    let v1 = committed(h.snap(&repo, Reason::Save, &[start.clone()]));
+    let v1 = committed(h.snap(&repo, Reason::Save, std::slice::from_ref(&start)));
     fs::rename(h.vault.join(&start), h.vault.join(&mid)).unwrap();
     let v2 = committed(h.snap(&repo, Reason::Rename, &[start.clone(), mid.clone()]));
     put(&h.vault, b"mid\xe9.md", "one\ntwo\nthree\nfour\n");
-    let v3 = committed(h.snap(&repo, Reason::Save, &[mid.clone()]));
+    let v3 = committed(h.snap(&repo, Reason::Save, std::slice::from_ref(&mid)));
     fs::rename(h.vault.join(&mid), h.vault.join(&end)).unwrap();
     let v4 = committed(h.snap(&repo, Reason::Rename, &[mid.clone(), end.clone()]));
 
@@ -170,9 +170,9 @@ fn sync_144_deleted_such_files_are_listed_under_their_bytes_and_a_look_alike_on_
     fs::remove_file(h.vault.join(&x)).unwrap();
     // the break: in `plan` look the gone path up under the lossy text again (`names::arg(p)` replaced by `rel_to_string(p)` in the `ls-files` of a gone path, or `names::bytes_of(p)` by `rel_to_string(p).as_bytes()`):
     // git knows no such file, and the deletion is never snapshotted
-    committed(h.snap(&repo, Reason::Delete, &[x.clone()]));
+    committed(h.snap(&repo, Reason::Delete, std::slice::from_ref(&x)));
     fs::remove_file(h.vault.join(&y)).unwrap();
-    committed(h.snap(&repo, Reason::Delete, &[y.clone()]));
+    committed(h.snap(&repo, Reason::Delete, std::slice::from_ref(&y)));
 
     // the break: in `deleted` make the paths of lossy text again (`names::path_of(gone)` replaced by `PathBuf::from(String::from_utf8_lossy(gone))`): both names are `x\u{FFFD}.md`, which is there, so neither is listed
     let list = deleted(&repo, 10).unwrap();
@@ -189,10 +189,10 @@ fn sync_144_a_text_file_with_such_a_name_that_the_history_knows_is_taken_by_a_re
     let t = bad(b"t\xe9.txt");
     put(&h.vault, b"t\xe9.txt", "one\n");
     let repo = h.repo();
-    committed(h.snap(&repo, Reason::Save, &[t.clone()]));
+    committed(h.snap(&repo, Reason::Save, std::slice::from_ref(&t)));
     put(&h.vault, b"t\xe9.txt", "two\n");
     // the break: in `text_wanted` ask `ls-files` for the lossy text again (`names::arg(p)` replaced by `rel_to_string(p)`): the history does not know the file, and a snapshot that is no save leaves it out
-    committed(h.snap(&repo, Reason::Rename, &[t.clone()]));
+    committed(h.snap(&repo, Reason::Rename, std::slice::from_ref(&t)));
     assert_eq!(content_at(&repo, "HEAD", &t).unwrap(), b"two\n");
 }
 
