@@ -79,10 +79,6 @@ fn destination(text: &str, target_range: &Range<usize>) -> Option<Range<usize>> 
 struct Edit {
     range: Range<usize>,
     text: String,
-    /// for an `<img>` tag: the warning that goes with it, given when the tag is changed (DOCX-027)
-    warning: Option<String>,
-    /// an `<img>` tag: its place in a raw HTML block matters
-    tag: bool,
 }
 
 /// `s` as plain text of a Markdown line: every ASCII punctuation character is escaped (also `|`, so that it holds in a table cell),
@@ -135,7 +131,9 @@ fn tag_text(vault: &Vault, rel: &Path, tag: &crate::markdown::ImgTag, nested: bo
         return (escaped(&alt), Some("A picture written as a data: address is not in the Word file; only its alt text is".to_string()));
     }
     if lower.starts_with("http://") || lower.starts_with("https://") || lower.starts_with("//") {
+        // the filter keeps a link to `http`, `https`, `mailto` and `tel` only: an address without a scheme is written with one
         let address = crate::html_markdown::decode_entities(src);
+        let address = if address.starts_with("//") { format!("https:{address}") } else { address };
         let words = escaped(if alt.is_empty() { &address } else { &alt });
         return (if nested { words } else { format!("[{words}]({})", link_address(&address)) }, None);
     }
@@ -167,7 +165,7 @@ fn picture_edits(vault: &Vault, rel: &Path, text: &str, body: usize, formula: &d
         match fate(vault, rel, &link.target, wiki, formula) {
             Fate::Leave => {}
             Fate::Write(path) => {
-                edits.extend(destination(text, &link.target_range).map(|range| Edit { range, text: path, warning: None, tag: false }));
+                edits.extend(destination(text, &link.target_range).map(|range| Edit { range, text: path }));
             }
             Fate::Warn(why) => {
                 if !warnings.contains(&why) {
@@ -196,31 +194,12 @@ fn tag_edits(vault: &Vault, rel: &Path, text: &str, body: usize) -> (Vec<Edit>, 
             continue;
         }
         let (words, warning) = tag_text(vault, rel, tag, in_link(&lower, &links, &web, tag.range.start));
-        edits.push(Edit { range: tag.range.clone(), text: words, warning, tag: true });
-    }
-    (edits, warnings)
-}
-
-/// `out` with `edit` made. A tag in a raw HTML block of its line ends the block (`html_block`); one in `<pre>`, `<script>` or
-/// `<style>` stays; one in a list or a quote that starts such a block there is written but also a warning, for it may be lost.
-fn apply(out: &mut String, edit: Edit, told: &mut Vec<String>) {
-    use super::html_block::{place, split, Place};
-    let mut warning = edit.warning;
-    if edit.tag {
-        match place(out, edit.range.start) {
-            Place::Verbatim => return,
-            Place::Open => {
-                let (range, text) = split(out, edit.range, &edit.text);
-                out.replace_range(range, &text);
-                told.extend(warning);
-                return;
-            }
-            Place::Container => told.push("An <img> tag in a list or a quote that starts an HTML block (<div>, <p>, <table> …) may be left out of the Word file; write the picture as ![](…)".to_string()),
-            Place::Free => {}
+        edits.push(Edit { range: tag.range.clone(), text: words });
+        if let Some(why) = warning.filter(|w| !warnings.contains(w)) {
+            warnings.push(why);
         }
     }
-    out.replace_range(edit.range, &edit.text);
-    told.extend(warning.take());
+    (edits, warnings)
 }
 
 /// `text`, the text of the note `rel`, with the destination of each Markdown picture of the vault written as the percent-encoded
@@ -237,13 +216,11 @@ pub fn vault_paths(vault: &Vault, rel: &Path, text: &str, formula: &dyn Fn(&str)
     edits.extend(tags);
     edits.sort_by_key(|e| e.range.start);
     let mut out = text.to_string();
-    let mut late = Vec::new();
     // from the end, so that the ranges before stay right
     for edit in edits.into_iter().rev() {
-        apply(&mut out, edit, &mut late);
+        out.replace_range(edit.range, &edit.text);
     }
-    late.reverse();
-    for w in tag_warnings.into_iter().chain(late) {
+    for w in tag_warnings {
         if !warnings.contains(&w) {
             warnings.push(w);
         }

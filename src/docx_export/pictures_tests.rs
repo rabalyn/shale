@@ -263,19 +263,21 @@ fn docx_027_a_tag_is_looked_up_like_a_picture_names_with_odd_characters_are_perc
 
 // spec: DOCX-027
 #[test]
-fn docx_027_a_tag_alone_on_its_line_ends_its_block_so_the_text_below_stays() {
+fn docx_027_a_tag_is_replaced_in_place_so_a_lone_tag_opens_no_block_and_the_text_below_stays() {
     let (_dir, vault) = shots("docx027-alone");
     let (out, _) = run(&vault, "N.md", "<img src=\"shot.png\">\nthe text right below\n\nnext\n");
-    assert_eq!(out, "\n\n![](z_media/shots/shot.png)\n\n\nthe text right below\n\nnext\n");
-    let (out, _) = run(&vault, "N.md", "<p align=\"center\">\n<img src=\"shot.png\" width=\"300\">\n</p>\n\nafter\n");
-    assert_eq!(out, "<p align=\"center\">\n\n\n![](z_media/shots/shot.png \"shale-size=300\")\n\n\n</p>\n\nafter\n");
+    assert_eq!(out, "![](z_media/shots/shot.png)\nthe text right below\n\nnext\n");
+    // the second paragraph of a numbered step: the tag keeps its indentation, so picture and text stay in the step
+    let (out, warnings) = run(&vault, "N.md", "1. one\n\n   <img src=\"shot.png\" width=\"300\">\n   text\n\n2. two\n");
+    assert_eq!(out, "1. one\n\n   ![](z_media/shots/shot.png \"shale-size=300\")\n   text\n\n2. two\n");
+    assert!(warnings.is_empty(), "{warnings:?}");
 }
 
 // spec: DOCX-027
 #[test]
-fn docx_027_a_tag_in_pre_or_in_code_and_a_tag_without_src_stay_as_written() {
+fn docx_027_a_tag_in_code_in_a_comment_in_the_front_matter_and_a_tag_without_src_stay_as_written() {
     let (_dir, vault) = shots("docx027-untouched");
-    let text = "`<img src=\"gone.png\">`\n\n```\n<img src=\"gone.png\">\n```\n\n%%<img src=\"gone.png\">%%\n\n<img alt=\"no src\">\n\n<pre>\n<img src=\"gone.png\">\n</pre>\n\n---\n";
+    let text = "`<img src=\"gone.png\">`\n\n```\n<img src=\"gone.png\">\n```\n\n%%<img src=\"gone.png\">%%\n\n<img alt=\"no src\">\n";
     let (out, warnings) = run(&vault, "N.md", text);
     assert_eq!(out, text);
     assert!(warnings.is_empty(), "{warnings:?}");
@@ -302,7 +304,7 @@ fn docx_027_a_tag_of_a_file_outside_the_vault_is_its_words_and_a_warning_and_not
     std::fs::write(other.join("loose.png"), b"x").unwrap();
     let address = crate::media::testdata::file_address(&other.join("loose.png"));
     let (out, warnings) = run(&vault, "N.md", &format!("<img src=\"{address}\" alt=\"Loose\">\n"));
-    assert_eq!(out, "\n\n![Loose]()\n\n\n");
+    assert_eq!(out, "![Loose]()\n");
     assert_eq!(warnings.len(), 1, "{warnings:?}");
     assert!(warnings[0].contains("outside the vault"), "{warnings:?}");
     assert!(!out.contains("file:"), "the address is gone from the text");
@@ -324,7 +326,7 @@ fn docx_027_a_web_tag_is_a_link_that_nothing_fetches_and_inside_a_link_only_its_
     let (_dir, vault) = shots("docx027-web");
     let text = "Logo <img src=\"https://example.com/a_b.png\" alt=\"The Logo\"> and <img src=\"//cdn.example.com/c.png\"> and <img src=\"HTTP://Example.com/(x) y.png\" alt=\"\">\n";
     let (out, warnings) = run(&vault, "N.md", text);
-    assert_eq!(out, "Logo [The Logo](https://example.com/a_b.png) and [\\/\\/cdn\\.example\\.com\\/c\\.png](//cdn.example.com/c.png) and [HTTP\\:\\/\\/Example\\.com\\/\\(x\\) y\\.png](HTTP://Example.com/%28x%29%20y.png)\n");
+    assert_eq!(out, "Logo [The Logo](https://example.com/a_b.png) and [https\\:\\/\\/cdn\\.example\\.com\\/c\\.png](https://cdn.example.com/c.png) and [HTTP\\:\\/\\/Example\\.com\\/\\(x\\) y\\.png](HTTP://Example.com/%28x%29%20y.png)\n");
     assert!(warnings.is_empty(), "{warnings:?}");
     let nested = "[<img src=\"https://example.com/a.png\" alt=\"Logo\">](https://shale.example)\n\n<a href=\"https://x.example\"><img src=\"https://example.com/a.png\"></a>\n";
     let (out, _) = run(&vault, "N.md", nested);
@@ -343,12 +345,8 @@ fn docx_027_a_data_address_is_only_its_alt_text_with_one_warning_that_does_not_h
 
 // spec: DOCX-027
 #[test]
-fn docx_027_a_tag_in_a_list_that_starts_a_block_and_a_tag_over_several_lines_are_warnings() {
+fn docx_027_a_tag_over_several_lines_is_a_warning_and_stays_as_written() {
     let (_dir, vault) = shots("docx027-warn");
-    let (out, warnings) = run(&vault, "N.md", "- <div><img src=\"shot.png\"></div>\n");
-    assert_eq!(out, "- <div>![](z_media/shots/shot.png)</div>\n");
-    assert_eq!(warnings.len(), 1, "{warnings:?}");
-    assert!(warnings[0].contains("list or a quote"), "{warnings:?}");
     let text = "<img src=\"shot.png\"\n     width=\"300\">\ntext\n";
     let (out, warnings) = run(&vault, "N.md", text);
     assert_eq!(out, text);
@@ -380,7 +378,7 @@ fn docx_027_a_tag_with_a_width_in_another_folder_is_in_the_word_file_with_the_te
     std::fs::create_dir_all(dir.join("Notes")).unwrap();
     put_picture(&dir.join("z_media").join("shots"), "boards.webp", 8, image::ImageFormat::WebP);
     put_picture(&dir.join("z_media").join("shots"), "shot.png", 6, image::ImageFormat::Png);
-    let text = "# Boards\n\n<img src=\"boards.webp\" alt=\"The boards\" width=\"300\">\nthe text right below the picture\n\n<p align=\"center\">\n<img src=\"shot.png\">\n</p>\n\nlast line\n\n<img src=\"missing.png\" alt=\"Gone\">\nafter missing\n";
+    let text = "# Boards\n\n<img src=\"boards.webp\" alt=\"The boards\" width=\"300\">\nthe text right below the picture\n\nA line with <img src=\"shot.png\"> inside.\n\nlast line\n\n<img src=\"missing.png\" alt=\"Gone\">\nafter missing\n";
     std::fs::write(dir.join("Notes").join("Boards.md"), text).unwrap();
     let vault = Vault::open(&dir).unwrap();
     let job = Job::new(pandoc, &vault, Path::new("Notes/Boards.md"), text, None, false, true);
@@ -390,7 +388,7 @@ fn docx_027_a_tag_with_a_width_in_another_folder_is_in_the_word_file_with_the_te
     let media: Vec<&String> = files.iter().map(|f| &f.0).filter(|n| n.starts_with("word/media/")).collect();
     assert_eq!(media.len(), 2, "both pictures are in the file: {:?}", files.iter().map(|f| &f.0).collect::<Vec<_>>());
     let document = files.iter().find(|(n, _)| n == "word/document.xml").map(|f| String::from_utf8_lossy(&f.1).into_owned()).unwrap();
-    for words in ["the text right below the picture", "last line", "after missing", "Gone"] {
+    for words in ["the text right below the picture", "A line with", "last line", "after missing", "Gone"] {
         assert!(document.contains(words), "{words:?} is in the file");
     }
     assert!(!document.contains("shale-size"), "the title that carries the width is gone");

@@ -10,7 +10,6 @@ mod clean;
 mod diagram;
 pub mod dialog;
 mod finish;
-mod html_block;
 pub mod look;
 mod package;
 mod pictures;
