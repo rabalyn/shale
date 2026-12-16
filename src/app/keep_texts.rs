@@ -115,7 +115,7 @@ impl ShaleApp {
         });
         // a valid text of the settings tab is saved now; what is left is rescued (CFG-015)
         self.keep_step(&mut out, "the text of the settings tab", tr("keep-name-settings"), |a| {
-            a.settings_file_flush(true);
+            a.settings_tab_keep();
             Vec::new()
         });
         // what is still unsaved (the lock was not free, a save failed) goes to the recovery folder: it takes no lock (DATA-011)

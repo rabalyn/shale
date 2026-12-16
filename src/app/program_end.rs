@@ -185,6 +185,9 @@ impl ShaleApp {
         // is kept nowhere is told on stderr by the steps and is not listed here
         let wait = self.keep_wait(how, budget);
         self.keep_texts(wait);
+        // the settings as the window has them, before a version of the file by another program is taken in: what does not reach the file is rescued (CFG-095). What the save
+        // of the settings tab took in is rescued there (`settings_tab_keep`), in the check of a close too
+        let settings = self.keeps_config_file().then(|| self.cfg.clone());
         self.step("the undo histories", |a| a.undo.flush_all());
         self.step("the open tabs", ShaleApp::remember_open_files);
         // every save first: the settings of the vault wait for a sync that holds the tree lock, and are kept for the next start when they cannot be saved (CFG-094)
@@ -192,7 +195,7 @@ impl ShaleApp {
             a.limit_tree_wait(budget);
             a.save_vault_data_final();
         });
-        self.step("the configuration", ShaleApp::save_config);
+        self.step("the configuration", |a| a.save_config_at_exit(settings.as_ref()));
         // the updates of the group lists in closed notes that are left (PPL-057): after everything the person typed, because it may wait for the lock once more, and
         // before the history snapshot. It leaves no buffer unsaved and runs no git; what it cannot do in time is written as text into the recovery folder
         self.step("the group lists in closed notes", |a| {

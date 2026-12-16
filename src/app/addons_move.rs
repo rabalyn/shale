@@ -401,7 +401,7 @@ impl ShaleApp {
     }
 
     /// Record the yes of this device for the vault at `root` in the device settings and save them, before the first change of a move.
-    fn addons_move_keep_yes(&mut self, root: &Path) -> Result<(), String> {
+    pub(super) fn addons_move_keep_yes(&mut self, root: &Path) -> Result<(), String> {
         if consent::is_given(&self.cfg.addons_move_yes, root) {
             return Ok(());
         }
@@ -411,11 +411,15 @@ impl ShaleApp {
         }
         consent::give(&mut self.cfg.addons_move_yes, root);
         if saves {
-            if let Err(e) = self.cfg.save() {
+            // taken in first, never over a change of another program (CFG-095): the file's value may win over the yes, so it is looked at after the save
+            if let Err(e) = self.save_settings_merged() {
                 consent::withdraw(&mut self.cfg.addons_move_yes, root);
                 return Err(e);
             }
             self.settings_file_written();
+            if self.cfg.read_only || !consent::is_given(&self.cfg.addons_move_yes, root) {
+                return Err("the yes could not be kept in the settings file of this computer: another program changed it, or it cannot be read".into());
+            }
         }
         Ok(())
     }

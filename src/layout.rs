@@ -529,13 +529,13 @@ impl ShaleApp {
 
     /// Stores the width a sidebar was drawn at when a drag of its border ended (LAY-018).
     fn keep_width(&mut self, ui: &Ui, drawn: f32, left: bool) {
-        let (stored, default) = if left { (self.cfg.left_sidebar_width, LEFT_WIDTH) } else { (self.cfg.right_sidebar_width, RIGHT_WIDTH) };
+        let (stored, default) = if left { (self.cfg.widths.left_sidebar_width, LEFT_WIDTH) } else { (self.cfg.widths.right_sidebar_width, RIGHT_WIDTH) };
         if ui.ctx().input(|i| i.pointer.any_released()) && (drawn - stored.map_or(default, |w| w as f32)).abs() >= 1.0 {
             let width = Some(drawn.round() as u32);
             if left {
-                self.cfg.left_sidebar_width = width;
+                self.cfg.widths.left_sidebar_width = width;
             } else {
-                self.cfg.right_sidebar_width = width;
+                self.cfg.widths.right_sidebar_width = width;
             }
             self.save_config();
         }
@@ -557,7 +557,7 @@ impl ShaleApp {
             },
         );
         if self.cfg.show_left {
-            let left = sidebar_width(self.cfg.left_sidebar_width, LEFT_WIDTH, LEFT_RANGE);
+            let left = sidebar_width(self.cfg.widths.left_sidebar_width, LEFT_WIDTH, LEFT_RANGE);
             let panel = egui::Panel::left("left-sidebar").default_size(left).size_range(LEFT_RANGE);
             let panel = if std::mem::take(&mut self.side.reset_widths[0]) { panel.exact_size(LEFT_WIDTH) } else { panel };
             let shown = panel.frame(egui::Frame::new().fill(theme::palette().bg_secondary).inner_margin(egui::Margin::symmetric(8, 8)).stroke(Stroke::new(1.0, theme::palette().border))).show(ui, |ui| {
@@ -567,7 +567,7 @@ impl ShaleApp {
             self.keep_width(ui, shown.response.rect.width(), true);
         }
         if self.cfg.show_right {
-            let right = sidebar_width(self.cfg.right_sidebar_width, RIGHT_WIDTH, RIGHT_RANGE);
+            let right = sidebar_width(self.cfg.widths.right_sidebar_width, RIGHT_WIDTH, RIGHT_RANGE);
             let panel = egui::Panel::right("right-sidebar").default_size(right).size_range(RIGHT_RANGE);
             let panel = if std::mem::take(&mut self.side.reset_widths[1]) { panel.exact_size(RIGHT_WIDTH) } else { panel };
             let shown = panel.frame(egui::Frame::new().fill(theme::palette().bg_secondary).inner_margin(egui::Margin::symmetric(10, 8)).stroke(Stroke::new(1.0, theme::palette().border))).show(ui, |ui| {
