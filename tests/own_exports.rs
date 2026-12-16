@@ -112,7 +112,6 @@ const RAW_READS: [(&str, usize, &str); 19] = [
     ("src/query_block/export.rs", 1, "the private lines of the note, to leave them out of the lines a query block lists"),
     ("src/sink_doc.rs", 1, "a line of a table of the tree, not a note"),
     ("src/sinks/choose.rs", 3, "the text goes into `sinks::stripped::bytes` or into `sink_doc::build`, which strip"),
-    ("src/sinks/new_note.rs", 1, "the properties a sink gives a new note, a rewrite of the vault, not an export"),
     ("src/sinks/outside.rs", 5, "the same as `choose.rs`, and the properties the rules read (front matter)"),
     ("src/site_export/plan.rs", 1, "the text goes straight into `expand`, which strips first"),
 ];
