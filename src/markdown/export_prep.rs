@@ -17,6 +17,10 @@ thread_local! {
     static REFUSED: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
     /// The notes whose versions of the person's were counted since the export began: a note that is embedded twice leaves its versions out once.
     static COUNTED: std::cell::RefCell<std::collections::BTreeSet<String>> = const { std::cell::RefCell::new(std::collections::BTreeSet::new()) };
+    /// The notices about the comments of the notes read since the list was last taken (a comment that holds another `<!--`, an opener that is never closed, text held back, #1461).
+    static COMMENT_NOTICES: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// The notes whose comments were checked since the export began: a note that is read twice (embedded in two places) is said once.
+    static CHECKED: std::cell::RefCell<std::collections::BTreeSet<String>> = const { std::cell::RefCell::new(std::collections::BTreeSet::new()) };
     /// Set while a text is read for something that is not the output (a title, an anchor, a property): nothing is counted or recorded then.
     static QUIET: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
@@ -34,6 +38,37 @@ pub fn begin() {
     LEFT_OUT.with(|c| c.set(0));
     REFUSED.with(|r| r.borrow_mut().clear());
     COUNTED.with(|c| c.borrow_mut().clear());
+    COMMENT_NOTICES.with(|c| c.borrow_mut().clear());
+    CHECKED.with(|c| c.borrow_mut().clear());
+}
+
+/// Look at the comments of the note `name` before an export reads it (EDIT-154, #1461): the note's own text, so that the lines are those of its file (not those of the
+/// text after embedded notes are written out or the front matter is taken off). What is doubtful is kept for [`take_comment_notices`], once for each note in an export. Nothing
+/// is kept for a quiet reading, an empty name or a note without a `%%` or `<!--`. Never the text of a comment.
+pub fn check_comments(text: &str, name: &str) {
+    if name.is_empty() || QUIET.with(|q| q.get()) || (!text.contains("%%") && !text.contains("<!--")) {
+        return;
+    }
+    if CHECKED.with(|c| c.borrow_mut().insert(name.to_string())) {
+        let said = super::comments::notices(text, name);
+        COMMENT_NOTICES.with(|c| c.borrow_mut().extend(said));
+    }
+}
+
+/// An export wrote other notes into the note `name` (embeds, query blocks): when the comments of the finished text are not empty, marks without a partner of two notes met
+/// and the last strip takes the text between them out. Said once for a note, with its name, never with a line (the lines are those of several notes) or the text (#1461).
+pub fn check_met(done: &str, name: &str) {
+    if name.is_empty() || QUIET.with(|q| q.get()) || !(done.contains("%%") || done.contains("<!--")) {
+        return;
+    }
+    if matches!(super::comments::strip(done), Cow::Owned(_)) && CHECKED.with(|c| c.borrow_mut().insert(format!("{name}\0met"))) {
+        COMMENT_NOTICES.with(|c| c.borrow_mut().push(format!("“{name}”: marks of comments of two notes met when the notes were written together; the text between them is left out as a comment")));
+    }
+}
+
+/// What [`check_comments`] kept since the last call, and the list starts again: for an export to put into its warnings.
+pub fn take_comment_notices() -> Vec<String> {
+    COMMENT_NOTICES.with(|c| std::mem::take(&mut *c.borrow_mut()))
 }
 
 /// How many of the person's versions (blocks, OWN-009) the exports of this thread left out since the last call, and the count starts again. An export calls it after it has
@@ -50,6 +85,7 @@ pub fn take_refused() -> Vec<String> {
 
 /// The end of an export: what was left out of it is said in `warnings`, and a note whose markers of the person's versions do not pair ends it with the error (OWN-020).
 pub fn finish(warnings: &mut Vec<String>) -> Result<(), String> {
+    warnings.extend(take_comment_notices());
     warnings.extend(left_out_words(take_left_out(), "exported"));
     refused_as_error()
 }
@@ -108,9 +144,10 @@ pub fn note_text_quiet<'a>(vault: &'a crate::vault::Vault, rel: &std::path::Path
     quietly(|| note_text(vault, rel))
 }
 
-/// The notices of one note for a book or a site: the refusal, then the versions left out ("name: 2 of your versions were not exported").
+/// The notices of one note for a book or a site: the refusal, the doubts about its comments (and those of the notes it embeds), then the versions left out ("name: 2 of your versions were not exported").
 pub fn notices(name: &str) -> Vec<String> {
     let mut out = take_refused();
+    out.extend(take_comment_notices());
     out.extend(left_out_note(name));
     out
 }

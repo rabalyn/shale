@@ -108,6 +108,15 @@ fn embeds(line: &str, resolve: &dyn Fn(&str) -> Option<String>, formula: &dyn Fn
     out
 }
 
+/// [`list_markers_kept`] for the text of one note, which an export gives to `expand_with`: before the comments of the note are taken out.
+fn list_markers_prep(text: &str) -> std::borrow::Cow<'_, str> {
+    if text.contains("<!--") {
+        std::borrow::Cow::Owned(list_markers_kept(text))
+    } else {
+        std::borrow::Cow::Borrowed(text)
+    }
+}
+
 /// The comment lines of lists that the exports would strip with all other comments, kept for pandoc (DOCX-024, IMP-077):
 /// `<!-- list: lower-alpha -->` (also `upper-alpha`, `lower-roman`, `upper-roman`) becomes `<!-- shale-list lower-alpha -->`
 /// and an empty `<!-- -->` line, which keeps two lists apart, `<!-- shale-list -->`; the filter reads the first, and the
@@ -274,13 +283,14 @@ impl Job {
         // the comments are gone, a carousel of images shows every image, with its caption (DOCX-020, DOCX-018)
         // the embedded notes are written out first (LINK-019, #766)
         crate::markdown::export_prep::begin();
-        let embedded = crate::markdown::export_embeds::expand(vault, rel, text);
+        // (the list markers are kept in the text of each note before its comments are taken out)
+        let embedded = crate::markdown::export_embeds::expand_with(vault, rel, text, &list_markers_prep);
         // a picture or PDF that is still an LFS pointer is left out, with a warning: pandoc would read the pointer's text (SYNC-099)
         let (embedded, pointers) = crate::markdown::export_embeds::leave_out_pointers(vault, rel, &embedded);
-        let embedded = list_markers_kept(&embedded);
         let text = &*crate::markdown::export_prep::prepare_for_export(&embedded);
         let mut thesis = thesis::prepare(vault, rel, text);
         thesis.warnings.extend(pointers);
+        thesis.warnings.extend(crate::markdown::export_prep::take_comment_notices());
         thesis.warnings.extend(crate::markdown::export_prep::left_out_words(crate::markdown::export_prep::take_left_out(), "exported"));
         let refused = crate::markdown::export_prep::refused_as_error().err();
         let svg_tex = |target: &str| {

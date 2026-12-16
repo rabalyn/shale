@@ -594,3 +594,12 @@ fn own_020_no_file_of_a_latex_book_holds_a_version_of_the_person_not_even_the_ch
     assert!(!doc.tex.contains("SECRET"), "{}", doc.tex);
     assert!(doc.warnings.iter().any(|w| w.contains("C.md") && w.contains("line 3")), "{:?}", doc.warnings);
 }
+
+// spec: EDIT-316
+#[test]
+fn edit_316_no_comment_mark_pairs_across_the_notes_of_a_latex_book() {
+    use crate::block_cuts_tests::cross_note::*;
+    let (v, _d) = vault("e316", &[("E.md", E.as_bytes()), ("E2.md", E2.as_bytes()), ("Book/One.md", HOST_ONE.as_bytes()), ("Book/Two.md", HOST_TWO.as_bytes())]);
+    let tex = tex_of(&v, "thesis", &ExportOptions::for_note());
+    check("the LaTeX book", &|w| tex.contains(w), &|w| tex.contains(w));
+}

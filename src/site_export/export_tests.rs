@@ -922,6 +922,28 @@ fn site_085_a_comment_is_in_no_file_of_the_site_but_a_percent_sign_in_code_is() 
     }
 }
 
+// spec: EDIT-317
+#[test]
+fn edit_317_the_site_says_the_doubtful_comments_of_a_note() {
+    // the `<!--` of line 3 is never closed: it is text, so the comment below it is a comment, and the site says so (once, with no text of the note)
+    let f = Fixture::with("e317", "\"all_notes\": true", &[("N.md", "# N\n\nTail <!-- never closed\n\n%%SITESECRET%% shown?\n")]);
+    let e = f.export();
+    assert!(!everything(&e).contains("SITESECRET"), "the comment under an opener that is text is a comment");
+    let said: Vec<&String> = e.warnings.iter().filter(|w| w.contains(", line ")).collect();
+    assert_eq!(said.len(), 1, "{:?}", e.warnings);
+    assert!(said[0].starts_with("“N.md”, line 3") && said[0].contains("never closed") && !said[0].contains("SITESECRET"), "{said:?}");
+}
+
+// spec: EDIT-316
+#[test]
+fn edit_316_no_comment_mark_pairs_across_the_notes_of_the_site() {
+    use crate::block_cuts_tests::cross_note::*;
+    let f = Fixture::with("e316", "\"all_notes\": true", &[("E.md", E), ("E2.md", E2), ("H1.md", HOST_ONE), ("H2.md", HOST_TWO)]);
+    let e = f.export();
+    let (one, two) = (body(&page(&e, "h1.md")), body(&page(&e, "h2.md")));
+    check("the site", &|w| one.contains(w), &|w| two.contains(w));
+}
+
 // spec: LINK-009
 #[test]
 fn link_009_a_block_with_an_id_gets_an_anchor_and_a_link_to_it_goes_there() {

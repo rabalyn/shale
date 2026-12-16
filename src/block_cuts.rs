@@ -112,11 +112,20 @@ pub struct Lookahead<'a> {
     text: &'a str,
     below: Option<&'a mut dyn Below>,
     caches: [Cache; 3],
+    /// the lines [`Lookahead::exists`] read (for the tests that count the work)
+    #[cfg(test)]
+    pub(crate) reads: usize,
 }
 
 impl<'a> Lookahead<'a> {
     pub fn new(text: &'a str) -> Self {
-        Lookahead { text, below: None, caches: [Cache::default(); 3] }
+        Lookahead {
+            text,
+            below: None,
+            caches: [Cache::default(); 3],
+            #[cfg(test)]
+            reads: 0,
+        }
     }
 
     /// Reading `text` with old blocks below the changed lines that say what they hold.
@@ -155,6 +164,10 @@ impl<'a> Lookahead<'a> {
         let (mut fence, mut at) = (in_code, first);
         let text = self.text;
         for line in text[first..].split('\n') {
+            #[cfg(test)]
+            {
+                self.reads += 1;
+            }
             if let Some(t) = self.tail(at, fence, Some(kind)) {
                 let yes = match kind {
                     Kind::Dollar => t.dollar,
@@ -210,8 +223,8 @@ impl<'a> Lookahead<'a> {
 }
 
 /// What a cut needs of the text before it besides where the last cut was: what a block starts with. `comments_off`: no comment is
-/// read below (the front matter of an Excalidraw drawing, `excalidraw-plugin`, or a comment that is never closed: the scan of the
-/// comments does not go on past it). `fm_fence`: the fence the formula scan has open, which differs from the cut's own after a
+/// read below (the front matter of an Excalidraw drawing, `excalidraw-plugin`; an opener that is never closed is text and turns nothing off,
+/// #1461). `fm_fence`: the fence the formula scan has open, which differs from the cut's own after a
 /// fence mark inside a formula (that scan does not see the lines of a formula).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct State {
@@ -386,26 +399,23 @@ impl CutScan {
         }
     }
 
-    /// `comments::find`: a comment is open from its opener to the first closer; an opener with none is text, and the scan of the comments
-    /// does not go on past it.
+    /// `comments::find`: a comment is open from its opener to the first closer; an opener with none is text (EDIT-154, #1461), the scan goes on
+    /// right behind it, and the block keeps that it found no closer ([`PCT`] or [`ARROW`]), so a closer typed far below reads it again. The comment
+    /// scan is `comments::scan_line`, which asks `ahead` whether a closer follows an opener on a line below, as `find` asks its table of last places.
     fn comment(&mut self, next: usize, plain: &str, ahead: &mut Lookahead) {
-        let was = self.comment;
-        let mut closed = false;
-        let end = comments::scan_line(plain, was, |mark| closed |= matches!(mark, comments::Mark::Close(_)));
-        let Some(closer) = end else {
-            self.comment = None;
-            return;
-        };
-        if was.is_some() && !closed {
-            return;
-        }
-        let kind = if closer == "%%" { Kind::Pct } else { Kind::Arrow };
-        if ahead.exists(kind, next, 0, self.in_code) {
-            self.comment = Some(closer);
-        } else {
-            self.comment = None;
-            self.comments_off = true;
-            self.dangle(if kind == Kind::Pct { PCT } else { ARROW });
-        }
+        let in_code = self.in_code;
+        let kind_of = |closer: &str| if closer == "%%" { Kind::Pct } else { Kind::Arrow };
+        let mut dangling = 0;
+        self.comment = comments::scan_line(
+            plain,
+            self.comment,
+            |closer| ahead.exists(kind_of(closer), next, 0, in_code),
+            |mark| {
+                if let comments::Mark::Unclosed { opener, .. } = mark {
+                    dangling |= if opener == "%%" { PCT } else { ARROW };
+                }
+            },
+        );
+        self.dangle(dangling);
     }
 }

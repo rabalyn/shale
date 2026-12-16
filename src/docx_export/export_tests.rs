@@ -2131,6 +2131,48 @@ fn docx_020_a_comment_is_not_in_the_text_pandoc_reads_but_a_percent_sign_in_code
     assert_eq!(sent.matches('\n').count(), text.matches('\n').count(), "every line stays where it was");
 }
 
+// spec: EDIT-317
+#[test]
+fn edit_317_the_word_export_says_the_text_held_back_as_a_comment() {
+    let dir = temp_dir("e317");
+    std::fs::write(dir.join("N.md"), "x").unwrap();
+    let vault = Vault::open(&dir).unwrap();
+    let job = Job::new(PathBuf::from("pandoc"), &vault, Path::new("N.md"), "# N\n\n%%a%% PRIVATEMID %% c\n", None, false, true);
+    let said: Vec<&String> = job.warnings.iter().filter(|w| w.contains(", line ")).collect();
+    assert_eq!(said.len(), 1, "{:?}", job.warnings);
+    assert!(said[0].starts_with("“N.md”, line 3") && said[0].contains("left out as a comment") && !said[0].contains("PRIVATE"), "{said:?}");
+    assert!(!job.text.contains("PRIVATEMID"), "the text held back is not in the text pandoc reads: {}", job.text);
+}
+
+// spec: EDIT-172
+#[test]
+fn edit_172_the_word_export_keeps_the_list_marker_it_writes_and_a_persons_comment_with_the_same_word_is_gone() {
+    let kept = super::list_markers_kept("<!-- list: lower-alpha -->\n1. a\n\n<!-- -->\n\n<!-- shale is slow, TOMWORDS -->\n");
+    assert!(kept.starts_with("<!-- shale-list lower-alpha -->\n1. a\n\n<!-- shale-list -->\n"), "{kept}");
+    let dir = temp_dir("e172");
+    std::fs::write(dir.join("N.md"), "x").unwrap();
+    let vault = Vault::open(&dir).unwrap();
+    let sent = Job::new(PathBuf::from("pandoc"), &vault, Path::new("N.md"), "<!-- list: lower-alpha -->\n1. a\n\n<!-- shale is slow, TOMWORDS -->\n\n<!-- shale-table cols=1 -->\ntext\n", None, false, true).text;
+    assert!(sent.contains("<!-- shale-list lower-alpha -->") && !sent.contains("TOMWORDS") && !sent.contains("shale is slow"), "{sent}");
+}
+
+// spec: EDIT-316
+#[test]
+fn edit_316_no_comment_mark_pairs_across_the_notes_of_the_word_export_and_the_list_markers_of_every_note_stay() {
+    use crate::block_cuts_tests::cross_note::*;
+    let dir = temp_dir("e316");
+    for (name, text) in [("E.md", E), ("E2.md", E2), ("H1.md", HOST_ONE), ("H2.md", HOST_TWO), ("L.md", "<!-- list: upper-roman -->\n1. embedded item\n")] {
+        std::fs::write(dir.join(name), text).unwrap();
+    }
+    let vault = Vault::open(&dir).unwrap();
+    let sent = |rel: &str, text: &str| Job::new(PathBuf::from("pandoc"), &vault, Path::new(rel), text, None, false, true).text;
+    let (one, two) = (sent("H1.md", HOST_ONE), sent("H2.md", HOST_TWO));
+    check("the Word export", &|w| one.contains(w), &|w| two.contains(w));
+    // the comment line of a list is kept in the text of each note: the host's and the embedded note's
+    let both = sent("H3.md", "<!-- list: lower-alpha -->\n1. host item\n\n![[L]]\n");
+    assert!(both.contains("<!-- shale-list lower-alpha -->") && both.contains("<!-- shale-list upper-roman -->"), "{both}");
+}
+
 // spec: DOCX-022, EDIT-177
 #[test]
 fn docx_022_align_and_tag_are_written_for_pandoc_as_aligned_and_a_label() {
