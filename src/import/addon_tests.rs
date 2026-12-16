@@ -365,8 +365,8 @@ fn imp_006_the_dialog_folder_is_the_part_below_the_source_folder_without_the_dat
 fn addon_011_a_saved_file_is_never_a_note_or_a_name_clash_and_stays_below_its_folder() {
     let d = test_dir::TestDir::new("import-addon-save");
     let dir = Path::new("addons/Mail/data/2026/11/x files");
-    let a = addon::save(&d, dir, "../evil.md", b"1", false).unwrap();
-    let b = addon::save(&d, dir, "../evil.md", b"2", false).unwrap();
+    let a = addon::save(&d, dir, "../evil.md", b"1").unwrap();
+    let b = addon::save(&d, dir, "../evil.md", b"2").unwrap();
     assert_eq!(rel_to_string(&a), "addons/Mail/data/2026/11/x files/_evil.md.txt");
     assert_eq!(rel_to_string(&b), "addons/Mail/data/2026/11/x files/_evil.md 2.txt");
     assert_eq!(std::fs::read(d.join(&a)).unwrap(), b"1");
@@ -378,11 +378,11 @@ fn addon_011_a_saved_file_is_never_a_note_or_a_name_clash_and_stays_below_its_fo
 fn sec_091_a_file_of_a_mail_or_post_of_a_type_that_does_not_open_at_once_gets_the_download_suffix() {
     let d = test_dir::TestDir::new("import-addon-save-suffix");
     let dir = Path::new("addons/Mail/data/2026/11/x files");
-    let a = addon::save(&d, dir, "setup.pyz", b"1", false).unwrap();
+    let a = addon::save(&d, dir, "setup.pyz", b"1").unwrap();
     assert_eq!(rel_to_string(&a), "addons/Mail/data/2026/11/x files/setup.pyz.download");
-    let again = addon::save(&d, dir, "setup.pyz", b"2", true).unwrap();
+    let again = super::save_again::save(&d, dir, "setup.pyz", b"2", &mut Vec::new()).unwrap();
     assert_eq!(again, a, "a re-import replaces the same file");
-    let pdf = addon::save(&d, dir, "report.pdf", b"3", false).unwrap();
+    let pdf = addon::save(&d, dir, "report.pdf", b"3").unwrap();
     assert_eq!(rel_to_string(&pdf), "addons/Mail/data/2026/11/x files/report.pdf");
 }
 
@@ -444,4 +444,104 @@ fn imp_104_a_file_of_the_import_dialog_that_the_vault_holds_is_linked_with_its_n
     assert!(files.is_empty(), "{files:?}");
     assert_eq!(reused.len(), 1);
     assert!(reused[0].link.ends_with("|Bericht Q4.pdf]]") && reused[0].link.starts_with("[[z_media/"), "{}", reused[0].link);
+}
+
+// ----- a file of an item that is imported again, saved by another program meanwhile (DATA-032, ADDON-012, #1433) -----
+
+/// The bytes of the files below `d`, sorted.
+fn bytes_below(d: &Path) -> Vec<Vec<u8>> {
+    fn walk(dir: &Path, out: &mut Vec<Vec<u8>>) {
+        for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            if e.path().is_dir() {
+                walk(&e.path(), out);
+            } else {
+                out.push(std::fs::read(e.path()).unwrap());
+            }
+        }
+    }
+    let mut out = vec![];
+    walk(d, &mut out);
+    out.sort();
+    out
+}
+
+/// A vault with the item's folder, and `report.pdf` in it holding `old` when given.
+fn item_folder(tag: &str, old: Option<&[u8]>) -> (test_dir::TestDir, PathBuf, PathBuf) {
+    let d = test_dir::TestDir::new(tag);
+    let dir = PathBuf::from("addons/Mail/data/2026/11/x files");
+    std::fs::create_dir_all(d.join(&dir)).unwrap();
+    if let Some(old) = old {
+        std::fs::write(d.join(&dir).join("report.pdf"), old).unwrap();
+    }
+    let file = d.join(&dir).join("report.pdf");
+    (d, dir, file)
+}
+
+// spec: DATA-032, ADDON-012
+#[test]
+fn data_032_a_file_that_another_program_saves_before_a_re_import_replaces_it_goes_to_the_trash_too() {
+    use crate::vault::race_tests::{hidden_in, saves, their_moments};
+    for plain in [false, true] {
+        let (d, dir, file) = item_folder(&format!("import-again-race-{plain}"), Some(b"v1"));
+        if !plain && !shale_fsio::exchange_supported(&d.join(&dir)) {
+            continue;
+        }
+        // the break: in `save_again::save` replace the `write_file_bytes(...)` call by `crate::fsutil::write_atomic_in(root, &file, data)?` (the unchecked write): v2 is overwritten and is in no trash
+        // (the copy of v1 is made before: `before` 1 read-back for it in the plain way is not needed, `copy_new` reads nothing back)
+        let armed = their_moments(&file, &[saves("v2")], plain, 0);
+        let rel = super::save_again::save(&d, &dir, "report.pdf", b"new", &mut Vec::new()).unwrap();
+        drop(armed);
+        assert_eq!(std::fs::read(d.join(&rel)).unwrap(), b"new", "plain {plain}");
+        let trashed = bytes_below(&d.join(crate::vault::TRASH_DIR));
+        assert_eq!(trashed, [b"v1".to_vec(), b"v2".to_vec()], "both versions are kept, plain {plain}");
+        assert!(hidden_in(&d.join(&dir)).is_empty());
+    }
+}
+
+// spec: DATA-032, ADDON-012
+#[test]
+fn data_032_a_file_that_appears_meanwhile_is_kept_in_the_trash_and_a_file_that_is_deleted_meanwhile_is_made_again() {
+    use crate::vault::race_tests::their_moments;
+    use shale_fsio::fault::{self, Fault, Step};
+    // not there when looked at; another program makes it before the replace
+    let (d, dir, file) = item_folder("import-again-appears", None);
+    if !shale_fsio::exchange_supported(&d.join(&dir)) {
+        return;
+    }
+    let theirs = file.clone();
+    // the break: in `save_again::save` replace the `write_file_bytes(...)` call by `crate::fsutil::write_atomic_in(root, &file, data)?`: their file is overwritten and is in no trash
+    let armed = fault::arm(Step::ReadBack, 0, Fault::Run(Box::new(move || std::fs::write(&theirs, "theirs").unwrap())));
+    super::save_again::save(&d, &dir, "report.pdf", b"new", &mut Vec::new()).unwrap();
+    drop(armed);
+    assert_eq!(std::fs::read(&file).unwrap(), b"new");
+    assert_eq!(bytes_below(&d.join(crate::vault::TRASH_DIR)), [b"theirs".to_vec()]);
+    // deleted between the read and the replace: the import brings the file
+    let (d, dir, file) = item_folder("import-again-deleted", Some(b"v1"));
+    // the break: in `save_again::save` answer the `NotFound` of the replace with `return Err(e)` (the file stays deleted and the import fails)
+    let armed = their_moments(&file, &[None], false, 0);
+    super::save_again::save(&d, &dir, "report.pdf", b"new", &mut Vec::new()).unwrap();
+    drop(armed);
+    assert_eq!(std::fs::read(&file).unwrap(), b"new");
+}
+
+// spec: DATA-032, ADDON-012
+#[test]
+fn data_032_a_file_that_is_saved_at_every_try_is_not_replaced_and_the_name_is_taken_once() {
+    use crate::vault::race_tests::{saves, their_moments, Theirs};
+    let (d, dir, file) = item_folder("import-again-tries", Some(b"v1"));
+    if !shale_fsio::exchange_supported(&d.join(&dir)) {
+        return;
+    }
+    let theirs: Vec<Theirs> = (0..crate::vault::NOTE_TRIES).map(|i| saves(&format!("saved {i}"))).collect();
+    // the break: in `save_again::save` read `for _ in 0..1` (one try), or end the function with `Ok(rel)` after the loop; or push the name into `used` inside the loop
+    let armed = their_moments(&file, &theirs, false, 0);
+    let mut used = Vec::new();
+    let e = super::save_again::save(&d, &dir, "report.pdf", b"new", &mut used).unwrap_err();
+    drop(armed);
+    assert!(e.to_string().contains("again and again"), "{e}");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), format!("saved {}", crate::vault::NOTE_TRIES - 1), "the file is as that program left it");
+    assert_eq!(used, ["report.pdf"], "the name is taken once");
+    // a file that already holds the new bytes is left alone
+    std::fs::write(&file, b"new").unwrap();
+    super::save_again::save(&d, &dir, "report.pdf", b"new", &mut Vec::new()).unwrap();
 }
