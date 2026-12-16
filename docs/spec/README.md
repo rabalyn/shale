@@ -36,6 +36,7 @@ How they work: [ADR-0001](../decisions/0001-spec-driven-development.md).
 | [own-text.md](own-text.md) | The person's own text in notes that add-ons, imports and the chat archive write: check values per part, the person's version in `<!-- shale: mine -->` blocks, the check line, deletion, migration (all SHOULD BE, #1396) | OWN |
 | [forges.md](forges.md) | Forge accounts as an add-on: GitHub, Gitea, Forgejo and GitLab through REST via the host, accounts and write permission, hostile content, supported versions, cache and prefetch, the views, writes, index and links, CI, the test stack, the code view (all SHOULD BE, #1327) | FRG |
 | [shapes.md](shapes.md) | The shape catalogue for drawings: sets of shape files (set / family / shape), ids, the format, ports and their kinds, generated bodies, the draw.io and Excalidraw outputs, copy and update, panel and search, extending from Shale, sets as untrusted data (SHOULD BE, #1354, #1427) | SHAPE |
+| [drawio.md](drawio.md) | The draw.io add-on, the reader: what files are read (mxfile, bare model, `.drawio.svg`, `.drawio.png`), hostile-input limits, the checked page model, style strings, labels as runs; the display list and the server are SHOULD BE (#1436, #1354) | DIO |
 | [open-points.md](open-points.md) | Undecided questions (open work: GitHub issues) | OPEN |
 
 ## Rules for editing
