@@ -305,3 +305,64 @@ fn imp_103_the_style_is_markdown_when_the_vault_says_so() {
     put(d.path(), ".obsidian/app.json", br#"{"useMarkdownLinks": false}"#);
     assert_eq!(LinkStyle::of(d.path()), LinkStyle::Wiki);
 }
+
+/// A vault with two old media files, placed as synced (its local folder is below `base`), and the index built.
+fn synced_vault(tag: &str, base: &Path) -> (TestDir, Vec<u8>) {
+    let d = vault(tag);
+    let a = big(1);
+    let (first, second) = (put(d.path(), "z_media/a.pdf", &a), put(d.path(), "z_media/b.png", &big(2)));
+    set_mtime(d.path(), &first, 1_700_000_000);
+    set_mtime(d.path(), &second, 1_700_000_000);
+    assert_eq!(crate::device_local::place(d.path(), true, base), None);
+    (d, a)
+}
+
+// spec: IMP-099, NET-016
+#[test]
+fn imp_099_the_cache_of_a_synced_vault_is_written_to_the_folder_outside_it_and_read_back_without_hashing_again() {
+    let base = TestDir::new("dedup-synced-base");
+    let (d, a) = synced_vault("synced", base.path());
+    let file = file_in(d.path());
+    assert!(file.starts_with(base.path()), "the local folder is outside the vault");
+    assert_eq!(read_all(d.path()).hashed, 2);
+    assert!(file.is_file(), "the cache is written to the folder outside the vault");
+    assert!(!d.path().join(".shale").join(file.file_name().unwrap()).exists(), "nothing of it is in the vault");
+    // a new file, then a flush that has something to write
+    let third = put(d.path(), "z_media/c.png", &big(3));
+    record(d.path(), &third);
+    assert!(flush(d.path()).is_ok());
+    // a new process: the cache is read, no file is hashed again
+    reset(d.path());
+    assert!(is_complete(d.path()), "the index is loaded from the outside file");
+    assert_eq!(find_bytes(d.path(), &a), Some(PathBuf::from("z_media/a.pdf")));
+    assert_eq!(read_all(d.path()).hashed, 0, "the files are not hashed again");
+    assert!(crate::device_local::place(d.path(), false, base.path()).is_none(), "the placement is undone");
+}
+
+// spec: IMP-099, NET-016
+#[test]
+fn imp_099_the_cache_of_a_vault_that_is_not_synced_is_written_below_its_shale_folder() {
+    let d = vault("local");
+    let base = TestDir::new("dedup-local-base");
+    put(d.path(), "z_media/a.pdf", &big(1));
+    assert!(crate::device_local::place(d.path(), false, base.path()).is_none());
+    read_all(d.path());
+    assert!(file_in(d.path()).starts_with(d.path().join(".shale")));
+    assert!(file_in(d.path()).is_file());
+}
+
+// spec: IMP-099, SEC-079
+#[cfg(unix)]
+#[test]
+fn imp_099_a_linked_shale_folder_is_refused_and_a_failed_write_is_tried_again_at_the_next_flush() {
+    let d = vault("linked");
+    let elsewhere = TestDir::new("dedup-linked-target");
+    put(d.path(), "z_media/a.pdf", &big(1));
+    std::os::unix::fs::symlink(elsewhere.path(), d.path().join(".shale")).unwrap();
+    read_all(d.path());
+    assert!(flush(d.path()).is_err(), "the build's write was refused and the index still wants to be written");
+    assert_eq!(fs::read_dir(elsewhere.path()).unwrap().count(), 0, "nothing was written behind the link");
+    fs::remove_file(d.path().join(".shale")).unwrap();
+    assert!(flush(d.path()).is_ok(), "nothing changed in the index, and the write is tried again");
+    assert!(file_in(d.path()).is_file());
+}
