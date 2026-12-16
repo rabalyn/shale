@@ -11,7 +11,7 @@
 
 use super::names;
 use super::*;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// The one place of this module that makes a folder: callers have sent the path through `vault::write_path` (the vault's files) or it lies in the git folder.
 fn make_folder(path: &Path) -> Result<(), String> {
@@ -22,6 +22,19 @@ fn make_folder(path: &Path) -> Result<(), String> {
 pub fn has_markers(bytes: &[u8]) -> bool {
     let text = String::from_utf8_lossy(bytes);
     text.lines().any(|l| l.starts_with("<<<<<<< ")) && text.lines().any(|l| l.starts_with(">>>>>>> "))
+}
+
+/// The entries of the tree `commit` as path → (mode, object).
+pub fn tree_entries(git: &Git, vault: &Path, commit: &str) -> Result<BTreeMap<PathBuf, (String, String)>, String> {
+    let listed = git.ok(vault, args!["ls-tree", "-r", "-z", commit])?;
+    let mut entries = BTreeMap::new();
+    for entry in listed.stdout.split(|b| *b == 0).filter(|s| !s.is_empty()) {
+        let (meta, path) = names::ls_entry(entry)?;
+        let mut it = meta.split(' ');
+        let (mode, _kind, oid) = (it.next().unwrap_or(""), it.next(), it.next().unwrap_or(""));
+        entries.insert(path, (mode.to_string(), oid.to_string()));
+    }
+    Ok(entries)
 }
 
 /// What a sync or an undo kept for the person.
