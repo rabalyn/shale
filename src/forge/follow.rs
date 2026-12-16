@@ -136,6 +136,7 @@ impl FollowState {
     }
 
     /// Whether a request of the item is on its way.
+    #[cfg(test)]
     pub fn is_pending(&self, key: &ItemKey) -> bool {
         self.pending.contains(key)
     }
