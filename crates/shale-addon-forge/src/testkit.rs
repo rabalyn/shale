@@ -7,6 +7,7 @@ use crate::engine::{Config, Engine};
 use crate::exec::Exec;
 use crate::fake_net::FakeNet;
 use crate::fake_server::REPO;
+use crate::fake_write::{Flavour, WriteFake};
 use crate::net::Net;
 use serde_json::json;
 use shale_source_protocol::{AccountRecord, ForgeItemKind, ForgeItemParams, ForgeListFilter, ForgeListParams};
@@ -58,4 +59,23 @@ pub fn item_params(kind: ForgeItemKind, id: &str) -> ForgeItemParams {
 /// The target the GitHub backend asks for a page of the open issues of the fixtures' repository with no filter.
 pub fn issues_target(page: u32) -> String {
     format!("/repos/{REPO}/issues?state=open&per_page=30&page={page}&sort=updated&direction=desc")
+}
+
+/// An engine with one account that talks to a pretend forge that takes writes (`fake_write`): the kind of forge, whether the account may write, the pretend forge itself.
+pub struct WriteRig {
+    pub engine: Arc<Engine>,
+    pub fake: Arc<WriteFake>,
+    pub net: Arc<dyn Net>,
+}
+
+pub fn write_rig(flavour: Flavour, may_write: bool) -> WriteRig {
+    let clock = ManualClock::new(START_MS);
+    let engine = Engine::new(Config { clock: Arc::new(clock), exec: Exec::manual(), limits: Limits::default() });
+    let (url, kind) = flavour.site();
+    let mut account = AccountConfig::from_record(ACCOUNT, &record(url, kind)).expect("an account");
+    account.write = may_write;
+    engine.set_account(account);
+    let fake = WriteFake::new(flavour);
+    let net: Arc<dyn Net> = fake.clone();
+    WriteRig { engine, fake, net }
 }

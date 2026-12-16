@@ -4,7 +4,7 @@
 //! through the [`Net`] of the call, so the tests count requests and move the clock by hand (DEV-130).
 
 use crate::account::{AccountConfig, Checked};
-use crate::backend::{backend_for, Backend, Cx, Fetch};
+use crate::backend::{backend_for, Cx, Fetch};
 use crate::cache::{Cache, Entry, Limits, Payload};
 use crate::client::Client;
 use crate::clock::{rfc3339, Clock};
@@ -13,10 +13,11 @@ use crate::exec::Exec;
 use crate::net::Net;
 use crate::prefetch;
 use crate::req::{Req, DETAIL_TTL_MS};
+use crate::write::{refused, result_of};
 use serde_json::json;
 use shale_source_protocol::{
-    forge_key, ForgeActResult, ForgeAction, ForgeChanged, ForgeCommentsAnswer, ForgeCommentsParams, ForgeItemAnswer, ForgeItemDetail, ForgeItemKind, ForgeItemParams, ForgeListAnswer, ForgeListParams, ForgeReposAnswer, ForgeReposParams,
-    ForgeRunsAnswer, ForgeRunsParams, ForgeSearchParams, ForgeStatusesAnswer, ForgeStatusesParams, ForgeTarget, FORGE_CHANGED,
+    forge_key, ForgeActLookupAnswer, ForgeActResult, ForgeAction, ForgeChanged, ForgeCommentsAnswer, ForgeCommentsParams, ForgeItemAnswer, ForgeItemDetail, ForgeItemKind, ForgeItemParams, ForgeListAnswer, ForgeListParams, ForgeReposAnswer,
+    ForgeReposParams, ForgeRunsAnswer, ForgeRunsParams, ForgeSearchParams, ForgeStatusesAnswer, ForgeStatusesParams, ForgeTarget, FORGE_CHANGED,
 };
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -281,14 +282,30 @@ impl Engine {
         Ok(ForgeItemAnswer { detail, comments, comments_next_page: next, stale, fetched_at: rfc3339(fetched) })
     }
 
-    /// A write (FRG-007): refused unless the account may write; the entries it touched leave the cache once it went through (FRG-104).
-    pub fn act(self: &Arc<Self>, net: &Arc<dyn Net>, account: &str, action: &ForgeAction) -> Result<ForgeActResult, ForgeError> {
-        let config = self.account(account)?;
-        let backend: Arc<dyn Backend> = backend_for(config.kind)?;
+    /// A write (FRG-007, FRG-188): the typed outcome. An account the host did not describe and a kind of forge without a backend are refusals like the write gate: nothing was
+    /// sent. The entries the write touched leave the cache when it was done **and when it is not sure** (FRG-104), so the next view is the forge's, not the old one.
+    pub fn act(self: &Arc<Self>, net: &Arc<dyn Net>, account: &str, action: &ForgeAction) -> ForgeActResult {
+        let prepared = self.account(account).and_then(|config| Ok((backend_for(config.kind)?, config)));
+        let (backend, config) = match prepared {
+            Ok(both) => both,
+            Err(e) => return result_of(Err(refused(format!("{e} Nothing was written.")))),
+        };
         let cx = Cx { net: &**net, client: &self.client, account: &config };
-        let result = crate::act::act(&*backend, &cx, action)?;
-        self.after_write(account, action);
-        Ok(result)
+        let result = crate::act::act(&*backend, &cx, action);
+        if !matches!(result, ForgeActResult::Refused { .. }) {
+            self.after_write(account, action);
+        }
+        result
+    }
+
+    /// `forge/act_lookup` (FRG-189): whether the write is on the forge now, past the cache. It sends `GET` requests only and needs no write permission.
+    pub fn act_lookup(self: &Arc<Self>, net: &Arc<dyn Net>, account: &str, action: &ForgeAction, since: &str) -> Result<ForgeActLookupAnswer, ForgeError> {
+        let since_ms = crate::clock::parse_rfc3339(since).ok_or_else(|| ForgeError::Setup("`since` is not an RFC 3339 time".into()))?;
+        let config = self.account(account)?;
+        let backend = backend_for(config.kind)?;
+        let cx = Cx { net: &**net, client: &self.client, account: &config };
+        let found = crate::act::lookup(&*backend, &cx, action, since_ms)?;
+        Ok(ForgeActLookupAnswer { found, checked_at: rfc3339(self.clock.now_ms()) })
     }
 
     /// Drops what a confirmed write touched: the item and everything of it, and the pages of the list of its kind, whose rows show its state and its comment count (FRG-104).

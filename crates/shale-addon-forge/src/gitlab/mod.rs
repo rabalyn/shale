@@ -2,9 +2,11 @@
 //! URL-encoded into one path part (FRG-171); an issue or a merge request by its `iid`; merge requests are the pulls. Lists send `per_page` and are paged by number from
 //! `x-next-page`, `Link` or the short page, and `x-total` is the footer count (FRG-172); every read sends the `ETag` it has with `If-None-Match` and a 304 keeps the entry
 //! (FRG-173). CI is the pipelines (runs, with their jobs on the detail) and the statuses of a commit (FRG-174); notes GitLab wrote itself are no comments (FRG-175). The
-//! address of the account may carry a path prefix (a relative URL root, FRG-176). Reads only: a write is the lane of the writes.
+//! address of the account may carry a path prefix (a relative URL root, FRG-176). Writes (`write`) and the lookup of a write that was not answered (`lookup`) are FRG-180 to FRG-189.
 
+mod lookup;
 mod map;
+mod write;
 
 use crate::account::Checked;
 use crate::backend::{Backend, Cx, Fetch, Listed};
@@ -362,8 +364,12 @@ impl Backend for Gitlab {
         }
     }
 
-    fn act(&self, _cx: &Cx, _action: &ForgeAction) -> Result<ForgeActResult, ForgeError> {
-        Err(ForgeError::NotBuilt("Writing to GitLab is not built yet: this version of the add-on only reads.".into()))
+    fn act(&self, cx: &Cx, action: &ForgeAction) -> ForgeActResult {
+        write::act(cx, action)
+    }
+
+    fn act_lookup(&self, cx: &Cx, action: &ForgeAction, since_ms: u64) -> Result<Option<ForgeActResult>, ForgeError> {
+        lookup::lookup(cx, action, since_ms)
     }
 
     fn check(&self, cx: &Cx) -> Result<Checked, ForgeError> {
