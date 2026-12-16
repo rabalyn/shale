@@ -113,3 +113,8 @@ Still to look at:
    such a room before a clip uses it.
 3. A second copy next to the first, and `reset` of one of them.
 4. `matrix-env.sh e2ee` and `responder`, once `tools/matrix-seed` is built.
+
+## A large copy (#1448)
+
+`SHALE_MATRIX_ENV_DATA` (an absolute folder on disk for Synapse's data instead of the volume `<project>-data`; `reset` empties it when it holds this script's marker) goes with the project, port and folder above.
+`matrix-env.sh bulk <matrix-seed> --plan FILE` runs `matrix-seed seed-bulk` with the stack's folders (the encrypted rooms of `scripts/perf-memory/seed/seed.py matrix`; run `e2ee` first).

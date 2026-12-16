@@ -51,9 +51,17 @@ const PHRASES: [&str; 8] = [
     "Reminder: the archive closes early on Thursday.",
 ];
 
-/// The text of message `n` of room `index`: invented, the same every time.
+/// The text of message `n` of room `index`: invented, the same every time. Its length is spread like that of the plain rooms (`k_matrix.py`,
+/// `text_of`: most one or two sentences, 15 % longer, 5 % more than a thousand characters), so that both halves weigh about the same.
 fn text_of(index: u32, n: u64) -> String {
-    format!("{} ({}/{})", PHRASES[(index as usize + n as usize) % PHRASES.len()], index, n)
+    let first = index as usize + n as usize;
+    let sentences = match (index as u64 + n * 7) % 20 {
+        0 => 28,
+        1..=3 => 6,
+        roll => 1 + (roll % 2) as usize,
+    };
+    let text: Vec<&str> = (0..sentences).map(|k| PHRASES[(first + k) % PHRASES.len()]).collect();
+    format!("{} ({}/{})", text.join(" "), index, n)
 }
 
 /// Takes one message from what `max_new` allows; false when none is left.
@@ -110,4 +118,20 @@ pub async fn seed_bulk(env: &Env, dirs: &Dirs, plan_file: &Path) -> Result<bool>
     a.client().encryption().backups().wait_for_steady_state().await.context("key backup upload")?;
     step("done");
     Ok(complete)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // spec: DEV-199
+    #[test]
+    fn dev_199_the_encrypted_messages_have_the_lengths_of_the_plain_ones() {
+        let lengths: Vec<usize> = (0..100).map(|n| text_of(1, n).len()).collect();
+        let mean = lengths.iter().sum::<usize>() / lengths.len();
+        assert!((150..250).contains(&mean), "{mean}");
+        assert_eq!(lengths.iter().filter(|l| **l > 1000).count(), 5);
+        assert_eq!(text_of(3, 4), text_of(3, 4));
+        assert_ne!(text_of(3, 4), text_of(3, 5));
+    }
 }

@@ -84,7 +84,7 @@ How Shale gets the keys in the fence: a new device has none. Anna's seeding devi
 recovery on, so a new device of anna can (a) be verified by the other device, `matrix-env.sh responder` (the path of the guide video: it runs `verify-responder` until one new device is verified), or (b) restore the
 backup with the recovery key (`<SHALE_MATRIX_ENV_DIR>/.work/seed-config/matrix-recovery-alice.key`, mode 0600) if Shale's screen takes it. **Neither was tried.** If the keys do not arrive, the encrypted rooms are listed but
 their messages show as undecryptable: the measurement would then miss the decrypted text of half of the rooms and read lower than a real account. Tom sends only every third message so that most keys are anna's own.
-The encrypted messages are plain short invented sentences (the unencrypted ones have the full spread of lengths): they weigh less in memory than the others.
+The encrypted messages are invented sentences of about the same spread of lengths as the unencrypted ones (mean about 200 characters).
 
 ## Mastodon: dates and Shale's index (DEV-199)
 

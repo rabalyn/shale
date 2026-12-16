@@ -165,7 +165,7 @@ def zammad(baseline=22):
         return 200, {"id": 1}
 
     def page(items, q):
-        n, p = int(q.get("per_page", 20)), int(q.get("page", 1))
+        n, p = min(int(q.get("per_page", 20)), 5), int(q.get("page", 1))  # a cap below what is asked, as a server may have
         return 200, items[(p - 1) * n:p * n]
 
     def users(server, h, g, q, b, raw):
@@ -217,7 +217,7 @@ def forgejo():
 
     def issues(server, h, g, q, b, raw):
         rows = server.state["repos"][g[1]]
-        n, p = int(q.get("limit", 20)), int(q.get("page", 1))
+        n, p = min(int(q.get("limit", 20)), 5), int(q.get("page", 1))  # a cap below what is asked
         return 200, [{"number": r["number"], "title": r["title"]} for r in rows[(p - 1) * n:p * n]]
 
     def make_issue(server, h, g, q, b, raw):

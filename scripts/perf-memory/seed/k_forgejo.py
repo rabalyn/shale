@@ -33,12 +33,12 @@ def issues_of(http, auth, owner, repo):
         status, rows = http.request("GET", "/api/v1/repos/%s/%s/issues" % (owner, repo), params={"state": "all", "type": "issues", "limit": 50, "page": page}, auth=auth)
         if status != 200 or not isinstance(rows, list):
             raise common.SeedError("listing the issues of %s answered %d%s" % (repo, status, common.reason_of(rows)))
+        if not rows:  # the server may give fewer per page than asked
+            return found
         for row in rows:
             m = TITLE.match(row.get("title", ""))
             if m:
                 found[int(m.group(1))] = row["number"]
-        if len(rows) < 50:
-            return found
         page += 1
 
 
