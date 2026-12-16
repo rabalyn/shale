@@ -11,27 +11,27 @@ use shale_source_protocol::{EntryKind, SinkDecl};
 use std::cell::Cell;
 use test_dir::TestDir;
 
-fn decl(extra: serde_json::Value) -> SinkDecl {
+pub(super) fn decl(extra: serde_json::Value) -> SinkDecl {
     let mut v = json!({"id": "push", "name": "Test", "push_label": "Push", "reads": ["notes", "files"], "settings_schema": {"type": "object", "properties": {}}});
     v.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
     serde_json::from_value(v).unwrap()
 }
 
-fn rules(f: impl FnOnce(&mut PublishSettings)) -> SinkSettings {
+pub(super) fn rules(f: impl FnOnce(&mut PublishSettings)) -> SinkSettings {
     let mut s = SinkSettings { enabled: true, ..SinkSettings::default() };
     f(&mut s.rules);
     s
 }
 
-fn no_render(_: &str, _: &str) -> Option<(&'static str, Vec<u8>)> {
+pub(super) fn no_render(_: &str, _: &str) -> Option<(&'static str, Vec<u8>)> {
     None
 }
 
-fn keys(b: &Built) -> Vec<(String, EntryKind)> {
+pub(super) fn keys(b: &Built) -> Vec<(String, EntryKind)> {
     b.plan.page(0).entries.iter().map(|e| (e.key.clone(), e.kind.clone())).collect()
 }
 
-fn vault_of(dir: &TestDir, files: &[(&str, &str)]) -> Vault {
+pub(super) fn vault_of(dir: &TestDir, files: &[(&str, &str)]) -> Vault {
     for (name, text) in files {
         let path = dir.join(name);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -198,7 +198,7 @@ fn merm_025_the_hash_of_a_picture_is_of_the_renderer_version_and_the_source_not_
     assert_eq!(crate::actions::sink::render_version(), format!("mermaid-png v{}", crate::mermaid::png::RENDERER_VERSION));
 }
 
-fn with_values(mut s: SinkSettings, values: serde_json::Value) -> SinkSettings {
+pub(super) fn with_values(mut s: SinkSettings, values: serde_json::Value) -> SinkSettings {
     s.values = values.as_object().unwrap().clone();
     s
 }

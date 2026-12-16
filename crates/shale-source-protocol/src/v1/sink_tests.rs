@@ -394,3 +394,77 @@ fn ext_156_outside_is_absent_when_empty_an_old_helper_reads_the_params_and_the_c
     over.outside.pop();
     assert!(over.validate().is_ok());
 }
+
+// spec: EXT-200
+#[test]
+fn ext_200_held_back_is_absent_when_empty_a_params_without_it_parses_an_older_reader_ignores_it_and_the_cap_and_the_keys_hold() {
+    let base = json!({"run": "r1", "sink": "xwiki/push", "input": "in"});
+    let none: SinkPush = serde_json::from_value(base.clone()).unwrap();
+    assert!(none.held_back.is_empty(), "a host that does not send the field (an older Shale) is no list");
+    assert!(serde_json::to_value(&none).unwrap().get("held_back").is_none(), "absent stays absent on the wire");
+    let mut with = base;
+    with["held_back"] = json!([{"note": "Team/A.md", "files": ["z_media/plan.pdf"]}]);
+    let p: SinkPush = serde_json::from_value(with.clone()).unwrap();
+    assert_eq!(p.held_back, vec![SinkHeld { note: "Team/A.md".into(), files: vec!["z_media/plan.pdf".into()] }]);
+    assert_eq!(serde_json::to_value(&p).unwrap()["held_back"], with["held_back"]);
+    assert!(p.validate().is_ok());
+    // a reader of the older shape takes the same line and ignores the key
+    #[derive(serde::Deserialize)]
+    struct Old {
+        run: String,
+    }
+    assert_eq!(serde_json::from_value::<Old>(with).unwrap().run, "r1");
+    // a key only has to be a name to compare: not empty, no NUL; a backslash is a file name on Linux and the plan takes it as an entry, so the push must not fail for it
+    for bad in ["", "x\0y"] {
+        let mut worse = p.clone();
+        worse.held_back[0].files = vec![bad.to_string()];
+        assert!(worse.validate().is_err(), "{bad:?} is no file key");
+    }
+    let mut worse = p.clone();
+    worse.held_back[0].note = String::new();
+    assert!(worse.validate().is_err(), "nor a note key");
+    // the break: use `check_plan_key` for the held keys again in `validate`: the push fails as a whole for a file called `a\\b.pdf`
+    worse = p.clone();
+    worse.held_back[0].files = vec!["a\\b.pdf".into(), "z_media/..x.pdf".into()];
+    assert!(worse.validate().is_ok(), "a backslash does not fail the push");
+    // the counts: notes and files each have a cap, and the list is never cut by the host but refused
+    let mut over = p.clone();
+    over.held_back = (0..=MAX_HELD).map(|i| SinkHeld { note: format!("n{i}.md"), files: Vec::new() }).collect();
+    assert!(over.validate().is_err(), "more notes than a push takes");
+    over.held_back = vec![SinkHeld { note: "A.md".into(), files: (0..=MAX_HELD_FILES).map(|i| format!("f{i}.pdf")).collect() }];
+    assert!(over.validate().is_err(), "more files than a push takes");
+    over.held_back[0].files.pop();
+    assert!(over.validate().is_ok());
+}
+
+// spec: EXT-200
+#[test]
+fn ext_200_a_list_over_the_byte_budget_and_under_the_counts_is_refused_and_a_list_at_it_fits_the_line_with_a_full_outside_and_only() {
+    use crate::framing::{Message, MAX_LINE};
+    // 4000 files of 200 bytes are under both counts and over 512 KiB as JSON
+    let long: Vec<String> = (0..4000).map(|i| format!("{i:0>200}")).collect();
+    let mut p: SinkPush = serde_json::from_value(json!({"run": "r1", "sink": "xwiki/push", "input": "in"})).unwrap();
+    p.held_back = vec![SinkHeld { note: "A.md".into(), files: long }];
+    assert!(p.held_back[0].files.len() < MAX_HELD_FILES && held_json_len(&p.held_back) > MAX_HELD_BYTES);
+    // the break: leave the `held_json_len` check out of `validate`
+    assert_eq!(p.validate().unwrap_err().field, "held_back", "{:?}", p.validate());
+    // a list at the budget: keys of 200 bytes, as many as the BYTE budget takes (not the count: 2582 files are under the cap of 5000), built once from the size of one key
+    let key = |i: usize| format!("z_media/2026/12/{i:0>180}.pdf");
+    let base = held_json_len(&[SinkHeld { note: "A.md".into(), files: Vec::new() }]);
+    let each = key(0).len() + 3; // the quotes and the comma
+    let n = (MAX_HELD_BYTES - base + 1) / each;
+    let files: Vec<String> = (0..n).map(key).collect();
+    p.held_back = vec![SinkHeld { note: "A.md".into(), files }];
+    p.outside = (0..MAX_OUTSIDE).map(|i| SinkOutside { key: format!("Elsewhere/Team/{i:0>60}.md"), sha256: HASH.into() }).collect();
+    p.only = Some((0..MAX_ONLY).map(|i| format!("Team/Notes/{i:0>60}.md")).collect());
+    p.settings = json!({"url": "https://wiki.example.org", "space": "Docs", "login": "basic", "user": "shale", "password": {"stored": true}});
+    let held = held_json_len(&p.held_back);
+    assert!(held <= MAX_HELD_BYTES && MAX_HELD_BYTES - held < each && n < MAX_HELD_FILES, "the byte budget stops the list ({held} bytes, {n} files), not the count");
+    assert!(p.validate().is_ok());
+    // by calculation: held list 524 174 bytes, `outside` 1000 x 165 = about 165 000, `only` 1000 x 77 = 77 000, the rest about 500: the line is about 766 000 bytes of 1 048 576
+    let line = serde_json::to_vec(&Message::request(1, SINK_PUSH, &p).to_value()).unwrap();
+    // the break: raise `MAX_HELD_BYTES` to 1 MiB: the list then has more files than `MAX_HELD_FILES` takes, and `validate` above fails
+    assert!(line.len() <= MAX_LINE, "{} bytes", line.len());
+    // a list as big as a budget of 1 MiB would make the line about 1 290 000 bytes: too long for a transport
+    assert!(line.len() - held + (1 << 20) > MAX_LINE);
+}

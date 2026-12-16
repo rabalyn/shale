@@ -44,6 +44,8 @@ mod client_tests;
 #[cfg(test)]
 mod files_tests;
 #[cfg(test)]
+mod held_tests;
+#[cfg(test)]
 mod names_tests;
 #[cfg(test)]
 mod one_version_tests;
