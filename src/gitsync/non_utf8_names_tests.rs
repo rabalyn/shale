@@ -4,9 +4,9 @@
 
 use super::conflict_file_tests::copies_of;
 use super::interrupted;
-use super::sync;
-use crate::git::names;
+use super::{connect, sync};
 use crate::git::tests::{read, write, Env, STAMP};
+use crate::git::{guard, names};
 use crate::git::{Git, TreeLock};
 use std::ffi::OsStr;
 use std::fs;
@@ -85,7 +85,7 @@ const CAFE: &[u8] = b"caf\xe9.md";
 
 // spec: SYNC-140, SYNC-120
 #[test]
-fn sync_129_a_person_deleting_such_a_file_while_the_remote_changed_another_does_not_stop_the_sync() {
+fn sync_140_a_person_deleting_such_a_file_while_the_remote_changed_another_does_not_stop_the_sync() {
     let (env, remote, a, b) = shared("nu-delete", &[CAFE]);
     write(&a, "Note.md", "one\nby a\n");
     env.sync(&a);
@@ -101,7 +101,7 @@ fn sync_129_a_person_deleting_such_a_file_while_the_remote_changed_another_does_
 
 // spec: SYNC-140, SYNC-008
 #[test]
-fn sync_129_such_a_file_changed_on_both_sides_keeps_the_remotes_text_and_ours_in_a_copy() {
+fn sync_140_such_a_file_changed_on_both_sides_keeps_the_remotes_text_and_ours_in_a_copy() {
     let (env, remote, a, b) = shared("nu-conflict", &[CAFE]);
     put(&a, CAFE, "one\ntwo by a\nthree\n");
     env.sync(&a);
@@ -136,7 +136,7 @@ fn diverge_bad(tag: &str, conflict: bool) -> (Env, PathBuf, PathBuf, String, Str
 
 // spec: SYNC-140, SYNC-124, DATA-003
 #[test]
-fn sync_129_text_typed_into_such_a_file_during_a_cut_off_merge_is_kept_before_the_undo() {
+fn sync_140_text_typed_into_such_a_file_during_a_cut_off_merge_is_kept_before_the_undo() {
     let (env, remote, b, ours, theirs) = diverge_bad("nu-cut-off", true);
     interrupted::begin(&env.git, &b, &ours, &theirs, &[]).unwrap();
     let m = env.git.run(&b, &[OsStr::new("-c"), OsStr::new("user.name=t"), OsStr::new("-c"), OsStr::new("user.email=t@example.org"), OsStr::new("merge"), OsStr::new("--no-ff"), OsStr::new("--no-commit"), OsStr::new(&theirs)]).unwrap();
@@ -174,7 +174,7 @@ exec git "$@"
 
 // spec: SYNC-140, SYNC-120, SYNC-124, DATA-003
 #[test]
-fn sync_129_a_refused_merge_keeps_the_text_typed_into_such_a_file() {
+fn sync_140_a_refused_merge_keeps_the_text_typed_into_such_a_file() {
     let (env, remote, b, ours, _theirs) = diverge_bad("nu-refused", false);
     let remote_before = env.git(&remote, &["rev-parse", "main"]);
     let script = env.folder("scripts").join("ghost-and-type");
@@ -196,7 +196,7 @@ fn sync_129_a_refused_merge_keeps_the_text_typed_into_such_a_file() {
 
 // spec: SYNC-140
 #[test]
-fn sync_129_a_new_such_file_goes_to_the_other_device_under_exactly_its_bytes() {
+fn sync_140_a_new_such_file_goes_to_the_other_device_under_exactly_its_bytes() {
     let env = Env::new("nu-new");
     let remote = env.bare();
     let a = env.vault("a", &remote);
@@ -214,7 +214,7 @@ fn sync_129_a_new_such_file_goes_to_the_other_device_under_exactly_its_bytes() {
 
 // spec: SYNC-140
 #[test]
-fn sync_129_a_name_with_a_line_break_also_at_the_start_makes_the_same_round_trip() {
+fn sync_140_a_name_with_a_line_break_also_at_the_start_makes_the_same_round_trip() {
     let names: [&[u8]; 3] = [b"\nlead.md", b"mid\nline.md", b"caf\xe9\n.md"];
     let (env, remote, a, b) = shared("nu-newline", &names);
     let listed = on_remote(&env, &remote);
@@ -239,7 +239,7 @@ fn sync_129_a_name_with_a_line_break_also_at_the_start_makes_the_same_round_trip
 
 // spec: SYNC-140, SYNC-008
 #[test]
-fn sync_129_two_names_that_differ_only_in_the_invalid_byte_make_two_copies_and_none_is_overwritten() {
+fn sync_140_two_names_that_differ_only_in_the_invalid_byte_make_two_copies_and_none_is_overwritten() {
     let (x, y): (&[u8], &[u8]) = (b"x\xe9.md", b"x\xe8.md");
     let (env, remote, a, b) = shared("nu-two", &[x, y]);
     put(&a, x, "a's x\n");
@@ -262,7 +262,7 @@ fn sync_129_two_names_that_differ_only_in_the_invalid_byte_make_two_copies_and_n
 
 // spec: SYNC-140, SYNC-124
 #[test]
-fn sync_129_the_note_of_a_merge_keeps_names_that_are_text_as_before_and_the_others_as_bytes() {
+fn sync_140_the_note_of_a_merge_keeps_names_that_are_text_as_before_and_the_others_as_bytes() {
     let (env, _remote, b, ours, theirs) = diverge_bad("nu-note", false);
     let kept = vec![(PathBuf::from("Adressbuch/Max.md"), PathBuf::from("Adressbuch/Max (conflict 1).md")), (bad(CAFE), bad(b"caf\xe9 (conflict 1).md"))];
     // the break: in `interrupted::begin` put every pair into `kept` (a name that is not UTF-8 makes `serde_json` fail, so no merge can start while such a file is ignored here)
@@ -278,7 +278,7 @@ fn sync_129_the_note_of_a_merge_keeps_names_that_are_text_as_before_and_the_othe
 
 // spec: SYNC-140
 #[test]
-fn sync_129_the_name_checks_compare_the_bytes() {
+fn sync_140_the_name_checks_compare_the_bytes() {
     use super::foreign::safe_name;
     // the break: in `foreign::safe_name` read the path as `to_string_lossy()` text (the `.git` check then sees the same for every invalid byte, and a name that is not UTF-8 is written under a name that is not its own)
     assert!(safe_name(&bad(CAFE)));
@@ -311,7 +311,7 @@ fn fetched(tag: &str, name: &[u8]) -> (Env, PathBuf, PathBuf, String) {
 
 // spec: SYNC-140
 #[test]
-fn sync_129_a_system_that_cannot_hold_the_name_stops_before_anything_changes_and_goes_on_after_the_rename() {
+fn sync_140_a_system_that_cannot_hold_the_name_stops_before_anything_changes_and_goes_on_after_the_rename() {
     let (env, a, b, theirs) = fetched("nu-refuse", CAFE);
     let before = top_level(&b);
     // (the value says whether this system holds such a name: false is Windows or macOS)
@@ -334,7 +334,7 @@ fn sync_129_a_system_that_cannot_hold_the_name_stops_before_anything_changes_and
 
 // spec: SYNC-140
 #[test]
-fn sync_129_a_conflict_copy_of_a_file_in_a_folder_with_such_a_name_stays_in_that_folder() {
+fn sync_140_a_conflict_copy_of_a_file_in_a_folder_with_such_a_name_stays_in_that_folder() {
     let inside: &[u8] = b"dir\xe9/Note.md";
     let (env, _remote, a, b) = shared("nu-folder", &[inside]);
     put(&a, inside, "one\ntwo by a\nthree\n");
@@ -346,4 +346,102 @@ fn sync_129_a_conflict_copy_of_a_file_in_a_folder_with_such_a_name_stays_in_that
     let folder = b.join(bad(b"dir\xe9"));
     assert_eq!(copies_in(&folder).len(), 1, "the copy is next to the original, in the folder with the exact bytes");
     assert!(copies_of(&b, "Note").is_empty(), "and none in the vault's top folder");
+}
+
+/// A note that looks like personal data (SYNC-092): the type of a person.
+const PERSON: &str = "---\ntype: person\n---\nMax, version ";
+
+fn no_branch_on(env: &Env, remote: &Path) -> bool {
+    env.git(remote, &["for-each-ref", "refs/heads"]).is_empty()
+}
+
+// spec: SYNC-140, SYNC-092, SYNC-095
+#[test]
+fn sync_140_such_a_file_that_looks_like_personal_data_is_held_approved_under_its_bytes_and_asked_again_after_a_change() {
+    let env = Env::new("nu-guard");
+    let remote = env.bare();
+    let a = env.vault("a", &remote);
+    let name: &[u8] = b"Pers\xe9.md";
+    put(&a, name, &format!("{PERSON}one\n"));
+    let r = env.sync(&a);
+    assert_eq!(r.blocked.len(), 1, "{:?}", r.blocked);
+    assert_eq!(r.blocked[0].at, bad(name));
+    assert!(!r.pushed && no_branch_on(&env, &remote), "nothing is pushed while the file waits for the check");
+    // "Push anyway (I checked)"
+    // the break: in `guard::checked_key` make the key of a name that is not text `names::show(path)` (the approval is stored under a name no file has, and the file is asked about for ever) or let `approve` skip such names
+    guard::approve(&a, &r.blocked).unwrap();
+    let r = env.sync(&a);
+    assert!(r.blocked.is_empty() && r.pushed, "{r:?}");
+    assert!(on_remote(&env, &remote).contains(&name.to_vec()), "it is on the remote under its bytes");
+    // a new version of the file is held again
+    put(&a, name, &format!("{PERSON}two\n"));
+    let r = env.sync(&a);
+    assert_eq!(r.blocked.len(), 1, "{r:?}");
+    assert!(!r.pushed);
+}
+
+// spec: SYNC-140, SYNC-092, SYNC-095
+#[test]
+fn sync_140_such_a_file_that_is_in_a_commit_already_is_held_and_goes_after_the_approval() {
+    let env = Env::new("nu-guard-committed");
+    let v = env.folder("vault");
+    env.git(&v, &["init", "--quiet"]);
+    let name: &[u8] = b"Pers\xe9.md";
+    put(&v, name, &format!("{PERSON}one\n"));
+    assert_eq!(env.sync(&v).committed, 1, "a vault without a remote commits it");
+    let remote = env.bare();
+    connect(&env.git, &v, remote.to_str().unwrap()).unwrap();
+    let r = env.sync(&v);
+    assert!(r.blocked.len() == 1 && r.blocked[0].committed && !r.pushed, "{r:?}");
+    // the break: in `guard::checked_key` return the same key for every name that is not text (or `names::show` of it)
+    guard::approve(&v, &r.blocked).unwrap();
+    let r = env.sync(&v);
+    assert!(r.pushed && r.blocked.is_empty(), "{r:?}");
+    assert!(on_remote(&env, &remote).contains(&name.to_vec()));
+}
+
+// spec: SYNC-140, SYNC-095
+#[test]
+fn sync_140_the_key_of_the_checked_files_is_the_name_for_text_and_the_bytes_for_the_others() {
+    let (x, y) = (bad(b"x\xe9.md"), bad(b"x\xe8.md"));
+    // the break: in `guard::checked_key` use `names::show` for every name (the two names get one key, and one approval lets both through)
+    assert_ne!(guard::checked_key(&x), guard::checked_key(&y));
+    assert_eq!(guard::checked_key(Path::new("A/b.md")), "A/b.md", "the file format of before");
+    assert!(guard::checked_key(&x).starts_with('\u{0}'), "no file name can start with NUL");
+    let v = Env::new("nu-key").folder("vault");
+    let finding = |at: &Path| guard::Finding { path: names::show(at), at: at.to_path_buf(), blob: "abc".into(), why: guard::Why::Linked, committed: false };
+    guard::approve(&v, &[finding(&x)]).unwrap();
+    let c = guard::Checked::load(&v);
+    assert!(c.has(&x, "abc") && !c.has(&y, "abc") && !c.has(&x, "abd"), "approved for its own bytes only, at the version checked");
+}
+
+// spec: SYNC-140, SYNC-008
+#[test]
+fn sync_140_a_conflict_in_a_file_named_like_pathspec_magic_goes_through() {
+    let name: &[u8] = b":(x)b.md";
+    let (env, remote, a, b) = shared("nu-magic", &[name]);
+    put(&a, name, "one\ntwo by a\nthree\n");
+    env.sync(&a);
+    put(&b, name, "one\ntwo by b\nthree\n");
+    // the break: in `ignore::ignored_among` send the names without the `./` in front (`check-ignore --stdin` reads `:(x)` as magic and ends with "Invalid pathspec magic", the merge fails at every try)
+    let r = env.sync(&b);
+    assert!(r.pushed, "{r:?}");
+    assert_eq!(get(&b, name), "one\ntwo by a\nthree\n");
+    assert_eq!(copies_in(&b).len(), 1);
+    assert_eq!(on_remote(&env, &remote).len(), 3, "Note.md, the file and the copy");
+}
+
+// spec: SYNC-140, ADDON-023
+#[test]
+fn sync_140_the_move_commit_takes_a_file_with_such_a_name_under_its_bytes() {
+    let env = Env::new("nu-move");
+    let v = env.folder("vault");
+    env.git(&v, &["init", "--quiet"]);
+    put(&v, CAFE, "moved\n");
+    write(&v, "Other.md", "not part of the move\n");
+    // the break: in `git::commit_move` build the pathspecs with `rel_to_string` text again (`:(literal)caf\u{FFFD}.md` matches nothing: the move commits nothing, or `git add` fails)
+    let id = crate::git::commit_move(&env.git, &v, &env.opts("test"), &[bad(CAFE)]).unwrap();
+    assert!(id.is_some(), "a commit was made");
+    let o = env.git.ok(&v, &[OsStr::new("ls-tree"), OsStr::new("-r"), OsStr::new("--name-only"), OsStr::new("-z"), OsStr::new("HEAD")]).unwrap();
+    assert_eq!(o.stdout, [CAFE, b"\0"].concat(), "only the file of the move, under its bytes");
 }

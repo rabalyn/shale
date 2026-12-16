@@ -385,8 +385,10 @@ fn check_ignore(git: &Git, dir: &Path, paths: &[String]) -> Result<BTreeSet<Stri
 /// Which of `paths` (vault-relative) the ignore rules of the repository in `vault` ignore, as git reads them (the index counts: a tracked file is not ignored). The names go to git
 /// as the bytes they have, and come back as such: a name that is not UTF-8 is found again (#1475, SYNC-140).
 pub(crate) fn ignored_among(git: &Git, vault: &Path, paths: &[PathBuf]) -> Result<BTreeSet<PathBuf>, String> {
-    let inputs: Vec<Vec<u8>> = paths.iter().map(|p| super::names::bytes_of(p)).collect();
-    check_ignore_bytes(git, vault, false, &inputs)?.iter().map(|s| super::names::path_of(s)).collect()
+    // (every name goes with `./` in front: `check-ignore --stdin` reads pathspec magic too, and a name like `:(x)b.md` would end the call with "Invalid pathspec magic";
+    // the answer comes back as it was sent, and the prefix is taken off)
+    let inputs: Vec<Vec<u8>> = paths.iter().map(|p| [b"./".as_slice(), &super::names::bytes_of(p)].concat()).collect();
+    check_ignore_bytes(git, vault, false, &inputs)?.iter().map(|s| super::names::path_of(s.strip_prefix(b"./".as_slice()).unwrap_or(s))).collect()
 }
 
 /// The common part: the names (bytes, without NUL) go to `git check-ignore --stdin -z` (with `--no-index` when `no_index`), the names it prints come back as bytes.

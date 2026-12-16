@@ -48,8 +48,8 @@ impl Why {
 pub struct Finding {
     /// Vault-relative, with `/`, for a person to read (a name that is not UTF-8 shows U+FFFD).
     pub path: String,
-    /// The same path as git has it, lossless (#1475): what is read, held back and found again. A name that is not UTF-8 is never "checked" by the person (the list of
-    /// checked files is JSON), so a file like that is held for good when it looks like personal data, never let through on the strength of another name.
+    /// The same path as git has it, lossless (#1475): what is read, held back and found again, and what [`checked_key`] makes the key of the list of checked files from, so
+    /// a file whose name is not UTF-8 is approved under its own bytes and never on the strength of another name.
     pub at: PathBuf,
     /// The git blob id of the version: what was checked.
     pub blob: String,
@@ -79,16 +79,34 @@ impl Checked {
     }
 
     /// This version of the file was checked.
-    pub fn has(&self, path: &Path, blob: &str) -> bool {
-        path.to_str().is_some_and(|p| self.0.get(p).is_some_and(|b| b == blob))
+    pub fn has(&self, path: impl AsRef<Path>, blob: &str) -> bool {
+        self.0.get(&checked_key(path.as_ref())).is_some_and(|b| b == blob)
     }
+}
+
+/// The key of the list of checked files for `path`: the name with `/` when it is text (the file format of before), else a NUL and the hex of the bytes. NUL is in no file name,
+/// so no file can have a key like that, JSON escapes it, and an older Shale just finds no file for it. The one function that makes a key: `Checked::has` and [`approve`] use it.
+pub fn checked_key(path: &Path) -> String {
+    if path.to_str().is_some() {
+        names::show(path)
+    } else {
+        let hex: String = names::raw_bytes(path).iter().map(|b| format!("{b:02x}")).collect();
+        format!("\u{0}{hex}")
+    }
+}
+
+/// May "Exclude them" write an ignore rule for this file (SYNC-092)? A folder rule works when the folder's name is text, which it always is here; a rule for the file
+/// itself needs its name as text: `.gitignore` is text, and a `?` in the place of a byte could exclude another note. Such a file stays held (rename it, or push anyway).
+pub fn excludable(f: &Finding) -> bool {
+    matches!(f.why, Why::Folder(_)) || f.at.to_str().is_some()
 }
 
 /// "Push anyway (I checked)": remember these versions of these files (SYNC-095).
 pub fn approve(vault: &Path, findings: &[Finding]) -> Result<(), String> {
     let mut c = Checked::load(vault);
-    for f in findings.iter().filter(|f| f.at.to_str().is_some()) {
-        c.0.insert(f.path.clone(), f.blob.clone());
+    // (a name that is not UTF-8 is approved under its own key, `checked_key`)
+    for f in findings {
+        c.0.insert(checked_key(&f.at), f.blob.clone());
     }
     c.save(vault)
 }
