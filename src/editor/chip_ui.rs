@@ -19,6 +19,7 @@ use eframe::egui::{
     text::{LayoutJob, TextWrapping},
     Color32, FontId, Galley, Pos2, Rect, Ui, Vec2,
 };
+use std::hash::{Hash, Hasher};
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -38,7 +39,7 @@ pub(super) struct ChipMark {
     pub galley: Arc<Galley>,
 }
 
-/// The chips of the text of a frame, found once for it, and the text they were found in.
+/// The chips of the text of a frame, found once for it. The text itself is not kept: [`Plan::at`] is given it.
 #[derive(Default)]
 pub(super) struct Plan {
     marks: Vec<ChipMark>,
@@ -113,6 +114,27 @@ pub(super) fn plan(cx: &Cx, win: &mut Windowed) -> Plan {
         marks.push(make(cx, w, &chip));
     }
     Plan { marks }
+}
+
+/// What the chips of the whole note `text` say, as one number: the addresses that are known, in order, with what takes room in the line (the glyph, and the words of a bare
+/// address; not the colour). 0 when there is none, and then nothing was looked up without an add-on or without `http` in the note (FRG-207).
+pub(super) fn answers(win: &mut Windowed, text: &str) -> u64 {
+    if !link_chip::active() || !text.contains("http") {
+        return 0;
+    }
+    let mut hash = std::collections::hash_map::DefaultHasher::new();
+    let mut any = false;
+    for w in win.web_links(text, 0..text.len()).iter().filter(|w| is_http(&w.url)) {
+        let Some(chip) = link_chip::chip(&w.url) else { continue };
+        let label = text[w.range.clone()].starts_with('[');
+        (&w.url, label, chip.icon, if label { "" } else { chip.bare.as_str() }).hash(&mut hash);
+        any = true;
+    }
+    if any {
+        hash.finish()
+    } else {
+        0
+    }
 }
 
 /// The chip of the web link `w`: its galley, its room and the bytes of the text box it takes the room of.

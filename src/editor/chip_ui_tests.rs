@@ -50,7 +50,8 @@ fn x_of(solo: &Solo, c: usize) -> f32 {
 fn click(solo: &mut Solo, p: Pos2) -> Option<EditorAction> {
     solo.frame(vec![Event::PointerMoved(p)]);
     solo.frame(vec![press_with(p, true, Modifiers::NONE)]);
-    solo.rig.frame(&mut solo.ed, &mut solo.text, &solo.vault, vec![press_with(p, false, solo.rig.modifiers)])
+    let modifiers = solo.rig.modifiers;
+    solo.rig.frame(&mut solo.ed, &mut solo.text, &solo.vault, vec![press_with(p, false, modifiers)])
 }
 
 const ADDRESS: &str = "https://chip-one.example.test/ada/shale/issues/1";
@@ -256,9 +257,17 @@ fn frg_217_the_pointer_on_a_chip_or_on_the_glyph_of_a_link_with_words_finds_the_
 
 // spec: FRG-217
 #[test]
-fn frg_217_a_picture_an_iframe_code_a_comment_front_matter_and_an_unknown_address_have_no_chip() {
+fn frg_217_a_picture_an_iframe_code_a_comment_a_folded_line_front_matter_and_an_unknown_address_have_no_chip() {
     let known = "https://chip-seven.example.test/x";
-    let cases = [format!("![alt]({known}/7)"), format!("<iframe src=\"{known}/8\"></iframe>"), format!("`{known}/6`"), format!("```\n{known}/5\n```"), format!("%% {known}/4 %%"), "https://elsewhere.example.test/x/2".to_string()];
+    let cases = [
+        format!("![alt]({known}/7)"),
+        format!("<iframe src=\"{known}/8\"></iframe>"),
+        format!("`{known}/6`"),
+        format!("```\n{known}/5\n```"),
+        format!("%% {known}/4 %%"),
+        format!("> [!note]- Folded\n> {known}/3"),
+        "https://elsewhere.example.test/x/2".to_string(),
+    ];
     for (n, case) in cases.iter().enumerate() {
         let note = format!("{case}\n\nplain {known}/1 text\n\nlast\n");
         let (mut solo, _) = start("frg217-seven", "chip-seven.example.test", &note, true);
@@ -305,9 +314,12 @@ fn frg_217_no_lookup_for_a_note_without_http_and_an_idle_frame_asks_once_per_add
     let (mut solo, asked) = start("frg217-cost-b", "chip-nine.example.test", &note, true);
     solo.ed.pending_cursor = Some(note.chars().count() - 3);
     solo.frames(6);
-    let (before, work) = (asked.load(Ordering::Relaxed), solo.work());
+    let (before, work, generation) = (asked.load(Ordering::Relaxed), solo.work(), crate::link_chip::generation());
     solo.frames(3);
-    assert_eq!(asked.load(Ordering::Relaxed) - before, 3, "one lookup per address and frame");
+    // (a test that runs at the same time may register a decorator of its own: then the frame that sees it asks once more)
+    let moved = (crate::link_chip::generation() - generation).min(3) as usize;
+    let lookups = asked.load(Ordering::Relaxed) - before;
+    assert!((3..=3 + moved).contains(&lookups), "one lookup per address and frame: {lookups}, {moved} more allowed");
     assert_eq!(solo.work(), work, "a frame where nothing changed lays out nothing");
     crate::link_chip::unregister("frg217-cost-a");
     crate::link_chip::unregister("frg217-cost-b");
@@ -315,7 +327,7 @@ fn frg_217_no_lookup_for_a_note_without_http_and_an_idle_frame_asks_once_per_add
 
 // spec: FRG-217
 #[test]
-fn frg_217_the_height_the_background_pass_measures_is_the_one_of_the_whole_note_with_chips_that_change_the_wrapping_and_a_new_snapshot_measures_again() {
+fn frg_217_the_height_the_background_pass_measures_is_the_one_of_the_whole_note_with_chips_that_change_the_wrapping_and_only_other_words_measure_again() {
     let base = generated_note(7, 500);
     let mut note = String::new();
     for (i, p) in base.split("\n\n").enumerate() {
@@ -342,12 +354,17 @@ fn frg_217_the_height_the_background_pass_measures_is_the_one_of_the_whole_note_
     let rooms = whole.view().galley().job.sections.iter().filter(|s| s.leading_space > 20.0 && crate::math::paint::is_hidden_formula(&s.format)).count();
     assert!(rooms >= 5, "the note has chips in room of their own: {rooms}");
     assert!((a - b).abs() < 2.0, "the heights of the blocks laid out in the background add up to the height of the whole note: {a} and {b}");
-    // a snapshot that is published: what was measured is measured again
+    // a snapshot that says the same of this note: every height is kept
     crate::link_chip::changed();
     part.frame(vec![]);
-    assert!(!part.ed.win.blocks().all_measured(), "the kept heights are dropped");
-    let again = measure(&mut part);
-    assert!((again - a).abs() < 0.5, "and are the same: {again} and {a}");
+    assert!(part.ed.win.blocks().all_measured(), "a snapshot that changes no chip of the note drops no height");
+    // one that says other words: the heights are measured again, and are those of the whole note with the new words
+    crate::link_chip::register("frg217-ten", Arc::new(Knows { host: "chip-ten.example.test", words: "a much longer title of the issue that wraps ".to_string(), asked: Arc::default() }));
+    part.frame(vec![]);
+    assert!(!part.ed.win.blocks().all_measured(), "the heights of the old words are dropped");
+    whole.frames(4);
+    let (again, b) = (measure(&mut part), whole.view().galley().rect.height());
+    assert!((again - b).abs() < 2.0, "the new heights are those of the whole note: {again} and {b}");
     crate::link_chip::unregister("frg217-ten");
     crate::link_chip::unregister("frg217-ten-whole");
 }

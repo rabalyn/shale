@@ -4,7 +4,7 @@
 //!
 //! The lookups read the snapshot ([`super::index`]) and nothing else: no request, no disk, no scan of the entries (a map by the normalised address, FRG-207). A click opens the item in
 //! the window of the forges (`app::open_chip`), Ctrl+click (Cmd on a Mac) the browser. The reading view and the rendered lines of the editor (FRG-217, #1490) ask once per link they lay out
-//! or plan in a frame; a new snapshot ([`super::index::install`]) says so to `link_chip` (`generation`), so that what the editor kept about the height of such lines is measured again.
+//! or plan in a frame; a new snapshot ([`super::index::install`]) says so to `link_chip` (`generation`), so that the editor asks the chips of its note again and measures its lines anew when one of them says another thing.
 
 use super::index::{self, Entry, Thing};
 use super::{Ci, ItemState};

@@ -54,6 +54,8 @@ pub(super) struct Windowed {
     pass_width: f32,
     /// `link_chip::generation` when the heights of the blocks were last looked at: a chip that appears or goes changes where a line wraps (FRG-217)
     chips_gen: u64,
+    /// what the chips of the note said then (`chip_ui::answers`)
+    chips_said: u64,
     /// the blocks the background pass measured, in order (the tests that count the work, EDIT-292)
     #[cfg(test)]
     pub passed: Vec<BlockId>,
@@ -138,10 +140,16 @@ impl Windowed {
         (self.rev, self.edit.as_ref().filter(|e| e.to == self.rev))
     }
 
-    /// What the chips answer is another (`generation` is not the one of the last frame): the heights that were measured are estimates again, and the background pass measures
-    /// the blocks anew (FRG-217). A frame that sees the same generation does nothing.
-    pub(super) fn follow_chips(&mut self, generation: u64) {
-        if std::mem::replace(&mut self.chips_gen, generation) == generation {
+    /// When what the chips answer may be another (`link_chip::generation` moved), the chips of the note `text` are asked; only when they say another thing than before, the
+    /// heights that were measured are estimates again and the background pass measures the blocks anew (FRG-217). A snapshot of an add-on that changes nothing in this note costs
+    /// one look at its addresses, and a frame that sees the same generation costs nothing.
+    pub(super) fn follow_chips(&mut self, text: &str) {
+        let generation = crate::link_chip::generation();
+        if self.table.is_none() || std::mem::replace(&mut self.chips_gen, generation) == generation {
+            return;
+        }
+        let said = super::chip_ui::answers(self, text);
+        if std::mem::replace(&mut self.chips_said, said) == said {
             return;
         }
         if let Some(t) = self.table.as_mut() {
@@ -335,8 +343,8 @@ impl NoteEditor {
     pub(super) fn place_window(&mut self, ui: &Ui, (_, text): (&std::path::Path, &str), fonts: &EditorFonts, fold: &crate::fold_ui::Frame, top: f32, wrap_width: f32) -> Placed {
         let metrics = metrics_of(ui, fonts, self.live_preview, wrap_width);
         self.win.follow(metrics);
-        // what the chips answer may have changed: the heights measured with the old answers are measured again (FRG-217)
-        self.win.follow_chips(crate::link_chip::generation());
+        // what the chips of the note say may have changed: the heights measured with the old words are measured again (FRG-217)
+        self.win.follow_chips(text);
         #[cfg(test)]
         if self.whole_window {
             return Placed { base: Base::WHOLE, space: Space::default(), lines: 0..usize::MAX, chars: usize::MAX };

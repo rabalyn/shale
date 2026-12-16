@@ -88,7 +88,7 @@ pub fn active() -> bool {
 }
 
 /// A number that moves whenever what [`chip`] answers may have changed: a decorator is registered or taken back, or an add-on says its data is another (the forge index
-/// publishes a snapshot). What was worked out of the answers (the height of a line with a chip) is worked out again when it moved. A thread that is given no chips (nothing is
+/// publishes a snapshot). What was worked out of the answers (the height of a line with a chip) is looked at again when it moved. A thread that is given no chips (nothing is
 /// registered, or it does not draw the window) always sees 0, so that what is worked out for it is never worked out again for another thread's add-on.
 pub fn generation() -> u64 {
     if wanted() {
