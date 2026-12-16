@@ -7,6 +7,7 @@ use super::close_hold::{confirming, listed, PICK_KEY};
 use super::dialog_text_tests::{capture_modal, dialogs_with_secrets, CAPTURE_TEXT, SECRET, USER_NAME};
 use super::idle_tests::W;
 use super::program_end_tests::{count_holding, hold_a_message, typed, window, with_unsent_post, EDIT};
+use super::vault_load::After;
 use crate::chat::composer::hold::Quit;
 use crate::file_picker::{Answers, Host, Native, Outcome, Request};
 use crate::i18n::tr;
@@ -15,6 +16,7 @@ use crate::vault::rel_to_string;
 use eframe::egui::{self, ViewportCommand};
 use shale_fsio::fault::{self, Fault, Step};
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -518,4 +520,147 @@ fn data_037_a_recovery_file_that_was_removed_or_changed_meanwhile_is_written_aga
     // break: in `Placed::holds` (keep_texts.rs) answer `Some` when the file can be read, without comparing the bytes
     assert_eq!(count_holding(&day_folder(&recovery), EDIT), 1, "changed: the text is written again, next to the file that is there");
     assert!(day_folder(&recovery).join("Start here (2).md").exists());
+}
+
+/// A load of the vault `other` that has been started; the flag is set when the worker has sent what it read (from then on one tick would take the vault in).
+fn start_load(w: &mut W, other: &Path) -> Arc<AtomicBool> {
+    let (load_ctx, arrived) = (egui::Context::default(), Arc::new(AtomicBool::new(false)));
+    let seen = arrived.clone();
+    load_ctx.set_request_repaint_callback(move |_| seen.store(true, Ordering::SeqCst));
+    let before = w.app.ctx.replace(load_ctx);
+    w.app.open_vault_in_background(other, After::Nothing);
+    w.app.ctx = before;
+    arrived
+}
+
+fn other_vault(tag: &str) -> test_dir::TestDir {
+    let d = test_dir::TestDir::new(&format!("close-hold-other-{tag}"));
+    std::fs::write(d.join("Meeting.md"), "# Meeting\n").unwrap();
+    d
+}
+
+fn is_open(w: &W, dir: &Path) -> bool {
+    w.app.vault.as_ref().is_some_and(|v| crate::known_vaults::canonical(&v.root) == crate::known_vaults::canonical(dir))
+}
+
+/// The note `Start here.md` is open.
+fn open_note(w: &mut W) -> std::path::PathBuf {
+    let rel = std::path::PathBuf::from("Start here.md");
+    w.app.open(&rel, false);
+    w.quiet();
+    rel
+}
+
+/// Text is typed in the note, as the editor leaves it: not saved yet.
+fn type_more(w: &mut W, rel: &Path) {
+    let doc = w.app.notes.get_mut(rel).unwrap();
+    doc.text.push_str(MORE);
+    doc.dirty = true;
+    doc.last_edit = crate::scheduler::now();
+}
+
+// spec: DATA-037, VAULT-037
+#[test]
+fn data_037_the_wait_for_the_lock_is_the_usual_one_unless_every_text_is_in_a_file_or_given_up() {
+    let (mut w, _state, _recovery) = window("wait-rule");
+    let normal = Duration::from_secs(30);
+    assert_eq!(w.app.keep_lock_wait(false, normal), Duration::ZERO, "nothing is unsaved: one try");
+    let (note, ..) = typed(&mut w);
+    // break: in `keep_lock_wait` (keep_texts.rs) answer `Duration::ZERO` for an unsaved buffer that is in no file
+    assert_eq!(w.app.keep_lock_wait(false, normal), normal, "the usual wait, as a close always waited for a merge");
+    assert_eq!(w.app.close_check_wait(), crate::app::sync::TREE_WAIT);
+    // kept in the recovery folder with these bytes (the lock is held): one try from now on
+    w.app.sync.tree_wait = Some(Duration::ZERO);
+    let lock = w.app.sync.tree.try_hold().expect("the tree is free");
+    assert!(w.app.keep_texts(Duration::ZERO).is_empty());
+    assert_eq!(w.app.keep_lock_wait(false, normal), Duration::ZERO);
+    // typed since: waits again
+    w.app.notes.get_mut(&note).unwrap().text.push_str(MORE);
+    assert_eq!(w.app.keep_lock_wait(false, normal), normal);
+    drop(lock);
+    // given up: never a wait
+    assert_eq!(w.app.keep_lock_wait(true, normal), Duration::ZERO);
+}
+
+// spec: DATA-037
+#[test]
+fn data_037_after_close_without_them_the_check_waits_for_no_lock() {
+    let (mut w, _state, _recovery) = window("without-no-wait");
+    let _place = block_recovery(&mut w);
+    type_settings(&mut w);
+    typed(&mut w);
+    assert!(held(&pass(&mut w, vec![], true)));
+    assert_eq!(w.app.close_check_wait(), crate::app::sync::TREE_WAIT);
+    press(&mut w, &tr("close-hold-without"));
+    assert!(press(&mut w, &tr("close-hold-without")).contains(&ViewportCommand::Close));
+    // break: in `close_check_wait` (close_hold.rs) pass `false` for `given_up`
+    assert_eq!(w.app.close_check_wait(), Duration::ZERO);
+}
+
+// spec: DATA-037, VAULT-037
+#[test]
+fn data_037_text_typed_while_a_vault_is_read_is_saved_in_the_vault_that_is_open_and_then_the_new_one_comes_in() {
+    let (mut w, _state, _recovery) = window("arrival-saved");
+    let other = other_vault("saved");
+    let a = w.dir.to_path_buf();
+    let rel = open_note(&mut w);
+    let arrived = start_load(&mut w, &other);
+    // typed while the vault is read
+    type_more(&mut w, &rel);
+    crate::ui_test_support::poll_until("the other vault has been read", || arrived.load(Ordering::SeqCst));
+    let ctx = egui::Context::default();
+    w.app.vault_load_tick(&ctx);
+    // break: in `arrival_waits_for_text` (vault_load.rs) take out the `self.flush_buffers()`
+    assert!(is_open(&w, &a), "the vault waits one frame, and the text is saved in the vault that is open");
+    assert!(w.on_disk(&rel).contains(MORE));
+    w.app.vault_load_tick(&ctx);
+    assert!(is_open(&w, &other), "taken in when the buffers are clean");
+}
+
+// spec: DATA-037, VAULT-037
+#[test]
+fn data_037_text_that_cannot_be_saved_keeps_the_vault_that_has_been_read_waiting_and_is_told_once_and_cancel_works() {
+    let (mut w, _state, _recovery) = window("arrival-held");
+    let other = other_vault("held");
+    let a = w.dir.to_path_buf();
+    let rel = open_note(&mut w);
+    let arrived = start_load(&mut w, &other);
+    type_more(&mut w, &rel);
+    let lock = w.app.sync.tree.try_hold().expect("the tree is free");
+    crate::ui_test_support::poll_until("the other vault has been read", || arrived.load(Ordering::SeqCst));
+    let ctx = egui::Context::default();
+    for _ in 0..3 {
+        w.app.vault_load_tick(&ctx);
+    }
+    assert!(is_open(&w, &a) && w.app.vault_load.is_loading(), "the vault stays");
+    assert!(w.app.notes[&rel].text.contains(MORE) && w.app.dirty_buffers().contains(&rel), "the text is whole in its buffer");
+    let told = |w: &W| w.app.toasts.iter().filter(|(t, _)| t.contains("has changes that could not be saved yet")).count();
+    // break: in `arrival_waits_for_text` take out the `tell_unsaved_once` check
+    assert_eq!(told(&w), 1, "told once per load: {:?}", w.app.toasts);
+    assert!(w.app.toasts.iter().any(|(t, _)| t.contains("Start here")), "it names the file");
+    // Cancel of the load works meanwhile
+    w.app.vault_load.cancel();
+    assert!(!w.app.vault_load.is_loading());
+    drop(lock);
+    w.app.vault_load_tick(&ctx);
+    assert!(is_open(&w, &a));
+}
+
+// spec: DATA-037
+#[test]
+fn data_037_a_vault_that_has_been_read_waits_while_the_question_of_a_close_is_open() {
+    let (mut w, _state, _recovery) = window("arrival-question");
+    let other = other_vault("question");
+    let a = w.dir.to_path_buf();
+    let _place = block_recovery(&mut w);
+    type_settings(&mut w);
+    let arrived = start_load(&mut w, &other);
+    crate::ui_test_support::poll_until("the other vault has been read", || arrived.load(Ordering::SeqCst));
+    assert!(held(&pass(&mut w, vec![], true)));
+    pass(&mut w, vec![], false);
+    // break: in `arrival_waits_for_text` (vault_load.rs) take out the `self.close_hold.asking()` line
+    assert!(is_open(&w, &a), "the vault is not taken in under the question");
+    press(&mut w, &tr("close-hold-cancel"));
+    pass(&mut w, vec![], false);
+    assert!(is_open(&w, &other), "taken in when the question is answered");
 }

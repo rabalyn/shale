@@ -212,7 +212,7 @@ A file can be linked by more than one note (a picture, a PDF or a drawing that m
 
 # When some text cannot be saved at all
 
-When a save fails, Shale puts the text into the recovery folder instead. On a full disk that can fail too. Then closing the window does not lose the text: **Shale holds the close** and asks, with the window in front, in a dialog called **Some text could not be saved**. It names every text (a note, a drawing, a text file, the settings file, a dialog that is open, a mail draft, a post you are writing) and says why, for example "the disk is full". Nothing under the dialog can be clicked or typed into while it is open.
+When a save fails, Shale puts the text into the recovery folder instead. On a full disk that can fail too. Then closing the window does not lose the text: **Shale holds the close** and asks, with the window in front, in a dialog called **Some text could not be saved**. It names every text (a note, a drawing, a text file, the settings file, a dialog that is open, a mail draft, a post you are writing) and says why, for example "the disk is full". Nothing under the dialog can be clicked or typed into while it is open, and its buttons work with the mouse (Esc cancels, Enter tries again).
 
 - **Try again** saves again. When everything is kept, the window closes.
 - **Save a copy elsewhere…** asks for a folder (a memory stick, another disk) and makes a new folder in it, `Shale unsaved text` and the day, with each text in it. A folder that is already there is never used. When everything is copied, the window closes; what could not be copied stays in the list with its reason.

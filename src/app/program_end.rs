@@ -200,13 +200,13 @@ impl ShaleApp {
         });
     }
 
-    /// How long the saves of the end wait for the lock of the vault's files. A close after a check that kept every unsaved buffer in a file of its own (DATA-037) tries
-    /// once: the wait was made in the check, and what is in the recovery folder with these very bytes is not at risk.
+    /// How long the saves of the end wait for the lock of the vault's files. A close has the rule of the check of a close ([`ShaleApp::keep_lock_wait`], DATA-037: one try
+    /// when every unsaved buffer is already in a file with its bytes of now, else the usual wait); the end of a session keeps its budget.
     fn keep_wait(&self, how: Leave, budget: &Budget) -> Duration {
-        if how == Leave::Closed && self.buffers_all_placed() {
-            Duration::ZERO
-        } else {
-            self.tree_wait_now(budget, budget.tree)
+        let normal = self.tree_wait_now(budget, budget.tree);
+        match how {
+            Leave::Closed => self.keep_lock_wait(false, normal),
+            Leave::SessionEnd => normal,
         }
     }
 

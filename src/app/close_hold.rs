@@ -20,7 +20,7 @@
 //! checked again, so text typed in those seconds is saved or asked about.
 
 use super::keep_texts::{why_of, Placed, Unkept};
-use super::ShaleApp;
+use super::{sync, ShaleApp};
 use crate::chat::composer::hold::Quit;
 use crate::chat::state::QuitAnswer;
 use crate::dialog::Dialog;
@@ -29,10 +29,6 @@ use crate::i18n::tr;
 use eframe::egui::{self, Event, Key, RichText};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
-
-/// The longest the check of a close waits for the lock of the vault's files: the window stands still meanwhile, and a merge is usually quick. What cannot be saved in
-/// that time goes to the recovery folder, which needs no lock (DATA-011).
-const CHECK_TREE_WAIT: Duration = Duration::from_secs(2);
 
 /// The ask of "Save a copy elsewhere…" at the file picker.
 pub(super) const PICK_KEY: &str = "close-hold-copy";
@@ -151,9 +147,16 @@ impl ShaleApp {
         };
     }
 
+    /// How long the check waits for the lock of the vault's files: what a close always waited (the window's 30 seconds), but never after "Close without them", and one
+    /// try when every unsaved buffer is already in a file (the rule is `keep_lock_wait`, the same as at the end of the program).
+    pub(crate) fn close_check_wait(&self) -> Duration {
+        self.keep_lock_wait(matches!(self.close_hold.state, Hold::Without { .. }), sync::TREE_WAIT)
+    }
+
     /// The check of a close: the same function as the end of the program, which saves, rescues and says what is kept nowhere. A panic is a question too.
     fn close_check(&mut self) -> Vec<Unkept> {
-        match crate::jobs::catch(|| self.keep_texts(CHECK_TREE_WAIT)) {
+        let wait = self.close_check_wait();
+        match crate::jobs::catch(|| self.keep_texts(wait)) {
             Ok(list) => list,
             Err(e) => {
                 eprintln!("shale: the check of the texts could not finish: {e}");
@@ -171,6 +174,8 @@ impl ShaleApp {
         if !matches!(prev, Hold::Asking(_)) {
             // what had the keyboard (a note, a text box) does not keep it under the question
             ctx.memory_mut(|m| m.stop_text_input());
+            // an Esc or Enter left from an earlier question must not answer this one
+            self.close_hold.keys = Keys::default();
         }
         ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
         ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));

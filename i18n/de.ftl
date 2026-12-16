@@ -818,6 +818,7 @@ crash-old-running-maybe = Ein Shale hält deine Notizen noch fest, vielleicht da
 crash-exec-failed = Das alte Shale ist beendet, aber Shale konnte sich nicht selbst neu starten: { $why }. Bitte starte Shale von Hand.
 
 # Ein Schließen, bei dem Text verloren ginge, wird angehalten und erfragt (DATA-037)
+vault-load-unsaved = Der Vault wurde gelesen, aber „{ $file }“ hat Änderungen, die noch nicht gespeichert werden konnten. Der Vault wird geöffnet, wenn sie gespeichert sind
 close-hold-title = Ein Text konnte nicht gespeichert werden
 close-hold-body = Shale konnte diese Texte nicht speichern und auch nicht im Wiederherstellungsordner ablegen. Wenn es jetzt schließt, gehen sie verloren.
 close-hold-try = Noch einmal versuchen

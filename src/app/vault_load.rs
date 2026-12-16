@@ -65,6 +65,8 @@ pub struct VaultLoad {
     locks: Option<PathBuf>,
     /// the message that the vault that has been read waits for a dialog was told for this load (#1509)
     held_told: bool,
+    /// the message that the vault that has been read waits for unsaved text of the open vault was told for this load (DATA-037)
+    unsaved_told: bool,
 }
 
 impl Default for VaultLoad {
@@ -76,7 +78,7 @@ impl Default for VaultLoad {
 impl VaultLoad {
     /// `locks`: the data folder in which the vault is locked while it is open (CLI-013).
     pub fn new(locks: Option<PathBuf>) -> Self {
-        Self { flight: None, error: None, opener: Arc::new(|p| Vault::open(p).map_err(|e| e.to_string())), locks, held_told: false }
+        Self { flight: None, error: None, opener: Arc::new(|p| Vault::open(p).map_err(|e| e.to_string())), locks, held_told: false, unsaved_told: false }
     }
 
     pub fn is_loading(&self) -> bool {
@@ -104,6 +106,7 @@ impl VaultLoad {
         let cancel = task.cancellable();
         self.error = None;
         self.held_told = false;
+        self.unsaved_told = false;
         let (open, root, locks) = (self.opener.clone(), path.to_path_buf(), self.locks.clone());
         let (labeller, wait) = (task.labeller(), cancel.clone());
         let rx = crate::jobs::spawn(
@@ -164,6 +167,11 @@ impl VaultLoad {
         !std::mem::replace(&mut self.held_told, true)
     }
 
+    /// True the first time it is asked in a load: the message that the vault that has been read waits for unsaved text is told once per load (DATA-037).
+    pub fn tell_unsaved_once(&mut self) -> bool {
+        !std::mem::replace(&mut self.unsaved_told, true)
+    }
+
     /// Drop the load; the start screen is usable again at once.
     pub fn cancel(&mut self) {
         // (a worker that waits for the vault lock of a sync from the command line stops waiting)
@@ -221,6 +229,30 @@ impl ShaleApp {
         self.vault_load.start(&self.busy, path, after, must_exist, ctx);
     }
 
+    /// A vault that has been read must wait: the question of a close is open, or a buffer of the vault that is open has unsaved text (typed while the vault was read,
+    /// which `leave_ready` could not have saved). The buffers are saved now when the lock of the vault's files is free (never a wait: this is a frame), and the arrival
+    /// waits this frame either way, so the next one looks at the group lists again. A buffer that stays unsaved keeps the vault from being taken in; it is told once,
+    /// naming the file, and the vault comes in when the buffers are clean. Cancel of the load works meanwhile (DATA-037, VAULT-037).
+    fn arrival_waits_for_text(&mut self) -> bool {
+        if self.close_hold.asking() {
+            return true;
+        }
+        if self.vault.is_none() || self.dirty_buffers().is_empty() {
+            return false;
+        }
+        if let Some(_tree) = self.try_hold_sync_tree() {
+            self.flush_buffers();
+        }
+        if let Some(bad) = self.first_dirty_buffer(Path::new("")) {
+            if self.vault_load.tell_unsaved_once() {
+                let file = crate::vault::rel_to_string(&bad);
+                let told = crate::i18n::tr_args("vault-load-unsaved", &[("file", file.as_str())]);
+                self.toast(told);
+            }
+        }
+        true
+    }
+
     /// Every frame: take in a vault that has arrived and open it, or show why it did not load.
     pub(crate) fn vault_load_tick(&mut self, ctx: &egui::Context) {
         if self.vault_load.is_loading() {
@@ -237,6 +269,11 @@ impl ShaleApp {
             if self.vault_load.tell_held_once() {
                 self.dialog_holds_load();
             }
+            ctx.request_repaint_after(std::time::Duration::from_millis(100));
+            return;
+        }
+        // nor while text of the open vault is unsaved, or the question of a close is open (DATA-037): what was typed during the load is saved first
+        if self.vault_load.arrived() && self.arrival_waits_for_text() {
             ctx.request_repaint_after(std::time::Duration::from_millis(100));
             return;
         }

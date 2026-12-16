@@ -98,7 +98,7 @@ impl Text {
 
 impl ShaleApp {
     /// Save what can be saved and put the rest into the recovery folder; what is kept in no place is returned, so that the caller can ask. Each step stands apart: one that
-    /// panics is a text of its own that is not known to be kept. `wait` is the longest a wait for the lock of the vault's files takes (what the windows's own
+    /// panics is a text of its own that is not known to be kept. `wait` is the longest a wait for the lock of the vault's files takes (what the window's own
     /// waits are, and the settings of the vault, are restored afterwards).
     pub(crate) fn keep_texts(&mut self, wait: Duration) -> Vec<Unkept> {
         let before = (self.tree_wait, self.sync.tree_wait);
@@ -107,7 +107,10 @@ impl ShaleApp {
         self.sync.tree_wait = Some(wait);
         let mut out = Vec::new();
         self.keep_step(&mut out, "the open files", tr("keep-name-files"), |a| {
-            a.flush_all();
+            // (with nothing unsaved there is nothing to wait for: no lock is asked for, and no message that a sync is in the way)
+            if !a.dirty_buffers().is_empty() {
+                a.flush_all();
+            }
             Vec::new()
         });
         // a valid text of the settings tab is saved now; what is left is rescued (CFG-015)
@@ -179,6 +182,18 @@ impl ShaleApp {
         (paths, unkept)
     }
 
+    /// How long [`ShaleApp::keep_texts`] waits for the lock of the vault's files; one rule for the check of a close and for the end of the program. None when the person gave
+    /// the texts up (a close after "Close without them" never waits for a lock), and one try when every unsaved buffer is already in a file with its bytes of now (the
+    /// chat sends `Close` every frame while it leaves: not a wait per frame). Else `normal`, the window's usual wait. Only the open files need the lock: the settings
+    /// tab, the dialog, the mail draft and the post take none, so the zero wait holds also when no buffer is unsaved.
+    pub(crate) fn keep_lock_wait(&self, given_up: bool, normal: Duration) -> Duration {
+        if given_up || self.buffers_all_placed() {
+            Duration::ZERO
+        } else {
+            normal
+        }
+    }
+
     /// Is every unsaved buffer in a file of the recovery folder or of a copy, with exactly its bytes of now? (Nothing unsaved is such a case too.)
     pub(crate) fn buffers_all_placed(&self) -> bool {
         let (buffers, problems) = self.buffers_to_rescue();
@@ -207,6 +222,8 @@ impl ShaleApp {
     /// The mail draft that is open is saved; when that fails its text goes to the recovery folder (MAIL-201), and when that fails too it is returned.
     fn keep_mail_draft(&mut self) -> Vec<Unkept> {
         let Err(e) = self.mail.flush_draft() else { return Vec::new() };
+        // `flush_draft` fails only for a draft that has content (it returns Ok for one without), and `draft_rescue_text` is none only for one without: so none here means
+        // that the draft was emptied between the two calls, and there is no text to lose
         let Some((rel, text)) = self.mail.draft_rescue_text() else {
             eprintln!("the mail draft could not be saved: {e}");
             return Vec::new();
