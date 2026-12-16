@@ -138,3 +138,52 @@ fn ext_024_a_source_with_nothing_registered_costs_nothing_and_a_query_of_another
     assert!(prefix_of("lp-nobody").is_none());
     assert!(!unregister("lp-nobody"));
 }
+
+/// A source whose rows change with its revision, as a sync batch of an index does: the words of `phases[revision]`, one row each, the link naming the word.
+struct Shifting {
+    revision: AtomicU64,
+}
+
+const PHASES: [&[&str]; 3] = [&["one", "two", "three"], &["zero", "one", "two", "three"], &["x", "y"]];
+
+impl Source for Shifting {
+    fn list(&self, _typed: &str) -> Listing {
+        let words = PHASES[self.revision.load(Ordering::Relaxed) as usize];
+        let rows = words.iter().map(|w| Row { label: (*w).to_string(), detail: String::new(), link: markdown_link(w, &format!("https://git.example.test/ada/shale/issues/{w}")) }).collect();
+        Listing { header: "Test".into(), rows, hint: None }
+    }
+
+    fn revision(&self) -> u64 {
+        self.revision.load(Ordering::Relaxed)
+    }
+}
+
+// spec: FRG-204, EXT-024
+#[test]
+fn frg_204_when_the_rows_are_made_again_for_the_same_text_the_row_the_person_is_on_stays_and_a_row_that_is_gone_starts_the_choice_again() {
+    let src = Arc::new(Shifting { revision: AtomicU64::new(0) });
+    register("lp-shift", "tqs", None, src.clone());
+    let mut open = Open::default();
+    let found = || context("tqs words").expect("a source");
+    assert!(open.update(&found()));
+    open.sel = 2;
+    let on = open.picked_link().expect("a row");
+    assert!(on.contains("three"));
+    // a batch of the sync put a row before it: the choice is still on the same link, now at the fourth place
+    src.revision.store(1, Ordering::Relaxed);
+    assert!(open.update(&found()));
+    assert_eq!((open.sel, open.picked_link()), (3, Some(on)), "the same row, found by its link");
+    // the row is gone: the first one
+    src.revision.store(2, Ordering::Relaxed);
+    assert!(open.update(&found()));
+    assert_eq!(open.sel, 0);
+    assert!(open.picked_link().is_some_and(|l| l.contains("[x]")));
+    // another text starts again at the first, whatever the person was on
+    src.revision.store(1, Ordering::Relaxed);
+    open.sel = 2;
+    assert!(open.update(&context("tqs other").unwrap()));
+    assert_eq!(open.sel, 0);
+    open.close();
+    assert_eq!(open.picked_link(), None, "a closed list has no row");
+    unregister("lp-shift");
+}

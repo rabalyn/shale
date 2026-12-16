@@ -258,12 +258,21 @@ impl Open {
         if self.made.as_ref() == Some(&key) {
             return false;
         }
+        // (for the same text and owner the row the person is on stays the one they are on, found by its link: a sync batch or another view moves the revision under their hands)
+        let same_text = self.made.as_ref().is_some_and(|(owner, typed, ..)| *owner == key.0 && *typed == key.1);
+        let on = if same_text { self.picked_link() } else { None };
         let mut listing = found.source.list(&found.typed);
         listing.rows.truncate(MAX_ROWS);
         self.listing = listing;
-        self.sel = 0;
+        self.sel = on.and_then(|link| self.listing.rows.iter().position(|r| r.link == link)).unwrap_or(0);
         self.made = Some(key);
         true
+    }
+
+    /// The link of the row the person is on: what Enter would write. Keys name the row by it, not by its place, because the rows can be made again between the key and
+    /// the pick (FRG-204).
+    pub fn picked_link(&self) -> Option<String> {
+        self.listing.rows.get(self.sel).map(|r| r.link.clone())
     }
 
     /// The list is not wanted (the query is another one or the box lost it).

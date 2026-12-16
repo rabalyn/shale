@@ -134,3 +134,67 @@ fn ext_024_with_the_add_on_off_or_another_prefix_the_list_is_the_notes_and_the_p
     frame(&mut ed, &mut h, &v, &mut text, vec![]);
     assert!(!ed.assist.ext.open && ed.assist.ac_active && !shown(&h, "Test forges"), "{:?}", h.texts);
 }
+
+/// Rows that a sync batch changes between the arrow key and Enter: `phases[revision]`.
+struct Shifting {
+    revision: std::sync::atomic::AtomicU64,
+}
+
+const PHASES: [&[&str]; 3] = [&["one", "two", "three"], &["zero", "one", "two", "three"], &["x", "y"]];
+
+fn issue_link(word: &str) -> String {
+    link_prefix::markdown_link(word, &format!("https://git.example.test/ada/shale/issues/{word}"))
+}
+
+impl Source for Shifting {
+    fn list(&self, _typed: &str) -> Listing {
+        let rows = PHASES[self.revision.load(Ordering::Relaxed) as usize].iter().map(|w| Row { label: (*w).into(), detail: String::new(), link: issue_link(w) }).collect();
+        Listing { header: "Test shifting".into(), rows, hint: None }
+    }
+
+    fn revision(&self) -> u64 {
+        self.revision.load(Ordering::Relaxed)
+    }
+}
+
+// spec: FRG-204, EXT-024
+#[test]
+fn frg_204_enter_writes_the_link_the_person_looked_at_when_the_rows_are_made_again_and_nothing_when_that_row_is_gone() {
+    let (v, _d) = vault_for_tests("lpui-shift");
+    let source = Arc::new(Shifting { revision: std::sync::atomic::AtomicU64::new(0) });
+    link_prefix::register("lpui-shift", "tqs", None, source.clone());
+    let mut ed = NoteEditor::new(egui::Id::unique("lpui-shift".to_string()));
+    ed.request_focus = true;
+    let mut h = Harness { ctx: egui::Context::default(), time: 0.0, texts: vec![], rects: vec![] };
+    let mut text = String::new();
+    frame(&mut ed, &mut h, &v, &mut text, vec![]);
+    frame(&mut ed, &mut h, &v, &mut text, vec![Event::Text("see [[tqs w".into())]);
+    frame(&mut ed, &mut h, &v, &mut text, vec![]);
+    // two arrows: on the third row, "three"
+    frame(&mut ed, &mut h, &v, &mut text, vec![key(Key::ArrowDown)]);
+    frame(&mut ed, &mut h, &v, &mut text, vec![key(Key::ArrowDown)]);
+    assert_eq!(ed.assist.ext.picked_link(), Some(issue_link("three")));
+    // a batch moves the rows, and Enter comes in the same frame: it writes the row that was looked at, not the one that is now at its place
+    source.revision.store(1, Ordering::Relaxed);
+    frame(&mut ed, &mut h, &v, &mut text, vec![key(Key::Enter)]);
+    assert_eq!(text, format!("see {}", issue_link("three")), "the link of the row the person was on");
+    link_prefix::unregister("lpui-shift");
+
+    // the row is gone when Enter comes: nothing is written in that frame, and the list stays on its first row
+    let source = Arc::new(Shifting { revision: std::sync::atomic::AtomicU64::new(0) });
+    link_prefix::register("lpui-shift", "tqs", None, source.clone());
+    let mut text = String::new();
+    let mut ed = NoteEditor::new(egui::Id::unique("lpui-shift2".to_string()));
+    ed.request_focus = true;
+    frame(&mut ed, &mut h, &v, &mut text, vec![]);
+    frame(&mut ed, &mut h, &v, &mut text, vec![Event::Text("see [[tqs w".into())]);
+    frame(&mut ed, &mut h, &v, &mut text, vec![]);
+    frame(&mut ed, &mut h, &v, &mut text, vec![key(Key::ArrowDown)]);
+    source.revision.store(2, Ordering::Relaxed);
+    frame(&mut ed, &mut h, &v, &mut text, vec![key(Key::Enter)]);
+    assert_eq!(text, "see [[tqs w", "the row is gone: Enter wrote nothing, and made no new line either");
+    assert!(ed.assist.ext.open && ed.assist.ext.sel == 0);
+    frame(&mut ed, &mut h, &v, &mut text, vec![key(Key::Enter)]);
+    assert_eq!(text, format!("see {}", issue_link("x")), "the next Enter writes the first row of what is listed now");
+    link_prefix::unregister("lpui-shift");
+}

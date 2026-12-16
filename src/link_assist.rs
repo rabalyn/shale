@@ -120,8 +120,8 @@ pub struct LinkAssist {
     dms_pick: Option<usize>,
     /// the `[[x ` list of an add-on that declares a prefix (EXT-024, FRG-204): idle while no add-on does
     pub(crate) ext: crate::link_prefix::Open,
-    /// this frame: the row of that list picked by keyboard
-    ext_pick: Option<usize>,
+    /// this frame: the row of that list picked by keyboard, by its link (the rows may be made again before the pick is written, and a row that is gone is not written)
+    ext_pick: Option<String>,
     /// the tag list for `#ta` and `tags:` (EDIT-120)
     pub(crate) tags: crate::tag_assist::ListAssist,
     /// the list of citation keys and labels after `@` (EDIT-124)
@@ -719,7 +719,7 @@ impl LinkAssist {
                     self.ext.sel = (self.ext.sel + n - 1) % n;
                 }
                 if i.consume_key(Modifiers::NONE, Key::Enter) || i.consume_key(Modifiers::NONE, Key::Tab) {
-                    self.ext_pick = Some(self.ext.sel.min(n - 1));
+                    self.ext_pick = self.ext.listing.rows.get(self.ext.sel.min(n - 1)).map(|r| r.link.clone());
                 }
             }
             if i.consume_key(Modifiers::NONE, Key::Escape) {
@@ -820,8 +820,11 @@ impl LinkAssist {
         self.ac_active = false;
         self.ext.update(found);
         self.ext.open = true;
-        let picked = match self.ext_pick.take() {
-            Some(p) => Some(p),
+        // a key picks the row it was on by its link: when the rows were made again meanwhile and that row is gone, nothing is written in this frame
+        let keyed = self.ext_pick.take();
+        let by_key = keyed.and_then(|link| self.ext.listing.rows.iter().find(|r| r.link == link).cloned());
+        let row = match by_key {
+            Some(row) => Some(row),
             None => {
                 let c = cursor.unwrap_or(0);
                 let pos = out.below(c);
@@ -829,10 +832,10 @@ impl LinkAssist {
                 if clicked.is_some() {
                     ui.ctx().memory_mut(|m| m.request_focus(self.id));
                 }
-                clicked
+                clicked.and_then(|i| self.ext.listing.rows.get(i).cloned())
             }
         };
-        let Some(row) = picked.and_then(|i| self.ext.listing.rows.get(i).cloned()) else { return (false, None) };
+        let Some(row) = row else { return (false, None) };
         let cur_byte = markdown::char_to_byte(text, cursor.unwrap_or(0));
         // the `]]` a typed `[[` may have closed already goes with the query
         let end = if text[cur_byte..].starts_with("]]") { cur_byte + 2 } else { cur_byte };

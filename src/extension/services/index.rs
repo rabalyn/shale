@@ -134,6 +134,19 @@ impl Index {
         self.collections.iter().filter(|((a, _), _)| a == account).filter_map(|((_, c), coll)| coll.items.get(id).map(|i| (c.as_str(), i))).min_by_key(|(c, _)| *c)
     }
 
+    /// The `(account, collection)` of every collection, sorted. A reader that must not hold a lock for the whole index takes them first and then the items of one collection at a time
+    /// ([`Index::items_of`]), so what waits for the lock waits for one collection and not for all of them (FRG-212).
+    pub fn collection_keys(&self) -> Vec<(String, String)> {
+        let mut keys: Vec<(String, String)> = self.collections.keys().cloned().collect();
+        keys.sort();
+        keys
+    }
+
+    /// The items of one collection, cloned (none for a collection that is not there), in no order.
+    pub fn items_of(&self, account: &str, collection: &str) -> Vec<Item> {
+        self.collections.get(&(account.to_string(), collection.to_string())).map(|c| c.items.values().cloned().collect()).unwrap_or_default()
+    }
+
     /// How many items the index holds.
     pub fn len(&self) -> usize {
         self.collections.values().map(|c| c.items.len()).sum()

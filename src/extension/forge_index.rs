@@ -2,9 +2,9 @@
 //! (`services::index`, fed by `changes`, EXT-021); here it is decoded into the typed snapshot of `forge::index`, and the sources that read the snapshot are registered: `g:` in
 //! the search over everything, the `[[g ` completion and the chips of notes.
 //!
-//! * **The snapshot** is made on a worker, once for a run of changes of the index ([`Gate`] joins the asks that come while it works), from the bytes the index gives for the file; the
-//!   window thread only takes the `Arc` of the result. A decode that fails or finds nothing gives an empty snapshot: an index file is a file on disk, and every item in it runs through the
-//!   `check` of its type first.
+//! * **The snapshot** is made on a worker, once for a run of changes of the index ([`Gate`] joins the asks that come while it works), read through a [`Reader`]; the
+//!   window thread only takes the `Arc` of the result. An index that holds nothing the contract allows gives an empty snapshot: every item in it runs through the `check` of its type first, and
+//!   the index is read one collection at a time, so the lock the window takes in a frame is never held for the whole of it.
 //! * **The sources** are registered while the add-on is on, has an account and its manifest says so ([`sync_sources`], called every frame, which does something only when what it
 //!   is given changed); with the add-on off or no account there is no source, no completion and no chip, and the links of notes are what they were.
 //! * **The server search** ([`remote_tick`]) fills in below the local hits after a pause in typing, one account at a time and at most one request in flight (`forge::search::Remote`).
@@ -22,7 +22,6 @@ use crate::picker::Hit;
 use crate::search_sources::AddonSearch;
 use serde::Deserialize;
 use shale_source_protocol::{ForgeItem, ForgeItemKind, ForgeListAnswer, ForgeRepo, ForgeSearchParams, Payload, FORGE_SEARCH};
-use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -32,22 +31,23 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 
 // ---------------------------------------------------------------- decoding the index
 
-/// The index file as `Index::to_bytes` writes it: only what the snapshot reads.
-#[derive(Deserialize)]
-struct StoredFile {
-    version: u32,
-    collections: Vec<StoredCollection>,
+/// Where the worker reads the index from, one collection at a time: the lock of the index is held for the items of one collection and not for all of them, so the window, which
+/// takes the same lock in a frame, waits for at most the items of one repository (at most 5000, FRG-201) and not for the 40000 of two full accounts.
+pub trait Reader: Send + Sync {
+    /// The `(account, collection)` of every collection.
+    fn keys(&self) -> Vec<(String, String)>;
+    /// The items of one collection.
+    fn items(&self, account: &str, collection: &str) -> Vec<shale_source_protocol::Item>;
 }
 
-#[derive(Deserialize)]
-struct StoredCollection {
-    account: String,
-    body: StoredBody,
-}
+impl Reader for IndexHandle {
+    fn keys(&self) -> Vec<(String, String)> {
+        self.with(|ix| ix.collection_keys())
+    }
 
-#[derive(Deserialize)]
-struct StoredBody {
-    items: HashMap<String, shale_source_protocol::Item>,
+    fn items(&self, account: &str, collection: &str) -> Vec<shale_source_protocol::Item> {
+        self.with(|ix| ix.items_of(account, collection))
+    }
 }
 
 /// The repository's own item as the window's type: its name as the title, its page as the address.
@@ -93,15 +93,12 @@ fn raw_of(account: &str, item: &shale_source_protocol::Item) -> Option<Raw> {
     Some(Raw { account: account.to_string(), repo: fi.repo.clone(), thing, item: item_in(&fi) })
 }
 
-/// What the index file holds that the snapshot may read, in a fixed order (the order of a map is not one): nothing for a file that is not an index of version 1.
-pub fn decode(bytes: &[u8]) -> Vec<Raw> {
-    let Ok(file) = serde_json::from_slice::<StoredFile>(bytes) else { return Vec::new() };
-    if file.version != 1 {
-        return Vec::new();
-    }
+/// What the index holds that the snapshot may read, in a fixed order (the order of a map is not one): the lock of the index is taken for the keys, and then for one
+/// collection at a time; the checking and the decoding are done outside it.
+pub fn read_raws(reader: &dyn Reader) -> Vec<Raw> {
     let mut out: Vec<Raw> = Vec::new();
-    for coll in &file.collections {
-        out.extend(coll.body.items.values().filter_map(|item| raw_of(&coll.account, item)));
+    for (account, collection) in reader.keys() {
+        out.extend(reader.items(&account, &collection).iter().filter_map(|item| raw_of(&account, item)));
         if out.len() >= MAX_ENTRIES {
             break;
         }
@@ -146,7 +143,7 @@ struct Shared {
     gate: Gate,
     /// the add-on is on and has an account: there is a snapshot
     on: bool,
-    handle: Option<&'static IndexHandle>,
+    handle: Option<&'static dyn Reader>,
     raws: Arc<Vec<Raw>>,
     accounts: Vec<AccountEntry>,
 }
@@ -169,21 +166,15 @@ fn work() {
             (decode, sh.accounts.clone(), Arc::clone(&sh.raws), sh.handle)
         };
         let raws = match handle.filter(|_| decode) {
-            // (the index is locked for the time it takes to write its bytes, and not for the decode)
-            Some(h) => match h.with(|ix| ix.to_bytes()) {
-                Ok(bytes) => Arc::new(decode(&bytes)),
-                Err(e) => {
-                    tracing::warn!("the index of the forge add-on could not be read for its snapshot: {e}");
-                    raws
-                }
-            },
+            Some(reader) => Arc::new(read_raws(reader)),
             None => raws,
         };
         let snapshot = Snapshot::build(&raws, &accounts, index::next_number());
         tracing::debug!(entries = snapshot.len(), number = snapshot.number, "a snapshot of the forge index was made");
         let mut sh = lock(shared());
-        sh.raws = raws;
+        // (a worker that ends after the add-on was switched off keeps nothing: switching on reads the index again)
         if sh.on {
+            sh.raws = raws;
             index::install(Some(Arc::new(snapshot)));
         }
     }
@@ -194,6 +185,11 @@ pub fn index_changed(addon: &str, handle: &'static IndexHandle) {
     if addon != ADDON {
         return;
     }
+    changed(handle);
+}
+
+/// [`index_changed`] for the reader of the forge add-on's index. While the add-on is off nothing is asked and nothing is kept but where to read: switching it on reads the index again.
+fn changed(handle: &'static dyn Reader) {
     let start = {
         let mut sh = lock(shared());
         sh.handle = Some(handle);
@@ -224,9 +220,9 @@ pub fn sync_state(on: bool, accounts: &[AccountEntry]) {
             index::install(None);
             return;
         }
-        // a snapshot is made again for new accounts, and when the add-on comes on: it may hold an index that was decoded before
+        // a snapshot is made again for new accounts, and when the add-on comes on the index is always read again: batches that came while it was off were not decoded
         let handle_known = sh.handle.is_some();
-        (changed_accounts || turned_on) && sh.gate.ask(turned_on && handle_known && sh.raws.is_empty())
+        (changed_accounts || turned_on) && sh.gate.ask(turned_on && handle_known)
     };
     if start {
         start_worker();

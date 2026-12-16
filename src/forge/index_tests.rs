@@ -206,3 +206,27 @@ fn frg_204_the_items_the_window_showed_are_listed_last_first_once_each_and_a_run
     assert!(snap.entries()[0].is_viewed(&four) && !snap.entries()[1].is_viewed(&four));
     assert_eq!(target_of(&snap.entries()[0]), (r, "4".to_string()));
 }
+
+// spec: FRG-204, FRG-207
+#[test]
+fn frg_204_two_tabs_side_by_side_asking_for_their_details_in_every_frame_count_a_view_only_when_the_item_of_a_tab_changes() {
+    let mut st = super::state::ForgeState::new();
+    let a = super::ForgeRef::new("home", "ada/alpha", ItemKind::Issue);
+    let b = super::ForgeRef::new("home", "ada/beta", ItemKind::Issue);
+    let mut counted = 0;
+    for _ in 0..20 {
+        counted += usize::from(st.ui_of(&a).counts_view("1")) + usize::from(st.ui_of(&b).counts_view("2"));
+    }
+    assert_eq!(counted, 2, "A, B, A, B is two views, not forty: the list of `[[g ` is made again twice");
+    // the tab of `a` shows another item: one more view
+    for _ in 0..5 {
+        counted += usize::from(st.ui_of(&a).counts_view("3")) + usize::from(st.ui_of(&b).counts_view("2"));
+    }
+    assert_eq!(counted, 3);
+    // and `want_detail` is what asks: the number of views of the list moves only for the first ask of an item
+    let before = views();
+    let key = super::ItemKey { r: super::ForgeRef::new("home", "ada/gamma-1304", ItemKind::Issue), id: "9".into() };
+    st.want_detail(&key);
+    assert!(views() > before, "the first ask is a view");
+    assert!(!st.ui_of(&key.r).counts_view("9"), "and the ask was remembered by the tab");
+}

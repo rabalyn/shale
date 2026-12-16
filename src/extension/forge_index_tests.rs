@@ -9,6 +9,7 @@ use crate::forge::Kind;
 use crate::ui_test_support::poll_until;
 use serde_json::json;
 use shale_source_protocol::{Changes, Envelope, Family, ForgeCiState, ForgeItemState, ForgeLabel, ForgeUser, Item as IndexItem};
+use std::sync::atomic::Ordering;
 
 const HOST: &str = "https://git.example.test";
 
@@ -42,13 +43,43 @@ fn of(fi: &ForgeItem) -> IndexItem {
     index_item(&format!("{}/{}", fi.kind.as_str(), fi.id), &fi.repo, Some(serde_json::to_value(fi).unwrap()))
 }
 
-/// The bytes of an index file with one batch for each account (the batch of an account holds each id once).
-fn bytes_of(batches: Vec<(&str, Vec<IndexItem>)>) -> Vec<u8> {
-    let mut index = Index::new();
-    for (account, items) in batches {
-        index.apply(&Changes { account: account.into(), collection: "ada/shale".into(), upserts: items, ..Changes::default() });
+/// An index of the add-on as the worker reads it, and how it was read: the locks that were taken (the keys, then each collection) and the most items one of them gave.
+#[derive(Default)]
+struct Plain {
+    index: Mutex<Index>,
+    locks: std::sync::atomic::AtomicUsize,
+    most: std::sync::atomic::AtomicUsize,
+    /// the worker waits in `items` while this is set (a test holds it to switch the add-on off in the middle of a run)
+    hold: Mutex<bool>,
+    released: std::sync::Condvar,
+}
+
+impl Reader for Plain {
+    fn keys(&self) -> Vec<(String, String)> {
+        self.locks.fetch_add(1, Ordering::Relaxed);
+        lock(&self.index).collection_keys()
     }
-    index.to_bytes().unwrap()
+
+    fn items(&self, account: &str, collection: &str) -> Vec<IndexItem> {
+        let mut held = lock(&self.hold);
+        while *held {
+            held = self.released.wait(held).unwrap_or_else(|e| e.into_inner());
+        }
+        drop(held);
+        self.locks.fetch_add(1, Ordering::Relaxed);
+        let items = lock(&self.index).items_of(account, collection);
+        self.most.fetch_max(items.len(), Ordering::Relaxed);
+        items
+    }
+}
+
+/// An index with one batch for each account (the batch of an account holds each id once).
+fn index_of(batches: Vec<(&str, Vec<IndexItem>)>) -> Plain {
+    let plain = Plain::default();
+    for (account, items) in batches {
+        lock(&plain.index).apply(&Changes { account: account.into(), collection: "ada/shale".into(), upserts: items, ..Changes::default() });
+    }
+    plain
 }
 
 fn good_issue() -> ForgeItem {
@@ -77,7 +108,7 @@ fn frg_212_only_items_that_are_what_the_contract_says_are_read_out_of_the_index_
     ];
     // (and a batch of another account whose repository says it is the account `home`'s)
     let strange = index_item("repo", "ada/shale", Some(serde_json::to_value(&repo).unwrap()));
-    let raws = decode(&bytes_of(vec![("home", items), ("elsewhere", vec![strange])]));
+    let raws = read_raws(&index_of(vec![("home", items), ("elsewhere", vec![strange])]));
     let said: Vec<(Thing, String)> = raws.iter().map(|r| (r.thing, r.item.id.clone())).collect();
     assert_eq!(said, [(Thing::Issue, "12".to_string()), (Thing::Pull, "7".to_string()), (Thing::Repo, String::new())], "in the order of account, repository, thing and id, whatever the map said");
     assert_eq!((raws[0].item.title.as_str(), raws[0].item.author.as_str(), raws[0].item.updated), ("Search crashes", "ada", 1_796_896_800));
@@ -89,12 +120,11 @@ fn frg_212_only_items_that_are_what_the_contract_says_are_read_out_of_the_index_
 
 // spec: FRG-212
 #[test]
-fn frg_212_a_file_that_is_not_an_index_of_version_one_is_nothing() {
-    assert!(decode(b"not json").is_empty() && decode(b"").is_empty());
-    assert!(decode(br#"{"version": 2, "collections": []}"#).is_empty());
-    assert!(decode(br#"{"version": 1, "collections": [{"account": "a"}]}"#).is_empty(), "a collection with no body");
-    assert!(decode(br#"{"version": 1, "collections": []}"#).is_empty());
-    assert_eq!(decode(&bytes_of(vec![("home", vec![of(&good_issue())])])).len(), 1);
+fn frg_212_an_index_with_nothing_the_contract_allows_is_nothing_and_a_good_item_is_read() {
+    assert!(read_raws(&Plain::default()).is_empty(), "no collection");
+    assert!(read_raws(&index_of(vec![("home", vec![])])).is_empty(), "a collection with no item");
+    assert!(read_raws(&index_of(vec![("home", vec![index_item("issue/12", "ada/shale", Some(json!("not an item")))])])).is_empty());
+    assert_eq!(read_raws(&index_of(vec![("home", vec![of(&good_issue())])])).len(), 1);
 }
 
 // spec: FRG-212
@@ -383,5 +413,68 @@ fn frg_202_a_change_from_the_prefix_to_a_plain_search_and_a_closed_search_drop_w
     assert_eq!(link.sent(FORGE_SEARCH).len(), 2, "the dropped request is no longer in flight");
     assert!(crate::search_sources::unregister_live(&key));
     reset();
+    index::install(None);
+}
+
+fn issues_in(repo: &str, ids: std::ops::RangeInclusive<u32>) -> Vec<IndexItem> {
+    ids.map(|i| {
+        let mut fi = forge_item(&i.to_string(), ForgeItemKind::Issue, "A title", &format!("{HOST}/{repo}/issues/{i}"));
+        fi.repo = repo.to_string();
+        of(&fi)
+    })
+    .collect()
+}
+
+fn add(plain: &Plain, repo: &str, items: Vec<IndexItem>) {
+    lock(&plain.index).apply(&Changes { account: "home".into(), collection: repo.into(), upserts: items, ..Changes::default() });
+}
+
+// spec: FRG-212
+#[test]
+fn frg_212_the_index_is_read_one_collection_at_a_time_so_the_window_waits_for_one_repository_and_not_for_all() {
+    let plain = Plain::default();
+    for repo in ["ada/a", "ada/b", "ada/c"] {
+        add(&plain, repo, issues_in(repo, 1..=4));
+    }
+    assert_eq!(read_raws(&plain).len(), 12);
+    assert_eq!(plain.locks.load(Ordering::Relaxed), 1 + 3, "the lock of the index was taken for the keys, and once for each collection");
+    assert_eq!(plain.most.load(Ordering::Relaxed), 4, "and never held for more items than one collection has: at 40000 items that is 5000 at most, the cap of a repository, and not 40000");
+}
+
+// spec: FRG-212
+#[test]
+fn frg_212_changes_that_came_while_the_add_on_was_off_are_read_when_it_is_switched_on_and_a_worker_that_ends_after_the_switch_off_keeps_nothing() {
+    let _g = global();
+    index::install(None);
+    sync_state(false, &[]);
+    let home = account("home", HOST, Kind::Forgejo, &["ada/shale"]);
+    let reader: &'static Plain = Box::leak(Box::default());
+    add(reader, "ada/shale", issues_in("ada/shale", 1..=1));
+    // the index changed while the add-on was off: nothing is asked
+    changed(reader);
+    assert!(index::current().is_none());
+    sync_state(true, std::slice::from_ref(&home));
+    poll_until("the first snapshot", || index::current().is_some_and(|s| s.len() == 1));
+    // off, a batch comes, on: the batch is in the snapshot
+    sync_state(false, std::slice::from_ref(&home));
+    add(reader, "ada/shale", issues_in("ada/shale", 2..=2));
+    changed(reader);
+    assert!(index::current().is_none(), "off: no snapshot");
+    sync_state(true, std::slice::from_ref(&home));
+    poll_until("the batch that came while it was off", || index::current().is_some_and(|s| s.len() == 2));
+    // off while a worker is in the middle of reading: it ends with nothing kept, and the next time on reads the index again
+    sync_state(false, std::slice::from_ref(&home));
+    *lock(&reader.hold) = true;
+    sync_state(true, std::slice::from_ref(&home));
+    sync_state(false, std::slice::from_ref(&home));
+    add(reader, "ada/shale", issues_in("ada/shale", 3..=3));
+    *lock(&reader.hold) = false;
+    reader.released.notify_all();
+    poll_until("the worker ended", || !lock(shared()).gate.running);
+    assert!(lock(shared()).raws.is_empty() && index::current().is_none(), "a worker that ends after the switch-off keeps nothing");
+    sync_state(true, std::slice::from_ref(&home));
+    poll_until("everything the index holds now", || index::current().is_some_and(|s| s.len() == 3));
+    sync_state(false, &[]);
+    lock(shared()).handle = None;
     index::install(None);
 }
