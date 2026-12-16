@@ -16,8 +16,7 @@ use super::section::{render as render_section, Resolved};
 use super::LayoutExt;
 use crate::own::blocks::{escape_markers, wrap};
 use crate::own::canon::value;
-use crate::own::line::attach;
-use crate::own::line::State;
+use crate::own::line::{attach, Entry as LineEntry, State};
 use crate::own::parts::{needs_copy, settle, Decision, Settle};
 use shale_source_protocol::{KeyValue, LayoutKey, LayoutProposal, NoteLayout};
 
@@ -72,7 +71,7 @@ pub fn plan(layout: &NoteLayout, proposal: &LayoutProposal, existing: Option<&Ex
 }
 
 /// The note keeps its section as it is (OWN-009): the source says nothing new, or the part is the same.
-fn holds_current(layout: &NoteLayout, proposal: &LayoutProposal, existing: Option<&Existing>, stored: &[crate::own::line::Entry], opts: &Options, s: &shale_source_protocol::LayoutSection) -> bool {
+fn holds_current(layout: &NoteLayout, proposal: &LayoutProposal, existing: Option<&Existing>, stored: &[LineEntry], opts: &Options, s: &shale_source_protocol::LayoutSection) -> bool {
     let verdict = if opts.replace.is_some() { owned::replace_verdict(layout, proposal, existing, s) } else { owned::section_verdict(layout, proposal, existing, stored, s) };
     matches!(verdict, Some(Decision::Keep | Decision::Adopt { .. }))
 }
@@ -241,7 +240,11 @@ pub fn merge(layout: &NoteLayout, proposal: &LayoutProposal, existing: Option<&E
         match (at, existing, verdict) {
             (Some(_), _, Some(Decision::Keep)) => {}
             (Some(_), _, Some(d @ Decision::Adopt { .. })) => {
-                written.push(s.id.clone());
+                // a section that had no value takes the value of its text, its heading too; one that had a value only forgets the source value (OWN-009): its heading is
+                // not looked at again, so a heading the person changed stays theirs
+                if owned::entry(&stored, &owned::section_part(&s.id)).is_none() {
+                    written.push(s.id.clone());
+                }
                 decisions.push((owned::section_part(&s.id), d));
             }
             (Some(i), Some(e), Some(d)) => {
@@ -267,7 +270,7 @@ pub fn merge(layout: &NoteLayout, proposal: &LayoutProposal, existing: Option<&E
         let named: Vec<&str> = proposal.keys.iter().chain(&proposal.late_keys).map(|k| k.key.as_str()).collect();
         let verdicts = owned::field_verdicts(layout, &front, existing, &stored, &named);
         let keep: Vec<(String, Vec<String>)> =
-            verdicts.iter().filter(|(_, d, _)| matches!(d, Decision::Keep)).filter_map(|(k, _, _)| existing.and_then(|e| e.front.iter().find(|x| &x.key == k)).map(|x| (k.clone(), x.lines.clone()))).collect();
+            verdicts.iter().filter(|(k, d, _)| owned::field_stays(&stored, k, d)).filter_map(|(k, _, _)| existing.and_then(|e| e.front.iter().find(|x| &x.key == k)).map(|x| (k.clone(), x.lines.clone()))).collect();
         front = owned::keep_lines(&front, &keep);
         for (key, d, block) in verdicts {
             front_blocks.extend(block);
@@ -334,7 +337,7 @@ struct Done<'a> {
     front: &'a str,
     persons: &'a str,
     body: &'a str,
-    stored: &'a [crate::own::line::Entry],
+    stored: &'a [LineEntry],
     decisions: &'a [(String, Decision)],
     written: &'a [String],
     made: u32,
@@ -342,10 +345,11 @@ struct Done<'a> {
 
 /// The entries of the check line in one order for every device: the line of a note whose entries are the same as before keeps its order (the order alone is no change and
 /// no reason to write a note), any other line is sorted by id. Two devices that write the same note, one part at a time or whole, get the same line.
-fn in_line_order(mut entries: Vec<crate::own::line::Entry>, existing: Option<&Existing>) -> Vec<crate::own::line::Entry> {
+fn in_line_order(mut entries: Vec<LineEntry>, existing: Option<&Existing>) -> Vec<LineEntry> {
     if let Some(State::Entries(old)) = existing.map(|e| &e.state) {
-        if old.len() == entries.len() && old.iter().all(|o| entries.contains(o)) {
-            return old.clone();
+        // (the source value is no change of the order: a line whose ids and values are as before keeps its order and takes the entries as they are now)
+        if old.len() == entries.len() && old.iter().all(|o| entries.iter().any(|e| e.id == o.id && e.value == o.value)) {
+            return old.iter().filter_map(|o| entries.iter().find(|e| e.id == o.id).cloned()).collect();
         }
     }
     entries.sort_by(|a, b| a.id.cmp(&b.id));
@@ -363,7 +367,7 @@ fn finish(layout: &NoteLayout, existing: Option<&Existing>, done: &Done, ends: &
     let parsed = Existing::parse(layout, &draft("x"));
     // the check line: what is known of each part now (OWN-009, OWN-017)
     let before: Vec<String> = existing.map(|e| owned::parts_of(layout, e).into_iter().map(|p| p.0).collect()).unwrap_or_default();
-    let known_stored = |id: &str| stored.iter().find(|e| e.id == id).map(|e| e.value.clone());
+    let known_stored = |id: &str| owned::entry(stored, id).cloned();
     let section_of = |id: &str| written.iter().any(|w| owned::heading_part(w) == id);
     let parts: Vec<Settle> = parsed
         .as_ref()
@@ -372,8 +376,8 @@ fn finish(layout: &NoteLayout, existing: Option<&Existing>, done: &Done, ends: &
         .into_iter()
         .map(|(id, text)| {
             let known = match decisions.iter().find(|d| d.0 == id) {
-                Some((_, d)) => d.value(known_stored(&id).as_deref()),
-                None if section_of(&id) || !before.contains(&id) => Some(value(&text)),
+                Some((_, d)) => d.entry(&id, known_stored(&id).as_ref()),
+                None if section_of(&id) || !before.contains(&id) => Some(LineEntry::new(id.clone(), value(&text))),
                 None => known_stored(&id),
             };
             Settle { id, known, of_text: value(&text) }

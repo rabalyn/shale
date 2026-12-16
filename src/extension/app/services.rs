@@ -87,6 +87,11 @@ impl Services {
         net.set_spool(Arc::clone(&spool), MAX_FILE_BYTES);
         // what a write that ended badly left of its downloads goes with the start of the add-on
         let _ = std::fs::remove_dir_all(spool.dir().with_file_name("addon-scratch"));
+        // the core splits a layout note into parts only with the layout of the add-on that wrote it, so a rewrite by the host (a rename that points a link at another file) is no
+        // edit of it (OWN-013, #1409); stopping the add-on does not take the layout away, it is still the right one for the notes it wrote
+        if let Some(m) = manifest {
+            crate::addons::layout_note::rewrite::register(id, &m.layouts());
+        }
         Arc::new(Services {
             id: id.to_string(),
             layout: manifest.and_then(Families::of),
