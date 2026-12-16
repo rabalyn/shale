@@ -99,6 +99,15 @@ impl Failure {
     }
 }
 
+/// Says `title` and `body` on the terminal and on the desktop, in the way of a failure of the window, and goes on: the program that calls it ends itself. For a
+/// program that has its own words to say when its window cannot open (the crash window, CRASH-006). `title` and `body` are Shale's own words; `details` comes
+/// from other crates and is cleaned like the details of a [`Failure`] (the home folder is `~`, one line, limited). Nothing of a note belongs in any of them.
+pub fn tell(title: &str, body: &str, details: &str) {
+    let message = Message { title: title.to_string(), body: body.to_string(), details: clean_details(details, crate::userdirs::home_dir().as_deref()) };
+    let _ = writeln!(std::io::stderr(), "{}", message.terminal());
+    let _ = desk::show(&message, false);
+}
+
 /// How a run of the window ended, as a failure or not (BUILD-079).
 ///
 /// `ran` is what the event loop returned, as text; `recorded` is the error the window toolkit logged when it ended the window

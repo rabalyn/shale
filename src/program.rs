@@ -137,7 +137,7 @@ fn hide_console(cmd: &mut Command) {
 fn hide_console(_: &mut Command) {}
 
 /// The one exception to [`command`] (BUILD-043): a command that starts Shale itself again after
-/// an update. The new Shale is a program with a window of its own and no console to hide (a debug
+/// an update, or after a crash (the crash window and "Start again", CRASH-005, CRASH-007). The new Shale is a program with a window of its own and no console to hide (a debug
 /// build keeps the console it is started with, BUILD-042); on macOS the program is `open`.
 pub fn relaunch_command(program: impl AsRef<OsStr>) -> Command {
     Command::new(program)

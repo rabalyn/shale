@@ -30,6 +30,8 @@ base and shared, never another feature.
 - `known_vaults` the vaults Shale knows (name and canonical path), kept in the global config; use it to list, add or find a vault.
 - `logins` the logins registry (EXT-194): the name, server and user name of a login that add-ons' accounts can name, with its password in the keyring (`shale/login/<id>`); use it for a login of a server that more than one add-on may use, never to keep a password in a file.
 - `vault_state` versioned JSON files with migrations, and the per-vault files in `<vault>/.shale/`; use it for any settings or state file that must survive a format change.
+- `crash_report` the report of a crash of the window (CRASH-002 to CRASH-008): its text and limits, the folder `<data>/shale/crashes` (user only, the 10 newest kept, a mark for a report that was not shown), the rule of a crash that repeats and the copies of tab lists; use it to write, list or read a report, and read a report file only through `load`, which checks it as input.
+- `notice_stack` draws the notices at the bottom left of the window (the recovery folder, a crash that could not show its window, a kept post) one above the other by their measured height; draw every such notice with `notice`, never at a place of its own.
 - `recovery` puts text that could not be saved at exit into the recovery folder and tells the person at the next start; use it when a buffer cannot be written.
 - `trash` what is in the vault's `.trash/<date>/` and its automatic emptying; use it to list or tidy the trash (moving to it is in `vault`).
 - `source_folders` the one function that says which folders Shale itself fills from an outside source; use it to leave them out of orphan and link rules, ignore rules, publishing and the personal-data check.

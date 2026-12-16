@@ -2212,6 +2212,7 @@ installer and `tlmgr` connect to the mirror only (SEC-060).
   are kept"): social pictures 30 days and 500 MB, social posts 365 days and 10 000 per account,
   the newest 3 mail index backups, damaged copies forever, undo histories 30 days, the debug log 10 MB. Every value can
   also be "forever" / "no limit".
+- **Crash reports** (`<data folder>/shale/crashes`) are the reports that Shale writes when the window stops because of an error in the program (see the guide note "Notes and links", "When Shale crashes"). The row lists their size and clears them after asking; the writer keeps the 10 newest, so there is no retention setting. They are readable by you only and are never sent.
 - A cleanup runs in the background a minute after the start (when the last one is more than a
   day ago) and then daily, and 2 seconds after you change a setting. It never touches your notes,
   files or mail.

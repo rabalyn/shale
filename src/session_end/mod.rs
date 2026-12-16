@@ -120,6 +120,19 @@ impl State {
     }
 }
 
+/// Is the X server gone (DATA-029)? A panic of a callback then belongs to the session end and makes no crash report (`crash::border`). Only X11 on Linux loses its
+/// display this way; the answer looks at the flag of Xlib's handler and at the connection itself.
+pub fn display_gone() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        x11::display_gone()
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        false
+    }
+}
+
 /// The state of this process: what the signals and the Windows thread set.
 static PROCESS: State = State::new();
 

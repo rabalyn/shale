@@ -9,11 +9,12 @@
 //! whether the display is gone (the flag of the Xlib handler, or the file descriptor of the connection reports a hang-up), and if so it does not forward but runs
 //! eframe's `exiting` once: `App::on_exit` then does the work of a session end and ends the process (`ShaleApp::leave_on_exit`), so nothing calls the display.
 //! A forwarded callback that panics while the display is gone (the server died during a frame) takes the same way. A panic while the display is there goes on
-//! unchanged (that belongs to #1451).
+//! unchanged, to the report of a crash (`crash::guard`, CRASH-002).
 
 use super::State;
 use std::ffi::{c_int, c_void};
 use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
+use std::sync::atomic::{AtomicI32, Ordering};
 use winit::application::ApplicationHandler;
 use winit::event::{DeviceEvent, DeviceId, StartCause, WindowEvent};
 use winit::event_loop::ActiveEventLoop;
@@ -31,6 +32,15 @@ type ConnectionNumber = unsafe extern "C" fn(display: *mut c_void) -> c_int;
 /// Called by Xlib on the window's thread, inside the failing call: it must not call Xlib, and does not.
 unsafe extern "C" fn on_io_error(_display: *mut c_void, _data: *mut c_void) {
     super::PROCESS.lose_display();
+}
+
+/// The file descriptor of the X connection that [`watch`] found, or -1.
+static CONNECTION: AtomicI32 = AtomicI32::new(-1);
+
+/// Is the display gone: the flag of the Xlib handler, or a hang-up of the connection ([`connection_gone`]). The same question the watch asks before a callback.
+pub fn display_gone() -> bool {
+    let fd = CONNECTION.load(Ordering::SeqCst);
+    super::PROCESS.display_lost() || (fd >= 0 && connection_gone(fd))
 }
 
 /// What the call of a callback is to do.
@@ -122,6 +132,7 @@ pub fn watch<H>(inner: H, handle: &impl winit::raw_window_handle::HasDisplayHand
             }
             // SAFETY: `number` is XConnectionNumber with the signature of Xlib.h, called with the display of this event loop
             let fd = number.map(|number| unsafe { number(display) });
+            CONNECTION.store(fd.unwrap_or(-1), Ordering::SeqCst);
             Watch::new(&super::PROCESS, true, fd)
         }
         None => Watch::new(&super::PROCESS, false, None),

@@ -810,3 +810,23 @@ fn soc_085_continue_does_nothing_while_a_box_is_open() {
     assert!(w.app.social.kept.is_some() && w.app.social.compose.as_ref().map(|c| c.text.as_str()) == Some("a box that is open"));
     assert_eq!(read_saved(&store.join("p")).text, "kept words");
 }
+
+// spec: SOC-085, CRASH-006
+#[test]
+fn soc_085_the_notice_of_a_kept_post_stands_with_the_other_notices_and_covers_none() {
+    let (mut w, _store) = window_with_kept("stack", boxed("my unsent post"));
+    let tmp = test_dir::TestDir::new("draft-ui-stack");
+    w.app.recovery.notice = vec![tmp.join("recovered")];
+    w.app.crash_notice = Some(tmp.join("crash-000000000001-1.txt"));
+    w.frames(4);
+    let area = |name: &str| w.ctx.memory(|m| m.area_rect(crate::notice_stack::area_id(name))).unwrap_or_else(|| panic!("the notice {name} is drawn"));
+    let rects = [area("recovery"), area("crash"), area("kept-post")];
+    for (i, a) in rects.iter().enumerate() {
+        for b in &rects[i + 1..] {
+            assert!(!a.intersects(*b), "the notices cover each other: {rects:?}");
+        }
+    }
+    assert!(rects[0].max.y > rects[1].max.y && rects[1].max.y > rects[2].max.y, "each stands above the one before: {rects:?}");
+    // and its buttons are where the notice is
+    assert!(rects[2].contains_rect(w.rect("kept-post:continue")) || rects[2].intersects(w.rect("kept-post:continue")));
+}

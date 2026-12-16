@@ -51,6 +51,8 @@ connector_hosts base
 connlog base
 console base
 contacts feature
+crash shell
+crash_report base
 cursor_style shared
 data_usage feature
 device_local base
@@ -143,6 +145,7 @@ note_create shared
 note_props shared
 note_rules shared
 note_types shared
+notice_stack shared
 notify feature
 oauth_loopback base
 open_sources shell
