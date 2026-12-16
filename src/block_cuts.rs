@@ -409,6 +409,7 @@ impl CutScan {
         self.comment = comments::scan_line(
             plain,
             self.comment,
+            true,
             |closer| ahead.exists(kind_of(closer), next, 0, in_code),
             |mark| {
                 if let comments::Mark::Unclosed { opener, .. } = mark {

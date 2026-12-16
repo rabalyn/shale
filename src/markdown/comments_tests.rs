@@ -1,6 +1,6 @@
 //! The comments of a note (EDIT-154) and the shared pass before every export.
 
-use super::comments::{contains, find, is_marker, mask, nested, notices, strip, unclosed};
+use super::comments::{contains, find, in_message, is_marker, mask, nested, notices, strip, unclosed};
 use super::export_prep::{begin, check_comments, prepare_for_export, quietly, take_comment_notices};
 use crate::block_cuts_tests::{soup, Rng};
 
@@ -583,4 +583,51 @@ fn edit_172_a_private_use_character_behind_the_opener_makes_a_comment_of_every_m
             }
         }
     }
+}
+
+// spec: EDIT-154, CHAT-570
+#[test]
+fn chat_570_a_message_is_scanned_as_text_with_no_front_matter_and_no_marker_of_the_program() {
+    // a note's front matter and an Excalidraw drawing hold no comment; a message that looks like one is text like any other
+    for text in ["---\n%%x%%\n---\n", "---\nexcalidraw-plugin: parsed\n---\n%%x%%", "---\nexcalidraw-plugin: parsed\n%%x%%\n---\n"] {
+        assert!(find(text).is_empty(), "{text:?}: in a note");
+        assert_eq!(in_message(text).unwrap().len(), 1, "{text:?}: in a message");
+    }
+    // no HTML comment is a marker of the program, and none of the person's versions or the check line is one
+    for marker in ["<!-- shale-list -->", "<!-- shale: bibliography -->", "<!-- dataflow:begin x -->", "<!-- shale-table cols=2 -->", "<!-- shale: mine -->", "<!-- /shale: mine -->", "<!-- shale: check 1 sha256-64 x=0123456789abcdef -->"] {
+        let text = format!("a\n{marker}\nb");
+        assert!(find(&text).is_empty(), "{marker}: in a note it is no comment");
+        let found = in_message(&text).unwrap();
+        assert_eq!(found.len(), 1, "{marker}");
+        assert_eq!(&text[found[0].clone()], marker);
+    }
+    // a marker inside a comment is a nested opener there
+    assert_eq!(in_message("<!-- a <!-- shale-list --> b -->"), Err((1, "<!--")));
+    assert_eq!(nested("<!-- a <!-- shale-list --> b -->"), None, "(a note says nothing of it)");
+    // the same as a note otherwise: code, and openers that nothing closes
+    assert_eq!(in_message("`%%` here\n```\n%% x\n```\n<!-- c -->").unwrap().len(), 1);
+    assert_eq!(in_message("plain 100 % text").unwrap(), Vec::<std::ops::Range<usize>>::new());
+    assert_eq!(in_message("a %%b%% c").unwrap(), find("a %%b%% c"));
+}
+
+// spec: EDIT-154, CHAT-570
+#[test]
+fn chat_570_a_message_names_the_line_and_the_sign_of_the_first_doubt_of_any_kind() {
+    // an opener that nothing closes, of either kind, and the first of two in line order
+    assert_eq!(in_message("a %% b"), Err((1, "%%")));
+    assert_eq!(in_message("x\ny <!-- z"), Err((2, "<!--")));
+    assert_eq!(in_message("a %% b\n<!-- c"), Err((1, "%%")));
+    assert_eq!(in_message("<!-- a\n%% b"), Err((1, "<!--")));
+    // a closed HTML comment that holds another opener
+    assert_eq!(in_message("ok\n<!-- a <!-- b --> c"), Err((2, "<!--")));
+    // the stray mark of #1480: the pairs would shift
+    assert!(matches!(in_message("50 %% x\n%%SECRET%%"), Err((_, "%%"))));
+    // the lone `%%` after a comment closed on its line, and the block form that only an export read before
+    assert_eq!(in_message("%%a%% b %% c"), Err((1, "%%")));
+    assert_eq!(in_message("a %% b\n%%\nsecret\n%%"), Err((4, "%%")));
+    assert_eq!(find("a %% b\n%%\nsecret\n%%").len(), 1, "(the editor does not show the held block)");
+    // every comment closed: the ranges
+    let text = "é %%ü%% <!-- ö -->";
+    let found = in_message(text).unwrap();
+    assert_eq!(found.iter().map(|r| &text[r.clone()]).collect::<Vec<_>>(), ["%%ü%%", "<!-- ö -->"]);
 }

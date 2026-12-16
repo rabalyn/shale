@@ -1866,6 +1866,12 @@ a made-up university, Northfield University (`matrix.northfield.example`, login 
 
 ![Settings → Matrix: the attachments of the automatic archive and their size limit](userguide/z_media/screenshots/chat-archive-settings.webp)
 
+- **What is private in a message** (CHAT-570, CHAT-505, #1480): comments (`%%…%%` and `<!-- … -->`, over lines too, also one that looks
+  like a marker of Shale's own) and your own versions (OWN-020) never leave: they are read by the scan of the notes' comments and
+  taken out of `body` and of the HTML, and a link inside a comment is no file. Code keeps its signs. When Shale cannot tell what is
+  private (a `%%` or `<!--` with no clear partner, a marker of your own version with no partner), **nothing is sent**: Send is off,
+  the send key does nothing, no file dialog opens, the text stays in the box, and a line under the buttons says why with the
+  line number. After a clean take-out a quiet line says how many private parts stay.
 - **Deleted messages are purged** (CHAT-443…CHAT-450, ADR-0047): a message deleted in Matrix is removed from its
   note, its saved file, the undo steps, the trash copies and the clipboard at once; from the file history and the
   unpushed git history of this device in a background batch (at most hourly, or **Purge now**); and, only when

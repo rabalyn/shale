@@ -18,7 +18,29 @@ use std::ops::Range;
 /// held back all the same, because the pairing may have shifted by a stray mark earlier: a lone `%%` that follows a `%%` comment closed on
 /// the same line takes the text from that closer to its end into the comment (EDIT-154, `a %% b` / `%%secret%% tail`).
 pub fn find(text: &str) -> Vec<Range<usize>> {
-    scan(text, false).ranges
+    scan(text, Of::Note).ranges
+}
+
+/// The comments of a **chat message** (CHAT-570, #1480): its byte ranges, or the 1-based line and the opener (`%%` or `<!--`) of the first place
+/// that is in doubt, of any kind (an opener that no closer follows, a lone `%%` held back, a closed HTML comment that holds another `<!--`), in the
+/// order of the lines. A message is no note, so it is read as the text it is: no front matter (a message that starts with `---` is scanned from its first
+/// line), no Excalidraw exception, and no HTML comment is a marker of the program (`<!-- shale-list -->` is a comment like any other). Code is as in
+/// [`find`]. The block form of the doubtful `%%` is read as an export reads it ([`strip`]). A caller that cannot tell what is private sends nothing.
+pub fn in_message(text: &str) -> Result<Vec<Range<usize>>, (usize, &'static str)> {
+    let scanned = scan(text, Of::Message);
+    let first = scanned.doubts.iter().min_by_key(|d| d.line);
+    match first {
+        None => Ok(scanned.ranges),
+        Some(d) => Err((d.line, d.kind.sign())),
+    }
+}
+
+/// What a scan reads: a note as the editor shows it, a note as an export reads it, or a chat message.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Of {
+    Note,
+    Export,
+    Message,
 }
 
 /// What a scan of a note found: the comments, and what in it is doubtful.
@@ -47,14 +69,26 @@ enum DoubtKind {
     HeldBlock,
 }
 
-/// The scan behind [`find`] and [`strip`]. `export`: also the block form of the doubtful `%%` (see [`strip`]), which the editor does not show.
-fn scan(text: &str, export: bool) -> Scanned {
+impl DoubtKind {
+    /// The mark the doubt is about.
+    fn sign(self) -> &'static str {
+        match self {
+            DoubtKind::Nested => "<!--",
+            DoubtKind::Unclosed(opener) => opener,
+            DoubtKind::Held | DoubtKind::HeldBlock => "%%",
+        }
+    }
+}
+
+/// The scan behind [`find`], [`strip`] and [`in_message`]. `of`: an export (and a message) also reads the block form of the doubtful `%%` (see [`strip`]),
+/// which the editor does not show; a message has no front matter, no Excalidraw exception and no marker of the program.
+fn scan(text: &str, of: Of) -> Scanned {
     let mut out = Scanned::default();
-    if OFF.get() || (!text.contains("%%") && !text.contains("<!--")) {
+    if (of != Of::Message && OFF.get()) || (!text.contains("%%") && !text.contains("<!--")) {
         return out;
     }
     let lines = super::lines_with_offsets(text);
-    let front = super::front_matter_lines(text);
+    let front = if of == Of::Message { 0 } else { super::front_matter_lines(text) };
     if lines.iter().take(front).any(|(_, l)| l.trim_start().starts_with("excalidraw-plugin")) {
         return out;
     }
@@ -71,7 +105,7 @@ fn scan(text: &str, export: bool) -> Scanned {
             }
         }
     }
-    let mut reader = Reader { text, export, out: &mut out, start: 0, start_line: 0, nested: false, last_close: None };
+    let mut reader = Reader { text, of, out: &mut out, start: 0, start_line: 0, nested: false, last_close: None };
     // what closes the open comment: `%%`, or `-->` for an HTML comment (#740)
     let mut open: Option<&'static str> = None;
     for (li, &(off, line)) in lines.iter().enumerate().skip(front) {
@@ -79,7 +113,7 @@ fn scan(text: &str, export: bool) -> Scanned {
             continue;
         }
         let after = off + line.len();
-        open = scan_line(line, open, |closer| last[usize::from(closer == "-->")].is_some_and(|l| l > after), |mark| reader.mark(li, off, line, mark));
+        open = scan_line(line, open, of != Of::Message, |closer| last[usize::from(closer == "-->")].is_some_and(|l| l > after), |mark| reader.mark(li, off, line, mark));
     }
     out
 }
@@ -87,7 +121,7 @@ fn scan(text: &str, export: bool) -> Scanned {
 /// The state [`scan`] keeps between the marks [`scan_line`] tells it.
 struct Reader<'a> {
     text: &'a str,
-    export: bool,
+    of: Of,
     out: &'a mut Scanned,
     /// where the open comment started, and its line
     start: usize,
@@ -128,7 +162,7 @@ impl Reader<'_> {
     fn unclosed(&mut self, li: usize, off: usize, line: &str, at: usize, opener: &'static str, held: Option<usize>) {
         let to = off + at + opener.len();
         let alone_after = match self.last_close {
-            Some((from, true)) if self.export && opener == "%%" && line.trim() == "%%" => Some(from),
+            Some((from, true)) if self.of != Of::Note && opener == "%%" && line.trim() == "%%" => Some(from),
             _ => None,
         };
         let kind = match (held, alone_after) {
@@ -163,7 +197,7 @@ fn hold(ranges: &mut Vec<Range<usize>>, from: usize, to: usize) {
 // (`cfg(test)` until the XWiki export, #1460, calls it: that change takes the attribute off. Without a caller in the program it would be dead code.)
 #[cfg(test)]
 pub fn unclosed(text: &str) -> Option<(usize, &'static str)> {
-    scan(text, true).doubts.iter().find_map(|d| match d.kind {
+    scan(text, Of::Export).doubts.iter().find_map(|d| match d.kind {
         DoubtKind::Unclosed(opener) => Some((d.line, opener)),
         DoubtKind::Held | DoubtKind::HeldBlock => Some((d.line, "%%")),
         DoubtKind::Nested => None,
@@ -175,7 +209,7 @@ pub fn unclosed(text: &str) -> Option<(usize, &'static str)> {
 // (`cfg(test)` until the XWiki export, #1460, calls it: that change takes the attribute off.)
 #[cfg(test)]
 pub fn nested(text: &str) -> Option<usize> {
-    scan(text, true).doubts.iter().find(|d| d.kind == DoubtKind::Nested).map(|d| d.line)
+    scan(text, Of::Export).doubts.iter().find(|d| d.kind == DoubtKind::Nested).map(|d| d.line)
 }
 
 /// The sentences an export says of the comments of the note `name` (EDIT-154, #1461), one for each doubtful place, in the order of the lines, with the line
@@ -184,7 +218,7 @@ pub fn nested(text: &str) -> Option<usize> {
 /// stored, so the lines are those of the file.
 pub fn notices(text: &str, name: &str) -> Vec<String> {
     let who = if name.is_empty() { "a note".to_string() } else { format!("“{name}”") };
-    let mut doubts = scan(text, true).doubts;
+    let mut doubts = scan(text, Of::Export).doubts;
     doubts.sort_by_key(|d| d.line);
     doubts
         .iter()
@@ -348,11 +382,11 @@ pub(crate) fn is_marker(inner: &str) -> bool {
 /// The longest text of a marker that is read word by word (a longer one is a comment): a limit so that a line of many markers is read in linear time.
 const MARKER_MAX: usize = 4096;
 
-/// Whether `line[from..to]`, inside an open HTML comment, holds a `<!--` that is not a marker of the program; `closed`: the comment's `-->` is at `to`
-/// (a `<!--` in the middle of a line is never one of the person's versions or a check line).
-fn holds_opener(line: &str, from: usize, to: usize, closed: bool) -> bool {
+/// Whether `line[from..to]`, inside an open HTML comment, holds a `<!--` that is not a marker of the program (`program`: there are markers of the program, a
+/// chat message has none); `closed`: the comment's `-->` is at `to` (a `<!--` in the middle of a line is never one of the person's versions or a check line).
+fn holds_opener(line: &str, from: usize, to: usize, closed: bool, program: bool) -> bool {
     steps(to - from);
-    line[from..to].match_indices("<!--").any(|(i, _)| !(closed && is_marker(&line[from + i + 4..to])))
+    line[from..to].match_indices("<!--").any(|(i, _)| !(program && closed && is_marker(&line[from + i + 4..to])))
 }
 
 /// One line of the scan of [`find`] (a line that is neither in the front matter nor in a fenced code block): `open` is what closes
@@ -361,8 +395,9 @@ fn holds_opener(line: &str, from: usize, to: usize, closed: bool) -> bool {
 /// closer, once for each opener that has none on its line) on a line below. An opener that none follows is text, and the scan goes on behind it
 /// ([`Mark::Unclosed`]). **The line is read from left to right and what opens first wins**: in a comment a backtick means nothing, in a code span
 /// (a run of backticks, the next run of the same length) a comment mark means nothing, and a run with no partner is text. The cut rule of the
-/// editor's blocks (`block_cuts`) reads its lines with this, so the two never disagree about a comment.
-pub(crate) fn scan_line(line: &str, mut open: Option<&'static str>, mut later: impl FnMut(&'static str) -> bool, mut found: impl FnMut(Mark)) -> Option<&'static str> {
+/// editor's blocks (`block_cuts`) reads its lines with this, so the two never disagree about a comment. `program`: an HTML comment that is a marker of the program
+/// is no comment (the notes); a chat message has no marker, every `<!--` in it opens a comment (CHAT-570).
+pub(crate) fn scan_line(line: &str, mut open: Option<&'static str>, program: bool, mut later: impl FnMut(&'static str) -> bool, mut found: impl FnMut(Mark)) -> Option<&'static str> {
     // where the last closer of each kind starts in this line
     let last = [line.rfind(MARKS[0].1), line.rfind(MARKS[1].1)];
     steps(line.len());
@@ -378,7 +413,7 @@ pub(crate) fn scan_line(line: &str, mut open: Option<&'static str>, mut later: i
             // the text of a comment is not looked at for code
             Some(closer) => {
                 let stop = line[at..].find(closer).map(|p| at + p);
-                if closer == "-->" && holds_opener(line, at, stop.unwrap_or(line.len()), stop.is_some()) {
+                if closer == "-->" && holds_opener(line, at, stop.unwrap_or(line.len()), stop.is_some(), program) {
                     found(Mark::Inner);
                 }
                 let Some(stop) = stop else { break };
@@ -400,7 +435,7 @@ pub(crate) fn scan_line(line: &str, mut open: Option<&'static str>, mut later: i
                 let (opener, closer) = MARKS[i];
                 // an HTML comment that is a marker of the program is read by it and stays: one of the family of the person's versions and the check line when
                 // its `<!--` is the first thing on the line and the readers of `own` take the line for one (asked once for a line), else one of the exact forms
-                let own = opener == "<!--" && {
+                let own = program && opener == "<!--" && {
                     let stop = last[1].filter(|l| *l >= pos + 4).and_then(|_| arrow.after(line, pos + 4));
                     let by_own = line[..pos].trim().is_empty() && *own_line.get_or_insert_with(|| crate::own::output::is_marker_line(line));
                     by_own || stop.is_some_and(|end| is_marker(&line[pos + 4..end]))
@@ -435,7 +470,7 @@ pub fn contains(comments: &[Range<usize>], pos: usize) -> bool {
 /// line, after a `%%` closer that stood alone on its line (`a %% b` / `%%` / `secret` / `%%`), takes the text between them into the comment.
 /// [`notices`] says each of these in words.
 pub fn strip(text: &str) -> Cow<'_, str> {
-    let found = scan(text, true).ranges;
+    let found = scan(text, Of::Export).ranges;
     if found.is_empty() {
         return text.into();
     }

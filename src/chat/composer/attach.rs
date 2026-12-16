@@ -788,4 +788,32 @@ mod tests {
         let taken = composer.take(&chat).unwrap();
         assert_eq!(taken.message.unwrap().body, "see");
     }
+
+    // spec: CHAT-524, CHAT-570, #1480
+    #[test]
+    fn chat_524_a_text_that_is_in_doubt_once_its_files_came_out_sends_nothing_offers_no_file_and_keeps_its_text() {
+        let (_dir, vault) = vault_with("chat524-doubt", &[("A.txt", b"alpha")]);
+        let mut composer = crate::chat::composer::Composer::default();
+        let chat = crate::chat::ChatRef { account: "m".into(), room: "!a".into() };
+        // `%[[A.txt]]%` is `%%` once the link has become a file: the text is in doubt, and the file is not offered
+        let typed = "%[[A.txt]]%";
+        composer.draft(&chat).text = typed.into();
+        composer.refresh_links(&|t| resolve(&vault, t));
+        assert_eq!(composer.links(&chat).len(), 1, "the link is a chip");
+        assert!(composer.held_back(&chat).is_err());
+        assert!(composer.candidates(&chat).is_empty());
+        assert_eq!(composer.take(&chat), None, "no text and no file leaves");
+        assert_eq!(composer.text(&chat), typed, "the box keeps its text");
+        // a comment that is closed: the file goes, the comment stays out of the message and in the text that Undo gives back
+        composer.draft(&chat).text = "ok %%SECRET%% [[A.txt]]".into();
+        composer.refresh_links(&|t| resolve(&vault, t));
+        assert_eq!(composer.held_back(&chat), Ok(1));
+        assert_eq!(composer.candidates(&chat).len(), 1);
+        let taken = composer.take(&chat).expect("taken");
+        assert_eq!((taken.message.unwrap().body.as_str(), taken.text.as_str()), ("ok", "ok %%SECRET%%"));
+        // a link inside a comment is no chip and no file
+        composer.draft(&chat).text = "see %%[[A.txt]]%% and <!-- ![[A.txt]] -->".into();
+        composer.refresh_links(&|t| resolve(&vault, t));
+        assert!(composer.links(&chat).is_empty() && composer.candidates(&chat).is_empty());
+    }
 }

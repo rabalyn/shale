@@ -1,13 +1,15 @@
 //! What the input box writes into a message: the Markdown as typed becomes `body` and `formatted_body` (CHAT-503,
 //! #847). No SDK types and no network: [`convert`] is a function of the text.
 //!
-//! 1. [`shale_only`] rewrites what only Shale knows (callouts, `[[links]]`, embeds, comments, CHAT-505) into plain
+//! 1. [`shale_only`] takes out what stays with the writer (comments and the person's own versions, by `private`, CHAT-570)
+//!    **first**, then rewrites what only Shale knows (callouts, `[[links]]`, embeds, CHAT-505) into plain
 //!    Markdown, so `body` and the HTML agree and no marker, path or note content reaches the room.
 //! 2. `pulldown-cmark` reads the result as CommonMark (tables and strikethrough on, nothing else), and
 //!    [`Writer`] writes the HTML **from the parser's events**: it knows only the elements of the Matrix subset
 //!    (CHAT-504), raw HTML of the input is escaped as text, and a link whose scheme the spec does not list is its
 //!    text. There is no sanitizer: what is not written here cannot come out.
 
+use super::private;
 use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, LinkType, Options, Parser, Tag, TagEnd, TextMergeStream};
 use regex::Regex;
 use std::sync::OnceLock;
@@ -34,9 +36,9 @@ impl Converted {
 const SCHEMES: [&str; 5] = ["https", "http", "mailto", "ftp", "magnet"];
 
 /// The text of the box as a message. `None` when nothing is left to send: it is empty or white space, or only
-/// what CHAT-505 drops (a comment).
+/// what CHAT-505 drops (a comment); and `None` when Shale cannot tell what is private (CHAT-570): nothing of such a text leaves.
 pub fn convert(text: &str) -> Option<Converted> {
-    let rewritten = shale_only(text);
+    let rewritten = shale_only(text)?;
     let body = strip_leading_blank_lines(rewritten.trim_end()).to_string();
     if body.trim().is_empty() {
         return None;
@@ -332,11 +334,14 @@ fn re(cell: &'static OnceLock<Regex>, pattern: &str) -> &'static Regex {
 
 /// A text in which the syntax that only Shale (and Obsidian) renders is written as the plain Markdown that a message
 /// can carry (CHAT-505): a callout is a quote whose first line is its title in bold, a `[[link]]` is its alias or
-/// its name, an embed `![[x]]` is the name and **never** the embedded text, a `%%comment%%` is dropped. Code (fenced
+/// its name, an embed `![[x]]` is the name and **never** the embedded text, a comment (`%%…%%`, `<!-- … -->`) and the person's own versions are dropped
+/// **first** (CHAT-570, `private`: the one place that reads them; `None` when it cannot tell what is private). Code (fenced
 /// or in a span) is left as typed. Math, `==highlight==`, footnotes, `#tags`, block ids and task boxes need nothing:
 /// the converter does not read them, so they stay the text typed; front matter is not read as such.
-pub fn shale_only(text: &str) -> String {
-    let callouts = rewrite_callouts(text);
+pub fn shale_only(text: &str) -> Option<String> {
+    let found = private::find(text).ok()?;
+    let public = private::taken_out(text, &found.ranges);
+    let callouts = rewrite_callouts(&public);
     let mut out = String::with_capacity(callouts.len());
     for (code, part) in split_code(&callouts) {
         if code {
@@ -345,7 +350,7 @@ pub fn shale_only(text: &str) -> String {
             out.push_str(&rewrite_inline(part));
         }
     }
-    out
+    Some(out)
 }
 
 /// The kind of fence a line opens or closes: its character and length.
@@ -395,7 +400,7 @@ fn rewrite_callouts(text: &str) -> String {
 }
 
 /// The text cut into runs of code (a fenced block, a code span) and prose: `(is code, run)`.
-fn split_code(text: &str) -> Vec<(bool, &str)> {
+pub(super) fn split_code(text: &str) -> Vec<(bool, &str)> {
     let mut runs = vec![];
     let (mut start, mut at) = (0, 0);
     let mut open: Option<(char, usize)> = None;
@@ -468,13 +473,11 @@ fn spans<'a>(part: &'a str, runs: &mut Vec<(bool, &'a str)>) {
     runs.push((false, &part[from..]));
 }
 
-/// Embeds, links and comments inside prose.
+/// Embeds and links inside prose.
 fn rewrite_inline(prose: &str) -> String {
-    static COMMENT: OnceLock<Regex> = OnceLock::new();
     static EMBED: OnceLock<Regex> = OnceLock::new();
     static LINK: OnceLock<Regex> = OnceLock::new();
-    let no_comments = re(&COMMENT, r"(?s)%%.*?%%").replace_all(prose, "");
-    let no_embeds = re(&EMBED, r"!\[\[([^\[\]\n]*)\]\]").replace_all(&no_comments, |c: &regex::Captures| name_of(&c[1]));
+    let no_embeds = re(&EMBED, r"!\[\[([^\[\]\n]*)\]\]").replace_all(prose, |c: &regex::Captures| name_of(&c[1]));
     re(&LINK, r"\[\[([^\[\]\n]*)\]\]")
         .replace_all(&no_embeds, |c: &regex::Captures| match c[1].split_once('|') {
             Some((_, alias)) if !alias.trim().is_empty() => alias.trim().to_string(),
@@ -500,28 +503,31 @@ pub fn link_target(inner: &str) -> String {
     inner.split('|').next().unwrap_or("").split('#').next().unwrap_or("").trim().to_string()
 }
 
-/// The `[[links]]` and the embeds `![[x]]` of a text, not in code and not in a `%%comment%%` (CHAT-505 reads these the same
-/// way); an embed's range starts at its `!` (#1061). In the order of the text.
+/// The `[[links]]` and the embeds `![[x]]` of a text, not in code and not in what stays with the writer (a comment, a version of the person's: CHAT-505 and
+/// CHAT-570 read these the same way, `private`); a link that reaches into one is no link. The links are found in the text with the private parts written as spaces, so
+/// every range is in bytes of `text`. **A text in doubt has no link** (nothing of it is sent, so no file is offered). An embed's range starts at its `!` (#1061). In the
+/// order of the text.
 pub fn link_spans(text: &str) -> Vec<LinkSpan> {
-    static COMMENT: OnceLock<Regex> = OnceLock::new();
     static LINK: OnceLock<Regex> = OnceLock::new();
-    let (comment, link) = (re(&COMMENT, r"(?s)%%.*?%%"), re(&LINK, r"\[\[([^\[\]\n]*)\]\]"));
+    let link = re(&LINK, r"\[\[([^\[\]\n]*)\]\]");
+    let Ok(found) = private::find(text) else { return vec![] };
+    let masked = private::masked(text, &found.ranges);
     let mut out = vec![];
-    for (code, part) in split_code(text) {
+    for (code, part) in split_code(&masked) {
         if code {
             continue;
         }
-        let base = part.as_ptr() as usize - text.as_ptr() as usize;
-        let comments: Vec<_> = comment.find_iter(part).map(|m| m.range()).collect();
+        let base = part.as_ptr() as usize - masked.as_ptr() as usize;
         for c in link.captures_iter(part) {
             let whole = c.get(0).expect("the whole match");
             let embed = whole.start() > 0 && part.as_bytes()[whole.start() - 1] == b'!';
-            if comments.iter().any(|r| r.contains(&whole.start())) {
-                continue;
-            }
             let target = link_target(&c[1]);
             let start = if embed { whole.start() - 1 } else { whole.start() };
-            out.push(LinkSpan { range: base + start..base + whole.end(), embed, target });
+            let range = base + start..base + whole.end();
+            if private::touches(&found.ranges, &range) {
+                continue;
+            }
+            out.push(LinkSpan { range, embed, target });
         }
     }
     out
@@ -800,7 +806,7 @@ mod tests {
     // spec: CHAT-505
     #[test]
     fn chat_505_callouts_wikilinks_embeds_math_and_comments_do_not_leave_as_shale_syntax() {
-        let cases: [(&str, &str); 24] = [
+        let cases: [(&str, &str); 23] = [
             // callouts
             ("> [!note] Title\n> text", "> **Note: Title**\n> text"),
             ("> [!WARNING]\n> careful", "> **Warning**\n> careful"),
@@ -822,7 +828,6 @@ mod tests {
             // comments are dropped
             ("keep %%drop this%% keep", "keep  keep"),
             ("a\n%%\nmultiline\nnote\n%%\nb", "a\n\nb"),
-            ("an unclosed %% comment", "an unclosed %% comment"),
             // what stays
             ("$x_1 + y_2$ and $$\\frac{a}{b}$$", "$x_1 + y_2$ and $$\\frac{a}{b}$$"),
             ("==highlight== #tag ^block-id", "==highlight== #tag ^block-id"),
@@ -833,8 +838,10 @@ mod tests {
             ("---\ntitle: [[x]]\n---\ntext", "---\ntitle: x\n---\ntext"),
         ];
         for (input, want) in cases {
-            assert_eq!(shale_only(input), want, "{input:?}");
+            assert_eq!(shale_only(input).as_deref(), Some(want), "{input:?}");
         }
+        // an opener that nothing closes is a doubt, not text (CHAT-570): nothing is sent
+        assert_eq!(shale_only("an unclosed %% comment"), None);
         // body and HTML agree: the callout is a quote with its title in bold, in both
         let c = convert("> [!note] Title\n> text").unwrap();
         assert_eq!(c.body, "> **Note: Title**\n> text");
@@ -860,5 +867,66 @@ mod tests {
         for side in [c.body.as_str(), c.html.as_deref().unwrap()] {
             assert!(!side.contains("Private") && !side.contains("Salary/") && !side.contains("[!") && !side.contains("[["), "{side}");
         }
+    }
+
+    /// A text that must not leak: the word SECRET is in no side of what is sent or shown.
+    fn gone(text: &str) -> Converted {
+        let c = convert(text).unwrap_or_else(|| panic!("{text:?} has something to send"));
+        for side in [c.body.as_str(), c.shown_html().as_str(), c.html.as_deref().unwrap_or("")] {
+            assert!(!side.contains("SECRET"), "{text:?}: {side:?}");
+        }
+        c
+    }
+
+    // spec: CHAT-505, CHAT-570
+    #[test]
+    fn chat_505_a_comment_of_either_kind_is_in_neither_the_body_nor_the_html() {
+        assert_eq!(gone("a <!-- SECRET --> b").body, "a  b");
+        assert_eq!(gone("a\n<!--\nSECRET\nmore\n-->\nb").body, "a\n\nb");
+        assert_eq!(gone("**a** <!-- SECRET -->").shown_html(), "<p><strong>a</strong></p>");
+        assert_eq!(gone("x %%SECRET%% y <!-- SECRET --> z").body, "x  y  z");
+        // the markers of the program are comments in a message, and so is a person's word that starts like one
+        for marker in ["<!-- shale-list -->", "<!-- shale: bibliography -->", "<!-- dataflow:begin x -->", "<!-- shale SECRET -->", "<!-- shale-list SECRETless -->"] {
+            assert_eq!(gone(&format!("a\n{marker}\nb")).body, "a\n\nb", "{marker}");
+        }
+        // a version of the person's is theirs, and a message that is only that has nothing to send
+        assert_eq!(gone("a\n<!-- shale: mine -->\nSECRET\n<!-- /shale: mine -->\nb").body, "a\nb");
+        assert_eq!(convert("<!-- shale: mine -->\nSECRET\n<!-- /shale: mine -->"), None);
+        // a message that looks like a note's front matter is read from its first line
+        assert_eq!(gone("---\n%%SECRET%%\n---\ntext").body, "---\n\n---\ntext");
+        assert_eq!(gone("---\nexcalidraw-plugin: parsed\n%%SECRET%%\n---\ntext").body, "---\nexcalidraw-plugin: parsed\n\n---\ntext");
+        // code keeps its signs
+        assert_eq!(html("`%%` and `<!-- x -->`"), "<p><code>%%</code> and <code>&lt;!-- x --&gt;</code></p>");
+        assert_eq!(convert("```\n%% x\n<!-- y\n```").unwrap().body, "```\n%% x\n<!-- y\n```");
+    }
+
+    // spec: CHAT-570, #1480
+    #[test]
+    fn chat_570_a_text_in_doubt_is_not_converted_by_any_path() {
+        for text in ["50 %% x\n%%SECRET%%", "a %% SECRET", "b <!-- SECRET", "<!-- a <!-- b --> SECRET -->", "<!%%x%%-- SECRET -->", "<!-- shale: mine -->\nSECRET", "`p\n`q %% SECRET` s `t`"] {
+            assert_eq!(convert(text), None, "{text:?}");
+            assert_eq!(shale_only(text), None, "{text:?}");
+            assert!(link_spans(&format!("{text} [[A.txt]]")).is_empty(), "{text:?}: a text in doubt offers no file");
+        }
+    }
+
+    // spec: CHAT-524, CHAT-570
+    #[test]
+    fn chat_524_a_link_in_a_comment_or_reaching_into_one_is_no_link_and_a_live_link_keeps_its_range() {
+        let spans = |t: &str| link_spans(t).into_iter().map(|s| (s.target, s.embed)).collect::<Vec<_>>();
+        assert!(spans("%%[[A.txt]]%%").is_empty());
+        assert!(spans("<!-- [[A.txt]] -->").is_empty());
+        assert!(spans("<!--\n![[A.txt]]\n-->").is_empty());
+        assert!(spans("[[A %%x%% .txt]]").is_empty(), "a link that holds a comment is none");
+        assert!(spans("[[A.txt]]%%").is_empty(), "a text in doubt has no link");
+        assert_eq!(spans("<!-- x --> [[A.txt]] %%y%% ![[B.txt]]"), [("A.txt".to_string(), false), ("B.txt".to_string(), true)]);
+        // the range is in bytes of the typed text, with comments and multi-byte characters before it
+        let text = "é日 <!-- ö --> %%ü%% see ![[Plan.pdf|x]] and [[Other]]";
+        let found = link_spans(text);
+        assert_eq!(found.len(), 2);
+        assert_eq!(&text[found[0].range.clone()], "![[Plan.pdf|x]]");
+        assert_eq!(&text[found[1].range.clone()], "[[Other]]");
+        // code is no link, as before
+        assert!(spans("`[[A.txt]]` and\n```\n[[B.txt]]\n```").is_empty());
     }
 }

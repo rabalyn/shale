@@ -3,6 +3,7 @@
 //! CHAT-505 rewrote and links that CHAT-504 made plain text show as they will be sent.
 
 use super::markdown;
+use super::private;
 
 /// The longest text that is converted on every keystroke, in characters (CHAT-507); a longer one is converted
 /// when it is sent.
@@ -17,12 +18,17 @@ pub enum Preview {
     TooLong,
     /// the HTML of the message (a plain message is its text in paragraphs)
     Html(String),
+    /// Shale cannot tell what is private (CHAT-570): nothing is sent, so nothing is shown (the line under the buttons says why)
+    Doubt,
 }
 
 /// The preview of the text of a box, as it is at this moment.
 pub fn preview(text: &str) -> Preview {
     if text.chars().count() > LONG {
         return Preview::TooLong;
+    }
+    if private::find(text).is_err() {
+        return Preview::Doubt;
     }
     match markdown::convert(text) {
         Some(c) => Preview::Html(c.shown_html()),
@@ -33,6 +39,23 @@ pub fn preview(text: &str) -> Preview {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // spec: CHAT-507, CHAT-570
+    #[test]
+    fn chat_507_the_preview_shows_no_comment_and_a_text_in_doubt_has_no_preview() {
+        let html = |t: &str| match preview(t) {
+            Preview::Html(h) => h,
+            other => panic!("{t:?}: {other:?}"),
+        };
+        for text in ["a <!-- SECRET --> b", "a\n<!--\nSECRET\n-->\nb", "a %%SECRET%% b", "a\n<!-- shale-list SECRETless -->\nb", "a\n<!-- shale: mine -->\nSECRET\n<!-- /shale: mine -->\nb"] {
+            assert!(!html(text).contains("SECRET"), "{text:?}");
+        }
+        for text in ["50 %% x\n%%SECRET%%", "a <!-- SECRET", "<!%%x%%-- SECRET -->", "<!-- a <!-- b --> SECRET -->", "<!-- shale: mine -->\nSECRET"] {
+            assert_eq!(preview(text), Preview::Doubt, "{text:?}");
+        }
+        // a text too long to be read on every key is not read for this either
+        assert_eq!(preview(&format!("%% {}", "x".repeat(LONG))), Preview::TooLong);
+    }
 
     // spec: CHAT-507
     #[test]
@@ -54,6 +77,7 @@ mod tests {
         assert_eq!(preview(""), Preview::Blank);
         assert_eq!(preview(" \n "), Preview::Blank);
         assert_eq!(preview("%%x%%"), Preview::Blank);
+        assert_eq!(preview("<!-- x -->"), Preview::Blank);
         // it follows the text, up to the limit; a longer text is not converted on every key
         assert_eq!(html("a"), "<p>a</p>");
         assert_eq!(html("ab"), "<p>ab</p>");

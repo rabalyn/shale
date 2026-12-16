@@ -173,8 +173,12 @@ that you know who can read it.
 - What only Shale knows is **not passed on as if it rendered**: a callout (`> [!note] Title`) becomes a quote with its
   title in bold, `[[a note]]` is its name (or its alias), never its path or content (but a link to exactly one file of your vault
   attaches that file, see **Files as attachments** below), an embed `![[note]]` is just the
-  name (the note or picture is not inlined; an embed of one file of your vault attaches it like a link), `%%comments%%` are dropped, and `$math$`, `==highlights==` and `#tags` stay the
+  name (the note or picture is not inlined; an embed of one file of your vault attaches it like a link), comments (`%%comments%%` and `<!-- comments -->`, also over several lines) and your own versions are dropped (a quiet line under the buttons says how many stay in the box), and `$math$`, `==highlights==` and `#tags` stay the
   text you typed.
+- **When Shale cannot tell what is private, nothing is sent.** A `%%` or a `<!--` that has no clear partner (`50 %% x` on one line
+  and `%%a private note%%` on the next, an unclosed `<!--`, a comment inside a comment) could pair the wrong marks, so Send is off,
+  the send key does nothing, no file dialog opens, the text stays where it is, and a line under the buttons names the line. Close the
+  comment, or write the sign in code (`%%`), and it can go. Code, in backticks or a fenced block, keeps its signs.
 - **Preview** (a toggle below the box, on by default): shows what other clients will show, as it will be sent, with
   every keystroke; a text over 20,000 characters says "Preview off for long text". Switch the default off with
   **Settings → Matrix → Sending → Show a preview below the box**.
