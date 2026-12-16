@@ -2659,26 +2659,45 @@ impl MailView {
 
     /// The job queued the mail. When files were added meanwhile (MAIL-253, `stopped_by_files`) the job was already past its last check: the mail is taken back out of the
     /// outbox (`Outbox::undo`, which only works while it is `Queued`, so what the send job did decides) and the window stays as it is, with its files and questions,
-    /// and says why. If it cannot be taken back it is on its way or gone: the window is done, and a notice says that it went without the files added last.
+    /// and says why. What counts is the state of the entry, not only the answer of `undo` (it marks the entry `Undone` first and can still fail after that): `Undone` is
+    /// taken back, anything else is on its way or gone (the window is done and a notice says that it went without the files added last), and an entry that cannot be
+    /// read is said not to be known.
     pub(crate) fn queued_ok(&mut self, item: Item) {
         if !self.compose.as_ref().is_some_and(|c| c.stopped_by_files) {
             return self.finish_queued(item);
         }
         let date = crate::today::today_string();
         let ob = self.outbox.clone();
-        if ob.as_ref().is_some_and(|ob| ob.undo(&item.account, &item.id, crate::time::now(), &date).is_ok()) {
-            // the draft that undo wrote is the one the window had when it was sent; the window keeps its own, and the folder of an older account is cleaned as `finish_queued` does
-            if let (Some(ob), Some(c)) = (ob, self.compose.as_mut()) {
+        let undone = ob.as_ref().map(|ob| ob.undo(&item.account, &item.id, crate::time::now(), &date));
+        let state = match (&ob, &undone) {
+            (_, Some(Ok(_))) => Some(State::Undone),
+            (Some(ob), _) => ob.list(Some(&item.account)).into_iter().find(|i| i.id == item.id).map(|i| i.state),
+            _ => None,
+        };
+        let (Some(ob), Some(c)) = (ob, self.compose.as_mut()) else { return };
+        match state {
+            Some(State::Undone) => {
+                // the draft that undo wrote is the one the window had when it was sent; the window keeps its own, and the folder of an older account is cleaned as `finish_queued` does
                 if let Some(old) = c.saved_account.clone().filter(|o| o != &item.account) {
                     let _ = ob.discard_draft(&old, &item.id, &date);
                 }
                 c.saved_account = Some(item.account.clone());
+                if undone.is_some_and(|u| u.is_err()) {
+                    // undo failed after it marked the entry: the draft may not be written, so the window counts as changed and autosave writes it
+                    c.touch();
+                }
+                self.refresh_local();
+                self.queue_failed("Cancelled.".into());
             }
-            self.refresh_local();
-            return self.queue_failed("Cancelled.".into());
+            Some(_) => {
+                self.finish_queued(item);
+                self.notices.push("The mail was already on its way and went without the files you added last.".into());
+            }
+            None => {
+                c.stopped_by_files = false;
+                c.error = Some("Shale could not tell whether the mail was sent. Look in the Outbox and in Sent before you send it again.".into());
+            }
         }
-        self.finish_queued(item);
-        self.notices.push("The mail was already on its way and went without the files you added last.".into());
     }
 
     /// The mail is in the outbox: the compose window is done.

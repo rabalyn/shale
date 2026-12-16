@@ -3244,6 +3244,8 @@ fn late_files_world(tag: &str) -> (W, crate::mail::outbox::Item, FakeSmtp) {
     w.typ("mail:compose:subject", "Plans");
     w.write_body("Hello Bob");
     ask_by_path(&mut w, "Own.md", PRIVATE_NOTE.as_bytes());
+    let att = crate::mail::compose::Att { name: "a.txt".into(), mime: "text/plain".into(), data: Arc::new(b"x".to_vec()), ..Default::default() };
+    w.app.mail.compose.as_mut().unwrap().draft.attachments.push(att);
     let ob = w.app.mail.outbox.clone().unwrap();
     let acct = w.app.cfg.mail_accounts[0].clone();
     let draft = compose_of(&w).draft.clone();
@@ -3294,6 +3296,29 @@ fn mail_253_a_mail_that_is_already_on_its_way_is_not_claimed_unsent_and_says_wha
         assert!(!w.compose_open(), "{state}: the window is done");
         assert_eq!(w.app.mail.notices.last().map(String::as_str), Some("The mail was already on its way and went without the files you added last."), "{state}");
     }
+}
+
+// spec: MAIL-253, #1491
+// Take out the `ob.list(…)` state in `queued_ok` (decide by the answer of `undo` alone): the window closes and says the mail was on its way, though it was never sent.
+// Take out the `c.touch()` there: the next autosave does not write the draft.
+#[test]
+fn mail_253_an_undo_that_fails_after_it_marked_the_entry_is_still_a_mail_taken_back() {
+    let (mut w, item, smtp) = late_files_world("disk-undo-fails");
+    let ob = w.app.mail.outbox.clone().unwrap();
+    // the attachment file of the queued mail is gone: `undo` marks the entry Undone and then cannot read it
+    let file = w.app.mail.root.join("outbox").join(&item.account).join(format!("{}.att", item.id)).join(&item.draft.attachments[0].file);
+    assert!(file.is_file(), "{}", file.display());
+    std::fs::remove_file(&file).unwrap();
+    w.app.mail.queued_ok(item.clone());
+    assert!(w.app.mail.notices.is_empty(), "{:?}", w.app.mail.notices);
+    assert!(w.compose_open() && ask_names(&w) == ["Own.md"], "the window stays with its question");
+    assert_eq!(ob.list(None).iter().map(|i| i.state).collect::<Vec<_>>(), [crate::mail::outbox::State::Undone], "the entry was marked");
+    assert!(compose_of(&w).error.as_deref().is_some_and(|e| e.starts_with("Files were added while the mail was being signed")));
+    assert!(smtp.state().commands.is_empty());
+    // autosave would write it: the window counts as unsaved
+    assert!(compose_of(&w).unsaved() && compose_of(&w).last_edit.is_some());
+    assert!(w.app.mail.compose_save());
+    assert_eq!(ob.load_draft(&item.account, &item.id).unwrap().0.subject, "Plans");
 }
 
 // spec: MAIL-253, #1491
