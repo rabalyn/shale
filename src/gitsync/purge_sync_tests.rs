@@ -16,7 +16,7 @@ pub(super) const PIC: &str = "z_media/2026/11/pw.png";
 const EVENT: &str = "$secret:x";
 pub(super) const SECRET: &str = "The password is hunter2";
 
-fn head() -> &'static str {
+pub(super) fn head() -> &'static str {
     "---\ntype: chat-archive\nnetwork: matrix\naccount: \"@ada:x\"\nroom-id: \"!r:x\"\ndate: 2026-11-27\n---\n\n# Dev\n\n#### 09:12 · ada:x\n\n*@ada:x*\n\nhello ^m-0000000000000001\n"
 }
 
@@ -118,16 +118,16 @@ fn the_queue_of_deletions_is_kept_on_the_device_without_the_text_and_batched() {
     assert_eq!((pending(&dir), last_run(&dir)), (vec![other], 1_800_000_000));
 }
 
-struct Devices {
-    env: Env,
-    remote: PathBuf,
-    a: PathBuf,
-    b: PathBuf,
+pub(super) struct Devices {
+    pub(super) env: Env,
+    pub(super) remote: PathBuf,
+    pub(super) a: PathBuf,
+    pub(super) b: PathBuf,
 }
 
 /// Device a archived the secret and synced it; b has it; a deleted it (the file and the text) and synced that too:
 /// the remote's history holds the text.
-fn devices(tag: &str) -> Devices {
+pub(super) fn devices(tag: &str) -> Devices {
     let env = Env::new(tag);
     let remote = env.bare();
     let (a, b) = (env.vault("a", &remote), env.vault("b", &remote));
@@ -145,7 +145,7 @@ fn devices(tag: &str) -> Devices {
     d
 }
 
-fn a_repo(d: &Devices) -> history::Repo {
+pub(super) fn a_repo(d: &Devices) -> history::Repo {
     history::locate(&d.env.git, &d.a, &d.env.folder("data/history")).unwrap()
 }
 
