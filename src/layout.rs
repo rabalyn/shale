@@ -1285,6 +1285,12 @@ impl ShaleApp {
                     if let Some(why) = &doc.unreadable {
                         // never shown as an empty note that the next keystroke would save over the file (DATA-008)
                         ui.label(egui::RichText::new(format!("This note could not be read ({why}). It is shown read-only, and Shale will not change the file.")).color(theme::palette().link_missing));
+                        // the last text of the buffer stays visible, read-only and selectable for copying; it is never saved or indexed (#1487)
+                        if let Some(kept) = &doc.kept {
+                            ui.add_space(8.0);
+                            ui.label("The text this note had when it was last read:");
+                            ui.add(egui::TextEdit::multiline(&mut kept.as_str()).font(egui::TextStyle::Monospace).desired_width(f32::INFINITY));
+                        }
                         return;
                     }
                     if reading {

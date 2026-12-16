@@ -283,3 +283,86 @@ fn ext_156_the_push_and_its_dry_run_carry_outside_whatever_only_says() {
         assert_eq!(opened, ["A.md"], "the note outside is no entry: the helper is never offered it, nothing of it is copied");
     }
 }
+
+// spec: EXT-200
+#[test]
+fn ext_200_the_push_and_its_dry_run_carry_the_files_held_back_and_never_open_them() {
+    use shale_source_protocol::SinkHeld;
+    let r = rig("sink-run-held");
+    let held = vec![SinkHeld { note: "A.md".into(), files: vec!["z_media/plan.pdf".into()] }];
+    // (a helper that lists `sink-held-back`: an older one is refused, EXT-200)
+    let knows = || Script { features: vec![feature::SINKS, feature::SINK_HELD_BACK], ..Script::default() };
+    for dry_run in [false, true] {
+        let (launcher, seen) = sink(knows());
+        let mut job = r.job(&[("A.md", "# A")]);
+        job.plan.held = held.clone();
+        job.dry_run = dry_run;
+        push(launcher, job, &Cancel::default(), &no_progress).unwrap();
+        // the break: leave `held_back` out of the params in `run::push` and the helper is not told, so it deletes the file it sent earlier
+        let p = seen.params.lock().unwrap().clone().unwrap();
+        assert_eq!(p.held_back, held, "in the run and in the dry run (dry_run {dry_run})");
+        let opened: Vec<String> = seen.contents.lock().unwrap().iter().map(|(k, _)| k.clone()).collect();
+        assert_eq!(opened, ["A.md"], "a held-back file is no entry: nothing of it is copied");
+    }
+    // none held: the field is empty
+    let (launcher, seen) = sink(Script::default());
+    push(launcher, r.job(&[("A.md", "# A")]), &Cancel::default(), &no_progress).unwrap();
+    assert!(seen.params.lock().unwrap().clone().unwrap().held_back.is_empty());
+}
+
+// spec: EXT-201
+#[test]
+fn ext_201_a_push_whose_line_is_too_long_says_so_in_its_own_words_and_the_helper_is_never_asked() {
+    let r = rig("sink-run-too-long");
+    let (launcher, seen) = sink(Script::default());
+    let mut job = r.job(&[("A.md", "# A")]);
+    job.values.insert("note".to_string(), serde_json::Value::String("x".repeat(shale_source_protocol::framing::MAX_LINE)));
+    let report = push(launcher, job, &Cancel::default(), &no_progress).unwrap();
+    let s = &report.result.summary;
+    // the break: take the `MESSAGE_TOO_LONG` arm out of `ask_push` and the result blames the add-on: "the add-on stopped the push"
+    assert!(s.starts_with("Nothing was sent: what Shale has to tell the add-on about this push is too long (") && s.contains("bytes, at most 1048576"), "{s}");
+    assert!(!s.contains("stopped"), "{s}");
+    assert!(!s.contains("xxxx"), "no content: {s}");
+    assert_eq!(report.result.outcome, SinkOutcome::Failed);
+    assert!(seen.params.lock().unwrap().is_none(), "the helper never got sink/push");
+}
+
+// spec: EXT-159
+#[test]
+fn ext_159_the_warnings_of_the_plan_are_in_the_result_of_the_window_and_the_command_line_leaves_the_field_empty() {
+    let r = rig("sink-run-plan-warnings");
+    let (launcher, _) = sink(Script::default());
+    let mut job = r.job(&[("A.md", "# A")]);
+    assert!(job.warnings.is_empty(), "the command line prints the warnings of the plan itself and leaves it empty");
+    job.warnings = vec!["A.md: the mermaid block 1 cannot be drawn and stays as its source".to_string()];
+    let report = push(launcher, job, &Cancel::default(), &no_progress).unwrap();
+    let told: Vec<&str> = report.result.lines.iter().filter(|l| l.level == LineLevel::Warn).map(|l| l.text.as_str()).collect();
+    assert_eq!(told, ["A.md: the mermaid block 1 cannot be drawn and stays as its source"], "once, as a warning");
+    // without the field the result has no such line
+    let (launcher, _) = sink(Script::default());
+    let report = push(launcher, r.job(&[("A.md", "# A")]), &Cancel::default(), &no_progress).unwrap();
+    assert!(report.result.lines.iter().all(|l| !l.text.contains("cannot be drawn")), "{:?}", report.result.lines);
+}
+
+// spec: EXT-159
+#[test]
+fn ext_159_a_note_the_gate_refused_is_said_once_as_not_sent_and_a_push_of_only_that_note_is_refused_with_the_reason() {
+    use crate::sinks::plan::LeftOut;
+    let r = rig("sink-run-refused-note");
+    let refused = || LeftOut { key: "Open.md".into(), reason: "the comment that starts with %% in line 3 is never closed".into() };
+    let (launcher, _) = sink(Script::default());
+    let mut job = r.job(&[("A.md", "# A")]);
+    job.plan.left_out.push(refused());
+    let report = push(launcher, job, &Cancel::default(), &no_progress).unwrap();
+    let told: Vec<&str> = report.result.lines.iter().filter(|l| l.text.contains("Open.md")).map(|l| l.text.as_str()).collect();
+    assert_eq!(told, ["Open.md is not sent: the comment that starts with %% in line 3 is never closed"], "once");
+    assert_eq!(report.left_out, 1);
+    // only that note: no helper is started, and the reason is the answer
+    let (launcher, seen) = sink(Script::default());
+    let mut job = r.job(&[("A.md", "# A")]);
+    job.plan.left_out.push(refused());
+    job.only = Some(vec!["Open.md".to_string()]);
+    let why = push(launcher, job, &Cancel::default(), &no_progress).unwrap_err();
+    assert_eq!(why, "only: Open.md is not sent: the comment that starts with %% in line 3 is never closed");
+    assert!(seen.params.lock().unwrap().is_none(), "the helper was never asked");
+}

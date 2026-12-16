@@ -20,7 +20,7 @@ use std::path::{Path, PathBuf};
 pub fn block_of(io: &dyn NoteIo, rel: &Path, event_id: &str) -> Option<String> {
     let text = match io.open_text(rel) {
         Some(t) => t.to_string(),
-        None => crate::fsutil::read_to_string(io.vault().root.join(rel)).ok()?,
+        None => crate::vault::read_note_file(&io.vault().root.join(rel)).ok()?.0,
     };
     let id = anchor(event_id);
     transcript::parse(&text).msgs.into_iter().find(|m| m.anchor == id).map(|m| m.body).filter(|b| b != render::DELETED)
@@ -166,9 +166,10 @@ pub(super) fn scrub_trash_with(root: &Path, rel: &Path, f: &dyn Fn(&str) -> Opti
         }
         let in_trash = |copy: &Path| crate::vault::rel_to_string(&day_rel.join(copy.strip_prefix(day.path()).unwrap_or(copy)));
         for copy in variants(root, &day.path(), rel) {
-            let Ok(text) = crate::fsutil::read_to_string(&copy) else { continue };
-            if let Some(new) = f(&text) {
-                if let Err(e) = crate::fsutil::write_atomic_in(root, &copy, new.as_bytes()) {
+            let Ok(read) = crate::vault::read_note_bytes(&copy) else { continue };
+            if let Some(new) = f(&read.text) {
+                // the copy keeps its byte order mark or encoding (#1479)
+                if let Err(e) = crate::vault::encode_note(&new, read.form).and_then(|bytes| crate::fsutil::write_atomic_in(root, &copy, &bytes)) {
                     failure.get_or_insert(e);
                 }
                 also.push(in_trash(&copy));
@@ -246,6 +247,27 @@ mod tests {
         let body = "> ↩ **Ben**: [[x#^m-1|plan]]\n\nThe password is hunter2 *(edited)*\n\nsecond paragraph\n\n![[z_media/a.png]]\n\nReactions: 👍 1";
         assert_eq!(texts_of(body), vec!["The password is hunter2\n\nsecond paragraph", "The password is hunter2", "second paragraph"]);
         assert!(texts_of("![[z_media/a.png]]").is_empty() && texts_of("ok").is_empty(), "nothing worth looking for");
+    }
+
+    // spec: DATA-026, CHAT-445
+    #[test]
+    fn data_026_a_copy_in_the_trash_keeps_its_byte_order_mark_when_a_text_is_scrubbed_out_of_it() {
+        let d = test_dir::TestDir::new("chat-purge-mark");
+        let dir = d.join(crate::vault::TRASH_DIR).join("2026-11-28").join("Chat");
+        std::fs::create_dir_all(&dir).unwrap();
+        let (marked, plain) = (dir.join("Day.md"), dir.join("Day (2).md"));
+        std::fs::write(&marked, "\u{feff}---\ntype: chat-thread\n---\nsecret words\n").unwrap();
+        std::fs::write(&plain, "---\ntype: chat-thread\n---\nsecret words\n").unwrap();
+        let (mut files, mut also) = (vec![], vec![]);
+        // the break: in `scrub_trash_with` read with `fsutil::read_to_string` and write `new.as_bytes()`: the mark is gone from the copy
+        let f = |t: &str| {
+            assert!(t.starts_with("---"), "the text has no mark: {t:?}");
+            t.contains("secret").then(|| t.replace("secret", "..."))
+        };
+        scrub_trash_with(&d, &Path::new("Chat").join("Day.md"), &f, &mut files, &mut also).unwrap();
+        assert_eq!(std::fs::read(&marked).unwrap(), "\u{feff}---\ntype: chat-thread\n---\n... words\n".as_bytes());
+        assert_eq!(std::fs::read(&plain).unwrap(), b"---\ntype: chat-thread\n---\n... words\n", "a copy without a mark gets none");
+        assert_eq!(also.len(), 2);
     }
 
     #[test]

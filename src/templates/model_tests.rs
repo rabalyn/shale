@@ -130,3 +130,18 @@ fn tpl_001_a_link_in_the_templates_folder_is_not_followed() {
     let ids: Vec<String> = read_vault(dir.as_ref()).templates.into_iter().map(|t| t.id).collect();
     assert_eq!(ids, ["Real"]);
 }
+
+// spec: TPL-063, DATA-026
+#[test]
+fn data_026_a_template_file_that_starts_with_a_byte_order_mark_is_read_without_it() {
+    let dir = vault("mark");
+    write(dir.as_ref(), "marked.md", format!("\u{feff}{FULL}").as_bytes());
+    // the break: in `read_limited` leave out `strip_mark`: the template block is not found behind the mark, and the mark would be in the middle of a new note
+    let text = read_limited(&dir.path().join(NOTES_DIR).join("marked.md")).unwrap();
+    assert_eq!(text, FULL);
+    let found = read_vault(dir.as_ref());
+    assert_eq!(found.templates.len(), 1, "{:?}", found.problems);
+    let t = &found.templates[0];
+    assert_eq!((t.name.as_str(), t.text.as_str()), ("Meeting minutes", "---\ntags: [meeting]\n---\n# {{title}}\n\n{{cursor}}\n"));
+    assert!(!t.text.contains('\u{feff}'));
+}
