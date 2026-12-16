@@ -129,9 +129,11 @@ out: Shale never sends it again by itself.
   your computer. Mail shows them below your accounts under **Not in the settings** with the same **Drafts**
   and **Outbox**. A mail that was waiting to be sent is **not sent**, not even when the account comes back:
   it becomes a mail that was not sent, with the reason, and Shale tells you how many there are. Look at it,
-  and choose **Retry** when you want it to go. For an account that is missing, **Retry** and **Send again**
-  are off; you can still open, edit, copy and discard its drafts and mails, and choose another sender in
-  **From**. When you remove an account yourself and it has drafts or unsent mails, Shale asks first and
+  and choose **Retry** when you want it to go. While the account is missing, **Retry** and **Send again**
+  are off, and nothing is sent until the same account is back in the settings. An account that you add
+  again in the settings is a new account, so these mails stay under **Not in the settings**. To send a mail
+  now, choose **Edit** and pick another account in **From**. You can still open, edit, copy and discard the
+  drafts and mails. When you remove an account yourself and it has drafts or unsent mails, Shale asks first and
   names how many there are; they stay on your computer and nothing is sent from them.
 
 - Questions before sending: no subject, no text, or "attached" but nothing attached.

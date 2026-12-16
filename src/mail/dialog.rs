@@ -159,16 +159,25 @@ impl MailDialog {
     /// An id for a new account: letters and digits, not used by an account that exists or was
     /// removed in this dialog, and with no folder of local mail, drafts or outbox (its mail would be mixed up with the new
     /// account's, and a queued mail of the old one would be sent through the new one, MAIL-255). A folder that cannot be told
-    /// to be absent (any error but "not found") counts as there. The search ends after 10000 ids and gives an empty id then.
-    pub fn fresh_id(&self, store_root: &Path) -> String {
-        (1..10_000)
-            .map(|n| format!("mail{n}"))
-            .find(|id| !self.accounts.iter().any(|a| &a.id == id) && !self.removed.contains(id) && ["", "drafts", "outbox"].iter().all(|kind| !folder_taken(&store_root.join(kind).join(id))))
-            .unwrap_or_default()
+    /// to be absent (any error but "not found") counts as there. The search ends after 10000 ids and gives `None` then: no account may get an
+    /// empty id, its folders would be the store folder itself.
+    pub fn fresh_id(&self, store_root: &Path) -> Option<String> {
+        self.fresh_id_avoiding(store_root, &[])
     }
 
+    /// The same, and not one of `also` (ids that were chosen for other accounts and are not in the dialog yet).
+    fn fresh_id_avoiding(&self, store_root: &Path, also: &[String]) -> Option<String> {
+        (1..10_000)
+            .map(|n| format!("mail{n}"))
+            .find(|id| !self.accounts.iter().any(|a| &a.id == id) && !self.removed.contains(id) && !also.contains(id) && ["", "drafts", "outbox"].iter().all(|kind| !folder_taken(&store_root.join(kind).join(id))))
+    }
+
+    /// Add an empty account. When no id can be chosen (the folder with the local mail cannot be read) nothing is added and the dialog says why.
     pub fn add(&mut self, store_root: &Path) {
-        let id = self.fresh_id(store_root);
+        let Some(id) = self.fresh_id(store_root) else {
+            self.error = Some(NO_FRESH_ID.into());
+            return;
+        };
         self.accounts.push(MailAccount { id, ..MailAccount::default() });
         self.ports.push("993".into());
         self.smtp_ports.push("465".into());
@@ -218,7 +227,13 @@ impl MailDialog {
     /// An existing account that now has another server or user is another mailbox: it gets a new id and the old id
     /// is treated as removed, so the old local copy and queued actions are never applied to the new mailbox (MAIL-199).
     /// Typed passwords and secrets move to the new id. Call after `validate`. Returns (old id, new id) of each such account.
-    pub fn split_changed_mailboxes(&mut self, store_root: &Path) -> Vec<(String, String)> {
+    /// Every new id is found before anything is changed: when one cannot be, `Err` says why and the dialog, its passwords and its lists are as they were.
+    pub fn split_changed_mailboxes(&mut self, store_root: &Path) -> Result<Vec<(String, String)>, String> {
+        let mut fresh: Vec<String> = vec![];
+        for _ in self.changed_ids() {
+            fresh.push(self.fresh_id_avoiding(store_root, &fresh).ok_or_else(|| NO_FRESH_ID.to_string())?);
+        }
+        let mut fresh = fresh.into_iter();
         let mut changed = vec![];
         for i in 0..self.accounts.len() {
             let Some((_, host, user)) = self.originals.iter().find(|o| o.0 == self.accounts[i].id).cloned() else { continue };
@@ -228,7 +243,7 @@ impl MailDialog {
             }
             let old = a.id.clone();
             self.removed.push(old.clone());
-            let new = self.fresh_id(store_root);
+            let Some(new) = fresh.next() else { continue };
             self.accounts[i].id = new.clone();
             if let Some(p) = self.passwords.remove(&old) {
                 self.passwords.insert(new.clone(), p);
@@ -239,7 +254,7 @@ impl MailDialog {
             self.originals.push((new.clone(), self.accounts[i].host.clone(), self.accounts[i].user.clone()));
             changed.push((old, new));
         }
-        changed
+        Ok(changed)
     }
 
     /// Check what was typed and put the ports into the accounts; the reason if something is wrong.
@@ -281,6 +296,9 @@ impl MailDialog {
         self.minutes.trim().parse::<u32>().map_err(|_| "“Sync every” must be a whole number of minutes (0 = never).".to_string())
     }
 }
+
+/// Said when no new account id can be chosen (`fresh_id` is `None`): the folders that hold the local mail cannot be looked at.
+const NO_FRESH_ID: &str = "The folder with the local mail cannot be read, so no new account can be set up now. Nothing was changed. Check the folder and try again.";
 
 /// Is there something at `path`, or can that not be told? Only "not found" means it is free (MAIL-255).
 fn folder_taken(path: &Path) -> bool {
@@ -971,7 +989,7 @@ mod tests {
 
     fn done(d: &mut MailDialog) -> Vec<(String, String)> {
         d.validate().unwrap();
-        d.split_changed_mailboxes(Path::new("/nonexistent-shale-store"))
+        d.split_changed_mailboxes(Path::new("/nonexistent-shale-store")).unwrap()
     }
 
     // spec: MAIL-199
@@ -1027,18 +1045,18 @@ mod tests {
     fn mail_255_a_new_account_never_gets_the_id_of_an_account_that_has_a_drafts_or_outbox_folder() {
         let root = test_dir::TestDir::new("fresh-id-away");
         let d = MailDialog::new(vec![], 5, false);
-        assert_eq!(d.fresh_id(&root), "mail1");
+        assert_eq!(d.fresh_id(&root).as_deref(), Some("mail1"));
         // only a drafts folder, only an outbox folder, only the mail copy
         std::fs::create_dir_all(root.join("drafts").join("mail1")).unwrap();
-        assert_eq!(d.fresh_id(&root), "mail2");
+        assert_eq!(d.fresh_id(&root).as_deref(), Some("mail2"));
         std::fs::create_dir_all(root.join("outbox").join("mail2")).unwrap();
-        assert_eq!(d.fresh_id(&root), "mail3");
+        assert_eq!(d.fresh_id(&root).as_deref(), Some("mail3"));
         std::fs::create_dir_all(root.join("mail3")).unwrap();
-        assert_eq!(d.fresh_id(&root), "mail4");
+        assert_eq!(d.fresh_id(&root).as_deref(), Some("mail4"));
         // an account of the dialog or one removed in it is skipped as before
         let mut d = MailDialog::new(vec![account("mail4", "a.example.com", "ada")], 5, false);
         d.removed.push("mail5".into());
-        assert_eq!(d.fresh_id(&root), "mail6");
+        assert_eq!(d.fresh_id(&root).as_deref(), Some("mail6"));
     }
 
     // spec: MAIL-255, #1510
@@ -1050,6 +1068,41 @@ mod tests {
         let root = test_dir::TestDir::new("fresh-id-cannot-tell");
         std::fs::write(root.join("drafts"), b"a file, not a folder").unwrap();
         let d = MailDialog::new(vec![], 5, false);
-        assert_eq!(d.fresh_id(&root), "", "no id is free, and the search came to an end");
+        assert_eq!(d.fresh_id(&root), None, "no id is free, and the search came to an end");
+    }
+
+    // spec: MAIL-255, #1510
+    // Make `add` push the account with `unwrap_or_default()` of the id: an account with an empty id is added and `d.accounts` has one entry.
+    #[cfg(unix)]
+    #[test]
+    fn mail_255_adding_an_account_when_no_id_can_be_chosen_adds_nothing_and_says_why() {
+        let root = test_dir::TestDir::new("add-no-id");
+        std::fs::write(root.join("drafts"), b"a file, not a folder").unwrap();
+        let mut d = MailDialog::new(vec![account("mail1", "imap.example.com", "ada")], 5, false);
+        d.add(&root);
+        assert_eq!(d.accounts.len(), 1);
+        assert_eq!((d.ports.len(), d.smtp_ports.len()), (1, 1));
+        assert!(d.error.as_deref().is_some_and(|e| e.contains("cannot be read") && e.contains("no new account")), "{:?}", d.error);
+    }
+
+    // spec: MAIL-255, #1510
+    // Move the `fresh` loop of `split_changed_mailboxes` into the apply loop (find each id when its account is changed): the first account is changed (id, removed list and
+    // password moved) before the second finds no id, and the "nothing changed" assertions fail.
+    #[cfg(unix)]
+    #[test]
+    fn mail_255_a_changed_mailbox_that_finds_no_new_id_changes_nothing_and_says_why() {
+        let root = test_dir::TestDir::new("split-no-id");
+        let mut d = MailDialog::new(vec![account("mail1", "a.example.com", "ada"), account("mail2", "b.example.com", "ada")], 5, false);
+        d.passwords.insert("mail1".into(), "typed".into());
+        d.accounts[0].user = "x".into();
+        d.accounts[1].user = "y".into();
+        d.validate().unwrap();
+        std::fs::write(root.join("drafts"), b"a file, not a folder").unwrap();
+        let err = d.split_changed_mailboxes(&root).unwrap_err();
+        assert!(err.contains("cannot be read") && err.contains("Nothing was changed"), "{err}");
+        let ids: Vec<&str> = d.accounts.iter().map(|a| a.id.as_str()).collect();
+        assert_eq!(ids, ["mail1", "mail2"]);
+        assert!(d.removed.is_empty());
+        assert!(d.passwords.contains_key("mail1") && d.passwords.len() == 1, "no password moved");
     }
 }

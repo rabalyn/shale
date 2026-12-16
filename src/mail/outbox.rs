@@ -205,8 +205,11 @@ static LOCK: Mutex<()> = Mutex::new(());
 
 pub struct Outbox {
     root: PathBuf,
-    /// Mails that must not be sent in this run although their entry may still say `Queued`: the mark that holds them for the
-    /// person could not be written (MAIL-255). In memory only; the mark on disk is what survives a restart.
+    /// The mails that must be marked as waiting for the person (MAIL-255): the single truth for "must be marked". A queued mail of an
+    /// account that is not in the settings goes in at once (`hold_back`) and leaves when its mark is written, when it is not `Queued` any
+    /// more or not there, or when the person queues, retries, undoes, edits or discards it. While a mail is in, `begin_send` refuses it,
+    /// so it is not sent in this run even when the mark could not be written or the account is back. In memory only; the mark on disk is
+    /// what survives a restart.
     held: Mutex<HashSet<(String, String)>>,
     /// Tests: the n-th durable step fails (a crash at that point). `usize::MAX`: never.
     crash_at: AtomicUsize,
@@ -646,7 +649,7 @@ impl Outbox {
         };
         self.write_item(&item)?;
         // a mail of this id that was held and then taken back is queued by the person now
-        self.held.lock().unwrap_or_else(|e| e.into_inner()).remove(&(item.account.clone(), item.id.clone()));
+        self.release(&item.account, &item.id);
         self.put_away_all("drafts", &item.account, &item.id, date)?;
         Ok(item)
     }
@@ -740,8 +743,25 @@ impl Outbox {
         item.error = None;
         self.write_item(&item)?;
         // the person chose to send it: it is not held any more
-        self.held.lock().unwrap_or_else(|e| e.into_inner()).remove(&(account.to_string(), id.to_string()));
+        self.release(account, id);
         Ok(item)
+    }
+
+    fn release(&self, account: &str, id: &str) {
+        self.held.lock().unwrap_or_else(|e| e.into_inner()).remove(&(account.to_string(), id.to_string()));
+    }
+
+    /// A queued mail of an account that is not in the settings must be marked as waiting for the person (`hold_for_person`) and is not sent
+    /// meanwhile (MAIL-255). Memory only, nothing is written.
+    pub fn hold_back(&self, account: &str, id: &str) {
+        self.held.lock().unwrap_or_else(|e| e.into_inner()).insert((account.to_string(), id.to_string()));
+    }
+
+    /// The mails that still have to be marked.
+    pub fn held_mails(&self) -> Vec<(String, String)> {
+        let mut v: Vec<(String, String)> = self.held.lock().unwrap_or_else(|e| e.into_inner()).iter().cloned().collect();
+        v.sort();
+        v
     }
 
     /// Is this mail held back in this run (the mark of `hold_for_person` could not be written)?
@@ -749,21 +769,28 @@ impl Outbox {
         self.held.lock().unwrap_or_else(|e| e.into_inner()).contains(&(account.to_string(), id.to_string()))
     }
 
-    /// A queued mail whose account was away is never sent by itself (MAIL-255): it becomes `Failed` with `why`, so that only the
-    /// person's Retry sends it. Only a `Queued` entry changes (`Ok(true)`); every other state is left exactly as it is (`Ok(false)`).
-    /// The mail is held in memory first, so that it is not sent in this run even when the write fails (then `Err`).
+    /// Mark a held mail (MAIL-255): a `Queued` entry becomes `Failed` with `why`, so that only the person's Retry sends it (`Ok(true)`). Any other
+    /// state is left exactly as it is, and an entry that is not there either; both leave the held set (`Ok(false)`). The mail is in the held set
+    /// until the write worked, so it is not sent in this run when the write fails (`Err`, and it is still held).
     pub fn hold_for_person(&self, account: &str, id: &str, why: &str) -> Result<bool> {
         let _g = lock();
-        let mut item = self.read_item(account, id)?;
+        let mut item = match self.find_item(account, id)? {
+            Found::Read(i) => i,
+            Found::Absent => {
+                self.release(account, id);
+                return Ok(false);
+            }
+            Found::Unreadable(p, why) => return Err(cannot_read(&p, &why)),
+        };
         if item.state != State::Queued {
+            self.release(account, id);
             return Ok(false);
         }
-        let key = (account.to_string(), id.to_string());
-        self.held.lock().unwrap_or_else(|e| e.into_inner()).insert(key.clone());
+        self.hold_back(account, id);
         item.state = State::Failed;
         item.error = Some(why.to_string());
         self.write_item(&item)?;
-        self.held.lock().unwrap_or_else(|e| e.into_inner()).remove(&key);
+        self.release(account, id);
         Ok(true)
     }
 
@@ -799,6 +826,8 @@ impl Outbox {
                 s => format!("this mail is {}", s.label()),
             });
         }
+        // the person took it back: nothing marks it any more
+        self.release(account, id);
         item.state = State::Undone;
         self.write_item(&item)?;
         self.finish_undo(&item, now, date)
@@ -841,6 +870,7 @@ impl Outbox {
         if matches!(item.state, State::Queued | State::Sending) {
             return Err("take it back first (Undo), it is waiting to be sent".into());
         }
+        self.release(account, id);
         self.put_away_all("outbox", account, id, date)
     }
 
@@ -2083,5 +2113,34 @@ pub mod tests {
         ob.queue(&d2, &built(&d2), NOW, NOW, DATE).unwrap();
         assert!(!ob.is_held("acct1", &d2.id), "the person queued it again");
         ob.begin_send("acct1", &d2.id, NOW).unwrap();
+    }
+
+    // spec: MAIL-255, #1510
+    // Take out the `self.release(…)` in `to_draft`, in the `Found::Absent` arm or in the `!= Queued` branch of `hold_for_person`: the mail stays in the held set.
+    #[test]
+    fn mail_255_a_held_mail_leaves_the_held_set_when_it_is_marked_gone_not_queued_any_more_taken_back_or_discarded() {
+        let root = temp("held-leaves");
+        let ob = Outbox::new(&root);
+        let q = |subject: &str| {
+            let d = draft("acct1", subject, subject);
+            ob.queue(&d, &built(&d), NOW, NOW, DATE).unwrap();
+            ob.hold_back("acct1", &d.id);
+            d.id
+        };
+        let (marked, taken, failed, gone) = (q("marked"), q("taken"), q("failed"), q("gone"));
+        assert_eq!(ob.held_mails().len(), 4);
+        assert!(ob.hold_for_person("acct1", &marked, WHY).unwrap());
+        ob.undo("acct1", &taken, NOW, DATE).unwrap();
+        ob.begin_send("acct1", &failed, NOW).unwrap_err();
+        // a mail that is not Queued any more
+        let item = ob.get("acct1", &failed).unwrap();
+        std::fs::write(entry_json(&root, &failed), std::fs::read_to_string(entry_json(&root, &failed)).unwrap().replace("\"state\": \"Queued\"", "\"state\": \"Failed\"")).unwrap();
+        assert_eq!(item.state, State::Queued);
+        assert!(!ob.hold_for_person("acct1", &failed, WHY).unwrap());
+        // an entry that is not there
+        ob.discard("acct1", &failed, DATE).unwrap();
+        std::fs::remove_file(entry_json(&root, &gone)).unwrap();
+        assert!(!ob.hold_for_person("acct1", &gone, WHY).unwrap());
+        assert!(ob.held_mails().is_empty(), "{:?}", ob.held_mails());
     }
 }

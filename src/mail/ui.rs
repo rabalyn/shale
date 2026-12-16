@@ -53,7 +53,8 @@ const HOLD_RETRY: Duration = Duration::from_secs(5);
 /// Why a mail that waited for an account that was not in the settings was not sent (MAIL-255).
 pub const AWAY_MARK_WHY: &str = "The mail account was not in Shale's settings, so this mail was not sent. Check it and choose Retry to send it.";
 /// Why Retry and Send again are refused for a mail of an account that is not in the settings (MAIL-255).
-pub const AWAY_NO_SEND: &str = "The mail account of this mail is not in Shale's settings, so nothing is sent from it. Add the account again, or choose Edit and send the text from another account.";
+pub const AWAY_NO_SEND: &str =
+    "The mail account of this mail is not in Shale's settings, so nothing is sent from it. It is sent only when the same account is back in the settings. To send it now, choose Edit and pick another account in From.";
 
 /// "2 drafts and 1 mail that was not sent" (no part for a zero).
 pub fn unsent_words(drafts: usize, unsent: usize) -> String {
@@ -512,6 +513,9 @@ pub struct MailView {
     announced_local: bool,
     /// The ids of the accounts in the settings, as of the last frame (`None` before the first one).
     live_accounts: Option<HashSet<String>>,
+    /// The accounts that were in the settings in every frame since the start-up check began (`None` when no check runs). A queued mail of any other
+    /// account is held back when the check is done, though its account may be back by then (MAIL-255).
+    live_throughout: Option<HashSet<String>>,
     /// The look for drafts and mails without an account in the settings was made (once per run, MAIL-255).
     away_checked: bool,
     /// When the mark that holds a queued mail of an away account failed last (it is tried again after `HOLD_RETRY`).
@@ -692,6 +696,7 @@ impl MailView {
             vault_builds: 0,
             announced_local: false,
             live_accounts: None,
+            live_throughout: None,
             away_checked: false,
             hold_retry: None,
             hold_problem_shown: false,
@@ -830,7 +835,11 @@ impl MailView {
     /// Take in what the jobs and syncs reported, start the timers' work. Called every frame by
     /// the app; returns true while something is going on (the window keeps repainting).
     pub fn tick(&mut self, cfg: &Config, wanted: bool) -> bool {
-        self.live_accounts = Some(cfg.mail_accounts.iter().map(|a| a.id.clone()).collect());
+        let live: HashSet<String> = cfg.mail_accounts.iter().map(|a| a.id.clone()).collect();
+        if let Some(t) = self.live_throughout.as_mut() {
+            t.retain(|id| live.contains(id));
+        }
+        self.live_accounts = Some(live);
         if wanted || !cfg.mail_accounts.is_empty() {
             self.open_store();
         } else {
@@ -2336,6 +2345,12 @@ impl MailView {
         }
         self.local_dirty = true;
         self.refresh_local();
+        // a queued mail of an account that was missing in any frame while the check ran is held back, though the account may be back (MAIL-255)
+        if let (Some(ob), Some(live)) = (self.outbox.clone(), self.live_throughout.take()) {
+            for i in self.local_items.iter().filter(|i| i.state == State::Queued && !live.contains(&i.account)) {
+                ob.hold_back(&i.account, &i.id);
+            }
+        }
         if !std::mem::replace(&mut self.announced_local, true) && !self.local_drafts.is_empty() {
             let n = self.local_drafts.len();
             let away = self.local_drafts.iter().filter(|d| self.is_away(&d.account)).count();
@@ -2351,6 +2366,7 @@ impl MailView {
         let ob = self.outbox.clone().unwrap_or_else(|| Arc::new(Outbox::new(&self.root)));
         self.outbox = Some(ob.clone());
         self.recovered = false;
+        self.live_throughout = Some(self.live_accounts.clone().unwrap_or_default());
         self.spawn(move || ob.recover(crate::time::now(), &crate::today::today_string()), |r| Event::Recovered(flatten(r)));
     }
 
@@ -2392,17 +2408,27 @@ impl MailView {
         (drafts, unsent)
     }
 
-    /// Queued mails of accounts that are not in the settings are never sent by themselves: each becomes "not sent" with the reason, and the
-    /// person is told once how many wait (MAIL-255). A failed write is one problem line, tried again after `HOLD_RETRY`; the mail is held
-    /// back in memory meanwhile.
+    /// A queued mail of an account that is not in the settings is held back in memory as soon as a frame sees it (MAIL-255). It cannot hold back
+    /// a mail the person just retried from a stale list: Retry is refused for an account that is away, so the account of a retried mail is in
+    /// the settings and `is_away` is false for it.
+    fn hold_back_away(&self) {
+        let Some(ob) = &self.outbox else { return };
+        for i in self.local_items.iter().filter(|i| i.state == State::Queued && self.is_away(&i.account)) {
+            ob.hold_back(&i.account, &i.id);
+        }
+    }
+
+    /// Every mail that is held back is marked as waiting for the person, whether its account is away or back, until the write worked
+    /// (MAIL-255); the person is told once how many wait. A failed write is one problem line and is tried again after `HOLD_RETRY`; the mail
+    /// is not sent meanwhile.
     fn hold_away_mail(&mut self) {
         let Some(ob) = self.outbox.clone() else { return };
-        let away: Vec<(String, String)> = self.local_items.iter().filter(|i| i.state == State::Queued && self.is_away(&i.account)).map(|i| (i.account.clone(), i.id.clone())).collect();
-        if away.is_empty() || self.hold_retry.is_some_and(|t| t.elapsed() < HOLD_RETRY) {
+        let held = ob.held_mails();
+        if held.is_empty() || self.hold_retry.is_some_and(|t| t.elapsed() < HOLD_RETRY) {
             return;
         }
         let (mut marked, mut failed) = (0usize, vec![]);
-        for (a, i) in &away {
+        for (a, i) in &held {
             match ob.hold_for_person(a, i, AWAY_MARK_WHY) {
                 Ok(true) => marked += 1,
                 Ok(false) => {}
@@ -2412,7 +2438,7 @@ impl MailView {
         self.hold_retry = if failed.is_empty() { None } else { Some(Instant::now()) };
         if marked > 0 {
             self.notices.push(format!(
-                "{marked} mail{} for an account that is not in Shale's settings {} not sent. {} in Mail, under “Not in the settings”, in the Outbox: check {} and choose Retry to send {}.",
+                "{marked} mail{} for an account that is not in Shale's settings {} not sent. {} in Mail, under “Not in the settings” (or under the account, when it is back), in the Outbox: check {} and choose Retry to send {}.",
                 if marked == 1 { "" } else { "s" },
                 if marked == 1 { "was" } else { "were" },
                 if marked == 1 { "It waits for you" } else { "They wait for you" },
@@ -2422,7 +2448,7 @@ impl MailView {
         }
         if let Some(first) = failed.first() {
             if !std::mem::replace(&mut self.hold_problem_shown, true) {
-                self.problems.push(format!("A mail for an account that is not in the settings could not be put on hold, so it is held back in this run only: {first}"));
+                self.problems.push(format!("A mail for an account that is not in the settings could not be marked as waiting for you, so it is held back and not sent; Shale tries again: {first}"));
             }
         } else {
             self.hold_problem_shown = false;
@@ -2465,6 +2491,7 @@ impl MailView {
                 self.compose_save();
             }
         }
+        self.hold_back_away();
         if !self.recovered {
             return;
         }
@@ -3817,8 +3844,69 @@ mod tests {
         }
         assert_eq!(connects.load(Ordering::SeqCst), 0, "not sent in this run, not even a connection");
         assert_eq!(v.problems.len(), 1, "one line, not one per frame: {:?}", v.problems);
-        assert!(v.problems[0].contains("could not be put on hold"), "{:?}", v.problems);
+        assert!(v.problems[0].contains("could not be marked"), "{:?}", v.problems);
         assert_eq!(std::fs::read(&entry).unwrap(), bytes, "nothing was written");
         assert!(v.waits_for_person(&v.local_items[0]), "the list and the strip say it waits");
+    }
+
+    // spec: MAIL-255, #1510
+    // Make `hold_away_mail` go over the mails of away accounts only (filter `held` by `is_away`): after the account is back the mark is not written again, the entry
+    // stays Queued on disk, and the next run (the second view) sends it.
+    #[test]
+    fn mail_255_a_mark_that_failed_while_the_account_was_away_is_written_when_the_account_is_back_and_a_new_run_sends_nothing() {
+        let root = temp("away-mark-later");
+        let acct = smtp_account("mail1");
+        let item = queue_due(&root, &acct, "Marked later");
+        let on_disk = |state: State| Outbox::new(&root).get("mail1", &item.id).is_some_and(|i| i.state == state);
+        let crashing = Outbox::new(&root);
+        crashing.crash_at_step(0);
+        let (mut v, connects) = counting_view(&root);
+        v.outbox = Some(Arc::new(crashing));
+        let away = Config { mail_sync_minutes: 0, ..Config::default() };
+        pump(&mut v, &away, true, "the mark was tried", |v| !v.problems.is_empty());
+        let back = Config { mail_accounts: vec![acct.clone()], mail_sync_minutes: 0, ..Config::default() };
+        for _ in 0..50 {
+            v.tick(&back, true);
+        }
+        assert!(on_disk(State::Queued), "still not written");
+        // the write works again; the pause before the next try is ended by the test
+        v.outbox.as_ref().unwrap().no_crash();
+        v.hold_retry = None;
+        pump(&mut v, &back, true, "the mark is written although the account is back", |_| on_disk(State::Failed));
+        for _ in 0..100 {
+            v.tick(&back, true);
+        }
+        assert_eq!(connects.load(Ordering::SeqCst), 0, "not sent in this run");
+        drop(v);
+        // a new run: nothing is sent
+        let (mut v, connects) = counting_view(&root);
+        pump(&mut v, &back, false, "the check is done", |v| v.recovered && v.ready_store().is_some());
+        for _ in 0..200 {
+            v.tick(&back, false);
+        }
+        assert_eq!(connects.load(Ordering::SeqCst), 0);
+        assert!(on_disk(State::Failed));
+    }
+
+    // spec: MAIL-255, #1510
+    // Take out the `live_throughout` loop in `on_recovered` (or `self.live_throughout = Some(…)` in `start_recovery`): the account was away when the check started and is
+    // back when it ends, nothing holds the mail, and the connection counter is not 0.
+    #[test]
+    fn mail_255_an_account_that_was_away_while_the_start_up_check_ran_and_is_back_before_it_ends_holds_its_mail() {
+        let root = temp("away-during-check");
+        let acct = smtp_account("mail1");
+        let item = queue_due(&root, &acct, "Away at the start");
+        let on_disk = |state: State| Outbox::new(&root).get("mail1", &item.id).is_some_and(|i| i.state == state);
+        let (mut v, connects) = counting_view(&root);
+        let away = Config { mail_sync_minutes: 0, ..Config::default() };
+        let back = Config { mail_accounts: vec![acct], mail_sync_minutes: 0, ..Config::default() };
+        // the check starts while the account is away; whether its answer is taken in with the next frame or a later one, the account is back by then
+        pump(&mut v, &away, true, "the store is open", |v| matches!(v.store, StoreState::Ready(_)));
+        pump(&mut v, &back, true, "the mail is marked", |_| on_disk(State::Failed));
+        for _ in 0..200 {
+            v.tick(&back, true);
+        }
+        assert_eq!(connects.load(Ordering::SeqCst), 0, "nothing was sent");
+        assert!(on_disk(State::Failed));
     }
 }

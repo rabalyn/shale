@@ -145,7 +145,14 @@ impl ShaleApp {
                 }
                 // what an account that gets a new id leaves behind, counted before the id changes
                 let left: Vec<(String, (usize, usize))> = d.changed_ids().into_iter().map(|id| (id.clone(), self.mail.unsent_of(&id))).collect();
-                let moved = d.split_changed_mailboxes(&self.mail.root);
+                // every new id is found before anything changes; otherwise the dialog stays, with nothing removed and no password moved
+                let moved = match d.split_changed_mailboxes(&self.mail.root) {
+                    Ok(moved) => moved,
+                    Err(e) => {
+                        d.error = Some(e);
+                        return false;
+                    }
+                };
                 self.cfg.mail_accounts = d.accounts.clone();
                 self.cfg.mail_sync_minutes = minutes;
                 self.cfg.mail_mark_read = d.mark_read;
