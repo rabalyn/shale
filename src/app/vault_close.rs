@@ -88,6 +88,8 @@ impl ShaleApp {
         // the last net for a dialog with text in it (DATA-033, #1509): the leaves refuse while one is open, so this is for a way that was not asked first
         self.keep_dialog_text_when_dropped();
         self.modal = None;
+        // a capture that was asked in the vault being left goes with it (TPL-098)
+        self.capture_follow.end();
         self.tabbar.tabs.clear();
         self.tabbar.active = 0;
         self.panes.reset();

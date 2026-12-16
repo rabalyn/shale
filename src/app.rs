@@ -866,6 +866,8 @@ pub struct ShaleApp {
     pub status: crate::editor_cache::StatusCache,
     /// backlinks, unlinked mentions and tasks of the vault, kept while it does not change (PERF-001)
     pub vault_cache: crate::vault_cache::VaultCache,
+    /// the moves Shale made while a capture is on its way, which the capture window follows (TPL-098, #1405)
+    pub capture_follow: crate::templates::capture::Follow,
     /// the question before a file that several notes link to is changed (VAULT-063 to VAULT-066)
     pub shared_edit: shared_edit::SharedEdit,
     /// the calendar views, the jobs of their popups and the default calendar for new events
@@ -1408,6 +1410,7 @@ impl ShaleApp {
             mail: crate::mail::ui::MailView::new(mail_root),
             status: Default::default(),
             vault_cache: Default::default(),
+            capture_follow: Default::default(),
             shared_edit: Default::default(),
             cal: crate::calendar::ui::CalendarUi::new(),
             social: {
@@ -3056,6 +3059,8 @@ impl ShaleApp {
     /// After a file or folder moved from `rel` to `to`: open notes, drawings and tabs follow it,
     /// and open notes whose text changed on disk (updated links) are reloaded.
     fn after_move(&mut self, rel: &Path, to: &Path, is_dir: bool, changed: &[PathBuf]) {
+        // a capture window that is open follows the move (TPL-098)
+        self.capture_follow.record(rel, to, is_dir);
         let to = to.to_path_buf();
         // move open buffers and tabs
         let remap = |p: &Path| -> Option<PathBuf> {

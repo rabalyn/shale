@@ -1,5 +1,5 @@
-//! A capture says "Captured" only when the text is in the note (DATA-018, #1373), and an import that holds the tree lock
-//! adds its links without taking the lock again (DATA-018).
+//! A capture says "Captured" only when the text is in the note (DATA-018, #1373), an import that holds the tree lock
+//! adds its links without taking the lock again (DATA-018), and a capture window follows the note it writes to when Shale moves it (TPL-098, #1405).
 
 use super::*;
 use crate::app::Options;
@@ -14,8 +14,14 @@ fn app_on(root: &Path) -> ShaleApp {
     app
 }
 
+/// A window for the note `rel`, which was there when the window opened.
 fn window(rel: &Path, text: &str) -> Window {
-    let dest = Dest::Note { rel: rel.to_path_buf(), spot: Spot::Heading { path: vec!["Inbox".to_string()], prepend: false } };
+    window_at(rel, true, text)
+}
+
+/// A window for the note `rel`; `existed`: it was there when the window opened (TPL-098).
+fn window_at(rel: &Path, existed: bool, text: &str) -> Window {
+    let dest = Dest::Note { rel: rel.to_path_buf(), spot: Spot::Heading { path: vec!["Inbox".to_string()], prepend: false }, existed };
     Window::new("Todo".to_string(), dest, text.to_string(), 0, Back { pane: 0, tab: 0, note: None, cursor: None })
 }
 
@@ -27,18 +33,18 @@ fn data_018_a_capture_into_an_open_note_that_could_not_be_written_is_an_error_an
     let mut app = app_on(&root);
     app.open(Path::new("Tasks.md"), false);
     let rel = Path::new("Tasks.md");
-    let w = window(rel, "buy milk");
+    let mut w = window(rel, "buy milk");
     let before = app.notes[rel].text.to_string();
     {
         // the sync is changing files: the window cannot write
         let _held = app.sync.tree.try_hold().expect("the lock is free");
-        let got = app.capture_write(&w);
+        let got = app.capture_write(&mut w);
         assert!(got.is_err(), "nothing was written, so the capture is no success: {got:?}");
         assert_eq!(app.notes[rel].text.to_string(), before, "the buffer is untouched");
     }
     // the window kept its text: Done once more writes it
     assert_eq!(w.text, "buy milk");
-    let got = app.capture_write(&w);
+    let got = app.capture_write(&mut w);
     assert!(got.is_ok(), "{got:?}");
     assert!(app.notes[rel].text.contains("buy milk"), "{}", app.notes[rel].text);
 }
@@ -52,7 +58,7 @@ fn data_018_a_capture_into_a_note_that_cannot_be_read_is_an_error() {
     app.open(Path::new("Tasks.md"), false);
     let rel = Path::new("Tasks.md");
     app.notes.get_mut(rel).unwrap().unreadable = Some("not text".to_string());
-    assert!(app.capture_write(&window(rel, "x")).is_err());
+    assert!(app.capture_write(&mut window(rel, "x")).is_err());
 }
 
 /// A vault with a note `Welcome.md`, which the window opens at its start, and the note `Index.md`, which stays closed.
@@ -138,4 +144,202 @@ fn data_018_links_to_a_note_that_a_followed_move_took_away_say_that_they_were_no
     assert!(!app.toasts.iter().any(|(t, _)| t.contains("try again")), "no general 'try again', which would import twice: {:?}", app.toasts);
     assert!(!app.notes.contains_key(Path::new("Index.md")), "no buffer of a note that is not there");
     assert_eq!(crate::fsutil::read_to_string(root.join("addons").join("Index.md")).unwrap(), "# Index\n", "the moved note is untouched");
+}
+
+// ---- a capture window follows its note (TPL-098, #1405)
+
+/// A capture is asked in the vault of `app`: Shale records the moves from now on.
+fn asked(app: &mut ShaleApp) {
+    let root = app.vault.as_ref().expect("a vault is open").root.clone();
+    app.capture_follow.begin(root);
+}
+
+/// A vault with the note `Tasks.md` (heading `Inbox`) and the capture template `Inbox` that writes into it.
+fn vault_with_a_capture(tag: &str) -> test_dir::TestDir {
+    let root = test_dir::TestDir::new(tag);
+    crate::fsutil::write_atomic(&root.join("Tasks.md"), b"# Inbox\n").unwrap();
+    let template = "---\ntemplate:\n  name: Inbox\n  kind: capture\n  key: i\n  capture: {target: heading, file: Tasks, heading: Inbox}\n---\n{{selection}}\n";
+    std::fs::create_dir_all(root.join("templates").join("notes")).unwrap();
+    crate::fsutil::write_atomic(&root.join("templates").join("notes").join("Inbox.md"), template.as_bytes()).unwrap();
+    root
+}
+
+fn read(path: PathBuf) -> String {
+    crate::fsutil::read_to_string(path).unwrap_or_default()
+}
+
+// spec: TPL-098
+// without `self.capture_follow.record(...)` in `after_move` (src/app.rs), or without `w.follow(...)` in `capture_settle`, the text lands in a new `Tasks.md`
+#[test]
+fn tpl_098_a_note_that_shale_renames_while_the_window_is_open_gets_the_text_at_its_new_path() {
+    let _cfg = crate::config::testing::TestConfig::new("capture-follow-rename");
+    let root = vault_with_a_capture("capture-follow-rename");
+    let mut app = app_on(&root);
+    asked(&mut app);
+    let mut w = window(Path::new("Tasks.md"), "buy milk");
+    let renamed = app.rename_path(Path::new("Tasks.md"), Path::new("Done.md"));
+    assert!(renamed.is_ok(), "{:?}", renamed.err());
+    let got = app.capture_write(&mut w);
+    assert!(got.is_ok(), "{got:?}");
+    assert!(read(root.join("Done.md")).contains("buy milk"), "the text is in the note where it is now");
+    assert!(!root.join("Tasks.md").exists(), "no second note at the old path");
+}
+
+// spec: TPL-098
+// without the `is_dir` branch of `moved_path` (src/vault.rs), or without the record in `after_move`, a note in a moved folder is made again at the old path
+#[test]
+fn tpl_098_a_note_whose_folder_moves_while_the_window_is_open_gets_the_text_in_the_moved_folder() {
+    let _cfg = crate::config::testing::TestConfig::new("capture-follow-folder");
+    let root = test_dir::TestDir::new("capture-follow-folder");
+    std::fs::create_dir_all(root.join("Projects")).unwrap();
+    crate::fsutil::write_atomic(&root.join("Projects").join("Tasks.md"), b"# Inbox\n").unwrap();
+    let mut app = app_on(&root);
+    asked(&mut app);
+    let mut w = window(&Path::new("Projects").join("Tasks.md"), "buy milk");
+    let moved = app.rename_path(Path::new("Projects"), Path::new("Work"));
+    assert!(moved.is_ok(), "{:?}", moved.err());
+    let got = app.capture_write(&mut w);
+    assert!(got.is_ok(), "{got:?}");
+    assert!(read(root.join("Work").join("Tasks.md")).contains("buy milk"));
+    assert!(!root.join("Projects").join("Tasks.md").exists(), "no note at the old path");
+}
+
+// spec: TPL-098, ADDON-023
+// without `hold_sync_tree_following` in `capture_settle` (src/app/capture.rs) the write finds the move not followed and says "try again"
+#[test]
+fn tpl_098_a_move_into_the_addons_folder_that_ended_and_is_not_followed_yet_is_taken_in_before_the_write() {
+    let _cfg = crate::config::testing::TestConfig::new("capture-follow-addons");
+    let (root, mut app) = vault_with_a_closed_note("capture-follow-addons");
+    asked(&mut app);
+    let mut w = window(Path::new("Index.md"), "buy milk");
+    let _gates = move_ended(&mut app, &root, "Index.md");
+    let got = app.capture_write(&mut w);
+    assert!(got.is_ok(), "{got:?}");
+    assert!(read(root.join("addons").join("Index.md")).contains("buy milk"), "the text is in the moved note");
+    assert!(!root.join("Index.md").exists(), "no note at the old path");
+}
+
+// spec: TPL-098
+// without `existed` in the NotFound arm of `capture_into` (src/app/capture.rs) the note is made again with only the captured text
+#[test]
+fn tpl_098_a_closed_note_that_is_gone_from_disk_is_no_note_made_again_and_the_window_keeps_its_text() {
+    let (root, mut app) = vault_with_a_closed_note("capture-follow-deleted");
+    let mut w = window(Path::new("Index.md"), "buy milk");
+    std::fs::remove_file(root.join("Index.md")).unwrap();
+    let got = app.capture_write(&mut w);
+    let why = got.expect_err("nothing is written");
+    assert!(why.contains("no longer there") && why.contains("still in this window"), "{why}");
+    assert_eq!(w.text, "buy milk", "the text is kept");
+    assert!(!root.join("Index.md").exists(), "no note was made");
+}
+
+// spec: TPL-098
+// without the `metadata` check of the open-note branch of `capture_into` the save of the buffer makes the file again
+#[test]
+fn tpl_098_an_open_note_whose_file_is_gone_is_not_saved_again_by_a_capture() {
+    let root = test_dir::TestDir::new("capture-follow-open-gone");
+    crate::fsutil::write_atomic(&root.join("Tasks.md"), b"# Inbox\n").unwrap();
+    let mut app = app_on(&root);
+    app.open(Path::new("Tasks.md"), false);
+    std::fs::remove_file(root.join("Tasks.md")).unwrap();
+    let got = app.capture_write(&mut window(Path::new("Tasks.md"), "buy milk"));
+    assert!(got.is_err(), "{got:?}");
+    assert!(!root.join("Tasks.md").exists(), "the file is not made again");
+}
+
+// spec: TPL-098
+// without `existed: bool` the closed target would be an error as well (a target meant to be new is made as before, TPL-034)
+#[test]
+fn tpl_098_a_target_that_was_not_there_when_the_window_opened_is_made_and_one_that_appeared_meanwhile_is_appended_to() {
+    let root = test_dir::TestDir::new("capture-follow-new");
+    let mut app = app_on(&root);
+    let got = app.capture_write(&mut window_at(Path::new("Fresh.md"), false, "buy milk"));
+    assert!(got.is_ok(), "{got:?}");
+    assert!(read(root.join("Fresh.md")).contains("buy milk"), "the note is made");
+    // another program made the note after the window opened
+    crate::fsutil::write_atomic(&root.join("Late.md"), b"# Inbox\n- old\n").unwrap();
+    let got = app.capture_write(&mut window_at(Path::new("Late.md"), false, "buy milk"));
+    assert!(got.is_ok(), "{got:?}");
+    let late = read(root.join("Late.md"));
+    assert!(late.contains("- old") && late.contains("buy milk"), "{late}");
+}
+
+// spec: TPL-098
+// without the `strip_prefix` branch of `moved_path` (the folder case) the new note is made in the folder that is gone
+#[test]
+fn tpl_098_a_new_note_below_a_folder_that_moves_is_made_in_the_moved_folder() {
+    let _cfg = crate::config::testing::TestConfig::new("capture-follow-new-below");
+    let root = test_dir::TestDir::new("capture-follow-new-below");
+    std::fs::create_dir_all(root.join("Fresh")).unwrap();
+    crate::fsutil::write_atomic(&root.join("Fresh").join("Other.md"), b"x\n").unwrap();
+    let mut app = app_on(&root);
+    asked(&mut app);
+    let mut w = window_at(&Path::new("Fresh").join("New.md"), false, "buy milk");
+    let moved = app.rename_path(Path::new("Fresh"), Path::new("Moved"));
+    assert!(moved.is_ok(), "{:?}", moved.err());
+    let got = app.capture_write(&mut w);
+    assert!(got.is_ok(), "{got:?}");
+    assert!(read(root.join("Moved").join("New.md")).contains("buy milk"));
+    assert!(!root.join("Fresh").join("New.md").exists(), "nothing was made at the old place");
+}
+
+// spec: TPL-098
+// without `w.follow(...)` in `capture_settle`, or when `Window::follow` applies a move twice or out of order, the paths are wrong
+#[test]
+fn tpl_098_the_window_applies_each_recorded_move_once_in_order_to_its_target_its_folder_and_the_way_back() {
+    let _cfg = crate::config::testing::TestConfig::new("capture-follow-order");
+    let root = test_dir::TestDir::new("capture-follow-order");
+    crate::fsutil::write_atomic(&root.join("A.md"), b"# Inbox\n").unwrap();
+    let mut app = app_on(&root);
+    asked(&mut app);
+    let mut w = window(Path::new("A.md"), "x");
+    w.back.note = Some(PathBuf::from("A.md"));
+    w.dest = Dest::Note { rel: PathBuf::from("A.md"), spot: Spot::Heading { path: vec![], prepend: false }, existed: true };
+    for (from, to) in [("A.md", "B.md"), ("B.md", "C.md")] {
+        let moved = app.rename_path(Path::new(from), Path::new(to));
+        assert!(moved.is_ok(), "{:?}", moved.err());
+    }
+    w.follow(app.capture_follow.moves());
+    w.follow(app.capture_follow.moves());
+    assert!(matches!(&w.dest, Dest::Note { rel, .. } if rel == Path::new("C.md")), "{:?}", w.dest);
+    assert_eq!(w.back.note, Some(PathBuf::from("C.md")), "the way back follows");
+    // the folder of a new note follows a moved folder
+    let mut n = Window::new("New".to_string(), Dest::NewNote { folder: PathBuf::from("Meetings"), name: "x".to_string(), prefix: false }, "x".to_string(), 0, Back::default());
+    n.follow(&[crate::templates::capture::Move { from: PathBuf::from("Meetings"), to: PathBuf::from("Work"), is_dir: true }]);
+    assert!(matches!(&n.dest, Dest::NewNote { folder, .. } if folder == Path::new("Work")), "{:?}", n.dest);
+}
+
+// spec: TPL-098
+// without the `is_for` check at the top of `capture_prompted` the capture of one vault is written into the other
+#[test]
+fn tpl_098_a_capture_asked_in_one_vault_is_dropped_when_another_vault_is_open_when_it_is_answered() {
+    let root = vault_with_a_capture("capture-follow-vault-a");
+    let other = test_dir::TestDir::new("capture-follow-vault-b");
+    crate::fsutil::write_atomic(&other.join("Tasks.md"), b"# Inbox\n").unwrap();
+    let mut app = app_on(&root);
+    let template = tpl::resolve(&root, &tpl::shipped(), "Inbox").unwrap();
+    assert!(app.capture_start(template, Some("buy milk".to_string())).is_ok());
+    assert!(matches!(app.modal, Some(Modal::Capture(_))), "the capture opens in its vault");
+    app.modal = None;
+    // the other vault is open when the answers of the first come in
+    app.vault = Some(crate::vault::Vault::open(&other).expect("the other vault opens"));
+    let template = tpl::resolve(&root, &tpl::shipped(), "Inbox").unwrap();
+    let ctx = app.template_context(&template, Mode::Capture, "buy milk".to_string(), None);
+    app.capture_prompted(Flow::new(template, Target::Capture { new_note_in: None }, ctx));
+    assert!(app.modal.is_none(), "no window");
+    assert_eq!(read(other.join("Tasks.md")), "# Inbox\n", "nothing is written into the other vault");
+}
+
+// spec: TPL-098
+// without `self.capture_follow.end()` and `self.modal = None` in `drop_vault_state` the window and its record would outlive the vault
+#[test]
+fn tpl_098_leaving_the_vault_closes_the_capture_window_and_ends_the_record() {
+    let root = vault_with_a_capture("capture-follow-leave");
+    let mut app = app_on(&root);
+    let template = tpl::resolve(&root, &tpl::shipped(), "Inbox").unwrap();
+    assert!(app.capture_start(template, Some("x".to_string())).is_ok());
+    assert!(matches!(app.modal, Some(Modal::Capture(_))));
+    app.drop_vault_state();
+    assert!(app.modal.is_none());
+    assert!(!app.capture_follow.is_for(&root), "the record of the left vault is gone");
 }
