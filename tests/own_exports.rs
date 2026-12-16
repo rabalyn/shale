@@ -1,6 +1,6 @@
 //! Every path that takes the text of a note out of Shale is listed (OWN-020, #1396): it reads the note through the one pass that drops the check line and the person's versions
 //! (`markdown::export_prep::prepare_for_export` and `prepare_with_block_marks`, which call `own::output::strip_for_export`), through `sink_doc::build` or through
-//! `sinks::stripped::gate` (which also takes the comments out, #1460) or `sinks::stripped::bytes`, or it is not a reading of a note's text. A new export that is not in the tables fails this test, so that it cannot publish a person's version
+//! `sinks::stripped::gate` (which also takes the comments out, #1460), or it is not a reading of a note's text. A new export that is not in the tables fails this test, so that it cannot publish a person's version
 //! by accident: classify it, with the reason, when you add it.
 
 use std::fs;
@@ -19,9 +19,13 @@ const READERS: [(&str, usize, &str); 13] = [
     ("src/pdf/typst/book.rs", 1, "Typst book"),
     ("src/pdf/typst/export.rs", 1, "Typst of a note"),
     ("src/sink_doc.rs", 2, "every sink in the block form, XWiki too: the tree of a note, from the text the gate passes (`build`, and `make_json` whose fallback sends that text too)"),
-    ("src/sinks/choose.rs", 2, "every sink: the gate refuses a note with a marker that has no partner or a comment that never closes, and the diagrams are drawn from the text it passes; in the file form the bytes of a note and their hash"),
-    ("src/sinks/outside.rs", 2, "the notes that left the homes of a sink: the hash of what would be sent, and the same refusal (the gate)"),
-    ("src/sinks/stripped.rs", 2, "the strip for a sink, by the same function: the gate and the bytes of the file form"),
+    (
+        "src/sinks/choose.rs",
+        1,
+        "every sink: the gate refuses a note with a marker that has no partner or a comment that never closes, and the diagrams are drawn from the text it passes; in the file form the bytes of a note and their hash are of that text",
+    ),
+    ("src/sinks/outside.rs", 1, "the notes that left the homes of a sink: the hash of what would be sent, and the same refusal (the gate)"),
+    ("src/sinks/stripped.rs", 1, "the strip for a sink, by the same function: the gate"),
     ("src/site_export/plan.rs", 1, "the site export and the publishing of the site (SITE)"),
     ("src/markdown/export_prep.rs", 1, "the one pass itself"),
 ];
@@ -75,10 +79,10 @@ fn scan(patterns: &[&str]) -> Vec<(String, usize)> {
 #[test]
 fn own_020_every_reader_of_a_note_for_an_export_or_a_sink_goes_through_the_pass_that_drops_the_versions_of_the_person() {
     // `prepare_with_block_marks(` is called by `prepare_for_export` in the pass itself and by the site export; the pass calls `strip_for_export`
-    let found = scan(&["prepare_for_export(", "prepare_with_block_marks(", "stripped::bytes(", "stripped::gate(", "strip_for_export("]);
+    let found = scan(&["prepare_for_export(", "prepare_with_block_marks(", "stripped::gate(", "strip_for_export("]);
     let calls: Vec<(String, usize)> = found.iter().filter(|(f, _)| !f.starts_with("src/own/") && f != "src/markdown/export_prep.rs").cloned().collect();
     let listed: Vec<(String, usize)> = READERS.iter().filter(|r| r.0 != "src/markdown/export_prep.rs").map(|r| (r.0.to_string(), r.1)).collect();
-    // sink_doc.rs, choose.rs and outside.rs call `stripped::gate` or `stripped::bytes`; the others call the pass
+    // sink_doc.rs, choose.rs and outside.rs call `stripped::gate`; the others call the pass
     assert_eq!(calls, listed, "an export that reads the text of a note must read it through `prepare_for_export` (or a sink through `stripped::gate`): add it to the table of tests/own_exports.rs, with the reason (OWN-020)");
     let pass = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/markdown/export_prep.rs")).unwrap();
     assert!(code_of(&pass).contains("strip_for_export("), "the one pass drops the line and the versions");
@@ -94,7 +98,7 @@ fn own_020_every_reader_of_a_note_for_an_export_or_a_sink_goes_through_the_pass_
 
 /// The code of the exports (and the paths that send a note out): every line that reads the text of a note raw (`n.text`, `note.text` of a vault note, `read_to_string`) is listed with
 /// the reason it is safe, or the test fails. The accessor for what is read is `markdown::export_prep::note_text` (counted) and `note_text_quiet` (a title, an anchor, a property);
-/// a raw read is only safe when the text goes straight into `export_embeds::expand` (which strips first), into `sinks::stripped::gate`, `sinks::stripped::bytes` or `sink_doc::build` (which strip), or is no note.
+/// a raw read is only safe when the text goes straight into `export_embeds::expand` (which strips first), into `sinks::stripped::gate` or `sink_doc::build` (which strip), or is no note.
 const RAW_READS: [(&str, usize, &str); 19] = [
     ("src/actions/export.rs", 2, "the command line reads the file and gives the text to the export, whose `expand` strips it before anything else reads it"),
     ("src/actions/export_tex.rs", 1, "the top note's properties, read through `private_out` quietly"),
@@ -111,7 +115,7 @@ const RAW_READS: [(&str, usize, &str); 19] = [
     ("src/pdf/typst/packages.rs", 1, "the `typst.toml` of a Typst package that was just unpacked into the package folder, not a note"),
     ("src/query_block/export.rs", 1, "the private lines of the note, to leave them out of the lines a query block lists"),
     ("src/sink_doc.rs", 1, "a line of a table of the tree, not a note"),
-    ("src/sinks/choose.rs", 3, "the text goes into `sinks::stripped::gate`, `sinks::stripped::bytes` or into `sink_doc::build`, which strip"),
+    ("src/sinks/choose.rs", 3, "the text goes into `sinks::stripped::gate` or into `sink_doc::build`, which strip"),
     ("src/sinks/new_note.rs", 1, "the properties a sink gives a new note, a rewrite of the vault, not an export"),
     ("src/sinks/outside.rs", 5, "the same as `choose.rs`, and the properties the rules read (front matter)"),
     ("src/site_export/plan.rs", 1, "the text goes straight into `expand`, which strips first"),

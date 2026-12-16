@@ -219,18 +219,19 @@ pub fn build_with(vault: &Vault, vault_settings: &VaultSettings, sink: &SinkSett
                     built.warnings.extend(warnings.into_iter().map(|w| format!("{key}: {w}")));
                     items.push(memory_entry(entry, json));
                 }
-                // a note that holds a check line or a block of the person's is sent without them, and its hash is the hash of what is sent (OWN-020)
-                None => match super::stripped::bytes(&note.text) {
-                    Ok(Some((bytes, left))) => {
-                        built.warnings.extend(super::stripped::words(left).map(|w| format!("{key}: {w}")));
-                        items.push(memory_entry(entry, bytes));
+                // a note that holds a check line, a block of the person's or a comment is sent without them, and its hash is the hash of what is sent (OWN-020, EXT-159)
+                None => {
+                    let changed = gated.text != note.text;
+                    if changed {
+                        built.warnings.extend(super::stripped::words(gated.left).map(|w| format!("{key}: {w}")));
+                        items.push(memory_entry(entry, gated.text.into_bytes()));
+                    } else {
+                        match cache.hash(&vault.abs(rel)) {
+                            Ok((size, sha256)) => items.push(PlanEntry { entry: SinkEntry { size, sha256, ..entry }, content: Content::File(vault.abs(rel)) }),
+                            Err(why) => built.warnings.push(format!("{key} is not sent: {why}")),
+                        }
                     }
-                    Ok(None) => match cache.hash(&vault.abs(rel)) {
-                        Ok((size, sha256)) => items.push(PlanEntry { entry: SinkEntry { size, sha256, ..entry }, content: Content::File(vault.abs(rel)) }),
-                        Err(why) => built.warnings.push(format!("{key} is not sent: {why}")),
-                    },
-                    Err(why) => built.warnings.push(format!("{key} is not sent: {why}")),
-                },
+                }
             }
             items.extend(renders);
         }
