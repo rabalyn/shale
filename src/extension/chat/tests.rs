@@ -11,7 +11,7 @@ use crate::chat::backend::{AccountCmd, AccountCommand, AccountEvent, AccountRow,
 use crate::chat::signin_ui::{Change, SignInState};
 use crate::chat::timeline::TimelineState;
 use crate::chat::trust::{Emoji, Recover, Secret, TrustCmd, TrustUpdate, Verify};
-use crate::chat::{ChatCommand, ChatSource, ChatUpdate, MediaKey, Outgoing, Pagination, ReceiptMode, RoomDiff, SendPolicy, SyncState, TimelineId, TimelineItem};
+use crate::chat::{ChatCommand, ChatSource, ChatUpdate, MediaKey, Outgoing, Pagination, ReceiptMode, RoomDiff, SendPolicy, StoredAnswer, SyncState, TimelineId, TimelineItem};
 use serde_json::{json, Value};
 use shale_source_protocol::{
     feature, methods, AccountOpen, AccountSession, ChatCmd, ChatNotice, ChatNotification, ChatReceiptMode, ChatSecret, SessionSecret, ACCOUNT_CLOSE, ACCOUNT_OPEN, CHAT_ARCHIVE_CATCH_UP, CHAT_ARCHIVE_REFRESH, CHAT_CLOSE, CHAT_COMMAND,
@@ -435,11 +435,30 @@ struct ScriptLink {
     asked: Mutex<Vec<(String, std::sync::mpsc::Sender<Result<Value, shale_source_protocol::framing::RpcError>>)>>,
     status: Mutex<crate::extension::host::Status>,
     generation: std::sync::atomic::AtomicU64,
+    /// the params of every request, in order
+    params: Mutex<Vec<(String, Value)>>,
+    /// the add-on agreed on `chat-stored` (EXT-328)
+    stored: bool,
 }
 
 impl ScriptLink {
     fn new() -> Arc<ScriptLink> {
-        Arc::new(ScriptLink { asked: Mutex::default(), status: Mutex::new(crate::extension::host::Status::Running), generation: std::sync::atomic::AtomicU64::new(1) })
+        Arc::new(ScriptLink { asked: Mutex::default(), status: Mutex::new(crate::extension::host::Status::Running), generation: std::sync::atomic::AtomicU64::new(1), params: Mutex::default(), stored: false })
+    }
+
+    /// The same for an add-on that agreed on `chat-stored`.
+    fn with_stored() -> Arc<ScriptLink> {
+        Arc::new(ScriptLink { asked: Mutex::default(), status: Mutex::new(crate::extension::host::Status::Running), generation: std::sync::atomic::AtomicU64::new(1), params: Mutex::default(), stored: true })
+    }
+
+    /// How many requests of this method were made.
+    fn count(&self, method: &str) -> usize {
+        self.asked.lock().unwrap().iter().filter(|(m, _)| m == method).count()
+    }
+
+    /// The params of the last request of this method.
+    fn last_params(&self, method: &str) -> Value {
+        self.params.lock().unwrap().iter().rev().find(|(m, _)| m == method).map(|(_, p)| p.clone()).expect("a request of that method")
     }
 
     /// Answers the request that waits at place `at` (counted from the last of method `method`).
@@ -457,8 +476,9 @@ impl ScriptLink {
 }
 
 impl super::source::ChatLink for ScriptLink {
-    fn request(&self, method: &str, _params: Value) -> crate::extension::host::Pending {
+    fn request(&self, method: &str, params: Value) -> crate::extension::host::Pending {
         let (reply, pending) = crate::extension::host::Pending::channel();
+        self.params.lock().unwrap().push((method.to_string(), params));
         self.asked.lock().unwrap().push((method.to_string(), reply));
         pending
     }
@@ -471,9 +491,85 @@ impl super::source::ChatLink for ScriptLink {
         self.generation.load(std::sync::atomic::Ordering::SeqCst)
     }
     fn support(&self) -> shale_source_protocol::ChatSupport {
-        shale_source_protocol::ChatSupport::default()
+        shale_source_protocol::ChatSupport { stored: self.stored, ..Default::default() }
     }
     fn allow_account(&self, _id: &str) {}
+}
+
+/// A source over `link` whose account is open (answered).
+fn open_source(rig: &Rig, link: &Arc<ScriptLink>) -> crate::extension::chat::source::ProtocolChatSource {
+    let mut source = crate::extension::chat::source::ProtocolChatSource::new(super::source::SourceEnv { link: link.clone(), ..rig.env() }, Rig::entry("m1"), None);
+    source.poll();
+    link.answer(ACCOUNT_OPEN, Ok(json!({})));
+    source.poll();
+    assert!(source.is_open());
+    source
+}
+
+const AN_ID: &str = "0123456789abcdef0123456789abcdef";
+
+// spec: EXT-328
+#[test]
+fn ext_328_the_id_goes_only_to_an_add_on_with_chat_stored_and_comes_back_innermost_inside_unanswered() {
+    // To fail: send the ID without checking `support().stored` in `send_command`, or wrap `Identified` outside `Unanswered` in `failed`.
+    let rig = Rig::new("send-id");
+    let lost = || shale_source_protocol::framing::RpcError::new(shale_source_protocol::framing::ANSWER_MISSING, "the add-on stopped before it answered");
+    let link = ScriptLink::new();
+    let mut source = open_source(&rig, &link);
+    source.command_with_id(ChatCommand::Send { room: "!r:x".into(), message: outgoing("old add-on") }, AN_ID.into());
+    assert!(link.last_params(CHAT_COMMAND).get("send_id").is_none(), "an add-on without the feature is never sent the ID");
+    link.answer(CHAT_COMMAND, Err(lost()));
+    assert!(source.poll().iter().any(|u| matches!(u, ChatUpdate::Unanswered(e) if matches!(&**e, ChatUpdate::NotSent { .. }))), "and what comes back is as after #1541");
+    let link = ScriptLink::with_stored();
+    let mut source = open_source(&rig, &link);
+    source.command_with_id(ChatCommand::Send { room: "!r:x".into(), message: outgoing("new add-on") }, AN_ID.into());
+    assert_eq!(link.last_params(CHAT_COMMAND)["send_id"], json!(AN_ID));
+    link.answer(CHAT_COMMAND, Err(lost()));
+    let got = source.poll();
+    let opened = got.into_iter().find(|u| matches!(u, ChatUpdate::Unanswered(_))).expect("unanswered").open_outcome();
+    assert_eq!((opened.unanswered, opened.send_id.as_deref(), matches!(opened.update, ChatUpdate::NotSent { .. })), (true, Some(AN_ID), true));
+    // a notice that comes back with the ID is told with it, and one without none
+    rig.inbox.push(Inbound::Notice(ChatNotification { account: "m1".into(), notice: ChatNotice::Queued { room: "!r:x".into() }, connection: Some(source.connection()), send_id: Some(AN_ID.into()) }));
+    let got = source.poll();
+    assert!(got.iter().any(|u| matches!(u, ChatUpdate::Identified { send_id, .. } if send_id == AN_ID)), "{got:?}");
+}
+
+// spec: EXT-328
+#[test]
+fn ext_328_a_question_is_not_now_before_the_account_is_open_never_when_open_without_the_feature_and_one_at_a_time_with_it() {
+    // To fail: say `Never` before `opened`, or send a second `chat/stored` while one is out, or believe an ID that was not asked.
+    let rig = Rig::new("stored-question");
+    let ask = |ids: &[&str]| ChatCommand::StoredIds { ask: ids.iter().map(|s| s.to_string()).collect(), forget: vec![] };
+    let answers = |got: Vec<ChatUpdate>| got.into_iter().filter_map(|u| if let ChatUpdate::StoredIds { answer, .. } = u { Some(answer) } else { None }).collect::<Vec<_>>();
+    // not open yet: not now
+    let link = ScriptLink::with_stored();
+    let mut source = crate::extension::chat::source::ProtocolChatSource::new(super::source::SourceEnv { link: link.clone(), ..rig.env() }, Rig::entry("m1"), None);
+    source.command(ask(&[AN_ID]));
+    assert_eq!(answers(source.poll()), [StoredAnswer::NotNow]);
+    // open, and the add-on has no `chat-stored`: never, and no request goes out
+    let link = ScriptLink::new();
+    let mut source = open_source(&rig, &link);
+    source.command(ask(&[AN_ID]));
+    assert_eq!((answers(source.poll()), link.count(shale_source_protocol::CHAT_STORED)), (vec![StoredAnswer::Never], 0));
+    // open with the feature: one request at a time, only what was asked is believed, an error is not now
+    let link = ScriptLink::with_stored();
+    let mut source = open_source(&rig, &link);
+    let other = "f".repeat(32);
+    source.command(ask(&[AN_ID]));
+    source.command(ask(&[other.as_str()]));
+    source.poll();
+    assert_eq!(link.count(shale_source_protocol::CHAT_STORED), 1, "the second waits for the first");
+    link.answer(shale_source_protocol::CHAT_STORED, Ok(json!({"stored": [AN_ID, other]})));
+    let got = answers(source.poll());
+    assert_eq!(got, [StoredAnswer::Stored(vec![AN_ID.to_string()])], "an ID that was not asked is not believed");
+    assert_eq!(link.count(shale_source_protocol::CHAT_STORED), 2, "now the second goes");
+    link.answer(shale_source_protocol::CHAT_STORED, Err(shale_source_protocol::framing::RpcError::new(shale_source_protocol::framing::INTERNAL_ERROR, "the store cannot be read")));
+    assert_eq!(answers(source.poll()), [StoredAnswer::NotNow]);
+    // the add-on stopped: not open any more, so "not now" again and nothing is sent
+    link.stop();
+    source.poll();
+    source.command(ask(&[AN_ID]));
+    assert_eq!((answers(source.poll()), link.count(shale_source_protocol::CHAT_STORED)), (vec![StoredAnswer::NotNow], 2));
 }
 
 /// A source over `link` whose account is open (answered) and whose room has one message given to it, not answered yet.
