@@ -60,7 +60,7 @@ impl VaultService {
             folders,
             families,
             retirers: Mutex::new(HashMap::new()),
-            tree: Mutex::new(TreeLock::default()),
+            tree: Mutex::new(TreeLock::for_vault(root)),
             paused: AtomicBool::new(false),
             binding: OnceLock::new(),
         })

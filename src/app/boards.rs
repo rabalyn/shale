@@ -384,8 +384,14 @@ impl ShaleApp {
     /// saved **after `f` made its change** (the replace found other bytes and the next read says something else than `expected`) is an `Err`, not an `Ok`:
     /// the change was made for a text that is gone and was never written. A caller that tells the person "done" calls this, so that a failure is never
     /// reported as success (#1373).
-    pub(crate) fn try_edit_note_text(&mut self, rel: &Path, expected: &str, mut f: impl FnMut(&str) -> Option<String>) -> Result<(), String> {
-        let Some(_tree) = self.hold_sync_tree() else { return Err("The sync is still changing files in the vault; try again in a moment".to_string()) };
+    pub(crate) fn try_edit_note_text(&mut self, rel: &Path, expected: &str, f: impl FnMut(&str) -> Option<String>) -> Result<(), String> {
+        let Some(tree) = self.hold_sync_tree() else { return Err("The sync is still changing files in the vault; try again in a moment".to_string()) };
+        self.edit_note_text_held(&tree, rel, expected, f)
+    }
+
+    /// [`Self::try_edit_note_text`] for a caller that has the lock on the vault's files already (`_tree` is the proof): it takes none, so a caller that holds it
+    /// across more than one step (a move, and what follows it) never waits for itself (#1540, SYNC-145).
+    pub(crate) fn edit_note_text_held(&mut self, _tree: &crate::git::TreeGuard, rel: &Path, expected: &str, mut f: impl FnMut(&str) -> Option<String>) -> Result<(), String> {
         if let Some(doc) = self.notes.get_mut(rel) {
             if doc.unreadable.is_some() {
                 return Err(format!("“{}” could not be read, so it is not changed", crate::vault::rel_to_string(rel)));
