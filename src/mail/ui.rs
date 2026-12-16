@@ -3002,6 +3002,10 @@ impl MailView {
             }
             None => {
                 c.stopped_by_files = false;
+                // the job put the draft's files away and the entry cannot be read: the window was saved just before it, so nothing would count as unsaved and the
+                // text would be in no draft any more; the change makes autosave and the flush write it again (`save_draft` does not refuse an entry that cannot be read), and
+                // comes before the words, as it clears the error (the save only clears errors of a failed save)
+                c.touch();
                 c.error = Some("Shale could not tell whether the mail was sent. Look in the Outbox and in Sent before you send it again.".into());
             }
         }

@@ -10,6 +10,7 @@ use crate::mail::outbox::{tests::temp, Outbox};
 use crate::mail::ui::MailView;
 use crate::scheduler;
 use crate::ui_test_support::HeldClock;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use std::time::Duration;
@@ -267,4 +268,126 @@ fn a_draft_that_was_discarded_or_sent_is_not_saved_again() {
         frame(&mut v, &cfg, Duration::from_secs(limit + 10));
     }
     assert_eq!((ob.draft_saves(), ob.list_drafts(None).len()), (saves, 0), "a sent mail is not a draft again");
+}
+
+/// A file where the folder of today's trash for drafts has to be, so that putting a draft away fails (nothing is moved); removing it heals it.
+fn block_trash(root: &Path) -> PathBuf {
+    let dir = root.join(".trash").join(crate::today::today_string());
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("drafts"), b"in the way").unwrap();
+    dir.join("drafts")
+}
+
+// spec: MAIL-130, MAIL-256
+// Take out `c.retry.clear();` in the `Ok(())` arm of `MailView::compose_save`: the first unsaved change stays the start of the limit, every frame after the first save is due and the counts are not one per limit.
+// Take out `c.saved_rev = Some(c.rev);` there: the draft stays unsaved and is saved at every frame.
+// Take out the `c.settle_old_copies(…)` call there: the old copy is not put away at the save after the trash is free again and the last assertions fail.
+#[test]
+fn a_waiting_old_copy_after_a_change_of_from_does_not_stop_or_delay_the_saves_at_the_limit() {
+    let _held = HeldClock::new();
+    // the day of the trash folder does not change while the test runs
+    let _day = crate::time::pin_now(crate::time::now());
+    let (mut v, cfg, ob, root) = view("limit-old-copy");
+    let limit = limit_secs();
+    type_letter(&mut v);
+    frame(&mut v, &cfg, Duration::from_millis(1500));
+    assert_eq!(ob.draft_saves(), 1, "saved under a after the pause");
+    let id = v.compose.as_ref().unwrap().draft.id.clone();
+    let old = root.join("drafts").join("a").join(format!("{id}.json"));
+    assert!(old.is_file());
+    // the sender is changed to b while the old copy under a cannot be put away
+    let block = block_trash(&root);
+    {
+        let c = v.compose.as_mut().unwrap();
+        c.draft.account = "b".into();
+        c.touch();
+    }
+    for round in 1..=3usize {
+        let saves = type_for(&mut v, &cfg, &ob, limit);
+        assert!(saves[..limit as usize - 1].iter().all(|n| *n == round), "round {round}: nothing before the limit: {saves:?}");
+        assert_eq!(saves[limit as usize - 1], round + 1, "round {round}: one save at the limit, though the old copy waits");
+        assert_eq!(on_disk(&ob, "b", &v).body.len() as u64, 1 + round as u64 * limit, "round {round}: everything typed is on disk under b");
+        let c = v.compose.as_ref().unwrap();
+        assert!(!c.unsaved() && c.old_copies.len() == 1 && c.notes.len() == 1, "round {round}: {:?}", c.notes);
+        assert!(old.is_file(), "round {round}: the old copy is as it was");
+    }
+    // the trash is free again: the next save puts the old copy away
+    std::fs::remove_file(block).unwrap();
+    let saves = type_for(&mut v, &cfg, &ob, limit);
+    assert_eq!((saves[limit as usize - 2], saves[limit as usize - 1]), (4, 5), "{saves:?}");
+    assert!(!old.exists(), "the old copy went at that save");
+    assert!(ob.list_drafts(Some("a")).is_empty());
+    let c = v.compose.as_ref().unwrap();
+    assert!(c.old_copies.is_empty() && c.notes.is_empty(), "{:?}", c.notes);
+    assert_eq!(on_disk(&ob, "b", &v).body.len() as u64, 1 + 4 * limit);
+}
+
+// spec: MAIL-130, MAIL-255
+// Take out the `self.compose_save();` in the autosave `if` of `MailView::tick_local`: nothing is saved at the limit and the assertions on the saves fail.
+// Make `autosave_due` return false while `self.is_away(..)` is true (a guard on the account): the same.
+#[test]
+fn the_limit_holds_when_the_account_of_the_draft_is_not_in_the_settings_any_more() {
+    let _held = HeldClock::new();
+    let (mut v, _cfg, ob, _root) = view("limit-away");
+    let gone = Config::default();
+    let limit = limit_secs();
+    let mut saves = vec![];
+    for _ in 0..limit {
+        type_letter(&mut v);
+        scheduler::advance(SEC);
+        v.tick(&gone, false);
+        saves.push(ob.draft_saves());
+    }
+    assert!(v.is_away("a"), "the account is not in the settings");
+    assert!(saves[..limit as usize - 1].iter().all(|n| *n == 0), "{saves:?}");
+    assert_eq!(saves[limit as usize - 1], 1, "saved at the limit, with the account away");
+    assert_eq!(on_disk(&ob, "a", &v).body.len() as u64, limit, "under its own account id");
+    let drafts = ob.list_drafts(None);
+    assert_eq!(drafts.iter().map(|d| d.account.as_str()).collect::<Vec<_>>(), ["a"], "it is in the list of drafts");
+    // and again a limit later
+    for _ in 0..limit {
+        type_letter(&mut v);
+        scheduler::advance(SEC);
+        v.tick(&gone, false);
+    }
+    assert_eq!(ob.draft_saves(), 2);
+    assert_eq!(on_disk(&ob, "a", &v).body.len() as u64, 2 * limit);
+}
+
+// spec: MAIL-130, MAIL-201
+// Add `&& c.autosave_due(scheduler::now())` to the guard `Some(c) if c.unsaved() && c.has_content()` of `MailView::flush_draft`: closing waits for the rest or the limit and the draft is not saved.
+// Make `flush_draft` return `Ok(())` while `c.ask.is_some()` or `c.crypting.is_some()`: those two cases fail.
+#[test]
+fn closing_saves_what_is_unsaved_at_once_whatever_wait_is_running() {
+    for case in ["plain", "retry wait", "crypting", "question"] {
+        let _held = HeldClock::new();
+        let (mut v, cfg, ob, _root) = view(&format!("limit-flush-{}", case.len()));
+        match case {
+            "retry wait" => {
+                // a save fails, the person types again at once: the wait of the failure is still running
+                ob.crash_at_step(0);
+                type_letter(&mut v);
+                frame(&mut v, &cfg, Duration::from_millis(1500));
+                assert_eq!(ob.draft_saves(), 1, "{case}: the try failed");
+                assert!(v.compose.as_ref().unwrap().error.is_some());
+                ob.no_crash();
+                type_letter(&mut v);
+                frame(&mut v, &cfg, Duration::ZERO);
+                assert_eq!(ob.draft_saves(), 1, "{case}: the wait is running: no frame saves");
+            }
+            "crypting" => v.compose.as_mut().unwrap().crypting = Some(Arc::new(AtomicBool::new(false))),
+            "question" => v.compose.as_mut().unwrap().ask = Some(Ask::Close),
+            _ => {}
+        }
+        type_letter(&mut v);
+        // neither 1.5 s nor the limit have passed
+        scheduler::advance(Duration::from_millis(300));
+        let before = ob.draft_saves();
+        assert!(v.compose.as_ref().unwrap().unsaved(), "{case}");
+        assert_eq!(v.flush_draft(), Ok(()), "{case}");
+        assert_eq!(ob.draft_saves(), before + 1, "{case}: one save, at once");
+        assert!(!v.compose.as_ref().unwrap().unsaved(), "{case}");
+        let typed = if case == "retry wait" { 3 } else { 1 };
+        assert_eq!(on_disk(&ob, "a", &v).body.len(), typed, "{case}: everything typed is on disk");
+    }
 }
