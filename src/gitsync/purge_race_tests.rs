@@ -124,7 +124,7 @@ fn chat_449_a_note_that_cannot_be_read_is_an_error_and_one_that_is_not_utf8_is_l
     fs::create_dir_all(d.join(NOTE)).unwrap();
     assert!(scrub_tree(&d, &[red()]).is_err());
     fs::remove_dir(d.join(NOTE)).unwrap();
-    // not UTF-8: not read as a note, left byte for byte (its text, if it holds the deleted one, stays: the purge of the history rewrites it)
+    // not UTF-8: not read as a note, left byte for byte; a deleted text in it stays, here and in the history (`purge::scan` skips it too): a known gap with an issue of its own
     let bytes: Vec<u8> = [&b"\xff\xfe"[..], secret_note().as_bytes()].concat();
     fs::write(d.join(NOTE), &bytes).unwrap();
     scrub_tree(&d, &[red()]).unwrap();
