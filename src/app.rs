@@ -269,14 +269,14 @@ mod sink_homes;
 #[cfg(test)]
 mod sink_homes_tests;
 mod sink_marks;
-mod sink_review;
-#[cfg(test)]
-mod sink_review_ui_tests;
 pub(crate) mod sink_note_bar;
 #[cfg(test)]
 mod sink_note_bar_ui_tests;
 #[cfg(test)]
 mod sink_plan_cache_tests;
+mod sink_review;
+#[cfg(test)]
+mod sink_review_ui_tests;
 mod sinks;
 #[cfg(test)]
 mod sinks_rows_tests;
