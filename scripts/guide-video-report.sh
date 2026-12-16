@@ -325,7 +325,7 @@ stale() {
         old_section=$(recipe_section "$name" "$base_commit")
         new_section=$(recipe_section "$name")
         local recipe_gone=0
-        if ! grep -qx -- "$name" <<< "$recipe_names"; then
+        if ! grep -qxF -- "$name" <<< "$recipe_names"; then
             recipe_gone=1
             reasons+=("the recipe is gone from videos.conf")
         elif [ -z "$old_section" ]; then
