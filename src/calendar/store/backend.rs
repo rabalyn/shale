@@ -66,7 +66,11 @@ pub(super) struct Local {
     /// The root of the open vault: the base of the link check of a file inside it (SEC-056).
     pub(super) vault: Option<PathBuf>,
     /// The vault's tree lock, held while a file in the vault is written (SYNC-013).
-    pub(super) tree: Option<crate::git::TreeLock>,
+    pub(super) tree: crate::git::TreeLock,
+    /// The count of moves of the lock at the times the store read a calendar file and found it, by the file's path (SYNC-145): a read that finds it records the count.
+    pub(super) seen: std::sync::Arc<std::sync::Mutex<std::collections::HashMap<PathBuf, u64>>>,
+    /// What `seen` said when the backend was made: None when the file never was seen there.
+    pub(super) noted: Option<u64>,
 }
 
 impl CalendarBackend for Local {
@@ -83,7 +87,12 @@ impl CalendarBackend for Local {
     }
 
     fn load(&self, _known: Option<&str>, _current: &[Event], _cancel: &Cancel) -> Result<Loaded, String> {
-        local_read(&self.file).map(|events| Loaded { events: Some(events), tag: None, read_only: None })
+        let at = self.tree.moves();
+        let read = local_read(&self.file);
+        if read.is_ok() && self.file.exists() {
+            self.seen.lock().unwrap_or_else(|e| e.into_inner()).insert(self.file.clone(), at);
+        }
+        read.map(|events| Loaded { events: Some(events), tag: None, read_only: None })
     }
 
     /// The file is read again under the locks (CAL-053). An event that is to be replaced (`in_place`) must still be what was loaded (`before`), else it was changed by
@@ -91,7 +100,7 @@ impl CalendarBackend for Local {
     /// says (CAL-020).
     fn write(&self, parts: &[Event], in_place: bool, before: &[Event]) -> Result<Written, String> {
         let Some(e) = parts.first() else { return Ok(None) };
-        local_update(&self.file, self.vault.as_deref(), self.tree.as_ref(), &self.name, |mut evs| {
+        local_update(&self.file, self.vault.as_deref(), &self.tree, self.noted, &self.name, |mut evs| {
             let here: Vec<Event> = evs.iter().filter(|x| x.uid == e.uid).cloned().collect();
             if !here.is_empty() {
                 if !in_place {
@@ -110,7 +119,7 @@ impl CalendarBackend for Local {
 
     /// The event is removed only while the file still holds what was loaded of it (`series`); a change meanwhile is refused (CAL-053).
     fn remove(&self, e: &Event, series: &[Event]) -> Result<(), String> {
-        local_update(&self.file, self.vault.as_deref(), self.tree.as_ref(), &self.name, |mut evs| {
+        local_update(&self.file, self.vault.as_deref(), &self.tree, self.noted, &self.name, |mut evs| {
             let here: Vec<Event> = evs.iter().filter(|x| x.uid == e.uid).cloned().collect();
             if !here.is_empty() && content(&here) != content(series) {
                 return Err(CHANGED_IN_FILE.to_string());
