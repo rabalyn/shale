@@ -1,20 +1,15 @@
 //! The conflict copies of the sync's merge that an undo must not delete (#1432, SYNC-123, SYNC-120).
 //!
 //! `resolve` keeps a person's edit as a conflict copy and then runs `git add` on it. A new file that is in git's index and not in `HEAD` is a file that git deletes from the
-//! disk when it undoes a merge: `git merge --abort` does (measured, git 2.56), and so does `git reset --keep` of a merge that was committed with the copy in it. So the copy that
-//! holds an edit, kept nowhere else, would be gone. Both undos therefore take the copies out of the index first (`git rm --cached -f`: the copy stays on the disk as an
-//! untracked file, which the next sync commits), and **show** that, by looking at git and at the disk, before they undo anything:
+//! disk when it undoes a merge: `git merge --abort` does (measured, git 2.56). So the copy that holds an edit, kept nowhere else, would be gone. The undo therefore takes the
+//! copies out of the index first (`git rm --cached -f`: the copy stays on the disk as an untracked file, which the next sync commits), and **shows** that, by looking at git and
+//! at the disk, before it undoes anything ([`keep_out_of_abort`], before `merge --abort` of a merge that was not committed: no copy is in the index, none is in `HEAD`, each is
+//! still a plain file). Since #1465 a merge is never committed before its check, so this is the only undo there is; the old undo of a committed merge (`reset --keep` after an
+//! amended commit) is gone.
 //!
-//! - [`keep_out_of_abort`], before `merge --abort` of a merge that `resolve` could not finish: no copy is in the index, none is in `HEAD` (the abort would bring `HEAD`'s text
-//!   over it), each is still a plain file;
-//! - [`undo_commit`], instead of a bare `reset --keep <local>` after the merge was committed: the files that the merge commit has and neither side has are the copies; they are taken
-//!   out of the index, the merge commit is amended (`commit --amend --no-edit`) so that it lacks them, and only then is the tree reset.
-//!
-//! Anything that cannot be shown, or a failing git call, is an error that says what happened, and nothing is undone. A bare `git rm --cached` before `reset --keep` would make
-//! the reset fail (exit 128), which is why the commit is amended first.
+//! Anything that cannot be shown, or a failing git call, is an error that says what happened, and nothing is undone.
 
-use crate::git::{commit, Git};
-use std::collections::BTreeSet;
+use crate::git::Git;
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
@@ -105,36 +100,5 @@ pub(super) fn keep_out_of_abort(git: &Git, vault: &Path, fresh: &[PathBuf], reus
             return Err(format!("the conflict copy “{}” is in the last commit, and the undo would put the commit's text over it", crate::vault::rel_to_string(copy)));
         }
     }
-    Ok(())
-}
-
-/// The files that the commit `new` (the merge of `local` and `theirs`) has and neither `local` nor `theirs` has: the conflict copies that `resolve` made.
-fn made_by_the_merge(git: &Git, vault: &Path, local: &str, theirs: &str, new: &str) -> Result<Vec<PathBuf>, String> {
-    let added = |base: &str| -> Result<BTreeSet<String>, String> { Ok(names(&git.ok(vault, args!["diff", "--name-only", "-z", "--no-renames", "--diff-filter=A", base, new])?.stdout).into_iter().collect()) };
-    let (a, b) = (added(local)?, added(theirs)?);
-    Ok(a.intersection(&b).map(PathBuf::from).collect())
-}
-
-/// Undo the merge commit `new` of `local` and `theirs` (`git reset --keep <local>`) without deleting the conflict copies it holds (SYNC-120, #1432). A bare reset deletes them from the
-/// disk (they are in the commit and not in `local`), also the copy of an edit that is kept nowhere else. So: the copies (see `made_by_the_merge`) are shown to be plain files, taken out
-/// of the index, the merge commit is amended so that it lacks them (`reset --keep` fails when they are only out of the index), and it is shown again that none is in the index or in
-/// `HEAD` and each is a plain file. Only then is the tree reset; the copies stay as untracked files, which the next sync commits. An error says what happened and nothing is reset.
-pub(super) fn undo_commit(git: &Git, vault: &Path, ident: &[String], local: &str, theirs: &str, new: &str) -> Result<(), String> {
-    let copies = made_by_the_merge(git, vault, local, theirs, new)?;
-    if !copies.is_empty() {
-        let names_of = || copies.iter().map(|c| crate::vault::rel_to_string(c)).collect::<Vec<_>>().join(", ");
-        on_disk(vault, &copies).map_err(|e| format!("the merge was not undone, so that no conflict copy is lost ({e})"))?;
-        take_out(git, vault, &copies).map_err(|e| format!("the merge was not undone, so that no conflict copy is lost ({e})"))?;
-        out_of_index(git, vault, &copies).map_err(|e| format!("the merge was not undone, so that no conflict copy is lost ({e})"))?;
-        commit(git, vault, ident, &["commit", "--amend", "--no-edit", "--quiet"])
-            .map_err(|e| format!("the merge was not undone, so that no conflict copy is lost; the copies {} were taken out of git's index but the merge commit could not be amended ({e})", names_of()))?;
-        out_of_index(git, vault, &copies)?;
-        for copy in &copies {
-            if in_head(git, vault, copy)? {
-                return Err(format!("the merge was not undone: the conflict copy “{}” is still in the merge commit", crate::vault::rel_to_string(copy)));
-            }
-        }
-    }
-    git.ok(vault, args!["reset", "--keep", "--quiet", local])?;
     Ok(())
 }

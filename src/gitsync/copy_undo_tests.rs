@@ -159,18 +159,20 @@ fn sync_123_a_copy_that_another_program_edits_after_the_add_survives_the_undo_wi
 
 // spec: SYNC-120, SYNC-123, DATA-003
 #[test]
-fn sync_120_the_copy_of_an_edit_survives_the_undo_of_a_committed_merge() {
-    let (env, remote, b, ours, _theirs) = diverge("cu-committed", true);
+fn sync_120_the_copy_of_an_edit_survives_the_undo_of_a_merge_that_the_check_refuses() {
+    let (env, remote, b, ours, _theirs) = diverge("cu-refused", true);
     if !shale_fsio::exchange_supported(&b) {
         return;
     }
-    // a git that says that the merge deleted a file of the others that this history never had (the guard of SYNC-120 then undoes the merge commit), though the merge itself is right
+    let remote_before = env.git(&remote, &["rev-parse", "main"]);
+    // a git that says that the merge deleted a file of the others that this history never had (the check of SYNC-120 then refuses the merge before its commit), though the merge itself is right
     let ghost = script_git(&env, "ghost-deletion", "#!/bin/sh\ncase \" $* \" in\n  *\" --diff-filter=D \"*) printf 'Ghost.md\\0'; exit 0;;\nesac\nexec git \"$@\"\n");
     let failure = failed_sync(&env, &b, &ghost, TYPED);
-    // the break: in `cycle::integrate` put `git.ok(vault, args!["reset", "--keep", "--quiet", l])?` back in the place of the `copy_undo::undo_commit(…)` call (exit 0, and both copies are gone), or take
-    // the `commit --amend` out of `copy_undo::undo_commit` (`reset --keep` then fails: exit 128)
-    assert!(failure.error.contains("it was undone") && failure.error.contains("Ghost.md"), "{}", failure.error);
-    assert_eq!(env.git(&b, &["rev-parse", "HEAD"]), ours, "the branch is where it was");
+    // the break: in `cycle::undo_failed_merge` take the `prepare_abort(…)` call out (the abort deletes both staged copies: "typed meanwhile" exists nowhere), or in `cycle::settle_all` take the
+    // `foreign::check_merge(…)` call out (the merge is committed and nothing is refused: the error is gone)
+    assert!(failure.error.contains("the merge was undone") && failure.error.contains("Ghost.md") && failure.error.contains("nothing was pushed"), "{}", failure.error);
+    assert_eq!(env.git(&b, &["rev-parse", "HEAD"]), ours, "the branch is where it was: no merge commit was made");
+    assert_eq!(env.git(&remote, &["rev-parse", "main"]), remote_before, "nothing was pushed");
     assert_copies_kept(&env, &b, &failure, TYPED);
     assert_next_sync_finishes(&env, &remote, &b, TYPED);
 }

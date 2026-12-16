@@ -6,6 +6,7 @@
 
 use super::conflict_file::{self, Failed, Made, Recheck, Wanted};
 use super::copy_undo;
+use super::foreign;
 use super::interrupted;
 use super::own_merge;
 use crate::git::incoming::Saved;
@@ -63,6 +64,9 @@ pub struct Report {
     pub no_lock: Option<String>,
     /// Files in the git folder with conflict markers from a cut-off merge or rebase, which may hold what the person typed (absolute paths, SYNC-124).
     pub shelved: Vec<PathBuf>,
+    /// Files of the other devices that a merge left over from before (an older Shale, a cut-off sync) had deleted, and that the sync wrote again from the remote's version
+    /// before it pushed (vault-relative, SYNC-120).
+    pub brought_back: Vec<String>,
 }
 
 impl Report {
@@ -78,6 +82,12 @@ impl Report {
         }
         if !self.conflicts.is_empty() {
             parts.push(format!("{} conflict copy/copies made", self.conflicts.len()));
+        }
+        if let Some(first) = self.brought_back.first() {
+            parts.push(format!(
+                "a merge that was left over from before would have deleted {} file(s) of your other devices (for example “{first}”); they were brought back from the remote's version and pushed again",
+                self.brought_back.len()
+            ));
         }
         if !self.remote {
             parts.push("no remote (local history only)".into());
@@ -219,6 +229,8 @@ fn cycle(git: &Git, vault: &Path, opts: &Options, tree: &TreeLock, report: &mut 
             // an empty repository and an empty remote: nothing to push yet
             return Ok(());
         }
+        // SYNC-120, #1465: a bad merge that an older Shale or a crash left is repaired here, before anything is checked or sent
+        foreign::before_push(git, vault, opts, &ident, tree, push_base.as_deref(), report)?;
         // SYNC-092: what the push would send, checked for personal data; the files already committed are found here
         let unpushed = guard::unpushed(git, vault, push_base.as_deref())?;
         for f in guard::findings(git, vault, &opts.private_folders, &unpushed, true) {
@@ -343,39 +355,9 @@ fn integrate(git: &Git, vault: &Path, opts: &Options, ident: &[String], heads: H
     if fast {
         tracing::info_span!("flow.git_sync.fast_forward", peer = "git").in_scope(|| git.ok(vault, args!["merge", "--ff-only", "--quiet", theirs]))?;
     } else {
-        let msg = opts.message(&format!("Sync from {}: merge", opts.host), history::Reason::Merge);
-        let all: Vec<&OsStr> = ident.iter().map(OsStr::new).chain(["merge", "--no-ff", "--no-edit", "--quiet", "--allow-unrelated-histories", "-X", "no-renames", "-m", msg.as_str(), theirs].into_iter().map(OsStr::new)).collect();
-        // SYNC-124: a note of our own, so a merge that is cut off (the window closed, a crash) is recognised and undone at the next sync
-        if let Some(l) = local {
-            interrupted::begin(git, vault, l, theirs, &kept_pairs)?;
-        }
-        let m = tracing::info_span!("flow.git_sync.merge", peer = "git").in_scope(|| git.run(vault, &all))?;
-        if !m.ok {
-            if !merge_going(git, vault)? {
-                // refused before touching anything (e.g. a changed file it would overwrite)
-                interrupted::end(git, vault)?;
-                return Err(format!("git merge: {}", m.stderr));
-            }
-            let seen = merge_fingerprints(git, vault)?;
-            if let Err(e) = tracing::info_span!("flow.git_sync.resolve", peer = "git").in_scope(|| resolve(git, vault, opts, ident, report, &seen)) {
-                return Err(undo_failed_merge(git, vault, e));
-            }
-        }
-        interrupted::end(git, vault)?;
+        merge_in(git, vault, opts, ident, Heads { local, theirs }, &kept_pairs, report)?;
     }
     let new = rev(git, vault, "HEAD")?.ok_or("HEAD vanished after merging")?;
-    if let (false, Some(l)) = (fast, local) {
-        // SYNC-120: a merge the sync made never deletes a file of the others that the person never had here
-        let foreign = foreign_deletions(git, vault, l, theirs, &new)?;
-        if !foreign.is_empty() {
-            // the conflict copies of the merge commit stay on the disk (`copy_undo::undo_commit`, #1432): a bare `reset --keep` deletes them, an edit kept nowhere else too
-            copy_undo::undo_commit(git, vault, ident, l, theirs, &new)
-                .map_err(|e| format!("the merge would have deleted {} file(s) of the others that were never here (for example “{}”), but it could not be undone: {e}; nothing was pushed", foreign.len(), foreign[0]))?;
-            // an ignored file of this device that the merge had replaced is back under its own name
-            git::incoming::restore_kept(vault, &kept_pairs)?;
-            return Err(format!("the merge would have deleted {} file(s) of the others that were never here (for example “{}”); it was undone and nothing was pushed", foreign.len(), foreign[0]));
-        }
-    }
     let changed = match local {
         Some(l) => git.ok(vault, args!["diff", "--name-only", "-z", "--no-renames", l, &new])?,
         None => git.ok(vault, args!["ls-tree", "-r", "--name-only", "-z", &new])?,
@@ -386,6 +368,34 @@ fn integrate(git: &Git, vault: &Path, opts: &Options, ident: &[String], heads: H
         }
     }
     Ok(())
+}
+
+/// The merge of `theirs` into `local` that the sync makes (SYNC-007): git merges with `--no-commit`, so that the result is looked at **before** it is committed (SYNC-120, #1465:
+/// `foreign::check_merge`, for a clean merge here, for a conflict in `resolve` after its `git add`); the note of the merge (SYNC-124) is removed only after the commit or a
+/// successful undo. A check or a commit that fails goes through the one undo, `undo_failed_merge`. A merge that stops before the commit (the program ends) is undone by
+/// `interrupted::recover` at the next sync, a clean one too: `save_edits` knows the merged texts through git's own merge tree.
+fn merge_in(git: &Git, vault: &Path, opts: &Options, ident: &[String], heads: Heads, kept: &[(PathBuf, PathBuf)], report: &mut Report) -> Result<(), String> {
+    let Heads { local, theirs } = heads;
+    let msg = opts.message(&format!("Sync from {}: merge", opts.host), history::Reason::Merge);
+    let all: Vec<&OsStr> = ident.iter().map(OsStr::new).chain(["merge", "--no-ff", "--no-commit", "--no-edit", "--quiet", "--allow-unrelated-histories", "-X", "no-renames", "-m", msg.as_str(), theirs].into_iter().map(OsStr::new)).collect();
+    // SYNC-124: a note of our own, so a merge that is cut off (the window closed, a crash) is recognised and undone at the next sync
+    if let Some(l) = local {
+        interrupted::begin(git, vault, l, theirs, kept)?;
+    }
+    let m = tracing::info_span!("flow.git_sync.merge", peer = "git").in_scope(|| git.run(vault, &all))?;
+    if !merge_going(git, vault)? {
+        // refused before touching anything (e.g. a changed file it would overwrite)
+        interrupted::end(git, vault)?;
+        return Err(if m.ok { "git merge did not start a merge".to_string() } else { format!("git merge: {}", m.stderr) });
+    }
+    if m.ok {
+        // (a clean merge stops before its commit: `--no-commit`)
+        foreign::check_merge(git, vault).and_then(|()| commit(git, vault, ident, &["commit", "--quiet", "-m", &msg]).map(|_| ())).map_err(|e| undo_failed_merge(git, vault, Failed::plain(vault, e), kept))?;
+    } else {
+        let seen = merge_fingerprints(git, vault)?;
+        tracing::info_span!("flow.git_sync.resolve", peer = "git").in_scope(|| resolve(git, vault, opts, ident, report, &seen)).map_err(|e| undo_failed_merge(git, vault, e, kept))?;
+    }
+    interrupted::end(git, vault)
 }
 
 /// Is a merge going in the vault (`MERGE_HEAD` is there)?
@@ -408,7 +418,7 @@ fn left_going(message: &str, why: &str) -> String {
 /// plain file (`copy_undo::keep_out_of_abort`), and **(3)** `first_unkept` looks at the files once more, as the last thing before the abort. If any of this cannot be shown, or a git
 /// call fails, there is no abort, the note stays and the message says so, as for an edit kept nowhere else. After a successful undo the copies are untracked files (the report
 /// names them, `Made::kept`); the next sync commits them.
-fn undo_failed_merge(git: &Git, vault: &Path, e: Failed) -> String {
+fn undo_failed_merge(git: &Git, vault: &Path, e: Failed, kept: &[(PathBuf, PathBuf)]) -> String {
     let Failed { message, unkept, copies, reused, recheck } = e;
     if let Some(path) = unkept {
         return left_going(&message, &format!("“{path}” holds a text that is kept nowhere else and the undo would replace it"));
@@ -424,8 +434,14 @@ fn undo_failed_merge(git: &Git, vault: &Path, e: Failed) -> String {
     }
     match git.run(vault, args!["merge", "--abort"]) {
         Ok(o) if o.ok => {
-            let _ = interrupted::end(git, vault);
-            format!("{message} (the merge was undone; local changes are in the last commit)")
+            // an ignored file of this device that the merge had replaced is back under its own name (SYNC-121); when that fails the note stays, and the next sync does it
+            match git::incoming::restore_kept(vault, kept) {
+                Ok(()) => {
+                    let _ = interrupted::end(git, vault);
+                    format!("{message} (the merge was undone; local changes are in the last commit)")
+                }
+                Err(why) => format!("{message} (the merge was undone, but {why}; the next sync puts the file back)"),
+            }
         }
         Ok(o) => format!("{message} (the merge could NOT be undone: {}; the next sync tries again, or run `git merge --abort` in the vault folder)", o.stderr),
         Err(u) => format!("{message} (the merge could NOT be undone: {u}; the next sync tries again, or run `git merge --abort` in the vault folder)"),
@@ -504,6 +520,8 @@ fn settle_all(git: &Git, vault: &Path, ident: &[String], made: &mut Made, seen: 
     a.extend(specs.iter().map(OsStr::new));
     git.ok(vault, &a)?;
     let n = made.report.conflicts.len();
+    // SYNC-120, #1465: before the commit, never after it
+    foreign::check_merge(git, vault)?;
     let msg = opts.message(&format!("Sync from {}: merge, {n} conflict copy/copies", opts.host), history::Reason::Merge);
     commit(git, vault, ident, &["commit", "--quiet", "-m", &msg])?;
     Ok(())
@@ -547,21 +565,6 @@ fn wanted_for(git: &Git, vault: &Path, path: &str, stages: &BTreeMap<u8, (String
         (Some(c), None) | (None, Some(c)) => Wanted { bytes: Some(c), ours_copy: None },
         (None, None) => Wanted { bytes: None, ours_copy: None },
     })
-}
-
-/// The files `theirs` has and `new` (the merge of `ours` and `theirs`) lacks although the history of `ours` never had them:
-/// the person cannot have deleted what this device never held (SYNC-120, #1378).
-pub(super) fn foreign_deletions(git: &Git, vault: &Path, ours: &str, theirs: &str, new: &str) -> Result<Vec<String>, String> {
-    let names = |bytes: &[u8]| -> Vec<String> { bytes.split(|b| *b == 0).map(|s| String::from_utf8_lossy(s).trim_start_matches('\n').to_string()).filter(|s| !s.is_empty()).collect() };
-    let gone = names(&git.ok(vault, args!["diff", "--name-only", "-z", "--no-renames", "--diff-filter=D", theirs, new])?.stdout);
-    let mut known: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
-    for chunk in gone.chunks(100) {
-        let mut a: Vec<OsString> = ["log", "-m", "--format=", "--name-only", "-z", "--no-renames", ours, "--"].iter().map(OsString::from).collect();
-        a.extend(chunk.iter().map(|p| OsString::from(format!(":(literal){p}"))));
-        let a: Vec<&OsStr> = a.iter().map(OsString::as_os_str).collect();
-        known.extend(names(&git.ok(vault, &a)?.stdout));
-    }
-    Ok(gone.into_iter().filter(|p| !known.contains(p)).collect())
 }
 
 /// The lock in the vault's git folder (`shale-sync.lock`), held for the whole cycle (SYNC-126). The window's own lock lies in the

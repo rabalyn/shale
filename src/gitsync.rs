@@ -10,6 +10,7 @@ pub mod action;
 mod conflict_file;
 mod copy_undo;
 mod cycle;
+mod foreign;
 mod interrupted;
 pub mod movein;
 pub mod moveout;
@@ -50,6 +51,8 @@ mod cycle_tests;
 mod decisions_tests;
 #[cfg(test)]
 mod env_support_tests;
+#[cfg(test)]
+mod foreign_tests;
 #[cfg(test)]
 mod guard_tests;
 #[cfg(test)]

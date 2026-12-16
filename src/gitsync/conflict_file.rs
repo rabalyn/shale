@@ -49,6 +49,14 @@ pub(super) struct Recheck {
     unmerged: Vec<String>,
 }
 
+impl Failed {
+    /// A failure with no conflict behind it (a clean merge whose check or commit failed, #1465): no copy was made and no file holds a text of ours that the undo could replace.
+    pub(super) fn plain(vault: &Path, message: String) -> Failed {
+        let recheck = Recheck { vault: vault.to_path_buf(), safe: BTreeMap::new(), seen: BTreeMap::new(), unmerged: vec![] };
+        Failed { message, unkept: None, copies: vec![], reused: vec![], recheck }
+    }
+}
+
 impl Recheck {
     pub(super) fn of(made: &Made, seen: &BTreeMap<String, Option<u64>>, unmerged: &[String]) -> Recheck {
         Recheck { vault: made.vault.to_path_buf(), safe: made.safe.clone(), seen: seen.clone(), unmerged: unmerged.to_vec() }
