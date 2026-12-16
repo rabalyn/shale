@@ -17,47 +17,14 @@
 //! The work is one pass over the tags of a text (`html_raw::Raw::texts`), each read once.
 
 use super::body::{self, Env, State};
-use super::html_attrs::{parse_attrs, tag_name, Attr};
 use super::html_form::{url_shortcode, Late};
-use super::html_raw::{Raw, TagText};
-use super::html_url::{self, Kind, Place};
-use crate::markdown;
+use crate::markdown::html_attrs::{holds_address, parse_attrs, tag_name, Attr, ADDRESS_ATTRS};
+use crate::markdown::html_raw::{Raw, TagText};
+use crate::markdown::html_url::{self, Kind, Place};
 use crate::publish_rules::files::file_allowed;
 use crate::vault::{rel_to_string, FileKind};
-use std::collections::BTreeSet;
 use std::ops::Range;
 use std::path::Path;
-
-/// The attributes that hold an address (the HTML standard's URL attributes, those of older HTML and of SVG), in lower case. `content` of
-/// `<meta http-equiv=refresh>` holds one too and is read apart. This is the one list: a test goes through all of it.
-pub const ADDRESS_ATTRS: &[&str] = &[
-    "href",
-    "src",
-    "srcset",
-    "imagesrcset",
-    "poster",
-    "data",
-    "cite",
-    "action",
-    "formaction",
-    "background",
-    "longdesc",
-    "xlink:href",
-    "ping",
-    "manifest",
-    "codebase",
-    "archive",
-    "classid",
-    "code",
-    "profile",
-    "icon",
-    "lowsrc",
-    "dynsrc",
-    "xml:base",
-    "usemap",
-    "itemid",
-    "itemtype",
-];
 
 /// How many addresses an attribute holds and how they are told apart.
 enum Shape {
@@ -130,10 +97,7 @@ pub fn clean(env: &Env, st: &mut State, from: &Path, text: &str, raw: &Raw, late
     let mut pass = Pass { env, st, from, text, late, edits: Vec::new(), held: Vec::new() };
     if !raw.texts.is_empty() {
         // (a picture tag that `markdown::find_links` reads is written whole by `html_form`: the theme's picture, with the address of the site)
-        // (only when both read the same tag, and no math is in it: what one of them leaves of it would stay as typed)
-        let math = markdown::find_math(text);
-        let picture = |l: &markdown::LinkSpan| text[l.range.clone()].starts_with('<') && !math.iter().any(|m| m.range.start < l.range.end && l.range.start < m.range.end);
-        let own: BTreeSet<(usize, usize)> = markdown::find_links(text).into_iter().filter(picture).map(|l| (l.range.start, l.range.end)).collect();
+        let own = crate::markdown::html_attrs::drawn_images(text);
         for tag in raw.texts.iter().filter(|t| !own.contains(&(t.start, t.start + t.joined.len()))) {
             pass.tag(tag);
         }
@@ -331,15 +295,10 @@ pub fn without_address_tags(value: &str) -> String {
     if !value.contains('<') {
         return value.to_string();
     }
-    let raw = super::html_raw::analyse(value, &[]);
+    let raw = crate::markdown::html_raw::analyse(value, &[]);
     let mut edits: Vec<(Range<usize>, String)> = Vec::new();
     for tag in &raw.texts {
-        let held = parse_attrs(&tag.joined).iter().any(|a| {
-            let name = tag.joined[a.name.clone()].to_ascii_lowercase();
-            let typed = a.value.clone().map_or("", |v| &tag.joined[v]);
-            (ADDRESS_ATTRS.contains(&name.as_str()) && html_url::kind(typed) != Kind::Plain) || name == "srcdoc" || (name == "style" && !html_url::decode_entities(typed).is_some_and(|d| html_url::style_is_safe(&d)))
-        });
-        if held {
+        if holds_address(&tag.joined, &parse_attrs(&tag.joined)) {
             edits.extend(replace_in(value, tag, 0..tag.joined.len(), "", false));
         }
     }

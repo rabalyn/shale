@@ -105,6 +105,41 @@ pub fn check_met(done: &str, name: &str) {
     }
 }
 
+/// The step of the built-in PDF, LaTeX and Typst exports for raw HTML tags with an address (PDF-051, #1504): `text` as [`super::html_out::without_addresses`] leaves it, to be called
+/// on the text after [`prepare_for_export`]. What it took out is said once for the note `name` (with the lines of it when `own`, the note's own text, has as many lines as
+/// `text`: no embedded note was written into it), in the notices that [`take_comment_notices`] and [`notices`] give; never the address. Nothing is said for a quiet reading or an
+/// empty name. The website and Word do not call it.
+pub fn raw_html_out<'a>(text: &'a str, name: &str, own: &str) -> Cow<'a, str> {
+    let done = super::html_out::without_addresses(text);
+    if done.lines.is_empty() || name.is_empty() || QUIET.with(|q| q.get()) || !CHECKED.with(|c| c.borrow_mut().insert(format!("{name}\0html"))) {
+        return done.text;
+    }
+    let lines: Vec<usize> = if text.matches('\n').count() == own.matches('\n').count() { done.lines.clone() } else { Vec::new() };
+    COMMENT_NOTICES.with(|c| c.borrow_mut().push(raw_html_notice(name, done.lines.len(), &lines)));
+    done.text
+}
+
+/// The notice of [`raw_html_out`]: how many tags, and the first lines where they stood.
+fn raw_html_notice(name: &str, count: usize, lines: &[usize]) -> String {
+    const NAMED: usize = 5;
+    let mut lines = lines.to_vec();
+    lines.dedup();
+    let shown: Vec<String> = lines.iter().take(NAMED).map(usize::to_string).collect();
+    let more = lines.len().saturating_sub(NAMED);
+    let at = match (shown.len(), more) {
+        (0, _) => String::new(),
+        (1, 0) => format!(" (line {})", shown[0]),
+        (_, 0) => format!(" (lines {})", shown.join(", ")),
+        _ => format!(" (lines {} and more)", shown.join(", ")),
+    };
+    let what = if count == 1 {
+        "1 HTML tag or link that cannot be printed (its address is not a web address, or it plays or loads a file) is".to_string()
+    } else {
+        format!("{count} HTML tags or links that cannot be printed (the address is not a web address, or the tag plays or loads a file) are")
+    };
+    format!("“{name}”: {what} left out{at}; the words stay")
+}
+
 /// What [`check_comments`] kept since the last call, and the list starts again: for an export to put into its warnings.
 pub fn take_comment_notices() -> Vec<String> {
     COMMENT_NOTICES.with(|c| std::mem::take(&mut *c.borrow_mut()))

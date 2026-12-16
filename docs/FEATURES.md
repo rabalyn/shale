@@ -44,6 +44,7 @@ section of Settings → Keybindings that holds them.
   Settings → Vault → Callout types: a name, a colour (adjusted in every theme until it reads), the shape of a built-in type and
   aliases. A built-in word always wins; a bad entry is skipped with the reason shown under its row. The reading view and the editor
   draw them like the built-in types; the exports follow with their callouts.
+- **Raw HTML tags with an address in the PDF, LaTeX, Typst and Word exports** (#1504, PDF-051, DOCX-029): the built-in PDF, LaTeX, Typst and their books no longer print the address of a tag typed as HTML (`<a href="Private/Plan.md">`, `<video src=…>`, `<file:///home/…>`): an `<a>` with a web, mail or phone address is a link with its words, any other address leaves the words alone, a tag that loads something and cannot be drawn goes with the words staying, and a link in angle brackets to a file is the word "(link to a file)", also in Word. The warnings name the note and the lines, never the address; other tags and all code and math stay as they were.
 - **Callouts in the built-in PDF, the site and Word** (#730, PDF-044, SITE-086, DOCX-021): the exports draw a callout as a box in the
   colours of its type (one light print palette, the same in every theme), with its title in bold and its body laid out as text; a
   folded callout is printed open. The PDF and the site draw the icon; the site uses the classes of Obsidian Publish and `<details>`
@@ -433,7 +434,7 @@ section of Settings → Keybindings that holds them.
   `folder-note: true`) introduces a folder, the reading order is its `order:` list, else the order of its
   links, then the rest by name with numbers by value. The dialog has a folded **Reading order** to check the
   tree, which can be reordered by drag and drop or Alt+Up/Down and saved as the folder note's `order:` (BOOK-037, BOOK-038), and
-  warns about a note with book properties that is not its folder's note or a missing `.bib` file (BOOK-034, BOOK-035); the export is a background job with Cancel.
+  warns about a note with book properties that is not its folder's note (a PDF of the whole folder would not read them) or a missing `.bib` file (BOOK-034, BOOK-035); the export is a background job with Cancel.
   `shale export pdf <folder> -o <file.pdf>` does it without a window, and `scripts/userguide-pdf.sh` makes the PDF of this
   user guide (BOOK-001 to BOOK-012, BOOK-019), which every release has as `shale-userguide-<version>.pdf`. A subfolder whose folder
   note has `bibliography:`, `thesis-part:` or `latex-template:` is a book of its own: the enclosing book leaves it out unless the dialog's box
@@ -993,7 +994,8 @@ Every layer of every system as a picture is in [KEYMAP.md](KEYMAP.md); the same 
   note really changes (not a `created`, `modified`, `updated` or `synced` stamp), the blocks in the notes that link to the group are marked:
   `~~[[Anna]]~~ (removed 2026-12-14)`, a green `(added …)` line at the end, a yellow `(changed …)` line, the word in the app's language, only the
   latest state per person (PPL-043 to PPL-045). Open notes change in their buffer as one undo step, closed ones are written in a background
-  job, only notes the vault's backlinks name (PPL-046).
+  job, only notes the vault's backlinks name (PPL-046). A switch, Close and "back to the start screen" wait for the updates that run or wait, as
+  they wait for a sync; what could not be done is named in a message, or at the end of the program written to the recovery folder (PPL-057, #1431).
 - **Meeting notes from calendar events** (TPL-081 to TPL-088, PAL-042, PAL-043, CAL-043 to CAL-047, #1215): `{{event:title}}`,
   `{{event:start:HH:mm}}`, `{{event:attendees}}`, `{{event:description}}` and their kin ask once for an event of today (on now or next
   first; Tab opens a planner by day, week or month, and a search finds events a year back and ahead), read from the calendars as Shale has
@@ -1425,7 +1427,13 @@ In a narrow sidebar the header wraps: the month name on its own line, the button
   and Bcc complete from the addresses in your people notes and in the mail you already have (↑ ↓,
   Tab or a click); the subject, the text and the attachments are below. Attach a file by its path,
   a file of the vault (also from the media folder) or a **note** (its markdown, as a `.md`
-  attachment). An answer quotes the mail with "On <date>, <name> wrote:" and `> `, sets
+  attachment). A `.md` file from disk (**Choose files…** or a typed path) that holds comments or versions of your own asks first
+  what to attach: the note without them or the whole note, with the parts shown and one click to decide; the mail cannot be sent
+  until it is decided (MAIL-253, #1491).
+
+  ![The question before a note from disk with a comment and a version of your own is attached](userguide/z_media/screenshots/mail-attach-private.webp)
+
+  An answer quotes the mail with "On <date>, <name> wrote:" and `> `, sets
   `In-Reply-To` and `References` (the whole chain), and a forward brings the attachments along.
   Your signature goes below. **Ctrl+Enter** sends, **Esc** closes.
 - **Set up sending** in the account settings, "Sending (SMTP)": server, TLS (465) or STARTTLS (587),
@@ -1448,6 +1456,22 @@ In a narrow sidebar the header wraps: the month name on its own line, the button
 
   ![An outbox mail that was not sent](userguide/z_media/screenshots/outbox-failed.webp)
   ![An outbox mail that may have been sent](userguide/z_media/screenshots/outbox-unsure.webp)
+
+- **Drafts and mails that cannot be read** (#1516): a line above the Drafts and Outbox lists, in the warning colour, says
+  how many cannot be read, where their files (or the folder that cannot be read) are, and for the Outbox that
+  the mail may have been sent already (look in Sent first). It is there also when the list is otherwise empty, the
+  counts beside Drafts and Outbox include them, and it goes at the next refresh when the files are readable or gone. Nothing in it
+  deletes, moves, repairs or sends. An account that is not in the settings with only such entries is shown under
+  "Not in the settings", and removing an account counts them in its question.
+
+- **An account that is not in the settings** (edited out, damaged, rolled back, synced) keeps its drafts and
+  outbox on disk. They are shown below the accounts as **Not in the settings: …** with the same Drafts and
+  Outbox. A queued mail of that account is never sent by itself, whatever the time away: it is marked as not
+  sent with the reason, also when the account comes back, and only **Retry** sends it. Retry and Send again
+  are off while the account is missing (an account added again in the settings is a new one; to send now, **Edit** the
+  mail and pick another account in From); open, edit, copy and discard work. A new account never takes the
+  id of an old one that still has drafts or an outbox. Removing an account that has drafts or unsent mails asks first and
+  counts them; they stay and nothing is sent from them.
 
 - **Questions before sending**: with no subject, with no text, and when the text says "attached" /
   "attachment" / "angehängt" / "anbei" / "Anhang" but nothing is attached. Bcc recipients get the mail
@@ -2022,7 +2046,7 @@ Zammad is an **add-on** (`crates/shale-addon-zammad`, Settings → Add-ons → Z
 
 ![Settings, Add-ons, Zammad](userguide/z_media/screenshots/settings-zammad.webp)
 
-- **An account** (Settings → Add-ons → Zammad, ZAM-001, ZAM-002, EXT-104): a name, the address of the Zammad server (`https`, or `http` on this computer), the token (a personal access token with `ticket.agent`; it is kept in the system keyring like the other accounts' secrets and never in a log or on a command line), the folder of the notes below the addons folder of the vault (default `Zammad-Tickets`, so `addons/Zammad-Tickets`; the notes are in `<year>/<month>/` of the ticket's creation, the attachments in `data/<year>/<month>/<number> <title> files/`, a note you move there stays where you put it, ZAM-045, ZAM-050, ZAM-053), the queries and the sync settings. **Check the account** (a button of the form, for a saved account, with a spinner while it asks) says who the token is, whether it may read tickets (a token without `ticket.agent` is not refused by Zammad, so the right is found by asking for another user) and whether the search has an index. Saving makes the computer the one that syncs the vault.
+- **An account** (Settings → Add-ons → Zammad, ZAM-001, ZAM-002, EXT-104): a name, the address of the Zammad server (`https`, or `http` on this computer), the token (a personal access token with `ticket.agent`; it is kept in the system keyring like the other accounts' secrets and never in a log or on a command line), the folder of the notes below the addons folder of the vault (default `Zammad-Tickets`, so `addons/Zammad-Tickets`; the notes are in `<year>/<month>/` of the ticket's creation, the attachments in `data/<year>/<month>/<number> <title> files/`, a note you move there stays where you put it, ZAM-045, ZAM-050, ZAM-053), the queries and the sync settings. **Check the account** (a button of the form, with a spinner while it asks; like **Add an example** and **Preview** it makes a call of its own from the form as it stands, with the token typed or the stored one of an unchanged address, so it works for a new account too, EXT-390) says who the token is, whether it may read tickets (a token without `ticket.agent` is not refused by Zammad, so the right is found by asking for another user) and whether the search has an index. Saving makes the computer the one that syncs the vault.
 - **Only configured queries are synced** (ZAM-013 to ZAM-017): named queries in the syntax of Zammad's search box, with examples to start from (tag, group, state, title, own tickets, a time range, a text in articles), a **Preview** button on each query row (the count and the first five titles, asked in the background as the sync would ask, ZAM-015, #1094) and a pause switch. **An age limit** (ZAM-124, #1094): *Only tickets updated in the last (days)* (0: none) counts from a ticket's last update, back from the time of each run, and is part of the search text, so the question before a first sync and the preview count what is fetched; the narrower of it and the global fetch window wins, and it never changes a note that exists. A query whose text changed, or a widened limit, runs completely once (ZAM-125). A ticket that several queries find is one note that names them all.
 - **The sync** (ZAM-030 to ZAM-040): the first run of a query fetches everything in order of the ticket ids with progress and Cancel, resumes after a stop and asks first above 2000 tickets; later runs ask `(<query>) AND updated_at:[<last good start minus a day> TO *]` (the range form is the one that works; the day is fixed, there is no "look back days" setting any more), fetch only the tickets whose `updated_at` differs from the note's `zammad-updated-at`, and never record a run that had a failed page or ticket. One task per account in the busy registry, by hand, at start and every hour by default (off, at start, 1, 3, 6, 24 hours). It **never deletes**: nothing of a vanished ticket, a removed query or a removed account leaves the vault, except through the optional retention of the next point.
 - **Retention and the fetch window** (ZAM-046 to ZAM-049, USE-029, USE-030, #878): a cache row of the add-on ("Zammad: …", reported by the add-on while it runs, EXT-058) in Settings → Data → How long caches are kept and in Data usage, like the other caches; its settings are the table `caches.addons."zammad/tickets"`. *Keep tickets for N months* (off by default; asks first, with the number of notes it would touch) moves an older ticket's note and files to the vault's trash (its id is retired on this computer) or anonymizes it (names, addresses and phone numbers become `Person-xxxxxx`, the files go to the trash, the sync leaves the note alone); a file that another note still links to is never trashed: it moves to `addons/shared/data/<year>/<month>/<hash>.<ext>` with every link to it rewritten (ZAM-119, ZAM-120, ADDON-032 to ADDON-034, ADDON-037, #999); *fetch tickets updated within* limits what the sync fetches. The contact notes of the Zammad address book come with it: a contact that no younger ticket names goes to the trash too (ZAM-048, #1017). The scheduled cleanup runs it, "Clean up now" runs it at once. Data usage also lists the sync state (a cache) and the retired ids. The account page links to these settings.
@@ -2490,7 +2514,7 @@ installer and `tlmgr` connect to the mirror only (SEC-060).
   `email`, `event`, `post` or `person`, is not committed or pushed and is listed with the reason; **Exclude them** adds a rule,
   **Push anyway (I checked)** lets it through and is remembered per file until the file changes (`.shale/push-checked.json`).
   Files that git tracks already but a rule ignores now are listed; **Stop tracking these files…** (`git rm --cached`) says that
-  they stay in the remote's history. On GitHub, GitLab, Codeberg and other services with public repositories a stronger warning
+  they stay in the remote's history, and afterwards says what git reports: when git still tracks some of them, how many and the first name (SYNC-144). On GitHub, GitLab, Codeberg and other services with public repositories a stronger warning
   says that Shale cannot tell from the address whether the repository is public.
 
   ![Settings → Sync: what is not synced](userguide/z_media/screenshots/settings-ignore.webp)
@@ -2539,6 +2563,15 @@ installer and `tlmgr` connect to the mirror only (SEC-060).
   time. A `.git` Shale made itself, the user guide and the demo vault do not ask. The answer is remembered in Shale's
   data folder for that very `.git`, never inside the vault. Shale runs no hook, file system monitor or signing program
   of any repository. Publishing asks once before it sends to an address of the vault's settings (SEC-030).
+- **Two notes whose names this computer takes as one** (SYNC-142, SYNC-143, #1415). `Note.md` and `note.md`, or one name written with
+  an accented letter in two ways, are two notes in the repository and on Linux, but one file on Windows and macOS. Git is told, on every
+  call, what the disk of the vault does with such names (`core.ignorecase`), whatever the repository's own setting says. A sync that
+  would bring the second name to a disk that takes it as the first stops before anything is changed, names both notes and says what to
+  do (rename one of them on a device that can hold both, so that the names differ in more than case or accent form, then sync again);
+  the other notes are committed first and nothing is pushed. When a repository already holds such a pair, the names are left out of every
+  commit (sync, file history, move of the source folders, Git LFS conversion), so the one file is never committed under both names and no
+  deletion is pushed that nobody made; once the other device has renamed one of them, the next sync takes the rename in, keeps the text of
+  the one file as a conflict copy first when it differs from what the repository holds, and writes the note back.
 - **Media in Git LFS.** Audio, video, PDF and picture files are large, so they do not belong in the git history
   (#930: PDFs and pictures (pdf, png, jpg, jpeg, webp, gif, bmp) go to LFS too, small ones as well; SVG stays plain git;
   pictures and PDFs already committed as plain files stay so until they change, SYNC-096, SYNC-097; the block of a vault
@@ -2619,7 +2652,7 @@ installer and `tlmgr` connect to the mirror only (SEC-060).
 - **Go back.** **Restore** snapshots the text you have, then puts the old text in the note as one new change (one
   undo step in an open note; an atomic save otherwise) and snapshots that with the version it came from;
   history is never reset or rewritten. Settings → Sync and the panel have **Restore a deleted note…**: notes deleted or moved
-  to the trash, newest first, written back at their path or at `Name (restored).md`. A rename or move and moving to the trash
+  to the trash, newest first, written back at their path or at `Name (restored).md` (a file name that is not valid text on Linux keeps its bytes, SYNC-144). A rename or move and moving to the trash
   make their own snapshots, so the history stays connected.
 - **Settings** (Settings → Sync, **File history**): on by default for every vault (`history.enabled`),
   `history.coalesce_minutes` (10), `history.idle_seconds` (60) and `history.show_panel` (the margin column). Without a usable git, history is off and

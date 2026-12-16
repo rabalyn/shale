@@ -144,7 +144,10 @@ impl Sections<'_> {
                             self.warnings.push(w);
                         }
                     }
-                    let text = markdown::labels::strip_heading_classes(&markdown::export_prep::prepare_for_export(&web.text)).0;
+                    let prepared = markdown::export_prep::prepare_for_export(&web.text);
+                    // a raw HTML tag with an address is not printed as characters (PDF-051, #1504)
+                    let rel_name = rel.as_deref().map(|r| r.to_string_lossy().into_owned()).unwrap_or_default();
+                    let text = markdown::labels::strip_heading_classes(&markdown::export_prep::raw_html_out(&prepared, &rel_name, &n.text)).0;
                     self.warnings.extend(markdown::export_prep::notices(&rel.as_deref().map(|r| r.to_string_lossy().into_owned()).unwrap_or_default()));
                     self.warnings.extend(markdown::export_prep::take_footnote_notices());
                     text

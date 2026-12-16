@@ -588,7 +588,8 @@ pub fn encode_note(text: &str, form: Option<NoteForm>) -> io::Result<std::borrow
 //   conflict markers that a pull shelved (`git/incoming.rs`), the contacts run (`contacts/engine.rs`), the layout note (`addons/layout_note/write.rs`),
 //   canvases and drawings (`rewrite_canvas`, `rewrite_drawing`), the scrub of purged text (`git/purge.rs`) and the after-create properties
 //   (`sinks/new_note.rs`); a writer of a note compares with the bytes it read and writes `encode_note(text, form)` with the form of that read, so a byte
-//   order mark or an encoding stays (#1479);
+//   order mark or an encoding stays (#1479); the copies in the trash (`chat/archive/purge.rs`: `read_note_bytes`, `encode_note` with the form of that read, then
+//   `write_atomic_in`) are no checked write: a copy of a note is made, no note is replaced, and the mark or the encoding of the bytes read still stays;
 // - read with `read_to_string`, so a non-UTF-8 note fails before anything is written (safe): the add-on migrations that read notes as text;
 // - bytes copied as they are, never re-encoded: git merge and conflict copies (`gitsync/cycle.rs`), `addons/migrate_*` (files moved), history restore of a
 //   deleted note (the blob's own bytes, a new file at a free name), the trash;
@@ -4626,21 +4627,26 @@ mod tests {
         assert_eq!(fs::read_to_string(d.join(folder_copy).join("a.md")).unwrap(), "a");
     }
 
-    // spec: NET-002, DATA-002
+    // spec: NET-001, NET-002, DATA-002
     #[test]
     fn net_002_a_scan_that_missed_a_replace_because_the_mount_kept_the_old_time_finds_it_as_soon_as_the_time_is_right() {
-        // an rclone mount shows the old modification time of a replaced file until its upload is done (about the write-back time): the same size, the same
-        // time, only the bytes differ, so a scan cannot see it (#1425). What it must NOT do is to remember the miss: the next scan finds the change as soon
-        // as the attributes are right
+        // an rclone mount shows every old attribute of a replaced file until its upload is done (about the write-back time): the same size, the same
+        // time, the same inode and change time, only the bytes differ, so a scan cannot see it (#1425). What it must NOT do is to remember the miss:
+        // the next scan finds the change as soon as the attributes are right. A local disk would give the change away by the change time of the
+        // write itself, so the stamp the index holds is set to the one the disk shows after the replace (what a scan of such a mount stores for the
+        // note it read before)
         let (mut v, d) = vault_with("scan-old-time", &[("N.md", "aaaa")]);
         let n = d.join("N.md");
         let before = fs::metadata(&n).unwrap().modified().unwrap();
         fs::write(&n, "bbbb").unwrap();
         fs::File::options().write(true).open(&n).unwrap().set_modified(before).unwrap();
+        let stale = FileStamp::of(&n);
+        assert!(stale.is_some(), "the file has a stamp");
+        Arc::make_mut(v.notes.get_mut(Path::new("N.md")).unwrap()).mtime = stale;
         assert!(v.rescan().is_empty(), "same size and same time: nothing to see");
         assert!(v.rescan().is_empty(), "and still nothing, a second time");
-        // a guard, not a fix: a scan keeps only the print of what it saw (`applied_print`, `apply_scan`) and the stamps of the notes it read, so a miss stores
-        // nothing; a version that stored the stamp of the stale look into the index would fail the assert below
+        assert_eq!(v.notes[Path::new("N.md")].text, "aaaa", "the index still has what it read");
+        // the time moves on (the upload is done): the next scan reads the file
         fs::File::options().write(true).open(&n).unwrap().set_modified(before + Duration::from_secs(5)).unwrap();
         assert_eq!(v.rescan(), [PathBuf::from("N.md")], "found at the next scan after the time is right");
         assert_eq!(v.notes[Path::new("N.md")].text, "bbbb");

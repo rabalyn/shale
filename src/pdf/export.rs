@@ -2146,6 +2146,8 @@ fn export_note_in_shale(vault: &Vault, rel: &Path, text: &str, opts: &ExportOpti
     let web = crate::web_images::for_export(&embedded, opts.web_images, None);
     let embedded = web.text;
     let flat = markdown::export_prep::prepare_for_export(&embedded);
+    // a raw HTML tag with an address is not printed as characters (PDF-051, #1504)
+    let flat = markdown::export_prep::raw_html_out(&flat, &crate::vault::rel_to_string(rel), text);
     // the classes of the headings (`{.abstract}`, PDF-033) are not text: the headings that have one are numbered otherwise
     let (stripped, classes) = markdown::labels::strip_heading_classes(&flat);
     let text = stripped.as_str();
@@ -2873,6 +2875,33 @@ pub(crate) mod tests {
         for kept in ["VisibleOne", "kept", "CODESPAN", "CODEFENCE", "VisibleTwo", "UNCLOSED"] {
             assert!(c.contains(&hex(kept)), "{kept} is not in the PDF");
         }
+    }
+
+    // spec: PDF-051
+    #[test]
+    fn pdf_051_a_raw_tag_with_an_address_is_not_printed_in_the_pdf_but_its_words_are_and_the_warning_names_the_line() {
+        use crate::markdown::html_out_tests::{KEPT, NOTE, PRIVATE_BITS};
+        let (v, _d) = vault();
+        // (taking `markdown::export_prep::raw_html_out` out of `export_note_in_shale` prints every address)
+        let made = export_note_until(&v, Path::new("Start here.md"), NOTE, &ExportOptions::for_note(), None).unwrap();
+        let c = contents(&made.bytes);
+        for bit in PRIVATE_BITS {
+            assert!(!c.contains(&hex(bit)), "{bit} is in the PDF");
+        }
+        for word in KEPT {
+            assert!(c.contains(&hex(word)), "{word} is not in the PDF");
+        }
+        let said: Vec<&String> = made.warnings.iter().filter(|w| w.contains("not a web address")).collect();
+        assert!(said.len() == 1 && said[0].contains("lines 3, 5, 7, 9"), "{:?}", made.warnings);
+        assert!(made.warnings.iter().all(|w| !w.contains("Private") && !w.contains("anna")), "{:?}", made.warnings);
+        // other tags print as they did
+        let (_, c) = export_text(&v, "A <mark>markedword</mark> and <span title=\"Private/Plan.md\">spanword</span>\n");
+        assert!(c.contains(&hex("markedword")) && c.contains(&hex("mark")), "an unknown tag is still shown");
+        // a word in angle brackets is no tag: it is printed, and nothing is said
+        let made = export_note_until(&v, Path::new("Start here.md"), "Type cp <source> <dest> here\n", &ExportOptions::for_note(), None).unwrap();
+        let c = contents(&made.bytes);
+        assert!(c.contains(&hex("source")) && c.contains(&hex("dest")), "the words in angle brackets are not in the PDF");
+        assert!(made.warnings.iter().all(|w| !w.contains("HTML tag")), "{:?}", made.warnings);
     }
 
     // spec: EDIT-317

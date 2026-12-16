@@ -154,7 +154,7 @@ kind = \"number\"
 default = 0
 ";
 
-// spec: ZAM-015, EXT-104
+// spec: ZAM-015, EXT-104, EXT-390
 #[test]
 fn zam_015_the_preview_button_of_a_query_row_runs_in_the_background_and_shows_the_count_or_the_error() {
     let f = with_settings("acct-preview", PREVIEW_ACCOUNTS);
@@ -162,13 +162,19 @@ fn zam_015_the_preview_button_of_a_query_row_runs_in_the_background_and_shows_th
     script.answer("preview", vec![json!({"total": 3, "titles": ["A", "B", "C"], "summary": "3 tickets match. First: A; B; C."})]);
     let mut w = W::new("preview", f);
     w.app.cfg.enabled_addons = vec!["paper".to_string()];
-    // a new account has the button on its row, but the token is kept for a saved account only: nothing is asked
+    // a new account has the button on its row, enabled (#1101 changed this: it was greyed out and said to save first); with no token typed the missing field
+    // is named under the row and nothing is asked
     w.click("Add account");
     w.click("Add entry");
-    w.app.addons_app.form_mut().unwrap().account.values.insert("queries".into(), json!([{"name": "VPN", "search": "tags:vpn"}]));
+    {
+        let f = w.app.addons_app.form_mut().unwrap();
+        f.account.url = "https://helpdesk.example.com".into();
+        f.account.values.insert("queries".into(), json!([{"name": "VPN", "search": "tags:vpn"}]));
+    }
     assert!(w.shows("Preview"), "{:?}", w.hl.text);
     w.click("Preview");
-    assert!(script.seen("invoke").is_empty(), "a new account asks nothing");
+    assert!(w.shows("VPN: Token or password is required."), "{:?}", w.hl.text);
+    assert!(script.seen("invoke").is_empty(), "nothing is asked without a token");
     w.click("Cancel");
     // a saved account
     let mut a = crate::extension::accounts::Account::new(&w.app.addons_app.manifest("paper").and_then(|m| m.account_schema).unwrap());
@@ -224,7 +230,7 @@ label = \"Search\"
 kind = \"text\"
 ";
 
-// spec: ZAM-002, ZAM-014, EXT-104, EXT-094
+// spec: ZAM-002, ZAM-014, EXT-104, EXT-094, EXT-390
 #[test]
 fn zam_002_the_account_form_has_the_buttons_check_the_account_and_add_an_example_from_the_manifest() {
     let f = with_settings("acct-buttons", BUTTON_ACCOUNTS);
@@ -233,12 +239,15 @@ fn zam_002_the_account_form_has_the_buttons_check_the_account_and_add_an_example
     script.answer("examples", vec![json!({"records": {"list": "queries", "items": examples}}), json!({"records": {"list": "queries", "items": examples}}), json!({"records": {"list": "queries", "items": examples}})]);
     script.answer("check", vec![json!({"lines": ["Signed in as Julia Agent (julia), roles: Agent.", "The token may read tickets (ticket.agent)."]})]);
     let mut w = W::new("buttons", f);
-    // a new account has both buttons, but the token is kept for a saved account only: nothing is asked
+    // a new account has both buttons, enabled (#1101 changed this: they were greyed out and said to save first); with no token typed the missing field is named
+    // under the button and nothing is asked
     w.click("Add account");
     assert!(w.shows("Check the account") && w.shows("Add an example"), "{:?}", w.hl.text);
+    w.app.addons_app.form_mut().unwrap().account.url = "https://helpdesk.example.com".into();
     w.click("Check the account");
+    assert!(w.shows("Check the account: Token or password is required."), "{:?}", w.hl.text);
     w.click("Add an example");
-    assert!(script.seen("invoke").is_empty() && w.rows_of_queries() == 0, "a new account asks nothing");
+    assert!(script.seen("invoke").is_empty() && w.rows_of_queries() == 0, "nothing is asked without a token");
     w.click("Cancel");
     // a saved account
     let mut a = crate::extension::accounts::Account::new(&w.app.addons_app.manifest("paper").and_then(|m| m.account_schema).unwrap());
@@ -315,5 +324,123 @@ fn ext_284_a_chat_add_on_shows_where_its_accounts_are_managed_and_no_account_lis
     let mut w = W::new("chat", with_manifest("acct-chat", "paper", "families = [\"chat_event\"]", PAPER_ACCOUNTS));
     assert!(w.shows("Accounts of Paper") && w.shows("The accounts of Paper are managed in Settings → Chat."), "{:?}", w.hl.text);
     assert!(!w.shows("No Paper account yet.") && !w.shows("Add account"), "the account of the settings file is not offered: {:?}", w.hl.text);
+    assert!(model::read(&w.app.cfg.addons, "paper").is_empty());
+}
+
+/// The tail of a manifest like Zammad's with all three buttons: the check and the examples of the form and the preview on each row of the queries.
+const ALL_CALLS: &str = "
+[credential]
+field = \"token\"
+scheme = \"token\"
+[[actions]]
+id = \"check\"
+label = \"Check the account\"
+account = true
+[[actions]]
+id = \"examples\"
+label = \"Add an example\"
+account = true
+[[actions]]
+id = \"preview\"
+label = \"Preview a query\"
+[account_schema]
+[[account_schema.fields]]
+id = \"queries\"
+label = \"Queries\"
+kind = \"list\"
+[account_schema.fields.row_action]
+action = \"preview\"
+label = \"Preview\"
+[account_schema.fields.row_action.params]
+text = \"text\"
+[[account_schema.fields.fields]]
+id = \"name\"
+label = \"Name\"
+kind = \"text\"
+[[account_schema.fields.fields]]
+id = \"text\"
+label = \"Search\"
+kind = \"text\"
+";
+
+// spec: EXT-390, EXT-104, EXT-094, ZAM-002, ZAM-014, ZAM-015
+#[test]
+fn ext_390_an_unsaved_account_with_a_typed_token_checks_adds_an_example_and_previews_and_nothing_of_it_stays_behind() {
+    let f = with_settings("acct-unsaved", ALL_CALLS);
+    let (script, made) = (f.script.clone(), f.made.clone());
+    let examples = json!([{"name": "By tag", "text": "tags:vpn"}]);
+    script.answer("check", vec![json!({"lines": ["Signed in as Julia Agent (julia)."]})]);
+    script.answer("examples", vec![json!({"records": {"list": "queries", "items": examples}})]);
+    script.answer("preview", vec![json!({"summary": "3 tickets match."})]);
+    let mut w = W::new("unsaved", f);
+    w.click("Add account");
+    let id = {
+        let f = w.app.addons_app.form_mut().unwrap();
+        (f.account.name, f.account.url) = ("Support".into(), "https://helpdesk.example.com".into());
+        f.secrets.insert("token".into(), Secret::new("tok-unsaved-390"));
+        f.account.id.clone()
+    };
+    w.click("Check the account");
+    crate::ui_test_support::poll_until("the check", || w.shows("Check the account: Signed in as Julia Agent (julia)."));
+    w.click("Add an example");
+    crate::ui_test_support::poll_until("the example", || w.shows("Added the example") && w.rows_of_queries() == 1);
+    w.click("Preview");
+    crate::ui_test_support::poll_until("the preview", || w.shows("By tag: 3 tickets match."));
+    // three calls, each in a helper of its own; the add-on that runs all the time never got one
+    let seen = script.seen("invoke");
+    assert_eq!(seen.iter().map(|s| s["action"].as_str().unwrap_or_default()).collect::<Vec<_>>(), ["check", "examples", "preview"], "{seen:?}");
+    assert_eq!(seen[2]["params"], json!({"text": "tags:vpn"}));
+    assert!(seen.iter().all(|s| s["account"].as_str() == Some(id.as_str()) && s["record"]["name"].as_str() == Some("Support")), "the account as the form holds it: {seen:?}");
+    assert_eq!(made.lock().unwrap().len(), 3);
+    assert!(w.app.addons_app.status("paper").is_none(), "the running add-on was never started for them");
+    // nothing stays behind: not in the settings, not in the keyring, and no request the add-on got has the token
+    assert!(model::read(&w.app.cfg.addons, "paper").is_empty());
+    assert!(crate::secrets::addon_secret("paper", &id, "token").is_none());
+    assert!(!format!("{:?}", script.seen.lock().unwrap()).contains("tok-unsaved-390"));
+    let text = to_toml_with(&w.app.cfg, &w.app.addons_app.settings.registry());
+    assert!(!text.contains("tok-unsaved-390") && !text.contains(&id), "{text}");
+}
+
+/// The tail of a manifest like CalDAV's: the credential is the login of the registry, and the check is a button of the form.
+const LOGIN_CHECK: &str = "
+[credential]
+field = \"login\"
+scheme = \"basic\"
+user_field = \"login\"
+[[actions]]
+id = \"check\"
+label = \"Check the account\"
+account = true
+[account_schema]
+[[account_schema.fields]]
+id = \"login\"
+label = \"Server and login\"
+kind = \"login\"
+required = true
+";
+
+// spec: EXT-390, EXT-194, CAL-019
+#[test]
+fn ext_390_the_check_of_an_account_with_a_login_uses_the_login_chosen_in_the_form_and_says_when_none_is() {
+    let f = with_manifest("acct-login", "paper", "families = [\"icalendar\"]", LOGIN_CHECK);
+    // (a calendar add-on speaks the features that its calls announce)
+    f.script.features.lock().unwrap().extend(["item-versions", "item-write", "collection-discovery"].map(String::from));
+    let (script, made) = (f.script.clone(), f.made.clone());
+    script.answer("check", vec![json!({"summary": "The server has 2 calendars."})]);
+    let mut w = W::new("login", f);
+    w.app.cfg.logins.push(crate::logins::Login { id: "ui390-work".into(), name: "Work server".into(), url: "https://dav.ui390.example".into(), user: "ada".into() });
+    w.click("Add account");
+    w.app.addons_app.form_mut().unwrap().account.name = "Calendars".into();
+    // no login chosen: said, and nothing starts
+    w.click("Check the account");
+    assert!(w.shows("Check the account: Server and login is required."), "{:?}", w.hl.text);
+    assert!(made.lock().unwrap().is_empty() && script.seen("invoke").is_empty());
+    // the login the form has chosen: the add-on is told its address and name, never the password
+    w.app.addons_app.form_mut().unwrap().account.values.insert("login".into(), json!("ui390-work"));
+    w.click("Check the account");
+    crate::ui_test_support::poll_until("the check", || w.shows("Check the account: The server has 2 calendars."));
+    let seen = script.seen("invoke");
+    assert_eq!(seen.len(), 1, "{seen:?}");
+    assert_eq!((seen[0]["record"]["login"].as_str(), seen[0]["record"]["login_name"].as_str(), seen[0]["record"]["url"].as_str()), (Some("ui390-work"), Some("Work server"), Some("https://dav.ui390.example")), "{seen:?}");
     assert!(model::read(&w.app.cfg.addons, "paper").is_empty());
 }

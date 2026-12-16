@@ -21,10 +21,12 @@ field = "token"
 scheme = "bearer"
 own_hosts = { "github.com" = "api.github.com" }
 
-# The check of the account (FRG-006): who the token is and what it reaches. An `invoke` of the add-on with the account's settings.
+# The check of the account (FRG-006): who the token is and what it reaches. An `invoke` of the add-on with the account's settings. `account`: it is a
+# button of the form (EXT-104), which asks in a helper of its own with the token typed in the form or the stored one (EXT-390).
 [[actions]]
 id = "check"
 label = "Check the account"
+account = true
 
 # The fields of an account besides the host's own (`id`, `name`, `url`, `folder`, `sync_on_start`, `sync_hours`, EXT-104). The address is the host's
 # `url`: `https://github.com`, `https://codeberg.org` or the address of a Gitea, Forgejo or GitLab of your own.

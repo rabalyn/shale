@@ -160,7 +160,7 @@ pub fn build_with(vault: &Vault, web_images: bool) -> Result<Export, String> {
     let mut files: Vec<OutFile> = Vec::new();
     let mut notes = Vec::new();
     let mut board_data: BTreeMap<String, Value> = BTreeMap::new();
-    let mut bibliographies = crate::thesis::export::Bibliographies::new(vault);
+    let mut bibliographies = crate::thesis::export::Bibliographies::for_site(vault, &private_files);
     for rel in &published {
         // the comments are gone, a carousel of images shows every image, with its caption (SITE-085, SITE-083)
         // (a block that has an ID gets an anchor where the marker was, LINK-009)

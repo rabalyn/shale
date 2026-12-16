@@ -341,6 +341,24 @@ fn own_020_the_source_of_a_typst_note_is_made_from_the_note_without_its_versions
     assert_eq!(crate::markdown::export_prep::left_out_words(crate::markdown::export_prep::take_left_out(), "exported").as_deref(), Some("1 of your versions was not exported"));
 }
 
+// spec: PDF-051
+#[test]
+fn pdf_051_a_raw_tag_with_an_address_is_not_in_the_typst_source_but_its_words_are() {
+    use crate::markdown::html_out_tests::{KEPT, NOTE, PRIVATE_BITS};
+    crate::markdown::export_prep::begin();
+    // what `export_note` hands to the writer: the one pass of every export, then the step of this row (taking `raw_html_out` out of `export_note` leaves every address)
+    let flat = crate::markdown::export_prep::prepare_for_export(NOTE);
+    let flat = crate::markdown::export_prep::raw_html_out(&flat, "Plan.md", NOTE);
+    let out = typst(&flat, &template::THESIS, None);
+    for bit in PRIVATE_BITS {
+        assert!(!out.source.contains(bit), "{bit} is in the Typst source: {}", out.source);
+    }
+    for word in KEPT {
+        assert!(out.source.contains(word), "{word} is not in the Typst source: {}", out.source);
+    }
+    assert_eq!(crate::markdown::export_prep::take_comment_notices().len(), 1);
+}
+
 // spec: EDIT-316
 #[test]
 fn edit_316_no_comment_mark_pairs_across_the_notes_of_the_typst_export_before_the_source_is_written() {

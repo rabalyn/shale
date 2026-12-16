@@ -354,6 +354,8 @@ mod chat_archive;
 #[cfg(test)]
 mod chat_archive_tests;
 #[cfg(test)]
+mod chat_questions_tests;
+#[cfg(test)]
 mod chat_tests;
 mod event_people;
 mod forge;
@@ -4676,6 +4678,8 @@ impl eframe::App for ShaleApp {
         self.finish_dev_log();
         // flush_all waits for a running sync's merge step first
         self.flush_all();
+        // the updates of the group lists in closed notes that are left are finished or written to the recovery folder; before the history snapshot, which then holds them (PPL-057)
+        self.groups_finish_at_exit();
         self.history_flush_now();
         // a valid text of the settings tab is saved now; what is left is rescued (CFG-015)
         self.settings_file_flush(true);
@@ -5552,6 +5556,24 @@ pub(crate) mod tests {
         // renaming keeps it a canvas
         app.rename(canvas, "Network").unwrap();
         assert_eq!(std::fs::read_to_string(d.join("Maps/Network.canvas")).unwrap(), CANVAS);
+    }
+
+    // spec: DRAW-012, DRAW-013, DATA-026
+    #[test]
+    fn data_026_a_canvas_converted_before_is_offered_again_when_another_program_saved_the_drawing_with_a_byte_order_mark() {
+        let (mut app, d) = app_with_canvas("canvas-twice-mark");
+        let canvas = Path::new("Maps/Map.canvas");
+        let to = app.convert_canvas(canvas, false).unwrap();
+        // another program saves the drawing with a mark in front
+        let made = std::fs::read_to_string(d.join(&to)).unwrap();
+        std::fs::write(d.join(&to), format!("\u{feff}{made}")).unwrap();
+        app.drawings.remove(&to);
+        app.modal = None;
+        app.rescan();
+        app.open(canvas, false);
+        // the break: take `without_mark` out of `is_converted_from` (drawing/canvas.rs): `existing` is `None` and a second drawing "Map 1" can be made
+        assert!(matches!(&app.modal, Some(Modal::ConvertCanvas { existing: Some(e), .. }) if *e == to), "the first drawing is offered");
+        assert!(!d.join("Maps/Map 1.excalidraw.md").exists());
     }
 
     // spec: DRAW-013

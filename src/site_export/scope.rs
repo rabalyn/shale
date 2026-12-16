@@ -3,9 +3,9 @@
 //! a linked file passes (`publish_rules::files::privacy_refusal`).
 
 use super::body::{self, Env};
-use super::html_raw;
-use super::html_url::{self, Kind};
 use crate::markdown::export_scope::Judge;
+use crate::markdown::html_raw;
+use crate::markdown::html_url::{self, Kind};
 use crate::publish_rules::files::privacy_refusal;
 use std::collections::BTreeSet;
 use std::path::Path;

@@ -5,7 +5,7 @@
 //! shortcode is built, from one argument that no text of a note can break out of: the base64 of the JSON of what to show.
 
 use super::body::{embed, escape};
-use super::html_raw::Raw;
+use crate::markdown::html_raw::Raw;
 use serde_json::{json, Map, Value};
 use std::collections::BTreeSet;
 

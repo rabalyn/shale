@@ -83,6 +83,11 @@ impl Config {
     pub fn new(id: &str, waker: Waker) -> Config {
         Config { id: id.to_string(), features: Vec::new(), allow_experimental: false, timing: Timing::default(), waker, services: None, net: None }
     }
+
+    /// The `ssp/hello` the host sends with this configuration: the versions its features need and the features it admits.
+    pub fn hello(&self) -> Hello {
+        Hello { features: admit_features(self.features.clone(), self.allow_experimental), ..Hello::new(versions_for(&self.features), &[]) }
+    }
 }
 
 /// Where the extension is, for the UI (the banner of a crash loop, EXT-002).
@@ -185,8 +190,7 @@ impl Host {
             wake: config.waker.clone(),
         });
         let (tx, rx) = sync_channel(INBOX);
-        let ours = Hello::new(versions_for(&config.features), &[]);
-        let ours = Hello { features: admit_features(config.features.clone(), config.allow_experimental), ..ours };
+        let ours = config.hello();
         let supervisor = Supervisor {
             cfg: config,
             ours,

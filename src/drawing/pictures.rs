@@ -73,7 +73,21 @@ pub fn textures(ctx: &egui::Context, scene: &Scene, vault: &Vault, rel: &Path) -
 
 /// The scene's pictures as images (for PDF export), by `fileId`.
 pub fn images(scene: &Scene, vault: &Vault, rel: &Path) -> HashMap<String, image::RgbaImage> {
-    sources(scene, vault, |t| vault.resolve_media(t, Some(rel)))
+    images_where(scene, vault, rel, &|_| true)
+}
+
+/// [`images`] for an export that holds files back (SITE-108): `allow` is asked for every file a picture names, before it is opened; a file it
+/// refuses is left out like one that is not there (its picture is the dashed box), and a picture stored in the drawing itself (`dataURL`) stays.
+pub fn images_where(scene: &Scene, vault: &Vault, rel: &Path, allow: &dyn Fn(&crate::vault::Shown) -> bool) -> HashMap<String, image::RgbaImage> {
+    let resolve = |t: &str| {
+        let shown = vault.resolve_media(t, Some(rel));
+        if allow(&shown) {
+            shown
+        } else {
+            crate::vault::Shown::Nothing
+        }
+    };
+    sources(scene, vault, resolve)
         .into_iter()
         .filter_map(|(id, src)| {
             let img = match src {

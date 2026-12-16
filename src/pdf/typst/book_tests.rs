@@ -255,6 +255,29 @@ fn own_020_the_source_of_a_typst_book_holds_no_version_of_the_person_not_even_in
     assert!(w.warnings.iter().any(|x| x.contains("C.md") && x.contains("line 3")), "{:?}", w.warnings);
 }
 
+// spec: PDF-051
+#[test]
+fn pdf_051_a_raw_tag_with_an_address_is_not_in_the_source_of_a_typst_book_and_the_warning_is_one_line_for_the_note() {
+    use crate::markdown::html_out_tests::{KEPT, NOTE, PRIVATE_BITS};
+    let dir = TestDir::with_name("typst-book-pdf051", "vault");
+    for (name, text) in [("Book/index.md", "Intro words\n"), ("Book/One.md", NOTE)] {
+        let path = dir.join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    let v = Vault::open(&dir).unwrap();
+    // (taking `raw_html_out` out of `typst::book` leaves every address)
+    let w = write_book(&v, Path::new("Book"), &opts(false), None).unwrap();
+    for bit in PRIVATE_BITS {
+        assert!(!w.source.contains(bit), "{bit} is in the Typst source: {}", w.source);
+    }
+    for word in KEPT {
+        assert!(w.source.contains(word), "{word} is not in the Typst source: {}", w.source);
+    }
+    let said: Vec<&String> = w.warnings.iter().filter(|x| x.contains("not a web address")).collect();
+    assert!(said.len() == 1 && said[0].contains("One.md") && said[0].contains("lines 3, 5, 7, 9"), "{:?}", w.warnings);
+}
+
 // spec: EDIT-316
 #[test]
 fn edit_316_no_comment_mark_pairs_across_the_notes_of_a_typst_book() {

@@ -512,7 +512,8 @@ impl AddonsApp {
         if is_chat {
             services.set_chat(super::chat::services::ChatServices::new(id));
         }
-        config.features = super::accounts::FEATURES.iter().copied().chain(services.features()).chain(chat).chain(super::forge::features(id)).map(str::to_string).collect();
+        config.features =
+            super::accounts::FEATURES.iter().copied().chain(super::accounts::family_features(manifest.as_ref()).iter().copied()).chain(services.features()).chain(chat).chain(super::forge::features(id)).map(str::to_string).collect();
         config.net = Some(Arc::clone(&net));
         config.services = Some(Arc::clone(&services) as Arc<dyn ServiceHandler>);
         let host = Host::new(config, launcher).map_err(|e| format!("{name} could not be started: {e}"))?;

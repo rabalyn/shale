@@ -31,6 +31,14 @@ mod footnote_nest_tests;
 pub mod footnote_unused;
 #[cfg(test)]
 mod footnote_unused_tests;
+pub mod html_attrs;
+pub mod html_out;
+#[cfg(test)]
+pub(crate) mod html_out_tests;
+pub mod html_raw;
+#[cfg(test)]
+mod html_raw_tests;
+pub mod html_url;
 pub mod labels;
 pub mod line_edit;
 #[cfg(test)]

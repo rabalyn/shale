@@ -2,7 +2,7 @@
 //! the definition it names is not on the page. A definition that no mark uses at all is named by `export_prep::check_footnotes`; this names the ones
 //! that **only a mark inside an HTML block** uses, with the note, the label and the line, never the words.
 
-use super::html_raw;
+use crate::markdown::html_raw;
 use crate::markdown::{self, footnote_unused};
 use std::ops::Range;
 

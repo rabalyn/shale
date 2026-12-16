@@ -1044,6 +1044,8 @@ local function vet_link(link)
   -- control characters and spaces are no part of a scheme (a tab inside `javascript:` is ignored by the reader)
   local t = (link.target:gsub('[%c%s]', '')):lower()
   if t:find('^https?:') or t:find('^mailto:') or t:find('^tel:') or t:find('^#') then return nil end
+  -- DOCX-029: a link in angle brackets (`<file:///home/anna/x.md>`) has its address as its words, and that address is no part of the Word file
+  if pandoc.utils.stringify(link.content) == link.target then return pandoc.Str('(link to a file)') end
   return link.content
 end
 
