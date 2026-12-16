@@ -127,7 +127,7 @@ pub struct Problem {
     pub tag: String,
 }
 
-/// A tag as a browser reads it (SITE-105): its text without the marks of quotes and list items that stand in front of the lines of a tag over several
+/// A tag as a browser reads it (SITE-107): its text without the marks of quotes and list items that stand in front of the lines of a tag over several
 /// lines, and where each line of it stands in the text.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TagText {
@@ -160,16 +160,16 @@ pub struct Raw {
     pub blocks: Vec<HtmlBlock>,
     /// every tag of raw HTML (block and inline), with its attributes: no Markdown is read in it
     pub tags: Vec<Range<usize>>,
-    /// the same tags as a browser reads them, with their text and where its parts stand (SITE-105), sorted by where they start
+    /// the same tags as a browser reads them, with their text and where its parts stand (SITE-107), sorted by where they start
     pub texts: Vec<TagText>,
     /// text that is not Markdown and not page: the content of `<script>`, `<style>`, `<textarea>`... up to their end tag, comments and the other declarations; nothing of a note is changed there
     pub literal: Vec<Range<usize>>,
     /// code (a span, a fence, an indented block): an opener there is characters already
     pub code: Vec<Range<usize>>,
-    /// the links in angle brackets (`<https://example.org>`, `<file:///x>`): where each one is and its address (SITE-105)
+    /// the links in angle brackets (`<https://example.org>`, `<file:///x>`): where each one is and its address (SITE-107)
     pub autolinks: Vec<(Range<usize>, String)>,
     /// the link reference definitions that count (`[r]: address "title"`, also in a quote or a list item, with the address on the next line): where the address
-    /// and the title stand, after the `:`, and the address (SITE-105)
+    /// and the title stand, after the `:`, and the address (SITE-107)
     pub definitions: Vec<(Range<usize>, String)>,
     /// what would hide the text below it
     pub problems: Vec<Problem>,

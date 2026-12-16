@@ -1,4 +1,4 @@
-//! What an address in an attribute of raw HTML is, from its characters alone (SITE-105, #1497). It is read the way a browser reads it, so that nothing a browser
+//! What an address in an attribute of raw HTML is, from its characters alone (SITE-107, #1497). It is read the way a browser reads it, so that nothing a browser
 //! would take for a path passes as a web address: character references are decoded first (named, decimal, hex, with and without the `;`), tabs and line breaks
 //! are taken out of it and blanks and control characters off its ends, `\` is a `/`, and a percent escape is undone at every level (`%2520`). No vault is looked
 //! at here: [`kind`] only says what the address could be, and `html_addr` asks the vault.

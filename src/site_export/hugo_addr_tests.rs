@@ -1,4 +1,4 @@
-//! Real builds of the pages of notes with addresses in raw HTML (SITE-105, #1497): the address of a published note or file in a tag is the address of the site
+//! Real builds of the pages of notes with addresses in raw HTML (SITE-107, #1497): the address of a published note or file in a tag is the address of the site
 //! also when the site is served below a path, and nothing of a note or picture that is not published, nor of this computer, is in any file Hugo writes, the feed
 //! included. Hugo is an external program (BUILD-018): a test skips with a printed note when it is missing.
 
@@ -47,9 +47,9 @@ fn assert_nothing_private(dir: &std::path::Path, vault: &std::path::Path) {
     }
 }
 
-// spec: SITE-105
+// spec: SITE-107
 #[test]
-fn site_105_the_address_of_a_published_note_or_file_in_a_tag_is_the_address_of_the_site_also_below_a_path() {
+fn site_107_the_address_of_a_published_note_or_file_in_a_tag_is_the_address_of_the_site_also_below_a_path() {
     if !hugo_here() {
         return;
     }
@@ -77,9 +77,9 @@ fn site_105_the_address_of_a_published_note_or_file_in_a_tag_is_the_address_of_t
     }
 }
 
-// spec: SITE-105
+// spec: SITE-107
 #[test]
-fn site_105_nothing_of_a_note_or_picture_that_is_not_published_or_of_this_computer_is_in_a_built_site_or_its_feed() {
+fn site_107_nothing_of_a_note_or_picture_that_is_not_published_or_of_this_computer_is_in_a_built_site_or_its_feed() {
     if !hugo_here() {
         return;
     }

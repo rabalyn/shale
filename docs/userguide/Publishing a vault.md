@@ -62,11 +62,11 @@ Changing a rule changes no note. Shale reads the rules and your notes and never 
   written out: the page shows only "Embedded note not available", the same words for a note that is held back, excluded,
   not there, unreadable or has a name two notes share, and no name, folder or text of it. The same holds for a **list or
   table of a query block** and a **base**: only published notes are in it, "and 3 more" counts only those, and a link,
-  backlink or property in a cell that names a note that is not published is left out. The publish summary lists which
+  backlink or property in a cell that names a note that is not published is left out, as is a matching line that is part of an
+  HTML tag over several lines. The publish summary lists which
   embeds were left out and why; the names are only there, never in the site. To show the text, publish the note.
   Embedding a note does not publish it. A **text file** that you embed as code (`![[tool.rs]]`) is written only when the
   site would also copy it (not a hidden file, not one that a private note links); otherwise "Embedded file not available".
-  Version 0.9.0 is the first that writes embeds out; older versions showed the embed line.
 - A picture, sound, video, PDF or other file is written only when a published note embeds or links it, also when it lies outside the note's folder (in `z_media/`, `addons/shared/` or another folder).
 - Never written: files and folders that start with a dot (`.shale`, `.trash`), conflict copies (`Name (conflict
   2026-11-20 1005).md`), temporary files, and mail originals (`.eml`, `.ics`).

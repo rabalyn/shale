@@ -291,7 +291,7 @@ pub(super) fn embed(alt: &str, url: &str, parts: &[String]) -> String {
 /// What stands for one link: the piece is written as Markdown in a paragraph and as HTML in an HTML block (SITE-104).
 fn render_link(env: &Env, st: &mut State, from: &Path, l: &LinkSpan, in_line: bool) -> Piece {
     let (alt, width) = if l.embed { embed_parts(l) } else { (String::new(), None) };
-    // (an alt text that is only the path of a note or file that is not published goes, SITE-105)
+    // (an alt text that is only the path of a note or file that is not published goes, SITE-107)
     let alt = if html_addr::unpublished_path(env, from, &alt) { String::new() } else { alt };
     // the label of a `[text](…)` link is Markdown already; an alias of a wiki link is text
     let markdown = l.markdown_style;
@@ -367,7 +367,7 @@ fn render_link(env: &Env, st: &mut State, from: &Path, l: &LinkSpan, in_line: bo
     }
 }
 
-/// The address on the site of the note or file that an address of a raw HTML tag names (SITE-105): the one a Markdown link to it gets, a path from the root of the
+/// The address on the site of the note or file that an address of a raw HTML tag names (SITE-107): the one a Markdown link to it gets, a path from the root of the
 /// site (`/media/files/a.png`, `/other/#head`). `None` for what is not published, is missing or is ambiguous. What the check says on the way is dropped, as it names
 /// the address.
 pub(super) fn site_address(env: &Env, st: &mut State, from: &Path, target: &str, heading: Option<&str>) -> Option<String> {
@@ -394,7 +394,7 @@ pub fn flatten_links(env: &Env, from: &Path, value: &str) -> String {
         };
         out.replace_range(l.range.clone(), &text);
     }
-    // (a tag with an address that is not a web address would be shown as characters, with the address in it: SITE-105)
+    // (a tag with an address that is not a web address would be shown as characters, with the address in it: SITE-107)
     html_addr::without_address_tags(&out)
 }
 
@@ -555,7 +555,7 @@ fn link_edits(env: &Env, st: &mut State, from: &Path, body: &str, raw: &Raw, mat
         let tag = body[l.range.clone()].starts_with('<').then(|| &body[l.range.clone()]);
         let form = form_at(raw, l.range.start, tag.is_some());
         if form == Form::Words {
-            edits.push((l.range.clone(), late.clean(html_text(&l.display()))));
+            edits.push((l.range.clone(), late.clean(html_text(&words_of(env, from, &l)))));
         } else if form != Form::Leave {
             let in_line = crate::reader::embed_is_in_a_line(body, &l.range);
             let piece = render_link(env, st, from, &l, in_line);
@@ -619,13 +619,24 @@ pub fn convert(env: &Env, st: &mut State, from: &Path, body: &str) -> String {
     late.assemble(&apply(&text, &mut edits))
 }
 
-/// The attributes of a picture tag of the note that the page keeps; a text that is only the path of a note or file that is not published goes (SITE-105).
+/// The attributes of a picture tag of the note that the page keeps; a text that is only the path of a note or file that is not published goes (SITE-107).
 fn own_attrs(env: &Env, from: &Path, tag: &str) -> super::html_form::ImgAttrs {
     let mut a = img_attrs(tag);
     for text in [&mut a.alt, &mut a.title] {
         *text = text.take().filter(|t| !html_addr::unpublished_path(env, from, t));
     }
     a
+}
+
+/// The words of a link where nothing can be a link (in a tag, a script): its text as typed, and for an embed with no words of its own of a note or file that the site
+/// does not publish the neutral ones, as in a paragraph (SITE-106).
+fn words_of(env: &Env, from: &Path, l: &LinkSpan) -> String {
+    let shown = |rel: &PathBuf| env.layout.notes.contains_key(rel) || (!env.vault.notes.contains_key(rel) && privacy_refusal(env.private_files, rel).is_none());
+    if !l.embed || l.alias.is_some() || env.vault.resolve(&l.target, Some(from)).as_ref().is_some_and(shown) {
+        return l.display();
+    }
+    let neutral = if markdown::transclusion::names_a_note(&l.target) { NOT_AVAILABLE } else { FILE_NOT_AVAILABLE };
+    neutral.to_string()
 }
 
 /// Where line `k` (counted from 0) of `text` starts.

@@ -1,4 +1,4 @@
-//! What an export writes for the addresses in the raw HTML of a note (SITE-105, #1497): the address of a published note or file is the address of the
+//! What an export writes for the addresses in the raw HTML of a note (SITE-107, #1497): the address of a published note or file is the address of the
 //! site; every other one is out of the page, with the words of the tag still there, and a note that is not published, a picture that is not published and
 //! the path of this computer are in no file of the site. The pages that Hugo builds from it are in `hugo_addr_tests.rs`.
 
@@ -153,9 +153,9 @@ pub(super) fn all_forms() -> (String, Vec<String>) {
     (format!("{note}\n"), words)
 }
 
-// spec: SITE-105
+// spec: SITE-107
 #[test]
-fn site_105_an_address_of_a_note_or_picture_that_is_not_published_is_out_of_the_tag_in_every_form_and_the_words_stay() {
+fn site_107_an_address_of_a_note_or_picture_that_is_not_published_is_out_of_the_tag_in_every_form_and_the_words_stay() {
     let (note, words) = all_forms();
     let e = vault("s105a", &note, &[]).export();
     let b = body(&page(&e, "n.md"));
@@ -179,9 +179,9 @@ fn site_105_an_address_of_a_note_or_picture_that_is_not_published_is_out_of_the_
     }
 }
 
-// spec: SITE-105
+// spec: SITE-107
 #[test]
-fn site_105_what_is_left_of_a_tag_is_the_tag_without_the_attribute_and_it_is_still_a_tag() {
+fn site_107_what_is_left_of_a_tag_is_the_tag_without_the_attribute_and_it_is_still_a_tag() {
     let note = "<div>\n<a href=\"Private/Plan für Anna.md\"title=\"t\">w0</a>\n<a/href=\"Private/Plan für Anna.md\">w1</a>\n<a href=\"x\" href=\"Private/Plan für Anna.md\">w2</a>\n\
         <a href=\"Private/Plan für Anna.md\" href=\"Private/Plan für Anna.md\">w3</a>\n<a\nhref=\"Private/Plan für Anna.md\"\ntitle=\"t\">w4</a>\n\
         <video src=\"Private/photo of Anna.png\" poster=\"Private/photo of Anna.png\">w5</video>\n<object data=\"Private/photo of Anna.png\">w6</object>\n\
@@ -197,9 +197,9 @@ fn site_105_what_is_left_of_a_tag_is_the_tag_without_the_attribute_and_it_is_sti
     assert!(held(&e).len() >= 4 && e.warnings.iter().any(|w| w.contains(" more addresses that are not published or not web addresses are left out")), "five of them are named, the rest is counted: {:?}", e.warnings);
 }
 
-// spec: SITE-105
+// spec: SITE-107
 #[test]
-fn site_105_an_address_of_a_published_note_or_file_is_the_address_of_the_site_and_a_web_address_stays() {
+fn site_107_an_address_of_a_published_note_or_file_is_the_address_of_the_site_and_a_web_address_stays() {
     let note = "<a href=\"Other.md\">w0</a> and <a href=\"Other.md#Head\">w1</a> <a href=\"pic.png\">w2</a> <a href=Other>w3</a> <a href=\"Other%2Emd\">w4</a>\n\n\
         <picture><source srcset=\"pic.png 1x, Other.md 2x, https://example.org/p.png 3x\">w5</picture>\n\n\
         <a href=\"https://example.org/a?x=1&amp;y=2\" ping=\"Other.md\">w6</a> <a href=\"mailto:a@b.c\">w7</a> <a href=\"#top\">w8</a> <a href=\"tel:+49\">w9</a> <a href=\"//example.org/x\">w10</a>\n\n\
@@ -227,9 +227,9 @@ fn site_105_an_address_of_a_published_note_or_file_is_the_address_of_the_site_an
     assert!(held(&e).is_empty(), "{:?}", e.warnings);
 }
 
-// spec: SITE-105
+// spec: SITE-107
 #[test]
-fn site_105_a_picture_tag_that_markdown_does_not_read_gets_the_address_of_the_site_or_none() {
+fn site_107_a_picture_tag_that_markdown_does_not_read_gets_the_address_of_the_site_or_none() {
     let note = "<img src=pic.png alt=Sea> and <img src=Private/photo%20of%20Anna.png alt=Someone> and <img srcset=\"Private/photo of Anna.png 2x\" src=\"pic.png\" alt=\"x\">\n";
     let e = vault("s105c", note, &[]).export();
     let b = body(&page(&e, "n.md"));
@@ -241,9 +241,9 @@ fn site_105_a_picture_tag_that_markdown_does_not_read_gets_the_address_of_the_si
     }
 }
 
-// spec: SITE-105
+// spec: SITE-107
 #[test]
-fn site_105_the_summary_names_the_note_the_tag_and_the_line_and_never_the_address_and_counts_the_rest() {
+fn site_107_the_summary_names_the_note_the_tag_and_the_line_and_never_the_address_and_counts_the_rest() {
     let one = "<a href=\"Private/Plan für Anna.md\">w</a>\n\n";
     let e = vault("s105d", &format!("Intro\n\n{one}{one}"), &[]).export();
     let said = held(&e);
@@ -258,9 +258,9 @@ fn site_105_the_summary_names_the_note_the_tag_and_the_line_and_never_the_addres
     assert_eq!(e.warnings.iter().filter(|w| w.contains("3 more addresses that are not published or not web addresses are left out")).count(), 1, "{:?}", e.warnings);
 }
 
-// spec: SITE-105
+// spec: SITE-107
 #[test]
-fn site_105_nothing_of_a_note_that_is_not_published_is_in_any_place_of_a_page_a_tag_can_stand_in() {
+fn site_107_nothing_of_a_note_that_is_not_published_is_in_any_place_of_a_page_a_tag_can_stand_in() {
     let tag = |word: &str| format!("<a href=Private/Plan%20f%C3%BCr%20Anna.md>{word}</a>");
     let note = format!(
         "---\nsummary: {}\ndescription: x {}\ncustom: {}\ntitle: T {}\n---\n# Top {}\n\n## Head {}\n\n> [!note] Title {}\n> body {}\n\n| {} | d |\n|---|---|\n| e | f |\n\n- [ ] task {}\n\ntext[^1]\n\n[^1]: note {}\n\n![[Embedded]]\n\n<details>\n<summary>{}</summary>\n\nin {}\n\n</details>\n",
@@ -290,9 +290,9 @@ fn site_105_nothing_of_a_note_that_is_not_published_is_in_any_place_of_a_page_a_
     }
 }
 
-// spec: SITE-105
+// spec: SITE-107
 #[test]
-fn site_105_an_alt_text_or_a_style_or_a_title_that_is_a_path_goes_and_one_with_more_than_a_path_stays() {
+fn site_107_an_alt_text_or_a_style_or_a_title_that_is_a_path_goes_and_one_with_more_than_a_path_stays() {
     let note = "![[pic.png|Private/Plan für Anna.md]] and ![[pic.png|a picture]] and <span title=\"see Private/Plan für Anna.md there\" style=\"color: red\">kept</span> and <span title=\"Other.md\">pub</span>\n";
     let e = vault("s105g", note, &[]).export();
     let b = body(&page(&e, "n.md"));
@@ -302,9 +302,9 @@ fn site_105_an_alt_text_or_a_style_or_a_title_that_is_a_path_goes_and_one_with_m
     assert!(!b.contains("Private/Plan für Anna.md]]") && b.matches("Private/Plan für Anna.md").count() == 1, "{b}");
 }
 
-// spec: SITE-105
+// spec: SITE-107
 #[test]
-fn site_105_a_title_with_a_tag_with_an_address_is_its_words() {
+fn site_107_a_title_with_a_tag_with_an_address_is_its_words() {
     let e = vault("s105h", "---\ntitle: A <a href=\"Private/Plan für Anna.md\">plan</a>\n---\nText [[Other]]\n", &[]).export();
     let site = site_text(&e);
     assert!(site.contains("A plan"), "{site}");
@@ -313,9 +313,9 @@ fn site_105_a_title_with_a_tag_with_an_address_is_its_words() {
     }
 }
 
-// spec: SITE-105
+// spec: SITE-107
 #[test]
-fn site_105_no_line_of_a_tag_is_left_empty_or_with_the_end_of_the_tag_in_front() {
+fn site_107_no_line_of_a_tag_is_left_empty_or_with_the_end_of_the_tag_in_front() {
     let note = "<a\nhref=\"Private/Plan für Anna.md\">w0</a>\n\n<a href=\"Private/\nPlan für\nAnna.md\">w1</a>\n\n<a\nhref=\"Private/Plan für Anna.md\" title=\"Private/Plan für Anna.md\"\nid=\"i\">w2</a>\n\n\
         <div>\n<b>w3</b href=\"Private/Plan für Anna.md\">\n</div>\n\n- [w4][r]\n\n  [r]:\n  Private/Plan%20für%20Anna.md \"t\"\n";
     let e = vault("s105j", note, &[]).export();

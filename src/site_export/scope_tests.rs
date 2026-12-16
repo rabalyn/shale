@@ -272,3 +272,15 @@ fn site_106_the_other_exports_write_every_note_as_before() {
     let list = crate::markdown::export_embeds::expand(&v, std::path::Path::new("Q0.md"), "```shale-query\nstatus:doing\n```\n", crate::markdown::export_scope::Scope::All);
     assert!(list.contains("- Plan für Anna") && list.contains("- Nein"), "{list}");
 }
+
+// spec: SITE-106, SITE-104
+#[test]
+fn site_106_an_embed_in_a_tag_or_a_script_shows_no_name_of_a_note_that_is_not_published() {
+    let note = "text <span title=\"see ![[Geheim/Plan für Anna]]\">w1</span> ![[pic.png]]\n\n<script>\nvar a = \"![[Plan für Anna]] ![[pic.png]]\";\n</script>\n";
+    let f = fixture("s106k");
+    f.file("Tag.md", note);
+    f.bytes("pic.png", &std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/icon/shale-256.png")).unwrap());
+    let b = body(&page_of(&f.export(), "Tag.md"));
+    assert!(b.contains(&format!("<span title=\"see {NOT_AVAILABLE}\">w1</span>")) && b.contains(&format!("var a = \"{NOT_AVAILABLE} pic.png\";")), "{b}");
+    assert!(!b.contains("Geheim") && !b.contains("Anna"), "{b}");
+}
