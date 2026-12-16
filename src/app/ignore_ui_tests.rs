@@ -224,3 +224,28 @@ fn files_that_are_tracked_and_ignored_are_listed_and_stop_tracking_asks_first() 
     assert!(!run(&git, &v, &["ls-files"]).contains("Adressbuch"));
     assert!(v.join("Adressbuch/Max.md").exists());
 }
+
+// spec: DATA-032, SYNC-090
+#[test]
+fn data_032_the_raw_editor_keeps_the_text_when_the_file_changed_while_it_was_open_and_does_not_open_a_file_that_cannot_be_read() {
+    let (mut app, _root, v, _remote, _git) = app_with_remote("ignore-ui-raw-changed");
+    let rules = app.ignore_sources().rules();
+    crate::fsutil::write_atomic(&v.join(".gitignore"), b"*.log\n").unwrap();
+    app.ignore_apply(vec![Act::RawOpen], &v, &rules);
+    assert_eq!(app.sync.ignore.raw.as_deref(), Some("*.log\n"));
+    // another program saves meanwhile (a plain edit, no fault needed)
+    crate::fsutil::write_atomic(&v.join(".gitignore"), b"*.log\n*.tmp\n").unwrap();
+    // the break: in `ignore_apply` call the old `write_raw` with no `raw_opened` (pass `&text` twice): the text of the editor replaces theirs
+    app.ignore_apply(vec![Act::RawSave("*.log\nmine\n".into())], &v, &rules);
+    assert_eq!(ignore::read_raw(&v).unwrap(), "*.log\n*.tmp\n", "their version is whole");
+    assert!(app.sync.ignore.raw.is_some(), "the text stays in the editor");
+    assert!(app.sync.ignore.message.as_ref().is_some_and(|(m, ok)| !ok && m.contains("Nothing was saved")), "{:?}", app.sync.ignore.message);
+    // a file that cannot be read does not open as an empty one
+    app.ignore_apply(vec![Act::RawCancel], &v, &rules);
+    std::fs::write(v.join(".gitignore"), b"caf\xe9\n").unwrap();
+    // the break: in `Act::RawOpen` use `ignore::read_raw(root).unwrap_or_default()` again: the editor opens with an empty text
+    app.ignore_apply(vec![Act::RawOpen], &v, &rules);
+    assert!(app.sync.ignore.raw.is_none(), "not opened");
+    assert!(app.sync.ignore.message.as_ref().is_some_and(|(m, ok)| !ok && m.contains("could not be read")), "{:?}", app.sync.ignore.message);
+    assert_eq!(std::fs::read(v.join(".gitignore")).unwrap(), b"caf\xe9\n");
+}

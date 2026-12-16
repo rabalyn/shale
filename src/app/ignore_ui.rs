@@ -28,6 +28,8 @@ pub struct IgnoreState {
     doc: Option<Doc>,
     /// The raw text while the expert's editor is open.
     raw: Option<String>,
+    /// The text of the file when the editor was opened: a save replaces the file only if it still holds this (#1433).
+    raw_opened: String,
     new_rule: String,
     /// The last thing the editor did or refused, in words.
     message: Option<(String, bool)>,
@@ -132,15 +134,11 @@ impl ShaleApp {
         );
     }
 
-    /// Change the file: read it fresh (an edit by hand in between is kept), let `f` change it, write it, read it again.
-    fn ignore_edit(&mut self, f: impl FnOnce(&mut Doc) -> Result<Option<String>, String>) {
+    /// Change the file: read it fresh (an edit by hand in between is kept), let `f` change it, replace it only if it still holds what was read (`f` runs
+    /// again on a version that another program saved meanwhile, #1433).
+    fn ignore_edit(&mut self, f: impl FnMut(&mut Doc) -> Result<Option<String>, String>) {
         let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) else { return };
-        let result = ignore::read(&root).and_then(|mut d| {
-            let said = f(&mut d)?;
-            ignore::write(&root, &d)?;
-            Ok(said)
-        });
-        match result {
+        match ignore::edit(&root, f) {
             Ok(said) => self.sync.ignore.message = said.map(|s| (s, true)),
             Err(e) => self.sync.ignore.message = Some((e, false)),
         }
@@ -395,9 +393,16 @@ impl ShaleApp {
                     let files = self.sync.ignore.tracked.clone().unwrap_or_default();
                     self.ignore_job("Stopping git tracking the files…", move |git, root| Done::Untracked(ignore::stop_tracking(git, root, &files).map(|()| files.len())));
                 }
-                Act::RawOpen => self.sync.ignore.raw = Some(ignore::read_raw(root).unwrap_or_default()),
+                // a file that cannot be read is not opened as an empty one: it could then be saved over (#1433)
+                Act::RawOpen => match ignore::read_raw(root) {
+                    Ok(text) => {
+                        self.sync.ignore.raw_opened = text.clone();
+                        self.sync.ignore.raw = Some(text);
+                    }
+                    Err(e) => self.sync.ignore.message = Some((e, false)),
+                },
                 Act::RawCancel => self.sync.ignore.raw = None,
-                Act::RawSave(text) => match ignore::write_raw(root, &text) {
+                Act::RawSave(text) => match ignore::write_raw(root, &self.sync.ignore.raw_opened, &text) {
                     Ok(()) => {
                         self.sync.ignore.raw = None;
                         self.sync.ignore.doc = None;
