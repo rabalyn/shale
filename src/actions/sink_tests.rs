@@ -200,3 +200,19 @@ fn ext_151_only_passes_the_keys_to_the_helper_and_a_bad_key_is_exit_1_with_a_mes
         assert!(w.made.lock().unwrap().iter().all(|s| s.params.lock().unwrap().is_none()), "no push was asked of the helper");
     }
 }
+
+// spec: EXT-159
+#[test]
+fn ext_159_the_command_line_says_the_warnings_of_the_plan_once_and_a_note_with_an_unclosed_comment_is_not_sent() {
+    let w = world("warn-once", Script::default(), ENABLED);
+    std::fs::write(w.vault.join("Open.md"), "# Open\n\nsee %% SECRET never closed\n").unwrap();
+    store_password(&w, "pw-cli-warn-once");
+    let o = run(&w, &[], &[ADDON]).unwrap();
+    let said = |t: &str| t.matches("Open.md is not sent").count();
+    assert_eq!(said(&o.warnings.join("\n")), 1, "{:?}", o.warnings);
+    assert_eq!(said(&o.text), 0, "the result's lines do not repeat what the command prints from the plan: {}", o.text);
+    assert!(o.warnings.iter().any(|m| m.contains("line 3")) && o.warnings.iter().all(|m| !m.contains("SECRET")), "{:?}", o.warnings);
+    // the helper was handed the two notes that are fine, not this one
+    let seen = w.made.lock().unwrap()[0].clone();
+    assert_eq!(seen.contents.lock().unwrap().len(), 2);
+}

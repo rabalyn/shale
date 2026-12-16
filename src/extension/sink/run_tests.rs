@@ -283,3 +283,20 @@ fn ext_156_the_push_and_its_dry_run_carry_outside_whatever_only_says() {
         assert_eq!(opened, ["A.md"], "the note outside is no entry: the helper is never offered it, nothing of it is copied");
     }
 }
+
+// spec: EXT-159
+#[test]
+fn ext_159_the_warnings_of_the_plan_are_in_the_result_of_the_window_and_the_command_line_leaves_the_field_empty() {
+    let r = rig("sink-run-plan-warnings");
+    let (launcher, _) = sink(Script::default());
+    let mut job = r.job(&[("A.md", "# A")]);
+    assert!(job.warnings.is_empty(), "the command line prints the warnings of the plan itself and leaves it empty");
+    job.warnings = vec!["Open.md is not sent: the comment that starts with %% in line 3 is never closed".to_string()];
+    let report = push(launcher, job, &Cancel::default(), &no_progress).unwrap();
+    let told: Vec<&str> = report.result.lines.iter().filter(|l| l.level == LineLevel::Warn).map(|l| l.text.as_str()).collect();
+    assert_eq!(told, ["Open.md is not sent: the comment that starts with %% in line 3 is never closed"], "once, as a warning");
+    // without the field the result has no such line
+    let (launcher, _) = sink(Script::default());
+    let report = push(launcher, r.job(&[("A.md", "# A")]), &Cancel::default(), &no_progress).unwrap();
+    assert!(report.result.lines.iter().all(|l| !l.text.contains("is not sent")), "{:?}", report.result.lines);
+}

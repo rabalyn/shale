@@ -85,6 +85,8 @@ impl ShaleApp {
                 let mut push = run::Push::new(&addon_id, decl, mine.values.clone(), job_root, built.plan, (run_id, dirs));
                 push.dry_run = dry_run;
                 push.only = only;
+                // the window has no command line that prints what the plan says of a note it did not send (EXT-159)
+                push.warnings = built.warnings;
                 run::push(launcher, push, cancel, &|p| say(format!("{} {}", p.label, p.step.clone().unwrap_or_default()).trim()))
             },
             move || {
