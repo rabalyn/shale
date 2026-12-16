@@ -1,4 +1,4 @@
-//! EXT-320, EXT-322, XWIKI-186 (#1414, #1179): what the host makes of the add-on's review before anything is drawn: the real SHA-256, the keys that were asked,
+//! EXT-328, EXT-330, XWIKI-186 (#1414, #1179): what the host makes of the add-on's review before anything is drawn: the real SHA-256, the keys that were asked,
 //! a review that was not made, and a sink that does not give one.
 
 use super::review::{check, offered, review, Review, Reviewed};
@@ -24,9 +24,9 @@ fn set(keys: &[&str]) -> HashSet<String> {
     keys.iter().map(|k| k.to_string()).collect()
 }
 
-// spec: EXT-322
+// spec: EXT-330
 #[test]
-fn ext_322_the_host_checks_the_answer_with_the_real_hash_the_asked_keys_and_keeps_hidden_characters_for_the_drawing() {
+fn ext_330_the_host_checks_the_answer_with_the_real_hash_the_asked_keys_and_keeps_hidden_characters_for_the_drawing() {
     let hidden = "line\u{202E}evil\u{200B}\u{7}\nnext";
     let mut lying = page("b.md", text("what is shown"));
     lying.new_text.sha256 = sha256_hex(b"what the confirmation would cover");
@@ -40,7 +40,7 @@ fn ext_322_the_host_checks_the_answer_with_the_real_hash_the_asked_keys_and_keep
     assert!(c.dropped.iter().all(|l| !l.contains("what is shown") && !l.contains("evil")), "no text of a page in a line for the log");
 }
 
-// spec: EXT-320, XWIKI-186
+// spec: EXT-328, XWIKI-186
 #[test]
 fn xwiki_186_a_review_that_was_not_made_has_no_pages_and_says_why_in_one_plain_line() {
     let answer = SinkReviewed { outcome: SinkOutcome::Auth, summary: "the login\nwas refused\u{1b}[31m".into(), pages: vec![page("a.md", text("x"))] };
@@ -50,7 +50,7 @@ fn xwiki_186_a_review_that_was_not_made_has_no_pages_and_says_why_in_one_plain_l
     assert!(!c.summary.contains(['\n', '\u{1b}']));
 }
 
-// spec: EXT-320, XWIKI-186
+// spec: EXT-328, XWIKI-186
 #[test]
 fn xwiki_186_a_sink_is_asked_for_a_review_only_when_its_manifest_says_so() {
     let decl = |extra: serde_json::Value| -> SinkDecl {
@@ -64,7 +64,7 @@ fn xwiki_186_a_sink_is_asked_for_a_review_only_when_its_manifest_says_so() {
     assert!(!failed.done() && failed.pages.is_empty());
 }
 
-// spec: EXT-201, EXT-320
+// spec: EXT-201, EXT-328
 #[test]
 fn ext_201_a_review_whose_line_is_too_long_says_it_was_not_asked_and_does_not_blame_the_add_on() {
     let dir = TestDir::new("sink-review-too-long");

@@ -1,4 +1,4 @@
-//! Overwriting a page that a push refuses (XWIKI-183, XWIKI-188, EXT-321, #1179): only a page the person ticked in the window, and only for what was shown.
+//! Overwriting a page that a push refuses (XWIKI-183, XWIKI-188, EXT-329, #1179): only a page the person ticked in the window, and only for what was shown.
 //! The page, its text and its files are read again and compared with the confirmation; **any difference writes nothing** and the page goes to `stale`, so the
 //! window shows it anew. What is written is the guarded save of XWIKI-173 with the version and date of the page as it is right before the save (so XWiki itself
 //! refuses a page that changed meanwhile), for a page of text only too: the plain `PUT` has no guard and is never used here. A page deleted in the wiki is made
@@ -38,7 +38,7 @@ fn differs(remote: Option<&Remote>, page: &Page, o: &SinkOverwrite) -> Option<St
     (sha(&new_view) != o.new_sha256).then(|| "what Shale would write is not the text that was shown (the note or one it links to changed)".to_string())
 }
 
-/// A confirmed overwrite is not written: nothing was changed, the refusal stands and the key is `stale` (EXT-321).
+/// A confirmed overwrite is not written: nothing was changed, the refusal stands and the key is `stale` (EXT-329).
 fn stale(out: &mut Outcome, (key, reference, refusal): (&str, &str, &str), why: String) {
     out.refused.push(problem(key, reference, refusal.to_string()));
     out.stale.push((key.to_string(), format!("{reference} was not overwritten: {why}; it is shown again")));

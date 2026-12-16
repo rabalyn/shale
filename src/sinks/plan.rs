@@ -125,7 +125,7 @@ impl Plan {
         self.entries.iter().filter(|e| e.entry.kind == EntryKind::Note).map(|e| (e.entry.key.clone(), e.entry.sha256.clone())).collect()
     }
 
-    /// The keys of the **note** entries of the plan (the notes a review may be asked about, EXT-322).
+    /// The keys of the **note** entries of the plan (the notes a review may be asked about, EXT-330).
     pub fn note_keys(&self) -> HashSet<String> {
         self.entries.iter().filter(|e| e.entry.kind == EntryKind::Note).map(|e| e.entry.key.clone()).collect()
     }

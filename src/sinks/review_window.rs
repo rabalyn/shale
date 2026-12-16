@@ -351,7 +351,7 @@ impl Window {
         }
     }
 
-    /// The page with the texts that were left out of the answer, asked for alone (EXT-320): it replaces the shown page only when it is the same page (same version, date and
+    /// The page with the texts that were left out of the answer, asked for alone (EXT-328): it replaces the shown page only when it is the same page (same version, date and
     /// hashes of both texts), and then it can be ticked; `false` when it is not, and the caller shows the page anew.
     pub fn loaded(&mut self, page: ReviewPage) -> bool {
         let Some(shown) = self.answer.as_mut().and_then(|a| a.pages.get_mut(&page.key)) else { return false };
@@ -508,7 +508,7 @@ impl Window {
         Some(Go { only: going, sent, mark, overwrite, hashes, remember, plain_now })
     }
 
-    /// The ticked notes that go and are not marked: they are marked first (XWIKI-182), and the review's plan has them with the mark in memory (EXT-323).
+    /// The ticked notes that go and are not marked: they are marked first (XWIKI-182), and the review's plan has them with the mark in memory (EXT-331).
     pub fn to_mark(&self, src: &dyn LinkSource) -> Vec<String> {
         let (going, edges) = self.walk(src);
         let unmarked: BTreeSet<&str> = edges.iter().filter(|(_, l)| l.standing == Standing::Unmarked).map(|(_, l)| l.key.as_str()).collect();
@@ -519,13 +519,13 @@ impl Window {
     /// Compared are the keys that are sent (`sent`, [`Go::sent`]) **and that the review was asked about** (a review is asked about at most [`MAX_REVIEW_PAGES`] notes; the
     /// ones beyond go as in a plain push, the window said they were not checked, and they have no hash to compare): one of those that is missing now, or has another hash,
     /// counts as moved; one the review had no copy of and the plan has none of is the same. **A note that is not sent itself but changed a page that is sent is not caught here: the add-on compares the text it would write with
-    /// the hash that was confirmed (`new_sha256`, EXT-321) and writes nothing when it differs.**
+    /// the hash that was confirmed (`new_sha256`, EXT-329) and writes nothing when it differs.**
     pub fn moved(&self, sent: &[String], now: &BTreeMap<String, String>) -> Vec<String> {
         let Some(a) = &self.answer else { return Vec::new() };
         sent.iter().filter(|k| a.keys.contains(*k) && a.hashes.get(*k) != now.get(*k)).cloned().collect()
     }
 
-    /// Notes or pages changed while the window was open, or a confirmed overwrite the add-on did not write because the page moved (`stale`, EXT-321): their
+    /// Notes or pages changed while the window was open, or a confirmed overwrite the add-on did not write because the page moved (`stale`, EXT-329): their
     /// review is dropped (a new one is asked), their overwrite ticks are taken back, and the window says so (XWIKI-184).
     pub fn changed(&mut self, keys: &[String]) {
         self.answer = None;

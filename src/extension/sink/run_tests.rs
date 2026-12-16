@@ -285,9 +285,9 @@ fn ext_156_the_push_and_its_dry_run_carry_outside_whatever_only_says() {
     }
 }
 
-// spec: EXT-321, XWIKI-186
+// spec: EXT-329, XWIKI-186
 #[test]
-fn ext_321_a_helper_without_sink_review_is_never_sent_an_overwrite_and_the_run_does_not_start() {
+fn ext_329_a_helper_without_sink_review_is_never_sent_an_overwrite_and_the_run_does_not_start() {
     let r = rig("sink-run-no-review");
     let (launcher, seen) = sink(Script { features: vec![feature::SINKS], ..Script::default() });
     let mut job = r.job(&[("A.md", "# A")]);

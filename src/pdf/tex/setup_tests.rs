@@ -47,6 +47,11 @@ fn vault_ref(root: &Path) -> VaultRef {
     VaultRef { root: root.to_path_buf(), tree: TreeLock::default() }
 }
 
+/// `save_details` with the details as the dialog was filled from the settings of `set`.
+fn save(root: &Path, set: &SetInfo, d: &Details) -> Result<(), String> {
+    save_details(&vault_ref(root), set, &Details::from_settings(&set.settings), d)
+}
+
 // spec: TEX-017, TEX-035
 #[test]
 fn the_details_go_to_settings_toml_and_keep_the_logos_and_a_bad_accent_changes_nothing() {
@@ -55,7 +60,7 @@ fn the_details_go_to_settings_toml_and_keep_the_logos_and_a_bad_accent_changes_n
     std::fs::write(dir.join("settings.toml"), "accent = \"9c\"\nlogo = \"mylogo.pdf\"\ndepartment_logo = \"department_logo.png\"\n").unwrap();
     let set = read_set("tuda", &dir).unwrap();
     let d = Details { accent: " 3b ".into(), language: Language::De, department: " Fachbereich Informatik ".into(), author: "Ada Lovelace".into() };
-    save_details(&vault_ref(&v), &set, &d).unwrap();
+    save(&v, &set, &d).unwrap();
     let back = load_settings(&dir).unwrap();
     assert_eq!(
         back,
@@ -73,7 +78,7 @@ fn the_details_go_to_settings_toml_and_keep_the_logos_and_a_bad_accent_changes_n
     // an accent that could end a command is refused and the file is as it was
     let before = std::fs::read_to_string(dir.join("settings.toml")).unwrap();
     let set = read_set("tuda", &dir).unwrap();
-    let err = save_details(&vault_ref(&v), &set, &Details { accent: "9c}".into(), ..d.clone() }).unwrap_err();
+    let err = save(&v, &set, &Details { accent: "9c}".into(), ..d.clone() }).unwrap_err();
     assert!(err.contains("may have only letters, digits"), "{err}");
     assert_eq!(std::fs::read_to_string(dir.join("settings.toml")).unwrap(), before);
 }
@@ -101,7 +106,7 @@ fn the_details_are_kept_when_the_set_is_imported_again() {
     let set = read_set("uni-test", &sets_root(&v).join("uni-test")).unwrap();
     assert_eq!(set.settings.accent, "2", "the set starts with the accent its settings.toml says");
     let d = Details { accent: "1a".into(), language: Language::De, department: "Informatik".into(), author: "Ada".into() };
-    save_details(&vault_ref(&v), &set, &d).unwrap();
+    save(&v, &set, &d).unwrap();
     let again = import(request(), &Handle::default(), &|| {}).unwrap();
     assert!(again.replaced);
     let back = load_settings(&sets_root(&v).join("uni-test")).unwrap();
@@ -150,7 +155,7 @@ fn the_test_page_is_a_publication_with_the_author_and_a_thesis_when_a_department
 fn tex_059_the_details_of_the_guided_setup_keep_the_fonts_of_the_set() {
     let base = SetSettings { accent: "9c".into(), font: "Libertinus Serif".into(), font_sans: "Heros".into(), font_mono: "Cursor".into(), ..SetSettings::default() };
     let d = Details { accent: "3b".into(), language: Language::De, department: "Informatik".into(), author: "Ada".into() };
-    let applied = d.apply(&base);
+    let applied = d.apply(&Details::from_settings(&base), &base);
     assert_eq!((applied.accent.as_str(), applied.font.as_str(), applied.font_sans.as_str(), applied.font_mono.as_str()), ("3b", "Libertinus Serif", "Heros", "Cursor"));
 }
 
@@ -164,7 +169,40 @@ fn tex_109_the_date_of_the_settings_fills_the_date_field_and_the_details_keep_it
     let dir = make_set(&v, "tuda", META, &[("article", "name = \"A\"\nmapping = \"article\"\nclass = \"my\"\n")]);
     std::fs::write(dir.join("settings.toml"), "date = \"Winter 2026\"\n").unwrap();
     let set = read_set("tuda", &dir).unwrap();
-    save_details(&vault_ref(&v), &set, &Details { language: Language::Fr, ..Details::default() }).unwrap();
+    save(&v, &set, &Details { language: Language::Fr, ..Details::default() }).unwrap();
     let back = load_settings(&dir).unwrap();
     assert_eq!((back.date.as_str(), back.language), ("Winter 2026", Language::Fr));
+}
+
+// spec: DATA-032, TEX-017
+#[test]
+fn data_032_the_details_put_in_only_the_fields_that_were_touched_over_what_the_file_holds_now() {
+    let v = vault("details-fresh");
+    let dir = make_set(&v, "tuda", META, &[("article", "name = \"A\"\nmapping = \"article\"\nclass = \"my\"\n")]);
+    let write = |toml: &str| std::fs::write(dir.join("settings.toml"), toml).unwrap();
+    write("accent = \"9c\"\nauthor = \"Ada\"\ndepartment = \"Informatik\"\ndate = \"Winter\"\n");
+    // the dialog was filled from this set (the copy that the window read) ...
+    let set = read_set("tuda", &dir).unwrap();
+    let mut d = Details::from_settings(&set.settings);
+    // ... then another program edits the file by hand: another author, another department, another date, a logo
+    write("accent = \"9c\"\nauthor = \"Grace\"\ndepartment = \"Navy\"\ndate = \"Spring\"\nlogo = \"mylogo.pdf\"\n");
+    // the person changes only the accent
+    d.accent = " 3b ".into();
+    // the break: in `Details::apply` put in all four fields (drop the `if self.<field> != filled.<field>` guards): author "Ada" and department "Informatik" come back over the hand edit
+    save(&v, &set, &d).unwrap();
+    let back = load_settings(&dir).unwrap();
+    assert_eq!((back.accent.as_str(), back.author.as_str(), back.department.as_str()), ("3b", "Grace", "Navy"), "a touched field is written, an untouched one keeps the hand edit");
+    assert_eq!((back.date.as_str(), back.logo.as_deref()), ("Spring", Some("mylogo.pdf")), "the date and the logo are what the file holds");
+    // a field that was touched is written over a hand edit of the same field
+    let set = read_set("tuda", &dir).unwrap();
+    let mut d = Details::from_settings(&set.settings);
+    write("accent = \"3b\"\nauthor = \"Hand\"\ndepartment = \"Navy\"\ndate = \"Spring\"\nlogo = \"mylogo.pdf\"\n");
+    d.author = " Mine ".into();
+    save(&v, &set, &d).unwrap();
+    assert_eq!(load_settings(&dir).unwrap().author, "Mine", "the person's change wins, trimmed");
+    // nothing touched: the settings stay as they are
+    let before = load_settings(&dir).unwrap();
+    let set = read_set("tuda", &dir).unwrap();
+    save(&v, &set, &Details::from_settings(&set.settings)).unwrap();
+    assert_eq!(load_settings(&dir).unwrap(), before);
 }

@@ -58,13 +58,14 @@ pub enum At {
         display: bool,
     },
     /// the cursor was on the embed `![[…svg]]` of a formula SVG (EDIT-145)
-    Embed { range: Range<usize>, file: PathBuf, svg: Arc<FormulaSvg> },
+    /// `bytes`: the file as it was read when the dialog opened, which `svg` was parsed from: Insert as SVG replaces the file only if it still holds them (#1433)
+    Embed { range: Range<usize>, file: PathBuf, svg: Arc<FormulaSvg>, bytes: Arc<Vec<u8>> },
     /// no formula, but text was selected: it is the starting TeX and what an insert replaces
     Selection(Range<usize>),
     /// nothing: the formula is written at this byte
     Cursor(usize),
     /// a formula SVG alone, opened from a file and not from a note (the search, a right click): it can only be rewritten
-    File { file: PathBuf, svg: Arc<FormulaSvg> },
+    File { file: PathBuf, svg: Arc<FormulaSvg>, bytes: Arc<Vec<u8>> },
 }
 
 impl Place {
@@ -81,19 +82,19 @@ impl Place {
     }
 
     /// The place for a formula SVG that is opened without a note (EDIT-149): only its file can be rewritten.
-    pub fn on_file(file: PathBuf, svg: Arc<FormulaSvg>) -> Place {
-        Place { target: Target::Note, text: String::new(), sel: 0..0, at: At::File { file, svg } }
+    pub fn on_file(file: PathBuf, svg: Arc<FormulaSvg>, bytes: Arc<Vec<u8>>) -> Place {
+        Place { target: Target::Note, text: String::new(), sel: 0..0, at: At::File { file, svg, bytes } }
     }
 
     /// When the cursor is on the embed of a formula SVG (and not in a formula) this place is on that embed. `resolve`
-    /// gives the file of an embed's target (a path in the vault) and the formula it holds, if it is a formula SVG.
-    pub fn with_embed(mut self, resolve: impl Fn(&str) -> Option<(PathBuf, Arc<FormulaSvg>)>) -> Place {
+    /// gives the file of an embed's target (a path in the vault), the formula it holds and the bytes that formula was parsed from, if it is a formula SVG.
+    pub fn with_embed(mut self, resolve: impl Fn(&str) -> Option<(PathBuf, Arc<FormulaSvg>, Arc<Vec<u8>>)>) -> Place {
         if !matches!(self.at, At::Cursor(_) | At::Selection(_)) {
             return self;
         }
         let hit = crate::markdown::find_links(&self.text).into_iter().filter(|l| l.embed && crate::math::svg::is_svg_target(&l.target)).find(|l| l.range.start <= self.sel.start && self.sel.end <= l.range.end);
-        if let Some((l, (file, svg))) = hit.and_then(|l| resolve(&l.target).map(|r| (l, r))) {
-            self.at = At::Embed { range: l.range, file, svg };
+        if let Some((l, (file, svg, bytes))) = hit.and_then(|l| resolve(&l.target).map(|r| (l, r))) {
+            self.at = At::Embed { range: l.range, file, svg, bytes };
         }
         self
     }
@@ -125,7 +126,15 @@ impl Place {
     /// The formula SVG that the dialog was opened on: its file and what it holds.
     pub fn svg(&self) -> Option<(&Path, &FormulaSvg)> {
         match &self.at {
-            At::Embed { file, svg, .. } | At::File { file, svg } => Some((file, svg)),
+            At::Embed { file, svg, .. } | At::File { file, svg, .. } => Some((file, svg)),
+            _ => None,
+        }
+    }
+
+    /// The bytes of the formula SVG file as they were when the dialog opened (#1433).
+    pub fn svg_bytes(&self) -> Option<&[u8]> {
+        match &self.at {
+            At::Embed { bytes, .. } | At::File { bytes, .. } => Some(bytes),
             _ => None,
         }
     }

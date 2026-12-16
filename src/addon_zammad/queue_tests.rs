@@ -86,6 +86,13 @@ fn synced_with_an_old_ticket(rig: &mut Rig) {
     assert_eq!(rig.finish().outcome, Ran::Done);
 }
 
+/// The retention of the tickets is on (120 months, delete) in the settings of this frame, as the window hands it over before the line starts something (EXT-412);
+/// none: it is off.
+fn retention(rig: &mut Rig, on: bool) {
+    let job = on.then(|| (("zammad".to_string(), CACHE_ID.to_string()), (120, PruneAction::Delete)));
+    rig.app.set_retentions(job.into_iter().collect());
+}
+
 fn prune(rig: &mut Rig) -> Vec<(String, Result<(), String>)> {
     let job = Prune { addon: "zammad", cache: CACHE_ID, months: 120, action: PruneAction::Delete };
     rig.app.prune(&rig.addons, &job, &rig.root, &rig.enabled, &waker())
@@ -122,6 +129,7 @@ fn ext_412_the_retention_of_two_accounts_runs_one_after_the_other_and_both_are_a
     let Some(mut rig) = two_accounts("queue-retention") else { return };
     synced_with_an_old_ticket(&mut rig);
     assert_eq!(rig.all_notes().len(), 2);
+    retention(&mut rig, true);
     assert_eq!(prune(&mut rig), [(ACCOUNT.to_string(), Ok(())), (OTHER.to_string(), Ok(()))], "the second account's retention waits and is no refusal");
     let mut got = Vec::new();
     wait_for("both retentions to end", || {
@@ -188,4 +196,30 @@ fn ext_412_a_retention_that_waits_while_another_vault_is_opened_is_answered_with
     assert_eq!(rig.all_notes(), in_a, "no note of the first vault was touched: the retirement did not run");
     assert_eq!(other_notes(&rig, &a), in_other);
     assert!(files_below(&b, &b.join("addons")).is_empty() && files_below(&b, &b.join(".trash")).is_empty());
+}
+
+// spec: EXT-412, ZAM-046, EXT-102
+#[test]
+fn ext_412_a_retention_that_waits_and_is_switched_off_meanwhile_retires_nothing_of_its_account() {
+    let Some(mut rig) = two_accounts("queue-retention-off") else { return };
+    synced_with_an_old_ticket(&mut rig);
+    let root = rig.root.clone();
+    let (in_first, in_other) = (rig.all_notes(), notes(&root, &root.join("addons").join(OTHER_FOLDER)));
+    assert!(!in_other.is_empty(), "the second account has its notes, the old ticket's too");
+    retention(&mut rig, true);
+    assert_eq!(prune(&mut rig), [(ACCOUNT.to_string(), Ok(())), (OTHER.to_string(), Ok(()))], "the second account's retention waits");
+    // the person switches the retention off (or takes the yes back) before its turn: the frame hands over no retention
+    retention(&mut rig, false);
+    let mut got = Vec::new();
+    wait_for("both retentions to be answered", || {
+        rig.app.schedule(&rig.addons, &rig.enabled, Some(&rig.root), "me", &waker(), Instant::now());
+        got.extend(rig.app.poll_prunes());
+        got.len() >= 2
+    });
+    assert_eq!((got[0].account.as_str(), &got[0].result), (ACCOUNT, &Ok(1)), "the retention that had begun runs to its end with the setting it began with");
+    assert_eq!(got[1].account, OTHER);
+    assert!(got[1].result.as_ref().unwrap_err().contains("switched off"), "{got:?}");
+    assert_ne!(rig.all_notes(), in_first, "the old ticket of the first account is retired");
+    assert_eq!(notes(&root, &root.join("addons").join(OTHER_FOLDER)), in_other, "the notes of the second account, its old ticket's note too, are as they were");
+    assert!(!rig.app.has_waiting());
 }

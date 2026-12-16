@@ -24,9 +24,9 @@ fn reviewed(pages: Vec<ReviewPage>) -> SinkReviewed {
     SinkReviewed { outcome: SinkOutcome::Done, summary: String::new(), pages }
 }
 
-// spec: EXT-320
+// spec: EXT-328
 #[test]
-fn ext_320_the_review_is_a_method_of_its_own_with_a_feature_and_a_manifest_key_that_an_old_reader_ignores() {
+fn ext_328_the_review_is_a_method_of_its_own_with_a_feature_and_a_manifest_key_that_an_old_reader_ignores() {
     assert_eq!((SINK_REVIEW, feature::SINK_REVIEW), ("sink/review", "sink-review"));
     assert!(SINK_METHODS.contains(&SINK_REVIEW));
     let decl = |extra: serde_json::Value| -> SinkDecl {
@@ -40,9 +40,9 @@ fn ext_320_the_review_is_a_method_of_its_own_with_a_feature_and_a_manifest_key_t
     assert!(serde_json::from_value::<SinkMode>(json!("review")).map(|m| matches!(m, SinkMode::Other(_))).unwrap());
 }
 
-// spec: EXT-320
+// spec: EXT-328
 #[test]
-fn ext_320_the_answer_round_trips_and_a_name_this_version_does_not_know_is_kept() {
+fn ext_328_the_answer_round_trips_and_a_name_this_version_does_not_know_is_kept() {
     let a: SinkReviewed = serde_json::from_value(json!({
         "outcome": "done", "future": 1,
         "pages": [{"key": "a.md", "reference": "Main.A", "state": "refused", "refusal": {"kind": "remote_changed", "why": "version 3.2 by ada"},
@@ -59,9 +59,9 @@ fn ext_320_the_answer_round_trips_and_a_name_this_version_does_not_know_is_kept(
     assert_eq!(serde_json::from_value::<SinkReviewed>(serde_json::to_value(&a).unwrap()).unwrap(), a);
 }
 
-// spec: EXT-320
+// spec: EXT-328
 #[test]
-fn ext_320_the_params_are_those_of_a_push_without_the_mode_and_name_the_notes_asked_about() {
+fn ext_328_the_params_are_those_of_a_push_without_the_mode_and_name_the_notes_asked_about() {
     let push: SinkPush = serde_json::from_value(json!({"run": "r1", "sink": "push", "input": "in", "dry_run": true, "mode": "push", "vault_name": "Vault"})).unwrap();
     let r = SinkReview::of(&push, vec!["a.md".into(), "b.md".into()]);
     let v = serde_json::to_value(&r).unwrap();
@@ -73,9 +73,9 @@ fn ext_320_the_params_are_those_of_a_push_without_the_mode_and_name_the_notes_as
     assert!(SinkReview::of(&push, vec!["a.md".into(), "a.md".into()]).validate().is_err(), "a note twice");
 }
 
-// spec: EXT-322
+// spec: EXT-330
 #[test]
-fn ext_322_a_hostile_answer_keeps_only_asked_note_entries_once_and_texts_that_match_their_hash() {
+fn ext_330_a_hostile_answer_keeps_only_asked_note_entries_once_and_texts_that_match_their_hash() {
     let mut twice = page("a.md", ReviewState::Changed);
     twice.reference = "again".into();
     let mut wrong_hash = page("c.md", ReviewState::Changed);
@@ -92,9 +92,9 @@ fn ext_322_a_hostile_answer_keeps_only_asked_note_entries_once_and_texts_that_ma
     assert!(c.pages[2].overwrite().is_none(), "a state this version does not know cannot be ticked");
 }
 
-// spec: EXT-322
+// spec: EXT-330
 #[test]
-fn ext_322_a_refused_page_that_exists_without_a_version_or_a_hash_is_dropped_and_an_unknown_kind_cannot_be_ticked() {
+fn ext_330_a_refused_page_that_exists_without_a_version_or_a_hash_is_dropped_and_an_unknown_kind_cannot_be_ticked() {
     let refused = |key: &str, kind: RefusalKind, remote: bool, hash: bool| {
         let mut p = page(key, ReviewState::Refused);
         p.refusal = Some(Refusal { kind, why: "why".into() });
@@ -120,9 +120,9 @@ fn ext_322_a_refused_page_that_exists_without_a_version_or_a_hash_is_dropped_and
     assert_eq!((o.version.as_str(), o.modified.as_str(), o.remote_sha256.as_str()), ("", "", ""));
 }
 
-// spec: EXT-322
+// spec: EXT-330
 #[test]
-fn ext_322_a_version_or_a_date_that_would_have_to_be_repaired_drops_the_page() {
+fn ext_330_a_version_or_a_date_that_would_have_to_be_repaired_drops_the_page() {
     let with = |version: &str, modified: &str| {
         let mut p = page("a.md", ReviewState::Same);
         p.remote = Some(ReviewRemote { version: version.into(), author: "ada".into(), modified: modified.into() });
@@ -138,9 +138,9 @@ fn ext_322_a_version_or_a_date_that_would_have_to_be_repaired_drops_the_page() {
     assert_eq!(c.pages[0].remote.as_ref().unwrap().version, "3.2", "a value that is fine is never changed");
 }
 
-// spec: EXT-322
+// spec: EXT-330
 #[test]
-fn ext_322_what_is_drawn_hides_nothing_hidden_characters_and_cut_lines_are_marked() {
+fn ext_330_what_is_drawn_hides_nothing_hidden_characters_and_cut_lines_are_marked() {
     let s = visible("line\tone\r\nbidi \u{202E}evil\u{202C} zero\u{200B}width \u{1b}[0m\n<html> stays", 2000);
     assert_eq!(s.text, "line\tone⟦U+000D⟧\nbidi ⟦U+202E⟧evil⟦U+202C⟧ zero⟦U+200B⟧width ⟦U+001B⟧[0m\n<html> stays");
     assert!(s.replaced && !s.cut);
@@ -151,9 +151,9 @@ fn ext_322_what_is_drawn_hides_nothing_hidden_characters_and_cut_lines_are_marke
     assert!(!plain.cut && !plain.replaced && plain.text == "nothing to hide\nhere");
 }
 
-// spec: EXT-322
+// spec: EXT-330
 #[test]
-fn ext_322_a_text_over_the_limit_is_a_broken_answer_pages_over_the_budget_keep_their_hashes_and_many_files_close_the_page() {
+fn ext_330_a_text_over_the_limit_is_a_broken_answer_pages_over_the_budget_keep_their_hashes_and_many_files_close_the_page() {
     let big = "x".repeat(MAX_REVIEW_TEXT + 1);
     let mut p = page("a.md", ReviewState::Changed);
     p.new_text = ReviewText { sha256: fake(big.as_bytes()), bytes: big.len() as u64, text: Some(big), ..ReviewText::default() };
@@ -188,9 +188,9 @@ fn ext_322_a_text_over_the_limit_is_a_broken_answer_pages_over_the_budget_keep_t
     assert!(c.pages[0].overwrite().is_none());
 }
 
-// spec: EXT-321
+// spec: EXT-329
 #[test]
-fn ext_321_the_overwrite_of_a_push_is_bounded_and_names_each_note_once_with_its_hashes() {
+fn ext_329_the_overwrite_of_a_push_is_bounded_and_names_each_note_once_with_its_hashes() {
     let one = |key: &str| SinkOverwrite { key: key.into(), version: "3.2".into(), modified: "2026-12-14T09:00:00.000Z".into(), remote_sha256: fake(b"old"), new_sha256: fake(b"new"), files: Vec::new() };
     let both = vec!["a.md".to_string(), "b.md".to_string()];
     assert!(check_overwrite(&[one("a.md"), one("b.md")], Some(both.as_slice())).is_ok());
@@ -213,9 +213,9 @@ fn ext_321_the_overwrite_of_a_push_is_bounded_and_names_each_note_once_with_its_
     assert!(check_overwrite(&many, None).is_err());
 }
 
-// spec: EXT-321
+// spec: EXT-329
 #[test]
-fn ext_321_an_old_helper_and_an_old_host_work_without_the_new_fields() {
+fn ext_329_an_old_helper_and_an_old_host_work_without_the_new_fields() {
     let p: SinkPush = serde_json::from_value(json!({"run": "r1", "sink": "push", "input": "in"})).unwrap();
     assert!(p.overwrite.is_empty(), "absent: nothing is overwritten");
     assert!(serde_json::to_value(&p).unwrap().get("overwrite").is_none(), "an empty list is not sent, so an old helper never sees the field");
@@ -226,18 +226,18 @@ fn ext_321_an_old_helper_and_an_old_host_work_without_the_new_fields() {
     assert!(r.stale.is_empty());
 }
 
-// spec: EXT-321
+// spec: EXT-329
 #[test]
-fn ext_321_the_stale_keys_of_a_result_are_cut_and_made_plain() {
+fn ext_329_the_stale_keys_of_a_result_are_cut_and_made_plain() {
     let r = SinkResult { outcome: SinkOutcome::Partly, counts: Vec::new(), summary: String::new(), lines: Vec::new(), stale: (0..MAX_STALE + 5).map(|i| format!("n{i}\n.md")).collect() };
     let c = r.cleaned();
     assert_eq!(c.stale.len(), MAX_STALE);
     assert!(c.stale.iter().all(|k| !k.contains('\n')));
 }
 
-// spec: EXT-320, XWIKI-183
+// spec: EXT-328, XWIKI-183
 #[test]
-fn ext_320_a_page_whose_text_was_left_out_of_the_answer_cannot_be_ticked_and_the_two_new_kinds_of_file_are_read() {
+fn ext_328_a_page_whose_text_was_left_out_of_the_answer_cannot_be_ticked_and_the_two_new_kinds_of_file_are_read() {
     let mut p = page("a.md", ReviewState::Refused);
     p.refusal = Some(Refusal { kind: RefusalKind::RemoteChanged, why: "w".into() });
     p.remote = Some(ReviewRemote { version: "3.2".into(), author: "ada".into(), modified: "m".into() });
@@ -251,9 +251,9 @@ fn ext_320_a_page_whose_text_was_left_out_of_the_answer_cannot_be_ticked_and_the
     }
 }
 
-// spec: EXT-320, XWIKI-183
+// spec: EXT-328, XWIKI-183
 #[test]
-fn ext_320_a_page_with_a_text_too_large_to_show_has_no_overwrite_and_a_text_of_exactly_the_limit_has() {
+fn ext_328_a_page_with_a_text_too_large_to_show_has_no_overwrite_and_a_text_of_exactly_the_limit_has() {
     let refused = |remote: ReviewText, new: ReviewText| {
         let mut p = page("a.md", ReviewState::Refused);
         p.refusal = Some(Refusal { kind: RefusalKind::RemoteChanged, why: "w".into() });
@@ -280,9 +280,9 @@ fn with_texts(key: &str, remote: &str, new: &str) -> ReviewPage {
     p
 }
 
-// spec: EXT-320
+// spec: EXT-328
 #[test]
-fn ext_320_a_text_is_measured_as_json_with_its_escapes_not_as_raw_bytes() {
+fn ext_328_a_text_is_measured_as_json_with_its_escapes_not_as_raw_bytes() {
     // `"`, a line feed and a control character: 1 + 1 + 2 + 1 + 2 + 6 + 1 bytes
     assert_eq!(review_text_json_len("a\"b\n\u{1}"), 14);
     // the break: measure `text.len()` in `review_text_json_len` and this is 6
@@ -300,9 +300,9 @@ fn ext_320_a_text_is_measured_as_json_with_its_escapes_not_as_raw_bytes() {
     assert!(reviewed(vec![p]).checked(&keys, &keys, &fake).pages.is_empty());
 }
 
-// spec: EXT-320
+// spec: EXT-328
 #[test]
-fn ext_320_the_budget_of_an_answer_counts_the_texts_as_json() {
+fn ext_328_the_budget_of_an_answer_counts_the_texts_as_json() {
     // four texts of 100 000 `"`: 100 KB raw each (400 KB in all, under the budget as raw bytes), 200 KB each as JSON (800 KB, over it)
     let q = "\"".repeat(100_000);
     let names: Vec<String> = (0..4).map(|i| format!("n{i}.md")).collect();
@@ -314,9 +314,9 @@ fn ext_320_the_budget_of_an_answer_counts_the_texts_as_json() {
     assert_eq!(omitted, [false, false, false, true]);
 }
 
-// spec: EXT-320, EXT-203
+// spec: EXT-328, EXT-203
 #[test]
-fn ext_320_many_big_pages_fit_one_line_the_later_ones_say_text_omitted_and_nothing_else_changes() {
+fn ext_328_many_big_pages_fit_one_line_the_later_ones_say_text_omitted_and_nothing_else_changes() {
     let big = "a".repeat(200 * 1024);
     let pages: Vec<ReviewPage> = (0..20).map(|i| with_texts(&format!("n{i}.md"), &big, &big)).collect();
     let before = reviewed(pages);
@@ -336,9 +336,9 @@ fn ext_320_many_big_pages_fit_one_line_the_later_ones_say_text_omitted_and_nothi
     assert_eq!(f.clone().fitted(), f, "doing it again changes nothing");
 }
 
-// spec: EXT-320
+// spec: EXT-328
 #[test]
-fn ext_320_one_page_alone_with_two_texts_at_the_limit_keeps_both_even_with_the_most_files() {
+fn ext_328_one_page_alone_with_two_texts_at_the_limit_keeps_both_even_with_the_most_files() {
     let at_the_limit = "\"".repeat(163_839);
     assert_eq!(review_text_json_len(&at_the_limit) * 2, MAX_REVIEW_ANSWER_TEXT);
     let plain = reviewed(vec![with_texts("a.md", &at_the_limit, &at_the_limit)]);
@@ -355,9 +355,9 @@ fn ext_320_one_page_alone_with_two_texts_at_the_limit_keeps_both_even_with_the_m
     assert!(json_bytes(&f) <= MAX_RESULT_BYTES);
 }
 
-// spec: EXT-320
+// spec: EXT-328
 #[test]
-fn ext_320_pages_that_cannot_fit_even_bare_are_left_off_the_end_and_the_summary_says_how_many() {
+fn ext_328_pages_that_cannot_fit_even_bare_are_left_off_the_end_and_the_summary_says_how_many() {
     let pages: Vec<ReviewPage> = (0..MAX_REVIEW_PAGES).map(|i| ReviewPage { new_text: ReviewText::default(), ..page(&format!("{i:03}{}", "k".repeat(4000)), ReviewState::Changed) }).collect();
     let before = reviewed(pages);
     assert!(json_bytes(&before) > MAX_RESULT_BYTES);
@@ -371,9 +371,9 @@ fn ext_320_pages_that_cannot_fit_even_bare_are_left_off_the_end_and_the_summary_
     assert_eq!(f.clone().fitted(), f);
 }
 
-// spec: EXT-320, EXT-322
+// spec: EXT-328, EXT-330
 #[test]
-fn ext_320_fitted_cuts_the_one_line_texts_and_never_touches_a_hash_a_version_or_a_date() {
+fn ext_328_fitted_cuts_the_one_line_texts_and_never_touches_a_hash_a_version_or_a_date() {
     let long = "é".repeat(300);
     let mut p = page("a.md", ReviewState::Refused);
     p.reference = long.clone();
@@ -391,9 +391,9 @@ fn ext_320_fitted_cuts_the_one_line_texts_and_never_touches_a_hash_a_version_or_
     assert_eq!((&q.remote_text, &q.new_text), (&p.remote_text, &p.new_text));
 }
 
-// spec: EXT-321, EXT-203
+// spec: EXT-329, EXT-203
 #[test]
-fn ext_321_the_stale_keys_are_bounded_by_their_json_bytes_whole_keys_only_and_a_long_key_is_dropped_not_cut() {
+fn ext_329_the_stale_keys_are_bounded_by_their_json_bytes_whole_keys_only_and_a_long_key_is_dropped_not_cut() {
     // the worst case: 200 keys of 500 four-byte characters are 400 KB without a bound
     let key = |i: usize| format!("{i:03}{}", "😀".repeat(497));
     let r = SinkResult { outcome: SinkOutcome::Partly, counts: Vec::new(), summary: String::new(), lines: Vec::new(), stale: (0..MAX_STALE).map(key).collect() };

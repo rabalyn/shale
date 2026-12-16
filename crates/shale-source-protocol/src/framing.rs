@@ -19,6 +19,11 @@ pub const NO_COMMON_VERSION: i64 = -32001;
 /// error of a reply inside the host and **never goes over the wire**: the host's error answer to a helper is `INTERNAL_ERROR`, and the host turns this code into `INTERNAL_ERROR`
 /// where it takes a helper's answer, so that an add-on cannot make a push look as if nothing was sent.
 pub const MESSAGE_TOO_LONG: i64 = -32002;
+/// The host's request was handed to the link's writer and the add-on stopped (or the answer's sender is gone) before an answer came, so **it is not known whether the add-on took it**
+/// (#1541, EXT-325). A request that never went to the add-on (no link, too long, still queued, refused by the host) and an error answer of the add-on itself are certain and carry
+/// other codes. Like [`MESSAGE_TOO_LONG`] it is the error of a reply inside the host and **never goes over the wire**: the host turns it into `INTERNAL_ERROR` where it takes a
+/// helper's answer, so that an add-on cannot make a failure look like a doubt, or the other way round.
+pub const ANSWER_MISSING: i64 = -32003;
 
 /// The id of a request: a number or a string, as in JSON-RPC.
 #[derive(Debug, Clone, PartialEq, Eq)]

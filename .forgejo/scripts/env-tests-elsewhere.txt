@@ -19,3 +19,5 @@ src/sandbox/curl_tests.rs::sec_060_a_confined_curl_resolves* | by hand, needs th
 src/note_blocks_tests.rs::edit_232_timing* | by hand, a timing: `cargo nextest run --release edit_232_timing --run-ignored all --no-capture`
 src/fold_ui_tests.rs::large_note_timing | by hand, a timing: `cargo test --release large_note_timing -- --ignored --nocapture`
 src/pdf/export.rs::write_previews | by hand: writes page previews as PNGs for a look, `cargo test write_previews -- --ignored`
+crates/shale-addon-forge/tests/env.rs::$name | the macro each!: its tests are in the modules forge_env and forge_gitlab_env, so the suites forge_env and (by name only, FRG-220) forge_gitlab_env run them
+crates/shale-addon-forge/tests/github_live.rs::frg_223_github_live_smoke* | by hand, needs the internet and a token of a GitHub test repository: it runs only with SHALE_FORGE_LIVE_TOKEN_FILE (FRG-223)

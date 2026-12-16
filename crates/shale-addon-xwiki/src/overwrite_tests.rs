@@ -1,4 +1,4 @@
-//! XWIKI-183, XWIKI-184, XWIKI-186, XWIKI-188, EXT-320, EXT-321 (#1414, #1179): the review of a push and the overwrite of a page the push refuses, against the pretend
+//! XWIKI-183, XWIKI-184, XWIKI-186, XWIKI-188, EXT-328, EXT-329 (#1414, #1179): the review of a push and the overwrite of a page the push refuses, against the pretend
 //! XWiki. The cases of XWIKI-189 that protect a colleague's page: a page that changes between the window and the save (its text, only a file, only its date), a merge, a
 //! lost answer, a file a colleague replaced or added, a key the helper was not asked about, a page that was not refused. Each of them writes nothing or something
 //! that can be undone, and none of them stores a page as Shale's that is not.
@@ -45,9 +45,9 @@ fn saves_sent(w: &World) -> usize {
     w.host.requests.iter().filter(|r| r.method == "POST" && r.url.contains("/bin/save/")).count()
 }
 
-// spec: EXT-320
+// spec: EXT-328
 #[test]
-fn ext_320_a_review_reads_the_page_and_writes_nothing_neither_to_the_xwiki_nor_to_a_file() {
+fn ext_328_a_review_reads_the_page_and_writes_nothing_neither_to_the_xwiki_nor_to_a_file() {
     let mut w = refused("xwiki-review-reads");
     let before = (w.put_count(), std::fs::read(w.output.join("state.json")).unwrap(), w.host.xwiki.pages["Docs.Guide"].content.clone());
     let r = reviewed(&mut w, &["Guide.md"]);
@@ -64,9 +64,9 @@ fn ext_320_a_review_reads_the_page_and_writes_nothing_neither_to_the_xwiki_nor_t
     assert!(!w.output.join("status.json").exists() || std::fs::read(w.output.join("status.json")).is_ok(), "no status of a review is taken: the host does not take it");
 }
 
-// spec: EXT-320, EXT-322
+// spec: EXT-328, EXT-330
 #[test]
-fn ext_322_a_review_asks_only_about_the_notes_it_was_asked_and_a_key_that_is_no_page_is_no_answer() {
+fn ext_330_a_review_asks_only_about_the_notes_it_was_asked_and_a_key_that_is_no_page_is_no_answer() {
     let mut w = world("xwiki-review-asked");
     w.host.note("A.md", &text_doc("A", "a"));
     w.host.note("Private.md", &text_doc("Private", "secret"));
@@ -167,9 +167,9 @@ fn xwiki_183_a_lost_answer_during_an_overwrite_is_read_back_and_the_form_is_neve
     assert_eq!(w.state().pages["Docs.Guide.WebHome"].version, w.host.xwiki.pages["Docs.Guide"].version());
 }
 
-// spec: XWIKI-183, EXT-321
+// spec: XWIKI-183, EXT-329
 #[test]
-fn ext_321_a_page_that_was_not_refused_is_never_overwritten_and_a_key_of_another_page_or_wrong_hashes_overwrite_nothing() {
+fn ext_329_a_page_that_was_not_refused_is_never_overwritten_and_a_key_of_another_page_or_wrong_hashes_overwrite_nothing() {
     // not refused: the page is as Shale left it; the entry changes nothing about how it is written (a plain update, no guarded save, no words of an overwrite)
     let mut w = world("xwiki-overwrite-notrefused");
     w.host.note("Guide.md", &text_doc("Guide", "First"));
@@ -279,7 +279,7 @@ fn xwiki_183_a_file_a_colleague_replaced_is_overwritten_only_by_the_seen_version
     assert_eq!(w.host.xwiki.pages["Docs.Guide"].attachments["pic.png"].bytes, b"PNG-BYTES");
 }
 
-// spec: XWIKI-183, EXT-322
+// spec: XWIKI-183, EXT-330
 #[test]
 fn xwiki_183_only_the_attachment_changed_after_the_window_is_found_too() {
     let mut w = refused_with_files("xwiki-overwrite-only-file");
@@ -293,7 +293,7 @@ fn xwiki_183_only_the_attachment_changed_after_the_window_is_found_too() {
     assert_eq!(r.stale, ["Guide.md"], "{r:?}");
 }
 
-// spec: XWIKI-183, EXT-321
+// spec: XWIKI-183, EXT-329
 #[test]
 fn xwiki_183_a_file_to_send_that_was_not_shown_or_shown_without_its_hash_or_changed_here_since_stops_the_page() {
     // a file whose local content changed (Shale's own copy is on the server in the version that was sent) is shown as changed, and passes as shown
@@ -325,7 +325,7 @@ fn xwiki_183_a_file_to_send_that_was_not_shown_or_shown_without_its_hash_or_chan
     assert_eq!(w.host.xwiki.pages["Docs.Guide"].attachments["pic.png"].bytes, b"NEW");
 }
 
-// spec: XWIKI-183, EXT-320
+// spec: XWIKI-183, EXT-328
 #[test]
 fn xwiki_183_a_text_over_the_limit_is_not_overwritten_even_by_a_confirmation_made_by_hand_and_exactly_the_limit_is() {
     use shale_source_protocol::MAX_REVIEW_TEXT;
@@ -349,7 +349,7 @@ fn xwiki_183_a_text_over_the_limit_is_not_overwritten_even_by_a_confirmation_mad
     assert!(r.lines.iter().any(|l| l.text.contains("too large to be shown")), "{:?}", r.lines);
 }
 
-// spec: XWIKI-183, EXT-320
+// spec: XWIKI-183, EXT-328
 #[test]
 fn xwiki_183_a_text_that_is_small_raw_but_too_large_as_json_is_too_large_in_the_review_and_in_the_tick_alike() {
     use shale_source_protocol::MAX_REVIEW_TEXT;

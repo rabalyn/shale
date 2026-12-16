@@ -89,7 +89,7 @@ pub struct Outcome {
     /// how many times the state file was written, and how many pages were done since the last time
     pub state_writes: usize,
     pub unsaved: usize,
-    /// pages whose confirmed overwrite was **not** written because the page is no longer what was shown (XWIKI-183, EXT-321): the note's key and why
+    /// pages whose confirmed overwrite was **not** written because the page is no longer what was shown (XWIKI-183, EXT-329): the note's key and why
     pub stale: Vec<(String, String)>,
     /// pages that were overwritten on purpose (XWIKI-188): the note's key and the words that name the version holding the old text
     pub overwritten: Vec<(String, String)>,
@@ -176,7 +176,7 @@ pub struct Run<'a> {
     pub only: Option<&'a HashSet<String>>,
     /// the notes the host says lie outside every home folder (XWIKI-159, EXT-156): key and hash, never in the plan
     pub outside: &'a [SinkOutside],
-    /// the pages the person confirmed to overwrite, as they were shown (EXT-321, XWIKI-183): only a page the decision refuses and that is named here is written
+    /// the pages the person confirmed to overwrite, as they were shown (EXT-329, XWIKI-183): only a page the decision refuses and that is named here is written
     pub overwrite: &'a [SinkOverwrite],
     /// the files a note still shows that the host holds back because a private note links them (XWIKI-191, EXT-200): never deleted, whatever the page names
     pub held: &'a [SinkHeld],

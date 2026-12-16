@@ -17,7 +17,7 @@ use serde_json::{json, Value};
 use shale_source_protocol::{FieldKind, RowAction, SchemaField};
 
 /// What a row says while its sync waits for another run of the add-on to end (EXT-412).
-const WAITING_HINT: &str = "Waiting for another sync of this add-on to end";
+const WAITING_HINT: &str = "Waiting for this add-on to finish something else";
 
 /// What the person did.
 #[derive(Clone, Debug, PartialEq, Eq)]

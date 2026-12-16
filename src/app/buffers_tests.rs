@@ -185,7 +185,8 @@ fn data_011_a_text_buffer_that_cannot_be_encoded_is_rescued_at_exit_as_utf8_and_
     app.text_tabs.get_mut(Path::new("T.txt")).unwrap().doc.as_mut().unwrap().dirty = true;
     app.text_tabs.get_mut(Path::new("E.txt")).unwrap().doc.as_mut().unwrap().text = "café!\n".into();
     app.text_tabs.get_mut(Path::new("E.txt")).unwrap().doc.as_mut().unwrap().dirty = true;
-    let saved = app.rescue_unsaved();
+    let (saved, unkept) = app.rescue_unsaved();
+    assert!(unkept.is_empty(), "{unkept:?}");
     assert_eq!(saved.len(), 2, "{saved:?}");
     let by_name = |name: &str| std::fs::read(saved.iter().find(|p| p.file_name().is_some_and(|n| n == name)).unwrap_or_else(|| panic!("{name} was not rescued: {saved:?}"))).unwrap();
     assert_eq!(by_name("T.txt"), "café Ł\r\nx\r\n".as_bytes(), "what the set cannot hold is rescued as UTF-8, with its line ends");
@@ -332,5 +333,5 @@ fn data_011_a_drawing_that_cannot_be_turned_into_bytes_is_reported_at_exit_and_t
     let (items, problems) = app.buffers_to_rescue();
     assert_eq!(items.len(), 1, "the text file is rescued: {:?}", items.iter().map(|i| &i.0).collect::<Vec<_>>());
     assert_eq!(problems.len(), 1, "{problems:?}");
-    assert!(problems[0].contains("D.excalidraw") && problems[0].contains("could not rescue"), "{problems:?}");
+    assert!(problems[0].1.contains("D.excalidraw") && problems[0].1.contains("could not rescue"), "{problems:?}");
 }

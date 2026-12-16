@@ -81,7 +81,7 @@ pub struct Push {
     /// A push of only some notes (EXT-151): the keys of the plan's note entries to write. None is the full push. The plan is the whole one and
     /// `sink/open` serves only these notes and what they show.
     pub only: Option<Vec<String>>,
-    /// The pages the person confirmed to overwrite, as a review showed them (EXT-321, XWIKI-183). Sent only to a helper that lists `sink-review`; for any
+    /// The pages the person confirmed to overwrite, as a review showed them (EXT-329, XWIKI-183). Sent only to a helper that lists `sink-review`; for any
     /// other the run is not started, so nothing is overwritten and nothing is silently left out.
     pub overwrite: Vec<shale_source_protocol::SinkOverwrite>,
     /// What the plan said of the notes it did not send or sent plainly (`choose::Built::warnings`, EXT-159), as lines of the result. The window sets it, because it has no other
@@ -116,7 +116,7 @@ pub(super) fn vault_name(vault: &Path) -> String {
     vault.file_name().map(|n| n.to_string_lossy().into_owned()).filter(|n| !n.is_empty()).unwrap_or_else(|| "Vault".to_string())
 }
 
-pub(super) fn host_for(addon: &str, services: Arc<dyn ServiceHandler>, net: Arc<NetService>) -> Config {
+pub(crate) fn host_for(addon: &str, services: Arc<dyn ServiceHandler>, net: Arc<NetService>) -> Config {
     let mut config = Config::new(addon, Arc::new(|| {}));
     // a big answer (a page of 1 MB) is kept by the host and read with `http/read` (EXT-110, EXT-134)
     config.features = vec![feature::SINKS.to_string(), feature::SINK_HELD_BACK.to_string(), feature::SINK_REVIEW.to_string(), feature::HTTP_READ.to_string()];
@@ -339,6 +339,8 @@ pub fn push(launcher: Box<dyn Launcher>, mut job: Push, cancel: &Cancel, progres
     let state_file = writeback::state_path(&job.vault, &job.addon, &job.decl.id);
     // the helper never writes in the vault: the host looks at the state first and sets a damaged one aside (#1394)
     let state_note = writeback::settle_state(&state_file)?;
+    // the bytes the run is given: the state of the run replaces the file only if it still holds them (#1433)
+    let given = writeback::given_state(&state_file);
     let params = SinkPush {
         run: job.run.clone(),
         sink: job.decl.id.clone(),
@@ -363,7 +365,7 @@ pub fn push(launcher: Box<dyn Launcher>, mut job: Push, cancel: &Cancel, progres
         let host = Host::new(host_for(&job.addon, routes(&job.run, &spool), net), launcher).map_err(|e| format!("the add-on could not be started ({e})"))?;
         match started(&host, cancel) {
             Err(why) => (failed(why.clone(), if why == "cancelled" { SinkOutcome::Partly } else { SinkOutcome::Failed }), why == "cancelled", None),
-            // EXT-321: a helper without the review is never sent an overwrite, and nothing is silently left out
+            // EXT-329: a helper without the review is never sent an overwrite, and nothing is silently left out
             Ok(()) if !params.overwrite.is_empty() && !host.negotiated().is_some_and(|n| n.has(feature::SINK_REVIEW)) => {
                 (failed("this add-on does not give a review, so it cannot overwrite a page: nothing was written; update the add-on and Shale together", SinkOutcome::Failed), false, None)
             }
@@ -376,7 +378,7 @@ pub fn push(launcher: Box<dyn Launcher>, mut job: Push, cancel: &Cancel, progres
         // (the helper is ended here, with the host)
     };
     let mut result = outcome.cleaned();
-    let taken = writeback::take(&output, &Scope { vault: &job.vault, addon: &job.addon, sink: &job.decl.id, keys: &keys, left_out: &left_notes, only: job.only.as_deref(), secret_fields: &job.decl.secret_fields() });
+    let taken = writeback::take(&output, &Scope { vault: &job.vault, addon: &job.addon, sink: &job.decl.id, keys: &keys, left_out: &left_notes, only: job.only.as_deref(), secret_fields: &job.decl.secret_fields(), given: given.as_deref() });
     if let Some(why) = no_result.filter(|_| !job.dry_run && job.mode == SinkMode::Push) {
         say_no_result(&mut result, &why, &taken);
     }

@@ -28,6 +28,11 @@ fn with_props(text: String, props: Option<&(Plan, Vec<Decision>)>) -> (String, i
     (merged, shift)
 }
 
+/// What the window says when the target note was there when it opened and is gone now (TPL-098).
+fn note_gone(shown: &str) -> String {
+    format!("“{shown}” is no longer there (it was moved or deleted), so nothing was written and no note was made. Your text is still in this window")
+}
+
 impl ShaleApp {
     /// The keys of the capture templates of the open vault (TPL-031).
     fn capture_keys(&self) -> Keys {
@@ -51,7 +56,7 @@ impl ShaleApp {
             });
             return;
         }
-        self.modal = Some(Modal::CaptureMenu(Box::new(Menu::new(keys))));
+        self.open_modal(Modal::CaptureMenu(Box::new(Menu::new(keys))));
     }
 
     /// The menu, one frame; false: close it.
@@ -93,20 +98,38 @@ impl ShaleApp {
     }
 
     fn capture_start(&mut self, template: Template, text: Option<String>) -> Result<(), String> {
+        // a capture handed in from outside (`shale capture`) does not replace a dialog that holds something: it is refused before anything is recorded (#1519)
+        if let Some(why) = self.capture_refusal() {
+            return Err(why);
+        }
         let goal = target::parse(&template).map_err(|why| format!("The capture template “{}” cannot be used: {why}", template.name))?;
+        // the capture belongs to this vault: moves are recorded from now on, and the answers never go into another vault (TPL-098)
+        let root = self.vault.as_ref().ok_or("No vault is open")?.root.clone();
+        self.capture_follow.begin(root);
         let new_note_in = (goal == Goal::NewNote).then(|| template.folder.as_deref().map(PathBuf::from).unwrap_or_default());
         let mode = if new_note_in.is_some() { Mode::NewNote } else { Mode::Capture };
+        let handed = text.clone();
         let selection = text.unwrap_or_else(|| self.capture_selection());
         let note = self.current_path();
         let ctx = self.template_context(&template, mode, selection, note.as_deref());
         // the folder rule is not applied: a capture makes its note from its own template (TPL-042)
-        self.start_template(Flow::new(template, Target::Capture { new_note_in }, ctx));
+        self.start_template(Flow::new(template, Target::Capture { new_note_in }, ctx).handed_in(handed.as_deref()));
         Ok(())
     }
 
     /// The questions are answered: the capture window shows the text (TPL-035).
     pub(super) fn capture_prompted(&mut self, flow: Flow) {
+        if !self.vault.as_ref().is_some_and(|v| self.capture_follow.is_for(&v.root)) {
+            self.capture_follow.end();
+            return self.toast("The vault was changed while the capture was asked, so it was dropped and nothing was written");
+        }
+        // the target is looked up now: the moves that the window follows are those after this point
+        self.capture_follow.restart();
+        let back = self.capture_here();
         let made = flow.expand();
+        let given = flow.gave_text();
+        // a text handed in to a template that asks nothing itself: while the keys below are asked it is only in that box (#1509)
+        let handed = (given && self.palette.flow.is_none()).then(|| flow.ctx.selection.clone());
         let goal = match target::parse(&flow.template) {
             Ok(g) => g,
             Err(why) => return self.toast(format!("The capture template “{}” cannot be used: {why}", flow.template.name)),
@@ -115,11 +138,13 @@ impl ShaleApp {
             (Goal::NewNote, Target::Capture { new_note_in }) => Dest::NewNote { folder: new_note_in.clone().unwrap_or_default(), name: made.file_name.clone(), prefix: !flow.template.own_filename },
             (Goal::Heading { file, heading, prepend }, _) => {
                 let path: Vec<String> = target::path_parts(&heading).into_iter().map(|p| target::one_line(&flow.pattern(p))).filter(|p| !p.is_empty()).collect();
-                Dest::Note { rel: self.capture_note(&flow.pattern(&file), flow.template.folder.as_deref()), spot: Spot::Heading { path, prepend } }
+                let rel = self.capture_note(&flow.pattern(&file), flow.template.folder.as_deref());
+                Dest::Note { existed: self.capture_exists(&rel), rel, spot: Spot::Heading { path, prepend } }
             }
             (Goal::Journal { file, date_heading }, _) => {
                 let heading = target::one_line(&flow.pattern(&format!("{{{{date:{date_heading}}}}}")));
-                Dest::Note { rel: self.capture_note(&flow.pattern(&file), flow.template.folder.as_deref()), spot: Spot::Journal { heading } }
+                let rel = self.capture_note(&flow.pattern(&file), flow.template.folder.as_deref());
+                Dest::Note { existed: self.capture_exists(&rel), rel, spot: Spot::Journal { heading } }
             }
             (Goal::NewNote, _) => return,
         };
@@ -128,19 +153,22 @@ impl ShaleApp {
             // a new note: the window shows only the body, the front matter is kept aside and written in front of it unchanged (TPL-093)
             let (front, body) = merge::split(&made.text);
             let (front, body, cursor) = (front.to_string(), body.to_string(), made.cursor.saturating_sub(front.len()));
-            return self.capture_window(name, dest, body, cursor, None, front);
+            return self.capture_window(name, dest, (body, cursor, given), None, front, back);
         };
         // a capture into a note merges the template's properties into the note's; the window shows only the body (TPL-092)
         let (front, body) = merge::split(&made.text);
         if front.is_empty() {
-            return self.capture_window(name, dest, made.text, made.cursor, None, String::new());
+            return self.capture_window(name, dest, (made.text, made.cursor, given), None, String::new(), back);
         }
         let note = self.capture_target_text(rel);
         let plan = merge::plan(&note, front, &self.merge_owned());
         let (body, cursor) = (body.to_string(), made.cursor.saturating_sub(front.len()));
         let title = tr_args("tpl-merge-title-capture", &[("template", name.as_str())]);
         let (questions, summary) = (plan.questions(), plan.summary());
-        self.ask_differing_keys(title, questions, summary, Box::new(move |app, decisions| app.capture_window(name, dest, body, cursor, Some((plan, decisions)), String::new())));
+        self.ask_differing_keys(title, questions, summary, Box::new(move |app, decisions| app.capture_window(name, dest, (body, cursor, given), Some((plan, decisions)), String::new(), back)));
+        if let Some(text) = handed.filter(|_| self.palette.is_open()) {
+            self.palette.carry(text);
+        }
     }
 
     /// The text of the target note as it is now: the buffer of an open note, else the file; empty for a note that is not there yet.
@@ -152,15 +180,22 @@ impl ShaleApp {
         abs.and_then(|a| crate::vault::read_note_file(&a).ok()).map(|(text, _)| text).unwrap_or_default()
     }
 
-    /// Open the capture window with `text` (its cursor at the byte `cursor`), the merge of the properties that Done writes with it, and the
-    /// `front` matter of a new note, which the window does not show and Done writes in front of the text (TPL-093).
-    fn capture_window(&mut self, name: String, dest: Dest, text: String, cursor: usize, props: Option<(Plan, Vec<Decision>)>, front: String) {
+    /// Was the note `rel` there: in a buffer, in the index or on disk (TPL-098)?
+    fn capture_exists(&self, rel: &Path) -> bool {
+        self.notes.contains_key(rel) || self.vault.as_ref().is_some_and(|v| v.file(rel).is_some() || v.abs(rel).exists())
+    }
+
+    /// Open the capture window with `text` and its cursor at the byte of the triple `body` (text, cursor, and whether the text was given by the answers or handed in, #1509), the merge of the properties that Done writes with it, the
+    /// `front` matter of a new note, which the window does not show and Done writes in front of the text (TPL-093), and the way `back`
+    /// (both taken when the questions were answered; the window follows the moves after that, TPL-098).
+    fn capture_window(&mut self, name: String, dest: Dest, body: (String, usize, bool), props: Option<(Plan, Vec<Decision>)>, front: String, back: Back) {
+        let (text, cursor, given) = body;
         let at = crate::markdown::byte_to_char(&text, cursor);
-        let back = self.capture_here();
         let mut window = Window::new(name, dest, text, at, back);
         window.props = props;
         window.front = front;
-        self.modal = Some(Modal::Capture(Box::new(window)));
+        window.set_given(given);
+        self.open_modal(Modal::Capture(Box::new(window)));
     }
 
     /// The note an expanded `file` pattern names: the one of the vault when it is there (by name or by path), else where it is made.
@@ -172,7 +207,9 @@ impl ShaleApp {
 
     /// The capture window, one frame; false: close it. Done writes and goes back; Cancel goes back and writes nothing (TPL-035).
     pub(crate) fn capture_dialog(&mut self, ctx: &egui::Context, w: &mut Window) -> bool {
-        match w.show(ctx, Setup::of(self.vault.as_ref(), &self.cfg, &self.vdata.settings)) {
+        // a move since the last frame: the window shows and writes to the new place (TPL-098)
+        w.follow(self.capture_follow.moves());
+        let keep = match w.show(ctx, Setup::of(self.vault.as_ref(), &self.cfg, &self.vdata.settings)) {
             crate::templates::capture::Outcome::Open => true,
             crate::templates::capture::Outcome::Cancel => {
                 self.capture_return(&w.back, None);
@@ -188,29 +225,44 @@ impl ShaleApp {
                     true
                 }
             },
+        };
+        if !keep {
+            self.capture_follow.end();
         }
+        keep
+    }
+
+    /// Before the write: a move of the source folders that ended and is not followed yet is taken in (it gives the paths its moves recorded), then the
+    /// window follows every move it has not seen (TPL-098). The lock is let go again: the writes take it themselves.
+    fn capture_settle(&mut self, w: &mut Window) -> Result<(), String> {
+        let held = self.hold_sync_tree_following().ok_or("The sync is still changing files in the vault; try again in a moment")?;
+        drop(held);
+        w.follow(self.capture_follow.moves());
+        Ok(())
     }
 
     /// Write the text of the window to its target (TPL-036). An error is why nothing was written: the window stays and keeps the text.
-    fn capture_write(&mut self, w: &Window) -> Result<Moved, String> {
+    fn capture_write(&mut self, w: &mut Window) -> Result<Moved, String> {
         if w.text.trim().is_empty() {
             self.toast("Nothing to capture");
             return Ok(None);
         }
+        self.capture_settle(w)?;
         match &w.dest {
             Dest::NewNote { folder, name, prefix } => {
                 let rel = self.make_note_as(folder, name, Some(&format!("{}{}", w.front, w.text)), *prefix).ok_or("The note could not be made")?;
                 self.toast(format!("Captured into the new note “{}”", crate::vault::rel_to_string(&rel)));
                 Ok(None)
             }
-            Dest::Note { rel, spot } => self.capture_into(rel, spot, &w.text, w.props.as_ref()),
+            Dest::Note { rel, spot, existed } => self.capture_into(rel, spot, *existed, &w.text, w.props.as_ref()),
         }
     }
 
     /// The text into the note `rel` at `spot`: a note that is open gets it in its buffer as one undo step; one that is not open is
-    /// read again, edited and written atomically, and the index is told; a note that is not there is made.
+    /// read again, edited and written atomically, and the index is told. A note that was not there when the window opened (`existed` false) is made;
+    /// one that was there and is gone now is not made again: it is an error that says so, and the text stays in the window (TPL-098).
     /// The merge `props` of the template's properties is done in the same change as the text (TPL-092).
-    fn capture_into(&mut self, rel: &Path, spot: &Spot, text: &str, props: Option<&(Plan, Vec<Decision>)>) -> Result<Moved, String> {
+    fn capture_into(&mut self, rel: &Path, spot: &Spot, existed: bool, text: &str, props: Option<&(Plan, Vec<Decision>)>) -> Result<Moved, String> {
         let shown = crate::vault::rel_to_string(rel);
         let mut moved: Moved = None;
         let mut edit = |t: &str| {
@@ -225,6 +277,11 @@ impl ShaleApp {
         match open {
             Some((true, _)) => return Err(format!("“{shown}” could not be read, so it is not changed")),
             Some((false, current)) => {
+                // the buffer is there but the file is gone: saving it would make the note again
+                let abs = self.vault.as_ref().ok_or("No vault is open")?.abs(rel);
+                if existed && matches!(std::fs::metadata(&abs), Err(e) if e.kind() == std::io::ErrorKind::NotFound) {
+                    return Err(note_gone(&shown));
+                }
                 self.try_edit_note_text(rel, &current, &mut edit)?;
                 // the edit did not run: the note changed or could not be edited, so nothing was captured
                 if moved.is_none() {
@@ -237,8 +294,9 @@ impl ShaleApp {
                 match crate::fsutil::read_to_string(&abs) {
                     Ok(_) => {
                         let v = self.vault.as_mut().ok_or("No vault is open")?;
-                        v.edit_note(rel, edit).map_err(|e| format!("Could not change “{shown}”: {e}"))?;
+                        v.edit_note(rel, edit).map_err(|e| if e.kind() == std::io::ErrorKind::NotFound { note_gone(&shown) } else { format!("Could not change “{shown}”: {e}") })?;
                     }
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound && existed => return Err(note_gone(&shown)),
                     Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                         let planned = with_props(capture::insert(None, spot, text).text, props).0;
                         let v = self.vault.as_mut().ok_or("No vault is open")?;

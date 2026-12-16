@@ -739,6 +739,11 @@ pub enum ChatUpdate {
     /// and no kept message leaves the file for it. A refusal in it returns its text only when the window still holds that message as given to an earlier connection;
     /// else the text is already in its box, or waits (CHAT-565, CHAT-575). Nothing else is ever wrapped.
     Earlier(Box<ChatUpdate>),
+    /// A message, an edit or a file was handed to the add-on and the add-on stopped **before it answered** (#1541, EXT-325): it is not known whether it took it, and the SDK may
+    /// have stored a message already, which then goes out after the restart. The inside is the failure (`NotSent`, `NotSentIn`, `EditNotSent` or `FileNotSent`) that a refusal
+    /// would have been; the window puts the text back into its box as for a refusal but keeps the entry as "may have been sent" and says so, never "not sent". From an older
+    /// connection it comes as `Earlier(Unanswered(..))`. Nothing else is ever wrapped.
+    Unanswered(Box<ChatUpdate>),
     /// The connection to the account's add-on is over (it stopped or was started again, #1532, EXT-308), and a new one follows with a new number. What the window handed
     /// over to the source is in doubt, except the newest `held_messages` messages and edits and `held_files` files, which the source still holds and gives to the next
     /// connection: the window freezes the others (as when the source is replaced, CHAT-565) and counts only the held ones as unconfirmed. Told once for each connection that
@@ -791,6 +796,7 @@ impl std::fmt::Debug for ChatUpdate {
             ChatUpdate::DeleteFailed { room, item, why } => f.debug_struct("DeleteFailed").field("room", room).field("item", item).field("why", why).finish(),
             ChatUpdate::Error(e) => f.debug_tuple("Error").field(e).finish(),
             ChatUpdate::Earlier(u) => f.debug_tuple("Earlier").field(u).finish(),
+            ChatUpdate::Unanswered(u) => f.debug_tuple("Unanswered").field(u).finish(),
             ChatUpdate::ConnectionOver { held_messages, held_files } => f.debug_struct("ConnectionOver").field("held_messages", held_messages).field("held_files", held_files).finish(),
         }
     }

@@ -50,7 +50,7 @@ Shale shows the TeX and not the picture: the editor's preview, the [[Reading vie
 
 **A formula as a figure**: give the embed a figure label, `![[… formula 1.svg|Caption]]{#fig:formula}`, and the exports print it as a numbered figure with its caption ("Figure 3: Caption"). It is in the list of figures with its page, and `@fig:formula` finds it. Without a label it stays plain display math.
 
-**Changing one**: put the cursor on its embed and open the builder. Insert as SVG **rewrites that file in place**, under the same name, so every note that embeds it shows the new formula; no second embed is written. Insert as LaTeX there replaces the embed with `$…$` and leaves the file.
+**Changing one**: put the cursor on its embed and open the builder. Insert as SVG **rewrites that file in place**, under the same name, so every note that embeds it shows the new formula; no second embed is written. Insert as LaTeX there replaces the embed with `$…$` and leaves the file. If another program changed the picture, or it was deleted, while the builder was open, nothing is written: the formula you typed stays in the dialog and the message says to copy it, close the window and open the picture again.
 
 An SVG that Shale did not make (a drawing, a logo, a formula from another program) is an ordinary image: the builder does not open it and nothing in this note applies to it.
 

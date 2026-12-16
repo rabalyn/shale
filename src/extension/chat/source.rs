@@ -13,11 +13,13 @@ use super::map::{chat_cmd, event_item, failure, host_pagination, host_timeline, 
 use super::session;
 use super::timeline::HostTimeline;
 use crate::chat::trust::{Recover, TrustCmd, TrustUpdate};
+use crate::chat::undelivered::Fate;
 use crate::chat::{AccountInfo, ChatAccountEntry, ChatCommand, ChatSource, ChatUpdate, MediaKey, Pagination, RoomDiff, SendPolicy, SyncState, TimelineId, Waker};
 use crate::extension::host::{Pending, Status};
 use crate::extension::services::spool::Spool;
 use serde::Serialize;
 use serde_json::Value;
+use shale_source_protocol::framing::ANSWER_MISSING;
 use shale_source_protocol::validate::Validate;
 use shale_source_protocol::{
     AccountClose, AccountOpen, BlobHandle, ChatArchiveCatchUp, ChatArchiveEvents, ChatArchiveRefresh, ChatClose, ChatCommandParams, ChatFetchMedia, ChatMediaBlob, ChatNotice, ChatOpen, ChatPaginate, ChatSupport, ChatTimelineState,
@@ -201,14 +203,23 @@ impl ProtocolChatSource {
         }
     }
 
-    /// What the window hears when a request could not be sent or was not answered with a result.
+    /// What the window hears when a request could not be sent or was refused with an error: it is certain that the add-on did not do it.
     fn refused(&mut self, what: &What, why: &str) {
+        self.failed(what, why, Fate::Refused);
+    }
+
+    /// What the window hears when a request failed: `fate` says whether it is certain that the add-on did not do it (`Refused`) or the add-on stopped before it answered
+    /// (`Unanswered`, #1541, EXT-325: the code `ANSWER_MISSING` of the host, never one an add-on sends).
+    fn failed(&mut self, what: &What, why: &str, fate: Fate) {
         match what {
             What::Command(cmd, number) => {
                 let failed = failure(cmd, why);
-                // (a message, edit or file of a connection that is over: its text is found by the entry that was frozen with it, #1532; any other failure is told bare)
+                let outcome = is_outcome(&failed);
+                // (only the outcome of a message, an edit or a file is wrapped: in doubt as `Unanswered`, and from a connection that is over as `Earlier`, so that the entry that was
+                // frozen with it is the one that is found, #1532; any other failure is told bare)
+                let told = if outcome && fate == Fate::Unanswered { ChatUpdate::Unanswered(Box::new(failed)) } else { failed };
                 let own = *number == self.connection && self.connection_live;
-                self.out.push(if own || !is_outcome(&failed) { failed } else { ChatUpdate::Earlier(Box::new(failed)) });
+                self.out.push(if own || !outcome { told } else { ChatUpdate::Earlier(Box::new(told)) });
                 // the add-on does not read the file of a refused or lost upload any more: its blob goes (only the one of this connection, a new upload of the same name stays)
                 if let ChatCommand::SendFile { room, file } = cmd {
                     self.drop_upload(room, &file.name, *number);
@@ -428,7 +439,7 @@ impl ProtocolChatSource {
     fn answer(&mut self, flight: Flight, result: Result<Value, shale_source_protocol::framing::RpcError>) {
         let value = match result {
             Ok(v) => v,
-            Err(e) => return self.refused(&flight.what, &e.message),
+            Err(e) => return self.failed(&flight.what, &e.message, if e.code == ANSWER_MISSING { Fate::Unanswered } else { Fate::Refused }),
         };
         match flight.what {
             What::OpenAccount => self.opened_now(),

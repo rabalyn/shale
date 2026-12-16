@@ -1,6 +1,6 @@
-//! The review before a push (#1414, #1179, EXT-320 to EXT-323): `sink/review` asks the helper, read-only, what a push of some notes would do to
+//! The review before a push (#1414, #1179, EXT-328 to EXT-331): `sink/review` asks the helper, read-only, what a push of some notes would do to
 //! each page, and gives the person the text on the server and the text the push would write, so a window can show them before anything is
-//! written. The push then carries what was seen (`overwrite`, EXT-321). Nothing here is XWiki's: any sink may answer a review. Belongs to the
+//! written. The push then carries what was seen (`overwrite`, EXT-329). Nothing here is XWiki's: any sink may answer a review. Belongs to the
 //! protocol feature `sink-review` ([`super::feature::SINK_REVIEW`]) and the manifest's `review = true`.
 //!
 //! Every text of an answer is the add-on's (`remote_text`): [`SinkReviewed::checked`] bounds and checks it, [`visible`] is how the host draws it (nothing is hidden).
@@ -11,30 +11,30 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashSet;
 
-/// The most pages (notes) one review asks about and answers for (EXT-320, XWIKI-180).
+/// The most pages (notes) one review asks about and answers for (EXT-328, XWIKI-180).
 pub const MAX_REVIEW_PAGES: usize = 200;
-/// The most bytes of one text a review carries (raw, before it is written as JSON); a longer text is not sent, the page says `too_large` (EXT-320).
+/// The most bytes of one text a review carries (raw, before it is written as JSON); a longer text is not sent, the page says `too_large` (EXT-328).
 pub const MAX_REVIEW_TEXT: usize = 256 * 1024;
 /// The most bytes of one text as JSON (with its quotes and escapes, [`review_text_json_len`]): a text over it is `too_large` too, although its raw size is within
-/// [`MAX_REVIEW_TEXT`]. Two of them are [`MAX_REVIEW_ANSWER_TEXT`], so the two texts of one page always fit one answer (EXT-320, EXT-203).
+/// [`MAX_REVIEW_TEXT`]. Two of them are [`MAX_REVIEW_ANSWER_TEXT`], so the two texts of one page always fit one answer (EXT-328, EXT-203).
 pub const MAX_REVIEW_TEXT_JSON: usize = 320 * 1024;
-/// The most bytes of text one answer carries in all, each text counted as JSON (EXT-320, G): pages after that come with their hashes and `text_omitted`. It is twice
+/// The most bytes of text one answer carries in all, each text counted as JSON (EXT-328, G): pages after that come with their hashes and `text_omitted`. It is twice
 /// [`MAX_REVIEW_TEXT_JSON`], so a review of one page alone always carries both its texts; texts and the rest of the answer (at most [`MAX_RESULT_BYTES`], 768 KiB) leave
 /// 128 KiB for everything else, which [`SinkReviewed::fitted`] keeps (a line is one JSON message of at most 1 MiB, EXT-201).
 pub const MAX_REVIEW_ANSWER_TEXT: usize = 2 * MAX_REVIEW_TEXT_JSON;
-/// The most file changes named for one page; a page with more cannot be overwritten in the window (EXT-320, EXT-321).
+/// The most file changes named for one page; a page with more cannot be overwritten in the window (EXT-328, EXT-329).
 pub const MAX_REVIEW_FILES: usize = 50;
-/// The most pages a push may be told to overwrite (EXT-321).
+/// The most pages a push may be told to overwrite (EXT-329).
 pub const MAX_OVERWRITE: usize = 200;
-/// The most keys of `stale` in a result (EXT-321).
+/// The most keys of `stale` in a result (EXT-329).
 pub const MAX_STALE: usize = 200;
-/// The longest one-line text of an answer, in characters (EXT-322).
+/// The longest one-line text of an answer, in characters (EXT-330).
 pub const MAX_REVIEW_LINE: usize = 200;
-/// The longest line of a text as it is drawn, in characters (EXT-322, F); the hash covers the whole text.
+/// The longest line of a text as it is drawn, in characters (EXT-330, F); the hash covers the whole text.
 pub const MAX_REVIEW_DRAWN_LINE: usize = 2000;
 
 open_enum! {
-    /// What a push would do to the page of a note (EXT-320).
+    /// What a push would do to the page of a note (EXT-328).
     ReviewState {
         /// There is no page yet; the push would make it.
         New = "new",
@@ -42,13 +42,13 @@ open_enum! {
         Changed = "changed",
         /// The page is what the push would write.
         Same = "same",
-        /// The push would refuse the page; `refusal` says why, and it can be overwritten only through the confirmation of EXT-321.
+        /// The push would refuse the page; `refusal` says why, and it can be overwritten only through the confirmation of EXT-329.
         Refused = "refused",
     }
 }
 
 open_enum! {
-    /// Why a push refuses a page (EXT-320).
+    /// Why a push refuses a page (EXT-328).
     RefusalKind {
         /// It was changed on the target since the last push.
         RemoteChanged = "remote_changed",
@@ -60,7 +60,7 @@ open_enum! {
 }
 
 open_enum! {
-    /// What is the matter with a file of a page (EXT-320).
+    /// What is the matter with a file of a page (EXT-328).
     FileChange {
         /// Somebody replaced a file the sink had sent; a push of the page overwrites it only with the page's tick.
         Replaced = "replaced",
@@ -77,8 +77,8 @@ open_enum! {
     }
 }
 
-/// The params of `sink/review` (EXT-320): those of `sink/push` without `dry_run` and `mode`. `only` names the notes whose pages are asked about, at
-/// most [`MAX_REVIEW_PAGES`]; the plan is the review's own and is **exactly what a push with the current ticks would send** (EXT-323).
+/// The params of `sink/review` (EXT-328): those of `sink/push` without `dry_run` and `mode`. `only` names the notes whose pages are asked about, at
+/// most [`MAX_REVIEW_PAGES`]; the plan is the review's own and is **exactly what a push with the current ticks would send** (EXT-331).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SinkReview {
     pub run: String,
@@ -131,7 +131,7 @@ impl Validate for SinkReview {
     }
 }
 
-/// One text of a page: its hash always, its bytes only when it is small enough to show and within the answer's budget (EXT-320).
+/// One text of a page: its hash always, its bytes only when it is small enough to show and within the answer's budget (EXT-328).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReviewText {
     /// SHA-256 of the whole text, 64 lowercase hex digits; empty only when there is no such text (a page that does not exist).
@@ -143,16 +143,16 @@ pub struct ReviewText {
     /// The text, when it is at most [`MAX_REVIEW_TEXT`] bytes and the answer has room; none otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
-    /// The text is there but too large to carry: no diff is drawn, and the window says so (EXT-320, J).
+    /// The text is there but too large to carry: no diff is drawn, and the window says so (EXT-328, J).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub too_large: bool,
     /// The text is small enough but the answer's budget of [`MAX_REVIEW_ANSWER_TEXT`] was used up: the hash is there, and a review of this page
-    /// alone gives the text (EXT-320, G).
+    /// alone gives the text (EXT-328, G).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub text_omitted: bool,
 }
 
-/// What the page shows of the target now: opaque short texts the add-on gives and the host hands back unchanged, **never repaired** (EXT-322).
+/// What the page shows of the target now: opaque short texts the add-on gives and the host hands back unchanged, **never repaired** (EXT-330).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReviewRemote {
     /// The version of the page, as the target names it.
@@ -165,7 +165,7 @@ pub struct ReviewRemote {
     pub modified: String,
 }
 
-/// Why a page is refused (EXT-320).
+/// Why a page is refused (EXT-328).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Refusal {
     pub kind: RefusalKind,
@@ -174,7 +174,7 @@ pub struct Refusal {
     pub why: String,
 }
 
-/// A file of a page that the review names, with what was seen of it (EXT-320, EXT-321).
+/// A file of a page that the review names, with what was seen of it (EXT-328, EXT-329).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReviewFile {
     pub name: String,
@@ -187,7 +187,7 @@ pub struct ReviewFile {
     pub sent_sha256: String,
 }
 
-/// The review of one page (EXT-320).
+/// The review of one page (EXT-328).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReviewPage {
     /// The plan key of the note.
@@ -214,7 +214,7 @@ pub struct ReviewPage {
     pub files_over: bool,
 }
 
-/// The answer of `sink/review` (EXT-320). `outcome` is `done` when the review was made; `auth` and `failed` carry their words in `summary`.
+/// The answer of `sink/review` (EXT-328). `outcome` is `done` when the review was made; `auth` and `failed` carry their words in `summary`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SinkReviewed {
     pub outcome: SinkOutcome,
@@ -224,7 +224,7 @@ pub struct SinkReviewed {
     pub pages: Vec<ReviewPage>,
 }
 
-/// What [`SinkReviewed::checked`] leaves: the pages that may be drawn, and how many answers were dropped and why (EXT-322).
+/// What [`SinkReviewed::checked`] leaves: the pages that may be drawn, and how many answers were dropped and why (EXT-330).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct CheckedReview {
     pub summary: String,
@@ -237,12 +237,12 @@ fn hex64(s: &str) -> bool {
     s.len() == 64 && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
-/// An opaque value (a version, a date) that may be handed back as it is: short, with no control character (EXT-322 E). Such a value is never repaired.
+/// An opaque value (a version, a date) that may be handed back as it is: short, with no control character (EXT-330 E). Such a value is never repaired.
 fn opaque_ok(s: &str) -> bool {
     s.chars().count() <= MAX_REVIEW_LINE && !s.chars().any(char::is_control)
 }
 
-/// A text as the window draws it (EXT-322 F): **nothing is removed**. A control character, a direction control (U+202A to U+202E, U+2066 to U+2069,
+/// A text as the window draws it (EXT-330 F): **nothing is removed**. A control character, a direction control (U+202A to U+202E, U+2066 to U+2069,
 /// U+200E, U+200F), a zero-width character (U+200B to U+200D, U+2060, U+FEFF) and a carriage return become a visible placeholder `⟦U+XXXX⟧`; a line
 /// feed and a tab stay; a line longer than `max_line` characters is cut and ends with `… line cut, N more characters`.
 pub fn visible(text: &str, max_line: usize) -> Shown {
@@ -294,11 +294,11 @@ impl ReviewText {
     }
 }
 
-/// The lowercase hex SHA-256 of a text: the host passes its own (this crate has no crypto), the check of EXT-322 (3) is made with it.
+/// The lowercase hex SHA-256 of a text: the host passes its own (this crate has no crypto), the check of EXT-330 (3) is made with it.
 pub type Hasher<'a> = &'a dyn Fn(&[u8]) -> String;
 
 impl ReviewPage {
-    /// The confirmation of an overwrite of this page, made **only from what the add-on showed** (EXT-321, EXT-322 5); none when the page cannot be
+    /// The confirmation of an overwrite of this page, made **only from what the add-on showed** (EXT-329, EXT-330 5); none when the page cannot be
     /// ticked: it is not `refused`, a text is too large to show (`too_large`, over [`MAX_REVIEW_TEXT`] bytes or [`MAX_REVIEW_TEXT_JSON`] as JSON: the person would overwrite what they cannot see) or was left out of the answer and not loaded yet (`text_omitted`), its kind or state is one this version does not know, it has more file changes than are named, a page that exists
     /// has no version, date or hash of its text (D), or the text to write has no hash.
     pub fn overwrite(&self) -> Option<SinkOverwrite> {
@@ -318,7 +318,7 @@ impl ReviewPage {
 }
 
 impl SinkReviewed {
-    /// The answer as the host may draw it (EXT-322). `asked` are the keys the review was asked about, `plan_notes` the note entries of its plan and `hash`
+    /// The answer as the host may draw it (EXT-330). `asked` are the keys the review was asked about, `plan_notes` the note entries of its plan and `hash`
     /// the host's SHA-256 as lowercase hex. A page is **dropped** when its key is not asked for, not a note of the plan or comes twice; when a text it
     /// gives does not hash to its hash; when a refused page that exists (`remote_changed`, `not_ours`) has no `remote` or no hash of its text (D); or when
     /// its `version` or `modified` is not a plain value that could be handed back as it is (E: such a value is never repaired). Nothing else is changed:
@@ -390,7 +390,7 @@ fn cut_chars(s: &mut String, most: usize) {
 }
 
 impl SinkReviewed {
-    /// The answer as the add-on sends it (EXT-320, EXT-203): the whole of it is at most [`MAX_RESULT_BYTES`] bytes as JSON, so it is one line. Pure, and doing it again
+    /// The answer as the add-on sends it (EXT-328, EXT-203): the whole of it is at most [`MAX_RESULT_BYTES`] bytes as JSON, so it is one line. Pure, and doing it again
     /// changes nothing. First the one-line texts (the summary, `reference`, `why`, `author`) are cut at [`MAX_REVIEW_LINE`] characters. If the answer is still too big,
     /// from the last page to the second the texts are set aside (`text_omitted`, the hash stays); then, from the last page to the first, `files` are dropped and `files_over`
     /// is set (such a page cannot be overwritten, the safe side); then the texts of the first page; and only then pages are left off the end, which the `summary` says with their number. `sha256`, `version` and
@@ -470,7 +470,7 @@ impl Cut {
     }
 }
 
-/// A file of a confirmed overwrite, as it was shown (EXT-321, C): compared again just before the save.
+/// A file of a confirmed overwrite, as it was shown (EXT-329, C): compared again just before the save.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OverwriteFile {
     pub name: String,
@@ -481,7 +481,7 @@ pub struct OverwriteFile {
     pub sent_sha256: String,
 }
 
-/// What the person saw of one refused page and confirmed to overwrite (EXT-321). The values are the ones the add-on gave in the review, never typed.
+/// What the person saw of one refused page and confirmed to overwrite (EXT-329). The values are the ones the add-on gave in the review, never typed.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SinkOverwrite {
     /// The plan key of the note.
@@ -500,7 +500,7 @@ pub struct SinkOverwrite {
     pub files: Vec<OverwriteFile>,
 }
 
-/// Checks the `overwrite` of a push (EXT-321): at most [`MAX_OVERWRITE`], each key once, each a key of `only` when the push has one, well-formed hashes, a
+/// Checks the `overwrite` of a push (EXT-329): at most [`MAX_OVERWRITE`], each key once, each a key of `only` when the push has one, well-formed hashes, a
 /// version and date unless the page does not exist, at most [`MAX_REVIEW_FILES`] files each.
 pub fn check_overwrite(overwrite: &[SinkOverwrite], only: Option<&[String]>) -> Result<(), String> {
     if overwrite.len() > MAX_OVERWRITE {
@@ -527,10 +527,10 @@ pub fn check_overwrite(overwrite: &[SinkOverwrite], only: Option<&[String]>) -> 
     Ok(())
 }
 
-/// The most bytes of the `stale` keys of a result as JSON (EXT-321, EXT-203): 200 keys of 500 four-byte characters would be 400 KB of the 768 KiB a result may have.
+/// The most bytes of the `stale` keys of a result as JSON (EXT-329, EXT-203): 200 keys of 500 four-byte characters would be 400 KB of the 768 KiB a result may have.
 pub const MAX_STALE_BYTES: usize = 128 * 1024;
 
-/// The keys of a result's `stale` list as the host shows them (EXT-321): control characters made plain, a key that is empty or longer than [`MAX_LINE`] characters
+/// The keys of a result's `stale` list as the host shows them (EXT-329): control characters made plain, a key that is empty or longer than [`MAX_LINE`] characters
 /// dropped (a cut key names nothing), at most [`MAX_STALE`] keys and [`MAX_STALE_BYTES`] bytes of JSON in all. A key that does not fit is left out whole, and the next
 /// one that fits is kept. Doing it again changes nothing.
 pub fn cut_stale(stale: Vec<String>) -> Vec<String> {
@@ -558,12 +558,12 @@ fn json_len<T: Serialize + ?Sized>(value: &T) -> usize {
 }
 
 /// The bytes of a text of a review as JSON, with its quotes and escapes (`"` and a backslash are two bytes, a control character two or six): what it takes in the one line of
-/// the answer (EXT-320).
+/// the answer (EXT-328).
 pub fn review_text_json_len(text: &str) -> usize {
     json_len(text)
 }
 
-/// Whether a text of a review is carried: at most [`MAX_REVIEW_TEXT`] bytes raw **and** at most [`MAX_REVIEW_TEXT_JSON`] bytes as JSON (EXT-320). The add-on makes a text
+/// Whether a text of a review is carried: at most [`MAX_REVIEW_TEXT`] bytes raw **and** at most [`MAX_REVIEW_TEXT_JSON`] bytes as JSON (EXT-328). The add-on makes a text
 /// `too_large` when this is false, its tick in the window is refused for the same reason, and the host drops a page that carries a text this refuses.
 pub fn review_text_fits(text: &str) -> bool {
     text.len() <= MAX_REVIEW_TEXT && review_text_json_len(text) <= MAX_REVIEW_TEXT_JSON

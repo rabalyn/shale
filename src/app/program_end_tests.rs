@@ -2,6 +2,7 @@
 //! `State` of the test's own (never the process's), so no test sets a flag that another reads. The real signals are in `session_end_process_tests.rs`.
 //! No test depends on elapsed time: a deadline of zero is spent at once; a lock that is held is held for the whole test.
 
+use super::dialog_text_tests::{capture_modal, dialogs_with_secrets, dialogs_with_text, event_modal, formula_modal, SECRET, USER_NAME};
 use super::idle_tests::W;
 use super::program_end::Leave;
 use super::*;
@@ -10,10 +11,10 @@ use std::sync::{Arc, Mutex};
 
 /// A wait that only the request ends: the length of the guard against a hang.
 const GUARD: Duration = Duration::from_secs(120);
-const EDIT: &str = "typed when the session ended";
+pub(super) const EDIT: &str = "typed when the session ended";
 
 /// A window with the system's request (a state of its own) and a folder for the recovery.
-fn window(tag: &str) -> (W, &'static State, test_dir::TestDir) {
+pub(super) fn window(tag: &str) -> (W, &'static State, test_dir::TestDir) {
     let mut w = W::new(tag);
     let state: &'static State = Box::leak(Box::new(State::new()));
     w.app.program_end.source = state;
@@ -28,13 +29,13 @@ fn logic(w: &mut W) {
 }
 
 /// How many files below `dir` hold `needle`.
-fn count_holding(dir: &Path, needle: &str) -> usize {
+pub(super) fn count_holding(dir: &Path, needle: &str) -> usize {
     let Ok(rd) = std::fs::read_dir(dir) else { return 0 };
     rd.map(|e| e.unwrap().path()).map(|p| if p.is_dir() { count_holding(&p, needle) } else { usize::from(std::fs::read_to_string(&p).is_ok_and(|t| t.contains(needle))) }).sum()
 }
 
 /// A note, a drawing and a text file with edits that are not saved; their paths.
-fn typed(w: &mut W) -> (PathBuf, PathBuf, PathBuf) {
+pub(super) fn typed(w: &mut W) -> (PathBuf, PathBuf, PathBuf) {
     let (note, _) = w.type_into_start_note(&format!("\n{EDIT}\n"));
     let (drawing, text) = super::tree_wake_tests::dirty_drawing_and_text(w);
     (note, drawing, text)
@@ -89,6 +90,9 @@ fn data_028_the_steps_run_in_the_order_of_what_a_loss_would_cost_and_the_end_of_
     let at = |name: &str| steps.iter().position(|s| s == name).unwrap_or_else(|| panic!("{name} is not in {steps:?}"));
     assert!(at("the held chat messages") < at("the open files"), "text that was sent is handed over before the files are saved");
     assert!(at("the open files") < at("the rescue of unsaved text") && at("the rescue of unsaved text") < at("the settings of the vault"));
+    // break: in `end_saves` move the step "the text of the open dialog" before "the rescue of unsaved text", or after "the configuration"
+    assert!(at("the rescue of unsaved text") < at("the text of the open dialog") && at("the text of the open dialog") < at("the mail draft"), "{steps:?}");
+    assert!(at("the unsent post") < at("the unsent forge texts") && at("the unsent forge texts") < at("the settings of the vault"), "a text that was typed goes before what may wait for the lock (FRG-187)");
     assert!(at("the settings of the vault") < at("the configuration") && at("the configuration") < at("the wait for the chat queue"));
     assert!(at("the configuration") < at("the group lists in closed notes") && at("the group lists in closed notes") < at("the hold of the vault's files"), "what the person typed goes first (PPL-057)");
     assert!(at("the wait for the chat queue") < at("the hold of the vault's files"));
@@ -225,7 +229,7 @@ fn data_028_held_chat_messages_are_sent_now_without_a_question() {
 }
 
 /// A held chat message of an account that is gone (it comes back to the box when it is handed over).
-fn hold_a_message(w: &mut W) {
+pub(super) fn hold_a_message(w: &mut W) {
     let chat = crate::chat::ChatRef { account: "gone".into(), room: "!room".into() };
     let held = crate::chat::composer::hold::Held { chat, message: crate::chat::Outgoing { body: "hello".into(), html: None }, text: "hello".into(), edit: None, reply: None, thread: None, encrypted: false, due: f64::INFINITY };
     w.app.chat.hold.push(held);
@@ -770,7 +774,7 @@ fn chat_509_an_account_that_is_listed_but_has_a_problem_or_is_offline_or_is_bein
 }
 
 /// A window whose box holds a post typed this very moment (the 1.5 s of the rest have not passed, so nothing was written yet) and a keeper that writes below `store`.
-fn with_unsent_post(w: &mut W, dir: &Path) -> PathBuf {
+pub(super) fn with_unsent_post(w: &mut W, dir: &Path) -> PathBuf {
     w.app.social.keep = crate::social::draft_keep::Keeper::at(dir.to_path_buf());
     let mut c = crate::social::compose::Compose::new(1, "mastodon:ada@demo.social", "home");
     c.text = EDIT.into();
@@ -813,6 +817,93 @@ fn soc_085_the_close_of_the_window_keeps_the_post_that_is_being_written_and_a_po
     eframe::App::on_exit(&mut w.app);
     assert!(!file.exists());
     assert_eq!(count_holding(&recovery, EDIT), 1, "the text is in the recovery folder");
+}
+
+/// The recovery file of the open dialog, as the end of the program wrote it.
+fn dialog_file(recovery: &Path) -> PathBuf {
+    recovery.join(crate::today::today_string()).join("open-dialog.txt")
+}
+
+/// End the program the way `session` says: a session end (with the vault's files held, when `held`) or a close.
+fn end_it(w: &mut W, state: &'static State, session: bool, held: bool) {
+    if !session {
+        eframe::App::on_exit(&mut w.app);
+        return;
+    }
+    w.app.program_end.deadline = Duration::ZERO;
+    let lock = held.then(|| w.app.sync.tree.try_hold().expect("the tree is free"));
+    state.request();
+    logic(w);
+    drop(lock);
+}
+
+// spec: DATA-033, DATA-028
+#[test]
+fn data_033_a_close_and_the_end_of_a_session_put_the_text_of_each_open_dialog_into_the_recovery_folder_also_with_the_vault_s_files_held() {
+    for (session, held) in [(false, false), (true, false), (true, true)] {
+        for (name, modal, word) in dialogs_with_text() {
+            let (mut w, state, recovery) = window("dialog-text");
+            w.app.modal = Some(modal);
+            end_it(&mut w, state, session, held);
+            // break: in `end_saves` (program_end.rs) take out the step "the text of the open dialog"
+            let text = std::fs::read_to_string(dialog_file(&recovery)).unwrap_or_else(|e| panic!("{name} (session {session}, held {held}): {e}"));
+            let vault = w.app.vault.as_ref().unwrap().root.display().to_string();
+            assert!(text.contains(word) && text.contains(name) && text.contains("Day: ") && text.contains(&vault), "{name}: {text}");
+            assert_eq!(count_holding(&recovery, word), 1, "{name}: once");
+            assert!(!crate::recovery::unseen(&recovery).is_empty(), "the next start tells about the folder");
+        }
+    }
+}
+
+// spec: DATA-033, DATA-028
+#[test]
+fn data_033_a_dialog_that_is_as_it_opened_writes_nothing_at_the_end_of_the_program() {
+    for session in [false, true] {
+        for modal in [capture_modal(""), event_modal(""), formula_modal(""), Modal::DataUsage] {
+            let (mut w, state, recovery) = window("dialog-untouched");
+            w.app.modal = Some(modal);
+            end_it(&mut w, state, session, false);
+            // break: in `dialog_text_of` (dialog_text.rs) drop the guard `if w.changed()` of the capture window
+            assert!(!dialog_file(&recovery).exists());
+            assert_eq!(count_holding(&recovery, "Day: "), 0);
+        }
+    }
+}
+
+// spec: DATA-033, DATA-028
+#[test]
+fn data_033_what_is_typed_in_a_dialog_with_a_password_or_a_token_is_written_nowhere_below_the_recovery_folder() {
+    for (session, held) in [(false, false), (true, false), (true, true)] {
+        for i in 0..4 {
+            let (mut w, state, recovery) = window("dialog-secret");
+            let (name, modal) = dialogs_with_secrets(&mut w.app).remove(i);
+            w.app.modal = Some(modal);
+            end_it(&mut w, state, session, held);
+            // break: in `dialog_text_of` or in the entry of the dialog (`modal_sources/builtin.rs`) return `DialogText::text(..)` with the fields of the dialog
+            for word in [USER_NAME, SECRET] {
+                assert_eq!(count_holding(&recovery, word), 0, "{name} (session {session}): {word}");
+            }
+            assert!(!dialog_file(&recovery).exists(), "{name}: no file of an open dialog");
+        }
+    }
+}
+
+// spec: DATA-033, DATA-028
+#[test]
+fn data_033_the_answers_of_a_question_of_the_palette_are_in_the_recovery_folder_at_the_end_of_the_program() {
+    for session in [false, true] {
+        let (mut w, state, recovery) = window("dialog-palette");
+        let ctx = eframe::egui::Context::default();
+        w.app.new_note_flow(&ctx);
+        w.app.palette.open = None;
+        let mut flow = crate::palette::Flow::new("shale", "note.new", w.app.palette_context(&ctx));
+        flow.answers = vec![crate::palette::Answer::Text("palette-answer-1509".to_string())];
+        w.app.run_palette_command(&ctx, flow);
+        end_it(&mut w, state, session, false);
+        // break: in `dialog_text_of` (dialog_text.rs) give `Modal::Palette` the kind `DialogText::Nothing`
+        let text = std::fs::read_to_string(dialog_file(&recovery)).expect("the answer is in the recovery folder");
+        assert!(text.contains("palette-answer-1509") && text.contains("Command palette"), "{text}");
+    }
 }
 
 // spec: SOC-085, DATA-028, #1511
@@ -860,4 +951,75 @@ fn soc_085_the_text_of_a_box_goes_to_the_recovery_folder_when_the_kept_file_is_o
     // to see it fail: make `Keeper::flush` return Ok when `writable` is false
     assert_eq!(count_holding(&recovery, EDIT), 1, "the text is in the recovery folder");
     assert_eq!(std::fs::read_to_string(dir.join("draft.json")).unwrap(), newer, "the kept file has the same bytes");
+}
+
+/// A window with a comment for an issue typed this very moment (the rest after the last key has not passed, so nothing was written yet) and a file of drafts in `dir`; the file.
+pub(super) fn with_unsent_comment(w: &mut W, dir: &Path) -> PathBuf {
+    let file = dir.join("drafts.json");
+    w.app.forge.composer = crate::forge::composer::Composer::new(crate::forge::drafts::Store::at(file.clone()));
+    type_comment(w, 7, EDIT);
+    file
+}
+
+/// Types `body` into the comment box of issue `number`.
+pub(super) fn type_comment(w: &mut W, number: u64, body: &str) {
+    let template = crate::forge::Act::Comment { repo: "ada/shale".into(), kind: crate::forge::ItemKind::Issue, number, body: String::new() };
+    let key = w.app.forge.composer.open("acc", template).expect("room for a box");
+    let entry = w.app.forge.composer.entry_mut(&key).expect("the box");
+    entry.fields.body = body.into();
+    entry.edited();
+}
+
+// spec: FRG-187, DATA-028
+#[test]
+fn frg_187_the_end_of_a_session_keeps_an_unsent_forge_text_without_the_lock_of_the_vault_and_with_no_time_left() {
+    let (mut w, state, recovery) = window("forge-session");
+    let store = test_dir::TestDir::new("program-end-forge-session");
+    let file = with_unsent_comment(&mut w, &store.join("forge-drafts"));
+    assert!(!file.exists(), "nothing written yet");
+    w.app.program_end.deadline = Duration::ZERO;
+    let held = w.app.sync.tree.try_hold().expect("the tree is free");
+    state.request();
+    logic(&mut w);
+    // to see it fail: take the step "the unsent forge texts" out of `keep_texts`
+    assert!(std::fs::read_to_string(&file).unwrap().contains(EDIT), "the draft is kept");
+    assert_eq!(count_holding(&recovery, EDIT), 0, "a text that was kept is not in the recovery folder too");
+    assert!(state.wait_finished(Duration::ZERO));
+    drop(held);
+}
+
+// spec: FRG-187, DATA-028
+#[test]
+fn frg_187_the_close_of_the_window_keeps_an_unsent_forge_text() {
+    let (mut w, _state, recovery) = window("forge-close");
+    let store = test_dir::TestDir::new("program-end-forge-close");
+    let file = with_unsent_comment(&mut w, &store.join("forge-drafts"));
+    eframe::App::on_exit(&mut w.app);
+    assert!(std::fs::read_to_string(&file).unwrap().contains(EDIT));
+    assert_eq!(count_holding(&recovery, EDIT), 0);
+}
+
+// spec: FRG-187, DATA-028
+#[test]
+fn frg_187_forge_texts_that_cannot_be_kept_go_to_the_recovery_folder_each_in_its_own_file_for_both_ways_of_leaving() {
+    for close in [true, false] {
+        let (mut w, state, recovery) = window(if close { "forge-blocked-close" } else { "forge-blocked-session" });
+        let store = test_dir::TestDir::new("program-end-forge-blocked");
+        let file = with_unsent_comment(&mut w, &store.join("forge-drafts"));
+        type_comment(&mut w, 8, "another text");
+        type_comment(&mut w, 9, "   ");
+        // the folder cannot be made any more (a box that is opened when its draft cannot be read takes no text, so it is blocked after the typing)
+        std::fs::write(store.join("forge-drafts"), b"in the way").unwrap();
+        if close {
+            eframe::App::on_exit(&mut w.app);
+        } else {
+            state.request();
+            logic(&mut w);
+        }
+        assert!(!file.exists());
+        // to see it fail: leave the texts of `unsaved` out of `keep_forge_drafts`
+        assert_eq!((count_holding(&recovery, EDIT), count_holding(&recovery, "another text")), (1, 1), "close: {close}");
+        assert_eq!(count_holding(&recovery, "Comment on issue 7 of ada/shale"), 1, "the file says what the text was for");
+        assert_eq!(count_holding(&recovery, "Comment on issue 9"), 0, "an empty box is no text");
+    }
 }

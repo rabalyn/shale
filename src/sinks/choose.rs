@@ -153,7 +153,7 @@ pub struct Docs<'a> {
     pub make: Option<MakeDoc<'a>>,
     pub render_version: &'a str,
     /// The notes whose text is not the file's: the notes a person ticked in the window before the push, **with the mark of the sink in their front matter**,
-    /// made in memory by the function that later writes the mark (XWIKI-182, EXT-323). Each is added to the chosen notes (when it lies in a home) and sent with
+    /// made in memory by the function that later writes the mark (XWIKI-182, EXT-331). Each is added to the chosen notes (when it lies in a home) and sent with
     /// this text, so the review's hashes are those of the real push. Nothing is written.
     pub overlay: Option<&'a HashMap<PathBuf, String>>,
 }
@@ -162,6 +162,15 @@ impl Docs<'_> {
     /// The text of the note `rel` as this plan has it: the one of the overlay, else `own`, the vault's. It is **not gated**: what a sink gets goes through [`super::stripped`] first.
     pub(super) fn text_of<'t>(&'t self, rel: &Path, own: &'t str) -> &'t str {
         self.overlay.and_then(|o| o.get(rel)).map_or(own, String::as_str)
+    }
+}
+
+/// A note that Shale could not read (an error in Shale) has no text here and is left out of every plan: the helper cannot be told "it is there, but not readable", and a page it
+/// made before would look gone, so nothing is pushed until the note reads again (DATA-034, #1506).
+fn refuse_unread(vault: &Vault) -> Result<(), String> {
+    match vault.read_failed_notes().first() {
+        Some(first) => Err(format!("“{}” could not be read because of an error in Shale, so nothing is pushed: it would look as if the note had been deleted", rel_to_string(first))),
+        None => Ok(()),
     }
 }
 
@@ -330,6 +339,7 @@ pub fn build(vault: &Vault, vault_settings: &VaultSettings, sink: &SinkSettings,
 /// once the plan is made, so when a note it leaves out was counted as sent and taking it out makes more files private, the plan is made again without it; the notes taken out
 /// only grow, so this ends.
 pub fn build_with(vault: &Vault, vault_settings: &VaultSettings, sink: &SinkSettings, decl: &SinkDecl, render: Render, docs: Docs, cache: &mut HashCache) -> Result<Built, String> {
+    refuse_unread(vault)?;
     let inputs = Inputs { vault, vault_settings, sink, decl, render, docs };
     let mut too_big: HashSet<PathBuf> = HashSet::new();
     loop {
@@ -366,7 +376,7 @@ fn choose_notes(inputs: &Inputs) -> Result<(PublishSettings, choice::Choice, Opt
         chosen.held_back.retain(|r| homes::holds(homes, r));
         chosen.unreadable.retain(|r| homes::holds(homes, r));
     }
-    // the notes a person ticked in the window count as chosen (EXT-323), and so as sent: a file that such a note links is not held back for it (ADDON-044)
+    // the notes a person ticked in the window count as chosen (EXT-331), and so as sent: a file that such a note links is not held back for it (ADDON-044)
     if let Some(overlay) = inputs.docs.overlay {
         let mut added: Vec<&PathBuf> = overlay.keys().filter(|rel| inputs.vault.notes.contains_key(*rel) && !chosen.chosen.contains(rel) && homes.as_ref().is_none_or(|h| homes::holds(h, rel))).collect();
         added.sort();
@@ -383,8 +393,7 @@ fn build_pass(inputs: &Inputs, cache: &mut HashCache, too_big: &HashSet<PathBuf>
     // a note that cannot be read is not sent, and the result says so (#1488)
     built.warnings.extend(chosen.unreadable_words(vault));
     let (notes, file_kind) = (wants(decl, &SinkRead::Notes), wants(decl, &SinkRead::Files));
-    let blocks_form = decl.note_form == shale_source_protocol::NoteForm::Blocks;
-    let (make_doc, render_version) = (docs.make.filter(|_| blocks_form), docs.render_version);
+    let (make_doc, render_version) = (docs.make.filter(|_| decl.note_form == shale_source_protocol::NoteForm::Blocks), docs.render_version);
     // a tree may name only what is in the plan: the keys of the chosen notes and of the files they show that may leave the vault
     let notes_all: HashSet<String> = chosen.chosen.iter().map(|r| rel_to_string(r)).collect();
     let (shown, gated_out) = if file_kind { shown_by(vault, &chosen.chosen, &docs, make_doc.is_some()) } else { (HashMap::new(), HashSet::new()) };
@@ -405,7 +414,7 @@ fn build_pass(inputs: &Inputs, cache: &mut HashCache, too_big: &HashSet<PathBuf>
         // the names of held files that the note writes by hand (ADDON-046): words only, the text and the tree stay as they are
         let mut named: Vec<String> = Vec::new();
         if notes {
-            // the note's text, or the one with the mark of the window (EXT-323); both go through the gate
+            // the note's text, or the one with the mark of the window (EXT-331); both go through the gate
             let own = docs.text_of(rel, &note.text);
             // the text a sink may read: without the check line, the person's versions and the comments (OWN-020, EXT-159). A note with a marker that has no
             // partner, or a comment that never closes, is not sent in any form; the diagrams are drawn from this text, so a diagram in a comment is none

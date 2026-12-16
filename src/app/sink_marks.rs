@@ -110,7 +110,7 @@ impl SinkMarks {
 
 /// The function that makes the tree of a note for a plan (EXT-149), through `cache` (EXT-154): a tree is kept by the note's file (key, size, modified time) and by
 /// what it may name: the notes and files of the plan, the page keys, the diagrams that were drawn and the version of the drawing (MERM-025), and **the text it was made from when that is not the
-/// note's own** (an overlay, EXT-323). The marks of the file
+/// note's own** (an overlay, EXT-331). The marks of the file
 /// list and a push use the same cache, so a plan builds only the trees of the notes that changed since the one before.
 pub(crate) fn cached_make(cache: &DocCache, render_version: String) -> impl Fn(&Vault, &Path, &str, &choose::DocInputs) -> (Vec<u8>, Vec<String>) + '_ {
     // what the notes, files and held-back files of the plan hash to, worked out once for the plan and again when their counts change: a plan made again
@@ -131,7 +131,7 @@ pub(crate) fn cached_make(cache: &DocCache, render_version: String) -> impl Fn(&
         });
         let mut drawn: Vec<u32> = inputs.drawn.iter().copied().collect();
         drawn.sort_unstable();
-        // a text that is not the vault's own for the note (the overlay of a note ticked in the window, EXT-323) is in the key: a tree made from it is never given for the file, nor the other way round
+        // a text that is not the vault's own for the note (the overlay of a note ticked in the window, EXT-331) is in the key: a tree made from it is never given for the file, nor the other way round
         let overlay = (!vault.notes.get(rel).is_some_and(|n| n.text == text)).then(|| fingerprint([text]).to_string());
         let fp = fingerprint([common.as_str(), drawn.iter().map(u32::to_string).collect::<Vec<_>>().join(",").as_str(), overlay.as_deref().unwrap_or("")]);
         cache.get(&crate::vault::rel_to_string(rel), &vault.abs(rel), fp, || crate::sink_doc::make_json(vault, rel, text, inputs))

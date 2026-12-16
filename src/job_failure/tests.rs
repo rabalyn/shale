@@ -135,4 +135,5 @@ fn crash_012_every_job_has_a_plain_word_and_a_sentence_in_english_and_german() {
     }
     assert_eq!(Job::times_line(3), "It happened 3 times.");
     assert!(!Job::Search.tells_itself() && Job::ChatAccounts.tells_itself(), "the search gets a notice, the accounts of the chat show their own error");
+    assert!(Job::ReadNote.tells_itself(), "a note that could not be read is named by the window itself (DATA-034)");
 }

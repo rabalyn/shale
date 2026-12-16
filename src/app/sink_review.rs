@@ -57,7 +57,7 @@ enum Stage {
     Pushing,
 }
 
-/// The two texts of one page side by side (EXT-322: hidden characters are drawn as placeholders, a cut line says so).
+/// The two texts of one page side by side (EXT-330: hidden characters are drawn as placeholders, a cut line says so).
 struct DiffView {
     key: String,
     /// the hashes of the two texts it was made from: when the page of the window has others, the picture is made again or closed (XWIKI-183)
@@ -83,7 +83,7 @@ pub(crate) struct ReviewUi {
     held: BTreeSet<(String, String)>,
     /// the vault and the settings of the sink the window was made for: every step compares them with what is now (XWIKI-184), else the window closes and writes nothing
     world: (PathBuf, String),
-    /// the page whose texts are being asked for alone (they were left out of the answer to keep it small, EXT-320)
+    /// the page whose texts are being asked for alone (they were left out of the answer to keep it small, EXT-328)
     loading: Option<String>,
 }
 
@@ -168,7 +168,7 @@ impl ShaleApp {
         }
     }
 
-    /// A push ended: a window that waits for it comes back when pages moved (`stale`, EXT-321), else it is done.
+    /// A push ended: a window that waits for it comes back when pages moved (`stale`, EXT-329), else it is done.
     pub(crate) fn sink_review_pushed(&mut self, key: &str, stale: &[String]) {
         let Some(mut ui) = self.sink_marks.review.take() else { return };
         if ui.stage != Stage::Pushing || key_of(&ui.addon, &ui.decl.id) != key {
@@ -542,7 +542,7 @@ fn refresh_diff(ui: &mut ReviewUi) {
     }
 }
 
-/// The side-by-side of the page `key`: the text on the server against the text Shale would write, hidden characters drawn as placeholders (EXT-322).
+/// The side-by-side of the page `key`: the text on the server against the text Shale would write, hidden characters drawn as placeholders (EXT-330).
 fn diff_of(window: &Window, key: &str) -> Option<DiffView> {
     let p: &ReviewPage = window.page(key)?;
     let (old, new) = (p.remote_text.text.as_deref()?, p.new_text.text.as_deref()?);

@@ -3,7 +3,11 @@
 use super::*;
 use crate::chat::composer::edit::EditOf;
 use crate::chat::composer::reply::ReplyOf;
+use crate::chat::composer::BoxRef;
 use crate::chat::undelivered::{Entry, Undelivered};
+
+/// The sentence that says a message may have been sent after all and what to do (the notice of the start, and the words of a request that the add-on did not answer, #1541).
+pub(super) const MAY_HAVE_BEEN_SENT: &str = "It may have been sent after all: look in the room first, and send it only if it is not there.";
 
 /// How long the notice that names the room waits for the room list of its account, in seconds of the window's clock.
 pub(super) const NOTICE_WAIT: f64 = 20.0;
@@ -19,7 +23,8 @@ impl ChatState {
     /// What the file holds now: the messages that came back at the start and stay (their account is not there, or the box is not empty and no message was
     /// sent from it since), the ones handed over and not confirmed, and, when `with_hold`, the held ones (the file is written before they are handed over).
     /// The rule that an empty box lets a restored message go is for the end (`at_end`); during the run a restored message stays until a message is sent from
-    /// its box, so a change of another room or a box just cleared loses nothing if the program dies now.
+    /// its box, so a change of another room or a box just cleared loses nothing if the program dies now. **Except** a message that may have been sent (#1541): its mark ends
+    /// when the person clears the text (`end_marks`).
     /// A message that is both (a restored one that was sent again from its box) is listed once, in its newer form.
     pub(super) fn undelivered_list(&self, with_hold: bool, at_end: bool) -> Vec<Entry> {
         let mut newer: Vec<Entry> = self.undelivered.sent.clone();
@@ -31,7 +36,8 @@ impl ChatState {
             .restored
             .iter()
             .filter(|r| {
-                let again = newer.iter().any(|e| e.boxref() == r.entry.boxref() && e.text.contains(&r.entry.text));
+                // (only a message that is placed in its box went out with the box; one that is offered, or waits for its account, was never in it: it stays, #1541)
+                let again = r.placed_at.is_some() && newer.iter().any(|e| r.entry.went_with(e) && e.text.contains(&r.entry.text));
                 !again && (!at_end || r.placed_at.is_none() || !self.composer.text(r.entry.boxref()).trim().is_empty())
             })
             .map(|r| r.entry.clone())
@@ -158,6 +164,7 @@ impl ChatState {
     /// signed in again, CHAT-575). A message that has no such account waits, unplaced.
     pub(super) fn restore_undelivered(&mut self) {
         self.take_loaded_in();
+        self.end_marks();
         let clock = self.clock;
         let mut list = std::mem::take(&mut self.undelivered.restored);
         let mut changed = false;
@@ -170,13 +177,18 @@ impl ChatState {
                 r.entry.account = a.entry.id.clone();
                 changed = true;
             }
-            if r.placed_at.is_none() {
-                place_back(&mut self.composer, &r.entry);
-                r.placed_at = Some(clock);
+            // (a message that may have been sent goes in only when its box is free, and never again by itself once it was offered, #1541)
+            if r.placed_at.is_none() && !r.offered {
+                if r.entry.may_have_been_sent && !self.composer.is_free(&r.entry.boxref()) {
+                    r.offered = true;
+                } else {
+                    place_back(&mut self.composer, &r.entry);
+                    r.placed_at = Some(clock);
+                }
             }
             changed |= name_entry(&mut r.entry, a);
             if !r.told {
-                if let Some(text) = notice(a, &r.entry, r.placed_at.is_some_and(|at| clock >= at + NOTICE_WAIT)) {
+                if let Some(text) = notice(a, &r.entry, r.offered, r.placed_at.is_some_and(|at| clock >= at + NOTICE_WAIT)) {
                     self.messages.push(text);
                     r.told = true;
                     changed |= std::mem::take(&mut r.entry.withheld);
@@ -186,6 +198,63 @@ impl ChatState {
         self.undelivered.restored.extend(list);
         self.undelivered.dirty |= changed;
         self.announce_waiting();
+        self.flush_undelivered();
+    }
+}
+
+impl ChatState {
+    /// The held messages as entries (the rule `Entry::went_with` is on entries).
+    fn held_entries(&self) -> Vec<Entry> {
+        self.hold.iter().map(|h| Entry::from_held(h, true)).collect()
+    }
+
+    /// The mark of a message that may have been sent (#1541): it ends when the person has sent or cleared the text. An entry that came back and may have been sent goes when its box
+    /// holds no text (an edit's parked text counts as held) and nothing of the box is in the hold (the undo window does not end it), from the file too. An entry that is only
+    /// offered is not touched. Text typed afterwards has no mark.
+    pub(super) fn end_marks(&mut self) {
+        let held = self.held_entries();
+        let composer = &self.composer;
+        let before = self.undelivered.restored.len();
+        self.undelivered.restored.retain(|r| !(r.placed_at.is_some() && r.entry.may_have_been_sent && !composer.holds_text(&r.entry.boxref()) && !held.iter().any(|h| r.entry.went_with(h))));
+        self.undelivered.dirty |= self.undelivered.restored.len() < before;
+    }
+
+    /// Whether the box shows that its text may have been sent already (#1541): an entry that may have been sent is placed in it and the box still shows text (not while an
+    /// edit has parked it: the strip would speak of the text of the edit).
+    pub fn doubt_mark(&self, b: &BoxRef) -> bool {
+        // (while an edit is under way the box shows the edit's text: only an entry that is that very edit is marked)
+        // (and not an entry that a message of the box that is held takes along: new text typed in the undo window is not the text that may have been sent; Undo brings both back)
+        let editing = self.composer.editing(b.clone()).map(|e| e.event.as_str());
+        let held = self.held_entries();
+        self.composer.shows_text(b)
+            && self
+                .undelivered
+                .restored
+                .iter()
+                .any(|r| r.placed_at.is_some() && r.entry.may_have_been_sent && r.entry.boxref() == *b && (editing.is_none() || editing == r.entry.edit.as_ref().map(|e| e.event.as_str())) && !held.iter().any(|h| r.entry.went_with(h)))
+    }
+
+    /// The messages offered above this box (#1541): the id and the text of each, in the order they came back.
+    pub fn offered_in(&self, b: &BoxRef) -> Vec<(u64, String)> {
+        self.undelivered.restored.iter().filter(|r| r.offered && r.placed_at.is_none() && r.entry.boxref() == *b).map(|r| (r.id, r.entry.text.clone())).collect()
+    }
+
+    /// Whether "Put in the box" may be used for an offered message now: it must not change what the message is (`Composer::can_take`). One rule for the button and the act.
+    pub fn can_put_offered(&self, id: u64) -> bool {
+        self.undelivered.restored.iter().find(|r| r.id == id && r.offered && r.placed_at.is_none()).is_some_and(|r| self.composer.can_take(&r.entry.boxref(), &r.entry))
+    }
+
+    /// The person chose "Put in the box" for an offered message (#1541): it goes in front of what is typed (their own act), and is marked like any message that may have been sent.
+    pub fn put_offered_in_box(&mut self, id: u64) {
+        let clock = self.clock;
+        if !self.can_put_offered(id) {
+            return;
+        }
+        let Some(r) = self.undelivered.restored.iter_mut().find(|r| r.id == id && r.offered && r.placed_at.is_none()) else { return };
+        place_back(&mut self.composer, &r.entry);
+        r.placed_at = Some(clock);
+        r.offered = false;
+        self.undelivered.dirty = true;
         self.flush_undelivered();
     }
 }
@@ -216,7 +285,7 @@ fn place_back(composer: &mut crate::chat::composer::Composer, e: &Entry) {
 
 /// The notice of a message that is back in its box: it names the room, says whether it may have been sent, and that files are not kept. `None` while the
 /// room's name cannot be known yet (its account's room list has not come) and `waited` is not set.
-fn notice(a: &AccountRt, e: &Entry, waited: bool) -> Option<String> {
+fn notice(a: &AccountRt, e: &Entry, offered: bool, waited: bool) -> Option<String> {
     let room = a.rooms.get(&e.room);
     let name = match room {
         Some(r) => r.name.clone(),
@@ -224,9 +293,11 @@ fn notice(a: &AccountRt, e: &Entry, waited: bool) -> Option<String> {
         None => return None,
     };
     let why = if e.withheld { "was not sent because the account was not in the settings." } else { "did not leave before Shale closed." };
-    let mut text = format!("{}: Your message to {name} {why} It is back in the box of that room and was not sent again.", a.entry.user_id);
+    let back = if offered { "Its text was not put in the box, because something else was in it: it is offered above the box and was not sent again." } else { "It is back in the box of that room and was not sent again." };
+    let mut text = format!("{}: Your message to {name} {why} {back}", a.entry.user_id);
     if e.may_have_been_sent {
-        text.push_str(" It may have been sent after all: look in the room first, and send it only if it is not there.");
+        text.push(' ');
+        text.push_str(MAY_HAVE_BEEN_SENT);
     }
     if room.is_some_and(|r| e.encrypted && r.encryption == Encryption::Plain) {
         text.push_str(" The room is not encrypted any more: read the line above the box before you send it.");

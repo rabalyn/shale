@@ -19,6 +19,7 @@ use std::time::Duration;
 const NOT_STARTED: &str = "The Matrix client is not started in this window";
 
 pub mod files;
+mod outcome;
 mod undelivered;
 pub mod waiting;
 
@@ -58,10 +59,6 @@ fn arrivals(diffs: &[TimelineDiff]) -> impl Iterator<Item = &EventItem> {
         TimelineItem::DayDivider(_) => None,
     })
 }
-
-/// What a refusal that came late from an earlier connection says when its text is not given back (#1532): the window holds no such message as given to it, so the text is
-/// in its box already or waits in the list of messages that wait (CHAT-575).
-const LATE_REFUSAL: &str = "An earlier message was not sent. Its text is in its box or in the list of messages that wait.";
 
 /// One signed-in account at run time.
 pub struct AccountRt {
@@ -799,6 +796,7 @@ impl ChatState {
                     | ChatUpdate::FileNotSent { .. }
                     | ChatUpdate::EditNotSent { .. }
                     | ChatUpdate::Earlier(_)
+                    | ChatUpdate::Unanswered(_)
                     | ChatUpdate::ConnectionOver { .. }) => outcomes.push((n, u)),
                     ChatUpdate::UploadLimit(limit) => {
                         self.files.limits.insert(a.entry.id.clone(), limit);
@@ -824,85 +822,6 @@ impl ChatState {
         self.resolve_jumps();
         self.flush_undelivered();
         self.restore_undelivered();
-    }
-
-    /// What became of a message, an edit or a file given to the source of the account at place `n` (CHAT-509, CHAT-510, CHAT-528, CHAT-533): the notice of **this** connection
-    /// confirms it (the count of the close and the file of the kept messages, CHAT-565) or returns its text to its box with the reason. A notice of an **earlier** connection
-    /// ([`ChatUpdate::Earlier`], #1532) confirms nothing and never touches the count or an entry of this one: a late refusal returns its text only when the window still holds
-    /// that message as given to an earlier connection (`Undelivered::refused_earlier`); with none the text is already in its box or waits (CHAT-575), and only the reason is shown.
-    /// Nothing else is ever wrapped in `Earlier`; if it were, it is ignored. `ChatUpdate::ConnectionOver` freezes the entries as a swap does and keeps the count of what the source still holds.
-    fn outcome(&mut self, n: usize, u: ChatUpdate) {
-        if let ChatUpdate::ConnectionOver { held_messages, held_files } = u {
-            // the connection is over (#1532): what was handed over to it is in doubt, as when the source is replaced; what the source still holds is waited for
-            let a = &mut self.accounts[n];
-            a.in_flight = a.in_flight.min(held_messages + held_files);
-            self.undelivered.connection_over(&a.entry.id, held_messages);
-            return;
-        }
-        let (earlier, u) = match u {
-            ChatUpdate::Earlier(inner) => (true, *inner),
-            u => (false, u),
-        };
-        let a = &mut self.accounts[n];
-        let (account, user) = (a.entry.id.clone(), a.entry.user_id.clone());
-        if !earlier && matches!(u, ChatUpdate::Queued { .. } | ChatUpdate::FileQueued { .. } | ChatUpdate::FileNotSent { .. } | ChatUpdate::EditNotSent { .. } | ChatUpdate::NotSentIn { .. } | ChatUpdate::NotSent { .. }) {
-            a.in_flight = a.in_flight.saturating_sub(1);
-        }
-        // whether the text of a refusal goes back to its box: always for this connection's, for an earlier one only with a frozen entry (#1532)
-        let back = |undelivered: &mut super::undelivered::Undelivered, room: &str, body: &str| {
-            if earlier {
-                undelivered.refused_earlier(&account, room, body)
-            } else {
-                undelivered.refused(&account, room, body);
-                true
-            }
-        };
-        match u {
-            ChatUpdate::Queued { room } if !earlier => self.undelivered.queued(&account, &room),
-            ChatUpdate::FileNotSent { room, name, why } => {
-                // (an earlier connection's refusal of a file says so and nothing else: it could hit the upload of this one that has the same name)
-                if !earlier {
-                    self.files.not_sent(&account, &room, &name);
-                }
-                self.messages.push(format!("{user}: {name} was not sent: {why}"));
-            }
-            // an edit the SDK did not take: back in the box, in edit mode (CHAT-533)
-            ChatUpdate::EditNotSent { timeline, item, message, why } => {
-                if back(&mut self.undelivered, &timeline.room, &message.body) {
-                    // (back in the box it came from: the room's, or the thread's panel, #871)
-                    let b = super::composer::BoxRef { chat: ChatRef { account, room: timeline.room }, thread: timeline.thread };
-                    self.composer.put_back_edit(&b, super::composer::edit::EditOf { event: item, original: String::new() }, &message.body);
-                    self.messages.push(format!("{user}: {why} Your edit is back in the box."));
-                } else {
-                    self.messages.push(format!("{user}: {why} {LATE_REFUSAL}"));
-                }
-            }
-            // a reply or a message of a thread's box that the send queue could not take: back in its box, with its strip
-            ChatUpdate::NotSentIn { timeline, reply, message, why } => {
-                if back(&mut self.undelivered, &timeline.room, &message.body) {
-                    let b = super::composer::BoxRef { chat: ChatRef { account, room: timeline.room.clone() }, thread: timeline.thread.clone() };
-                    let known = reply.map(|id| answered_message(self.accounts[n].timelines.get(&timeline), id));
-                    match known {
-                        Some(of) => self.composer.put_back_reply(&b, of, &message.body),
-                        None => self.composer.put_back(&b, &message.body),
-                    }
-                    self.messages.push(format!("{user}: {why} Your message is back in the box."));
-                } else {
-                    self.messages.push(format!("{user}: {why} {LATE_REFUSAL}"));
-                }
-            }
-            // a message the send queue could not take: back in its box, with the reason (CHAT-509, CHAT-510)
-            ChatUpdate::NotSent { room, message, why } => {
-                if back(&mut self.undelivered, &room, &message.body) {
-                    self.composer.put_back(&ChatRef { account, room }, &message.body);
-                    self.messages.push(format!("{user}: {why} Your message is back in the box."));
-                } else {
-                    self.messages.push(format!("{user}: {why} {LATE_REFUSAL}"));
-                }
-            }
-            // a confirmation (a file's, a message's) only counted above; an earlier connection's confirms nothing; anything else is not an outcome
-            _ => {}
-        }
     }
 
     /// The messages that should notify (CHAT-172) since the last call.

@@ -53,7 +53,12 @@ pub fn text<'a>(v: &'a Value, key: &str) -> &'a str {
 
 /// A whole number of a field, or 0.
 pub fn count(v: &Value, key: &str) -> u32 {
-    v.get(key).and_then(Value::as_u64).map_or(0, |n| u32::try_from(n).unwrap_or(u32::MAX))
+    count_opt(v, key).unwrap_or(0)
+}
+
+/// A whole number of a field, or none when the field is missing or no number (a count the forge does not give is not 0, #1417).
+pub fn count_opt(v: &Value, key: &str) -> Option<u32> {
+    v.get(key).and_then(Value::as_u64).map(|n| u32::try_from(n).unwrap_or(u32::MAX))
 }
 
 /// The words of a forge's error answer (`message`, else `error`), cleaned and short.

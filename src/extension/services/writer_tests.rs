@@ -11,6 +11,7 @@ use crate::git::TreeLock;
 use crate::vault::Vault;
 use serde_json::{json, Value};
 use shale_source_protocol::{FileRequest, HttpRequest};
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 use test_dir::TestDir;
@@ -495,6 +496,121 @@ fn ext_097_the_downloads_wait_in_a_folder_outside_the_vault_that_is_empty_when_t
     let left = std::fs::read_dir(&*scratch).unwrap().flatten().count();
     assert_eq!(left, 0, "the folder of the write is removed");
     assert!(dir.join("addons").is_dir());
+}
+
+/// A source of files that counts how often it was asked.
+#[derive(Default)]
+struct Counting(Mutex<usize>);
+
+impl Fetch for Counting {
+    fn fetch(&self, _request: &HttpRequest, _max_bytes: u64) -> Result<Option<Vec<u8>>, String> {
+        *self.0.lock().unwrap() += 1;
+        Ok(Some(b"file bytes".to_vec()))
+    }
+}
+
+/// Every file below `dir`, sorted.
+fn files_below(dir: &Path) -> Vec<PathBuf> {
+    let (mut all, mut stack) = (Vec::new(), vec![dir.to_path_buf()]);
+    while let Some(d) = stack.pop() {
+        for e in std::fs::read_dir(&d).unwrap().flatten() {
+            match e.file_type().unwrap().is_dir() {
+                true => stack.push(e.path()),
+                false => all.push(e.path()),
+            }
+        }
+    }
+    all.sort();
+    all
+}
+
+// spec: DATA-034, EXT-289, EXT-118
+#[test]
+fn data_034_the_writer_refuses_a_note_whose_text_failed_to_read_and_writes_it_when_it_reads_again() {
+    let (mut v, dir) = vault("read-failed");
+    let counting = Arc::new(Counting::default());
+    let propose = layout_propose(Some(counting.clone() as Arc<dyn Fetch>));
+    propose.set_grant(grant());
+    let ledger = Arc::new(super::ledger::Ledger::open(&dir.join("local").join("addon-ledger").join("zammad.jsonl")));
+    propose.set_ledger(Arc::clone(&ledger));
+    propose.propose(&params(1)).unwrap();
+    let (out, _) = frames(&propose, &mut v);
+    let Outcome::Layout { path, .. } = &out[0] else { panic!("{out:?}") };
+    let good = std::fs::read_to_string(dir.join(path)).unwrap();
+    // the person (or another program) changes the note to a text that Shale's reading fails on
+    let bad = format!("{good}\n{}\n", crate::vault::PANIC_MARKER);
+    std::fs::write(dir.join(path), &bad).unwrap();
+    v.rescan();
+    assert!(v.read_failed(path), "the vault knows the text failed");
+    let before = files_below(&dir.join("addons"));
+    assert!(!before.is_empty());
+    propose.propose(&params_with_file(1)).unwrap();
+    let (out, _) = frames(&propose, &mut v);
+    assert!(matches!(&out[..], [Outcome::Refused { why, .. }] if why.contains("error in Shale")), "{out:?}");
+    assert_eq!(std::fs::read_to_string(dir.join(path)).unwrap(), bad, "the bytes are the same");
+    assert_eq!(files_below(&dir.join("addons")), before, "no conflict copy and no file was placed");
+    assert_eq!(*counting.0.lock().unwrap(), 0, "nothing was downloaded for it");
+    assert_eq!(ledger.entries().len(), 1, "the proposal stays in the ledger");
+    // the file changes to a text that reads: the same proposal is written
+    std::fs::write(dir.join(path), &good).unwrap();
+    v.rescan();
+    propose.propose(&params_with_file(1)).unwrap();
+    let (out, _) = frames(&propose, &mut v);
+    assert!(matches!(&out[..], [Outcome::Layout { .. }]), "{out:?}");
+    assert!(ledger.entries().is_empty());
+}
+
+/// A source of files during whose download another program saves a note: the file and the text it gets.
+struct SavesMeanwhile {
+    asked: Counting,
+    note: PathBuf,
+    text: String,
+}
+
+impl Fetch for SavesMeanwhile {
+    fn fetch(&self, request: &HttpRequest, max_bytes: u64) -> Result<Option<Vec<u8>>, String> {
+        std::fs::write(&self.note, &self.text).unwrap();
+        self.asked.fetch(request, max_bytes)
+    }
+}
+
+// spec: DATA-034, EXT-097, EXT-289
+#[test]
+fn data_034_a_note_that_gets_a_text_that_failed_to_read_during_the_download_is_refused_under_the_lock() {
+    let (mut v, dir) = vault("read-failed-meanwhile");
+    let propose = layout_propose(None);
+    propose.set_grant(grant());
+    propose.propose(&params(1)).unwrap();
+    let (out, _) = frames(&propose, &mut v);
+    let Outcome::Layout { path, .. } = &out[0] else { panic!("{out:?}") };
+    let note = dir.join(path);
+    let good = std::fs::read_to_string(&note).unwrap();
+    // Shale's reading failed on this text before, so the vault knows it; now the note holds a text that reads
+    let bad = format!("{good}\n{}\n", crate::vault::PANIC_MARKER);
+    std::fs::write(&note, &bad).unwrap();
+    v.rescan();
+    assert!(v.read_failed(path));
+    std::fs::write(&note, &good).unwrap();
+    v.rescan();
+    assert!(!v.read_failed(path));
+    let before = files_below(&dir.join("addons"));
+    // the same ticket changed and has a file: while it is downloaded, the failing text comes back
+    let source = Arc::new(SavesMeanwhile { asked: Counting::default(), note: note.clone(), text: bad.clone() });
+    let propose = layout_propose(Some(source.clone() as Arc<dyn Fetch>));
+    propose.set_grant(grant());
+    let ledger = Arc::new(super::ledger::Ledger::open(&dir.join("local").join("addon-ledger").join("zammad.jsonl")));
+    propose.set_ledger(Arc::clone(&ledger));
+    let mut again = item(1, "Ticket 1");
+    again.sections[0].body.text = "Fixed.".into();
+    again.files = vec![file_request(1)];
+    propose.propose(&json!({"account": "Work", "id": "1", "layout": again})).unwrap();
+    // the break: in `layout_note::write::commit` take out `refuse_failed`: the note is merged and written over, and the file is placed
+    let (out, _) = frames(&propose, &mut v);
+    assert_eq!(*source.asked.0.lock().unwrap(), 1, "the note read well before the download, so the file was fetched");
+    assert!(matches!(&out[..], [Outcome::Refused { why, .. }] if why.contains("error in Shale")), "{out:?}");
+    assert_eq!(std::fs::read_to_string(&note).unwrap(), bad, "the bytes are the same");
+    assert_eq!(files_below(&dir.join("addons")), before, "no conflict copy and no file was placed");
+    assert_eq!(ledger.entries().len(), 1, "the proposal stays in the ledger");
 }
 
 // spec: EXT-099, EXT-098, DATA-026

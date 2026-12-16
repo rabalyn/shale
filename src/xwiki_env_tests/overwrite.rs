@@ -1,4 +1,4 @@
-//! The review and the overwrite of a refused page against the real stock XWiki of `tests/xwiki-env/` (XWIKI-183, XWIKI-188, EXT-320, EXT-321, #1179, #1414): a colleague
+//! The review and the overwrite of a refused page against the real stock XWiki of `tests/xwiki-env/` (XWIKI-183, XWIKI-188, EXT-328, EXT-329, #1179, #1414): a colleague
 //! (the administrator's login) edits a page Shale made; the push refuses it; the review shows both texts; a confirmation of what was shown writes it by the guarded save,
 //! and leaves the colleague's version in the page's history; a page that the colleague changed once more after the review is not written. Run with the filter
 //! `xwiki_env` (the parent module's). No real names: the pages and the people are the test stack's.
@@ -72,7 +72,7 @@ impl Rig {
     }
 }
 
-// spec: XWIKI-183, XWIKI-188, EXT-320, EXT-321
+// spec: XWIKI-183, XWIKI-188, EXT-328, EXT-329
 #[test]
 #[ignore = "needs tests/xwiki-env/xwiki-env.sh up"]
 fn xwiki_183_a_colleagues_page_is_overwritten_only_as_it_was_shown_and_their_version_stays_in_the_history() {

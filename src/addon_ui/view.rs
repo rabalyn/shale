@@ -245,8 +245,14 @@ fn draw_notes(app: &mut ShaleApp, ui: &mut Ui, view: &SourceView, title: &str, l
         let mut asked = Vec::new();
         let shown = pane::Shown { source: &source, key, open: shown_note.as_deref() };
         let state = app.addon_ui.panes.entry(view_key.clone()).or_default();
-        chosen =
-            pane::show_split(ui, state, &mut app.cfg.addon_tree_width, shown, |ui| tree_draw::show(ui, trees.entry(view_key.clone()).or_default(), &params, folds), |ui, state, place| asked.extend(pane_draw(ui, &mut env, state, place)));
+        chosen = pane::show_split(
+            ui,
+            state,
+            &mut app.cfg.widths.addon_tree_width,
+            shown,
+            |ui| tree_draw::show(ui, trees.entry(view_key.clone()).or_default(), &params, folds),
+            |ui, state, place| asked.extend(pane_draw(ui, &mut env, state, place)),
+        );
         if let Some(rel) = shown_note.as_deref() {
             carry_out(&mut app.actions, asked, rel);
         }

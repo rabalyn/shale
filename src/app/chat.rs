@@ -156,11 +156,17 @@ impl ShaleApp {
         }
         crate::chat::composer::ui::identity_dialog(ctx, &mut self.chat);
         crate::chat::composer::edit::delete_dialog(ctx, &mut self.chat);
-        // closing the window while messages are held asks first (CHAT-509); the answer closes it, or not
-        if ctx.input(|i| i.viewport().close_requested()) && !self.chat.close_requested() {
+        // closing the window while messages are held asks first (CHAT-509); the answer closes it, or not. Texts come first (DATA-037): a close that the check of the texts
+        // held in `logic` of this pass asks nothing about the messages yet; it asks when the texts are settled and the close comes again
+        if ctx.input(|i| i.viewport().close_requested()) && !self.close_hold.held_now() && !self.chat.close_requested() {
             ctx.send_viewport_cmd(eframe::egui::ViewportCommand::CancelClose);
         }
+        let asked = self.chat.quit == crate::chat::composer::hold::Quit::Asking;
         crate::chat::composer::ui::quit_dialog(ctx, &mut self.chat);
+        if asked && self.chat.quit == crate::chat::composer::hold::Quit::No {
+            // Cancel: the close that "Restart now" began is over, and a later close starts no new Shale
+            self.update.cancel_restart();
+        }
         // the windows of messages that wait for their account, and the question before an act that ends an account deletes them (CHAT-575)
         if let Some(removal) = crate::chat::waiting_ui::dialogs(ctx, &mut self.chat) {
             if self.chat_account_action(crate::chat::accounts_ui::action_of(&removal), true) {
@@ -196,6 +202,9 @@ impl ShaleApp {
         };
         self.chat.files.env = crate::chat::state::files::Env { busy: self.busy.clone(), root: self.vault.as_ref().map(|v| v.root.clone()), check: attach::CheckEnv { private_folders, archive_folder } };
         let vault = self.vault.as_ref();
+        // the notes that the check of a file looks for contacts in: taken only on the frame a check is about to start (CHAT-526)
+        let settings = &self.vdata.settings;
+        self.chat.files.offer_contacts(|| vault.map(|v| crate::personal_data::KnownSource::of_vault(v, settings)));
         self.chat.composer.refresh_links(&|text| attach::resolve_or_refuse(vault, text));
     }
 

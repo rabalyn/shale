@@ -12,7 +12,7 @@ use super::services::ServiceHandler;
 use super::supervise::{idle_expired, Next, Restarts, Timing};
 use crate::chat::Waker;
 use serde_json::Value;
-use shale_source_protocol::framing::{message_line, FrameError, Id, LineError, Message, RpcError, INTERNAL_ERROR, MAX_LINE, MESSAGE_TOO_LONG, METHOD_NOT_FOUND};
+use shale_source_protocol::framing::{message_line, FrameError, Id, LineError, Message, RpcError, ANSWER_MISSING, INTERNAL_ERROR, MAX_LINE, MESSAGE_TOO_LONG, METHOD_NOT_FOUND};
 use shale_source_protocol::transport::Endpoint;
 use shale_source_protocol::{feature, methods, negotiate, Hello, Negotiated, ProtocolVersion};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -113,8 +113,14 @@ pub enum Status {
 /// notifications are there to drain.
 pub struct Pending(Receiver<Result<Value, RpcError>>);
 
+/// The request never went to the add-on: it is certain that the add-on did nothing with it.
 fn stopped() -> RpcError {
     RpcError::new(INTERNAL_ERROR, "the add-on stopped")
+}
+
+/// The request was handed to the link's writer (or its answer's sender is gone) and has no answer: it is **not known** whether the add-on took it (#1541, EXT-325).
+fn unanswered() -> RpcError {
+    RpcError::new(ANSWER_MISSING, "the add-on stopped before it answered")
 }
 
 impl Pending {
@@ -129,7 +135,7 @@ impl Pending {
         match self.0.recv_timeout(timeout) {
             Ok(r) => Some(r),
             Err(RecvTimeoutError::Timeout) => None,
-            Err(RecvTimeoutError::Disconnected) => Some(Err(stopped())),
+            Err(RecvTimeoutError::Disconnected) => Some(Err(unanswered())),
         }
     }
 }
@@ -139,9 +145,20 @@ struct Shared {
     negotiated: Mutex<Option<Negotiated>>,
     accounts: Mutex<HashSet<String>>,
     incoming: Mutex<VecDeque<Incoming>>,
+    /// The accounts a `chat/rooms` message of was dropped (refused by the checks or for a full queue), until [`Host::take_dropped_rooms`] (EXT-309).
+    lost_rooms: Mutex<HashSet<String>>,
     dropped: AtomicU64,
     starts: AtomicU64,
     wake: Waker,
+}
+
+/// The account of a `chat/rooms` notification that the host knows (a room list or an upsert); none for anything else, or an account that cannot be read or is unknown.
+fn rooms_account(message: &Message, accounts: &HashSet<String>) -> Option<String> {
+    let Message::Notification(n) = message else { return None };
+    if n.method != shale_source_protocol::CHAT_ROOMS {
+        return None;
+    }
+    n.params.get("account").and_then(Value::as_str).filter(|a| accounts.contains(*a)).map(str::to_string)
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -193,6 +210,7 @@ impl Host {
             negotiated: Mutex::new(None),
             accounts: Mutex::new(HashSet::new()),
             incoming: Mutex::new(VecDeque::new()),
+            lost_rooms: Mutex::new(HashSet::new()),
             dropped: AtomicU64::new(0),
             starts: AtomicU64::new(0),
             wake: config.waker.clone(),
@@ -276,6 +294,12 @@ impl Host {
     /// The notifications that passed the checks since the last call, in order.
     pub fn drain(&self) -> Vec<Incoming> {
         lock(&self.shared.incoming).drain(..).collect()
+    }
+
+    /// The accounts a `chat/rooms` message was dropped for since the last call (refused by the checks, or the queue was full): the room list the person sees may be out of
+    /// date, and a list in parts that lost a part is not whole (EXT-309). Only accounts the host knows are in it (EXT-005), so it is as small as the accounts are.
+    pub fn take_dropped_rooms(&self) -> HashSet<String> {
+        std::mem::take(&mut *lock(&self.shared.lost_rooms))
     }
 
     /// An extension that holds a long-lived connection (a chat sync) is not stopped for being idle.
@@ -510,9 +534,9 @@ impl Supervisor {
         let refusal = |why: &str| RpcError::new(INTERNAL_ERROR, why);
         self.last_activity = now;
         match self.phase {
-            Phase::CrashLoop => reply.answer(Err(refusal("the add-on keeps crashing"))),
-            Phase::Refused => reply.answer(Err(refusal("the add-on was refused"))),
-            Phase::Waiting { .. } => reply.answer(Err(refusal("the add-on is restarting"))),
+            Phase::CrashLoop => self.answer_woken(reply, Err(refusal("the add-on keeps crashing"))),
+            Phase::Refused => self.answer_woken(reply, Err(refusal("the add-on was refused"))),
+            Phase::Waiting { .. } => self.answer_woken(reply, Err(refusal("the add-on is restarting"))),
             Phase::Running => self.send_request(method, params, reply),
             Phase::Handshaking { .. } => self.queued.push((method, params, reply)),
             Phase::Stopped => {
@@ -553,10 +577,17 @@ impl Supervisor {
             }
             Err(Unsent::TooLong(bytes)) => {
                 tracing::warn!(extension = %self.cfg.id, "the request {method} of {bytes} bytes was not sent: more than one line holds");
-                reply.answer(Err(too_long(MESSAGE_TOO_LONG, bytes, &format!("the request {method}"))));
+                self.answer_woken(reply, Err(too_long(MESSAGE_TOO_LONG, bytes, &format!("the request {method}"))));
             }
-            Err(Unsent::Closed) => reply.answer(Err(stopped())),
+            Err(Unsent::Closed) => self.answer_woken(reply, Err(stopped())),
         }
+    }
+
+    /// Answers a request that was never sent, and wakes the window: what the services remembered of the request is gone with the answer (EXT-411), and a sync that
+    /// waits for it to end (EXT-412) comes back for it. (An answer of the add-on wakes the window in [`Self::on_message`].)
+    fn answer_woken(&self, reply: Reply, outcome: Result<Value, RpcError>) {
+        reply.answer(outcome);
+        (self.shared.wake)();
     }
 
     fn set_status(&self, status: Status) {
@@ -668,11 +699,19 @@ impl Supervisor {
     /// request fail because the extension died also sees that it is being started again, and does not send the next one into the backoff (EXT-412).
     fn answer_open(&mut self) {
         // (every request that is open ends here, with its guard: after a stop nothing of the old link is remembered, EXT-411)
+        let mut any = false;
         for (_, reply) in self.pending.drain() {
-            reply.answer(Err(stopped()));
+            reply.answer(Err(unanswered()));
+            any = true;
         }
+        // (a queued request never went to the add-on: certain)
         for (_, _, reply) in self.queued.drain(..) {
             reply.answer(Err(stopped()));
+            any = true;
+        }
+        // the status of a failure was set, and woke the window, before this: the wake that comes after the requests are forgotten is this one (EXT-412)
+        if any {
+            (self.shared.wake)();
         }
     }
 
@@ -698,6 +737,15 @@ impl Supervisor {
         self.stop_link();
         self.phase = Phase::Refused;
         self.set_status(Status::Refused(why));
+    }
+
+    /// A room list message of `account` was dropped: remembered for the window, which tells the person once (EXT-309).
+    fn lose_rooms(&self, account: Option<String>) {
+        if let Some(account) = account {
+            lock(&self.shared.lost_rooms).insert(account);
+            // (the window is told at once, not at the next repaint that something else asks for)
+            (self.shared.wake)();
+        }
     }
 
     /// EXT-005: a message that is not acted on.
@@ -767,9 +815,12 @@ impl Supervisor {
     fn on_message(&mut self, message: Message, now: Instant) {
         // (a request that is refused is still answered, with an error value: its sender waits for the answer, EXT-055)
         let asked = if let Message::Request(r) = &message { Some(r.id.clone()) } else { None };
+        // (the account of a room list message is taken before `check` consumes it, to remember a drop; only a known account is kept)
+        let rooms_of = rooms_account(&message, &lock(&self.shared.accounts));
         let checked = check(message, &lock(&self.shared.accounts));
         match checked {
             Err(e) => {
+                self.lose_rooms(rooms_of);
                 if let Some(id) = asked {
                     self.send(Message::err(id, refusal(&e)));
                 }
@@ -784,8 +835,8 @@ impl Supervisor {
                     self.last_activity = now;
                     // (what the add-on sent before this answer was handled before it, on this thread: a `vault/propose` of the action found its request still
                     // remembered, EXT-411; from here on it is gone)
-                    // `MESSAGE_TOO_LONG` is the host's own and never comes over the wire: an add-on that sends it is not believed (EXT-201)
-                    reply.answer(r.outcome.map_err(|e| if e.code == MESSAGE_TOO_LONG { RpcError { code: INTERNAL_ERROR, ..e } } else { e }));
+                    // `MESSAGE_TOO_LONG` and `ANSWER_MISSING` are the host's own and never come over the wire: an add-on that sends them is not believed (EXT-201, EXT-325)
+                    reply.answer(r.outcome.map_err(|e| if e.code == MESSAGE_TOO_LONG || e.code == ANSWER_MISSING { RpcError { code: INTERNAL_ERROR, ..e } } else { e }));
                     (self.shared.wake)();
                 } else {
                     self.drop_message("an answer to a request nobody made");
@@ -796,6 +847,7 @@ impl Supervisor {
                 let mut queue = lock(&self.shared.incoming);
                 if queue.len() >= MAX_INCOMING {
                     drop(queue);
+                    self.lose_rooms(rooms_of);
                     return self.drop_message("too many notifications wait to be read");
                 }
                 queue.push_back(i);

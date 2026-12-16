@@ -210,6 +210,17 @@ A file can be linked by more than one note (a picture, a PDF or a drawing that m
 - **Deleting it.** Moving a file that other notes link to to the trash first lists those notes; **Cancel** keeps the file. A file no note links to goes to the trash as before.
 - **Limit.** Shale can only ask about what it writes itself. If another program changes the file (an image editor, a sync tool), every note that links it simply shows the new version; Shale notices afterwards and cannot ask.
 
+# When some text cannot be saved at all
+
+When a save fails, Shale puts the text into the recovery folder instead. On a full disk that can fail too. Then closing the window does not lose the text: **Shale holds the close** and asks, with the window in front, in a dialog called **Some text could not be saved**. It names every text (a note, a drawing, a text file, the settings file, a dialog that is open, a mail draft, a post you are writing, a comment, issue or pull request for a forge) and says why, for example "the disk is full". Nothing under the dialog can be clicked or typed into while it is open, and its buttons work with the mouse (Esc cancels, Enter tries again).
+
+- **Try again** saves again. When everything is kept, the window closes.
+- **Save a copy elsewhere…** asks for a folder (a memory stick, another disk) and makes a new folder in it, `Shale unsaved text` and the day, with each text in it. A folder that is already there is never used. When everything is copied, the window closes; what could not be copied stays in the list with its reason.
+- **Close without them** asks once more, naming what is lost (**Close and lose this text?**); **Close without them** then closes the window and the texts are gone. **Back** returns. The window can always be closed this way.
+- **Cancel** (or Esc) keeps the window open and your texts as they are. Closing again asks again. Enter never gives a text up: it tries again.
+
+A text that Shale already put into the recovery folder or into your copy is not written a second time when the program ends. If chat messages are waiting too, the texts come first, then the chat asks its own question. A logout or shutdown asks nothing (see below). On macOS, **Quit** in the app menu (Cmd+Q) cannot be held: it behaves as before.
+
 # When the computer logs out or shuts down
 
 Shale saves your open notes, drawings and text files when you close the window. It does the same when the system ends your session: a logout, a shutdown, a `kill`, or a closed terminal (Linux and macOS), the end of a Windows session, or a lost X server. It asks nothing and shows nothing, and it has about four seconds (Windows gives a program about five before it shows "this app is preventing shutdown").
@@ -219,7 +230,8 @@ Shale saves your open notes, drawings and text files when you close the window. 
 - Chat messages that were still waiting for their undo time are handed over first, at once, as if you had pressed **Send now**. The same happens when Shale ends because of an error or when macOS logs you out.
 - No history snapshot is made then (it runs git, which could take too long). The files are saved. The history gets the missing version the next time you save the note or sync.
 - No update restarts the program, and no sync starts. An update that was installed stays installed and is used at the next start.
-- Not saved: a post you are writing in a window that is not a note, and text in a chat box that you did not send.
+- The text you typed in a dialog that is still open (the capture window, a question in the command palette that you have answered or typed into, an event, a formula, a rename, a pasted text that Shale asks about) goes to the recovery folder as `open-dialog.txt`, with the name of the dialog, the day and the vault. It is also kept when you leave the vault: Shale refuses to switch or close the vault while such a dialog is open and tells you which one, so finish or cancel the dialog first. The same goes for anything else that would open over such a dialog (files dropped on the window, F1, a click on Settings): Shale tells you which dialog is open and does nothing else, and for dropped files or a paste that nothing was imported or pasted, so you can do it again afterwards.
+- Never saved: what you typed in an account dialog (calendars, mail, feed accounts, sign-in, "Turn on sync"), because it holds passwords and tokens. A post you are writing in a window that is not a note, and text in a chat box that you did not send, are not saved either.
 
 # When Shale crashes
 

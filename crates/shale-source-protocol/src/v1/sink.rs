@@ -19,7 +19,7 @@ pub const SINK_ENTRIES: &str = "sink/entries";
 pub const SINK_OPEN: &str = "sink/open";
 /// `sink/describe` (host to helper): the description lines drawn under the sink's settings, answered from the settings alone (EXT-150).
 pub const SINK_DESCRIBE: &str = "sink/describe";
-/// `sink/review` (host to helper): what a push of some notes would do to each page, read-only; the answer is a [`SinkReviewed`] (EXT-320). Used only when
+/// `sink/review` (host to helper): what a push of some notes would do to each page, read-only; the answer is a [`SinkReviewed`] (EXT-328). Used only when
 /// the manifest says `review = true` and both sides list the feature `sink-review`; never a mode of `sink/push`.
 pub const SINK_REVIEW: &str = "sink/review";
 /// Every method of the sink point.
@@ -272,7 +272,7 @@ pub struct SinkDecl {
     /// The sink gives the host description lines to draw under its settings: the host asks `sink/describe` (EXT-150). An older host ignores it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub describe: bool,
-    /// The sink answers `sink/review` (EXT-320): the host asks it for a review before a push and draws the window of XWIKI-179. An older host ignores it.
+    /// The sink answers `sink/review` (EXT-328): the host asks it for a review before a push and draws the window of XWIKI-179. An older host ignores it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub review: bool,
     /// Where the sink's home folders are in its settings (EXT-152): a plain key (`"home"`) or the key of a field of the rows of a list
@@ -580,7 +580,7 @@ pub struct SinkPush {
     /// There were more notes outside the homes than `outside` holds (EXT-156).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub outside_truncated: bool,
-    /// The pages the person confirmed to overwrite, as they were shown in a review (EXT-321, XWIKI-183): only these refused pages may be written, and only when the
+    /// The pages the person confirmed to overwrite, as they were shown in a review (EXT-329, XWIKI-183): only these refused pages may be written, and only when the
     /// page is still exactly what was shown. Absent: nothing is overwritten. An older helper ignores the field and refuses as always; the host sends it only when
     /// both sides list `sink-review`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -766,7 +766,7 @@ pub struct SinkResult {
     pub summary: String,
     #[serde(default)]
     pub lines: Vec<SinkLine>,
-    /// The keys of the notes whose confirmed overwrite was **not** written because the page is no longer what was shown (EXT-321): the host shows them again.
+    /// The keys of the notes whose confirmed overwrite was **not** written because the page is no longer what was shown (EXT-329): the host shows them again.
     /// An older host ignores it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub stale: Vec<String>,

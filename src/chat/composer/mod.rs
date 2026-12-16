@@ -22,6 +22,7 @@
 pub mod attach;
 pub mod bar;
 pub mod confirm_ui;
+pub mod doubt;
 pub mod edit;
 pub mod emoji;
 pub mod hold;

@@ -27,7 +27,7 @@ reads = ["notes", "files"]
 cli_alias = "xwiki"
 # the host asks `sink/describe` and draws the line "Example: Main / … / My note" under the fields (XWIKI-057, EXT-150)
 describe = true
-# the host may ask `sink/review` before a push: what each page would become, and the pages a push refuses, for the window of XWIKI-179 (EXT-320)
+# the host may ask `sink/review` before a push: what each page would become, and the pages a push refuses, for the window of XWIKI-179 (EXT-328)
 review = true
 # the headers of the XWiki's own that the host hands the helper: the signed-in user and the form token (XWIKI-049, XWIKI-050)
 response_headers = ["XWiki-User", "XWiki-Form-Token"]

@@ -3,7 +3,7 @@
 //! is the status of entries as [`crate::push_status`] reads it. Both are hostile input: a file over its limit, not valid or with a secret key
 //! is dropped with a line in the result and the old one stays.
 
-use crate::push_status::model::{self, State, Status, MAX_FILE};
+use crate::push_status::model::{State, Status, MAX_FILE};
 use serde_json::Value;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -45,6 +45,12 @@ pub fn settle_state(path: &Path) -> Result<Option<String>, String> {
     }
 }
 
+/// The bytes of the state file as a run is given it (after [`settle_state`]): `None` when there is none. The run remembers them, and [`take`] replaces the file only if
+/// it still holds them at the end (#1433).
+pub fn given_state(path: &Path) -> Option<Vec<u8>> {
+    crate::fsutil::read(path).ok()
+}
+
 /// The status of a sink, per vault, beside its state: `.shale/sinks/<addon-id>/<id>.status.json` (EXT-138).
 pub fn status_path(vault: &Path, addon: &str, sink: &str) -> PathBuf {
     vault.join(".shale").join("sinks").join(addon).join(format!("{sink}.status.json"))
@@ -74,6 +80,9 @@ pub struct Scope<'a> {
     pub only: Option<&'a [String]>,
     /// The sink's secret fields: no key of the state is named like one.
     pub secret_fields: &'a [String],
+    /// The bytes of the state file when the run was given it ([`given_state`]; `None`: there was none): the state of the run replaces the file only if it still holds
+    /// these; else the version that is there (a sync brought it while the push ran) is kept beside as a conflict copy first (#1433).
+    pub given: Option<&'a [u8]>,
 }
 
 /// Takes `state.json` and `status.json` of `out` into the vault's `.shale/sinks/`. A file that is not there is not an error (a dry run
@@ -82,8 +91,11 @@ pub fn take(out: &Path, scope: &Scope) -> Taken {
     let mut taken = Taken::default();
     match read_checked(out, STATE_NAME, MAX_STATE) {
         Ok(Some(bytes)) => match check_state(&bytes, scope.secret_fields) {
-            Ok(()) => match write(&state_path(scope.vault, scope.addon, scope.sink), &bytes) {
-                Ok(()) => taken.state = true,
+            Ok(()) => match write_state(scope, &bytes) {
+                Ok(line) => {
+                    taken.state = true;
+                    taken.lines.extend(line);
+                }
                 Err(e) => taken.lines.push(e),
             },
             Err(e) => taken.lines.push(format!("the state of the sink was not kept: {e}")),
@@ -92,15 +104,12 @@ pub fn take(out: &Path, scope: &Scope) -> Taken {
         Err(e) => taken.lines.push(format!("the state of the sink was not kept: {e}")),
     }
     match read_checked(out, STATUS_NAME, MAX_FILE) {
-        Ok(Some(bytes)) => match take_status(&bytes, scope) {
-            Ok((status, mut lines)) => match model::write(&status_path(scope.vault, scope.addon, scope.sink), &status) {
-                Ok(()) => {
-                    taken.status = true;
-                    taken.lines.append(&mut lines);
-                }
-                Err(e) => taken.lines.push(e),
-            },
-            Err(e) => taken.lines.push(format!("the status of the entries was not kept: {e}")),
+        Ok(Some(bytes)) => match write_status(&bytes, scope) {
+            Ok(mut lines) => {
+                taken.status = true;
+                taken.lines.append(&mut lines);
+            }
+            Err(e) => taken.lines.push(e),
         },
         Ok(None) => {}
         Err(e) => taken.lines.push(format!("the status of the entries was not kept: {e}")),
@@ -124,11 +133,111 @@ fn read_checked(out: &Path, name: &str, limit: u64) -> Result<Option<Vec<u8>>, S
     crate::fsutil::read(&path).map(Some).map_err(|e| e.to_string())
 }
 
-fn write(path: &Path, bytes: &[u8]) -> Result<(), String> {
+/// Write the state of this run (#1433). The state file may have changed while the push ran (a sync, another program): it is replaced only if it still holds the bytes the run
+/// was given ([`Scope::given`]). When it holds others, they are kept beside it as a conflict copy first (a version the run has not seen), then the state of this run, which
+/// knows the pages just pushed, is written over exactly the bytes that were copied; the answer names the copy. No copy, no write, and an error that says so. A file that was
+/// deleted meanwhile is written anew. When another program saves it between the look and the replace the look is made again, at most `NOTE_TRIES` times in all.
+fn write_state(scope: &Scope, bytes: &[u8]) -> Result<Option<String>, String> {
+    let path = state_path(scope.vault, scope.addon, scope.sink);
+    let rel = path.strip_prefix(scope.vault).map_err(|_| format!("{} is not in the vault", path.display()))?;
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| format!("{} could not be made ({e})", dir.display()))?;
     }
-    crate::fsutil::write_atomic(path, bytes).map_err(|e| format!("{} could not be written ({e})", path.display()))
+    let mut copies: Vec<PathBuf> = Vec::new();
+    for _ in 0..crate::vault::NOTE_TRIES {
+        let now = match crate::fsutil::read(&path) {
+            Ok(b) => Some(b),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) => return Err(format!("the state file {} could not be read ({e}): the state of this run was not written", path.display())),
+        };
+        if let Some(other) = now.as_deref().filter(|n| Some(*n) != scope.given) {
+            let copy = crate::vault::write_conflict_copy(scope.vault, rel, other)
+                .map_err(|e| format!("the state file {} was changed while the push ran and its other version could not be kept ({e}): the state of this run was not written", path.display()))?;
+            copies.push(copy);
+        }
+        match crate::vault::write_file_bytes(scope.vault, rel, now.as_deref(), bytes) {
+            Ok(crate::vault::BytesWrite::Written) => {
+                return Ok((!copies.is_empty()).then(|| {
+                    format!(
+                        "the state file was changed while the push ran (by a sync?): the other version is kept as {}; the state of this run was written",
+                        copies.iter().map(|c| scope.vault.join(c).display().to_string()).collect::<Vec<_>>().join(", ")
+                    )
+                }));
+            }
+            Ok(crate::vault::BytesWrite::Changed { .. }) => {}
+            // deleted meanwhile: nothing of anyone's is there, the state of this run is written at the next look
+            Err(e) if now.is_some() && e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(format!("{} could not be written ({e})", path.display())),
+        }
+    }
+    Err(format!("the state file {} was changed again and again while it was written: the state of this run was not written", path.display()))
+}
+
+/// Write the status of this run (#1433). The status file can change while the run is taken (a sync, another program), and a push of only some notes ([`Scope::only`]) derives
+/// the new status from the one that is there: so the file is read once, the status is made from exactly those bytes (the entries of the chosen keys replaced, every other
+/// entry kept) and the file is replaced only if it still holds them (`vault::write_file_bytes`). When another program saved it meanwhile the look is made again, at most `NOTE_TRIES`
+/// times in all; then the answer is an error and nothing was written. A status that is there and cannot be read (not JSON, over its limit) is no longer overwritten as
+/// "as good as none" for a push of only some notes: it is kept beside as `<name>.broken-<date>` first, with a line. A push of all notes makes its status from the run alone: it replaces what
+/// is there, checked the same way, and a file that is over its limit is kept beside too. A file that was deleted meanwhile is written anew.
+fn write_status(bytes: &[u8], scope: &Scope) -> Result<Vec<String>, String> {
+    let path = status_path(scope.vault, scope.addon, scope.sink);
+    let rel = path.strip_prefix(scope.vault).map_err(|_| format!("{} is not in the vault", path.display()))?;
+    let not_kept = |e: String| format!("the status of the entries was not kept: {e}");
+    // a status of the run that cannot be used is found before anything is made or set aside
+    Status::parse(bytes).map_err(not_kept)?;
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| format!("{} could not be made ({e})", dir.display()))?;
+    }
+    let mut said: Vec<String> = Vec::new();
+    for _ in 0..crate::vault::NOTE_TRIES {
+        let mut now = read_status_file(&path, scope.vault, &mut said)?;
+        let parsed = now.as_deref().map(Status::parse);
+        let kept = match (scope.only, parsed) {
+            (Some(_), Some(Ok((status, _)))) => Some(status),
+            (Some(_), Some(Err(why))) => {
+                said.extend(set_status_aside(&path, scope.vault, &why)?);
+                now = None;
+                None
+            }
+            _ => None,
+        };
+        let (status, mut lines) = take_status(bytes, scope, kept).map_err(not_kept)?;
+        match crate::vault::write_file_bytes(scope.vault, rel, now.as_deref(), &status.to_bytes()) {
+            Ok(crate::vault::BytesWrite::Written) => {
+                said.append(&mut lines);
+                return Ok(said);
+            }
+            Ok(crate::vault::BytesWrite::Changed { copy }) => {
+                said.extend(copy.map(|c| format!("a version of the status that was saved at the same moment is kept as {}", scope.vault.join(c).display())));
+            }
+            // deleted meanwhile: nothing of anyone's is there, the status is written at the next look
+            Err(e) if now.is_some() && e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(format!("{} could not be written ({e})", path.display())),
+        }
+    }
+    Err(format!("the status file {} was changed again and again while it was written: the status of this run was not written", path.display()))
+}
+
+/// The status file at `path` as bytes: none when it is not there. One over its limit is kept beside (and none is answered); one that cannot be read is an error and nothing is written.
+fn read_status_file(path: &Path, vault: &Path, said: &mut Vec<String>) -> Result<Option<Vec<u8>>, String> {
+    match crate::limits::read_capped(path, MAX_FILE) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        // over the limit (the only `InvalidData` of the read)
+        Err(e) if e.kind() == std::io::ErrorKind::InvalidData => {
+            said.extend(set_status_aside(path, vault, "it is larger than 4 MB")?);
+            Ok(None)
+        }
+        Err(e) => Err(format!("the status file {} could not be read ({e}): the status of this run was not written", path.display())),
+    }
+}
+
+/// Keep the status file that cannot be used beside itself (`fsutil::keep_beside`: as `<name>.broken-<date>`, never over a file, never through a link of the vault) and say where; none when it is gone already.
+fn set_status_aside(path: &Path, vault: &Path, why: &str) -> Result<Option<String>, String> {
+    match crate::fsutil::keep_beside(vault, path, "the status file of a sink") {
+        Ok(kept) => Ok(kept.map(|k| format!("the status file was damaged ({why}): it is kept as {}", k.display()))),
+        Err(e) => Err(format!("the status file {} cannot be used ({why}) and could not be set aside ({e}): the status of this run was not written", path.display())),
+    }
 }
 
 /// The state is a JSON object with no key, at any depth, named like a secret field of the sink (EXT-138).
@@ -151,8 +260,9 @@ fn secret_key(value: &Value, secret_fields: &[String]) -> Option<String> {
     }
 }
 
-/// The status as the host keeps it: entries named like nothing of the plan are dropped unless they are orphans, and the lines say how many.
-fn take_status(bytes: &[u8], scope: &Scope) -> Result<(Status, Vec<String>), String> {
+/// The status as the host keeps it: entries named like nothing of the plan are dropped unless they are orphans, and the lines say how many. `kept` is the
+/// status that is there now (only read for a push of only some notes, [`Scope::only`]).
+fn take_status(bytes: &[u8], scope: &Scope, kept: Option<Status>) -> Result<(Status, Vec<String>), String> {
     let (mut status, dropped) = Status::parse(bytes)?;
     let mut lines = Vec::new();
     if dropped.entries > 0 {
@@ -176,8 +286,8 @@ fn take_status(bytes: &[u8], scope: &Scope) -> Result<(Status, Vec<String>), Str
         if status.entries.len() < before {
             lines.push(format!("{} entries of the status named a note that was not pushed and were dropped", before - status.entries.len()));
         }
-        // the kept status stays: only the entries of the chosen keys are replaced (a status that cannot be read is as good as none)
-        if let Ok(Some((mut kept, _))) = model::read(&status_path(scope.vault, scope.addon, scope.sink)) {
+        // the kept status stays: only the entries of the chosen keys are replaced
+        if let Some(mut kept) = kept {
             kept.entries.retain(|e| !only.contains(&e.entry));
             kept.entries.append(&mut status.entries);
             status.entries = kept.entries;

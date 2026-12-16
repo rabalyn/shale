@@ -632,8 +632,11 @@ impl ShaleApp {
 
     /// Open the comparison of a version with the note as it is now (HIST-008).
     pub fn open_history_changes(&mut self, rel: &Path, v: &Version) {
+        if self.refuse_for_dialog() {
+            return;
+        }
         self.history.changes = Changes { rel: rel.to_path_buf(), from: v.commit.clone(), ..Default::default() };
-        self.modal = Some(super::Modal::Changes);
+        self.open_modal(super::Modal::Changes);
         self.history_compare();
     }
 
@@ -657,6 +660,9 @@ impl ShaleApp {
 
     /// Open the list of the deleted notes (SYNC-040).
     pub fn open_history_deleted(&mut self) {
+        if self.refuse_for_dialog() {
+            return;
+        }
         self.history.deleted = DeletedList::default();
         match self.history_unavailable() {
             Some(why) => self.history.deleted.error = Some(why),
@@ -665,7 +671,7 @@ impl ShaleApp {
                 self.history.queries.push_back(Query::Deleted);
             }
         }
-        self.modal = Some(super::Modal::History);
+        self.open_modal(super::Modal::History);
     }
 
     /// "Restore this version" (SYNC-038): the saved text is snapshotted first, then the old text becomes

@@ -37,7 +37,7 @@ fn push(conn: &mut Conn<'_>, p: Value) -> Result<Value, RpcError> {
     result(&sink::push(&mut host, &p))
 }
 
-/// `sink/review` (EXT-320): read-only, the same session and the same sandbox as a push; the answer carries texts of the XWiki, which the host checks (EXT-322).
+/// `sink/review` (EXT-328): read-only, the same session and the same sandbox as a push; the answer carries texts of the XWiki, which the host checks (EXT-330).
 fn review(conn: &mut Conn<'_>, p: Value) -> Result<Value, RpcError> {
     conn.require(&[feature::SINKS, feature::SINK_REVIEW], "this version of Shale does not ask for a review: update the add-on and Shale together")?;
     let p: SinkReview = params(p)?;

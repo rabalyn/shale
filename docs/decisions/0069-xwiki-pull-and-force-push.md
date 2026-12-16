@@ -78,8 +78,8 @@ The same dry fetch can also be started from "Fetch from the XWiki…" in the con
 the clashes before a single note is written.
 
 **Amendment of 2026-12-15 (owner, #1179 and #1414; decision 8).** The force dialog is built first, before the pull, and it is **one window with the
-review of the linked notes** (XWIKI-179 to XWIKI-188): what it shows is asked from the add-on in a read-only review (EXT-320), the confirmation carries
-what was seen (EXT-321), and the save is the guarded save of XWIKI-173 with the seen version and date, so a page that changes again between the window
+review of the linked notes** (XWIKI-179 to XWIKI-188): what it shows is asked from the add-on in a read-only review (EXT-328), the confirmation carries
+what was seen (EXT-329), and the save is the guarded save of XWIKI-173 with the seen version and date, so a page that changes again between the window
 and the save is not written and is shown anew. It does not wait for the reader (#1177): until then the diff shows the XWiki text of both sides, what is on
 the page now against what Shale would write. The conflict view (#1178) and the pull (#1176) stay as decided. *Why:* a dialog that shows a page and then
 sends a plain `PUT` would overwrite whatever a colleague saved in between; the product's first rule is no data at risk, in the vault and in the wiki. The

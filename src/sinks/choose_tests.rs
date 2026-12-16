@@ -366,7 +366,7 @@ fn ext_156_a_private_kind_note_is_named_only_when_the_rules_allow_that_kind() {
     assert_eq!(names(&allowed), ["Other/Mail.md", "Other/Plain.md"], "listed once the sink's rules take e-mails");
 }
 
-// spec: XWIKI-182, EXT-323
+// spec: XWIKI-182, EXT-331
 #[test]
 fn xwiki_182_a_ticked_note_is_in_the_plan_with_its_mark_in_memory_and_the_file_is_not_touched() {
     let dir = TestDir::new("sinks-choose-overlay");
@@ -437,6 +437,19 @@ fn own_020_a_note_with_a_version_of_the_person_goes_to_a_sink_without_it_in_both
     let built = build_with(&vault, &VaultSettings::default(), &sink, &blocks, &no_render, Docs { make: Some(&make), render_version: "", overlay: None }, &mut HashCache::default()).unwrap();
     assert!(trees.borrow().iter().all(|t| !t.contains("SECRET")), "{:?}", trees.borrow());
     assert!(!built.plan.page(0).entries.iter().any(|e| e.key == "C.md"));
+}
+
+// spec: DATA-034, EXT-134
+#[test]
+fn data_034_a_note_that_could_not_be_read_stops_the_plan_because_a_page_made_from_it_would_look_deleted() {
+    let dir = TestDir::new("sinks-choose-read-failed");
+    let sink = rules(|r| r.all_notes = true);
+    let fine = vault_of(&dir, &[("A.md", "# A\n")]);
+    assert_eq!(note_keys(&build(&fine, &VaultSettings::default(), &sink, &decl(json!({})), &no_render, &mut HashCache::default()).unwrap()), ["A.md"]);
+    drop(fine);
+    let vault = vault_of(&dir, &[("A.md", "# A\n"), ("Bad.md", &format!("{}\n", crate::vault::PANIC_MARKER))]);
+    let said = build(&vault, &VaultSettings::default(), &sink, &decl(json!({})), &no_render, &mut HashCache::default()).err().expect("nothing is pushed");
+    assert!(said.contains("Bad.md") && said.contains("error in Shale") && said.contains("deleted"), "{said}");
 }
 
 /// Every byte a plan holds, entry by entry: (key, kind, title, the bytes a helper would be given).
@@ -744,9 +757,9 @@ fn ext_134_a_note_that_cannot_be_read_is_not_sent_and_the_warnings_name_it_once_
     assert!(said[0].contains(&vault.notes[std::path::Path::new("Bad.md")].unreadable.clone().unwrap()), "{said:?}");
 }
 
-// spec: EXT-323, OWN-020, EXT-159
+// spec: EXT-331, OWN-020, EXT-159
 #[test]
-fn ext_323_the_overlay_text_of_a_ticked_note_goes_through_the_gate_in_both_forms_and_an_unclosed_marker_leaves_the_note_out() {
+fn ext_331_the_overlay_text_of_a_ticked_note_goes_through_the_gate_in_both_forms_and_an_unclosed_marker_leaves_the_note_out() {
     let dir = TestDir::new("sinks-choose-overlay-gate");
     let vault = vault_of(&dir, &[("B.md", "# B\n"), ("C.md", "# C\n")]);
     let ticked = "# B\n\nKEEP %%SECRET%% here\n\n%%\n```mermaid\ngraph SECRET\n```\n%%\n\n<!-- shale: mine -->\nSECRET\n<!-- /shale: mine -->\n\n```mermaid\ngraph KEEPDIAGRAM\n```\n\n<!-- shale: check 1 sha256-64 a:0123456789abcdef -->\n";
@@ -776,9 +789,9 @@ fn ext_323_the_overlay_text_of_a_ticked_note_goes_through_the_gate_in_both_forms
     }
 }
 
-// spec: EXT-156, EXT-323
+// spec: EXT-156, EXT-331
 #[test]
-fn ext_323_the_hash_of_a_note_outside_the_homes_is_of_its_overlay_text_when_there_is_one() {
+fn ext_331_the_hash_of_a_note_outside_the_homes_is_of_its_overlay_text_when_there_is_one() {
     let dir = TestDir::new("sinks-choose-overlay-outside");
     let vault = vault_of(&dir, &[("Team/In.md", "# in\n"), ("Other/Moved.md", "# moved\n"), ("Other/Own.md", "---\nxwiki: true\n---\nthe text of the file\n")]);
     let moved = "---\nxwiki: true\n---\nthe overlay KEEP %%SECRET%%\n";

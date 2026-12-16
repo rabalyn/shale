@@ -226,6 +226,11 @@ that you know who can read it.
   **Send now**), messages that were waiting are sent at once. If the chat program does not confirm that it stored a message
   in time, Shale keeps it in a file in its data folder and puts it back into its box at the next start, with a notice that
   names the room. It is **never sent by itself**. If the notice says it **may have been sent**, look in the room first.
+  If the chat program stops **while Shale waits for its answer** about a message, an edit or a file, Shale does not know
+  whether it was sent: it says that the message **may have been sent**, and you should look in the room first. The text
+  comes back into the box only when the box is empty, and then a note beside it says the same until you send or clear
+  the text. If the box holds other text, nothing in it is touched: the message is shown above the box with **Put in the
+  box**, **Copy** and **Delete…**, and it never goes into the box by itself. **Put in the box** is greyed out while you edit or answer a message (an edited or answered message goes only into an empty box). The note beside the text goes when you send or clear it. It is also kept in the file at once.
   Files that went with it are not kept: add them again. Only messages you sent are kept, never what you merely typed.
   **The file is not encrypted.** A message that could not be delivered lies readable on this computer until it is
   delivered or you delete it, also one for an encrypted room, and whoever can read your files or your backups can read it.
@@ -342,7 +347,10 @@ that you know who can read it.
   its button is enabled, on this computer and offline. When it finds something (an address, a phone number, an IBAN…) it lists
   what, where and a preview, and **Send anyway (I checked)** works only after you used **Open the note** (it opens in a tab) and the
   question was asked again. Notes of the chat archive (below your chat folder, `type: chat-messages`) and guarded data (address books,
-  the ticket folder, imported mail and tickets) always need this step, finding or not. A choice that publishing remembers is not used
+  the ticket folder, imported mail and tickets) always need this step, finding or not. The check also looks for the full names and
+  street addresses of your own contacts (your address books and the notes with `type: person`), in the note and in the name of the
+  file, also of a picture. If your list of contacts is too long to be checked to the end, the question says so, and the step is needed
+  for every file. A choice that publishing remembers is not used
   here. A note is read the way the vault reads it, so a note in Windows-1252 is checked with its umlauts; one that cannot be read as text (for example UTF-16 or damaged text) is **not sent** and the question says why. If the check cannot run, fails or takes too long, the note is **not sent** and the question says why; there is no switch that
   skips it. A picture, a PDF or an archive is not read for personal data ("Not checked for personal data (a picture)"); it is only
   checked by where it lies.
@@ -456,7 +464,7 @@ back with the sync, not at your click.
   the sender's. A window asks (when you are not typing, and from **Settings → Matrix → Deleted messages → Show**): "This message was
   deleted. Your text below it may contain parts of it. Delete your text too?" with **Keep** or **Delete** for each message and **Later**; closing
   the window is Later, never Delete. Keep is remembered and is not asked again by itself. The window says what Delete does: your text below the message is deleted, also from the earlier versions of the note in its history. Delete takes exactly the text that was shown out of the note, its undo
-  steps, its copies (`(conflict …)`) and the copies in `.trash/`; **the earlier versions of the note in the file history and the git history are cleaned of every block below that message by the next purge of the history**, the newest version and a copy on the server too (with your yes, as for the message itself): only text you wrote after your answer stays (also when you edited it since), on every device and in every copy, and so does any block whose text is not one of the deleted ones or of the older drafts of them. Versions with a damaged or newer check line are left as they are and the report of the purge says how many; it also says while a question is open that the message waits for your answer.
+  steps, its copies (`(conflict …)`) and the copies in `.trash/`; **the earlier versions of the note in the file history and the git history are cleaned of every block below that message by the next purge of the history**, the newest version and a copy on the server too (with your yes, as for the message itself): only text you wrote after your answer stays (also when you edited it since), on every device and in every copy, and so does any block whose text is not one of the deleted ones or of the older drafts of them. When Shale finds no note in your vault outside the trash that holds the message (a copy in the trash is not your note), it cannot tell what you wrote below it: then no older draft is removed, only the text you chose to delete, and the report says how many earlier versions may still hold it. Versions with a damaged or newer check line are left as they are and the report of the purge says how many; it also says while a question is open that the message waits for your answer.
   Notes that were saved before this version have no record of what Shale wrote, so the first deletion in them asks too.
 - Its note says *Message deleted* (the open note changes in its tab). A reply that quotes it, in any note of the vault, keeps its link
   to it, but not the preview of its text; a copy of the message saved by hand loses it too.

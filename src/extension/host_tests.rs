@@ -6,7 +6,7 @@ use super::host::{for_negotiated, slow_answer, Config, Host, Status, SLOW_ANSWER
 use super::launch::{work_dir, InProcessLauncher, Launcher, ProcessLauncher};
 use super::supervise::{idle_expired, Next, Restarts, Timing};
 use serde_json::{json, Value};
-use shale_source_protocol::framing::{Id, Message, RpcError, METHOD_NOT_FOUND, NO_COMMON_VERSION};
+use shale_source_protocol::framing::{Id, Message, RpcError, ANSWER_MISSING, INTERNAL_ERROR, METHOD_NOT_FOUND, NO_COMMON_VERSION};
 use shale_source_protocol::transport::{Endpoint, PipeEndpoint};
 use shale_source_protocol::validate::MAX_TEXT;
 use shale_source_protocol::{feature, methods, Changes, Envelope, ExtensionInfo, Family, Hello, Item, Negotiated, Notify, ProtocolVersion, SyncParams, TaskProgress, Urgency};
@@ -360,6 +360,41 @@ fn ext_001_a_notification_of_a_known_account_arrives_and_one_of_another_account_
     assert_eq!(host.dropped(), 1);
 }
 
+// spec: EXT-309
+#[test]
+fn ext_309_a_refused_room_list_of_a_known_account_wakes_the_window_and_one_of_an_unknown_account_does_not() {
+    // take out the `(self.shared.wake)()` of `Supervisor::lose_rooms`: the two counts are equal
+    let refused = |account: &str| {
+        let summary = shale_source_protocol::ChatRoomSummary { topic: "x".repeat(MAX_TEXT + 1), ..shale_source_protocol::ChatRoomSummary::default() };
+        let room = shale_source_protocol::ChatRoom::new(account, "!r:x", "R", None, 0, summary);
+        notification(shale_source_protocol::CHAT_ROOMS, shale_source_protocol::ChatRooms { account: account.into(), reset: true, rooms: vec![room], part: None })
+    };
+    // the same script and the same answer in both; what differs is only the account of the refused message. Everything else that wakes the window
+    // (the start, the answer) is the same in both, so the counts are compared and none is asserted alone.
+    let run = |account: &str| {
+        let mut script = Script::new("chat");
+        script.on_invoke = vec![refused(account)];
+        let woken = Arc::new(AtomicUsize::new(0));
+        let w = Arc::clone(&woken);
+        let mut c = config("chat", quick());
+        c.waker = Arc::new(move || {
+            w.fetch_add(1, SeqCst);
+        });
+        let host = Host::new(c, script.launcher()).unwrap();
+        host.allow_account("known");
+        ask(&host, methods::INVOKE);
+        let lost = host.take_dropped_rooms();
+        // (the supervisor answers first and wakes after: dropping the host joins its thread, so the count is read when nothing can add to it; the stop wakes once, as the status changes, in both runs)
+        drop(host);
+        (woken.load(SeqCst), lost)
+    };
+    let (known_wakes, known_lost) = run("known");
+    let (stranger_wakes, stranger_lost) = run("stranger");
+    assert_eq!(known_lost, accounts(&["known"]));
+    assert!(stranger_lost.is_empty());
+    assert_eq!(known_wakes, stranger_wakes + 1, "one wake more for the account that is remembered");
+}
+
 #[test]
 fn ext_005_every_invalid_message_is_dropped_and_counted_and_the_host_goes_on() {
     let mut script = Script::new("mail");
@@ -456,6 +491,29 @@ fn ext_002_a_request_in_flight_when_the_extension_dies_gets_an_error_value() {
     let answer = host.request(methods::INVOKE, Value::Null).wait(Duration::from_secs(60)).unwrap();
     assert!(answer.is_err());
     wait_for("the restart", || host.starts() >= 2);
+}
+
+// spec: EXT-325, #1541
+#[test]
+fn ext_325_a_request_that_was_handed_to_the_link_and_has_no_answer_at_the_stop_is_in_doubt_and_the_others_are_certain() {
+    // To fail: answer the open requests of `stop_link` with `stopped()` instead of `unanswered()` (the doubt becomes a certainty).
+    let mut script = Script::new("mail");
+    script.die_on_invoke = true;
+    let host = script.host(quick());
+    let e = host.request(methods::INVOKE, Value::Null).wait(Duration::from_secs(60)).unwrap().unwrap_err();
+    assert_eq!(e.code, ANSWER_MISSING, "the add-on took the line and stopped: not known whether it did anything");
+    wait_for("the restart", || host.starts() >= 2);
+    // a request that waits for a helper that never comes up was never given to it: certain
+    let mut dead = Script::new("mail");
+    dead.die_first = usize::MAX;
+    let host = dead.host(quick());
+    // To fail: answer `queued` in `stop_link` with `unanswered()`.
+    let e = host.request(methods::INVOKE, Value::Null).wait(Duration::from_secs(60)).unwrap().unwrap_err();
+    assert_eq!(e.code, INTERNAL_ERROR, "a request that was queued and never sent is certain: {}", e.message);
+    wait_for("the crash loop", || host.status() == Status::CrashLoop);
+    // To fail: use `unanswered()` for the refusals of `on_request` (crash loop, refused, restarting).
+    let e = host.request(methods::INVOKE, Value::Null).wait(Duration::from_secs(60)).unwrap().unwrap_err();
+    assert_eq!(e.code, INTERNAL_ERROR, "no link: certain: {}", e.message);
 }
 
 #[test]

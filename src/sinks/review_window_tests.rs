@@ -237,7 +237,7 @@ fn xwiki_179_the_window_of_a_report_lists_only_the_refused_pages_and_the_button_
     assert!(w.go(&v).unwrap().only.is_empty(), "nothing else is pushed");
 }
 
-// spec: EXT-320, XWIKI-183
+// spec: EXT-328, XWIKI-183
 #[test]
 fn xwiki_183_a_page_whose_texts_were_left_out_cannot_be_ticked_until_it_is_loaded_and_only_the_same_page_replaces_it() {
     let v = vault();

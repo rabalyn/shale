@@ -1,6 +1,7 @@
 //! The two small windows of a capture: the one-key menu (TPL-030, TPL-031) and the capture window that shows only the new text
 //! (TPL-035). They draw and say what the person did; what is written where, and the way back, is `app/capture.rs`.
 
+use super::follow::Move;
 use super::keys::{up, Keys, Press};
 use super::plan::Spot;
 use crate::dialog::Dialog;
@@ -102,8 +103,9 @@ pub struct Back {
 pub enum Dest {
     /// a new note named `name` in `folder`; `prefix`: the vault's date prefix goes in front of the name (not for the template's own `filename`, TPL-090)
     NewNote { folder: PathBuf, name: String, prefix: bool },
-    /// into the note `rel` (made when it is not there; a name alone goes into `folder`) at `spot`
-    Note { rel: PathBuf, spot: Spot },
+    /// into the note `rel` at `spot`; `existed`: the note was there when the window opened, so a note that is gone later is not made again (TPL-098);
+    /// a note that was not there is made (a name alone goes into `folder`)
+    Note { rel: PathBuf, spot: Spot, existed: bool },
 }
 
 impl Dest {
@@ -117,7 +119,7 @@ impl Dest {
                     format!("Into a new note “{name}” in {}", folder.display())
                 }
             }
-            Dest::Note { rel, spot } => {
+            Dest::Note { rel, spot, .. } => {
                 let note = rel.file_name().map(|n| crate::markdown::strip_md_ext(&n.to_string_lossy()).to_string()).unwrap_or_default();
                 match spot {
                     Spot::Heading { path, prepend } => format!("Into “{note}” under {}{}", path.join(" ▸ "), if *prepend { " (at the top)" } else { "" }),
@@ -142,8 +144,14 @@ pub struct Window {
     pub error: Option<String>,
     /// the char index the cursor starts at, until the first frame has put it there
     cursor: Option<usize>,
+    /// how many of the recorded moves (`Follow`) the window has applied to its paths (TPL-098)
+    followed: usize,
     /// the note editor's completion for the text box (TPL-035): `[[`, `![[`, `[[Note#`, aliases and `#tags`, as in a note
     assist: LinkAssist,
+    /// the text the window opened with (#1509): what differs from it is what the person typed
+    opened: String,
+    /// the window opened with text that is nowhere else: the answers of the template's questions, or a text handed in (#1509)
+    given: bool,
 }
 
 /// What the window did in a frame.
@@ -185,7 +193,25 @@ impl Window {
 
     /// The window for `text` with the cursor at the char index `cursor`.
     pub fn new(title: String, dest: Dest, text: String, cursor: usize, back: Back) -> Window {
-        Window { title, dest, text, back, props: None, front: String::new(), error: None, cursor: Some(cursor), assist: LinkAssist::for_text(text_id()) }
+        Window { title, dest, back, props: None, front: String::new(), error: None, cursor: Some(cursor), followed: 0, assist: LinkAssist::for_text(text_id()), opened: text.clone(), given: false, text }
+    }
+
+    /// Follow the `moves` the window has not seen yet, in order, each once: its target (or the folder of its new note) and the note of its way
+    /// back go where Shale moved them (TPL-098, #1405).
+    pub fn follow(&mut self, moves: &[Move]) {
+        for m in moves.iter().skip(self.followed) {
+            let path = match &mut self.dest {
+                Dest::Note { rel, .. } => rel,
+                Dest::NewNote { folder, .. } => folder,
+            };
+            if let Some(p) = m.of(path.as_path()) {
+                *path = p;
+            }
+            if let Some(p) = self.back.note.as_deref().and_then(|n| m.of(n)) {
+                self.back.note = Some(p);
+            }
+        }
+        self.followed = moves.len();
     }
 
     /// Is a suggestion list of the completion open (tests)?
@@ -240,5 +266,17 @@ impl Window {
             outcome = Outcome::Cancel;
         }
         outcome
+    }
+}
+
+impl Window {
+    /// The window opened with text that is nowhere else (#1509).
+    pub fn set_given(&mut self, given: bool) {
+        self.given = given;
+    }
+
+    /// Does the window hold text that would be lost with it (#1509)? A blank window holds nothing; otherwise the text that was given at the start, or the person's typing.
+    pub fn changed(&self) -> bool {
+        !self.text.trim().is_empty() && (self.given || self.text != self.opened)
     }
 }

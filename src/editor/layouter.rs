@@ -1,7 +1,7 @@
 //! The layout of the note for egui's text box (EDIT-105, EDIT-193): what the layouter reads, gathered in one place, and the
 //! layouter itself, which gives the text box the galley of the text it is asked about.
 
-use super::{callout_ui, cite, links_with_names, make_room_for_numbers, mermaid_ui, query_ui, remap_images, shifted_links, table_rows, EmbedFormula, Marked, MathMark, NumberMark};
+use super::{callout_ui, chip_ui, cite, format, links_with_names, make_room_for_numbers, mermaid_ui, query_ui, remap_images, shifted_links, table_rows, EmbedFormula, Marked, MathMark, NumberMark};
 use crate::fonts::EditorFonts;
 use crate::markdown::{self, LinkSpan};
 use crate::vault::Vault;
@@ -32,6 +32,8 @@ pub(super) struct NoteLayouter<'a> {
     pub fonts: &'a EditorFonts,
     pub links: &'a [(LinkSpan, bool)],
     pub links_text: &'a str,
+    /// the chips of the rendered lines of the slice, planned for `links_text` (FRG-217)
+    pub chips: &'a chip_ui::Plan,
     pub vault: &'a Vault,
     pub rel: &'a Path,
     pub parse: &'a mut crate::editor_cache::Parse,
@@ -41,6 +43,8 @@ pub(super) struct NoteLayouter<'a> {
     pub cite_marks: Arc<Vec<cite::CiteMark>>,
     pub number_marks: Arc<Vec<NumberMark>>,
     pub formula_marks: Arc<Vec<MathMark>>,
+    /// the chips laid out in room of their own in the text laid out last (FRG-217): the painter draws them
+    pub chip_marks: Arc<Vec<chip_ui::ChipMark>>,
     /// where the text box starts in the note: the raw lines of the preview are lines of the note
     pub base: super::Base,
     /// what the numbers of the headings of the slice need of the rest of the note
@@ -73,6 +77,9 @@ impl NoteLayouter<'_> {
         ranges.extend(crate::carousel::hidden_lines(s, car_shown).into_iter().map(|r| (r, 0.0)));
         // a folded front matter: its first line hidden, the summary is painted over its row
         ranges.extend(folds.veiled(s, card_h));
+        // the chips that have room of their own: not where a grid, a query, a diagram, a fold or a carousel covers the text (FRG-217)
+        let chip_marks = chip_ranges(self.chips.at(links_text, s), &ranges);
+        ranges.extend(chip_marks.iter().map(|m| (m.range.clone(), format::inline_mark(m.room, 0.0))));
         // what the layout depends on, the cursor only by the raw lines it makes (EDIT-105)
         let ctx = ui.ctx();
         let settled = crate::fonts::settled(ctx);
@@ -118,8 +125,14 @@ impl NoteLayouter<'_> {
             crate::editor_cache::Laid { galley, formulas: Arc::new(formulas), numbers: Arc::new(numbers) }
         });
         self.cite_marks = marks;
+        self.chip_marks = Arc::new(chip_marks);
         self.formula_marks = laid.formulas;
         self.number_marks = laid.numbers;
         laid.galley
     }
+}
+
+/// The chips of `marks` that no other range of the layout covers (a chip does not share its text with a grid, a fold or a picture).
+fn chip_ranges(marks: Vec<chip_ui::ChipMark>, ranges: &[(Range<usize>, f32)]) -> Vec<chip_ui::ChipMark> {
+    marks.into_iter().filter(|m| !ranges.iter().any(|(r, _)| r.start < m.range.end && m.range.start < r.end)).collect()
 }

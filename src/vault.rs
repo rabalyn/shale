@@ -175,6 +175,11 @@ pub struct NoteIndex {
     /// Why the file could not be read (invalid UTF-8, no permission). `text` is empty then, and
     /// the file is never written (DATA-008).
     pub unreadable: Option<String>,
+    /// The stamp of the text that made Shale's own reading of a note's text (its links, tasks, tags, front matter) fail with an error in Shale, when it did
+    /// (DATA-034, #1506). `text` is empty and `unreadable` says so then, as for a file that cannot be decoded; the file itself is never touched. The scan does not read
+    /// such a file again until its stamp changes, and a write over it is refused ([`Vault::refuse_failed_read`]) unless it is the open note's own save
+    /// (which is checked against the file as for any note).
+    pub parse_failed: Option<Stamp>,
     /// How the note's file differs from plain UTF-8 (`None`: plain UTF-8): the single-byte set it is in, or the byte order mark it starts with.
     /// `text` is decoded from it (the mark is not in `text`), and every write of the note goes back through it (DATA-008, EDIT-315, ADR-0079).
     pub form: Option<NoteForm>,
@@ -201,7 +206,7 @@ pub struct BaseIndex {
 /// what it loaded or saved last; a different stamp on disk at save time means another program
 /// changed the file (DATA-003). Content, not the modification time, so a sync tool that only
 /// touches a file causes no conflict, and a change within the same clock tick is still seen.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Stamp {
     len: u64,
     hash: u64,
@@ -519,6 +524,15 @@ pub fn read_note_bytes(abs: &Path) -> io::Result<NoteRead> {
     Ok(NoteRead { bytes, text, form })
 }
 
+/// Could the file with these `bytes` hold the text `needle`? True when the bytes hold it as UTF-8 (which also covers a single-byte file, for an ASCII needle), or as UTF-16 in either byte
+/// order, **whatever the start of the file says** (a mark or none). For a file that [`decode_note`] cannot read (it refuses UTF-16 with and without a mark): whether it may hold a block id or a
+/// name, so that it is said and not passed over (CHAT-577). A false hit is practically impossible and only stops a purge.
+pub fn bytes_may_hold(bytes: &[u8], needle: &str) -> bool {
+    let has = |hay: &[u8], n: &[u8]| !n.is_empty() && hay.windows(n.len()).any(|w| w == n);
+    let wide = |f: fn(u16) -> [u8; 2]| needle.encode_utf16().flat_map(f).collect::<Vec<u8>>();
+    has(bytes, needle.as_bytes()) || has(bytes, &wide(u16::to_le_bytes)) || has(bytes, &wide(u16::to_be_bytes))
+}
+
 /// The text of the bytes `b` of a file on disk that a save looks at, `None` when they are no text: a single-byte set decoded (`single`); UTF-8 as it
 /// is, and for a note (`is_note`) without the byte order mark, which is no part of its text (#1479).
 fn disk_note_text(b: &[u8], single: Option<Charset>, is_note: bool) -> Option<std::borrow::Cow<'_, str>> {
@@ -587,9 +601,14 @@ pub fn encode_note(text: &str, form: Option<NoteForm>) -> io::Result<std::borrow
 //   a file and writes it back changed, through the byte core `replace_file_bytes`: the files of a merge conflict (`gitsync/cycle.rs`), the files with
 //   conflict markers that a pull shelved (`git/incoming.rs`), the contacts run (`contacts/engine.rs`), the layout note (`addons/layout_note/write.rs`),
 //   canvases and drawings (`rewrite_canvas`, `rewrite_drawing`), the scrub of purged text (`git/purge.rs`) and the after-create properties
-//   (`sinks/new_note.rs`); a writer of a note compares with the bytes it read and writes `encode_note(text, form)` with the form of that read, so a byte
-//   order mark or an encoding stays (#1479); the copies in the trash (`chat/archive/purge.rs`: `read_note_bytes`, `encode_note` with the form of that read, then
-//   `write_atomic_in`) are no checked write: a copy of a note is made, no note is replaced, and the mark or the encoding of the bytes read still stays;
+//   (`sinks/new_note.rs`) and the scrub of the copies in the trash (`chat/archive/purge.rs`, #1479); a writer of a note compares with the bytes it read and writes
+//   `encode_note(text, form)` with the form of that read, so a byte order mark or an encoding stays (#1479); since #1433 the same holds for the other files that are read
+//   and written back (`write_file_bytes` for a file that was not there): local calendar files (`calendar/store.rs`), the vault settings (`vault_state.rs`), the formula SVG
+//   after a rename (`follow_formulas`) and in the formula dialog (`formula_builder/open.rs`, no retry), the repeated import (`import/save_again.rs`), `.gitignore` and its
+//   raw editor (`git/ignore.rs`), `.gitattributes` (`git/lfs.rs`), the template sets (`pdf/tex/sets.rs`), the origin record (`dms/origin.rs`), the trash manifest
+//   (`trash.rs`), the board notice (`board/file_notice.rs`) and `known_hosts` (`git/host/hostkey.rs`); the state of a sink (`sinks/writeback.rs`, a conflict copy first), its status (read, merged and replaced as one checked step), the details of the setup (only the fields
+//   that were touched) and the graph views (`graph/views.rs`, a conflict copy first, a newer Shale's file never written); left on purpose: `import/tagwords.rs` (learned anew, derives nothing from the file), `autostart.rs` (Shale's own entry, written on the
+//   person's click), the site export, caches and other data of Shale's own;
 // - read with `read_to_string`, so a non-UTF-8 note fails before anything is written (safe): the add-on migrations that read notes as text;
 // - bytes copied as they are, never re-encoded: git merge and conflict copies (`gitsync/cycle.rs`), `addons/migrate_*` (files moved), history restore of a
 //   deleted note (the blob's own bytes, a new file at a free name), the trash;
@@ -647,6 +666,22 @@ pub fn replace_file_bytes(root: &Path, rel: &Path, read: &[u8], bytes: &[u8]) ->
         fsutil::Replaced::Done => Ok(BytesWrite::Written),
         replaced => Ok(BytesWrite::Changed { copy: settle_replaced(root, rel, &abs, replaced, bytes)? }),
     }
+}
+
+/// [`replace_file_bytes`] for a caller that also looked at a file that **was not there** (#1433): `read` is `Some(bytes)` for a file that held them (the
+/// same as [`replace_file_bytes`]: a file deleted meanwhile is an error of kind `NotFound`, not made again) and `None` for a file that was not there
+/// when it was looked at: it is made only if it is still not there (`fsutil::replace_if_unchanged_in` with no expected bytes, a rename that never
+/// replaces), else the answer is [`BytesWrite::Changed`], with the conflict copy that [`settle_replaced`] made of a version that came out of it. It makes no
+/// folder; a path that is no vault path (`..`, a root) is an error.
+pub fn write_file_bytes(root: &Path, rel: &Path, read: Option<&[u8]>, bytes: &[u8]) -> io::Result<BytesWrite> {
+    let Some(read) = read else {
+        let abs = abs_checked_in(root, rel)?;
+        return match fsutil::replace_if_unchanged_in(root, &abs, None, bytes)? {
+            fsutil::Replaced::Done => Ok(BytesWrite::Written),
+            replaced => Ok(BytesWrite::Changed { copy: settle_replaced(root, rel, &abs, replaced, bytes)? }),
+        };
+    };
+    replace_file_bytes(root, rel, read, bytes)
 }
 
 /// Where the version of another program is kept hidden after a checked replace that did not end `Done` (nothing otherwise).
@@ -781,10 +816,66 @@ pub struct Vault {
     source_folders: Vec<PathBuf>,
     /// What a search reads of the notes, kept while nothing changed (QUERY-015, [`Vault::search_snapshot`]).
     snapshot: crate::search_all::SnapCache,
+    /// The notes whose reading failed with an error in Shale and that the window has not been told of yet ([`Vault::take_read_failures`], DATA-034).
+    read_failures: Vec<PathBuf>,
+    /// Every note the window was told of in this run: a note is told once.
+    read_told: HashSet<PathBuf>,
+    /// The texts that failed, for the writers that have no `Vault` ([`Vault::failed_texts`]).
+    failed_texts: FailedTexts,
+    /// How many times a note's text was read for the index, for the tests that count the work (PERF-008, DATA-034).
+    #[cfg(test)]
+    pub(crate) parses: std::sync::atomic::AtomicUsize,
 }
 
 /// From this many notes on, a vault is parsed on several threads.
 const PARALLEL_FROM: usize = 256;
+
+/// Why a note is shown as unreadable when Shale's own reading of its text failed (DATA-034): plain words, never the message of the panic, which can hold text of the note.
+pub const READ_FAILED_WHY: &str = "Shale had an error while reading it";
+
+/// Under test, the reading of a text that holds this fails, as an error in the parser would (no global state, so it works in every thread). It holds a bracket, so that a key typed
+/// next to it is no "plain" edit that reads nothing (EDIT-194).
+#[cfg(test)]
+pub(crate) const PANIC_MARKER: &str = "[shale-test-reader-panic]";
+
+/// The stamps of the texts that Shale's reading failed on in this vault (DATA-034): a text is known by its stamp whatever its path, so a writer that has no `Vault` (the layout
+/// writer of an add-on, the update of group lists, both on threads of their own) can refuse to write over a note that holds one. Cloneable, shared; a stamp is never taken out
+/// while the vault is open (a stamp that is left over only matches that very text).
+#[derive(Clone, Default)]
+pub struct FailedTexts(Arc<std::sync::Mutex<HashSet<Stamp>>>);
+
+impl FailedTexts {
+    fn add(&self, text: Stamp) {
+        self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(text);
+    }
+
+    /// Did Shale's reading fail on exactly this text?
+    pub fn holds(&self, text: &str) -> bool {
+        self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).contains(&Stamp::of(text))
+    }
+
+    /// The refusal of a write over the note `name` (the same words for every writer) when `text` is the text it holds, else `Ok`.
+    pub fn refuse(&self, name: &str, text: &str) -> Result<(), String> {
+        if self.holds(text) {
+            return Err(format!("“{name}” could not be read because of an error in Shale, so it is not changed"));
+        }
+        Ok(())
+    }
+}
+
+/// Run `read`, one reading of the text `text` of one note for the index, where a panic is caught (DATA-034, CRASH-012, #1506): `Err` says that Shale's reading failed.
+/// It is the reading of one note, so the other notes of the vault are read as before and a vault opens whatever one note's text does to the parser.
+fn guarded<T>(text: &str, read: impl FnOnce() -> T) -> Result<T, String> {
+    crate::jobs::catch_job(crate::job_failure::Job::ReadNote, || {
+        #[cfg(test)]
+        if text.contains(PANIC_MARKER) {
+            panic!("the reader of a test note fails");
+        }
+        #[cfg(not(test))]
+        let _ = text;
+        read()
+    })
+}
 
 /// The index of one note's text, made apart from the vault so that notes can be parsed together.
 #[derive(Default)]
@@ -813,6 +904,31 @@ impl NoteIndex {
     fn set_text(&mut self, text: String) {
         self.text = text;
         self.synced = 0;
+    }
+
+    /// Did the reading of a text with this stamp fail here (an open note's buffer whose `base` it is holds the very text that failed: it is no stale copy to be replaced
+    /// by this empty entry, DATA-034)?
+    pub fn failed_on(&self, text: Stamp) -> bool {
+        self.parse_failed == Some(text)
+    }
+
+    /// Make this entry the one of a note that Shale's reading of its text failed on: no text, no links, tasks, tags or thread, the reason in words, and what it failed on
+    /// remembered by stamp (DATA-034).
+    fn fail_read(&mut self) {
+        // (one that failed already has lost its text: what it failed on stays remembered)
+        if self.parse_failed.is_some() {
+            return;
+        }
+        self.parse_failed = Some(Stamp::of(&self.text));
+        self.unreadable = Some(READ_FAILED_WHY.to_string());
+        self.synced = 0;
+        self.text = String::new();
+        self.links.clear();
+        self.resolved.clear();
+        self.tasks.clear();
+        self.tags.clear();
+        self.tag_counts.clear();
+        self.thread = None;
     }
 
     /// The index after the lines `span` changed in `old` to make `new`, when nothing in them is read by the
@@ -874,7 +990,7 @@ pub struct LinkUpdate {
 }
 
 /// Where the path `p` is after `from` became `to` (`from` a folder when `is_dir`); `None` when it did not move.
-fn moved_path(p: &Path, from: &Path, to: &Path, is_dir: bool) -> Option<PathBuf> {
+pub(crate) fn moved_path(p: &Path, from: &Path, to: &Path, is_dir: bool) -> Option<PathBuf> {
     if p == from {
         Some(to.to_path_buf())
     } else if is_dir {
@@ -1251,9 +1367,10 @@ fn link_name_of(path: &Path, kind: FileKind) -> String {
 }
 
 /// The stamp a note was indexed with; None when it must be read again at the next scan (a note
-/// that could not be read is tried again every time, the cause may be gone).
+/// that could not be decoded is tried again every time, the cause may be gone; one that Shale's reading failed on is not).
 fn known_stamp(n: &NoteIndex) -> Option<FileStamp> {
-    n.mtime.filter(|_| n.unreadable.is_none())
+    // a file that Shale's reading failed on is not read again until it changes: the same file would fail the same way at every scan (DATA-034)
+    n.mtime.filter(|_| n.unreadable.is_none() || n.parse_failed.is_some())
 }
 
 /// What a scan starts from: the vault folder and the stamps the index holds (see [`Vault::scan_input`]).
@@ -1311,6 +1428,8 @@ struct ReadDrawing {
     known: Option<FileStamp>,
     stamp: Option<FileStamp>,
     links: String,
+    /// Shale's reading of the drawing failed: it has no links (DATA-034)
+    failed: bool,
 }
 
 /// An SVG file the scan had to read, with the stamp the index held when the scan began.
@@ -1472,9 +1591,11 @@ fn read_drawing(root: &Path, rel: &Path, known: Option<FileStamp>) -> Option<Rea
     if known.is_some() && known == stamp {
         return None;
     }
-    // an unreadable drawing simply has no links
-    let links = fsutil::read_to_string(&abs).ok().and_then(|t| crate::drawing::Scene::from_file_text(rel, &t).ok()).map(|s| crate::drawing::link_lines(&s)).unwrap_or_default();
-    Some(ReadDrawing { known, stamp, links })
+    // an unreadable drawing simply has no links, and neither has one whose reading fails with an error in Shale (DATA-034)
+    let text = fsutil::read_to_string(&abs).ok();
+    let read = guarded(text.as_deref().unwrap_or_default(), || text.as_deref().and_then(|t| crate::drawing::Scene::from_file_text(rel, t).ok()).map(|s| crate::drawing::link_lines(&s)).unwrap_or_default());
+    let failed = read.is_err();
+    Some(ReadDrawing { known, stamp, links: read.unwrap_or_default(), failed })
 }
 
 /// The types of properties a vault declares: Obsidian's `.obsidian/types.json` (EDIT-183). A file that is missing,
@@ -1589,13 +1710,8 @@ impl Vault {
             if f.kind == FileKind::Drawing {
                 seen_drawings.insert(f.rel.clone());
                 if let Some(read) = scan.drawings.remove(&f.rel) {
-                    if self.current_drawing_stamp(&f.rel) == read.known {
-                        let entry = self.drawings.entry(f.rel.clone()).or_default();
-                        entry.mtime = read.stamp;
-                        if entry.text != read.links {
-                            entry.text = read.links;
-                            drawings_changed.push(f.rel.clone());
-                        }
+                    if self.apply_drawing_read(&f.rel, read) {
+                        drawings_changed.push(f.rel.clone());
                     }
                 }
                 continue;
@@ -1619,7 +1735,7 @@ impl Vault {
             entry.mtime = read.stamp;
             if differs {
                 entry.set_text(text);
-                (entry.unreadable, entry.form) = (unreadable, form);
+                (entry.unreadable, entry.form, entry.parse_failed) = (unreadable, form, None);
                 changed.push(f.rel.clone());
                 self.refresh_type(&f.rel);
             }
@@ -1710,6 +1826,21 @@ impl Vault {
         }
     }
 
+    /// Put what the scan read of the drawing `rel` into the index, unless it was read again since the scan began (what the index holds is newer); whether its links changed.
+    fn apply_drawing_read(&mut self, rel: &Path, read: ReadDrawing) -> bool {
+        if self.current_drawing_stamp(rel) != read.known {
+            return false;
+        }
+        if read.failed {
+            self.note_read_failure(rel);
+        }
+        let entry = self.drawings.entry(rel.to_path_buf()).or_default();
+        entry.mtime = read.stamp;
+        let differs = entry.text != read.links;
+        entry.text = read.links;
+        differs
+    }
+
     fn current_drawing_stamp(&self, rel: &Path) -> Option<FileStamp> {
         self.drawings.get(rel).and_then(|d| d.mtime)
     }
@@ -1719,14 +1850,22 @@ impl Vault {
     fn rebuild_aliases(&mut self) -> bool {
         let mut now: HashMap<PathBuf, Vec<String>> = HashMap::new();
         let mut titles: HashMap<PathBuf, String> = HashMap::new();
+        let mut failed = Vec::new();
         for (rel, n) in &self.notes {
-            if let Some(t) = markdown::title_property(&n.text).filter(|_| !self.is_shadow_copy(rel)) {
+            // (a note whose reading fails has no names: it is made an unreadable note below)
+            let Ok((title, a)) = guarded(&n.text, || (markdown::title_property(&n.text), markdown::aliases(&n.text))) else {
+                failed.push(rel.clone());
+                continue;
+            };
+            if let Some(t) = title.filter(|_| !self.is_shadow_copy(rel)) {
                 titles.insert(rel.clone(), t);
             }
-            let a = markdown::aliases(&n.text);
             if !a.is_empty() && !self.is_shadow_copy(rel) {
                 now.insert(rel.clone(), a);
             }
+        }
+        for rel in &failed {
+            self.mark_read_failed(rel);
         }
         self.titles = titles;
         let changed = now != self.aliases;
@@ -1929,7 +2068,7 @@ impl Vault {
         let threads = if keys.len() >= PARALLEL_FROM { std::thread::available_parallelism().map_or(1, |n| n.get()).min(8) } else { 1 };
         let chunk = keys.len().div_ceil(threads).max(1);
         let this = &*self;
-        let parsed: Vec<(PathBuf, Parsed)> = if threads == 1 {
+        let parsed: Vec<(PathBuf, Option<Parsed>)> = if threads == 1 {
             keys.iter().map(|k| ((*k).clone(), this.parse_note(k))).collect()
         } else {
             std::thread::scope(|scope| {
@@ -1937,10 +2076,24 @@ impl Vault {
                 handles.into_iter().flat_map(|h| h.join().expect("a parsing thread")).collect()
             })
         };
+        // a note whose reading failed is an unreadable one now (DATA-034); when it had names, what the others resolved by them is made again (it has none any more, so it
+        // cannot fail again and this is the one repeat)
+        let mut named = false;
         for (rel, p) in parsed {
-            if let Some(n) = self.notes.get_mut(&rel) {
-                p.store(Arc::make_mut(n));
+            match p {
+                Some(p) => {
+                    if let Some(n) = self.notes.get_mut(&rel) {
+                        p.store(Arc::make_mut(n));
+                    }
+                }
+                None => {
+                    self.mark_read_failed(&rel);
+                    named |= self.forget_names(&rel);
+                }
             }
+        }
+        if named {
+            return self.reparse_all();
         }
         let keys: Vec<PathBuf> = self.drawings.keys().cloned().collect();
         for k in keys {
@@ -1952,6 +2105,9 @@ impl Vault {
     fn index_drawing(&mut self, rel: &Path) -> bool {
         let known = self.current_drawing_stamp(rel);
         let Some(read) = read_drawing(&self.root, rel, known) else { return false };
+        if read.failed {
+            self.note_read_failure(rel);
+        }
         let entry = self.drawings.entry(rel.to_path_buf()).or_default();
         entry.mtime = read.stamp;
         let differs = entry.text != read.links;
@@ -1961,7 +2117,14 @@ impl Vault {
 
     fn reparse_drawing(&mut self, rel: &Path) {
         let Some(d) = self.drawings.get(rel) else { return };
-        let links = markdown::find_links(&d.text);
+        // a drawing whose link text fails to read has no links (DATA-034)
+        let links = match guarded(&d.text, || markdown::find_links(&d.text)) {
+            Ok(links) => links,
+            Err(_) => {
+                self.note_read_failure(rel);
+                Vec::new()
+            }
+        };
         let resolved = links.iter().map(|l| self.resolve(&l.target, Some(rel))).collect();
         let d = self.drawings.get_mut(rel).unwrap();
         d.links = links;
@@ -1980,10 +2143,56 @@ impl Vault {
 
     fn reparse(&mut self, rel: &Path) {
         self.snapshot.clear();
-        let parsed = self.parse_note(rel);
-        if let Some(n) = self.notes.get_mut(rel) {
-            parsed.store(Arc::make_mut(n));
+        match self.parse_note(rel) {
+            Some(parsed) => {
+                if let Some(n) = self.notes.get_mut(rel) {
+                    parsed.store(Arc::make_mut(n));
+                }
+            }
+            None => {
+                self.mark_read_failed(rel);
+                // what the note named is not named any more: the links of the others that resolved by it are made again
+                if self.forget_names(rel) {
+                    self.reparse_all();
+                }
+            }
         }
+    }
+
+    /// A note's reading failed with an error in Shale: its entry is the one of a note that cannot be read ([`NoteIndex::fail_read`]), it has no `type:`, and the window is
+    /// told once (DATA-034). The file is not touched.
+    fn mark_read_failed(&mut self, rel: &Path) {
+        self.snapshot.clear();
+        let Some(n) = self.notes.get_mut(rel) else { return };
+        let n = Arc::make_mut(n);
+        n.fail_read();
+        if let Some(text) = n.parse_failed {
+            self.failed_texts.add(text);
+        }
+        self.set_type(rel, None);
+        self.note_read_failure(rel);
+    }
+
+    /// Queue `rel` for [`Vault::take_read_failures`], once for each note of the run.
+    fn note_read_failure(&mut self, rel: &Path) {
+        if self.read_told.insert(rel.to_path_buf()) {
+            self.read_failures.push(rel.to_path_buf());
+        }
+    }
+
+    /// The notes whose reading failed with an error in Shale since the last call, each once for a run (the window tells the person, DATA-034).
+    pub fn take_read_failures(&mut self) -> Vec<PathBuf> {
+        std::mem::take(&mut self.read_failures)
+    }
+
+    /// Take the `title:` and the aliases of the note `rel` out of the name indexes; whether it had aliases (the links that resolved by one must be resolved again).
+    fn forget_names(&mut self, rel: &Path) -> bool {
+        self.titles.remove(rel);
+        let had = self.aliases.remove(rel).is_some();
+        if had {
+            self.index_aliases();
+        }
+        had
     }
 
     /// What each of `links` of the note `rel` resolves to, as the index holds it.
@@ -1998,19 +2207,25 @@ impl Vault {
     }
 
     /// What the index holds of the text of the note `rel`: its links (and what they resolve to),
-    /// tasks and tags.
-    fn parse_note(&self, rel: &Path) -> Parsed {
-        let Some(n) = self.notes.get(rel) else { return Parsed::default() };
-        let links = markdown::find_links(&n.text);
-        let tasks = markdown::find_tasks(&n.text);
-        let mut tag_counts = HashMap::new();
-        for t in markdown::find_tags(&n.text).into_iter().map(|t| t.1).chain(markdown::frontmatter_tags(&n.text)) {
-            *tag_counts.entry(t).or_insert(0) += 1;
-        }
-        let mut tags: Vec<String> = tag_counts.keys().cloned().collect();
-        tags.sort();
+    /// tasks and tags. `None` when Shale's reading of the text failed (DATA-034): the caller makes the note an unreadable one.
+    fn parse_note(&self, rel: &Path) -> Option<Parsed> {
+        #[cfg(test)]
+        self.parses.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let Some(n) = self.notes.get(rel) else { return Some(Parsed::default()) };
+        let (links, tasks, tags, tag_counts, thread) = guarded(&n.text, || {
+            let links = markdown::find_links(&n.text);
+            let tasks = markdown::find_tasks(&n.text);
+            let mut tag_counts = HashMap::new();
+            for t in markdown::find_tags(&n.text).into_iter().map(|t| t.1).chain(markdown::frontmatter_tags(&n.text)) {
+                *tag_counts.entry(t).or_insert(0) += 1;
+            }
+            let mut tags: Vec<String> = tag_counts.keys().cloned().collect();
+            tags.sort();
+            (links, tasks, tags, tag_counts, crate::thread::Meta::parse(&n.text).map(Box::new))
+        })
+        .ok()?;
         let resolved = self.resolve_links(rel, &links);
-        Parsed { links, tasks, tags, tag_counts, resolved, thread: crate::thread::Meta::parse(&n.text).map(Box::new) }
+        Some(Parsed { links, tasks, tags, tag_counts, resolved, thread })
     }
 
     /// Update the index from an editor buffer (the file itself is written separately).
@@ -2039,7 +2254,8 @@ impl Vault {
                 return;
             }
         }
-        if self.notes.get(rel).is_some_and(|n| n.text == text) {
+        // (an entry that Shale's reading failed on holds no text: the same text is no news for it either, it is read again below)
+        if self.notes.get(rel).is_some_and(|n| n.text == text && n.parse_failed.is_none()) {
             if let Some(n) = self.notes.get_mut(rel).filter(|n| n.synced != after) {
                 Arc::make_mut(n).synced = after;
             }
@@ -2050,14 +2266,26 @@ impl Vault {
         let entry = Arc::make_mut(self.notes.entry(rel.to_path_buf()).or_default());
         entry.synced = after;
         let old = std::mem::replace(&mut entry.text, text.to_string());
+        // a note that Shale's reading failed on is read again from this text, in full: it is no unreadable note any more unless it fails again (DATA-034)
+        let was_failed = entry.parse_failed.take().is_some();
+        if was_failed {
+            entry.unreadable = None;
+        }
         // a key typed into plain prose moves the places in the index and changes nothing else (EDIT-194)
         // (a save that stamps only `modified:` changes the front matter and nothing the index holds: VAULT-046, LINK-031)
-        let plain = markdown::line_edit::Span::between(&old, text).filter(|s| s.plain_for_index(&old, text) || s.plain_for_modified(&old, text));
+        let plain = markdown::line_edit::Span::between(&old, text).filter(|s| !was_failed && (s.plain_for_index(&old, text) || s.plain_for_modified(&old, text)));
         // a key typed into plain prose reaches no front matter, so the note's `type:` is read again only for any other change (LINK-067)
         if plain.is_none() {
             self.refresh_type(rel);
         }
-        if let Some(span) = plain {
+        if self.read_failed(rel) {
+            // the reading failed already (the `type:`): the note is an unreadable one, and what it named is not named any more (DATA-034)
+            if self.forget_names(rel) {
+                self.reparse_all();
+                self.generation += 1;
+                return;
+            }
+        } else if let Some(span) = plain {
             self.modified_edits += u64::from(span.plain_for_modified(&old, text));
             if let Some(entry) = self.notes.get_mut(rel) {
                 Arc::make_mut(entry).shift(&span, &old, text);
@@ -2084,6 +2312,10 @@ impl Vault {
     /// tags the same but for where they lie (what is made from the index stays then, as for a plain key, EDIT-194).
     fn splice_region(&mut self, rel: &Path, text: &str, r: &crate::note_blocks::EditRegion, trusted: bool) -> Option<bool> {
         let entry = self.notes.get(rel)?;
+        // an entry that Shale's reading failed on holds no text to go on from (DATA-034)
+        if entry.parse_failed.is_some() {
+            return None;
+        }
         let (old, new) = (entry.text.as_bytes(), text.as_bytes());
         let fits = r.old.start == r.new.start && r.old.end <= old.len() && r.new.end <= new.len() && old.len() - r.old.len() == new.len() - r.new.len();
         // (a copy that is the text of the revision the edit goes on from is the same before and after the region, which is not read again; a
@@ -2098,10 +2330,15 @@ impl Vault {
             return None;
         }
         let (before, after) = (&entry.text[r.old.clone()], &text[r.new.clone()]);
-        let off = markdown::comments::Off::set(r.comments_off);
-        let links = markdown::find_links(after);
-        let (tasks, new_tags, old_tags) = (markdown::find_tasks(after), markdown::find_tags(after), markdown::find_tags(before));
-        drop(off);
+        // the reading comes first, before anything is changed: when it fails there is nothing to undo and the whole path decides (DATA-034)
+        let read = guarded(after, || {
+            let off = markdown::comments::Off::set(r.comments_off);
+            let links = markdown::find_links(after);
+            let read = (links, markdown::find_tasks(after), markdown::find_tags(after), markdown::find_tags(before));
+            drop(off);
+            read
+        });
+        let (links, tasks, new_tags, old_tags) = read.ok()?;
         let resolved: Vec<Option<PathBuf>> = links.iter().map(|l| self.resolve(&l.target, Some(rel))).collect();
         let lines = after.matches('\n').count() as isize - before.matches('\n').count() as isize;
         let delta = r.new.len() as isize - r.old.len() as isize;
@@ -2166,6 +2403,24 @@ impl Vault {
         Some(same_links && same_tasks && same_tags)
     }
 
+    /// The texts that Shale's reading failed on, shared with the writers that run without this `Vault` (DATA-034).
+    pub fn failed_texts(&self) -> FailedTexts {
+        self.failed_texts.clone()
+    }
+
+    /// Did Shale's reading of the note `rel` fail with an error in Shale (DATA-034)?
+    pub fn read_failed(&self, rel: &Path) -> bool {
+        self.notes.get(rel).is_some_and(|n| n.parse_failed.is_some())
+    }
+
+    /// The notes whose reading failed with an error in Shale, in path order (DATA-034): they have no text in the index, so what is made from the index (a plan of a push, a
+    /// site) would have left them out as if they were gone; the callers say so, or do not go on.
+    pub fn read_failed_notes(&self) -> Vec<&Path> {
+        let mut out: Vec<&Path> = self.notes.iter().filter(|(_, n)| n.parse_failed.is_some()).map(|(rel, _)| rel.as_path()).collect();
+        out.sort();
+        out
+    }
+
     /// Move `generation` for a change that concerned the note `rel` only and joins (or starts) its run (PERF-012).
     fn bump_for(&mut self, rel: &Path) {
         let before = self.generation_without(rel);
@@ -2206,11 +2461,15 @@ impl Vault {
 
     /// The aliases of the note `rel` after its text became `text`; whether they changed (LINK-020).
     fn refresh_aliases(&mut self, rel: &Path, text: &str) -> bool {
-        match markdown::title_property(text).filter(|_| !self.is_shadow_copy(rel)) {
+        let Ok((title, now)) = guarded(text, || (markdown::title_property(text), markdown::aliases(text))) else {
+            // the reading failed: the note is an unreadable one and has no names (DATA-034)
+            self.mark_read_failed(rel);
+            return self.forget_names(rel);
+        };
+        match title.filter(|_| !self.is_shadow_copy(rel)) {
             Some(t) => self.titles.insert(rel.to_path_buf(), t),
             None => self.titles.remove(rel),
         };
-        let now = markdown::aliases(text);
         if self.aliases_of(rel) == now.as_slice() || self.is_shadow_copy(rel) {
             return false;
         }
@@ -2626,6 +2885,18 @@ impl Vault {
     /// The index follows for notes. (Another program can still write between the check and the
     /// rename; that window is microseconds, and the loser is then a conflict at the next save.)
     pub fn save_checked(&mut self, rel: &Path, text: &str, base: Stamp) -> io::Result<Saved> {
+        self.save_checked_as(rel, text, base, false)
+    }
+
+    /// [`Vault::save_checked`] for the save of the person's own open buffer of the note `rel` (autosave, save, the save after an edit of the buffer): the one writer that is not
+    /// refused for a note whose file Shale's reading failed on. The text the person typed is theirs and is never held back for what the parser did with it (DATA-034,
+    /// #1506); the conflict check still comes first, so a buffer that is not the file's text (`base`) goes to a conflict copy and the file is not written. Any other
+    /// writer is refused for such a note.
+    pub fn save_buffer(&mut self, rel: &Path, text: &str, base: Stamp) -> io::Result<Saved> {
+        self.save_checked_as(rel, text, base, true)
+    }
+
+    fn save_checked_as(&mut self, rel: &Path, text: &str, base: Stamp, own_buffer: bool) -> io::Result<Saved> {
         let abs = self.abs_checked(rel)?;
         let disk = Self::read_disk(&abs)?;
         // a note that is not UTF-8 is written in its own encoding, whoever writes it: the stamps of a note are over its text, which has no byte
@@ -2633,6 +2904,10 @@ impl Vault {
         let is_note = kind_of(rel) == FileKind::Note;
         let single = self.note_charset(rel);
         let disk_text = disk.as_deref().and_then(|b| disk_note_text(b, single, is_note));
+        // (the person's own buffer is never refused: when it is not the text of the file, the conflict check below writes a conflict copy and never the file)
+        if let Some(on_disk) = disk_text.as_deref().filter(|_| !own_buffer) {
+            self.refuse_failed_read(rel, on_disk)?;
+        }
         let form = if is_note { write_form(self.notes.get(rel).and_then(|n| n.form), disk.as_deref()) } else { None };
         // a file that is no note is written as it is: only the text of a note is checked for a NUL (#1487)
         let mine = || encode_saved(is_note, text, form);
@@ -2662,6 +2937,7 @@ impl Vault {
         let bytes = fsutil::read(&abs)?;
         let (on_disk, form) = decode_note(bytes.clone()).map_err(|why| io::Error::new(io::ErrorKind::InvalidData, why))?;
         let Some(NoteForm::Single(set)) = form else { return Err(io::Error::other("it is UTF-8 already")) };
+        self.refuse_failed_read(rel, &on_disk)?;
         if Stamp::of(&on_disk) != base {
             return Err(io::Error::other("it was changed on disk since it was opened"));
         }
@@ -2707,6 +2983,9 @@ impl Vault {
     pub fn save_bytes_keeping(&mut self, rel: &Path, bytes: &[u8], base: Stamp, keep: Option<&str>) -> io::Result<(Saved, Option<PathBuf>)> {
         let abs = self.abs_checked(rel)?;
         let disk = Self::read_disk(&abs)?;
+        if let Some(on_disk) = disk.as_deref().and_then(|b| std::str::from_utf8(b).ok()) {
+            self.refuse_failed_read(rel, on_disk)?;
+        }
         if let Some(conflict) = self.check_conflict(rel, (disk.as_deref(), None), "", &|| Ok(std::borrow::Cow::Borrowed(bytes)), base)? {
             return Ok((conflict, None));
         }
@@ -2814,6 +3093,7 @@ impl Vault {
         let abs = self.abs_checked(rel)?;
         for _ in 0..NOTE_TRIES {
             let read = read_note_bytes(&abs)?;
+            self.refuse_failed_read(rel, &read.text)?;
             let Some(new) = f(&read.text) else { return Ok(false) };
             if new == read.text {
                 return Ok(false);
@@ -2825,6 +3105,17 @@ impl Vault {
             }
         }
         Err(io::Error::other("it was changed by another program meanwhile"))
+    }
+
+    /// The guard of every writer of an existing note (DATA-034, #1506): an error, in words, when the file `rel` holds `on_disk` as its text and Shale's reading failed on exactly
+    /// that text. The guards of a note that cannot be decoded rely on the read failing; for this note the read succeeds, so this is the one that stops the write. The save of
+    /// the person's own open buffer ([`Vault::save_buffer`]) does not come here: it never writes over a file but by the conflict check.
+    /// Moving or renaming the file stays allowed (the bytes do not change), and so does a file replaced from outside: its stamp changes and it is read again.
+    fn refuse_failed_read(&self, rel: &Path, on_disk: &str) -> io::Result<()> {
+        if self.notes.get(rel).is_some_and(|n| n.failed_on(Stamp::of(on_disk))) {
+            return self.failed_texts.refuse(&rel_to_string(rel), on_disk).map_err(io::Error::other);
+        }
+        Ok(())
     }
 
     /// Keep the index in step with a note just written (so the write is not seen as an outside change, DATA-002). The public form of what
@@ -2842,7 +3133,10 @@ impl Vault {
         self.refresh_times(rel);
         if let Some(n) = self.notes.get_mut(rel).map(Arc::make_mut) {
             n.mtime = mtime;
-            n.unreadable = None;
+            // (a text that Shale's reading failed on stays an unreadable note: its entry has no text, and the buffer that holds it must not take it, DATA-034)
+            if n.parse_failed.is_none() {
+                n.unreadable = None;
+            }
         }
     }
 
@@ -2961,7 +3255,7 @@ impl Vault {
         let mut failed = std::mem::take(&mut self.failed_rewrites);
         for (svg, old_note, new_note) in plan {
             // nothing is touched of a file that is not what the index says
-            let bytes = match self.formula_with_source(&svg, &old_note, &new_note) {
+            let (read, bytes) = match self.formula_with_source(&svg, &old_note, &new_note) {
                 Ok(b) => b,
                 Err(e) => {
                     done.formula_failures.push((svg, e));
@@ -2988,24 +3282,39 @@ impl Vault {
                 }
                 failed.append(&mut self.failed_rewrites);
             }
-            match fsutil::write_atomic_in(&self.root, &self.abs(&at), &bytes) {
+            match self.write_formula(&at, (&old_note, &new_note), read, bytes) {
                 Ok(()) => done.formulas.push(at),
-                Err(e) => done.formula_failures.push((at, format!("could not be written: {e}"))),
+                Err(e) => done.formula_failures.push((at, e)),
             }
         }
         self.failed_rewrites = failed;
         self.rescan();
     }
 
-    /// The bytes of the formula SVG at `rel` with `source=` set to the note `new`, when the file
-    /// still names the note `old`.
-    fn formula_with_source(&self, rel: &Path, old: &Path, new: &Path) -> Result<Vec<u8>, String> {
+    /// Replace the formula SVG at `at` (after the relocation) with `bytes` only if it still holds `read`, the bytes `bytes` were made from (#1433). When another
+    /// program saved it meanwhile its version stays, it is read again **at the new path** and checked again (it must still be a formula SVG of the note `notes.0`), and
+    /// `source=` is applied to the new bytes, at most `NOTE_TRIES` times in all. Changed to something else, deleted, or out of tries: an error (a line of
+    /// `formula_failures`), and the file stays as it is.
+    fn write_formula(&self, at: &Path, notes: (&Path, &Path), mut read: Vec<u8>, mut bytes: Vec<u8>) -> Result<(), String> {
+        for _ in 0..NOTE_TRIES {
+            match replace_file_bytes(&self.root, at, &read, &bytes) {
+                Ok(BytesWrite::Written) => return Ok(()),
+                Ok(BytesWrite::Changed { .. }) => (read, bytes) = self.formula_with_source(at, notes.0, notes.1)?,
+                Err(e) => return Err(format!("could not be written: {e}")),
+            }
+        }
+        Err("was changed by another program again and again, so it was left as it is".into())
+    }
+
+    /// The bytes of the formula SVG at `rel` as they were read, and with `source=` set to the note `new`, when the file still names the note `old`.
+    fn formula_with_source(&self, rel: &Path, old: &Path, new: &Path) -> Result<(Vec<u8>, Vec<u8>), String> {
         let bytes = fsutil::read(self.abs(rel)).map_err(|e| format!("could not be read: {e}"))?;
         let Some(f) = crate::math::svg::read(&bytes) else { return Err("is not a formula SVG any more, so it was left as it is".into()) };
         if f.source != rel_to_string(old) {
             return Err("was changed by another program meanwhile, so it was left as it is".into());
         }
-        crate::math::svg::with_source(&bytes, &rel_to_string(new)).ok_or_else(|| "holds no source= that could be changed".to_string())
+        let new_bytes = crate::math::svg::with_source(&bytes, &rel_to_string(new)).ok_or_else(|| "holds no source= that could be changed".to_string())?;
+        Ok((bytes, new_bytes))
     }
 
     /// Point every link to the file `from` at `to`, a copy of it that is in the vault already (ADDON-033): the links
@@ -3381,6 +3690,7 @@ impl Vault {
         if read.text != old {
             return Err(io::Error::other("it was changed by another program meanwhile"));
         }
+        self.refuse_failed_read(rel, &read.text)?;
         // a rewrite by the host is no edit of a part that an add-on, an import or the chat archive keeps a check value for (OWN-013)
         let new = &crate::note_rules::rewritten(old, new);
         match replace_note_file(&self.root, rel, &read.bytes, new, read.form)? {
@@ -3587,7 +3897,16 @@ impl Vault {
     fn refresh_type(&mut self, rel: &Path) {
         #[cfg(test)]
         TYPE_READS.with(|c| c.set(c.get() + 1));
-        let now = self.notes.get(rel).and_then(|n| crate::note_types::type_value(&n.text)).filter(|v| v.chars().count() <= crate::note_types::MAX_VALUE_CHARS);
+        let read = self.notes.get(rel).map(|n| guarded(&n.text, || crate::note_types::type_value(&n.text)));
+        let now = match read {
+            Some(Ok(v)) => v.filter(|v| v.chars().count() <= crate::note_types::MAX_VALUE_CHARS),
+            // the reading failed: the note is an unreadable one and has no type (DATA-034)
+            Some(Err(_)) => {
+                self.mark_read_failed(rel);
+                None
+            }
+            None => None,
+        };
         self.set_type(rel, now);
     }
 
@@ -4846,7 +5165,7 @@ mod tests {
     /// The index of the note as it is, and as a new parse of its text makes it.
     fn index_and_parse(v: &Vault, rel: &Path) -> (Parsed, Parsed) {
         let n = &v.notes[rel];
-        (Parsed { links: n.links.clone(), tasks: n.tasks.clone(), tags: n.tags.clone(), tag_counts: n.tag_counts.clone(), resolved: n.resolved.clone(), thread: n.thread.clone() }, v.parse_note(rel))
+        (Parsed { links: n.links.clone(), tasks: n.tasks.clone(), tags: n.tags.clone(), tag_counts: n.tag_counts.clone(), resolved: n.resolved.clone(), thread: n.thread.clone() }, v.parse_note(rel).expect("the note reads"))
     }
 
     // spec: EDIT-194
@@ -6144,3 +6463,7 @@ mod tests {
         assert_eq!(fsutil::read(&file).unwrap(), b"one");
     }
 }
+
+#[cfg(test)]
+#[path = "vault_read_failed_tests.rs"]
+mod read_failed_tests;

@@ -2,7 +2,7 @@
 
 use super::model::Item;
 use super::schema::AccountRecord;
-use crate::validate::{check_id, check_len, check_text, fail, Validate, ValidationError, MAX_ENTRIES, MAX_ID, MAX_SMALL_LIST, MAX_TEXT};
+use crate::validate::{check_id, check_len, check_text, fail, Validate, ValidationError, MAX_ENTRIES, MAX_ID, MAX_SMALL_LIST, MAX_TEXT, MAX_TOKEN};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use shale_tzrule::Rule;
@@ -134,6 +134,10 @@ pub struct SyncCounts {
     /// What the token could not read (`users`, `tags`, ZAM-008).
     #[serde(default)]
     pub lacked: Vec<String>,
+    /// What the run says in words besides the counts, one line each (a repository that was not found, a limit that cut the list, EXT-313): the host shows them after the
+    /// counts. Nothing in them is a title or a name of a person.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<String>,
 }
 
 /// The result of `sync`, sent after the extension's `changes` notifications for it.
@@ -158,7 +162,7 @@ impl Validate for SyncParams {
         check_id("sync.account", &self.account)?;
         check_id("sync.collection", &self.collection)?;
         if let Some(t) = &self.token {
-            check_text("sync.token", t, MAX_TEXT)?;
+            check_text("sync.token", t, MAX_TOKEN)?;
         }
         if let Some(v) = &self.vault {
             check_id("sync.vault", v)?;
@@ -194,6 +198,8 @@ impl Validate for SyncResult {
         if let Some(c) = &self.counts {
             check_len("sync.counts.lacked", c.lacked.len(), MAX_SMALL_LIST)?;
             c.lacked.iter().try_for_each(|l| check_text("sync.counts.lacked", l, MAX_ID))?;
+            check_len("sync.counts.notes", c.notes.len(), MAX_SMALL_LIST)?;
+            c.notes.iter().try_for_each(|n| check_text("sync.counts.notes", n, MAX_ID))?;
         }
         Ok(())
     }
@@ -315,7 +321,7 @@ mod tests {
         assert!(SyncParams { vault: Some(String::new()), ..old.clone() }.validate().is_err());
         assert!(SyncParams { vault: Some("v".repeat(MAX_ID + 1)), ..old.clone() }.validate().is_err());
         assert!(SyncParams { account: String::new(), ..old.clone() }.validate().is_err());
-        assert!(SyncParams { token: Some("t".repeat(MAX_TEXT + 1)), ..old }.validate().is_err());
+        assert!(SyncParams { token: Some("t".repeat(MAX_TOKEN + 1)), ..old }.validate().is_err());
     }
 
     // spec: EXT-105
@@ -380,7 +386,7 @@ mod tests {
     // spec: ZAM-035, EXT-105
     #[test]
     fn zam_035_a_result_carries_the_counts_of_the_run_and_the_rights_it_lacked() {
-        let counts = SyncCounts { new: 3, changed: 2, unchanged: 5, gone: 1, failed: 0, files: 4, too_big: 1, skipped: 2, conflicts: 1, lacked: vec!["tags".into(), "users".into()] };
+        let counts = SyncCounts { new: 3, changed: 2, unchanged: 5, gone: 1, failed: 0, files: 4, too_big: 1, skipped: 2, conflicts: 1, lacked: vec!["tags".into(), "users".into()], notes: vec![] };
         let r = SyncResult { more: false, needs_confirm: None, counts: Some(counts.clone()) };
         round_trip(&r);
         r.validate().unwrap();

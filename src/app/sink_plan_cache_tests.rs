@@ -15,7 +15,7 @@ fn plan(vault: &Vault, cache: &DocCache, version: &str) -> Vec<(String, String)>
     plan_with(vault, cache, version, None)
 }
 
-/// [`plan`] with the texts of `overlay` for the notes it names (the notes ticked in the window, EXT-323).
+/// [`plan`] with the texts of `overlay` for the notes it names (the notes ticked in the window, EXT-331).
 fn plan_with(vault: &Vault, cache: &DocCache, version: &str, overlay: Option<&HashMap<PathBuf, String>>) -> Vec<(String, String)> {
     let decl: SinkDecl = serde_json::from_value(json!({"id": "push", "name": "Test", "push_label": "Push", "reads": ["notes"], "note_form": "blocks", "settings_schema": {"type": "object", "properties": {}}})).unwrap();
     let mut sink = SinkSettings { enabled: true, ..SinkSettings::default() };
@@ -89,9 +89,9 @@ fn addon_044_the_marks_make_the_tree_with_the_held_back_files_of_the_push_and_a_
     assert_ne!(marks, before, "a tree made for another set of files is not used");
 }
 
-// spec: EXT-323, EXT-154
+// spec: EXT-331, EXT-154
 #[test]
-fn ext_323_a_tree_made_from_an_overlay_is_never_given_for_the_file_and_the_file_s_tree_never_for_the_overlay() {
+fn ext_331_a_tree_made_from_an_overlay_is_never_given_for_the_file_and_the_file_s_tree_never_for_the_overlay() {
     let dir = TestDir::new("sink-plan-cache-overlay");
     let vault = vault_of(&dir);
     let cache = DocCache::default();

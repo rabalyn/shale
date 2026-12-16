@@ -18,7 +18,7 @@ pub struct Ctx<'a> {
     pub vault: &'a Vault,
     pub decl: &'a SinkDecl,
     pub render: Render<'a>,
-    /// the version of the drawing, and the texts of the notes that were ticked in the window (EXT-323)
+    /// the version of the drawing, and the texts of the notes that were ticked in the window (EXT-331)
     pub docs: &'a Docs<'a>,
     pub make_doc: Option<MakeDoc<'a>>,
     /// The rules of the sink and the vault's settings: a note of a private kind the rules do not allow is not named (SITE-056, EXT-133).

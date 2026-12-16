@@ -1,4 +1,4 @@
-//! The review before a push, from the host's side (EXT-320, EXT-322, XWIKI-179, #1414, #1179): the helper is started as for a push (same sandbox, same connection
+//! The review before a push, from the host's side (EXT-328, EXT-330, XWIKI-179, #1414, #1179): the helper is started as for a push (same sandbox, same connection
 //! service, EXT-136), asked `sink/review` for the notes `only`, and answers what each page would become. **Read-only**: the host hands it a plan and copies like
 //! a push, takes nothing back (no state, no status) and removes its folders. The answer is untrusted (`remote_text`): it is passed through
 //! [`shale_source_protocol::SinkReviewed::checked`] with the real SHA-256 before anything is drawn, and a page it names that was not asked for is dropped.
@@ -19,7 +19,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-/// What a review needs, made by the caller: the sink, the vault, the plan **of exactly what a push with the current ticks would send** (EXT-323) and the keys
+/// What a review needs, made by the caller: the sink, the vault, the plan **of exactly what a push with the current ticks would send** (EXT-331) and the keys
 /// of the notes whose pages are asked about.
 pub struct Review {
     pub addon: String,
@@ -62,12 +62,12 @@ impl Reviewed {
     }
 }
 
-/// Whether a helper that does not list the review is asked at all: a sink must say `review = true` (EXT-320).
+/// Whether a helper that does not list the review is asked at all: a sink must say `review = true` (EXT-328).
 pub fn offered(decl: &SinkDecl) -> bool {
     decl.review
 }
 
-/// One review (EXT-320): the helper is started by `launcher`, asked `sink/review`, and ended; the folders are removed. Never an `Err` for what the helper does
+/// One review (EXT-328): the helper is started by `launcher`, asked `sink/review`, and ended; the folders are removed. Never an `Err` for what the helper does
 /// wrong: that is a `Reviewed` with `failed` in it, so the window says the review failed and offers the plain push (XWIKI-186).
 pub fn review(launcher: Box<dyn Launcher>, job: Review, cancel: &Cancel) -> Reviewed {
     let (input, output) = (job.dirs.input(), job.dirs.output());
@@ -156,7 +156,7 @@ fn run(launcher: Box<dyn Launcher>, job: Review, cancel: &Cancel, (input, output
     check(reviewed, &asked, &plan_notes)
 }
 
-/// The answer as the host may use it (EXT-322): a review that is not `done` has no pages, and the pages of one that is are the checked ones.
+/// The answer as the host may use it (EXT-330): a review that is not `done` has no pages, and the pages of one that is are the checked ones.
 pub fn check(reviewed: SinkReviewed, asked: &HashSet<String>, plan_notes: &HashSet<String>) -> Reviewed {
     let outcome = reviewed.outcome.clone();
     if outcome != SinkOutcome::Done {

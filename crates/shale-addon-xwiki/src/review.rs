@@ -1,9 +1,9 @@
-//! The review before a push (XWIKI-179 to XWIKI-184, EXT-320, #1414, #1179): `sink/review` asks, read-only, what a push of some notes would do to each page, and
+//! The review before a push (XWIKI-179 to XWIKI-184, EXT-328, #1414, #1179): `sink/review` asks, read-only, what a push of some notes would do to each page, and
 //! gives the window the text on the server now and the text Shale would write. It makes the same reads and decisions as the push up to the first write
 //! ([`crate::push::decide`]); **it writes nothing, to the XWiki or to a file**, and it never stores a text.
 //!
 //! The text shown for a page is [`view`]: its title on the first line, an empty line, then the text. Its SHA-256 is the hash both sides compare (a change of the
-//! title alone is a change). A text that is not [`review_text_fits`] is not carried (`too_large`), and one answer carries at most [`MAX_REVIEW_ANSWER_TEXT`] bytes of text as JSON; the whole answer is [`SinkReviewed::fitted`] to one line (EXT-320, EXT-203).
+//! title alone is a change). A text that is not [`review_text_fits`] is not carried (`too_large`), and one answer carries at most [`MAX_REVIEW_ANSWER_TEXT`] bytes of text as JSON; the whole answer is [`SinkReviewed::fitted`] to one line (EXT-328, EXT-203).
 
 use crate::client::{Client, Error, Here, Kind, Remote};
 use crate::config::Config;
@@ -43,7 +43,7 @@ fn failed(outcome: SinkOutcome, why: impl Into<String>) -> SinkReviewed {
     SinkReviewed { outcome, summary: why.into(), pages: Vec::new() }
 }
 
-/// `sink/review` (EXT-320): the pages of the notes `only`, read from the XWiki, with what a push would do to each.
+/// `sink/review` (EXT-328): the pages of the notes `only`, read from the XWiki, with what a push would do to each.
 pub fn review(host: &mut dyn Host, p: &SinkReview) -> SinkReviewed {
     let cfg = match Config::from_settings(&p.settings, &p.vault_name) {
         Ok(c) => c,
@@ -100,7 +100,7 @@ pub fn review(host: &mut dyn Host, p: &SinkReview) -> SinkReviewed {
             Err(e) => return failed(if matches!(e.kind, Kind::Login | Kind::Session) { SinkOutcome::Auth } else { SinkOutcome::Failed }, e.message),
         }
     }
-    // the answer is one line of the protocol: what does not fit is set aside with its hash, never cut (EXT-320, EXT-203)
+    // the answer is one line of the protocol: what does not fit is set aside with its hash, never cut (EXT-328, EXT-203)
     SinkReviewed { outcome: SinkOutcome::Done, summary: String::new(), pages }.fitted()
 }
 
@@ -149,7 +149,7 @@ fn review_page(host: &mut dyn Host, client: &mut Client, r: &Run, state: &State,
     Ok(Some(ReviewPage { key: key.to_string(), reference, state: state_of, refusal, remote: remote_info, remote_text, new_text, files, files_over }))
 }
 
-/// The files of the page that a push would send, with what the server has of each (EXT-320): `replaced` when a file of that name is there that is not Shale's own
+/// The files of the page that a push would send, with what the server has of each (EXT-328): `replaced` when a file of that name is there that is not Shale's own
 /// in the version the state says, `new` and `missing` for what is not there. `true` second when there are more changes than a window names or a file could not be
 /// asked for (the page then cannot be overwritten in the window); `true` third when the push would send at least one file.
 fn files_of(host: &mut dyn Host, client: &mut Client, page: &Page, remote: Option<&Remote>, stored: Option<&Stored>) -> Result<(Vec<ReviewFile>, bool, bool), Error> {

@@ -50,6 +50,12 @@ struct H {
     vault: Option<crate::vault::Vault>,
     /// the acts that the person confirmed in the question before an account ends (CHAT-575)
     ended: Vec<super::state::waiting::Removal>,
+    /// the vault's settings that the notes of the check are taken with (the address books, CHAT-526)
+    settings: crate::vault_state::VaultSettings,
+    /// how often the window took the notes for a check of a file (CHAT-526)
+    snapshots: usize,
+    /// a smaller limit of the list of known contacts than the real one (CHAT-526: the list that is cut)
+    contact_limit: Option<usize>,
 }
 
 impl H {
@@ -64,7 +70,25 @@ impl H {
         st.sync_accounts(&entries);
         // (the tests of the box that do not look at the hold send at once: those of CHAT-509 turn it on)
         st.composer.settings.undo_seconds = 0;
-        H { ctx, t: 0.0, st, entries, chat, text: vec![], fills: vec![], dir, copied: None, width: 1100.0, account_attachments: true, opened: vec![], vault: None, ended: vec![] }
+        H {
+            ctx,
+            t: 0.0,
+            st,
+            entries,
+            chat,
+            text: vec![],
+            fills: vec![],
+            dir,
+            copied: None,
+            width: 1100.0,
+            account_attachments: true,
+            opened: vec![],
+            vault: None,
+            ended: vec![],
+            settings: Default::default(),
+            snapshots: 0,
+            contact_limit: None,
+        }
     }
 
     fn demo(tag: &str, room: Option<&str>) -> H {
@@ -85,7 +109,28 @@ impl H {
         let chat = Some(ChatRef { account: e.id.clone(), room: "!a".into() });
         let mut st = st;
         st.composer.settings.undo_seconds = 0;
-        (H { ctx, t: 0.0, st, entries: vec![e], chat, text: vec![], fills: vec![], dir, copied: None, width: 1100.0, account_attachments: true, opened: vec![], vault: None, ended: vec![] }, script)
+        (
+            H {
+                ctx,
+                t: 0.0,
+                st,
+                entries: vec![e],
+                chat,
+                text: vec![],
+                fills: vec![],
+                dir,
+                copied: None,
+                width: 1100.0,
+                account_attachments: true,
+                opened: vec![],
+                vault: None,
+                ended: vec![],
+                settings: Default::default(),
+                snapshots: 0,
+                contact_limit: None,
+            },
+            script,
+        )
     }
 
     fn frame(&mut self, events: Vec<Event>) -> Vec<Ask> {
@@ -94,6 +139,18 @@ impl H {
         self.st.clock = self.t;
         self.st.poll();
         self.st.tick_hold();
+        // (and the notes of the vault for the check of a file, as the window offers them: only when a check is about to start)
+        let (vault, settings, snapshots, limit) = (self.vault.as_ref(), &self.settings, &mut self.snapshots, self.contact_limit);
+        self.st.files.offer_contacts(|| {
+            *snapshots += 1;
+            vault.map(|v| {
+                let all = crate::personal_data::KnownSource::of_vault(v, settings);
+                match limit {
+                    Some(max) => all.with_limit(max),
+                    None => all,
+                }
+            })
+        });
         self.st.tick_files();
         let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(self.width, 4000.0))), time: Some(self.t), events, ..Default::default() };
         let tab = TabCtx { chat: self.chat.clone(), vault: self.vault.as_ref(), account_attachments: self.account_attachments, links: Default::default() };
@@ -2246,6 +2303,8 @@ fn chat_522_the_buttons_and_the_keys_press_the_bar_on_the_text_of_the_box() {
 mod box_layout;
 #[cfg(test)]
 mod changes;
+#[cfg(test)]
+mod doubt;
 #[cfg(test)]
 mod files;
 #[cfg(test)]

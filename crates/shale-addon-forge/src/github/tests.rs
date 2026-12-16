@@ -236,6 +236,7 @@ fn frg_107_a_list_asked_with_its_etag_is_not_modified_and_changed_data_has_a_new
     assert!(matches!(Github.comments(&b.cx(), &c, Some(tag.as_str())).unwrap(), Fetch::NotModified));
 }
 
+// spec: FRG-021
 #[test]
 fn frg_108_repos_runs_and_a_missing_actions_endpoint_map_to_plain_answers() {
     let b = bench();
@@ -250,12 +251,13 @@ fn frg_108_repos_runs_and_a_missing_actions_endpoint_map_to_plain_answers() {
 }
 
 #[test]
-fn frg_108_the_check_of_the_account_and_a_write_that_is_not_built_yet() {
+fn frg_108_the_check_of_the_account_and_a_write_that_is_not_known_is_refused() {
     let b = bench();
     let checked = Github.check(&b.cx()).unwrap();
     assert_eq!(checked.login, "labowner");
-    let e = Github.act(&b.cx(), &shale_source_protocol::ForgeAction::Unknown).unwrap_err();
-    assert!(matches!(e, ForgeError::NotBuilt(_)));
+    let before_write = b.fake.count();
+    assert!(matches!(Github.act(&b.cx(), &shale_source_protocol::ForgeAction::Unknown), ForgeActResult::Refused { .. }));
+    assert_eq!(b.fake.count(), before_write, "a refusal sends nothing");
     // ids that are not numbers or shas are refused before a request
     let before = b.fake.count();
     for kind in [ForgeItemKind::Issue, ForgeItemKind::Pull] {
@@ -263,4 +265,84 @@ fn frg_108_the_check_of_the_account_and_a_write_that_is_not_built_yet() {
     }
     assert!(Github.detail(&b.cx(), &shale_source_protocol::ForgeItemParams { account: "gh".into(), repo: REPO.into(), kind: ForgeItemKind::Commit, id: "not a sha".into() }, None).is_err());
     assert_eq!(b.fake.count(), before);
+}
+
+const RUN_SHA: &str = "0123456789ABCDEF0123456789abcdef01234567";
+
+fn run_params(id: &str) -> shale_source_protocol::ForgeRunParams {
+    shale_source_protocol::ForgeRunParams { account: "gh".into(), repo: REPO.into(), id: id.into() }
+}
+
+fn fresh_run(b: &Bench, id: &str) -> shale_source_protocol::ForgeRunAnswer {
+    match Github.run(&b.cx(), &run_params(id), None).unwrap() {
+        Fetch::Fresh { value, .. } => value,
+        Fetch::NotModified => panic!("a 304 without an ETag"),
+    }
+}
+
+// spec: FRG-231, FRG-230
+#[test]
+fn frg_231_a_run_has_its_jobs_the_latest_attempt_of_each_its_sha_and_how_long_it_took() {
+    let b = bench();
+    // not recorded: a single run and its jobs are built from the documented field names of GitHub's REST API
+    let run = json!({"id": 77, "name": "ci", "head_branch": "main", "head_sha": RUN_SHA, "event": "push", "status": "completed", "conclusion": "failure",
+        "run_started_at": "2026-12-14T10:00:00Z", "updated_at": "2026-12-14T10:01:35Z", "html_url": "https://github.com/labowner/forge-lab/actions/runs/77"});
+    let jobs = json!({"total_count": 5, "jobs": [
+        {"name": "build", "status": "completed", "conclusion": "failure", "run_attempt": 1, "html_url": "https://github.com/labowner/forge-lab/actions/runs/77/job/1"},
+        {"name": "build", "status": "completed", "conclusion": "success", "run_attempt": 2, "html_url": "https://github.com/labowner/forge-lab/actions/runs/77/job/3"},
+        {"name": "test\u{202e}", "status": "in_progress", "conclusion": null, "run_attempt": 2, "html_url": "javascript:alert(1)"},
+        {"name": "lint", "status": "queued", "conclusion": null},
+        {"name": "", "status": "queued"}
+    ]});
+    b.fake.server(|s| {
+        s.overrides.insert("/repos/labowner/forge-lab/actions/runs/77".into(), run.to_string());
+        s.overrides.insert("/repos/labowner/forge-lab/actions/runs/77/jobs".into(), jobs.to_string());
+    });
+    let answer = fresh_run(&b, "77");
+    answer.validate().unwrap();
+    let r = &answer.run;
+    assert_eq!((r.id.as_str(), r.status, r.duration_s, r.sha.as_str()), ("77", ForgeCiState::Failure, Some(95), "0123456789abcdef0123456789abcdef01234567"));
+    let seen: Vec<(&str, ForgeCiState, &str)> = r.jobs.iter().map(|j| (j.name.as_str(), j.ci, j.url.as_str())).collect();
+    assert_eq!(
+        seen,
+        [("build", ForgeCiState::Success, "https://github.com/labowner/forge-lab/actions/runs/77/job/3"), ("test", ForgeCiState::Running, ""), ("lint", ForgeCiState::Pending, "")],
+        "one entry per name, the highest attempt, a hostile address and an empty name cleaned"
+    );
+    assert_eq!(b.fake.requests(), ["GET /repos/labowner/forge-lab/actions/runs/77", "GET /repos/labowner/forge-lab/actions/runs/77/jobs?per_page=100"]);
+}
+
+// spec: FRG-231, FRG-232
+#[test]
+fn frg_231_a_run_without_readable_jobs_is_the_run_alone_a_running_one_has_no_duration_and_a_bad_id_sends_nothing() {
+    let b = bench();
+    let running = json!({"id": 78, "name": "ci", "head_branch": "main", "event": "push", "status": "in_progress", "conclusion": null, "run_started_at": "2026-12-14T10:00:00Z", "updated_at": "2026-12-14T10:00:30Z"});
+    b.fake.server(|s| s.overrides.insert("/repos/labowner/forge-lab/actions/runs/78".into(), running.to_string()));
+    // the jobs address answers 404 (the fake has none): the run alone, no error of the view
+    let answer = fresh_run(&b, "78");
+    assert_eq!((answer.run.status, answer.run.duration_s, answer.run.jobs.len(), answer.run.sha.as_str()), (ForgeCiState::Running, None, 0, ""));
+    let before = b.fake.count();
+    for bad in ["7/../x", "", "abc"] {
+        assert!(matches!(Github.run(&b.cx(), &run_params(bad), None), Err(ForgeError::Setup(_))), "{bad:?}");
+    }
+    assert_eq!(b.fake.count(), before, "a malformed id is refused before a request");
+}
+
+// spec: FRG-230
+#[test]
+fn frg_230_a_pull_request_has_the_sha_of_its_head_and_a_hostile_one_is_none() {
+    let b = bench();
+    let pulls = b.list(ForgeItemKind::Pull, 1);
+    assert_eq!(pulls.answer.items[0].head_sha.as_deref(), Some("fbda933de800eb2bf58a4e5939da8c9018538ff3"), "head.sha of the recorded pull request");
+    let body = json!([
+        {"number": 1, "title": "a", "state": "open", "head": {"ref": "a", "sha": "../../x"}, "base": {"ref": "main"}},
+        {"number": 2, "title": "b", "state": "open", "head": {"ref": "b"}, "base": {"ref": "main"}}
+    ]);
+    b.fake.server(|s| s.overrides.insert("/repos/labowner/forge-lab/pulls?state=open&per_page=30&page=1&sort=updated&direction=desc".into(), body.to_string()));
+    let items = b.list(ForgeItemKind::Pull, 1).answer.items;
+    assert_eq!((items[0].head_sha.clone(), items[1].head_sha.clone()), (None, None));
+    for i in &items {
+        i.check().unwrap();
+    }
+    // an issue has none
+    assert!(b.list(ForgeItemKind::Issue, 1).answer.items.iter().all(|i| i.head_sha.is_none()));
 }

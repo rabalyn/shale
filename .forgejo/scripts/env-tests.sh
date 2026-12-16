@@ -26,7 +26,10 @@
 #       image of `tests/ui-env/` and needs no stack), `matrix_env` for `crates/shale-addon-matrix/`, `src/extension/chat/`,
 #       `tools/matrix-seed/` and `Cargo.lock` (the SDK and its crypto are in the lock file), `zammad::env_tests` (a name that `cargo test` takes as part of a path: it selects `addon_zammad::env_tests::`) for `src/addon_zammad/`, `src/addons/`,
 #       `crates/shale-addon-zammad/` and `tests/zammad-env/` (the Zammad add-on against a real Zammad 7.2 in a podman stack, in process and as the real helper in the sandbox, ZAM-088, EXT-109, the helper built first by `cargo build -p shale-addon-zammad`, about 4 GB of memory), part of the "all" of the CI since the Forgejo runner brought its stack up and passed it (#855); land.sh runs it whenever those files change), `xwiki_env` for `src/xwiki_export/`, `src/xwiki_env_tests.rs` and `tests/xwiki-env/` (the XWiki export against a stock XWiki 17.10 LTS in a podman stack, DEV-100, about 2 GB of memory, and a browser check of the pushed pages in the pinned Playwright image of `tests/ext-env/`, XWIKI-170, so `run` calls `ext-env.sh setup` for it too; the tag CI does not run it, like `extension_env`: not tried on the runner); all ten when
-#       `tests/paperless-env/` (the Paperless client against a real Paperless-ngx 3.x in a podman stack, DMS-006 to DMS-009, about 1 GB of memory and a 2.5 GB image; the opt-in Tika and Gotenberg profile is never started here; not in the tag CI either, the runner has not been tried with it); all ten when
+#       `forge_env` for `crates/shale-addon-forge/`, `src/extension/forge` and `tests/forge-env/` (the contract cases of the forge add-on, FRG-221, FRG-222, against real Forgejo, Forgejo LTS and Gitea in a podman stack,
+#       the helper in process: `cargo test -- --ignored forge_env`; about 1 GB of memory; not in the tag CI, the runner has not been tried with it, #1522); `forge_gitlab_env` (the same cases against GitLab CE, about 5 GB of memory and minutes to start) is **never named
+#       by a change** and not in the "all" of `run` either: only a manual run of the CI job (`env_suites`) or a person who sets SHALE_ENV_TESTS_SUITES names it (FRG-220),
+#       `tests/paperless-env/` (the Paperless client against a real Paperless-ngx 3.x in a podman stack, DMS-006 to DMS-009, about 1 GB of memory and a 2.5 GB image; the opt-in Tika and Gotenberg profile is never started here; not in the tag CI either, the runner has not been tried with it); all eleven when
 #       `.forgejo/workflows/ci.yml` or this script changes; scripts/land.sh runs those suites locally
 #       (FORGE-011, #447)
 #   env-tests.sh packages <base> <head>
@@ -56,9 +59,9 @@
 #       prints "podman", "docker" or "none": which container engine the job container can use
 #   env-tests.sh run [podman|docker]
 #       uses the given engine (the one the detect step found; detected again when left out),
-#       runs the suites of SHALE_ENV_TESTS_SUITES (space separated, from `suites`; unset: all ten (the tag CI sets its own list, ci.yml);
+#       runs the suites of SHALE_ENV_TESTS_SUITES (space separated, from `suites`; unset: all eleven (the tag CI sets its own list, ci.yml; `forge_gitlab_env` is in no default list);
 #       empty or an unknown name: `run` fails at once) and starts only the stacks they need
-#       (CalDAV for `addon_caldav::env_tests`, mail for `mail_env`, Zammad for `zammad::env_tests`, XWiki for `xwiki_env`, Paperless for `dms::env_tests`, the Samba server mounted by rclone over FUSE for `smb_fuse_env`; none for `matrix_env`, which builds the helper `shale-source-matrix` first (`cargo build -p shale-addon-matrix`, for the host's part that runs it through the broker and the sandbox, EXT-183) and runs
+#       (CalDAV for `addon_caldav::env_tests`, mail for `mail_env`, Zammad for `zammad::env_tests`, the forges for `forge_env` (forgejo, lts, gitea) and `forge_gitlab_env` (GitLab, in the same `tests/forge-env/forge-env.sh up`), XWiki for `xwiki_env`, Paperless for `dms::env_tests`, the Samba server mounted by rclone over FUSE for `smb_fuse_env`; none for `matrix_env`, which builds the helper `shale-source-matrix` first (`cargo build -p shale-addon-matrix`, for the host's part that runs it through the broker and the sandbox, EXT-183) and runs
 #       `cargo test --locked --no-fail-fast -- --ignored matrix_env`, after `run` sourced `matrix-env.env` and `matrix-seed.env` from `/etc/shale-test/`
 #       or `~/.config/shale-test/`, CHAT-240: a run of that suite alone needs no container engine and does not take the lock of the stacks, but the machine-wide Matrix lock, #897, #921) and builds the TeX image only when a TeX suite
 #       (`tex_env`, `tex_install`, `tex_import`) runs: `cargo test -- --ignored addon_caldav::env_tests`,
@@ -220,8 +223,8 @@ matrix_settings() {
 
 # the one list of every suite `run` knows: what `suites` names when the CI files change, and what `run` runs when
 # SHALE_ENV_TESTS_SUITES is unset (DEV-011, #880). A new suite goes here and into the `case` of `run`;
-# scripts/test-env-tests.sh checks that every suite of that `case` is in this list.
-all_suites="addon_caldav::env_tests mail_env tex_env forgejo_env smb_fuse_env extension_env matrix_env zammad::env_tests dms::env_tests xwiki_env ui_env"
+# scripts/test-env-tests.sh checks that every suite of that `case` is in this list, but `forge_gitlab_env` (by name only, FRG-220).
+all_suites="addon_caldav::env_tests mail_env tex_env forgejo_env smb_fuse_env extension_env matrix_env zammad::env_tests dms::env_tests xwiki_env forge_env ui_env"
 
 # the add-on crates' env dirs, suites and host-side tests (BUILD-054, BUILD-055): lines `<id> <env dir> <suite> [<filterset>]`, `#` comments
 addon_map() { grep -v -e '^[[:space:]]*#' -e '^[[:space:]]*$' "${SHALE_ADDON_ENV_MAP:-.forgejo/scripts/addon-envs.map}" 2>/dev/null || true; }
@@ -378,6 +381,7 @@ case "${1:-}" in
     if printf '%s\n' "$files" | grep -Eq '^(src/addon_zammad/|src/addons/|crates/shale-addon-zammad/|tests/zammad-env/)'; then out="$out zammad::env_tests"; fi
     if printf '%s\n' "$files" | grep -Eq '^(src/dms/|tests/paperless-env/)'; then out="$out dms::env_tests"; fi
     if printf '%s\n' "$files" | grep -Eq '^(crates/shale-addon-xwiki/|src/addon_xwiki/|src/addons/migrate_xwiki|src/xwiki_env_tests|tests/xwiki-env/)'; then out="$out xwiki_env"; fi
+    if printf '%s\n' "$files" | grep -Eq '^(crates/shale-addon-forge/|src/extension/forge|tests/forge-env/)'; then out="$out forge_env"; fi
     if printf '%s\n' "$files" | grep -Eq '^(tests/ui-env/|tests/ui/|tests/ui_env_script\.rs|tests/ui_tests_script\.rs|scripts/ui-tests\.sh|docs/screenshots/regen\.sh|tests/(mail|caldav)-env/setup-certs\.sh)'; then out="$out ui_env"; fi
     # the suites of the add-on crates (BUILD-054): a change in `crates/shale-addon-<id>/` or its mapped env dir names its suite
     while read -r id dir suite host; do
@@ -503,7 +507,7 @@ EOF
 
     # the suites to run: the list of `suites` (land.sh), unset = all (the tag CI)
     suites=${SHALE_ENV_TESTS_SUITES-$all_suites}
-    need_caldav=no; need_caldav_helper=no; need_mail=no; need_tex=no; need_forgejo=no; need_smb=no; need_matrix=no; need_ext=no; need_zammad=no; need_xwiki=no; need_paperless=no; need_ui=no
+    need_caldav=no; need_caldav_helper=no; need_mail=no; need_tex=no; need_forgejo=no; need_smb=no; need_matrix=no; need_ext=no; need_zammad=no; need_xwiki=no; need_paperless=no; need_ui=no; need_forge=no; need_gitlab=no
     for suite in $suites; do
       case $suite in
         smb_fuse_env) need_smb=yes ;;
@@ -517,6 +521,8 @@ EOF
         xwiki_env) need_xwiki=yes ;;
         dms::env_tests) need_paperless=yes ;;
         ui_env) need_ui=yes ;;
+        forge_env) need_forge=yes ;;
+        forge_gitlab_env) need_gitlab=yes ;;
         *) echo "SHALE_ENV_TESTS_SUITES names an unknown suite: '$suite'" >&2; exit 1 ;;
       esac
     done
@@ -544,6 +550,7 @@ EOF
     texenv=${SHALE_TEX_ENV_SH:-tests/tex-env/tex-env.sh}
     ext_sh=${SHALE_EXT_ENV_SH:-tests/ext-env/ext-env.sh}
     ui_sh=${SHALE_UI_ENV_SH:-tests/ui-env/ui-env.sh}
+    forge_sh=${SHALE_FORGE_ENV_SH:-tests/forge-env/forge-env.sh}
 
     # the Matrix suite runs against the stack on the homelab: it needs no container engine and does not take the lock of the
     # podman stacks (the Matrix stack has a lock of its own, `matrix_suite`, #897)
@@ -564,6 +571,9 @@ EOF
           SHALE_ZAMMAD_ENV_COMPOSE=${SHALE_ZAMMAD_ENV_COMPOSE:-docker-compose}
           SHALE_XWIKI_ENV_COMPOSE=${SHALE_XWIKI_ENV_COMPOSE:-docker-compose}
           SHALE_ZAMMAD_ENV_ENGINE=docker
+          SHALE_FORGE_ENV_COMPOSE=${SHALE_FORGE_ENV_COMPOSE:-docker-compose}
+          SHALE_FORGE_ENV_ENGINE=docker
+          export SHALE_FORGE_ENV_COMPOSE SHALE_FORGE_ENV_ENGINE
           SHALE_PAPERLESS_ENV_COMPOSE=${SHALE_PAPERLESS_ENV_COMPOSE:-docker-compose}
           SHALE_MAIL_ENV_ENGINE=docker
           SHALE_TEX_ENV_ENGINE=docker
@@ -645,6 +655,8 @@ EOF
       if [ "$need_zammad" = yes ]; then sh "$zammad_sh" reset >/dev/null 2>&1 || true; fi
       if [ "$need_xwiki" = yes ]; then sh "$xwiki_sh" reset >/dev/null 2>&1 || true; fi
       if [ "$need_paperless" = yes ]; then sh "$paperless_sh" reset >/dev/null 2>&1 || true; fi
+      # one stack serves both forge suites (FRG-220)
+      if [ "$need_forge" = yes ] || [ "$need_gitlab" = yes ]; then sh "$forge_sh" reset >/dev/null 2>&1 || true; fi
       # the internal network of the UI tests and its helper containers (the stacks above are only disconnected from it)
       if [ "$need_ui" = yes ]; then bash "$ui_sh" down >/dev/null 2>&1 || true; fi
     }
@@ -760,6 +772,15 @@ EOF
     if [ "$need_zammad" = yes ]; then start_job up-zammad sh "$zammad_sh" up; stacks="$stacks up-zammad"; fi
     if [ "$need_xwiki" = yes ]; then start_job up-xwiki sh "$xwiki_sh" up; stacks="$stacks up-xwiki"; fi
     if [ "$need_paperless" = yes ]; then start_job up-paperless sh "$paperless_sh" up; stacks="$stacks up-paperless"; fi
+    # the three small forges for `forge_env`, GitLab CE too for `forge_gitlab_env`: one `up` for both (they share the project and the tokens file)
+    forge_names=""
+    if [ "$need_forge" = yes ]; then forge_names="forgejo lts gitea"; fi
+    if [ "$need_gitlab" = yes ]; then forge_names="$forge_names gitlab"; fi
+    if [ -n "$forge_names" ]; then
+      # shellcheck disable=SC2086 # the names are words
+      start_job up-forge sh "$forge_sh" up ${forge_names# }
+      stacks="$stacks up-forge"
+    fi
     # the Samba server, then its rootless FUSE mount (rclone): one job, the mount needs the server
     smb_up() { sh "$smb_sh" up && sh "$smb_sh" fuse-mount; }
     if [ "$need_smb" = yes ]; then start_job up-smb smb_up; stacks="$stacks up-smb"; fi
@@ -784,6 +805,7 @@ EOF
       if [ "$need_zammad" = yes ]; then sh "$zammad_sh" status || true; fi
       if [ "$need_xwiki" = yes ]; then sh "$xwiki_sh" status || true; fi
       if [ "$need_paperless" = yes ]; then sh "$paperless_sh" status || true; fi
+      if [ "$need_forge" = yes ] || [ "$need_gitlab" = yes ]; then sh "$forge_sh" status || true; fi
       exit 1
     fi
     if [ "$need_tex" = yes ] && [ -n "$(failed_of tex-build)" ]; then

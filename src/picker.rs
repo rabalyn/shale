@@ -152,12 +152,12 @@ impl Picker {
     /// Make the list for the query when it is not the one the list is for and either the source
     /// is not debounced, or the last list was made long enough ago, or `now` is asked for.
     /// True while the list is for an older query.
-    fn refresh(&mut self, ctx: &Ctx, worker: &mut SearchWorker, now: bool, cfg: &SearchConfig) -> bool {
+    pub(crate) fn refresh(&mut self, ctx: &Ctx, worker: &mut SearchWorker, now: bool, cfg: &SearchConfig) -> bool {
         let source = self.source;
         // the text, with the letters of the prefixes and the sources to list, and its check
         let prefixes = cfg.prefixes();
         let query = Query::picker(&self.query).with_sources(prefixes, self.filter.shown(cfg.selection()));
-        let query = if source == Source::Everything { query.with_checked(self.check.get(&self.query, prefixes)) } else { query };
+        let query = if source == Source::Everything { search_all::note_drawn(query.with_checked(self.check.get(&self.query, prefixes))) } else { query };
         let listed = if source == Source::Everything { query.listed() } else { Selection::all() };
         let blank = source == Source::Everything && query.is_blank();
         let invalid = query.checked.is_some_and(|c| c.error().is_some());

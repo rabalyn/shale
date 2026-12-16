@@ -242,14 +242,14 @@ fn ext_200_a_list_over_the_byte_budget_is_refused_by_the_host_in_words_a_person_
     assert_eq!(held.len(), 1);
 }
 
-/// The plan of a sink with the property `xwiki` whose rules choose nothing, with the texts of `overlay` for the notes ticked in the window (EXT-323).
+/// The plan of a sink with the property `xwiki` whose rules choose nothing, with the texts of `overlay` for the notes ticked in the window (EXT-331).
 fn overlay_plan(vault: &Vault, overlay: &std::collections::HashMap<std::path::PathBuf, String>, blocks: bool) -> Built {
     let form = if blocks { "blocks" } else { "markdown" };
     let docs = Docs { make: Some(&crate::sink_doc::make_json), render_version: "", overlay: Some(overlay) };
     build_with(vault, &VaultSettings::default(), &rules(|_| {}), &decl(json!({"note_property": "xwiki", "note_form": form})), &no_render, docs, &mut HashCache::default()).unwrap()
 }
 
-// spec: ADDON-044, EXT-323
+// spec: ADDON-044, EXT-331
 #[test]
 fn addon_044_a_file_that_the_text_of_a_ticked_note_links_and_an_unsent_private_note_links_too_is_held_back_for_that_note() {
     let dir = TestDir::new("sinks-private-files-overlay-held");
@@ -272,7 +272,7 @@ fn addon_044_a_file_that_the_text_of_a_ticked_note_links_and_an_unsent_private_n
     }
 }
 
-// spec: ADDON-044, EXT-323
+// spec: ADDON-044, EXT-331
 #[test]
 fn addon_044_a_private_note_that_is_ticked_counts_as_sent_so_a_file_only_it_links_is_sent() {
     let dir = TestDir::new("sinks-private-files-overlay-sent");
