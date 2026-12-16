@@ -1101,6 +1101,32 @@ fn data_013_a_note_that_is_not_visible_at_the_first_look_and_is_at_the_second_is
 // spec: DATA-013, DATA-021
 #[cfg(unix)]
 #[test]
+fn data_013_a_new_file_that_is_not_visible_for_a_moment_is_waited_for_and_not_reported_as_not_made() {
+    let d = quiet_dir("not-visible");
+    let (p, hidden) = (d.join("n.md"), d.join("hidden"));
+    // the name is not there at the first look of the read-back and is there at the second (a mount whose listing is behind)
+    // (the break: delete the `reread_until_visible` call in `finish_file`; the save then reports "not found" for a file that is there)
+    let armed = fault::arm(Step::ProbeNoReplace, 0, Fault::Unsupported);
+    let (a, b) = (p.clone(), hidden.clone());
+    fault::also(Step::ReadBack, 0, Fault::Run(Box::new(move || fs::rename(&a, &b).unwrap())));
+    let (a, b) = (p.clone(), hidden.clone());
+    fault::also(Step::ReadBack, 1, Fault::Run(Box::new(move || fs::rename(&b, &a).unwrap())));
+    create_new(&p, b"the new note").unwrap();
+    drop(armed);
+    assert_eq!(fs::read(&p).unwrap(), b"the new note");
+    assert_eq!(names(&d), vec!["n.md"]);
+    // a name that never shows up is an error after the bounded wait, and the error says "not found" for that file
+    let armed = fault::arm(Step::ProbeNoReplace, 0, Fault::Unsupported);
+    let (a, b) = (d.join("m.md"), d.join("hidden2"));
+    fault::also(Step::ReadBack, 0, Fault::Run(Box::new(move || fs::rename(&a, &b).unwrap())));
+    let e = create_new(&d.join("m.md"), b"x").unwrap_err();
+    drop(armed);
+    assert_eq!(e.kind(), io::ErrorKind::NotFound, "{e}");
+}
+
+// spec: DATA-013, DATA-021
+#[cfg(unix)]
+#[test]
 fn data_013_a_folder_that_only_changes_its_letter_case_goes_through_a_temporary_name_and_another_spelling_is_taken() {
     let d = quiet_dir("spelling-folder");
     fs::create_dir(d.join("Foo")).unwrap();
