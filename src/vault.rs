@@ -418,7 +418,11 @@ pub fn encode_note(text: &str, charset: Option<Charset>) -> io::Result<std::borr
 // - through the chokepoint: editor save, autosave, stamps, task and property edits, link rewrites on rename and move, refactors (`vault.rs`), and the update
 //   of the groups of an address book (`app/group_update.rs`, rerouted in #1320); since #1430 `edit_note`, `write_rewrite`, `convert_note_to_utf8` and that
 //   update replace the note only if it still holds the bytes that were read (`replace_note_file`, `fsutil::replace_existing_if_unchanged_in`): an edit that
-//   another program saved meanwhile is kept, and a note deleted meanwhile is not made again;
+//   another program saved meanwhile is kept, and a note deleted meanwhile is not made again; since #1432 the same holds for every other place that reads
+//   a file and writes it back changed, through the byte core `replace_file_bytes`: the files of a merge conflict (`gitsync/cycle.rs`), the files with
+//   conflict markers that a pull shelved (`git/incoming.rs`), the contacts run (`contacts/engine.rs`), the layout note (`addons/layout_note/write.rs`),
+//   canvases and drawings (`rewrite_canvas`, `rewrite_drawing`), the scrub of purged text (`git/purge.rs`) and the after-create properties
+//   (`sinks/new_note.rs`);
 // - read with `read_to_string`, so a non-UTF-8 note fails before anything is written (safe): `sinks/new_note.rs` (after-create properties),
 //   `contacts/engine.rs`, `addons/layout_note/write.rs`, `chat/archive/purge.rs` (copies in the trash), the add-on migrations that read notes as text;
 // - bytes copied as they are, never re-encoded: git merge and conflict copies (`gitsync/cycle.rs`), `addons/migrate_*` (files moved), history restore of a
@@ -429,7 +433,8 @@ pub fn encode_note(text: &str, charset: Option<Charset>) -> io::Result<std::borr
 // - new files only (`create_new*`): note creation, templates, imports, the clipper, recovery, add-on and chat archives; and files that are no notes (state,
 //   settings, manifests, pictures, exports).
 /// How many times a change of a note that is not open reads it and applies the change again when another program saved it between the read and
-/// the replace (`Vault::edit_note`, the update of the groups of an address book, #1430); then it is reported.
+/// the replace (`Vault::edit_note`, the update of the groups of an address book, #1430; and every place of #1432 that uses [`replace_file_bytes`]); then it
+/// is reported.
 pub const NOTE_TRIES: usize = 3;
 
 /// The result of [`replace_note_file`].
@@ -450,14 +455,31 @@ pub enum NoteWrite {
 /// every answer of that call is settled with the care of a checked save ([`settle_replaced`]). Our own text needs no conflict copy: it is derived
 /// from what was read and is applied again to the new version. A note that was deleted meanwhile is an error of kind `NotFound`: it is not made again.
 pub fn replace_note_file(root: &Path, rel: &Path, read: &[u8], text: &str, charset: Option<Charset>) -> io::Result<NoteWrite> {
-    let abs = abs_checked_in(root, rel)?;
     let bytes = encode_note(text, charset)?;
-    match fsutil::replace_existing_if_unchanged_in(root, &abs, read, &bytes)? {
-        fsutil::Replaced::Done => Ok(NoteWrite::Written),
-        replaced => {
-            settle_replaced(root, rel, &abs, replaced, &bytes)?;
-            Ok(NoteWrite::Changed)
-        }
+    Ok(match replace_file_bytes(root, rel, read, &bytes)? {
+        BytesWrite::Written => NoteWrite::Written,
+        BytesWrite::Changed { .. } => NoteWrite::Changed,
+    })
+}
+
+/// The result of [`replace_file_bytes`].
+#[derive(Debug, PartialEq, Eq)]
+pub enum BytesWrite {
+    /// The file held the bytes that were read; it holds the new bytes now.
+    Written,
+    /// Another program changed the file after it was read: its version is at the path, nothing of ours was written. `copy` is the conflict copy (vault
+    /// relative) that a third version, which came out of the exchange, was kept as: a version the caller has not seen and must keep or handle.
+    Changed { copy: Option<PathBuf> },
+}
+
+/// [`replace_note_file`] on bytes: replace the existing file `rel` (under `root`) with `bytes` only if it still holds `read`. The shared core of every
+/// writer that derives new bytes from a file it read (#1432): it answers [`BytesWrite::Changed`], with the conflict copy that [`settle_replaced`]
+/// made when a third version came out of the exchange. A file that was deleted meanwhile is an error of kind `NotFound`: it is not made again.
+pub fn replace_file_bytes(root: &Path, rel: &Path, read: &[u8], bytes: &[u8]) -> io::Result<BytesWrite> {
+    let abs = abs_checked_in(root, rel)?;
+    match fsutil::replace_existing_if_unchanged_in(root, &abs, read, bytes)? {
+        fsutil::Replaced::Done => Ok(BytesWrite::Written),
+        replaced => Ok(BytesWrite::Changed { copy: settle_replaced(root, rel, &abs, replaced, bytes)? }),
     }
 }
 
@@ -482,25 +504,22 @@ fn said_hidden(hidden: &Option<PathBuf>, e: io::Error) -> io::Error {
 /// of the exchange, kept hidden, becomes a conflict copy; when the exchange could not be undone (`Swapped`) their version goes back to the path
 /// if the path still holds exactly our bytes, else it becomes a conflict copy as well (the microseconds between that look and the rename are a window
 /// left). No step may fail without the error saying where the hidden version is. Shared by the checked save ([`Vault::write_checked`]) and
-/// [`replace_note_file`].
-fn settle_replaced(root: &Path, rel: &Path, abs: &Path, replaced: fsutil::Replaced, mine: &[u8]) -> io::Result<()> {
+/// [`replace_file_bytes`]. Returns the conflict copy that was made of a version of another program, if any (vault relative).
+fn settle_replaced(root: &Path, rel: &Path, abs: &Path, replaced: fsutil::Replaced, mine: &[u8]) -> io::Result<Option<PathBuf>> {
     let hidden = hidden_version(&replaced);
     match replaced {
         // a third version came out of the exchange, kept in a hidden file: it is a conflict copy too
-        fsutil::Replaced::Changed { kept: Some(third) } => {
-            keep_as_conflict(root, rel, &third).map_err(|e| said_hidden(&hidden, e))?;
-        }
+        fsutil::Replaced::Changed { kept: Some(third) } => keep_as_conflict(root, rel, &third).map(Some).map_err(|e| said_hidden(&hidden, e)),
         // the exchange could not be undone: our text is at the path and theirs is kept hidden
         fsutil::Replaced::Swapped { theirs } => {
             if fsutil::read(abs).is_ok_and(|now| now == mine) {
-                fsutil::rename_replace(&theirs, abs).map_err(|e| said_hidden(&hidden, e))?;
+                fsutil::rename_replace(&theirs, abs).map(|()| None).map_err(|e| said_hidden(&hidden, e))
             } else {
-                keep_as_conflict(root, rel, &theirs).map_err(|e| said_hidden(&hidden, e))?;
+                keep_as_conflict(root, rel, &theirs).map(Some).map_err(|e| said_hidden(&hidden, e))
             }
         }
-        _ => {}
+        _ => Ok(None),
     }
-    Ok(())
 }
 
 /// Write `bytes` as `Name (conflict YYYY-MM-DD HHMM).ext` next to `rel` (under `root`), with a
@@ -3103,36 +3122,38 @@ impl Vault {
     /// nodes and in group and edge labels change as in notes. Only those JSON strings are replaced; the rest of the file stays
     /// byte for byte.
     fn rewrite_canvas(&mut self, rel: &Path, triples: &[(String, String, PathBuf)], done: &mut LinkUpdate) -> io::Result<()> {
-        let abs = self.abs_checked(rel)?;
-        let original = fsutil::read_to_string(&abs)?;
         let pairs: Vec<(String, String)> = triples.iter().map(|(old, new, _)| (old.clone(), new.clone())).collect();
         let file_edit = |f: &str| triples.iter().find(|(old, ..)| old == f).map(|(.., want)| rel_to_string(want));
         let text_edit = |t: &str| replace_link_targets(t, &pairs);
-        if let Some(text) = crate::drawing::canvas_rewrite::rewrite_links(&original, &file_edit, &text_edit).map_err(io::Error::other)? {
-            fsutil::write_atomic_in(&self.root, &abs, text.as_bytes())?;
-            done.changed.push(rel.to_path_buf());
-            if self.index_drawing(rel) {
-                self.reparse_drawing(rel);
-                self.generation += 1;
-            }
-        }
-        Ok(())
+        self.rewrite_checked(rel, done, &|original: &str| crate::drawing::canvas_rewrite::rewrite_links(original, &file_edit, &text_edit).map_err(io::Error::other))
     }
 
     /// Rewrite the link texts of the drawing at `rel` with `edit` (a canvas goes through
     /// [`Vault::rewrite_canvas`]).
     fn rewrite_drawing(&mut self, rel: &Path, done: &mut LinkUpdate, edit: &dyn Fn(&str) -> String) -> io::Result<()> {
+        self.rewrite_checked(rel, done, &|original: &str| crate::drawing::rewrite_link_texts(rel, original, edit).map_err(io::Error::other))
+    }
+
+    /// The write of [`Vault::rewrite_canvas`] and [`Vault::rewrite_drawing`] (#1432): the file is read, `make` gives its new text (None: nothing to change), and the file is
+    /// replaced only if it still holds the bytes that were read ([`replace_file_bytes`]). When another program saved it in between, its version stays, the file is read
+    /// again and `make` is applied to the new text, at most [`NOTE_TRIES`] times in all; then the answer is an error (the caller lists the file in `failed_rewrites`, as
+    /// for a note). A file deleted meanwhile is an error as well and is not made again.
+    fn rewrite_checked(&mut self, rel: &Path, done: &mut LinkUpdate, make: &dyn Fn(&str) -> io::Result<Option<String>>) -> io::Result<()> {
         let abs = self.abs_checked(rel)?;
-        let original = fsutil::read_to_string(&abs)?;
-        if let Some(text) = crate::drawing::rewrite_link_texts(rel, &original, edit).map_err(io::Error::other)? {
-            fsutil::write_atomic_in(&self.root, &abs, text.as_bytes())?;
-            done.changed.push(rel.to_path_buf());
-            if self.index_drawing(rel) {
-                self.reparse_drawing(rel);
-                self.generation += 1;
+        for _ in 0..NOTE_TRIES {
+            let bytes = fsutil::read(&abs)?;
+            let original = String::from_utf8(bytes.clone()).map_err(|_| io::Error::new(io::ErrorKind::InvalidData, format!("{}: not valid UTF-8 text", abs.display())))?;
+            let Some(text) = make(&original)? else { return Ok(()) };
+            if replace_file_bytes(&self.root, rel, &bytes, text.as_bytes())? == BytesWrite::Written {
+                done.changed.push(rel.to_path_buf());
+                if self.index_drawing(rel) {
+                    self.reparse_drawing(rel);
+                    self.generation += 1;
+                }
+                return Ok(());
             }
         }
-        Ok(())
+        Err(io::Error::other("it was changed by another program meanwhile"))
     }
 
     /// How a link that was written as `written` in the note `src` should be written so it

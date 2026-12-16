@@ -213,6 +213,18 @@ pub fn write(root: &Path, ctx: &Ctx, index: &mut Index, proposal: &LayoutProposa
     Err("the note changed again and again while its files were fetched: nothing was written, the next run tries again".into())
 }
 
+/// Replace the note `rel`, which held `old` when it was merged, with `text`, **only if it still holds `old`** (`vault::replace_file_bytes`, #1432). False: another
+/// program saved it since, its version stays and nothing was written (the caller reads it again). A note that was deleted meanwhile is an error and is not made
+/// again: nothing is written, and the next run decides as it does for any note it does not find.
+fn replace_note(root: &Path, rel: &Path, old: &str, text: &str) -> Result<bool, String> {
+    match crate::vault::replace_file_bytes(root, rel, old.as_bytes(), text.as_bytes()) {
+        Ok(crate::vault::BytesWrite::Written) => Ok(true),
+        Ok(crate::vault::BytesWrite::Changed { .. }) => Ok(false),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(format!("{} was deleted while it was written: nothing was written", rel.display())),
+        Err(e) => Err(format!("could not write {}: {e}", rel.display())),
+    }
+}
+
 /// The part of [`write`] that holds the vault's lock (`_tree` is the proof): read again, plan again, place the files, keep the person's version,
 /// write the note.
 fn commit(_tree: &TreeGuard, job: &Job, index: &mut Index, got: &Fetched) -> Result<Attempt, String> {
@@ -253,8 +265,11 @@ fn commit(_tree: &TreeGuard, job: &Job, index: &mut Index, got: &Fetched) -> Res
     // a note the add-on makes has `created:` and `modified:` when it is made (VAULT-069): from the source (the ticket's own `created:` and
     // `updated:`), else the month folder, else now; the add-on keeps owning the keys it names, the dates are the host's
     let mut text = merged.text;
-    let change = if p.old_text.is_some() {
-        crate::fsutil::write_atomic_in(root, &abs, text.as_bytes()).map_err(|e| format!("could not write {}: {e}", place_rel.display()))?;
+    let change = if let Some(old) = &p.old_text {
+        // only if the note still holds the text that was merged: a save in the moment since the comparison above is not replaced (#1432)
+        if !replace_note(root, &place_rel, old, &text)? {
+            return Ok(Attempt::Again);
+        }
         Change::Changed
     } else {
         if let Some(stamped) = crate::note_props::stamp(&place_rel, &text, None, crate::time::now()) {

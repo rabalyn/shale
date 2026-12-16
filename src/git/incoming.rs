@@ -95,7 +95,7 @@ pub fn new_pairs(kept: &[Kept]) -> Vec<(PathBuf, PathBuf)> {
 /// The names next to `orig` that are conflict copies of it, whatever the stamp: `Name (conflict …).ext`.
 /// Compared without regard to case: on a file system that ignores case (Windows, macOS) another computer may have spelled the name otherwise, and a copy with
 /// the same text is a copy whatever its spelling.
-pub(super) fn conflict_siblings(vault: &Path, orig: &Path) -> Vec<PathBuf> {
+pub(crate) fn conflict_siblings(vault: &Path, orig: &Path) -> Vec<PathBuf> {
     let probe = conflict_name(orig, "", |_| false);
     let full = probe.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     // (the last one: `orig` may be a conflict copy itself, `Note (conflict …).md`)
@@ -120,6 +120,11 @@ pub(super) fn conflict_siblings(vault: &Path, orig: &Path) -> Vec<PathBuf> {
 /// text that exists next to it already, whatever its stamp, is used again (a sync that keeps failing makes no new copy each try); else at the first free
 /// conflict name. Returns the copy's name and whether it was made now.
 fn place_copy(vault: &Path, stamp: &str, orig: &str, items: &[(PathBuf, Vec<u8>)], also_taken: &dyn Fn(&Path) -> bool) -> Result<(PathBuf, bool), String> {
+    place_copy_except(vault, stamp, orig, items, also_taken, &|_| false)
+}
+
+/// [`place_copy`] that never answers "there already" with a sibling for which `not_this` is true: a copy that a later `reset --hard` replaces or deletes is no place for a text (#1432).
+fn place_copy_except(vault: &Path, stamp: &str, orig: &str, items: &[(PathBuf, Vec<u8>)], also_taken: &dyn Fn(&Path) -> bool, not_this: &dyn Fn(&Path) -> bool) -> Result<(PathBuf, bool), String> {
     let dest = |root: &Path, rel: &Path| if rel.as_os_str().is_empty() { root.to_path_buf() } else { root.join(rel) };
     let same = |root: &Path| {
         items.iter().all(|(rel, bytes)| {
@@ -127,7 +132,7 @@ fn place_copy(vault: &Path, stamp: &str, orig: &str, items: &[(PathBuf, Vec<u8>)
             std::fs::symlink_metadata(&d).is_ok_and(|m| m.is_file()) && crate::fsutil::read(&d).ok().as_deref() == Some(bytes.as_slice())
         })
     };
-    if let Some(existing) = conflict_siblings(vault, Path::new(orig)).into_iter().find(|p| same(p)) {
+    if let Some(existing) = conflict_siblings(vault, Path::new(orig)).into_iter().find(|p| !not_this(p) && same(p)) {
         return Ok((existing, false));
     }
     let root = conflict_name(Path::new(orig), stamp, |p| std::fs::symlink_metadata(vault.join(p)).is_ok() || also_taken(p));
@@ -322,7 +327,8 @@ fn merge_result_tree(git: &Git, vault: &Path, ours: &str, theirs: &str) -> Resul
 /// and differs from the file. A text without markers is written as a conflict copy **now**, on disk; a text with git's markers (it may hold typed
 /// text too) goes to the git folder (`shelve`). Then every file that was looked at, the known ones too, is read again and must still be what it was.
 /// Any file that cannot be read, a link, or a file that changed meanwhile is an error, and nothing was undone. Without `merge_of`, or with a git that
-/// cannot compute the merge, nothing staged counts as known. The caller holds the tree lock and resets afterwards.
+/// cannot compute the merge, nothing staged counts as known. A text counts as "already copied" only by a conflict copy that is **not** itself one of the files looked at
+/// (a staged new file, a clean merge's file: the reset replaces or deletes those), so the text survives the reset also then (#1432). The caller holds the tree lock and resets afterwards.
 pub fn save_edits(git: &Git, vault: &Path, stamp: &str, known: &[&str], merge_of: Option<(&str, &str)>) -> Result<Saved, String> {
     let mut candidates = names(&git.ok(vault, args!["diff", "--name-only", "-z", "--no-renames", "HEAD"])?.stdout);
     candidates.extend(names(&git.ok(vault, args!["diff", "--name-only", "-z", "--diff-filter=U"])?.stdout));
@@ -335,7 +341,13 @@ pub fn save_edits(git: &Git, vault: &Path, stamp: &str, known: &[&str], merge_of
     let mut saved = Saved::default();
     let mut roots: Vec<PathBuf> = vec![];
     let mut seen: Vec<(String, Option<Vec<u8>>)> = vec![];
-    for rel in candidates {
+    // a candidate is a file that the reset replaces or deletes (a staged new file: a conflict copy of the person's own, or one that the merge brought): a text is never "already
+    // there" in a sibling that is one (#1432), an extra copy is better than a lost one; compared without regard to case, as `conflict_siblings` does
+    let is_candidate = |p: &Path| {
+        let lower = crate::vault::rel_to_string(p).to_lowercase();
+        candidates.iter().any(|c| c.to_lowercase() == lower)
+    };
+    for rel in candidates.iter().cloned() {
         let mut specs: Vec<String> = vec![format!("HEAD:{rel}")];
         specs.extend(known.iter().map(|c| format!("{c}:{rel}")));
         specs.extend(tree.iter().map(|t| format!("{t}:{rel}")));
@@ -365,7 +377,7 @@ pub fn save_edits(git: &Git, vault: &Path, stamp: &str, known: &[&str], merge_of
             } else {
                 let items = vec![(PathBuf::new(), text)];
                 let taken = |p: &Path| roots.iter().any(|r| r == p);
-                let (root, new) = place_copy(vault, stamp, &rel, &items, &taken)?;
+                let (root, new) = place_copy_except(vault, stamp, &rel, &items, &taken, &is_candidate)?;
                 if new {
                     saved.copies.extend(new_pairs(&kept_of(&rel, &root, &items, true)));
                 }
@@ -388,6 +400,7 @@ pub fn save_edits(git: &Git, vault: &Path, stamp: &str, known: &[&str], merge_of
 
 /// A crash while git wrote the files of a merge, before it was a merge: a file with git's conflict markers that `HEAD`'s version does not
 /// have goes to the git folder (`shelve`, reported) and is restored from `HEAD`; nothing else is touched (SYNC-124). The caller holds the tree lock.
+/// The file is replaced only while it still holds the text that was shelved (#1432, [`restore_marked`]).
 pub fn restore_marker_files(git: &Git, vault: &Path, stamp: &str) -> Result<Saved, String> {
     let mut saved = Saved::default();
     for rel in names(&git.ok(vault, args!["diff", "--name-only", "-z", "--no-renames", "HEAD"])?.stdout) {
@@ -399,9 +412,32 @@ pub fn restore_marker_files(git: &Git, vault: &Path, stamp: &str) -> Result<Save
         if !has_markers(&now) || has_markers(&head) {
             continue;
         }
-        saved.shelved.push(shelve(git, vault, stamp, &rel, &now)?);
-        let abs = crate::vault::write_path(vault, &vault.join(&rel)).map_err(|e| e.to_string())?;
-        crate::fsutil::write_atomic_in(vault, &abs, &head).map_err(|e| format!("could not restore “{rel}”: {e}"))?;
+        restore_marked(git, vault, stamp, &rel, now, &head, &mut saved)?;
     }
     Ok(saved)
+}
+
+/// The file `rel`, which holds `now` (a text with markers), gets `head`'s text, **only if it still holds the text that was shelved** (`vault::replace_file_bytes`).
+/// Another program or the person may save it in between (#1432): then the file is read again; a text without markers is the person's resolution and is left
+/// alone, a file that was deleted stays deleted, a text with markers is shelved too and the replace is tried again, at most `NOTE_TRIES` times in all, then it is an
+/// error (the caller does not end the note of the merge, so the next sync tries again). A third version that the replace kept is a conflict copy in `saved`.
+fn restore_marked(git: &Git, vault: &Path, stamp: &str, rel: &str, mut now: Vec<u8>, head: &[u8], saved: &mut Saved) -> Result<(), String> {
+    for _ in 0..crate::vault::NOTE_TRIES {
+        saved.shelved.push(shelve(git, vault, stamp, rel, &now)?);
+        match crate::vault::replace_file_bytes(vault, Path::new(rel), &now, head) {
+            Ok(crate::vault::BytesWrite::Written) => return Ok(()),
+            Ok(crate::vault::BytesWrite::Changed { copy }) => saved.copies.extend(copy.map(|c| (PathBuf::from(rel), c))),
+            // deleted meanwhile: it stays deleted
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(e) => return Err(format!("could not restore “{rel}”: {e}")),
+        }
+        if matches!(std::fs::symlink_metadata(vault.join(rel)), Err(e) if e.kind() == std::io::ErrorKind::NotFound) {
+            return Ok(());
+        }
+        now = read_plain(vault, rel)?;
+        if !has_markers(&now) {
+            return Ok(());
+        }
+    }
+    Err(format!("“{rel}” was changed by another program again and again while its text with markers was put away; it is still there, and the next sync tries again"))
 }
