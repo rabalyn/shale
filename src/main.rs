@@ -857,11 +857,8 @@ fn open_window(options: eframe::NativeOptions, opts: app::Options, handover: Opt
         Err(e) => return Some(window_error::Failure::connection(&e.to_string())),
     };
     import::wl_drop::attach(&event_loop);
-    // a lost X server is a request to end the session too (DATA-029): a window run only
-    if opts.screenshot.is_none() {
-        session_end::x11::attach(&event_loop);
-    }
-    let mut app = eframe::create_native(
+    let windowed = opts.screenshot.is_none();
+    let app = eframe::create_native(
         "Shale",
         options,
         Box::new(move |cc| {
@@ -870,6 +867,8 @@ fn open_window(options: eframe::NativeOptions, opts: app::Options, handover: Opt
         }),
         &event_loop,
     );
+    // a lost X server is a request to end the session too, and saves (DATA-029): every callback of the application passes the watch of the display
+    let mut app = session_end::x11::watch(app, &event_loop, windowed);
     let ran = event_loop.run_app(&mut app).map_err(|e| e.to_string());
     window_error::outcome(ran, window_error::capture::recorded())
 }

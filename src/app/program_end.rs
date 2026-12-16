@@ -135,6 +135,17 @@ impl ShaleApp {
         ctx.request_repaint_after(Duration::from_millis(100));
     }
 
+    /// `on_exit`: the end of a close. When the display is gone (the X server ended, DATA-029) it is the end of a session, and the program ends itself: nothing may
+    /// call the display again, and eframe's painter, which comes after `on_exit`, would.
+    pub(crate) fn leave_on_exit(&mut self) {
+        if self.program_end.source.display_lost() {
+            self.end_program(Leave::SessionEnd);
+            (self.program_end.end_process)(0);
+        } else {
+            self.end_program(Leave::Closed);
+        }
+    }
+
     /// The end of the program, both ways (see the module). After the end of a session it does nothing a second time.
     pub(crate) fn end_program(&mut self, how: Leave) {
         if self.program_end.ended_by_system() {
@@ -157,6 +168,8 @@ impl ShaleApp {
     /// The steps that save what the person made: the open files, what could not be saved, the files of the window and the settings of the vault.
     fn end_saves(&mut self, budget: &Budget) {
         self.step("the log of a developer run", ShaleApp::finish_dev_log);
+        // text the person sent goes first, whatever time is left: handing it over never blocks (CHAT-101), and it is no file that a lock could hold back
+        self.step("the held chat messages", ShaleApp::hand_over_chat);
         // flush_all waits for a running sync's merge step first
         self.step("the open files", |a| {
             a.limit_tree_wait(budget);
@@ -179,18 +192,19 @@ impl ShaleApp {
         self.step("the configuration", ShaleApp::save_config);
     }
 
-    /// What may be missing without a loss, and only with the time that is left: the history snapshot, then the chat messages of the hold (the end of a session) or
-    /// the restart of an update (a closed window), and the kept GnuPG home.
+    /// What comes after the saves: the wait until the client has stored the chat messages that were handed over (bounded by the time that is left), and what may
+    /// be missing without a loss and only with the time that is left: the history snapshot and the restart of an update (a closed window only), the kept GnuPG home.
+    /// The end of a session makes no history snapshot: it runs git, which may be gone or slow, and nothing bounds it (DATA-028).
     fn end_extras(&mut self, how: Leave, budget: &Budget) {
+        self.step("the wait for the chat queue", |a| a.wait_for_chat_queue(budget));
         if budget.spent() {
-            eprintln!("shale: no time is left at the end of the session: the history snapshot, the held chat messages and the GnuPG home are left");
+            eprintln!("shale: no time is left at the end of the session: the GnuPG home is left");
             return;
         }
-        self.step("the history snapshot", |a| a.history_flush_until(budget.end));
-        match how {
+        if how == Leave::Closed {
+            self.step("the history snapshot", ShaleApp::history_flush_now);
             // "Restart now" of an update: the new program starts when everything is saved (UPD-019). The end of a session starts no program (DATA-028).
-            Leave::Closed => self.step("the restart of an update", |a| a.update.start_restart()),
-            Leave::SessionEnd => self.step("the held chat messages", |a| a.hand_over_chat(budget)),
+            self.step("the restart of an update", |a| a.update.start_restart());
         }
         self.step("the kept GnuPG home", |a| a.forget_gnupg_home(budget));
     }
@@ -211,7 +225,8 @@ impl ShaleApp {
         }
     }
 
-    /// For the end of a session: no wait for the lock of the vault's files is longer than the end allows (the window's own waits are of 30 seconds). A closed window keeps them, unless the system's request came meanwhile.
+    /// No wait for the lock of the vault's files is longer than the end allows (the window's own waits are of 30 seconds): for the end of a session what is left of the
+    /// deadline, at most 2 seconds. A closed window keeps its waits, unless the system's request came meanwhile: then the deadline counts from that request.
     fn limit_tree_wait(&mut self, budget: &Budget) {
         let wait = self.tree_wait_now(budget, budget.tree);
         if budget.end.is_none() && wait >= budget.tree {
@@ -233,21 +248,32 @@ impl ShaleApp {
         }
     }
 
-    /// The chat messages that are held (CHAT-509) at the end of a session: the person pressed Send, the text must not be written to disk in plain (CHAT-502), so
-    /// the answer is "Send now" without a question: the messages go to the client's stored send queue, and this waits for that as long as there is time.
-    fn hand_over_chat(&mut self, budget: &Budget) {
+    /// The chat messages that are held (CHAT-509) when the program ends without the question of a close (an error ended the window, a macOS logout, the end of a
+    /// session): the person pressed Send, and the text must not be written to disk in plain (CHAT-502). So the answer is "Send now": the messages are handed to
+    /// the client, which stores them in its send queue. This only hands over and polls once; it does not wait (the client's calls return at once, CHAT-101).
+    /// After a normal close nothing is held and nothing happens.
+    fn hand_over_chat(&mut self) {
         if self.chat.hold.is_empty() && self.chat.files.unqueued() == 0 {
             return;
         }
         self.chat.answer_quit(crate::chat::state::QuitAnswer::SendNow);
-        loop {
-            self.chat.tick_hold();
-            self.chat.tick_files();
-            self.chat.poll();
-            if self.chat.all_handed_over() || budget.spent() {
-                return;
-            }
+        self.chat_tick_once();
+    }
+
+    /// One round of what the window does each frame for chat messages that leave.
+    fn chat_tick_once(&mut self) {
+        self.chat.tick_hold();
+        self.chat.tick_files();
+        self.chat.poll();
+    }
+
+    /// Wait until the client has put every handed-over message in its stored send queue, as long as there is time: for the end of a session what is left, for a
+    /// close the 10 seconds the question of a close allows (`LEAVE_AFTER`). Nothing to wait for after a normal close.
+    fn wait_for_chat_queue(&mut self, budget: &Budget) {
+        let end = budget.end.unwrap_or_else(|| Instant::now() + Duration::from_secs_f64(crate::chat::composer::hold::LEAVE_AFTER));
+        while !self.chat.all_handed_over() && Instant::now() < end {
             std::thread::sleep(Duration::from_millis(20));
+            self.chat_tick_once();
         }
     }
 

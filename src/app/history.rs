@@ -927,21 +927,14 @@ impl ShaleApp {
     /// snapshot, then snapshot what is still waiting. Best effort: a busy repository is left to the
     /// next start.
     pub(crate) fn history_flush_now(&mut self) {
-        self.history_flush_until(None);
-    }
-
-    /// [`Self::history_flush_now`] that gives up at `end`, when there is one (the system ended the session, DATA-026): no wait lasts longer than what is
-    /// left until then, and nothing is started after it. A snapshot that already runs is not stopped, git runs on its own.
-    pub(crate) fn history_flush_until(&mut self, end: Option<std::time::Instant>) {
         if !self.history_active() {
             return;
         }
-        let wait = || end.map_or(EXIT_WAIT, |e| EXIT_WAIT.min(e.saturating_duration_since(std::time::Instant::now())));
         if let Some(job) = self.history.job.take() {
-            let _ = job.job.recv_timeout(wait());
+            let _ = job.job.recv_timeout(EXIT_WAIT);
         }
         if let Some(job) = self.history.thin.take() {
-            let _ = job.job.recv_timeout(wait());
+            let _ = job.job.recv_timeout(EXIT_WAIT);
         }
         let mut reqs: Vec<Request> = self.history.queue.drain(..).filter(|q| q.then.is_none() && q.req.reason != Reason::Initial).map(|q| q.req).collect();
         let paths = self.history.sched.take_all();
@@ -954,10 +947,7 @@ impl ShaleApp {
         let Some((git, root, hist, opts)) = self.history_job_data() else { return };
         let Ok(repo) = history::locate(&git, &root, &hist) else { return };
         for req in reqs {
-            if end.is_some_and(|e| std::time::Instant::now() >= e) {
-                return;
-            }
-            match history::snapshot(&repo, &opts, &req, &self.sync.tree, wait()) {
+            match history::snapshot(&repo, &opts, &req, &self.sync.tree, EXIT_WAIT) {
                 Ok(Outcome::Busy(_)) => return,
                 Ok(_) => {}
                 Err(e) => eprintln!("could not keep the history: {e}"),

@@ -90,14 +90,39 @@ fn child_with_ignored_hangup() {
     std::process::exit(0);
 }
 
-/// One line on stdout, at once.
+/// One line on stdout, at once. It starts with a newline: with one test thread libtest writes "test name ... " first and no newline, and the line would not start at the
+/// beginning of a line (the parent skips the empty line).
 fn say(line: &str) {
-    println!("{line}");
+    println!("\n{line}");
     let _ = std::io::stdout().flush();
 }
 
+/// The child process of a test: killed and waited for when the test ends, also when it panics, so that none stays behind.
+struct Kid(Option<Child>);
+
+impl Kid {
+    fn id(&self) -> u32 {
+        self.0.as_ref().map_or(0, Child::id)
+    }
+
+    /// The child ended by itself with success (not killed by a signal).
+    fn ended_well(mut self) {
+        let status = self.0.take().expect("the child").wait().unwrap();
+        assert!(status.success(), "the child ended with {status:?} (killed by a signal when it was not taken over)");
+    }
+}
+
+impl Drop for Kid {
+    fn drop(&mut self) {
+        if let Some(mut child) = self.0.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
 /// The child, running as `case`, with every folder it makes below `dir` (the parent's test folder).
-fn start(case: &str, dir: &Path, hangup_ignored: bool) -> (Child, ChildStdin, Receiver<String>) {
+fn start(case: &str, dir: &Path, hangup_ignored: bool) -> (Kid, ChildStdin, Receiver<String>) {
     let exe = std::env::current_exe().expect("the test program");
     let tmp = dir.join("tmp");
     std::fs::create_dir_all(&tmp).unwrap();
@@ -131,7 +156,7 @@ fn start(case: &str, dir: &Path, hangup_ignored: bool) -> (Child, ChildStdin, Re
             }
         }
     });
-    (child, stdin, rx)
+    (Kid(Some(child)), stdin, rx)
 }
 
 /// The next line that starts with `word` (the test program's own lines are skipped).
@@ -157,7 +182,7 @@ fn ready(rx: &Receiver<String>) -> Ready {
     Ready { vault: f[1].into(), recovery: f[2].into(), files: [f[3].into(), f[4].into(), f[5].into()] }
 }
 
-fn send(child: &Child, signal: libc::c_int) {
+fn send(child: &Kid, signal: libc::c_int) {
     // SAFETY: the pid is that of the child this test started and has not waited for
     assert_eq!(unsafe { libc::kill(child.id() as libc::pid_t, signal) }, 0);
 }
@@ -169,12 +194,6 @@ fn contents(r: &Ready) -> [String; 3] {
 fn count_holding(dir: &Path, needle: &str) -> usize {
     let Ok(rd) = std::fs::read_dir(dir) else { return 0 };
     rd.map(|e| e.unwrap().path()).map(|p| if p.is_dir() { count_holding(&p, needle) } else { usize::from(std::fs::read_to_string(&p).is_ok_and(|t| t.contains(needle))) }).sum()
-}
-
-/// The child ended by itself with success (not killed by a signal).
-fn ended_well(mut child: Child) {
-    let status = child.wait().unwrap();
-    assert!(status.success(), "the child ended with {status:?} (killed by a signal when it was not taken over)");
 }
 
 fn saves_on(signal: libc::c_int, tag: &str) {
@@ -190,7 +209,7 @@ fn saves_on(signal: libc::c_int, tag: &str) {
     assert_ne!(after[1], before[1], "the drawing is saved");
     assert!(after[2].contains("// edit"), "the text file is saved");
     assert_eq!(count_holding(&r.recovery, EDIT), 0, "nothing needed the recovery folder");
-    ended_well(child);
+    child.ended_well();
 }
 
 // spec: DATA-026, DATA-028
@@ -224,7 +243,7 @@ fn data_026_a_second_signal_during_the_saving_does_not_end_the_program() {
     writeln!(stdin, "go").unwrap();
     line_with(&rx, "done");
     assert!(crate::note_props::unstamped(&contents(&r)[0]).contains(EDIT), "everything was saved");
-    ended_well(child);
+    child.ended_well();
 }
 
 // spec: DATA-026, DATA-028, DATA-011
@@ -239,7 +258,7 @@ fn data_028_a_signal_while_the_vault_s_files_are_held_changes_nothing_in_the_vau
     assert_eq!(contents(&r), before, "nothing in the vault changed");
     assert_eq!(count_holding(&r.recovery, EDIT), 1, "the note is in the recovery folder once");
     assert_eq!(count_holding(&r.recovery, "// edit"), 1, "and the text file");
-    ended_well(child);
+    child.ended_well();
 }
 
 // spec: DATA-026
@@ -251,5 +270,5 @@ fn data_026_a_sighup_that_was_ignored_at_the_start_stays_ignored() {
     send(&child, libc::SIGHUP);
     writeln!(stdin, "go").unwrap();
     line_with(&rx, "done");
-    ended_well(child);
+    child.ended_well();
 }

@@ -8,6 +8,8 @@ use super::*;
 use crate::session_end::State;
 use std::sync::{Arc, Mutex};
 
+/// A wait that only the request ends: the length of the guard against a hang.
+const GUARD: Duration = Duration::from_secs(120);
 const EDIT: &str = "typed when the session ended";
 
 /// A window with the system's request (a state of its own) and a folder for the recovery.
@@ -77,7 +79,7 @@ fn data_028_the_request_saves_a_note_a_drawing_and_a_text_file_in_logic_and_says
 
 // spec: DATA-028
 #[test]
-fn data_028_the_steps_run_in_the_order_of_what_a_loss_would_cost_and_the_end_of_a_session_starts_no_restart() {
+fn data_028_the_steps_run_in_the_order_of_what_a_loss_would_cost_and_the_end_of_a_session_starts_no_restart_and_no_history() {
     let (mut w, state, _recovery) = window("order");
     typed(&mut w);
     let seen = record_steps(&mut w);
@@ -85,21 +87,22 @@ fn data_028_the_steps_run_in_the_order_of_what_a_loss_would_cost_and_the_end_of_
     logic(&mut w);
     let steps = seen.lock().unwrap().clone();
     let at = |name: &str| steps.iter().position(|s| s == name).unwrap_or_else(|| panic!("{name} is not in {steps:?}"));
+    assert!(at("the held chat messages") < at("the open files"), "text that was sent is handed over before the files are saved");
     assert!(at("the open files") < at("the rescue of unsaved text") && at("the rescue of unsaved text") < at("the settings of the vault"));
-    assert!(at("the settings of the vault") < at("the configuration") && at("the configuration") < at("the history snapshot"));
-    assert!(at("the history snapshot") < at("the held chat messages") && at("the held chat messages") < at("the hold of the vault's files"));
+    assert!(at("the settings of the vault") < at("the configuration") && at("the configuration") < at("the wait for the chat queue"));
+    assert!(at("the wait for the chat queue") < at("the hold of the vault's files"));
     assert_eq!(steps.last().map(String::as_str), Some("the hold of the vault's files"), "nothing saves after the hold");
-    assert!(!steps.iter().any(|s| s == "the restart of an update"), "no program is started at a logout: {steps:?}");
+    assert!(!steps.iter().any(|s| s == "the restart of an update" || s == "the history snapshot"), "no program is started and no git runs at a logout: {steps:?}");
 }
 
 // spec: DATA-028
 #[test]
-fn data_028_a_closed_window_restarts_an_update_and_a_session_end_does_not() {
+fn data_028_a_closed_window_restarts_an_update_and_makes_the_history_snapshot_and_a_session_end_does_neither() {
     let (mut w, _state, _recovery) = window("closed-steps");
     let seen = record_steps(&mut w);
     eframe::App::on_exit(&mut w.app);
     let steps = seen.lock().unwrap().clone();
-    assert!(steps.iter().any(|s| s == "the restart of an update") && !steps.iter().any(|s| s == "the held chat messages"), "{steps:?}");
+    assert!(steps.iter().any(|s| s == "the restart of an update") && steps.iter().any(|s| s == "the history snapshot"), "{steps:?}");
 }
 
 // spec: DATA-028
@@ -113,10 +116,11 @@ fn data_028_with_no_time_left_the_text_is_still_saved_and_rescued_and_only_what_
     logic(&mut w);
     let steps = seen.lock().unwrap().clone();
     assert!(steps.iter().any(|s| s == "the rescue of unsaved text") && steps.iter().any(|s| s == "the configuration"), "{steps:?}");
-    assert!(!steps.iter().any(|s| s == "the history snapshot" || s == "the held chat messages"), "the extras are left out: {steps:?}");
+    assert!(!steps.iter().any(|s| s == "the kept GnuPG home"), "the extras are left out: {steps:?}");
     assert!(state.wait_finished(Duration::ZERO));
     // the lock was free: the text is saved in the vault, and nothing is in the recovery folder
-    assert!(crate::note_props::unstamped(&w.on_disk(&note)).contains(EDIT) || count_holding(&recovery, EDIT) >= 1, "the text is kept in one of the two places");
+    assert!(crate::note_props::unstamped(&w.on_disk(&note)).contains(EDIT), "the note is saved");
+    assert_eq!(count_holding(&recovery, EDIT), 0);
 }
 
 // spec: DATA-028, DATA-011
@@ -139,6 +143,25 @@ fn data_028_with_the_vault_s_files_held_the_whole_time_nothing_changes_in_the_va
     logic(&mut w);
     assert_eq!(count_holding(&day, EDIT), 1, "still once");
     drop(held);
+}
+
+// spec: DATA-028, CFG-094
+#[test]
+fn data_028_a_changed_vault_setting_with_the_lock_held_is_kept_for_the_next_start_and_the_wait_ends_within_the_budget() {
+    let (mut w, state, recovery) = window("settings");
+    // (the kept file goes beside the recovery folder: a folder of this test's own)
+    w.app.recovery.root = recovery.join("recovery");
+    w.app.vdata.settings.bibliography = "mine.bib".into();
+    w.app.program_end.deadline = Duration::ZERO;
+    // a wait of the guard's length: only the budget of the end can cut it short
+    w.app.tree_wait = GUARD;
+    w.app.sync.tree_wait = Some(GUARD);
+    let _held = w.app.sync.tree.try_hold().expect("the tree is free");
+    state.request();
+    logic(&mut w);
+    assert!(w.app.sync.tree_wait.is_some_and(|t| t.is_zero()) && w.app.tree_wait.is_zero(), "the waits were cut to the budget");
+    assert_eq!(std::fs::read_dir(recovery.join("pending-settings")).unwrap().count(), 1, "the changed setting is kept on this device");
+    assert!(state.wait_finished(Duration::ZERO));
 }
 
 // spec: DATA-028
@@ -200,6 +223,39 @@ fn data_028_held_chat_messages_are_sent_now_without_a_question() {
     assert!(state.wait_finished(Duration::ZERO));
 }
 
+/// A held chat message of an account that is gone (it comes back to the box when it is handed over).
+fn hold_a_message(w: &mut W) {
+    let chat = crate::chat::ChatRef { account: "gone".into(), room: "!room".into() };
+    let held = crate::chat::composer::hold::Held { chat, message: crate::chat::Outgoing { body: "hello".into(), html: None }, text: "hello".into(), edit: None, reply: None, thread: None, encrypted: false, due: f64::INFINITY };
+    w.app.chat.hold.push(held);
+}
+
+// spec: DATA-028, CHAT-509
+#[test]
+fn data_028_held_chat_messages_are_handed_over_even_with_no_time_left_and_before_the_files_are_saved() {
+    let (mut w, state, _recovery) = window("chat-no-time");
+    hold_a_message(&mut w);
+    w.app.program_end.deadline = Duration::ZERO;
+    // the lock is held the whole time: the files cannot be saved, the messages go all the same
+    let _held = w.app.sync.tree.try_hold().expect("the tree is free");
+    state.request();
+    logic(&mut w);
+    assert!(w.app.chat.hold.is_empty(), "the hold was ended, whatever time was left");
+    assert!(state.wait_finished(Duration::ZERO));
+}
+
+// spec: DATA-030, CHAT-509
+#[test]
+fn data_030_a_close_that_nobody_asked_about_hands_over_held_chat_messages_and_a_normal_close_changes_nothing() {
+    let (mut w, _state, _recovery) = window("chat-closed");
+    eframe::App::on_exit(&mut w.app);
+    assert_eq!(w.app.chat.quit, crate::chat::composer::hold::Quit::No, "nothing was held: nothing was handed over");
+    hold_a_message(&mut w);
+    // an error ended the window, or the system ended the session on macOS: no question was asked
+    eframe::App::on_exit(&mut w.app);
+    assert!(w.app.chat.hold.is_empty(), "the held message was handed over");
+}
+
 // spec: DATA-028, VAULT-063
 #[test]
 fn data_028_a_shared_drawing_that_waits_for_its_question_stays_unsaved_and_goes_to_the_recovery_folder() {
@@ -224,8 +280,8 @@ fn data_028_a_shared_drawing_that_waits_for_its_question_stays_unsaved_and_goes_
 fn data_026_a_wait_for_the_lock_ends_at_once_when_the_system_has_asked_and_a_free_lock_is_taken() {
     let (mut w, state, _recovery) = window("wait");
     let (note, ..) = typed(&mut w);
-    // a wait of an hour that only the request can end
-    w.app.sync.tree_wait = Some(Duration::from_secs(3600));
+    // a wait of the guard's length (a hang without the fix) that only the request can end
+    w.app.sync.tree_wait = Some(GUARD);
     let held = w.app.sync.tree.try_hold().expect("the tree is free");
     state.request();
     w.app.flush_all();
@@ -234,7 +290,7 @@ fn data_026_a_wait_for_the_lock_ends_at_once_when_the_system_has_asked_and_a_fre
     let lock = w.app.sync.tree.clone();
     assert!(lock.hold_for_until(Duration::ZERO, || true).is_some(), "a lock that is free is taken, whatever give_up says");
     let _g = lock.try_hold().unwrap();
-    assert!(lock.hold_for_until(Duration::from_secs(3600), || true).is_none());
+    assert!(lock.hold_for_until(GUARD, || true).is_none());
     assert!(lock.hold_for_until(Duration::ZERO, || false).is_none());
 }
 
@@ -290,14 +346,23 @@ fn data_029_a_lost_display_is_a_request_and_the_program_ends_itself_after_the_wo
 // spec: DATA-029
 #[cfg(target_os = "linux")]
 #[test]
-fn data_029_a_window_run_without_a_display_of_x11_attaches_nothing() {
-    struct NoDisplay;
-    impl winit::raw_window_handle::HasDisplayHandle for NoDisplay {
-        fn display_handle(&self) -> Result<winit::raw_window_handle::DisplayHandle<'_>, winit::raw_window_handle::HandleError> {
-            Err(winit::raw_window_handle::HandleError::Unavailable)
-        }
+fn data_029_on_exit_with_a_lost_display_does_the_work_of_a_session_end_and_ends_the_process_before_the_painter_is_destroyed() {
+    use std::sync::atomic::{AtomicI32, Ordering};
+    static ENDED: AtomicI32 = AtomicI32::new(-1);
+    fn note_end(code: i32) {
+        ENDED.store(code, Ordering::SeqCst);
     }
-    assert!(!crate::session_end::x11::attach(&NoDisplay), "no handle: nothing is installed, and nothing fails");
+    let (mut w, state, _recovery) = window("x11-exiting");
+    let (note, ..) = typed(&mut w);
+    w.app.program_end.end_process = note_end;
+    let seen = record_steps(&mut w);
+    state.lose_display();
+    // what `Watched` does when the display is gone: eframe's `exiting`, which calls `on_exit`
+    eframe::App::on_exit(&mut w.app);
+    assert!(crate::note_props::unstamped(&w.on_disk(&note)).contains(EDIT));
+    assert_eq!(ENDED.load(Ordering::SeqCst), 0);
+    assert!(w.app.program_end.ended_by_system());
+    assert!(!seen.lock().unwrap().iter().any(|s| s == "the history snapshot"), "no git on a dead display");
 }
 
 // spec: DATA-030

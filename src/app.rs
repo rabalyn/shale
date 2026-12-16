@@ -4629,7 +4629,7 @@ impl eframe::App for ShaleApp {
 
     fn on_exit(&mut self) {
         // the saving is `program_end::end_program`; after the end of a session it is done and this does nothing
-        self.end_program(program_end::Leave::Closed);
+        self.leave_on_exit();
     }
 }
 

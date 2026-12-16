@@ -6,11 +6,12 @@
 # What happens, in the fence of ui-env.sh (an empty profile, no way out): Xvfb is started inside the container, Shale opens a copy of the user guide
 # as its vault on that display and a scripted run makes a new note and types a text. As soon as the developer log of the run (--dev=content) holds
 # the typed text, the shell kills Xvfb with SIGKILL. Shale is then to save and end within 30 seconds. The text must be in `<vault>/261115_Smoke.md`
-# or in the recovery folder of the profile (`$XDG_DATA_HOME/shale/recovery`).
+# or in the recovery folder of the profile (`$XDG_DATA_HOME/shale/recovery`), and Shale's exit status must be 0.
 #
-# Without the fix, Xlib ends the process with exit(1) and nothing is saved: the text is in neither place (the autosave rests 0.8 s after the last key;
-# the kill comes a moment after the text was typed, so the scenario normally ends before the autosave. A run in which the autosave was first
-# passes too: look at the log in $OUT/shale.log, which says which of the two it was).
+# It must fail without the fix, every time: Shale's exit status is checked as well as the text. Shale ends itself with status 0 after it saved. Without the fix
+# Xlib's own `exit(1)` gives 1, a panic of winit gives 101, a program that is killed gives 137: all fail. Whether the autosave (0.8 s after the last key) had
+# saved the text before the kill is printed ("info: ...") so that a run is read right: when it had, the text is in the note either way and only the status says
+# that Shale ended in good order.
 #
 # Wayland: the image has no compositor (only the libraries), so there is no scenario for it. To add one, put `weston` or `cage` into the
 # Containerfile, start it with a headless backend inside the container, and end it the same way as Xvfb here.
@@ -36,12 +37,17 @@ DISPLAY=:77 shale --vault /vault --dev=content --keys "waitfor:@Start here|key:c
 S=$!
 n=0
 until grep -rqs "$TEXT" "$XDG_CACHE_HOME"; do n=$((n + 1)); [ $n -lt 300 ] || { echo "FAIL: the text was never typed"; kill -9 "$S" "$X" 2>/dev/null; exit 1; }; sleep 0.2; done
+# whether the autosave was first: told, not required
+if grep -qs "$TEXT" /vault/261115_Smoke.md; then echo "info: the note held the text before the kill (the autosave was first)"; else echo "info: the note did not hold the text before the kill"; fi
 # the X server goes away, as at a logout
 kill -9 "$X"
 n=0
 while kill -0 "$S" 2>/dev/null; do n=$((n + 1)); [ $n -lt 150 ] || { echo "FAIL: Shale did not end within 30 seconds"; kill -9 "$S"; exit 1; }; sleep 0.2; done
-if grep -qs "$TEXT" /vault/261115_Smoke.md; then echo "ok: the text is in the note"
-elif grep -rqs "$TEXT" "$XDG_DATA_HOME/shale/recovery"; then echo "ok: the text is in the recovery folder"
+wait "$S"
+status=$?
+if [ "$status" -ne 0 ]; then echo "FAIL: Shale ended with status $status, not 0 (Xlib's exit gives 1, a panic 101)"; exit 1; fi
+if grep -qs "$TEXT" /vault/261115_Smoke.md; then echo "ok: the text is in the note, and Shale ended with status 0"
+elif grep -rqs "$TEXT" "$XDG_DATA_HOME/shale/recovery"; then echo "ok: the text is in the recovery folder, and Shale ended with status 0"
 else echo "FAIL: the text is neither in the note nor in the recovery folder"; exit 1; fi
 EOS
 

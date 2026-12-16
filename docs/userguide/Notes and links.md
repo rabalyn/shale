@@ -216,8 +216,8 @@ Shale saves your open notes, drawings and text files when you close the window. 
 
 - The files are saved first. If the vault is busy (a sync is changing files) for more than two seconds, the text goes to the recovery folder instead, and the next start tells you where.
 - A drawing that several notes link to (see above) is not saved without your answer. Its text goes to the recovery folder too.
-- Chat messages that were still waiting for their undo time are sent at once, as if you had pressed **Send now**.
-- The history snapshot is made only if there is time left. A missing one is not a loss: the files are saved.
+- Chat messages that were still waiting for their undo time are handed over first, at once, as if you had pressed **Send now**. The same happens when Shale ends because of an error or when macOS logs you out.
+- No history snapshot is made then (it runs git, which could take too long). The files are saved. The history gets the missing version the next time you save the note or sync.
 - No update restarts the program, and no sync starts. An update that was installed stays installed and is used at the next start.
 - Not saved: a post you are writing in a window that is not a note, and text in a chat box that you did not send.
 
