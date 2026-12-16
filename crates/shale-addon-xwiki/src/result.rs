@@ -47,7 +47,7 @@ fn stopped_words(message: &str, out: &Outcome, dry_run: bool) -> String {
     }
     let said: String = if message.chars().count() > 400 { message.chars().take(399).chain(std::iter::once('…')).collect() } else { message.to_string() };
     let stop = if said.ends_with(['.', '!', '?']) { "" } else { "." };
-    let lost = said.contains("could not be recorded") || out.warnings.iter().any(|w| w.contains("could not be recorded"));
+    let lost = message.contains("could not be recorded") || out.warnings.iter().any(|w| w.contains("could not be recorded"));
     format!("{said}{stop} Before it stopped: {}.{}", parts.join(", "), if lost { "" } else { " The next push leaves them alone." })
 }
 

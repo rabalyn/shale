@@ -270,6 +270,9 @@ fn ext_203_a_run_that_stops_on_the_way_says_what_it_did_before_in_its_summary_an
     // the state could not be saved: the next push does not leave them alone, so the sentence is left out
     let lost = Error { kind: Kind::Server, message: "the server went away; and what was already pushed could not be recorded: disk full".into() };
     assert_eq!(said(&sent, &lost, false).summary, "the server went away; and what was already pushed could not be recorded: disk full. Before it stopped: 400 created, 3 changed.");
+    // the break: look for the words in the cut message (`said`) and not in the whole one: they are behind the cut here, and the sentence is wrongly there
+    let lost_late = Error { kind: Kind::Server, message: format!("{}; and what was already pushed could not be recorded: disk full", "x".repeat(450)) };
+    assert!(!said(&sent, &lost_late, false).summary.contains("leaves them alone"));
     let warned = Outcome { warnings: vec!["the state of the pages could not be recorded: disk full".into()], ..Outcome::default() };
     assert!(!said(&Outcome { created: sent.created.clone(), ..warned }, &stop, false).summary.contains("leaves them alone"));
     // a long message is cut and the whole stays under the 500 characters of a summary
