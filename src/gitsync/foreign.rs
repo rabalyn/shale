@@ -155,10 +155,11 @@ fn left_over(git: &Git, vault: &Path, base: &str) -> Result<Vec<Missing>, String
 }
 
 /// May Shale write this name that came from the remote? It is the one place that writes such names without git's own path check, so a part that is empty, `.` or `..`, one that
-/// git or Windows reads as git's folder (`.git`, `git~1`, with trailing dots or blanks, any case), or a backslash or colon (a drive or a stream on Windows) is refused.
+/// git or Windows reads as git's folder (`.git`, `git~1`, with trailing dots or blanks, any case) is refused. A backslash or a colon is refused **only on Windows** (a separator,
+/// a drive or a stream there); on Linux and macOS they are ordinary characters of a name ("Meeting 10:30.md"), and refusing them would block the push for good.
 pub(super) fn safe_name(path: &str) -> bool {
     !path.is_empty()
-        && !path.contains(['\\', ':'])
+        && !(cfg!(windows) && path.contains(['\\', ':']))
         && path.split('/').all(|part| {
             let bare = part.trim_end_matches(['.', ' ']).to_ascii_lowercase();
             !part.is_empty() && part != "." && part != ".." && !bare.is_empty() && bare != ".git" && bare != "git~1"

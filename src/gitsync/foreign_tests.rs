@@ -279,16 +279,20 @@ fn sync_007_a_sync_merge_with_and_without_a_conflict_is_pushed_with_its_message_
     }
 }
 
-// spec: SYNC-120, SEC-047
+// spec: SYNC-120
 #[test]
 fn a_name_from_the_remote_is_written_only_when_it_is_safe() {
     use super::foreign::safe_name;
-    // the break: in `safe_name` take the `.git` / `git~1` comparison out
-    for bad in ["", ".git/config", "a/.GIT/x", "a/.git./x", "a/.git /x", "GIT~1/x", "a/../b", "./a", "a//b", "/a", "a\\b", "C:/x", "a/b/", "..", "sub/.Git..."] {
+    // the break: in `safe_name` take the `.git` / `git~1` comparison out, or drop the `cfg!(windows)` condition ("Meeting 10:30.md" is refused on Linux and macOS), or drop the colon and backslash check (refused nowhere)
+    for bad in ["", ".git/config", "a/.GIT/x", "a/.git./x", "a/.git /x", "GIT~1/x", "a/../b", "./a", "a//b", "/a", "a/b/", "..", "sub/.Git..."] {
         assert!(!safe_name(bad), "{bad:?} is refused");
     }
     for good in ["Note.md", "a/b/Note (conflict 2026-11-14 1200).md", ".shale/settings.json", "Adressbuch/Max.md", ".gitignore", "x/.github/y.md"] {
         assert!(safe_name(good), "{good:?} is written");
+    }
+    // a backslash and a colon are refused exactly on Windows
+    for name in ["a\\b", "C:/x", "Meeting 10:30.md"] {
+        assert_eq!(safe_name(name), !cfg!(windows), "{name:?}");
     }
 }
 
