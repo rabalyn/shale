@@ -663,3 +663,96 @@ measured on kwin); on Xvfb the drawing is Mesa's software GL (`WGPU_BACKEND=gl`,
 threads (`llvmpipe-*`) are listed apart from the program's own; latency numbers move with other work on the machine, so CPU
 time and instructions are the numbers to compare, and every run records the load average. A profile run (`--flame`) is a run
 of its own: its latency numbers are not used.
+
+## How much memory does Shale need? (#1448, DEV-201 to DEV-207)
+
+`scripts/perf-memory/` measures the memory of a real Shale and of everything it starts (add-on helpers, ffmpeg, pandoc, git, a TeX), one change at a
+time from the same **base**: 1,000 notes, one ordinary note open, no account, no add-on. The result is one data file, `docs/perf/memory.jsonl` (one JSON
+line per run, schema 1; the file appears with the first measured stage), and charts made from it by a script. Every size, number of runs, time, stop time and
+limit is in one table, `scripts/perf-memory/points.toml`; an answer of the owner changes the table, not the code.
+
+**What is measured, per process:** PSS (shared memory counted once) and RSS, VmSize and VmPeak (the address space that RLIMIT_AS and the limit of EXT-368
+count), VmHWM (the kernel's own peak), and processor time. **Per point:** the *settled* value (processor use low and the total PSS within 1 % for 30 s, then
+the median of 60 s of samples), the *peak* (the sample with the highest total PSS and its parts, plus the kernel's peaks per process), and per kind of
+process the processor time in total and the most in any 15 and any 30 minutes. A point that does not settle is recorded as `did-not-settle` with the values of
+its last window; one that takes longer than 2 hours as `longer-than`; a point whose program is missing (ffmpeg, pandoc, lualatex, an add-on helper) as `skipped`
+with the reason. Nothing is downloaded.
+
+**The points** (`memory.py list`): A1 to A6 vault size (100 to 50,000 notes, with and without pictures and PDFs; A5 and A6 open a note that shows many
+pictures in a second phase), B1 to B5 one feature on (git sync with a local bare repository, Typst, LaTeX, XWiki, DokuWiki), D1 to D13 heavy work (a book of about
+500 or 100 pages exported with the built-in writer, Typst, LaTeX or to Word; video; 10 and 50 tabs; the graph of 1,000, 10,000 and 50,000 notes, each twice: with Shale's default limit of
+500 nodes (LINK-029) and with all nodes, the switch `show_all` of the graph tab). Parts C (accounts), E2, F, G, H and D14 (Matrix) are
+added later. Stage 1 is what the limits of #1317 need (A2, D2, D3, D5, D6), stage 2 the rest.
+
+### Running it
+
+```sh
+python3 scripts/perf-memory/memory.py estimate --stage 1          # runs and time (the table's estimates)
+python3 scripts/perf-memory/memory.py dry-run --stage 1 --binary B --addons DIR [--tool ffmpeg=DIR …]
+python3 scripts/perf-memory/memory.py start --stage 1 --binary B --addons DIR --data docs/perf/memory.jsonl [--tool lualatex=DIR] [--series SERIES_DIR]
+python3 scripts/perf-memory/memory.py status [--list]             # stage, done / failed / skipped / left, the current run, time left, alive
+python3 scripts/perf-memory/memory.py stop                        # ends the stage after cleaning up
+python3 scripts/perf-memory/charts.py docs/perf/memory.jsonl --out docs/perf/memory-charts
+```
+
+`--binary` is a release build; `--addons` is a folder with the helpers `shale-source-<id>` and their `.toml` files built from the same commit (a point copies
+only the helper it needs beside a copy of `shale`, where a shipped helper is found, EXT-083); `--tool NAME=FILE_OR_FOLDER` names ffmpeg, pandoc or lualatex.
+Give `--build-version/--build-commit/--build-profile` (else the version is read from `shale --version`). The sizes are the table's; `dry-run` runs every point once
+at the small sizes of `[dry_run]` with shortened settling into its own data file and lists ok, failed and skipped per point.
+
+**Unattended.** `start` detaches the stage (a new session, a log `harness.log` in the state folder `<run folder parent>/shale-memory-state-<uid>`, one instance at a
+time through a lock file there) and runs it under `systemd-inhibit --what=sleep:idle --mode=block`. **That inhibitor lock is the only thing that keeps the machine
+awake:** it belongs to the process and is gone when the process ends; no system or desktop setting is changed. If the lock is refused, `start` does not start and says
+so (`--without-sleep-lock` starts anyway). Each finished run is appended to the data file at once; starting the same stage again continues with what is missing (the
+resume key is point, run, parameters, Shale version and commit, so two builds are never mixed); a failed or hung run is recorded and the stage goes on;
+`--retry-failed` runs the failed ones again. A crash or reboot leaves a folder `shale-memory-…` behind; the next start removes it only if it is directly in the
+configured folder, is no link, belongs to this user, carries the marker file and its recorded process is gone.
+
+**Guards.** The harness refuses to run, and looks again before every run and about every 5 s during it, while a build or test run is going on (the test lock and build
+slots of `scripts/test-lock.sh`, and `cargo`, `rustc` or `cargo-nextest` seen by name in `/proc/*/comm`), while less than 50 GB are free where the run folder is,
+while MemAvailable is below what the point needs and, during a run, below 4 GB or under memory pressure. A build seen before a run is waited for (up to a limit, then the
+point fails and the next one waits again); a build that starts during a run is a *disturbance* in the record and the run is repeated once; memory trouble ends the run as
+failed and the stage waits for the machine to recover; a disk shortage stops the stage. Each run holds the machine's test lock, so no test run starts beside it. Every
+wait has an upper limit, and what hangs is stopped by the process group of the harness's own child only. The run folder is below `/var/tmp` (on disk; `/tmp` is memory),
+with its own HOME and XDG folders, no session bus, no ssh-agent and an explicit environment; the harness removes exactly the folders it made.
+
+### The vaults, the book and the LaTeX template
+
+`make-vault.py --pictures N` writes PNGs of 1600 x 1200 made from four generated base images whose files are about 0.1, 0.3, 0.6 and 1.2 MB (bands of seeded random bytes
+do not compress), so a picture is as heavy to decode as a photo and about 0.5 MB on average: A5 (500 pictures) is about 0.3 GB and A6 (5,000 pictures and 500 PDFs) about 3 GB per
+copy of the vault (the vault is made once per stage and copied for each run). The book (`--book-pages`) is the folder `Buch/` with chapters, headings, tables, formulas,
+footnotes and pictures; `Buch-Einzelnote.md` is the same text as one note for the Word export. **LaTeX (D3, D6):** the harness writes Shale's own thesis set "Thesis (KOMA-Script)"
+(TEX-051, class scrbook, from `assets/tex/sets/thesis/`) into the vault's `templates/tex/thesis/` (TEX-005) and exports with `--template thesis/thesis-book`, the same for both
+lengths. The TeX Live behind `--tool lualatex=DIR` needs lualatex and the packages of `assets/tex/packages.txt` (among them koma-script, xcharter, roboto, csquotes, microtype,
+babel, fontspec, hyperref, biber); a TeX without them makes the export fail and the point `failed` with the TeX's message.
+
+**B1 (git sync).** The vault is a repository with a bare repository in the run folder as `origin`. Shale's confined git is allowed to read and write the folder of a local remote
+(`sandbox::policies::git`, `Remote::Local`), so this works inside the rules. A repository that Shale did not make is not used until the person answers "Use git sync" (SYNC-076,
+`git::known`): the harness writes that answer the way Shale stores it (the trust file in the run's data folder), and B1 checks after settling that Shale pushed to the remote.
+
+### How it reads Shale's memory
+
+Shale calls `PR_SET_DUMPABLE 0` (`src/secret.rs`), so another process of the same user may not read its `smaps_rollup`. It can be read from inside the user namespace, so
+`memory.py` starts itself under `unshare -rn` and the display, Shale and the sampler all run there (no network as a side effect). Shale's protection is not changed. A
+process is read only when it descends from a process the harness started and, for the root, has its HOME in the run folder. If the PSS of a process cannot be read it is
+recorded as null with the reason and the run is not `ok`. A process that has ended between two reads (gone, a zombie) counts 0 and is no problem; one that still lives and
+stays unreadable on a second try is. A child between `fork` and `exec` (the same program and command line as its parent) is not counted until it has executed, and an `exec` resets the
+memory maxima of that process, so the address-space numbers of a helper are its own. The harness is the subreaper of its processes (`_one` sets the flag too), writes the list of the
+processes it sampled into the run folder, and after every run, also one killed at the hard limit, stops what is left: the processes below it whose HOME is in the run folder and the
+listed ones, by pid and start time, never anything else.
+
+### What it does not show
+
+- **Linux only.** macOS and Windows need another method.
+- **Software drawing adds memory to Shale.** The display is Xvfb with Mesa's software GL; a real graphics card draws differently (the plan has a check, H4).
+- **A process that lives shorter than the cheap sampling interval (0.2 s) is missed**, and nothing of it is in any number. A process seen once has the values of that pass.
+- **The window is hardly driven.** The notes, tabs and the graph tab that a point needs are written into the vault's `.shale/state.json` before the start (NAV-026, NAV-044) and
+  Shale restores them; only the picture note (A5, A6) and the video note (D7, D8) are opened with the quick switcher (Ctrl+O), a click starts the video, and the tabs are shown
+  once each with Ctrl+PageDown. Exports are the command `shale export pdf|docx` (a second root of the sampler: the export runs in the command's own process, as in the dialog),
+  not the dialog.
+- **What a point checks after its work** (so that it never says `ok` for nothing): Shale's own state file holds the tabs and the open one (NAV-041: it is written at every tab
+  change and at least every 5 s), the export wrote a non-empty file, an ffmpeg process played the video, B1 pushed to its remote. A run that fails a check is `failed` with that reason.
+  For a person to look at, the dry run (or any run with `--series DIR`) leaves a small PNG of the virtual display before and after the work in the series folder.
+- **An add-on that is on but unused may have no process at all.** A helper is started when something asks for it; a point B2 to B5 that finds no helper below Shale has measured
+  Shale with the add-on installed and switched on, which is a valid result and not an error.
+- The profile of the fence of `tests/ui-env/ui-env.sh` is a memory disk; `ui-env.sh run --profile DIR` keeps it on disk instead (DEV-206), which the account points will need.
