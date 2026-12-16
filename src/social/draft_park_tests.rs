@@ -452,7 +452,7 @@ fn soc_085_a_file_of_a_newer_shale_is_never_written_over_by_a_parked_box_and_a_p
     // to see it fail: take out the `!self.writable` check of `park`, `retry` or `flush_parked` (draft_keep.rs)
     assert_eq!(k.park(saved, t0), None);
     assert_eq!(k.retry(t0 + Duration::from_secs(60)), None);
-    assert_eq!(k.flush_parked(), Ok(()));
+    assert!(k.flush_parked(&c).is_err(), "the end says that the text is in no file");
     assert_eq!((k.tries, k.writes, k.due()), (0, 0, None));
     assert_eq!(std::fs::read_to_string(dir.join(FILE)).unwrap(), newer, "never overwritten");
     // a post of an earlier run waits in a window: its file is not touched, nothing is due, the end leaves it
@@ -470,4 +470,31 @@ fn soc_085_a_file_of_a_newer_shale_is_never_written_over_by_a_parked_box_and_a_p
     assert_eq!((w.app.social.keep.tries, w.app.social.keep.writes, w.app.social.keep_due()), (0, 0, None));
     assert_eq!(w.app.social.keep_flush(&[]), Ok(()));
     assert_eq!(w.app.social.keep.tries, 0);
+}
+
+// spec: SOC-085, #1511
+#[test]
+fn soc_085_the_end_says_so_when_a_box_or_a_parked_box_cannot_be_kept_because_the_file_may_not_be_written_and_the_file_is_left_alone() {
+    let store = test_dir::TestDir::new("park-unwritable");
+    let dir = store.join("p");
+    std::fs::create_dir_all(&dir).unwrap();
+    let newer = r#"{"version": 99, "account": "mastodon:ada@demo.social", "server": "https://demo.social", "handle": "ada@demo.social", "network": "mastodon", "text": "from a newer Shale", "extra": true}"#;
+    std::fs::write(dir.join(FILE), newer).unwrap();
+    let mut k = Keeper::at(dir.clone());
+    assert!(k.load().0.is_some(), "a file of a newer Shale: not writable");
+    let mut c = Compose::new(7, &demo::account().account.id, "home");
+    c.text = "text that is in no file".into();
+    let empty = Compose::new(7, &demo::account().account.id, "home");
+    let acc = [demo::account()];
+    let t0 = Instant::now();
+    // to see it fail: take out the `!self.writable` check that returns the error in `flush` or in `flush_parked` (draft_keep.rs)
+    assert!(k.flush(Some(&c), &acc, t0).is_err(), "the live box");
+    assert!(k.flush_parked(&c).is_err(), "the parked box");
+    // nothing to lose, or nothing that is kept: Ok
+    assert_eq!((k.flush(Some(&empty), &acc, t0), k.flush(None, &acc, t0), k.flush_parked(&empty)), (Ok(()), Ok(()), Ok(())));
+    // a run that keeps nothing says Ok
+    let mut off = Keeper::off();
+    assert_eq!((off.flush(Some(&c), &acc, t0), off.flush_parked(&c)), (Ok(()), Ok(())));
+    assert_eq!((k.tries, k.writes), (0, 0));
+    assert_eq!(std::fs::read_to_string(dir.join(FILE)).unwrap(), newer, "the file is as it was");
 }

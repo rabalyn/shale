@@ -606,17 +606,34 @@ impl Keeper {
         self.write_told(now)
     }
 
-    /// The end of the program with a parked post: what is not written yet is written now, a failure is the answer (the window rescues the text).
-    pub fn flush_parked(&mut self) -> Result<(), String> {
-        if self.dir.is_none() || !self.writable || !self.dirty {
+    /// The answer when the file may not be written (a file of a newer Shale, or one that could not be read or set aside): the post is then in no file, so the end of
+    /// the program says so and the window rescues the text. Nothing is written, moved or removed.
+    fn unwritable(&self) -> String {
+        "the kept file there cannot be read or is of a newer Shale, and is left as it is".to_string()
+    }
+
+    /// The end of the program with a parked post `live`: what is not written yet is written now, a failure is the answer (the window rescues the text). A file that
+    /// may not be written is left alone, and the answer is an error too (the text is in no file). A run that keeps nothing (no folder) says Ok.
+    pub fn flush_parked(&mut self, live: &Compose) -> Result<(), String> {
+        if self.dir.is_none() || !worth(live) {
+            return Ok(());
+        }
+        if !self.writable {
+            return Err(self.unwritable());
+        }
+        if !self.dirty {
             return Ok(());
         }
         self.write()
     }
 
-    /// The end of the program: what is not written yet is written now, and a failure is the answer (the window rescues the text).
+    /// The end of the program: what is not written yet is written now, and a failure is the answer (the window rescues the text). A box worth keeping that cannot be
+    /// written because the file may not be (`writable` is false) is an error too, and the file is left as it is.
     pub fn flush(&mut self, c: Option<&Compose>, accounts: &[SocialAccountEntry], now: Instant) -> Result<(), String> {
-        let Some(c) = c.filter(|c| self.dir.is_some() && self.writable && worth(c)) else { return Ok(()) };
+        let Some(c) = c.filter(|c| self.dir.is_some() && worth(c)) else { return Ok(()) };
+        if !self.writable {
+            return Err(self.unwritable());
+        }
         self.track(Saved::of(c, accounts), now);
         if self.dirty {
             self.write()
@@ -816,8 +833,10 @@ impl SocialState {
     pub fn keep_flush(&mut self, accounts: &[SocialAccountEntry]) -> Result<(), String> {
         match &self.kept {
             None => self.keep.flush(self.compose.as_ref(), accounts, crate::scheduler::now()),
-            Some(k) if k.parked.is_some() => self.keep.flush_parked(),
-            Some(_) => Ok(()),
+            Some(k) => match &k.parked {
+                Some(p) => self.keep.flush_parked(&p.live),
+                None => Ok(()),
+            },
         }
     }
 
