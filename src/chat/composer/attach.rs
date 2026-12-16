@@ -824,7 +824,7 @@ mod tests {
         assert_eq!(taken.message.unwrap().body, "see");
     }
 
-    // spec: CHAT-524, CHAT-570, #1480
+    // spec: CHAT-524, CHAT-570, #1480, #1485
     #[test]
     fn chat_524_a_text_that_is_in_doubt_once_its_files_came_out_sends_nothing_offers_no_file_and_keeps_its_text() {
         let (_dir, vault) = vault_with("chat524-doubt", &[("A.txt", b"alpha")]);
@@ -846,6 +846,14 @@ mod tests {
         assert_eq!(composer.candidates(&chat).len(), 1);
         let taken = composer.take(&chat).expect("taken");
         assert_eq!((taken.message.unwrap().body.as_str(), taken.text.as_str()), ("ok", "ok %%SECRET%%"));
+        // a `%%` comment that holds a `<!--` nothing closes inside it (#1485): the text is in doubt, no file is offered, nothing is taken
+        let typed = "%% a <!-- b %% SECRET --> [[A.txt]]";
+        composer.draft(&chat).text = typed.into();
+        composer.refresh_links(&|t| resolve(&vault, t));
+        assert!(composer.held_back(&chat).is_err());
+        assert!(composer.candidates(&chat).is_empty());
+        assert_eq!(composer.take(&chat), None);
+        assert_eq!(composer.text(&chat), typed);
         // a link inside a comment is no chip and no file
         composer.draft(&chat).text = "see %%[[A.txt]]%% and <!-- ![[A.txt]] -->".into();
         composer.refresh_links(&|t| resolve(&vault, t));

@@ -23,15 +23,25 @@ pub fn find(text: &str) -> Vec<Range<usize>> {
 
 /// The comments of a **chat message** (CHAT-570, #1480): its byte ranges, or the 1-based line and the opener (`%%` or `<!--`) of the first place
 /// that is in doubt, of any kind (an opener that no closer follows, a lone `%%` held back, a closed HTML comment that holds another `<!--`), in the
-/// order of the lines. A message is no note, so it is read as the text it is: no front matter (a message that starts with `---` is scanned from its first
+/// order of the lines (a `%%` comment that holds a `<!--` that nothing closes inside it, `%% a <!-- b %% SECRET -->`, is one too, #1485: a lone `-->` in prose is none). A message is no note, so it is read as the text it is: no front matter (a message that starts with `---` is scanned from its first
 /// line), no Excalidraw exception, and no HTML comment is a marker of the program (`<!-- shale-list -->` is a comment like any other). Code is as in
 /// [`find`]. The block form of the doubtful `%%` is read as an export reads it ([`strip`]). A caller that cannot tell what is private sends nothing.
 pub fn in_message(text: &str) -> Result<Vec<Range<usize>>, (usize, &'static str)> {
     let scanned = scan(text, Of::Message);
-    let first = scanned.doubts.iter().min_by_key(|d| d.line);
-    match first {
+    match first_doubt(text, &scanned) {
         None => Ok(scanned.ranges),
-        Some(d) => Err((d.line, d.kind.sign())),
+        Some(d) => Err(d),
+    }
+}
+
+/// The 1-based line and the opener of the first place of `text` that is in doubt: what the scan says, or a comment that holds a `<!--` that nothing closes inside it
+/// ([`opener_left`], #1485). The smaller line wins; on a tie the scan's doubt.
+fn first_doubt(text: &str, scanned: &Scanned) -> Option<(usize, &'static str)> {
+    let said = scanned.doubts.iter().min_by_key(|d| d.line).map(|d| (d.line, d.kind.sign()));
+    let left = scanned.ranges.iter().find_map(|r| opener_left(&text[r.clone()]).map(|at| (text[..r.start + at].matches('\n').count() + 1, "<!--")));
+    match (said, left) {
+        (Some(d), Some(l)) => Some(if l.0 < d.0 { l } else { d }),
+        (said, left) => said.or(left),
     }
 }
 
@@ -42,8 +52,19 @@ pub fn in_message(text: &str) -> Result<Vec<Range<usize>>, (usize, &'static str)
 pub fn count(text: &str) -> (usize, Option<(usize, &'static str)>) {
     let _on = Off::set(false);
     let scanned = scan(text, Of::Export);
-    let first = scanned.doubts.iter().min_by_key(|d| d.line).map(|d| (d.line, d.kind.sign()));
-    (scanned.ranges.len(), first)
+    (scanned.ranges.len(), first_doubt(text, &scanned))
+}
+
+/// The byte offset, within `comment` (one comment as [`find`] gives it, delimiters included), of the first `<!--` inside it (its own marks aside) that has no `-->` behind it
+/// inside the same comment. An HTML comment ends at its first `-->`, so every `<!--` inside one is such a one, and `%% a <!-- b %% PRIVATE -->` would leave ` PRIVATE -->` as text
+/// of what the person meant as private. A `<!--` that is closed inside a `%%` comment (`%% a <!-- x --> b %%`) is fine. A marker of the program is no exception.
+/// The one place that says it, for the sinks (`sinks::stripped`, #1460) and the chat (`in_message`, #1485).
+pub fn opener_left(comment: &str) -> Option<usize> {
+    let (inner, start) = match comment.strip_prefix("%%").and_then(|i| i.strip_suffix("%%")) {
+        Some(i) => (i, 2),
+        None => (comment.strip_prefix("<!--").and_then(|i| i.strip_suffix("-->")).unwrap_or(""), 4),
+    };
+    inner.match_indices("<!--").find(|(i, _)| !inner[i + 4..].contains("-->")).map(|(i, _)| start + i)
 }
 
 /// What a scan reads: a note as the editor shows it, a note as an export reads it, or a chat message.
@@ -205,22 +226,12 @@ fn hold(ranges: &mut Vec<Range<usize>>, from: usize, to: usize) {
 /// The 1-based line and the opener (`<!--` or `%%`) of the first comment of `text` that is never closed, by the rules of [`find`] (the front matter,
 /// fenced code, code spans, Shale's own markers and Excalidraw files included): an opener that no closer follows is text (#1461), and so is a
 /// lone `%%` that [`strip`] holds back as a comment (the doubtful shapes of the same line and of the block form). `None` when every comment is closed.
-// (`cfg(test)` until the XWiki export, #1460, calls it: that change takes the attribute off. Without a caller in the program it would be dead code.)
-#[cfg(test)]
 pub fn unclosed(text: &str) -> Option<(usize, &'static str)> {
     scan(text, Of::Export).doubts.iter().find_map(|d| match d.kind {
         DoubtKind::Unclosed(opener) => Some((d.line, opener)),
         DoubtKind::Held | DoubtKind::HeldBlock => Some((d.line, "%%")),
         DoubtKind::Nested => None,
     })
-}
-
-/// The 1-based line of the first closed HTML comment of `text` that holds another `<!--` (not one of Shale's own markers), or `None`. It ends at
-/// the first `-->` as in CommonMark, so what it holds is left out of an export up to there, which may be more than the writer meant (#1461).
-// (`cfg(test)` until the XWiki export, #1460, calls it: that change takes the attribute off.)
-#[cfg(test)]
-pub fn nested(text: &str) -> Option<usize> {
-    scan(text, Of::Export).doubts.iter().find(|d| d.kind == DoubtKind::Nested).map(|d| d.line)
 }
 
 /// The sentences an export says of the comments of the note `name` (EDIT-154, #1461), one for each doubtful place, in the order of the lines, with the line

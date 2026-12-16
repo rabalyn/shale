@@ -167,6 +167,9 @@ mod tests {
         assert!(d.sign == Sign::Percent && (1..=2).contains(&d.line), "{stray:?}");
         let words = stray.words().unwrap();
         assert!(words.contains(&format!("Line {} has a “%%” without a clear partner: look at it before you send.", d.line)) && !words.contains(SECRET), "{words}");
+        // a `%%` comment that holds a `<!--` nothing closes inside it (#1485): what follows is text, and the line is said
+        let early = count("ok\n%% a <!-- b %% SECRET -->");
+        assert_eq!((early.comments, early.doubt), (1, Some(Doubt { line: 2, sign: Sign::Arrow })));
         // a lone `%%` that no closer follows, with no comment at all: the doubt alone
         assert_eq!(count("a\nb %% c").words().unwrap(), "Line 2 has a “%%” without a clear partner: look at it before you send.");
     }

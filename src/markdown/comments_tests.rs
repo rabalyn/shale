@@ -1,8 +1,13 @@
 //! The comments of a note (EDIT-154) and the shared pass before every export.
 
-use super::comments::{contains, find, in_message, is_marker, mask, nested, notices, strip, unclosed};
+use super::comments::{contains, find, in_message, is_marker, mask, notices, opener_left, strip, unclosed};
 use super::export_prep::{begin, check_comments, prepare_for_export, quietly, take_comment_notices};
 use crate::block_cuts_tests::{soup, Rng};
+
+/// The line of the first closed HTML comment of `text` that holds another `<!--`, as the notice of the export says it (`notices`).
+fn nested(text: &str) -> Option<usize> {
+    notices(text, "").iter().find(|n| n.contains("holds another")).and_then(|n| n.split("line ").nth(1)).and_then(|r| r.split(':').next()).and_then(|l| l.parse().ok())
+}
 
 // spec: EDIT-154
 #[test]
@@ -132,6 +137,34 @@ fn edit_172_an_html_comment_is_a_comment_but_a_marker_of_shale_is_not() {
     }
     assert!(find("<!-- never closed\nx").is_empty(), "an unclosed one stays text");
     assert!(find("```\n<!-- c -->\n```\n").is_empty(), "not in fenced code");
+}
+
+// spec: EXT-159
+#[test]
+fn ext_159_unclosed_names_the_line_and_the_sign_of_the_first_comment_that_never_closes() {
+    assert_eq!(unclosed("a\nb %% open\nc\n"), Some((2, "%%")));
+    assert_eq!(unclosed("a\n\n<!-- open\nc"), Some((3, "<!--")));
+    // closed ones before it do not count, the line is the one of the opener
+    assert_eq!(unclosed("%%a%% b\n<!-- c -->\nd %% e\nf\n"), Some((3, "%%")));
+    assert_eq!(unclosed("x %%a\nb%% c <!-- d\ne\n"), Some((2, "<!--")));
+    // closed over lines, and nothing at all
+    assert_eq!(unclosed("%%\nx\n%%\n"), None);
+    assert_eq!(unclosed("plain text\n"), None);
+    assert_eq!(unclosed(""), None);
+}
+
+// spec: EXT-159
+#[test]
+fn ext_159_unclosed_looks_where_find_looks() {
+    // code span, fenced code, front matter and Shale's own markers hold no comment
+    assert_eq!(unclosed("a `%%` b\n"), None);
+    assert_eq!(unclosed("```\n%% open\n<!-- open\n```\n"), None);
+    assert_eq!(unclosed("---\ntitle: a %% b\n---\nbody\n"), None);
+    assert_eq!(unclosed("<!-- shale: mine -->\n<!-- shale-table cols=1 -->\n<!-- dataflow:begin x -->\n"), None);
+    // after the front matter and a fence the lines still count from the top of the note
+    assert_eq!(unclosed("---\nk: v\n---\n```\ncode\n```\nx %% y\n"), Some((7, "%%")));
+    // an Excalidraw drawing's `%%` lines are its own
+    assert_eq!(unclosed("---\n\nexcalidraw-plugin: parsed\n---\n## Drawing\n%%\nx\n"), None);
 }
 
 // spec: EDIT-316
@@ -603,7 +636,7 @@ fn chat_570_a_message_is_scanned_as_text_with_no_front_matter_and_no_marker_of_t
     }
     // a marker inside a comment is a nested opener there
     assert_eq!(in_message("<!-- a <!-- shale-list --> b -->"), Err((1, "<!--")));
-    assert_eq!(nested("<!-- a <!-- shale-list --> b -->"), None, "(a note says nothing of it)");
+    assert!(notices("<!-- a <!-- shale-list --> b -->", "").is_empty(), "(a note says nothing of it)");
     // the same as a note otherwise: code, and openers that nothing closes
     assert_eq!(in_message("`%%` here\n```\n%% x\n```\n<!-- c -->").unwrap().len(), 1);
     assert_eq!(in_message("plain 100 % text").unwrap(), Vec::<std::ops::Range<usize>>::new());
@@ -630,4 +663,43 @@ fn chat_570_a_message_names_the_line_and_the_sign_of_the_first_doubt_of_any_kind
     let text = "é %%ü%% <!-- ö -->";
     let found = in_message(text).unwrap();
     assert_eq!(found.iter().map(|r| &text[r.clone()]).collect::<Vec<_>>(), ["%%ü%%", "<!-- ö -->"]);
+}
+
+// spec: CHAT-570, #1485
+#[test]
+fn chat_570_a_percent_comment_that_holds_an_opener_nothing_closes_is_a_doubt_with_the_line_of_the_opener() {
+    // the shape: the `%%` comment ends at its second `%%`, and ` SECRET -->` would be sent as text
+    assert_eq!(in_message("%% a <!-- b %% SECRET -->"), Err((1, "<!--")));
+    assert_eq!(in_message("x %% a <!-- b %% SECRET -->"), Err((1, "<!--")));
+    // over lines: the line of the `<!--`, not of the `%%`
+    assert_eq!(in_message("ok\n%% a\n<!-- b\n%% SECRET -->"), Err((3, "<!--")));
+    // the smaller line wins: the scan's doubt (an opener that nothing closes) is on line 2
+    assert_eq!(in_message("%% a <!-- b %% ok\nz <!-- unclosed"), Err((1, "<!--")));
+    // on a tie the scan's doubt comes first (the lone `%%` after the closed comment, line 1)
+    assert_eq!(in_message("%%a <!-- b%% c %% d"), Err((1, "%%")));
+    // a `<!--` that is closed inside the comment is fine
+    let text = "%% a <!-- x --> b %% ok";
+    let found = in_message(text).unwrap();
+    assert_eq!(found.iter().map(|r| &text[r.clone()]).collect::<Vec<_>>(), ["%% a <!-- x --> b %%"]);
+    // a lone `-->` in prose is no comment and no doubt
+    assert_eq!(in_message("a --> b"), Ok(vec![]));
+    assert_eq!(in_message("a --> b\n%%x%% -->").unwrap().len(), 1);
+}
+
+// spec: CHAT-570, #1485
+#[test]
+fn chat_570_opener_left_is_the_offset_of_the_first_opener_no_end_follows_inside_one_comment() {
+    assert_eq!(opener_left("%% a <!-- b %%"), Some(5));
+    assert_eq!(opener_left("%%<!--%%"), Some(2));
+    // an HTML comment ends at its first end, so an opener inside it has none behind it inside the comment
+    assert_eq!(opener_left("<!-- a <!-- b -->"), Some(7));
+    // (a text that is not one comment: the first `-->` is behind the opener)
+    assert_eq!(opener_left("<!-- a <!-- b --> c -->"), None);
+    assert_eq!(opener_left("%% a <!-- x --> b %%"), None);
+    assert_eq!(opener_left("%% a <!-- x --> <!-- y %%"), Some(16));
+    assert_eq!(opener_left("%% é <!-- b %%"), Some(6), "bytes");
+    assert_eq!(opener_left("%% plain %%"), None);
+    assert_eq!(opener_left("<!-- plain -->"), None);
+    // not a comment of either form: nothing to say
+    assert_eq!(opener_left("<!-- a"), None);
 }
