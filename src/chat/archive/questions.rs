@@ -162,18 +162,57 @@ pub struct Question {
     pub kept: bool,
 }
 
-/// The archive notes of the vault with the text they have now (a note open in a tab counts with its buffer). The conflict copies are in: a deletion can leave a block with the
-/// deleted text in a copy that is not the note's, and then nobody else would ask.
-fn archive_notes(io: &dyn NoteIo) -> Vec<(PathBuf, String)> {
-    let mut paths: Vec<&PathBuf> = io.vault().notes.keys().collect();
-    paths.sort();
-    paths
-        .into_iter()
-        .filter_map(|p| {
-            let text = io.open_text(p).map(String::from).or_else(|| io.vault().notes.get(p).map(|n| n.text.clone()))?;
-            (looks_like_archive(&text) && text.contains(crate::own::blocks::OPEN) && text.contains(super::render::DELETED)).then(|| (p.clone(), text))
+/// What the look reads of a note: the index of a note that is closed (shared, nothing is copied), or the text of a note that is open in a tab (its buffer may hold more
+/// than the file; a copy, because the buffer changes under the window).
+pub enum NoteText {
+    Closed(std::sync::Arc<crate::vault::NoteIndex>),
+    Open(String),
+}
+
+impl NoteText {
+    fn text(&self) -> &str {
+        match self {
+            NoteText::Closed(n) => &n.text,
+            NoteText::Open(t) => t,
+        }
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many texts of notes [`handles`] copied on this thread (a test counts them, OWN-029).
+    static COPIED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// How many texts [`handles`] copied on this thread since the test began.
+#[cfg(test)]
+pub(crate) fn copied() -> usize {
+    COPIED.with(std::cell::Cell::get)
+}
+
+/// What the look needs of the notes, taken on the window's thread and quickly: for each note its path and a handle on its text, and nothing else. A closed note is its
+/// shared index (no text is copied); only a note that is open and starts like an archive note is copied, because its buffer is changed by the window while the look runs
+/// (OWN-029). The conflict copies are in: a deletion can leave a block with the deleted text in a copy that is not the note's, and then nobody else would ask.
+pub fn handles(io: &dyn NoteIo) -> Vec<(PathBuf, NoteText)> {
+    io.vault()
+        .notes
+        .iter()
+        .filter_map(|(p, n)| match io.open_text(p) {
+            Some(t) => looks_like_archive(t).then(|| {
+                #[cfg(test)]
+                COPIED.with(|c| c.set(c.get() + 1));
+                (p.clone(), NoteText::Open(t.to_string()))
+            }),
+            None => Some((p.clone(), NoteText::Closed(n.clone()))),
         })
         .collect()
+}
+
+/// The archive notes among `notes` (in the order of their paths) with the text they have: the ones that hold a message that was deleted and a block of the person's.
+fn archive_notes(notes: &[(PathBuf, NoteText)]) -> Vec<(&Path, &str)> {
+    let mut found: Vec<(&Path, &str)> = notes.iter().map(|(p, t)| (p.as_path(), t.text())).filter(|(_, text)| looks_like_archive(text) && text.contains(crate::own::blocks::OPEN) && text.contains(super::render::DELETED)).collect();
+    found.sort_by(|a, b| a.0.cmp(b.0));
+    found
 }
 
 /// Whether the note is a conflict copy of another note: a record is never moved to a copy (the note that was moved is found by the block id among the notes that are no copies).
@@ -191,18 +230,32 @@ fn original_of(copy: &Path) -> Option<PathBuf> {
 /// block of the person's below the same message is the note's question (Delete takes it out of the copy too); a copy with another block, or the only one, is a question of
 /// its own.
 pub fn scan(io: &dyn NoteIo, records: &[Record]) -> Vec<Question> {
+    let mut found = scan_handles(&handles(io));
+    mark_kept(&mut found, records);
+    found
+}
+
+/// [`scan`] over the handles of [`handles`], without the answers Keep: it needs no vault and no record, so it can run on a thread of its own (OWN-029). A text is copied
+/// only for a note that holds a question. [`mark_kept`] adds what the records say, when the result is taken in, so that an answer given meanwhile counts.
+pub fn scan_handles(notes: &[(PathBuf, NoteText)]) -> Vec<Question> {
     let mut out: Vec<Question> = vec![];
-    for (note, text) in archive_notes(io) {
-        let doc = transcript::parse(&text);
-        for anchor in owned::questions(&text) {
+    for (note, text) in archive_notes(notes) {
+        let doc = transcript::parse(text);
+        for anchor in owned::questions(text) {
             let Some(m) = doc.msgs.iter().find(|m| m.anchor == anchor) else { continue };
-            let key = crate::vault::rel_to_string(&note);
-            let kept = records.iter().any(|r| r.kept && r.anchor == anchor && r.note == key);
-            out.push(Question { note: note.clone(), anchor, blocks: m.blocks.clone(), kept });
+            out.push(Question { note: note.to_path_buf(), anchor, blocks: m.blocks.clone(), kept: false });
         }
     }
     let grouped: Vec<bool> = out.iter().map(|q| original_of(&q.note).is_some_and(|o| out.iter().any(|n| n.note == o && n.anchor == q.anchor && n.blocks == q.blocks))).collect();
     out.into_iter().zip(grouped).filter(|(_, g)| !g).map(|(q, _)| q).collect()
+}
+
+/// Set `kept` of each question from the records: the person answered Keep for that note and message.
+pub fn mark_kept(questions: &mut [Question], records: &[Record]) {
+    for q in questions.iter_mut() {
+        let key = crate::vault::rel_to_string(&q.note);
+        q.kept = records.iter().any(|r| r.kept && r.anchor == q.anchor && r.note == key);
+    }
 }
 
 /// The records after the notes were looked at (`asked` is the result of [`scan`]): a record whose message has no block of the person's any more is dropped (unless it waits for
@@ -419,6 +472,56 @@ mod tests {
 
     fn scanned(v: &Vault, dir: &Path) -> Vec<Question> {
         scan(v, &read(dir).unwrap())
+    }
+
+    // spec: OWN-029
+    #[test]
+    fn own_029_the_handles_copy_no_text_of_a_closed_note_and_the_scan_over_them_is_the_scan_and_keep_is_added_at_the_end() {
+        let (v, _d, note, id) = asked("chat-questions-handles");
+        let dir = v.purge_store().unwrap();
+        let before = copied();
+        let held = handles(&v);
+        // the break: copy the text in the `None` arm of `handles` (a `NoteText::Open(n.text.clone())`) and the window's thread copies the text of every note again
+        assert_eq!(copied(), before, "no text of a closed note is copied on the window's thread");
+        assert!(held.iter().all(|(_, t)| matches!(t, NoteText::Closed(_))));
+        // a thread of its own gets the handles and finds the question that the scan finds, without the answer Keep
+        let found = std::thread::spawn(move || scan_handles(&held)).join().unwrap();
+        assert_eq!((found.len(), found[0].blocks.clone(), found[0].kept, found[0].anchor.clone()), (1, vec!["MY LINE".to_string()], false, id.clone()));
+        keep(&dir, &note, &id, 5).unwrap();
+        let mut again = found.clone();
+        mark_kept(&mut again, &read(&dir).unwrap());
+        // the break: take out `mark_kept` from `scan` and an answer Keep is asked again
+        assert!(again[0].kept && scanned(&v, &dir)[0].kept && !found[0].kept);
+        // a note that is open is the one copy: its buffer is what is read
+        struct Open<'a>(&'a Vault, PathBuf, String);
+        impl NoteIo for Open<'_> {
+            fn vault(&self) -> &Vault {
+                self.0
+            }
+            fn open_text(&self, rel: &Path) -> Option<&str> {
+                (rel == self.1).then_some(self.2.as_str())
+            }
+            fn create(&mut self, _: &Path, _: &str) -> io::Result<PathBuf> {
+                unreachable!()
+            }
+            fn edit(&mut self, _: &Path, _: &dyn Fn(&str) -> Option<String>) -> io::Result<bool> {
+                unreachable!()
+            }
+            fn save_media(&mut self, _: &Path, _: &str, _: &[u8]) -> io::Result<PathBuf> {
+                unreachable!()
+            }
+            fn forget_undo(&mut self, _: &Path) {}
+            fn forget_text(&mut self, _: &[String]) {}
+            fn purge_store(&self) -> io::Result<PathBuf> {
+                unreachable!()
+            }
+        }
+        let text = v.notes[&note].text.clone();
+        let open = Open(&v, note.clone(), text);
+        let before = copied();
+        let held = handles(&open);
+        assert_eq!(copied(), before + 1, "the one open note is copied");
+        assert_eq!(held.iter().filter(|(_, t)| matches!(t, NoteText::Open(_))).count(), 1);
     }
 
     // spec: OWN-016

@@ -178,6 +178,47 @@ pub fn saved_strip(ui: &mut Ui, saved: &(PathBuf, String), rects: &mut Vec<(Stri
     out
 }
 
+/// "Saving 3 messages waits for the sync to finish   Cancel": the line of a save that waits (CHAT-580). True: Cancel was clicked.
+pub fn waiting_strip(ui: &mut Ui, line: &str, rects: &mut Vec<(String, Rect)>) -> bool {
+    let mut cancel = false;
+    ui.horizontal(|ui| {
+        ui.label(RichText::new(line).size(12.5).color(theme::palette().muted));
+        let r = crate::clickable::pointer(ui.small_button("Cancel"));
+        rects.push(("waiting-cancel".into(), r.rect));
+        cancel = r.clicked();
+    });
+    cancel
+}
+
+/// What the person chose in the window that waits for a chat save before the program closes (CHAT-581).
+#[derive(Debug, PartialEq, Eq)]
+pub enum CloseAnswer {
+    /// the save stays where it is and the window stays open
+    Stay,
+    /// the saves that wait are given up and the window closes
+    CloseWithoutSaving,
+}
+
+/// "Shale closes when your chat is saved": the window of a close that waits for a save (CHAT-581), with the reason (what it waits for, or why a save failed), "Close without
+/// saving" and "Stay".
+pub fn closing_window(ctx: &egui::Context, text: &str, rects: &mut Vec<(String, Rect)>) -> Option<CloseAnswer> {
+    let mut answer = None;
+    egui::Window::new("Shale closes when your chat is saved").collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO).show(ctx, |ui| {
+        ui.set_max_width(420.0);
+        ui.label(text);
+        ui.horizontal(|ui| {
+            for (name, label, a) in [("closing-discard", "Close without saving", CloseAnswer::CloseWithoutSaving), ("closing-stay", "Stay", CloseAnswer::Stay)] {
+                let b = ui.button(label);
+                rects.push((name.into(), b.rect));
+                if b.clicked() {
+                    answer = Some(a);
+                }
+            }
+        });
+    });
+    answer
+}
+
 /// "1 file" or "3 files".
 pub fn files_text(n: usize) -> String {
     format!("{n} {}", if n == 1 { "file" } else { "files" })
