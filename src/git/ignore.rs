@@ -407,8 +407,9 @@ pub fn missing(doc: &Doc, rules: &[DefaultRule]) -> Vec<DefaultRule> {
 
 // --- the preview: which files a rule matches, asked of git itself --------------------------------------------------
 
-/// Every file of the vault as a vault-relative path with `/`, `.git` left out, at most `limit` of them (and whether there were more).
-pub fn list_files(vault: &Path, limit: usize) -> (Vec<String>, bool) {
+/// Every file of the vault as a vault-relative path, `.git` left out, at most `limit` of them (and whether there were more). The paths are the files' own, bytes
+/// included (#1535): a name that is not UTF-8 is that file, and two such names that differ in one byte are two files.
+pub fn list_files(vault: &Path, limit: usize) -> (Vec<PathBuf>, bool) {
     let mut out = vec![];
     let mut stack = vec![PathBuf::new()];
     while let Some(dir) = stack.pop() {
@@ -427,7 +428,7 @@ pub fn list_files(vault: &Path, limit: usize) -> (Vec<String>, bool) {
                     if out.len() >= limit {
                         return (out, true);
                     }
-                    out.push(crate::vault::rel_to_string(&rel));
+                    out.push(rel);
                 }
                 _ => {}
             }
@@ -436,19 +437,29 @@ pub fn list_files(vault: &Path, limit: usize) -> (Vec<String>, bool) {
     (out, false)
 }
 
-/// Run `git check-ignore --no-index --stdin -z` in `dir` for these paths: those that git reads as ignored.
-fn check_ignore(git: &Git, dir: &Path, paths: &[String]) -> Result<BTreeSet<String>, String> {
-    let inputs: Vec<Vec<u8>> = paths.iter().map(|p| p.as_bytes().to_vec()).collect();
-    Ok(check_ignore_bytes(git, dir, true, &inputs)?.into_iter().map(|s| String::from_utf8_lossy(&s).into_owned()).collect())
+/// The bytes a name goes to `check-ignore --stdin` as: `./` in front (`check-ignore` reads pathspec magic too, and a name like `:(x)b.md` would end the call with
+/// "Invalid pathspec magic"; the answer comes back as it was sent, and the prefix is taken off again, [`unprefixed`]).
+fn prefixed_input(path: &Path) -> Vec<u8> {
+    [b"./".as_slice(), &super::names::bytes_of(path)].concat()
+}
+
+/// A name that `check-ignore` printed, without the `./` that [`prefixed_input`] put in front.
+fn unprefixed(printed: &[u8]) -> &[u8] {
+    printed.strip_prefix(b"./".as_slice()).unwrap_or(printed)
+}
+
+/// Run `git check-ignore --no-index --stdin -z` in `dir` for these paths: those that git reads as ignored, as the bytes of [`super::names::bytes_of`] (`/` between the
+/// parts), so that two names that differ in one byte stay two.
+fn check_ignore(git: &Git, dir: &Path, paths: &[PathBuf]) -> Result<BTreeSet<Vec<u8>>, String> {
+    let inputs: Vec<Vec<u8>> = paths.iter().map(|p| prefixed_input(p)).collect();
+    Ok(check_ignore_bytes(git, dir, true, &inputs)?.iter().map(|s| unprefixed(s).to_vec()).collect())
 }
 
 /// Which of `paths` (vault-relative) the ignore rules of the repository in `vault` ignore, as git reads them (the index counts: a tracked file is not ignored). The names go to git
 /// as the bytes they have, and come back as such: a name that is not UTF-8 is found again (#1475, SYNC-140).
 pub(crate) fn ignored_among(git: &Git, vault: &Path, paths: &[PathBuf]) -> Result<BTreeSet<PathBuf>, String> {
-    // (every name goes with `./` in front: `check-ignore --stdin` reads pathspec magic too, and a name like `:(x)b.md` would end the call with "Invalid pathspec magic";
-    // the answer comes back as it was sent, and the prefix is taken off)
-    let inputs: Vec<Vec<u8>> = paths.iter().map(|p| [b"./".as_slice(), &super::names::bytes_of(p)].concat()).collect();
-    check_ignore_bytes(git, vault, false, &inputs)?.iter().map(|s| super::names::path_of(s.strip_prefix(b"./".as_slice()).unwrap_or(s))).collect()
+    let inputs: Vec<Vec<u8>> = paths.iter().map(|p| prefixed_input(p)).collect();
+    check_ignore_bytes(git, vault, false, &inputs)?.iter().map(|s| super::names::path_of(unprefixed(s))).collect()
 }
 
 /// The common part: the names (bytes, without NUL) go to `git check-ignore --stdin -z` (with `--no-index` when `no_index`), the names it prints come back as bytes.
@@ -488,8 +499,8 @@ fn check_ignore_bytes(git: &Git, dir: &Path, no_index: bool, names: &[Vec<u8>]) 
 static SCRATCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// Which of `files` the text of a `.gitignore` ignores, asked of `git check-ignore` in a scratch repository that has
-/// only this text, so that the vault's own file does not mix in (SYNC-091). The files need not exist.
-pub fn ignored_by(git: &Git, rules_text: &str, files: &[String]) -> Result<BTreeSet<String>, String> {
+/// only this text, so that the vault's own file does not mix in (SYNC-091). The files need not exist. The answer is the names as bytes ([`super::names::bytes_of`]).
+pub fn ignored_by(git: &Git, rules_text: &str, files: &[PathBuf]) -> Result<BTreeSet<Vec<u8>>, String> {
     let root = crate::fsutil::private_temp_root("shale-ignore-preview").map_err(|e| format!("No place for the preview: {e}"))?;
     let n = SCRATCH.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let dir = root.join(format!("{n}-{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos())));
@@ -522,18 +533,25 @@ pub const PREVIEW_LIST: usize = 200;
 /// How many files of a vault a preview looks at.
 pub const PREVIEW_FILES: usize = 100_000;
 
-/// Which files of the vault `rule` (one `.gitignore` line) matches, as `git check-ignore` reads it (SYNC-091).
+/// The names of a preview as words: [`super::names::show_exact`], so two files whose names differ in an invalid byte are two lines (#1535, SYNC-091).
+fn shown(names: impl Iterator<Item = Vec<u8>>) -> Result<Vec<String>, String> {
+    names.map(|n| super::names::path_of(&n).map(|p| super::names::show_exact(&p))).collect()
+}
+
+/// Which files of the vault `rule` (one `.gitignore` line) matches, as `git check-ignore` reads it (SYNC-091). The work is done on the names as bytes (a name that is
+/// not UTF-8 is one file, and one that differs in a byte is another), the words are made at the end only.
 pub fn preview(git: &Git, vault: &Path, rule: &str) -> Result<Preview, String> {
     let (files, cut) = list_files(vault, PREVIEW_FILES);
     let hits = ignored_by(git, &format!("{rule}\n"), &files)?;
-    let tracked: BTreeSet<String> = if is_repo(vault) { tracked_files(git, vault)? } else { BTreeSet::new() };
-    Ok(Preview { rule: rule.to_string(), total: hits.len(), tracked: hits.iter().filter(|h| tracked.contains(*h)).count(), matched: hits.into_iter().take(PREVIEW_LIST).collect(), cut })
+    let tracked: BTreeSet<Vec<u8>> = if is_repo(vault) { tracked_files(git, vault)? } else { BTreeSet::new() };
+    let (total, tracked_hits) = (hits.len(), hits.iter().filter(|h| tracked.contains(*h)).count());
+    Ok(Preview { rule: rule.to_string(), total, tracked: tracked_hits, matched: shown(hits.into_iter().take(PREVIEW_LIST))?, cut })
 }
 
-/// Every file git tracks.
-fn tracked_files(git: &Git, vault: &Path) -> Result<BTreeSet<String>, String> {
+/// Every file git tracks, as the bytes git gives (`-z`).
+fn tracked_files(git: &Git, vault: &Path) -> Result<BTreeSet<Vec<u8>>, String> {
     let o = git.ok(vault, args!["ls-files", "-z"])?;
-    Ok(o.stdout.split(|b| *b == 0).filter(|s| !s.is_empty()).map(|s| String::from_utf8_lossy(s).into_owned()).collect())
+    Ok(o.stdout.split(|b| *b == 0).filter(|s| !s.is_empty()).map(<[u8]>::to_vec).collect())
 }
 
 // --- files that are tracked and ignored ------------------------------------------------------------------------
