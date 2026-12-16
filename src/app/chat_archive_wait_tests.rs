@@ -7,6 +7,7 @@ use super::vault_load::After;
 use super::*;
 use crate::chat::archive::state::{Closing, Request, What};
 use crate::chat::{fake, Content, TimelineId, TimelineItem};
+use eframe::egui::{Event, Modifiers, PointerButton, Pos2, RawInput, Rect, Vec2};
 use std::time::{Duration, Instant};
 
 /// Every file below `dir`, folders walked.
@@ -408,5 +409,113 @@ fn chat_581_the_vault_is_dropped_with_a_save_still_waiting_it_goes_to_the_recove
     assert!(s.app.chat.archive.pending.is_empty() && s.app.chat.archive.saved.is_none());
     assert!(s.app.toasts.iter().any(|(m, _)| m.contains("the vault was left") && m.contains("recovery folder")), "{:?}", s.app.toasts);
     assert!(rescued(&s).len() > before);
+    drop(held);
+}
+
+/// The files of the recovery folder that were not there before.
+fn new_rescued(s: &Setup, before: &[PathBuf]) -> Vec<PathBuf> {
+    rescued(s).into_iter().filter(|p| !before.contains(p)).collect()
+}
+
+/// A request for the file of a message that is ready and waits for the lock (held by the returned guard); the message is then changed by `f`.
+fn file_waiting(s: &mut Setup, f: impl Fn(&mut crate::chat::EventItem)) -> crate::git::TreeGuard {
+    s.consent();
+    let held = s.app.sync.tree.try_hold().expect("the tree is free");
+    let id = s.event("report.pdf");
+    s.app.archive_request(Request { chat: s.chat.clone(), in_thread: None, what: What::Attachment { event: id.clone() } });
+    s.tick_until("the request is ready", |a| a.chat.archive.pending.len() == 1 && a.chat.archive.pending[0].ready.is_some());
+    change_message(s, &id, f);
+    held
+}
+
+// spec: CHAT-581, SEC-091
+#[test]
+fn chat_581_a_file_in_the_recovery_folder_has_a_clean_name_with_the_harmless_suffix() {
+    let mut s = setup("chat-rescue-name");
+    for name in ["setup.pyz", "../evil.pyz"] {
+        let before = rescued(&s);
+        let held = file_waiting(&mut s, |e| {
+            if let Content::Message(m) = &mut e.content {
+                if let Some(a) = &mut m.attachment {
+                    a.name = name.to_string();
+                }
+            }
+        });
+        s.app.archive_finish_at_exit(Duration::ZERO);
+        // the break: take `remote_file_name` out of `archive_rescue` and the name of the server is the name of the file, a program that runs
+        let made = new_rescued(&s, &before);
+        let clean = Path::new(name).file_name().unwrap().to_string_lossy().into_owned();
+        assert!(made.iter().any(|p| p.file_name().is_some_and(|n| *n == *format!("{clean}.download"))), "{name}: {made:?}");
+        assert!(made.iter().all(|p| p.starts_with(&s.app.recovery.root)), "nothing outside the recovery folder: {made:?}");
+        drop(held);
+    }
+}
+
+// spec: CHAT-581, DATA-011
+#[test]
+fn chat_581_a_message_deleted_while_the_save_waited_is_not_in_the_recovery_folder_with_its_text_or_file() {
+    let mut s = setup("chat-rescue-deleted");
+    let before = rescued(&s);
+    let held = file_waiting(&mut s, |e| e.content = Content::Redacted);
+    s.app.archive_finish_at_exit(Duration::ZERO);
+    // the break: take the `refresh_events` call out of `archive_rescue` and the old message and its file are rescued
+    let made = new_rescued(&s, &before);
+    assert!(made.iter().all(|p| !p.to_string_lossy().contains("report.pdf")), "no file and no title of the old message: {made:?}");
+    assert!(made.iter().filter_map(|p| std::fs::read_to_string(p).ok()).all(|t| !t.contains("report.pdf")), "no text of it");
+    drop(held);
+}
+
+// spec: CHAT-581
+#[test]
+fn chat_581_leaving_with_a_waiting_save_shows_the_window_and_a_failed_save_does_not_close() {
+    use crate::chat::composer::hold::Quit;
+    let mut s = setup("chat-leaving-wait");
+    let (held, _req) = click_while_held(&mut s, "Back from lunch");
+    // "Send now" was chosen and the messages are stored (the deadline is past): only the save keeps the window
+    s.app.chat.quit = Quit::Leaving(0.0);
+    s.app.archive_leaving_tick(&s.ctx);
+    // the break: take the `archive_may_close` call out of `archive_leaving_tick` and the window waits with no word and no button
+    assert_eq!(s.app.chat.archive.closing, Closing::Waiting);
+    s.app.cfg.chat_archive_folder = "../outside".into();
+    drop(held);
+    s.app.chat_tick(&s.ctx);
+    // the break: take the `closing == No` test out of `archive_leaving_tick` and a failure is followed by a close
+    assert!(matches!(&s.app.chat.archive.closing, Closing::Failed(_)), "{:?}", s.app.chat.archive.closing);
+    assert!(s.app.chat.archive.pending.is_empty());
+}
+
+// spec: CHAT-581
+#[test]
+fn chat_581_the_two_buttons_of_the_closing_window_by_a_click() {
+    use crate::chat::composer::hold::Quit;
+    let mut s = setup("chat-close-buttons");
+    let (held, req) = click_while_held(&mut s, "Back from lunch");
+    let mut t = 0.0;
+    let mut frame = |s: &mut Setup, events: Vec<Event>| {
+        t += 0.05;
+        let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(900.0, 700.0))), time: Some(t), events, ..Default::default() };
+        let mut out = s.ctx.run_ui(raw, |ui| s.app.archive_close_tick(ui.ctx()));
+        out.textures_delta.clear();
+    };
+    let mut click = |s: &mut Setup, name: &str| {
+        let p = s.app.chat.rects.iter().rev().find(|r| r.0 == name).unwrap_or_else(|| panic!("no {name}")).1.center();
+        let b = |pressed| Event::PointerButton { pos: p, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+        frame(s, vec![Event::PointerMoved(p)]);
+        frame(s, vec![b(true)]);
+        frame(s, vec![b(false)]);
+        frame(s, vec![]);
+    };
+    // Stay: the save waits on, the close that "Send now" started is over
+    s.app.chat.quit = Quit::Leaving(1.0e9);
+    assert!(!s.app.archive_may_close(&s.ctx));
+    click(&mut s, "closing-stay");
+    // the break: take the `quit = Quit::No` out of the Stay branch of `archive_close_tick`
+    assert!(s.app.chat.archive.closing == Closing::No && s.app.chat.archive.pending.len() == 1 && s.app.chat.quit == Quit::No);
+    // Close without saving: the saves are given up
+    assert!(!s.app.archive_may_close(&s.ctx));
+    click(&mut s, "closing-discard");
+    // the break: take `pending.clear()` out of `archive_give_up`
+    assert!(s.app.chat.archive.closing == Closing::No && s.app.chat.archive.pending.is_empty());
+    let _ = req;
     drop(held);
 }

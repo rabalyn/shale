@@ -75,7 +75,7 @@ fn own_029_an_answer_keep_given_while_the_look_waited_for_the_lock_counts() {
 #[test]
 fn own_029_a_result_of_another_state_or_another_vault_is_dropped_and_not_taken_in() {
     let mut s = setup("look-stale");
-    ask(&mut s);
+    // (no question of its own: only a stale result could make the total differ from 0, however busy the machine is)
     let now = key(&s);
     for stale in [(now.0, now.1 + 1, now.2), (now.0 + 1, now.1, now.2), (now.0, now.1, now.2 + 1)] {
         let found = vec![Question { note: PathBuf::from("Old.md"), anchor: "m-1".into(), blocks: vec!["x".into()], kept: false }];

@@ -220,11 +220,11 @@ pub enum CloseAnswer {
     CloseWithoutSaving,
 }
 
-/// "Shale closes when your chat is saved": the window of a close that waits for a save (CHAT-581), with the reason (what it waits for, or why a save failed), "Close without
+/// "A chat save is not finished": the window of a close that waits for a save (CHAT-581), with the reason (what it waits for, or why a save failed), "Close without
 /// saving" and "Stay".
 pub fn closing_window(ctx: &egui::Context, text: &str, rects: &mut Vec<(String, Rect)>) -> Option<CloseAnswer> {
     let mut answer = None;
-    egui::Window::new("Shale closes when your chat is saved").collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO).show(ctx, |ui| {
+    egui::Window::new("A chat save is not finished").collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO).show(ctx, |ui| {
         ui.set_max_width(420.0);
         ui.label(text);
         ui.horizontal(|ui| {

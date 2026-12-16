@@ -148,12 +148,8 @@ impl ShaleApp {
         }
         crate::chat::composer::ui::quit_dialog(ctx, &mut self.chat);
         if matches!(self.chat.quit, crate::chat::composer::hold::Quit::Leaving(_)) {
-            // the window closes when the client said that the messages are in its stored send queue, or at the latest at the deadline
-            if self.chat.may_close() && !self.archive_waits() {
-                ctx.send_viewport_cmd(eframe::egui::ViewportCommand::Close);
-            } else {
-                ctx.request_repaint_after(std::time::Duration::from_millis(100));
-            }
+            // the window closes when the client said that the messages are in its stored send queue, or at the latest at the deadline, and no chat save waits
+            self.archive_leaving_tick(ctx);
         }
         // the verification and recovery dialogs, and an incoming request of another device (CHAT-303)
         crate::chat::trust_ui::dialogs(ctx, &mut self.chat);

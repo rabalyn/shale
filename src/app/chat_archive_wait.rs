@@ -201,7 +201,7 @@ impl ShaleApp {
                 match a.failed.take() {
                     None => {
                         a.closing = Closing::No;
-                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                        self.archive_close(ctx);
                     }
                     Some(why) => a.closing = Closing::Failed(why),
                 }
@@ -228,7 +228,28 @@ impl ShaleApp {
         a.link_after_save = None;
         a.failed = None;
         a.closing = Closing::No;
-        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        self.archive_close(ctx);
+    }
+
+    /// Ask the window to close, unless messages that were sent with "Send now" are still being handed over: the branch of `Quit::Leaving` closes it when they are stored
+    /// (`archive_leaving_tick`), and a close before that would cut them off.
+    fn archive_close(&mut self, ctx: &egui::Context) {
+        if !matches!(self.chat.quit, crate::chat::composer::hold::Quit::Leaving(_)) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+    }
+
+    /// Every frame while messages were sent with "Send now" and the window is leaving (`Quit::Leaving`): a chat save that waits shows the window of the close once (it also catches
+    /// a failure), and the window closes when the messages are stored, no save waits and no window is open.
+    pub(crate) fn archive_leaving_tick(&mut self, ctx: &egui::Context) {
+        if self.archive_waits() && self.chat.archive.closing == Closing::No {
+            self.archive_may_close(ctx);
+        }
+        if self.chat.may_close() && !self.archive_waits() && self.chat.archive.closing == Closing::No {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        } else {
+            ctx.request_repaint_after(Duration::from_millis(100));
+        }
     }
 
     /// The end of the program (`on_exit`): nobody is asked and no window is left to wait with, so the saves that wait are written now, with the lock waited for for `wait`
@@ -241,11 +262,12 @@ impl ShaleApp {
         if list.is_empty() {
             return;
         }
+        // what ends here is told on stderr (the toasts are never seen at the end); no name of a file and no text of a message is printed
+        let told = self.toasts.len();
         let list = self.archive_prepare(list, Instant::now(), true);
-        let list = self.archive_checked(list);
-        let (ready, unready): (Vec<Pending>, Vec<Pending>) = list.into_iter().partition(|p| p.ready.is_some());
-        for p in &unready {
-            eprintln!("a chat save was not made, its messages were not here: {}", p.line());
+        let ready = self.archive_checked(list);
+        for (m, _) in self.toasts.iter().skip(told) {
+            eprintln!("a chat save was not made: {m}");
         }
         if ready.is_empty() {
             return;
@@ -258,7 +280,7 @@ impl ShaleApp {
             let Some(mut prepared) = ready else { continue };
             let made = if tree.is_some() { self.archive_save(&req, &mut prepared) } else { Err("the files of the vault were in use".to_string()) };
             let Err(why) = made else { continue };
-            match self.archive_rescue(&req, Some(&prepared)) {
+            match self.archive_rescue(&req, Some(&mut prepared)) {
                 Ok(path) => eprintln!("a chat save could not be made ({why}); its messages are in the recovery folder: {}", path.display()),
                 Err(e) => eprintln!("a chat save could not be made ({why}) and could not be rescued either: {e}"),
             }
@@ -267,8 +289,10 @@ impl ShaleApp {
 
     /// Put the messages of a request that is ready into the recovery folder, as the note a save would have made, and the files that are here beside it (DATA-011). Only
     /// when the account has given the consent. Returns where the note went.
-    pub(crate) fn archive_rescue(&self, req: &Request, ready: Option<&Prepared>) -> Result<PathBuf, String> {
+    pub(crate) fn archive_rescue(&self, req: &Request, ready: Option<&mut Prepared>) -> Result<PathBuf, String> {
         let prepared = ready.ok_or("its messages were not here yet")?;
+        // the messages as they are now, as a save would write them: one that was deleted or edited while the save waited is not rescued with its old text or its file (CHAT-581)
+        state::refresh_events(&mut prepared.events, &state::loaded_events(&self.chat, &req.chat));
         let entry = self.cfg.chat_accounts.iter().find(|e| e.id == req.chat.account).ok_or("the account is not here any more")?;
         if !consent::given(entry) {
             return Err("storing chats is not consented to".to_string());
@@ -282,8 +306,12 @@ impl ShaleApp {
         for e in &prepared.events {
             let Some(a) = save::attachment_of(e) else { continue };
             let Some(bytes) = prepared.files.get(&a.source) else { continue };
-            if let Err(e) = crate::recovery::rescue(root, &date, &beside.join(&a.name), bytes) {
-                eprintln!("the file {} of a chat save could not be rescued: {e}", a.name);
+            // a name from a server: one clean file name with the harmless suffix, and the mark of a download, as for a file in the vault (SEC-091)
+            match crate::recovery::rescue(root, &date, &beside.join(crate::opener::remote_file_name(&a.name)), bytes) {
+                Ok(path) => {
+                    let _ = crate::opener::mark_downloaded(&path, None);
+                }
+                Err(e) => eprintln!("a file of a chat save could not be rescued: {e}"),
             }
         }
         Ok(note)
@@ -293,9 +321,9 @@ impl ShaleApp {
     /// to the recovery folder, and each is told; then the archive forgets the vault. An answer to a question about deleted messages that was not done is told, too.
     pub(crate) fn archive_drop_vault(&mut self) {
         let list = std::mem::take(&mut self.chat.archive.pending);
-        for p in &list {
+        for mut p in list {
             let line = p.line();
-            let told = match self.archive_rescue(&p.req, p.ready.as_ref()) {
+            let told = match self.archive_rescue(&p.req, p.ready.as_mut()) {
                 Ok(path) => format!("{line}, but the vault was left. The messages are in the recovery folder: {}", path.display()),
                 Err(why) => format!("{line}, but the vault was left, so nothing was saved ({why})."),
             };
