@@ -93,6 +93,7 @@ mod core_services_tests;
 // a crash of the window: the report and the window that shows it (CRASH-001 to CRASH-008, CRASH-011); the files of the reports (`crash_report`) are base code
 mod crash;
 mod crash_report;
+// the mark of a run: how the next start finds out that the last one did not end properly (CRASH-009, CRASH-010)
 mod cursor_style;
 #[cfg(test)]
 mod cursor_ui_tests;
@@ -126,6 +127,7 @@ mod exe_paths;
 mod eyeballs;
 mod field_select;
 mod file_drag;
+mod run_mark;
 // the host of the extension API (EXT-001, ADR-0056): the app starts the add-ons that are enabled (EXT-086); what it does not
 // use yet is built for tests only, submodule by submodule (`extension/mod.rs`)
 mod extension;
@@ -745,6 +747,10 @@ fn main() -> eframe::Result {
             crash::tabs::ask_without_tabs();
         }
     }
+    // the mark of the run: only the normal window that holds the lock of the single instance writes and reads it (CRASH-009)
+    if run_mark::writes(report_crashes, instance::is_owner()) {
+        run_mark::start();
+    }
     let mut viewport = window(size);
     if screenshot.is_some() {
         // Don't steal focus from whatever the person is doing.
@@ -770,6 +776,10 @@ fn main() -> eframe::Result {
     let opts = app::Options { screenshot, vault, view, keys };
     let extras = Extras { result, events: events.map(|path| (path, events_content)), overlay_keys, record_limit, dev: dev.then_some(dev_content), replay };
     let ran = crash::guard(report_crashes, || open_window(options, opts, handover, extras));
+    // a run that ended without a crash: in good order, or with a window that could not open and said why; a crash keeps its mark, and its report explains it (CRASH-010)
+    if matches!(ran, crash::Guarded::Done(_)) {
+        run_mark::end();
+    }
     // the instance lock goes before the program ends with a message; the hand-over socket went with the app
     drop(_instance_lock);
     let failure = match ran {

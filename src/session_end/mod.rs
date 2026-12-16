@@ -77,6 +77,10 @@ impl State {
 
     /// The system asks the program to end: the flag is set and the window is woken, so that its `logic` runs (a minimised window gets no frame).
     pub fn request(&self) {
+        // a logout or a shutdown is never a crash: the system may end this process while it saves, so the mark of the run goes now (CRASH-010)
+        if std::ptr::eq(self, &PROCESS) {
+            crate::run_mark::settle();
+        }
         let _ = self.asked.set(Instant::now());
         self.requested.store(true, Ordering::SeqCst);
         crate::jobs::wake_window();

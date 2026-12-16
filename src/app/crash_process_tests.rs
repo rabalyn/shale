@@ -38,6 +38,7 @@ fn child() {
         "caught" => child_caught(),
         "stale" => child_stale(),
         "end_now" => child_end_now(),
+        "mark_killed" | "mark_ends" | "mark_session_end" => child_mark(&dir, &case),
         "double_unbordered" => child_double(),
         #[cfg(target_os = "linux")]
         "display_gone" => child_display_gone(),
@@ -155,7 +156,8 @@ fn child_caught() {
     let Guarded::Done(value) = crate::crash::guard(true, || 7u8) else { panic!("nothing ended the run") };
     assert_eq!(value, 7);
     say("done");
-    std::process::exit(0);
+    // (no `exit`: its exit handler removes the folder of the test home, with the reports the parent looks at)
+    crate::crash::end_now(0)
 }
 
 /// The line of the caller.
@@ -168,6 +170,29 @@ fn here() -> u32 {
 #[track_caller]
 fn boom(message: &str) -> u8 {
     panic!("{message}")
+}
+
+/// The mark of a run (CRASH-009, CRASH-010) in a folder of the parent's: the run writes it, and then it is killed, ends in good order, or hears the end of the session.
+fn child_mark(dir: &Path, case: &str) {
+    let folder = dir.join("run-mark");
+    let started = match case {
+        "mark_killed" => 111,
+        "mark_ends" => 222,
+        _ => 333,
+    };
+    let held = crate::run_mark::start_in(&folder, &crate::run_mark::boot::current(), started, "0.9.0", &[]).expect("the mark is written");
+    crate::run_mark::hold(held);
+    say(&format!("ready\t\t\t\t\t{}", folder.display()));
+    match case {
+        "mark_killed" => loop {
+            // (the parent kills this process)
+            std::thread::park();
+        },
+        "mark_ends" => crate::run_mark::end(),
+        _ => crate::session_end::process().request(),
+    }
+    say("done");
+    crate::crash::end_now(0)
 }
 
 /// An exit handler of the C library, which `std::process::exit` would run.
@@ -213,7 +238,8 @@ fn child_display_gone() {
     let went_on = std::panic::catch_unwind(|| crate::crash::border(|| boom("the display is gone")));
     assert!(went_on.is_err(), "the panic goes on to the X11 watch");
     say("done");
-    std::process::exit(0);
+    // (no `exit`: its exit handler removes the folder of the test home, with the reports the parent looks at)
+    crate::crash::end_now(0)
 }
 
 /// A panic while the program is already unwinding outside every border: the process ends at once.
@@ -469,4 +495,57 @@ fn crash_001_the_end_of_a_crash_runs_no_exit_handler_and_leaves_the_last_words_o
     assert!(!ran.rest.iter().any(|l| l.contains("the exit handler ran")), "the handler of the C library did not run: {:?}", ran.rest);
     let last = ran.stderr.lines().rev().find(|l| !l.trim().is_empty());
     assert_eq!(last, Some("last words"), "what was written to stderr before the end is there, and nothing came after it: {}", ran.stderr);
+}
+
+/// Run a child that writes the mark in `dir`, wait until it says it is ready, and give back what it said of the folder.
+fn mark_child(case: &str, dir: &Path) -> (Kid, PathBuf) {
+    let (kid, _stdin, rx) = start(case, dir);
+    let line = line_with(&rx, "ready");
+    let folder = PathBuf::from(line.split('\t').nth(5).unwrap());
+    if case != "mark_killed" {
+        line_with(&rx, "done");
+    }
+    (kid, folder)
+}
+
+// spec: CRASH-009, CRASH-010
+#[test]
+fn crash_009_a_run_that_was_killed_is_said_once_at_the_next_start_and_a_run_that_ends_in_good_order_says_nothing() {
+    use crate::run_mark::{self, Read};
+    let dir = test_dir::TestDir::new("crash-process-mark");
+    if run_mark::boot::current().is_empty() {
+        // a system that does not tell the start of the computer says nothing, by rule (CRASH-010)
+        return;
+    }
+    // the first run is killed: its mark is still there
+    let (killed, folder) = mark_child("mark_killed", &dir);
+    let mark = folder.join("run-mark.json");
+    assert!(matches!(run_mark::read(&mark), Read::Mark(m) if m.started == 111), "the mark is written");
+    drop(killed);
+    assert!(mark.exists(), "a kill takes nothing away");
+    // the next start, which ends in good order, finds it, says so, and takes its own mark away at its end
+    let (next, _) = mark_child("mark_ends", &dir);
+    assert_eq!(run_mark::notice(&folder).map(|m| m.started), Some(111), "the notice is about the run that was killed");
+    assert!(!mark.exists(), "a run that ended in good order leaves no mark");
+    drop(next);
+    // the person closes the notice; the runs after it say nothing, whoever ended in good order
+    run_mark::dismiss_notice(&folder);
+    let (after, _) = mark_child("mark_ends", &dir);
+    assert_eq!(run_mark::notice(&folder), None, "said once");
+    assert!(!mark.exists());
+    drop(after);
+}
+
+// spec: CRASH-010
+#[test]
+fn crash_010_a_run_that_hears_the_end_of_the_session_takes_its_mark_away_at_once() {
+    use crate::run_mark;
+    let dir = test_dir::TestDir::new("crash-process-mark-session");
+    let (kid, folder) = mark_child("mark_session_end", &dir);
+    assert!(!folder.join("run-mark.json").exists(), "a logout or a shutdown is never a crash: the mark went when the end was heard");
+    drop(kid);
+    // so the next start says nothing
+    let (next, _) = mark_child("mark_ends", &dir);
+    assert_eq!(run_mark::notice(&folder), None);
+    drop(next);
 }

@@ -802,3 +802,4 @@ crash-old-running = The old Shale has not ended. It crashed but still holds your
 crash-old-running-pid = The old Shale is the process { $pid }.
 crash-try-again = Try again
 crash-quit = Quit
+crash-unclean = Shale did not end properly last time. No reason is known: the system may have ended it, for example because memory ran out.

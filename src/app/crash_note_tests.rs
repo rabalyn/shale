@@ -117,3 +117,31 @@ fn crash_006_the_notice_of_a_crash_and_the_notice_of_the_recovery_folder_do_not_
     assert_eq!(links.len(), 2, "each has its own Dismiss");
     assert!(!links[0].intersects(links[1]));
 }
+
+// spec: CRASH-009
+#[test]
+fn crash_009_the_notice_that_the_last_run_did_not_end_stays_until_it_is_closed_and_stands_with_the_others() {
+    let mut w = W::new("crash-unclean");
+    // the notice file that a start leaves when the old mark is of the same run of the computer and no report explains it
+    let folder = crate::run_mark::dir();
+    crate::run_mark::start_in(&folder, "id:the-test-boot", 1, "0.9.0", &[]).unwrap();
+    crate::run_mark::start_in(&folder, "id:the-test-boot", 2, "0.9.0", &[]).unwrap();
+    assert!(crate::run_mark::notice(&folder).is_some());
+    w.app.unclean_notice = true;
+    w.app.recovery.notice = vec![folder.join("recovered")];
+    let text = "Shale did not end properly last time. No reason is known: the system may have ended it, for example because memory ran out.";
+    assert!(!w.hl.labels(&mut w.app, text).is_empty(), "the notice is drawn");
+    w.hl.frames(&mut w.app, 3);
+    let area = |name: &str| w.hl.ctx().memory(|m| m.area_rect(crate::notice_stack::area_id(name))).unwrap_or_else(|| panic!("the notice {name} is drawn"));
+    assert!(!area("unclean").intersects(area("recovery")), "it does not cover the notice of the recovery folder");
+    // it stays over the frames, and goes when it is closed, for good
+    assert_eq!(w.hl.labels(&mut w.app, "Dismiss").len(), 2, "each notice has its own");
+    w.app.recovery.notice.clear();
+    w.hl.frames(&mut w.app, 2);
+    let dismiss = w.hl.find_label(&mut w.app, "Dismiss");
+    w.hl.click(&mut w.app, dismiss.center(), PointerButton::Primary);
+    assert!(!w.app.unclean_notice);
+    assert!(w.hl.labels(&mut w.app, text).is_empty());
+    assert_eq!(crate::run_mark::notice(&folder), None, "it does not come back at the next start");
+    std::fs::remove_file(folder.join("run-mark.json")).ok();
+}

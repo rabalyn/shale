@@ -126,6 +126,11 @@ pub fn is_report_in(dir: &Path, file: &Path) -> bool {
     }
 }
 
+/// The starts of the runs that have a report in `dir` (the `started` of each report that can be read): a run that did not end and has a report is explained by it.
+pub fn started_times(dir: &Path) -> Vec<u64> {
+    list(dir).iter().filter_map(|file| load(dir, file).ok()).map(|r| r.started).collect()
+}
+
 /// The times of the report before `current` (the newest one with an earlier name), for the rule of a repeat (CRASH-008).
 pub fn previous_times(dir: &Path, current: &Path) -> Option<Times> {
     let name = current.file_name()?.to_os_string();

@@ -58,6 +58,22 @@ impl ShaleApp {
         }
     }
 
+    /// The notice that the last run did not end properly, without a reason (CRASH-009): it stays until it is closed, and does not come back.
+    pub(crate) fn paint_unclean_notice(&mut self, ui: &mut egui::Ui) {
+        if !self.unclean_notice {
+            return;
+        }
+        let mut dismissed = false;
+        crate::notice_stack::notice(&ui.ctx().clone(), "unclean", crate::notice_stack::Look::Error, |ui| {
+            ui.label(egui::RichText::new(tr("crash-unclean")).color(theme::palette().text));
+            dismissed = ui.link(tr("crash-notice-dismiss")).clicked();
+        });
+        if dismissed {
+            crate::run_mark::dismiss_notice(&crate::run_mark::dir());
+            self.unclean_notice = false;
+        }
+    }
+
     /// "Start without the open tabs" (CRASH-008): true when the vault `root`, the first one this start opens, is to open no tab. The old list is first written completely to
     /// a file of its own; when that fails the tabs are restored as usual and the person is told.
     pub(crate) fn drop_tabs_for_crash(&mut self, root: &Path) -> bool {

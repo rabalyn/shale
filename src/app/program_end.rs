@@ -209,6 +209,8 @@ impl ShaleApp {
     /// be missing without a loss and only with the time that is left: the history snapshot and the restart of an update (a closed window only), the kept GnuPG home.
     /// The end of a session makes no history snapshot: it runs git, which may be gone or slow, and nothing bounds it (DATA-028).
     fn end_extras(&mut self, how: Leave, budget: &Budget) {
+        // everything is saved: this run ends in good order, also when the restart of an update starts the new program below, which must not find the mark (CRASH-010)
+        crate::run_mark::end();
         self.step("the wait for the chat queue", |a| a.wait_for_chat_queue(budget));
         if budget.spent() {
             eprintln!("shale: no time is left at the end of the session: the GnuPG home is left");

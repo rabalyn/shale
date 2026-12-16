@@ -997,6 +997,8 @@ pub struct ShaleApp {
     pub recovery: crate::recovery::RecoveryState,
     /// the report of a crash whose window could not be shown, until the person dismisses the notice (CRASH-006)
     pub(crate) crash_notice: Option<PathBuf>,
+    /// the last run did not end properly and no crash report explains it: the notice stays until the person closes it (CRASH-009)
+    pub(crate) unclean_notice: bool,
     /// The preview of the link under vim's cursor and the web pages it read (EDIT-033).
     pub link_preview: crate::link_preview::LinkPreview,
 }
@@ -1466,6 +1468,7 @@ impl ShaleApp {
             },
             recovery: crate::recovery::RecoveryState { root: recovery_root, notice: vec![] },
             crash_notice: None,
+            unclean_notice: false,
             link_preview: Default::default(),
             usage: crate::data_usage::DataUsage::new(places),
             outside_copy: None,
@@ -1507,6 +1510,7 @@ impl ShaleApp {
         app.recovery.notice = crate::recovery::unseen(&app.recovery.root);
         if persist {
             app.crash_notice = crate::crash_report::unseen(&crate::crash_report::default_dir()).pop();
+            app.unclean_notice = crate::instance::is_owner() && crate::run_mark::notice(&crate::run_mark::dir()).is_some();
         }
         if let Some(p) = cfg_problem {
             app.toast(p);
@@ -4825,6 +4829,7 @@ impl ShaleApp {
         self.paint_toasts(ui);
         self.paint_recovery_notice(ui);
         self.paint_crash_notice(ui);
+        self.paint_unclean_notice(ui);
         self.paint_kept_post_notice(ui.ctx());
         self.paint_update_notice(ui);
         self.observers_end(ui.ctx());
