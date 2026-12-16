@@ -1427,7 +1427,13 @@ In a narrow sidebar the header wraps: the month name on its own line, the button
   and Bcc complete from the addresses in your people notes and in the mail you already have (↑ ↓,
   Tab or a click); the subject, the text and the attachments are below. Attach a file by its path,
   a file of the vault (also from the media folder) or a **note** (its markdown, as a `.md`
-  attachment). An answer quotes the mail with "On <date>, <name> wrote:" and `> `, sets
+  attachment). A `.md` file from disk (**Choose files…** or a typed path) that holds comments or versions of your own asks first
+  what to attach: the note without them or the whole note, with the parts shown and one click to decide; the mail cannot be sent
+  until it is decided (MAIL-253, #1491).
+
+  ![The question before a note from disk with a comment and a version of your own is attached](userguide/z_media/screenshots/mail-attach-private.webp)
+
+  An answer quotes the mail with "On <date>, <name> wrote:" and `> `, sets
   `In-Reply-To` and `References` (the whole chain), and a forward brings the attachments along.
   Your signature goes below. **Ctrl+Enter** sends, **Esc** closes.
 - **Set up sending** in the account settings, "Sending (SMTP)": server, TLS (465) or STARTTLS (587),
@@ -1450,6 +1456,22 @@ In a narrow sidebar the header wraps: the month name on its own line, the button
 
   ![An outbox mail that was not sent](userguide/z_media/screenshots/outbox-failed.webp)
   ![An outbox mail that may have been sent](userguide/z_media/screenshots/outbox-unsure.webp)
+
+- **Drafts and mails that cannot be read** (#1516): a line above the Drafts and Outbox lists, in the warning colour, says
+  how many cannot be read, where their files (or the folder that cannot be read) are, and for the Outbox that
+  the mail may have been sent already (look in Sent first). It is there also when the list is otherwise empty, the
+  counts beside Drafts and Outbox include them, and it goes at the next refresh when the files are readable or gone. Nothing in it
+  deletes, moves, repairs or sends. An account that is not in the settings with only such entries is shown under
+  "Not in the settings", and removing an account counts them in its question.
+
+- **An account that is not in the settings** (edited out, damaged, rolled back, synced) keeps its drafts and
+  outbox on disk. They are shown below the accounts as **Not in the settings: …** with the same Drafts and
+  Outbox. A queued mail of that account is never sent by itself, whatever the time away: it is marked as not
+  sent with the reason, also when the account comes back, and only **Retry** sends it. Retry and Send again
+  are off while the account is missing (an account added again in the settings is a new one; to send now, **Edit** the
+  mail and pick another account in From); open, edit, copy and discard work. A new account never takes the
+  id of an old one that still has drafts or an outbox. Removing an account that has drafts or unsent mails asks first and
+  counts them; they stay and nothing is sent from them.
 
 - **Questions before sending**: with no subject, with no text, and when the text says "attached" /
   "attachment" / "angehängt" / "anbei" / "Anhang" but nothing is attached. Bcc recipients get the mail

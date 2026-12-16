@@ -36,6 +36,17 @@ pub struct Att {
     pub data: Arc<Vec<u8>>,
     /// The name of the file that holds the bytes beside a saved draft or mail (set by the outbox).
     pub file: String,
+    /// What the person chose when a note from disk held comments or versions of their own (MAIL-253, #1491); `None` for every other way in. Saved with the draft.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub choice: Option<PrivateChoice>,
+}
+
+/// What was chosen for a note from disk that holds comments or the person's own versions (MAIL-253, #1491): the copy without them (and how many
+/// of each it left out), or the whole note.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PrivateChoice {
+    Stripped { comments: usize, versions: usize },
+    Whole,
 }
 
 /// A mail as the person is writing it.
@@ -979,5 +990,21 @@ mod tests {
         let plain = Draft { subject: "Re: x".into(), body: "thanks".into(), ..Draft::default() };
         assert!(!confirmations(&plain).contains(&Confirm::QuotesEncryptedInPlain));
         assert!(Confirm::QuotesEncryptedInPlain.question().contains("not encrypted"));
+    }
+
+    // spec: MAIL-253, #1491
+    // Take out `#[serde(default, …)]` on `Att::choice`: the draft JSON of before (no `choice`) no longer opens; take out `skip_serializing_if`: a draft with no choice gets a `choice` key.
+    #[test]
+    fn mail_253_a_draft_saved_before_opens_with_no_choice_and_a_choice_is_saved_and_comes_back() {
+        let old = r#"{"id":"d","attachments":[{"name":"Plan.md","mime":"text/markdown","file":"0-3-Plan.md"}]}"#;
+        let d: Draft = serde_json::from_str(old).unwrap();
+        assert_eq!(d.attachments[0].choice, None);
+        assert!(!serde_json::to_string(&d).unwrap().contains("choice"), "no choice, no key");
+        for choice in [PrivateChoice::Whole, PrivateChoice::Stripped { comments: 2, versions: 1 }] {
+            let mut with = d.clone();
+            with.attachments[0].choice = Some(choice);
+            let back: Draft = serde_json::from_str(&serde_json::to_string(&with).unwrap()).unwrap();
+            assert_eq!(back.attachments[0].choice, Some(choice));
+        }
     }
 }
