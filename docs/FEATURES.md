@@ -2514,7 +2514,7 @@ installer and `tlmgr` connect to the mirror only (SEC-060).
   `email`, `event`, `post` or `person`, is not committed or pushed and is listed with the reason; **Exclude them** adds a rule,
   **Push anyway (I checked)** lets it through and is remembered per file until the file changes (`.shale/push-checked.json`).
   Files that git tracks already but a rule ignores now are listed; **Stop tracking these files…** (`git rm --cached`) says that
-  they stay in the remote's history. On GitHub, GitLab, Codeberg and other services with public repositories a stronger warning
+  they stay in the remote's history, and afterwards says what git reports: when git still tracks some of them, how many and the first name (SYNC-144). On GitHub, GitLab, Codeberg and other services with public repositories a stronger warning
   says that Shale cannot tell from the address whether the repository is public.
 
   ![Settings → Sync: what is not synced](userguide/z_media/screenshots/settings-ignore.webp)
@@ -2563,6 +2563,15 @@ installer and `tlmgr` connect to the mirror only (SEC-060).
   time. A `.git` Shale made itself, the user guide and the demo vault do not ask. The answer is remembered in Shale's
   data folder for that very `.git`, never inside the vault. Shale runs no hook, file system monitor or signing program
   of any repository. Publishing asks once before it sends to an address of the vault's settings (SEC-030).
+- **Two notes whose names this computer takes as one** (SYNC-142, SYNC-143, #1415). `Note.md` and `note.md`, or one name written with
+  an accented letter in two ways, are two notes in the repository and on Linux, but one file on Windows and macOS. Git is told, on every
+  call, what the disk of the vault does with such names (`core.ignorecase`), whatever the repository's own setting says. A sync that
+  would bring the second name to a disk that takes it as the first stops before anything is changed, names both notes and says what to
+  do (rename one of them on a device that can hold both, so that the names differ in more than case or accent form, then sync again);
+  the other notes are committed first and nothing is pushed. When a repository already holds such a pair, the names are left out of every
+  commit (sync, file history, move of the source folders, Git LFS conversion), so the one file is never committed under both names and no
+  deletion is pushed that nobody made; once the other device has renamed one of them, the next sync takes the rename in, keeps the text of
+  the one file as a conflict copy first when it differs from what the repository holds, and writes the note back.
 - **Media in Git LFS.** Audio, video, PDF and picture files are large, so they do not belong in the git history
   (#930: PDFs and pictures (pdf, png, jpg, jpeg, webp, gif, bmp) go to LFS too, small ones as well; SVG stays plain git;
   pictures and PDFs already committed as plain files stay so until they change, SYNC-096, SYNC-097; the block of a vault
@@ -2643,7 +2652,7 @@ installer and `tlmgr` connect to the mirror only (SEC-060).
 - **Go back.** **Restore** snapshots the text you have, then puts the old text in the note as one new change (one
   undo step in an open note; an atomic save otherwise) and snapshots that with the version it came from;
   history is never reset or rewritten. Settings → Sync and the panel have **Restore a deleted note…**: notes deleted or moved
-  to the trash, newest first, written back at their path or at `Name (restored).md`. A rename or move and moving to the trash
+  to the trash, newest first, written back at their path or at `Name (restored).md` (a file name that is not valid text on Linux keeps its bytes, SYNC-144). A rename or move and moving to the trash
   make their own snapshots, so the history stays connected.
 - **Settings** (Settings → Sync, **File history**): on by default for every vault (`history.enabled`),
   `history.coalesce_minutes` (10), `history.idle_seconds` (60) and `history.show_panel` (the margin column). Without a usable git, history is off and

@@ -9,7 +9,7 @@ use crate::git::{self, guard};
 use crate::theme;
 use crate::vault::rel_to_string;
 use eframe::egui::{self, Ui};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Looking at files with git (a preview, the tracked and ignored files, `git rm --cached`) as a task (JOB-003).
 pub(crate) const GIT_IGNORE: Key = Key::new("git-ignore");
@@ -17,7 +17,7 @@ pub(crate) const GIT_IGNORE: Key = Key::new("git-ignore");
 /// What a finished job brings.
 pub(crate) enum Done {
     Preview(Result<Preview, String>),
-    Tracked(Result<Vec<String>, String>),
+    Tracked(Result<Vec<PathBuf>, String>),
     Untracked(Result<usize, String>),
 }
 
@@ -33,7 +33,7 @@ pub struct IgnoreState {
     message: Option<(String, bool)>,
     preview: Option<Result<Preview, String>>,
     /// The files that are tracked and ignored; None: not looked up yet.
-    tracked: Option<Vec<String>>,
+    tracked: Option<Vec<PathBuf>>,
     confirm_untrack: bool,
     job: Option<busy::Job<Done>>,
 }
@@ -111,7 +111,11 @@ impl ShaleApp {
                 self.sync.ignore.tracked = None;
                 self.sync.ignore.message = Some((format!("{n} file(s) are not tracked any more; the next sync commits that. They stay in this vault, and in the history on the remote."), true));
             }
-            Ok(Done::Untracked(Err(e))) => self.sync.ignore.message = Some((e, false)),
+            // some files may have stopped being tracked before the others did not: the list is read again, so that it shows what git says now (#1484)
+            Ok(Done::Untracked(Err(e))) => {
+                self.sync.ignore.tracked = None;
+                self.sync.ignore.message = Some((e, false));
+            }
             Err(e) => self.sync.ignore.message = Some((e, false)),
         }
     }
@@ -345,7 +349,7 @@ impl ShaleApp {
         theme::paragraph(ui, format!("{} file(s) match a rule but git tracks them, so the rule does nothing for them: they stay in the history and are synced.", files.len()));
         egui::ScrollArea::vertical().id_salt("ignore-tracked").max_height(120.0).show(ui, |ui| {
             for f in files.iter().take(200) {
-                ui.label(egui::RichText::new(f).size(12.0));
+                ui.label(egui::RichText::new(git::names::show(f)).size(12.0));
             }
         });
         if self.sync.ignore.confirm_untrack {
@@ -393,7 +397,7 @@ impl ShaleApp {
                 Act::Untrack => {
                     self.sync.ignore.confirm_untrack = false;
                     let files = self.sync.ignore.tracked.clone().unwrap_or_default();
-                    self.ignore_job("Stopping git tracking the files…", move |git, root| Done::Untracked(ignore::stop_tracking(git, root, &files).map(|()| files.len())));
+                    self.ignore_job("Stopping git tracking the files…", move |git, root| Done::Untracked(ignore::stop_tracking(git, root, &files)));
                 }
                 Act::RawOpen => self.sync.ignore.raw = Some(ignore::read_raw(root).unwrap_or_default()),
                 Act::RawCancel => self.sync.ignore.raw = None,

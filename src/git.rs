@@ -120,6 +120,8 @@ impl Git {
             None => {}
         }
         c.args(hardening(args.first().is_some_and(|a| *a == "lfs") && args.get(1).is_some_and(|a| *a == "install"), &pins));
+        // SYNC-142: git is told what the disk of the vault does with names that differ only in case, whatever the repository's own configuration says
+        c.args(same_name::core_ignorecase(dir));
         c.arg("-C").arg(dir);
         // hidden git-lfs (tests): `git lfs …` becomes an unknown git command, which fails everywhere
         #[cfg(test)]
@@ -744,6 +746,8 @@ pub fn commit_move(git: &Git, vault: &Path, opts: &Options, paths: &[PathBuf]) -
     ensure_idle(git, vault)?;
     let ident = identity(git, vault)?;
     settle_hidden_names(vault, &|rel| tracks_below(git, vault, rel))?;
+    // SYNC-143: the names of a pair that this disk takes as one are never committed (the one file would be committed under both)
+    let pair_names = same_name::head_pair_names(git, vault)?;
     let all_specs = |keep: &dyn Fn(&Path) -> bool| -> Vec<OsString> {
         paths.iter().filter(|p| !p.as_os_str().is_empty() && !p.starts_with(".shale") && !p.components().any(|c| shale_fsio::is_hidden_name(&c.as_os_str().to_string_lossy())) && keep(p)).map(|p| names::literal(p)).collect()
     };
@@ -766,7 +770,7 @@ pub fn commit_move(git: &Git, vault: &Path, opts: &Options, paths: &[PathBuf]) -
     diff.extend(specs.iter().cloned());
     let diff: Vec<&OsStr> = diff.iter().map(OsString::as_os_str).collect();
     let staged = git.ok(vault, &diff)?;
-    let staged_specs: Vec<OsString> = names::paths(&staged.stdout)?.iter().map(|p| names::literal(p)).collect();
+    let staged_specs: Vec<OsString> = names::paths(&staged.stdout)?.iter().filter(|p| !pair_names.contains(p)).map(|p| names::literal(p)).collect();
     if staged_specs.is_empty() {
         return Ok(None);
     }
@@ -799,23 +803,40 @@ pub fn conflict_name(path: &Path, stamp: &str, taken: impl Fn(&Path) -> bool) ->
     numbered_name(path, &format!("conflict {stamp}"), taken)
 }
 
-/// `dir/Name (label).md`, then `Name (label 2).md` while the name is taken.
+/// `dir/Name (label).md`, then `Name (label 2).md` while the name is taken. The name is read as text, so a name that is not UTF-8 shows U+FFFD in the copy
+/// (the conflict copies of SYNC-140 keep exactly that). [`numbered_name_exact`] keeps the bytes.
 pub(crate) fn numbered_name(path: &Path, label: &str, taken: impl Fn(&Path) -> bool) -> PathBuf {
-    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let (stem, ext) = if name.to_ascii_lowercase().ends_with(".excalidraw.md") {
-        let i = name.len() - ".excalidraw.md".len();
-        (name[..i].to_string(), name[i..].to_string())
+    numbered(path, label, taken, false)
+}
+
+/// [`numbered_name`] that keeps the bytes of the name: a copy of `caf\xe9.md` is `caf\xe9 (label).md`, never a name with U+FFFD that the original did not
+/// have (a restored note, #1484, SYNC-144). The folder is the path's own in both.
+pub(crate) fn numbered_name_exact(path: &Path, label: &str, taken: impl Fn(&Path) -> bool) -> PathBuf {
+    numbered(path, label, taken, true)
+}
+
+fn numbered(path: &Path, label: &str, taken: impl Fn(&Path) -> bool, exact: bool) -> PathBuf {
+    let name: Vec<u8> = match path.file_name() {
+        Some(n) if exact => names::raw_bytes(Path::new(n)),
+        Some(n) => n.to_string_lossy().into_owned().into_bytes(),
+        None => vec![],
+    };
+    let (stem, ext) = if name.to_ascii_lowercase().ends_with(b".excalidraw.md") {
+        name.split_at(name.len() - ".excalidraw.md".len())
     } else {
-        match name.rfind('.') {
-            Some(i) if i > 0 => (name[..i].to_string(), name[i..].to_string()),
-            _ => (name.clone(), String::new()),
+        match name.iter().rposition(|b| *b == b'.') {
+            Some(i) if i > 0 => name.split_at(i),
+            _ => name.split_at(name.len()),
         }
     };
     let dir = path.parent().unwrap_or(Path::new(""));
     let mut n = 1;
     loop {
         let num = if n == 1 { String::new() } else { format!(" {n}") };
-        let p = dir.join(format!("{stem} ({label}{num}){ext}"));
+        let mut bytes = stem.to_vec();
+        bytes.extend(format!(" ({label}{num})").bytes());
+        bytes.extend_from_slice(ext);
+        let p = dir.join(names::os_string(bytes));
         if !taken(&p) {
             return p;
         }
@@ -872,6 +893,7 @@ pub mod lfs;
 pub mod managed;
 pub mod names;
 pub mod purge;
+pub mod same_name;
 pub mod scan;
 pub mod sources;
 pub mod status;
@@ -933,6 +955,10 @@ mod install_ui_tests;
 mod known_tests;
 #[cfg(test)]
 mod managed_tests;
+#[cfg(all(test, target_os = "linux"))]
+mod non_utf8_tests;
+#[cfg(test)]
+mod same_name_tests;
 #[cfg(test)]
 mod scan_tests;
 #[cfg(test)]
