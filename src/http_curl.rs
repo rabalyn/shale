@@ -559,7 +559,7 @@ pub(crate) fn request_hop(hop: &http_redirect::Hop, headers: &[&str], acct: &Acc
                 }
             }
             return Err(local_network_hint(code, hint_target(&origin, pin.target, crate::sandbox::curl::proxy_for(&|n| std::env::var(n).ok(), origin.scheme == "https", &origin.host)), cfg!(target_os = "macos"))
-                .unwrap_or_else(|| curl_failure(code, max_bytes)));
+                .unwrap_or_else(|| with_store_hint(code, curl_failure(code, max_bytes))));
         }
         None => return Err("curl was stopped before it got an answer".into()),
     }
@@ -793,6 +793,7 @@ fn curl_failure(code: i32, max_bytes: u64) -> String {
         28 => "the server took too long to answer".into(),
         35 => "the secure connection could not be set up — the server closed it, or does not speak TLS at this address; trying again may help (curl error 35)".into(),
         60 => "the secure connection failed — the server's certificate is not trusted or does not match the address (curl error 60)".into(),
+        77 => "the secure connection failed — curl could not read the file with the trusted certificates (curl error 77)".into(),
         47 => "the server sent the request on too many times (a redirect loop) — check the address".into(),
         52 => LOST_52.into(),
         55 => LOST_55.into(),
@@ -802,6 +803,16 @@ fn curl_failure(code: i32, max_bytes: u64) -> String {
         // curl's own: the broker's line in the connection log names the reason
         97 => "the connection was not let through or the server could not be reached — Settings → Data → Connections says why".into(),
         c => format!("the connection to the server failed (curl error {c})"),
+    }
+}
+
+/// `text`, the words of [`curl_failure`], with the hint of SEC-101 when the certificate check failed (curl exit 60 or 77) and this
+/// system has none of the known certificate stores and nothing names one: the places that were looked at and `SSL_CERT_FILE`. The same
+/// function as the message of a git sync (`sandbox::policies::etc::certificate_hint`).
+fn with_store_hint(code: i32, text: String) -> String {
+    match matches!(code, 60 | 77).then(crate::sandbox::policies::etc::certificate_hint).flatten() {
+        Some(hint) => format!("{text}. {hint}"),
+        None => text,
     }
 }
 
@@ -933,6 +944,26 @@ pub(crate) mod tests {
         assert!(!curl_failure(35, 1000).contains("certificate"), "a cut-off handshake is not a certificate problem");
         assert!(!curl_failure(60, 1000).contains("trying again"));
         assert!(curl_failure(63, 20_000_000).contains("20 MB"));
+        assert!(curl_failure(77, 1000).contains("(curl error 77)") && curl_failure(77, 1000).contains("trusted certificates"));
+    }
+
+    // spec: SEC-101
+    #[test]
+    fn sec_101_only_a_failed_certificate_check_gets_the_hint_about_the_missing_store() {
+        for code in [1, 6, 7, 28, 35, 52, 97] {
+            let text = curl_failure(code, 1000);
+            assert_eq!(with_store_hint(code, text.clone()), text, "curl {code} has nothing to do with a certificate store");
+        }
+        // on a system that has a store (or names one) the words stay as they are; on one that has none the hint follows them
+        for code in [60, 77] {
+            let text = curl_failure(code, 1000);
+            let told = with_store_hint(code, text.clone());
+            assert!(told.starts_with(&text), "{told}");
+            match crate::sandbox::policies::etc::certificate_hint() {
+                Some(hint) => assert_eq!(told, format!("{text}. {hint}")),
+                None => assert_eq!(told, text),
+            }
+        }
     }
 
     // spec: SEC-068

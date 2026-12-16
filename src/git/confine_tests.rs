@@ -100,6 +100,33 @@ fn sec_071_an_lfs_transfer_keeps_the_policy_of_the_remote_with_its_network_and_t
     }
 }
 
+// spec: SEC-101
+#[test]
+fn sec_101_only_the_lfs_transfer_of_a_call_gets_the_files_of_the_name_lookup() {
+    let _plain = crate::sandbox::policies::etc::without_scan();
+    let home = test_dir::TestDir::new("confine-etc-home");
+    let mut git = Git::default();
+    for name in ["HOME", "USERPROFILE"] {
+        git.env.push((OsString::from(name), home.as_os_str().to_os_string()));
+    }
+    // never the machine's own gitconfig, whose includes would name more
+    git.env.push((OsString::from("GIT_CONFIG_SYSTEM"), OsString::from("/dev/null")));
+    let etc = crate::sandbox::policies::etc::root(cfg!(target_os = "macos"));
+    let reads = |args: &[&str], file: &str| {
+        let args: Vec<&OsStr> = args.iter().map(OsStr::new).collect();
+        plan(&git, Path::new("/work/vault"), &args).policy.read.contains(&etc.join(file))
+    };
+    for file in ["resolv.conf", "hosts", "nsswitch.conf"] {
+        assert!(reads(&["lfs", "push", "https://git.example.org/a.git", "main"], file), "an LFS transfer over https reads {file}");
+        assert!(reads(&["lfs", "fetch", "ssh://git@git.example.org/a.git"], file), "an LFS transfer over ssh reads {file}");
+        assert!(!reads(&["fetch", "https://git.example.org/a.git"], file), "a fetch reads no {file}");
+        assert!(!reads(&["status"], file), "a local call reads no {file}");
+    }
+    assert!(reads(&["lfs", "fetch", "ssh://git@git.example.org/a.git"], "ssl/certs"), "the LFS transfer over ssh talks https");
+    assert!(!reads(&["fetch", "ssh://git@git.example.org/a.git"], "ssl/certs"), "git over ssh has no certificate store");
+    assert!(reads(&["fetch", "https://git.example.org/a.git"], "ssl/certs") && !reads(&["status"], "ssl/certs"), "https has one, a local call has not");
+}
+
 // spec: SEC-071
 #[cfg(unix)]
 #[test]

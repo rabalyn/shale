@@ -143,7 +143,13 @@ fn lookup_plan(git: &Git, dir: &Path, args: &[&OsStr], process_env: impl Fn(&str
     let git_dir = w.git_dir.as_ref().map_or_else(|| dir.join(".git"), absolute);
     let config = crate::fsutil::read_to_string(git_dir.join("config")).unwrap_or_default();
     let server = remote_url(&w.words, &config).and_then(|u| rules::Server::of_url(&u, dir));
-    Plan { policy: rules::remote(&run, &target(&w.words, &config, dir)), server, lfs_transfer: w.words.first().is_some_and(|f| f == "lfs") }
+    let lfs_transfer = w.words.first().is_some_and(|f| f == "lfs");
+    let mut policy = rules::remote(&run, &target(&w.words, &config, dir));
+    if lfs_transfer {
+        // the named exception (SEC-071): git-lfs looks up names itself, so it also reads the files of the lookup (SEC-101)
+        rules::lfs_transfer(&mut policy);
+    }
+    Plan { policy, server, lfs_transfer }
 }
 
 #[cfg(test)]
