@@ -477,6 +477,7 @@ impl ChatState {
                 let sent = match self.accounts.iter_mut().find(|a| a.entry.id == u.chat.account) {
                     Some(a) if a.problem.is_none() && a.has_source() => {
                         a.send(ChatCommand::SendFile { room: u.chat.room.clone(), file });
+                        a.in_flight += 1;
                         true
                     }
                     _ => false,
@@ -485,7 +486,6 @@ impl ChatState {
                     self.messages.push(format!("{} was not sent: this account is not connected.", u.name));
                     continue;
                 }
-                self.in_flight += 1;
                 u.stage = UploadStage::Given(now);
                 u.labeller.step("waiting for the server");
                 keep.push(u);
