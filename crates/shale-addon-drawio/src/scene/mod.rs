@@ -286,6 +286,9 @@ impl<'a> Scene<'a> {
 
 /// The colours that are `inherit` (a table uses them): the value of the parent, which is resolved first (one pass in the order of the depth); the
 /// default colour when there is no parent shape.
+/// The longest colour that a child inherits, in bytes.
+const MAX_INHERITED_BYTES: usize = 100;
+
 fn resolve_inherit(page: &Page, styles: &mut [Style]) {
     const KEYS: [&str; 3] = ["strokeColor", "fillColor", "fontColor"];
     for i in place::depth_order(page) {
@@ -293,8 +296,9 @@ fn resolve_inherit(page: &Page, styles: &mut [Style]) {
             if styles[i].get(key).map(str::trim) != Some("inherit") {
                 continue;
             }
+            // only a short colour is copied: a parent with a style of 1 MiB must not be copied to each of its children
             let value = match page.cells[i].parent {
-                Some(p) if !page.cells[p].is_layer() => styles[p].get(key).map(str::to_string),
+                Some(p) if !page.cells[p].is_layer() => styles[p].get(key).filter(|v| v.len() <= MAX_INHERITED_BYTES && crate::style::parse_colour(v).is_some()).map(str::to_string),
                 _ => None,
             };
             styles[i].set(key, value.as_deref().unwrap_or("default"));

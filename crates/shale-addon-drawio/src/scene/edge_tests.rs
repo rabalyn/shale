@@ -478,3 +478,58 @@ fn dio_081_a_lifeline_is_met_on_its_centre_line_at_the_height_of_the_next_point(
     let by_key = terminal([100.0, 60.0, 100.0, 260.0], "perimeter=lifelinePerimeter;");
     assert!(near(by_key.edge_point(pt(500.0, 150.0)), 150.0, 150.0));
 }
+
+fn ends_of(style: &str, a: &Terminal, b: &Terminal, via: &[Point]) -> (End, End) {
+    let s = EndInput { terminal: Some(a), free: None, prefix: "exit", spacing: 0.0 };
+    let t = EndInput { terminal: Some(b), free: None, prefix: "entry", spacing: 0.0 };
+    super::edge::ends::resolve(&Style::parse(style), &s, &t, via).unwrap()
+}
+
+// spec: DIO-081
+#[test]
+fn dio_081_a_point_that_is_neither_within_the_width_nor_the_height_gets_the_middle_of_the_facing_side() {
+    let a = terminal([0.0, 0.0, 100.0, 50.0], "");
+    // one end fixed, the other floating, boxes offset diagonally
+    let b = terminal([200.0, 100.0, 100.0, 50.0], "");
+    let (s, t) = ends_of("edgeStyle=orthogonalEdgeStyle;exitX=1;exitY=0.5;", &a, &b, &[]);
+    assert!(near(s.p, 100.0, 25.0) && near(t.p, 200.0, 125.0) && t.side == Some(Side::West), "{s:?} {t:?}");
+    // a diagonal waypoint
+    let (s, _) = ends_of("edgeStyle=orthogonalEdgeStyle;", &a, &b, &[pt(300.0, 200.0)]);
+    assert!(near(s.p, 100.0, 25.0) && s.side == Some(Side::East), "{s:?}");
+    let (s, _) = ends_of("edgeStyle=orthogonalEdgeStyle;", &a, &b, &[pt(30.0, 400.0)]);
+    assert!(near(s.p, 30.0, 50.0) && s.side == Some(Side::South), "within the width: straight down: {s:?}");
+    // a free point
+    let from_a = EndInput { terminal: Some(&a), free: None, prefix: "exit", spacing: 0.0 };
+    let free = EndInput { terminal: None, free: Some(pt(300.0, 200.0)), prefix: "entry", spacing: 0.0 };
+    let (s, t) = super::edge::ends::resolve(&Style::parse("edgeStyle=orthogonalEdgeStyle;"), &from_a, &free, &[]).unwrap();
+    assert!(near(s.p, 100.0, 25.0) && t.p == pt(300.0, 200.0));
+}
+
+// spec: DIO-081
+#[test]
+fn dio_081_the_side_of_a_right_angled_end_is_the_axis_it_was_found_on_and_the_spacing_keeps_the_line_straight() {
+    let a = terminal([0.0, 0.0, 100.0, 100.0], "ellipse;");
+    let b = terminal([150.0, 30.0, 100.0, 100.0], "ellipse;");
+    let (s, t) = ends_of("edgeStyle=orthogonalEdgeStyle;", &a, &b, &[]);
+    assert!((s.p.y - 65.0).abs() < 1.0e-9 && (t.p.y - 65.0).abs() < 1.0e-9, "the middle of the overlap: {s:?} {t:?}");
+    assert_eq!((s.side, t.side), (Some(Side::East), Some(Side::West)));
+    assert_eq!(route::route(Kind::Orthogonal, &s, &t, &[], 30.0).len(), 2, "one straight line");
+    let (a_in, b_in) = (EndInput { terminal: Some(&a), free: None, prefix: "exit", spacing: 5.0 }, EndInput { terminal: Some(&b), free: None, prefix: "entry", spacing: 5.0 });
+    let (s2, t2) = super::edge::ends::resolve(&Style::parse("edgeStyle=orthogonalEdgeStyle;"), &a_in, &b_in, &[]).unwrap();
+    assert!((s2.p.y - 65.0).abs() < 1.0e-9 && (t2.p.y - 65.0).abs() < 1.0e-9 && (s2.p.x - s.p.x - 5.0).abs() < 1.0e-9 && (t.p.x - t2.p.x - 5.0).abs() < 1.0e-9, "{s2:?} {t2:?}");
+}
+
+// spec: DIO-081
+#[test]
+fn dio_081_a_message_between_two_lifelines_leaves_sideways_also_with_a_fixed_end() {
+    let a = terminal([100.0, 60.0, 100.0, 260.0], "shape=umlLifeline;");
+    let b = terminal([300.0, 60.0, 100.0, 260.0], "shape=umlLifeline;");
+    let (s, t) = ends_of("edgeStyle=orthogonalEdgeStyle;", &a, &b, &[]);
+    assert_eq!((s.side, t.side), (Some(Side::East), Some(Side::West)));
+    assert_eq!(route::route(Kind::Orthogonal, &s, &t, &[], 30.0), vec![s.p, t.p], "one straight horizontal line");
+    assert!((s.p.y - t.p.y).abs() < 1.0e-9);
+    let (s, _) = ends_of("edgeStyle=orthogonalEdgeStyle;exitX=0.5;exitY=0.5;", &a, &b, &[]);
+    assert_eq!(s.side, Some(Side::East), "a fixed end too");
+    let (_, t) = ends_of("edgeStyle=orthogonalEdgeStyle;", &a, &b, &[pt(500.0, 150.0)]);
+    assert_eq!(t.side, Some(Side::East), "by where the next point is");
+}

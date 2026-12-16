@@ -144,7 +144,7 @@ impl Terminal {
             Perimeter::Poly(points) => poly_hit(points, c, q).unwrap_or_else(|| rect_hit(&self.rect, c, q)),
             Perimeter::Lifeline(size) => {
                 let top = self.rect.y + size.min(self.rect.height);
-                Point { x: c.x, y: q.y.clamp(top, self.rect.y + self.rect.height) }
+                Point { x: c.x, y: q.y.max(top).min(self.rect.y + self.rect.height) }
             }
         }
     }
@@ -304,16 +304,28 @@ fn fixed(style: &Style, input: &EndInput) -> Option<End> {
     Some(End { p, side: Some(term.side_of(p)) })
 }
 
-/// The end at `p` on the perimeter of a terminal, pushed outwards by the spacing.
-fn finish(term: &Terminal, p: Point, extra: f64) -> End {
+/// The end at `p` on the perimeter of a terminal, pushed outwards by the spacing: along `side` when the end was found on the axis of that side (so the
+/// line stays axis aligned), else along the direction from the centre; the side is derived from the point when it is not given.
+fn finish(term: &Terminal, p: Point, side: Option<Side>, extra: f64) -> End {
     let spacing = term.spacing + extra;
-    let p = if spacing != 0.0 {
-        let v = direction(term.centre(), p);
-        Point { x: p.x + v.x * spacing, y: p.y + v.y * spacing }
-    } else {
-        p
+    let v = match side {
+        Some(Side::East) => Point { x: 1.0, y: 0.0 },
+        Some(Side::West) => Point { x: -1.0, y: 0.0 },
+        Some(Side::South) => Point { x: 0.0, y: 1.0 },
+        Some(Side::North) => Point { x: 0.0, y: -1.0 },
+        None => direction(term.centre(), p),
     };
-    End { p, side: Some(term.side_of(p)) }
+    let p = if spacing != 0.0 { Point { x: p.x + v.x * spacing, y: p.y + v.y * spacing } } else { p };
+    End { p, side: Some(side.unwrap_or_else(|| term.side_of(p))) }
+}
+
+/// East or west of a shape by where a point is.
+fn side_towards(term: &Terminal, n: Point) -> Side {
+    if n.x > term.centre().x {
+        Side::East
+    } else {
+        Side::West
+    }
 }
 
 /// What is at the other end of the edge.
@@ -327,38 +339,50 @@ fn gaps(a: &Rect, b: &Rect) -> (f64, f64) {
     ((b.x - (a.x + a.width)).max(a.x - (b.x + b.width)), (b.y - (a.y + a.height)).max(a.y - (b.y + b.height)))
 }
 
-/// The orthogonal projection of `n` on the perimeter: straight up or down at its x when that is within the width, sideways at its y when that is
-/// within the height.
-fn project_on(term: &Terminal, n: Point) -> Option<Point> {
+/// The end on the horizontal line `y = y` towards larger (`positive`) or smaller x, with its side.
+fn sideways(term: &Terminal, y: f64, positive: bool) -> Option<(Point, Side)> {
+    term.axis_hit(false, y, positive).map(|p| (p, if positive { Side::East } else { Side::West }))
+}
+
+/// The end on the vertical line `x = x` towards larger (`positive`) or smaller y, with its side.
+fn upright(term: &Terminal, x: f64, positive: bool) -> Option<(Point, Side)> {
+    term.axis_hit(true, x, positive).map(|p| (p, if positive { Side::South } else { Side::North }))
+}
+
+/// The end for a point `n`: the orthogonal projection when `n` is within the width (straight up or down) or within the height (straight sideways),
+/// else the middle of the side that faces it (the larger gap between the point and the box decides the axis).
+fn towards_point(term: &Terminal, n: Point) -> Option<(Point, Side)> {
     let (r, c) = (&term.rect, term.centre());
     if (r.x..=r.x + r.width).contains(&n.x) {
-        term.axis_hit(true, n.x, n.y > c.y)
+        upright(term, n.x, n.y > c.y)
     } else if (r.y..=r.y + r.height).contains(&n.y) {
-        term.axis_hit(false, n.y, n.x > c.x)
+        sideways(term, n.y, n.x > c.x)
+    } else if (r.x - n.x).max(n.x - (r.x + r.width)) >= (r.y - n.y).max(n.y - (r.y + r.height)) {
+        sideways(term, c.y, n.x > c.x)
     } else {
-        None
+        upright(term, c.x, n.y > c.y)
     }
 }
 
-/// The floating end of a right-angled edge on a shape that is not rotated: see the module doc. None when the rule gives no point.
-fn orthogonal_end(term: &Terminal, entity: bool, next: Option<Point>, other: &Other) -> Option<Point> {
+/// The floating end of a right-angled edge on a shape that is not rotated, with its side: see the module doc. None when the shape is missed.
+fn orthogonal_end(term: &Terminal, entity: bool, next: Option<Point>, other: &Other) -> Option<(Point, Side)> {
     let c = term.centre();
     let target = next.or(match other {
         Other::Point(p) => Some(*p),
         Other::Box(_) => None,
     });
     if let Some(n) = target {
-        return if entity { term.axis_hit(false, c.y, n.x > c.x) } else { project_on(term, n) };
+        return if entity { sideways(term, c.y, n.x > c.x) } else { towards_point(term, n) };
     }
     let Other::Box(b) = other else { return None };
     let (gx, gy) = gaps(&term.rect, b);
     let oc = centre(b);
     if entity || gx >= gy {
         let y = if !entity && gy < 0.0 { (term.rect.y.max(b.y) + (term.rect.y + term.rect.height).min(b.y + b.height)) / 2.0 } else { c.y };
-        term.axis_hit(false, y, oc.x > c.x)
+        sideways(term, y, oc.x > c.x)
     } else {
         let x = if gx < 0.0 { (term.rect.x.max(b.x) + (term.rect.x + term.rect.width).min(b.x + b.width)) / 2.0 } else { c.x };
-        term.axis_hit(true, x, oc.y > c.y)
+        upright(term, x, oc.y > c.y)
     }
 }
 
@@ -377,15 +401,25 @@ fn end_of(input: &EndInput, fixed: Option<End>, toward: Option<Point>, next: Opt
         (Some(term), _) => {
             let straight = mode.orthogonal && term.rotation.abs() < 1.0e-9 && !matches!(term.perimeter, Perimeter::Lifeline(_));
             if let (true, Some(o)) = (straight, other) {
-                if let Some(p) = orthogonal_end(term, mode.entity, next, &o) {
-                    return Some(finish(term, p, input.spacing));
+                if let Some((p, side)) = orthogonal_end(term, mode.entity, next, &o) {
+                    return Some(finish(term, p, Some(side), input.spacing));
                 }
             }
             let c = term.centre();
-            Some(finish(term, term.edge_point(toward.unwrap_or(Point { x: c.x + 1.0, y: c.y })), input.spacing))
+            let at = toward.unwrap_or(Point { x: c.x + 1.0, y: c.y });
+            let side = matches!(term.perimeter, Perimeter::Lifeline(_)).then(|| side_towards(term, at));
+            Some(finish(term, term.edge_point(at), side, input.spacing))
         }
         (None, Some(p)) => Some(End { p, side: None }),
         (None, None) => None,
+    }
+}
+
+/// A lifeline is left sideways, by where the next point or the other end is, whatever the end (a fixed one too).
+fn lifeline_side(input: &EndInput, end: End, toward: Option<Point>) -> End {
+    match (input.terminal, toward) {
+        (Some(term), Some(n)) if matches!(term.perimeter, Perimeter::Lifeline(_)) => End { p: end.p, side: Some(side_towards(term, n)) },
+        _ => end,
     }
 }
 
@@ -406,5 +440,5 @@ pub fn resolve(style: &Style, source: &EndInput, target: &EndInput, via: &[Point
     };
     let s = end_of(source, s_fixed, toward_s, via.first().copied(), other_of(target, t_fixed), &mode)?;
     let t = end_of(target, t_fixed, toward_t, via.last().copied(), other_of(source, s_fixed), &mode)?;
-    Some((s, t))
+    Some((lifeline_side(source, s, toward_s), lifeline_side(target, t, toward_t)))
 }

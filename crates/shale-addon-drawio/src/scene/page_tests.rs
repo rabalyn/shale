@@ -532,3 +532,19 @@ fn dio_081_a_message_between_lifelines_ends_on_their_centre_lines_at_the_height_
     let shale_source_protocol::PathCmd::Line(x, y) = cmds[2] else { panic!("a line") };
     assert!(x > 280.0 && x < 290.0 && y == 150.0, "on the centre line of the shop (x 290), pulled back by the head: {x}");
 }
+
+// spec: DIO-085
+#[test]
+fn dio_085_only_a_short_colour_is_inherited_so_a_big_style_is_not_copied_to_every_child() {
+    let junk = "x".repeat(5000);
+    let mut cells = shape("p", &format!("fillColor={junk};strokeColor=#ff0000;"), 0.0, 0.0, 100.0, 100.0);
+    for n in 0..20 {
+        cells.push_str(&shape_in(&format!("c{n}"), "p", "fillColor=inherit;strokeColor=inherit;", 0.0, 0.0, 5.0, 5.0));
+    }
+    let d = diagram(&cells);
+    let mut styles: Vec<crate::style::Style> = d.pages[0].cells.iter().map(|c| crate::style::Style::parse(&c.style).with_defaults(c.kind)).collect();
+    super::resolve_inherit(&d.pages[0], &mut styles);
+    let kept: usize = styles.iter().skip(2).map(|s| s.get("fillColor").map_or(0, str::len)).sum();
+    assert_eq!(kept, 20 * "default".len(), "the junk colour is not copied: the default stands");
+    assert!(styles.iter().skip(2).all(|s| s.get("strokeColor") == Some("#ff0000")), "a real colour is");
+}
