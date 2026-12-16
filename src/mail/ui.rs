@@ -1025,11 +1025,7 @@ impl MailView {
                     }
                     match result {
                         Ok(item) => self.finish_queued(*item),
-                        Err(e) => {
-                            if let Some(c) = self.compose.as_mut() {
-                                c.error = Some(e);
-                            }
-                        }
+                        Err(e) => self.queue_failed(e),
                     }
                 }
             }
@@ -2653,6 +2649,14 @@ impl MailView {
         }
     }
 
+    /// The job that signs or encrypts and queues the mail ended in an error: the window says it. When the person added files meanwhile (MAIL-253) the job was stopped
+    /// by that, and the window says so instead of "Cancelled.".
+    pub(crate) fn queue_failed(&mut self, e: String) {
+        if let Some(c) = self.compose.as_mut() {
+            c.error = Some(if std::mem::take(&mut c.stopped_by_files) { "Files were added while the mail was being signed or encrypted, so it was not sent. Look at them and send again.".to_string() } else { e });
+        }
+    }
+
     /// The mail is in the outbox: the compose window is done.
     fn finish_queued(&mut self, item: Item) {
         self.send_stopped.remove(&item.account);
@@ -2799,16 +2803,24 @@ impl MailView {
     fn attach_from_disk(&mut self, paths: &[PathBuf]) -> bool {
         let Some(c) = self.compose.as_mut() else { return false };
         let mut errors: Vec<String> = vec![];
+        let mut added = false;
         for path in paths {
             match read_for_attachment(path).map(crate::mail::disk_note::judge) {
-                Ok(crate::mail::disk_note::Judged::Attach(a)) => {
-                    if let Err(e) = c.add_attachment(a) {
-                        errors.push(e);
-                    }
+                Ok(crate::mail::disk_note::Judged::Attach(a)) => match c.add_attachment(a) {
+                    Ok(()) => added = true,
+                    Err(e) => errors.push(e),
+                },
+                Ok(crate::mail::disk_note::Judged::Ask(q)) => {
+                    c.disk_asks.push(q);
+                    added = true;
                 }
-                Ok(crate::mail::disk_note::Judged::Ask(q)) => c.disk_asks.push(q),
                 Err(e) => errors.push(e),
             }
+        }
+        // files that came while the mail is signed or encrypted: the job signs a copy of the draft, so it is stopped (nothing is queued; MAIL-253)
+        if let Some(stop) = c.crypting.as_ref().filter(|_| added) {
+            stop.store(true, Ordering::SeqCst);
+            c.stopped_by_files = true;
         }
         // (attaching a file clears the error of the window, so it is set when all are done)
         let none = errors.is_empty();
@@ -2835,6 +2847,15 @@ impl MailView {
 
     /// What the person did in the window of the questions (MAIL-253): leave out all that are open, or answer one.
     fn apply_disk_answers(&mut self, cancel_all: bool, answer: Option<(usize, crate::mail::compose_ui::DiskAnswer)>) {
+        let before = self.compose.as_ref().and_then(|c| c.undecided_words());
+        self.disk_answers(cancel_all, answer);
+        // the refusal "Decide first …" goes with the question it was about; any other error stays
+        if let Some(c) = self.compose.as_mut().filter(|c| before.is_some() && c.error == before) {
+            c.error = None;
+        }
+    }
+
+    fn disk_answers(&mut self, cancel_all: bool, answer: Option<(usize, crate::mail::compose_ui::DiskAnswer)>) {
         if cancel_all {
             if let Some(c) = self.compose.as_mut() {
                 c.disk_asks.clear();

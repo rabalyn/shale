@@ -123,6 +123,8 @@ pub struct Compose {
     /// The notes from disk (a chosen file or a typed path) that hold comments or versions of the person's own and wait for the answer to what is attached of
     /// them (MAIL-253, #1491). They are no attachments of the draft, so a saved draft never holds an undecided file. While there is one, the mail cannot be sent or closed.
     pub disk_asks: Vec<Box<crate::mail::disk_note::Question>>,
+    /// Files came while the mail was being signed or encrypted and stopped that job (MAIL-253): its error says so instead of "Cancelled.".
+    pub stopped_by_files: bool,
 }
 
 /// Whether an attachment is a note by its name: `.md`, any case.
@@ -158,6 +160,7 @@ impl Compose {
             drop_areas: None,
             private: vec![],
             disk_asks: vec![],
+            stopped_by_files: false,
         }
     }
 
@@ -919,7 +922,8 @@ fn disk_question(ui: &mut Ui, i: usize, q: &crate::mail::disk_note::Question, en
         }
         let r = ui.add_enabled(enabled, egui::Button::new("Attach the whole note"));
         rec(rects, format!("mail:compose:disk:{i}:whole"), &r);
-        if r.on_hover_text("Attach the note as it is: the parts listed above go to the recipient with it").clicked() {
+        let whole_tip = if q.parts.is_empty() { "Attach the note as it is" } else { "Attach the note as it is: the parts listed above go to the recipient with it" };
+        if r.on_hover_text(whole_tip).clicked() {
             *answer = Some((i, DiskAnswer::Whole));
         }
         let r = ui.add_enabled(enabled, egui::Button::new(if many { "Do not attach" } else { "Cancel" }));

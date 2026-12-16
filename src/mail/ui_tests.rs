@@ -3090,6 +3090,7 @@ fn mail_253_several_files_get_a_choice_each_plain_ones_attach_at_once_and_no_err
 
 // spec: MAIL-253, #1491
 // Take out the `undecided_words` test at the top of `compose_send` (and of `compose_queue`, `compose_close`): the mail goes out with a question open, or the window closes.
+// Take out the `if let Some(c) = self.compose.as_mut().filter(|c| before.is_some() && c.error == before)` block in `apply_disk_answers`: the refusal stays after Cancel.
 #[test]
 fn mail_253_while_a_question_is_open_the_mail_cannot_be_sent_or_closed_and_after_the_answer_it_can() {
     use crate::mail::compose_ui::{Ask, ComposeOut};
@@ -3120,6 +3121,16 @@ fn mail_253_while_a_question_is_open_the_mail_cannot_be_sent_or_closed_and_after
     apply_out(&mut w, ComposeOut { close: true, ..Default::default() });
     assert!(w.compose_open() && compose_of(&w).ask.is_none(), "the window did not close and asked nothing else");
     assert_eq!(compose_of(&w).error.as_deref(), Some(said));
+    // leaving the question out takes its refusal away; any other error stays
+    apply_out(&mut w, ComposeOut { disk_answer: Some((0, crate::mail::compose_ui::DiskAnswer::Cancel)), ..Default::default() });
+    assert!(ask_names(&w).is_empty() && compose_of(&w).error.is_none(), "the refusal went with the question: {:?}", compose_of(&w).error);
+    ask_by_path(&mut w, "Own.md", PRIVATE_NOTE.as_bytes());
+    let missing = w.dir.join("missing.bin");
+    apply_out(&mut w, ComposeOut { attach_files: vec![missing], ..Default::default() });
+    assert!(compose_of(&w).error.as_deref().is_some_and(|e| e.contains("missing.bin")));
+    apply_out(&mut w, ComposeOut { disk_cancel_all: true, ..Default::default() });
+    assert!(ask_names(&w).is_empty() && compose_of(&w).error.as_deref().is_some_and(|e| e.contains("missing.bin")), "another error stays");
+    ask_by_path(&mut w, "Own.md", PRIVATE_NOTE.as_bytes());
     // the answer, and then the mail goes (the choice is in it)
     w.click("mail:compose:disk:0:strip");
     w.frame(vec![]);
@@ -3183,6 +3194,46 @@ fn mail_253_nothing_is_decided_while_signing_or_encrypting_runs() {
     w.frame(vec![]);
     w.click("mail:compose:disk:0:whole");
     assert_eq!(att_names(&w), ["Own.md"]);
+}
+
+// spec: MAIL-253, #1491
+// Take out the `stop.store(true, Ordering::SeqCst)` block in `attach_from_disk`: the job is not stopped. Take out `.filter(|_| added)`: it is stopped by files that all failed.
+// Take out `std::mem::take(&mut c.stopped_by_files)` in `queue_failed` (use `false`): the words are "Cancelled." instead.
+#[test]
+fn mail_253_files_that_arrive_while_signing_stop_the_sending() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let (mut w, _smtp) = compose_world("disk-sign", 0);
+    w.press_text(Key::C, Modifiers::NONE, "c");
+    std::fs::write(w.dir.join("Own.md"), PRIVATE_NOTE).unwrap();
+    std::fs::write(w.dir.join("Plain.md"), "# Plain\n").unwrap();
+    let flag = Arc::new(AtomicBool::new(false));
+    w.app.mail.compose.as_mut().unwrap().crypting = Some(flag.clone());
+    let pick = |w: &mut W, name: &str| {
+        let p = w.dir.join(name);
+        apply_out(w, crate::mail::compose_ui::ComposeOut { attach_files: vec![p], ..Default::default() });
+    };
+    // every file failed to read: the job goes on
+    pick(&mut w, "missing.bin");
+    assert!(!flag.load(Ordering::SeqCst) && !compose_of(&w).stopped_by_files);
+    // a question
+    pick(&mut w, "Own.md");
+    assert!(flag.load(Ordering::SeqCst) && compose_of(&w).stopped_by_files);
+    assert_eq!(ask_names(&w), ["Own.md"]);
+    // a plain file
+    flag.store(false, Ordering::SeqCst);
+    pick(&mut w, "Plain.md");
+    assert!(flag.load(Ordering::SeqCst));
+    assert_eq!(att_names(&w), ["Plain.md"]);
+    // the job ends with its own "Cancelled.": the window says why instead, once
+    let words = "Files were added while the mail was being signed or encrypted, so it was not sent. Look at them and send again.";
+    w.app.mail.compose.as_mut().unwrap().crypting = None;
+    w.app.mail.queue_failed("Cancelled.".into());
+    assert_eq!(compose_of(&w).error.as_deref(), Some(words));
+    w.frame(vec![]);
+    assert!(w.shows(words), "{:?}", w.texts);
+    assert!(compose_of(&w).disk_asks.len() == 1, "the question is open");
+    w.app.mail.queue_failed("Cancelled.".into());
+    assert_eq!(compose_of(&w).error.as_deref(), Some("Cancelled."));
 }
 
 // spec: MAIL-253, #1491
