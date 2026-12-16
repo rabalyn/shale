@@ -1,0 +1,418 @@
+# The measuring points of the memory harness (#1448, DEV-204) and every number the harness needs. An answer of the owner changes THIS
+# file and no code. The values are the recommended ones of the plan on #1448; every time and memory figure is an estimate that the first
+# stage replaces. Read with tomllib by memory.py, memsample.py and charts.py.
+
+# ---- the sampler (memsample.py, DEV-201) and what counts as settled
+[sampler]
+pss_interval_s = 1.0          # PSS (smaps_rollup) of every process: the costly read
+cheap_interval_s = 0.2        # VmSize, VmPeak, VmHWM, VmRSS and processor time: cheap, so short processes are not missed
+settle_quiet_s = 30           # settled = processor use low and total PSS within the tolerance for this long ...
+settle_pss_tolerance = 0.01   # ... (max - min) / max of the total PSS
+settle_cpu_low_cores = 0.10   # ... the whole tree uses at most this many cores on average
+settle_window_s = 60          # then this many seconds of samples: the median is the settled value
+settle_timeout_s = 900        # no settling by then: the outcome is `did-not-settle` and the values of the last window are given anyway
+cpu_windows_min = [15, 30]    # the most processor time of a kind in any such window
+
+# ---- guards and folders (memory.py, DEV-202)
+[guards]
+min_free_gb = 50              # free where the run folder is, checked before every run and every guard_poll_s during it (below: the stage stops)
+mem_floor_mb = 4096           # MemAvailable below this during a run ends the run as failed: the rest of the machine must stay usable
+psi_some_avg10_max = 30.0     # memory pressure (/proc/pressure/memory, some avg10) above this ends the run too
+guard_poll_s = 5              # how often the guards are looked at during a run
+clear_wait_s = 900            # after a memory guard: wait up to this long for the machine to recover before the next point
+busy_wait_s = 21600           # a build or test run before a run: wait up to this long (then the point fails and the next one waits again)
+quit_timeout_s = 30           # Shale is asked to end; after this it is stopped by pid
+seed_timeout_s = 3600         # making a vault
+run_dir = "/var/tmp"          # on disk: /tmp is memory
+repeat_on_disturbance = 1     # a run that a build disturbed is repeated this many times at most
+start_timeout_s = 120         # how long Shale may take to show a window (a process with the display) before the run is `failed`
+
+# ---- one run
+[run]
+stop_s = 7200                 # a point that takes longer is `longer-than` this many seconds
+base_notes = 1000
+links_per_note = 1.33         # [[links]] of a generated vault: about this many per note
+vault_seed = 1448
+display = "1600x1000"         # the size of the Xvfb screen of the rig
+work_hold_s = 30              # how long the graph or the picture note is held open before the second settling
+video_seconds = 60            # length of the clip of D7 and D8
+
+# ---- add-on id -> the role that gives its colour in the charts (EXT: one helper per add-on)
+[roles]
+caldav = "Source"
+zammad = "Source"
+forge = "Source"
+matrix = "Chat"
+dokuwiki = "Importer"
+xwiki = "Sink"
+typst = "Engine"
+latex = "Engine"
+
+# ---- the points. driver: settle | settle-open (a second phase opens the picture note) | export | video | tabs | graph
+# notes/pictures/pdfs: the vault; feature: B; engine/book_pages/book_pictures/template: D1-D6; video_height: D7-D8; tabs: D9-D10; graph_notes and graph_show_all: D11-D13
+# (graph_show_all is the switch 'every note instead of the 500 most linked', LINK-029, stored in the graph tab of .shale/state.json)
+# stage: 1 = what the limits of #1317 need, 2 = the rest. minutes: the plan's estimate for all runs of the row. need_mem_mb: MemAvailable the run needs.
+[[point]]
+id = "A1"
+part = "A"
+stage = 2
+title = "100 notes"
+driver = "settle"
+runs = 3
+minutes = 9
+need_mem_mb = 2000
+notes = 100
+
+[[point]]
+id = "A2"
+part = "A"
+stage = 1
+title = "1,000 notes (base)"
+driver = "settle"
+runs = 5
+minutes = 15
+need_mem_mb = 2000
+notes = 1000
+
+[[point]]
+id = "A3"
+part = "A"
+stage = 2
+title = "10,000 notes"
+driver = "settle"
+runs = 3
+minutes = 12
+need_mem_mb = 4000
+notes = 10000
+
+[[point]]
+id = "A4"
+part = "A"
+stage = 2
+title = "50,000 notes"
+driver = "settle"
+runs = 3
+minutes = 24
+need_mem_mb = 8000
+notes = 50000
+
+[[point]]
+id = "A5"
+part = "A"
+stage = 2
+title = "1,000 notes, 500 pictures, 50 PDFs"
+driver = "settle-open"
+runs = 3
+minutes = 9
+need_mem_mb = 3000
+notes = 1000
+pictures = 500
+pdfs = 50
+
+[[point]]
+id = "A6"
+part = "A"
+stage = 2
+title = "10,000 notes, 5,000 pictures, 500 PDFs"
+driver = "settle-open"
+runs = 3
+minutes = 18
+need_mem_mb = 6000
+notes = 10000
+pictures = 5000
+pdfs = 500
+
+[[point]]
+id = "B1"
+part = "B"
+stage = 2
+title = "git sync on"
+driver = "settle"
+runs = 3
+minutes = 9
+need_mem_mb = 2000
+notes = 1000
+feature = "git"
+
+[[point]]
+id = "B2"
+part = "B"
+stage = 2
+title = "Typst add-on on, not used"
+driver = "settle"
+runs = 3
+minutes = 9
+need_mem_mb = 2500
+notes = 1000
+feature = "typst"
+
+[[point]]
+id = "B3"
+part = "B"
+stage = 2
+title = "LaTeX add-on on, not used"
+driver = "settle"
+runs = 3
+minutes = 9
+need_mem_mb = 2500
+notes = 1000
+feature = "latex"
+
+[[point]]
+id = "B4"
+part = "B"
+stage = 2
+title = "XWiki add-on on, not used"
+driver = "settle"
+runs = 3
+minutes = 9
+need_mem_mb = 2500
+notes = 1000
+feature = "xwiki"
+
+[[point]]
+id = "B5"
+part = "B"
+stage = 2
+title = "DokuWiki add-on on, not used"
+driver = "settle"
+runs = 3
+minutes = 9
+need_mem_mb = 2500
+notes = 1000
+feature = "dokuwiki"
+
+[[point]]
+id = "D1"
+part = "D"
+stage = 2
+title = "Book of about 500 pages: built-in PDF"
+driver = "export"
+runs = 3
+minutes = 15
+need_mem_mb = 4000
+notes = 1000
+engine = "builtin"
+book_pages = 500
+book_pictures = 100
+
+[[point]]
+id = "D2"
+part = "D"
+stage = 1
+title = "Book of about 500 pages: Typst"
+driver = "export"
+runs = 3
+minutes = 15
+need_mem_mb = 6000
+notes = 1000
+engine = "typst"
+book_pages = 500
+book_pictures = 100
+needs = ["typst"]
+
+[[point]]
+id = "D3"
+part = "D"
+stage = 1
+title = "Book of about 500 pages: LaTeX"
+driver = "export"
+runs = 3
+minutes = 15
+need_mem_mb = 6000
+notes = 1000
+engine = "latex"
+template = "thesis/thesis-book"   # Shale's own thesis set (scrbook), written into the vault by the harness (drivers.install_tex_set)
+book_pages = 500
+book_pictures = 100
+needs = ["latex", "lualatex"]
+
+[[point]]
+id = "D4"
+part = "D"
+stage = 2
+title = "Book of about 500 pages: Word"
+driver = "export"
+runs = 3
+minutes = 15
+need_mem_mb = 4000
+notes = 1000
+engine = "docx"
+book_pages = 500
+book_pictures = 100
+needs = ["pandoc"]
+
+[[point]]
+id = "D5"
+part = "D"
+stage = 1
+title = "Book of about 100 pages: Typst"
+driver = "export"
+runs = 3
+minutes = 9
+need_mem_mb = 3000
+notes = 1000
+engine = "typst"
+book_pages = 100
+book_pictures = 100
+needs = ["typst"]
+
+[[point]]
+id = "D6"
+part = "D"
+stage = 1
+title = "Book of about 100 pages: LaTeX"
+driver = "export"
+runs = 3
+minutes = 9
+need_mem_mb = 3000
+notes = 1000
+engine = "latex"
+template = "thesis/thesis-book"   # Shale's own thesis set (scrbook), written into the vault by the harness (drivers.install_tex_set)
+book_pages = 100
+book_pictures = 100
+needs = ["latex", "lualatex"]
+
+[[point]]
+id = "D7"
+part = "D"
+stage = 2
+title = "Video playing: 720p"
+driver = "video"
+runs = 3
+minutes = 9
+need_mem_mb = 3000
+notes = 1000
+video_height = 720
+needs = ["ffmpeg"]
+
+[[point]]
+id = "D8"
+part = "D"
+stage = 2
+title = "Video playing: 4K"
+driver = "video"
+runs = 3
+minutes = 9
+need_mem_mb = 5000
+notes = 1000
+video_height = 2160
+needs = ["ffmpeg"]
+
+[[point]]
+id = "D9"
+part = "D"
+stage = 2
+title = "10 open tabs"
+driver = "tabs"
+runs = 3
+minutes = 9
+need_mem_mb = 2500
+notes = 1000
+tabs = 10
+
+[[point]]
+id = "D10"
+part = "D"
+stage = 2
+title = "50 open tabs"
+driver = "tabs"
+runs = 3
+minutes = 9
+need_mem_mb = 3500
+notes = 1000
+tabs = 50
+
+[[point]]
+id = "D11"
+part = "D"
+stage = 2
+title = "Graph view: 1,000 notes (500 shown)"
+driver = "graph"
+runs = 3
+minutes = 9
+need_mem_mb = 3000
+notes = 1000
+graph_notes = 1000
+graph_show_all = false
+
+[[point]]
+id = "D11-all"
+part = "D"
+stage = 2
+title = "Graph view: 1,000 notes (all shown)"
+driver = "graph"
+runs = 3
+minutes = 9
+need_mem_mb = 4000
+notes = 1000
+graph_notes = 1000
+graph_show_all = true
+
+[[point]]
+id = "D12"
+part = "D"
+stage = 2
+title = "Graph view: 10,000 notes (500 shown)"
+driver = "graph"
+runs = 3
+minutes = 12
+need_mem_mb = 5000
+notes = 10000
+graph_notes = 10000
+graph_show_all = false
+
+[[point]]
+id = "D12-all"
+part = "D"
+stage = 2
+title = "Graph view: 10,000 notes (all shown)"
+driver = "graph"
+runs = 3
+minutes = 12
+need_mem_mb = 6000
+notes = 10000
+graph_notes = 10000
+graph_show_all = true
+
+[[point]]
+id = "D13"
+part = "D"
+stage = 2
+title = "Graph view: 50,000 notes (500 shown)"
+driver = "graph"
+runs = 3
+minutes = 24
+need_mem_mb = 9000
+notes = 50000
+graph_notes = 50000
+graph_show_all = false
+
+[[point]]
+id = "D13-all"
+part = "D"
+stage = 2
+title = "Graph view: 50,000 notes (all shown)"
+driver = "graph"
+runs = 3
+minutes = 24
+need_mem_mb = 10000
+notes = 50000
+graph_notes = 50000
+graph_show_all = true
+
+# ---- the dry run (memory.py dry-run): every point once, at these sizes where it has the parameter, with these sampler values
+[dry_run]
+stop_s = 300
+settle_quiet_s = 5
+settle_window_s = 5
+settle_timeout_s = 120
+[dry_run.sizes]
+notes = 100
+pictures = 20
+pdfs = 3
+book_pages = 10
+book_pictures = 4
+tabs = 3
+graph_notes = 100
+video_height = 360
