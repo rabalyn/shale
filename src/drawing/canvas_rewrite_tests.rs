@@ -340,7 +340,7 @@ fn edit_190_a_canvas_that_another_program_deletes_between_the_read_and_the_repla
     assert!(!d.join("Overview.canvas").exists(), "it stays deleted");
 }
 
-// spec: DRAW-017, DATA-003
+// spec: DRAW-017, DATA-003, EDIT-190
 #[test]
 fn draw_017_a_drawing_that_another_program_saved_between_the_read_and_the_replace_keeps_that_text_and_gets_the_rewrite() {
     let scene = |extra: &str| crate::drawing::Scene::parse(&crate::drawing::SAMPLE_SCENE.replace("\"Idea\"", &format!("\"see [[Plan]]{extra}\""))).unwrap().to_json();

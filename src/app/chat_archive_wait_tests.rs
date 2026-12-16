@@ -301,7 +301,7 @@ fn chat_581_a_save_that_failed_while_the_leave_waited_keeps_the_vault_and_30_sec
     s.app.vault_leave_step(Instant::now() + Duration::from_secs(29));
     assert!(s.app.pending_leave.is_some(), "still within the limit");
     s.app.vault_leave_step(Instant::now() + Duration::from_secs(31));
-    // the break: take the `saves` out of the `sync || saves` test of `vault_leave_step` and the leave goes on with the save waiting
+    // the break: take `self.archive_waits()` out of `leave_blocked` and the leave goes on with the save waiting
     assert!(s.app.pending_leave.is_none() && s.app.vault.is_some() && s.app.chat.archive.pending.len() == 1);
     assert!(s.app.toasts.iter().any(|(m, _)| m.contains("chat save is still waiting")), "{:?}", s.app.toasts);
     // the same wait again, and the save fails when the lock comes (the folder is not usable): the leave is dropped and the vault stays
@@ -370,7 +370,8 @@ fn chat_581_at_the_end_of_the_program_a_waiting_save_is_made_and_when_it_cannot_
     // the lock is free at the end: the save is made, and the recovery folder gets nothing
     let (held, req) = click_while_held(&mut s, "Back from lunch");
     drop(held);
-    s.app.archive_finish_at_exit(Duration::from_millis(50));
+    s.app.sync.tree_wait = Some(Duration::from_millis(50));
+    s.app.archive_finish_at_exit();
     assert!(s.app.chat.archive.pending.is_empty() && on_disk(&root_of(&s)).len() == 1);
     assert_eq!(rescued(&s).len(), before, "nothing needed rescuing");
     // the lock is held and does not come: the messages are in the recovery folder, the vault has no second note
@@ -378,7 +379,8 @@ fn chat_581_at_the_end_of_the_program_a_waiting_save_is_made_and_when_it_cannot_
     let second = s.one("Release plan");
     s.app.archive_request(second);
     assert_eq!(s.app.chat.archive.pending.len(), 1);
-    s.app.archive_finish_at_exit(Duration::ZERO);
+    s.app.sync.tree_wait = Some(Duration::ZERO);
+    s.app.archive_finish_at_exit();
     // the break: take the `archive_rescue` call out of `archive_finish_at_exit` and the save that could not be made is lost
     let now = rescued(&s);
     assert!(now.len() > before, "the recovery folder got the note");
@@ -390,10 +392,41 @@ fn chat_581_at_the_end_of_the_program_a_waiting_save_is_made_and_when_it_cannot_
     s.app.archive_request(req);
     s.app.cfg.chat_accounts[0].archive_consent = None;
     let n = rescued(&s).len();
-    s.app.archive_finish_at_exit(Duration::ZERO);
+    s.app.sync.tree_wait = Some(Duration::ZERO);
+    s.app.archive_finish_at_exit();
     // the break: take the `consent::given` check out of `archive_checked` and `archive_rescue` is the only guard
     assert_eq!(rescued(&s).len(), n, "no consent: nothing is rescued");
     drop(held2);
+}
+
+// spec: CHAT-581, DATA-028, DATA-011
+#[test]
+fn chat_581_the_end_of_a_session_makes_a_waiting_save_before_the_open_files_or_puts_it_into_the_recovery_folder() {
+    use super::program_end::Leave;
+    use crate::session_end::State;
+    use std::sync::{Arc, Mutex};
+    for in_use in [false, true] {
+        let mut s = setup(&format!("chat-session-end-{in_use}"));
+        // a request of the test's own (never the process's), and no time at all: a free lock is taken all the same, one that is held is not waited for
+        s.app.program_end.source = Box::leak(Box::new(State::new()));
+        s.app.program_end.deadline = Duration::ZERO;
+        let steps = Arc::new(Mutex::new(Vec::new()));
+        let keep = steps.clone();
+        s.app.program_end.gate = Some(Box::new(move |what| keep.lock().unwrap().push(what.to_string())));
+        let before = rescued(&s);
+        let (held, _req) = click_while_held(&mut s, "Back from lunch");
+        let held = in_use.then_some(held);
+        s.app.end_program(Leave::SessionEnd);
+        // the break: take the step "the chat saves that wait" out of `end_saves` and the save is lost with the process
+        assert!(s.app.chat.archive.pending.is_empty(), "in use: {in_use}");
+        let kept = new_rescued(&s, &before).iter().filter(|p| std::fs::read_to_string(p).is_ok_and(|t| t.contains("Back from lunch"))).count();
+        assert_eq!((on_disk(&root_of(&s)).len(), kept), if in_use { (0, 1) } else { (1, 0) }, "in the vault when the files are free, else in the recovery folder, once");
+        // the break: move the step below "the open files" and a save that lands in an open note is not saved with it
+        let steps = steps.lock().unwrap();
+        let at = |name: &str| steps.iter().position(|w| w == name).unwrap_or_else(|| panic!("{name} is not in {steps:?}"));
+        assert!(at("the held chat messages") < at("the chat saves that wait") && at("the chat saves that wait") < at("the open files"), "{steps:?}");
+        drop(held);
+    }
 }
 
 // spec: CHAT-581
@@ -441,7 +474,8 @@ fn chat_581_a_file_in_the_recovery_folder_has_a_clean_name_with_the_harmless_suf
                 }
             }
         });
-        s.app.archive_finish_at_exit(Duration::ZERO);
+        s.app.sync.tree_wait = Some(Duration::ZERO);
+        s.app.archive_finish_at_exit();
         // the break: write the file with `recovery::rescue` and `a.name` in `archive_rescue` and the name of the server is the name of the file, a program that runs
         let made = new_rescued(&s, &before);
         assert!(made.iter().any(|p| p.file_name().is_some_and(|n| n.to_string_lossy().ends_with(".pyz.download"))), "{name}: {made:?}");
@@ -457,7 +491,8 @@ fn chat_581_a_message_deleted_while_the_save_waited_is_not_in_the_recovery_folde
     let mut s = setup("chat-rescue-deleted");
     let before = rescued(&s);
     let held = file_waiting(&mut s, |e| e.content = Content::Redacted);
-    s.app.archive_finish_at_exit(Duration::ZERO);
+    s.app.sync.tree_wait = Some(Duration::ZERO);
+    s.app.archive_finish_at_exit();
     // the break: take the `refresh_events` call out of `archive_rescue` and the old message and its file are rescued
     let made = new_rescued(&s, &before);
     assert!(made.iter().all(|p| !p.to_string_lossy().contains("report.pdf")), "no file and no title of the old message: {made:?}");

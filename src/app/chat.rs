@@ -40,6 +40,18 @@ impl ShaleApp {
         }
     }
 
+    /// Do what a click of Settings → Matrix asked for, or the answer of the question before an act that ends an account (`confirmed`, CHAT-575): the one place for both, so
+    /// the list of accounts, the deleting of what could not be sent and the Chat icon of the ribbon are not done twice. True when the list of accounts changed (the caller saves).
+    pub(crate) fn chat_account_action(&mut self, action: crate::chat::accounts_ui::Action, confirmed: bool) -> bool {
+        let added = action == crate::chat::accounts_ui::Action::AddDemo;
+        let did = crate::chat::accounts_ui::act(&mut self.cfg.chat_accounts, &mut self.chat, action, confirmed);
+        // the first account brings the Chat icon to the ribbon (CHAT-109)
+        if added && did && self.side.layout.restore(crate::sidebar::Item::CHAT) {
+            self.side.layout.store(&mut self.cfg);
+        }
+        did
+    }
+
     /// Show a room: in this tab (a step in its history) or in a new tab.
     pub fn open_chat(&mut self, chat: ChatRef, new_tab: bool) {
         self.show_view(View::chat(Some(chat)), new_tab);
@@ -89,7 +101,9 @@ impl ShaleApp {
                 self.usage_matrix_cleared(&account, result);
                 continue;
             }
-            let (did, notice) = crate::chat::accounts_ui::apply_change(&mut self.cfg.chat_accounts, change);
+            // a sign-out or a forget that the person asked for and the client did deletes the messages of the account that could not be sent (CHAT-565, CHAT-575).
+            // "Sign in again" and an end that nobody asked for delete nothing: the messages wait for the account.
+            let (did, notice) = crate::chat::accounts_ui::take_change(&mut self.cfg.chat_accounts, &mut self.chat, change);
             changed |= did;
             if let Some(n) = notice {
                 self.toast(n);
@@ -147,6 +161,12 @@ impl ShaleApp {
             ctx.send_viewport_cmd(eframe::egui::ViewportCommand::CancelClose);
         }
         crate::chat::composer::ui::quit_dialog(ctx, &mut self.chat);
+        // the windows of messages that wait for their account, and the question before an act that ends an account deletes them (CHAT-575)
+        if let Some(removal) = crate::chat::waiting_ui::dialogs(ctx, &mut self.chat) {
+            if self.chat_account_action(crate::chat::accounts_ui::action_of(&removal), true) {
+                self.save_config();
+            }
+        }
         if matches!(self.chat.quit, crate::chat::composer::hold::Quit::Leaving(_)) {
             // the window closes when the client said that the messages are in its stored send queue, or at the latest at the deadline, and no chat save waits
             self.archive_leaving_tick(ctx);
@@ -263,7 +283,7 @@ impl ShaleApp {
             draft.text = text.into();
             draft.links = Links { text: text.into(), items: vec![Resolved { range: start..text.len(), link: Link::Attach(cand.clone()) }] };
             let finding = crate::personal_data::Finding { path: cand.rel.clone(), kind: crate::personal_data::Kind::Email, line: 12, preview: "Questions to anna.beispiel@example.org".into(), id: "email:demo".into(), stamp: 0 };
-            self.chat.files.demo(&chat, cand, Prepared { size: 4300, hash: 0, findings: vec![finding], guarded: None, scanned: true });
+            self.chat.files.demo(&chat, cand, Prepared { size: 4300, hash: 0, findings: vec![finding], guarded: None, scanned: true, private: Default::default() });
             self.show_view(View::chat(Some(chat)), false);
             return;
         }

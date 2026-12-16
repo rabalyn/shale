@@ -327,6 +327,10 @@ fn wait_for_the_answer(backend: &ProtocolChatBackend, patience: Duration, out: &
                     let _ = writeln!(err, "shale: {message}");
                     return 1;
                 }
+                AccountEvent::Panicked { .. } => {
+                    let _ = writeln!(err, "shale: {}", crate::job_failure::Job::ChatAccounts.sentence());
+                    return 1;
+                }
                 AccountEvent::SessionEnded { .. } | AccountEvent::MediaCacheCleared { .. } => {}
             }
         }

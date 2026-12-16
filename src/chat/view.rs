@@ -120,6 +120,10 @@ pub fn show(ui: &mut Ui, st: &mut ChatState, entries: &[ChatAccountEntry], tab: 
     let known = |c: &ChatRef| entries.iter().any(|e| e.id == c.account);
     let chat = tab.chat.as_ref().filter(|c| known(c));
     let shown = chat.filter(|c| find(&st.accounts, &c.account).is_some_and(|a| !a.rooms.loaded || a.rooms.get(&c.room).is_some()));
+    // messages that wait for an account that is not in the settings (CHAT-575): one line at the top, with or without accounts
+    let mut waiting = vec![];
+    super::waiting_ui::line(ui, st, &mut waiting);
+    st.rects.extend(waiting);
     if entries.is_empty() {
         no_account(ui, st, &tab.links, &mut asks);
     } else {

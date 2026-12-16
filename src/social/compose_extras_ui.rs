@@ -159,7 +159,7 @@ pub(super) fn video_row(ui: &mut Ui, c: &mut Compose, sending: bool, network: Ne
     ui.horizontal(|ui| {
         let name = v.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         ui.label(muted(format!("Video {}", short(&name, 22))));
-        let r = ui.add_enabled(!sending, egui::TextEdit::singleline(&mut v.alt).char_limit(if network == Network::Bluesky { 10_000 } else { 1500 }).hint_text("Describe the video (alt text)").desired_width(ui.available_width() - 80.0));
+        let r = ui.add_enabled(!sending, egui::TextEdit::singleline(&mut v.alt).char_limit(super::compose::video_alt_limit(network)).hint_text("Describe the video (alt text)").desired_width(ui.available_width() - 80.0));
         rects.push(("compose:video-alt".into(), r.rect));
         let r = ui.add_enabled(!sending, egui::Button::new("Remove").small());
         rects.push(("compose:video-remove".into(), r.rect));

@@ -11,7 +11,7 @@ use crate::extension::package::target::{Arch, Target};
 use crate::extension::supervise::Timing;
 use crate::update::kind::Os;
 use serde_json::{json, Value};
-use shale_source_protocol::framing::Message;
+use shale_source_protocol::framing::{Id, Message};
 use shale_source_protocol::transport::PipeEndpoint;
 use shale_source_protocol::{methods, Capabilities, ExtensionInfo, Hello, ProtocolVersion};
 use std::io;
@@ -78,9 +78,33 @@ pub(crate) struct Script {
     pub(crate) features: Mutex<Vec<String>>,
     /// What `invoke` refuses for an action, one refusal (its message) each time, in order, before any answer is given.
     pub(crate) refusals: Mutex<std::collections::HashMap<String, std::collections::VecDeque<String>>>,
+    /// The methods whose request the add-on keeps without an answer (`sync`, `usage/prune`) until the test sends it [`RELEASE`] (or `tasks/cancel`), as the SDK's
+    /// add-on does while it waits for its server: every other request but a ping and `tasks/cancel` is answered `busy: a run is going on` meanwhile (EXT-412).
+    pub(crate) held: Mutex<Vec<String>>,
+    /// What the add-on did with `sync` and `usage/prune`, in order: `start:<method>:<account>` when the request came, `end:<method>:<account>` when it was answered,
+    /// `busy:<method>` for a request that was refused because one was held.
+    pub(crate) events: Mutex<Vec<String>>,
+    /// While it holds a receiver, the next `invoke` waits for a message on it before it answers: a call that is running (EXT-390).
+    pub(crate) gate: Mutex<Option<std::sync::mpsc::Receiver<()>>>,
 }
 
+/// A request of the test to the add-on (through [`AddonsApp::request`]): the request that is held is answered.
+pub(crate) const RELEASE: &str = "test/release";
+
+/// A request of the test to the add-on: the add-on ends, without an answer, as a crash does.
+pub(crate) const CRASH: &str = "test/crash";
+
 impl Script {
+    /// From now on the add-on keeps the requests of `methods` until it is released (see [`Script::held`]); none: it answers at once again.
+    pub(crate) fn hold(&self, methods: &[&str]) {
+        *self.held.lock().unwrap() = methods.iter().map(|m| m.to_string()).collect();
+    }
+
+    /// What the add-on did with its runs, in order (see [`Script::events`]).
+    pub(crate) fn events(&self) -> Vec<String> {
+        self.events.lock().unwrap().clone()
+    }
+
     pub(crate) fn seen(&self, method: &str) -> Vec<Value> {
         self.seen.lock().unwrap().iter().filter(|(m, _)| m == method).map(|(_, p)| p.clone()).collect()
     }
@@ -96,11 +120,35 @@ impl Script {
     }
 }
 
+/// The fake add-on asks the host for the service that `send` names (`{"method", "params"}`, the way an add-on asks for `http/request`) and gives what the host said
+/// as `{"ok": ...}` or `{"error": ...}`; none when the host's side is gone.
+fn ask_host(end: &mut PipeEndpoint, send: &Value) -> Option<Value> {
+    let method = send["method"].as_str().unwrap_or("").to_string();
+    let _ = end.send(&Message::request(900, &method, send["params"].clone()));
+    loop {
+        match end.recv() {
+            Ok(Some(Message::Response(x))) if x.id == Id::Number(900) => {
+                return Some(match x.outcome {
+                    Ok(v) => json!({"ok": v}),
+                    Err(e) => json!({"error": {"code": e.code, "message": e.message}}),
+                });
+            }
+            Ok(Some(Message::Request(p))) if p.method == methods::PING => {
+                let _ = end.send(&Message::ok(p.id, json!({})));
+            }
+            Ok(None) | Err(_) => return None,
+            _ => {}
+        }
+    }
+}
+
 /// A source that answers the `hello` and the pings, and that dies at once while `broken` is set.
 pub(crate) fn source(id: String, broken: Arc<AtomicBool>, script: Arc<Script>, mut end: PipeEndpoint) {
     if broken.load(SeqCst) {
         return;
     }
+    // the request of a held method that is not answered yet: its id, its method and its account
+    let mut flying: Option<(shale_source_protocol::framing::Id, String, String)> = None;
     loop {
         let r = match end.recv() {
             Ok(Some(Message::Request(r))) => r,
@@ -110,10 +158,38 @@ pub(crate) fn source(id: String, broken: Arc<AtomicBool>, script: Arc<Script>, m
         let reply = match r.method.as_str() {
             methods::HELLO => Message::ok(r.id, hello_with(&id, &script.features.lock().unwrap())),
             methods::PING => Message::ok(r.id, json!({})),
+            RELEASE => {
+                if let Some((held_id, method, account)) = flying.take() {
+                    script.events.lock().unwrap().push(format!("end:{method}:{account}"));
+                    if end.send(&Message::ok(held_id, json!({}))).is_err() {
+                        return;
+                    }
+                }
+                Message::ok(r.id, json!({}))
+            }
+            CRASH => return,
+            other if flying.is_some() && other != methods::TASKS_CANCEL => {
+                script.events.lock().unwrap().push(format!("busy:{other}"));
+                Message::err(r.id, shale_source_protocol::framing::RpcError::new(shale_source_protocol::framing::INTERNAL_ERROR, "busy: a run is going on"))
+            }
             methods::INVOKE => {
                 script.seen.lock().unwrap().push((r.method.clone(), r.params.clone()));
                 for m in script.on_invoke.lock().unwrap().iter() {
                     let _ = end.send(m);
+                }
+                let gate = script.gate.lock().unwrap().take();
+                if let Some(gate) = gate {
+                    let _ = gate.recv();
+                }
+                // (`send` in the params of the action: the call asks the host for a service, EXT-390)
+                if let Some(send) = r.params.get("params").and_then(|p| p.get("send")).cloned() {
+                    match ask_host(&mut end, &send) {
+                        Some(said) => {
+                            let _ = end.send(&Message::ok(r.id, said));
+                            continue;
+                        }
+                        None => return,
+                    }
                 }
                 let action = r.params.get("action").and_then(Value::as_str).unwrap_or_default().to_string();
                 let refusal = script.refusals.lock().unwrap().get_mut(&action).and_then(|a| a.pop_front());
@@ -124,8 +200,27 @@ pub(crate) fn source(id: String, broken: Arc<AtomicBool>, script: Arc<Script>, m
                 }
             }
             methods::USAGE => Message::ok(r.id, script.usage.lock().unwrap().clone()),
-            methods::USAGE_CLEAR | methods::TASKS_CANCEL | methods::SYNC => {
+            methods::USAGE_CLEAR | methods::TASKS_CANCEL | methods::SYNC | methods::USAGE_PRUNE => {
                 script.seen.lock().unwrap().push((r.method.clone(), r.params.clone()));
+                let account = r.params.get("account").and_then(Value::as_str).unwrap_or_default().to_string();
+                let run = r.method == methods::SYNC || r.method == methods::USAGE_PRUNE;
+                if r.method == methods::TASKS_CANCEL {
+                    // (the SDK ends the run that was cancelled)
+                    if let Some((held_id, method, held_account)) = flying.take() {
+                        script.events.lock().unwrap().push(format!("end:{method}:{held_account}"));
+                        if end.send(&Message::ok(held_id, json!({}))).is_err() {
+                            return;
+                        }
+                    }
+                }
+                if run {
+                    script.events.lock().unwrap().push(format!("start:{}:{account}", r.method));
+                    if script.held.lock().unwrap().contains(&r.method) {
+                        flying = Some((r.id, r.method.clone(), account));
+                        continue;
+                    }
+                    script.events.lock().unwrap().push(format!("end:{}:{account}", r.method));
+                }
                 Message::ok(r.id, json!({}))
             }
             _ => Message::err(r.id, shale_source_protocol::framing::RpcError::new(shale_source_protocol::framing::METHOD_NOT_FOUND, "no such method")),

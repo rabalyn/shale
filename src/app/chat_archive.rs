@@ -56,7 +56,7 @@ impl NoteIo for AppIo<'_> {
         self.undo.of(rel).checkpoint(&doc.text);
         doc.text = new.into();
         doc.dirty = true;
-        doc.last_edit = Instant::now() - Duration::from_secs(10);
+        doc.last_edit = crate::scheduler::now() - Duration::from_secs(10);
         self.undo.of(rel).checkpoint(&doc.text);
         Ok(true)
     }
@@ -77,6 +77,42 @@ impl NoteIo for AppIo<'_> {
     fn purge_store(&self) -> io::Result<PathBuf> {
         crate::git::purge::store_dir(&self.vault.root).map_err(io::Error::other)
     }
+}
+
+/// The record of the questions that were answered, for the result of a look: empty without a folder of the queue (nothing was answered, #1508). A record that cannot be read
+/// asks nothing now and says so once; a damaged one was set aside and says so once; a Delete that was interrupted is finished first (the purge of the history
+/// must not be lost); when that changed the notes, the result of the look is not used and they are looked at again. `Err` when nothing is asked now (what was
+/// told is in `told`).
+fn question_records(io: &mut AppIo, st: &mut crate::chat::archive::state::ArchiveState, dir: Option<&std::path::Path>, now: i64, told: &mut Vec<String>) -> Result<Vec<crate::chat::archive::questions::Record>, ()> {
+    use crate::chat::archive::questions;
+    let Some(dir) = dir else { return Ok(vec![]) };
+    let records = match questions::read(dir) {
+        Ok(r) => r,
+        Err(e) => {
+            // really nothing is asked: what was answered Keep is not known now
+            if !st.questions_damaged_told {
+                st.questions_damaged_told = true;
+                told.push(format!("The record of the questions about deleted messages could not be read, so nothing is asked now: {e}"));
+            }
+            st.questions_show = false;
+            return Err(());
+        }
+    };
+    if !st.questions_damaged_told && !questions::damaged(dir).is_empty() {
+        st.questions_damaged_told = true;
+        told.push("The record of the questions about deleted messages was damaged and was set aside as questions.json.broken-… beside the purge queue; what you answered Keep is asked again.".to_string());
+    }
+    if records.iter().any(|r| r.deleting && !r.deleted) {
+        match questions::finish(io, dir, now) {
+            Ok(n) if n > 0 => {
+                st.questions_key = None;
+                return Err(());
+            }
+            Ok(_) => {}
+            Err(_) => told.push("Taking your text out of the copies of a note was not finished; Shale tries again.".to_string()),
+        }
+    }
+    Ok(questions::read(dir).unwrap_or(records))
 }
 
 /// Does the clipboard hold one of the texts of a deleted message?
@@ -135,40 +171,15 @@ fn do_answers(
 /// Take in the result of the look (OWN-029), under the lock: the records are read now (an answer Keep given while the look ran counts), a Delete that was interrupted is
 /// finished (the notes changed then, so the result is dropped and the notes are looked at again), the records are brought in line with the notes, and the window opens or
 /// follows. Nothing is done when there is no result of the state of now.
-fn take_in_look(io: &mut AppIo, st: &mut crate::chat::archive::state::ArchiveState, dir: &Path, typing: bool, now: i64, told: &mut Vec<String>) {
+fn take_in_look(io: &mut AppIo, st: &mut crate::chat::archive::state::ArchiveState, dir: Option<&Path>, typing: bool, now: i64, told: &mut Vec<String>) {
     use crate::chat::archive::questions;
     let Some((key, mut all)) = st.look_done.take() else { return };
     st.questions_key = Some(key);
-    let records = match questions::read(dir) {
-        Ok(r) => r,
-        Err(e) => {
-            // really nothing is asked: what was answered Keep is not known now
-            if !st.questions_damaged_told {
-                st.questions_damaged_told = true;
-                told.push(format!("The record of the questions about deleted messages could not be read, so nothing is asked now: {e}"));
-            }
-            st.questions_show = false;
-            return;
-        }
-    };
-    if !st.questions_damaged_told && !questions::damaged(dir).is_empty() {
-        st.questions_damaged_told = true;
-        told.push("The record of the questions about deleted messages was damaged and was set aside as questions.json.broken-… beside the purge queue; what you answered Keep is asked again.".to_string());
-    }
-    // a Delete that was interrupted is finished first (the purge of the history must not be lost); it changes the notes, so the result is not used and they are looked at again
-    if records.iter().any(|r| r.deleting && !r.deleted) {
-        match questions::finish(io, dir, now) {
-            Ok(n) if n > 0 => {
-                st.questions_key = None;
-                return;
-            }
-            Ok(_) => {}
-            Err(_) => told.push("Taking your text out of the copies of a note was not finished; Shale tries again.".to_string()),
-        }
-    }
-    let records = questions::read(dir).unwrap_or(records);
+    let Ok(records) = question_records(io, st, dir, now, told) else { return };
     questions::mark_kept(&mut all, &records);
-    let _ = questions::reconcile(dir, &records, &all);
+    if let Some(dir) = dir {
+        let _ = questions::reconcile(dir, &records, &all);
+    }
     st.questions_total = all.len();
     let unanswered: Vec<_> = all.iter().filter(|q| !q.kept).cloned().collect();
     let fresh = unanswered.iter().any(|q| !st.questions_later.contains(&(q.note.clone(), q.anchor.clone())));
@@ -458,12 +469,20 @@ impl ShaleApp {
         let Some(_tree) = self.archive_tree(ctx) else { return };
         let Some(vault) = self.vault.as_mut() else { return };
         let mut io = AppIo { vault, notes: &mut self.notes, undo: &mut self.undo };
-        let Ok(dir) = io.purge_store() else { return };
+        // The folder of the queue has the ID of the vault, and an ID is written into the vault: only an answer that is carried out makes it. The result of a look is compared with the
+        // folder that is there; a vault without an ID has none, nothing was ever queued, and opening it writes nothing (#1508). An answer stays in the state when the
+        // folder cannot be made.
+        let dir = if answering {
+            let Ok(dir) = io.purge_store() else { return };
+            Some(dir)
+        } else {
+            crate::git::purge::existing_store(&io.vault.root)
+        };
         let mut told = vec![];
-        if answering {
+        if let Some(dir) = dir.as_deref().filter(|_| answering) {
             let answers = std::mem::take(&mut self.chat.archive.answers);
             let before = answers.len();
-            let mut waiting = do_answers(&mut io, &mut self.chat.archive, &dir, answers, now, &mut told);
+            let mut waiting = do_answers(&mut io, &mut self.chat.archive, dir, answers, now, &mut told);
             let st = &mut self.chat.archive;
             st.answers_key = Some(key);
             if !waiting.is_empty() {
@@ -479,7 +498,7 @@ impl ShaleApp {
             }
         }
         let typing = ctx.egui_wants_keyboard_input();
-        take_in_look(&mut io, &mut self.chat.archive, &dir, typing, now, &mut told);
+        take_in_look(&mut io, &mut self.chat.archive, dir.as_deref(), typing, now, &mut told);
         for t in told {
             self.toast(t);
         }

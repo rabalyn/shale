@@ -226,9 +226,11 @@ fn original_of(copy: &Path) -> Option<PathBuf> {
     crate::conflict::original_of(&name).map(|(_, base)| copy.with_file_name(base))
 }
 
-/// Every question the notes hold, whether it came from a deletion on this device or on another one: **one scan**, which the callers reuse. A copy of a note with the same
+/// Every question the notes hold, whether it came from a deletion on this device or on another one, for the tests: the window takes the handles ([`handles`]) and reads
+/// them on a thread ([`scan_handles`]). A copy of a note with the same
 /// block of the person's below the same message is the note's question (Delete takes it out of the copy too); a copy with another block, or the only one, is a question of
 /// its own.
+#[cfg(test)]
 pub fn scan(io: &dyn NoteIo, records: &[Record]) -> Vec<Question> {
     let mut found = scan_handles(&handles(io));
     mark_kept(&mut found, records);

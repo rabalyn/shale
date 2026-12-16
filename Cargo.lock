@@ -7231,6 +7231,7 @@ dependencies = [
  "jiff-tzdb",
  "lettre",
  "libc",
+ "log",
  "mermaid-rs-renderer",
  "miniz_oxide 0.8.9",
  "notify",
@@ -7285,6 +7286,7 @@ dependencies = [
  "wayland-server",
  "windows-sys 0.61.2",
  "winit",
+ "xkbcommon-dl",
  "zbus",
  "zeroize",
 ]

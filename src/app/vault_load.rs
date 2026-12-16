@@ -218,11 +218,8 @@ impl ShaleApp {
             return;
         }
         self.chat.archive.failed = None;
-        // a running sync ends first, without freezing the window (VAULT-037)
-        if self.vault.is_some() && self.defer_leave(super::vault_close::Leave::Open(path.to_path_buf(), after.clone())) {
-            return;
-        }
-        if !self.prepare_vault_switch() {
+        // a running sync, the updates of the group lists and the chat saves that wait end first, without freezing the window (VAULT-037, PPL-057, CHAT-581)
+        if !self.leave_ready(&super::vault_close::Leave::Open(path.to_path_buf(), after.clone())) {
             return;
         }
         // a known vault's folder is never made silently (VAULT-038); that is looked at on the worker
@@ -243,6 +240,11 @@ impl ShaleApp {
         if self.vault_load.is_loading() {
             ctx.request_repaint_after(std::time::Duration::from_millis(100));
         }
+        // the vault that is open is not left while updates of its group lists run or wait: they are finished first (#1431)
+        if self.vault.is_some() && self.groups_pending() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(100));
+            return;
+        }
         let Some(loaded) = self.vault_load.poll() else { return };
         if loaded.result.is_ok() && self.vault.is_some() {
             match self.old_vault_settled(now) {
@@ -255,6 +257,8 @@ impl ShaleApp {
                     self.vault_load.end_hold();
                     self.toast(if self.archive_waits() {
                         "A chat save is still waiting, so the vault is not switched. The save stays; try again when it is done".to_string()
+                    } else if self.groups_pending() {
+                        crate::i18n::tr("group-leave-still-updating")
                     } else {
                         "The sync is still changing files in the vault, so it is not switched. Try again when it is done".to_string()
                     });

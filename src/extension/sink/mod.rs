@@ -17,6 +17,8 @@ pub mod state;
 
 #[cfg(test)]
 mod describe_tests;
+#[cfg(test)]
+mod held_refusal_tests;
 #[cfg(all(test, unix))]
 mod net_tests;
 #[cfg(test)]

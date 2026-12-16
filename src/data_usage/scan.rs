@@ -340,6 +340,18 @@ fn folder_line(label: &str, dir: &Path, mine: impl Fn(&Path) -> bool) -> Line {
     Line { label: label.to_string(), path: Some(dir.to_path_buf()), files: n, bytes, problem }
 }
 
+/// The label of the line of the plain file of chat messages that could not leave (CHAT-565).
+pub const CHAT_HELD_LABEL: &str = "Chat messages that could not be sent";
+
+/// The line of that file: one file, or none.
+fn chat_held_line(path: &Path) -> Line {
+    match std::fs::symlink_metadata(path) {
+        Ok(m) => Line { label: CHAT_HELD_LABEL.to_string(), path: Some(path.to_path_buf()), files: 1, bytes: m.len(), problem: None },
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Line { label: CHAT_HELD_LABEL.to_string(), path: Some(path.to_path_buf()), ..Default::default() },
+        Err(e) => Line { label: CHAT_HELD_LABEL.to_string(), path: Some(path.to_path_buf()), problem: Some(e.to_string()), ..Default::default() },
+    }
+}
+
 /// The person's data outside the vault (USE-004).
 pub fn outside(p: &Places) -> Vec<Line> {
     let mut lines = vec![];
@@ -356,6 +368,8 @@ pub fn outside(p: &Places) -> Vec<Line> {
     lines.push(folder_line("Local calendars", &p.calendars, |rel| !rel.starts_with(".calendar-trash")));
     lines.push(folder_line("Calendar trash", &p.calendar_trash, |_| true));
     lines.push(folder_line("Recovered notes", &p.recovery, |_| true));
+    lines.push(chat_held_line(&p.chat_held));
+    lines.push(folder_line("Unsent post", &p.post_draft, |_| true));
     // a vault with `.git` keeps its history there, which is counted with the vault (USE-002)
     if let Some(v) = p.vault.as_ref().filter(|v| !crate::git::uses_repo(v)) {
         lines.push(match crate::git::history::vault_id(v) {

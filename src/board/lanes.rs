@@ -157,11 +157,13 @@ struct LaneRun {
     asked: Option<u64>,
     /// the last answer; it stays while a newer search is on its way
     answer: Option<Answer>,
+    /// the search failed because of an error in Shale (CRASH-012, #1463): the lane says so in its header and is not "empty"; the next change of the vault asks again
+    failed: Option<QueryError>,
 }
 
 impl LaneRun {
     fn new(query: &str) -> LaneRun {
-        LaneRun { query: query.to_string(), checked: Checked::lane(query, Prefixes::default()), asked: None, answer: None }
+        LaneRun { query: query.to_string(), checked: Checked::lane(query, Prefixes::default()), asked: None, answer: None, failed: None }
     }
 }
 
@@ -255,7 +257,8 @@ impl Runs {
             if let Some(id) = lane.asked {
                 if let Some(found) = worker.take(slot, id) {
                     lane.asked = None;
-                    lane.answer = Some(Answer { notes: found.lane, partial: found.stopped_early, lines: found.lines });
+                    lane.failed = found.failed.then(|| QueryError { span: 0..0, reason: crate::i18n::tr("search-failed-list") });
+                    lane.answer = (!found.failed).then(|| Answer { notes: found.lane, partial: found.stopped_early, lines: found.lines });
                     self.version += 1;
                 }
             }
@@ -267,6 +270,7 @@ impl Runs {
     fn ask(&mut self, worker: &mut SearchWorker, snapshot: &Arc<Snapshot>, i: usize) {
         let (slot, per_note) = (self.slot(i), self.per_note);
         let lane = &mut self.lanes[i];
+        lane.failed = None;
         if lane.checked.expr().is_none() {
             worker.cancel(slot);
             lane.asked = None;
@@ -304,7 +308,7 @@ impl Runs {
     pub fn search(&self, i: usize) -> Search<'_> {
         match self.lanes.get(i) {
             None => Search::Waiting,
-            Some(l) => match (l.checked.error(), &l.answer) {
+            Some(l) => match (l.checked.error().or(l.failed.as_ref()), &l.answer) {
                 (Some(e), _) => Search::Invalid(e),
                 (None, Some(a)) => Search::Found { notes: &a.notes, partial: a.partial },
                 (None, None) => Search::Waiting,

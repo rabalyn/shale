@@ -98,7 +98,10 @@ fn entered(source_abs: &Path, extension: &str, id: &str, note: PathBuf) {
 pub fn write(vault: &mut Vault, job: Job) -> Result<(PathBuf, bool, String), String> {
     let Job { root, source, notes, addons_folder, extension, p, utc, known } = job;
     let tags: Vec<String> = p.tags.iter().map(|t| clean_tag(t)).filter(|t| !t.is_empty()).collect();
-    let version = Version { title: &p.title, text: &p.text, tags: &tags };
+    // a NUL of the add-on's words becomes U+FFFD before anything is made of them, so the check line, the hash that is kept and the note all come from the
+    // same text (#1487)
+    let (title_words, body_words) = (crate::vault::replace_nul(&p.title), crate::vault::replace_nul(&p.text));
+    let version = Version { title: &title_words, text: &body_words, tags: &tags };
     let front = import::front(&[("imported", day_text(crate::time::now())), ("source", import::yaml(extension)), ("source_id", import::yaml(&p.id))], &tags);
     // the person may have moved or renamed it: it is found by what it says; the person may have deleted it: then it is made again
     // (the note the host wrote at that path is trusted only while it says it is this note: the person may have moved it and put another file there)
@@ -142,7 +145,7 @@ pub fn write(vault: &mut Vault, job: Job) -> Result<(PathBuf, bool, String), Str
         let hash = left.map(|t| crate::digest::sha256_hex(t.as_bytes())).unwrap_or_default();
         return Ok((rel, true, hash));
     }
-    let title = import::safe_title(&format!("{} {}", day_text(utc), p.title.trim()));
+    let title = import::safe_title(&format!("{} {}", day_text(utc), title_words.trim()));
     let text = whole::new_note(&front, &version);
     let item = Item { source: Source::Markdown { name: format!("{title}.md"), text, lift: false }, include: true, title, att_on: vec![], already: None, people: vec![], continues: None };
     let options = Options { folder: notes, addons_folder: addons_folder.to_string(), ..Default::default() };
@@ -198,5 +201,23 @@ mod tests {
         let now = fs::read_to_string(&abs).unwrap();
         assert!(now.contains("second") && !now.contains("first") && now.contains("Typed by the person.") && now.contains("Typed meanwhile."), "{now}");
         assert_eq!(hash, crate::digest::sha256_hex(now.as_bytes()), "the hash is of the text of the run that was written, not of the first one");
+    }
+
+    // spec: EXT-057, DATA-008, #1487
+    #[test]
+    fn data_008_a_whole_note_with_a_nul_in_the_words_of_the_add_on_is_written_with_the_replacement_character_and_its_hash_is_of_that_text() {
+        let d = test_dir::TestDir::new("whole-nul");
+        let root: &Path = &d;
+        let mut v = Vault::open(root).unwrap();
+        // the break: in `write` build the `Version` from `p.text` instead of `body_words`: the new note and the replace are refused, and `unwrap` fails
+        let (rel, replaced, _) = write(&mut v, job(root, &proposal("one\0two"))).unwrap();
+        assert!(!replaced);
+        let abs = d.join(&rel);
+        assert!(fs::read_to_string(&abs).unwrap().contains("one\u{fffd}two"));
+        let (rel2, replaced, hash) = write(&mut v, job(root, &proposal("one\0three"))).unwrap();
+        assert!(replaced && rel2 == rel);
+        let bytes = fs::read(&abs).unwrap();
+        assert!(!bytes.contains(&0) && String::from_utf8_lossy(&bytes).contains("one\u{fffd}three"));
+        assert_eq!(hash, crate::digest::sha256_hex(&bytes), "the hash is of the text that was written, with the replacement character");
     }
 }

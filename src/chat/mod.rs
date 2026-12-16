@@ -45,9 +45,11 @@ pub mod state;
 pub mod timeline;
 pub mod trust;
 pub mod trust_ui;
+pub mod undelivered;
 pub mod view;
 #[cfg(test)]
 mod view_tests;
+pub mod waiting_ui;
 
 use notify::NotifyMode;
 use serde::{Deserialize, Serialize};
@@ -732,6 +734,19 @@ pub enum ChatUpdate {
     },
     /// something went wrong that the person should hear about
     Error(String),
+    /// A notice that tells what became of a command (`Queued`, `NotSent`, `NotSentIn`, `FileQueued`, `FileNotSent` or `EditNotSent`) of **an earlier connection** to the
+    /// account: the add-on of the source that is gone told it late (#1532, EXT-165). It is not a confirmation of anything this source was given: nothing is counted
+    /// and no kept message leaves the file for it. A refusal in it returns its text only when the window still holds that message as given to an earlier connection;
+    /// else the text is already in its box, or waits (CHAT-565, CHAT-575). Nothing else is ever wrapped.
+    Earlier(Box<ChatUpdate>),
+    /// The connection to the account's add-on is over (it stopped or was started again, #1532, EXT-308), and a new one follows with a new number. What the window handed
+    /// over to the source is in doubt, except the newest `held_messages` messages and edits and `held_files` files, which the source still holds and gives to the next
+    /// connection: the window freezes the others (as when the source is replaced, CHAT-565) and counts only the held ones as unconfirmed. Told once for each connection that
+    /// was opened; never for a source that had not opened.
+    ConnectionOver {
+        held_messages: usize,
+        held_files: usize,
+    },
 }
 
 /// A connection to one account. Both methods return at once (CHAT-101): the window calls them on
@@ -775,6 +790,8 @@ impl std::fmt::Debug for ChatUpdate {
             ChatUpdate::EditNotSent { timeline, item, message, why } => f.debug_struct("EditNotSent").field("timeline", timeline).field("item", item).field("message", message).field("why", why).finish(),
             ChatUpdate::DeleteFailed { room, item, why } => f.debug_struct("DeleteFailed").field("room", room).field("item", item).field("why", why).finish(),
             ChatUpdate::Error(e) => f.debug_tuple("Error").field(e).finish(),
+            ChatUpdate::Earlier(u) => f.debug_tuple("Earlier").field(u).finish(),
+            ChatUpdate::ConnectionOver { held_messages, held_files } => f.debug_struct("ConnectionOver").field("held_messages", held_messages).field("held_files", held_files).finish(),
         }
     }
 }

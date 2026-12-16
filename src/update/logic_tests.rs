@@ -1414,7 +1414,8 @@ fn upd_019_the_new_program_is_started_when_the_old_one_has_saved() {
     while !d.join("started").exists() && t.elapsed() < Duration::from_secs(5) {
         std::thread::sleep(Duration::from_millis(10));
     }
-    assert_eq!(std::fs::read_to_string(d.join("started")).unwrap().trim(), RESTARTED);
+    // the new program is told which run is the old one: `--restarted --after-update <the start of this run>` (#1494)
+    assert_eq!(std::fs::read_to_string(d.join("started")).unwrap().trim(), format!("{RESTARTED} {AFTER_UPDATE} {}", crate::instance::run_started()));
     // a program that cannot be started is an error in words, not a crash
     assert!(Relaunch { program: d.join("missing"), args: vec![] }.spawn().unwrap_err().contains("could not start"));
 }

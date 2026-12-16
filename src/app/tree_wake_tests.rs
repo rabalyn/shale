@@ -36,7 +36,7 @@ fn saved(w: &W, rel: &Path) -> bool {
 }
 
 /// A drawing and a text file in the vault with an edit each that is not saved; their rel paths.
-fn dirty_drawing_and_text(w: &mut W) -> (PathBuf, PathBuf) {
+pub(super) fn dirty_drawing_and_text(w: &mut W) -> (PathBuf, PathBuf) {
     let mut scene = crate::drawing::Scene::parse(crate::drawing::SAMPLE_SCENE).unwrap();
     scene.elements.truncate(2);
     crate::fsutil::write_atomic(&w.dir.join("D.excalidraw"), scene.to_json().as_bytes()).unwrap();

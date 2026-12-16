@@ -252,12 +252,11 @@ impl ShaleApp {
         }
     }
 
-    /// The end of the program (`on_exit`): nobody is asked and no window is left to wait with, so the saves that wait are written now, with the lock waited for for `wait`
-    /// at the longest (`give_up`: files and threads that are not here are not waited for). A save that cannot be made (the lock does not come, the write fails) is put
-    /// into the recovery folder as the note it would have become, with the files that are here, and only when the consent is given; nothing is written anywhere
-    /// else. This is the first thing `on_exit` does, before the buffers are saved (a save may land in a buffer). Self-contained, so that a forced end of the session can
-    /// call it with its own deadline.
-    pub(crate) fn archive_finish_at_exit(&mut self, wait: Duration) {
+    /// The end of the program (`end_saves` in `program_end.rs`, for a close and for the end of a session): nobody is asked and no window is left to wait with, so the saves that
+    /// wait are written now, with one wait for the lock, as long as the end allows (`limit_tree_wait`); files and threads that are not here are not waited for. A save that
+    /// cannot be made (the lock does not come, the write fails) is put into the recovery folder as the note it would have become, with the files that are here, and only when
+    /// the consent is given; nothing is written anywhere else. It is done before the open files are saved (a save may land in a buffer). It runs no program.
+    pub(crate) fn archive_finish_at_exit(&mut self) {
         let list = std::mem::take(&mut self.chat.archive.pending);
         if list.is_empty() {
             return;
@@ -272,9 +271,7 @@ impl ShaleApp {
         if ready.is_empty() {
             return;
         }
-        let before = self.sync.tree_wait.replace(wait);
         let tree = self.hold_sync_tree_following();
-        self.sync.tree_wait = before;
         for p in ready {
             let Pending { req, ready, .. } = p;
             let Some(mut prepared) = ready else { continue };
