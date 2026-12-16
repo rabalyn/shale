@@ -83,12 +83,12 @@ pub(crate) fn graph_event(graphs: &mut Graphs, id: &GraphId, vdata: &mut VaultDa
             return false;
         }
         GraphClick::SaveNow => {
-            // the menu has no toast of its own: a problem is in the log, the save key tells it (`save_graph_view`)
-            let problem = graphs.save_now(id);
-            if let Some(p) = &problem {
-                tracing::warn!("{p}");
+            // a problem, or the other version of the file that was kept as a copy while the view was saved, is told as a toast (#1433); the callers
+            // ignore the answer, which is true: the view was written (or tried) and the Open menu was read again by `save_now`
+            if let Some(told) = graphs.save_now(id) {
+                actions.push(Action::Toast(told));
             }
-            return problem.is_none();
+            return true;
         }
         GraphClick::OpenSaved(other) => {
             graphs.ensure(other);

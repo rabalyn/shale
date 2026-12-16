@@ -71,44 +71,83 @@ fn read_manifest(day_dir: &Path) -> Vec<(PathBuf, PathBuf)> {
     m.folders.iter().filter_map(|f| Some((plain_rel(&f.trashed)?, plain_rel(&f.orig)?))).filter(|(trashed, _)| fs::symlink_metadata(day_dir.join(trashed)).is_ok_and(|m| m.is_dir())).collect()
 }
 
-/// The entries of the manifest as they are stored (the folders that are gone included).
-fn stored_entries(day_dir: &Path) -> Vec<FolderEntry> {
-    fsutil::read_small_to_string(day_dir.join(MANIFEST), 1 << 20).and_then(|t| serde_json::from_str::<Manifest>(&t).ok()).map(|m| m.folders).unwrap_or_default()
+/// The biggest manifest that is read.
+const MANIFEST_MAX: u64 = 1 << 20;
+
+/// The manifest at `path` as it is on disk: its bytes (`None`: there is none) and its entries as they are stored (the folders that are gone included). A manifest that
+/// is there and cannot be parsed, or is over its limit, is **not replaced**: it is kept beside as `.shale-trash.json.broken-…` and a new one starts (#1433).
+fn stored_state(root: &Path, path: &Path) -> io::Result<(Option<Vec<u8>>, Vec<FolderEntry>)> {
+    let bytes = match crate::limits::read_capped(path, MANIFEST_MAX) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok((None, Vec::new())),
+        // over the limit (the only `InvalidData` of the read)
+        Err(e) if e.kind() == io::ErrorKind::InvalidData => return fsutil::keep_beside(root, path, "a manifest of the trash").map(|_| (None, Vec::new())),
+        Err(e) => return Err(e),
+    };
+    match serde_json::from_slice::<Manifest>(&bytes) {
+        Ok(m) => Ok((Some(bytes), m.folders)),
+        Err(_) => fsutil::keep_beside(root, path, "a manifest of the trash").map(|_| (None, Vec::new())),
+    }
 }
 
-/// Write the manifest of `day_dir` with `folders` (none: remove it).
-fn write_manifest(root: &Path, day_dir: &Path, folders: Vec<FolderEntry>) -> io::Result<()> {
-    let path = day_dir.join(MANIFEST);
-    if folders.is_empty() {
-        return match fs::remove_file(&path) {
-            Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
-            _ => Ok(()),
-        };
+/// Change the manifest of the date folder `day_rel` (`.trash/<date>`, relative to the vault `root`) (#1433): it is read once, `change` makes the new entries from
+/// exactly the entries of that read (`None`: nothing to change; none left: the manifest is removed) and the file is replaced only if it still holds the bytes that
+/// were read (`vault::write_file_bytes`; the removal only if it still holds them too). When another program saved it meanwhile its version stays and the change is
+/// made on it (so `change` may run more than once), at most `NOTE_TRIES` times in all; then the answer is an error and nothing was written.
+fn change_manifest(root: &Path, day_rel: &Path, mut change: impl FnMut(Vec<FolderEntry>) -> Option<Vec<FolderEntry>>) -> io::Result<()> {
+    let rel = day_rel.join(MANIFEST);
+    let path = root.join(&rel);
+    for _ in 0..crate::vault::NOTE_TRIES {
+        let (read, stored) = stored_state(root, &path)?;
+        let Some(folders) = change(stored) else { return Ok(()) };
+        if folders.is_empty() {
+            let Some(read) = &read else { return Ok(()) };
+            match fsutil::read(&path) {
+                Ok(now) if now != *read => continue,
+                Ok(_) => {
+                    return match fs::remove_file(&path) {
+                        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+                        _ => Ok(()),
+                    }
+                }
+                Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+                Err(e) => return Err(e),
+            }
+        }
+        let text = serde_json::to_string_pretty(&Manifest { folders }).map_err(io::Error::other)?;
+        if crate::vault::write_file_bytes(root, &rel, read.as_deref(), text.as_bytes())? == crate::vault::BytesWrite::Written {
+            return Ok(());
+        }
     }
-    let text = serde_json::to_string_pretty(&Manifest { folders }).map_err(io::Error::other)?;
-    fsutil::write_atomic_in(root, &path, text.as_bytes())
+    Err(io::Error::other("the manifest of the trash was changed by another program again and again; nothing was written"))
 }
 
 /// A folder was moved to the trash whole (VAULT-059): `day_rel` is `.trash/<date>` (relative to the vault `root`),
 /// `trashed` its path in that day and `orig` its path in the vault. Best effort: when the manifest cannot be written
 /// the folder is listed by its files, as before.
 pub fn note_folder(root: &Path, day_rel: &Path, trashed: &Path, orig: &Path) {
-    let day_dir = root.join(day_rel);
     let trashed = rel_to_string(trashed);
-    let mut entries = stored_entries(&day_dir);
-    entries.retain(|e| e.trashed != trashed);
-    entries.push(FolderEntry { trashed, orig: rel_to_string(orig) });
-    let _ = write_manifest(root, &day_dir, entries);
+    let entry = FolderEntry { trashed: trashed.clone(), orig: rel_to_string(orig) };
+    let done = change_manifest(root, day_rel, |mut entries| {
+        entries.retain(|e| e.trashed != trashed);
+        entries.push(entry.clone());
+        Some(entries)
+    });
+    if let Err(e) = done {
+        tracing::warn!("the manifest of the trash was not written: {e}");
+    }
 }
 
 /// Something left the date folder `day_rel` (a restore): drop the manifest entries of folders that are gone, remove
 /// the manifest when none is left, and the date folder when nothing else is in it (VAULT-059, VAULT-057).
 pub fn tidy_day(root: &Path, day_rel: &Path) {
     let day_dir = root.join(day_rel);
-    let stored = stored_entries(&day_dir);
-    let keep: Vec<FolderEntry> = stored.iter().filter(|e| plain_rel(&e.trashed).is_some_and(|t| fs::symlink_metadata(day_dir.join(t)).is_ok_and(|m| m.is_dir()))).cloned().collect();
-    if keep.len() != stored.len() {
-        let _ = write_manifest(root, &day_dir, keep);
+    let done = change_manifest(root, day_rel, |stored| {
+        let keep: Vec<FolderEntry> = stored.iter().filter(|e| plain_rel(&e.trashed).is_some_and(|t| fs::symlink_metadata(day_dir.join(t)).is_ok_and(|m| m.is_dir()))).cloned().collect();
+        (keep.len() != stored.len()).then_some(keep)
+    });
+    if let Err(e) = done {
+        tracing::warn!("the manifest of the trash was not written: {e}");
     }
     if fs::read_dir(&day_dir).is_ok_and(|rd| rd.flatten().all(|e| e.file_name() == MANIFEST)) {
         let _ = fs::remove_file(day_dir.join(MANIFEST));
@@ -633,5 +672,109 @@ mod tests {
         assert!(d.join(".trash/Direct.md").exists() && d.join(".trash/not-a-date/x.md").exists());
         assert!(outside.join("Behind.md").exists(), "what the link pointed at is untouched");
         assert_eq!(empty_all(&d), Emptied::default(), "nothing more to do");
+    }
+    // ----- the manifest of a day, saved by another program meanwhile (DATA-032, VAULT-059, #1433) -----
+
+    fn entry(trashed: &str) -> FolderEntry {
+        FolderEntry { trashed: trashed.into(), orig: format!("from/{trashed}") }
+    }
+
+    fn manifest_text(entries: &[FolderEntry]) -> String {
+        serde_json::to_string_pretty(&Manifest { folders: entries.to_vec() }).unwrap()
+    }
+
+    fn manifest_of(path: &Path) -> Vec<String> {
+        serde_json::from_slice::<Manifest>(&fs::read(path).unwrap()).unwrap().folders.into_iter().map(|e| e.trashed).collect()
+    }
+
+    // spec: DATA-032, VAULT-059
+    #[test]
+    fn data_032_a_manifest_that_another_program_saves_meanwhile_keeps_its_entries_and_gets_the_new_one() {
+        use crate::vault::race_tests::{hidden_in, saves, their_moments};
+        for plain in [false, true] {
+            let d = TestDir::new(&format!("trash-manifest-race-{plain}"));
+            let day_rel = Path::new(".trash").join("2026-01-02");
+            let day = d.join(&day_rel);
+            fs::create_dir_all(&day).unwrap();
+            if !plain && !shale_fsio::exchange_supported(&day) {
+                continue;
+            }
+            let file = day.join(MANIFEST);
+            fs::write(&file, manifest_text(&[entry("a")])).unwrap();
+            // the break: in `change_manifest` replace the `write_file_bytes(...)` call by `fsutil::write_atomic_in(root, &path, text.as_bytes())?` (the unchecked write): their entry is gone
+            let armed = their_moments(&file, &[saves(&manifest_text(&[entry("a"), entry("t")]))], plain, 0);
+            note_folder(&d, &day_rel, Path::new("b"), Path::new("from/b"));
+            drop(armed);
+            assert_eq!(manifest_of(&file), ["a", "t", "b"], "plain {plain}");
+            assert!(hidden_in(&day).is_empty());
+        }
+    }
+
+    // spec: DATA-032, VAULT-059
+    #[test]
+    fn data_032_a_manifest_that_cannot_be_parsed_is_kept_beside_and_a_new_one_is_started() {
+        let d = TestDir::new("trash-manifest-broken");
+        let day_rel = Path::new(".trash").join("2026-01-02");
+        let day = d.join(&day_rel);
+        fs::create_dir_all(&day).unwrap();
+        fs::write(day.join(MANIFEST), "{ not json").unwrap();
+        // the break: in `stored_state` answer the unparsable manifest with `Ok((None, Vec::new()))` and no `fsutil::keep_beside` call: it is replaced and its text is gone
+        note_folder(&d, &day_rel, Path::new("b"), Path::new("from/b"));
+        assert_eq!(manifest_of(&day.join(MANIFEST)), ["b"]);
+        let kept: Vec<PathBuf> = fs::read_dir(&day).unwrap().map(|e| e.unwrap().path()).filter(|p| p.file_name().unwrap().to_string_lossy().starts_with(&format!("{MANIFEST}.broken-"))).collect();
+        assert_eq!(kept.len(), 1, "{kept:?}");
+        assert_eq!(fs::read_to_string(&kept[0]).unwrap(), "{ not json");
+    }
+
+    // spec: DATA-032, VAULT-059, SEC-056
+    #[test]
+    fn data_032_a_manifest_that_cannot_be_parsed_is_not_moved_through_a_linked_trash() {
+        let d = TestDir::new("trash-manifest-link");
+        let behind = TestDir::new("trash-manifest-link-behind");
+        let day_rel = Path::new(".trash").join("2026-01-02");
+        fs::create_dir_all(behind.join("2026-01-02")).unwrap();
+        fs::write(behind.join("2026-01-02").join(MANIFEST), "{ not json").unwrap();
+        if !crate::test_links::link_dir(&behind, &d.join(".trash")) {
+            return;
+        }
+        // the break: in `fsutil::keep_beside` delete the `ensure_no_links(root, path)?` line: the manifest behind the link is renamed (the write of a new one is refused by `write_file_bytes` anyway), so `names` no longer holds only the manifest
+        assert!(change_manifest(&d, &day_rel, |mut e| {
+            e.push(entry("b"));
+            Some(e)
+        })
+        .is_err());
+        let names: Vec<String> = fs::read_dir(behind.join("2026-01-02")).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        assert_eq!(names, [MANIFEST], "nothing was moved or written behind the link");
+        assert_eq!(fs::read_to_string(behind.join("2026-01-02").join(MANIFEST)).unwrap(), "{ not json");
+    }
+
+    // spec: DATA-032, VAULT-059
+    #[test]
+    fn data_032_the_manifest_is_removed_only_when_it_still_holds_what_was_read() {
+        let d = TestDir::new("trash-manifest-remove");
+        let day_rel = Path::new(".trash").join("2026-01-02");
+        let day = d.join(&day_rel);
+        fs::create_dir_all(&day).unwrap();
+        let file = day.join(MANIFEST);
+        fs::write(&file, manifest_text(&[entry("a")])).unwrap();
+        let theirs = manifest_text(&[entry("a"), entry("t")]);
+        let mut runs = 0;
+        // another program saves in the moment between the read and the removal (here: while the change is worked out)
+        // the break: in `change_manifest` delete the `Ok(now) if now != *read => continue` arm (the manifest of the other program is removed)
+        change_manifest(&d, &day_rel, |_| {
+            runs += 1;
+            if runs == 1 {
+                fs::write(&file, &theirs).unwrap();
+                Some(Vec::new())
+            } else {
+                None
+            }
+        })
+        .unwrap();
+        assert_eq!(runs, 2, "the change is made again on their version");
+        assert_eq!(fs::read_to_string(&file).unwrap(), theirs, "their manifest stays");
+        // unchanged: removed
+        change_manifest(&d, &day_rel, |_| Some(Vec::new())).unwrap();
+        assert!(!file.exists());
     }
 }

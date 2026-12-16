@@ -413,12 +413,12 @@ fn never_confirming(tag: &str) -> (W, test_dir::TestDir, crate::ui_test_support:
 fn chat_509_a_close_whose_question_time_ran_out_does_not_wait_for_the_chat_queue_a_second_time() {
     let (mut w, _recovery, _clock) = never_confirming("chat-wait-spent");
     w.app.chat.answer_quit(crate::chat::state::QuitAnswer::SendNow);
-    assert_eq!(w.app.chat.in_flight, 1, "handed over, never confirmed");
+    assert_eq!(w.app.chat.in_flight(), 1, "handed over, never confirmed");
     // the 10 seconds of the question are used up
     crate::scheduler::advance(Duration::from_secs_f64(crate::chat::composer::hold::LEAVE_AFTER));
     eframe::App::on_exit(&mut w.app);
     assert_eq!(ROUNDS.with(std::cell::Cell::get), 0, "no round of waiting: the time was spent by the question");
-    assert_eq!(w.app.chat.in_flight, 1, "the message is not confirmed, and the end went on");
+    assert_eq!(w.app.chat.in_flight(), 1, "the message is not confirmed, and the end went on");
 }
 
 // spec: CHAT-509, DATA-028, CHAT-565
@@ -440,6 +440,334 @@ fn chat_509_a_close_without_a_question_keeps_the_whole_wait() {
     eframe::App::on_exit(&mut w.app);
     let rounds = ROUNDS.with(std::cell::Cell::get);
     assert!(rounds > 250 && rounds <= 500, "the 10 seconds from the end, in rounds of 20 ms: {rounds}");
+}
+
+/// An account `name` whose source is a script that never confirms; its room "!a" takes encrypted messages.
+fn attach_with_room(w: &mut W, name: &str) -> crate::chat::state::testing::Script {
+    let script = crate::chat::state::testing::Script::default();
+    w.app.chat.attach(crate::chat::state::testing::entry(name), Ok(Box::new(script.clone())));
+    give_room(w, &script);
+    script
+}
+
+/// The room "!a" of an account, as its source reports it.
+fn give_room(w: &mut W, script: &crate::chat::state::testing::Script) {
+    let room = crate::chat::RoomSummary { encryption: crate::chat::Encryption::Encrypted, ..crate::chat::rooms::room("!a", "Room A", crate::chat::RoomKind::Room, 5) };
+    script.push(crate::chat::ChatUpdate::Rooms(vec![crate::chat::RoomDiff::Upsert(room)]));
+    w.app.chat.poll();
+}
+
+/// A message of account `name` in the hold (it waits for "Send now").
+fn hold_for(w: &mut W, name: &str, body: &str) {
+    let chat = crate::chat::ChatRef { account: crate::chat::state::testing::entry(name).id, room: "!a".into() };
+    let held = crate::chat::composer::hold::Held { chat, message: crate::chat::Outgoing { body: body.into(), html: None }, text: body.into(), edit: None, reply: None, thread: None, encrypted: true, due: f64::INFINITY };
+    w.app.chat.hold.push(held);
+}
+
+/// The window after "Send now": every named account has been handed one message ("from <name>") and never confirms it, and the plain file of the kept messages is in the
+/// recovery folder. The rounds of the wait are counted from zero.
+fn handed_over(tag: &str, names: &[&str]) -> (W, test_dir::TestDir, crate::ui_test_support::HeldClock, Vec<crate::chat::state::testing::Script>) {
+    let clock = crate::ui_test_support::HeldClock::new();
+    let (mut w, _state, recovery) = window(tag);
+    w.app.chat.undelivered = crate::chat::undelivered::Undelivered::new(recovery.join("chat-undelivered.json"));
+    let scripts: Vec<_> = names.iter().map(|n| attach_with_room(&mut w, n)).collect();
+    for n in names {
+        hold_for(&mut w, n, &format!("from {n}"));
+    }
+    w.app.program_end.pause = count_round;
+    ROUNDS.with(|r| r.set(0));
+    w.app.chat.answer_quit(crate::chat::state::QuitAnswer::SendNow);
+    assert_eq!(w.app.chat.in_flight(), names.len(), "each account was handed one message");
+    (w, recovery, clock, scripts)
+}
+
+fn rounds() -> u32 {
+    ROUNDS.with(std::cell::Cell::get)
+}
+
+/// The rounds of a wait that goes on for the whole 10 seconds of the question (a round is 20 ms).
+fn is_whole_wait(rounds: u32) -> bool {
+    rounds > 250 && rounds <= 500
+}
+
+// spec: CHAT-509, CHAT-575, DATA-028
+#[test]
+fn chat_509_an_account_that_drops_out_with_an_unconfirmed_message_is_not_waited_for_and_its_message_stays_in_the_file() {
+    let (mut w, recovery, _clock, _scripts) = handed_over("chat-wait-dropout", &["a"]);
+    let file = recovery.join("chat-undelivered.json");
+    // the account is not in the settings any more: its confirmation can never come
+    w.app.chat.sync_accounts(&[]);
+    assert_eq!(w.app.chat.in_flight(), 0);
+    assert_eq!(w.app.chat.undelivered.withheld(), 1, "the message is kept, waiting for its account");
+    assert!(std::fs::read_to_string(&file).unwrap().contains("from a"), "and it is in the file");
+    // (take out the `accounts.retain` of `sync_accounts` or move `in_flight` back to `ChatState`: the count stays 1 and the close waits the 10 seconds)
+    eframe::App::on_exit(&mut w.app);
+    assert_eq!(rounds(), 0, "no round of waiting for a confirmation that cannot come");
+    assert!(std::fs::read_to_string(&file).unwrap().contains("from a"), "the end kept it");
+}
+
+// spec: CHAT-509, CHAT-575, DATA-028
+#[test]
+fn chat_509_when_one_account_drops_out_the_close_still_waits_for_the_other_and_ends_when_it_confirms() {
+    let (mut w, _recovery, _clock, scripts) = handed_over("chat-wait-other-confirms", &["a", "b"]);
+    w.app.chat.sync_accounts(&[crate::chat::state::testing::entry("b")]);
+    assert_eq!(w.app.chat.in_flight(), 1, "b's message is still waited for");
+    assert!(!w.app.chat.may_close());
+    // (take out the `in_flight` of the account in `sum`, e.g. return 0: the close would not wait for b at all)
+    scripts[1].push(crate::chat::ChatUpdate::Queued { room: "!a".into() });
+    eframe::App::on_exit(&mut w.app);
+    assert!(rounds() <= 1, "it ends as soon as b confirms: {} rounds", rounds());
+    assert_eq!(w.app.chat.in_flight(), 0);
+}
+
+// spec: CHAT-509, CHAT-575, DATA-028
+#[test]
+fn chat_509_when_one_account_drops_out_and_the_other_never_confirms_the_close_waits_the_whole_time() {
+    let (mut w, _recovery, _clock, _scripts) = handed_over("chat-wait-other-never", &["a", "b"]);
+    w.app.chat.sync_accounts(&[crate::chat::state::testing::entry("b")]);
+    eframe::App::on_exit(&mut w.app);
+    assert!(is_whole_wait(rounds()), "{} rounds: a wait that b can still end is not shortened", rounds());
+    assert_eq!(w.app.chat.in_flight(), 1);
+}
+
+// spec: CHAT-509, CHAT-565, DATA-028
+#[test]
+fn chat_509_a_replaced_source_is_not_waited_for_but_a_message_given_to_the_new_one_is() {
+    let (mut w, _recovery, _clock, _scripts) = handed_over("chat-wait-replaced", &["a"]);
+    // the same id gets a new source (the client was built again): the old one's confirmation never comes
+    let fresh = crate::chat::state::testing::Script::default();
+    w.app.chat.attach(crate::chat::state::testing::entry("a"), Ok(Box::new(fresh.clone())));
+    give_room(&mut w, &fresh);
+    assert_eq!(w.app.chat.in_flight(), 0, "the new source starts at 0 (take out `in_flight: 0` for a copy of the old count in `attach`)");
+    assert!(w.app.chat.all_handed_over());
+    // a message through the new source is waited for
+    hold_for(&mut w, "a", "second");
+    w.app.chat.answer_quit(crate::chat::state::QuitAnswer::SendNow);
+    assert_eq!(w.app.chat.in_flight(), 1);
+    eframe::App::on_exit(&mut w.app);
+    assert!(is_whole_wait(rounds()), "{} rounds", rounds());
+}
+
+/// Account "a" had one message that its first source never confirmed; then its source was replaced (`drop_out`: it dropped out of the settings and came back), and a new message
+/// was handed to the new source. The new source is returned.
+fn old_source_gone_new_message_handed_over(tag: &str, drop_out: bool) -> (W, test_dir::TestDir, crate::ui_test_support::HeldClock, crate::chat::state::testing::Script) {
+    let (mut w, recovery, clock, _old) = handed_over(tag, &["a"]);
+    if drop_out {
+        w.app.chat.sync_accounts(&[]);
+    }
+    let fresh = crate::chat::state::testing::Script::default();
+    w.app.chat.attach(crate::chat::state::testing::entry("a"), Ok(Box::new(fresh.clone())));
+    give_room(&mut w, &fresh);
+    hold_for(&mut w, "a", "second");
+    w.app.chat.answer_quit(crate::chat::state::QuitAnswer::SendNow);
+    assert_eq!(w.app.chat.in_flight(), 1, "only the new message is waited for");
+    (w, recovery, clock, fresh)
+}
+
+/// The notice of an earlier connection, as the source delivers it (`ChatUpdate::Earlier`, #1532).
+fn earlier(u: crate::chat::ChatUpdate) -> crate::chat::ChatUpdate {
+    crate::chat::ChatUpdate::Earlier(Box::new(u))
+}
+
+fn queued() -> crate::chat::ChatUpdate {
+    crate::chat::ChatUpdate::Queued { room: "!a".into() }
+}
+
+fn refused(body: &str) -> crate::chat::ChatUpdate {
+    crate::chat::ChatUpdate::NotSent { room: "!a".into(), message: crate::chat::Outgoing { body: body.into(), html: None }, why: "The room is gone.".into() }
+}
+
+/// The plain file of the kept messages, or nothing when it is not there.
+fn kept_file(recovery: &Path) -> String {
+    std::fs::read_to_string(recovery.join("chat-undelivered.json")).unwrap_or_default()
+}
+
+fn box_of_a() -> crate::chat::ChatRef {
+    crate::chat::ChatRef { account: crate::chat::state::testing::entry("a").id, room: "!a".into() }
+}
+
+// spec: CHAT-509, CHAT-565, DATA-028, #1532
+#[test]
+fn chat_509_a_late_confirmation_of_a_replaced_source_before_the_own_one_confirms_nothing() {
+    let (mut w, recovery, _clock, fresh) = old_source_gone_new_message_handed_over("chat-wait-late-replaced", false);
+    // the late notice of the old connection comes first (the inbox is by account id): the source delivers it as `Earlier`
+    fresh.push(earlier(queued()));
+    w.app.chat.poll();
+    // (take out the `!earlier &&` of the count in `ChatState::outcome`, or the `ChatUpdate::Earlier` arm of `poll`: the notice lowers the new count to 0 and the window may close)
+    assert_eq!(w.app.chat.in_flight(), 1);
+    assert!(!w.app.chat.may_close());
+    // (and make `ChatState::outcome` call `undelivered.queued` for it: the entry of the new message leaves the file, unconfirmed)
+    assert!(kept_file(&recovery).contains("second"), "the entry of the new message is in the file until its own confirmation");
+    assert!(kept_file(&recovery).contains("from a"), "and the one of the old connection stays: it may have been sent");
+    fresh.push(queued());
+    w.app.chat.poll();
+    assert_eq!(w.app.chat.in_flight(), 0);
+    assert!(w.app.chat.may_close());
+    assert!(!kept_file(&recovery).contains("second"), "its own confirmation took it out");
+    assert!(kept_file(&recovery).contains("from a"), "the old one stays");
+}
+
+// spec: CHAT-509, CHAT-565, DATA-028, #1532
+#[test]
+fn chat_509_a_late_confirmation_after_a_drop_out_and_a_return_confirms_nothing_of_the_new_message() {
+    let (mut w, recovery, _clock, fresh) = old_source_gone_new_message_handed_over("chat-wait-late-dropout", true);
+    fresh.push(earlier(queued()));
+    w.app.chat.poll();
+    // (take out the `!earlier &&` of the count in `ChatState::outcome`: the notice lowers the new count to 0)
+    assert_eq!(w.app.chat.in_flight(), 1);
+    assert!(!w.app.chat.may_close());
+    assert!(kept_file(&recovery).contains("second") && kept_file(&recovery).contains("from a"), "{}", kept_file(&recovery));
+    fresh.push(queued());
+    w.app.chat.poll();
+    assert_eq!(w.app.chat.in_flight(), 0);
+    assert!(w.app.chat.may_close());
+    assert!(kept_file(&recovery).contains("from a"), "what the old connection did not confirm waits for its account's return and is not dropped");
+}
+
+// spec: CHAT-509, CHAT-565, DATA-028, #1532
+#[test]
+fn chat_509_a_late_confirmation_between_two_own_ones_and_after_them_confirms_no_new_message() {
+    for drop_out in [false, true] {
+        let (mut w, recovery, _clock, _old) = handed_over(if drop_out { "chat-late-between-dropout" } else { "chat-late-between" }, &["a"]);
+        if drop_out {
+            w.app.chat.sync_accounts(&[]);
+        }
+        let fresh = crate::chat::state::testing::Script::default();
+        w.app.chat.attach(crate::chat::state::testing::entry("a"), Ok(Box::new(fresh.clone())));
+        give_room(&mut w, &fresh);
+        hold_for(&mut w, "a", "second");
+        hold_for(&mut w, "a", "third");
+        w.app.chat.answer_quit(crate::chat::state::QuitAnswer::SendNow);
+        assert_eq!(w.app.chat.in_flight(), 2);
+        let file = || kept_file(&recovery);
+        fresh.push(queued());
+        w.app.chat.poll();
+        assert_eq!(w.app.chat.in_flight(), 1);
+        // the late one between the two own confirmations
+        fresh.push(earlier(queued()));
+        w.app.chat.poll();
+        // (take out the `!earlier &&` of the count in `ChatState::outcome`, or make it call `undelivered.queued`: the count is 0 and both entries leave the file, `third` unconfirmed)
+        assert_eq!(w.app.chat.in_flight(), 1, "drop_out {drop_out}");
+        assert!(!w.app.chat.may_close());
+        assert!(file().contains("second") && file().contains("third"), "both new entries are still in the file: the room is confirmed once of twice: {}", file());
+        fresh.push(queued());
+        w.app.chat.poll();
+        assert_eq!(w.app.chat.in_flight(), 0);
+        assert!(!file().contains("second") && !file().contains("third"), "both own confirmations came: {}", file());
+        // after: a late notice and then a new message is handed over: nothing of the late one is held against it
+        fresh.push(earlier(queued()));
+        w.app.chat.poll();
+        hold_for(&mut w, "a", "fourth");
+        w.app.chat.answer_quit(crate::chat::state::QuitAnswer::SendNow);
+        w.app.chat.poll();
+        assert_eq!(w.app.chat.in_flight(), 1);
+        assert!(file().contains("fourth") && file().contains("from a"), "{}", file());
+    }
+}
+
+// spec: CHAT-509, CHAT-565, DATA-028, #1532
+#[test]
+fn chat_509_a_late_refusal_of_a_frozen_message_puts_its_text_back_and_leaves_the_new_message_alone() {
+    let (mut w, recovery, _clock, fresh) = old_source_gone_new_message_handed_over("chat-wait-late-refused", false);
+    fresh.push(earlier(refused("from a")));
+    w.app.chat.poll();
+    // (let `ChatState::outcome` count it or match the entry of the new connection: the count falls to 0, or the text of "second" is in the box)
+    assert_eq!(w.app.chat.in_flight(), 1);
+    assert!(!w.app.chat.may_close());
+    assert_eq!(w.app.chat.composer.text(&box_of_a()), "from a", "the text of the old message is back in its box, and only that");
+    assert!(w.app.chat.messages.iter().any(|m| m.contains("The room is gone.") && m.contains("back in the box")), "{:?}", w.app.chat.messages);
+    assert!(kept_file(&recovery).contains("second"), "the entry of the new message is untouched");
+    fresh.push(queued());
+    w.app.chat.poll();
+    assert!(w.app.chat.may_close() && !kept_file(&recovery).contains("second"));
+}
+
+// spec: CHAT-509, CHAT-565, DATA-028, #1532
+#[test]
+fn chat_509_a_late_refusal_with_the_same_text_as_the_new_message_returns_one_text_and_leaves_the_new_entry_counted() {
+    let (mut w, recovery, _clock, _old) = handed_over("chat-wait-late-same-text", &["a"]);
+    let fresh = crate::chat::state::testing::Script::default();
+    w.app.chat.attach(crate::chat::state::testing::entry("a"), Ok(Box::new(fresh.clone())));
+    give_room(&mut w, &fresh);
+    // the same words as the message of the old connection ("from a")
+    hold_for(&mut w, "a", "from a");
+    w.app.chat.answer_quit(crate::chat::state::QuitAnswer::SendNow);
+    w.app.chat.poll();
+    assert_eq!(kept_file(&recovery).matches("from a").count(), 2);
+    fresh.push(earlier(refused("from a")));
+    w.app.chat.poll();
+    // (let `Undelivered::refused_earlier` look at entries that are not `frozen`: the new entry is taken as refused and the new message is not counted any more)
+    assert_eq!(w.app.chat.in_flight(), 1);
+    assert_eq!(w.app.chat.composer.text(&box_of_a()), "from a", "once");
+    fresh.push(queued());
+    w.app.chat.poll();
+    assert_eq!(w.app.chat.in_flight(), 0, "the new message is confirmed by its own notice");
+    assert_eq!(kept_file(&recovery).matches("from a").count(), 1, "only the entry of the old connection stays, as not sent");
+    // a second late refusal of the same message finds no frozen entry left that may have been sent: no second text
+    fresh.push(earlier(refused("from a")));
+    w.app.chat.poll();
+    assert_eq!(w.app.chat.composer.text(&box_of_a()), "from a");
+}
+
+// spec: CHAT-509, CHAT-565, CHAT-575, DATA-028, #1532
+#[test]
+fn chat_509_a_late_refusal_after_a_drop_out_and_a_return_does_not_double_the_text_already_in_the_box() {
+    let (mut w, recovery, _clock, fresh) = old_source_gone_new_message_handed_over("chat-wait-late-unplaced", true);
+    // the account came back: the message it had not confirmed is in its box (CHAT-575), and no entry of it is frozen any more
+    let before = w.app.chat.composer.text(&box_of_a()).to_string();
+    fresh.push(earlier(refused("from a")));
+    w.app.chat.poll();
+    // (put the text back into the box without asking `Undelivered::refused_earlier`: it is in the box twice)
+    assert_eq!(w.app.chat.composer.text(&box_of_a()), before, "nothing is put into a box when no entry was given to an earlier connection");
+    assert_eq!(w.app.chat.in_flight(), 1, "the new message is not touched");
+    assert!(w.app.chat.messages.iter().any(|m| m.contains("The room is gone.") && !m.contains("back in the box")), "{:?}", w.app.chat.messages);
+    assert!(kept_file(&recovery).contains("second") && kept_file(&recovery).contains("from a"));
+}
+
+// spec: CHAT-509, CHAT-565, DATA-028, #1532
+#[test]
+fn chat_509_an_add_on_that_names_no_connection_confirms_nothing_after_a_swap_and_the_entry_stays() {
+    // The source (`ProtocolChatSource::is_late`) wraps a notice with no number into `Earlier` when the account had a source before; here is what the window does with it.
+    let (mut w, recovery, _clock, fresh) = old_source_gone_new_message_handed_over("chat-wait-no-number", false);
+    fresh.push(earlier(queued()));
+    w.app.chat.poll();
+    // (take out the `!earlier &&` of the count in `ChatState::outcome`)
+    assert_eq!((w.app.chat.in_flight(), w.app.chat.may_close()), (1, false));
+    assert!(kept_file(&recovery).contains("second"), "in doubt the entry stays");
+    // nothing sends again by itself: the new message was handed over once, the old one never again
+    assert_eq!(fresh.commands().iter().filter(|c| matches!(c, crate::chat::ChatCommand::Send { .. })).count(), 1);
+}
+
+// spec: CHAT-509, DATA-028
+#[test]
+fn chat_509_a_confirmation_of_one_account_does_not_lower_the_count_of_another() {
+    let (mut w, _recovery, _clock, scripts) = handed_over("chat-wait-stray", &["a", "b"]);
+    // a confirms its message and, strangely, one more
+    scripts[0].push(crate::chat::ChatUpdate::Queued { room: "!a".into() });
+    scripts[0].push(crate::chat::ChatUpdate::Queued { room: "!a".into() });
+    w.app.chat.poll();
+    assert_eq!(w.app.chat.account(&crate::chat::state::testing::entry("a").id).map(|a| a.in_flight), Some(0));
+    assert_eq!(w.app.chat.in_flight(), 1, "b's message is still not confirmed");
+    // (make the arms of `poll` lower one count of the state again, e.g. `in_flight` over all accounts: this is 0 and the window may close)
+    assert!(!w.app.chat.may_close());
+    scripts[1].push(crate::chat::ChatUpdate::Queued { room: "!a".into() });
+    w.app.chat.poll();
+    assert!(w.app.chat.may_close());
+}
+
+// spec: CHAT-509, DATA-028
+#[test]
+fn chat_509_an_account_that_is_listed_but_has_a_problem_or_is_offline_or_is_being_rebuilt_is_still_waited_for() {
+    let (mut w, _recovery, _clock, _scripts) = handed_over("chat-wait-problem", &["a"]);
+    let a = w.app.chat.accounts.iter_mut().find(|a| a.entry.id == crate::chat::state::testing::entry("a").id).expect("listed");
+    a.problem = Some("The server is not reachable.".into());
+    a.info.sync = crate::chat::SyncState::Offline;
+    a.rebuilding = Some(0.0);
+    // (count only accounts without a `problem` or that sync in `in_flight()`: the count is 0 and the wait is gone)
+    assert_eq!(w.app.chat.in_flight(), 1);
+    assert!(!w.app.chat.all_handed_over());
+    eframe::App::on_exit(&mut w.app);
+    assert!(is_whole_wait(rounds()), "{} rounds: the source may still confirm", rounds());
 }
 
 /// A window whose box holds a post typed this very moment (the 1.5 s of the rest have not passed, so nothing was written yet) and a keeper that writes below `store`.

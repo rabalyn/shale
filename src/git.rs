@@ -969,6 +969,8 @@ mod known_tests;
 mod managed_tests;
 #[cfg(all(test, target_os = "linux"))]
 mod non_utf8_tests;
+#[cfg(all(test, unix))]
+mod rewrite_race_tests;
 #[cfg(test)]
 mod same_name_tests;
 #[cfg(test)]

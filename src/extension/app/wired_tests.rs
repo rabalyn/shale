@@ -312,8 +312,8 @@ fn ext_170_what_a_chat_add_on_sends_for_the_chat_goes_to_its_inbox_and_only_the_
     let mut f = plain("wire-chat");
     let mut b = TimelineBuilder::new("a", &ChatTimeline::room("!r:x"));
     b.reset(&[wire_event(&text_event("$1", 1_700_000_000, "the secret plan"))]);
-    let rooms = ChatRooms { account: "a".into(), reset: true, rooms: vec![ChatRoom::new("a", "!r:x", "Garden club", None, 1, ChatRoomSummary { last_message: "the secret plan".into(), ..ChatRoomSummary::default() })] };
-    let note = ChatNotification { account: "a".into(), notice: ChatNotice::Queued { room: "!r:x".into() } };
+    let rooms = ChatRooms { account: "a".into(), reset: true, rooms: vec![ChatRoom::new("a", "!r:x", "Garden club", None, 1, ChatRoomSummary { last_message: "the secret plan".into(), ..ChatRoomSummary::default() })], part: None };
+    let note = ChatNotification { account: "a".into(), notice: ChatNotice::Queued { room: "!r:x".into() }, connection: None };
     let sends = vec![Message::notification(methods::CHANGES, b.finish()), Message::notification(CHAT_ROOMS, &rooms), Message::notification(CHAT_UPDATE, &note)];
     let enabled = started(&mut f, "wirechat", sends);
     invoke(&mut f, "wirechat", &enabled);

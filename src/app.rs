@@ -1773,7 +1773,7 @@ impl ShaleApp {
         self.remember_open_files();
         if self.keeps_config_file() {
             // shown once per message, not at every save
-            if let Err(e) = self.cfg.save() {
+            if let Err(e) = self.save_settings_merged() {
                 if self.cfg_error.as_deref() != Some(e.as_str()) {
                     self.toast(e.clone());
                 }

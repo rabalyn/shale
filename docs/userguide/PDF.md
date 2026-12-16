@@ -352,7 +352,7 @@ Settings → LaTeX.
 4. **Your details.** The **accent colour** (asked only for a set whose templates use one; the colours of the templates as swatches with their codes,
    `0a` to `11d`), the **language** of your documents (German, English, French, Spanish, Italian or Dutch), your **department** and,
    if you like, your **name**. They are written to the set's `settings.toml` and are kept when the set is
-   updated; the department and the name fill the fields of that name in the export dialog when a note
+   updated (a field that you did not touch in this step keeps what `settings.toml` holds, also when you edited the file by hand meanwhile); the department and the name fill the fields of that name in the export dialog when a note
    gives none.
 
    ![[setup-details.webp]]

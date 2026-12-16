@@ -139,9 +139,20 @@ struct Shared {
     negotiated: Mutex<Option<Negotiated>>,
     accounts: Mutex<HashSet<String>>,
     incoming: Mutex<VecDeque<Incoming>>,
+    /// The accounts a `chat/rooms` message of was dropped (refused by the checks or for a full queue), until [`Host::take_dropped_rooms`] (EXT-309).
+    lost_rooms: Mutex<HashSet<String>>,
     dropped: AtomicU64,
     starts: AtomicU64,
     wake: Waker,
+}
+
+/// The account of a `chat/rooms` notification that the host knows (a room list or an upsert); none for anything else, or an account that cannot be read or is unknown.
+fn rooms_account(message: &Message, accounts: &HashSet<String>) -> Option<String> {
+    let Message::Notification(n) = message else { return None };
+    if n.method != shale_source_protocol::CHAT_ROOMS {
+        return None;
+    }
+    n.params.get("account").and_then(Value::as_str).filter(|a| accounts.contains(*a)).map(str::to_string)
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -193,6 +204,7 @@ impl Host {
             negotiated: Mutex::new(None),
             accounts: Mutex::new(HashSet::new()),
             incoming: Mutex::new(VecDeque::new()),
+            lost_rooms: Mutex::new(HashSet::new()),
             dropped: AtomicU64::new(0),
             starts: AtomicU64::new(0),
             wake: config.waker.clone(),
@@ -276,6 +288,12 @@ impl Host {
     /// The notifications that passed the checks since the last call, in order.
     pub fn drain(&self) -> Vec<Incoming> {
         lock(&self.shared.incoming).drain(..).collect()
+    }
+
+    /// The accounts a `chat/rooms` message was dropped for since the last call (refused by the checks, or the queue was full): the room list the person sees may be out of
+    /// date, and a list in parts that lost a part is not whole (EXT-309). Only accounts the host knows are in it (EXT-005), so it is as small as the accounts are.
+    pub fn take_dropped_rooms(&self) -> HashSet<String> {
+        std::mem::take(&mut *lock(&self.shared.lost_rooms))
     }
 
     /// An extension that holds a long-lived connection (a chat sync) is not stopped for being idle.
@@ -700,6 +718,15 @@ impl Supervisor {
         self.set_status(Status::Refused(why));
     }
 
+    /// A room list message of `account` was dropped: remembered for the window, which tells the person once (EXT-309).
+    fn lose_rooms(&self, account: Option<String>) {
+        if let Some(account) = account {
+            lock(&self.shared.lost_rooms).insert(account);
+            // (the window is told at once, not at the next repaint that something else asks for)
+            (self.shared.wake)();
+        }
+    }
+
     /// EXT-005: a message that is not acted on.
     fn drop_message(&self, why: &str) {
         tracing::debug!(extension = %self.cfg.id, "dropped a message: {why}");
@@ -767,9 +794,12 @@ impl Supervisor {
     fn on_message(&mut self, message: Message, now: Instant) {
         // (a request that is refused is still answered, with an error value: its sender waits for the answer, EXT-055)
         let asked = if let Message::Request(r) = &message { Some(r.id.clone()) } else { None };
+        // (the account of a room list message is taken before `check` consumes it, to remember a drop; only a known account is kept)
+        let rooms_of = rooms_account(&message, &lock(&self.shared.accounts));
         let checked = check(message, &lock(&self.shared.accounts));
         match checked {
             Err(e) => {
+                self.lose_rooms(rooms_of);
                 if let Some(id) = asked {
                     self.send(Message::err(id, refusal(&e)));
                 }
@@ -796,6 +826,7 @@ impl Supervisor {
                 let mut queue = lock(&self.shared.incoming);
                 if queue.len() >= MAX_INCOMING {
                     drop(queue);
+                    self.lose_rooms(rooms_of);
                     return self.drop_message("too many notifications wait to be read");
                 }
                 queue.push_back(i);

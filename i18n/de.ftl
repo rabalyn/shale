@@ -490,6 +490,7 @@ search-show-in-graph = Graph
 search-show-in-graph-tip = Zeigt diese Suche in einer Graph-Ansicht
 graph-view-save-failed = Die Graph-Ansicht „{ $name }“ konnte nicht gespeichert werden: { $why }
 graph-view-forget-failed = Die gespeicherte Graph-Ansicht konnte nicht gelöscht werden: { $why }
+graph-view-kept = Die Graph-Ansicht „{ $name }“ wurde zwischenzeitlich woanders geändert. Deine wurde gespeichert; die andere Version bleibt als { $copies } erhalten.
 
 # Einstellungen: der Reiter Graph (LINK-065, LINK-066)
 settings-graph-colours = Farben der Notiztypen
@@ -903,6 +904,11 @@ forge-no-source = Das Forge-Add-on ist nicht verbunden, darum wurde nichts gesen
 forge-drafts-not-counted = Die ungesendeten Texte dieses Kontos konnten nicht gezählt werden ({ $file }: { $why }). Wenn du das Konto trotzdem entfernst, bleiben sie womöglich in dieser Datei. Drücke noch einmal „Entfernen“, um es zu entfernen.
 forge-drafts-not-removed = Die ungesendeten Texte des entfernten Kontos konnten nicht aus { $file } entfernt werden: { $why } Sie bleiben dort, und Shale versucht es noch einmal.
 forge-drafts-unreadable = Die Datei der ungesendeten Texte ist nicht lesbar. Sie bleibt, wie sie ist.
+
+# Die Einstellungsdatei (config.toml), von einem anderen Programm geändert (CFG-095, #1534).
+settings-file-won = Die Einstellungsdatei wurde von einem anderen Programm gleichzeitig mit diesen Einstellungen geändert: { $names }. Der Wert aus der Datei gilt.
+settings-file-kept = Eine andere Fassung der Einstellungsdatei ist als { $path } gesichert.
+settings-file-tab-changed = Die Datei wurde von einem anderen Programm geändert. Speichern ersetzt ihren Text; diese Fassung wird vorher als Kopie neben der Datei gesichert.
 
 # Das Fenster nach einem Absturz und was der nächste Start sagt (#1451).
 crash-title = Shale ist abgestürzt

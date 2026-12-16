@@ -611,13 +611,20 @@ impl Composer {
         }
     }
 
-    /// The typed texts that are not in the file of drafts (call it after [`Composer::flush_all`]: those whose write failed), each with a name for its file: for the recovery
+    /// The typed texts that are not in the file of drafts (call it after [`Composer::flush_all`]: those whose write failed), each as (id, name for its file, text): for the recovery
     /// folder at the end, and for whoever asks whether a text would be lost (FRG-187). Never a text of a write that left: its draft was saved with its mark before.
-    pub fn unsaved(&self) -> Vec<(&'static str, String)> {
+    /// The id is the key of the draft (account, repository, target): the same at every call and no other text's, also when two texts have the same file name. It holds no text.
+    pub fn unsaved(&self) -> Vec<(String, &'static str, String)> {
         let mut entries: Vec<&Entry> =
             self.entries.values().filter(|e| e.dirty.is_some() && e.locked.is_none() && e.form.has_text() && matches!(e.phase, Phase::Editing | Phase::Preview { .. }) && !build::blank(e.form, &e.fields)).collect();
         entries.sort_by(|a, b| a.key.cmp(&b.key));
-        entries.into_iter().map(|e| build::rescued(&e.template, &e.fields)).collect()
+        entries
+            .into_iter()
+            .map(|e| {
+                let (file, text) = build::rescued(&e.template, &e.fields);
+                (e.key.clone(), file, text)
+            })
+            .collect()
     }
 
     /// Whether a draft waits for its write (the window looks again soon).

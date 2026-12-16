@@ -1898,7 +1898,7 @@ fn chat_509_closing_the_window_with_held_messages_asks_and_discard_sends_nothing
     h.frame(vec![]);
     assert!(h.st.may_close(), "the send queue has it");
     // the fallback: no answer within the time
-    h.st.in_flight = 1;
+    h.st.accounts[0].in_flight = 1;
     assert!(!h.st.may_close());
     h.t += super::composer::hold::LEAVE_AFTER + 1.0;
     h.st.clock = h.t;
