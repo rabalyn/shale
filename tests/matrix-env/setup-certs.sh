@@ -13,11 +13,12 @@ if [ -f certs/ca.crt ] && [ -f certs/tls.crt ] && [ -f certs/tls.key ] && [ -f c
   exit 0
 fi
 umask 077
+# authorityKeyIdentifier (below): Python 3.13 and newer, which seeds this stack from the host (scripts/perf-memory/seed), refuses a certificate without it
 openssl req -x509 -newkey rsa:3072 -nodes -days 365 -subj "/CN=Shale Matrix test CA" \
   -addext "basicConstraints=critical,CA:TRUE,pathlen:0" -addext "keyUsage=critical,keyCertSign,cRLSign" \
   -keyout certs/ca.key -out certs/ca.crt
 openssl req -newkey rsa:3072 -nodes -subj "/CN=matrix.shale.test" -keyout certs/tls.key -out certs/tls.csr
-printf 'subjectAltName=DNS:matrix.shale.test,DNS:shale.test,DNS:localhost,IP:127.0.0.1\nbasicConstraints=CA:FALSE\nkeyUsage=digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\n' > certs/ext.cnf
+printf 'subjectAltName=DNS:matrix.shale.test,DNS:shale.test,DNS:localhost,IP:127.0.0.1\nbasicConstraints=CA:FALSE\nkeyUsage=digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\nsubjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid\n' > certs/ext.cnf
 openssl x509 -req -in certs/tls.csr -CA certs/ca.crt -CAkey certs/ca.key -CAcreateserial -days 365 -extfile certs/ext.cnf -out certs/tls.crt
 cp certs/ca.crt certs/ca-bundle.crt
 rm -f certs/tls.csr certs/ext.cnf certs/ca.srl

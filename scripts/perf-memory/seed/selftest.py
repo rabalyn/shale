@@ -3,15 +3,19 @@ servers on 127.0.0.1, folders below /var/tmp. No test asserts how long anything 
 import contextlib
 import datetime
 import email
+import http.server
 import io
 import json
 import os
 import re
 import shutil
 import socket
+import ssl
 import stat
+import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 import zlib
@@ -504,6 +508,38 @@ class Servers(Base):
         self.assertEqual(code, 1)
         self.assertIn("no token for anna", err)
         self.assertIn("shale-matrix-mem-t", err)
+
+
+class Certificates(unittest.TestCase):
+    """The seeding speaks TLS to two stacks from the host, with the stack's own CA."""
+
+    def test_dev_199_the_certificates_of_the_matrix_and_feeds_stacks_pass_the_check_of_this_python(self):
+        for stack, variable in (("matrix-env", "SHALE_MATRIX_ENV_DIR"), ("feeds-env", "SHALE_FEEDS_ENV_DIR")):
+            with self.subTest(stack=stack), tempfile.TemporaryDirectory(prefix="shale-seedtest-", dir="/var/tmp") as folder:
+                script = common.HERE.parents[2] / "tests" / stack / "setup-certs.sh"
+                subprocess.run(["sh", str(script)], env={**os.environ, variable: folder}, check=True, capture_output=True, timeout=120)
+                certs = Path(folder) / "certs"
+                server = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+                server.load_cert_chain(certs / "tls.crt", certs / "tls.key")
+                web = http.server.HTTPServer(("127.0.0.1", 0), Hello)
+                web.socket = server.wrap_socket(web.socket, server_side=True)
+                threading.Thread(target=web.serve_forever, daemon=True).start()
+                try:
+                    client = common.Http("https://127.0.0.1:%d" % web.server_port, certs / "ca.crt", tries=1)
+                    self.assertEqual(client.request("GET", "/"), (200, {"hello": True}))
+                finally:
+                    web.shutdown()
+                    web.server_close()
+
+
+class Hello(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(b'{"hello": true}')
+
+    def log_message(self, *args):
+        pass
 
 
 class Tap(unittest.TextTestResult):
