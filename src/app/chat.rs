@@ -150,11 +150,17 @@ impl ShaleApp {
         }
         crate::chat::composer::ui::identity_dialog(ctx, &mut self.chat);
         crate::chat::composer::edit::delete_dialog(ctx, &mut self.chat);
-        // closing the window while messages are held asks first (CHAT-509); the answer closes it, or not
-        if ctx.input(|i| i.viewport().close_requested()) && !self.chat.close_requested() {
+        // closing the window while messages are held asks first (CHAT-509); the answer closes it, or not. Texts come first (DATA-037): a close that the check of the texts
+        // held in `logic` of this pass asks nothing about the messages yet; it asks when the texts are settled and the close comes again
+        if ctx.input(|i| i.viewport().close_requested()) && !self.close_hold.held_now() && !self.chat.close_requested() {
             ctx.send_viewport_cmd(eframe::egui::ViewportCommand::CancelClose);
         }
+        let asked = self.chat.quit == crate::chat::composer::hold::Quit::Asking;
         crate::chat::composer::ui::quit_dialog(ctx, &mut self.chat);
+        if asked && self.chat.quit == crate::chat::composer::hold::Quit::No {
+            // Cancel: the close that "Restart now" began is over, and a later close starts no new Shale
+            self.update.cancel_restart();
+        }
         if matches!(self.chat.quit, crate::chat::composer::hold::Quit::Leaving(_)) {
             // the window closes when the client said that the messages are in its stored send queue, or at the latest at the deadline
             if self.chat.may_close() {

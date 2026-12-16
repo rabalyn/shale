@@ -11,10 +11,10 @@ use std::sync::{Arc, Mutex};
 
 /// A wait that only the request ends: the length of the guard against a hang.
 const GUARD: Duration = Duration::from_secs(120);
-const EDIT: &str = "typed when the session ended";
+pub(super) const EDIT: &str = "typed when the session ended";
 
 /// A window with the system's request (a state of its own) and a folder for the recovery.
-fn window(tag: &str) -> (W, &'static State, test_dir::TestDir) {
+pub(super) fn window(tag: &str) -> (W, &'static State, test_dir::TestDir) {
     let mut w = W::new(tag);
     let state: &'static State = Box::leak(Box::new(State::new()));
     w.app.program_end.source = state;
@@ -29,13 +29,13 @@ fn logic(w: &mut W) {
 }
 
 /// How many files below `dir` hold `needle`.
-fn count_holding(dir: &Path, needle: &str) -> usize {
+pub(super) fn count_holding(dir: &Path, needle: &str) -> usize {
     let Ok(rd) = std::fs::read_dir(dir) else { return 0 };
     rd.map(|e| e.unwrap().path()).map(|p| if p.is_dir() { count_holding(&p, needle) } else { usize::from(std::fs::read_to_string(&p).is_ok_and(|t| t.contains(needle))) }).sum()
 }
 
 /// A note, a drawing and a text file with edits that are not saved; their paths.
-fn typed(w: &mut W) -> (PathBuf, PathBuf, PathBuf) {
+pub(super) fn typed(w: &mut W) -> (PathBuf, PathBuf, PathBuf) {
     let (note, _) = w.type_into_start_note(&format!("\n{EDIT}\n"));
     let (drawing, text) = super::tree_wake_tests::dirty_drawing_and_text(w);
     (note, drawing, text)
@@ -227,7 +227,7 @@ fn data_028_held_chat_messages_are_sent_now_without_a_question() {
 }
 
 /// A held chat message of an account that is gone (it comes back to the box when it is handed over).
-fn hold_a_message(w: &mut W) {
+pub(super) fn hold_a_message(w: &mut W) {
     let chat = crate::chat::ChatRef { account: "gone".into(), room: "!room".into() };
     let held = crate::chat::composer::hold::Held { chat, message: crate::chat::Outgoing { body: "hello".into(), html: None }, text: "hello".into(), edit: None, reply: None, thread: None, encrypted: false, due: f64::INFINITY };
     w.app.chat.hold.push(held);
@@ -444,7 +444,7 @@ fn chat_509_a_close_without_a_question_keeps_the_whole_wait() {
 }
 
 /// A window whose box holds a post typed this very moment (the 1.5 s of the rest have not passed, so nothing was written yet) and a keeper that writes below `store`.
-fn with_unsent_post(w: &mut W, dir: &Path) -> PathBuf {
+pub(super) fn with_unsent_post(w: &mut W, dir: &Path) -> PathBuf {
     w.app.social.keep = crate::social::draft_keep::Keeper::at(dir.to_path_buf());
     let mut c = crate::social::compose::Compose::new(1, "mastodon:ada@demo.social", "home");
     c.text = EDIT.into();

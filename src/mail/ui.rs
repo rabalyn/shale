@@ -2524,6 +2524,11 @@ impl MailView {
         Some((PathBuf::from("mail-drafts").join(format!("{}.txt", d.id)), format!("To: {}\nCc: {}\nSubject: {}\n\n{}\n", d.to, d.cc, d.subject, d.body)))
     }
 
+    /// The subject of the open draft, for its name in the list of the texts that are kept nowhere (DATA-037).
+    pub fn draft_subject(&self) -> Option<String> {
+        self.compose.as_ref().filter(|c| c.has_content()).map(|c| c.draft.subject.clone())
+    }
+
     /// Esc or Close: with changes the person is asked (MAIL-131).
     pub fn compose_close(&mut self) {
         let Some(c) = self.compose.as_mut() else { return };

@@ -163,7 +163,7 @@ impl ShaleApp {
         self.program_end.done = Some(how);
         self.program_end.running = Some(how);
         let budget = Budget::new(how, self.program_end.deadline);
-        self.end_saves(&budget);
+        self.end_saves(how, &budget);
         self.end_extras(how, &budget);
         // SYNC-124: a merge that is running ends first (the rest of the time at most); one that is about to start finds the lock taken and waits until the process is gone.
         // NOTHING MAY SAVE AFTER THIS STEP: the hold is kept until the process ends, so anything that takes the tree lock (a save of the settings
@@ -175,26 +175,16 @@ impl ShaleApp {
     }
 
     /// The steps that save what the person made: the open files, what could not be saved, the files of the window and the settings of the vault.
-    fn end_saves(&mut self, budget: &Budget) {
+    fn end_saves(&mut self, how: Leave, budget: &Budget) {
         self.step("the log of a developer run", ShaleApp::finish_dev_log);
         // text the person sent goes first, whatever time is left: handing it over never blocks (CHAT-101), and it is no file that a lock could hold back
         self.step("the held chat messages", ShaleApp::hand_over_chat);
-        // flush_all waits for a running sync's merge step first
-        self.step("the open files", |a| {
-            a.limit_tree_wait(budget);
-            a.flush_all();
-        });
-        // a valid text of the settings tab is saved now; what is left is rescued (CFG-015)
-        self.step("the text of the settings tab", |a| a.settings_file_flush(true));
+        // every text that was typed: the open files, the settings tab, what could not be saved (the recovery folder takes no lock, DATA-011), the text of the open
+        // dialog (DATA-033), the mail draft and the unsent post. The window's check of a close runs the same function (DATA-037); the end cannot ask, so what
+        // is kept nowhere is told on stderr by the steps and is not listed here
+        let wait = self.keep_wait(how, budget);
+        self.keep_texts(wait);
         self.step("the undo histories", |a| a.undo.flush_all());
-        // what is still unsaved (the lock was not free, a save failed) goes to the recovery folder: it takes no lock (DATA-011)
-        self.step("the rescue of unsaved text", |a| {
-            a.rescue_unsaved();
-        });
-        // the text typed in a dialog that is open (capture, an event, a formula, a pasted text) goes there too; what is typed in an account dialog never does (DATA-033)
-        self.step("the text of the open dialog", ShaleApp::keep_dialog_text_at_exit);
-        self.step("the mail draft", ShaleApp::save_mail_draft_at_exit);
-        self.step("the unsent post", ShaleApp::keep_post_at_exit);
         self.step("the open tabs", ShaleApp::remember_open_files);
         // every save first: the settings of the vault wait for a sync that holds the tree lock, and are kept for the next start when they cannot be saved (CFG-094)
         self.step("the settings of the vault", |a| {
@@ -210,15 +200,13 @@ impl ShaleApp {
         });
     }
 
-    /// The post that is being written (SOC-085): what the window has not written yet is written now, in the folder of the data (never in a vault, so no lock of the vault's
-    /// files is taken, and no program is started). When that fails the text goes to the recovery folder, as the mail draft does.
-    fn keep_post_at_exit(&mut self) {
-        let accounts = self.cfg.social_accounts.clone();
-        let Err(e) = self.social.keep_flush(&accounts) else { return };
-        let text = self.social.compose.as_ref().map(crate::social::draft_keep::rescue_text).unwrap_or_default();
-        match crate::recovery::rescue(&self.recovery.root, &crate::today::today_string(), std::path::Path::new("social-post.txt"), text.as_bytes()) {
-            Ok(_) => eprintln!("the post that was being written could not be kept ({e}); its text is in the recovery folder"),
-            Err(e2) => eprintln!("the post that was being written could not be kept ({e}) and could not be rescued either: {e2}"),
+    /// How long the saves of the end wait for the lock of the vault's files. A close after a check that kept every unsaved buffer in a file of its own (DATA-037) tries
+    /// once: the wait was made in the check, and what is in the recovery folder with these very bytes is not at risk.
+    fn keep_wait(&self, how: Leave, budget: &Budget) -> Duration {
+        if how == Leave::Closed && self.buffers_all_placed() {
+            Duration::ZERO
+        } else {
+            self.tree_wait_now(budget, budget.tree)
         }
     }
 
@@ -243,18 +231,24 @@ impl ShaleApp {
 
     /// Run one step of the end. A panic in it is told and the steps after it still run.
     fn step(&mut self, what: &str, f: impl FnOnce(&mut ShaleApp)) {
-        let outcome = crate::jobs::catch(|| {
+        if let Err(e) = self.catch_step(what, f) {
+            eprintln!("shale: the end of the program could not finish {what}: {e}");
+        }
+    }
+
+    /// Run one step and say whether it panicked (the check of the texts, DATA-037, lists a step that failed as a text that is not kept).
+    pub(super) fn catch_step<R>(&mut self, what: &str, f: impl FnOnce(&mut ShaleApp) -> R) -> Result<R, String> {
+        crate::jobs::catch(|| {
             #[cfg(test)]
             {
                 if let Some(gate) = &self.program_end.gate {
                     gate(what);
                 }
             }
-            f(self);
-        });
-        if let Err(e) = outcome {
-            eprintln!("shale: the end of the program could not finish {what}: {e}");
-        }
+            #[cfg(not(test))]
+            let _ = what;
+            f(self)
+        })
     }
 
     /// No wait for the lock of the vault's files is longer than the end allows (the window's own waits are of 30 seconds): for the end of a session what is left of the

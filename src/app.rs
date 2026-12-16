@@ -247,6 +247,7 @@ mod clip_dialog_tests;
 mod clip_import;
 #[cfg(test)]
 mod clip_import_tests;
+mod close_hold;
 mod closed_tabs;
 pub mod conflict;
 #[cfg(test)]
@@ -282,6 +283,7 @@ mod heading_jump;
 mod importer;
 #[cfg(all(test, target_os = "linux"))]
 mod importer_tests;
+mod keep_texts;
 mod key_moves;
 mod key_overlay;
 mod program_end;
@@ -974,6 +976,8 @@ pub struct ShaleApp {
     pub(crate) tree_wait: Duration,
     /// The end of the program, by a close or by the system (DATA-026).
     pub(crate) program_end: program_end::ProgramEnd,
+    /// What the window remembers of the texts that are kept in no place and of the question a close asks about them (DATA-037).
+    pub(crate) close_hold: close_hold::CloseHold,
     /// The export that the person was told would replace a file, and pressed Export again for: the note or folder and the file (DATA-016, #1387).
     /// (the file's size and time when the person was asked: the question is void when the file changed since).
     pub(crate) export_replace: Option<ExportReplace>,
@@ -1456,6 +1460,7 @@ impl ShaleApp {
             state_tick: (Instant::now(), None, false),
             tree_wait: sync::TREE_WAIT,
             program_end: Default::default(),
+            close_hold: Default::default(),
             export_replace: None,
             // (the start screen of a screenshot shows no real home folder)
             welcome_path: if opts.view.as_deref() == Some("start") && screenshot.is_some() { "~/Notes".into() } else { default_welcome.to_string_lossy().into_owned() },
@@ -2857,42 +2862,6 @@ impl ShaleApp {
     /// Save every dirty buffer; the caller holds the tree lock.
     fn flush_dirty(&mut self) {
         self.flush_buffers();
-    }
-
-    /// At exit: what still could not be saved goes to the recovery folder instead of being lost
-    /// (DATA-011, and the text of the settings tab, CFG-015). Returns where each text went. Failures are the last resort: stderr.
-    pub fn rescue_unsaved(&mut self) -> Vec<PathBuf> {
-        let date = crate::today::today_string();
-        // every kind of buffer, from the one list (#1369)
-        let (mut texts, problems) = self.buffers_to_rescue();
-        for p in problems {
-            eprintln!("{p}");
-        }
-        // the settings tab: text with an error, or kept while the file changed outside (CFG-015)
-        if self.sf.dirty {
-            texts.push((PathBuf::from("settings/config.toml"), self.sf.text.clone().into_bytes()));
-        }
-        let mut out = Vec::new();
-        for (rel, bytes) in texts {
-            match crate::recovery::rescue(&self.recovery.root, &date, &rel, &bytes) {
-                Ok(p) => out.push(p),
-                Err(e) => eprintln!("could not save “{}” and could not rescue it either: {e}", rel_to_string(&rel)),
-            }
-        }
-        out
-    }
-
-    /// An open mail draft is saved when the window closes; if that fails its text goes to the recovery folder (MAIL-201).
-    fn save_mail_draft_at_exit(&mut self) {
-        if let Err(e) = self.mail.flush_draft() {
-            match self.mail.draft_rescue_text() {
-                Some((rel, text)) => match crate::recovery::rescue(&self.recovery.root, &crate::today::today_string(), &rel, text.as_bytes()) {
-                    Ok(_) => eprintln!("the mail draft could not be saved ({e}); its text is in the recovery folder"),
-                    Err(e2) => eprintln!("the mail draft could not be saved ({e}) and could not be rescued either: {e2}"),
-                },
-                None => eprintln!("the mail draft could not be saved: {e}"),
-            }
-        }
     }
 
     fn autosave(&mut self) {
@@ -4311,7 +4280,7 @@ impl ShaleApp {
     /// own keys (Enter, Tab, text, Esc, the key capture of the Keybindings tab) are no keymap
     /// action and are not affected.
     pub(crate) fn shortcuts_blocked(&self) -> bool {
-        self.modal.is_some() || self.repo_ask_shown() || self.publish_ask_shown() || self.remote_confirm_shown() || self.redirect_ask_shown()
+        self.modal.is_some() || self.close_hold.asking() || self.repo_ask_shown() || self.publish_ask_shown() || self.remote_confirm_shown() || self.redirect_ask_shown()
     }
 
     /// The key of *Open the user guide* (F1 by default) under a modal dialog (KEY-038): the dialog is
@@ -4704,6 +4673,8 @@ impl eframe::App for ShaleApp {
     /// Every pass, also one without a frame: the system may have asked the program to end (DATA-026).
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.session_end_tick(ctx);
+        // a close that would lose text is held and asked about (DATA-037), after the system's request had its way
+        self.close_hold_tick(ctx);
         self.note_for_crash(ctx);
     }
 
@@ -5002,6 +4973,8 @@ pub fn muted(t: impl Into<String>) -> egui::RichText {
 
 #[cfg(test)]
 mod autosave_limit_tests;
+#[cfg(test)]
+mod close_hold_tests;
 #[cfg(test)]
 mod crash_note_tests;
 #[cfg(test)]

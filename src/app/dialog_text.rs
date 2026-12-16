@@ -7,6 +7,7 @@
 //! ([`ShaleApp::keep_dialog_text_at_exit`]); the last net of `drop_vault_state` does the same and says so ([`ShaleApp::keep_dialog_text_when_dropped`]).
 //! What is typed in a dialog with a password or token field is never written (`Unwritten`).
 
+use super::keep_texts::Unkept;
 use super::{Modal, ShaleApp};
 use crate::i18n::tr_args;
 use std::path::{Path, PathBuf};
@@ -141,13 +142,30 @@ impl ShaleApp {
         }
     }
 
-    /// A step of the end of the program (DATA-033): the text of the open dialog goes to the recovery folder. Stderr names the dialog and where the text went, never the text.
-    pub(crate) fn keep_dialog_text_at_exit(&mut self) {
-        match self.rescue_open_dialog() {
-            Kept::Nothing => {}
-            Kept::Unwritten(dialog) => eprintln!("shale: the dialog “{dialog}” was open when the program ended; what was typed in it is not kept"),
-            Kept::Written { dialog, path } => eprintln!("shale: the text of the dialog “{dialog}” is in the recovery folder: {}", path.display()),
-            Kept::Failed { dialog, why } => eprintln!("shale: the text of the dialog “{dialog}” could not be put into the recovery folder: {why}"),
+    /// A step of the end of the program (DATA-033): the text of the open dialog goes to the recovery folder (not a second time when the file of an earlier call still holds
+    /// exactly these bytes, DATA-037). Stderr names the dialog and where the text went, never the text. What could not be put there is returned.
+    pub(crate) fn keep_dialog_text_at_exit(&mut self) -> Vec<Unkept> {
+        match self.open_dialog_text() {
+            DialogText::Nothing => Vec::new(),
+            DialogText::Unwritten { dialog } => {
+                eprintln!("shale: the dialog “{dialog}” was open when the program ended; what was typed in it is not kept");
+                Vec::new()
+            }
+            DialogText::Text { dialog, text } => {
+                let body = file_text(&dialog, self.vault.as_ref().map(|v| v.root.as_path()), &text);
+                let rel = PathBuf::from("open-dialog.txt");
+                match self.place_text("dialog", &rel, body.as_bytes()) {
+                    Ok(path) => {
+                        eprintln!("shale: the text of the dialog “{dialog}” is in the recovery folder: {}", path.display());
+                        Vec::new()
+                    }
+                    Err(why) => {
+                        eprintln!("shale: the text of the dialog “{dialog}” could not be put into the recovery folder: {why}");
+                        let name = tr_args("keep-name-dialog", &[("dialog", dialog.as_str())]);
+                        vec![Unkept::new("dialog", name, why, rel, Some(body.into_bytes()))]
+                    }
+                }
+            }
         }
     }
 

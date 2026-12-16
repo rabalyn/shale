@@ -210,6 +210,17 @@ A file can be linked by more than one note (a picture, a PDF or a drawing that m
 - **Deleting it.** Moving a file that other notes link to to the trash first lists those notes; **Cancel** keeps the file. A file no note links to goes to the trash as before.
 - **Limit.** Shale can only ask about what it writes itself. If another program changes the file (an image editor, a sync tool), every note that links it simply shows the new version; Shale notices afterwards and cannot ask.
 
+# When some text cannot be saved at all
+
+When a save fails, Shale puts the text into the recovery folder instead. On a full disk that can fail too. Then closing the window does not lose the text: **Shale holds the close** and asks, with the window in front, in a dialog called **Some text could not be saved**. It names every text (a note, a drawing, a text file, the settings file, a dialog that is open, a mail draft, a post you are writing) and says why, for example "the disk is full". Nothing under the dialog can be clicked or typed into while it is open.
+
+- **Try again** saves again. When everything is kept, the window closes.
+- **Save a copy elsewhere…** asks for a folder (a memory stick, another disk) and makes a new folder in it, `Shale unsaved text` and the day, with each text in it. A folder that is already there is never used. When everything is copied, the window closes; what could not be copied stays in the list with its reason.
+- **Close without them** asks once more, naming what is lost (**Close and lose this text?**); **Close without them** then closes the window and the texts are gone. **Back** returns. The window can always be closed this way.
+- **Cancel** (or Esc) keeps the window open and your texts as they are. Closing again asks again. Enter never gives a text up: it tries again.
+
+A text that Shale already put into the recovery folder or into your copy is not written a second time when the program ends. If chat messages are waiting too, the texts come first, then the chat asks its own question. A logout or shutdown asks nothing (see below). On macOS, **Quit** in the app menu (Cmd+Q) cannot be held: it behaves as before.
+
 # When the computer logs out or shuts down
 
 Shale saves your open notes, drawings and text files when you close the window. It does the same when the system ends your session: a logout, a shutdown, a `kill`, or a closed terminal (Linux and macOS), the end of a Windows session, or a lost X server. It asks nothing and shows nothing, and it has about four seconds (Windows gives a program about five before it shows "this app is preventing shutdown").
