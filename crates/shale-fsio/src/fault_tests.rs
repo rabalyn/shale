@@ -52,6 +52,7 @@ fn entries() -> Vec<Entry> {
         e("copy_new_scratch", None, true, |d| copy_new_scratch(&d.join("src.bin"), &d.join(TARGET))),
         e("replace_if_unchanged_in", Some(OLD), false, |d| done(replace_if_unchanged_in(d, &d.join(TARGET), Some(OLD), NEW))),
         e("replace_if_unchanged_in (no file)", None, false, |d| done(replace_if_unchanged_in(d, &d.join(TARGET), None, NEW))),
+        e("replace_existing_if_unchanged_in", Some(OLD), false, |d| done(replace_existing_if_unchanged_in(d, &d.join(TARGET), OLD, NEW))),
         // a file system that has neither a rename that never replaces nor a link (an rclone mount): the file is made in place (#1423)
         ip("create_new (in place)", None, false, |d| {
             fault::also(Step::ProbeNoReplace, 0, Fault::Unsupported);
@@ -73,6 +74,10 @@ fn entries() -> Vec<Entry> {
         e("replace_if_unchanged_in (no exchange)", Some(OLD), false, |d| {
             fault::also(Step::ProbeExchange, 0, Fault::Unsupported);
             done(replace_if_unchanged_in(d, &d.join(TARGET), Some(OLD), NEW))
+        }),
+        e("replace_existing_if_unchanged_in (no exchange)", Some(OLD), false, |d| {
+            fault::also(Step::ProbeExchange, 0, Fault::Unsupported);
+            done(replace_existing_if_unchanged_in(d, &d.join(TARGET), OLD, NEW))
         }),
     ]
 }
@@ -1697,5 +1702,84 @@ fn data_022_the_old_file_is_removed_only_after_the_folder_is_synced() {
     assert_eq!(replace_if_unchanged_in(&d, &p, Some(OLD), NEW).unwrap(), Replaced::Done);
     drop(armed);
     assert_eq!(seen.get(), 1, "the old file was gone before the folder was synced");
+    assert_eq!(names(&d), vec![TARGET]);
+}
+
+/// A deleted note that [`replace_existing_if_unchanged_in`] was asked about: `NotFound` naming the path, the note not made again, and no
+/// temporary or swap file left (#1430).
+fn assert_refused_and_gone(r: io::Result<Replaced>, d: &Path, p: &Path) {
+    let e = r.expect_err("a note that was deleted meanwhile is not written again");
+    assert_eq!(e.kind(), io::ErrorKind::NotFound, "{e}");
+    assert!(e.to_string().contains(&p.display().to_string()), "the error names the file: {e}");
+    assert!(!p.exists(), "the deleted note was made again");
+    assert_eq!(names(d), Vec::<String>::new(), "nothing hidden is left");
+}
+
+// spec: DATA-003, DATA-022, DATA-021
+#[test]
+fn data_003_a_note_that_is_deleted_between_the_look_and_the_exchange_is_not_made_again_by_the_existing_replace() {
+    let d = quiet_dir("existing-exchange-gone");
+    let p = d.join(TARGET);
+    fs::write(&p, OLD).unwrap();
+    let p2 = p.clone();
+    // the break: in `replace_by_exchange` delete the arm `Some(Err(e)) if gone == Gone::Refuse && ...`; the note is then written anew
+    let armed = fault::arm(Step::Exchange, 0, Fault::Run(Box::new(move || fs::remove_file(&p2).unwrap())));
+    let r = replace_existing_if_unchanged_in(&d, &p, OLD, NEW);
+    drop(armed);
+    assert_refused_and_gone(r, &d, &p);
+}
+
+// spec: DATA-003, DATA-022, DATA-021
+#[test]
+fn data_003_a_note_that_is_deleted_before_the_second_look_of_the_plain_way_is_not_made_again_by_the_existing_replace() {
+    let d = quiet_dir("existing-plain-gone");
+    let p = d.join(TARGET);
+    fs::write(&p, OLD).unwrap();
+    let p2 = p.clone();
+    // a file system without an exchange; the note goes while the temporary file is read back, before the second look
+    // the break: in `replace_without_exchange` delete the arm `Err(e) if gone == Gone::Refuse && ...`
+    let armed = fault::arm(Step::ProbeExchange, 0, Fault::Unsupported);
+    fault::also(Step::ReadBack, 0, Fault::Run(Box::new(move || fs::remove_file(&p2).unwrap())));
+    let r = replace_existing_if_unchanged_in(&d, &p, OLD, NEW);
+    drop(armed);
+    assert_refused_and_gone(r, &d, &p);
+}
+
+// spec: DATA-003, DATA-022, DATA-021
+#[test]
+fn data_003_the_existing_replace_refuses_a_note_that_is_not_there_and_writes_nothing() {
+    let d = quiet_dir("existing-missing");
+    let p = d.join(TARGET);
+    // the break: delete the arm `Err(e) if gone == Gone::Refuse ...` of the metadata look in `replace_checked`; the note is then made
+    assert_refused_and_gone(replace_existing_if_unchanged_in(&d, &p, OLD, NEW), &d, &p);
+    // and the plain one still makes it (its behaviour is unchanged)
+    assert_eq!(replace_if_unchanged_in(&d, &p, Some(OLD), NEW).unwrap(), Replaced::Done);
+    assert_eq!(fs::read(&p).unwrap(), NEW);
+}
+
+// spec: DATA-003, DATA-022, DATA-021
+#[cfg(unix)]
+#[test]
+fn data_003_an_empty_text_in_place_does_not_make_a_deleted_note_again_by_the_existing_replace() {
+    let d = quiet_dir("existing-empty-gone");
+    let p = d.join(TARGET);
+    // no step of the crate lies between the look at the note's metadata and the read of `replace_empty_in_place`, so the way is called as it is: the
+    // note is gone when it reads (the break: delete the arm `Err(e) if gone == Gone::Refuse && ...` in `replace_empty_in_place`)
+    assert_refused_and_gone(replace_empty_in_place(&p, OLD, Gone::Refuse), &d, &p);
+    // the plain one makes it anew, as before
+    assert_eq!(replace_empty_in_place(&p, OLD, Gone::Renew).unwrap(), Replaced::Done);
+    assert!(fs::read(&p).unwrap().is_empty());
+}
+
+// spec: DATA-003, DATA-022, DATA-021
+#[test]
+fn data_003_the_existing_replace_still_replaces_and_still_notices_a_change() {
+    let d = quiet_dir("existing-normal");
+    let p = d.join(TARGET);
+    fs::write(&p, OLD).unwrap();
+    assert_eq!(replace_existing_if_unchanged_in(&d, &p, OLD, NEW).unwrap(), Replaced::Done);
+    assert_eq!(fs::read(&p).unwrap(), NEW);
+    assert_eq!(replace_existing_if_unchanged_in(&d, &p, OLD, b"again").unwrap(), Replaced::Changed { kept: None });
+    assert_eq!(fs::read(&p).unwrap(), NEW);
     assert_eq!(names(&d), vec![TARGET]);
 }

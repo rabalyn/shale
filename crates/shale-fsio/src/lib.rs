@@ -1620,10 +1620,37 @@ pub enum Replaced {
 /// swap name, then over the note) lost the text or left a hidden file per save there. The read of the temporary file before the rename
 /// is what settles the upload; it also proves that what is on disk is what the caller meant to write.
 pub fn replace_if_unchanged_in(root: &Path, path: &Path, expected: Option<&[u8]>, bytes: &[u8]) -> io::Result<Replaced> {
+    replace_checked(root, path, expected, bytes, Gone::Renew)
+}
+
+/// [`replace_if_unchanged_in`] for a file that must be there: the same checked replace with the same outcomes, but a file that is not there when
+/// it starts, or that was deleted between the caller's look and the replace, is **not made again**: the answer is an error of kind
+/// [`io::ErrorKind::NotFound`] that names the path, and no temporary or swap file stays. For a caller that edits a file that it read: a note that
+/// the person or another program deleted must stay deleted (DATA-003, #1430).
+pub fn replace_existing_if_unchanged_in(root: &Path, path: &Path, expected: &[u8], bytes: &[u8]) -> io::Result<Replaced> {
+    replace_checked(root, path, Some(expected), bytes, Gone::Refuse)
+}
+
+/// What a checked replace does with a file that is gone: write it anew ([`replace_if_unchanged_in`]) or refuse
+/// ([`replace_existing_if_unchanged_in`]).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Gone {
+    Renew,
+    Refuse,
+}
+
+/// The error of a file that was deleted meanwhile, for [`Gone::Refuse`].
+fn deleted_meanwhile(path: &Path) -> io::Error {
+    named(path, io::Error::new(io::ErrorKind::NotFound, "it was deleted meanwhile"))
+}
+
+/// The one implementation of [`replace_if_unchanged_in`] and [`replace_existing_if_unchanged_in`].
+fn replace_checked(root: &Path, path: &Path, expected: Option<&[u8]>, bytes: &[u8], gone: Gone) -> io::Result<Replaced> {
     ensure_no_links(root, path)?;
     let existing = match fs::metadata(path) {
         Ok(m) if m.is_dir() => return Err(named(path, io::Error::other("is a folder"))),
         Ok(m) => Some(m.permissions()),
+        Err(e) if gone == Gone::Refuse && e.kind() == io::ErrorKind::NotFound => return Err(named(path, e)),
         Err(_) => None,
     };
     refuse_read_only(path, existing.as_ref())?;
@@ -1643,7 +1670,7 @@ pub fn replace_if_unchanged_in(root: &Path, path: &Path, expected: Option<&[u8]>
     #[cfg(unix)]
     if let (Some(want), true, false) = (expected, bytes.is_empty(), exchange) {
         if !folder_renames_noreplace(dir) {
-            return replace_empty_in_place(path, want);
+            return replace_empty_in_place(path, want, gone);
         }
     }
     let (mut guard, tmp) = write_temp(path, Perms::Normal, existing.as_ref(), existing.as_ref().map(|_| path), true, Some(bytes), |f| f.write_all(bytes))?;
@@ -1661,14 +1688,22 @@ pub fn replace_if_unchanged_in(root: &Path, path: &Path, expected: Option<&[u8]>
     };
     if !exchange {
         // one rename, from the temporary name: the guard (it holds `tmp`) removes the file when the save does not happen
-        return replace_without_exchange(path, want, bytes, &tmp, &mut guard);
+        return replace_without_exchange(path, want, bytes, &tmp, &mut guard, gone);
     }
+    replace_by_exchange(path, want, bytes, &tmp, guard, gone)
+}
+
+/// The exchange way of [`replace_checked`]: the new file `tmp` (held by `guard`) gets its swap name and is exchanged with `path`.
+fn replace_by_exchange(path: &Path, want: &[u8], bytes: &[u8], tmp: &Path, mut guard: TempGuard, gone: Gone) -> io::Result<Replaced> {
+    let dir = path.parent().unwrap_or(Path::new(""));
     let swap = swap_name(path).map_err(|e| named(path, e))?;
-    rename_noreplace(&tmp, &swap).map_err(|e| named(path, e))?;
+    rename_noreplace(tmp, &swap).map_err(|e| named(path, e))?;
     // until the exchange the swap file holds only the new text: the guard removes it when the save fails
     guard.0 = Some(swap.clone());
     match exchange_files(&swap, path) {
-        None => replace_without_exchange(path, want, bytes, &swap, &mut guard),
+        None => replace_without_exchange(path, want, bytes, &swap, &mut guard, gone),
+        // deleted meanwhile (the guard removes the swap file when this returns)
+        Some(Err(e)) if gone == Gone::Refuse && e.kind() == io::ErrorKind::NotFound => Err(deleted_meanwhile(path)),
         Some(Err(e)) if e.kind() == io::ErrorKind::NotFound => {
             // deleted meanwhile (or never there): no conflict, the text is written anew, and only into a free name
             match rename_noreplace(&swap, path) {
@@ -1724,7 +1759,7 @@ fn put_back(path: &Path, bytes: &[u8], theirs_at: &Path) -> io::Result<Replaced>
 /// [`replace_if_unchanged_in`] where the file system cannot exchange: look again, then rename `from` over the note, once (the window is
 /// documented there). `from` is the temporary file, or, where the exchange was tried and refused after the file had its swap name (only a
 /// system whose answer of [`folder_exchanges`] was wrong or is not asked, Windows), the swap file.
-fn replace_without_exchange(path: &Path, want: &[u8], bytes: &[u8], from: &Path, guard: &mut TempGuard) -> io::Result<Replaced> {
+fn replace_without_exchange(path: &Path, want: &[u8], bytes: &[u8], from: &Path, guard: &mut TempGuard, gone: Gone) -> io::Result<Replaced> {
     #[cfg(not(unix))]
     let _ = bytes;
     let dir = path.parent().unwrap_or(Path::new(""));
@@ -1736,6 +1771,8 @@ fn replace_without_exchange(path: &Path, want: &[u8], bytes: &[u8], from: &Path,
             Ok(Replaced::Done)
         }
         Ok(_) => Ok(Replaced::Changed { kept: None }),
+        // deleted meanwhile and not to be made again: the guard removes `from` when this returns
+        Err(e) if gone == Gone::Refuse && e.kind() == io::ErrorKind::NotFound => Err(deleted_meanwhile(path)),
         // deleted meanwhile: written anew. Where the file system has no rename that never replaces the file is made in place; the guard
         // removes `from` when this returns
         #[cfg(unix)]
@@ -2036,10 +2073,11 @@ fn wait_until_empty(target: &Path) -> io::Result<()> {
 /// truncate it in place when it still is what the caller expected (the window between the look and the truncation is the one of the rename
 /// way); a note that was deleted meanwhile is made anew, only into a free name.
 #[cfg(unix)]
-fn replace_empty_in_place(path: &Path, want: &[u8]) -> io::Result<Replaced> {
+fn replace_empty_in_place(path: &Path, want: &[u8], gone: Gone) -> io::Result<Replaced> {
     match fs::read(path) {
         Ok(now) if now == want => truncate_in_place(path, Perms::Normal).map(|()| Replaced::Done),
         Ok(_) => Ok(Replaced::Changed { kept: None }),
+        Err(e) if gone == Gone::Refuse && e.kind() == io::ErrorKind::NotFound => Err(deleted_meanwhile(path)),
         Err(e) if e.kind() == io::ErrorKind::NotFound => match create_in_place(path, Perms::Normal, true, None, Some(b""), |_| Ok(())) {
             Ok(()) => Ok(Replaced::Done),
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ok(Replaced::Changed { kept: None }),
