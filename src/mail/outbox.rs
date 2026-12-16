@@ -1086,7 +1086,7 @@ pub mod tests {
     }
 
     // spec: MAIL-134, #1507
-    // Change the `Undone` arm of `Outbox::queue` to `Some(_)` (every state is put away): the refusals below turn into a queued entry with the other files gone.
+    // Change the `Undone` arm of `Outbox::queue` to `Some(_)` (every state is put away and queued over): the first assertion in the loop (the refusal) fails, for Queued already.
     #[test]
     fn queue_still_refuses_an_entry_in_any_other_state_and_changes_none_of_its_files() {
         for state in [State::Queued, State::Sending, State::Sent, State::Failed, State::Unsure] {
@@ -1123,20 +1123,24 @@ pub mod tests {
     }
 
     // spec: MAIL-134, #1507
-    // Swap the two lines of the `Undone` arm of `Outbox::queue` (put the entry away before the draft is saved): a crash between them leaves neither draft nor mail.
-    // Take out `self.save_draft_locked(draft, now)?;` there: the same.
+    // Swap the two lines of the `Undone` arm of `Outbox::queue` (put the entry away before the draft is saved): a crash between them (n = 3) leaves
+    // neither a draft nor a mail after `recover` (the text is only in the trash), and the count assertion fails.
+    // Take out `self.save_draft_locked(draft, now)?;` there: the same for every n from 3 on in which the queue did not get as far as its own commit.
+    // Durable steps of the queue (a failed one fails every later one too): 0 attachment, 1 .eml, 2 .json of the draft; 3 .json, 4 .eml, 5 .att folder of the entry
+    // go to the trash; 6 attachment, 7 .eml, 8 .json of the queued mail; 9, 10, 11 the draft's .json, .eml, .att go to the trash; from 12 on it succeeds.
     #[test]
     fn a_crash_at_every_step_of_queueing_an_undone_mail_leaves_a_whole_draft_or_a_whole_mail_never_both() {
         for retry in [false, true] {
-            for n in 0..16 {
+            for n in 0..14 {
                 let root = temp(&format!("undone-crash-{retry}-{n}"));
                 let (ob, d) = undone_by_a_failed_undo(&root);
                 ob.crash_at_step(n);
                 let queued = ob.queue(&d, &built(&d), NOW + 5, NOW + 5, DATE);
                 ob.no_crash();
+                assert_eq!(queued.is_ok(), n >= 12, "crash at {n}");
                 assert!(text_survives(&root, "UNIQUE-TEXT-again"), "crash at {n}");
-                if retry && queued.is_err() && ob.get("acct1", &d.id).is_none() {
-                    // the next try, without a restart in between (when the entry is not there; a Queued one is refused as always)
+                // the next try, without a restart in between: whenever the entry is not there or is still the Undone one (a Queued one is refused as always)
+                if retry && queued.is_err() && ob.get("acct1", &d.id).is_none_or(|i| i.state == State::Undone) {
                     ob.queue(&d, &built(&d), NOW + 6, NOW + 6, DATE).unwrap();
                 }
                 let ob = Outbox::new(&root);
@@ -1144,8 +1148,23 @@ pub mod tests {
                 let (drafts, items) = (ob.list_drafts(None), ob.list(None));
                 assert_eq!(drafts.len() + items.len(), 1, "retry {retry}, crash at {n}: exactly one of draft and mail: {} drafts, {} items", drafts.len(), items.len());
                 assert!(items.iter().all(|i| i.state == State::Queued));
+                // n = 0..8: no Queued entry yet, so a retry queues it; n = 9..11: the entry is Queued and `recover` puts the draft away
                 if queued.is_ok() || retry {
                     assert_eq!(items.len(), 1, "retry {retry}, crash at {n}");
+                }
+                // the attachment is whole wherever step 1 (the draft, steps 0..2) was completed
+                for i in &items {
+                    let att = root.join("outbox").join("acct1").join(format!("{}.att", d.id)).join(&i.draft.attachments[0].file);
+                    assert_eq!(std::fs::read(att).unwrap(), vec![9, 8, 7], "retry {retry}, crash at {n}: the queued mail");
+                }
+                // n < 3 without a retry: the draft was cut off inside step 1 and the attachment file of the outbox was already gone before this queue (the failed undo),
+                // so `recover` can only build a draft without its bytes; that is the state before this change and is not asserted
+                if n >= 3 {
+                    for info in &drafts {
+                        let (back, problems) = ob.load_draft("acct1", &info.id).unwrap();
+                        assert!(problems.is_empty(), "retry {retry}, crash at {n}: {problems:?}");
+                        assert_eq!(back.attachments[0].data.as_slice(), &[9u8, 8, 7][..], "retry {retry}, crash at {n}: the draft");
+                    }
                 }
             }
         }
