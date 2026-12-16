@@ -79,6 +79,9 @@ pub struct AccountRt {
     /// the account's client is being built again because `chat_exclude_insecure_devices` changed (CHAT-516), since this time of
     /// the window's clock: a task of the busy registry until the client says it is done (CHAT-529)
     pub rebuilding: Option<f64>,
+    /// the messages and files given to this account's source that it has not yet said are in its stored send queue (CHAT-509): what a close waits for. It goes with the account
+    /// (`sync_accounts`) and starts at 0 with a new source (`attach`), because the confirmation of a source that is gone never comes (#1518)
+    pub(crate) in_flight: usize,
 }
 
 impl AccountRt {
@@ -152,12 +155,14 @@ pub struct ChatState {
     pub(crate) typing_drawn: bool,
     /// read receipts (CHAT-517)
     pub(crate) receipts: super::receipts::Receipts,
-    /// messages given to a source that has not yet said they are in its stored send queue (CHAT-509)
-    pub(crate) in_flight: usize,
     /// the messages that could not leave when the session ended, kept in a plain owner-only file (CHAT-565)
     pub(crate) undelivered: super::undelivered::Undelivered,
     /// messages that wait for their account, and the question of an act that would delete something (CHAT-575)
     pub waiting: waiting::Waiting,
+    /// the unconfirmed count of sources that are gone, by account id (#1518): a notice of the old connection may still reach the account's new source (the add-on's inbox is by
+    /// account id, `extension/chat/inbox.rs`). It is **not** waited for; `confirmed_one` takes a confirmation from it first. When the late notice never comes, the first
+    /// confirmation of a new message is taken for it and the close waits up to the 10 s, as before #1518: never shorter for anything that can still be confirmed.
+    late: HashMap<String, usize>,
     /// the moment (of `scheduler::now`) by which the window has to be gone after "Send now" was answered: the one time budget of the leaving (CHAT-509)
     pub(crate) leave_by: Option<std::time::Instant>,
     /// the question that closing the window asks while messages are held (CHAT-509)
@@ -226,9 +231,9 @@ impl ChatState {
             typing: Default::default(),
             typing_drawn: false,
             receipts: Default::default(),
-            in_flight: 0,
             undelivered: super::undelivered::Undelivered::none(),
             waiting: Default::default(),
+            late: HashMap::new(),
             leave_by: None,
             quit: Default::default(),
             receipt_drawn: false,
@@ -347,6 +352,7 @@ impl ChatState {
         for id in &gone {
             self.media.forget_account(id);
             self.receipts.forget_account(id);
+            self.note_late(id);
             self.drop_out(id);
             self.files.forget_account(id);
         }
@@ -431,13 +437,13 @@ impl ChatState {
         }
         let (room, message) = (held.chat.room.clone(), held.message.clone());
         let timeline = held.boxref().timeline();
+        a.in_flight += 1;
         a.send(match (&held.edit, &held.reply, &held.thread) {
             (Some(of), ..) => ChatCommand::Edit { timeline, item: of.event.clone(), message },
             (None, Some(of), _) => ChatCommand::Reply { timeline, to: of.event.clone(), message },
             (None, None, Some(root)) => ChatCommand::SendThread { room, root: root.clone(), message },
             (None, None, None) => ChatCommand::Send { room, message },
         });
-        self.in_flight += 1;
         Ok(())
     }
 
@@ -477,15 +483,21 @@ impl ChatState {
         }
     }
 
+    /// How many messages and files the sources of the listed accounts have been given and have not yet confirmed (CHAT-509). An account that is gone takes its part away
+    /// (its confirmation never comes, #1518); one that is listed keeps it, whatever its state.
+    pub(crate) fn in_flight(&self) -> usize {
+        self.accounts.iter().map(|a| a.in_flight).sum()
+    }
+
     /// Every held message and every file has been given to the client and the client has put it in its stored send queue: what the end of a session waits for (DATA-026).
     pub fn all_handed_over(&self) -> bool {
-        self.hold.is_empty() && self.in_flight == 0 && self.files.unqueued() == 0
+        self.hold.is_empty() && self.in_flight() == 0 && self.files.unqueued() == 0
     }
 
     /// The window that is leaving (after Send now or Discard) may close now: every message that was handed over is in the
     /// stored send queue, or the fallback time is up (CHAT-509).
     pub fn may_close(&self) -> bool {
-        matches!(self.quit, super::composer::hold::Quit::Leaving(at) if (self.in_flight == 0 && self.files.unqueued() == 0) || self.clock >= at)
+        matches!(self.quit, super::composer::hold::Quit::Leaving(at) if (self.in_flight() == 0 && self.files.unqueued() == 0) || self.clock >= at)
     }
 
     /// Undo of a held message (CHAT-509): its text is back in the box where it was; nothing has left the device.
@@ -682,17 +694,51 @@ impl ChatState {
         }
     }
 
+    /// The account's source goes away: what it did not confirm may still be confirmed by a late notice, which must not lower the count of a new source (#1518). Added, so
+    /// that several replacements sum up.
+    fn note_late(&mut self, id: &str) {
+        let open = self.accounts.iter().find(|a| a.entry.id == id).map_or(0, |a| a.in_flight);
+        if open > 0 {
+            *self.late.entry(id.to_string()).or_default() += open;
+        }
+    }
+
+    /// A source confirmed or refused one message or file: a late notice of a source that is gone is taken first, then the account's own count (#1518).
+    fn confirmed_one(late: &mut HashMap<String, usize>, a: &mut AccountRt) {
+        if let Some(n) = late.get_mut(&a.entry.id) {
+            *n -= 1;
+            if *n == 0 {
+                late.remove(&a.entry.id);
+            }
+            return;
+        }
+        a.in_flight = a.in_flight.saturating_sub(1);
+    }
+
     /// Start an account with this source (or the reason it has none).
     pub fn attach(&mut self, entry: ChatAccountEntry, source: Result<Box<dyn ChatSource>, String>) {
         // (a message that the old source did not confirm will not be confirmed by this one, CHAT-565)
         self.undelivered.source_replaced(&entry.id);
+        self.note_late(&entry.id);
         self.accounts.retain(|a| a.entry.id != entry.id);
         let (source, problem) = match source {
             Ok(s) => (Some(s), None),
             Err(e) => (None, Some(e)),
         };
         let info = AccountInfo { display_name: entry.display_name.clone(), ..Default::default() };
-        self.accounts.push(AccountRt { entry, source, problem, info, trust: Default::default(), rooms: RoomList::default(), timelines: HashMap::new(), notify_saving: HashMap::new(), favourite_saving: HashMap::new(), rebuilding: None });
+        self.accounts.push(AccountRt {
+            entry,
+            source,
+            problem,
+            info,
+            trust: Default::default(),
+            rooms: RoomList::default(),
+            timelines: HashMap::new(),
+            notify_saving: HashMap::new(),
+            favourite_saving: HashMap::new(),
+            rebuilding: None,
+            in_flight: 0,
+        });
     }
 
     /// Collect what the sources delivered and apply it. True when anything came.
@@ -759,13 +805,13 @@ impl ChatState {
                     ChatUpdate::Error(e) => self.messages.push(format!("{}: {e}", a.entry.user_id)),
                     // a message the send queue could not take: back in its box, with the reason (CHAT-509, CHAT-510)
                     ChatUpdate::Queued { room } => {
-                        self.in_flight = self.in_flight.saturating_sub(1);
+                        Self::confirmed_one(&mut self.late, a);
                         self.undelivered.queued(&a.entry.id, &room);
                     }
                     // a file the source was given: in its stored send queue, or why not (CHAT-528, CHAT-529)
-                    ChatUpdate::FileQueued { .. } => self.in_flight = self.in_flight.saturating_sub(1),
+                    ChatUpdate::FileQueued { .. } => Self::confirmed_one(&mut self.late, a),
                     ChatUpdate::FileNotSent { room, name, why } => {
-                        self.in_flight = self.in_flight.saturating_sub(1);
+                        Self::confirmed_one(&mut self.late, a);
                         self.files.not_sent(&a.entry.id, &room, &name);
                         self.messages.push(format!("{}: {name} was not sent: {why}", a.entry.user_id));
                     }
@@ -774,7 +820,7 @@ impl ChatState {
                     }
                     // an edit the SDK did not take: back in the box, in edit mode (CHAT-533)
                     ChatUpdate::EditNotSent { timeline, item, message, why } => {
-                        self.in_flight = self.in_flight.saturating_sub(1);
+                        Self::confirmed_one(&mut self.late, a);
                         self.undelivered.refused(&a.entry.id, &timeline.room, &message.body);
                         // (back in the box it came from: the room's, or the thread's panel, #871)
                         let b = super::composer::BoxRef { chat: ChatRef { account: a.entry.id.clone(), room: timeline.room }, thread: timeline.thread };
@@ -788,7 +834,7 @@ impl ChatState {
                     }
                     // a reply or a message of a thread's box that the send queue could not take: back in its box, with its strip
                     ChatUpdate::NotSentIn { timeline, reply, message, why } => {
-                        self.in_flight = self.in_flight.saturating_sub(1);
+                        Self::confirmed_one(&mut self.late, a);
                         self.undelivered.refused(&a.entry.id, &timeline.room, &message.body);
                         let b = super::composer::BoxRef { chat: ChatRef { account: a.entry.id.clone(), room: timeline.room.clone() }, thread: timeline.thread.clone() };
                         let known = reply.map(|id| {
@@ -805,7 +851,7 @@ impl ChatState {
                         self.messages.push(format!("{}: {why} Your message is back in the box.", a.entry.user_id));
                     }
                     ChatUpdate::NotSent { room, message, why } => {
-                        self.in_flight = self.in_flight.saturating_sub(1);
+                        Self::confirmed_one(&mut self.late, a);
                         self.undelivered.refused(&a.entry.id, &room, &message.body);
                         self.composer.put_back(&ChatRef { account: a.entry.id.clone(), room }, &message.body);
                         self.messages.push(format!("{}: {why} Your message is back in the box.", a.entry.user_id));
