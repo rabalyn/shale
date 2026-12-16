@@ -41,6 +41,7 @@ pub fn show(ui: &mut Ui, st: &mut ChatState, b: &BoxRef, vault: Option<&Vault>, 
     egui::Panel::bottom(egui::Id::unique(("chat-composer", &b.thread))).resizable(false).show(ui, |ui| {
         ui.add_space(4.0);
         held_lines(ui, st, b, rects);
+        super::doubt::strips(ui, st, b, rects);
         match avail {
             Availability::Off(why) => {
                 ui.label(RichText::new(why).color(theme::palette().muted));

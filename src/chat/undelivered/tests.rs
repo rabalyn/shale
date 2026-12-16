@@ -482,6 +482,80 @@ fn chat_565_a_late_confirmation_while_the_connection_is_over_leaves_the_held_mes
     assert!(kept(&dir).unwrap().is_empty(), "the new connection's own confirmation released it");
 }
 
+fn unanswered(room: &str, body: &str) -> ChatUpdate {
+    ChatUpdate::Unanswered(Box::new(ChatUpdate::NotSent { room: room.into(), message: Outgoing { body: body.into(), html: None }, why: "the add-on stopped before it answered".into() }))
+}
+
+fn hand_over(st: &mut ChatState, room: &str, text: &str) {
+    send(st, room, text);
+    st.clock += 100.0;
+    st.tick_hold();
+}
+
+// spec: CHAT-565, EXT-325, #1541
+#[test]
+fn chat_565_a_message_the_add_on_did_not_answer_for_goes_to_the_file_at_once_keeps_may_have_been_sent_and_goes_when_it_is_sent_again_and_confirmed() {
+    let dir = TestDir::new("chat-565-unanswered");
+    let (mut st, probe) = start(&dir);
+    let b = crate::chat::composer::BoxRef::from(&chat_of("!a"));
+    hand_over(&mut st, "!a", "x");
+    assert!(file_bytes(&dir).is_none(), "a plain send writes nothing");
+    probe.push(unanswered("!a", "x"));
+    st.poll();
+    // To fail: let `Undelivered::refuse_at` forget the entry when no file is on disk (the `Fate::Refused` branch for `Fate::Unanswered`), or set `may_have_been_sent` to false.
+    let bytes = file_bytes(&dir).expect("the file is written at once, also when none was there before");
+    assert!(has(&bytes, "\"may_have_been_sent\": true") && has(&bytes, "\"x\""), "{}", String::from_utf8_lossy(&bytes));
+    assert_eq!((st.composer.text(b.clone()), st.doubt_mark(&b), st.in_flight()), ("x", true, 0), "the text is in its free box, marked, and the count went down as for a refusal");
+    assert!(!said(&st, "was not sent") && said(&st, "may have been sent after all"), "{:?}", st.messages);
+    // the person sends the box again: the entry of the doubt is replaced by the one of the new hand over, and its confirmation ends it
+    assert!(st.send_message(b.clone()));
+    st.clock += 100.0;
+    st.tick_hold();
+    probe.push(ChatUpdate::Queued { room: "!a".into() });
+    st.poll();
+    assert!(file_bytes(&dir).is_none(), "sent again and confirmed: nothing is kept");
+}
+
+// spec: CHAT-565, EXT-325, #1541
+#[test]
+fn chat_565_an_unanswered_message_at_the_end_stays_in_the_file_as_may_have_been_sent_and_is_back_marked_at_the_next_start() {
+    let dir = TestDir::new("chat-565-unanswered-end");
+    let (mut st, probe) = start(&dir);
+    send(&mut st, "!a", "x");
+    end(&mut st);
+    probe.push(unanswered("!a", "x"));
+    st.poll();
+    st.finish_undelivered();
+    let list = kept(&dir).unwrap();
+    // To fail: set `may_have_been_sent` to false for an unanswered entry at the end.
+    assert!(list.len() == 1 && list[0].may_have_been_sent && list[0].text == "x", "{list:?}");
+    let (again, _) = restart(&dir);
+    let b = crate::chat::composer::BoxRef::from(&chat_of("!a"));
+    assert_eq!((again.composer.text(b.clone()), again.doubt_mark(&b)), ("x", true));
+    assert!(said(&again, "may have been sent after all: look in the room first"), "{:?}", again.messages);
+}
+
+// spec: CHAT-565, EXT-325, #1541
+#[test]
+fn chat_565_a_late_unanswered_failure_returns_only_the_frozen_entry_not_a_second_message_with_the_same_text() {
+    let dir = TestDir::new("chat-565-unanswered-same");
+    let (mut st, probe) = start(&dir);
+    hand_over(&mut st, "!a", "same");
+    probe.push(ChatUpdate::ConnectionOver { held_messages: 0, held_files: 0 });
+    st.poll();
+    hand_over(&mut st, "!a", "same");
+    assert_eq!(st.in_flight(), 1);
+    probe.push(ChatUpdate::Earlier(Box::new(unanswered("!a", "same"))));
+    st.poll();
+    // To fail: let `refused_earlier` look at an entry that is not `frozen`: the new message is taken for the old one and its count goes.
+    assert_eq!(st.in_flight(), 1, "the new message is still waited for");
+    let b = crate::chat::composer::BoxRef::from(&chat_of("!a"));
+    assert_eq!((st.composer.text(b.clone()), st.doubt_mark(&b)), ("same", true), "one text, marked");
+    probe.push(ChatUpdate::Queued { room: "!a".into() });
+    st.poll();
+    assert_eq!(st.in_flight(), 0);
+}
+
 // spec: CHAT-565
 #[test]
 fn chat_565_the_writer_keeps_the_newest_messages_that_the_reader_accepts() {

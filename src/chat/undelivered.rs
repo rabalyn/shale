@@ -58,6 +58,15 @@ pub fn keeps(real: bool, owner: bool) -> bool {
     real && owner
 }
 
+/// What became of a message that the client was given and gave back (#1541, EXT-325).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fate {
+    /// The add-on refused it: it is certain that it was not sent.
+    Refused,
+    /// The add-on stopped before it answered: it may have been sent after all, so the entry keeps "may have been sent".
+    Unanswered,
+}
+
 /// How an edit is kept.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EditRef {
@@ -204,6 +213,9 @@ pub struct Restored {
     pub placed_at: Option<f64>,
     /// the notice that names the room was shown
     pub told: bool,
+    /// The message may have been sent, its account is there, and its box held other text when it came back (#1541): it is **offered** above the box and never put in by itself.
+    /// Only the person's "Put in the box" places it; a send or a clear of that box does not remove it.
+    pub offered: bool,
 }
 
 /// What the start found in the file.
@@ -301,31 +313,40 @@ impl Undelivered {
         self.settle_room(account, room);
     }
 
-    /// The client could not take a message and gave its text back. At the end it stays in the file, as not sent. Before the end the text is in its box: when a
-    /// file is kept it stays there as a message that came back, until it is sent or the box is empty.
-    pub fn refused(&mut self, account: &str, room: &str, body: &str) {
-        let Some(i) = self.sent.iter().position(|e| e.counts(account, room) && e.body == body) else { return };
-        self.refuse_at(i, account, room);
-    }
-
-    /// The refusal of a message that was given to an **earlier connection** of the account came late (#1532, `ChatUpdate::Earlier`): the entry of that message, which was frozen
-    /// when its source was replaced, is treated as `refused` treats its own, and true is returned: its text goes back to its box. With no such entry (the text is in its box or
-    /// waits unplaced, CHAT-575) nothing changes, false is returned, and no entry of the new connection is touched, also when it has the same text.
-    pub fn refused_earlier(&mut self, account: &str, room: &str, body: &str) -> bool {
-        let Some(i) = self.sent.iter().position(|e| e.in_room(account, room) && e.may_have_been_sent && e.frozen && e.body == body) else { return false };
-        self.refuse_at(i, account, room);
+    /// The client could not take a message and gave its text back (`Fate::Refused`), or stopped before it answered (`Fate::Unanswered`, #1541). A refusal at the end stays in
+    /// the file, as not sent; before the end the text is in its box: when a file is kept it stays there as a message that came back, until it is sent or the box is empty. An
+    /// unanswered message **keeps "may have been sent"** and goes to the list of messages that came back, **unplaced and told**, whether a file is there or not (so the file is
+    /// written at once, CHAT-575): the window puts its text into the box when the box is free and marks it, else offers it above the box (`ChatState::restore_undelivered`).
+    /// Whether an entry was found.
+    pub fn refused(&mut self, account: &str, room: &str, body: &str, fate: Fate) -> bool {
+        let Some(i) = self.sent.iter().position(|e| e.counts(account, room) && e.body == body) else { return false };
+        self.refuse_at(i, account, room, fate);
         true
     }
 
-    /// The entry `i` was refused: see `refused`.
-    fn refuse_at(&mut self, i: usize, account: &str, room: &str) {
-        if self.ending {
-            self.sent[i].may_have_been_sent = false;
-        } else {
-            let mut entry = self.sent.remove(i);
-            if self.file_on_disk {
-                entry.may_have_been_sent = false;
-                self.keep_restored(entry, Some(0.0), true);
+    /// The failure of a message that was given to an **earlier connection** of the account came late (#1532, `ChatUpdate::Earlier`): the entry of that message, which was frozen
+    /// when its source was replaced or its connection ended, is treated as `refused` treats its own, and true is returned. With no such entry (the text is in its box or
+    /// waits, CHAT-575) nothing changes, false is returned, and no entry of the new connection is touched, also when it has the same text.
+    pub fn refused_earlier(&mut self, account: &str, room: &str, body: &str, fate: Fate) -> bool {
+        let Some(i) = self.sent.iter().position(|e| e.in_room(account, room) && e.may_have_been_sent && e.frozen && e.body == body) else { return false };
+        self.refuse_at(i, account, room, fate);
+        true
+    }
+
+    /// The entry `i` was refused or not answered: see `refused`.
+    fn refuse_at(&mut self, i: usize, account: &str, room: &str, fate: Fate) {
+        match (self.ending, fate) {
+            (true, Fate::Refused) => self.sent[i].may_have_been_sent = false,
+            (_, Fate::Unanswered) => {
+                let entry = self.sent.remove(i);
+                self.keep_restored(entry, None, true);
+            }
+            (false, Fate::Refused) => {
+                let mut entry = self.sent.remove(i);
+                if self.file_on_disk {
+                    entry.may_have_been_sent = false;
+                    self.keep_restored(entry, Some(0.0), true);
+                }
             }
         }
         self.dirty = true;
@@ -366,7 +387,7 @@ impl Undelivered {
     /// A message that is back since this start, or that waits for its account (CHAT-565, CHAT-575).
     pub fn keep_restored(&mut self, entry: Entry, placed_at: Option<f64>, told: bool) {
         self.next_id += 1;
-        self.restored.push(Restored { id: self.next_id, entry, placed_at, told });
+        self.restored.push(Restored { id: self.next_id, entry, placed_at, told, offered: false });
     }
 
     /// The account is not in the list of accounts any more, **without an act of the person** (the settings file was edited, damaged, rolled back or synced, a session that

@@ -55,6 +55,8 @@ pub struct Waiting {
     pub(crate) open: bool,
     /// the waiting message whose deletion is asked (its `Restored::id`)
     pub(crate) delete: Option<u64>,
+    /// the offered message (#1541) whose deletion is asked above its box
+    pub(crate) delete_offered: Option<u64>,
     /// the question of an act that would delete something
     pub(crate) removal: Option<Removal>,
     /// by account id: the clock of the window when its waiting messages were first seen (the notice waits for the accounts of the start)

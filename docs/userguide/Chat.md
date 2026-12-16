@@ -226,6 +226,11 @@ that you know who can read it.
   **Send now**), messages that were waiting are sent at once. If the chat program does not confirm that it stored a message
   in time, Shale keeps it in a file in its data folder and puts it back into its box at the next start, with a notice that
   names the room. It is **never sent by itself**. If the notice says it **may have been sent**, look in the room first.
+  If the chat program stops **while Shale waits for its answer** about a message, an edit or a file, Shale does not know
+  whether it was sent: it says that the message **may have been sent**, and you should look in the room first. The text
+  comes back into the box only when the box is empty, and then a note beside it says the same until you send or clear
+  the text. If the box holds other text, nothing in it is touched: the message is shown above the box with **Put in the
+  box**, **Copy** and **Delete…**, and it never goes into the box by itself. It is also kept in the file at once.
   Files that went with it are not kept: add them again. Only messages you sent are kept, never what you merely typed.
   **The file is not encrypted.** A message that could not be delivered lies readable on this computer until it is
   delivered or you delete it, also one for an encrypted room, and whoever can read your files or your backups can read it.
