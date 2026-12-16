@@ -136,7 +136,7 @@ pub fn keep(dir: &Path, note: &Path, anchor: &str, now: i64) -> io::Result<()> {
 /// `Redaction::blocks_of`; only this answer queues it (Keep and Later never touch the history).
 pub fn queue_history_purge(dir: &Path, note: &Path, anchor: &str, values: &[String], answered: i64, now: i64) -> io::Result<()> {
     // the purge is queued first: a record that says `deleted` without it would say the history is to be cleaned and nothing would do it
-    crate::git::purge::queue_blocks(dir, &crate::vault::rel_to_string(note), anchor, values, answered)?;
+    crate::git::purge::queue_blocks(dir, &crate::git::names::key(note), anchor, values, answered)?;
     update(dir, note, anchor, now, |r| {
         r.deleted = true;
         r.deleting = false;

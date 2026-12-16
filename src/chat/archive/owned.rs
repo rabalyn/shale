@@ -14,7 +14,7 @@ use crate::own::line::Entry;
 use crate::own::parts::{decide, on_delete, Current, Decision};
 use std::cell::Cell;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// The text of a message that is hashed (OWN-004).
 pub fn hashed(m: &Msg) -> String {
@@ -94,7 +94,7 @@ pub fn block_values(text: &str, anchor: &str) -> Vec<String> {
 /// The check values of the blocks that the note on disk **and its copies** hold below the message `anchor` now: the note `rel` of the vault `root` (or, when it is not there or has no
 /// such message, the one that holds the message: the person moved it), its conflict copies and the copies `also` names. What the person wrote after the answer is in it. **A
 /// note, a copy or a folder that cannot be read is an error**, never an empty answer: the purge stops and says so.
-pub fn held_values(root: &Path, rel: &str, also: &[String], anchor: &str) -> Result<std::collections::BTreeSet<String>, String> {
+pub fn held_values(root: &Path, rel: &Path, also: &[PathBuf], anchor: &str) -> Result<std::collections::BTreeSet<String>, String> {
     let read = |p: &Path| match crate::fsutil::read(p) {
         Ok(b) => Ok(Some(String::from_utf8_lossy(&b).into_owned())),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),

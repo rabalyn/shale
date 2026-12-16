@@ -40,7 +40,7 @@ pub struct Parts {
 }
 
 /// What `Blocks::held` is: the note on disk, its conflict copies and the copies named, what they hold below a message.
-pub type Held = fn(&std::path::Path, &str, &[String], &str) -> Result<std::collections::BTreeSet<String>, String>;
+pub type Held = fn(&std::path::Path, &std::path::Path, &[std::path::PathBuf], &str) -> Result<std::collections::BTreeSet<String>, String>;
 
 /// The blocks of the person's below a deleted message, for the purge of the history (OWN-016): all pure but `held`, which reads the vault.
 #[derive(Clone, Copy)]
@@ -94,7 +94,7 @@ pub fn block_values(text: &str, anchor: &str) -> Vec<String> {
 }
 
 /// The values that the note on disk and its copies hold below the message now (OWN-016); an error when a note, a copy or a folder cannot be read.
-pub fn held_values(root: &std::path::Path, rel: &str, also: &[String], anchor: &str) -> Result<std::collections::BTreeSet<String>, String> {
+pub fn held_values(root: &std::path::Path, rel: &std::path::Path, also: &[std::path::PathBuf], anchor: &str) -> Result<std::collections::BTreeSet<String>, String> {
     let mut all = std::collections::BTreeSet::new();
     for b in registry().iter().filter_map(|(_, r)| r.blocks) {
         all.extend((b.held)(root, rel, also, anchor)?);

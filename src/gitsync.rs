@@ -70,6 +70,8 @@ mod non_utf8_names_tests;
 #[cfg(test)]
 mod purge_blocks_tests;
 #[cfg(all(test, unix))]
+mod purge_names_tests;
+#[cfg(all(test, unix))]
 mod purge_race_tests;
 #[cfg(test)]
 mod purge_sync_tests;

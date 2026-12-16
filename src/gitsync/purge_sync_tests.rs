@@ -501,9 +501,12 @@ fn a_redaction_names_only_plain_notes_and_files_below_the_media_folder_or_the_tr
     }
     let outside = Path::new("a").join("b").join("..").join("c.md").to_string_lossy().into_owned();
     let absolute = std::env::temp_dir().join("x.md").to_string_lossy().into_owned();
-    for bad in ["", "../x.md", "a/../x.md", outside.as_str(), absolute.as_str(), "a\\b.md", "x.txt", ".git/config.md", ".shale/rewrites.md", "a\nb.md"] {
+    for bad in ["", "../x.md", "a/../x.md", outside.as_str(), absolute.as_str(), "x.txt", ".git/config.md", ".shale/rewrites.md", "a\0b.md", "a//b.md", "/a.md", "./a.md"] {
         assert!(note_path(bad).is_none(), "{bad:?}");
     }
+    // the rule of CHAT-563 (the check is made on the bytes): a line break is a name like any other, a backslash is one except where it is a separator
+    assert!(note_path("a\nb.md").is_some() && note_path("a\rb.md").is_some() && note_path("q\"x.md").is_some());
+    assert_eq!(note_path("a\\b.md").is_some(), cfg!(not(windows)));
     for ok in [PIC, ".trash/2026-11-28/z_media/a.png"] {
         assert!(file_path(ok, &crate::media::MediaFolder::default(), "addons").is_some(), "{ok}");
     }

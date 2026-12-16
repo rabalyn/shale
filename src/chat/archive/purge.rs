@@ -11,8 +11,8 @@
 
 use super::render::{self, anchor};
 use super::{transcript, NoteIo};
-use crate::git::holding;
 use crate::git::purge::{self, Redaction};
+use crate::git::{holding, names};
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -44,7 +44,7 @@ pub fn after_deletion(io: &mut dyn NoteIo, rel: &Path, event_id: &str, old_body:
         let Some(abs) = purge::confined(&root, &f) else { continue };
         if !linked_elsewhere(io, &root, &f) {
             note(remove_file(&abs));
-            files.push(crate::vault::rel_to_string(&f));
+            files.push(names::key(&f));
         }
     }
     let mut also: Vec<String> = vec![];
@@ -52,7 +52,7 @@ pub fn after_deletion(io: &mut dyn NoteIo, rel: &Path, event_id: &str, old_body:
     note(scrub_trash(&root, rel, event_id, &mut files, &mut also));
     io.forget_undo(rel);
     io.forget_text(&texts_of(old_body));
-    let queued = io.purge_store().and_then(|dir| purge::queue(&dir, Redaction { note: crate::vault::rel_to_string(rel), event_id: event_id.to_string(), also, files, blocks_of: None, blocks: vec![], answered: 0 }));
+    let queued = io.purge_store().and_then(|dir| purge::queue(&dir, Redaction { note: names::key(rel), event_id: event_id.to_string(), also, files, blocks_of: None, blocks: vec![], answered: 0 }));
     note(queued);
     failure.map_or(Ok(()), Err)
 }
@@ -77,7 +77,7 @@ pub(super) fn scrub_notes_holding(io: &mut dyn NoteIo, root: &Path, rel: &Path, 
         if let Err(e) = io.edit(n, f) {
             failure.get_or_insert(e);
         }
-        also.push(crate::vault::rel_to_string(n));
+        also.push(names::key(n));
     }
     failure.map_or(Ok(()), Err)
 }
@@ -137,7 +137,8 @@ fn others_below(dir: &Path, rel: &Path, out: &mut Vec<PathBuf>) {
         if name.starts_with('.') || kind.is_symlink() {
             continue;
         }
-        let child = rel.join(&name);
+        // (the name as the file system has it, not the text that a person reads: a name that is not UTF-8 is a file that exists)
+        let child = rel.join(e.file_name());
         if kind.is_dir() {
             others_below(&e.path(), &child, out);
         } else if matches!(crate::vault::kind_of(&child), crate::vault::FileKind::Drawing | crate::vault::FileKind::Base | crate::vault::FileKind::Text) {
@@ -164,7 +165,7 @@ pub(super) fn scrub_trash_with(root: &Path, rel: &Path, f: &dyn Fn(&str) -> Opti
         if purge::confined(root, &day_rel).is_none() {
             continue;
         }
-        let in_trash = |copy: &Path| crate::vault::rel_to_string(&day_rel.join(copy.strip_prefix(day.path()).unwrap_or(copy)));
+        let in_trash = |copy: &Path| names::key(&day_rel.join(copy.strip_prefix(day.path()).unwrap_or(copy)));
         for copy in variants(root, &day.path(), rel) {
             let Ok(text) = crate::fsutil::read_to_string(&copy) else { continue };
             if let Some(new) = f(&text) {
@@ -174,8 +175,8 @@ pub(super) fn scrub_trash_with(root: &Path, rel: &Path, f: &dyn Fn(&str) -> Opti
                 also.push(in_trash(&copy));
             }
         }
-        for f in files.iter() {
-            for copy in variants(root, &day.path(), Path::new(f)) {
+        for f in files.iter().filter_map(|f| names::path_of_key(f)) {
+            for copy in variants(root, &day.path(), &f) {
                 if let Err(e) = remove_file(&copy) {
                     failure.get_or_insert(e);
                 }
@@ -190,10 +191,12 @@ pub(super) fn scrub_trash_with(root: &Path, rel: &Path, f: &dyn Fn(&str) -> Opti
 /// The file `rel` below `base` (in the vault `root`) and the copies the trash numbered (`name (2).md`) and its conflict copies (`name (conflict …).md`); none when a folder
 /// of the way is a link, and never a link as a file.
 fn variants(root: &Path, base: &Path, rel: &Path) -> Vec<PathBuf> {
-    let (Some(parent), Some(name)) = (rel.parent(), rel.file_name().map(|n| n.to_string_lossy().into_owned())) else { return vec![] };
-    let (stem, ext) = match name.rsplit_once('.') {
-        Some((s, e)) => (s.to_string(), format!(".{e}")),
-        None => (name.clone(), String::new()),
+    let (Some(parent), Some(name)) = (rel.parent(), rel.file_name()) else { return vec![] };
+    // the names are compared as bytes: a name that is not UTF-8 is a name of its own, and two that differ only in the invalid byte are two (#1483)
+    let name_b = name.as_encoded_bytes();
+    let (stem, ext) = match name_b.iter().rposition(|b| *b == b'.') {
+        Some(i) => (&name_b[..i], &name_b[i..]),
+        None => (name_b, &name_b[..0]),
     };
     let dir = base.join(parent);
     match dir.strip_prefix(root) {
@@ -201,20 +204,26 @@ fn variants(root: &Path, base: &Path, rel: &Path) -> Vec<PathBuf> {
         _ => return vec![],
     }
     let Ok(entries) = std::fs::read_dir(&dir) else { return vec![] };
+    let name_text = name.to_string_lossy().into_owned();
     let mut out: Vec<PathBuf> = entries
         .flatten()
         .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
         .filter(|e| {
-            let n = e.file_name().to_string_lossy().into_owned();
+            let n = e.file_name();
             // the note, the copies the trash numbered, and the copies of the sync and of the rule of OWN-019 (`Name (conflict …).md`): a copy holds the text too
-            n == name
-                || n.strip_prefix(&format!("{stem} (")).and_then(|r| r.strip_suffix(&format!("){ext}"))).is_some_and(|k| !k.is_empty() && k.bytes().all(|b| b.is_ascii_digit()))
-                || crate::conflict::original_of(&n).is_some_and(|(_, base)| base == name)
+            n.as_encoded_bytes() == name_b || numbered_copy(n.as_encoded_bytes(), stem, ext) || crate::conflict::original_of(&n.to_string_lossy()).is_some_and(|(_, base)| base == name_text)
         })
         .map(|e| e.path())
         .collect();
     out.sort();
     out
+}
+
+/// Is `n` the name `stem (k)ext` of a copy that the trash numbered (`k` digits)?
+fn numbered_copy(n: &[u8], stem: &[u8], ext: &[u8]) -> bool {
+    let Some(rest) = n.strip_prefix(stem).and_then(|r| r.strip_prefix(b" (")) else { return false };
+    let Some(k) = rest.strip_suffix(ext).and_then(|r| r.strip_suffix(b")")) else { return false };
+    !k.is_empty() && k.iter().all(u8::is_ascii_digit)
 }
 
 /// The texts of a block that someone may have copied: its paragraphs without the links and the quotes, and the whole

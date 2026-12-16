@@ -36,6 +36,8 @@ pub struct PurgeState {
     looked: Option<Instant>,
     /// The person was told that the queue was set aside as damaged.
     damaged_told: bool,
+    /// The paths that cannot be searched, as the last toast named them: the same paths are not told again every hour (#1483).
+    refused_told: Vec<String>,
 }
 
 impl PurgeState {
@@ -48,6 +50,20 @@ impl PurgeState {
 fn unclear_words(versions: &[(String, usize)]) -> String {
     let parts: Vec<String> = versions.iter().map(|(note, n)| format!("{n} earlier version(s) of “{note}”")).collect();
     format!("{} could not be read for sure and may still hold the text of a deleted message", parts.join(", "))
+}
+
+/// What the report says of paths of deleted messages that cannot be searched in the history: they are not forgotten, the deletions stay queued.
+fn refused_words(paths: &[String]) -> String {
+    format!("{} path(s) of deleted chat messages cannot be searched in the history, so those deletions stay queued and the history is not known to be clean of them: {}", paths.len(), paths.join(", "))
+}
+
+/// Is the run over (what it found is settled), or must the deletions be tried again?
+fn settled(o: &Outcome) -> bool {
+    match o {
+        Outcome::Clean | Outcome::Unclear(_) | Outcome::Purged { .. } => true,
+        Outcome::Refused { rest, .. } => settled(rest),
+        Outcome::NeedsConsent(_) | Outcome::Incomplete { .. } => false,
+    }
 }
 
 /// The background job: look through the history for the deletions of the queue and purge it. With `confirmed` the
@@ -70,10 +86,12 @@ pub(crate) fn run_job(git: &Git, root: &Path, history_root: &Path, opts: &Option
     };
     let result = purge::run(&repo, opts, tree, &reds, &consent);
     let now = crate::time::now();
-    // a run that found nothing or purged is done; one that asks or failed is tried again in an hour
+    // a run that found nothing or purged is done; one that asks or failed is tried again in an hour. A deletion with a path that cannot be searched is not done: it stays
+    // queued (#1483)
+    let usable: Vec<purge::Redaction> = reds.iter().filter(|r| purge::refused(root, r).is_empty()).cloned().collect();
     let _ = match &result {
-        Ok(Outcome::Clean | Outcome::Unclear(_) | Outcome::Purged { .. }) => purge::done(&dir, &reds, now),
-        Ok(Outcome::NeedsConsent(_) | Outcome::Incomplete { .. }) | Err(_) => purge::done(&dir, &[], now),
+        Ok(o) if settled(o) => purge::done(&dir, &usable, now),
+        _ => purge::done(&dir, &[], now),
     };
     result
 }
@@ -147,8 +165,22 @@ impl ShaleApp {
         };
         self.sync.purge.job = None;
         self.sync.purge.looked = None;
+        // paths that cannot be searched are said besides what the run found (the toast only when they are other than the ones the last toast named)
+        let (r, refused) = match r {
+            Ok(Outcome::Refused { paths, rest }) => (Ok(*rest), paths),
+            other => (other, vec![]),
+        };
+        let extra = (!refused.is_empty()).then(|| refused_words(&refused));
+        let news = refused != self.sync.purge.refused_told;
+        self.sync.purge.refused_told = refused;
         match r {
-            Ok(Outcome::Clean) => self.sync.purge.status = self.waiting_for_answer(),
+            Ok(Outcome::Clean) => {
+                let words: Vec<String> = self.waiting_for_answer().into_iter().chain(extra.clone()).collect();
+                self.sync.purge.status = (!words.is_empty()).then(|| words.join(". "));
+                if let (true, Some(e)) = (news, &extra) {
+                    self.toast(e.clone());
+                }
+            }
             Ok(Outcome::Incomplete { left }) => {
                 // a fresh look at every ref still finds a deleted block: it is not clean, and the deletions stay queued
                 let msg = format!("{left} commit(s) still hold text of a deleted chat message after the rewrite; it stays queued and is tried again");
@@ -156,7 +188,7 @@ impl ShaleApp {
                 self.toast(msg);
             }
             Ok(Outcome::Unclear(versions)) => {
-                let msg = format!("{}{}", unclear_words(&versions), self.waiting_for_answer().map(|w| format!(". {w}")).unwrap_or_default());
+                let msg = format!("{}{}{}", unclear_words(&versions), self.waiting_for_answer().map(|w| format!(". {w}")).unwrap_or_default(), extra.as_ref().map(|e| format!(". {e}")).unwrap_or_default());
                 self.sync.purge.status = Some(msg.clone());
                 self.toast(msg);
             }
@@ -178,6 +210,9 @@ impl ShaleApp {
                     // the rewrite is done and pushed; what could not be written is only the note of the tip taken in (SYNC-128)
                     msg.push_str(&format!(". The rewrite is done, but a note of this device could not be kept ({why}); the next sync starts from the tip it finds"));
                 }
+                if let Some(e) = &extra {
+                    msg.push_str(&format!(". {e}"));
+                }
                 let msg = msg.as_str();
                 self.sync.purge.status = Some(msg.into());
                 self.toast(msg);
@@ -187,6 +222,8 @@ impl ShaleApp {
             Ok(Outcome::NeedsConsent(a)) => {
                 self.sync.purge.status = Some(format!("{} commit(s) of the synced history still hold deleted chat messages (rewriting it is off)", a.commits));
             }
+            // (the paths were taken off above; a run never wraps a wrapper)
+            Ok(Outcome::Refused { paths, .. }) => self.sync.purge.status = Some(refused_words(&paths)),
             Err(e) => {
                 self.sync.purge.status = Some(format!("Could not remove deleted chat messages from the history: {e}"));
                 self.toast(format!("Could not remove deleted chat messages from the history: {e}"));
@@ -343,6 +380,49 @@ mod tests {
         app.sync.forget_git_version();
         app.purge_tick(&ctx);
         assert!(!app.sync.purge.running(), "git is missing");
+    }
+
+    // spec: CHAT-563, CHAT-447
+    #[test]
+    fn chat_563_a_deletion_with_a_path_that_cannot_be_searched_stays_queued_is_said_and_toasted_once() {
+        let (mut app, d) = test_app("purge-refused");
+        app.sync.git = hermetic();
+        app.cfg.chat_hold_hours = 0;
+        let ctx = egui::Context::default();
+        let root = d.to_path_buf();
+        let (git, history_root) = (app.sync.git.clone(), app.usage.places.history.clone());
+        let repo = history::locate(&git, &root, &history_root).unwrap();
+        history::ensure(&repo).unwrap();
+        for text in [note(false), note(true)] {
+            std::fs::create_dir_all(root.join(NOTE).parent().unwrap()).unwrap();
+            std::fs::write(root.join(NOTE), text).unwrap();
+            history::snapshot(&repo, &app.sync_options(), &Request::new(Reason::Save, vec![PathBuf::from(NOTE)]), &app.sync.tree, Duration::from_secs(5)).unwrap();
+        }
+        let dir = purge::store_dir(&root).unwrap();
+        // one deletion names a file outside every folder a redaction may remove from, the other is in order
+        let refused = Redaction { files: vec!["Notes/outside.png".into()], ..red() };
+        purge::queue(&dir, refused.clone()).unwrap();
+        purge::queue(&dir, Redaction { event_id: "$other:x".into(), ..red() }).unwrap();
+        let toasts = |app: &ShaleApp| app.toasts.iter().filter(|(t, _)| t.contains("Notes/outside.png")).count();
+        let finish = |app: &mut ShaleApp| {
+            let out = run_job(&git, &root, &history_root, &app.sync_options(), &app.sync.tree, false);
+            let at = out.clone();
+            app.sync.purge.job = app.busy.spawn(PURGE, "test", move || at, || {});
+            wait(app, &ctx);
+            out.unwrap()
+        };
+        let out = finish(&mut app);
+        // the break: in `run_job` pass every deletion of the run to `done` (the deletion with the refused path is forgotten), or in `purge::run` return `Purged` or `Clean` without the refused paths
+        assert!(matches!(&out, Outcome::Refused { paths, rest } if paths == &["Notes/outside.png".to_string()] && matches!(**rest, Outcome::Purged { .. })), "{out:?}");
+        assert_eq!(purge::pending(&dir), vec![refused.clone()], "only the deletion with the refused path stays");
+        assert!(app.sync.purge.status.as_deref().is_some_and(|s| s.contains("Notes/outside.png") && s.contains("stay queued")), "{:?}", app.sync.purge.status);
+        assert_eq!(toasts(&app), 1);
+        // the next run finds nothing more, is not "clean", and does not toast the same path again
+        let out = finish(&mut app);
+        assert!(matches!(&out, Outcome::Refused { rest, .. } if **rest == Outcome::Clean), "{out:?}");
+        assert_eq!(purge::pending(&dir), vec![refused]);
+        assert!(app.sync.purge.status.as_deref().is_some_and(|s| s.contains("Notes/outside.png")));
+        assert_eq!(toasts(&app), 1, "told once");
     }
 
     // spec: CHAT-448

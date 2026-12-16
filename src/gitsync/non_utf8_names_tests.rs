@@ -368,7 +368,7 @@ fn sync_140_such_a_file_that_looks_like_personal_data_is_held_approved_under_its
     assert_eq!(r.blocked[0].at, bad(name));
     assert!(!r.pushed && no_branch_on(&env, &remote), "nothing is pushed while the file waits for the check");
     // "Push anyway (I checked)"
-    // the break: in `guard::checked_key` make the key of a name that is not text `names::show(path)` (the approval is stored under a name no file has, and the file is asked about for ever) or let `approve` skip such names
+    // the break: in `names::key` make the key of a name that is not text `names::show(path)` (the approval is stored under a name no file has, and the file is asked about for ever) or let `approve` skip such names
     guard::approve(&a, &r.blocked).unwrap();
     let r = env.sync(&a);
     assert!(r.blocked.is_empty() && r.pushed, "{r:?}");
@@ -393,7 +393,7 @@ fn sync_140_such_a_file_that_is_in_a_commit_already_is_held_and_goes_after_the_a
     connect(&env.git, &v, remote.to_str().unwrap()).unwrap();
     let r = env.sync(&v);
     assert!(r.blocked.len() == 1 && r.blocked[0].committed && !r.pushed, "{r:?}");
-    // the break: in `guard::checked_key` return the same key for every name that is not text (or `names::show` of it)
+    // the break: in `names::key` return the same key for every name that is not text (or `names::show` of it)
     guard::approve(&v, &r.blocked).unwrap();
     let r = env.sync(&v);
     assert!(r.pushed && r.blocked.is_empty(), "{r:?}");
@@ -404,10 +404,10 @@ fn sync_140_such_a_file_that_is_in_a_commit_already_is_held_and_goes_after_the_a
 #[test]
 fn sync_140_the_key_of_the_checked_files_is_the_name_for_text_and_the_bytes_for_the_others() {
     let (x, y) = (bad(b"x\xe9.md"), bad(b"x\xe8.md"));
-    // the break: in `guard::checked_key` use `names::show` for every name (the two names get one key, and one approval lets both through)
-    assert_ne!(guard::checked_key(&x), guard::checked_key(&y));
-    assert_eq!(guard::checked_key(Path::new("A/b.md")), "A/b.md", "the file format of before");
-    assert!(guard::checked_key(&x).starts_with('\u{0}'), "no file name can start with NUL");
+    // the break: in `names::key` use `names::show` for every name (the two names get one key, and one approval lets both through)
+    assert_ne!(names::key(&x), names::key(&y));
+    assert_eq!(names::key(Path::new("A/b.md")), "A/b.md", "the file format of before");
+    assert!(names::key(&x).starts_with('\u{0}'), "no file name can start with NUL");
     let v = Env::new("nu-key").folder("vault");
     let finding = |at: &Path| guard::Finding { path: names::show(at), at: at.to_path_buf(), blob: "abc".into(), why: guard::Why::Linked, committed: false };
     guard::approve(&v, &[finding(&x)]).unwrap();

@@ -88,7 +88,8 @@ pub(crate) fn notes_below(dir: &Path, rel: &Path, out: &mut Vec<PathBuf>) {
         if name.starts_with('.') || kind.is_symlink() {
             continue;
         }
-        let child = rel.join(&name);
+        // (the name as the file system has it: one that is not UTF-8 is a real file, #1483)
+        let child = rel.join(e.file_name());
         if kind.is_dir() {
             notes_below(&e.path(), &child, out);
         } else if name.to_lowercase().ends_with(".md") {

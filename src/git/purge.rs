@@ -16,14 +16,16 @@
 //! The rewrite is done with git's plumbing (`rev-list`, `cat-file --batch`, `commit-tree`), commit by commit in
 //! topological order: a commit that needs no change and has no changed parent stays as it is.
 
+mod objects;
+
 use super::history::Repo;
-use super::{ensure_idle, Options, Out, TreeLock, REMOTE};
+use super::{ensure_idle, names, Options, Out, TreeLock, REMOTE};
 use crate::media::MediaFolder;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ffi::OsString;
 use std::io::{self, Write};
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
@@ -43,9 +45,12 @@ const KEEP: usize = 20;
 const APPLIED: &str = "shale.rewriteApplied";
 
 /// What a deleted message leaves to remove: the note, the event, and the files its block linked.
+///
+/// **A path is a key** (`names::key`, #1483): the vault path with `/` when the name is text (the file format of before), else a NUL and the lowercase hex of its bytes, so a name
+/// that is not UTF-8 or holds a line break is kept whole in the queue and in the marker. Made with `names::key`, read with `names::key_bytes` / `names::path_of_key`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct Redaction {
-    /// The note of the archive (vault path with `/`).
+    /// The note of the archive (vault path with `/`, a key: see above).
     pub note: String,
     /// The Matrix event id (`$…`), whose block id `^m-…` is in the note.
     pub event_id: String,
@@ -95,12 +100,12 @@ pub fn complete(repo: &Repo, reds: &[Redaction]) -> Result<Vec<Redaction>, Strin
             let mut args = os(&["log", "--format=%H %at"]);
             args.extend(tips.iter().map(OsString::from));
             let dates: HashMap<String, i64> = String::from_utf8_lossy(&repo.ok(&args)?.stdout).lines().filter_map(|l| l.split_once(' ').and_then(|(h, t)| Some((h.to_string(), t.trim().parse().ok()?)))).collect();
-            let mut seen: BTreeMap<(&String, &String), i64> = BTreeMap::new();
+            let mut seen: BTreeMap<(&Vec<u8>, &String), i64> = BTreeMap::new();
             for c in &commits {
                 // the oldest commit that holds a version of a note decides
                 let at = dates.get(&c.sha).copied().unwrap_or(i64::MAX);
-                for (p, b) in &c.notes {
-                    let e = seen.entry((p, b)).or_insert(at);
+                for n in &c.notes {
+                    let e = seen.entry((&n.path, &n.blob)).or_insert(at);
                     *e = (*e).min(at);
                 }
             }
@@ -108,7 +113,7 @@ pub fn complete(repo: &Repo, reds: &[Redaction]) -> Result<Vec<Redaction>, Strin
                 let Some(text) = blobs.get(blob).and_then(|b| String::from_utf8(b.clone()).ok()) else { continue };
                 for (i, r) in reds.iter().enumerate() {
                     // without the time of the answer there is no draft: only the values of the answers go
-                    if let (Some(anchor), true, true) = (&r.blocks_of, r.answered > 0 && at <= r.answered, r.note_paths().any(|p| p == path)) {
+                    if let (Some(anchor), true, true) = (&r.blocks_of, r.answered > 0 && at <= r.answered, r.note_bytes().contains(path)) {
                         drafts.entry(i).or_default().extend(crate::note_rules::block_values(&text, anchor));
                     }
                 }
@@ -120,7 +125,13 @@ pub fn complete(repo: &Repo, reds: &[Redaction]) -> Result<Vec<Redaction>, Strin
         .map(|(i, r)| {
             let mut r = r.clone();
             if let Some(anchor) = r.blocks_of.clone() {
-                let held = crate::note_rules::held_values(&repo.vault, &r.note, &r.also, &anchor)?;
+                // a deletion with a note or a copy that this system cannot use is refused as a whole (see `targets`): nothing is searched, nothing is completed
+                if !unheld_paths(&r, |p| note_path(p).is_some()).is_empty() {
+                    return Ok(r);
+                }
+                let Some(note) = note_path(&r.note) else { return Ok(r) };
+                let also: Vec<PathBuf> = r.also.iter().filter_map(|p| note_path(p)).collect();
+                let held = crate::note_rules::held_values(&repo.vault, &note, &also, &anchor)?;
                 let mut all: BTreeSet<String> = drafts.remove(&i).unwrap_or_default().into_iter().filter(|v| !held.contains(v)).collect();
                 all.extend(r.blocks.iter().cloned());
                 r.blocks = all.into_iter().collect();
@@ -134,36 +145,81 @@ impl Redaction {
     fn note_paths(&self) -> impl Iterator<Item = &String> {
         std::iter::once(&self.note).chain(&self.also)
     }
+
+    /// The bytes of the names of the note and its copies (a key that is none is left out).
+    fn note_bytes(&self) -> Vec<Vec<u8>> {
+        self.note_paths().filter_map(|p| names::key_bytes(p)).collect()
+    }
 }
 
 // ---------------------------------------------------------------------------------------------------------------
 // the paths of a redaction are input (SEC-032)
 
-/// A path of a redaction as a vault path of plain names only: relative, no `..`, no drive or root, no `\\`.
-fn plain(p: &str) -> Option<PathBuf> {
-    if p.is_empty() || p.contains(['\0', '\n', '\r', '\\']) {
+/// The parts of a name of a redaction (the bytes of its key, `/` between the parts) when they are plain (SEC-032): not empty, no NUL, no empty part (so relative: a root gives
+/// one), no `.` or `..`. A line break is a name like any other; `\` is a separator on Windows and refused there, as is `:` (a drive or a prefix), and a name like that of
+/// another system is a name here. On every system the bytes are checked, never a path.
+fn plain_parts(b: &[u8]) -> Option<Vec<&[u8]>> {
+    if b.is_empty() || b.contains(&0) || (cfg!(windows) && b.iter().any(|c| matches!(c, b'\\' | b':'))) {
         return None;
     }
-    let path = Path::new(p);
-    (!path.is_absolute() && path.components().all(|c| matches!(c, Component::Normal(_)))).then(|| path.to_path_buf())
+    let parts: Vec<&[u8]> = b.split(|c| *c == b'/').collect();
+    parts.iter().all(|p| !p.is_empty() && *p != b"." && *p != b"..").then_some(parts)
 }
 
-/// The path of a note a redaction may change (SEC-032): a Markdown file of the vault, not in `.git/` or `.shale/`.
+/// Do the parts start with the folder `dir` (`/` between its parts)?
+fn starts_with_dir(parts: &[&[u8]], dir: &str) -> bool {
+    let d: Vec<&str> = dir.split('/').collect();
+    parts.len() >= d.len() && parts.iter().zip(&d).all(|(p, q)| *p == q.as_bytes())
+}
+
+/// Do the parts lie strictly below the folder `dir`?
+fn below_dir(parts: &[&[u8]], dir: &str) -> bool {
+    starts_with_dir(parts, dir) && parts.len() > dir.split('/').count()
+}
+
+/// The bytes of the path of a note a redaction may change (SEC-032): a Markdown file of the vault, not in `.git/` or `.shale/`. What the history search looks for.
+fn note_bytes(p: &str) -> Option<Vec<u8>> {
+    let b = names::key_bytes(p)?;
+    let ok = plain_parts(&b).is_some_and(|parts| b.len() >= 3 && b[b.len() - 3..].eq_ignore_ascii_case(b".md") && !matches!(parts[0], b".git" | b".shale"));
+    ok.then_some(b)
+}
+
+/// The bytes of the path of a file a redaction may remove (SEC-032): see [`file_path`].
+fn file_bytes(p: &str, media: &MediaFolder, addons: &str) -> Option<Vec<u8>> {
+    let b = names::key_bytes(p)?;
+    let ok = plain_parts(&b).is_some_and(|parts| {
+        let below_addons = !addons.is_empty() && starts_with_dir(&parts, addons);
+        parts.len() >= 2 && (below_dir(&parts, &media.dir) || below_dir(&parts, crate::media::folder::DEFAULT_DIR) || parts[0] == crate::vault::TRASH_DIR.as_bytes() || below_addons)
+    });
+    ok.then_some(b)
+}
+
+/// The path of a note a redaction may change (SEC-032): a Markdown file of the vault, not in `.git/` or `.shale/`. `None` for a name this system cannot hold.
 pub fn note_path(p: &str) -> Option<PathBuf> {
-    let path = plain(p)?;
-    let first = path.components().next()?.as_os_str().to_string_lossy().into_owned();
-    (p.to_lowercase().ends_with(".md") && !matches!(first.as_str(), ".git" | ".shale")).then_some(path)
+    names::path_of(&note_bytes(p)?).ok()
 }
 
 /// The path of a file a redaction may remove (SEC-032): a file below the media folder of the vault (or the old default
 /// one, VAULT-053), the trash or the addons folder `addons` (vault-relative, empty for none; the files of a saved chat are
-/// in `<addons>/<chat folder>/data/`, CHAT-444).
+/// in `<addons>/<chat folder>/data/`, CHAT-444). `None` for a name this system cannot hold.
 pub fn file_path(p: &str, media: &MediaFolder, addons: &str) -> Option<PathBuf> {
-    let path = plain(p)?;
-    let mut parts = path.components();
-    let first = parts.next()?.as_os_str().to_string_lossy().into_owned();
-    let below_addons = !addons.is_empty() && path.starts_with(addons);
-    (parts.next().is_some() && (media.holds_below(&path) || first == crate::vault::TRASH_DIR || below_addons)).then_some(path)
+    names::path_of(&file_bytes(p, media, addons)?).ok()
+}
+
+/// The note and copies of a deletion that takes blocks out (`blocks_of`) for which `holds` says no (this system cannot use the path: [`note_path`]); none for any other
+/// deletion. One rule for [`targets`] and [`complete`]: such a deletion is refused as a whole, never searched with too little and never completed with too few of the blocks that
+/// the person still holds. `holds` is a value so that the rule is tested on a system that holds every name.
+fn unheld_paths(r: &Redaction, holds: impl Fn(&str) -> bool) -> Vec<&String> {
+    if r.blocks_of.is_none() {
+        return vec![];
+    }
+    r.note_paths().filter(|p| !holds(p)).collect()
+}
+
+/// The paths of `r` that the search of the history and the scrub of the files cannot use (SEC-032, #1483), as a person reads them. They are never forgotten: [`run`] says
+/// them and the deletion stays queued.
+pub fn refused(vault: &Path, r: &Redaction) -> Vec<String> {
+    targets(std::slice::from_ref(r), &MediaFolder::load(vault), &addons_of(vault)).refused
 }
 
 /// The addons folder of the vault at `vault` as a vault-relative path (what [`file_path`] takes), from its settings; empty when
@@ -380,20 +436,40 @@ fn commit_refs(repo: &Repo) -> Result<Vec<(String, String)>, String> {
         .collect())
 }
 
-/// What is looked for in every commit: the notes (with their deletions) and the files.
+/// What is looked for in every commit: the notes (with their deletions) and the files, by the bytes of their names.
 struct Targets<'a> {
-    notes: BTreeMap<String, Vec<&'a Redaction>>,
-    files: BTreeSet<String>,
+    notes: BTreeMap<Vec<u8>, Vec<&'a Redaction>>,
+    files: BTreeSet<Vec<u8>>,
+    /// The paths that cannot be searched (SEC-032, or a key that is none), for a person to read, each once.
+    refused: Vec<String>,
 }
 
 fn targets<'a>(reds: &'a [Redaction], media: &MediaFolder, addons: &str) -> Targets<'a> {
-    let mut t = Targets { notes: BTreeMap::new(), files: BTreeSet::new() };
+    let mut t = Targets { notes: BTreeMap::new(), files: BTreeSet::new(), refused: vec![] };
     for r in reds {
-        for p in r.note_paths().filter(|p| note_path(p).is_some()) {
-            t.notes.entry(p.clone()).or_default().push(r);
+        // a deletion that takes blocks out needs every copy of its note on disk to know what the person still holds: with one that cannot be used it is refused as a whole
+        let unheld = unheld_paths(r, |p| note_path(p).is_some());
+        if !unheld.is_empty() {
+            t.refused.extend(unheld.iter().map(|p| names::show_key(p)));
+            continue;
         }
-        t.files.extend(r.files.iter().filter(|p| file_path(p, media, addons).is_some()).cloned());
+        for p in r.note_paths() {
+            match note_bytes(p) {
+                Some(b) => t.notes.entry(b).or_default().push(r),
+                None => t.refused.push(names::show_key(p)),
+            }
+        }
+        for p in &r.files {
+            match file_bytes(p, media, addons) {
+                Some(b) => {
+                    t.files.insert(b);
+                }
+                None => t.refused.push(names::show_key(p)),
+            }
+        }
     }
+    t.refused.sort();
+    t.refused.dedup();
     t
 }
 
@@ -401,27 +477,36 @@ fn targets<'a>(reds: &'a [Redaction], media: &MediaFolder, addons: &str) -> Targ
 struct Seen {
     sha: String,
     parents: Vec<String>,
-    /// (path, blob) of the target notes the commit has
-    notes: Vec<(String, String)>,
-    /// target files the commit has
-    files: Vec<String>,
+    /// the target notes the commit has
+    notes: Vec<NoteAt>,
+    /// (the bytes of the path of) the target files the commit has
+    files: Vec<Vec<u8>>,
+}
+
+/// A target note in one commit: its path (bytes), its blob, and the mode of its entry (a rewrite keeps it).
+struct NoteAt {
+    path: Vec<u8>,
+    blob: String,
+    mode: String,
 }
 
 struct Scan {
     commits: Vec<Seen>,
     /// The earlier versions of the notes that hold a message whose blocks are to go and that cannot be cleaned of it for sure: `(note, how many versions)`.
     unclear: Vec<(String, usize)>,
-    /// `path NUL blob` → the blob with the deletions made, for the blobs that change
-    fixed: HashMap<String, Vec<u8>>,
+    /// (path, blob) → the blob with the deletions made, for the blobs that change
+    fixed: Fixed,
 }
 
-fn fix_key(path: &str, blob: &str) -> String {
-    format!("{path}\0{blob}")
+type Fixed = HashMap<(Vec<u8>, String), Vec<u8>>;
+
+fn fix_key(path: &[u8], blob: &str) -> (Vec<u8>, String) {
+    (path.to_vec(), blob.to_string())
 }
 
 impl Seen {
-    fn bad(&self, scan_fixed: &HashMap<String, Vec<u8>>) -> bool {
-        !self.files.is_empty() || self.notes.iter().any(|(p, b)| scan_fixed.contains_key(&fix_key(p, b)))
+    fn bad(&self, scan_fixed: &Fixed) -> bool {
+        !self.files.is_empty() || self.notes.iter().any(|n| scan_fixed.contains_key(&fix_key(&n.path, &n.blob)))
     }
 }
 
@@ -433,40 +518,22 @@ fn gather(repo: &Repo, t: &Targets, tips: &[String]) -> Result<Gathered, String>
     let mut args = os(&["rev-list", "--topo-order", "--reverse", "--parents"]);
     args.extend(tips.iter().map(OsString::from));
     let listing = String::from_utf8_lossy(&repo.ok(&args)?.stdout).into_owned();
-    let mut commits: Vec<Seen> = listing
-        .lines()
-        .filter_map(|l| {
-            let mut f = l.split(' ');
-            Some(Seen { sha: f.next()?.to_string(), parents: f.map(String::from).collect(), notes: vec![], files: vec![] })
-        })
-        .collect();
-    let paths: Vec<(&String, bool)> = t.notes.keys().map(|p| (p, true)).chain(t.files.iter().map(|p| (p, false))).collect();
-    let mut input = String::new();
-    for c in &commits {
-        for (p, _) in &paths {
-            input.push_str(&format!("{}:{p}\n", c.sha));
-        }
-    }
-    let out = exec_ok(repo, &["cat-file", "--batch-check"], &[], Some(input.into_bytes()))?;
-    let lines = String::from_utf8_lossy(&out.stdout).into_owned();
-    let mut lines = lines.lines();
-    for c in &mut commits {
-        for (p, is_note) in &paths {
-            let line = lines.next().ok_or("git cat-file gave fewer answers than asked")?;
-            let mut f = line.split(' ');
-            let (oid, kind) = (f.next().unwrap_or(""), f.next().unwrap_or(""));
-            if kind != "blob" {
-                continue;
-            }
-            if *is_note {
-                c.notes.push(((*p).clone(), oid.to_string()));
+    let mut commits: Vec<Seen> = objects::parse_rev_list(&listing)?.into_iter().map(|(sha, parents)| Seen { sha, parents, notes: vec![], files: vec![] }).collect();
+    // the notes first, then the files: the index of a path says which it is
+    let paths: Vec<Vec<u8>> = t.notes.keys().chain(t.files.iter()).cloned().collect();
+    let shas: Vec<String> = commits.iter().map(|c| c.sha.clone()).collect();
+    for (c, found) in commits.iter_mut().zip(objects::walk(repo, &shas, &paths)?) {
+        for f in found {
+            if f.path < t.notes.len() {
+                c.notes.push(NoteAt { path: paths[f.path].clone(), blob: f.oid, mode: f.mode });
             } else {
-                c.files.push((*p).clone());
+                c.files.push(paths[f.path].clone());
             }
         }
     }
-    let wanted: BTreeSet<&String> = commits.iter().flat_map(|c| c.notes.iter().map(|(_, b)| b)).collect();
-    let blobs = read_blobs(repo, &wanted.into_iter().cloned().collect::<Vec<_>>())?;
+    let wanted: BTreeSet<&String> = commits.iter().flat_map(|c| c.notes.iter().map(|n| &n.blob)).collect();
+    let ids: Vec<String> = wanted.into_iter().cloned().collect();
+    let blobs = objects::read(repo, &ids, "blob")?.into_iter().map(|o| (o.oid, o.content)).collect();
     Ok((commits, blobs))
 }
 
@@ -478,9 +545,10 @@ fn scan(repo: &Repo, t: &Targets, tips: &[String]) -> Result<Scan, String> {
     }
     let (commits, blobs) = gather(repo, t, tips)?;
     let mut fixed = HashMap::new();
-    let mut unclear: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    let mut unclear: BTreeMap<Vec<u8>, BTreeSet<String>> = BTreeMap::new();
     for c in &commits {
-        for (path, blob) in &c.notes {
+        for n in &c.notes {
+            let (path, blob) = (&n.path, &n.blob);
             let key = fix_key(path, blob);
             if fixed.contains_key(&key) {
                 continue;
@@ -500,7 +568,7 @@ fn scan(repo: &Repo, t: &Targets, tips: &[String]) -> Result<Scan, String> {
             }
         }
     }
-    Ok(Scan { commits, unclear: unclear.into_iter().map(|(p, b)| (p, b.len())).collect(), fixed })
+    Ok(Scan { commits, unclear: unclear.into_iter().map(|(p, b)| (String::from_utf8_lossy(&p).into_owned(), b.len())).collect(), fixed })
 }
 
 /// What the deletion `r` makes of an earlier version of a note: the text of the message (its own deletion), and when the person answered Delete, the blocks below the message
@@ -518,32 +586,6 @@ fn redact_note(text: &str, r: &Redaction) -> Option<String> {
         }
     }
     (now != text).then_some(now)
-}
-
-/// The content of blobs, by their ids.
-fn read_blobs(repo: &Repo, oids: &[String]) -> Result<HashMap<String, Vec<u8>>, String> {
-    let mut out = HashMap::new();
-    if oids.is_empty() {
-        return Ok(out);
-    }
-    let o = exec_ok(repo, &["cat-file", "--batch"], &[], Some(format!("{}\n", oids.join("\n")).into_bytes()))?;
-    let b = &o.stdout;
-    let mut at = 0;
-    while at < b.len() {
-        let Some(nl) = b[at..].iter().position(|c| *c == b'\n') else { break };
-        let head = String::from_utf8_lossy(&b[at..at + nl]).into_owned();
-        let mut f = head.split(' ');
-        let (oid, _kind, size) = (f.next().unwrap_or(""), f.next(), f.next().and_then(|s| s.trim().parse::<usize>().ok()));
-        let Some(size) = size else {
-            at += nl + 1; // "<oid> missing"
-            continue;
-        };
-        let start = at + nl + 1;
-        let Some(content) = b.get(start..start + size) else { break };
-        out.insert(oid.to_string(), content.to_vec());
-        at = start + size + 1;
-    }
-    Ok(out)
 }
 
 /// What a purge would touch.
@@ -636,7 +678,7 @@ pub fn rewrite(repo: &Repo, reds: &[Redaction]) -> Result<Rewritten, String> {
     if !s.commits.iter().any(|c| c.bad(&s.fixed)) {
         return Ok(Rewritten { old_refs: vec![], commits: 0 });
     }
-    let mut new_blob: HashMap<String, String> = HashMap::new();
+    let mut new_blob: HashMap<(Vec<u8>, String), String> = HashMap::new();
     for (key, content) in &s.fixed {
         new_blob.insert(key.clone(), text_of(&exec_ok(repo, &["hash-object", "-w", "--stdin"], &[], Some(content.clone()))?));
     }
@@ -654,18 +696,21 @@ pub fn rewrite(repo: &Repo, reds: &[Redaction]) -> Result<Rewritten, String> {
             }
             let tree = if bad {
                 exec_ok(repo, &["read-tree", &c.sha], &idx_env, None)?;
-                let mut info = String::new();
-                for (path, blob) in &c.notes {
-                    if let Some(new) = new_blob.get(&fix_key(path, blob)) {
-                        info.push_str(&format!("100644 {new}\t{path}\n"));
+                // names go to git as bytes, NUL separated (`-z`): no quoting, no line break, no `"` that starts a name is read as a quoted one (#1483)
+                let mut info: Vec<u8> = vec![];
+                for n in &c.notes {
+                    if let Some(new) = new_blob.get(&fix_key(&n.path, &n.blob)) {
+                        info.extend(format!("{} {new}\t", n.mode).into_bytes());
+                        info.extend(&n.path);
+                        info.push(0);
                     }
                 }
                 if !info.is_empty() {
-                    exec_ok(repo, &["update-index", "--index-info"], &idx_env, Some(info.into_bytes()))?;
+                    exec_ok(repo, &["update-index", "-z", "--index-info"], &idx_env, Some(info))?;
                 }
                 if !c.files.is_empty() {
-                    let list: String = c.files.iter().map(|f| format!("{f}\0")).collect();
-                    exec_ok(repo, &["update-index", "--force-remove", "-z", "--stdin"], &idx_env, Some(list.into_bytes()))?;
+                    let list: Vec<u8> = c.files.iter().flat_map(|f| f.iter().copied().chain(std::iter::once(0))).collect();
+                    exec_ok(repo, &["update-index", "--force-remove", "-z", "--stdin"], &idx_env, Some(list))?;
                 }
                 text_of(&exec_ok(repo, &["write-tree"], &idx_env, None)?)
             } else {
@@ -791,11 +836,25 @@ pub enum Outcome {
     Incomplete { left: usize },
     /// A remote has commits with it, and there is no consent for this run: nothing was changed.
     NeedsConsent(Assessment),
+    /// All that could be done was done (`rest`: what the run found, [`Outcome::Clean`], [`Outcome::Unclear`] or [`Outcome::Purged`]), but some path of the deletions cannot be
+    /// searched (SEC-032: a folder that is no media folder any more, a name this system cannot hold, a key that is none): `paths`, as a person reads them. A deletion with such
+    /// a path stays queued (see [`refused`]) and is never said to be clean (#1483, CHAT-563).
+    Refused { paths: Vec<String>, rest: Box<Outcome> },
 }
 
 /// Purge the history of the deletions: what no remote has is rewritten at once, what a remote has only with consent.
 /// Holds the tree lock for as long as it runs (never during a sync). `Err` leaves the repository as it was.
+/// A path that cannot be used is not forgotten: it is said in the outcome ([`Outcome::Refused`]), after everything else that can be done was done.
 pub fn run(repo: &Repo, opts: &Options, tree: &TreeLock, reds: &[Redaction], consent: &Consent) -> Result<Outcome, String> {
+    let out = run_usable(repo, opts, tree, reds, consent)?;
+    let refused = targets(reds, &MediaFolder::load(&repo.vault), &addons_of(&repo.vault)).refused;
+    if refused.is_empty() || !matches!(out, Outcome::Clean | Outcome::Unclear(_) | Outcome::Purged { .. }) {
+        return Ok(out);
+    }
+    Ok(Outcome::Refused { paths: refused, rest: Box::new(out) })
+}
+
+fn run_usable(repo: &Repo, opts: &Options, tree: &TreeLock, reds: &[Redaction], consent: &Consent) -> Result<Outcome, String> {
     if repo.git_dir.as_ref().is_some_and(|g| !g.join("HEAD").exists()) {
         return Ok(Outcome::Clean); // a local history that was never made holds nothing
     }
@@ -1084,6 +1143,10 @@ fn really_rewritten(repo: &Repo, reds: &[Redaction], before: Option<&str>, their
         return Ok(false);
     }
     let t = targets(reds, &MediaFolder::load(&repo.vault), &addons_of(&repo.vault));
+    // #1483: a marker none of whose paths can be used names nothing that could be looked for: an empty search would find nothing and believe it
+    if t.notes.is_empty() && t.files.is_empty() && !t.refused.is_empty() {
+        return Ok(false);
+    }
     let s = scan(repo, &t, &[theirs.to_string()])?;
     Ok(!s.commits.iter().any(|c| c.bad(&s.fixed)))
 }
@@ -1234,4 +1297,21 @@ pub struct Adopted {
     pub kept: Vec<(PathBuf, PathBuf)>,
     /// Stashes that still hold the deleted text (SYNC-125).
     pub stashes: usize,
+}
+
+#[cfg(test)]
+mod rule_tests {
+    use super::*;
+
+    // spec: CHAT-563
+    #[test]
+    fn chat_563_a_deletion_that_takes_blocks_out_is_refused_whole_when_a_copy_of_its_note_cannot_be_used() {
+        // the break: in `unheld_paths` return nothing for a deletion with `blocks_of` (the search then runs with too few copies and `held_values` sees too little), or return the paths of any deletion
+        let blocks = Redaction { note: "a.md".into(), also: vec!["b.md".into(), "c.md".into()], blocks_of: Some("m-1".into()), ..Default::default() };
+        assert_eq!(unheld_paths(&blocks, |p| p != "c.md"), vec!["c.md"]);
+        assert_eq!(unheld_paths(&blocks, |p| p != "a.md" && p != "c.md"), vec!["a.md", "c.md"]);
+        assert!(unheld_paths(&blocks, |_| true).is_empty());
+        let plain = Redaction { blocks_of: None, ..blocks };
+        assert!(unheld_paths(&plain, |_| false).is_empty(), "a deletion of a message alone is searched by what it can");
+    }
 }
