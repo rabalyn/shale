@@ -38,7 +38,7 @@
       "id": "quote-posts-write",
       "title": "Writing a post that quotes another post",
       "kind": "request",
-      "feature": "The Quote button and the post box with a quoted post (SOC-060)",
+      "feature": "The Quote button and the post box with a quoted post (SOC-054)",
       "catches": [
         "POST /api/v1/statuses with the field quoted_status_id: the field is taken out (GoToSocial would drop it without a word), the post is made, and the answer gets the field quote"
       ],
@@ -69,7 +69,7 @@
       "id": "instance-api-versions",
       "title": "The server says it knows quotes",
       "kind": "answer",
-      "feature": "Shale offers Quote on a Mastodon server only when the server names api_versions.mastodon of 7 or more (SOC-060)",
+      "feature": "Shale makes a real quote on a Mastodon server only when the server names api_versions.mastodon of 7 or more; else it puts the address of the post into the text (SOC-054)",
       "catches": [
         "GET /api/v2/instance: the field api_versions with mastodon 7 is added"
       ],

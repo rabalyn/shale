@@ -12,7 +12,7 @@ have checked an entry, its status is "not checked", and the clip that uses it sh
 
 ## How to fill it in
 
-1. Sign in to Shale with your own Mastodon account (Feeds, then the account dialog, "Add an account", Mastodon).
+1. Sign in to Shale with your own Mastodon account: open Feeds, the "⋯" menu, "Accounts…", then "Add an account" with the network Mastodon. If it is there already, use it as it is.
 2. Work through an entry's steps. Each step says **only reads** (nothing on the server changes) or
    **posts or changes something** (and then says how to undo it and which visibility to use).
 3. Under "Your finding:" write what you saw in plain words, and say if it differs from the expected result.
@@ -21,13 +21,18 @@ have checked an entry, its status is "not checked", and the clip that uses it sh
 5. Hand the file back. Whoever reads it changes the stub if a real server does something else.
 
 Posts you make for these checks: use the visibility **Mentioned people only** (nobody is mentioned, so only you can see
-the post) and delete the post afterwards (its menu on the server's own page). A scheduled post is cancelled with
-"Scheduled posts…", "Cancel post".
+the post) and delete the post afterwards (its menu on the server's own page; Shale cannot delete a post). A scheduled post is
+cancelled in the "⋯" menu of Feeds, "Scheduled posts…", "Cancel post".
+
+**Opening the feed "Notifications" tells your server that everything shown there was read.** So do `notification-ids` first if
+you have unread notifications, and count that small change in for every step that opens this feed.
 
 The entries are in this order: first the ones that only read, then the ones that post or change something.
 The same ids are in `tests/feeds-env/gaps.json`; a test keeps the two in step.
 
 ## Gaps where you only read
+
+(One exception: opening "Notifications" in `quote-notifications` moves the read marker.)
 
 ### `link-cards`
 
@@ -46,15 +51,16 @@ The same ids are in `tests/feeds-env/gaps.json`; a test keeps the two in step.
 
 ### `instance-api-versions`
 
-- **Feature in Shale:** the **Quote** button of a post (and of a quoted post). Shale offers it on a Mastodon server only when the server says it knows quotes.
-- **GoToSocial 0.22.6:** its server description has no such statement (`internal/api/model/instancev2.go`), so Shale would never offer Quote.
+- **Feature in Shale:** the **Quote** button is under every post. Whether Shale makes a real quote or only puts the post's web address into your text depends on what the server says it can do.
+- **GoToSocial 0.22.6:** its server description has no such statement (`internal/api/model/instancev2.go`), so Shale would put the address into the text and say "This server cannot quote posts yet".
 - **What the stub invents:** the statement "quotes are known" in the server description.
 - **Clip:** `feeds-tour`.
 - **Check it yourself:**
   1. **Only reads.** Open Feeds, choose your account, open the feed "Home".
-  2. **Only reads.** Look at the buttons under any post: is there a **Quote** button next to **Reply**?
-  3. **Only reads.** If your server is older than Mastodon 4.5, there is none; write the version down.
-- **Expected result in Shale:** the Quote button is there on a server of version 4.5 or newer, and absent on an older one.
+  2. **Only reads.** Press **Quote** under any post. The box opens; nothing is sent.
+  3. **Only reads.** Look above the text field for the sentence "This server cannot quote posts yet: the web address of the post is added to your text instead."
+  4. **Only reads.** Press **Cancel**.
+- **Expected result in Shale:** no such sentence on a server of version 4.5 or newer; the sentence is there on an older one.
 - **Status:** not checked
 - **Your finding:**
 - **Date and Mastodon version of the server:**
@@ -81,7 +87,7 @@ The same ids are in `tests/feeds-env/gaps.json`; a test keeps the two in step.
 - **What the stub invents:** it renames the "a person you follow posted" notification of a seeded quoting post to the quote kind.
 - **Clip:** `feeds-tour`.
 - **Check it yourself:**
-  1. **Only reads.** Open Feeds, your account, the feed "Notifications".
+  1. **Posts or changes something (only the read marker).** Open Feeds, your account, the feed "Notifications".
   2. **Only reads.** If someone has quoted one of your posts, look for a row with a quotation mark and the words "quoted your post". If nobody has, you need a second account that quotes a post of your first one (that is step 1 of `quote-posts-write` with the second account; it posts something).
 - **Expected result in Shale:** one row per quote, with a mark "“", the name, and the quoting post below.
 - **Status:** not checked
@@ -98,8 +104,8 @@ The same ids are in `tests/feeds-env/gaps.json`; a test keeps the two in step.
 - **Clip:** `feeds-tour`.
 - **Check it yourself:**
   1. **Posts or changes something (only the read marker of your notifications).** Make sure two or more notifications are unread: ask a friend to favourite two of your posts, or use a second account. Undo: not needed; the marker only moves forward, and the web page of the server shows the same notifications as read.
-  2. **Only reads.** Open Feeds, your account, the feed "Notifications": the unread ones have a dot.
-  3. **Posts or changes something (the read marker).** Leave the feed on screen for a few seconds, then press "Check now" or open the feed again: the dots from before are gone, and the tab title shows no count.
+  2. **Posts or changes something (the read marker).** Open Feeds, your account, the feed "Notifications": the unread ones have a dot. Shale tells the server at once that they were read; the dots stay until the list is loaded again.
+  3. **Only reads.** Wait a few seconds, then choose "Reload from the top" in the "⋯" menu: the dots from before are gone.
   4. **Only reads.** Open the server's own web page, Notifications: the same notifications are marked as read there.
 - **Expected result in Shale:** dots before, no dots after, and the server agrees.
 - **Status:** not checked
@@ -113,7 +119,7 @@ The same ids are in `tests/feeds-env/gaps.json`; a test keeps the two in step.
 - **What the stub invents:** it takes the quote field out, lets GoToSocial make the post, remembers the pair and adds the quote part to every later answer for that post.
 - **Clip:** `feeds-tour`.
 - **Check it yourself:**
-  1. **Posts or changes something.** Open Feeds, your account, "Home". Press **Quote** under one of your own posts.
+  1. **Posts or changes something.** Open Feeds, your account, "Home". Press **Quote** under one of your own **public** posts (not one that only mentioned people can see: Mastodon does not let anybody quote those).
   2. **Posts or changes something.** In the box type "Quote check", choose the visibility **Mentioned people only**, press **Send**, then **Post** in the question.
   3. **Only reads.** Open the feed "Your posts": the new post shows the quoted post in a frame.
   4. **Only reads.** Open the post on the server's web page: it shows the quote there too.
@@ -142,15 +148,16 @@ The same ids are in `tests/feeds-env/gaps.json`; a test keeps the two in step.
 
 ## Worth a look: GoToSocial answers, but a real server may do it differently
 
-These are not filled by the stub. If you see something different on your server, write it down under the item.
+These are not filled by the stub. If you see something different on your server, write it down under the item. The mark in brackets
+says whether the check changes something on your account.
 
-- **Limits.** GoToSocial allows 5000 characters, 6 files and 6 poll options; Mastodon usually 500, 4 and 4. Shale reads the limits from the server, so check that the counter in the post box shows your server's own numbers. Your finding:
-- **Newer posts of "Your posts".** GoToSocial describes the "newer than" paging of a person's posts as "newer", of the home feed as "immediately newer". Check that "Check now" in "Your posts" finds each new post once. Your finding:
-- **Scheduled posts.** GoToSocial refuses more than 25 a day and 300 in all, and needs at least 5 minutes. Check "Schedule…" with a time 6 minutes ahead (visibility **Mentioned people only**) and that "Scheduled posts…" lists it with the right time; cancel it with "Cancel post". Your finding:
-- **Replies in Notifications.** Shale calls a mention of a post that is a reply a "reply". Check one reply to your post. Your finding:
-- **Poll ended.** GoToSocial polls last at least 5 minutes; check that a poll of yours that ended shows "'s poll has ended" once. Your finding:
-- **Pictures.** GoToSocial answers a picture upload at once and fills in the address later; check that a post with 2 pictures and descriptions arrives with both descriptions. Your finding:
-- **Boost and favourite counts.** Check that the number on the button changes by one after pressing it, and back after pressing again. Your finding:
+- **Limits** (only reads: open "New post", look, "Cancel")**.** GoToSocial allows 5000 characters, 6 files and 6 poll options; Mastodon usually 500, 4 and 4. Shale reads the limits from the server, so check that the counter in the post box shows your server's own numbers. Your finding:
+- **Newer posts of "Your posts"** (posts: write one or two posts for "mentioned people only", delete them afterwards)**.** GoToSocial describes the "newer than" paging of a person's posts as "newer", of the home feed as "immediately newer". Check that "Check now" in "Your posts" finds each new post once. Your finding:
+- **Scheduled posts** (posts, undone with "Cancel post")**.** GoToSocial refuses more than 25 a day and 300 in all, and needs at least 5 minutes. Check "Schedule…" with a time 6 minutes ahead (visibility **Mentioned people only**) and that "Scheduled posts…" lists it with the right time; cancel it with "Cancel post". Your finding:
+- **Replies in Notifications** (somebody else has to reply; opening the feed moves the read marker)**.** Shale calls a mention of a post that is a reply a "reply". Check one reply to your post. Your finding:
+- **Poll ended** (posts a poll; delete it afterwards)**.** GoToSocial polls last at least 5 minutes; check that a poll of yours that ended shows "'s poll has ended" once. Your finding:
+- **Pictures** (posts two pictures; delete the post afterwards)**.** GoToSocial answers a picture upload at once and fills in the address later; check that a post with 2 pictures and descriptions arrives with both descriptions. Your finding:
+- **Boost and favourite counts** (changes something: use a post of your own, others are notified; press again to undo)**.** Check that the number on the button changes by one after pressing it, and back after pressing again. Your finding:
 
 ## Not filled, and why
 

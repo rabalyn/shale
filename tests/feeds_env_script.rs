@@ -322,12 +322,14 @@ fn dev_180_gaps_json_and_the_report_hold_exactly_the_same_ids_and_every_entry_is
             "**Clip:**",
             "**Check it yourself:**",
             "**Expected result in Shale:**",
-            "**Status:** not checked",
+            "**Status:**",
             "**Your finding:**",
             "**Date and Mastodon version of the server:**",
         ] {
             assert!(body.contains(label), "{id} has no {label}");
         }
+        // the owner changes the status when they have looked (the report says how): both are whole entries
+        assert!(body.contains("**Status:** not checked") || body.contains("**Status:** checked: "), "{id}: the status is \"not checked\" or \"checked: …\"");
         assert!(body.contains("**Only reads.**") || body.contains("**Posts or changes something"), "{id} has no step that says what it does");
         assert!(body.contains("1. "), "{id}: numbered steps");
     }
