@@ -116,6 +116,7 @@ key_overlay shared
 keymap_view feature
 keys shared
 keys_ui shell
+kept_file base
 known_vaults shared
 latex_engine shell
 layout shell

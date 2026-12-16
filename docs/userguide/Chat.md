@@ -151,7 +151,7 @@ told so; set them up in another Matrix client. A QR code is not offered, the pic
 
 Pictures load when they come into view. A file shows its name and size; **Download** fetches it
 (decrypted), then **Save to…** copies it to a place you choose. Files of 25 MB or more say "Large
-file" first. Decrypted files stay in memory (a bounded cache; nothing decrypted is written to disk by Shale) until you save one. Formatted messages keep bold, italic, code and code blocks.
+file" first. Decrypted files stay in memory (a bounded cache; nothing decrypted is written to disk by Shale, except the file of a message that could not be delivered, see below) until you save one. Formatted messages keep bold, italic, code and code blocks.
 
 Try it without an account: `shale --screenshot out.png --view chat` shows made-up rooms.
 
@@ -218,11 +218,14 @@ that you know who can read it.
   (the account is not connected, or the room is not encrypted any more) is not lost: it goes back into the box with the reason.
 - **A message that could not leave when Shale closed**: when Shale ends (a shutdown, a logout, an error, or a close after
   **Send now**), messages that were waiting are sent at once. If the chat program does not confirm that it stored a message
-  in time, Shale keeps it in an **encrypted file** in its data folder (the key is in your system keyring; nothing is
-  readable in the file) and puts it back into its box at the next start, with a notice that names the room. It is **never
-  sent by itself**. If the notice says it **may have been sent**, look in the room first. Files that went with it are not
-  kept: add them again. If the keyring gives no key at the start, the file is left as it is and Shale tells you once; it tries again when you send a message. If the key is really gone, or the file is damaged, you are told, and the file is kept aside. Only
-  messages you sent are kept, never what you merely typed. Signing out or removing the account deletes them.
+  in time, Shale keeps it in a file in its data folder and puts it back into its box at the next start, with a notice that
+  names the room. It is **never sent by itself**. If the notice says it **may have been sent**, look in the room first.
+  Files that went with it are not kept: add them again. Only messages you sent are kept, never what you merely typed.
+  **The file is not encrypted.** A message that could not be delivered lies readable on this computer until it is
+  delivered or you delete it, also one for an encrypted room, and whoever can read your files or your backups can read it.
+  Only your own account can open the file by the system's rules, and it is deleted as soon as no message is left in it.
+  Signing out or removing the account deletes that account's messages from it. If the file is damaged you are told and it
+  is kept aside; a file of a newer Shale is left as it is.
 - **Sending, failing, retrying**: once the hold is over the message shows in the timeline at once, as yours, with
   "Sending…". When the server has it, it is a normal message (no second copy). If the connection is down it says "Waiting for
   the connection…" and goes out by itself when it is back; a message still waiting when you quit goes out the next time the

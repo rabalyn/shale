@@ -153,7 +153,7 @@ pub struct ChatState {
     pub(crate) receipts: super::receipts::Receipts,
     /// messages given to a source that has not yet said they are in its stored send queue (CHAT-509)
     pub(crate) in_flight: usize,
-    /// the messages that could not leave when the session ended, kept in an encrypted file (CHAT-565)
+    /// the messages that could not leave when the session ended, kept in a plain owner-only file (CHAT-565)
     pub(crate) undelivered: super::undelivered::Undelivered,
     /// the moment (of `scheduler::now`) by which the window has to be gone after "Send now" was answered: the one time budget of the leaving (CHAT-509)
     pub(crate) leave_by: Option<std::time::Instant>,
@@ -349,7 +349,7 @@ impl ChatState {
                 self.messages.push(format!("{n} held {} for {} {} discarded.", if n == 1 { "message" } else { "messages" }, gone.entry.user_id, if n == 1 { "was" } else { "were" }));
             }
         }
-        // the last account is gone: the chat data is cleared, and the file of messages that could not leave and its key go with it (CHAT-565)
+        // the last account is gone: the chat data is cleared, and the file of messages that could not leave goes with it (CHAT-565)
         if entries.is_empty() && !self.accounts.is_empty() {
             self.undelivered.clear_all();
         }
@@ -387,8 +387,6 @@ impl ChatState {
         let held =
             super::composer::hold::Held { chat: chat.clone(), message, text: taken.text, edit: taken.edit, reply: taken.reply, thread: b.thread.clone(), encrypted: encryption == Encryption::Encrypted, due: self.clock + f64::from(seconds) };
         self.hold.push(held);
-        // (the key of the file for the end is asked for now, on a worker thread, CHAT-565)
-        self.note_held();
         if seconds == 0 {
             self.tick_hold();
         }

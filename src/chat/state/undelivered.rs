@@ -41,8 +41,7 @@ impl ChatState {
     }
 
     /// Write the file of the end, **before** the held messages are handed over: every held message and every one handed over and not confirmed, each marked
-    /// "may have been sent" (a forced end can come at any moment). With no key nothing is written in plain: the messages are tried as before, and stderr says
-    /// that they could not be kept (never their text). Writes once, small, and waits for nothing.
+    /// "may have been sent" (a forced end can come at any moment). A write that fails is told on stderr (never the text); the messages are handed over all the same. Writes once, small, and waits for nothing.
     pub fn keep_undelivered(&mut self) {
         if !self.undelivered.is_kept() {
             return;
@@ -62,7 +61,7 @@ impl ChatState {
 
     /// The change of what is kept (a confirmation, a refusal, an account that is gone) goes to the file, when the end wrote it or a file is there.
     pub(super) fn flush_undelivered(&mut self) {
-        if !self.undelivered.dirty || !self.undelivered.is_kept() || !self.undelivered.has_file() || self.undelivered.blocked() {
+        if !self.undelivered.dirty || !self.undelivered.is_kept() || !self.undelivered.has_file() {
             return;
         }
         let list = self.undelivered_list(false, false);
@@ -78,7 +77,7 @@ impl ChatState {
             return;
         }
         self.restore_undelivered();
-        if !self.undelivered.has_file() || self.undelivered.blocked() {
+        if !self.undelivered.has_file() {
             return;
         }
         let list = self.undelivered_list(false, true);
@@ -89,22 +88,13 @@ impl ChatState {
         }
     }
 
-    /// A message was held: the key of the file is asked for now, on a worker thread (CHAT-565).
-    pub(super) fn note_held(&mut self) {
-        self.undelivered.want_key();
-    }
-
-    /// Take in the key and the file of the last run, put the messages back into their boxes and say so (CHAT-565). Never sends one.
+    /// Take in the file of the last run, put the messages back into their boxes and say so (CHAT-565). Never sends one.
     pub(super) fn restore_undelivered(&mut self) {
-        self.undelivered.pump();
-        match self.undelivered.take_loaded() {
-            Some(Ok(list)) => self.undelivered.restored.extend(list.into_iter().map(|entry| Restored { entry, placed_at: None, told: false })),
-            Some(Err(why)) => self.messages.push(format!("A message that was waiting to be sent when Shale closed could not be restored: {why}")),
-            None => {}
+        let (loaded, problem) = self.undelivered.take_loaded();
+        if let Some(list) = loaded {
+            self.undelivered.restored.extend(list.into_iter().map(|entry| Restored { entry, placed_at: None, told: false }));
         }
-        if self.undelivered.take_waiting_notice() {
-            self.messages.push("A message that did not leave when Shale closed is still kept, but the system keyring gave no key to read it. Shale asks again when you send a message.".into());
-        }
+        self.messages.extend(problem);
         let clock = self.clock;
         let mut list = std::mem::take(&mut self.undelivered.restored);
         for r in &mut list {

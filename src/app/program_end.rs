@@ -31,7 +31,7 @@ pub(crate) enum Leave {
 const SESSION_TREE_WAIT: Duration = Duration::from_secs(2);
 
 /// What the end of a session does with the chat messages that are held (CHAT-509, CHAT-565; owner, 2026-12-16): they are sent now, as "Send now" of the
-/// question of a close, and the ones the client did not confirm in time are kept in the encrypted file (CHAT-565). To discard them instead (the owner may
+/// question of a close, and the ones the client did not confirm in time are kept in the plain owner-only file (CHAT-565). To discard them instead (the owner may
 /// change this), this is [`QuitAnswer::Discard`]: `answer_quit` takes either, and the file is written only for "Send now", so nothing else changes.
 const SESSION_END_HOLD: QuitAnswer = QuitAnswer::SendNow;
 

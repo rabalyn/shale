@@ -23,7 +23,7 @@ on disk. Back to [[Start here]].
   vault and never thinned). When the notes link pictures, PDFs, sounds or videos from outside the vault
   ([[Sounds and videos]]), **Outside media linked by this vault** shows how many such files there are
   (each once) and their size, and in red how many are not found or not set up on this computer; the
-  files are not in the vault and not synced. **Chat messages that could not be sent** is the encrypted file of messages that Shale could not hand over when it closed (see [[Chat]]): it is there only while such messages wait for you, and it holds nothing readable without the key in your system keyring. With the Matrix add-on installed ([[Chat]]), each Matrix account has
+  files are not in the vault and not synced. **Chat messages that could not be sent** is the file of messages that Shale could not hand over when it closed (see [[Chat]]): it is there only while such messages wait for you, and it is **not encrypted**: it is readable on this computer by whoever can read your files or backups. With the Matrix add-on installed ([[Chat]]), each Matrix account has
   a line **Matrix store of @you:server**: its encrypted local store (room state, the cache of events, the
   end-to-end keys and the cache of pictures and files). If the vault holds saved chats, **Chat archive: notes
   and the files they link** shows how much the notes of the chat archive and the files in `z_media/` that they
