@@ -25,6 +25,7 @@ fn manifest_hash() -> String {
 pub fn hello() -> Hello {
     let mut features: Vec<&str> = feature::V1_2.to_vec();
     features.push(feature::ACCOUNT_SCHEMA);
+    features.push(feature::CHAT_STORED);
     hello::hello(crate::ID, env!("CARGO_PKG_VERSION"), &manifest_hash(), &V1_2, &features)
 }
 

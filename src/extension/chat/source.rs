@@ -298,7 +298,7 @@ impl ProtocolChatSource {
 
     fn send_policy(&mut self, policy: SendPolicy) {
         // (the settings are no message: no outcome comes back, so they carry no number)
-        let params = ChatCommandParams { account: self.account().to_string(), command: policy_cmd(policy), connection: None };
+        let params = ChatCommandParams { account: self.account().to_string(), command: policy_cmd(policy), connection: None, send_id: None };
         self.call(CHAT_COMMAND, &params, What::Quiet);
     }
 
@@ -511,7 +511,7 @@ impl ProtocolChatSource {
             move || {
                 let sent = crate::jobs::catch_job(crate::job_failure::Job::ChatFiles, || {
                     spool.put(&bytes).map_err(|e| format!("The file could not be prepared: {e}")).and_then(|blob| {
-                        let params = ChatCommandParams { account, command: send_file_cmd(&room, &name, &mime, blob.clone()), connection: Some(connection) };
+                        let params = ChatCommandParams { account, command: send_file_cmd(&room, &name, &mime, blob.clone()), connection: Some(connection), send_id: None };
                         match params.validate() {
                             Ok(()) => Ok((blob, serde_json::to_value(&params).map_err(|e| e.to_string())?)),
                             Err(e) => {
@@ -648,7 +648,7 @@ impl ChatSource for ProtocolChatSource {
             other => {
                 if let Some(command) = chat_cmd(other) {
                     let connection = Some(self.connection);
-                    self.call(CHAT_COMMAND, &ChatCommandParams { account, command, connection }, What::Command(cmd.clone(), self.connection));
+                    self.call(CHAT_COMMAND, &ChatCommandParams { account, command, connection, send_id: None }, What::Command(cmd.clone(), self.connection));
                 }
             }
         }

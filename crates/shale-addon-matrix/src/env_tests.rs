@@ -784,7 +784,7 @@ impl Signed {
     }
 
     fn chat(&self, account: &str, command: crate::model::ChatCommand) {
-        self.window.handle.send(Command::Chat { account: account.to_string(), command, connection: None });
+        self.window.handle.send(Command::Chat { account: account.to_string(), command, tag: crate::model::Tag::default() });
     }
 }
 

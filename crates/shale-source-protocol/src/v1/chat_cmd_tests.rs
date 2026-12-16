@@ -55,7 +55,7 @@ fn ext_165_every_command_is_one_typed_request_that_round_trips_under_its_name() 
         let v = serde_json::to_value(&cmd).unwrap();
         assert_eq!(v["command"], json!(name), "{v}");
         round_trip(&cmd);
-        let params = ChatCommandParams { account: "acct".into(), command: cmd, connection: None };
+        let params = ChatCommandParams { account: "acct".into(), command: cmd, connection: None, send_id: None };
         round_trip(&params);
         params.validate().unwrap_or_else(|e| panic!("{name}: {e}"));
     }
@@ -67,7 +67,7 @@ fn ext_165_every_command_is_one_typed_request_that_round_trips_under_its_name() 
 #[test]
 fn ext_165_chat_has_its_own_request_names_and_never_uses_invoke() {
     assert_eq!(CHAT_COMMAND, "chat/command");
-    assert_eq!(CHAT_METHODS, ["chat/open", "chat/close", "chat/paginate", "chat/command", "chat/trust", "chat/fetch_media", "chat/archive_file", "chat/archive_refresh", "chat/archive_catch_up"]);
+    assert_eq!(CHAT_METHODS, ["chat/open", "chat/close", "chat/paginate", "chat/command", "chat/trust", "chat/fetch_media", "chat/archive_file", "chat/archive_refresh", "chat/archive_catch_up", "chat/stored"]);
     for m in CHAT_METHODS.iter().chain(&[CHAT_ROOMS, CHAT_UPDATE, ACCOUNT_OPEN, ACCOUNT_CLOSE, ACCOUNT_SESSION, NET_ALLOW]) {
         assert_ne!(*m, methods::INVOKE);
         assert!(!methods::ALL.contains(m), "{m} is a method of 1.2 and not of the frozen list of 1.0");
@@ -85,7 +85,7 @@ fn ext_165_chat_has_its_own_request_names_and_never_uses_invoke() {
 fn ext_165_a_command_this_version_does_not_know_is_other_and_is_refused() {
     let c: ChatCmd = serde_json::from_value(json!({"command": "poll_create", "room": "!r:x"})).unwrap();
     assert_eq!(c, ChatCmd::Other);
-    assert!(ChatCommandParams { account: "a".into(), command: c, connection: None }.validate().is_err());
+    assert!(ChatCommandParams { account: "a".into(), command: c, connection: None, send_id: None }.validate().is_err());
     let kind: ChatChangeKind = serde_json::from_value(json!("hologram")).unwrap();
     let bad_kind = ChatCmd::RetryChange { timeline: room_tl(), item: "$e".into(), kind };
     assert!(bad_kind.validate().is_err(), "a change this version does not know is not retried");
@@ -101,7 +101,7 @@ fn ext_165_a_command_is_checked_for_ids_and_sizes_and_never_prints_the_text() {
     assert!(ChatCmd::Send { room: "!r:x".into(), message: long }.validate().is_err());
     assert!(ChatCmd::Send { room: String::new(), message: msg("hi") }.validate().is_err());
     assert!(ChatCmd::Reply { timeline: ChatTimeline::room(""), to: "$e".into(), message: msg("hi") }.validate().is_err());
-    assert!(ChatCommandParams { account: String::new(), command: ChatCmd::UploadLimit, connection: None }.validate().is_err());
+    assert!(ChatCommandParams { account: String::new(), command: ChatCmd::UploadLimit, connection: None, send_id: None }.validate().is_err());
     let mut file = ChatFileOut { name: "photo.png".into(), mime: "image/png".into(), blob: blob() };
     file.blob.path = "../escape".into();
     assert!(ChatCmd::SendFile { room: "!r:x".into(), file }.validate().is_err(), "an upload is a plain path in the spool");
@@ -135,14 +135,14 @@ fn ext_165_the_answers_are_notices_that_round_trip_and_an_unknown_one_is_other()
     ];
     for n in notices {
         round_trip(&n);
-        let wrapped = ChatNotification { account: "acct".into(), notice: n, connection: None };
+        let wrapped = ChatNotification { account: "acct".into(), notice: n, connection: None, send_id: None };
         round_trip(&wrapped);
         wrapped.validate().unwrap();
     }
-    let queued = serde_json::to_value(ChatNotification { account: "a".into(), notice: ChatNotice::Queued { room: "!r:x".into() }, connection: None }).unwrap();
+    let queued = serde_json::to_value(ChatNotification { account: "a".into(), notice: ChatNotice::Queued { room: "!r:x".into() }, connection: None, send_id: None }).unwrap();
     assert_eq!(queued, json!({"account": "a", "notice": {"notice": "queued", "room": "!r:x"}}));
     assert_eq!(serde_json::from_value::<ChatNotice>(json!({"notice": "poll_started", "x": 1})).unwrap(), ChatNotice::Other);
-    assert!(ChatNotification { account: "a".into(), notice: ChatNotice::Error { message: "x".repeat(5000) }, connection: None }.validate().is_err());
+    assert!(ChatNotification { account: "a".into(), notice: ChatNotice::Error { message: "x".repeat(5000) }, connection: None, send_id: None }.validate().is_err());
     assert!(ChatNotice::NotSent { room: "!r:x".into(), message: msg("hi"), why: "x".repeat(5000) }.validate().is_err());
 }
 
@@ -312,4 +312,58 @@ fn ext_169_the_archive_requests_and_their_answers_round_trip_and_are_checked() {
     let touched = ChatNotice::ArchiveTouched { room: "!r:x".into(), events: vec!["$a".into()] };
     touched.validate().unwrap();
     assert!(ChatNotice::ArchiveTouched { room: "!r:x".into(), events: vec![String::new()] }.validate().is_err());
+}
+
+const GOOD_ID: &str = "0123456789abcdef0123456789abcdef";
+
+// spec: EXT-340
+#[test]
+fn ext_340_the_send_id_is_optional_on_the_wire_comes_back_and_is_32_lower_case_hex_digits() {
+    // to fail: take `skip_serializing_if` or `default` off a `send_id` field, or let `check_send_id` accept any text
+    let cmd = json!({"account": "a", "command": {"command": "upload_limit"}});
+    let read: ChatCommandParams = serde_json::from_value(cmd.clone()).unwrap();
+    assert_eq!(read.send_id, None, "an older host sends none");
+    assert_eq!(serde_json::to_value(&read).unwrap(), cmd, "none is not written");
+    let with = ChatCommandParams { send_id: Some(GOOD_ID.into()), ..read };
+    assert_eq!(serde_json::to_value(&with).unwrap()["send_id"], json!(GOOD_ID));
+    round_trip(&with);
+    with.validate().unwrap();
+    let note = json!({"account": "a", "notice": {"notice": "queued", "room": "!r:x"}});
+    let read: ChatNotification = serde_json::from_value(note.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&read).unwrap(), note, "an add-on that does not know the field sends none");
+    let with = ChatNotification { send_id: Some(GOOD_ID.into()), ..read };
+    round_trip(&with);
+    with.validate().unwrap();
+    let bad_ids = [String::new(), "abc".into(), GOOD_ID.to_uppercase(), format!("{GOOD_ID}0"), GOOD_ID.replace('0', "g"), "é".repeat(16)];
+    for bad in bad_ids {
+        assert!(check_send_id("x", &bad).is_err(), "{bad:?}");
+        assert!(ChatCommandParams { send_id: Some(bad.clone()), ..with_command() }.validate().is_err());
+        assert!(ChatNotification { account: "a".into(), notice: ChatNotice::Queued { room: "!r:x".into() }, connection: None, send_id: Some(bad) }.validate().is_err());
+    }
+}
+
+fn with_command() -> ChatCommandParams {
+    ChatCommandParams { account: "a".into(), command: ChatCmd::UploadLimit, connection: None, send_id: None }
+}
+
+// spec: EXT-340
+#[test]
+fn ext_340_chat_stored_checks_the_count_and_the_form_of_every_id_in_both_directions() {
+    // to fail: take the `check_len` out of `check_send_ids`, or the `forget` line out of `ChatStored::validate`
+    let ids = |n: usize| (0..n).map(|i| format!("{i:032x}")).collect::<Vec<_>>();
+    let ok = ChatStored { account: "a".into(), ask: ids(MAX_SEND_IDS), forget: ids(MAX_SEND_IDS) };
+    ok.validate().unwrap();
+    round_trip(&ok);
+    assert!(ChatStored { ask: ids(MAX_SEND_IDS + 1), ..ok.clone() }.validate().is_err());
+    assert!(ChatStored { forget: ids(MAX_SEND_IDS + 1), ..ok.clone() }.validate().is_err());
+    assert!(ChatStored { forget: vec!["no".into()], ..ok.clone() }.validate().is_err());
+    assert!(ChatStored { account: String::new(), ..ok }.validate().is_err());
+    let none: ChatStored = serde_json::from_value(json!({"account": "a"})).unwrap();
+    none.validate().unwrap();
+    ChatStoredAnswer { stored: ids(MAX_SEND_IDS) }.validate().unwrap();
+    assert!(ChatStoredAnswer { stored: ids(MAX_SEND_IDS + 1) }.validate().is_err());
+    assert!(ChatStoredAnswer { stored: vec![format!("{GOOD_ID}0")] }.validate().is_err());
+    assert_eq!(CHAT_STORED, "chat/stored");
+    assert_eq!(feature::CHAT_STORED, "chat-stored");
+    assert!(!feature::V1_2.contains(&feature::CHAT_STORED), "a feature of its own, no minor of its own");
 }

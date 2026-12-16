@@ -416,7 +416,7 @@ fn chat_156_the_restore_of_an_accounts_client_is_one_at_a_time_and_a_second_ask_
 fn chat_156_a_command_for_a_chat_that_is_not_running_is_answered_with_an_error() {
     let dir = TestDir::new("matrix-chat-not-running");
     let (hub, seen) = restarted_hub(&dir, &Browser::new(Browse::Nothing), Arc::new(Handover::new(Box::new(|_, _, _| {}))));
-    current_thread().block_on(hub.chat_command("nobody", crate::model::ChatCommand::Typing { room: "!r:x".into(), on: true }, None));
+    current_thread().block_on(hub.chat_command("nobody", crate::model::ChatCommand::Typing { room: "!r:x".into(), on: true }, crate::model::Tag::default()));
     assert_eq!(seen.try_recv().unwrap(), Event::Chat { account: "nobody".into(), update: Box::new(crate::model::ChatUpdate::Error("This account's chat is not running.".into())) });
 }
 
@@ -429,11 +429,11 @@ fn ext_165_a_command_that_waits_for_the_start_keeps_the_number_it_came_with() {
     hub.chats.lock().unwrap().insert("acct".into(), crate::chat_rt::Slot::Starting(Vec::new()));
     let send = |room: &str| crate::model::ChatCommand::Send { room: room.into(), message: crate::model::Outgoing { body: "hi".into(), html: None } };
     let rt = current_thread();
-    rt.block_on(hub.chat_command("acct", send("!a:x"), Some(3)));
-    rt.block_on(hub.chat_command("acct", send("!b:x"), None));
+    rt.block_on(hub.chat_command("acct", send("!a:x"), crate::model::Tag { connection: Some(3), send_id: Some("0123456789abcdef0123456789abcdef".into()) }));
+    rt.block_on(hub.chat_command("acct", send("!b:x"), crate::model::Tag::default()));
     let chats = hub.chats.lock().unwrap();
     let Some(crate::chat_rt::Slot::Starting(waiting)) = chats.get("acct") else { panic!("still starting") };
-    assert_eq!(waiting.iter().map(|(c, n)| (matches!(c, crate::model::ChatCommand::Send { room, .. } if room == "!a:x"), *n)).collect::<Vec<_>>(), [(true, Some(3)), (false, None)]);
+    assert_eq!(waiting.iter().map(|(c, t)| (matches!(c, crate::model::ChatCommand::Send { room, .. } if room == "!a:x"), t.connection, t.send_id.is_some())).collect::<Vec<_>>(), [(true, Some(3), true), (false, None, false)]);
 }
 
 // spec: CHAT-156, CHAT-226, CHAT-227

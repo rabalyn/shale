@@ -7,7 +7,7 @@
 
 use crate::accounts::{self, Layout};
 use crate::browser::Browser;
-use crate::model::{ChatCommand, ChatUpdate, MediaKey, RoomDiff, RoomSummary, TimelineDiff, TimelineId};
+use crate::model::{ChatCommand, ChatUpdate, MediaKey, RoomDiff, RoomSummary, Tag, TimelineDiff, TimelineId};
 use crate::net::{BoxFuture, Grants, Network, Redirect, Resolver, Route, SystemResolver};
 use crate::server::{request_async, Outbox};
 use crate::sessions::{Handover, Session, Sessions};
@@ -206,6 +206,8 @@ struct Waiters {
     media: HashMap<(String, String), Vec<Sender<FileAnswer>>>,
     archive_file: HashMap<(String, String), Vec<Sender<FileAnswer>>>,
     events: HashMap<(String, String), Vec<Sender<EventsAnswer>>>,
+    /// who waits for the answer of `chat/stored`, by account (EXT-340)
+    stored: HashMap<String, Vec<Sender<Vec<String>>>>,
     /// The one question about the versions of a server that is under way (the `versions` action, EXT-182).
     versions: Option<Sender<Result<Vec<String>, String>>>,
 }
@@ -326,14 +328,14 @@ impl Service {
     fn on_event(&self, event: Event) {
         match event {
             Event::Chat { account, update } => self.on_update(&account, *update),
-            Event::SessionEnded { account, message } => self.out.notify(CHAT_UPDATE, ChatNotification { account: self.host(&account), notice: ChatNotice::Account { info: ended(&message) }, connection: None }),
+            Event::SessionEnded { account, message } => self.out.notify(CHAT_UPDATE, ChatNotification { account: self.host(&account), notice: ChatNotice::Account { info: ended(&message) }, connection: None, send_id: None }),
             Event::SignedIn { account, restored: false } => self.flow_done(Ok(account_json(&account))),
             Event::Failed { command: AccountCommand::SignIn, message } => self.flow_done(Err(message)),
             Event::ServerVersions { versions, .. } => self.versions_done(Ok(versions)),
             Event::Failed { command: AccountCommand::ServerVersions, message } => self.versions_done(Err(message)),
             Event::SignInProgress { .. } | Event::SignedIn { .. } => {}
-            Event::Failed { command, message } => self.out.notify(CHAT_UPDATE, ChatNotification { account: "none".to_string(), notice: ChatNotice::Error { message: format!("{command}: {message}") }, connection: None }),
-            Event::RestoreFailed { account, message } => self.out.notify(CHAT_UPDATE, ChatNotification { account: self.host(&account.id), notice: ChatNotice::Error { message }, connection: None }),
+            Event::Failed { command, message } => self.out.notify(CHAT_UPDATE, ChatNotification { account: "none".to_string(), notice: ChatNotice::Error { message: format!("{command}: {message}") }, connection: None, send_id: None }),
+            Event::RestoreFailed { account, message } => self.out.notify(CHAT_UPDATE, ChatNotification { account: self.host(&account.id), notice: ChatNotice::Error { message }, connection: None, send_id: None }),
             Event::Accounts(_) | Event::WhoAmI { .. } | Event::SignedOut { .. } | Event::Forgotten { .. } | Event::MediaCacheCleared { .. } => {}
         }
     }
@@ -368,22 +370,23 @@ impl Service {
             ChatUpdate::Media { key, result } => deliver(&mut lock(&self.waiters).media, (local.to_string(), key.0), result),
             ChatUpdate::ArchiveFile { key, result } => deliver(&mut lock(&self.waiters).archive_file, (local.to_string(), key.0), result),
             ChatUpdate::ArchiveEvents { room, events, failed } => deliver(&mut lock(&self.waiters).events, (local.to_string(), room), (events, failed)),
+            ChatUpdate::Stored { ids } => deliver(&mut lock(&self.waiters).stored, local.to_string(), ids),
             // the client was built again: the host's open timelines are asked for again, as the window would (CHAT-516)
             ChatUpdate::Restarted => {
                 let open: Vec<TimelineId> = lock(&self.open).iter().filter(|(a, _)| a == local).map(|(_, t)| t.clone()).collect();
                 for id in open {
-                    self.send(Command::Chat { account: local.to_string(), command: open_command(&id), connection: None });
+                    self.send(Command::Chat { account: local.to_string(), command: open_command(&id), tag: Tag::default() });
                 }
             }
             // what became of a command of the host: the number it came with goes back on the notice, unchanged (#1532)
-            ChatUpdate::Outcome { connection, update } => {
+            ChatUpdate::Outcome { tag, update } => {
                 if let Some(notice) = wire::notice_of(&update) {
-                    self.out.notify(CHAT_UPDATE, ChatNotification { account, notice, connection: Some(connection) });
+                    self.out.notify(CHAT_UPDATE, ChatNotification { account, notice, connection: tag.connection, send_id: tag.send_id });
                 }
             }
             other => {
                 if let Some(notice) = wire::notice_of(&other) {
-                    self.out.notify(CHAT_UPDATE, ChatNotification { account, notice, connection: None });
+                    self.out.notify(CHAT_UPDATE, ChatNotification { account, notice, connection: None, send_id: None });
                 }
             }
         }
@@ -408,7 +411,7 @@ impl Service {
         }
         drop(told);
         for message in words {
-            self.out.notify(CHAT_UPDATE, ChatNotification { account: account.to_string(), notice: ChatNotice::Error { message }, connection: None });
+            self.out.notify(CHAT_UPDATE, ChatNotification { account: account.to_string(), notice: ChatNotice::Error { message }, connection: None, send_id: None });
         }
     }
 
@@ -442,10 +445,11 @@ impl Service {
             };
             if let Err(message) = outcome {
                 // a position the builder does not hold: the host's copy cannot be trusted, so it is asked for again from the start
-                self.out.notify(CHAT_UPDATE, ChatNotification { account: account.to_string(), notice: ChatNotice::Error { message: format!("A timeline went out of step ({message}); it is opened again.") }, connection: None });
+                self.out
+                    .notify(CHAT_UPDATE, ChatNotification { account: account.to_string(), notice: ChatNotice::Error { message: format!("A timeline went out of step ({message}); it is opened again.") }, connection: None, send_id: None });
                 builders.remove(&(local.to_string(), id.clone()));
                 drop(builders);
-                self.send(Command::Chat { account: local.to_string(), command: open_command(&id), connection: None });
+                self.send(Command::Chat { account: local.to_string(), command: open_command(&id), tag: Tag::default() });
                 return;
             }
         }
@@ -455,7 +459,7 @@ impl Service {
         let changes = builder.finish();
         match check_timeline_changes(&changes) {
             Ok(()) => self.out.notify(methods::CHANGES, changes),
-            Err(e) => self.out.notify(CHAT_UPDATE, ChatNotification { account: account.to_string(), notice: ChatNotice::Error { message: format!("A timeline batch was not sent: {e}") }, connection: None }),
+            Err(e) => self.out.notify(CHAT_UPDATE, ChatNotification { account: account.to_string(), notice: ChatNotice::Error { message: format!("A timeline batch was not sent: {e}") }, connection: None, send_id: None }),
         }
     }
 
@@ -475,6 +479,7 @@ impl Service {
             CHAT_ARCHIVE_FILE => self.fetch(p, true),
             CHAT_ARCHIVE_REFRESH => self.archive(p, false),
             CHAT_ARCHIVE_CATCH_UP => self.archive(p, true),
+            CHAT_STORED => self.stored(p),
             methods::INVOKE => self.invoke(p),
             methods::USAGE => self.usage(),
             methods::USAGE_CLEAR => self.usage_clear(p),
@@ -517,7 +522,7 @@ impl Service {
         lock(&self.open).insert((local.clone(), id.clone()));
         // a fresh builder: the first batch is a reset
         lock(&self.builders).remove(&(local.clone(), id.clone()));
-        self.send(Command::Chat { account: local, command: open_command(&id), connection: None });
+        self.send(Command::Chat { account: local, command: open_command(&id), tag: Tag::default() });
         serde_json::to_value(ChatTimelineState { collection: open.timeline.collection_id(), pagination: ChatPagination::Idle }).map_err(internal)
     }
 
@@ -526,13 +531,13 @@ impl Service {
         let (local, id) = (self.local(&close.account), wire::timeline_from_proto(&close.timeline));
         lock(&self.open).remove(&(local.clone(), id.clone()));
         lock(&self.builders).remove(&(local.clone(), id.clone()));
-        self.send(Command::Chat { account: local, command: ChatCommand::CloseTimeline(id), connection: None });
+        self.send(Command::Chat { account: local, command: ChatCommand::CloseTimeline(id), tag: Tag::default() });
         Self::ack()
     }
 
     fn chat_paginate(&self, p: &Value) -> Result<Value, RpcError> {
         let page: ChatPaginate = params(p)?;
-        self.send(Command::Chat { account: self.local(&page.account), command: ChatCommand::Paginate(wire::timeline_from_proto(&page.timeline)), connection: None });
+        self.send(Command::Chat { account: self.local(&page.account), command: ChatCommand::Paginate(wire::timeline_from_proto(&page.timeline)), tag: Tag::default() });
         // the pagination state is part of the answer (EXT-164): the page is being loaded; where it ends (more to ask, or the start of the room) the helper tells by a notice
         serde_json::to_value(ChatTimelineState { collection: page.timeline.collection_id(), pagination: ChatPagination::Loading }).map_err(internal)
     }
@@ -545,14 +550,14 @@ impl Service {
             return Self::ack();
         }
         let command = wire::command_from_proto(&c.command, &|blob| self.read_blob(blob)).map_err(invalid)?;
-        self.send(Command::Chat { account: local, command, connection: c.connection });
+        self.send(Command::Chat { account: local, command, tag: Tag { connection: c.connection, send_id: c.send_id.clone() } });
         Self::ack()
     }
 
     fn chat_trust(&self, p: &Value) -> Result<Value, RpcError> {
         let t: ChatTrustParams = params(p)?;
         let command = ChatCommand::Trust(wire::trust_cmd_from_proto(&t.command).map_err(invalid)?);
-        self.send(Command::Chat { account: self.local(&t.account), command, connection: None });
+        self.send(Command::Chat { account: self.local(&t.account), command, tag: Tag::default() });
         Self::ack()
     }
 
@@ -567,7 +572,7 @@ impl Service {
             map.entry((local.clone(), ask.key.clone())).or_default().push(tx);
         }
         let command = if archive { ChatCommand::ArchiveFile(key, ask.max) } else { ChatCommand::FetchMedia(key) };
-        self.send(Command::Chat { account: local, command, connection: None });
+        self.send(Command::Chat { account: local, command, tag: Tag::default() });
         let bytes = rx.recv_timeout(ANSWER_WAIT).map_err(|_| internal("the file did not come in time"))?.map_err(internal)?;
         if bytes.len() as u64 > ask.max {
             return Err(internal("the file is bigger than the most the host asked for"));
@@ -588,9 +593,24 @@ impl Service {
         let local = self.local(&account);
         let (tx, rx) = channel();
         lock(&self.waiters).events.entry((local.clone(), room.clone())).or_default().push(tx);
-        self.send(Command::Chat { account: local, command, connection: None });
+        self.send(Command::Chat { account: local, command, tag: Tag::default() });
         let (events, failed) = rx.recv_timeout(ANSWER_WAIT).map_err(|_| internal("the archive's events did not come in time"))?;
         let answer = ChatArchiveEvents { room, events: events.iter().map(wire::event_to_proto).collect(), failed };
+        answer.validate().map_err(internal)?;
+        serde_json::to_value(answer).map_err(internal)
+    }
+
+    /// `chat/stored` (EXT-340, #1545): which of the asked IDs the account's own store knows, and the IDs the host has settled are dropped. Reads the local store only, so it
+    /// needs neither the server nor an up-to-date room; the chat of the account has to be running (else the answer is an error, which the host reads as "not known").
+    fn stored(&self, p: &Value) -> Result<Value, RpcError> {
+        let ask: ChatStored = params(p)?;
+        let local = self.local(&ask.account);
+        let (tx, rx) = channel();
+        lock(&self.waiters).stored.entry(local.clone()).or_default().push(tx);
+        self.send(Command::Chat { account: local, command: ChatCommand::Stored { ask: ask.ask.clone(), forget: ask.forget }, tag: Tag::default() });
+        let known = rx.recv_timeout(ANSWER_WAIT).map_err(|_| internal("the store did not answer in time"))?;
+        // only what was asked can be answered
+        let answer = ChatStoredAnswer { stored: known.into_iter().filter(|i| ask.ask.contains(i)).collect() };
         answer.validate().map_err(internal)?;
         serde_json::to_value(answer).map_err(internal)
     }

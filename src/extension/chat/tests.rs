@@ -336,7 +336,7 @@ fn ext_170_a_flood_that_overflowed_the_inbox_makes_the_source_ask_for_its_timeli
     let (mut source, _state) = open_room(&rig, "m1");
     assert_eq!(rig.fake.requests(CHAT_OPEN).len(), 1);
     for _ in 0..MAX_WAITING + 1 {
-        rig.inbox.push(Inbound::Notice(ChatNotification { account: "m1".into(), notice: ChatNotice::Queued { room: "!r:x".into() }, connection: None }));
+        rig.inbox.push(Inbound::Notice(ChatNotification { account: "m1".into(), notice: ChatNotice::Queued { room: "!r:x".into() }, connection: None, send_id: None }));
     }
     let got = collect(&rig, &mut source, "the flood", |u| u.iter().filter(|u| matches!(u, ChatUpdate::Queued { .. })).count() == MAX_WAITING);
     assert_eq!(got.len(), MAX_WAITING, "what fitted was told, once each");
@@ -525,7 +525,7 @@ fn ext_325_a_command_with_no_answer_is_unanswered_whether_the_stop_is_seen_befor
 
 /// A notice of the add-on that tells the outcome of a command of the connection `connection`, put into the inbox as the host's pump does.
 fn push_outcome(rig: &Rig, account: &str, notice: ChatNotice, connection: Option<u64>) {
-    rig.inbox.push(Inbound::Notice(ChatNotification { account: account.into(), notice, connection }));
+    rig.inbox.push(Inbound::Notice(ChatNotification { account: account.into(), notice, connection, send_id: None }));
 }
 
 fn earlier_queued() -> ChatUpdate {
@@ -996,7 +996,7 @@ fn ext_164_the_host_admits_the_chat_notifications_and_requests_and_refuses_what_
     let rooms = shale_source_protocol::ChatRooms { account: "m1".into(), reset: true, rooms: vec![], part: None };
     assert!(matches!(check(Message::notification(shale_source_protocol::CHAT_ROOMS, &rooms), &known), Ok(Checked::Incoming(Incoming::ChatRooms(_)))));
     assert!(check(Message::notification(shale_source_protocol::CHAT_ROOMS, shale_source_protocol::ChatRooms { account: "other".into(), ..rooms }), &known).is_err(), "an account the host never saw");
-    let note = ChatNotification { account: "m1".into(), notice: ChatNotice::Queued { room: "!r:x".into() }, connection: None };
+    let note = ChatNotification { account: "m1".into(), notice: ChatNotice::Queued { room: "!r:x".into() }, connection: None, send_id: None };
     assert!(matches!(check(Message::notification(CHAT_UPDATE, &note), &known), Ok(Checked::Incoming(Incoming::Chat(_)))));
     for method in [shale_source_protocol::ACCOUNT_SESSION, shale_source_protocol::NET_ALLOW] {
         assert!(matches!(check(Message::request(7, method, json!({})), &known), Ok(Checked::ServiceRequest(_))), "{method}");

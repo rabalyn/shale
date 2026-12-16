@@ -30,13 +30,15 @@ pub const CHAT_ARCHIVE_FILE: &str = "chat/archive_file";
 pub const CHAT_ARCHIVE_REFRESH: &str = "chat/archive_refresh";
 /// Host to add-on: the events of a room edited or deleted since Shale was closed ([`ChatArchiveCatchUp`], answered with [`ChatArchiveEvents`]).
 pub const CHAT_ARCHIVE_CATCH_UP: &str = "chat/archive_catch_up";
+/// Host to add-on: which of these message IDs are stored, and forget these ([`ChatStored`], answered with [`ChatStoredAnswer`]); only with the feature `chat-stored` (EXT-340).
+pub const CHAT_STORED: &str = "chat/stored";
 /// Add-on to host, notification: the room list ([`ChatRooms`](super::ChatRooms)).
 pub const CHAT_ROOMS: &str = "chat/rooms";
 /// Add-on to host, notification: what the window should hear besides the timeline and the rooms ([`ChatNotification`]).
 pub const CHAT_UPDATE: &str = "chat/update";
 
 /// The requests of the chat, host to add-on. The `changes` notification (timelines) and the two notifications of the add-on are not in it.
-pub const CHAT_METHODS: [&str; 9] = [CHAT_OPEN, CHAT_CLOSE, CHAT_PAGINATE, CHAT_COMMAND, CHAT_TRUST, CHAT_FETCH_MEDIA, CHAT_ARCHIVE_FILE, CHAT_ARCHIVE_REFRESH, CHAT_ARCHIVE_CATCH_UP];
+pub const CHAT_METHODS: [&str; 10] = [CHAT_OPEN, CHAT_CLOSE, CHAT_PAGINATE, CHAT_COMMAND, CHAT_TRUST, CHAT_FETCH_MEDIA, CHAT_ARCHIVE_FILE, CHAT_ARCHIVE_REFRESH, CHAT_ARCHIVE_CATCH_UP, CHAT_STORED];
 
 /// The most events one archive answer holds; the host asks in pages of this size.
 pub const MAX_ARCHIVE_EVENTS: usize = 500;
@@ -178,6 +180,31 @@ pub struct ChatCommandParams {
     /// It travels with the command and is never kept as state of the account. Absent: the host does not name its connection (the settings do not).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub connection: Option<u64>,
+    /// A random ID that Shale made for this message, reply, thread message, edit or file (EXT-340, #1545; 32 lower-case hex digits, 128 bits, [`check_send_id`]), only
+    /// when the add-on listed `chat-stored`. It says nothing of account, room or text, never goes into the event or to a server, and the add-on writes it into the account's own
+    /// store after the client has stored the request and before it tells `queued`, then returns it **unchanged** on that command's outcome ([`ChatNotification::send_id`]).
+    /// Absent: an add-on that does not know the field, or a command that is none of these.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub send_id: Option<String>,
+}
+
+/// The length of a send ID: 128 random bits as lower-case hex (EXT-340).
+pub const SEND_ID_LEN: usize = 32;
+/// The most IDs one `chat/stored` asks, forgets or answers (the host asks in pages of this size).
+pub const MAX_SEND_IDS: usize = 200;
+
+/// A send ID is exactly [`SEND_ID_LEN`] lower-case hexadecimal digits (input is hostile on both sides).
+pub fn check_send_id(field: &str, id: &str) -> Result<(), ValidationError> {
+    if id.len() == SEND_ID_LEN && id.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) {
+        Ok(())
+    } else {
+        Err(fail(field, format!("is not {SEND_ID_LEN} lower-case hexadecimal digits")))
+    }
+}
+
+fn check_send_ids(field: &str, ids: &[String]) -> Result<(), ValidationError> {
+    check_len(field, ids.len(), MAX_SEND_IDS)?;
+    ids.iter().try_for_each(|i| check_send_id(field, i))
 }
 
 fn room_id(field: &str, id: &str) -> Result<(), ValidationError> {
@@ -262,6 +289,7 @@ impl Validate for ChatCmd {
 impl Validate for ChatCommandParams {
     fn validate(&self) -> Result<(), ValidationError> {
         check_id("chat.command.account", &self.account)?;
+        self.send_id.as_deref().map_or(Ok(()), |i| check_send_id("chat.command.send_id", i))?;
         self.command.validate()
     }
 }
@@ -363,6 +391,10 @@ pub struct ChatNotification {
     /// that came without one. The host takes a notice of another number, or without one when its account had an earlier connection, as late.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub connection: Option<u64>,
+    /// On the same six notices: the [`ChatCommandParams::send_id`] of that command, unchanged (EXT-340, #1545). Every other notice carries none, and so does the outcome of a
+    /// command that came without one. The host takes it for certain: the notice is about exactly the entry with that ID, also when it is late.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub send_id: Option<String>,
 }
 
 fn check_ids(field: &str, ids: &[String], max: usize) -> Result<(), ValidationError> {
@@ -433,6 +465,7 @@ impl Validate for ChatNotice {
 impl Validate for ChatNotification {
     fn validate(&self) -> Result<(), ValidationError> {
         check_id("chat.update.account", &self.account)?;
+        self.send_id.as_deref().map_or(Ok(()), |i| check_send_id("chat.update.send_id", i))?;
         self.notice.validate()
     }
 }
@@ -699,6 +732,38 @@ impl Validate for ChatArchiveEvents {
             return Err(fail("chat.archive.events", "holds a local echo, which the archive never takes"));
         }
         self.events.iter().try_for_each(Validate::validate)
+    }
+}
+
+/// The params of `chat/stored` (EXT-340, #1545): which of the `ask` IDs the account's own store knows (answered with [`ChatStoredAnswer`]), and the `forget` IDs
+/// that the host has settled and the add-on may drop from its list. Reads the local store only: no server is asked.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChatStored {
+    pub account: String,
+    #[serde(default)]
+    pub ask: Vec<String>,
+    #[serde(default)]
+    pub forget: Vec<String>,
+}
+
+/// The answer of `chat/stored`: the IDs of `ask` that are stored. An ID that was not asked is a refusal on the host's side.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChatStoredAnswer {
+    #[serde(default)]
+    pub stored: Vec<String>,
+}
+
+impl Validate for ChatStored {
+    fn validate(&self) -> Result<(), ValidationError> {
+        check_id("chat.stored.account", &self.account)?;
+        check_send_ids("chat.stored.ask", &self.ask)?;
+        check_send_ids("chat.stored.forget", &self.forget)
+    }
+}
+
+impl Validate for ChatStoredAnswer {
+    fn validate(&self) -> Result<(), ValidationError> {
+        check_send_ids("chat.stored.stored", &self.stored)
     }
 }
 

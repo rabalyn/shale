@@ -382,6 +382,11 @@ impl std::fmt::Debug for Outgoing {
 /// What the window asks of a source (CHAT-100, CHAT-501): the commands of the protocol's `chat/*` requests (EXT-164 to EXT-169), as the Matrix code takes them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ChatCommand {
+    /// which of these message IDs does the account's store know, and drop these (EXT-340, #1545): answered as `ChatUpdate::Stored`. Reads the local store only.
+    Stored {
+        ask: Vec<String>,
+        forget: Vec<String>,
+    },
     /// start the timeline of a room: the latest items arrive as a `Reset`
     OpenRoom {
         room: String,
@@ -701,13 +706,32 @@ pub enum ChatUpdate {
     },
     /// something went wrong that the person should hear about
     Error(String),
-    /// The outcome of a command that came with the number of the host's connection (EXT-165, #1532): `update` is one of `Queued`, `NotSent`,
-    /// `NotSentIn`, `FileQueued`, `FileNotSent` or `EditNotSent`, and `connection` the number the command carried. A command without a number
+    /// The outcome of a command that came with the number of the host's connection or an ID (EXT-165, #1532, EXT-340): `update` is one of `Queued`, `NotSent`,
+    /// `NotSentIn`, `FileQueued`, `FileNotSent` or `EditNotSent`, and `tag` what the command carried. A command with neither
     /// is answered with the bare `update`.
     Outcome {
-        connection: u64,
+        tag: Tag,
         update: Box<ChatUpdate>,
     },
+    /// The answer to `ChatCommand::Stored` (EXT-340, #1545): the IDs of the question that the account's store knows.
+    Stored {
+        ids: Vec<String>,
+    },
+}
+
+/// What a command of the host came with and gives back on its outcome (EXT-165, EXT-308, EXT-340): the number of the host's connection (#1532) and the random ID of the
+/// message (#1545). It travels with the command, also while the command waits for the start, and is never kept as state of the account. Both absent: the command is
+/// answered with the bare update.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Tag {
+    pub connection: Option<u64>,
+    pub send_id: Option<String>,
+}
+
+impl Tag {
+    pub fn connection(connection: u64) -> Tag {
+        Tag { connection: Some(connection), send_id: None }
+    }
 }
 
 impl std::fmt::Debug for ChatUpdate {
@@ -739,7 +763,8 @@ impl std::fmt::Debug for ChatUpdate {
             ChatUpdate::EditNotSent { timeline, item, message, why } => f.debug_struct("EditNotSent").field("timeline", timeline).field("item", item).field("message", message).field("why", why).finish(),
             ChatUpdate::DeleteFailed { room, item, why } => f.debug_struct("DeleteFailed").field("room", room).field("item", item).field("why", why).finish(),
             ChatUpdate::Error(e) => f.debug_tuple("Error").field(e).finish(),
-            ChatUpdate::Outcome { connection, update } => f.debug_struct("Outcome").field("connection", connection).field("update", update).finish(),
+            ChatUpdate::Outcome { tag, update } => f.debug_struct("Outcome").field("tag", tag).field("update", update).finish(),
+            ChatUpdate::Stored { ids } => f.debug_struct("Stored").field("ids", &ids.len()).finish(),
         }
     }
 }
