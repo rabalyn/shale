@@ -582,3 +582,89 @@ fn cfg_095_a_value_changed_in_the_window_and_in_the_file_is_named_when_the_file_
     assert_eq!(w.app.cfg.toolbar_size, 30);
     assert_eq!(w.won_told().len(), 3, "{:?}", w.toasts());
 }
+
+// spec: CFG-095, CFG-012
+#[test]
+fn cfg_095_the_save_of_the_tab_keeps_a_change_of_the_window_that_is_not_in_the_file_and_names_one_it_replaces() {
+    let mut w = W::new("tab-keeps-window");
+    w.app.open_settings_file();
+    // changed in the window and not saved yet: one setting the text leaves alone, one that it changes too
+    w.app.cfg.interface.dark_canvas = false;
+    w.app.cfg.toolbar_size = 15;
+    w.type_into_tab(w.app.sf.text.replace("toolbar_size = 110", "toolbar_size = 19"));
+    // the break: in `save_settings_file` put the parsed text in place of `self.cfg` instead of calling `take_in`
+    assert!(w.app.save_settings_file(true));
+    assert_eq!((w.app.cfg.toolbar_size, w.app.cfg.interface.dark_canvas), (19, false), "the text's value, and the window's own change stays");
+    assert_eq!(w.won_told().len(), 1, "{:?}", w.toasts());
+    assert!(w.won_told()[0].contains("toolbar_size") && !w.won_told()[0].contains("dark_canvas"));
+    w.app.save_config();
+    assert!(w.disk().contains("dark_canvas = false") && w.disk().contains("toolbar_size = 19"));
+}
+
+// spec: CFG-095, CFG-014
+#[test]
+fn cfg_095_a_broken_file_that_only_a_save_saw_and_that_is_put_back_as_it_was_is_used_and_written_again() {
+    let mut w = W::new("put-back");
+    let good = w.disk();
+    w.app.check_settings_file();
+    w.write_outside(&good.replace("toolbar_size = 110", "toolbar_size = ["));
+    w.app.cfg.interface.dark_canvas = false;
+    w.app.save_config();
+    assert!(w.app.cfg.read_only);
+    w.write_outside(&good);
+    // the break: in `check_settings_file` let `settled` be true always (the tab knows these bytes, so the settings stay read-only and no change is saved any more)
+    w.app.check_settings_file();
+    assert!(!w.app.cfg.read_only && !w.app.cfg.interface.dark_canvas);
+    w.app.save_config();
+    assert!(w.disk().contains("dark_canvas = false"));
+}
+
+// spec: CFG-095, CFG-014
+#[test]
+fn cfg_095_a_broken_file_that_is_deleted_is_made_anew_by_the_next_save() {
+    let mut w = W::new("broken-deleted");
+    w.write_outside(&w.disk().replace("toolbar_size = 110", "toolbar_size = ["));
+    w.app.check_settings_file();
+    assert!(w.app.cfg.read_only);
+    w.app.cfg.interface.dark_canvas = false;
+    std::fs::remove_file(w.file()).unwrap();
+    // the break: in `check_settings_file` delete the `now.is_none() && self.sf.broken` branch (the settings stay read-only and no change is saved any more)
+    w.app.check_settings_file();
+    w.app.save_config();
+    assert!(w.disk().contains("dark_canvas = false"));
+}
+
+// spec: CFG-095, CFG-013
+#[test]
+fn cfg_095_a_change_that_the_tab_loaded_after_a_write_of_shale_is_taken_into_the_settings_by_the_next_look() {
+    let mut w = W::new("loaded-only");
+    // another program saves between Shale's own write and the moment the tab loads the file
+    w.write_outside(&w.disk().replace("toolbar_size = 110", "toolbar_size = 21"));
+    w.app.settings_file_written();
+    assert_eq!(w.app.cfg.toolbar_size, 110, "not taken in yet");
+    // the break: in `SettingsFile::load` set `self.seen = FileStamp::of(path)`, or in `check_settings_file` let `settled` be true always
+    w.app.check_settings_file();
+    assert_eq!(w.app.cfg.toolbar_size, 21);
+}
+
+// spec: CFG-095, CFG-014, CFG-015
+#[test]
+fn cfg_095_the_end_of_the_program_does_not_write_over_a_file_that_does_not_parse_and_the_text_is_rescued() {
+    let mut w = W::new("exit-over-broken");
+    let rec = w.dir.join("recovery-root");
+    w.app.recovery.root = rec.clone();
+    w.app.open_settings_file();
+    let good = w.disk();
+    let broken = good.replace("toolbar_size = 110", "toolbar_size = [");
+    w.write_outside(&broken);
+    w.app.check_settings_file();
+    let mine = good.replace("toolbar_size = 110", "toolbar_size = 17");
+    w.type_into_tab(mine.clone());
+    w.app.sf.error = None;
+    assert!(!w.app.sf.disk_changed, "the tab showed the broken text when the person repaired it");
+    // the break: in `on_exit` call `settings_file_flush(true)`, the person's own Save
+    eframe::App::on_exit(&mut w.app);
+    assert_eq!(w.disk(), broken);
+    assert!(w.copies().is_empty());
+    assert_eq!(std::fs::read_to_string(rec.join(crate::today::today_string()).join("settings/config.toml")).unwrap(), mine);
+}

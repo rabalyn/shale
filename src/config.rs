@@ -418,6 +418,22 @@ impl Default for InterfaceCfg {
     }
 }
 
+/// The widths that the person drags in the window. Flattened into [`Config`], so the file keeps the keys `left_sidebar_width`, `right_sidebar_width` and
+/// `addon_tree_width`.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
+#[serde(default)]
+pub struct WidthsCfg {
+    /// The width of the left sidebar in points (LAY-018); none: the default width.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub left_sidebar_width: Option<u32>,
+    /// The width of the right sidebar in points (LAY-018); none: the default width.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub right_sidebar_width: Option<u32>,
+    /// The width of the tree beside the reading pane of an add-on's view in points (EXT-123); none: the default width.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub addon_tree_width: Option<u32>,
+}
+
 /// The troubleshooting settings. Flattened into [`Config`], so the file keeps the keys `input_log` and `recent_actions`.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
 #[serde(default)]
@@ -520,15 +536,9 @@ pub struct Config {
     /// longest name.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub settings_tab_width: Option<u32>,
-    /// The width of the left sidebar in points (LAY-018); none: the default width.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub left_sidebar_width: Option<u32>,
-    /// The width of the right sidebar in points (LAY-018); none: the default width.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub right_sidebar_width: Option<u32>,
-    /// The width of the tree beside the reading pane of an add-on's view in points (EXT-123); none: the default width.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub addon_tree_width: Option<u32>,
+    /// The widths that the person drags (the sidebars, the tree of an add-on's view).
+    #[serde(flatten)]
+    pub widths: WidthsCfg,
     /// The preset font colours of the toolbar's palette (EDIT-028), as RGB.
     pub font_colours: Vec<[u8; 3]>,
     /// The preset highlight colours of the toolbar's palette (EDIT-028), as RGB.
@@ -774,9 +784,7 @@ impl Default for Config {
             peek_hover_delay_ms: crate::link_preview::DEFAULT_HOVER_DELAY_MS,
             keyboard_layout: None,
             settings_tab_width: None,
-            left_sidebar_width: None,
-            right_sidebar_width: None,
-            addon_tree_width: None,
+            widths: WidthsCfg::default(),
             font_colours: DEFAULT_FONT_COLOURS.to_vec(),
             highlight_colours: DEFAULT_HIGHLIGHT_COLOURS.to_vec(),
             note_type_colours: vec![],
@@ -1147,11 +1155,6 @@ impl Config {
         self.base.0.as_deref()
     }
 
-    /// These settings now are what the file holds as `bytes` (the window wrote the text of the settings tab).
-    pub fn set_base(&mut self, bytes: Vec<u8>) {
-        self.base.0 = Some(bytes);
-    }
-
     /// The settings as JSON for the three-way merge: without the passwords of the calendars and the secrets of the social accounts, which the keyring holds and the file does not
     /// (a password that only memory has is no change on both sides).
     fn merge_view(&self) -> serde_json::Value {
@@ -1479,15 +1482,15 @@ mod tests {
     #[test]
     fn lay_018_the_sidebar_widths_have_no_value_by_default_load_from_old_files_and_round_trip() {
         let (c, _) = crate::vault_state::parse::<Config>(br#"{"toolbar_size": 120}"#).unwrap();
-        assert_eq!((c.left_sidebar_width, c.right_sidebar_width), (None, None), "an old file has no widths");
+        assert_eq!((c.widths.left_sidebar_width, c.widths.right_sidebar_width), (None, None), "an old file has no widths");
         assert_eq!(c.version, 4, "a new field with a default needs no migration (CFG-001)");
         let none = text::to_toml(&Config::default());
         assert!(!none.contains("left_sidebar_width =") && !none.contains("right_sidebar_width ="), "no value: left out of the file");
-        let c = Config { left_sidebar_width: Some(300), right_sidebar_width: Some(350), ..Config::default() };
+        let c = Config { widths: WidthsCfg { left_sidebar_width: Some(300), right_sidebar_width: Some(350), ..Default::default() }, ..Config::default() };
         let text = text::to_toml(&c);
         assert!(text.contains("left_sidebar_width = 300") && text.contains("right_sidebar_width = 350"), "{text}");
         let (back, _) = Config::parse_text(&text).unwrap();
-        assert_eq!((back.left_sidebar_width, back.right_sidebar_width), (Some(300), Some(350)));
+        assert_eq!((back.widths.left_sidebar_width, back.widths.right_sidebar_width), (Some(300), Some(350)));
     }
 
     // spec: IMP-036, CFG-001
@@ -2007,6 +2010,31 @@ mod tests {
         assert_eq!(c.toolbar_size, 21);
         assert_eq!(disk(&t), theirs, "the file is as the other program left it");
         assert!(!out.written);
+    }
+
+    // spec: CFG-095, DATA-032
+    #[test]
+    fn cfg_095_a_version_that_cannot_be_put_back_is_kept_beside_the_file_and_told() {
+        use crate::vault::race_tests::{hidden_in, saves, their_moments};
+        use shale_fsio::fault::{self, Fault, Step};
+        let (t, mut c) = fresh("swapped");
+        let dir = t.file().parent().unwrap().to_path_buf();
+        if !shale_fsio::exchange_supported(&dir) {
+            return;
+        }
+        let theirs = disk(&t).replace("toolbar_size = 110", "toolbar_size = 21");
+        c.ctrl_to_follow = true;
+        let armed = their_moments(&t.file(), &[saves(&theirs)], false, 0);
+        // the exchange that puts their version back fails
+        fault::also(Step::Exchange, 1, Fault::Error);
+        // the break: in `replace_file` ignore the `Swapped` answer (their version stays under a hidden name and nobody is told)
+        let out = save_ok(&mut c);
+        drop(armed);
+        assert!(out.written && disk(&t).contains("ctrl_to_follow = true"), "{out:?}");
+        assert_eq!(out.kept.len(), 1, "{out:?}");
+        assert!(out.kept[0].file_name().unwrap().to_string_lossy().starts_with("config.toml.conflict-"), "{out:?}");
+        assert_eq!(std::fs::read_to_string(&out.kept[0]).unwrap(), theirs, "their version is whole");
+        assert!(hidden_in(&dir).is_empty());
     }
 
     // spec: CFG-095, CFG-007

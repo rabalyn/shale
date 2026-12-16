@@ -4624,7 +4624,7 @@ impl eframe::App for ShaleApp {
         self.flush_all();
         self.history_flush_now();
         // a valid text of the settings tab is saved now; what is left is rescued (CFG-015)
-        self.settings_file_flush(true);
+        self.settings_file_at_exit();
         self.undo.flush_all();
         self.rescue_unsaved();
         self.save_mail_draft_at_exit();

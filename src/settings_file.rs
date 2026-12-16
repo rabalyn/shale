@@ -149,6 +149,8 @@ pub struct SettingsFile {
     base: Option<Vec<u8>>,
     /// The file as the last look found it (cheap to compare, see `FileStamp`).
     seen: Option<FileStamp>,
+    /// The file on disk was told as one with an error (`say_broken`), and the settings are read-only until it is valid.
+    broken: bool,
     /// Why `text` is not valid settings, or why the file on disk is not.
     pub error: Option<String>,
     /// The file changed on disk while the tab had text of its own that is not saved.
@@ -168,6 +170,7 @@ impl SettingsFile {
             looks: 0,
             base: None,
             seen: None,
+            broken: false,
             error: None,
             disk_changed: false,
             said: None,
@@ -176,8 +179,8 @@ impl SettingsFile {
 
     /// Take the file as it is on disk now, `fallback` when there is none.
     fn load(&mut self, path: &std::path::Path, fallback: impl FnOnce() -> String) {
-        // the stamp first: a change after it makes the next look read the file again
-        self.seen = FileStamp::of(path);
+        // the next look reads the file: whether the settings in use stand on what is loaded here is for the look to say (CFG-095)
+        self.seen = None;
         let bytes = crate::fsutil::read(path).ok();
         self.base = bytes.clone();
         self.text = bytes.map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_else(fallback);
@@ -210,14 +213,6 @@ impl ShaleApp {
         self.show_view(View::SettingsFile, false);
     }
 
-    /// Put `new` in place of the settings in use, and everything that follows from them.
-    fn apply_config(&mut self, mut new: Config) {
-        new.load_secrets();
-        let log_was_on = self.cfg.troubleshoot.input_log;
-        self.cfg = new;
-        self.config_changed(log_was_on);
-    }
-
     /// Everything that follows from settings in use that changed: the caches, the keymap, the key recording (`log_was_on`: it was on before).
     fn config_changed(&mut self, log_was_on: bool) {
         crate::data_usage::dialog::sanitize(&mut self.cfg.caches);
@@ -229,7 +224,7 @@ impl ShaleApp {
         }
     }
 
-    /// Save the settings in use (`Config::save`: a change of another program is taken in first, never overwritten) and follow what that changed, as `apply_config` does
+    /// Save the settings in use (`Config::save`: a change of another program is taken in first, never overwritten) and follow what that changed
     /// (CFG-095, #1534): the keymap, the key recording and the caches, and the person is told which settings changed here and in the file to different values (the file's
     /// is used), where a version of the file is kept, and that a file that does not parse is left as it is (the same message as `check_settings_file`, said once).
     /// An error is a save that did not happen; the words are for the caller to show.
@@ -250,6 +245,9 @@ impl ShaleApp {
     /// The settings file does not parse: nothing is taken in, Shale does not write it until it is valid again (CFG-014), and the person is told once.
     fn say_broken(&mut self, path: &Path, why: &str) {
         self.cfg.read_only = true;
+        self.sf.broken = true;
+        // the next look reads the file whatever its stamp says: it may be put back as it was
+        self.sf.seen = None;
         let m = format!("The settings file {} has an error and is not used until it is fixed: {why}", path.display());
         if self.sf.said.as_deref() != Some(m.as_str()) {
             self.toast(m.clone());
@@ -275,21 +273,21 @@ impl ShaleApp {
     /// The file is replaced only if it still holds **exactly the bytes the tab knows** (`sf.base`), by a checked replace (CFG-095, #1534). Another content, found before or at
     /// the replace, writes nothing: the text stays in the tab, the new version is taken in and the person is told (`check_settings_file`). A version that the person was told about
     /// (`disk_changed`), or a file that does not parse, is replaced only by a Save by hand, and is kept first as `config.toml.conflict-<date>` (`vault_state::keep_copy`, owner-only,
-    /// never over a copy); the autosave writes over neither.
+    /// never over a copy); the autosave and the end of the program write over neither.
+    ///
+    /// What was changed in the window and is not in the file yet is merged with the text as with any other version of the file (`Config::take_in`): it stays and is written with
+    /// the next save, and where the text changes the same setting the text's value is used and the setting is named.
     pub fn save_settings_file(&mut self, manual: bool) -> bool {
         let Some(path) = config::config_path() else { return false };
-        let (mut new, newer) = match Config::parse_text(&self.sf.text) {
-            Ok(ok) => ok,
-            Err(e) => {
-                let m = format!("The settings were not saved, the file has an error: {e}");
-                if manual || self.sf.said.as_deref() != Some(m.as_str()) {
-                    self.toast(m.clone());
-                }
-                self.sf.said = Some(m);
-                self.sf.error = Some(e);
-                return false;
+        if let Err(e) = Config::parse_text(&self.sf.text) {
+            let m = format!("The settings were not saved, the file has an error: {e}");
+            if manual || self.sf.said.as_deref() != Some(m.as_str()) {
+                self.toast(m.clone());
             }
-        };
+            self.sf.said = Some(m);
+            self.sf.error = Some(e);
+            return false;
+        }
         let disk = match crate::fsutil::read(&path) {
             Ok(b) => Some(b),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
@@ -321,9 +319,15 @@ impl ShaleApp {
         self.sf.disk_changed = false;
         self.sf.error = None;
         self.sf.said = None;
-        new.read_only = newer;
-        new.set_base(text);
-        self.apply_config(new);
+        self.sf.broken = false;
+        let log_was_on = self.cfg.troubleshoot.input_log;
+        match self.cfg.take_in(&text) {
+            Ok(won) => {
+                self.config_changed(log_was_on);
+                self.tell_file_won(&won, &[]);
+            }
+            Err(why) => self.say_broken(&path, &why),
+        }
         true
     }
 
@@ -383,8 +387,11 @@ impl ShaleApp {
     }
 
     /// Shale has written the settings itself (`save_config`): that is no change by another
-    /// program, and a tab without text of its own shows the new file.
+    /// program, and a tab without text of its own shows the new file. Settings that are read-only were not written: the look follows the file then.
     pub(crate) fn settings_file_written(&mut self) {
+        if self.cfg.read_only {
+            return;
+        }
         let Some(path) = config::config_path() else { return };
         if self.sf.dirty {
             // what the settings stand on now is the file as Shale merged or wrote it; the next look reads the file and sees what came after
@@ -409,12 +416,20 @@ impl ShaleApp {
         }
         let Some(path) = config::config_path() else { return };
         let now = FileStamp::of(&path);
+        if now.is_none() && self.sf.broken {
+            // the file with the error was deleted: nothing is left to protect, the next save makes the file anew (and only if there still is none)
+            (self.cfg.read_only, self.sf.broken, self.sf.said) = (false, false, None);
+            return;
+        }
         if now == self.sf.seen {
             return;
         }
         self.sf.seen = now;
         let Ok(bytes) = crate::fsutil::read(&path) else { return };
-        if self.sf.base.as_deref() == Some(bytes.as_slice()) {
+        // known: the settings in use stand on these bytes, or it is the file with an error that was told. The tab alone may know bytes that the settings do not stand on yet
+        // (it loaded them), and a file with an error may be put back as it was
+        let settled = if self.sf.broken { Config::parse_bytes(&bytes).is_err() } else { self.cfg.base_bytes() == Some(bytes.as_slice()) };
+        if settled && self.sf.base.as_deref() == Some(bytes.as_slice()) {
             return;
         }
         self.sf.base = Some(bytes.clone());
@@ -423,6 +438,7 @@ impl ShaleApp {
         match &taken {
             Ok(won) => {
                 self.sf.said = None;
+                self.sf.broken = false;
                 self.config_changed(log_was_on);
                 self.tell_file_won(won, &[]);
             }
@@ -483,6 +499,14 @@ impl ShaleApp {
         let ready = self.sf.dirty && !self.sf.disk_changed && (now || crate::scheduler::now().saturating_duration_since(self.sf.last_edit) >= AUTOSAVE_AFTER);
         if ready && (self.sf.error.is_none() || now) {
             self.save_settings_file(now);
+        }
+    }
+
+    /// The end of the program: a valid text of the tab is saved now, like the autosave would. It is not the person's own Save, so it replaces neither a file with an error nor a
+    /// version that another program wrote (CFG-095); the text that is left is rescued (CFG-015).
+    pub(crate) fn settings_file_at_exit(&mut self) {
+        if self.sf.dirty && !self.sf.disk_changed {
+            self.save_settings_file(false);
         }
     }
 
