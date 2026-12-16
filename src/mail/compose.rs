@@ -544,6 +544,22 @@ pub fn att_from_note(file_name: &str, markdown: &str) -> Att {
     Att { name, mime: "text/markdown".into(), data: Arc::new(markdown.as_bytes().to_vec()), ..Att::default() }
 }
 
+/// The text of the bytes of a note as the vault reads it ([`crate::vault::decode_note`]: UTF-8, or the single-byte set that fits), the reason when it cannot be read as text (MAIL-127, #1486).
+/// UTF-16 without a byte order mark is refused by `decode_note` itself (#1487): with ASCII text its bytes are valid UTF-8 with NUL bytes, in which no marker of an own version is found.
+/// Never a lossy copy.
+pub fn note_text(bytes: Vec<u8>) -> Result<String, String> {
+    crate::vault::decode_note(bytes).map(|(text, _)| text)
+}
+
+/// The text of the bytes of a note file from disk, for the count of what goes along with it (MAIL-127, #1486): as [`note_text`], and when that fails UTF-16 with or without a byte order mark
+/// as the text tab reads it. Only the count reads this text; the bytes that go out are never changed.
+pub fn note_text_for_count(bytes: &[u8]) -> Result<String, String> {
+    note_text(bytes.to_vec()).or_else(|why| match crate::encoding::Charset::detect(bytes) {
+        Some(crate::encoding::Charset::Utf16Le | crate::encoding::Charset::Utf16Be) => crate::text_view::edit::TextDoc::parse(bytes, None).map(|d| d.text),
+        _ => Err(why),
+    })
+}
+
 /// [`att_from_note`] for a note of the vault that goes out by mail: without its check line and the person's versions (OWN-020), and **not at all** (an error that names the line) when
 /// a marker has no partner.
 pub fn att_from_note_checked(file_name: &str, markdown: &str) -> Result<(Att, Option<String>), String> {
@@ -581,6 +597,24 @@ mod tests {
     fn header_block(bytes: &[u8]) -> String {
         let s = String::from_utf8_lossy(bytes).into_owned();
         s.split("\r\n\r\n").next().unwrap_or("").to_string()
+    }
+
+    // spec: MAIL-127, OWN-020, #1486
+    // Without the NUL check in `vault::decode_note` the two UTF-16 files without a mark come back as text with NUL bytes; with `from_utf8_lossy` instead of `decode_note` the Windows-1252 text is damaged.
+    #[test]
+    fn mail_127_note_text_reads_a_note_as_the_vault_does_and_refuses_what_is_no_text() {
+        use crate::encoding::Charset;
+        let text = "# Größe, Café\nhi %%c%%\n<!-- shale: mine -->\nmine\n<!-- /shale: mine -->\n";
+        assert_eq!(note_text(text.as_bytes().to_vec()).as_deref(), Ok(text));
+        assert_eq!(note_text(Charset::Windows1252.encode_single("Größe, Café, Äpfel, Übermut – “x” 5 €\n").unwrap()).as_deref(), Ok("Größe, Café, Äpfel, Übermut – “x” 5 €\n"));
+        for (le, bom) in [(true, true), (false, true), (true, false), (false, false)] {
+            let bytes = Charset::encode_utf16(text, le, bom);
+            assert!(note_text(bytes.clone()).is_err(), "le {le}, mark {bom}");
+            // the count reads UTF-16, with and without a mark, and the bytes are not touched
+            assert_eq!(note_text_for_count(&bytes).as_deref(), Ok(text), "le {le}, mark {bom}");
+        }
+        let damaged = ["Größe, Übergröße, Äpfel ".as_bytes(), &[0xff][..], " und mehr".as_bytes()].concat();
+        assert!(note_text(damaged.clone()).is_err() && note_text_for_count(&damaged).is_err());
     }
 
     // spec: MAIL-125

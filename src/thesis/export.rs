@@ -8,7 +8,7 @@ use crate::bibliography::reader::{self, FileIndex};
 use crate::bibliography::{resolve, Effect};
 use crate::markdown::labels::Source;
 use crate::vault::Vault;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -16,12 +16,20 @@ use std::sync::Arc;
 pub struct Bibliographies {
     default: String,
     read: HashMap<PathBuf, Result<Arc<FileIndex>, String>>,
+    /// the files that a private note links, which a website must not use (SITE-108); `None` for an export that is not a website
+    private: Option<BTreeSet<PathBuf>>,
 }
 
 impl Bibliographies {
     pub fn new(vault: &Vault) -> Self {
         let default = crate::publish_rules::rules::read_settings(&vault.root).map(|s| s.bibliography).unwrap_or_default();
-        Bibliographies { default, read: HashMap::new() }
+        Bibliographies { default, read: HashMap::new(), private: None }
+    }
+
+    /// The same, for a website (SITE-108): a `.bib` file that does not pass the privacy test of the site (`privacy_refusal`, SITE-106) is not read, and
+    /// no bibliography is in effect from it. `private_files` are the files that a private note links.
+    pub fn for_site(vault: &Vault, private_files: &BTreeSet<PathBuf>) -> Self {
+        Bibliographies { private: Some(private_files.clone()), ..Bibliographies::new(vault) }
     }
 
     /// The bibliography in effect for the note `rel` with the text `text`.
@@ -34,6 +42,10 @@ impl Bibliographies {
         let wanted = if book { resolve::wanted_book(vault, note, &self.default) } else { resolve::wanted(vault, note, &self.default) };
         let mut effect = Effect { messages: wanted.problems.clone(), ..Effect::default() };
         for file in &wanted.files {
+            if let Some(why) = self.private.as_ref().and_then(|private| crate::publish_rules::files::privacy_refusal(private, file)) {
+                effect.messages.push(format!("The bibliography “{}” is not published: {why}. No bibliography is in effect from it.", file.display()));
+                continue;
+            }
             match self.read.entry(file.clone()).or_insert_with(|| reader::read_file(&vault.abs(file), None)) {
                 Ok(index) => effect.files.push((file.clone(), index.clone())),
                 Err(why) => effect.messages.push(format!("The bibliography “{}” {why}. No bibliography is in effect from it.", file.display())),

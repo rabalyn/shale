@@ -317,6 +317,8 @@ fn push_pages(host: &mut dyn Host, client: &mut Client, r: &Run, state: &mut Sta
                 Err(e) => return Err(stopped(r, state, e)),
             }
         }
+        // XWIKI-190: a page that an earlier Shale sent with a private comment is told, whether it is updated now or refused
+        out.warnings.extend(crate::sent_before::warning(key, stored.as_ref(), remote.as_ref(), (&page.title, &page.content), &decision, r.dry_run));
         let mut now = stored.clone().unwrap_or_default();
         let seen = Seen { state: &*state, decision: &decision, key, reference: &reference, page: &page, hash: &hash, remote: remote.as_ref(), stored: stored.as_ref() };
         // the attachments whose hash is not the stored one, or that the server does not have (XWIKI-141, XWIKI-171)

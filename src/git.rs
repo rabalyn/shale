@@ -656,7 +656,7 @@ impl Drop for TreeGuard {
 /// `:(exclude,literal)path`: the pathspec that leaves one file out of an add.
 /// Whether git tracks something at or below `rel` (a vault-relative folder): `git ls-files -z -- :(literal)rel`. A failed call counts as tracked.
 pub(crate) fn tracks_below(git: &Git, vault: &Path, rel: &Path) -> bool {
-    let spec = OsString::from(format!(":(literal){}", crate::vault::rel_to_string(rel)));
+    let spec = names::literal(rel);
     match git.run(vault, &[OsStr::new("ls-files"), OsStr::new("-z"), OsStr::new("--"), spec.as_os_str()]) {
         Ok(o) => !o.ok || !o.stdout.is_empty(),
         Err(_) => true,
@@ -694,7 +694,7 @@ pub(crate) fn settle_hidden_names(vault: &Path, tracked: &dyn Fn(&Path) -> bool)
 }
 
 pub(crate) fn literal_exclude(rel: &Path) -> OsString {
-    OsString::from(format!(":(exclude,literal){}", crate::vault::rel_to_string(rel)))
+    names::exclude_literal(rel)
 }
 
 /// SYNC-005: never step into someone else's unfinished operation. The current branch's name.
@@ -745,18 +745,15 @@ pub fn commit_move(git: &Git, vault: &Path, opts: &Options, paths: &[PathBuf]) -
     let ident = identity(git, vault)?;
     settle_hidden_names(vault, &|rel| tracks_below(git, vault, rel))?;
     let all_specs = |keep: &dyn Fn(&Path) -> bool| -> Vec<OsString> {
-        paths
-            .iter()
-            .filter(|p| !p.as_os_str().is_empty() && !p.starts_with(".shale") && !p.components().any(|c| shale_fsio::is_hidden_name(&c.as_os_str().to_string_lossy())) && keep(p))
-            .map(|p| OsString::from(format!(":(literal){}", crate::vault::rel_to_string(p))))
-            .collect()
+        paths.iter().filter(|p| !p.as_os_str().is_empty() && !p.starts_with(".shale") && !p.components().any(|c| shale_fsio::is_hidden_name(&c.as_os_str().to_string_lossy())) && keep(p)).map(|p| names::literal(p)).collect()
     };
     // a path that is gone and that git never knew would make `git add` fail as a whole: only what is there or tracked is named
     let mut ls: Vec<OsString> = ["ls-files", "-z", "--"].iter().map(OsString::from).collect();
     ls.extend(all_specs(&|_| true));
     let ls: Vec<&OsStr> = ls.iter().map(OsString::as_os_str).collect();
-    let tracked: Vec<String> = if ls.len() > 3 { git.ok(vault, &ls)?.stdout.split(|b| *b == 0).filter(|s| !s.is_empty()).map(|s| String::from_utf8_lossy(s).into_owned()).collect() } else { vec![] };
-    let specs = all_specs(&|p| vault.join(p).symlink_metadata().is_ok() || tracked.contains(&crate::vault::rel_to_string(p)));
+    // (the names git lists are bytes and stay paths, #1475: a file whose name is not UTF-8 is added and committed under exactly its name)
+    let tracked: Vec<PathBuf> = if ls.len() > 3 { names::paths(&git.ok(vault, &ls)?.stdout)? } else { vec![] };
+    let specs = all_specs(&|p| vault.join(p).symlink_metadata().is_ok() || tracked.iter().any(|t| t == p));
     if specs.is_empty() {
         return Ok(None);
     }
@@ -769,8 +766,8 @@ pub fn commit_move(git: &Git, vault: &Path, opts: &Options, paths: &[PathBuf]) -
     diff.extend(specs.iter().cloned());
     let diff: Vec<&OsStr> = diff.iter().map(OsString::as_os_str).collect();
     let staged = git.ok(vault, &diff)?;
-    let names: Vec<OsString> = staged.stdout.split(|b| *b == 0).filter(|s| !s.is_empty()).map(|s| OsString::from(format!(":(literal){}", String::from_utf8_lossy(s)))).collect();
-    if names.is_empty() {
+    let staged_specs: Vec<OsString> = names::paths(&staged.stdout)?.iter().map(|p| names::literal(p)).collect();
+    if staged_specs.is_empty() {
         return Ok(None);
     }
     let msg = opts.message(crate::addons::migrate::COMMIT_SUBJECT, history::Reason::Move);
@@ -778,7 +775,7 @@ pub fn commit_move(git: &Git, vault: &Path, opts: &Options, paths: &[PathBuf]) -
     args.extend(["commit", "--quiet", "-m"].iter().map(OsString::from));
     args.push(OsString::from(msg));
     args.push(OsString::from("--"));
-    args.extend(names);
+    args.extend(staged_specs);
     let args: Vec<&OsStr> = args.iter().map(OsString::as_os_str).collect();
     git.ok(vault, &args)?;
     rev(git, vault, "HEAD")
@@ -873,6 +870,7 @@ pub mod install_ui;
 pub mod known;
 pub mod lfs;
 pub mod managed;
+pub mod names;
 pub mod purge;
 pub mod scan;
 pub mod sources;

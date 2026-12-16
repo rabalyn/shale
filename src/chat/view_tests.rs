@@ -2244,6 +2244,8 @@ mod changes;
 mod files;
 #[cfg(test)]
 mod links;
+#[cfg(test)]
+mod private;
 /// The timeline of `written`'s room with an own message, one of somebody else's and an own one that is a file.
 fn with_own_messages(tag: &str, typed: &str) -> (H, Script) {
     let (mut h, s) = written(tag, Encryption::Encrypted, typed);

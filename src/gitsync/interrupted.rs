@@ -14,7 +14,7 @@
 //! A merge without our note (one the person started in git) is left alone (SYNC-005).
 
 use crate::git::incoming::{self, Saved};
-use crate::git::{rev, Git, Options, TreeLock};
+use crate::git::{names, rev, Git, Options, TreeLock};
 use serde::{Deserialize, Serialize};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -33,6 +33,21 @@ struct Note {
     /// (file, copy) of the ignored files the sync copied aside before the merge (SYNC-121).
     #[serde(default)]
     kept: Vec<(PathBuf, PathBuf)>,
+    /// The same for a pair of which a name is not valid UTF-8 (the bytes, #1475): JSON text cannot hold such a name, so the pairs of names that are text keep their form of
+    /// before (an older Shale reads them as it did), and only these go here. A note of an older Shale has none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    kept_raw: Vec<(Vec<u8>, Vec<u8>)>,
+}
+
+impl Note {
+    /// The pairs of both lists, as paths.
+    fn kept_pairs(&self) -> Result<Vec<(PathBuf, PathBuf)>, String> {
+        let mut all = self.kept.clone();
+        for (file, copy) in &self.kept_raw {
+            all.push((names::path_of(file)?, names::path_of(copy)?));
+        }
+        Ok(all)
+    }
 }
 
 fn note_path(git: &Git, vault: &Path) -> Result<PathBuf, String> {
@@ -42,7 +57,9 @@ fn note_path(git: &Git, vault: &Path) -> Result<PathBuf, String> {
 /// Before the sync's merge of `theirs` into `ours`.
 pub(super) fn begin(git: &Git, vault: &Path, ours: &str, theirs: &str, kept: &[(PathBuf, PathBuf)]) -> Result<(), String> {
     let path = note_path(git, vault)?;
-    let bytes = serde_json::to_vec(&Note { ours: ours.into(), theirs: theirs.into(), kept: kept.to_vec() }).map_err(|e| e.to_string())?;
+    let (text, raw): (Vec<_>, Vec<_>) = kept.iter().cloned().partition(|(file, copy)| file.to_str().is_some() && copy.to_str().is_some());
+    let kept_raw = raw.iter().map(|(file, copy)| (names::raw_bytes(file), names::raw_bytes(copy))).collect();
+    let bytes = serde_json::to_vec(&Note { ours: ours.into(), theirs: theirs.into(), kept: text, kept_raw }).map_err(|e| e.to_string())?;
     crate::fsutil::write_atomic(&path, &bytes).map_err(|e| format!("could not write {}: {e}", path.display()))
 }
 
@@ -63,6 +80,8 @@ pub(super) fn recover(git: &Git, vault: &Path, opts: &Options, tree: &TreeLock) 
         end(git, vault)?;
         return Ok(Saved::default());
     };
+    // (read before anything is undone: a name that cannot be read here is an error then, not after the reset)
+    let kept = note.kept_pairs()?;
     let merge_head = vault.join(git.ok(vault, args!["rev-parse", "--git-path", "MERGE_HEAD"])?.text());
     let going = crate::fsutil::read_to_string(&merge_head).ok().map(|t| t.trim().to_string());
     let head = rev(git, vault, "HEAD")?;
@@ -76,14 +95,14 @@ pub(super) fn recover(git: &Git, vault: &Path, opts: &Options, tree: &TreeLock) 
         if !undo.ok || merge_head.exists() {
             return Err(format!("a merge of the sync was cut off and git could not undo it: {}; your texts are kept as copies; run `git reset --hard` in the vault folder", undo.stderr));
         }
-        incoming::restore_kept(vault, &note.kept)?;
+        incoming::restore_kept(vault, &kept)?;
         end(git, vault)?;
         return Ok(saved);
     }
     if going.is_none() && at_ours {
         let _tree = tree.hold();
         let saved = incoming::restore_marker_files(git, vault, &opts.stamp)?;
-        incoming::restore_kept(vault, &note.kept)?;
+        incoming::restore_kept(vault, &kept)?;
         end(git, vault)?;
         return Ok(saved);
     }

@@ -66,12 +66,19 @@ with a convert button). DATA-008 was written so that Shale never overwrites byte
 now (the tables round-trip all 256 bytes), so that reason does not hold for them. DATA-008 keeps protecting what Shale still cannot read:
 **damaged UTF-8** (valid multi-byte sequences that cover most of the non-ASCII bytes, with a few bad bytes: read as Windows-1252 its umlauts would
 become “Ã¤”, and Convert would write that mojibake as UTF-8; it stays unreadable, `damaged UTF-8 (byte N)`), NUL bytes, UTF-32, invalid UTF-16, control characters and every encoding that is not supported. UTF-8 stays the default for every new file.
-The encoding found when a note is read is stored with the note (`NoteIndex::charset`) and is applied in **one place, the vault's write path**
+The encoding found when a note is read is stored with the note (`NoteIndex::form`) and is applied in **one place, the vault's write path**
 (`Vault::save_checked`, `edit_note`, `write_rewrite` through `encode_note`), so the editor, the autosave, the stamps, task toggles, property
 edits, link rewrites on rename and every refactor write the note back in its encoding without any caller knowing. A character that the
 encoding cannot hold (a link to a note renamed to `Łódź` in a Windows-1252 note) fails that file's write: the editor shows a banner with the
 character and its line, an automatic edit reports the file it could not update, and a file is never written with two encodings. Front
 matter, stamps, the index, search and links work on the decoded text.
+
+**The byte order mark of a UTF-8 note** (#1479, DATA-026) is handled in the same place and the same way, as the second form a note can have besides a single-byte
+set (`NoteForm::Utf8Mark`, `NoteForm::Single(charset)`; `None` is plain UTF-8). `decode_note` takes exactly one leading mark off the text, so every reader finds
+`---` in the first line, and `encode_note` writes it back, so a save writes the mark and one front matter block and never a second block above the mark. A
+mark is no encoding: no banner, and Convert to UTF-8 says it is UTF-8 already. The texts that are compared (the stamps of a save, the disk bytes against the buffer) are
+without the mark, and the mark on the disk at the moment of the write decides whether the file keeps one, so a program that only added or took off the mark is
+no conflict and is not undone; the form of the index is used only for a file that is not there. A new note never starts with a mark.
 
 **Convert to UTF-8** is offered where it applies: a banner for any file or note that is not UTF-8 or UTF-16 names its encoding with
 **Convert to UTF-8** and **Keep <encoding>** (the answer stored per file in the vault's state). Converting a plain-text file applies at the

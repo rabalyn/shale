@@ -28,6 +28,14 @@ Highlights (`==text==`) and the colours of [[Editor]] (`<mark style="background:
 
 Footnotes are printed as on screen: a reference is a small raised label that links to its definition, which is printed where it stands in the note with its label raised and its text a little smaller. `<u>` is underlined, `<sub>` and `<sup>` are lowered and raised in a smaller size, and `<br>` in a table cell starts a new line in the cell (see [[Editor]]).
 
+**A footnote inside a footnote** (`[^1]: see also [^2]`) is printed where it stands in the built-in PDF. Word, LaTeX and Typst have no footnote in a footnote, so there the inner text goes into the outer footnote in parentheses (`see also (the inner words)`), once for each outer footnote; a mark that would only repeat words that are there already is left out. A footnote that holds a block (code, a list or a table), or that is nested too deep or too long, stays as its mark and the export's warnings say which.
+
+A footnote definition that no mark uses (`[^9]: words` with no `[^9]` in the text) is not in a Word, LaTeX, Typst or website export, and the warnings of the export name it (the note, the label and the line, never the words). The built-in PDF prints definitions where they stand and says nothing.
+
+**Raw HTML with an address** (#1504): in the built-in PDF, the LaTeX and Typst exports and the books of them, a tag you typed as HTML never prints its address. `<a href="https://example.org">the site</a>` becomes a link with the same words (also a mail or phone address); `<a href="Private/Plan.md">the plan</a>` and every other address (a note, a file, `file:///…`) is only the words. A tag that loads something and cannot be drawn (`<video>`, `<audio>`, `<source>`, `<iframe>`, `<object>`, `<embed>`, `<picture>`, `<img>` of the web …) goes and the words between stay, and so does any other tag with an address that is no web address. A word in angle brackets that is no real tag, as in `cp <source> <dest>`, is printed as you typed it. `<mark>`, `<u>`, `<sub>` and the other tags stay as before, and code and formulas are never changed. A link in angle brackets to a file (`<file:///home/…>`) is printed as "(link to a file)", also in the Word export. The warnings name the note and the lines where something was left out, never the address. The website has its own rule ([[Publishing a vault]]).
+
+A note you **embed** (`![[Other]]`) keeps its own footnotes in an export: `[^1]` of the embedded note and `[^1]` of the note around it are two footnotes, each with its own text, also when the same note is embedded twice. `![[Other#Heading]]` and `![[Other#^block]]` bring the definitions their text uses along. A footnote mark whose definition the embedded note does not have is printed as its label in brackets; it never takes the text of a footnote of the note around it.
+
 Math is typeset as on screen (see [[Editor]]): inline formulas sit on the baseline of their line, which is as tall as they need, display formulas are centred, and a formula in a table cell is drawn in its cell. The formulas are vector outlines of the glyphs of the math font and filled rules for bars and roots, so they stay sharp at any zoom; they are drawings, not text, so they cannot be selected or searched. A formula Shale cannot typeset is printed as code. A formula SVG (`![[… formula 1.svg]]`, see [[Editor#A formula as an SVG file]]) is printed as the math of the TeX in the file, in the line or centred on its own line, not as a picture.
 
 Code looks as on screen: fenced code blocks and inline code are printed in their syntax colours on the same dark code background as in the reading view (see [[Editor]]), the text still selectable.
@@ -203,7 +211,9 @@ Handbook/                     the book: its title is the folder note's `title`, 
 ```
 
 - **Chapters are notes.** Every note of the folder and its subfolders is a chapter, except one with
-  `export: false` in its properties. Pictures, drawings, PDFs, sounds and videos are no chapters: they are
+  `export: false` in its properties, or one that Shale cannot read (damaged text): it is left out, and the warnings name it
+  with the reason. Exporting such a note alone is an error that names it, and a note that embeds it shows "Note “X” could
+  not be read" in its place. If the folder's own note cannot be read, the export stops and says so. Pictures, drawings, PDFs, sounds and videos are no chapters: they are
   printed where a note embeds them. Folders that start with `.` or `_`, the folders `exports` and `templates`
   of the vault and folders without a chapter are left out.
 - **The folder note** introduces a folder: `index.md`, else `README.md`, else the note named like the

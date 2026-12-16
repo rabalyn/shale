@@ -27,7 +27,7 @@ fn formulas() -> Vec<(String, String)> {
 /// Evaluate `text` for the note `A.md` and show the answer, or the error as `error: …`.
 fn run(vault: &Vault, text: &str) -> String {
     let f = formulas();
-    let ctx = Ctx { vault, file: Path::new("A.md"), this: Path::new("B.md"), formulas: &f, now_ms: now() };
+    let ctx = Ctx { vault, file: Path::new("A.md"), this: Path::new("B.md"), formulas: &f, now_ms: now(), scope: Scope::All };
     match eval_text(&ctx, text) {
         Ok(v) => show(&v),
         Err(why) => format!("error: {why}"),
@@ -229,7 +229,7 @@ fn query_048_steps_and_depth_are_limited() {
     assert!(run(&v, &deep).starts_with("error:") || run(&v, &deep) == "1");
     // a formula that reads itself through another stops
     let f = vec![("a".to_string(), "formula.b".to_string()), ("b".to_string(), "formula.a".to_string())];
-    let ctx = Ctx { vault: &v, file: Path::new("A.md"), this: Path::new("A.md"), formulas: &f, now_ms: now() };
+    let ctx = Ctx { vault: &v, file: Path::new("A.md"), this: Path::new("A.md"), formulas: &f, now_ms: now(), scope: Scope::All };
     assert!(eval_text(&ctx, "formula.a").unwrap_err().contains("reads itself"));
 }
 
@@ -238,7 +238,7 @@ fn query_048_steps_and_depth_are_limited() {
 fn query_047_the_summaries_of_a_column() {
     let (v, _d) = vault("sums");
     let f: Vec<(String, String)> = Vec::new();
-    let ctx = Ctx { vault: &v, file: Path::new("A.md"), this: Path::new("A.md"), formulas: &f, now_ms: now() };
+    let ctx = Ctx { vault: &v, file: Path::new("A.md"), this: Path::new("A.md"), formulas: &f, now_ms: now(), scope: Scope::All };
     let base = Base { summaries: vec![("customAverage".into(), "values.mean().round(1)".into()), ("bad".into(), "values.nope()".into())], ..Base::default() };
     let nums: Vec<Value> = [1.0, 2.0, 6.0, 3.0].iter().map(|n| Value::Num(*n)).collect();
     let sum = |name: &str, values: &[Value]| summarize(&ctx, &base, name, values).map(|v| show(&v)).unwrap_or_else(|e| format!("error: {e}"));
@@ -298,7 +298,7 @@ mod property {
         fn query_011_any_expression_is_answered_or_refused_and_nothing_panics(source in text()) {
             VAULT.with(|(v, _)| {
                 let f = formulas();
-                let ctx = Ctx { vault: v, file: Path::new("A.md"), this: Path::new("B.md"), formulas: &f, now_ms: now() };
+                let ctx = Ctx { vault: v, file: Path::new("A.md"), this: Path::new("B.md"), formulas: &f, now_ms: now(), scope: Scope::All };
                 if let Ok(e) = expr::parse(&source) {
                     let _ = check(&e);
                     let _ = eval(&ctx, &e);

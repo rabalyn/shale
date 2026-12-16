@@ -416,7 +416,7 @@ impl ShaleApp {
     /// "Exclude them": an ignore rule for every file that was held back (SYNC-092).
     fn exclude_blocked(&mut self) {
         let Some(blocked) = self.sync.last_report.as_ref().map(|r| r.blocked.clone()) else { return };
-        let held: Vec<_> = blocked.into_iter().filter(|f| !f.committed).collect();
+        let (held, stuck): (Vec<_>, Vec<_>) = blocked.into_iter().filter(|f| !f.committed).partition(guard::excludable);
         self.ignore_edit(|d| {
             for f in &held {
                 match &f.why {
@@ -427,7 +427,7 @@ impl ShaleApp {
                             d.add_own(&p)?;
                         }
                     }
-                    guard::Why::Kind(_) | guard::Why::Found(..) | guard::Why::Linked => {
+                    guard::Why::Kind(_) | guard::Why::Found(..) | guard::Why::Linked | guard::Why::LinkedUnknown(_) => {
                         let p = ignore::file_pattern(&f.path).ok_or("a file that cannot be a rule")?;
                         d.add_own(&p)?;
                     }
@@ -435,8 +435,14 @@ impl ShaleApp {
             }
             Ok(Some(format!("{} file(s) are excluded: they are not synced.", held.len())))
         });
+        // a file whose name is not text gets no rule (a rule is text and could match another note): it stays in the list; rename it, or push anyway
+        if !stuck.is_empty() {
+            let said = format!("{} file(s) have a name that is not text and cannot be excluded by a rule: rename them, or use “Push anyway (I checked)”.", stuck.len());
+            let note = self.sync.ignore.message.take().filter(|(_, ok)| *ok).map(|(m, _)| format!("{m} ")).unwrap_or_default();
+            self.sync.ignore.message = Some((format!("{note}{said}"), false));
+        }
         if let Some(r) = self.sync.last_report.as_mut() {
-            r.blocked.retain(|f| f.committed);
+            r.blocked.retain(|f| f.committed || !guard::excludable(f));
         }
         self.sync.last_start = None;
         self.start_sync();

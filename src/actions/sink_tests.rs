@@ -200,3 +200,26 @@ fn ext_151_only_passes_the_keys_to_the_helper_and_a_bad_key_is_exit_1_with_a_mes
         assert!(w.made.lock().unwrap().iter().all(|s| s.params.lock().unwrap().is_none()), "no push was asked of the helper");
     }
 }
+
+// spec: EXT-159
+#[test]
+fn ext_159_the_command_line_says_a_note_with_an_unclosed_comment_is_not_sent_once_also_for_a_push_of_only_that_note() {
+    let w = world("warn-once", Script::default(), ENABLED);
+    std::fs::write(w.vault.join("Open.md"), "# Open\n\nsee %% SECRET never closed\n").unwrap();
+    store_password(&w, "pw-cli-warn-once");
+    let o = run(&w, &[], &[ADDON]).unwrap();
+    let said = |t: &str| t.matches("Open.md is not sent").count();
+    assert_eq!(said(&o.text), 1, "once, from the lines of the result: {}", o.text);
+    assert_eq!(said(&o.warnings.join("\n")), 0, "{:?}", o.warnings);
+    assert!(o.text.contains("line 3") && !o.text.contains("SECRET"), "{}", o.text);
+    // the helper was handed the two notes that are fine, not this one
+    let seen = w.made.lock().unwrap()[0].clone();
+    assert_eq!(seen.contents.lock().unwrap().len(), 2);
+    // a push of only this note: the reason is the answer, with the line
+    let w = world("warn-only", Script::default(), ENABLED);
+    std::fs::write(w.vault.join("Open.md"), "# Open\n\nsee %% SECRET never closed\n").unwrap();
+    store_password(&w, "pw-cli-warn-only");
+    let f = run(&w, &["--only", "Open.md"], &[ADDON]).unwrap_err();
+    assert!(f.message.starts_with("only: Open.md is not sent: ") && f.message.contains("line 3") && !f.message.contains("SECRET"), "{}", f.message);
+    assert!(w.made.lock().unwrap().iter().all(|s| s.params.lock().unwrap().is_none()), "the helper was never asked");
+}

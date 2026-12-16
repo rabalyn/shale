@@ -81,11 +81,14 @@ pub struct Push {
     /// A push of only some notes (EXT-151): the keys of the plan's note entries to write. None is the full push. The plan is the whole one and
     /// `sink/open` serves only these notes and what they show.
     pub only: Option<Vec<String>>,
+    /// What the plan said of the notes it did not send or sent plainly (`choose::Built::warnings`, EXT-159), as lines of the result. The window sets it, because it has no other
+    /// place to show them; the command line prints them itself from the plan and leaves it empty, so that no line is said twice.
+    pub warnings: Vec<String>,
 }
 
 impl Push {
     pub fn new(addon: &str, decl: SinkDecl, values: Map<String, Value>, vault: PathBuf, plan: Plan, dirs: (String, RunDirs)) -> Push {
-        Push { addon: addon.to_string(), decl, values, vault, plan, dry_run: false, mode: SinkMode::Push, run: dirs.0, dirs: dirs.1, copy_cap: MAX_COPIED_BYTES, cancel_grace: CANCEL_GRACE, export_to: None, only: None }
+        Push { addon: addon.to_string(), decl, values, vault, plan, dry_run: false, mode: SinkMode::Push, run: dirs.0, dirs: dirs.1, copy_cap: MAX_COPIED_BYTES, cancel_grace: CANCEL_GRACE, export_to: None, only: None, warnings: Vec::new() }
     }
 }
 
@@ -137,7 +140,7 @@ fn routes(run: &str, spool: &Arc<Mutex<Spool>>) -> Arc<dyn ServiceHandler> {
 pub struct Report {
     pub result: SinkResult,
     pub cancelled: bool,
-    /// The plan entries left out as too big (EXT-134), one line each, also in `result.lines`.
+    /// The plan entries left out (too big, EXT-134, or a note the gate refuses, EXT-159), one line each, also in `result.lines`.
     pub left_out: usize,
 }
 
@@ -195,7 +198,7 @@ fn answer_of(host: &Host, pending: &Pending, key: &str, cancel: &Cancel, grace: 
 
 /// One push (EXT-133): the helper is started by `launcher`, runs `sink/push`, and whatever happens the output is taken, the copies and the
 /// folders are removed and the helper is ended. `progress` hears each `progress` notification of the helper (the busy list, EXT-137).
-pub fn push(launcher: Box<dyn Launcher>, job: Push, cancel: &Cancel, progress: &dyn Fn(&TaskProgress)) -> Result<Report, String> {
+pub fn push(launcher: Box<dyn Launcher>, mut job: Push, cancel: &Cancel, progress: &dyn Fn(&TaskProgress)) -> Result<Report, String> {
     // EXT-151: a bad `only` is refused before the helper is started
     if let Some(only) = &job.only {
         job.plan.check_only(only)?;
@@ -206,6 +209,7 @@ pub fn push(launcher: Box<dyn Launcher>, job: Push, cancel: &Cancel, progress: &
         std::fs::create_dir_all(dir).map_err(|e| format!("{} could not be made ({e})", dir.display()))?;
     }
     let left_out: Vec<String> = job.plan.left_out.iter().map(|l| format!("{} is not sent: {}", l.key, l.reason)).collect();
+    let plan_warnings = std::mem::take(&mut job.warnings);
     let keys: HashSet<String> = job.plan.keys();
     let total = job.plan.len() as u64;
     let (outside, outside_truncated) = (job.plan.outside.clone(), job.plan.outside_truncated);
@@ -268,7 +272,7 @@ pub fn push(launcher: Box<dyn Launcher>, job: Push, cancel: &Cancel, progress: &
     };
     let mut result = outcome.cleaned();
     let taken = writeback::take(&output, &Scope { vault: &job.vault, addon: &job.addon, sink: &job.decl.id, keys: &keys, only: job.only.as_deref(), secret_fields: &job.decl.secret_fields() });
-    for text in left_out.iter().chain(taken.lines.iter()).chain(state_note.iter()) {
+    for text in plan_warnings.iter().chain(left_out.iter()).chain(taken.lines.iter()).chain(state_note.iter()) {
         result.lines.push(SinkLine { level: LineLevel::Warn, entry: None, text: text.clone(), url: None });
     }
     if let (SinkMode::Files, Some(to), false) = (&job.mode, &job.export_to, job.dry_run) {

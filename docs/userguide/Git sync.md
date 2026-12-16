@@ -94,7 +94,12 @@ reads which files it leaves alone.
 - **Before a push Shale looks through what would go.** Notes, text files (up to 4 MB) and every file name are checked for
   e-mail addresses, phone numbers, IBANs, postal addresses and the full names and addresses of the people in your address
   books; a file with such a finding waits until you choose **exclude** or **push anyway (I checked)** (remembered until the
-  file changes). It does not look into pictures or PDFs and does not find everything.
+  file changes). It reads a file the way the vault does (a note or text file in Windows-1252 or another single-byte encoding is read
+  with its umlauts too). A file it cannot read as text (for example UTF-16, or a note with damaged text) is not looked into: it
+  waits too, and the list says so; **exclude** it, convert it to UTF-8, or push it anyway after you looked at it. It does not look
+  into pictures or PDFs and does not find everything. While a note in one of your private folders cannot be read, Shale cannot
+  tell which files it links: a picture or file that is new in this push and that no readable note links waits too, and the list
+  names that note. Make the note readable (convert it to UTF-8), **exclude** the file, or push it anyway after you looked at it.
 - **Shale's rules for personal data are on from the start.** When you turn sync on, Shale adds a block to the
   `.gitignore` (between `# shale-ignore-begin` and `# shale-ignore-end`) for the folders that hold other people's data:
   your address books (every folder in Settings → Vault → Address books, [[Tags and people]]) and **one rule for the addons folder**

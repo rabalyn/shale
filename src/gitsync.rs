@@ -65,6 +65,8 @@ mod ignore_sync_tests;
 mod interrupted_tests;
 #[cfg(all(test, unix))]
 mod no_loss_fault_tests;
+#[cfg(all(test, target_os = "linux"))]
+mod non_utf8_names_tests;
 #[cfg(test)]
 mod purge_blocks_tests;
 #[cfg(all(test, unix))]

@@ -49,12 +49,30 @@ A private note (mail, event, post, chat, contact, ticket, or a note in the peopl
 `publish: true` or because its kind is ticked in **Also publish**. "All notes", a folder rule and a tag rule never choose
 it; the Publishing page counts the private notes the rules would have chosen and says they are held back. A file that a private note that is not published links (a ticket's PDF that a public note shares) counts as private too: it is not copied, wherever it lies, and the public note shows the link as text with a warning.
 
+A note that Shale cannot read (damaged text) is not published. The result says so in one line, naming the notes that the
+rules would have chosen; what such a note says about itself (`publish: false`) cannot be known.
+
 Changing a rule changes no note. Shale reads the rules and your notes and never writes to the vault.
 
 # What is written, and what never is
 
 - Only the chosen notes. A link from a published note to a note that is **not** published is written as its text,
   without the address, and nothing of the other note (its text, name, tags, links, backlinks) is in the site.
+- An **embed of a note that is not published** (`![[Plan]]`, one section or one block of it, also through another note) is not
+  written out: the page shows only "Embedded note not available", the same words for a note that is held back, excluded,
+  not there, unreadable or has a name two notes share, and no name, folder or text of it. The same holds for a **list or
+  table of a query block** and a **base**: only published notes are in it, "and 3 more" counts only those, and a link,
+  backlink or property in a cell that names a note that is not published is left out, as is a matching line that is part of an
+  HTML tag over several lines. The publish summary lists which
+  embeds were left out and why; the names are only there, never in the site. To show the text, publish the note.
+  Embedding a note does not publish it. A **text file** that you embed as code (`![[tool.rs]]`) is written only when the
+  site would also copy it (not a hidden file, not one that a private note links); otherwise "Embedded file not available".
+  A **drawing** gets the same test (one that a private note links is "Embedded file not available"), and so does each **picture
+  inside a drawing**: one that would not be copied is the dashed box of a missing picture, without its name (a picture saved
+  inside the drawing itself stays). The **file cards of a canvas** show the title of a published note; a card of a note that is
+  not published, not there or a file shows "Embedded note not available" or "Embedded file not available", never its path.
+  A **`.bib` file** that would not be copied is not used: no bibliography is in effect and the citations stay as written.
+  The publish summary names the drawing, note and file; the site never does.
 - A picture, sound, video, PDF or other file is written only when a published note embeds or links it, also when it lies outside the note's folder (in `z_media/`, `addons/shared/` or another folder).
 - Never written: files and folders that start with a dot (`.shale`, `.trash`), conflict copies (`Name (conflict
   2026-11-20 1005).md`), temporary files, and mail originals (`.eml`, `.ics`).
@@ -81,6 +99,32 @@ Changing a rule changes no note. Shale reads the rules and your notes and never 
   language, and math (`$x^2$`, `$$…$$`, a `math` block) are shown; math is typeset when the site is built, so the
   browser runs no script for it. A formula SVG (see [[Editor#A formula as an SVG file]]) is copied as a picture and set
   on the baseline of its line, or as a centred block when it stands alone on its line. Page-break lines are left out, and a `<div align="center">` block stays aligned.
+- **HTML in a note** stays HTML on the page. A browser reads no Markdown inside an HTML block (a line that starts with a tag
+  such as `<div>`, `<p align="center">` or `<picture>`), so the export writes links and pictures there as HTML too: `[[Note]]`
+  and `[text](Note.md)` become links, `![[sea.png]]` and `<img src="sea.png">` become pictures at the address of the site (also
+  when the site lives below a path), and the text of a link is the text as you typed it. An `<img>` keeps its alt text, title,
+  width, height, class, alignment and a simple `style`; its other attributes (`onerror` and the like, `srcset`) are left out, as
+  they always were. Inside a tag, a `<script>`, `<style>` or `<textarea>` nothing can be a link, so a link there is only its
+  text, never the place of the note.
+- **Addresses in HTML tags** are looked up in the vault like the links of Markdown. `<a href="Note.md">`, `<source srcset="sea.png 1x,
+  Note.md 2x">`, `<video src poster>`, `<object data>`, `<form action>`, `<meta http-equiv=refresh>` and every other attribute that holds
+  an address (also with the address written with `%20`, `&#47;`, `\` or capital letters, in a quote, a list or over several lines) become
+  the address of the site when the note or file is published (also when the site lives below a path). A web, mail or phone address and
+  a place on the same page (`#top`) stay as typed. Anything else (a note or picture that is not published, one that is not there or that
+  two notes share, a path of your computer, `file:///home/…`, `javascript:` and every other kind of address) is taken out of the tag: the
+  tag and its words stay, and the summary of the export names the note, the tag and the line, never the address. In the same way a
+  `style` that loads a file which is not a web address, a `srcdoc` and any other attribute that is only the path of a note or file
+  that is not published (`title="Private/Plan.md"`), begins with `file:` or loads a file with `url(…)` are taken out, as are the
+  attributes of an end tag (`</a title="x">`), and so are a reference link `[r]: Private/Plan.md` that points
+  there and a link in angle brackets such as `<file:///home/…>`. What stays as you typed it: a path in the middle of a sentence
+  (`title="see Private/Plan.md"`), the text of a `<script>` or `<style>`, a comment that stays on the page, the title of a Markdown
+  link, and a tag that Markdown does not read as a tag (no blank between its attributes, in a paragraph), which shows as characters.
+  Keep a path that must not be published out of such text.
+- **A tag that is never closed** (`<script>`, `<style>`, `<textarea>`, `<title>`, `<svg>`, `<video>`, `<details>`, `<!--`, a `<div class="…` with no
+  `>`, and the like) would take the rest of the page for its content in a browser, so the words below it would be gone. The export
+  writes such a tag as text, so you see the characters and the rest of the page is the page, and the summary of the export names the
+  note, the tag and the line (the line as it is stored in the note, when the export can tell it). Close the tag, or take it out, to
+  have the HTML you meant.
 - A picture keeps its width and its alias (`![[sea.png|Sea at dusk|300]]`). An embedded sound, video or PDF
   (`![[song.mp3]]`, `![[clip.mp4|480]]`, `![[paper.pdf]]`) is shown with a player in the page (the PDF as a link that downloads
   it, opening at its page when you name one); the width works for sounds and videos. A picture or a video with a width and a height (`![[sea.png|300x200]]`) is shown exactly that size, and a PDF with `#page=3` opens at that page and with `#height=400` is that high, as in the editor. A plain link
@@ -137,7 +181,7 @@ Open **Settings → Publishing**. With the switch off the page shows only the sw
   contacts) and in notes of the type `person` or `contact`, and for phone numbers and postal addresses in the common
   European formats. It would rather find too much than too little. It reads notes and text files (also your
   attachments, up to 4 MB) and looks at every file name; **it does not look into pictures, PDFs or other files**, and it
-  does not find everything, so look at what you publish. It works in the background with a progress and Cancel, and skips
+  does not find everything, so look at what you publish. It reads a file the way the vault does (Windows-1252 and the other single-byte encodings too); a file it cannot read as text (for example UTF-16, or a note with damaged text) is listed as not looked into, so the dialog asks about it, and it is never remembered as clean. It works in the background with a progress and Cancel, and skips
   notes that were clean and have not changed; Shale keeps that list, and what you allowed, on this computer only (in
   `.shale/`, never published and never synced), without any name, address or number in it. The same check runs before a
   push of git sync ([[Git sync]]).
@@ -406,6 +450,15 @@ The same settings can be written in `<vault>/.shale/settings.json`:
   the notes show are attached to the page; code, callouts (`info`, `success`, `warning`, `error` boxes), tables, lists,
   footnotes and links become what XWiki 2.1 has. What has none (a formula, a table's alignment) is written as plainly as it goes and
   listed with the command's warnings.
+- **Comments are not sent.** What you write between `%%` and `%%` or between `<!--` and `-->` (also over several lines,
+  in a list, a table, a heading or a footnote) stays in your vault: it is in no page, title, picture or list of files, and a
+  diagram or a link inside a comment is sent as nothing. A comment sign in code stays as it is. A note whose comment is
+  **never closed**, or that holds a `<!--` that nothing closes inside it (`<!-- a <!-- b --> c -->`), is not sent: the result says "is not sent" with the line where the comment starts, so you can close it
+  or put the sign in code (an HTML comment that begins with `shale` or `dataflow:` counts as a comment here, and so does one in the properties of a note); the same line is the answer when you push only that note. In the properties, text after a space and `#` is a YAML comment and is not sent, so a value with a `#` in it needs quotes (`title: "Ticket #12"`). The page of a note that is not sent stays as it is in the XWiki, so a comment that an earlier push sent stays on it until the note can be pushed. A page that an earlier Shale (0.9.0) pushed with a comment is sent again, even when the note did
+  not change, and the result says "a private comment was sent before" for it. **The XWiki keeps every old version of a page in its history**,
+  so the comment can still be read there. To remove it, open the page's History in the XWiki, select the old versions that
+  hold the comment and delete them. Deleting versions needs a right that an ordinary user may not have (in the XWiki's
+  own manual it is an administrator's action): if the History has no delete button for you, ask the wiki's administrator.
 - **A mermaid diagram is sent as a picture.** The office XWiki has no mermaid, so Shale draws every diagram it can draw (see
   [[Diagrams]]) while it pushes, in light colours on a white ground, and attaches it to the page as `mermaid-1.png`, `mermaid-2.png`
   and so on (the first, second diagram of the note), shown at its normal size with the diagram's title (or "Diagram 1") as its alt text. Nothing
