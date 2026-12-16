@@ -29,7 +29,7 @@ impl ShaleApp {
             if given {
                 self.dms_start(id, title, note, ctx);
             } else {
-                self.modal = Some(Modal::PaperlessConsent { id, title: title.to_string(), note: note.to_path_buf(), link: None });
+                self.open_modal(Modal::PaperlessConsent { id, title: title.to_string(), note: note.to_path_buf(), link: None });
             }
         }
         Some(pick::link(&settings.url, id, title))

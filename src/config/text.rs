@@ -668,9 +668,7 @@ mod tests {
             dismissed_hints: vec!["templates.sink-hint".into()],
             addons_move_yes: vec!["/w/vault".into()],
             keyboard_layout: Some("de".into()),
-            left_sidebar_width: Some(280),
-            right_sidebar_width: Some(310),
-            addon_tree_width: Some(333),
+            widths: crate::config::WidthsCfg { left_sidebar_width: Some(280), right_sidebar_width: Some(310), addon_tree_width: Some(333) },
             mail_encryption_consent: Some("2026-11-14 12:00".into()),
             social_accounts: vec![SocialAccountEntry {
                 account: Account { scopes: Some("read write".into()), post_language: Some("de".into()), ..Account::new(Network::Mastodon, "https://m.test", "ada@m.test", "Ada") },

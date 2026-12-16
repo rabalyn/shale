@@ -6,7 +6,7 @@
 
 use super::*;
 use crate::config::testing::TestConfig;
-use crate::config::Config;
+use crate::config::{Config, SaveOutcome};
 use crate::vault_state::{to_bytes, VaultData};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -179,10 +179,11 @@ fn make_config() -> Sv {
     let cfg_guard = TestConfig::new("wf-config");
     let file = cfg_guard.file();
     let mut cfg = Config::default();
-    cfg.save().unwrap();
+    cfg.save(&mut SaveOutcome::default()).unwrap();
     let old = crate::fsutil::read(&file).unwrap();
     cfg.date_prefix_new_notes = !cfg.date_prefix_new_notes;
     let new = cfg.file_text().into_bytes();
+    let cfg = RefCell::new(cfg);
     let (new2, file2, file3) = (new.clone(), file.clone(), file.clone());
     Sv {
         root: file.parent().unwrap().to_path_buf(),
@@ -190,7 +191,7 @@ fn make_config() -> Sv {
         disk: Box::new(move || crate::fsutil::read(&file2).unwrap_or_default()),
         old,
         new,
-        save: Box::new(move || cfg.save()),
+        save: Box::new(move || cfg.borrow_mut().save(&mut SaveOutcome::default())),
         pending: Box::new(move || crate::fsutil::read(&file3).unwrap_or_default() != new2),
         starts: Box::new({
             let file = file.clone();
@@ -200,7 +201,7 @@ fn make_config() -> Sv {
 }
 
 // spec: DATA-035
-// the break: src/config.rs, Config::save_to: map the error of `write_private` to `Ok(())` (a failed save is not shown); for Crash:
+// the break: src/config.rs, Config::replace_file: map the error of `replace_if_unchanged_private` to `Ok(true)` (a failed save is not shown); for Crash:
 // crates/shale-fsio/src/lib.rs, write_temp: rename the temporary file over the target before its content is written
 #[test]
 fn data_035_config_toml_fails_to_save_with_an_error_and_is_told() {
@@ -208,7 +209,7 @@ fn data_035_config_toml_fails_to_save_with_an_error_and_is_told() {
 }
 
 // spec: DATA-035
-// the break: src/config.rs, Config::save_to: map the error of `write_private` to `Ok(())`
+// the break: src/config.rs, Config::replace_file: map the error of `replace_if_unchanged_private` to `Ok(true)`
 #[test]
 fn data_035_config_toml_fails_to_save_with_a_full_disk_and_is_told() {
     drive("Config::save", Kind::NoSpace, &make_config);
@@ -228,6 +229,10 @@ fn make_settings_tab() -> Sv {
     let mut w = world("settings-tab", &[]);
     let old_text = Config::default().file_text();
     crate::config::write_private(&file, old_text.as_bytes()).unwrap();
+    // the window stands on this file (a save of the tab replaces only the version it knows, CFG-095), and keeps it
+    w.app.config_kept = true;
+    w.app.cfg = Config::load().0;
+    w.app.settings_file_baseline();
     let mut changed = Config::default();
     changed.date_prefix_new_notes = !changed.date_prefix_new_notes;
     let new_text = changed.file_text();
@@ -261,7 +266,7 @@ fn make_settings_tab() -> Sv {
 }
 
 // spec: DATA-035
-// the break: src/settings_file.rs, ShaleApp::save_settings_file: in the `Err(e)` arm of `write_private` set `self.sf.dirty = false;` (the text of the tab would be called saved); for Crash:
+// the break: src/settings_file.rs, ShaleApp::replace_tab_text: in the `Err(e)` arm of `replace_if_unchanged_private` set `self.sf.dirty = false;` (the text of the tab would be called saved); for Crash:
 // crates/shale-fsio/src/lib.rs, write_temp: rename the temporary file over the target before its content is written
 #[test]
 fn data_035_the_settings_file_tab_fails_to_save_with_an_error_and_keeps_its_text() {
@@ -269,7 +274,7 @@ fn data_035_the_settings_file_tab_fails_to_save_with_an_error_and_keeps_its_text
 }
 
 // spec: DATA-035
-// the break: src/settings_file.rs, ShaleApp::save_settings_file: in the `Err(e)` arm of `write_private` set `self.sf.dirty = false;`
+// the break: src/settings_file.rs, ShaleApp::replace_tab_text: in the `Err(e)` arm of `replace_if_unchanged_private` set `self.sf.dirty = false;`
 #[test]
 fn data_035_the_settings_file_tab_fails_to_save_with_a_full_disk_and_keeps_its_text() {
     drive("settings_file_flush", Kind::NoSpace, &make_settings_tab);

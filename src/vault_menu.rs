@@ -172,9 +172,13 @@ enum Next {
 impl ShaleApp {
     /// Open the dropdown: the open vault is the selected line.
     pub(crate) fn open_vault_menu(&mut self) {
+        // a dialog that holds something stays (#1519); the vault menu is a way out of a vault, but not out of that dialog
+        if self.refuse_for_dialog() {
+            return;
+        }
         // the folders are looked at again: one may be back, or gone
         self.presence.clear();
-        self.modal = Some(Modal::Vaults(Box::new(self.vault_menu())));
+        self.open_modal(Modal::Vaults(Box::new(self.vault_menu())));
     }
 
     /// Look up the folders of the known vaults that have no answer yet (VAULT-038).

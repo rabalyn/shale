@@ -254,7 +254,10 @@ selection. With a list of links open, Enter and Tab pick from it. Ctrl+Z takes b
 
 There are three places a capture can go. In the first the text is a new note, as **New note from template** makes it
 (the `folder` and `filename` of the template). In the second it goes under a heading of a note. In the third it goes
-into today's entry of a journal note. A note or a heading that is not there is made.
+into today's entry of a journal note. A note or a heading that is not there is made. If the window is open while you rename
+or move the note (or its folder) in Shale, the text goes into the note at its new place. If the note was there when the window
+opened and is gone when you press Done (moved by another program, or deleted), Shale says so and keeps the text in the
+window; it does not make a second note.
 
 **Meeting minutes** into a new note of the folder Meetings, with the topic in its name:
 

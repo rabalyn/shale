@@ -183,25 +183,25 @@ fn ext_123_the_width_of_the_tree_is_dragged_kept_and_never_leaves_the_pane_less_
     let key = w.key("ticket").to_string();
     let handle = |w: &W| w.app.addon_ui.panes[&key].handle.expect("a wide window has the border");
     let start = handle(&w);
-    assert_eq!(w.app.cfg.addon_tree_width, None, "nothing is stored before the border is dragged");
+    assert_eq!(w.app.cfg.widths.addon_tree_width, None, "nothing is stored before the border is dragged");
     let from = start.center();
     let to = from + Vec2::new(60.0, 0.0);
     w.hl.press_and_move(&mut w.app, from, &crate::ui_test_support::Headless::steps(from, to, 6));
-    assert_eq!(w.app.cfg.addon_tree_width, None, "not written while the border is dragged");
+    assert_eq!(w.app.cfg.widths.addon_tree_width, None, "not written while the border is dragged");
     w.hl.release(&mut w.app, to);
     let moved = handle(&w);
     assert!((moved.center().x - start.center().x - 60.0).abs() < 4.0, "{start:?} -> {moved:?}");
-    let stored = w.app.cfg.addon_tree_width.expect("written when the drag ends");
+    let stored = w.app.cfg.widths.addon_tree_width.expect("written when the drag ends");
     assert!(stored as f32 >= MIN_TREE_W && crate::config::text::to_toml(&w.app.cfg).contains(&format!("addon_tree_width = {stored}")), "the file has it");
     // too far to the left: the tree keeps its least width; too far to the right: the pane keeps its
     let from = handle(&w).center();
     w.hl.press_and_move(&mut w.app, from, &crate::ui_test_support::Headless::steps(from, from - Vec2::new(3000.0, 0.0), 8));
     w.hl.release(&mut w.app, from - Vec2::new(3000.0, 0.0));
-    assert_eq!(w.app.cfg.addon_tree_width, Some(MIN_TREE_W as u32));
+    assert_eq!(w.app.cfg.widths.addon_tree_width, Some(MIN_TREE_W as u32));
     let from = handle(&w).center();
     w.hl.press_and_move(&mut w.app, from, &crate::ui_test_support::Headless::steps(from, from + Vec2::new(3000.0, 0.0), 8));
     w.hl.release(&mut w.app, from + Vec2::new(3000.0, 0.0));
-    let most = w.app.cfg.addon_tree_width.unwrap() as f32;
+    let most = w.app.cfg.widths.addon_tree_width.unwrap() as f32;
     let h = handle(&w);
     assert!(h.max.x + MIN_PANE_W <= 1500.0 + 1.0 && most > MIN_TREE_W, "the pane keeps at least {MIN_PANE_W}: {h:?}");
 }

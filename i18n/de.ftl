@@ -617,6 +617,15 @@ group-update-failed = Die Gruppenlisten in den Notizen wurden nicht aktualisiert
 group-update-more = und { $n } weitere
 group-update-left = Die Gruppenlisten in diesen Notizen von „{ $vault }“ wurden nicht aktualisiert: { $notes }. Ändere die Gruppe oder die Person noch einmal oder setze die Markierungen von Hand.
 group-leave-still-updating = Die Gruppenlisten in den Notizen werden noch aktualisiert, der Vault wird deshalb nicht verlassen. Versuche es noch einmal, wenn das fertig ist
+dialog-text-leave = Der Dialog „{ $dialog }“ ist mit Text darin offen, der Vault wird deshalb nicht verlassen. Schließe den Dialog zuerst ab oder brich ihn ab
+dialog-text-load = Der Vault wurde gelesen, aber der Dialog „{ $dialog }“ ist mit Text darin offen. Der Vault wird geöffnet, wenn du den Dialog abgeschlossen oder abgebrochen hast
+dialog-text-kept = Der Text des Dialogs „{ $dialog }“ wurde im Wiederherstellungsordner beiseitegelegt: { $path }
+dialog-text-lost = Der Text des Dialogs „{ $dialog }“ konnte nicht beiseitegelegt werden: { $why }
+dialog-text-unwritten = Der Dialog „{ $dialog }“ wurde mit dem geschlossen, was darin eingegeben war. Das wird nicht aufbewahrt
+dialog-text-busy = Der Dialog „{ $dialog }“ ist mit Text darin offen, deshalb wurde kein anderer Dialog geöffnet. Schließe ihn zuerst ab oder brich ihn ab
+dialog-text-import = Der Dialog „{ $dialog }“ ist mit Text darin offen, deshalb wurde nichts importiert. Schließe ihn zuerst ab oder brich ihn ab und lege die Dateien dann noch einmal ab
+dialog-text-paste = Der Dialog „{ $dialog }“ ist mit Text darin offen, deshalb wurde nichts eingefügt. Schließe ihn zuerst ab oder brich ihn ab und füge dann noch einmal ein
+dialog-text-capture = Der Dialog „{ $dialog }“ ist mit Text darin offen, deshalb wurde die Erfassung nicht gestartet. Schließe ihn zuerst ab oder brich ihn ab
 group-update-note-failed = Die Gruppenliste in „{ $name }“ konnte nicht aktualisiert werden: { $why }
 
 # Ein PDF in einer Notiz: Seiten, die die Grenzen eines Dokuments auslassen (PDF-048, #1277).
@@ -771,6 +780,11 @@ forge-picker-hint = Repository suchen
 forge-addon-missing = Die Forge-Ansichten brauchen das Add-on { $name }, das nicht installiert ist.
 forge-addon-off = Die Forge-Ansichten brauchen das Add-on { $name }, das ausgeschaltet ist.
 
+# Die Einstellungsdatei (config.toml), von einem anderen Programm geändert (CFG-095, #1534).
+settings-file-won = Die Einstellungsdatei wurde von einem anderen Programm gleichzeitig mit diesen Einstellungen geändert: { $names }. Der Wert aus der Datei gilt.
+settings-file-kept = Eine andere Fassung der Einstellungsdatei ist als { $path } gesichert.
+settings-file-tab-changed = Die Datei wurde von einem anderen Programm geändert. Speichern ersetzt ihren Text; diese Fassung wird vorher als Kopie neben der Datei gesichert.
+
 # Das Fenster nach einem Absturz und was der nächste Start sagt (#1451).
 crash-title = Shale ist abgestürzt
 crash-intro = Shale musste wegen eines Fehlers im Programm anhalten.
@@ -810,6 +824,34 @@ crash-old-running-maybe = Ein Shale hält deine Notizen noch fest, vielleicht da
 update-old-running = Das alte Shale ist nach dem Update nicht beendet. Es hält deine Notizen noch fest, darum startet kein zweites Shale: zwei davon auf einem Vault könnten ihn beschädigen. Beende das alte im Task-Manager oder im Systemmonitor oder starte den Computer neu, dann versuche es noch einmal.
 update-old-running-maybe = Ein Shale hält deine Notizen noch fest, vielleicht das alte, das nach dem Update nicht beendet ist. Darum startet kein zweites Shale: zwei davon auf einem Vault könnten ihn beschädigen. Beende das alte im Task-Manager oder im Systemmonitor oder starte den Computer neu, dann versuche es noch einmal.
 crash-exec-failed = Das alte Shale ist beendet, aber Shale konnte sich nicht selbst neu starten: { $why }. Bitte starte Shale von Hand.
+
+# Ein Schließen, bei dem Text verloren ginge, wird angehalten und erfragt (DATA-037)
+vault-load-unsaved = Der Vault wurde gelesen, aber „{ $file }“ hat Änderungen, die noch nicht gespeichert werden konnten. Der Vault wird geöffnet, wenn sie gespeichert sind
+close-hold-title = Ein Text konnte nicht gespeichert werden
+close-hold-body = Shale konnte diese Texte nicht speichern und auch nicht im Wiederherstellungsordner ablegen. Wenn es jetzt schließt, gehen sie verloren.
+close-hold-try = Noch einmal versuchen
+close-hold-copy = Kopie woanders speichern…
+close-hold-without = Ohne sie schließen
+close-hold-cancel = Abbrechen
+close-hold-confirm-title = Schließen und diesen Text verlieren?
+close-hold-lost = Diese Texte gehen verloren:
+close-hold-back = Zurück
+close-hold-pick-title = Ordner für die Kopie wählen
+close-hold-pick-button = Hier speichern
+close-hold-folder-taken = kein freier Name für den Ordner der Kopie
+keep-why-full = der Datenträger ist voll
+keep-why-failed = beim Speichern ist etwas schiefgegangen
+keep-why-no-bytes = daraus lässt sich keine Datei machen, darum kann es nicht kopiert werden
+keep-name-files = Offene Dateien
+keep-name-settings = Einstellungsdatei
+keep-name-rescue = Ungespeicherte Texte
+keep-name-dialog-step = Offener Dialog
+keep-name-dialog = Dialog „{ $dialog }“
+keep-name-mail = Mail-Entwurf „{ $subject }“
+keep-name-mail-plain = Mail-Entwurf
+keep-name-post = Nicht gesendeter Beitrag
+keep-name-check = Offene Texte
+
 job-failed-search = Die Suche ist wegen eines Fehlers in Shale fehlgeschlagen.
 job-failed-chat-accounts = Ein Befehl für ein Chat-Konto ist wegen eines Fehlers in Shale fehlgeschlagen.
 job-failed-chat-files = Das Laden oder Senden einer Chat-Datei ist wegen eines Fehlers in Shale fehlgeschlagen.

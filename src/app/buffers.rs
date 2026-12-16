@@ -190,8 +190,10 @@ impl ShaleApp {
     }
 
     /// What of the unsaved buffers goes to the recovery folder at exit (DATA-011): the bytes of each, by path, and what could not even be turned
-    /// into bytes (a drawing that cannot be written), which is reported and never dropped silently.
-    pub(crate) fn buffers_to_rescue(&self) -> (Vec<(PathBuf, Vec<u8>)>, Vec<String>) {
+    /// into bytes (a drawing that cannot be written: its path and the message), which is reported, held in the list of the texts that are kept nowhere
+    /// (DATA-037) and never dropped silently. A buffer of a note that could not be read holds nothing that was typed (it is not editable, and its `text` is empty), so it is
+    /// left out; a text of the person that Shale's reading fails on is in a buffer like any other (`unreadable` is none there) and goes along (DATA-034).
+    pub(crate) fn buffers_to_rescue(&self) -> (Vec<(PathBuf, Vec<u8>)>, Vec<(PathBuf, String)>) {
         let (mut out, mut problems) = (Vec::new(), Vec::new());
         for kind in BufferKind::ALL {
             match kind {
@@ -200,7 +202,7 @@ impl ShaleApp {
                     for (r, d) in self.drawings.iter().filter(|(_, d)| d.dirty) {
                         match d.file_text() {
                             Ok(t) => out.push((r.clone(), t.into_bytes())),
-                            Err(e) => problems.push(format!("could not save “{}” and could not rescue it either: {e}", rel_to_string(r))),
+                            Err(e) => problems.push((r.clone(), format!("could not save “{}” and could not rescue it either: {e}", rel_to_string(r)))),
                         }
                     }
                 }
