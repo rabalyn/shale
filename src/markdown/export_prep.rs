@@ -111,11 +111,11 @@ pub fn check_met(done: &str, name: &str) {
 /// empty name. The website and Word do not call it.
 pub fn raw_html_out<'a>(text: &'a str, name: &str, own: &str) -> Cow<'a, str> {
     let done = super::html_out::without_addresses(text);
-    if done.at.is_empty() || name.is_empty() || QUIET.with(|q| q.get()) || !CHECKED.with(|c| c.borrow_mut().insert(format!("{name}\0html"))) {
+    if done.lines.is_empty() || name.is_empty() || QUIET.with(|q| q.get()) || !CHECKED.with(|c| c.borrow_mut().insert(format!("{name}\0html"))) {
         return done.text;
     }
-    let lines: Vec<usize> = if text.matches('\n').count() == own.matches('\n').count() { done.at.iter().map(|at| text[..*at].matches('\n').count() + 1).collect() } else { Vec::new() };
-    COMMENT_NOTICES.with(|c| c.borrow_mut().push(raw_html_notice(name, done.at.len(), &lines)));
+    let lines: Vec<usize> = if text.matches('\n').count() == own.matches('\n').count() { done.lines.clone() } else { Vec::new() };
+    COMMENT_NOTICES.with(|c| c.borrow_mut().push(raw_html_notice(name, done.lines.len(), &lines)));
     done.text
 }
 
@@ -132,7 +132,11 @@ fn raw_html_notice(name: &str, count: usize, lines: &[usize]) -> String {
         (_, 0) => format!(" (lines {})", shown.join(", ")),
         _ => format!(" (lines {} and more)", shown.join(", ")),
     };
-    let what = if count == 1 { "1 HTML tag or link that holds an address which is not a web address is".to_string() } else { format!("{count} HTML tags or links that hold an address which is not a web address are") };
+    let what = if count == 1 {
+        "1 HTML tag or link that cannot be printed (its address is not a web address, or it plays or loads a file) is".to_string()
+    } else {
+        format!("{count} HTML tags or links that cannot be printed (the address is not a web address, or the tag plays or loads a file) are")
+    };
     format!("“{name}”: {what} left out{at}; the words stay")
 }
 

@@ -18,7 +18,7 @@
 
 use super::body::{self, Env, State};
 use super::html_form::{url_shortcode, Late};
-use crate::markdown::html_attrs::{parse_attrs, tag_name, Attr, ADDRESS_ATTRS};
+use crate::markdown::html_attrs::{holds_address, parse_attrs, tag_name, Attr, ADDRESS_ATTRS};
 use crate::markdown::html_raw::{Raw, TagText};
 use crate::markdown::html_url::{self, Kind, Place};
 use crate::publish_rules::files::file_allowed;
@@ -298,12 +298,7 @@ pub fn without_address_tags(value: &str) -> String {
     let raw = crate::markdown::html_raw::analyse(value, &[]);
     let mut edits: Vec<(Range<usize>, String)> = Vec::new();
     for tag in &raw.texts {
-        let held = parse_attrs(&tag.joined).iter().any(|a| {
-            let name = tag.joined[a.name.clone()].to_ascii_lowercase();
-            let typed = a.value.clone().map_or("", |v| &tag.joined[v]);
-            (ADDRESS_ATTRS.contains(&name.as_str()) && html_url::kind(typed) != Kind::Plain) || name == "srcdoc" || (name == "style" && !html_url::decode_entities(typed).is_some_and(|d| html_url::style_is_safe(&d)))
-        });
-        if held {
+        if holds_address(&tag.joined, &parse_attrs(&tag.joined)) {
             edits.extend(replace_in(value, tag, 0..tag.joined.len(), "", false));
         }
     }

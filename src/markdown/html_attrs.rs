@@ -2,6 +2,7 @@
 //! attributes, each with where its name, its value and the whole of it stand. The reading follows the tokenizer of the HTML standard: blanks and `/` between
 //! attributes (or none at all after a quote), a value in `"`, in `'` or with no quote, a name that may start with `=`, and no value after a name alone.
 
+use super::html_url::{self, Kind};
 use std::collections::BTreeSet;
 use std::ops::Range;
 
@@ -123,6 +124,21 @@ pub const ADDRESS_ATTRS: &[&str] = &[
     "itemid",
     "itemtype",
 ];
+
+/// Whether the tag `joined` with the attributes `attrs` holds an address that is no web, mail or phone address: an address attribute, a `srcdoc`, a `style` or another attribute
+/// that loads such a file with `url(…)`, or any value that is a `file:` address (PDF-051, SITE-107).
+pub fn holds_address(joined: &str, attrs: &[Attr]) -> bool {
+    attrs.iter().any(|a| {
+        let name = joined[a.name.clone()].to_ascii_lowercase();
+        let typed = a.value.clone().map_or("", |v| &joined[v]);
+        if name == "srcdoc" || (ADDRESS_ATTRS.contains(&name.as_str()) && html_url::kind(typed) != Kind::Plain) {
+            return true;
+        }
+        let Some(decoded) = html_url::decode_entities(typed) else { return name == "style" };
+        let loads = name == "style" || decoded.to_ascii_lowercase().contains("url(");
+        (loads && !html_url::style_is_safe(&decoded)) || decoded.trim().get(..5).is_some_and(|f| f.eq_ignore_ascii_case("file:"))
+    })
+}
 
 /// Where the tags that `markdown::find_links` reads as a picture stand, as `(start, end)` in `text`: such a tag is drawn by the exports from its own reading, not as raw
 /// HTML. Only when both read the same tag and no math is in it (what one of them leaves of it would stay as typed).

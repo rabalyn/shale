@@ -47,6 +47,10 @@ const FORMS: &[(&str, &str, usize)] = &[
     ("<div srcdoc=\"x\">words</div>", "words", 1),
     ("<span data-x=\"file:///home/anna/x\">words</span>", "words", 1),
     ("<span title=\"x\" cite=\"Private/Plan.md\">words</span>", "words", 1),
+    ("<iframe src=\"x.html\"><a href=\"Private/x.md\">words</a></iframe>", "words", 2),
+    ("a <<video>a href=\"Private/x.md\">words</a>", "a words", 2),
+    ("<meta http-equiv=refresh content=\"0; url=Private/x.md\">words", "words", 1),
+    ("a <i fill=\"url(Private/x.svg)\">words</i>", "a words", 1),
     ("<span cite=\"https://example.org/\">words</span>", "<span cite=\"https://example.org/\">words</span>", 0),
     ("<file:///home/anna/Private/x.md>", "(link to a file)", 1),
     ("<FILE:///C:/Users/anna/x.md> words", "(link to a file) words", 1),
@@ -60,7 +64,7 @@ fn pdf_051_every_form_of_a_tag_with_an_address_is_its_words_or_a_link_and_a_file
     for (typed, expected, taken) in FORMS {
         let done = without_addresses(typed);
         assert_eq!(&*done.text, *expected, "for {typed}");
-        assert_eq!(done.at.len(), *taken, "for {typed}");
+        assert_eq!(done.lines.len(), *taken, "for {typed}");
     }
 }
 
@@ -79,7 +83,7 @@ fn pdf_051_the_other_tags_stay_as_they_are_and_a_text_that_has_none_of_these_is_
     ] {
         let done = without_addresses(same);
         assert!(matches!(done.text, Cow::Borrowed(t) if t == same), "changed: {same:?} -> {:?}", done.text);
-        assert!(done.at.is_empty());
+        assert!(done.lines.is_empty());
     }
 }
 

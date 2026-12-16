@@ -5,17 +5,18 @@
 //! 1. `<a href="…">words</a>`: a web, mail or phone address (the rule of [`html_url::kind`], the one place that says what that is) becomes the Markdown link
 //!    `[words](address)` when that is safe (on one line, no bracket or tag in the words), otherwise the words alone. Any other address gives the words alone. The end tag
 //!    goes too; an `<a>` without `href` is its words.
-//! 2. A tag that loads something and cannot be drawn (`<source>`, `<video>`, `<audio>`, `<iframe>`, `<object>`, `<embed>`, `<picture>`, `<track>`, `<link>`, `<base>`, an
+//! 2. A tag that loads something and cannot be drawn (`<source>`, `<video>`, `<audio>`, `<iframe>`, `<object>`, `<embed>`, `<picture>`, `<track>`, `<link>`, `<base>`, `<meta>`, an
 //!    `<img>` that `markdown::find_links` does not read) goes, with its end tag; the words between the tags stay. An `<img>` that is drawn stays as it is.
-//! 3. Any other tag with an address attribute that is not a web, mail or phone address (the list [`ADDRESS_ATTRS`]), a `style` with a `url(…)` that is not a web
-//!    address, a `srcdoc`, or a value that is a `file:` address goes, and so does its end tag. All other tags stay as they are (`<mark>`, `<sub>`, `<br>`, an unknown `<foo>`).
+//! 3. Any other tag with an address attribute that is not a web, mail or phone address ([`holds_address`]: the list `ADDRESS_ATTRS`, a `url(…)`
+//!    in any attribute, a `srcdoc`, or a value that is a `file:` address) goes, and so does its end tag. All other tags stay as they are (`<mark>`, `<sub>`, `<br>`, an unknown `<foo>`).
 //! 4. A link in angle brackets whose address is no web, mail or phone address (`<file:///home/anna/x.md>`) is the words `(link to a file)`.
 //!
 //! Code and math stay as they are (the tags are those `html_raw::analyse` finds, which reads none in code, and math is masked), and the lines stay: a line that would
-//! be empty, or would begin a quote, a list or a heading it did not, is kept by a no-break space. A text that none of this touches comes back as it came (`Cow::Borrowed`).
-//! The website does not use this step: its own rule is SITE-107 (`site_export::html_addr`). What was taken out is returned by place, never by address.
+//! be empty, or would begin a quote, a list or a heading it did not, gets a no-break space (Markdown takes it for a letter; the line rules of the writers take a line of it alone for a
+//! blank one, so a paragraph may end there). What is left after a tag went is read again ([`PASSES`]): the words of an `<iframe>` may hold a tag. A text that none of this touches comes back as it came (`Cow::Borrowed`).
+//! The website does not use this step: its own rule is SITE-107 (`site_export::html_addr`). What was taken out is returned by line, never by address.
 
-use super::html_attrs::{drawn_images, parse_attrs, tag_name, Attr, ADDRESS_ATTRS};
+use super::html_attrs::{drawn_images, holds_address, parse_attrs, tag_name, Attr};
 use super::html_raw::{analyse, TagText};
 use super::html_url::{self, Kind};
 use std::borrow::Cow;
@@ -23,7 +24,7 @@ use std::collections::BTreeMap;
 use std::ops::Range;
 
 /// Tags that load something and cannot be drawn.
-const LOADING: &[&str] = &["source", "video", "audio", "iframe", "object", "embed", "picture", "track", "link", "base", "img"];
+const LOADING: &[&str] = &["source", "video", "audio", "iframe", "object", "embed", "picture", "track", "link", "base", "meta", "img"];
 
 /// Tags that have no end tag.
 const VOID: &[&str] = &["br", "hr", "input", "meta", "col", "area", "wbr", "param", "img", "source", "track", "link", "base", "embed"];
@@ -34,11 +35,13 @@ const FILE_WORDS: &str = "(link to a file)";
 /// What keeps a line that would be empty, or would begin a block, from doing so: a no-break space is no blank to Markdown.
 const FILLER: char = '\u{a0}';
 
-/// The text without the tags and links of the module, and where each thing that was taken out stood (a byte of the text that came in, sorted); a web link that is only
-/// rewritten is not one.
+/// How often a text is read at most: a tag that goes can leave another one (`<iframe><a href="…">`, `<<video>a href="…">`).
+const PASSES: usize = 8;
+
+/// The text without the tags and links of the module, and the line (from 1, sorted) of each thing that was taken out; a web link that is only rewritten is not one.
 pub struct Done<'a> {
     pub text: Cow<'a, str>,
-    pub at: Vec<usize>,
+    pub lines: Vec<usize>,
 }
 
 /// An `<a href>` that may become a link: its start tag's edit, the address and where the words begin.
@@ -51,6 +54,7 @@ struct Pending {
 struct Run<'a> {
     text: &'a str,
     edits: Vec<(Range<usize>, String)>,
+    /// where each thing that was taken out stood (a byte of `text`)
     at: Vec<usize>,
     /// how many start tags of each name were taken out and have no end tag yet: their end tags go too
     removed: BTreeMap<String, usize>,
@@ -59,8 +63,23 @@ struct Run<'a> {
 
 /// `text` as the step of the module leaves it.
 pub fn without_addresses(text: &str) -> Done<'_> {
+    let mut done = pass(text);
+    for _ in 1..PASSES {
+        let Cow::Owned(now) = &done.text else { break };
+        let again = pass(now);
+        let Cow::Owned(next) = again.text else { break };
+        // (no pass changes the number of lines, so the lines of each are those of the text that came in)
+        done.lines.extend(again.lines);
+        done.text = Cow::Owned(next);
+    }
+    done.lines.sort_unstable();
+    done
+}
+
+/// One reading of `text`.
+fn pass(text: &str) -> Done<'_> {
     if !text.contains('<') {
-        return Done { text: Cow::Borrowed(text), at: Vec::new() };
+        return Done { text: Cow::Borrowed(text), lines: Vec::new() };
     }
     let math: Vec<Range<usize>> = super::find_math(text).iter().map(|m| m.range.clone()).collect();
     let raw = analyse(text, &math);
@@ -76,10 +95,23 @@ pub fn without_addresses(text: &str) -> Done<'_> {
         }
     }
     if run.edits.is_empty() {
-        return Done { text: Cow::Borrowed(text), at: Vec::new() };
+        return Done { text: Cow::Borrowed(text), lines: Vec::new() };
     }
-    run.at.sort_unstable();
-    Done { text: Cow::Owned(keep_lines(text, &apply(text, run.edits))), at: run.at }
+    let lines = lines_of(text, run.at);
+    Done { text: Cow::Owned(keep_lines(text, &apply(text, run.edits))), lines }
+}
+
+/// The lines (from 1) of the places `at`, in one walk over the text.
+fn lines_of(text: &str, mut at: Vec<usize>) -> Vec<usize> {
+    at.sort_unstable();
+    let (mut line, mut seen) = (1, 0);
+    at.into_iter()
+        .map(|place| {
+            line += text[seen..place].matches('\n').count();
+            seen = place;
+            line
+        })
+        .collect()
 }
 
 impl Run<'_> {
@@ -157,19 +189,6 @@ impl Run<'_> {
     }
 }
 
-/// Whether the tag holds an address that is no web, mail or phone address: an address attribute, a `srcdoc`, a `style` that loads such a file, or any value that is a `file:` address.
-fn holds_address(joined: &str, attrs: &[Attr]) -> bool {
-    attrs.iter().any(|a| {
-        let name = joined[a.name.clone()].to_ascii_lowercase();
-        let typed = a.value.clone().map_or("", |v| &joined[v]);
-        let decoded = html_url::decode_entities(typed);
-        (ADDRESS_ATTRS.contains(&name.as_str()) && html_url::kind(typed) != Kind::Plain)
-            || name == "srcdoc"
-            || (name == "style" && !decoded.as_deref().is_some_and(html_url::style_is_safe))
-            || decoded.as_deref().is_some_and(|d| d.trim().get(..5).is_some_and(|f| f.eq_ignore_ascii_case("file:")))
-    })
-}
-
 /// Whether the address can stand in `[words](address)` as it is.
 fn dest_is_safe(dest: &str) -> bool {
     !dest.chars().any(|c| c.is_whitespace() || c.is_control() || matches!(c, '(' | ')' | '<' | '>' | '\\' | '"' | '|' | '[' | ']'))
@@ -243,12 +262,15 @@ fn keep_lines(text: &str, edited: &str) -> String {
             continue;
         }
         let (body, cr) = after.strip_suffix('\r').map_or((after, ""), |b| (b, "\r"));
-        let at = marks_len(body);
+        // the marks are those of the line as it was: a `-` that stands first only now is no mark of a list (the edits never touch the marks)
+        let typed = before.strip_suffix('\r').unwrap_or(before);
+        let same = typed.bytes().zip(body.bytes()).take_while(|(a, b)| a == b).count();
+        let at = marks_len(typed).min(same);
         let content = &body[at..];
         if content.trim().is_empty() {
             out.push_str(body);
             out.push(FILLER);
-        } else if begins_block(content.trim_start()) && !begins_block(before[marks_len(before.strip_suffix('\r').unwrap_or(before))..].trim_start()) {
+        } else if begins_block(content.trim_start()) && !begins_block(typed[at..].trim_start()) {
             let lead = content.len() - content.trim_start().len();
             out.push_str(&body[..at + lead]);
             out.push(FILLER);
