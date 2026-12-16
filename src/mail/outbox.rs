@@ -602,11 +602,10 @@ impl Outbox {
     /// after the outbox entry is whole; a crash in between leaves both, and [`Outbox::recover`] puts the draft away.
     pub fn queue(&self, draft: &Draft, built: &Built, now: i64, send_after: i64, date: &str) -> Result<Item> {
         let _g = lock();
-        // bytes that were not read back are never sent as an empty attachment: the built message would hold it, and an outbox file of that name that is there
-        // would let `begin_send` pass (#1512). One that is not there ends the send as failed, with the reason (MAIL-218).
-        let outbox_att_dir = self.path("outbox", &draft.account, &draft.id, ".att")?;
-        if let Some(a) = draft.attachments.iter().find(|a| a.data.is_empty() && !a.file.is_empty() && file_len(&a.file) != Some(0) && !not_there(&outbox_att_dir.join(&a.file))) {
-            return Err(format!("The attachment “{}” could not be read, so the mail was not put in the outbox. Open the draft again and add the file.", a.name));
+        // bytes that were not read back are never queued: the built message holds an empty attachment for good, and a retry would send it as soon as a file
+        // of that name and length is in the folder (#1512). Nothing is written; the window keeps its text and attachments.
+        if let Some(a) = draft.attachments.iter().find(|a| a.data.is_empty() && !a.file.is_empty() && file_len(&a.file) != Some(0)) {
+            return Err(format!("The attachment “{}” could not be read, so the mail was not put in the outbox. Remove it or add the file again, then send.", a.name));
         }
         match self.find_item(&draft.account, &draft.id)? {
             Found::Absent => {}
@@ -1547,12 +1546,9 @@ pub mod tests {
     }
 
     // spec: MAIL-254, MAIL-218, #1512
-    // Take out the `if let Some(a) = …` refusal at the top of `Outbox::queue`: a draft whose bytes were not read, with the outbox file of that name there, is queued with
-    // an EMPTY attachment in its message, and `begin_send` lets it pass because the file is whole.
+    // Take out the `if let Some(a) = …` refusal at the top of `Outbox::queue`: the draft is queued with an EMPTY attachment in its message, whether the file is there or not.
     #[test]
-    fn a_draft_with_an_unread_attachment_is_not_queued_when_its_file_is_there_and_fails_when_the_file_is_not() {
-        let root = temp("unread-queue");
-        let ob = Outbox::new(&root);
+    fn a_draft_with_an_unread_attachment_is_never_queued() {
         let mut d = draft("acct1", "U", "text");
         d.attachments.push(Att { name: "a.bin".into(), mime: "application/octet-stream".into(), data: Arc::new(vec![9, 8, 7]), file: String::new(), choice: None });
         let unread = |d: &Draft| {
@@ -1561,21 +1557,20 @@ pub mod tests {
             u.attachments[0].file = "0-3-a.bin".into();
             u
         };
-        // the file is there in the outbox folder
-        let dir = root.join("outbox").join("acct1").join(format!("{}.att", d.id));
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("0-3-a.bin"), [9u8, 8, 7]).unwrap();
-        let before = snap(&root);
-        let e = ob.queue(&unread(&d), &built(&unread(&d)), NOW, NOW, DATE).unwrap_err();
-        assert!(e.contains("could not be read") && e.contains("a.bin"), "{e}");
-        assert_eq!(snap(&root), before, "nothing was written");
-        // the file is not there: queued as always, and the send ends as failed with the reason
-        let root2 = temp("unread-queue-missing");
-        let ob2 = Outbox::new(&root2);
-        let item = ob2.queue(&unread(&d), &built(&unread(&d)), NOW, NOW, DATE).unwrap();
-        let e = ob2.begin_send("acct1", &item.id, NOW + 1).unwrap_err();
-        assert!(e.contains("was not sent"), "{e}");
-        assert_eq!(ob2.get("acct1", &item.id).unwrap().state, State::Failed);
+        for there in [true, false] {
+            let root = temp(&format!("unread-queue-{there}"));
+            let ob = Outbox::new(&root);
+            if there {
+                let dir = root.join("outbox").join("acct1").join(format!("{}.att", d.id));
+                std::fs::create_dir_all(&dir).unwrap();
+                std::fs::write(dir.join("0-3-a.bin"), [9u8, 8, 7]).unwrap();
+            }
+            let before = snap(&root);
+            let e = ob.queue(&unread(&d), &built(&unread(&d)), NOW, NOW, DATE).unwrap_err();
+            assert!(e.contains("could not be read") && e.contains("a.bin") && e.contains("Remove it or add the file again"), "{there}: {e}");
+            assert_eq!(snap(&root), before, "{there}: nothing was written");
+            assert!(ob.list(None).is_empty());
+        }
     }
 
     // spec: MAIL-254, #1512
