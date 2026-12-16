@@ -491,6 +491,7 @@ search-show-in-graph = Graph
 search-show-in-graph-tip = Show this search in a graph view
 graph-view-save-failed = Could not save the graph view “{ $name }”: { $why }
 graph-view-forget-failed = Could not delete the saved graph view: { $why }
+graph-view-kept = The graph view “{ $name }” was changed elsewhere in the meantime. Yours was saved; the other version is kept as { $copies }.
 
 # settings: the Graph tab (LINK-065, LINK-066)
 settings-graph-colours = Colours of the note types
@@ -617,6 +618,15 @@ group-update-failed = The group lists in the notes were not updated ({ $why }). 
 group-update-more = and { $n } more
 group-update-left = The group lists in these notes of “{ $vault }” were not updated: { $notes }. Change the group or the person again, or add the markers by hand.
 group-leave-still-updating = The group lists in the notes are still being updated, so the vault is not left. Try again when that is done
+dialog-text-leave = The dialog “{ $dialog }” is open with text in it, so the vault is not left. Finish or cancel the dialog first
+dialog-text-load = The vault has been read, but the dialog “{ $dialog }” is open with text in it. The vault is opened when you have finished or cancelled the dialog
+dialog-text-kept = The text of the dialog “{ $dialog }” was put aside in the recovery folder: { $path }
+dialog-text-lost = The text of the dialog “{ $dialog }” could not be put aside: { $why }
+dialog-text-unwritten = The dialog “{ $dialog }” was closed with what was typed in it. That is not kept
+dialog-text-busy = The dialog “{ $dialog }” is open with text in it, so another dialog was not opened. Close or finish it first
+dialog-text-import = The dialog “{ $dialog }” is open with text in it, so nothing was imported. Close or finish it first, then drop the files again
+dialog-text-paste = The dialog “{ $dialog }” is open with text in it, so nothing was pasted. Close or finish it first, then paste again
+dialog-text-capture = The dialog “{ $dialog }” is open with text in it, so the capture was not started. Close or finish it first
 group-update-note-failed = Could not update the group list in “{ $name }”: { $why }
 
 # A PDF shown in a note: pages left out by the limits of one document (PDF-048, #1277).
@@ -771,6 +781,11 @@ forge-picker-hint = Find a repository
 forge-addon-missing = The forge views need the add-on { $name }, which is not installed.
 forge-addon-off = The forge views need the add-on { $name }, which is switched off.
 
+# The settings file (config.toml) changed by another program (CFG-095, #1534).
+settings-file-won = The settings file was changed by another program at the same time as these settings were changed here: { $names }. The value in the file is used.
+settings-file-kept = Another version of the settings file is kept as { $path }.
+settings-file-tab-changed = The file was changed by another program. Saving here replaces its text; that version is kept first as a copy beside the file.
+
 # The window after a crash and what the next start says (#1451).
 crash-title = Shale crashed
 crash-intro = Shale had to stop because of an error in the program.
@@ -810,6 +825,34 @@ crash-old-running-maybe = A Shale still holds your notes, perhaps the one that c
 update-old-running = The old Shale has not ended after the update. It still holds your notes, so a second Shale does not start: two of them on one vault could damage it. End the old one in the task manager or the system monitor, or restart the computer, then try again.
 update-old-running-maybe = A Shale still holds your notes, perhaps the old one, which has not ended after the update. A second Shale does not start: two of them on one vault could damage it. End the old one in the task manager or the system monitor, or restart the computer, then try again.
 crash-exec-failed = The old Shale has ended, but Shale could not start itself again: { $why }. Please start Shale by hand.
+
+# A close that would lose text is held and asked about (DATA-037)
+vault-load-unsaved = The vault has been read, but “{ $file }” has changes that could not be saved yet. The vault is opened when they are saved
+close-hold-title = Some text could not be saved
+close-hold-body = Shale could not save these texts, and could not put them in the recovery folder either. If it closes now, they are lost.
+close-hold-try = Try again
+close-hold-copy = Save a copy elsewhere…
+close-hold-without = Close without them
+close-hold-cancel = Cancel
+close-hold-confirm-title = Close and lose this text?
+close-hold-lost = These texts will be lost:
+close-hold-back = Back
+close-hold-pick-title = Choose a folder for the copy
+close-hold-pick-button = Save here
+close-hold-folder-taken = no free name for the folder of the copy
+keep-why-full = the disk is full
+keep-why-failed = something went wrong while it was being saved
+keep-why-no-bytes = it cannot be turned into a file, so it cannot be copied
+keep-name-files = Open files
+keep-name-settings = Settings file
+keep-name-rescue = Unsaved texts
+keep-name-dialog-step = Open dialog
+keep-name-dialog = Dialog “{ $dialog }”
+keep-name-mail = Mail draft “{ $subject }”
+keep-name-mail-plain = Mail draft
+keep-name-post = Unsent post
+keep-name-check = Open texts
+
 job-failed-search = The search failed because of an error in Shale.
 job-failed-chat-accounts = A command for a chat account failed because of an error in Shale.
 job-failed-chat-files = Loading or sending a chat file failed because of an error in Shale.

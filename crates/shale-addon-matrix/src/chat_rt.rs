@@ -49,7 +49,8 @@ impl Drop for Task {
 
 /// An account's chat: still starting (commands wait here), or running.
 pub(super) enum Slot {
-    Starting(Vec<ChatCommand>),
+    /// the commands that wait for the start, each with the number of the connection that gave it (#1532)
+    Starting(Vec<(ChatCommand, Option<u64>)>),
     Running(Arc<ChatRt>),
 }
 
@@ -79,6 +80,14 @@ pub(super) struct ChatRt {
     policy: Arc<Mutex<SendPolicy>>,
     /// told when message keys were saved: the previews of the room list may be readable now (CHAT-320, CHAT-325)
     pub(super) keys: Arc<Notify>,
+}
+
+/// The outcome of a command with the number of the connection that gave it, when it came with one (#1532).
+pub(super) fn numbered(connection: Option<u64>, update: ChatUpdate) -> ChatUpdate {
+    match connection {
+        Some(connection) => ChatUpdate::Outcome { connection, update: Box::new(update) },
+        None => update,
+    }
 }
 
 pub(super) fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -119,8 +128,8 @@ impl Hub {
             Some(Slot::Starting(commands)) => commands,
             _ => vec![],
         };
-        for command in waiting {
-            rt.command(command);
+        for (command, connection) in waiting {
+            rt.command(command, connection);
         }
     }
 
@@ -132,12 +141,12 @@ impl Hub {
         }
     }
 
-    pub(super) async fn chat_command(&self, account: &str, command: ChatCommand) {
+    pub(super) async fn chat_command(&self, account: &str, command: ChatCommand, connection: Option<u64>) {
         let rt = {
             let mut chats = lock(&self.chats);
             match chats.get_mut(account) {
                 Some(Slot::Starting(waiting)) => {
-                    waiting.push(command);
+                    waiting.push((command, connection));
                     return;
                 }
                 Some(Slot::Running(rt)) => rt.clone(),
@@ -148,7 +157,7 @@ impl Hub {
                 }
             }
         };
-        rt.command(command);
+        rt.command(command, connection);
     }
 
     /// Forget an account here: its chat first, then the files.
@@ -248,6 +257,11 @@ impl ChatRt {
 
     pub(super) fn tell(&self, update: ChatUpdate) {
         self.out.send(Event::Chat { account: self.account.clone(), update: Box::new(update) });
+    }
+
+    /// Tells what became of a command: with the number of the connection that gave it when it came with one (#1532), else as it is.
+    pub(super) fn outcome(&self, connection: Option<u64>, update: ChatUpdate) {
+        self.tell(numbered(connection, update));
     }
 
     /// Change what is known of the account and tell the window the new whole.
@@ -381,7 +395,9 @@ impl ChatRt {
     }
 
     /// What the window asks (read-only, CHAT-100). Each request is a task of its own: a slow one holds up no other.
-    pub(super) fn command(self: &Arc<Self>, command: ChatCommand) {
+    /// `connection` is the number the command came with (#1532): the tasks that tell an outcome (`send`, `send_in`, `edit`, `send_file`) put it on that
+    /// outcome ([`ChatRt::outcome`]); it is never kept in the state of the account.
+    pub(super) fn command(self: &Arc<Self>, command: ChatCommand, connection: Option<u64>) {
         let rt = self.clone();
         match command {
             ChatCommand::OpenRoom { room } => {
@@ -411,19 +427,19 @@ impl ChatRt {
             ChatCommand::Trust(cmd) => rt.trust_command(cmd),
             // the writes of the box and the menu of a message (CHAT-501): each is a call of `chat_send.rs`
             ChatCommand::Send { room, message } => {
-                tokio::spawn(async move { rt.send(room, message).await });
+                tokio::spawn(async move { rt.send(room, message, connection).await });
             }
             ChatCommand::SendThread { room, root, message } => {
-                tokio::spawn(async move { rt.send_in(TimelineId::thread(&room, &root), None, message).await });
+                tokio::spawn(async move { rt.send_in(TimelineId::thread(&room, &root), None, message, connection).await });
             }
             ChatCommand::Reply { timeline, to, message } => {
-                tokio::spawn(async move { rt.send_in(timeline, Some(to), message).await });
+                tokio::spawn(async move { rt.send_in(timeline, Some(to), message, connection).await });
             }
             ChatCommand::React { timeline, item, key } => {
                 tokio::spawn(async move { rt.react(timeline, item, key).await });
             }
             ChatCommand::SendFile { room, file } => {
-                tokio::spawn(async move { rt.send_file(room, file).await });
+                tokio::spawn(async move { rt.send_file(room, file, connection).await });
             }
             // a read: the server's limit for an upload (CHAT-524)
             ChatCommand::UploadLimit => {
@@ -445,7 +461,7 @@ impl ChatRt {
                 tokio::spawn(async move { rt.change(timeline, item, kind, true).await });
             }
             ChatCommand::Edit { timeline, item, message } => {
-                tokio::spawn(async move { rt.edit(timeline, item, message).await });
+                tokio::spawn(async move { rt.edit(timeline, item, message, connection).await });
             }
             ChatCommand::Delete { room, item, reason } => {
                 tokio::spawn(async move { rt.delete(room, item, reason).await });
@@ -552,7 +568,7 @@ impl ChatRt {
     /// A reply (CHAT-535) or a message of a thread's box (CHAT-536), after its hold (CHAT-509), is given to the send queue
     /// through the timeline of the box: the room's or the thread's. When that is not possible the text goes back to the box
     /// it came from, with its strip; it is never dropped.
-    async fn send_in(self: Arc<Self>, timeline: TimelineId, reply: Option<String>, message: Outgoing) {
+    async fn send_in(self: Arc<Self>, timeline: TimelineId, reply: Option<String>, message: Outgoing, connection: Option<u64>) {
         let sent = async {
             let room_id = RoomId::parse(&timeline.room).map_err(|_| "This is not the address of a room.".to_string())?;
             let r = self.client.get_room(&room_id).ok_or_else(|| "This room is not known to the account (any more).".to_string())?;
@@ -567,8 +583,8 @@ impl ChatRt {
         }
         .await;
         match sent {
-            Ok(()) => self.tell(ChatUpdate::Queued { room: timeline.room }),
-            Err(why) => self.tell(ChatUpdate::NotSentIn { timeline, reply, message, why }),
+            Ok(()) => self.outcome(connection, ChatUpdate::Queued { room: timeline.room }),
+            Err(why) => self.outcome(connection, ChatUpdate::NotSentIn { timeline, reply, message, why }),
         }
     }
 
@@ -586,7 +602,7 @@ impl ChatRt {
 
     /// A message of the box, after its hold (CHAT-509), is given to the room's send queue (CHAT-510). When that is not
     /// possible the message goes back to the box with the reason; it is never dropped.
-    async fn send(self: Arc<Self>, room: String, message: Outgoing) {
+    async fn send(self: Arc<Self>, room: String, message: Outgoing, connection: Option<u64>) {
         let sent = async {
             let room_id = RoomId::parse(&room).map_err(|_| "This is not the address of a room.".to_string())?;
             let r = self.client.get_room(&room_id).ok_or_else(|| "This room is not known to the account (any more).".to_string())?;
@@ -601,8 +617,8 @@ impl ChatRt {
         // `Timeline::send` returns once the SDK has saved the event in the account's store (its send queue is stored, the
         // call waits for `save_send_queue_request`): from then on a quit cannot lose it, and the window may close (CHAT-509)
         match sent {
-            Ok(()) => self.tell(ChatUpdate::Queued { room }),
-            Err(why) => self.tell(ChatUpdate::NotSent { room, message, why }),
+            Ok(()) => self.outcome(connection, ChatUpdate::Queued { room }),
+            Err(why) => self.outcome(connection, ChatUpdate::NotSent { room, message, why }),
         }
     }
 
@@ -623,7 +639,7 @@ impl ChatRt {
 
     /// An edit of an own message, after its hold (CHAT-533): the SDK sends the `m.replace`. When that is not possible the
     /// text goes back to the box, in edit mode, with the reason; it is never dropped.
-    async fn edit(self: Arc<Self>, timeline_id: TimelineId, item: String, message: Outgoing) {
+    async fn edit(self: Arc<Self>, timeline_id: TimelineId, item: String, message: Outgoing, connection: Option<u64>) {
         let room = timeline_id.room.clone();
         let edited = async {
             let room_id = RoomId::parse(&room).map_err(|_| "This is not the address of a room.".to_string())?;
@@ -636,8 +652,8 @@ impl ChatRt {
         }
         .await;
         match edited {
-            Ok(()) => self.tell(ChatUpdate::Queued { room }),
-            Err(why) => self.tell(ChatUpdate::EditNotSent { timeline: timeline_id, item, message, why }),
+            Ok(()) => self.outcome(connection, ChatUpdate::Queued { room }),
+            Err(why) => self.outcome(connection, ChatUpdate::EditNotSent { timeline: timeline_id, item, message, why }),
         }
     }
 
@@ -657,7 +673,7 @@ impl ChatRt {
     /// A file of the box, after the person confirmed it (CHAT-525) and its text went (CHAT-528), is given to the room's send queue.
     /// A file larger than the server takes is refused before it is handed over, naming both sizes (CHAT-524); when that
     /// is not possible the answer says why in words and holds nothing of the file (CHAT-529).
-    async fn send_file(self: Arc<Self>, room: String, file: crate::model::FileOut) {
+    async fn send_file(self: Arc<Self>, room: String, file: crate::model::FileOut, connection: Option<u64>) {
         use crate::text::size_words;
         let name = file.name.clone();
         let sent = async {
@@ -677,8 +693,8 @@ impl ChatRt {
         }
         .await;
         match sent {
-            Ok(()) => self.tell(ChatUpdate::FileQueued { room, name }),
-            Err(why) => self.tell(ChatUpdate::FileNotSent { room, name, why }),
+            Ok(()) => self.outcome(connection, ChatUpdate::FileQueued { room, name }),
+            Err(why) => self.outcome(connection, ChatUpdate::FileNotSent { room, name, why }),
         }
     }
 

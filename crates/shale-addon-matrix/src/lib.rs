@@ -134,8 +134,9 @@ pub enum Command {
     /// Empty the SDK's cache of media of an account, and only that (CHAT-426): [`Event::MediaCacheCleared`].
     ClearMediaCache { account: String },
     /// A command of the chat view for an account's chat (CHAT-100, CHAT-501): it waits for [`Command::ChatStart`]
-    /// to be through when that is still under way.
-    Chat { account: String, command: ChatCommand },
+    /// to be through when that is still under way. `connection` is the number of the host's connection that gave the command (EXT-165, #1532): it travels
+    /// with the command, also while the command waits for the start, and comes back on the outcome of a message, an edit or a file ([`ChatUpdate::Outcome`]).
+    Chat { account: String, command: ChatCommand, connection: Option<u64> },
     /// The sending settings (CHAT-516, CHAT-517), sent before the first account starts and when they change: a changed
     /// key recipient strategy ends the running clients and builds them again; the chats say [`ChatUpdate::Restarted`].
     SetPolicy(SendPolicy),
@@ -396,7 +397,7 @@ async fn run(hub: &Hub, command: Command) {
         },
         Command::ChatStart { account } => hub.chat_start(&account).await,
         Command::ChatStop { account } => hub.chat_stop(&account).await,
-        Command::Chat { account, command } => hub.chat_command(&account, command).await,
+        Command::Chat { account, command, connection } => hub.chat_command(&account, command, connection).await,
         Command::SetPolicy(_) => {}
         Command::ClearMediaCache { account } => {
             let result = match hub.record(&account) {

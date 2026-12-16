@@ -28,7 +28,7 @@ pub(crate) use shale_fsio::winacl;
 use shale_fsio::PRIVATE_MODE;
 pub use shale_fsio::{
     copy_new, create_new, create_new_private, create_new_scratch, create_new_scratch_with, ensure_no_links, is_case_only_rename, is_link, open_append, open_read, read, read_small, read_small_to_string, read_to_string, rename_noreplace,
-    rename_replace, replace_existing_if_unchanged_in, replace_if_unchanged_in, sync_file, write_atomic, write_atomic_follow, write_atomic_in, write_atomic_private,
+    rename_replace, replace_existing_if_unchanged_in, replace_if_unchanged_in, replace_if_unchanged_private, sync_file, write_atomic, write_atomic_follow, write_atomic_in, write_atomic_private,
 };
 use shale_fsio::{named, refuse_link_at};
 
@@ -294,6 +294,22 @@ pub fn set_aside(path: &Path) -> io::Result<PathBuf> {
     let kept = broken_name(path);
     rename_noreplace(path, &kept)?;
     Ok(kept)
+}
+
+/// Keep the unusable record `path` of the vault `root` beside itself under [`broken_name`], so that a new one can start and nothing is lost (#1433): the move is made only
+/// after [`ensure_no_links`], so a link in the way (`.shale`, the trash folder) is an error and nothing outside the vault is renamed (SEC-047, SEC-056). Never over a file.
+/// `Some(new path)` when it was moved, `None` when it is gone already; a warning says where it went, `what` names it ("the record of downloaded files").
+pub fn keep_beside(root: &Path, path: &Path, what: &str) -> io::Result<Option<PathBuf>> {
+    ensure_no_links(root, path)?;
+    let kept = broken_name(path);
+    match rename_noreplace(path, &kept) {
+        Ok(()) => {
+            tracing::warn!("{what} could not be used; it is kept as {}", kept.display());
+            Ok(Some(kept))
+        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
 }
 
 /// Open an owner-only file for a debug log (not user data): started empty, or with `append`

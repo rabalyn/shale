@@ -135,7 +135,7 @@ impl ShaleApp {
             if self.modal.is_none() {
                 let asks = self.addons_app.consent_asks(&self.vdata.settings.addon_grants, &self.cfg.addons);
                 if let Some(ask) = asks.into_iter().next() {
-                    self.modal = Some(crate::app::Modal::AddonConsent(ask));
+                    self.open_modal(crate::app::Modal::AddonConsent(ask));
                 }
             }
         }

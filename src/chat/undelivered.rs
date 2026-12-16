@@ -12,10 +12,14 @@
 //!   the same moments as ever: at "Send now" or the end, and on each change after that (a confirmation, a refusal, an account that is gone), or
 //!   while a file of an earlier run is there.
 //! * **Matching a confirmation.** `Queued` names only the room (the add-on sends each message from a task of its own, so their order in a
-//!   room is not certain, and the protocol to the add-on carries no id; adding one would change it for every add-on). So a room's entries leave the
-//!   file only when **every** entry of the room is confirmed (as many `Queued` as entries): with one message that is exact; with several the
-//!   file may keep a message that was confirmed, and never drops one that was not. A refusal (`NotSent`, `NotSentIn`, `EditNotSent`) returns the
-//!   message and so names it: it is matched by room and text, and kept as "not sent".
+//!   room is not certain, and the protocol names no message; adding an id would change it for every add-on). It names the **connection** now (#1532): the number
+//!   of the source that gave the command comes back on the notice, and the source tells a notice of an older connection (`ChatUpdate::Earlier`) from its own. A
+//!   confirmation counts only for a message that was given to the very connection it comes from, and an entry leaves the file only after such a confirmation: an
+//!   `Earlier` one confirms nothing, and when the number is not known (an add-on that does not return it, after a swap) the entry stays and is asked about at the
+//!   next start. So a room's entries of the connection leave the file only when **every** one of them is confirmed (as many `Queued` as entries): with one message that is
+//!   exact; with several the file may keep a message that was confirmed, and never drops one that was not. A refusal (`NotSent`, `NotSentIn`, `EditNotSent`) returns the
+//!   message and so names it: it is matched by room and text, and kept as "not sent". A refusal of an earlier connection is matched by room and text with an entry
+//!   that was **frozen** (given to an earlier connection) and with none other ([`Undelivered::refused_earlier`]).
 //! * **At the next start** the messages are back in their boxes (a new message, an edit, a reply, a thread's box), with a notice that names
 //!   the room, and are **never sent by themselves**. A message that came back **stays in the file with its first text** until a message is sent from
 //!   its box (it leaves the file when that is handed over) or its box is empty at the end. The entries of an account that is not there stay, unplaced, and are shown (CHAT-575).
@@ -52,6 +56,15 @@ const MAX_FIELD_BYTES: usize = 4096;
 /// same messages and overwrite the file).
 pub fn keeps(real: bool, owner: bool) -> bool {
     real && owner
+}
+
+/// What became of a message that the client was given and gave back (#1541, EXT-325).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fate {
+    /// The add-on refused it: it is certain that it was not sent.
+    Refused,
+    /// The add-on stopped before it answered: it may have been sent after all, so the entry keeps "may have been sent".
+    Unanswered,
 }
 
 /// How an edit is kept.
@@ -140,6 +153,13 @@ impl Entry {
         self
     }
 
+    /// Does a message that is sent now (`sent`) take this placed entry along, so that its text is not in the box any more (#1541)? The same box, and a sent edit takes only
+    /// an entry that is an edit of the same event: the text of another message that an edit has parked comes back to the box when the edit is sent, and is not sent with it.
+    /// A message that is no edit takes every placed entry of the box.
+    pub fn went_with(&self, sent: &Entry) -> bool {
+        self.boxref() == sent.boxref() && sent.edit.as_ref().is_none_or(|s| self.edit.as_ref().is_some_and(|e| e.event == s.event))
+    }
+
     /// The box it came from.
     pub fn boxref(&self) -> BoxRef {
         BoxRef { chat: ChatRef { account: self.account.clone(), room: self.room.clone() }, thread: self.thread.clone() }
@@ -200,6 +220,9 @@ pub struct Restored {
     pub placed_at: Option<f64>,
     /// the notice that names the room was shown
     pub told: bool,
+    /// The message may have been sent, its account is there, and its box held other text when it came back (#1541): it is **offered** above the box and never put in by itself.
+    /// Only the person's "Put in the box" places it; a send or a clear of that box does not remove it.
+    pub offered: bool,
 }
 
 /// What the start found in the file.
@@ -273,11 +296,11 @@ impl Undelivered {
     /// A held message was handed over to the client: it may be sent from now on, until the client confirms it. A message that came back at the start and
     /// is in this box has gone out with it (the text of the box is what was sent): it leaves the file now, not only at the end.
     pub fn handed(&mut self, held: &Held, who: Who) {
-        let b = held.boxref();
+        let sent = Entry::from_held(held, true).named(who);
         let before = self.restored.len();
-        self.restored.retain(|r| !(r.placed_at.is_some() && r.entry.boxref() == b));
+        self.restored.retain(|r| !(r.placed_at.is_some() && r.entry.went_with(&sent)));
         self.dirty |= self.restored.len() < before;
-        self.sent.push(Entry::from_held(held, true).named(who));
+        self.sent.push(sent);
     }
 
     /// A held message could not be handed over. After the file was written for the end it is kept as not sent; before, it is back in its box.
@@ -297,17 +320,40 @@ impl Undelivered {
         self.settle_room(account, room);
     }
 
-    /// The client could not take a message and gave its text back. At the end it stays in the file, as not sent. Before the end the text is in its box: when a
-    /// file is kept it stays there as a message that came back, until it is sent or the box is empty.
-    pub fn refused(&mut self, account: &str, room: &str, body: &str) {
-        let Some(i) = self.sent.iter().position(|e| e.counts(account, room) && e.body == body) else { return };
-        if self.ending {
-            self.sent[i].may_have_been_sent = false;
-        } else {
-            let mut entry = self.sent.remove(i);
-            if self.file_on_disk {
-                entry.may_have_been_sent = false;
-                self.keep_restored(entry, Some(0.0), true);
+    /// The client could not take a message and gave its text back (`Fate::Refused`), or stopped before it answered (`Fate::Unanswered`, #1541). A refusal at the end stays in
+    /// the file, as not sent; before the end the text is in its box: when a file is kept it stays there as a message that came back, until it is sent or the box is empty. An
+    /// unanswered message **keeps "may have been sent"** and goes to the list of messages that came back, **unplaced and told**, whether a file is there or not (so the file is
+    /// written at once, CHAT-575): the window puts its text into the box when the box is free and marks it, else offers it above the box (`ChatState::restore_undelivered`).
+    /// Whether an entry was found.
+    pub fn refused(&mut self, account: &str, room: &str, body: &str, fate: Fate) -> bool {
+        let Some(i) = self.sent.iter().position(|e| e.counts(account, room) && e.body == body) else { return false };
+        self.refuse_at(i, account, room, fate);
+        true
+    }
+
+    /// The failure of a message that was given to an **earlier connection** of the account came late (#1532, `ChatUpdate::Earlier`): the entry of that message, which was frozen
+    /// when its source was replaced or its connection ended, is treated as `refused` treats its own, and true is returned. With no such entry (the text is in its box or
+    /// waits, CHAT-575) nothing changes, false is returned, and no entry of the new connection is touched, also when it has the same text.
+    pub fn refused_earlier(&mut self, account: &str, room: &str, body: &str, fate: Fate) -> bool {
+        let Some(i) = self.sent.iter().position(|e| e.in_room(account, room) && e.may_have_been_sent && e.frozen && e.body == body) else { return false };
+        self.refuse_at(i, account, room, fate);
+        true
+    }
+
+    /// The entry `i` was refused or not answered: see `refused`.
+    fn refuse_at(&mut self, i: usize, account: &str, room: &str, fate: Fate) {
+        match (self.ending, fate) {
+            (true, Fate::Refused) => self.sent[i].may_have_been_sent = false,
+            (_, Fate::Unanswered) => {
+                let entry = self.sent.remove(i);
+                self.keep_restored(entry, None, true);
+            }
+            (false, Fate::Refused) => {
+                let mut entry = self.sent.remove(i);
+                if self.file_on_disk {
+                    entry.may_have_been_sent = false;
+                    self.keep_restored(entry, Some(0.0), true);
+                }
             }
         }
         self.dirty = true;
@@ -331,8 +377,16 @@ impl Undelivered {
     /// The source of an account was replaced: a message it did not confirm will never be confirmed by the new one. It stays in the file, out of the count,
     /// so that the confirmations of later messages release those (CHAT-565).
     pub fn source_replaced(&mut self, account: &str) {
-        for e in self.sent.iter_mut().filter(|e| e.account == account) {
-            e.frozen = true;
+        self.connection_over(account, 0);
+    }
+
+    /// The connection of an account is over (its source was replaced, or its add-on stopped, #1532): what was handed over and not confirmed was given to it, and no confirmation
+    /// of the next one is about it. Those entries are frozen, except the newest `held` that may have been sent and are not frozen yet: the source still holds those commands
+    /// and gives them to the next connection, whose confirmation releases them (in doubt the entry stays: with too few held it is frozen and kept).
+    pub fn connection_over(&mut self, account: &str, held: usize) {
+        let open: Vec<usize> = self.sent.iter().enumerate().filter(|(_, e)| e.account == account && e.may_have_been_sent && !e.frozen).map(|(i, _)| i).collect();
+        for i in &open[..open.len().saturating_sub(held)] {
+            self.sent[*i].frozen = true;
         }
         self.confirmed.retain(|(a, _), _| a != account);
     }
@@ -340,7 +394,7 @@ impl Undelivered {
     /// A message that is back since this start, or that waits for its account (CHAT-565, CHAT-575).
     pub fn keep_restored(&mut self, entry: Entry, placed_at: Option<f64>, told: bool) {
         self.next_id += 1;
-        self.restored.push(Restored { id: self.next_id, entry, placed_at, told });
+        self.restored.push(Restored { id: self.next_id, entry, placed_at, told, offered: false });
     }
 
     /// The account is not in the list of accounts any more, **without an act of the person** (the settings file was edited, damaged, rolled back or synced, a session that

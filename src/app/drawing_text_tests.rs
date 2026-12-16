@@ -114,7 +114,7 @@ fn data_031_the_rescue_has_the_text_of_an_open_box_while_a_sync_holds_the_tree()
     assert_eq!(items[0].0, Path::new(REL));
     let rescued = Scene::from_file_text(Path::new(REL), &String::from_utf8(items[0].1.clone()).unwrap()).unwrap();
     assert_eq!(rescued.live().find(|e| e.id == "s5").and_then(|e| e.text.as_deref()), Some(TYPED));
-    let paths = app.rescue_unsaved();
+    let (paths, _) = app.rescue_unsaved();
     assert_eq!(paths.len(), 1);
     assert_eq!(s5_in(&paths[0]).as_deref(), Some(TYPED), "the file in the recovery folder has it");
     assert_eq!(s5_on_disk(&d).as_deref(), Some("Note"), "the vault was not written under the held tree");
