@@ -182,7 +182,8 @@ class Stacks:
         elif kind == "zammad":
             env.update({"SHALE_ZAMMAD_ENV_PORT": str(port), "SHALE_ZAMMAD_ENV_DIR": folder})
         elif kind == "forgejo":
-            env["SHALE_FORGEJO_ENV_PORT"] = str(port)
+            # Info: the router logs `completed GET …` at that level only, and that line is the proof that the add-on asked (syncwatch.log_hits); the normal stack stays at Warn
+            env.update({"SHALE_FORGEJO_ENV_PORT": str(port), "SHALE_FORGEJO_ENV_LOG_LEVEL": "Info"})
         elif kind == "xwiki":
             env.update({"SHALE_XWIKI_ENV_PORT": str(port), "SHALE_XWIKI_ENV_DIR": os.path.join(os.path.dirname(folder), "stack")})
         elif kind == "mastodon":

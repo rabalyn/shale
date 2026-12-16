@@ -30,6 +30,8 @@ import re
 import tomllib
 import urllib.request
 
+import syncwatch
+
 MAIL_USER, MAIL_PASSWORD = "alice@shale.test", "shale-test-pw"
 CALDAV_USER, CALDAV_PASSWORD = "shale", "shale-test-pw"
 XWIKI_USER, XWIKI_PASSWORD = "shale", "shale-xwiki-env-user-1"  # the test account of tests/xwiki-env/xwiki-env.sh
@@ -135,8 +137,9 @@ def plan(kind, copy, p, run, secrets_dir, token_of=None):
         mounts.append(("tests/forgejo-env/certs/ca.crt", "/etc/ssl/certs/ca-certificates.crt", "ro"))
         out["views"] = ["forge"]  # a forge tab (`{"view": "forge"}`) is restored; a ForgeRef is not saved, so a click chooses the repository (points.toml `forge_steps`)
         out["workload"] = "forge"
+        # the proof is the server's log of the LIST requests of the view (`limit=30&page=N`, syncwatch.FORGE_LIST), not the background "did anything change" request (`limit=1&since=`)
         out["expect"] = {"sign": "server-log", "count": int(seed.get("counts", {}).get("issues", 0)), "helper": "helper:forge", "project": copy.get("project"), "service": "forgejo",
-                         "patterns": [r"GET /api/v1/repos/\S+/issues"]}
+                         "patterns": [syncwatch.FORGE_LIST], "pages_of": syncwatch.FORGE_LIST}
     elif kind == "mastodon":
         stacks, env = ["feeds"], ["SSL_CERT_FILE=/certs/feeds/ca.crt", "FAKE_SECRET_DIR=/fake-secrets"]
         entry = social_entry(copy["dir"])

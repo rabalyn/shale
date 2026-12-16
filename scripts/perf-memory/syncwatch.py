@@ -16,6 +16,7 @@ The end of a first sync is Shale having everything it fetches by itself. Each ki
 `Watch` is fed with what the run sees (time, processor seconds of the tree, bytes of the store, the count) and answers `done`, `going` or `stuck`; it reads no clock itself.
 """
 import os
+import re
 import sqlite3
 
 COUNTED = ("mail-index", "posts-index", "notes", "cli-notes", "cli-rest")  # the signs that have a count to reach
@@ -130,19 +131,35 @@ def read_count(expect, data_dir, vault):
     return None
 
 
-def log_hits(run, podman, project, service, since, patterns):
-    """{pattern: lines} of the log of the stack copy's container `service` since `since` (unix seconds), by regular expression. The server's own log is the proof that an add-on's
-    helper really asked it (Forgejo logs `completed GET /api/v1/repos/…/issues`, Radicale `REPORT request for '/shale/cal-01/'`): the container is found by the compose project and
-    service labels of OUR copy, read-only (`podman ps`, `podman logs`). Empty counts when the container or the log is not there."""
-    import re
+ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")  # colour and cursor codes of a terminal logger
+# the list requests of the forge view: `…/issues?state=open&type=issues&sort=recentupdate&limit=30&page=N` (crates/shale-addon-forge/src/gitea/mod.rs: `limit` is VIEW_PAGE, 30,
+# crates/shale-addon-forge/src/page.rs). The background "did anything change" request has `limit=1&page=1&since=…` (`unchanged`) and is not matched, so a hit is a page of a list that was asked for.
+FORGE_LIST = r"completed GET /api/v1/repos/\S+/issues\?\S*?&limit=30&page=(\d+)(?=[&\s]|$)"
 
+
+def log_text(run, podman, project, service, since):
+    """The log of the stack copy's container `service` since `since` (unix seconds), without colour codes: the container is found by the compose project and service labels of OUR
+    copy, read-only (`podman ps`, `podman logs`). Empty when the container or the log is not there."""
     rc, out, _ = run([podman, "ps", "--filter", f"label=com.docker.compose.project={project}", "--filter", f"label=com.docker.compose.service={service}", "--format", "{{.Names}}"])
     names = out.split() if rc == 0 else []
     text = ""
     for name in names[:1]:
         rc, out, err = run([podman, "logs", "--since", str(int(since)), name])
         text = out + err
-    return {p: len(re.findall(p, text)) for p in patterns}
+    return ANSI.sub("", text)
+
+
+def log_seen(run, podman, project, service, since, patterns, pages_of=None):
+    """({pattern: lines}, [the distinct values of group 1 of `pages_of`, as numbers, sorted]) of the server's log since `since`. The server's own log is the proof that an add-on's
+    helper really asked it (Forgejo logs `completed GET /api/v1/repos/…/issues…` at level Info, which the harness sets for its copy; Radicale `REPORT request for '/shale/cal-01/'`)."""
+    text = log_text(run, podman, project, service, since)
+    pages = sorted({int(m) for m in re.findall(pages_of, text)}) if pages_of else []
+    return {p: len(re.findall(p, text)) for p in patterns}, pages
+
+
+def log_hits(run, podman, project, service, since, patterns):
+    """{pattern: lines} of the server's log (see `log_seen`); empty counts when the container or the log is not there."""
+    return log_seen(run, podman, project, service, since, patterns)[0]
 
 
 class Watch:

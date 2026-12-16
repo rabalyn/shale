@@ -989,7 +989,7 @@ def the_xwiki_proof_asks_for_every_note_as_a_nested_page_without_a_cap():
 @test
 def a_kind_without_a_store_is_done_on_the_servers_log_and_quiet_and_fails_fast_without_it():
     """server-log: proof + quiet processors without growth = done; no proof = `nothing` after proof_wait_s (data), never two hours; the log is read from our copy's container only"""
-    expect = {"sign": "server-log", "count": 0, "helper": "helper:forge", "project": "shale-forgejo-mem-small", "service": "forgejo", "patterns": [r"GET /api/v1/repos/\S+/issues"]}
+    expect = {"sign": "server-log", "count": 0, "helper": "helper:forge", "project": "shale-forgejo-mem-small", "service": "forgejo", "patterns": [syncwatch.FORGE_LIST], "pages_of": syncwatch.FORGE_LIST}
     w = syncwatch.Watch(expect, 300, 0.1, proof_wait_s=300)
     for t, cpu in ((0, 0), (150, 50), (300, 52), (450, 52)):
         w.feed(t, cpu, 0)
@@ -1010,12 +1010,24 @@ def a_kind_without_a_store_is_done_on_the_servers_log_and_quiet_and_fails_fast_w
     assert early.state() == "going"
     seen = []
 
+    forge = "/api/v1/repos/shale/mem-repo-00/issues?state=open&type=issues&sort=recentupdate"
+    log = (f"2026/12/16 10:00:00 \x1b[36mrouter\x1b[0m: completed GET {forge}&limit=30&page=1 for 10.0.0.2:1, 200 OK in 4ms\n"
+           f"2026/12/16 10:00:01 router: completed \x1b[1;32mGET\x1b[0m {forge}&limit=30&page=2 for 10.0.0.2:1, 200 OK in 4ms\n"
+           f"2026/12/16 10:00:02 router: completed GET {forge}&limit=1&page=1&since=2026-12-16T09%3A00%3A00Z for 10.0.0.2:1, 200 OK in 2ms\n"
+           f"2026/12/16 10:00:03 router: completed GET {forge}&limit=30&page=2 for 10.0.0.2:1, 200 OK in 4ms\n"
+           "2026/12/16 10:00:04 router: completed GET /api/v1/repos/shale/mem-repo-00/actions/runs?limit=30&page=1 for x, 200 OK in 1ms\n")
+
     def run(cmd, env=None, timeout=None):
         seen.append(cmd)
         if cmd[1] == "ps":
             return 0, "shale-forgejo-mem-small-forgejo-1\n", ""
-        return 0, "x completed GET /api/v1/repos/shale/mem-repo-00/issues?page=1\ncompleted GET /api/v1/repos/shale/mem-repo-00/issues?page=2\nPOST /other\n", ""
+        return 0, log, ""
 
-    hits = syncwatch.log_hits(run, "podman", "shale-forgejo-mem-small", "forgejo", 1700000000.5, expect["patterns"])
-    assert hits == {expect["patterns"][0]: 2} and "label=com.docker.compose.project=shale-forgejo-mem-small" in seen[0] and seen[1][:4] == ["podman", "logs", "--since", "1700000000"]
+    # the list requests only (limit 30), the colour codes of a terminal logger removed; the poll with `since` and the runs are no list; the pages are the distinct numbers
+    hits, pages = syncwatch.log_seen(run, "podman", "shale-forgejo-mem-small", "forgejo", 1700000000.5, expect["patterns"], expect["pages_of"])
+    assert hits == {expect["patterns"][0]: 3} and pages == [1, 2], (hits, pages)
+    assert syncwatch.log_hits(run, "podman", "shale-forgejo-mem-small", "forgejo", 1700000000.5, expect["patterns"]) == hits
+    assert "label=com.docker.compose.project=shale-forgejo-mem-small" in seen[0] and seen[1][:4] == ["podman", "logs", "--since", "1700000000"]
     assert syncwatch.log_hits(lambda *a, **k: (1, "", ""), "podman", "p", "s", 0, ["x"]) == {"x": 0}
+    only_poll = lambda cmd, env=None, timeout=None: (0, "n\n", "") if cmd[1] == "ps" else (0, f"completed GET {forge}&limit=1&page=1&since=2026\n", "")  # noqa: E731
+    assert syncwatch.log_seen(only_poll, "podman", "p", "forgejo", 0, expect["patterns"], expect["pages_of"]) == ({expect["patterns"][0]: 0}, [])

@@ -68,3 +68,6 @@ In CI the `env-tests` job runs it with the other suites (`.forgejo/scripts/env-t
 
 `SHALE_FORGEJO_ENV_PROJECT` (default `shale-forgejo-env`, must begin with `shale-forgejo-`) and `SHALE_FORGEJO_ENV_PORT` (the plain port, default 13000; SSH is that +22, HTTPS +443) give a copy of its own with its own volumes
 (the clone links it prints use its port); `scripts/perf-memory/seed/seed.py forgejo` makes repositories and issues in it through the API. The runner (`runner-up`) is for the normal stack only.
+
+`SHALE_FORGEJO_ENV_LOG_LEVEL` (`Trace`, `Debug`, `Info`, `Warn` or `Error`; default `Warn`, as always) sets Forgejo's log level. The router writes its `completed GET /api/v1/…` lines at `Info`, so the memory measurement
+sets `Info` for its copy: that log is the proof that the forge add-on asked the server (`scripts/perf-memory/syncwatch.py`).

@@ -20,7 +20,7 @@ TMP=$(mktemp -d /var/tmp/shale-seedtest-XXXXXX)
 trap 'rm -rf "$TMP"' EXIT
 cat > "$TMP/show.sh" <<'SH'
 #!/bin/sh
-echo "args: $* | project=$SHALE_MAIL_ENV_PROJECT$SHALE_CALDAV_ENV_PROJECT$SHALE_FORGEJO_ENV_PROJECT imaps=${SHALE_MAIL_ENV_P_IMAPS:-} caldav=${SHALE_CALDAV_ENV_PORT:-} forgejo=${SHALE_FORGEJO_ENV_P_HTTP:-}/${SHALE_FORGEJO_ENV_P_SSH:-}/${SHALE_FORGEJO_ENV_P_TLS:-} data=${SHALE_MAIL_ENV_DATA:-}${SHALE_CALDAV_ENV_DATA:-}"
+echo "args: $* | level=${SHALE_FORGEJO_ENV_LOG_LEVEL:-} project=$SHALE_MAIL_ENV_PROJECT$SHALE_CALDAV_ENV_PROJECT$SHALE_FORGEJO_ENV_PROJECT imaps=${SHALE_MAIL_ENV_P_IMAPS:-} caldav=${SHALE_CALDAV_ENV_PORT:-} forgejo=${SHALE_FORGEJO_ENV_P_HTTP:-}/${SHALE_FORGEJO_ENV_P_SSH:-}/${SHALE_FORGEJO_ENV_P_TLS:-} data=${SHALE_MAIL_ENV_DATA:-}${SHALE_CALDAV_ENV_DATA:-}"
 SH
 chmod +x "$TMP/show.sh"
 out=$(SHALE_MAIL_ENV_COMPOSE="$TMP/show.sh" SHALE_MAIL_ENV_PROJECT=shale-mail-mem-t SHALE_MAIL_ENV_PORT_OFFSET=107 SHALE_MAIL_ENV_DATA=/var/tmp/x sh "$ROOT/tests/mail-env/mail-env.sh" status)
@@ -33,6 +33,12 @@ out=$(SHALE_FORGEJO_ENV_COMPOSE="$TMP/show.sh" SHALE_FORGEJO_ENV_PROJECT=shale-f
 case "$out" in *"-p shale-forgejo-mem-t"*"forgejo=14000/14022/14443"*) r=0 ;; *) r=1; echo "# $out" ;; esac; ok $r "forgejo-env.sh: a copy has its own project and ports (SSH +22, TLS +443)"
 out=$(SHALE_FORGEJO_ENV_COMPOSE="$TMP/show.sh" sh "$ROOT/tests/forgejo-env/forgejo-env.sh" status)
 case "$out" in *"-p shale-forgejo-env"*"forgejo=13000/13022/13443"*) r=0 ;; *) r=1; echo "# $out" ;; esac; ok $r "forgejo-env.sh: without the variables the ports are the old ones"
+out=$(SHALE_FORGEJO_ENV_COMPOSE="$TMP/show.sh" sh "$ROOT/tests/forgejo-env/forgejo-env.sh" status)
+case "$out" in *"level=Warn "*) r=0 ;; *) r=1; echo "# $out" ;; esac; ok $r "forgejo-env.sh: the log level stays Warn without the variable"
+out=$(SHALE_FORGEJO_ENV_LOG_LEVEL=Info SHALE_FORGEJO_ENV_COMPOSE="$TMP/show.sh" SHALE_FORGEJO_ENV_PROJECT=shale-forgejo-mem-t SHALE_FORGEJO_ENV_PORT=14000 sh "$ROOT/tests/forgejo-env/forgejo-env.sh" status)
+case "$out" in *"level=Info "*) r=0 ;; *) r=1; echo "# $out" ;; esac; ok $r "forgejo-env.sh: a copy gets the log level it asked for (Info: the router's lines)"
+SHALE_FORGEJO_ENV_COMPOSE=true SHALE_FORGEJO_ENV_LOG_LEVEL='Info; x' sh "$ROOT/tests/forgejo-env/forgejo-env.sh" status >/dev/null 2>&1; [ $? -eq 2 ]; ok $? "forgejo-env.sh: a log level that is none of the five is refused (status 2)"
+grep -q 'FORGEJO__log__LEVEL: ${SHALE_FORGEJO_ENV_LOG_LEVEL:-Warn}' "$ROOT/tests/forgejo-env/compose.yaml"; ok $? "compose.yaml: the level is a variable whose default is Warn"
 # a stand-in for compose that writes down what it was asked: nothing is stopped
 cat > "$TMP/log.sh" <<'SH'
 #!/bin/sh
