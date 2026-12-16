@@ -448,17 +448,23 @@ fn ext_200_a_list_over_the_byte_budget_and_under_the_counts_is_refused_and_a_lis
     assert!(p.held_back[0].files.len() < MAX_HELD_FILES && held_json_len(&p.held_back) > MAX_HELD_BYTES);
     // the break: leave the `held_json_len` check out of `validate`
     assert_eq!(p.validate().unwrap_err().field, "held_back", "{:?}", p.validate());
-    // a list that is just under the budget, of ordinary keys, with a full `outside` and a full `only`, is one line a transport takes
-    let mut files: Vec<String> = Vec::new();
-    while held_json_len(&[SinkHeld { note: "A.md".into(), files: files.clone() }]) < MAX_HELD_BYTES - 200 && files.len() < MAX_HELD_FILES {
-        files.push(format!("z_media/2026/12/{:0>60}.pdf", files.len()));
-    }
+    // a list at the budget: keys of 200 bytes, as many as the BYTE budget takes (not the count: 2582 files are under the cap of 5000), built once from the size of one key
+    let key = |i: usize| format!("z_media/2026/12/{i:0>180}.pdf");
+    let base = held_json_len(&[SinkHeld { note: "A.md".into(), files: Vec::new() }]);
+    let each = key(0).len() + 3; // the quotes and the comma
+    let n = (MAX_HELD_BYTES - base + 1) / each;
+    let files: Vec<String> = (0..n).map(key).collect();
     p.held_back = vec![SinkHeld { note: "A.md".into(), files }];
     p.outside = (0..MAX_OUTSIDE).map(|i| SinkOutside { key: format!("Elsewhere/Team/{i:0>60}.md"), sha256: HASH.into() }).collect();
     p.only = Some((0..MAX_ONLY).map(|i| format!("Team/Notes/{i:0>60}.md")).collect());
     p.settings = json!({"url": "https://wiki.example.org", "space": "Docs", "login": "basic", "user": "shale", "password": {"stored": true}});
-    assert!(held_json_len(&p.held_back) <= MAX_HELD_BYTES && p.validate().is_ok());
-    // the break: raise `MAX_HELD_BYTES` to 1 MiB: the line is then over `MAX_LINE` and this fails
+    let held = held_json_len(&p.held_back);
+    assert!(held <= MAX_HELD_BYTES && MAX_HELD_BYTES - held < each && n < MAX_HELD_FILES, "the byte budget stops the list ({held} bytes, {n} files), not the count");
+    assert!(p.validate().is_ok());
+    // by calculation: held list 524 174 bytes, `outside` 1000 x 165 = about 165 000, `only` 1000 x 77 = 77 000, the rest about 500: the line is about 766 000 bytes of 1 048 576
     let line = serde_json::to_vec(&Message::request(1, SINK_PUSH, &p).to_value()).unwrap();
+    // the break: raise `MAX_HELD_BYTES` to 1 MiB: the list then has more files than `MAX_HELD_FILES` takes, and `validate` above fails
     assert!(line.len() <= MAX_LINE, "{} bytes", line.len());
+    // a list as big as a budget of 1 MiB would make the line about 1 290 000 bytes: too long for a transport
+    assert!(line.len() - held + (1 << 20) > MAX_LINE);
 }
