@@ -57,6 +57,7 @@ macro_rules! three_kinds {
     };
 }
 
+mod boards;
 mod drawings;
 
 /// The window on a vault folder, and the folder of the rescued texts of its own (nothing is written to a real data folder).
@@ -106,6 +107,18 @@ pub(super) struct Expect {
     pub in_place: bool,
     /// words of a message that claim success: a message with one of them means the text is in a file
     pub claims: Vec<&'static str>,
+    /// a buffer holds the person's text while the operation runs (a note, drawing or text file that is open); false: a change of a note
+    /// that has no buffer, or a new file, where a failure is told and nothing else is kept
+    pub buffered: bool,
+    /// the file is made by the operation: before it, it is not there (and its old content is `Vec::new()` in `ok`)
+    pub created: bool,
+    /// other files the operation writes: each holds one of these contents (`norm`ed) whole, whatever happens
+    pub also: Vec<(String, Vec<Vec<u8>>)>,
+    /// what is done to try the same save again when the operation edits a buffer (its text is already in the buffer: only the save is repeated);
+    /// `None`: the operation itself is run again
+    pub redo: Option<fn(&mut World)>,
+    /// a rule about the files of the vault that must hold at every moment (the vault folder is given; the error says what is wrong)
+    pub check: Option<fn(&Path) -> Result<(), String>>,
 }
 
 pub(super) type Make<'a> = &'a dyn Fn() -> (World, Expect);
@@ -150,6 +163,11 @@ pub(super) fn note_expect(what: &str, file: &str, old: &str, new: &str) -> Expec
         reopened: vec![crate::note_props::unstamped(old), crate::note_props::unstamped(new)],
         in_place: true,
         claims: vec![],
+        buffered: true,
+        created: false,
+        also: vec![],
+        redo: None,
+        check: None,
     }
 }
 
@@ -179,6 +197,11 @@ pub(super) fn drawing_expect(what: &str, file: &str, old: &str, new: &str, old_n
         reopened: vec![old_n.to_string(), new_n.to_string()],
         in_place: true,
         claims: vec![],
+        buffered: true,
+        created: false,
+        also: vec![],
+        redo: None,
+        check: None,
     }
 }
 
@@ -194,7 +217,29 @@ pub(super) fn whole_somewhere(w: &World, x: &Expect) -> bool {
 }
 
 fn disk_of(w: &World, x: &Expect, label: &str) -> Vec<u8> {
-    crate::fsutil::read(w.dir.join(&x.file)).unwrap_or_else(|e| panic!("{label}: the file is gone or cannot be read: {e}"))
+    match crate::fsutil::read(w.dir.join(&x.file)) {
+        Ok(b) => b,
+        Err(e) if x.created && e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        Err(e) => panic!("{label}: the file is gone or cannot be read: {e}"),
+    }
+}
+
+/// The other files of the operation hold one of their contents whole.
+fn also_whole(dir: &Path, x: &Expect, label: &str) {
+    for (file, ok) in &x.also {
+        let bytes = crate::fsutil::read(dir.join(file)).unwrap_or_else(|e| panic!("{label}: “{file}” is gone or cannot be read: {e}"));
+        assert!(ok.contains(&(x.norm)(&bytes)), "{label}: “{file}” holds neither the old nor the new text whole: {:?}", String::from_utf8_lossy(&bytes));
+    }
+    if let Some(check) = x.check {
+        if let Err(why) = check(dir) {
+            panic!("{label}: {why}");
+        }
+    }
+}
+
+/// Is the person told that something was not done (a toast of a failed save or change)?
+fn told(app: &ShaleApp) -> bool {
+    ["Could not", "not saved", "meantime", "not changed"].iter().any(|w| toasted(app, w))
 }
 
 /// Every (step, n-th hit of it) of one run of `act`, from `fault::seen()`; the run without a fault must save.
@@ -241,8 +286,13 @@ fn after_crash(w: World, x: &Expect, armed: fault::Armed, label: &str) {
     let World { app, dir, rec } = w;
     drop(app);
     drop(armed);
-    let bytes = crate::fsutil::read(dir.join(&x.file)).unwrap_or_else(|e| panic!("{label}: the file is gone or cannot be read after the crash: {e}"));
+    let bytes = match crate::fsutil::read(dir.join(&x.file)) {
+        Ok(b) => b,
+        Err(e) if x.created && e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        Err(e) => panic!("{label}: the file is gone or cannot be read after the crash: {e}"),
+    };
     assert!(x.ok.contains(&(x.norm)(&bytes)), "{label}: after the crash the file holds neither the old nor the new text whole: {:?}", String::from_utf8_lossy(&bytes));
+    also_whole(&dir, x, label);
     let mut next = ShaleApp::build(Options { screenshot: None, vault: Some(dir.to_path_buf()), view: None, keys: None }, false);
     next.recovery.root = rec.join("recovery");
     let shown = (x.reopen)(&mut next, Path::new(&x.file));
@@ -253,20 +303,28 @@ fn after_crash(w: World, x: &Expect, armed: fault::Armed, label: &str) {
 pub(super) fn after_failure(w: &mut World, x: &Expect, label: &str, redo: Act) {
     let bytes = disk_of(w, x, label);
     assert!(x.ok.contains(&(x.norm)(&bytes)), "{label}: the file holds neither the old nor the new text whole: {:?}", String::from_utf8_lossy(&bytes));
+    also_whole(&w.dir, x, label);
     let win = (x.window)(&w.app, x);
     let kept = whole_somewhere(w, x);
-    assert!(win.holds || kept, "{label}: the person's text is in no buffer and in no file");
-    if win.dirty {
-        assert!(win.error || toasted(&w.app, "Could not") || toasted(&w.app, "not saved"), "{label}: the buffer is not saved and says nothing about it");
+    if x.buffered {
+        assert!(win.holds || kept, "{label}: the person's text is in no buffer and in no file");
+        if win.dirty {
+            assert!(win.error || told(&w.app), "{label}: the buffer is not saved and says nothing about it");
+        } else {
+            assert!(kept, "{label}: the buffer is clean but its text is in no file");
+        }
     } else {
-        assert!(kept, "{label}: the buffer is clean but its text is in no file");
+        assert!(kept || told(&w.app), "{label}: the change was not made and the person is not told: {:?}", w.app.toasts);
     }
     for claim in &x.claims {
         assert!(!toasted(&w.app, claim) || kept, "{label}: the window says “{claim}” but the text is in no file: {:?}", w.app.toasts);
     }
     let left = leftovers(&w.dir);
     assert!(left.is_empty(), "{label}: a temporary file is left: {left:?}");
-    redo(w);
+    match x.redo {
+        Some(save_again) => save_again(w),
+        None => redo(w),
+    }
     let win = (x.window)(&w.app, x);
     assert!(!win.dirty && !win.error, "{label}: after the fault is gone the same save does not clear the buffer (dirty {}, error {})", win.dirty, win.error);
     if x.in_place {
@@ -274,6 +332,7 @@ pub(super) fn after_failure(w: &mut World, x: &Expect, label: &str, redo: Act) {
     } else {
         assert!(whole_somewhere(w, x), "{label}: after the fault is gone the text is in no file");
     }
+    also_whole(&w.dir, x, label);
     let left = leftovers(&w.dir);
     assert!(left.is_empty(), "{label}: a temporary file is left after the second save: {left:?}");
 }
@@ -300,13 +359,18 @@ pub(super) fn read_only_folder(make: Make, act: Act, lock: &str) {
     after_failure(&mut w, &x, &label, act);
 }
 
-/// After another program saved the file: its text stays at the path, the person's is whole in a copy, the window shows theirs.
+/// After another program saved the file: its text stays at the path. A buffer's text is whole in a copy and the window shows theirs; a
+/// change of a note that has no buffer is not made and the person is told.
 fn after_other(w: &mut World, x: &Expect, label: &str) {
     assert_eq!((x.norm)(&disk_of(w, x, label)), (x.norm)(&x.theirs), "{label}: the other program's text is not what is at the path");
-    assert!(whole_somewhere(w, x), "{label}: the person's text is in no file");
-    let win = (x.window)(&w.app, x);
-    assert!(!win.dirty && !win.error, "{label}: the buffer takes the other version and is clean (dirty {}, error {})", win.dirty, win.error);
-    assert!(toasted(&w.app, "(conflict "), "{label}: the person is not told about the copy: {:?}", w.app.toasts);
+    if x.buffered {
+        assert!(whole_somewhere(w, x), "{label}: the person's text is in no file");
+        let win = (x.window)(&w.app, x);
+        assert!(!win.dirty && !win.error, "{label}: the buffer takes the other version and is clean (dirty {}, error {})", win.dirty, win.error);
+        assert!(toasted(&w.app, "(conflict "), "{label}: the person is not told about the copy: {:?}", w.app.toasts);
+    } else {
+        assert!(told(&w.app), "{label}: the change was not made and the person is not told: {:?}", w.app.toasts);
+    }
     let left = leftovers(&w.dir);
     assert!(left.is_empty(), "{label}: a hidden file is left: {left:?}");
 }
