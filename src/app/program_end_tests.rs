@@ -683,3 +683,50 @@ fn soc_085_the_close_of_the_window_keeps_the_post_that_is_being_written_and_a_po
     assert!(!file.exists());
     assert_eq!(count_holding(&recovery, EDIT), 1, "the text is in the recovery folder");
 }
+
+// spec: SOC-085, DATA-028, #1511
+#[test]
+fn soc_085_the_end_writes_a_parked_post_that_was_not_written_yet_and_a_parked_post_that_cannot_be_kept_goes_to_the_recovery_folder() {
+    let store = test_dir::TestDir::new("program-end-parked");
+    // the place is in the way when the box is parked and free again at the end: the end writes what was not written
+    std::fs::write(store.join("blocked"), b"in the way").unwrap();
+    let (mut w, _state, _recovery) = window("parked-late");
+    let file = with_unsent_post(&mut w, &store.join("blocked").join("post-draft"));
+    // the tab of the box is not in the list: the box is parked
+    w.app.social.park_lost(&[], &[], crate::scheduler::now());
+    assert!(w.app.social.compose.is_none() && w.app.social.kept.is_some(), "parked");
+    assert!(!file.exists(), "it could not be written");
+    std::fs::remove_file(store.join("blocked")).unwrap();
+    eframe::App::on_exit(&mut w.app);
+    // to see it fail: in `keep_flush` leave a parked box alone (`Some(_) => Ok(())` for every kept post)
+    assert!(std::fs::read_to_string(&file).unwrap().contains(EDIT), "the end wrote the parked post");
+    // a place that stays in the way: the text of the parked box (not of `compose`, which is empty) is in the recovery folder
+    let (mut w, _state, recovery) = window("parked-failing");
+    std::fs::write(store.join("blocked-for-good"), b"in the way").unwrap();
+    let file = with_unsent_post(&mut w, &store.join("blocked-for-good").join("post-draft"));
+    w.app.social.park_lost(&[], &[], crate::scheduler::now());
+    eframe::App::on_exit(&mut w.app);
+    // to see it fail: in `unsent_text` read `compose` only
+    assert!(!file.exists());
+    assert_eq!(count_holding(&recovery, EDIT), 1, "the text is in the recovery folder");
+}
+
+// spec: SOC-085, DATA-028, #1511
+#[test]
+fn soc_085_the_text_of_a_box_goes_to_the_recovery_folder_when_the_kept_file_is_of_a_newer_shale_and_that_file_is_not_touched() {
+    let store = test_dir::TestDir::new("program-end-newer");
+    let dir = store.join("post-draft");
+    std::fs::create_dir_all(&dir).unwrap();
+    let newer = r#"{"version": 99, "account": "mastodon:ada@demo.social", "server": "https://demo.social", "handle": "ada@demo.social", "network": "mastodon", "text": "from a newer Shale", "extra": true}"#;
+    std::fs::write(dir.join("draft.json"), newer).unwrap();
+    let (mut w, _state, recovery) = window("newer-file");
+    w.app.social.keep = crate::social::draft_keep::Keeper::at(dir.clone());
+    assert!(w.app.social.keep.load().0.is_some());
+    let mut c = crate::social::compose::Compose::new(1, "mastodon:ada@demo.social", "home");
+    c.text = EDIT.into();
+    w.app.social.compose = Some(c);
+    eframe::App::on_exit(&mut w.app);
+    // to see it fail: make `Keeper::flush` return Ok when `writable` is false
+    assert_eq!(count_holding(&recovery, EDIT), 1, "the text is in the recovery folder");
+    assert_eq!(std::fs::read_to_string(dir.join("draft.json")).unwrap(), newer, "the kept file has the same bytes");
+}
