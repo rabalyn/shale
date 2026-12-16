@@ -2932,6 +2932,9 @@ fn mail_127_a_note_from_disk_is_counted_in_utf16_too_and_a_note_nothing_reads_is
         } else {
             assert!(w.shows(&format!("{name}: This note holds 1 comment and 1 version of your own. They are sent with the file.")), "{name}: {:?}", w.texts);
         }
+        // one attachment at a time, so that the window never grows past what it paints
+        w.app.mail.compose.as_mut().unwrap().draft.attachments.clear();
+        w.frame(vec![]);
     }
 }
 
