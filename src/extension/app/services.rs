@@ -286,7 +286,7 @@ impl Services {
     /// route then serves is the one that was checked.
     fn gate(&self, binding: &Arc<Binding>) -> impl Fn(&Request) -> Result<(), RpcError> + Send + Sync + 'static {
         let (works, binding) = (Arc::clone(&self.works), Arc::clone(binding));
-        move |request| {
+        move |request: &Request| {
             if !matches!(request.method.as_str(), methods::VAULT_PROPOSE | methods::VAULT_LIST | methods::VAULT_RETIRE | methods::VAULT_STATE) {
                 return Ok(());
             }

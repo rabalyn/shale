@@ -213,47 +213,6 @@ fn ext_115_a_run_or_a_retention_of_an_add_on_makes_the_add_on_busy_for_the_match
     assert!(!s.busy_for("ext115busy"));
 }
 
-// spec: ZAM-059, EXT-105
-#[test]
-fn zam_059_a_run_the_person_started_says_so_and_a_scheduled_one_does_not() {
-    let script = Script::with_sync(&FEATURES, vec![json!({}), json!({})], false);
-    let host = testkit::host("zam059manual", &script, None);
-    let mut s = Scheduler::default();
-    let vault = Path::new("vault-a");
-    s.start(host.requester(), "zam059manual", "a1", vault, &Target::default(), || {}).unwrap();
-    finished(&mut s);
-    s.start(host.requester(), "zam059manual", "a1", vault, &Target { manual: true, ..Target::default() }, || {}).unwrap();
-    finished(&mut s);
-    let calls = script.seen(methods::SYNC);
-    assert_eq!(calls, vec![json!({"account": "a1", "collection": "*"}), json!({"account": "a1", "collection": "*", "manual": true})]);
-}
-
-// spec: EXT-289, EXT-004
-#[test]
-fn ext_289_a_run_names_the_pending_proposals_to_an_add_on_that_listed_the_feature_and_to_no_other() {
-    let target = Target { pending: vec![PendingProposal { family: None, id: "7".into() }, PendingProposal { family: Some("contact".into()), id: "9".into() }], ..Target::default() };
-    let named = json!([{"id": "7"}, {"family": "contact", "id": "9"}]);
-    let mut s = Scheduler::default();
-    // the add-on lists `sync-pending`: every call of the run carries the entries, and nothing about them is a text
-    let script = Script::with_sync(&[feature::SYNC_CONFIRM, feature::SYNC_PENDING], vec![json!({"more": true}), json!({})], false);
-    let host = testkit::host("ext289yes", &script, None);
-    s.start(host.requester(), "ext289yes", "a1", Path::new("v"), &target, || {}).unwrap();
-    assert_eq!(finished(&mut s).outcome, Outcome::Done);
-    assert_eq!(script.seen(methods::SYNC), vec![json!({"account": "a1", "collection": "*", "pending": named}); 2]);
-    // an add-on of before the feature: the call is the one it always got
-    let script = Script::with_sync(&FEATURES, vec![json!({})], false);
-    let host = testkit::host("ext289no", &script, None);
-    s.start(host.requester(), "ext289no", "a1", Path::new("v"), &target, || {}).unwrap();
-    assert_eq!(finished(&mut s).outcome, Outcome::Done);
-    assert_eq!(script.seen(methods::SYNC), vec![json!({"account": "a1", "collection": "*"})], "no `pending` for an add-on that did not negotiate it");
-    // nothing pending: no field at all, as before
-    let script = Script::with_sync(&[feature::SYNC_CONFIRM, feature::SYNC_PENDING], vec![json!({})], false);
-    let host = testkit::host("ext289none", &script, None);
-    s.start(host.requester(), "ext289none", "a1", Path::new("v"), &Target::default(), || {}).unwrap();
-    finished(&mut s);
-    assert_eq!(script.seen(methods::SYNC), vec![json!({"account": "a1", "collection": "*"})]);
-}
-
 // spec: EXT-410, EXT-105
 #[test]
 fn ext_410_a_run_that_left_its_vault_is_asked_once_to_stop_ends_cancelled_whatever_it_answers_keeps_its_counts_puts_no_question_and_is_due_again_there() {
@@ -303,4 +262,45 @@ fn ext_410_the_questions_of_a_vault_that_was_left_go_with_it_and_the_account_is_
     assert!(s.ask("x", "a1").is_none(), "the question is withdrawn");
     assert!(s.due("x", &one, a, now), "as if none had run in that vault");
     assert!(!s.due("x", &one, b, now), "the other vault keeps its time");
+}
+
+// spec: ZAM-059, EXT-105
+#[test]
+fn zam_059_a_run_the_person_started_says_so_and_a_scheduled_one_does_not() {
+    let script = Script::with_sync(&FEATURES, vec![json!({}), json!({})], false);
+    let host = testkit::host("zam059manual", &script, None);
+    let mut s = Scheduler::default();
+    let vault = Path::new("vault-a");
+    s.start(host.requester(), "zam059manual", "a1", vault, &Target::default(), || {}).unwrap();
+    finished(&mut s);
+    s.start(host.requester(), "zam059manual", "a1", vault, &Target { manual: true, ..Target::default() }, || {}).unwrap();
+    finished(&mut s);
+    let calls = script.seen(methods::SYNC);
+    assert_eq!(calls, vec![json!({"account": "a1", "collection": "*"}), json!({"account": "a1", "collection": "*", "manual": true})]);
+}
+
+// spec: EXT-289, EXT-004
+#[test]
+fn ext_289_a_run_names_the_pending_proposals_to_an_add_on_that_listed_the_feature_and_to_no_other() {
+    let target = Target { pending: vec![PendingProposal { family: None, id: "7".into() }, PendingProposal { family: Some("contact".into()), id: "9".into() }], ..Target::default() };
+    let named = json!([{"id": "7"}, {"family": "contact", "id": "9"}]);
+    let mut s = Scheduler::default();
+    // the add-on lists `sync-pending`: every call of the run carries the entries, and nothing about them is a text
+    let script = Script::with_sync(&[feature::SYNC_CONFIRM, feature::SYNC_PENDING], vec![json!({"more": true}), json!({})], false);
+    let host = testkit::host("ext289yes", &script, None);
+    s.start(host.requester(), "ext289yes", "a1", Path::new("v"), &target, || {}).unwrap();
+    assert_eq!(finished(&mut s).outcome, Outcome::Done);
+    assert_eq!(script.seen(methods::SYNC), vec![json!({"account": "a1", "collection": "*", "pending": named}); 2]);
+    // an add-on of before the feature: the call is the one it always got
+    let script = Script::with_sync(&FEATURES, vec![json!({})], false);
+    let host = testkit::host("ext289no", &script, None);
+    s.start(host.requester(), "ext289no", "a1", Path::new("v"), &target, || {}).unwrap();
+    assert_eq!(finished(&mut s).outcome, Outcome::Done);
+    assert_eq!(script.seen(methods::SYNC), vec![json!({"account": "a1", "collection": "*"})], "no `pending` for an add-on that did not negotiate it");
+    // nothing pending: no field at all, as before
+    let script = Script::with_sync(&[feature::SYNC_CONFIRM, feature::SYNC_PENDING], vec![json!({})], false);
+    let host = testkit::host("ext289none", &script, None);
+    s.start(host.requester(), "ext289none", "a1", Path::new("v"), &Target::default(), || {}).unwrap();
+    finished(&mut s);
+    assert_eq!(script.seen(methods::SYNC), vec![json!({"account": "a1", "collection": "*"})]);
 }

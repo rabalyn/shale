@@ -199,8 +199,9 @@ impl Ledger {
     }
 
     /// The ledger is given up for good (EXT-410): the services of its vault were bound to another vault or addons folder, which opens a ledger of the same file
-    /// again, so this one accepts nothing more and never rewrites the file (a rewrite from here would lose what the new one added). The line that drops an entry
-    /// is still appended, so a note that the old writer is writing leaves the file when it is done.
+    /// again, so this one never writes the file again: it accepts nothing more, a rewrite from here would lose what the new one added, and a line that drops an
+    /// entry could drop the one a newer proposal of the same item counts on (the new ledger holds the entry already and appends nothing for it). So the entry of
+    /// the note that the old writer is still writing stays, and the item is proposed once more.
     pub fn close(&self) {
         lock(&self.inner).closed = true;
     }
@@ -309,10 +310,11 @@ impl Ledger {
     }
 }
 
-/// Takes `key` out of the entries and the file; whether it was there. A line that cannot be written leaves the entry in the file, which only
+/// Takes `key` out of the entries and the file; whether it was there and was taken. A line that cannot be written leaves the entry in the file, which only
 /// makes the add-on propose it once more.
 fn drop_entry(g: &mut Inner, key: &Key) -> bool {
-    if !g.entries.remove(key) {
+    // (a ledger that was given up never writes the file again, see `Ledger::close`)
+    if g.closed || !g.entries.remove(key) {
         return false;
     }
     g.failed.remove(key);
@@ -354,9 +356,6 @@ fn append(g: &mut Inner, key: &Key, add: bool) -> std::io::Result<()> {
 
 /// The file written again from the entries, in one step (an old file is replaced whole or not at all).
 fn rewrite(g: &mut Inner) -> std::io::Result<()> {
-    if g.closed {
-        return Err(std::io::Error::other("the ledger was given up: another ledger of the file may hold more"));
-    }
     let bytes: String = g.entries.iter().map(|k| Line::of(k, true).text()).collect();
     if let Some(dir) = g.path.parent() {
         std::fs::create_dir_all(dir)?;

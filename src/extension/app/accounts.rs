@@ -176,9 +176,8 @@ impl AddonsApp {
     /// A run or a retention that was started for an earlier binding is told to leave (EXT-410): the question of a big first sync that waited in the vault
     /// that was left goes with it, and every account whose work belongs to an earlier binding is asked to stop, at every frame until it has ended.
     pub fn bind_vault(&mut self, root: Option<&Path>, addons_folder: &str) {
-        let before = self.vault.as_ref().map(|(r, _)| r.clone());
-        if let Some(left) = before.filter(|old| Some(old.as_path()) != root) {
-            self.scheduler.leave_asks(&left);
+        if let Some((old, _)) = self.vault.as_ref().filter(|(old, _)| Some(old.as_path()) != root) {
+            self.scheduler.leave_asks(old);
         }
         self.vault = root.map(|r| (r.to_path_buf(), addons_folder.to_string()));
         for (id, running) in &self.hosts {

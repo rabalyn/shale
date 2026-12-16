@@ -317,11 +317,12 @@ fn ext_410_a_matching_that_was_started_in_one_vault_and_ends_after_another_was_o
     let waker: Waker = Arc::new(|| {});
     a.tick(&[candidate(true, true)]);
     assert!(a.matching.running("zammad"), "started in the first vault, it waits for the vault's lock");
-    // the other vault is opened while it waits, and the lock is let go there
-    a.matching.tick(Some(&b.vault), &b.settings, &a.busy, &waker, &[candidate(true, true)]);
+    // the other vault is opened while it waits, and the lock is let go there (the add-on is not idle in that vault, so no matching of its own starts there)
+    let not_idle = [candidate(true, false)];
+    a.matching.tick(Some(&b.vault), &b.settings, &a.busy, &waker, &not_idle);
     drop(held);
-    for _ in 0..500 {
-        a.matching.tick(Some(&b.vault), &b.settings, &a.busy, &waker, &[candidate(true, true)]);
+    for _ in 0..6000 {
+        a.matching.tick(Some(&b.vault), &b.settings, &a.busy, &waker, &not_idle);
         if !a.matching.running("zammad") {
             break;
         }

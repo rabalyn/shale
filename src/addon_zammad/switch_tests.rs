@@ -79,7 +79,7 @@ fn ext_410_a_sync_that_waits_for_zammad_while_another_vault_is_opened_writes_not
 
 // spec: EXT-410
 #[test]
-fn ext_410_with_two_accounts_the_run_of_the_vault_that_was_left_writes_nothing_and_the_run_begun_in_the_new_vault_is_served() {
+fn ext_410_with_two_accounts_the_run_of_the_vault_that_was_left_writes_nothing_and_the_next_run_in_the_new_vault_is_served() {
     let Some(mut rig) = Rig::new("switch-two") else { return };
     rig.add_account("Other", "Zammad-Other");
     rig.server(|z| seed(z, 1));
@@ -88,13 +88,11 @@ fn ext_410_with_two_accounts_the_run_of_the_vault_that_was_left_writes_nothing_a
     start(&mut rig, ACCOUNT, &first);
     hold.arrived();
     rig.app.bind_vault(Some(&b), "addons");
-    // the other account begins its run in the vault that is open now, while the first is still waiting for Zammad
-    start(&mut rig, "Other", &b);
     hold.release();
-    let done = ended(&mut rig, 2);
-    let outcome = |account: &str| done.iter().find(|d| d.account == account).map(|d| d.outcome.clone());
-    assert_eq!(outcome(ACCOUNT), Some(Ran::Cancelled));
-    assert_eq!(outcome("Other"), Some(Ran::Done));
+    assert_eq!(ended(&mut rig, 1).remove(0).outcome, Ran::Cancelled);
+    // the other account's run begins in the vault that is open now (an SDK add-on does one run at a time; two accounts at one moment: `services_run_tests.rs`)
+    start(&mut rig, "Other", &b);
+    assert_eq!(ended(&mut rig, 1).remove(0).outcome, Ran::Done);
     let mut vb = Vault::open(&b).unwrap();
     rig.app.settle_proposals(&mut vb, &rig.grants);
     assert!(notes(&b, &b.join("addons").join(FOLDER)).is_empty(), "nothing of the run that was started for the other vault");
