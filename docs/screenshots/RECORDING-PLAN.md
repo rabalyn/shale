@@ -34,7 +34,7 @@ These must be done, or decided, before the unattended days start. Without them a
 |---|------|-------|
 | #1347 | `guide-video.sh` records inside the fence. Recipe keys `stacks`, `config`, `secrets`, `fence`; ffmpeg in the ui-env image; the fonts of a fenced take match those of a host take. | open |
 | #1348 | `guide-video.sh --coverage` and `--stale` | open |
-| #1349 | a local Matrix homeserver stack (decided: local stack) | open |
+| #1349 | a local Matrix homeserver stack (decided: local stack: Synapse). Written (`tests/matrix-env/`, DEV-177), not started yet; wiring into `ui-env.sh` is #1347's | written, first start open |
 | #1350 | a local Mastodon-API and Bluesky stack (decided: GoToSocial plus a Bluesky stub) | open |
 | — | the open #1315 and #1320 lanes compiled and ready (the `tuda-thesis` clip needs #1320) | waiting for the build turn |
 | — | release binary of the branch that is recorded, built once per day after fixes merged | — |
