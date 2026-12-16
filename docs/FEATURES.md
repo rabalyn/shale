@@ -926,6 +926,18 @@ Every layer of every system as a picture is in [KEYMAP.md](KEYMAP.md); the same 
 
 ![The question when a canvas is opened](userguide/z_media/screenshots/canvas-convert.webp)
 
+### Diagrams of an add-on (view only)
+
+- An add-on can declare a file format of diagrams (`[[file_formats]]` in its manifest, ADR-0083, EXT-340 to EXT-387). Its files open
+  in a tab of their own, **view only** (editing comes later): the pages (tabs or a menu), zoom (buttons, **+**, **-**, **0**,
+  wheel, pinch), **Page up**/**Page down**, a layers menu for this tab, the add-on's notes, "Open in <program>" when the format
+  names one, and Reload; the file is read again by itself when it changes on disk, keeping the page, the view and the layers.
+- Hover shows the tooltip and the link of a shape, a click follows the link: a page of the diagram, a web or mail address (the
+  rules of a link in a note) or a note of the vault; never a path outside the vault. Pictures are decoded off the window's thread.
+- Nothing in the tab writes, renames or deletes the file. Without the add-on a file shows a note with "Enable <add-on>" (or the
+  reason it cannot open) and "Open with the system's program"; `Name.format.png` and `.svg` stay pictures. The texts are in
+  English and German. This needs an add-on that provides a format; Shale itself reads none.
+
 ## To-do list across all notes
 
 ![Tasks](userguide/z_media/screenshots/tasks.webp)
