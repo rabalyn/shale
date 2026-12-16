@@ -43,7 +43,25 @@ struct Done {
     left_out: Vec<(String, String)>,
 }
 
-type Task = busy::Job<Result<Done, String>>;
+/// Why a task did not give a [`Done`]: the plan could not be built (the vault could not be opened, or a note could not be read, DATA-034: nothing can be published), or the task
+/// stopped (a review that failed, XWIKI-186).
+enum Failed {
+    Plan(String),
+    Task(String),
+}
+
+impl Failed {
+    fn why(self) -> String {
+        match self {
+            Failed::Plan(why) | Failed::Task(why) => why,
+        }
+    }
+}
+
+/// What a task came to, with the keys it was asked for.
+type Polled = (Vec<String>, Result<Done, Failed>);
+
+type Task = busy::Job<Result<Done, Failed>>;
 
 /// Where the window is.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -110,6 +128,10 @@ impl ShaleApp {
             return self.start_sink_push(addon, sink, false, only, None);
         }
         let Ok((decl, _, _)) = self.addons_app.sink_target(addon, sink) else { return self.start_sink_push(addon, sink, false, only, None) };
+        // a dialog that holds what was typed is not in the way of a window of its own (DATA-036, #1519): refused before anything is saved or opened
+        if self.refuse_for_dialog() {
+            return;
+        }
         // what is typed and not saved is written first, as a push does (XWIKI-184): the review and the comparison are made from the files
         if let Err(why) = self.save_open_notes() {
             return self.toast(why);
@@ -135,6 +157,9 @@ impl ShaleApp {
         }
         let Ok((decl, _, _)) = self.addons_app.sink_target(addon, sink) else { return };
         if !host_review::offered(&decl) || keys.is_empty() {
+            return;
+        }
+        if self.refuse_for_dialog() {
             return;
         }
         let window = Window::new(Mode::OverwriteOnly, keys, true, BTreeSet::new());
@@ -260,12 +285,12 @@ impl ShaleApp {
             REVIEW.with(&key_of(&addon, &decl.id)),
             format!("Looking at what {} has…", decl.name),
             move |cancel| {
-                let vault = Vault::open(&root).map_err(|e| format!("could not open {}: {e}", root.display()))?;
+                let vault = Vault::open(&root).map_err(|e| Failed::Plan(format!("could not open {}: {e}", root.display())))?;
                 let property = decl.note_property.clone().unwrap_or_default();
                 let overlay: HashMap<PathBuf, String> = mark.iter().filter_map(|k| vault.notes.get(&PathBuf::from(k)).map(|n| (PathBuf::from(k), links::marked(&n.text, &property)))).collect();
                 let make = super::sink_marks::cached_make(&cache, crate::actions::sink::render_version());
                 let docs = choose::Docs { make: Some(&make), render_version: &crate::actions::sink::render_version(), overlay: Some(&overlay) };
-                let built = choose::build_with(&vault, &vault_settings, &mine, &decl, &crate::actions::sink::render, docs, &mut HashCache::default())?;
+                let built = choose::build_with(&vault, &vault_settings, &mine, &decl, &crate::actions::sink::render, docs, &mut HashCache::default()).map_err(Failed::Plan)?;
                 let mut hashes = built.plan.note_hashes();
                 hashes.retain(|k, _| keys.contains(k));
                 let left_out: Vec<(String, String)> = built.plan.left_out.iter().filter(|l| keys.contains(&l.key)).map(|l| (l.key.clone(), l.reason.clone())).collect();
@@ -401,14 +426,14 @@ enum Step {
 }
 
 /// The answer of the task, if it has ended: the keys it was asked for and what it came to.
-fn poll(ui: &mut ReviewUi) -> Option<(Vec<String>, Result<Done, String>)> {
+fn poll(ui: &mut ReviewUi) -> Option<Polled> {
     let (keys, job) = ui.task.take()?;
     match job.try_recv() {
         Err(std::sync::mpsc::TryRecvError::Empty) => {
             ui.task = Some((keys, job));
             None
         }
-        Err(std::sync::mpsc::TryRecvError::Disconnected) => Some((keys, Err("the review stopped unexpectedly".into()))),
+        Err(std::sync::mpsc::TryRecvError::Disconnected) => Some((keys, Err(Failed::Task("the review stopped unexpectedly".into())))),
         Ok(r) => Some((keys, r)),
     }
 }
@@ -425,13 +450,13 @@ fn press(ui: &mut ReviewUi, src: &dyn LinkSource) -> Option<Step> {
 }
 
 /// The answer of a task, and the open diff made again from the page as it is now (a new review may have other texts, XWIKI-183).
-fn arrived(ui: &mut ReviewUi, answer: (Vec<String>, Result<Done, String>), src: &dyn LinkSource) {
+fn arrived(ui: &mut ReviewUi, answer: Polled, src: &dyn LinkSource) {
     arrived_in(ui, answer, src);
     refresh_diff(ui);
 }
 
 /// The answer of a task: a review goes into the window; the comparison before the marks either lets the push go on or sends the window back to its start.
-fn arrived_in(ui: &mut ReviewUi, (keys, done): (Vec<String>, Result<Done, String>), src: &dyn LinkSource) {
+fn arrived_in(ui: &mut ReviewUi, (keys, done): Polled, src: &dyn LinkSource) {
     if ui.stage == Stage::Comparing {
         match done {
             Ok(d) => {
@@ -444,8 +469,8 @@ fn arrived_in(ui: &mut ReviewUi, (keys, done): (Vec<String>, Result<Done, String
                     ui.stage = Stage::Shown;
                 }
             }
-            Err(why) => {
-                ui.problem = Some(format!("the notes could not be compared with what was shown ({why}): nothing was written"));
+            Err(failed) => {
+                ui.problem = Some(format!("the notes could not be compared with what was shown ({}): nothing was written", failed.why()));
                 ui.go = None;
                 ui.stage = Stage::Shown;
             }
@@ -465,14 +490,16 @@ fn arrived_in(ui: &mut ReviewUi, (keys, done): (Vec<String>, Result<Done, String
         Ok(d) => {
             ui.window.review_arrived(&d.keys, d.reviewed.unwrap_or_else(|| Reviewed::failed("no review")), d.hashes, d.left_out, src);
         }
-        Err(why) => {
+        // the plan could not be built: nothing can be published, which is no review that failed (XWIKI-186)
+        Err(Failed::Plan(why)) => ui.window.plan_failed(why),
+        Err(Failed::Task(why)) => {
             ui.window.review_arrived(&keys, Reviewed::failed(why), BTreeMap::new(), Vec::new(), src);
         }
     }
 }
 
 /// One frame of the window, with no access to the app: what comes next.
-fn decide(ctx: &egui::Context, ui: &mut ReviewUi, src: &dyn LinkSource, polled: Option<(Vec<String>, Result<Done, String>)>) -> Step {
+fn decide(ctx: &egui::Context, ui: &mut ReviewUi, src: &dyn LinkSource, polled: Option<Polled>) -> Step {
     if let Some(p) = polled {
         arrived(ui, p, src);
     }
@@ -494,7 +521,7 @@ fn decide(ctx: &egui::Context, ui: &mut ReviewUi, src: &dyn LinkSource, polled: 
     if ui.stage == Stage::Asking && !ui.window.pending(src) && ui.task.is_none() {
         let l = ui.window.listing(src);
         // (a review that failed is said in the window: the push is not started behind it, XWIKI-186)
-        if nothing_to_decide(&l, ui.window.failure().is_some()) {
+        if nothing_to_decide(&l, ui.window.failure().is_some() || ui.window.no_plan().is_some()) {
             return ui.window.go(src).map_or(Step::Close, Step::Launch);
         }
         ui.stage = Stage::Shown;
@@ -607,7 +634,9 @@ fn body(ui: &mut Ui, st: &ReviewUi, src: &dyn LinkSource, acts: &mut Vec<Act>) {
         if let Some(p) = &st.problem {
             theme::problem(ui, p.clone());
         }
-        if let Some(why) = st.window.failure() {
+        if let Some(why) = st.window.no_plan() {
+            theme::problem(ui, format!("Nothing can be published: {why}"));
+        } else if let Some(why) = st.window.failure() {
             theme::problem(ui, format!("The review could not be made: {}. You can still publish; no page is overwritten.", shown_line(why)));
         } else if st.window.pending(src) {
             theme::hint(ui, format!("Checking what {} has…", st.decl.name));
@@ -896,7 +925,7 @@ mod tests {
         u.window.tick_overwrite("a.md", true, &links).unwrap();
         u.loading = Some("a.md".into());
         // the load ended with nothing: `loading` is gone, the page is shown anew and its tick is taken back
-        arrived(&mut u, (vec!["a.md".into()], Err("no".into())), &links);
+        arrived(&mut u, (vec!["a.md".into()], Err(Failed::Task("no".into()))), &links);
         assert!(u.loading.is_none() && !u.window.is_overwrite_ticked("a.md"));
         review(&mut u, vec![page("a.md", ReviewState::Refused, (H2, "x"))], &[("a.md", "h-a")]);
         u.window.tick_overwrite("a.md", true, &links).unwrap();
