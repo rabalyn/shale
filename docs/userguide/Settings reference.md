@@ -70,7 +70,7 @@ change within a second.
   comments you add yourself do not stay. It never writes over a change that another program made
   to the file: it takes that change in first. A setting you changed in the window and another
   program changed in the file at the same time takes the file's value, and Shale tells you which
-  one. A file that nothing was changed for stays as it is, comments included. Settings Shale does not know are kept as they are.
+  one. A file that nothing was changed for stays as it is, comments included. Lists of entries, such as the calendars, accounts and known vaults, are merged entry by entry: a calendar you added in the window stays when another program changed another calendar. An entry changed in both places takes the file's version, and Shale tells you which one. While the file has an error, changes made in the settings window are not saved until the file is fixed; Shale says so. Settings Shale does not know are kept as they are.
 - A line you delete takes its default. The cache settings take `"none"` for "forever" or "no
   limit".
 - Text that is not valid settings is not saved: the file stays as it was, the settings in use stay,

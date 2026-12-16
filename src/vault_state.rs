@@ -2581,6 +2581,17 @@ mod tests {
         assert_eq!(std::fs::metadata(&copy).unwrap().permissions().mode() & 0o777, 0o600);
     }
 
+    // spec: CFG-094, CFG-095
+    #[test]
+    fn cfg_094_a_list_changed_on_both_sides_is_one_value_and_takes_ours_as_before() {
+        // the lists of entries with an identity are merged entry by entry for `config.toml` only (`config/merge.rs`, CFG-095): `merge_value` and the vault settings stay as they were
+        let (base, ours, theirs) = (serde_json::json!({"a": [1]}), serde_json::json!({"a": [2]}), serde_json::json!({"a": [3]}));
+        let mut clash = Vec::new();
+        // the break: in `merge_value` handle `(Value::Array, Value::Array)` entry by entry
+        let merged = merge_value("", Some(&base), Some(&ours), Some(&theirs), &mut clash).unwrap();
+        assert_eq!((merged, clash), (serde_json::json!({"a": [2]}), vec!["a".to_string()]));
+    }
+
     // spec: CFG-094
     #[test]
     fn cfg_094_a_file_of_a_newer_shale_with_a_field_of_another_type_is_never_renamed_or_replaced() {

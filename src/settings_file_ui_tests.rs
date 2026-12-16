@@ -421,6 +421,8 @@ fn cfg_095_a_file_that_does_not_parse_stays_byte_for_byte_at_a_save_is_told_once
     assert!(w.copies().is_empty() && std::fs::read_dir(w.file().parent().unwrap()).unwrap().count() == 1);
     assert!(w.app.cfg.read_only && !w.app.cfg.interface.dark_canvas);
     w.look();
+    // the break: in the text `settings-file-broken` of `i18n/en.ftl` delete the second sentence
+    assert!(w.toasts().iter().any(|m| m.contains("Changes made in the settings window are not saved until the file is fixed")), "{:?}", w.toasts());
     let told = || w.toasts().iter().filter(|m| m.contains("has an error")).count();
     assert_eq!(told(), 1, "one message for one problem: {:?}", w.toasts());
     // the file is fixed by another program: used, the change made meanwhile is kept and is written with the next save, not at once
@@ -714,4 +716,30 @@ fn cfg_095_a_save_of_the_settings_that_fails_at_the_end_of_the_program_leaves_th
     eframe::App::on_exit(&mut w.app);
     let text = std::fs::read_to_string(rec.join(crate::today::today_string()).join("settings/unsaved-settings.toml")).unwrap();
     assert!(text.contains("toolbar_size = 15"));
+}
+
+// spec: CFG-095, SEC-011
+#[test]
+fn cfg_095_a_calendar_added_in_the_window_and_another_one_changed_in_the_file_are_both_there_the_new_one_with_its_password() {
+    use crate::calendar::store::{CalendarSource, SourceKind};
+    let calendar = |id: &str, name: &str, kind: SourceKind| CalendarSource { id: id.into(), name: name.into(), color: "#336699".into(), enabled: true, sync_minutes: 15, kind };
+    let mut w = W::new("two-calendars");
+    w.app.cfg.calendars = vec![calendar("home", "Home", SourceKind::Local { file: "home.ics".into() })];
+    w.app.save_config();
+    // another program renames the calendar, and nobody has looked at the file
+    w.write_outside(&w.disk().replace("name = \"Home\"", "name = \"Renamed\""));
+    // the window adds a calendar with a password that is not saved anywhere yet
+    let (url, user) = ("https://cfg095-ui.example.com/cal/", "ada095u");
+    w.app.cfg.calendars.push(calendar("new", "New", SourceKind::Caldav { url: url.into(), username: user.into(), password: "ui-pw".into() }));
+    // the break: in `config/merge.rs` delete the line of `calendars` from `LISTS` (the list is one value, the file's, and the new calendar is dropped)
+    w.app.save_config();
+    let names: Vec<&str> = w.app.cfg.calendars.iter().map(|c| c.name.as_str()).collect();
+    assert_eq!(names, ["Renamed", "New"], "both are there, the file's order first");
+    assert!(matches!(&w.app.cfg.calendars[1].kind, SourceKind::Caldav { password, .. } if password.expose() == "ui-pw"), "the new one keeps its password in memory");
+    let text = w.disk();
+    assert!(text.contains("name = \"Renamed\"") && text.contains("name = \"New\""), "both are in the file: {text}");
+    assert!(!text.contains("ui-pw"), "the password is in the keyring, not in the file");
+    let (back, _) = Config::load();
+    assert!(matches!(&back.calendars[1].kind, SourceKind::Caldav { password, .. } if password.expose() == "ui-pw"), "and the keyring has it");
+    assert!(w.won_told().is_empty(), "nothing was changed on both sides: {:?}", w.toasts());
 }
