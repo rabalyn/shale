@@ -454,7 +454,7 @@ local function alignment(tok)
 end
 
 local function new_state()
-  return {out = {}, stack = {}, lists = {}, cells = 0, heading = false, anchors = {}, structural = true, fresh_item = false}
+  return {out = {}, stack = {}, lists = {}, cells = 0, heading = false, anchors = {}, structural = true, fresh_item = false, pending_br = 0, in_text = false}
 end
 
 local function emit(st, s)
@@ -474,6 +474,20 @@ end
 local function para(st)
   if st.fresh_item then return '' end
   return '\n\n' .. cont(st)
+end
+
+-- The `<br>` that were seen since the last words are kept back: they are written before the next words (a break at the end of a
+-- paragraph, before a block tag or alone in one is none: a backslash at the end of a paragraph would be text). In a heading a break is a blank.
+local function flush_br(st)
+  local n = st.pending_br
+  st.pending_br = 0
+  st.in_text = true
+  if n == 0 then return end
+  if st.heading then
+    emit(st, ' ')
+  else
+    emit(st, string.rep('\\\n' .. cont(st), n))
+  end
 end
 
 -- `text` with every line after the first indented as the text of the item is
@@ -498,6 +512,7 @@ local function media(st, tok)
   local src = attr(tok.attrs, 'src') or attr(tok.attrs, 'data')
   if src and is_web(src) then
     local addr = src:find('^//') and ('https:' .. src) or src
+    flush_br(st)
     emit(st, '[' .. esc(attr(tok.attrs, 'title') or addr) .. '](' .. address(addr) .. ')')
   end
 end
@@ -509,7 +524,10 @@ local function anchor(st, tok)
   elseif not tok.selfclosing then
     local href = attr(tok.attrs, 'href')
     st.anchors[#st.anchors + 1] = href or false
-    if href then emit(st, '[') end
+    if href then
+      flush_br(st)
+      emit(st, '[')
+    end
   end
 end
 
@@ -570,10 +588,13 @@ end
 local function tag(st, tok)
   local name = tok.name
   if KEEP[name] then
+    flush_br(st)
     emit(st, tok.raw)
   elseif name == 'br' then
-    emit(st, '\\\n')
+    -- a break before any words of the paragraph is none
+    if st.in_text then st.pending_br = st.pending_br + 1 end
   elseif name == 'hr' then
+    st.pending_br, st.in_text = 0, false
     emit(st, para(st) .. '* * *' .. para(st))
     return true
   elseif MEDIA[name] then
@@ -581,12 +602,15 @@ local function tag(st, tok)
   elseif name == 'a' then
     anchor(st, tok)
   elseif name == 'ul' or name == 'ol' or name == 'li' then
+    st.pending_br, st.in_text = 0, false
     list_tag(st, tok)
     return true
   elseif name == 'table' or name == 'tr' or name == 'td' or name == 'th' then
+    st.pending_br, st.in_text = 0, false
     table_tag(st, tok)
     return true
   elseif BLOCK[name] then
+    st.pending_br, st.in_text = 0, false
     block_tag(st, tok)
     return true
   end
@@ -657,13 +681,18 @@ end
 -- one piece of text or tag of a run written
 local function piece(st, tok)
   if tok.text then
-    if tok.text:find('^%s*$') and st.structural then
-      -- the blanks between two structural tags are no text
+    local t = tok.text
+    if not t:find('%S') and (st.structural or st.pending_br > 0) then
+      -- the blanks between two structural tags, or after a break, are no text
     else
-      local t = tok.text
+      -- the blanks and the one newline after a break are no text either
+      if st.pending_br > 0 then t = t:gsub('^[ \t]*\r?\n?[ \t]*', '') end
       if st.heading then t = t:gsub('%s*\n%s*', ' ') end
+      if t:find('%S') then
+        flush_br(st)
+        st.structural = false
+      end
       emit(st, t)
-      if t:find('%S') then st.structural = false end
     end
   elseif tok.kind == 'skip' then
     if tok.unclosed then warn('unclosed') end
@@ -672,6 +701,7 @@ local function piece(st, tok)
     local code = decode(plain(tok.code)):gsub('^\n', ''):gsub('\n$', '')
     if tok.unclosed then warn('unclosed') end
     local f = fence_of(code)
+    st.pending_br, st.in_text = 0, false
     emit(st, para(st) .. f .. '\n' .. cont(st) .. indented(st, code) .. '\n' .. cont(st) .. f .. para(st))
     st.structural = true
   else
@@ -684,6 +714,7 @@ local function markdown(s)
   local st = new_state()
   for _, run in ipairs(segments(s)) do
     if run.fenced then
+      st.pending_br, st.in_text = 0, false
       emit(st, '\n' .. cont(st) .. indented(st, run.text) .. '\n')
       st.structural = true
     else
@@ -875,22 +906,28 @@ end
 
 local function blocks(list)
   local out = pandoc.Blocks({})
-  local align
+  -- the alignments that are open: the last one is the alignment of what follows, and a wrapper inside another one goes back to the
+  -- outer one at its closing line
+  local aligns = {}
   local i = 1
   while i <= #list do
     local b = list[i]
     local a = align_open(b)
     if a then
-      -- an opening line counts when a closing line follows before the next opening one (PDF-028)
-      local closed = false
+      -- an opening line counts when its closing line follows (PDF-028); another opening line before it must be closed first
+      local depth, closed = 0, false
       for j = i + 1, #list do
-        if align_open(list[j]) then break end
-        if align_close(list[j]) then closed = true; break end
+        if align_open(list[j]) then
+          depth = depth + 1
+        elseif align_close(list[j]) then
+          if depth == 0 then closed = true; break end
+          depth = depth - 1
+        end
       end
-      if closed then align = a end
+      if closed then aligns[#aligns + 1] = a else warn('layout') end
       i = i + 1
-    elseif align and align_close(b) then
-      align = nil; i = i + 1
+    elseif #aligns > 0 and align_close(b) then
+      aligns[#aligns] = nil; i = i + 1
     elseif list_style(b) and list[i + 1] and list[i + 1].t == 'OrderedList' then
       local l = list[i + 1]
       l.listAttributes = pandoc.ListAttributes(l.listAttributes.start, list_style(b), l.listAttributes.delimiter)
@@ -904,7 +941,7 @@ local function blocks(list)
       out:insert(pandoc.Figure({pandoc.Plain({img})}, {long = {pandoc.Plain(words)}}))
       i = i + 2
     else
-      if align then b = mark_align(b, align) end
+      if #aligns > 0 then b = mark_align(b, aligns[#aligns]) end
       out:insert(b); i = i + 1
     end
   end

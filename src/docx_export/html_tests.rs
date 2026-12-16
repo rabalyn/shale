@@ -8,7 +8,7 @@ use std::sync::atomic::AtomicBool;
 
 /// What the export of a note made.
 struct Made {
-    /// the text of each paragraph of `word/document.xml`
+    /// the text of each paragraph of `word/document.xml`, a line break as a newline
     paragraphs: Vec<String>,
     document: String,
     files: Vec<(String, Vec<u8>)>,
@@ -29,6 +29,13 @@ impl Made {
         self.files.iter().find(|(n, _)| n == name).map(|f| String::from_utf8_lossy(&f.1).into_owned()).unwrap_or_default()
     }
 
+    /// The `w:jc` of the first paragraph that has `words`, None when it has none.
+    fn aligned(&self, words: &str) -> Option<String> {
+        let xml = self.document.split("</w:p>").zip(&self.paragraphs).find(|(_, text)| text.contains(words)).map(|(xml, _)| xml)?;
+        let at = xml.find("<w:jc w:val=\"")? + "<w:jc w:val=\"".len();
+        xml[at..].split('"').next().map(str::to_string)
+    }
+
     /// Whether the paragraph with `words` is an item of a list.
     fn listed(&self, words: &str) -> bool {
         self.document.split("</w:p>").zip(&self.paragraphs).any(|(xml, text)| text.contains(words) && xml.contains("<w:numPr>"))
@@ -44,11 +51,17 @@ fn paragraphs(xml: &str) -> Vec<String> {
     xml.split("</w:p>")
         .map(|p| {
             let (mut text, mut rest) = (String::new(), p);
-            while let Some(i) = rest.find("<w:t") {
-                rest = &rest[i + 4..];
-                if !rest.starts_with(['>', ' ']) {
+            while let Some(i) = rest.find("<w:") {
+                rest = &rest[i + 3..];
+                if rest.starts_with("br") && rest[2..].starts_with([' ', '/', '>']) {
+                    // a line break
+                    text.push('\n');
                     continue;
                 }
+                if !rest.starts_with('t') || !rest[1..].starts_with(['>', ' ']) {
+                    continue;
+                }
+                rest = &rest[1..];
                 let Some(open) = rest.find('>') else { break };
                 let body = &rest[open + 1..];
                 let Some(close) = body.find("</w:t>") else { break };
@@ -311,4 +324,34 @@ fn docx_028_when_the_filter_cannot_write_a_warning_it_stops_instead_of_losing_it
     let run = std::process::Command::new(pandoc).current_dir(&dir).args(["note.md", "-f", super::READER, "-t", "native", "--lua-filter=filter.lua", "-o", "out.native"]).output().unwrap();
     assert!(!run.status.success(), "the filter stops");
     assert!(String::from_utf8_lossy(&run.stderr).contains("cannot be written"), "{}", String::from_utf8_lossy(&run.stderr));
+}
+
+// spec: DOCX-028
+#[test]
+fn docx_028_a_br_is_a_line_break_between_words_nothing_at_the_end_of_a_paragraph_and_never_a_backslash() {
+    let text = "<p>a<br>\nb<br>c<br></p>\n\n<p>d<br><br>\ne</p>\n\n<ul><li>x<br>\ny</li></ul>\n\n<h2>h<br>\ni</h2>\n\n<p><br></p>\n\nafter br\n\n<p>before block<br><p>block words</p></p>\n\n<p>z<br>`code`<br><b>bold</b><br>![](a.png)<br>![](b.png)<br>[l1](https://e.com/1)<br>[l2](https://e.com/2)</p>\n";
+    let Some(m) = made("docx028-br", text) else { return };
+    for (words, shown) in [("a", "a\nb\nc"), ("d", "d\n\ne"), ("x", "x\ny"), ("h", "h i"), ("after br", "after br"), ("before", "before block"), ("block words", "block words"), ("z", "z\ncode\nbold\n\n\nl1\nl2")] {
+        assert!(m.paragraphs.iter().any(|p| p == shown), "{words:?} as {shown:?}: {:?}", m.paragraphs);
+    }
+    assert!(m.paragraphs.iter().all(|p| !p.contains('\\')), "no backslash is text: {:?}", m.paragraphs);
+    assert!(m.document.matches("<w:br").count() >= 8, "the breaks are in the file");
+    assert!(m.listed("x\ny"), "the second line stays in the item");
+    assert!(m.warnings.is_empty(), "{:?}", m.warnings);
+}
+
+// spec: DOCX-028
+#[test]
+fn docx_028_a_block_with_its_own_alignment_inside_a_wrapper_gives_the_outer_alignment_back_and_an_unclosed_wrapper_is_a_warning() {
+    let html = "<div align=\"center\">\n\none\n\n<p align=\"right\">r</p>\n\ntwo\n\n</div>\n\nthree\n";
+    let Some(m) = made("docx028-nested", html) else { return };
+    let seen: Vec<Option<String>> = ["one", "r", "two", "three"].iter().map(|w| m.aligned(w)).collect();
+    assert_eq!(seen, vec![Some("center".into()), Some("right".into()), Some("center".into()), None], "{seen:?}");
+    assert!(m.warnings.is_empty(), "{:?}", m.warnings);
+    // the same with wrapper lines only, and one that is never closed
+    let wrappers = "<div align=\"center\">\n\none\n\n<div align=\"right\">\n\nr\n\n</div>\n\ntwo\n\n</div>\n\nthree\n\n<div align=\"left\">\n\nnever closed\n";
+    let Some(m) = made("docx028-nested2", wrappers) else { return };
+    let seen: Vec<Option<String>> = ["one", "r", "two", "three", "never closed"].iter().map(|w| m.aligned(w)).collect();
+    assert_eq!(seen, vec![Some("center".into()), Some("right".into()), Some("center".into()), None, None], "{seen:?}");
+    assert_eq!(m.warned("Some layout"), 1, "{:?}", m.warnings);
 }

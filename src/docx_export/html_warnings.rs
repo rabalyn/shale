@@ -12,7 +12,7 @@ pub const FILE: &str = "shale-html-warnings.txt";
 /// The sentence of a key, or None for a line that is no key of the filter.
 fn sentence(key: &str) -> Option<&'static str> {
     Some(match key {
-        "layout" => "Some layout of an HTML block (an alignment that a blank line ends, a quote, a list of definitions, a fold) is not in the Word file; its words are",
+        "layout" => "Some layout of the note (an alignment that is never closed or that a blank line ends, a quote, a list of definitions, a fold) is not in the Word file; its words are",
         "table" => "A table written in HTML is in the Word file as lines of text, its cells set apart by bars",
         "media" => "A frame, video, sound, embedded object or picture tag of the note is not in the Word file; a web address in it is a link, its words stay",
         "unclosed" => "A comment, <script>, <style> or <pre> of the note is never closed: the text after it is in the Word file as far as it can be told, check it",
