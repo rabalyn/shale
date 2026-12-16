@@ -546,6 +546,28 @@ fn foreign_text(checked: &Checked, expr: &Expr, fields: &[(&str, &str)]) -> Resu
     Ok(parts.join(" "))
 }
 
+/// The one add-on source that `query` lists alone and the text [`search_within`] gives it, none when it lists anything else, is blank or is not valid. It gets the text the very
+/// same way, so what a view says is asked is what the search of its list is for. No add-on is named: the source is any whose search is an add-on's (FRG-202).
+pub fn chosen_addon(query: &Query) -> Option<(crate::registry::Key, String)> {
+    if query.is_blank() {
+        return None;
+    }
+    let checked = &*query.check();
+    let expr = checked.expr()?;
+    let listed = query.listed();
+    let kind = Kind::all().find(|k| matches!(k.source().how, Searches::Addon(_)) && listed == Selection::only(*k))?;
+    let text = foreign_text(checked, expr, &[]).ok()?;
+    let text = text.trim();
+    (!text.is_empty()).then(|| (kind.source().key.clone(), text.to_string()))
+}
+
+/// A view of the search draws `query`: says what it asks of an add-on's server ([`crate::search_sources::search_drawn`]) and gives the query back, so that a caller that must
+/// not grow has no line to add.
+pub fn note_drawn<'a>(query: Query<'a>) -> Query<'a> {
+    crate::search_sources::search_drawn(chosen_addon(&query));
+    query
+}
+
 /// Search every source for the query, without its prefix: notes, then mail (while the mail
 /// store is open), then posts. Which of them are listed is [`Query::listed`]'s to say. None when
 /// `cancel` was set: the search was given up and its hits are not to be used (QUERY-017).

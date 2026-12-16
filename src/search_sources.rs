@@ -110,18 +110,45 @@ pub fn late_hits() -> u64 {
     LATE.load(std::sync::atomic::Ordering::Relaxed)
 }
 
-/// Whether a search view (the picker of everything, the sidebar's search) was drawn since the window last asked ([`take_search_drawn`]).
-static DRAWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-/// A view of the search over everything is drawn now: it is open.
-pub fn search_drawn() {
-    DRAWN.store(true, std::sync::atomic::Ordering::Relaxed);
+/// What the views of the search over everything that were drawn say a source is asked for: see [`search_drawn`].
+#[derive(Default)]
+struct Drawn {
+    /// the add-on source and the text that the last view drawn in this frame with one asks for
+    current: Option<(Key, String)>,
+    /// what was drawn since the window last took it
+    seen: Vec<(Key, String)>,
+    /// what was drawn before that
+    known: Vec<(Key, String)>,
 }
 
-/// Whether a search view was drawn since the last call (once per frame of the window): false means every one of them is closed, and what a source waits to ask for the
-/// text of a closed search is dropped (FRG-202).
-pub fn take_search_drawn() -> bool {
-    DRAWN.swap(false, std::sync::atomic::Ordering::Relaxed)
+fn drawn() -> std::sync::MutexGuard<'static, Drawn> {
+    static DRAWN: Mutex<Drawn> = Mutex::new(Drawn { current: None, seen: Vec::new(), known: Vec::new() });
+    DRAWN.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// A view of the search over everything (the picker, the sidebar's search) is drawn now; `chosen` is the one add-on source it lists alone and the text it gives that source
+/// (`search_all::chosen_addon`), none when it lists something else or nothing. An add-on that asks a server for what is typed asks it for this and for nothing else: running a
+/// search, for whatever list, never says what is asked (FRG-202). The last view drawn in a frame that has a `chosen` wins. A text that was not drawn the frame before wakes the
+/// window once: the tick of this frame has run already.
+pub fn search_drawn(chosen: Option<(Key, String)>) {
+    let Some(chosen) = chosen else { return };
+    let mut d = drawn();
+    let new = !d.known.contains(&chosen) && !d.seen.contains(&chosen);
+    if d.seen.len() < 8 && !d.seen.contains(&chosen) {
+        d.seen.push(chosen.clone());
+    }
+    d.current = Some(chosen);
+    drop(d);
+    if new {
+        crate::jobs::wake_window();
+    }
+}
+
+/// What the views drawn since the last call chose, once (the window calls it in every frame of an add-on that is on): none means no view that lists one add-on source alone is open.
+pub fn take_search_drawn() -> Option<(Key, String)> {
+    let mut d = drawn();
+    d.known = std::mem::take(&mut d.seen);
+    d.current.take()
 }
 
 /// The prefix of a source that has none: no letter starts a query for it (an add-on's manifest names a letter or
