@@ -5,7 +5,7 @@
 use super::block::{self, Block, Item};
 use super::change::Change;
 use super::markers::{self, Mark, Words};
-use crate::vault::Vault;
+use crate::vault::{Vault, NOTE_TRIES};
 use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -134,24 +134,41 @@ pub struct Done {
     pub failed: Vec<(PathBuf, String)>,
 }
 
-/// Read each note of `plans` once, change it, and write it once when it changed (PPL-046). `read` and `write` are the vault's file
-/// access, so that a test counts them.
-pub fn run(plans: &[NotePlan], date: &str, words: &Words, read: &mut dyn FnMut(&Path) -> Result<String, String>, write: &mut dyn FnMut(&Path, &str) -> Result<(), String>) -> Done {
+/// What the write of one note answered ([`run`]).
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+pub enum Wrote {
+    /// the note holds the new text now
+    Done,
+    /// another program saved the note after it was read: nothing was written and `run` reads it again
+    Changed,
+}
+
+/// Read each note of `plans`, change it, and write it once when it changed (PPL-046). `read` and `write` are the vault's file access, so that a
+/// test counts them. When `write` answers [`Wrote::Changed`] (another program saved the note between the read and the write, whose version
+/// then stays untouched) the note is read again and the change is applied to the new text, at most [`NOTE_TRIES`] reads in all; then the note is
+/// reported as failed, with that reason, like a note that cannot be read or written (#1430). A note that was deleted meanwhile fails in the read
+/// or the write and is not made again.
+pub fn run(plans: &[NotePlan], date: &str, words: &Words, read: &mut dyn FnMut(&Path) -> Result<String, String>, write: &mut dyn FnMut(&Path, &str) -> Result<Wrote, String>) -> Done {
     let mut done = Done::default();
     for p in plans {
-        let text = match read(&p.rel) {
-            Ok(t) => t,
-            Err(e) => {
-                done.failed.push((p.rel.clone(), e));
-                continue;
-            }
-        };
-        done.read += 1;
-        let Some(new) = p.apply(&text, date, words) else { continue };
-        match write(&p.rel, &new) {
-            Ok(()) => done.written.push((p.rel.clone(), new)),
+        match update_note(p, date, words, read, write, &mut done.read) {
+            Ok(Some(new)) => done.written.push((p.rel.clone(), new)),
+            Ok(None) => {}
             Err(e) => done.failed.push((p.rel.clone(), e)),
         }
     }
     done
+}
+
+/// One note of [`run`]: the text written, or `None` when there is nothing to change. `reads` counts the reads that worked.
+fn update_note(p: &NotePlan, date: &str, words: &Words, read: &mut dyn FnMut(&Path) -> Result<String, String>, write: &mut dyn FnMut(&Path, &str) -> Result<Wrote, String>, reads: &mut usize) -> Result<Option<String>, String> {
+    for _ in 0..NOTE_TRIES {
+        let text = read(&p.rel)?;
+        *reads += 1;
+        let Some(new) = p.apply(&text, date, words) else { return Ok(None) };
+        if write(&p.rel, &new)? == Wrote::Done {
+            return Ok(Some(new));
+        }
+    }
+    Err("it was changed by another program meanwhile".to_string())
 }

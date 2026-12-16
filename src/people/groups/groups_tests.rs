@@ -396,7 +396,7 @@ fn ppl_046_a_run_reads_each_note_once_and_writes_only_the_notes_that_change() {
         },
         &mut |rel, _| {
             writes.push(rel.to_path_buf());
-            Ok(())
+            Ok(update::Wrote::Done)
         },
     );
     assert_eq!(reads.len(), 3, "each note read once");
@@ -410,7 +410,7 @@ fn ppl_046_a_run_reads_each_note_once_and_writes_only_the_notes_that_change() {
 fn ppl_046_a_note_that_cannot_be_written_is_reported_and_the_others_go_on() {
     let c = Change { changed: vec![p("Anna")], ..change("Team A") };
     let plan = |rel: &str| NotePlan { rel: PathBuf::from(rel), changes: vec![c.clone()], resolve: resolve_map(), links: HashMap::new() };
-    let done = update::run(&[plan("a.md"), plan("b.md")], DAY, &english(), &mut |_| Ok(MEETING.to_string()), &mut |rel, _| if rel == Path::new("a.md") { Err("read-only".to_string()) } else { Ok(()) });
+    let done = update::run(&[plan("a.md"), plan("b.md")], DAY, &english(), &mut |_| Ok(MEETING.to_string()), &mut |rel, _| if rel == Path::new("a.md") { Err("read-only".to_string()) } else { Ok(update::Wrote::Done) });
     assert_eq!((done.written.len(), done.failed.len()), (1, 1));
     assert_eq!(done.failed[0], (PathBuf::from("a.md"), "read-only".to_string()));
 }

@@ -133,7 +133,9 @@ fn until(t: &mut T, what: &str, done: impl Fn(&T) -> bool) {
     panic!("timed out waiting for: {what}; {state}");
 }
 
-/// Export to a file that is there already (DATA-016, #1387): the first press says so and starts nothing, the second replaces it.
+/// Export to a file that is there already (DATA-016, #1387): the first press says so and starts nothing, the second replaces it. Only the tests of the
+/// fake LaTeX use it, and they are Unix only.
+#[cfg(unix)]
 fn export_over(t: &mut T) {
     click(t, "export");
     assert!(matches!(&t.app.modal, Some(Modal::Export(d)) if d.error.as_deref().is_some_and(|e| e.contains("is there already") && e.contains("Press Export again"))), "the first press asks");
