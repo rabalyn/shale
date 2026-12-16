@@ -91,7 +91,7 @@ def refused_folder(path):
     home = Path.home().resolve()
     real = Path(os.path.abspath(path))
     parts = real.parts
-    if not real.is_absolute():
+    if not os.path.isabs(path):
         return "the folder must be an absolute path"
     if real == home or real == Path("/"):
         return "the home folder itself is not a place for seeded data"

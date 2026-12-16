@@ -118,7 +118,7 @@ def run(ctx):
         d = root / cal_name(c)
         common.make_dirs(d)
         common.atomic_write(d / ".Radicale.props", PROPS % ("Memory %d" % (c + 1), COLOURS[c]), 0o666)
-    common.leftover_temp_files(root)
+    common.leftover_temp_files(ctx.folder)
     done = have(root)
     total = ctx.counts["events"]
     todo = [i for i in range(total) if i not in done]

@@ -11,6 +11,7 @@ the order is the order of making). Posts are marked by a number in their text, `
 import os
 import re
 import subprocess
+import threading
 import time
 import zlib
 from html import unescape
@@ -58,8 +59,17 @@ def text_of(seed, i):
     return "%s%s (post %d)" % (textgen.paragraph(r, r.randint(1, 3)), tag, i)
 
 
-def pictures(seed):
-    return [textgen.base_rows(WIDTH, HEIGHT, (k * 43) % 256) for k in range(BASES)]
+class Bases:
+    """The base pictures, made when first used (a gradient of WIDTH x HEIGHT takes a moment in Python)."""
+
+    def __init__(self):
+        self.rows, self.lock = {}, threading.Lock()
+
+    def __getitem__(self, k):
+        with self.lock:
+            if k not in self.rows:
+                self.rows[k] = textgen.base_rows(WIDTH, HEIGHT, (k * 43) % 256)
+            return self.rows[k]
 
 
 def picture(seed, bases, i):
@@ -157,7 +167,7 @@ def run(ctx):
     total = ctx.counts["posts"]
     todo = [i for i in range(total) if i not in have]
     progress = common.Progress("mastodon posts", total, total - len(todo))
-    bases = pictures(ctx.seed) if any(i % 3 == 2 for i in todo) else []
+    bases = Bases()
     partial = False
     try:
         common.run_parallel(todo, lambda i: make_post(ctx, https, bases, i), ctx.workers, ctx.budget, progress)

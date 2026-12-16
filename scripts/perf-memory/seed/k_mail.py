@@ -184,7 +184,7 @@ def run(ctx):
     common.make_dirs(top.parent.parent)
     # the stack's own seed service leaves a folder alone that has this file (tests/mail-env/seed/seed.sh): it would add its small mailboxes
     common.atomic_write(top.parent.parent / ".seeded", "seeded by scripts/perf-memory/seed (mail)\n")
-    common.leftover_temp_files(top)
+    common.leftover_temp_files(ctx.folder)
     have = existing(top)
     total = ctx.counts["messages"]
     todo = [i for i in range(total) if i not in have]

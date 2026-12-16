@@ -74,6 +74,8 @@ def build(args, sizes):
         url = common.check_address(url, args.kind)
     if args.port is not None and args.port in common.DEFAULT_PORTS.get(args.kind, ()):
         raise common.UsageError("port %d is the one of the normal %s stack: a seeded copy has a port of its own" % (args.port, args.kind))
+    if args.kind == "mail" and args.port is not None and args.port < 10993:
+        raise common.UsageError("--port of the mail copy must be above 10993 (the other ports of the stack are counted from it)")
     if args.limit is not None and args.limit < 1:
         raise common.UsageError("--limit must be at least 1")
     if args.days < 1 or args.days > 360:

@@ -60,7 +60,7 @@ def run(ctx):
     pages = ctx.counts["pages"]
     pics = max(1, pages // 25)
     common.make_dirs(vault, 0o755)
-    common.leftover_temp_files(vault)
+    common.leftover_temp_files(ctx.folder)
     common.atomic_write(vault / ".shale" / "settings.json", json.dumps(settings(), indent=2) + "\n", 0o644, 0o755)
     todo = []
     for i in range(pages):

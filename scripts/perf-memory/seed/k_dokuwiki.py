@@ -87,7 +87,7 @@ def run(ctx):
     root = ctx.folder
     pages = ctx.counts["pages"]
     media = max(1, pages // 20)
-    common.leftover_temp_files(root)
+    common.leftover_temp_files(ctx.folder)
     local = "<?php\n$conf['title'] = 'Invented Office Wiki';\n$conf['start'] = 'start';\n"
     common.atomic_write(root / "conf" / "local.php", local, 0o644, 0o755)
     common.atomic_write(root / "conf" / "interwiki.conf", "inv\thttps://example.org/{NAME}\n", 0o644, 0o755)
