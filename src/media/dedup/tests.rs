@@ -329,6 +329,8 @@ fn imp_099_the_cache_of_a_synced_vault_is_written_to_the_folder_outside_it_and_r
     assert!(!d.path().join(".shale").join(file.file_name().unwrap()).exists(), "nothing of it is in the vault");
     // a new file, then a flush that has something to write
     let third = put(d.path(), "z_media/c.png", &big(3));
+    // (an old file: one written this very moment is hashed again whatever the cache says)
+    set_mtime(d.path(), &third, 1_700_000_000);
     record(d.path(), &third);
     assert!(flush(d.path()).is_ok());
     // a new process: the cache is read, no file is hashed again
