@@ -1944,8 +1944,12 @@ fn diagram_block(ui: &mut Ui, face: crate::diagram_embed::Face, (file, heading):
                     *out = Some(open());
                 }
             }
+            // (the spinner asks for frames: only a strip that is on the screen has one, and that is an embed whose job has started)
             Face::Loading => {
-                crate::media::widget::show_loading(ui, &name);
+                let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 28.0), Sense::hover());
+                if ui.is_rect_visible(rect) {
+                    ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| crate::media::widget::show_loading(ui, &name));
+                }
             }
             Face::Notice(words) => {
                 crate::media::widget::show_notice(ui, &words);
