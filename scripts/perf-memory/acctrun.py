@@ -90,7 +90,9 @@ def seed_files(env):
 
 
 def options(env, first):
-    """The options of `ui-env.sh run` for this start: the stacks, the vault, the output folder, the helpers beside the program, xrig, the mounts of the kind."""
+    """A restart has no --config and no --secrets: the kept profile (a copy with the marker `.shale-ui-env-profile`, which `--profile` accepts) holds the settings file and the
+    pretend keyring (`data/fake-secrets`), and the account of Mastodon's own `fake-secrets` folder is a mount of the plan, so it is there on a restart too.
+    The options of `ui-env.sh run` for this start: the stacks, the vault, the output folder, the helpers beside the program, xrig, the mounts of the kind."""
     pl, opts = env.plan, []
     if pl["stacks"]:
         opts += ["--stacks", " ".join(pl["stacks"])] + pl["stack_args"]
@@ -391,6 +393,10 @@ def execute(spec):
 def cleanup(env):
     """Always: the sampler's results, the container taken away (by its name and label), the processes of the run, the pictures and the profile's size."""
     spec = env.spec
+    if env.plan:  # no token in any reason or note (the values of the run's secrets file), whatever raised it
+        values = [line.rsplit("|", 1)[-1] for line in env.plan["secrets"]]
+        env.rec["reason"] = memdata.redact(env.rec["reason"], values)
+        env.rec["disturbances"] = [memdata.redact(d, values) for d in env.rec["disturbances"]]
     if env.sampler is not None:
         env.sampler.stop()
         runone.fill_results(env, env.sampler.results())

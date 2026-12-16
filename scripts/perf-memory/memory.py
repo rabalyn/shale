@@ -8,6 +8,7 @@
     memory.py dry-run [--stage N] --binary FILE --addons DIR   every point once at its smallest size, into a data file of its own
     memory.py status [--list]                      one line: stage, done / failed / skipped / left, the current run, time left, alive
     memory.py stop                                 end the stage after cleaning up (only the recorded process)
+    memory.py publish [--data FILE] [--out FILE]   copy the complete attempts of the data file into docs/perf/memory.jsonl (after the check for private data)
     memory.py selftest                             the tests of the harness's own parts (no Shale, no display)
 
 Linux only. A run of the points of parts A, B and D is made inside `unshare -rn`, one of the account points of part C (acct-* drivers) inside
@@ -41,7 +42,7 @@ import state  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(HERE))
 LOCK_SCRIPT = os.path.join(ROOT, "scripts", "test-lock.sh")
-DEFAULT_DATA = os.path.join(ROOT, "docs", "perf", "memory.jsonl")
+PUBLISHED = os.path.join(ROOT, "docs", "perf", "memory.jsonl")  # copied in on purpose by `memory.py publish`, never written by a stage
 NS_ENV = "SHALE_MEMORY_NS"
 UI_ENV = os.path.join(ROOT, "tests", "ui-env", "ui-env.sh")
 PODMAN = os.environ.get("SHALE_UI_ENV_PODMAN", "podman")
@@ -117,17 +118,16 @@ def apply_dry(cfg, points):
 
 
 def plan(points, run_cfg, records, build, retry_failed):
-    """[(point, run)] not done yet. The key is point, run, parameters and the build, so a result of another build is not taken for this one."""
-    done = memdata.done_keys(records, retry_failed)
-    skipped_points = {(r["point"], json_params(r)) for r in records if r["outcome"] == "skipped" and r["shale"]["version"] == build["version"] and r["shale"]["commit"] == build["commit"]}
+    """[(point, run)] still to do. The point is the unit (DEV-212): one that has no complete attempt of this build (all its runs, under one attempt id, with one state of
+    the harness) starts again from run 1 under a new attempt, and so does a point with a failed run when `retry_failed`; a skipped point is done. Records are never changed."""
+    groups = memdata.by_group([r for r in records if r["shale"]["version"] == build["version"] and r["shale"]["commit"] == build["commit"]])
     todo = []
     for p in points:
         params = json.dumps(runone.point_params(p, run_cfg), sort_keys=True)
-        if (p["id"], params) in skipped_points:
+        recs = groups.get((p["id"], params, build["version"], build["commit"]), [])
+        if recs and memdata.point_done(recs, retry_failed):
             continue
-        for n in range(1, p["runs"] + 1):
-            if (p["id"], n, params, build["version"], build["commit"]) not in done:
-                todo.append((p, n))
+        todo += [(p, n) for n in range(1, p["runs"] + 1)]
     return todo
 
 
@@ -305,8 +305,8 @@ def podman_storage(run=stacks.default_runner):
 class Stage:
     def __init__(self, a, cfg, points, label):
         self.a, self.cfg, self.points, self.label = a, cfg, points, label
-        self.sdir = state.state_dir(a.run_dir)
-        self.pool, self.keeps, self.now = None, {}, None
+        self.sdir = state.state_dir(a.state_dir)
+        self.pool, self.keeps, self.now, self.attempts, self.harness = None, {}, None, {}, None
         self.status = {"stage": label, "pid": os.getpid(), "start": runenv.start_ticks(os.getpid()), "state": "running", "done": 0, "failed": 0, "skipped": 0, "left": 0, "current": None, "est_left_s": 0, "updated": time.time()}
 
     def update(self, **kw):
@@ -314,8 +314,13 @@ class Stage:
         state.write_status(self.sdir, self.status)
 
     def refresh(self, records, todo, wanted):
-        per = {p["id"]: f"{sum(1 for r in records if r['point'] == p['id'] and r['outcome'] != 'failed')}/{p['runs']} done, {sum(1 for r in records if r['point'] == p['id'] and r['outcome'] == 'failed')} failed" for p in self.points}
-        self.update(**counts(records, wanted), left=len(todo), points=per, est_left_s=state.seconds_left([p for p, _ in todo], records))
+        """The status counts the newest complete attempts and the attempts of this stage that are going on; an interrupted attempt of an earlier stage is named, never counted."""
+        good, incomplete = memdata.usable(records)
+        mine = {a["id"] for a in self.attempts.values()}
+        shown = good + [r for r in records if (r.get("attempt") or {}).get("id") in mine and r not in good]
+        per = {p["id"]: f"{sum(1 for r in shown if r['point'] == p['id'] and r['outcome'] != 'failed')}/{p['runs']} done, {sum(1 for r in shown if r['point'] == p['id'] and r['outcome'] == 'failed')} failed"
+               + (f" ({incomplete[p['id']]})" if p["id"] in incomplete and p["id"] not in {x["point"] for x in shown} else "") for p in self.points}
+        self.update(**counts(shown, wanted), left=len(todo), points=per, est_left_s=state.seconds_left([p for p, _ in todo], shown))
 
     def run(self):
         lock = state.InstanceLock(self.sdir)
@@ -356,10 +361,14 @@ class Stage:
         self.refresh(records, todo, wanted)
         vaults = {}
         self.now = stage_now(self.sdir)
+        self.harness = {**a.inputs, "now": self.now}
         self.announce_images(todo)
         for i, (p, n) in enumerate(todo):
             self.update(current={"point": p["id"], "run": n, "since": time.time()})
+            if n == 1 or p["id"] not in self.attempts:
+                self.begin_point(p)
             rec = self.one(folders, p, n, vaults, build)
+            rec[0]["attempt"], rec[0]["harness"] = self.attempts[p["id"]], self.harness
             safe_append(a.data, rec[0])
             records.append(rec[0])
             self.refresh(records, todo[i + 1 :], wanted)
@@ -370,6 +379,12 @@ class Stage:
             if rec[1] == "memory":
                 self.wait_clear()
         return "finished"
+
+    def begin_point(self, p):
+        """A point begins (always from run 1): a new attempt id, and a check that the binary is still the one the stage started with."""
+        if sha256_of(self.a.binary) != self.a.inputs["binary_sha256"]:
+            raise StageStop("stopped: the binary changed since the stage started (its sha256 differs): the numbers of one stage must come from one build")
+        self.attempts[p["id"]] = {"id": os.urandom(6).hex(), "runs": p["runs"]}
 
     def announce_images(self, todo):
         """At the start of the stage: which images the account points need that are not here (said in the log and in the status; nothing is pulled)."""
@@ -422,15 +437,13 @@ class Stage:
 
     def keep_for(self, folders, p, n, vault_src, build, copy):
         """The kept profile of an acct-sync point: ({dir, save, cut_off}, None) or ({}, reason). Run 1 saves its profile. A restart whose kept profile is gone (a
-        resume after a crash) makes it again with a first sync that is not recorded; when that fails the restart is `failed` with the reason."""
+        resume after a crash starts the whole point again from run 1, so a lost kept profile is not made again); when the first sync of the attempt failed there is nothing to start on and the restart is `failed` with that reason."""
         if p["driver"] != "acct-sync":
             return {}, None
         folder = self.keeps.get(p["id"]) or self.keeps.setdefault(p["id"], folders.make())
         keep = {"dir": folder, "save": n == 1}
         if n > p["first_runs"] and not os.path.isdir(os.path.join(folder, "profile")):
-            rec, _ = one_record(self.a, self.cfg, folders, p, 1, vault_src, build, {"copy": copy, "keep": {"dir": folder, "save": True}})
-            if rec["outcome"] not in ("ok", "longer-than", "did-not-settle"):
-                return {}, "the kept profile of the first sync was gone and could not be made again: " + rec["reason"]
+            return {}, "the first sync of this attempt left no profile to restart from (it failed); the restart has nothing to start on"
         try:
             with open(os.path.join(folder, "state.json")) as f:
                 keep["cut_off"] = json.load(f).get("outcome") == "longer-than"
@@ -476,7 +489,8 @@ def add_run_args(ap):
     ap.add_argument("--tool", action="append", default=[], help="NAME=FILE_OR_FOLDER of a program the points need: ffmpeg, pandoc, lualatex (nothing is downloaded)")
     ap.add_argument("--stage", type=int)
     ap.add_argument("--points", help="comma separated ids, instead of --stage")
-    ap.add_argument("--data", default=DEFAULT_DATA, help="the data file (records are appended at once; a rerun continues what is missing)")
+    ap.add_argument("--data", help="the data file (default <state folder>/memory.jsonl; records are appended at once, never changed; a rerun continues what is missing)")
+    ap.add_argument("--state-dir", default=state.default_state_dir(), help="status, lock, log, data, series and pictures (default ${XDG_STATE_HOME:-~/.local/state}/shale-memory; not below /tmp, not on a tmpfs)")
     ap.add_argument("--series", help="a folder for the time series of the runs (JSON lines); without it they are not kept")
     ap.add_argument("--run-dir", help="the parent of the run folders (default: [guards] run_dir of points.toml)")
     ap.add_argument("--retry-failed", action="store_true", help="run the failed runs again")
@@ -487,9 +501,51 @@ def add_run_args(ap):
     ap.add_argument("--check-only", action="store_true", help="look at the guards once and say whether a run would start")
 
 
+def sha256_of(path):
+    import hashlib
+
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def addons_sha(folder):
+    """One digest of the helper files in the --addons folder (names and contents); "" without one."""
+    import hashlib
+
+    if not folder:
+        return ""
+    h = hashlib.sha256()
+    for n in sorted(os.listdir(folder)):
+        if n.startswith("shale-source-") and os.path.isfile(os.path.join(folder, n)):
+            h.update(n.encode() + b"\0" + sha256_of(os.path.join(folder, n)).encode())
+    return h.hexdigest()
+
+
+def check_inputs(a):
+    """--binary and --addons must exist (a clean-up job clears `target*` folders, also in a locked worktree: give a path outside them); returns the digests that every record of
+    the stage carries, so two records of one attempt never come from two builds."""
+    if not os.path.isfile(a.binary):
+        sys.exit(f"memory.py: --binary {a.binary} is not a file")
+    if a.addons and not os.path.isdir(a.addons):
+        sys.exit(f"memory.py: --addons {a.addons} is not a folder")
+    return {"binary_sha256": sha256_of(a.binary), "addons_sha256": addons_sha(a.addons)}
+
+
 def prepare(a):
     cfg = load_cfg()
     a.run_dir = a.run_dir or cfg["guards"]["run_dir"]
+    try:
+        runenv.refuse_volatile(a.state_dir)
+        a.data = a.data or os.path.join(a.state_dir, "memory.jsonl")
+        runenv.refuse_volatile(os.path.dirname(os.path.abspath(a.data)))
+    except ValueError as e:
+        sys.exit("memory.py: " + str(e))
+    if getattr(a, "series", None) is None and getattr(a, "cmd", "") != "dry-run":
+        a.series = os.path.join(a.state_dir, "series")
+        os.makedirs(a.series, exist_ok=True)
     points = select(cfg, a.points, a.stage)
     if not points:
         sys.exit("memory.py: no point selected (--stage N or --points A1,D2)")
@@ -518,12 +574,13 @@ def cmd_run(a, dry=False):
         print("\n".join(why) if why else "ok: a run would start")
         return 3 if why else 0
     check_places(points)
+    a.inputs = check_inputs(a)
     runenv.setup_process()
     if dry:
-        a.series = a.series or os.path.join(state.state_dir(a.run_dir), "dry-run-pictures")
+        a.series = a.series or os.path.join(state.state_dir(a.state_dir), "dry-run-pictures")
         os.makedirs(a.series, exist_ok=True)
         cfg, points = apply_dry(cfg, points)
-        a.data = os.path.join(state.state_dir(a.run_dir), "dry-run.jsonl")
+        a.data = os.path.join(state.state_dir(a.state_dir), "dry-run.jsonl")
         if os.path.exists(a.data):
             os.unlink(a.data)
     label = "dry run" if dry else f"stage {a.stage}" if a.stage else "points " + ",".join(p["id"] for p in points)
@@ -546,7 +603,7 @@ def print_dry_summary(path):
 def cmd_start(a, argv):
     """Detach `run` (new session, own log, one instance) under a sleep lock; refuses when the lock is refused unless --without-sleep-lock."""
     cfg, _ = prepare(a)
-    sdir = state.state_dir(a.run_dir)
+    sdir = state.state_dir(a.state_dir)
     if state.InstanceLock(sdir).held_elsewhere():
         print("a stage is already running here (the instance lock is held):", state.status_line(state.read_status(sdir)))
         return 4
@@ -570,7 +627,7 @@ def cmd_start(a, argv):
 
 def cmd_status(a):
     cfg = load_cfg()
-    sdir = state.state_dir(a.run_dir or cfg["guards"]["run_dir"])
+    sdir = state.state_dir(a.state_dir)
     st = state.read_status(sdir)
     print(state.status_line(st))
     if a.list and st:
@@ -578,9 +635,29 @@ def cmd_status(a):
     return 0
 
 
+def cmd_publish(a):
+    """Copies the complete attempts of a data file into the file of the repository (docs/perf/memory.jsonl), after the check for private data that `memdata.load` makes of
+    every record; an incomplete attempt and the older attempts stay in the state folder. The file is replaced whole, atomically."""
+    src = a.data or os.path.join(a.state_dir, "memory.jsonl")
+    try:
+        records = memdata.load(src)
+    except (OSError, ValueError) as e:
+        sys.exit(f"memory.py: {e}")
+    good, incomplete = memdata.usable(records)
+    tmp = a.out + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        for r in good:
+            f.write(json.dumps(r, sort_keys=True, separators=(",", ":")) + "\n")
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, a.out)
+    print(f"published {len(good)} records of {len({r['point'] for r in good})} points; not published, interrupted: " + (", ".join(f"{k} ({v})" for k, v in sorted(incomplete.items())) or "none"))
+    return 0
+
+
 def cmd_stop(a):
     cfg = load_cfg()
-    print(state.stop(state.read_status(state.state_dir(a.run_dir or cfg["guards"]["run_dir"]))))
+    print(state.stop(state.read_status(state.state_dir(a.state_dir))))
     return 0
 
 
@@ -599,9 +676,13 @@ def main(argv=None):
             s.add_argument("--without-sleep-lock", action="store_true", help="start although the sleep lock was refused")
     s = sub.add_parser("status")
     s.add_argument("--list", action="store_true")
-    s.add_argument("--run-dir")
+    s.add_argument("--state-dir", default=state.default_state_dir())
     s = sub.add_parser("stop")
-    s.add_argument("--run-dir")
+    s.add_argument("--state-dir", default=state.default_state_dir())
+    s = sub.add_parser("publish")
+    s.add_argument("--data", help="the data file of a stage (default <state folder>/memory.jsonl)")
+    s.add_argument("--state-dir", default=state.default_state_dir())
+    s.add_argument("--out", default=PUBLISHED, help="the file in the repository that gets only the complete attempts")
     sub.add_parser("selftest")
     one = sub.add_parser("_one")
     one.add_argument("spec")
@@ -615,6 +696,8 @@ def main(argv=None):
         return cmd_status(a)
     if a.cmd == "stop":
         return cmd_stop(a)
+    if a.cmd == "publish":
+        return cmd_publish(a)
     if a.cmd == "selftest":
         import selftests
 

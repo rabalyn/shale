@@ -87,7 +87,7 @@ def used(r, metric, params):
 # ---------------------------------------------------------------- what the records say about a point
 
 
-def summarize(records, metric):
+def summarize(records, metric, incomplete=None):
     """Per point: {title, part, runs, good: [records with the metric], status, segments, lo, hi, total}; `metric` is settled or peak."""
     by = {}
     for r in records:
@@ -111,7 +111,10 @@ def summarize(records, metric):
         if not good and not entry["note"]:
             entry["note"] = "no usable run"
         out[pid] = entry
-    return out
+    for pid, why in sorted((incomplete or {}).items(), key=lambda kv: pid_key(kv[0])):
+        if pid not in out:  # an attempt that was interrupted is named, never shown as a number
+            out[pid] = {"id": pid, "part": re.match(r"[A-Za-z]*", pid).group(0), "title": pid, "runs": 0, "good": 0, "roles": {}, "short": None, "note": why}
+    return dict(sorted(out.items(), key=lambda kv: pid_key(kv[0])))
 
 
 def ordered_segments(entry):
@@ -209,8 +212,8 @@ def table_for(summary):
     return "\n".join(lines) + "\n"
 
 
-def chart_memory(records, metric, name, title, what):
-    summary = summarize(records, metric)
+def chart_memory(records, metric, name, title, what, incomplete=None):
+    summary = summarize(records, metric, incomplete)
     top = max([e["hi"] for e in summary.values() if e["good"]] or [1])
     vmax = nice_max(top / 1024 * 1.45) * 1024  # in MB, round; room for the text at the end of the longest bar
     rows = parts_rows(summary, mb)
@@ -271,11 +274,11 @@ def chart_cpu(records):
     return {"memory-cpu.svg": svg, "memory-cpu.md": f"# {title}\n\n{what}\n\n" + "\n".join(tab) + "\n"}
 
 
-def make_all(records):
-    """{file name: text} of every chart and table for these records."""
+def make_all(records, incomplete=None):
+    """{file name: text} of every chart and table for these records (the newest complete attempt of each point: `memdata.usable`; `incomplete` names the points whose attempt was interrupted)."""
     out = {}
-    out.update(chart_memory(records, "settled", "memory-settled", "Memory when Shale is settled", "The memory of Shale and its helpers once it is quiet (median of 60 s)."))
-    out.update(chart_memory(records, "peak", "memory-peak", "Peak memory", "The highest sum of PSS over all processes at one moment of the run."))
+    out.update(chart_memory(records, "settled", "memory-settled", "Memory when Shale is settled", "The memory of Shale and its helpers once it is quiet (median of 60 s).", incomplete))
+    out.update(chart_memory(records, "peak", "memory-peak", "Peak memory", "The highest sum of PSS over all processes at one moment of the run.", incomplete))
     out.update(chart_address_space(records))
     out.update(chart_cpu(records))
     return out
@@ -286,9 +289,9 @@ def main():
     ap.add_argument("data")
     ap.add_argument("--out", required=True)
     a = ap.parse_args()
-    records = memdata.load(a.data)
+    records, incomplete = memdata.usable(memdata.load(a.data))
     os.makedirs(a.out, exist_ok=True)
-    for name, text in make_all(records).items():
+    for name, text in make_all(records, incomplete).items():
         with open(os.path.join(a.out, name), "w", encoding="utf-8", newline="\n") as f:
             f.write(text)
     return 0

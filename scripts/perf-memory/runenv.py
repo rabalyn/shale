@@ -27,6 +27,25 @@ def refuse_dot_folder(path, home):
         raise ValueError(f"the run folder {path} is below a dot folder of the home folder: choose another place (default /var/tmp)")
 
 
+def refuse_volatile(path, mounts="/proc/mounts"):
+    """Results and state must be on disk: refuse a path below /tmp, /dev/shm or /run, or on a tmpfs or ramfs (what is looked up is the longest mount point above the path)."""
+    real = os.path.realpath(path)
+    for bad in ("/tmp", "/dev/shm", "/run"):
+        if real == bad or real.startswith(bad + "/"):
+            raise ValueError(f"{path} is below {bad}, which is memory: results and state belong on disk")
+    best, kind = "", ""
+    try:
+        for line in open(mounts, encoding="utf-8"):
+            f = line.split()
+            mp = f[1].replace("\\040", " ")
+            if len(f) > 2 and (real == mp or real.startswith(mp.rstrip("/") + "/")) and len(mp) >= len(best):
+                best, kind = mp, f[2]
+    except OSError:
+        pass
+    if kind in ("tmpfs", "ramfs"):
+        raise ValueError(f"{path} is on a {kind} ({best}): results and state belong on disk")
+
+
 def start_ticks(pid, root="/proc"):
     """The start time (ticks since boot) of a process, or None when it is gone."""
     try:

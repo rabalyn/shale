@@ -657,22 +657,16 @@ def an_account_point_is_skipped_for_a_missing_image_failed_for_a_failed_seeding_
 
 
 @test
-def a_restart_whose_kept_profile_is_gone_makes_it_again_or_fails_with_the_reason():
-    """keep_for: run 1 saves; a restart with no kept profile runs a first sync again (not recorded) and fails with its reason when that fails; a cut-off first sync is known"""
+def a_restart_needs_the_kept_profile_of_its_own_attempt_and_the_row_end_takes_it_away():
+    """keep_for: run 1 saves; a restart with no kept profile (the first sync failed) is failed with that reason and nothing is made again; a cut-off first sync is known"""
     with Tmp() as tmp:
         eng = FakeEngine(images=set())
         st, cfg, folders, pts = stage_with(tmp, eng, "C1-small")
         p = pts[0]
         keep, why = st.keep_for(folders, p, 1, "", {}, {})
         assert why is None and keep["save"] is True and os.path.isdir(keep["dir"]) and keep["cut_off"] is False
-        calls = []
-        old = memory.one_record
-        memory.one_record = lambda *a, **k: (calls.append(a[4]) or ({"outcome": "failed", "reason": "no container"}, None))
-        try:
-            keep, why = st.keep_for(folders, p, 4, "", {}, {})
-        finally:
-            memory.one_record = old
-        assert calls == [1] and keep == {} and "could not be made again: no container" in why
+        keep, why = st.keep_for(folders, p, 4, "", {}, {})
+        assert keep == {} and "left no profile to restart from" in why
         os.makedirs(os.path.join(keep_dir := st.keeps[p["id"]], "profile"))
         write(keep_dir, "state.json", '{"outcome": "longer-than"}')
         keep, why = st.keep_for(folders, p, 5, "", {}, {})
@@ -726,3 +720,118 @@ def the_real_seeding_accepts_the_folder_that_the_stack_copy_gives_it_and_the_pla
                 assert copy["env"]["SHALE_MAIL_ENV_DATA"] == os.path.join(copy["dir"], "vmail") and any(True for _, _, fs in os.walk(os.path.join(copy["dir"], "vmail")) for f in fs)
             sp.release(copy)
             assert not os.path.exists(copy["outer"]), kind
+
+
+def attempt_records(point, attempt, runs, n_present, value, harness="h1", params=None, **kw):
+    out = []
+    for n in range(1, n_present + 1):
+        r = sample_record(point=point, part="C", run=n, kinds={"shale": value}, **kw)
+        r["params"] = params or {"driver": "settle", "notes": 1000}
+        r["attempt"], r["harness"] = {"id": attempt, "runs": runs}, {"s": harness}
+        out.append(r)
+    return out
+
+
+@test
+def the_point_is_the_unit_an_interrupted_attempt_is_named_and_the_newest_complete_one_counts():
+    """usable/charts: a crash after run 2 of 3 and a resume under a new attempt; two attempts with different values (only the newest complete counts); an interrupted point is named, never a number"""
+    import memdata as md
+
+    old = attempt_records("C9", "a1", 3, 3, 100000)
+    crashed = attempt_records("C9", "a2", 3, 2, 999999)
+    new = attempt_records("C9", "a3", 3, 3, 200000)
+    only_crashed = attempt_records("C8", "b1", 3, 2, 300000)
+    good, incomplete = md.usable(old + crashed + only_crashed)
+    assert {r["attempt"]["id"] for r in good} == {"a1"} and incomplete == {"C8": "interrupted: 2 of 3 runs of the newest attempt"}
+    good, incomplete = md.usable(old + crashed + new + only_crashed)
+    assert {r["attempt"]["id"] for r in good} == {"a3"} and [r["run"] for r in good] == [1, 2, 3] and set(incomplete) == {"C8"}
+    out = charts.make_all(good, incomplete)
+    assert "C9" in out["memory-settled.md"] and "interrupted" in out["memory-settled.md"] and "C8" in out["memory-peak.md"]
+    c9 = next(l for l in out["memory-settled.md"].splitlines() if l.startswith("| C9"))
+    assert "195 MB" in c9 and "976 MB" not in out["memory-settled.md"] and "293 MB" not in c9
+
+
+@test
+def a_torn_last_line_is_dropped_and_the_file_is_never_rewritten_by_the_stage_or_the_publish():
+    """repair drops a half last line; publish writes only the complete attempts into the repository file after the private-data check and leaves the data file as it was"""
+    with Tmp() as tmp:
+        data = os.path.join(tmp, "memory.jsonl")
+        for r in attempt_records("A2", "a1", 2, 2, 100000, params={"driver": "settle", "notes": 1000}) + attempt_records("A3", "a2", 3, 1, 100000, params={"driver": "settle", "notes": 10000}):
+            memdata.append(data, r)
+        with open(data, "a") as f:
+            f.write('{"schema": 1, "poi')
+        before = open(data).read()
+        assert memdata.repair(data) is True and open(data).read() == before[: before.rindex("\n") + 1]
+        out = os.path.join(tmp, "out.jsonl")
+        a = type("A", (), {"data": data, "state_dir": tmp, "out": out})()
+        assert memory.cmd_publish(a) == 0
+        published = memdata.load(out)
+        assert {r["point"] for r in published} == {"A2"} and len(published) == 2 and len(memdata.load(data)) == 3
+
+
+@test
+def results_and_state_must_be_on_disk_and_the_binary_must_not_change():
+    """refuse_volatile: /tmp, /dev/shm and a tmpfs mount are refused, a disk is not; check_inputs hashes the binary; begin_point stops the stage when it changed"""
+    with Tmp() as tmp:
+        for bad in ("/tmp/x", "/dev/shm/y", "/run/user/1/z"):
+            try:
+                runenv.refuse_volatile(bad)
+                raise AssertionError(bad)
+            except ValueError as e:
+                assert "memory" in str(e)
+        mounts = os.path.join(tmp, "mounts")
+        write(tmp, "mounts", f"tmpfs {tmp}/ram tmpfs rw 0 0\n/dev/sda1 / ext4 rw 0 0\n")
+        os.makedirs(os.path.join(tmp, "ram"))
+        try:
+            runenv.refuse_volatile(os.path.join(tmp, "ram", "state"), mounts=mounts)
+            raise AssertionError("tmpfs")
+        except ValueError as e:
+            assert "tmpfs" in str(e)
+        runenv.refuse_volatile(os.path.join(tmp, "disk"), mounts=mounts)
+        from selftests import args_for
+
+        a = args_for(tmp)
+        assert memory.check_inputs(a)["binary_sha256"] == a.inputs["binary_sha256"]
+        st = memory.Stage(a, memory.load_cfg(), memory.select(memory.load_cfg(), "A2"), "t")
+        st.begin_point(st.points[0])
+        assert st.attempts["A2"]["runs"] == 5 and len(st.attempts["A2"]["id"]) == 12
+        with open(a.binary, "wb") as f:
+            f.write(b"changed")
+        try:
+            st.begin_point(st.points[0])
+            raise AssertionError("changed")
+        except memory.StageStop as e:
+            assert "binary changed" in str(e)
+        assert state_default_ok()
+
+
+def state_default_ok():
+    import state
+
+    return state.default_state_dir({"XDG_STATE_HOME": "/x/s"}) == "/x/s/shale-memory" and state.default_state_dir({}).endswith(os.path.join(".local", "state", "shale-memory"))
+
+
+@test
+def a_failed_run_carries_no_token_and_a_restart_keeps_the_keyring_mount_of_mastodon():
+    """redact: the values of the secrets file are removed from the reason and the notes; options(restart) has no --config or --secrets but still the fake-secrets mount of Mastodon"""
+    assert memdata.redact("failed: Authorization: Token token=agt-secret-123 and fj-xyz1", ["agt-secret-123", "fj-xyz1", "ab"]) == "failed: Authorization: Token token=<secret> and <secret>"
+    with Tmp() as tmp:
+        acctrun, env = acct_env(tmp)
+        env.p = {**env.p, "kind": "mastodon"}
+        m = seeded("mastodon", tmp, counts={"posts": 5})
+        os.makedirs(os.path.join(m["dir"], "out", "fake-secrets"))
+        write(os.path.join(m["dir"], "out"), "accounts.toml", '[[social_accounts]]\nid = "mastodon:anna@social.shale.test"\n')
+        env.copy = m
+        bin_dir = os.path.join(tmp, "run", "bin")
+        os.makedirs(bin_dir)
+        write(bin_dir, "shale", "x")
+        env.shale = os.path.join(bin_dir, "shale")
+        env.plan = accounts.plan("mastodon", m, env.p, {"post_index_keep": 10000}, tmp)
+        env.plan["secrets"] = ["shale-addon/zammad|x|token|tok-12345"]
+        opts = acctrun.options(env, False)
+        assert "--config" not in opts and "--secrets" not in opts and any(o.endswith(":/fake-secrets:ro") for o in opts)
+        env.rec.update(reason="boom tok-12345", outcome="failed")
+        env.rec["disturbances"] = ["tok-12345 seen"]
+        env.fences, env.reg, env.sampler, env.vault = [], None, None, None
+        acctrun.cleanup(env)
+        assert "tok-12345" not in env.rec["reason"] and env.rec["disturbances"] == ["<secret> seen"]

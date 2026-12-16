@@ -372,9 +372,14 @@ def the_table_is_valid_and_a_stage_is_planned_and_resumed():
     params = runone_params(a2[0], cfg)
     recs = [{**sample_record(run=1), "params": params}, {**sample_record(run=2, outcome="failed", reason="hung"), "params": params}]
     todo = memory.plan(a2, cfg["run"], recs, build, False)
-    assert [n for _, n in todo] == [3, 4, 5]
-    assert [n for _, n in memory.plan(a2, cfg["run"], recs, build, True)] == [2, 3, 4, 5]
-    assert len(memory.plan(a2, cfg["run"], recs, {**build, "commit": "other"}, False)) == 5
+    assert todo == []  # a record of a file of before has no attempt id and counts as a complete one (nothing says otherwise)
+    assert len(memory.plan(a2, cfg["run"], recs, {**build, "commit": "other"}, False)) == 5  # another build: all runs
+    full = [{**sample_record(run=n, outcome="failed" if n == 2 else "ok", reason="hung" if n == 2 else ""), "params": params, "attempt": {"id": "a1", "runs": 5}, "harness": {"b": "1"}} for n in range(1, 6)]
+    assert memory.plan(a2, cfg["run"], full, build, False) == []  # a failed run inside a complete attempt is recorded and skipped
+    assert [n for _, n in memory.plan(a2, cfg["run"], full, build, True)] == [1, 2, 3, 4, 5]  # --retry-failed repeats the whole point
+    assert [n for _, n in memory.plan(a2, cfg["run"], full[:3], build, False)] == [1, 2, 3, 4, 5]  # a crash after run 3: all again under a new attempt
+    other = [{**r, "harness": {"b": "2"}} if r["run"] == 3 else r for r in full]
+    assert len(memory.plan(a2, cfg["run"], other, build, False)) == 5  # another state of the harness inside one attempt: not complete
     skipped = [{**sample_record(point="D2", part="D", run=1, outcome="skipped", reason="no typst"), "params": runone_params(pts[1], cfg)}]
     assert memory.plan([pts[1]], cfg["run"], skipped, build, False) == []
     try:
@@ -665,9 +670,11 @@ def charts_are_deterministic_by_role_and_show_failed_points_as_text():
 def args_for(tmp, **kw):
     import argparse
 
-    base = dict(run_dir=tmp, data=os.path.join(tmp, "memory.jsonl"), binary="shale", addons=None, tool=[], series=None, retry_failed=False, build_version="0.9.0", build_commit="abc1234", build_profile="release",
+    base = dict(run_dir=tmp, state_dir=tmp, inputs={"binary_sha256": hashlib.sha256(b"b").hexdigest(), "addons_sha256": ""}, data=os.path.join(tmp, "memory.jsonl"), binary=os.path.join(tmp, "shale-binary"), addons=None, tool=[], series=None, retry_failed=False, build_version="0.9.0", build_commit="abc1234", build_profile="release",
                 stage=1, points=None, check_only=False, without_sleep_lock=False, zammad_upstream=None)
     base.update(kw)
+    with open(base["binary"], "wb") as f:
+        f.write(b"b")
     return argparse.Namespace(**base)
 
 
@@ -740,16 +747,18 @@ def a_stage_appends_each_run_at_once_continues_where_it_stopped_and_stops_on_a_d
             assert calls == [1, 2, 3, 4], calls  # the failed run 2 did not end the stage; the disk shortage at run 4 did
             st = state.read_status(state.state_dir(tmp))
             assert st["state"].startswith("stopped: ") and st["done"] == 2 and st["failed"] == 2 and st["left"] == 1, st
+            assert {r["attempt"]["id"] for r in memdata.load(a.data)} == {stage.attempts["A2"]["id"]} and all(r["harness"]["binary_sha256"] == a.inputs["binary_sha256"] for r in memdata.load(a.data))
             assert not [n for n in os.listdir(tmp) if n.startswith("shale-memory-") and not n.startswith("shale-memory-state")], os.listdir(tmp)
             assert len(memdata.load(a.data)) == 4
             calls.clear()
             with open(a.data, "ab") as f:
                 f.write(b'{"half')  # a crash left half a line
-            assert memory.Stage(a, cfg, a2, "stage 1").run() == 0 and calls == [5], calls  # only what is missing; the failed runs wait for --retry-failed
+            assert memory.Stage(a, cfg, a2, "stage 1").run() == 1 and calls == [1, 2, 3, 4], calls  # the point was interrupted: it starts again from run 1 (the disk stops it again at run 4); the old records stay
+            assert len(memdata.load(a.data)) == 8
             calls.clear()
             a.retry_failed = True
             memory.Stage(a, cfg, a2, "stage 1").run()
-            assert calls == [2, 4], calls
+            assert calls == [1, 2, 3, 4], calls  # still no complete attempt: again from run 1
         finally:
             memory.Stage.one = real
 
