@@ -452,3 +452,45 @@ fn ext_180_a_helper_that_is_switched_off_is_not_started_and_what_waits_is_answer
     serve_until(&mut f, &link, &enabled, "the helper to run once it is switched on", |l| l.status() == Status::Running);
     f.app.pump(&[]);
 }
+
+// spec: FRG-203, EXT-105
+#[test]
+fn frg_203_the_index_for_the_followed_notes_is_given_only_on_the_computer_that_syncs_the_vault_and_while_the_add_on_is_on() {
+    let mut f = plain("wire-follow-gate");
+    let enabled = started(&mut f, "wirefollow", vec![]);
+    let vault = TestDir::new("wire-follow-gate-vault");
+    let root = vault.to_path_buf();
+    let ask = |f: &mut Fixture, enabled: &[String], vault: Option<&std::path::Path>, me: &str| f.app.index_for_updates(enabled, vault, me, "wirefollow").is_some();
+    assert!(!ask(&mut f, &enabled, Some(&root), "laptop"), "no computer is named for this vault: none");
+    f.app.claim(&root, "wirefollow", "desktop").unwrap();
+    assert!(!ask(&mut f, &enabled, Some(&root), "laptop"), "another computer syncs it: none, the notes stay as they are");
+    f.app.claim(&root, "wirefollow", "laptop").unwrap();
+    assert!(ask(&mut f, &enabled, Some(&root), "laptop"), "this computer, add-on on and wired");
+    assert!(!ask(&mut f, &[], Some(&root), "laptop"), "switched off");
+    assert!(!ask(&mut f, &enabled, None, "laptop"), "no vault");
+    f.app.pump(&[]);
+}
+
+// spec: FRG-010, EXT-021
+#[test]
+fn frg_010_removing_an_account_of_a_wired_add_on_takes_its_rows_and_its_token_out_of_the_live_index_and_a_batch_that_comes_late_is_ignored() {
+    use crate::extension::accounts::model::{self, Account};
+    let mut f = plain("wire-remove");
+    let enabled = started(&mut f, "wirerm", vec![batch(vec![item("t1", "Printer broken")])]);
+    invoke(&mut f, "wirerm", &enabled);
+    let handle = f.app.index("wirerm").expect("the add-on is wired");
+    assert_eq!(handle.with(|i| (i.len(), i.token("a", "queue").map(str::to_string))), (1, Some("t1".to_string())));
+    let mut addons = serde_json::Map::new();
+    let account = Account { id: "a".into(), name: "A".into(), url: "https://x.example".into(), folder: String::new(), sync_on_start: true, sync_hours: 1, values: serde_json::Map::new() };
+    model::upsert(&mut addons, "wirerm", account);
+    assert!(f.app.remove_account(&mut addons, "wirerm", "a", &enabled, &waker()));
+    assert_eq!(handle.with(|i| (i.len(), i.token("a", "queue").is_none())), (0, true), "the rows and the token are gone from the index the views read");
+    // the file is saved without the helper's help: nothing of the account is on disk either
+    let file = work_dir(&f.data, "wirerm").join("index.json");
+    wait_for("the index file without the account", || Index::load(&file).is_ok_and(|i| i.len() == 0));
+    // a batch of the account that was on its way is ignored
+    *f.script.on_invoke.lock().unwrap() = vec![batch(vec![item("t9", "Late item")])];
+    invoke(&mut f, "wirerm", &enabled);
+    assert_eq!(handle.with(Index::len), 0, "a late batch of a removed account is not taken");
+    f.app.pump(&[]);
+}

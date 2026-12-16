@@ -10,7 +10,7 @@
 //! **The description is hostile text that goes into a vault** (FRG-013, SEC-041). [`inert`] makes it harmless before the host's own `remote_text::neutralise` runs over it:
 //! no heading (the person's part could be moved), no tag, no task, no `[[link]]` or `![[embed]]`, no picture of an address (Shale could fetch it), no formula, no hidden `%%`
 //! comment, no `{{template}}` or `{{file:}}` placeholder, no block id, no citation or reference, no code block that names a kind Shale draws or runs (`mermaid`, `math`,
-//! `query`, `lua`, ...), no horizontal rule or setext underline (a line `---` could be read as front matter), and no link to anything but `http`, `https` or `mailto`.
+//! `query`, `lua`, ...; a fence that is open at the end is closed, so the description cannot swallow the link or the person's part), no horizontal rule or setext underline (a line `---` could be read as front matter), and no link to anything but `http`, `https` or `mailto`.
 
 use crate::account::AccountConfig;
 use crate::backend::{backend_for, Cx, Fetch};
@@ -65,13 +65,6 @@ fn is_rule(s: &str) -> bool {
         }
 }
 
-/// The fence of a line that opens or closes a fenced code block, without its info string (which could name a kind Shale draws or runs).
-fn bare_fence(s: &str) -> Option<String> {
-    let c = s.chars().next().filter(|c| matches!(c, '`' | '~'))?;
-    let run: String = s.chars().take_while(|x| *x == c).collect();
-    (run.len() >= 3).then_some(run)
-}
-
 /// Whether `rest` (the text after `](`) starts the address of a link that is allowed: `http`, `https` or `mailto`.
 fn link_allowed(rest: &str) -> bool {
     let lower: String = rest.chars().take(8).collect::<String>().to_ascii_lowercase();
@@ -122,39 +115,115 @@ fn task_bracket(s: &str) -> Option<usize> {
     (gap > 0 && b.len() >= 3 && b[0] == b'[' && b[2] == b']').then_some(start + marker + gap)
 }
 
-/// One line of the description made inert (see the top of this file).
-fn inert_line(raw: &str) -> String {
+/// The longest fence the note carries: an opening or closing fence of any length in the description is written this long, so the closing line that is added at the end is
+/// short whatever the description opened.
+const MAX_FENCE: usize = 16;
+
+/// A code fence that is open: its character and the length of the run that opened it (the closing fence of the forge's text is at least as long).
+type Open = Option<(char, usize)>;
+
+/// The character and the length of the run of `` ` `` or `~` a line starts with (three or more), and what follows the run.
+fn fence_run(s: &str) -> Option<(char, usize, &str)> {
+    let c = s.chars().next().filter(|c| matches!(c, '`' | '~'))?;
+    let n = s.chars().take_while(|x| *x == c).count();
+    (n >= 3).then(|| (c, n, &s[n..]))
+}
+
+/// Whether a run of three or more fence characters stands after nothing but the markers of a quote or a list (`> `, `- `, `1. `): such a fence lives in a container, ends
+/// with it in CommonMark and not in every reader, so it is made text.
+fn container_fence_at(s: &str) -> Option<usize> {
+    let at = s.find(|c: char| !(c == ' ' || matches!(c, '>' | '-' | '*' | '+' | '.' | ')') || c.is_ascii_digit()))?;
+    (at > 0 && fence_run(&s[at..]).is_some()).then_some(at)
+}
+
+/// One line of the description made inert (see the top of this file), and the fence that is open after it. A fence is kept only at the left edge (at most three blanks): one
+/// that opens gets no info string (it could name a kind Shale draws or runs) and is [`MAX_FENCE`] long at most; inside a fence a line that is no closing fence but looks like a
+/// fence is made text, so it cannot close the block for a reader that knows fences better or worse than this function; a fence in a quote, in a list or indented four blanks or
+/// more is made text.
+fn inert_line(raw: &str, open: Open) -> (String, Open) {
     let cleaned: String = raw.chars().filter(|c| !is_hidden(*c) && (!c.is_control() || *c == '\t')).map(|c| if c == '\t' { ' ' } else { c }).collect();
     let text = cleaned.trim_end();
     let body = text.trim_start();
     let indent = &text[..text.len() - body.len()];
-    if let Some(fence) = bare_fence(body) {
-        return format!("{indent}{fence}");
+    let edge = indent.len() <= 3;
+    if let Some((c, n, rest)) = fence_run(body) {
+        let fence = c.to_string().repeat(n.min(MAX_FENCE));
+        match open {
+            Some((oc, on)) if edge && c == oc && n >= on && rest.trim().is_empty() => return (fence, None),
+            None if edge => return (fence, Some((c, n))),
+            // inside a fence, or too far right to be one: text
+            _ => return (format!("{indent}\\{}", inert_chars(body)), open),
+        }
+    }
+    if let Some(at) = container_fence_at(text) {
+        return (format!("{}\\{}", &text[..at], inert_chars(&text[at..])), open);
     }
     if is_rule(body) {
-        return format!("{indent}\\{body}");
+        return (format!("{indent}\\{body}"), open);
     }
     let mut out = format!("{indent}{}", inert_chars(body));
     if let Some(at) = task_bracket(&out) {
         out.insert(at, '\\');
     }
-    out
+    (out, open)
 }
 
-/// The description of an item made inert: the line ends are `\n`, the control, zero-width and bidi characters are gone, and each line is cleaned by [`inert_line`]. The result is at
-/// most [`MAX_DESCRIPTION`] bytes (cut at a character, with a line that says so).
+/// The text of the line that closes the fence that is open: as long as the line that opened it was written.
+fn closing(open: Open) -> Option<String> {
+    open.map(|(c, n)| c.to_string().repeat(n.min(MAX_FENCE)))
+}
+
+/// The description of an item made inert: the line ends are `\n`, the control, zero-width and bidi characters are gone, and each line is cleaned by [`inert_line`]. A code
+/// fence that is open at the end gets its closing line, so the description can never swallow what follows it (the link, the person's part). The result is at most
+/// [`MAX_DESCRIPTION`] bytes of the description, plus the closing fence and the line that says it was cut: a cut keeps whole lines (a partial line only when it is the first and
+/// does not begin with a fence character), so the fence that is open is known.
 pub fn inert(text: &str) -> String {
-    let lines: Vec<String> = text.replace("\r\n", "\n").replace('\r', "\n").lines().map(inert_line).collect();
-    let joined = lines.join("\n");
-    let joined = joined.trim_matches('\n');
-    if joined.len() <= MAX_DESCRIPTION {
-        return joined.to_string();
+    let mut open: Open = None;
+    let mut lines: Vec<(String, Open)> = Vec::new();
+    for raw in text.replace("\r\n", "\n").replace('\r', "\n").lines() {
+        let (line, after) = inert_line(raw, open);
+        open = after;
+        lines.push((line, after));
     }
-    let mut end = MAX_DESCRIPTION;
-    while !joined.is_char_boundary(end) {
-        end -= 1;
+    let blank = |l: &(String, Open)| l.0.is_empty();
+    while lines.last().is_some_and(blank) {
+        lines.pop();
     }
-    format!("{}\n\n(The description is cut here: it is longer than {} KiB.)", &joined[..end], MAX_DESCRIPTION / 1024)
+    let skip = lines.iter().take_while(|l| blank(l)).count();
+    let lines = &lines[skip..];
+    let total: usize = lines.iter().map(|l| l.0.len() + 1).sum::<usize>().saturating_sub(1);
+    let join = |kept: &[(String, Open)], tail: Open| -> String {
+        let mut parts: Vec<&str> = kept.iter().map(|l| l.0.as_str()).collect();
+        let close = closing(tail);
+        parts.extend(close.as_deref());
+        parts.join("\n")
+    };
+    if total <= MAX_DESCRIPTION {
+        return join(lines, lines.last().and_then(|l| l.1));
+    }
+    let (mut used, mut keep) = (0, 0);
+    for l in lines {
+        if used + l.0.len() + 1 > MAX_DESCRIPTION {
+            break;
+        }
+        used += l.0.len() + 1;
+        keep += 1;
+    }
+    let kept = &lines[..keep];
+    let tail = kept.last().and_then(|l| l.1);
+    let mut text = join(kept, tail);
+    if keep == 0 {
+        // one line that is longer than the cut: its beginning, at a character, unless that could be a fence
+        let first = &lines[0].0;
+        let mut end = MAX_DESCRIPTION.min(first.len());
+        while !first.is_char_boundary(end) {
+            end -= 1;
+        }
+        if !first.trim_start().starts_with(['`', '~']) {
+            text = first[..end].to_string();
+        }
+    }
+    format!("{text}\n\n(The description is cut here: it is longer than {} KiB.)", MAX_DESCRIPTION / 1024)
 }
 
 /// An address as the target of a Markdown link: everything but the plain characters of an address in `%XX`, so a blank, a bracket or a quote cannot end the link.

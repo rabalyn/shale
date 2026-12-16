@@ -21,8 +21,8 @@ fn assert_inert(text: &str) {
         assert!(!line.contains("{{") && !line.contains("%%"), "a template or a hidden comment: {line:?}");
         assert!(line.match_indices('$').all(|(i, _)| line[..i].ends_with('\\')), "a formula: {line:?}");
         assert_eq!(task_bracket(line), None, "a task: {line:?}");
-        if let Some(fence) = bare_fence(body) {
-            assert_eq!(body, fence, "a code block that names its kind: {line:?}");
+        if let Some((_, n, rest)) = fence_run(body) {
+            assert!(rest.is_empty() && n <= MAX_FENCE, "a code block that names its kind: {line:?}");
         }
         assert!(line.match_indices("](").all(|(i, _)| line[i..].starts_with("](http") || line[i..].starts_with("](mailto:") || line[..i].ends_with('\\')), "a link that leads elsewhere: {line:?}");
         assert!(!line.chars().any(|c| is_hidden(c) || c.is_control()), "a hidden character: {line:?}");
@@ -53,10 +53,10 @@ fn frg_203_each_construct_that_shale_acts_on_is_made_text_in_a_description() {
         ("> - [ ] quoted task", "> - \\[ ] quoted task"),
         ("word ^block-id", "word \\^block-id"),
         ("see @fig:one and [@cite2020] and mail a@b.org", "see \\@fig:one and \\[\\@cite2020] and mail a@b.org"),
-        ("```mermaid", "```"),
-        ("~~~query", "~~~"),
-        ("  ```lua", "  ```"),
-        ("````math", "````"),
+        ("```mermaid", "```\n```"),
+        ("~~~query", "~~~\n~~~"),
+        ("  ```lua", "```\n```"),
+        ("````math", "````\n````"),
         ("---", "\\---"),
         ("===", "\\==="),
         ("* * *", "\\* * *"),
@@ -75,6 +75,69 @@ fn frg_203_each_construct_that_shale_acts_on_is_made_text_in_a_description() {
         assert_eq!(got, want, "{input:?}");
         assert_inert(&got);
     }
+}
+
+/// The fence that is open after the last line of `text` the way CommonMark reads it, for the lines at the left edge (what a reader that knows fences does with the result).
+fn open_after(text: &str) -> Option<(char, usize)> {
+    let mut open: Option<(char, usize)> = None;
+    for line in text.lines() {
+        let body = line.trim_start();
+        let Some((c, n, rest)) = fence_run(body) else { continue };
+        if line.len() - body.len() > 3 {
+            continue;
+        }
+        open = match open {
+            Some((oc, on)) if c == oc && n >= on && rest.trim().is_empty() => None,
+            Some(_) => open,
+            None => Some((c, n)),
+        };
+    }
+    open
+}
+
+// spec: FRG-203, SEC-041
+#[test]
+fn frg_203_a_code_fence_that_is_never_closed_is_closed_before_the_link_and_the_persons_part_and_nothing_inside_it_can_close_it_early() {
+    // an unclosed fence is closed at the end, so what follows the description is no code
+    for text in ["```\nunclosed", "~~~~ rust\ncode\n~~~", "intro\n```mermaid\nflowchart", "```\n```js\nstill inside\n``` x\n~~~\n"] {
+        let got = inert(text);
+        assert_eq!(open_after(&got), None, "closed: {got:?}");
+        assert_inert(&got);
+    }
+    assert_eq!(inert("```\nunclosed"), "```\nunclosed\n```");
+    // a line inside the fence that looks like a fence but cannot close it is text (it cannot close the block for another reader), a real closer does
+    assert_eq!(inert("```\n```js\n~~~\n``\n````\nafter"), "```\n\\```js\n\\~~~\n``\n````\nafter");
+    // a fence in a quote, in a list or indented four blanks is text, and so opens nothing the end would have to close
+    for text in ["> ```js\n> x", "- ```\n  x", "1. ~~~\ntext", "    ```\nindented"] {
+        let got = inert(text);
+        assert_eq!(open_after(&got), None, "{got:?}");
+        assert!(!got.lines().any(|l| l.starts_with("```") || l.starts_with("~~~")), "{got:?}");
+    }
+    // a fence of any length is written at most 16 characters long, and is closed with as many
+    let long = format!("{}\ntext", "`".repeat(5000));
+    assert_eq!(inert(&long), format!("{0}\ntext\n{0}", "`".repeat(MAX_FENCE)));
+    // the link that follows the description is below the closing line, and the person's part is not code
+    let config = crate::testkit::config(ACCOUNT);
+    let text = layout(&config, &detail("```mermaid\nflowchart"), false, 1).sections[0].body.text.clone();
+    assert_eq!(text, "```\nflowchart\n```\n\n[Open on the forge](https://github.com/o/n/issues/1062)");
+    assert_eq!(open_after(&text), None);
+}
+
+// spec: FRG-203, SEC-041
+#[test]
+fn frg_203_a_cut_inside_a_fence_keeps_whole_lines_closes_the_fence_and_stays_bounded() {
+    // a fence that is open when the 64 KiB end: the lines that fit are kept, the fence is closed, then the line that says so
+    let body = format!("```\n{}", "code line of the block\n".repeat(5000));
+    let got = inert(&body);
+    assert!(got.len() <= MAX_DESCRIPTION + 100, "{} bytes", got.len());
+    assert_eq!(open_after(&got), None, "closed after the cut");
+    assert!(got.ends_with("\n```\n\n(The description is cut here: it is longer than 64 KiB.)"));
+    assert!(got.lines().filter(|l| l.starts_with("code line")).all(|l| l == "code line of the block"), "no line is cut in two");
+    // one very long first line that begins with a fence character is not kept in part: the part could open a fence the end does not know
+    let got = inert(&format!("`` {}", "y".repeat(MAX_DESCRIPTION + 10)));
+    assert!(got.len() <= MAX_DESCRIPTION + 100 && !got.contains("yy"), "{} bytes", got.len());
+    // a text that opens nothing and is cut: unchanged behaviour
+    assert!(inert(&"word ".repeat(20_000)).ends_with("KiB.)"));
 }
 
 // spec: FRG-203, SEC-041

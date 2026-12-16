@@ -74,6 +74,10 @@ impl ShaleApp {
             self.save_config();
         }
         for done in self.addons_app.poll_syncs() {
+            // a run of the forge index that ended well: the followed notes are compared with it (FRG-203)
+            if done.addon == crate::forge::ADDON && done.outcome == Outcome::Done {
+                self.forge.follow.run_ended();
+            }
             let name = crate::extension::app::page::name_of(&done.addon);
             // (a run that failed still says what it did, ZAM-035)
             let counted = done.counts.as_ref().map(|c| format!(" ({})", crate::extension::app::scheduler::counts_line(c, 0, 0))).unwrap_or_default();
@@ -118,7 +122,11 @@ impl ShaleApp {
         if let Some(vault) = self.vault.as_mut() {
             let outcomes = self.addons_app.apply_proposals(vault, &self.vdata.settings.addon_grants);
             for (addon, outcome) in &outcomes {
-                if let crate::extension::services::propose::Outcome::Refused { why, .. } = outcome {
+                if let crate::extension::services::propose::Outcome::Refused { id, why } = outcome {
+                    // the button of a forge note that the host refused asks again; the refusal of an update (the note is gone) is told to nobody (FRG-203)
+                    if addon.as_str() == crate::forge::ADDON && self.forge.follow.refused(id) {
+                        continue;
+                    }
                     let name = crate::extension::app::page::name_of(addon);
                     self.toast(format!("A note of {name} was not written: {why}"));
                 }

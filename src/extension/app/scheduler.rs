@@ -12,7 +12,7 @@
 use crate::extension::accounts::Account;
 use crate::extension::host::Requester;
 use serde_json::to_value;
-use shale_source_protocol::{methods, AccountRecord, NeedsConfirm, PendingProposal, SyncCounts, SyncParams, SyncResult, TaskCancel, UsagePrune, UsagePruned};
+use shale_source_protocol::{methods, AccountRecord, AccountSchema, NeedsConfirm, PendingProposal, SyncCounts, SyncParams, SyncResult, TaskCancel, UsagePrune, UsagePruned};
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -51,6 +51,21 @@ fn interval(account: &Account) -> Option<Duration> {
         Some(m) => Some(Duration::from_secs(m.clamp(MIN_POLL_MINUTES, MAX_POLL_MINUTES) * 60)),
         None => (account.sync_hours > 0).then(|| Duration::from_secs(u64::from(account.sync_hours) * 3600)),
     }
+}
+
+/// The fewest time between two tries to start a run of an account, whatever the caller asks: a try that fails before the run starts (the folder is refused, the add-on does
+/// not start) is not made again every frame (FRG-201).
+pub const TRY_GAP: Duration = Duration::from_secs(60);
+
+/// The account as the scheduler counts its time: one saved before its add-on declared `poll_minutes` has no value for it, and the `default` of the add-on's own field counts (EXT-310).
+/// An add-on that does not declare the field is counted as before (its `sync_hours`).
+pub fn with_poll_default(mut account: Account, schema: Option<&AccountSchema>) -> Account {
+    if account.values.get(POLL_FIELD).is_none_or(serde_json::Value::is_null) {
+        if let Some(default) = schema.and_then(|s| s.fields.iter().find(|f| f.id == POLL_FIELD)).and_then(|f| f.default.clone()) {
+            account.values.insert(POLL_FIELD.to_string(), default);
+        }
+    }
+    account
 }
 
 /// An add-on and one of its accounts.
@@ -157,6 +172,8 @@ pub struct Scheduler {
     pub(super) asks: BTreeMap<Key, NeedsConfirm>,
     /// when each account started in each vault, for the interval
     started: HashMap<(PathBuf, Key), Instant>,
+    /// when a start of each account in each vault was last tried, whether it worked or not ([`Scheduler::tried`]): a try that failed is not made again before [`TRY_GAP`]
+    tried: HashMap<(PathBuf, Key), Instant>,
     /// The time of the last [`Scheduler::due`] call: the time a run that starts after it is counted from, so the clock is the one the caller gives (DEV-130).
     now: Option<Instant>,
     /// the retentions that run (`usage/prune`, EXT-102): one per account, never together with a sync of it (ZAM-049)
@@ -270,6 +287,23 @@ impl Scheduler {
         self.asks.get(&key(addon, account))
     }
 
+    /// The caller is about to try to start a run of the account in the vault at `now` (whatever came of it): [`Scheduler::due`] and [`Scheduler::stale`] say no for
+    /// [`TRY_GAP`], so a start that fails before the run begins is not tried every frame. A run that did start has its own time (`started`).
+    pub fn tried(&mut self, addon: &str, account: &str, vault: &Path, now: Instant) {
+        self.now = Some(now);
+        self.tried.insert((vault.to_path_buf(), key(addon, account)), now);
+    }
+
+    /// When the last try of the account in the vault was, for the tests.
+    #[cfg(test)]
+    pub fn tried_at(&self, at: &(PathBuf, Key)) -> Option<Instant> {
+        self.tried.get(at).copied()
+    }
+
+    fn just_tried(&self, at: &(PathBuf, Key), now: Instant) -> bool {
+        self.tried.get(at).is_some_and(|t| now.saturating_duration_since(*t) < TRY_GAP)
+    }
+
     /// Whether the account is due in the vault at `vault`: never run there in this session and `sync_on_start`, or its interval
     /// has passed since the start of the last run (ZAM-033). An account that is running or waits for a yes is not due.
     pub fn due(&mut self, addon: &str, account: &Account, vault: &Path, now: Instant) -> bool {
@@ -279,6 +313,9 @@ impl Scheduler {
             return false;
         }
         let at = (vault.to_path_buf(), k);
+        if self.just_tried(&at, now) {
+            return false;
+        }
         match self.started.get(&at) {
             None if account.sync_on_start => true,
             None => {
@@ -297,7 +334,8 @@ impl Scheduler {
         if self.runs.contains_key(&k) || self.asks.contains_key(&k) || self.prunes.contains_key(&k) {
             return false;
         }
-        self.started.get(&(vault.to_path_buf(), k)).is_none_or(|t| now.saturating_duration_since(*t) >= age)
+        let at = (vault.to_path_buf(), k);
+        !self.just_tried(&at, now) && self.started.get(&at).is_none_or(|t| now.saturating_duration_since(*t) >= age)
     }
 
     /// Starts a run of `account`; `vault` is the folder it is for (the interval counts from now). `notify` is called when it
@@ -432,6 +470,7 @@ impl Scheduler {
         self.written.remove(&k);
         self.asks.remove(&k);
         self.started.retain(|(_, a), _| *a != k);
+        self.tried.retain(|(_, a), _| *a != k);
     }
 }
 

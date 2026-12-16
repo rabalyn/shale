@@ -539,8 +539,16 @@ impl AddonsApp {
             if !self.is_installed(id) || self.is_stopped_by_person(id) || !self.syncs_here(root, id, me) {
                 continue;
             }
+            // (an account saved before the add-on declared `poll_minutes` has the field's default, EXT-310)
+            let schema = self.manifest(id).and_then(|m| m.account_schema);
             for account in model::read(addons, id) {
-                if self.scheduler.due(id, &account, root, now) && self.sync_now(addons, id, &account.id, root, false, &RunEnv { enabled, waker }).is_ok() && !started.contains(id) {
+                let account = super::scheduler::with_poll_default(account, schema.as_ref());
+                if !self.scheduler.due(id, &account, root, now) {
+                    continue;
+                }
+                // (a start that fails before the run begins is not tried again for a minute, whatever the interval)
+                self.scheduler.tried(id, &account.id, root, now);
+                if self.sync_now(addons, id, &account.id, root, false, &RunEnv { enabled, waker }).is_ok() && !started.contains(id) {
                     started.push(id.clone());
                 }
             }
@@ -557,10 +565,21 @@ impl AddonsApp {
         }
         for account in model::read(addons, id) {
             if self.scheduler.stale(id, &account.id, root, now, STALE_AFTER) {
-                // (a run that cannot start says why in the account's row at the next try; the view does not tell the person)
+                // (a run that cannot start says why in the account's row at the next try; the view does not tell the person, and the try is not made again for a minute)
+                self.scheduler.tried(id, &account.id, root, now);
                 let _ = self.sync_now(addons, id, &account.id, root, false, &RunEnv { enabled, waker });
             }
         }
+    }
+
+    /// The index of add-on `id` for the comparison of its followed notes with it (FRG-203): only while the add-on is installed, switched on, not stopped by the person and wired, and
+    /// only on the computer that syncs the vault at `vault` (`me`); none otherwise, so the notes are left as they are. It reads nothing and starts nothing.
+    pub fn index_for_updates(&mut self, enabled: &[String], vault: Option<&Path>, me: &str, id: &str) -> Option<&'static super::IndexHandle> {
+        let root = vault?;
+        if !enabled.iter().any(|e| e == id) || !self.is_installed(id) || self.is_stopped_by_person(id) || !self.syncs_here(root, id, me) {
+            return None;
+        }
+        self.index(id)
     }
 
     /// Every frame: the syncs that ended (the window tells a failure once, ZAM-035).

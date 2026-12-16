@@ -404,7 +404,7 @@ impl Backend for Gitlab {
 }
 
 #[cfg(test)]
-mod fake_server;
+pub(crate) mod fake_server;
 #[cfg(test)]
 mod fixture_tests;
 #[cfg(test)]

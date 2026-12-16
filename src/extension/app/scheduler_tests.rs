@@ -326,6 +326,60 @@ fn ext_310_the_token_of_the_index_goes_with_the_first_sync_of_a_run_and_a_run_wi
     assert_eq!(script.seen(methods::SYNC).last().unwrap(), &json!({"account": "a2", "collection": "*"}), "no token for an add-on that keeps none: nothing changes for it");
 }
 
+// spec: EXT-310, FRG-201
+#[test]
+fn ext_310_a_try_that_failed_before_the_run_began_is_not_made_again_for_a_minute_by_the_scheduler_or_by_a_view() {
+    let mut s = Scheduler::default();
+    let (vault, t0) = (Path::new("vault-try"), Instant::now());
+    let a = account("p1", true, 1);
+    let mut tries = Vec::new();
+    // a caller that asks every second for ten minutes, both ways, and whose start always fails before `start` (a refused folder, an add-on that does not start)
+    for second in 0..600 {
+        let now = t0 + Duration::from_secs(second);
+        if s.due("x", &a, vault, now) || s.stale("x", "p1", vault, now, TRY_GAP) {
+            s.tried("x", "p1", vault, now);
+            tries.push(second);
+        }
+    }
+    assert_eq!(tries, (0..10).map(|n| n * 60).collect::<Vec<_>>(), "one try a minute, not one a frame");
+    // another account and another vault have their own tries, and forgetting the account forgets them
+    assert!(s.due("x", &account("p2", true, 1), vault, t0 + Duration::from_secs(1)) && s.due("x", &a, Path::new("vault-other"), t0 + Duration::from_secs(1)));
+    s.forget("x", "p1");
+    assert!(s.due("x", &a, vault, t0 + Duration::from_secs(1)), "forgotten");
+}
+
+// spec: EXT-310, FRG-201
+#[test]
+fn ext_310_an_account_saved_before_the_field_existed_has_the_default_of_the_manifest_and_an_add_on_without_the_field_is_counted_as_before() {
+    let schema: AccountSchema = serde_json::from_value(json!({"fields": [{"id": "poll_minutes", "label": "Every", "kind": "number", "default": 5}]})).unwrap();
+    let (vault, t0) = (Path::new("vault-default"), Instant::now());
+    let minutes = |m: u64| Duration::from_secs(m * 60);
+    // the record has no value: five minutes count (it did not say 1 hour)
+    let old = account("o1", true, 1);
+    assert!(!old.values.contains_key(POLL_FIELD));
+    let counted = with_poll_default(old.clone(), Some(&schema));
+    assert_eq!(counted.values[POLL_FIELD], json!(5));
+    let mut s = Scheduler::default();
+    s.started.insert((vault.to_path_buf(), key("x", "o1")), t0);
+    assert!(!s.due("x", &counted, vault, t0 + minutes(5) - Duration::from_secs(1)) && s.due("x", &counted, vault, t0 + minutes(5)));
+    // a value the person set (also 0) wins, and a null is no value
+    let mut zero = old.clone();
+    zero.values.insert(POLL_FIELD.into(), json!(0));
+    assert_eq!(with_poll_default(zero, Some(&schema)).values[POLL_FIELD], json!(0));
+    let mut null = old.clone();
+    null.values.insert(POLL_FIELD.into(), serde_json::Value::Null);
+    assert_eq!(with_poll_default(null, Some(&schema)).values[POLL_FIELD], json!(5));
+    // an add-on that does not declare the field, or has no manifest: as before, its hours
+    let other: AccountSchema = serde_json::from_value(json!({"fields": [{"id": "folder_x", "label": "X", "kind": "text"}]})).unwrap();
+    for schema in [Some(&other), None] {
+        let same = with_poll_default(old.clone(), schema);
+        assert_eq!(same.values, old.values);
+        let mut s = Scheduler::default();
+        s.started.insert((vault.to_path_buf(), key("x", "o1")), t0);
+        assert!(!s.due("x", &same, vault, t0 + minutes(59)) && s.due("x", &same, vault, t0 + minutes(60)), "one hour, as before");
+    }
+}
+
 // spec: EXT-313
 #[test]
 fn ext_313_the_notes_of_a_run_follow_its_counts_in_words() {

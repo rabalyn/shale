@@ -4,11 +4,18 @@
 //! * **What**: for each repository all open issues and pull requests, everything updated in the last 12 months, the repository, the last 100 commits of its default branch and
 //!   the CI state of the newest of them (one request). At most [`MAX_PER_REPO`] items per repository and [`MAX_PER_RUN`] per run: the newest stay, and the run says so in words.
 //! * **Nothing is lost on the way**: a repository's first run is a full one, fetched whole before the first `changes` of it leaves; then the first batch carries `reset` and
-//!   the upserts, the next ones only upserts. A failure or a cancel half way sends nothing for that repository and keeps its cursor, and the run goes on with the next one (a refusal
-//!   of the account, a used-up or nearly used-up quota ends it). A repository that answers 404 keeps its items and the run says so. A repository that is taken out of the list is
+//!   the upserts, the next ones only upserts. A failure or a cancel half way sends nothing for that repository and keeps its cursor, and the run goes on with the next one (a
+//!   refusal of the account (401), a used-up or nearly used-up quota ends it; a 403 for one repository is that repository's: it is said in the notes, its items and its cursor stay and
+//!   the next one is asked). A batch the host's protocol refuses leaves the cursor as it was (for a full run: no cursor, so the next run is a full one again); an item that the
+//!   protocol refuses on its own is left out and counted. A repository that answers 404 keeps its items and the run says so. A repository that is taken out of the list is
 //!   dropped (`reset`, no upserts). The cursor is the newest `updated` **the forge gave** minus two minutes, never this computer's clock; the lists are sorted by `updated`, newest
 //!   first, so an item that moves while the pages are read is seen twice and not never (an upsert twice is harmless). A full run again after seven days takes the deletes of the
 //!   forge and the 12 months back into account.
+//! * **The limits**: at most [`MAX_PER_REPO`] items of issues and pull requests together (the newest of both stay; open items that are older than those are left out too, and the
+//!   run says so) and [`MAX_PER_RUN`] items in one run. A run that reaches the second stops, and the next one starts with the repositories that waited longest (the oldest full read,
+//!   none first), so none waits for ever.
+//! * **The token** (the cursors) is sent after every repository that was done, still after its last batch, so a helper that ends in the middle of a run loses only the repository
+//!   it was on.
 //! * **After the person**: the run waits while a request of the person is being served, and asks one request at a time.
 
 use crate::account::AccountConfig;
@@ -21,7 +28,7 @@ use crate::net::Net;
 use crate::page::{INDEX_PAGE, INDEX_PAGE_GITEA};
 use shale_source_protocol::validate::Validate;
 use shale_source_protocol::{methods, Changes, ForgeItem, ForgeItemKind, ForgeKind, ForgeListFilter, ForgeListParams, ForgeRepo, ForgeStateFilter, ForgeStatusesParams, Item, SyncCounts, SyncParams, SyncResult};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 /// The most items of one repository in the index; when it holds more the newest stay.
@@ -50,9 +57,11 @@ const YIELD_WAIT: Duration = Duration::from_millis(500);
 /// What the pages of one repository gave.
 #[derive(Default)]
 struct Fetched {
-    /// The issues and pull requests, newest first, each once.
+    /// The issues and pull requests, each once: newest first within a kind, and over both kinds after [`Fetched::finish`].
     rows: Vec<ForgeItem>,
     seen: HashSet<(&'static str, String)>,
+    /// How many of each kind are in `rows` (a kind alone never holds more than [`MAX_PER_REPO`]: its newest ones are all the newest of both that can stay).
+    of_kind: HashMap<&'static str, usize>,
     commits: Vec<ForgeItem>,
     /// The newest `updated` of an issue or a pull request, in milliseconds.
     newest_ms: Option<u64>,
@@ -63,7 +72,7 @@ struct Fetched {
 }
 
 impl Fetched {
-    /// Takes an item in; false when the repository holds all it may (the newest come first, so the newest stay). An item seen twice is one item.
+    /// Takes an item in; false when its kind holds all it may (the newest come first, so the newest stay). An item seen twice is one item.
     fn add(&mut self, item: ForgeItem) -> bool {
         if let Some(ms) = parse_rfc3339(&item.updated) {
             self.newest_ms = Some(self.newest_ms.map_or(ms, |n| n.max(ms)));
@@ -71,12 +80,25 @@ impl Fetched {
         if !self.seen.insert((item.kind.as_str(), item.id.clone())) {
             return true;
         }
-        if self.rows.len() >= MAX_PER_REPO {
+        let held = self.of_kind.entry(item.kind.as_str()).or_default();
+        if *held >= MAX_PER_REPO {
             self.cut = true;
             return false;
         }
+        *held += 1;
         self.rows.push(item);
         true
+    }
+
+    /// Puts the issues and the pull requests in one order, newest first, and keeps the newest [`MAX_PER_REPO`] of both together: the issues read first do not crowd the pull
+    /// requests out. Whatever is left out, an open item included, is said by `cut`.
+    fn finish(&mut self) {
+        let ms = |i: &ForgeItem| parse_rfc3339(&i.updated).unwrap_or(0);
+        self.rows.sort_by(|a, b| ms(b).cmp(&ms(a)).then_with(|| a.kind.as_str().cmp(b.kind.as_str())).then_with(|| a.id.cmp(&b.id)));
+        if self.rows.len() > MAX_PER_REPO {
+            self.rows.truncate(MAX_PER_REPO);
+            self.cut = true;
+        }
     }
 }
 
@@ -91,10 +113,13 @@ struct Run<'a> {
     counts: SyncCounts,
     /// The items taken in so far by this run.
     total: usize,
+    /// The token the last `changes` for `*` of this run carried: it is sent again only when the cursors changed since.
+    told: Option<String>,
 }
 
+/// What ends the whole run: the account is refused (401) or its quota is used up. A 403 that is no quota is one repository the token may not read (FRG-201): the next is asked.
 fn is_ending(e: &ForgeError) -> bool {
-    matches!(e, ForgeError::Unauthorized(_) | ForgeError::Forbidden(_) | ForgeError::RateLimited { .. })
+    matches!(e, ForgeError::Unauthorized(_) | ForgeError::RateLimited { .. })
 }
 
 fn page_size(kind: ForgeKind) -> u32 {
@@ -203,30 +228,45 @@ impl Run<'_> {
         Ok(commits)
     }
 
-    /// Sends the items of a repository in batches within the protocol's limits: the first one carries `reset` for a full run.
-    fn send(&mut self, repo: &str, reset: bool, items: Vec<Item>) {
+    /// One batch of a repository. The protocol's own check runs first; when it refuses the batch, the items it refuses on their own are left out (counted and said) and the rest
+    /// goes. False when the batch could not go at all.
+    fn flush(&mut self, repo: &str, reset: bool, first: &mut bool, upserts: Vec<Item>) -> bool {
+        let mut changes = Changes { account: self.config.id.clone(), collection: repo.to_string(), upserts, reset: reset && *first, ..Changes::default() };
+        *first = false;
+        if changes.validate().is_err() {
+            let (good, bad): (Vec<Item>, Vec<Item>) = std::mem::take(&mut changes.upserts).into_iter().partition(|item| Changes { upserts: vec![item.clone()], ..changes.clone() }.validate().is_ok());
+            if !bad.is_empty() {
+                self.counts.failed += u32::try_from(bad.len()).unwrap_or(u32::MAX);
+                self.counts.notes.push(format!("{} items of {repo} are not taken by the protocol and are left out.", bad.len()));
+            }
+            changes.upserts = good;
+        }
+        if emit(self.net, &changes) {
+            true
+        } else {
+            self.counts.failed += 1;
+            false
+        }
+    }
+
+    /// Sends the items of a repository in batches within the protocol's limits: the first one carries `reset` for a full run. False when a batch could not be sent: nothing more is
+    /// sent for the repository and the caller leaves its cursor where it was.
+    fn send(&mut self, repo: &str, reset: bool, items: Vec<Item>) -> bool {
         let mut batch: Vec<Item> = Vec::new();
         let mut bytes = 0;
         let mut first = true;
-        let flush = |run: &mut Run, batch: &mut Vec<Item>, bytes: &mut usize, first: &mut bool, last: bool| {
-            if batch.is_empty() && !(*first && reset && last) {
-                return;
-            }
-            let changes = Changes { account: run.config.id.clone(), collection: repo.to_string(), upserts: std::mem::take(batch), reset: reset && *first, ..Changes::default() };
-            if !emit(run.net, &changes) {
-                run.counts.failed += 1;
-            }
-            *first = false;
-            *bytes = 0;
-        };
         for item in items {
             bytes += serde_json::to_string(&item).map_or(0, |t| t.len());
             batch.push(item);
             if batch.len() >= BATCH_ITEMS || bytes >= BATCH_BYTES {
-                flush(self, &mut batch, &mut bytes, &mut first, false);
+                bytes = 0;
+                if !self.flush(repo, reset, &mut first, std::mem::take(&mut batch)) {
+                    return false;
+                }
             }
         }
-        flush(self, &mut batch, &mut bytes, &mut first, true);
+        // (an incremental run with nothing sends nothing; a full one with nothing is the reset alone)
+        (batch.is_empty() && !(first && reset)) || self.flush(repo, reset, &mut first, batch)
     }
 
     /// One repository: fetched whole, then sent, then its cursor moves.
@@ -238,6 +278,7 @@ impl Run<'_> {
         let want_commits = full || cursor.is_none_or(|c| self.now.saturating_sub(c.commits_ms) >= COMMITS_EVERY_MS);
         let mut fetched = Fetched::default();
         self.items(repo, since, full, &mut fetched)?;
+        fetched.finish();
         if want_commits {
             match self.commits(repo) {
                 Ok(commits) => fetched.commits = commits,
@@ -266,19 +307,25 @@ impl Run<'_> {
             }
         }
         if fetched.cut {
-            self.counts.notes.push(format!("{repo} has more than {MAX_PER_REPO} items: the newest are in the index."));
+            self.counts.notes.push(format!("{repo} has more than {MAX_PER_REPO} issues and pull requests: the newest are in the index, older ones (open ones too) are left out."));
         }
         if fetched.commits_failed {
             self.counts.notes.push(format!("The commits of {repo} could not be read: they are left out."));
         }
-        self.total += items.len();
-        if full {
-            self.counts.new += u32::try_from(items.len()).unwrap_or(u32::MAX);
-        } else {
-            self.counts.changed += u32::try_from(items.len()).unwrap_or(u32::MAX);
+        let n = items.len();
+        if !self.send(repo, full, items) {
+            // the cursor stays: a refused incremental batch is asked for again; after a full run that was sent in part the index holds a part, so the next run is a full one again
+            if full {
+                self.cursors.remove(repo);
+            }
+            self.counts.notes.push(format!("The host did not take the items of {repo}: the next run asks for them again."));
+            return Ok(());
         }
-        if full || !items.is_empty() {
-            self.send(repo, full, items);
+        self.total += n;
+        if full {
+            self.counts.new += u32::try_from(n).unwrap_or(u32::MAX);
+        } else {
+            self.counts.changed += u32::try_from(n).unwrap_or(u32::MAX);
         }
         let seen = fetched.newest_ms.map(|n| n.saturating_sub(OVERLAP_MS));
         let since_ms = match (full, seen, cursor) {
@@ -307,30 +354,49 @@ impl Run<'_> {
         }
     }
 
-    /// Tells the host the cursors so far: the token of `*`, which holds no item.
+    /// Tells the host the cursors so far: the token of `*`, which holds no item. Not again when it is the one the last call sent.
     fn send_token(&mut self) {
-        match self.cursors.token() {
-            Some(token) => {
-                let changes = Changes { account: self.config.id.clone(), collection: ALL.to_string(), new_token: Some(token), ..Changes::default() };
-                if !emit(self.net, &changes) {
-                    self.counts.failed += 1;
-                }
+        let Some(token) = self.cursors.token() else {
+            let note = "The cursors of the repositories are too many for one token: the next run reads them in full again.";
+            if !self.counts.notes.iter().any(|n| n == note) {
+                self.counts.notes.push(note.into());
             }
-            None => self.counts.notes.push("The cursors of the repositories are too many for one token: the next run reads them in full again.".into()),
+            return;
+        };
+        if self.told.as_deref() == Some(token.as_str()) {
+            return;
         }
+        let changes = Changes { account: self.config.id.clone(), collection: ALL.to_string(), new_token: Some(token.clone()), ..Changes::default() };
+        if emit(self.net, &changes) {
+            self.told = Some(token);
+        } else {
+            self.counts.failed += 1;
+        }
+    }
+
+    /// The repositories of the list in the order they are read: the ones that waited longest first (the oldest full read, none first), so a run that stops at its limit does not
+    /// leave the later repositories of the list waiting for ever. The sort is stable: repositories that are equal keep the order of the list.
+    fn in_order(&self) -> Vec<String> {
+        let mut repos = self.config.repos.clone();
+        repos.sort_by_key(|r| self.cursors.get(r).map_or(0, |c| c.full_ms));
+        repos
     }
 
     /// Every repository of the list, one after the other; what ends the run is the error that is returned.
     fn all(&mut self) -> Result<(), ForgeError> {
-        let repos = self.config.repos.clone();
-        for repo in &repos {
+        for repo in &self.in_order() {
             if self.total >= MAX_PER_RUN {
                 self.counts.notes.push(format!("The run took in {MAX_PER_RUN} items and stops: the other repositories follow at the next run."));
                 break;
             }
             match self.repo(repo) {
-                Ok(()) => {}
+                // (the cursors are told after every repository, so a helper that ends in the middle of a run starts again at the one it was on)
+                Ok(()) => self.send_token(),
                 Err(e) if is_ending(&e) || (self.cancelled)() || self.engine.client().quota_low(&self.config.id) => return Err(e),
+                Err(ForgeError::Forbidden(_)) => {
+                    self.counts.failed += 1;
+                    self.counts.notes.push(format!("The token may not read {repo}: its items stay as they are, and the next repository is asked."));
+                }
                 Err(ForgeError::NotFound(_)) => self.counts.notes.push(format!("{repo} was not found on the forge, or the token cannot see it: its items stay as they are.")),
                 Err(e) => {
                     self.counts.failed += 1;
@@ -349,7 +415,7 @@ pub fn run(engine: &Engine, net: &dyn Net, params: &SyncParams, cancelled: &dyn 
     }
     let config = engine.account(&params.account)?;
     let backend = backend_for(config.kind)?;
-    let mut run = Run { engine, net, cancelled, config: config.as_ref(), backend: backend.as_ref(), now: engine.now_ms(), cursors: Cursors::read(params.token.as_deref()), counts: SyncCounts::default(), total: 0 };
+    let mut run = Run { engine, net, cancelled, config: config.as_ref(), backend: backend.as_ref(), now: engine.now_ms(), cursors: Cursors::read(params.token.as_deref()), counts: SyncCounts::default(), total: 0, told: None };
     run.drop_removed();
     let ended = run.all();
     run.send_token();

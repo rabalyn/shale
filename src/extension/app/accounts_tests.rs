@@ -72,6 +72,30 @@ fn ext_105_only_the_computer_that_syncs_the_vault_starts_the_due_syncs_and_one_a
     assert!(f.app.sync_by_hand(&addons, "zammad", "ghost", &root, &RunEnv { enabled: &enabled, waker: &w }).unwrap_err().contains("no such account"), "by hand is the same start, with the sign that the person asked");
 }
 
+// spec: EXT-310, FRG-201
+#[test]
+fn ext_310_a_start_that_fails_before_the_run_begins_is_tried_once_a_minute_when_the_scheduler_and_a_view_ask_every_second() {
+    let mut f = plain("tryfail");
+    let (vault, enabled, addons) = (TestDir::new("tryfail-vault"), vec!["zammad".to_string()], addons_with("zammad", "a1"));
+    let (root, w, t0) = (vault.to_path_buf(), waker(), Instant::now());
+    f.app.claim(&root, "zammad", "laptop").unwrap();
+    // the source folders are being moved: every start is refused before a run begins
+    f.app.set_paused(true);
+    let at = (root.clone(), ("zammad".to_string(), "a1".to_string()));
+    let mut last = Vec::new();
+    for second in 0..300 {
+        let now = t0 + Duration::from_secs(second);
+        assert!(f.app.schedule(&addons, &enabled, Some(&root), "laptop", &w, now).is_empty());
+        f.app.refresh_when_stale(&addons, &enabled, Some(&root), "laptop", &w, (now, "zammad"));
+        let tried = f.app.scheduler.tried_at(&at).map(|t| t.duration_since(t0).as_secs());
+        if last.last() != Some(&tried) {
+            last.push(tried);
+        }
+    }
+    assert_eq!(last, [Some(0), Some(60), Some(120), Some(180), Some(240)], "five tries in five minutes, not three hundred");
+    assert!(!f.app.scheduler.is_running("zammad", "a1"), "no run began");
+}
+
 // spec: EXT-105
 #[test]
 fn ext_105_a_question_of_a_big_first_sync_is_answered_through_the_state() {

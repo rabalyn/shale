@@ -72,7 +72,7 @@ fn frg_203_an_item_that_has_its_note_in_the_vault_says_open_the_note_and_opens_i
     let mut h = open(ItemKind::Issue, "1");
     h.st.follow.vault_open = true;
     let r = h.r.clone().unwrap();
-    h.st.follow.set_notes(std::collections::HashMap::from([((r.account.clone(), format!("{}#1", r.repo)), std::path::PathBuf::from("Forges/1.md"))]));
+    h.st.follow.set_notes(std::collections::HashMap::from([((r.account.clone(), format!("{}#1", r.repo)), crate::forge::follow::FoundNote { path: std::path::PathBuf::from("Forges/1.md"), updated: None })]));
     h.frame(vec![]);
     assert!(h.has("Open the note") && !h.has("Follow"), "{:?}", h.text);
     assert_eq!(h.click("forge:follow"), [Ask::OpenNote(std::path::PathBuf::from("Forges/1.md"))]);
