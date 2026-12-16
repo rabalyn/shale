@@ -184,6 +184,7 @@ mod importers;
 mod inline_picture_ui_tests;
 mod insert_assist;
 mod instance;
+mod job_failure;
 mod jobs;
 mod kept_file;
 mod key_badges;

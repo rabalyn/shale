@@ -37,6 +37,7 @@ fn child() {
         "drop_panics" | "drop_blocks" => child_bad_drop(&case),
         "caught" => child_caught(),
         "stale" => child_stale(),
+        "job" => child_job(),
         "end_now" => child_end_now(),
         "mark_killed" | "mark_ends" | "mark_session_end" => child_mark(&dir, &case),
         #[cfg(target_os = "linux")]
@@ -260,6 +261,28 @@ fn child_stale() {
     say("returned");
 }
 
+/// Jobs of other threads that fail (CRASH-012): a real panic in a worker, three times at one place and once at another, a panic that is caught on purpose, and then a fatal
+/// panic of the window's thread at a place of its own.
+fn child_job() {
+    use crate::job_failure::Job;
+    crate::crash::install(shown);
+    ready_and_wait(Path::new(""), Path::new(""), Path::new(""), "");
+    for _ in 0..3 {
+        let told = std::thread::spawn(|| crate::jobs::catch_job(Job::Search, || boom("the worker broke"))).join().expect("the thread ends");
+        assert!(told.is_err(), "the job is told that it failed");
+    }
+    let told = std::thread::spawn(|| crate::jobs::catch_job(Job::Fonts, || boom("a font broke"))).join().expect("the thread ends");
+    assert!(told.is_err());
+    // an expected result (a damaged picture) is no error in Shale: it says nothing of its own
+    let caught = std::thread::spawn(|| crate::jobs::catch(|| boom("a damaged picture"))).join().expect("the thread ends");
+    assert!(caught.is_err());
+    let mut seen = 0;
+    let notes = crate::job_failure::changes(&mut seen).expect("the window is told");
+    eprintln!("notes\t{}", notes.iter().map(|n| format!("{}:{}:{}", n.job.code(), n.times, n.places)).collect::<Vec<_>>().join(","));
+    crate::crash::border(|| boom("the window broke"));
+    say("returned");
+}
+
 /// The X server is gone: a panic of a callback is a session end (DATA-029), it is not reported and goes on to the watch.
 #[cfg(target_os = "linux")]
 fn child_display_gone() {
@@ -399,7 +422,7 @@ fn run(tag: &str, case: &str) -> Ran {
     writeln!(stdin, "go").unwrap();
     stdin.flush().unwrap();
     let shown = match case {
-        "fatal" | "fatal_unwound" | "show_fails" | "drop_panics" | "drop_blocks" | "stale" | "end_now" => Some(PathBuf::from(line_with(&rx, "shown").split('\t').nth(1).unwrap())),
+        "fatal" | "fatal_unwound" | "show_fails" | "drop_panics" | "drop_blocks" | "stale" | "end_now" | "job" => Some(PathBuf::from(line_with(&rx, "shown").split('\t').nth(1).unwrap())),
         _ => None,
     };
     let status = kid.wait();
@@ -469,6 +492,29 @@ fn crash_002_a_caught_panic_at_one_place_then_a_fatal_one_at_another_names_the_s
     let first_line = &ran.ready.extra;
     assert!(report.place.starts_with("src/app/crash_process_tests.rs:"), "{}", report.place);
     assert!(!report.place.contains(&format!("crash_process_tests.rs:{first_line}:")), "the place of the panic that was caught is not the place of the crash: {}", report.place);
+}
+
+// spec: CRASH-012
+#[test]
+fn crash_012_a_real_panic_in_a_worker_is_one_job_report_for_its_place_and_no_crash() {
+    let ran = run("crash-process-job", "job");
+    assert_eq!(ran.status.code(), Some(crate::crash::EXIT_CODE), "the window's own panic ended the run as a crash");
+    let crashes = crash_report::list(&ran.ready.reports);
+    assert_eq!(crashes.len(), 1, "one crash report, and none for the jobs: {crashes:?}");
+    let crash = crash_report::load(&ran.ready.reports, &crashes[0]).unwrap();
+    assert_eq!((crash.message.as_str(), crash.job.as_deref()), ("the window broke", None));
+    let jobs = crash_report::list_jobs(&ran.ready.reports);
+    assert_eq!(jobs.len(), 2, "one report for each place of a job, though the search failed three times: {jobs:?}");
+    let mut found: Vec<_> = jobs.iter().map(|f| crash_report::load(&ran.ready.reports, f).unwrap()).collect();
+    found.sort_by(|a, b| a.job.cmp(&b.job));
+    assert_eq!(found.iter().map(|r| r.job.as_deref().unwrap()).collect::<Vec<_>>(), ["fonts", "search"]);
+    assert_eq!(found[1].message, "the worker broke");
+    for r in &found {
+        assert!(r.place.starts_with("src/app/crash_process_tests.rs:"), "the place is the one of the worker's panic: {}", r.place);
+        assert_ne!(r.place, crash.place, "and not the place of the window's crash");
+    }
+    assert!(ran.stderr.contains("notes\tsearch:3:1,fonts:1:1"), "the window is told once for each job, with the count: {}", ran.stderr);
+    assert_eq!(crash_report::started_times(&ran.ready.reports), [crash.started], "only the crash explains the run");
 }
 
 // spec: CRASH-002

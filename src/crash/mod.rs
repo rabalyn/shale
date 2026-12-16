@@ -86,6 +86,15 @@ pub fn install(launch: fn(&Path) -> Result<(), String>) {
     }
     let _ = LAUNCH.set(launch);
     STARTED.store(crate::instance::run_started(), Ordering::SeqCst);
+    // a job in the background that fails is told and reported in this run too (CRASH-012); only the normal window gets here (CRASH-011)
+    crate::job_failure::enable(crate::job_failure::Setup {
+        dir: crash_report::default_dir(),
+        version: env!("CARGO_PKG_VERSION"),
+        build: crate::config::build_stamp(),
+        started: STARTED.load(Ordering::SeqCst),
+        home: crate::userdirs::home_dir(),
+        facts: facts_now,
+    });
     let previous = panic::take_hook();
     panic::set_hook(Box::new(move |info| {
         note_place(info);
@@ -98,12 +107,24 @@ pub fn installed() -> bool {
     WINDOW_THREAD.get().is_some()
 }
 
-/// Note where a panic of the window's thread happened. A panic of any other thread is none of the report's business. Nothing here may block or fail.
+/// The view and the line of facts the window last noted, for the report of a job that failed (CRASH-012). It runs on the thread of the job and never waits for the
+/// window: a lock that is taken gives empty values.
+fn facts_now() -> (String, String) {
+    match FACTS.try_lock() {
+        Ok(facts) => (facts.view.clone(), facts.json.clone()),
+        Err(_) => (String::new(), String::new()),
+    }
+}
+
+/// Note where a panic happened: in the thread that panicked, for a job that catches it ([`crate::job_failure`]); and, for a panic of the window's thread, for the report of
+/// a crash. The place that the window noted of itself is touched by its own thread only. Nothing here may block or fail.
 fn note_place(info: &PanicHookInfo<'_>) {
+    let place = info.location().map_or_else(|| "unknown".to_string(), |l| crash_report::clean_place(l.file(), l.line(), l.column()));
     if WINDOW_THREAD.get() != Some(&std::thread::current().id()) {
+        crate::job_failure::note_place(place);
         return;
     }
-    let place = info.location().map_or_else(|| "unknown".to_string(), |l| crash_report::clean_place(l.file(), l.line(), l.column()));
+    crate::job_failure::note_place(place.clone());
     if let Ok(mut slot) = PLACE.try_lock() {
         *slot = Some(place);
     }
