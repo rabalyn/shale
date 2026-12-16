@@ -1728,13 +1728,16 @@ fn replace_by_exchange(path: &Path, want: &[u8], bytes: &[u8], tmp: &Path, mut g
                     Ok(Replaced::Done)
                 }
                 Ok(_) => put_back(path, bytes, &old_at),
-                Err(e) => {
-                    // it cannot be looked at: undo the exchange when possible, else both files stay where they are
-                    if let Some(Ok(ours_at)) = exchange_files(&old_at, path) {
+                // it cannot be looked at: undo the exchange when possible, else both files stay where they are, and the error says where the other version is
+                Err(e) => match exchange_files(&old_at, path) {
+                    // theirs is back at the path; what came out is removed only when it is ours (a third program may have saved in that moment: then it is kept)
+                    Some(Ok(ours_at)) if fs::read(&ours_at).is_ok_and(|b| b == bytes) => {
                         cleanup_remove(&ours_at);
+                        Err(named(path, e))
                     }
-                    Err(named(path, e))
-                }
+                    Some(Ok(ours_at)) => Err(named(path, io::Error::new(e.kind(), format!("{e}; a version that was saved meanwhile is kept as {}", ours_at.display())))),
+                    _ => Err(named(path, io::Error::new(e.kind(), format!("{e}; the version that was replaced is kept as {}", old_at.display())))),
+                },
             }
         }
     }

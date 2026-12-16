@@ -1751,8 +1751,14 @@ fn data_003_a_note_that_is_deleted_before_the_second_look_of_the_plain_way_is_no
 fn data_003_the_existing_replace_refuses_a_note_that_is_not_there_and_writes_nothing() {
     let d = quiet_dir("existing-missing");
     let p = d.join(TARGET);
-    // the break: delete the arm `Err(e) if gone == Gone::Refuse ...` of the metadata look in `replace_checked`; the note is then made
-    assert_refused_and_gone(replace_existing_if_unchanged_in(&d, &p, OLD, NEW), &d, &p);
+    // the break: delete the arm `Err(e) if gone == Gone::Refuse && ...` of the metadata look in `replace_checked`: the later arms (after the exchange) still answer
+    // `NotFound`, but only after a temporary file was made and written, which the steps seen show
+    fault::reset();
+    let r = replace_existing_if_unchanged_in(&d, &p, OLD, NEW);
+    let seen = fault::seen();
+    fault::reset();
+    assert!(!seen.contains(&Step::OpenTemp) && !seen.contains(&Step::Write), "nothing was written for a note that is not there: {seen:?}");
+    assert_refused_and_gone(r, &d, &p);
     // and the plain one still makes it (its behaviour is unchanged)
     assert_eq!(replace_if_unchanged_in(&d, &p, Some(OLD), NEW).unwrap(), Replaced::Done);
     assert_eq!(fs::read(&p).unwrap(), NEW);
@@ -1783,4 +1789,46 @@ fn data_003_the_existing_replace_still_replaces_and_still_notices_a_change() {
     assert_eq!(replace_existing_if_unchanged_in(&d, &p, OLD, b"again").unwrap(), Replaced::Changed { kept: None });
     assert_eq!(fs::read(&p).unwrap(), NEW);
     assert_eq!(names(&d), vec![TARGET]);
+}
+
+// spec: DATA-003, DATA-022, DATA-021
+#[test]
+fn data_022_a_look_that_fails_and_an_exchange_back_that_fails_name_the_place_where_the_replaced_version_is_kept() {
+    let d = quiet_dir("verify-noundo");
+    if !can_exchange(&d) {
+        return;
+    }
+    let p = d.join(TARGET);
+    fs::write(&p, OLD).unwrap();
+    // the break: in `replace_by_exchange` make the last arm of the `Err(e)` match answer `Err(named(path, e))` (the place is not named)
+    let armed = fault::arm(Step::Verify, 0, Fault::Error);
+    fault::also(Step::Exchange, 1, Fault::Error);
+    let e = replace_if_unchanged_in(&d, &p, Some(OLD), NEW).unwrap_err();
+    drop(armed);
+    let hidden: Vec<String> = names(&d).into_iter().filter(|n| n.starts_with(SWAP_PREFIX)).collect();
+    assert_eq!(hidden.len(), 1, "the replaced version is hidden: {:?}", names(&d));
+    assert!(e.to_string().contains(&hidden[0]), "the error names the file: {e}");
+    assert_eq!(fs::read(d.join(&hidden[0])).unwrap(), OLD, "it holds the version that was replaced");
+}
+
+// spec: DATA-003, DATA-022, DATA-021
+#[test]
+fn data_022_a_third_version_that_comes_out_of_the_exchange_back_after_a_failed_look_is_kept_and_named() {
+    let d = quiet_dir("verify-third");
+    if !can_exchange(&d) {
+        return;
+    }
+    let p = d.join(TARGET);
+    fs::write(&p, OLD).unwrap();
+    let p2 = p.clone();
+    // the break: in `replace_by_exchange` remove the `fs::read(&ours_at).is_ok_and(|b| b == bytes)` guard of the first arm (`cleanup_remove` then deletes the third version)
+    let armed = fault::arm(Step::Verify, 0, Fault::Error);
+    fault::also(Step::Exchange, 1, Fault::Run(Box::new(move || fs::write(&p2, b"third").unwrap())));
+    let e = replace_if_unchanged_in(&d, &p, Some(OLD), NEW).unwrap_err();
+    drop(armed);
+    assert_eq!(fs::read(&p).unwrap(), OLD, "theirs is back at the path");
+    let hidden: Vec<String> = names(&d).into_iter().filter(|n| n.starts_with(SWAP_PREFIX)).collect();
+    assert_eq!(hidden.len(), 1, "{:?}", names(&d));
+    assert_eq!(fs::read(d.join(&hidden[0])).unwrap(), b"third");
+    assert!(e.to_string().contains(&hidden[0]), "the error names the file: {e}");
 }
