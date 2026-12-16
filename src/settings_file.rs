@@ -6,8 +6,8 @@
 
 use crate::app::{ShaleApp, View};
 use crate::config::{self, Config};
-use crate::theme;
 use crate::i18n::{tr, tr_args};
+use crate::theme;
 use crate::vault::FileStamp;
 use crate::vault_watch::{self, Signal, Sink};
 use eframe::egui::{self, Ui};

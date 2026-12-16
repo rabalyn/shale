@@ -367,3 +367,218 @@ fn edit_043_esc_cursor_is_in_the_file_and_an_unknown_word_is_the_default() {
     assert!(w.app.save_settings_file(true));
     assert_eq!((w.app.cfg.esc_cursor, w.app.cfg.toolbar_size), (EscCursor::Stay, 19));
 }
+
+// ---- CFG-095 (#1534): the settings file is never replaced over a change of another program
+
+impl W {
+    /// The copies of the file that were kept beside it (`config.toml.conflict-<date>`), by text.
+    fn copies(&self) -> Vec<String> {
+        let mut out: Vec<String> =
+            std::fs::read_dir(self.file().parent().unwrap()).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().starts_with("config.toml.conflict-")).map(|e| std::fs::read_to_string(e.path()).unwrap()).collect();
+        out.sort();
+        out
+    }
+
+    /// How many messages said that the file's value is used.
+    fn won_told(&self) -> Vec<String> {
+        self.toasts().into_iter().filter(|m| m.contains("The value in the file is used")).collect()
+    }
+
+    /// The tab holds `text` that is not saved yet.
+    fn type_into_tab(&mut self, text: String) {
+        self.app.sf.text = text;
+        self.app.sf.dirty = true;
+        self.app.sf.last_edit = Instant::now();
+    }
+}
+
+// spec: CFG-095, CFG-013
+#[test]
+fn cfg_095_a_change_between_the_load_of_the_settings_and_the_first_look_of_the_window_is_seen_as_a_change() {
+    let mut w = W::new("between");
+    w.write_outside(&w.disk().replace("toolbar_size = 110", "toolbar_size = 21"));
+    // a window that looks at the file for the first time; the settings in use are the ones that were loaded
+    w.app.sf = crate::settings_file::SettingsFile::new();
+    // the break: in `settings_file_baseline` set `self.sf.base` from a read of the file (`fsutil::read(path).ok()`) instead of `self.cfg.base_bytes()`
+    w.app.settings_file_baseline();
+    w.app.check_settings_file();
+    assert_eq!(w.app.cfg.toolbar_size, 21, "the change is taken in");
+}
+
+// spec: CFG-095, CFG-014
+#[test]
+fn cfg_095_a_file_that_does_not_parse_stays_byte_for_byte_at_a_save_is_told_once_and_the_change_made_meanwhile_is_there_after_it_is_fixed() {
+    let mut w = W::new("broken-at-save");
+    let good = w.disk();
+    let broken = good.replace("toolbar_size = 110", "toolbar_size = [");
+    // nobody has looked at the file yet when the window saves
+    w.write_outside(&broken);
+    w.app.cfg.interface.dark_canvas = false;
+    // the break: in `save_to` let the `Err(why)` arm of the take-in fall through; or in `save_settings_merged` skip `say_broken`
+    w.app.save_config();
+    w.app.save_config();
+    assert_eq!(w.disk(), broken, "byte for byte");
+    assert!(w.copies().is_empty() && std::fs::read_dir(w.file().parent().unwrap()).unwrap().count() == 1);
+    assert!(w.app.cfg.read_only && !w.app.cfg.interface.dark_canvas);
+    w.look();
+    let told = || w.toasts().iter().filter(|m| m.contains("has an error")).count();
+    assert_eq!(told(), 1, "one message for one problem: {:?}", w.toasts());
+    // the file is fixed by another program: used, the change made meanwhile is kept and is written with the next save, not at once
+    w.write_outside(&good.replace("toolbar_size = 110", "toolbar_size = 18"));
+    w.look();
+    assert_eq!((w.app.cfg.toolbar_size, w.app.cfg.read_only, w.app.cfg.interface.dark_canvas), (18, false, false));
+    assert!(w.disk().contains("dark_canvas = true"), "not written at once");
+    w.app.save_config();
+    assert!(w.disk().contains("dark_canvas = false") && w.disk().contains("toolbar_size = 18"));
+}
+
+// spec: CFG-095, CFG-014
+#[test]
+fn cfg_095_the_autosave_of_the_tab_does_not_write_over_a_file_that_does_not_parse_and_a_save_by_hand_keeps_it_first() {
+    let mut w = W::new("broken-tab");
+    w.app.open_settings_file();
+    let good = w.disk();
+    let broken = good.replace("toolbar_size = 110", "toolbar_size = [");
+    w.write_outside(&broken);
+    w.look();
+    assert!(w.app.sf.text == broken && w.app.sf.error.is_some());
+    // the person fixes the text in the tab; the autosave leaves the file
+    w.type_into_tab(good.replace("toolbar_size = 110", "toolbar_size = 17"));
+    w.app.sf.error = None;
+    w.app.sf.last_edit = Instant::now() - Duration::from_secs(2);
+    // the break: in `save_settings_file` delete the `if let (Some(why), false) = (&broken, manual)` return
+    w.hl.frames(&mut w.app, 2);
+    assert_eq!(w.disk(), broken, "the autosave did not write");
+    assert!(w.app.sf.dirty && w.copies().is_empty());
+    // the person's own Save: the broken version is kept first, then the file is replaced
+    assert!(w.app.save_settings_file(true));
+    assert_eq!(w.copies(), vec![broken], "the version that did not parse is kept");
+    assert!(w.disk().contains("toolbar_size = 17") && !w.app.cfg.read_only);
+}
+
+// spec: CFG-095, CFG-013
+#[test]
+fn cfg_095_an_edit_nobody_has_noticed_stops_the_save_of_the_tab_and_the_text_stays() {
+    let mut w = W::new("tab-unnoticed");
+    w.app.open_settings_file();
+    let typed = w.app.sf.text.replace("toolbar_size = 110", "toolbar_size = 19");
+    w.type_into_tab(typed.clone());
+    let theirs = w.disk().replace("show_left = true", "show_left = false");
+    w.write_outside(&theirs);
+    // the break: in `save_settings_file` delete `|| (!manual && self.sf.disk_changed)` and the `disk != self.sf.base` look (the file is replaced)
+    assert!(!w.app.save_settings_file(true));
+    assert_eq!(w.disk(), theirs, "nothing is written");
+    assert_eq!(w.app.sf.text, typed, "the text stays in the tab");
+    assert!(w.app.sf.dirty && w.app.sf.disk_changed);
+    assert!(w.toasts().iter().any(|m| m.contains("changed by another program")), "{:?}", w.toasts());
+    assert!(!w.app.cfg.show_left, "the other program's setting is taken in");
+    assert_eq!(w.app.cfg.toolbar_size, 110, "the typed text is not used");
+}
+
+// spec: CFG-095, CFG-013
+#[test]
+fn cfg_095_a_save_by_hand_after_the_message_replaces_the_version_that_was_told_and_keeps_it_once_never_over_an_older_copy() {
+    let mut w = W::new("tab-by-hand");
+    w.app.open_settings_file();
+    let typed = w.app.sf.text.replace("toolbar_size = 110", "toolbar_size = 19");
+    let (v1, v2) = (w.disk().replace("show_left = true", "show_left = false"), w.disk().replace("show_left = true", "show_left = false\n# second"));
+    for (i, theirs) in [&v1, &v2, &v1].into_iter().enumerate() {
+        w.type_into_tab(typed.clone());
+        w.write_outside(theirs);
+        w.app.check_settings_file();
+        assert!(w.app.sf.disk_changed, "told, round {i}");
+        // the autosave does not write while the message stands
+        w.app.sf.last_edit = Instant::now() - Duration::from_secs(2);
+        w.hl.frames(&mut w.app, 2);
+        assert_eq!(&w.disk(), theirs);
+        // the break: in `save_settings_file` delete the `keep_version` call (no copy); in `vault_state::keep_copy` delete the look for a copy of the same bytes (round 2 makes a third copy)
+        assert!(w.app.save_settings_file(true));
+        assert!(w.disk().contains("toolbar_size = 19") && !w.app.sf.disk_changed);
+        let mut want = vec![v1.clone(), v2.clone()];
+        want.truncate(if i == 0 { 1 } else { 2 });
+        assert_eq!(w.copies().len(), want.len(), "round {i}: {:?}", w.copies().len());
+    }
+    let mut copies = w.copies();
+    copies.sort();
+    let mut want = vec![v1.clone(), v2.clone()];
+    want.sort();
+    assert_eq!(copies, want, "each version once, none replaced");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        for e in std::fs::read_dir(w.file().parent().unwrap()).unwrap().flatten() {
+            assert_eq!(e.metadata().unwrap().permissions().mode() & 0o777, 0o600, "{:?} is owner-only", e.file_name());
+        }
+    }
+}
+
+// spec: CFG-095
+#[test]
+fn cfg_095_a_save_by_hand_replaces_only_the_version_that_was_told_and_a_save_in_the_last_moment_is_caught() {
+    use shale_fsio::fault::{self, Fault, Step};
+    let mut w = W::new("tab-exact");
+    w.app.open_settings_file();
+    let typed = w.app.sf.text.replace("toolbar_size = 110", "toolbar_size = 19");
+    w.type_into_tab(typed.clone());
+    w.write_outside(&w.disk().replace("show_left = true", "show_left = false"));
+    w.app.check_settings_file();
+    assert!(w.app.sf.disk_changed);
+    // a repair made in another program after the message: that version was not told
+    let repaired = w.disk().replace("show_left = false", "show_left = true\n# repaired");
+    w.write_outside(&repaired);
+    let said = w.toasts().iter().filter(|m| m.contains("changed by another program")).count();
+    // the break: in `save_settings_file` compare with the stamp of the last look instead of `self.sf.base`, or skip the `stop_for_other_version` call
+    assert!(!w.app.save_settings_file(true));
+    assert_eq!(w.disk(), repaired, "nothing is written");
+    assert_eq!(w.app.sf.text, typed);
+    assert_eq!(w.toasts().iter().filter(|m| m.contains("changed by another program")).count(), said + 1, "told again about the new version");
+    assert!(w.copies().is_empty());
+    // now it is the version that was told: a save in the very moment of the replace is caught by the checked replace
+    if !shale_fsio::exchange_supported(w.file().parent().unwrap()) {
+        return;
+    }
+    let last = repaired.replace("# repaired", "# last moment");
+    let (p, l) = (w.file(), last.clone());
+    // the break: in `replace_tab_text` answer `Done` for the `Changed` outcome
+    let armed = fault::arm(Step::Exchange, 0, Fault::Run(Box::new(move || std::fs::write(&p, l.as_bytes()).unwrap())));
+    assert!(!w.app.save_settings_file(true));
+    drop(armed);
+    assert_eq!(w.disk(), last, "their last version stays whole");
+    assert_eq!(w.app.sf.text, typed);
+    assert!(w.app.sf.disk_changed && w.app.sf.dirty);
+}
+
+// spec: CFG-095, CFG-013
+#[test]
+fn cfg_095_a_value_changed_in_the_window_and_in_the_file_is_named_when_the_file_wins_on_every_path() {
+    use crate::vault::race_tests::{saves, their_moments, Theirs};
+    let mut w = W::new("named");
+    // save_config, the file was changed and nobody looked
+    w.app.cfg.toolbar_size = 15;
+    w.write_outside(&w.disk().replace("toolbar_size = 110", "toolbar_size = 21"));
+    // the break: in `save_settings_merged` do not call `tell_file_won`
+    w.app.save_config();
+    assert_eq!(w.app.cfg.toolbar_size, 21);
+    assert_eq!(w.won_told().len(), 1, "{:?}", w.toasts());
+    assert!(w.won_told()[0].contains("toolbar_size"));
+    // check_settings_file
+    w.app.cfg.toolbar_size = 16;
+    w.write_outside(&w.disk().replace("toolbar_size = 21", "toolbar_size = 22"));
+    // the break: in `check_settings_file` do not call `tell_file_won`
+    w.look();
+    assert_eq!(w.app.cfg.toolbar_size, 22);
+    assert_eq!(w.won_told().len(), 2, "{:?}", w.toasts());
+    // the retry after a change in between: another program saves in the moment of the replace, to another value of the same setting; the file's value is used, nothing is left
+    // to write, and the name is told all the same
+    if !shale_fsio::exchange_supported(w.file().parent().unwrap()) {
+        return;
+    }
+    w.app.cfg.toolbar_size = 17;
+    let theirs: Vec<Theirs> = vec![saves(&w.disk().replace("toolbar_size = 22", "toolbar_size = 30"))];
+    // the break: in `save_to` collect no names (`out.file_won` stays empty) on a retry
+    let armed = their_moments(&w.file(), &theirs, false, 0);
+    w.app.save_config();
+    drop(armed);
+    assert_eq!(w.app.cfg.toolbar_size, 30);
+    assert_eq!(w.won_told().len(), 3, "{:?}", w.toasts());
+}

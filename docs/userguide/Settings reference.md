@@ -66,8 +66,11 @@ and the file is saved a moment after you stop typing (or press **Ctrl+S** or **S
 setting is used at once. You can edit the file with any other program as well; Shale notices the
 change within a second.
 
-- Shale writes the whole file again whenever a setting changes, with the descriptions, so
-  comments you add yourself do not stay. Settings Shale does not know are kept as they are.
+- Shale writes the whole file again when a setting changes, with the descriptions, so
+  comments you add yourself do not stay. It never writes over a change that another program made
+  to the file: it takes that change in first. A setting you changed in the window and another
+  program changed in the file at the same time takes the file's value, and Shale tells you which
+  one. A file that nothing was changed for stays as it is, comments included. Settings Shale does not know are kept as they are.
 - A line you delete takes its default. The cache settings take `"none"` for "forever" or "no
   limit".
 - Text that is not valid settings is not saved: the file stays as it was, the settings in use stay,
@@ -75,7 +78,10 @@ change within a second.
   the tab, it goes to the recovery folder as `settings/config.toml` and the next start tells you
   (as for notes that could not be saved). If another program leaves an error in the
   file, Shale keeps using the settings it has, tells you, and does not write over the file until
-  it is valid again.
+  it is valid again; a change you make meanwhile is written with the next save after it is valid.
+  If the file changed since you opened the tab, saving the tab does not write: it tells you, and
+  **Save** then replaces that version, which Shale first keeps next to the file as
+  `config.toml.conflict-<date>`.
 - Passwords and tokens are not in the file: they are in the system keyring.
 - An old `config.json` is turned into `config.toml` the first time this version starts; the old
   file is renamed `config.json.migrated`.

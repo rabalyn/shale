@@ -2119,7 +2119,10 @@ mod tests {
         save_ok(&mut c);
         // another program adds a local calendar; the account's password is in the keyring, not in the file
         let mut other = Config::load().0;
-        other.calendars = vec![caldav("a", "https://cfg095-clash.example.com/cal/", "ada095c", ""), CalendarSource { id: "l".into(), name: "l".into(), color: "#111111".into(), enabled: true, sync_minutes: 15, kind: SourceKind::Local { file: "x.ics".into() } }];
+        other.calendars = vec![
+            caldav("a", "https://cfg095-clash.example.com/cal/", "ada095c", ""),
+            CalendarSource { id: "l".into(), name: "l".into(), color: "#111111".into(), enabled: true, sync_minutes: 15, kind: SourceKind::Local { file: "x.ics".into() } },
+        ];
         write_private(&t.file(), text::to_toml(&other).as_bytes()).unwrap();
         // the break: in `merge_view` delete the `password.clear()` (memory differs from the base by the password, the file by its list: "calendars" is a clash)
         let out = save_ok(&mut c);
