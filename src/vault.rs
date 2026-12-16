@@ -499,8 +499,8 @@ pub fn encode_note(text: &str, form: Option<NoteForm>) -> io::Result<std::borrow
 //   and written back (`write_file_bytes` for a file that was not there): local calendar files (`calendar/store.rs`), the vault settings (`vault_state.rs`), the formula SVG
 //   after a rename (`follow_formulas`) and in the formula dialog (`formula_builder/open.rs`, no retry), the repeated import (`import/save_again.rs`), `.gitignore` and its
 //   raw editor (`git/ignore.rs`), `.gitattributes` (`git/lfs.rs`), the template sets (`pdf/tex/sets.rs`), the origin record (`dms/origin.rs`), the trash manifest
-//   (`trash.rs`), the board notice (`board/file_notice.rs`) and `known_hosts` (`git/host/hostkey.rs`); the state of a sink (`sinks/writeback.rs`, a conflict copy first); **not yet** (#1433): graph
-//   views (`graph/views.rs`); left on purpose: `import/tagwords.rs` (learned anew, derives nothing from the file), `autostart.rs` (Shale's own entry, written on the
+//   (`trash.rs`), the board notice (`board/file_notice.rs`) and `known_hosts` (`git/host/hostkey.rs`); the state of a sink (`sinks/writeback.rs`, a conflict copy first), its status (read, merged and replaced as one checked step), the details of the setup (only the fields
+//   that were touched) and the graph views (`graph/views.rs`, a conflict copy first, a newer Shale's file never written); left on purpose: `import/tagwords.rs` (learned anew, derives nothing from the file), `autostart.rs` (Shale's own entry, written on the
 //   person's click), the site export, caches and other data of Shale's own;
 // - read with `read_to_string`, so a non-UTF-8 note fails before anything is written (safe): the add-on migrations that read notes as text;
 // - bytes copied as they are, never re-encoded: git merge and conflict copies (`gitsync/cycle.rs`), `addons/migrate_*` (files moved), history restore of a
