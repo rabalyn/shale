@@ -151,6 +151,8 @@ fn marked_text_of_tasks(root: &Path) -> String {
 #[test]
 fn data_026_a_capture_into_a_closed_note_with_a_byte_order_mark_adds_the_text_and_keeps_the_mark_once() {
     let root = test_dir::TestDir::new("capture-mark-closed");
+    // (the window opens `Welcome.md` at its start, so `Tasks.md` stays closed)
+    crate::fsutil::write_atomic(&root.join("Welcome.md"), b"# Welcome\n").unwrap();
     crate::fsutil::write_atomic(&root.join("Tasks.md"), "\u{feff}# Inbox\n- old\n".as_bytes()).unwrap();
     let mut app = app_on(&root);
     let rel = Path::new("Tasks.md");
