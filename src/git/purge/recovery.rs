@@ -408,10 +408,22 @@ pub(super) fn abandon(repo: &Repo, file: &Path, note: &Recovery) -> Result<(), S
     }
 }
 
-/// The sync's part (it holds no tree lock and collects nothing): a local note is brought to one state (all refs moved, which the next run finishes, or all back, which removes the
+/// The sync's part, for a caller that holds **no** lock (the start of a sync, `gitsync::cycle`): it writes in the vault (refs, the index, the marker file), so it takes the lock of the
+/// vault (SYNC-145). **A sync with nothing to recover takes none**: the note is looked for first, a file test, and only when it is there the lock is waited for and the note is read
+/// **again under it** (it may be gone or changed meanwhile); the guard is held until the work, the removal of the note included, is done. True when it rolled back.
+pub fn recover(repo: &Repo, tree: &TreeLock) -> Result<bool, String> {
+    if matches!(read_note(&recovery_file(repo)?)?, Seen::None) {
+        return Ok(false);
+    }
+    let _guard = tree.hold();
+    recover_locked(repo)
+}
+
+/// The sync's part (it collects nothing): a local note is brought to one state (all refs moved, which the next run finishes, or all back, which removes the
 /// note); a synced note is rolled back, or, when its push went through, is only noted as taken in (`took_in`) and left for the next run to finish; a note that is not understood or
-/// waits only for its report is left. True when it rolled back.
-pub fn recover(repo: &Repo) -> Result<bool, String> {
+/// waits only for its report is left. True when it rolled back. **The caller holds the lock of the vault** (`run` and `synced` do, the sync takes it in [`recover`]); the lock is not
+/// re-entrant, so nothing in here takes it again.
+pub(super) fn recover_locked(repo: &Repo) -> Result<bool, String> {
     let file = recovery_file(repo)?;
     let note = match read_note(&file)? {
         Seen::None | Seen::Damaged => return Ok(false),

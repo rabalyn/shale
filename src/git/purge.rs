@@ -42,7 +42,7 @@ pub(crate) use objects::BLOBS_READ;
 #[cfg(test)]
 pub(crate) use recovery::wait_past;
 pub use recovery::{finish_stopped, note_pending, recover, release_note};
-use recovery::{guard_staged, head_old, recovery_file, stands, still_there, write_recovery, Recovery};
+use recovery::{guard_staged, head_old, recover_locked, recovery_file, stands, still_there, write_recovery, Recovery};
 pub use report::{dismiss as dismiss_report, merge_remains, read as read_report, write as write_report, Reason, Remain, Report};
 pub(crate) use search::utf16_views;
 #[cfg(test)]
@@ -1057,7 +1057,7 @@ fn synced(repo: &Repo, opts: &Options, reds: &[Redaction], branch: &str, tip: &s
     let rewritten = match rewrite(repo, reds) {
         Ok(r) => r,
         Err(e) => {
-            return Err(match recover(repo) {
+            return Err(match recover_locked(repo) {
                 Ok(_) => e,
                 Err(u) => format!("{e} (and the refs could not be put back: {u}; the next sync tries again)"),
             });

@@ -169,7 +169,7 @@ fn cycle(git: &Git, vault: &Path, opts: &Options, tree: &TreeLock, report: &mut 
     let mut branch = ensure_idle(git, vault)?;
     let ident = identity(git, vault)?;
     // a purge of the synced history that was interrupted is rolled back first (CHAT-448)
-    purge::recover(&history::Repo { git: git.clone(), vault: vault.to_path_buf(), git_dir: None })?;
+    purge::recover(&history::Repo { git: git.clone(), vault: vault.to_path_buf(), git_dir: None }, tree)?;
     drop(inspect);
 
     // 0. media in LFS: set up, or stop before a media file lands in the history (SYNC-019); a block of an older Shale gets the pictures and PDFs (SYNC-098)

@@ -311,7 +311,7 @@ fn chat_573_a_note_with_nothing_queued_is_finished_and_a_ref_of_the_person_is_le
         commit_with(&r.repo, &format!("{}\nthe person's own commit\n", note_at(&r, "main")), "the person's");
         let theirs = tip(&r, "main");
         // the sync tells the two kinds of note apart: a local note whose refs moved is left for the next run (it collects nothing), and is no rollback
-        assert!(!recover(&r.repo).unwrap(), "own {own}");
+        assert!(!recover(&r.repo, &TreeLock::default()).unwrap(), "own {own}");
         assert!(note_file(&r).exists());
         // the run that nothing is queued for: `finish_stopped` is all it does, and it is a file test when there is no note
         assert!(note_pending(&r.repo));
@@ -328,7 +328,7 @@ fn chat_573_a_note_with_nothing_queued_is_finished_and_a_ref_of_the_person_is_le
         let r = rig("person-early", own);
         history3(&r);
         stopped_run_single(&r, Stop::At(Point::NoteWritten));
-        assert!(recover(&r.repo).unwrap(), "own {own}: rolled back");
+        assert!(recover(&r.repo, &TreeLock::default()).unwrap(), "own {own}: rolled back");
         assert!(!note_file(&r).exists() && temp_refs(&r).is_empty());
         assert!(all(&r).contains(SECRET), "own {own}: nothing was purged");
     }
@@ -640,7 +640,7 @@ fn chat_573_a_version_that_only_the_staging_area_holds_stops_every_path_that_wou
     // the break: in `recovery::finish` pass `stands::NOTHING_MOVED` to `guard_staged`: the branches have moved here and the message would say that nothing was changed
     assert!(e.contains("already been moved") && !e.contains("Nothing was changed"), "{e}");
     assert!(note_file(&r).exists() && staged(&r.repo, NOTE).contains(ONLY_STAGED), "the note stays, the version stays");
-    assert!(recover(&r.repo).is_ok() && staged(&r.repo, NOTE).contains(ONLY_STAGED), "the sync does not reset either");
+    assert!(recover(&r.repo, &TreeLock::default()).is_ok() && staged(&r.repo, NOTE).contains(ONLY_STAGED), "the sync does not reset either");
     g(&r.repo, &["add", "--", NOTE]);
     assert!(finish_stopped(&r.repo, &TreeLock::default()).unwrap().is_empty());
     assert!(!note_file(&r).exists() && !all(&r).contains(SECRET));
@@ -663,10 +663,10 @@ fn chat_573_a_version_that_only_the_staging_area_holds_stops_every_path_that_wou
     run(&repo, &opts, &TreeLock::default(), &[red()], &Consent::Given { tip }).unwrap_err();
     stage_only(&repo, NOTE, ONLY_STAGED);
     // the break: in `purge::recover_synced` leave out `guard_staged` before the refs go back
-    assert!(recover(&repo).unwrap_err().contains(NOTE));
+    assert!(recover(&repo, &TreeLock::default()).unwrap_err().contains(NOTE));
     assert!(staged(&repo, NOTE).contains(ONLY_STAGED));
     g(&repo, &["add", "--", NOTE]);
-    assert!(recover(&repo).unwrap());
+    assert!(recover(&repo, &TreeLock::default()).unwrap());
     // (a device that takes a rewrite in commits everything first (`add -A`) in the sync's own commit step and in `adopt`: `adopt` looks at the staging area too, `guard_staged`)
 }
 
@@ -765,13 +765,13 @@ fn chat_573_a_note_that_cannot_be_read_is_an_error_and_one_that_is_not_understoo
     std::fs::remove_file(&file).unwrap();
     std::fs::create_dir(&file).unwrap();
     assert!(finish_stopped(&r.repo, &TreeLock::default()).is_err());
-    assert!(recover(&r.repo).is_err());
+    assert!(recover(&r.repo, &TreeLock::default()).is_err());
     std::fs::remove_dir(&file).unwrap();
     // one that is not understood: the refs are not touched, the clean-up runs with the lock held, the note goes (the index is made like the files first: with no old tip
     // known, the old index entries could not be told from a version of the person's)
     g(&r.repo, &["add", "-A"]);
     std::fs::write(&file, b"{ not json").unwrap();
-    assert!(!recover(&r.repo).unwrap() && file.exists(), "a sync leaves it");
+    assert!(!recover(&r.repo, &TreeLock::default()).unwrap() && file.exists(), "a sync leaves it");
     // the break: in `recovery::finish_stopped` treat a note that is not understood as an empty synced note (it is then removed and the old objects stay)
     assert!(finish_stopped(&r.repo, &TreeLock::default()).unwrap().is_empty());
     assert!(!file.exists() && !all(&r).contains(SECRET));
@@ -807,4 +807,56 @@ fn chat_573_what_git_still_keeps_after_a_synced_purge_is_said_and_waits_in_the_n
     assert!(note_pending(&repo), "the note waits for the report");
     release_note(&repo).unwrap();
     assert!(!note_pending(&repo));
+}
+
+/// Wait until `done` says so, looking at it without a sleep (a hang guard of a minute, never a measure of speed).
+fn until(what: &str, done: impl Fn() -> bool) {
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while !done() {
+        assert!(std::time::Instant::now() < end, "{what}");
+        std::thread::yield_now();
+    }
+}
+
+// spec: CHAT-573, SYNC-145, #1367
+#[test]
+fn sync_145_the_recovery_of_a_purge_waits_for_the_lock_of_the_vault_and_changes_nothing_before_it_has_it() {
+    // the break: in `recovery::recover` never take the lock (the refs go back while the lock is held by another), or take it after `recover_locked` has begun
+    for own in [false, true] {
+        let r = rig("recover-waits", own);
+        history3(&r);
+        stopped_run_single(&r, Stop::At(Point::NoteWritten));
+        let lock = TreeLock::default();
+        let refs = || g(&r.repo, &["for-each-ref", "--format=%(refname) %(objectname)"]);
+        let (refs_before, note_before) = (refs(), std::fs::read(note_file(&r)).unwrap());
+        let guard = lock.hold();
+        let (repo, held) = (r.repo.clone(), lock.clone());
+        let thread = std::thread::spawn(move || recover(&repo, &held));
+        // the thread found the note, asked for the lock and waits (the lock counts the waits: a state, not a time)
+        until("the recovery asks for the lock", || lock.waits() >= 1);
+        assert!(!thread.is_finished(), "own {own}: it waits");
+        assert_eq!(refs(), refs_before, "own {own}: no ref moved");
+        assert_eq!(std::fs::read(note_file(&r)).unwrap(), note_before, "own {own}: the note is as it was");
+        drop(guard);
+        assert!(thread.join().unwrap().unwrap(), "own {own}: rolled back once it had the lock");
+        assert!(!note_file(&r).exists(), "own {own}");
+        assert!(all(&r).contains(SECRET), "own {own}: nothing was purged");
+        assert!(!lock.is_held(), "own {own}: the guard is let go");
+    }
+}
+
+// spec: CHAT-573, SYNC-145, #1367
+#[test]
+fn sync_145_a_sync_with_nothing_to_recover_does_not_take_the_lock() {
+    // the break: in `recovery::recover` take the lock before the note is looked for (a sync waits for a lock that it does not need)
+    let r = rig("recover-free", false);
+    history3(&r);
+    let lock = TreeLock::default();
+    let guard = lock.hold();
+    let (repo, held) = (r.repo.clone(), lock.clone());
+    let thread = std::thread::spawn(move || recover(&repo, &held));
+    until("it answers without the lock", || thread.is_finished());
+    assert!(!thread.join().unwrap().unwrap(), "no note, nothing rolled back");
+    assert_eq!(lock.waits(), 0, "it never asked for the lock");
+    drop(guard);
 }
