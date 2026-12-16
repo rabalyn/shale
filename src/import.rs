@@ -2142,7 +2142,7 @@ mod tests {
         let d = test_dir::TestDir::new("import-md-mark");
         let file = d.join("Idea.md");
         std::fs::write(&file, "\u{feff}---\ntitle: T\n---\n# Idea\n").unwrap();
-        // the break: in `items_from_paths` leave out the `strip_mark` of the text of a Markdown file: the mark would be above the properties of the new note
+        // the break: in `items_from_paths` take out the `strip_mark` of the text of a Markdown file (the only guard: `markdown_item` keeps the text as it is)
         let (items, notes) = items_from_paths(std::slice::from_ref(&file));
         assert!(notes.is_empty(), "{notes:?}");
         let Source::Markdown { text, .. } = &items[0].source else { panic!("a Markdown item") };

@@ -511,7 +511,7 @@ fn data_026_a_layout_note_that_starts_with_a_byte_order_mark_is_found_by_its_ide
     let mut again = item(1, "Ticket 1");
     again.sections[0].body.text = "Fixed.".into();
     propose.propose(&json!({"account": "Work", "id": "1", "layout": again})).unwrap();
-    // the break: in `layout_note::write::locate` read the note with `fsutil::read_to_string` (the mark hides its front matter): a second note is made
+    // the break: in `layout_note::write::locate` read the note with `fsutil::read_to_string` instead of `read_note_file`: `carries` finds no identity behind the mark, the note is forgotten (the rescan finds it again, `find::read_head` strips the mark, but `locate` rejects it again) and a second note is made
     let (out, _) = frames(&propose, &mut v);
     let [Outcome::Layout { path, change: Change::Changed, .. }] = &out[..] else { panic!("the same note, changed: {out:?}") };
     assert_eq!(path, old);

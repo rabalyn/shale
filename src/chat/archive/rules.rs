@@ -33,7 +33,15 @@ mod tests {
             "---\ntype: chat-archive\nnetwork: matrix\naccount: \"@ada:x\"\nroom-id: \"!r:x\"\ndate: 2026-11-27\n---\n\n# Dev\n\n#### 09:12 · ada:x\n\n*@ada:x*\n\nhello ^m-0000000000000001\n\n*09:13*\n\nThe password is hunter2 ^{id}\n"
         );
         let legacy = format!("---\ntype: chat-archive\naccount: \"@ada:x\"\nroom-id: \"!r:x\"\nmonth: 2026-11\n---\n\n# Dev – 2026-11\n\n**Ada** · 2026-11-20 14:05 · @ada:x ^{id}\n\nThe password is hunter2\n");
-        // the break: in `follow::redacted` call `redacted_bare(text, ...)` at once (no `behind_mark`): the legacy note is not seen by its `month:` and the text stays; in `notes::kind_of` read `text` without `type_value`: the note is no archive note
+        // what fails without which line, traced: the `is_note` assertion fails without `without_mark` in `note_types::type_value` (`kind_of` asks it). The two notes with a front
+        // matter keep their mark even without `behind_mark` (`transcript::parse` keeps the first line in `pre`, `splice_legacy` keeps the text as it is, `front_value` strips the
+        // mark itself), so they show nothing of it. The note saved by hand fails without `behind_mark` in `follow::redacted`: a first line "**Ada** · … ^m-…" behind the mark is
+        // no message start (`legacy_msg` wants `**` at byte 0), so no message is found and the text stays.
+        let by_hand = format!("**Ada** · 2026-11-20 14:05 · @ada:x ^{id}\n\nThe password is hunter2\n");
+        let marked = format!("\u{feff}{by_hand}");
+        let plain = crate::note_rules::redact(&by_hand, "$e:x").expect("a note saved by hand holds the message");
+        assert_eq!(crate::note_rules::redact(&marked, "$e:x"), Some(format!("\u{feff}{plain}")), "the message is found behind the mark and the mark stays");
+        assert!(follow::redact_keeping(&marked, "$e:x").is_some_and(|k| k.starts_with('\u{feff}') && !k.contains("hunter2")));
         for text in [current, legacy] {
             let marked = format!("\u{feff}{text}");
             assert!(crate::note_rules::is_note(&marked) && notes::kind_of(&marked).is_some());

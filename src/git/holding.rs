@@ -174,7 +174,7 @@ mod tests {
     fn data_026_a_young_archive_note_that_starts_with_a_byte_order_mark_and_its_media_file_are_held() {
         let (v, _d) = vault("hold-mark");
         fs::write(v.join(note()), format!("\u{feff}{ARCHIVE}")).unwrap();
-        // the break: in `notes::kind_of` (chat archive) read the type without `type_value`'s `without_mark`: the marked note is committed and synced
+        // the break: in `note_types::type_value` take out `crate::vault::without_mark`: `chat::archive::notes::kind_of` then finds no type behind the mark, `is_note` is false and the marked note is committed and synced (the only guard on this path)
         let held = held(&v, &holding(24, Duration::ZERO));
         assert_eq!(held, vec![PathBuf::from("z_media/2026/11/a.png"), note()]);
     }

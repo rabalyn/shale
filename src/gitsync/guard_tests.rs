@@ -389,7 +389,7 @@ fn data_026_a_marked_mail_and_a_marked_saved_chat_are_held_back_and_a_marked_com
     write(&v, "Chat/ada.test/Dev/2026-11/Dev 2026-11-27.md", "\u{feff}---\ntype: chat-archive\n---\nprivate\n");
     write(&v, "Plain.md", "\u{feff}---\ntype: note\n---\nHello\n");
     let o = Options { private_folders: vec!["addons".into()], ..env.opts("test") };
-    // the break: in `note_types::type_value` leave out its `without_mark`: both notes pass the guard
+    // the break: in `note_types::type_value` take out `crate::vault::without_mark`: `private_type` and `chat_type` see no type in the raw bytes and both notes pass (the fallback scan of `ScanFile::text` skips `ImportedNote`, so nothing else stops them)
     let r = sync_with(&env, &v, &o);
     let mut why: Vec<(String, guard::Why)> = r.blocked.iter().map(|f| (f.path.clone(), f.why.clone())).collect();
     why.sort_by(|a, b| a.0.cmp(&b.0));

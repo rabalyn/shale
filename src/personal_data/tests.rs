@@ -277,7 +277,7 @@ fn site_100_a_contact_list_that_was_cut_at_its_limit_is_a_finding_and_a_scan_tha
 #[test]
 fn data_026_a_note_with_a_byte_order_mark_is_found_as_a_contact_and_an_imported_note_and_its_stamp_is_of_the_text_without_it() {
     let (plain, marked) = ("---\ntype: person\nname: Ada Example\n---\nNo more here.\n", "\u{feff}---\ntype: person\nname: Ada Example\n---\nNo more here.\n");
-    // the break: in `ScanFile::text` leave out `strip_mark`: the front matter is not seen behind the mark
+    // the break: in `ScanFile::text` take out `strip_mark`: `contact` reads the front matter of that text itself, so the `Contact` finding and the stamp check fail (`ImportedNote` alone would survive, `type_value` strips the mark too)
     let found = scan_files(&[ScanFile::text("People/Ada.md", marked.into())], &["People".to_string()]);
     assert_eq!(kinds(&found), [("People/Ada.md", Kind::ImportedNote), ("People/Ada.md", Kind::Contact)]);
     assert_eq!(ScanFile::text("A.md", marked.into()).stamp, ScanFile::text("A.md", plain.into()).stamp, "one text, one stamp");

@@ -717,7 +717,20 @@ pub(crate) mod tests {
         let t = note(&msgs);
         let marked = format!("\u{feff}{t}");
         let list = vec![value("secret below two")];
-        // the break: in `redact_history` call `redact_history_bare` at once (no `behind_mark`), or in `block_values` drop the `without_mark`: the mark would be cut with the line or the values differ
+        // traced: a version with a front matter keeps working behind the mark without `behind_mark` (the first line is no part header, `parse` ignores it), so the asserts on `t`
+        // below are no proof of any line. A version that is cut so that the HEADER of the first message is byte 0 is one: behind the mark the heading is no group heading, the first
+        // message is not parsed, `blocks_below` finds no `held` blocks and `redact_history` says None, and `block_values` finds none. Without `behind_mark` in `redact_history`
+        // the `cut` asserts fail; without `without_mark` in `block_values` the `block_values` assert fails. `history_unclear`'s own `without_mark` is a guard that no test can show:
+        // its `redact_history` strips by itself and its `line_is_readable`, `contains` and `still_holds_blocks` give the same answer with or without the mark.
+        let mut first = three();
+        first[0].blocks = vec!["secret below one".into()];
+        let full = note(&first);
+        let cut = &full[full.find("#### ").expect("a heading")..];
+        let (list_one, marked_cut) = (vec![value("secret below one")], format!("\u{feff}{cut}"));
+        let plain_cut = redact_history(cut, &first[0].anchor, &list_one).expect("a version that starts at its first message loses the block");
+        assert!(!plain_cut.contains("secret below one"));
+        assert_eq!(redact_history(&marked_cut, &first[0].anchor, &list_one), Some(format!("\u{feff}{plain_cut}")));
+        assert_eq!(block_values(&marked_cut, &first[0].anchor), vec![value("secret below one")]);
         let plain = redact_history(&t, &msgs[1].anchor, &list).unwrap();
         assert_eq!(redact_history(&marked, &msgs[1].anchor, &list), Some(format!("\u{feff}{plain}")));
         assert_eq!(crate::note_rules::redact_blocks(&marked, &msgs[1].anchor, &list), Some(format!("\u{feff}{plain}")));
