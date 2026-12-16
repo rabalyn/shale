@@ -7,7 +7,7 @@ use super::ShaleApp;
 use crate::busy::{self, Cancel, Key};
 use crate::git::purge::earlier::{self, Asked, Asking, Candidates, Expect, Found};
 use crate::git::purge::earlier_state::{self, Phase, State, When};
-use crate::git::purge::{self, earlier_disk, earlier_words, Consent, Outcome};
+use crate::git::purge::{self, earlier_disk, earlier_words, Consent, Outcome, Remain};
 use crate::git::{history, Git, Options, TreeLock};
 use crate::gitsync;
 use eframe::egui;
@@ -112,6 +112,8 @@ fn clean_job(data: &Data, tree: &TreeLock, asked: Asked, confirmed: bool, cancel
             Err("the messages that were shown could not be cleaned on their own: the set that the other marks leave is not the one that was asked about; nothing was changed".into())
         }
         Asking::Ran(out) => {
+            // the remains that the full look found for the marks that were not run (they were named in the question) are said too, once (`merge_remains` keeps the larger count)
+            let out = with_remains(out, &full.remains);
             // what was left is in the lasting report before the note that held it goes (CHAT-571)
             if settled(&out) {
                 if let Outcome::Left { paths, remains, .. } = &out {
@@ -122,6 +124,25 @@ fn clean_job(data: &Data, tree: &TreeLock, asked: Asked, confirmed: bool, cancel
             }
             Ok(Step::Cleaned(out))
         }
+    }
+}
+
+/// `out` with `more` merged into its remains; a run that ended as plain `Clean`, `Unclear` or `Purged` becomes `Left` with them. Other outcomes (a question, a stop) are not changed.
+fn with_remains(out: Outcome, more: &[Remain]) -> Outcome {
+    if more.is_empty() {
+        return out;
+    }
+    match out {
+        Outcome::Left { paths, mut remains, rest } => {
+            purge::merge_remains(&mut remains, more);
+            Outcome::Left { paths, remains, rest }
+        }
+        rest @ (Outcome::Clean | Outcome::Unclear(_) | Outcome::Purged { .. }) => {
+            let mut remains = vec![];
+            purge::merge_remains(&mut remains, more);
+            Outcome::Left { paths: vec![], remains, rest: Box::new(rest) }
+        }
+        other => other,
     }
 }
 
@@ -689,10 +710,39 @@ mod tests {
         let spans = queue.drain();
         assert!(found.something());
         assert!(spans.iter().all(|(name, phase)| quiet(name) && quiet(phase)) && spans.iter().all(|(name, _)| !name.contains("earlier")), "the search writes no span of its own: {spans:?}");
+        // the job cannot end before it holds the tree lock (the run takes it to move the refs, a run that finds nothing to do never gets here); while the test holds it the job waits
+        let lock = s.app.sync.tree.clone();
+        let held = lock.hold();
         s.app.earlier_clean(found, false);
         let kinds = s.app.busy.kinds();
         assert!(kinds.iter().any(|k| k.1 == "history-earlier") && kinds.iter().all(|k| quiet(&k.1)), "{kinds:?}");
+        drop(held);
         wait(&mut s);
         assert!(s.app.toasts.iter().all(|(t, _)| quiet(t)));
+    }
+
+    // spec: CHAT-576, CHAT-571
+    #[test]
+    fn chat_576_the_remains_of_a_mark_that_was_not_shown_are_in_the_result_and_the_report_once() {
+        // the break: in `clean_job` leave out `with_remains` (the remains of the other marks are gone after the yes), or in `merge_remains` add the versions of the two looks
+        let mut s = scene("earlier-remains");
+        let id2 = crate::chat::archive::render::anchor("$second:x");
+        // a second mark whose only version is a note with a check line that cannot be read: counted, never changed
+        let newer = format!("{}\n<!-- shale: check 2 other x=1 -->\n", note("alive").replace(&id(), &id2));
+        std::fs::write(s.root.join("Chat/Newer.md"), newer).unwrap();
+        history::snapshot(&s.repo, &s.app.sync_options(), &Request::new(Reason::Save, vec![PathBuf::from("Chat/Newer.md")]), &s.app.sync.tree, Duration::from_secs(5)).unwrap();
+        std::fs::write(s.root.join(NOTE), format!("{}\n*09:15*\n\n*Message deleted* ^{id2}\n", note("*Message deleted*"))).unwrap();
+        let found = look_job(&s.app.sync.git, &s.root, &s.app.usage.places.history, &Cancel::default()).unwrap();
+        assert_eq!(found.messages.len(), 1, "{found:?}");
+        let unclear = Remain { note: "Chat/Newer.md".into(), versions: 1, reason: purge::Reason::Unclear };
+        assert!(found.remains.contains(&unclear), "{:?}", found.remains);
+        let data = s.app.history_job_data().unwrap();
+        let tree = s.app.sync.tree.clone();
+        let Ok(Step::Cleaned(out)) = clean_job(&data, &tree, found.asked.clone(), false, &Cancel::default()) else { panic!("cleaned") };
+        let Outcome::Left { remains, rest, .. } = out else { panic!("left: {out:?}") };
+        assert!(matches!(*rest, Outcome::Purged { .. }));
+        assert_eq!(remains.iter().filter(|r| r.note == "Chat/Newer.md").collect::<Vec<_>>(), vec![&unclear], "named once, with the number of versions of one look");
+        let report = purge::read_report(&purge::store_dir(&s.root).unwrap()).expect("the report");
+        assert_eq!(report.remains.iter().filter(|r| r.note == "Chat/Newer.md").collect::<Vec<_>>(), vec![&unclear]);
     }
 }
