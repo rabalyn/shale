@@ -114,14 +114,35 @@ fn after_create(root: &Path, _folder: &Path, file: &Path) -> io::Result<()> {
     if !homes.iter().any(|(_, home)| rel.starts_with(home)) {
         return Ok(());
     }
-    let text = fsutil::read_to_string(file)?;
-    let new = with_properties(rel, &text, &homes);
-    if new != text {
+    mark_note(root, rel, file, &homes)
+}
+
+/// Give the new note `rel` (at `file`) the properties of the homes that hold it. The note is replaced only if it still holds the bytes that were read (`vault::replace_file_bytes`,
+/// #1432): the hook runs after the file was made and before the caller has it, but another program may save it in that moment. Then its version stays, the note is read
+/// again and the properties are set on the **new** text, at most `NOTE_TRIES` times in all, then it is an error. A note that is gone is left gone (nothing is made). An error
+/// of the hook is logged and never removes the new note (`note_create::run_hooks`).
+fn mark_note(root: &Path, rel: &Path, file: &Path, homes: &[(String, PathBuf)]) -> io::Result<()> {
+    for _ in 0..crate::vault::NOTE_TRIES {
+        let bytes = match fsutil::read(file) {
+            Ok(b) => b,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(e) => return Err(e),
+        };
+        let text = String::from_utf8(bytes.clone()).map_err(|_| io::Error::new(io::ErrorKind::InvalidData, format!("{}: not valid UTF-8 text", file.display())))?;
+        let new = with_properties(rel, &text, homes);
+        if new == text {
+            return Ok(());
+        }
         // the properties of a sink are a rewrite by the host, no edit of the front matter of an import or an add-on's note (OWN-013)
         let new = crate::note_rules::rewritten(&text, &new);
-        fsutil::write_atomic_in(root, file, new.as_bytes())?;
+        match crate::vault::replace_file_bytes(root, rel, &bytes, new.as_bytes()) {
+            Ok(crate::vault::BytesWrite::Written) => return Ok(()),
+            Ok(crate::vault::BytesWrite::Changed { .. }) => {}
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(e) => return Err(e),
+        }
     }
-    Ok(())
+    Err(io::Error::other(format!("{} was changed by another program again and again; its properties were not set", file.display())))
 }
 
 /// The list of known sinks is one for the whole process: the tests that set it take turns.
