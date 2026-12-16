@@ -363,6 +363,24 @@ fn chat_528_the_file_goes_through_the_send_queue_after_the_text_and_one_failing_
     assert!(h.st.messages.iter().any(|m| m.contains("A.txt was not sent: The file is 60 MB, and the server takes 50 MB at most.")), "{:?}", h.st.messages);
 }
 
+// spec: CHAT-509, CHAT-528
+#[test]
+fn chat_509_a_file_that_was_handed_over_is_waited_for_with_its_account_only() {
+    let (mut h, s) = attaching("chat-509-file-count", Encryption::Encrypted, &[("A.txt", b"alpha")], "[[A.txt]]");
+    h.click("composer-send");
+    dialog_ready(&mut h, "A.txt");
+    h.click("file-confirm");
+    h.settle("the file", |_| sent_files(&s).len() == 1);
+    // everything that was handed over (the text, when there is one, and the file) is waited for, at this account
+    assert_eq!(h.st.in_flight(), writes(&s).len());
+    assert!(h.st.in_flight() >= 1);
+    let id = h.entries[0].id.clone();
+    assert_eq!(h.st.account(&id).map(|a| a.in_flight), Some(h.st.in_flight()));
+    // (count the file in no account, or in the state again: the account is gone and its confirmation can never come)
+    h.st.sync_accounts(&[]);
+    assert_eq!(h.st.in_flight(), 0, "an account that is gone takes its part away");
+}
+
 /// The local echo of a file that is uploading, as the source delivers it.
 fn echo_of_file(name: &str, percent: u8) -> TimelineItem {
     let TimelineItem::Event(base) = super::super::timeline::text_event("txn-1", 70, name) else { unreachable!("an event") };
