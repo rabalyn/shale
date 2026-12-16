@@ -18,13 +18,42 @@ const MAX_DESCRIPTION_CHARS: usize = 1500;
 const MAX_DESCRIPTION_TEXTS: usize = 60;
 
 impl DiagramTab {
-    /// Asks for the page `id`; a page that is on its way is cancelled.
-    pub(super) fn request_page(&mut self, id: String, why: Why) {
-        let Some(session) = &self.session else { return };
+    /// A request that is on its way is cancelled; the page a reload or a gone picture was getting is then old (EXT-381).
+    fn drop_want(&mut self) {
         if let Some(old) = self.want.take() {
             old.reply.cancel();
+            if old.why != Why::Switch {
+                self.mark_stale(&old.id);
+            }
         }
-        self.target = Some(id.clone());
+    }
+
+    pub(super) fn mark_stale(&mut self, id: &str) {
+        if let Some((_, shown)) = self.cache.iter_mut().find(|(k, _)| k == id) {
+            shown.stale = true;
+        }
+    }
+
+    /// The page shown is about to be left: its pictures (and so its textures) go, and it is asked for again when it is shown again (EXT-380, EXT-381).
+    fn hide_current_pictures(&mut self) {
+        if let Some(shown) = self.shown_mut() {
+            if shown.pictures.release() {
+                shown.stale = true;
+            }
+        }
+    }
+
+    /// Asks for the page `id`; a request that is on its way is cancelled. Only the person's choice (`Why::Switch`) is the page the tab goes to: a reload or a gone picture never moves
+    /// a person who chose another page meanwhile.
+    pub(super) fn request_page(&mut self, id: String, why: Why) {
+        if self.session.is_none() {
+            return;
+        }
+        self.drop_want();
+        let Some(session) = &self.session else { return };
+        if why == Why::Switch {
+            self.target = Some(id.clone());
+        }
         self.want = Some(Want { reply: session.page(&id), id, why });
     }
 
@@ -36,12 +65,15 @@ impl DiagramTab {
             Ok(page) => self.page_arrived(want.id, page, want.why),
             Err(DiagramError::Cancelled) => {}
             Err(e) => {
+                self.mark_stale(&want.id);
                 if want.why == Why::Gone {
                     if let Some((_, shown)) = self.cache.iter_mut().find(|(k, _)| *k == want.id) {
                         shown.regot = true;
                     }
                 }
-                self.target = None;
+                if want.why == Why::Switch {
+                    self.target = None;
+                }
                 if self.current.is_none() {
                     self.stage = super::tab::Stage::Error(e.to_string());
                 } else {
@@ -51,19 +83,27 @@ impl DiagramTab {
         }
     }
 
-    /// A page was read: its index is made once, the person's choice of layers is applied, its pictures are asked for, and it becomes the page shown.
+    /// A page was read: its index is made once, the person's choice of layers is applied, its pictures are asked for, and it becomes the page shown. A page that a reload or a gone
+    /// picture asked for, and that is not the page shown any more, is dropped (its old copy stays, marked old).
     fn page_arrived(&mut self, id: String, mut page: DisplayPage, why: Why) {
+        if why != Why::Switch && self.current.as_deref() != Some(id.as_str()) {
+            self.mark_stale(&id);
+            return;
+        }
         for layer in &mut page.layers {
             if let Some(visible) = self.layer_choice.get(&(id.clone(), layer.id.clone())) {
                 layer.visible = *visible;
             }
+        }
+        if self.current.as_deref() != Some(id.as_str()) {
+            self.hide_current_pictures();
         }
         let Some(session) = &self.session else { return };
         let at = self.cache.iter().position(|(k, _)| *k == id);
         let old = at.map(|i| self.cache.remove(i).1);
         let pictures = Pictures::start(&page, session, old.map(|o| o.pictures));
         let index = PageIndex::new(&page);
-        self.cache.push((id.clone(), Shown { page, index, pictures, regot: why == Why::Gone }));
+        self.cache.push((id.clone(), Shown { page, index, pictures, regot: why == Why::Gone, stale: false }));
         if why == Why::Switch {
             self.fit_due = true;
         }
@@ -85,37 +125,46 @@ impl DiagramTab {
         }
     }
 
-    /// The pictures of every kept page: bytes become decode jobs and textures; a picture that is gone makes the page be asked for again once (EXT-380).
+    /// The pictures of the page shown: bytes become decode jobs and textures; a picture that is gone makes the page be asked for again once (EXT-380). A page that is not shown holds
+    /// no pictures, so none of them can take the page shown away.
     pub(super) fn poll_pictures(&mut self, ctx: &Context) {
-        for (_, shown) in &mut self.cache {
-            shown.pictures.poll(ctx);
-        }
-        let gone: Vec<(String, bool)> = self.cache.iter().filter(|(_, s)| s.pictures.has_gone()).map(|(k, s)| (k.clone(), s.regot)).collect();
-        for (id, regot) in gone {
-            if !regot {
-                if self.want.is_none() {
-                    self.request_page(id, Why::Gone);
-                }
-            } else if let Some((_, shown)) = self.cache.iter_mut().find(|(k, _)| *k == id) {
-                self.notes.picture_gone |= shown.pictures.give_up();
+        let Some(shown) = self.shown_mut() else { return };
+        shown.pictures.poll(ctx);
+        let (gone, regot) = (shown.pictures.has_gone(), shown.regot);
+        let Some(id) = self.current.clone().filter(|_| gone) else { return };
+        if !regot {
+            if self.want.is_none() {
+                self.request_page(id, Why::Gone);
             }
+        } else {
+            let gave_up = self.shown_mut().is_some_and(|s| s.pictures.give_up());
+            self.notes.picture_gone |= gave_up;
         }
     }
 
-    /// Shows the page `id`: a page that was read is shown at once, another is asked for.
+    /// Shows the page `id`: a page that was read is shown at once (and asked for again when it may be old), another is asked for. The page shown while its reload is on its way stays.
     pub(super) fn goto(&mut self, id: &str) {
         if self.current.as_deref() == Some(id) && self.target.is_none() {
+            let getting_it = self.want.as_ref().is_some_and(|w| w.id == id);
+            if !getting_it && self.shown().is_some_and(|s| s.stale) {
+                self.request_page(id.to_string(), Why::Reload);
+            }
             return;
         }
         if let Some(at) = self.cache.iter().position(|(k, _)| k == id) {
-            if let Some(old) = self.want.take() {
-                old.reply.cancel();
+            self.drop_want();
+            if self.current.as_deref() != Some(id) {
+                self.hide_current_pictures();
             }
             let kept = self.cache.remove(at);
+            let stale = kept.1.stale;
             self.cache.push(kept);
             self.current = Some(id.to_string());
             self.target = None;
             self.fit_due = true;
+            if stale {
+                self.request_page(id.to_string(), Why::Reload);
+            }
         } else if self.opened.as_ref().is_some_and(|o| o.pages.iter().any(|p| p.id == id)) {
             self.request_page(id.to_string(), Why::Switch);
         }

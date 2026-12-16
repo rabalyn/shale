@@ -64,6 +64,8 @@ pub(crate) enum PageOut {
     /// A page of one item with the picture `pic.png` (these bytes). The helper writes the file only for the requests of the page whose number (1 for the first) is from `from` to `until`: any other
     /// request leaves it out, which the host sees as a picture that is gone (`DiagramError::Gone`).
     Picture { png: Vec<u8>, from: usize, until: usize },
+    /// Like `Picture` with `from: 1`, but only the first request of the page writes the real picture: the later ones write bytes of the same size that are no picture (a file that changed).
+    PictureThenGarbage { png: Vec<u8> },
 }
 
 /// What a call does instead of being answered.
@@ -316,6 +318,13 @@ fn on_page(peer: &mut Peer, r: &Request, script: &Script, seen: &Seen, open: &Op
             DiagramPageFile { file: "page.json".into(), bytes: bytes.len() as u64 }
         }
         PageOut::Declared(n) => DiagramPageFile { file: "page.json".into(), bytes: *n },
+        PageOut::PictureThenGarbage { png } => {
+            let bytes = page_with_picture(&p.page, png.len() as u64);
+            write("page.json", &bytes);
+            let asked = seen.pages.lock().unwrap().iter().filter(|(_, page)| *page == p.page).count();
+            write("pic.png", &if asked == 1 { png.clone() } else { vec![b'x'; png.len()] });
+            DiagramPageFile { file: "page.json".into(), bytes: bytes.len() as u64 }
+        }
         PageOut::Picture { png, from, until } => {
             let bytes = page_with_picture(&p.page, png.len() as u64);
             write("page.json", &bytes);

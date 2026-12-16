@@ -16,6 +16,9 @@ use std::collections::HashSet;
 /// Up to this many pages are shown as tabs, more as a menu.
 const MAX_PAGE_TABS: usize = 6;
 
+/// The most height of a menu of the toolbar before it scrolls.
+const MENU_HEIGHT: f32 = 320.0;
+
 /// The longest name of a page or layer in the toolbar, in characters.
 const MAX_NAME_CHARS: usize = 32;
 
@@ -164,7 +167,7 @@ impl DiagramTab {
         } else {
             let shown = opened.pages.iter().find(|p| Some(&p.id) == active).map_or_else(|| tr("diagram-page"), |p| short(&p.name));
             ui.menu_button(shown, |ui| {
-                egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
+                egui::ScrollArea::vertical().max_height(MENU_HEIGHT).show(ui, |ui| {
                     for p in &opened.pages {
                         if ui.selectable_label(active == Some(&p.id), short(&p.name)).clicked() {
                             pick = Some(p.id.clone());
@@ -205,12 +208,14 @@ impl DiagramTab {
         }
         let mut set: Option<(String, bool)> = None;
         ui.menu_button(tr("diagram-layers"), |ui| {
-            for (id, name, visible) in &layers {
-                let mut on = *visible;
-                if ui.checkbox(&mut on, short(name)).changed() {
-                    set = Some((id.clone(), on));
+            egui::ScrollArea::vertical().max_height(MENU_HEIGHT).show(ui, |ui| {
+                for (id, name, visible) in &layers {
+                    let mut on = *visible;
+                    if ui.checkbox(&mut on, short(name)).changed() {
+                        set = Some((id.clone(), on));
+                    }
                 }
-            }
+            });
         })
         .response
         .on_hover_text(tr("diagram-layers-tip"));
@@ -225,9 +230,11 @@ impl DiagramTab {
         let count = opened.notes.len().to_string();
         ui.menu_button(tr_args("diagram-notes", &[("count", count.as_str())]), |ui| {
             ui.set_max_width(360.0);
-            for note in &opened.notes {
-                ui.label(note.chars().take(MAX_NOTE_CHARS).collect::<String>());
-            }
+            egui::ScrollArea::vertical().max_height(MENU_HEIGHT).show(ui, |ui| {
+                for note in &opened.notes {
+                    ui.label(note.chars().take(MAX_NOTE_CHARS).collect::<String>());
+                }
+            });
         });
     }
 
@@ -259,13 +266,16 @@ impl DiagramTab {
         paint_page(&painter, &PageView { page: &shown.page, index: &shown.index, view, look: &Look::from_palette(&pal), hidden_layers: &none, pictures: &state });
         let hit = resp.hover_pos().and_then(|pos| hit_test(&shown.page, &shown.index, view.to_world(pos), view.zoom, &none));
         let (link, tip) = hit.map_or((None, None), |h| (h.link().map(str::to_owned), h.tooltip().map(str::to_owned)));
-        ui.ctx().set_cursor_icon(if resp.dragged() {
-            egui::CursorIcon::Grabbing
-        } else if link.is_some() {
-            egui::CursorIcon::PointingHand
-        } else {
-            egui::CursorIcon::Grab
-        });
+        // (only over the canvas: the cursor of the rest of the window is not ours)
+        if resp.hovered() || resp.dragged() {
+            ui.ctx().set_cursor_icon(if resp.dragged() {
+                egui::CursorIcon::Grabbing
+            } else if link.is_some() {
+                egui::CursorIcon::PointingHand
+            } else {
+                egui::CursorIcon::Grab
+            });
+        }
         if link.is_some() || tip.is_some() {
             resp.clone().on_hover_ui_at_pointer(|ui| {
                 if let Some(tip) = &tip {

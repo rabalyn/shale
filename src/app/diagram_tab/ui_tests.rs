@@ -84,7 +84,7 @@ impl W {
     }
 }
 
-const FILES: &[(&str, &[u8])] = &[("Plan.boxes", b"x"), ("Pic.boxes.png", b"x"), ("Photo.png", b"x"), ("Note.boxes.md", b"# note\n"), ("Other.boxes.bak", b"x")];
+const FILES: &[(&str, &[u8])] = &[("Plan.boxes", b"x"), ("Pic.boxes.png", b"x"), ("Photo.png", b"x"), ("Note.boxes.md", b"# note\n"), ("Other.boxes.bak", b"x"), ("Odd.xyz", b"x")];
 
 // spec: EXT-378
 #[test]
@@ -204,4 +204,38 @@ fn ext_384_a_restored_tab_that_is_not_shown_starts_no_helper_and_is_saved_again_
     // the other tab is shown: its session starts then
     w.app.open(Path::new("Plan.boxes"), false);
     w.until("the second diagram is open", |w| w.opens() == 2);
+}
+
+// spec: EXT-378
+#[test]
+fn ext_378_a_restored_diagram_tab_whose_add_on_is_gone_starts_no_program_and_says_that_no_add_on_opens_it() {
+    let mut w = world("diagram-ui-restore-none", FILES, false, Script::default());
+    let before = w.app.tabbar.tabs.len();
+    let saved = crate::vault_state::SavedPane { tabs: vec![crate::vault_state::SavedTab { file: Some("Odd.xyz".to_string()), ..Default::default() }], active: 0, ..Default::default() };
+    w.app.restore_pane_tabs(&saved, 0);
+    assert_eq!(w.app.tabbar.tabs.len(), before + 1, "the tab came back");
+    assert_eq!(w.view(), View::Diagram("Odd.xyz".into()), "as a diagram tab, not as a call of the system's program");
+    w.hl.frames(&mut w.app, 3);
+    assert!(w.says(&tr("diagram-no-addon")));
+    assert_eq!(w.seen.made.load(Ordering::SeqCst), 0);
+    // a closed tab comes back the same way, and so does a tab opened in a split
+    w.app.open_in_split_right(View::Diagram("Odd.xyz".into()));
+    assert_eq!(w.view(), View::Diagram("Odd.xyz".into()));
+}
+
+// spec: EXT-379
+#[test]
+fn ext_379_with_two_panes_only_the_focused_one_reads_the_keys() {
+    let mut w = world("diagram-ui-panes", FILES, true, Script::default());
+    w.app.open(Path::new("Plan.boxes"), true);
+    w.app.open_in_split_right(View::Diagram("Pic.boxes.png".into()));
+    w.until("both diagrams are open", |w| w.opens() == 2 && w.app.diagram_tabs.tabs.values().all(|t| t.shown().is_some_and(|s| !s.pictures.waiting())));
+    w.hl.frames(&mut w.app, 3);
+    let zoom = |w: &W, name: &str| w.app.diagram_tabs.tabs[Path::new(name)].camera.zoom;
+    let (plan, pic) = (zoom(&w, "Plan.boxes"), zoom(&w, "Pic.boxes.png"));
+    let plus = eframe::egui::Event::Key { key: eframe::egui::Key::Plus, physical_key: None, pressed: true, repeat: false, modifiers: eframe::egui::Modifiers::NONE };
+    w.hl.frame(&mut w.app, vec![plus]);
+    w.hl.frames(&mut w.app, 2);
+    assert_eq!(zoom(&w, "Plan.boxes"), plan, "the diagram of the pane that is not focused did not zoom");
+    assert!(zoom(&w, "Pic.boxes.png") > pic, "the diagram of the focused pane did");
 }

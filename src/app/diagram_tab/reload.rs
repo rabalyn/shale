@@ -89,6 +89,9 @@ impl DiagramTab {
         self.notes.picture_gone = false;
         self.notes.page_error = None;
         self.cache.retain(|(k, _)| Some(k) == keep.as_ref());
+        for (_, shown) in &mut self.cache {
+            shown.stale = true;
+        }
         match page {
             Some(id) => {
                 let why = if keep.is_some() { Why::Reload } else { Why::Switch };

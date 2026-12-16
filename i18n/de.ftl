@@ -806,3 +806,7 @@ diagram-canvas-name = Diagramm { $name }
 diagram-page-missing = Dieser Link führt zu einer Seite, die nicht im Diagramm ist.
 diagram-link-refused = Dieser Link wird nicht geöffnet: { $why }
 diagram-file-size = Die Datei ist { $bytes } Bytes groß.
+diagram-link-bad = Der Link ist leer, zu lang oder enthält Steuerzeichen.
+diagram-link-page-id = Der Link auf eine Seite hat keine brauchbare Seiten-ID.
+diagram-link-address = Nur einfache Web- und Mail-Adressen werden geöffnet, und das ist keine.
+diagram-link-scope = Nur eine Notiz oder Datei im Tresor, eine Web- oder Mail-Adresse oder eine Seite dieses Diagramms wird geöffnet.

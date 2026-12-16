@@ -1942,6 +1942,9 @@ impl ShaleApp {
                 // a canvas tab comes back as it was left: read-only, without the question
                 if crate::drawing::canvas::is_canvas_path(&rel) {
                     self.open_canvas_read_only(&rel, new_tab);
+                } else if self.vault.as_ref().and_then(|v| v.file(&rel)).is_some_and(|f| f.kind == FileKind::Other) {
+                    // (only a diagram tab is saved with a file of this kind: it comes back as one, and never starts a program, EXT-378)
+                    self.reopen_diagram(&rel, new_tab);
                 } else {
                     self.open(&rel, new_tab);
                 }

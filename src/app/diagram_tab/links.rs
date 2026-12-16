@@ -1,7 +1,9 @@
-//! What a click on a link of a diagram does (EXT-361, EXT-379). The text of a link is the add-on's and so untrusted: it is sorted into four kinds and nothing else, and a
+//! What a click on a link of a diagram does (EXT-361, EXT-383). The text of a link is the add-on's and so untrusted: it is sorted into four kinds and nothing else, and a
 //! kind that is not understood is refused with a reason that the person reads. A web or mail address goes to Shale's own opener, which checks it again (`opener::check_url`,
 //! SEC-036, the same rules as a link in a note); a name or path of the vault goes to the link opener of the note, never as a path of the file system, so the add-on cannot name a file
 //! outside the vault (no absolute path, no drive, no `..`, no backslash); `data:page/id,<id>` is another page of the same diagram.
+
+use crate::i18n::tr;
 
 /// The longest link that is looked at, in characters.
 const MAX_LINK_CHARS: usize = 2048;
@@ -18,7 +20,7 @@ pub(super) enum Link {
     Url(String),
     /// A note or file of the vault by name or relative path, with a heading when the link has one.
     Note { target: String, heading: Option<String> },
-    /// Not opened; the reason, in words.
+    /// Not opened; the reason, in the words of the window's language.
     Refused(String),
 }
 
@@ -43,16 +45,17 @@ fn vault_path_ok(target: &str) -> bool {
 pub(super) fn classify(link: &str) -> Link {
     let text = link.trim();
     if text.is_empty() || text.chars().count() > MAX_LINK_CHARS || text.chars().any(char::is_control) {
-        return Link::Refused("the link is empty, too long or has control characters".to_string());
+        return Link::Refused(tr("diagram-link-bad"));
     }
     if let Some(id) = page_id(text) {
         let plain = !id.is_empty() && id.chars().count() <= MAX_PAGE_ID_CHARS;
-        return if plain { Link::Page(id.to_string()) } else { Link::Refused("the page link has no usable page id".to_string()) };
+        return if plain { Link::Page(id.to_string()) } else { Link::Refused(tr("diagram-link-page-id")) };
     }
     if has_scheme(text) || text.to_ascii_lowercase().starts_with("www.") {
+        // (the opener's own words are English: the sentence here is the window's)
         return match crate::opener::check_url(text) {
             Ok(url) => Link::Url(url),
-            Err(why) => Link::Refused(why),
+            Err(_) => Link::Refused(tr("diagram-link-address")),
         };
     }
     let (target, heading) = match text.split_once('#') {
@@ -62,6 +65,6 @@ pub(super) fn classify(link: &str) -> Link {
     if vault_path_ok(target) {
         Link::Note { target: target.to_string(), heading }
     } else {
-        Link::Refused("only a note or file inside the vault, a web or mail address, or a page of this diagram is opened".to_string())
+        Link::Refused(tr("diagram-link-scope"))
     }
 }

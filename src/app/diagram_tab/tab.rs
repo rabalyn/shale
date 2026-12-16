@@ -1,4 +1,4 @@
-//! The state of one open diagram tab (EXT-378 to EXT-389): which stage it is in (looking at the file, opening, open, error, no add-on), the session of the helper, the pages that were
+//! The state of one open diagram tab (EXT-378 to EXT-387): which stage it is in (looking at the file, opening, open, error, no add-on), the session of the helper, the pages that were
 //! read (a few, bounded), the camera and the choices of the person (the layers shown), and what the tab says besides. **It writes nothing**: the file of the vault is only read (by the
 //! worker of the add-on, and its fingerprint by a job), never written, moved or removed. A [`DiagramTab::tick`] each frame takes in what the replies and jobs brought; it never waits.
 //! The pages, the reload and the painting are in the files next to this one.
@@ -51,6 +51,8 @@ pub(super) struct Shown {
     pub pictures: Pictures,
     /// The page was asked for again once because a picture was gone (EXT-380).
     pub regot: bool,
+    /// What it shows may be old (the file was opened again, its request was cancelled, its pictures were let go): showing it asks for it again (EXT-381).
+    pub stale: bool,
 }
 
 /// Why a page is asked for.

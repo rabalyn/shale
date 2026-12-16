@@ -4,7 +4,8 @@
 //!
 //! **Gone.** A picture that the helper no longer has (it was started again, or the diagram was opened again, which empties the session's output folder) answers
 //! [`DiagramError::Gone`]: the slot says so ([`Polled::gone`]) and the tab asks for the page again **once**; [`Pictures::start`] then asks for the pictures again and keeps what was
-//! on screen until the new picture is there. A second `Gone` is [`Pictures::give_up`]: the old picture stays when there is one, else the file is `Failed`, and the tab says so.
+//! on screen until the new picture is there. Only `Gone` keeps an old picture: a new file that does not arrive, decode or fit is `Failed`, never the old picture shown as the new one.
+//! A page that is not the one shown holds no textures ([`Pictures::release`]), so a tab never holds more than [`MAX_TEXTURE_BYTES`]. A second `Gone` is [`Pictures::give_up`]: the old picture stays when there is one, else the file is `Failed`, and the tab says so.
 
 use crate::diagram::{decode_picture, PictureState};
 use crate::extension::diagram::{DiagramError, Reply, Session};
@@ -135,6 +136,14 @@ impl Pictures {
         self.slots.values().any(|s| matches!(s, Slot::Gone { .. }))
     }
 
+    /// Lets every texture and every request go (the page is no longer the one shown, EXT-380): the pictures come back when the page is asked for again.
+    /// True when there was something.
+    pub(super) fn release(&mut self) -> bool {
+        let any = !self.slots.is_empty();
+        self.slots.clear();
+        any
+    }
+
     /// The second `Gone`: a picture the helper does not have stays as it was on screen, or is failed. True when there was one.
     pub(super) fn give_up(&mut self) -> bool {
         let mut any = false;
@@ -166,7 +175,8 @@ fn step(slot: Slot, name: &str, ctx: &Context, decoding: &mut usize, held: &mut 
             None => (Slot::Fetching { reply, media, keep }, false, false),
             Some(Ok(bytes)) => (Slot::Queued { bytes, media, keep }, true, false),
             Some(Err(DiagramError::Gone(_))) => (Slot::Gone { keep }, true, true),
-            Some(Err(_)) => (keep.map_or(Slot::Failed, Slot::Ready), true, false),
+            // (only `Gone` keeps the old picture: the file changed, so another failure must not show the old one as if it were the new)
+            Some(Err(_)) => (Slot::Failed, true, false),
         },
         Slot::Queued { bytes, media, keep } if *decoding < MAX_DECODING => {
             *decoding += 1;
@@ -176,8 +186,13 @@ fn step(slot: Slot, name: &str, ctx: &Context, decoding: &mut usize, held: &mut 
         }
         Slot::Decoding { rx, keep } => match rx.try_recv() {
             Err(TryRecvError::Empty) => (Slot::Decoding { rx, keep }, false, false),
-            Ok(Ok(Ok(image))) => (texture(ctx, name, image, held).or(keep).map_or(Slot::Failed, Slot::Ready), true, false),
-            Err(TryRecvError::Disconnected) | Ok(Ok(Err(_))) | Ok(Err(_)) => (keep.map_or(Slot::Failed, Slot::Ready), true, false),
+            Ok(Ok(Ok(image))) => {
+                // the picture that is being replaced is let go first: its bytes do not count against the new one
+                *held = held.saturating_sub(keep.as_ref().map_or(0, |k| k.bytes));
+                drop(keep);
+                (texture(ctx, name, image, held).map_or(Slot::Failed, Slot::Ready), true, false)
+            }
+            Err(TryRecvError::Disconnected) | Ok(Ok(Err(_))) | Ok(Err(_)) => (Slot::Failed, true, false),
         },
         other => (other, false, false),
     }

@@ -2,7 +2,7 @@
 //! speaks the protocol in process, and nothing is waited for by the clock (DEV-130): every test polls the condition it asserts, with a long deadline. The vault of a test is a folder of
 //! files that the test makes and the tab only reads; each test that opens one ends by checking that the files are byte for byte and stamp for stamp what the test made.
 
-use super::tab::{DiagramTab, Env, Out, Stage, MAX_CACHED_PAGES};
+use super::tab::{DiagramTab, Env, Out, Stage, Why, MAX_CACHED_PAGES};
 use crate::extension::diagram::testkit::{format, make, PageOut, Plan, Script, Seen, ADDON};
 use crate::extension::diagram::{Diagrams, Formats, Unavailable};
 use crate::ui_test_support::poll_until;
@@ -593,4 +593,100 @@ fn ext_387_the_canvas_has_a_name_and_the_texts_of_the_page_as_its_description_bo
     // (the zoom, layers and reload buttons are named for a screen reader as their tooltips are)
     assert!(done.labels.iter().any(|l| *l == crate::i18n::tr("diagram-zoom-in")), "{:?}", done.labels);
     rig.assert_untouched();
+}
+
+// spec: EXT-381
+#[test]
+fn ext_381_a_reload_or_a_gone_picture_never_moves_the_tab_to_another_page() {
+    let rig = rig("diagram-tab-no-steal", Script::default());
+    rig.file("a.boxes", b"boxes");
+    let mut tab = rig.tab("a.boxes");
+    rig.settled(&mut tab);
+    tab.request_page("p2".to_string(), Why::Gone);
+    assert!(tab.target.is_none(), "only the person's choice is the page the tab goes to");
+    rig.until(&mut tab, "the request is over", |t| t.want.is_none());
+    assert_eq!(tab.current.as_deref(), Some("p1"), "the page that was asked for by the tab itself did not take the view");
+    assert!(tab.cache.iter().all(|(k, _)| k == "p1"), "and it was not kept");
+    rig.assert_untouched();
+}
+
+// spec: EXT-381
+#[test]
+fn ext_381_a_page_that_may_be_old_is_asked_for_again_when_it_is_shown_and_the_page_shown_is_left_alone() {
+    let rig = rig("diagram-tab-stale", Script::default());
+    rig.file("a.boxes", b"boxes");
+    let mut tab = rig.tab("a.boxes");
+    rig.settled(&mut tab);
+    tab.goto("p2");
+    rig.show(&mut tab, "p2");
+    tab.mark_stale("p1");
+    let before = rig.page_requests();
+    tab.goto("p1");
+    assert_eq!(tab.current.as_deref(), Some("p1"), "it is shown at once");
+    rig.settled(&mut tab);
+    assert_eq!(rig.page_requests(), before + 1, "and asked for again");
+    assert!(!tab.shown().unwrap().stale);
+    // the page shown while its reload is on its way: a click on its tab does nothing
+    tab.mark_stale("p1");
+    tab.request_page("p1".to_string(), Why::Reload);
+    tab.goto("p1");
+    rig.settled(&mut tab);
+    assert_eq!(rig.page_requests(), before + 2, "one request, not two");
+    // a request that was cancelled leaves the page old
+    tab.request_page("p1".to_string(), Why::Reload);
+    tab.goto("p2");
+    assert!(tab.cache.iter().any(|(k, s)| k == "p1" && s.stale));
+    rig.assert_untouched();
+}
+
+// spec: EXT-380
+#[test]
+fn ext_380_a_page_that_is_left_lets_its_pictures_go_and_has_them_again_when_it_is_shown() {
+    let script = Script { page: PageOut::Picture { png: png(), from: 1, until: usize::MAX }, ..Script::default() };
+    let rig = rig("diagram-tab-release", script);
+    rig.file("a.boxes", b"boxes");
+    let mut tab = rig.tab("a.boxes");
+    rig.settled(&mut tab);
+    assert_eq!(tab.shown().unwrap().pictures.textures().len(), 1);
+    tab.goto("p2");
+    rig.settled(&mut tab);
+    let (_, hidden) = tab.cache.iter().find(|(k, _)| k == "p1").expect("the page is kept");
+    assert!(hidden.pictures.textures().is_empty() && hidden.stale, "a page that is not shown holds no textures: the budget is the tab's");
+    tab.goto("p1");
+    rig.settled(&mut tab);
+    assert_eq!(tab.shown().unwrap().pictures.textures().len(), 1, "they come back with the page");
+    rig.assert_untouched();
+}
+
+// spec: EXT-380
+#[test]
+fn ext_380_a_picture_of_a_file_that_changed_and_cannot_be_decoded_is_failed_and_the_old_one_is_not_shown() {
+    let script = Script { page: PageOut::PictureThenGarbage { png: png() }, ..Script::default() };
+    let rig = rig("diagram-tab-garbage", script);
+    rig.file("a.boxes", b"boxes");
+    let mut tab = rig.tab("a.boxes");
+    rig.settled(&mut tab);
+    assert_eq!(tab.shown().unwrap().pictures.textures().len(), 1);
+    rig.change("a.boxes", b"changed");
+    rig.until(&mut tab, "the file is opened again", |_| rig.opens() == 2);
+    rig.settled(&mut tab);
+    let shown = tab.shown().unwrap();
+    let pic = shown.page.items[0].picture.as_ref().unwrap();
+    assert!(matches!(shown.pictures.state(pic), crate::diagram::PictureState::Failed), "the new file is no picture: it is failed");
+    assert!(shown.pictures.textures().is_empty(), "the old picture is not shown as if it were the new one");
+    assert!(!tab.notes.picture_gone, "it was not gone");
+}
+
+// spec: EXT-379
+#[test]
+fn ext_379_the_cursor_of_the_canvas_is_only_set_over_the_canvas() {
+    let rig = rig("diagram-tab-cursor", Script::default());
+    rig.file("a.boxes", b"boxes");
+    let mut tab = rig.tab("a.boxes");
+    rig.settled(&mut tab);
+    let over = tab.canvas.center();
+    assert_eq!(rig.frame(&mut tab, vec![Event::PointerMoved(over)]).cursor, egui::CursorIcon::Grab);
+    let elsewhere = Pos2::new(tab.canvas.max.x - 2.0, 4.0);
+    assert!(!tab.canvas.contains(elsewhere));
+    assert_eq!(rig.frame(&mut tab, vec![Event::PointerMoved(elsewhere)]).cursor, egui::CursorIcon::Default, "the rest of the window keeps its cursor");
 }

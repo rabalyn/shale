@@ -1,4 +1,4 @@
-//! The tab that shows a diagram whose file format an add-on provides (#1438, ADR-0083, EXT-378 to EXT-389). **View only**: the file is read by the add-on's helper through
+//! The tab that shows a diagram whose file format an add-on provides (#1438, ADR-0083, EXT-378 to EXT-387). **View only**: the file is read by the add-on's helper through
 //! [`crate::extension::diagram`] and painted by [`crate::diagram`] on the canvas of [`crate::diagram_canvas`]; nothing here writes, renames or removes a file of the vault. No add-on is
 //! named in this folder.
 //!
@@ -131,6 +131,13 @@ impl ShaleApp {
         formats.format_for(rel).is_some() || (kind == FileKind::Other && crate::media::media_kind(rel).is_none() && formats.unavailable_for(rel).is_some())
     }
 
+    /// A diagram tab that comes back (a restored tab, a reopened closed tab, a tab opened in a split): it is a diagram tab again whatever the registry says (it then shows the
+    /// diagram, the note of EXT-365 or that no add-on opens the file) and **never** starts the system's program, which `open` does for a file nobody claims (EXT-378).
+    pub(crate) fn reopen_diagram(&mut self, rel: &Path, new_tab: bool) {
+        self.show_view(View::Diagram(rel.to_path_buf()), new_tab);
+        self.remember_open_files();
+    }
+
     /// The tab of the diagram `rel` (a frame of the layout). The session starts here, with the first frame the tab is shown in: a restored tab that is never shown starts no helper.
     pub(crate) fn diagram_view(&mut self, ui: &mut Ui, rel: PathBuf) {
         let Some(vault) = &self.vault else { return };
@@ -143,7 +150,8 @@ impl ShaleApp {
             self.diagram_tabs.diagrams = Some(Diagrams::system(self.addons_app.data_root(), waker));
         }
         let formats = self.diagram_formats();
-        let keys_ok = self.modal.is_none() && ctx.memory(|m| m.focused().is_none());
+        // (only the focused pane reads the keys: with two panes side by side, plus and Page down change one diagram)
+        let keys_ok = self.modal.is_none() && self.panes.drawn() == self.panes.focused && ctx.memory(|m| m.focused().is_none());
         let tabs = &mut self.diagram_tabs;
         let Some(diagrams) = tabs.diagrams.as_ref() else { return };
         let tab = tabs.tabs.entry(rel.clone()).or_insert_with(|| DiagramTab::new(rel.clone(), indexed));

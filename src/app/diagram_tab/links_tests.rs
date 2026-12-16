@@ -44,3 +44,13 @@ fn ext_383_a_scheme_the_opener_does_not_know_a_path_out_of_the_vault_and_hostile
     assert!(matches!(classify(&"a".repeat(3000)), Link::Refused(_)), "a link of thousands of characters");
     assert!(matches!(classify(&format!("data:page/id,{}", "p".repeat(300))), Link::Refused(_)), "a page id of hundreds of characters");
 }
+
+// spec: EXT-383
+#[test]
+fn ext_383_the_reasons_of_a_refused_link_are_the_windows_own_words() {
+    use crate::i18n::tr;
+    assert_eq!(classify("../x"), Link::Refused(tr("diagram-link-scope")));
+    assert_eq!(classify("file:///etc/passwd"), Link::Refused(tr("diagram-link-address")));
+    assert_eq!(classify(""), Link::Refused(tr("diagram-link-bad")));
+    assert_eq!(classify("data:page/id,"), Link::Refused(tr("diagram-link-page-id")));
+}
