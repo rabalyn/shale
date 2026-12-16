@@ -433,3 +433,32 @@ fn data_033_a_blank_window_holds_nothing_even_when_it_was_given_text() {
     w.text = "x".to_string();
     assert!(w.changed());
 }
+
+// spec: DATA-033
+#[test]
+fn data_033_a_text_handed_in_is_held_while_the_template_still_asks() {
+    let root = vault_with_three_captures("capture-given-asking");
+    let mut app = app_on(&root);
+    app.ctx = Some(eframe::egui::Context::default());
+    let template = tpl::resolve(&root, &tpl::shipped(), "Ask").unwrap();
+    assert!(app.capture_start(template, Some("handed-in-1509".to_string())).is_ok());
+    assert!(matches!(app.modal, Some(Modal::Palette)), "the question is asked");
+    // break: in `start_template` (templates.rs) take out the call of `palette.carry`
+    assert_eq!(holds(&app).as_deref(), Some("handed-in-1509"));
+}
+
+// spec: DATA-033
+#[test]
+fn data_033_a_text_handed_in_is_held_while_only_the_differing_properties_are_asked() {
+    let root = vault_with_three_captures("capture-given-merge");
+    crate::fsutil::write_atomic(&root.join("Tasks.md"), b"---\nstatus: old\n---\n# Inbox\n").unwrap();
+    let template = "---\ntemplate:\n  name: Merge\n  kind: capture\n  key: m\n  capture: {target: heading, file: Tasks, heading: Inbox}\nstatus: new\n---\n{{selection}}\n";
+    crate::fsutil::write_atomic(&root.join("templates").join("notes").join("Merge.md"), template.as_bytes()).unwrap();
+    let mut app = app_on(&root);
+    app.ctx = Some(eframe::egui::Context::default());
+    let template = tpl::resolve(&root, &tpl::shipped(), "Merge").unwrap();
+    assert!(app.capture_start(template, Some("handed-in-1509".to_string())).is_ok());
+    assert!(matches!(app.modal, Some(Modal::Palette)), "the property that differs is asked");
+    // break: in `capture_prompted` (capture.rs) take out the call of `palette.carry`
+    assert_eq!(holds(&app).as_deref(), Some("handed-in-1509"));
+}

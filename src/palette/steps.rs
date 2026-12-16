@@ -71,6 +71,17 @@ impl Flow {
         }
     }
 
+    /// The answers that are non-blank text, in order.
+    fn texts(&self) -> Vec<String> {
+        self.answers
+            .iter()
+            .filter_map(|a| match a {
+                Answer::Text(t) if !t.trim().is_empty() => Some(t.clone()),
+                Answer::Text(_) | Answer::Choice(_) | Answer::Folder(_) | Answer::Event(_) => None,
+            })
+            .collect()
+    }
+
     /// The answer of step `n` as the index of a choice, when it is one.
     pub fn choice(&self, n: usize) -> Option<usize> {
         match self.answers.get(n) {
@@ -96,20 +107,15 @@ impl Palette {
         self.asked = Some(step);
     }
 
-    /// The text that closing the box would lose (#1509), one line per answer and the field: the answers so far that are non-blank text, and the field of a
+    /// The text that closing the box would lose (#1509), one line per answer and the field: what was given before this flow ([`Palette::carry`]), the answers so far that are non-blank text, and the field of a
     /// text or people step that is being asked when it holds typed text (for a text step, text that is not its default), with the label of the step. A choice, a
     /// folder, an event, and the search text of the list of commands are not typed text. None while a handler runs (the box is shut then, `open` is none) and when
     /// no step is asked. No step asks for a password or a token.
     pub fn typed_text(&self) -> Option<String> {
         let open = self.open.as_ref()?;
         let active = open.step.as_ref()?;
-        let answers = self.flow.iter().flat_map(|f| f.answers.iter());
-        let mut lines: Vec<String> = answers
-            .filter_map(|a| match a {
-                Answer::Text(t) if !t.trim().is_empty() => Some(t.clone()),
-                Answer::Text(_) | Answer::Choice(_) | Answer::Folder(_) | Answer::Event(_) => None,
-            })
-            .collect();
+        let mut lines = self.carried.clone();
+        lines.extend(self.flow.iter().flat_map(Flow::texts));
         let typed = !open.text.trim().is_empty();
         let in_field = match &active.step {
             Step::Text { default, .. } => typed && open.text != *default,
@@ -153,9 +159,18 @@ impl Palette {
         true
     }
 
-    /// A handler is about to run for `flow` (a command was chosen, or a step was answered).
+    /// `text` was given before the questions of this box and is only in them (a text handed in from outside): it counts as typed text while the box asks (#1509).
+    pub fn carry(&mut self, text: String) {
+        self.carried.push(text);
+    }
+
+    /// A handler is about to run for `flow` (a command was chosen, or a step was answered). When it goes on from another flow in the same box, the text that was
+    /// answered there is kept for [`Palette::typed_text`].
     pub fn begin(&mut self, flow: Flow) {
         self.asked = None;
+        if let Some(before) = self.flow.take().filter(|f| (&f.source, &f.key) != (&flow.source, &flow.key)) {
+            self.carried.extend(before.texts());
+        }
         self.flow = Some(flow);
     }
 

@@ -497,3 +497,27 @@ fn data_033_a_palette_command_that_leaves_the_vault_is_not_blocked_by_its_own_an
     assert!(w.app.vault.is_none(), "the command left the vault: {:?}", w.app.toasts);
     assert_eq!(told(&w.app, "is open with text in it"), 0, "{:?}", w.app.toasts);
 }
+
+// spec: DATA-033
+#[test]
+fn data_033_an_answer_is_still_held_when_other_questions_go_on_in_the_same_box() {
+    let mut w = W::new("palette-goes-on");
+    let ctx = egui::Context::default();
+    // as the questions about differing properties go on from the questions of a template
+    w.app.register_palette_handler(
+        "test-first",
+        Arc::new(|app: &mut ShaleApp, flow: &Flow| {
+            app.palette.begin(Flow::new("test-second", "go", flow.context.clone()));
+            app.palette.ask(Step::Choice { label: "Keep it?".to_string(), options: vec!["Yes".to_string()], header: String::new(), footer: String::new() });
+        }),
+    );
+    let mut flow = Flow::new("test-first", "go", w.app.palette_context(&ctx));
+    flow.answers = vec![Answer::Text("first-answer-1509".to_string())];
+    w.app.run_palette_command(&ctx, flow);
+    // break: in `Palette::begin` (palette/steps.rs) take out the `carried.extend` of the flow before
+    assert_eq!(w.app.open_dialog_text(), DialogText::text("Command palette", "first-answer-1509"));
+    // the box is closed: nothing of it is left for the next one
+    w.app.palette.close(&ctx);
+    palette_asks_a_name(&mut w, &ctx);
+    assert_eq!(w.app.open_dialog_text(), DialogText::Nothing);
+}

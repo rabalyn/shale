@@ -261,6 +261,8 @@ impl ShaleApp {
     /// Ask what is left to ask in the palette's box, or go on at once when the template asks nothing (TPL-004).
     pub(super) fn start_template(&mut self, flow: Flow) {
         let Some(ctx) = self.ctx.clone().filter(|_| !flow.done()) else { return self.template_done(flow) };
+        // a text handed in from outside is only in the flow until the questions are answered (#1509)
+        let handed = flow.gave_text().then(|| flow.ctx.selection.clone());
         // the template and its answers live in the handler, which goes when the box closes (`palette_dialog`)
         let slot = Arc::new(Mutex::new(Some(flow)));
         let held = slot.clone();
@@ -272,6 +274,9 @@ impl ShaleApp {
             self.template_questions(&slot, &asking);
         } else {
             self.run_palette_command(&ctx, asking);
+        }
+        if let Some(text) = handed {
+            self.palette.carry(text);
         }
     }
 

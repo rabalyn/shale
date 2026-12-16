@@ -124,6 +124,8 @@ impl ShaleApp {
         let back = self.capture_here();
         let made = flow.expand();
         let given = flow.gave_text();
+        // a text handed in to a template that asks nothing itself: while the keys below are asked it is only in that box (#1509)
+        let handed = (given && self.palette.flow.is_none()).then(|| flow.ctx.selection.clone());
         let goal = match target::parse(&flow.template) {
             Ok(g) => g,
             Err(why) => return self.toast(format!("The capture template “{}” cannot be used: {why}", flow.template.name)),
@@ -160,6 +162,9 @@ impl ShaleApp {
         let title = tr_args("tpl-merge-title-capture", &[("template", name.as_str())]);
         let (questions, summary) = (plan.questions(), plan.summary());
         self.ask_differing_keys(title, questions, summary, Box::new(move |app, decisions| app.capture_window(name, dest, (body, cursor, given), Some((plan, decisions)), String::new(), back)));
+        if let Some(text) = handed.filter(|_| self.palette.is_open()) {
+            self.palette.carry(text);
+        }
     }
 
     /// The text of the target note as it is now: the buffer of an open note, else the file; empty for a note that is not there yet.
