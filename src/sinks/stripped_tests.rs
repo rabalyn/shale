@@ -2,7 +2,7 @@
 //! that a backtick of another comment hid, and it refuses a drawing of the Excalidraw plugin. Every test looks for the secret word in everything that would be sent.
 
 use super::stripped::{gate, gate_file, scan_view, value};
-use crate::markdown::comments::{find, unclosed};
+use crate::markdown::comments::{find, notices, unclosed};
 use crate::sink_doc::{build, FileTarget, Targets};
 
 struct NoTargets;
@@ -228,7 +228,7 @@ fn ext_159_notes_put_together_from_pieces_are_refused_or_leave_no_secret_in_any_
         };
         passed += 1;
         let (view, _) = scan_view(&g.text).unwrap();
-        assert!(find(&view).is_empty() && unclosed(&view).is_none(), "a comment is left in {:?} of {note:?}", g.text);
+        assert!(find(&view).is_empty() && unclosed(&view).is_none() && notices(&view, "").is_empty(), "a comment is left, open or holding another in {:?} of {note:?}", g.text);
         if !opens {
             for word in ["WORD", "CODE1", "CODE2", "CODE3", "CODE4"] {
                 assert_eq!(g.text.contains(word), note.contains(word), "{word} of {note:?} became {:?}", g.text);
@@ -287,4 +287,59 @@ fn ext_159_a_byte_order_mark_does_not_hide_the_properties_or_the_drawing_and_the
     let why = gate_file(&format!("{bom}---\ntitle: T\nstatus: %%SECRET%%\n---\nbody\n")).unwrap_err();
     assert!(why.starts_with("line 3 of its properties") && !why.contains("SECRET"), "{why}");
     assert!(gate(&format!("{bom}a\n<!-- SECRET\n")).unwrap_err().contains("line 2"));
+}
+
+// spec: EXT-159, XWIKI-190
+#[test]
+fn ext_159_a_comment_that_holds_a_less_than_sign_bang_that_nothing_closes_is_refused_with_the_line_in_both_forms() {
+    // each fails without the `holds_opener` check of `strict` (the `Refusal::Holds` return): the comment ends at its first end, and the rest is visible text
+    for (note, line) in [
+        ("a <!-- a <!-- b --> SECRET -->\n", Some(1)),
+        ("x\n<!-- a\n<!-- b -->\nSECRET -->\n", Some(2)),
+        ("<!-- a\n<!-- shale: bibliography -->\nSECRET -->\n", Some(1)),
+        ("<!-- a\n<!-- shale-list -->\nSECRET -->\n", Some(1)),
+        ("<!-- a\n<!-- dataflow:begin x -->\nSECRET -->\n", Some(1)),
+        ("%% a <!-- b %% SECRET -->\n", Some(1)),
+        // below a block of the person's version: the line is the line of the original
+        ("<!-- shale: mine -->\nv1\nv2\n<!-- /shale: mine -->\nz <!-- a <!-- b --> SECRET -->\n", Some(5)),
+        // it forms only when the first round has taken `%%x%%` out: no line of the original
+        ("<!%%x%%-- a <!%%y%%-- b --> SECRET -->\n", None),
+    ] {
+        for why in [gate(note).unwrap_err(), gate_file(note).unwrap_err()] {
+            assert!(why.contains("holds") && !why.contains("SECRET") && !why.contains("never closed"), "{note:?}: {why}");
+            match line {
+                Some(n) => assert!(why.contains(&format!("in line {n} ")), "{note:?}: {why}"),
+                None => assert!(!why.contains("in line"), "{note:?}: {why}"),
+            }
+        }
+        assert_eq!(value(&note.replace('\n', " ")), None, "{note:?}: a value is refused too");
+        assert_no_secret(note);
+    }
+}
+
+// spec: EXT-159
+#[test]
+fn ext_159_what_a_comment_may_hold_stays_allowed() {
+    // a `<!--` that is closed inside a `%%` comment, shapes in code, comments side by side
+    assert_eq!(gate("a %% a <!-- x --> b %% c\n").unwrap().text, "a  c\n");
+    assert_eq!(gate("<!-- a --> <!-- b -->\n").unwrap().text, " \n");
+    assert_eq!(gate("<!-- a -->\n<!-- b -->\nCODE\n").unwrap().text, "\n\nCODE\n");
+    let code = "`<!-- a <!-- b --> CODE` x\n\n```\n<!-- a <!-- b -->\nCODE -->\n```\n";
+    assert_eq!(gate(code).unwrap().text, code);
+    assert_eq!(value("T <!-- a --> <!-- b -->").as_deref(), Some("T"));
+}
+
+// spec: EXT-159, XWIKI-190
+#[test]
+fn ext_159_a_percent_pair_held_back_by_the_scan_is_refused_with_the_line() {
+    // `unclosed` reports the held-back shapes of #1461; the gate refuses them: fails without the `unclosed` call of `strict` reading them
+    let same_line = "%%a%% SECRET %% tail\n";
+    let why = gate(same_line).unwrap_err();
+    assert!(why.contains("in line 1 ") && why.contains("never closed") && !why.contains("SECRET"), "{why}");
+    let block = "a\n%%\nx\n%%\nSECRET\n%%\n";
+    let why = gate(block).unwrap_err();
+    assert!(why.contains("in line 6 ") && !why.contains("SECRET"), "{why}");
+    assert!(gate_file(block).is_err());
+    assert_no_secret(same_line);
+    assert_no_secret(block);
 }

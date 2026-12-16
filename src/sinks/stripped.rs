@@ -66,8 +66,25 @@ pub(crate) fn scan_view(text: &str) -> Option<(String, char)> {
 enum Refusal {
     /// A comment that starts with this sign is never closed.
     Open(&'static str),
+    /// A comment holds a `<!--` that its own end does not close: it ends at the first `-->` (or `%%`), so what follows is visible text of what the person meant as private.
+    Holds,
     /// Every mark character is in the text.
     NoMark,
+}
+
+/// The start of the first comment of `text` (as `find` reads it) that holds a `<!--` with no `-->` behind it inside the same comment: an HTML comment ends at its first `-->`,
+/// so every `<!--` inside it is such a one, and `%% a <!-- b %% PRIVATE -->` leaves ` PRIVATE -->` as text. A `<!--` that is closed inside a `%%` comment (`%% a <!-- x --> b %%`)
+/// is fine. A marker of the program does not count as an exception: `<!-- a`, a thesis marker line, `PRIVATE -->` is such a comment too. `comments::notices` says the same
+/// of an export, which is only warned (#1461); a sink does not send what it cannot tell (#1460).
+fn holds_opener(text: &str) -> Option<usize> {
+    crate::markdown::comments::find(text)
+        .into_iter()
+        .find(|r| {
+            let comment = &text[r.clone()];
+            let inner = comment.strip_prefix("%%").and_then(|i| i.strip_suffix("%%")).or_else(|| comment.strip_prefix("<!--").and_then(|i| i.strip_suffix("-->"))).unwrap_or("");
+            inner.match_indices("<!--").any(|(i, _)| !inner[i + 4..].contains("-->"))
+        })
+        .map(|r| r.start)
 }
 
 /// `text` without any comment: [`marked`], then rounds of `unclosed` (a sign that never closes refuses) and `strip`, **marking again after each strip**, until nothing changes.
@@ -75,13 +92,17 @@ enum Refusal {
 /// marker-like comment (`<!%%x%%-- shale -->` is `<!-- shale -->` once `%%x%%` is out), which only a new mark makes an ordinary comment. A sign that is marked gets no second
 /// mark (the text after `<!--` then starts with the mark, not with `shale`), so marking is idempotent. It ends: a round that takes a comment out removes at least its four
 /// characters (`%%%%`) and adds at most one mark for the one `<!--` that can form across the join, a round that takes nothing out adds none and so changes nothing.
-/// Afterwards the strict scan finds no comment and none open in the result.
+/// Each round also refuses a comment that holds a `<!--` with no `-->` behind it inside the same comment ([`holds_opener`]; a join can form one). Afterwards the strict scan
+/// finds no comment, none open and none that holds another in the result.
 fn strict(text: &str) -> Result<String, Refusal> {
     let mark = free_mark(text).ok_or(Refusal::NoMark)?;
     let mut cur = marked(text, mark);
     loop {
         if let Some((_, sign)) = crate::markdown::comments::unclosed(&cur) {
             return Err(Refusal::Open(sign));
+        }
+        if holds_opener(&cur).is_some() {
+            return Err(Refusal::Holds);
         }
         let next = marked(&crate::markdown::comments::strip(&cur), mark);
         if next == cur {
@@ -105,11 +126,12 @@ fn kept_lines(text: &str) -> String {
     lines.iter().zip(private).map(|(l, p)| if p || crate::own::line::is_cut(l) { "" } else { *l }).collect::<Vec<_>>().join("\n")
 }
 
-/// The line, 1 based, of the original note where the first comment that never closes starts; none when it cannot be told (a glued check line shifts the lines).
-fn open_line(text: &str) -> Option<usize> {
+/// The line, 1 based, of the original note that `find_line` names in the note's text as the scan reads it (marked, the person's versions and check lines emptied): none when
+/// the original has none (a glued check line shifts the lines, a join may form it only in a later round).
+fn line_in_original(text: &str, find_line: impl Fn(&str) -> Option<usize>) -> Option<usize> {
     let kept = kept_lines(text);
     let mark = free_mark(&kept)?;
-    crate::markdown::comments::unclosed(&marked(&kept, mark)).map(|(line, _)| line)
+    find_line(&marked(&kept, mark))
 }
 
 /// `text` without one leading byte order mark: `front_matter_lines` compares the first line with `---`, so with the mark a note has no front matter for the readers, and its
@@ -156,8 +178,12 @@ pub fn gate(text: &str) -> Result<Gated, String> {
     match strict(&own) {
         Ok(text) => Ok(Gated { text, left }),
         Err(Refusal::Open(sign)) => {
-            let at = open_line(text).map(|l| format!(" in line {l}")).unwrap_or_default();
+            let at = line_in_original(text, |t| crate::markdown::comments::unclosed(t).map(|(line, _)| line)).map(|l| format!(" in line {l}")).unwrap_or_default();
             Err(format!("the comment that starts with {sign}{at} is never closed, so Shale cannot tell what is private: close it, or put the sign in code"))
+        }
+        Err(Refusal::Holds) => {
+            let at = line_in_original(text, |t| holds_opener(t).map(|at| t[..at].matches('\n').count() + 1)).map(|l| format!(" in line {l}")).unwrap_or_default();
+            Err(format!("the comment that starts{at} holds a “<!--” that nothing closes inside it, so Shale cannot tell where its private text ends: close each “<!--” with “-->”, or put the sign in code"))
         }
         Err(Refusal::NoMark) => Err("the note uses every character that Shale needs to tell its comments from code, so it cannot tell what is private".to_string()),
     }

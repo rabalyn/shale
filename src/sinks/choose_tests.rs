@@ -692,3 +692,21 @@ fn ext_159_a_note_is_sent_from_memory_as_the_gated_text_of_the_index_also_when_i
     let listed: Vec<(String, String)> = built.plan.outside.iter().map(|o| (o.key.clone(), o.sha256.clone())).collect();
     assert_eq!(listed, [("Other/Moved.md".to_string(), crate::digest::sha256_hex(moved.as_bytes()))]);
 }
+
+// spec: EXT-159, XWIKI-190
+#[test]
+fn ext_159_a_note_with_a_comment_that_holds_a_sign_nothing_closes_is_left_out_with_its_reason_and_nothing_of_it_is_in_the_plan() {
+    let dir = TestDir::new("sinks-comments-holds");
+    let vault = vault_of(&dir, &[("A.md", "# A\n\n![[H.png]]\n\nx <!-- a <!-- b --> SECRET -->\n"), ("B.md", "# B\n\nKEEP\n"), ("H.png", "png")]);
+    let sink = rules(|r| r.all_notes = true);
+    let docs = || Docs { make: Some(&crate::sink_doc::make_json), render_version: "" };
+    for (form, docs) in [("markdown", Docs::default()), ("blocks", docs())] {
+        let built = build_with(&vault, &VaultSettings::default(), &sink, &decl(json!({"note_form": form})), &draws_its_source, docs, &mut HashCache::default()).unwrap();
+        let reason = built.plan.left_out.iter().find(|l| l.key == "A.md").map(|l| l.reason.clone()).unwrap_or_default();
+        assert!(reason.contains("in line 5 ") && reason.contains("holds") && !reason.contains("SECRET"), "{form}: {reason}");
+        let held = plan_bytes(&built);
+        assert_eq!(held.iter().map(|h| h.0.as_str()).collect::<Vec<_>>(), ["B.md"], "{form}: nothing of A.md, not its picture either");
+        assert!(held.iter().all(|h| !String::from_utf8_lossy(&h.3).contains("SECRET")) && built.warnings.iter().all(|w| !w.contains("SECRET")), "{form}");
+        assert!(built.plan.check_only(&["A.md".to_string()]).unwrap_err().contains("is not sent"), "{form}");
+    }
+}
