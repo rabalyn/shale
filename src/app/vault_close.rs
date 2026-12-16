@@ -34,6 +34,17 @@ pub(crate) struct PendingLeave {
     since: Instant,
 }
 
+/// Whether the vault that is open may be left now that another one has arrived.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Settled {
+    /// nothing waits: the saves are written and the buffers are saved
+    Yes,
+    /// a chat save or the lock waits: look again in the next frame
+    Wait,
+    /// it cannot be left (a save failed, a buffer could not be saved): the switch ends, with these words
+    No(String),
+}
+
 /// Which of Shale's folders Close removes from the vault's folder (VAULT-035).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Remove {
@@ -76,6 +87,8 @@ impl ShaleApp {
     /// dropped too. The vault's own settings and state (`vdata`) are saved before and replaced
     /// after by the caller.
     pub(crate) fn drop_vault_state(&mut self) {
+        // the last guard for the chat saves that wait: none is dropped silently, and the archive forgets the vault (CHAT-581)
+        self.archive_drop_vault();
         self.media.stop();
         self.undo.close();
         self.modal = None;
@@ -121,15 +134,22 @@ impl ShaleApp {
         self.presence.clear();
     }
 
-    /// A sync runs: the close or switch `what` waits for it, as a task with Cancel (VAULT-036,
-    /// VAULT-037). False: no sync runs, go on now. One wait at a time; a second one is ignored.
+    /// A sync runs, or a chat save waits: the close or switch `what` waits for it, as a task with Cancel (VAULT-036, VAULT-037, CHAT-581). False: nothing
+    /// runs or waits, go on now. One wait at a time; a second one is ignored. The text of the task says what it waits for.
     pub(crate) fn defer_leave(&mut self, what: Leave) -> bool {
-        if !self.sync.running() {
+        let (sync, saves) = (self.sync.running(), self.archive_waits());
+        if !sync && !saves {
             return false;
         }
         if self.pending_leave.is_none() {
-            if let Some(mut task) = self.busy.begin(LEAVE_WAIT, "Waiting for the sync to finish…") {
+            let text = match (sync, saves) {
+                (true, true) => "Waiting for the sync and a chat save to finish…",
+                (true, false) => "Waiting for the sync to finish…",
+                (false, _) => "Waiting for a chat save to finish…",
+            };
+            if let Some(mut task) = self.busy.begin(LEAVE_WAIT, text) {
                 let cancel = task.cancellable();
+                self.chat.archive.failed = None;
                 self.pending_leave = Some(PendingLeave { what, _task: task, cancel, since: Instant::now() });
             }
         }
@@ -145,12 +165,21 @@ impl ShaleApp {
     /// sync that still runs after [`SYNC_WAIT`] ends it with a message and keeps the vault.
     pub(crate) fn vault_leave_step(&mut self, now: Instant) {
         let Some(p) = &self.pending_leave else { return };
+        let (sync, saves) = (self.sync.running(), self.archive_waits());
         if p.cancel.is_cancelled() {
             self.pending_leave = None;
-        } else if self.sync.running() {
+        } else if let Some(why) = self.chat.archive.failed.take() {
+            // a save that waited failed: the vault stays, and the person is told (the save itself was told when it failed)
+            self.pending_leave = None;
+            self.toast(format!("A chat save failed ({why}), so the vault is not left."));
+        } else if sync || saves {
             if now.saturating_duration_since(p.since) >= SYNC_WAIT {
                 self.pending_leave = None;
-                self.toast("The sync is still running, so the vault is not left. Try again when it is done".to_string());
+                self.toast(if sync {
+                    "The sync is still running, so the vault is not left. Try again when it is done".to_string()
+                } else {
+                    "A chat save is still waiting, so the vault is not left. The save stays and is made when it can be; try again when it is done".to_string()
+                });
             }
         } else if let Some(p) = self.pending_leave.take() {
             match p.what {
@@ -160,6 +189,25 @@ impl ShaleApp {
                     self.leave_open_vault();
                 }
             }
+        }
+    }
+
+    /// The vault that is open when another one has arrived (`vault_load_step`): can it be left now? The chat saves that wait are tried, and the buffers saved, because the
+    /// automatic archive can write into a buffer in the very frame that the new vault arrives and `clear_buffers` would drop it. Nothing here waits for the lock.
+    pub(crate) fn old_vault_settled(&mut self, now: Instant) -> Settled {
+        let ctx = self.ctx.clone();
+        self.archive_run(ctx.as_ref(), now);
+        if let Some(why) = self.chat.archive.failed.take() {
+            return Settled::No(format!("A chat save failed ({why}), so the vault is not switched."));
+        }
+        if self.archive_waits() {
+            return Settled::Wait;
+        }
+        let Some(_tree) = self.try_hold_sync_tree_or_wake(ctx) else { return Settled::Wait };
+        self.flush_buffers();
+        match self.first_dirty_buffer(Path::new("")) {
+            Some(bad) => Settled::No(format!("“{}” has changes that could not be saved, so the vault is not switched", crate::vault::rel_to_string(&bad))),
+            None => Settled::Yes,
         }
     }
 

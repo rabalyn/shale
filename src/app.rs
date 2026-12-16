@@ -342,7 +342,12 @@ mod capture;
 mod chat;
 mod chat_archive;
 #[cfg(test)]
+mod chat_archive_look_tests;
+#[cfg(test)]
 mod chat_archive_tests;
+mod chat_archive_wait;
+#[cfg(test)]
+mod chat_archive_wait_tests;
 #[cfg(test)]
 mod chat_tests;
 mod event_people;
@@ -1830,6 +1835,10 @@ impl ShaleApp {
     /// Save what is open before another vault takes its place; false (with a toast) when an edit
     /// could not be saved, because closing the buffers would lose it (DATA-009).
     pub(crate) fn prepare_vault_switch(&mut self) -> bool {
+        // the chat saves that wait first: one may land in an open buffer, and none may be left behind for the next vault (CHAT-581)
+        if !self.archive_settle_for_leave() {
+            return false;
+        }
         self.flush_all();
         self.history_flush_now();
         if let Some(bad) = self.first_dirty_buffer(Path::new("")) {
@@ -4620,6 +4629,8 @@ impl eframe::App for ShaleApp {
 
     fn on_exit(&mut self) {
         self.finish_dev_log();
+        // the chat saves that wait come first: one may land in an open buffer, and a save that cannot be made goes to the recovery folder (CHAT-581)
+        self.archive_finish_at_exit(std::time::Duration::from_secs(30));
         // flush_all waits for a running sync's merge step first
         self.flush_all();
         self.history_flush_now();

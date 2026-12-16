@@ -143,13 +143,13 @@ impl ShaleApp {
         crate::chat::composer::ui::identity_dialog(ctx, &mut self.chat);
         crate::chat::composer::edit::delete_dialog(ctx, &mut self.chat);
         // closing the window while messages are held asks first (CHAT-509); the answer closes it, or not
-        if ctx.input(|i| i.viewport().close_requested()) && !self.chat.close_requested() {
+        if ctx.input(|i| i.viewport().close_requested()) && !(self.chat.close_requested() && self.archive_may_close(ctx)) {
             ctx.send_viewport_cmd(eframe::egui::ViewportCommand::CancelClose);
         }
         crate::chat::composer::ui::quit_dialog(ctx, &mut self.chat);
         if matches!(self.chat.quit, crate::chat::composer::hold::Quit::Leaving(_)) {
             // the window closes when the client said that the messages are in its stored send queue, or at the latest at the deadline
-            if self.chat.may_close() {
+            if self.chat.may_close() && !self.archive_waits() {
                 ctx.send_viewport_cmd(eframe::egui::ViewportCommand::Close);
             } else {
                 ctx.request_repaint_after(std::time::Duration::from_millis(100));

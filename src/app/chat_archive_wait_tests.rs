@@ -1,0 +1,412 @@
+//! A chat save that waits (CHAT-580), and what leaving the vault, closing the window and the end of the program do with it (CHAT-581, #1419). No test waits for a clock: the lock on the
+//! vault's files is held and let go by the test, and the 30 seconds are a time that a function is given (DEV-130).
+
+use super::chat_archive_tests::{setup, Setup};
+use super::vault_close::{Remove, LEAVE_WAIT};
+use super::vault_load::After;
+use super::*;
+use crate::chat::archive::state::{Closing, Request, What};
+use crate::chat::{fake, Content, TimelineId, TimelineItem};
+use std::time::{Duration, Instant};
+
+/// Every file below `dir`, folders walked.
+fn walk(dir: &Path) -> Vec<PathBuf> {
+    let mut out = vec![];
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            out.extend(walk(&p));
+        } else {
+            out.push(p);
+        }
+    }
+    out
+}
+
+/// The notes of the archive that a folder holds on disk (not in the index of the window): each file that says it is a chat note.
+fn on_disk(root: &Path) -> Vec<PathBuf> {
+    walk(root).into_iter().filter(|p| p.extension().is_some_and(|e| e == "md") && std::fs::read_to_string(p).is_ok_and(|t| t.contains("type: chat-"))).collect()
+}
+
+fn root_of(s: &Setup) -> PathBuf {
+    s.app.vault.as_ref().unwrap().root.clone()
+}
+
+/// The first message of the room that has this text, as a request, with the lock held by the test: it waits.
+fn click_while_held(s: &mut Setup, start: &str) -> (crate::git::TreeGuard, Request) {
+    s.consent();
+    // the window knows its context, as the real one does from its start: a lock that is held keeps a wake for the release
+    s.app.ctx = Some(s.ctx.clone());
+    let held = s.app.sync.tree.try_hold().expect("the tree is free");
+    let req = s.one(start);
+    s.app.archive_request(req.clone());
+    (held, req)
+}
+
+/// Another vault to switch to.
+fn other_vault(tag: &str) -> test_dir::TestDir {
+    let d = test_dir::TestDir::new(tag);
+    std::fs::write(d.join("Other.md"), "# Other\n").unwrap();
+    d
+}
+
+fn same_folder(a: &Path, b: &Path) -> bool {
+    crate::known_vaults::canonical(a) == crate::known_vaults::canonical(b)
+}
+
+// spec: CHAT-580, PERF-027
+#[test]
+fn chat_580_a_click_while_the_tree_is_held_does_not_wait_and_is_saved_in_the_first_frame_after_the_release() {
+    let mut s = setup("chat-wait-held");
+    // a wait for the tree inside a frame would end at once and say that the sync is still changing files
+    s.app.sync.tree_wait = Some(Duration::ZERO);
+    s.app.toasts.clear();
+    let (held, _req) = click_while_held(&mut s, "Back from lunch");
+    // the break: take `try_hold_sync_tree_or_wake` out of `archive_write_ready` and use `hold_sync_tree()` there, and the click waits in the frame and says "still changing"
+    assert!(!s.app.toasts.iter().any(|(m, _)| m.contains("still changing")), "the frame did not wait for the tree: {:?}", s.app.toasts);
+    assert!(s.archive_notes().is_empty() && on_disk(&root_of(&s)).is_empty(), "nothing is written while a sync has the files");
+    assert_eq!(s.app.chat.archive.pending.len(), 1, "the request waits");
+    assert!(s.app.chat.archive.pending[0].ready.is_some(), "its messages are here: it waits only for the lock");
+    assert!(s.app.chat.archive.pending[0].line().contains("waits for the sync"), "{}", s.app.chat.archive.pending[0].line());
+    assert!(s.app.sync.tree.wakes_on_release(), "the release will wake the window");
+    assert!(s.app.archive_waits(), "the leave and the close see it");
+    drop(held);
+    s.app.chat_tick(&s.ctx);
+    // the break: take the `archive_run` out of `archive_tick` and the save waits for another trigger
+    assert!(s.app.chat.archive.pending.is_empty(), "written by the first frame after the release");
+    assert_eq!(on_disk(&root_of(&s)).len(), 1);
+    assert!(s.app.toasts.iter().any(|(m, _)| m.starts_with("Saved 1 message as ")), "{:?}", s.app.toasts);
+}
+
+// spec: CHAT-580
+#[test]
+fn chat_580_clicks_are_written_in_their_order_with_the_lock_taken_once_and_the_same_click_twice_is_one_request() {
+    let mut s = setup("chat-wait-order");
+    let (held, first) = click_while_held(&mut s, "Release plan");
+    let second = s.one("Back from lunch");
+    s.app.archive_request(second.clone());
+    s.app.archive_request(first.clone());
+    // the break: take the `any(|p| p.req == req)` check out of `archive_request` and the same click is saved twice
+    assert_eq!(s.app.chat.archive.pending.len(), 2, "the same click twice is one request");
+    assert!(s.app.chat.archive.pending[0].req == first && s.app.chat.archive.pending[1].req == second);
+    s.app.toasts.clear();
+    drop(held);
+    s.app.chat_tick(&s.ctx);
+    assert!(s.app.chat.archive.pending.is_empty());
+    let at = |word: &str| s.app.toasts.iter().position(|(m, _)| m.starts_with("Saved 1 message as ") && m.contains(word));
+    // the break: write the requests in the reverse order in `archive_write_ready` and the second click is saved first
+    assert!(at("Release plan").unwrap() < at("Back from lunch").unwrap(), "{:?}", s.app.toasts);
+    assert_eq!(on_disk(&root_of(&s)).len(), 2);
+}
+
+/// Set the content of a message of the room, as the sync would bring it (the timeline of the room is changed in place).
+fn change_message(s: &mut Setup, id: &str, f: impl Fn(&mut crate::chat::EventItem)) {
+    let tl = s.app.chat.accounts[0].timelines.get_mut(&TimelineId::room(fake::DEV)).expect("the timeline of the room");
+    for item in &mut tl.items {
+        if let TimelineItem::Event(e) = item {
+            if e.event_id == id {
+                f(&mut **e);
+            }
+        }
+    }
+}
+
+// spec: CHAT-580
+#[test]
+fn chat_580_a_message_edited_or_deleted_while_the_save_waits_is_written_as_it_is_then_and_the_file_of_a_deleted_one_is_not_kept() {
+    let mut s = setup("chat-wait-newest");
+    s.consent();
+    // a message with a file: it waits for the file, then for the lock
+    let held = s.app.sync.tree.try_hold().expect("the tree is free");
+    let file = Request { chat: s.chat.clone(), in_thread: None, what: What::Attachment { event: s.event("report.pdf") } };
+    let text = s.one("Back from lunch");
+    s.app.archive_request(file);
+    s.app.archive_request(text);
+    s.tick_until("both are ready", |a| a.chat.archive.pending.len() == 2 && a.chat.archive.pending.iter().all(|p| p.ready.is_some()));
+    // meanwhile: the file's message is deleted and the other one is edited
+    let (report, lunch) = (s.event("report.pdf"), s.event("Back from lunch"));
+    change_message(&mut s, &report, |e| e.content = Content::Redacted);
+    change_message(&mut s, &lunch, |e| {
+        if let Content::Message(m) = &mut e.content {
+            m.body = "Back from lunch, edited meanwhile.".into();
+        }
+    });
+    drop(held);
+    s.app.chat_tick(&s.ctx);
+    assert!(s.app.chat.archive.pending.is_empty());
+    let all: String = on_disk(&root_of(&s)).iter().map(|p| std::fs::read_to_string(p).unwrap()).collect::<Vec<_>>().join("\n");
+    // the break: take the `refresh_events` call out of `archive_save` and the old text of the edited message is written
+    assert!(all.contains("edited meanwhile") && !all.contains("Back from lunch. ^"), "{all}");
+    // the break: the same call: the file of the deleted message is written from the bytes that were fetched for the message as it was
+    let files: Vec<PathBuf> = walk(&root_of(&s)).into_iter().filter(|p| p.to_string_lossy().ends_with("report.pdf")).collect();
+    assert!(files.is_empty(), "no file of a deleted message: {files:?}");
+}
+
+// spec: CHAT-580
+#[test]
+fn chat_580_a_message_that_is_not_loaded_any_more_is_written_as_it_was_and_the_server_is_asked_about_it() {
+    let mut s = setup("chat-wait-unloaded");
+    let (held, _req) = click_while_held(&mut s, "Back from lunch");
+    let id = s.event("Back from lunch");
+    s.app.chat.accounts[0].timelines.get_mut(&TimelineId::room(fake::DEV)).unwrap().items.retain(|i| !matches!(i, TimelineItem::Event(e) if e.event_id == id));
+    assert!(!s.app.chat.archive.follow.busy(), "nothing is asked yet");
+    drop(held);
+    s.app.archive_run(None, Instant::now());
+    assert!(s.app.chat.archive.pending.is_empty());
+    assert_eq!(on_disk(&root_of(&s)).len(), 1, "written as it was");
+    // the break: take the `follow.touched` call out of `archive_save` and a deletion that came meanwhile stays in the note
+    assert!(s.app.chat.archive.follow.busy(), "the server is asked about the message that is gone");
+}
+
+// spec: CHAT-580
+#[test]
+fn chat_580_cancel_a_withdrawn_consent_and_an_account_that_is_gone_end_the_request_and_say_nothing_was_saved() {
+    let mut s = setup("chat-wait-ends");
+    let (held, req) = click_while_held(&mut s, "Back from lunch");
+    // Cancel (the button of the line)
+    s.app.chat.archive.cancel(0);
+    assert!(s.app.chat.archive.pending.is_empty());
+    // the consent is withdrawn while the save waits
+    s.app.archive_request(req.clone());
+    s.app.toasts.clear();
+    s.app.cfg.chat_accounts[0].archive_consent = None;
+    s.app.archive_run(None, Instant::now());
+    // the break: take the `consent::given` check out of `archive_checked` and `archive_save` is the only guard, with no word to the person for a request that waits for files
+    assert!(s.app.chat.archive.pending.is_empty() && s.app.toasts.iter().any(|(m, _)| m.contains("consent for saving chats was withdrawn")), "{:?}", s.app.toasts);
+    // the account is gone while it waits
+    s.consent();
+    s.app.archive_request(req);
+    s.app.toasts.clear();
+    let account = s.app.cfg.chat_accounts.remove(0);
+    s.app.archive_run(None, Instant::now());
+    assert!(s.app.chat.archive.pending.is_empty() && s.app.toasts.iter().any(|(m, _)| m.contains("not here any more, so nothing was saved")), "{:?}", s.app.toasts);
+    s.app.cfg.chat_accounts.push(account);
+    drop(held);
+    s.app.chat_tick(&s.ctx);
+    assert!(on_disk(&root_of(&s)).is_empty(), "nothing was written");
+}
+
+// spec: CHAT-403, CHAT-580
+#[test]
+fn chat_403_a_thread_that_does_not_come_in_30_seconds_ends_the_request_with_words() {
+    let mut s = setup("chat-wait-thread");
+    s.consent();
+    let start = Instant::now();
+    s.app.archive_request(Request { chat: s.chat.clone(), in_thread: None, what: What::Thread { root: fake::THREAD_ROOT.into() } });
+    assert_eq!(s.app.chat.archive.pending.len(), 1, "no frame has run: the thread is not loaded");
+    s.app.archive_run(None, start + Duration::from_secs(29));
+    assert_eq!(s.app.chat.archive.pending.len(), 1, "still within the limit");
+    s.app.toasts.clear();
+    s.app.archive_run(None, start + Duration::from_secs(31));
+    // the break: take `at_exit || ...` / the `> state::FILE_WAIT` out of `archive_prepare` and a thread that never comes waits for ever
+    assert!(s.app.chat.archive.pending.is_empty() && s.app.toasts.iter().any(|(m, _)| m.contains("did not load in time")), "{:?}", s.app.toasts);
+}
+
+// spec: CHAT-581
+#[test]
+fn chat_581_closing_the_vault_with_a_waiting_save_waits_for_it_and_the_note_is_in_the_old_vault() {
+    let mut s = setup("chat-leave-close");
+    let root = root_of(&s);
+    let (held, _req) = click_while_held(&mut s, "Back from lunch");
+    s.app.close_vault(&root, Remove::default());
+    // the break: take `|| saves` out of `defer_leave` and the vault is dropped with the save in it
+    assert!(s.app.vault.is_some() && s.app.pending_leave.is_some(), "the close waits");
+    let task = s.app.busy.info(&LEAVE_WAIT).expect("the wait is a task");
+    assert!(task.label.contains("chat save"), "{}", task.label);
+    drop(held);
+    for _ in 0..3 {
+        s.app.chat_tick(&s.ctx);
+        s.app.vault_leave_tick();
+    }
+    assert!(s.app.vault.is_none() && s.app.pending_leave.is_none(), "closed when the save was written");
+    assert_eq!(on_disk(&root).len(), 1, "the note is in the vault that was closed");
+}
+
+// spec: CHAT-581
+#[test]
+fn chat_581_switching_vault_with_a_waiting_save_writes_it_into_the_old_vault_and_nothing_into_the_new_one() {
+    let mut s = setup("chat-leave-switch");
+    let (old, new) = (root_of(&s), other_vault("chat-leave-switch-new"));
+    let (held, _req) = click_while_held(&mut s, "Back from lunch");
+    s.app.open_vault_in_background(&new, After::Nothing);
+    assert!(s.app.pending_leave.is_some() && !s.app.vault_load.is_loading(), "the switch waits for the save, nothing loads yet");
+    drop(held);
+    crate::ui_test_support::poll_until("the switch", || {
+        s.app.chat_tick(&s.ctx);
+        s.app.vault_leave_tick();
+        s.app.vault_load_tick(&s.ctx);
+        s.app.vault.as_ref().is_some_and(|v| same_folder(&v.root, &new))
+    });
+    // the break: take `archive_settle_for_leave` and `archive_waits` out of the paths of the switch and the save is dropped by `drop_vault_state`, in the recovery folder
+    assert_eq!(on_disk(&old).len(), 1, "the note is in the old vault");
+    assert!(on_disk(&new).is_empty() && !new.join("addons").exists(), "nothing is in the new vault");
+}
+
+// spec: CHAT-581
+#[test]
+fn chat_581_a_leave_that_does_not_wait_tries_the_save_and_is_refused_while_one_is_left() {
+    let mut s = setup("chat-leave-refused");
+    let (held, _req) = click_while_held(&mut s, "Back from lunch");
+    s.app.toasts.clear();
+    // the break: take `archive_settle_for_leave` out of `prepare_vault_switch` and the switch goes on with the save in `pending`
+    assert!(!s.app.prepare_vault_switch(), "refused: a save is left");
+    assert!(s.app.toasts.iter().any(|(m, _)| m.contains("so the vault is not left")), "{:?}", s.app.toasts);
+    assert!(s.app.vault.is_some() && s.app.chat.archive.pending.len() == 1, "the save stays");
+    drop(held);
+    assert!(s.app.prepare_vault_switch(), "the lock is free: the save is made first");
+    assert_eq!(on_disk(&root_of(&s)).len(), 1);
+}
+
+// spec: CHAT-581
+#[test]
+fn chat_581_a_vault_that_arrived_waits_for_the_save_and_the_dirty_buffer_of_the_old_one() {
+    let mut s = setup("chat-leave-arrived");
+    let (old, new) = (root_of(&s), other_vault("chat-leave-arrived-new"));
+    // the vault is read while nothing waits; then a save is clicked and a note is edited, and the vault arrives
+    s.app.open_vault_in_background(&new, After::Nothing);
+    std::fs::write(old.join("Draft.md"), "# Draft\n").unwrap();
+    s.app.rescan();
+    s.app.open(Path::new("Draft.md"), true);
+    let doc = s.app.notes.get_mut(Path::new("Draft.md")).expect("the note is open");
+    doc.text = "# Draft\n\nan edit that is not saved yet\n".into();
+    doc.dirty = true;
+    doc.last_edit = Instant::now();
+    let (held, _req) = click_while_held(&mut s, "Back from lunch");
+    crate::ui_test_support::poll_until("the vault has arrived and is kept", || {
+        s.app.vault_load_tick(&s.ctx);
+        s.app.vault_load.is_held()
+    });
+    // the break: take `old_vault_settled` out of `vault_load_step` and `clear_buffers` drops the edit and the save is rescued instead of written
+    assert!(s.app.vault.as_ref().is_some_and(|v| same_folder(&v.root, &old)), "the old vault stays while it has something to save");
+    drop(held);
+    crate::ui_test_support::poll_until("the switch", || {
+        s.app.chat_tick(&s.ctx);
+        s.app.vault_load_tick(&s.ctx);
+        s.app.vault.as_ref().is_some_and(|v| same_folder(&v.root, &new))
+    });
+    assert_eq!(on_disk(&old).len(), 1, "the chat note is in the old vault");
+    assert!(std::fs::read_to_string(old.join("Draft.md")).unwrap().contains("an edit that is not saved yet"), "the edit was saved first");
+}
+
+// spec: CHAT-581
+#[test]
+fn chat_581_a_save_that_failed_while_the_leave_waited_keeps_the_vault_and_30_seconds_end_the_wait() {
+    let mut s = setup("chat-leave-failed");
+    let root = root_of(&s);
+    let (held, _req) = click_while_held(&mut s, "Back from lunch");
+    s.app.close_vault(&root, Remove::default());
+    assert!(s.app.pending_leave.is_some());
+    // 30 seconds with the save still waiting: the vault stays, the save stays, and the person is told why
+    s.app.vault_leave_step(Instant::now() + Duration::from_secs(29));
+    assert!(s.app.pending_leave.is_some(), "still within the limit");
+    s.app.vault_leave_step(Instant::now() + Duration::from_secs(31));
+    // the break: take the `saves` out of the `sync || saves` test of `vault_leave_step` and the leave goes on with the save waiting
+    assert!(s.app.pending_leave.is_none() && s.app.vault.is_some() && s.app.chat.archive.pending.len() == 1);
+    assert!(s.app.toasts.iter().any(|(m, _)| m.contains("chat save is still waiting")), "{:?}", s.app.toasts);
+    // the same wait again, and the save fails when the lock comes (the folder is not usable): the leave is dropped and the vault stays
+    s.app.close_vault(&root, Remove::default());
+    assert!(s.app.pending_leave.is_some());
+    s.app.cfg.chat_archive_folder = "../outside".into();
+    s.app.toasts.clear();
+    drop(held);
+    s.app.chat_tick(&s.ctx);
+    s.app.vault_leave_tick();
+    // the break: take the `failed.take()` branch out of `vault_leave_step` and the vault is closed after a save that failed
+    assert!(s.app.pending_leave.is_none() && s.app.vault.is_some(), "the vault stays");
+    assert!(s.app.toasts.iter().any(|(m, _)| m.contains("a chat save failed") || m.contains("A chat save failed")), "{:?}", s.app.toasts);
+    assert!(on_disk(&root).is_empty());
+}
+
+// spec: CHAT-581
+#[test]
+fn chat_581_a_close_request_with_a_waiting_save_is_refused_and_the_window_closes_when_it_is_written() {
+    let mut s = setup("chat-close-wait");
+    let (held, _req) = click_while_held(&mut s, "Back from lunch");
+    // the break: take `archive_may_close` out of the close request in `app/chat.rs` and the window closes with the save waiting
+    assert!(!s.app.archive_may_close(&s.ctx), "the close is cancelled while a save waits");
+    assert_eq!(s.app.chat.archive.closing, Closing::Waiting);
+    drop(held);
+    s.app.chat_tick(&s.ctx);
+    assert_eq!(s.app.chat.archive.closing, Closing::No, "the last save is written: the window closes by itself");
+    assert_eq!(on_disk(&root_of(&s)).len(), 1);
+    assert!(s.app.archive_may_close(&s.ctx), "nothing waits any more");
+}
+
+// spec: CHAT-581
+#[test]
+fn chat_581_a_save_that_failed_while_the_window_waited_to_close_keeps_it_open_and_close_without_saving_gives_the_saves_up() {
+    let mut s = setup("chat-close-failed");
+    let (held, req) = click_while_held(&mut s, "Back from lunch");
+    s.app.cfg.chat_archive_folder = "../outside".into();
+    assert!(!s.app.archive_may_close(&s.ctx));
+    drop(held);
+    s.app.chat_tick(&s.ctx);
+    // the break: send Close in `archive_close_tick` also when `failed` is set and the window closes over a save that was told to have failed
+    assert!(matches!(&s.app.chat.archive.closing, Closing::Failed(why) if why.contains("not usable")), "{:?}", s.app.chat.archive.closing);
+    // "Close without saving": what waits is given up, and the close that follows is let through
+    s.app.cfg.chat_archive_folder = "Chat".into();
+    let held = s.app.sync.tree.try_hold().expect("the tree is free");
+    s.app.archive_request(req);
+    assert!(!s.app.archive_may_close(&s.ctx));
+    s.app.archive_give_up(&s.ctx);
+    assert!(s.app.chat.archive.pending.is_empty() && s.app.chat.archive.closing == Closing::No);
+    assert!(s.app.archive_may_close(&s.ctx));
+    drop(held);
+    s.app.chat_tick(&s.ctx);
+    assert!(on_disk(&root_of(&s)).is_empty(), "the person gave it up: nothing was written");
+}
+
+/// How many files the recovery folder of the window holds.
+fn rescued(s: &Setup) -> Vec<PathBuf> {
+    walk(&s.app.recovery.root)
+}
+
+// spec: CHAT-581, DATA-011
+#[test]
+fn chat_581_at_the_end_of_the_program_a_waiting_save_is_made_and_when_it_cannot_be_it_is_in_the_recovery_folder() {
+    let mut s = setup("chat-exit");
+    let before = rescued(&s).len();
+    // the lock is free at the end: the save is made, and the recovery folder gets nothing
+    let (held, req) = click_while_held(&mut s, "Back from lunch");
+    drop(held);
+    s.app.archive_finish_at_exit(Duration::from_millis(50));
+    assert!(s.app.chat.archive.pending.is_empty() && on_disk(&root_of(&s)).len() == 1);
+    assert_eq!(rescued(&s).len(), before, "nothing needed rescuing");
+    // the lock is held and does not come: the messages are in the recovery folder, the vault has no second note
+    let held = s.app.sync.tree.try_hold().expect("the tree is free");
+    let second = s.one("Release plan");
+    s.app.archive_request(second);
+    assert_eq!(s.app.chat.archive.pending.len(), 1);
+    s.app.archive_finish_at_exit(Duration::ZERO);
+    // the break: take the `archive_rescue` call out of `archive_finish_at_exit` and the save that could not be made is lost
+    let now = rescued(&s);
+    assert!(now.len() > before, "the recovery folder got the note");
+    assert!(now.iter().any(|p| std::fs::read_to_string(p).is_ok_and(|t| t.contains("Release plan") && t.contains("type: chat-messages"))), "{now:?}");
+    assert_eq!(on_disk(&root_of(&s)).len(), 1, "nothing was written into the vault");
+    // without the consent nothing is written anywhere
+    let held2 = held;
+    s.consent();
+    s.app.archive_request(req);
+    s.app.cfg.chat_accounts[0].archive_consent = None;
+    let n = rescued(&s).len();
+    s.app.archive_finish_at_exit(Duration::ZERO);
+    // the break: take the `consent::given` check out of `archive_checked` and `archive_rescue` is the only guard
+    assert_eq!(rescued(&s).len(), n, "no consent: nothing is rescued");
+    drop(held2);
+}
+
+// spec: CHAT-581
+#[test]
+fn chat_581_the_vault_is_dropped_with_a_save_still_waiting_it_goes_to_the_recovery_folder_and_is_told_and_the_archive_forgets_the_vault() {
+    let mut s = setup("chat-drop-guard");
+    let before = rescued(&s).len();
+    let (held, _req) = click_while_held(&mut s, "Back from lunch");
+    s.app.chat.archive.saved = Some((PathBuf::from("A.md"), "Saved".into()));
+    s.app.toasts.clear();
+    s.app.drop_vault_state();
+    // the break: take the `archive_drop_vault` call out of `drop_vault_state` and the request stays in `pending` for the next vault
+    assert!(s.app.chat.archive.pending.is_empty() && s.app.chat.archive.saved.is_none());
+    assert!(s.app.toasts.iter().any(|(m, _)| m.contains("the vault was left") && m.contains("recovery folder")), "{:?}", s.app.toasts);
+    assert!(rescued(&s).len() > before);
+    drop(held);
+}
