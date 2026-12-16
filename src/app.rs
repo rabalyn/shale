@@ -379,6 +379,8 @@ mod person_note;
 mod pick;
 mod rescan;
 mod rescan_watch;
+#[cfg(test)]
+mod retention_window_tests;
 mod screenshot;
 mod settle;
 mod social;

@@ -269,6 +269,13 @@ impl Services {
         self.works.left(now)
     }
 
+    /// A request of the host that was sent under an earlier binding than the bound one is still open (EXT-411): the vault requests of the add-on are refused
+    /// with `STALE_ACTION` meanwhile, so a sync or a retention in the vault that is bound now waits until it has ended (EXT-412). A request of the bound binding is no reason.
+    pub fn earlier_open(&self) -> bool {
+        let now = lock(&self.bound).as_ref().map(|b| b.binding.number());
+        self.works.other_open(now)
+    }
+
     /// The run of `account` is over, `clean` when it ended well, had no more pages, was not cancelled and had no error (EXT-289): the entries it was told to
     /// propose again and did not are dropped then, and stay after any other run. Only an add-on that negotiated `sync-pending` is told them, so the caller
     /// passes `clean` false for one that did not. The end is told to the ledger of the vault the run was started for, and `clean` counts only while that

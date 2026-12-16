@@ -239,6 +239,8 @@ pub struct AddonsApp {
     scheduler: Scheduler,
     /// The syncs and retentions that wait for their add-on to be free, one at a time per add-on (EXT-412).
     queue: queue::Waiting,
+    /// The retentions that are on now, from the setting of the frame the request of the line leaves in (EXT-412): what a retention that waited does when its turn comes.
+    retentions: queue::Retentions,
     /// The matching of the contacts of the address-book families with the own address books (EXT-115).
     matching: crate::contacts::service::Matching,
     /// The computers that sync the add-ons of the open vault, with the vault's folder (EXT-105).
@@ -305,6 +307,7 @@ impl AddonsApp {
             login_form: None,
             scheduler: Scheduler::default(),
             queue: queue::Waiting::default(),
+            retentions: queue::Retentions::new(),
             matching: crate::contacts::service::Matching::default(),
             devices: None,
             vault: None,

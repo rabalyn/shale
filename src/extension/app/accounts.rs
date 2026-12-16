@@ -612,9 +612,16 @@ impl AddonsApp {
         Ok(record)
     }
 
-    /// The add-on has a run or a retention going, or something waits for it: what is asked for now waits behind it (EXT-412).
+    /// The add-on has a run or a retention going, something waits for it, or a request that was sent under an earlier binding of the services to a vault is still
+    /// open: what is asked for now waits behind it (EXT-412).
     pub(super) fn waits_for_others(&self, id: &str) -> bool {
-        self.scheduler.busy_for(id) || self.queue.has_any(id)
+        self.scheduler.busy_for(id) || self.queue.has_any(id) || self.earlier_request_open(id)
+    }
+
+    /// A request of add-on `id` that was sent under an earlier binding of its services than the bound one has not ended (EXT-411, EXT-412): its `vault/*` requests of
+    /// a run that starts now would be refused, and the interval of the run lost.
+    pub(super) fn earlier_request_open(&self, id: &str) -> bool {
+        self.hosts.get(id).is_some_and(|r| r.services.earlier_open())
     }
 
     /// The refusals of a sync of an account that has a run or a retention of its own going: they hold whether or not the sync would have to wait.
@@ -733,7 +740,7 @@ impl AddonsApp {
             if self.queue.has_retention(id, &account.id, job.cache) {
                 return Err("the retention of this account is waiting already".to_string());
             }
-            let work = Work::Retention { cache: job.cache.to_string(), months: job.months, action: job.action.clone() };
+            let work = Work::Retention { cache: job.cache.to_string() };
             self.queue.push(Entry { addon: id.to_string(), account: account.id.clone(), vault: vault.to_path_buf(), work });
             return Ok(());
         }
