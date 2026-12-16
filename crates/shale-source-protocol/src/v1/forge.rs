@@ -12,6 +12,8 @@ pub const MAX_FORGE_TITLE: usize = 512;
 pub const MAX_FORGE_LABEL: usize = 64;
 /// The longest one-line field that is not a title (a name, a branch, a login, a context), in characters.
 pub const MAX_FORGE_LINE: usize = 256;
+/// The longest message of a refused or unsure write (`ForgeActResult`), in characters.
+pub const MAX_FORGE_MESSAGE: usize = 1000;
 /// The longest address, in bytes.
 pub const MAX_FORGE_URL: usize = 2048;
 /// The longest body of an item or a comment in an answer, in bytes (256 KiB). A longer body is cut and `body_truncated` is set.

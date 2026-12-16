@@ -133,7 +133,8 @@ fn ext_300_a_1_2_peer_keeps_working_and_gets_no_forge_feature() {
 // spec: EXT-300
 #[test]
 fn ext_300_the_forge_methods_are_new_names_and_the_frozen_list_of_1_0_is_unchanged() {
-    assert_eq!(FORGE_METHODS.len(), 9);
+    assert_eq!(FORGE_METHODS.len(), 10);
+    assert!(FORGE_METHODS.contains(&FORGE_ACT_LOOKUP) && FORGE_ACT_LOOKUP == "forge/act_lookup");
     for m in FORGE_METHODS {
         assert!(m.starts_with("forge/"), "{m}");
         assert!(!methods::ALL.contains(&m));
@@ -462,6 +463,67 @@ fn ext_303_a_check_refuses_a_bad_write_and_an_unknown_one() {
     let mut changed = item();
     changed.title = "x\u{202E}".into();
     assert!(ForgeActAnswer { result: ForgeActResult::Item { item: changed } }.validate().is_err());
+}
+
+// spec: EXT-308
+#[test]
+fn ext_308_a_write_has_three_typed_outcomes_and_a_refused_or_unsure_one_carries_one_checked_line() {
+    for result in [ForgeActResult::Refused { message: "The forge answered with status 422.".into() }, ForgeActResult::Unsure { message: "The connection broke after the request went out.".into() }] {
+        let answer = ForgeActAnswer { result: result.clone() };
+        round_trip(&answer);
+        answer.validate().unwrap();
+        assert!(serde_json::to_value(&answer).unwrap()["result"]["message"].is_string());
+    }
+    assert_eq!(serde_json::to_value(ForgeActResult::Refused { message: "m".into() }).unwrap()["type"], "refused");
+    assert_eq!(serde_json::to_value(ForgeActResult::Unsure { message: "m".into() }).unwrap()["type"], "unsure");
+    let bad = |message: &str, unsure: bool| {
+        let result = if unsure { ForgeActResult::Unsure { message: message.into() } } else { ForgeActResult::Refused { message: message.into() } };
+        assert!(ForgeActAnswer { result }.validate().is_err(), "{message:?}");
+    };
+    for unsure in [false, true] {
+        bad("", unsure);
+        bad("two\nlines", unsure);
+        bad("bell\u{7}", unsure);
+        bad("bidi\u{202E}", unsure);
+        bad(&"x".repeat(MAX_FORGE_MESSAGE + 1), unsure);
+    }
+    ForgeActAnswer { result: ForgeActResult::Refused { message: "x".repeat(MAX_FORGE_MESSAGE) } }.validate().unwrap();
+    // an older reader takes a new outcome as Unknown, which the host must treat as unsure (the type says so)
+    let r: ForgeActAnswer = serde_json::from_value(json!({"result": {"type": "deferred", "message": "later"}})).unwrap();
+    assert_eq!(r.result, ForgeActResult::Unknown);
+}
+
+// spec: EXT-309
+#[test]
+fn ext_309_the_lookup_takes_the_action_and_a_time_and_answers_what_was_found_or_nothing() {
+    for action in actions() {
+        let params = ForgeActLookupParams { account: "gh".into(), action, since: "2026-12-16T09:50:00Z".into() };
+        round_trip(&params);
+        params.validate().unwrap();
+    }
+    for found in [None, Some(ForgeActResult::Item { item: item() }), Some(ForgeActResult::Comment { comment: comment() }), Some(ForgeActResult::Reactions { reactions: vec![ForgeReaction { content: "eyes".into(), count: 1, mine: true }] })]
+    {
+        let answer = ForgeActLookupAnswer { found, checked_at: "2026-12-16T10:00:00Z".into() };
+        round_trip(&answer);
+        answer.validate().unwrap();
+    }
+    // `found` may be left out: it is "not there"
+    let lean: ForgeActLookupAnswer = serde_json::from_value(json!({"checked_at": "2026-12-16T10:00:00Z"})).unwrap();
+    assert_eq!(lean.found, None);
+    let params = |action: ForgeAction, since: &str, account: &str| ForgeActLookupParams { account: account.into(), action, since: since.into() };
+    assert!(params(actions().remove(0), "", "gh").validate().is_err(), "a lookup without a time");
+    assert!(params(actions().remove(0), "yesterday", "gh").validate().is_err());
+    assert!(params(actions().remove(0), "2026-12-16T09:50:00Z", "").validate().is_err());
+    assert!(params(ForgeAction::Unknown, "2026-12-16T09:50:00Z", "gh").validate().is_err(), "a bad action is refused as for forge/act");
+    assert!(params(ForgeAction::Comment { repo: "o/n".into(), kind: ForgeItemKind::Issue, number: 1, body: " ".into() }, "2026-12-16T09:50:00Z", "gh").validate().is_err());
+    // what is found is a done result: a refusal or an unsure write is no find, and the time of the check is needed
+    for found in [ForgeActResult::Refused { message: "m".into() }, ForgeActResult::Unsure { message: "m".into() }] {
+        assert!(ForgeActLookupAnswer { found: Some(found), checked_at: "2026-12-16T10:00:00Z".into() }.validate().is_err());
+    }
+    assert!(ForgeActLookupAnswer { found: None, checked_at: String::new() }.validate().is_err());
+    let mut changed = item();
+    changed.title = "x\u{202E}".into();
+    assert!(ForgeActLookupAnswer { found: Some(ForgeActResult::Item { item: changed }), checked_at: "2026-12-16T10:00:00Z".into() }.validate().is_err());
 }
 
 // spec: EXT-304
