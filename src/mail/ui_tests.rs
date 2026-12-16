@@ -2837,6 +2837,104 @@ fn mail_127_a_note_picked_from_disk_by_path_is_counted_with_its_versions_and_a_r
     assert!(!w.shows("This note holds"), "{:?}", w.texts);
 }
 
+/// A note with umlauts, a comment and an own version, all holding SECRET.
+const ENCODED_NOTE: &str = "# Größe\nÄpfel, Übermut, Café, naïve, déjà vu, “quotes” – 5 €\nhello %%SECRET%%\n\n<!-- shale: mine -->\nSECRET2 äöü\n<!-- /shale: mine -->\nend ß\n";
+
+/// The notes in other encodings of #1486, by file name: what is written to the vault and what the name is called in the picker.
+fn encoded_notes() -> Vec<(&'static str, Vec<u8>)> {
+    use crate::encoding::Charset;
+    let damaged = ["Größe, Übergröße, Äpfel %%SECRET%% ".as_bytes(), &[0xff][..], " und mehr".as_bytes()].concat();
+    vec![
+        ("alpha.md", Charset::Windows1252.encode_single(ENCODED_NOTE).unwrap()),
+        ("bravo.md", Charset::encode_utf16(PRIVATE_NOTE, true, true)),
+        ("charlie.md", Charset::encode_utf16(PRIVATE_NOTE, false, true)),
+        ("delta.md", Charset::encode_utf16(PRIVATE_NOTE, true, false)),
+        ("echo.md", Charset::encode_utf16(PRIVATE_NOTE, false, false)),
+        ("foxtrot.md", damaged),
+    ]
+}
+
+/// "Attach note" for the note whose name starts with `query`, through the picker.
+fn attach_note_by_picker(w: &mut W, query: &str) {
+    w.click("mail:compose:att-note");
+    w.settle();
+    w.type_text(query);
+    w.frame(vec![]);
+    assert!(w.has("mail:picker:0"), "the picker offers the file {query}");
+    w.click("mail:picker:0");
+    w.frame(vec![]);
+}
+
+// spec: MAIL-127, OWN-020, #1486
+// Put `from_utf8_lossy` back in `MailView::attach_from_vault` (or in `attach_note_checked`) and the umlauts are U+FFFD: this fails.
+#[test]
+fn mail_127_a_windows_1252_note_is_attached_as_whole_utf8_text_without_its_own_versions() {
+    let (mut w, _smtp) = compose_world("attach-1252", 0);
+    let (name, bytes) = encoded_notes().remove(0);
+    std::fs::write(w.dir.join(name), &bytes).unwrap();
+    w.app.actions.push(crate::app::Action::Rescan);
+    w.until("the vault knows the note", |a| a.mail.vault.as_ref().is_some_and(|v| v.files.iter().any(|f| f.0 == name)));
+    w.press_text(Key::C, Modifiers::NONE, "c");
+    attach_note_by_picker(&mut w, "alpha");
+    let c = w.app.mail.compose.as_ref().unwrap();
+    assert!(c.error.is_none(), "{:?}", c.error);
+    let text = String::from_utf8(c.draft.attachments[0].data.to_vec()).expect("UTF-8");
+    assert!(!text.contains('\u{FFFD}'), "{text:?}");
+    assert!(text.starts_with("# Größe\nÄpfel, Übermut, Café, naïve, déjà vu, “quotes” – 5 €\nhello %%SECRET%%\n"), "{text:?}");
+    assert!(text.ends_with("end ß\n") && !text.contains("SECRET2") && !text.contains("shale: mine"), "{text:?}");
+    assert!(w.shows("1 of your versions was not attached"), "{:?}", w.texts);
+    assert_eq!(std::fs::read(w.dir.join(name)).unwrap(), bytes, "the file on disk is not changed");
+}
+
+// spec: MAIL-127, OWN-020, #1486
+// With `from_utf8_lossy` back, every one of these is attached (damaged, own versions not recognised): the error is missing and the attachment list is not empty.
+// Without the NUL check of `compose::note_text`, the two files without a byte order mark are attached with their NUL bytes.
+#[test]
+fn mail_127_a_note_that_cannot_be_read_as_text_is_not_attached_and_says_so() {
+    let (mut w, _smtp) = compose_world("attach-unreadable", 0);
+    let notes = encoded_notes();
+    for (name, bytes) in &notes[1..] {
+        std::fs::write(w.dir.join(name), bytes).unwrap();
+    }
+    w.app.actions.push(crate::app::Action::Rescan);
+    w.until("the vault knows the notes", |a| a.mail.vault.as_ref().is_some_and(|v| notes[1..].iter().all(|n| v.files.iter().any(|f| f.0 == n.0))));
+    w.press_text(Key::C, Modifiers::NONE, "c");
+    for (name, bytes) in &notes[1..] {
+        attach_note_by_picker(&mut w, name.trim_end_matches(".md"));
+        let c = w.app.mail.compose.as_ref().unwrap();
+        assert!(c.draft.attachments.is_empty(), "{name}: nothing is attached");
+        let e = c.error.clone().unwrap_or_default();
+        assert!(e.contains(&format!("“{name}” was not attached")) && e.contains("Convert it to UTF-8, or attach it from disk as it is"), "{name}: {e}");
+        assert!(w.shows(&format!("“{name}” was not attached")), "{name}: {:?}", w.texts);
+        assert!(!w.shows("SECRET"), "{name}: the text is nowhere: {:?}", w.texts);
+        assert_eq!(&std::fs::read(w.dir.join(name)).unwrap(), bytes, "{name}: the file on disk is not changed");
+    }
+}
+
+// spec: MAIL-127, #1486
+// With `from_utf8_lossy` back in `Compose::refresh_private`, the UTF-16 files (with and without mark) get no line, and the damaged one gets none either.
+#[test]
+fn mail_127_a_note_from_disk_is_counted_in_utf16_too_and_a_note_nothing_reads_is_said_and_all_bytes_stay() {
+    let (mut w, _smtp) = compose_world("attach-disk-encoded", 0);
+    let notes = encoded_notes();
+    w.press_text(Key::C, Modifiers::NONE, "c");
+    for (name, bytes) in &notes {
+        std::fs::write(w.dir.join(name), bytes).unwrap();
+        let path = w.dir.join(name);
+        w.typ("mail:compose:att-path", &path.display().to_string());
+        w.click("mail:compose:att-add");
+        w.frame(vec![]);
+        let atts = w.app.mail.compose.as_ref().unwrap().draft.attachments.clone();
+        assert_eq!(atts.last().unwrap().data.as_slice(), bytes.as_slice(), "{name}: the bytes are the file");
+        assert!(!w.shows("SECRET"), "{name}: {:?}", w.texts);
+        if *name == "foxtrot.md" {
+            assert!(w.shows(&format!("{name}: Shale could not check this note for comments and versions of your own. It is sent as it is.")), "{:?}", w.texts);
+        } else {
+            assert!(w.shows(&format!("{name}: This note holds 1 comment and 1 version of your own. They are sent with the file.")), "{name}: {:?}", w.texts);
+        }
+    }
+}
+
 // ------------------------------------------------------------ phase 4: signing and encrypting (ADR-0011)
 
 use crate::mail::crypto::testmail;

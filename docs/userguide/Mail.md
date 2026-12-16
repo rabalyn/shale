@@ -93,7 +93,7 @@ that folder or account is gone), without asking for anything. See [[Tabs]].
 - **Drag a file from the file list into the mail you are writing** to attach it: a drop anywhere on the window except the
   text of the body attaches it (a note as "Attach note", its markdown as `text/markdown`; the compose window tells you, under its
   other notices, how many comments and own versions a note attachment holds, such as "Plan.md: This note holds 2 comments. They are sent
-  with the file.", and never what they say). A note dropped **on the text of
+  with the file.", and never what they say). A note in an older encoding such as Windows-1252 is attached as UTF-8 text; a note that Shale cannot read as text (UTF-16, damaged text) is not attached from the vault, and the window says so; attach it from disk with **Choose files…** to send it as it is, and the window counts its comments and own versions as for any note). A note dropped **on the text of
   the body** puts a link to it there instead (`[[Note]]`, where you let go); a file that is no note is attached wherever
   you drop it. A folder is refused with a message. While you drag, the place is outlined and a label says what happens
   ("Attach", "Insert link"); **Esc** cancels the drag and keeps the window open. Without the mouse, right-click the file

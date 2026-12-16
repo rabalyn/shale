@@ -2797,11 +2797,7 @@ impl MailView {
     /// list and of its menu (MAIL-246, MAIL-249). True when it was attached; a failure is the compose window's error.
     pub fn attach_from_vault(&mut self, rel: &str) -> bool {
         let note = self.vault.as_ref().is_some_and(|v| v.files.iter().any(|(f, n)| f == rel && *n));
-        let r = self
-            .vault
-            .as_ref()
-            .map(|v| read_for_attachment(&v.root.join(rel)).and_then(|a| if note { compose::att_from_note_checked(a.name.trim_end_matches(".md"), &String::from_utf8_lossy(&a.data)) } else { Ok((a, None)) }))
-            .unwrap_or_else(|| Err("No vault is open.".into()));
+        let r = self.vault.as_ref().map(|v| read_for_attachment(&v.root.join(rel)).and_then(|a| if note { attach_note_checked(&a) } else { Ok((a, None)) })).unwrap_or_else(|| Err("No vault is open.".into()));
         let Some(c) = self.compose.as_mut() else { return false };
         match r.and_then(|(a, said)| c.add_attachment(a).map(|()| said)) {
             Ok(said) => {
@@ -2897,6 +2893,13 @@ impl MailView {
     pub fn outbox_count(&self, account: &str) -> usize {
         self.local_items.iter().filter(|i| i.account == account && i.state != State::Sent).count()
     }
+}
+
+/// "Attach note" for the note file `a` (its bytes): read as the vault reads a note and attached as UTF-8 text without the own versions (MAIL-127, OWN-020, #1486). A note that cannot be
+/// read as text is an error naming the file; nothing is attached, and no lossy copy is made.
+fn attach_note_checked(a: &compose::Att) -> Result<(compose::Att, Option<String>), String> {
+    let text = compose::note_text(a.data.to_vec()).map_err(|why| format!("“{}” was not attached: its text cannot be read ({why}). Convert it to UTF-8, or attach it from disk as it is (“Choose files…”).", a.name))?;
+    compose::att_from_note_checked(a.name.trim_end_matches(".md"), &text)
 }
 
 /// A file on disk as an attachment (MAIL-127).

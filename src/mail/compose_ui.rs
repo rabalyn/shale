@@ -168,7 +168,11 @@ impl Compose {
             }
             let words = match old.iter().position(|(d, _)| std::sync::Arc::ptr_eq(d, &a.data)) {
                 Some(i) => old.swap_remove(i).1,
-                None => crate::markdown::private_count::count(&String::from_utf8_lossy(&a.data)).words(),
+                None => match crate::mail::compose::note_text_for_count(&a.data) {
+                    Ok(text) => crate::markdown::private_count::count(&text).words(),
+                    // the bytes stay as they are (a warning only, MAIL-127, #1486); never silent, never the text
+                    Err(_) => Some("Shale could not check this note for comments and versions of your own. It is sent as it is.".to_string()),
+                },
             };
             now.push((a.data.clone(), words));
         }
