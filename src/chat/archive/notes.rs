@@ -110,6 +110,8 @@ pub fn replace_message_owned(text: &str, new: &Msg) -> Option<(String, bool)> {
     let sec = doc.msgs[i].sec;
     let copy = match owned::update(&mut doc, i, new) {
         owned::Update::Same => return None,
+        // (only the entry changed: the note is written as it is, with its new line)
+        owned::Update::Line => return Some((owned::with_line(text, &doc), false)),
         owned::Update::Changed { copy } => copy,
     };
     doc.msgs[i].sec = sec;
@@ -280,7 +282,7 @@ pub fn new_note(h: &Head, title: &str, events: &[&EventItem], msgs: &[Msg], nav:
     let mut sorted = msgs.to_vec();
     transcript::sort(&mut sorted);
     // what Shale wrote of each message is in the check line (OWN-003); a deleted message has no value
-    let line = sorted.iter().filter(|m| m.body != render::DELETED).map(|m| Entry { id: m.anchor.clone(), value: crate::own::canon::value(&owned::hashed(m)) }).collect();
+    let line = sorted.iter().filter(|m| m.body != render::DELETED).map(|m| Entry::new(m.anchor.clone(), crate::own::canon::value(&owned::hashed(m)))).collect();
     let doc = transcript::Doc { pre: format!("{}\n# {title}", front_matter(h, first, &ids)), msgs: sorted, nav, line, foreign: None };
     refresh(&transcript::render(&doc, h.day.is_none()))
 }
