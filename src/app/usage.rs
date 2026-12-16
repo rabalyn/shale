@@ -168,7 +168,14 @@ impl ShaleApp {
     /// Every frame: the retentions of the add-ons' accounts that ended are taken into the jobs of the data usage, and the add-ons are told
     /// the age limit of their fetch from the settings (ZAM-049).
     fn usage_addons(&mut self) {
-        for done in self.addons_app.poll_prunes() {
+        let ended = self.addons_app.poll_prunes();
+        // a retention ended and another sync or retention of its add-on waits: the window comes back, and the next one starts at the top of that frame (EXT-412)
+        if !ended.is_empty() && self.addons_app.has_waiting() {
+            if let Some(c) = &self.ctx {
+                c.request_repaint();
+            }
+        }
+        for done in ended {
             let id = crate::registry::Key::new(&done.addon, &done.cache).ok().and_then(|k| CacheId::of_key(&k));
             if let Some(id) = id {
                 self.usage.external_answer(id, done.result);

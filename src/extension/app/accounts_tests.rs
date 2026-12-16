@@ -14,7 +14,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 use test_dir::TestDir;
 
-fn account(id: &str) -> Account {
+pub(super) fn account(id: &str) -> Account {
     let mut a = Account::new(&AccountSchema::default());
     a.id = id.to_string();
     a.name = format!("Account {id}");
@@ -22,7 +22,7 @@ fn account(id: &str) -> Account {
     a
 }
 
-fn addons_with(addon: &str, id: &str) -> Map<String, Value> {
+pub(super) fn addons_with(addon: &str, id: &str) -> Map<String, Value> {
     let mut addons = Map::new();
     model::upsert(&mut addons, addon, account(id));
     addons
