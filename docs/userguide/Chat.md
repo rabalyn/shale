@@ -316,6 +316,9 @@ that you know who can read it.
   send: nothing was sent, and the text and the chips stay in the box. Only after the last **Send file** does the text go (through the undo
   window above) and the files after it. A file larger than the server takes, or larger than the 25 MB that Shale sends at most, is refused, naming the file and the limit. If a file changed after you
   answered, it is **not** sent: the question comes again with the file as it is now.
+  A note goes as the file is on disk, so its comments (`%%…%%`, `<!-- … -->`) and your own versions go along. The question says so in the
+  warning colour ("This note holds 2 comments and 1 version of your own. They are sent with the file."): how many, never what they say.
+  It is a warning, **Send file** still works, and the file is not changed.
 - **The personal-data check**: for a note the question runs the same check as publishing a site (see [[Publishing a vault]]) before
   its button is enabled, on this computer and offline. When it finds something (an address, a phone number, an IBAN…) it lists
   what, where and a preview, and **Send anyway (I checked)** works only after you used **Open the note** (it opens in a tab) and the

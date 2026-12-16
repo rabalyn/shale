@@ -1871,7 +1871,10 @@ a made-up university, Northfield University (`matrix.northfield.example`, login 
   taken out of `body` and of the HTML, and a link inside a comment is no file. Code keeps its signs. When Shale cannot tell what is
   private (a `%%` or `<!--` with no clear partner, a marker of your own version with no partner), **nothing is sent**: Send is off,
   the send key does nothing, no file dialog opens, the text stays in the box, and a line under the buttons says why with the
-  line number. After a clean take-out a quiet line says how many private parts stay.
+  line number. After a clean take-out a quiet line says how many private parts stay. A note sent **as a file** goes as its bytes on
+  disk, so its comments and own versions go along; the file's dialog says how many (never their text), as a warning that does not block
+  **Send file**, and a note attached to a mail says the same in a line of the compose window, for every way a note gets in
+  (CHAT-525, MAIL-127, #1482).
 - **Deleted messages are purged** (CHAT-443…CHAT-450, ADR-0047): a message deleted in Matrix is removed from its
   note, its saved file, the undo steps, the trash copies and the clipboard at once; from the file history and the
   unpushed git history of this device in a background batch (at most hourly, or **Purge now**); and, only when

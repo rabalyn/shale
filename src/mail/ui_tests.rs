@@ -2774,6 +2774,69 @@ fn attachments_come_from_the_vault_and_notes_and_addresses_from_the_people_notes
     assert!(w.app.mail.compose.as_ref().unwrap().draft.attachments.is_empty());
 }
 
+/// A note with a comment and an own version, both holding SECRET.
+const PRIVATE_NOTE: &str = "# Priv\nhello %%SECRET%%\n\n<!-- shale: mine -->\nSECRET2\n<!-- /shale: mine -->\nend\n";
+
+// spec: MAIL-127, #1482
+#[test]
+fn mail_127_attach_note_says_how_many_comments_go_along_and_the_old_notice_for_the_versions_stays() {
+    let (mut w, _smtp) = compose_world("attach-private", 0);
+    std::fs::write(w.dir.join("Priv.md"), PRIVATE_NOTE).unwrap();
+    std::fs::write(w.dir.join("Quiet.md"), "# Quiet\nnothing\n").unwrap();
+    w.app.actions.push(crate::app::Action::Rescan);
+    w.until("the vault knows the notes", |a| a.mail.vault.as_ref().is_some_and(|v| v.files.iter().any(|f| f.0 == "Priv.md") && v.files.iter().any(|f| f.0 == "Quiet.md")));
+    w.press_text(Key::C, Modifiers::NONE, "c");
+    for name in ["priv", "quiet"] {
+        w.click("mail:compose:att-note");
+        w.settle();
+        w.type_text(name);
+        w.frame(vec![]);
+        w.click("mail:picker:0");
+    }
+    w.frame(vec![]);
+    // the comment goes along; the own version was left out as before (OWN-020), so it is not counted
+    assert!(w.shows("Priv.md: This note holds 1 comment. It is sent with the file."), "{:?}", w.texts);
+    assert!(!w.shows("version of your own"), "{:?}", w.texts);
+    assert!(w.shows("1 of your versions was not attached"), "the old notice is still there: {:?}", w.texts);
+    // a note with nothing private has no line, and the text of the note is never painted
+    assert!(!w.shows("Quiet.md: This note holds") && !w.shows("SECRET"), "{:?}", w.texts);
+    // nothing was changed in the bytes
+    let atts = w.app.mail.compose.as_ref().unwrap().draft.attachments.clone();
+    let text = String::from_utf8(atts[0].data.to_vec()).unwrap();
+    assert!(text.contains("%%SECRET%%") && !text.contains("SECRET2"), "{text:?}");
+    w.frame(vec![]);
+    assert!(Arc::ptr_eq(&atts[0].data, &w.app.mail.compose.as_ref().unwrap().draft.attachments[0].data));
+    // removing the attachment removes its line
+    w.click("mail:compose:att-remove:0");
+    w.frame(vec![]);
+    assert!(!w.shows("This note holds"), "{:?}", w.texts);
+}
+
+// spec: MAIL-127, #1482
+#[test]
+fn mail_127_a_note_picked_from_disk_by_path_is_counted_with_its_versions_and_a_reopened_draft_says_it_again() {
+    let (mut w, _smtp) = compose_world("attach-private-path", 0);
+    let path = w.dir.join("Own.md");
+    std::fs::write(&path, PRIVATE_NOTE).unwrap();
+    w.press_text(Key::C, Modifiers::NONE, "c");
+    w.typ("mail:compose:att-path", &path.display().to_string());
+    w.click("mail:compose:att-add");
+    w.frame(vec![]);
+    // as a file from disk it carries the person's versions too
+    assert!(w.shows("Own.md: This note holds 1 comment and 1 version of your own. They are sent with the file."), "{:?}", w.texts);
+    assert!(!w.shows("SECRET"), "{:?}", w.texts);
+    let draft = w.app.mail.compose.as_ref().unwrap().draft.clone();
+    assert_eq!(draft.attachments[0].data.as_slice(), PRIVATE_NOTE.as_bytes(), "the bytes are the file");
+    // a draft that is opened again
+    w.app.mail.compose = Some(crate::mail::compose_ui::Compose::from_saved(draft, 0));
+    w.frame(vec![]);
+    assert!(w.shows("Own.md: This note holds 1 comment and 1 version of your own."), "{:?}", w.texts);
+    // the bytes of an attachment that is replaced are counted again
+    w.app.mail.compose.as_mut().unwrap().draft.attachments[0].data = Arc::new(b"plain\n".to_vec());
+    w.frame(vec![]);
+    assert!(!w.shows("This note holds"), "{:?}", w.texts);
+}
+
 // ------------------------------------------------------------ phase 4: signing and encrypting (ADR-0011)
 
 use crate::mail::crypto::testmail;

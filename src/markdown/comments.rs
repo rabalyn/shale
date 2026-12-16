@@ -35,6 +35,17 @@ pub fn in_message(text: &str) -> Result<Vec<Range<usize>>, (usize, &'static str)
     }
 }
 
+/// How many comments the bytes of a **note file** hold, and the 1-based line and the opener (`%%` or `<!--`) of the first place that is in doubt, for the
+/// warning before a note goes out as a file (CHAT-525, MAIL-127, #1482). The scan is the one of an export ([`notices`]): a note has front matter, a
+/// marker of the program is no comment, an Excalidraw file has none. It is **never switched off** by [`Off`] (that is for the editor's parse of a block):
+/// a count that missed a comment would say less than the file holds. Never the text of a comment.
+pub fn count(text: &str) -> (usize, Option<(usize, &'static str)>) {
+    let _on = Off::set(false);
+    let scanned = scan(text, Of::Export);
+    let first = scanned.doubts.iter().min_by_key(|d| d.line).map(|d| (d.line, d.kind.sign()));
+    (scanned.ranges.len(), first)
+}
+
 /// What a scan reads: a note as the editor shows it, a note as an export reads it, or a chat message.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Of {

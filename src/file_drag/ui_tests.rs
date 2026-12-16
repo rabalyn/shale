@@ -324,6 +324,19 @@ fn edit_217_the_key_with_no_note_open_says_so_and_changes_nothing() {
     assert_eq!(std::fs::read_to_string(w.dir.join("Host.md")).unwrap(), HOST);
 }
 
+// spec: MAIL-246, MAIL-127, #1482
+#[test]
+fn mail_246_a_note_dropped_on_the_mail_window_says_how_many_comments_go_along() {
+    let mut w = W::with_compose("attach-private");
+    std::fs::write(w.dir.join("Alpha.md"), "Alpha %%SECRET%% <!-- SECRET -->\n").unwrap();
+    let to = w.window_outside_body();
+    w.drag_drop("Alpha", to);
+    assert_eq!(w.attachments(), [("Alpha.md".to_string(), "text/markdown".to_string())]);
+    assert!(w.painted("Alpha.md: This note holds 2 comments. They are sent with the file."), "{:?}", w.hl.text);
+    assert!(!w.hl.text.iter().any(|(t, _)| t.contains("SECRET")));
+    assert_eq!(w.app.mail.compose.as_ref().unwrap().draft.attachments[0].data.as_slice(), "Alpha %%SECRET%% <!-- SECRET -->\n".as_bytes(), "the bytes are the file");
+}
+
 // spec: MAIL-246
 #[test]
 fn mail_246_a_file_dropped_on_the_mail_window_is_attached_and_a_note_as_attach_note() {

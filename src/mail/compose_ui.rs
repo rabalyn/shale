@@ -116,6 +116,14 @@ pub struct Compose {
     pub keys_running: bool,
     /// Where the window and the text of the body were drawn last: what a file dragged from the file list lands on (MAIL-246)
     pub drop_areas: Option<crate::file_drag::ComposeAreas>,
+    /// What the notes among the attachments hold of comments and own versions, counted once for each attachment (by its bytes, `Arc::ptr_eq`), not for each
+    /// frame (MAIL-127, #1482): the words of [`crate::markdown::private_count`], or `None` when there is nothing to say
+    private: Vec<(std::sync::Arc<Vec<u8>>, Option<String>)>,
+}
+
+/// Whether an attachment is a note by its name: `.md`, any case.
+fn is_note_name(name: &str) -> bool {
+    name.len() >= 3 && name.get(name.len() - 3..).is_some_and(|e| e.eq_ignore_ascii_case(".md"))
 }
 
 impl Compose {
@@ -144,7 +152,33 @@ impl Compose {
             keys_wanted: None,
             keys_running: false,
             drop_areas: None,
+            private: vec![],
         }
+    }
+
+    /// Count what the notes among the attachments of the draft **as they are now** hold (MAIL-127, #1482): the bytes that go out, whichever way they came
+    /// (Attach note, the vault, a drop, a path, a draft opened again, a forwarded mail). An attachment whose bytes were counted before is not counted again,
+    /// and one that is gone is forgotten.
+    pub fn refresh_private(&mut self) {
+        let mut old = std::mem::take(&mut self.private);
+        let mut now: Vec<(std::sync::Arc<Vec<u8>>, Option<String>)> = vec![];
+        for a in self.draft.attachments.iter().filter(|a| is_note_name(&a.name)) {
+            if now.iter().any(|(d, _)| std::sync::Arc::ptr_eq(d, &a.data)) {
+                continue;
+            }
+            let words = match old.iter().position(|(d, _)| std::sync::Arc::ptr_eq(d, &a.data)) {
+                Some(i) => old.swap_remove(i).1,
+                None => crate::markdown::private_count::count(&String::from_utf8_lossy(&a.data)).words(),
+            };
+            now.push((a.data.clone(), words));
+        }
+        self.private = now;
+    }
+
+    /// One line for each note among the attachments that holds a comment or an own version (or a mark in doubt): `Plan.md: This note holds …`. Never the text.
+    /// Call [`Compose::refresh_private`] first.
+    pub fn private_notices(&self) -> Vec<String> {
+        self.draft.attachments.iter().filter(|a| is_note_name(&a.name)).filter_map(|a| self.private.iter().find(|(d, _)| std::sync::Arc::ptr_eq(d, &a.data)).and_then(|(_, w)| w.as_ref()).map(|w| format!("{}: {w}", a.name))).collect()
     }
 
     /// What the key lookup is about: the standard and the addresses.
@@ -418,6 +452,12 @@ impl MailView {
             }
             for n in &c.notes {
                 ui.label(RichText::new(n.as_str()).size(12.5).color(theme::palette().link_missing));
+            }
+            // the comments and own versions of a note that goes out as a file: said, from the attachments as they are now (MAIL-127, #1482)
+            c.refresh_private();
+            for (i, n) in c.private_notices().iter().enumerate() {
+                let r = ui.label(RichText::new(n.as_str()).size(12.5).color(theme::palette().warn));
+                rec(rects, format!("mail:compose:att-private:{i}"), &r);
             }
             // an attachment that a cut-off replacement left missing (MAIL-216, MAIL-217)
             for (i, al) in c.att_alerts.iter().enumerate() {
