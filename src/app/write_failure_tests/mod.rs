@@ -57,6 +57,8 @@ macro_rules! three_kinds {
     };
 }
 
+pub(super) use three_kinds;
+
 mod boards;
 mod drawings;
 mod edits;

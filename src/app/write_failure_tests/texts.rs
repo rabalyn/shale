@@ -43,7 +43,7 @@ fn text_reopen(app: &mut ShaleApp, rel: &Path) -> Option<String> {
 }
 
 /// The expectation for the text file `file` that holds `old` and is saved as `new`; another program writes UTF-8 text.
-fn text_expect(what: &str, file: &str, old: &[u8], new: Vec<u8>) -> Expect {
+pub(super) fn text_expect(what: &str, file: &str, old: &[u8], new: Vec<u8>) -> Expect {
     Expect {
         what: what.to_string(),
         file: file.to_string(),
