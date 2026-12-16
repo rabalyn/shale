@@ -83,7 +83,7 @@ src/panels.rs | modals | 582
 src/panels.rs | tasks_view | 111
 src/pdf/blocks.rs | parse_anchored | 168
 src/pdf/book_export.rs | lay_out | 228
-src/pdf/export.rs | note_body | 355
+src/pdf/export.rs | note_body | 343
 src/pdf/export_dialog.rs | show | 174
 src/pdf/tex/book.rs | write_book_in_shale | 140
 src/pdf/tex/dialog.rs | show | 154

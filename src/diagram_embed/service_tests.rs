@@ -66,7 +66,7 @@ impl Rig {
     }
 }
 
-// spec: EXT-388
+// spec: EXT-388, EXT-362
 #[test]
 fn ext_388_the_first_page_is_shown_and_a_page_is_picked_by_its_name_and_an_unknown_one_is_said_in_words() {
     let r = rig("embed-service-pages");
@@ -85,7 +85,7 @@ fn ext_388_the_first_page_is_shown_and_a_page_is_picked_by_its_name_and_an_unkno
     assert_eq!(said.unwrap(), "There is no page named Nope.");
 }
 
-// spec: EXT-389
+// spec: EXT-389, EXT-362
 #[test]
 fn ext_389_the_same_bytes_at_the_same_version_open_no_second_session_and_another_page_or_version_does() {
     let r = rig("embed-service-digest");
@@ -174,12 +174,15 @@ fn ext_390_an_idle_embed_asks_for_no_frame() {
     let r = rig("embed-service-idle");
     r.file("a.fake", b"abc");
     r.ready("a.fake", &PageSel::First, at(1));
-    for _ in 0..3 {
+    // (the first frame takes in the repaint that the job asked for when it was done; the ones after it ask for none)
+    for n in 0..4 {
         let out = r.ctx.run_ui(RawInput::default(), |_ui| {
             assert!(matches!(r.look("a.fake", &PageSel::First, at(1), true), Seen::Ready(_)));
         });
         let delay = out.viewport_output.get(&egui::ViewportId::ROOT).map_or(Duration::MAX, |v| v.repaint_delay);
-        assert_eq!(delay, Duration::MAX, "nothing asks for a repaint");
+        if n > 0 {
+            assert_eq!(delay, Duration::MAX, "nothing asks for a repaint");
+        }
     }
     assert_eq!(r.source.fetched(), 1);
 }

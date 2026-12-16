@@ -24,7 +24,7 @@ fn well_formed(text: &str) {
     crate::svg_safe::parse(text, &options).expect("the SVG of Shale's own reader reads it");
 }
 
-// spec: EXT-392
+// spec: EXT-392, EXT-362
 #[test]
 fn ext_392_a_page_is_a_well_formed_svg_that_has_no_script_and_no_reference_outside_itself() {
     let mut item = filled_rect("a", [10.0, 10.0, 50.0, 30.0], rgb(255, 0, 0));

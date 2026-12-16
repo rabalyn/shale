@@ -1,5 +1,5 @@
 //! A page of a diagram file for an export (EXT-393): the page as an SVG picture, made from the display list by [`crate::diagram::page_svg`] with `Look::paper`, and the sentence that goes into the
-//! report of the export when it cannot be. The exports run on their own thread, so [`for_export`] blocks it, through the same service and cache as an embed ([`Service::get_blocking`]), and looks at the
+//! report of the export when it cannot be. The exports run on their own thread, so [`for_export`] blocks it, through the same service and cache as an embed (`Service::get_blocking`), and looks at the
 //! `cancelled` function of the export. **Without a usable format the answer is [`Exported::Unclaimed`]** and the export does what it does for any file of that kind (an unknown file, or, for
 //! `a.x.svg`, the picture it is); a diagram that failed is a sentence for the report, never an empty place and never a failed export. The order and the output are the same every time: the name of
 //! the picture is made from a digest of its text.

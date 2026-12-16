@@ -19,7 +19,7 @@ fn vault() -> (Vault, TestDir) {
     (Vault::open(&d).unwrap(), d)
 }
 
-// spec: EXT-393
+// spec: EXT-393, EXT-362, EXT-394
 #[test]
 fn ext_393_a_diagram_is_a_picture_in_the_pdf_and_a_diagram_that_failed_is_a_sentence_in_the_report() {
     let (v, d) = vault();

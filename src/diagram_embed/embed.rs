@@ -1,5 +1,5 @@
 //! What an embed of a diagram shows in the editor and in the reading view (EXT-388): the size it takes from the page and the link (`|300`, `|300x200`, as every picture), the painting of the
-//! page with the painter of the tab and the look of the window (EXT-362), and the sentence in its place when there is no page. Nothing here reads a file: [`face`] asks the [`Service`],
+//! page with the painter of the tab and the look of the window (EXT-362), and the sentence in its place when there is no page. Nothing here reads a file: [`face`] asks the service,
 //! which answers from memory.
 
 use super::service::{service, Seen, Want};

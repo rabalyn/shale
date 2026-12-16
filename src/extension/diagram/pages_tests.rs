@@ -34,7 +34,7 @@ fn png() -> Vec<u8> {
     crate::media::png_bytes(&eframe::egui::ColorImage::new([4, 4], vec![eframe::egui::Color32::RED; 16])).unwrap()
 }
 
-// spec: EXT-388
+// spec: EXT-388, EXT-391
 #[test]
 fn ext_388_a_fetch_opens_a_session_on_the_bytes_reads_the_named_page_and_closes_it_at_once() {
     let r = rig("pages-source-fetch", Script::default());
@@ -53,7 +53,7 @@ fn ext_388_a_fetch_opens_a_session_on_the_bytes_reads_the_named_page_and_closes_
     poll_until("that session is closed too", || r.seen.closes.lock().unwrap().len() == 3);
 }
 
-// spec: EXT-388
+// spec: EXT-388, EXT-391
 #[test]
 fn ext_388_the_pictures_of_the_page_come_with_it_and_a_picture_that_is_gone_is_left_out() {
     let script = Script { page: PageOut::Picture { png: png(), from: 1, until: usize::MAX }, ..Script::default() };
@@ -67,7 +67,7 @@ fn ext_388_the_pictures_of_the_page_come_with_it_and_a_picture_that_is_gone_is_l
     assert!(got.pictures.is_empty(), "the page is there, its picture is left out");
 }
 
-// spec: EXT-388
+// spec: EXT-388, EXT-391
 #[test]
 fn ext_388_what_the_formats_say_of_a_file_is_told_in_the_words_of_the_note_of_the_tab() {
     let r = rig("pages-source-claim", Script::default());

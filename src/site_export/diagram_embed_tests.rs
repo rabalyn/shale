@@ -9,7 +9,7 @@ fn vault(tag: &str, note: &str) -> Fixture {
     Fixture::with(tag, "\"include_tags\": [\"pub\"]", &[("N.md", note), ("a.fake", "abcdef"), ("Unused.fake", "unused")])
 }
 
-// spec: EXT-393
+// spec: EXT-393, EXT-362
 #[test]
 fn ext_393_a_diagram_that_a_published_note_embeds_is_written_as_an_svg_picture_once_for_each_page() {
     let f = vault("diagram-site", "#pub\n![[a.fake#Second|300]]\n\n![[a.fake]] ![[a.fake#Second]]\n");
@@ -34,7 +34,7 @@ fn ext_393_a_diagram_that_a_published_note_embeds_is_written_as_an_svg_picture_o
     assert_eq!(source.fetched(), 2, "from the cache");
 }
 
-// spec: EXT-393
+// spec: EXT-393, EXT-394
 #[test]
 fn ext_393_a_diagram_that_failed_is_a_placeholder_and_a_sentence_and_without_the_add_on_the_file_is_what_it_was() {
     let f = vault("diagram-site-failed", "#pub\n![[a.fake#Nope]]\n\nafter\n");
