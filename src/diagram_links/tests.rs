@@ -87,8 +87,27 @@ fn ext_363_every_line_carries_the_id_of_its_page_also_when_two_pages_share_a_nam
     assert_eq!(lines.text.lines().count(), 4);
     assert_eq!(lines.pages, ["p0", "p0", "p0", "p1"], "the name in the line is the same, the id is not");
     assert!(check_lines(&lines));
-    for bad in [PageLines { pages: vec!["p0".to_string()], ..lines.clone() }, PageLines { pages: vec![String::new(); 4], ..lines.clone() }, PageLines { pages: vec!["a b".to_string(); 4], ..lines.clone() }] {
+    for bad in [
+        PageLines { pages: vec!["p0".to_string()], ..lines.clone() },
+        PageLines { pages: vec![String::new(); 4], ..lines.clone() },
+        PageLines { pages: vec!["a\u{7}b".to_string(); 4], ..lines.clone() },
+        PageLines { pages: vec!["x".repeat(257); 4], ..lines.clone() },
+    ] {
         assert!(!check_lines(&bad), "{bad:?}");
     }
     assert!(check_lines(&PageLines::default()));
+}
+
+// spec: EXT-363, EXT-402
+#[test]
+fn ext_363_a_page_id_follows_the_rule_of_the_protocol_and_is_kept_as_it_is() {
+    let longest = "i".repeat(256);
+    for id in ["page 1", "zero\u{200b}width", longest.as_str()] {
+        let mut f = file(vec![("P", vec!["text"], vec![])]);
+        f.pages[0].id = id.to_string();
+        let lines = index_text(&f);
+        assert_eq!((lines.pages.clone(), check_lines(&lines)), (vec![id.to_string()], true), "{id:?}");
+        assert!(!lines.text.contains(id) || id.len() < 3, "an id is no part of a line");
+    }
+    assert!(!check_lines(&PageLines { text: "(P) a".to_string(), pages: vec!["a\u{0}b".to_string()] }) && !check_lines(&PageLines { text: "(P) a".to_string(), pages: vec!["i".repeat(257)] }));
 }

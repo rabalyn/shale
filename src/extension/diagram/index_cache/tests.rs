@@ -198,3 +198,18 @@ fn ext_362_what_a_run_learned_is_written_from_a_thread_and_a_second_start_reads_
     // nothing changed: nothing is written
     assert!(flush(&again));
 }
+
+// spec: EXT-362, EXT-401
+#[test]
+fn ext_362_page_ids_the_protocol_allows_survive_the_write_and_the_load_of_the_cache_file() {
+    let dir = TestDir::new("diagram-cache-ids");
+    let file = dir.join("cache.json");
+    let d = digest_of(b"ids");
+    let ids = vec!["page 1".to_string(), "zero\u{200b}width".to_string(), "i".repeat(256)];
+    let lines = crate::diagram_links::PageLines { text: "(A) one\n(B) two\n(C) three".to_string(), pages: ids };
+    let mut cache = Cache::default();
+    cache.set_stamp(PathBuf::from("a.boxes"), 3, 5, d.clone());
+    cache.set_text(key(&d, "x", "1"), Cached::Text(lines.clone()));
+    std::fs::write(&file, cache.to_bytes().unwrap()).unwrap();
+    assert_eq!(Cache::load(&file).text(&key(&d, "x", "1")), Some(&Cached::Text(lines)), "not refused at every start");
+}
