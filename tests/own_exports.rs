@@ -122,7 +122,7 @@ const RAW_READS: [(&str, usize, &str); 24] = [
     ("src/sink_doc.rs", 1, "a line of a table of the tree, not a note"),
     ("src/sinks/choose.rs", 3, "the text goes into `sinks::stripped::gate` or into `sink_doc::build`, which strip"),
     ("src/sinks/held_names.rs", 5, "the text the gate passed (`choose.rs` gives it `gated.text`), read for the names of held files; only the name, the property and the place are told (ADDON-046)"),
-    ("src/sinks/links.rs", 2, "the rules and the property of a linked note, for the list of the window before a push; no text is sent or shown"),
+    ("src/sinks/links.rs", 3, "the rules and the property of a linked note, for the list of the window before a push, and the text of a note given to `choose::targets_gated`, which gates it (EXT-159): its links are those the plan reads; no text is sent or shown"),
     ("src/sinks/new_note.rs", 1, "the properties a sink gives a new note, a rewrite of the vault, not an export"),
     ("src/sinks/outside.rs", 2, "the same as `choose.rs`, and the properties the rules read (front matter)"),
     ("src/site_export/plan.rs", 1, "the text goes straight into `expand`, which strips first"),

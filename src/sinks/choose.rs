@@ -173,19 +173,26 @@ fn shown_by(vault: &Vault, chosen: &[PathBuf], docs: &Docs, blocks: bool) -> (Ha
     let (mut out, mut refused) = (HashMap::new(), HashSet::new());
     for rel in chosen {
         let Some(note) = vault.notes.get(rel) else { continue };
-        let own = docs.text_of(rel, &note.text);
-        let gated = if blocks { super::stripped::gate(own) } else { super::stripped::gate_file(own) };
-        let targets = match gated {
+        let targets = match targets_gated(vault, rel, docs.text_of(rel, &note.text), blocks) {
             Err(_) => {
                 refused.insert(rel.clone());
                 Vec::new()
             }
-            Ok(g) if g.text == note.text => note.resolved.iter().flatten().cloned().collect(),
-            Ok(g) => vault.targets_of_text(rel, &g.text),
+            Ok(targets) => targets,
         };
         out.insert(rel.clone(), targets);
     }
     (out, refused)
+}
+
+/// The targets of the note `rel` as a sink gets it: those of `own`, the text of the plan (the vault's or the window's overlay), after the gate of EXT-159 (`blocks`: the gate of
+/// the tree form, else of the file form). A link or an embed that the gate takes out has no target, and a note it refuses has none, with its reason as the error. A text the gate
+/// leaves as it is has the targets the index holds; any other is read for links the way the index does it. The plan ([`shown_by`]) and the window's finder
+/// ([`super::links::Finder::links_of`]) both ask this, so a link inside a private comment is offered in neither.
+pub(super) fn targets_gated(vault: &Vault, rel: &Path, own: &str, blocks: bool) -> Result<Vec<PathBuf>, String> {
+    let Some(note) = vault.notes.get(rel) else { return Ok(Vec::new()) };
+    let gated = (if blocks { super::stripped::gate(own) } else { super::stripped::gate_file(own) })?;
+    Ok(if gated.text == note.text { note.resolved.iter().flatten().cloned().collect() } else { vault.targets_of_text(rel, &gated.text) })
 }
 
 /// What a file that a note shows does with the plan (ADDON-036, ADDON-044, SITE-096).

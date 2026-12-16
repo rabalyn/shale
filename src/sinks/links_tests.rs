@@ -63,6 +63,35 @@ fn xwiki_180_linked_and_embedded_notes_are_sorted_into_published_unmarked_and_ca
     assert!(finder.links_of(&vault, "Nothing.md").is_empty());
 }
 
+// spec: XWIKI-180, EXT-159
+#[test]
+fn xwiki_180_a_link_in_a_private_comment_or_a_version_of_the_person_is_none_and_a_note_the_gate_refuses_has_no_links() {
+    let dir = TestDir::new("links-gated");
+    let vault = vault_of(
+        &dir,
+        &[
+            ("Docs/A.md", "---\nxwiki: true\n---\n[[Docs/Shown]] %%[[Docs/Hidden]]%% <!-- [[Docs/Hidden2]] -->\n\n<!-- shale: mine -->\n[[Docs/Own]]\n<!-- /shale: mine -->\n"),
+            ("Docs/Bad.md", "---\nxwiki: true\n---\n[[Docs/Shown]] %% never closed\n"),
+            ("Docs/Shown.md", "S\n"),
+            ("Docs/Hidden.md", "H\n"),
+            ("Docs/Hidden2.md", "H2\n"),
+            ("Docs/Own.md", "O\n"),
+        ],
+    );
+    let blocks: SinkDecl = serde_json::from_value(json!({"id": "push", "name": "Test", "push_label": "Push", "reads": ["notes"], "note_property": "xwiki", "home_keys": "home", "note_form": "blocks",
+        "settings_schema": {"type": "object", "properties": {"home": {"type": "string"}}}}))
+    .unwrap();
+    for (form, decl) in [("markdown", decl()), ("blocks", blocks)] {
+        let finder = Finder::new(&vault, &VaultSettings::default(), &sink("Docs", |_| {}), &decl).unwrap();
+        // the break: let `links_of` read `note.resolved` again in place of `choose::targets_gated`: the three hidden links are offered
+        let keys: Vec<String> = finder.links_of(&vault, "Docs/A.md").into_iter().map(|l| l.key).collect();
+        assert_eq!(keys, ["Docs/Shown.md"], "{form}: only the link a sink would be sent");
+        assert!(finder.links_of(&vault, "Docs/Bad.md").is_empty(), "{form}: a note that is not sent has no links");
+        let warned = finder.plain_text_warnings(&vault, &["Docs/A.md".to_string()]);
+        assert!(warned.iter().all(|w| !w.contains("Hidden") && !w.contains("Own")), "{form}: {warned:?}");
+    }
+}
+
 // spec: XWIKI-180
 #[test]
 fn xwiki_180_a_sink_that_takes_every_note_or_has_no_property_has_no_finder() {

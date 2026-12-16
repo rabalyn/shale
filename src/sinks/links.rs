@@ -8,7 +8,7 @@ use super::settings::SinkSettings;
 use crate::publish_rules::{choice, files, rules};
 use crate::vault::{rel_to_string, Vault};
 use crate::vault_state::{PublishSettings, VaultSettings};
-use shale_source_protocol::{SinkChoose, SinkDecl};
+use shale_source_protocol::{NoteForm, SinkChoose, SinkDecl};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
@@ -41,6 +41,8 @@ pub struct Finder {
     property: String,
     homes: Option<Vec<PathBuf>>,
     chosen: HashSet<PathBuf>,
+    /// the sink takes the notes as trees (`note_form = "blocks"`): the gate of the tree form reads them (EXT-159)
+    blocks: bool,
 }
 
 /// `text` with the sink's note property set `true`: **the one function** that makes a marked note's text, whether it is only the overlay of a plan or
@@ -92,7 +94,7 @@ impl Finder {
         if let Some(h) = &homes {
             chosen.retain(|r| homes::holds(h, r));
         }
-        Some(Finder { rules: sink.rules.clone(), vault_settings: vault_settings.clone(), property, homes, chosen })
+        Some(Finder { rules: sink.rules.clone(), vault_settings: vault_settings.clone(), property, homes, chosen, blocks: decl.note_form == NoteForm::Blocks })
     }
 
     /// The property that marks a note.
@@ -150,13 +152,16 @@ impl Finder {
         (why.map_or(Standing::Unmarked, Standing::Cannot), private)
     }
 
-    /// The notes the note `key` links to or embeds, directly, each once, in the order of the note, never itself (XWIKI-180). A key that is no note has none.
+    /// The notes the note `key` links to or embeds, directly, each once, in the order of the note, never itself (XWIKI-180). A key that is no note has none. **Read as the plan
+    /// reads them** ([`super::choose::targets_gated`]): a link inside a private comment or a version of the person's is none, and a note the gate refuses has no links, so the
+    /// window offers and the command line warns of what a push would really link (EXT-159).
     pub fn links_of(&self, vault: &Vault, key: &str) -> Vec<Linked> {
         let rel = PathBuf::from(key);
         let Some(note) = vault.notes.get(&rel) else { return Vec::new() };
+        let Ok(targets) = super::choose::targets_gated(vault, &rel, &note.text, self.blocks) else { return Vec::new() };
         let mut seen: HashSet<&PathBuf> = HashSet::new();
         let mut out = Vec::new();
-        for target in note.resolved.iter().flatten() {
+        for target in &targets {
             if *target == rel || !vault.notes.contains_key(target) || !seen.insert(target) {
                 continue;
             }

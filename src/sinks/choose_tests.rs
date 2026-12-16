@@ -743,3 +743,52 @@ fn ext_134_a_note_that_cannot_be_read_is_not_sent_and_the_warnings_name_it_once_
     assert_eq!(said.len(), 1, "{:?}", built.warnings);
     assert!(said[0].contains(&vault.notes[std::path::Path::new("Bad.md")].unreadable.clone().unwrap()), "{said:?}");
 }
+
+// spec: EXT-323, OWN-020, EXT-159
+#[test]
+fn ext_323_the_overlay_text_of_a_ticked_note_goes_through_the_gate_in_both_forms_and_an_unclosed_marker_leaves_the_note_out() {
+    let dir = TestDir::new("sinks-choose-overlay-gate");
+    let vault = vault_of(&dir, &[("B.md", "# B\n"), ("C.md", "# C\n")]);
+    let ticked = "# B\n\nKEEP %%SECRET%% here\n\n%%\n```mermaid\ngraph SECRET\n```\n%%\n\n<!-- shale: mine -->\nSECRET\n<!-- /shale: mine -->\n\n```mermaid\ngraph KEEPDIAGRAM\n```\n\n<!-- shale: check 1 sha256-64 a:0123456789abcdef -->\n";
+    let open = "# C\n\nKEEP\n\n<!-- shale: mine -->\nSECRET\n";
+    let overlay = std::collections::HashMap::from([(std::path::PathBuf::from("B.md"), super::links::marked(ticked, "xwiki")), (std::path::PathBuf::from("C.md"), super::links::marked(open, "xwiki"))]);
+    let sink = rules(|_| {});
+    for form in ["markdown", "blocks"] {
+        let make: Option<super::choose::MakeDoc> = (form == "blocks").then_some(&crate::sink_doc::make_json);
+        let docs = Docs { make, render_version: "", overlay: Some(&overlay) };
+        let built = build_with(&vault, &VaultSettings::default(), &sink, &decl(json!({"note_property": "xwiki", "note_form": form})), &draws_its_source, docs, &mut HashCache::default()).unwrap();
+        // the break: let `build_pass` give the gate `&note.text` in place of the overlay's text (`docs.text_of`): B holds none of its text and C, whose file is clean, is sent
+        assert_eq!(note_keys(&built), ["B.md"], "{form}: C has a marker of a version without its partner and is not sent");
+        assert!(built.plan.left_out.iter().any(|l| l.key == "C.md" && l.reason.contains("without its partner") && !l.reason.contains("SECRET")), "{form}: {:?}", built.plan.left_out);
+        let held = plan_bytes(&built);
+        for (key, _, title, bytes) in &held {
+            let text = String::from_utf8_lossy(bytes);
+            assert!(!text.contains("SECRET") && !text.contains("shale: check") && !text.contains("shale: mine") && !title.contains("SECRET"), "{form}: {key}: {text}");
+        }
+        let b = held.iter().find(|h| h.0 == "B.md").unwrap();
+        let text = String::from_utf8_lossy(&b.3);
+        assert!(text.contains("KEEP"), "{form}: the text around what is private is sent: {text}");
+        if form == "markdown" {
+            assert!(text.contains("xwiki: true"), "the marked text is what is sent: {text}");
+        }
+        let renders: Vec<&(String, EntryKind, String, Vec<u8>)> = held.iter().filter(|h| h.1 == EntryKind::Render).collect();
+        assert!(renders.len() == 1 && String::from_utf8_lossy(&renders[0].3).contains("KEEPDIAGRAM"), "{form}: no diagram is drawn from the comment");
+    }
+}
+
+// spec: EXT-156, EXT-323
+#[test]
+fn ext_323_the_hash_of_a_note_outside_the_homes_is_of_its_overlay_text_when_there_is_one() {
+    let dir = TestDir::new("sinks-choose-overlay-outside");
+    let vault = vault_of(&dir, &[("Team/In.md", "# in\n"), ("Other/Moved.md", "# moved\n"), ("Other/Own.md", "---\nxwiki: true\n---\nthe text of the file\n")]);
+    let moved = "---\nxwiki: true\n---\nthe overlay KEEP %%SECRET%%\n";
+    let own = "---\nxwiki: true\n---\nthe overlay text of the other note\n";
+    let overlay = std::collections::HashMap::from([(std::path::PathBuf::from("Other/Moved.md"), moved.to_string()), (std::path::PathBuf::from("Other/Own.md"), own.to_string())]);
+    let away = with_values(rules(|r| r.all_notes = true), json!({ "home": "Team" }));
+    let declared = decl(json!({ "home_keys": "home", "note_property": "xwiki" }));
+    let built = build_with(&vault, &VaultSettings::default(), &away, &declared, &no_render, Docs { make: None, render_version: "", overlay: Some(&overlay) }, &mut HashCache::default()).unwrap();
+    let listed: Vec<(String, String)> = built.plan.outside.iter().map(|o| (o.key.clone(), o.sha256.clone())).collect();
+    let gated = super::stripped::gate_file(moved).unwrap().text;
+    // the break: let `outside::of` take `&note.text` in place of `ctx.docs.text_of(rel, &note.text)` where it makes the hash (and where it looks for the property): the file's text is hashed, and a note whose file has no property is not listed
+    assert_eq!(listed, [("Other/Moved.md".to_string(), crate::digest::sha256_hex(gated.as_bytes())), ("Other/Own.md".to_string(), crate::digest::sha256_hex(own.as_bytes()))]);
+}

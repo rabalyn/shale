@@ -6,15 +6,22 @@ use crate::vault::Vault;
 use crate::vault_state::VaultSettings;
 use serde_json::json;
 use shale_source_protocol::SinkDecl;
+use std::collections::HashMap;
+use std::path::PathBuf;
 use test_dir::TestDir;
 
 /// The plan of a sink that takes trees, for the notes of `vault`, through `cache`; the hashes of its note entries by key.
 fn plan(vault: &Vault, cache: &DocCache, version: &str) -> Vec<(String, String)> {
+    plan_with(vault, cache, version, None)
+}
+
+/// [`plan`] with the texts of `overlay` for the notes it names (the notes ticked in the window, EXT-323).
+fn plan_with(vault: &Vault, cache: &DocCache, version: &str, overlay: Option<&HashMap<PathBuf, String>>) -> Vec<(String, String)> {
     let decl: SinkDecl = serde_json::from_value(json!({"id": "push", "name": "Test", "push_label": "Push", "reads": ["notes"], "note_form": "blocks", "settings_schema": {"type": "object", "properties": {}}})).unwrap();
     let mut sink = SinkSettings { enabled: true, ..SinkSettings::default() };
     sink.rules.all_notes = true;
     let make = cached_make(cache, version.to_string());
-    let built = choose::build_with(vault, &VaultSettings::default(), &sink, &decl, &|_: &str, _: &str| None, choose::Docs { make: Some(&make), render_version: version, overlay: None }, &mut HashCache::default()).unwrap();
+    let built = choose::build_with(vault, &VaultSettings::default(), &sink, &decl, &|_: &str, _: &str| None, choose::Docs { make: Some(&make), render_version: version, overlay }, &mut HashCache::default()).unwrap();
     built.plan.page(0).entries.into_iter().map(|e| (e.key, e.sha256)).collect()
 }
 
@@ -80,4 +87,25 @@ fn addon_044_the_marks_make_the_tree_with_the_held_back_files_of_the_push_and_a_
     // the break: leave `held` out of the words `fingerprint` hashes in `cached_make`: the kept tree of the first plan is used again
     assert_eq!(marks, push, "the marks and the push hash the same tree");
     assert_ne!(marks, before, "a tree made for another set of files is not used");
+}
+
+// spec: EXT-323, EXT-154
+#[test]
+fn ext_323_a_tree_made_from_an_overlay_is_never_given_for_the_file_and_the_file_s_tree_never_for_the_overlay() {
+    let dir = TestDir::new("sink-plan-cache-overlay");
+    let vault = vault_of(&dir);
+    let cache = DocCache::default();
+    let first = plan(&vault, &cache, "v1");
+    assert_eq!(cache.builds(), 5);
+    let overlay = HashMap::from([(PathBuf::from("N1.md"), "# Note 1\n\nthe note as it is ticked in the window\n".to_string())]);
+    let with = plan_with(&vault, &cache, "v1", Some(&overlay));
+    // the break: take the digest of the text (`overlay` in `cached_make`) out of the words `fingerprint` hashes: the tree of the file is given for the overlay, nothing is built and the hash is the file's
+    assert_eq!(cache.builds(), 6, "the note with the overlay is built, the four others are kept");
+    let differs: Vec<&str> = first.iter().zip(&with).filter(|(a, b)| a != b).map(|(a, _)| a.0.as_str()).collect();
+    assert_eq!(differs, ["N1.md"]);
+    assert_eq!(plan_with(&vault, &cache, "v1", Some(&overlay)), with, "the same overlay: its tree is kept");
+    assert_eq!(cache.builds(), 6);
+    // the file's own text again: the tree of the overlay is not given for it
+    assert_eq!(plan(&vault, &cache, "v1"), first);
+    assert_eq!(cache.builds(), 7);
 }
