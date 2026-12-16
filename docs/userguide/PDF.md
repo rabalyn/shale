@@ -181,7 +181,7 @@ part moves with its chapters, a note that is left out can be moved too, and the 
 at once. **Save as the folder's order** writes the new order into the `order:` property of the folder's
 note (a folder without a folder note gets one, named like the folder, with only `order:`), **Reset** goes back
 to the saved one. The dialog also says when something is wrong with the book's properties: a note that has
-`order:`, `latex-template:`, a title page's `subtitle:` and the like but is not its folder's note (the button **Make
+`order:`, `latex-template:`, a title page's `subtitle:` and the like but is not its folder's note, so a PDF of the whole folder would not read them (the note's own export still uses its template and title page; the button **Make
 it the folder's note** adds `folder-note: true`), or a `bibliography:` that names a file the vault does not
 have (it lists the `.bib` files that are there). The export runs in the background, with **Cancel**.
 The dialog can also write the book through a LaTeX template (below). The LaTeX engine is the LaTeX add-on: without it the dialog says so and a button opens its page ([[Add-ons]]).
