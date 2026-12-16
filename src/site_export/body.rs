@@ -7,6 +7,7 @@
 //! Markdown, is written as HTML by the theme's shortcode (`html_form`).
 
 use super::anchor::{self, Anchor};
+use super::html_addr;
 use super::html_form::{form_at, html_text, img_attrs, Form, Html, Late, Piece};
 use super::html_raw::{self, Raw};
 use super::slug::{encode_url, Layout};
@@ -289,6 +290,8 @@ pub(super) fn embed(alt: &str, url: &str, parts: &[String]) -> String {
 /// What stands for one link: the piece is written as Markdown in a paragraph and as HTML in an HTML block (SITE-104).
 fn render_link(env: &Env, st: &mut State, from: &Path, l: &LinkSpan, in_line: bool) -> Piece {
     let (alt, width) = if l.embed { embed_parts(l) } else { (String::new(), None) };
+    // (an alt text that is only the path of a note or file that is not published goes, SITE-105)
+    let alt = if html_addr::unpublished_path(env, from, &alt) { String::new() } else { alt };
     // the label of a `[text](…)` link is Markdown already; an alias of a wiki link is text
     let markdown = l.markdown_style;
     match resolve_target(env, st, from, l) {
@@ -362,6 +365,20 @@ fn render_link(env: &Env, st: &mut State, from: &Path, l: &LinkSpan, in_line: bo
     }
 }
 
+/// The address on the site of the note or file that an address of a raw HTML tag names (SITE-105): the one a Markdown link to it gets, a path from the root of the
+/// site (`/media/files/a.png`, `/other/#head`). `None` for what is not published, is missing or is ambiguous. What the check says on the way is dropped, as it names
+/// the address.
+pub(super) fn site_address(env: &Env, st: &mut State, from: &Path, target: &str, heading: Option<&str>) -> Option<String> {
+    let link = LinkSpan { range: 0..0, target_range: 0..0, target: target.to_string(), heading: heading.filter(|h| !h.is_empty()).map(str::to_string), alias: None, embed: false, markdown_style: false, title: None };
+    let before = st.warnings.len();
+    let piece = render_link(env, st, from, &link, false);
+    st.warnings.truncate(before);
+    match piece {
+        Piece::Link { dest, .. } => Some(dest),
+        _ => None,
+    }
+}
+
 /// `value` of a property with its links taken out (SITE-010): a link to a published note is its
 /// shown text, any other link its alias, or nothing when it has none.
 pub fn flatten_links(env: &Env, from: &Path, value: &str) -> String {
@@ -375,7 +392,8 @@ pub fn flatten_links(env: &Env, from: &Path, value: &str) -> String {
         };
         out.replace_range(l.range.clone(), &text);
     }
-    out
+    // (a tag with an address that is not a web address would be shown as characters, with the address in it: SITE-105)
+    html_addr::without_address_tags(&out)
 }
 
 fn overlaps(a: &Range<usize>, b: &Range<usize>) -> bool {
@@ -562,26 +580,48 @@ fn link_edits(env: &Env, st: &mut State, from: &Path, body: &str, raw: &Raw, mat
 pub fn convert(env: &Env, st: &mut State, from: &Path, body: &str) -> String {
     let expanded = super::callout::expand(body, st.lang);
     let mut late = Late::new(&expanded);
-    let (text, settled) = structure(st, from, &expanded, &mut late);
+    let (laid, settled) = structure(st, from, &expanded, &mut late);
     let spans = |t: &str| -> Vec<Range<usize>> { markdown::find_math(t).iter().map(|m| m.range.clone()).collect() };
-    let fixed = html_raw::fix_unclosed(&text, &spans(&text));
+    let fixed = html_raw::fix_unclosed(&laid, &spans(&laid));
     // (the lines of the note are known when no callout and no note was written into the text, not inside a text that an edit wrote, and when
     // the stored note has the tag on that line)
     let known = (expanded == body).then(|| st.source.clone()).flatten();
-    let line_of = |p: &html_raw::Problem| {
+    // the line of the note of a place in the text that the edits made, when the stored note has `needle` on it
+    let note_line = |at: usize, needle: &str| {
         let (base, stored) = known.as_ref()?;
-        let old = before_edits(&settled, p.at)?.min(body.len());
+        let old = before_edits(&settled, at)?.min(body.len());
         let n = base + body[..old].matches('\n').count() + 1;
-        let needle = p.tag.trim_end_matches('>').to_ascii_lowercase();
-        stored.lines().nth(n - 1).filter(|line| line.to_ascii_lowercase().contains(&needle)).map(|_| n)
+        stored.lines().nth(n - 1).filter(|line| line.to_ascii_lowercase().contains(needle)).map(|_| n)
     };
+    let line_of = |p: &html_raw::Problem| note_line(p.at, &p.tag.trim_end_matches('>').to_ascii_lowercase());
     warn_unclosed(st, from, &fixed, &line_of);
-    let text = fixed.text;
-    let math = spans(&text);
-    let raw = html_raw::analyse(&text, &math);
+    let clean = fixed.text;
+    // (every line of `clean` is a line of `laid`, so a place of the one is a place of the other by its line)
+    let held_line = |at: usize, needle: &str| note_line(line_start(&laid, clean[..at].matches('\n').count()), needle);
+    let math = spans(&clean);
+    let raw = html_raw::analyse(&clean, &math);
+    let mut addresses = html_addr::clean(env, st, from, &clean, &raw, &mut late, &held_line);
+    // an address that was rewritten or taken out is read again: the places have moved
+    let (text, math, raw) = if addresses.is_empty() {
+        (clean, math, raw)
+    } else {
+        let text = apply(&clean, &mut addresses);
+        let math = spans(&text);
+        let raw = html_raw::analyse(&text, &math);
+        (text, math, raw)
+    };
     late.resolve(&text, &|at| raw.block_at(at).is_some());
     let (mut edits, mut keep) = link_edits(env, st, from, &text, &raw, &math, &mut late);
     keep.extend(math);
     dollar_edits(&text, &keep, &raw, &mut edits);
     late.assemble(&apply(&text, &mut edits))
+}
+
+/// Where line `k` (counted from 0) of `text` starts.
+fn line_start(text: &str, k: usize) -> usize {
+    if k == 0 {
+        0
+    } else {
+        text.match_indices('\n').nth(k - 1).map_or(text.len(), |(i, _)| i + 1)
+    }
 }

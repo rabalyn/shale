@@ -111,7 +111,8 @@ fn site_103_what_is_closed_keeps_its_meaning_and_what_follows_it_is_on_the_page(
         "<textarea>boxtext</textarea>",
         "<style>.x { color: red }</style>",
         "<svg width=\"1\" height=\"1\"><title>t</title></svg>",
-        "<video src=\"v.mp4\"></video>",
+        // (a file that the vault does not have is no address of the site: the attribute is out, SITE-105)
+        "<video></video>",
         "<summary>Sum</summary>",
         "<em>em</em>",
     ] {
@@ -140,7 +141,7 @@ fn site_104_a_picture_tag_and_links_in_html_blocks_are_at_the_address_of_the_sit
         let content = from_content(&page);
         let want = |s: String| assert!(content.contains(&s), "{s} is missing: {content}");
         want(format!("<p align=\"center\"><img src=\"{base}/media/files/pic.png\" alt=\"Sea &amp; sky\" width=\"300\" height=\"200\" title=\"A title\" class=\"c d\" style=\"float: left\" loading=\"lazy\"></p>"));
-        want(format!("<picture>\n<source srcset=\"pic.png\">\n<img src=\"{base}/media/files/pic.png\" alt=\"Pic\" loading=\"lazy\">\n</picture>"));
+        want(format!("<picture>\n<source srcset=\"{base}/media/files/pic.png\">\n<img src=\"{base}/media/files/pic.png\" alt=\"Pic\" loading=\"lazy\">\n</picture>"));
         want(format!("See <a href=\"{base}/other/\">Other</a>, <a href=\"{base}/other/#head\">the *head*</a>, <a href=\"{base}/other/\">a_b</a> and Hidden and <img src=\"{base}/media/files/pic.png\" alt=\"Cap\" width=\"200\" loading=\"lazy\"> and x and <img src=\"{base}/media/files/pic.png\" alt=\"a &#34;q&#34; }} &gt;}} `x` &lt;script&gt;alert(1)&lt;/script&gt;\" width=\"100\" loading=\"lazy\"> done"));
         want(format!("<blockquote>\n<div><a href=\"{base}/other/\">Other</a> in a quote</div>"));
         want(format!("<div><a href=\"{base}/other/\">Other</a> in an item</div>"));

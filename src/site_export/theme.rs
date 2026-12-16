@@ -4,7 +4,7 @@
 //! downloads no Hugo module.
 
 /// The files of the theme: their path in the tree and their text.
-const THEME: [(&str, &str); 27] = [
+const THEME: [(&str, &str); 28] = [
     ("themes/shale/theme.toml", include_str!("../../assets/site/theme/theme.toml")),
     ("themes/shale/layouts/index.html", include_str!("../../assets/site/theme/layouts/index.html")),
     ("themes/shale/layouts/index.graph.html", include_str!("../../assets/site/theme/layouts/index.graph.html")),
@@ -19,6 +19,7 @@ const THEME: [(&str, &str); 27] = [
     ("themes/shale/layouts/_default/_markup/render-link.html", include_str!("../../assets/site/theme/layouts/_default/_markup/render-link.html")),
     ("themes/shale/layouts/_default/_markup/render-passthrough.html", include_str!("../../assets/site/theme/layouts/_default/_markup/render-passthrough.html")),
     ("themes/shale/layouts/shortcodes/shale-html.html", include_str!("../../assets/site/theme/layouts/shortcodes/shale-html.html")),
+    ("themes/shale/layouts/shortcodes/shale-url.html", include_str!("../../assets/site/theme/layouts/shortcodes/shale-url.html")),
     ("themes/shale/layouts/partials/shale-embed.html", include_str!("../../assets/site/theme/layouts/partials/shale-embed.html")),
     ("themes/shale/layouts/partials/shale-link.html", include_str!("../../assets/site/theme/layouts/partials/shale-link.html")),
     ("themes/shale/layouts/partials/board.html", include_str!("../../assets/site/theme/layouts/partials/board.html")),

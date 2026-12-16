@@ -121,7 +121,8 @@ fn page_titles(vault: &Vault, published: &[PathBuf], layout: &Layout, folder_tit
             };
             // a title with a link in it could name a note that is not published: the title line is the title then
             let title = if title.contains("[[") || title.contains("](") { crate::vault::title_of(&rel.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()).to_string() } else { title };
-            (rel.clone(), title)
+            // (and a title is text: a tag in it that holds an address is not shown with it, SITE-105)
+            (rel.clone(), super::html_addr::without_address_tags(&title))
         })
         .collect()
 }
