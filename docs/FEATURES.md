@@ -2351,7 +2351,7 @@ installer and `tlmgr` connect to the mirror only (SEC-060).
   and checks it (**Download**) or installs it (**Install**). **Off**, and `SHALE_UPDATES=off` in the environment, mean no
   request at all and no notice. Until you choose, the first update found asks. The notice has What's new (the release
   notes), Skip this version (that version only) and Later; a downloaded update offers Install now or At next start, an
-  installed one **Restart now**, which saves everything like quitting and starts the new version (UPD-001 to UPD-010,
+  installed one **Restart now**, which saves everything like quitting and starts the new version; if the old Shale has not ended after 20 seconds, a window says so and offers Try again (UPD-001 to UPD-010,
   UPD-019, UPD-020).
 - The download is checked against the release's `.sha256` file and nothing is installed when it does not match. That
   shows the file arrived whole, not who made it. For that the owner signs the release files with a key whose public
