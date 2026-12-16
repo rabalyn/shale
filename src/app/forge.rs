@@ -131,6 +131,7 @@ impl ShaleApp {
         let setting = |key: &str| self.cfg.addons.get(ADDON).and_then(|v| v.get(key)).and_then(|v| v.as_str()).map(str::to_string);
         sync_sources(&Wanted { on, prefix: declared, chosen: setting("link_prefix"), label: setting("link_label").unwrap_or_default() });
         self.tell_link_clash();
+        self.tell_link_prefix(setting("link_prefix").as_deref());
         if on {
             let ids: Vec<String> = entries.iter().map(|e| e.id.clone()).collect();
             let now = crate::scheduler::now();
@@ -151,6 +152,21 @@ impl ShaleApp {
                 }
             }
             None => self.forge.link_clash_told = false,
+        }
+    }
+
+    /// A text in the setting for the prefix of `[[` that cannot be a prefix (not one to eight letters or digits): the person is told at once, once for as long as the setting holds it,
+    /// and the prefix the add-on declares stays (FRG-204).
+    pub(crate) fn tell_link_prefix(&mut self, chosen: Option<&str>) {
+        let bad = chosen.map(str::trim).filter(|c| !c.is_empty() && !crate::link_prefix::is_prefix(c));
+        match bad {
+            Some(text) => {
+                if self.forge.link_invalid_told.as_deref() != Some(text) {
+                    self.forge.link_invalid_told = Some(text.to_string());
+                    self.toast(tr_args("forge-link-invalid", &[("prefix", text)]));
+                }
+            }
+            None => self.forge.link_invalid_told = None,
         }
     }
 

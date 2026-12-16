@@ -145,6 +145,8 @@ pub struct ForgeState {
     pub accounts_seen: bool,
     /// The person was told that the prefix of `[[` that the add-on declares is another add-on's (EXT-024): once for as long as it is so.
     pub link_clash_told: bool,
+    /// The text the person was told cannot be a prefix of `[[` (FRG-204): told once for as long as the setting holds it.
+    pub link_invalid_told: Option<String>,
     /// The boxes of the writes and the file of unsent texts (FRG-180 to FRG-187).
     pub composer: Composer,
     /// The comments the window posted (or found on the forge after a write that was not known), by item: they are drawn after the comments that arrived until a page that arrives has
@@ -210,6 +212,7 @@ impl ForgeState {
             demo: false,
             accounts_seen: false,
             link_clash_told: false,
+            link_invalid_told: None,
             composer: Composer::default(),
             posted: HashMap::new(),
             removal_told: None,

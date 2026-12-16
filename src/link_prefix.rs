@@ -77,6 +77,11 @@ fn clean(prefix: &str) -> Option<String> {
     (!p.is_empty() && p.chars().count() <= 8 && p.chars().all(char::is_alphanumeric)).then_some(p)
 }
 
+/// Whether `text` can be a prefix at all: one to eight letters or digits (what the person typed in Settings is checked with it, at once).
+pub fn is_prefix(text: &str) -> bool {
+    clean(text).is_some()
+}
+
 /// The prefix each entry has now, in the order they were registered: none for an entry whose prefix is Shale's, is not a prefix or is an earlier entry's.
 fn effective(entries: &[Registered]) -> Vec<Option<String>> {
     let mut have: Vec<String> = TAKEN.iter().map(|t| t.to_string()).collect();
