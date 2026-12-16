@@ -2,11 +2,14 @@
 //! The host paints it with its own painter; the add-on draws nothing and the list holds no code. The protocol crate does no I/O (EXT-073): a list
 //! is read from bytes ([`DisplayPage::parse`]) and checked ([`DisplayPage::validate`]) here, and written to the output folder by the helper.
 //!
-//! **Units.** Page points (1/72 inch at zoom 1), the y axis points down, the origin is the top left of the page. Rotation is in degrees, clockwise,
+//! **Units.** Page units, one unit is one point at zoom 1; the y axis points down, the origin is the top left of the page. Rotation is in degrees, clockwise,
 //! about the centre of `bounds`. The coordinates of the commands of a path are page coordinates **before** the rotation of their item.
 //!
 //! **Order.** `items` is the paint order, first is the back. The parent of an item is another item of the page (a container or a group); the
-//! parent does not change the paint order, it is what moves and clips together in the editing.
+//! parent does not change the paint order, it is what moves together in the editing, and it carries **no transform**: `bounds` and every
+//! coordinate are already page coordinates, the add-on resolves nesting and rotated parents. Within an item the host paints the paths, then the
+//! picture, then the texts; the heads of an edge belong to the last and the first stroked path. `opacity` is of the item **alone**, not of its
+//! children (draw.io does it so); an add-on whose format inherits opacity multiplies it itself.
 //!
 //! **Colours.** [`Color`] is `#rrggbb`, `#rrggbbaa` or a theme role (`text`, `line`, `surface`), so a diagram with its default colours follows dark mode
 //! (EXT-347). A [`Paint`] is a colour or a gradient between two colours.
@@ -16,7 +19,7 @@
 //! **What is open.** Unknown fields are ignored (EXT-006). The words of [`ItemKind`], [`TextAlign`], [`VerticalAlign`], [`GradientDirection`], [`Head`] and
 //! the `kind` of a [`Port`] are open: a word this Shale does not know does not refuse the list; the host paints an unknown item kind as a `placeholder`, an
 //! unknown alignment as `center` or `middle`, an unknown gradient direction as the first colour alone, an unknown head as `arrow` (what `paint_head` of
-//! `src/drawing/connect.rs` does with a name it does not know) and an unknown port kind as no kind (SHAPE-010: a kind is added without a new format
+//! `src/diagram_canvas/stroke.rs` does with a name it does not know) and an unknown port kind as no kind (SHAPE-010: a kind is added without a new format
 //! number). Closed are what the host cannot guess: the version, a theme role, the media type of a picture and the letter of a path command; a list that
 //! has one it does not know is refused whole.
 
@@ -261,16 +264,26 @@ pub struct Run {
     pub mono: bool,
 }
 
+fn is_zero(v: &f64) -> bool {
+    *v == 0.0
+}
+
 /// A text of an item: the box it is laid out in and its runs (EXT-346).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TextBox {
     /// `[x, y, w, h]` in page coordinates before the rotation of the item.
     pub rect: [f64; 4],
+    /// Degrees, clockwise, about the centre of `rect`, on top of the rotation of the item (a vertical title of a swimlane); 0 is not written.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub rotation: f64,
     pub align: TextAlign,
     pub valign: VerticalAlign,
     /// Whether the host breaks lines to the width of the box.
     #[serde(default)]
     pub wrap: bool,
+    /// Painted behind the laid-out text only, not behind the whole `rect` (the label of an edge, whose size the add-on cannot know).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background: Option<Paint>,
     pub runs: Vec<Run>,
 }
 
@@ -302,13 +315,16 @@ open_enum! {
 }
 
 /// A picture of an item: a file of the session's output folder (EXT-346). A remote picture is never named here (EXT-361); it is a placeholder.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Picture {
     /// A plain file name inside the session's `out_dir`.
     pub file: String,
     /// The size of the file in bytes, at most [`MAX_PICTURE_BYTES`].
     pub bytes: u64,
     pub media: PictureMedia,
+    /// `[x, y, w, h]` in page coordinates before the rotation of the item; none: the `bounds` of the item (a shape can hold an icon smaller than itself).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rect: Option<[f64; 4]>,
 }
 
 /// A connection point of an item (EXT-346, SHAPE-010).
@@ -334,7 +350,7 @@ pub struct EdgeEnd {
 }
 
 open_enum! {
-    /// The end of a line (EXT-346). The names are those of `paint_head` in `src/drawing/connect.rs`; no end is `None` in the field. Another word is `arrow`.
+    /// The end of a line (EXT-346). The names are those of `paint_head` in `src/diagram_canvas/stroke.rs`; no end is `None` in the field. Another word is `arrow`.
     /// The draw.io heads map onto these (`classic` and `block` to `triangle`, `open` to `arrow`, `oval` to `circle`, `diamondThin` to `diamond`); the
     /// list grows only when a format needs a head these cannot draw.
     Head {
@@ -390,7 +406,7 @@ pub struct DisplayItem {
     /// Degrees, clockwise, about the centre of `bounds`.
     #[serde(default)]
     pub rotation: f64,
-    /// 0 (clear) to 1 (opaque); the whole item, with its children, is painted with it.
+    /// 0 (clear) to 1 (opaque); of this item alone, not of its children.
     #[serde(default = "full_opacity")]
     pub opacity: f64,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -477,6 +493,11 @@ pub(super) fn check_chars(field: &str, text: &str, max: usize, lines: bool) -> R
     Ok(())
 }
 
+/// Whether `[x, y, w, h]` is four numbers in range with a width and a height that are not negative.
+fn rect_ok(r: &[f64; 4]) -> bool {
+    r.iter().all(|v| in_range(*v)) && r[2] >= 0.0 && r[3] >= 0.0
+}
+
 /// What is wrong with a paint, or none: only a theme role this Shale does not know.
 fn paint_problem(paint: &Paint) -> Option<String> {
     let colors: [Option<&Color>; 2] = match paint {
@@ -507,7 +528,7 @@ impl DisplayItem {
     }
 
     fn check_geometry(&self) -> Result<(), ValidationError> {
-        if !self.bounds.iter().all(|v| in_range(*v)) || self.bounds[2] < 0.0 || self.bounds[3] < 0.0 {
+        if !rect_ok(&self.bounds) {
             return Err(self.problem("bounds", "is not four finite numbers within 10000000 with a width and a height that are not negative"));
         }
         if !in_range(self.rotation) {
@@ -551,8 +572,14 @@ impl DisplayItem {
         }
         for (n, text) in self.texts.iter().enumerate() {
             let field = || format!("texts[{n}]");
-            if !text.rect.iter().all(|v| in_range(*v)) || text.rect[2] < 0.0 || text.rect[3] < 0.0 {
+            if !rect_ok(&text.rect) {
                 return Err(self.problem(&field(), "has a rect that is not four finite numbers with a width and a height that are not negative"));
+            }
+            if !in_range(text.rotation) {
+                return Err(self.problem(&field(), "has a rotation that is not a finite number within 10000000"));
+            }
+            if let Some(why) = text.background.as_ref().and_then(paint_problem) {
+                return Err(self.problem(&field(), why));
             }
             if text.runs.len() > MAX_ITEM_PARTS {
                 return Err(self.problem(&field(), format!("has more than {MAX_ITEM_PARTS} runs")));
@@ -585,6 +612,9 @@ impl DisplayItem {
             check_entry("picture.file", &p.file).map_err(|e| self.problem("picture.file", e.reason))?;
             if p.bytes > MAX_PICTURE_BYTES {
                 return Err(self.problem("picture.bytes", format!("is more than {MAX_PICTURE_BYTES}")));
+            }
+            if p.rect.is_some_and(|r| !rect_ok(&r)) {
+                return Err(self.problem("picture.rect", "is not four finite numbers with a width and a height that are not negative"));
             }
             if let PictureMedia::Other(word) = &p.media {
                 return Err(self.problem("picture.media", format!("{word:?} is not png, jpeg, svg, webp or gif")));
@@ -653,6 +683,8 @@ impl DisplayPage {
         check_len("display.items", self.items.len(), limits.items)?;
         let index = self.index_items()?;
         self.check_parents(&index)?;
+        // every port of every item once, so that an edge end is checked in constant time
+        let ports: HashSet<(usize, &str)> = self.items.iter().enumerate().flat_map(|(i, it)| it.ports.iter().map(move |p| (i, p.id.as_str()))).collect();
         let mut commands = 0usize;
         for item in &self.items {
             if !layers.contains(item.layer.as_str()) {
@@ -662,7 +694,7 @@ impl DisplayPage {
             item.check_paths(limits, &mut commands)?;
             item.check_texts(limits)?;
             item.check_parts()?;
-            self.check_ends(item, &index)?;
+            Self::check_ends(item, &index, &ports)?;
         }
         Ok(())
     }
@@ -732,7 +764,7 @@ impl DisplayPage {
     }
 
     /// The ends of an edge name items of the page, and the port of an end is a port of that item.
-    fn check_ends(&self, item: &DisplayItem, index: &HashMap<&str, usize>) -> Result<(), ValidationError> {
+    fn check_ends(item: &DisplayItem, index: &HashMap<&str, usize>, ports: &HashSet<(usize, &str)>) -> Result<(), ValidationError> {
         let Some(edge) = &item.edge else { return Ok(()) };
         for (what, end) in [("edge.from", &edge.from), ("edge.to", &edge.to)] {
             let Some(end) = end else { continue };
@@ -740,7 +772,7 @@ impl DisplayPage {
                 return Err(item.problem(what, format!("names the item {:?}, which is not on the page", end.item)));
             };
             if let Some(port) = &end.port {
-                if !self.items[at].ports.iter().any(|p| p.id == *port) {
+                if !ports.contains(&(at, port.as_str())) {
                     return Err(item.problem(what, format!("names the port {port:?}, which item {:?} does not have", end.item)));
                 }
             }

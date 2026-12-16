@@ -6,7 +6,7 @@ fn run(text: &str) -> Run {
 }
 
 fn text_box(s: &str) -> TextBox {
-    TextBox { rect: [0.0, 0.0, 10.0, 10.0], align: TextAlign::Center, valign: VerticalAlign::Middle, wrap: true, runs: vec![run(s)] }
+    TextBox { rect: [0.0, 0.0, 10.0, 10.0], rotation: 0.0, align: TextAlign::Center, valign: VerticalAlign::Middle, wrap: true, background: None, runs: vec![run(s)] }
 }
 
 fn rect_path() -> PathShape {
@@ -132,7 +132,7 @@ fn ext_346_a_path_command_is_a_compact_letter_with_its_numbers_and_another_lette
 fn ext_346_a_stroke_a_picture_a_port_and_the_ends_of_an_edge_have_their_json_shape() {
     let stroke = Stroke { paint: Paint::Solid(Color::rgb(0, 0, 0)), width: 2.0, dash: vec![4.0, 2.0] };
     assert_eq!(serde_json::to_string(&stroke).unwrap(), r##"{"paint":"#000000","width":2.0,"dash":[4.0,2.0]}"##);
-    let pic = Picture { file: "img1.png".into(), bytes: 120, media: PictureMedia::Png };
+    let pic = Picture { file: "img1.png".into(), bytes: 120, media: PictureMedia::Png, rect: None };
     assert_eq!(serde_json::to_string(&pic).unwrap(), r#"{"file":"img1.png","bytes":120,"media":"png"}"#);
     for (media, word) in [(PictureMedia::Png, "png"), (PictureMedia::Jpeg, "jpeg"), (PictureMedia::Svg, "svg"), (PictureMedia::Webp, "webp"), (PictureMedia::Gif, "gif")] {
         assert_eq!(serde_json::to_string(&media).unwrap(), format!("\"{word}\""));
@@ -144,7 +144,7 @@ fn ext_346_a_stroke_a_picture_a_port_and_the_ends_of_an_edge_have_their_json_sha
     assert_eq!(serde_json::from_str::<EdgeEnds>(r#"{"end_head":"crow_foot"}"#).unwrap().end_head, Some(Head::Other("crow_foot".into())));
     let kinds = [ItemKind::Shape, ItemKind::Edge, ItemKind::Container, ItemKind::Picture, ItemKind::Placeholder];
     assert_eq!(serde_json::to_string(&kinds).unwrap(), r#"["shape","edge","container","picture","placeholder"]"#);
-    // the heads are the names of `paint_head` of src/drawing/connect.rs
+    // the heads are the names of `paint_head` of src/diagram_canvas/stroke.rs
     let heads = [Head::Arrow, Head::Triangle, Head::TriangleOutline, Head::Bar, Head::Circle, Head::CircleOutline, Head::Diamond, Head::DiamondOutline];
     assert_eq!(heads.iter().map(Head::as_str).collect::<Vec<_>>(), ["arrow", "triangle", "triangle_outline", "bar", "circle", "circle_outline", "diamond", "diamond_outline"]);
 }
@@ -177,9 +177,11 @@ fn ext_347_a_colour_is_a_hex_value_or_a_theme_role_and_a_paint_may_be_a_gradient
 fn ext_347_text_is_plain_runs_with_a_box_and_a_look() {
     let t = TextBox {
         rect: [1.0, 2.0, 30.0, 40.0],
+        rotation: 0.0,
         align: TextAlign::Start,
         valign: VerticalAlign::Bottom,
         wrap: false,
+        background: None,
         runs: vec![Run { text: "a".into(), bold: true, italic: true, underline: true, strike: true, size: 9.5, paint: Some(Paint::Solid(Color::Role(ThemeRole::Text))), mono: true }, run("b\nc")],
     };
     let text = serde_json::to_string(&t).unwrap();
@@ -206,7 +208,7 @@ fn ext_347_what_the_host_does_not_know_stays_open_and_does_not_refuse_the_list()
     p.validate().unwrap();
     // a role, a media type and a version it does not know are closed
     assert!(refused(|p| p.background = Some(Paint::Solid(Color::Role(ThemeRole::Other("accent".into()))))).reason.contains("accent"));
-    assert!(refused(|p| item(p, "a").picture = Some(Picture { file: "x.bmp".into(), bytes: 1, media: PictureMedia::Other("bmp".into()) })).field.contains("picture.media"));
+    assert!(refused(|p| item(p, "a").picture = Some(Picture { file: "x.bmp".into(), bytes: 1, media: PictureMedia::Other("bmp".into()), rect: None })).field.contains("picture.media"));
     assert_eq!(refused(|p| p.version = 2).field, "display.version");
     assert_eq!(refused(|p| p.version = 0).field, "display.version");
 }
@@ -375,7 +377,7 @@ fn ext_348_texts_pictures_ports_links_and_tooltips_are_checked() {
     assert_eq!(refused(|p| item(p, "a").texts[0].runs[0].paint = Some(Paint::Solid(Color::Role(ThemeRole::Other("x".into()))))).field, "items[a].texts[0]");
     let pic = |file: &str, bytes: u64| {
         let file = file.to_string();
-        move |p: &mut DisplayPage| item(p, "a").picture = Some(Picture { file: file.clone(), bytes, media: PictureMedia::Svg })
+        move |p: &mut DisplayPage| item(p, "a").picture = Some(Picture { file: file.clone(), bytes, media: PictureMedia::Svg, rect: None })
     };
     let mut ok = valid();
     pic("img1.svg", MAX_PICTURE_BYTES)(&mut ok);
@@ -533,4 +535,64 @@ fn ext_348_numbers_that_json_cannot_hold_or_that_are_too_big_never_reach_a_page(
 fn text_with(text: &str, from: &str, to: &str) -> String {
     assert_eq!(text.matches(from).count(), 1, "{from}");
     text.replace(from, to)
+}
+
+// spec: EXT-346, EXT-347
+#[test]
+fn ext_347_a_text_may_be_rotated_and_have_a_background_behind_the_text_only() {
+    let mut t = text_box("T");
+    assert!(!serde_json::to_string(&t).unwrap().contains("rotation"), "0 is not written");
+    assert!(!serde_json::to_string(&t).unwrap().contains("background"));
+    t.rotation = 90.0;
+    t.background = Some(Paint::Solid(Color::Role(ThemeRole::Surface)));
+    let text = serde_json::to_string(&t).unwrap();
+    assert_eq!(text, r#"{"rect":[0.0,0.0,10.0,10.0],"rotation":90.0,"align":"center","valign":"middle","wrap":true,"background":"surface","runs":[{"text":"T","size":12.0}]}"#);
+    assert_eq!(serde_json::from_str::<TextBox>(&text).unwrap(), t);
+    let plain: TextBox = serde_json::from_value(json!({"rect": [0, 0, 1, 1], "align": "start", "valign": "top", "runs": []})).unwrap();
+    assert_eq!((plain.rotation, plain.background), (0.0, None));
+    let mut ok = valid();
+    item(&mut ok, "a").texts[0] = t;
+    ok.validate().unwrap();
+    for bad in [f64::NAN, f64::INFINITY, MAX_DISPLAY_COORD + 1.0] {
+        assert_eq!(refused(|p| item(p, "a").texts[0].rotation = bad).field, "items[a].texts[0]", "{bad}");
+    }
+    let role = Paint::Solid(Color::Role(ThemeRole::Other("x".into())));
+    assert_eq!(refused(|p| item(p, "a").texts[0].background = Some(role.clone())).field, "items[a].texts[0]");
+}
+
+// spec: EXT-346
+#[test]
+fn ext_346_a_picture_may_have_a_rect_smaller_than_the_item_and_it_is_checked_like_a_text_rect() {
+    let mut pic = Picture { file: "i.png".into(), bytes: 5, media: PictureMedia::Png, rect: None };
+    assert_eq!(serde_json::to_string(&pic).unwrap(), r#"{"file":"i.png","bytes":5,"media":"png"}"#);
+    pic.rect = Some([1.0, 2.0, 3.0, 4.0]);
+    let text = serde_json::to_string(&pic).unwrap();
+    assert_eq!(text, r#"{"file":"i.png","bytes":5,"media":"png","rect":[1.0,2.0,3.0,4.0]}"#);
+    assert_eq!(serde_json::from_str::<Picture>(&text).unwrap(), pic);
+    let mut ok = valid();
+    item(&mut ok, "a").picture = Some(pic);
+    ok.validate().unwrap();
+    for rect in [[0.0, 0.0, -1.0, 1.0], [0.0, 0.0, 1.0, -1.0], [f64::NAN, 0.0, 1.0, 1.0], [0.0, 0.0, MAX_DISPLAY_COORD + 1.0, 1.0]] {
+        let bad = Picture { file: "i.png".into(), bytes: 5, media: PictureMedia::Png, rect: Some(rect) };
+        assert_eq!(refused(|p| item(p, "a").picture = Some(bad.clone())).field, "items[a].picture.rect", "{rect:?}");
+    }
+}
+
+// spec: EXT-348
+#[test]
+fn ext_348_many_edges_to_one_item_with_many_ports_are_checked_against_a_set_of_ports() {
+    let mut p = valid();
+    item(&mut p, "b").ports = (0..MAX_ITEM_PARTS).map(|i| Port { id: format!("p{i}"), pos: [0.0, 0.0], kind: None }).collect();
+    for n in 0..200 {
+        let mut e = DisplayItem::new(&format!("edge{n}"), "l1", ItemKind::Edge, [0.0, 0.0, 1.0, 1.0]);
+        let port = format!("p{}", MAX_ITEM_PARTS - 1 - n % MAX_ITEM_PARTS);
+        e.edge = Some(EdgeEnds { from: None, to: Some(EdgeEnd { item: "b".into(), port: Some(port) }), waypoints: vec![], start_head: None, end_head: None });
+        p.items.push(e);
+    }
+    p.validate().unwrap();
+    item(&mut p, "edge7").edge.as_mut().unwrap().to = Some(EdgeEnd { item: "b".into(), port: Some("p1000".into()) });
+    assert_eq!(p.validate().unwrap_err().field, "items[edge7].edge.to");
+    // a port of another item is not a port of this one
+    item(&mut p, "edge7").edge.as_mut().unwrap().to = Some(EdgeEnd { item: "a".into(), port: Some("p1".into()) });
+    assert_eq!(p.validate().unwrap_err().field, "items[edge7].edge.to");
 }

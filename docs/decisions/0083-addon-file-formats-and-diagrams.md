@@ -84,7 +84,8 @@ layers (id, name, visible, locked), and the items in paint order.
 - A colour is a value or a **theme role** (text, line, surface), so a diagram with default colours follows dark mode.
 
 **Amended (#1435):** the display list is `crates/shale-source-protocol/src/v1/display_list.rs` (`DisplayPage`, `DisplayLayer`, `DisplayItem`; `Item` was taken). Units
-are page points with y down and rotation in degrees. A path command is `{"M":[x,y]}`, `{"L":[x,y]}`, `{"Q":[..4]}`, `{"C":[..6]}` or `"Z"`. A free end of an edge has no
+are page units (one unit is one point at zoom 1) with y down and rotation in degrees. `opacity` is of the item alone, `parent` carries no transform (the add-on resolves
+nesting), and an item is painted as paths, picture, texts. A text may have a `rotation` and a `background` behind the text only; a picture may have a `rect`. A path command is `{"M":[x,y]}`, `{"L":[x,y]}`, `{"Q":[..4]}`, `{"C":[..6]}` or `"Z"`. A free end of an edge has no
 `from` or `to` and is the first or last point of its paths. The style values an item allows to change and what may be done with it are not in the list yet; they come with
 the editing.
 - **Text is plain runs.** The add-on reduces HTML labels; markup never reaches the host. The host lays the text out.
