@@ -767,6 +767,9 @@ pub fn make_json(vault: &Vault, rel: &Path, text: &str, inputs: &crate::sinks::c
     if let Err(why) = doc.validate() {
         warnings.push(format!("the tree of the note is not valid ({why}): it is sent as one block of its own Markdown"));
         doc = protected(doc.title, &gated.text);
+    } else {
+        // what the tree leaves out of the footnotes is told (ADDON-045); the protected form sends the whole Markdown, so nothing is left out there
+        warnings.extend(crate::sinks::footnotes::warnings(text, &gated.text));
     }
     (serde_json::to_vec(&doc).unwrap_or_default(), warnings)
 }
