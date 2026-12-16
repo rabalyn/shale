@@ -5,7 +5,7 @@
 use super::cycle::{merge_fingerprints, resolve};
 use super::interrupted_tests::diverge;
 use super::{sync, Report};
-use crate::git::tests::{assert_no_markers, read, Env};
+use crate::git::tests::{assert_no_markers, read, write, Env};
 use crate::git::{identity, Git, Options, TreeLock};
 use crate::vault::race_tests::{hidden_in, saves, their_moments, Theirs};
 use crate::vault::NOTE_TRIES;
@@ -13,7 +13,7 @@ use shale_fsio::fault::{self, Fault, Step};
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// git's merge of `theirs` into `ours` in `b`, stopped with a conflict in `Note.md`, with the note of the sync's merge: the state in which `resolve` runs.
 /// Returns what git left in the conflicted files, as `merge_fingerprints` takes it.
@@ -28,7 +28,12 @@ fn merge_stopped(env: &Env, b: &Path, ours: &str, theirs: &str) -> BTreeMap<Stri
 
 /// The texts of the conflict copies of `Note.md` in `b`, sorted.
 fn copies(b: &Path) -> Vec<String> {
-    let mut texts: Vec<String> = fs::read_dir(b).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).filter(|n| n.starts_with("Note (conflict ")).map(|c| read(b, &c)).collect();
+    copies_of(b, "Note")
+}
+
+/// The texts of the conflict copies of `<stem>.md` in `b`, sorted.
+fn copies_of(b: &Path, stem: &str) -> Vec<String> {
+    let mut texts: Vec<String> = fs::read_dir(b).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).filter(|n| n.starts_with(&format!("{stem} (conflict "))).map(|c| read(b, &c)).collect();
     texts.sort();
     texts
 }
@@ -143,7 +148,8 @@ fn sync_126_an_edit_that_cannot_be_copied_stays_in_its_file_and_the_error_says_t
     let armed = fault::arm(Step::OpenTemp, 0, Fault::Error);
     let e = resolve(&env.git, &b, &env.opts("test"), &ident, &mut report, &seen).unwrap_err();
     drop(armed);
-    // the break: set `unkept` to `None` in `settle` for the failed copy (`stuck(e, false)`): `integrate` would undo the merge and the typed text would go
+    // the break: in `conflict_file::first_unkept` return `None` (or let `overwritable` answer `true` for a plain file of another text): `integrate` would undo the merge and
+    // the typed text would go
     assert_eq!(e.unkept.as_deref(), Some("Note.md"), "{}", e.message);
     assert_eq!(read(&b, "Note.md"), "typed by another program\n");
     assert!(report.conflicts.is_empty());
@@ -207,4 +213,108 @@ fn sync_124_after_a_restart_the_next_sync_finds_the_left_merge_by_what_is_on_dis
     assert_no_markers(&b);
     assert_eq!(env.git(&b, &["status", "--porcelain"]), "");
     assert!(r.pushed, "{r:?}");
+}
+
+const OTHER_OURS: &str = "other\nby b\n";
+const OTHER_THEIRS: &str = "other\nby a\n";
+
+/// [`diverge`] with two conflicted files: a and b both changed `Note.md` and `Other.md` (`Note.md` is settled first). Returns the environment, the remote and b.
+fn diverge_two(tag: &str) -> (Env, PathBuf, PathBuf) {
+    let env = Env::new(tag);
+    let remote = env.bare();
+    let a = env.vault("a", &remote);
+    write(&a, "Note.md", "one\ntwo\nthree\n");
+    write(&a, "Other.md", "other\n");
+    env.sync(&a);
+    let b = env.vault("b", &remote);
+    env.sync(&b);
+    write(&a, "Note.md", THEIRS);
+    write(&a, "Other.md", OTHER_THEIRS);
+    env.sync(&a);
+    write(&b, "Note.md", OURS);
+    write(&b, "Other.md", OTHER_OURS);
+    env.git(&b, &["add", "-A"]);
+    env.git(&b, &["-c", "user.name=b", "-c", "user.email=b@x", "commit", "-q", "-m", "b's change"]);
+    env.git(&b, &["fetch", "-q", "origin"]);
+    (env, remote, b)
+}
+
+/// The sync after a failed one has finished the merge of `diverge_two`: both files have the remote's text, the merge and its note are gone, the push is done.
+fn assert_two_finished(env: &Env, b: &Path, r: &Report) {
+    assert_eq!(read(b, "Note.md"), THEIRS);
+    assert_eq!(read(b, "Other.md"), OTHER_THEIRS);
+    assert!(!b.join(".git").join("MERGE_HEAD").exists() && !b.join(".git").join("shale-merge.json").exists());
+    assert_no_markers(b);
+    assert_eq!(env.git(b, &["status", "--porcelain"]), "");
+    assert!(r.pushed, "{r:?}");
+}
+
+// spec: SYNC-124, SYNC-126, SYNC-123
+#[test]
+fn sync_124_an_edit_of_a_conflicted_file_that_is_not_settled_yet_stops_the_undo_when_an_earlier_file_fails_and_the_next_sync_keeps_it() {
+    let (env, _remote, b) = diverge_two("cf-two-unsettled");
+    if !shale_fsio::exchange_supported(&b) {
+        return;
+    }
+    let other = b.join("Other.md");
+    // the replace of `Note.md` (the first exchange of the sync) fails, and in that moment another program saves `Other.md`, which is not settled yet
+    // the break: in `conflict_file::first_unkept` look only at the path that failed (`paths = [first]`) or return `None`: `git merge --abort` puts b's text over `Other.md`,
+    // the error says "undone" and "typed meanwhile" is gone
+    let armed = fault::arm(Step::Exchange, 0, Fault::RunThenError(Box::new(move || fs::write(&other, "typed meanwhile\n").unwrap())));
+    let e = env.try_sync(&b).unwrap_err();
+    drop(armed);
+    assert!(e.contains("NOT undone") && e.contains("Other.md"), "the error says that the merge was left and why: {e}");
+    assert!(b.join(".git").join("MERGE_HEAD").exists(), "the merge is still going");
+    assert!(b.join(".git").join("shale-merge.json").exists(), "its note is still there");
+    assert_eq!(read(&b, "Other.md"), "typed meanwhile\n", "the edit is in the file");
+    let r = env.sync(&b);
+    assert_two_finished(&env, &b, &r);
+    let texts = copies_of(&b, "Other");
+    assert!(texts.contains(&"typed meanwhile\n".to_string()) && texts.contains(&OTHER_OURS.to_string()), "{texts:?}");
+}
+
+// spec: SYNC-124, SYNC-126, SYNC-123
+#[test]
+fn sync_124_an_edit_of_a_conflicted_file_after_it_was_settled_stops_the_undo_when_a_later_file_fails_and_the_next_sync_keeps_it() {
+    let (env, _remote, b) = diverge_two("cf-two-settled");
+    if !shale_fsio::exchange_supported(&b) {
+        return;
+    }
+    let note = b.join("Note.md");
+    // `Note.md` is settled (the first exchange); then another program saves it, and the replace of `Other.md` (the second exchange) fails
+    // the break: in `conflict_file::first_unkept` skip the paths that `made.safe` knows (`made.safe.contains_key(path)` answers `true` before the digest is looked at): the
+    // abort puts b's text over `Note.md` and "typed after" is gone; or in `settle` call `made.safe_text(path, want)` with a digest of any text: the same
+    let armed = fault::arm(Step::Exchange, 1, Fault::RunThenError(Box::new(move || fs::write(&note, "typed after\n").unwrap())));
+    let e = env.try_sync(&b).unwrap_err();
+    drop(armed);
+    assert!(e.contains("NOT undone") && e.contains("Note.md"), "the error says that the merge was left and why: {e}");
+    assert!(b.join(".git").join("MERGE_HEAD").exists(), "the merge is still going");
+    assert_eq!(read(&b, "Note.md"), "typed after\n", "the edit is in the file");
+    let r = env.sync(&b);
+    assert_two_finished(&env, &b, &r);
+    let texts = copies(&b);
+    assert!(texts.contains(&"typed after\n".to_string()) && texts.contains(&OURS.to_string()), "{texts:?}");
+}
+
+// spec: SYNC-123, SYNC-124
+#[test]
+fn sync_123_a_failure_with_no_edit_in_any_conflicted_file_undoes_the_merge_whichever_file_fails() {
+    for skip in [0, 1] {
+        let (env, _remote, b) = diverge_two(&format!("cf-two-undone-{skip}"));
+        if !shale_fsio::exchange_supported(&b) {
+            return;
+        }
+        // the replace of the first (0) or of the second (1) file fails; nothing else is saved
+        // the break: in `conflict_file::overwritable` answer `false` for a plain file whose digest is git's (`left == Some(digest) ||` removed: skip 0, the file holds git's
+        // markers), or in `settle` leave out `made.safe_text(path, want)` (skip 1, the first file holds the text this run wrote): the merge is left going and "NOT undone" is said
+        let armed = fault::arm(Step::Exchange, skip, Fault::Error);
+        let e = env.try_sync(&b).unwrap_err();
+        drop(armed);
+        assert!(e.contains("the merge was undone"), "skip {skip}: {e}");
+        assert!(!b.join(".git").join("MERGE_HEAD").exists() && !b.join(".git").join("shale-merge.json").exists(), "skip {skip}: nothing is left going");
+        assert_eq!(read(&b, "Note.md"), OURS, "skip {skip}");
+        assert_eq!(read(&b, "Other.md"), OTHER_OURS, "skip {skip}");
+        let r = env.sync(&b);
+        assert_two_finished(&env, &b, &r);
+    }
 }

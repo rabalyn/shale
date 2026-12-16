@@ -387,9 +387,10 @@ fn integrate(git: &Git, vault: &Path, opts: &Options, ident: &[String], heads: H
 }
 
 /// The merge went wrong while its conflicts were settled (`resolve` failed). SYNC-123: the undo is checked, and the message says what is true. #1432: when a
-/// file holds a text that is kept nowhere else (`Failed::unkept`: tries used up, a copy that could not be written), `git merge --abort` would put the commit's text
-/// over it, so nothing is undone, and the note of the merge stays: the next sync finds the merge going (`interrupted::recover`), keeps that text as a copy first
-/// (`incoming::save_edits`, SYNC-124) and then resets the tree.
+/// conflicted file holds a text that is kept nowhere else (`Failed::unkept`, found by `resolve` by looking at every file: tries used up, a copy that could not be
+/// written, a file saved after it was settled or before its turn), `git merge --abort` would put the commit's text over it, so nothing is undone, and the note of
+/// the merge stays: the next sync finds the merge going (`interrupted::recover`), keeps that text as a copy first (`incoming::save_edits`, SYNC-124) and then
+/// resets the tree.
 fn undo_failed_merge(git: &Git, vault: &Path, e: Failed) -> String {
     let message = e.message;
     if let Some(path) = e.unkept {
@@ -406,8 +407,21 @@ fn undo_failed_merge(git: &Git, vault: &Path, e: Failed) -> String {
 }
 
 /// Resolve every conflicted path without markers (SYNC-008…SYNC-010) and commit the merge. The files are settled one by one by `conflict_file::settle`
-/// (#1432); an error says whether a file holds a text that is kept nowhere else (`Failed::unkept`), in which case the caller must not undo the merge.
+/// (#1432). When anything fails (a git call, a link, a write, the `git add`, the commit), every conflicted file is looked at once, right before the caller undoes the
+/// merge (`conflict_file::first_unkept`): `Failed::unkept` names the first one that holds a text kept nowhere else, and then the caller must not undo the merge.
+/// If the commit itself went through and only a later step failed, `MERGE_HEAD` is gone: the undo then fails ("there is no merge to abort") and says so, and the
+/// next sync finds the note stale and removes it; nothing is replaced. The few microseconds between the look and the undo stay open (see `first_unkept`).
 pub(super) fn resolve(git: &Git, vault: &Path, opts: &Options, ident: &[String], report: &mut Report, seen: &BTreeMap<String, Option<u64>>) -> Result<(), Failed> {
+    let mut made = Made { vault, opts, add: vec![], taken: vec![], safe: BTreeMap::new(), report };
+    let mut unmerged: Vec<String> = vec![];
+    match settle_all(git, vault, ident, &mut made, seen, &mut unmerged) {
+        Ok(()) => Ok(()),
+        Err(message) => Err(Failed { message, unkept: conflict_file::first_unkept(&made, seen, &unmerged) }),
+    }
+}
+
+/// The work of [`resolve`]: settle the files, `git add`, commit. `unmerged` gets the paths git lists as unmerged.
+fn settle_all(git: &Git, vault: &Path, ident: &[String], made: &mut Made, seen: &BTreeMap<String, Option<u64>>, listed: &mut Vec<String>) -> Result<(), String> {
     // path → stage → (mode, blob)
     let mut unmerged: BTreeMap<String, BTreeMap<u8, (String, String)>> = BTreeMap::new();
     let ls = git.ok(vault, args!["ls-files", "--unmerged", "-z"])?;
@@ -419,17 +433,17 @@ pub(super) fn resolve(git: &Git, vault: &Path, opts: &Options, ident: &[String],
         let stage: u8 = stage.parse().map_err(|_| "unexpected git ls-files output")?;
         unmerged.entry(path.to_string()).or_default().insert(stage, (mode.to_string(), blob.to_string()));
     }
+    listed.extend(unmerged.keys().cloned());
     if unmerged.is_empty() {
         return Err("git merge failed without conflicts".into());
     }
-    let mut made = Made { vault, opts, add: vec![], taken: vec![], report };
     for (path, stages) in &unmerged {
         if stages.values().any(|(mode, _)| !mode.starts_with("100")) {
-            return Err(format!("“{path}” is a link or submodule in conflict; resolve it with git").into());
+            return Err(format!("“{path}” is a link or submodule in conflict; resolve it with git"));
         }
         // everything git has to say first, then the file is touched (conflict_file)
         let wanted = wanted_for(git, vault, path, stages)?;
-        conflict_file::settle(&mut made, path, seen.get(path).copied().flatten(), &wanted)?;
+        conflict_file::settle(made, path, seen.get(path).copied().flatten(), &wanted)?;
         // both deleted (renamed apart): nothing to keep at this path
         if wanted.bytes.is_none() {
             git.ok(vault, args!["rm", "--quiet", "--cached", "--ignore-unmatch", "--", format!(":(literal){path}")])?;
@@ -437,7 +451,7 @@ pub(super) fn resolve(git: &Git, vault: &Path, opts: &Options, ident: &[String],
         }
         made.add.push(path.clone());
     }
-    let add = made.add;
+    let add = std::mem::take(&mut made.add);
     // a conflict copy that lies in a folder git ignores (a tracked file there that both sides changed) stays a local file: `git add` would refuse it
     let mut probe: Vec<OsString> = ["-c", "core.quotePath=false", "check-ignore", "--"].iter().map(OsString::from).collect();
     probe.extend(add.iter().map(OsString::from));

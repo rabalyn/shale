@@ -359,14 +359,14 @@ fn settle_note(root: &Path, own: &Own, note: Read, same: &mut HashMap<String, us
 /// Match the contact notes `contacts` (the files of the contacts book, below the vault `root`) with the own address book `own`, and write the result
 /// into them (ZAM-065). Only the Zammad notes are written, and only when their keys of the matching change; the own notes are not touched. Every note is
 /// replaced only if it still holds the bytes that were read (#1432: the run reads all notes first, so another program may save one before its turn): see
-/// [`settle_note`]. A note that stays overtaken after the tries does not stop the others; the run then ends with an error that names it. Returns how many
+/// [`settle_note`]. A note that is gone is skipped. A note that stays overtaken after the tries does not stop the others; the run then ends with an error that names it. Returns how many
 /// notes were changed.
 pub(crate) fn run(root: &Path, own: &Own, contacts: &[std::path::PathBuf]) -> Result<u32, String> {
     let mut read: Vec<Read> = Vec::new();
     for p in contacts {
-        match read_note(p)? {
-            Some((bytes, text)) => read.push(Read { path: p, bytes, text }),
-            None => return Err(format!("could not read {}: it is gone", p.display())),
+        // (a note that was deleted after it was listed is skipped, like one that is deleted later: `settle_note`)
+        if let Some((bytes, text)) = read_note(p)? {
+            read.push(Read { path: p, bytes, text });
         }
     }
     let mut same: HashMap<String, usize> = HashMap::new();

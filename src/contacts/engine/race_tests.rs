@@ -112,3 +112,16 @@ fn zam_065_a_note_that_another_program_deletes_between_the_read_and_the_replace_
         assert!(read(&notes[1]).contains("own-contact:"));
     }
 }
+
+// spec: ZAM-065, DATA-003
+#[test]
+fn zam_065_a_note_that_is_gone_at_the_first_read_is_skipped_and_the_others_are_matched() {
+    let (d, own, notes) = rig("match-gone-first", &["Anna X", "Bea Y"], &[("Anna X", "Anna"), ("Bea Y", "Bea")]);
+    // deleted after the list was made, before the run read it
+    std::fs::remove_file(&notes[0]).unwrap();
+    // the break: in `run` answer the `None` of `read_note` with `return Err(format!("could not read {}: it is gone", …))` again: the whole run ends with an error and Bea's note is not matched
+    let n = run(&d, &own, &notes).unwrap();
+    assert_eq!(n, 1, "only Bea's note changed");
+    assert!(!notes[0].exists(), "stays deleted");
+    assert!(read(&notes[1]).contains("own-contact:"));
+}
