@@ -1428,6 +1428,17 @@ fn tex_067_a_comment_is_not_in_the_tex_but_a_percent_sign_in_code_is() {
     }
 }
 
+// spec: EDIT-317
+#[test]
+fn edit_317_the_latex_export_says_an_opener_that_is_never_closed_and_prints_the_comment_below_it_as_no_text() {
+    let note = "## S\n\nVisible a <!-- OPEN\n\n%%PRIVATE%% text\n";
+    let d = doc_with(note, "pub", &ExportOptions::for_note(), &[("author", "A")], &[]).unwrap();
+    assert!(!d.tex.contains("PRIVATE"), "the comment below an opener that is text is a comment: {}", d.tex);
+    let said: Vec<&String> = d.warnings.iter().filter(|w| w.contains(", line ")).collect();
+    assert_eq!(said.len(), 1, "{:?}", d.warnings);
+    assert!(said[0].starts_with("“Plan.md”, line 3") && said[0].contains("never closed") && !said[0].contains("PRIVATE"), "{said:?}");
+}
+
 // spec: LINK-009
 #[test]
 fn link_009_a_link_to_a_block_of_the_note_is_a_hyperlink_to_an_anchor_where_the_block_starts() {

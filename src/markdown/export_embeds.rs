@@ -18,6 +18,8 @@ pub const MAX_DEPTH: usize = 3;
 
 /// `text`, the text of the note `rel`, with each embedded note written out. The same text when there is none.
 pub fn expand<'a>(vault: &Vault, rel: &Path, text: &'a str) -> Cow<'a, str> {
+    // the comments of the note as it is stored: a comment that holds another `<!--` or is never closed is said in the export's warnings (#1461)
+    super::export_prep::check_comments(text, &crate::vault::rel_to_string(rel));
     // **first of all** the check line and the person's versions of the host note go (OWN-020): nothing below reads a picture address, an embed or a heading of a block
     let own = super::export_prep::private_out(text, &crate::vault::rel_to_string(rel));
     let base: &str = &own;
@@ -131,6 +133,9 @@ fn written(vault: &Vault, l: &super::LinkSpan, open: &mut Vec<PathBuf>) -> Optio
     }
     if open.len() > MAX_DEPTH {
         return Some(format!("*“{label}” is nested too deep*"));
+    }
+    if let Some(n) = vault.notes.get(&rel) {
+        super::export_prep::check_comments(&n.text, &crate::vault::rel_to_string(&rel));
     }
     // the embedded note without its versions of the person's, before a heading or a block is cut out of it (OWN-020)
     let text = super::export_prep::note_text(vault, &rel);

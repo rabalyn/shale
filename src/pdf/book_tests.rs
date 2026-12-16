@@ -994,6 +994,18 @@ fn book_023_a_comment_is_in_no_chapter_of_the_book_but_a_percent_sign_in_code_is
     }
 }
 
+// spec: EDIT-317
+#[test]
+fn edit_317_a_book_says_the_doubtful_comments_of_its_chapters_once() {
+    let files = [("Book/Book.md", "Intro\n"), ("Book/One.md", "# One\n\nFirst <!-- never closed\n\n%%ONESECRET%% x\n"), ("Book/Two.md", "# Two\n\nSecond chapter\n")];
+    let (v, _d) = vault_with("e317", &files);
+    let m = crate::pdf::book_export::export_book_made(&v, Path::new("Book"), &opts(), None).unwrap();
+    let said: Vec<&String> = m.warnings.iter().filter(|w| w.contains(", line ")).collect();
+    assert_eq!(said.len(), 1, "{:?}", m.warnings);
+    assert!(said[0].contains("One.md") && said[0].contains("line 3") && said[0].contains("never closed") && !said[0].contains("ONESECRET"), "{said:?}");
+    assert!(!crate::pdf::thesis_tests::drawn(&m.bytes).contains("ONESECRET"));
+}
+
 // spec: BOOK-024
 #[test]
 fn book_024_the_built_in_book_lists_the_figures_and_tables_of_all_chapters_at_the_markers() {

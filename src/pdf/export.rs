@@ -2875,6 +2875,24 @@ pub(crate) mod tests {
         }
     }
 
+    // spec: EDIT-317
+    #[test]
+    fn edit_317_the_built_in_pdf_says_the_doubtful_comments_of_a_note_and_of_an_embedded_note_once() {
+        let d = test_dir::TestDir::new("export317");
+        crate::userguide::write_demo_vault(&d).unwrap();
+        std::fs::write(d.join("Emb.md"), "---\ntitle: Emb\n---\nEmbedded 50 %% PRIVATEEMB\n").unwrap();
+        let v = Vault::open(&d).unwrap();
+        // line 5 opens a comment that the `-->` of line 9 closes (it holds the other `<!--`); the embedded note is read twice
+        let note = "# Doc\n\nLine %%PRIVATEONE%% ok\n\na <!-- LOSTWORDS\n\nmore text\n\n<!-- other -->\n\n![[Emb]]\n\n![[Emb]]\n";
+        let made = export_note_until(&v, Path::new("Start here.md"), note, &ExportOptions::for_note(), None).unwrap();
+        let said: Vec<&String> = made.warnings.iter().filter(|w| w.contains(", line ")).collect();
+        assert_eq!(said.len(), 2, "{:?}", made.warnings);
+        assert!(said.iter().any(|w| w.starts_with("“Start here.md”, line 5") && w.contains("holds another")), "{said:?}");
+        assert!(said.iter().any(|w| w.starts_with("“Emb.md”, line 4") && w.contains("never closed")), "{said:?}");
+        assert!(made.warnings.iter().all(|w| !w.contains("PRIVATE") && !w.contains("LOSTWORDS")), "{:?}", made.warnings);
+        assert!(!contents(&made.bytes).contains(&hex("PRIVATEONE")), "the comment is out");
+    }
+
     /// The size (width, height) of every image drawn on the pages of `bytes`, in points.
     pub(crate) fn image_sizes(bytes: &[u8]) -> Vec<(f32, f32)> {
         let c = contents(bytes);

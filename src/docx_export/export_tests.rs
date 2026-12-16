@@ -2131,6 +2131,19 @@ fn docx_020_a_comment_is_not_in_the_text_pandoc_reads_but_a_percent_sign_in_code
     assert_eq!(sent.matches('\n').count(), text.matches('\n').count(), "every line stays where it was");
 }
 
+// spec: EDIT-317
+#[test]
+fn edit_317_the_word_export_says_the_text_held_back_as_a_comment() {
+    let dir = temp_dir("e317");
+    std::fs::write(dir.join("N.md"), "x").unwrap();
+    let vault = Vault::open(&dir).unwrap();
+    let job = Job::new(PathBuf::from("pandoc"), &vault, Path::new("N.md"), "# N\n\n%%a%% PRIVATEMID %% c\n", None, false, true);
+    let said: Vec<&String> = job.warnings.iter().filter(|w| w.contains(", line ")).collect();
+    assert_eq!(said.len(), 1, "{:?}", job.warnings);
+    assert!(said[0].starts_with("“N.md”, line 3") && said[0].contains("left out as a comment") && !said[0].contains("PRIVATE"), "{said:?}");
+    assert!(!job.text.contains("PRIVATEMID"), "the text held back is not in the text pandoc reads: {}", job.text);
+}
+
 // spec: DOCX-022, EDIT-177
 #[test]
 fn docx_022_align_and_tag_are_written_for_pandoc_as_aligned_and_a_label() {
