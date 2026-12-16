@@ -5,6 +5,7 @@
 use super::device::{self, Devices};
 use super::grant::WriteGrant;
 use super::page::name_of;
+use super::queue::{Entry, Work};
 use super::runs::{Given, RunCall};
 use super::scheduler::{Done, Outcome, Target};
 use super::target::target_of;
@@ -39,6 +40,8 @@ pub struct AccountRow {
     pub account: Account,
     /// A sync of it is running.
     pub syncing: bool,
+    /// A sync of it waits for the add-on to be free (EXT-412).
+    pub waiting: bool,
     /// What the last sync found, in words (this session).
     pub result: Option<String>,
     /// The question of a first sync that waits for the person's yes.
@@ -192,12 +195,18 @@ impl AddonsApp {
     /// are bound to (EXT-057, EXT-102, EXT-103); nothing changes while they stay the same.
     ///
     /// A run or a retention that was started for an earlier binding is told to leave (EXT-410): the question of a big first sync that waited in the vault
-    /// that was left goes with it, and every account whose work belongs to an earlier binding is asked to stop, at every frame until it has ended.
+    /// that was left goes with it, and every account whose work belongs to an earlier binding is asked to stop, at every frame until it has ended. What waits for
+    /// the add-on to be free (EXT-412) never starts in another vault: an entry that is not for the vault now bound goes, every one when only the addons folder changed.
     pub fn bind_vault(&mut self, root: Option<&Path>, addons_folder: &str) {
         if let Some((old, _)) = self.vault.as_ref().filter(|(old, _)| Some(old.as_path()) != root) {
             self.scheduler.leave_asks(old);
         }
-        self.vault = root.map(|r| (r.to_path_buf(), addons_folder.to_string()));
+        let now = root.map(|r| (r.to_path_buf(), addons_folder.to_string()));
+        if self.vault != now {
+            let same_root = self.vault.as_ref().is_some_and(|(old, _)| Some(old.as_path()) == root);
+            self.drop_waiting_for_switch(root, same_root);
+        }
+        self.vault = now;
         for (id, running) in &self.hosts {
             running.services.bind(root, addons_folder);
             for account in running.services.left() {
@@ -207,7 +216,7 @@ impl AddonsApp {
     }
 
     /// The addons folder setting of the vault at `vault` as the services are bound to it: the open vault's, else the default.
-    fn addons_folder_for(&self, vault: &Path) -> String {
+    pub(super) fn addons_folder_for(&self, vault: &Path) -> String {
         self.vault.as_ref().filter(|(root, _)| root == vault).map_or(crate::addons::DEFAULT_FOLDER.to_string(), |(_, f)| f.clone())
     }
 
@@ -289,7 +298,7 @@ impl AddonsApp {
     /// An account is on its way into the keyring or a sync runs (a test that settles the window waits for them, DEV-041).
     #[cfg(test)]
     pub fn busy(&self) -> bool {
-        self.form.as_ref().is_some_and(Form::busy) || self.scheduler.busy() || self.matching.busy() || self.pending
+        self.form.as_ref().is_some_and(Form::busy) || self.scheduler.busy() || self.matching.busy() || self.pending || (!self.paused && !self.queue.is_empty())
     }
 
     pub fn form(&self) -> Option<&Form> {
@@ -503,6 +512,7 @@ impl AddonsApp {
             return false;
         }
         self.scheduler.forget(id, account);
+        self.drop_waiting_of_account(id, account);
         forget_redirects(id, account);
         if let Some(m) = self.manifest(id) {
             let fields: Vec<String> = secret_fields(&m).into_iter().map(|f| f.id).collect();
@@ -561,6 +571,27 @@ impl AddonsApp {
     }
 
     fn sync_with(&mut self, addons: &Map<String, Value>, id: &str, account: &str, vault: &Path, (confirmed, manual): (bool, bool), env: &RunEnv) -> Result<(), String> {
+        let record = self.prepare_sync(addons, id, account, vault, env)?;
+        // the add-on does one run at a time (EXT-412): while it has a run or a retention going, or others wait for it, this one waits too, in the order of asking
+        if self.waits_for_others(id) {
+            self.same_account_refusal(id, account)?;
+            if !self.queue.merge_sync(id, account, vault, (confirmed, manual)) {
+                self.queue.push(Entry { addon: id.to_string(), account: account.to_string(), vault: vault.to_path_buf(), work: Work::Sync { confirmed, manual } });
+            }
+            return Ok(());
+        }
+        self.begin_sync(id, account, vault, (confirmed, manual), &record, env)
+    }
+
+    /// Starts the sync of an entry that waited (EXT-412): everything that a sync that did not wait does, with what is true now.
+    pub(super) fn start_sync(&mut self, addons: &Map<String, Value>, id: &str, account: &str, vault: &Path, flags: (bool, bool), env: &RunEnv) -> Result<(), String> {
+        let record = self.prepare_sync(addons, id, account, vault, env)?;
+        self.begin_sync(id, account, vault, flags, &record, env)
+    }
+
+    /// What a sync needs before anything is started or put in the line: it may run, the account is there (with its login resolved), nothing writes its notes, its
+    /// folder is below the addons folder, and the add-on is started.
+    fn prepare_sync(&mut self, addons: &Map<String, Value>, id: &str, account: &str, vault: &Path, env: &RunEnv) -> Result<Account, String> {
         // the source folders are being moved, or were moved by a newer Shale: nothing is fetched or written, the next due run goes on (ADDON-028, #1389)
         if self.paused {
             return Err("the source folders are being moved into the addons folder, or were moved by a newer Shale: no sync starts until that is done".to_string());
@@ -578,11 +609,16 @@ impl AddonsApp {
         let folder = Some(record.folder.trim()).filter(|f| !f.is_empty()).map_or_else(|| name_of(id), str::to_string);
         crate::addons::path::addon_path(vault, &addons_folder, "Account folder", &folder).map_err(|e| e.to_string())?;
         self.start(id, env.enabled, env.waker)?;
-        let running = self.hosts.get(id).ok_or("the add-on did not start")?;
-        running.services.bind(Some(vault), &addons_folder);
-        let requester = running.host.requester();
-        // the proposals the host accepted and has not written (EXT-289): named to the run; never while a run of the account is going, whose
-        // own list this would replace
+        Ok(record)
+    }
+
+    /// The add-on has a run or a retention going, or something waits for it: what is asked for now waits behind it (EXT-412).
+    pub(super) fn waits_for_others(&self, id: &str) -> bool {
+        self.scheduler.busy_for(id) || self.queue.has_any(id)
+    }
+
+    /// The refusals of a sync of an account that has a run or a retention of its own going: they hold whether or not the sync would have to wait.
+    fn same_account_refusal(&self, id: &str, account: &str) -> Result<(), String> {
         if self.scheduler.is_running(id, account) {
             return Err("a sync of this account is running already".to_string());
         }
@@ -590,24 +626,41 @@ impl AddonsApp {
         if self.scheduler.is_pruning(id, account) {
             return Err("the retention of this account's notes is running: a sync waits for it".to_string());
         }
+        Ok(())
+    }
+
+    /// The run itself: the services are bound to `vault`, the proposals the host accepted and has not written are named to it and the scheduler asks the add-on.
+    fn begin_sync(&mut self, id: &str, account: &str, vault: &Path, (confirmed, manual): (bool, bool), record: &Account, env: &RunEnv) -> Result<(), String> {
+        let addons_folder = self.addons_folder_for(vault);
+        let running = self.hosts.get(id).ok_or("the add-on did not start")?;
+        running.services.bind(Some(vault), &addons_folder);
+        let requester = running.host.requester();
+        // the proposals the host accepted and has not written (EXT-289): named to the run; never while a run of the account is going, whose
+        // own list this would replace
+        self.same_account_refusal(id, account)?;
         let pending = running.services.pending(account);
-        let target = Target { confirmed, manual, pending, ..target_of(vault, &record, self.env.installer.manifest(id).as_ref(), self.horizons.get(id).copied()) };
+        let target = Target { confirmed, manual, pending, ..target_of(vault, record, self.env.installer.manifest(id).as_ref(), self.horizons.get(id).copied()) };
         let waker = env.waker.clone();
         self.scheduler.start(requester, id, account, vault, &target, move || waker())
     }
 
     /// Every frame: starts the syncs that are due (EXT-105): of the accounts of add-ons that are installed and switched on, in the
     /// open vault, only when this computer is the one that syncs it. The ids of the add-ons that were started for it are returned
-    /// (the vault records that it uses them).
+    /// (the vault records that it uses them). What waits for an add-on to be free goes first, in the order of asking (EXT-412).
     pub fn schedule(&mut self, addons: &Map<String, Value>, enabled: &[String], vault: Option<&Path>, me: &str, waker: &Waker, now: Instant) -> Vec<String> {
-        let Some(root) = vault else { return Vec::new() };
-        let mut started = Vec::new();
+        let Some(root) = vault else {
+            // (nothing waits for a vault that is not there: the switch to none dropped it already, this is for what was asked for since)
+            self.drop_waiting_for_switch(None, false);
+            return Vec::new();
+        };
+        let mut started = self.run_queue(addons, enabled, root, me, waker);
         for id in enabled {
             if !self.is_installed(id) || self.is_stopped_by_person(id) || !self.syncs_here(root, id, me) {
                 continue;
             }
             for account in model::read(addons, id) {
-                if self.scheduler.due(id, &account, root, now) && self.sync_now(addons, id, &account.id, root, false, &RunEnv { enabled, waker }).is_ok() && !started.contains(id) {
+                // (a sync that waits is not due again: it starts when its turn comes, and its interval counts from then, EXT-412)
+                if !self.queue.has_sync(id, &account.id) && self.scheduler.due(id, &account, root, now) && self.sync_now(addons, id, &account.id, root, false, &RunEnv { enabled, waker }).is_ok() && !started.contains(id) {
                     started.push(id.clone());
                 }
             }
@@ -617,7 +670,7 @@ impl AddonsApp {
 
     /// Every frame: the syncs that ended (the window tells a failure once, ZAM-035).
     pub fn poll_syncs(&mut self) -> Vec<Done> {
-        let done = self.scheduler.poll();
+        let mut done = self.scheduler.poll();
         // the add-on has no message that ends a task: the run that was answered ends its own, so the busy list does not show a run
         // that found nothing for 120 more seconds (EXT-058)
         for d in &done {
@@ -632,6 +685,8 @@ impl AddonsApp {
         }
         // a run that ended (no failure, no cancel, no question) is followed by the matching of its add-on's contacts (EXT-115)
         self.matching.runs_ended(&done);
+        // a sync that the person asked for and that could not start is told like one that failed; it never was a run (no end of a task, no ledger, no matching, EXT-412)
+        done.extend(self.queue.take_sync_answers());
         done
     }
 
@@ -657,36 +712,58 @@ impl AddonsApp {
         }
         // a failed start is told with each account below, in place of the bare "is not running"
         let start_error = if self.is_stopped_by_person(id) { Some(format!("{} was stopped in Settings → Add-ons", name_of(id))) } else { self.start(id, enabled, waker).err() };
-        // the retention is for this vault: the services are bound to it before the request leaves, as a sync does (EXT-410)
-        let addons_folder = self.addons_folder_for(vault);
-        if let Some(running) = self.hosts.get(id) {
-            running.services.bind(Some(vault), &addons_folder);
-        }
-        let manifest = self.env.installer.manifest(id);
         let mut out = Vec::new();
         for account in model::read(addons, id) {
-            let Some(requester) = self.hosts.get(id).map(|r| r.host.requester()) else {
-                out.push((account.id, Err(start_error.clone().unwrap_or_else(|| format!("{} is not running", name_of(id))))));
-                continue;
-            };
-            let params = shale_source_protocol::UsagePrune {
-                id: job.cache.to_string(),
-                months: job.months,
-                action: job.action.clone(),
-                account: Some(account.id.clone()),
-                vault: Some(super::target::vault_id(vault)),
-                record: Some(super::target::record_of(&accounts::logins::resolve(&account, &self.logins), manifest.as_ref())),
-            };
-            let waker = waker.clone();
-            // the binding it starts with is remembered before the request leaves on its thread (EXT-410)
-            let begun = self.begin_retention(id, &account.id);
-            let started = self.scheduler.prune(requester, id, params, move || waker());
-            if begun && started.is_err() {
-                self.retention_ended(id, &account.id);
-            }
+            let started = self.prune_account(&account, job, vault, start_error.as_deref(), waker);
             out.push((account.id, started));
         }
         out
+    }
+
+    /// The retention of one account: it begins now, or it waits for the add-on to be free (EXT-412), or it is refused with the words.
+    fn prune_account(&mut self, account: &Account, job: &Prune, vault: &Path, start_error: Option<&str>, waker: &Waker) -> Result<(), String> {
+        let id = job.addon;
+        if !self.hosts.contains_key(id) {
+            return Err(start_error.map_or_else(|| format!("{} is not running", name_of(id)), str::to_string));
+        }
+        if let Some(why) = self.scheduler.prune_refusal(id, &account.id) {
+            return Err(why.to_string());
+        }
+        if self.waits_for_others(id) {
+            if self.queue.has_retention(id, &account.id, job.cache) {
+                return Err("the retention of this account is waiting already".to_string());
+            }
+            let work = Work::Retention { cache: job.cache.to_string(), months: job.months, action: job.action.clone() };
+            self.queue.push(Entry { addon: id.to_string(), account: account.id.clone(), vault: vault.to_path_buf(), work });
+            return Ok(());
+        }
+        self.begin_prune(account, job, vault, waker)
+    }
+
+    /// The retention itself: the services are bound to `vault` before the request leaves, as a sync does (EXT-410), and the scheduler asks the add-on.
+    pub(super) fn begin_prune(&mut self, account: &Account, job: &Prune, vault: &Path, waker: &Waker) -> Result<(), String> {
+        let id = job.addon;
+        let addons_folder = self.addons_folder_for(vault);
+        let running = self.hosts.get(id).ok_or_else(|| format!("{} is not running", name_of(id)))?;
+        running.services.bind(Some(vault), &addons_folder);
+        let requester = running.host.requester();
+        let manifest = self.env.installer.manifest(id);
+        let params = shale_source_protocol::UsagePrune {
+            id: job.cache.to_string(),
+            months: job.months,
+            action: job.action.clone(),
+            account: Some(account.id.clone()),
+            vault: Some(super::target::vault_id(vault)),
+            record: Some(super::target::record_of(&accounts::logins::resolve(account, &self.logins), manifest.as_ref())),
+        };
+        let waker = waker.clone();
+        // the binding it starts with is remembered before the request leaves on its thread (EXT-410)
+        let begun = self.begin_retention(id, &account.id);
+        let started = self.scheduler.prune(requester, id, params, move || waker());
+        if begun && started.is_err() {
+            self.retention_ended(id, &account.id);
+        }
+        started
     }
 
     /// The services of add-on `id` remember the binding the retention of `account` starts with (EXT-410), unless the scheduler holds a run, a question or
@@ -709,16 +786,28 @@ impl AddonsApp {
 
     /// The cleanups that ended, with how many notes each retired (or why it stopped).
     pub fn poll_prunes(&mut self) -> Vec<super::scheduler::PruneDone> {
-        let done = self.scheduler.poll_prunes();
+        let mut done = self.scheduler.poll_prunes();
         for d in &done {
             self.retention_ended(&d.addon, &d.account);
         }
+        // a retention that did not begin is answered too, or the job of the data usage that counts the accounts never ends; it has no work to end, so it is
+        // not told to the services: that would end the remembered work of a sync of the same account (EXT-412)
+        done.extend(self.queue.take_prune_answers());
         done
     }
 
-    /// Cancel on an account's sync.
-    pub fn cancel_sync(&self, id: &str, account: &str) {
-        self.scheduler.cancel(id, account);
+    /// Cancel on an account's sync. A sync that waits for the add-on to be free is taken out of the line; an account that is due then counts as started now, so
+    /// it is not asked for again in the same second (EXT-412).
+    pub fn cancel_sync(&mut self, addons: &Map<String, Value>, id: &str, account: &str) {
+        let taken = self.queue.take_where(|e| e.addon == id && e.account == account && matches!(e.work, Work::Sync { .. }));
+        if taken.is_empty() {
+            self.scheduler.cancel(id, account);
+            return;
+        }
+        let Some(record) = model::read(addons, id).into_iter().find(|a| a.id == account) else { return };
+        for entry in taken {
+            self.scheduler.counts_as_started(id, &record, &entry.vault, Instant::now());
+        }
     }
 
     /// The person's answer to the question of a first sync that waits for a yes (EXT-105): a yes runs it again with `confirmed`, a
@@ -742,6 +831,7 @@ impl AddonsApp {
                 .into_iter()
                 .map(|account| AccountRow {
                     syncing: self.scheduler.is_running(&shipped.id, &account.id),
+                    waiting: self.queue.has_sync(&shipped.id, &account.id),
                     result: self.scheduler.last(&shipped.id, &account.id).filter(|o| !matches!(o, Outcome::NeedsConfirm(_))).and_then(|_| self.scheduler.last_text(&shipped.id, &account.id)),
                     ask: self.scheduler.ask(&shipped.id, &account.id).cloned(),
                     account,

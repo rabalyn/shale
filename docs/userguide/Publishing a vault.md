@@ -307,6 +307,10 @@ With the switch off the page shows only the switch. With it on:
   outside the home folder. It sends nothing and keeps nothing.
 - **Push to the XWiki** pushes in the background with **Cancel**; the page then lists what was made, changed and left alone,
   every page that was refused and why, and the pages that stay because their note is gone or moved out of the home folder.
+  A long report shows the refused pages and the warnings first, and a last line says how many lines are left out. A push that
+  ends without a result from the add-on is not shown as failed when it may have sent pages: the report says "Some notes may have
+  been sent", the file list marks what was sent, and the next push leaves those notes alone. When nothing shows that anything was
+  sent, the report says it is not known and asks you to do a dry run first.
 
 The same settings can be written in `<vault>/.shale/settings.json`:
 

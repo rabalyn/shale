@@ -16,7 +16,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 use test_dir::TestDir;
 
-fn account(id: &str) -> Account {
+pub(super) fn account(id: &str) -> Account {
     let mut a = Account::new(&AccountSchema::default());
     a.id = id.to_string();
     a.name = format!("Account {id}");

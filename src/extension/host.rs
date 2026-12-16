@@ -632,6 +632,12 @@ impl Supervisor {
     /// Closes the extension's input, gives it the grace to end, kills it if it does not, and forgets the link.
     /// Requests in flight get an error value.
     fn stop_link(&mut self) {
+        self.close_link();
+        self.answer_open();
+    }
+
+    /// The first half of [`Self::stop_link`]: the link is gone, the requests in flight have no answer yet.
+    fn close_link(&mut self) {
         if let Some(live) = self.link.take() {
             drop(live.out);
             drop(live.lines);
@@ -656,6 +662,11 @@ impl Supervisor {
         if let Some(net) = &self.cfg.net {
             net.end_link();
         }
+    }
+
+    /// The second half of [`Self::stop_link`]: every request that is open gets an error value. After a failure the status is set before this, so whoever sees its
+    /// request fail because the extension died also sees that it is being started again, and does not send the next one into the backoff (EXT-412).
+    fn answer_open(&mut self) {
         // (every request that is open ends here, with its guard: after a stop nothing of the old link is remembered, EXT-411)
         for (_, reply) in self.pending.drain() {
             reply.answer(Err(stopped()));
@@ -668,7 +679,7 @@ impl Supervisor {
     /// EXT-002: the extension died, hung or did not answer; it starts again after a backoff, or is in a crash loop.
     fn failed(&mut self, now: Instant, why: &str) {
         tracing::warn!(extension = %self.cfg.id, "{why}");
-        self.stop_link();
+        self.close_link();
         match self.restarts.record_failure(now, &self.cfg.timing) {
             Next::RetryAt { at, attempt } => {
                 self.phase = Phase::Waiting { until: at };
@@ -679,6 +690,7 @@ impl Supervisor {
                 self.set_status(Status::CrashLoop);
             }
         }
+        self.answer_open();
     }
 
     fn refuse(&mut self, why: String) {
