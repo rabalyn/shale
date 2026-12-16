@@ -470,3 +470,31 @@ fn chat_575_sign_in_again_keeps_everything_and_after_a_failed_forget_a_real_sign
     accounts_ui::take_change(&mut list, &mut st, change);
     assert!(list.is_empty() && file_bytes(&dir).is_none(), "deleted, and the file is gone");
 }
+
+// spec: CHAT-575
+#[test]
+fn chat_575_a_box_of_an_account_that_is_being_signed_out_sends_nothing_and_keeps_its_text() {
+    let dir = TestDir::new("chat-575-busy");
+    let (st, probe) = start(&dir);
+    let mut st = st.with_backend(FakeBackend::default());
+    let (id, mut list) = (entry("a").id, vec![entry("a")]);
+    // nothing waits, so the sign-out starts at once and the account is busy until the client answers
+    assert!(!accounts_ui::act(&mut list, &mut st, Action::SignOut(id.clone()), false));
+    assert!(st.signin.busy(&id) && st.waiting.removal.is_none());
+    st.composer.draft(&chat_of("!a")).text = "typed while signing out".into();
+    // Take out the `busy` test in `composer::box_gate` and the text is taken out of the box, held, and later deleted by the sign-out without being counted.
+    assert!(!st.send_message(&chat_of("!a")));
+    assert_eq!(st.composer.text(&chat_of("!a")), "typed while signing out", "the text stays in the box");
+    assert!(st.hold.is_empty() && probe.given().is_empty() && files_in(&dir).is_empty());
+    assert_eq!(count_said(&st, "is being signed out"), 1, "said, once per try: {:?}", st.messages);
+    // the box path of files asks the same gate
+    assert!(!st.send_box(&chat_of("!a")));
+    assert_eq!(st.composer.text(&chat_of("!a")), "typed while signing out");
+    // the client could not sign out: `ending` is clear, and the same send works
+    assert!(st.signin.handle(AccountEvent::Failed { command: "sign out".into(), message: "no".into() }).is_empty());
+    assert!(!st.signin.busy(&id));
+    // Keep `ending` set after a failure and this send is still refused.
+    assert!(st.send_message(&chat_of("!a")));
+    assert_eq!(st.hold.len(), 1);
+    assert_eq!(st.composer.text(&chat_of("!a")), "");
+}

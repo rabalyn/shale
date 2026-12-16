@@ -43,7 +43,7 @@ Matrix is an add-on ([[Add-ons]]): a helper program that Shale starts when you s
   device stays on the server, where you can end it in the account service). An account whose session
   the server ended shows why and **Sign in again**, which keeps the messages you had not sent yet and puts them back into their boxes once you are signed in again. When
   **Sign out**, **Forget locally** or **Remove** would delete messages that were not sent yet (held ones, ones that did not leave, text you typed in a box, files that were not
-  handed over), Shale first asks **Delete unsent messages?** and says how many; **Cancel** (or Esc) changes nothing.
+  handed over), Shale first asks **Delete unsent messages?** and says how many; **Cancel** (or Esc) changes nothing. While the sign-out runs, the boxes of that account are off and keep their text; if the sign-out fails they work again.
 - **Add demo account** (under Advanced, or on its own, next to the note above, while the Matrix add-on is not installed or is switched off) adds a
   made-up account with made-up rooms that talks to no server. **Remove** takes it off.
 

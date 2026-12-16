@@ -377,8 +377,7 @@ impl ChatState {
         let b = b.into();
         let chat = &b.chat;
         // the box's own gate (CHAT-502, CHAT-514, CHAT-536): a box that is off sends nothing
-        let gate = |a: &AccountRt, r: &RoomSummary| (r.encryption, super::composer::box_availability(a, r, b.thread.as_deref()));
-        let Some((encryption, off)) = self.account(&chat.account).and_then(|a| a.rooms.get(&chat.room).map(|r| gate(a, r))) else { return false };
+        let Some((encryption, off)) = super::composer::box_gate(self, &b) else { return false };
         if let super::composer::Availability::Off(why) = off {
             self.messages.push(why);
             return false;

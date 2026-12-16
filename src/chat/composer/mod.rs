@@ -31,7 +31,7 @@ pub mod reply;
 pub mod typing;
 pub mod ui;
 
-use super::state::AccountRt;
+use super::state::{AccountRt, ChatState};
 use super::{ChatRef, Encryption, Outgoing, ReceiptMode, RoomKind, RoomSummary, TrustState};
 use eframe::egui::{Event, ImeEvent, Key};
 use std::collections::HashMap;
@@ -206,6 +206,19 @@ pub fn box_availability(account: &AccountRt, room: &RoomSummary, thread: Option<
         return Availability::Off("The first message of this thread was deleted, so nothing can be added to it.".into());
     }
     Availability::On
+}
+
+/// The one gate of a box for everything that leaves it (CHAT-502, CHAT-575): the room's encryption and whether the box is on. It is off, with the reason, while the
+/// account is being signed out, forgotten or signed in again (`SignInState::busy`): what a send then took out of the box would be deleted by the sign-out without
+/// the question having counted it. The drawn box (it then has no field, so nothing can be typed), `send_message`, `send_box` and `confirm_file` all ask here.
+/// `None` while the account or the room is not known.
+pub fn box_gate(st: &ChatState, b: &BoxRef) -> Option<(Encryption, Availability)> {
+    let account = st.account(&b.chat.account)?;
+    let room = account.rooms.get(&b.chat.room)?;
+    if st.signin.busy(&account.entry.id) {
+        return Some((room.encryption, Availability::Off("This account is being signed out or signed in again: nothing is sent. Your text stays in the box.".into())));
+    }
+    Some((room.encryption, box_availability(account, room, b.thread.as_deref())))
 }
 
 /// The permanent line of the box about the room's encryption (CHAT-514): the warning for a room that is not encrypted,

@@ -151,3 +151,24 @@ fn chat_575_the_question_before_an_act_names_the_numbers_and_cancel_esc_and_ente
     let chat = h.chat.clone().unwrap();
     assert!(h.st.hold.is_empty() && h.st.composer.text(&chat) == "kept text");
 }
+
+// spec: CHAT-575
+#[test]
+fn chat_575_the_box_of_an_account_that_is_being_signed_out_is_drawn_off_with_the_reason_and_is_back_after_a_failure() {
+    let (mut h, _s) = written("chat-575-busy-box", Encryption::Encrypted, "text in the box");
+    h.frame(vec![]);
+    assert!(h.rect("composer-off").is_none() && h.rect("composer-send").is_some());
+    let id = h.entries[0].id.clone();
+    let _cmd = h.st.signin.end(&id, false);
+    h.frame(vec![]);
+    // Take out the `busy` test in `composer::box_gate` and the box is drawn on while the sign-out runs.
+    assert!(h.rect("composer-off").is_some() && h.rect("composer-send").is_none(), "{:?}", h.text);
+    assert!(h.has("This account is being signed out or signed in again: nothing is sent. Your text stays in the box."), "{:?}", h.text);
+    let chat = h.chat.clone().unwrap();
+    assert_eq!(h.st.composer.text(&chat), "text in the box", "the text is not touched, and the off box has no field to type in");
+    // the sign-out failed: the box works again
+    h.st.signin.handle(crate::chat::backend::AccountEvent::Failed { command: "sign out".into(), message: "no".into() });
+    h.frame(vec![]);
+    h.settle_box();
+    assert!(h.rect("composer-off").is_none() && h.rect("composer-send").is_some());
+}

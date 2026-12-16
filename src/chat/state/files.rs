@@ -551,8 +551,7 @@ impl ChatState {
         if files.is_empty() {
             return self.send_message(chat);
         }
-        let blocked = self.account(&chat.account).and_then(|a| a.rooms.get(&chat.room).map(|r| super::composer::availability(a, r)));
-        if let Some(super::composer::Availability::Off(why)) = blocked {
+        if let Some((_, super::composer::Availability::Off(why))) = super::composer::box_gate(self, &chat.into()) {
             self.messages.push(why);
             return false;
         }
@@ -566,6 +565,11 @@ impl ChatState {
     pub fn confirm_file(&mut self) {
         let Some(session) = self.files.confirm_front() else { return };
         let chat = session.chat.clone();
+        // an account that is being signed out starts no upload, and its box keeps its text (CHAT-575)
+        if let Some((_, super::composer::Availability::Off(why))) = super::composer::box_gate(self, &(&chat).into()) {
+            self.messages.push(why);
+            return;
+        }
         if session.with_text {
             // the box must still hold what was confirmed: if the text or its links changed meanwhile, nothing is sent
             let same = self.composer.candidates(&chat).iter().map(|c| &c.rel).eq(session.confirmed.iter().map(|(c, _)| &c.rel));
