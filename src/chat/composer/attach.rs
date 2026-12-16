@@ -642,7 +642,7 @@ mod tests {
 
     // spec: CHAT-526, CHAT-524, CHAT-525, #1487
     #[test]
-    fn chat_571_a_windows_1252_note_is_checked_as_text_and_the_bytes_that_go_out_stay_the_disk_bytes() {
+    fn chat_572_a_windows_1252_note_is_checked_as_text_and_the_bytes_that_go_out_stay_the_disk_bytes() {
         // "Beispielstraße" with the single byte 0xDF of Windows-1252, and a comment with a 0xE4
         let disk: &[u8] = b"Post an Beispielstra\xdfe 12, 12345 Musterstadt\n%%geheim f\xe4llt auf%%\n";
         let (dir, _v) = vault_with("chat571-1252", &[("Brief.md", disk)]);
@@ -660,7 +660,7 @@ mod tests {
 
     // spec: CHAT-526, #1487
     #[test]
-    fn chat_571_a_note_that_cannot_be_read_as_text_is_refused_with_the_reason() {
+    fn chat_572_a_note_that_cannot_be_read_as_text_is_refused_with_the_reason() {
         let utf16 = |text: &str, le: bool, bom: bool| crate::encoding::Charset::encode_utf16(text, le, bom);
         let damaged: &[u8] = b"Gr\xc3\xbc\xc3\x9fe aus K\xc3\xb6ln, ein \xff Byte\n";
         let (dir, _v) = vault_with("chat571-unread", &[("Le.md", &utf16("Beispielstra\u{df}e 12\n", true, true)), ("Be.md", &utf16("Beispielstra\u{df}e 12\n", false, false)), ("Damaged.md", damaged)]);
@@ -676,7 +676,7 @@ mod tests {
 
     // spec: CHAT-526, #1487
     #[test]
-    fn chat_571_a_valid_utf8_note_with_a_nul_byte_is_refused() {
+    fn chat_572_a_valid_utf8_note_with_a_nul_byte_is_refused() {
         // needs `decode_note` to refuse every NUL (#1487, the reader of the vault); `file_text` adds no second check for notes
         let (dir, _v) = vault_with("chat571-nul", &[("Nul.md", b"text with a NUL \0 in it\n")]);
         let why = prepare(dir.path(), &cand(dir.path(), "Nul.md"), &env(), FALLBACK_CAP, &AtomicBool::new(false)).unwrap_err();
@@ -685,7 +685,7 @@ mod tests {
 
     // spec: CHAT-524, #1487
     #[test]
-    fn chat_571_the_links_of_a_windows_1252_note_are_counted() {
+    fn chat_572_the_links_of_a_windows_1252_note_are_counted() {
         let (dir, _v) = vault_with("chat571-links", &[("Lies.md", b"Gr\xfc\xdfe [[Other.md]] und [[Two.md]]\n"), ("Other.md", b"x\n"), ("Two.md", b"y\n")]);
         // the break: in `candidate` read the note with `String::from_utf8` again: the note is then counted as having no link
         assert_eq!(cand(dir.path(), "Lies.md").links_out, 2);
