@@ -253,7 +253,7 @@ fn open() -> DiagramOpen {
 fn ext_343_the_params_have_the_json_shape_of_the_spec_and_unknown_fields_are_ignored() {
     assert_eq!(serde_json::to_string(&open()).unwrap(), r#"{"session":"s1","format":"drawio","in_dir":"/spool/in","file":"a.drawio","out_dir":"/spool/out"}"#);
     assert_eq!(serde_json::to_string(&DiagramPage { session: "s1".into(), page: "p1".into() }).unwrap(), r#"{"session":"s1","page":"p1"}"#);
-    assert_eq!(serde_json::to_string(&DiagramPageFile { file: "p1.json".into(), bytes: 120 }).unwrap(), r#"{"file":"p1.json","bytes":120}"#);
+    assert_eq!(serde_json::to_string(&DiagramPageFile { file: "p1.json".into(), bytes: 120, notes: Vec::new() }).unwrap(), r#"{"file":"p1.json","bytes":120}"#);
     let index = DiagramIndex { format: "drawio".into(), in_dir: "/spool/in".into(), files: vec!["a.drawio".into(), "b.dio".into()] };
     assert_eq!(serde_json::to_string(&index).unwrap(), r#"{"format":"drawio","in_dir":"/spool/in","files":["a.drawio","b.dio"]}"#);
     assert_eq!(serde_json::to_string(&DiagramClose { session: "s1".into() }).unwrap(), r#"{"session":"s1"}"#);
@@ -285,10 +285,19 @@ fn ext_343_params_that_make_no_sense_are_refused_and_name_the_field() {
     assert_eq!(bad(&|o| o.out_dir = "x".repeat(MAX_ID * 4 + 1)), "diagram.out_dir");
     assert_eq!(DiagramPage { session: "s".into(), page: String::new() }.validate().unwrap_err().field, "diagram.page");
     assert_eq!(DiagramClose { session: String::new() }.validate().unwrap_err().field, "diagram.session");
-    let page_file = |file: &str, bytes: u64| DiagramPageFile { file: file.into(), bytes }.validate().map_err(|e| e.field);
+    let page_file = |file: &str, bytes: u64| DiagramPageFile { file: file.into(), bytes, notes: Vec::new() }.validate().map_err(|e| e.field);
     assert_eq!(page_file("p1.json", MAX_DISPLAY_LIST_BYTES), Ok(()));
     assert_eq!(page_file("p1.json", MAX_DISPLAY_LIST_BYTES + 1), Err("page.bytes".to_string()));
     assert_eq!(page_file("../p1.json", 1), Err("page.file".to_string()));
+    // the notes of a page are bounded like the notes of an open (EXT-345)
+    let with_notes = |notes: Vec<String>| DiagramPageFile { file: "p1.json".into(), bytes: 1, notes }.validate().map_err(|e| e.field);
+    assert_eq!(with_notes(vec!["a shape is a box".into(); MAX_OPEN_NOTES]), Ok(()));
+    assert_eq!(with_notes(vec!["x".into(); MAX_OPEN_NOTES + 1]), Err("page.notes".to_string()));
+    assert_eq!(with_notes(vec!["x".repeat(MAX_OPEN_TEXT + 1)]), Err("page.notes".to_string()));
+    assert_eq!(with_notes(vec!["bell\u{7}".into()]), Err("page.notes".to_string()));
+    let json = serde_json::to_string(&DiagramPageFile { file: "p1.json".into(), bytes: 1, notes: vec!["n".into()] }).unwrap();
+    assert_eq!(json, r#"{"file":"p1.json","bytes":1,"notes":["n"]}"#);
+    assert_eq!(serde_json::from_str::<DiagramPageFile>(r#"{"file":"p1.json","bytes":1}"#).unwrap().notes, Vec::<String>::new(), "an answer without notes reads");
     let index = |files: Vec<String>| DiagramIndex { format: "drawio".into(), in_dir: "/i".into(), files }.validate().map_err(|e| e.field);
     assert_eq!(index(vec!["a.drawio".into(); MAX_INDEX_FILES]), Ok(()));
     assert_eq!(index(vec!["a.drawio".into(); MAX_INDEX_FILES + 1]), Err("index.files".to_string()));

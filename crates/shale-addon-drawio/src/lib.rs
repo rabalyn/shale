@@ -20,8 +20,7 @@
 //!   the files written for it), `input` (the safe read of the file), `output` (the new files), `answer` (the size of an answer).
 //!
 //! The seam is [`Diagram`]: the server reads a file with [`Diagram::read`], asks [`display_page`] for each page and [`index`] for the search, and sends
-//! [`Diagram::notes`] as the notes of `diagram/open`. The notes of a page (what was shown as a box) have no place in the answer of `diagram/page` and are
-//! not sent. Nothing of a diagram is written (the editing is a later phase, #1354).
+//! [`Diagram::notes`] as the notes of `diagram/open` and the notes of a page (what was shown as a box) as the notes of `diagram/page`. Nothing of a diagram is written (the editing is a later phase, #1354).
 
 pub mod compress;
 pub mod container;

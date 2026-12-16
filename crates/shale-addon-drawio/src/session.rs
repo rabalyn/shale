@@ -86,14 +86,14 @@ impl Session {
     }
 
     /// The display list of the page `id`, written as a new file of the output folder with the pictures it names: the answer for `diagram/page`.
-    /// The page was rendered before: the same answer, nothing written. `cancelled` is asked between the steps.
+    /// The page was rendered before: the same answer with the same notes, nothing written. The notes are those of the scene (what is shown as a box, pictures not shown), at most 16. `cancelled` is asked between the steps.
     pub fn page(&mut self, id: &str, cancelled: &dyn Fn() -> bool) -> Result<DiagramPageFile, String> {
         let index = self.diagram.pages.iter().position(|p| p.item_id == id).ok_or_else(|| "The diagram has no such page.".to_string())?;
         if let Some(done) = self.answered.get(&index) {
             return Ok(done.clone());
         }
         let options = Options { picture_budget: self.budget.saturating_sub(self.used), ..Options::default() };
-        let Rendered { mut page, pictures, .. } = display_page_with(&self.diagram, index, &Limits::STANDARD, &options).map_err(|e| e.to_string())?;
+        let Rendered { mut page, pictures, notes } = display_page_with(&self.diagram, index, &Limits::STANDARD, &options).map_err(|e| e.to_string())?;
         let names = self.store_pictures(pictures, cancelled)?;
         for item in &mut page.items {
             if let Some(picture) = &mut item.picture {
@@ -109,7 +109,7 @@ impl Session {
         }
         let file = format!("page-{}.json", index + 1);
         output::write_new(&self.out_dir, &file, &bytes)?;
-        let answer = DiagramPageFile { file, bytes: bytes.len() as u64 };
+        let answer = DiagramPageFile { file, bytes: bytes.len() as u64, notes: fit_notes(notes) };
         self.answered.insert(index, answer.clone());
         Ok(answer)
     }

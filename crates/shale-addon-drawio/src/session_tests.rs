@@ -153,3 +153,17 @@ fn dio_093_the_notes_of_an_open_are_at_most_sixteen_and_the_last_says_how_many_m
     assert_eq!(long[0].chars().count(), 1000);
     assert!(!long[0].contains('\u{7}'));
 }
+
+// spec: DIO-064, DIO-091
+#[test]
+fn dio_064_a_page_with_a_shape_that_is_not_drawn_answers_its_note_and_asking_again_gives_the_same_notes() {
+    let d = TestDir::new("drawio-session-page-notes");
+    let boxed = crate::testkit::shape("x", "shape=mxgraph.x.unknown;", 0.0, 0.0, 10.0, 10.0);
+    let pages = [("One", boxed), ("Two", String::new())];
+    let mut s = session(&pages, 1 << 20, &d);
+    let first = s.page("p1", &|| false).unwrap();
+    assert_eq!(first.notes, ["1 shape of 1 kind is shown as a box: mxgraph.x.unknown."]);
+    first.validate().unwrap();
+    assert_eq!(s.page("p1", &|| false).unwrap().notes, first.notes, "the cached answer keeps the notes");
+    assert!(s.page("p2", &|| false).unwrap().notes.is_empty(), "a clean page has none");
+}

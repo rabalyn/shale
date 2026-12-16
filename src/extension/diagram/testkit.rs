@@ -294,36 +294,36 @@ fn on_page(peer: &mut Peer, r: &Request, script: &Script, seen: &Seen, open: &Op
         PageOut::Good => {
             let bytes = page_json(&p.page, 1);
             write("page.json", &bytes);
-            DiagramPageFile { file: "page.json".into(), bytes: bytes.len() as u64 }
+            DiagramPageFile { file: "page.json".into(), bytes: bytes.len() as u64, notes: Vec::new() }
         }
         PageOut::Items(n) => {
             let bytes = page_json(&p.page, *n);
             write("page.json", &bytes);
-            DiagramPageFile { file: "page.json".into(), bytes: bytes.len() as u64 }
+            DiagramPageFile { file: "page.json".into(), bytes: bytes.len() as u64, notes: Vec::new() }
         }
         PageOut::Named(name) => {
             let bytes = page_json(&p.page, 1);
             write("page.json", &bytes);
-            DiagramPageFile { file: name.clone(), bytes: bytes.len() as u64 }
+            DiagramPageFile { file: name.clone(), bytes: bytes.len() as u64, notes: Vec::new() }
         }
         PageOut::Bytes { bytes, declared } => {
             write("page.json", bytes);
-            DiagramPageFile { file: "page.json".into(), bytes: declared.unwrap_or(bytes.len() as u64) }
+            DiagramPageFile { file: "page.json".into(), bytes: declared.unwrap_or(bytes.len() as u64), notes: Vec::new() }
         }
         PageOut::Link(target) => {
             let bytes = page_json(&p.page, 1);
             std::fs::write(target, &bytes).unwrap();
             let _ = std::fs::remove_file(out.join("page.json"));
             crate::fsutil::must_link(target, &out.join("page.json"));
-            DiagramPageFile { file: "page.json".into(), bytes: bytes.len() as u64 }
+            DiagramPageFile { file: "page.json".into(), bytes: bytes.len() as u64, notes: Vec::new() }
         }
-        PageOut::Declared(n) => DiagramPageFile { file: "page.json".into(), bytes: *n },
+        PageOut::Declared(n) => DiagramPageFile { file: "page.json".into(), bytes: *n, notes: Vec::new() },
         PageOut::PictureThenGarbage { png } => {
             let bytes = page_with_picture(&p.page, png.len() as u64);
             write("page.json", &bytes);
             let asked = seen.pages.lock().unwrap().iter().filter(|(_, page)| *page == p.page).count();
             write("pic.png", &if asked == 1 { png.clone() } else { vec![b'x'; png.len()] });
-            DiagramPageFile { file: "page.json".into(), bytes: bytes.len() as u64 }
+            DiagramPageFile { file: "page.json".into(), bytes: bytes.len() as u64, notes: Vec::new() }
         }
         PageOut::Picture { png, from, until } => {
             let bytes = page_with_picture(&p.page, png.len() as u64);
@@ -332,7 +332,7 @@ fn on_page(peer: &mut Peer, r: &Request, script: &Script, seen: &Seen, open: &Op
             if (*from..=*until).contains(&asked) {
                 write("pic.png", png);
             }
-            DiagramPageFile { file: "page.json".into(), bytes: bytes.len() as u64 }
+            DiagramPageFile { file: "page.json".into(), bytes: bytes.len() as u64, notes: Vec::new() }
         }
     };
     // (an answer that is not valid is sent as it is: the host's checks are what is tested)
