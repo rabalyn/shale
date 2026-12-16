@@ -394,3 +394,41 @@ fn ext_156_outside_is_absent_when_empty_an_old_helper_reads_the_params_and_the_c
     over.outside.pop();
     assert!(over.validate().is_ok());
 }
+
+// spec: EXT-200
+#[test]
+fn ext_200_held_back_is_absent_when_empty_a_params_without_it_parses_an_older_reader_ignores_it_and_the_cap_and_the_keys_hold() {
+    let base = json!({"run": "r1", "sink": "xwiki/push", "input": "in"});
+    let none: SinkPush = serde_json::from_value(base.clone()).unwrap();
+    assert!(none.held_back.is_empty(), "a host that does not send the field (an older Shale) is no list");
+    assert!(serde_json::to_value(&none).unwrap().get("held_back").is_none(), "absent stays absent on the wire");
+    let mut with = base;
+    with["held_back"] = json!([{"note": "Team/A.md", "files": ["z_media/plan.pdf"]}]);
+    let p: SinkPush = serde_json::from_value(with.clone()).unwrap();
+    assert_eq!(p.held_back, vec![SinkHeld { note: "Team/A.md".into(), files: vec!["z_media/plan.pdf".into()] }]);
+    assert_eq!(serde_json::to_value(&p).unwrap()["held_back"], with["held_back"]);
+    assert!(p.validate().is_ok());
+    // a reader of the older shape takes the same line and ignores the key
+    #[derive(serde::Deserialize)]
+    struct Old {
+        run: String,
+    }
+    assert_eq!(serde_json::from_value::<Old>(with).unwrap().run, "r1");
+    // the keys are plan keys: a path of the vault with `/`
+    for bad in ["", "/abs.pdf", "a//b.pdf", "../x.pdf", "a\\b.pdf"] {
+        let mut worse = p.clone();
+        worse.held_back[0].files = vec![bad.to_string()];
+        assert!(worse.validate().is_err(), "{bad:?} is no file key");
+    }
+    let mut worse = p.clone();
+    worse.held_back[0].note = "../A.md".into();
+    assert!(worse.validate().is_err(), "nor a note key");
+    // the counts: notes and files each have a cap, and the list is never cut by the host but refused
+    let mut over = p.clone();
+    over.held_back = (0..=MAX_HELD).map(|i| SinkHeld { note: format!("n{i}.md"), files: Vec::new() }).collect();
+    assert!(over.validate().is_err(), "more notes than a push takes");
+    over.held_back = vec![SinkHeld { note: "A.md".into(), files: (0..=MAX_HELD_FILES).map(|i| format!("f{i}.pdf")).collect() }];
+    assert!(over.validate().is_err(), "more files than a push takes");
+    over.held_back[0].files.pop();
+    assert!(over.validate().is_ok());
+}

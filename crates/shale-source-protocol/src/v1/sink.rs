@@ -38,6 +38,10 @@ pub const MAX_COPIED_BYTES: u64 = 4 << 30;
 pub const MAX_ONLY: usize = 1000;
 /// The most notes of the `outside` list of a push (EXT-156).
 pub const MAX_OUTSIDE: usize = 1000;
+/// The most notes of the `held_back` list of a push (EXT-200).
+pub const MAX_HELD: usize = MAX_PLAN;
+/// The most file keys of the `held_back` list of a push, all notes together (EXT-200).
+pub const MAX_HELD_FILES: usize = MAX_PLAN;
 /// The longest name or button text of a sink, in characters (EXT-132).
 pub const MAX_SINK_LABEL: usize = 80;
 /// The most counts of a result (EXT-137).
@@ -532,6 +536,19 @@ pub struct SinkPush {
     /// There were more notes outside the homes than `outside` holds (EXT-156).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub outside_truncated: bool,
+    /// The files a note of the plan still shows but that the host holds back because a private note that is not sent links them too (EXT-200, ADDON-044):
+    /// per note its key and the keys of those files. They are no entries of the plan, so `sink/open` never serves them; a helper that took a file for gone
+    /// from the page because the page no longer names it must not delete it from the target when it is listed here. Only notes of the plan; at most
+    /// [`MAX_HELD`] notes and [`MAX_HELD_FILES`] keys (the host refuses a push that would need more, so a list is never cut). An older helper ignores the field.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub held_back: Vec<SinkHeld>,
+}
+
+/// The files of one note of the plan that the host holds back (EXT-200): the note's key and the keys of the files, in the order of the keys.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SinkHeld {
+    pub note: String,
+    pub files: Vec<String>,
 }
 
 /// A note outside every home folder that carries the sink's note property (EXT-156): its key and the hash the plan would give it (of the file, or
@@ -586,12 +603,18 @@ fn hex64(field: &str, s: &str) -> Result<(), ValidationError> {
     Ok(())
 }
 
+/// A key of the plan: a vault-relative path with `/` (EXT-134).
+fn check_plan_key(field: &str, key: &str) -> Result<(), ValidationError> {
+    check_text(field, key, MAX_TEXT)?;
+    if key.is_empty() || key.starts_with('/') || key.contains(['\\', '\0']) || key.split('/').any(|s| s.is_empty() || s == "..") {
+        return Err(fail(field, "is not a vault-relative path with /"));
+    }
+    Ok(())
+}
+
 impl Validate for SinkEntry {
     fn validate(&self) -> Result<(), ValidationError> {
-        check_text("entry.key", &self.key, MAX_TEXT)?;
-        if self.key.is_empty() || self.key.starts_with('/') || self.key.contains(['\\', '\0']) || self.key.split('/').any(|s| s.is_empty() || s == "..") {
-            return Err(fail("entry.key", "is not a vault-relative path with /"));
-        }
+        check_plan_key("entry.key", &self.key)?;
         if let EntryKind::Other(k) = &self.kind {
             return Err(fail("entry.kind", format!("{k:?} is not a kind of entry")));
         }
@@ -727,6 +750,12 @@ impl Validate for SinkPush {
             check_only(only).map_err(|why| fail("push.only", why))?;
         }
         check_len("outside", self.outside.len(), MAX_OUTSIDE)?;
+        check_len("held_back", self.held_back.len(), MAX_HELD)?;
+        check_len("held_back.files", self.held_back.iter().map(|h| h.files.len()).sum(), MAX_HELD_FILES)?;
+        for held in &self.held_back {
+            check_plan_key("held_back.note", &held.note)?;
+            held.files.iter().try_for_each(|f| check_plan_key("held_back.files", f))?;
+        }
         Ok(())
     }
 }
