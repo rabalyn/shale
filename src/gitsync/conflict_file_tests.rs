@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 
 /// git's merge of `theirs` into `ours` in `b`, stopped with a conflict in `Note.md`, with the note of the sync's merge: the state in which `resolve` runs.
 /// Returns what git left in the conflicted files, as `merge_fingerprints` takes it.
-fn merge_stopped(env: &Env, b: &Path, ours: &str, theirs: &str) -> BTreeMap<String, Option<u64>> {
+pub(super) fn merge_stopped(env: &Env, b: &Path, ours: &str, theirs: &str) -> BTreeMap<String, Option<u64>> {
     super::interrupted::begin(&env.git, b, ours, theirs, &[]).unwrap();
     let words = ["-c", "user.name=t", "-c", "user.email=t@example.org", "merge", "--no-ff", "--no-edit", theirs];
     let args: Vec<&OsStr> = words.iter().map(|w| OsStr::new(*w)).collect();
@@ -27,12 +27,12 @@ fn merge_stopped(env: &Env, b: &Path, ours: &str, theirs: &str) -> BTreeMap<Stri
 }
 
 /// The texts of the conflict copies of `Note.md` in `b`, sorted.
-fn copies(b: &Path) -> Vec<String> {
+pub(super) fn copies(b: &Path) -> Vec<String> {
     copies_of(b, "Note")
 }
 
 /// The texts of the conflict copies of `<stem>.md` in `b`, sorted.
-fn copies_of(b: &Path, stem: &str) -> Vec<String> {
+pub(super) fn copies_of(b: &Path, stem: &str) -> Vec<String> {
     let mut texts: Vec<String> = fs::read_dir(b).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).filter(|n| n.starts_with(&format!("{stem} (conflict "))).map(|c| read(b, &c)).collect();
     texts.sort();
     texts
@@ -42,8 +42,8 @@ fn exchanges(b: &Path, plain: bool) -> bool {
     plain || shale_fsio::exchange_supported(b)
 }
 
-const OURS: &str = "one\ntwo by b\nthree\n";
-const THEIRS: &str = "one\ntwo by a\nthree\n";
+pub(super) const OURS: &str = "one\ntwo by b\nthree\n";
+pub(super) const THEIRS: &str = "one\ntwo by a\nthree\n";
 
 // spec: SYNC-126, SYNC-008, DATA-003
 #[test]
