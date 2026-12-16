@@ -40,7 +40,7 @@ video_seconds = 60            # length of the clip of D7 and D8
 # ---- part C, the account points (acctrun.py, accounts.py, syncwatch.py, stacks.py; DEV-209)
 [accounts]
 sync_poll_s = 10              # how often the sign of the end of a first sync is looked at
-quiet_min = 5                 # N minutes: the fall-back sign (calendar, forge, Matrix): the tree nearly idle and the store on disk not growing for this long
+quiet_min = 5                 # N minutes: the fall-back sign (Matrix: the store's rows; forge and calendar: no store, see proof_wait_min): the tree nearly idle and the store not growing for this long
 stuck_min = 20                # a count that has not grown for this long and is short of the expected number: the first sync is `failed` (stuck)
 post_index_keep = 10000       # the posts Shale's index keeps per account (src/social/post_index.rs, KEEP_POSTS)
 restart_min_fraction = 0.98   # after a restart the store must still hold this part of what the first sync fetched
@@ -49,6 +49,16 @@ cli_pre_s = 4                 # a command point waits this long inside the conta
 signin_timeout_s = 120        # the Matrix sign-in must show in the settings within this time
 feed_pointer = "700 500"      # xrig `M x y`: the pointer is moved into the feed's body (window coordinates of the 1360 x 840 window; the feed fills the right of the sidebar)
 feed_wheel_clicks = 15        # xrig `W d n`: wheel clicks down per round of scrolling the Feeds view (src/social/feed_ui.rs loads more when the end of the list is in view)
+proof_wait_min = 5            # a sign that needs the server's log (forge, calendar): none of the requests seen within this time fails the run, not two hours of waiting
+forge_rounds = 60             # rounds of the wheel in the forge issue list (30 items a page): at most this many, the log says how many pages were asked
+# The clicks that choose one repository's issue list in the forge tab, as xrig lines (`<ms> C <x> <y>`): NOT VERIFIED (a ForgeRef is not saved in state.json, so a click is the only
+# way); derived from the 1360 x 840 layout: the account row, then the repository row, then the Issues row of the list the tab shows. The dry run's picture `forge-list` shows
+# whether they hit; a run whose log shows no request fails after proof_wait_min with that reason.
+forge_steps = [
+  "1000 C 200 140",
+  "2500 C 220 175",
+  "4000 C 240 210",
+]
 feed_stall_rounds = 12        # rounds with no new post in the index: the scrolling has reached the end of what the server gives
 archive_consent_date = "2026-12-01 00:00:00"   # the date kept with the consent of D14 (the sentence is typed by a person; the harness writes the answer as Shale stores it)
 # Matrix signs in before the measured start, without a window and not sampled: `shale matrix-signin --legacy https://matrix.shale.test:<port of the copy>` in the same fence and
@@ -786,7 +796,7 @@ addons = ["zammad"]
 id = "C6-small"
 part = "C"
 stage = 1
-title = "Forge: 50 issues in 1 repository"
+title = "Forge: 50 issues in 1 repository, the issue list of one repository scrolled through (pages asked: in the record)"
 driver = "acct-sync"
 runs = 6
 minutes = 6
@@ -803,7 +813,7 @@ addons = ["forge"]
 id = "C6-large"
 part = "C"
 stage = 1
-title = "Forge: 2,000 issues in 20 repositories"
+title = "Forge: 2,000 issues in 20 repositories, the issue list of one repository scrolled through (pages asked: in the record)"
 driver = "acct-sync"
 runs = 6
 minutes = 18

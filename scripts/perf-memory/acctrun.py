@@ -69,7 +69,7 @@ def prepare(env):
         os.makedirs(env.profile, mode=0o700)
         first = drivers.pick_open_note(env.vault) if p["kind"] != "xwiki" else None
         if first:
-            drivers.write_state(env.vault, [first], active=1 if env.plan["feeds"] else 0, feeds=env.plan["feeds"])
+            drivers.write_state(env.vault, [first], active=1 if env.plan["feeds"] or env.plan["views"] else 0, feeds=env.plan["feeds"], views=env.plan["views"])
     os.makedirs(env.out, exist_ok=True)
     env.shale = drivers.install_bin(env.dir, spec["binary"], spec["addons"], p)
     xr = os.path.join(env.dir, "xrig")
@@ -199,6 +199,24 @@ def wait_chat_entry(env):
     raise RuntimeError(f"the window did not write the chat account into the settings within {env.acct['signin_timeout_s']} s after its start")
 
 
+def drive_forge(env):
+    """Forge: the helper fetches only when a list is shown. The tab `{"view": "forge"}` is restored (a ForgeRef is not saved: src/vault_state.rs `SavedTab` has no forge field), so the
+    clicks of `[accounts] forge_steps` (xrig lines, NOT VERIFIED: derived from the 1360 x 840 layout, the dry run's picture shows them) choose the repository's issue list, then
+    the wheel is turned in `forge_rounds` rounds (a page of a list is 30 items, `VIEW_PAGE` of crates/shale-addon-forge/src/page.rs; the list asks the next page when its end is in
+    view, src/forge/list.rs). What is loaded is not readable on disk: the record says how many requests of the list the server's log showed (`requests_seen`)."""
+    a = env.acct
+    env.win.xr(a["forge_steps"], 1, wait=env.g["start_timeout_s"])
+    runone.shot(env, "forge-list")
+    left = [a["forge_rounds"]]
+
+    def step():
+        if left[0] > 0:
+            left[0] -= 1
+            env.win.xr([f"0 M {a['feed_pointer']}", f"200 W d {a['feed_wheel_clicks']}"], 1, wait=60, focus=False)
+
+    return step
+
+
 def scroll_feed(env):
     """Mastodon: Shale loads what is scrolled to. The Feeds tab is restored from the vault's state file (no keys to open it); the pointer is moved into the feed and the
     wheel is turned down in rounds (xrig `M`, `W`), until the post index has the posts of the seeding, or has not grown for `feed_stall_rounds` rounds."""
@@ -217,7 +235,8 @@ def data_dir(env):
 def sync_loop(env, watch, step=None):
     """Polls the sign of the kind about every `sync_poll_s` until it says done; `LongerThan` at the stop time; `RuntimeError` when it is stuck."""
     a, end = env.acct, time.monotonic() + env.cfg["run"]["stop_s"]
-    counted = env.expect["sign"] in syncwatch.SQL or env.expect["sign"] in ("notes", "cli-notes")
+    counted = env.expect["sign"] in syncwatch.SQL or env.expect["sign"] in ("notes", "cli-notes", "server-log")
+    since = time.time()
     flat, best = 0, -1
     while True:
         tick(env)
@@ -226,7 +245,13 @@ def sync_loop(env, watch, step=None):
         count = syncwatch.read_count(env.expect, data_dir(env), env.vault)
         nbytes = 0 if counted else syncwatch.growth(env.p["kind"], data_dir(env), env.vault)
         watch.feed(env.sampler.run_time(), cpu_s, nbytes, count)
+        if env.expect["sign"] == "server-log":
+            hits = syncwatch.log_hits(env.run, env.podman, env.expect["project"], env.expect["service"], since, env.expect["patterns"])
+            watch.proof = all(n >= 1 for n in hits.values())
+            env.rec["durations"]["requests_seen"] = sum(hits.values())
         state = watch.state()
+        if state == "nothing":
+            raise RuntimeError(f"the server's log showed none of the requests of the add-on within {a['proof_wait_min']} min (seen: {env.rec['durations'].get('requests_seen', 0)}): nothing was fetched, so this run measured nothing")
         if state == "done":
             return
         if step:
@@ -249,9 +274,11 @@ def first_sync(env):
     rec, a = env.rec, env.acct
     wait_window(env)
     env.first = {"state": "none", "values": None}
-    watch = syncwatch.Watch(env.expect, a["quiet_min"] * 60, env.cfg["sampler"]["settle_cpu_low_cores"], stuck_s=a["stuck_min"] * 60)
+    watch = syncwatch.Watch(env.expect, a["quiet_min"] * 60, env.cfg["sampler"]["settle_cpu_low_cores"], stuck_s=a["stuck_min"] * 60, proof_wait_s=a["proof_wait_min"] * 60)
     runone.shot(env, "start")
     step = None
+    if env.plan["workload"] == "forge":
+        step = drive_forge(env)
     if env.plan["workload"] == "scroll":
         step = scroll_feed(env)
     t0 = env.sampler.run_time()
@@ -279,6 +306,7 @@ def require_helper(env):
 
 def restart(env):
     """A normal start on the kept profile: settled, and the account must still show what the first sync fetched."""
+    since = time.time()
     wait_window(env)
     runone.shot(env, "start")
     env.first = settle(env)
@@ -287,6 +315,11 @@ def restart(env):
         if (count or 0) < env.expect["count"] * env.acct["restart_min_fraction"]:
             raise RuntimeError(f"after the restart the store holds {count} of {env.expect['count']}: the kept profile is not what the first sync fetched")
         env.rec["durations"]["sync_count"] = count
+    elif env.expect["sign"] == "server-log":
+        hits = syncwatch.log_hits(env.run, env.podman, env.expect["project"], env.expect["service"], since, env.expect["patterns"])
+        if not all(n >= 1 for n in hits.values()):
+            raise RuntimeError("after the restart the server's log shows none of the requests of the add-on: the account fetched nothing, so this run measured nothing")
+        env.rec["durations"]["requests_seen"] = sum(hits.values())
     elif syncwatch.store_bytes(data_dir(env), env.vault) <= env.acct["min_store_bytes"]:
         raise RuntimeError("after the restart the store on disk is empty: the account is not there")
     require_helper(env)

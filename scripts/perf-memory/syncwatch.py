@@ -130,13 +130,31 @@ def read_count(expect, data_dir, vault):
     return None
 
 
+def log_hits(run, podman, project, service, since, patterns):
+    """{pattern: lines} of the log of the stack copy's container `service` since `since` (unix seconds), by regular expression. The server's own log is the proof that an add-on's
+    helper really asked it (Forgejo logs `completed GET /api/v1/repos/…/issues`, Radicale `REPORT request for '/shale/cal-01/'`): the container is found by the compose project and
+    service labels of OUR copy, read-only (`podman ps`, `podman logs`). Empty counts when the container or the log is not there."""
+    import re
+
+    rc, out, _ = run([podman, "ps", "--filter", f"label=com.docker.compose.project={project}", "--filter", f"label=com.docker.compose.service={service}", "--format", "{{.Names}}"])
+    names = out.split() if rc == 0 else []
+    text = ""
+    for name in names[:1]:
+        rc, out, err = run([podman, "logs", "--since", str(int(since)), name])
+        text = out + err
+    return {p: len(re.findall(p, text)) for p in patterns}
+
+
 class Watch:
     """The end of a first sync from what is seen. `quiet_s`: the window of the fall-back; `low_cores`: the processor use that is quiet;
     `grow_tol`: the store may grow by this fraction in the window and still be quiet."""
 
-    def __init__(self, expect, quiet_s, low_cores, grow_tol=0.01, stuck_s=None):
+    def __init__(self, expect, quiet_s, low_cores, grow_tol=0.01, stuck_s=None, proof_wait_s=None):
         self.expect, self.quiet_s, self.low, self.tol, self.stuck_s = expect, quiet_s, low_cores, grow_tol, stuck_s
         self.hist, self.count, self.last_growth = [], None, None
+        # `server-log`: there is no store on disk to grow (the forge helper's cache is in memory, the calendar's events are not cached), so the end is: the server's log shows the
+        # requests the kind must have made (`proof`), then the processors quiet. Without a proof after `proof_wait_s` the state is `nothing`, not two hours of waiting.
+        self.proof, self.proof_wait_s = False, proof_wait_s
 
     def feed(self, t, cpu_s, nbytes, count=None):
         self.hist.append((t, cpu_s, nbytes))
@@ -166,10 +184,15 @@ class Watch:
         cores = (self.hist[-1][1] - first[1]) / max(1e-9, t_end - first[0])
         grew = self.hist[-1][2] - first[2]
         base = max(1, self.hist[-1][2])
-        return cores <= self.low and grew <= self.tol * base and self.hist[-1][2] > self.hist[0][2]
+        needs_growth = self.expect["sign"] != "server-log"
+        return cores <= self.low and (grew <= self.tol * base) and (not needs_growth or self.hist[-1][2] > self.hist[0][2])
 
     def state(self):
-        """`done`, `going` or `stuck` (a count that has not grown for `stuck_s` seconds and is short of the expected number)."""
+        """`done`, `going`, `stuck` or `nothing` (a count that has not grown for `stuck_s` seconds and is short of the expected number)."""
+        if self.expect["sign"] == "server-log":
+            if not self.proof:
+                return "nothing" if self.proof_wait_s is not None and self.hist and self.hist[-1][0] - self.hist[0][0] >= self.proof_wait_s else "going"
+            return "done" if self.quiet() else "going"
         frac = self.reached()
         if frac is not None:
             if frac >= 1.0:

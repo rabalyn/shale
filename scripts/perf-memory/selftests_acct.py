@@ -984,3 +984,38 @@ def the_xwiki_proof_asks_for_every_note_as_a_nested_page_without_a_cap():
         assert (found, n) == (2, 3)
         assert "http://127.0.0.1:19190/rest/wikis/xwiki/spaces/MemorySeed/spaces/Section%2001/spaces/Part%201/spaces/A%20b/pages/WebHome" in asked
         assert not any("number=" in u for u in asked)
+
+
+@test
+def a_kind_without_a_store_is_done_on_the_servers_log_and_quiet_and_fails_fast_without_it():
+    """server-log: proof + quiet processors without growth = done; no proof = `nothing` after proof_wait_s (data), never two hours; the log is read from our copy's container only"""
+    expect = {"sign": "server-log", "count": 0, "helper": "helper:forge", "project": "shale-forgejo-mem-small", "service": "forgejo", "patterns": [r"GET /api/v1/repos/\S+/issues"]}
+    w = syncwatch.Watch(expect, 300, 0.1, proof_wait_s=300)
+    for t, cpu in ((0, 0), (150, 50), (300, 52), (450, 52)):
+        w.feed(t, cpu, 0)
+    assert w.state() == "nothing"  # the processors are quiet and the store has not grown (there is none), but no request was seen
+    w2 = syncwatch.Watch(expect, 300, 0.1, proof_wait_s=300)
+    for t, cpu in ((0, 0), (150, 50), (300, 52), (450, 52)):
+        w2.feed(t, cpu, 0)
+        w2.proof = t >= 150
+    assert w2.state() == "done"
+    busy = syncwatch.Watch(expect, 300, 0.1, proof_wait_s=300)
+    for t, cpu in ((0, 0), (150, 100), (300, 200), (450, 300)):
+        busy.feed(t, cpu, 0)
+        busy.proof = True
+    assert busy.state() == "going"  # proof, but the processors still work
+    early = syncwatch.Watch(expect, 300, 0.1, proof_wait_s=300)
+    early.feed(0, 0, 0)
+    early.feed(100, 5, 0)
+    assert early.state() == "going"
+    seen = []
+
+    def run(cmd, env=None, timeout=None):
+        seen.append(cmd)
+        if cmd[1] == "ps":
+            return 0, "shale-forgejo-mem-small-forgejo-1\n", ""
+        return 0, "x completed GET /api/v1/repos/shale/mem-repo-00/issues?page=1\ncompleted GET /api/v1/repos/shale/mem-repo-00/issues?page=2\nPOST /other\n", ""
+
+    hits = syncwatch.log_hits(run, "podman", "shale-forgejo-mem-small", "forgejo", 1700000000.5, expect["patterns"])
+    assert hits == {expect["patterns"][0]: 2} and "label=com.docker.compose.project=shale-forgejo-mem-small" in seen[0] and seen[1][:4] == ["podman", "logs", "--since", "1700000000"]
+    assert syncwatch.log_hits(lambda *a, **k: (1, "", ""), "podman", "p", "s", 0, ["x"]) == {"x": 0}

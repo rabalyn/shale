@@ -790,11 +790,11 @@ rooms of the sliding sync and the messages Shale pages in, not every room's whol
 120 days back and 400 ahead. Restarts are normal starts on a copy of the profile of the first first sync; a cut-off first sync is the state they start from, and their record says so. If the kept profile is
 gone (a resume after a crash) it is made again by a first sync that is not recorded, or the restart fails with the reason.
 
-**What is not verified yet** (nothing here was run in a container): the Matrix sign-in (the keys are derived from the source, `signin_tabs` is a guess; the dry run's pictures `signin-typed` and
-`signin-failed` show where the text went), the wheel position in the Feeds view, the REST count of the XWiki push, the shapes of the settings files (compared with the serde structs, named in `accounts.py`, never loaded
+**What is not verified yet** (nothing here was run in a container): the Matrix sign-in by `shale matrix-signin --legacy` (found beside the binary by `system_installer`, `src/extension/app/mod.rs:148`; the CLI syncs no room, the window restores the account at its start), the clicks of the forge tab (`forge_steps`) and the wheel position in the Feeds and forge lists, the XWiki proof (one GET per note), the shapes of the settings files (compared with the serde structs, named in `accounts.py`, never loaded
 by Shale) and the PSS read of a container's process from `podman unshare` (tried only with a stand-in process). **Matrix:** no room is opened, so the number is the memory after sign-in and first sync with the room
 list; the encrypted half of the rooms stays undecryptable (a fresh sign-in without the recovery key shows `Enter recovery key…`; no recovery is tried), and every Matrix record says both in `notes`. The forge
-helper keeps its cache in memory only and works when a view asks it: its run needs a forge helper process below Shale or it is `failed` (nothing was fetched); there is no drive of the forge view yet.
+helper keeps its cache in memory only and works when a list is shown (a ForgeRef is not saved in `state.json`, so clicks choose the repository); the calendar helper holds its events in memory too. For both the proof is the
+server's log of the copy (`requests_seen` in the record) plus quiet processors, and a run whose log shows nothing within `proof_wait_min` fails.
 
 **Attempts and where the results are.** The point is the unit (DEV-212): a record carries an attempt id; a point counts only when all its runs are there under one id, one build and one state of the harness; an
 interrupted point (a crash after run 4 of 6) starts again from run 1 under a new id, and `--retry-failed` repeats the whole point. Nothing is deleted from the data file; status, estimate, charts and `publish`

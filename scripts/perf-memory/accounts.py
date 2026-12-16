@@ -98,7 +98,7 @@ def plan(kind, copy, p, run, secrets_dir, token_of=None):
     files with passwords may be written; `token_of(name)` gives a token (tests put a fake)."""
     seed = copy.get("seed") or {}
     cfg, secrets, env, mounts, stacks = [], [], [], [], []
-    out = {"kind": kind, "cli": None, "stack_args": [], "expect": {}, "feeds": [], "addons": [ADDON_OF[kind]] if kind in ADDON_OF else [], "workload": "none"}
+    out = {"kind": kind, "cli": None, "stack_args": [], "expect": {}, "feeds": [], "views": [], "addons": [ADDON_OF[kind]] if kind in ADDON_OF else [], "workload": "none"}
     if kind == "mail":
         stacks, env = ["mail"], ["SSL_CERT_FILE=/certs/mail/ca.crt"]
         cfg.append(table("mail_accounts", {"id": "mem-mail", "name": "Memory mail", "host": "dovecot", "port": 31993, "user": MAIL_USER, "auth": "Password", "security": "ImplicitTls"}))
@@ -112,7 +112,10 @@ def plan(kind, copy, p, run, secrets_dir, token_of=None):
             cfg.append(table("calendars", {"id": "mem-" + c, "name": "Memory " + c, "color": "#3366cc", "enabled": True, "sync_minutes": 15, "type": "addon", "addon": "caldav", "account": "mem-cal", "collection": f"{base}/{CALDAV_USER}/{c}/"}))
         secrets.append(f"shale/login|mem-radicale|password|{CALDAV_PASSWORD}")
         mounts.append(("tests/caldav-env/certs/ca.crt", "/etc/ssl/certs/ca-certificates.crt", "ro"))  # the helper gets no SSL_CERT_FILE
-        out["expect"] = {"sign": "quiet", "count": int(seed.get("in_window", 0)), "helper": "helper:caldav"}
+        cals = sorted(seed.get("calendars") or {"cal-01": 0, "cal-02": 0, "cal-03": 0, "cal-04": 0})
+        # the window polls every source that was never loaded by itself (`due_sources`, src/app.rs:4722), the helper asks Radicale once per collection: its log is the proof
+        out["expect"] = {"sign": "server-log", "count": int(seed.get("in_window", 0)), "helper": "helper:caldav", "project": copy.get("project"), "service": "radicale",
+                         "patterns": [rf"(REPORT|PROPFIND) request for '/{CALDAV_USER}/{c}/?'" for c in cals]}
     elif kind == "zammad":
         stacks = ["zammad"]
         token = read_env_file(os.path.join(copy["dir"], ".work", "tokens.env"), "AGENT_TOKEN")
@@ -130,7 +133,10 @@ def plan(kind, copy, p, run, secrets_dir, token_of=None):
                                                                                       "repos": [{"name": f"{FORGEJO_USER}/{r}"} for r in repos]}.items()) + "\n")
         secrets.append(f"shale-addon/forge|mem-forge|token|{token}")
         mounts.append(("tests/forgejo-env/certs/ca.crt", "/etc/ssl/certs/ca-certificates.crt", "ro"))
-        out["expect"] = {"sign": "quiet", "count": int(seed.get("counts", {}).get("issues", 0)), "helper": "helper:forge"}
+        out["views"] = ["forge"]  # a forge tab (`{"view": "forge"}`) is restored; a ForgeRef is not saved, so a click chooses the repository (points.toml `forge_steps`)
+        out["workload"] = "forge"
+        out["expect"] = {"sign": "server-log", "count": int(seed.get("counts", {}).get("issues", 0)), "helper": "helper:forge", "project": copy.get("project"), "service": "forgejo",
+                         "patterns": [r"GET /api/v1/repos/\S+/issues"]}
     elif kind == "mastodon":
         stacks, env = ["feeds"], ["SSL_CERT_FILE=/certs/feeds/ca.crt", "FAKE_SECRET_DIR=/fake-secrets"]
         entry = social_entry(copy["dir"])
