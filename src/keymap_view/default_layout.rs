@@ -287,7 +287,8 @@ impl Follower {
         if self.due(now) && !self.asking.busy.swap(true, Ordering::AcqRel) {
             let (asking, job) = (self.asking.clone(), self.job.clone());
             let started = std::thread::Builder::new().name("layout-follow".into()).spawn(move || {
-                let answer = job();
+                // (a panic of the question is an error in Shale: it is told once, the layout stays as it was, and the next question can be asked, CRASH-012)
+                let answer = crate::jobs::catch_job(crate::job_failure::Job::KeyboardLayout, || job()).unwrap_or_default();
                 if let Ok(mut slot) = asking.answer.lock() {
                     *slot = Some(answer);
                 }
