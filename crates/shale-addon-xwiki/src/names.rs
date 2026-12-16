@@ -41,6 +41,13 @@ impl PageRef {
         let spaces: Vec<String> = self.0.iter().map(|s| format!("spaces/{}", encode(s))).collect();
         format!("/{}/pages/WebHome", spaces.join("/"))
     }
+
+    /// Where the attachment `name` of this page is downloaded from, below the server's address: `/bin/download/Space/Folder/WebHome/clip.mp4`, every name
+    /// percent-encoded. The check of an upload and the player of a video (XWIKI-143, XWIKI-146) build the address from this one function.
+    pub fn download_path(&self, name: &str) -> String {
+        let spaces: Vec<String> = self.0.iter().map(|s| encode(s)).collect();
+        format!("/bin/download/{}/WebHome/{}", spaces.join("/"), encode(name))
+    }
 }
 
 /// The address of the page in a browser (XWIKI-106): `{server}/bin/view/Space/Folder/Note/`, for another wiki than `xwiki`

@@ -180,3 +180,58 @@ fn ext_149_markdown_to_tree_to_markdown_keeps_the_writers_subset() {
     kept.validate().unwrap();
     assert_eq!(markdown(&kept), "see [[Other Space.Page]]\n");
 }
+
+fn media_fake() -> Fake {
+    let mut f = fake();
+    for (target, key, name) in [
+        ("clip.mp4", "media/clip.mp4", "clip.mp4"),
+        ("Talk.MOV", "media/Talk.MOV", "Talk.MOV"),
+        ("clip.mkv", "media/clip.mkv", "clip.mkv"),
+        ("sound.mp3", "media/sound.mp3", "sound.mp3"),
+        ("z_media/2026/12/talk.pdf", "z_media/2026/12/talk.pdf", "talk.pdf"),
+    ] {
+        f.files.insert(target.into(), FileTarget { key: key.into(), name: name.into(), image: false });
+    }
+    f
+}
+
+fn embed(key: &str, alt: &str, width: Option<u32>) -> I {
+    I::Embed { key: key.into(), url: None, alt: alt.into(), title: String::new(), width }
+}
+
+fn link(key: &str, label: &str) -> I {
+    I::Link { key: Some(key.into()), url: None, colour: None, anchor: None, content: vec![text(label)] }
+}
+
+// spec: XWIKI-146
+#[test]
+fn xwiki_146_the_embed_of_a_video_is_an_embed_with_its_link_text_as_alt_and_any_other_file_stays_a_link() {
+    let built = build("![[clip.mp4]]\n\n![[Talk.MOV|A talk|480]]\n\n![[clip.mp4|320]]\n\n![[clip.mkv]]\n\n![[sound.mp3]]\n", &[], &mut media_fake());
+    built.doc.validate().unwrap();
+    let figure = |key: &str, alt: &str, width: Option<u32>| B::Figure { key: key.into(), url: None, alt: alt.into(), title: String::new(), caption: vec![], width };
+    assert_eq!(built.doc.blocks[0], figure("media/clip.mp4", "clip.mp4", None), "the text an older helper writes in its place is the name");
+    assert_eq!(built.doc.blocks[1], figure("media/Talk.MOV", "A talk", Some(480)));
+    assert_eq!(built.doc.blocks[2], figure("media/clip.mp4", "clip.mp4", Some(320)));
+    assert_eq!(built.doc.blocks[3], B::Paragraph { content: vec![link("media/clip.mkv", "clip.mkv")] });
+    assert_eq!(built.doc.blocks[4], B::Paragraph { content: vec![link("media/sound.mp3", "sound.mp3")] });
+    // in a line, as the Markdown form, with a caption line, and a plain link
+    let built = build("See ![[clip.mp4|200]] and ![A clip](clip.mp4) and [[clip.mp4]].\n\n![[clip.mp4]]\n*The talk*\n", &[], &mut media_fake());
+    assert_eq!(
+        built.doc.blocks[0],
+        B::Paragraph { content: vec![text("See "), embed("media/clip.mp4", "clip.mp4", Some(200)), text(" and "), embed("media/clip.mp4", "A clip", None), text(" and "), link("media/clip.mp4", "clip.mp4"), text(".")] }
+    );
+    assert_eq!(built.doc.blocks[1], B::Figure { key: "media/clip.mp4".into(), url: None, alt: "clip.mp4".into(), title: String::new(), caption: vec![text("The talk")], width: None });
+    // the files the tree names are listed as before
+    assert!(built.doc.files.iter().any(|f| f.key == "media/clip.mp4"));
+}
+
+// spec: XWIKI-147
+#[test]
+fn xwiki_147_a_file_link_without_a_text_is_labelled_with_the_file_name_and_an_alias_wins() {
+    let built = build("![[z_media/2026/12/talk.pdf]]\n\nSee [[z_media/2026/12/talk.pdf]] and [[z_media/2026/12/talk.pdf|the talk]] and ![[z_media/2026/12/talk.pdf|200]].\n", &[], &mut media_fake());
+    assert_eq!(built.doc.blocks[0], B::Paragraph { content: vec![link("z_media/2026/12/talk.pdf", "talk.pdf")] }, "a paragraph on its own line, no list item");
+    let B::Paragraph { content } = &built.doc.blocks[1] else { panic!("{:?}", built.doc.blocks) };
+    assert_eq!(content[1], link("z_media/2026/12/talk.pdf", "talk.pdf"));
+    assert_eq!(content[3], link("z_media/2026/12/talk.pdf", "the talk"));
+    assert_eq!(content[5], link("z_media/2026/12/talk.pdf", "talk.pdf"), "a size is no text");
+}

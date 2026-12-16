@@ -21,7 +21,7 @@ impl Targets for Stub {
     }
 
     fn file(&mut self, target: &str) -> Option<FileTarget> {
-        self.files.get(target).map(|(name, image)| FileTarget { key: name.to_string(), name: name.to_string(), image: *image })
+        self.files.get(target).map(|(name, image)| FileTarget { key: target.to_string(), name: name.to_string(), image: *image })
     }
 
     fn drawn(&mut self, n: u32) -> bool {
@@ -41,6 +41,10 @@ impl Resolver for Stub {
     fn render(&mut self, block: u32) -> Option<Attachment> {
         self.drawn.contains(&block).then(|| Attachment { name: format!("mermaid-{block}.png"), image: true })
     }
+
+    fn download_path(&mut self, name: &str) -> Option<String> {
+        Some(format!("/wiki/bin/download/Space/WebHome/{}", shale_addon_xwiki::names::encode(name)))
+    }
 }
 
 fn stub(md: &str) -> Stub {
@@ -51,6 +55,9 @@ fn stub(md: &str) -> Stub {
     s.files.insert("clip.mp4", ("clip.mp4", false));
     s.files.insert("clip.webm", ("clip.webm", false));
     s.files.insert("sound.mp3", ("sound.mp3", false));
+    s.files.insert("clip.mkv", ("clip.mkv", false));
+    s.files.insert("clip.mov", ("clip.mov", false));
+    s.files.insert("z_media/2026/12/talk.pdf", ("talk.pdf", false));
     // the diagrams the host draws: every mermaid block but one that is no diagram (the old stub failed on a text with `broken` in it)
     let blocks = crate::sinks::choose::fences(md).into_iter().filter(|(language, _)| language == "mermaid");
     for (n, (_, source)) in blocks.enumerate() {
@@ -535,7 +542,7 @@ fn xwiki_078_every_macro_the_writer_emits_is_on_the_list_of_the_default_flavor()
     let callouts: String = ["note", "tip", "warning", "danger", "bug", "question", "success", "failure"].iter().map(|k| format!("> [!{k}] T\n> x\n\n")).collect();
     let body = format!(
         "# Title\n\n> [!lead]\n> L\n\n> [!infobox]\n> I\n\n> [!summary] S\n> M\n\n{callouts}## A\n\n```rust\nlet x = 1;\n```\n\n```mermaid\ngraph TD; A-->B;\n```\n\n\
-         ![[Other note]]\n\n![[pic.png]]\n*Cap*\n\n![A](pic.png \"T\")\n\nClaim[^1] and `code` and $x^2$ and [[doc.pdf]].\n\n$$\na^2\n$$\n\n> [!gallery]\n> ![[pic.png]]\n\n[^1]: Note.\n"
+         ![[Other note]]\n\n![[clip.mp4]]\n\n![[pic.png]]\n*Cap*\n\n![A](pic.png \"T\")\n\nClaim[^1] and `code` and $x^2$ and [[doc.pdf]].\n\n$$\na^2\n$$\n\n> [!gallery]\n> ![[pic.png]]\n\n[^1]: Note.\n"
     );
     let mut seen: HashSet<String> = HashSet::new();
     for layout in ["", "xwiki-layout: simple\n", "xwiki-layout: article\n", "xwiki-layout: encyclopedia\n", "xwiki-layout: minutes\n", "xwiki-layout: techdoc\n"] {
@@ -545,7 +552,7 @@ fn xwiki_078_every_macro_the_writer_emits_is_on_the_list_of_the_default_flavor()
         }
     }
     // the sweep reaches the macros it is meant to check
-    for m in ["toc", "info", "warning", "success", "error", "box", "include", "gallery", "children", "code", "footnote"] {
+    for m in ["toc", "info", "warning", "success", "error", "box", "include", "gallery", "children", "code", "footnote", "html"] {
         assert!(seen.contains(m), "the sweep never wrote {m}: {seen:?}");
     }
     let office = office_macros();
@@ -636,8 +643,57 @@ fn xwiki_169_a_size_after_the_bar_is_a_width_of_a_picture_and_never_the_text_of_
     // `120x90` is a width of 120 and a height of 90 to Shale (EDIT-165); the tree has a width only, the picture keeps its proportions
     assert_eq!(text("![[pic.png|120x90]]\n"), "[[image:pic.png||width=\"120\"]]");
     assert_eq!(text("![[pic.png|alt text|120x90]]\n"), "[[image:pic.png||alt=\"alt text\" width=\"120\"]]");
-    assert_eq!(text("![[clip.mp4|200]]\n"), "[[clip.mp4>>attach:clip.mp4]]");
+    // (a video is a player with that width, XWIKI-146; the size is never the text of a link)
+    assert_eq!(text("![[clip.mp4|200]]\n"), player("clip.mp4", "video/mp4", " width=\"200\""));
     assert_eq!(text("![[doc.pdf|200x100]]\n"), "[[doc.pdf>>attach:doc.pdf]]");
-    assert_eq!(text("![[clip.mp4|A clip|200]]\n"), "[[A clip>>attach:clip.mp4]]");
-    assert_eq!(text("![[clip.mp4|A clip]]\n"), "[[A clip>>attach:clip.mp4]]");
+    assert_eq!(text("![[doc.pdf|A paper|200]]\n"), "[[A paper>>attach:doc.pdf]]");
+    assert_eq!(text("![[doc.pdf|A paper]]\n"), "[[A paper>>attach:doc.pdf]]");
+    assert_eq!(text("![[clip.mp4|A clip|200]]\n"), player("clip.mp4", "video/mp4", " width=\"200\""));
+    assert_eq!(text("![[clip.mp4|A clip]]\n"), player("clip.mp4", "video/mp4", ""));
+}
+
+/// The player of the stub's attachment `name`.
+fn player(name: &str, kind: &str, width: &str) -> String {
+    let kind = if kind.is_empty() { String::new() } else { format!(" type=\"{kind}\"") };
+    let path = format!("/wiki/bin/download/Space/WebHome/{name}");
+    format!("{{{{html}}}}<video controls preload=\"metadata\" style=\"max-width:100%\"{width}><source src=\"{path}\"{kind}><a href=\"{path}\">{name}</a></video>{{{{/html}}}}")
+}
+
+// spec: XWIKI-146
+#[test]
+fn xwiki_146_only_an_embed_of_a_video_is_a_player_a_link_a_sound_and_a_file_that_is_no_web_video_stay_links() {
+    let mp4 = player("clip.mp4", "video/mp4", "");
+    assert_eq!(text("![[clip.mp4]]\n"), mp4);
+    assert_eq!(text("![A clip](clip.mp4)\n"), mp4, "the Markdown form of an embed too");
+    assert_eq!(text("Words ![A clip](clip.mp4) here.\n"), format!("Words {mp4} here."));
+    assert_eq!(text("![[clip.mp4|480]]\n"), player("clip.mp4", "video/mp4", " width=\"480\""));
+    assert_eq!(text("![[clip.mov|A talk|320x180]]\n"), player("clip.mov", "", " width=\"320\""));
+    assert_eq!(text("![[clip.mp4]]\n*The talk*\n"), format!("(% class=\"figure\" %)\n(((\n{mp4}\n\n//The talk//\n)))"));
+    // a plain link to the same file stays a link, and so does an embed of what a browser does not play
+    assert_eq!(text("[[clip.mp4]]\n"), "[[clip.mp4>>attach:clip.mp4]]");
+    assert_eq!(text("[[clip.mp4|A clip]]\n"), "[[A clip>>attach:clip.mp4]]");
+    for md in ["![[clip.mkv]]\n", "![[sound.mp3]]\n", "![[doc.pdf]]\n"] {
+        let o = text(md);
+        assert!(o.starts_with("[[") && o.contains(">>attach:") && !o.contains("{{html"), "{md}: {o}");
+    }
+}
+
+// spec: XWIKI-146, XWIKI-037, XWIKI-093
+#[test]
+fn xwiki_146_html_a_person_types_stays_text_and_the_player_is_the_only_html_macro() {
+    let o = text("<video src=\"x.mp4\"></video> and {{html}}<b>x</b>{{/html}} and ![[clip.mp4]]\n");
+    assert_eq!(o.matches("{{html}}<video controls").count(), 1, "{o}");
+    assert!(o.starts_with("<video src=\"x.mp4\"></video> and "), "{o}");
+    assert_eq!((o.matches("{{html}}").count(), o.matches("{{/html}}").count()), (1, 1), "the typed macro is text: {o}");
+}
+
+// spec: XWIKI-147
+#[test]
+fn xwiki_147_a_file_without_a_text_is_labelled_with_its_file_name_and_an_alias_wins() {
+    assert_eq!(text("![[z_media/2026/12/talk.pdf]]\n"), "[[talk.pdf>>attach:talk.pdf]]");
+    assert_eq!(text("See [[z_media/2026/12/talk.pdf]] now.\n"), "See [[talk.pdf>>attach:talk.pdf]] now.");
+    assert_eq!(text("![[z_media/2026/12/talk.pdf|The talk]]\n"), "[[The talk>>attach:talk.pdf]]");
+    assert_eq!(text("[[z_media/2026/12/talk.pdf|The talk]]\n"), "[[The talk>>attach:talk.pdf]]");
+    // on its own line it is a paragraph and no list item
+    assert!(!text("![[z_media/2026/12/talk.pdf]]\n").starts_with(['*', '1']));
 }

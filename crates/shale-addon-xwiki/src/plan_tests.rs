@@ -226,3 +226,39 @@ fn xwiki_161_a_link_to_a_note_of_another_home_points_at_that_homes_page() {
     assert_eq!(page.page.reference(), "Main.A.One.WebHome");
     assert_eq!(page.content, "[[b>>doc:Main.B.Two.WebHome]] and l", "the other home's page; a note in no home is its text");
 }
+
+fn video_page(c: &Config) -> String {
+    let entries = vec![entry("Folder/Note.md", EntryKind::Note, 10, "a"), entry("media/clip.mp4", EntryKind::File, 3, "b")];
+    let by = Entries::of(&entries);
+    let l = layout(c, &Entries::note_keys(&entries));
+    let doc = Doc { blocks: vec![figure("media/clip.mp4")], files: vec![FileRef { key: "media/clip.mp4".into(), name: "clip.mp4".into() }], ..Doc::default() };
+    let page = build_page("Folder/Note.md", &entries[0], &doc, &l, &by).unwrap();
+    assert_eq!(page.attachments.len(), 1, "the video is still an attachment of the page");
+    page.content
+}
+
+// spec: XWIKI-146
+#[test]
+fn xwiki_146_the_player_of_a_video_has_a_path_with_the_context_path_of_the_server_and_no_host_name() {
+    let none = video_page(&cfg(""));
+    assert!(none.contains("<source src=\"/bin/download/Docs/Folder/Note/WebHome/clip.mp4\" type=\"video/mp4\">"), "{none}");
+    assert!(!none.contains("wiki.example.test") && !none.contains("http"), "no host name in the page: {none}");
+    let mut c = cfg("");
+    c.server = "https://wiki.example.test/ctx/xwiki".into();
+    let nested = video_page(&c);
+    assert!(nested.contains("<source src=\"/ctx/xwiki/bin/download/Docs/Folder/Note/WebHome/clip.mp4\""), "{nested}");
+    assert!(nested.contains("<a href=\"/ctx/xwiki/bin/download/Docs/Folder/Note/WebHome/clip.mp4\">clip.mp4</a>"), "{nested}");
+    // the main wiki is `xwiki` in any case; the address with a port and a trailing slash of the settings is no path
+    c.server = "http://127.0.0.1:8080".into();
+    c.wiki = "XWiki".into();
+    assert!(video_page(&c).contains("<source src=\"/bin/download/"));
+}
+
+// spec: XWIKI-146
+#[test]
+fn xwiki_146_a_video_in_a_sub_wiki_is_the_link_to_the_attachment() {
+    let mut c = cfg("");
+    c.wiki = "team".into();
+    assert_eq!(c.download_base(), None);
+    assert_eq!(video_page(&c), "[[clip.mp4>>attach:clip.mp4]]");
+}

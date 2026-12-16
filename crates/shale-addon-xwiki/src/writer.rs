@@ -21,6 +21,9 @@ pub trait Resolver {
     /// The picture the host drew for the `block`-th diagram of the note, as an attachment of this page, or `None` when there is none (the host
     /// then left the block as a code block and the writer is not asked).
     fn render(&mut self, block: u32) -> Option<Attachment>;
+    /// The path a browser downloads the attachment `name` of this page from, root-relative and already percent-encoded (`/ctx/bin/download/Space/WebHome/clip.mp4`),
+    /// or `None` when there is none to give (the wiki is not the main one, XWIKI-146): a video is then a link.
+    fn download_path(&mut self, name: &str) -> Option<String>;
 }
 
 /// A file attached to the page.
@@ -79,6 +82,68 @@ fn take_placed(blocks: Vec<Block>, words: &[&str]) -> (Vec<Block>, Vec<Placed>) 
 /// A value of an image parameter (`alt="…"`): no quote, bracket or bar that would end it.
 fn param(s: &str) -> String {
     s.replace('"', "'").replace(['|', '[', ']', '\n', '\r'], " ").trim().to_string()
+}
+
+/// A picture as `[[image:name||alt="…" title="…" width="…"]]` (XWIKI-036, XWIKI-087).
+fn image(name: &str, alt: &str, title: &str, width: Option<u32>) -> String {
+    let mut params: Vec<String> = Vec::new();
+    let alt = param(alt);
+    if !alt.is_empty() {
+        params.push(format!("alt=\"{alt}\""));
+    }
+    let title = param(title);
+    if !title.is_empty() {
+        params.push(format!("title=\"{title}\""));
+    }
+    if let Some(w) = width.filter(|w| *w > 0) {
+        params.push(format!("width=\"{w}\""));
+    }
+    if params.is_empty() {
+        format!("[[image:{name}]]")
+    } else {
+        format!("[[image:{name}||{}]]", params.join(" "))
+    }
+}
+
+/// The `type` a browser is told for a video file by the extension of its name (case does not matter), or `None` when the file is no video to play (XWIKI-146):
+/// `mp4` and `m4v`, `webm`, `ogv`; a `mov` has an empty one, since browsers refuse `video/quicktime` but often play the file. `mkv`, `avi` and the sounds stay links.
+fn video_type(name: &str) -> Option<&'static str> {
+    match name.rsplit_once('.')?.1.to_ascii_lowercase().as_str() {
+        "mp4" | "m4v" => Some("video/mp4"),
+        "webm" => Some("video/webm"),
+        "ogv" => Some("video/ogg"),
+        "mov" => Some(""),
+        _ => None,
+    }
+}
+
+/// `text` for HTML, in an attribute or between tags, **and** safe in a `{{html}}` macro and a table cell: `&`, `<`, `>`, quotes, braces, the bar and control
+/// characters are numeric or named entities, so a name can neither end the macro, end a cell nor add an element (XWIKI-146).
+fn html_escape(text: &str) -> String {
+    let mut out = String::new();
+    for c in text.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' | '{' | '}' | '|' => out.push_str(&format!("&#{};", c as u32)),
+            c if c.is_control() => out.push_str(&format!("&#{};", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// A video as the one `{{html}}` the writer ever makes (XWIKI-146, XWIKI-037): a fixed template on one line, with nothing of the note's text but the
+/// escaped file name and the encoded `path`; the link inside is what a browser without the player shows. The sanitizer of the html macro keeps these
+/// elements and attributes for a person without the script right.
+fn video(name: &str, path: &str, kind: &str, width: Option<u32>) -> String {
+    let path = html_escape(path);
+    let width = width.filter(|w| *w > 0).map(|w| format!(" width=\"{w}\"")).unwrap_or_default();
+    let kind = if kind.is_empty() { String::new() } else { format!(" type=\"{kind}\"") };
+    let name = html_escape(name);
+    format!("{{{{html}}}}<video controls preload=\"metadata\" style=\"max-width:100%\"{width}><source src=\"{path}\"{kind}><a href=\"{path}\">{name}</a></video>{{{{/html}}}}")
 }
 
 /// The macro of a callout kind (XWIKI-034): the four boxes of the stock XWiki. The words are the ones Shale's callouts know; any other is an info.
@@ -421,24 +486,32 @@ impl Writer<'_> {
             }
             None => self.attachment(key).filter(|a| a.image)?.name,
         };
-        let mut params: Vec<String> = Vec::new();
-        let alt = param(alt);
-        if !alt.is_empty() {
-            params.push(format!("alt=\"{alt}\""));
+        Some(image(&name, alt, title, width))
+    }
+
+    /// What an embed shows: a picture, or a video file as its player (XWIKI-146); `None` when it is neither.
+    fn embed(&mut self, key: &str, url: Option<&str>, alt: &str, title: &str, width: Option<u32>) -> Option<String> {
+        if url.is_some() {
+            return self.picture(key, url, alt, title, width);
         }
-        let title = param(title);
-        if !title.is_empty() {
-            params.push(format!("title=\"{title}\""));
+        let a = self.attachment(key)?;
+        if a.image {
+            return Some(image(&a.name, alt, title, width));
         }
-        if let Some(w) = width.filter(|w| *w > 0) {
-            params.push(format!("width=\"{w}\""));
-        }
-        Some(if params.is_empty() { format!("[[image:{name}]]") } else { format!("[[image:{name}||{}]]", params.join(" ")) })
+        let kind = video_type(&a.name)?;
+        Some(match self.res.download_path(&a.name) {
+            Some(path) => video(&a.name, &path, kind, width),
+            // no path to play it from (a sub-wiki, XWIKI-146): the link the video was
+            None => {
+                let label = Some(alt.trim()).filter(|t| !t.is_empty()).unwrap_or(&a.name);
+                format!("[[{}>>attach:{}]]", self.label(label), a.name)
+            }
+        })
     }
 
     /// A picture alone on its line: with caption lines it is a figure (XWIKI-087).
     fn figure_block(&mut self, key: &str, url: Option<&str>, alt: &str, title: &str, caption: &[Inline], width: Option<u32>) {
-        let Some(image) = self.picture(key, url, alt, title, width) else {
+        let Some(image) = self.embed(key, url, alt, title, width) else {
             self.warn("an embed of something that is not pushed is written as its text");
             let t = escape(alt, false);
             self.out.push_str(&format!("{t}\n\n"));
@@ -533,7 +606,7 @@ impl Writer<'_> {
         if shown.next().is_some() || !self.captions || title.trim().is_empty() {
             return None;
         }
-        let image = self.picture(key, url.as_deref(), alt, title, *width)?;
+        let image = self.embed(key, url.as_deref(), alt, title, *width)?;
         Some((image, escape(title.trim(), false)))
     }
 
@@ -727,7 +800,7 @@ impl Writer<'_> {
             // `==text==` has no form in XWiki 2.1: its content (EXT-149)
             Inline::Highlight { content } => self.inline(content),
             Inline::Link { key, url, content, .. } => self.link(key.as_deref(), url.as_deref(), content),
-            Inline::Embed { key, url, alt, title, width } => match self.picture(key, url.as_deref(), alt, title, *width) {
+            Inline::Embed { key, url, alt, title, width } => match self.embed(key, url.as_deref(), alt, title, *width) {
                 Some(p) => p,
                 None => {
                     self.warn("an embed of something that is not pushed is written as its text");

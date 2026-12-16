@@ -69,7 +69,20 @@ Text before ![[pic.png|20]] and after in one line.
 
 ![[clip.mp4|200]]
 
+![[clip.mov]]
+
+![[clip.mp4]]
+*A clip with its caption*
+
 Text ![[clip.mp4]] in a line.
+
+- item with ![[clip.mp4|320]]
+
+| Video |
+|---|
+| ![[clip.mp4]] |
+
+![[clip.mkv]]
 
 ![[sound.mp3]]
 
