@@ -25,6 +25,10 @@ pub mod compose_ui;
 #[cfg(test)]
 mod dataflow_tests;
 pub mod demo;
+pub mod draft_keep;
+#[cfg(test)]
+mod draft_keep_tests;
+pub mod draft_keep_ui;
 #[cfg(test)]
 mod extras_tests;
 #[cfg(test)]

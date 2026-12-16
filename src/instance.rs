@@ -37,6 +37,19 @@ pub fn acquire(dir: &Path, grace: Duration) -> std::io::Result<Option<crate::fsu
     }
 }
 
+static OWNER: AtomicBool = AtomicBool::new(false);
+
+/// This process holds the lock of the single instance (`main` says so when the claim succeeded). What only one Shale may write, such as the post
+/// that is being written (SOC-085), is written only then.
+pub fn mark_owner() {
+    OWNER.store(true, Ordering::SeqCst);
+}
+
+/// Does this process hold the lock of the single instance (see [`mark_owner`])?
+pub fn is_owner() -> bool {
+    OWNER.load(Ordering::SeqCst)
+}
+
 /// What a start finds out about other running Shales.
 pub enum Claim {
     /// this one is the only one: keep the lock until the process ends

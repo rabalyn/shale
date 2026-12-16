@@ -778,6 +778,7 @@ fn main() -> eframe::Result {
         let dir = instance::default_dir();
         match instance::claim(&dir, if restarted { instance::RESTART_WAIT } else { instance::GRACE }) {
             instance::Claim::Owner(lock) => {
+                instance::mark_owner();
                 match instance::listen(&dir) {
                     Ok(h) => handover = Some(h),
                     Err(e) => eprintln!("Shale could not open its hand-over socket ({e}); a second start cannot pass its files on."),

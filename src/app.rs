@@ -1058,6 +1058,7 @@ fn data_places(persist: bool, tag: &str, n: u64, social_dir: &Path, mail_root: &
             calendars: calendar_dir.to_path_buf(),
             calendar_trash: crate::calendar::store::default_trash_dir(),
             recovery: recovery_root.to_path_buf(),
+            post_draft: crate::social::draft_keep::default_dir().unwrap_or_else(|| crate::userdirs::no_home_dir().join("shale").join("post-draft")),
             history: crate::git::history::default_root(),
             cleanup_file: crate::data_usage::cleanup::default_path(),
             typst_packages: crate::userdirs::data_dir().unwrap_or_else(crate::userdirs::no_home_dir).join("shale").join("typst-packages"),
@@ -1227,6 +1228,10 @@ impl ShaleApp {
             return;
         }
         self.refresh_git();
+        // the post that is being written is kept by the one Shale that holds the lock of the single instance (SOC-085)
+        if let Some(dir) = crate::social::draft_keep::default_dir().filter(|_| crate::social::draft_keep::should_keep(persist, crate::instance::is_owner())) {
+            self.social.start_keeping(dir);
+        }
         if let Some(dir) = crate::userdirs::config_dir() {
             crate::i18n::load_drop_ins(&dir.join("shale").join("i18n"));
         }
@@ -4807,6 +4812,7 @@ impl ShaleApp {
         self.sandbox_notice_toast();
         self.paint_toasts(ui);
         self.paint_recovery_notice(ui);
+        self.paint_kept_post_notice(ui.ctx());
         self.paint_update_notice(ui);
         self.observers_end(ui.ctx());
         if !self.script.steps.is_empty() {

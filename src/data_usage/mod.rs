@@ -64,6 +64,8 @@ pub struct Places {
     pub calendars: PathBuf,
     pub calendar_trash: PathBuf,
     pub recovery: PathBuf,
+    /// `<data folder>/shale/post-draft`: the post that is being written (SOC-085)
+    pub post_draft: PathBuf,
     /// `<data folder>/shale/history`: the file histories of the vaults without `.git` (USE-025)
     pub history: PathBuf,
     /// `<data folder>/shale/cache-cleanup.json` (USE-024)
@@ -96,6 +98,7 @@ impl Places {
             calendars: root.join("calendars"),
             calendar_trash: root.join("calendar-trash"),
             recovery: root.join("recovery"),
+            post_draft: root.join("post-draft"),
             history: root.join("history"),
             cleanup_file: root.join("cache-cleanup.json"),
             typst_packages: root.join("typst-packages"),
