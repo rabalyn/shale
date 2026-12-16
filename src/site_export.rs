@@ -14,6 +14,7 @@ pub(crate) mod boards;
 pub(crate) mod body;
 pub(crate) mod callout;
 pub(crate) mod cli;
+pub(crate) mod drawings;
 pub(crate) mod footnote_notes;
 pub(crate) mod front;
 pub(crate) mod html_addr;
@@ -36,6 +37,8 @@ mod boards_tests;
 mod cli_tests;
 #[cfg(test)]
 mod diagram_tests;
+#[cfg(test)]
+mod drawing_privacy_tests;
 #[cfg(test)]
 mod drawing_tests;
 #[cfg(test)]

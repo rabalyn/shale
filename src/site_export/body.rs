@@ -7,11 +7,11 @@
 //! Markdown, is written as HTML by the theme's shortcode (`html_form`).
 
 use super::anchor::{self, Anchor};
+use super::drawings;
 use super::html_addr;
 use super::html_form::{form_at, html_text, img_attrs, Form, Html, Late, Piece};
 use super::slug::{encode_url, Layout};
-use super::svg;
-use crate::drawing::{self, ElementLink, Scene};
+use crate::drawing::ElementLink;
 use crate::markdown::export_scope::{FILE_NOT_AVAILABLE, NOT_AVAILABLE};
 use crate::markdown::html_raw::{self, Raw};
 use crate::markdown::{self, LinkSpan};
@@ -125,6 +125,8 @@ enum Target {
     Formula { url: String, svg: std::sync::Arc<crate::math::svg::FormulaSvg> },
     /// nothing that is written: the link becomes its text
     Plain,
+    /// a drawing that the privacy test holds back (SITE-108): the words for a file that is not available, never its name
+    Held,
     /// an off-vault file that does not resolve here (SITE-036): the name of the placeholder
     Missing { name: String },
 }
@@ -167,7 +169,7 @@ fn resolve_target(env: &Env, st: &mut State, from: &Path, l: &LinkSpan) -> Targe
                 }
             }
             // an embedded drawing is a picture (SITE-037); a link to one is its text
-            Some(FileKind::Drawing) if l.embed && file_allowed(&rel) => drawing_target(env, st, from, &rel),
+            Some(FileKind::Drawing) if l.embed => drawing_target(env, st, from, &rel),
             _ => Target::Plain,
         },
         // (a picture that the box "Include images from the web" downloaded into the cache is the setting's own, EDIT-186)
@@ -198,7 +200,7 @@ fn resolve_target(env: &Env, st: &mut State, from: &Path, l: &LinkSpan) -> Targe
 /// its heading when it has one, or a web address; none for a note that is not published, does
 /// not exist or is ambiguous, which is then only its text. The address of a note is relative to the
 /// picture (`../../public/`), which has no way to know the path the site is served below (SITE-082).
-fn drawing_href(env: &Env, drawing: &Path, link: &ElementLink) -> Option<String> {
+pub(super) fn drawing_href(env: &Env, drawing: &Path, link: &ElementLink) -> Option<String> {
     match link {
         ElementLink::Url(u) => ["http://", "https://", "mailto:"].iter().any(|p| u.to_ascii_lowercase().starts_with(p)).then(|| u.clone()),
         ElementLink::Note { target, heading } => {
@@ -213,17 +215,19 @@ fn drawing_href(env: &Env, drawing: &Path, link: &ElementLink) -> Option<String>
 }
 
 /// The picture of the drawing `rel`, embedded by the note `from` (SITE-037): drawn once, written
-/// below `static/media/drawings/`. A drawing that cannot be read or is empty is a placeholder and a warning.
+/// below `static/media/drawings/`. A drawing that cannot be read or is empty is a placeholder and a warning. A drawing that does not pass the privacy
+/// test every file passes (`privacy_refusal`, SITE-108) is not read: the words for a file that is not available, and a warning.
 fn drawing_target(env: &Env, st: &mut State, from: &Path, rel: &Path) -> Target {
     let name = rel.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    if let Some(why) = privacy_refusal(env.private_files, rel) {
+        let w = format!("{}: the drawing {} is not published: {why}", crate::vault::rel_to_string(from), crate::vault::rel_to_string(rel));
+        if !st.warnings.contains(&w) {
+            st.warnings.push(w);
+        }
+        return Target::Held;
+    }
     if !st.drawings.contains_key(rel) {
-        let drawn = Scene::read_file(&env.vault.abs(rel)).and_then(|scene| {
-            let size = svg::size(&scene).ok_or("it is empty")?;
-            let pictures = drawing::pictures::images(&scene, env.vault, rel);
-            let svg = svg::scene_svg(&scene, &pictures, &|link| drawing_href(env, rel, link)).ok_or("it is empty")?;
-            Ok((svg, size))
-        });
-        match drawn {
+        match drawings::draw(env, rel, &mut st.warnings) {
             Ok(d) => {
                 st.drawings.insert(rel.to_path_buf(), d);
             }
@@ -349,6 +353,10 @@ fn render_link(env: &Env, st: &mut State, from: &Path, l: &LinkSpan, in_line: bo
         Target::Missing { name } => {
             st.plain += 1;
             Piece::Missing { name }
+        }
+        Target::Held => {
+            st.plain += 1;
+            Piece::Text { text: if alt.is_empty() { FILE_NOT_AVAILABLE.to_string() } else { alt }, markdown }
         }
         Target::Plain => {
             st.plain += 1;

@@ -67,6 +67,12 @@ Changing a rule changes no note. Shale reads the rules and your notes and never 
   embeds were left out and why; the names are only there, never in the site. To show the text, publish the note.
   Embedding a note does not publish it. A **text file** that you embed as code (`![[tool.rs]]`) is written only when the
   site would also copy it (not a hidden file, not one that a private note links); otherwise "Embedded file not available".
+  A **drawing** gets the same test (one that a private note links is "Embedded file not available"), and so does each **picture
+  inside a drawing**: one that would not be copied is the dashed box of a missing picture, without its name (a picture saved
+  inside the drawing itself stays). The **file cards of a canvas** show the title of a published note; a card of a note that is
+  not published, not there or a file shows "Embedded note not available" or "Embedded file not available", never its path.
+  A **`.bib` file** that would not be copied is not used: no bibliography is in effect and the citations stay as written.
+  The publish summary names the drawing, note and file; the site never does.
 - A picture, sound, video, PDF or other file is written only when a published note embeds or links it, also when it lies outside the note's folder (in `z_media/`, `addons/shared/` or another folder).
 - Never written: files and folders that start with a dot (`.shale`, `.trash`), conflict copies (`Name (conflict
   2026-11-20 1005).md`), temporary files, and mail originals (`.eml`, `.ics`).
