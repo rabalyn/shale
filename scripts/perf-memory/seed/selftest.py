@@ -513,8 +513,8 @@ class Servers(Base):
 class Certificates(unittest.TestCase):
     """The seeding speaks TLS to the stack from the host, with the stack's own CA."""
 
-    def test_dev_199_the_certificate_of_the_matrix_stack_passes_the_check_of_this_python(self):
-        for stack, variable in (("matrix-env", "SHALE_MATRIX_ENV_DIR"),):
+    def test_dev_199_the_certificates_of_the_matrix_and_feeds_stacks_pass_the_check_of_this_python(self):
+        for stack, variable in (("matrix-env", "SHALE_MATRIX_ENV_DIR"), ("feeds-env", "SHALE_FEEDS_ENV_DIR")):
             with self.subTest(stack=stack), tempfile.TemporaryDirectory(prefix="shale-seedtest-", dir="/var/tmp") as folder:
                 script = common.HERE.parents[2] / "tests" / stack / "setup-certs.sh"
                 subprocess.run(["sh", str(script)], env={**os.environ, variable: folder}, check=True, capture_output=True, timeout=120)

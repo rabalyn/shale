@@ -199,7 +199,11 @@ class Ctx:
     def get_json(self, path):
         if path in self.cache:
             return self.cache[path]
-        resp = self.front.forward(Req("GET", path, [("Authorization", self.token), ("Accept", "application/json")] if self.token else [("Accept", "application/json")], b""))
+        # GoToSocial answers a request without a User-Agent with 418
+        headers = [("Accept", "application/json"), ("User-Agent", "shale-feeds-front")]
+        if self.token:
+            headers.append(("Authorization", self.token))
+        resp = self.front.forward(Req("GET", path, headers, b""))
         value = resp.json() if resp.status == 200 else None
         self.cache[path] = value
         return value
