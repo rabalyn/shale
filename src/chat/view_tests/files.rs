@@ -492,6 +492,22 @@ fn chat_528_a_late_file_notice_of_an_earlier_connection_neither_ends_the_upload_
     assert_eq!(h.st.in_flight(), counted - 1);
 }
 
+// spec: CHAT-528, EXT-325, #1541
+#[test]
+fn chat_528_a_file_the_add_on_did_not_answer_for_ends_its_row_counts_down_and_says_it_may_have_been_sent() {
+    let (mut h, s) = attaching("chat-528-unanswered", Encryption::Encrypted, &[("A.txt", b"alpha")], "[[A.txt]]");
+    h.click("composer-send");
+    dialog_ready(&mut h, "A.txt");
+    h.click("file-confirm");
+    h.settle("the file given", |_| sent_files(&s).len() == 1);
+    let counted = h.st.in_flight();
+    s.push(ChatUpdate::Unanswered(Box::new(ChatUpdate::FileNotSent { room: "!a".into(), name: "A.txt".into(), why: "the add-on stopped before it answered".into() })));
+    h.frame(vec![]);
+    // To fail: drop the `Fate::Unanswered` arm of `file_failed` (it says "was not sent"), or unwrap `Unanswered` without lowering the count.
+    assert!(h.st.files.uploads.is_empty() && h.st.in_flight() == counted - 1);
+    assert!(h.st.messages.iter().any(|m| m.contains("A.txt") && m.contains("may have been sent") && !m.contains("was not sent")), "{:?}", h.st.messages);
+}
+
 // spec: CHAT-529
 #[test]
 fn chat_529_an_error_has_words_and_names_no_text_or_content() {
