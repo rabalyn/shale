@@ -3,6 +3,7 @@
 //! `shale/social` (the feed accounts), and the typed constructors and accessors of their state.
 
 use super::{register, ModalDesc, ModalSource};
+use crate::app::dialog_text::DialogText;
 use crate::app::{Modal, ShaleApp};
 use crate::calendar::dialog::{CalendarDialog, EventDialog};
 use crate::dialog::Dialog;
@@ -20,15 +21,23 @@ fn core(name: &str) -> Key {
 pub fn registry() -> Registry<ModalDesc> {
     let mut reg = Registry::new();
     let all = [
-        ModalDesc { key: core("calendars"), draw: calendars, secret_input: true },
-        ModalDesc { key: core("event"), draw: event, secret_input: false },
-        ModalDesc { key: core("mail_accounts"), draw: mail_accounts, secret_input: true },
-        ModalDesc { key: core("social"), draw: social, secret_input: false },
+        ModalDesc { key: core("calendars"), draw: calendars, secret_input: true, held: |_| DialogText::unwritten("Calendars") },
+        ModalDesc { key: core("event"), draw: event, secret_input: false, held: event_held },
+        ModalDesc { key: core("mail_accounts"), draw: mail_accounts, secret_input: true, held: |_| DialogText::unwritten("Mail accounts") },
+        ModalDesc { key: core("social"), draw: social, secret_input: false, held: |_| DialogText::unwritten("Feed accounts") },
     ];
     for desc in all {
         register(&mut reg, desc).expect("the built-in dialogs do not clash");
     }
     reg
+}
+
+/// The event dialog holds what the person changed in its fields; a dialog that is as it opened holds nothing (#1509). A state of another type holds nothing.
+fn event_held(state: &dyn Any) -> DialogText {
+    match state.downcast_ref::<EventDialog>().and_then(EventDialog::unsaved_text) {
+        Some(text) => DialogText::text("Event", text),
+        None => DialogText::Nothing,
+    }
 }
 
 fn calendars(app: &mut ShaleApp, ctx: &Context, state: &mut dyn Any) -> bool {

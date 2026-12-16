@@ -300,14 +300,14 @@ fn every_step_of_quitting(kind: Kind) {
 }
 
 // spec: DATA-035
-// the break: src/app.rs, ShaleApp::rescue_unsaved: return `Vec::new()` at its top (nothing unsaved is rescued at exit)
+// the break: src/app/keep_texts.rs, ShaleApp::rescue_unsaved: return `Vec::new()` at its top (nothing unsaved is rescued at exit)
 #[test]
 fn data_035_quitting_with_three_unsaved_texts_fails_at_every_step_with_an_error_and_each_text_is_saved_or_rescued() {
     every_step_of_quitting(Kind::Error);
 }
 
 // spec: DATA-035
-// the break: src/app.rs, ShaleApp::rescue_unsaved: return `Vec::new()` at its top
+// the break: src/app/keep_texts.rs, ShaleApp::rescue_unsaved: return `Vec::new()` at its top
 #[test]
 fn data_035_quitting_with_three_unsaved_texts_fails_at_every_step_with_a_full_disk_and_each_text_is_saved_or_rescued() {
     every_step_of_quitting(Kind::NoSpace);
@@ -320,8 +320,8 @@ fn data_035_quitting_with_three_unsaved_texts_stops_as_a_crash_would_and_the_fil
     every_step_of_quitting(Kind::Crash);
 }
 
-/// The vault folder is read-only, so no save works and every text must be rescued; then each step of the rescue fails in turn: that one text may be
-/// lost (it is only named on stderr: the open gap #1533), the others never.
+/// The vault folder is read-only, so no save works and every text must be rescued; then each step of the rescue fails in turn: the check of the close
+/// (DATA-037, #1533) names that one text, the others are kept, and the end after it keeps them all.
 fn every_step_of_the_rescue(kind: Kind) {
     struct Unlock(PathBuf);
     impl Drop for Unlock {
@@ -346,27 +346,32 @@ fn every_step_of_the_rescue(kind: Kind) {
     };
     for (step, nth) in pairs(&seen) {
         let (mut w, want) = three("rescue-run");
-        let label = format!("on_exit in a read-only folder: {step:?} #{nth} {kind:?}");
+        let label = format!("a close in a read-only folder: {step:?} #{nth} {kind:?}");
         let _unlock = Unlock(w.dir.to_path_buf());
         locked(&w.dir, true);
         let armed = fault::arm(step, nth, kind.fault());
-        eframe::App::on_exit(&mut w.app);
+        // the check of a close (DATA-037): a text that is in no file is named, so the close is held, and the others are kept
+        let unkept = w.app.keep_texts(Duration::ZERO);
         drop(armed);
-        locked(&w.dir, false);
         let missing = missing_after_exit(&w, &want, &label);
-        assert!(missing <= 1, "{label}: {missing} texts are lost, a failing step of one rescue must not stop the others");
+        assert!(missing <= unkept.len(), "{label}: {missing} texts are in no file and only {unkept:?} are named");
+        assert!(unkept.len() <= 1, "{label}: a failing step of one rescue must not stop the others: {unkept:?}");
+        // the fault is over: the end keeps every text
+        eframe::App::on_exit(&mut w.app);
+        locked(&w.dir, false);
+        assert_eq!(missing_after_exit(&w, &want, &label), 0, "{label}: a text is in neither its file nor the recovery folder");
     }
 }
 
 // spec: DATA-035
-// the break: src/app.rs, ShaleApp::rescue_unsaved: `Err(e) => eprintln!(...)` becomes `Err(e) => { eprintln!(...); return out; }` (one failed rescue stops the others)
+// the break: src/app/keep_texts.rs, ShaleApp::rescue_unsaved: `Err(e) => eprintln!(...)` becomes `Err(e) => { eprintln!(...); return out; }` (one failed rescue stops the others)
 #[test]
 fn data_035_quitting_in_a_read_only_folder_rescues_every_text_and_one_failing_rescue_step_stops_no_other_with_an_error() {
     every_step_of_the_rescue(Kind::Error);
 }
 
 // spec: DATA-035
-// the break: src/app.rs, ShaleApp::rescue_unsaved: `Err(e) => eprintln!(...)` becomes `Err(e) => { eprintln!(...); return out; }`
+// the break: src/app/keep_texts.rs, ShaleApp::rescue_unsaved: `Err(e) => eprintln!(...)` becomes `Err(e) => { eprintln!(...); return out; }`
 #[test]
 fn data_035_quitting_in_a_read_only_folder_rescues_every_text_and_one_failing_rescue_step_stops_no_other_with_a_full_disk() {
     every_step_of_the_rescue(Kind::NoSpace);
