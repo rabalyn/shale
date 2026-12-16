@@ -50,8 +50,17 @@ fn book_034_the_line_speaks_of_the_pdf_of_the_whole_folder_and_names_no_property
     let in_note = book::warnings(&v, Path::new("T"), Some(&a));
     assert_eq!(in_folder, in_note, "the same line in both dialogs");
     let text = in_note[0].text();
-    assert_eq!(text, "“a” has `subtitle:` but isn't this folder's note, so a PDF of the whole folder does not read them. Mark it with `folder-note: true` or name it like the folder.");
+    assert_eq!(text, "“a” has `subtitle:` but isn't this folder's note, so a PDF of the whole folder does not read it. Mark it with `folder-note: true` or name it like the folder.");
     assert!(!text.contains("template") && !text.contains("order") && !text.contains("not used"), "{text}");
+}
+
+// spec: BOOK-034
+#[test]
+fn book_034_a_chapter_that_names_its_part_has_no_line_in_a_folder_without_a_folder_note() {
+    let (v, _d) = vault_with("part", &[("T/a.md", "a\n"), ("T/z.md", "z\n"), ("T/summary.md", "---\nthesis-part: abstract\n---\nx\n")]);
+    assert_eq!(titles(&book::plan(&v, Path::new("T")).unwrap())[0], "summary", "the PDF of the folder reads the part: the abstract comes first");
+    assert_eq!(book::warnings(&v, Path::new("T"), None), vec![]);
+    assert_eq!(book::warnings(&v, Path::new("T"), Some(&PathBuf::from("T").join("summary.md"))), vec![]);
 }
 
 // spec: BOOK-034
