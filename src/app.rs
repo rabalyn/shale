@@ -42,6 +42,8 @@ pub enum View {
     Base(PathBuf),
     /// a text or source code file, read-only (EDIT-202); its state is `ShaleApp::text_tabs`
     Text(PathBuf),
+    /// a diagram whose file format an add-on provides, view only (EXT-378); its state is `ShaleApp::diagram_tabs`
+    Diagram(PathBuf),
     Tasks,
     /// a graph view with its id (LINK-070): `main` is the graph tab of the ribbon; its state is in `ShaleApp::graphs`
     Graph(crate::graph::GraphId),
@@ -70,7 +72,7 @@ impl View {
 
     pub fn path(&self) -> Option<&Path> {
         match self {
-            View::Note(p) | View::Drawing(p) | View::Base(p) | View::Text(p) => Some(p),
+            View::Note(p) | View::Drawing(p) | View::Base(p) | View::Text(p) | View::Diagram(p) => Some(p),
             _ => None,
         }
     }
@@ -249,6 +251,7 @@ mod closed_tabs;
 pub mod conflict;
 #[cfg(test)]
 mod conflict_ui_tests;
+mod diagram_tab;
 mod dms;
 mod dms_links;
 #[cfg(test)]
@@ -827,6 +830,8 @@ pub struct ShaleApp {
     pub base_tabs: HashMap<PathBuf, crate::bases::tab::BaseTab>,
     /// What the tabs of text files remember: the line to scroll to (EDIT-202, LINK-026)
     pub text_tabs: HashMap<PathBuf, crate::text_view::ui::TextTab>,
+    /// The diagram tabs: their sessions with the add-ons' helpers, the pages read, the view and the layers shown (EXT-378)
+    pub diagram_tabs: diagram_tab::DiagramTabs,
     /// The icons of the ribbon and the right sidebar, and a drag of one of them (LAY-001).
     pub side: crate::sidebar_ui::SideState,
     /// the file list: the open folders and the row the keyboard is on
@@ -1344,6 +1349,7 @@ impl ShaleApp {
             drawings: HashMap::new(),
             base_tabs: HashMap::new(),
             text_tabs: HashMap::new(),
+            diagram_tabs: Default::default(),
             side: crate::sidebar_ui::SideState::new(crate::sidebar::Layout::from_config(&cfg)),
             tree: FileTree::default(),
             search: SearchBox::default(),
@@ -2089,6 +2095,9 @@ impl ShaleApp {
     }
 
     pub fn open(&mut self, rel: &Path, new_tab: bool) {
+        // a file that an add-on's format claims opens in the diagram tab (EXT-378); `kind_of` is not asked and the built-in kinds keep their suffixes
+        let kind = self.vault.as_ref().and_then(|v| v.file(rel)).map(|f| f.kind);
+        let diagram = matches!(kind, Some(FileKind::Text | FileKind::Other)) && kind.is_some_and(|k| self.diagram_claims(rel, k));
         let Some(v) = &self.vault else { return };
         let Some(f) = v.file(rel) else {
             self.toast(format!("“{}” no longer exists", rel_to_string(rel)));
@@ -2102,6 +2111,11 @@ impl ShaleApp {
             }
             self.tree.expanded.insert(dir.to_path_buf());
             p = dir.parent();
+        }
+        if diagram {
+            self.show_view(View::Diagram(rel.to_path_buf()), new_tab);
+            self.remember_open_files();
+            return;
         }
         match f.kind {
             FileKind::Note => {
@@ -3016,7 +3030,7 @@ impl ShaleApp {
         for t in self.all_tabs_mut() {
             for view in std::iter::once(&mut t.view).chain(t.back.iter_mut()).chain(t.fwd.iter_mut()) {
                 match view {
-                    View::Note(p) | View::Drawing(p) | View::Base(p) | View::Text(p) => {
+                    View::Note(p) | View::Drawing(p) | View::Base(p) | View::Text(p) | View::Diagram(p) => {
                         if let Some(np) = remap(p) {
                             *p = np;
                         }
@@ -3951,6 +3965,8 @@ impl ShaleApp {
             }
             // the last tab of a graph view: it is written and leaves memory, its file stays (LINK-070)
             self.graph_tab_closed(&closed.view);
+            // the last tab of a diagram: its session ends (EXT-384)
+            self.diagram_tab_closed(&closed.view);
             // the last tab of a note or drawing: its saved changes are snapshotted (SYNC-033)
             if let View::Note(rel) | View::Drawing(rel) | View::Text(rel) = &closed.view {
                 if !self.all_tabs().any(|t| t.view == closed.view) {
@@ -3992,7 +4008,7 @@ impl ShaleApp {
         let Some(tab) = self.tabbar.tabs.get(self.tabbar.active) else { return false };
         match &tab.view {
             View::Note(_) if !tab.reading => tab.editor.vim_normal_keys(ctx),
-            View::Drawing(_) => false,
+            View::Drawing(_) | View::Diagram(_) => false,
             // the view of a source may keep the keys of normal mode for itself (Space and f are mail keys, MAIL-061, MAIL-110)
             View::Source(s) if !s.descriptor().vim_normal => false,
             // the editor of the peek of a card has the keyboard in normal mode (BOARD-013)
@@ -4012,7 +4028,7 @@ impl ShaleApp {
         let Some(tab) = self.tabbar.tabs.get(self.tabbar.active) else { return false };
         match &tab.view {
             View::Note(_) if !tab.reading => tab.editor.vim_normal_keys(ctx) || ctx.memory(|m| m.focused().is_none()),
-            View::Drawing(_) => false,
+            View::Drawing(_) | View::Diagram(_) => false,
             View::Boards if self.boards.peek.as_ref().is_some_and(|p| p.editor.vim_normal_keys(ctx)) => true,
             // a view of a source says when the keys are read in it (the compose window of mail keeps them)
             View::Source(s) => match s.descriptor().main_keys {

@@ -14,7 +14,7 @@ use shale_source_protocol::framing::{Message, Request, RpcError, METHOD_NOT_FOUN
 use shale_source_protocol::transport::PipeEndpoint;
 use shale_source_protocol::{
     feature, methods, Capabilities, DiagramClose, DiagramOpen, DiagramOpened, DiagramPage, DiagramPageFile, DiagramPageInfo, DisplayItem, DisplayLayer, DisplayPage, ExtensionInfo, FileFormatDecl, FileFormatKind, FileFormatLimits, Hello,
-    ItemKind, ProtocolVersion, DIAGRAM_CLOSE, DIAGRAM_OPEN, DIAGRAM_PAGE,
+    ItemKind, Picture, PictureMedia, ProtocolVersion, DIAGRAM_CLOSE, DIAGRAM_OPEN, DIAGRAM_PAGE,
 };
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
@@ -61,6 +61,9 @@ pub(crate) enum PageOut {
     Link(PathBuf),
     /// The answer says the list is `declared` bytes and leaves no file.
     Declared(u64),
+    /// A page of one item with the picture `pic.png` (these bytes). The helper writes the file only for the requests of the page whose number (1 for the first) is from `from` to `until`: any other
+    /// request leaves it out, which the host sees as a picture that is gone (`DiagramError::Gone`).
+    Picture { png: Vec<u8>, from: usize, until: usize },
 }
 
 /// What a call does instead of being answered.
@@ -197,6 +200,15 @@ pub(crate) fn page_json(id: &str, n: usize) -> Vec<u8> {
     serde_json::to_vec(&page).unwrap()
 }
 
+/// A page of one picture item whose file is `pic.png` of `len` bytes.
+pub(crate) fn page_with_picture(id: &str, len: u64) -> Vec<u8> {
+    let mut page: DisplayPage = serde_json::from_slice(&page_json(id, 0)).unwrap();
+    let mut item = DisplayItem::new("pic", "l1", ItemKind::Picture, [0.0, 0.0, 50.0, 50.0]);
+    item.picture = Some(Picture { file: "pic.png".to_string(), bytes: len, media: PictureMedia::Png, rect: None });
+    page.items.push(item);
+    serde_json::to_vec(&page).unwrap()
+}
+
 struct Peer {
     end: PipeEndpoint,
 }
@@ -304,6 +316,15 @@ fn on_page(peer: &mut Peer, r: &Request, script: &Script, seen: &Seen, open: &Op
             DiagramPageFile { file: "page.json".into(), bytes: bytes.len() as u64 }
         }
         PageOut::Declared(n) => DiagramPageFile { file: "page.json".into(), bytes: *n },
+        PageOut::Picture { png, from, until } => {
+            let bytes = page_with_picture(&p.page, png.len() as u64);
+            write("page.json", &bytes);
+            let asked = seen.pages.lock().unwrap().iter().filter(|(_, page)| *page == p.page).count();
+            if (*from..=*until).contains(&asked) {
+                write("pic.png", png);
+            }
+            DiagramPageFile { file: "page.json".into(), bytes: bytes.len() as u64 }
+        }
     };
     // (an answer that is not valid is sent as it is: the host's checks are what is tested)
     peer.answer(r, json!({"file": file.file, "bytes": file.bytes}));

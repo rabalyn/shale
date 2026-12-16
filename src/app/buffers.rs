@@ -139,6 +139,7 @@ impl ShaleApp {
                 BufferKind::Text => self.text_tabs.retain(|k, _| !k.starts_with(rel)),
             }
         }
+        self.diagram_tabs.drop_below(rel);
     }
 
     /// Drop every buffer: the vault is left.
@@ -150,6 +151,7 @@ impl ShaleApp {
                 BufferKind::Text => self.text_tabs.clear(),
             }
         }
+        self.diagram_tabs.clear();
     }
 
     /// Move the buffers to their new paths after a rename or a move: an unsaved edit goes with its file. For a text file the choices kept for it in
@@ -165,6 +167,8 @@ impl ShaleApp {
                 }
             }
         }
+        // (a diagram tab holds no edits; its session, page and view go with the file)
+        self.diagram_tabs.moved(remap);
     }
 
     /// The choices the vault's state keeps for text files follow a move (EDIT-315).
