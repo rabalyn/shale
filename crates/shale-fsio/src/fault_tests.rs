@@ -1289,8 +1289,10 @@ fn data_004_an_eio_at_a_look_at_an_emptied_note_is_waited_out_and_nothing_else_i
     }
     // the break: make the arm `Err(e) if e.raw_os_error() == Some(libc::EIO)` of `wait_until_empty` answer `Err(named(target, e))` (the EIO is fatal at once)
     let e = write_atomic(&p, b"").unwrap_err();
-    assert_eq!((e.raw_os_error(), empty_looks()), (Some(libc::EIO), 3), "{e}");
-    assert!(e.to_string().contains(TARGET), "{e}");
+    // (the error names the file, so it is a wrapped one: its words are those of the EIO, and it is not the error of an old text)
+    assert_eq!(empty_looks(), 3, "{e}");
+    let (said, eio) = (e.to_string(), io::Error::from_raw_os_error(libc::EIO).to_string());
+    assert!(said.contains(&eio) && said.contains(TARGET) && !said.contains("still shows its old text"), "{e}");
     drop(armed);
     // an EIO, then the old text at every later look: an error, and never an `Ok` over the old text
     // the break: make the EIO arm of `wait_until_empty` answer `Ok(())` (an EIO taken for an empty file)
