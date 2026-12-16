@@ -70,9 +70,12 @@ enum Refusal {
     NoMark,
 }
 
-/// `text` without any comment: [`marked`], then rounds of `unclosed` (a sign that never closes refuses) and `strip` until nothing is left to take out. A round may expose
-/// what an earlier one hid (a backtick inside one comment makes the next look like code, and is gone after the strip), so one strip is not enough; each round shortens the
-/// text or ends. Afterwards the strict scan finds no comment and none open in the result.
+/// `text` without any comment: [`marked`], then rounds of `unclosed` (a sign that never closes refuses) and `strip`, **marking again after each strip**, until nothing changes.
+/// A round may expose what an earlier one hid (a backtick inside one comment makes the next look like code, and is gone after the strip), and it may join text into a new
+/// marker-like comment (`<!%%x%%-- shale -->` is `<!-- shale -->` once `%%x%%` is out), which only a new mark makes an ordinary comment. A sign that is marked gets no second
+/// mark (the text after `<!--` then starts with the mark, not with `shale`), so marking is idempotent. It ends: a round that takes a comment out removes at least its four
+/// characters (`%%%%`) and adds at most one mark for the one `<!--` that can form across the join, a round that takes nothing out adds none and so changes nothing.
+/// Afterwards the strict scan finds no comment and none open in the result.
 fn strict(text: &str) -> Result<String, Refusal> {
     let mark = free_mark(text).ok_or(Refusal::NoMark)?;
     let mut cur = marked(text, mark);
@@ -80,7 +83,7 @@ fn strict(text: &str) -> Result<String, Refusal> {
         if let Some((_, sign)) = crate::markdown::comments::unclosed(&cur) {
             return Err(Refusal::Open(sign));
         }
-        let next = crate::markdown::comments::strip(&cur).into_owned();
+        let next = marked(&crate::markdown::comments::strip(&cur), mark);
         if next == cur {
             return Ok(unmarked(&cur, mark));
         }
@@ -109,6 +112,12 @@ fn open_line(text: &str) -> Option<usize> {
     crate::markdown::comments::unclosed(&marked(&kept, mark)).map(|(line, _)| line)
 }
 
+/// `text` without one leading byte order mark: `front_matter_lines` compares the first line with `---`, so with the mark a note has no front matter for the readers, and its
+/// properties, their YAML comments too, would be page text. The gate reads, and every line number of its words counts, the text without it; nothing is changed in the vault.
+fn without_bom(text: &str) -> &str {
+    text.strip_prefix('\u{feff}').unwrap_or(text)
+}
+
 /// Whether the front matter of `text` is the one of a drawing of the Excalidraw plugin (`excalidraw-plugin`): `comments::find` reads no comment in such a file, whose own `%%`
 /// lines belong to the drawing, so the gate cannot tell what is private in it. The test of `find`, kept here because the scan is not changed for #1460.
 fn is_excalidraw(text: &str) -> bool {
@@ -132,6 +141,7 @@ fn front_matter_words(line: usize) -> String {
 /// words for the person when the note is not to be sent: it is a drawing of the Excalidraw plugin, a marker of a version has no partner (Shale cannot tell what is private) or a
 /// comment is never closed (the rest of the note may be meant as private).
 pub fn gate(text: &str) -> Result<Gated, String> {
+    let text = without_bom(text);
     if is_excalidraw(text) {
         return Err("it is a drawing of the Excalidraw plugin, not a note: its text is the drawing's data".to_string());
     }
@@ -156,6 +166,7 @@ pub fn gate(text: &str) -> Result<Gated, String> {
 /// [`gate`] for a sink that is sent a note as its file (`note_form = "markdown"`): the front matter goes out as it is, so a note whose properties hold `%%` or `<!--` is refused
 /// with the line (no YAML is rewritten).
 pub fn gate_file(text: &str) -> Result<Gated, String> {
+    let text = without_bom(text);
     let gated = gate(text)?;
     match front_matter_sign(text) {
         Some(line) => Err(front_matter_words(line)),

@@ -1,11 +1,10 @@
 //! The notes that left the home folders (EXT-156, #1202): with `home_keys` the plan holds the notes of the homes only, so a helper never sees a
 //! note that was moved out of them and its page would look gone. The plan tells it which notes carry the sink's note property (any value) but lie
-//! outside every home: the key and the hash the plan would give the note (of its file, or of its tree for `note_form = "blocks"`), never the
+//! outside every home: the key and the hash the plan would give the note (of its gated text, or of its tree for `note_form = "blocks"`), never the
 //! content. They are no entries of the plan, so `sink/open` refuses them.
 
 use super::choose::{renders_of, DocInputs, MakeDoc, Render};
 use super::homes;
-use super::plan::HashCache;
 use crate::markdown::front_matter_values;
 use crate::publish_rules::rules::{private_and_not_ticked, Candidate};
 use crate::vault::{rel_to_string, Vault};
@@ -29,9 +28,9 @@ pub struct Ctx<'a> {
 }
 
 /// The notes of the vault outside every one of `homes` that have the front matter property `property`, the first [`MAX_OUTSIDE`] by key, and
-/// whether there were more. The hash of each is the one the plan gives an entry: the file's (through `cache`) or the tree's (one build, kept by the
-/// window's cache of trees); a note that cannot be hashed is left out with a line in `warnings`.
-pub fn of(ctx: &Ctx, homes: &[PathBuf], property: &str, cache: &mut HashCache, warnings: &mut Vec<String>) -> (Vec<SinkOutside>, bool) {
+/// whether there were more. The hash of each is the one the plan gives an entry: the gated text's or the tree's (one build, kept by the
+/// window's cache of trees); a note that the gate refuses is left out with a line in `warnings`.
+pub fn of(ctx: &Ctx, homes: &[PathBuf], property: &str, warnings: &mut Vec<String>) -> (Vec<SinkOutside>, bool) {
     let mut found: Vec<(String, &PathBuf)> = ctx
         .vault
         .notes
@@ -58,19 +57,14 @@ pub fn of(ctx: &Ctx, homes: &[PathBuf], property: &str, cache: &mut HashCache, w
                 continue;
             }
         };
-        // the hash of what would be sent: the tree, the gated text when the note changed by it, else the file
-        let changed = gated.text != note.text;
+        // the hash of what would be sent: the tree, or the gated text (a note is never sent as its file, EXT-159)
         match ctx.make_doc {
             Some(make) => {
                 let (_, drawn) = renders_of(&gated.text, &key, ctx.render, ctx.render_version, &mut Vec::new());
                 let (json, _) = make(ctx.vault, rel, &note.text, &DocInputs { notes: ctx.notes, files: ctx.files, drawn: &drawn, page_keys: &ctx.decl.page_keys });
                 out.push(SinkOutside { key, sha256: crate::digest::sha256_hex(&json) });
             }
-            None if changed => out.push(SinkOutside { key, sha256: crate::digest::sha256_hex(gated.text.as_bytes()) }),
-            None => match cache.hash(&ctx.vault.abs(rel)) {
-                Ok((_, sha256)) => out.push(SinkOutside { key, sha256 }),
-                Err(why) => warnings.push(format!("{key} is not listed as outside the homes: {why}")),
-            },
+            None => out.push(SinkOutside { key, sha256: crate::digest::sha256_hex(gated.text.as_bytes()) }),
         }
     }
     (out, truncated)

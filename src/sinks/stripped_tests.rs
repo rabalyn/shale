@@ -238,3 +238,53 @@ fn ext_159_notes_put_together_from_pieces_are_refused_or_leave_no_secret_in_any_
     // (the notes with a cut line that is not the last are not looked at)
     assert!(refused > 0 && passed > refused, "a gate that refuses everything, or nothing, fails: {refused} refused, {passed} passed of {total}");
 }
+
+// spec: EXT-159, XWIKI-190
+#[test]
+fn ext_159_a_strip_that_joins_text_into_a_marker_like_comment_gets_its_mark_in_the_next_round() {
+    // fail with a single call of `marked` before the loop: after the first round `<!-- shale … -->` is unmarked text, which the scan takes for a marker of Shale's own
+    for w in ["shale", "/shale", "dataflow:x"] {
+        assert_eq!(gate(&format!("a <!%%x%%-- {w} SECRET --> b\n")).unwrap().text, "a  b\n", "{w}");
+        assert_eq!(gate(&format!("a <!%%x%%-- {w}\nSECRET -->\nb\n")).unwrap().text, "a \n\nb\n", "{w}");
+        assert_no_secret(&format!("a <!%%x%%-- {w} SECRET --> b\n"));
+        assert_no_secret(&format!("a <!%%x%%-- {w}\nSECRET -->\nb\n"));
+        // the same never closed: refused, and the words do not name the text
+        let open = format!("a <!%%x%%-- {w} SECRET\n");
+        let why = gate(&open).unwrap_err();
+        assert!(why.contains("never closed") && !why.contains("SECRET"), "{w}: {why}");
+        assert_no_secret(&open);
+    }
+}
+
+// spec: EXT-159
+#[test]
+fn ext_159_a_pair_of_percent_signs_that_a_round_joins_is_a_comment_and_one_that_stays_open_refuses() {
+    // these two hold with a single `marked` as well (no `shale` comment is formed): the first round leaves `%%SECRET%% KEEP`, which the next takes out
+    let joined = "%<!--x-->%SECRET%<!--y-->% KEEP";
+    assert_eq!(gate(joined).unwrap().text, " KEEP");
+    assert_no_secret(joined);
+    // the last `%%` is open in the very first round: refused before anything is stripped
+    let open = "%<!--x-->%SECRET%%";
+    let why = gate(open).unwrap_err();
+    assert!(why.contains("never closed") && !why.contains("SECRET"), "{why}");
+    assert_no_secret(open);
+}
+
+// spec: EXT-159
+#[test]
+fn ext_159_a_byte_order_mark_does_not_hide_the_properties_or_the_drawing_and_the_lines_count_without_it() {
+    let bom = "\u{feff}";
+    // the block form: the properties are properties, with their YAML comments cut, and no page text
+    let note = format!("{bom}---\ntitle: T # SECRET\n---\nbody\n");
+    let built = build(&note, &[], &mut NoTargets);
+    assert_eq!(built.doc.title.as_deref(), Some("T"));
+    assert_eq!(built.doc.blocks.len(), 1, "{:?}", built.doc.blocks);
+    assert_no_secret(&note);
+    // the file form sends the text without the mark
+    assert_eq!(gate_file(&format!("{bom}---\ntitle: T\n---\nbody\n")).unwrap().text, "---\ntitle: T\n---\nbody\n");
+    // a drawing of the Excalidraw plugin, and the line of a comment sign in the properties, are found as without the mark
+    assert!(gate(&format!("{bom}---\nexcalidraw-plugin: parsed\n---\n%%\nSECRET\n%%\n")).unwrap_err().contains("Excalidraw"));
+    let why = gate_file(&format!("{bom}---\ntitle: T\nstatus: %%SECRET%%\n---\nbody\n")).unwrap_err();
+    assert!(why.starts_with("line 3 of its properties") && !why.contains("SECRET"), "{why}");
+    assert!(gate(&format!("{bom}a\n<!-- SECRET\n")).unwrap_err().contains("line 2"));
+}

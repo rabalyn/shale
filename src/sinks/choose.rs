@@ -256,18 +256,11 @@ pub fn build_with(vault: &Vault, vault_settings: &VaultSettings, sink: &SinkSett
                     built.warnings.extend(warnings.into_iter().map(|w| format!("{key}: {w}")));
                     items.push(memory_entry(entry, json));
                 }
-                // a note that holds a check line, a block of the person's or a comment is sent without them, and its hash is the hash of what is sent (OWN-020, EXT-159)
+                // a note is always sent from memory, as the gated text of the index: never as its file, which may have changed since the index was read, and holds what nobody
+                // gated; its hash is the hash of what is sent (OWN-020, EXT-159). A file in another character set goes out as the UTF-8 text Shale reads.
                 None => {
-                    let changed = gated.text != note.text;
-                    if changed {
-                        built.warnings.extend(super::stripped::words(gated.left).map(|w| format!("{key}: {w}")));
-                        items.push(memory_entry(entry, gated.text.into_bytes()));
-                    } else {
-                        match cache.hash(&vault.abs(rel)) {
-                            Ok((size, sha256)) => items.push(PlanEntry { entry: SinkEntry { size, sha256, ..entry }, content: Content::File(vault.abs(rel)) }),
-                            Err(why) => built.warnings.push(format!("{key} is not sent: {why}")),
-                        }
-                    }
+                    built.warnings.extend(super::stripped::words(gated.left).map(|w| format!("{key}: {w}")));
+                    items.push(memory_entry(entry, gated.text.into_bytes()));
                 }
             }
             items.extend(renders);
@@ -281,7 +274,7 @@ pub fn build_with(vault: &Vault, vault_settings: &VaultSettings, sink: &SinkSett
     // the notes with the sink's property that left the homes, by key and hash (EXT-156)
     if let (Some(homes), Some(property), true) = (&homes, decl.note_property.as_deref(), notes) {
         let ctx = outside::Ctx { vault, decl, render, render_version, make_doc, rules: &rules, vault_settings, notes: &notes_all, files: &files_all };
-        (built.plan.outside, built.plan.outside_truncated) = outside::of(&ctx, homes, property, cache, &mut built.warnings);
+        (built.plan.outside, built.plan.outside_truncated) = outside::of(&ctx, homes, property, &mut built.warnings);
     }
     // the files each chosen note shows, for a push of only some notes (EXT-151)
     for (rel, targets) in &shown {

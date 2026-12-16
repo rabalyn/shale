@@ -122,9 +122,9 @@ fn ext_134_the_hash_of_an_unchanged_file_is_not_read_again() {
     let sink = rules(|r| r.all_notes = true);
     let mut cache = HashCache::default();
     build(&vault, &VaultSettings::default(), &sink, &decl(json!({})), &no_render, &mut cache).unwrap();
-    assert_eq!(cache.hashed, 3);
+    assert_eq!(cache.hashed, 1, "the picture is read through the cache; the notes are sent from memory (EXT-159)");
     build(&vault, &VaultSettings::default(), &sink, &decl(json!({})), &no_render, &mut cache).unwrap();
-    assert_eq!(cache.hashed, 3, "the second plan read nothing");
+    assert_eq!(cache.hashed, 1, "the second plan read nothing");
 }
 
 // spec: EXT-133
@@ -519,11 +519,11 @@ fn ext_159_a_sink_in_the_file_form_is_sent_the_text_without_comments_and_the_has
     }
     assert!(String::from_utf8_lossy(&get("A.md")).contains("KEEP") && !held.iter().any(|h| h.0 == "Hidden.png"), "text around the comments stays, a file of a comment is not sent");
     assert_eq!(get("B.md"), b"# B\n\nplain \n", "the comment is taken out, the line stays");
-    // a note without a comment is still its file, with the hash of the file
+    // a note without a comment is the same bytes as its file
     let c = built.plan.page(0).entries.into_iter().find(|e| e.key == "C.md").unwrap();
     assert_eq!(c.sha256, crate::digest::sha256_hex(&std::fs::read(dir.join("C.md")).unwrap()));
     let (_, entry) = built.plan.find("C.md", None).unwrap();
-    assert!(matches!(&entry.content, super::plan::Content::File(p) if *p == dir.join("C.md")));
+    assert!(matches!(&entry.content, super::plan::Content::Memory(b) if *b == std::fs::read(dir.join("C.md")).unwrap()), "a note is sent from memory, with the bytes of the file the index read");
     assert!(built.warnings.iter().all(|w| !w.contains("SECRET")), "{:?}", built.warnings);
 }
 
@@ -666,4 +666,29 @@ fn ext_159_a_file_shown_only_where_the_gate_took_the_link_out_is_not_in_the_plan
         }
         assert!(built.plan.left_out.iter().any(|l| l.key == "D.md"), "{form}: the refused note is left out");
     }
+}
+
+// spec: EXT-159
+#[test]
+fn ext_159_a_note_is_sent_from_memory_as_the_gated_text_of_the_index_also_when_its_file_changed_after_the_index_was_read() {
+    let dir = TestDir::new("sinks-comments-memory");
+    let moved = "---\nxwiki: true\n---\n# M\n\nbody KEEP\n";
+    let vault = vault_of(&dir, &[("Team/In.md", "# in\n"), ("A.md", "# A\n\nKEEP\n"), ("Other/Moved.md", moved)]);
+    // the files change after the index was read and now hold a comment
+    std::fs::write(dir.join("A.md"), "# A\n\nKEEP %%SECRET%%\n").unwrap();
+    std::fs::write(dir.join("Other/Moved.md"), "---\nxwiki: true\n---\n# M\n\nbody KEEP %%SECRET%%\n").unwrap();
+    let declared = decl(json!({ "home_keys": "home", "note_property": "xwiki" }));
+    let sink = with_values(rules(|r| r.all_notes = true), json!({ "home": "Team" }));
+    let built = build(&vault, &VaultSettings::default(), &sink, &declared, &no_render, &mut HashCache::default()).unwrap();
+    assert_eq!(note_keys(&built), ["Team/In.md"], "A.md is outside the home Team");
+    let all = build(&vault, &VaultSettings::default(), &rules(|r| r.all_notes = true), &decl(json!({})), &no_render, &mut HashCache::default()).unwrap();
+    let held = plan_bytes(&all);
+    let a = held.iter().find(|h| h.0 == "A.md").unwrap();
+    assert_eq!(a.3, b"# A\n\nKEEP\n", "the bytes are those of the index text, gated, not of the file now");
+    let entry = all.plan.page(0).entries.into_iter().find(|e| e.key == "A.md").unwrap();
+    assert_eq!((entry.size, entry.sha256), (a.3.len() as u64, crate::digest::sha256_hex(&a.3)));
+    assert!(held.iter().all(|h| !String::from_utf8_lossy(&h.3).contains("SECRET")));
+    // the hash of a note outside the homes is of the same text
+    let listed: Vec<(String, String)> = built.plan.outside.iter().map(|o| (o.key.clone(), o.sha256.clone())).collect();
+    assert_eq!(listed, [("Other/Moved.md".to_string(), crate::digest::sha256_hex(moved.as_bytes()))]);
 }

@@ -319,6 +319,13 @@ fn xwiki_190_the_fallback_and_the_tree_have_no_comment_that_looks_like_a_marker_
     let (json, warnings) = super::make_json(&vault, std::path::Path::new("A.md"), &format!("{}{tail}", "> ".repeat(40)), &inputs);
     let json = String::from_utf8(json).unwrap();
     assert!(warnings.iter().any(|w| w.contains("not valid")) && json.contains("KEEP") && !json.contains("SECRET"), "{warnings:?} {json}");
+    // a strip that joins text into a marker-like comment: the next round marks it, so it goes in the fallback too
+    let joined = "deep KEEP <!%%x%%-- shale SECRET --> <!%%x%%-- /shale SECRET --> <!%%x%%-- dataflow:x SECRET -->\n";
+    let (json, warnings) = super::make_json(&vault, std::path::Path::new("A.md"), &format!("{}{joined}", "> ".repeat(40)), &inputs);
+    let json = String::from_utf8(json).unwrap();
+    assert!(warnings.iter().any(|w| w.contains("not valid")) && json.contains("KEEP") && !json.contains("SECRET"), "{warnings:?} {json}");
+    let (json, _) = json_of(joined);
+    assert!(!json.contains("SECRET") && json.contains("KEEP"), "{json}");
     // the tree of a note with the same text
     let (json, _) = json_of(&format!("a {tail}"));
     assert!(!json.contains("SECRET") && json.contains("KEEP"), "{json}");
