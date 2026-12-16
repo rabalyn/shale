@@ -19,6 +19,9 @@ pub mod export_embeds;
 #[cfg(test)]
 mod export_embeds_tests;
 pub mod export_prep;
+pub mod footnote_embed;
+#[cfg(test)]
+mod footnote_embed_tests;
 pub mod footnote_nest;
 #[cfg(test)]
 mod footnote_nest_tests;
@@ -945,9 +948,13 @@ pub struct InlineNote {
 /// definition (EDIT-167): `shale-inline-<number>`.
 pub const INLINE_LABEL_PREFIX: &str = "shale-inline-";
 
-/// What a footnote mark shows for `label`: the label, and for the label of an inline footnote that an
-/// export wrote (EDIT-167) its number.
+/// What a footnote mark shows for `label`: the label, for the label of an inline footnote that an
+/// export wrote (EDIT-167) its number, and for that of a note embedded in an export (EDIT-320) the label of that note.
 pub fn footnote_mark_text(label: &str) -> &str {
+    // the label of a footnote of an embedded note (EDIT-320) shows as it is written in that note
+    if let Some(own) = footnote_embed::embed_label_parts(label) {
+        return own;
+    }
     label.strip_prefix(INLINE_LABEL_PREFIX).filter(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())).unwrap_or(label)
 }
 

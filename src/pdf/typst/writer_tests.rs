@@ -384,3 +384,18 @@ fn edit_318_a_footnote_inside_a_footnote_is_in_parentheses_in_the_typst_footnote
     assert!(b.contains("a#footnote[x (inner wörds) end]"), "{b}");
     assert_eq!(b.matches("#footnote[").count(), 1, "{b}");
 }
+
+// spec: EDIT-320
+#[test]
+fn edit_320_a_footnote_of_an_embedded_note_has_its_own_text_in_typst_also_with_the_same_label() {
+    let host = "# T\n\nhost[^1]\n\n![[E]]\n\n[^1]: words of the host\n";
+    let d = test_dir::TestDir::new("typst-embed-320");
+    std::fs::write(d.join("E.md"), "embedded[^1]\n\n[^1]: words of E\n").unwrap();
+    std::fs::write(d.join("Host.md"), host).unwrap();
+    let vault = crate::vault::Vault::open(&d).unwrap();
+    let expanded = crate::markdown::export_embeds::expand(&vault, std::path::Path::new("Host.md"), host);
+    let flat = crate::markdown::export_prep::prepare_for_export(&expanded);
+    let o = typst(&flat, &template::THESIS, None);
+    let b = body(&o);
+    assert!(b.contains("host#footnote[words of the host]") && b.contains("embedded#footnote[words of E]"), "{b}");
+}

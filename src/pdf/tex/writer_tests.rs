@@ -1480,3 +1480,13 @@ fn edit_318_a_footnote_inside_a_footnote_is_in_parentheses_once_and_a_circle_is_
     assert!(b.contains("\\footnote{inner words (x end)}"), "{b}");
     assert_eq!(b.matches("\\footnote{").count(), 2, "{b}");
 }
+
+// spec: EDIT-320
+#[test]
+fn edit_320_a_footnote_of_an_embedded_note_has_its_own_text_in_latex_also_with_the_same_label() {
+    let host = "host[^1]\n\n![[E]]\n\n[^1]: words of the host\n";
+    let tex = doc_with(host, "pub", &ExportOptions::for_note(), &[("author", "Ada")], &[("E.md", &b"embedded[^1]\n\n[^1]: words of E\n"[..])]).unwrap_or_else(|e| panic!("{e}")).tex;
+    let b = body_of(&tex);
+    assert!(b.contains("host\\footnote{words of the host}") && b.contains("embedded\\footnote{words of E}"), "{b}");
+    assert_eq!(b.matches("\\footnote{").count(), 2, "{b}");
+}

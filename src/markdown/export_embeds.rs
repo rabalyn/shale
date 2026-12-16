@@ -126,7 +126,9 @@ fn expand_embeds<'a>(vault: &Vault, rel: &Path, text: &'a str, prep: Prep) -> Co
     }
     let mut open = vec![rel.to_path_buf()];
     // a carousel is written out first, so a slide that is a note is an embed on a line of its own (PDF-047)
-    let out = expand_in(vault, &crate::carousel::flatten(text), &mut open, prep);
+    // (the number of the embed that is written next: the labels of the footnotes of each embedded note are its own, EDIT-320)
+    let mut count = 0;
+    let out = expand_in(vault, &crate::carousel::flatten(text), &mut open, &mut count, prep);
     if out == text {
         Cow::Borrowed(text)
     } else {
@@ -135,7 +137,7 @@ fn expand_embeds<'a>(vault: &Vault, rel: &Path, text: &'a str, prep: Prep) -> Co
 }
 
 /// `text` as the note at the end of `open` (the notes being written out, the host first) holds it.
-fn expand_in(vault: &Vault, text: &str, open: &mut Vec<PathBuf>, prep: Prep) -> String {
+fn expand_in(vault: &Vault, text: &str, open: &mut Vec<PathBuf>, count: &mut usize, prep: Prep) -> String {
     let fenced = super::fenced_code_lines(text);
     let lines = lines_with_offsets(text);
     let mut out: Vec<String> = Vec::with_capacity(lines.len());
@@ -143,7 +145,7 @@ fn expand_in(vault: &Vault, text: &str, open: &mut Vec<PathBuf>, prep: Prep) -> 
         let trimmed = line.trim();
         let links = if fenced.get(n).copied().unwrap_or(false) || !trimmed.starts_with("![") { Vec::new() } else { find_links(line) };
         match links.as_slice() {
-            [l] if l.embed && trimmed.len() == l.range.len() => match written(vault, l, open, prep) {
+            [l] if l.embed && trimmed.len() == l.range.len() => match written(vault, l, open, count, prep) {
                 // blank lines around it: it is a block of its own, as the reading view draws it
                 Some(inner) => out.push(format!("\n{inner}\n")),
                 None => out.push(line.to_string()),
@@ -155,7 +157,7 @@ fn expand_in(vault: &Vault, text: &str, open: &mut Vec<PathBuf>, prep: Prep) -> 
 }
 
 /// The text the embed `l` is written as; none when it is no note (a picture, a sound, a PDF, a drawing: it stays).
-fn written(vault: &Vault, l: &super::LinkSpan, open: &mut Vec<PathBuf>, prep: Prep) -> Option<String> {
+fn written(vault: &Vault, l: &super::LinkSpan, open: &mut Vec<PathBuf>, count: &mut usize, prep: Prep) -> Option<String> {
     let host = open.last()?.clone();
     // a text file: a fenced code block (PDF-046)
     if let Some(code) = crate::text_view::export::written(vault, &host, l) {
@@ -186,8 +188,11 @@ fn written(vault: &Vault, l: &super::LinkSpan, open: &mut Vec<PathBuf>, prep: Pr
         let what = if part.is_some_and(|p| p.trim_start().starts_with('^')) { "block" } else { "heading" };
         return Some(format!("*No {what} “{}” in “{}”*", part.unwrap_or_default().trim(), l.target.trim()));
     };
+    // its footnotes are its own: their labels are renamed, and a section brings the definitions it uses (EDIT-320)
+    *count += 1;
+    let shown = super::footnote_embed::for_embed(&text, &shown, part.is_some_and(|p| !p.trim().is_empty()), *count);
     open.push(rel);
-    let inner = expand_in(vault, &crate::carousel::flatten(&shown), open, prep);
+    let inner = expand_in(vault, &crate::carousel::flatten(&shown), open, count, prep);
     open.pop();
     Some(inner)
 }

@@ -365,3 +365,17 @@ fn docx_028_a_block_with_its_own_alignment_inside_a_wrapper_gives_the_outer_alig
     assert_eq!(seen, vec![Some("center".into()), Some("right".into()), Some("center".into()), None, None], "{seen:?}");
     assert_eq!(m.warned("Some layout"), 1, "{:?}", m.warnings);
 }
+
+// spec: EDIT-320
+#[test]
+fn edit_320_the_word_text_has_the_footnotes_of_an_embedded_note_under_labels_of_their_own() {
+    let host = "host[^1]\n\n![[E]]\n\n[^1]: words of the host\n";
+    let dir = test_dir::TestDir::new("docx-embed-320");
+    std::fs::write(dir.join("E.md"), "embedded[^1] and [^1] again[^2]\n\n[^1]: words of E[^2]\n\n[^2]: inner of E\n").unwrap();
+    std::fs::write(dir.join("N.md"), host).unwrap();
+    let vault = Vault::open(&dir).unwrap();
+    let job = Job::new(std::path::PathBuf::from("pandoc"), &vault, Path::new("N.md"), host, None, false, true);
+    assert!(job.text.contains("host[^1]") && job.text.contains("\n[^1]: words of the host"), "{}", job.text);
+    assert!(job.text.contains("[^shale-embed-1-1]: words of E (inner of E)"), "the inner footnote is written into it with the new labels: {}", job.text);
+    assert!(!job.warnings.iter().any(|w| w.contains("shale-embed")), "{:?}", job.warnings);
+}
