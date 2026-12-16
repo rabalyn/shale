@@ -10,12 +10,13 @@
 
 use super::colors::{faded, resolve, Look, Resolved};
 use super::fill::{fill_shapes, FillSpec, FILL_WORK_PER_PAGE, FILL_WORK_PER_PATH};
+use super::heads::{self, Flat};
 use super::index::{rect_of, PageIndex};
 use super::path::{corners, flatten, Part, Spin};
 use super::pictures::{picture_shapes, PictureEnv, PictureState};
 use super::stroke::{dash_pattern, dashed_box, stroke_part, StrokeSpec, MAX_DASHES_PER_PAGE, MIN_WIDTH_PX};
 use super::text::{text_shapes, TextEnv};
-use crate::diagram_canvas::{paint_head, View};
+use crate::diagram_canvas::View;
 use eframe::egui::{Painter, Pos2, Rect, Shape, Stroke, Vec2};
 use shale_source_protocol as proto;
 use std::collections::HashSet;
@@ -102,29 +103,6 @@ fn gradient_box(bounds: Rect, parts: &[Part]) -> Rect {
     Rect::from_min_max(Pos2::new(x0, y0), Pos2::new(x1, y1))
 }
 
-/// The point on the line a little way back from `tip`, so that a head points where the line goes and not where its last tiny piece does.
-fn lead_in(tip: Pos2, others: impl Iterator<Item = Pos2>) -> Pos2 {
-    let mut from = tip;
-    for p in others.take(64) {
-        from = p;
-        if (p - tip).length() >= 2.0 {
-            break;
-        }
-    }
-    from
-}
-
-/// The name `paint_head` knows for a head: an unknown word is an `arrow`.
-fn head_name(h: &proto::Head) -> &str {
-    match h {
-        proto::Head::Other(_) => "arrow",
-        known => known.as_str(),
-    }
-}
-
-/// A stroked path of an edge: its parts, how it is stroked and its width in page units.
-type Stroked = (Vec<Part>, StrokeSpec, f32);
-
 struct Ctx<'a> {
     painter: &'a Painter,
     pv: &'a PageView<'a>,
@@ -159,44 +137,32 @@ impl Ctx<'_> {
 
     fn paths(&mut self, item: &proto::DisplayItem, bounds: Rect, spin: Spin, out: &mut Vec<Shape>) {
         let (view, look) = (self.pv.view, self.pv.look);
-        let mut stroked: Vec<Stroked> = Vec::new();
-        for path in &item.paths {
-            let parts = flatten(&path.cmds, view.zoom, self.pv.index.detail());
+        let flats: Vec<Flat> = item
+            .paths
+            .iter()
+            .map(|p| Flat { parts: flatten(&p.cmds, view.zoom, self.pv.index.detail()), spec: p.stroke.as_ref().and_then(|s| stroke_spec(s, look, item.opacity, view.zoom)), width: p.stroke.as_ref().map_or(0.0, |s| s.width as f32) })
+            .collect();
+        let plan = item.edge.as_ref().map(|e| heads::plan(e, &flats));
+        for (n, (path, flat)) in item.paths.iter().zip(&flats).enumerate() {
             if let Some(fill) = &path.fill {
                 let paint = resolve(fill, look, item.opacity, false);
-                let gbox = if matches!(paint, Resolved::Solid(_)) { bounds } else { gradient_box(bounds, &parts) };
-                fill_shapes(&FillSpec { parts: &parts, paint: &paint, gbox, spin, view, seam: path.stroke.is_none() }, &mut self.fill, out);
+                let gbox = if matches!(paint, Resolved::Solid(_)) { bounds } else { gradient_box(bounds, &flat.parts) };
+                fill_shapes(&FillSpec { parts: &flat.parts, paint: &paint, gbox, spin, view, seam: path.stroke.is_none() }, &mut self.fill, out);
             }
-            let spec = path.stroke.as_ref().and_then(|s| stroke_spec(s, look, item.opacity, view.zoom));
-            let Some(spec) = spec else { continue };
-            for part in &parts {
-                let pts: Vec<Pos2> = part.pts.iter().map(|p| view.to_screen(spin.apply(*p))).collect();
-                stroke_part(&pts, part.closed, &spec, &mut self.dashes, out);
-            }
-            if item.edge.is_some() {
-                stroked.push((parts, spec, path.stroke.as_ref().map_or(0.0, |s| s.width as f32)));
-            }
-        }
-        if let Some(edge) = &item.edge {
-            self.heads(edge, &stroked, spin, out);
-        }
-    }
-
-    fn heads(&self, edge: &proto::EdgeEnds, stroked: &[Stroked], spin: Spin, out: &mut Vec<Shape>) {
-        let world = |p: Pos2| spin.apply(p);
-        let usable = |parts: &[Part]| parts.iter().any(|p| p.pts.len() >= 2);
-        if let (Some(h), Some((parts, spec, w))) = (&edge.start_head, stroked.iter().find(|s| usable(&s.0))) {
-            if let Some(part) = parts.iter().find(|p| p.pts.len() >= 2) {
-                let tip = part.pts[0];
-                paint_head(head_name(h), world(tip), world(lead_in(tip, part.pts[1..].iter().copied())), *w, spec.stroke(), &self.pv.view, out);
+            let Some(spec) = &flat.spec else { continue };
+            for (k, part) in flat.parts.iter().enumerate() {
+                let (cs, ce) = plan.as_ref().map_or((0.0, 0.0), |p| p.cuts(n, k));
+                let trimmed = (cs > 0.0 || ce > 0.0).then(|| heads::trim(&part.pts, cs, ce));
+                let (pts, closed) = match &trimmed {
+                    Some(t) => (t.as_slice(), false),
+                    None => (part.pts.as_slice(), part.closed),
+                };
+                let screen: Vec<Pos2> = pts.iter().map(|p| view.to_screen(spin.apply(*p))).collect();
+                stroke_part(&screen, closed, spec, &mut self.dashes, out);
             }
         }
-        if let (Some(h), Some((parts, spec, w))) = (&edge.end_head, stroked.iter().rev().find(|s| usable(&s.0))) {
-            if let Some(part) = parts.iter().rev().find(|p| p.pts.len() >= 2) {
-                let n = part.pts.len();
-                let tip = part.pts[n - 1];
-                paint_head(head_name(h), world(tip), world(lead_in(tip, part.pts[..n - 1].iter().rev().copied())), *w, spec.stroke(), &self.pv.view, out);
-            }
+        if let Some(plan) = plan {
+            plan.paint(&flats, spin, &view, out);
         }
     }
 }

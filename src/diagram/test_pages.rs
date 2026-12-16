@@ -9,6 +9,18 @@ use shale_source_protocol as proto;
 use shale_source_protocol::validate::Validate;
 use std::collections::HashSet;
 
+impl Look {
+    /// The dark screen: light text and lines, a card a little lighter than the dark ground.
+    pub fn dark() -> Look {
+        Look { text: Color32::from_rgb(218, 218, 218), line: Color32::from_rgb(218, 218, 218), surface: Color32::from_rgb(38, 38, 38), page: crate::diagram_canvas::canvas_background(true) }
+    }
+
+    /// The light screen: dark text and lines on white.
+    pub fn light() -> Look {
+        Look { text: Color32::from_rgb(30, 30, 30), line: Color32::from_rgb(30, 30, 30), surface: Color32::WHITE, page: crate::diagram_canvas::canvas_background(false) }
+    }
+}
+
 pub fn rgb(r: u8, g: u8, b: u8) -> proto::Paint {
     proto::Paint::Solid(proto::Color::rgb(r, g, b))
 }

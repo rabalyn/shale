@@ -193,3 +193,35 @@ fn ext_371_an_opaque_fill_with_no_stroke_gets_a_seam_line_of_its_colour() {
     assert_eq!(out.len(), 2, "the mesh and the seam");
     assert_eq!(super::test_pages::line_color(&out[1]), Some(Color32::RED));
 }
+
+// spec: EXT-371
+#[test]
+fn ext_371_a_thinned_band_does_not_push_a_nearly_flat_edge_past_its_ends() {
+    // the top edge runs 1000 wide and only 20 high; the left side has a point at every unit, so the bands are thinned to a few
+    let mut pts: Vec<(f32, f32)> = vec![(0.0, 0.0), (1000.0, 20.0), (1000.0, 100.0), (0.0, 100.0)];
+    pts.extend((1..100).rev().map(|k| (0.0, k as f32)));
+    let shape = part(&pts);
+    let mut none_left = 0usize;
+    let shapes = fill(std::slice::from_ref(&shape), Resolved::Solid(Color32::RED), Rect::NOTHING, &mut none_left);
+    let Some(Shape::Mesh(m)) = shapes.first() else { panic!("a mesh") };
+    for v in &m.vertices {
+        assert!(v.pos.x >= -0.01 && v.pos.x <= 1000.01 && v.pos.y >= -0.01 && v.pos.y <= 100.01, "{:?} is outside the path", v.pos);
+    }
+}
+
+// spec: EXT-371
+#[test]
+fn ext_371_cutting_bands_at_crossings_is_paid_from_the_budget_and_stops_when_it_is_used_up() {
+    let triangles = |s: &[Shape]| match s.first() {
+        Some(Shape::Mesh(m)) => m.triangles().count(),
+        _ => 0,
+    };
+    let run = |mut budget: usize| (triangles(&fill(&[star()], Resolved::Solid(Color32::RED), Rect::NOTHING, &mut budget)), budget);
+    let (full, left) = run(1_000_000);
+    let used = 1_000_000 - left;
+    assert!(used > 0 && used < 1_000, "the star costs a few hundred units of work at most: {used}");
+    let counts: Vec<usize> = (0..=used).map(|b| run(b).0).collect();
+    assert!(counts.iter().all(|c| *c > 0), "nothing is dropped, whatever is left to spend");
+    assert!(counts[0] < full, "with no budget the bands stay uncut: {} against {full}", counts[0]);
+    assert_eq!(counts[used], full, "what the work costs is enough to cut them");
+}

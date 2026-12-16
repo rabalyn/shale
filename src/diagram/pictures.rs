@@ -123,7 +123,7 @@ fn clip(address: &str) -> String {
 }
 
 /// The first thing the SVG text refers to that is not inside it: the value of an `href` (also `xlink:href`) or a `url(...)` that is not local, or `@import`.
-pub fn external_reference(text: &str) -> Option<String> {
+pub(super) fn external_reference(text: &str) -> Option<String> {
     let lower = text.to_ascii_lowercase();
     let mut from = 0;
     while let Some(i) = lower[from..].find("href") {

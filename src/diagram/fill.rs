@@ -10,7 +10,7 @@
 //!   so a gradient turns with the item. A linear gradient is affine, so the colours at the four corners of a trapezoid are exact inside it. A radial
 //!   gradient is approximated: its bands also break at every eighth of the box and each trapezoid is cut into [`RADIAL_GRID`] columns, so the colour is
 //!   linear between points of an 8 by 8 grid over the box.
-//! * **The cap.** The work of a fill is its edges times its bands. One path may use [`FILL_WORK_PER_PATH`] of it and one page [`FILL_WORK_PER_PAGE`] (the
+//! * **The cap.** The work of a fill is its edges times its bands, and the cutting of bands at crossings (pairs checked, edges of each sub-band) is paid from the same budget; when it is used up the bands are emitted uncut. One path may use [`FILL_WORK_PER_PATH`] of it and one page [`FILL_WORK_PER_PAGE`] (the
 //!   caller keeps the budget of the page); past it the bands are fewer (every n-th distinct y, never fewer than [`MIN_BANDS`]), so the shape is
 //!   coarser and a thin detail may be cut, but nothing is dropped and the work stays bounded.
 //! * **The seam.** egui does not smooth the edge of a mesh, so a fill of an opaque colour with no stroke gets a line of one pixel in the colour of the
@@ -101,11 +101,12 @@ fn edges_of(parts: &[Part]) -> Vec<Edge> {
     out
 }
 
-/// The x of the edge at `y`; the exact end point at an end, so that bands next to each other share their vertices.
+/// The x of the edge at `y`; the exact end point at an end, so that bands next to each other share their vertices, and the end point beyond it (a
+/// thinned band can be taller than an edge, which must not be extended past its ends).
 fn x_at(e: &Edge, y: f32) -> f32 {
-    if y == e.y0 {
+    if y <= e.y0 {
         e.x0
-    } else if y == e.y1 {
+    } else if y >= e.y1 {
         e.x1
     } else {
         e.x0 + (e.x1 - e.x0) * ((y - e.y0) / (e.y1 - e.y0))
@@ -209,15 +210,28 @@ fn emit(edges: &[Edge], active: &[usize], ys: (f32, f32), spec: &FillSpec, mesh:
     }
 }
 
-fn band(edges: &[Edge], spec: &FillSpec, (y0, y1): (f32, f32), active: &mut Vec<usize>, mesh: &mut Mesh) {
+/// One band; `cut_left` is the work left for cutting bands at crossings (the pairs checked, and the edges of each sub-band), which is taken from.
+fn band(edges: &[Edge], spec: &FillSpec, (y0, y1): (f32, f32), active: &mut Vec<usize>, cut_left: &mut usize, mesh: &mut Mesh) {
     let mid = y0 + (y1 - y0) / 2.0;
     active.clear();
     active.extend(edges.iter().enumerate().filter(|(_, e)| (e.y0..e.y1).contains(&mid)).map(|(i, _)| i));
     if active.len() < 2 {
         return;
     }
+    let pairs = active.len() * active.len();
+    let checked = active.len() <= PAIR_LIMIT && pairs <= *cut_left;
+    if checked {
+        *cut_left -= pairs;
+    }
+    let splits = if checked { crossings(edges, active, y0, y1) } else { Vec::new() };
+    if !splits.is_empty() && active.len() * (splits.len() + 1) > *cut_left {
+        // the work of cutting is used up: the band is emitted uncut, nothing is dropped
+        emit(edges, active, (y0, y1), spec, mesh);
+        return;
+    }
+    *cut_left = cut_left.saturating_sub(active.len() * splits.len());
     let mut from = y0;
-    for to in crossings(edges, active, y0, y1).into_iter().chain(std::iter::once(y1)) {
+    for to in splits.into_iter().chain(std::iter::once(y1)) {
         emit(edges, active, (from, to), spec, mesh);
         from = to;
     }
@@ -243,16 +257,20 @@ pub fn fill_shapes(spec: &FillSpec, budget: &mut usize, out: &mut Vec<Shape>) {
     if edges.is_empty() {
         return;
     }
-    let ys = band_ys(&edges, spec, (*budget).min(FILL_WORK_PER_PATH));
+    let allowed = (*budget).min(FILL_WORK_PER_PATH);
+    let ys = band_ys(&edges, spec, allowed);
     if ys.len() < 2 {
         return;
     }
-    *budget = budget.saturating_sub(edges.len().saturating_mul(ys.len() - 1));
+    let scan = edges.len().saturating_mul(ys.len() - 1);
+    let mut cut_left = allowed.saturating_sub(scan);
+    let cut_start = cut_left;
     let mut mesh = Mesh::default();
     let mut active = Vec::new();
     for w in ys.windows(2) {
-        band(&edges, spec, (w[0], w[1]), &mut active, &mut mesh);
+        band(&edges, spec, (w[0], w[1]), &mut active, &mut cut_left, &mut mesh);
     }
+    *budget = budget.saturating_sub(scan).saturating_sub(cut_start - cut_left);
     if mesh.indices.is_empty() || !mesh.vertices.iter().all(|v| v.pos.x.is_finite() && v.pos.y.is_finite()) {
         return;
     }

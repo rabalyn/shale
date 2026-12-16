@@ -33,6 +33,28 @@ pub fn stroke_shapes(points: Vec<Pos2>, stroke: Stroke, style: &str, out: &mut V
     }
 }
 
+/// The size of a head on a line that is `len` long (world units) and `stroke_width` wide: 45% of the length, at most 14 plus 3 widths. `paint_head`
+/// sizes every head with it, and so does `head_cut`.
+pub fn head_size(len: f32, stroke_width: f32) -> f32 {
+    (len * 0.45).min(14.0 + stroke_width * 3.0)
+}
+
+/// The radius of a round head of `size`.
+fn circle_radius(size: f32, stroke_width: f32) -> f32 {
+    (size * 0.3).max(stroke_width * 1.5)
+}
+
+/// How far back along the line a head of that name reaches when the line is `len` long: the length of a hollow head (`triangle_outline`,
+/// `diamond_outline`, `circle_outline`), which the line is cut back by so that it does not show through; 0 for any other head.
+pub fn head_cut(kind: &str, len: f32, stroke_width: f32) -> f32 {
+    let size = head_size(len, stroke_width);
+    match kind {
+        "triangle_outline" | "diamond_outline" => size,
+        "circle_outline" => 2.0 * circle_radius(size, stroke_width),
+        _ => 0.0,
+    }
+}
+
 /// Paint a line ending at `tip` of a line that comes from `from` (world coordinates). The names:
 /// arrow, triangle, triangle_outline, bar, dot, circle, circle_outline, diamond, diamond_outline.
 pub fn paint_head(kind: &str, tip: Pos2, from: Pos2, stroke_width: f32, stroke: Stroke, view: &View, out: &mut Vec<Shape>) {
@@ -43,7 +65,7 @@ pub fn paint_head(kind: &str, tip: Pos2, from: Pos2, stroke_width: f32, stroke: 
     }
     let dir = d / len;
     let perp = Vec2::new(-dir.y, dir.x);
-    let size = (len * 0.45).min(14.0 + stroke_width * 3.0);
+    let size = head_size(len, stroke_width);
     let s = |p: Pos2| view.to_screen(p);
     let fill = stroke.color;
     match kind {
@@ -60,7 +82,7 @@ pub fn paint_head(kind: &str, tip: Pos2, from: Pos2, stroke_width: f32, stroke: 
             out.push(Shape::line_segment([s(tip + perp * size * 0.5), s(tip - perp * size * 0.5)], stroke));
         }
         "dot" | "circle" | "circle_outline" => {
-            let r = (size * 0.3).max(stroke_width * 1.5);
+            let r = circle_radius(size, stroke_width);
             let c = s(tip - dir * r);
             if kind == "circle_outline" {
                 out.push(Shape::circle_stroke(c, r * view.zoom, stroke));

@@ -1,6 +1,6 @@
 //! The colours of a display list (EXT-347, EXT-369): `#rrggbb` and `#rrggbbaa` stay as the file says, in dark mode too, and the
 //! three theme roles `text`, `line` and `surface` are what the [`Look`] of the caller says. The painter reads no global: the
-//! screen passes [`Look::from_palette`] (or [`Look::dark`] and [`Look::light`]), a print or an export passes [`Look::paper`].
+//! screen passes [`Look::from_palette`], a print or an export passes [`Look::paper`].
 
 use crate::theme::Palette;
 use eframe::egui::{Color32, Pos2, Rect};
@@ -20,16 +20,6 @@ pub struct Look {
 }
 
 impl Look {
-    /// The dark screen: light text and lines, a card a little lighter than the dark ground.
-    pub fn dark() -> Look {
-        Look { text: Color32::from_rgb(218, 218, 218), line: Color32::from_rgb(218, 218, 218), surface: Color32::from_rgb(38, 38, 38), page: crate::diagram_canvas::canvas_background(true) }
-    }
-
-    /// The light screen: dark text and lines on white.
-    pub fn light() -> Look {
-        Look { text: Color32::from_rgb(30, 30, 30), line: Color32::from_rgb(30, 30, 30), surface: Color32::WHITE, page: crate::diagram_canvas::canvas_background(false) }
-    }
-
     /// Print and export: black text and lines on white, whatever the theme of the window.
     pub fn paper() -> Look {
         Look { text: Color32::BLACK, line: Color32::BLACK, surface: Color32::WHITE, page: Color32::WHITE }

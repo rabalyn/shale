@@ -294,3 +294,81 @@ fn ext_368_a_polygon_that_is_not_convex_is_painted_as_a_mesh_by_the_page() {
     assert!(!super::test_pages::covers(&shapes[1..], Pos2::new(90.0, 30.0)), "the notch of the L is not covered");
     assert!(super::test_pages::covers(&shapes[1..], Pos2::new(30.0, 90.0)));
 }
+
+fn edge_on(cmds: Vec<proto::PathCmd>, b: [f64; 4], start: Option<proto::Head>, end: Option<proto::Head>) -> proto::DisplayItem {
+    let mut e = proto::DisplayItem::new("e", "l1", proto::ItemKind::Edge, b);
+    e.paths = vec![path(cmds, None, Some(line_stroke(2.0, rgb(1, 2, 3))))];
+    e.edge = Some(proto::EdgeEnds { from: None, to: None, waypoints: vec![], start_head: start, end_head: end });
+    e
+}
+
+/// The x range of the open lines of width 2 (the line of the edge, not a closed head).
+fn line_span(shapes: &[Shape]) -> Option<(f32, f32)> {
+    let pts: Vec<Pos2> = shapes.iter().filter_map(|s| if let Shape::Path(p) = s { (!p.closed && p.stroke.width == 2.0).then(|| p.points.clone()) } else { None }).flatten().collect();
+    (!pts.is_empty()).then(|| (pts.iter().map(|p| p.x).fold(f32::MAX, f32::min), pts.iter().map(|p| p.x).fold(f32::MIN, f32::max)))
+}
+
+fn straight(len: f64, start: Option<proto::Head>, end: Option<proto::Head>) -> Vec<Shape> {
+    shapes_of(&page(vec![edge_on(vec![proto::PathCmd::Move(10.0, 100.0), proto::PathCmd::Line(10.0 + len, 100.0)], [10.0, 100.0, len, 0.0], start, end)]))
+}
+
+// spec: EXT-372
+#[test]
+fn ext_372_a_curved_edge_gets_a_head_as_big_as_a_straight_one_of_its_length() {
+    let base_width = |shapes: &[Shape]| {
+        let tip = points(&shapes[shapes.len() - 1..]);
+        (tip[1] - tip[2]).length()
+    };
+    let curve = vec![proto::PathCmd::Move(10.0, 100.0), proto::PathCmd::Cubic(20.0, 120.0, 30.0, 80.0, 40.0, 100.0)];
+    let curved = shapes_of(&page(vec![edge_on(curve, [10.0, 80.0, 30.0, 40.0], None, Some(proto::Head::Triangle))]));
+    let flat = straight(30.0, None, Some(proto::Head::Triangle));
+    let (a, b) = (base_width(&curved), base_width(&flat));
+    assert!(b > 10.0, "the straight head is 45% of 30: {b}");
+    assert!((a - b).abs() < 0.15 * b, "{a} against {b}");
+}
+
+// spec: EXT-372
+#[test]
+fn ext_372_a_hollow_head_cuts_the_line_back_at_each_end_and_a_filled_head_does_not() {
+    let hollow = proto::Head::TriangleOutline;
+    let span = |s: Option<proto::Head>, e: Option<proto::Head>| line_span(&straight(200.0, s, e)).expect("a line");
+    assert_eq!(span(None, Some(proto::Head::Triangle)), (10.0, 210.0), "a filled head leaves the line alone");
+    assert_eq!(span(None, None), (10.0, 210.0));
+    let (lo, hi) = span(None, Some(hollow.clone()));
+    assert!(lo == 10.0 && (hi - 190.0).abs() < 0.01, "the end is cut by the size 20: {lo} {hi}");
+    let (lo, hi) = span(Some(hollow.clone()), None);
+    assert!((lo - 30.0).abs() < 0.01 && hi == 210.0, "{lo} {hi}");
+    let (lo, hi) = span(Some(hollow.clone()), Some(proto::Head::DiamondOutline));
+    assert!((lo - 30.0).abs() < 0.01 && (hi - 190.0).abs() < 0.01);
+    let (_, hi) = span(None, Some(proto::Head::CircleOutline));
+    assert!((hi - 198.0).abs() < 0.01, "a circle of radius 6 is 12 long: {hi}");
+    // the head itself is still at the tip of the whole line
+    let tri = straight(200.0, None, Some(hollow));
+    let head = points(&tri[tri.len() - 1..]);
+    assert!((head[0].x - 210.0).abs() < 0.01);
+}
+
+// spec: EXT-372
+#[test]
+fn ext_372_a_line_shorter_than_its_hollow_heads_is_cut_to_nothing_and_never_turned_round() {
+    let both = |len: f64| straight(len, Some(proto::Head::CircleOutline), Some(proto::Head::CircleOutline));
+    assert!(line_span(&both(3.0)).is_none(), "nothing is left of a line of 3 between two circles");
+    for len in [0.5, 1.0, 5.0, 12.0, 24.0, 100.0] {
+        if let Some((lo, hi)) = line_span(&both(len)) {
+            assert!(lo <= hi && lo >= 10.0 && hi <= 10.0 + len as f32, "{len}: {lo} {hi}");
+        }
+    }
+    let (lo, hi) = line_span(&both(100.0)).expect("a long line keeps its middle");
+    assert!(lo > 10.0 && hi < 110.0);
+}
+
+// spec: EXT-372
+#[test]
+fn ext_372_trimming_a_line_follows_the_corners() {
+    use super::heads::trim;
+    let l = [Pos2::new(0.0, 0.0), Pos2::new(10.0, 0.0), Pos2::new(10.0, 10.0)];
+    assert_eq!(trim(&l, 0.0, 0.0), l.to_vec());
+    assert_eq!(trim(&l, 5.0, 5.0), vec![Pos2::new(5.0, 0.0), Pos2::new(10.0, 0.0), Pos2::new(10.0, 5.0)]);
+    assert_eq!(trim(&l, 12.0, 0.0), vec![Pos2::new(10.0, 2.0), Pos2::new(10.0, 10.0)]);
+    assert!(trim(&l, 10.0, 10.0).is_empty() && trim(&l, 15.0, 15.0).is_empty());
+}

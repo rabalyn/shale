@@ -6,15 +6,16 @@
 //! The entry points: [`PageIndex::new`] (once per page: the boxes of the items for culling and hit tests, the page bounds, the
 //! curve detail), [`page_shapes`] and [`paint_page`] (the shapes of the visible items in paint order), [`hit_test`] (the topmost
 //! item under a point, with its link and tooltip), [`fit_page`] (the view that shows the page), [`decode_picture`] (the bytes of a
-//! picture file to an image for a texture) and the colour sets [`Look::dark`], [`Look::light`], [`Look::paper`] and
-//! [`Look::from_palette`].
+//! picture file to an image for a texture) and the colour sets [`Look::paper`] (print and export) and
+//! [`Look::from_palette`] (the screen).
 //!
 //! The parts: `colors` (roles, opacity, gradients), `path` (commands to polylines, rotation, the caps), `fill` (the inside of a path
-//! as a mesh), `stroke` (lines, dashes), `text` (a text box as a galley), `pictures` (pictures and their placeholders), `index`
+//! as a mesh), `stroke` (lines, dashes), `heads` (the heads of an edge and the cut of the line behind a hollow one), `text` (a text box as a galley), `pictures` (pictures and their placeholders), `index`
 //! (the boxes), `paint` (the page) and `hit`.
 
 mod colors;
 mod fill;
+mod heads;
 mod hit;
 mod index;
 mod paint;
@@ -38,7 +39,7 @@ mod test_pages;
 #[cfg(test)]
 mod text_tests;
 
-pub use colors::{Look, Resolved};
+pub use colors::Look;
 pub use hit::{hit_test, Hit};
 pub use index::{fit_page, PageIndex};
 pub use paint::{page_shapes, paint_page, PageView};
