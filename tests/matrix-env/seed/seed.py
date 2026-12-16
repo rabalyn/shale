@@ -4,8 +4,10 @@
 
 The people are invented (users.json), the story is the thesis group of a university (English). Users are made with the registration shared secret;
 everything else is done as an application service of the stack (/secrets/appservice.yaml), which is the only way to give a message a date of the
-past: `?ts=` on a send. The dates count back from SHALE_MATRIX_STACK_NOW (default 2026-11-16T08:30:00, UTC), the frozen clock `SHALE_FAKE_NOW`
-of the recordings; rooms, joins and the user accounts themselves carry the real time of the seeding (Synapse allows no other).
+past: `?ts=` on a send and on a state event (a join is sent as one: the join call itself drops the date). The dates count
+back from SHALE_MATRIX_STACK_NOW (default 2026-11-16T08:30:00, UTC), the frozen clock `SHALE_FAKE_NOW` of the recordings; the creation of a room, its first settings, the invitations and the user accounts carry the real time of the seeding (Synapse
+takes no other). So that Anna does not see those rows with a later date above the older messages, somebody else makes every room, its
+members see only what came after their own join (history visibility `joined`), and Anna joins first, with a date of the past.
 Idempotent: a marker in the account data of the first user says it was done; a half-made seed is refused (run `matrix-env.sh reset`).
 """
 import datetime
@@ -103,6 +105,7 @@ class Stack:
 
     def room(self, who, name, topic, invite, direct=False):
         body = {"preset": "trusted_private_chat" if direct else "private_chat", "invite": [self.uid(i) for i in invite], "is_direct": direct}
+        body["initial_state"] = [{"type": "m.room.history_visibility", "state_key": "", "content": {"history_visibility": "joined"}}]
         if not direct:
             body.update({"name": name, "topic": topic})
         room_id = self.act("POST", "/_matrix/client/v3/createRoom", who, body)["room_id"]
@@ -113,9 +116,13 @@ class Room:
     def __init__(self, stack, room_id):
         self.stack, self.id, self.n = stack, room_id, 0
 
-    def join(self, *people):
-        for who in people:
-            self.stack.act("POST", "/_matrix/client/v3/join/" + urllib.parse.quote(self.id), who, {})
+    def join(self, when, *people):
+        for i, who in enumerate(people):
+            path = "/_matrix/client/v3/rooms/{}/state/m.room.member/{}".format(urllib.parse.quote(self.id), urllib.parse.quote(self.stack.uid(who)))
+            # a join with a content of its own gets no name and no avatar from Synapse
+            profile = self.stack.act("GET", "/_matrix/client/v3/profile/" + urllib.parse.quote(self.stack.uid(who)), who)
+            content = {"membership": "join", **{k: profile[k] for k in ("displayname", "avatar_url") if k in profile}}
+            self.stack.act("PUT", path, who, content, ts=self.stack.ms(*when) + i * 1000)
 
     def send(self, who, kind, content, ts):
         self.n += 1
@@ -149,8 +156,8 @@ class Room:
 
 
 def dm_room(s):
-    room = s.room("anna", None, None, ["tom"], direct=True)
-    room.join("tom")
+    room = s.room("tom", None, None, ["anna"], direct=True)
+    room.join((3, "17:10"), "anna")
     for who in ("anna", "tom"):
         other = "tom" if who == "anna" else "anna"
         s.act("PUT", "/_matrix/client/v3/user/{}/account_data/m.direct".format(urllib.parse.quote(s.uid(who))), who, {s.uid(other): [room.id]})
@@ -167,7 +174,7 @@ def dm_room(s):
 
 def thesis_room(s):
     room = s.room("grace", "Thesis Project", "Weekly work on the mapping lab thesis. Drafts in the shared folder.", ["anna", "tom"])
-    room.join("anna", "tom")
+    room.join((6, "09:40"), "anna", "tom")
     first = room.say("grace", "Welcome, everyone. This is where we keep the thesis work together.", (6, "10:00"))
     room.react("anna", first, "\U0001F44B", (6, "10:03"))
     agenda_text = "Agenda for Tuesday:\n\n1. Chapter 3 rewrite\n2. Figure 4 (**needs a second panel**)\n3. Submission checklist\n\nNotes live in `notes/week-46.md`."
@@ -202,7 +209,7 @@ def thesis_room(s):
 
 def lunch_room(s):
     room = s.room("tom", "Campus Lunch", "Where and when. Vegetarian options welcome.", ["anna", "grace"])
-    room.join("anna", "grace")
+    room.join((2, "11:20"), "anna", "grace")
     room.say("tom", "The new canteen in the east building opens today.", (2, "11:30"))
     room.say("grace", "Is it any good?", (2, "11:34"))
     room.say("tom", "The soup was. Twelve o'clock?", (2, "11:36"))
