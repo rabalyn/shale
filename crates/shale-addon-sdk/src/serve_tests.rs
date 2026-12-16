@@ -260,6 +260,33 @@ fn ext_251_the_threaded_loop_answers_on_threads_routes_answers_back_and_survives
     thread.join().expect("the loop ends");
 }
 
+// spec: EXT-281
+#[test]
+fn ext_281_the_threaded_loop_refuses_a_host_of_another_build_with_a_text_and_answers_at_once() {
+    let (to_service, service_reads) = pipe();
+    let (service_writes, from_service) = pipe();
+    let out = Arc::new(Outbox::new(Box::new(service_writes)));
+    let service = Arc::new(Threads);
+    let (loop_out, loop_service) = (out.clone(), service.clone());
+    let thread = std::thread::spawn(move || threaded::serve(service_reads, &loop_out, &loop_service, &Options::default()));
+    let mut host = Endpoint::new(from_service, to_service);
+    let mut other: Hello = serde_json::from_value(host_hello(&[])).expect("hello");
+    other.build_id = Some("not-this-build".into());
+    let answer = ask(&mut host, 1, methods::HELLO, serde_json::to_value(&other).expect("hello"));
+    if cfg!(debug_assertions) {
+        let e = answer.unwrap_err();
+        assert_eq!(e.code, NO_COMMON_VERSION);
+        assert!(e.message.contains("built from other sources than Shale") && e.message.contains("rebuild"), "{}", e.message);
+        assert!(out.negotiated().is_none(), "a refused hello agrees on nothing");
+    } else {
+        assert!(answer.is_ok(), "a release build checks no id");
+    }
+    assert!(ask(&mut host, 2, methods::HELLO, host_hello(&[])).is_ok(), "an equal id passes (host_hello is built by Hello::new)");
+    assert!(out.negotiated().is_some());
+    drop(host);
+    thread.join().expect("the loop ends");
+}
+
 /// The host's side of the threaded test: a request and its answer; a question of the service on the way is answered.
 fn ask(host: &mut Endpoint<PipeReader, PipeWriter>, id: i64, method: &str, params: Value) -> Result<Value, shale_source_protocol::framing::RpcError> {
     host.send(&Message::request(id, method, params)).expect("send");

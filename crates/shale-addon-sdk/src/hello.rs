@@ -1,6 +1,10 @@
 //! The add-on's `ssp/hello` (EXT-004), built the same way by every add-on.
 
-use shale_source_protocol::{feature, ExtensionInfo, Hello, ProtocolVersion};
+use crate::error::{internal, invalid};
+use serde_json::Value;
+use shale_source_protocol::framing::{RpcError, NO_COMMON_VERSION};
+use shale_source_protocol::validate::Validate;
+use shale_source_protocol::{check_build_id, feature, negotiate, ExtensionInfo, Hello, Negotiated, ProtocolVersion};
 
 /// Protocol 1.0 and 1.1: what an add-on of the first minors lists.
 pub const V1_1: [ProtocolVersion; 2] = [ProtocolVersion::CURRENT, ProtocolVersion::new(1, 1)];
@@ -14,6 +18,18 @@ pub fn hello(id: &str, version: &str, manifest_hash: &str, protocol: &[ProtocolV
     let mut h = Hello::new(protocol.to_vec(), features);
     h.extension = Some(ExtensionInfo { id: id.to_string(), version: version.to_string(), manifest_hash: manifest_hash.to_string() });
     h
+}
+
+/// The host's `ssp/hello`, for both request loops (EXT-281): the params are parsed and validated (sizes), the build id is checked (a development build
+/// only, EXT-281), and ours is negotiated with the host's (EXT-004). Returns what was agreed and our own hello as the answer; a refusal is an error
+/// (`INVALID_PARAMS`, or `NO_COMMON_VERSION` with a text) and the caller keeps what it had agreed before.
+pub(crate) fn answer_host_hello(ours: Hello, params: Value) -> Result<(Negotiated, Value), RpcError> {
+    let theirs: Hello = serde_json::from_value(params).map_err(invalid)?;
+    theirs.validate().map_err(invalid)?;
+    check_build_id(&ours, &theirs, cfg!(debug_assertions)).map_err(|e| RpcError::new(NO_COMMON_VERSION, e.to_string()))?;
+    let negotiated = negotiate(&ours, &theirs).map_err(|e| RpcError::new(NO_COMMON_VERSION, e.to_string()))?;
+    let answer = serde_json::to_value(ours).map_err(internal)?;
+    Ok((negotiated, answer))
 }
 
 /// Every feature name this version of the protocol crate defines, for the checks of the conformance kit and for a host that offers all of them.
