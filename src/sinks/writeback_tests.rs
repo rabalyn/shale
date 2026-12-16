@@ -258,7 +258,7 @@ fn data_032_a_state_that_a_sync_replaced_while_the_push_ran_is_kept_as_a_copy_an
     std::fs::write(&path, r#"{"pages": {"A": {"version": "2"}}}"#).unwrap();
     std::fs::write(out.join(STATE_NAME), r#"{"pages": {"A": {"version": "3"}}}"#).unwrap();
     // the break: in `write_state` skip the `write_conflict_copy` call (the other version is overwritten and kept nowhere)
-    let taken = take_given(&vault, &out, Some(&given));
+    let taken = take_given(&vault, &out, Some(given.as_slice()));
     assert!(taken.state, "{taken:?}");
     assert_eq!(std::fs::read_to_string(&path).unwrap(), r#"{"pages": {"A": {"version": "3"}}}"#, "the state of this run");
     assert_eq!(state_copies(&vault), [r#"{"pages": {"A": {"version": "2"}}}"#.to_string()], "the other version is kept");
@@ -266,7 +266,7 @@ fn data_032_a_state_that_a_sync_replaced_while_the_push_ran_is_kept_as_a_copy_an
     // not changed: no copy, no line
     let given = std::fs::read(&path).unwrap();
     std::fs::write(out.join(STATE_NAME), r#"{"pages": {"A": {"version": "4"}}}"#).unwrap();
-    let taken = take_given(&vault, &out, Some(&given));
+    let taken = take_given(&vault, &out, Some(given.as_slice()));
     assert!(taken.state && taken.lines.is_empty(), "{taken:?}");
     assert_eq!(state_copies(&vault).len(), 1, "no new copy");
     // a file that was not there when the run began and is there now is another version too
@@ -281,7 +281,7 @@ fn data_032_a_state_that_a_sync_replaced_while_the_push_ran_is_kept_as_a_copy_an
     // deleted while the push ran: nothing of anyone's is there, the state is written without a copy
     let (_d3, vault3, out3) = setup("sinks-wb-gone");
     std::fs::write(out3.join(STATE_NAME), r#"{"pages": {"C": {}}}"#).unwrap();
-    let taken = take_given(&vault3, &out3, Some(br#"{"pages": {}}"#));
+    let taken = take_given(&vault3, &out3, Some(&br#"{"pages": {}}"#[..]));
     assert!(taken.state && taken.lines.is_empty(), "{taken:?}");
     assert!(state_copies(&vault3).is_empty());
 }
@@ -302,7 +302,7 @@ fn data_032_a_state_saved_between_the_look_and_the_replace_is_kept_as_a_copy_too
         std::fs::write(out.join(STATE_NAME), r#"{"pages": {"A": "3"}}"#).unwrap();
         // the break: in `write_state` replace the `write_file_bytes(...)` call by `crate::fsutil::write_atomic(&path, bytes)?` (answer `Written`, the unchecked write): "2" is gone
         let armed = their_moments(&path, &[saves(r#"{"pages": {"A": "2"}}"#)], plain, 0);
-        let taken = take_given(&vault, &out, Some(&given));
+        let taken = take_given(&vault, &out, Some(given.as_slice()));
         drop(armed);
         assert!(taken.state, "{taken:?}");
         assert_eq!(std::fs::read_to_string(&path).unwrap(), r#"{"pages": {"A": "3"}}"#, "plain {plain}");
