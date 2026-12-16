@@ -460,9 +460,9 @@ pub fn hide_passwords(text: &str) -> String {
     out
 }
 
-/// A user name in a web address that is a secret token (`https://ghp_…@github.com/…`): the usual
+/// A user name in a web address that is a secret token (`https://ghp_…@github.com/…`), or any word of a text (the forge composer, FRG-016): the usual
 /// prefixes of the big hosts, or a long run of letters and digits (SEC-031).
-fn looks_like_token(user: &str) -> bool {
+pub fn looks_like_token(user: &str) -> bool {
     let lower = user.to_ascii_lowercase();
     ["ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_", "glpat-", "gldt-", "glptt-"].iter().any(|p| lower.starts_with(p))
         || (user.len() >= 32 && user.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') && user.chars().any(|c| c.is_ascii_digit()) && user.chars().any(|c| c.is_ascii_alphabetic()))
