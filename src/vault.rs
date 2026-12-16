@@ -2869,7 +2869,7 @@ impl Vault {
         let mut failed = std::mem::take(&mut self.failed_rewrites);
         for (svg, old_note, new_note) in plan {
             // nothing is touched of a file that is not what the index says
-            let bytes = match self.formula_with_source(&svg, &old_note, &new_note) {
+            let (read, bytes) = match self.formula_with_source(&svg, &old_note, &new_note) {
                 Ok(b) => b,
                 Err(e) => {
                     done.formula_failures.push((svg, e));
@@ -2896,24 +2896,39 @@ impl Vault {
                 }
                 failed.append(&mut self.failed_rewrites);
             }
-            match fsutil::write_atomic_in(&self.root, &self.abs(&at), &bytes) {
+            match self.write_formula(&at, (&old_note, &new_note), read, bytes) {
                 Ok(()) => done.formulas.push(at),
-                Err(e) => done.formula_failures.push((at, format!("could not be written: {e}"))),
+                Err(e) => done.formula_failures.push((at, e)),
             }
         }
         self.failed_rewrites = failed;
         self.rescan();
     }
 
-    /// The bytes of the formula SVG at `rel` with `source=` set to the note `new`, when the file
-    /// still names the note `old`.
-    fn formula_with_source(&self, rel: &Path, old: &Path, new: &Path) -> Result<Vec<u8>, String> {
+    /// Replace the formula SVG at `at` (after the relocation) with `bytes` only if it still holds `read`, the bytes `bytes` were made from (#1433). When another
+    /// program saved it meanwhile its version stays, it is read again **at the new path** and checked again (it must still be a formula SVG of the note `notes.0`), and
+    /// `source=` is applied to the new bytes, at most `NOTE_TRIES` times in all. Changed to something else, deleted, or out of tries: an error (a line of
+    /// `formula_failures`), and the file stays as it is.
+    fn write_formula(&self, at: &Path, notes: (&Path, &Path), mut read: Vec<u8>, mut bytes: Vec<u8>) -> Result<(), String> {
+        for _ in 0..NOTE_TRIES {
+            match replace_file_bytes(&self.root, at, &read, &bytes) {
+                Ok(BytesWrite::Written) => return Ok(()),
+                Ok(BytesWrite::Changed { .. }) => (read, bytes) = self.formula_with_source(at, notes.0, notes.1)?,
+                Err(e) => return Err(format!("could not be written: {e}")),
+            }
+        }
+        Err("was changed by another program again and again, so it was left as it is".into())
+    }
+
+    /// The bytes of the formula SVG at `rel` as they were read, and with `source=` set to the note `new`, when the file still names the note `old`.
+    fn formula_with_source(&self, rel: &Path, old: &Path, new: &Path) -> Result<(Vec<u8>, Vec<u8>), String> {
         let bytes = fsutil::read(self.abs(rel)).map_err(|e| format!("could not be read: {e}"))?;
         let Some(f) = crate::math::svg::read(&bytes) else { return Err("is not a formula SVG any more, so it was left as it is".into()) };
         if f.source != rel_to_string(old) {
             return Err("was changed by another program meanwhile, so it was left as it is".into());
         }
-        crate::math::svg::with_source(&bytes, &rel_to_string(new)).ok_or_else(|| "holds no source= that could be changed".to_string())
+        let new_bytes = crate::math::svg::with_source(&bytes, &rel_to_string(new)).ok_or_else(|| "holds no source= that could be changed".to_string())?;
+        Ok((bytes, new_bytes))
     }
 
     /// Point every link to the file `from` at `to`, a copy of it that is in the vault already (ADDON-033): the links
