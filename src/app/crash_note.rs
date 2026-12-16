@@ -38,7 +38,7 @@ impl ShaleApp {
     pub(crate) fn paint_crash_notice(&mut self, ui: &mut egui::Ui) {
         let Some(report) = self.crash_notice.clone() else { return };
         let (mut open, mut dismissed) = (false, false);
-        super::notice_stack::notice(&ui.ctx().clone(), "crash", |ui| {
+        crate::notice_stack::notice(&ui.ctx().clone(), "crash", crate::notice_stack::Look::Error, |ui| {
             ui.label(egui::RichText::new(tr("crash-notice")).color(theme::palette().text));
             ui.label(egui::RichText::new(report.display().to_string()).size(11.5).color(theme::palette().muted));
             ui.horizontal(|ui| {

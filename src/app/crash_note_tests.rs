@@ -51,6 +51,8 @@ fn crash_008_a_start_without_tabs_copies_the_tab_list_first_and_opens_no_tab() {
     let root = w.app.vault.as_ref().unwrap().root.clone();
     let saved = saved_state(&root);
     assert!(saved["panes"][0]["tabs"].as_array().is_some_and(|t| t.len() >= 2), "the list is saved: {saved}");
+    // a post that an earlier run kept (#1459) waits for its answer: the start without tabs does not touch it
+    w.app.social.kept = Some(crate::social::draft_keep::Kept { saved: Default::default(), blocked: None });
     // the start after a crash asks for no tabs: the vault is read again, as at a start
     crate::crash::tabs::ask_without_tabs();
     let vault = Vault::open(&root).unwrap();
@@ -69,6 +71,7 @@ fn crash_008_a_start_without_tabs_copies_the_tab_list_first_and_opens_no_tab() {
     assert_eq!(copy["state"]["panes"], saved["panes"]);
     assert_eq!(copy["state"]["tabs"], saved["tabs"]);
     assert!(w.app.toasts.iter().any(|(m, _)| m.starts_with("Shale started without the open tabs")), "the person is told where the list is");
+    assert!(w.app.social.kept.is_some(), "the kept post is neither lost nor discarded by dropping the tabs");
     // the request is used once: the next vault that is opened restores its tabs
     assert!(!crate::crash::tabs::take_without_tabs());
 }

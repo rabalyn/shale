@@ -149,7 +149,7 @@ pub struct NoteDoc {
 
 impl NoteDoc {
     pub fn loaded(text: String, unreadable: Option<String>) -> NoteDoc {
-        NoteDoc { base: crate::vault::Stamp::of(&text), text: text.into(), dirty: false, last_edit: Instant::now(), unreadable, save_error: None, retry: Default::default(), heading_bar: Default::default(), reloads: 0 }
+        NoteDoc { base: crate::vault::Stamp::of(&text), text: text.into(), dirty: false, last_edit: crate::scheduler::now(), unreadable, save_error: None, retry: Default::default(), heading_bar: Default::default(), reloads: 0 }
     }
 
     /// Take the text now on disk and drop what the buffer held: its unsaved edits go with it. Only for a caller that has no edits to keep, or has put them
@@ -160,6 +160,8 @@ impl NoteDoc {
         self.dirty = false;
         self.unreadable = unreadable;
         self.save_error = None;
+        // nothing is unsaved any more: the next edit is the first one that is not saved, and no failure of the dropped edits waits (PERF-021)
+        self.retry.clear();
         self.reloads += 1;
     }
 
@@ -279,7 +281,6 @@ mod importer;
 mod importer_tests;
 mod key_moves;
 mod key_overlay;
-pub(crate) mod notice_stack;
 mod program_end;
 #[cfg(test)]
 mod sink_cache_tests;
@@ -1012,6 +1013,27 @@ fn autosave_wait() -> Duration {
     Duration::from_millis(800)
 }
 
+/// When an open drawing is due: as a note, but while a gesture that changes the scene is going on only the rest rule counts, so that the limit never saves
+/// a half-made shape, a conflict never replaces the drawing under the pointer and the question of a shared drawing (VAULT-063) does not come up under it.
+/// The one place for `autosave` and `autosave_due`: a due time in the past that `autosave` does not act on would make the window ask for frames in a loop.
+fn drawing_due(d: &crate::drawing::DrawingDoc, wait: Duration, limit: Duration) -> Instant {
+    if d.gesture_running() {
+        d.retry.due_rest(d.last_edit, wait)
+    } else {
+        d.retry.due(d.last_edit, wait, limit)
+    }
+}
+
+/// The longest an edit waits for the autosave: this long after the first edit that is not saved the buffer is written, however steadily
+/// the person types (DATA-001, PERF-021). No setting.
+pub(crate) fn autosave_limit() -> Duration {
+    #[cfg(test)]
+    if crate::ui_test_support::clock_held() {
+        return Duration::from_secs(3600);
+    }
+    Duration::from_secs(5)
+}
+
 /// How long a toast stays on the screen.
 pub(crate) fn toast_life() -> Duration {
     #[cfg(test)]
@@ -1039,6 +1061,7 @@ fn data_places(persist: bool, tag: &str, n: u64, social_dir: &Path, mail_root: &
             calendars: calendar_dir.to_path_buf(),
             calendar_trash: crate::calendar::store::default_trash_dir(),
             recovery: recovery_root.to_path_buf(),
+            post_draft: crate::social::draft_keep::default_dir().unwrap_or_else(|| crate::userdirs::no_home_dir().join("shale").join("post-draft")),
             history: crate::git::history::default_root(),
             cleanup_file: crate::data_usage::cleanup::default_path(),
             typst_packages: crate::userdirs::data_dir().unwrap_or_else(crate::userdirs::no_home_dir).join("shale").join("typst-packages"),
@@ -1208,6 +1231,10 @@ impl ShaleApp {
             return;
         }
         self.refresh_git();
+        // the post that is being written is kept by the one Shale that holds the lock of the single instance (SOC-085)
+        if let Some(dir) = crate::social::draft_keep::default_dir().filter(|_| crate::social::draft_keep::should_keep(persist, crate::instance::is_owner())) {
+            self.social.start_keeping(dir);
+        }
         if let Some(dir) = crate::userdirs::config_dir() {
             crate::i18n::load_drop_ins(&dir.join("shale").join("i18n"));
         }
@@ -2386,7 +2413,7 @@ impl ShaleApp {
         let text = markdown::relink_to(&doc.text, target, &new_last)?;
         doc.text = (text.clone()).into();
         doc.dirty = true;
-        doc.last_edit = Instant::now();
+        doc.last_edit = crate::scheduler::now();
         if let Some(v) = self.vault.as_mut() {
             v.set_note_text(from, &text);
         }
@@ -2555,7 +2582,7 @@ impl ShaleApp {
                 }
                 doc.text.push_str(&format!("![[{name}]]\n"));
                 doc.dirty = true;
-                doc.last_edit = Instant::now();
+                doc.last_edit = crate::scheduler::now();
                 let text = doc.text.clone();
                 if let Some(v) = self.vault.as_mut() {
                     v.set_note_text(&note, &text);
@@ -2656,7 +2683,7 @@ impl ShaleApp {
                 self.toast(format!("“{}” could not be read, so it is not changed", rel_to_string(rel)));
             } else if f(&mut doc.text) {
                 doc.dirty = true;
-                doc.last_edit = Instant::now();
+                doc.last_edit = crate::scheduler::now();
                 let text = doc.text.clone();
                 if let Some(v) = self.vault.as_mut() {
                     v.set_note_text(rel, &text);
@@ -2784,7 +2811,7 @@ impl ShaleApp {
                 d.dirty = false;
                 d.save_error = None;
                 d.retry.clear();
-                self.scenes.put(rel, d.scene.clone());
+                self.scenes.put(rel, d.scene_as_closed().into_owned());
                 self.history.note_saved(rel);
                 None
             }
@@ -2858,28 +2885,43 @@ impl ShaleApp {
     }
 
     fn autosave(&mut self) {
+        // first of all, before the tree lock: every open buffer is looked at, so that "since when is something unsaved" is known for whatever
+        // set `dirty` and `last_edit`, and a held tree does not hide the first edit (DATA-001)
+        self.look_at_buffers();
         // never save into the middle of a git merge (SYNC-013): the lock is held for the saves, and while the sync or the move has it the buffers stay
         // dirty and this frame saves nothing; a move that has ended is followed without waiting, and the next frame saves (#1372)
         // with a buffer that waits, the sync's release of the tree wakes the window (PERF-027): the save does not wait for the backoff
         let wake = self.ctx.clone().filter(|_| self.autosave_due().is_some());
         let Some(_tree) = self.try_hold_sync_tree_or_wake(wake) else { return };
-        let (now, wait) = (crate::scheduler::now(), autosave_wait());
-        let notes: Vec<PathBuf> = self.notes.iter().filter(|(_, d)| d.dirty && now >= d.retry.due(d.last_edit, d.last_edit + wait)).map(|(r, _)| r.clone()).collect();
+        let (now, wait, limit) = (crate::scheduler::now(), autosave_wait(), autosave_limit());
+        let notes: Vec<PathBuf> = self.notes.iter().filter(|(_, d)| d.dirty && now >= d.retry.due(d.last_edit, wait, limit)).map(|(r, _)| r.clone()).collect();
         for rel in notes {
             self.save_note(&rel);
         }
-        let drawings: Vec<PathBuf> = self.drawings.iter().filter(|(_, d)| d.dirty && now >= d.retry.due(d.last_edit, d.last_edit + wait)).map(|(r, _)| r.clone()).collect();
+        let drawings: Vec<PathBuf> = self.drawings.iter().filter(|(_, d)| d.dirty && now >= drawing_due(d, wait, limit)).map(|(r, _)| r.clone()).collect();
         for rel in drawings {
             self.save_drawing(&rel);
         }
-        self.autosave_texts(now, wait);
+        self.autosave_texts(now, wait, limit);
     }
 
-    /// When the first buffer that is not saved has rested long enough to be (PERF-021).
+    /// Every open note, drawing and text file says since when it has unsaved edits (see [`crate::scheduler::Retry::look`]).
+    fn look_at_buffers(&mut self) {
+        for d in self.notes.values_mut() {
+            d.retry.look(d.dirty, d.last_edit);
+        }
+        for d in self.drawings.values_mut() {
+            d.retry.look(d.dirty, d.last_edit);
+        }
+        self.look_at_texts();
+    }
+
+    /// When the first buffer that is not saved is due: `autosave_wait()` after its last edit, or at the latest `autosave_limit()` after the first
+    /// edit that is not saved (PERF-021).
     pub(crate) fn autosave_due(&self) -> Option<Instant> {
-        let wait = autosave_wait();
-        let notes = self.notes.values().filter(|d| d.dirty).map(|d| d.retry.due(d.last_edit, d.last_edit + wait));
-        notes.chain(self.drawings.values().filter(|d| d.dirty).map(|d| d.retry.due(d.last_edit, d.last_edit + wait))).chain(self.texts_due(wait)).min()
+        let (wait, limit) = (autosave_wait(), autosave_limit());
+        let notes = self.notes.values().filter(|d| d.dirty).map(|d| d.retry.due(d.last_edit, wait, limit));
+        notes.chain(self.drawings.values().filter(|d| d.dirty).map(|d| drawing_due(d, wait, limit))).chain(self.texts_due(wait, limit)).min()
     }
 
     pub fn rename(&mut self, rel: &Path, new_name: &str) -> Result<(), String> {
@@ -3544,7 +3586,7 @@ impl ShaleApp {
         let drawing = f.kind == FileKind::Drawing;
         let name = f.display_name();
         let opts = if drawing {
-            let scene = self.drawings.get(rel).map(|d| d.scene.clone()).or_else(|| crate::drawing::Scene::read_file(&v.abs(rel)).ok()).unwrap_or_default();
+            let scene = self.drawings.get(rel).map(|d| d.scene_as_closed().into_owned()).or_else(|| crate::drawing::Scene::read_file(&v.abs(rel)).ok()).unwrap_or_default();
             crate::pdf::export::ExportOptions::for_drawing(&scene)
         } else {
             // the dialog starts with what the note's `print-*` properties say (PDF-013, PDF-019)
@@ -3686,7 +3728,7 @@ impl ShaleApp {
         let v = self.vault.as_ref().ok_or("No vault is open")?;
         let (what, opts) = if d.drawing {
             let scene = match self.drawings.get(&d.rel) {
-                Some(doc) => doc.scene.clone(),
+                Some(doc) => doc.scene_as_closed().into_owned(),
                 None => crate::drawing::Scene::read_file(&v.abs(&d.rel))?,
             };
             (What::Drawing(Box::new(scene)), d.opts.clone())
@@ -4783,6 +4825,7 @@ impl ShaleApp {
         self.paint_toasts(ui);
         self.paint_recovery_notice(ui);
         self.paint_crash_notice(ui);
+        self.paint_kept_post_notice(ui.ctx());
         self.paint_update_notice(ui);
         self.observers_end(ui.ctx());
         if !self.script.steps.is_empty() {
@@ -4929,6 +4972,8 @@ pub fn muted(t: impl Into<String>) -> egui::RichText {
 }
 
 #[cfg(test)]
+mod autosave_limit_tests;
+#[cfg(test)]
 mod crash_note_tests;
 #[cfg(test)]
 mod crash_process_tests;
@@ -4936,6 +4981,8 @@ mod crash_process_tests;
 mod data_fuzz_tests;
 #[cfg(test)]
 mod data_tests;
+#[cfg(test)]
+mod drawing_text_tests;
 #[cfg(test)]
 mod graph_back_tests;
 #[cfg(test)]

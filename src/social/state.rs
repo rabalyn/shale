@@ -260,6 +260,7 @@ pub(super) enum Msg {
     Instance { account: String, client: Option<Client>, result: Result<InstanceInfo, String> },
     Marked { account: String, client: Option<Client>, result: Result<(), String> },
     Picked { result: Result<Vec<std::path::PathBuf>, String> },
+    Answer { account: String, role: super::compose::Role, id: String, client: Option<Client>, result: Result<Box<Post>, String> },
 }
 
 pub struct SocialState {
@@ -315,6 +316,10 @@ pub struct SocialState {
     pub writes: Writes,
     /// the compose box (SOC-051)
     pub compose: Option<Compose>,
+    /// the file that keeps the post being written (SOC-085): off unless this is a real start that holds the lock of the single instance
+    pub keep: super::draft_keep::Keeper,
+    /// a post that an earlier run kept, waiting for "Continue writing" or "Discard" (SOC-085)
+    pub kept: Option<super::draft_keep::Kept>,
     /// pictures coming into the compose box: the file dialog, drops (SOC-058)
     pub intake: super::compose_pictures::Intake,
     /// the options ticked in the polls on screen, before the vote is sent (SOC-062)
@@ -396,6 +401,8 @@ impl SocialState {
             threads: Threads::default(),
             writes: Writes::default(),
             compose: None,
+            keep: super::draft_keep::Keeper::off(),
+            kept: None,
             intake: Default::default(),
             polls: Default::default(),
             scheduled: Default::default(),
@@ -1025,6 +1032,15 @@ impl SocialState {
                     if let Err(e) = result {
                         self.messages.push(format!("Could not mark the notifications as read: {e}"));
                     }
+                }
+                Msg::Answer { account, role, id, client, mut result } => {
+                    if let Some(c) = client {
+                        self.clients.insert(account.clone(), c);
+                    }
+                    if let Ok(p) = &mut result {
+                        self.adopt_known(&account, std::iter::once(&mut **p));
+                    }
+                    self.answered(&account, role, &id, result);
                 }
                 Msg::Fetched { tab, account, feed, client, mut result } => {
                     if let Some(c) = client {

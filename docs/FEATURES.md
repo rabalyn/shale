@@ -1818,7 +1818,10 @@ key or a passphrase, never looks a key up on the network by itself, and tells yo
   4.5 and later); for an older Mastodon server the post's web address is put into the text and
   the box says so. Bluesky links, mentions and hashtags become clickable. When it is sent the box
   closes and the post waits behind the "new posts" button (the view does not move); a failed send
-  keeps your text. **Mastodon accounts need the permission to write**: new sign-ins ask for it;
+  keeps your text. A post you are writing is **kept on this computer** (not in a vault, readable by you only), also at a
+  crash or a normal end: the next start offers **Continue writing** or **Discard** in a notice (nothing opens by itself; a post
+  that was being sent is marked "may be out already"; for a reply or quote only a reference to the post is kept, never its text; it is never sent for you and never more public than it was) (#1459).
+  **Mastodon accounts need the permission to write**: new sign-ins ask for it;
   an account you signed in to before with read-only access keeps reading, and the first like,
   boost, reply or post says "Sign in again to allow writing" and opens that account's **Edit**
   sign-in.

@@ -1320,7 +1320,7 @@ impl ShaleApp {
                         tab.place.cursor = tab.editor.selection_chars(ui.ctx()).or(tab.place.cursor);
                         if changed {
                             doc.dirty = true;
-                            doc.last_edit = std::time::Instant::now();
+                            doc.last_edit = crate::scheduler::now();
                             self.thesis.after_key(vault, (rel.as_path(), &*doc), &mut tab.editor, before);
                         }
                         if let Some(a) = action {
@@ -1426,7 +1426,7 @@ impl ShaleApp {
     pub fn paint_recovery_notice(&mut self, ui: &mut Ui) {
         let Some(first) = self.recovery.notice.last().cloned() else { return };
         let mut dismissed = false;
-        crate::app::notice_stack::notice(&ui.ctx().clone(), "recovery", |ui| {
+        crate::notice_stack::notice(&ui.ctx().clone(), "recovery", crate::notice_stack::Look::Error, |ui| {
             ui.label(egui::RichText::new("Some changes could not be saved when Shale was closed last time. They were put aside so nothing is lost.").color(theme::palette().text));
             ui.horizontal(|ui| {
                 if ui.link("Open the folder").clicked() {

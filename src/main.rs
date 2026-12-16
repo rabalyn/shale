@@ -241,6 +241,7 @@ mod note_rules;
 mod note_types;
 #[cfg(test)]
 mod notes_vault_tests;
+mod notice_stack;
 mod notify;
 mod oauth_loopback;
 mod open_sources;
@@ -863,6 +864,7 @@ fn claim_instance(wanted: bool, restarted: bool, vault: &[PathBuf]) -> (Option<f
         let dir = instance::default_dir();
         match instance::claim(&dir, if restarted { instance::RESTART_WAIT } else { instance::GRACE }) {
             instance::Claim::Owner(lock) => {
+                instance::mark_owner();
                 match instance::listen(&dir) {
                     Ok(h) => handover = Some(h),
                     Err(e) => eprintln!("Shale could not open its hand-over socket ({e}); a second start cannot pass its files on."),

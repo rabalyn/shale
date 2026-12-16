@@ -144,6 +144,7 @@ note_create shared
 note_props shared
 note_rules shared
 note_types shared
+notice_stack shared
 notify feature
 oauth_loopback base
 open_sources shell

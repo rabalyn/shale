@@ -1,4 +1,4 @@
-//! Where the notices at the bottom left of the window stand, one above the other (the notice of the recovery folder, the notice of a crash whose window did not open, #1451).
+//! Where the notices at the bottom left of the window stand, one above the other (the notice of the recovery folder, of a crash whose window did not open, #1451, and of a kept post, #1459).
 //!
 //! Each notice is a frame of its own, and several can appear at the same start. A notice that took a fixed place would cover the next one, so [`notice`] puts each one
 //! above the ones drawn before it in the same pass, by their measured height: the first stands at the bottom, the next above it, and so on. A new notice calls [`notice`]
@@ -33,23 +33,37 @@ fn used(ctx: &egui::Context) -> f32 {
     })
 }
 
+/// How a notice looks: an error (the recovery folder, a crash) or a plain notice (a kept post).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Look {
+    Error,
+    Plain,
+}
+
+/// The id of the area of the notice `name` (a test looks its rectangle up by it).
+pub fn area_id(name: &str) -> Id {
+    Id::new(("notice", name))
+}
+
 /// Draw one notice named `name` above the ones drawn before it in this pass; `add` fills it. The rectangle of its frame.
-pub(crate) fn notice(ctx: &egui::Context, name: &str, add: impl FnOnce(&mut egui::Ui)) -> Rect {
+pub fn notice(ctx: &egui::Context, name: &str, look: Look, add: impl FnOnce(&mut egui::Ui)) -> Rect {
+    let p = theme::palette();
+    let (fill, line) = match look {
+        Look::Error => (p.banner_error_bg, p.link_missing),
+        Look::Plain => (p.banner_notice_bg, p.accent),
+    };
     let below = used(ctx);
     let screen = ctx.content_rect();
     let at = Pos2::new(screen.min.x + 60.0, screen.max.y - BOTTOM - below);
-    let rect = egui::Area::new(Id::new(("notice", name)))
+    let rect = egui::Area::new(area_id(name))
         .order(Order::Tooltip)
         .pivot(Align2::LEFT_BOTTOM)
         .fixed_pos(at)
         .show(ctx, |ui| {
-            egui::Frame::new().fill(theme::palette().banner_error_bg).stroke(Stroke::new(1.0, theme::palette().link_missing.gamma_multiply(0.7))).corner_radius(CornerRadius::same(8)).inner_margin(egui::Margin::symmetric(12, 8)).show(
-                ui,
-                |ui| {
-                    ui.set_max_width(WIDTH);
-                    add(ui);
-                },
-            );
+            egui::Frame::new().fill(fill).stroke(Stroke::new(1.0, line.gamma_multiply(if look == Look::Error { 0.7 } else { 0.6 }))).corner_radius(CornerRadius::same(8)).inner_margin(egui::Margin::symmetric(12, 8)).show(ui, |ui| {
+                ui.set_max_width(WIDTH);
+                add(ui);
+            });
         })
         .response
         .rect;
@@ -70,7 +84,7 @@ mod tests {
             ctx.run_ui(raw, |ui| {
                 rects.clear();
                 for (i, words) in heights.iter().enumerate() {
-                    rects.push(notice(ui.ctx(), &format!("n{i}"), |ui| {
+                    rects.push(notice(ui.ctx(), &format!("n{i}"), if i == 1 { Look::Plain } else { Look::Error }, |ui| {
                         ui.label("a long text of a notice ".repeat(*words));
                     }));
                 }

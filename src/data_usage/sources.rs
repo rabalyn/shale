@@ -64,7 +64,7 @@ pub const SOURCES: &[Source] = &[
     },
     Source {
         name: "Social",
-        saved: Point::Has(&["Saved social posts"]),
+        saved: Point::Has(&["Saved social posts", "Unsent post"]),
         caches: Point::Has(&["social_pictures", "post_index"]),
         retention: Point::Has(&["caches.picture_days", "caches.picture_mb", "caches.post_days", "caches.posts_per_account"]),
         cleanup: Point::Has(&["social_pictures", "post_index"]),
