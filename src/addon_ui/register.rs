@@ -5,6 +5,7 @@
 //! gets its place back and its leaked entry again.
 
 use super::{panel, sign_in, view};
+use crate::app::dialog_text::DialogText;
 use crate::extension::app::page::name_of;
 use crate::layout::Icon;
 use crate::modal_sources::{self, ModalDesc};
@@ -92,7 +93,7 @@ impl Registered {
         }
         if facets.sign_in && self.dialog.is_none() {
             if let Ok(key) = Key::new(addon, SIGN_IN) {
-                match modal_sources::register_live(ModalDesc { key: key.clone(), draw: sign_in::draw, secret_input: true }, |a, b| a.key == b.key) {
+                match modal_sources::register_live(ModalDesc { key: key.clone(), draw: sign_in::draw, secret_input: true, held: |_| DialogText::unwritten("Add-on sign-in") }, |a, b| a.key == b.key) {
                     Ok(_) => self.dialog = Some(key),
                     Err(e) => warn("dialog", &key, e),
                 }

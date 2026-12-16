@@ -200,6 +200,17 @@ pub struct Applied {
     pub done: Done,
 }
 
+/// A typed text that is not in the file of drafts ([`Composer::unsaved`]). No `Debug`: it holds the text.
+pub struct Unsaved {
+    /// The key of the draft (account, repository, what it is for): the same at every call and no other text's, also when two texts have the same file name. It holds no text.
+    pub id: String,
+    /// What the person knows it as: `ada/shale #7`, or the repository alone for a new issue or pull request.
+    pub target: String,
+    /// The name of a file for it.
+    pub file: &'static str,
+    pub text: String,
+}
+
 /// The boxes of the window and the file of drafts they are kept in.
 #[derive(Default)]
 pub struct Composer {
@@ -611,10 +622,9 @@ impl Composer {
         }
     }
 
-    /// The typed texts that are not in the file of drafts (call it after [`Composer::flush_all`]: those whose write failed), each as (id, name for its file, text): for the recovery
+    /// The typed texts that are not in the file of drafts (call it after [`Composer::flush_all`]: those whose write failed), each an [`Unsaved`]: for the recovery
     /// folder at the end, and for whoever asks whether a text would be lost (FRG-187). Never a text of a write that left: its draft was saved with its mark before.
-    /// The id is the key of the draft (account, repository, target): the same at every call and no other text's, also when two texts have the same file name. It holds no text.
-    pub fn unsaved(&self) -> Vec<(String, &'static str, String)> {
+    pub fn unsaved(&self) -> Vec<Unsaved> {
         let mut entries: Vec<&Entry> =
             self.entries.values().filter(|e| e.dirty.is_some() && e.locked.is_none() && e.form.has_text() && matches!(e.phase, Phase::Editing | Phase::Preview { .. }) && !build::blank(e.form, &e.fields)).collect();
         entries.sort_by(|a, b| a.key.cmp(&b.key));
@@ -622,7 +632,7 @@ impl Composer {
             .into_iter()
             .map(|e| {
                 let (file, text) = build::rescued(&e.template, &e.fields);
-                (e.key.clone(), file, text)
+                Unsaved { id: e.key.clone(), target: build::target(&e.template), file, text }
             })
             .collect()
     }

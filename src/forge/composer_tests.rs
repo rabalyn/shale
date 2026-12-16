@@ -880,9 +880,10 @@ fn frg_187_the_texts_that_are_not_saved_are_named_with_everything_typed_and_a_te
     let e = c.entry_mut(&key).unwrap();
     (e.fields.title, e.fields.labels) = ("Broken".into(), "bug, later".into());
     e.edited();
-    let ids = |c: &Composer| c.unsaved().into_iter().map(|(id, ..)| id).collect::<Vec<_>>();
+    let ids = |c: &Composer| c.unsaved().into_iter().map(|u| u.id).collect::<Vec<_>>();
     assert!(ids(&c) == ids(&c) && ids(&c)[0] != ids(&c)[1], "an id is the same at every call and is one text's alone");
-    let mut got: Vec<(&str, String)> = c.unsaved().into_iter().map(|(_, file, text)| (file, text)).collect();
+    assert!(c.unsaved().iter().all(|u| u.target == "o/r"), "something new has no number");
+    let mut got: Vec<(&str, String)> = c.unsaved().into_iter().map(|u| (u.file, u.text)).collect();
     got.sort();
     assert_eq!(got, [("forge-issue.txt", "New issue in o/r\nTitle: Broken\nLabels: bug, later\n\n\n".to_string()), ("forge-pull-request.txt", "New pull request in o/r\nTitle: Fix\nFrom: topic\nInto: main\n\nwhy\n".to_string())]);
     c.flush_all(2);

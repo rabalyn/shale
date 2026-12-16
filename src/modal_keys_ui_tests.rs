@@ -284,3 +284,46 @@ fn key_038_f1_closes_a_picker_when_the_close_key_of_lists_is_rebound() {
     assert!(w.app.modal.is_none(), "the picker is closed");
     assert_eq!(w.vault_root(), Some(copy), "the guide is open");
 }
+
+/// A capture window with text typed in it.
+fn typed_capture() -> Modal {
+    use crate::templates::capture::{Back, Dest, Window};
+    let dest = Dest::NewNote { folder: PathBuf::new(), name: "Idea".to_string(), prefix: false };
+    let mut window = Window::new("Todo".to_string(), dest, "start".to_string(), 0, Back { pane: 0, tab: 0, note: None, cursor: None });
+    window.text.push_str(" typed-1509");
+    Modal::Capture(Box::new(window))
+}
+
+// spec: KEY-038, DATA-036
+#[test]
+fn key_038_f1_does_not_close_a_dialog_that_holds_text_and_opens_no_guide() {
+    let mut w = W::new("f1-held");
+    w.with_guide();
+    let vault = w.vault_root();
+    w.app.modal = Some(typed_capture());
+    w.hl.frames(&mut w.app, 3);
+    w.settle_press(Key::F1, F1);
+    // break: in `guide_key_under_dialog` (app.rs) take out the test `refuse_for_dialog`
+    assert!(matches!(&w.app.modal, Some(Modal::Capture(c)) if c.text == "start typed-1509"), "the window and its text stay");
+    assert_eq!(w.vault_root(), vault, "no guide");
+    assert_eq!(w.app.guide_after_dialog, 0, "nothing waits for the dialog to go");
+    assert_eq!(w.app.toasts.iter().filter(|(t, _)| t.contains("another dialog was not opened")).count(), 1, "{:?}", w.app.toasts);
+    // the key is used up: closing the dialog by hand opens nothing
+    w.press(Key::Escape, Modifiers::NONE);
+    w.hl.settle(&mut w.app);
+    assert_eq!(w.vault_root(), vault);
+}
+
+// spec: KEY-038, DATA-036
+#[test]
+fn key_038_f1_closes_a_capture_window_that_is_as_it_opened_and_opens_the_guide() {
+    use crate::templates::capture::{Back, Dest, Window};
+    let mut w = W::new("f1-untouched");
+    let copy = w.with_guide();
+    let dest = Dest::NewNote { folder: PathBuf::new(), name: "Idea".to_string(), prefix: false };
+    w.app.modal = Some(Modal::Capture(Box::new(Window::new("Todo".to_string(), dest, "start".to_string(), 0, Back { pane: 0, tab: 0, note: None, cursor: None }))));
+    w.hl.frames(&mut w.app, 3);
+    w.settle_press(Key::F1, F1);
+    assert!(w.app.modal.is_none());
+    assert_eq!(w.vault_root(), Some(copy));
+}

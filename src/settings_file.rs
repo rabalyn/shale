@@ -512,6 +512,20 @@ impl ShaleApp {
         }
     }
 
+    /// The step of `keep_texts` (the check of a close and the end of the program, DATA-037): the tab is saved ([`Self::settings_file_at_exit`]). When that took in another version
+    /// of the file, a setting that was changed in the window may have got the file's value: the settings are saved now and such a change is rescued, because what comes after
+    /// sees only the merged settings (CFG-095).
+    pub(crate) fn settings_tab_keep(&mut self) {
+        if !self.sf.dirty {
+            return;
+        }
+        let before = self.keeps_config_file().then(|| self.cfg.clone());
+        self.settings_file_at_exit();
+        if before.as_ref().is_some_and(|b| b.base_bytes() != self.cfg.base_bytes()) {
+            self.save_config_at_exit(before.as_ref());
+        }
+    }
+
     /// The end of the program: the settings are saved like always (`save_config`: a change of another program is kept, nothing is asked). Nobody reads a message any more, so
     /// what was changed in the window (`before`: the settings before the saves of the end) and is not in the file now goes to the recovery folder as
     /// `settings/unsaved-settings.toml`, and the next start tells it (CFG-095, DATA-011): the file does not parse, the save failed, or the value of the other program was used.
@@ -520,7 +534,7 @@ impl ShaleApp {
         let (Some(before), Some(path)) = (before, config::config_path()) else { return };
         let disk = crate::fsutil::read(&path).ok();
         let Some(text) = before.unsaved_text(disk.as_deref()) else { return };
-        match crate::recovery::rescue(&self.recovery.root, &crate::today::today_string(), Path::new("settings/unsaved-settings.toml"), text.as_bytes()) {
+        match self.place_text("settings-window", Path::new("settings/unsaved-settings.toml"), text.as_bytes()) {
             Ok(_) => eprintln!("some settings could not be saved; they are in the recovery folder"),
             Err(e) => eprintln!("some settings could not be saved and could not be rescued either: {e}"),
         }

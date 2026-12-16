@@ -95,6 +95,14 @@ pub fn rescued(template: &Act, f: &Fields) -> (&'static str, String) {
     (name, format!("{head}\n\n{}\n", f.body))
 }
 
+/// Where a text goes, for a list: `ada/shale #7`, or the repository alone for something new.
+pub fn target(template: &Act) -> String {
+    match template.item() {
+        Some((_, number)) => format!("{} #{number}", template.repo()),
+        None => template.repo().to_string(),
+    }
+}
+
 /// The key of the words that say why the write cannot be previewed yet; none when it can.
 pub fn problem(act: &Act) -> Option<&'static str> {
     let chars = |s: &str| s.chars().count();

@@ -7,7 +7,7 @@
 //!   the work done, and `run_frame` draws and saves nothing more.
 //!
 //! One function ([`ShaleApp::end_program`]) lists the steps, so a save that is added to the end of the program is in both ways. The order
-//! is the order of what a loss would cost: the open files, the rescue of what could not be saved, the small files of the window and the settings,
+//! is the order of what a loss would cost: the open files, the rescue of what could not be saved, the text typed in the dialog that is open (DATA-033), the small files of the window and the settings,
 //! and only then what may be missing (the history snapshot, the chat messages of the hold, the stop of a helper) and the lock that a merge must not
 //! begin under. Every step stands apart: one that panics does not stop the ones after it.
 
@@ -164,7 +164,7 @@ impl ShaleApp {
         self.program_end.done = Some(how);
         self.program_end.running = Some(how);
         let budget = Budget::new(how, self.program_end.deadline);
-        self.end_saves(&budget);
+        self.end_saves(how, &budget);
         self.end_extras(how, &budget);
         // SYNC-124: a merge that is running ends first (the rest of the time at most); one that is about to start finds the lock taken and waits until the process is gone.
         // NOTHING MAY SAVE AFTER THIS STEP: the hold is kept until the process ends, so anything that takes the tree lock (a save of the settings
@@ -176,27 +176,19 @@ impl ShaleApp {
     }
 
     /// The steps that save what the person made: the open files, what could not be saved, the files of the window and the settings of the vault.
-    fn end_saves(&mut self, budget: &Budget) {
+    fn end_saves(&mut self, how: Leave, budget: &Budget) {
         self.step("the log of a developer run", ShaleApp::finish_dev_log);
         // text the person sent goes first, whatever time is left: handing it over never blocks (CHAT-101), and it is no file that a lock could hold back
         self.step("the held chat messages", ShaleApp::hand_over_chat);
-        // flush_all waits for a running sync's merge step first
-        self.step("the open files", |a| {
-            a.limit_tree_wait(budget);
-            a.flush_all();
-        });
-        // a valid text of the settings tab is saved now; what is left is rescued (CFG-015)
-        // the settings as the window has them, before a version of the file by another program is taken in: what does not reach the file is rescued (CFG-095)
+        // every text that was typed: the open files, the settings tab, what could not be saved (the recovery folder takes no lock, DATA-011), the text of the open
+        // dialog (DATA-033), the mail draft, the unsent post and the unsent forge texts. The window's check of a close runs the same function (DATA-037); the end cannot ask, so what
+        // is kept nowhere is told on stderr by the steps and is not listed here
+        let wait = self.keep_wait(how, budget);
+        self.keep_texts(wait);
+        // the settings as the window has them, before a version of the file by another program is taken in: what does not reach the file is rescued (CFG-095). What the save
+        // of the settings tab took in is rescued there (`settings_tab_keep`), in the check of a close too
         let settings = self.keeps_config_file().then(|| self.cfg.clone());
-        self.step("the text of the settings tab", ShaleApp::settings_file_at_exit);
         self.step("the undo histories", |a| a.undo.flush_all());
-        // what is still unsaved (the lock was not free, a save failed) goes to the recovery folder: it takes no lock (DATA-011)
-        self.step("the rescue of unsaved text", |a| {
-            a.rescue_unsaved();
-        });
-        self.step("the mail draft", ShaleApp::save_mail_draft_at_exit);
-        self.step("the unsent post", ShaleApp::keep_post_at_exit);
-        self.step("the unsent forge texts", ShaleApp::keep_forge_drafts_at_exit);
         self.step("the open tabs", ShaleApp::remember_open_files);
         // every save first: the settings of the vault wait for a sync that holds the tree lock, and are kept for the next start when they cannot be saved (CFG-094)
         self.step("the settings of the vault", |a| {
@@ -212,29 +204,13 @@ impl ShaleApp {
         });
     }
 
-    /// The post that is being written (SOC-085): what the window has not written yet is written now, in the folder of the data (never in a vault, so no lock of the vault's
-    /// files is taken, and no program is started). When that fails the text goes to the recovery folder, as the mail draft does.
-    fn keep_post_at_exit(&mut self) {
-        let accounts = self.cfg.social_accounts.clone();
-        let Err(e) = self.social.keep_flush(&accounts) else { return };
-        // the box, or the parked box when its account or tab was gone (#1511)
-        let text = self.social.unsent_text();
-        match crate::recovery::rescue(&self.recovery.root, &crate::today::today_string(), std::path::Path::new("social-post.txt"), text.as_bytes()) {
-            Ok(_) => eprintln!("the post that was being written could not be kept ({e}); its text is in the recovery folder"),
-            Err(e2) => eprintln!("the post that was being written could not be kept ({e}) and could not be rescued either: {e2}"),
-        }
-    }
-
-    /// The comments, issues and pull requests that are being written in the forge views (FRG-187): what waits for its write is written now into the file of the drafts, in
-    /// the folder of the data (never in a vault, no lock, no program). A text that cannot be kept there goes to the recovery folder, each in a file of its own. The words on
-    /// stderr never hold a text.
-    fn keep_forge_drafts_at_exit(&mut self) {
-        self.forge.flush_drafts();
-        for (_, name, text) in self.forge.composer.unsaved() {
-            match crate::recovery::rescue(&self.recovery.root, &crate::today::today_string(), std::path::Path::new(name), text.as_bytes()) {
-                Ok(_) => eprintln!("a text for a forge that was not sent could not be kept; it is in the recovery folder"),
-                Err(e) => eprintln!("a text for a forge that was not sent could not be kept and could not be rescued either: {e}"),
-            }
+    /// How long the saves of the end wait for the lock of the vault's files. A close has the rule of the check of a close ([`ShaleApp::keep_lock_wait`], DATA-037: one try
+    /// when every unsaved buffer is already in a file with its bytes of now, else the usual wait); the end of a session keeps its budget.
+    fn keep_wait(&self, how: Leave, budget: &Budget) -> Duration {
+        let normal = self.tree_wait_now(budget, budget.tree);
+        match how {
+            Leave::Closed => self.keep_lock_wait(false, normal),
+            Leave::SessionEnd => normal,
         }
     }
 
@@ -259,18 +235,24 @@ impl ShaleApp {
 
     /// Run one step of the end. A panic in it is told and the steps after it still run.
     fn step(&mut self, what: &str, f: impl FnOnce(&mut ShaleApp)) {
-        let outcome = crate::jobs::catch(|| {
+        if let Err(e) = self.catch_step(what, f) {
+            eprintln!("shale: the end of the program could not finish {what}: {e}");
+        }
+    }
+
+    /// Run one step and say whether it panicked (the check of the texts, DATA-037, lists a step that failed as a text that is not kept).
+    pub(super) fn catch_step<R>(&mut self, what: &str, f: impl FnOnce(&mut ShaleApp) -> R) -> Result<R, String> {
+        crate::jobs::catch(|| {
             #[cfg(test)]
             {
                 if let Some(gate) = &self.program_end.gate {
                     gate(what);
                 }
             }
-            f(self);
-        });
-        if let Err(e) = outcome {
-            eprintln!("shale: the end of the program could not finish {what}: {e}");
-        }
+            #[cfg(not(test))]
+            let _ = what;
+            f(self)
+        })
     }
 
     /// No wait for the lock of the vault's files is longer than the end allows (the window's own waits are of 30 seconds): for the end of a session what is left of the
