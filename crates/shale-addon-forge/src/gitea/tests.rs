@@ -439,7 +439,7 @@ fn frg_165_the_version_tells_gitea_and_forgejo_apart_and_whether_shale_supports_
     assert!(map::parse_version("16.0.0+gitea-1.22.0").unwrap().warning().unwrap().contains("Forgejo 17 and the long-term release 15"));
 }
 
-// spec: FRG-165, FRG-006
+// spec: FRG-165, FRG-006, FRG-020, FRG-021
 #[test]
 fn frg_165_the_check_of_the_account_names_the_forge_its_version_and_the_user_and_keeps_the_persons_choice() {
     for (flavour, kind, name, number) in [(Flavour::Forgejo17, "forgejo", "Forgejo", "17.0.3"), (Flavour::Forgejo15, "forgejo", "Forgejo", "15.0.13"), (Flavour::Gitea127, "gitea", "Gitea", "1.27.3")] {

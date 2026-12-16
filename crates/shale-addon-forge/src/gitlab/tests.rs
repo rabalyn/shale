@@ -132,7 +132,7 @@ fn frg_170_merge_requests_are_pulls_with_their_branches_and_merged_draft_closed_
     assert!(states.details[0].merged);
 }
 
-// spec: FRG-178
+// spec: FRG-178, FRG-020, FRG-021
 #[test]
 fn frg_170_repos_search_the_account_check_and_a_write_that_is_not_built_yet() {
     let b = bench();
@@ -256,6 +256,7 @@ fn frg_173_a_refresh_sends_the_etag_and_a_304_keeps_the_entry_while_changed_data
     assert!(value.answer.items.is_empty() && new.is_some_and(|n| n != etag));
 }
 
+// spec: FRG-021
 #[test]
 fn frg_174_ci_is_the_statuses_of_a_commit_and_the_pipelines_and_a_posted_status_shows_as_a_pipeline() {
     let b = bench();

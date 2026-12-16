@@ -34,6 +34,7 @@ fn frg_003_the_settings_come_from_the_hosts_record_with_defaults_and_one_wrong_v
     assert_ne!(account("https://github.com", "github").unwrap().id, AccountConfig::from_record("other", &record("https://github.com", "github")).unwrap().id);
 }
 
+// spec: FRG-003, FRG-020
 #[test]
 fn frg_003_the_kind_is_named_or_taken_from_a_well_known_address_and_otherwise_asked_for_in_words() {
     for (url, kind, want) in [

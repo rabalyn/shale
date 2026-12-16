@@ -236,6 +236,7 @@ fn frg_107_a_list_asked_with_its_etag_is_not_modified_and_changed_data_has_a_new
     assert!(matches!(Github.comments(&b.cx(), &c, Some(tag.as_str())).unwrap(), Fetch::NotModified));
 }
 
+// spec: FRG-021
 #[test]
 fn frg_108_repos_runs_and_a_missing_actions_endpoint_map_to_plain_answers() {
     let b = bench();
