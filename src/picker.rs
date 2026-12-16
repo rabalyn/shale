@@ -152,12 +152,12 @@ impl Picker {
     /// Make the list for the query when it is not the one the list is for and either the source
     /// is not debounced, or the last list was made long enough ago, or `now` is asked for.
     /// True while the list is for an older query.
-    fn refresh(&mut self, ctx: &Ctx, worker: &mut SearchWorker, now: bool, cfg: &SearchConfig) -> bool {
+    pub(crate) fn refresh(&mut self, ctx: &Ctx, worker: &mut SearchWorker, now: bool, cfg: &SearchConfig) -> bool {
         let source = self.source;
         // the text, with the letters of the prefixes and the sources to list, and its check
         let prefixes = cfg.prefixes();
         let query = Query::picker(&self.query).with_sources(prefixes, self.filter.shown(cfg.selection()));
-        let query = if source == Source::Everything { query.with_checked(self.check.get(&self.query, prefixes)) } else { query };
+        let query = if source == Source::Everything { search_all::note_drawn(query.with_checked(self.check.get(&self.query, prefixes))) } else { query };
         let listed = if source == Source::Everything { query.listed() } else { Selection::all() };
         let blank = source == Source::Everything && query.is_blank();
         let invalid = query.checked.is_some_and(|c| c.error().is_some());
@@ -297,6 +297,15 @@ struct Frame<'a> {
     save: bool,
 }
 
+/// Why the list is empty: the search failed because of an error in Shale (CRASH-012), or nothing was found.
+fn empty_list_line(ui: &mut Ui, results: &Results) {
+    if results.failed() {
+        ui.label(RichText::new(crate::i18n::tr("search-failed-list")).color(theme::palette().link_missing).size(12.5));
+    } else if results.hits().is_empty() && results.is_made() {
+        ui.label(RichText::new("Nothing found").color(theme::palette().muted).size(12.5));
+    }
+}
+
 /// Draw the window: the field, the key hint and the source buttons are its header (NAV-049, they
 /// stay in view), the list scrolls below them. The list is made in the header, so that the
 /// counts of its buttons are those of the list below. `rendered`: the lines of notes are drawn
@@ -427,9 +436,7 @@ pub fn show(ctx: &Context, p: &mut Picker, data: &Ctx, worker: &mut SearchWorker
                     pick = Some(i);
                 }
             }
-            if p.results.hits().is_empty() && p.results.is_made() {
-                ui.label(RichText::new("Nothing found").color(theme::palette().muted).size(12.5));
-            }
+            empty_list_line(ui, &p.results);
             out.pick = pick.map(|i| p.results.take(i));
             out.close = keys.esc;
         },

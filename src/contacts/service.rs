@@ -100,7 +100,7 @@ fn work(root: &Path, books: &[OwnBook], families: &[Family]) -> Report {
     for f in families {
         match &f.folder {
             Err(why) => report.errors.push(why.clone()),
-            Ok(folder) => match engine::run(&own, &engine::family_notes(root, folder, &f.identity)) {
+            Ok(folder) => match engine::run(root, &own, &engine::family_notes(root, folder, &f.identity)) {
                 Ok(n) => report.changed += n,
                 Err(why) => report.errors.push(why),
             },
@@ -110,7 +110,6 @@ fn work(root: &Path, books: &[OwnBook], families: &[Family]) -> Report {
 }
 
 /// What the window keeps of the matching (EXT-115).
-#[derive(Default)]
 pub struct Matching {
     /// the vault (`Vault::uid`) the rest is about
     vault: Option<u64>,
@@ -129,6 +128,12 @@ pub struct Matching {
     /// The source folders are being moved, or Shale has not been told yet that it may move them (ADDON-020, ADDON-028): no matching starts, the due
     /// ones wait in `due` and run when it is over (#1389).
     paused: bool,
+}
+
+impl Default for Matching {
+    fn default() -> Self {
+        Matching { vault: None, generation: 0, since: None, seen: None, due: BTreeSet::new(), jobs: BTreeMap::new(), tree: TreeLock::unbound(), paused: false }
+    }
 }
 
 impl Matching {

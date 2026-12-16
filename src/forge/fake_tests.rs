@@ -31,7 +31,7 @@ fn frg_131_two_accounts_of_two_kinds_with_followed_repositories() {
         ForgeUpdate::Repos { account, repos } => {
             assert_eq!(account, FORGEJO);
             let main = repos.iter().find(|r| r.full_name == MAIN_REPO).unwrap();
-            assert_eq!((main.open_issues, main.open_pulls), (35, 2), "the counts of the sidebar are the open ones");
+            assert_eq!((main.open_issues, main.open_pulls), (Some(35), Some(2)), "the counts of the sidebar are the open ones");
         }
         other => panic!("not repos: {other:?}"),
     }
@@ -94,4 +94,21 @@ fn frg_131_the_fake_logs_what_it_was_asked_answers_at_once_and_says_when_an_item
     assert!(matches!(&got[0], ForgeUpdate::Failed { what: Failed::Item(_), .. }) && matches!(&got[1], ForgeUpdate::Failed { what: Failed::Comments(_), .. }) && matches!(&got[2], ForgeUpdate::Runs { .. }));
     assert_eq!(log.lock().unwrap().len(), 4, "every command is logged");
     assert_eq!(ISSUES, 43);
+}
+
+// spec: FRG-131, FRG-236
+#[test]
+fn frg_131_the_fake_answers_the_checks_of_a_commit_and_has_a_run_that_is_going_on_with_jobs_and_runs_with_the_sha_of_their_commit() {
+    let ForgeUpdate::Checks { state, checks, sha, .. } = ask(ForgeCommand::Checks { account: FORGEJO.into(), repo: MAIN_REPO.into(), sha: pull_sha(3) }).remove(0) else { panic!("not checks") };
+    assert_eq!((state, checks.len(), sha.as_str()), (Ci::Failed, 3, pull_sha(3).as_str()), "a pull request's head has three checks, one failed");
+    let ForgeUpdate::Checks { state, checks, .. } = ask(ForgeCommand::Checks { account: FORGEJO.into(), repo: MAIN_REPO.into(), sha: commit_sha(2) }).remove(0) else { panic!("not checks") };
+    assert_eq!((state, checks.len()), (Ci::Passed, 1));
+    let (runs, _, _) = list_of(ItemKind::Run, Filter::default(), 1);
+    assert_eq!(runs[1].ci, Ci::Running, "one run is going on");
+    assert!(runs.iter().all(|r| r.sha.len() == 40) && runs[1].duration_s.is_none() && runs[2].duration_s.is_some());
+    let key = ItemKey { r: ForgeRef::new(FORGEJO, MAIN_REPO, ItemKind::Run), id: runs[1].id.clone() };
+    let ForgeUpdate::Item { detail, .. } = ask(ForgeCommand::Item(key)).remove(0) else { panic!("not an item") };
+    assert_eq!(detail.checks.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["compile", "test"]);
+    let (pulls, _, _) = list_of(ItemKind::Pull, Filter::default(), 1);
+    assert!(pulls.iter().all(|p| p.sha.len() == 40), "every pull request has the sha of its head");
 }

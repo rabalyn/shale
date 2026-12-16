@@ -172,6 +172,31 @@ fn exclude_turns_shales_rule_back_on_and_the_rest_goes_to_the_remote() {
     assert!(files.contains("Note.md") && !files.contains("Adressbuch"), "{files}");
 }
 
+// spec: SYNC-140, SYNC-092
+#[cfg(target_os = "linux")]
+#[test]
+fn sync_140_exclude_writes_no_rule_for_a_file_whose_name_is_not_text_and_it_stays_in_the_list() {
+    let (mut app, _root, v, _remote, _git) = app_with_remote("ignore-ui-exclude-bytes");
+    let mut d = ignore::Doc::default();
+    d.ensure_block(&app.ignore_sources().rules());
+    d.set_on("/Adressbuch/", false);
+    ignore::write(&v, &d).unwrap();
+    let odd = crate::git::names::path_of(b"Pers\xe9.md").unwrap();
+    std::fs::write(v.join(&odd), "---\ntype: person\n---\nMax\n").unwrap();
+    app.start_sync();
+    wait(&mut app);
+    assert_eq!(app.sync.last_report.clone().unwrap().blocked.len(), 2, "the address book and the odd note");
+    let rules = app.ignore_sources().rules();
+    // the break: in `exclude_blocked` take the `partition(guard::excludable)` out (a rule `/Pers?.md` is written from the lossy name, which matches nothing, and the file is dropped from the list as if done)
+    app.ignore_apply(vec![Act::Exclude], &v, &rules);
+    wait(&mut app);
+    let raw = ignore::read_raw(&v).unwrap();
+    assert!(raw.contains("\n/Adressbuch/\n") && !raw.contains("Pers"), "{raw}");
+    let r = app.sync.last_report.clone().unwrap();
+    assert!(!r.pushed && r.blocked.len() == 1 && r.blocked[0].at == odd, "{r:?}");
+    assert!(app.sync.ignore.message.as_ref().is_some_and(|(m, _)| m.contains("not text") && m.contains("Push anyway")), "{:?}", app.sync.ignore.message);
+}
+
 // spec: SYNC-093
 #[test]
 fn files_that_are_tracked_and_ignored_are_listed_and_stop_tracking_asks_first() {
@@ -198,4 +223,116 @@ fn files_that_are_tracked_and_ignored_are_listed_and_stop_tracking_asks_first() 
     wait(&mut app);
     assert!(!run(&git, &v, &["ls-files"]).contains("Adressbuch"));
     assert!(v.join("Adressbuch/Max.md").exists());
+}
+
+// spec: DATA-032, SYNC-090
+#[test]
+fn data_032_the_raw_editor_keeps_the_text_when_the_file_changed_while_it_was_open_and_does_not_open_a_file_that_cannot_be_read() {
+    let (mut app, _root, v, _remote, _git) = app_with_remote("ignore-ui-raw-changed");
+    let rules = app.ignore_sources().rules();
+    crate::fsutil::write_atomic(&v.join(".gitignore"), b"*.log\n").unwrap();
+    app.ignore_apply(vec![Act::RawOpen], &v, &rules);
+    assert_eq!(app.sync.ignore.raw.as_deref(), Some("*.log\n"));
+    // another program saves meanwhile (a plain edit, no fault needed)
+    crate::fsutil::write_atomic(&v.join(".gitignore"), b"*.log\n*.tmp\n").unwrap();
+    // the break: in `git::ignore::write_raw` delete the `if now != opened { return Err(...) }` check: the text of the editor replaces theirs (passing `&text` twice would still refuse, the file differs from it)
+    app.ignore_apply(vec![Act::RawSave("*.log\nmine\n".into())], &v, &rules);
+    assert_eq!(ignore::read_raw(&v).unwrap(), "*.log\n*.tmp\n", "their version is whole");
+    assert!(app.sync.ignore.raw.is_some(), "the text stays in the editor");
+    assert!(app.sync.ignore.message.as_ref().is_some_and(|(m, ok)| !ok && m.contains("Nothing was saved")), "{:?}", app.sync.ignore.message);
+    // a file that cannot be read does not open as an empty one
+    app.ignore_apply(vec![Act::RawCancel], &v, &rules);
+    std::fs::write(v.join(".gitignore"), b"caf\xe9\n").unwrap();
+    // the break: in `Act::RawOpen` use `ignore::read_raw(root).unwrap_or_default()` again: the editor opens with an empty text
+    app.ignore_apply(vec![Act::RawOpen], &v, &rules);
+    assert!(app.sync.ignore.raw.is_none(), "not opened");
+    assert!(app.sync.ignore.message.as_ref().is_some_and(|(m, ok)| !ok && m.contains("could not be read")), "{:?}", app.sync.ignore.message);
+    assert_eq!(std::fs::read(v.join(".gitignore")).unwrap(), b"caf\xe9\n");
+    // a file that nobody changed while the editor was open is saved
+    std::fs::write(v.join(".gitignore"), b"*.log\n").unwrap();
+    app.ignore_apply(vec![Act::RawOpen], &v, &rules);
+    // the break: in `Act::RawOpen` do not set `raw_opened` (it stays empty): the file differs from "" and the save is refused
+    app.ignore_apply(vec![Act::RawSave("*.log\nmine\n".into())], &v, &rules);
+    assert_eq!(ignore::read_raw(&v).unwrap(), "*.log\nmine\n", "{:?}", app.sync.ignore.message);
+    assert!(app.sync.ignore.raw.is_none(), "the editor is closed");
+}
+
+// spec: SYNC-144, SYNC-093
+#[cfg(unix)]
+#[test]
+fn sync_144_stop_tracking_that_git_did_not_do_is_said_in_the_error_style_and_the_list_is_read_again() {
+    let (mut app, root, v, _remote, git) = app_with_remote("ignore-ui-untrack-honest");
+    app.start_sync();
+    wait(&mut app);
+    let rules = app.ignore_sources().rules();
+    app.ignore_apply(vec![Act::PushAnyway], &v, &rules);
+    wait(&mut app);
+    app.ignore_apply(vec![Act::AddMissing], &v, &rules);
+    let _ = page(&mut app);
+    wait(&mut app);
+    assert!(has(&page(&mut app), "Adressbuch/Max.md"), "the file is listed");
+    // a git that does nothing for `rm --cached` and says nothing
+    let script = root.join("no-rm");
+    crate::test_exec::write_script(&script, "#!/bin/sh\ncase \" $* \" in\n  *\" rm --cached \"*) exit 0;;\nesac\nexec git \"$@\"\n");
+    app.sync.git = Git { program: script, env: git.env.clone() };
+    app.ignore_apply(vec![Act::Untrack], &v, &rules);
+    wait(&mut app);
+    // the break: in `ignore::stop_tracking` take the look-up with `ls-files` out and answer `Ok(files.len())`: the message says "1 file(s) are not tracked any more" while git tracks the file
+    let (said, ok) = app.sync.ignore.message.clone().expect("the button says what happened");
+    assert!(!ok && said.contains("still tracks 1 of the 1 file(s)") && said.contains("“Adressbuch/Max.md”"), "{said}");
+    assert!(run(&git, &v, &["ls-files"]).contains("Adressbuch/Max.md") && v.join("Adressbuch/Max.md").exists(), "git tracks it still, and it is in the vault");
+    assert!(app.sync.ignore.tracked.is_none(), "the list is read again");
+}
+
+// spec: SYNC-146
+#[test]
+fn sync_146_the_ignore_editor_writes_nothing_while_another_job_has_the_lock_and_keeps_what_was_typed() {
+    let (mut app, _root, v, _remote, _git) = app_with_remote("ignore-ui-busy");
+    crate::fsutil::write_atomic(&v.join(".gitignore"), b"# mine\n*.log\n").unwrap();
+    let rules = app.ignore_sources().rules();
+    let before = ignore::read_raw(&v).unwrap();
+    app.sync.ignore.new_rule = "*.tmp".into();
+    app.sync.ignore.raw = Some("# typed by hand\n*.zip\n".into());
+    let other = app.sync.tree.try_hold().expect("the lock is free");
+    // the break: in `try_ignore_edit` and the arm of `RawSave` write without `try_hold_sync_tree`
+    app.ignore_apply(vec![Act::AddOwn("*.tmp".into()), Act::RawSave("# typed by hand\n*.zip\n".into())], &v, &rules);
+    assert_eq!(ignore::read_raw(&v).unwrap(), before, "nothing was written while the other job had the lock");
+    assert!(app.sync.ignore.message.as_ref().is_some_and(|(m, ok)| !ok && m.contains("in use")), "{:?}", app.sync.ignore.message);
+    assert_eq!(app.sync.ignore.new_rule, "*.tmp", "the typed rule stays in its field");
+    assert_eq!(app.sync.ignore.raw.as_deref(), Some("# typed by hand\n*.zip\n"), "and the typed file stays in its editor");
+    drop(other);
+    app.ignore_apply(vec![Act::AddOwn("*.tmp".into())], &v, &rules);
+    assert_eq!(ignore::read_raw(&v).unwrap(), "# mine\n*.log\n*.tmp\n", "written once, when the lock is free");
+    assert!(app.sync.ignore.new_rule.is_empty());
+    app.ignore_apply(vec![Act::RawSave("# typed by hand\n*.zip\n".into())], &v, &rules);
+    assert_eq!(ignore::read_raw(&v).unwrap(), "# typed by hand\n*.zip\n");
+    assert!(app.sync.ignore.raw.is_none());
+}
+
+// spec: SYNC-146
+#[test]
+fn sync_146_push_anyway_and_exclude_change_nothing_while_another_job_has_the_lock() {
+    let (mut app, _root, v, remote, git) = app_with_remote("ignore-ui-busy-push");
+    let mut d = ignore::Doc::default();
+    d.ensure_block(&app.ignore_sources().rules());
+    d.set_on("/Adressbuch/", false);
+    ignore::write(&v, &d).unwrap();
+    app.start_sync();
+    wait(&mut app);
+    assert_eq!(app.sync.last_report.clone().unwrap().blocked.len(), 1);
+    let rules = app.ignore_sources().rules();
+    let (rules_before, checked_before) = (ignore::read_raw(&v).unwrap(), std::fs::read(v.join(".shale/push-checked.json")).ok());
+    let other = app.sync.tree.try_hold().expect("the lock is free");
+    // the break: in `push_anyway` call `guard::approve` without `try_hold_sync_tree`
+    app.ignore_apply(vec![Act::PushAnyway, Act::Exclude], &v, &rules);
+    assert_eq!(ignore::read_raw(&v).unwrap(), rules_before);
+    assert_eq!(std::fs::read(v.join(".shale/push-checked.json")).ok(), checked_before, "no file was marked as checked");
+    assert_eq!(app.sync.last_report.clone().unwrap().blocked.len(), 1, "the files are still held back, and the buttons stay");
+    assert!(app.sync.ignore.message.as_ref().is_some_and(|(m, ok)| !ok && m.contains("in use")), "{:?}", app.sync.ignore.message);
+    assert!(!app.sync.running(), "no sync was started on the way");
+    drop(other);
+    app.ignore_apply(vec![Act::PushAnyway], &v, &rules);
+    wait(&mut app);
+    assert!(app.sync.last_report.clone().unwrap().pushed);
+    assert!(run(&git, &remote, &["ls-tree", "-r", "--name-only", "main"]).contains("Adressbuch/Max.md"));
 }

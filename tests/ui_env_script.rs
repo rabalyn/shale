@@ -130,6 +130,112 @@ fn dev_084_a_network_with_an_old_subnet_is_made_again_only_when_nothing_is_on_it
     assert!(stderr(&out).contains("net down") && !log.contains("network rm") && !log.contains("network create"), "{}{log}", stderr(&out));
 }
 
+// spec: DEV-206
+#[test]
+fn dev_206_the_profile_can_be_a_folder_on_disk_and_the_default_stays_the_memory_disk() {
+    let dir = TestDir::new("ui-env-profile");
+    let shale = fake_binary(&dir);
+    let home = dir.join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    let tmpfs = "/profile:rw,mode=0700,size=1g,nosuid,nodev,U";
+    let default = lines(&dry(&home, &shale, &["run", "--", "x"]));
+    assert!(default.windows(2).any(|w| w[0] == "--tmpfs" && w[1] == tmpfs), "{default:?}");
+    // an empty folder: mounted at /profile, and the memory disk is gone
+    let profile = dir.join("profile");
+    std::fs::create_dir_all(&profile).unwrap();
+    let out = dry(&home, &shale, &["run", "--profile", profile.to_str().unwrap(), "--", "x"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let l = lines(&out);
+    let real = std::fs::canonicalize(&profile).unwrap();
+    assert!(l.windows(2).any(|w| w[0] == "-v" && w[1] == format!("{}:/profile:rw", real.display())), "{l:?}");
+    assert!(!l.iter().any(|x| x == tmpfs), "{l:?}");
+    // a folder with something in it and no marker is not a profile of ours
+    let other = dir.join("other");
+    std::fs::create_dir_all(&other).unwrap();
+    std::fs::write(other.join("file"), "x").unwrap();
+    let out = dry(&home, &shale, &["run", "--profile", other.to_str().unwrap(), "--", "x"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(stderr(&out).contains("has no .shale-ui-env-profile"), "{}", stderr(&out));
+    // the marker of an earlier run makes it reusable
+    std::fs::write(other.join(".shale-ui-env-profile"), "").unwrap();
+    assert!(dry(&home, &shale, &["run", "--profile", other.to_str().unwrap(), "--", "x"]).status.success());
+    // the fence of every mount applies: a dot folder of the home folder, a system folder
+    std::fs::create_dir_all(home.join(".cache/prof")).unwrap();
+    let out = dry(&home, &shale, &["run", "--profile", home.join(".cache/prof").to_str().unwrap(), "--", "x"]);
+    assert!(!out.status.success() && stderr(&out).contains("dot folder of the home folder"), "{}", stderr(&out));
+    let out = dry(&home, &shale, &["run", "--profile", "/etc/profile-x", "--", "x"]);
+    assert!(!out.status.success() && stderr(&out).contains("a system folder"), "{}", stderr(&out));
+    // a dry run changes nothing on disk
+    assert!(!profile.join(".shale-ui-env-profile").exists());
+}
+
+// spec: DEV-215
+#[test]
+fn dev_215_the_memory_of_the_container_can_be_capped_without_swap_for_the_memory_harness_only() {
+    let dir = TestDir::new("ui-env-memory");
+    let shale = fake_binary(&dir);
+    let home = dir.join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    let run = |extra: &[&str]| {
+        let mut args = vec!["run"];
+        args.extend_from_slice(extra);
+        args.extend_from_slice(&["--", "x"]);
+        dry(&home, &shale, &args)
+    };
+    // without the option the command has no memory argument at all
+    let plain = lines(&run(&[]));
+    assert!(!plain.iter().any(|l| l.starts_with("--memory")), "{plain:?}");
+    // the cap and an equal memory + swap, so there is no swap
+    for size in ["4g", "8192m", "12g"] {
+        let out = run(&["--name", "shale-ui-run-mem-a1", "--memory", size]);
+        assert!(out.status.success(), "{size}: {}", stderr(&out));
+        let l = lines(&out);
+        assert!(l.windows(2).any(|w| w[0] == "--memory" && w[1] == size), "{l:?}");
+        assert!(l.windows(2).any(|w| w[0] == "--memory-swap" && w[1] == size), "{l:?}");
+    }
+    // a plain size only: a number and m or g
+    for bad in ["4", "4gb", "0g", "-4g", "4.5g", "4g;ls", "$(id)", "g", "1e3m", "99999999m"] {
+        let out = run(&["--name", "shale-ui-run-mem-a1", "--memory", bad]);
+        assert!(!out.status.success() && stderr(&out).contains("not a plain size"), "{bad:?}: {}", stderr(&out));
+    }
+    // only the harness's own names, whatever the order of the options
+    for args in [vec!["--memory", "4g"], vec!["--memory", "4g", "--name", "shale-ui-run-1"], vec!["--name", "shale-ui-run-1", "--memory", "4g"]] {
+        let out = run(&args);
+        assert!(!out.status.success() && stderr(&out).contains("--memory is for the memory harness"), "{args:?}: {}", stderr(&out));
+    }
+    let l = lines(&run(&["--memory", "8g", "--name", "shale-ui-run-mem-zz"]));
+    assert!(l.windows(2).any(|w| w[0] == "--memory" && w[1] == "8g"), "{l:?}");
+}
+
+// spec: DEV-218
+#[test]
+fn dev_218_the_container_can_be_held_to_processors_by_an_affinity_for_the_memory_harness_only() {
+    let dir = TestDir::new("ui-env-cpuset");
+    let shale = fake_binary(&dir);
+    let home = dir.join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    let run = |extra: &[&str]| {
+        let mut args = vec!["run"];
+        args.extend_from_slice(extra);
+        args.extend_from_slice(&["--", "x"]);
+        dry(&home, &shale, &args)
+    };
+    assert!(!lines(&run(&[])).iter().any(|l| l.starts_with("--cpuset")), "no processor argument without the option");
+    for list in ["0,2,4,6", "0-3", "5", "0-3,8,10-11"] {
+        let out = run(&["--name", "shale-ui-run-mem-a1", "--cpuset-cpus", list]);
+        assert!(out.status.success(), "{list}: {}", stderr(&out));
+        assert!(lines(&out).windows(2).any(|w| w[0] == "--cpuset-cpus" && w[1] == list), "{list}");
+    }
+    // a list of processors only; no quota option exists
+    for bad in ["", "a", "0;ls", "0,", "-1", "0-", "$(id)", "0 1"] {
+        let out = run(&["--name", "shale-ui-run-mem-a1", "--cpuset-cpus", bad]);
+        assert!(!out.status.success(), "{bad:?} must be refused");
+    }
+    let out = run(&["--cpuset-cpus", "0-3"]);
+    assert!(!out.status.success() && stderr(&out).contains("--cpuset-cpus is for the memory harness"), "{}", stderr(&out));
+    assert!(!run(&["--name", "shale-ui-run-mem-a1", "--cpus", "4"]).status.success(), "a share of processor time is not offered");
+}
+
 // spec: DEV-085
 #[test]
 fn dev_085_an_unknown_stack_is_refused_and_the_known_ones_have_host_names() {
@@ -613,7 +719,7 @@ mkdir /tmp/r && git init -q --bare /tmp/r/x.git && git ls-remote /tmp/r/x.git &&
     assert!(!no_git.contains("git version") && !no_git.contains("status=0"), "git cannot be run with SHALE_UI_NO_GIT=1: {no_git}");
 }
 
-// ---- recording in the fence: secrets, more stacks, ffmpeg (DEV-173, #1347) ----
+// ---- recording in the fence: secrets, more stacks, ffmpeg (DEV-222, #1347) ----
 
 /// `seed-secrets FILE` with the pretend `secret-tool` of the image, its entries in `keyring`.
 fn seed(file: &Path, keyring: &Path) -> Output {
@@ -626,9 +732,9 @@ fn lookup(keyring: &Path, application: &str, server: &str, user: &str) -> Option
     out.status.success().then(|| String::from_utf8_lossy(&out.stdout).to_string())
 }
 
-// spec: DEV-173
+// spec: DEV-222
 #[test]
-fn dev_173_seeded_secrets_are_found_by_the_pretend_secret_tool_under_the_attributes_the_program_uses() {
+fn dev_222_seeded_secrets_are_found_by_the_pretend_secret_tool_under_the_attributes_the_program_uses() {
     // the program asks the keyring for `application`, `server` and `user`, in this order, after `--`
     let source = std::fs::read_to_string(root().join("src/secrets/secret_tool.rs")).unwrap();
     assert!(source.contains(r#"["--", "application", app, "server", server, "user", user]"#), "src/secrets/secret_tool.rs asks for other attributes; fix seed-secrets and the format of `secrets`");
@@ -653,9 +759,9 @@ fn dev_173_seeded_secrets_are_found_by_the_pretend_secret_tool_under_the_attribu
     assert_eq!(seed(&dir.join("nothing"), &keyring).status.code(), Some(2));
 }
 
-// spec: DEV-173
+// spec: DEV-222
 #[test]
-fn dev_173_secrets_are_mounted_read_only_put_into_the_profile_by_the_image_and_are_on_no_command_line() {
+fn dev_222_secrets_are_mounted_read_only_put_into_the_profile_by_the_image_and_are_on_no_command_line() {
     let dir = TestDir::new("ui-env-secrets");
     let shale = fake_binary(&dir);
     let home = dir.join("home");
@@ -683,9 +789,9 @@ fn dev_173_secrets_are_mounted_read_only_put_into_the_profile_by_the_image_and_a
     assert!(stderr(&dot).contains("dot folder"), "{}", stderr(&dot));
 }
 
-// spec: DEV-085, DEV-173
+// spec: DEV-085, DEV-222
 #[test]
-fn dev_173_paperless_zammad_and_xwiki_have_a_host_name_and_a_forward_to_the_port_the_tests_use() {
+fn dev_222_paperless_zammad_and_xwiki_have_a_host_name_and_a_forward_to_the_port_the_tests_use() {
     let dir = TestDir::new("ui-env-more-stacks");
     let shale = fake_binary(&dir);
     let listed = Command::new("bash").arg(ui_env_sh()).arg("stacks").output().expect("bash runs");
@@ -767,9 +873,9 @@ fn dev_179_the_feeds_stack_has_its_names_and_its_ca_in_the_fence() {
     }
 }
 
-// spec: DEV-173
+// spec: DEV-222
 #[test]
-fn dev_173_the_image_has_ffmpeg_and_the_seeding_script_and_a_change_of_either_builds_it_again() {
+fn dev_222_the_image_has_ffmpeg_and_the_seeding_script_and_a_change_of_either_builds_it_again() {
     let text = std::fs::read_to_string(root().join("tests/ui-env/Containerfile")).unwrap();
     let packages: Vec<&str> = text.lines().filter(|l| l.starts_with("        ")).flat_map(|l| l.trim().trim_end_matches('\\').split_whitespace()).collect();
     assert!(packages.contains(&"ffmpeg"), "the program encodes its videos with the system's ffmpeg: {packages:?}");
@@ -783,10 +889,10 @@ fn dev_173_the_image_has_ffmpeg_and_the_seeding_script_and_a_change_of_either_bu
     assert_ne!(std::fs::metadata(root().join("tests/ui-env/seed-secrets")).unwrap().permissions().mode() & 0o111, 0, "executable");
 }
 
-// spec: DEV-173
+// spec: DEV-222
 #[test]
 #[ignore = "needs podman: a seeded secret is found by the pretend secret-tool of the image"]
-fn ui_env_dev_173_a_seeded_secret_is_found_by_the_pretend_secret_tool_in_the_container() {
+fn ui_env_dev_222_a_seeded_secret_is_found_by_the_pretend_secret_tool_in_the_container() {
     let dir = TestDir::new("ui-env-seeded");
     let file = dir.join("secrets.txt");
     std::fs::write(&file, "shale-paperless|http://localhost:18100|admin|a-seeded-test-value\n").unwrap();
@@ -798,4 +904,48 @@ fn ui_env_dev_173_a_seeded_secret_is_found_by_the_pretend_secret_tool_in_the_con
     let ffmpeg = ui_env(&["run", "--no-display", "--", "ffmpeg", "-version"]);
     let _ = ui_env(&["down"]);
     assert!(ffmpeg.status.success() && String::from_utf8_lossy(&ffmpeg.stdout).starts_with("ffmpeg version"), "{}", stderr(&ffmpeg));
+}
+
+// spec: DATA-029, DATA-030
+#[test]
+fn data_029_the_scenario_of_the_lost_x_server_is_a_script_that_parses_and_kills_the_server_it_started() {
+    let path = root().join("tests/ui-env/session-end-x11.sh");
+    let out = Command::new("bash").arg("-n").arg(&path).output().expect("bash runs");
+    assert!(out.status.success(), "{}", stderr(&out));
+    let text = std::fs::read_to_string(&path).unwrap();
+    for part in ["Xvfb :77", "kill -9 \"$X\"", "--dev=content", "recovery", "261115_Smoke.md"] {
+        assert!(text.contains(part), "the scenario names {part}");
+    }
+}
+
+// spec: DATA-029, DATA-030
+#[test]
+#[ignore = "needs podman, the image of the fence and a built shale: the X server ends under a running Shale and the typed text is kept"]
+fn ui_env_data_029_the_text_typed_when_the_x_server_ends_is_on_disk_afterwards() {
+    let out = Command::new("bash").arg(root().join("tests/ui-env/session-end-x11.sh")).output().expect("bash runs");
+    assert!(out.status.success(), "{}\n{}", String::from_utf8_lossy(&out.stdout), stderr(&out));
+}
+
+// spec: CRASH-007
+#[test]
+fn crash_007_the_scenario_of_start_again_is_a_script_that_parses_holds_the_lock_from_outside_and_waits_for_the_line_of_the_program() {
+    let path = root().join("tests/ui-env/start-again-x11.sh");
+    let out = Command::new("bash").arg("-n").arg(&path).output().expect("bash runs");
+    assert!(out.status.success(), "{}", stderr(&out));
+    let text = std::fs::read_to_string(&path).unwrap();
+    for part in ["Xvfb :77", "flock -F \"$LOCK\"", "--restarted --after-crash unknown", "SHALE_SCRIPT_INSTANCE=1", "--screenshot /out/after.png", "kill \"$HOLD\"", "can't be recreated"] {
+        assert!(text.contains(part), "the scenario names {part}");
+    }
+    // the line it waits for is the one that the program says when the window of the wait opens
+    let line = "shale: waiting for the old Shale to end";
+    assert!(text.contains(line), "the scenario waits for the line");
+    assert!(std::fs::read_to_string(root().join("src/instance/start.rs")).unwrap().contains(line), "and the program prints it");
+}
+
+// spec: CRASH-007
+#[test]
+#[ignore = "needs podman, the image of the fence and a built shale: a start that waited for the old Shale's lock opens its own window when the lock is let go"]
+fn ui_env_crash_007_a_start_again_that_waited_for_the_lock_goes_on_in_its_own_window() {
+    let out = Command::new("bash").arg(root().join("tests/ui-env/start-again-x11.sh")).output().expect("bash runs");
+    assert!(out.status.success(), "{}\n{}", String::from_utf8_lossy(&out.stdout), stderr(&out));
 }

@@ -127,7 +127,7 @@ fn frg_160_repositories_come_from_the_users_repositories_and_the_followed_ones_o
     value.validate().unwrap();
     assert_eq!(value.repos.len(), 1);
     let repo = &value.repos[0];
-    assert_eq!((repo.full_name.as_str(), repo.default_branch.as_str(), repo.private, repo.open_issues, repo.open_pulls), (REPO, "main", true, 100, 5));
+    assert_eq!((repo.full_name.as_str(), repo.default_branch.as_str(), repo.private, repo.open_issues, repo.open_pulls), (REPO, "main", true, Some(100), Some(5)));
     assert_eq!(repo.url, "https://forge.example/labowner/forge-lab");
     assert_eq!(b.fake.requests(), ["GET /user/repos?limit=30&page=1"]);
     // followed repositories: one request each, and one that is gone (a plain-text 404) is left out
@@ -439,7 +439,7 @@ fn frg_165_the_version_tells_gitea_and_forgejo_apart_and_whether_shale_supports_
     assert!(map::parse_version("16.0.0+gitea-1.22.0").unwrap().warning().unwrap().contains("Forgejo 17 and the long-term release 15"));
 }
 
-// spec: FRG-165, FRG-006
+// spec: FRG-165, FRG-006, FRG-020, FRG-021
 #[test]
 fn frg_165_the_check_of_the_account_names_the_forge_its_version_and_the_user_and_keeps_the_persons_choice() {
     for (flavour, kind, name, number) in [(Flavour::Forgejo17, "forgejo", "Forgejo", "17.0.3"), (Flavour::Forgejo15, "forgejo", "Forgejo", "15.0.13"), (Flavour::Gitea127, "gitea", "Gitea", "1.27.3")] {
@@ -479,7 +479,7 @@ fn frg_165_the_check_of_the_account_names_the_forge_its_version_and_the_user_and
 }
 
 #[test]
-fn frg_015_an_item_that_cannot_be_read_is_a_row_of_its_own_and_a_write_is_not_built_yet() {
+fn frg_015_an_item_that_cannot_be_read_is_a_row_of_its_own_and_a_write_that_is_not_known_is_refused() {
     let b = bench(Flavour::Gitea127);
     let page = json!([{"number": 3, "title": "fine", "state": "open", "pull_request": null}, {"title": "no number"}, "a string", {"number": 2, "title": 5, "state": ["open"]}]);
     b.fake.server(|s| s.overrides.insert(issues_target(1), page.to_string()));
@@ -490,8 +490,9 @@ fn frg_015_an_item_that_cannot_be_read_is_a_row_of_its_own_and_a_write_is_not_bu
     // a list that is no list is an error for the request, not a page
     b.fake.server(|s| s.overrides.insert(issues_target(2), "{\"message\": \"odd\"}".to_string()));
     assert!(matches!(Gitea.list(&b.cx(), &params(ForgeItemKind::Issue, 2), None), Err(ForgeError::Parse(_))));
-    let e = Gitea.act(&b.cx(), &shale_source_protocol::ForgeAction::Unknown).unwrap_err();
-    assert!(matches!(&e, ForgeError::NotBuilt(m) if m.contains("Writing to Gitea, Forgejo and Codeberg is not built yet")), "{e}");
+    let before_write = b.fake.count();
+    assert!(matches!(Gitea.act(&b.cx(), &ForgeAction::Unknown), ForgeActResult::Refused { .. }));
+    assert_eq!(b.fake.count(), before_write, "a refusal sends nothing");
 }
 
 #[test]
@@ -581,4 +582,78 @@ fn frg_166_the_hostile_items_pass_through_whole_and_inert_on_every_forge() {
     assert_eq!(item.author.as_ref().map(|a| (a.login.as_str(), a.avatar_url.as_str())), Some(("evilname", "")));
     assert_eq!(page.details[0].body_markdown, "body");
     assert!(validator(&[json!({"updated_at": "yesterday"})], 30).is_none(), "a time that is none gives no validator");
+}
+
+fn run_of(b: &Bench, id: &str) -> shale_source_protocol::ForgeRun {
+    let p = shale_source_protocol::ForgeRunParams { account: ACCOUNT.into(), repo: REPO.into(), id: id.into() };
+    match Gitea.run(&b.cx(), &p, None).unwrap() {
+        Fetch::Fresh { value, .. } => {
+            value.validate().unwrap();
+            value.run
+        }
+        Fetch::NotModified => panic!("a 304 without an ETag"),
+    }
+}
+
+// spec: FRG-231, FRG-169
+#[test]
+fn frg_231_forgejo_17_and_gitea_give_the_jobs_of_a_run_by_their_own_words_and_the_latest_attempt_counts() {
+    // not recorded: a single run and its jobs are built from the documented field names (Forgejo 17 answers an array of ActionRunJob with `attempt` and no `conclusion`,
+    // Gitea 1.27 an object with `jobs` and `run_attempt`, `status` and `conclusion`)
+    let b = bench(Flavour::Forgejo17);
+    let run = json!({"id": 11, "title": "ci run", "workflow_id": "ci.yml", "commit_sha": HEAD_SHA, "event": "push", "prettyref": "main", "status": "success",
+        "started": "2026-12-14T10:00:00Z", "stopped": "2026-12-14T10:02:00Z", "html_url": format!("{SITE}/labowner/forge-lab/actions/runs/11")});
+    let jobs = json!([
+        {"id": 1, "run_id": 11, "name": "build", "status": "failure", "attempt": 1, "html_url": "/labowner/forge-lab/actions/runs/11/jobs/0"},
+        {"id": 3, "run_id": 11, "name": "build", "status": "success", "attempt": 2, "html_url": "/labowner/forge-lab/actions/runs/11/jobs/1"},
+        {"id": 2, "run_id": 11, "name": "test", "status": "running", "attempt": 1, "html_url": "//evil.example/x"}
+    ]);
+    b.fake.server(|s| {
+        s.overrides.insert(format!("/repos/{REPO}/actions/runs/11"), run.to_string());
+        s.overrides.insert(format!("/repos/{REPO}/actions/runs/11/jobs"), jobs.to_string());
+    });
+    let r = run_of(&b, "11");
+    assert_eq!((r.status, r.duration_s, r.sha.as_str(), r.branch.as_str()), (ForgeCiState::Success, Some(120), HEAD_SHA, "main"));
+    let seen: Vec<(&str, ForgeCiState, &str)> = r.jobs.iter().map(|j| (j.name.as_str(), j.ci, j.url.as_str())).collect();
+    assert_eq!(seen, [("build", ForgeCiState::Success, format!("{SITE}/labowner/forge-lab/actions/runs/11/jobs/1").as_str()), ("test", ForgeCiState::Running, "")]);
+    assert_eq!(b.fake.requests(), [format!("GET /repos/{REPO}/actions/runs/11"), format!("GET /repos/{REPO}/actions/runs/11/jobs")]);
+    // Gitea 1.27
+    let g = bench(Flavour::Gitea127);
+    let run = json!({"id": 11, "display_title": "ci run", "head_sha": HEAD_SHA, "path": "ci.yml@refs/heads/main", "event": "push", "status": "completed", "conclusion": "failure",
+        "started_at": "2026-12-14T10:00:00Z", "completed_at": "2026-12-14T10:00:45Z", "html_url": format!("{SITE}/labowner/forge-lab/actions/runs/11")});
+    let jobs = json!({"total_count": 2, "jobs": [
+        {"name": "build", "status": "completed", "conclusion": "success", "run_attempt": 1, "html_url": format!("{SITE}/labowner/forge-lab/actions/runs/11/jobs/0")},
+        {"name": "test", "status": "completed", "conclusion": "failure", "run_attempt": 1}
+    ]});
+    g.fake.server(|s| {
+        s.overrides.insert(format!("/repos/{REPO}/actions/runs/11"), run.to_string());
+        s.overrides.insert(format!("/repos/{REPO}/actions/runs/11/jobs"), jobs.to_string());
+    });
+    let r = run_of(&g, "11");
+    assert_eq!((r.status, r.duration_s, r.jobs.iter().map(|j| (j.name.as_str(), j.ci)).collect::<Vec<_>>()), (ForgeCiState::Failure, Some(45), vec![("build", ForgeCiState::Success), ("test", ForgeCiState::Failure)]));
+}
+
+// spec: FRG-231, FRG-021
+#[test]
+fn frg_231_forgejo_15_has_no_jobs_address_so_the_jobs_are_the_statuses_of_the_commit_and_a_run_without_a_sha_has_none() {
+    let b = bench(Flavour::Forgejo15);
+    let run = json!({"id": 11, "title": "ci run", "workflow_id": "ci.yml", "commit_sha": HEAD_SHA, "event": "push", "prettyref": "main", "status": "running",
+        "started": "2026-12-14T10:00:00Z", "stopped": "1970-01-01T00:00:00Z", "html_url": format!("{SITE}/labowner/forge-lab/actions/runs/11")});
+    b.fake.server(|s| s.overrides.insert(format!("/repos/{REPO}/actions/runs/11"), run.to_string()));
+    let r = run_of(&b, "11");
+    assert_eq!((r.status, r.duration_s), (ForgeCiState::Running, None), "a run that is going on has no duration");
+    assert!(!r.jobs.is_empty() && r.jobs.len() <= shale_source_protocol::MAX_FORGE_JOBS, "the recorded statuses of the commit stand for the jobs");
+    assert!(r.jobs.iter().all(|j| !j.name.is_empty()));
+    let requests = b.fake.requests();
+    assert!(requests[1].ends_with("/actions/runs/11/jobs") && requests[2].contains(&format!("/commits/{HEAD_SHA}/status")), "{requests:?}");
+    // no sha: no jobs, and a 404 of the jobs address is never an error of the view
+    let bare = bench(Flavour::Forgejo15);
+    let run = json!({"id": 12, "title": "no sha", "event": "push", "status": "waiting", "html_url": format!("{SITE}/labowner/forge-lab/actions/runs/12")});
+    bare.fake.server(|s| s.overrides.insert(format!("/repos/{REPO}/actions/runs/12"), run.to_string()));
+    assert!(run_of(&bare, "12").jobs.is_empty());
+    // a malformed id is refused before a request
+    let before = bare.fake.count();
+    let p = shale_source_protocol::ForgeRunParams { account: ACCOUNT.into(), repo: REPO.into(), id: "1/../2".into() };
+    assert!(matches!(Gitea.run(&bare.cx(), &p, None), Err(ForgeError::Setup(_))));
+    assert_eq!(bare.fake.count(), before);
 }

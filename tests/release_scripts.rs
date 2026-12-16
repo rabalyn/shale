@@ -67,6 +67,18 @@ fn dev_127_test_perf_window_script_passes() {
     run("scripts/test-perf-window.sh");
 }
 
+// spec: DEV-201, DEV-202, DEV-203, DEV-204, DEV-205, DEV-206, DEV-207
+#[test]
+fn dev_201_test_perf_memory_script_passes() {
+    run("scripts/test-perf-memory.sh");
+}
+
+// spec: DEV-190, DEV-191, DEV-192, DEV-193, DEV-194, DEV-195, DEV-197, DEV-198, DEV-199, DEV-200
+#[test]
+fn dev_190_test_perf_memory_seed_script_passes() {
+    run("scripts/test-perf-memory-seed.sh");
+}
+
 // spec: FORGE-013, FORGE-014, BUILD-034, BUILD-037, FORGE-020, FORGE-036, DEV-045, BUILD-045, FORGE-038
 #[test]
 fn forge_013_forge_014_test_release_script_passes() {
@@ -147,6 +159,12 @@ fn forge_032_test_test_times_script_passes() {
 #[test]
 fn dev_011_test_env_tests_script_passes() {
     run("scripts/test-env-tests.sh");
+}
+
+// spec: BUILD-078
+#[test]
+fn build_078_test_check_linked_libs_script_passes() {
+    run("scripts/test-check-linked-libs.sh");
 }
 
 // spec: BUILD-025: BSD install (macOS) has no `-D` (create the leading folders), so the installer

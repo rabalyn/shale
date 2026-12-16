@@ -122,6 +122,8 @@ fn ext_197_the_manifest_is_valid_asks_for_no_network_and_declares_the_login_as_t
     assert_eq!((field("address").kind.clone(), field("address").required), (FieldKind::Text, false));
     assert!(s.fields.iter().all(|f| f.kind != FieldKind::Secret), "no password in the add-on's form: the login is the host's");
     assert_eq!(m.actions.iter().map(|a| a.id.as_str()).collect::<Vec<_>>(), ["check"]);
+    // EXT-390, CAL-019: the check is a button of the form, which asks in a helper of its own with the login the form has chosen
+    assert_eq!(m.actions.iter().filter(|a| a.account).map(|a| (a.id.as_str(), a.label.as_str())).collect::<Vec<_>>(), [("check", "Check the account")]);
     // what the helper is built with is the file
     assert_eq!(shale_addon_caldav::MANIFEST, fs::read_to_string(root().join("manifest.toml")).unwrap());
     assert_eq!(m.version, env!("CARGO_PKG_VERSION"), "the manifest and the crate are of one version");

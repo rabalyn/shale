@@ -627,3 +627,31 @@ fn addon_042_an_open_link_blocks_neither_the_sources_nor_the_sync_and_is_listed_
     // (the sync waits for a journal only, and there is none)
     assert!(!journal::interrupted(&d) && !app.addons_move.running());
 }
+
+// spec: CFG-095, ADDON-041
+#[test]
+fn cfg_095_the_yes_of_the_move_survives_a_change_of_another_setting_and_is_an_error_when_the_file_wins() {
+    let t = crate::config::testing::TestConfig::new("move-yes");
+    let vault = old_vault("move-yes-vault");
+    let mut app = app_on(&vault);
+    app.save_config();
+    let root = app.vault.as_ref().map(|v| v.root.clone()).unwrap();
+    // another program changes another setting, and nobody has looked
+    let edited = std::fs::read_to_string(t.file()).unwrap().replace("toolbar_size = 110", "toolbar_size = 21");
+    crate::config::write_private(&t.file(), edited.as_bytes()).unwrap();
+    app.addons_move_keep_yes(&root).unwrap();
+    assert!(consent::is_given(&app.cfg.addons_move_yes, &root));
+    assert_eq!(app.cfg.toolbar_size, 21, "their change is taken in");
+    assert!(consent::is_given(&crate::config::Config::load().0.addons_move_yes, &root), "the yes is in the file");
+    // another program set the list of the yes itself: its list is the file's, the yes of this device is not in it, and that is an error, not a yes
+    let other = std::env::temp_dir().join("cfg095-another-vault");
+    let mut theirs = crate::config::Config::load().0;
+    theirs.addons_move_yes = vec!["elsewhere".into()];
+    crate::config::write_private(&t.file(), crate::config::text::to_toml(&theirs).as_bytes()).unwrap();
+    // the break: in `addons_move_keep_yes` delete the `!consent::is_given(...)` look after the save
+    let e = app.addons_move_keep_yes(&other).unwrap_err();
+    assert!(e.contains("the yes could not be kept"), "{e}");
+    assert!(!consent::is_given(&app.cfg.addons_move_yes, &other));
+    assert_eq!(crate::config::Config::load().0.addons_move_yes, vec!["elsewhere".to_string()], "the file is as the other program left it");
+    assert!(app.toasts.iter().any(|(m, _)| m.contains("addons_move_yes")), "the value that the file won is named");
+}

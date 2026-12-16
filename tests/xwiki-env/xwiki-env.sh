@@ -22,11 +22,33 @@
 # limit for the start of the containers (tests/env-up.sh, DEV-095, SHALE_ENV_UP_TIMEOUT; the wait for XWiki's own
 # start-up has its own limit, SHALE_XWIKI_ENV_WAIT, 600 seconds).
 # SHALE_XWIKI_ENV_COMPOSE overrides the compose command, e.g. SHALE_XWIKI_ENV_COMPOSE="docker compose".
+# A copy for the memory measurement (#1448, DEV-213): SHALE_XWIKI_ENV_PROJECT (must begin with shale-xwiki-mem-; `reset` deletes the project's volumes, never
+# the normal ones), SHALE_XWIKI_ENV_PORT (on 127.0.0.1) and SHALE_XWIKI_ENV_DIR (an absolute folder for .work/). A copy only RESTORES the offline snapshot
+# (the cache folder): with no snapshot `up` stops and says so, it never installs the flavor from the network, never takes or forgets a snapshot, and it does not pull an image.
+# Without these three variables everything is as it was.
 set -eu
 cd "$(dirname "$0")"
 HERE=$(pwd)
+PROJECT=${SHALE_XWIKI_ENV_PROJECT:-shale-xwiki-env}
+COPY=0
+case $PROJECT in
+  shale-xwiki-env) ;;
+  shale-xwiki-mem-[a-z0-9]*)
+    case $PROJECT in *[!a-z0-9-]*) echo "SHALE_XWIKI_ENV_PROJECT must be lower case letters, digits and - (got '$PROJECT')" >&2; exit 2 ;; esac
+    COPY=1 ;;
+  *) echo "SHALE_XWIKI_ENV_PROJECT must be shale-xwiki-env or begin with shale-xwiki-mem- (reset deletes the project's volumes; got '$PROJECT')" >&2; exit 2 ;;
+esac
 WORK="$HERE/.work"
 PORT=18190
+if [ "$COPY" = 1 ]; then
+  PORT=${SHALE_XWIKI_ENV_PORT:?a copy needs SHALE_XWIKI_ENV_PORT}
+  case $PORT in '' | *[!0-9]*) echo "SHALE_XWIKI_ENV_PORT must be a port number" >&2; exit 2 ;; esac
+  [ "$PORT" != 18190 ] || { echo "SHALE_XWIKI_ENV_PORT of a copy must not be the normal stack's 18190" >&2; exit 2; }
+  case ${SHALE_XWIKI_ENV_DIR:?a copy needs SHALE_XWIKI_ENV_DIR} in /*) ;; *) echo "SHALE_XWIKI_ENV_DIR must be an absolute path" >&2; exit 2 ;; esac
+  WORK="$SHALE_XWIKI_ENV_DIR/.work"
+  export SHALE_XWIKI_ENV_PORT=$PORT SHALE_XWIKI_ENV_WORK=$WORK
+fi
+export SHALE_XWIKI_ENV_PROJECT=$PROJECT
 URL="http://127.0.0.1:$PORT"
 ADMIN=superadmin
 ADMIN_PASSWORD=shale-xwiki-env-admin-1
@@ -45,8 +67,8 @@ FLAVOR_VERSION=18.4.8
 # the snapshot of the stack with the flavor (see up) is named by what it was made from, so a moved pin finds none
 CACHE=${SHALE_XWIKI_ENV_CACHE:-${XDG_CACHE_HOME:-${HOME:-/tmp}/.cache}/shale-xwiki-env}
 SNAP="$CACHE/$(echo "${IMAGE##*/}" | tr ':' '-')--flavor-$FLAVOR_VERSION"
-VOLUME_DB=shale-xwiki-env-db
-VOLUME_DATA=shale-xwiki-env-data
+VOLUME_DB=$PROJECT-db
+VOLUME_DATA=$PROJECT-data
 # the image that copies the volumes to and from the snapshot (the one of the database, which the stack has pulled anyway)
 HELPER=docker.io/library/postgres:17.12-alpine
 
@@ -61,14 +83,16 @@ else
   exit 1
 fi
 case ${COMPOSE%% *} in docker*) ENGINE=docker ;; *) ENGINE=podman ;; esac
+PULL=""
+[ "$COPY" = 0 ] || PULL="--pull=never"
 
 # every container started below must not keep the lock's file descriptor (7): a daemon that outlived the script would hold the lock
-compose() { $COMPOSE -f compose.yaml "$@" 7>&-; }
+compose() { $COMPOSE -p "$PROJECT" -f compose.yaml "$@" 7>&-; }
 
 # the stock xwiki.cfg of the image, with the web path of a ROOT deployment and the superadmin's password
 write_cfg() {
   mkdir -p "$WORK"
-  (umask 077; $ENGINE run --rm --entrypoint cat "$IMAGE" /usr/local/tomcat/webapps/ROOT/WEB-INF/xwiki.cfg 7>&- \
+  (umask 077; $ENGINE run --rm $PULL --entrypoint cat "$IMAGE" /usr/local/tomcat/webapps/ROOT/WEB-INF/xwiki.cfg 7>&- \
     | sed -e 's~#\? \?xwiki.webapppath \?=.*~xwiki.webapppath=~g' \
           -e "s~#\? \?xwiki.superadminpassword \?=.*~xwiki.superadminpassword=$ADMIN_PASSWORD~g" > "$WORK/xwiki.cfg")
   grep -q "^xwiki.superadminpassword=$ADMIN_PASSWORD$" "$WORK/xwiki.cfg" || { echo "the stock xwiki.cfg has no line for the superadmin password" >&2; return 1; }
@@ -78,7 +102,7 @@ write_cfg() {
 # result, so the file must carry those lines too) and the two lines that install the flavor at the first start without a wizard
 write_props() {
   mkdir -p "$WORK"
-  (umask 077; $ENGINE run --rm --entrypoint cat "$IMAGE" /usr/local/tomcat/webapps/ROOT/WEB-INF/xwiki.properties 7>&- \
+  (umask 077; $ENGINE run --rm $PULL --entrypoint cat "$IMAGE" /usr/local/tomcat/webapps/ROOT/WEB-INF/xwiki.properties 7>&- \
     | sed -e 's~#\? \?environment.permanentDirectory \?=.*~environment.permanentDirectory=/usr/local/xwiki/data~g' \
           -e 's~#\? \?openoffice.autoStart \?=.*~openoffice.autoStart=true~g' \
           -e 's~#\? \?distribution.job.interactive \?=.*~distribution.job.interactive=false~g' \
@@ -219,6 +243,14 @@ case "${1:-}" in up|down|reset) . ../env-lock.sh; . ../env-up.sh; shale_env_lock
 
 case "${1:-}" in
   up)
+    if [ "$COPY" = 1 ]; then
+      # a copy restores the snapshot or does not start: no download, no write to the cache folder
+      [ -z "${SHALE_XWIKI_ENV_NO_SNAPSHOT:-}" ] || { echo "a copy needs the snapshot: SHALE_XWIKI_ENV_NO_SNAPSHOT is not for a copy" >&2; exit 1; }
+      [ -f "$SNAP/data.tar" ] && [ -f "$SNAP/db.tar" ] || { echo "no snapshot of the stack in $CACHE: a copy never installs the flavor from the network; start the normal stack once (up) to make one" >&2; exit 3; }
+      [ -d "$SHALE_XWIKI_ENV_DIR" ] || mkdir -p "$SHALE_XWIKI_ENV_DIR"
+      mkdir -p "$WORK"
+      : > "$WORK/.shale-xwiki-env"
+    fi
     write_cfg
     write_props
     use_snapshot=1
@@ -229,7 +261,7 @@ case "${1:-}" in
       : > "$WORK/flavor-installed"
     fi
     # shellcheck disable=SC2086 # COMPOSE is a command and its words
-    shale_env_limited "${COMPOSE%% *}" shale-xwiki-env $COMPOSE -f compose.yaml up -d 7>&-
+    shale_env_limited "${COMPOSE%% *}" "$PROJECT" $COMPOSE -p "$PROJECT" -f compose.yaml up -d 7>&-
     wait_http "${SHALE_XWIKI_ENV_WAIT:-600}" || { echo "XWiki did not come up on $URL (see: $0 logs)" >&2; exit 1; }
     if [ ! -f "$WORK/flavor-installed" ]; then
       install_flavor "${SHALE_XWIKI_ENV_FLAVOR_WAIT:-3600}" || exit 1
@@ -238,20 +270,24 @@ case "${1:-}" in
     seed || { echo "the seed pages could not be made" >&2; exit 1; }
     check_extensions || exit 1
     api DELETE "/wikis/xwiki/spaces/ShaleEnvProbe/pages/WebHome" -o /dev/null || true
-    if [ "$use_snapshot" = 1 ] && [ ! -f "$SNAP/data.tar" ]; then
+    if [ "$COPY" = 0 ] && [ "$use_snapshot" = 1 ] && [ ! -f "$SNAP/data.tar" ]; then
       snapshot_save
       # shellcheck disable=SC2086
-      shale_env_limited "${COMPOSE%% *}" shale-xwiki-env $COMPOSE -f compose.yaml up -d 7>&-
+      shale_env_limited "${COMPOSE%% *}" "$PROJECT" $COMPOSE -p "$PROJECT" -f compose.yaml up -d 7>&-
       wait_http "${SHALE_XWIKI_ENV_WAIT:-600}" || { echo "XWiki did not come up again on $URL (see: $0 logs)" >&2; exit 1; }
     fi
     echo "XWiki test environment is up on $URL. See tests/xwiki-env/README.md for the accounts."
     ;;
   down) compose down ;;
   reset)
+    # a copy removes its own volumes and its own folder, which must carry its marker; the cache folder is never touched
+    if [ "$COPY" = 1 ] && [ -e "$WORK" ] && [ ! -f "$WORK/.shale-xwiki-env" ]; then echo "$WORK is not a folder of this script (no .shale-xwiki-env): not touching it" >&2; exit 1; fi
     compose down -v
     rm -rf "$WORK"
     ;;
-  forget) rm -rf "$SNAP" "$SNAP.tmp" ;;
+  forget)
+    [ "$COPY" = 0 ] || { echo "a copy never forgets the snapshot" >&2; exit 2; }
+    rm -rf "$SNAP" "$SNAP.tmp" ;;
   status) compose ps ;;
   logs) compose logs -f xwiki ;;
   *)

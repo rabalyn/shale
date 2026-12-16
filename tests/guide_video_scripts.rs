@@ -380,7 +380,7 @@ fn dev_146_promotion_refuses_a_missing_note_a_bad_or_taken_name_and_a_folder_tha
     assert_eq!(std::fs::read_dir(repo.join("docs/userguide/z_media/clips")).unwrap().count(), 0);
 }
 
-// ---- the fence, stacks, settings, secrets and add-ons of a recipe (DEV-173, DEV-174, #1347) ----
+// ---- the fence, stacks, settings, secrets and add-ons of a recipe (DEV-222, DEV-174, #1347) ----
 
 /// The fence script as the script calls it (`SHALE_GUIDE_VIDEO_UI_ENV`): it logs its arguments, lists the stacks, and makes the files a
 /// recording run makes in the folder it was given with `--out`, where the program of the container would see `/out`.
@@ -474,16 +474,16 @@ fn logged(s: &Setup, prefix: &str) -> Vec<String> {
     s.log().lines().filter_map(|l| l.strip_prefix(&format!("{prefix} ")).map(str::to_string)).collect()
 }
 
-const FENCED: &str = "[fenced]\ntitle = T\nfeature = F\nspec = DEV-173\nsize = 1280x720\nfence = yes\nstacks = mail caldav\nlimit = 90\noverlay = keys\nvault = fixtures/v\nview = open:A.md\nenv = SHALE_FAKE_NOW=2026-11-16T08:30:00 FIX={fixtures}/x PATH={fixtures}/bin:/usr/bin:/bin\nsteps = pace:step=1|open:{fixtures}/f.txt|wait:1\n";
+const FENCED: &str = "[fenced]\ntitle = T\nfeature = F\nspec = DEV-222\nsize = 1280x720\nfence = yes\nstacks = mail caldav\nlimit = 90\noverlay = keys\nvault = fixtures/v\nview = open:A.md\nenv = SHALE_FAKE_NOW=2026-11-16T08:30:00 FIX={fixtures}/x PATH={fixtures}/bin:/usr/bin:/bin\nsteps = pace:step=1|open:{fixtures}/f.txt|wait:1\n";
 
 /// The recipe `[name]` with the keys every review recipe has, and `extra` lines.
 fn recipe(name: &str, extra: &str) -> String {
-    format!("[{name}]\ntitle = T\nfeature = F\nspec = DEV-173\nsteps = wait:1\n{extra}\n")
+    format!("[{name}]\ntitle = T\nfeature = F\nspec = DEV-222\nsteps = wait:1\n{extra}\n")
 }
 
-// spec: DEV-173
+// spec: DEV-222
 #[test]
-fn dev_173_a_fenced_recipe_is_recorded_through_the_fence_with_the_paths_inside_and_gives_the_same_take() {
+fn dev_222_a_fenced_recipe_is_recorded_through_the_fence_with_the_paths_inside_and_gives_the_same_take() {
     let s = Setup::new("fence-take");
     let fence = fake_fence(&s);
     let fixtures = [("v/A.md", "# A\n"), ("f.txt", "x")];
@@ -516,9 +516,9 @@ fn dev_173_a_fenced_recipe_is_recorded_through_the_fence_with_the_paths_inside_a
     assert!(logged(&s, "prog").is_empty(), "the program of this computer did not run: {}", s.log());
 }
 
-// spec: DEV-173
+// spec: DEV-222
 #[test]
-fn dev_173_a_fenced_take_that_fails_keeps_what_a_failed_take_keeps() {
+fn dev_222_a_fenced_take_that_fails_keeps_what_a_failed_take_keeps() {
     let s = Setup::new("fence-fail");
     let fence = fake_fence(&s);
     let fixtures = [("v/A.md", "# A\n"), ("f.txt", "x")];
@@ -532,9 +532,9 @@ fn dev_173_a_fenced_take_that_fails_keeps_what_a_failed_take_keeps() {
     assert!(String::from_utf8_lossy(&out.stderr).contains("fenced FAILED"), "{}", String::from_utf8_lossy(&out.stderr));
 }
 
-// spec: DEV-173
+// spec: DEV-222
 #[test]
-fn dev_173_the_real_fence_script_gets_the_stack_config_and_secrets_and_the_secret_is_on_no_command_line() {
+fn dev_222_the_real_fence_script_gets_the_stack_config_and_secrets_and_the_secret_is_on_no_command_line() {
     let s = Setup::new("fence-dry");
     let conf = recipe("mailer", "stacks = paperless\nconfig = c.toml\nsecrets = s.txt");
     let secret = "pw-of-the-test-stack-4711";
@@ -567,9 +567,9 @@ fn dev_173_the_real_fence_script_gets_the_stack_config_and_secrets_and_the_secre
     assert!(!all.contains(secret), "the value is on no command line, in no log and not on the screen");
 }
 
-// spec: DEV-173
+// spec: DEV-222
 #[test]
-fn dev_173_a_recipe_that_asks_for_something_that_is_not_there_is_refused_before_any_take() {
+fn dev_222_a_recipe_that_asks_for_something_that_is_not_there_is_refused_before_any_take() {
     let fixtures = [("c.toml", "x = 1\n"), ("s.txt", "a|b|c|d\n"), ("bad.txt", "# fine\n\na|b|c|d\na|b|topsecretvalue\n")];
     let cases: [(&str, &str); 9] = [
         ("fence = no", "fence = no is not known"),
@@ -602,9 +602,9 @@ fn dev_173_a_recipe_that_asks_for_something_that_is_not_there_is_refused_before_
     assert!(String::from_utf8_lossy(&out.stderr).contains("the fence script") && stdout_lines(&out).is_empty());
 }
 
-// spec: DEV-173
+// spec: DEV-222
 #[test]
-fn dev_173_a_recipe_without_the_new_keys_is_recorded_as_before_and_a_config_is_the_profiles_settings_file() {
+fn dev_222_a_recipe_without_the_new_keys_is_recorded_as_before_and_a_config_is_the_profiles_settings_file() {
     let s = Setup::new("plain-host");
     let fence = fake_fence(&s);
     let out = run_repo(&s, &recipe("plain", ""), &[], &[], &[("SHALE_GUIDE_VIDEO_UI_ENV", fence.to_str().unwrap())]);
@@ -623,9 +623,9 @@ fn dev_173_a_recipe_without_the_new_keys_is_recorded_as_before_and_a_config_is_t
     assert_eq!(logged(&s, "config"), ["keep=1 mode=600 text=[keybindings]~\"capture.open\" = [\"Ctrl+Alt+C\"]~"]);
 }
 
-// spec: DEV-145, DEV-173
+// spec: DEV-145, DEV-222
 #[test]
-fn dev_173_every_recipe_is_recorded_when_the_program_reads_its_standard_input() {
+fn dev_222_every_recipe_is_recorded_when_the_program_reads_its_standard_input() {
     let s = Setup::new("all-recipes");
     let fence = fake_fence(&s);
     let conf = format!("{}{}{}", recipe("one", ""), recipe("two", "fence = yes"), recipe("three", ""));
@@ -706,9 +706,9 @@ fn dev_174_in_the_fence_each_named_helper_is_mounted_read_only_next_to_the_progr
     assert!(logged(&s, "prog").is_empty(), "the program of this computer did not run");
 }
 
-// spec: DEV-173, DEV-174, DEV-146
+// spec: DEV-222, DEV-174, DEV-146
 #[test]
-fn dev_173_promotion_refuses_a_recipe_that_needs_the_fence_or_add_ons() {
+fn dev_222_promotion_refuses_a_recipe_that_needs_the_fence_or_add_ons() {
     let (dir, repo) = promote_setup("fence");
     let before = std::fs::read_to_string(repo.join("docs/screenshots/clips.conf")).unwrap();
     std::fs::write(repo.join("docs/screenshots/videos.conf"), "[calm]\nsize = 1280x720\nsteps = wait:1\nstacks = mail\naddons = latex\n\n[plain]\nsize = 1280x720\nsteps = wait:1\n").unwrap();

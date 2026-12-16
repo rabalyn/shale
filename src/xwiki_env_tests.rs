@@ -17,7 +17,9 @@ mod editor;
 mod export;
 mod hidden;
 mod one_version;
+mod overwrite;
 mod recorder;
+mod video;
 
 use crate::actions::sink::publish_with;
 use crate::actions::test_support::env;

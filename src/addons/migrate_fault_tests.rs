@@ -46,9 +46,64 @@ fn fault_vault(tag: &str) -> test_dir::TestDir {
     d
 }
 
-/// The files of the vault with their bytes, without Shale's own folder and without the hidden temporary names a crash leaves.
+/// The name of the note that a hidden swap file of a checked replace was made for (`.shale-swap-<process>-<count>-<time>-<hash>-<name>`): the file that
+/// holds the replaced text after the exchange and is kept on purpose when a crash comes before it is removed (DATA-022).
+fn swapped_note(path: &Path) -> Option<String> {
+    let name = path.file_name()?.to_string_lossy().into_owned();
+    name.strip_prefix(shale_fsio::SWAP_PREFIX)?.splitn(5, '-').nth(4).map(str::to_string)
+}
+
+/// The files of the vault with their bytes, without Shale's own folder, without the hidden temporary names a crash leaves and without the swap files
+/// (`swap_files` looks at those).
 fn files_of(d: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
-    bytes_of(d).into_iter().filter_map(|(p, b)| b.map(|b| (p, b))).filter(|(p, _)| !p.starts_with(".shale") && !p.to_string_lossy().contains(".shale-tmp-")).collect()
+    bytes_of(d).into_iter().filter_map(|(p, b)| b.map(|b| (p, b))).filter(|(p, _)| !p.starts_with(".shale") && !p.to_string_lossy().contains(".shale-tmp-") && swapped_note(p).is_none()).collect()
+}
+
+/// The swap files that are in the vault: the name of the note each was made for, and its bytes.
+fn swap_files(d: &Path) -> Vec<(String, Vec<u8>)> {
+    bytes_of(d).into_iter().filter_map(|(p, b)| Some((swapped_note(&p)?, b?))).collect()
+}
+
+/// The texts that each note name has, in order, in a run of the scenario without any fault: the vault before the run, the vault after every write that ends
+/// in a sync of its folder, and the vault at the end (a text that stays the same is listed once). A note that the move writes twice (the link of each
+/// of its images is changed in a write of its own) has three of them.
+fn untouched_versions(sc: Scenario) -> BTreeMap<String, Vec<Vec<u8>>> {
+    fn add(seen: &mut BTreeMap<String, Vec<Vec<u8>>>, d: &Path) {
+        for (p, b) in files_of(d) {
+            let Some(name) = p.file_name().map(|n| n.to_string_lossy().into_owned()) else { continue };
+            let list = seen.entry(name).or_default();
+            if list.last() != Some(&b) {
+                list.push(b);
+            }
+        }
+    }
+    let d = fault_vault("addons-versions");
+    let seen: std::rc::Rc<std::cell::RefCell<BTreeMap<String, Vec<Vec<u8>>>>> = Default::default();
+    add(&mut seen.borrow_mut(), &d);
+    // no fault fires: a step that no write reaches never is (the plans only run a look at the vault)
+    let armed = fault::arm(Step::SyncDir, usize::MAX, Fault::Error);
+    for k in 0..200 {
+        let (at, seen) = (d.to_path_buf(), seen.clone());
+        fault::also(Step::SyncDir, k, Fault::Run(Box::new(move || add(&mut seen.borrow_mut(), &at))));
+    }
+    run_once(&d, sc).expect("an untouched run");
+    drop(armed);
+    add(&mut seen.borrow_mut(), &d);
+    let versions = seen.borrow().clone();
+    versions
+}
+
+/// Whether the swap file of a checked replace of the note `note`, stranded by a crash, holds the text that the note had directly before the one it has
+/// now (`on_disk`: the notes of that name in the vault): the replace had put the new text in place, and the crash came before the old one was removed.
+/// Nothing else is accepted: not an older text, not a text of any other moment, not a cut-off one.
+fn swap_is_previous(versions: &BTreeMap<String, Vec<Vec<u8>>>, note: &str, swap: &[u8], on_disk: &[Vec<u8>]) -> bool {
+    let Some(seq) = versions.get(note) else { return false };
+    on_disk.iter().any(|now| seq.windows(2).any(|w| &w[1] == now && w[0] == swap))
+}
+
+/// The bytes of the notes of this name that are in the vault now.
+fn notes_named(d: &Path, name: &str) -> Vec<Vec<u8>> {
+    files_of(d).into_iter().filter(|(p, _)| p.file_name().is_some_and(|n| n.to_string_lossy() == name)).map(|(_, b)| b).collect()
 }
 
 /// The vault a run without any fault ends in (the same steps, up to three runs).
@@ -67,6 +122,7 @@ fn settle(d: &Path, sc: Scenario) -> BTreeMap<PathBuf, Vec<u8>> {
 fn every_write_fails(sc: Scenario, crash: bool) {
     let golden_dir = fault_vault("addons-fault-golden");
     let golden = settle(&golden_dir, sc);
+    let versions = untouched_versions(sc);
     let mut fired_somewhere = 0;
     for step in STEPS {
         for skip in 0.. {
@@ -80,6 +136,17 @@ fn every_write_fails(sc: Scenario, crash: bool) {
             }
             fired_somewhere += 1;
             let what = format!("{step:?} #{skip} {}", if crash { "crash" } else { "error" });
+            // A crash after the exchange of a checked replace strands its swap file on purpose: it holds the text the note had directly before the one it has
+            // now, and is the only copy of it if the new one were lost. Nothing else may be in it. After an error nothing is stranded: the file is removed or
+            // says where it is kept.
+            let stranded = swap_files(&d);
+            if crash {
+                for (note, bytes) in &stranded {
+                    assert!(swap_is_previous(&versions, note, bytes, &notes_named(&d, note)), "{what}: the swap file of “{note}” does not hold the text the note had before the one it has now");
+                }
+            } else {
+                assert!(stranded.is_empty(), "{what}: a swap file is left after an error: {:?}", stranded.iter().map(|(n, _)| n).collect::<Vec<_>>());
+            }
             // the state on disk says what is open: a journal that stayed, or an entry for every note whose link is red
             match &first {
                 Err(_) => assert!(journal::interrupted(&d), "{what}: the run failed and left no journal"),
@@ -144,4 +211,19 @@ fn addon_043_every_write_of_a_move_across_a_mount_stops_as_a_crash_would_and_the
 fn addon_042_every_write_fails_while_a_note_is_open_and_the_list_of_open_links_is_kept_or_the_journal_stays() {
     every_write_fails(Scenario { cross_mount: false, edit_home: true }, false);
     every_write_fails(Scenario { cross_mount: false, edit_home: true }, true);
+}
+
+// spec: ADDON-042, ADDON-043, DATA-022
+#[test]
+fn addon_043_a_stranded_swap_file_is_accepted_only_with_the_text_directly_before_the_one_on_disk() {
+    let v = |t: &str| t.as_bytes().to_vec();
+    let versions: BTreeMap<String, Vec<Vec<u8>>> = BTreeMap::from([("N.md".to_string(), vec![v("one"), v("two"), v("three")])]);
+    let ok = |swap: &str, now: &str| swap_is_previous(&versions, "N.md", swap.as_bytes(), &[v(now)]);
+    assert!(ok("one", "two") && ok("two", "three"), "the text directly before is accepted");
+    // the break: let `swap_is_previous` accept any text that the note ever had (`seq.contains(swap)`)
+    assert!(!ok("one", "three"), "an older text is not");
+    assert!(!ok("three", "two") && !ok("two", "two"), "a later text, and the same one, are not");
+    assert!(!ok("tw", "three") && !ok("two!", "three"), "a cut-off or a changed text is not");
+    assert!(!ok("zero", "one"), "a text that the note never had is not");
+    assert!(!swap_is_previous(&versions, "Other.md", b"two", &[v("three")]) && !swap_is_previous(&versions, "N.md", b"two", &[]), "another note, and no note on disk, are not");
 }

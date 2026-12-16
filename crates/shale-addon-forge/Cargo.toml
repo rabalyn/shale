@@ -22,13 +22,13 @@ path = "src/main.rs"
 fake = ["shale-addon-sdk/testing"]
 
 # Only `shale-source-protocol`, the add-on SDK (EXT-250) and external crates (BUILD-056), all of them already in Cargo.lock:
-#  - serde: the `Serialize` and `DeserializeOwned` bounds of the typed requests (the protocol crate uses it too)
+#  - serde: the `Serialize` and `DeserializeOwned` bounds of the typed requests and the derive of the index cursors and of a Follow request (the protocol crate uses it too)
 #  - serde_json: the messages and the forges' JSON (the protocol crate uses it too)
 #  - base64: the body of an `http/request` answer travels as base64 (`HttpResponse::body_base64`)
 [dependencies]
 shale-source-protocol = { path = "../shale-source-protocol" }
 shale-addon-sdk = { path = "../shale-addon-sdk" }
-serde = "1"
+serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 base64 = "0.22"
 

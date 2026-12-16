@@ -29,7 +29,7 @@
 # Every take has a fresh profile (DEV-087): see regen.sh. Needs ffmpeg (the program encodes with it) and, unless the display is the
 # session's, xvfb-run.
 #
-# A recipe may ask for the fence of the UI tests (DEV-173, DEV-174, #1347): `fence = yes`, `stacks = …`, `config = …`, `secrets = …`
+# A recipe may ask for the fence of the UI tests (DEV-222, DEV-174, #1347): `fence = yes`, `stacks = …`, `config = …`, `secrets = …`
 # and `addons = …` (the keys are described in docs/screenshots/videos.conf). A fenced take is made by `tests/ui-env/ui-env.sh run`
 # (a container with no way out but the test stacks, a fresh profile in memory, ffmpeg and xvfb in the image: the host needs neither for
 # it) and gives the same take folder. The script starts no stack: bring the recipe's stacks up first (tests/<stack>-env/<stack>-env.sh
@@ -121,7 +121,7 @@ for w in "${wanted[@]}"; do
     grep -qx -- "$w" <<< "$names" || { echo "guide-video: no recipe named $w (see --list)" >&2; exit 1; }
 done
 
-# the fence of the UI tests, for the recipes that ask for it (DEV-173)
+# the fence of the UI tests, for the recipes that ask for it (DEV-222)
 ui_env=${SHALE_GUIDE_VIDEO_UI_ENV:-$root/tests/ui-env/ui-env.sh}
 # the folder the helpers of `addons` come from: the folder of the program, unless the person names another (DEV-174)
 addon_dir=${SHALE_ADDONS_DIR:-$(dirname "$shale")}
@@ -284,7 +284,7 @@ launch_host() {
     [ "${SHALE_REGEN_DISPLAY:-}" = host ] || runner+=("XDG_RUNTIME_DIR=$profile/run")
     runner+=(TZ=UTC "SHALE_FAKE_NOW=${SHALE_FAKE_NOW:-2026-11-15T10:00:00}")
     if [ -n "$cfgfile" ]; then
-        # the settings of the recipe (DEV-173): the same copy the fence makes, kept by the run
+        # the settings of the recipe (DEV-222): the same copy the fence makes, kept by the run
         mkdir -m 0700 "$profile/config/shale"
         cp "$cfgfile" "$profile/config/shale/config.toml"
         chmod 0600 "$profile/config/shale/config.toml"
@@ -301,7 +301,7 @@ launch_host() {
     fi
 }
 
-# launch_fence: the take in the fence of the UI tests (DEV-173): `ui-env.sh run` with the same arguments of the program, the paths inside
+# launch_fence: the take in the fence of the UI tests (DEV-222): `ui-env.sh run` with the same arguments of the program, the paths inside
 # (/out is the take's folder, /vault the copy of the vault, /fixtures the copy of the fixtures); uses what the take's loop made
 launch_fence() {
     local w f id
@@ -366,7 +366,7 @@ while IFS=$'\001' read -r name size view steps vault env title feature spec limi
         if [ "$fenced" = yes ]; then args+=(--vault /vault); else args+=(--vault "$vault_copy"); fi
     fi
     # the settings file of the take: the recipe's own, with `enabled_addons` in front when it names add-ons (a script run does not switch
-    # on what ships switched on, so the list is written; DEV-173, DEV-174)
+    # on what ships switched on, so the list is written; DEV-222, DEV-174)
     cfgfile=""
     if [ -n "$config" ]; then cfgfile="$shots/fixtures/$config"; fi
     if [ ${#addon_words[@]} -gt 0 ]; then

@@ -632,8 +632,11 @@ impl ShaleApp {
 
     /// Open the comparison of a version with the note as it is now (HIST-008).
     pub fn open_history_changes(&mut self, rel: &Path, v: &Version) {
+        if self.refuse_for_dialog() {
+            return;
+        }
         self.history.changes = Changes { rel: rel.to_path_buf(), from: v.commit.clone(), ..Default::default() };
-        self.modal = Some(super::Modal::Changes);
+        self.open_modal(super::Modal::Changes);
         self.history_compare();
     }
 
@@ -657,6 +660,9 @@ impl ShaleApp {
 
     /// Open the list of the deleted notes (SYNC-040).
     pub fn open_history_deleted(&mut self) {
+        if self.refuse_for_dialog() {
+            return;
+        }
         self.history.deleted = DeletedList::default();
         match self.history_unavailable() {
             Some(why) => self.history.deleted.error = Some(why),
@@ -665,7 +671,7 @@ impl ShaleApp {
                 self.history.queries.push_back(Query::Deleted);
             }
         }
-        self.modal = Some(super::Modal::History);
+        self.open_modal(super::Modal::History);
     }
 
     /// "Restore this version" (SYNC-038): the saved text is snapshotted first, then the old text becomes
@@ -722,7 +728,7 @@ impl ShaleApp {
                 doc.text = (text).into();
                 self.undo.of(rel).checkpoint(&doc.text);
                 doc.dirty = true;
-                doc.last_edit = std::time::Instant::now();
+                doc.last_edit = crate::scheduler::now();
             }
             self.save_note(rel);
             self.notes.get(rel).is_some_and(|d| !d.dirty)
@@ -829,6 +835,10 @@ impl ShaleApp {
     pub(crate) fn history_keep_original(&mut self, rel: &Path) -> Original {
         if !self.history_active() {
             return Original::Kept;
+        }
+        // the end of a session runs no git (it may be gone, and it may take longer than the time there is): the caller keeps the bytes in the trash (DATA-028)
+        if self.program_end.runs_no_git() {
+            return Original::Failed;
         }
         #[cfg(test)]
         {
@@ -978,10 +988,14 @@ fn run_query(repo: &Repo, q: &Query) -> Result<Answer, String> {
     })
 }
 
+#[cfg(all(test, target_os = "linux"))]
+mod history_non_utf8_tests;
 #[cfg(test)]
 mod history_tests;
 #[cfg(test)]
 mod history_ui_tests;
+#[cfg(test)]
+mod restore_failure_tests;
 
 /// The message when a snapshot waits for something the person has to settle (git is in the middle of an operation, an old lock file): said once
 /// for each reason, never for the passing "the vault's files are in use" (SYNC-124).

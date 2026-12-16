@@ -18,7 +18,7 @@ Shale keeps settings in two places:
   changed.
 - Shale writes `settings.json` only when you changed a setting. When a sync or another program changed the file
   in the meantime, only what you changed is put into it. If both changed the same setting, yours is kept, the other
-  version is saved next to the file as `settings.json.conflict-<date>` and you are told.
+  version is saved next to the file as `settings.json.conflict-<date>` and you are told. A version of the file is saved once: when saving fails and is tried again, no second copy of it is made.
 - On the first start after an upgrade from an old version, the people folder (now the first address book), open notes,
   import folder and recent tags move from the old global settings into the vault you open.
 - The vaults Shale knows are listed in `config.toml` with a name each (by default the name of the

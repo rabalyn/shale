@@ -51,6 +51,8 @@ connector_hosts base
 connlog base
 console base
 contacts feature
+crash shell
+crash_report base
 cursor_style shared
 data_usage feature
 device_local base
@@ -110,18 +112,22 @@ import feature
 importers shell
 insert_assist shared
 instance base
+job_failure base
 jobs base
 key_badges shared
 key_overlay shared
 keymap_view feature
 keys shared
 keys_ui shell
+kept_file base
 known_vaults shared
 latex_engine shell
 layout shell
 limits base
 link_assist shared
+link_chip shared
 link_list shared
+link_prefix shared
 link_preview shared
 link_row shared
 linkage shared
@@ -142,6 +148,7 @@ note_create shared
 note_props shared
 note_rules shared
 note_types shared
+notice_stack shared
 notify feature
 oauth_loopback base
 open_sources shell
@@ -175,6 +182,7 @@ recovery shared
 registry shared
 release_notes feature
 remote_text base
+run_mark base
 sandbox base
 scheduler shared
 script shell
@@ -187,6 +195,7 @@ search_render shared
 search_sources shared
 secret base
 secrets base
+session_end base
 settings shell
 settings_file shell
 sidebar shell
@@ -238,6 +247,7 @@ view_sources shell
 vim shared
 virtual_list shared
 web_images shared
+window_error shell
 work_dir base
 xml_limits base
 

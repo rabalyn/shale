@@ -21,9 +21,16 @@ fn marker_word(line: &str) -> Option<(bool, String)> {
     t.get(..4).filter(|s| s.eq_ignore_ascii_case("mine")).map(|_| (closing, t[4..].to_ascii_lowercase()))
 }
 
+/// Whether a line is one the readers of this module take for something of theirs: a marker of a block (any case, spacing or tail, with or without the `-->`), the
+/// check line or a cut one. **The one answer**: the scan of the comments (`markdown::comments`) takes a `<!--` for a marker of this family exactly when this says so of its
+/// line and the `<!--` is the first thing on it; everywhere else the same words are a comment, which an export strips.
+pub(crate) fn is_marker_line(line: &str) -> bool {
+    marker_word(line).is_some() || is_shaped(line.trim_end_matches('\r')) || is_cut(line)
+}
+
 /// Whether a text has a line that is a marker of a block, in any spacing, or the check line: the text an export must not read as it is.
 pub fn mentions_marker(text: &str) -> bool {
-    text.contains("<!-- shale: check") || (text.as_bytes().windows(5).any(|w| w.eq_ignore_ascii_case(b"shale")) && text.lines().any(|l| marker_word(l).is_some() || is_shaped(l.trim_end_matches('\r')) || is_cut(l)))
+    text.contains("<!-- shale: check") || (text.as_bytes().windows(5).any(|w| w.eq_ignore_ascii_case(b"shale")) && text.lines().any(is_marker_line))
 }
 
 /// The line, 1 based, of a marker that has no partner: an opening one that is never closed, or a closing one that was never opened.
@@ -169,7 +176,7 @@ mod tests {
     // spec: OWN-020
     #[test]
     fn own_020_the_output_has_no_line_no_marker_and_no_block_and_says_how_many_were_left_out() {
-        let e = vec![Entry { id: "a".into(), value: "0123456789abcdef".into() }];
+        let e = vec![Entry::new("a", "0123456789abcdef")];
         let note = attach(&format!("## a\nbody\n\n{}\n\n{}\n\n## b\nmore\n", make("my version of a mail"), make("another")), &e);
         let (out, left) = strip(&note, &|l| l.starts_with("## ")).unwrap();
         assert_eq!(left, 2);
@@ -182,7 +189,7 @@ mod tests {
     // spec: OWN-021
     #[test]
     fn own_021_search_count_find_and_reading_see_the_text_of_a_block_and_never_the_check_line() {
-        let e = vec![Entry { id: "a".into(), value: "0123456789abcdef".into() }];
+        let e = vec![Entry::new("a", "0123456789abcdef")];
         let note = attach(&format!("# T\n\nbody\n\n{}\n", make("my version with #tag and [[Link]]")), &e);
         // search: the block is text, the line is an empty line, the line numbers stay
         let lines: Vec<&str> = search_lines(&note).collect();

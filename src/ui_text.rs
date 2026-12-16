@@ -104,6 +104,15 @@ pub(crate) fn segments(md: &str) -> Vec<(String, Option<String>)> {
 
 /// A wrapped paragraph with clickable links. Returns the address that was clicked.
 pub(crate) fn rich_text(ui: &mut Ui, md: &str, size: f32, color: Color32) -> Option<String> {
+    rich_text_with(ui, md, size, color, None)
+}
+
+/// Like [`rich_text`], and while the pointer is on a link `hover` says where it goes (the words of a tooltip made from the address of the link).
+pub(crate) fn rich_text_hover(ui: &mut Ui, md: &str, size: f32, color: Color32, hover: &dyn Fn(&str) -> String) -> Option<String> {
+    rich_text_with(ui, md, size, color, Some(hover))
+}
+
+fn rich_text_with(ui: &mut Ui, md: &str, size: f32, color: Color32, hover: Option<&dyn Fn(&str) -> String>) -> Option<String> {
     let parts = segments(md);
     let pal = theme::palette();
     let mut job = LayoutJob::default();
@@ -143,9 +152,10 @@ pub(crate) fn rich_text(ui: &mut Ui, md: &str, size: f32, color: Color32) -> Opt
         let i = galley.cursor_from_pos(p - pos).index.0;
         ranges.iter().find(|(a, b, _)| i >= *a && i < *b).map(|r| r.2.clone())
     };
-    if let Some(p) = resp.hover_pos() {
-        if hit(p).is_some() {
-            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    if let Some(url) = resp.hover_pos().and_then(&hit) {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        if let Some(words) = hover {
+            let _tip = resp.clone().on_hover_text(words(&url));
         }
     }
     if resp.clicked() {

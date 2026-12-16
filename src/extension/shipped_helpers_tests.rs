@@ -10,6 +10,9 @@
 //! (`app::system_launchers`, the launcher of its kind, the Matrix one behind the connection broker), and the TeX programs the LaTeX helper
 //! starts stay inside its profile.
 //!
+//! The hello the host side sends is never written here: [`app_hello`] makes it from the feature list the app uses for that add-on (#1467), so a helper that needs
+//! a feature Shale does not announce shows here as it would in the app.
+//!
 //! The helpers are found where the host finds a shipped helper in a development build (`shipped_dir`: `target/<profile>`); a workspace
 //! build or test run builds them (`cargo build --locked` of the default members). On Linux the same helpers run in the sandbox in the env
 //! suites (`addon_zammad::env_tests`, `addon_caldav::env_tests`, `extension::chat::env_tests`).
@@ -19,7 +22,7 @@ use serde_json::{json, Value};
 use shale_source_protocol::framing::{read_message, write_message, Id, Message, METHOD_NOT_FOUND};
 use shale_source_protocol::transport::Endpoint;
 use shale_source_protocol::validate::Validate;
-use shale_source_protocol::{feature, methods, negotiate, Hello, Manifest, ProtocolVersion, SyncResult};
+use shale_source_protocol::{feature, methods, negotiate, Hello, Manifest, SyncResult};
 use std::io::{BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use test_dir::TestDir;
@@ -44,6 +47,22 @@ fn shipped(id: &str) -> (PathBuf, Manifest) {
     assert!(helper.is_file() && manifest.is_file(), "the helper is not built: no {} and {}. Build it first: cargo build --locked -p shale-addon-{id}", helper.display(), manifest.display());
     let text = std::fs::read_to_string(&manifest).unwrap();
     (helper, toml::from_str(&text).unwrap_or_else(|e| panic!("{} is not a manifest: {e}", manifest.display())))
+}
+
+/// The `ssp/hello` the app sends the helper of `id` (manifest `manifest`), made by the code that starts it and not written here (#1467): an add-on with an engine, a sink or an
+/// importer is started by the host of that point, any other one by the window's host (`AddonsApp::start`), whose list is `app::host_features`. A feature that Shale does not announce is
+/// one the helper does not get, so a test that reads its answers here finds a helper that needs more than Shale offers.
+fn app_hello(id: &str, manifest: &Manifest) -> Hello {
+    use std::sync::Arc;
+    if !manifest.engines.is_empty() {
+        super::engine::run::config(id).hello()
+    } else if !manifest.sinks.is_empty() {
+        super::sink::run::host_for(id, Arc::new(super::services::Dispatch::new()), Arc::new(super::net::NetService::new())).hello()
+    } else if !manifest.importers.is_empty() {
+        crate::importers::run::hello()
+    } else {
+        super::app::testkit::window_hello(id, manifest)
+    }
 }
 
 /// A launcher of the helper of `id` in the sandbox, with the data folder below `root` and the capabilities of its manifest.
@@ -114,8 +133,8 @@ fn ext_069_every_shipped_helper_answers_under_its_macos_profile() {
         let mut child = link.process.expect("a child process");
         let mut talk = Talk { id: id.clone(), reader: BufReader::new(link.reader), writer: link.writer, next: 1 };
         // the hello: the add-on of the shipped manifest, in its version and protocol range, and one the host can negotiate with
-        let offered: Vec<&str> = [&feature::V1_1[..], &feature::V1_2[..], &[feature::SINKS, feature::IMPORTERS, feature::ENGINES, feature::ITEM_VERSIONS, feature::ITEM_WRITE, feature::COLLECTION_DISCOVERY, feature::SYNC_PENDING]].concat();
-        let ours = Hello::new(vec![ProtocolVersion::CURRENT, ProtocolVersion::new(1, 1), ProtocolVersion::V1_2], &offered);
+        // (the hello the app sends this add-on, made by the code that starts it: what Shale does not announce, the helper does not get, #1467)
+        let ours = app_hello(&id, &manifest);
         let answer = talk.call(methods::HELLO, serde_json::to_value(&ours).unwrap()).unwrap_or_else(|e| panic!("{id}: the hello was refused: {e:?}"));
         let theirs: Hello = serde_json::from_value(answer).unwrap_or_else(|e| panic!("{id}: the answer to the hello is no hello: {e}"));
         theirs.validate().unwrap_or_else(|e| panic!("{id}: the hello is invalid: {e}"));
@@ -154,7 +173,7 @@ fn ext_069_the_zammad_helper_syncs_under_its_macos_profile_and_keeps_its_state_i
         let article = json!({"id": id * 100, "ticket_id": id, "type": "email", "sender": "Customer", "internal": false, "from": "Max <max@kunde.example>", "content_type": "text/plain", "body": "Hello", "created_at": "2026-11-01T10:00:00.000Z", "attachments": []});
         host.zammad.add_article(id, article);
     }
-    let ours = Hello::new(vec![ProtocolVersion::CURRENT, ProtocolVersion::new(1, 1)], &feature::V1_1);
+    let ours = app_hello("zammad", &shipped("zammad").1);
     let theirs: Hello = serde_json::from_value(host.request_over(&mut wire, 1, methods::HELLO, serde_json::to_value(&ours).unwrap()).unwrap()).unwrap();
     assert_eq!(theirs.extension.map(|e| e.id), Some("zammad".to_string()));
     let record = json!({"name": "Work", "url": "http://127.0.0.1:3000", "folder": "Zammad-Tickets", "queries": [{"name": "all", "text": "*", "paused": false}]});
@@ -179,7 +198,8 @@ fn ext_069_the_caldav_helper_syncs_under_its_macos_profile() {
     let mut host = FakeHost::with_calendar();
     host.dav().write(CAL, "a.ics", &ics("a", "Lunch", "20261113"));
     host.dav().write(CAL, "b.ics", &ics("b", "Dinner", "20261114"));
-    let ours = Hello::new(vec![ProtocolVersion::CURRENT, ProtocolVersion::new(1, 1)], &[feature::ITEM_VERSIONS, feature::ITEM_WRITE, feature::COLLECTION_DISCOVERY, feature::ACCOUNT_SCHEMA, feature::HTTP_READ]);
+    // (the hello of the calendar's own calls, #1454)
+    let ours = super::app::runs::call_config("caldav", &super::accounts::CALENDAR_NEEDS).hello();
     host.request_over(&mut wire, 1, methods::HELLO, serde_json::to_value(&ours).unwrap()).unwrap();
     let sync = json!({"account": "Work", "collection": format!("{SERVER}{CAL}"), "record": record()});
     let done: SyncResult = serde_json::from_value(host.request_over(&mut wire, 2, methods::SYNC, sync).unwrap()).unwrap();
@@ -227,7 +247,7 @@ fn sandboxed(pid: u32) -> bool {
 
 /// The hello of the helper on `wire`, after the host's own (EXT-002); notifications that come first are passed over.
 fn hello(id: &str, wire: &mut Wire) -> Hello {
-    let ours = Hello::new(vec![ProtocolVersion::CURRENT, ProtocolVersion::new(1, 1)], &feature::V1_1);
+    let ours = app_hello(id, &shipped(id).1);
     wire.send(&Message::request(1, methods::HELLO, &ours)).unwrap();
     loop {
         match wire.recv() {
@@ -316,7 +336,7 @@ fn matrix_versions(root: &Path, server: &str, hosts: &[String]) -> Result<Value,
     let (launcher, link) = start_through_the_app("matrix", root);
     let mut child = link.process.expect("the Matrix helper is a program of its own");
     let mut wire: Wire = Endpoint::new(link.reader, link.writer);
-    let ours = Hello::new(vec![ProtocolVersion::CURRENT, ProtocolVersion::V1_2], &feature::V1_2);
+    let ours = app_hello("matrix", &shipped("matrix").1);
     wire.send(&Message::request(1, methods::HELLO, &ours)).unwrap();
     let invoke = shale_source_protocol::InvokeParams { account: "probe".into(), action: "versions".into(), items: vec![], params: json!({"server": server}), record: None };
     let mut answer = None;

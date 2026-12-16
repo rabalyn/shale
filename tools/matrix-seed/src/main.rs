@@ -1,10 +1,11 @@
 //! Seeds the Matrix test stack (rabalyn/shale#757, epic #764). Subcommands: `seed [--force]`,
-//! `seed-notify`, `seed-send` (#862), `seed-stack` (the local stack, DEV-178), `receipt-seen`, `status`, `verify-responder`, `check-restore`, `scratch-room`, `scratch-send`, `scratch-edit`,
+//! `seed-notify`, `seed-send` (#862), `seed-stack` (the local stack, DEV-178), `seed-bulk` (#1448), `receipt-seen`, `status`, `verify-responder`, `check-restore`, `scratch-room`, `scratch-send`, `scratch-edit`,
 //! `scratch-redact`, `scratch-clean` (a room of bob's own for tests that change messages, rabalyn/shale#827); gaia-ansible runs it
 //! (`playbooks/matrix-test-seed.yml`).
 // matrix-sdk's futures nest deep enough for `tokio::spawn`'s Send check
 #![recursion_limit = "256"]
 
+mod bulk;
 mod client;
 mod envfile;
 mod manifest;
@@ -60,6 +61,12 @@ enum Command {
     /// The local stack of `tests/matrix-env` (DEV-178, login by password): cross-signing and the key backup of alice, and one encrypted room of
     /// alice and bob; alice's seeding device stays for `verify-responder`. Not the rooms of `seed`
     SeedStack,
+    /// The encrypted rooms of the large seeding of the memory measurement (#1448): makes the rooms and messages that a plan file (JSON, from
+    /// `scripts/perf-memory/seed`) names and the stack does not hold yet; needs `seed-stack` first. Exit status 3: `max_new` ran out
+    SeedBulk {
+        #[arg(long)]
+        plan: PathBuf,
+    },
     /// Bob waits for the public read receipt of alice on an event and prints `receipt: seen` or `receipt: none` (#862)
     ReceiptSeen {
         #[arg(long)]
@@ -162,6 +169,12 @@ async fn main() -> Result<()> {
         Command::Status => status(&dirs),
         Command::SeedNotify => notify::seed_notify(&envfile::Env::load(&env_file)?, &dirs).await,
         Command::SeedStack => stack::seed_stack(&envfile::Env::load(&env_file)?, &dirs).await,
+        Command::SeedBulk { plan } => {
+            if !bulk::seed_bulk(&envfile::Env::load(&env_file)?, &dirs, &plan).await? {
+                std::process::exit(3);
+            }
+            Ok(())
+        }
         Command::SeedSend => send::seed_send(&envfile::Env::load(&env_file)?, &dirs).await,
         Command::ReceiptSeen { room, event, wait_secs } => send::receipt_seen(&envfile::Env::load(&env_file)?, &dirs, &room, &event, Duration::from_secs(wait_secs)).await,
         Command::Seed { force } => seed::seed(&envfile::Env::load(&env_file)?, &dirs, force).await,

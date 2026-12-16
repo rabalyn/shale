@@ -13,6 +13,7 @@
 //! - `emoji`: the emoji picker, the `:shortcode:` completion and the emoji table (CHAT-519 to CHAT-521).
 //! - `reply`: the strip of a reply and the entries of a message's menu that start one (CHAT-535, CHAT-536).
 //! - `markdown`: the text as `body` and `formatted_body` (CHAT-503 to CHAT-505).
+//! - `private`: what stays with the writer, and the doubt that sends nothing (CHAT-570).
 //! - `preview`: what the preview shows (CHAT-507).
 //! - `hold`: the undo window (CHAT-509).
 //! - `typing`: typing notices (CHAT-518).
@@ -21,17 +22,19 @@
 pub mod attach;
 pub mod bar;
 pub mod confirm_ui;
+pub mod doubt;
 pub mod edit;
 pub mod emoji;
 pub mod hold;
 pub mod links;
 pub mod markdown;
 pub mod preview;
+pub mod private;
 pub mod reply;
 pub mod typing;
 pub mod ui;
 
-use super::state::AccountRt;
+use super::state::{AccountRt, ChatState};
 use super::{ChatRef, Encryption, Outgoing, ReceiptMode, RoomKind, RoomSummary, TrustState};
 use eframe::egui::{Event, ImeEvent, Key};
 use std::collections::HashMap;
@@ -208,6 +211,19 @@ pub fn box_availability(account: &AccountRt, room: &RoomSummary, thread: Option<
     Availability::On
 }
 
+/// The one gate of a box for everything that leaves it (CHAT-502, CHAT-575): the room's encryption and whether the box is on. It is off, with the reason, while the
+/// account is being signed out, forgotten or signed in again (`SignInState::busy`): what a send then took out of the box would be deleted by the sign-out without
+/// the question having counted it. The drawn box (it then has no field, so nothing can be typed), `send_message`, `send_box` and `confirm_file` all ask here.
+/// `None` while the account or the room is not known.
+pub fn box_gate(st: &ChatState, b: &BoxRef) -> Option<(Encryption, Availability)> {
+    let account = st.account(&b.chat.account)?;
+    let room = account.rooms.get(&b.chat.room)?;
+    if st.signin.busy(&account.entry.id) {
+        return Some((room.encryption, Availability::Off("This account is being signed out or signed in again: nothing is sent. Your text stays in the box.".into())));
+    }
+    Some((room.encryption, box_availability(account, room, b.thread.as_deref())))
+}
+
 /// The permanent line of the box about the room's encryption (CHAT-514): the warning for a room that is not encrypted,
 /// the quiet "Encrypted" for one that is. `None` while it is not known (the box is off then).
 pub fn encryption_line(encryption: Encryption) -> Option<&'static str> {
@@ -256,6 +272,18 @@ impl Draft {
     fn takes_files(&self, b: &BoxRef) -> bool {
         self.editing.is_none() && self.reply.is_none() && b.thread.is_none()
     }
+
+    /// The text that will be converted (CHAT-524): what is typed without the `[[links]]` that were resolved to one file of the vault **for exactly this text**
+    /// (they become files), and whether there was one. The one place that says it: sending, the files and the line about what is private all ask it.
+    fn without_files(&self, b: &BoxRef) -> (bool, String) {
+        let current = self.links.text == self.text && self.takes_files(b);
+        let ranges: Vec<_> = if current { self.links.items.iter().filter(|r| matches!(r.link, attach::Link::Attach(_))).map(|r| r.range.clone()).collect() } else { vec![] };
+        if ranges.is_empty() {
+            (false, self.text.clone())
+        } else {
+            (true, markdown::without(&self.text, &ranges))
+        }
+    }
 }
 
 impl Composer {
@@ -264,8 +292,7 @@ impl Composer {
         self.drafts.entry(chat.into()).or_default()
     }
 
-    /// What is typed in a room's box (the tests look at it; the window draws it from the draft).
-    #[cfg(test)]
+    /// What is typed in a room's box (the window draws it from the draft; the end of the program looks at it, CHAT-565).
     pub fn text(&self, chat: impl Into<BoxRef>) -> &str {
         self.drafts.get(&chat.into()).map_or("", |d| d.text.as_str())
     }
@@ -275,18 +302,28 @@ impl Composer {
         self.drafts.get(&chat.into()).and_then(|d| d.preview).unwrap_or(self.settings.preview)
     }
 
+    /// How many private parts (the person's own versions and comments) the text that would be sent now has, or why Shale cannot tell what is private
+    /// (CHAT-570): the box says it under the buttons, and a box in doubt sends nothing.
+    pub fn held_back(&self, b: impl Into<BoxRef>) -> Result<usize, private::Doubt> {
+        let b = b.into();
+        let Some(d) = self.drafts.get(&b) else { return Ok(0) };
+        private::find(&d.without_files(&b).1).map(|f| f.count)
+    }
+
     /// Take a room's draft out of its box to be sent, and the draft is emptied. `None`, and the draft stays as it is,
-    /// when there is nothing to send: the message is empty or white space (CHAT-502) and no link names a file. A
+    /// when there is nothing to send: the message is empty or white space (CHAT-502) and no link names a file; **or when Shale cannot tell what is
+    /// private in it** (CHAT-570), with files attached too: nothing leaves, the text stays in the box. A
     /// `[[link]]` that was resolved to **one file of the vault** for exactly this text leaves the text and becomes one of
     /// `files` (CHAT-524); any other link is the plain text of its name (CHAT-505).
     pub fn take(&mut self, chat: impl Into<BoxRef>) -> Option<Taken> {
         let chat = &chat.into();
         let draft = self.drafts.get_mut(chat)?;
-        let current = draft.links.text == draft.text && draft.takes_files(chat);
-        let ranges: Vec<_> = if current { draft.links.items.iter().filter(|r| matches!(r.link, attach::Link::Attach(_))).map(|r| r.range.clone()).collect() } else { vec![] };
-        let rest = if ranges.is_empty() { draft.text.clone() } else { markdown::without(&draft.text, &ranges) };
+        let (files, rest) = draft.without_files(chat);
+        if private::find(&rest).is_err() {
+            return None;
+        }
         let message = markdown::convert(&rest).map(|c| Outgoing { body: c.body, html: c.html });
-        if message.is_none() && ranges.is_empty() {
+        if message.is_none() && !files {
             return None;
         }
         // an edit that leaves the text as it was sends nothing, and ends (CHAT-533)
@@ -308,7 +345,9 @@ impl Composer {
 
     /// The files that the links of a room's text name now (CHAT-524): what [`Composer::take`] would take out as files.
     pub fn candidates(&self, chat: &ChatRef) -> Vec<attach::Candidate> {
-        self.drafts.get(&BoxRef::from(chat)).filter(|d| d.links.text == d.text && d.reply.is_none()).map_or(vec![], |d| d.links.candidates().cloned().collect())
+        let b = BoxRef::from(chat);
+        // (a text in doubt sends nothing, so it offers no file either, CHAT-570)
+        self.drafts.get(&b).filter(|d| d.links.text == d.text && d.reply.is_none() && private::find(&d.without_files(&b).1).is_ok()).map_or(vec![], |d| d.links.candidates().cloned().collect())
     }
 
     /// Resolve the links of the drafts whose text changed since they were last resolved (CHAT-524). `resolve` is the vault's
@@ -347,9 +386,29 @@ impl Composer {
         self.pending.extend(bar::Button::of_action(action));
     }
 
-    /// Forget the drafts of an account that is gone.
+    /// Forget the drafts of an account that is gone: the person ended it (CHAT-575).
     pub fn forget_account(&mut self, account: &str) {
         self.drafts.retain(|c, _| c.chat.account != account);
+    }
+
+    /// The boxes of an account with text in them that is not only white space (CHAT-575).
+    pub fn boxes_with_text(&self, account: &str) -> Vec<BoxRef> {
+        self.drafts.iter().filter(|(b, d)| b.chat.account == account && !d.text.trim().is_empty()).map(|(b, _)| b.clone()).collect()
+    }
+
+    /// The same Matrix user signed in again under a new id: the drafts of the old id, thread boxes too, move to the new one (CHAT-575). What the new id's box
+    /// already holds stays, the old text goes in front of it.
+    pub fn rename_account(&mut self, old: &str, new: &str) {
+        let moving: Vec<BoxRef> = self.drafts.keys().filter(|b| b.chat.account == old).cloned().collect();
+        for from in moving {
+            let Some(draft) = self.drafts.remove(&from) else { continue };
+            let to = BoxRef { chat: ChatRef { account: new.into(), room: from.chat.room }, thread: from.thread };
+            if self.drafts.get(&to).is_some_and(|d| !d.text.trim().is_empty()) {
+                self.put_back(&to, &draft.text);
+            } else {
+                self.drafts.insert(to, draft);
+            }
+        }
     }
 }
 
@@ -569,5 +628,54 @@ mod tests {
         assert_eq!(c.text(&a), "first\n\nundone", "a box with text keeps it, after the returned one");
         assert_eq!(Settings::default().undo_seconds, 5);
         assert_eq!(hold::MAX_SECONDS, 30);
+    }
+
+    // spec: CHAT-570, CHAT-505, #1480
+    #[test]
+    fn chat_570_a_comment_stays_out_of_every_kind_of_box_and_a_text_in_doubt_keeps_its_box_as_it_is() {
+        let a = ChatRef { account: "m".into(), room: "!a".into() };
+        let stray = "50 %% x\n%%SECRET%%";
+        // the room's box and a thread's
+        for b in [BoxRef::from(&a), BoxRef::thread(&a, "$t:x")] {
+            let mut c = Composer::default();
+            c.draft(&b).text = stray.into();
+            let doubt = c.held_back(&b).unwrap_err();
+            assert!(doubt.line.is_some() && !doubt.words().contains("SECRET"), "{doubt:?}");
+            assert_eq!(c.take(&b), None, "nothing is taken");
+            assert_eq!(c.text(&b), stray, "the text stays in the box");
+            // closed (and a comment of the other kind): sent without them, the typed text kept for Undo
+            let typed = "ok %%a%% <!-- SECRET --> done";
+            c.draft(&b).text = typed.into();
+            assert_eq!(c.held_back(&b), Ok(2));
+            let taken = c.take(&b).expect("taken");
+            let message = taken.message.expect("a message");
+            for side in [message.body.as_str(), message.html.as_deref().unwrap_or("")] {
+                assert!(!side.contains("SECRET") && !side.contains("%%") && side.contains("ok") && side.contains("done"), "{side:?}");
+            }
+            assert_eq!(taken.text, typed, "Undo gives the comments back");
+            assert_eq!(c.text(&b), "");
+            // nothing in the box is nothing held back
+            assert_eq!(c.held_back(&b), Ok(0));
+        }
+        // a box that answers a message
+        let mut c = Composer::default();
+        let of = reply::ReplyOf { event: "$e:x".into(), sender: "Ben".into(), preview: "hi".into() };
+        c.begin_reply(&a, of.clone());
+        c.draft(&a).text = stray.into();
+        assert_eq!(c.take(&a), None);
+        assert_eq!((c.text(&a), c.replying(&a)), (stray, Some(&of)), "the strip stays too");
+        c.draft(&a).text = "<!-- SECRET --> yes".into();
+        let taken = c.take(&a).expect("taken");
+        assert_eq!((taken.message.unwrap().body.contains("SECRET"), taken.reply), (false, Some(of)));
+        // a box that edits a message
+        let mut c = Composer::default();
+        let of = edit::EditOf { event: "$m:x".into(), original: "mine".into() };
+        c.begin_edit(&a, of.clone());
+        c.draft(&a).text = format!("mine {stray}");
+        assert_eq!(c.take(&a), None);
+        assert_eq!((c.text(&a), c.editing(&a)), (format!("mine {stray}").as_str(), Some(&of)), "the edit goes on");
+        c.draft(&a).text = "mine %%SECRET%%".into();
+        let taken = c.take(&a).expect("a comment added to the text is a change");
+        assert_eq!((taken.message.unwrap().body, taken.edit), ("mine".to_string(), Some(of)));
     }
 }

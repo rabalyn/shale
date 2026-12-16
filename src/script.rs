@@ -1333,7 +1333,7 @@ mod tests {
             if let Some(v) = k("vault") {
                 assert!(root().join("docs/screenshots").join(v).is_dir(), "[{}] vault {v}", r.name);
             }
-            // the keys of the fence (DEV-173, DEV-174): the files are there, the add-ons are ids
+            // the keys of the fence (DEV-222, DEV-174): the files are there, the add-ons are ids
             for key in ["config", "secrets"] {
                 if let Some(f) = k(key) {
                     assert!(!f.starts_with('/') && !f.split('/').any(|p| p == ".."), "[{}] {key} {f}: below the fixtures only", r.name);

@@ -4,3 +4,4 @@ The ledger of every bug or gap found while recording the guide videos (#1351). T
 
 | Issue | Domain | Recipe / step | Kind | Severity | Symptom | Area | Root cause | Why tests missed it | Guard | Fixed in |
 |-------|--------|---------------|------|----------|---------|------|------------|---------------------|-------|----------|
+| #1355 | 6 | `tuda-thesis` (tuda-thesis-20261214-195447) | `text` | minor | The export dialog of a single note says its order and template "are not used", though its export uses its `latex-template:` | `src/pdf/book.rs` | The warning was worded for the folder export but is also shown for a note's own export | `spec-gap` | `unit` | `claude/folder-note-warning-1355` |

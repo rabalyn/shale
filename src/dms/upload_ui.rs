@@ -259,6 +259,15 @@ pub struct Ask {
     pub stage: Stage,
 }
 
+impl Ask {
+    /// The title and the date that the person typed in the details dialog, as plain lines: none in another stage, and none while both are as the dialog opened (#1509).
+    pub fn typed_details(&self) -> Option<String> {
+        let Stage::Details(form) = &self.stage else { return None };
+        let changed = form.title != default_title(&self.request.rel) || !form.created.trim().is_empty();
+        changed.then(|| format!("Title: {}\nDate: {}\nFile: {}", form.title, form.created, self.request.rel.display()))
+    }
+}
+
 #[cfg(all(test, unix))]
 #[path = "upload_ui_tests.rs"]
 mod tests;

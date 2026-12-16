@@ -64,6 +64,15 @@ pub fn reactions_of_awards(awards: &[Value]) -> Vec<ForgeReaction> {
     out
 }
 
+/// [`reactions_of_awards`] with `mine` set for the reactions that `login` gave (the awards of a write's target, which list who gave each).
+pub fn reactions_with_mine(awards: &[Value], login: &str) -> Vec<ForgeReaction> {
+    let mut out = reactions_of_awards(awards);
+    for r in &mut out {
+        r.mine = awards.iter().any(|a| reaction_name(text(a, "name")) == r.content && a.get("user").is_some_and(|u| text(u, "username").eq_ignore_ascii_case(login)));
+    }
+    out
+}
+
 /// What a list answer says of the reactions: the counts of thumbs up and down.
 fn votes(v: &Value) -> Vec<ForgeReaction> {
     [("+1", "upvotes"), ("-1", "downvotes")].iter().filter_map(|(name, key)| Some(count(v, key)).filter(|n| *n > 0).map(|n| ForgeReaction { content: (*name).to_string(), count: n, mine: false })).collect()
@@ -114,6 +123,7 @@ pub fn item(ctx: Ctx, v: &Value, kind: ForgeItemKind) -> Result<ForgeItem, Strin
         draft: pull && state_of(v, kind) == ForgeItemState::Draft,
         head: if pull { branch(v, "source_branch") } else { None },
         base: if pull { branch(v, "target_branch") } else { None },
+        head_sha: if pull { Some(sanitize::sha(text(v, "sha"))).filter(|s| !s.is_empty()) } else { None },
     })
 }
 
@@ -136,6 +146,7 @@ pub fn unreadable(ctx: Ctx, kind: ForgeItemKind, page: u32, index: usize) -> For
         draft: false,
         head: None,
         base: None,
+        head_sha: None,
     }
 }
 
@@ -216,6 +227,7 @@ pub fn commit_item(ctx: Ctx, v: &Value) -> Result<ForgeItem, String> {
         draft: false,
         head: None,
         base: None,
+        head_sha: None,
     })
 }
 
@@ -253,20 +265,26 @@ pub fn ci_of_status(status: &str) -> ForgeCiState {
     }
 }
 
-/// One pipeline of a project (a commit status posted from outside makes one too).
+/// One pipeline of a project (a commit status posted from outside makes one too). `duration` is what GitLab measured; without it a finished pipeline is the time from its start to
+/// its last change.
 pub fn run(v: &Value) -> Result<ForgeRun, String> {
     let id = v.get("id").and_then(Value::as_u64).map(|n| n.to_string()).ok_or_else(|| "a pipeline without an id".to_string())?;
     let name = sanitize::line(text(v, "name"), MAX_FORGE_TITLE);
+    let status = ci_of_status(text(v, "status"));
+    let started = sanitize::time(text(v, "created_at"));
+    let measured = v.get("duration").and_then(Value::as_u64);
+    let finished = !matches!(status, ForgeCiState::Pending | ForgeCiState::Running | ForgeCiState::Unknown);
     Ok(ForgeRun {
         name: if name.is_empty() { format!("Pipeline #{id}") } else { name },
         id,
         branch: sanitize::line(text(v, "ref"), MAX_FORGE_LINE),
         event: sanitize::line(text(v, "source"), MAX_FORGE_LINE),
-        status: ci_of_status(text(v, "status")),
-        started: sanitize::time(text(v, "created_at")),
-        duration_s: v.get("duration").and_then(Value::as_u64),
+        status,
+        duration_s: if finished { measured.or_else(|| crate::clock::seconds_between(&started, text(v, "updated_at"))) } else { None },
+        started,
         jobs: vec![],
         url: sanitize::url(text(v, "web_url")),
+        sha: sanitize::sha(text(v, "sha")),
     })
 }
 
@@ -295,14 +313,8 @@ pub fn run_item(ctx: Ctx, run: &ForgeRun) -> ForgeItem {
         draft: false,
         head: None,
         base: (!run.branch.is_empty()).then(|| run.branch.clone()),
+        head_sha: (!run.sha.is_empty()).then(|| run.sha.clone()),
     }
-}
-
-/// A pipeline with its jobs as the detail of a run: the jobs are the body, one line each.
-pub fn run_detail(ctx: Ctx, run: &ForgeRun, jobs: &[ForgeJob]) -> ForgeItemDetail {
-    let lines: Vec<String> = jobs.iter().map(|j| format!("- {} ({})", j.name, j.ci.text())).collect();
-    let (body_markdown, body_truncated) = sanitize::body(&lines.join("\n"));
-    ForgeItemDetail { item: run_item(ctx, run), body_markdown, body_truncated, created: run.started.clone(), closed_at: None, merged: false, reactions: vec![], milestone: None, commit: None }
 }
 
 /// One entry of the CI list of a commit: a status posted to it, by its `name`.
@@ -325,8 +337,8 @@ pub fn repo(account: &str, v: &Value) -> Result<ForgeRepo, String> {
         private: text(v, "visibility") != "public",
         archived: v.get("archived").and_then(Value::as_bool).unwrap_or(false),
         url: sanitize::url(text(v, "web_url")),
-        open_issues: count(v, "open_issues_count"),
-        open_pulls: 0,
+        open_issues: crate::parse::count_opt(v, "open_issues_count"),
+        open_pulls: None,
         updated: sanitize::time(text(v, "last_activity_at")),
     })
 }

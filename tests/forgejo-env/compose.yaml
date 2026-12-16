@@ -1,4 +1,6 @@
-name: shale-forgejo-env
+# A second copy for the large seeding of the memory measurement (#1448): forgejo-env.sh sets SHALE_FORGEJO_ENV_PROJECT and the three published ports
+# (SHALE_FORGEJO_ENV_PORT, +22 for SSH, +443 for TLS); with none of them set nothing changes.
+name: ${SHALE_FORGEJO_ENV_PROJECT:-shale-forgejo-env}
 
 services:
   # a real Forgejo on SQLite: no outside network, no registration, no mail, the Actions of the server recipe (SITE-049, runner/); its built-in SSH server
@@ -6,20 +8,20 @@ services:
   forgejo:
     image: codeberg.org/forgejo/forgejo:11.0.16-rootless
     ports:
-      - "127.0.0.1:13000:3000"
-      - "127.0.0.1:13022:2222"
+      - "127.0.0.1:${SHALE_FORGEJO_ENV_P_HTTP:-13000}:3000"
+      - "127.0.0.1:${SHALE_FORGEJO_ENV_P_SSH:-13022}:2222"
       # the TLS front below shares this container's network, so its port is published here
-      - "127.0.0.1:13443:3443"
+      - "127.0.0.1:${SHALE_FORGEJO_ENV_P_TLS:-13443}:3443"
     environment:
       FORGEJO__security__INSTALL_LOCK: "true"
       FORGEJO__database__DB_TYPE: sqlite3
       FORGEJO__server__DOMAIN: 127.0.0.1
       FORGEJO__server__HTTP_PORT: "3000"
-      FORGEJO__server__ROOT_URL: http://127.0.0.1:13000/
+      FORGEJO__server__ROOT_URL: http://127.0.0.1:${SHALE_FORGEJO_ENV_P_HTTP:-13000}/
       FORGEJO__server__DISABLE_SSH: "false"
       FORGEJO__server__START_SSH_SERVER: "true"
       FORGEJO__server__SSH_DOMAIN: 127.0.0.1
-      FORGEJO__server__SSH_PORT: "13022"
+      FORGEJO__server__SSH_PORT: "${SHALE_FORGEJO_ENV_P_SSH:-13022}"
       FORGEJO__server__SSH_LISTEN_HOST: 0.0.0.0
       FORGEJO__server__SSH_LISTEN_PORT: "2222"
       # the LFS store the publish uploads media to (SITE-069); the secret is a throw-away value of this test server
@@ -30,7 +32,8 @@ services:
       FORGEJO__repository__DEFAULT_BRANCH: main
       FORGEJO__actions__ENABLED: "true"
       FORGEJO__mailer__ENABLED: "false"
-      FORGEJO__log__LEVEL: Warn
+      # Warn by default; the memory measurement (#1448) sets Info for its own copy, whose router log is the proof that the forge add-on asked
+      FORGEJO__log__LEVEL: ${SHALE_FORGEJO_ENV_LOG_LEVEL:-Warn}
       FORGEJO__openid__ENABLE_OPENID_SIGNIN: "false"
     volumes:
       - forgejodata:/var/lib/gitea
@@ -51,6 +54,6 @@ services:
 
 volumes:
   forgejodata:
-    name: shale-forgejo-env-data
+    name: ${SHALE_FORGEJO_ENV_PROJECT:-shale-forgejo-env}-data
   forgejoconf:
-    name: shale-forgejo-env-conf
+    name: ${SHALE_FORGEJO_ENV_PROJECT:-shale-forgejo-env}-conf

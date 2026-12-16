@@ -232,3 +232,56 @@ fn job_016_the_rebuild_of_the_mail_index_is_a_task_that_cancel_stops_and_a_later
     assert!(said(&app).iter().any(|t| t.starts_with("Mail index rebuilt from the message files: 3")), "{:?}", said(&app));
     let _ = std::fs::remove_dir_all(&d);
 }
+
+fn caches_with(key: &str, retention: crate::config::AddonRetention) -> crate::config::CacheRetention {
+    let mut caches = crate::config::CacheRetention::default();
+    caches.addons.insert(key.to_string(), retention);
+    caches
+}
+
+// spec: EXT-412, ZAM-046
+#[test]
+fn ext_412_a_retention_that_is_off_or_has_no_yes_is_not_handed_over_to_the_line_and_a_confirmed_one_is_with_its_months_and_action() {
+    use crate::config::{AddonRetention, RetentionAction};
+    use shale_source_protocol::PruneAction;
+    let kept = |months, confirmed, action| AddonRetention { months, confirmed, action, fetch_months: Some(24) };
+    let handed = |r| ShaleApp::addon_retentions(&caches_with("zammad/tickets", r));
+    assert!(handed(kept(None, false, RetentionAction::Delete)).is_empty(), "off");
+    assert!(handed(kept(None, true, RetentionAction::Delete)).is_empty(), "a yes without months is off");
+    assert!(handed(kept(Some(6), false, RetentionAction::Delete)).is_empty(), "months without the person's yes do nothing (ZAM-046)");
+    let key = ("zammad".to_string(), "tickets".to_string());
+    assert_eq!(handed(kept(Some(6), true, RetentionAction::Delete)).into_iter().collect::<Vec<_>>(), [(key.clone(), (6, PruneAction::Delete))]);
+    assert_eq!(handed(kept(Some(18), true, RetentionAction::Anonymize)).into_iter().collect::<Vec<_>>(), [(key, (18, PruneAction::Anonymize))], "what the person set now, not a default");
+    assert!(ShaleApp::addon_retentions(&caches_with("tickets", kept(Some(6), true, RetentionAction::Delete))).is_empty(), "a key that names no add-on and cache is no retention");
+    assert!(ShaleApp::addon_retentions(&crate::config::CacheRetention::default()).is_empty());
+}
+
+// spec: EXT-412, ZAM-046
+#[test]
+fn ext_412_a_yes_that_was_taken_back_is_no_retention_any_more_in_the_next_frame() {
+    use crate::config::AddonRetention;
+    let mut caches = caches_with("zammad/tickets", AddonRetention { months: Some(6), confirmed: true, ..Default::default() });
+    assert_eq!(ShaleApp::addon_retentions(&caches).len(), 1, "confirmed");
+    // the person takes the yes back (the months stay)
+    caches.addons.get_mut("zammad/tickets").unwrap().confirmed = false;
+    assert!(ShaleApp::addon_retentions(&caches).is_empty(), "the table is still there, the retention is not");
+    // and switches it on again with the yes, then off by clearing the months
+    caches.addons.get_mut("zammad/tickets").unwrap().confirmed = true;
+    assert_eq!(ShaleApp::addon_retentions(&caches).len(), 1);
+    caches.addons.get_mut("zammad/tickets").unwrap().months = None;
+    assert!(ShaleApp::addon_retentions(&caches).is_empty());
+}
+
+// spec: EXT-412, EXT-102
+#[test]
+fn ext_412_the_start_of_a_retention_and_the_line_make_the_pair_of_months_and_action_in_one_place() {
+    use crate::config::{AddonRetention, RetentionAction};
+    use shale_source_protocol::PruneAction;
+    let r = AddonRetention { months: Some(4), confirmed: true, action: RetentionAction::Anonymize, fetch_months: None };
+    assert_eq!(r.prune_job(), Some((4, PruneAction::Anonymize)));
+    assert_eq!(AddonRetention { action: RetentionAction::Delete, ..r.clone() }.prune_job(), Some((4, PruneAction::Delete)));
+    assert_eq!(AddonRetention { confirmed: false, ..r.clone() }.prune_job(), None);
+    assert_eq!(AddonRetention { months: None, ..r.clone() }.prune_job(), None);
+    let map = ShaleApp::addon_retentions(&caches_with("zammad/tickets", r.clone()));
+    assert_eq!(map.get(&("zammad".to_string(), "tickets".to_string())), r.prune_job().as_ref(), "the line gets the pair that the start of a retention uses");
+}

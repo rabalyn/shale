@@ -25,8 +25,9 @@ pub fn default_root() -> PathBuf {
     crate::userdirs::data_dir().unwrap_or_else(crate::userdirs::no_home_dir).join("shale").join("recovery")
 }
 
-/// Keep only the normal parts of a vault-relative path, so a rescue can never leave its folder.
-fn safe_rel(rel: &Path) -> PathBuf {
+/// Keep only the normal parts of a vault-relative path, so a rescue can never leave its folder (the copy that "Save a copy elsewhere" makes, DATA-037,
+/// is put below its folder by the same rule).
+pub fn safe_rel(rel: &Path) -> PathBuf {
     let p: PathBuf = rel.components().filter_map(|c| if let Component::Normal(n) = c { Some(n) } else { None }).collect();
     if p.as_os_str().is_empty() {
         PathBuf::from("note.md")
@@ -35,14 +36,18 @@ fn safe_rel(rel: &Path) -> PathBuf {
     }
 }
 
-/// `Name.md` → `Name (2).md`
+/// `Name.md` → `Name (2).md`, worked on the bytes of the name, so that a name that is not UTF-8 keeps them (#1535): `caf\xe9.md` → `caf\xe9 (2).md`, never a name with U+FFFD
+/// that no file has. A name that is text gets what the text reading gave (`Path::file_stem` and `extension`: after the last dot, a dot at the start is no extension).
 fn numbered(p: &Path, n: u32) -> PathBuf {
-    let stem = p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-    let name = match p.extension() {
-        Some(e) => format!("{stem} ({n}).{}", e.to_string_lossy()),
-        None => format!("{stem} ({n})"),
-    };
-    p.with_file_name(name)
+    use crate::git::names::{os_string, raw_bytes};
+    let name = p.file_name().map(|s| raw_bytes(Path::new(s))).unwrap_or_default();
+    let dot = name.iter().rposition(|b| *b == b'.').filter(|i| *i > 0);
+    let mut new = name[..dot.unwrap_or(name.len())].to_vec();
+    new.extend(format!(" ({n})").bytes());
+    if let Some(i) = dot {
+        new.extend_from_slice(&name[i..]);
+    }
+    p.with_file_name(os_string(new))
 }
 
 /// Write `bytes` for the note `rel` into `root/<date>/<rel>` and return where they went. Never
@@ -54,11 +59,17 @@ pub fn rescue(root: &Path, date: &str, rel: &Path, bytes: &[u8]) -> io::Result<P
         fsutil::ensure_private_dir(root)?;
         std::fs::create_dir_all(dir)?;
     }
-    let mut candidate = target.clone();
+    create_numbered(&target, bytes)
+}
+
+/// Create the file `target` with `bytes`, or when the name is taken `Name (2).md`, `Name (3).md`…: never over a file that is there. The path that was made. The folder
+/// of `target` is there already.
+pub fn create_numbered(target: &Path, bytes: &[u8]) -> io::Result<PathBuf> {
+    let mut candidate = target.to_path_buf();
     for n in 2..1000 {
         match tracing::info_span!("flow.recovery_rescue.write_copy", peer = "disk").in_scope(|| fsutil::create_new(&candidate, bytes)) {
             Ok(()) => return Ok(candidate),
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => candidate = numbered(&target, n),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => candidate = numbered(target, n),
             Err(e) => return Err(e),
         }
     }
@@ -112,6 +123,37 @@ mod tests {
         // a path that tries to climb out stays inside
         let c = rescue(&root, "2026-11-14", Path::new("../../evil.md"), b"x").unwrap();
         assert!(c.starts_with(&root), "{c:?}");
+    }
+
+    // spec: SYNC-148, DATA-011
+    #[test]
+    fn sync_148_the_number_of_a_rescued_copy_goes_into_the_name_as_the_text_reading_did_for_a_name_that_is_text() {
+        // the break: in `numbered` cut the name at the first dot (`rposition` replaced by `position`) or leave the extension out
+        assert_eq!(numbered(&Path::new("d").join("Plan.md"), 2), Path::new("d").join("Plan (2).md"));
+        assert_eq!(numbered(Path::new("Plan"), 3), Path::new("Plan (3)"));
+        assert_eq!(numbered(Path::new("a.tar.gz"), 2), Path::new("a.tar (2).gz"));
+        assert_eq!(numbered(Path::new(".hidden"), 2), Path::new(".hidden (2)"));
+        assert_eq!(numbered(Path::new("Ünï.excalidraw.md"), 2), Path::new("Ünï.excalidraw (2).md"));
+    }
+
+    // spec: SYNC-148, SYNC-144
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn sync_148_a_second_rescued_copy_of_a_name_that_is_not_text_is_numbered_in_bytes_and_the_look_alike_is_apart() {
+        use crate::git::names::path_of;
+        let root = tmp("rescue-bytes");
+        let odd = path_of(b"Projects/caf\xe9.md").unwrap();
+        let a = rescue(&root, "2026-11-14", &odd, b"one").unwrap();
+        assert_eq!(a, root.join("2026-11-14").join(&odd));
+        // the break: in `numbered` read the name with `to_string_lossy` again: the second copy is `caf\u{FFFD} (2).md`, a name that the note never had
+        let b = rescue(&root, "2026-11-14", &odd, b"two").unwrap();
+        assert_eq!(b, root.join("2026-11-14").join(path_of(b"Projects/caf\xe9 (2).md").unwrap()));
+        // a note really called `caf\u{FFFD}.md` is another note: its copy is its own, and nothing is replaced
+        let alike = rescue(&root, "2026-11-14", Path::new("Projects/caf\u{FFFD}.md"), b"alike").unwrap();
+        assert_eq!(alike, root.join("2026-11-14/Projects/caf\u{FFFD}.md"));
+        let c = rescue(&root, "2026-11-14", &odd, b"three").unwrap();
+        assert_eq!(c, root.join("2026-11-14").join(path_of(b"Projects/caf\xe9 (3).md").unwrap()));
+        assert_eq!((std::fs::read(&a).unwrap(), std::fs::read(&b).unwrap(), std::fs::read(&alike).unwrap(), std::fs::read(&c).unwrap()), (b"one".to_vec(), b"two".to_vec(), b"alike".to_vec(), b"three".to_vec()));
     }
 
     // spec: DATA-011

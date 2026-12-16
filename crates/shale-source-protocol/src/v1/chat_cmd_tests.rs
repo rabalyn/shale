@@ -55,7 +55,7 @@ fn ext_165_every_command_is_one_typed_request_that_round_trips_under_its_name() 
         let v = serde_json::to_value(&cmd).unwrap();
         assert_eq!(v["command"], json!(name), "{v}");
         round_trip(&cmd);
-        let params = ChatCommandParams { account: "acct".into(), command: cmd };
+        let params = ChatCommandParams { account: "acct".into(), command: cmd, connection: None };
         round_trip(&params);
         params.validate().unwrap_or_else(|e| panic!("{name}: {e}"));
     }
@@ -85,7 +85,7 @@ fn ext_165_chat_has_its_own_request_names_and_never_uses_invoke() {
 fn ext_165_a_command_this_version_does_not_know_is_other_and_is_refused() {
     let c: ChatCmd = serde_json::from_value(json!({"command": "poll_create", "room": "!r:x"})).unwrap();
     assert_eq!(c, ChatCmd::Other);
-    assert!(ChatCommandParams { account: "a".into(), command: c }.validate().is_err());
+    assert!(ChatCommandParams { account: "a".into(), command: c, connection: None }.validate().is_err());
     let kind: ChatChangeKind = serde_json::from_value(json!("hologram")).unwrap();
     let bad_kind = ChatCmd::RetryChange { timeline: room_tl(), item: "$e".into(), kind };
     assert!(bad_kind.validate().is_err(), "a change this version does not know is not retried");
@@ -101,7 +101,7 @@ fn ext_165_a_command_is_checked_for_ids_and_sizes_and_never_prints_the_text() {
     assert!(ChatCmd::Send { room: "!r:x".into(), message: long }.validate().is_err());
     assert!(ChatCmd::Send { room: String::new(), message: msg("hi") }.validate().is_err());
     assert!(ChatCmd::Reply { timeline: ChatTimeline::room(""), to: "$e".into(), message: msg("hi") }.validate().is_err());
-    assert!(ChatCommandParams { account: String::new(), command: ChatCmd::UploadLimit }.validate().is_err());
+    assert!(ChatCommandParams { account: String::new(), command: ChatCmd::UploadLimit, connection: None }.validate().is_err());
     let mut file = ChatFileOut { name: "photo.png".into(), mime: "image/png".into(), blob: blob() };
     file.blob.path = "../escape".into();
     assert!(ChatCmd::SendFile { room: "!r:x".into(), file }.validate().is_err(), "an upload is a plain path in the spool");
@@ -135,15 +135,36 @@ fn ext_165_the_answers_are_notices_that_round_trip_and_an_unknown_one_is_other()
     ];
     for n in notices {
         round_trip(&n);
-        let wrapped = ChatNotification { account: "acct".into(), notice: n };
+        let wrapped = ChatNotification { account: "acct".into(), notice: n, connection: None };
         round_trip(&wrapped);
         wrapped.validate().unwrap();
     }
-    let queued = serde_json::to_value(ChatNotification { account: "a".into(), notice: ChatNotice::Queued { room: "!r:x".into() } }).unwrap();
+    let queued = serde_json::to_value(ChatNotification { account: "a".into(), notice: ChatNotice::Queued { room: "!r:x".into() }, connection: None }).unwrap();
     assert_eq!(queued, json!({"account": "a", "notice": {"notice": "queued", "room": "!r:x"}}));
     assert_eq!(serde_json::from_value::<ChatNotice>(json!({"notice": "poll_started", "x": 1})).unwrap(), ChatNotice::Other);
-    assert!(ChatNotification { account: "a".into(), notice: ChatNotice::Error { message: "x".repeat(5000) } }.validate().is_err());
+    assert!(ChatNotification { account: "a".into(), notice: ChatNotice::Error { message: "x".repeat(5000) }, connection: None }.validate().is_err());
     assert!(ChatNotice::NotSent { room: "!r:x".into(), message: msg("hi"), why: "x".repeat(5000) }.validate().is_err());
+}
+
+// spec: EXT-165, #1532
+#[test]
+fn ext_165_the_connection_number_is_optional_on_the_wire_and_goes_round() {
+    // to fail: take `skip_serializing_if` off a `connection` field, or `default`
+    let cmd = json!({"account": "a", "command": {"command": "upload_limit"}});
+    let read: ChatCommandParams = serde_json::from_value(cmd.clone()).unwrap();
+    assert_eq!(read.connection, None, "an older host names no connection");
+    assert_eq!(serde_json::to_value(&read).unwrap(), cmd, "none is not written");
+    let numbered = ChatCommandParams { connection: Some(7), ..read };
+    assert_eq!(serde_json::to_value(&numbered).unwrap()["connection"], json!(7));
+    round_trip(&numbered);
+    let note = json!({"account": "a", "notice": {"notice": "queued", "room": "!r:x"}});
+    let read: ChatNotification = serde_json::from_value(note.clone()).unwrap();
+    assert_eq!(read.connection, None, "an add-on that does not know the field sends none");
+    assert_eq!(serde_json::to_value(&read).unwrap(), note, "none is not written");
+    let numbered = ChatNotification { connection: Some(u64::MAX), ..read };
+    assert_eq!(serde_json::to_value(&numbered).unwrap()["connection"], json!(u64::MAX));
+    round_trip(&numbered);
+    numbered.validate().unwrap();
 }
 
 // spec: EXT-166

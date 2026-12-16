@@ -4,8 +4,9 @@
 //! the exporter colours code. [`crate::markdown::export_embeds`] calls [`written`] for every embed it finds.
 
 use super::embed::{prepare, Code, Embed};
+use crate::markdown::export_scope::Scope;
 use crate::markdown::LinkSpan;
-use crate::vault::Vault;
+use crate::vault::{FileKind, Vault};
 use std::path::Path;
 
 /// The fence for `text`: backticks, one more than the longest run in it (at least three), so that the text cannot end its own
@@ -29,9 +30,18 @@ fn caption(code: &Code) -> String {
     }
 }
 
-/// The text the embed `l` in the note `host` is written as; None when it is no text file (it stays as it is).
-pub fn written(vault: &Vault, host: &Path, l: &LinkSpan) -> Option<String> {
+/// The text the embed `l` in the note `host` is written as; None when it is no text file (it stays as it is). In the site (`scope`, SITE-106) a file that the site
+/// would not copy for privacy reasons (a hidden file, one a private note links) is not read: the words of a file that is not available, and a warning that names it.
+pub fn written(vault: &Vault, host: &Path, l: &LinkSpan, scope: Scope) -> Option<String> {
+    if scope.is_site() {
+        let rel = vault.resolve(&l.target, Some(host)).filter(|r| vault.file(r).is_some_and(|f| f.kind == FileKind::Text))?;
+        if !scope.text_file(&rel) {
+            return Some(crate::markdown::export_embeds::file_held_back(host, l, scope, "the site does not publish this file"));
+        }
+    }
     Some(match prepare(vault, host, &l.target, l.heading.as_deref())? {
+        // (the words of a file that cannot be shown name it and the reason: in the site only the warnings do)
+        Embed::Notice(words) if scope.is_site() => crate::markdown::export_embeds::file_held_back(host, l, scope, &words),
         Embed::Notice(words) => format!("*{}*", plain(&words)),
         Embed::Code(code) => {
             let fence = fence(&code.text);

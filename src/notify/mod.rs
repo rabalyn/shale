@@ -59,6 +59,12 @@ use std::time::Duration;
 pub use store::{default_path, Recent};
 pub use system::{SystemMode, SystemNote};
 
+/// One notification of urgency critical for the end of the program, when the window could not open (BUILD-080).
+#[cfg(target_os = "linux")]
+pub(crate) fn post_critical(summary: &str, body: &str) -> Result<(), String> {
+    system_linux::post_critical(summary, body)
+}
+
 /// How long a key blocks the same item again, and how long an entry of the list is kept (NOTIF-003, NOTIF-022).
 pub const KEEP_SECS: i64 = 30 * 86_400;
 /// The most entries of the list (NOTIF-022).

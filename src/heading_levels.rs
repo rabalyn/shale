@@ -129,7 +129,7 @@ impl ShaleApp {
         doc.text = (text).into();
         self.undo.of(rel).checkpoint(&doc.text);
         doc.dirty = true;
-        doc.last_edit = std::time::Instant::now();
+        doc.last_edit = crate::scheduler::now();
         if let Some(v) = self.vault.as_mut() {
             v.set_note_text(rel, &doc.text);
         }

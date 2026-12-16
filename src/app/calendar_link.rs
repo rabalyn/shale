@@ -4,14 +4,12 @@
 
 use super::ShaleApp;
 use crate::calendar::store::{AddonCall, AddonLink, CalendarAccount, Synced, Unavailable, STOPPED as LOAD_STOPPED};
+use crate::extension::accounts::CALENDAR_NEEDS;
 use crate::extension::app::runs::{Collected, Down, RunCall, Runner, STOPPED};
 use crate::i18n::tr_args;
 use serde_json::Value;
-use shale_source_protocol::{feature, Family};
+use shale_source_protocol::Family;
 use std::sync::Arc;
-
-/// What a calendar of an add-on needs the add-on to speak (EXT-192).
-const NEEDS: [&str; 2] = [feature::ITEM_VERSIONS, feature::ITEM_WRITE];
 
 pub(crate) struct HostLink(pub(crate) Runner);
 
@@ -19,7 +17,7 @@ struct Call(RunCall);
 
 impl AddonLink for HostLink {
     fn call(&self, addon: &str, account: &str) -> Result<Box<dyn AddonCall>, String> {
-        Ok(Box::new(Call(self.0.call(addon, account, &NEEDS)?)))
+        Ok(Box::new(Call(self.0.call(addon, account, &CALENDAR_NEEDS)?)))
     }
 
     fn accounts(&self) -> Vec<CalendarAccount> {

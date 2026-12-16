@@ -275,6 +275,41 @@ the question. **Invariant after every step: every line the person wrote is in th
 deleted by an answer of OWN-016, and so is every character of it, with only the changes the rows name: trailing blanks, the heading of a part made a bold line, the block id at the end of a line cut, a backslash before a line that looks like structure or like a marker.** Also: every part once, no block id or heading twice, a second run of the same update writes nothing, the
 line parses and covers every part that has a value.
 
+### 15. A rewrite by the host keeps what the source gave (OWN-003, OWN-009, OWN-013, #1408, #1409)
+
+**The problem.** A rename makes the host rewrite a link in an untouched part (`own::rebase` moves the value to the new text, OWN-013). The source knows nothing of
+the rename and sends its old text again: its value is not the entry's value any more, the part matches the entry, so it is "untouched and the source is new"
+and the old text, with the old link, comes back (#1408). A layout note could not even be rebased, because the core cannot split it into parts without its
+add-on's layout: the rewrite left the value and the legacy hash stale, the part counted as edited, and the next update wrote a needless block, or, for a note that
+had only the legacy hash, a needless copy of the whole note (#1409).
+
+**The pair in one token.** The entry keeps, beside its value, the value of the text the **source** gave last, only while a rewrite made the part differ from it:
+`<id>=<value>/<source>` (OWN-003). The issue text asked for a second entry. One token is better: it cannot clash with an id (OWN-002), `line::forget` takes
+both values out at once with the message (OWN-016: a source value is a hash of a text that may hold the deleted words, so the reply's quote that forgets them drops
+it too), the merge of two lines settles one entry (OWN-025), and a line read by a reader that knows the form is no longer than needed. The source value is never equal
+to the value (that is `Keep`), and a line that says otherwise is damaged.
+
+**What the source value may do.** It says "nothing new" and nothing else. `decide` keeps the part when `N` hashes to it, whatever the part holds. It never says "untouched":
+the three ways look at the value only, so a text of the person that equals the source's old text is an edit, in whatever order the edit and the rewrite came. When `N`
+hashes to the value of an entry that has a source value, the source now gives what the note holds: the entry loses its source value and only the line is written, so that
+the source going back to its old text later is an update and not ignored. `rebase` sets it only for a part that matched, to the one it had or, when it had none, the
+value it matched; renamed back, it is none; a part that did not match keeps its entry whole. Where a deleted message could leave a trace of a text, the source value is
+dropped with the value.
+
+**Where the source's text is not what is written.** An import that replaces an untouched front matter writes the new front matter **plus the keys carried over** from the
+old one (the thread links, a property of a sink), so what is written is not the item's text. Without the item's value as the source value, a later rename of a link in the
+front matter would be undone by the next import of the same item, the bug again. The import stores it when it differs from what it wrote.
+
+**The layouts reach the core through a registry.** `note_rules` holds, per add-on id, functions `(old, new) -> Option<text>`; the code of the add-ons fills it (an add-on
+that starts gives its manifest's layouts, `addons/layout_note/rewrite.rs`), the core asks it for a note of a kind it does not know and for a note without a line, and names
+no add-on and depends on none. When the layouts that answer disagree, or none does, the rewrite is as the host made it: doubt is the person's. A layout writes the new
+legacy hash only when the old one matched (the note was proven unedited), checks that it matches the new text, and a proven note without a line gets its line, since
+without one the source's value could not be kept; an unproven note without a line stays without. The registry is not emptied when an add-on stops: its layout is still the
+right one for the notes it wrote. A note of an add-on that has not run since Shale started is rewritten as before.
+
+**An older build.** A build from before this change reads `<id>=<value>/<source>` as a damaged line: it copies the note whole once before it replaces a part, as it does for
+any note of unknown state (decision 8, decision 10). Nothing is lost, and OWN was never in a release.
+
 ## Every writer of a note, and whether the rule covers it (OWN-023)
 
 | # | Writer | Where | Today | Covered by the rule |

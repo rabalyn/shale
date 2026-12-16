@@ -45,7 +45,17 @@ fn ext_096_the_parts_of_a_big_note_written_one_after_the_other_are_the_note_writ
     // the whole note at once
     let vb = Vault::open(&b).unwrap();
     let layout = zammad_layout();
-    let ctx = Ctx { layout: &layout, account: Path::new("addons/Zammad"), fetch: None, max_file_bytes: 1000, item: None, rescan: None, hold: &layout_write::free_hold, scratch: &std::env::temp_dir().join("shale-addon-scratch") };
+    let ctx = Ctx {
+        layout: &layout,
+        account: Path::new("addons/Zammad"),
+        fetch: None,
+        max_file_bytes: 1000,
+        item: None,
+        rescan: None,
+        hold: &layout_write::free_hold,
+        scratch: &std::env::temp_dir().join("shale-addon-scratch"),
+        failed: &Default::default(),
+    };
     let written = layout_write::write(&vb.root, &ctx, &mut Index::default(), &whole).unwrap();
     assert_eq!(&written.path, path, "the same name and place");
     // without `created:` and `modified:`, which the host stamps (VAULT-069): they are taken from the clock when a note is made, so two notes made apart are

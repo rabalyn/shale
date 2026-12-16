@@ -32,7 +32,7 @@ These must be done, or decided, before the unattended days start. Without them a
 
 | # | Item | State |
 |---|------|-------|
-| #1347 | `guide-video.sh` records inside the fence. Recipe keys `fence`, `stacks`, `config`, `secrets`, `addons` (DEV-173, DEV-174); ffmpeg in the ui-env image; the fonts of a fenced take match those of a host take as far as the binary draws them (`tests/ui-env/README.md`); paperless, zammad and xwiki in the host table. | written on `claude/fenced-recording-1347`, not compiled or run yet; the three new stacks and a take in a real container are untried |
+| #1347 | `guide-video.sh` records inside the fence. Recipe keys `fence`, `stacks`, `config`, `secrets`, `addons` (DEV-222, DEV-174); ffmpeg in the ui-env image; the fonts of a fenced take match those of a host take as far as the binary draws them (`tests/ui-env/README.md`); paperless, zammad and xwiki in the host table. | written on `claude/fenced-recording-1347`, not compiled or run yet; the three new stacks and a take in a real container are untried |
 | #1348 | `guide-video.sh --coverage` and `--stale` (`scripts/guide-video-report.sh`, DEV-175, DEV-176): `scripts/guide-video.sh --coverage` lists the uncovered `IS NOW` rows and FEATURES sections and exits 1 on an unknown ID, section or bad entry of `docs/screenshots/not-showable.conf`; `scripts/guide-video.sh --stale ~/Videos/shale-review` names the takes to record again. Both need no program, ffmpeg or display. | done, needs the merge |
 | #1349 | a local Matrix homeserver stack (decided: local stack: Synapse). `tests/matrix-env/` (DEV-177), in the ui-env host table as `matrix`. | written on `claude/matrix-stack-1349`; started and seeded on the host on 2026-12-16 (`tests/matrix-env/README.md`); the Rust tests, the encrypted room and Shale's sign-in in the fence are open |
 | #1350 | a local Mastodon-API and Bluesky stack (decided: GoToSocial plus a Bluesky stub) | written (`tests/feeds-env/`, DEV-179 to DEV-181, in the ui-env host table as `feeds`); started and seeded on the host on 2026-12-16, Shale in the fence and the Rust tests are open; the gaps it fills are in `mastodon-gaps.md` for the owner to check |
@@ -168,7 +168,7 @@ The machine has 31 GB, of which about 12 GB are free while builds run. Run at mo
 | ext (Firefox) | `tests/ext-env/ext-env.sh` | — | ~1 GB | 9 (clipper side) |
 | smb, nfs, syncthing | need root (#477) | — | — | 14, only with decision 3 |
 
-paperless, zammad and xwiki are in the ui-env host table (#1347, DEV-173). They speak plain HTTP and have no certificate, so the fence forwards the port they have on the host to `localhost` inside (as for the mail stack's provider): the settings of a recipe use `http://localhost:18100`, `:18095` and `:18190`, the addresses of the stacks' own tests. Their names, ports and compose projects come from the stacks' files and are compared by a test, but they were not tried in podman: the first fenced take against each is also its test.
+paperless, zammad and xwiki are in the ui-env host table (#1347, DEV-222). They speak plain HTTP and have no certificate, so the fence forwards the port they have on the host to `localhost` inside (as for the mail stack's provider): the settings of a recipe use `http://localhost:18100`, `:18095` and `:18190`, the addresses of the stacks' own tests. Their names, ports and compose projects come from the stacks' files and are compared by a test, but they were not tried in podman: the first fenced take against each is also its test.
 
 ## The domains, in recording order
 

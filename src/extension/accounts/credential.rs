@@ -32,7 +32,8 @@ pub fn store(addon: &str, account: &str, field: &str, value: &str) -> Result<(),
     })
 }
 
-/// Removes every secret of account `account` (it was removed): the keyring entries of `fields`.
+/// Removes every secret of account `account` at once: the keyring entries of `fields` (a chat account that signs out or is forgotten, which are the person's own acts). An account of an add-on that is
+/// removed in the settings is not removed with this but noted (`secrets::leaving::Leaving::note_addon_account`), and its entries go once the settings file holds the accounts without it (CFG-096, #1547).
 pub fn clear(addon: &str, account: &str, fields: &[String]) {
     for f in fields {
         crate::secrets::clear_addon_secret(addon, account, f);
@@ -48,6 +49,11 @@ type TokenSource = Arc<dyn Fn() -> Result<Zeroizing<String>, String> + Send + Sy
 struct RunSecret(Mutex<Option<Zeroizing<String>>>);
 
 impl RunSecret {
+    /// A run whose secret is `secret` from the start: the one the person typed in the form (EXT-390), never read from the keyring.
+    fn preset(secret: Zeroizing<String>) -> RunSecret {
+        RunSecret(Mutex::new(Some(secret)))
+    }
+
     /// The secret: the one this run has read already, else the one the keyring has now (and kept for the rest of the run).
     fn get(&self, addon: &str, account: &str, field: &str) -> Result<Zeroizing<String>, String> {
         let mut kept = self.0.lock().unwrap_or_else(|e| e.into_inner());
@@ -144,8 +150,9 @@ pub fn builder(addon: &str, decl: &CredentialDecl, account: &Account, login: Opt
 
 /// The service's maker of the connection for one run of the add-on's request chain (a sync, an action; `RunCall`): as [`builder`], but the account's secret is
 /// read from the keyring once, by the run's first request, and kept in memory for the rest of the run (EXT-094). It goes with the maker, so
-/// when the run ends and its service is dropped the secret is zeroed; a secret typed again during a run is used from the next run on.
-pub fn run_builder(addon: &str, decl: &CredentialDecl, account: &Account, login: Option<Login>) -> Builder {
-    let (addon, decl, account, run) = (addon.to_string(), decl.clone(), account.clone(), Arc::new(RunSecret::default()));
+/// when the run ends and its service is dropped the secret is zeroed; a secret typed again during a run is used from the next run on. With a `typed` secret
+/// (a call of the account form, EXT-390) the run uses it for the account's address and never asks the keyring.
+pub fn run_builder(addon: &str, decl: &CredentialDecl, account: &Account, login: Option<Login>, typed: Option<Zeroizing<String>>) -> Builder {
+    let (addon, decl, account, run) = (addon.to_string(), decl.clone(), account.clone(), Arc::new(typed.map_or_else(RunSecret::default, RunSecret::preset)));
     Arc::new(move || net_account_for(&addon, &decl, &account, login.as_ref(), Some(&run)))
 }

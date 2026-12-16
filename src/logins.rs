@@ -102,7 +102,9 @@ pub fn store(id: &str, password: &str) -> Result<(), String> {
     })
 }
 
-/// Removes the password of the login `id` (the login was removed).
+/// Removes the password of the login `id` at once. Tests use it to clean up the pretend keyring: a login that is removed in the window is noted
+/// (`secrets::leaving::Leaving::note_login`), and its password goes once the settings file holds the registry without it (CFG-096, #1547).
+#[cfg(test)]
 pub fn clear(id: &str) {
     crate::secrets::clear_login_secret(id);
 }

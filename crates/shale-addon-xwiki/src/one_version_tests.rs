@@ -27,7 +27,7 @@ fn stored_page(w: &World, key: &str) -> bool {
 }
 
 /// `guide`'s picture with other bytes, as the plan has them.
-fn new_picture(w: &mut World, bytes: &[u8]) {
+pub(crate) fn new_picture(w: &mut World, bytes: &[u8]) {
     w.host.contents.insert(("img/pic.png".into(), None), bytes.to_vec());
     for e in w.host.entries.iter_mut().filter(|e| e.key == "img/pic.png") {
         e.sha256 = hex(bytes);
@@ -36,7 +36,7 @@ fn new_picture(w: &mut World, bytes: &[u8]) {
 }
 
 /// A page `Docs.Guide` pushed once with its three files.
-fn pushed_guide(tag: &str) -> World {
+pub(crate) fn pushed_guide(tag: &str) -> World {
     let mut w = world(tag);
     guide(&mut w, "");
     let first = w.go();

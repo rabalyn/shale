@@ -156,17 +156,24 @@ impl ShaleApp {
     /// Show the Import dialog with these items (or add them to the open one).
     /// `zone`: where they were dropped (folder, and a note to link them from).
     pub fn open_import(&mut self, mut items: Vec<Item>, notes: Vec<String>, zone: Option<(PathBuf, Option<PathBuf>)>) {
-        let Some(v) = &self.vault else {
+        if self.vault.is_none() {
             self.toast("Open a vault first to import into it.");
             return;
-        };
-        import::word_items(&mut items, &self.word_import());
-        import::mark_duplicates(v, &mut items);
-        import::find_continues(v, &mut items);
-        import::find_people(v, &self.vdata.settings.book_folders(), &mut items);
+        }
+        // another dialog that holds something is not replaced: nothing is imported and the message says so (#1519); an Import dialog that is open takes the items
+        if self.refuse_import_for_dialog() {
+            return;
+        }
+        {
+            let Some(v) = &self.vault else { return };
+            import::word_items(&mut items, &self.word_import());
+            import::mark_duplicates(v, &mut items);
+            import::find_continues(v, &mut items);
+            import::find_people(v, &self.vdata.settings.book_folders(), &mut items);
+        }
         // files from outside the vault start with what the setting says (Ask: Copy, the dialog asks)
         import::preset_how(&mut items, self.cfg.outside_files.preset());
-        if let Some(Modal::Import(mut d)) = self.modal.take() {
+        if let Some(mut d) = self.take_import_dialog() {
             let first_new = d.items.len();
             d.items.extend(items);
             d.follow_mode();
@@ -183,7 +190,7 @@ impl ShaleApp {
                 d.follow_continued_folder();
             }
             self.suggest_tags(&mut d);
-            self.modal = Some(Modal::Import(d));
+            self.put_import_dialog(d);
             return;
         }
         let zone_given = zone.is_some();
@@ -215,7 +222,7 @@ impl ShaleApp {
         let mut d = Box::new(ImportDialog::new(items, notes, folder, String::new(), link_into, link_on).with_busy(&self.busy));
         (d.mail_dir, d.social_dir) = (mail_dir, social_dir);
         d.people_dir = self.vdata.settings.new_contact_folder();
-        d.root = v.root.clone();
+        d.root = self.vault.as_ref().map(|v| v.root.clone()).unwrap_or_default();
         d.header_list = self.cfg.import_header_list;
         d.skip_signatures = self.cfg.import_skip_signatures;
         d.leave_out_quoted = self.cfg.import_leave_out_quoted;
@@ -226,7 +233,7 @@ impl ShaleApp {
         }
         import::apply_skip_signatures(&mut d.items, d.skip_signatures);
         self.suggest_tags(&mut d);
-        self.modal = Some(Modal::Import(d));
+        self.put_import_dialog(d);
     }
 
     /// Tags for the dialog's items: the vault's tags written in them are put in right away, the
@@ -250,7 +257,7 @@ impl ShaleApp {
 
     /// Let the tag learner work a step; what it reports is shown as toasts.
     pub fn learn_tags_tick(&mut self) {
-        for m in self.tag_learner.tick(self.vault.as_ref(), &self.busy) {
+        for m in self.tag_learner.tick(self.vault.as_ref(), &self.busy, Some(&*self.sync.tree)) {
             self.toast(m);
         }
     }
@@ -291,17 +298,21 @@ impl ShaleApp {
         added
     }
 
-    /// The files the person chose with "Add files…" are added to the Import dialog (IMP-075).
-    pub(crate) fn take_import_picks(&mut self, d: &mut ImportDialog) {
-        // the button of an importer: its add-on's page takes the place of this dialog (EXT-244)
+    /// The files the person chose with "Add files…" are added to the Import dialog (IMP-075). True: the button of an importer was pressed and its add-on's page took
+    /// the place of this dialog, which the person chose in the dialog itself (EXT-244, #1519): the dialog closes.
+    pub(crate) fn take_import_picks(&mut self, d: &mut ImportDialog) -> bool {
+        let mut left = false;
         if let Some(key) = d.importer.take() {
-            if !self.open_importer(&key) {
+            if self.open_importer(&key) {
+                left = true;
+            } else {
                 d.error = Some("That importer is not installed.".into());
             }
         }
         if let Some(picked) = self.pick.take(IMPORT_PICK) {
             self.add_import_paths(d, &picked.paths);
         }
+        left
     }
 
     /// Apply what the Import dialog asked for. True when it should close.
@@ -316,8 +327,9 @@ impl ShaleApp {
                 false
             }
             ImportAction::AddonLink(click) => {
+                // the link opens the page of an add-on in Settings in place of this dialog: the person chose that in the dialog, so it closes (#1519)
                 self.actions.push(Action::AddonLink(click));
-                false
+                true
             }
             ImportAction::Browse => {
                 self.pick.ask(IMPORT_PICK, Request::files("Add files to import").button("Add").filters(import::pick_filters()));
@@ -482,7 +494,7 @@ impl ShaleApp {
                 self.actions.push(Action::Rescan);
                 if summary {
                     if let Some(v) = &self.vault {
-                        self.modal = Some(Modal::ImportSummary(Box::new(crate::import::summary::ImportSummary::new(v, &made, &files, &linked, errors, place))));
+                        self.open_modal(Modal::ImportSummary(Box::new(crate::import::summary::ImportSummary::new(v, &made, &files, &linked, errors, place))));
                     }
                 } else if let Some(rel) = made.first().or(files.first()) {
                     self.actions.push(Action::Open { rel: rel.clone(), new_tab: false });
@@ -513,10 +525,9 @@ impl ShaleApp {
         let append = |doc: &mut NoteDoc| {
             doc.text = join(&doc.text).into();
             doc.dirty = true;
-            doc.last_edit = std::time::Instant::now() - std::time::Duration::from_secs(10);
+            doc.last_edit = crate::scheduler::now() - std::time::Duration::from_secs(10);
         };
-        if let Some(doc) = self.notes.get_mut(note) {
-            append(doc);
+        if self.add_to_open_note(note, &append) {
             return;
         }
         let _own = if tree.is_some() {
@@ -528,8 +539,7 @@ impl ShaleApp {
                 // are not dropped. A buffer that is at the note now gets them; else a new one is made from the index; both are saved by the
                 // autosave as soon as the lock is free and flushed at the exit (SYNC-013, DATA-018)
                 TreeHold::Busy | TreeHold::Followed => {
-                    if let Some(doc) = self.notes.get_mut(note) {
-                        append(doc);
+                    if self.add_to_open_note(note, &append) {
                         return;
                     }
                     let from_index = self.vault.as_ref().and_then(|v| v.notes.get(note)).filter(|n| n.unreadable.is_none()).map(|n| n.text.clone());
@@ -550,6 +560,18 @@ impl ShaleApp {
         if let Err(e) = v.edit_note(note, |old| Some(join(old))) {
             self.links_not_added(note, &e.to_string());
         }
+    }
+
+    /// `append` the links to the open buffer of `note`; false when it is not open. A buffer of a note that could not be read is not edited (DATA-008, DATA-034): nothing
+    /// would ever save it, and the rescue at the end leaves it out, so the person is told now.
+    fn add_to_open_note(&mut self, note: &Path, append: &dyn Fn(&mut NoteDoc)) -> bool {
+        let Some(doc) = self.notes.get_mut(note) else { return false };
+        if doc.unreadable.is_some() {
+            self.links_not_added(note, "it could not be read");
+        } else {
+            append(doc);
+        }
+        true
     }
 
     /// Say that the links were not put into `note`. The imported files are in the vault, so the person must not import again.

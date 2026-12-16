@@ -155,7 +155,7 @@ fn ppl_042_a_block_is_found_by_its_group_link_and_ends_at_the_first_line_that_is
     assert_eq!(&NOTE[b.lines.clone()], "> [!group] [[Team A]]\n> - [[Anna]]\n> - [[Ben]]", "the blank line ends it");
     assert_eq!(b.items.iter().map(|i| i.target.as_str()).collect::<Vec<_>>(), ["Anna", "Ben"]);
     assert_eq!(&NOTE[b.items[1].link.clone()], "[[Ben]]");
-    assert_eq!(b.items[0].prefix, "> - ");
+    assert_eq!(&NOTE[b.items[0].line.start..b.items[0].link.start], "> - ", "what stands before the link");
     // the end of the text ends it too, with or without a line break; CRLF is kept apart from the lines
     let b = &block::find("> [!group] [[Team A]]\n> - [[Anna]]")[0];
     assert_eq!(b.lines.end, "> [!group] [[Team A]]\n> - [[Anna]]".len());
@@ -176,7 +176,10 @@ fn ppl_042_a_callout_of_another_type_or_without_a_group_link_is_no_block_and_the
 
 /// The names of the vault of these tests as the note `Note.md` writes its links.
 fn resolve_map() -> HashMap<String, PathBuf> {
-    ["Team A", "Team B", "Anna", "Ben", "Cara", "Dan"].iter().map(|n| (n.to_string(), p(n))).collect()
+    let mut map: HashMap<String, PathBuf> = ["Team A", "Team B", "Anna", "Ben", "Cara", "Dan"].iter().map(|n| (n.to_string(), p(n))).collect();
+    // a Markdown link `[Anna](Anna.md)` names the note by its file name
+    map.insert("Anna.md".to_string(), p("Anna"));
+    map
 }
 
 /// `text` after `change`, as a note that writes these links and says the day is [`DAY`].
@@ -396,7 +399,7 @@ fn ppl_046_a_run_reads_each_note_once_and_writes_only_the_notes_that_change() {
         },
         &mut |rel, _| {
             writes.push(rel.to_path_buf());
-            Ok(())
+            Ok(update::Wrote::Done)
         },
     );
     assert_eq!(reads.len(), 3, "each note read once");
@@ -410,7 +413,7 @@ fn ppl_046_a_run_reads_each_note_once_and_writes_only_the_notes_that_change() {
 fn ppl_046_a_note_that_cannot_be_written_is_reported_and_the_others_go_on() {
     let c = Change { changed: vec![p("Anna")], ..change("Team A") };
     let plan = |rel: &str| NotePlan { rel: PathBuf::from(rel), changes: vec![c.clone()], resolve: resolve_map(), links: HashMap::new() };
-    let done = update::run(&[plan("a.md"), plan("b.md")], DAY, &english(), &mut |_| Ok(MEETING.to_string()), &mut |rel, _| if rel == Path::new("a.md") { Err("read-only".to_string()) } else { Ok(()) });
+    let done = update::run(&[plan("a.md"), plan("b.md")], DAY, &english(), &mut |_| Ok(MEETING.to_string()), &mut |rel, _| if rel == Path::new("a.md") { Err("read-only".to_string()) } else { Ok(update::Wrote::Done) });
     assert_eq!((done.written.len(), done.failed.len()), (1, 1));
     assert_eq!(done.failed[0], (PathBuf::from("a.md"), "read-only".to_string()));
 }
@@ -433,4 +436,303 @@ fn ppl_044_a_change_inside_a_group_block_of_a_person_note_is_no_change() {
     assert!(!change::is_real_change(&before, &after));
     assert!(change::is_real_change(&before, &before.replace("After the block.", "After the blocks.")), "text outside a block still counts");
     assert!(detect("Anna", &before, &after).is_empty());
+}
+
+// ---- #1466: an update replaces only the link and Shale's own marker, never the text a person wrote on the line ----
+
+const Y_OPEN: &str = "<mark style=\"background: #ffeb9c;\">";
+const G_OPEN: &str = "<mark style=\"background: #c6efce;\">";
+
+/// A note with a group block of Team A made of `lines` (each without its line break), and text after it.
+fn block_of(lines: &[&str]) -> String {
+    format!("# Meeting\n\n> [!group] [[Team A]]\n{}\n\nAfter the block.\n", lines.join("\n"))
+}
+
+/// `text` after `mark` was written for `names` (one person or more) in Team A, as an update of the day [`DAY`] in English.
+fn mark_in(text: &str, mark: Mark, names: &[&str], words: &Words) -> Option<String> {
+    let people: Vec<PathBuf> = names.iter().map(|n| p(n)).collect();
+    let c = match mark {
+        Mark::Removed => Change { removed: people, ..change("Team A") },
+        Mark::Added => Change { added: people, ..change("Team A") },
+        Mark::Changed => Change { changed: people, ..change("Team A") },
+    };
+    apply(text, &c, words)
+}
+
+fn anna(text: &str, mark: Mark) -> String {
+    mark_in(text, mark, &["Anna"], &english()).expect("the line is written")
+}
+
+// spec: PPL-045
+#[test]
+fn ppl_045_text_after_the_link_stays_in_its_place() {
+    // the break: in `update::edit_of` make the `Around::Plain` arm return `item.line.clone()` instead of `item.link.clone()`
+    let out = anna(&block_of(&["> - [[Anna]] brings the projector"]), Mark::Changed);
+    assert_eq!(out, block_of(&[&format!("> - {Y_OPEN}[[Anna]] (changed {DAY}){CLOSE_MARK} brings the projector")]));
+}
+
+const CLOSE_MARK: &str = "</mark>";
+
+// spec: PPL-045
+#[test]
+fn ppl_045_text_before_the_link_and_a_tick_box_stay() {
+    // the break: in `update::edit_of` replace `item.link.clone()` of the Plain arm with `item.line.start..item.link.end`
+    assert_eq!(anna(&block_of(&["> - Chair: [[Anna]]"]), Mark::Removed), block_of(&[&format!("> - Chair: ~~[[Anna]]~~ (removed {DAY})")]));
+    // the break: in `update::edit_of` make the `Plain` arm return `item.line.clone()` and write the link only
+    assert_eq!(anna(&block_of(&["> - [ ] [[Anna]] x"]), Mark::Removed), block_of(&[&format!("> - [ ] ~~[[Anna]]~~ (removed {DAY}) x")]));
+}
+
+// spec: PPL-045
+#[test]
+fn ppl_045_a_second_link_on_the_line_stays_and_a_second_person_is_not_found() {
+    // the break: in `update::edit_of` replace the whole `item.line` (the second link goes with it)
+    let line = "> - [[Anna]] and [[Ben]] too";
+    assert_eq!(anna(&block_of(&[line]), Mark::Removed), block_of(&[&format!("> - ~~[[Anna]]~~ (removed {DAY}) and [[Ben]] too")]));
+    // `block::find` reports only the first link of a line: Ben has no line there, so nothing is written for him
+    assert_eq!(mark_in(&block_of(&[line]), Mark::Removed, &["Ben"], &english()), None);
+    // both in one change: the first link only, and the text is not damaged
+    let both = mark_in(&block_of(&[line]), Mark::Removed, &["Anna", "Ben"], &english()).unwrap();
+    assert_eq!(both, block_of(&[&format!("> - ~~[[Anna]]~~ (removed {DAY}) and [[Ben]] too")]));
+}
+
+// spec: PPL-045
+#[test]
+fn ppl_045_an_alias_link_and_a_markdown_link_are_replaced_as_written() {
+    // the break: in `update::edit_of` write `[[{target}]]` instead of the link bytes of `item.link`
+    assert_eq!(anna(&block_of(&["> - [[Anna|A.]] x"]), Mark::Changed), block_of(&[&format!("> - {Y_OPEN}[[Anna|A.]] (changed {DAY}){CLOSE_MARK} x")]));
+    assert_eq!(anna(&block_of(&["> - [Anna](Anna.md) x"]), Mark::Added), block_of(&[&format!("> - {G_OPEN}[Anna](Anna.md) (added {DAY}){CLOSE_MARK} x")]));
+}
+
+// spec: PPL-045
+#[test]
+fn ppl_045_crlf_and_trailing_blanks_stay() {
+    // the break: in `block::find` let `lines_of` keep the `\r` in the line, or in `edit_of` use `item.line` for the range
+    let crlf = block_of(&["> - [[Anna]] x", "> - [[Ben]]"]).replace('\n', "\r\n");
+    let out = anna(&crlf, Mark::Removed);
+    assert_eq!(out, crlf.replace("> - [[Anna]] x", &format!("> - ~~[[Anna]]~~ (removed {DAY}) x")));
+    assert_eq!(anna(&block_of(&["> - [[Anna]]   "]), Mark::Removed), block_of(&[&format!("> - ~~[[Anna]]~~ (removed {DAY})   ")]));
+}
+
+// spec: PPL-045
+#[test]
+fn ppl_045_text_with_other_letters_next_to_the_link_stays() {
+    // the break: in `markers::around` return a range that is a byte too long or short (slicing inside `ü`), or replace `item.line`
+    let out = anna(&block_of(&["> - Vorsitz: äöü [[Anna]]ß 日本語 😀"]), Mark::Changed);
+    assert_eq!(out, block_of(&[&format!("> - Vorsitz: äöü {Y_OPEN}[[Anna]] (changed {DAY}){CLOSE_MARK}ß 日本語 😀")]));
+}
+
+// spec: PPL-043, PPL-045
+#[test]
+fn ppl_045_added_then_changed_then_removed_leaves_the_text_once_and_one_marker() {
+    // the break: in `update::edit_of` use `Around::Plain` for an exact marker (drop the `Around::Marker` arm), so a second marker is wrapped around the first
+    let first = block_of(&["> - Chair: [[Anna]] brings it"]);
+    let added = anna(&first, Mark::Added);
+    let changed = mark_in(&added, Mark::Changed, &["Anna"], &german()).unwrap();
+    let changed2 = mark_in(&changed, Mark::Changed, &["Anna"], &english()).unwrap();
+    let removed = anna(&changed2, Mark::Removed);
+    assert_eq!(changed, block_of(&[&format!("> - Chair: {Y_OPEN}[[Anna]] (geändert {DAY}){CLOSE_MARK} brings it")]));
+    assert_eq!(removed, block_of(&[&format!("> - Chair: ~~[[Anna]]~~ (removed {DAY}) brings it")]));
+    for text in [&added, &changed, &changed2, &removed] {
+        assert_eq!(text.matches("Chair: ").count(), 1);
+        assert_eq!(text.matches(" brings it").count(), 1);
+        assert_eq!(text.matches("[[Anna]]").count(), 1);
+        assert_eq!(text.matches(" (").count(), 1, "one marker: {text}");
+    }
+    // removed, then added again, comes back to one green marker
+    assert_eq!(anna(&removed, Mark::Added), block_of(&[&format!("> - Chair: {G_OPEN}[[Anna]] (added {DAY}){CLOSE_MARK} brings it")]));
+}
+
+// spec: PPL-045
+#[test]
+fn ppl_045_text_typed_inside_a_mark_is_kept_in_its_order_after_the_new_marker() {
+    // the break: in `markers::around` return `kept: String::new()` for the `<mark` form
+    let line = format!("> - {Y_OPEN}[[Anna]] hi, [[Ben]] (geändert 2026-01-01){CLOSE_MARK} tail");
+    let out = anna(&block_of(&[&line]), Mark::Removed);
+    assert_eq!(out, block_of(&[&format!("> - ~~[[Anna]]~~ (removed {DAY}) hi, [[Ben]] tail")]));
+    // the same day again changes nothing more: the typed text is already outside
+    assert_eq!(mark_in(&out, Mark::Removed, &["Anna"], &english()), None);
+}
+
+// spec: PPL-043, PPL-045
+#[test]
+fn ppl_043_a_marker_with_a_word_of_a_language_file_is_replaced_whole_and_any_other_word_is_not_shales() {
+    // the break: in `markers::is_word_of` return true for any word (the person's words are then replaced)
+    for (stamp_removed, stamp_changed) in [("removed", "changed"), ("entfernt", "geändert")] {
+        let line = format!("> - {Y_OPEN}[[Anna]] ({stamp_changed} 2026-01-01){CLOSE_MARK} t");
+        assert_eq!(anna(&block_of(&[&line]), Mark::Removed), block_of(&[&format!("> - ~~[[Anna]]~~ (removed {DAY}) t")]));
+        let line = format!("> - ~~[[Anna]]~~ ({stamp_removed} 2026-01-01) t");
+        assert_eq!(anna(&block_of(&[&line]), Mark::Changed), block_of(&[&format!("> - {Y_OPEN}[[Anna]] (changed {DAY}){CLOSE_MARK} t")]));
+    }
+    // a word of another language, or a reworded one, is not Shale's: the line stays (the words in use are still Shale's)
+    for stamp in ["modifié", "変更", "zuletzt geändert", "изменено", "changed, see mail"] {
+        let line = format!("> - {Y_OPEN}[[Anna]] ({stamp} 2026-01-01){CLOSE_MARK} t");
+        assert_eq!(mark_in(&block_of(&[&line]), Mark::Removed, &["Anna"], &english()), None, "{stamp}");
+    }
+    let own = Words { removed: "löschen".into(), added: "neu".into(), changed: "anders".into() };
+    let line = format!("> - {Y_OPEN}[[Anna]] (anders 2026-01-01){CLOSE_MARK}");
+    assert!(mark_in(&block_of(&[&line]), Mark::Removed, &["Anna"], &own).is_some(), "the words in use are recognised");
+    assert_eq!(mark_in(&block_of(&[&line]), Mark::Removed, &["Anna"], &english()), None);
+}
+
+// spec: PPL-043, PPL-045
+#[test]
+fn ppl_043_a_person_s_own_words_in_a_strike_or_a_mark_leave_the_line_as_it_is() {
+    // the break: in `markers::is_word_of` return true for any word, or in `around` drop the `mark` argument of `stamp_start`/`word_date`
+    let lines = [
+        "> - ~~[[Anna]]~~ (moved to Berlin 2026-01-01)".to_string(),
+        format!("> - {Y_OPEN}[[Anna]] (changed, see mail 2026-01-01){CLOSE_MARK}"),
+        // the word of another form: `~~` only with "removed", green only with "added", yellow only with "changed"
+        "> - ~~[[Anna]]~~ (changed 2026-01-01)".to_string(),
+        "> - ~~[[Anna]]~~ (added 2026-01-01) x".to_string(),
+        format!("> - {Y_OPEN}[[Anna]] (added 2026-01-01){CLOSE_MARK}"),
+        format!("> - {G_OPEN}[[Anna]] (changed 2026-01-01){CLOSE_MARK}"),
+        format!("> - {G_OPEN}[[Anna]] (removed 2026-01-01){CLOSE_MARK}"),
+        format!("> - {Y_OPEN}[[Anna]] (entfernt 2026-01-01){CLOSE_MARK}"),
+    ];
+    for line in lines {
+        let text = block_of(&[&line]);
+        for mark in [Mark::Removed, Mark::Changed, Mark::Added] {
+            assert_eq!(mark_in(&text, mark, &["Anna"], &english()), None, "{line} / {mark:?}");
+        }
+    }
+}
+
+// spec: PPL-045
+#[test]
+fn ppl_045_a_mark_of_the_person_inside_shales_mark_leaves_the_line_as_it_is() {
+    // the break: in `markers::around` drop the check of `kept` for `<mark` and `</mark`
+    for typed in [" a <mark>b</mark> c", " </mark>", " <mark>", " </mark", " <mark x"] {
+        let line = format!("> - {Y_OPEN}[[Anna]]{typed} (changed 2026-01-01){CLOSE_MARK} tail");
+        assert_eq!(mark_in(&block_of(&[&line]), Mark::Removed, &["Anna"], &english()), None, "{typed}");
+    }
+}
+
+/// The three words of a language file: the values of `group-marker-removed`, `-added` and `-changed`.
+fn words_of_file(text: &str) -> [String; 3] {
+    let value = |key: &str| text.lines().find_map(|l| l.strip_prefix(key).and_then(|r| r.trim_start().strip_prefix('='))).map(|v| v.trim().to_string()).unwrap_or_default();
+    [value("group-marker-removed"), value("group-marker-added"), value("group-marker-changed")]
+}
+
+// spec: PPL-043
+#[test]
+fn ppl_043_the_known_words_hold_every_word_of_every_language_file() {
+    // the break: change a word in `i18n/de.ftl` (`group-marker-changed`) without keeping the old one in `markers::CHANGED_WORDS` and adding the new
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("i18n");
+    let mut files = 0;
+    for entry in std::fs::read_dir(&dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().and_then(|e| e.to_str()) != Some("ftl") {
+            continue;
+        }
+        files += 1;
+        let [removed, added, changed] = words_of_file(&std::fs::read_to_string(&path).unwrap());
+        let in_file = Words { removed, added, changed };
+        let none = Words { removed: String::new(), added: String::new(), changed: String::new() };
+        for mark in [Mark::Removed, Mark::Added, Mark::Changed] {
+            // the marker as this language writes it is Shale's own, with no `Words` in use that names its word
+            let line = format!("> - {} t", markers::content(mark, "[[Anna]]", "2026-01-01", &in_file));
+            let out = mark_in(&block_of(&[&line]), Mark::Changed, &["Anna"], &none);
+            assert!(out.is_some(), "{}: the word of {mark:?} is not in the known words of markers.rs (keep the old word there and add the new one)", path.display());
+        }
+    }
+    assert!(files >= 2, "the language files were not found in {}", dir.display());
+}
+
+// spec: PPL-043, PPL-045
+#[test]
+fn ppl_045_a_marker_that_is_not_shales_exact_form_leaves_the_line_as_it_is() {
+    // the break: in `markers::around` return `Around::Plain` instead of `Around::Foreign` (the link would be wrapped again)
+    let lines = [
+        format!("> - {Y_OPEN}[[Anna]] (changed){CLOSE_MARK}"),
+        format!("> - {Y_OPEN}[[Anna]] (changed 2026-1-1){CLOSE_MARK}"),
+        format!("> - {Y_OPEN}[[Anna]] (changed 2026-01-01"),
+        format!("> - {Y_OPEN}[[Anna]] (changed 2026-01-01) </mark>"),
+        format!("> - {Y_OPEN}[[Anna]] (changed 2026-01-01) x{CLOSE_MARK}"),
+        "> - <mark style=\"background: #ffffff;\">[[Anna]] (changed 2026-01-01)</mark>".to_string(),
+        "> - <mark>[[Anna]]</mark>".to_string(),
+        "> - <mark>mine [[Anna]] (changed 2026-01-01)</mark>".to_string(),
+        "> - ~~[[Anna]]~~ done".to_string(),
+        "> - ~~[[Anna]]~~ (removed)".to_string(),
+        "> - ~~[[Anna]]".to_string(),
+        "> - ~~ [[Anna]]~~ (removed 2026-01-01)".to_string(),
+        "> - ~~[[Anna]]~~ (re(moved) 2026-01-01)".to_string(),
+        "> - [[Anna]]~~ x".to_string(),
+    ];
+    for line in lines {
+        let text = block_of(&[&line]);
+        for mark in [Mark::Removed, Mark::Changed, Mark::Added] {
+            assert_eq!(mark_in(&text, mark, &["Anna"], &english()), None, "{line} / {mark:?}: not Shale's own marker, every byte stays, an added person is not appended a second time");
+        }
+    }
+}
+
+// spec: PPL-045
+#[test]
+fn ppl_045_the_same_day_twice_gives_no_second_write() {
+    // the break: in `update::apply` write the edits without the final `out != text` check, or in `markers::content` add a counter
+    for mark in [Mark::Removed, Mark::Changed, Mark::Added] {
+        let once = anna(&block_of(&["> - [[Anna]] note"]), mark);
+        assert_eq!(mark_in(&once, mark, &["Anna"], &english()), None, "{mark:?}");
+    }
+}
+
+// spec: PPL-045
+#[test]
+fn ppl_045_one_person_in_two_lists_of_a_change_is_written_once_and_the_text_is_whole() {
+    // the break: in `update::block_edits` push an edit for each list (drop the `chosen` map): two edits with the same range corrupt the line
+    let text = block_of(&["> - a [[Anna]] b", "> - [[Ben]]"]);
+    let c = Change { removed: vec![p("Anna")], changed: vec![p("Anna"), p("Ben")], added: vec![], ..change("Team A") };
+    let out = apply(&text, &c, &english()).unwrap();
+    assert_eq!(out, block_of(&[&format!("> - a ~~[[Anna]]~~ (removed {DAY}) b"), &format!("> - {Y_OPEN}[[Ben]] (changed {DAY}){CLOSE_MARK}")]));
+    let c = Change { removed: vec![p("Anna")], changed: vec![p("Anna")], added: vec![p("Anna")], ..change("Team A") };
+    assert_eq!(apply(&text, &c, &english()).unwrap(), block_of(&[&format!("> - a {G_OPEN}[[Anna]] (added {DAY}){CLOSE_MARK} b"), "> - [[Ben]]"]));
+}
+
+// spec: PPL-042, PPL-045
+#[test]
+fn ppl_045_the_same_person_on_two_lines_has_only_the_first_line_marked_and_a_nested_line_is_its_own_line() {
+    // the break: in `update::line_of` take every matching item, or in `block::find` give nested lines no item
+    let twice = block_of(&["> - [[Anna]] one", "> - [[Anna]] two"]);
+    assert_eq!(anna(&twice, Mark::Removed), block_of(&[&format!("> - ~~[[Anna]]~~ (removed {DAY}) one"), "> - [[Anna]] two"]));
+    // `block::find` reads a nested line `>   - …` as a line of the block (the quote marks and blanks stand before the link); a nested line without a link has no item
+    let nested = block_of(&["> - [[Anna]] one", ">   - phone 123", ">   - [[Ben]] two"]);
+    let items = block::find(&nested).remove(0).items;
+    assert_eq!(items.len(), 2);
+    assert_eq!(&nested[items[1].line.start..items[1].link.start], ">   - ", "the quote marks and blanks stand before the link");
+    assert_eq!(anna(&nested, Mark::Removed), block_of(&[&format!("> - ~~[[Anna]]~~ (removed {DAY}) one"), ">   - phone 123", ">   - [[Ben]] two"]));
+    assert_eq!(mark_in(&nested, Mark::Changed, &["Ben"], &english()).unwrap(), block_of(&["> - [[Anna]] one", ">   - phone 123", &format!(">   - {Y_OPEN}[[Ben]] (changed {DAY}){CLOSE_MARK} two")]));
+}
+
+// spec: PPL-045
+#[test]
+fn ppl_045_removing_the_markers_leaves_every_byte_outside_the_link_as_it_was() {
+    // the break: in `update::edit_of` drop `kept` or replace `item.line`; any lost or added byte outside the link fails
+    let shapes = [
+        ("> - [[Anna]]", "[[Anna]]"),
+        ("> - [[Anna]] brings the projector", "[[Anna]]"),
+        ("> - Chair: [[Anna]]", "[[Anna]]"),
+        ("> - [ ] [[Anna]] x", "[[Anna]]"),
+        ("> - [[Anna]] and [[Ben]]", "[[Anna]]"),
+        ("> - [[Anna|A.]] ä", "[[Anna|A.]]"),
+        ("> - [Anna](Anna.md) é", "[Anna](Anna.md)"),
+        ("> - [[Anna]]   ", "[[Anna]]"),
+        ("> * 日本 [[Anna]] 😀 x", "[[Anna]]"),
+        (">   - [[Anna]]", "[[Anna]]"),
+    ];
+    for (line, link) in shapes {
+        for mark in [Mark::Removed, Mark::Added, Mark::Changed] {
+            for eol in ["\n", "\r\n"] {
+                let text = block_of(&[line]).replace('\n', eol);
+                let out = mark_in(&text, mark, &["Anna"], &english()).unwrap();
+                let content = markers::content(mark, link, DAY, &english());
+                assert_eq!(out.replacen(&content, "", 1), text.replacen(link, "", 1), "{line:?} {mark:?}");
+                // and a second state on top keeps the same outside bytes
+                let next = mark_in(&out, Mark::Changed, &["Anna"], &german()).unwrap_or(out.clone());
+                let again = markers::content(Mark::Changed, link, DAY, &german());
+                if next != out {
+                    assert_eq!(next.replacen(&again, "", 1), text.replacen(link, "", 1), "{line:?} {mark:?} then changed");
+                }
+            }
+        }
+    }
 }

@@ -20,7 +20,8 @@ services:
       - ./seed:/seed:ro
       - ${SHALE_MATRIX_ENV_DIR:-.}/.work/secrets:/secrets:ro
       - ${SHALE_MATRIX_ENV_DIR:-.}/certs:/certs:ro
-      - matrixdata:/data
+      # a folder on disk for a large seeding (matrix-env.sh checks it, #1448); by default the named volume below
+      - ${SHALE_MATRIX_ENV_DATA:-matrixdata}:/data
 
   # the pretend sign-in provider (DEV-177): an OAuth 2.0 provider of the standard library, which lets the person pick one of the seeded users and
   # asks for no password. Synapse asks it on 127.0.0.1:18480; the browser reaches it as matrix.shale.test:18480.

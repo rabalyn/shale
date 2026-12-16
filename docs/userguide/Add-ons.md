@@ -148,12 +148,15 @@ a number of hours (0: not regularly), then the fields the add-on asks for. A fie
   because a secret belongs to one server.
 - **Sync now** on an account runs a sync at once; **Cancel sync** stops it (its progress and Cancel are also in the list of running tasks, see
   [[Background work]]). A result is told on the account ("The last sync finished", or why it failed). A first sync that would fetch a lot
-  asks "Go on?" and fetches only after your yes.
+  asks "Go on?" and fetches only after your yes. A sync belongs to the vault it was started in: when you open another vault (or change the
+  addons folder) while it runs, it is stopped, writes nothing into the other vault, and runs again in its own vault later.
+  An add-on does one sync (or cleanup) at a time: when you press **Sync now** on a second account while another one of the same add-on is syncing, the second row says "Waiting for this add-on to finish something else" (**Cancel sync** takes it out) and it starts when the first has ended; the same row shows when you opened another vault while the add-on was still busy with something you started in the first one (a button of the add-on that has not answered yet), and the sync starts when that has ended or when you stop the add-on in Settings → Add-ons; a sync that waits is dropped when you open another vault.
 - **Which computer syncs**: an add-on syncs in a vault only on one computer, so two computers do not write the same notes. The first account
   you add makes this computer the one (the name is kept in `.shale/addon-sync.json` in the vault, which travels with it); on another
   computer the line under the accounts says so and **Sync on this computer** takes over. On that computer an account syncs when Shale
   starts and every so many hours, as you set.
-- **Remove** takes the account out, clears its secrets from the keyring and tells the add-on to forget what it kept for it. The notes it wrote
+- **Remove** takes the account out, tells the add-on to forget what it kept for it and clears its secrets from the keyring as soon as the settings file is saved without the account (not before: if the
+  save fails, or a change of another program brings the account back, its secrets stay). The notes it wrote
   stay in your vault.
 
 The accounts are in the settings file as `[[addons.<id>.accounts]]`, which Shale keeps as it is for an add-on that is not installed.
@@ -182,7 +185,7 @@ An add-on that runs as a program of its own may print messages about what goes w
 
 # Logins
 
-Settings → Add-ons ends with the section **Logins**. A login is a name, the address of a server and a user name, with its password in the system keyring. An add-on that connects to a server (CalDAV, later CardDAV) can ask for a login in its account: the account form then shows a **choice of your logins** with **New login** and **Edit**. Two add-ons that use the same login do not learn of each other, and neither is ever told the password: Shale adds it to their requests itself. A login that an account uses cannot be removed; the message names the accounts.
+Settings → Add-ons ends with the section **Logins**. A login is a name, the address of a server and a user name, with its password in the system keyring. An add-on that connects to a server (CalDAV, later CardDAV) can ask for a login in its account: the account form then shows a **choice of your logins** with **New login** and **Edit**. Two add-ons that use the same login do not learn of each other, and neither is ever told the password: Shale adds it to their requests itself. A login that an account uses cannot be removed; the message names the accounts. A login that is removed loses its password from the keyring when the settings file is saved without it.
 
 ## Your own text in a note an add-on keeps up to date
 

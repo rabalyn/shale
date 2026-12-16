@@ -594,3 +594,39 @@ fn own_020_no_file_of_a_latex_book_holds_a_version_of_the_person_not_even_the_ch
     assert!(!doc.tex.contains("SECRET"), "{}", doc.tex);
     assert!(doc.warnings.iter().any(|w| w.contains("C.md") && w.contains("line 3")), "{:?}", doc.warnings);
 }
+
+// spec: PDF-051
+#[test]
+fn pdf_051_a_raw_tag_with_an_address_is_not_printed_in_a_chapter_of_the_latex_book_and_the_warning_is_one_line_for_the_note() {
+    use crate::markdown::html_out_tests::{KEPT, NOTE, PRIVATE_BITS};
+    let (v, _d) = vault("pdf051", &[("Book/index.md", b"---\ntitle: H\n---\nIntro\n"), ("Book/One.md", NOTE.as_bytes())]);
+    // (taking `markdown::export_prep::raw_html_out` out of `tex::book` prints every address)
+    let doc = write_as(&v, "thesis", &ExportOptions::for_note(), &[("author", "Ada")]).unwrap();
+    for bit in PRIVATE_BITS {
+        assert!(!doc.tex.contains(bit), "{bit} is in the TeX: {}", doc.tex);
+    }
+    for word in KEPT {
+        assert!(doc.tex.contains(word), "{word} is not in the TeX: {}", doc.tex);
+    }
+    let said: Vec<&String> = doc.warnings.iter().filter(|w| w.contains("not a web address")).collect();
+    assert!(said.len() == 1 && said[0].contains("One.md") && said[0].contains("lines 3, 5, 7, 9"), "{:?}", doc.warnings);
+}
+
+// spec: EDIT-316
+#[test]
+fn edit_316_no_comment_mark_pairs_across_the_notes_of_a_latex_book() {
+    use crate::block_cuts_tests::cross_note::*;
+    let (v, _d) = vault("e316", &[("E.md", E.as_bytes()), ("E2.md", E2.as_bytes()), ("Book/One.md", HOST_ONE.as_bytes()), ("Book/Two.md", HOST_TWO.as_bytes())]);
+    let tex = tex_of(&v, "thesis", &ExportOptions::for_note());
+    check("the LaTeX book", &|w| tex.contains(w), &|w| tex.contains(w));
+}
+
+// spec: BOOK-014, #1488
+#[test]
+fn book_014_a_note_that_cannot_be_read_is_no_chapter_of_the_tex_book_and_the_warnings_name_it_once() {
+    let (v, _d) = vault("unreadable", &[("Book/Alpha.md", b"# Alpha\n\nalpha words\n"), ("Book/Bad.md", crate::markdown::export_unreadable_tests::DAMAGED)]);
+    let doc = write_as(&v, "thesis", &ExportOptions::for_note(), &[("author", "Ada")]).unwrap_or_else(|e| panic!("{e}"));
+    assert!(doc.tex.contains("alpha words") && !doc.tex.contains("SECRETTEXT") && !doc.tex.contains("nderungen"), "{}", doc.tex);
+    // (removing `plan.unreadable_warnings` in `tex::book::write_book_in_shale` leaves the note out without a word)
+    assert_eq!(doc.warnings.iter().filter(|x| x.contains("“Book/Bad.md”")).count(), 1, "{:?}", doc.warnings);
+}

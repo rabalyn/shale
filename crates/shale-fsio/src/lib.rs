@@ -725,8 +725,57 @@ const SETTLE_DEPTH: usize = 200;
 /// link (`O_NOFOLLOW`), folder after folder with a bounded depth, before the folder is renamed on a file system with no rename that never
 /// replaces (#1424): rclone uploads a closed file in the background, and a folder renamed while a file in it is still being uploaded is split
 /// or fails; the first read of a file waits for its upload. A file or folder that cannot be read fails the move **before anything was changed**.
+///
+/// "Not found" for a name that the listing shows is NOT taken as "gone" (#1425): rclone keeps a folder listing for `--dir-cache-time`, and a note
+/// that was written a moment ago can answer "not found" while the mount is behind, its upload not settled; skipping it would rename the folder under
+/// it. It is waited for, for the bounded time of [`empty_wait`] **for the whole folder**, and read as soon as it shows. If it still is not there the
+/// move fails, naming it, and can be tried again in a moment. Only Shale's own probe files ([`is_probe_name`]), which are made and removed within
+/// milliseconds and hold nothing, are skipped when they are not found.
 #[cfg(unix)]
 fn settle_folder(dir: &Path, depth: usize) -> io::Result<()> {
+    let (tries, pause) = empty_wait();
+    settle_in(dir, depth, &mut Waited { used: 0, tries, pause })
+}
+
+/// What the wait for names that are not found may still use, for the whole folder.
+#[cfg(unix)]
+struct Waited {
+    used: u32,
+    tries: u32,
+    pause: std::time::Duration,
+}
+
+/// The name of a probe file of this crate ([`make_probe_file`]): `.shale-tmp-probe-…` or `.shale-tmp-umask-…`.
+#[cfg(unix)]
+fn is_probe_name(path: &Path) -> bool {
+    path.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with(&format!("{TMP_PREFIX}probe-")) || n.starts_with(&format!("{TMP_PREFIX}umask-")))
+}
+
+/// Run `step` for the listed `path` until it does not answer "not found": `None` when the path is a probe name that is gone (skipped), an error naming
+/// the path when the shared wait is used up.
+#[cfg(unix)]
+fn listed<T>(path: &Path, waited: &mut Waited, mut step: impl FnMut() -> io::Result<T>) -> io::Result<Option<T>> {
+    loop {
+        match step() {
+            Ok(v) => return Ok(Some(v)),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                if is_probe_name(path) {
+                    return Ok(None);
+                }
+                if waited.used >= waited.tries {
+                    return Err(named(path, io::Error::new(io::ErrorKind::NotFound, "it is listed but cannot be read (the mount may be behind or the file was removed); nothing was moved, try again in a moment")));
+                }
+                waited.used += 1;
+                hit!(SettleWait).map_err(|e| named(path, e))?;
+                std::thread::sleep(waited.pause);
+            }
+            Err(e) => return Err(named(path, e)),
+        }
+    }
+}
+
+#[cfg(unix)]
+fn settle_in(dir: &Path, depth: usize, waited: &mut Waited) -> io::Result<()> {
     use std::os::unix::fs::OpenOptionsExt;
     if depth > SETTLE_DEPTH {
         return Err(named(dir, io::Error::other("the folder is too deep to be looked at before it is moved")));
@@ -734,13 +783,26 @@ fn settle_folder(dir: &Path, depth: usize) -> io::Result<()> {
     let recent = std::time::SystemTime::now() - std::time::Duration::from_secs(24 * 3600);
     for entry in fs::read_dir(dir).map_err(|e| named(dir, e))? {
         let entry = entry.map_err(|e| named(dir, e))?;
-        let (path, kind) = (entry.path(), entry.file_type().map_err(|e| named(dir, e))?);
+        let path = entry.path();
+        let Some(kind) = listed(&path, waited, || entry.file_type())? else { continue };
         if kind.is_dir() {
-            settle_folder(&path, depth + 1)?;
-        } else if kind.is_file() && entry.metadata().and_then(|m| m.modified()).map_err(|e| named(&path, e))? >= recent {
-            hit!(SettleRead).map_err(|e| named(&path, e))?;
-            let mut f = OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW).open(&path).map_err(|e| named(&path, e))?;
-            io::copy(&mut f, &mut io::sink()).map_err(|e| named(&path, e))?;
+            // a folder below that cannot be listed (not found) is waited for like a file
+            if listed(&path, waited, || fs::read_dir(&path).map(|_| ()))?.is_some() {
+                settle_in(&path, depth + 1, waited)?;
+            }
+        } else if kind.is_file() {
+            let Some(modified) = listed(&path, waited, || entry.metadata().and_then(|m| m.modified()))? else { continue };
+            if modified < recent {
+                continue;
+            }
+            let Some(mut f) = listed(&path, waited, || {
+                hit!(SettleRead)?;
+                OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW).open(&path)
+            })?
+            else {
+                continue;
+            };
+            listed(&path, waited, || io::copy(&mut f, &mut io::sink()))?;
         }
     }
     Ok(())
@@ -1271,8 +1333,24 @@ fn mode_for(key: (PathBuf, u64), dir: &Path) -> u32 {
 fn write_temp(target: &Path, perms: Perms, keep: Option<&fs::Permissions>, old: Option<&Path>, durable: bool, expect: Option<&[u8]>, fill: impl FnOnce(&mut File) -> io::Result<()>) -> io::Result<(TempGuard, PathBuf)> {
     let (f, tmp) = make_temp(target, perms)?;
     let guard = TempGuard(Some(tmp.clone()));
-    finish_file(f, &tmp, &Finish { target, perms, keep, old, durable, expect }, fill)?;
+    finish_file(f, &tmp, &Finish { target, perms, keep, old, durable, expect, in_place: false }, fill)?;
     Ok((guard, tmp))
+}
+
+/// The read-back of a file made in place: `first` is the first answer; while it is "not found" the file is read again, for the bounded time of
+/// [`empty_wait`].
+#[cfg(unix)]
+fn reread_until_visible(first: io::Result<Vec<u8>>, at: &Path) -> io::Result<Vec<u8>> {
+    let (tries, pause) = empty_wait();
+    let mut read = first;
+    for _ in 0..tries {
+        if !matches!(&read, Err(e) if e.kind() == io::ErrorKind::NotFound) {
+            break;
+        }
+        std::thread::sleep(pause);
+        read = hit!(ReadBack).and_then(|_| fs::read(at));
+    }
+    read
 }
 
 /// What [`finish_file`] needs to know about the file it completes.
@@ -1284,6 +1362,8 @@ struct Finish<'a> {
     old: Option<&'a Path>,
     durable: bool,
     expect: Option<&'a [u8]>,
+    /// the file was made in place on a mount with no exclusive rename ([`create_in_place`]): the read-back waits for a name that is not visible yet
+    in_place: bool,
 }
 
 /// Fill the new file `f` (at `at`, a temporary file, or the final file of [`create_in_place`]), give it its permissions, sync it, close it and,
@@ -1293,7 +1373,7 @@ struct Finish<'a> {
 /// it was given fails the save, the old file untouched. The cost is one read of what was just written (from the page cache on a local disk);
 /// a streamed copy has no bytes to compare and is not read back, and neither is a scratch file (`durable` false).
 fn finish_file(mut f: File, at: &Path, spec: &Finish, fill: impl FnOnce(&mut File) -> io::Result<()>) -> io::Result<()> {
-    let Finish { target, perms, keep, old, durable, expect } = *spec;
+    let Finish { target, perms, keep, old, durable, expect, in_place } = *spec;
     hit!(Write).map_err(|e| named(target, e))?;
     fill(&mut f).map_err(|e| named(target, e))?;
     #[cfg(any(test, feature = "fault-injection"))]
@@ -1338,7 +1418,15 @@ fn finish_file(mut f: File, at: &Path, spec: &Finish, fill: impl FnOnce(&mut Fil
     }
     drop(f);
     if let (true, Some(bytes)) = (durable, expect) {
-        match hit!(ReadBack).and_then(|_| fs::read(at)) {
+        let read = hit!(ReadBack).and_then(|_| fs::read(at));
+        // A file made in place on a mount (rclone) can be not visible for a moment after it was written and closed (a folder made a moment before, a listing
+        // that is behind): "not found" for a file this very call made is waited for, bounded, never taken as "not made" (#1425). The file is there: an error
+        // would send the caller on to the next free name, and two notes would stay.
+        #[cfg(unix)]
+        let read = if in_place { reread_until_visible(read, at) } else { read };
+        #[cfg(not(unix))]
+        let _ = in_place;
+        match read {
             Ok(b) if b == bytes => {}
             Ok(_) => return Err(named(target, io::Error::new(io::ErrorKind::InvalidData, "the file reads back differently from what was written"))),
             Err(e) => return Err(named(target, e)),
@@ -1532,10 +1620,56 @@ pub enum Replaced {
 /// swap name, then over the note) lost the text or left a hidden file per save there. The read of the temporary file before the rename
 /// is what settles the upload; it also proves that what is on disk is what the caller meant to write.
 pub fn replace_if_unchanged_in(root: &Path, path: &Path, expected: Option<&[u8]>, bytes: &[u8]) -> io::Result<Replaced> {
-    ensure_no_links(root, path)?;
+    replace_checked(Some(root), path, expected, bytes, Gone::Renew, Perms::Normal)
+}
+
+/// [`replace_if_unchanged_in`] for a file of Shale's own outside any vault that holds secrets (the settings file, #1534): owner-only like
+/// [`write_atomic_private`], and a link at `path` is followed like there (a dotfile manager keeps the file as a link): the temporary file is made
+/// beside what the link points at and the checked replace is made there. The same outcomes, the same one implementation. Never for a path inside a vault:
+/// those go through [`replace_if_unchanged_in`], which refuses a link.
+pub fn replace_if_unchanged_private(path: &Path, expected: Option<&[u8]>, bytes: &[u8]) -> io::Result<Replaced> {
+    replace_checked(None, path, expected, bytes, Gone::Renew, Perms::Private)
+}
+
+/// [`replace_if_unchanged_in`] for a file that must be there: the same checked replace with the same outcomes, but a file that is not there when
+/// it starts, or that was deleted between the caller's look and the replace, is **not made again**: the answer is an error of kind
+/// [`io::ErrorKind::NotFound`] that names the path, and no temporary or swap file stays. For a caller that edits a file that it read: a note that
+/// the person or another program deleted must stay deleted (DATA-003, #1430).
+pub fn replace_existing_if_unchanged_in(root: &Path, path: &Path, expected: &[u8], bytes: &[u8]) -> io::Result<Replaced> {
+    replace_checked(Some(root), path, Some(expected), bytes, Gone::Refuse, Perms::Normal)
+}
+
+/// What a checked replace does with a file that is gone: write it anew ([`replace_if_unchanged_in`]) or refuse
+/// ([`replace_existing_if_unchanged_in`]).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Gone {
+    Renew,
+    Refuse,
+}
+
+/// The error of a file that was deleted meanwhile, for [`Gone::Refuse`].
+fn deleted_meanwhile(path: &Path) -> io::Error {
+    named(path, io::Error::new(io::ErrorKind::NotFound, "it was deleted meanwhile"))
+}
+
+/// The one implementation of [`replace_if_unchanged_in`], [`replace_existing_if_unchanged_in`] and [`replace_if_unchanged_private`]. `root`: the vault the
+/// file is in, and a link at the path or in a folder of it below `root` is refused; `None`: a file of Shale's own, and a link at `path` is followed.
+fn replace_checked(root: Option<&Path>, path: &Path, expected: Option<&[u8]>, bytes: &[u8], gone: Gone, perms: Perms) -> io::Result<Replaced> {
+    let followed;
+    let path = match root {
+        Some(root) => {
+            ensure_no_links(root, path)?;
+            path
+        }
+        None => {
+            followed = resolve(path)?;
+            followed.as_path()
+        }
+    };
     let existing = match fs::metadata(path) {
         Ok(m) if m.is_dir() => return Err(named(path, io::Error::other("is a folder"))),
         Ok(m) => Some(m.permissions()),
+        Err(e) if gone == Gone::Refuse && e.kind() == io::ErrorKind::NotFound => return Err(named(path, e)),
         Err(_) => None,
     };
     refuse_read_only(path, existing.as_ref())?;
@@ -1543,7 +1677,7 @@ pub fn replace_if_unchanged_in(root: &Path, path: &Path, expected: Option<&[u8]>
     // no file, and a file system that has neither a rename that never replaces nor a link: the file is made in place (#1423)
     #[cfg(unix)]
     if expected.is_none() && !folder_renames_noreplace(dir) {
-        return match create_in_place(path, Perms::Normal, true, None, Some(bytes), |f| f.write_all(bytes)) {
+        return match create_in_place(path, perms, true, None, Some(bytes), |f| f.write_all(bytes)) {
             Ok(()) => Ok(Replaced::Done),
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ok(Replaced::Changed { kept: None }),
             Err(e) => Err(e),
@@ -1555,10 +1689,10 @@ pub fn replace_if_unchanged_in(root: &Path, path: &Path, expected: Option<&[u8]>
     #[cfg(unix)]
     if let (Some(want), true, false) = (expected, bytes.is_empty(), exchange) {
         if !folder_renames_noreplace(dir) {
-            return replace_empty_in_place(path, want);
+            return replace_empty_in_place(path, want, gone, perms);
         }
     }
-    let (mut guard, tmp) = write_temp(path, Perms::Normal, existing.as_ref(), existing.as_ref().map(|_| path), true, Some(bytes), |f| f.write_all(bytes))?;
+    let (mut guard, tmp) = write_temp(path, perms, existing.as_ref(), existing.as_ref().map(|_| path), true, Some(bytes), |f| f.write_all(bytes))?;
     let Some(want) = expected else {
         // there was no file: the rename that never replaces decides, so nothing of another program can be replaced
         return match rename_noreplace(&tmp, path) {
@@ -1573,14 +1707,22 @@ pub fn replace_if_unchanged_in(root: &Path, path: &Path, expected: Option<&[u8]>
     };
     if !exchange {
         // one rename, from the temporary name: the guard (it holds `tmp`) removes the file when the save does not happen
-        return replace_without_exchange(path, want, bytes, &tmp, &mut guard);
+        return replace_without_exchange(path, want, bytes, &tmp, &mut guard, (gone, perms));
     }
+    replace_by_exchange(path, want, bytes, &tmp, guard, (gone, perms))
+}
+
+/// The exchange way of [`replace_checked`]: the new file `tmp` (held by `guard`) gets its swap name and is exchanged with `path`.
+fn replace_by_exchange(path: &Path, want: &[u8], bytes: &[u8], tmp: &Path, mut guard: TempGuard, (gone, perms): (Gone, Perms)) -> io::Result<Replaced> {
+    let dir = path.parent().unwrap_or(Path::new(""));
     let swap = swap_name(path).map_err(|e| named(path, e))?;
-    rename_noreplace(&tmp, &swap).map_err(|e| named(path, e))?;
+    rename_noreplace(tmp, &swap).map_err(|e| named(path, e))?;
     // until the exchange the swap file holds only the new text: the guard removes it when the save fails
     guard.0 = Some(swap.clone());
     match exchange_files(&swap, path) {
-        None => replace_without_exchange(path, want, bytes, &swap, &mut guard),
+        None => replace_without_exchange(path, want, bytes, &swap, &mut guard, (gone, perms)),
+        // deleted meanwhile (the guard removes the swap file when this returns)
+        Some(Err(e)) if gone == Gone::Refuse && e.kind() == io::ErrorKind::NotFound => Err(deleted_meanwhile(path)),
         Some(Err(e)) if e.kind() == io::ErrorKind::NotFound => {
             // deleted meanwhile (or never there): no conflict, the text is written anew, and only into a free name
             match rename_noreplace(&swap, path) {
@@ -1605,13 +1747,16 @@ pub fn replace_if_unchanged_in(root: &Path, path: &Path, expected: Option<&[u8]>
                     Ok(Replaced::Done)
                 }
                 Ok(_) => put_back(path, bytes, &old_at),
-                Err(e) => {
-                    // it cannot be looked at: undo the exchange when possible, else both files stay where they are
-                    if let Some(Ok(ours_at)) = exchange_files(&old_at, path) {
+                // it cannot be looked at: undo the exchange when possible, else both files stay where they are, and the error says where the other version is
+                Err(e) => match exchange_files(&old_at, path) {
+                    // theirs is back at the path; what came out is removed only when it is ours (a third program may have saved in that moment: then it is kept)
+                    Some(Ok(ours_at)) if fs::read(&ours_at).is_ok_and(|b| b == bytes) => {
                         cleanup_remove(&ours_at);
+                        Err(named(path, e))
                     }
-                    Err(named(path, e))
-                }
+                    Some(Ok(ours_at)) => Err(named(path, io::Error::new(e.kind(), format!("{e}; a version that was saved meanwhile is kept as {}", ours_at.display())))),
+                    _ => Err(named(path, io::Error::new(e.kind(), format!("{e}; the version that was replaced is kept as {}", old_at.display())))),
+                },
             }
         }
     }
@@ -1636,9 +1781,9 @@ fn put_back(path: &Path, bytes: &[u8], theirs_at: &Path) -> io::Result<Replaced>
 /// [`replace_if_unchanged_in`] where the file system cannot exchange: look again, then rename `from` over the note, once (the window is
 /// documented there). `from` is the temporary file, or, where the exchange was tried and refused after the file had its swap name (only a
 /// system whose answer of [`folder_exchanges`] was wrong or is not asked, Windows), the swap file.
-fn replace_without_exchange(path: &Path, want: &[u8], bytes: &[u8], from: &Path, guard: &mut TempGuard) -> io::Result<Replaced> {
+fn replace_without_exchange(path: &Path, want: &[u8], bytes: &[u8], from: &Path, guard: &mut TempGuard, (gone, perms): (Gone, Perms)) -> io::Result<Replaced> {
     #[cfg(not(unix))]
-    let _ = bytes;
+    let _ = (bytes, perms);
     let dir = path.parent().unwrap_or(Path::new(""));
     match fs::read(path) {
         Ok(now) if now == want => {
@@ -1648,10 +1793,12 @@ fn replace_without_exchange(path: &Path, want: &[u8], bytes: &[u8], from: &Path,
             Ok(Replaced::Done)
         }
         Ok(_) => Ok(Replaced::Changed { kept: None }),
+        // deleted meanwhile and not to be made again: the guard removes `from` when this returns
+        Err(e) if gone == Gone::Refuse && e.kind() == io::ErrorKind::NotFound => Err(deleted_meanwhile(path)),
         // deleted meanwhile: written anew. Where the file system has no rename that never replaces the file is made in place; the guard
         // removes `from` when this returns
         #[cfg(unix)]
-        Err(e) if e.kind() == io::ErrorKind::NotFound && !folder_renames_noreplace(dir) => match create_in_place(path, Perms::Normal, true, None, Some(bytes), |f| f.write_all(bytes)) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound && !folder_renames_noreplace(dir) => match create_in_place(path, perms, true, None, Some(bytes), |f| f.write_all(bytes)) {
             Ok(()) => Ok(Replaced::Done),
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ok(Replaced::Changed { kept: None }),
             Err(e) => Err(e),
@@ -1924,35 +2071,39 @@ fn empty_wait() -> (u32, std::time::Duration) {
 /// `Ok` only when the file reads back **empty**. The truncation is done and synced, and the file system the next read goes through may still show the
 /// old text for a moment; a save that reported "done" at that moment would be taken for a change of another program by the next scan (the old text
 /// comes back into the editor, or the person's text becomes a conflict copy). So the file is read until it is empty, for a bounded time; an error that
-/// names the file when it is not (the caller keeps the edit as unsaved and tries again, DATA-009). Only called where the folder has no rename that
-/// never replaces.
+/// names the file when it is not (the caller keeps the edit as unsaved and tries again, DATA-009). An `EIO` of a look counts as "not yet" within the
+/// same bound: rclone (`--vfs-cache-mode off`) answers the first read of a file that was just emptied with `EIO`, because it seeks to the size it
+/// still has in its directory cache in a file that is empty now (#1421); the next look is fine. Every other error ends the wait at once, and when the
+/// bound ends on an `EIO` that is the error. Only called where the folder has no rename that never replaces.
 #[cfg(unix)]
 fn wait_until_empty(target: &Path) -> io::Result<()> {
     let (tries, pause) = empty_wait();
+    let mut eio = None;
     for attempt in 0..tries {
         if attempt > 0 {
             std::thread::sleep(pause);
         }
-        // a test leaves the old text in place here (the file system that does not catch up)
-        hit!(EmptyCheck).map_err(|e| named(target, e))?;
-        match fs::read(target) {
+        // a test leaves the old text in place here (the file system that does not catch up), or fails the look
+        match hit!(EmptyCheck).and_then(|_| fs::read(target)) {
             Ok(b) if b.is_empty() => return Ok(()),
-            Ok(_) => {}
+            Ok(_) => eio = None,
+            Err(e) if e.raw_os_error() == Some(libc::EIO) => eio = Some(e),
             Err(e) => return Err(named(target, e)),
         }
     }
-    Err(named(target, io::Error::other("it was emptied, but it still shows its old text: the file system has not caught up, and the save will be tried again")))
+    Err(named(target, eio.unwrap_or_else(|| io::Error::other("it was emptied, but it still shows its old text: the file system has not caught up, and the save will be tried again"))))
 }
 
 /// The checked save of an empty text where the folder cannot exchange and has no rename that never replaces: look at the note again, and
 /// truncate it in place when it still is what the caller expected (the window between the look and the truncation is the one of the rename
 /// way); a note that was deleted meanwhile is made anew, only into a free name.
 #[cfg(unix)]
-fn replace_empty_in_place(path: &Path, want: &[u8]) -> io::Result<Replaced> {
+fn replace_empty_in_place(path: &Path, want: &[u8], gone: Gone, perms: Perms) -> io::Result<Replaced> {
     match fs::read(path) {
-        Ok(now) if now == want => truncate_in_place(path, Perms::Normal).map(|()| Replaced::Done),
+        Ok(now) if now == want => truncate_in_place(path, perms).map(|()| Replaced::Done),
         Ok(_) => Ok(Replaced::Changed { kept: None }),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => match create_in_place(path, Perms::Normal, true, None, Some(b""), |_| Ok(())) {
+        Err(e) if gone == Gone::Refuse && e.kind() == io::ErrorKind::NotFound => Err(deleted_meanwhile(path)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => match create_in_place(path, perms, true, None, Some(b""), |_| Ok(())) {
             Ok(()) => Ok(Replaced::Done),
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ok(Replaced::Changed { kept: None }),
             Err(e) => Err(e),
@@ -2009,7 +2160,7 @@ fn create_in_place(path: &Path, perms: Perms, durable: bool, keep: Option<&fs::P
     refuse_other_spelling(path)?;
     let f = OpenOptions::new().write(true).create_new(true).mode(PRIVATE_MODE).open(path).map_err(|e| named(path, e))?;
     let mut own = OwnFile { path: path.to_path_buf(), id: identity(&f.metadata().map_err(|e| named(path, e))?), done: false };
-    finish_file(f, path, &Finish { target: path, perms, keep, old: None, durable, expect }, fill)?;
+    finish_file(f, path, &Finish { target: path, perms, keep, old: None, durable, expect, in_place: true }, fill)?;
     own.done = true;
     if durable {
         sync_dir(path.parent().unwrap_or(Path::new(".")));
@@ -2296,6 +2447,58 @@ mod tests {
         write_atomic_follow(&link, b"new").unwrap();
         assert!(fs::symlink_metadata(&link).unwrap().file_type().is_symlink());
         assert_eq!(fs::read(&real).unwrap(), b"new");
+    }
+
+    // spec: CFG-095, DATA-003, SEC-047
+    #[test]
+    fn cfg_095_the_private_checked_replace_follows_a_link_at_the_path_and_the_vault_one_still_refuses_it() {
+        // the break: in `replace_checked` let the `None` arm of `root` read `followed = path.to_path_buf();` (the link is replaced, not followed)
+        let d = tmp("private-link");
+        let outside = tmp("private-link-outside");
+        let real = outside.join("real.toml");
+        fs::write(&real, b"old").unwrap();
+        let link = d.join("config.toml");
+        if !try_link(&real, &link) {
+            println!("cfg_095: no link can be made here, skipped");
+            return;
+        }
+        assert_eq!(replace_if_unchanged_private(&link, Some(b"old"), b"new").unwrap(), Replaced::Done);
+        assert!(is_link(&fs::symlink_metadata(&link).unwrap()), "the link stays a link");
+        assert_eq!(fs::read(&real).unwrap(), b"new", "its target got the text");
+        // a vault never follows: the same link is refused and nothing is written behind it
+        let err = replace_if_unchanged_in(&d, &link, Some(b"new"), b"again").unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
+        assert_eq!(fs::read(&real).unwrap(), b"new");
+    }
+
+    // spec: CFG-095, DATA-003
+    #[test]
+    fn cfg_095_the_private_checked_replace_leaves_a_changed_file_alone_and_makes_an_owner_only_file() {
+        // the break: in `replace_checked` pass `Perms::Normal` to the `write_temp` call (the file is not owner-only, on unix); or delete the comparison of the bytes (the changed file is replaced)
+        let d = tmp("private-changed");
+        let p = d.join("config.toml");
+        fs::write(&p, b"theirs").unwrap();
+        assert_eq!(replace_if_unchanged_private(&p, Some(b"old"), b"new").unwrap(), Replaced::Changed { kept: None });
+        assert_eq!(fs::read(&p).unwrap(), b"theirs");
+        assert_eq!(names(&d), vec!["config.toml"], "nothing of ours is left behind");
+        fs::write(&p, b"old").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&p, fs::Permissions::from_mode(0o644)).unwrap();
+        }
+        assert_eq!(replace_if_unchanged_private(&p, Some(b"old"), b"new").unwrap(), Replaced::Done);
+        assert_eq!(fs::read(&p).unwrap(), b"new");
+        // no file: it is made, owner-only
+        let q = d.join("fresh.toml");
+        assert_eq!(replace_if_unchanged_private(&q, None, b"x").unwrap(), Replaced::Done);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            for f in [&p, &q] {
+                assert_eq!(fs::metadata(f).unwrap().permissions().mode() & 0o777, PRIVATE_MODE, "{} is owner-only", f.display());
+            }
+        }
     }
 
     // spec: SEC-047, SEC-056, SEC-079

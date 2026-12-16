@@ -60,7 +60,7 @@ impl ShaleApp {
         if self.vault.as_ref().is_some_and(|v| consent::given(&v.root)) {
             self.dms_start_link(doc.id, &title, note, Some(link), ctx);
         } else {
-            self.modal = Some(Modal::PaperlessConsent { id: doc.id, title, note: note.to_path_buf(), link: Some(link) });
+            self.open_modal(Modal::PaperlessConsent { id: doc.id, title, note: note.to_path_buf(), link: Some(link) });
         }
     }
 
@@ -147,12 +147,13 @@ impl ShaleApp {
         let (mut links, mut notes, mut skipped) = (0, 0, 0);
         for item in &d.plan {
             let mut done = None;
-            self.edit_note_text(&item.rel, &item.text, |t| {
+            let written = self.edit_note_text(&item.rel, &item.text, |t| {
                 let r = rewrite::rewrite(t, &d.rec);
                 done = r.as_ref().map(|(_, n)| *n);
                 r.map(|(text, _)| text)
             });
-            match done {
+            // a rewrite that was made for a text that is gone and was not written is skipped, not counted
+            match done.filter(|_| written) {
                 Some(n) => {
                     links += n;
                     notes += 1;

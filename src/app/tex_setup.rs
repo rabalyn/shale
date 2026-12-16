@@ -36,13 +36,16 @@ impl ShaleApp {
             self.toast("Open a vault first: the templates are kept in it.");
             return;
         }
+        if self.refuse_for_dialog() {
+            return;
+        }
         self.bind_tex_sets();
         self.tex.sets.dirty = true;
         self.tex.sets.refresh();
         self.tex.open_setup(&self.cfg.tex, at, ret);
         self.vdata.state.latex_export.setup_seen = true;
         self.save_config();
-        self.modal = Some(Modal::TexSetup);
+        self.open_modal(Modal::TexSetup);
     }
 
     /// Where the export dialog sends the person: the step of a "Set up…" button that was pressed, or

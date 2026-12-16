@@ -52,6 +52,9 @@ fn entries() -> Vec<Entry> {
         e("copy_new_scratch", None, true, |d| copy_new_scratch(&d.join("src.bin"), &d.join(TARGET))),
         e("replace_if_unchanged_in", Some(OLD), false, |d| done(replace_if_unchanged_in(d, &d.join(TARGET), Some(OLD), NEW))),
         e("replace_if_unchanged_in (no file)", None, false, |d| done(replace_if_unchanged_in(d, &d.join(TARGET), None, NEW))),
+        e("replace_if_unchanged_private", Some(OLD), false, |d| done(replace_if_unchanged_private(&d.join(TARGET), Some(OLD), NEW))),
+        e("replace_if_unchanged_private (no file)", None, false, |d| done(replace_if_unchanged_private(&d.join(TARGET), None, NEW))),
+        e("replace_existing_if_unchanged_in", Some(OLD), false, |d| done(replace_existing_if_unchanged_in(d, &d.join(TARGET), OLD, NEW))),
         // a file system that has neither a rename that never replaces nor a link (an rclone mount): the file is made in place (#1423)
         ip("create_new (in place)", None, false, |d| {
             fault::also(Step::ProbeNoReplace, 0, Fault::Unsupported);
@@ -73,6 +76,10 @@ fn entries() -> Vec<Entry> {
         e("replace_if_unchanged_in (no exchange)", Some(OLD), false, |d| {
             fault::also(Step::ProbeExchange, 0, Fault::Unsupported);
             done(replace_if_unchanged_in(d, &d.join(TARGET), Some(OLD), NEW))
+        }),
+        e("replace_existing_if_unchanged_in (no exchange)", Some(OLD), false, |d| {
+            fault::also(Step::ProbeExchange, 0, Fault::Unsupported);
+            done(replace_existing_if_unchanged_in(d, &d.join(TARGET), OLD, NEW))
         }),
     ]
 }
@@ -937,6 +944,15 @@ fn data_004_the_mode_of_new_files_is_kept_for_a_folder_and_its_device() {
     assert_eq!(new_file_mode(&d), usual);
 }
 
+/// Whether the disk of the tests holds one file for `Plan.md` and `plan.md` (the usual disk of a Mac).
+#[cfg(unix)]
+fn ignores_letter_case(dir: &Path) -> bool {
+    fs::write(dir.join("Case-probe"), b"x").unwrap();
+    let one = fs::symlink_metadata(dir.join("case-probe")).is_ok();
+    fs::remove_file(dir.join("Case-probe")).unwrap();
+    one
+}
+
 /// Say again that the folder has neither a rename that never replaces nor a link (the plans of a test fire once, and the answer is not remembered).
 #[cfg(unix)]
 fn direct_again() {
@@ -950,15 +966,18 @@ fn direct_again() {
 #[test]
 fn data_013_where_the_folder_has_no_exclusive_rename_another_spelling_of_a_new_name_is_a_name_that_is_taken() {
     // A server that ignores letter case holds one file for `Plan.md` and `plan.md`: here the two are different files, so what stays tells whether the
-    // other spelling was refused (the old note whole, nothing made) or taken as an own file.
+    // other spelling was refused (the old note whole, nothing made) or taken as an own file. On a disk that ignores letter case itself (a Mac's)
+    // the name is found before any of that: it is refused all the same, the message says only that the file is there, and a plain
+    // `write_atomic` is a save of that very file, so it is not tried here.
     let d = quiet_dir("spelling-taken");
+    let one_name = ignores_letter_case(&d);
     let (other, mine) = (d.join("Plan.md"), d.join("plan.md"));
     fs::write(&other, b"the other note").unwrap();
     let armed = fault::arm(Step::OpenTemp, 99, Fault::Error);
     let refused = |what: &str, r: io::Result<()>| {
         let e = r.unwrap_err();
         assert_eq!(e.kind(), io::ErrorKind::AlreadyExists, "{what}: {e}");
-        assert!(e.to_string().contains("Plan.md"), "{what}: the error names the file that is there: {e}");
+        assert!(one_name || e.to_string().contains("Plan.md"), "{what}: the error names the file that is there: {e}");
         assert_eq!(fs::read(&other).unwrap(), b"the other note", "{what}");
         assert_eq!(names(&d), vec!["Plan.md"], "{what}: nothing was made");
     };
@@ -974,10 +993,12 @@ fn data_013_where_the_folder_has_no_exclusive_rename_another_spelling_of_a_new_n
     assert_eq!(r.unwrap_err().kind(), io::ErrorKind::AlreadyExists);
     assert_eq!(names(&d), vec!["Plan.md", "src.bin"]);
     fs::remove_file(d.join("src.bin")).unwrap();
-    direct_again();
-    refused("write_atomic to a missing file", write_atomic(&mine, b"mine"));
-    direct_again();
-    refused("write_atomic of an empty text", write_atomic(&mine, b""));
+    if !one_name {
+        direct_again();
+        refused("write_atomic to a missing file", write_atomic(&mine, b"mine"));
+        direct_again();
+        refused("write_atomic of an empty text", write_atomic(&mine, b""));
+    }
     direct_again();
     // a checked save of a file that is not there: the other spelling is "another program made it", so it is a conflict (the caller keeps its text
     // as a conflict copy), and nothing is written over the other note
@@ -992,8 +1013,15 @@ fn data_013_where_the_folder_has_no_exclusive_rename_another_spelling_of_a_new_n
     assert_eq!((fs::read(&other).unwrap(), fs::read(d.join("src.md")).unwrap()), (b"the other note".to_vec(), b"a third note".to_vec()));
     assert_eq!(names(&d), vec!["Plan.md", "src.md"]);
     drop(armed);
-    // a local disk has two files there, and is not asked anything new
-    create_new(&mine, b"mine").unwrap();
+    // a local disk that tells the two apart has two files there, and is not asked anything new; one that does not keeps the note that is there,
+    // with its own calls too
+    if one_name {
+        assert_eq!(create_new(&mine, b"mine").unwrap_err().kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(rename_noreplace(&d.join("src.md"), &mine).unwrap_err().kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(names(&d), vec!["Plan.md", "src.md"]);
+    } else {
+        create_new(&mine, b"mine").unwrap();
+    }
     assert_eq!(fs::read(&other).unwrap(), b"the other note");
 }
 
@@ -1021,6 +1049,107 @@ fn data_013_a_move_that_only_changes_the_letter_case_goes_through_a_temporary_na
     let at_the_second_write = seen.borrow().last().cloned().unwrap();
     assert!(!at_the_second_write.iter().any(|n| n == "Plan.md"), "the old spelling is still there when the new one is made: {at_the_second_write:?}");
     assert!(at_the_second_write.iter().any(|n| n.starts_with(CASE_PREFIX)) && at_the_second_write.iter().any(|n| n == "PLAN.md"), "{at_the_second_write:?}");
+}
+
+/// A folder `f` with two recent notes and one of the probe files of this crate, and the answer of a file system with no rename that never replaces.
+#[cfg(unix)]
+fn folder_with_probe(tag: &str) -> (test_dir::TestDir, fault::Armed) {
+    let d = quiet_dir(tag);
+    fs::create_dir_all(d.join("f/sub")).unwrap();
+    fs::write(d.join("f/a.md"), b"recent").unwrap();
+    fs::write(d.join("f/sub/b.md"), b"recent").unwrap();
+    fs::write(d.join(format!("f/{TMP_PREFIX}probe-1-1-a")), b"x").unwrap();
+    let armed = fault::arm(Step::NoReplace, 0, Fault::Unsupported);
+    (d, armed)
+}
+
+// spec: DATA-013, DATA-021
+#[cfg(unix)]
+#[test]
+fn data_013_a_probe_file_of_the_crate_that_the_listing_shows_and_is_gone_is_skipped_when_a_folder_is_moved() {
+    let (d, armed) = folder_with_probe("folder-probe-gone");
+    // the probe file is removed after the listing and before it is read (rclone keeps a listing for a moment); the notes are there
+    // (the break: delete the `is_probe_name(path)` arm of `listed`; the move then waits and fails on the probe name)
+    let probe = d.join(format!("f/{TMP_PREFIX}probe-1-1-a"));
+    fault::also(Step::SettleRead, 0, Fault::Run(Box::new(move || fs::remove_file(&probe).unwrap())));
+    rename_noreplace(&d.join("f"), &d.join("g")).unwrap();
+    drop(armed);
+    assert_eq!(names(&d), vec!["g"]);
+    assert_eq!(fs::read(d.join("g/a.md")).unwrap(), b"recent");
+}
+
+/// A folder `f` with ONE recent note `a.md` and an empty folder below it, and the answer of a file system with no rename that never replaces.
+#[cfg(unix)]
+fn folder_with_one_note(tag: &str) -> (test_dir::TestDir, fault::Armed) {
+    let d = quiet_dir(tag);
+    fs::create_dir_all(d.join("f/sub")).unwrap();
+    fs::write(d.join("f/a.md"), b"recent").unwrap();
+    let armed = fault::arm(Step::NoReplace, 0, Fault::Unsupported);
+    (d, armed)
+}
+
+// spec: DATA-013, DATA-021
+#[cfg(unix)]
+#[test]
+fn data_013_a_note_that_the_listing_shows_and_that_is_not_found_refuses_the_move_and_changes_nothing() {
+    let (d, armed) = folder_with_one_note("folder-note-gone");
+    // a note that cannot be read after the wait (it was deleted by another device, or the mount is far behind): the move is refused, naming it
+    // (the break: make the arm `Err(e) if e.kind() == NotFound` of `listed` skip like the probe name; the folder is then renamed under the note)
+    let a = d.join("f/a.md");
+    fault::also(Step::SettleRead, 0, Fault::Run(Box::new(move || fs::remove_file(&a).unwrap())));
+    let e = rename_noreplace(&d.join("f"), &d.join("g")).unwrap_err();
+    drop(armed);
+    assert_eq!(e.kind(), io::ErrorKind::NotFound, "{e}");
+    assert!(e.to_string().contains("a.md") && e.to_string().contains("try again in a moment"), "{e}");
+    // nothing was changed: the folder is where it was, and there is no target and no placeholder
+    assert_eq!(names(&d), vec!["f"]);
+    assert!(d.join("f/sub").is_dir());
+}
+
+// spec: DATA-013, DATA-021
+#[cfg(unix)]
+#[test]
+fn data_013_a_note_that_is_not_visible_at_the_first_look_and_is_at_the_second_is_read_and_the_folder_moves_with_it() {
+    let (d, armed) = folder_with_one_note("folder-note-late");
+    // not found at the first look, there at the second (a mount that catches up): it is waited for, then read, and the folder moves
+    // (the break: let `listed` fail at the first "not found", without the wait: delete the `waited.used`/`sleep` lines)
+    let (a, hidden) = (d.join("f/a.md"), d.join("hidden.md"));
+    let (a1, h1) = (a.clone(), hidden.clone());
+    fault::also(Step::SettleRead, 0, Fault::Run(Box::new(move || fs::rename(&a1, &h1).unwrap())));
+    let (a2, h2) = (a.clone(), hidden.clone());
+    fault::also(Step::SettleWait, 0, Fault::Run(Box::new(move || fs::rename(&h2, &a2).unwrap())));
+    rename_noreplace(&d.join("f"), &d.join("g")).unwrap();
+    let steps = fault::seen();
+    drop(armed);
+    assert!(steps.contains(&Step::SettleWait), "the note was waited for: {steps:?}");
+    assert_eq!(names(&d), vec!["g"]);
+    assert_eq!(fs::read(d.join("g/a.md")).unwrap(), b"recent");
+}
+
+// spec: DATA-013, DATA-021
+#[cfg(unix)]
+#[test]
+fn data_013_a_new_file_that_is_not_visible_for_a_moment_is_waited_for_and_not_reported_as_not_made() {
+    let d = quiet_dir("not-visible");
+    let (p, hidden) = (d.join("n.md"), d.join("hidden"));
+    // the name is not there at the first look of the read-back and is there at the second (a mount whose listing is behind)
+    // (the break: delete the `reread_until_visible` call in `finish_file`; the save then reports "not found" for a file that is there)
+    let armed = fault::arm(Step::ProbeNoReplace, 0, Fault::Unsupported);
+    let (a, b) = (p.clone(), hidden.clone());
+    fault::also(Step::ReadBack, 0, Fault::Run(Box::new(move || fs::rename(&a, &b).unwrap())));
+    let (a, b) = (p.clone(), hidden.clone());
+    fault::also(Step::ReadBack, 1, Fault::Run(Box::new(move || fs::rename(&b, &a).unwrap())));
+    create_new(&p, b"the new note").unwrap();
+    drop(armed);
+    assert_eq!(fs::read(&p).unwrap(), b"the new note");
+    assert_eq!(names(&d), vec!["n.md"]);
+    // a name that never shows up is an error after the bounded wait, and the error says "not found" for that file
+    let armed = fault::arm(Step::ProbeNoReplace, 0, Fault::Unsupported);
+    let (a, b) = (d.join("m.md"), d.join("hidden2"));
+    fault::also(Step::ReadBack, 0, Fault::Run(Box::new(move || fs::rename(&a, &b).unwrap())));
+    let e = create_new(&d.join("m.md"), b"x").unwrap_err();
+    drop(armed);
+    assert_eq!(e.kind(), io::ErrorKind::NotFound, "{e}");
 }
 
 // spec: DATA-013, DATA-021
@@ -1052,32 +1181,39 @@ fn data_013_a_folder_that_only_changes_its_letter_case_goes_through_a_temporary_
 #[test]
 fn data_013_a_folder_with_another_spelling_above_a_new_name_makes_the_name_a_name_that_is_taken() {
     // `mkdir foo` next to `Foo` succeeded on the mount (the server holds ONE folder): here they are two folders, so what stays tells whether a new
-    // `foo/a.md` or a move into `foo` was refused (`Foo/a.md` whole, nothing made in `foo`) or taken as an own file
+    // `foo/a.md` or a move into `foo` was refused (`Foo/a.md` whole, nothing made in `foo`) or taken as an own file. A disk that ignores letter
+    // case itself (a Mac's) has the one folder `Foo` under both names: nothing new may be in it, and `write_atomic` is a save of `Foo/a.md`
     let d = quiet_dir("spelling-above");
+    let one_name = ignores_letter_case(&d);
     fs::create_dir_all(d.join("Foo/sub")).unwrap();
     fs::write(d.join("Foo/a.md"), b"the other note").unwrap();
-    fs::create_dir(d.join("foo")).unwrap();
+    if !one_name {
+        fs::create_dir(d.join("foo")).unwrap();
+    }
+    let untouched = if one_name { vec!["a.md", "sub"] } else { Vec::new() };
     let armed = fault::arm(Step::OpenTemp, 99, Fault::Error);
     let refused = |what: &str, r: io::Result<()>| {
         let e = r.unwrap_err();
         assert_eq!(e.kind(), io::ErrorKind::AlreadyExists, "{what}: {e}");
-        assert!(e.to_string().contains("Foo"), "{what}: the error names the folder that is there: {e}");
+        assert!((one_name && what == "create_new") || e.to_string().contains("Foo"), "{what}: the error names the folder that is there: {e}");
         assert_eq!(fs::read(d.join("Foo/a.md")).unwrap(), b"the other note", "{what}");
-        assert_eq!(names(&d.join("foo")), Vec::<String>::new(), "{what}: nothing was made in the new spelling");
+        assert_eq!(names(&d.join("foo")), untouched, "{what}: nothing was made in the new spelling");
     };
     // the break: delete the `folder_twin` block in `refuse_other_spelling` and in `case_twin_move`
     direct_again();
     refused("create_new", create_new(&d.join("foo/a.md"), b"mine"));
     direct_again();
     refused("create_new of another name", create_new(&d.join("foo/b.md"), b"mine"));
-    direct_again();
-    refused("write_atomic", write_atomic(&d.join("foo/a.md"), b"mine"));
-    direct_again();
-    refused("an empty text", write_atomic(&d.join("foo/a.md"), b""));
+    if !one_name {
+        direct_again();
+        refused("write_atomic", write_atomic(&d.join("foo/a.md"), b"mine"));
+        direct_again();
+        refused("an empty text", write_atomic(&d.join("foo/a.md"), b""));
+    }
     direct_again();
     // a checked save of a file that is not there: "another program made it", a conflict, nothing written
     assert_eq!(replace_if_unchanged_in(&d, &d.join("foo/a.md"), None, b"mine").unwrap(), Replaced::Changed { kept: None });
-    assert_eq!((fs::read(d.join("Foo/a.md")).unwrap(), names(&d.join("foo"))), (b"the other note".to_vec(), Vec::<String>::new()));
+    assert_eq!((fs::read(d.join("Foo/a.md")).unwrap(), names(&d.join("foo"))), (b"the other note".to_vec(), untouched.iter().map(|n| n.to_string()).collect()));
     direct_again();
     refused("a move into the folder", rename_noreplace(&d.join("Foo/a.md"), &d.join("foo/a.md")));
     assert_eq!(fs::read(d.join("Foo/a.md")).unwrap(), b"the other note");
@@ -1085,7 +1221,9 @@ fn data_013_a_folder_with_another_spelling_above_a_new_name_makes_the_name_a_nam
     direct_again();
     refused("a name two folders down", create_new(&d.join("foo/sub/x.md"), b"mine"));
     // a folder that is not made at all (the mkdir failed on the mount) is looked at the same way
-    fs::remove_dir(d.join("foo")).unwrap();
+    if !one_name {
+        fs::remove_dir(d.join("foo")).unwrap();
+    }
     direct_again();
     let e = create_new(&d.join("foo/a.md"), b"mine").unwrap_err();
     drop(armed);
@@ -1126,6 +1264,67 @@ fn data_004_a_note_that_was_emptied_but_still_reads_as_its_old_text_is_an_error_
     write_atomic(&d.join(TARGET), b"").unwrap();
     drop(armed);
     assert!(fs::read(d.join(TARGET)).unwrap().is_empty());
+}
+
+/// The number of looks that the wait for an emptied note made.
+#[cfg(unix)]
+fn empty_looks() -> usize {
+    fault::seen().iter().filter(|s| **s == Step::EmptyCheck).count()
+}
+
+// spec: DATA-004, DATA-022, DATA-021
+#[cfg(unix)]
+#[test]
+fn data_004_an_eio_at_a_look_at_an_emptied_note_is_waited_out_and_nothing_else_is() {
+    // rclone with no cache answers EIO to the first read of a file that was just emptied: the next look is fine, and it is the empty file that counts
+    let (d, armed) = no_rename_folder("empty-eio-once");
+    let p = d.join(TARGET);
+    fault::also(Step::EmptyCheck, 0, Fault::Eio);
+    write_atomic(&p, b"").unwrap();
+    assert_eq!((fs::read(&p).unwrap().len(), empty_looks()), (0, 2), "one EIO, then the empty file");
+    drop(armed);
+    // EIO at every look of the bounded wait: an error that is that EIO and names the file, never a "done"
+    let (d, armed) = no_rename_folder("empty-eio-always");
+    let p = d.join(TARGET);
+    for k in 0..3 {
+        fault::also(Step::EmptyCheck, k, Fault::Eio);
+    }
+    // the break: make the arm `Err(e) if e.raw_os_error() == Some(libc::EIO)` of `wait_until_empty` answer `Err(named(target, e))` (the EIO is fatal at once)
+    let e = write_atomic(&p, b"").unwrap_err();
+    // (the error names the file, so it is a wrapped one: its words are those of the EIO, and it is not the error of an old text)
+    assert_eq!(empty_looks(), 3, "{e}");
+    let (said, eio) = (e.to_string(), io::Error::from_raw_os_error(libc::EIO).to_string());
+    assert!(said.contains(&eio) && said.contains(TARGET) && !said.contains("still shows its old text"), "{e}");
+    drop(armed);
+    // an EIO, then the old text at every later look: an error, and never an `Ok` over the old text
+    // the break: make the EIO arm of `wait_until_empty` answer `Ok(())` (an EIO taken for an empty file)
+    let (d, armed) = no_rename_folder("empty-eio-then-old");
+    let p = d.join(TARGET);
+    fault::also(Step::EmptyCheck, 0, Fault::Eio);
+    for k in 1..3 {
+        let again = p.clone();
+        fault::also(Step::EmptyCheck, k, Fault::Run(Box::new(move || fs::write(&again, OLD).unwrap())));
+    }
+    let e = write_atomic(&p, b"").unwrap_err();
+    assert!(e.to_string().contains("still shows its old text") && e.to_string().contains(TARGET), "{e}");
+    assert_eq!(fs::read(&p).unwrap(), OLD);
+    drop(armed);
+    // the same for the checked save
+    let (d, armed) = no_rename_folder("empty-eio-checked");
+    let p = d.join(TARGET);
+    fault::also(Step::EmptyCheck, 0, Fault::Eio);
+    assert_eq!(replace_if_unchanged_in(&d, &p, Some(OLD), b"").unwrap(), Replaced::Done);
+    assert!(fs::read(&p).unwrap().is_empty());
+    drop(armed);
+    // every other error ends the wait at the first look: a full disk, and the crash of a test
+    for (tag, fault_kind) in [("empty-enospc", Fault::NoSpace), ("empty-crash", Fault::Crash)] {
+        let (d, armed) = no_rename_folder(tag);
+        let p = d.join(TARGET);
+        fault::also(Step::EmptyCheck, 0, fault_kind);
+        write_atomic(&p, b"").unwrap_err();
+        assert_eq!(empty_looks(), 1, "{tag}: no second look");
+        drop(armed);
+    }
 }
 
 // spec: DATA-003, DATA-022, DATA-021
@@ -1356,6 +1555,7 @@ fn data_024_a_read_only_file_is_refused_by_every_function_that_replaces_and_noth
         ("write_atomic_follow", write_atomic_follow(&p, NEW)),
         ("write_atomic_in", write_atomic_in(&d, &p, NEW)),
         ("replace_if_unchanged_in", replace_if_unchanged_in(&d, &p, Some(OLD), NEW).map(|_| ())),
+        ("replace_existing_if_unchanged_in", replace_existing_if_unchanged_in(&d, &p, OLD, NEW).map(|_| ())),
     ] {
         let e = r.unwrap_err();
         assert_eq!(e.kind(), io::ErrorKind::PermissionDenied, "{what}: {e}");
@@ -1597,4 +1797,131 @@ fn data_022_the_old_file_is_removed_only_after_the_folder_is_synced() {
     drop(armed);
     assert_eq!(seen.get(), 1, "the old file was gone before the folder was synced");
     assert_eq!(names(&d), vec![TARGET]);
+}
+
+/// A deleted note that [`replace_existing_if_unchanged_in`] was asked about: `NotFound` naming the path, the note not made again, and no
+/// temporary or swap file left (#1430).
+fn assert_refused_and_gone(r: io::Result<Replaced>, d: &Path, p: &Path) {
+    let e = r.expect_err("a note that was deleted meanwhile is not written again");
+    assert_eq!(e.kind(), io::ErrorKind::NotFound, "{e}");
+    assert!(e.to_string().contains(&p.display().to_string()), "the error names the file: {e}");
+    assert!(!p.exists(), "the deleted note was made again");
+    assert_eq!(names(d), Vec::<String>::new(), "nothing hidden is left");
+}
+
+// spec: DATA-003, DATA-022, DATA-021
+#[test]
+fn data_003_a_note_that_is_deleted_between_the_look_and_the_exchange_is_not_made_again_by_the_existing_replace() {
+    let d = quiet_dir("existing-exchange-gone");
+    let p = d.join(TARGET);
+    fs::write(&p, OLD).unwrap();
+    let p2 = p.clone();
+    // the break: in `replace_by_exchange` delete the arm `Some(Err(e)) if gone == Gone::Refuse && ...`; the note is then written anew
+    let armed = fault::arm(Step::Exchange, 0, Fault::Run(Box::new(move || fs::remove_file(&p2).unwrap())));
+    let r = replace_existing_if_unchanged_in(&d, &p, OLD, NEW);
+    drop(armed);
+    assert_refused_and_gone(r, &d, &p);
+}
+
+// spec: DATA-003, DATA-022, DATA-021
+#[test]
+fn data_003_a_note_that_is_deleted_before_the_second_look_of_the_plain_way_is_not_made_again_by_the_existing_replace() {
+    let d = quiet_dir("existing-plain-gone");
+    let p = d.join(TARGET);
+    fs::write(&p, OLD).unwrap();
+    let p2 = p.clone();
+    // a file system without an exchange; the note goes while the temporary file is read back, before the second look
+    // the break: in `replace_without_exchange` delete the arm `Err(e) if gone == Gone::Refuse && ...`
+    let armed = fault::arm(Step::ProbeExchange, 0, Fault::Unsupported);
+    fault::also(Step::ReadBack, 0, Fault::Run(Box::new(move || fs::remove_file(&p2).unwrap())));
+    let r = replace_existing_if_unchanged_in(&d, &p, OLD, NEW);
+    drop(armed);
+    assert_refused_and_gone(r, &d, &p);
+}
+
+// spec: DATA-003, DATA-022, DATA-021
+#[test]
+fn data_003_the_existing_replace_refuses_a_note_that_is_not_there_and_writes_nothing() {
+    let d = quiet_dir("existing-missing");
+    let p = d.join(TARGET);
+    // the break: delete the arm `Err(e) if gone == Gone::Refuse && ...` of the metadata look in `replace_checked`: the later arms (after the exchange) still answer
+    // `NotFound`, but only after a temporary file was made and written, which the steps seen show
+    fault::reset();
+    let r = replace_existing_if_unchanged_in(&d, &p, OLD, NEW);
+    let seen = fault::seen();
+    fault::reset();
+    assert!(!seen.contains(&Step::OpenTemp) && !seen.contains(&Step::Write), "nothing was written for a note that is not there: {seen:?}");
+    assert_refused_and_gone(r, &d, &p);
+    // and the plain one still makes it (its behaviour is unchanged)
+    assert_eq!(replace_if_unchanged_in(&d, &p, Some(OLD), NEW).unwrap(), Replaced::Done);
+    assert_eq!(fs::read(&p).unwrap(), NEW);
+}
+
+// spec: DATA-003, DATA-022, DATA-021
+#[cfg(unix)]
+#[test]
+fn data_003_an_empty_text_in_place_does_not_make_a_deleted_note_again_by_the_existing_replace() {
+    let d = quiet_dir("existing-empty-gone");
+    let p = d.join(TARGET);
+    // no step of the crate lies between the look at the note's metadata and the read of `replace_empty_in_place`, so the way is called as it is: the
+    // note is gone when it reads (the break: delete the arm `Err(e) if gone == Gone::Refuse && ...` in `replace_empty_in_place`)
+    assert_refused_and_gone(replace_empty_in_place(&p, OLD, Gone::Refuse, Perms::Normal), &d, &p);
+    // the plain one makes it anew, as before
+    assert_eq!(replace_empty_in_place(&p, OLD, Gone::Renew, Perms::Normal).unwrap(), Replaced::Done);
+    assert!(fs::read(&p).unwrap().is_empty());
+}
+
+// spec: DATA-003, DATA-022, DATA-021
+#[test]
+fn data_003_the_existing_replace_still_replaces_and_still_notices_a_change() {
+    let d = quiet_dir("existing-normal");
+    let p = d.join(TARGET);
+    fs::write(&p, OLD).unwrap();
+    assert_eq!(replace_existing_if_unchanged_in(&d, &p, OLD, NEW).unwrap(), Replaced::Done);
+    assert_eq!(fs::read(&p).unwrap(), NEW);
+    assert_eq!(replace_existing_if_unchanged_in(&d, &p, OLD, b"again").unwrap(), Replaced::Changed { kept: None });
+    assert_eq!(fs::read(&p).unwrap(), NEW);
+    assert_eq!(names(&d), vec![TARGET]);
+}
+
+// spec: DATA-003, DATA-022, DATA-021
+#[test]
+fn data_022_a_look_that_fails_and_an_exchange_back_that_fails_name_the_place_where_the_replaced_version_is_kept() {
+    let d = quiet_dir("verify-noundo");
+    if !can_exchange(&d) {
+        return;
+    }
+    let p = d.join(TARGET);
+    fs::write(&p, OLD).unwrap();
+    // the break: in `replace_by_exchange` make the last arm of the `Err(e)` match answer `Err(named(path, e))` (the place is not named)
+    let armed = fault::arm(Step::Verify, 0, Fault::Error);
+    fault::also(Step::Exchange, 1, Fault::Error);
+    let e = replace_if_unchanged_in(&d, &p, Some(OLD), NEW).unwrap_err();
+    drop(armed);
+    let hidden: Vec<String> = names(&d).into_iter().filter(|n| n.starts_with(SWAP_PREFIX)).collect();
+    assert_eq!(hidden.len(), 1, "the replaced version is hidden: {:?}", names(&d));
+    assert!(e.to_string().contains(&hidden[0]), "the error names the file: {e}");
+    assert_eq!(fs::read(d.join(&hidden[0])).unwrap(), OLD, "it holds the version that was replaced");
+}
+
+// spec: DATA-003, DATA-022, DATA-021
+#[test]
+fn data_022_a_third_version_that_comes_out_of_the_exchange_back_after_a_failed_look_is_kept_and_named() {
+    let d = quiet_dir("verify-third");
+    if !can_exchange(&d) {
+        return;
+    }
+    let p = d.join(TARGET);
+    fs::write(&p, OLD).unwrap();
+    let p2 = p.clone();
+    // the break: in `replace_by_exchange` remove the `fs::read(&ours_at).is_ok_and(|b| b == bytes)` guard of the first arm (`cleanup_remove` then deletes the third version)
+    let armed = fault::arm(Step::Verify, 0, Fault::Error);
+    fault::also(Step::Exchange, 1, Fault::Run(Box::new(move || fs::write(&p2, b"third").unwrap())));
+    let e = replace_if_unchanged_in(&d, &p, Some(OLD), NEW).unwrap_err();
+    drop(armed);
+    assert_eq!(fs::read(&p).unwrap(), OLD, "theirs is back at the path");
+    let hidden: Vec<String> = names(&d).into_iter().filter(|n| n.starts_with(SWAP_PREFIX)).collect();
+    assert_eq!(hidden.len(), 1, "{:?}", names(&d));
+    assert_eq!(fs::read(d.join(&hidden[0])).unwrap(), b"third");
+    assert!(e.to_string().contains(&hidden[0]), "the error names the file: {e}");
 }
