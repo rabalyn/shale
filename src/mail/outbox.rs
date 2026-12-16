@@ -1831,4 +1831,114 @@ pub mod tests {
         assert!(files(&root2).iter().any(|p| p.starts_with(".trash/") && p.ends_with(".attrepl")));
         assert_eq!(trashed_atts(&root2).iter().filter(|p| !p.ends_with(".attrepl")).count(), 1, "{:?}", trashed_atts(&root2));
     }
+
+    // spec: MAIL-254, #1512
+    // Take out the `self.put_away(kind, account, &format!("{id}.attrepl"), …)` line in the `Found::Unreadable(..)` arm of `put_away_att`: the new record is written over
+    // the damaged one, so the trash has no copy of its bytes and the trash assertions fail.
+    #[test]
+    fn a_replace_record_that_cannot_be_read_goes_to_the_trash_as_it_is_before_the_new_record_is_written() {
+        let damaged: &[u8] = b"{ this is not a record";
+        // None: the save finishes; Some(1): cut off right after the record moved; Some(2): after the new record, before the old attachment moves
+        for (n, crash) in [None, Some(1usize), Some(2)].into_iter().enumerate() {
+            let root = temp(&format!("damaged-record-{n}"));
+            let ob = Outbox::new(&root);
+            let mut d = draft("acct1", "R", "text");
+            d.attachments.push(Att { name: "report.pdf".into(), mime: "application/pdf".into(), data: Arc::new(b"old-bytes".to_vec()), file: String::new(), choice: None });
+            ob.save_draft(&d, NOW).unwrap();
+            let folder = root.join("drafts").join("acct1");
+            let rec = folder.join(format!("{}.attrepl", d.id));
+            let att = folder.join(format!("{}.att", d.id)).join("0-9-report.pdf");
+            std::fs::write(&rec, damaged).unwrap();
+            d.attachments[0].data = Arc::new(b"new-bytes".to_vec());
+            if let Some(step) = crash {
+                ob.crash_at_step(step);
+            }
+            let saved = ob.save_draft(&d, NOW + 1);
+            ob.no_crash();
+            assert_eq!(saved.is_err(), crash.is_some(), "{crash:?}: {saved:?}");
+            // the old record is in the trash byte for byte, whatever happened after
+            let in_trash: Vec<String> = files(&root).into_iter().filter(|p| p.starts_with(".trash/") && p.ends_with(&format!("{}.attrepl", d.id))).collect();
+            assert_eq!(in_trash.len(), 1, "{crash:?}: {in_trash:?}");
+            assert_eq!(std::fs::read(root.join(&in_trash[0])).unwrap(), damaged, "{crash:?}");
+            match crash {
+                Some(1) => {
+                    assert!(!rec.exists(), "the damaged file is not left in place, and no new record is there yet");
+                    assert_eq!(std::fs::read(&att).unwrap(), b"old-bytes", "the old attachment has not moved");
+                }
+                Some(_) => {
+                    let text = std::fs::read_to_string(&rec).unwrap();
+                    assert!(text.contains("0-9-report.pdf") && text.contains(".trash/"), "the new record says where the old file goes: {text}");
+                    assert_eq!(std::fs::read(&att).unwrap(), b"old-bytes", "cut off before the move");
+                }
+                None => {
+                    assert!(!rec.exists(), "the new record has done its job and is gone");
+                    assert_eq!(std::fs::read(&att).unwrap(), b"new-bytes");
+                    assert_eq!(trashed_atts(&root).iter().filter(|p| !p.ends_with(".attrepl")).count(), 1, "the replaced attachment is in the trash too: {:?}", trashed_atts(&root));
+                    let old = files(&root).into_iter().find(|p| p.starts_with(".trash/") && p.ends_with("0-9-report.pdf")).unwrap();
+                    assert_eq!(std::fs::read(root.join(old)).unwrap(), b"old-bytes");
+                }
+            }
+        }
+    }
+
+    // spec: MAIL-254, #1512
+    // Take out the `Err(e) => return Err(err(e))` arm of `put_away` (so that every error but NotFound is "nothing there" again): the discard reports success for a draft
+    // that was never looked at, and the first assertion fails.
+    // Unix only: a file in place of a parent folder is "not a directory" there, an error that is not "not found"; Windows reports that as "not found".
+    #[cfg(unix)]
+    #[test]
+    fn discarding_where_it_cannot_be_told_whether_the_file_is_there_is_an_error_not_a_success() {
+        let root = temp("put-away-cannot-tell");
+        let ob = Outbox::new(&root);
+        std::fs::create_dir_all(root.join("drafts")).unwrap();
+        // `drafts/acct1` is a file, so nothing below it can be looked at
+        std::fs::write(root.join("drafts").join("acct1"), b"in the way").unwrap();
+        let before = snap(&root);
+        assert!(ob.discard_draft("acct1", "someid", DATE).is_err(), "not told as discarded");
+        assert_eq!(snap(&root), before, "nothing moved or written");
+        // a draft that really is not there is still nothing to discard
+        assert!(ob.discard_draft("acct2", "someid", DATE).is_ok());
+    }
+
+    // spec: MAIL-254, #1512
+    // Replace the `if let Err(e) = self.recover_item(…)` in `recover` by `?`: the first entry's failure ends the whole check, `recover` returns an `Err`, and the unwrap fails.
+    #[test]
+    fn the_start_up_check_goes_on_when_the_write_for_one_entry_fails() {
+        let root = temp("recover-one-fails");
+        let ob = Outbox::new(&root);
+        // three accounts, checked in this order: an undone entry that cannot be finished, one that can, a mail that was being sent
+        let queue = |account: &str| {
+            let d = draft(account, "S", &format!("text of {account}"));
+            ob.queue(&d, &built(&d), NOW, NOW, DATE).unwrap();
+            d
+        };
+        let (d1, d2, d3) = (queue("acct1"), queue("acct2"), queue("acct3"));
+        for (account, d) in [("acct1", &d1), ("acct2", &d2)] {
+            let p = root.join("outbox").join(account).join(format!("{}.json", d.id));
+            let text = std::fs::read_to_string(&p).unwrap();
+            assert!(text.contains("\"state\": \"Queued\""), "{text}");
+            std::fs::write(&p, text.replace("\"state\": \"Queued\"", "\"state\": \"Undone\"")).unwrap();
+        }
+        ob.begin_send("acct3", &d3.id, NOW).unwrap();
+        // the trash folder of the first account's outbox is a file: its entry cannot be put away, the draft is written first
+        let in_the_way = root.join(".trash").join(DATE).join("outbox");
+        std::fs::create_dir_all(&in_the_way).unwrap();
+        std::fs::write(in_the_way.join("acct1"), b"in the way").unwrap();
+        let before = |account: &str, d: &Draft| -> Vec<Vec<u8>> { ["json", "eml"].iter().map(|e| std::fs::read(root.join("outbox").join(account).join(format!("{}.{e}", d.id))).unwrap()).collect() };
+        let first_before = before("acct1", &d1);
+        let r = ob.recover(NOW + 60, DATE).unwrap();
+        // exactly one failure, named by account and id, and nothing else went wrong
+        assert_eq!(r.failed.len(), 1, "{:?}", r.failed);
+        assert!(r.failed[0].starts_with(&format!("acct1/{}: ", d1.id)), "{:?}", r.failed);
+        assert!(r.unreadable.is_empty() && r.drafts_superseded == 0, "{r:?}");
+        // the first entry is as it was: still Undone, its two outbox files unchanged (its draft was written back first, so the text is on disk twice, never lost)
+        assert_eq!(ob.get("acct1", &d1.id).unwrap().state, State::Undone);
+        assert_eq!(before("acct1", &d1), first_before);
+        assert_eq!(ob.list_drafts(Some("acct1")).len(), 1);
+        // the others were checked: the second is finished, the third is unsure
+        assert_eq!(r.undone_finished, 1);
+        assert!(ob.get("acct2", &d2.id).is_none() && ob.list_drafts(Some("acct2")).len() == 1);
+        assert_eq!(r.unsure, vec![d3.id.clone()]);
+        assert_eq!(ob.get("acct3", &d3.id).unwrap().state, State::Unsure);
+    }
 }
