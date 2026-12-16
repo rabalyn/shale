@@ -789,7 +789,7 @@ fn sync_092_a_tip_whose_tree_cannot_be_read_leaves_the_list_whole_and_gives_no_e
     // a git that works leaves the note out (it is the tip's own)
     assert!(guard::unpushed(&env.git, &v, Some(&tip)).unwrap().is_empty());
     let refusing = super::no_loss_fault_tests::refusing_git(&env, &env.folder("refusing"), " ls-tree ");
-    // the break: in `guard::unpushed` turn the `if let Ok(at_tip)` into `let at_tip = … .unwrap_or_default()` (a tree that cannot be read counts as an empty tree: still nothing dropped) or `?` it (an error comes back); or, to let the file through, treat a failed read as "everything is the tip's"
+    // the break: in `guard::unpushed` put a `?` behind `tree_entries(…)` in the place of the `if let Ok` (an error comes back), or clear the list when the tree cannot be read (the note is let through)
     let files = guard::unpushed(&refusing, &v, Some(&tip)).unwrap();
     assert_eq!(files, vec![(PathBuf::from("Secret.md"), blob, true)]);
 }
