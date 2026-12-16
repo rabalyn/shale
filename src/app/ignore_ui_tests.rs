@@ -235,7 +235,7 @@ fn data_032_the_raw_editor_keeps_the_text_when_the_file_changed_while_it_was_ope
     assert_eq!(app.sync.ignore.raw.as_deref(), Some("*.log\n"));
     // another program saves meanwhile (a plain edit, no fault needed)
     crate::fsutil::write_atomic(&v.join(".gitignore"), b"*.log\n*.tmp\n").unwrap();
-    // the break: in `ignore_apply` call the old `write_raw` with no `raw_opened` (pass `&text` twice): the text of the editor replaces theirs
+    // the break: in `git::ignore::write_raw` delete the `if now != opened { return Err(...) }` check: the text of the editor replaces theirs (passing `&text` twice would still refuse, the file differs from it)
     app.ignore_apply(vec![Act::RawSave("*.log\nmine\n".into())], &v, &rules);
     assert_eq!(ignore::read_raw(&v).unwrap(), "*.log\n*.tmp\n", "their version is whole");
     assert!(app.sync.ignore.raw.is_some(), "the text stays in the editor");
@@ -248,4 +248,11 @@ fn data_032_the_raw_editor_keeps_the_text_when_the_file_changed_while_it_was_ope
     assert!(app.sync.ignore.raw.is_none(), "not opened");
     assert!(app.sync.ignore.message.as_ref().is_some_and(|(m, ok)| !ok && m.contains("could not be read")), "{:?}", app.sync.ignore.message);
     assert_eq!(std::fs::read(v.join(".gitignore")).unwrap(), b"caf\xe9\n");
+    // a file that nobody changed while the editor was open is saved
+    std::fs::write(v.join(".gitignore"), b"*.log\n").unwrap();
+    app.ignore_apply(vec![Act::RawOpen], &v, &rules);
+    // the break: in `Act::RawOpen` do not set `raw_opened` (it stays empty): the file differs from "" and the save is refused
+    app.ignore_apply(vec![Act::RawSave("*.log\nmine\n".into())], &v, &rules);
+    assert_eq!(ignore::read_raw(&v).unwrap(), "*.log\nmine\n", "{:?}", app.sync.ignore.message);
+    assert!(app.sync.ignore.raw.is_none(), "the editor is closed");
 }
