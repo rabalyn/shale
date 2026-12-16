@@ -3,8 +3,8 @@
 //! is put in [`Waiting`], in the order of asking, and starts when the add-on is free ([`AddonsApp::schedule`](super::AddonsApp::schedule), `queue_run.rs`).
 //!
 //! An entry is an intent, not a request: the account's record, the time zone, the horizon, the proposals that wait, the requester and above all the binding
-//! of the services to the vault are taken only when it really starts, by the code that starts what did not wait (EXT-410, EXT-411). Nothing here knows an
-//! add-on by name, the scheduler and the services, or a clock: it is a list with the questions the window asks of it, and the answers of what could not start.
+//! of the services to the vault are taken only when it really starts, by the code that starts what did not wait (EXT-410, EXT-411). This module
+//! knows no add-on, no services and no clock: it is a list with the questions the window asks of it, and the answers of what could not start.
 
 use super::scheduler::{Done, PruneDone};
 use shale_source_protocol::PruneAction;

@@ -22,7 +22,7 @@ pub(super) fn account(id: &str) -> Account {
     a
 }
 
-pub(super) fn addons_with(addon: &str, id: &str) -> Map<String, Value> {
+fn addons_with(addon: &str, id: &str) -> Map<String, Value> {
     let mut addons = Map::new();
     model::upsert(&mut addons, addon, account(id));
     addons

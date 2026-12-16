@@ -291,14 +291,34 @@ fn ext_412_an_add_on_that_crashes_during_the_first_run_ends_it_and_the_next_one_
     r.f.script.hold(&[]);
     // the add-on ends without an answer; the host answers what was open with an error, and starts the add-on again
     let _ = r.f.app.request(ADD_ON, CRASH, json!({}));
-    wait_for("the add-on to be started again", || {
-        let host = &r.f.app.hosts[ADD_ON].host;
-        host.starts() >= 2 && host.status() == Status::Running
-    });
     let (done, _) = r.until(2, 0);
     assert_eq!((done[0].account.as_str(), matches!(done[0].outcome, Outcome::Failed(_))), ("a1", true), "{done:?}");
     assert_eq!((done[1].account.as_str(), &done[1].outcome), ("a2", &Outcome::Done), "the sync that waited ran and ended in the add-on that was started again");
     assert_eq!(r.f.script.events(), ["start:sync:a1", "start:sync:a2", "end:sync:a2"]);
+}
+
+// spec: EXT-412, EXT-002
+#[test]
+fn ext_412_what_waits_keeps_its_place_in_the_pause_after_a_crash_and_loses_no_interval() {
+    let mut r = Rig::new("q-pause", &["a1", "a2"]);
+    // a pause that does not end during the test: the host refuses every request in it
+    (r.f.app.env.timing.backoff_base, r.f.app.env.timing.backoff_max) = (Duration::from_secs(3600), Duration::from_secs(3600));
+    hold_sync(&r);
+    r.sync("a1").unwrap();
+    r.started(1);
+    // a2 is due: the scheduler asks for it and it waits
+    r.frame();
+    assert!(r.row("a2").waiting);
+    let _ = r.f.app.request(ADD_ON, CRASH, json!({}));
+    let (done, _) = r.until(1, 0);
+    assert!(done.len() == 1 && done[0].account == "a1" && matches!(done[0].outcome, Outcome::Failed(_)), "{done:?}");
+    assert!(matches!(r.f.app.status(ADD_ON), Some(Status::Restarting { .. })), "who sees the run fail sees the pause too");
+    for _ in 0..3 {
+        assert!(r.frame().is_empty(), "nothing is sent into the pause to be refused there");
+    }
+    assert!(r.row("a2").waiting && !r.row("a2").syncing);
+    assert!(r.due("a2", Instant::now()), "its interval has not begun");
+    assert_eq!(r.f.script.events(), ["start:sync:a1"]);
 }
 
 // spec: EXT-412, EXT-283

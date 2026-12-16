@@ -1,4 +1,4 @@
-//! The line of an add-on's syncs and retentions in the add-on state (EXT-412, #1514): what waits in [`super::queue::Waiting`] starts here, one at a time per
+//! The queue of an add-on's syncs and retentions in the add-on state (EXT-412, #1514): what waits in [`super::queue::Waiting`] starts here, one at a time per
 //! add-on, and goes when it could never start. [`AddonsApp`] owns the state; this file is its methods.
 //!
 //! An entry that starts does what a sync or a retention that did not wait does (`sync_with`, `prune`): the same functions, with what is true now. One that
@@ -11,6 +11,7 @@ use super::scheduler::{Done, Outcome, PruneDone};
 use super::{AddonsApp, RunEnv};
 use crate::chat::Waker;
 use crate::extension::accounts::model;
+use crate::extension::host::Status;
 use serde_json::{Map, Value};
 use std::path::Path;
 
@@ -32,12 +33,12 @@ impl AddonsApp {
     }
 
     /// Every frame, first thing of [`AddonsApp::schedule`]: for each add-on that has something waiting and is free (no run, no retention, no matching of its
-    /// contacts, the source folders not moving), the first entry starts; one that cannot start is dropped or fails and the next one is tried. Returns the ids
+    /// contacts, the source folders not moving, not in the pause after a crash), the first entry starts; one that cannot start is dropped or fails and the next one is tried. Returns the ids
     /// of the add-ons something was started for.
     pub(super) fn run_queue(&mut self, addons: &Map<String, Value>, enabled: &[String], root: &Path, me: &str, waker: &Waker) -> Vec<String> {
         let mut started = Vec::new();
         for id in self.queue.addons() {
-            // an add-on that is not installed, not switched on or stopped by the person never gets something started by the line (EXT-283)
+            // an add-on that is not installed, not switched on or stopped by the person never gets something started by the queue (EXT-283)
             if !self.is_installed(&id) || !enabled.contains(&id) || self.is_stopped_by_person(&id) {
                 let why = format!("the retention did not begin: {} is not installed, is switched off or was stopped", name_of(&id));
                 for entry in self.queue.take_where(|e| e.addon == id) {
@@ -46,6 +47,11 @@ impl AddonsApp {
                 continue;
             }
             if self.paused || self.scheduler.busy_for(&id) || self.matching.running(&id) {
+                continue;
+            }
+            // the add-on died and is started again after a pause, in which the host refuses every request: what waits keeps its place, and the change of the
+            // status brings the frame in which it starts. (After a crash loop or a refusal nothing starts it again: the entries start, fail and are told.)
+            if matches!(self.status(&id), Some(Status::Restarting { .. })) {
                 continue;
             }
             while let Some(entry) = self.queue.take_first(&id) {
