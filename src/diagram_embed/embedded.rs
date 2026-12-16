@@ -60,7 +60,7 @@ impl Embedded {
                 image_bytes += size;
                 Arc::new(image)
             });
-            bytes = bytes.saturating_add(data.len()).saturating_add(size);
+            bytes = bytes.saturating_add(data.len()).saturating_add(if image.is_some() { size } else { 0 });
             kept.insert(file, Pic { bytes: Arc::new(data), image });
         }
         let index = PageIndex::new(&page);
@@ -82,7 +82,7 @@ impl Embedded {
         let Some(held) = self.pictures.get(&pic.file) else { return PictureState::Failed };
         let Some(image) = &held.image else { return PictureState::Failed };
         let mut textures = self.textures.lock().unwrap_or_else(|e| e.into_inner());
-        let handle = textures.entry(pic.file.clone()).or_insert_with(|| crate::limits::load_texture(ctx, format!("diagram-embed-{}", pic.file), image.as_ref().clone(), TextureOptions::LINEAR));
+        let handle = textures.entry(pic.file.clone()).or_insert_with(|| crate::limits::load_texture(ctx, format!("diagram-embed-{}", pic.file), (**image).clone(), TextureOptions::LINEAR));
         PictureState::Ready(handle.id())
     }
 }
