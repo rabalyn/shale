@@ -56,6 +56,11 @@ fn frg_003_the_manifest_is_valid_asks_for_no_network_and_declares_the_bearer_cre
     assert!(layout.owned_keys.is_empty() && m.note_layouts.is_empty(), "one family, owned by its prefix alone");
     // FRG-202, FRG-204: the prefix `g` of the search and of the completion
     assert_eq!((m.search_prefix.as_deref(), m.link_assist.as_deref()), (Some("g"), Some("g")));
+    // FRG-204: the two settings that are not of an account, by the names the window reads
+    let settings = m.settings_schema.as_ref().expect("a settings schema");
+    assert_eq!(settings["order"], serde_json::json!(["link_prefix", "link_label"]));
+    assert_eq!((settings["properties"]["link_prefix"]["title"].as_str(), settings["properties"]["link_label"]["title"].as_str()), (Some("Prefix after [["), Some("Label of links")), "the guide and the messages name them by these words");
+    assert_eq!((&settings["properties"]["link_label"]["enum"], &settings["properties"]["link_label"]["default"]), (&serde_json::json!(["short", "title"]), &serde_json::json!("short")));
     // FRG-005, FRG-004: the token is the host's, as `Authorization: Bearer`; github.com is served by api.github.com
     let c = m.credential.as_ref().expect("a credential declaration");
     assert_eq!((c.field.as_str(), &c.scheme), ("token", &CredentialScheme::Bearer));

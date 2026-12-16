@@ -79,6 +79,25 @@ kind = "checkbox"
 default = false
 help = "Off: Shale only reads. On: Shale may comment, react, open issues and pull requests, close and reopen them and set their labels, each time after you confirmed it. A token that may only read cannot write whatever this says (GitHub fine-grained: Issues and Pull requests read and write; GitLab api; Gitea and Forgejo write:issue and write:repository)."
 
+# The settings of the add-on that are not of an account (EXT-089): the host draws them in Settings, Add-ons, Forges, and stores them as [addons.forge].
+# The window reads both (FRG-204): the prefix after [[ and the text of the link that a pick writes.
+[settings_schema]
+type = "object"
+order = ["link_prefix", "link_label"]
+
+[settings_schema.properties.link_prefix]
+type = "string"
+title = "Prefix after [["
+description = "What you type after [[ to complete the items of your forges, for example g in [[g shale. Empty: g. One to eight letters or digits; a prefix that Shale or another add-on has is not used."
+default = ""
+
+[settings_schema.properties.link_label]
+type = "string"
+enum = ["short", "title"]
+title = "Label of links"
+description = "The text of the link when you pick an item after [[: short is shale#1062, title adds the title of the item."
+default = "short"
+
 # The note that Follow makes of one issue or pull request (FRG-203, EXT-095): only after a click, only through the host's layout merge. It owns the keys `forge-*`
 # (`forge-account`, `forge-id`, `forge-url`, `forge-state`, `forge-labels`, `forge-author`, `forge-updated`, `forge-title`) and one section, the description; the person's part
 # `## My notes` is the person's. The note is found by `forge-account` and `forge-id`, so the person may rename or move it; `forge-hash` lets the host keep an edit of an owned part (EXT-098).

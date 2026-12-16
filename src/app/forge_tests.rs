@@ -62,7 +62,7 @@ fn frg_204_a_text_that_cannot_be_a_prefix_is_told_at_once_and_once_and_a_good_on
 // spec: FRG-204
 #[test]
 fn frg_204_the_two_settings_are_a_section_that_a_manifest_can_declare_and_the_add_on_reads_them_by_these_names() {
-    // what the manifest of the add-on must hold (lane A of #1336 owns the manifest): the generic place for the settings of an add-on (EXT-089)
+    // what the manifest of the add-on holds: the generic place for the settings of an add-on (EXT-089)
     let schema = serde_json::json!({
         "type": "object",
         "order": ["link_prefix", "link_label"],

@@ -311,13 +311,13 @@ fn hit_of(group: &'static str, line: &Line, title: String) -> Hit {
 }
 
 impl AddonSearch for ForgeSearch {
-    /// A search of notes and everything else (no prefix of this source): from the snapshot only. What is typed is nobody's but the person's: it never goes to a forge (FRG-202).
+    /// A search of notes and everything else (no prefix of this source): from the snapshot only, never a server's rows.
     fn run(&self, text: &str, limit: usize) -> Vec<Hit> {
         self.run_chosen(text, limit, false)
     }
 
-    /// `chosen`: the person chose this source alone (`g:`, or the list narrowed to it). Only then is the text handed to the server search and its rows listed; else what
-    /// waits for the server and what it gave is dropped.
+    /// `chosen`: the person chose this source alone (`g:`, or the list narrowed to it): the rows the server gave for exactly this text follow the local ones. Running a search never
+    /// changes what is asked of the server: the views that are drawn say it ([`remote_drive`]), whoever runs a search for whatever list (FRG-202).
     fn run_chosen(&self, text: &str, limit: usize, chosen: bool) -> Vec<Hit> {
         let Some(snap) = index::current() else { return Vec::new() };
         if chosen {
@@ -470,15 +470,28 @@ pub fn search_closed() {
     }
 }
 
-/// The server search with the real link of the add-on: what the window calls in a frame. `open`: a view of the search is drawn (`search_sources::take_search_drawn`); when none
-/// is, nothing is asked, whatever the pause was.
-pub fn remote_tick_real(accounts: &[String], now: Instant, open: bool) {
-    if !open {
-        search_closed();
-        return;
+/// The key of the add-on's source in the search over everything.
+fn own_key() -> crate::registry::Key {
+    crate::registry::Key::new(ADDON, "items").expect("the add-on's id and `items` make a key")
+}
+
+/// What the views that are drawn say is asked (`search_sources::take_search_drawn`): when it is this add-on's source with a text, the server search is for that text (the
+/// same text again changes nothing) and its request is due after the pause; anything else (no view, another source, a plain search) drops what waits. Only this decides what is
+/// asked: a search that something else runs for another list changes nothing (FRG-202).
+pub fn remote_drive(link: &dyn ForgeLink, accounts: &[String], now: Instant, drawn: Option<(crate::registry::Key, String)>) {
+    match drawn.filter(|(key, _)| *key == own_key()) {
+        Some((_, text)) => {
+            lock(remote()).typed(&text, now);
+            remote_tick(link, accounts, now);
+        }
+        None => search_closed(),
     }
+}
+
+/// [`remote_drive`] with the real link of the add-on: what the window calls in a frame.
+pub fn remote_tick_real(accounts: &[String], now: Instant, drawn: Option<(crate::registry::Key, String)>) {
     let link = link_for(ADDON);
-    remote_tick(&*link, accounts, now);
+    remote_drive(&*link, accounts, now, drawn);
 }
 
 /// When the window should be drawn again for the server search: for the pause, and while a request is out (its answer wakes nobody); none when nothing waits.

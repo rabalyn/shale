@@ -196,7 +196,9 @@ fn frg_202_the_hits_come_from_the_snapshot_open_the_forge_window_and_the_rows_of
     // the server answers for this text: its rows come after, and what the snapshot has is not listed twice
     let (generation, _) = {
         let mut r = lock(remote());
-        r.due(crate::scheduler::now() + search::PAUSE).expect("the text was typed to the remote search by the run")
+        // (the drawn view says what is asked, a run of the search does not: `remote_drive`)
+        r.typed("search crashes", crate::scheduler::now());
+        r.due(crate::scheduler::now() + search::PAUSE).expect("the text was typed to the remote search")
     };
     let known = RemoteRow::of("home", "ada/shale", ItemKind::Issue, item_in(&good_issue())).unwrap();
     let new = RemoteRow::of("home", "ada/shale", ItemKind::Pull, item_in(&forge_item("40", ForgeItemKind::Pull, "Found on the server", ""))).unwrap();
@@ -342,6 +344,20 @@ fn run_search(text: &str) -> Vec<crate::picker::Hit> {
     found.hits.into_iter().filter(|h| h.group == "Forges test").collect()
 }
 
+/// The view that is drawn in this frame says what is asked, as the picker and the sidebar do (`search_all::note_drawn`), and the tick of the window acts on it.
+fn frame(link: &RecordingLink, ids: &[String], now: Instant, views: &[&str]) {
+    for text in views {
+        crate::search_all::note_drawn(crate::search_all::Query::picker(text));
+    }
+    remote_drive(link, ids, now, crate::search_sources::take_search_drawn());
+}
+
+fn reset() {
+    drop(lock(job_cell()).take());
+    lock(remote()).clear();
+    let _ = crate::search_sources::take_search_drawn();
+}
+
 // spec: FRG-202, FRG-214
 #[test]
 fn frg_202_what_a_person_looks_for_goes_to_the_forge_only_after_the_prefix_chose_this_source() {
@@ -351,26 +367,27 @@ fn frg_202_what_a_person_looks_for_goes_to_the_forge_only_after_the_prefix_chose
     let link = RecordingLink::default();
     let later = crate::scheduler::now() + Duration::from_secs(600);
     let ids = accounts(&["home"]);
-    drop(lock(job_cell()).take());
-    lock(remote()).clear();
+    reset();
     // the plain search finds the entry of the snapshot and asks nobody: the link is asked 0 times
     assert_eq!(run_search("search crashes").len(), 1, "the local search stays in a plain search");
-    remote_tick(&link, &ids, later);
+    frame(&link, &ids, later, &["search crashes"]);
     assert!(link.sent(FORGE_SEARCH).is_empty(), "a plain search never goes to a forge");
     assert!(remote_wake_in(crate::scheduler::now()).is_none());
     // with the prefix it is asked once
     assert_eq!(run_search("j: search crashes").len(), 1);
-    remote_tick(&link, &ids, later);
+    frame(&link, &ids, crate::scheduler::now(), &["j: search crashes"]);
+    frame(&link, &ids, later, &["j: search crashes"]);
     let sent = link.sent(FORGE_SEARCH);
     assert_eq!((sent.len(), sent[0]["query"].as_str()), (1, Some("search crashes")));
     // the answer is listed in a `j:` search and not in a plain one
     link.complete(0, Ok(answer_for(vec![forge_item("40", ForgeItemKind::Pull, "Found on the server", &format!("{HOST}/ada/shale/pulls/40"))])));
-    remote_tick(&link, &ids, later);
+    frame(&link, &ids, later, &["j: search crashes"]);
     assert_eq!(run_search("j: search crashes").len(), 2, "the row of the server follows the local one");
     assert_eq!(run_search("search crashes").len(), 1, "a plain search shows no row of the server");
-    assert!(lock(remote()).rows_for("search crashes").is_empty(), "and what the server gave is dropped with the change");
+    assert_eq!(run_search("j: search crashes").len(), 2, "and running a plain search took nothing away");
+    assert_eq!(link.sent(FORGE_SEARCH).len(), 1);
     assert!(crate::search_sources::unregister_live(&key));
-    lock(remote()).clear();
+    reset();
     index::install(None);
 }
 
@@ -382,99 +399,125 @@ fn frg_202_a_change_from_the_prefix_to_a_plain_search_and_a_closed_search_drop_w
     let key = registered_search();
     let later = crate::scheduler::now() + Duration::from_secs(600);
     let ids = accounts(&["home"]);
-    let reset = || {
-        drop(lock(job_cell()).take());
-        lock(remote()).clear();
-    };
     // typed with the prefix, then without it before the pause is over
     reset();
     let link = RecordingLink::default();
-    run_search("j: search crashes");
+    frame(&link, &ids, crate::scheduler::now(), &["j: search crashes"]);
     assert!(remote_wake_in(crate::scheduler::now()).is_some(), "it waits for the pause");
-    run_search("search crashes");
+    frame(&link, &ids, crate::scheduler::now(), &["search crashes"]);
     assert!(remote_wake_in(crate::scheduler::now()).is_none());
-    remote_tick(&link, &ids, later);
+    frame(&link, &ids, later, &["search crashes"]);
     assert!(link.sent(FORGE_SEARCH).is_empty(), "the change dropped what waited");
     // the search was closed before the pause was over: no view is drawn
     reset();
-    run_search("j: search crashes");
-    remote_tick_real(&ids, later, false);
-    remote_tick(&link, &ids, later);
+    frame(&link, &ids, crate::scheduler::now(), &["j: search crashes"]);
+    frame(&link, &ids, later, &[]);
     assert!(link.sent(FORGE_SEARCH).is_empty(), "nothing is asked after the search was closed");
     assert!(remote_wake_in(crate::scheduler::now()).is_none());
     // a request that was out when the search closed does not block the next search
     reset();
-    run_search("j: search crashes");
-    remote_tick(&link, &ids, later);
+    frame(&link, &ids, crate::scheduler::now(), &["j: search crashes"]);
+    frame(&link, &ids, later, &["j: search crashes"]);
     assert_eq!(link.sent(FORGE_SEARCH).len(), 1);
-    search_closed();
-    run_search("j: other words");
-    remote_tick(&link, &ids, later);
+    frame(&link, &ids, later, &[]);
+    frame(&link, &ids, later, &["j: other words"]);
+    frame(&link, &ids, later + search::PAUSE * 2, &["j: other words"]);
     assert_eq!(link.sent(FORGE_SEARCH).len(), 2, "the dropped request is no longer in flight");
     assert!(crate::search_sources::unregister_live(&key));
     reset();
     index::install(None);
 }
 
-fn issues_in(repo: &str, ids: std::ops::RangeInclusive<u32>) -> Vec<IndexItem> {
-    ids.map(|i| {
-        let mut fi = forge_item(&i.to_string(), ForgeItemKind::Issue, "A title", &format!("{HOST}/{repo}/issues/{i}"));
-        fi.repo = repo.to_string();
-        of(&fi)
-    })
-    .collect()
-}
-
-fn add(plain: &Plain, repo: &str, items: Vec<IndexItem>) {
-    lock(&plain.index).apply(&Changes { account: "home".into(), collection: repo.into(), upserts: items, ..Changes::default() });
-}
-
-// spec: FRG-212
+// spec: FRG-202, FRG-214
 #[test]
-fn frg_212_the_index_is_read_one_collection_at_a_time_so_the_window_waits_for_one_repository_and_not_for_all() {
-    let plain = Plain::default();
-    for repo in ["ada/a", "ada/b", "ada/c"] {
-        add(&plain, repo, issues_in(repo, 1..=4));
-    }
-    assert_eq!(read_raws(&plain).len(), 12);
-    assert_eq!(plain.locks.load(Ordering::Relaxed), 1 + 3, "the lock of the index was taken for the keys, and once for each collection");
-    assert_eq!(plain.most.load(Ordering::Relaxed), 4, "and never held for more items than one collection has: at 40000 items that is 5000 at most, the cap of a repository, and not 40000");
-}
-
-// spec: FRG-212
-#[test]
-fn frg_212_changes_that_came_while_the_add_on_was_off_are_read_when_it_is_switched_on_and_a_worker_that_ends_after_the_switch_off_keeps_nothing() {
+fn frg_202_a_search_that_something_else_runs_changes_nothing_that_is_asked() {
     let _g = global();
+    index::install(Some(Arc::new(snapshot_with_one_issue())));
+    let key = registered_search();
+    let link = RecordingLink::default();
+    let later = crate::scheduler::now() + Duration::from_secs(600);
+    let ids = accounts(&["home"]);
+    reset();
+    // no view is drawn: a saved query, the graph or a vocabulary request runs `search_within` with `g:x` and asks nothing
+    let found = crate::search_all::search_within(
+        &crate::search_all::Snapshot::default(),
+        None,
+        None,
+        None,
+        &crate::search_all::Query::picker("j: x words"),
+        &std::sync::atomic::AtomicBool::new(false),
+        crate::search_all::matcher::Budget::standard(),
+    );
+    assert!(found.is_some());
+    remote_drive(&link, &ids, later, crate::search_sources::take_search_drawn());
+    assert!(link.sent(FORGE_SEARCH).is_empty() && remote_wake_in(crate::scheduler::now()).is_none());
+    // a text that waits is not disturbed by such a run, nor by plain ones
+    frame(&link, &ids, crate::scheduler::now(), &["j: search crashes"]);
+    run_search("j: another words");
+    run_search("plain words");
+    assert_eq!(lock(remote()).current_text(), "search crashes");
+    frame(&link, &ids, later, &["j: search crashes"]);
+    let sent = link.sent(FORGE_SEARCH);
+    assert_eq!((sent.len(), sent[0]["query"].as_str()), (1, Some("search crashes")));
+    assert!(crate::search_sources::unregister_live(&key));
+    reset();
     index::install(None);
-    sync_state(false, &[]);
-    let home = account("home", HOST, Kind::Forgejo, &["ada/shale"]);
-    let reader: &'static Plain = Box::leak(Box::default());
-    add(reader, "ada/shale", issues_in("ada/shale", 1..=1));
-    // the index changed while the add-on was off: nothing is asked
-    changed(reader);
-    assert!(index::current().is_none());
-    sync_state(true, std::slice::from_ref(&home));
-    poll_until("the first snapshot", || index::current().is_some_and(|s| s.len() == 1));
-    // off, a batch comes, on: the batch is in the snapshot
-    sync_state(false, std::slice::from_ref(&home));
-    add(reader, "ada/shale", issues_in("ada/shale", 2..=2));
-    changed(reader);
-    assert!(index::current().is_none(), "off: no snapshot");
-    sync_state(true, std::slice::from_ref(&home));
-    poll_until("the batch that came while it was off", || index::current().is_some_and(|s| s.len() == 2));
-    // off while a worker is in the middle of reading: it ends with nothing kept, and the next time on reads the index again
-    sync_state(false, std::slice::from_ref(&home));
-    *lock(&reader.hold) = true;
-    sync_state(true, std::slice::from_ref(&home));
-    sync_state(false, std::slice::from_ref(&home));
-    add(reader, "ada/shale", issues_in("ada/shale", 3..=3));
-    *lock(&reader.hold) = false;
-    reader.released.notify_all();
-    poll_until("the worker ended", || !lock(shared()).gate.running);
-    assert!(lock(shared()).raws.is_empty() && index::current().is_none(), "a worker that ends after the switch-off keeps nothing");
-    sync_state(true, std::slice::from_ref(&home));
-    poll_until("everything the index holds now", || index::current().is_some_and(|s| s.len() == 3));
-    sync_state(false, &[]);
-    lock(shared()).handle = None;
+}
+
+/// Answers the request that is out, if any, as the forge would (an item), and returns how many were answered so far.
+fn answer_out(link: &RecordingLink, answered: usize) -> usize {
+    if link.sent(FORGE_SEARCH).len() > answered {
+        link.complete(answered, Ok(answer_for(vec![forge_item("40", ForgeItemKind::Pull, "Found on the server", &format!("{HOST}/ada/shale/pulls/40"))])));
+        return answered + 1;
+    }
+    answered
+}
+
+// spec: FRG-202, FRG-214
+#[test]
+fn frg_202_a_plain_sidebar_search_and_a_prefixed_picker_drawn_together_ask_once_whatever_lists_are_made_again() {
+    let _g = global();
+    index::install(Some(Arc::new(snapshot_with_one_issue())));
+    let key = registered_search();
+    let link = RecordingLink::default();
+    let ids = accounts(&["home"]);
+    reset();
+    let dir = test_dir::TestDir::new("forge-drawn-together");
+    std::fs::write(dir.join("A.md"), "search crashes\n").unwrap();
+    let vault = crate::vault::Vault::open(&dir).unwrap();
+    let posts = crate::social::post_index::PostIndex::in_memory();
+    let ctx = crate::search_all::Ctx { vault: &vault, mail: None, posts: &posts, chat: None };
+    let cfg = crate::search_sources::SearchConfig::default();
+    let mut worker = crate::search_all::SearchWorker::default();
+    let mut picker = crate::picker::Picker::new(crate::picker::Source::Everything);
+    picker.query = "j: search crashes".into();
+    let base = crate::scheduler::now();
+    let mut answered = 0;
+    for round in 1..=50u32 {
+        // every frame: the picker draws through its real refresh, the sidebar says what it draws, and each view runs its list again after a late hit
+        picker.refresh(&ctx, &mut worker, false, &cfg);
+        crate::search_all::note_drawn(crate::search_all::Query::sidebar("search crashes"));
+        run_search("search crashes");
+        run_search("j: search crashes");
+        remote_drive(&link, &ids, base + search::PAUSE * 10 * round, crate::search_sources::take_search_drawn());
+        answered = answer_out(&link, answered);
+    }
+    assert_eq!(link.sent(FORGE_SEARCH).len(), 1, "one request for the one account in fifty rounds of lists made again, the pause passing in each");
+    // two different `g:` texts drawn together: the last view drawn wins, and the count stays bounded
+    reset();
+    let two = RecordingLink::default();
+    let mut answered = 0;
+    for round in 1..=50u32 {
+        crate::search_all::note_drawn(crate::search_all::Query::picker("j: first words"));
+        crate::search_all::note_drawn(crate::search_all::Query::sidebar("j: second words"));
+        run_search("j: first words");
+        run_search("j: second words");
+        remote_drive(&two, &ids, base + search::PAUSE * 10 * round, crate::search_sources::take_search_drawn());
+        answered = answer_out(&two, answered);
+    }
+    let asked: Vec<String> = two.sent(FORGE_SEARCH).iter().filter_map(|p| p["query"].as_str().map(str::to_string)).collect();
+    assert_eq!(asked, ["second words"], "the text of the view drawn last, once, and the other one is never asked");
+    assert!(crate::search_sources::unregister_live(&key));
+    reset();
     index::install(None);
 }

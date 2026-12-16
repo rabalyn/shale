@@ -110,18 +110,57 @@ pub fn late_hits() -> u64 {
     LATE.load(std::sync::atomic::Ordering::Relaxed)
 }
 
-/// Whether a search view (the picker of everything, the sidebar's search) was drawn since the window last asked ([`take_search_drawn`]).
-static DRAWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// How many drawn texts are remembered: more than the views one window draws in a frame.
+const MAX_DRAWN: usize = 8;
 
-/// A view of the search over everything is drawn now: it is open.
-pub fn search_drawn() {
-    DRAWN.store(true, std::sync::atomic::Ordering::Relaxed);
+/// What the views of the search over everything that were drawn say a source is asked for: see [`search_drawn`].
+#[derive(Default)]
+struct Drawn {
+    /// the add-on source and the text that the last view drawn in this frame with one asks for
+    current: Option<(Key, String)>,
+    /// what was drawn since the window last took it
+    seen: Vec<(Key, String)>,
+    /// what was drawn before that
+    known: Vec<(Key, String)>,
 }
 
-/// Whether a search view was drawn since the last call (once per frame of the window): false means every one of them is closed, and what a source waits to ask for the
-/// text of a closed search is dropped (FRG-202).
-pub fn take_search_drawn() -> bool {
-    DRAWN.swap(false, std::sync::atomic::Ordering::Relaxed)
+impl Drawn {
+    /// A view draws `chosen`. Whether it is new: not drawn since the last take nor before it.
+    fn note(&mut self, chosen: (Key, String)) -> bool {
+        let new = !self.known.contains(&chosen) && !self.seen.contains(&chosen);
+        if !self.seen.contains(&chosen) {
+            // (nobody takes them while the add-on that does is off: the oldest goes, so the text that is drawn stays among them and wakes the window once only)
+            if self.seen.len() >= MAX_DRAWN {
+                self.seen.remove(0);
+            }
+            self.seen.push(chosen.clone());
+        }
+        self.current = Some(chosen);
+        new
+    }
+}
+
+fn drawn() -> std::sync::MutexGuard<'static, Drawn> {
+    static DRAWN: Mutex<Drawn> = Mutex::new(Drawn { current: None, seen: Vec::new(), known: Vec::new() });
+    DRAWN.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// A view of the search over everything (the picker, the sidebar's search) is drawn now; `chosen` is the one add-on source it lists alone and the text it gives that source
+/// (`search_all::chosen_addon`), none when it lists something else or nothing. An add-on that asks a server for what is typed asks it for this and for nothing else: running a
+/// search, for whatever list, never says what is asked (FRG-202). The last view drawn in a frame that has a `chosen` wins. A text that was not drawn the frame before wakes the
+/// window once: the tick of this frame has run already.
+pub fn search_drawn(chosen: Option<(Key, String)>) {
+    let Some(chosen) = chosen else { return };
+    if drawn().note(chosen) {
+        crate::jobs::wake_window();
+    }
+}
+
+/// What the views drawn since the last call chose, once (the window calls it in every frame of an add-on that is on): none means no view that lists one add-on source alone is open.
+pub fn take_search_drawn() -> Option<(Key, String)> {
+    let mut d = drawn();
+    d.known = std::mem::take(&mut d.seen);
+    d.current.take()
 }
 
 /// The prefix of a source that has none: no letter starts a query for it (an add-on's manifest names a letter or
@@ -1232,5 +1271,17 @@ mod tests {
         late_hits_arrived();
         late_hits_arrived();
         assert!(late_hits() >= before + 2, "the picker and the sidebar search put it in the state their lists are made for (`search_all::Ctx::stamp`)");
+    }
+
+    // spec: FRG-202
+    #[test]
+    fn frg_202_a_drawn_text_is_new_once_also_after_many_texts_that_nobody_took() {
+        let mut d = Drawn::default();
+        let ask = |n: usize| (Key::new("other", "items").unwrap(), format!("words {n}"));
+        for n in 0..MAX_DRAWN * 3 {
+            assert!(d.note(ask(n)), "a text that was not drawn before wakes the window");
+            assert!((0..5).all(|_| !d.note(ask(n))), "the frames after it do not: {n}");
+        }
+        assert_eq!((d.seen.len(), d.current.clone()), (MAX_DRAWN, Some(ask(MAX_DRAWN * 3 - 1))));
     }
 }
