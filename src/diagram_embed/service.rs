@@ -1,0 +1,364 @@
+//! The service of the embeds and the exports (EXT-362, EXT-388): **what a frame asks is answered from memory, and the work is done on jobs.**
+//!
+//! [`Service::look`] is what the editor, the reading view and the other places that show an embed call each frame. It looks the file up in a table (no file is read, no session started), says
+//! whether the page is [`Seen::Ready`], on its way, or failed with a sentence, and, only for an embed that is on the screen (`Want::visible`), queues a job when what it knows is not
+//! of the file as the vault's index sees it now (the modification time) or of the add-on as it is now (its version). At most [`MAX_RUNNING`] jobs run at a time and at most [`MAX_QUEUED`] wait; an
+//! embed that does not fit the queue asks again at its next frame. The job reads the file (within the limit of its format), digests it, and looks the page up in the cache by digest, add-on and
+//! version; only a miss opens a session in the helper ([`PageSource::fetch`]). The page that was shown stays until its new one is there, a file that cannot be read again is a failure, and an embed
+//! that failed is **not tried again until the file or the add-on changes**. Nothing here asks for a frame: a job wakes the window once when it is done.
+//!
+//! [`Service::get_blocking`] is the same pipeline for an export: it blocks the thread it is called on (never the window's), looks at its `cancelled` function, and uses the same cache, so a
+//! diagram that is in a note twice, or in an embed and an export, opens one session. [`Service::cancel_all`] ends what runs and drops what waits (the vault is left, the window is closed).
+//! Nothing here writes, moves or removes a file of the vault.
+
+use super::cache::{Bounds, PageCache, PageKey};
+use super::embedded::Embedded;
+use super::source::{Ask, Claim, PageSel, PageSource, Usable};
+use crate::busy::Cancel;
+use crate::i18n::tr_args;
+use eframe::egui::Context;
+use std::collections::{HashMap, VecDeque};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, RwLock};
+use std::time::SystemTime;
+
+/// How many jobs run at the same time.
+pub const MAX_RUNNING: usize = 2;
+
+/// How many jobs wait for their turn; an embed that does not fit asks again at its next frame.
+pub const MAX_QUEUED: usize = 16;
+
+/// How many embeds the table remembers (the one used longest ago goes first).
+pub const MAX_RECORDS: usize = 512;
+
+/// What the service asks of the window for one embed.
+pub struct Want<'a> {
+    /// The file's path in the vault.
+    pub rel: &'a Path,
+    pub abs: &'a Path,
+    /// The modification time of the file as the vault's index has it: a change of it is what makes the page be read again, nothing is polled.
+    pub stamp: Option<SystemTime>,
+    pub page: &'a PageSel,
+    /// The embed is on the screen. Only such an embed starts a job.
+    pub visible: bool,
+}
+
+/// What an embed (or an export) shows now.
+#[derive(Clone)]
+pub enum Seen {
+    /// No usable format claims the file (or there is no add-on at all): it is what it always was.
+    Unclaimed,
+    /// An add-on claims the file and cannot open it now: the sentence of EXT-365.
+    Unavailable(String),
+    /// On its way, or waiting for the embed to come on the screen.
+    Loading,
+    /// The sentence that says why not.
+    Failed(String),
+    Ready(Arc<Embedded>),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Busy {
+    Idle,
+    Queued,
+    Running,
+}
+
+/// What a read of the file was made for.
+struct Settled {
+    stamp: Option<SystemTime>,
+    addon: String,
+    version: String,
+}
+
+struct Record {
+    page: PageSel,
+    settled: Option<Settled>,
+    shown: Option<Arc<Embedded>>,
+    failed: Option<String>,
+    busy: Busy,
+    used: u64,
+}
+
+/// A job that waits or runs.
+#[derive(Clone)]
+struct Pending {
+    rel: PathBuf,
+    abs: PathBuf,
+    page: PageSel,
+    usable: Usable,
+    stamp: Option<SystemTime>,
+}
+
+struct State {
+    cache: PageCache,
+    records: HashMap<PathBuf, Vec<Record>>,
+    queue: VecDeque<Pending>,
+    running: usize,
+    tick: u64,
+    cancel: Cancel,
+}
+
+/// The numbers the service holds to.
+#[derive(Clone, Copy, Debug)]
+pub struct Limits {
+    pub running: usize,
+    pub queued: usize,
+    pub records: usize,
+}
+
+impl Limits {
+    pub const STANDARD: Limits = Limits { running: MAX_RUNNING, queued: MAX_QUEUED, records: MAX_RECORDS };
+}
+
+struct Inner {
+    source: RwLock<Option<Arc<dyn PageSource>>>,
+    state: Mutex<State>,
+    limits: Limits,
+}
+
+impl Inner {
+    fn lock(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn source(&self) -> Option<Arc<dyn PageSource>> {
+        self.source.read().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+}
+
+/// The embeds of the window and the exports, with their cache. A handle: a clone is the same service.
+#[derive(Clone)]
+pub struct Service {
+    inner: Arc<Inner>,
+}
+
+/// The result of the work of one job.
+enum Done {
+    Page(Arc<Embedded>),
+    Failed(String),
+    Cancelled,
+}
+
+impl Service {
+    pub fn new(bounds: Bounds, limits: Limits) -> Service {
+        let state = State { cache: PageCache::new(bounds), records: HashMap::new(), queue: VecDeque::new(), running: 0, tick: 0, cancel: Cancel::default() };
+        Service { inner: Arc::new(Inner { source: RwLock::new(None), state: Mutex::new(state), limits }) }
+    }
+
+    /// The service the window runs: the bounds of the cache and the limits of the jobs of this module.
+    pub fn standard() -> Service {
+        Service::new(Bounds::STANDARD, Limits::STANDARD)
+    }
+
+    /// Where the pages come from; none: no file is claimed. Set by the shell when the registry of the formats is made.
+    pub fn set_source(&self, source: Option<Arc<dyn PageSource>>) {
+        *self.inner.source.write().unwrap_or_else(|e| e.into_inner()) = source;
+    }
+
+    /// What the formats say about `rel` (a look at the name).
+    pub fn claim(&self, rel: &Path) -> Claim {
+        self.inner.source().map_or(Claim::Unclaimed, |s| s.claim(rel))
+    }
+
+    /// What an embed shows now (see the top of the file). Called each frame: it takes the lock of the table and reads nothing.
+    pub fn look(&self, ctx: &Context, want: &Want) -> Seen {
+        let Some(source) = self.inner.source() else { return Seen::Unclaimed };
+        let usable = match source.claim(want.rel) {
+            Claim::Unclaimed => return Seen::Unclaimed,
+            Claim::Unavailable(why) => return Seen::Unavailable(why),
+            Claim::Usable(usable) => usable,
+        };
+        let mut guard = self.inner.lock();
+        let st = &mut *guard;
+        st.tick += 1;
+        let tick = st.tick;
+        let rec = record(&mut st.records, want.abs, want.page, self.inner.limits.records);
+        rec.used = tick;
+        let current = rec.settled.as_ref().is_some_and(|s| s.stamp == want.stamp && s.addon == usable.addon && s.version == usable.version);
+        let seen = match (&rec.shown, &rec.failed) {
+            (Some(page), _) => Seen::Ready(Arc::clone(page)),
+            (None, Some(why)) if current => Seen::Failed(why.clone()),
+            _ => Seen::Loading,
+        };
+        let starts = !current && rec.busy == Busy::Idle && want.visible && st.queue.len() < self.inner.limits.queued;
+        if starts {
+            if let Some(rec) = find(&mut st.records, want.abs, want.page) {
+                rec.busy = Busy::Queued;
+            }
+            st.queue.push_back(Pending { rel: want.rel.to_path_buf(), abs: want.abs.to_path_buf(), page: want.page.clone(), usable, stamp: want.stamp });
+            pump(&self.inner, st, ctx);
+        }
+        seen
+    }
+
+    /// The page for an export: the same cache and the same session as an embed uses, **blocking this thread** (which must not be the window's) until the page is there, `cancelled` says
+    /// so, or the helper gives up (EXT-360). `Seen::Loading` is never the answer.
+    pub fn get_blocking(&self, rel: &Path, abs: &Path, page: &PageSel, cancelled: &dyn Fn() -> bool) -> Seen {
+        let Some(source) = self.inner.source() else { return Seen::Unclaimed };
+        let usable = match source.claim(rel) {
+            Claim::Unclaimed => return Seen::Unclaimed,
+            Claim::Unavailable(why) => return Seen::Unavailable(why),
+            Claim::Usable(usable) => usable,
+        };
+        let pending = Pending { rel: rel.to_path_buf(), abs: abs.to_path_buf(), page: page.clone(), usable, stamp: None };
+        match resolve(&self.inner, source.as_ref(), &pending, cancelled) {
+            Done::Page(page) => Seen::Ready(page),
+            Done::Failed(why) => Seen::Failed(why),
+            Done::Cancelled => Seen::Failed(crate::i18n::tr("diagram-embed-cancelled")),
+        }
+    }
+
+    /// Ends what runs and drops what waits (the vault is left, the window closes): the sessions of the jobs are cancelled and closed. What is cached stays.
+    pub fn cancel_all(&self) {
+        let mut st = self.inner.lock();
+        st.cancel.cancel();
+        st.cancel = Cancel::default();
+        let waiting: Vec<Pending> = st.queue.drain(..).collect();
+        for p in waiting {
+            if let Some(rec) = find(&mut st.records, &p.abs, &p.page) {
+                rec.busy = Busy::Idle;
+            }
+        }
+    }
+
+    /// How many jobs run and wait, and how many pages the cache holds, for a test.
+    #[cfg(test)]
+    pub fn counts(&self) -> (usize, usize, usize) {
+        let st = self.inner.lock();
+        (st.running, st.queue.len(), st.cache.len())
+    }
+}
+
+fn find<'a>(records: &'a mut HashMap<PathBuf, Vec<Record>>, abs: &Path, page: &PageSel) -> Option<&'a mut Record> {
+    records.get_mut(abs)?.iter_mut().find(|r| r.page == *page)
+}
+
+/// The record of an embed, made when there is none (the one used longest ago goes first when the table is full and the record of an embed that is busy stays).
+fn record<'a>(records: &'a mut HashMap<PathBuf, Vec<Record>>, abs: &Path, page: &PageSel, most: usize) -> &'a mut Record {
+    if find(records, abs, page).is_none() {
+        if records.values().map(Vec::len).sum::<usize>() >= most {
+            forget_oldest(records);
+        }
+        records.entry(abs.to_path_buf()).or_default().push(Record { page: page.clone(), settled: None, shown: None, failed: None, busy: Busy::Idle, used: 0 });
+    }
+    find(records, abs, page).expect("the record was just made")
+}
+
+fn forget_oldest(records: &mut HashMap<PathBuf, Vec<Record>>) {
+    let oldest = records.iter().flat_map(|(path, list)| list.iter().filter(|r| r.busy == Busy::Idle).map(move |r| (r.used, path.clone(), r.page.clone()))).min_by_key(|(used, _, _)| *used);
+    if let Some((_, path, page)) = oldest {
+        if let Some(list) = records.get_mut(&path) {
+            list.retain(|r| r.page != page);
+            if list.is_empty() {
+                records.remove(&path);
+            }
+        }
+    }
+}
+
+/// Starts queued jobs while there is room.
+fn pump(inner: &Arc<Inner>, st: &mut State, ctx: &Context) {
+    while st.running < inner.limits.running {
+        let Some(pending) = st.queue.pop_front() else { return };
+        let Some(source) = inner.source() else {
+            if let Some(rec) = find(&mut st.records, &pending.abs, &pending.page) {
+                rec.busy = Busy::Idle;
+            }
+            continue;
+        };
+        if let Some(rec) = find(&mut st.records, &pending.abs, &pending.page) {
+            rec.busy = Busy::Running;
+        }
+        st.running += 1;
+        let cancel = st.cancel.clone();
+        let (for_work, for_done, ctx) = (Arc::clone(inner), Arc::clone(inner), ctx.clone());
+        let (job, finished) = (pending.clone(), pending);
+        crate::jobs::run(move || resolve(&for_work, source.as_ref(), &job, &|| cancel.is_cancelled()), move |done| finish(&for_done, &finished, done, &ctx));
+    }
+}
+
+/// The work of a job: read the file, digest it, and take the page from the cache or from the helper.
+fn resolve(inner: &Inner, source: &dyn PageSource, job: &Pending, cancelled: &dyn Fn() -> bool) -> Done {
+    let bytes = match crate::limits::read_capped(&job.abs, job.usable.max_bytes) {
+        Ok(bytes) => bytes,
+        Err(e) => return Done::Failed(tr_args("diagram-embed-read", &[("why", e.to_string().as_str())])),
+    };
+    if cancelled() {
+        return Done::Cancelled;
+    }
+    let key = PageKey { digest: crate::digest::sha256_hex(&bytes), addon: job.usable.addon.clone(), version: job.usable.version.clone(), page: job.page.clone() };
+    if let Some(hit) = inner.lock().cache.get(&key) {
+        return Done::Page(hit);
+    }
+    let ask = Ask { rel: job.rel.clone(), bytes: Arc::new(bytes), page: job.page.clone() };
+    match source.fetch(&ask, cancelled) {
+        _ if cancelled() => Done::Cancelled,
+        Ok(fetched) => {
+            let page = Arc::new(Embedded::new(fetched));
+            inner.lock().cache.insert(key, Arc::clone(&page));
+            Done::Page(page)
+        }
+        Err(why) => Done::Failed(why),
+    }
+}
+
+/// A job ended (also by a panic): its embed has the page or the sentence, and the next job starts.
+fn finish(inner: &Arc<Inner>, job: &Pending, done: Result<Done, String>, ctx: &Context) {
+    {
+        let mut st = inner.lock();
+        st.running = st.running.saturating_sub(1);
+        if let Some(rec) = find(&mut st.records, &job.abs, &job.page) {
+            rec.busy = Busy::Idle;
+            let settled = Settled { stamp: job.stamp, addon: job.usable.addon.clone(), version: job.usable.version.clone() };
+            match done {
+                Ok(Done::Page(page)) => {
+                    rec.shown = Some(page);
+                    rec.failed = None;
+                    rec.settled = Some(settled);
+                }
+                Ok(Done::Failed(why)) | Err(why) => {
+                    rec.shown = None;
+                    rec.failed = Some(why);
+                    rec.settled = Some(settled);
+                }
+                Ok(Done::Cancelled) => {}
+            }
+        }
+        pump(inner, &mut st, ctx);
+    }
+    ctx.request_repaint();
+}
+
+static GLOBAL: OnceLock<Service> = OnceLock::new();
+
+#[cfg(test)]
+thread_local! {
+    static TEST: std::cell::RefCell<Option<Service>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The service of this process: the one the window, the editor, the reading view and the exports share, so that they share the cache. A test that needs its own has [`use_service`].
+pub fn service() -> Service {
+    #[cfg(test)]
+    if let Some(own) = TEST.with(|t| t.borrow().clone()) {
+        return own;
+    }
+    GLOBAL.get_or_init(Service::standard).clone()
+}
+
+/// While the guard lives, [`service`] gives `own` on this thread (a test of an export or of the editor with its own source and its own cache).
+#[cfg(test)]
+pub struct UseService;
+
+#[cfg(test)]
+impl Drop for UseService {
+    fn drop(&mut self) {
+        TEST.with(|t| *t.borrow_mut() = None);
+    }
+}
+
+#[cfg(test)]
+pub fn use_service(own: Service) -> UseService {
+    TEST.with(|t| *t.borrow_mut() = Some(own));
+    UseService
+}

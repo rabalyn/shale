@@ -130,6 +130,11 @@ impl NoteEditor {
         let asked = dragged.or(l.embed_width());
         // the height of `|300x200` counts until a drag gives the width a new value (EDIT-165)
         let asked_h = l.embed_ask().height.filter(|_| dragged.is_none());
+        // a file that a usable format of an add-on claims (`![[x.drawio#Page|300]]`, also `a.x.svg`) is a diagram: the longest suffix decides (EXT-388)
+        if let Some((height, art, size)) = diagram_embed(ui.ctx(), cx, l, (&p, &abs), (asked, asked_h)) {
+            images.push((l.range.clone(), height, art, size));
+            return;
+        }
         if crate::media::is_image(&p) {
             if self.media.notice(ui.ctx(), &abs).is_some() && !outside {
                 let size = crate::embed_size::not_downloaded(max_w);
@@ -251,4 +256,23 @@ impl NoteEditor {
             images.push((w.range.clone(), size.y + 6.0, art, size));
         }
     }
+}
+
+/// The embed of a file an add-on's format claims (EXT-388): the page painted from its display list at the size the link asks for, a strip while it is on its way, a sentence when it cannot be
+/// shown. Nothing is read here: the service answers from memory and starts a job only for an embed the text box plans, which is one that is on the screen. None when no usable format claims the
+/// file (it is what it always was), and when an add-on claims it and cannot open it now only the reason is shown (EXT-365), for a file that has no other meaning.
+fn diagram_embed(ctx: &egui::Context, cx: &EmbedCx, l: &LinkSpan, (rel, abs): (&Path, &Path), (width, height): (Option<f32>, Option<f32>)) -> Option<(f32, Art, Vec2)> {
+    use crate::diagram_embed::{face, Face, Place};
+    let EmbedCx { vault, max_w, caption_h, .. } = *cx;
+    let stamp = vault.file(rel).and_then(|f| f.modified);
+    let place = Place { rel, abs, stamp, heading: l.heading.as_deref(), width, height, max_w, visible: true };
+    let strip = || crate::embed_size::not_downloaded(max_w);
+    let (art, size) = match face(ctx, &place)? {
+        Face::Page(held, size) => (Art::Diagram(held), size),
+        Face::Loading => (Art::Loading(file_name_of(abs), false), strip()),
+        Face::Notice(words) => (Art::Notice(words), strip()),
+        Face::Unavailable(_) if crate::media::media_kind(rel).is_some() => return None,
+        Face::Unavailable(words) => (Art::Notice(words), strip()),
+    };
+    Some((size.y + 6.0 + caption_h, art, size))
 }

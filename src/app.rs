@@ -2322,6 +2322,10 @@ impl ShaleApp {
         if let Some(rel) = v.resolve(target, from.as_deref()) {
             self.open(&rel, new_tab);
             if let Some(h) = heading.filter(|h| !h.trim().is_empty()) {
+                // a page of a diagram file an add-on opens (`[[x.drawio#Page]]`, EXT-388): its tab shows it
+                if self.diagram_goto(&rel, &h) {
+                    return;
+                }
                 // a line of a text file (`[[file.rs#L10]]`, LINK-026): its tab scrolls there; another part is ignored
                 if self.vault.as_ref().and_then(|v| v.file(&rel)).is_some_and(|f| f.kind == FileKind::Text) {
                     if let Some(r) = crate::text_view::range::LineRange::parse(&h) {

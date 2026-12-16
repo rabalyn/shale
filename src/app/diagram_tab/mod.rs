@@ -29,7 +29,7 @@ mod ui_tests;
 use super::{Action, ShaleApp, View};
 use crate::chat::Waker;
 use crate::extension::app::AddonsApp;
-use crate::extension::diagram::{Diagrams, Formats};
+use crate::extension::diagram::{DiagramPages, Diagrams, Formats};
 use crate::settings::addons::Action as SettingsAction;
 use crate::vault::FileKind;
 use eframe::egui::{Context, Ui};
@@ -51,21 +51,29 @@ struct Registry {
 #[derive(Default)]
 pub struct DiagramTabs {
     tabs: HashMap<PathBuf, DiagramTab>,
-    /// The sessions' service, made with the first diagram that is shown (it needs the window's context to wake it).
-    diagrams: Option<Diagrams>,
+    /// The sessions' service, made with the first frame of the window (it needs the window's context to wake it); the tabs, the embeds and the exports share it, so one helper per add-on.
+    diagrams: Option<Arc<Diagrams>>,
     registry: Option<Registry>,
+    /// The page source of the embeds and the exports (EXT-362), over the same service and registry; the one `diagram_embed::service()` holds.
+    pages: Option<Arc<DiagramPages>>,
+    /// The registry `pages` was last given.
+    given: Option<Arc<Formats>>,
     /// What the person has still to be told: a suffix that two add-ons claim stays with the first (EXT-341).
     notices: Vec<String>,
+    /// The page (by its name) a link asked for, for a tab that is not made yet (`[[x.drawio#Page]]`, EXT-388): the tab takes it with its first frame.
+    want_pages: HashMap<PathBuf, String>,
 }
 
 impl DiagramTabs {
     /// The registry of the formats, made again only when the installed add-ons, the switched-on list or the service changed (the manifests are read when an add-on is installed or
     /// removed, not per frame, EXT-155).
     fn formats(&mut self, addons: &AddonsApp, enabled: &[String]) -> Arc<Formats> {
-        let stamp: Stamp = (addons.installed_generation(), enabled.to_vec(), self.diagrams.is_some());
-        if let Some(r) = self.registry.as_ref().filter(|r| r.stamp == stamp) {
+        let (generation, service) = (addons.installed_generation(), self.diagrams.is_some());
+        // (compared in place: this runs every frame, and a list is not made to look at it)
+        if let Some(r) = self.registry.as_ref().filter(|r| r.stamp.0 == generation && r.stamp.1 == enabled && r.stamp.2 == service) {
             return Arc::clone(&r.formats);
         }
+        let stamp: Stamp = (generation, enabled.to_vec(), service);
         let disabled = self.diagrams.as_ref().map(|d| d.disabled().clone()).unwrap_or_default();
         let formats = Arc::new(addons.file_formats(enabled, &disabled));
         self.notices.extend(formats.refusals().iter().cloned());
@@ -78,14 +86,53 @@ impl DiagramTabs {
         std::mem::take(&mut self.notices)
     }
 
+    /// A link asks for the page named `name` of the diagram `rel` (EXT-388): a tab that is open shows it, another takes it with its first frame. The tab looks for the name when the diagram
+    /// is open; a name that is not there is said in words and the first page stays.
+    pub(crate) fn ask_page(&mut self, rel: &Path, name: &str) {
+        match self.tabs.get_mut(rel) {
+            Some(tab) => tab.want_page = Some(name.to_string()),
+            None => {
+                self.want_pages.insert(rel.to_path_buf(), name.to_string());
+            }
+        }
+    }
+
     /// The tabs of files at or below `rel` are gone (the file went to the trash): their sessions end.
     pub(crate) fn drop_below(&mut self, rel: &Path) {
         self.tabs.retain(|k, _| !k.starts_with(rel));
     }
 
-    /// Every tab is gone (the vault is left): every session ends.
+    /// Every tab is gone (the vault is left): every session ends, and so do the jobs of the embeds (EXT-390).
     pub(crate) fn clear(&mut self) {
         self.tabs.clear();
+        crate::diagram_embed::service().cancel_all();
+    }
+
+    /// The sessions' service, made when there is none.
+    fn ensure_diagrams(&mut self, data_root: &Path, ctx: &Context) {
+        if self.diagrams.is_none() {
+            let wake = ctx.clone();
+            let waker: Waker = Arc::new(move || wake.request_repaint());
+            self.diagrams = Some(Arc::new(Diagrams::system(data_root, waker)));
+        }
+    }
+
+    /// Gives the embeds and the exports their source of pages and the registry as it is now (EXT-362): the source is made once over the sessions' service, and told again only when the
+    /// registry was made again. A helper that turned out not to speak the feature makes the registry old.
+    fn give_pages(&mut self, formats: &Arc<Formats>) {
+        let Some(diagrams) = self.diagrams.as_ref() else { return };
+        let pages = self.pages.get_or_insert_with(|| {
+            let pages = Arc::new(DiagramPages::new(Arc::clone(diagrams), Arc::clone(formats)));
+            crate::diagram_embed::service().set_source(Some(pages.clone()));
+            pages
+        });
+        if self.given.as_ref().is_none_or(|g| !Arc::ptr_eq(g, formats)) {
+            pages.set_formats(Arc::clone(formats));
+            self.given = Some(Arc::clone(formats));
+        }
+        if pages.take_stale() {
+            self.registry = None;
+        }
     }
 
     /// A file or folder moved: the tab goes with its file and keeps its session, page, view and layers.
@@ -102,7 +149,7 @@ impl DiagramTabs {
     /// The service of a test: the sessions run over a test helper.
     #[cfg(test)]
     pub(crate) fn use_diagrams(&mut self, diagrams: Diagrams) {
-        self.diagrams = Some(diagrams);
+        self.diagrams = Some(Arc::new(diagrams));
         self.registry = None;
     }
 
@@ -114,6 +161,13 @@ impl DiagramTabs {
 }
 
 impl ShaleApp {
+    /// Each frame: the embeds and the exports are given their source of pages and the registry of the formats (EXT-362). Cheap when nothing changed: the registry is looked at in place.
+    pub(crate) fn diagram_embed_tick(&mut self, ctx: &Context) {
+        self.diagram_tabs.ensure_diagrams(self.addons_app.data_root(), ctx);
+        let formats = self.diagram_formats();
+        self.diagram_tabs.give_pages(&formats);
+    }
+
     /// The registry of the file formats of the installed add-ons.
     fn diagram_formats(&mut self) -> Arc<Formats> {
         let formats = self.diagram_tabs.formats(&self.addons_app, &self.cfg.enabled_addons);
@@ -131,6 +185,17 @@ impl ShaleApp {
         formats.format_for(rel).is_some() || (kind == FileKind::Other && crate::media::media_kind(rel).is_none() && formats.unavailable_for(rel).is_some())
     }
 
+    /// A link `[[x.drawio#Page name]]` to `rel`, which is already open or opening: when a usable format or an add-on claims the file, its tab is asked for the page and this says so (the
+    /// caller then has nothing more to do); any other file is not a diagram and keeps the rules of its kind.
+    pub(crate) fn diagram_goto(&mut self, rel: &Path, page: &str) -> bool {
+        let kind = self.vault.as_ref().and_then(|v| v.file(rel)).map(|f| f.kind);
+        let diagram = matches!(kind, Some(FileKind::Text | FileKind::Other)) && kind.is_some_and(|k| self.diagram_claims(rel, k));
+        if diagram {
+            self.diagram_tabs.ask_page(rel, page.trim());
+        }
+        diagram
+    }
+
     /// A diagram tab that comes back (a restored tab, a reopened closed tab, a tab opened in a split): it is a diagram tab again whatever the registry says (it then shows the
     /// diagram, the note of EXT-365 or that no add-on opens the file) and **never** starts the system's program, which `open` does for a file nobody claims (EXT-378).
     pub(crate) fn reopen_diagram(&mut self, rel: &Path, new_tab: bool) {
@@ -144,17 +209,16 @@ impl ShaleApp {
         let abs = vault.abs(&rel);
         let indexed = vault.file(&rel).and_then(|f| f.modified);
         let ctx = ui.ctx().clone();
-        if self.diagram_tabs.diagrams.is_none() {
-            let wake = ctx.clone();
-            let waker: Waker = Arc::new(move || wake.request_repaint());
-            self.diagram_tabs.diagrams = Some(Diagrams::system(self.addons_app.data_root(), waker));
-        }
+        self.diagram_tabs.ensure_diagrams(self.addons_app.data_root(), &ctx);
         let formats = self.diagram_formats();
         // (only the focused pane reads the keys: with two panes side by side, plus and Page down change one diagram)
         let keys_ok = self.modal.is_none() && self.panes.drawn() == self.panes.focused && ctx.memory(|m| m.focused().is_none());
         let tabs = &mut self.diagram_tabs;
         let Some(diagrams) = tabs.diagrams.as_ref() else { return };
         let tab = tabs.tabs.entry(rel.clone()).or_insert_with(|| DiagramTab::new(rel.clone(), indexed));
+        if let Some(name) = tabs.want_pages.remove(&rel) {
+            tab.want_page = Some(name);
+        }
         let env = Env { formats: &formats, diagrams, abs: &abs, indexed, ctx: &ctx };
         let stale = tab.tick(&env);
         let outs = tab.ui(ui, &env, keys_ok);

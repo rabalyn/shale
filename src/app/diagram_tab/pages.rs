@@ -173,6 +173,19 @@ impl DiagramTab {
         }
     }
 
+    /// The page a link named (`[[x.drawio#Page name]]`, EXT-388) is shown once the diagram is open: the first page of that name; a name that is not there is said and the page stays.
+    pub(super) fn apply_wanted_page(&mut self) {
+        if !matches!(self.stage, super::tab::Stage::Open) {
+            return;
+        }
+        let (Some(opened), Some(name)) = (&self.opened, self.want_page.take()) else { return };
+        let found = opened.pages.iter().find(|p| p.name == name).map(|p| p.id.clone());
+        match found {
+            Some(id) => self.goto(&id),
+            None => self.notes.page_error = Some(tr_args("diagram-embed-no-page", &[("name", name.as_str())])),
+        }
+    }
+
     /// The next page (`1`) or the one before (`-1`), from the page shown or asked for.
     pub(super) fn step_page(&mut self, delta: isize) {
         let Some(opened) = &self.opened else { return };

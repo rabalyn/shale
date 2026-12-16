@@ -32,6 +32,8 @@ impl ShaleApp {
     /// taken in (EXT-105).
     pub(crate) fn addons_tick(&mut self, ctx: &Context) {
         self.sinks_tick(ctx);
+        // the embeds and the exports get their source of diagram pages and the registry of the formats (EXT-362)
+        self.diagram_embed_tick(ctx);
         for notice in self.addons_app.tick(&self.cfg.enabled_addons) {
             self.toast(notice);
         }

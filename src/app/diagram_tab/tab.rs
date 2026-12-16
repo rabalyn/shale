@@ -149,6 +149,8 @@ pub(super) struct DiagramTab {
     pub notes: Notes,
     /// The page that was shown before the diagram was started again (an add-on that was updated).
     pub resume: Option<String>,
+    /// The name of a page a link asked for (`[[x.drawio#Page]]`, EXT-388): shown when the diagram is open.
+    pub want_page: Option<String>,
 }
 
 impl DiagramTab {
@@ -170,6 +172,7 @@ impl DiagramTab {
             watch: Watch { seen: indexed, ..Watch::default() },
             notes: Notes::default(),
             resume: None,
+            want_page: None,
         }
     }
 
@@ -177,6 +180,7 @@ impl DiagramTab {
     pub(super) fn tick(&mut self, env: &Env) -> bool {
         self.check_format(env);
         let stale = self.poll_stage(env);
+        self.apply_wanted_page();
         self.poll_page();
         self.poll_pictures(env.ctx);
         self.poll_watch(env);
