@@ -61,4 +61,16 @@ mod tests {
         // no ancestor: both added the note
         assert_eq!(resolved("x.md", None, &marked(&base), base.as_bytes()), Some(marked(&base)));
     }
+
+    // spec: OWN-025, DATA-008, #1487
+    #[test]
+    fn data_008_a_merge_that_would_write_a_nul_is_not_settled_and_the_sync_writes_the_copy() {
+        let base = doc(&["a", "b", "c", "d"]);
+        let ours = base.replace("p0 a", "p0 a\0");
+        let theirs = base.replace("p3 d", "p3 d, mine");
+        // the break: in `vault::encode_note` take out `check_note_text(text)?`: the merged bytes hold a NUL and are written as the note
+        assert_eq!(resolved("x.md", Some(base.as_bytes()), ours.as_bytes(), theirs.as_bytes()), None);
+        // the same merge without the NUL is settled, so the answer above is the NUL's
+        assert!(resolved("x.md", Some(base.as_bytes()), base.replace("p0 a", "p0 a2").as_bytes(), theirs.as_bytes()).is_some());
+    }
 }

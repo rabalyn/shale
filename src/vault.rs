@@ -388,11 +388,42 @@ impl NoteForm {
     }
 }
 
-/// The text of the bytes of a note (DATA-008, EDIT-315, ADR-0079): UTF-8 as it is, with one leading byte order mark taken off (the form says it was
+/// The reason a note is refused when its bytes are UTF-16 (with NUL bytes, with or without a mark), `None` otherwise: the one place that asks this
+/// question for a note (the scan, the imports, #1487).
+pub(crate) fn utf16_reason(bytes: &[u8]) -> Option<&'static str> {
+    if !bytes.contains(&0) {
+        return None;
+    }
+    matches!(Charset::detect(bytes), Some(Charset::Utf16Le | Charset::Utf16Be)).then_some("it is UTF-16, which Shale does not read as a note")
+}
+
+/// The words for a person why `bytes` hold a NUL byte, and where; `None` when they hold none. One search over the bytes with no copy (`contains(&0)`
+/// on bytes is `memchr` in the standard library), so a note without a NUL pays nothing noticeable; the line is counted, and the set looked at, only
+/// for a note that is refused (#1487).
+fn nul_reason(bytes: &[u8]) -> Option<String> {
+    // one search with no copy; only a note that is refused is looked at further
+    if !bytes.contains(&0) {
+        return None;
+    }
+    let at = bytes.iter().position(|b| *b == 0)?;
+    // UTF-16 with ASCII text is valid UTF-8 with a NUL after every letter: the person is told what the file is, not a place in it
+    if let Some(why) = utf16_reason(bytes) {
+        return Some(why.to_string());
+    }
+    let line = bytes[..at].iter().filter(|b| **b == b'\n').count() + 1;
+    Some(format!("it has a NUL character in line {line}"))
+}
+
+/// The text of the bytes of a note (DATA-008, EDIT-315, ADR-0079, #1487): UTF-8 as it is, with one leading byte order mark taken off (the form says it was
 /// there, [`NoteForm::Utf8Mark`]); bytes that are not UTF-8 as the single-byte set that fits them (`Charset::detect_single`), which is then the
-/// note's encoding. Not read, as before: NUL bytes, UTF-16, UTF-32, a file over 2 MiB, and control or invisible characters in what the set makes of them.
+/// note's encoding. Not read: a NUL byte anywhere (UTF-16 without a mark is valid UTF-8 with NUL bytes, so this is checked before the UTF-8 early
+/// return and the reason says where the NUL is, or that the file is UTF-16), UTF-16 and UTF-32 with a mark, a file over 2 MiB that is not UTF-8, and
+/// control or invisible characters in what the set makes of the bytes. The check for a NUL is one pass over the bytes without a copy.
 pub fn decode_note(bytes: Vec<u8>) -> Result<(String, Option<NoteForm>), String> {
-    use crate::text_view::file::{is_inert_char, MAX_BYTES, SNIFF_BYTES};
+    use crate::text_view::file::{is_inert_char, MAX_BYTES};
+    if let Some(why) = nul_reason(&bytes) {
+        return Err(why);
+    }
     // UTF-8 costs nothing more than the check: the bytes become the text, with no copy and no detection (a mark moves the text by three bytes, once)
     let bytes = match String::from_utf8(bytes) {
         Ok(mut text) => {
@@ -402,7 +433,7 @@ pub fn decode_note(bytes: Vec<u8>) -> Result<(String, Option<NoteForm>), String>
         Err(e) => e.into_bytes(),
     };
     let bytes = &bytes[..];
-    let binary = bytes.len() > MAX_BYTES || bytes[..bytes.len().min(SNIFF_BYTES)].contains(&0) || bytes.starts_with(&[0xff, 0xfe]) || bytes.starts_with(&[0xfe, 0xff]);
+    let binary = bytes.len() > MAX_BYTES || bytes.starts_with(&[0xff, 0xfe]) || bytes.starts_with(&[0xfe, 0xff]);
     if binary {
         return Err("not valid UTF-8 text".to_string());
     }
@@ -418,6 +449,35 @@ pub fn decode_note(bytes: Vec<u8>) -> Result<(String, Option<NoteForm>), String>
     Ok((text, Some(NoteForm::Single(set))))
 }
 
+/// The line (from 1) of the first NUL character in `text`, `None` when it has none; for text that is about to be written as a note.
+fn nul_line(text: &str) -> Option<usize> {
+    if !text.as_bytes().contains(&0) {
+        return None;
+    }
+    let at = text.as_bytes().iter().position(|b| *b == 0)?;
+    Some(text.as_bytes()[..at].iter().filter(|b| **b == b'\n').count() + 1)
+}
+
+/// The refusal to write `text` as the text of a note when it holds a NUL character (#1487): the error names the line. Shale never writes a file
+/// that its own reader ([`decode_note`]) would not read as a note; entry points replace a NUL by U+FFFD ([`replace_nul`]) so that this stays a
+/// backstop. Recovery copies, the trash and the sides of a merge are bytes that are copied, not texts, and never pass here.
+pub fn check_note_text(text: &str) -> io::Result<()> {
+    match nul_line(text) {
+        Some(line) => Err(io::Error::new(io::ErrorKind::InvalidData, format!("it has a NUL character in line {line}, which Shale does not write into a note"))),
+        None => Ok(()),
+    }
+}
+
+/// `text` with every U+0000 replaced by U+FFFD (CommonMark 2.3: it is shown, nothing is lost); the text itself, not copied, when it has none. The one
+/// helper of every entry point that makes the text of a note from outside (paste, import, mail, add-on text, #1487).
+pub fn replace_nul(text: &str) -> std::borrow::Cow<'_, str> {
+    if text.as_bytes().contains(&0) {
+        std::borrow::Cow::Owned(text.replace('\0', "\u{fffd}"))
+    } else {
+        std::borrow::Cow::Borrowed(text)
+    }
+}
+
 /// The text of a version or file of the vault in the way its kind is read (the history, EDIT-315): a note as [`decode_note`], a text file as the
 /// text tab reads it (its encoding, line ends and mark taken off), anything else as UTF-8. The reason when it cannot be read.
 pub fn decode_file_text(path: &Path, bytes: Vec<u8>) -> Result<String, String> {
@@ -426,6 +486,15 @@ pub fn decode_file_text(path: &Path, bytes: Vec<u8>) -> Result<String, String> {
         FileKind::Text => crate::text_view::edit::TextDoc::parse(&bytes, None).map(|doc| doc.text),
         _ => String::from_utf8(bytes).map_err(|_| "it is not text".to_string()),
     }
+}
+
+/// The reason a note file of the scan cannot be read, without the place of the file (the screen names the note); the text and form when it can.
+pub(crate) fn scan_note_file(abs: &Path) -> Result<(String, Option<NoteForm>), String> {
+    let bytes = fsutil::read(abs).map_err(|e| {
+        let said = e.to_string();
+        said.strip_prefix(&format!("{}: ", abs.display())).map(str::to_string).unwrap_or(said)
+    })?;
+    decode_note(bytes)
 }
 
 /// A note file as text, and its form when it is not plain UTF-8 (see [`decode_note`]); the error says which file.
@@ -453,11 +522,33 @@ pub fn read_note_bytes(abs: &Path) -> io::Result<NoteRead> {
 /// The text of the bytes `b` of a file on disk that a save looks at, `None` when they are no text: a single-byte set decoded (`single`); UTF-8 as it
 /// is, and for a note (`is_note`) without the byte order mark, which is no part of its text (#1479).
 fn disk_note_text(b: &[u8], single: Option<Charset>, is_note: bool) -> Option<std::borrow::Cow<'_, str>> {
+    // the same answer as [`decode_note`]: a note with a NUL is no text (UTF-16 without a mark is valid UTF-8 with NULs), so a save over it is a conflict
+    // and the file is never touched (#1487)
+    if is_note && b.contains(&0) {
+        return None;
+    }
     if let Some(set) = single {
         return Some(std::borrow::Cow::Owned(set.decode_single(b)));
     }
     let (_, text) = if is_note { split_mark(b)? } else { (false, std::str::from_utf8(b).ok()?) };
     Some(std::borrow::Cow::Borrowed(text))
+}
+
+/// Why the other program's version `bytes` of `rel` is not text, for a conflict: the reason of the reader, without a path ([`decode_note`] for a note).
+fn unreadable_reason(rel: &Path, bytes: &[u8]) -> String {
+    match kind_of(rel) {
+        FileKind::Note => decode_note(bytes.to_vec()).err().unwrap_or_else(|| "it is not readable text".to_string()),
+        _ => "it is not readable text".to_string(),
+    }
+}
+
+/// The bytes of what [`Vault::save_checked`] writes: a note as [`encode_note`] (checked for a NUL, #1487), any other file (a drawing) as its text is.
+fn encode_saved(is_note: bool, text: &str, form: Option<NoteForm>) -> io::Result<std::borrow::Cow<'_, [u8]>> {
+    if is_note {
+        encode_note(text, form)
+    } else {
+        Ok(std::borrow::Cow::Borrowed(text.as_bytes()))
+    }
 }
 
 /// The form a save gives the file of a note (#1479): a single-byte set stays what the index says; otherwise **the mark on the disk at this moment
@@ -473,6 +564,8 @@ fn write_form(indexed: Option<NoteForm>, disk: Option<&[u8]>) -> Option<NoteForm
 /// The bytes of the note text `text` in the note's form: a character that the encoding cannot hold fails the write, naming it and its line,
 /// so a file is never written with two encodings (EDIT-315); the mark of [`NoteForm::Utf8Mark`] is written in front of the text.
 pub fn encode_note(text: &str, form: Option<NoteForm>) -> io::Result<std::borrow::Cow<'_, [u8]>> {
+    // never a note that Shale itself would not read again (#1487)
+    check_note_text(text)?;
     let set = match form {
         // UTF-8: the text's own bytes, no encode pass and no buffer
         None => return Ok(std::borrow::Cow::Borrowed(text.as_bytes())),
@@ -807,13 +900,15 @@ pub fn name_key(s: &str) -> String {
 /// note and does not take over its `created:` and `modified:`; it gets its own when it is made, from the source where the text knows
 /// them (the `date:` of a mail, the `updated:` of a ticket, the name prefix), else the time it is made. A blank text, a drawing and any
 /// file that is not a Markdown note are made as they are.
-fn new_note_text(rel: &Path, content: &str) -> String {
+fn new_note_text(rel: &Path, content: &str) -> io::Result<String> {
     if kind_of(rel) != FileKind::Note {
-        return content.to_string();
+        return Ok(content.to_string());
     }
+    // a new note that holds a NUL is never written, whoever makes it (#1487)
+    check_note_text(content)?;
     // a new note never starts with a byte order mark: the front matter of its dates would go above it (#1479)
     let content = crate::note_props::unstamped(without_mark(content));
-    crate::note_props::stamp(rel, &content, None, crate::time::now()).unwrap_or(content)
+    Ok(crate::note_props::stamp(rel, &content, None, crate::time::now()).unwrap_or(content))
 }
 
 #[cfg(test)]
@@ -1357,7 +1452,7 @@ impl ScanInput {
                     if known.is_some() && known == stamp {
                         continue;
                     }
-                    let text = read_note_file(&abs).map_err(|e| e.to_string());
+                    let text = scan_note_file(&abs);
                     notes.insert(f.rel.clone(), ReadNote { known, stamp, text });
                 }
                 _ => {}
@@ -2494,7 +2589,7 @@ impl Vault {
         if let Some(p) = abs.parent() {
             fs::create_dir_all(p)?;
         }
-        let content = new_note_text(rel, content);
+        let content = new_note_text(rel, content)?;
         fsutil::create_new(&abs, content.as_bytes())?;
         self.rescan();
         Ok(rel.to_path_buf())
@@ -2507,7 +2602,7 @@ impl Vault {
         if let Some(p) = abs.parent() {
             fs::create_dir_all(p)?;
         }
-        let content = new_note_text(rel, content);
+        let content = new_note_text(rel, content)?;
         fsutil::create_new_private(&abs, content.as_bytes())?;
         self.rescan();
         Ok(rel.to_path_buf())
@@ -2538,14 +2633,15 @@ impl Vault {
         let single = self.note_charset(rel);
         let disk_text = disk.as_deref().and_then(|b| disk_note_text(b, single, is_note));
         let form = if is_note { write_form(self.notes.get(rel).and_then(|n| n.form), disk.as_deref()) } else { None };
-        let mine = || encode_note(text, form);
+        // a file that is no note is written as it is: only the text of a note is checked for a NUL (#1487)
+        let mine = || encode_saved(is_note, text, form);
         if let Some(conflict) = self.check_conflict(rel, (disk.as_deref(), disk_text.as_deref()), text, &mine, base)? {
             return Ok(conflict);
         }
         // a note gets `created:` once and `modified:` when its body changed (VAULT-045, VAULT-046)
         let stamped = (kind_of(rel) == FileKind::Note && (disk.is_none() || disk_text.is_some())).then(|| crate::note_props::stamp(rel, text, disk_text.as_deref(), crate::time::now())).flatten();
         let text = stamped.as_deref().unwrap_or(text);
-        let bytes = encode_note(text, form)?;
+        let bytes = encode_saved(is_note, text, form)?;
         let decode = |b: &[u8]| disk_note_text(b, single, is_note).map(std::borrow::Cow::into_owned);
         if let Some(conflict) = self.write_checked(rel, &abs, disk.as_deref(), &bytes, &decode)? {
             return Ok(conflict);
@@ -2672,7 +2768,7 @@ impl Vault {
             return Ok(None);
         }
         let copy = write_conflict_copy(&self.root, rel, &mine()?)?;
-        let theirs = disk_text.map(str::to_string).ok_or_else(|| "it is not readable text".to_string());
+        let theirs = disk_text.map(str::to_string).ok_or_else(|| unreadable_reason(rel, on_disk));
         self.rescan();
         Ok(Some(Saved::Conflict { copy, theirs }))
     }
@@ -2696,7 +2792,7 @@ impl Vault {
                 let copy = write_conflict_copy(&self.root, rel, bytes).map_err(|e| said_hidden(&hidden, e))?;
                 settle_replaced(&self.root, rel, abs, replaced, bytes)?;
                 let theirs = match Self::read_disk(abs)? {
-                    Some(b) => decode(&b).ok_or_else(|| "it is not readable text".to_string()),
+                    Some(b) => decode(&b).ok_or_else(|| unreadable_reason(rel, &b)),
                     None => Err("it was deleted".to_string()),
                 };
                 self.rescan();
@@ -3609,6 +3705,9 @@ pub(crate) mod race_tests;
 
 #[cfg(test)]
 mod bom_tests;
+
+#[cfg(test)]
+mod unreadable_tests;
 
 #[cfg(test)]
 mod tests {
