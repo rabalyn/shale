@@ -117,6 +117,7 @@ pub fn sync_room(io: &mut dyn NoteIo, room: &Room, events: &[EventItem]) -> Resu
     let cx = render::Cx { link_of: &link };
     let media = crate::media::MediaFolder::load(&io.vault().root);
     let mut written = vec![];
+    let mut not_clean: Vec<String> = vec![];
     for p in &plans {
         let nav = nav_of(&p.day);
         if !p.exists {
@@ -130,7 +131,13 @@ pub fn sync_room(io: &mut dyn NoteIo, room: &Room, events: &[EventItem]) -> Resu
         }
         // a deletion has one way in: the message goes through the steps of `follow::redact_block`, in a write of its own and first, so that no copy of the note made for
         // another message holds the deleted text (OWN-016)
-        super::follow::delete_first(io, &p.rel, &p.mine).map_err(|e| format!("Could not change {}: {e}", crate::vault::rel_to_string(&p.rel)))?;
+        // a note that a deletion could not be made in is **not written in this pass**: "Message deleted" would be written over a block that was never cleaned, and nothing would try
+        // again; the other days go on, and the failure is told at the end (it is in the report and the list of the open deletions, which try again, CHAT-578)
+        let standing = super::follow::delete_first(io, &p.rel, &p.mine).map_err(|e| format!("Could not change {}: {e}", crate::vault::rel_to_string(&p.rel)))?;
+        if standing == super::follow::Standing::NotClean {
+            not_clean.push(crate::vault::rel_to_string(&p.rel));
+            continue;
+        }
         let (added, changed) = (Cell::new(0), Cell::new(0));
         let did = owned::edit(io, &p.rel, &|text| {
             let doc = transcript::parse(text);
@@ -174,7 +181,12 @@ pub fn sync_room(io: &mut dyn NoteIo, room: &Room, events: &[EventItem]) -> Resu
         let nav = nav_of(day);
         io.edit(rel, &|text| notes::set_nav(text, nav.clone())).map_err(|e| format!("Could not change {}: {e}", crate::vault::rel_to_string(rel)))?;
     }
-    Ok(written)
+    if not_clean.is_empty() {
+        Ok(written)
+    } else {
+        // (the caller marks nothing as written for this room: the notes of the other days are written, this one is tried again with the next news of the room and by the list of the open deletions)
+        Err(format!("{} was not written: a deleted message could not be taken out of it yet (see Settings → Matrix → Deleted messages)", not_clean.join(", ")))
+    }
 }
 
 #[cfg(test)]

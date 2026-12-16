@@ -70,6 +70,8 @@ pub struct Prompt {
 /// The archive's part of the chat state.
 #[derive(Default)]
 pub struct ArchiveState {
+    /// The vault and the time the list of the open deletions was last tried again (CHAT-578): at the start of a vault and then hourly.
+    pub open_retry: Option<(std::path::PathBuf, std::time::Instant)>,
     pub selection: HashMap<ChatRef, Select>,
     pub prompt: Option<Prompt>,
     pub pending: Vec<Pending>,

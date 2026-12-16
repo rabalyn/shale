@@ -456,12 +456,35 @@ impl ShaleApp {
                 }
             }
         }
+        self.archive_open_deletions(ctx);
         if let Some(vault) = self.vault.as_mut() {
             let io = AppIo { vault, notes: &mut self.notes, undo: &mut self.undo };
             self.chat.pump_archive_follow(&io);
         }
         if self.chat.archive.follow.busy() {
             ctx.request_repaint_after(AUTO_EVERY);
+        }
+    }
+
+    /// The deletions whose note could not be changed are tried again (CHAT-578): when a vault is opened and then at most hourly, at a quiet moment (the tree lock is free), by the
+    /// same steps as the deletion itself. A note that still cannot be changed keeps its entry, with no new line in the report and no new message.
+    fn archive_open_deletions(&mut self, ctx: &eframe::egui::Context) {
+        const EVERY: Duration = Duration::from_secs(3600);
+        let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) else { return };
+        if self.chat.archive.open_retry.as_ref().is_some_and(|(r, at)| *r == root && at.elapsed() < EVERY) {
+            return;
+        }
+        let kept = crate::git::purge::existing_store(&root).and_then(|dir| crate::chat::archive::open::count(&dir));
+        if kept == Some(0) || (kept.is_none() && crate::git::purge::existing_store(&root).is_none()) {
+            self.chat.archive.open_retry = Some((root, Instant::now()));
+            return;
+        }
+        let Some(_tree) = self.archive_tree(ctx) else { return };
+        self.chat.archive.open_retry = Some((root, Instant::now()));
+        let Some(vault) = self.vault.as_mut() else { return };
+        let mut io = AppIo { vault, notes: &mut self.notes, undo: &mut self.undo };
+        if let Err(e) = crate::chat::archive::open::retry(&mut io) {
+            self.toast(format!("Could not try the deleted messages that wait for a note again: {e}"));
         }
     }
 

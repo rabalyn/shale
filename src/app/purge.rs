@@ -230,6 +230,11 @@ impl ShaleApp {
         let queue = purge::pending_checked(&dir);
         if let Err(e) = &queue {
             self.sync.purge.status = Some(format!("{e}: the purges it names may still be due"));
+        } else if !self.sync.purge.damaged_told && !crate::chat::archive::open::damaged(&dir).is_empty() {
+            self.sync.purge.damaged_told = true;
+            let msg = "The list of deleted messages that wait for a note was damaged and was set aside (open-deletions.json.broken-N next to the queue of the purge): some may no longer be tried again, and the history is not known to be clean of them".to_string();
+            self.sync.purge.status = Some(msg.clone());
+            self.toast(msg);
         } else if !self.sync.purge.damaged_told && !purge::damaged(&dir).is_empty() {
             self.sync.purge.damaged_told = true;
             let at = purge::damaged(&dir).first().map(|p| p.display().to_string()).unwrap_or_default();
@@ -408,10 +413,17 @@ impl ShaleApp {
     /// said to be clean of them (OWN-016).
     fn waiting_for_answer(&self) -> Option<String> {
         let dir = self.vault.as_ref().and_then(|v| purge::existing_store(&v.root))?;
-        match crate::chat::archive::questions::waiting_count(&dir) {
-            None => Some("The record of the questions about deleted messages cannot be read: messages may wait for your answer, and the history is not known to be clean".into()),
+        let asked = match crate::chat::archive::questions::waiting_count(&dir) {
+            None => Some("The record of the questions about deleted messages cannot be read: messages may wait for your answer, and the history is not known to be clean".to_string()),
             Some(n) => (n > 0).then(|| format!("{n} deleted message(s) wait for your answer about your text below them: the history is not clean of it yet")),
-        }
+        };
+        // deletions whose note could not be changed yet are not clean either, and nothing says so otherwise (CHAT-578)
+        let open = match crate::chat::archive::open::count(&dir) {
+            None => Some("The list of the deleted messages that wait for a note cannot be read: the history is not known to be clean".to_string()),
+            Some(n) => (n > 0).then(|| format!("{n} deleted message(s) wait for a note that could not be changed yet: the history is not clean of them (Shale tries again when it starts, and hourly)")),
+        };
+        let words: Vec<String> = asked.into_iter().chain(open).collect();
+        (!words.is_empty()).then(|| words.join(". "))
     }
 
     /// The question before each rewrite of the synced history (CHAT-448): what is rewritten, where it is pushed, what
@@ -863,7 +875,8 @@ mod tests {
             crate::chat::archive::purge::after_deletion(&mut io, Path::new(NOTE), EVENT, "The password is hunter2").unwrap();
         }
         let dir = purge::store_dir(&root).unwrap();
-        let entry = Remain { note: "Wide.md".into(), versions: 1, reason: purge::Reason::Undecodable };
+        let entry = Remain { note: "Wide.md".into(), versions: 1, reason: purge::Reason::FileUndecodable };
+        assert_eq!(crate::chat::archive::open::read(&dir).unwrap().len(), 1, "the note waits to be tried again");
         assert_eq!(purge::read_report(&dir).unwrap().remains, vec![entry.clone()], "the same note and reason once");
         assert_eq!(purge::pending(&dir).len(), 1, "the deletion is queued");
         // the run of the queue: the history is purged, the entry stays, and the status does not say that it is clean
@@ -873,7 +886,7 @@ mod tests {
         wait(&mut app, &ctx);
         assert_eq!(purge::read_report(&dir).unwrap().remains, vec![entry.clone()], "a run of the queue does not drop it");
         let status = app.sync.purge.status.clone().unwrap_or_default();
-        assert!(status.contains("still open"), "{status}");
+        assert!(status.contains("still open") && status.contains("wait for a note"), "{status}");
         // a restart reads it again; nothing of the text, the id or the event is in the file, the status or a toast
         app.sync.purge = PurgeState::default();
         app.purge_tick(&ctx);

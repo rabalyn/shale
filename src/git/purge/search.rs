@@ -83,29 +83,31 @@ pub(super) fn contains(hay: &[u8], needle: &[u8]) -> bool {
     false
 }
 
-/// The ASCII letters of a UTF-16 text that starts with a byte order mark, one byte for each unit (a unit that is no ASCII letter becomes `?`): what `mentions` looks through, so
-/// that a block id in a UTF-16 note is found. None for any other bytes.
-fn utf16_ascii(raw: &[u8]) -> Option<Vec<u8>> {
-    let le = if raw.starts_with(&[0xff, 0xfe]) {
-        true
-    } else if raw.starts_with(&[0xfe, 0xff]) {
-        false
-    } else {
-        return None;
-    };
-    Some(
-        raw[2..]
-            .chunks_exact(2)
-            .map(|u| {
-                let (lo, hi) = if le { (u[0], u[1]) } else { (u[1], u[0]) };
-                if hi == 0 && lo < 0x80 {
-                    lo
-                } else {
-                    b'?'
-                }
-            })
-            .collect(),
-    )
+/// The ASCII letters of `raw` read as UTF-16, one byte for each unit (a unit that is no ASCII letter becomes `?`), in both byte orders and at both offsets (a file with a mark, one
+/// without, and one that is cut at the front): what `mentions` looks through, so that a block id in a UTF-16 note is found. Only for bytes that hold a NUL byte (a text has none); none
+/// otherwise.
+fn utf16_views(raw: &[u8]) -> Vec<Vec<u8>> {
+    if !raw.contains(&0) {
+        return vec![];
+    }
+    let mut views = vec![];
+    for offset in [0, 1] {
+        for le in [true, false] {
+            let view = raw[offset..]
+                .chunks_exact(2)
+                .map(|u| {
+                    let (lo, hi) = if le { (u[0], u[1]) } else { (u[1], u[0]) };
+                    if hi == 0 && lo < 0x80 {
+                        lo
+                    } else {
+                        b'?'
+                    }
+                })
+                .collect();
+            views.push(view);
+        }
+    }
+    views
 }
 
 fn push_identity(into: &mut Vec<Identity>, i: Identity) {
@@ -240,9 +242,9 @@ impl Run<'_> {
     }
 
     fn mentions(&self, raw: &[u8]) -> Vec<Hit> {
-        // a UTF-16 text with a byte order mark is looked through as its ASCII letters too, so a block id in it is found and the version is counted (CHAT-571, CHAT-578)
-        let wide = utf16_ascii(raw);
-        let views: Vec<&[u8]> = std::iter::once(raw).chain(wide.as_deref()).collect();
+        // a UTF-16 text (with a mark or without, in either byte order) is looked through as its ASCII letters too, so a block id in it is found and the version is counted (CHAT-571, CHAT-578)
+        let wide = utf16_views(raw);
+        let views: Vec<&[u8]> = std::iter::once(raw).chain(wide.iter().map(Vec::as_slice)).collect();
         // the block ids that the bytes hold are looked up once for the whole list of deletions (`m-` and the 16 characters after it), so the work does not grow with their number (CHAT-576)
         let mut found: BTreeMap<usize, Vec<String>> = BTreeMap::new();
         for view in &views {

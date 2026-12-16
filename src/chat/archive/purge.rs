@@ -31,18 +31,33 @@ pub fn block_of(io: &dyn NoteIo, rel: &Path, event_id: &str) -> Option<String> {
     transcript::parse(&text).msgs.into_iter().find(|m| m.anchor == id).map(|m| m.body).filter(|b| b != render::DELETED)
 }
 
+/// What a deletion could not clean (CHAT-578): the lines of the lasting report, and the notes of the vault (outside the trash) that are to be tried again.
+#[derive(Default)]
+pub(super) struct Left {
+    pub remains: Vec<Remain>,
+    pub open: Vec<PathBuf>,
+}
+
 /// Add the note, file or folder `path` to `left` with the reason (the same one twice is one entry).
-fn leave(left: &mut Vec<Remain>, path: &Path, reason: Reason) {
+fn leave(left: &mut Left, path: &Path, reason: Reason) {
     let note = if path.as_os_str().is_empty() { "(the vault folder)".to_string() } else { crate::vault::rel_to_string(path) };
-    merge_remains(left, &[Remain { note, versions: 1, reason }]);
+    merge_remains(&mut left.remains, &[Remain { note, versions: 1, reason }]);
+}
+
+/// [`leave`] for a note of the vault that is tried again (it is in the list of the open deletions).
+fn leave_open(left: &mut Left, path: &Path, reason: Reason) {
+    leave(left, path, reason);
+    if !left.open.iter().any(|p| p == path) {
+        left.open.push(path.to_path_buf());
+    }
 }
 
 /// Why a change of the note `rel` failed with `e`: it cannot be read as text, the cleaned text cannot be written in its encoding, or it could not be changed.
 fn why_left(root: &Path, rel: &Path, e: &io::Error) -> Reason {
     match crate::vault::read_note_bytes(&root.join(rel)) {
-        Err(re) if re.kind() == io::ErrorKind::InvalidData => Reason::Undecodable,
+        Err(re) if re.kind() == io::ErrorKind::InvalidData => Reason::FileUndecodable,
         Err(_) => Reason::NotRead,
-        Ok(_) if e.kind() == io::ErrorKind::InvalidData => Reason::Unencodable,
+        Ok(_) if e.kind() == io::ErrorKind::InvalidData => Reason::FileUnencodable,
         Ok(_) => Reason::NotChanged,
     }
 }
@@ -55,12 +70,32 @@ fn report(io: &dyn NoteIo, left: &[Remain]) -> io::Result<()> {
     io.purge_store().and_then(|dir| purge::write_report(&dir, left, &[], crate::time::now()))
 }
 
-/// The note `rel` of a deleted message could not be changed (`e`): it is named in the lasting report, and **nothing is queued for the history**: the note still holds the text, so a
-/// rewritten version would be made again by the next save and the purge would call it clean. An error only when the report itself cannot be kept.
-pub fn note_not_cleaned(io: &dyn NoteIo, rel: &Path, e: &io::Error) -> io::Result<()> {
-    let mut left = vec![];
+/// The note `rel` of the deleted message `event_id` could not be changed (`e`): it is named in the lasting report and put in the list of the open deletions, which is tried again (CHAT-578),
+/// and **nothing is queued for the history**: the note still holds the text, so a rewritten version would be made again by the next save and the purge would call it clean. An error only
+/// when the report or the list cannot be kept.
+pub fn note_not_cleaned(io: &dyn NoteIo, rel: &Path, event_id: &str, e: &io::Error) -> io::Result<()> {
+    let mut left = Left::default();
     leave(&mut left, rel, why_left(&io.vault().root, rel, e));
-    report(io, &left).map_err(|re| io::Error::other(format!("{}: {e}; it could not be put in the report of the purge either ({re})", crate::vault::rel_to_string(rel))))
+    report(io, &left.remains)
+        .and_then(|()| io.purge_store().and_then(|dir| super::open::add(&dir, rel, event_id, crate::time::now())))
+        .map_err(|re| io::Error::other(format!("{}: {e}; it could not be kept in the report of the purge either ({re})", crate::vault::rel_to_string(rel))))
+}
+
+/// Queue the deletion of `event_id` in `rel` for the history alone (nothing live is left to change in the note).
+pub fn queue_deletion(io: &dyn NoteIo, rel: &Path, event_id: &str) -> io::Result<()> {
+    io.purge_store().and_then(|dir| purge::queue(&dir, Redaction { note: names::key(rel), event_id: event_id.to_string(), also: vec![], files: vec![], blocks_of: None, blocks: vec![], answered: 0, block_ids: vec![] }))
+}
+
+/// The note outside the trash that holds the message `anchor` now, read like [`scrub_notes_holding`] reads them (the first in the order of the paths): where a note that was moved went.
+pub fn find_holder(io: &dyn NoteIo, anchor: &str) -> Option<PathBuf> {
+    let root = &io.vault().root;
+    let key = format!("^{anchor}");
+    let (mut notes, mut unlisted) = (vec![], vec![]);
+    holding::notes_below_checked(root, Path::new(""), &mut notes, &mut unlisted);
+    notes.into_iter().find(|n| match io.open_text(n) {
+        Some(t) => t.contains(&key),
+        None => matches!(seen_in(root, n, &key), Seen::Holds),
+    })
 }
 
 /// Remove what Shale kept of the text of a deleted message. A step that fails does not stop the others; **what could not be cleaned is named in the lasting report** (CHAT-578) and the
@@ -68,7 +103,7 @@ pub fn note_not_cleaned(io: &dyn NoteIo, rel: &Path, e: &io::Error) -> io::Resul
 pub fn after_deletion(io: &mut dyn NoteIo, rel: &Path, event_id: &str, old_body: &str) -> io::Result<()> {
     let root = io.vault().root.clone();
     let mut errors: Vec<String> = vec![];
-    let mut left: Vec<Remain> = vec![];
+    let mut left = Left::default();
     let mut files: Vec<String> = vec![];
     // only the file the archive saved for this message: its own line, never a link the sender's text holds (SEC-033)
     let media = crate::media::MediaFolder::load(&root);
@@ -97,8 +132,13 @@ pub fn after_deletion(io: &mut dyn NoteIo, rel: &Path, event_id: &str, old_body:
     if let Err(e) = queued {
         errors.push(format!("the deletion could not be queued for the history ({e})"));
     }
-    if let Err(e) = report(io, &left) {
-        errors.extend(left.iter().map(Remain::words));
+    // the notes of the vault that were left are tried again later (CHAT-578)
+    let opened = io.purge_store().and_then(|dir| left.open.iter().try_for_each(|n| super::open::add(&dir, n, event_id, crate::time::now())));
+    if let Err(e) = opened {
+        errors.push(format!("the notes that were left could not be put in the list of the open deletions ({e})"));
+    }
+    if let Err(e) = report(io, &left.remains) {
+        errors.extend(left.remains.iter().map(Remain::words));
         errors.push(format!("the report of what could not be cleaned could not be kept ({e})"));
     }
     if errors.is_empty() {
@@ -110,7 +150,7 @@ pub fn after_deletion(io: &mut dyn NoteIo, rel: &Path, event_id: &str, old_body:
 
 /// Every other note that holds the block id of the message (a reply on another day quotes it with a link, a note
 /// saved by hand has the message itself) loses the text the same way; the history is purged of them too.
-fn scrub_other_notes(io: &mut dyn NoteIo, root: &Path, rel: &Path, event_id: &str, also: &mut Vec<String>, left: &mut Vec<Remain>) {
+fn scrub_other_notes(io: &mut dyn NoteIo, root: &Path, rel: &Path, event_id: &str, also: &mut Vec<String>, left: &mut Left) {
     scrub_notes_holding(io, root, rel, &anchor(event_id), &|t| super::follow::redact_keeping(t, event_id), also, left);
 }
 
@@ -138,14 +178,14 @@ fn seen_in(root: &Path, rel: &Path, key: &str) -> Seen {
     match crate::vault::decode_note(bytes) {
         Ok((text, _)) if text.contains(key) => Seen::Holds,
         Ok(_) => Seen::Skip,
-        Err(_) => Seen::Left(Reason::Undecodable),
+        Err(_) => Seen::Left(Reason::FileUndecodable),
     }
 }
 
 /// Every note but `rel` that holds the block id `anchor` is changed by `f` (the text of a note, the new text or None); the notes it changed are added to `also`. A note that cannot
 /// be cleaned (it cannot be read or decoded and may hold the id, cannot be written in its encoding, was saved by another program again and again) is added to `left` and is not
 /// queued, a folder that cannot be listed too.
-pub(super) fn scrub_notes_holding(io: &mut dyn NoteIo, root: &Path, rel: &Path, anchor: &str, f: &dyn Fn(&str) -> Option<String>, also: &mut Vec<String>, left: &mut Vec<Remain>) {
+pub(super) fn scrub_notes_holding(io: &mut dyn NoteIo, root: &Path, rel: &Path, anchor: &str, f: &dyn Fn(&str) -> Option<String>, also: &mut Vec<String>, left: &mut Left) {
     let key = format!("^{anchor}");
     let (mut notes, mut unlisted) = (vec![], vec![]);
     holding::notes_below_checked(root, Path::new(""), &mut notes, &mut unlisted);
@@ -160,14 +200,14 @@ pub(super) fn scrub_notes_holding(io: &mut dyn NoteIo, root: &Path, rel: &Path, 
                 Seen::Skip => continue,
                 Seen::Holds => {}
                 Seen::Left(reason) => {
-                    leave(left, n, reason);
+                    leave_open(left, n, reason);
                     continue;
                 }
             },
         }
         match io.edit(n, f) {
             Ok(_) => also.push(names::key(n)),
-            Err(e) => leave(left, n, why_left(root, n, &e)),
+            Err(e) => leave_open(left, n, why_left(root, n, &e)),
         }
     }
 }
@@ -178,6 +218,9 @@ fn remove_file(p: &Path) -> io::Result<()> {
         _ => Ok(()),
     }
 }
+
+/// The largest drawing, base or text file that is read to see whether it names a file (a larger one is doubt).
+const LIMIT: usize = 64 << 20;
 
 /// What the search for a note that names a file found (SEC-033).
 enum Link {
@@ -196,8 +239,8 @@ enum Link {
 ///
 /// A note is read as text the way `vault::decode_note` reads it (a single-byte encoding too, CHAT-578), so a note in Latin-1 that names the file keeps it and one that does not no longer
 /// does. A drawing or a canvas (a board of cards on a canvas) counts when the vault's index of it resolves a link to the file, or its text holds the name. A base and
-/// a text file count when their text holds the name. **In doubt the file stays and is named** ([`Link::Doubt`]): a note that cannot be read as text or at all and whose bytes do not
-/// hold the name, a drawing that cannot be read, a folder that cannot be listed.
+/// a text file count when their text holds the name (a text file in a single-byte encoding is read, one that cannot be decoded names the file when its bytes hold the name). **In doubt the file stays and is named** ([`Link::Doubt`]): a note that cannot be read as text or at all and whose bytes do not
+/// hold the name, a drawing, base or text file that cannot be read or is above the limit, a folder that cannot be listed.
 fn linked_elsewhere(io: &dyn NoteIo, root: &Path, file: &Path) -> Link {
     let plain = crate::vault::rel_to_string(file);
     let encoded = plain.replace(' ', "%20");
@@ -247,10 +290,19 @@ fn linked_elsewhere(io: &dyn NoteIo, root: &Path, file: &Path) -> Link {
         if drawing && v.outgoing(f).iter().any(|(_, _, r)| r.as_deref() == Some(file)) {
             return Link::Named;
         }
-        match crate::fsutil::read_small_to_string(root.join(f), 64 << 20) {
+        match crate::fsutil::read_small_to_string(root.join(f), LIMIT) {
             Ok(t) if names(&t) => return Link::Named,
             Ok(_) => {}
-            Err(_) => doubt |= drawing,
+            // not UTF-8 (a text file in a single-byte encoding), or not readable, or above the limit: its bytes are looked at; what cannot be read or told is doubt (CHAT-578)
+            Err(_) => match crate::fsutil::read_small(root.join(f), LIMIT) {
+                None => doubt = true,
+                Some(bytes) => match crate::vault::decode_note(bytes.clone()) {
+                    Ok((t, _)) if names(&t) => return Link::Named,
+                    Ok(_) => {}
+                    Err(_) if raw_names(&bytes) => return Link::Named,
+                    Err(_) => doubt = true,
+                },
+            },
         }
     }
     if doubt {
@@ -285,7 +337,7 @@ fn others_below(dir: &Path, rel: &Path, out: &mut Vec<PathBuf>, unlisted: &mut V
 
 /// The copies of the note and of the files in `.trash/<day>/` (also those the trash numbered): the note loses the text
 /// where it is, the files go. Their paths are added to what the history is purged of.
-fn scrub_trash(root: &Path, rel: &Path, event_id: &str, files: &mut Vec<String>, also: &mut Vec<String>, left: &mut Vec<Remain>) -> io::Result<()> {
+fn scrub_trash(root: &Path, rel: &Path, event_id: &str, files: &mut Vec<String>, also: &mut Vec<String>, left: &mut Left) -> io::Result<()> {
     scrub_trash_with(root, rel, &anchor(event_id), &|t| super::follow::redact_text(t, event_id), files, also, left)
 }
 
@@ -310,12 +362,12 @@ fn clean_copy(root: &Path, rel: &Path, key: &str, f: &dyn Fn(&str) -> Option<Str
         };
         let (text, form) = match crate::vault::decode_note(bytes.clone()) {
             Ok(read) => read,
-            Err(_) if crate::vault::bytes_may_hold(&bytes, key) => return Ok(CopyState::Left(Reason::Undecodable)),
+            Err(_) if crate::vault::bytes_may_hold(&bytes, key) => return Ok(CopyState::Left(Reason::FileUndecodable)),
             Err(_) => return Ok(CopyState::Clean),
         };
         let Some(new) = f(&text) else { return Ok(CopyState::Clean) };
         // (the copy keeps its byte order mark or encoding, #1479; a text that its encoding cannot hold leaves it byte for byte)
-        let Ok(new_bytes) = crate::vault::encode_note(&new, form) else { return Ok(CopyState::Left(Reason::Unencodable)) };
+        let Ok(new_bytes) = crate::vault::encode_note(&new, form) else { return Ok(CopyState::Left(Reason::FileUnencodable)) };
         match crate::vault::replace_file_bytes(root, rel, &bytes, &new_bytes) {
             Ok(crate::vault::BytesWrite::Written) => return Ok(CopyState::Cleaned),
             Ok(crate::vault::BytesWrite::Changed { .. }) => {}
@@ -328,7 +380,7 @@ fn clean_copy(root: &Path, rel: &Path, key: &str, f: &dyn Fn(&str) -> Option<Str
 
 /// [`scrub_trash`] for any change `f` of the text of a note's copy; `anchor` is the block id of the message. What cannot be cleaned or looked through is added to `left`; the error is the
 /// first copy that could not be written or file that could not be removed (the answer to a question tries again, CHAT-578).
-pub(super) fn scrub_trash_with(root: &Path, rel: &Path, anchor: &str, f: &dyn Fn(&str) -> Option<String>, files: &mut Vec<String>, also: &mut Vec<String>, left: &mut Vec<Remain>) -> io::Result<()> {
+pub(super) fn scrub_trash_with(root: &Path, rel: &Path, anchor: &str, f: &dyn Fn(&str) -> Option<String>, files: &mut Vec<String>, also: &mut Vec<String>, left: &mut Left) -> io::Result<()> {
     // nothing is read or removed through a link: not the trash, not a day, not a folder of a copy (SEC-032, SEC-047)
     let Some(trash) = purge::confined(root, Path::new(crate::vault::TRASH_DIR)) else { return Ok(()) };
     let days = match std::fs::read_dir(&trash) {
@@ -484,7 +536,7 @@ mod tests {
             assert!(t.starts_with("---"), "the text has no mark: {t:?}");
             t.contains("secret").then(|| t.replace("secret", "..."))
         };
-        scrub_trash_with(&d, &Path::new("Chat").join("Day.md"), "m-1", &f, &mut files, &mut also, &mut vec![]).unwrap();
+        scrub_trash_with(&d, &Path::new("Chat").join("Day.md"), "m-1", &f, &mut files, &mut also, &mut Left::default()).unwrap();
         assert_eq!(std::fs::read(&marked).unwrap(), "\u{feff}---\ntype: chat-thread\n---\n... words\n".as_bytes());
         assert_eq!(std::fs::read(&plain).unwrap(), b"---\ntype: chat-thread\n---\n... words\n", "a copy without a mark gets none");
         assert_eq!(also.len(), 2);
@@ -529,7 +581,7 @@ mod tests {
         }
         let mut files = vec!["z_media/a.png".to_string()];
         let mut also = vec![];
-        scrub_trash(&d, Path::new("Chat/Day.md"), "$e:x", &mut files, &mut also, &mut vec![]).unwrap();
+        scrub_trash(&d, Path::new("Chat/Day.md"), "$e:x", &mut files, &mut also, &mut Left::default()).unwrap();
         assert!(outside.join("a.png").exists(), "the file behind the link is not removed");
         assert!(variants(&d, &d.join(".trash").join("2026-11-28"), Path::new("z_media/a.png"), &mut vec![]).is_empty());
     }

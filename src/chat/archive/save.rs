@@ -237,7 +237,9 @@ pub fn save(io: &mut dyn NoteIo, job: &Job) -> Result<Outcome, String> {
     match holder {
         Some(path) => {
             let (plain, msgs) = (&plain, &msgs);
-            super::follow::delete_first(io, &path, &events).map_err(|e| format!("Could not change {}: {e}", crate::vault::rel_to_string(&path)))?;
+            if super::follow::delete_first(io, &path, &events).map_err(|e| format!("Could not change {}: {e}", crate::vault::rel_to_string(&path)))? == super::follow::Standing::NotClean {
+                return Err(format!("{} is not clean yet: a deleted message could not be taken out of it, so nothing was saved into it (see Settings → Matrix → Deleted messages)", crate::vault::rel_to_string(&path)));
+            }
             let did = owned::edit(io, &path, &|text| {
                 let have = notes::anchors(text);
                 let added: Vec<(&str, &str)> = msgs.iter().filter(|(m, _)| !have.contains(&m.anchor)).map(|(m, id)| (id.as_str(), m.stamp.as_str())).collect();

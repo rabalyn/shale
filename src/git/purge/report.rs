@@ -61,6 +61,10 @@ pub enum Reason {
     FolderUnlisted,
     /// the file of a deleted message was kept because a note or file that cannot be read may use it (SEC-033)
     FileKept,
+    /// a note of the vault of today that cannot be read as text and may hold the message (CHAT-578); not a version of the history
+    FileUndecodable,
+    /// a note of the vault of today whose cleaned text its encoding cannot hold (CHAT-578); not a version of the history
+    FileUnencodable,
 }
 
 impl Reason {
@@ -83,6 +87,8 @@ impl Reason {
             Reason::NotChanged => "it could not be changed or removed, so what was deleted may still be in it",
             Reason::FolderUnlisted => "this folder could not be listed, so the notes in it were not looked through",
             Reason::FileKept => "a note or file that cannot be read may use it, so it was kept",
+            Reason::FileUndecodable => "it cannot be read as text and may hold the deleted text",
+            Reason::FileUnencodable => "the cleaned text cannot be written in its encoding",
         }
     }
 }
@@ -98,9 +104,18 @@ pub struct Remain {
 }
 
 impl Remain {
-    /// One sentence for the settings and the toast: notes and counts, never a text.
+    /// One sentence for the settings and the toast: notes and counts, never a text. A file of the vault as it is today has no count: its name, then what is the matter.
     pub fn words(&self) -> String {
-        format!("{} version(s) of “{}” were not cleaned because {}", self.versions, self.note, self.reason.words())
+        let n = &self.note;
+        match self.reason {
+            Reason::NotRead => format!("“{n}” could not be read, so it is not known whether it holds the deleted text"),
+            Reason::NotChanged => format!("“{n}” could not be changed or removed, so what was deleted may still be in it"),
+            Reason::FolderUnlisted => format!("The folder “{n}” could not be listed, so the notes in it were not looked through"),
+            Reason::FileKept => format!("The file “{n}” was kept because a note or drawing that cannot be read may use it"),
+            Reason::FileUndecodable => format!("“{n}” cannot be read as text and may hold the deleted text; it was left as it is"),
+            Reason::FileUnencodable => format!("“{n}” was left as it is: the cleaned text cannot be written in its encoding"),
+            _ => format!("{} version(s) of “{}” were not cleaned because {}", self.versions, n, self.reason.words()),
+        }
     }
 }
 

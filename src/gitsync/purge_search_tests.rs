@@ -275,8 +275,8 @@ fn chat_571_a_version_that_cannot_be_read_written_back_or_searched_is_left_as_it
 
 // spec: CHAT-578, CHAT-571
 #[test]
-fn chat_578_a_utf16_version_that_holds_the_block_id_is_counted_in_both_byte_orders_and_one_without_it_is_not() {
-    // the break: in `search::utf16_ascii` return None (the id of a real UTF-16 version is not found, so the version is passed over in silence), or in `scrubbed` look for the id as UTF-8 only
+fn chat_578_a_utf16_version_that_holds_the_block_id_is_counted_with_or_without_a_mark_and_one_without_it_is_not() {
+    // the break: in `search::utf16_views` return no view, or only the offset 0 or only the little-endian one (the id of a real UTF-16 version is not found, so the version is passed over in silence), or in `scrubbed` look for the id as UTF-8 only
     let lab = Lab::new("ps-utf16");
     lab.put(&now_name(), &secret_note());
     let wide = |s: &str, le: bool| -> Vec<u8> {
@@ -287,12 +287,17 @@ fn chat_578_a_utf16_version_that_holds_the_block_id_is_counted_in_both_byte_orde
     write_bytes(&lab, b"Enc/Le.md", &wide(&secret_note(), true));
     write_bytes(&lab, b"Enc/Be.md", &wide(&secret_note(), false));
     write_bytes(&lab, b"Enc/Without.md", &wide("an unrelated note\n", true));
+    // (without a mark, in either byte order, and one that starts with a byte of something else: the units are then at an odd offset)
+    write_bytes(&lab, b"Enc/NoMarkLe.md", &wide(&secret_note(), true)[2..]);
+    write_bytes(&lab, b"Enc/NoMarkBe.md", &wide(&secret_note(), false)[2..]);
+    write_bytes(&lab, b"Enc/Odd.md", &[&[b'x'][..], &wide(&secret_note(), true)[2..]].concat());
     lab.commit("one");
-    let names = ["Le", "Be", "Without"];
+    let names = ["Le", "Be", "Without", "NoMarkLe", "NoMarkBe", "Odd"];
     let before: Vec<String> = names.iter().map(|n| blob(&lab, "HEAD", format!("Enc/{n}.md").as_bytes())).collect();
     let (remains, rest) = left(lab.run(&[red(&now_name())]));
     assert_eq!(purged(&rest), (1, false));
-    assert_eq!(remains, vec![remain("Enc/Be.md", 1, Reason::Undecodable), remain("Enc/Le.md", 1, Reason::Undecodable)], "a version without the id is not named");
+    let said = |n: &str| remain(&format!("Enc/{n}.md"), 1, Reason::Undecodable);
+    assert_eq!(remains, vec![said("Be"), said("Le"), said("NoMarkBe"), said("NoMarkLe"), said("Odd")], "a version without the id is not named");
     let after: Vec<String> = names.iter().map(|n| blob(&lab, "HEAD", format!("Enc/{n}.md").as_bytes())).collect();
     assert_eq!(after, before, "not a byte changed");
 }
