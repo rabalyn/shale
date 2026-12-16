@@ -1,0 +1,120 @@
+"""When is a first sync over? (#1448, part C, DEV-209)
+
+The end of a first sync is Shale having everything it fetches by itself. Each kind has its own sign, the first that applies:
+
+  mail         the rows of `messages` in `<data>/shale/mail/index.sqlite` reach the number of messages of the seeding that lie in Shale's window (3 years, `window_years`)
+  mastodon     the rows of `posts` in `<data>/shale/social-posts.db` reach the number of posts of the seeding, at most the 10,000 the index keeps. Shale loads only what is
+               scrolled to, so the workload presses Page Down in the Feeds view until the count is reached or grows no more (the index also takes at most 200 new posts per check)
+  zammad       the notes below the add-on's folder of the vault reach the number of tickets the seeding made (the account never asks before a big first sync)
+  dokuwiki     the import command ended with exit 0 and the notes of the new folder are as many as the pages
+  xwiki        the push command ended with exit 0
+  calendar, forgejo, matrix
+               there is no count that is known and readable on disk (the add-ons keep their caches in places the harness has not verified, and Matrix pages its rooms): the
+               fall-back is *quiet*: the tree of processes used at most `settle_cpu_low_cores` cores on average for `quiet_min` minutes while the store on disk grew by less than
+               1 % in that time, and the store grew at all since the start (a sync that wrote nothing is not a first sync). `quiet_min` is data of points.toml.
+
+`Watch` is fed with what the run sees (time, processor seconds of the tree, bytes of the store, the count) and answers `done`, `going` or `stuck`; it reads no clock itself.
+"""
+import os
+import sqlite3
+
+SQL = {"mail-index": ("shale/mail/index.sqlite", "SELECT count(*) FROM messages"), "posts-index": ("shale/social-posts.db", "SELECT count(*) FROM posts")}
+
+
+def count_rows(data_dir, sign):
+    """The rows of a store of Shale, read-only; None while the file or the table is not there yet (or Shale holds it: a read that fails is tried again later)."""
+    rel, query = SQL[sign]
+    path = os.path.join(data_dir, rel)
+    if not os.path.exists(path):
+        return None
+    try:
+        conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=2)
+        try:
+            return conn.execute(query).fetchone()[0]
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        return None
+
+
+def count_notes(vault, folder):
+    """The notes (`.md`) below any folder of the vault called `folder` (the add-ons' folder lies below the add-ons folder, ADDON-006)."""
+    total = 0
+    for dp, dn, fn in os.walk(vault):
+        dn[:] = [d for d in dn if d != ".shale" and d != ".git"]
+        if folder in dp.split(os.sep):
+            total += sum(1 for f in fn if f.endswith(".md"))
+    return total
+
+
+def store_bytes(*folders):
+    """Bytes of files below the folders (links not followed): the size of the store on disk."""
+    total = 0
+    for folder in folders:
+        for dp, dn, fn in os.walk(folder, followlinks=False):
+            for f in fn:
+                try:
+                    total += os.lstat(os.path.join(dp, f)).st_size
+                except OSError:
+                    pass
+    return total
+
+
+def read_count(expect, data_dir, vault):
+    """The count of the kind's sign now, or None (no count: the fall-back)."""
+    sign = expect["sign"]
+    if sign in SQL:
+        return count_rows(data_dir, sign)
+    if sign in ("notes", "cli-notes"):
+        return count_notes(vault, expect["folder"])
+    return None
+
+
+class Watch:
+    """The end of a first sync from what is seen. `quiet_s`: the window of the fall-back; `low_cores`: the processor use that is quiet;
+    `grow_tol`: the store may grow by this fraction in the window and still be quiet."""
+
+    def __init__(self, expect, quiet_s, low_cores, grow_tol=0.01, stuck_s=None):
+        self.expect, self.quiet_s, self.low, self.tol, self.stuck_s = expect, quiet_s, low_cores, grow_tol, stuck_s
+        self.hist, self.count, self.last_growth = [], None, None
+
+    def feed(self, t, cpu_s, nbytes, count=None):
+        self.hist.append((t, cpu_s, nbytes))
+        if count is not None:
+            if self.count is None or count > self.count:
+                self.last_growth = t
+            self.count = count
+        elif len(self.hist) == 1 or nbytes > self.hist[-2][2]:
+            self.last_growth = t
+
+    def reached(self):
+        """The fraction of the expected count that the store has (None when the sign has no count)."""
+        want = self.expect.get("count") or 0
+        if self.expect["sign"] not in SQL and self.expect["sign"] not in ("notes", "cli-notes") or want <= 0 or self.count is None:
+            return None
+        return min(1.0, self.count / want)
+
+    def quiet(self):
+        """The fall-back: for the last `quiet_s` the tree was nearly idle and the store hardly grew, and it had grown since the start."""
+        if len(self.hist) < 2 or self.hist[-1][0] - self.hist[0][0] < self.quiet_s:
+            return False
+        t_end = self.hist[-1][0]
+        window = [h for h in self.hist if t_end - h[0] <= self.quiet_s]
+        first = window[0]
+        if t_end - first[0] < self.quiet_s * 0.9:
+            return False
+        cores = (self.hist[-1][1] - first[1]) / max(1e-9, t_end - first[0])
+        grew = self.hist[-1][2] - first[2]
+        base = max(1, self.hist[-1][2])
+        return cores <= self.low and grew <= self.tol * base and self.hist[-1][2] > self.hist[0][2]
+
+    def state(self):
+        """`done`, `going` or `stuck` (a count that has not grown for `stuck_s` seconds and is short of the expected number)."""
+        frac = self.reached()
+        if frac is not None:
+            if frac >= 1.0:
+                return "done"
+            if self.stuck_s and self.last_growth is not None and self.hist and self.hist[-1][0] - self.last_growth >= self.stuck_s:
+                return "stuck"
+            return "going"
+        return "done" if self.quiet() else "going"

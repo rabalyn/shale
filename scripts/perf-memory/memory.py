@@ -10,8 +10,9 @@
     memory.py stop                                 end the stage after cleaning up (only the recorded process)
     memory.py selftest                             the tests of the harness's own parts (no Shale, no display)
 
-Linux only. A run is made inside `unshare -rn` (memory.py starts itself under it): Shale is undumpable, so its PSS can be read only from
-inside the user namespace, and there is no network as a side effect. Everything is in a run folder below /var/tmp (never /tmp, which is memory,
+Linux only. A run of the points of parts A, B and D is made inside `unshare -rn`, one of the account points of part C (acct-* drivers) inside
+`podman unshare` with Shale in the container of tests/ui-env (the place is a property of the driver, `drivers.place_of`): Shale is undumpable, so its PSS can be read only from
+inside the user namespace. The stage itself runs outside both, because the stacks of part C need podman and the network of 127.0.0.1. Everything is in a run folder below /var/tmp (never /tmp, which is memory,
 never in the home folder), with its own HOME and XDG folders, no session bus, no ssh-agent and only an explicit environment. Each run holds
 the machine's test lock (scripts/test-lock.sh) and is refused while a build or a test run is going on, while less than 50 GB are free or too
 little memory is left. See docs/perf/README.md, "How much memory does Shale need?".
@@ -28,22 +29,28 @@ import tomllib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+import accounts  # noqa: E402,F401  (the run process imports it; selftests too)
 import drivers  # noqa: E402
+import fence  # noqa: E402
 import guards  # noqa: E402
 import memdata  # noqa: E402
 import memsample  # noqa: E402
 import runenv  # noqa: E402
 import runone  # noqa: E402
+import stacks  # noqa: E402
 import state  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(HERE))
 LOCK_SCRIPT = os.path.join(ROOT, "scripts", "test-lock.sh")
 DEFAULT_DATA = os.path.join(ROOT, "docs", "perf", "memory.jsonl")
 NS_ENV = "SHALE_MEMORY_NS"
+UI_ENV = os.path.join(ROOT, "tests", "ui-env", "ui-env.sh")
+PODMAN = os.environ.get("SHALE_UI_ENV_PODMAN", "podman")
+ACCOUNT_KEYS = ("sync_poll_s", "quiet_min", "stuck_min", "post_index_keep", "restart_min_fraction", "min_store_bytes", "cli_pre_s", "signin_timeout_s", "feed_page_keys", "feed_stall_rounds", "archive_consent_date", "matrix_signin", "feed_open", "seed_timeout_s")
 POINT_KEYS = ("id", "part", "stage", "title", "driver", "runs", "minutes", "need_mem_mb", "notes")
 GUARD_KEYS = ("min_free_gb", "mem_floor_mb", "psi_some_avg10_max", "guard_poll_s", "clear_wait_s", "busy_wait_s", "quit_timeout_s", "seed_timeout_s", "start_timeout_s", "repeat_on_disturbance", "run_dir")
 RUN_KEYS = ("stop_s", "base_notes", "links_per_note", "vault_seed", "display", "work_hold_s", "video_seconds")
-DRIVER_NAMES = ("settle", "settle-open", "export", "video", "tabs", "graph")
+DRIVER_NAMES = ("settle", "settle-open", "export", "video", "tabs", "graph", "acct-sync", "acct-cli", "acct-archive")
 
 
 # ---------------------------------------------------------------- the table
@@ -65,6 +72,14 @@ def load_cfg(path=None):
         missing = [k for k in POINT_KEYS if k not in p]
         if missing or p["driver"] not in DRIVER_NAMES:
             raise ValueError(f"points.toml: point {p.get('id')} lacks {missing} or has an unknown driver")
+    missing = [k for k in ACCOUNT_KEYS if k not in cfg.get("accounts", {})]
+    if missing:
+        raise ValueError(f"points.toml [accounts] lacks {missing}")
+    for p in cfg["point"]:
+        if p["driver"] in drivers.ACCOUNT_DRIVERS:
+            bad = [k for k in ("kind", "size", "first_runs", "restart_runs", "seed_minutes") if k not in p]
+            if bad or p["kind"] not in stacks.KINDS or p["first_runs"] + p["restart_runs"] != p["runs"] or p["kind"] not in cfg["accounts"]["seed_timeout_s"]:
+                raise ValueError(f"points.toml: account point {p['id']} lacks {bad}, has an unknown kind, runs that are not first_runs + restart_runs, or no seeding time limit")
     cfg["sampler"] = {k: cfg["sampler"][k] for k in memsample.SAMPLER_KEYS}
     return cfg
 
@@ -91,6 +106,10 @@ def apply_dry(cfg, points):
     for p in points:
         q = {**p, "runs": 1, "minutes": 2}
         q.update({k: v for k, v in sizes.items() if k in p})
+        if p["driver"] == "acct-sync":
+            q.update(runs=2, first_runs=1, restart_runs=1)  # one first sync and one restart
+        elif p["driver"] in drivers.ACCOUNT_DRIVERS:
+            q.update(first_runs=1, restart_runs=0)
         small.append(q)
     return out, small
 
@@ -133,17 +152,18 @@ class StageStop(Exception):
     """The whole stage ends (disk), with this status."""
 
 
-def namespace_ready():
-    """Re-execute under `unshare -rn` unless this already is that namespace: Shale's PSS is readable only from inside it."""
-    if os.environ.get(NS_ENV):
-        return
+def check_places(points):
+    """Refuses to start when a place that a selected driver needs does not work here: `unshare -rn` (the old drivers) or `podman unshare` (the account drivers)."""
     sys.path.insert(0, os.path.join(ROOT, "scripts", "perf-window"))
     import measure
 
-    if not measure.unshare_works():
+    places = {drivers.place_of(p) for p in points}
+    if "unshare" in places and not measure.unshare_works():
         sys.exit("memory.py: `unshare -rn` does not work here, so the PSS of Shale cannot be read (it is undumpable): the harness does not run")
-    os.environ[NS_ENV] = "1"
-    os.execvp("unshare", ["unshare", "-rn", sys.executable] + sys.argv)
+    if "podman" in places:
+        rc, _, err = stacks.default_runner(["podman", "unshare", "true"], timeout=60)
+        if rc != 0:
+            sys.exit("memory.py: `podman unshare` does not work here, so the PSS of Shale in its container cannot be read: the harness does not run (" + err.strip()[-120:] + ")")
 
 
 def wait_ready(a, cfg, p, on_wait):
@@ -151,7 +171,7 @@ def wait_ready(a, cfg, p, on_wait):
     g = cfg["guards"]
     started = time.monotonic()
     while True:
-        why = guards.classify(guards.gather(a.run_dir, LOCK_SCRIPT), g["min_free_gb"], p["need_mem_mb"])
+        why = guards.classify(guards.gather(a.run_dir, LOCK_SCRIPT, extra=g.get("extra_paths", ())), g["min_free_gb"], p["need_mem_mb"])
         if why["disk"]:
             raise StageStop("stopped: " + why["disk"][0])
         waited = time.monotonic() - started
@@ -164,10 +184,11 @@ def wait_ready(a, cfg, p, on_wait):
         time.sleep(30 if why["busy"] else 10)
 
 
-def child_run(spec_path, result_path, limit_s):
-    """The run in a child under the test lock; stopped by its process group (all of it is ours) at the hard limit and on Ctrl-C or SIGTERM."""
-    cmd = [LOCK_SCRIPT, "run", "--", sys.executable, os.path.abspath(__file__), "_one", spec_path, result_path]
-    proc = subprocess.Popen(cmd, start_new_session=True, stdin=subprocess.DEVNULL)
+def child_run(spec_path, result_path, limit_s, place="unshare"):
+    """The run in a child under the test lock, in the place of its driver (`unshare -rn` or `podman unshare`); stopped by its process group (all of it is ours)
+    at the hard limit and on Ctrl-C or SIGTERM."""
+    cmd = [LOCK_SCRIPT, "run", "--", *drivers.PLACES[place], sys.executable, os.path.abspath(__file__), "_one", spec_path, result_path]
+    proc = subprocess.Popen(cmd, start_new_session=True, stdin=subprocess.DEVNULL, env={**os.environ, NS_ENV: place})
     try:
         proc.wait(timeout=limit_s)
         return None
@@ -187,25 +208,27 @@ def child_run(spec_path, result_path, limit_s):
                     pass
 
 
-def make_spec(a, cfg, p, run_no, vault_src, run_dir, build):
-    return {"point": p, "run_no": run_no, "cfg": cfg, "binary": a.binary, "addons": a.addons, "tools": dict(t.split("=", 1) for t in a.tool), "vault_src": vault_src, "run_dir": run_dir, "build": build, "series_dir": a.series}
+def make_spec(a, cfg, p, run_no, vault_src, run_dir, build, extra=None):
+    return {"point": p, "run_no": run_no, "cfg": cfg, "binary": a.binary, "addons": a.addons, "tools": dict(t.split("=", 1) for t in a.tool), "vault_src": vault_src, "run_dir": run_dir, "build": build, "series_dir": a.series, **(extra or {})}
 
 
-def one_record(a, cfg, folders, p, run_no, vault_src, build):
-    """Make one run (and repeat it when a build disturbed it): (record, guard kind or None)."""
+def one_record(a, cfg, folders, p, run_no, vault_src, build, extra=None):
+    """Make one run (and repeat it when a build disturbed it): (record, guard kind or None). `extra`: more of the spec (an account point's stack copy and kept profile)."""
     g = cfg["guards"]
     limit = cfg["run"]["stop_s"] + 3 * cfg["sampler"]["settle_timeout_s"] + g["start_timeout_s"] + g["quit_timeout_s"] + 600
     notes = []
     for attempt in range(1 + g["repeat_on_disturbance"]):
         run_dir = folders.make()
         spec_path, result_path = os.path.join(run_dir, "spec.json"), os.path.join(os.path.dirname(run_dir), os.path.basename(run_dir) + ".result.json")
-        spec = make_spec(a, cfg, p, run_no, vault_src, os.path.join(run_dir, "run"), build)
+        spec = make_spec(a, cfg, p, run_no, vault_src, os.path.join(run_dir, "run"), build, {**(extra or {}), "token": "r" + os.path.basename(run_dir).removeprefix(runenv.PREFIX).lower().replace("_", "-")[:11], "ui_env": UI_ENV, "podman": PODMAN})
         os.makedirs(spec["run_dir"])
         with open(spec_path, "w") as f:
             json.dump(spec, f)
-        hung = child_run(spec_path, result_path, limit)
+        hung = child_run(spec_path, result_path, limit, drivers.place_of(p))
         # after a normal end and after a kill at the hard limit: stop what is left (this process is the subreaper, so what lost its parent is its child)
         runenv.reap(memsample.ProcFS(), os.getpid(), run_dir, os.path.join(spec["run_dir"], "members.json"))
+        if drivers.place_of(p) == "podman":
+            fence.remove_stale(stacks.default_runner, PODMAN)  # a run killed at the hard limit leaves its container: ours, by name and label
         try:
             with open(result_path) as f:
                 result = json.load(f)
@@ -252,10 +275,39 @@ def safe_append(path, rec):
 # ---------------------------------------------------------------- the stage
 
 
+def stage_now(sdir, today=None, clock=time.time):
+    """The reference date of the seeding (`--now`) for this stage: the day it started, kept in the state folder so that a resume uses the same one (the same seed and
+    `--now` give the same data, DEV-191). The day itself, 00:00 UTC, must lie 10 minutes or more in the past (the mastodon seeding refuses a later one): in the first
+    minutes after midnight UTC it is the day before. Shale drops posts older than 365 days, and the posts are dated over 300 days before this day."""
+    import datetime
+
+    path = os.path.join(sdir, "now.json")
+    try:
+        with open(path) as f:
+            return json.load(f)["now"]
+    except (OSError, ValueError, KeyError):
+        pass
+    t = clock()
+    day = datetime.datetime.fromtimestamp(t, datetime.timezone.utc).date()
+    if t - datetime.datetime.combine(day, datetime.time(), datetime.timezone.utc).timestamp() < 660:
+        day -= datetime.timedelta(days=1)
+    with open(path, "w") as f:
+        json.dump({"now": day.isoformat()}, f)
+    return day.isoformat()
+
+
+def podman_storage(run=stacks.default_runner):
+    """Where podman keeps its images and volumes (the stacks' data): that place counts in the 50 GB rule too. Empty when podman does not say."""
+    rc, out, _ = run([PODMAN, "info", "--format", "{{.Store.GraphRoot}}"], timeout=60)
+    path = out.strip()
+    return [path] if rc == 0 and os.path.isdir(path) else []
+
+
 class Stage:
     def __init__(self, a, cfg, points, label):
         self.a, self.cfg, self.points, self.label = a, cfg, points, label
         self.sdir = state.state_dir(a.run_dir)
+        self.pool, self.keeps, self.now = None, {}, None
         self.status = {"stage": label, "pid": os.getpid(), "start": runenv.start_ticks(os.getpid()), "state": "running", "done": 0, "failed": 0, "skipped": 0, "left": 0, "current": None, "est_left_s": 0, "updated": time.time()}
 
     def update(self, **kw):
@@ -270,8 +322,14 @@ class Stage:
         lock = state.InstanceLock(self.sdir)
         if not lock.acquire():
             sys.exit("memory.py: another stage is running here (see `memory.py status`)")
-        runenv.remove_stale(self.a.run_dir)
         folders = runenv.RunFolders(self.a.run_dir)
+        self.pool = stacks.Stacks(ROOT, folders, podman=PODMAN, upstream=self.a.zammad_upstream, tools=dict(t.split("=", 1) for t in self.a.tool), say=lambda text: print("memory.py: " + text, flush=True))
+        if any(drivers.place_of(p) == "podman" for p in self.points):
+            # what an earlier crash left (a container of ours by its name and label, a copy of a stack by its marker) goes first, then the folders
+            for name in fence.remove_stale(stacks.default_runner, PODMAN) + self.pool.stale(self.a.run_dir):
+                print("memory.py: removed what a crash left:", name, flush=True)
+            self.cfg["guards"]["extra_paths"] = podman_storage()
+        runenv.remove_stale(self.a.run_dir)
         runenv.guard_signals()
         final = "finished"
         try:
@@ -281,6 +339,9 @@ class Stage:
         except StageStop as e:
             final = str(e)
         finally:
+            self.pool.release_all()
+            if any(drivers.place_of(p) == "podman" for p in self.points):
+                fence.remove_stale(stacks.default_runner, PODMAN)
             leftover = folders.cleanup()
             lock.release()
             self.update(state=final + (f" (not removed: {len(leftover)} folder(s) that are not ours any more)" if leftover else ""), current=None)
@@ -295,17 +356,74 @@ class Stage:
         wanted = {(p["id"], n, json.dumps(runone.point_params(p, cfg["run"]), sort_keys=True)) for p in self.points for n in range(1, p["runs"] + 1)}
         self.refresh(records, todo, wanted)
         vaults = {}
+        self.now = stage_now(self.sdir)
+        self.announce_images(todo)
         for i, (p, n) in enumerate(todo):
             self.update(current={"point": p["id"], "run": n, "since": time.time()})
             rec = self.one(folders, p, n, vaults, build)
             safe_append(a.data, rec[0])
             records.append(rec[0])
             self.refresh(records, todo[i + 1 :], wanted)
+            if not any(q["id"] == p["id"] for q, _ in todo[i + 1 :]):
+                self.end_row(folders, p)
             if rec[1] == "disk":
                 raise StageStop("stopped: " + rec[0]["reason"])
             if rec[1] == "memory":
                 self.wait_clear()
         return "finished"
+
+    def announce_images(self, todo):
+        """At the start of the stage: which images the account points need that are not here (said in the log and in the status; nothing is pulled)."""
+        missing = {}
+        for kind in sorted({p["kind"] for p, _ in todo if drivers.place_of(p) == "podman" and stacks.KINDS[p["kind"]]["stack"] and not stacks.KINDS[p["kind"]].get("no_copy")}):
+            miss = self.pool.missing_images(kind)
+            if miss:
+                missing[kind] = miss
+                print(f"memory.py: images that are not here, the points of {kind} will be skipped: {', '.join(miss)}", flush=True)
+        self.update(missing_images=missing)
+
+    def end_row(self, folders, p):
+        """The last run of a point is done: its kept profile and its stack copy are taken away."""
+        keep = self.keeps.pop(p["id"], None)
+        if keep:
+            folders.remove(keep)
+        self.pool.release_all()
+
+    def one_account(self, folders, p, n, vaults, build, stub):
+        """An account point: the copy of the stack (made and seeded once per stage), the kept profile, then the run in the fence."""
+        a, cfg = self.a, self.cfg
+        try:
+            copy = self.pool.ensure(p["kind"], p["size"], self.now, cfg["accounts"]["seed_timeout_s"][p["kind"]], p.get("seed_extra", []), tag=self.label)
+        except stacks.StackSkipped as e:
+            stub.update(outcome="skipped", reason=memdata.scrub(str(e)))
+            return stub, None
+        except (stacks.StackFailed, OSError, subprocess.SubprocessError) as e:
+            stub.update(outcome="failed", reason=memdata.scrub(str(e))[:300])
+            return stub, None
+        vault_src = seed_vault(cfg, folders, vaults, p)
+        keep, why = self.keep_for(folders, p, n, vault_src, build, copy)
+        if why:
+            stub.update(outcome="failed", reason=memdata.scrub(why)[:300])
+            return stub, None
+        return one_record(a, cfg, folders, p, n, vault_src, build, {"copy": copy, "keep": keep})
+
+    def keep_for(self, folders, p, n, vault_src, build, copy):
+        """The kept profile of an acct-sync point: ({dir, save, cut_off}, None) or ({}, reason). Run 1 saves its profile. A restart whose kept profile is gone (a
+        resume after a crash) makes it again with a first sync that is not recorded; when that fails the restart is `failed` with the reason."""
+        if p["driver"] != "acct-sync":
+            return {}, None
+        folder = self.keeps.get(p["id"]) or self.keeps.setdefault(p["id"], folders.make())
+        keep = {"dir": folder, "save": n == 1}
+        if n > p["first_runs"] and not os.path.isdir(os.path.join(folder, "profile")):
+            rec, _ = one_record(self.a, self.cfg, folders, p, 1, vault_src, build, {"copy": copy, "keep": {"dir": folder, "save": True}})
+            if rec["outcome"] not in ("ok", "longer-than", "did-not-settle"):
+                return {}, "the kept profile of the first sync was gone and could not be made again: " + rec["reason"]
+        try:
+            with open(os.path.join(folder, "state.json")) as f:
+                keep["cut_off"] = json.load(f).get("outcome") == "longer-than"
+        except (OSError, ValueError):
+            keep["cut_off"] = False
+        return keep, None
 
     def one(self, folders, p, n, vaults, build):
         a, cfg = self.a, self.cfg
@@ -318,6 +436,9 @@ class Stage:
         if busy:
             stub.update(outcome="failed", reason=busy)
             return stub, None
+        if drivers.place_of(p) == "podman":
+            return self.one_account(folders, p, n, vaults, build, stub)
+        self.pool.release_all()
         try:
             vault_src = seed_vault(cfg, folders, vaults, p)
         except (OSError, subprocess.SubprocessError) as e:
@@ -346,6 +467,7 @@ def add_run_args(ap):
     ap.add_argument("--series", help="a folder for the time series of the runs (JSON lines); without it they are not kept")
     ap.add_argument("--run-dir", help="the parent of the run folders (default: [guards] run_dir of points.toml)")
     ap.add_argument("--retry-failed", action="store_true", help="run the failed runs again")
+    ap.add_argument("--zammad-upstream", help="the folder tests/zammad-env/.work/upstream of a checkout: the first start of a Zammad copy clones its compose project from the internet, so it is copied from here (without it the Zammad points are skipped)")
     ap.add_argument("--build-version")
     ap.add_argument("--build-commit")
     ap.add_argument("--build-profile")
@@ -363,15 +485,15 @@ def prepare(a):
 
 def cmd_list(a):
     for p in select(load_cfg(), None, a.stage):
-        print(f"{p['id']:4} stage {p['stage']}  {p['runs']} runs  {p['minutes']:3} min  {p['title']}" + (f"  (needs {', '.join(p['needs'])})" if p.get("needs") else ""))
+        print(f"{p['id']:4} stage {p['stage']}  {p['runs']} runs  {p['minutes']:3} min" + (f" + {p['seed_minutes']:3} min seeding" if p.get("seed_minutes") else "") + f"  {p['title']}" + (f"  (needs {', '.join(p['needs'])})" if p.get("needs") else ""))
     return 0
 
 
 def cmd_estimate(a):
     cfg = load_cfg()
     pts = select(cfg, a.points, a.stage)
-    mins = sum(p["minutes"] for p in pts)
-    print(f"{len(pts)} points, {sum(p['runs'] for p in pts)} runs, about {mins} min ({mins / 60:.1f} h); the table's estimates until a stage has measured them")
+    mins, seed = sum(p["minutes"] for p in pts), sum(p.get("seed_minutes", 0) for p in pts)
+    print(f"{len(pts)} points, {sum(p['runs'] for p in pts)} runs, about {mins + seed} min ({(mins + seed) / 60:.1f} h), of them {seed} min ({seed / 60:.1f} h) for making and seeding the stacks; the table's estimates until a stage has measured them")
     return 0
 
 
@@ -382,7 +504,7 @@ def cmd_run(a, dry=False):
         why = guards.evaluate(facts, cfg["guards"]["min_free_gb"], max(p["need_mem_mb"] for p in points))
         print("\n".join(why) if why else "ok: a run would start")
         return 3 if why else 0
-    namespace_ready()
+    check_places(points)
     runenv.setup_process()
     if dry:
         a.series = a.series or os.path.join(state.state_dir(a.run_dir), "dry-run-pictures")

@@ -27,7 +27,11 @@ sys.path.insert(0, os.path.join(ROOT, "scripts", "perf-window"))
 import measure  # noqa: E402  (the window rig: Rig, xr_run, build_xrig, keysym)
 
 
-ADDON_POINTS = ("typst", "latex", "xwiki", "dokuwiki")
+ADDON_POINTS = ("typst", "latex", "xwiki", "dokuwiki", "caldav", "zammad", "forge", "matrix")
+ACCOUNT_DRIVERS = ("acct-sync", "acct-cli", "acct-archive")
+# where the one-run process of a driver runs (DEV-209): the old drivers under `unshare -rn` (no network, the PSS of the undumpable Shale is readable there), the account
+# drivers under `podman unshare` (the container of ui-env lies in a child user namespace of it, and podman works inside it)
+PLACES = {"unshare": ["unshare", "-rn"], "podman": ["podman", "unshare"]}
 SAFE_PATH = "/usr/local/bin:/usr/bin:/bin"
 EDITOR_BODY = (700, 330)  # the body of the editor in the 1360 x 840 window (scenarios_ui.EDITOR_BODY)
 GRAPH_BUTTON = (22, 207)  # the ribbon's graph button of the 1360 x 840 window (scenarios_ui.RIBBON)
@@ -38,9 +42,14 @@ class Skipped(Exception):
     """The point cannot be measured here: the reason becomes the record's reason."""
 
 
+def place_of(p):
+    """The namespace the run of this point's driver is made in: `unshare` (the old drivers) or `podman` (the account drivers)."""
+    return "podman" if p["driver"] in ACCOUNT_DRIVERS else "unshare"
+
+
 def point_addons(p):
-    """The add-on ids whose helper the point needs: the feature of a B point and the engine of an export."""
-    return [x for x in (p.get("feature"), p.get("engine")) if x in ADDON_POINTS]
+    """The add-on ids whose helper the point needs: the feature of a B point, the engine of an export and the add-ons of an account point."""
+    return [x for x in (p.get("feature"), p.get("engine"), *p.get("addons", [])) if x in ADDON_POINTS]
 
 
 def find_tool(name, tools, search_path=SAFE_PATH):

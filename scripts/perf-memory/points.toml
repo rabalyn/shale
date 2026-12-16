@@ -37,6 +37,37 @@ display = "1600x1000"         # the size of the Xvfb screen of the rig
 work_hold_s = 30              # how long the graph or the picture note is held open before the second settling
 video_seconds = 60            # length of the clip of D7 and D8
 
+# ---- part C, the account points (acctrun.py, accounts.py, syncwatch.py, stacks.py; DEV-209)
+[accounts]
+sync_poll_s = 10              # how often the sign of the end of a first sync is looked at
+quiet_min = 5                 # N minutes: the fall-back sign (calendar, forge, Matrix): the tree nearly idle and the store on disk not growing for this long
+stuck_min = 20                # a count that has not grown for this long and is short of the expected number: the first sync is `failed` (stuck)
+post_index_keep = 10000       # the posts Shale's index keeps per account (src/social/post_index.rs, KEEP_POSTS)
+restart_min_fraction = 0.98   # after a restart the store must still hold this part of what the first sync fetched
+min_store_bytes = 100000      # a store on disk with fewer bytes is no account
+cli_pre_s = 4                 # a command point waits this long inside the container before it starts Shale, so the sampler is there from its first moment
+signin_timeout_s = 120        # the Matrix sign-in must show in the settings within this time
+feed_page_keys = 20           # Page Down keys per round of scrolling the Feeds view
+feed_stall_rounds = 12        # rounds with no new post in the index: the scrolling has reached the end of what the server gives
+archive_consent_date = "2026-12-01 00:00:00"   # the date kept with the consent of D14 (the sentence is typed by a person; the harness writes the answer as Shale stores it)
+# The keys of the windows, as xrig lines (`<ms> K <keysym hex> <modifiers>`, `<ms> C <x> <y>`), in the 1600 x 1000 display. NOT VERIFIED against a running Shale: the
+# dry run (`memory.py dry-run`) is what checks them; a sign-in that does not show in the settings fails the run with that reason.
+matrix_signin = [
+  "0 K ff1b 0",
+]
+feed_open = [
+  "0 K ff1b 0",
+]
+[accounts.seed_timeout_s]     # the most a seeding may take (a seeding goes on where it stopped, so a second start of the stage continues)
+mail = 7200
+calendar = 1800
+matrix = 21600
+zammad = 7200
+forgejo = 3600
+mastodon = 14400
+dokuwiki = 1800
+xwiki = 1800
+
 # ---- add-on id -> the role that gives its colour in the charts (EXT: one helper per add-on)
 [roles]
 caldav = "Source"
@@ -416,3 +447,496 @@ book_pictures = 4
 tabs = 3
 graph_notes = 100
 video_height = 360
+size = "tiny"
+
+# ---- part C: the size of the accounts (#1448, DEV-208, DEV-209). driver acct-sync: first_runs first syncs, then restart_runs normal starts on a copy of the profile kept
+# from the first first sync; acct-cli: a command of Shale (import, push) as the root; acct-archive: D14. kind: the kind of the seeding (scripts/perf-memory/seed), size: its size.
+# seed_minutes: the estimate of making and seeding the copy of the stack once per stage (README of the seeding; the first stage replaces it). addons: the helpers the point needs.
+# D14 seeds the tiny Matrix size with 20,000 messages: its two rooms get 10,000 each, and the plain one is archived (an encrypted room needs the keys).
+
+[[point]]
+id = "C1-small"
+part = "C"
+stage = 2
+title = "Mail: 1,000 messages"
+driver = "acct-sync"
+runs = 6
+minutes = 15
+seed_minutes = 1
+need_mem_mb = 2500
+notes = 1000
+kind = "mail"
+size = "small"
+first_runs = 3
+restart_runs = 3
+
+[[point]]
+id = "C1-medium"
+part = "C"
+stage = 2
+title = "Mail: 10,000 messages"
+driver = "acct-sync"
+runs = 6
+minutes = 25
+seed_minutes = 1
+need_mem_mb = 3500
+notes = 1000
+kind = "mail"
+size = "medium"
+first_runs = 3
+restart_runs = 3
+
+[[point]]
+id = "C1-large"
+part = "C"
+stage = 2
+title = "Mail: 50,000 messages"
+driver = "acct-sync"
+runs = 5
+minutes = 45
+seed_minutes = 2
+need_mem_mb = 6000
+notes = 1000
+kind = "mail"
+size = "large"
+first_runs = 2
+restart_runs = 3
+
+[[point]]
+id = "C1-very-large"
+part = "C"
+stage = 2
+title = "Mail: 200,000 messages"
+driver = "acct-sync"
+runs = 4
+minutes = 86
+seed_minutes = 4
+need_mem_mb = 9000
+notes = 1000
+kind = "mail"
+size = "very-large"
+first_runs = 1
+restart_runs = 3
+
+[[point]]
+id = "C2-small"
+part = "C"
+stage = 1
+title = "Matrix: 10 rooms, 1,000 messages"
+driver = "acct-sync"
+runs = 6
+minutes = 10
+seed_minutes = 2
+need_mem_mb = 3500
+notes = 1000
+kind = "matrix"
+size = "small"
+first_runs = 3
+restart_runs = 3
+addons = ["matrix"]
+
+[[point]]
+id = "C2-medium"
+part = "C"
+stage = 1
+title = "Matrix: 100 rooms, 10,000 messages"
+driver = "acct-sync"
+runs = 6
+minutes = 14
+seed_minutes = 8
+need_mem_mb = 5000
+notes = 1000
+kind = "matrix"
+size = "medium"
+first_runs = 3
+restart_runs = 3
+addons = ["matrix"]
+
+[[point]]
+id = "C2-large"
+part = "C"
+stage = 1
+title = "Matrix: 500 rooms, 50,000 messages"
+driver = "acct-sync"
+runs = 5
+minutes = 24
+seed_minutes = 80
+need_mem_mb = 8000
+notes = 1000
+kind = "matrix"
+size = "large"
+first_runs = 2
+restart_runs = 3
+addons = ["matrix"]
+
+[[point]]
+id = "C2-very-large"
+part = "C"
+stage = 1
+title = "Matrix: 2,000 rooms, 100,000 messages"
+driver = "acct-sync"
+runs = 4
+minutes = 50
+seed_minutes = 180
+need_mem_mb = 12000
+notes = 1000
+kind = "matrix"
+size = "very-large"
+first_runs = 1
+restart_runs = 3
+addons = ["matrix"]
+
+[[point]]
+id = "C3-small"
+part = "C"
+stage = 2
+title = "Mastodon: 100 posts"
+driver = "acct-sync"
+runs = 6
+minutes = 8
+seed_minutes = 3
+need_mem_mb = 2500
+notes = 1000
+kind = "mastodon"
+size = "small"
+first_runs = 3
+restart_runs = 3
+
+[[point]]
+id = "C3-medium"
+part = "C"
+stage = 2
+title = "Mastodon: 1,000 posts"
+driver = "acct-sync"
+runs = 6
+minutes = 12
+seed_minutes = 11
+need_mem_mb = 3500
+notes = 1000
+kind = "mastodon"
+size = "medium"
+first_runs = 3
+restart_runs = 3
+
+[[point]]
+id = "C3-large"
+part = "C"
+stage = 2
+title = "Mastodon: 5,000 posts"
+driver = "acct-sync"
+runs = 5
+minutes = 22
+seed_minutes = 50
+need_mem_mb = 5000
+notes = 1000
+kind = "mastodon"
+size = "large"
+first_runs = 2
+restart_runs = 3
+
+[[point]]
+id = "C3-very-large"
+part = "C"
+stage = 2
+title = "Mastodon: 10,000 posts"
+driver = "acct-sync"
+runs = 4
+minutes = 34
+seed_minutes = 100
+need_mem_mb = 7000
+notes = 1000
+kind = "mastodon"
+size = "very-large"
+first_runs = 1
+restart_runs = 3
+
+[[point]]
+id = "C4-small"
+part = "C"
+stage = 1
+title = "Calendar: 100 events"
+driver = "acct-sync"
+runs = 6
+minutes = 6
+seed_minutes = 1
+need_mem_mb = 2500
+notes = 1000
+kind = "calendar"
+size = "small"
+first_runs = 3
+restart_runs = 3
+addons = ["caldav"]
+
+[[point]]
+id = "C4-medium"
+part = "C"
+stage = 1
+title = "Calendar: 1,000 events"
+driver = "acct-sync"
+runs = 6
+minutes = 9
+seed_minutes = 1
+need_mem_mb = 3000
+notes = 1000
+kind = "calendar"
+size = "medium"
+first_runs = 3
+restart_runs = 3
+addons = ["caldav"]
+
+[[point]]
+id = "C4-large"
+part = "C"
+stage = 1
+title = "Calendar: 5,000 events"
+driver = "acct-sync"
+runs = 5
+minutes = 16
+seed_minutes = 1
+need_mem_mb = 4500
+notes = 1000
+kind = "calendar"
+size = "large"
+first_runs = 2
+restart_runs = 3
+addons = ["caldav"]
+
+[[point]]
+id = "C4-very-large"
+part = "C"
+stage = 1
+title = "Calendar: 20,000 events"
+driver = "acct-sync"
+runs = 4
+minutes = 20
+seed_minutes = 1
+need_mem_mb = 7000
+notes = 1000
+kind = "calendar"
+size = "very-large"
+first_runs = 1
+restart_runs = 3
+addons = ["caldav"]
+
+[[point]]
+id = "C5-small"
+part = "C"
+stage = 1
+title = "Zammad: 22 tickets"
+driver = "acct-sync"
+runs = 6
+minutes = 8
+seed_minutes = 1
+need_mem_mb = 2500
+notes = 1000
+kind = "zammad"
+size = "small"
+first_runs = 3
+restart_runs = 3
+addons = ["zammad"]
+
+[[point]]
+id = "C5-medium"
+part = "C"
+stage = 1
+title = "Zammad: 500 tickets"
+driver = "acct-sync"
+runs = 6
+minutes = 15
+seed_minutes = 3
+need_mem_mb = 3500
+notes = 1000
+kind = "zammad"
+size = "medium"
+first_runs = 3
+restart_runs = 3
+addons = ["zammad"]
+
+[[point]]
+id = "C5-large"
+part = "C"
+stage = 1
+title = "Zammad: 2,000 tickets"
+driver = "acct-sync"
+runs = 5
+minutes = 30
+seed_minutes = 12
+need_mem_mb = 5000
+notes = 1000
+kind = "zammad"
+size = "large"
+first_runs = 2
+restart_runs = 3
+addons = ["zammad"]
+
+[[point]]
+id = "C5-very-large"
+part = "C"
+stage = 1
+title = "Zammad: 5,000 tickets"
+driver = "acct-sync"
+runs = 4
+minutes = 40
+seed_minutes = 30
+need_mem_mb = 7000
+notes = 1000
+kind = "zammad"
+size = "very-large"
+first_runs = 1
+restart_runs = 3
+addons = ["zammad"]
+
+[[point]]
+id = "C6-small"
+part = "C"
+stage = 1
+title = "Forge: 50 issues in 1 repository"
+driver = "acct-sync"
+runs = 6
+minutes = 6
+seed_minutes = 1
+need_mem_mb = 2500
+notes = 1000
+kind = "forgejo"
+size = "small"
+first_runs = 3
+restart_runs = 3
+addons = ["forge"]
+
+[[point]]
+id = "C6-large"
+part = "C"
+stage = 1
+title = "Forge: 2,000 issues in 20 repositories"
+driver = "acct-sync"
+runs = 6
+minutes = 18
+seed_minutes = 5
+need_mem_mb = 3500
+notes = 1000
+kind = "forgejo"
+size = "large"
+first_runs = 3
+restart_runs = 3
+addons = ["forge"]
+
+[[point]]
+id = "C7-small"
+part = "C"
+stage = 1
+title = "DokuWiki import: 100 pages"
+driver = "acct-cli"
+runs = 3
+minutes = 6
+seed_minutes = 1
+need_mem_mb = 2500
+notes = 1000
+kind = "dokuwiki"
+size = "small"
+first_runs = 3
+restart_runs = 0
+addons = ["dokuwiki"]
+
+[[point]]
+id = "C7-medium"
+part = "C"
+stage = 1
+title = "DokuWiki import: 1,000 pages"
+driver = "acct-cli"
+runs = 3
+minutes = 16
+seed_minutes = 1
+need_mem_mb = 3500
+notes = 1000
+kind = "dokuwiki"
+size = "medium"
+first_runs = 3
+restart_runs = 0
+addons = ["dokuwiki"]
+
+[[point]]
+id = "C7-large"
+part = "C"
+stage = 1
+title = "DokuWiki import: 10,000 pages"
+driver = "acct-cli"
+runs = 2
+minutes = 30
+seed_minutes = 1
+need_mem_mb = 4500
+notes = 1000
+kind = "dokuwiki"
+size = "large"
+first_runs = 2
+restart_runs = 0
+addons = ["dokuwiki"]
+
+[[point]]
+id = "C8-small"
+part = "C"
+stage = 1
+title = "XWiki push: 50 pages"
+driver = "acct-cli"
+runs = 3
+minutes = 6
+seed_minutes = 1
+need_mem_mb = 2500
+notes = 1000
+kind = "xwiki"
+size = "small"
+first_runs = 3
+restart_runs = 0
+addons = ["xwiki"]
+
+[[point]]
+id = "C8-medium"
+part = "C"
+stage = 1
+title = "XWiki push: 500 pages"
+driver = "acct-cli"
+runs = 3
+minutes = 18
+seed_minutes = 1
+need_mem_mb = 3500
+notes = 1000
+kind = "xwiki"
+size = "medium"
+first_runs = 3
+restart_runs = 0
+addons = ["xwiki"]
+
+[[point]]
+id = "C8-large"
+part = "C"
+stage = 1
+title = "XWiki push: 2,000 pages"
+driver = "acct-cli"
+runs = 2
+minutes = 34
+seed_minutes = 1
+need_mem_mb = 4500
+notes = 1000
+kind = "xwiki"
+size = "large"
+first_runs = 2
+restart_runs = 0
+addons = ["xwiki"]
+
+[[point]]
+id = "D14"
+part = "D"
+stage = 1
+title = "Archive of a Matrix room with 10,000 messages"
+driver = "acct-archive"
+runs = 3
+minutes = 15
+seed_minutes = 40
+need_mem_mb = 5000
+notes = 1000
+kind = "matrix"
+size = "tiny"
+first_runs = 3
+restart_runs = 0
+addons = ["matrix"]
+seed_extra = ["--count", "20000"]
+archive_room = "Mem Room 0000"
