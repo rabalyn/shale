@@ -487,7 +487,7 @@ fn data_032_a_file_that_another_program_saves_before_a_re_import_replaces_it_goe
             continue;
         }
         // the break: in `save_again::save` replace the `write_file_bytes(...)` call by `crate::fsutil::write_atomic_in(root, &file, data)?` (the unchecked write): v2 is overwritten and is in no trash
-        // (the copy of v1 is made before: `before` 1 read-back for it in the plain way is not needed, `copy_new` reads nothing back)
+        // `before` is 0: the copy of v1 to the trash (`copy_new`) reads nothing back, so the first read-back of the plain run is the one of the replace
         let armed = their_moments(&file, &[saves("v2")], plain, 0);
         let rel = super::save_again::save(&d, &dir, "report.pdf", b"new", &mut Vec::new()).unwrap();
         drop(armed);

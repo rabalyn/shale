@@ -369,7 +369,7 @@ fn data_032_a_status_that_is_saved_at_every_try_is_left_as_saved_and_nothing_of_
     }
     std::fs::write(&path, status_json(&[("B.md", "refused", Some(&hash('b')))])).unwrap();
     std::fs::write(out.join(STATUS_NAME), status_json(&[("A.md", "in_sync", Some(&hash('a')))])).unwrap();
-    let theirs: Vec<Theirs> = (0..crate::vault::NOTE_TRIES).map(|i| saves(&status_json(&[("C.md", "failed", None), ("B.md", "refused", Some(&hash(if i == 0 { 'b' } else { 'd' })))]))).collect();
+    let theirs: Vec<Theirs> = (0..crate::vault::NOTE_TRIES).map(|i| saves(&status_json(&[("C.md", "failed", None), ("B.md", "refused", Some(&hash(['b', 'd', 'e'][i % 3])))]))).collect();
     // the break: in `write_status` read `for _ in 0..1` or end the function with `Ok(said)` after the loop (no line, and the tries are not the constant)
     let armed = their_moments(&path, &theirs, false, 0);
     let taken = take_only(&vault, &out, &["A.md"]);

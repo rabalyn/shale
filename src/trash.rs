@@ -737,7 +737,7 @@ mod tests {
         if !crate::test_links::link_dir(&behind, &d.join(".trash")) {
             return;
         }
-        // the break: in `fsutil::keep_beside` delete the `ensure_no_links(root, path)?` line: the manifest behind the link is renamed and a new one is written there
+        // the break: in `fsutil::keep_beside` delete the `ensure_no_links(root, path)?` line: the manifest behind the link is renamed (the write of a new one is refused by `write_file_bytes` anyway), so `names` no longer holds only the manifest
         assert!(change_manifest(&d, &day_rel, |mut e| {
             e.push(entry("b"));
             Some(e)
