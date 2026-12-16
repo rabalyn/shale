@@ -3091,11 +3091,11 @@ impl ShaleApp {
         for t in self.all_tabs_mut() {
             t.editor.fold.moved(remap);
         }
-        for k in self.vdata.state.folds.keys().cloned().collect::<Vec<_>>() {
-            if let (Some(nk), Some(v)) = (remap(Path::new(&k)), self.vdata.state.folds.remove(&k)) {
-                self.vdata.state.folds.insert(rel_to_string(&nk), v);
-            }
-        }
+        // (asked first: the folds of a note that does not move stay, #1397; a stale entry at a target is replaced)
+        let folds = &mut self.vdata.state.folds;
+        let moves: Vec<(String, String)> = folds.keys().filter_map(|k| remap(Path::new(k)).map(|nk| (k.clone(), rel_to_string(&nk)))).collect();
+        let taken: Vec<(String, Vec<crate::fold::Key>)> = moves.into_iter().filter_map(|(k, nk)| folds.remove(&k).map(|v| (nk, v))).collect();
+        folds.extend(taken);
         // the notes the graphs leave out follow the move (LINK-030)
         crate::graph::left_out::moved(&mut self.vdata.settings.graph_left_out, remap);
         self.move_buffers(&remap);

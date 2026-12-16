@@ -437,11 +437,11 @@ impl FoldUi {
     /// A note or folder was moved: what is kept for `from` follows to the new path `remap` gives.
     pub fn moved(&mut self, remap: impl Fn(&Path) -> Option<PathBuf>) {
         fn rekey<V>(m: &mut HashMap<PathBuf, V>, remap: &impl Fn(&Path) -> Option<PathBuf>) {
-            for k in m.keys().cloned().collect::<Vec<_>>() {
-                if let (Some(nk), Some(v)) = (remap(&k), m.remove(&k)) {
-                    m.insert(nk, v);
-                }
-            }
+            // asked first: what is kept for a note that does not move stays where it is (#1397); all moved entries are taken
+            // out before any is put back, and one already at a target (stale) is replaced
+            let moves: Vec<(PathBuf, PathBuf)> = m.keys().filter_map(|k| remap(k).map(|nk| (k.clone(), nk))).collect();
+            let taken: Vec<(PathBuf, V)> = moves.into_iter().filter_map(|(k, nk)| m.remove(&k).map(|v| (nk, v))).collect();
+            m.extend(taken);
         }
         fn rekey_set(m: &mut HashSet<PathBuf>, remap: &impl Fn(&Path) -> Option<PathBuf>) {
             for k in m.iter().cloned().collect::<Vec<_>>() {
