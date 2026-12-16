@@ -3564,4 +3564,16 @@ mod tests {
         v.on_recovered(Ok(rec));
         assert_eq!(v.notices.iter().filter(|n| n.contains("cannot be read")).count(), 1, "{:?}", v.notices);
     }
+
+    // spec: MAIL-254, #1512
+    // Take out the `rec.failed.first()` problem in `on_recovered`: the failure of the check is not shown.
+    #[test]
+    fn a_failed_check_of_entries_shows_one_problem_line() {
+        let root = temp("recovered-failed");
+        let mut v = MailView::new(root.to_path_buf());
+        v.on_recovered(Ok(Recovery { failed: vec!["acct1/a: disk full".into(), "acct1/b: disk full".into()], ..Recovery::default() }));
+        let lines: Vec<&String> = v.problems.iter().filter(|p| p.contains("disk full")).collect();
+        assert_eq!(lines.len(), 1, "{:?}", v.problems);
+        assert!(lines[0].contains("2 entries") && lines[0].contains("others were checked"), "{}", lines[0]);
+    }
 }

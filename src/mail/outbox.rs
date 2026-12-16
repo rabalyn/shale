@@ -158,6 +158,40 @@ enum Found<T> {
     Unreadable(PathBuf, String),
 }
 
+/// Whose file it is: the account and id an entry, draft or record names inside. A file that names another mail than the path it is
+/// in (a copied or wrongly synced file) is not that mail's file (#1512).
+trait Owned {
+    fn owner(&self) -> Option<(&str, &str)>;
+}
+
+impl Owned for Item {
+    fn owner(&self) -> Option<(&str, &str)> {
+        Some((&self.account, &self.id))
+    }
+}
+
+impl Owned for DraftFile {
+    fn owner(&self) -> Option<(&str, &str)> {
+        Some((&self.draft.account, &self.draft.id))
+    }
+}
+
+impl Owned for Vec<ReplaceRecord> {
+    fn owner(&self) -> Option<(&str, &str)> {
+        None
+    }
+}
+
+/// The length that the name of an attachment file says (`<n>-<length>-<name>`).
+fn file_len(file: &str) -> Option<u64> {
+    file.split('-').nth(1).and_then(|l| l.parse::<u64>().ok())
+}
+
+/// Is there nothing at the place (not found, and not a link that points nowhere)? Any other answer is "something is there".
+fn not_there(p: &Path) -> bool {
+    matches!(std::fs::symlink_metadata(p), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+}
+
 /// The words for an entry that cannot be read.
 fn cannot_read(path: &Path, why: &str) -> String {
     format!("Shale cannot read this mail's entry in the outbox ({why}), so it may have been sent already. Look in Sent first. To send it all the same, copy the text into a new mail. The entry is left as it is: {}.", path.display())
@@ -313,7 +347,7 @@ impl Outbox {
     /// Is the attachment file there, whole? The length is in its name (`<n>-<length>-<name>`); a write is atomic, so
     /// a file that is there is whole, and the length is a second check.
     fn att_whole(&self, kind: &str, account: &str, id: &str, file: &str) -> bool {
-        let want = file.split('-').nth(1).and_then(|l| l.parse::<u64>().ok());
+        let want = file_len(file);
         self.path(kind, account, id, ".att").ok().and_then(|d| std::fs::metadata(d.join(file)).ok()).is_some_and(|m| m.is_file() && want.is_none_or(|w| w == m.len()))
     }
 
@@ -376,9 +410,10 @@ impl Outbox {
         for (i, a) in atts.iter_mut().enumerate() {
             let file = format!("{i}-{}-{}", a.data.len(), crate::mail::compose::safe_file_name(&a.name));
             let p = dir.join(&file);
-            // a saved attachment whose file is gone and whose bytes were not read back is kept as it is: an empty file
-            // written in its place would become an empty attachment (MAIL-216)
-            if a.data.is_empty() && !a.file.is_empty() && std::fs::symlink_metadata(dir.join(&a.file)).is_err() {
+            // a saved attachment whose bytes were not read back is kept as it is, whether its file is gone, cannot be read or is left over from a cut-off
+            // save: an empty file written in its place would become an empty attachment (MAIL-216, #1512). Only a file that says it is 0 bytes long and is
+            // there is written again (the same file).
+            if a.data.is_empty() && !a.file.is_empty() && (not_there(&dir.join(&a.file)) || file_len(&a.file) != Some(0)) {
                 continue;
             }
             // the length is in the name, so only the bytes can tell a replaced file of the same size apart
@@ -420,7 +455,7 @@ impl Outbox {
         let _g = lock();
         // an entry that cannot be read does not stop the save (#1512): writing the draft does not touch the entry, and the typed text must be on disk;
         // sending it is refused by `queue`
-        if matches!(self.find::<Item>("outbox", &draft.account, &draft.id, ".json")?, Found::Read(i) if i.state != State::Undone) {
+        if matches!(self.find_item(&draft.account, &draft.id)?, Found::Read(i) if i.state != State::Undone) {
             return Err("this mail is in the outbox already".into());
         }
         self.save_draft_locked(draft, now)
@@ -428,8 +463,11 @@ impl Outbox {
 
     /// Open a draft with its attachments. Attachments that cannot be read are listed in the second part.
     pub fn load_draft(&self, account: &str, id: &str) -> Result<(Draft, Vec<String>)> {
-        let raw = fsutil::read(self.path("drafts", account, id, ".json")?).map_err(err)?;
-        let f: DraftFile = serde_json::from_slice(&raw).map_err(|e| format!("the draft file is damaged: {e}"))?;
+        let f = match self.find_draft(account, id)? {
+            Found::Read(f) => f,
+            Found::Absent => return Err("this draft is not there".into()),
+            Found::Unreadable(p, why) => return Err(format!("the draft file cannot be read ({why}): {}", p.display())),
+        };
         let mut d = f.draft;
         let mut problems = vec![];
         self.read_atts("drafts", account, id, &mut d.attachments, &mut problems)?;
@@ -441,8 +479,7 @@ impl Outbox {
         let mut out = vec![];
         for acct in self.accounts("drafts", account) {
             for id in self.ids("drafts", &acct) {
-                let Ok(raw) = self.path("drafts", &acct, &id, ".json").and_then(|p| fsutil::read(p).map_err(err)) else { continue };
-                let Ok(f) = serde_json::from_slice::<DraftFile>(&raw) else { continue };
+                let Ok(Found::Read(f)) = self.find_draft(&acct, &id) else { continue };
                 out.push(DraftInfo { id, account: acct.clone(), subject: f.draft.subject.clone(), to: f.draft.to.clone(), saved: f.saved, attachments: f.draft.attachments.len() });
             }
         }
@@ -457,34 +494,52 @@ impl Outbox {
     }
 
     fn accounts(&self, kind: &str, only: Option<&str>) -> Vec<String> {
-        if let Some(a) = only {
-            return vec![a.to_string()];
+        match only {
+            Some(a) => vec![a.to_string()],
+            None => self.try_accounts(kind).unwrap_or_default(),
         }
-        let mut v: Vec<String> = std::fs::read_dir(self.root.join(kind)).map(|rd| rd.flatten().filter_map(|e| e.file_name().to_str().map(String::from)).filter(|n| crate::mail::store::valid_account_id(n)).collect()).unwrap_or_default();
+    }
+
+    /// The names in a folder: nothing when it is not there, an error with the folder's path when it is there and cannot be read (#1512).
+    fn names_in(dir: &Path) -> Result<Vec<String>> {
+        match std::fs::read_dir(dir) {
+            Ok(rd) => Ok(rd.flatten().filter_map(|e| e.file_name().to_str().map(String::from)).collect()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(vec![]),
+            Err(e) => Err(format!("the folder {} cannot be read: {e}", dir.display())),
+        }
+    }
+
+    fn try_accounts(&self, kind: &str) -> Result<Vec<String>> {
+        let mut v: Vec<String> = Self::names_in(&self.root.join(kind))?.into_iter().filter(|n| crate::mail::store::valid_account_id(n)).collect();
         v.sort();
-        v
+        Ok(v)
     }
 
     /// The ids that have a `.json` in the folder.
     fn ids(&self, kind: &str, account: &str) -> Vec<String> {
-        let Ok(dir) = self.dir(kind, account) else { return vec![] };
-        let mut v: Vec<String> = std::fs::read_dir(dir).map(|rd| rd.flatten().filter_map(|e| e.file_name().to_str().and_then(|n| n.strip_suffix(".json")).map(String::from)).filter(|id| valid_id(id)).collect()).unwrap_or_default();
+        self.try_ids(kind, account).unwrap_or_default()
+    }
+
+    fn try_ids(&self, kind: &str, account: &str) -> Result<Vec<String>> {
+        let mut v: Vec<String> = Self::names_in(&self.dir(kind, account)?)?.into_iter().filter_map(|n| n.strip_suffix(".json").map(String::from)).filter(|id| valid_id(id)).collect();
         v.sort();
-        v
+        Ok(v)
     }
 
     // ------------------------------------------------------------ the outbox
 
     /// Look for a JSON file of an entry, draft or record. `Absent` only when the file really is not there (not found, and not a link that points
     /// nowhere either); every other failure to read it, and a file that does not parse, is `Unreadable`. Only an invalid id or account is an `Err`.
-    fn find<T: serde::de::DeserializeOwned>(&self, kind: &str, account: &str, id: &str, ext: &str) -> Result<Found<T>> {
+    /// A file that parses but names another account or id than its path is `Unreadable` too ("it names another mail"): nothing is done to the mail it names.
+    fn find<T: serde::de::DeserializeOwned + Owned>(&self, kind: &str, account: &str, id: &str, ext: &str) -> Result<Found<T>> {
         let p = self.path(kind, account, id, ext)?;
         match fsutil::read(&p) {
-            Ok(raw) => Ok(match serde_json::from_slice(&raw) {
+            Ok(raw) => Ok(match serde_json::from_slice::<T>(&raw) {
+                Ok(v) if v.owner().is_some_and(|o| o != (account, id)) => Found::Unreadable(p, "it names another mail".to_string()),
                 Ok(v) => Found::Read(v),
                 Err(e) => Found::Unreadable(p, format!("damaged: {e}")),
             }),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound && matches!(std::fs::symlink_metadata(&p), Err(m) if m.kind() == std::io::ErrorKind::NotFound) => Ok(Found::Absent),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound && not_there(&p) => Ok(Found::Absent),
             Err(e) => {
                 let why = e.to_string();
                 let why = why.strip_prefix(&format!("{}: ", p.display())).unwrap_or(&why).to_string();
@@ -493,8 +548,16 @@ impl Outbox {
         }
     }
 
+    fn find_item(&self, account: &str, id: &str) -> Result<Found<Item>> {
+        self.find("outbox", account, id, ".json")
+    }
+
+    fn find_draft(&self, account: &str, id: &str) -> Result<Found<DraftFile>> {
+        self.find("drafts", account, id, ".json")
+    }
+
     fn read_item(&self, account: &str, id: &str) -> Result<Item> {
-        match self.find("outbox", account, id, ".json")? {
+        match self.find_item(account, id)? {
             Found::Read(i) => Ok(i),
             Found::Absent => Err("this mail is not in the outbox".into()),
             Found::Unreadable(p, why) => Err(cannot_read(&p, &why)),
@@ -509,7 +572,7 @@ impl Outbox {
     #[cfg(test)]
     pub fn get(&self, account: &str, id: &str) -> Option<Item> {
         let _g = lock();
-        match self.find("outbox", account, id, ".json") {
+        match self.find_item(account, id) {
             Ok(Found::Read(i)) => Some(i),
             _ => None,
         }
@@ -539,7 +602,13 @@ impl Outbox {
     /// after the outbox entry is whole; a crash in between leaves both, and [`Outbox::recover`] puts the draft away.
     pub fn queue(&self, draft: &Draft, built: &Built, now: i64, send_after: i64, date: &str) -> Result<Item> {
         let _g = lock();
-        match self.find::<Item>("outbox", &draft.account, &draft.id, ".json")? {
+        // bytes that were not read back are never sent as an empty attachment: the built message would hold it, and an outbox file of that name that is there
+        // would let `begin_send` pass (#1512). One that is not there ends the send as failed, with the reason (MAIL-218).
+        let outbox_att_dir = self.path("outbox", &draft.account, &draft.id, ".att")?;
+        if let Some(a) = draft.attachments.iter().find(|a| a.data.is_empty() && !a.file.is_empty() && file_len(&a.file) != Some(0) && !not_there(&outbox_att_dir.join(&a.file))) {
+            return Err(format!("The attachment “{}” could not be read, so the mail was not put in the outbox. Open the draft again and add the file.", a.name));
+        }
+        match self.find_item(&draft.account, &draft.id)? {
             Found::Absent => {}
             // an entry that is there and cannot be read may be a mail that was sent: nothing is written, moved or sent over it (#1512)
             Found::Unreadable(p, why) => return Err(cannot_read(&p, &why)),
@@ -709,6 +778,11 @@ impl Outbox {
             self.write(&self.path("drafts", &d.account, &d.id, ".eml")?, &b.bytes)?;
         }
         let json = serde_json::to_vec_pretty(&DraftFile { version: 1, saved: now, draft: d }).map_err(err)?;
+        // a draft file that is there and cannot be read is never written over: it goes to the trash as it is, then the new one is written (#1512).
+        // No step when the draft is absent or readable.
+        if let Found::Unreadable(..) = self.find_draft(&draft.account, &draft.id)? {
+            self.put_away("drafts", &draft.account, &format!("{}.json", draft.id), &crate::today::today_string())?;
+        }
         self.write(&self.path("drafts", &draft.account, &draft.id, ".json")?, &json)
     }
 
@@ -727,11 +801,11 @@ impl Outbox {
     pub fn recover(&self, now: i64, date: &str) -> Result<Recovery> {
         let _g = lock();
         let mut r = Recovery::default();
-        for acct in self.accounts("outbox", None) {
-            for id in self.ids("outbox", &acct) {
-                match self.find::<Item>("outbox", &acct, &id, ".json") {
+        for acct in self.recover_names(self.try_accounts("outbox"), &mut r) {
+            for id in self.recover_names(self.try_ids("outbox", &acct), &mut r) {
+                match self.find_item(&acct, &id) {
                     Ok(Found::Read(item)) => {
-                        if let Err(e) = self.recover_item(item, now, date, &mut r) {
+                        if let Err(e) = self.recover_item(&acct, &id, item, now, date, &mut r) {
                             r.failed.push(format!("{acct}/{id}: {e}"));
                         }
                     }
@@ -740,9 +814,9 @@ impl Outbox {
                 }
             }
         }
-        for acct in self.accounts("drafts", None) {
-            for id in self.ids("drafts", &acct) {
-                match self.find::<DraftFile>("drafts", &acct, &id, ".json") {
+        for acct in self.recover_names(self.try_accounts("drafts"), &mut r) {
+            for id in self.recover_names(self.try_ids("drafts", &acct), &mut r) {
+                match self.find_draft(&acct, &id) {
                     Ok(Found::Read(_)) => {}
                     // never moved or written over: it may be the only copy of a text (the entry of an `Undone` mail is kept for it too)
                     Ok(Found::Unreadable(path, _)) => {
@@ -752,7 +826,7 @@ impl Outbox {
                     Ok(Found::Absent) | Err(_) => continue,
                 }
                 // a draft that has the id of a mail in the outbox: the mail was queued, the draft is stale
-                match self.find::<Item>("outbox", &acct, &id, ".json") {
+                match self.find_item(&acct, &id) {
                     Ok(Found::Read(i)) if i.state != State::Undone => match self.put_away_all("drafts", &acct, &id, date) {
                         Ok(()) => r.drafts_superseded += 1,
                         Err(e) => r.failed.push(format!("{acct}/{id}: {e}")),
@@ -766,29 +840,37 @@ impl Outbox {
         Ok(r)
     }
 
-    fn recover_item(&self, mut item: Item, now: i64, date: &str, r: &mut Recovery) -> Result<()> {
-        let (acct, id) = (item.account.clone(), item.id.clone());
+    /// The names of a folder for the start-up check: a folder that is there and cannot be read is reported and looks empty, so the others are still checked.
+    fn recover_names(&self, names: Result<Vec<String>>, r: &mut Recovery) -> Vec<String> {
+        names.unwrap_or_else(|e| {
+            r.failed.push(e);
+            vec![]
+        })
+    }
+
+    /// `acct` and `id` are those of the file's path, never those the content names (`find` has refused a file that names another mail).
+    fn recover_item(&self, acct: &str, id: &str, mut item: Item, now: i64, date: &str, r: &mut Recovery) -> Result<()> {
         match item.state {
             State::Sending => {
                 item.state = State::Unsure;
                 item.error = Some("Shale was closed while this mail was being sent".into());
                 self.write_item(&item)?;
-                r.unsure.push(id);
+                r.unsure.push(id.to_string());
             }
             State::Undone => {
                 // an undo that was cut off: the draft may be there already
-                match self.find::<DraftFile>("drafts", &acct, &id, ".json")? {
+                match self.find_draft(acct, id)? {
                     // the draft is there and cannot be read: the good copy in the outbox is not put away, both stay (the draft is reported with the unreadable drafts)
                     Found::Unreadable(..) => return Ok(()),
                     Found::Read(_) => {}
                     Found::Absent => {
                         let mut d = item.draft.clone();
                         let mut problems = vec![];
-                        self.read_atts("outbox", &acct, &id, &mut d.attachments, &mut problems)?;
+                        self.read_atts("outbox", acct, id, &mut d.attachments, &mut problems)?;
                         self.save_draft_locked(&d, now)?;
                     }
                 }
-                self.put_away_all("outbox", &acct, &id, date)?;
+                self.put_away_all("outbox", acct, id, date)?;
                 r.undone_finished += 1;
             }
             _ => {}
@@ -1385,6 +1467,166 @@ pub mod tests {
         assert_eq!(r.unreadable.iter().map(|u| (u.kind, u.id.clone(), u.path.clone())).collect::<Vec<_>>(), vec![("drafts", d.id.clone(), dj)]);
         assert_eq!(ob.get("acct1", &d.id).unwrap().state, State::Undone);
         assert_eq!(snap(&root), before, "nothing was moved or written");
+    }
+
+    fn att_file_of(ob: &Outbox, d: &Draft) -> String {
+        ob.get("acct1", &d.id).unwrap().draft.attachments[0].file.clone()
+    }
+
+    // spec: MAIL-254, #1512
+    // Take out the `Ok(v) if v.owner().is_some_and(…)` arm of `find`: the entry under `a`'s name that holds `c`'s mail is taken for `c`'s, and the check
+    // puts the files of `a` away.
+    #[test]
+    fn an_entry_that_names_another_mail_is_not_that_mails_and_nothing_of_the_other_is_touched() {
+        let root = temp("names-another");
+        let (ob, c) = undone_by_a_failed_undo(&root);
+        let a = draft("acct1", "A", "UNIQUE-TEXT-a");
+        ob.queue(&a, &built(&a), NOW, NOW, DATE).unwrap();
+        // the JSON of `c` (an Undone entry) was copied to the name of `a`
+        std::fs::copy(entry_json(&root, &c.id), entry_json(&root, &a.id)).unwrap();
+        let of_a = |root: &Path| snap(root).into_iter().filter(|(f, _)| f.contains(&a.id)).collect::<Vec<_>>();
+        let before = of_a(&root);
+        let r = ob.recover(NOW + 1, DATE).unwrap();
+        assert_eq!(r.unreadable.iter().map(|u| (u.kind, u.id.clone())).collect::<Vec<_>>(), vec![("outbox", a.id.clone())], "{r:?}");
+        assert_eq!(r.undone_finished, 1, "only the mail itself was finished, once");
+        assert_eq!(of_a(&root), before, "no file of `a` was written, moved or put away");
+        assert!(ob.list_drafts(None).iter().all(|i| i.id == c.id));
+        let e = ob.queue(&a, &built(&a), NOW + 2, NOW + 2, DATE).unwrap_err();
+        assert!(e.contains("cannot read") && e.contains("names another mail"), "{e}");
+        assert_eq!(of_a(&root), before);
+        assert!(ob.begin_send("acct1", &a.id, NOW + 9).is_err_and(|e| e.contains("names another mail")));
+    }
+
+    // spec: MAIL-254, MAIL-216, #1512
+    // Take out `|| file_len(&a.file) != Some(0)` in `write_atts`: the left-over file counts as "there" and an EMPTY attachment is written; the first assertion fails.
+    #[test]
+    fn bytes_that_were_not_read_back_never_become_an_empty_attachment_whatever_the_file_is() {
+        // 1. the rebuild of an Undone draft finds a whole left-over file in the drafts folder: it gets its bytes back
+        let root = temp("att-leftover");
+        let (ob, d) = undone_by_a_failed_undo(&root);
+        let file = att_file_of(&ob, &d);
+        let dir = root.join("drafts").join("acct1").join(format!("{}.att", d.id));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(&file), [9u8, 8, 7]).unwrap();
+        ob.recover(NOW + 1, DATE).unwrap();
+        let (back, problems) = ob.load_draft("acct1", &d.id).unwrap();
+        assert!(problems.is_empty() && back.attachments[0].data.as_slice() == [9u8, 8, 7], "{problems:?}");
+        // 2. no file at all: the draft says the attachment could not be read
+        let root = temp("att-none");
+        let (ob, d) = undone_by_a_failed_undo(&root);
+        ob.recover(NOW + 1, DATE).unwrap();
+        let (_, problems) = ob.load_draft("acct1", &d.id).unwrap();
+        assert!(problems.iter().any(|p| p.contains("a.bin") && p.contains("could not be read")), "{problems:?}");
+        // 3. a FOLDER in the place of the file: there, and not readable; it stays, and nothing empty is written
+        let root = temp("att-folder");
+        let (ob, d) = undone_by_a_failed_undo(&root);
+        let file = att_file_of(&ob, &d);
+        let in_the_way = root.join("drafts").join("acct1").join(format!("{}.att", d.id)).join(&file);
+        std::fs::create_dir_all(&in_the_way).unwrap();
+        ob.recover(NOW + 1, DATE).unwrap();
+        assert!(in_the_way.is_dir());
+        let (back, problems) = ob.load_draft("acct1", &d.id).unwrap();
+        assert!(!problems.is_empty() && back.attachments[0].file == file, "{problems:?}");
+        assert!(!in_the_way.with_file_name(format!("0-0-{}", "a.bin")).exists(), "no empty file was made");
+    }
+
+    // spec: MAIL-254, MAIL-216, #1512
+    // Take out `!a.file.is_empty() &&` in the condition of `write_atts`: an attachment that really is 0 bytes long is never written and the draft loses it.
+    #[test]
+    fn an_attachment_that_really_is_empty_is_still_saved_and_comes_back() {
+        let root = temp("att-zero");
+        let ob = Outbox::new(&root);
+        let mut d = draft("acct1", "Z", "text");
+        d.attachments.push(Att { name: "zero.txt".into(), mime: "text/plain".into(), data: Arc::new(vec![]), file: String::new(), choice: None });
+        ob.save_draft(&d, NOW).unwrap();
+        let (back, problems) = ob.load_draft("acct1", &d.id).unwrap();
+        assert!(problems.is_empty() && back.attachments[0].data.is_empty() && back.attachments[0].file.starts_with("0-0-"), "{problems:?}");
+        // saved again as it came back (its file is there and says 0)
+        ob.save_draft(&back, NOW + 1).unwrap();
+        assert!(ob.load_draft("acct1", &d.id).unwrap().1.is_empty());
+    }
+
+    // spec: MAIL-254, MAIL-218, #1512
+    // Take out the `if let Some(a) = …` refusal at the top of `Outbox::queue`: a draft whose bytes were not read, with the outbox file of that name there, is queued with
+    // an EMPTY attachment in its message, and `begin_send` lets it pass because the file is whole.
+    #[test]
+    fn a_draft_with_an_unread_attachment_is_not_queued_when_its_file_is_there_and_fails_when_the_file_is_not() {
+        let root = temp("unread-queue");
+        let ob = Outbox::new(&root);
+        let mut d = draft("acct1", "U", "text");
+        d.attachments.push(Att { name: "a.bin".into(), mime: "application/octet-stream".into(), data: Arc::new(vec![9, 8, 7]), file: String::new(), choice: None });
+        let unread = |d: &Draft| {
+            let mut u = d.clone();
+            u.attachments[0].data = Arc::new(vec![]);
+            u.attachments[0].file = "0-3-a.bin".into();
+            u
+        };
+        // the file is there in the outbox folder
+        let dir = root.join("outbox").join("acct1").join(format!("{}.att", d.id));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("0-3-a.bin"), [9u8, 8, 7]).unwrap();
+        let before = snap(&root);
+        let e = ob.queue(&unread(&d), &built(&unread(&d)), NOW, NOW, DATE).unwrap_err();
+        assert!(e.contains("could not be read") && e.contains("a.bin"), "{e}");
+        assert_eq!(snap(&root), before, "nothing was written");
+        // the file is not there: queued as always, and the send ends as failed with the reason
+        let root2 = temp("unread-queue-missing");
+        let ob2 = Outbox::new(&root2);
+        let item = ob2.queue(&unread(&d), &built(&unread(&d)), NOW, NOW, DATE).unwrap();
+        let e = ob2.begin_send("acct1", &item.id, NOW + 1).unwrap_err();
+        assert!(e.contains("was not sent"), "{e}");
+        assert_eq!(ob2.get("acct1", &item.id).unwrap().state, State::Failed);
+    }
+
+    // spec: MAIL-254, #1512
+    // Take out the `put_away(…)` in `save_draft_locked` (write straight over the file): the damaged bytes are gone at the end of the first part and in the crash part.
+    #[test]
+    fn saving_over_a_draft_that_cannot_be_read_puts_it_in_the_trash_first_and_a_crash_never_loses_it() {
+        let damaged: &[u8] = b"{ not json";
+        let has_damaged = |root: &Path| snap(root).iter().any(|(_, b)| b == damaged);
+        let root = temp("draft-over");
+        let ob = Outbox::new(&root);
+        let d = draft("acct1", "S", "old text");
+        ob.save_draft(&d, NOW).unwrap();
+        let dj = root.join("drafts").join("acct1").join(format!("{}.json", d.id));
+        std::fs::write(&dj, damaged).unwrap();
+        let mut d2 = d.clone();
+        d2.body = "UNIQUE-TEXT-new".into();
+        ob.save_draft(&d2, NOW + 1).unwrap();
+        assert_eq!(ob.load_draft("acct1", &d.id).unwrap().0.body, "UNIQUE-TEXT-new");
+        assert!(snap(&root).iter().any(|(f, b)| f.starts_with(".trash/") && f.ends_with(&format!("drafts/acct1/{}.json", d.id)) && b == damaged), "the old bytes are in the trash as they were");
+        // a crash at every step: the damaged file is in its place or in the trash, never gone
+        for n in 0..6 {
+            let root = temp(&format!("draft-over-crash-{n}"));
+            let ob = Outbox::new(&root);
+            ob.save_draft(&d, NOW).unwrap();
+            std::fs::write(root.join("drafts").join("acct1").join(format!("{}.json", d.id)), damaged).unwrap();
+            ob.crash_at_step(n);
+            let saved = ob.save_draft(&d2, NOW + 1);
+            ob.no_crash();
+            assert!(has_damaged(&root), "crash at {n}");
+            if saved.is_ok() {
+                assert_eq!(ob.load_draft("acct1", &d.id).unwrap().0.body, "UNIQUE-TEXT-new", "crash at {n}");
+            }
+        }
+    }
+
+    // spec: MAIL-254, #1512
+    // Make `names_in` answer `Ok(vec![])` for every error (not only NotFound): the check says nothing and the assertion on `failed` fails.
+    // Unix only: Windows may answer NotFound (not NotADirectory) when a file stands where a folder should be, so the kind is not portable.
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_of_the_outbox_that_cannot_be_read_is_reported_by_the_start_up_check() {
+        let root = temp("folder-unreadable");
+        let ob = Outbox::new(&root);
+        std::fs::create_dir_all(root.join("outbox")).unwrap();
+        std::fs::write(root.join("outbox").join("acct1"), b"in the way").unwrap();
+        let r = ob.recover(NOW, DATE).unwrap();
+        assert_eq!(r.failed.len(), 1, "{r:?}");
+        assert!(r.failed[0].contains("cannot be read") && r.failed[0].contains("acct1"), "{:?}", r.failed);
+        assert!(r.unreadable.is_empty());
+        // a folder that is not there is not a fault
+        assert_eq!(Outbox::new(&temp("folder-absent")).recover(NOW, DATE).unwrap(), Recovery::default());
     }
 
     // spec: MAIL-130, MAIL-132
