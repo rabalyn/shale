@@ -441,6 +441,19 @@ back with the sync, not at your click.
   message (every version stays, only the text goes), and the old data is deleted from the repository. This
   runs in the background, at most once an hour; **Settings → Matrix → Deleted messages → Purge now** runs it at
   once (it says how many deletions wait). It never runs during a [[Git sync|sync]].
+- **Every version of the history is searched, whatever the note was called then.** A note that you moved or renamed
+  has its earlier versions under the earlier name; Shale finds the message in them by its block id (`m-` and 16
+  hex digits) and takes the text out, but only from a version that is the same chat note: the same kind, account,
+  room and day (a note of a month and the note of a day of it count as the same). A version of another room, account
+  or day with the same id, a note of yours that only links to the message, and a note whose properties are missing
+  are not changed. In the quote of a reply the preview text of the message goes (the link stays); nothing else of
+  that note changes. Whatever holds the block id and is **not** cleaned is counted and said, never passed over: a
+  version that cannot be read as text or written back in its encoding, one that starts with two byte order marks,
+  one larger than 64 MB, a chat note that is not known to be the same note, and a quoted, indented or hand-made copy
+  of the message's block (Shale does not change a copy it did not write). The history is then not said to be clean:
+  the deletion leaves the queue with a **report** in Settings → Matrix → Deleted messages (notes and counts, never
+  the text), which stays until you press **Dismiss report**. Not found: text in UTF-16 notes, a copy of a message
+  that has lost its block id, and attachments saved under an earlier name.
 
 Most of this is not even needed: **chat notes wait before the history takes them.** A note of a chat and the
 files it links are **not committed** by the file history or by a git sync until they were unchanged for

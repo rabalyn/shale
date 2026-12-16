@@ -1872,7 +1872,11 @@ a made-up university, Northfield University (`matrix.northfield.example`, login 
   **Also purge deleted chat messages from the synced history** is on (typed sentence) and the person says yes to
   each run, from the synced git history by a rewrite and a force-push with a lease, which other devices follow.
   Chat notes and their files wait **24 hours** (a setting) before the file history or a sync commits them, so
-  most deletions never reach a history. The settings and the guide list what cannot be reached.
+  most deletions never reach a history. The search goes through every version of the history by the message's
+  block id, also under an earlier name of the note, and changes a version only when it is the same chat note;
+  what holds the id and is not cleaned (unreadable versions, copies made by hand, notes of another room) is
+  counted and kept in a report in the settings until it is dismissed (CHAT-571). The settings and the guide list
+  what cannot be reached.
 - **Settings → Matrix** signs in to Matrix accounts: type a user ID or a server, **Sign in** opens the
   browser (the password is typed there, never in Shale), the steps are shown, with the address as a link when the
   browser did not open, and **Cancel** (CHAT-151). The older single sign-on is under **Advanced**. Accounts come back
