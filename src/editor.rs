@@ -10,6 +10,9 @@ mod callout_ui;
 mod callout_ui_tests;
 #[cfg(test)]
 mod carousel_ui_tests;
+mod chip_ui;
+#[cfg(test)]
+mod chip_ui_tests;
 #[cfg(test)]
 mod citation_ui_tests;
 mod cite;
@@ -2479,16 +2482,6 @@ impl NoteEditor {
         } else {
             Embeds::default()
         };
-        // a shown slide with nothing to draw (a note, a file the editor has no preview of, a PDF still rendering) is a strip that names
-        // the file, so its buttons stay (EDIT-208)
-        for (c, shown) in cars.iter().zip(&car_shown) {
-            let Some(slide) = shown.map(|n| &c.slides[n]) else { continue };
-            let found = window_links.iter().find(|(l, _)| l.embed && base.line + text[base.byte..l.range.start].matches('\n').count() == slide.line);
-            if let Some((l, _)) = found.filter(|(l, _)| car_links.iter().any(|(r, _)| *r == l.range) && !images.iter().any(|i| i.0 == l.range)) {
-                let size = crate::embed_size::not_downloaded(max_w);
-                images.push((l.range.clone(), size.y + 6.0 + caption_h, Art::Notice(format!("{} can't be shown here", slide.target)), size));
-            }
-        }
         images.sort_by_key(|i| i.0.start);
         // the image shown of a carousel has the row of its buttons below it: (the embed's number, the carousel's)
         let mut bars: Vec<(usize, usize)> = Vec::new();
@@ -2509,6 +2502,9 @@ impl NoteEditor {
         // text in the middle of a frame, the pictures are found again in the new text, so they
         // stay pictures instead of flashing back to link text for a frame.
         let image_keys: Vec<(String, f32)> = images.iter().map(|(r, h, _, _)| (text[r.clone()].to_string(), *h)).collect();
+        // the chips of the rendered lines (FRG-217): planned for the probe of the background pass too, whatever its shortcut above leaves out, because a chip changes
+        // where a line wraps
+        let chips = chip_ui::plan(&chip_ui::Cx { ui, text, base, preview: &preview, fold: &fold, fonts, column: max_w }, &mut self.win);
         let numbered_default = self.numbered_headings;
         self.assist.thesis = self.thesis.clone();
         let thesis = self.thesis.clone();
@@ -2546,6 +2542,7 @@ impl NoteEditor {
             fonts,
             links: &links,
             links_text: &links_text,
+            chips: &chips,
             vault,
             rel,
             parse: &mut self.parse,
@@ -2554,6 +2551,7 @@ impl NoteEditor {
             cite_marks: Arc::default(),
             number_marks: Arc::default(),
             formula_marks: Arc::default(),
+            chip_marks: Arc::default(),
             base,
             number_part,
         };
@@ -2611,7 +2609,7 @@ impl NoteEditor {
         if self.base.end != usize::MAX {
             self.base.end = end_now;
         }
-        let NoteLayouter { number_marks, formula_marks, cite_marks, .. } = lay;
+        let NoteLayouter { number_marks, formula_marks, cite_marks, chip_marks, .. } = lay;
         self.sel().take(ui.ctx(), view::Press::of(ui, &output.response.response));
         let resp = &output.response.response;
         if resp.changed() {
@@ -2652,6 +2650,8 @@ impl NoteEditor {
         let shown_folds = fold.at(view.text());
         let hidden_bytes = shown_folds.view.byte_ranges(view.text());
         paint_numbers(ui, &number_marks, &view, &hidden_bytes);
+        // the chips of the addresses an add-on knows, in the room the layout left for them (FRG-217)
+        chip_ui::paint(ui, &chip_marks, &view);
         // the line at the top of the view, for the outline: two binary searches over what is laid out (LINK-028)
         self.top_line = view.top_line(ui.clip_rect());
         if let Some(slot) = find_slot {

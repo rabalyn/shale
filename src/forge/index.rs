@@ -410,6 +410,8 @@ pub fn current() -> Option<Arc<Snapshot>> {
 /// Makes `snapshot` the one of the window (none: the add-on is off or has no account).
 pub fn install(snapshot: Option<Arc<Snapshot>>) {
     *lock(current_cell()) = snapshot;
+    // the chips of the editor's lines are another thing now (FRG-217)
+    crate::link_chip::changed();
 }
 
 /// The next number for a snapshot: they only go up.
