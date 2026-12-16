@@ -184,11 +184,8 @@ impl ShaleApp {
         if self.vault_load.is_loading() {
             return;
         }
-        // a running sync ends first, without freezing the window (VAULT-037)
-        if self.vault.is_some() && self.defer_leave(super::vault_close::Leave::Open(path.to_path_buf(), after.clone())) {
-            return;
-        }
-        if !self.prepare_vault_switch() {
+        // a running sync and the updates of the group lists end first, without freezing the window (VAULT-037, PPL-057)
+        if !self.leave_ready(&super::vault_close::Leave::Open(path.to_path_buf(), after.clone())) {
             return;
         }
         // a known vault's folder is never made silently (VAULT-038); that is looked at on the worker
@@ -201,6 +198,11 @@ impl ShaleApp {
     pub(crate) fn vault_load_tick(&mut self, ctx: &egui::Context) {
         if self.vault_load.is_loading() {
             ctx.request_repaint_after(std::time::Duration::from_millis(100));
+        }
+        // the vault that is open is not left while updates of its group lists run or wait: they are finished first (#1431)
+        if self.vault.is_some() && self.groups_pending() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(100));
+            return;
         }
         let Some(loaded) = self.vault_load.poll() else { return };
         match loaded.result {
