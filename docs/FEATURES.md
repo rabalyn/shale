@@ -1971,6 +1971,7 @@ a made-up university, Northfield University (`matrix.northfield.example`, login 
   message for six quick emoji and the full picker, or **React…** in its menu; a click on a chip toggles your own reaction, with no undo window and no question).
   The vault's notes follow all of it as they follow other people's messages (CHAT-538). A room's notification mode
   (all messages, mentions only, mute) can be changed from the room's menu.
+- **A message that could not leave** (CHAT-565, SEC-102, #1477): a sent message that the client did not confirm before Shale ended is kept in an encrypted file in the data folder (key in the system keyring) and comes back into its box at the next start with a notice that names the room, marked "may have been sent" when it was handed over; it is never sent by itself. Only sent messages are kept; Discard keeps nothing; removing the account deletes them.
 - **Files as attachments** (CHAT-524 to CHAT-529, #847): a `[[link]]` or an embed `![[…]]` in the box that names **exactly one file of the vault**
   becomes a chip under the box (name, kind, size, a cross to take it out); a link that names none, several or a folder is shown
   in red with the reason and goes as plain text. Pressing Send asks about **every** file in a dialog of its own, one after the

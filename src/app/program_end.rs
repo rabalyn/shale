@@ -12,6 +12,7 @@
 //! begin under. Every step stands apart: one that panics does not stop the ones after it.
 
 use super::{sync, ShaleApp};
+use crate::chat::state::QuitAnswer;
 use crate::session_end;
 use eframe::egui;
 use std::time::{Duration, Instant};
@@ -29,6 +30,11 @@ pub(crate) enum Leave {
 /// a sync that holds it is usually a quick merge. What cannot be saved by then goes to the recovery folder, which needs no lock (DATA-028).
 const SESSION_TREE_WAIT: Duration = Duration::from_secs(2);
 
+/// What the end of a session does with the chat messages that are held (CHAT-509, CHAT-565; owner, 2026-12-16): they are sent now, as "Send now" of the
+/// question of a close, and the ones the client did not confirm in time are kept in the encrypted file (CHAT-565). To discard them instead (the owner may
+/// change this), this is [`QuitAnswer::Discard`]: `answer_quit` takes either, and the file is written only for "Send now", so nothing else changes.
+const SESSION_END_HOLD: QuitAnswer = QuitAnswer::SendNow;
+
 /// What the window keeps of the end of the program.
 pub(crate) struct ProgramEnd {
     /// Where the system's request is looked up: this process's ([`session_end::process`]); a test gives it one of its own.
@@ -41,6 +47,8 @@ pub(crate) struct ProgramEnd {
     running: Option<Leave>,
     /// How the program ends itself when the display is lost (`std::process::exit`; a test notes the call instead).
     pub(crate) end_process: fn(i32),
+    /// How the wait for the chat queue lets time pass between two rounds (`thread::sleep`; a test with a held clock moves the clock and counts the rounds instead).
+    pub(crate) pause: fn(Duration),
     /// Tests: called with the name of each step, inside the step (it may block, or panic).
     #[cfg(test)]
     pub(crate) gate: Option<Box<dyn Fn(&str) + Send>>,
@@ -52,6 +60,7 @@ impl Default for ProgramEnd {
             source: session_end::process(),
             deadline: session_end::DEADLINE,
             end_process: |code| std::process::exit(code),
+            pause: std::thread::sleep,
             done: None,
             running: None,
             #[cfg(test)]
@@ -253,10 +262,11 @@ impl ShaleApp {
     /// the client, which stores them in its send queue. This only hands over and polls once; it does not wait (the client's calls return at once, CHAT-101).
     /// After a normal close nothing is held and nothing happens.
     fn hand_over_chat(&mut self) {
-        if self.chat.hold.is_empty() && self.chat.files.unqueued() == 0 {
+        if self.chat.all_handed_over() {
             return;
         }
-        self.chat.answer_quit(crate::chat::state::QuitAnswer::SendNow);
+        // (the answer writes the file of CHAT-565 first, then hands over)
+        self.chat.answer_quit(SESSION_END_HOLD);
         self.chat_tick_once();
     }
 
@@ -268,13 +278,17 @@ impl ShaleApp {
     }
 
     /// Wait until the client has put every handed-over message in its stored send queue, as long as there is time: for the end of a session what is left, for a
-    /// close the 10 seconds the question of a close allows (`LEAVE_AFTER`). Nothing to wait for after a normal close.
+    /// close what is left of the 10 seconds that "Send now" began (`ChatState::leave_by`: one budget for the whole leaving, so a question whose time ran out is not
+    /// waited for a second time); a close that asked nothing has the 10 seconds from here. The clock is `scheduler::now`, which a test holds. Then the file of
+    /// messages that could not leave is written as it stands (CHAT-565): what is not confirmed stays in it, marked "may have been sent".
     fn wait_for_chat_queue(&mut self, budget: &Budget) {
-        let end = budget.end.unwrap_or_else(|| Instant::now() + Duration::from_secs_f64(crate::chat::composer::hold::LEAVE_AFTER));
-        while !self.chat.all_handed_over() && Instant::now() < end {
-            std::thread::sleep(Duration::from_millis(20));
+        let closed_end = self.chat.leave_by.unwrap_or_else(|| crate::scheduler::now() + Duration::from_secs_f64(crate::chat::composer::hold::LEAVE_AFTER));
+        let over = |end: Option<Instant>| end.map_or_else(|| crate::scheduler::now() >= closed_end, |e| Instant::now() >= e);
+        while !self.chat.all_handed_over() && !over(budget.end) {
+            (self.program_end.pause)(Duration::from_millis(20));
             self.chat_tick_once();
         }
+        self.chat.finish_undelivered();
     }
 
     /// Drop the kept throw-away GnuPG home (SEC-063). That stops its agent (`gpgconf --kill all`, up to 10 seconds, and `gpgconf` may be gone): at the end of a

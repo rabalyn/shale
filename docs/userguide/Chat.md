@@ -216,6 +216,13 @@ that you know who can read it.
   close the window with messages waiting, Shale asks "N messages are waiting to be sent: Send now, Discard, Cancel"; signing
   out or removing the account discards them and says so. A message that cannot be handed over when its time is up
   (the account is not connected, or the room is not encrypted any more) is not lost: it goes back into the box with the reason.
+- **A message that could not leave when Shale closed**: when Shale ends (a shutdown, a logout, an error, or a close after
+  **Send now**), messages that were waiting are sent at once. If the chat program does not confirm that it stored a message
+  in time, Shale keeps it in an **encrypted file** in its data folder (the key is in your system keyring; nothing is
+  readable in the file) and puts it back into its box at the next start, with a notice that names the room. It is **never
+  sent by itself**. If the notice says it **may have been sent**, look in the room first. Files that went with it are not
+  kept: add them again. If the file cannot be read (the key is gone), you are told, and the file is kept aside. Only
+  messages you sent are kept, never what you merely typed. Signing out or removing the account deletes them.
 - **Sending, failing, retrying**: once the hold is over the message shows in the timeline at once, as yours, with
   "Sending…". When the server has it, it is a normal message (no second copy). If the connection is down it says "Waiting for
   the connection…" and goes out by itself when it is back; a message still waiting when you quit goes out the next time the

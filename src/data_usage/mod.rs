@@ -80,6 +80,8 @@ pub struct Places {
     pub linked: crate::media::linked::Links,
     /// `<data folder>/shale/addons/matrix`: the accounts of the Matrix add-on and their stores (CHAT-427)
     pub matrix_root: PathBuf,
+    /// `<data folder>/shale/chat-undelivered.bin`: the encrypted file of chat messages that could not leave (CHAT-565, SEC-102)
+    pub chat_held: PathBuf,
 }
 
 impl Places {
@@ -102,6 +104,7 @@ impl Places {
             addons: vec![],
             linked: Default::default(),
             matrix_root: root.join("matrix"),
+            chat_held: root.join(crate::chat::undelivered::FILE_NAME),
         }
     }
 

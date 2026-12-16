@@ -60,6 +60,9 @@ const GIT: &str = "shale-git";
 /// Keyring application name of the Paperless-ngx token (`dms/`, DMS-011): its own entries too.
 const PAPERLESS: &str = "shale-paperless";
 
+/// Keyring application name of the key of the file of chat messages that could not leave (CHAT-565, SEC-102): an entry of its own.
+const CHAT_UNDELIVERED: &str = "shale-chat-undelivered";
+
 /// What a mail account secret is.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum MailSecret {
@@ -405,6 +408,24 @@ pub fn git_token(server: &str, user: &str) -> Option<Secret> {
 /// not kept anywhere (no settings file, no `.git/config`, SYNC-053).
 pub fn git_token_store(server: &str, user: &str, token: &str) -> bool {
     backend::store(GIT, server, user, token)
+}
+
+// ---------------------------------------------------------------- the key of the chat messages that could not leave (SEC-102)
+
+/// The key of the file of chat messages that could not leave (64 hex digits), if the keyring has it. It may block (the keyring may ask
+/// for a password): call it on a thread of its own.
+pub fn chat_undelivered_key() -> Option<Secret> {
+    backend::lookup(CHAT_UNDELIVERED, "shale", "key")
+}
+
+/// Put that key into the keyring. False when no keyring takes it: the key is then not kept anywhere, never in a file.
+pub fn set_chat_undelivered_key(key: &str) -> bool {
+    backend::store(CHAT_UNDELIVERED, "shale", "key", key)
+}
+
+/// Remove that key (the chat data is cleared).
+pub fn clear_chat_undelivered_key() {
+    backend::clear(CHAT_UNDELIVERED, "shale", "key");
 }
 
 // ---------------------------------------------------------------- the secrets of add-ons (EXT-094, EXT-104)
