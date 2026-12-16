@@ -4,11 +4,13 @@
 //!
 //! - `plan`: the text of a note in, the edited text out (a pure function);
 //! - `target`: what the template's `capture:` block says, and the names made from its patterns;
+//! - `follow`: the moves Shale made while a capture was on its way, which the window follows (#1405);
 //! - `keys`: the keys of the menu, prefixes and clashes (pure);
 //! - `window`: the one-key menu and the capture window.
 //!
 //! What a click does in the window, the writing and the `shale capture` verb are `app/capture.rs`.
 
+pub mod follow;
 pub mod keys;
 pub mod plan;
 pub mod target;
@@ -17,6 +19,7 @@ pub mod window;
 #[cfg(test)]
 mod ui_tests;
 
+pub use follow::{Follow, Move};
 pub use keys::Keys;
 pub use plan::{insert, Spot};
 pub use window::{Back, Dest, Menu, MenuStep, Outcome, Window};

@@ -79,6 +79,8 @@ impl ShaleApp {
         self.media.stop();
         self.undo.close();
         self.modal = None;
+        // a capture that was asked in the vault being left goes with it (TPL-098)
+        self.capture_follow.end();
         self.tabbar.tabs.clear();
         self.tabbar.active = 0;
         self.panes.reset();
