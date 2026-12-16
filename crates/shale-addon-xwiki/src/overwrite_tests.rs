@@ -324,3 +324,27 @@ fn xwiki_183_a_file_to_send_that_was_not_shown_or_shown_without_its_hash_or_chan
     assert!(r.stale.is_empty() && count(&r, "changed") == 1, "{r:?}");
     assert_eq!(w.host.xwiki.pages["Docs.Guide"].attachments["pic.png"].bytes, b"NEW");
 }
+
+// spec: XWIKI-183, EXT-320
+#[test]
+fn xwiki_183_a_text_over_the_limit_is_not_overwritten_even_by_a_confirmation_made_by_hand_and_exactly_the_limit_is() {
+    use shale_source_protocol::MAX_REVIEW_TEXT;
+    let note = |w: &mut World, len: usize| {
+        w.host.entries.clear();
+        w.host.note("Guide.md", &text_doc("Guide", &"x".repeat(len - "Guide\n\n".len())));
+    };
+    // exactly the limit: shown (not too large) and can be ticked
+    let mut w = refused("xwiki-overwrite-limit");
+    note(&mut w, MAX_REVIEW_TEXT);
+    let p = page_of(&reviewed(&mut w, &["Guide.md"]), "Guide.md");
+    assert!(!p.new_text.too_large && p.overwrite().is_some(), "{:?}", p.new_text.bytes);
+    // one byte more: too large, no confirmation from the review, and one made by hand from its hashes is refused
+    let mut w = refused("xwiki-overwrite-toolarge");
+    note(&mut w, MAX_REVIEW_TEXT + 1);
+    let p = page_of(&reviewed(&mut w, &["Guide.md"]), "Guide.md");
+    assert!(p.new_text.too_large && p.overwrite().is_none());
+    let by_hand = SinkOverwrite { key: "Guide.md".into(), version: p.remote.clone().unwrap().version, modified: p.remote.unwrap().modified, remote_sha256: p.remote_text.sha256, new_sha256: p.new_text.sha256, files: vec![] };
+    let r = overwrite(&mut w, "Guide.md", vec![by_hand]);
+    assert_eq!((r.stale.clone(), saves_sent(&w)), (vec!["Guide.md".to_string()], 0), "{r:?}");
+    assert!(r.lines.iter().any(|l| l.text.contains("too large to be shown")), "{:?}", r.lines);
+}

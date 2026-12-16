@@ -288,6 +288,7 @@ impl Window {
         let ticks: Vec<(String, SinkOverwrite)> = self.overwrite.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
         for (key, shown) in ticks {
             let why = match pages.get(&key).and_then(ReviewPage::overwrite) {
+                None if pages.get(&key).is_some_and(|p| p.remote_text.too_large || p.new_text.too_large) => Some("its text is too large to show now, so it cannot be overwritten from this window"),
                 None => Some("it can not be overwritten any more: the page is not refused as it was"),
                 Some(o) if o.new_sha256 != shown.new_sha256 => Some("what Shale would write changed after you ticked it (you ticked a note it links to): look at it and tick it again"),
                 Some(o) if o != shown => Some("the page in the XWiki is not what it was when you ticked it: look at it and tick it again"),

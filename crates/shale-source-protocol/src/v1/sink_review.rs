@@ -294,11 +294,11 @@ pub type Hasher<'a> = &'a dyn Fn(&[u8]) -> String;
 
 impl ReviewPage {
     /// The confirmation of an overwrite of this page, made **only from what the add-on showed** (EXT-321, EXT-322 5); none when the page cannot be
-    /// ticked: it is not `refused`, a text was left out of the answer and not loaded yet (`text_omitted`), its kind or state is one this version does not know, it has more file changes than are named, a page that exists
+    /// ticked: it is not `refused`, a text is too large to show (`too_large`, over [`MAX_REVIEW_TEXT`] bytes: the person would overwrite what they cannot see) or was left out of the answer and not loaded yet (`text_omitted`), its kind or state is one this version does not know, it has more file changes than are named, a page that exists
     /// has no version, date or hash of its text (D), or the text to write has no hash.
     pub fn overwrite(&self) -> Option<SinkOverwrite> {
         let kind = self.refusal.as_ref().map(|r| &r.kind)?;
-        let loaded = |t: &ReviewText| !t.text_omitted;
+        let loaded = |t: &ReviewText| !t.text_omitted && !t.too_large;
         if self.state != ReviewState::Refused || self.files_over || !hex64(&self.new_text.sha256) || !loaded(&self.remote_text) || !loaded(&self.new_text) {
             return None;
         }

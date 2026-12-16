@@ -1,5 +1,5 @@
 use super::*;
-use shale_source_protocol::{Refusal, RefusalKind, ReviewRemote, ReviewText, SinkOutcome, MAX_REVIEW_PAGES};
+use shale_source_protocol::{Refusal, RefusalKind, ReviewRemote, ReviewText, SinkOutcome, MAX_REVIEW_PAGES, MAX_REVIEW_TEXT};
 use std::collections::HashMap;
 
 const OLD: &str = "1111111111111111111111111111111111111111111111111111111111111111";
@@ -441,4 +441,30 @@ fn xwiki_184_more_than_200_notes_that_go_are_compared_as_far_as_the_review_was_a
     assert_eq!(w.moved(&go.sent, &now), ["n5.md"]);
     now.remove("n7.md");
     assert_eq!(w.moved(&go.sent, &now), ["n5.md", "n7.md"]);
+}
+
+// spec: XWIKI-183
+#[test]
+fn xwiki_183_a_page_with_a_text_too_large_to_show_has_no_tick_a_tick_that_was_is_taken_back_and_the_push_carries_none() {
+    let v = vault();
+    let large = |key: &str| {
+        let mut p = page(key, ReviewState::Refused, NEW);
+        p.new_text = ReviewText { sha256: NEW.into(), bytes: (MAX_REVIEW_TEXT + 1) as u64, text: None, too_large: true, ..ReviewText::default() };
+        p
+    };
+    let mut w = window();
+    w.confirm_plain(true, &v);
+    answer(&mut w, &v, vec![large("a.md"), page("p.md", ReviewState::Same, NEW)]);
+    assert!(w.tick_overwrite("a.md", true, &v).is_err(), "no tick for it");
+    assert!(w.go(&v).unwrap().overwrite.is_empty());
+    // a tick that existed: a new review shows the page too large (the note grew): the tick is taken back with the words
+    let mut w = window();
+    w.confirm_plain(true, &v);
+    answer(&mut w, &v, vec![page("a.md", ReviewState::Refused, NEW), page("p.md", ReviewState::Same, NEW)]);
+    w.tick_overwrite("a.md", true, &v).unwrap();
+    w.tick("b.md", true, &v).unwrap();
+    w.confirm_plain(true, &v);
+    answer(&mut w, &v, vec![large("a.md"), page("b.md", ReviewState::New, NEW), page("p.md", ReviewState::Same, NEW)]);
+    assert!(!w.is_overwrite_ticked("a.md") && w.taken_back.iter().any(|(k, why)| k == "a.md" && why.contains("too large")), "{:?}", w.taken_back);
+    assert!(w.go(&v).unwrap().overwrite.is_empty(), "the push carries no overwrite for it");
 }

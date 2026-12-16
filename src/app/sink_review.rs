@@ -703,6 +703,11 @@ fn refused_section(ui: &mut Ui, st: &ReviewUi, keys: &[String], src: &dyn LinkSo
     }
 }
 
+/// What the window says of a page whose text is too large to show: it has no tick, and what to do instead (XWIKI-183). The limit is the protocol's.
+fn too_large_words() -> String {
+    format!("A text over {} KB is too large to show, so this page cannot be overwritten from here: merge the change in the wiki by hand, or make the page smaller.", shale_source_protocol::MAX_REVIEW_TEXT / 1024)
+}
+
 fn page_details(ui: &mut Ui, st: &ReviewUi, p: &ReviewPage, acts: &mut Vec<Act>) {
     if let Some(r) = &p.refusal {
         theme::hint(ui, shown_line(&r.why));
@@ -711,7 +716,7 @@ fn page_details(ui: &mut Ui, st: &ReviewUi, p: &ReviewPage, acts: &mut Vec<Act>)
         theme::hint(ui, format!("On {}: version {}, by {}, {}; {} bytes. Shale would write {} bytes.", st.decl.name, shown_line(&r.version), shown_line(&r.author), shown_line(&r.modified), p.remote_text.bytes, p.new_text.bytes));
     }
     if p.remote_text.too_large || p.new_text.too_large {
-        theme::problem(ui, "too large to show: you overwrite it without seeing the changes");
+        theme::problem(ui, too_large_words());
     } else if p.remote_text.text_omitted || p.new_text.text_omitted {
         theme::hint(ui, "The texts were left out of the answer to keep it small. Load them to see the changes; the page can be ticked after that.");
         if ui.small_button("Load the texts").clicked() {
@@ -875,6 +880,14 @@ mod tests {
         u.window.tick_overwrite("a.md", true, &links).unwrap();
         let keys = spawned(press(&mut u, &links));
         assert!(u.loading.is_none() && keys == ["a.md"], "a comparison starts with no page marked as loading");
+    }
+
+    // spec: XWIKI-183
+    #[test]
+    fn xwiki_183_the_words_for_a_text_too_large_to_show_give_the_limit_of_the_protocol_and_what_to_do() {
+        let words = too_large_words();
+        assert!(words.contains(&format!("{} KB", shale_source_protocol::MAX_REVIEW_TEXT / 1024)) && words.contains("cannot be overwritten from here"), "{words}");
+        assert!(words.contains("by hand") && words.contains("smaller"), "{words}");
     }
 
     // spec: XWIKI-183

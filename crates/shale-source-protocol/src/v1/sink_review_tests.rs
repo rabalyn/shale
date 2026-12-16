@@ -250,3 +250,21 @@ fn ext_320_a_page_whose_text_was_left_out_of_the_answer_cannot_be_ticked_and_the
         assert_eq!(f.change, kind);
     }
 }
+
+// spec: EXT-320, XWIKI-183
+#[test]
+fn ext_320_a_page_with_a_text_too_large_to_show_has_no_overwrite_and_a_text_of_exactly_the_limit_has() {
+    let refused = |remote: ReviewText, new: ReviewText| {
+        let mut p = page("a.md", ReviewState::Refused);
+        p.refusal = Some(Refusal { kind: RefusalKind::RemoteChanged, why: "w".into() });
+        p.remote = Some(ReviewRemote { version: "3.2".into(), author: "ada".into(), modified: "m".into() });
+        p.remote_text = remote;
+        p.new_text = new;
+        p
+    };
+    let big = "x".repeat(MAX_REVIEW_TEXT);
+    assert!(refused(text(&big), text("new")).overwrite().is_some(), "exactly the limit is shown and may be ticked");
+    let too_large = |t: &str| ReviewText { sha256: fake(t.as_bytes()), bytes: (MAX_REVIEW_TEXT + 1) as u64, text: None, too_large: true, ..ReviewText::default() };
+    assert!(refused(too_large("old"), text("new")).overwrite().is_none(), "the text on the server is too large");
+    assert!(refused(text("old"), too_large("new")).overwrite().is_none(), "the text to write is too large");
+}
