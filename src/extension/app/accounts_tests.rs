@@ -322,3 +322,25 @@ fn ext_118_the_busy_list_says_writing_the_notes_of_name_n_of_m_and_drops_the_ent
     super::accounts::sync_writing(&busy, &mut writing, &[]);
     assert!(labels(&busy).is_empty());
 }
+
+// spec: EXT-410
+#[test]
+fn ext_410_a_question_of_a_big_first_sync_is_withdrawn_when_its_vault_is_left_and_stays_while_it_is_open() {
+    let mut f = plain("askgoes");
+    let (a, b) = (TestDir::new("askgoes-a"), TestDir::new("askgoes-b"));
+    let ask = || shale_source_protocol::NeedsConfirm { count: 3, what: Some("tickets".into()) };
+    f.app.bind_vault(Some(a.path()), "addons");
+    f.app.scheduler.asks.insert(("zammad".into(), "a1".into()), ask());
+    // the same vault every frame, and another addons folder of it: the question is the person's still
+    f.app.bind_vault(Some(a.path()), "addons");
+    f.app.bind_vault(Some(a.path()), "notes-from-addons");
+    assert!(f.app.scheduler.ask("zammad", "a1").is_some());
+    // another vault: it goes
+    f.app.bind_vault(Some(b.path()), "addons");
+    assert!(f.app.scheduler.ask("zammad", "a1").is_none(), "a yes in the other vault would run the sync there");
+    // no vault open: the same
+    f.app.bind_vault(Some(a.path()), "addons");
+    f.app.scheduler.asks.insert(("zammad".into(), "a1".into()), ask());
+    f.app.bind_vault(None, "addons");
+    assert!(f.app.scheduler.ask("zammad", "a1").is_none());
+}

@@ -172,11 +172,26 @@ impl AddonsApp {
 
     /// Every frame: the open vault (none: no vault is open) and its addons folder setting, which the services of every started add-on
     /// are bound to (EXT-057, EXT-102, EXT-103); nothing changes while they stay the same.
+    ///
+    /// A run or a retention that was started for an earlier binding is told to leave (EXT-410): the question of a big first sync that waited in the vault
+    /// that was left goes with it, and every account whose work belongs to an earlier binding is asked to stop, at every frame until it has ended.
     pub fn bind_vault(&mut self, root: Option<&Path>, addons_folder: &str) {
-        self.vault = root.map(|r| (r.to_path_buf(), addons_folder.to_string()));
-        for running in self.hosts.values() {
-            running.services.bind(root, addons_folder);
+        let before = self.vault.as_ref().map(|(r, _)| r.clone());
+        if let Some(left) = before.filter(|old| Some(old.as_path()) != root) {
+            self.scheduler.leave_asks(&left);
         }
+        self.vault = root.map(|r| (r.to_path_buf(), addons_folder.to_string()));
+        for (id, running) in &self.hosts {
+            running.services.bind(root, addons_folder);
+            for account in running.services.left() {
+                self.scheduler.leave(id, &account);
+            }
+        }
+    }
+
+    /// The addons folder setting of the vault at `vault` as the services are bound to it: the open vault's, else the default.
+    fn addons_folder_for(&self, vault: &Path) -> String {
+        self.vault.as_ref().filter(|(root, _)| root == vault).map_or(crate::addons::DEFAULT_FOLDER.to_string(), |(_, f)| f.clone())
     }
 
     /// Every frame, on the UI thread that owns `vault`, without waiting for a note to be written (EXT-118): hands the notes the started add-ons
@@ -492,7 +507,7 @@ impl AddonsApp {
         }
         // the folder of the account's notes is below the addons folder and is checked on every run, on the resolved path: a folder that
         // escapes it (a name with `..`, a link that leads out) stops the run, names the setting and writes nothing (ZAM-045, ADDON-006)
-        let addons_folder = self.vault.as_ref().filter(|(root, _)| root == vault).map_or(crate::addons::DEFAULT_FOLDER.to_string(), |(_, f)| f.clone());
+        let addons_folder = self.addons_folder_for(vault);
         let folder = Some(record.folder.trim()).filter(|f| !f.is_empty()).map_or_else(|| name_of(id), str::to_string);
         crate::addons::path::addon_path(vault, &addons_folder, "Account folder", &folder).map_err(|e| e.to_string())?;
         self.start(id, env.enabled, env.waker)?;
@@ -503,6 +518,10 @@ impl AddonsApp {
         // own list this would replace
         if self.scheduler.is_running(id, account) {
             return Err("a sync of this account is running already".to_string());
+        }
+        // (the same refusal as the scheduler's: a run that is begun below always has a request, EXT-410)
+        if self.scheduler.is_pruning(id, account) {
+            return Err("the retention of this account's notes is running: a sync waits for it".to_string());
         }
         let pending = running.services.pending(account);
         let target = Target { confirmed, manual, pending, ..target_of(vault, &record, self.env.installer.manifest(id).as_ref(), self.horizons.get(id).copied()) };
@@ -571,6 +590,11 @@ impl AddonsApp {
         }
         // a failed start is told with each account below, in place of the bare "is not running"
         let start_error = if self.is_stopped_by_person(id) { Some(format!("{} was stopped in Settings → Add-ons", name_of(id))) } else { self.start(id, enabled, waker).err() };
+        // the retention is for this vault: the services are bound to it before the request leaves, as a sync does (EXT-410)
+        let addons_folder = self.addons_folder_for(vault);
+        if let Some(running) = self.hosts.get(id) {
+            running.services.bind(Some(vault), &addons_folder);
+        }
         let manifest = self.env.installer.manifest(id);
         let mut out = Vec::new();
         for account in model::read(addons, id) {
@@ -587,15 +611,42 @@ impl AddonsApp {
                 record: Some(super::target::record_of(&accounts::logins::resolve(&account, &self.logins), manifest.as_ref())),
             };
             let waker = waker.clone();
+            // the binding it starts with is remembered before the request leaves on its thread (EXT-410)
+            let begun = self.begin_retention(id, &account.id);
             let started = self.scheduler.prune(requester, id, params, move || waker());
+            if begun && started.is_err() {
+                self.retention_ended(id, &account.id);
+            }
             out.push((account.id, started));
         }
         out
     }
 
+    /// The services of add-on `id` remember the binding the retention of `account` starts with (EXT-410), unless the scheduler holds a run, a question or
+    /// a retention of the account (it refuses the start, and that work's own binding stays). Whether it was remembered.
+    fn begin_retention(&self, id: &str, account: &str) -> bool {
+        if self.scheduler.is_running(id, account) || self.scheduler.ask(id, account).is_some() || self.scheduler.is_pruning(id, account) {
+            return false;
+        }
+        let Some(running) = self.hosts.get(id) else { return false };
+        running.services.begin_retention(account);
+        true
+    }
+
+    /// The retention of `account` of add-on `id` is over, or did not start (EXT-410).
+    fn retention_ended(&self, id: &str, account: &str) {
+        if let Some(r) = self.hosts.get(id) {
+            r.services.retention_ended(account);
+        }
+    }
+
     /// The cleanups that ended, with how many notes each retired (or why it stopped).
     pub fn poll_prunes(&mut self) -> Vec<super::scheduler::PruneDone> {
-        self.scheduler.poll_prunes()
+        let done = self.scheduler.poll_prunes();
+        for d in &done {
+            self.retention_ended(&d.addon, &d.account);
+        }
+        done
     }
 
     /// Cancel on an account's sync.

@@ -100,6 +100,8 @@ struct Inner {
     rewrite: bool,
     /// What the person is told, once.
     notices: Vec<String>,
+    /// The ledger was given up (EXT-410): another vault or another addons folder was bound, and a new ledger of the same file may exist.
+    closed: bool,
 }
 
 /// The ledger of one add-on in one vault.
@@ -156,7 +158,7 @@ fn parse(bytes: &[u8]) -> Result<Parsed, String> {
 impl Ledger {
     fn make(path: &Path, health: Health, parsed: Option<Parsed>, notices: Vec<String>) -> Ledger {
         let (entries, lines, rewrite) = parsed.map_or((BTreeSet::new(), 0, false), |p| (p.entries, p.lines, p.torn));
-        Ledger { inner: Mutex::new(Inner { path: path.to_path_buf(), health, entries, inflight: HashMap::new(), failed: HashSet::new(), seen: HashSet::new(), named: HashMap::new(), file: None, lines, rewrite, notices }) }
+        Ledger { inner: Mutex::new(Inner { path: path.to_path_buf(), health, entries, inflight: HashMap::new(), failed: HashSet::new(), seen: HashSet::new(), named: HashMap::new(), file: None, lines, rewrite, notices, closed: false }) }
     }
 
     /// The ledger at `path` (a file of the device-local folder of the vault, which the caller has checked for links). It never fails: a file that
@@ -196,6 +198,13 @@ impl Ledger {
         Ledger::make(path, Health::Unusable(why.clone()), None, vec![why])
     }
 
+    /// The ledger is given up for good (EXT-410): the services of its vault were bound to another vault or addons folder, which opens a ledger of the same file
+    /// again, so this one accepts nothing more and never rewrites the file (a rewrite from here would lose what the new one added). The line that drops an entry
+    /// is still appended, so a note that the old writer is writing leaves the file when it is done.
+    pub fn close(&self) {
+        lock(&self.inner).closed = true;
+    }
+
     /// What the person is to be told about the ledger (a damaged one that was set aside, one that cannot be read), once.
     pub fn take_notices(&self) -> Vec<String> {
         std::mem::take(&mut lock(&self.inner).notices)
@@ -219,6 +228,9 @@ impl Ledger {
         let mut g = lock(&self.inner);
         if let Health::Unusable(why) = &g.health {
             return Err(why.clone());
+        }
+        if g.closed {
+            return Err(words(&g.path, "was given up because another vault was opened: the note was not taken, the add-on proposes it again at its next run"));
         }
         if !g.entries.contains(key) {
             if let Err(e) = append(&mut g, key, true) {
@@ -289,7 +301,7 @@ impl Ledger {
     /// The writer is idle: the file is rewritten from what it holds when it is mostly dead lines. A failure keeps the file as it is (it stays valid).
     pub fn compact(&self) {
         let mut g = lock(&self.inner);
-        if matches!(g.health, Health::Ready) && g.lines > g.entries.len() * 2 + SLACK_LINES {
+        if matches!(g.health, Health::Ready) && !g.closed && g.lines > g.entries.len() * 2 + SLACK_LINES {
             if let Err(e) = rewrite(&mut g) {
                 tracing::warn!("{}", words(&g.path, &format!("could not be compacted ({e}): it is kept as it is")));
             }
@@ -342,6 +354,9 @@ fn append(g: &mut Inner, key: &Key, add: bool) -> std::io::Result<()> {
 
 /// The file written again from the entries, in one step (an old file is replaced whole or not at all).
 fn rewrite(g: &mut Inner) -> std::io::Result<()> {
+    if g.closed {
+        return Err(std::io::Error::other("the ledger was given up: another ledger of the file may hold more"));
+    }
     let bytes: String = g.entries.iter().map(|k| Line::of(k, true).text()).collect();
     if let Some(dir) = g.path.parent() {
         std::fs::create_dir_all(dir)?;
