@@ -332,7 +332,7 @@ fn scan_file(f: &ScanFile, private_folders: &[String], dirs: &[&str], known: &Kn
 /// (`.md`) as the vault reads it, [`crate::vault::decode_note`] (UTF-8, or a single-byte set; UTF-16, damaged UTF-8 and NUL bytes are no text of a note);
 /// another text file (up to 4 MB) as valid UTF-8 without NUL bytes, else by [`Charset::detect`] as UTF-16 or a single-byte set, never as a single-byte
 /// set when it is damaged UTF-8. The reason when it cannot be read: such a file is "not looked into", never treated as checked and never as clean.
-/// A byte order mark is not part of the text.
+/// The mark of UTF-8 in a file that is no note stays in the text: [`ScanFile::text`] takes it off.
 pub fn file_text(path: &str, bytes: &[u8]) -> Result<String, String> {
     use crate::encoding::Charset;
     if is_note(path) {

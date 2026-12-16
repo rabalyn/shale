@@ -297,9 +297,9 @@ fn scan_one(dir: &Path, rels: &[&str], known: &Known) -> Vec<Finding> {
     scan_vault(dir, &rels, &[], known, true, &mut |_, _| true).unwrap()
 }
 
-// spec: SITE-099, SITE-100, SITE-103, #1487
+// spec: SITE-099, SITE-100, SITE-105, #1487
 #[test]
-fn site_103_names_and_text_in_windows_1252_and_utf16_files_are_found_as_the_vault_reads_them() {
+fn site_105_names_and_text_in_windows_1252_and_utf16_files_are_found_as_the_vault_reads_them() {
     let dir = test_dir::TestDir::new("personal-1252");
     std::fs::create_dir_all(dir.join("Notes")).unwrap();
     // "Hans Müller" with the single byte 0xFC of Windows-1252
@@ -317,9 +317,9 @@ fn site_103_names_and_text_in_windows_1252_and_utf16_files_are_found_as_the_vaul
     assert!(clean.is_clean("Plain.md", &crate::digest::sha256_hex(b"Gr\xfc\xdfe aus K\xf6ln\n")));
 }
 
-// spec: SITE-099, SITE-103, #1487
+// spec: SITE-099, SITE-105, #1487
 #[test]
-fn site_103_a_file_that_cannot_be_read_as_text_is_not_looked_into_never_clean_and_an_allowed_one_asks_again_when_it_changes() {
+fn site_105_a_file_that_cannot_be_read_as_text_is_not_looked_into_never_clean_and_an_allowed_one_asks_again_when_it_changes() {
     let dir = test_dir::TestDir::new("personal-unread");
     let text = "Beispielstra\u{df}e 12, 12345 Musterstadt\n";
     // damaged UTF-8: a few bad bytes in a text with umlauts; the second is the same length
@@ -360,9 +360,9 @@ fn site_103_a_file_that_cannot_be_read_as_text_is_not_looked_into_never_clean_an
     assert!(Memory::load(&dir).open("publish", scan_one(&dir, &["Damaged.md"], &Known::default())).is_empty());
 }
 
-// spec: SITE-099, SITE-103, #1487
+// spec: SITE-099, SITE-105, #1487
 #[test]
-fn site_103_a_result_stored_with_the_older_detectors_is_not_used() {
+fn site_105_a_result_stored_with_the_older_detectors_is_not_used() {
     let dir = test_dir::TestDir::new("personal-old-detectors");
     let bytes: &[u8] = b"Hans M\xfcller rief an.\n";
     crate::fsutil::write_atomic(&dir.join("Brief.md"), bytes).unwrap();
@@ -375,9 +375,9 @@ fn site_103_a_result_stored_with_the_older_detectors_is_not_used() {
     assert_eq!(kinds(&scan_one(&dir, &["Brief.md"], &known())), [("Brief.md", Kind::KnownContact)]);
 }
 
-// spec: SITE-099, SITE-103, #1487
+// spec: SITE-099, SITE-105, #1487
 #[test]
-fn site_103_other_text_files_are_read_as_utf8_utf16_or_a_single_byte_set_and_nothing_else() {
+fn site_105_other_text_files_are_read_as_utf8_utf16_or_a_single_byte_set_and_nothing_else() {
     assert_eq!(file_text("a.csv", "Grüße\n".as_bytes()).unwrap(), "Grüße\n");
     assert_eq!(file_text("a.csv", b"Gr\xfc\xdfe\n").unwrap(), "Grüße\n");
     assert_eq!(file_text("a.csv", &utf16("Grüße\n", true, true)).unwrap(), "Grüße\n");
@@ -391,7 +391,7 @@ fn site_103_other_text_files_are_read_as_utf8_utf16_or_a_single_byte_set_and_not
 
 // spec: SITE-099, #1487
 #[test]
-fn site_103_a_note_with_a_nul_byte_is_not_looked_into() {
+fn site_105_a_note_with_a_nul_byte_is_not_looked_into() {
     // needs `decode_note` to refuse every NUL (#1487): `file_text` adds no second check for a note
     assert!(file_text("a.md", b"valid\0utf8\n").is_err());
     let dir = test_dir::TestDir::new("personal-nul");
