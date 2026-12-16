@@ -564,3 +564,23 @@ mkdir /tmp/r && git init -q --bare /tmp/r/x.git && git ls-remote /tmp/r/x.git &&
     let no_git = String::from_utf8_lossy(&hidden.stdout);
     assert!(!no_git.contains("git version") && !no_git.contains("status=0"), "git cannot be run with SHALE_UI_NO_GIT=1: {no_git}");
 }
+
+// spec: DATA-029, DATA-030
+#[test]
+fn data_029_the_scenario_of_the_lost_x_server_is_a_script_that_parses_and_kills_the_server_it_started() {
+    let path = root().join("tests/ui-env/session-end-x11.sh");
+    let out = Command::new("bash").arg("-n").arg(&path).output().expect("bash runs");
+    assert!(out.status.success(), "{}", stderr(&out));
+    let text = std::fs::read_to_string(&path).unwrap();
+    for part in ["Xvfb :77", "kill -9 \"$X\"", "--dev=content", "recovery", "261115_Smoke.md"] {
+        assert!(text.contains(part), "the scenario names {part}");
+    }
+}
+
+// spec: DATA-029, DATA-030
+#[test]
+#[ignore = "needs podman, the image of the fence and a built shale: the X server ends under a running Shale and the typed text is kept"]
+fn ui_env_data_029_the_text_typed_when_the_x_server_ends_is_on_disk_afterwards() {
+    let out = Command::new("bash").arg(root().join("tests/ui-env/session-end-x11.sh")).output().expect("bash runs");
+    assert!(out.status.success(), "{}\n{}", String::from_utf8_lossy(&out.stdout), stderr(&out));
+}

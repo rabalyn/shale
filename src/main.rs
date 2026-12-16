@@ -307,6 +307,7 @@ mod search_render;
 mod search_sources;
 mod secret;
 mod secrets;
+mod session_end;
 mod settings;
 mod settings_file;
 #[cfg(test)]
@@ -797,6 +798,11 @@ fn main() -> eframe::Result {
         None
     };
 
+    // the system ending the session (logout, shutdown, kill, a closed terminal) is heard in a window run only, never in a script or picture run (DATA-026)
+    let windowed = screenshot.is_none();
+    if windowed {
+        session_end::install();
+    }
     let mut viewport = window(size);
     if screenshot.is_some() {
         // Don't steal focus from whatever the person is doing.
@@ -825,6 +831,10 @@ fn main() -> eframe::Result {
         // before the clipboard helper starts (see wl_drop).
         let event_loop = winit::event_loop::EventLoop::<eframe::UserEvent>::with_user_event().build().map_err(eframe::Error::WinitEventLoop)?;
         import::wl_drop::attach(&event_loop);
+        // a lost X server is a request to end the session too (DATA-029): a window run only
+        if windowed {
+            session_end::x11::attach(&event_loop);
+        }
         let mut app = eframe::create_native("Shale", options, Box::new(move |cc| Ok(Box::new(new_app(cc, opts, handover, extras)))), &event_loop);
         event_loop.run_app(&mut app).map_err(eframe::Error::WinitEventLoop)
     }

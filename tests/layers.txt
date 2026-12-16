@@ -187,6 +187,7 @@ search_render shared
 search_sources shared
 secret base
 secrets base
+session_end base
 settings shell
 settings_file shell
 sidebar shell

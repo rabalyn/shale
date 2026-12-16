@@ -210,6 +210,17 @@ A file can be linked by more than one note (a picture, a PDF or a drawing that m
 - **Deleting it.** Moving a file that other notes link to to the trash first lists those notes; **Cancel** keeps the file. A file no note links to goes to the trash as before.
 - **Limit.** Shale can only ask about what it writes itself. If another program changes the file (an image editor, a sync tool), every note that links it simply shows the new version; Shale notices afterwards and cannot ask.
 
+# When the computer logs out or shuts down
+
+Shale saves your open notes, drawings and text files when you close the window. It does the same when the system ends your session: a logout, a shutdown, a `kill`, or a closed terminal (Linux and macOS), the end of a Windows session, or a lost X server. It asks nothing and shows nothing, and it has about four seconds (Windows gives a program about five before it shows "this app is preventing shutdown").
+
+- The files are saved first. If the vault is busy (a sync is changing files) for more than two seconds, the text goes to the recovery folder instead, and the next start tells you where.
+- A drawing that several notes link to (see above) is not saved without your answer. Its text goes to the recovery folder too.
+- Chat messages that were still waiting for their undo time are sent at once, as if you had pressed **Send now**.
+- The history snapshot is made only if there is time left. A missing one is not a loss: the files are saved.
+- No update restarts the program, and no sync starts. An update that was installed stays installed and is used at the next start.
+- Not saved: a post you are writing in a window that is not a note, and text in a chat box that you did not send.
+
 # Go back and forward
 
 Mouse side buttons, the Back and Forward buttons in the header or Alt+← / Alt+→ (macOS: Cmd+[ / Cmd+]). They walk through notes and drawings alike: a drawing opened from a note is a step, and Back returns to the note. A link that switches to a tab where the target is already open, or that a pinned tab sends to a new tab, is a step too: Back there returns to the tab you came from, and Forward goes there again (clicking a tab yourself is not a step). Sort the file list by name, date modified or date

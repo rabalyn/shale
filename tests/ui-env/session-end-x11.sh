@@ -1,0 +1,48 @@
+#!/bin/bash
+# The X server goes away under a running Shale (DATA-029, DATA-030, #1456): text that was typed and not saved yet must be on disk afterwards,
+# in the note or in the recovery folder, and Shale must end by itself. Linux and podman only; run by hand or by the env suite `ui_env`:
+#   tests/ui-env/session-end-x11.sh [--shale FILE]       (default: target/release/shale, then target/debug/shale)
+#
+# What happens, in the fence of ui-env.sh (an empty profile, no way out): Xvfb is started inside the container, Shale opens a copy of the user guide
+# as its vault on that display and a scripted run makes a new note and types a text. As soon as the developer log of the run (--dev=content) holds
+# the typed text, the shell kills Xvfb with SIGKILL. Shale is then to save and end within 30 seconds. The text must be in `<vault>/261115_Smoke.md`
+# or in the recovery folder of the profile (`$XDG_DATA_HOME/shale/recovery`).
+#
+# Without the fix, Xlib ends the process with exit(1) and nothing is saved: the text is in neither place (the autosave rests 0.8 s after the last key;
+# the kill comes a moment after the text was typed, so the scenario normally ends before the autosave. A run in which the autosave was first
+# passes too: look at the log in $OUT/shale.log, which says which of the two it was).
+#
+# Wayland: the image has no compositor (only the libraries), so there is no scenario for it. To add one, put `weston` or `cage` into the
+# Containerfile, start it with a headless backend inside the container, and end it the same way as Xvfb here.
+set -eu
+here=$(cd "$(dirname "$0")" && pwd)
+root=$(cd "$here/../.." && pwd)
+shale_args=()
+if [ "${1:-}" = --shale ]; then shale_args=(--shale "${2:?--shale needs a file}"); fi
+
+vault=$(mktemp -d "${TMPDIR:-/tmp}/session-end-vault.XXXXXX")
+out=$(mktemp -d "${TMPDIR:-/tmp}/session-end-out.XXXXXX")
+trap 'rm -rf "$vault" "$out"' EXIT
+cp -r "$root/docs/userguide/." "$vault/"
+
+# the program of the container: it runs under `sh -c`, with the profile of the fence (HOME, XDG_*)
+read -r -d '' INSIDE <<'EOS' || true
+TEXT="typed before the display went"
+Xvfb :77 -screen 0 1920x1200x24 >/out/xvfb.log 2>&1 &
+X=$!
+n=0
+until [ -S /tmp/.X11-unix/X77 ]; do n=$((n + 1)); [ $n -lt 150 ] || { echo "FAIL: Xvfb did not start"; exit 1; }; sleep 0.2; done
+DISPLAY=:77 shale --vault /vault --dev=content --keys "waitfor:@Start here|key:ctrl+n|waitfor:@Name of the note|text:Smoke|key:Enter|waitfor:@Make it in|key:Enter|waitfor:@261115_Smoke|text:$TEXT" >/out/shale.log 2>&1 &
+S=$!
+n=0
+until grep -rqs "$TEXT" "$XDG_CACHE_HOME"; do n=$((n + 1)); [ $n -lt 300 ] || { echo "FAIL: the text was never typed"; kill -9 "$S" "$X" 2>/dev/null; exit 1; }; sleep 0.2; done
+# the X server goes away, as at a logout
+kill -9 "$X"
+n=0
+while kill -0 "$S" 2>/dev/null; do n=$((n + 1)); [ $n -lt 150 ] || { echo "FAIL: Shale did not end within 30 seconds"; kill -9 "$S"; exit 1; }; sleep 0.2; done
+if grep -qs "$TEXT" /vault/261115_Smoke.md; then echo "ok: the text is in the note"
+elif grep -rqs "$TEXT" "$XDG_DATA_HOME/shale/recovery"; then echo "ok: the text is in the recovery folder"
+else echo "FAIL: the text is neither in the note nor in the recovery folder"; exit 1; fi
+EOS
+
+exec bash "$here/ui-env.sh" run --no-display "${shale_args[@]}" --vault "$vault" --out "$out" --env SHALE_FAKE_NOW=2026-11-15T10:00:00 -- sh -c "$INSIDE"
