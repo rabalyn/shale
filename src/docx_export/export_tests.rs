@@ -2144,6 +2144,18 @@ fn edit_317_the_word_export_says_the_text_held_back_as_a_comment() {
     assert!(!job.text.contains("PRIVATEMID"), "the text held back is not in the text pandoc reads: {}", job.text);
 }
 
+// spec: EDIT-172
+#[test]
+fn edit_172_the_word_export_keeps_the_list_marker_it_writes_and_a_persons_comment_with_the_same_word_is_gone() {
+    let kept = super::list_markers_kept("<!-- list: lower-alpha -->\n1. a\n\n<!-- -->\n\n<!-- shale is slow, TOMWORDS -->\n");
+    assert!(kept.starts_with("<!-- shale-list lower-alpha -->\n1. a\n\n<!-- shale-list -->\n"), "{kept}");
+    let dir = temp_dir("e172");
+    std::fs::write(dir.join("N.md"), "x").unwrap();
+    let vault = Vault::open(&dir).unwrap();
+    let sent = Job::new(PathBuf::from("pandoc"), &vault, Path::new("N.md"), "<!-- list: lower-alpha -->\n1. a\n\n<!-- shale is slow, TOMWORDS -->\n\n<!-- shale-table cols=1 -->\ntext\n", None, false, true).text;
+    assert!(sent.contains("<!-- shale-list lower-alpha -->") && !sent.contains("TOMWORDS") && !sent.contains("shale is slow"), "{sent}");
+}
+
 // spec: DOCX-022, EDIT-177
 #[test]
 fn docx_022_align_and_tag_are_written_for_pandoc_as_aligned_and_a_label() {

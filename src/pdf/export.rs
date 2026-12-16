@@ -2893,6 +2893,20 @@ pub(crate) mod tests {
         assert!(!contents(&made.bytes).contains(&hex("PRIVATEONE")), "the comment is out");
     }
 
+    // spec: EDIT-172
+    #[test]
+    fn edit_172_a_persons_comment_with_a_marker_word_is_in_no_pdf_and_the_markers_still_work() {
+        let (v, _d) = vault();
+        let note = "Intro\n\n<!-- shale is too slow here, ask TOMWORDS -->\n\n<!-- shale-table TOMTABLE is slow -->\n\n<!-- shale-table cols=100,300 -->\n| A | B |\n|---|---|\n| 1 | 2 |\n\nEnd\n";
+        let (_, c) = export_text(&v, note);
+        for gone in ["TOMWORDS", "TOMTABLE", "shale-table"] {
+            assert!(!c.contains(&hex(gone)), "{gone} is in the PDF");
+        }
+        for kept in ["Intro", "End"] {
+            assert!(c.contains(&hex(kept)), "{kept} is not in the PDF");
+        }
+    }
+
     /// The size (width, height) of every image drawn on the pages of `bytes`, in points.
     pub(crate) fn image_sizes(bytes: &[u8]) -> Vec<(f32, f32)> {
         let c = contents(bytes);

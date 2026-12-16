@@ -247,51 +247,134 @@ pub(crate) enum Mark {
 /// The openers and their closers.
 const MARKS: [(&str, &str); 2] = [("%%", "%%"), ("<!--", "-->")];
 
-/// The place of the next occurrence of an opener in a line, found again only when the scan has passed the last one found, so a line of many openers
-/// is searched once for each (not once for each opener it holds).
+/// The place of the next occurrence of a word in a line, found again only when the scan has passed the last one found, so a line of many
+/// openers is searched once for each (not once for each opener it holds).
 struct Next {
-    opener: &'static str,
+    word: &'static str,
     found: Option<Option<usize>>,
 }
 
 impl Next {
+    fn new(word: &'static str) -> Next {
+        Next { word, found: None }
+    }
+
     fn after(&mut self, line: &str, at: usize) -> Option<usize> {
         match self.found {
             Some(None) => return None,
             Some(Some(p)) if p >= at => return Some(p),
             _ => {}
         }
-        let p = line[at..].find(self.opener).map(|p| at + p);
-        steps(p.map_or(line.len() - at, |p| p + self.opener.len() - at));
+        let p = line[at..].find(self.word).map(|p| at + p);
+        steps(p.map_or(line.len() - at, |p| p + self.word.len() - at));
         self.found = Some(p);
         p
     }
 }
 
-/// Whether `rest`, the text after a `<!--`, makes it a marker of Shale's own (`<!-- shale: … -->`, `<!-- shale-table … -->`,
-/// `<!-- dataflow:begin … -->`): the program reads it, and it stays.
-fn is_own(rest: &str) -> bool {
-    let inner = rest.trim_start();
-    inner.starts_with("shale") || inner.starts_with("dataflow:")
+/// The runs of backticks of a line and, for each, the next run of the same length (its partner, CommonMark: a code span is a run, the text up
+/// to the next run of the same length, and that run; a run with no partner is text), worked out in one pass.
+struct Ticks {
+    /// start and length of each run
+    runs: Vec<(usize, usize)>,
+    partner: Vec<Option<usize>>,
 }
 
-/// Whether `line[from..to]`, inside an open HTML comment, holds a `<!--` that is not a marker of Shale's own.
-fn holds_opener(line: &str, from: usize, to: usize) -> bool {
+impl Ticks {
+    fn of(line: &str) -> Ticks {
+        let b = line.as_bytes();
+        let mut runs = Vec::new();
+        let mut i = 0;
+        while i < b.len() {
+            if b[i] == b'`' {
+                let n = b[i..].iter().take_while(|&&c| c == b'`').count();
+                runs.push((i, n));
+                i += n;
+            } else {
+                i += 1;
+            }
+        }
+        steps(b.len());
+        let mut later: std::collections::HashMap<usize, usize> = std::collections::HashMap::new();
+        let mut partner = vec![None; runs.len()];
+        for (k, &(_, n)) in runs.iter().enumerate().rev() {
+            partner[k] = later.insert(n, k);
+        }
+        Ticks { runs, partner }
+    }
+
+    /// Where the scan goes on after the run that starts at `pos`: behind its partner (the whole code span is skipped: a mark in it means
+    /// nothing), or behind the run itself when it has none.
+    fn skip(&self, pos: usize) -> usize {
+        let k = self.runs.partition_point(|r| r.0 < pos);
+        let (start, n) = self.runs[self.partner[k].unwrap_or(k)];
+        start + n
+    }
+}
+
+/// Whether `inner`, the text of an HTML comment (what stands between its `<!--` and its `-->`, or up to the end of the line when `closed` is false: the
+/// `-->` is on a later line), is a marker that Shale writes or reads itself and that stays what it is: no comment, in the reading view, the editor and every
+/// export. **One place decides**, and it is the list of what the code really handles (#1461); everything else that starts with the same word is a person's
+/// comment (`<!-- shale is too slow here -->`, `<!-- shale-table Tom is slow -->`, `<!-- shale-list of todos -->`, `<!-- shale: bibliography, see Tom -->`).
+/// - `shale: mine` and `/shale: mine` (the person's versions) and `shale: check …` (the check line), in any case and spacing, with any tail and with or
+///   without `-->` on the line: the readers of `own` (`output::marker_word`, `line::is_shaped`, `line::is_cut`) treat every such line as one, so none loses its
+///   protection; a damaged one (`check x`, a version not known yet) is one as well.
+/// - `shale: bibliography`, `shale: list-of-figures`, `list-of-tables`, `list-of-abbreviations`, `list-of-glossary` (`thesis::view::Marker::of`,
+///   `pdf::blocks::Marker::of_line`: the two words, then nothing).
+/// - `shale-table` with no word or only words `edit=…`, `cols=…`, `rows=…` (`table::parse_meta`; a damaged value is one, the parser ignores it).
+/// - `shale-list`, alone or with `lower-alpha`, `upper-alpha`, `lower-roman` or `upper-roman` (`docx_export::list_markers_kept` writes it, the filter of the
+///   Word export reads it).
+/// - `dataflow:begin <flow>` and `dataflow:end <flow>` (`dataflow.rs`, the generated blocks of the developer docs).
+///
+/// The tests hold this list and those parsers together (`edit_172_*`).
+pub(crate) fn is_marker(inner: &str, closed: bool) -> bool {
+    let t = inner.trim();
+    let after_slash = t.strip_prefix('/');
+    let r = after_slash.map_or(t, str::trim_start);
+    let ci = |s: &str, word: &str| s.get(..word.len()).is_some_and(|p| p.eq_ignore_ascii_case(word));
+    if ci(r, "shale:") {
+        let w = r[6..].trim_start();
+        if ci(w, "mine") || (after_slash.is_none() && ci(w, "check")) {
+            return true;
+        }
+    }
+    if !closed || t.len() > MARKER_MAX || !(t.starts_with("shale") || t.starts_with("dataflow:")) {
+        return false;
+    }
+    let words: Vec<&str> = t.split_whitespace().collect();
+    match words.as_slice() {
+        ["shale:", w] => ["bibliography", "list-of-figures", "list-of-tables", "list-of-abbreviations", "list-of-glossary"].contains(w),
+        ["shale-list"] => true,
+        ["shale-list", style] => ["lower-alpha", "upper-alpha", "lower-roman", "upper-roman"].contains(style),
+        ["dataflow:begin" | "dataflow:end", _] => true,
+        ["shale-table", rest @ ..] => rest.iter().all(|w| w.split_once('=').is_some_and(|(k, _)| ["edit", "cols", "rows"].contains(&k))),
+        _ => false,
+    }
+}
+
+/// The longest text of a marker that is read word by word (a longer one is a comment): a limit so that a line of many markers is read in linear time.
+const MARKER_MAX: usize = 4096;
+
+/// Whether `line[from..to]`, inside an open HTML comment, holds a `<!--` that is not a marker of Shale's own; `closed`: the comment's `-->` is at `to`.
+fn holds_opener(line: &str, from: usize, to: usize, closed: bool) -> bool {
     steps(to - from);
-    line[from..to].match_indices("<!--").any(|(i, _)| !is_own(&line[from + i + 4..]))
+    line[from..to].match_indices("<!--").any(|(i, _)| !is_marker(&line[from + i + 4..to], closed))
 }
 
 /// One line of the scan of [`find`] (a line that is neither in the front matter nor in a fenced code block): `open` is what closes
 /// the comment open at the start of the line (`%%` or `-->`), the result what closes the one open at its end; each opening and
 /// closing is told to `found`. An opener opens a comment only when a closer follows it: on its line, or (`later` is asked, with the
 /// closer, once for each opener that has none on its line) on a line below. An opener that none follows is text, and the scan goes on behind it
-/// ([`Mark::Unclosed`]). The cut rule of the editor's blocks (`block_cuts`) reads its lines with this, so the two never disagree about a comment.
+/// ([`Mark::Unclosed`]). **The line is read from left to right and what opens first wins**: in a comment a backtick means nothing, in a code span
+/// (a run of backticks, the next run of the same length) a comment mark means nothing, and a run with no partner is text. The cut rule of the
+/// editor's blocks (`block_cuts`) reads its lines with this, so the two never disagree about a comment.
 pub(crate) fn scan_line(line: &str, mut open: Option<&'static str>, mut later: impl FnMut(&'static str) -> bool, mut found: impl FnMut(Mark)) -> Option<&'static str> {
-    let codes = code_spans(line);
     // where the last closer of each kind starts in this line
     let last = [line.rfind(MARKS[0].1), line.rfind(MARKS[1].1)];
     steps(line.len());
-    let mut nexts = MARKS.map(|(opener, _)| Next { opener, found: None });
+    let ticks = Ticks::of(line);
+    let mut nexts = [Next::new(MARKS[0].0), Next::new(MARKS[1].0), Next::new("`")];
+    let mut arrow = Next::new("-->");
     let mut pct_closed = None;
     let mut at = 0;
     loop {
@@ -300,7 +383,7 @@ pub(crate) fn scan_line(line: &str, mut open: Option<&'static str>, mut later: i
             // the text of a comment is not looked at for code
             Some(closer) => {
                 let stop = line[at..].find(closer).map(|p| at + p);
-                if closer == "-->" && holds_opener(line, at, stop.unwrap_or(line.len())) {
+                if closer == "-->" && holds_opener(line, at, stop.unwrap_or(line.len()), stop.is_some()) {
                     found(Mark::Inner);
                 }
                 let Some(stop) = stop else { break };
@@ -315,10 +398,17 @@ pub(crate) fn scan_line(line: &str, mut open: Option<&'static str>, mut later: i
             None => {
                 let next = nexts.iter_mut().enumerate().filter_map(|(i, n)| n.after(line, at).map(|p| (p, i))).min_by_key(|m| m.0);
                 let Some((pos, i)) = next else { break };
+                if i == 2 {
+                    at = ticks.skip(pos);
+                    continue;
+                }
                 let (opener, closer) = MARKS[i];
-                // an HTML comment that is Shale's own marker is read by the program and stays
-                let own = opener == "<!--" && is_own(&line[pos + 4..]);
-                if super::in_sorted_ranges(pos, &codes) || own {
+                // an HTML comment that is a marker of Shale's own is read by the program and stays
+                let own = opener == "<!--" && {
+                    let stop = last[1].filter(|l| *l >= pos + 4).and_then(|_| arrow.after(line, pos + 4));
+                    is_marker(&line[pos + 4..stop.unwrap_or(line.len())], stop.is_some())
+                };
+                if own {
                     at = pos + 1;
                     continue;
                 }
@@ -380,42 +470,4 @@ pub fn mask(text: &str) -> Cow<'_, str> {
     }
     out.push_str(&text[at..]);
     out.into()
-}
-
-/// The code spans of one line (CommonMark): a run of backticks, the text up to the next run of the
-/// same length, and that run. A run without its end is letters.
-fn code_spans(line: &str) -> Vec<Range<usize>> {
-    let b = line.as_bytes();
-    let run_at = |i: usize| b[i..].iter().take_while(|&&c| c == b'`').count();
-    let mut out = Vec::new();
-    let mut i = 0;
-    while i < b.len() {
-        if b[i] != b'`' {
-            i += 1;
-            continue;
-        }
-        let n = run_at(i);
-        let mut j = i + n;
-        let mut end = None;
-        while j < b.len() {
-            if b[j] == b'`' {
-                let m = run_at(j);
-                if m == n {
-                    end = Some(j + m);
-                    break;
-                }
-                j += m;
-            } else {
-                j += 1;
-            }
-        }
-        match end {
-            Some(e) => {
-                out.push(i..e);
-                i = e;
-            }
-            None => i += n,
-        }
-    }
-    out
 }

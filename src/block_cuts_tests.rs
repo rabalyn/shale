@@ -107,7 +107,32 @@ pub(crate) fn random_note(r: &mut Rng, pieces: usize, strays: bool) -> String {
 
 /// The pieces of the generated texts of the comment tests (#1461): the marks of comments and of what stands in their way, in any order,
 /// with blank lines, fences, backticks, formulas, wrappers, Shale's own markers, words and multi-byte text.
-const SOUP: &[&str] = &["%%", "<!--", "-->", "<!-- shale: x -->", "\n```\n", "`", "\n\n", "$$", "\n<div align=\"center\">\n", "\n</div>\n", "word", "Größe", "日本語", "😀", "\n", "  ", "- ", "> ", "%% a %%", "<!-- c -->"];
+const SOUP: &[&str] = &[
+    "%%",
+    "<!--",
+    "-->",
+    "<!-- shale: x -->",
+    "\n```\n",
+    "`",
+    "\n\n",
+    "$$",
+    "\n<div align=\"center\">\n",
+    "\n</div>\n",
+    "word",
+    "Größe",
+    "日本語",
+    "😀",
+    "\n",
+    "  ",
+    "- ",
+    "> ",
+    "%% a %%",
+    "<!-- c -->",
+    "``",
+    "<!-- shale: mine -->",
+    "<!-- shale-table cols=1 -->",
+    "<!-- shale is slow -->",
+];
 
 /// A text of `tokens` pieces of [`SOUP`], each followed by a space now and then. `percent`: false leaves out every piece with a `%%` in it.
 pub(crate) fn soup(r: &mut Rng, tokens: usize, percent: bool) -> String {

@@ -1,6 +1,6 @@
 //! The comments of a note (EDIT-154) and the shared pass before every export.
 
-use super::comments::{contains, find, mask, nested, notices, strip, unclosed};
+use super::comments::{contains, find, is_marker, mask, nested, notices, strip, unclosed};
 use super::export_prep::{begin, check_comments, prepare_for_export, quietly, take_comment_notices};
 use crate::block_cuts_tests::{soup, Rng};
 
@@ -252,7 +252,8 @@ fn edit_316_unclosed_names_the_line_and_the_opener_of_the_first_comment_never_cl
     // nested: a closed HTML comment that holds another `<!--`, but not one of Shale's markers
     assert_eq!(nested("a <!-- b <!-- c -->\n"), Some(1));
     assert_eq!(nested("x\n<!-- b\nc <!-- d\n-->\n"), Some(2), "the line the comment starts on");
-    assert_eq!(nested("<!-- a <!-- shale: x --> b -->\n"), None);
+    assert_eq!(nested("<!-- a <!-- shale: mine --> b -->\n"), None);
+    assert_eq!(nested("<!-- a <!-- shale: x --> b -->\n"), Some(1), "`shale: x` is no marker");
     assert_eq!(nested("<!-- a -->\n<!-- b -->\n"), None);
     assert_eq!(nested("%% a <!-- b %%\n"), None, "a `%%` comment holds what it likes");
 }
@@ -347,4 +348,119 @@ fn edit_317_each_doubtful_comment_is_said_once_with_the_note_and_the_line_and_wi
     begin();
     check_comments(text, "Note.md");
     assert_eq!(take_comment_notices().len(), 2);
+}
+
+// spec: EDIT-172
+#[test]
+fn edit_172_every_marker_that_the_code_writes_or_reads_is_no_comment_and_a_persons_words_with_the_same_word_are() {
+    let blocks = [crate::own::blocks::OPEN.to_string(), crate::own::blocks::CLOSE.to_string(), "<!--shale:mine-->".into(), "  <!-- /SHALE: Mine -->".into(), "<!-- shale: mine, ask Tom -->".into()];
+    let check = [crate::own::line::render(&[]), "<!-- shale: check 1 sha256-64 a=0123456789abcdef -->".into(), "<!-- shale: check 2 sha256-64 a=0123456789abcdef -->".into(), "<!-- shale: check x -->".into(), "<!--shale: check-->".into()];
+    let table = [
+        crate::table::meta_line(&crate::table::Meta { cells: Some(false), sizes: crate::table::Sizes { cols: vec![120.0, 80.0], rows: vec![30.0, 30.0] } }).unwrap(),
+        "<!-- shale-table -->".into(),
+        "<!--shale-table rows=1-->".into(),
+        "<!-- shale-table rows=1 cols=1,x edit=cells -->".into(),
+    ];
+    let thesis: Vec<String> = ["bibliography", "list-of-figures", "list-of-tables", "list-of-abbreviations", "list-of-glossary"].iter().map(|w| format!("<!-- shale: {w} -->")).collect();
+    let list = ["<!-- shale-list -->", "<!-- shale-list lower-alpha -->", "<!-- shale-list upper-alpha -->", "<!-- shale-list lower-roman -->", "<!-- shale-list upper-roman -->"].map(String::from);
+    let flow = ["<!-- dataflow:begin vault_open -->", "<!-- dataflow:end vault_open -->"].map(String::from);
+    for marker in blocks.iter().chain(&check).chain(&table).chain(&thesis).chain(&list).chain(&flow) {
+        let text = format!("a\n{marker}\nb\n");
+        assert!(find(&text).is_empty() && matches!(strip(&text), std::borrow::Cow::Borrowed(_)) && mask(&text) == text && unclosed(&text).is_none(), "{marker:?} is no comment");
+        let inner = marker.trim().strip_prefix("<!--").unwrap().strip_suffix("-->").unwrap();
+        assert!(is_marker(inner, true), "{marker:?}");
+    }
+    // the readers and this list agree: whatever the parsers of the markers accept as a marker is one here
+    for line in blocks.iter().chain(&check).chain(&table).chain(&thesis).chain(&list).chain(&flow).map(|l| l.trim()).chain(["<!-- shale: bibliography extra -->", "<!--shale:bibliography-->", "<!-- shale-table Tom is slow -->"]) {
+        let inner = line.strip_prefix("<!--").and_then(|l| l.strip_suffix("-->")).unwrap_or("");
+        if crate::thesis::Marker::of(line).is_some() || crate::own::output::mentions_marker(line) || crate::own::blocks::is_marker_shaped(line) && line.to_ascii_lowercase().contains("mine") {
+            assert!(is_marker(inner, true), "a reader takes {line:?} for a marker");
+        }
+        if crate::table::parse_meta(line).is_some_and(|m| m != crate::table::Meta::default()) {
+            assert!(is_marker(inner, true), "a reader takes {line:?} for a marker");
+        }
+    }
+    // a person's words behind such a word are a comment: found, gone in an export, blanked in the reading view
+    for words in [
+        "<!-- shale is too slow here, ask TOM -->",
+        "<!-- shale: todo TOM -->",
+        "<!-- shale: bibliography, see TOM -->",
+        "<!-- shale-table TOM is slow -->",
+        "<!-- shale-table cols=1 TOM -->",
+        "<!-- shale-table foo=TOM -->",
+        "<!-- shale-list of TOM -->",
+        "<!-- shale-list TOM -->",
+        "<!-- dataflow: TOM -->",
+        "<!-- dataflow:begin -->",
+        "<!--shale:bibliography-->",
+    ] {
+        let text = format!("a\n{words}\nb\n");
+        assert_eq!(find(&text).len(), 1, "{words:?}");
+        assert_eq!(strip(&text), "a\n\nb\n", "{words:?}");
+        assert!(!mask(&text).contains('<') && mask(&text).len() == text.len(), "{words:?}");
+    }
+    // a marker of the person's versions with no `-->` on its line stays a marker (the readers of `own` take it for one); another family needs the `-->`
+    let text = "a\n<!-- shale: mine\ntext\n<!-- /shale: mine -->\nb\n";
+    assert!(find(text).is_empty());
+    assert!(!is_marker("shale-list lower-alpha", false) && is_marker("shale: mine", false) && is_marker(" shale: check 1", false));
+    let text = "x <!-- shale-table cols=1\ny --> z\n";
+    assert_eq!(find(text), [2..31], "without its `-->` on its line it is no marker: a comment up to the `-->` below");
+    // many markers on a line are read in linear work
+    let work = |n: usize| {
+        super::comments::STEPS.with(|s| s.set(0));
+        find(&format!("{}-->", "<!--shale: mine ".repeat(n)));
+        super::comments::STEPS.with(|s| s.get())
+    };
+    let (small, big) = (work(2_000), work(4_000));
+    assert!(small > 0 && big <= 2 * small + 100, "{small} steps for 2 000, {big} for 4 000");
+}
+
+// spec: EDIT-316
+#[test]
+fn edit_316_a_line_is_read_from_left_to_right_and_what_opens_first_wins() {
+    // a backtick in a comment pairs with nothing outside it
+    assert_eq!(strip("%% ` %% x %%private%% `y`\n"), " x  `y`\n");
+    assert_eq!(strip("<!-- ` --> x %%private%% `y`\n"), " x  `y`\n");
+    // a comment over two lines whose last line has a backtick before the closer
+    assert_eq!(strip("%% a\nb ` c %% `d` %%x%%\n"), "\n `d` \n");
+    // a code span holds `%%` and `<!--`: no mark
+    assert_eq!(strip("a `%% x %%` b %%c%%\n"), "a `%% x %%` b \n");
+    assert_eq!(strip("a `<!-- x -->` b <!-- c -->\n"), "a `<!-- x -->` b \n");
+    // a double run is a span of its own, a lone run is text
+    assert_eq!(strip("``a %% b`` %%c%% `` d\n"), "``a %% b``  `` d\n");
+    assert_eq!(strip("`` ` %%x%% ``\n"), "`` ` %%x%% ``\n");
+    assert_eq!(strip("` %%x%%\n"), "` \n", "a run with no partner is text");
+    // a backtick inside a comment of the line before, and a span that starts in the comment's line below
+    assert_eq!(strip("%%a`\nb%% `c %%x%%`\n"), "\n `c %%x%%`\n");
+}
+
+// spec: EDIT-316
+#[test]
+fn edit_316_strip_again_reaches_a_text_that_no_longer_changes_and_each_round_that_changes_it_makes_it_shorter() {
+    let mut r = Rng::new(3165);
+    let (mut rounds_seen, mut changed_texts) = (0, 0);
+    for round in 0..600 {
+        let n = 3 + r.below(40);
+        let mut text = soup(&mut r, n, true);
+        if r.chance(20) {
+            text = text.replace('\n', "\r\n");
+        }
+        let lines = text.matches('\n').count();
+        let start = text.clone();
+        for k in 0..=text.len() {
+            let next = strip(&text).into_owned();
+            assert_eq!(next.matches('\n').count(), lines, "the lines stay, round {round}");
+            if next == text {
+                assert!(find(&text).is_empty(), "a text that no longer changes has no comment: {text:?}");
+                break;
+            }
+            // each round takes out text that starts with a mark, so the text gets shorter and the rounds end
+            assert!(next.len() < text.len(), "round {round}, step {k}: {text:?}");
+            rounds_seen += 1;
+            text = next;
+            assert!(k < start.len(), "no end");
+        }
+        changed_texts += usize::from(text != start);
+    }
+    assert!(rounds_seen > 300 && changed_texts > 300, "{rounds_seen} rounds, {changed_texts} texts changed");
 }
