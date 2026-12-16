@@ -1490,3 +1490,12 @@ fn edit_320_a_footnote_of_an_embedded_note_has_its_own_text_in_latex_also_with_t
     assert!(b.contains("host\\footnote{words of the host}") && b.contains("embedded\\footnote{words of E}"), "{b}");
     assert_eq!(b.matches("\\footnote{").count(), 2, "{b}");
 }
+
+// spec: EDIT-319
+#[test]
+fn edit_319_the_latex_export_names_a_definition_that_nothing_uses_and_the_built_in_pdf_does_not() {
+    let text = "a[^1]\n\n[^1]: used\n\n[^9]: SECRETWORDS\n";
+    let out = doc_with(text, "pub", &ExportOptions::for_note(), &[("author", "Ada")], &[]).unwrap_or_else(|e| panic!("{e}"));
+    assert!(out.warnings.contains(&"“Plan.md”: footnote “9” (line 5) is not used and is left out".to_string()), "{:?}", out.warnings);
+    assert!(!out.tex.contains("SECRETWORDS") && out.warnings.iter().all(|w| !w.contains("SECRETWORDS")), "{}", out.tex);
+}

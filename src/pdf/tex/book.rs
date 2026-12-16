@@ -146,6 +146,7 @@ impl Sections<'_> {
                     }
                     let text = markdown::labels::strip_heading_classes(&markdown::export_prep::prepare_for_export(&web.text)).0;
                     self.warnings.extend(markdown::export_prep::notices(&rel.as_deref().map(|r| r.to_string_lossy().into_owned()).unwrap_or_default()));
+                    self.warnings.extend(markdown::export_prep::take_footnote_notices());
                     text
                 }
                 None => String::new(),

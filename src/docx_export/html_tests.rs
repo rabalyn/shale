@@ -379,3 +379,18 @@ fn edit_320_the_word_text_has_the_footnotes_of_an_embedded_note_under_labels_of_
     assert!(job.text.contains("[^shale-embed-1-1]: words of E (inner of E)"), "the inner footnote is written into it with the new labels: {}", job.text);
     assert!(!job.warnings.iter().any(|w| w.contains("shale-embed")), "{:?}", job.warnings);
 }
+
+// spec: EDIT-319
+#[test]
+fn edit_319_the_word_export_names_a_definition_that_nothing_uses_and_leaves_it_out() {
+    let text = "a[^1]\n\n[^1]: used\n\n[^9]: SECRETWORDS\n";
+    let dir = test_dir::TestDir::new("docx-unused-319");
+    std::fs::write(dir.join("N.md"), text).unwrap();
+    let vault = Vault::open(&dir).unwrap();
+    let job = Job::new(std::path::PathBuf::from("pandoc"), &vault, Path::new("N.md"), text, None, false, true);
+    assert!(job.warnings.contains(&"“N.md”: footnote “9” (line 5) is not used and is left out".to_string()), "{:?}", job.warnings);
+    assert!(job.warnings.iter().all(|w| !w.contains("SECRETWORDS")), "{:?}", job.warnings);
+    // the next export does not carry it
+    let again = Job::new(std::path::PathBuf::from("pandoc"), &vault, Path::new("N.md"), "plain\n", None, false, true);
+    assert!(again.warnings.is_empty(), "{:?}", again.warnings);
+}

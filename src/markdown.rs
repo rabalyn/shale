@@ -23,6 +23,9 @@ pub mod footnote_embed;
 #[cfg(test)]
 mod footnote_embed_tests;
 pub mod footnote_nest;
+pub mod footnote_unused;
+#[cfg(test)]
+mod footnote_unused_tests;
 #[cfg(test)]
 mod footnote_nest_tests;
 pub mod labels;

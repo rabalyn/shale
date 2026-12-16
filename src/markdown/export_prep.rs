@@ -21,6 +21,10 @@ thread_local! {
     static COMMENT_NOTICES: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
     /// The notes whose comments were checked since the export began: a note that is read twice (embedded in two places) is said once.
     static CHECKED: std::cell::RefCell<std::collections::BTreeSet<String>> = const { std::cell::RefCell::new(std::collections::BTreeSet::new()) };
+    /// The notices about footnote definitions that nothing uses, of the notes read since the list was last taken (EDIT-319). Only the exports that leave such a definition out take them.
+    static FOOTNOTE_NOTICES: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// The notes whose footnotes were checked since the export began: a note that is read twice (embedded in two places) is said once.
+    static FOOTNOTES_CHECKED: std::cell::RefCell<std::collections::BTreeSet<String>> = const { std::cell::RefCell::new(std::collections::BTreeSet::new()) };
     /// Set while a text is read for something that is not the output (a title, an anchor, a property): nothing is counted or recorded then.
     static QUIET: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
@@ -40,6 +44,8 @@ pub fn begin() {
     COUNTED.with(|c| c.borrow_mut().clear());
     COMMENT_NOTICES.with(|c| c.borrow_mut().clear());
     CHECKED.with(|c| c.borrow_mut().clear());
+    FOOTNOTE_NOTICES.with(|c| c.borrow_mut().clear());
+    FOOTNOTES_CHECKED.with(|c| c.borrow_mut().clear());
 }
 
 /// Look at the comments of the note `name` before an export reads it (EDIT-154, #1461): the note's own text, so that the lines are those of its file (not those of the
@@ -53,6 +59,38 @@ pub fn check_comments(text: &str, name: &str) {
         let said = super::comments::notices(text, name);
         COMMENT_NOTICES.with(|c| c.borrow_mut().extend(said));
     }
+}
+
+/// Look at the footnote definitions of the note `name` before an export reads it (EDIT-319, #1472): a definition that no mark uses is not in a Word, LaTeX, Typst or website
+/// export, and the export says so, with the note, the label and the line, never the words. The note's own stored text is read, as for [`check_comments`], so that the line is
+/// that of the file: without the person's versions and the comments (the line is left out when the lines of the text are not those of the file any more). Once for a note in an
+/// export, nothing for a quiet reading or an empty name. What is kept comes out through [`take_footnote_notices`]: the built-in PDF prints definitions where they stand and never takes it.
+pub fn check_footnotes(text: &str, name: &str) {
+    if name.is_empty() || QUIET.with(|q| q.get()) || !text.contains("]:") {
+        return;
+    }
+    if FOOTNOTES_CHECKED.with(|c| c.borrow_mut().insert(name.to_string())) {
+        let said = footnote_notices(text, name, &|_| false);
+        FOOTNOTE_NOTICES.with(|c| c.borrow_mut().extend(said));
+    }
+}
+
+/// The notices about the unused definitions of the text of a note, counting no mark at an offset for which `skip` is true (see [`super::footnote_unused::unused_where`]).
+pub fn footnote_notices(text: &str, name: &str, skip: &dyn Fn(usize) -> bool) -> Vec<String> {
+    let own = quietly(|| private_out(text, "").into_owned());
+    let same_lines = own.matches('\n').count() == text.matches('\n').count();
+    super::footnote_unused::unused_where(&own, skip)
+        .into_iter()
+        .map(|u| {
+            let at = if same_lines { format!(" (line {})", u.line + 1) } else { String::new() };
+            format!("“{name}”: footnote “{}”{at} is not used and is left out", u.label)
+        })
+        .collect()
+}
+
+/// What [`check_footnotes`] kept since the last call, and the list starts again: for an export that leaves such a definition out to put into its warnings.
+pub fn take_footnote_notices() -> Vec<String> {
+    FOOTNOTE_NOTICES.with(|c| std::mem::take(&mut *c.borrow_mut()))
 }
 
 /// An export wrote other notes into the note `name` (embeds, query blocks): when the comments of the finished text are not empty, marks without a partner of two notes met

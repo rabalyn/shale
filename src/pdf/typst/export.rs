@@ -87,6 +87,7 @@ pub fn export_note(vault: &Vault, rel: &Path, text: &str, opts: &ExportOptions, 
     let mut warnings = web.warnings;
     warnings.extend(markdown::footnote_nest::warnings(&crate::vault::rel_to_string(rel), &markdown::footnote_nest::nested_texts(&flat).left));
     warnings.extend(markdown::export_prep::take_comment_notices());
+    warnings.extend(markdown::export_prep::take_footnote_notices());
     warnings.extend(markdown::export_prep::left_out_words(markdown::export_prep::take_left_out(), "exported"));
     markdown::export_prep::refused_as_error()?;
     // the bibliography of the note, else the vault's default: the files are one `.bib` for the compile

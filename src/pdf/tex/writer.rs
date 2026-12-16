@@ -526,6 +526,7 @@ fn write_in_shale(req: &Request) -> Result<Document, String> {
     files.warnings.extend(thesis.warnings());
     files.warnings.extend(web.warnings);
     files.warnings.extend(markdown::footnote_nest::warnings(&crate::vault::rel_to_string(req.rel), &nested.left));
+    files.warnings.extend(markdown::export_prep::take_footnote_notices());
     markdown::export_prep::finish(&mut files.warnings)?;
     Ok(Document { max_pages: kind.max_pages, ..Document::new(tex, files, font_lines) })
 }
