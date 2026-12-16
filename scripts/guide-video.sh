@@ -26,6 +26,13 @@
 # clock (default 2026-11-15T10:00:00, UTC); SHALE_REGEN_DISPLAY=host to use the display of the session instead of a private Xvfb.
 # Every take has a fresh profile (DEV-087): see regen.sh. Needs ffmpeg (the program encodes with it) and, unless the display is the
 # session's, xvfb-run.
+#
+# A recipe may ask for the fence of the UI tests (DEV-173, DEV-174, #1347): `fence = yes`, `stacks = …`, `config = …`, `secrets = …`
+# and `addons = …` (the keys are described in docs/screenshots/videos.conf). A fenced take is made by `tests/ui-env/ui-env.sh run`
+# (a container with no way out but the test stacks, a fresh profile in memory, ffmpeg and xvfb in the image: the host needs neither for
+# it) and gives the same take folder. The script starts no stack: bring the recipe's stacks up first (tests/<stack>-env/<stack>-env.sh
+# up). SHALE_GUIDE_VIDEO_UI_ENV names another fence script (default tests/ui-env/ui-env.sh; the tests use it); SHALE_ADDONS_DIR the
+# folder the helpers of `addons` are taken from (default: the folder of the program).
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -33,12 +40,12 @@ root=$(cd "$here/.." && pwd -P)
 shots="$root/docs/screenshots"
 recipes="$shots/videos.conf"
 
-# prints one recipe per line as: name^Asize^Aview^Asteps^Avault^Aenv^Atitle^Afeature^Aspec^Alimit^Aoverlay
+# prints one recipe per line as: name^Asize^Aview^Asteps^Avault^Aenv^Atitle^Afeature^Aspec^Alimit^Aoverlay^Afence^Astacks^Aconfig^Asecrets^Aaddons
 read_recipes() {
     awk '
-        function flush() { if (name != "") print name "\001" size "\001" view "\001" steps "\001" vault "\001" env "\001" title "\001" feature "\001" spec "\001" limit "\001" overlay }
+        function flush() { if (name != "") print name "\001" size "\001" view "\001" steps "\001" vault "\001" env "\001" title "\001" feature "\001" spec "\001" limit "\001" overlay "\001" fence "\001" stacks "\001" config "\001" secrets "\001" addons }
         /^[ \t]*(#|$)/ { next }
-        /^\[.*\]$/ { flush(); name = substr($0, 2, length($0) - 2); size = "1920x1080"; view = ""; steps = ""; vault = ""; env = ""; title = ""; feature = ""; spec = ""; limit = ""; overlay = ""; next }
+        /^\[.*\]$/ { flush(); name = substr($0, 2, length($0) - 2); size = "1920x1080"; view = ""; steps = ""; vault = ""; env = ""; title = ""; feature = ""; spec = ""; limit = ""; overlay = ""; fence = ""; stacks = ""; config = ""; secrets = ""; addons = ""; next }
         {
             i = index($0, "=")
             k = substr($0, 1, i - 1); v = substr($0, i + 1)
@@ -53,6 +60,11 @@ read_recipes() {
             else if (k == "spec") spec = v
             else if (k == "limit") limit = v
             else if (k == "overlay") overlay = v
+            else if (k == "fence") fence = v
+            else if (k == "stacks") stacks = v
+            else if (k == "config") config = v
+            else if (k == "secrets") secrets = v
+            else if (k == "addons") addons = v
         }
         END { flush() }
     ' "$recipes"
@@ -98,24 +110,116 @@ fi
 # an old build may not know the pacing steps (BUILD-019)
 newer=$(find "$root/src" "$root/Cargo.toml" "$root/Cargo.lock" -type f -newer "$shale" -print -quit 2>/dev/null || true)
 [ -z "$newer" ] || { echo "guide-video: $shale is older than ${newer#"$root"/}; build it again (or set SHALE)" >&2; exit 1; }
-command -v ffmpeg >/dev/null || { echo "guide-video: ffmpeg is missing; it encodes the videos (apt install ffmpeg, brew install ffmpeg, ...)" >&2; exit 1; }
-if [ "${SHALE_REGEN_DISPLAY:-}" != host ]; then
-    command -v xvfb-run >/dev/null || { echo "guide-video: xvfb-run is missing (or SHALE_REGEN_DISPLAY=host to use this session's display)" >&2; exit 1; }
-fi
-
 wanted=("$@")
 names=$(read_recipes | cut -d$'\001' -f1)
 for w in "${wanted[@]}"; do
     grep -qx -- "$w" <<< "$names" || { echo "guide-video: no recipe named $w (see --list)" >&2; exit 1; }
 done
 
-# `overlay` is `keys` (the pressed keys drawn at the bottom right, KEY-082) or absent; any other value is an error, before any take
-while IFS=$'\001' read -r name _ _ _ _ _ _ _ _ _ overlay; do
+# the fence of the UI tests, for the recipes that ask for it (DEV-173)
+ui_env=${SHALE_GUIDE_VIDEO_UI_ENV:-$root/tests/ui-env/ui-env.sh}
+# the folder the helpers of `addons` come from: the folder of the program, unless the person names another (DEV-174)
+addon_dir=${SHALE_ADDONS_DIR:-$(dirname "$shale")}
+
+refuse() { echo "guide-video: [$1]: $2; no take is made" >&2; exit 1; }
+
+is_wanted() {
+    [ ${#wanted[@]} -eq 0 ] && return 0
+    [[ " ${wanted[*]} " == *" $1 "* ]]
+}
+
+# fixture_file <recipe> <key> <file>: <file> is a file below docs/screenshots/fixtures/ (no absolute path, no `..`, no link out of it)
+fixture_file() {
+    local name=$1 key=$2 rel=$3 base real
+    case $rel in
+        /* | .. | ../* | */.. | */../*) refuse "$name" "$key = $rel is not a file below docs/screenshots/fixtures/ (no absolute path, no ..)" ;;
+    esac
+    [ -f "$shots/fixtures/$rel" ] || refuse "$name" "$key = $rel: there is no file docs/screenshots/fixtures/$rel"
+    base=$(cd "$shots/fixtures" && pwd -P)
+    real=$(realpath -- "$shots/fixtures/$rel")
+    case $real in "$base"/*) ;; *) refuse "$name" "$key = $rel leads out of docs/screenshots/fixtures/" ;; esac
+}
+
+# secrets_file <recipe> <file>: every line is a comment, empty, or `application|server|user|value` (tests/ui-env/seed-secrets); only the
+# number of a bad line is told, never its text
+secrets_file() {
+    local bad
+    bad=$(awk -F'|' '/^$/ { next } /^#/ { next } NF < 4 || $1 == "" || $2 == "" || $3 == "" || ($4 == "" && NF == 4) { print NR; exit }' "$2")
+    [ -z "$bad" ] || refuse "$1" "secrets: line $bad of $2 is not application|server|user|value"
+}
+
+# the stacks the fence knows, asked of the fence script (one list: its own)
+known_stacks=""
+check_stacks() {
+    local name=$1 s
+    shift
+    [ -n "$known_stacks" ] || known_stacks=$(bash "$ui_env" stacks 2>/dev/null) || refuse "$name" "the fence script $ui_env does not list its stacks"
+    for s in "$@"; do
+        case " $known_stacks " in *" $s "*) ;; *) refuse "$name" "stacks: $s is not a known stack (known: $known_stacks)" ;; esac
+    done
+}
+
+# check_addons <recipe> <id>...: the helper and its manifest are built (DEV-174)
+check_addons() {
+    local name=$1 id
+    shift
+    for id in "$@"; do
+        if [ ! -f "$addon_dir/shale-source-$id" ] || [ ! -f "$addon_dir/shale-source-$id.toml" ]; then
+            refuse "$name" "addons: $addon_dir/shale-source-$id (and its .toml) is missing; build it with cargo build -p shale-addon-$id (SHALE_ADDONS_DIR names another folder)"
+        fi
+    done
+}
+
+# What a recipe may say, checked before any take: `overlay` is `keys` (the pressed keys drawn at the bottom right, KEY-082) or absent;
+# `fence` is `yes` or absent; `stacks` name stacks of the fence, which it implies; `config` and `secrets` are files below
+# docs/screenshots/fixtures/ and `secrets` needs the fence, so a real keyring is never touched; `addons` are built. Any other value is an
+# error, and no take is made.
+host_needed=no
+fence_needed=no
+while IFS=$'\001' read -r name _ _ _ _ _ _ _ _ _ overlay fence stacks config secrets addons; do
     case $overlay in
         "" | keys) ;;
         *) echo "guide-video: [$name]: overlay = $overlay is not known (the only overlay is keys); no take is made" >&2; exit 1 ;;
     esac
+    case $fence in
+        "" | yes) ;;
+        *) refuse "$name" "fence = $fence is not known (the only value is yes)" ;;
+    esac
+    read -ra stack_words <<< "${stacks//,/ }"
+    read -ra addon_words <<< "${addons//,/ }"
+    for id in "${addon_words[@]}"; do
+        case $id in
+            "" | -* | *[!a-z0-9_-]*) refuse "$name" "addons: $id is no add-on id (a-z, 0-9, - and _)" ;;
+        esac
+    done
+    [ -z "$config" ] || fixture_file "$name" config "$config"
+    if [ -n "$secrets" ]; then
+        fixture_file "$name" secrets "$secrets"
+        secrets_file "$name" "$shots/fixtures/$secrets"
+        if [ "$fence" != yes ] && [ ${#stack_words[@]} -eq 0 ]; then
+            refuse "$name" "secrets needs the fence (fence = yes, or stacks); a take outside it never touches a keyring"
+        fi
+    fi
+    if [ ${#addon_words[@]} -gt 0 ] && [ -n "$config" ] && grep -Eq '^[[:space:]]*enabled_addons[[:space:]]*=' "$shots/fixtures/$config"; then
+        refuse "$name" "config = $config names enabled_addons itself; addons = switches the add-ons on"
+    fi
+    is_wanted "$name" || continue
+    if [ ${#stack_words[@]} -gt 0 ]; then check_stacks "$name" "${stack_words[@]}"; fi
+    if [ ${#addon_words[@]} -gt 0 ]; then check_addons "$name" "${addon_words[@]}"; fi
+    if [ "$fence" != yes ] && [ ${#stack_words[@]} -eq 0 ]; then host_needed=yes; else fence_needed=yes; fi
 done < <(read_recipes)
+
+# the host encodes and has a display only for the takes that are not in the fence (its image has ffmpeg and Xvfb)
+if [ "$host_needed" = yes ]; then
+    command -v ffmpeg >/dev/null || { echo "guide-video: ffmpeg is missing; it encodes the videos (apt install ffmpeg, brew install ffmpeg, ...)" >&2; exit 1; }
+    if [ "${SHALE_REGEN_DISPLAY:-}" != host ]; then
+        command -v xvfb-run >/dev/null || { echo "guide-video: xvfb-run is missing (or SHALE_REGEN_DISPLAY=host to use this session's display)" >&2; exit 1; }
+    fi
+fi
+if [ "$fence_needed" = yes ] && [ ! -f "$ui_env" ]; then
+    echo "guide-video: the fence script $ui_env is missing" >&2
+    exit 1
+fi
 
 review=${SHALE_REVIEW_DIR:-$(videos_dir)/shale-review}
 case $review in /*) ;; *) review=$PWD/$review ;; esac
@@ -139,37 +243,34 @@ trap 'rm -rf "$tmp"' EXIT
 fixtures="$tmp/fixtures"
 cp -R "$shots/fixtures" "$fixtures"
 
-failed=()
-made=0
-stamp=$(date -u +%Y%m%d-%H%M%S)
-while IFS=$'\001' read -r name size view steps vault env title feature spec limit overlay; do
-    if [ ${#wanted[@]} -gt 0 ] && [[ ! " ${wanted[*]} " == *" $name "* ]]; then
-        continue
-    fi
-    take="$review/$name-$stamp"
-    n=1
-    while ! mkdir "$take" 2>/dev/null; do
-        n=$((n + 1))
-        take="$review/$name-$stamp-$n"
+# the files of add-on <id> that ship beside its helper: the helper, its manifest and its data folders (EXT-106, EXT-272), one per line
+addon_files() {
+    local f
+    for f in "$addon_dir/shale-source-$1" "$addon_dir/shale-source-$1".*; do
+        echo "$f"
     done
-    steps=${steps//\{fixtures\}/$fixtures}
-    args=(--record "$take/video.webm" --size "$size" --result "$take/result.json" --events "$take/events.jsonl" --events-content)
-    [ -n "$view" ] && args+=(--view "$view")
-    [ -n "$steps" ] && args+=(--keys "$steps")
-    [ -n "$limit" ] && args+=(--record-limit "$limit")
-    [ -n "$overlay" ] && args+=(--overlay "$overlay")
-    if [ -n "$vault" ]; then
-        rm -rf "$tmp/vault-$name"
-        mkdir -p "$tmp/vault-$name"
-        cp -R "$shots/$vault" "$tmp/vault-$name/"
-        if [ -d "$tmp/vault-$name/$(basename "$vault")/dot-git" ]; then mv "$tmp/vault-$name/$(basename "$vault")/dot-git" "$tmp/vault-$name/$(basename "$vault")/.git"; fi
-        if [ -f "$tmp/vault-$name/$(basename "$vault")/dot-gitignore" ]; then mv "$tmp/vault-$name/$(basename "$vault")/dot-gitignore" "$tmp/vault-$name/$(basename "$vault")/.gitignore"; fi
-        args+=(--vault "$tmp/vault-$name/$(basename "$vault")")
-    fi
-    echo "== $name" >&2
-    # a fresh profile for this take (DEV-087)
-    profile="$tmp/profile-$name"
-    rm -rf "$profile"
+}
+
+# host_program <recipe> <id>...: a folder of its own with a copy of the program and exactly these add-ons beside it (Shale lists the
+# `shale-source-<id>` files in the folder of its own program as installed, EXT-083); prints the program in it (DEV-174)
+host_program() {
+    local name=$1 dir id f
+    shift
+    dir="$tmp/program-$name"
+    rm -rf "$dir"
+    mkdir -p "$dir"
+    # a hard link keeps the program's own path in its folder; a copy when the folders are on different file systems
+    ln "$shale" "$dir/shale" 2>/dev/null || cp -p "$shale" "$dir/shale"
+    for id in "$@"; do
+        while IFS= read -r f; do cp -pR "$f" "$dir/"; done < <(addon_files "$id")
+    done
+    echo "$dir/shale"
+}
+
+# launch_host: the take as a program on this computer, in a fresh profile (DEV-087); uses what the take's loop made: args, env, take,
+# profile, cfgfile, run_shale
+launch_host() {
+    local w
     # shellcheck disable=SC2174 # every folder listed is the deepest of its own path
     mkdir -p -m 0700 "$profile/home" "$profile/config" "$profile/data" "$profile/cache" "$profile/state" "$profile/run"
     runner=(env -u DBUS_SESSION_BUS_ADDRESS -u SSH_AUTH_SOCK -u GNOME_KEYRING_CONTROL -u GPG_AGENT_INFO
@@ -177,18 +278,110 @@ while IFS=$'\001' read -r name size view steps vault env title feature spec limi
         "XDG_CACHE_HOME=$profile/cache" "XDG_STATE_HOME=$profile/state")
     [ "${SHALE_REGEN_DISPLAY:-}" = host ] || runner+=("XDG_RUNTIME_DIR=$profile/run")
     runner+=(TZ=UTC "SHALE_FAKE_NOW=${SHALE_FAKE_NOW:-2026-11-15T10:00:00}")
+    if [ -n "$cfgfile" ]; then
+        # the settings of the recipe (DEV-173): the same copy the fence makes, kept by the run
+        mkdir -m 0700 "$profile/config/shale"
+        cp "$cfgfile" "$profile/config/shale/config.toml"
+        chmod 0600 "$profile/config/shale/config.toml"
+        runner+=(SHALE_KEEP_CONFIG=1)
+    fi
     read -ra words <<< "$env"
     for w in "${words[@]}"; do
         runner+=("${w//\{fixtures\}/$fixtures}")
     done
     if [ "${SHALE_REGEN_DISPLAY:-}" = host ]; then
-        launch=("${runner[@]}" "$shale" "${args[@]}")
+        launch=("${runner[@]}" "$run_shale" "${args[@]}")
     else
-        launch=(env -u WAYLAND_DISPLAY xvfb-run -a -s "-screen 0 1920x1200x24" "${runner[@]}" "$shale" "${args[@]}")
+        launch=(env -u WAYLAND_DISPLAY xvfb-run -a -s "-screen 0 1920x1200x24" "${runner[@]}" "$run_shale" "${args[@]}")
     fi
+}
+
+# launch_fence: the take in the fence of the UI tests (DEV-173): `ui-env.sh run` with the same arguments of the program, the paths inside
+# (/out is the take's folder, /vault the copy of the vault, /fixtures the copy of the fixtures); uses what the take's loop made
+launch_fence() {
+    local w f id
+    local fargs=(run --out "$take" --shale "$shale" --env TZ=UTC --env "SHALE_FAKE_NOW=${SHALE_FAKE_NOW:-2026-11-15T10:00:00}")
+    if [ ${#stack_words[@]} -gt 0 ]; then fargs+=(--stacks "${stack_words[*]}"); fi
+    if [ -n "$vault_copy" ]; then fargs+=(--vault "$vault_copy"); fi
+    if [ "$uses_fixtures" = yes ]; then fargs+=(--mount "$fixtures:/fixtures"); fi
+    if [ -n "$cfgfile" ]; then fargs+=(--config "$cfgfile"); fi
+    if [ -n "$secrets" ]; then fargs+=(--secrets "$shots/fixtures/$secrets"); fi
+    # the add-ons beside the program in the image, read-only (EXT-083)
+    for id in "${addon_words[@]}"; do
+        while IFS= read -r f; do fargs+=(--mount "$f:/usr/local/bin/$(basename "$f"):ro"); done < <(addon_files "$id")
+    done
+    read -ra words <<< "$env"
+    for w in "${words[@]}"; do
+        w=${w//\{fixtures\}//fixtures}
+        # the program and the pretend keyring are in /usr/local/bin of the image
+        case $w in PATH=*) case ":${w#PATH=}:" in *:/usr/local/bin:*) ;; *) w+=":/usr/local/bin" ;; esac ;; esac
+        fargs+=(--env "$w")
+    done
+    launch=(bash "$ui_env" "${fargs[@]}" -- "${args[@]}")
+}
+
+failed=()
+made=0
+stamp=$(date -u +%Y%m%d-%H%M%S)
+while IFS=$'\001' read -r name size view steps vault env title feature spec limit overlay fence stacks config secrets addons; do
+    is_wanted "$name" || continue
+    take="$review/$name-$stamp"
+    n=1
+    while ! mkdir "$take" 2>/dev/null; do
+        n=$((n + 1))
+        take="$review/$name-$stamp-$n"
+    done
+    read -ra stack_words <<< "${stacks//,/ }"
+    read -ra addon_words <<< "${addons//,/ }"
+    fenced=no
+    if [ "$fence" = yes ] || [ ${#stack_words[@]} -gt 0 ]; then fenced=yes; fi
+    # the paths the program sees: its own folders in the fence, the copies on this computer outside it
+    out_dir=$take
+    fx=$fixtures
+    if [ "$fenced" = yes ]; then
+        out_dir=/out
+        fx=/fixtures
+    fi
+    uses_fixtures=no
+    case "$steps$env" in *"{fixtures}"*) uses_fixtures=yes ;; esac
+    steps=${steps//\{fixtures\}/$fx}
+    args=(--record "$out_dir/video.webm" --size "$size" --result "$out_dir/result.json" --events "$out_dir/events.jsonl" --events-content)
+    [ -n "$view" ] && args+=(--view "$view")
+    [ -n "$steps" ] && args+=(--keys "$steps")
+    [ -n "$limit" ] && args+=(--record-limit "$limit")
+    [ -n "$overlay" ] && args+=(--overlay "$overlay")
+    vault_copy=""
+    if [ -n "$vault" ]; then
+        rm -rf "$tmp/vault-$name"
+        mkdir -p "$tmp/vault-$name"
+        cp -R "$shots/$vault" "$tmp/vault-$name/"
+        if [ -d "$tmp/vault-$name/$(basename "$vault")/dot-git" ]; then mv "$tmp/vault-$name/$(basename "$vault")/dot-git" "$tmp/vault-$name/$(basename "$vault")/.git"; fi
+        if [ -f "$tmp/vault-$name/$(basename "$vault")/dot-gitignore" ]; then mv "$tmp/vault-$name/$(basename "$vault")/dot-gitignore" "$tmp/vault-$name/$(basename "$vault")/.gitignore"; fi
+        vault_copy="$tmp/vault-$name/$(basename "$vault")"
+        if [ "$fenced" = yes ]; then args+=(--vault /vault); else args+=(--vault "$vault_copy"); fi
+    fi
+    # the settings file of the take: the recipe's own, with `enabled_addons` in front when it names add-ons (a script run does not switch
+    # on what ships switched on, so the list is written; DEV-173, DEV-174)
+    cfgfile=""
+    if [ -n "$config" ]; then cfgfile="$shots/fixtures/$config"; fi
+    if [ ${#addon_words[@]} -gt 0 ]; then
+        cfgfile="$tmp/config-$name.toml"
+        list=""
+        for id in "${addon_words[@]}"; do list+="${list:+, }\"$id\""; done
+        {
+            printf 'enabled_addons = [%s]\n' "$list"
+            if [ -n "$config" ]; then cat "$shots/fixtures/$config"; fi
+        } > "$cfgfile"
+    fi
+    run_shale=$shale
+    if [ "$fenced" = no ] && [ ${#addon_words[@]} -gt 0 ]; then run_shale=$(host_program "$name" "${addon_words[@]}"); fi
+    echo "== $name" >&2
+    profile="$tmp/profile-$name"
+    rm -rf "$profile"
+    if [ "$fenced" = yes ]; then launch_fence; else launch_host; fi
     status=0
     "${launch[@]}" >"$take/run.log" 2>&1 || status=$?
-    rm -rf "$profile"
+    rm -rf "$profile" "$tmp/program-$name" "$tmp/config-$name.toml"
     if [ "$status" -eq 0 ] && [ -s "$take/video.webm" ]; then
         frames=$(sed -n 's/^record: \([0-9][0-9]*\) frames.*/\1/p' "$take/run.log" | tail -n 1)
         specs=""
@@ -205,7 +398,7 @@ while IFS=$'\001' read -r name size view steps vault env title feature spec limi
         echo "$take"
     else
         rm -f "$take/video.webm" "$take/video.webm.part"
-        grep -E "^(script|--keys|--size|--record|could not|screenshot|record|shale)" "$take/run.log" >&2 || true
+        grep -E "^(script|--keys|--size|--record|could not|screenshot|record|shale|ui-env)" "$take/run.log" >&2 || true
         echo "guide-video: $name FAILED (exit code $status); the result and the log are in $take" >&2
         failed+=("$name")
         echo "$take"
