@@ -6,6 +6,8 @@
 use super::*;
 
 fn text_item(text: String) -> Item {
+    // a NUL becomes U+FFFD: a note that holds one is not read (#1487)
+    let text = crate::vault::replace_nul(&text).into_owned();
     let first = text.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("Text");
     let title = safe_title(&format!("{} {}", ymd_text(today_ymd()), first.chars().take(60).collect::<String>()));
     Item { source: Source::Text(text), include: true, title, att_on: vec![], already: None, people: vec![], continues: None }
