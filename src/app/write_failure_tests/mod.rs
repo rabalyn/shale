@@ -59,6 +59,7 @@ macro_rules! three_kinds {
 
 mod boards;
 mod drawings;
+mod texts;
 
 /// The window on a vault folder, and the folder of the rescued texts of its own (nothing is written to a real data folder).
 pub(super) struct World {
@@ -119,6 +120,9 @@ pub(super) struct Expect {
     pub redo: Option<fn(&mut World)>,
     /// a rule about the files of the vault that must hold at every moment (the vault folder is given; the error says what is wrong)
     pub check: Option<fn(&Path) -> Result<(), String>>,
+    /// the bytes of the file that the operation replaces and that must then be kept whole in another file (the trash): whenever the file holds
+    /// `mine`, they are somewhere (a conversion of the encoding puts the original in the trash first)
+    pub replaced: Option<Vec<u8>>,
 }
 
 pub(super) type Make<'a> = &'a dyn Fn() -> (World, Expect);
@@ -129,6 +133,14 @@ pub(super) fn plain(b: &[u8]) -> Vec<u8> {
     match std::str::from_utf8(b) {
         Ok(t) => crate::note_props::unstamped(t).into_bytes(),
         Err(_) => b.to_vec(),
+    }
+}
+
+/// A note's bytes for a vault with notes in Windows-1252 and in UTF-8: UTF-8 without the stamps, other bytes decoded as Windows-1252 first.
+pub(super) fn plain_any(b: &[u8]) -> Vec<u8> {
+    match std::str::from_utf8(b) {
+        Ok(_) => plain(b),
+        Err(_) => plain(crate::encoding::Charset::Windows1252.decode_single(b).as_bytes()),
     }
 }
 
@@ -168,6 +180,7 @@ pub(super) fn note_expect(what: &str, file: &str, old: &str, new: &str) -> Expec
         also: vec![],
         redo: None,
         check: None,
+        replaced: None,
     }
 }
 
@@ -202,6 +215,7 @@ pub(super) fn drawing_expect(what: &str, file: &str, old: &str, new: &str, old_n
         also: vec![],
         redo: None,
         check: None,
+        replaced: None,
     }
 }
 
@@ -237,9 +251,20 @@ fn also_whole(dir: &Path, x: &Expect, label: &str) {
     }
 }
 
+/// The original that a conversion replaced is whole in a file of the vault (the trash) whenever the new text is at the path.
+fn replaced_kept(w_dir: &Path, rec: &Path, x: &Expect, label: &str) {
+    let Some(original) = &x.replaced else { return };
+    let now = crate::fsutil::read(w_dir.join(&x.file)).unwrap_or_default();
+    if (x.norm)(&now) != x.mine {
+        return;
+    }
+    let kept = [w_dir, rec].into_iter().any(|root| all_files(root).iter().any(|(_, b)| b == original));
+    assert!(kept, "{label}: the new text is at the path and the original it replaced is in no file (not in the trash)");
+}
+
 /// Is the person told that something was not done (a toast of a failed save or change)?
 fn told(app: &ShaleApp) -> bool {
-    ["Could not", "not saved", "meantime", "not changed"].iter().any(|w| toasted(app, w))
+    ["Could not", "not saved", "meantime", "not changed", "not converted"].iter().any(|w| toasted(app, w))
 }
 
 /// Every (step, n-th hit of it) of one run of `act`, from `fault::seen()`; the run without a fault must save.
@@ -293,6 +318,7 @@ fn after_crash(w: World, x: &Expect, armed: fault::Armed, label: &str) {
     };
     assert!(x.ok.contains(&(x.norm)(&bytes)), "{label}: after the crash the file holds neither the old nor the new text whole: {:?}", String::from_utf8_lossy(&bytes));
     also_whole(&dir, x, label);
+    replaced_kept(&dir, &rec, x, label);
     let mut next = ShaleApp::build(Options { screenshot: None, vault: Some(dir.to_path_buf()), view: None, keys: None }, false);
     next.recovery.root = rec.join("recovery");
     let shown = (x.reopen)(&mut next, Path::new(&x.file));
@@ -304,6 +330,7 @@ pub(super) fn after_failure(w: &mut World, x: &Expect, label: &str, redo: Act) {
     let bytes = disk_of(w, x, label);
     assert!(x.ok.contains(&(x.norm)(&bytes)), "{label}: the file holds neither the old nor the new text whole: {:?}", String::from_utf8_lossy(&bytes));
     also_whole(&w.dir, x, label);
+    replaced_kept(&w.dir, &w.rec, x, label);
     let win = (x.window)(&w.app, x);
     let kept = whole_somewhere(w, x);
     if x.buffered {
@@ -333,6 +360,7 @@ pub(super) fn after_failure(w: &mut World, x: &Expect, label: &str, redo: Act) {
         assert!(whole_somewhere(w, x), "{label}: after the fault is gone the text is in no file");
     }
     also_whole(&w.dir, x, label);
+    replaced_kept(&w.dir, &w.rec, x, label);
     let left = leftovers(&w.dir);
     assert!(left.is_empty(), "{label}: a temporary file is left after the second save: {left:?}");
 }
