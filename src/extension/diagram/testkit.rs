@@ -1,0 +1,352 @@
+//! A tiny diagram helper for the tests of the sessions (EXT-343 to EXT-345, EXT-359, EXT-360): an add-on `testboxes` that opens files of the made-up format `.boxes`, run in process over the
+//! pipe transport. It speaks the protocol as a real helper does: it answers `hello`, `diagram/open`, `diagram/page` and `diagram/close`, remembers its sessions the way a helper process does
+//! (a helper that is started again knows none), and records what the host handed it in a [`Seen`]. A [`Plan`] makes it hang or die at a call, and the script says what it leaves in the
+//! output folder. No add-on of Shale is named here.
+#![cfg(test)]
+
+use super::formats::Format;
+use super::service::{ClockMaker, Rules};
+use crate::extension::engine::call::MakeLauncher;
+use crate::extension::engine::run::Clock;
+use crate::extension::launch::{InProcessLauncher, Launcher};
+use serde_json::json;
+use shale_source_protocol::framing::{Message, Request, RpcError, METHOD_NOT_FOUND};
+use shale_source_protocol::transport::PipeEndpoint;
+use shale_source_protocol::{
+    feature, methods, Capabilities, DiagramClose, DiagramOpen, DiagramOpened, DiagramPage, DiagramPageFile, DiagramPageInfo, DisplayItem, DisplayLayer, DisplayPage, ExtensionInfo, FileFormatDecl, FileFormatKind, FileFormatLimits, Hello,
+    ItemKind, ProtocolVersion, DIAGRAM_CLOSE, DIAGRAM_OPEN, DIAGRAM_PAGE,
+};
+use std::collections::{HashMap, VecDeque};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+pub(crate) const ADDON: &str = "testboxes";
+pub(crate) const MAX_ITEMS: u64 = 100;
+
+/// The format `testboxes/boxes`: `.boxes` and `.boxes.txt` (a read-only one when `read_only` says so), limited to 1 MiB, 10 pages and [`MAX_ITEMS`] items.
+pub(crate) fn format(read_only: &[&str]) -> Format {
+    format_of(ADDON, "boxes", &[".boxes", ".boxes.txt"], read_only)
+}
+
+pub(crate) fn format_of(addon: &str, id: &str, suffixes: &[&str], read_only: &[&str]) -> Format {
+    let decl = FileFormatDecl {
+        id: id.to_string(),
+        name: "Test boxes".to_string(),
+        kind: FileFormatKind::Diagram,
+        suffixes: suffixes.iter().map(|s| (*s).to_string()).collect(),
+        read_only_suffixes: read_only.iter().map(|s| (*s).to_string()).collect(),
+        new_suffix: None,
+        menu_label: None,
+        external_name: None,
+        limits: FileFormatLimits { max_bytes: 1 << 20, max_pages: 10, max_items: MAX_ITEMS },
+    };
+    // (a manifest that asks for the network: the sandbox of a helper does not give it, EXT-359)
+    Format { addon: addon.to_string(), addon_name: format!("Add-on {addon}"), version: "1.0.0".to_string(), decl, helper: PathBuf::new(), capabilities: Capabilities { network: true, ..Capabilities::default() }, on: true, disabled: None }
+}
+
+/// What the helper leaves for `diagram/page`.
+#[derive(Clone)]
+pub(crate) enum PageOut {
+    /// A good page of one item, `page.json`.
+    Good,
+    /// A good page of this many items.
+    Items(usize),
+    /// The answer names this file instead of `page.json`.
+    Named(String),
+    /// These bytes as `page.json`, which the answer says are `declared` bytes (the real size when none).
+    Bytes { bytes: Vec<u8>, declared: Option<u64> },
+    /// `page.json` is a symbolic link to a good page that lies outside the session's folder.
+    Link(PathBuf),
+    /// The answer says the list is `declared` bytes and leaves no file.
+    Declared(u64),
+}
+
+/// What a call does instead of being answered.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Fault {
+    /// It never answers; it answers pings and `tasks/cancel` and reads until the host ends it.
+    Hang,
+    /// The helper ends, as a crashed process does.
+    Die,
+    /// It waits for `tasks/cancel` and then does the call as it would have (the answer comes after the person has cancelled).
+    AfterCancel,
+}
+
+#[derive(Clone)]
+pub(crate) struct Script {
+    pub features: Vec<&'static str>,
+    /// The pages `diagram/open` lists, `(id, name)`.
+    pub pages: Vec<(&'static str, &'static str)>,
+    pub read_only: Option<&'static str>,
+    pub notes: Vec<&'static str>,
+    pub page: PageOut,
+    /// `diagram/open` is answered with this error.
+    pub open_error: Option<&'static str>,
+}
+
+impl Default for Script {
+    fn default() -> Script {
+        Script { features: vec![feature::DIAGRAMS], pages: vec![("p1", "Page 1"), ("p2", "Page 2")], read_only: None, notes: Vec::new(), page: PageOut::Good, open_error: None }
+    }
+}
+
+/// The faults to come, in order: the first one whose method is the next one called (by any helper that is started) is used up by that call.
+#[derive(Default)]
+pub(crate) struct Plan(Mutex<VecDeque<(&'static str, Fault)>>);
+
+impl Plan {
+    pub(crate) fn new(faults: &[(&'static str, Fault)]) -> Arc<Plan> {
+        Arc::new(Plan(Mutex::new(faults.iter().copied().collect())))
+    }
+
+    fn take(&self, method: &str) -> Option<Fault> {
+        let mut queue = self.0.lock().unwrap();
+        (queue.front().map(|(m, _)| *m) == Some(method)).then(|| queue.pop_front().map(|(_, f)| f)).flatten()
+    }
+
+    /// More faults, after the ones that are left.
+    pub(crate) fn push(&self, faults: &[(&'static str, Fault)]) {
+        self.0.lock().unwrap().extend(faults.iter().copied());
+    }
+
+    /// The faults that have not come yet.
+    pub(crate) fn left(&self) -> usize {
+        self.0.lock().unwrap().len()
+    }
+}
+
+/// One `diagram/open` as the helper got it, with the file it read from the input folder.
+#[derive(Clone, Debug)]
+pub(crate) struct OpenSeen {
+    pub session: String,
+    pub format: String,
+    pub in_dir: PathBuf,
+    pub out_dir: PathBuf,
+    pub file: String,
+    /// The bytes of the file in the input folder.
+    pub bytes: Vec<u8>,
+}
+
+/// What the helper saw and did, and what the host handed the launcher.
+#[derive(Default)]
+pub(crate) struct Seen {
+    /// How many times the host asked for a launcher (a helper is started for each).
+    pub made: AtomicUsize,
+    /// How many helpers ran (their `hello` was asked).
+    pub launches: AtomicUsize,
+    /// How many helpers have ended.
+    pub ended: AtomicUsize,
+    pub opens: Mutex<Vec<OpenSeen>>,
+    pub pages: Mutex<Vec<(String, String)>>,
+    pub closes: Mutex<Vec<String>>,
+    pub got_cancel: AtomicUsize,
+    /// A call is hanging: the clock of the test starts to count.
+    pub armed: AtomicBool,
+    /// What the host handed the launcher: the capabilities, the paths it may read, the paths it may read and write.
+    pub confinement: Mutex<Vec<(Capabilities, Vec<PathBuf>, Vec<PathBuf>)>>,
+}
+
+impl Seen {
+    pub(crate) fn opens(&self) -> Vec<OpenSeen> {
+        self.opens.lock().unwrap().clone()
+    }
+}
+
+/// The launcher the service makes helpers with: each call makes a new helper that knows no session, like a process that is started.
+pub(crate) fn make(script: Script, plan: &Arc<Plan>, seen: &Arc<Seen>) -> MakeLauncher {
+    let (plan, seen) = (Arc::clone(plan), Arc::clone(seen));
+    Arc::new(move |_addon, _helper, caps, read, write| {
+        seen.made.fetch_add(1, Ordering::SeqCst);
+        // (the clock of the test stands still again until the new helper hangs)
+        seen.armed.store(false, Ordering::SeqCst);
+        seen.confinement.lock().unwrap().push((caps, read, write));
+        let (script, plan, seen) = (script.clone(), Arc::clone(&plan), Arc::clone(&seen));
+        let launcher: Box<dyn Launcher> = Box::new(InProcessLauncher::new(move |end| serve(end, &script, &plan, &seen)));
+        Ok(launcher)
+    })
+}
+
+/// A clock that counts instead of timing (DEV-130): it stands still until a call hangs, then each look at it is one more second.
+pub(crate) struct Ticks {
+    seen: Arc<Seen>,
+    n: AtomicU64,
+}
+
+impl Clock for Ticks {
+    fn elapsed(&self) -> Duration {
+        if !self.seen.armed.load(Ordering::SeqCst) {
+            return Duration::ZERO;
+        }
+        Duration::from_secs(self.n.fetch_add(1, Ordering::SeqCst))
+    }
+}
+
+/// The clock of the tests, a new one for each call, and limits that fit it: a call may take 10 counted seconds, Cancel has a counted second.
+pub(crate) fn clock(seen: &Arc<Seen>) -> (ClockMaker, Rules) {
+    let seen = Arc::clone(seen);
+    let maker: ClockMaker = Arc::new(move || Box::new(Ticks { seen: Arc::clone(&seen), n: AtomicU64::new(0) }) as Box<dyn Clock>);
+    (maker, Rules { call: Duration::from_secs(10), cancel_grace: Duration::from_millis(500) })
+}
+
+/// A page of `n` items for the page `id`.
+pub(crate) fn page_json(id: &str, n: usize) -> Vec<u8> {
+    let mut page = DisplayPage { version: 1, id: id.to_string(), name: id.to_string(), size: [100.0, 100.0], background: None, layers: vec![DisplayLayer::new("l1", "Layer")], items: Vec::new() };
+    page.items = (0..n).map(|i| DisplayItem::new(&format!("i{i}"), "l1", ItemKind::Shape, [0.0, 0.0, 10.0, 10.0])).collect();
+    serde_json::to_vec(&page).unwrap()
+}
+
+struct Peer {
+    end: PipeEndpoint,
+}
+
+impl Peer {
+    fn send(&mut self, m: &Message) {
+        let _ = self.end.send(m);
+    }
+
+    fn answer(&mut self, r: &Request, value: impl serde::Serialize) {
+        self.send(&Message::ok(r.id.clone(), value));
+    }
+
+    fn refuse(&mut self, r: &Request, why: &str) {
+        self.send(&Message::err(r.id.clone(), RpcError::new(-32000, why)));
+    }
+
+    /// Answers a request that is none of the diagram methods; `tasks/cancel` is counted.
+    fn misc(&mut self, r: &Request, seen: &Seen) {
+        match r.method.as_str() {
+            methods::PING => self.answer(r, json!({})),
+            methods::TASKS_CANCEL => {
+                seen.got_cancel.fetch_add(1, Ordering::SeqCst);
+                self.answer(r, json!({}));
+            }
+            other => self.send(&Message::err(r.id.clone(), RpcError::new(METHOD_NOT_FOUND, format!("no method {other}")))),
+        }
+    }
+
+    /// Reads until `tasks/cancel` came; false when the host is gone.
+    fn until_cancel(&mut self, seen: &Seen) -> bool {
+        seen.armed.store(true, Ordering::SeqCst);
+        while seen.got_cancel.load(Ordering::SeqCst) == 0 {
+            match self.end.recv() {
+                Ok(Some(Message::Request(r))) => self.misc(&r, seen),
+                Ok(Some(_)) => {}
+                Ok(None) | Err(_) => return false,
+            }
+        }
+        true
+    }
+
+    /// Reads until the host ends the helper, answering pings and `tasks/cancel` only.
+    fn hang(&mut self, seen: &Seen) {
+        seen.armed.store(true, Ordering::SeqCst);
+        while let Ok(Some(m)) = self.end.recv() {
+            if let Message::Request(r) = m {
+                self.misc(&r, seen);
+            }
+        }
+    }
+}
+
+/// The folders of the sessions this helper has open.
+type Open = HashMap<String, (PathBuf, PathBuf)>;
+
+fn on_open(peer: &mut Peer, r: &Request, script: &Script, seen: &Seen, open: &mut Open) {
+    let Ok(p) = serde_json::from_value::<DiagramOpen>(r.params.clone()) else { return peer.refuse(r, "bad params") };
+    let bytes = std::fs::read(Path::new(&p.in_dir).join(&p.file)).unwrap_or_default();
+    seen.opens.lock().unwrap().push(OpenSeen { session: p.session.clone(), format: p.format.clone(), in_dir: p.in_dir.clone().into(), out_dir: p.out_dir.clone().into(), file: p.file.clone(), bytes });
+    if let Some(why) = script.open_error {
+        return peer.refuse(r, why);
+    }
+    open.insert(p.session, (p.in_dir.into(), p.out_dir.into()));
+    let opened = DiagramOpened {
+        pages: script.pages.iter().map(|(id, name)| DiagramPageInfo { id: (*id).to_string(), name: (*name).to_string() }).collect(),
+        read_only: script.read_only.map(str::to_string),
+        notes: script.notes.iter().map(|n| (*n).to_string()).collect(),
+        revision: 1,
+    };
+    peer.answer(r, opened);
+}
+
+/// What `diagram/page` leaves in the output folder and answers.
+fn on_page(peer: &mut Peer, r: &Request, script: &Script, seen: &Seen, open: &Open) {
+    let Ok(p) = serde_json::from_value::<DiagramPage>(r.params.clone()) else { return peer.refuse(r, "bad params") };
+    let Some((_, out)) = open.get(&p.session) else { return peer.refuse(r, "unknown session") };
+    seen.pages.lock().unwrap().push((p.session.clone(), p.page.clone()));
+    let write = |name: &str, bytes: &[u8]| std::fs::write(out.join(name), bytes).unwrap();
+    let file = match &script.page {
+        PageOut::Good => {
+            let bytes = page_json(&p.page, 1);
+            write("page.json", &bytes);
+            DiagramPageFile { file: "page.json".into(), bytes: bytes.len() as u64 }
+        }
+        PageOut::Items(n) => {
+            let bytes = page_json(&p.page, *n);
+            write("page.json", &bytes);
+            DiagramPageFile { file: "page.json".into(), bytes: bytes.len() as u64 }
+        }
+        PageOut::Named(name) => {
+            let bytes = page_json(&p.page, 1);
+            write("page.json", &bytes);
+            DiagramPageFile { file: name.clone(), bytes: bytes.len() as u64 }
+        }
+        PageOut::Bytes { bytes, declared } => {
+            write("page.json", bytes);
+            DiagramPageFile { file: "page.json".into(), bytes: declared.unwrap_or(bytes.len() as u64) }
+        }
+        PageOut::Link(target) => {
+            let bytes = page_json(&p.page, 1);
+            std::fs::write(target, &bytes).unwrap();
+            let _ = std::fs::remove_file(out.join("page.json"));
+            crate::fsutil::must_link(target, &out.join("page.json"));
+            DiagramPageFile { file: "page.json".into(), bytes: bytes.len() as u64 }
+        }
+        PageOut::Declared(n) => DiagramPageFile { file: "page.json".into(), bytes: *n },
+    };
+    // (an answer that is not valid is sent as it is: the host's checks are what is tested)
+    peer.answer(r, json!({"file": file.file, "bytes": file.bytes}));
+}
+
+fn on_close(peer: &mut Peer, r: &Request, seen: &Seen, open: &mut Open) {
+    if let Ok(p) = serde_json::from_value::<DiagramClose>(r.params.clone()) {
+        open.remove(&p.session);
+        seen.closes.lock().unwrap().push(p.session);
+    }
+    peer.answer(r, json!({}));
+}
+
+fn serve(end: PipeEndpoint, script: &Script, plan: &Plan, seen: &Arc<Seen>) {
+    let mut peer = Peer { end };
+    let mut open = Open::new();
+    while let Ok(Some(m)) = peer.end.recv() {
+        let Message::Request(r) = m else { continue };
+        match plan.take(&r.method) {
+            Some(Fault::Hang) => {
+                peer.hang(seen);
+                break;
+            }
+            Some(Fault::Die) => break,
+            Some(Fault::AfterCancel) => {
+                if !peer.until_cancel(seen) {
+                    break;
+                }
+            }
+            None => {}
+        }
+        match r.method.as_str() {
+            methods::HELLO => {
+                seen.launches.fetch_add(1, Ordering::SeqCst);
+                let mut hello = Hello::new(vec![ProtocolVersion::CURRENT], &script.features);
+                hello.extension = Some(ExtensionInfo { id: ADDON.into(), version: "1".into(), manifest_hash: String::new() });
+                peer.answer(&r, hello);
+            }
+            DIAGRAM_OPEN => on_open(&mut peer, &r, script, seen, &mut open),
+            DIAGRAM_PAGE => on_page(&mut peer, &r, script, seen, &open),
+            DIAGRAM_CLOSE => on_close(&mut peer, &r, seen, &mut open),
+            _ => peer.misc(&r, seen),
+        }
+    }
+    seen.ended.fetch_add(1, Ordering::SeqCst);
+}

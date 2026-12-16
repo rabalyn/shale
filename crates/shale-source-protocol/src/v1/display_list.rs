@@ -655,12 +655,21 @@ impl DisplayItem {
 impl DisplayPage {
     /// The display list in `bytes` (the JSON file of the output folder), read and checked with the limits of EXT-360. Any fault refuses the whole list; a number
     /// such as `1e400` is not a number of a list (it does not fit a double) and is refused by the reader.
+    ///
+    /// **The memory is bounded while it is read** (#1438): the bytes are counted first (`display_scan.rs`), and a list with more items, path commands or parts than the limits
+    /// allow is refused before serde makes a single value of it, so 64 MiB of tiny commands never become a gigabyte.
     pub fn parse(bytes: &[u8]) -> Result<DisplayPage, ValidationError> {
+        DisplayPage::parse_with(bytes, &DisplayLimits::STANDARD)
+    }
+
+    /// [`DisplayPage::parse`] with the limits `limits` (a test meets a limit with a small list).
+    pub fn parse_with(bytes: &[u8], limits: &DisplayLimits) -> Result<DisplayPage, ValidationError> {
         if bytes.len() as u64 > MAX_DISPLAY_LIST_BYTES {
             return Err(fail("display_list", format!("is longer than {MAX_DISPLAY_LIST_BYTES} bytes")));
         }
+        super::display_scan::scan(bytes, limits)?;
         let page: DisplayPage = serde_json::from_slice(bytes).map_err(|e| fail("display_list", format!("is not a display list: {e}")))?;
-        page.validate()?;
+        page.validate_with(limits)?;
         Ok(page)
     }
 
