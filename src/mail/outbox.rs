@@ -479,8 +479,15 @@ impl Outbox {
     /// after the outbox entry is whole; a crash in between leaves both, and [`Outbox::recover`] puts the draft away.
     pub fn queue(&self, draft: &Draft, built: &Built, now: i64, send_after: i64, date: &str) -> Result<Item> {
         let _g = lock();
-        if self.get_unlocked(&draft.account, &draft.id).is_some() {
-            return Err("this mail is in the outbox already".into());
+        match self.get_unlocked(&draft.account, &draft.id) {
+            None => {}
+            // an undo that marked the entry and then failed (MAIL-134): the text being sent is saved as the draft first, so
+            // there is a whole draft at every step; then the entry goes, and the queueing below puts the draft away again
+            Some(i) if i.state == State::Undone => {
+                self.save_draft_locked(draft, now)?;
+                self.put_away_all("outbox", &draft.account, &draft.id, date)?;
+            }
+            Some(_) => return Err("this mail is in the outbox already".into()),
         }
         let mut d = draft.clone();
         self.write_atts("outbox", &d.account, &d.id, &mut d.attachments)?;
@@ -1037,6 +1044,110 @@ pub mod tests {
             // a crash before the state was written: still queued (nothing went out); after it: unsure, never queued again by itself
             assert!(if began.is_ok() { it.state == State::Unsure } else { it.state == State::Queued }, "send, crash at {n}: {:?}", it.state);
             assert!(text_survives(&root, "UNIQUE-TEXT-send"));
+        }
+    }
+
+    /// A mail with an attachment, queued, whose undo then failed after the mark (the attachment file is gone from the outbox
+    /// folder): the entry stays `Undone` and no draft was written.
+    fn undone_by_a_failed_undo(root: &Path) -> (Outbox, Draft) {
+        let ob = Outbox::new(root);
+        let mut d = draft("acct1", "Subject", "UNIQUE-TEXT-again");
+        d.attachments.push(Att { name: "a.bin".into(), mime: "application/octet-stream".into(), data: Arc::new(vec![9, 8, 7]), file: String::new(), choice: None });
+        let item = ob.queue(&d, &built(&d), NOW, NOW + 10, DATE).unwrap();
+        std::fs::remove_file(root.join("outbox").join("acct1").join(format!("{}.att", d.id)).join(&item.draft.attachments[0].file)).unwrap();
+        assert!(ob.undo("acct1", &d.id, NOW + 1, DATE).is_err());
+        assert_eq!(ob.get("acct1", &d.id).unwrap().state, State::Undone);
+        assert!(ob.list_drafts(None).is_empty());
+        (ob, d)
+    }
+
+    // spec: MAIL-134, #1507
+    // Take out the `Some(i) if i.state == State::Undone` arm of `Outbox::queue`: the first queue is refused as "in the outbox already".
+    // Take out the `put_away_all("outbox", …)` line of that arm: the entry is still Undone and the new Queued write is the only change; the att bytes assertion
+    // and the single-entry assertion hold, but the trash assertion fails.
+    #[test]
+    fn a_mail_whose_undo_failed_after_the_mark_can_be_queued_and_is_sent_once() {
+        let root = temp("undone-queue");
+        let (ob, d) = undone_by_a_failed_undo(&root);
+        let b = built(&d);
+        let item = ob.queue(&d, &b, NOW + 5, NOW + 5, DATE).unwrap();
+        assert_eq!(item.state, State::Queued);
+        let all = ob.list(None);
+        assert_eq!(all.len(), 1);
+        assert_eq!(all[0].state, State::Queued);
+        let att = root.join("outbox").join("acct1").join(format!("{}.att", d.id)).join(&all[0].draft.attachments[0].file);
+        assert_eq!(std::fs::read(att).unwrap(), vec![9, 8, 7], "the attachment is whole");
+        assert!(ob.list_drafts(None).is_empty(), "the draft is put away, as after any queue");
+        assert!(files(&root).iter().any(|p| p.starts_with(".trash/") && p.contains("outbox") && p.ends_with(".json")), "the Undone entry is in the trash");
+        let (it, bytes) = ob.begin_send("acct1", &d.id, NOW + 5).unwrap();
+        assert_eq!((it.state, bytes), (State::Sending, b.bytes.clone()));
+        assert!(ob.queue(&d, &b, NOW + 6, NOW + 6, DATE).is_err_and(|e| e.contains("already")), "a second queue is refused");
+        assert!(ob.begin_send("acct1", &d.id, NOW + 7).is_err(), "sent once");
+    }
+
+    // spec: MAIL-134, #1507
+    // Change the `Undone` arm of `Outbox::queue` to `Some(_)` (every state is put away): the refusals below turn into a queued entry with the other files gone.
+    #[test]
+    fn queue_still_refuses_an_entry_in_any_other_state_and_changes_none_of_its_files() {
+        for state in [State::Queued, State::Sending, State::Sent, State::Failed, State::Unsure] {
+            let root = temp(&format!("undone-other-{state:?}"));
+            let ob = Outbox::new(&root);
+            let d = draft("acct1", "Subject", "UNIQUE-TEXT-other");
+            ob.queue(&d, &built(&d), NOW, NOW, DATE).unwrap();
+            match state {
+                State::Queued => {}
+                State::Sending => {
+                    ob.begin_send("acct1", &d.id, NOW).unwrap();
+                }
+                State::Sent => {
+                    ob.begin_send("acct1", &d.id, NOW).unwrap();
+                    ob.finish("acct1", &d.id, Outcome::Sent, NOW + 1).unwrap();
+                }
+                State::Failed => {
+                    ob.begin_send("acct1", &d.id, NOW).unwrap();
+                    ob.finish("acct1", &d.id, Outcome::Failed("no".into()), NOW + 1).unwrap();
+                }
+                _ => {
+                    ob.begin_send("acct1", &d.id, NOW).unwrap();
+                    ob.finish("acct1", &d.id, Outcome::Unsure("?".into()), NOW + 1).unwrap();
+                }
+            }
+            let snapshot = |ob: &Outbox| (files(&root), ob.get("acct1", &d.id).unwrap(), ob.read_eml("acct1", &d.id).unwrap());
+            let before = snapshot(&ob);
+            let mut other = draft("acct1", "Other", "OTHER-TEXT");
+            other.id = d.id.clone();
+            assert!(ob.queue(&other, &built(&other), NOW + 9, NOW + 9, DATE).is_err_and(|e| e.contains("already")), "{state:?}");
+            assert_eq!(snapshot(&ob), before, "{state:?}: nothing changed");
+            assert_eq!(before.1.state, state);
+        }
+    }
+
+    // spec: MAIL-134, #1507
+    // Swap the two lines of the `Undone` arm of `Outbox::queue` (put the entry away before the draft is saved): a crash between them leaves neither draft nor mail.
+    // Take out `self.save_draft_locked(draft, now)?;` there: the same.
+    #[test]
+    fn a_crash_at_every_step_of_queueing_an_undone_mail_leaves_a_whole_draft_or_a_whole_mail_never_both() {
+        for retry in [false, true] {
+            for n in 0..16 {
+                let root = temp(&format!("undone-crash-{retry}-{n}"));
+                let (ob, d) = undone_by_a_failed_undo(&root);
+                ob.crash_at_step(n);
+                let queued = ob.queue(&d, &built(&d), NOW + 5, NOW + 5, DATE);
+                ob.no_crash();
+                assert!(text_survives(&root, "UNIQUE-TEXT-again"), "crash at {n}");
+                if retry && queued.is_err() && ob.get("acct1", &d.id).is_none() {
+                    // the next try, without a restart in between (when the entry is not there; a Queued one is refused as always)
+                    ob.queue(&d, &built(&d), NOW + 6, NOW + 6, DATE).unwrap();
+                }
+                let ob = Outbox::new(&root);
+                ob.recover(NOW + 7, DATE).unwrap();
+                let (drafts, items) = (ob.list_drafts(None), ob.list(None));
+                assert_eq!(drafts.len() + items.len(), 1, "retry {retry}, crash at {n}: exactly one of draft and mail: {} drafts, {} items", drafts.len(), items.len());
+                assert!(items.iter().all(|i| i.state == State::Queued));
+                if queued.is_ok() || retry {
+                    assert_eq!(items.len(), 1, "retry {retry}, crash at {n}");
+                }
+            }
         }
     }
 

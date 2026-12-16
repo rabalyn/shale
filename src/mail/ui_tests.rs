@@ -3321,6 +3321,27 @@ fn mail_253_an_undo_that_fails_after_it_marked_the_entry_is_still_a_mail_taken_b
     assert_eq!(ob.load_draft(&item.account, &item.id).unwrap().0.subject, "Plans");
 }
 
+// spec: MAIL-253, MAIL-134, #1507
+// Take out the `Undone` arm of `Outbox::queue`: the second queue is refused and the window can never send the mail.
+#[test]
+fn mail_253_the_window_of_an_undo_that_failed_after_the_mark_sends_the_mail_once() {
+    let (mut w, item, _smtp) = late_files_world("disk-undo-then-send");
+    let ob = w.app.mail.outbox.clone().unwrap();
+    std::fs::remove_file(w.app.mail.root.join("outbox").join(&item.account).join(format!("{}.att", item.id)).join(&item.draft.attachments[0].file)).unwrap();
+    w.app.mail.queued_ok(item.clone());
+    assert_eq!(ob.list(None).iter().map(|i| i.state).collect::<Vec<_>>(), [crate::mail::outbox::State::Undone]);
+    // the window sends again the normal way
+    let acct = w.app.cfg.mail_accounts[0].clone();
+    let draft = compose_of(&w).draft.clone();
+    let now = crate::time::now();
+    let queued = crate::mail::send::queue_draft(&ob, &acct, &draft, 0, now, &crate::today::today_string()).unwrap();
+    assert_eq!(queued.state, crate::mail::outbox::State::Queued);
+    assert_eq!(ob.list(None).len(), 1);
+    assert!(w.drafts_on_disk().is_empty());
+    assert!(ob.begin_send(&item.account, &item.id, now).is_ok());
+    assert!(ob.begin_send(&item.account, &item.id, now).is_err(), "it goes out once");
+}
+
 // spec: MAIL-253, #1491
 // Take out the `stopped_by_files` test at the top of `queued_ok`: a mail that was queued as usual is taken back again.
 #[test]
