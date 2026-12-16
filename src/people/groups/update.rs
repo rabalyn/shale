@@ -42,7 +42,7 @@ fn rank(mark: Mark) -> u8 {
 fn edit_of(text: &str, item: &Item, mark: Mark, ctx: &Ctx) -> Option<(Range<usize>, String)> {
     let start = item.line.start;
     let rel = item.link.start - start..item.link.end - start;
-    let (range, kept) = match markers::around(&text[item.line.clone()], rel) {
+    let (range, kept) = match markers::around(&text[item.line.clone()], rel, ctx.words) {
         markers::Around::Plain => (item.link.clone(), String::new()),
         markers::Around::Marker { range, kept } => (start + range.start..start + range.end, kept),
         markers::Around::Foreign => return None,

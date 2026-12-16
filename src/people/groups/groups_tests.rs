@@ -546,7 +546,7 @@ fn ppl_045_added_then_changed_then_removed_leaves_the_text_once_and_one_marker()
 #[test]
 fn ppl_045_text_typed_inside_a_mark_is_kept_in_its_order_after_the_new_marker() {
     // the break: in `markers::around` return `kept: String::new()` for the `<mark` form
-    let line = format!("> - {Y_OPEN}[[Anna]] hi, [[Ben]] (zuletzt geändert 2026-01-01){CLOSE_MARK} tail");
+    let line = format!("> - {Y_OPEN}[[Anna]] hi, [[Ben]] (geändert 2026-01-01){CLOSE_MARK} tail");
     let out = anna(&block_of(&[&line]), Mark::Removed);
     assert_eq!(out, block_of(&[&format!("> - ~~[[Anna]]~~ (removed {DAY}) hi, [[Ben]] tail")]));
     // the same day again changes nothing more: the typed text is already outside
@@ -555,14 +555,87 @@ fn ppl_045_text_typed_inside_a_mark_is_kept_in_its_order_after_the_new_marker() 
 
 // spec: PPL-043, PPL-045
 #[test]
-fn ppl_043_a_marker_with_a_word_of_another_language_is_replaced_whole() {
-    // the break: in `markers::word_date` accept only ASCII letters in the word
-    for stamp in ["modifié 2026-01-01", "変更 2026-01-01", "zuletzt geändert 2026-01-01", "изменено 2026-01-01"] {
-        let line = format!("> - {Y_OPEN}[[Anna]] ({stamp}){CLOSE_MARK} t");
-        assert_eq!(anna(&block_of(&[&line]), Mark::Removed), block_of(&[&format!("> - ~~[[Anna]]~~ (removed {DAY}) t")]), "{stamp}");
-        let line = format!("> - ~~[[Anna]]~~ ({stamp}) t");
-        assert_eq!(anna(&block_of(&[&line]), Mark::Changed), block_of(&[&format!("> - {Y_OPEN}[[Anna]] (changed {DAY}){CLOSE_MARK} t")]), "{stamp}");
+fn ppl_043_a_marker_with_a_word_of_a_language_file_is_replaced_whole_and_any_other_word_is_not_shales() {
+    // the break: in `markers::is_word_of` return true for any word (the person's words are then replaced)
+    for (stamp_removed, stamp_changed) in [("removed", "changed"), ("entfernt", "geändert")] {
+        let line = format!("> - {Y_OPEN}[[Anna]] ({stamp_changed} 2026-01-01){CLOSE_MARK} t");
+        assert_eq!(anna(&block_of(&[&line]), Mark::Removed), block_of(&[&format!("> - ~~[[Anna]]~~ (removed {DAY}) t")]));
+        let line = format!("> - ~~[[Anna]]~~ ({stamp_removed} 2026-01-01) t");
+        assert_eq!(anna(&block_of(&[&line]), Mark::Changed), block_of(&[&format!("> - {Y_OPEN}[[Anna]] (changed {DAY}){CLOSE_MARK} t")]));
     }
+    // a word of another language, or a reworded one, is not Shale's: the line stays (the words in use are still Shale's)
+    for stamp in ["modifié", "変更", "zuletzt geändert", "изменено", "changed, see mail"] {
+        let line = format!("> - {Y_OPEN}[[Anna]] ({stamp} 2026-01-01){CLOSE_MARK} t");
+        assert_eq!(mark_in(&block_of(&[&line]), Mark::Removed, &["Anna"], &english()), None, "{stamp}");
+    }
+    let own = Words { removed: "löschen".into(), added: "neu".into(), changed: "anders".into() };
+    let line = format!("> - {Y_OPEN}[[Anna]] (anders 2026-01-01){CLOSE_MARK}");
+    assert!(mark_in(&block_of(&[&line]), Mark::Removed, &["Anna"], &own).is_some(), "the words in use are recognised");
+    assert_eq!(mark_in(&block_of(&[&line]), Mark::Removed, &["Anna"], &english()), None);
+}
+
+// spec: PPL-043, PPL-045
+#[test]
+fn ppl_043_a_person_s_own_words_in_a_strike_or_a_mark_leave_the_line_as_it_is() {
+    // the break: in `markers::is_word_of` return true for any word, or in `around` drop the `mark` argument of `stamp_start`/`word_date`
+    let lines = [
+        "> - ~~[[Anna]]~~ (moved to Berlin 2026-01-01)".to_string(),
+        format!("> - {Y_OPEN}[[Anna]] (changed, see mail 2026-01-01){CLOSE_MARK}"),
+        // the word of another form: `~~` only with "removed", green only with "added", yellow only with "changed"
+        "> - ~~[[Anna]]~~ (changed 2026-01-01)".to_string(),
+        "> - ~~[[Anna]]~~ (added 2026-01-01) x".to_string(),
+        format!("> - {Y_OPEN}[[Anna]] (added 2026-01-01){CLOSE_MARK}"),
+        format!("> - {G_OPEN}[[Anna]] (changed 2026-01-01){CLOSE_MARK}"),
+        format!("> - {G_OPEN}[[Anna]] (removed 2026-01-01){CLOSE_MARK}"),
+        format!("> - {Y_OPEN}[[Anna]] (entfernt 2026-01-01){CLOSE_MARK}"),
+    ];
+    for line in lines {
+        let text = block_of(&[&line]);
+        for mark in [Mark::Removed, Mark::Changed, Mark::Added] {
+            assert_eq!(mark_in(&text, mark, &["Anna"], &english()), None, "{line} / {mark:?}");
+        }
+    }
+}
+
+// spec: PPL-045
+#[test]
+fn ppl_045_a_mark_of_the_person_inside_shales_mark_leaves_the_line_as_it_is() {
+    // the break: in `markers::around` drop the check of `kept` for `<mark` and `</mark`
+    for typed in [" a <mark>b</mark> c", " </mark>", " <mark>", " </mark", " <mark x"] {
+        let line = format!("> - {Y_OPEN}[[Anna]]{typed} (changed 2026-01-01){CLOSE_MARK} tail");
+        assert_eq!(mark_in(&block_of(&[&line]), Mark::Removed, &["Anna"], &english()), None, "{typed}");
+    }
+}
+
+/// The three words of a language file: the values of `group-marker-removed`, `-added` and `-changed`.
+fn words_of_file(text: &str) -> [String; 3] {
+    let value = |key: &str| text.lines().find_map(|l| l.strip_prefix(key).and_then(|r| r.trim_start().strip_prefix('='))).map(|v| v.trim().to_string()).unwrap_or_default();
+    [value("group-marker-removed"), value("group-marker-added"), value("group-marker-changed")]
+}
+
+// spec: PPL-043
+#[test]
+fn ppl_043_the_known_words_hold_every_word_of_every_language_file() {
+    // the break: change a word in `i18n/de.ftl` (`group-marker-changed`) without keeping the old one in `markers::CHANGED_WORDS` and adding the new
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("i18n");
+    let mut files = 0;
+    for entry in std::fs::read_dir(&dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().and_then(|e| e.to_str()) != Some("ftl") {
+            continue;
+        }
+        files += 1;
+        let [removed, added, changed] = words_of_file(&std::fs::read_to_string(&path).unwrap());
+        let in_file = Words { removed, added, changed };
+        let none = Words { removed: String::new(), added: String::new(), changed: String::new() };
+        for mark in [Mark::Removed, Mark::Added, Mark::Changed] {
+            // the marker as this language writes it is Shale's own, with no `Words` in use that names its word
+            let line = format!("> - {} t", markers::content(mark, "[[Anna]]", "2026-01-01", &in_file));
+            let out = mark_in(&block_of(&[&line]), Mark::Changed, &["Anna"], &none);
+            assert!(out.is_some(), "{}: the word of {mark:?} is not in the known words of markers.rs (keep the old word there and add the new one)", path.display());
+        }
+    }
+    assert!(files >= 2, "the language files were not found in {}", dir.display());
 }
 
 // spec: PPL-043, PPL-045
