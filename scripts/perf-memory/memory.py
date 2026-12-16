@@ -382,6 +382,16 @@ class Stage:
                 print(f"memory.py: images that are not here, the points of {kind} will be skipped: {', '.join(miss)}", flush=True)
         self.update(missing_images=missing)
 
+    def wait_net_clear(self):
+        """Containers that are not ours on shale-ui-net (a normal stack, a UI test or a recording) are waited for, up to `busy_wait_s`; what is still there is returned."""
+        end = time.monotonic() + self.cfg["guards"]["busy_wait_s"]
+        while True:
+            foreign = fence.foreign_on_net(stacks.default_runner, PODMAN)
+            if not foreign or time.monotonic() > end:
+                return foreign
+            self.update(note="waiting: other containers are on shale-ui-net: " + ", ".join(foreign)[:120])
+            time.sleep(30)
+
     def end_row(self, folders, p):
         """The last run of a point is done: its kept profile and its stack copy are taken away."""
         keep = self.keeps.pop(p["id"], None)
@@ -392,6 +402,10 @@ class Stage:
     def one_account(self, folders, p, n, vaults, build, stub):
         """An account point: the copy of the stack (made and seeded once per stage), the kept profile, then the run in the fence."""
         a, cfg = self.a, self.cfg
+        foreign = self.wait_net_clear()
+        if foreign:
+            stub.update(outcome="failed", reason="other containers stayed on the network of the fence (shale-ui-net), so the names of the copy would be ambiguous: " + ", ".join(foreign)[:200])
+            return stub, None
         try:
             copy = self.pool.ensure(p["kind"], p["size"], self.now, cfg["accounts"]["seed_timeout_s"][p["kind"]], p.get("seed_extra", []), tag=self.label)
         except stacks.StackSkipped as e:

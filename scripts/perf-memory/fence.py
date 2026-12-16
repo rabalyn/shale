@@ -195,3 +195,16 @@ class Window:
             measure.ppm_to_png(ppm, path)
             return path
         return None
+
+
+def foreign_on_net(run, podman, net="shale-ui-net"):
+    """The containers on the fence's network that are not ours: a normal test stack that an earlier UI test or a recording attached (its host names would be the same as those of
+    our copy's), or a run of the UI tests or of a recording. Names with their compose project; ours are the projects `shale-<stack>-mem-` and the containers `shale-ui-run-mem-`."""
+    rc, out, _ = run([podman, "ps", "--filter", f"network={net}", "--format", '{{.Names}} {{index .Labels "com.docker.compose.project"}}'])
+    found = []
+    for line in out.splitlines() if rc == 0 else []:
+        name, _, project = line.partition(" ")
+        if name.startswith(NAME_PREFIX) or re.fullmatch(r"shale-[a-z]+-mem-[a-z0-9-]+", project.strip()):
+            continue
+        found.append(name)
+    return found

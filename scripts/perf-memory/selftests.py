@@ -1045,6 +1045,9 @@ def point_ids_with_a_suffix_sort_after_their_number():
 # ---------------------------------------------------------------- the run
 
 
+import selftests_acct  # noqa: E402,F401  (part C: its tests register themselves)
+
+
 def run_all():
     """Run every test; TAP lines; the exit status is 1 when one failed."""
     failed = 0
