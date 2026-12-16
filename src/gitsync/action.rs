@@ -3,7 +3,7 @@
 //! a git lock and stays with the core (`actions::sync`).
 
 use crate::actions::{Ctx, Failure, Outcome};
-use crate::git::{self, TreeLock};
+use crate::git;
 use serde_json::json;
 
 /// Sync the vault as the window's **Sync now** does, in this process. It takes the vault lock
@@ -21,7 +21,7 @@ pub fn now(ctx: &Ctx) -> Result<Outcome, Failure> {
     let opts =
         git::Options { commit_prefix: settings.commit_prefix, commit_suffix: settings.commit_suffix, host: git::host_name(), stamp: git::stamp_now(), holding: git::holding::Holding::of_config(&vdata, &ctx.env.config), private_folders };
     (ctx.say)(&format!("syncing {}", vault.display()));
-    let report = super::sync(&ctx.env.git, &vault, &opts, &TreeLock::for_vault(&vault)).map_err(Failure::failed)?;
+    let report = super::sync(&ctx.env.git, &vault, &opts, &lock.tree_lock()).map_err(Failure::failed)?;
     drop(lock);
     Ok(outcome_of_report(&vault, &report))
 }

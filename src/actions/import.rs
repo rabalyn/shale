@@ -26,6 +26,8 @@ pub fn files(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
     let paths: Vec<PathBuf> = inv.args.iter().map(|a| ctx.path(a)).collect();
     let cfg = &ctx.env.config;
     let lock = if ctx.global.dry_run { None } else { Some(ctx.exclusive_lock(&vault_root)?) };
+    // the writes hold the lock on the vault's files too (SYNC-150): in the window the command waits in steps for a running job
+    let tree = lock.as_ref().map(|l| l.tree(&ctx.cancel)).transpose()?;
     let mut vault = Vault::open(&vault_root).map_err(|e| Failure::failed(format!("could not open {}: {e}", vault_root.display())))?;
     let (mut items, mut problems) = import::items_from_paths(&paths);
     let word = if cfg.docx_import { import::Word::On(import::docx::locate(&cfg.pandoc_path)) } else { import::Word::Off };
@@ -83,9 +85,10 @@ pub fn files(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
         other_books: books,
         header_list: cfg.import_header_list,
         cut: import::mail_segments::TextCut { skip_signatures: cfg.import_skip_signatures, leave_out_quoted: cfg.import_leave_out_quoted },
-        tree: None,
+        tree: tree.as_ref(),
     };
     let done = import::import(&mut vault, &todo_items, &opts);
+    drop(tree);
     drop(lock);
     for n in &done.notes {
         text.push_str(&format!("note {}\n", rel_to_string(n)));
@@ -157,12 +160,15 @@ pub fn addon(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
     }
     let source = ctx.path(inv.arg(1).unwrap_or_default());
     let lock = if ctx.global.dry_run { None } else { Some(ctx.exclusive_lock(&vault_root)?) };
+    // the importer writes while this is held (SYNC-150): in the window the command waits in steps for a running job
+    let tree = lock.as_ref().map(|l| l.tree(&ctx.cancel)).transpose()?;
     (ctx.say)(&format!("reading {}", source.display()));
     let request = start::Request { importer: &importer, source: &source, vault_root: &vault_root, folder: &folder, dry_run: ctx.global.dry_run };
     let done = start::start(&ctx.env.importers.world(), &request, &mut Cli { ctx }).map_err(|stop| match stop {
         Stop::Cancelled => Failure::new(Exit::Interrupted, stop.to_string()),
         Stop::Failed(why) => Failure::failed(why),
     })?;
+    drop(tree);
     drop(lock);
     let (place, s) = (&done.folder, &done.summary);
     let mut text = format!("{} {} into “{place}”.\n", if done.dry_run { "would import" } else { "Imported" }, s.headline);
