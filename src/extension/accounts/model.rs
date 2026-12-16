@@ -76,6 +76,19 @@ impl Account {
         })
     }
 
+    /// What is wrong with the account's address, in a sentence; none when it is fine: the part of [`Account::problem`] about `url`, which a call of the
+    /// form checks too (EXT-390) without needing a name or a folder. `needs_url`: the add-on's credential goes to the account's own server (EXT-094).
+    pub fn url_problem(&self, schema: &AccountSchema, needs_url: bool) -> Option<String> {
+        // an account that names a login of the registry has the login's address (EXT-194), so it has none of its own to check
+        let by_login = schema.fields.iter().any(|f| f.kind == FieldKind::Login);
+        if !self.url.trim().is_empty() || (needs_url && !by_login) {
+            if let Err(e) = crate::http_curl::check_url(self.base().as_str()) {
+                return Some(format!("The address: {e}."));
+            }
+        }
+        None
+    }
+
     /// What is wrong with the account, in a sentence for the form; none when it can be saved. `needs_url`: the add-on's
     /// credential goes to the account's own server (EXT-094), so the address is required. `others` are the other accounts of
     /// the add-on (a name is used once).
@@ -86,12 +99,8 @@ impl Account {
         if others.iter().any(|o| o.name.trim().eq_ignore_ascii_case(self.name.trim())) {
             return Some("Another account has this name.".into());
         }
-        // an account that names a login of the registry has the login's address (EXT-194), so it has none of its own to check
-        let by_login = schema.fields.iter().any(|f| f.kind == FieldKind::Login);
-        if !self.url.trim().is_empty() || (needs_url && !by_login) {
-            if let Err(e) = crate::http_curl::check_url(self.base().as_str()) {
-                return Some(format!("The address: {e}."));
-            }
+        if let Some(p) = self.url_problem(schema, needs_url) {
+            return Some(p);
         }
         // the folder is a name below the addons folder (ADDON-002, ADDON-003); an empty one is the add-on's own
         if !self.folder.trim().is_empty() {

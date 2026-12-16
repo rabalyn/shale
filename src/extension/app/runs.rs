@@ -24,6 +24,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+use zeroize::Zeroizing;
 
 /// What a call is ended with when the person stopped it.
 pub const STOPPED: &str = "stopped";
@@ -137,28 +138,53 @@ impl Runner {
         out
     }
 
+    /// The add-on `addon`, as the table keeps it, with the settings' table of accounts and the logins; an error says why it cannot be used: it is not installed
+    /// or it is switched off.
+    fn look(&self, addon: &str) -> Result<(Installed, Map<String, Value>, Vec<Login>), String> {
+        let name = name_of(addon);
+        let t = lock(&self.table);
+        match (t.installed.get(addon), t.enabled.contains(addon)) {
+            (None, _) => Err(format!("{name} is not installed")),
+            (Some(_), false) => Err(format!("{name} is switched off: turn it on in Settings \u{2192} Add-ons")),
+            (Some(i), true) => Ok((i.clone(), t.accounts.clone(), t.logins.clone())),
+        }
+    }
+
+    /// Whether add-on `addon` can be called now; the error says in words why not (not installed, switched off).
+    pub fn up(&self, addon: &str) -> Result<(), String> {
+        self.look(addon).map(|_| ())
+    }
+
     /// A call for one job on account `account` of add-on `addon`, which must list the features `needs` in its hello (an older add-on that does not is
     /// refused in words when it is first asked). An error says why there is none: the add-on is not installed or is off, the account is gone, the add-on has
     /// no credential to make the connection from. Nothing is started yet.
     pub fn call(&self, addon: &str, account: &str, needs: &[&'static str]) -> Result<RunCall, String> {
+        let (installed, accounts, registry) = self.look(addon)?;
+        let account = model::read(&accounts, addon).into_iter().find(|a| a.id == account).ok_or_else(|| format!("the {} account of this calendar is not there any more: add it again in Settings \u{2192} Add-ons", name_of(addon)))?;
+        self.assemble(Parts { addon, installed, account, registry, secret: None, needs }, &*self.launch)
+    }
+
+    /// A call for an account that the form of Settings → Add-ons holds (EXT-390): the account as the person typed it, not as the settings have it, with the secret
+    /// the person typed for it (none: the secret of the keyring, which the caller has checked is for this address). Its own connection service and helper, which end
+    /// with the call; nothing of the account is kept anywhere. The helper's launcher is made by `launch`, on this thread (the window's launchers, EXT-107).
+    pub fn call_given(&self, addon: &str, given: Given, needs: &[&'static str], launch: LaunchNow<'_>) -> Result<RunCall, String> {
+        let (installed, _, registry) = self.look(addon)?;
+        self.assemble(Parts { addon, installed, account: given.account, registry, secret: given.secret, needs }, launch)
+    }
+
+    /// The call for `parts.account`, which both ways in share: its record, its connection (made from the typed secret when there is one) and its folder for big
+    /// answers.
+    fn assemble(&self, parts: Parts<'_>, launch: LaunchNow<'_>) -> Result<RunCall, String> {
+        let Parts { addon, installed, account, registry, secret, needs } = parts;
         let name = name_of(addon);
-        let (installed, accounts, registry) = {
-            let t = lock(&self.table);
-            match (t.installed.get(addon), t.enabled.contains(addon)) {
-                (None, _) => return Err(format!("{name} is not installed")),
-                (Some(_), false) => return Err(format!("{name} is switched off: turn it on in Settings \u{2192} Add-ons")),
-                (Some(i), true) => (i.clone(), t.accounts.clone(), t.logins.clone()),
-            }
-        };
-        let account = model::read(&accounts, addon).into_iter().find(|a| a.id == account).ok_or_else(|| format!("the {name} account of this calendar is not there any more: add it again in Settings \u{2192} Add-ons"))?;
         let decl = installed.manifest.credential.as_ref().ok_or_else(|| format!("{name} has no credential to connect with"))?;
         // the account as the add-on is told of it, and its connection from the login it names (EXT-194)
         let login = logins::login_of(&account, &registry).cloned();
         let told = logins::resolve(&account, &registry);
         let record = super::target::record_of(&told, Some(&installed.manifest));
         let net = Arc::new(NetService::new());
-        net.set_built(HashMap::from([(account.id.clone(), credential::run_builder(addon, decl, &told, login))]));
-        let launcher = (self.launch)(addon, installed.helper, installed.manifest.capabilities.clone()).map_err(|e| format!("{name} could not be started: {e}"))?;
+        net.set_built(HashMap::from([(account.id.clone(), credential::run_builder(addon, decl, &told, login, secret))]));
+        let launcher = launch(addon, installed.helper, installed.manifest.capabilities.clone()).map_err(|e| format!("{name} could not be started: {e}"))?;
         // an answer over one line of the add-on's request is kept in a folder of this call and read by the add-on in chunks (EXT-110)
         static NEXT: AtomicU64 = AtomicU64::new(1);
         let dir = self.data_root.join("shale").join("runs").join(addon).join(format!("{}-{}", crate::time::now(), NEXT.fetch_add(1, Ordering::Relaxed)));
@@ -167,6 +193,26 @@ impl Runner {
         Ok(RunCall { addon: addon.to_string(), account: account.id, record, needs: needs.to_vec(), launcher: Some(launcher), net, dir, host: None })
     }
 }
+
+/// What [`Runner::assemble`] makes a call from.
+struct Parts<'a> {
+    addon: &'a str,
+    installed: Installed,
+    account: model::Account,
+    registry: Vec<Login>,
+    secret: Option<Zeroizing<String>>,
+    needs: &'a [&'static str],
+}
+
+/// The account of a call of the form (EXT-390) and the secret typed for it: kept in memory only, zeroed when dropped, never given to the keyring, the settings, a log
+/// or the add-on.
+pub struct Given {
+    pub account: model::Account,
+    pub secret: Option<Zeroizing<String>>,
+}
+
+/// Makes the launcher of a helper on the thread that asks (`Launchers::launcher` of the window).
+pub type LaunchNow<'a> = &'a dyn Fn(&str, PathBuf, Capabilities) -> io::Result<Box<dyn Launcher>>;
 
 /// What a `sync` brought: the batches of `changes` of the collection put together.
 #[derive(Clone, Debug, Default, PartialEq)]
