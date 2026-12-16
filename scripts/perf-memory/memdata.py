@@ -23,7 +23,7 @@ TOP = {
     "outcome": str, "reason": str, "pss_ok": bool, "settled": (dict, type(None)), "peak": (dict, type(None)), "kernel_peaks": dict, "cpu": dict,
     "roles": dict, "profile_disk": dict, "durations": dict, "disturbances": list,
 }
-OPTIONAL = {"phases": dict, "longer_than_s": (int, float)}
+OPTIONAL = {"phases": dict, "longer_than_s": (int, float), "attempt": dict, "harness": dict, "notes": list}
 SHALE_KEYS = ("version", "commit", "profile")
 MACHINE_KEYS = ("cpu", "cores", "memory_kb", "kernel", "renderer")
 # an absolute path in a text: a slash that starts the text or follows a space, a quote, `=`, `(` or `:` and is followed by a name; `~/`; a drive
@@ -36,6 +36,13 @@ SCRUB_RE = re.compile(r"(?:(?<=\s)|^|(?<=[\"'=(:]))(/[A-Za-z0-9_.~-][^\s\"')]*|~
 def scrub(text):
     """A text with every absolute path replaced by `<path>` (for the reason of a failure, which may name the run folder)."""
     return SCRUB_RE.sub("<path>", text)
+
+
+def redact(text, values):
+    """A text with every value of `values` (the secrets of a run's secrets file, 4 characters or more) replaced by `<secret>`: nothing a failed run says may carry a token."""
+    for v in sorted({v for v in values if v and len(v) >= 4}, key=len, reverse=True):
+        text = text.replace(v, "<secret>")
+    return text
 
 
 def forbidden_words():
@@ -174,6 +181,65 @@ def repair(path):
 def resume_key(rec):
     """What makes two runs the same run: point, run number, parameters and the build, so the results of two builds are never mixed."""
     return (rec["point"], rec["run"], json.dumps(rec["params"], sort_keys=True), rec["shale"]["version"], rec["shale"]["commit"])
+
+
+# ---------------------------------------------------------------- attempts: the point is the unit (DEV-212)
+
+
+def group_key(rec):
+    """The runs that belong together: the point, its parameters and the build."""
+    return (rec["point"], json.dumps(rec["params"], sort_keys=True), rec["shale"]["version"], rec["shale"]["commit"])
+
+
+def attempts_of(recs):
+    """The attempts of one group in the order they began: [(id, [records])]. A record without an attempt (a file of before) is an attempt of its own, id ''."""
+    out = {}
+    for r in recs:
+        out.setdefault((r.get("attempt") or {}).get("id", ""), []).append(r)
+    return list(out.items())
+
+
+def complete(recs):
+    """An attempt is complete when every run of the point is there (a failed or skipped one counts, it was recorded) under the one id and one state of the harness
+    (the sha256 of the binary, the reference date). A record without an attempt is complete (nothing says otherwise)."""
+    a = recs[0].get("attempt")
+    if not a:
+        return True
+    have = {r["run"] for r in recs}
+    states = {json.dumps(r.get("harness"), sort_keys=True) for r in recs}
+    return all(n in have for n in range(1, a["runs"] + 1)) and len(states) == 1
+
+
+def by_group(records):
+    out = {}
+    for r in records:
+        out.setdefault(group_key(r), []).append(r)
+    return out
+
+
+def usable(records):
+    """(the records of the newest complete attempt of each group, in file order; {point: why} for groups that have no complete attempt). Nothing is deleted: the
+    file keeps every attempt, only the ones that count are chosen here (status, estimate, charts, medians)."""
+    keep, incomplete = [], {}
+    for key, recs in by_group(records).items():
+        done = [a for a in attempts_of(recs) if complete(a[1])]
+        if done:
+            keep.extend(done[-1][1])
+        else:
+            a = recs[-1].get("attempt") or {}
+            incomplete[key[0]] = f"interrupted: {len({r['run'] for r in attempts_of(recs)[-1][1]})} of {a.get('runs', '?')} runs of the newest attempt"
+    order = {id(r): i for i, r in enumerate(records)}
+    return sorted(keep, key=lambda r: order[id(r)]), incomplete
+
+
+def point_done(recs, retry_failed):
+    """Whether a group needs no more work: it has a complete attempt, and with `retry_failed` the newest complete one has no failed run; a skipped point is done."""
+    if any(r["outcome"] == "skipped" for r in recs):
+        return True
+    done = [a for a in attempts_of(recs) if complete(a[1])]
+    if not done:
+        return False
+    return not (retry_failed and any(r["outcome"] == "failed" for r in done[-1][1]))
 
 
 def done_keys(records, retry_failed=False):

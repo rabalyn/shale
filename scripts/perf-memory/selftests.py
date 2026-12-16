@@ -363,15 +363,23 @@ def the_table_is_valid_and_a_stage_is_planned_and_resumed():
     cfg = memory.load_cfg()
     assert len({p["id"] for p in cfg["point"]}) == len(cfg["point"]) and cfg["guards"]["min_free_gb"] == 50 and cfg["run"]["stop_s"] == 7200
     pts = memory.select(cfg, None, 1)
-    assert [p["id"] for p in pts] == ["A2", "D2", "D3", "D5", "D6"]
+    old = [p["id"] for p in pts if p["part"] != "C" and p["id"] != "D14"]
+    assert old == ["A2", "D2", "D3", "D5", "D6"]
+    assert {p["id"] for p in pts if p["part"] == "C" or p["id"] == "D14"} == {f"{c}-{s}" for c in ("C2", "C4", "C5") for s in ("small", "medium", "large", "very-large")} | {"C6-small", "C6-large", "C7-small", "C7-medium", "C7-large", "C8-small", "C8-medium", "C8-large", "D14"}
+    pts = [p for p in pts if p["id"] in old]
     build = {"version": "0.9.0", "commit": "abc1234", "profile": "release"}
     a2 = [p for p in pts if p["id"] == "A2"]
     params = runone_params(a2[0], cfg)
     recs = [{**sample_record(run=1), "params": params}, {**sample_record(run=2, outcome="failed", reason="hung"), "params": params}]
     todo = memory.plan(a2, cfg["run"], recs, build, False)
-    assert [n for _, n in todo] == [3, 4, 5]
-    assert [n for _, n in memory.plan(a2, cfg["run"], recs, build, True)] == [2, 3, 4, 5]
-    assert len(memory.plan(a2, cfg["run"], recs, {**build, "commit": "other"}, False)) == 5
+    assert todo == []  # a record of a file of before has no attempt id and counts as a complete one (nothing says otherwise)
+    assert len(memory.plan(a2, cfg["run"], recs, {**build, "commit": "other"}, False)) == 5  # another build: all runs
+    full = [{**sample_record(run=n, outcome="failed" if n == 2 else "ok", reason="hung" if n == 2 else ""), "params": params, "attempt": {"id": "a1", "runs": 5}, "harness": {"b": "1"}} for n in range(1, 6)]
+    assert memory.plan(a2, cfg["run"], full, build, False) == []  # a failed run inside a complete attempt is recorded and skipped
+    assert [n for _, n in memory.plan(a2, cfg["run"], full, build, True)] == [1, 2, 3, 4, 5]  # --retry-failed repeats the whole point
+    assert [n for _, n in memory.plan(a2, cfg["run"], full[:3], build, False)] == [1, 2, 3, 4, 5]  # a crash after run 3: all again under a new attempt
+    other = [{**r, "harness": {"b": "2"}} if r["run"] == 3 else r for r in full]
+    assert len(memory.plan(a2, cfg["run"], other, build, False)) == 5  # another state of the harness inside one attempt: not complete
     skipped = [{**sample_record(point="D2", part="D", run=1, outcome="skipped", reason="no typst"), "params": runone_params(pts[1], cfg)}]
     assert memory.plan([pts[1]], cfg["run"], skipped, build, False) == []
     try:
@@ -393,7 +401,7 @@ def the_dry_run_uses_small_sizes_one_run_and_short_waits():
     cfg = memory.load_cfg()
     big, small = memory.apply_dry(cfg, cfg["point"])
     by = {p["id"]: p for p in small}
-    assert all(p["runs"] == 1 for p in small) and by["A4"]["notes"] == 100 and by["D1"]["book_pages"] == 10 and by["A6"]["pictures"] == 20 and by["D8"]["video_height"] == 360
+    assert all(p["runs"] == 1 for p in small if p["driver"] not in ("acct-sync",)) and by["C1-medium"]["runs"] == 2 and by["C1-medium"]["first_runs"] == 1 and by["C1-medium"]["size"] == "tiny" and by["A4"]["notes"] == 100 and by["D1"]["book_pages"] == 10 and by["A6"]["pictures"] == 20 and by["D8"]["video_height"] == 360
     assert "pictures" not in by["A2"] and big["sampler"]["settle_quiet_s"] == 5 and big["run"]["stop_s"] == 300
     assert cfg["sampler"]["settle_quiet_s"] == 30 and cfg["point"][3]["notes"] == 50000
 
@@ -402,7 +410,7 @@ def the_dry_run_uses_small_sizes_one_run_and_short_waits():
 def every_point_has_a_known_driver_and_the_sizes_the_plan_names():
     """the points of the plan: A1-A6, B1-B5, D1-D13 (not D14), the stages of the plan, B and A5/A6 as asked"""
     cfg = memory.load_cfg()
-    ids = [p["id"] for p in cfg["point"]]
+    ids = [p["id"] for p in cfg["point"] if p["part"] != "C" and p["id"] != "D14"]
     assert ids == [f"A{i}" for i in range(1, 7)] + [f"B{i}" for i in range(1, 6)] + [f"D{i}" for i in range(1, 11)] + ["D11", "D11-all", "D12", "D12-all", "D13", "D13-all"]
     by = {p["id"]: p for p in cfg["point"]}
     assert by["A2"]["runs"] == 5 and by["A2"]["stage"] == 1 and by["A6"]["pictures"] == 5000 and by["A6"]["pdfs"] == 500 and by["D2"]["book_pages"] == 500 and by["D5"]["book_pages"] == 100
@@ -662,9 +670,11 @@ def charts_are_deterministic_by_role_and_show_failed_points_as_text():
 def args_for(tmp, **kw):
     import argparse
 
-    base = dict(run_dir=tmp, data=os.path.join(tmp, "memory.jsonl"), binary="shale", addons=None, tool=[], series=None, retry_failed=False, build_version="0.9.0", build_commit="abc1234", build_profile="release",
-                stage=1, points=None, check_only=False, without_sleep_lock=False)
+    base = dict(run_dir=tmp, state_dir=tmp, inputs={"binary_sha256": hashlib.sha256(b"b").hexdigest(), "addons_sha256": ""}, data=os.path.join(tmp, "memory.jsonl"), binary=os.path.join(tmp, "shale-binary"), addons=None, tool=[], series=None, retry_failed=False, build_version="0.9.0", build_commit="abc1234", build_profile="release",
+                stage=1, points=None, check_only=False, without_sleep_lock=False, zammad_upstream=None)
     base.update(kw)
+    with open(base["binary"], "wb") as f:
+        f.write(b"b")
     return argparse.Namespace(**base)
 
 
@@ -737,16 +747,18 @@ def a_stage_appends_each_run_at_once_continues_where_it_stopped_and_stops_on_a_d
             assert calls == [1, 2, 3, 4], calls  # the failed run 2 did not end the stage; the disk shortage at run 4 did
             st = state.read_status(state.state_dir(tmp))
             assert st["state"].startswith("stopped: ") and st["done"] == 2 and st["failed"] == 2 and st["left"] == 1, st
+            assert {r["attempt"]["id"] for r in memdata.load(a.data)} == {stage.attempts["A2"]["id"]} and all(r["harness"]["binary_sha256"] == a.inputs["binary_sha256"] for r in memdata.load(a.data))
             assert not [n for n in os.listdir(tmp) if n.startswith("shale-memory-") and not n.startswith("shale-memory-state")], os.listdir(tmp)
             assert len(memdata.load(a.data)) == 4
             calls.clear()
             with open(a.data, "ab") as f:
                 f.write(b'{"half')  # a crash left half a line
-            assert memory.Stage(a, cfg, a2, "stage 1").run() == 0 and calls == [5], calls  # only what is missing; the failed runs wait for --retry-failed
+            assert memory.Stage(a, cfg, a2, "stage 1").run() == 1 and calls == [1, 2, 3, 4], calls  # the point was interrupted: it starts again from run 1 (the disk stops it again at run 4); the old records stay
+            assert len(memdata.load(a.data)) == 8
             calls.clear()
             a.retry_failed = True
             memory.Stage(a, cfg, a2, "stage 1").run()
-            assert calls == [2, 4], calls
+            assert calls == [1, 2, 3, 4], calls  # still no complete attempt: again from run 1
         finally:
             memory.Stage.one = real
 
@@ -1040,6 +1052,9 @@ def point_ids_with_a_suffix_sort_after_their_number():
 
 
 # ---------------------------------------------------------------- the run
+
+
+import selftests_acct  # noqa: E402,F401  (part C: its tests register themselves)
 
 
 def run_all():

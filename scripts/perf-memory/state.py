@@ -1,6 +1,6 @@
 """The state of a stage of the memory harness (#1448, DEV-207): one instance at a time, a status file, stop, and the estimate of the time left.
 
-The state folder (default `<run folder parent>/shale-memory-state-<uid>`, mode 0700) holds `lock` (flock: one instance), `status.json`
+The state folder (default `${XDG_STATE_HOME:-~/.local/state}/shale-memory`, mode 0700) holds `lock` (flock: one instance), `status.json`
 (replaced atomically by write + rename, so a reader never sees half of it), `harness.log` (the detached run's output) and, for `dry-run`,
 its data file. `stop` signals only the recorded process, after checking that pid AND start time are still the recorded ones.
 """
@@ -16,8 +16,15 @@ import runenv
 STATUS = "status.json"
 
 
-def state_dir(parent):
-    path = os.path.join(parent, f"shale-memory-state-{os.getuid()}")
+def default_state_dir(env=None):
+    """`${XDG_STATE_HOME:-~/.local/state}/shale-memory`: status, lock, log, now.json, the data files, the series and the pictures live here (DEV-212), on disk and not in /tmp."""
+    env = os.environ if env is None else env
+    base = env.get("XDG_STATE_HOME") or os.path.join(os.path.expanduser("~"), ".local", "state")
+    return os.path.join(base, "shale-memory")
+
+
+def state_dir(path):
+    """The state folder itself, made with mode 0700."""
     os.makedirs(path, mode=0o700, exist_ok=True)
     os.chmod(path, 0o700)
     return path
@@ -90,6 +97,8 @@ def seconds_left(remaining, records):
     total = 0.0
     for p in remaining:
         total += statistics.median(measured[p["id"]]) if p["id"] in measured else p["minutes"] * 60.0 / max(1, p["runs"])
+    # making and seeding the stack copy of an account point: once per stage and point that has a run left
+    total += sum(p.get("seed_minutes", 0) * 60.0 for p in {q["id"]: q for q in remaining}.values())
     return total
 
 

@@ -219,6 +219,29 @@ def check_root(fs, pid, harness_pid, home_dir):
     return (pid, st["start"])
 
 
+def container_root_check(init_pid, init_start, home="/profile/home", program="shale"):
+    """The second form of proof (DEV-209), for a program in a container that the harness made itself: the processes of a container are children of
+    conmon, not of the harness. The harness gave the container a name and a label of its own, `podman inspect` gave the first pid (`init_pid`, and
+    its start time `init_start` so a reused pid is not taken for it), and a root is accepted only when it descends from that pid, runs the program
+    `program` and has the HOME the run gave it (`/profile/home`, below the `/profile` that was mounted from this run's folder). Everything else of the
+    container (Xvfb, xvfb-run, sh, socat) is never counted, and nothing outside the container is ever read. Returns a function like `check_root`."""
+    def check(fs, pid):
+        st, err = fs.stat(pid)
+        if st is None:
+            raise Refused(f"process {pid} cannot be read ({err})")
+        init, _ = fs.stat(init_pid)
+        if init is None or init["start"] != init_start:
+            raise Refused(f"the first process of the container (pid {init_pid}) is gone or is another process now: {pid} is not read")
+        if not descends_from(fs, pid, init_pid):
+            raise Refused(f"process {pid} is not below the first process of our container: it is not read")
+        if fs.exe_name(pid) != program:
+            raise Refused(f"process {pid} is not the program `{program}` of the container: it is not read")
+        if fs.home(pid) != home:
+            raise Refused(f"process {pid}: HOME is not {home}: it is not read")
+        return (pid, st["start"])
+    return check
+
+
 # ---------------------------------------------------------------- what is found out from the samples (pure functions)
 
 
@@ -339,12 +362,14 @@ def cpu_summary(members, windows_min, t_end):
 class Sampler(threading.Thread):
     """Samples the tree below the roots until `stop()`. `step()` is one pass (a test calls it with a fake /proc and a clock)."""
 
-    def __init__(self, roots, home_dir, params, harness_pid=None, fs=None, clock=now, orphans_of=None, ignore=lambda: (), members_file=None):
+    def __init__(self, roots, home_dir, params, harness_pid=None, fs=None, clock=now, orphans_of=None, ignore=lambda: (), members_file=None, root_check=None, home_ok=None):
         super().__init__(daemon=True)
+        self.root_check = root_check or (lambda fs_, pid: check_root(fs_, pid, self.harness, home_dir))
+        self.home_ok = home_ok or (lambda h: inside(h, home_dir))
         self.fs, self.p, self.clock, self.home_dir = fs or ProcFS(), params, clock, home_dir
         self.harness = harness_pid if harness_pid is not None else os.getpid()
         self.orphans_of, self.ignore, self.members_file = orphans_of, ignore, members_file
-        self.roots = [check_root(self.fs, pid, self.harness, home_dir) for pid in roots]
+        self.roots = [self.root_check(self.fs, pid) for pid in roots]
         self.members, self.series, self.problems, self.skipped = {}, [], {}, {}
         self.stop_ev, self.last_pss, self.t_first, self.t_last = threading.Event(), None, None, None
         self.lock = threading.Lock()
@@ -358,7 +383,7 @@ class Sampler(threading.Thread):
         if key in self.members or key in self.skipped:
             return
         home = self.fs.home(key[0])
-        if not root and home is not None and not inside(home, self.home_dir):
+        if not root and home is not None and not self.home_ok(home):
             self.skipped[key] = f"HOME {os.path.basename(home)} is outside the run folder"
             return
         m = Member(key, "program:unknown", t)
@@ -492,7 +517,7 @@ class Sampler(threading.Thread):
 
     def add_root(self, pid):
         """Another root (a second process the harness started, such as an export): checked as the first ones."""
-        key = check_root(self.fs, pid, self.harness, self.home_dir)
+        key = self.root_check(self.fs, pid)
         with self.lock:
             self.roots.append(key)
 

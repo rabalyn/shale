@@ -77,6 +77,8 @@ class Sizes(Base):
         self.assertEqual([common.plan("xwiki", z, None, s)["pages"] for z in ("small", "medium", "large")], [50, 500, 2000])
         for kind in s:
             self.assertIn("tiny", s[kind], kind)
+        # D14 of the memory harness: one plain room (room 0 is plain, only odd numbers are encrypted) of 10,000 messages
+        self.assertEqual(common.plan("matrix", "archive", None, s), {"rooms": 1, "messages": 10000})
 
     def test_dev_190_a_size_a_kind_does_not_have_is_refused_with_the_ones_it_has_and_count_replaces_the_main_number(self):
         s = common.load_sizes()

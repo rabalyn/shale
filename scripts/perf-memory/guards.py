@@ -54,6 +54,17 @@ def free_gb(path):
     return st.f_bavail * st.f_frsize / 1e9
 
 
+def least_free_gb(run_dir, extra=()):
+    """The free space where the run folder is and where each of `extra` is: the least of them (a folder that cannot be read is left out)."""
+    out = [free_gb(run_dir)]
+    for path in extra:
+        try:
+            out.append(free_gb(path))
+        except OSError:
+            pass
+    return min(out)
+
+
 def mem_available_mb(meminfo="/proc/meminfo"):
     with open(meminfo) as f:
         for line in f:
@@ -74,15 +85,15 @@ def psi_memory(path="/proc/pressure/memory"):
     return 0.0
 
 
-def gather(run_dir, lock_script, proc="/proc", own=(), meminfo="/proc/meminfo"):
-    """The facts `evaluate` needs, read now."""
+def gather(run_dir, lock_script, proc="/proc", own=(), meminfo="/proc/meminfo", extra=()):
+    """The facts `evaluate` needs, read now. `extra`: more folders whose free space counts (podman's own storage, where the stacks' volumes are): the least of them is the free space."""
     lock, slots = lock_state(lock_script)
-    return {"builders": builders(proc), "lock": lock, "slots": slots, "free_gb": free_gb(run_dir), "mem_mb": mem_available_mb(meminfo), "other_shales": other_shales(proc, own), "psi": psi_memory()}
+    return {"builders": builders(proc), "lock": lock, "slots": slots, "free_gb": least_free_gb(run_dir, extra), "mem_mb": mem_available_mb(meminfo), "other_shales": other_shales(proc, own), "psi": psi_memory()}
 
 
-def quick(run_dir, proc="/proc"):
+def quick(run_dir, proc="/proc", extra=()):
     """The cheap facts for the check during a run (about every 5 s): disk, memory, memory pressure, build programs."""
-    return {"free_gb": free_gb(run_dir), "mem_mb": mem_available_mb(), "psi": psi_memory(), "builders": builders(proc)}
+    return {"free_gb": least_free_gb(run_dir, extra), "mem_mb": mem_available_mb(), "psi": psi_memory(), "builders": builders(proc)}
 
 
 def classify(facts, min_free_gb, need_mem_mb, own_lock_held=False):

@@ -51,6 +51,27 @@ echo z > "$TMP/notafolder"
 ui --profile "$TMP/notafolder" > /dev/null 2> "$TMP/err"; [ $? -ne 0 ] && grep -q 'is not a folder' "$TMP/err"; ok $? "a file is refused"
 [ ! -e "$TMP/p1/.shale-ui-env-profile" ]; ok $? "a dry run marks nothing"
 
+# --name, --label, --stack-project, --stack-dir and image-tag of ui-env.sh (DEV-208), in the dry run
+mkdir -p "$TMP/mx/certs"
+ui --stacks matrix --stack-project matrix=shale-matrix-mem-large --stack-dir "matrix=$TMP/mx" --name shale-ui-run-mem-ab12 --label shale.memory-harness=r1 > "$TMP/o.txt" 2> /dev/null; ok $? "--name, --label, --stack-project and --stack-dir are accepted"
+grep -qx -- 'shale-ui-run-mem-ab12' "$TMP/o.txt" && grep -qx -- 'shale.memory-harness=r1' "$TMP/o.txt"; ok $? "the container has the name and the label that were asked"
+grep -qx -- "$TMP/mx/certs/ca.crt:/certs/matrix/ca.crt:ro" "$TMP/o.txt" && grep -qx -- "$TMP/mx/certs/ca-bundle.crt:/etc/ssl/certs/ca-certificates.crt:ro" "$TMP/o.txt"; ok $? "the CA and its bundle come from the folder of the copy"
+ui --stack-project matrix=shale-matrix-env > /dev/null 2> "$TMP/err"; [ $? -ne 0 ] && grep -q 'must begin with shale-matrix-mem-' "$TMP/err"; ok $? "the normal project of a stack is refused as an override"
+ui --stack-project mail=shale-matrix-mem-x > /dev/null 2> "$TMP/err"; [ $? -ne 0 ]; ok $? "a project of another stack is refused"
+ui --name shale-ui-run-1 > /dev/null 2> "$TMP/err"; [ $? -ne 0 ] && grep -q 'must begin with shale-ui-run-mem-' "$TMP/err"; ok $? "a name that is not ours is refused"
+ui --label 'a b=c' > /dev/null 2> /dev/null; [ $? -ne 0 ]; ok $? "a label with a space is refused"
+ui --stack-dir mail=/x > /dev/null 2> /dev/null; [ $? -ne 0 ]; ok $? "--stack-dir is for matrix and feeds only"
+ui --stack-dir matrix=relative/dir > /dev/null 2> /dev/null; [ $? -ne 0 ]; ok $? "--stack-dir must be an absolute folder"
+bash "$UI" image-tag 2> /dev/null | grep -q '^localhost/shale-ui-env:[0-9a-f]\{12\}$'; ok $? "image-tag prints the tag and builds nothing"
+
+# the XWiki stack's copy (DEV-213): the refusals happen before anything is started
+XW="$HERE/../tests/xwiki-env/xwiki-env.sh"
+SHALE_XWIKI_ENV_PROJECT=shale-xwiki-env-x SHALE_XWIKI_ENV_PORT=19190 SHALE_XWIKI_ENV_DIR="$TMP/xw" sh "$XW" status > /dev/null 2> "$TMP/err"; [ $? -eq 2 ] && grep -q 'must be shale-xwiki-env or begin with shale-xwiki-mem-' "$TMP/err"; ok $? "xwiki-env.sh refuses a project that is neither the normal one nor ours"
+SHALE_XWIKI_ENV_PROJECT=shale-mail-mem-x sh "$XW" status > /dev/null 2> /dev/null; [ $? -eq 2 ]; ok $? "xwiki-env.sh refuses the project of another stack"
+SHALE_XWIKI_ENV_PROJECT=shale-xwiki-mem-x sh "$XW" status > /dev/null 2> "$TMP/err"; [ $? -ne 0 ] && grep -q 'needs SHALE_XWIKI_ENV_PORT' "$TMP/err"; ok $? "a copy needs its port"
+SHALE_XWIKI_ENV_PROJECT=shale-xwiki-mem-x SHALE_XWIKI_ENV_PORT=18190 SHALE_XWIKI_ENV_DIR="$TMP/xw" sh "$XW" status > /dev/null 2> "$TMP/err"; [ $? -eq 2 ] && grep -q "normal stack's 18190" "$TMP/err"; ok $? "a copy may not take the normal port"
+SHALE_XWIKI_ENV_PROJECT=shale-xwiki-mem-x SHALE_XWIKI_ENV_PORT=19190 SHALE_XWIKI_ENV_DIR="$TMP/xw" sh "$XW" forget > /dev/null 2> "$TMP/err"; [ $? -eq 2 ] && grep -q 'never forgets the snapshot' "$TMP/err"; ok $? "a copy never forgets the snapshot"
+
 if command -v shellcheck > /dev/null 2>&1; then
   shellcheck -S warning "$0" > "$TMP/sc" 2>&1; ok $? "shellcheck of this script"
 else

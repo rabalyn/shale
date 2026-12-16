@@ -59,16 +59,35 @@ def nice_max(v):
     return 10 * step
 
 
+SIZE_RANK = {"tiny": 0, "small": 1, "medium": 2, "large": 3, "very-large": 4}
+LABEL_MAX = 36  # characters that fit between the left edge and the bars at 13 px (part C: `C2-very-large  Matrix very large` is 33)
+
+
 def pid_key(point):
-    """Sort key of a point id: part letter, then the number (D2 before D10)."""
+    """Sort key of a point id: part letter, then the number (D2 before D10), then the size of an account point (small before very large), then the rest."""
     m = re.match(r"([A-Za-z]*)(\d*)(.*)", point)
-    return (m.group(1), int(m.group(2) or 0), m.group(3))
+    rest = m.group(3).lstrip("-")
+    return (m.group(1), int(m.group(2) or 0), SIZE_RANK.get(rest, 99), m.group(3))
+
+
+def fit(label):
+    """A label that fits the space left of the bars."""
+    return label if len(label) <= LABEL_MAX else label[: LABEL_MAX - 1] + "\u2026"
+
+
+def used(r, metric, params):
+    """Whether a record counts for a metric of the chart. An account point (first sync and restart) shows the peak of its first syncs and the settled memory of
+    its restarts, as the plan says; every other record counts for both."""
+    if params.get("driver") != "acct-sync":
+        return True
+    first = r["run"] <= params.get("first_runs", 0)
+    return first if metric == "peak" else not first
 
 
 # ---------------------------------------------------------------- what the records say about a point
 
 
-def summarize(records, metric):
+def summarize(records, metric, incomplete=None):
     """Per point: {title, part, runs, good: [records with the metric], status, segments, lo, hi, total}; `metric` is settled or peak."""
     by = {}
     for r in records:
@@ -76,8 +95,11 @@ def summarize(records, metric):
     out = {}
     for pid in sorted(by, key=pid_key):
         rs = sorted(by[pid], key=lambda r: r["run"])
+        rs = [r for r in rs if used(r, metric, r["params"])]
+        if not rs:
+            continue
         good = [r for r in rs if r["outcome"] == "ok" and r.get(metric)]
-        entry = {"id": pid, "part": rs[0]["part"], "title": rs[0]["title"], "runs": len(rs), "good": len(good), "roles": {}}
+        entry = {"id": pid, "part": rs[0]["part"], "title": rs[0]["title"], "runs": len(rs), "good": len(good), "roles": {}, "short": f'{rs[0]["params"]["kind"].capitalize()} {rs[0]["params"]["size"]}' if rs[0]["params"].get("kind") else None}
         if good:
             kinds = sorted({k for r in good for k in r[metric]["kinds_kb"]})
             segs = {k: int(statistics.median(r[metric]["kinds_kb"].get(k, 0) for r in good)) for k in kinds}
@@ -89,7 +111,10 @@ def summarize(records, metric):
         if not good and not entry["note"]:
             entry["note"] = "no usable run"
         out[pid] = entry
-    return out
+    for pid, why in sorted((incomplete or {}).items(), key=lambda kv: pid_key(kv[0])):
+        if pid not in out:  # an attempt that was interrupted is named, never shown as a number
+            out[pid] = {"id": pid, "part": re.match(r"[A-Za-z]*", pid).group(0), "title": pid, "runs": 0, "good": 0, "roles": {}, "short": None, "note": why}
+    return dict(sorted(out.items(), key=lambda kv: pid_key(kv[0])))
 
 
 def ordered_segments(entry):
@@ -138,7 +163,7 @@ def svg_chart(title, desc, subtitle, rows, vmax, scale, axis_label):
             out.append(f'<text class="pt" x="20" y="{y + 14}" text-anchor="start">{esc(r["header"])}</text>')
             y += 26
             continue
-        out.append(f'<text class="tx" x="20" y="{y + 15}" text-anchor="start">{esc(r["label"])}</text>')
+        out.append(f'<text class="tx" x="20" y="{y + 15}" text-anchor="start">{esc(fit(r["label"]))}</text>')
         end = BAR_X
         if r.get("note"):
             out.append(f'<text class="sm" x="{BAR_X}" y="{y + 15}" text-anchor="start">{esc(r["note"])}</text>')
@@ -168,7 +193,7 @@ def parts_rows(summary, fmt_total):
         if e["part"] != part:
             part = e["part"]
             rows.append({"header": PART_TITLES.get(part, f"Part {part}")})
-        label = f'{e["id"]}  {e["title"]}'
+        label = fit(f'{e["id"]}  {e["short"] or e["title"]}')
         if not e["good"]:
             rows.append({"label": label, "note": f'not measured ({e["runs"]} run{"s" if e["runs"] != 1 else ""}): {e["note"]}'})
             continue
@@ -187,8 +212,8 @@ def table_for(summary):
     return "\n".join(lines) + "\n"
 
 
-def chart_memory(records, metric, name, title, what):
-    summary = summarize(records, metric)
+def chart_memory(records, metric, name, title, what, incomplete=None):
+    summary = summarize(records, metric, incomplete)
     top = max([e["hi"] for e in summary.values() if e["good"]] or [1])
     vmax = nice_max(top / 1024 * 1.45) * 1024  # in MB, round; room for the text at the end of the longest bar
     rows = parts_rows(summary, mb)
@@ -249,11 +274,11 @@ def chart_cpu(records):
     return {"memory-cpu.svg": svg, "memory-cpu.md": f"# {title}\n\n{what}\n\n" + "\n".join(tab) + "\n"}
 
 
-def make_all(records):
-    """{file name: text} of every chart and table for these records."""
+def make_all(records, incomplete=None):
+    """{file name: text} of every chart and table for these records (the newest complete attempt of each point: `memdata.usable`; `incomplete` names the points whose attempt was interrupted)."""
     out = {}
-    out.update(chart_memory(records, "settled", "memory-settled", "Memory when Shale is settled", "The memory of Shale and its helpers once it is quiet (median of 60 s)."))
-    out.update(chart_memory(records, "peak", "memory-peak", "Peak memory", "The highest sum of PSS over all processes at one moment of the run."))
+    out.update(chart_memory(records, "settled", "memory-settled", "Memory when Shale is settled", "The memory of Shale and its helpers once it is quiet (median of 60 s).", incomplete))
+    out.update(chart_memory(records, "peak", "memory-peak", "Peak memory", "The highest sum of PSS over all processes at one moment of the run.", incomplete))
     out.update(chart_address_space(records))
     out.update(chart_cpu(records))
     return out
@@ -264,9 +289,9 @@ def main():
     ap.add_argument("data")
     ap.add_argument("--out", required=True)
     a = ap.parse_args()
-    records = memdata.load(a.data)
+    records, incomplete = memdata.usable(memdata.load(a.data))
     os.makedirs(a.out, exist_ok=True)
-    for name, text in make_all(records).items():
+    for name, text in make_all(records, incomplete).items():
         with open(os.path.join(a.out, name), "w", encoding="utf-8", newline="\n") as f:
             f.write(text)
     return 0

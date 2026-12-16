@@ -1,0 +1,473 @@
+"""One run of an account point (#1448, part C, DEV-209): called by `memory.py _one` inside `podman unshare`, under the machine's test lock.
+
+The place of these drivers is `podman unshare` (a property of the driver, `drivers.PLACE`): Shale runs in the container of `ui-env.sh run` with its profile on
+disk in the run folder, and the sampler reads it from inside the user namespace of podman (`fence.py`). A run is either
+
+  * a first sync (run number 1 to `first_runs` of the row): an empty profile and the account, sampled from the start of Shale (Matrix: from there, the sign-in is
+    driven by xrig through `podman exec` and its moment is in the record), until the kind's sign says Shale has everything it fetches (`syncwatch.py`) or the stop
+    time has passed (`longer-than`, with the peak so far and the fraction reached); then settled. Run 1 keeps its profile and vault for the restarts, also when it
+    was cut off (the record of each restart says so);
+  * a restart (the runs after them): a normal start on a copy of the kept profile (`cp --reflink=auto`), then settled; the account must still show what the first
+    sync fetched, or the run is `failed`. When the kept profile is gone (a resume after a crash) it is made again by a first sync that is not recorded, or the
+    run fails with the reason;
+  * a command (DokuWiki import, XWiki push): the command of Shale runs in the container as the root of the sampler; its end is its exit code and the notes it wrote;
+  * the archive of a Matrix room (D14): a first sign-in that is not measured, the archive switched on in the settings file as Shale stores it, then Shale started
+    and measured until the room's notes are written.
+Every run proves its work (counts reached, files written) and a point never says `ok` for nothing done. Pictures of the display go to `--series`.
+"""
+import os
+import shlex
+import shutil
+import subprocess
+import time
+
+import accounts
+import drivers
+import fence
+import memdata
+import memsample
+import runenv
+import runone
+import stacks
+import syncwatch
+from runone import GuardStop, LongerThan, settle, tick
+
+PLACE = "podman"
+
+
+class AEnv(runone.Env):
+    """Everything one account run holds, on top of the run's."""
+
+    def __init__(self, spec):
+        super().__init__(spec)
+        self.acct = self.cfg["accounts"]
+        self.copy, self.fence, self.fences, self.plan = spec.get("copy"), None, [], None
+        self.profile = os.path.join(self.dir, "profile")
+        self.out = os.path.join(self.dir, "out")
+        self.fs = memsample.ProcFS()
+        self.run = spec.get("runner") or stacks.default_runner
+        self.podman = spec["podman"]
+        self.first_run = spec["run_no"] <= self.p.get("first_runs", self.p["runs"])
+        self.keep = spec.get("keep") or {}
+        self.expect = {}
+
+
+# ---------------------------------------------------------------- the run folder
+
+
+def prepare(env):
+    """The run folder: a copy of the vault (the XWiki point: the seeded one), the profile (empty, or a copy of the kept one), the program with its helpers, xrig."""
+    spec, p = env.spec, env.p
+    env.vault = os.path.join(env.dir, "vault")
+    env.plan = accounts.plan(p["kind"], env.copy, p, env.cfg["run"] | {"post_index_keep": env.acct["post_index_keep"]}, os.path.join(env.dir, "seed"))
+    src = os.path.join(env.copy["dir"], "vault") if p["kind"] == "xwiki" else spec["vault_src"]
+    if not env.first_run and p["driver"] == "acct-sync":
+        drivers.copy_tree(os.path.join(env.keep["dir"], "vault"), env.vault)
+        drivers.copy_tree(os.path.join(env.keep["dir"], "profile"), env.profile)
+    else:
+        drivers.copy_tree(src, env.vault)
+        os.makedirs(env.profile, mode=0o700)
+        first = drivers.pick_open_note(env.vault) if p["kind"] != "xwiki" else None
+        if first:
+            drivers.write_state(env.vault, [first], active=1 if env.plan["feeds"] or env.plan["views"] else 0, feeds=env.plan["feeds"], views=env.plan["views"])
+    os.makedirs(env.out, exist_ok=True)
+    env.shale = drivers.install_bin(env.dir, spec["binary"], spec["addons"], p)
+    xr = os.path.join(env.dir, "xrig")
+    os.makedirs(xr)
+    shutil.copy(drivers.measure.build_xrig(), os.path.join(xr, "xrig"))
+    env.expect = env.plan["expect"]
+    if env.expect["sign"] in syncwatch.COUNTED and env.expect["count"] <= 0:
+        raise RuntimeError(f"the expected count of the {env.p['kind']} sync is {env.expect['count']}: a run that expects nothing would measure nothing, so it is not started")
+
+
+def seed_files(env):
+    """The settings file and the secrets file of a first start (mode 0600, in the run folder, read-only in the container)."""
+    folder = os.path.join(env.dir, "seed")
+    os.makedirs(folder, mode=0o700, exist_ok=True)
+    cfg = accounts.write_private(os.path.join(folder, "config.toml"), env.plan["config"])
+    sec = accounts.write_private(os.path.join(folder, "secrets"), "\n".join(env.plan["secrets"]) + "\n") if env.plan["secrets"] else None
+    return cfg, sec
+
+
+def options(env, first):
+    """A restart has no --config and no --secrets: the kept profile (a copy with the marker `.shale-ui-env-profile`, which `--profile` accepts) holds the settings file and the
+    pretend keyring (`data/fake-secrets`), and the account of Mastodon's own `fake-secrets` folder is a mount of the plan, so it is there on a restart too.
+    The options of `ui-env.sh run` for this start: the stacks, the vault, the output folder, the helpers beside the program, xrig, the mounts of the kind."""
+    pl, opts = env.plan, []
+    if pl["stacks"]:
+        opts += ["--stacks", " ".join(pl["stacks"])] + pl["stack_args"]
+    opts += ["--vault", env.vault, "--out", env.out, "--shale", env.shale, "--mount", f"{os.path.join(env.dir, 'xrig')}:/xrig:ro"]
+    bin_dir = os.path.dirname(env.shale)
+    for name in sorted(os.listdir(bin_dir)):
+        if name != "shale":
+            opts += ["--mount", f"{os.path.join(bin_dir, name)}:/usr/local/bin/{name}:ro"]
+    for m in pl["mounts"]:
+        src = m[0] if os.path.isabs(m[0]) else os.path.join(drivers.ROOT, m[0])
+        opts += ["--mount", f"{src}:{m[1]}" + (":" + m[2] if len(m) > 2 else "")]
+    for e in pl["env"]:
+        opts += ["--env", e]
+    if first:  # also a command point: the add-on must be on, and the XWiki push needs its password in the keyring
+        cfg, sec = seed_files(env)
+        opts += ["--config", cfg] + (["--secrets", sec] if sec else [])
+    if pl["cli"]:
+        opts += ["--no-display"]
+    return opts
+
+
+def harness_env():
+    """What ui-env.sh and podman need (the programs, the home folder for podman's own storage and the runtime folder); nothing else is passed on."""
+    keep = ("PATH", "HOME", "XDG_RUNTIME_DIR", "XDG_DATA_HOME", "XDG_CONFIG_HOME", "SHALE_UI_ENV_PODMAN", "LANG")
+    return {k: v for k, v in os.environ.items() if k in keep}
+
+
+# ---------------------------------------------------------------- starting and sampling
+
+
+def launch(env, first, args, sampled=True):
+    """Starts the container, proves it, finds Shale in it and, when `sampled`, starts the sampler on it (a root of the second form of proof)."""
+    token = env.spec["token"] + ("" if sampled else "-prep")
+    env.fence = fence.Fence(env.spec["ui_env"], env.podman, env.run, token, env.profile, env.spec.get("popen") or subprocess.Popen)
+    env.fences.append(env.fence)
+    shale_args = ["sh", "-c", f"sleep {env.acct['cli_pre_s']}; exec shale {shlex.join(args)}"] if env.plan["cli"] else args
+    env.fence.start(options(env, first), shale_args, harness_env(), os.path.join(env.dir, f"ui-env-{token[-4:]}.log"))
+    env.reg.add(env.fence.proc, "infra")
+    env.fence.wait_running(env.g["start_timeout_s"])
+    pid = env.fence.wait_shale(env.fs, env.g["start_timeout_s"], poll_s=0.1 if env.plan["cli"] else 0.5)
+    env.win = fence.Window(env.run, env.podman, env.fence.name, "/xrig/xrig", env.dir, fence.inner_pid(env.fs, pid))
+    if sampled:
+        init, init_start = env.fence.init_key(env.fs)
+        env.sampler = memsample.Sampler([pid], fence.PROFILE, env.cfg["sampler"], harness_pid=os.getpid(), members_file=os.path.join(env.dir, "members.json"),
+                                        root_check=memsample.container_root_check(init, init_start), home_ok=lambda h: h == fence.HOME_IN or h.startswith(fence.PROFILE + "/"), fs=env.fs)
+        env.sampler.start()
+    return pid
+
+
+def wait_window(env):
+    """The window of Shale (xrig finds it by pid; Esc leaves a question)."""
+    t = time.monotonic()
+    try:
+        env.win.xr(["4000 K ff1b 0"], 1, wait=env.g["start_timeout_s"], focus=True)
+    except fence.FenceError as e:
+        raise RuntimeError(f"the Shale window did not appear within {env.g['start_timeout_s']} s ({e})") from e
+    env.rec["durations"]["start_s"] = round(time.monotonic() - t, 1)
+
+
+# ---------------------------------------------------------------- the work of a kind
+
+
+def cli_signin(env):
+    """Matrix: Shale signs in through the browser, and in the fence the pretend browser is `xdg-open` (mounted by ui-env for the stack). The sign-in is made before the measured
+    start, not sampled, by the command `shale matrix-signin --legacy <address>` (src/extension/chat/cli.rs:230: the same helper, the same add-on folder `accounts_root`, the same
+    keyring layer, no window), in the same fence and profile. `--legacy` skips the question for an account service (MAS) which this Synapse has not: without it the helper falls
+    back to single sign-on by itself (crates/shale-addon-matrix/src/signin.rs:84, `is_not_supported`), with it the probe is not made. Proof: exit code 0 and the account in the
+    add-on's `accounts.json`. The command only signs in (client, session in the keyring, an SDK store): no sync of rooms runs after it (its helper ends with it), so the first
+    sync, the room list and the messages are what the sampled start does. Raises `RuntimeError` with the reason and a picture's name when it did not work."""
+    args = ["matrix-signin", "--legacy", env.plan["address"]]
+    launch(env, True, args, sampled=False)
+    end = time.monotonic() + env.acct["signin_timeout_s"]
+    while env.fence.proc.poll() is None and time.monotonic() < end:
+        tick(env)
+        time.sleep(0.5)
+    rc = env.fence.proc.poll()
+    if rc != 0:
+        env.fence.stop(env.g["quit_timeout_s"])
+        raise RuntimeError(f"`shale matrix-signin` {'did not end within ' + str(env.acct['signin_timeout_s']) + ' s' if rc is None else 'ended with exit code ' + str(rc)} (see the log of the run)")
+    book = os.path.join(env.profile, "data", "shale", "addons", "matrix", "accounts.json")
+    try:
+        text = open(book, encoding="utf-8").read()
+    except OSError:
+        text = ""
+    if "@anna:shale.test" not in text:
+        raise RuntimeError("`shale matrix-signin` ended 0 but the add-on's list of accounts has no @anna:shale.test")
+    env.fence.stop(env.g["quit_timeout_s"])
+
+
+def wait_chat_entry(env):
+    """D14: the window at its start restores the account of the add-on (`AccountCmd::Restore`, src/chat/state.rs:304) and the settings file gets its `[[chat_accounts]]` entry
+    from the result (src/app/chat.rs:92); the archive's consent and room go into that entry, so a start that is not sampled waits for it."""
+    path = os.path.join(env.profile, "config", "shale", "config.toml")
+    end = time.monotonic() + env.acct["signin_timeout_s"]
+    while time.monotonic() < end:
+        tick(env)
+        try:
+            if "chat_accounts" in open(path, encoding="utf-8").read():
+                return
+        except OSError:
+            pass
+        time.sleep(1.0)
+    runone.shot(env, "chat-entry-missing")
+    raise RuntimeError(f"the window did not write the chat account into the settings within {env.acct['signin_timeout_s']} s after its start")
+
+
+def drive_forge(env):
+    """Forge: the helper fetches only when a list is shown. The tab `{"view": "forge"}` is restored (a ForgeRef is not saved: src/vault_state.rs `SavedTab` has no forge field), so the
+    clicks of `[accounts] forge_steps` (xrig lines, NOT VERIFIED: derived from the 1360 x 840 layout, the dry run's picture shows them) choose the repository's issue list, then
+    the wheel is turned in `forge_rounds` rounds (a page of a list is 30 items, `VIEW_PAGE` of crates/shale-addon-forge/src/page.rs; the list asks the next page when its end is in
+    view, src/forge/list.rs). What is loaded is not readable on disk: the record says how many requests of the list the server's log showed (`requests_seen`)."""
+    a = env.acct
+    env.win.xr(a["forge_steps"], 1, wait=env.g["start_timeout_s"])
+    runone.shot(env, "forge-list")
+    left = [a["forge_rounds"]]
+
+    def step():
+        if left[0] > 0:
+            left[0] -= 1
+            env.win.xr([f"0 M {a['feed_pointer']}", f"200 W d {a['feed_wheel_clicks']}"], 1, wait=60, focus=False)
+
+    return step
+
+
+def scroll_feed(env):
+    """Mastodon: Shale loads what is scrolled to. The Feeds tab is restored from the vault's state file (no keys to open it); the pointer is moved into the feed and the
+    wheel is turned down in rounds (xrig `M`, `W`), until the post index has the posts of the seeding, or has not grown for `feed_stall_rounds` rounds."""
+    a = env.acct
+
+    def step():
+        env.win.xr([f"0 M {a['feed_pointer']}", f"200 W d {a['feed_wheel_clicks']}"], 1, wait=60, focus=False)
+
+    return step
+
+
+def data_dir(env):
+    return os.path.join(env.profile, "data")
+
+
+def sync_loop(env, watch, step=None):
+    """Polls the sign of the kind about every `sync_poll_s` until it says done; `LongerThan` at the stop time; `RuntimeError` when it is stuck."""
+    a, end = env.acct, time.monotonic() + env.cfg["run"]["stop_s"]
+    counted = env.expect["sign"] in syncwatch.SQL or env.expect["sign"] in ("notes", "cli-notes", "server-log")
+    since = time.time()
+    flat, best = 0, -1
+    while True:
+        tick(env)
+        rows = env.sampler.rows_since()
+        cpu_s = (rows[-1]["cpu"] / memsample.CLK) if rows else 0.0
+        count = syncwatch.read_count(env.expect, data_dir(env), env.vault)
+        nbytes = 0 if counted else syncwatch.growth(env.p["kind"], data_dir(env), env.vault)
+        watch.feed(env.sampler.run_time(), cpu_s, nbytes, count)
+        if env.expect["sign"] == "server-log":
+            hits = syncwatch.log_hits(env.run, env.podman, env.expect["project"], env.expect["service"], since, env.expect["patterns"])
+            watch.proof = all(n >= 1 for n in hits.values())
+            env.rec["durations"]["requests_seen"] = sum(hits.values())
+        state = watch.state()
+        if state == "nothing":
+            raise RuntimeError(f"the server's log showed none of the requests of the add-on within {a['proof_wait_min']} min (seen: {env.rec['durations'].get('requests_seen', 0)}): nothing was fetched, so this run measured nothing")
+        if state == "done":
+            return
+        if step:
+            step()
+            flat = flat + 1 if (count or 0) <= best else 0
+            best = max(best, count or 0)
+            if flat >= a["feed_stall_rounds"]:
+                raise RuntimeError(f"the first sync stopped at {count} of {env.expect['count']}: the feed did not grow for {flat} rounds of scrolling")
+        if state == "stuck":
+            raise RuntimeError(f"the first sync stopped at {watch.count} of {env.expect['count']}: nothing was added for {watch.stuck_s} s")
+        if time.monotonic() > end:
+            frac = watch.reached()
+            env.rec["durations"]["sync_reached_pct"] = round(100 * frac, 1) if frac is not None else None
+            raise LongerThan()
+        time.sleep(a["sync_poll_s"])
+
+
+def first_sync(env):
+    """A first sync until its end, then settling; the peak of the sync and the time it took are in the record."""
+    rec, a = env.rec, env.acct
+    wait_window(env)
+    env.first = {"state": "none", "values": None}
+    watch = syncwatch.Watch(env.expect, a["quiet_min"] * 60, env.cfg["sampler"]["settle_cpu_low_cores"], stuck_s=a["stuck_min"] * 60, proof_wait_s=a["proof_wait_min"] * 60)
+    runone.shot(env, "start")
+    step = None
+    if env.plan["workload"] == "forge":
+        step = drive_forge(env)
+    if env.plan["workload"] == "scroll":
+        step = scroll_feed(env)
+    t0 = env.sampler.run_time()
+    sync_loop(env, watch, step)
+    t1 = env.sampler.run_time()
+    rec["durations"]["sync_s"] = round(t1 - t0, 1)
+    if watch.reached() is not None:
+        rec["durations"]["sync_reached_pct"] = round(100 * watch.reached(), 1)
+        rec["durations"]["sync_count"] = watch.count
+    runone.shot(env, "after-sync")
+    require_helper(env)
+    rows = env.sampler.rows_since(t0)
+    after = settle(env, since=t1)
+    rec["phases"] = {"first-sync": {"peak": memsample.peak_of(rows)}, "after-sync": runone.phase_record(after, env.sampler.rows_since(t1))}
+    env.first = after
+
+
+def require_helper(env):
+    """An add-on's account is served by its helper: when none was seen below Shale, nothing was fetched and the run is `failed` (the forge helper only works when a view asks
+    it, and keeps its cache in memory only, crates/shale-addon-forge/src/cache.rs, so there is no store to count: the helper's own process is the proof)."""
+    kind = env.expect.get("helper")
+    if kind and not env.sampler.has_kind(kind):
+        raise RuntimeError(f"no {kind} process was seen below Shale: the add-on's account fetched nothing, so this run measured nothing")
+
+
+def restart(env):
+    """A normal start on the kept profile: settled, and the account must still show what the first sync fetched."""
+    since = time.time()
+    wait_window(env)
+    runone.shot(env, "start")
+    env.first = settle(env)
+    count = syncwatch.read_count(env.expect, data_dir(env), env.vault)
+    if env.expect["sign"] in syncwatch.SQL or env.expect["sign"] in ("notes", "cli-notes"):
+        if (count or 0) < env.expect["count"] * env.acct["restart_min_fraction"]:
+            raise RuntimeError(f"after the restart the store holds {count} of {env.expect['count']}: the kept profile is not what the first sync fetched")
+        env.rec["durations"]["sync_count"] = count
+    elif env.expect["sign"] == "server-log":
+        hits = syncwatch.log_hits(env.run, env.podman, env.expect["project"], env.expect["service"], since, env.expect["patterns"])
+        if not all(n >= 1 for n in hits.values()):
+            raise RuntimeError("after the restart the server's log shows none of the requests of the add-on: the account fetched nothing, so this run measured nothing")
+        env.rec["durations"]["requests_seen"] = sum(hits.values())
+    elif syncwatch.store_bytes(data_dir(env), env.vault) <= env.acct["min_store_bytes"]:
+        raise RuntimeError("after the restart the store on disk is empty: the account is not there")
+    require_helper(env)
+    if env.keep.get("cut_off"):
+        env.rec["disturbances"].append("restart from a first sync that was cut off at the stop time")
+    runone.shot(env, "after-start")
+
+
+def run_command(env):
+    """A command of Shale (DokuWiki import, XWiki push) as the root of the sampler: its end is its exit code, its work the notes it wrote. The settled value of such
+    a point is the median of the last `settle_window_s` of the command (a command has no quiet time), the number that matters is the peak."""
+    end = time.monotonic() + env.cfg["run"]["stop_s"]
+    t0 = env.sampler.run_time()
+    while env.fence.proc.poll() is None:
+        tick(env)
+        if time.monotonic() > end:
+            raise LongerThan()
+        time.sleep(0.2)
+    env.rec["durations"]["work_s"] = round(env.sampler.run_time() - t0, 1)
+    rc = env.fence.proc.returncode
+    if rc != 0:
+        raise RuntimeError(f"the command ended with exit code {rc}")
+    if env.expect["sign"] == "cli-notes":
+        got = syncwatch.count_notes(env.vault, env.expect["folder"])
+        if got < env.expect["count"]:
+            raise RuntimeError(f"the import wrote {got} notes, the source has {env.expect['count']} pages")
+        env.rec["durations"]["sync_count"] = got
+    if env.expect["sign"] == "cli-rest":
+        got, asked = syncwatch.xwiki_pages(env.expect["port"], env.expect["space"], env.vault)
+        if asked < env.expect["count"] or got < asked:
+            raise RuntimeError(f"the server has {got} of the {asked} notes of the vault as pages below {env.expect['space']} (the seeding made {env.expect['count']})")
+        env.rec["durations"]["sync_count"] = got
+    rows = env.sampler.rows_since()
+    window = [r for r in rows if rows[-1]["t"] - r["t"] <= env.cfg["sampler"]["settle_window_s"] and r["total"] is not None]
+    env.first = {"state": "settled", "values": memsample.window_values(window) if window else None, "quiet_at_s": None}
+    env.rec["phases"] = {"command": {"peak": memsample.peak_of(rows)}}
+
+
+# ---------------------------------------------------------------- the run
+
+
+def keep_profile(env):
+    """After a first run 1 (also one that was cut off): its profile and vault are kept for the restarts of the point, once."""
+    keep = env.keep
+    if not keep.get("save") or not os.path.isdir(env.profile):
+        return
+    for name, src in (("profile", env.profile), ("vault", env.vault)):
+        shutil.rmtree(os.path.join(keep["dir"], name), ignore_errors=True)  # a run 1 made again replaces the old copy
+        drivers.copy_tree(src, os.path.join(keep["dir"], name))
+    with open(os.path.join(keep["dir"], "state.json"), "w") as f:
+        f.write('{"outcome": "%s"}' % env.rec["outcome"])
+
+
+def archive_run(env):
+    """D14: sign in (a start that is not measured), switch the archive of the room on in the settings file as Shale stores it (the consent and the room,
+    CHAT-400, CHAT-409, `since` 0: from the beginning), end Shale, start it again and measure until the room's notes are written and the store is quiet."""
+    cli_signin(env)
+    launch(env, False, ["--vault", "/vault"], sampled=False)
+    wait_window(env)
+    wait_chat_entry(env)
+    env.fence.stop(env.g["quit_timeout_s"])
+    path = os.path.join(env.profile, "config", "shale", "config.toml")
+    accounts.switch_archive_on(path, accounts.matrix_room(env.copy, env.p["archive_room"]), env.acct["archive_consent_date"])
+    env.expect = {**env.expect, "sign": "quiet"}
+    launch(env, False, ["--vault", "/vault"])
+    wait_window(env)
+    env.first = {"state": "none", "values": None}
+    watch = syncwatch.Watch(env.expect, env.acct["quiet_min"] * 60, env.cfg["sampler"]["settle_cpu_low_cores"])
+    t0 = env.sampler.run_time()
+    sync_loop(env, watch)
+    t1 = env.sampler.run_time()
+    notes = syncwatch.count_notes(env.vault, "Chat")
+    if notes == 0:
+        raise RuntimeError("the archive wrote no note below the folder Chat of the vault")
+    env.rec["durations"].update({"archive_s": round(t1 - t0, 1), "archive_notes": notes})
+    runone.shot(env, "after-archive")
+    after = settle(env, since=t1)
+    env.rec["phases"] = {"archive": {"peak": memsample.peak_of(env.sampler.rows_since(t0))}, "after-archive": runone.phase_record(after, env.sampler.rows_since(t1))}
+    env.first = after
+
+
+ENCRYPTED_NOTE = ("the encrypted half of the rooms is listed but its messages are not readable: the new device is not verified and the key backup was not restored (no recovery was tried; "
+                  "a fresh sign-in shows such a message as undecryptable with `Enter recovery key…`, src/chat/item_ui.rs), so the decrypted text of those rooms is not in memory")
+
+
+def work(env):
+    if env.p["kind"] == "matrix" and env.p["driver"] == "acct-sync":
+        env.rec.setdefault("notes", []).append("Matrix: the sign-in was made before the sampled start by `shale matrix-signin` (it syncs no room), no room is opened: this is the memory of the first sync with the room list; " + ENCRYPTED_NOTE)
+    prepare(env)
+    if env.p["driver"] == "acct-archive":
+        return archive_run(env)
+    args = env.plan["cli"] or ["--vault", "/vault"]
+    first_start = env.first_run or bool(env.plan["cli"])
+    if env.plan["workload"] == "cli-signin" and env.first_run:
+        cli_signin(env)  # unsampled, in the same fence and profile
+        first_start = False  # the profile holds the settings file the sign-in start copied
+    launch(env, first_start, args)
+    if env.plan["cli"]:
+        run_command(env)
+    elif env.first_run:
+        first_sync(env)
+    else:
+        restart(env)
+
+
+def execute(spec):
+    """Runs the point once; returns {record, guard}. Never raises for a failed run: the reason is in the record (as `runone.execute`)."""
+    env = AEnv(spec)
+    env.rec = runone.skeleton(spec)
+    env.reg = runenv.Registry(memsample.ProcFS())
+    try:
+        work(env)
+        env.sampler.stop()
+        res = env.sampler.results()
+        runone.finish(env, res)
+    except drivers.Skipped as e:
+        env.rec["outcome"], env.rec["reason"] = "skipped", memdata.scrub(str(e))
+    except GuardStop as e:
+        env.guard = e.kind
+        env.rec["outcome"], env.rec["reason"] = "failed", memdata.scrub(str(e))
+    except LongerThan:
+        env.rec["outcome"], env.rec["reason"] = "longer-than", f"longer than {env.cfg['run']['stop_s']} s"
+        env.rec["longer_than_s"] = env.cfg["run"]["stop_s"]
+    except (fence.FenceError, memsample.Refused, RuntimeError, OSError) as e:
+        env.rec["outcome"], env.rec["reason"] = "failed", memdata.scrub(f"{type(e).__name__}: {e}")[:300]
+    finally:
+        cleanup(env)
+    return {"record": env.rec, "guard": env.guard}
+
+
+def cleanup(env):
+    """Always: the sampler's results, the container taken away (by its name and label), the processes of the run, the pictures and the profile's size."""
+    spec = env.spec
+    if env.plan:  # no token in any reason or note (the values of the run's secrets file), whatever raised it
+        values = [line.rsplit("|", 1)[-1] for line in env.plan["secrets"]]
+        env.rec["reason"] = memdata.redact(env.rec["reason"], values)
+        env.rec["disturbances"] = [memdata.redact(d, values) for d in env.rec["disturbances"]]
+    if env.sampler is not None:
+        env.sampler.stop()
+        runone.fill_results(env, env.sampler.results())
+        if spec.get("series_dir"):
+            env.sampler.write_series(os.path.join(spec["series_dir"], f"{env.p['id']}-run{spec['run_no']}.jsonl"))
+    for f in env.fences:
+        f.stop(env.g["quit_timeout_s"])
+    if env.reg is not None:
+        env.reg.stop_all(timeout=env.g["quit_timeout_s"])
+        runenv.reap(env.fs, os.getpid(), env.dir, os.path.join(env.dir, "members.json"), grace=2.0)
+    if env.rec["outcome"] in ("ok", "longer-than", "did-not-settle") and env.first_run and spec["run_no"] == 1:
+        keep_profile(env)
+    if env.vault and os.path.isdir(env.profile):
+        env.rec["profile_disk"] = {"parts_bytes": {n: drivers.dir_size(os.path.join(env.profile, n)) for n in ("home", "config", "data", "cache", "state", "tmp")} | {"vault": drivers.dir_size(env.vault)}}

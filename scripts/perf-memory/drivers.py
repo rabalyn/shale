@@ -27,7 +27,11 @@ sys.path.insert(0, os.path.join(ROOT, "scripts", "perf-window"))
 import measure  # noqa: E402  (the window rig: Rig, xr_run, build_xrig, keysym)
 
 
-ADDON_POINTS = ("typst", "latex", "xwiki", "dokuwiki")
+ADDON_POINTS = ("typst", "latex", "xwiki", "dokuwiki", "caldav", "zammad", "forge", "matrix")
+ACCOUNT_DRIVERS = ("acct-sync", "acct-cli", "acct-archive")
+# where the one-run process of a driver runs (DEV-209): the old drivers under `unshare -rn` (no network, the PSS of the undumpable Shale is readable there), the account
+# drivers under `podman unshare` (the container of ui-env lies in a child user namespace of it, and podman works inside it)
+PLACES = {"unshare": ["unshare", "-rn"], "podman": ["podman", "unshare"]}
 SAFE_PATH = "/usr/local/bin:/usr/bin:/bin"
 EDITOR_BODY = (700, 330)  # the body of the editor in the 1360 x 840 window (scenarios_ui.EDITOR_BODY)
 GRAPH_BUTTON = (22, 207)  # the ribbon's graph button of the 1360 x 840 window (scenarios_ui.RIBBON)
@@ -38,9 +42,14 @@ class Skipped(Exception):
     """The point cannot be measured here: the reason becomes the record's reason."""
 
 
+def place_of(p):
+    """The namespace the run of this point's driver is made in: `unshare` (the old drivers) or `podman` (the account drivers)."""
+    return "podman" if p["driver"] in ACCOUNT_DRIVERS else "unshare"
+
+
 def point_addons(p):
-    """The add-on ids whose helper the point needs: the feature of a B point and the engine of an export."""
-    return [x for x in (p.get("feature"), p.get("engine")) if x in ADDON_POINTS]
+    """The add-on ids whose helper the point needs: the feature of a B point, the engine of an export and the add-ons of an account point."""
+    return [x for x in (p.get("feature"), p.get("engine"), *p.get("addons", [])) if x in ADDON_POINTS]
 
 
 def find_tool(name, tools, search_path=SAFE_PATH):
@@ -205,10 +214,10 @@ class Window:
 # ---------------------------------------------------------------- the session state of the vault (NAV-026), the git trust, the TeX set
 
 
-def write_state(vault, files, active=0, graph=None):
+def write_state(vault, files, active=0, graph=None, feeds=(), views=()):
     """`<vault>/.shale/state.json` with these tabs open: note files (vault-relative, '/'), then a graph tab when `graph` is a dict of its
-    switches (`{"show_all": bool}`, NAV-047, LINK-029). Shale restores them on start (NAV-026, NAV-044): the one reliable way to open notes."""
-    tabs = [{"file": f} for f in files] + ([{"view": "graph", "graph": dict(graph)}] if graph is not None else [])
+    switches (`{"show_all": bool}`, NAV-047, LINK-029), then a tab of a source's view per `views` entry (`{"view": "forge"}`: the key of `view_sources/builtin.rs`; the tab shows no list until a click chooses a repository, a ForgeRef is not saved), a Feeds tab per `feeds` entry (`{"account": id, "feed": "home"}`, `FeedRef`, src/social/mod.rs; version 2 of the file, src/vault_state.rs). Shale restores them on start (NAV-026, NAV-044): the one reliable way to open notes."""
+    tabs = [{"file": f} for f in files] + ([{"view": "graph", "graph": dict(graph)}] if graph is not None else []) + [{"feed": dict(f)} for f in feeds] + [{"view": v} for v in views]
     state = {"version": 2, "tabs": tabs, "panes": [{"tabs": tabs, "active": min(active, max(0, len(tabs) - 1)), "weight": 1.0}], "focused_pane": 0}
     os.makedirs(os.path.join(vault, ".shale"), exist_ok=True)
     with open(os.path.join(vault, ".shale", "state.json"), "w") as f:

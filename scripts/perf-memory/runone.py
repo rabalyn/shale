@@ -68,7 +68,7 @@ def tick(env):
     if now - env.last_check < env.g["guard_poll_s"]:
         return
     env.last_check = now
-    facts = guards.quick(env.dir)
+    facts = guards.quick(env.dir, extra=env.g.get("extra_paths", ()))
     for name in facts["builders"]:
         note = f"{name} started during the run"
         if note not in env.rec["disturbances"]:
@@ -308,6 +308,10 @@ def fill_results(env, res):
 
 def execute(spec):
     """Run the point once; returns {record, guard}. Never raises for a failed run: the reason is in the record."""
+    if spec["point"]["driver"] in drivers.ACCOUNT_DRIVERS:
+        import acctrun  # the account points run in the fence (DEV-209)
+
+        return acctrun.execute(spec)
     env = Env(spec)
     env.rec = skeleton(spec)
     try:
