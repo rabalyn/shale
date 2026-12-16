@@ -224,6 +224,23 @@ fn a_device_whose_commit_cannot_be_replayed_keeps_its_files_and_loses_the_text()
     assert!(d.env.git(&d.b, &["status", "--porcelain"]).is_empty(), "nothing is left uncommitted");
 }
 
+// spec: PPL-008, CHAT-449
+#[test]
+fn ppl_008_taking_in_a_rewritten_history_commits_no_cache_of_the_person_colours_and_keeps_the_file() {
+    use crate::people::colour::auto::{load, save, Assigned};
+    let d = devices("purge-adopt-colours");
+    let repo = a_repo(&d);
+    let of_b = Assigned { people: [("Adressbuch/Anna Berg.md".to_string(), 3)].into() };
+    save(&d.b, &of_b).unwrap();
+    write(&d.b, "Own.md", "b's own note\n");
+    let Outcome::NeedsConsent(a) = run_ok(&repo, &d.env, &[red()], &Consent::No) else { panic!("asks") };
+    run_ok(&repo, &d.env, &[red()], &Consent::Given { tip: a.tip.unwrap() });
+    d.env.sync(&d.b);
+    assert!(files(&d.env, &d.remote, "main").contains(&"Own.md".to_string()), "b's work arrived");
+    assert!(!objects(&d.env, &d.b).contains("Anna Berg") && !objects(&d.env, &d.remote).contains("Anna Berg"), "no object holds the name");
+    assert_eq!(load(&d.b), of_b);
+}
+
 // spec: CHAT-449, SYNC-120
 #[test]
 fn a_new_device_with_its_own_commit_joins_a_purged_remote_without_deleting_the_notes_of_the_others_or_bringing_the_text_back() {

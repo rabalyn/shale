@@ -2519,7 +2519,8 @@ installer and `tlmgr` connect to the mirror only (SEC-060).
   ![Settings → Sync with git found, git-lfs missing and the offer to install it](userguide/z_media/screenshots/settings-sync.webp)
 
 - A sync commits every change (the `.shale/` files too, so settings and open notes follow you;
-  only the undo histories in `.shale/undo/` stay on the computer),
+  only what belongs to one computer stays there: the undo histories in `.shale/undo/`, what the
+  personal-data check remembers, the media index and the choice of the automatic person colours),
   fetches, merges and pushes. Commit messages read `Sync from <computer>: 3 file(s)`, with an
   optional prefix and suffix from the settings. Without a remote, Shale only keeps a local
   history.

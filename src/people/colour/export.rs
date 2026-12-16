@@ -26,11 +26,11 @@ pub fn paper_of_resolved(vault: &Vault, target: &str, from: Option<&Path>) -> Op
 }
 
 /// Make the colours of the people of `vault` the ones the export reads, when no window does it (the command line: `shale export …`):
-/// the vault's own setting `person_colours` and address books, and the automatic colours the app kept in the vault (PPL-008), so the
+/// the vault's own setting `person_colours` and address books, and the automatic colours the app kept for the vault on this device (PPL-008), so the
 /// export has the colours the app shows. A vault never opened in the app has no kept choice and so no automatic colours.
 pub fn use_vault(vault: &Vault) {
     let settings = crate::vault_state::VaultData::load(&vault.root).0.settings;
-    let snapshot = Snapshot::build(vault, &settings.book_folders(), settings.person_colours, &auto::load(&vault.root));
+    let snapshot = Snapshot::build(vault, &settings.book_folders(), settings.person_colours, &auto::load_unplaced(&vault.root, &crate::device_local::default_base()));
     snapshot::set(Arc::new(snapshot));
 }
 

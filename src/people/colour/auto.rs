@@ -1,7 +1,7 @@
 //! The automatic colours (PPL-007, PPL-008, ADR-0070 section 4): the 12 person notes linked from the most distinct notes dated in the last
 //! 90 days each get one palette colour. The count and the choice are pure functions of the notes and of "today" (given, so that no test
 //! reads the clock); [`State`] runs them in the background after a change of the vault, at most every 10 minutes, keeps the choice in the cache
-//! `.shale/person-colours.json` (never in a note) and hands the colours to the snapshot every view asks (`snapshot.rs`).
+//! `.shale/person-colours.json` (never in a note, never synced) and hands the colours to the snapshot every view asks (`snapshot.rs`).
 //!
 //! A person keeps their palette index while they stay among the 12; a newcomer takes the lowest free index; people with an own colour take
 //! no slot; ties go by count, then by name. So a colour changes only when someone enters or leaves the 12.
@@ -42,22 +42,40 @@ impl Assigned {
     }
 }
 
-/// Where the choice is kept in a vault (PPL-008, listed in the data usage as a cache).
+/// The name of the cache file. The git sync leaves it out by this name (`git::WHOLE_VAULT`): it holds the paths of person notes.
+const FILE: &str = "person-colours.json";
+
+/// Where the choice is kept (PPL-008, listed in the data usage as a cache): with the other files of the vault that belong to this device,
+/// so outside a vault that another app syncs (NET-016).
 pub fn file_in(vault_root: &Path) -> PathBuf {
-    vault_root.join(".shale").join("person-colours.json")
+    crate::device_local::local_dir(vault_root).join(FILE)
 }
 
 /// The kept choice; empty when there is none or it cannot be read (the cache is made again).
 pub fn load(vault_root: &Path) -> Assigned {
-    crate::fsutil::read_to_string(file_in(vault_root)).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+    read(&file_in(vault_root))
+}
+
+/// [`load`] without a window, which is what decides where the device's files of a vault are: the file in the vault, else the one below
+/// `base` (`device_local::default_base`), where the window keeps it for a vault that another app syncs.
+pub(super) fn load_unplaced(vault_root: &Path, base: &Path) -> Assigned {
+    let here = file_in(vault_root);
+    match crate::git::history::vault_id(vault_root) {
+        Some(id) if !here.exists() => read(&base.join(id).join(FILE)),
+        _ => read(&here),
+    }
+}
+
+fn read(file: &Path) -> Assigned {
+    crate::fsutil::read_to_string(file).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
 }
 
 pub fn save(vault_root: &Path, a: &Assigned) -> std::io::Result<()> {
-    let p = file_in(vault_root);
+    let p = crate::device_local::write_path(vault_root, &file_in(vault_root))?;
     if let Some(d) = p.parent() {
         std::fs::create_dir_all(d)?;
     }
-    crate::fsutil::write_atomic_in(vault_root, &p, serde_json::to_string_pretty(a).unwrap_or_default().as_bytes())
+    crate::fsutil::write_atomic(&p, serde_json::to_string_pretty(a).unwrap_or_default().as_bytes())
 }
 
 /// The order of two people that are linked equally often: by name (the file name without its extension, any case), then by path.

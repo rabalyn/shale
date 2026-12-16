@@ -252,6 +252,28 @@ fn ppl_008_the_count_runs_in_the_background_the_result_is_kept_and_a_second_stat
     assert_eq!((second.assigned.people.len(), second.due_at(v.generation, now)), (0, true));
 }
 
+// spec: PPL-008, NET-016
+#[test]
+fn ppl_008_in_a_vault_that_another_app_syncs_the_cache_is_outside_the_vault_and_an_export_without_a_window_finds_it() {
+    let (d, base) = (test_dir::TestDir::new("person-colours-synced"), test_dir::TestDir::new("person-colours-base"));
+    let a = made(&[("Adressbuch/Anna.md", 4)]);
+    // a vault that nobody syncs: in the vault
+    save(&d, &a).unwrap();
+    assert_eq!(load_unplaced(&d, &base), a);
+    std::fs::remove_file(file_in(&d)).unwrap();
+    // found synced: below the folder of this device, and nothing in the vault
+    assert_eq!(crate::device_local::place(&d, true, &base), None);
+    let b = made(&[("Adressbuch/Bob.md", 2)]);
+    save(&d, &b).unwrap();
+    assert!(file_in(&d).starts_with(&*base) && file_in(&d).is_file());
+    assert!(!d.join(".shale").join(FILE).exists(), "the names do not travel with the vault");
+    assert_eq!(load(&d), b);
+    // the command line does not place the vault: it finds the choice by the ID of the vault
+    assert_eq!(crate::device_local::place(&d, false, &base), None);
+    assert_eq!(load(&d), Assigned::default());
+    assert_eq!(load_unplaced(&d, &base), b);
+}
+
 // spec: PPL-008
 #[test]
 fn ppl_008_a_vault_without_a_shale_folder_keeps_the_choice_in_memory_until_it_has_one() {

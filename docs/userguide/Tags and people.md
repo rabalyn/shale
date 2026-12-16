@@ -109,7 +109,8 @@ address books or a note with `type: person`. There are three kinds of colour, an
 - **An automatic colour**: the 12 people that are linked from the most distinct notes dated in the last 90 days (the property `date` of the note,
   else its file's modification time; links in the text, through an alias and in properties all count) each get one of the 12 colours. People
   with an own colour take no place. Shale counts in the background after a change of the vault, at most every 10 minutes, and keeps the choice
-  in `.shale/person-colours.json` (a cache, see [[Data usage and caches]]; it is never written into a note). A person keeps their colour while
+  in `.shale/person-colours.json` (a cache, see [[Data usage and caches]]; it is never written into a note). The cache stays on this computer: the git sync leaves it out, because
+  it holds the names of people, so two computers may choose different automatic colours. A person keeps their colour while
   they stay among the 12, a newcomer takes the lowest free colour, so colours change only when someone enters or leaves the 12. Renaming a
   person's note in Shale keeps the colour; deleting the cache only loses that. A rename outside Shale makes the person a new one.
 - **The colour of a group** comes with the groups of the address books and is not here yet.

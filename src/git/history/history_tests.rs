@@ -181,6 +181,7 @@ fn skipped_names_and_untracked_kinds_are_never_snapshotted() {
         ".shale/undo/ab.json",
         ".shale/state.json",
         ".shale/media-hashes.json",
+        ".shale/person-colours.json",
         "sub/.shale-swap-1-2-3-0000000000000000-Note.md",
         ".shale-case-1-2-3-Plan.md",
     ] {
