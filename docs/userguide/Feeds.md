@@ -155,7 +155,7 @@ your own.
   **Continue writing** opens the box again with everything in it (text, content warning, who may see it, poll,
   pictures and descriptions, the time to send), and **Discard** removes it. Nothing opens by itself, and the
   notice stays until you choose. The post is never sent for you and never more public than it was. If you
-  signed out of the account meanwhile, the notice offers **Copy the text** instead. A post that was being sent
+  signed out of the account meanwhile, the notice offers **Copy the text** instead. For a reply or a quote Shale keeps only a reference to the post, never its text (it may be a private post); after **Continue writing** it loads the post again, and if that fails the box says so, with **Try again**, and you can still send your answer or press **Make this a new post**. A post that was being sent
   when Shale closed is marked: it may be out already, so look at your feed first. The kept post goes when it
   is out or when you press **Cancel**. **Data usage → Saved** shows it as "Unsent post".
 - When it is out, the box closes and the post waits behind the "N new posts" button of your own

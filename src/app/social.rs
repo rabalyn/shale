@@ -179,8 +179,11 @@ impl ShaleApp {
         if !here {
             self.open_feed(FeedRef::new(account, feed), true);
         }
-        if let Some(tab) = self.tabbar.tabs.get(self.tabbar.active).map(|t| t.id) {
-            self.social.continue_kept(ctx, &entry, tab);
+        // only a tab that really shows a feed of the account takes the box; else the post stays, with its notice
+        let shown = self.tabbar.tabs.get(self.tabbar.active).filter(|t| t.view.feed().is_some_and(|f| f.account == entry.account.id)).map(|t| t.id);
+        match shown {
+            Some(tab) => self.social.continue_kept(ctx, &entry, tab),
+            None => self.toast("The post could not be put into a Feeds tab. It is still kept: try again"),
         }
     }
 

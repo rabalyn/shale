@@ -42,6 +42,10 @@ struct Out {
     pick: bool,
     /// "Scheduled posts…" was pressed
     scheduled_list: bool,
+    /// "Try again" of the post that could not be loaded
+    answer_retry: bool,
+    /// "Make this a new post"
+    answer_new: bool,
 }
 
 fn muted(t: impl Into<String>) -> RichText {
@@ -73,9 +77,12 @@ pub fn show(ctx: &egui::Context, tab_rect: Rect, st: &mut SocialState, entry: &S
             }
         });
     }
+    // (a post that is only a reference has no name yet)
     let title = match (&c.reply, &c.quote) {
-        (Some(r), _) => format!("Reply to {}", r.author.name()),
-        (_, Some(q)) => format!("Quote {}", q.author.name()),
+        (Some(r), _) if !r.author.name().is_empty() => format!("Reply to {}", r.author.name()),
+        (Some(_), _) => "Reply".to_string(),
+        (_, Some(q)) if !q.author.name().is_empty() => format!("Quote {}", q.author.name()),
+        (_, Some(_)) => "Quote".to_string(),
         _ => "New post".to_string(),
     };
     let width = (tab_rect.width() - 40.0).clamp(280.0, WIDTH);
@@ -94,6 +101,9 @@ pub fn show(ctx: &egui::Context, tab_rect: Rect, st: &mut SocialState, entry: &S
     pictures_in(ctx, st, &mut c, &info, shown.map(|r| r.response.rect));
     if out.pick {
         st.pick_pictures(ctx, info.max_pictures.saturating_sub(c.pictures.len()).max(1));
+    }
+    if out.answer_new {
+        c.make_new_post();
     }
     if out.scheduled_list {
         st.open_scheduled(ctx, entry, tab.id);
@@ -118,6 +128,9 @@ pub fn show(ctx: &egui::Context, tab_rect: Rect, st: &mut SocialState, entry: &S
     } else {
         st.compose = Some(c);
     }
+    if out.answer_retry {
+        st.retry_answer(ctx, entry);
+    }
     if out.post {
         st.send_compose(ctx, entry);
     }
@@ -127,11 +140,14 @@ fn edit(ui: &mut Ui, c: &mut Compose, entry: &SocialAccountEntry, info: &super::
     let network = entry.account.network;
     let sending = c.stage == Stage::Sending;
     maybe_out_note(ui, c, rects);
-    if let Some(r) = &c.reply {
+    if c.unloaded {
+        answer_note(ui, c, rects, out);
+    }
+    if let Some(r) = c.reply.as_ref().filter(|_| !c.unloaded) {
         ui.add(egui::Label::new(muted(format!("Replying to @{}: {}", r.author.handle, short(&crate::html_markdown::plain_text(&r.text_markdown), 120)))).wrap());
         ui.add_space(4.0);
     }
-    if let Some(q) = &c.quote {
+    if let Some(q) = c.quote.as_ref().filter(|_| !c.unloaded) {
         inset(ui, |ui| {
             ui.label(muted(format!("Quoting {} @{}", q.author.name(), q.author.handle)));
             ui.add(egui::Label::new(RichText::new(short(&crate::html_markdown::plain_text(&q.text_markdown), 160)).size(crate::fonts::px(13.0)).color(theme::palette().text)).wrap());
@@ -197,7 +213,7 @@ fn edit(ui: &mut Ui, c: &mut Compose, entry: &SocialAccountEntry, info: &super::
         ui.horizontal(|ui| {
             let name = p.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
             ui.label(muted(short(&name, 24)));
-            let r = ui.add_enabled(!sending, egui::TextEdit::singleline(&mut p.alt).char_limit(1500).hint_text("Describe the picture (alt text)").desired_width(ui.available_width() - 80.0));
+            let r = ui.add_enabled(!sending, egui::TextEdit::singleline(&mut p.alt).char_limit(super::compose::ALT_CHARS).hint_text("Describe the picture (alt text)").desired_width(ui.available_width() - 80.0));
             rects.push((format!("compose:alt:{i}"), r.rect));
             let r = ui.add_enabled(!sending, egui::Button::new("Remove").small());
             rects.push((format!("compose:remove:{i}"), r.rect));
@@ -248,6 +264,27 @@ fn edit(ui: &mut Ui, c: &mut Compose, entry: &SocialAccountEntry, info: &super::
             out.close |= cancel.clicked();
         });
     });
+}
+
+/// A box kept from an earlier run answers a post that is only a reference: it is being loaded, or could not be loaded (Try again), and the person may turn the box into a new post.
+fn answer_note(ui: &mut Ui, c: &Compose, rects: &mut Vec<(String, Rect)>, out: &mut Out) {
+    let what = if c.quote.is_some() { "quoting" } else { "answering" };
+    if c.answer_loading {
+        let r = ui.add(egui::Label::new(muted(format!("Loading the post you are {what}…"))).wrap());
+        rects.push(("compose:answer-loading".into(), r.rect));
+    } else if let Some(e) = &c.answer_error {
+        let r = ui.add(egui::Label::new(RichText::new(e).color(theme::palette().link_missing)).wrap());
+        rects.push(("compose:answer-error".into(), r.rect));
+    }
+    ui.horizontal(|ui| {
+        let retry = ui.add_enabled(!c.answer_loading, egui::Button::new("Try again").small());
+        rects.push(("compose:answer-retry".into(), retry.rect));
+        out.answer_retry |= retry.clicked();
+        let new = ui.add_enabled(c.stage == Stage::Edit, egui::Button::new("Make this a new post").small()).on_hover_text("Send it without answering a post. Who may see it does not change.");
+        rects.push(("compose:answer-new".into(), new.rect));
+        out.answer_new |= new.clicked();
+    });
+    ui.add_space(4.0);
 }
 
 /// The line of a post that was kept from a send that had begun (SOC-085): it may be out already.
