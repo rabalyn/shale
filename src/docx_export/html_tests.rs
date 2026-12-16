@@ -7,9 +7,9 @@ use std::path::Path;
 use std::sync::atomic::AtomicBool;
 
 /// What the export of a note made.
-struct Made {
+pub(super) struct Made {
     /// the text of each paragraph of `word/document.xml`, a line break as a newline
-    paragraphs: Vec<String>,
+    pub(super) paragraphs: Vec<String>,
     document: String,
     files: Vec<(String, Vec<u8>)>,
     /// the warnings of the job, and those that the export added
@@ -81,7 +81,7 @@ fn put_png(dir: &Path, name: &str, size: u32) {
 }
 
 /// The Word file of the note `text` in a vault with the pictures `a.png`, `b.png` and `c.png` (all different), or None without pandoc.
-fn made(tag: &str, text: &str) -> Option<Made> {
+pub(super) fn made(tag: &str, text: &str) -> Option<Made> {
     let Some(pandoc) = crate::import::docx::locate("") else {
         eprintln!("skipping: pandoc is not installed here");
         return None;

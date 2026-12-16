@@ -24,6 +24,8 @@ mod clean_tests;
 #[cfg(test)]
 mod export_tests;
 #[cfg(test)]
+mod html_sweep_tests;
+#[cfg(test)]
 mod html_tests;
 #[cfg(test)]
 mod schema_check;
