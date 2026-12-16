@@ -250,6 +250,8 @@ fn data_030_a_close_that_nobody_asked_about_hands_over_held_chat_messages_and_a_
     let (mut w, _state, _recovery) = window("chat-closed");
     eframe::App::on_exit(&mut w.app);
     assert_eq!(w.app.chat.quit, crate::chat::composer::hold::Quit::No, "nothing was held: nothing was handed over");
+    // (a window of its own: the first keeps the hold of the vault's files, as a program that ends does)
+    let (mut w, _state, _recovery) = window("chat-error-end");
     hold_a_message(&mut w);
     // an error ended the window, or the system ended the session on macOS: no question was asked
     eframe::App::on_exit(&mut w.app);

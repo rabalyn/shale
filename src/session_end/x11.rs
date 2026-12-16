@@ -140,14 +140,14 @@ fn x11_display(handle: &impl winit::raw_window_handle::HasDisplayHandle) -> Opti
 
 /// The two functions of the libX11 that the window toolkit has loaded, when it has them.
 fn lookup() -> (Option<SetExitHandler>, Option<ConnectionNumber>) {
-    // SAFETY: the names are NUL-terminated; the library is never closed, so the functions stay valid; the types are those of Xlib.h
+    // SAFETY: the names are C strings; the library is never closed, so the functions stay valid; the types are those of Xlib.h
     unsafe {
-        let lib = libc::dlopen(b"libX11.so.6\0".as_ptr().cast(), libc::RTLD_NOW);
+        let lib = libc::dlopen(c"libX11.so.6".as_ptr(), libc::RTLD_NOW);
         if lib.is_null() {
             return (None, None);
         }
-        let set = libc::dlsym(lib, b"XSetIOErrorExitHandler\0".as_ptr().cast());
-        let number = libc::dlsym(lib, b"XConnectionNumber\0".as_ptr().cast());
+        let set = libc::dlsym(lib, c"XSetIOErrorExitHandler".as_ptr());
+        let number = libc::dlsym(lib, c"XConnectionNumber".as_ptr());
         ((!set.is_null()).then(|| std::mem::transmute::<*mut c_void, SetExitHandler>(set)), (!number.is_null()).then(|| std::mem::transmute::<*mut c_void, ConnectionNumber>(number)))
     }
 }
