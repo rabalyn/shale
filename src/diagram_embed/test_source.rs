@@ -1,4 +1,4 @@
-//! A made-up [`PageSource`] for the tests of the embeds and the exports: files that end in `.fake` are claimed, a page has as many items as the file has bytes, and what it was asked is counted.
+//! A made-up [`PageSource`] for the tests of the embeds and the exports: files that end in `.fake` or `.x.svg` are claimed, a page has as many items as the file has bytes, and what it was asked is counted.
 #![cfg(test)]
 
 use super::source::{Ask, Claim, Fetched, PageSel, PageSource, Usable};
@@ -69,7 +69,8 @@ pub fn page_of(id: &str, name: &str, n: usize) -> DisplayPage {
 impl PageSource for FakeSource {
     fn claim(&self, rel: &Path) -> Claim {
         self.claims.fetch_add(1, Ordering::SeqCst);
-        if !rel.to_string_lossy().to_ascii_lowercase().ends_with(".fake") {
+        let name = rel.to_string_lossy().to_ascii_lowercase();
+        if !(name.ends_with(".fake") || name.ends_with(".x.svg")) {
             return Claim::Unclaimed;
         }
         match *self.mode.lock().unwrap() {

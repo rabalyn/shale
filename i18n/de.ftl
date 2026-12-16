@@ -815,3 +815,5 @@ diagram-embed-no-page = Es gibt keine Seite namens { $name }.
 diagram-embed-read = Die Datei konnte nicht gelesen werden: { $why }
 diagram-embed-cancelled = Abgebrochen.
 diagram-embed-open-button = Öffnen
+diagram-export-failed = Das Diagramm { $name } ist nicht im Export: { $why }
+diagram-export-too-big = sein Bild wäre zu groß.

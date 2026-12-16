@@ -1404,23 +1404,12 @@ impl<'a> Writer<'a> {
                     if crate::media::is_image(&t) || crate::pdf::view::is_pdf(&t) {
                         self.warn_pointer(rel, &abs);
                     }
-                    if kind == FileKind::Drawing {
-                        if let Ok(scene) = Scene::read_file(&abs) {
-                            if let Some(b) = scene.bounds() {
-                                let b = b.expand(20.0);
-                                let size = self.page_size(crate::embed_size::drawing(Vec2::new(b.width(), b.height()), ref_w));
-                                self.need(size.y + 6.0 + self.caption_room(caption.as_deref()) + self.float_room());
-                                self.begin_float();
-                                let (x, y) = (x0, self.y);
-                                let pics = add_pictures(&mut self.doc, &crate::drawing::pictures::images(&scene, vault, &t));
-                                draw_scene(self.p(), &scene, [x, y, size.x, size.y], false, None, &pics);
-                                self.y += size.y;
-                                self.picture_end(caption.as_deref());
-                            }
-                        }
+                    // a drawing, or a diagram of an add-on's format, on its own line: drawn here (EXT-393)
+                    if self.drawn_embed(vault, (&t, &abs, kind), (&line_links[0], ref_w), caption.as_deref()) {
                         i += 1;
                         continue;
-                    } else if crate::media::is_image(&t) {
+                    }
+                    if crate::media::is_image(&t) {
                         if let Some(img) = crate::limits::open_image(&abs) {
                             let img = img.to_rgba8();
                             let size = self.page_size(crate::embed_size::picture_asked(natural_size(img.width(), img.height()), asked, ask.height, ref_w));
@@ -1970,6 +1959,46 @@ impl<'a> Writer<'a> {
     /// What an embed that is `editor_size` big in the editor is in the PDF (PDF-005).
     fn page_size(&self, editor_size: Vec2) -> Vec2 {
         crate::embed_size::to_page(editor_size, self.opts.column(), self.cw(), (self.h - self.top - self.bottom) * 0.8)
+    }
+
+    /// An embed alone on its line that is a drawing or a diagram of an add-on's format (EXT-393): a drawing is drawn as vector paths (a file that cannot be read leaves its line as it is), a
+    /// diagram is its page as a picture (the SVG of the display list with `Look::paper`, drawn by the rasterizer of the exports) at the size the editor gives it. A diagram that fails puts a sentence into
+    /// the report and leaves the line as the file would be without the add-on. True when the line is done.
+    fn drawn_embed(&mut self, vault: &Vault, (t, abs, kind): (&Path, &Path, FileKind), (link, ref_w): (&markdown::LinkSpan, f32), caption: Option<&str>) -> bool {
+        if kind == FileKind::Drawing {
+            let Ok(scene) = Scene::read_file(abs) else { return true };
+            let Some(b) = scene.bounds() else { return true };
+            let b = b.expand(20.0);
+            let size = self.page_size(crate::embed_size::drawing(Vec2::new(b.width(), b.height()), ref_w));
+            self.need(size.y + 6.0 + self.caption_room(caption) + self.float_room());
+            self.begin_float();
+            let (x, y) = (self.left, self.y);
+            let pics = add_pictures(&mut self.doc, &crate::drawing::pictures::images(&scene, vault, t));
+            draw_scene(self.p(), &scene, [x, y, size.x, size.y], false, None, &pics);
+            self.y += size.y;
+            self.picture_end(caption);
+            return true;
+        }
+        let ask = link.embed_ask();
+        let made = match crate::diagram_embed::for_export(t, abs, link.heading.as_deref(), false, &|| self.stopped()) {
+            crate::diagram_embed::Exported::Unclaimed => return false,
+            crate::diagram_embed::Exported::Failed(why) => Err(why),
+            crate::diagram_embed::Exported::Picture(p) => p.pixels(2.0).map(|img| (p.size_in(ask.width, ask.height, ref_w), img)),
+        };
+        match made {
+            Ok((natural, img)) => {
+                let size = self.page_size(natural);
+                self.image(&img, size, caption);
+                true
+            }
+            Err(why) => {
+                let warning = format!("{}: {why}", crate::vault::rel_to_string(t));
+                if !self.warnings.contains(&warning) {
+                    self.warnings.push(warning);
+                }
+                false
+            }
+        }
     }
 
     /// A picture `size` big (PDF points) at the left margin, with its caption below it (PDF-004).

@@ -9,6 +9,7 @@
 mod cache;
 mod embed;
 mod embedded;
+mod export;
 mod service;
 mod source;
 
@@ -17,8 +18,9 @@ mod service_tests;
 #[cfg(test)]
 pub(crate) mod test_source;
 
-pub use embed::{face, paint, Face, Place};
+pub use embed::{face, fitted, paint, Face, Place};
 pub use embedded::Embedded;
+pub use export::{for_export, Exported, Picture};
 pub use service::service;
 #[cfg(test)]
 pub use service::{use_service, Service};

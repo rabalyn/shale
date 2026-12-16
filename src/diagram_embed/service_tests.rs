@@ -6,6 +6,7 @@ use super::embedded::Embedded;
 use super::service::{Limits, Seen, Service, Want};
 use super::source::{Fetched, PageSel};
 use super::test_source::{page_of, FakeSource, Mode};
+use super::{face, for_export, paint, use_service, Exported, Face, Place};
 use crate::ui_test_support::poll_until;
 use crate::vault::FileStamp;
 use eframe::egui::{self, Context, RawInput};
@@ -298,4 +299,83 @@ fn ext_394_looking_reading_and_exporting_leave_the_file_byte_for_byte_and_stamp_
     r.service.cancel_all();
     assert_eq!((std::fs::read(&path).unwrap(), FileStamp::of(&path)), before);
     assert_eq!(std::fs::read_dir(&*r.dir).unwrap().count(), 1, "no file was made");
+}
+
+fn place<'a>(rel: &'a Path, abs: &'a Path, heading: Option<&'a str>, width: Option<f32>) -> Place<'a> {
+    Place { rel, abs, stamp: at(1), heading, width, height: None, max_w: 600.0, visible: true }
+}
+
+// spec: EXT-388
+#[test]
+fn ext_388_an_embed_is_fitted_to_the_width_the_link_can_ask_for_a_size_and_the_page_is_painted() {
+    let r = rig("embed-face");
+    let abs = r.file("a.fake", b"abc");
+    let _own = use_service(r.service.clone());
+    let mut got = None;
+    poll_until("the page", || match face(&r.ctx, &place(Path::new("a.fake"), &abs, None, None)) {
+        Some(Face::Page(held, size)) => {
+            got = Some((held, size));
+            true
+        }
+        _ => false,
+    });
+    let (held, size) = got.unwrap();
+    assert!(size.x <= 600.0 && size.x > 0.0 && size.y > 0.0, "{size:?}");
+    let natural = held.index.framed_size();
+    assert!((size.x / size.y - natural.x / natural.y).abs() < 0.01, "the aspect of the page is kept");
+    let Some(Face::Page(_, asked)) = face(&r.ctx, &place(Path::new("a.fake"), &abs, None, Some(120.0))) else { panic!("a page") };
+    assert_eq!(asked.x, 120.0, "|120");
+    let out = r.ctx.run_ui(RawInput::default(), |ui| {
+        let rect = egui::Rect::from_min_size(egui::Pos2::new(10.0, 10.0), size);
+        paint(ui.painter(), ui.ctx(), rect, &held);
+    });
+    assert!(!out.shapes.is_empty(), "the page is painted from its display list");
+}
+
+// spec: EXT-388
+#[test]
+fn ext_388_a_file_no_add_on_claims_is_not_an_embed_and_a_failed_or_missing_page_is_a_sentence() {
+    let r = rig("embed-face-notice");
+    let abs = r.file("a.fake", b"abc");
+    let _own = use_service(r.service.clone());
+    assert!(face(&r.ctx, &place(Path::new("a.svg"), &abs, None, None)).is_none(), "a.svg is the picture it is");
+    r.source.set(Mode::Absent);
+    assert!(face(&r.ctx, &place(Path::new("a.x.svg"), &abs, None, None)).is_none(), "without the add-on a.x.svg is the picture it is");
+    r.source.set(Mode::Off);
+    assert!(matches!(face(&r.ctx, &place(Path::new("a.fake"), &abs, None, None)), Some(Face::Unavailable(ref why)) if why.contains("switched off")));
+    r.source.set(Mode::Usable);
+    let rel = Path::new("a.x.svg");
+    let mut said = None;
+    poll_until("the unknown page", || match face(&r.ctx, &place(rel, &abs, Some("Nope"), None)) {
+        Some(Face::Notice(why)) => {
+            said = Some(why);
+            true
+        }
+        _ => false,
+    });
+    assert_eq!(said.unwrap(), "There is no page named Nope.", "also a.x.svg goes this way when the add-on is there");
+}
+
+// spec: EXT-393
+#[test]
+fn ext_393_an_export_gets_the_page_as_a_picture_with_a_stable_name_and_a_sentence_when_it_failed() {
+    let r = rig("export-picture");
+    let abs = r.file("a.fake", b"abcd");
+    let _own = use_service(r.service.clone());
+    let never = || false;
+    let Exported::Picture(first) = for_export(Path::new("a.fake"), &abs, None, false, &never) else { panic!("a picture") };
+    assert!(first.svg.starts_with("<?xml") && first.name.starts_with("diagram-") && first.name.len() == "diagram-".len() + 16, "{}", first.name);
+    let Exported::Picture(again) = for_export(Path::new("a.fake"), &abs, None, false, &never) else { panic!("a picture") };
+    assert_eq!((again.svg.as_str(), again.name.as_str()), (first.svg.as_str(), first.name.as_str()), "the same page is the same picture and name");
+    assert_eq!(r.source.fetched(), 1, "and the second was in the cache");
+    let Exported::Picture(second) = for_export(Path::new("a.fake"), &abs, Some("Second"), false, &never) else { panic!("a picture") };
+    assert_ne!(second.name, first.name);
+    assert!(first.pixels(1.0).is_ok());
+    let Exported::Failed(why) = for_export(Path::new("a.fake"), &abs, Some("Nope"), false, &never) else { panic!("a sentence") };
+    assert_eq!(why, "The diagram a.fake is not in the export: There is no page named Nope.");
+    r.source.set(Mode::Off);
+    assert!(matches!(for_export(Path::new("a.fake"), &abs, None, false, &never), Exported::Unclaimed), "an add-on that is off: the export does what it does for an unknown file");
+    r.source.set(Mode::Absent);
+    assert!(matches!(for_export(Path::new("a.x.svg"), &abs, None, false, &never), Exported::Unclaimed));
+    assert_eq!(std::fs::read(&abs).unwrap(), b"abcd");
 }

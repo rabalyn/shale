@@ -60,10 +60,16 @@ pub fn face(ctx: &Context, place: &Place) -> Option<Face> {
 
 /// The size of the page in its place: fitted to the width with the height limit a drawing has, or the size the link asks for.
 fn size_of(held: &Embedded, place: &Place) -> Vec2 {
-    let natural = held.index.framed_size().max(Vec2::splat(40.0));
-    match (place.width, place.height) {
-        (None, None) => crate::embed_size::drawing(natural, place.max_w),
-        (width, height) => crate::embed_size::picture_asked(natural, width, height, place.max_w),
+    fitted(held.index.framed_size(), (place.width, place.height), place.max_w)
+}
+
+/// The size a picture of the size `natural` takes in a place `max_w` wide: fitted to the width with the height limit a drawing has, or, when the link asks for a width (and a height), that size, as
+/// every picture of a note. The editor, the reading view and the exports all size a diagram with it.
+pub fn fitted(natural: Vec2, (width, height): (Option<f32>, Option<f32>), max_w: f32) -> Vec2 {
+    let natural = natural.max(Vec2::splat(40.0));
+    match (width, height) {
+        (None, None) => crate::embed_size::drawing(natural, max_w),
+        (width, height) => crate::embed_size::picture_asked(natural, width, height, max_w),
     }
 }
 
