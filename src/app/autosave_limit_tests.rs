@@ -336,7 +336,10 @@ fn data_003_a_conflict_on_disk_does_not_replace_a_drawing_before_its_gesture_end
     let mut other = crate::drawing::Scene::parse(crate::drawing::SAMPLE_SCENE).unwrap();
     other.elements.truncate(1);
     crate::fsutil::write_atomic(&w.dir.join(&k.rel), other.to_json().as_bytes()).unwrap();
-    go_to(start + limit * 2);
+    // the shape still changes shortly before the limit: at the limit only the limit is over, not the rest
+    go_to(start + limit * 9 / 10);
+    (k.edit)(&mut w.app, &k.rel);
+    go_to(start + limit * 11 / 10);
     w.app.autosave();
     let d = &w.app.drawings[&k.rel];
     assert!(d.dirty && d.gesture_running(), "the drawing under the pointer is still the one being drawn");
