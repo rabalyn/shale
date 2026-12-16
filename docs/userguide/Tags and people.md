@@ -92,6 +92,9 @@ shows a **Groups** line with a link to each group the person is in.
   again. A change is a real one only when the note differs in more than `created`, `modified`, `updated` and `synced` (and the `synced` of
   an identity), so saving without an edit changes no note. A note that is open gets the change as one undo step (Ctrl+Z takes it back);
   the other notes are updated in the background.
+- **Leaving while it updates**: switching to another vault, closing a vault and going back to the start screen wait for the notes that are
+  still being updated, as they wait for a sync. If Shale closes before it could update a note, it writes the notes and what to do into the
+  recovery folder (`group-updates.txt`); the next start tells you about it, and the markers are not added later by themselves.
 
 ![[people-import.webp]]
 
