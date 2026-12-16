@@ -236,6 +236,15 @@ fn edit_205_an_embedded_html_file_shows_its_highlighted_source_and_an_open_butto
 /// The Ctrl key as the tests of the editor send it.
 const CTRL: egui::Modifiers = egui::Modifiers { alt: false, ctrl: true, shift: false, mac_cmd: false, command: true };
 
+/// The key that goes to the end of the text: Ctrl+End, on a Mac Cmd+Down (Ctrl+End moves nothing in a text box there, #1326).
+fn text_end() -> egui::Event {
+    if cfg!(target_os = "macos") {
+        key(egui::Key::ArrowDown, egui::Modifiers::MAC_CMD | egui::Modifiers::COMMAND)
+    } else {
+        key(egui::Key::End, CTRL)
+    }
+}
+
 fn key(key: egui::Key, modifiers: egui::Modifiers) -> egui::Event {
     egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers }
 }
@@ -303,7 +312,7 @@ fn edit_315_typing_and_the_save_key_write_the_file_and_undo_takes_the_typing_bac
     w.shows("hello");
     let at = w.hl.text.iter().find(|(t, p)| in_main(p) && t.contains("hello")).unwrap().1 + egui::vec2(4.0, 6.0);
     w.hl.click(&mut w.app, at, PointerButton::Primary);
-    w.hl.frame(&mut w.app, vec![key(egui::Key::End, CTRL), egui::Event::Text("X".into()), key(egui::Key::Tab, egui::Modifiers::NONE), egui::Event::Text("Y".into())]);
+    w.hl.frame(&mut w.app, vec![text_end(), egui::Event::Text("X".into()), key(egui::Key::Tab, egui::Modifiers::NONE), egui::Event::Text("Y".into())]);
     w.hl.frames(&mut w.app, 2);
     assert_eq!(w.doc("plain.txt").text, "hello\nX\tY", "a tab is typed as a tab");
     assert!(w.painted("Edited"), "{:?}", w.hl.text);
@@ -609,7 +618,7 @@ fn edit_315_a_frame_without_an_edit_lays_nothing_out_and_a_key_lays_out_a_few_ti
     w.hl.click(&mut w.app, at, PointerButton::Primary);
     w.hl.frames(&mut w.app, 5);
     let before = layouts();
-    w.hl.frame(&mut w.app, vec![key(egui::Key::End, CTRL), egui::Event::Text("x".into())]);
+    w.hl.frame(&mut w.app, vec![text_end(), egui::Event::Text("x".into())]);
     w.hl.frames(&mut w.app, 10);
     let after = layouts();
     assert!((1..=6).contains(&(after - before)), "a key lays out a few times, not once a frame: {}", after - before);
@@ -625,7 +634,7 @@ fn edit_315_an_idle_dirty_text_tab_asks_for_no_frames() {
     let mut w = W::new("idle-dirty", "# Host\n");
     w.open_text("script.rs");
     w.shows("fn f1()");
-    w.hl.frame(&mut w.app, vec![key(egui::Key::End, CTRL), egui::Event::Text("x".into())]);
+    w.hl.frame(&mut w.app, vec![text_end(), egui::Event::Text("x".into())]);
     w.hl.frames(&mut w.app, 3);
     assert!(w.doc("script.rs").dirty, "the key was typed into the box and the file is not saved yet");
     // the window runs only at the frames it asks for. Who asks is counted: the blink of the cursor (as in a note, for ten seconds after the last
@@ -645,7 +654,7 @@ fn edit_315_a_key_at_the_end_of_a_long_file_scrolls_without_an_animation_that_re
     w.shows("fn f1()");
     let at = w.hl.text.iter().find(|(t, p)| in_main(p) && t.contains("fn f1()")).unwrap().1 + egui::vec2(4.0, 6.0);
     w.hl.click(&mut w.app, at, PointerButton::Primary);
-    w.hl.frame(&mut w.app, vec![key(egui::Key::End, CTRL)]);
+    w.hl.frame(&mut w.app, vec![text_end()]);
     // the view comes to the end of the file, and the frames that takes are over
     w.hl.run_asked(&mut w.app, std::time::Duration::from_secs(3), |_| {});
     // a new line at the end: the cursor is below the view, the box asks to scroll it into view; the scroll must be one step, not an animation
@@ -672,7 +681,7 @@ fn edit_315_one_key_in_a_long_file_makes_two_layouts_and_asks_for_the_colours_on
     w.shows("fn f1()");
     let at = w.hl.text.iter().find(|(t, p)| in_main(p) && t.contains("fn f1()")).unwrap().1 + egui::vec2(4.0, 6.0);
     w.hl.click(&mut w.app, at, PointerButton::Primary);
-    w.hl.frame(&mut w.app, vec![key(egui::Key::End, CTRL)]);
+    w.hl.frame(&mut w.app, vec![text_end()]);
     w.hl.run_asked(&mut w.app, std::time::Duration::from_secs(2), |_| {});
     let (layouts_before, asks_before) = (layouts(), asks());
     w.hl.frame(&mut w.app, vec![egui::Event::Text("x".into())]);
@@ -744,7 +753,7 @@ fn vault_037_the_undo_of_a_text_file_does_not_cross_into_the_same_path_of_anothe
     w.shows("hello");
     let at = w.hl.text.iter().find(|(t, p)| in_main(p) && t.contains("hello")).unwrap().1 + egui::vec2(4.0, 6.0);
     w.hl.click(&mut w.app, at, PointerButton::Primary);
-    w.hl.frame(&mut w.app, vec![key(egui::Key::End, CTRL), egui::Event::Text("X".into())]);
+    w.hl.frame(&mut w.app, vec![text_end(), egui::Event::Text("X".into())]);
     w.hl.frames(&mut w.app, 2);
     w.hl.frame(&mut w.app, vec![key(egui::Key::S, CTRL)]);
     w.hl.frames(&mut w.app, 2);
