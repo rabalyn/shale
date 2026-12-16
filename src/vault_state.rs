@@ -1672,7 +1672,7 @@ fn rescue_file(dir: &Path, root: &Path) -> PathBuf {
 /// The three-way merge of one value (CFG-094): `base` is what was loaded, `ours` what is in memory and `theirs` what the file holds now. A value changed on one
 /// side only is that side's; objects changed on both sides are merged key by key (so two add-ons, or two keys of one table, never clash); arrays and scalars are whole
 /// values, and one changed on both sides to different values takes ours and is named in `clash` (its path, dots between the keys).
-fn merge_value(path: &str, base: Option<&Value>, ours: Option<&Value>, theirs: Option<&Value>, clash: &mut Vec<String>) -> Option<Value> {
+pub(crate) fn merge_value(path: &str, base: Option<&Value>, ours: Option<&Value>, theirs: Option<&Value>, clash: &mut Vec<String>) -> Option<Value> {
     if ours == base {
         return theirs.cloned();
     }

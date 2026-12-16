@@ -705,6 +705,39 @@ pub struct Config {
     /// The file came from a newer Shale or could not be read: never overwrite it (CFG-007).
     #[serde(skip)]
     pub read_only: bool,
+    /// The bytes of the settings file as these settings were loaded from it or last written to it (CFG-095, #1534): what a save compares the file with, and the base of
+    /// the three-way merge when another program changed it. Never written to the file.
+    #[serde(skip)]
+    pub base: SettingsBase,
+}
+
+/// The bytes of the settings file that a [`Config`] stands on (`None`: there was no file). Not in the text of the file, not in a comparison, and not in the `Debug` output, which may
+/// not show a password the file holds.
+#[derive(Clone, Default)]
+pub struct SettingsBase(Option<Vec<u8>>);
+
+impl std::fmt::Debug for SettingsBase {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match &self.0 {
+            Some(b) => write!(f, "SettingsBase({} bytes)", b.len()),
+            None => f.write_str("SettingsBase(no file)"),
+        }
+    }
+}
+
+/// What a save of the settings did (CFG-095). The window follows it: tells the names, the copies and the file that does not parse, and uses what was taken in.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct SaveOutcome {
+    /// The file was replaced.
+    pub written: bool,
+    /// The file had been changed by another program, and its changes were taken into the settings in memory.
+    pub took_in: bool,
+    /// The settings that were changed here and in the file to different values: the file's value is used (named so the person is told).
+    pub file_won: Vec<String>,
+    /// The file does not parse: it was not taken in and not written, and the settings are read-only until it is valid (CFG-014). The words of the problem.
+    pub broken: Option<String>,
+    /// Versions of the file that another program saved at the moment of the replace, and that are kept beside it (`config.toml.conflict-<date>`): where they are.
+    pub kept: Vec<PathBuf>,
 }
 
 impl Default for Config {
@@ -811,6 +844,7 @@ impl Default for Config {
             legacy: Default::default(),
             other: serde_json::Map::new(),
             read_only: false,
+            base: SettingsBase::default(),
         }
     }
 }
@@ -913,6 +947,28 @@ fn legacy_json_path(current: &Path) -> PathBuf {
     current.with_file_name("config.json")
 }
 
+/// The secret that `from` holds for the social account `like` (by server and handle), when it holds one.
+fn social_secret_of(from: &Config, like: &crate::social::SocialAccountEntry) -> Option<crate::secret::Secret> {
+    from.social_accounts.iter().find(|x| x.account.server == like.account.server && x.account.handle == like.account.handle && !x.secret.is_empty()).map(|x| x.secret.clone())
+}
+
+/// Does the file `disk` already hold what `text` says (CFG-095)? The same bytes, or a file of the current version with the same settings: then it stays as it is, comments and
+/// all. A file of an older version is written anew (it moves to the current format).
+fn same_file(disk: &[u8], text: &[u8]) -> bool {
+    let meaning = |b: &[u8]| crate::vault_state::parse_with::<Config>(b, text::decode).ok().and_then(|(c, _)| serde_json::to_value(&c).ok());
+    let current = text::decode(disk).ok().and_then(|m| m.get("version").and_then(serde_json::Value::as_u64)) == Some(<Config as Versioned>::CURRENT);
+    disk == text || (current && meaning(disk).is_some() && meaning(disk) == meaning(text))
+}
+
+/// Move the version `found` that a checked replace left under a hidden name to `config.toml.conflict-<date>` beside the file (never over one); where it is now.
+fn keep_aside(file: &Path, found: &Path) -> PathBuf {
+    let to = crate::vault_state::aside_name(file, "conflict");
+    match crate::fsutil::rename_noreplace(found, &to) {
+        Ok(()) => to,
+        Err(_) => found.to_path_buf(),
+    }
+}
+
 impl Config {
     /// The layout of the key labels of the keymap view: the setting, else `default`, the one the app read at startup (KEY-066).
     pub fn keyboard_layout(&self, default: crate::keymap_view::Layout) -> crate::keymap_view::Layout {
@@ -973,6 +1029,8 @@ impl Config {
         let l = crate::vault_state::load_with::<Config>(path, text::decode);
         let mut c = l.value;
         c.read_only = !l.writable;
+        // the bytes this was read from, not a second read: a change between the load and the first look of the window is then seen as one (CFG-095)
+        c.base = SettingsBase(l.bytes);
         (c, l.problem)
     }
 
@@ -999,22 +1057,141 @@ impl Config {
         self.legacy = l;
     }
 
-    /// Write the settings. A failure is returned for the caller to show (DATA-009). A file that
-    /// already holds this text is not touched.
-    pub fn save(&self) -> Result<(), String> {
+    /// Write the settings. A failure is returned for the caller to show (DATA-009). A file that already holds this text, or that holds the same settings (comments
+    /// and all), is not touched.
+    ///
+    /// **A change of another program is never overwritten** (CFG-095, #1534): the file is read first, and when it is not what these settings were loaded from or last
+    /// written as, it is taken in ([`take_in`](Self::take_in)) before anything is written. The write is a checked replace that expects exactly the bytes that were read; when
+    /// another program saved in between, the whole save is made again from that read, at most `NOTE_TRIES` times, then it is an error that says nothing was written (the change
+    /// stays in memory). A file that does not parse is neither taken in nor written (`broken` of the outcome), and one that cannot be read is an error.
+    pub fn save(&mut self) -> Result<SaveOutcome, String> {
         if self.read_only {
-            return Ok(());
+            return Ok(SaveOutcome::default());
         }
-        let Some(p) = config_path() else { return Ok(()) };
+        let Some(p) = config_path() else { return Ok(SaveOutcome::default()) };
         self.save_to(&p)
     }
 
-    fn save_to(&self, p: &Path) -> Result<(), String> {
-        let s = self.file_text();
-        if crate::fsutil::read(p).is_ok_and(|old| old == s.as_bytes()) {
-            return Ok(());
+    fn save_to(&mut self, p: &Path) -> Result<SaveOutcome, String> {
+        let mut out = SaveOutcome::default();
+        for _ in 0..crate::vault::NOTE_TRIES {
+            let disk = match crate::fsutil::read(p) {
+                Ok(b) => Some(b),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+                Err(e) => return Err(format!("could not save the settings, the file cannot be read: {e}")),
+            };
+            match disk.as_ref().filter(|b| self.base.0.as_ref() != Some(*b)) {
+                Some(bytes) => match self.take_in(bytes) {
+                    Ok(won) => {
+                        out.took_in = true;
+                        won.into_iter().for_each(|n| if !out.file_won.contains(&n) { out.file_won.push(n) });
+                    }
+                    Err(why) => {
+                        // never written over, and never taken in, until it is valid again (CFG-014)
+                        self.read_only = true;
+                        out.broken = Some(why);
+                        return Ok(out);
+                    }
+                },
+                // a file that was deleted is made anew
+                None if disk.is_none() => self.base.0 = None,
+                None => {}
+            }
+            if self.read_only {
+                // the file is of a newer Shale
+                return Ok(out);
+            }
+            let text = self.file_text();
+            if let Some(d) = disk.as_deref().filter(|d| same_file(d, text.as_bytes())) {
+                self.base.0 = Some(d.to_vec());
+                return Ok(out);
+            }
+            if self.replace_file(p, disk.as_deref(), &text, &mut out)? {
+                return Ok(out);
+            }
         }
-        write_private(p, s.as_bytes()).map_err(|e| format!("could not save the settings: {e}"))
+        Err("The settings file was changed by another program again and again; nothing was written. This change stays in memory and is saved at the next save.".into())
+    }
+
+    /// One checked replace of the settings file by `text`, which expects `disk` (what was read). `Ok(false)`: another program saved in between, nothing of ours was written and the
+    /// caller reads again. A version that came out of the replace as a third one, or that could not be put back, is kept as `config.toml.conflict-<date>` (never over a file) and
+    /// is in `out.kept`; its values are only in that file, which the message says (the next save does not take them in: they are not the file).
+    fn replace_file(&mut self, p: &Path, disk: Option<&[u8]>, text: &str, out: &mut SaveOutcome) -> Result<bool, String> {
+        let fail = |e: std::io::Error| format!("could not save the settings: {e}");
+        if let Some(dir) = p.parent() {
+            crate::fsutil::ensure_private_dir(dir).map_err(fail)?;
+        }
+        match crate::fsutil::replace_if_unchanged_private(p, disk, text.as_bytes()).map_err(fail)? {
+            crate::fsutil::Replaced::Done => {}
+            crate::fsutil::Replaced::Changed { kept } => {
+                out.kept.extend(kept.map(|k| keep_aside(p, &k)));
+                return Ok(false);
+            }
+            // ours is at the path, theirs could not be put back
+            crate::fsutil::Replaced::Swapped { theirs } => out.kept.push(keep_aside(p, &theirs)),
+        }
+        self.base.0 = Some(text.as_bytes().to_vec());
+        out.written = true;
+        Ok(true)
+    }
+
+    /// The bytes of the settings file that these settings stand on (None: there was no file).
+    pub fn base_bytes(&self) -> Option<&[u8]> {
+        self.base.0.as_deref()
+    }
+
+    /// These settings now are what the file holds as `bytes` (the window wrote the text of the settings tab).
+    pub fn set_base(&mut self, bytes: Vec<u8>) {
+        self.base.0 = Some(bytes);
+    }
+
+    /// The settings as JSON for the three-way merge: without the passwords of the calendars and the secrets of the social accounts, which the keyring holds and the file does not
+    /// (a password that only memory has is no change on both sides).
+    fn merge_view(&self) -> serde_json::Value {
+        use crate::secrets::PasswordAccount;
+        let mut c = self.clone();
+        c.calendars.iter_mut().for_each(|cal| {
+            if let Some((_, _, password)) = cal.login() {
+                password.clear();
+            }
+        });
+        c.social_accounts.iter_mut().for_each(|e| e.secret.clear());
+        serde_json::to_value(&c).unwrap_or(serde_json::Value::Null)
+    }
+
+    /// Take the settings file, which another program changed and which holds `bytes`, into these settings (CFG-095, #1534): a three-way merge of what these settings were loaded
+    /// from (`base`, the defaults when there was no file), what is in memory and the file. A value changed on one side only is that side's; **one changed on both sides to different
+    /// values is the file's**, and its name is returned so the person is told (a table is merged key by key, a list or a scalar is one value). A file that does not parse is an error and
+    /// nothing changes. A file of a newer Shale is taken in as far as it is understood and the settings are then read-only. The base is then the file's bytes. The calendar
+    /// passwords and social secrets are not merged (the keyring holds them): each account gets the file's when the file has one, else the one of memory; `for_file` is not called here.
+    pub fn take_in(&mut self, bytes: &[u8]) -> Result<Vec<String>, String> {
+        let (theirs, newer) = crate::vault_state::parse_with::<Config>(bytes, text::decode)?;
+        let base = self.base.0.as_deref().and_then(|b| crate::vault_state::parse_with::<Config>(b, text::decode).ok()).map(|(c, _)| c).unwrap_or_default();
+        let (b, ours, t) = (base.merge_view(), self.merge_view(), theirs.merge_view());
+        let mut clash = Vec::new();
+        // the sides are swapped: `merge_value` takes its first side where both changed, and that is the file's
+        let merged = crate::vault_state::merge_value("", Some(&b), Some(&t), Some(&ours), &mut clash).ok_or("The settings could not be merged with the file.")?;
+        let mut result: Config = serde_json::from_value(merged).map_err(|e| format!("The settings could not be merged with the file: {e}"))?;
+        result.read_only = newer;
+        result.base = SettingsBase(Some(bytes.to_vec()));
+        // the file's passwords first (a password in the file is from the file), then the keyring's, then a password that only memory holds
+        let (file_pw, memory_pw) = (crate::secrets::passwords_of(&theirs.calendars), crate::secrets::passwords_of(&self.calendars));
+        crate::secrets::put_passwords(&mut result.calendars, &file_pw, &Default::default());
+        let file_secrets: Vec<_> = result.social_accounts.iter().map(|e| social_secret_of(&theirs, e)).collect();
+        for (e, s) in result.social_accounts.iter_mut().zip(file_secrets) {
+            if let Some(s) = s {
+                e.secret = s;
+            }
+        }
+        result.load_secrets();
+        crate::secrets::put_passwords(&mut result.calendars, &memory_pw, &file_pw);
+        for e in result.social_accounts.iter_mut().filter(|e| e.secret.is_empty()) {
+            if let Some(s) = social_secret_of(self, e) {
+                e.secret = s;
+            }
+        }
+        *self = result;
+        Ok(clash)
     }
 
     pub fn remember_vault(&mut self, path: PathBuf) {
@@ -1091,7 +1268,7 @@ mod tests {
     fn cfg_034_a_settings_file_of_version_1_loads_and_is_written_with_fonts() {
         let t = TestConfig::new("fonts-migrate");
         write_private(&t.file(), b"version = 1\nfont_size = 19.0\nvim_mode = true\n").unwrap();
-        let (c, problem) = Config::load();
+        let (mut c, problem) = Config::load();
         assert_eq!(problem, None);
         assert!(c.vim_mode && !c.fonts.same_everywhere && c.fonts.editor_raw.size == 19.0);
         c.save().unwrap();
@@ -1673,7 +1850,7 @@ mod tests {
         let t = TestConfig::new("unwritable");
         // a folder where the file should be: the replacing rename cannot succeed
         std::fs::create_dir_all(t.file().join("in-the-way")).unwrap();
-        let c = Config { toolbar_size: 17, ..Config::default() };
+        let mut c = Config { toolbar_size: 17, ..Config::default() };
         let e = c.save().unwrap_err();
         assert!(e.starts_with("could not save the settings"), "{e}");
         assert!(t.file().is_dir(), "what was there is left alone");
@@ -1703,7 +1880,7 @@ mod tests {
         std::fs::create_dir_all(&b).unwrap();
         let old = format!("version = 2\nvault = {:?}\nrecent = [{:?}, {:?}]\ntoolbar_size = 19\n", a.to_string_lossy(), a.to_string_lossy(), b.to_string_lossy());
         std::fs::write(t.file(), old).unwrap();
-        let (c, problem) = Config::load();
+        let (mut c, problem) = Config::load();
         assert!(problem.is_none(), "{problem:?}");
         assert_eq!((c.version, c.toolbar_size, c.vault.clone()), (4, 19, Some(a.clone())));
         let listed: Vec<_> = c.vaults.entries().iter().map(|e| (e.name.clone(), e.path.clone())).collect();
