@@ -147,6 +147,23 @@ pub(crate) fn soup(r: &mut Rng, tokens: usize, percent: bool) -> String {
     out
 }
 
+/// The notes of the tests that no comment mark pairs across the notes of an export (#1461, EDIT-316): the same in every export that takes comments out. `E` holds a `%%` with no
+/// partner; the first host embeds it and has comments of its own below; the second host has an embed inside a comment, and `E2` has a comment of its own.
+pub(crate) mod cross_note {
+    pub const E: &str = "embedword 50 %% x\n";
+    pub const E2: &str = "%%x%% embedtwo\n";
+    pub const HOST_ONE: &str = "hostfirst\n\n![[E]]\n\n%%SECRET%%\n\n%%moreprivate%%\n";
+    pub const HOST_TWO: &str = "%%\n![[E2]]\nSECRET\n%%\n\nhostsecond\n";
+
+    /// What each export's output (`first`: of the first host, `second`: of the second; each says whether a word is in it) must and must not hold.
+    pub fn check(what: &str, first: &dyn Fn(&str) -> bool, second: &dyn Fn(&str) -> bool) {
+        assert!(first("hostfirst") && first("embedword"), "{what}: the words of the host and of the embedded note are in the first output");
+        assert!(!first("SECRET") && !first("moreprivate"), "{what}: the comments of the host are out of the first output");
+        assert!(second("hostsecond"), "{what}: the words of the second host are in the second output");
+        assert!(!second("SECRET") && !second("embedtwo"), "{what}: the comment that holds an embed is out of the second output, and so is the embed");
+    }
+}
+
 const FRAGMENTS: &[&str] = &["\n", "\n\n", "`", "```", "~~~", "$$", "$$\n", "%%", "<!--", "-->", "</div>", "<div align=\"left\">\n", "- ", "| a |", "---\n", "x", "ä", "😀", " ", "\n---\n", "\r\n", "[[a", "]]"];
 
 fn on_boundary(text: &str, mut at: usize) -> usize {

@@ -252,7 +252,7 @@ fn edit_316_unclosed_names_the_line_and_the_opener_of_the_first_comment_never_cl
     // nested: a closed HTML comment that holds another `<!--`, but not one of Shale's markers
     assert_eq!(nested("a <!-- b <!-- c -->\n"), Some(1));
     assert_eq!(nested("x\n<!-- b\nc <!-- d\n-->\n"), Some(2), "the line the comment starts on");
-    assert_eq!(nested("<!-- a <!-- shale: mine --> b -->\n"), None);
+    assert_eq!(nested("<!-- a <!-- shale-list --> b -->\n"), None);
     assert_eq!(nested("<!-- a <!-- shale: x --> b -->\n"), Some(1), "`shale: x` is no marker");
     assert_eq!(nested("<!-- a -->\n<!-- b -->\n"), None);
     assert_eq!(nested("%% a <!-- b %%\n"), None, "a `%%` comment holds what it likes");
@@ -353,8 +353,29 @@ fn edit_317_each_doubtful_comment_is_said_once_with_the_note_and_the_line_and_wi
 // spec: EDIT-172
 #[test]
 fn edit_172_every_marker_that_the_code_writes_or_reads_is_no_comment_and_a_persons_words_with_the_same_word_are() {
-    let blocks = [crate::own::blocks::OPEN.to_string(), crate::own::blocks::CLOSE.to_string(), "<!--shale:mine-->".into(), "  <!-- /SHALE: Mine -->".into(), "<!-- shale: mine, ask Tom -->".into()];
-    let check = [crate::own::line::render(&[]), "<!-- shale: check 1 sha256-64 a=0123456789abcdef -->".into(), "<!-- shale: check 2 sha256-64 a=0123456789abcdef -->".into(), "<!-- shale: check x -->".into(), "<!--shale: check-->".into()];
+    // the person's versions and the check line: the readers of `own` decide, for a line that starts with the `<!--`
+    let blocks = [
+        crate::own::blocks::OPEN.to_string(),
+        crate::own::blocks::CLOSE.to_string(),
+        "<!--shale:mine-->".into(),
+        "  <!-- /SHALE: Mine -->".into(),
+        "<!-- shale: mine, ask Tom -->".into(),
+        "<!-- shale: minecraft -->".into(),
+        "<!-- shale: mine".into(),
+    ];
+    let check = [
+        crate::own::line::render(&[]),
+        "<!-- shale: check 1 sha256-64 a=0123456789abcdef -->".into(),
+        "<!-- shale: check 2 sha256-64 a=0123456789abcdef -->".into(),
+        "<!-- shale: check x -->".into(),
+        "<!-- shale: check 1 sha256-64 a=0123".into(),
+    ];
+    for line in blocks.iter().chain(&check) {
+        let text = format!("a\n{line}\nb\n");
+        assert!(crate::own::output::is_marker_line(line), "{line:?}");
+        assert!(find(&text).is_empty() && matches!(strip(&text), std::borrow::Cow::Borrowed(_)) && mask(&text) == text, "{line:?} is no comment");
+    }
+    // the exact forms of the other families (the writers and the readers of them)
     let table = [
         crate::table::meta_line(&crate::table::Meta { cells: Some(false), sizes: crate::table::Sizes { cols: vec![120.0, 80.0], rows: vec![30.0, 30.0] } }).unwrap(),
         "<!-- shale-table -->".into(),
@@ -364,23 +385,21 @@ fn edit_172_every_marker_that_the_code_writes_or_reads_is_no_comment_and_a_perso
     let thesis: Vec<String> = ["bibliography", "list-of-figures", "list-of-tables", "list-of-abbreviations", "list-of-glossary"].iter().map(|w| format!("<!-- shale: {w} -->")).collect();
     let list = ["<!-- shale-list -->", "<!-- shale-list lower-alpha -->", "<!-- shale-list upper-alpha -->", "<!-- shale-list lower-roman -->", "<!-- shale-list upper-roman -->"].map(String::from);
     let flow = ["<!-- dataflow:begin vault_open -->", "<!-- dataflow:end vault_open -->"].map(String::from);
-    for marker in blocks.iter().chain(&check).chain(&table).chain(&thesis).chain(&list).chain(&flow) {
+    for marker in table.iter().chain(&thesis).chain(&list).chain(&flow) {
         let text = format!("a\n{marker}\nb\n");
         assert!(find(&text).is_empty() && matches!(strip(&text), std::borrow::Cow::Borrowed(_)) && mask(&text) == text && unclosed(&text).is_none(), "{marker:?} is no comment");
         let inner = marker.trim().strip_prefix("<!--").unwrap().strip_suffix("-->").unwrap();
-        assert!(is_marker(inner, true), "{marker:?}");
+        assert!(is_marker(inner), "{marker:?}");
     }
     // the readers and this list agree: whatever the parsers of the markers accept as a marker is one here
-    for line in blocks.iter().chain(&check).chain(&table).chain(&thesis).chain(&list).chain(&flow).map(|l| l.trim()).chain(["<!-- shale: bibliography extra -->", "<!--shale:bibliography-->", "<!-- shale-table Tom is slow -->"]) {
+    for line in table.iter().chain(&thesis).chain(&list).chain(&flow).map(|l| l.trim()).chain(["<!-- shale: bibliography extra -->", "<!--shale:bibliography-->", "<!-- shale-table Tom is slow -->"]) {
         let inner = line.strip_prefix("<!--").and_then(|l| l.strip_suffix("-->")).unwrap_or("");
-        if crate::thesis::Marker::of(line).is_some() || crate::own::output::mentions_marker(line) || crate::own::blocks::is_marker_shaped(line) && line.to_ascii_lowercase().contains("mine") {
-            assert!(is_marker(inner, true), "a reader takes {line:?} for a marker");
-        }
-        if crate::table::parse_meta(line).is_some_and(|m| m != crate::table::Meta::default()) {
-            assert!(is_marker(inner, true), "a reader takes {line:?} for a marker");
+        if crate::thesis::Marker::of(line).is_some() || crate::table::parse_meta(line).is_some_and(|m| m != crate::table::Meta::default()) {
+            assert!(is_marker(inner), "a reader takes {line:?} for a marker");
         }
     }
-    // a person's words behind such a word are a comment: found, gone in an export, blanked in the reading view
+    // a person's words behind such a word, and the words of the person's versions and the check line anywhere but at the start of a line, are a comment: found,
+    // gone in an export, blanked in the reading view
     for words in [
         "<!-- shale is too slow here, ask TOM -->",
         "<!-- shale: todo TOM -->",
@@ -393,26 +412,84 @@ fn edit_172_every_marker_that_the_code_writes_or_reads_is_no_comment_and_a_perso
         "<!-- dataflow: TOM -->",
         "<!-- dataflow:begin -->",
         "<!--shale:bibliography-->",
+        "text <!-- shale: mine, ask TOM -->",
+        "<!-- shale: checkout password TOM -->",
+        "<!--SHALE: check with TOM-->",
+        "  <!-- shale: check with TOM -->",
+        "text <!-- /shale: mine TOM -->",
     ] {
         let text = format!("a\n{words}\nb\n");
         assert_eq!(find(&text).len(), 1, "{words:?}");
-        assert_eq!(strip(&text), "a\n\nb\n", "{words:?}");
-        assert!(!mask(&text).contains('<') && mask(&text).len() == text.len(), "{words:?}");
+        assert!(!strip(&text).contains("TOM") && strip(&text).matches('\n').count() == 3, "{words:?}");
+        assert!(!mask(&text).contains("TOM") && mask(&text).len() == text.len(), "{words:?}");
     }
-    // a marker of the person's versions with no `-->` on its line stays a marker (the readers of `own` take it for one); another family needs the `-->`
+    // a marker of the person's versions with no `-->` on its line is a marker (the readers of `own` take it for one); another family needs the `-->`
     let text = "a\n<!-- shale: mine\ntext\n<!-- /shale: mine -->\nb\n";
     assert!(find(text).is_empty());
-    assert!(!is_marker("shale-list lower-alpha", false) && is_marker("shale: mine", false) && is_marker(" shale: check 1", false));
     let text = "x <!-- shale-table cols=1\ny --> z\n";
     assert_eq!(find(text), [2..31], "without its `-->` on its line it is no marker: a comment up to the `-->` below");
+    // a `<!--` in the middle of a line inside a comment is an opener, even with the words of a marker of the person's versions
+    assert_eq!(nested("<!-- a <!-- shale: mine --> b -->\n"), Some(1));
+    assert_eq!(nested("<!-- a <!-- shale-list --> b -->\n"), None);
     // many markers on a line are read in linear work
     let work = |n: usize| {
         super::comments::STEPS.with(|s| s.set(0));
-        find(&format!("{}-->", "<!--shale: mine ".repeat(n)));
+        find(&format!("{}-->", "<!--shale-list ".repeat(n)));
         super::comments::STEPS.with(|s| s.get())
     };
     let (small, big) = (work(2_000), work(4_000));
     assert!(small > 0 && big <= 2 * small + 100, "{small} steps for 2 000, {big} for 4 000");
+}
+
+// spec: EDIT-172
+#[test]
+fn edit_172_the_scan_takes_a_line_for_a_marker_of_the_person_s_versions_exactly_when_the_readers_of_own_do_and_no_text_is_left_between_the_marks() {
+    let mut r = Rng::new(1725);
+    let (mut refused, mut checked, mut markers) = (0, 0, 0);
+    let case = |r: &mut Rng, w: &str| -> String { (*r.pick(&[w.to_string(), w.to_uppercase(), w[..1].to_uppercase() + &w[1..]])).clone() };
+    for round in 0..1_500 {
+        let (indent, before) = (*r.pick(&["", "  ", "\t", "", ""]), *r.pick(&["", "", "", "text ", "`x` "]));
+        let (sp1, sp2, sp3) = (*r.pick(&["", " ", "  "]), *r.pick(&["", " ", " "]), *r.pick(&["", " ", "  "]));
+        let slash = *r.pick(&["", "", "/"]);
+        let word = ["shale:", "shale", "shale;"][r.below(3)];
+        let name = *r.pick(&["mine", "check", "checkout", "minecraft", "mine,", "check 1 sha256-64", "check 1 sha256-64 a=0123456789abcdef", "bibliography"]);
+        let tail = *r.pick(&["", " with TOM", ", ask TOM", " TOM"]);
+        let (w, n) = (case(&mut r, word), case(&mut r, name));
+        let close = *r.pick(&["-->", "-->", "-->", ""]);
+        let line = format!("{indent}{before}<!--{sp1}{slash}{sp2}{w} {n}{tail}{sp3}{close}");
+        let text = format!("a\n{line}\nb\n");
+        let own = crate::own::output::is_marker_line(&line);
+        // the scan and the readers agree: no comment exactly when the `<!--` is the first thing on the line and a reader takes the line for a marker (or an exact marker of another family)
+        let first = line.trim_start().starts_with("<!--");
+        let at = line.find("<!--").unwrap() + 4;
+        let other = line[at..].find("-->").is_some_and(|e| is_marker(&line[at..at + e]));
+        let comment_free = find(&text).is_empty();
+        if close == "-->" {
+            assert_eq!(comment_free, (own && first) || other, "round {round}: {line:?}");
+        } else if own && first {
+            assert!(comment_free, "round {round}: {line:?}");
+        }
+        markers += usize::from(comment_free && close == "-->");
+        // what an export reads: the readers first (a block that has no partner refuses the note), then the comments
+        let Ok((read, _)) = crate::own::output::strip_for_export(&text) else {
+            refused += 1;
+            continue;
+        };
+        if close == "-->" {
+            assert!(!strip(&read).contains("TOM"), "round {round}: {line:?} -> {:?}", strip(&read));
+        }
+        checked += 1;
+    }
+    assert!(refused > 40 && checked > 600 && markers > 30, "{refused} refused, {checked} read, {markers} markers");
+    // a block of the person's versions written in any spacing is gone before the comments are read, and so is a check line glued to a word
+    let text = "a\n<!--SHALE:Mine-->\nPRIVATE\n  <!-- /shale:  mine TOM -->\nb\n";
+    let out = crate::own::output::strip_for_export(text).unwrap().0;
+    assert!(!out.contains("PRIVATE") && !out.contains("TOM"), "{out:?}");
+    let glued = "my words<!-- shale: check 1 sha256-64 a=0123456789abcdef -->\nnext TOM\n";
+    let out = crate::own::output::strip_for_export(glued).unwrap().0;
+    assert_eq!(strip(&out), "my words\nnext TOM\n");
+    let glued_front = "<!-- shale: check 1 sha256-64 a=0123456789abcdef -->my words\n";
+    assert_eq!(strip(&crate::own::output::strip_for_export(glued_front).unwrap().0), "my words\n");
 }
 
 // spec: EDIT-316
@@ -463,4 +540,47 @@ fn edit_316_strip_again_reaches_a_text_that_no_longer_changes_and_each_round_tha
         changed_texts += usize::from(text != start);
     }
     assert!(rounds_seen > 300 && changed_texts > 300, "{rounds_seen} rounds, {changed_texts} texts changed");
+}
+
+// spec: EDIT-172
+#[test]
+fn edit_172_a_private_use_character_behind_the_opener_makes_a_comment_of_every_marker_word() {
+    // the gate of the XWiki export (#1460) relies on it: `<!--` and a character of U+E000 to U+E007 is never a marker, whatever follows
+    let words = [
+        "shale: mine",
+        "/shale: mine",
+        " /shale: mine",
+        "shale: check 1 sha256-64 a=0123456789abcdef",
+        "shale: bibliography",
+        "shale: list-of-figures",
+        "shale-table cols=1 rows=2",
+        "shale-table",
+        "shale-list",
+        "shale-list lower-alpha",
+        "dataflow:begin x",
+        "dataflow:end x",
+    ];
+    for c in '\u{E000}'..='\u{E007}' {
+        for word in words {
+            for close in ["-->", ""] {
+                let line = format!("<!--{c} {word} {close}");
+                assert!(!is_marker(&format!("{c} {word} ")), "{line:?}");
+                assert!(!crate::own::output::is_marker_line(&line), "{line:?}");
+                // at the start of a line, with the closer on it or below it
+                let text = format!("a\n{line}\nb\n");
+                if close.is_empty() {
+                    assert_eq!(unclosed(&text), Some((2, "<!--")), "{line:?}: an opener that nothing closes");
+                    let below = format!("a\n{line}\n-->\nb\n");
+                    assert_eq!(find(&below).len(), 1, "{line:?}");
+                } else {
+                    assert_eq!(find(&text).len(), 1, "{line:?}");
+                    assert!(!strip(&text).contains(word.trim()), "{line:?}");
+                }
+                // inside a comment, and after other text on its line
+                let inside = format!("<!-- a {line} b -->\n");
+                assert!(nested(&inside).is_some(), "{line:?}: an opener inside a comment");
+                assert_eq!(find(&format!("text {line}\n-->\n")).len(), 1, "{line:?}");
+            }
+        }
+    }
 }

@@ -55,6 +55,17 @@ pub fn check_comments(text: &str, name: &str) {
     }
 }
 
+/// An export wrote other notes into the note `name` (embeds, query blocks): when the comments of the finished text are not empty, marks without a partner of two notes met
+/// and the last strip takes the text between them out. Said once for a note, with its name, never with a line (the lines are those of several notes) or the text (#1461).
+pub fn check_met(done: &str, name: &str) {
+    if name.is_empty() || QUIET.with(|q| q.get()) || !(done.contains("%%") || done.contains("<!--")) {
+        return;
+    }
+    if matches!(super::comments::strip(done), Cow::Owned(_)) && CHECKED.with(|c| c.borrow_mut().insert(format!("{name}\0met"))) {
+        COMMENT_NOTICES.with(|c| c.borrow_mut().push(format!("“{name}”: marks of comments of two notes met when the notes were written together; the text between them is left out as a comment")));
+    }
+}
+
 /// What [`check_comments`] kept since the last call, and the list starts again: for an export to put into its warnings.
 pub fn take_comment_notices() -> Vec<String> {
     COMMENT_NOTICES.with(|c| std::mem::take(&mut *c.borrow_mut()))

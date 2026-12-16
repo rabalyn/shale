@@ -2907,6 +2907,20 @@ pub(crate) mod tests {
         }
     }
 
+    // spec: EDIT-316
+    #[test]
+    fn edit_316_no_comment_mark_pairs_across_the_notes_of_the_built_in_pdf() {
+        use crate::block_cuts_tests::cross_note::*;
+        let d = test_dir::TestDir::new("export316");
+        for (name, text) in [("E.md", E), ("E2.md", E2), ("H1.md", HOST_ONE), ("H2.md", HOST_TWO)] {
+            std::fs::write(d.join(name), text).unwrap();
+        }
+        let v = Vault::open(&d).unwrap();
+        let text_of = |rel: &str, text: &str| contents(&export_note_until(&v, Path::new(rel), text, &ExportOptions::for_note(), None).unwrap().bytes);
+        let (one, two) = (text_of("H1.md", HOST_ONE), text_of("H2.md", HOST_TWO));
+        check("the built-in PDF", &|w| one.contains(&hex(w)), &|w| two.contains(&hex(w)));
+    }
+
     /// The size (width, height) of every image drawn on the pages of `bytes`, in points.
     pub(crate) fn image_sizes(bytes: &[u8]) -> Vec<(f32, f32)> {
         let c = contents(bytes);

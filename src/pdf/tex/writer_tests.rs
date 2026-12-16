@@ -1439,6 +1439,16 @@ fn edit_317_the_latex_export_says_an_opener_that_is_never_closed_and_prints_the_
     assert!(said[0].starts_with("“Plan.md”, line 3") && said[0].contains("never closed") && !said[0].contains("PRIVATE"), "{said:?}");
 }
 
+// spec: EDIT-316
+#[test]
+fn edit_316_no_comment_mark_pairs_across_the_notes_of_the_latex_export() {
+    use crate::block_cuts_tests::cross_note::*;
+    let files: [(&str, &[u8]); 2] = [("E.md", E.as_bytes()), ("E2.md", E2.as_bytes())];
+    let tex_of = |text: &str| body_of(&doc_with(text, "pub", &ExportOptions::for_note(), &[("author", "A")], &files).unwrap().tex);
+    let (one, two) = (tex_of(HOST_ONE), tex_of(HOST_TWO));
+    check("the LaTeX export", &|w| one.contains(w), &|w| two.contains(w));
+}
+
 // spec: LINK-009
 #[test]
 fn link_009_a_link_to_a_block_of_the_note_is_a_hyperlink_to_an_anchor_where_the_block_starts() {

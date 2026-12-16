@@ -1006,6 +1006,17 @@ fn edit_317_a_book_says_the_doubtful_comments_of_its_chapters_once() {
     assert!(!crate::pdf::thesis_tests::drawn(&m.bytes).contains("ONESECRET"));
 }
 
+// spec: EDIT-316
+#[test]
+fn edit_316_no_comment_mark_pairs_across_the_notes_of_the_built_in_book() {
+    use crate::block_cuts_tests::cross_note::*;
+    let files = [("E.md", E), ("E2.md", E2), ("Book/Book.md", "Intro words\n"), ("Book/One.md", HOST_ONE), ("Book/Two.md", HOST_TWO)];
+    let (v, _d) = vault_with("e316", &files);
+    let m = crate::pdf::book_export::export_book_made(&v, Path::new("Book"), &opts(), None).unwrap();
+    let t = crate::pdf::thesis_tests::drawn(&m.bytes);
+    check("the built-in book", &|w| t.contains(w), &|w| t.contains(w));
+}
+
 // spec: BOOK-024
 #[test]
 fn book_024_the_built_in_book_lists_the_figures_and_tables_of_all_chapters_at_the_markers() {

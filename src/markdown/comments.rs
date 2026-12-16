@@ -160,6 +160,8 @@ fn hold(ranges: &mut Vec<Range<usize>>, from: usize, to: usize) {
 /// The 1-based line and the opener (`<!--` or `%%`) of the first comment of `text` that is never closed, by the rules of [`find`] (the front matter,
 /// fenced code, code spans, Shale's own markers and Excalidraw files included): an opener that no closer follows is text (#1461), and so is a
 /// lone `%%` that [`strip`] holds back as a comment (the doubtful shapes of the same line and of the block form). `None` when every comment is closed.
+// (`cfg(test)` until the XWiki export, #1460, calls it: that change takes the attribute off. Without a caller in the program it would be dead code.)
+#[cfg(test)]
 pub fn unclosed(text: &str) -> Option<(usize, &'static str)> {
     scan(text, true).doubts.iter().find_map(|d| match d.kind {
         DoubtKind::Unclosed(opener) => Some((d.line, opener)),
@@ -170,6 +172,8 @@ pub fn unclosed(text: &str) -> Option<(usize, &'static str)> {
 
 /// The 1-based line of the first closed HTML comment of `text` that holds another `<!--` (not one of Shale's own markers), or `None`. It ends at
 /// the first `-->` as in CommonMark, so what it holds is left out of an export up to there, which may be more than the writer meant (#1461).
+// (`cfg(test)` until the XWiki export, #1460, calls it: that change takes the attribute off.)
+#[cfg(test)]
 pub fn nested(text: &str) -> Option<usize> {
     scan(text, true).doubts.iter().find(|d| d.kind == DoubtKind::Nested).map(|d| d.line)
 }
@@ -312,13 +316,10 @@ impl Ticks {
     }
 }
 
-/// Whether `inner`, the text of an HTML comment (what stands between its `<!--` and its `-->`, or up to the end of the line when `closed` is false: the
-/// `-->` is on a later line), is a marker that Shale writes or reads itself and that stays what it is: no comment, in the reading view, the editor and every
-/// export. **One place decides**, and it is the list of what the code really handles (#1461); everything else that starts with the same word is a person's
-/// comment (`<!-- shale is too slow here -->`, `<!-- shale-table Tom is slow -->`, `<!-- shale-list of todos -->`, `<!-- shale: bibliography, see Tom -->`).
-/// - `shale: mine` and `/shale: mine` (the person's versions) and `shale: check …` (the check line), in any case and spacing, with any tail and with or
-///   without `-->` on the line: the readers of `own` (`output::marker_word`, `line::is_shaped`, `line::is_cut`) treat every such line as one, so none loses its
-///   protection; a damaged one (`check x`, a version not known yet) is one as well.
+/// Whether `inner`, the text of an HTML comment (what stands between its `<!--` and its `-->` on the same line), is a marker of the program that stays what it is: no
+/// comment, in the reading view, the editor and every export. **The list is what the code really handles** (#1461), the exact forms, with the closer; everything
+/// else that starts with the same word is a person's comment (`<!-- shale is too slow here -->`, `<!-- shale-table Tom is slow -->`, `<!-- shale-list of todos -->`,
+/// `<!-- shale: bibliography, see Tom -->`).
 /// - `shale: bibliography`, `shale: list-of-figures`, `list-of-tables`, `list-of-abbreviations`, `list-of-glossary` (`thesis::view::Marker::of`,
 ///   `pdf::blocks::Marker::of_line`: the two words, then nothing).
 /// - `shale-table` with no word or only words `edit=…`, `cols=…`, `rows=…` (`table::parse_meta`; a damaged value is one, the parser ignores it).
@@ -326,19 +327,11 @@ impl Ticks {
 ///   Word export reads it).
 /// - `dataflow:begin <flow>` and `dataflow:end <flow>` (`dataflow.rs`, the generated blocks of the developer docs).
 ///
-/// The tests hold this list and those parsers together (`edit_172_*`).
-pub(crate) fn is_marker(inner: &str, closed: bool) -> bool {
+/// The markers of the person's versions and the check line are a family of their own (`own::output::is_marker_line`, asked of the line when the `<!--` is the first
+/// thing on it): the readers that protect the person's text decide, not this list. The tests hold the list and the parsers together (`edit_172_*`).
+pub(crate) fn is_marker(inner: &str) -> bool {
     let t = inner.trim();
-    let after_slash = t.strip_prefix('/');
-    let r = after_slash.map_or(t, str::trim_start);
-    let ci = |s: &str, word: &str| s.get(..word.len()).is_some_and(|p| p.eq_ignore_ascii_case(word));
-    if ci(r, "shale:") {
-        let w = r[6..].trim_start();
-        if ci(w, "mine") || (after_slash.is_none() && ci(w, "check")) {
-            return true;
-        }
-    }
-    if !closed || t.len() > MARKER_MAX || !(t.starts_with("shale") || t.starts_with("dataflow:")) {
+    if t.len() > MARKER_MAX || !(t.starts_with("shale") || t.starts_with("dataflow:")) {
         return false;
     }
     let words: Vec<&str> = t.split_whitespace().collect();
@@ -355,10 +348,11 @@ pub(crate) fn is_marker(inner: &str, closed: bool) -> bool {
 /// The longest text of a marker that is read word by word (a longer one is a comment): a limit so that a line of many markers is read in linear time.
 const MARKER_MAX: usize = 4096;
 
-/// Whether `line[from..to]`, inside an open HTML comment, holds a `<!--` that is not a marker of Shale's own; `closed`: the comment's `-->` is at `to`.
+/// Whether `line[from..to]`, inside an open HTML comment, holds a `<!--` that is not a marker of the program; `closed`: the comment's `-->` is at `to`
+/// (a `<!--` in the middle of a line is never one of the person's versions or a check line).
 fn holds_opener(line: &str, from: usize, to: usize, closed: bool) -> bool {
     steps(to - from);
-    line[from..to].match_indices("<!--").any(|(i, _)| !is_marker(&line[from + i + 4..to], closed))
+    line[from..to].match_indices("<!--").any(|(i, _)| !(closed && is_marker(&line[from + i + 4..to])))
 }
 
 /// One line of the scan of [`find`] (a line that is neither in the front matter nor in a fenced code block): `open` is what closes
@@ -375,6 +369,7 @@ pub(crate) fn scan_line(line: &str, mut open: Option<&'static str>, mut later: i
     let ticks = Ticks::of(line);
     let mut nexts = [Next::new(MARKS[0].0), Next::new(MARKS[1].0), Next::new("`")];
     let mut arrow = Next::new("-->");
+    let mut own_line: Option<bool> = None;
     let mut pct_closed = None;
     let mut at = 0;
     loop {
@@ -403,10 +398,12 @@ pub(crate) fn scan_line(line: &str, mut open: Option<&'static str>, mut later: i
                     continue;
                 }
                 let (opener, closer) = MARKS[i];
-                // an HTML comment that is a marker of Shale's own is read by the program and stays
+                // an HTML comment that is a marker of the program is read by it and stays: one of the family of the person's versions and the check line when
+                // its `<!--` is the first thing on the line and the readers of `own` take the line for one (asked once for a line), else one of the exact forms
                 let own = opener == "<!--" && {
                     let stop = last[1].filter(|l| *l >= pos + 4).and_then(|_| arrow.after(line, pos + 4));
-                    is_marker(&line[pos + 4..stop.unwrap_or(line.len())], stop.is_some())
+                    let by_own = line[..pos].trim().is_empty() && *own_line.get_or_insert_with(|| crate::own::output::is_marker_line(line));
+                    by_own || stop.is_some_and(|end| is_marker(&line[pos + 4..end]))
                 };
                 if own {
                     at = pos + 1;

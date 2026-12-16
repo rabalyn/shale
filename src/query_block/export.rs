@@ -31,12 +31,22 @@ pub fn expand<'a>(vault: &Vault, host: &Path, text: &'a str) -> Cow<'a, str> {
     for block in &blocks {
         out.extend(lines[at..block.lines.start].iter().map(|l| l.to_string()));
         out.push(String::new());
-        out.extend(written(vault, host, block, &snapshot));
+        out.extend(comments_out(written(vault, host, block, &snapshot)));
         out.push(String::new());
         at = block.lines.end;
     }
     out.extend(lines[at..].iter().map(|l| l.to_string()));
     Cow::Owned(out.join("\n"))
+}
+
+/// The lines a block is written as, without the comments of what they hold (a title or a line of a matched note may hold `%%`): one note's text at a time, so that
+/// the marks of the matched notes never pair with those of the host or of each other (#1461). The lines stay.
+fn comments_out(lines: Vec<String>) -> Vec<String> {
+    let joined = lines.join("\n");
+    match crate::markdown::comments::strip(&joined) {
+        Cow::Borrowed(_) => lines,
+        Cow::Owned(s) => s.split('\n').map(str::to_string).collect(),
+    }
 }
 
 /// A line that says why there is no list: the muted line of the export.
