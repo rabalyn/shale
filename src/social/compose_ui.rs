@@ -19,7 +19,9 @@ const WIDTH: f32 = 480.0;
 
 /// What the box is told about its surroundings.
 #[derive(Clone, Copy)]
-struct Env {
+struct Env<'a> {
+    /// the line "this post is not saved" (#1529), when the post cannot be kept
+    unsaved: Option<&'a str>,
     /// the file dialog is open
     picking: bool,
     /// the calendar's week starts on Monday (the date picker)
@@ -62,6 +64,8 @@ pub fn show(ctx: &egui::Context, tab_rect: Rect, st: &mut SocialState, entry: &S
     let Some(mut c) = st.compose.take() else { return };
     let network = entry.account.network;
     let mut out = Out::default();
+    // (worked out once per frame from what the keeper knows; no disk is read)
+    let unsaved = st.keep.unsaved_line(&c);
     // keys first, so the text field does not take Ctrl+Enter as a new line
     if tab.keys || c.stage != Stage::Sending {
         ctx.input_mut(|i| {
@@ -93,8 +97,8 @@ pub fn show(ctx: &egui::Context, tab_rect: Rect, st: &mut SocialState, entry: &S
             ui.label(muted(format!("Posting as @{} on {}", entry.account.handle, network.label())));
             ui.add_space(4.0);
             match c.stage {
-                Stage::Confirm => confirm(ui, &c, entry, &info, &mut rects, &mut out),
-                _ => edit(ui, &mut c, entry, &info, Env { picking: st.intake.picking, monday: st.week_monday }, &mut rects, &mut out),
+                Stage::Confirm => confirm(ui, &c, entry, &info, unsaved.as_deref(), &mut rects, &mut out),
+                _ => edit(ui, &mut c, entry, &info, Env { picking: st.intake.picking, monday: st.week_monday, unsaved: unsaved.as_deref() }, &mut rects, &mut out),
             }
         });
     st.rects.extend(rects);
@@ -136,10 +140,11 @@ pub fn show(ctx: &egui::Context, tab_rect: Rect, st: &mut SocialState, entry: &S
     }
 }
 
-fn edit(ui: &mut Ui, c: &mut Compose, entry: &SocialAccountEntry, info: &super::actions::InstanceInfo, env: Env, rects: &mut Vec<(String, Rect)>, out: &mut Out) {
+fn edit(ui: &mut Ui, c: &mut Compose, entry: &SocialAccountEntry, info: &super::actions::InstanceInfo, env: Env<'_>, rects: &mut Vec<(String, Rect)>, out: &mut Out) {
     let network = entry.account.network;
     let sending = c.stage == Stage::Sending;
     maybe_out_note(ui, c, rects);
+    unsaved_note(ui, env.unsaved, rects);
     if c.unloaded {
         answer_note(ui, c, rects, out);
     }
@@ -296,8 +301,17 @@ fn maybe_out_note(ui: &mut Ui, c: &Compose, rects: &mut Vec<(String, Rect)>) {
     }
 }
 
+/// The line of a post that cannot be kept in its file (SOC-085, #1529): drawn in both steps, wrapped and selectable so the path can be copied.
+fn unsaved_note(ui: &mut Ui, line: Option<&str>, rects: &mut Vec<(String, Rect)>) {
+    if let Some(line) = line {
+        let r = ui.add(egui::Label::new(RichText::new(line).color(theme::palette().link_missing)).wrap().selectable(true));
+        rects.push(("compose:not-saved".into(), r.rect));
+        ui.add_space(4.0);
+    }
+}
+
 /// "Post this?": the account and who may see it, the text, Post and Cancel (SOC-055).
-fn confirm(ui: &mut Ui, c: &Compose, entry: &SocialAccountEntry, info: &super::actions::InstanceInfo, rects: &mut Vec<(String, Rect)>, out: &mut Out) {
+fn confirm(ui: &mut Ui, c: &Compose, entry: &SocialAccountEntry, info: &super::actions::InstanceInfo, unsaved: Option<&str>, rects: &mut Vec<(String, Rect)>, out: &mut Out) {
     let network = entry.account.network;
     ui.label(RichText::new("Post this?").strong().size(crate::fonts::px(16.0)).color(theme::palette().text_strong));
     let who = match network {
@@ -307,6 +321,7 @@ fn confirm(ui: &mut Ui, c: &Compose, entry: &SocialAccountEntry, info: &super::a
     let r = ui.label(muted(who));
     rects.push(("compose:confirm-who".into(), r.rect));
     maybe_out_note(ui, c, rects);
+    unsaved_note(ui, unsaved, rects);
     inset(ui, |ui| {
         if c.cw_on && network == Network::Mastodon && !c.cw.trim().is_empty() {
             ui.label(muted(format!("Content warning: {}", c.cw.trim())));

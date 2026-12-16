@@ -538,6 +538,14 @@ impl Keeper {
         Ok(Some(format!("The kept post was written by a newer Shale. That file was kept as {}; a new file keeps the post now.", to.display())))
     }
 
+    /// The line for the compose box when the post being written is in no file and cannot be (#1529): the box holds something worth keeping, this run keeps posts (it
+    /// has a folder), and the file may not be written (a file of a newer Shale, or one that could not be read or set aside). Words only: nothing is read, written,
+    /// moved or removed here, and `writable` is not changed. None for a run that keeps nothing, an empty box and a keeper that may write.
+    pub fn unsaved_line(&self, c: &Compose) -> Option<String> {
+        let dir = self.dir.as_ref().filter(|_| !self.writable)?;
+        worth(c).then(|| format!("This post is not saved while you write. Copy it before you close the box. The file in the way: {}", dir.join(FILE).display()))
+    }
+
     /// Copies of pasted pictures that a restored box could not attach: they are not pruned while the box is open.
     pub fn protect(&mut self, names: Vec<String>) {
         self.media.protect = names;

@@ -163,6 +163,7 @@ your own.
   same account only, in the Feeds tab you are in), without that account
   **Copy the text** is there instead, and **Discard** always. Nothing is sent and nothing is lost; until you
   choose, **New post** asks you to continue or discard the kept post first.
+  When Shale cannot keep the post you are writing (the file in its folder cannot be read or set aside, or is of a newer Shale), the box says so in a red line with the path of that file: the post is not saved while you write, so copy it before you close the box. The line goes when the box is empty again or the file can be written.
 - When it is out, the box closes and the post waits behind the "N new posts" button of your own
   feed (Home or Following, and Your posts), so the list does not move; a reply also appears in the conversation you wrote it in.
 
