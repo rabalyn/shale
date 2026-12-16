@@ -5,19 +5,13 @@
 //! fonts Shale bundles anyway (a math font) and Libertinus Serif, the face of its own defaults: the 17 fonts of
 //! `typst-assets` (9.6 MB) are not embedded.
 
+use super::compile::Item;
 use crate::fonts::resolve::{self, Chosen, Engine, FaceKind, Request, Role, Values};
 use crate::pdf::export_fonts::FontsAsk;
 use std::path::Path;
-use typst::foundations::Bytes;
-use typst::text::Font;
 
-const LIBERTINUS: [&[u8]; 4] = [
-    include_bytes!("../../../assets/fonts/LibertinusSerif-Regular.otf"),
-    include_bytes!("../../../assets/fonts/LibertinusSerif-Bold.otf"),
-    include_bytes!("../../../assets/fonts/LibertinusSerif-Italic.otf"),
-    include_bytes!("../../../assets/fonts/LibertinusSerif-BoldItalic.otf"),
-];
-const MATH: &[u8] = include_bytes!("../../../assets/fonts/STIXTwoMath-Regular.otf");
+/// The font Shale brings for the words `serif`: Liberation Serif. The add-on brings Libertinus Serif, STIX Two Math and Hack itself (it is the same set the
+/// built-in export has); the Liberation Serif and Ubuntu Light files are put into the folder of the compile when a role chose them (TYP-008, EXT-223).
 const SERIF: &[u8] = include_bytes!("../../../assets/fonts/LiberationSerif-Regular.ttf");
 
 /// The family Typst's own defaults and the template files of Shale name.
@@ -25,34 +19,29 @@ const DEFAULT_TEXT: &str = "Libertinus Serif";
 const DEFAULT_MONO: &str = "Hack";
 const MATH_FAMILY: &str = "STIX Two Math";
 
-/// The fonts every compile has: Libertinus Serif (four faces), STIX Two Math (the math font, also the one of the
-/// editor's formulas) and Hack for code.
-pub fn bundled() -> Vec<&'static [u8]> {
-    let mut v: Vec<&'static [u8]> = LIBERTINUS.to_vec();
-    v.push(MATH);
-    v.push(epaint_default_fonts::HACK_REGULAR);
-    v
+/// One font file of the compile: its name below `fonts/` of the input folder and where its bytes come from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FontFile {
+    pub name: String,
+    pub item: Item,
 }
 
-/// The fonts an export chose: the files to add to the compile and the family for each role (none: the default).
+/// The fonts an export chose: the files to put into the compile and the family for each role (none: the default).
 #[derive(Default, Debug)]
 pub struct Selection {
-    pub files: Vec<Vec<u8>>,
+    pub files: Vec<FontFile>,
     pub text: Option<String>,
     pub sans: Option<String>,
     pub mono: Option<String>,
     pub warnings: Vec<String>,
 }
 
-/// The family name of the first face of font data, as Typst matches it.
-fn family(data: &[u8]) -> Option<String> {
-    Font::new(Bytes::new(data.to_vec()), 0).map(|f| f.info().family.clone())
-}
-
 impl Selection {
-    fn add(&mut self, data: Vec<u8>) {
-        if !self.files.contains(&data) {
-            self.files.push(data);
+    /// The file as the next font of the folder, once: `ext` is the file's own ending, the compiler does not look at it.
+    fn add(&mut self, item: Item, ext: &str) {
+        if !self.files.iter().any(|f| f.item == item) {
+            let name = format!("f{}.{ext}", self.files.len());
+            self.files.push(FontFile { name, item });
         }
     }
 
@@ -108,17 +97,17 @@ pub fn choose(vault_root: &Path, note: Values, chapters: Option<Vec<(String, Val
                     crate::pdf::write::FontKind::Mono => epaint_default_fonts::HACK_REGULAR,
                     _ => epaint_default_fonts::UBUNTU_LIGHT,
                 };
-                let name = family(data);
-                sel.add(data.to_vec());
-                name
+                sel.add(Item::Text(data.to_vec()), "ttf");
+                super::family::of(data, 0)
             }
             Chosen::Family(f) => {
                 let mut name = None;
                 for face in FaceKind::ALL.iter().filter_map(|k| f.face(*k)) {
-                    match crate::fsutil::read(&face.path) {
-                        Ok(bytes) => {
-                            name = name.or_else(|| Font::new(Bytes::new(bytes.clone()), face.index).map(|x| x.info().family.clone()));
-                            sel.add(bytes);
+                    // the file is read only for the name of the family; the compile gets the file itself (a hard link of it, EXT-223)
+                    match font_file(&face.path, face.index, name.is_none()) {
+                        Ok(family) => {
+                            name = name.or(family);
+                            sel.add(Item::Host(face.path.clone()), face.path.extension().and_then(|e| e.to_str()).filter(|e| e.chars().all(|c| c.is_ascii_alphanumeric())).unwrap_or("ttf"));
                         }
                         Err(e) => sel.warnings.push(format!("`{}`: the font file {} cannot be read ({e}).", role.property(), face.path.display())),
                     }
@@ -137,4 +126,13 @@ pub fn choose(vault_root: &Path, note: Values, chapters: Option<Vec<(String, Val
         }
     }
     sel
+}
+
+/// Checks that the font file is a file that can be read and, when `want_family`, gives the family of its face `index` as Typst names it.
+fn font_file(path: &Path, index: u32, want_family: bool) -> Result<Option<String>, String> {
+    if !want_family {
+        return if path.is_file() { Ok(None) } else { Err("it is not a file".into()) };
+    }
+    let bytes = crate::fsutil::read(path).map_err(|e| e.to_string())?;
+    Ok(super::family::of(&bytes, index))
 }

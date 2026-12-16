@@ -7,16 +7,11 @@ use super::paint::PaintList;
 use resvg::{tiny_skia, usvg};
 use std::sync::Arc;
 
-/// The version of the drawing of a diagram as a picture: **bump it whenever a diagram would look different** (the layout, the colours, the
-/// fonts, [`PNG_SCALE`], the ground). The XWiki export hashes this and the diagram's text instead of the PNG bytes, because the bytes
-/// depend on the fonts of the computer (MERM-013): the same note is then the same attachment on every computer, and a new Shale with a
-/// changed drawing sends each diagram once more (MERM-025).
+/// The version of the drawing of a diagram as a picture: **bump it whenever a diagram would look different** (the layout, the colours, the fonts,
+/// [`PNG_SCALE`], the ground). A push hashes this and the diagram's text instead of the PNG bytes, because the bytes depend on the fonts of the
+/// computer (MERM-013): the same note is then the same attachment on every computer, and a new Shale with a changed drawing sends each diagram once
+/// more (MERM-025, XWIKI-071).
 pub const RENDERER_VERSION: u32 = 1;
-
-/// The hash that stands for the picture of the diagram `text` (XWIKI-071): of the renderer version and the source, never of the bytes.
-pub fn source_hash(text: &str) -> String {
-    crate::digest::sha256_hex(format!("mermaid-png v{RENDERER_VERSION}\n{text}").as_bytes())
-}
 
 /// The pixels of the picture for each unit of the diagram.
 pub const PNG_SCALE: f32 = 2.0;
@@ -47,11 +42,10 @@ fn fonts() -> Arc<usvg::fontdb::Database> {
     Arc::new(db)
 }
 
-/// The options of the SVG reader: the fonts of Shale, and a picture reference (a file name, a data address) that resolves to
-/// nothing, so no file of the computer is ever read for a diagram (SEC-059).
+/// The options of the SVG reader: the fonts of Shale, and no folder, so a picture reference reads a data address and nothing
+/// else, no file of the computer and no address (SEC-059, SEC-097).
 fn options() -> usvg::Options<'static> {
-    let image_href_resolver = usvg::ImageHrefResolver { resolve_data: Box::new(|_, _, _| None), resolve_string: Box::new(|_, _| None) };
-    usvg::Options { fontdb: fonts(), image_href_resolver, ..usvg::Options::default() }
+    crate::svg_safe::options(None, fonts())
 }
 
 /// The PNG of `list`, [`size`] pixels, on a transparent ground; or why it could not be made.
@@ -72,7 +66,7 @@ fn render(list: &PaintList, white: bool) -> Result<Vec<u8>, String> {
         return Err(format!("the picture of the diagram would be {w} x {h} pixels, more than {MAX_SIDE}"));
     }
     let options = options();
-    let tree = usvg::Tree::from_str(&super::svg::write(list), &options).map_err(|e| format!("the picture of the diagram could not be read: {e}"))?;
+    let tree = crate::svg_safe::parse(&super::svg::write(list), &options).map_err(|e| format!("the picture of the diagram could not be read: {e}"))?;
     let mut pixmap = tiny_skia::Pixmap::new(w, h).ok_or_else(|| "the picture of the diagram has no size".to_string())?;
     if white {
         pixmap.fill(tiny_skia::Color::WHITE);

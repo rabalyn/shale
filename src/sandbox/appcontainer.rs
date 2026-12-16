@@ -359,7 +359,9 @@ pub fn decide(policy: &Policy, f: &Facts) -> Mode {
     if let Err(why) = profile_of(policy) {
         return Mode::Unconfined { why };
     }
-    if let Some(why) = msys_program(f.program) {
+    // a run through the connection broker is the exception: git over https runs in the container (its msys shell is not needed for
+    // it, #1250), and git fails where it would need the shell rather than reach the network unconfined
+    if let Some(why) = msys_program(f.program).filter(|_| policy.broker_endpoint.is_none()) {
         return Mode::JobOnly { why };
     }
     let low = |why: &str| Mode::LowIntegrity { why: why.to_string() };
@@ -369,26 +371,8 @@ pub fn decide(policy: &Policy, f: &Facts) -> Mode {
     let Some(profile) = known_profile(f.profile) else { return low("AppContainer not available: the profile folder is unknown") };
     let profile = profile.as_path();
     let Some(exe) = f.program else { return low("the program was not found") };
-    if let Some(why) = shim_program(exe, f.exists) {
+    if let Some(why) = program_refusal(policy, exe, f) {
         return low(&why);
-    }
-    if let Some(why) = gnupg_program(exe) {
-        return low(&why);
-    }
-    if !exe.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe") || e.eq_ignore_ascii_case("com")) {
-        return low("it is a script (.bat, .cmd), which needs cmd.exe and the person's files");
-    }
-    if policy.desktop {
-        return low("it uses the desktop (the screen), which an AppContainer has no access to");
-    }
-    if !policy.unix_sockets.is_empty() {
-        return low("it talks to a daemon of the person (an agent), whose socket on Windows is a loopback connection that an AppContainer cannot make");
-    }
-    if policy.network && policy.target == Target::Loopback {
-        return low("its server, or the proxy it goes through (the proxy is on this machine), is on this computer (127.0.0.1, ::1), which an AppContainer cannot connect to without a loopback exemption that needs administrator rights");
-    }
-    if policy.network && policy.ports.is_empty() {
-        return low("it may connect to any port, which includes this computer itself, and an AppContainer cannot connect to it");
     }
     let mut kept_real: Vec<PathBuf> = Vec::new();
     for k in &kept {
@@ -413,6 +397,12 @@ pub fn decide(policy: &Policy, f: &Facts) -> Mode {
             return cannot_grant(&real);
         }
         add(&mut grants, real, true, tree);
+    }
+    // the broker's socket (#1250): connecting needs `FILE_WRITE_DATA` on the socket file and nothing of its folder; the broker made it
+    // as this user in Shale's private folder, so its permissions can be changed (a socket file is a reparse point, which the check of
+    // `can_grant` does not open), and a grant that fails all the same stops the run in the trampoline
+    if let Some(endpoint) = &policy.broker_endpoint {
+        add(&mut grants, endpoint.clone(), true, false);
     }
     let exe_real = resolve(exe).unwrap_or_else(|| exe.to_path_buf());
     let stem = exe.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
@@ -452,6 +442,35 @@ pub fn decide(policy: &Policy, f: &Facts) -> Mode {
         }
     }
     Mode::AppContainer { grants, capabilities: capabilities(policy) }
+}
+
+/// Why a run of `exe` under `policy` cannot be in the container, when it cannot for the program or for what the policy asks of the
+/// network and the desktop: a shim, the gnupg programs, a script, the desktop, a daemon's socket, a loopback server, any port.
+fn program_refusal(policy: &Policy, exe: &Path, f: &Facts) -> Option<String> {
+    if let Some(why) = shim_program(exe, f.exists) {
+        return Some(why);
+    }
+    if let Some(why) = gnupg_program(exe) {
+        return Some(why);
+    }
+    if !exe.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe") || e.eq_ignore_ascii_case("com")) {
+        return Some("it is a script (.bat, .cmd), which needs cmd.exe and the person's files".to_string());
+    }
+    if policy.desktop {
+        return Some("it uses the desktop (the screen), which an AppContainer has no access to".to_string());
+    }
+    if policy.unix_sockets.iter().any(|s| Some(s) != policy.broker_endpoint.as_ref()) {
+        return Some("it talks to a daemon of the person (an agent), whose socket on Windows is a loopback connection that an AppContainer cannot make".to_string());
+    }
+    if policy.network && policy.target == Target::Loopback {
+        return Some(
+            "its server, or the proxy it goes through (the proxy is on this machine), is on this computer (127.0.0.1, ::1), which an AppContainer cannot connect to without a loopback exemption that needs administrator rights".to_string(),
+        );
+    }
+    if policy.network && policy.ports.is_empty() {
+        return Some("it may connect to any port, which includes this computer itself, and an AppContainer cannot connect to it".to_string());
+    }
+    None
 }
 
 /// Why `program` runs in the job object alone, when it is the program of the msys shell: a run of it starts `sh.exe` for a remote in

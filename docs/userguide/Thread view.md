@@ -21,7 +21,7 @@ background. A click opens the note like any other open (a pinned tab is not repl
   `thread-id` shows a short hint.
 - The list does not depend on the `previous` and `next` links. A mail that was imported with **Leave
   the chain** still stands in its place by date.
-- Open it from the clock-like icon with three dots in the right menubar, or press **Ctrl+Shift+T**: the
+- Open it from the clock-like icon with three dots in the right menubar, or run **Thread overview** from the command palette (Ctrl+Shift+P; the action has no key until you give it one in Settings → Keybindings): the
   sidebar opens on the Thread view and the keyboard goes into the list (↑ ↓ move, Enter opens the
   marked note, Esc gives the keyboard back to the note).
 - **Ctrl+Shift+PageUp** and **Ctrl+Shift+PageDown** open the previous and the next mail of the thread

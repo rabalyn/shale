@@ -22,6 +22,7 @@ pub struct Look {
 pub fn look(p: &Palette, mark: Mark) -> Look {
     match mark {
         Mark::Grey => Look { tint: None, ink: p.faint, letter: mark.letter(), dim: true },
+        Mark::Outside => Look { tint: None, ink: p.faint, letter: mark.letter(), dim: true },
         Mark::New => Look { tint: Some(p.good_bg), ink: p.good, letter: mark.letter(), dim: false },
         Mark::Changed => Look { tint: Some(p.warn_bg), ink: p.warn, letter: mark.letter(), dim: false },
         Mark::Gone | Mark::Refused => Look { tint: Some(p.bad_bg), ink: p.link_missing, letter: mark.letter(), dim: false },

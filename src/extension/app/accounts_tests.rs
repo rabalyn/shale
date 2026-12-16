@@ -53,7 +53,7 @@ fn ext_105_only_the_computer_that_syncs_the_vault_starts_the_due_syncs_and_one_a
     assert_eq!((sent["account"].as_str(), sent["collection"].as_str()), (Some("a1"), Some("*")));
     // the run says which vault and which zone it is for and carries the account's record, never its path or a secret (EXT-099, EXT-103, EXT-104)
     assert_eq!(sent["vault"], json!(crate::extension::app::target::vault_id(&root)));
-    assert!(shale_source_protocol::tzrule::Rule::parse(sent["time_zone"].as_str().unwrap()).is_some(), "{sent}");
+    assert!(shale_tzrule::Rule::parse(sent["time_zone"].as_str().unwrap()).is_some(), "{sent}");
     assert_eq!(sent["record"], json!({"name": "Account a1", "url": "https://helpdesk.example.com", "folder": ""}));
     assert!(!sent.to_string().contains(root.to_str().unwrap()), "the vault is named by an opaque id: {sent}");
     // not again at once: it ran at the start, and the interval is an hour
@@ -99,20 +99,20 @@ fn ext_104_a_started_add_on_is_told_its_accounts_and_the_connection_of_each_when
     let mut f = with_settings("tell", PAPER_ACCOUNTS);
     let enabled = vec!["paper".to_string()];
     let mut addons = addons_with("paper", "p1");
-    f.app.sync_accounts(&addons, &crate::vault_state::VaultSettings::default());
+    f.app.sync_accounts(&addons, &[], &crate::vault_state::VaultSettings::default());
     assert!(f.app.hosts.is_empty(), "an add-on that is not started is told nothing");
     f.app.start("paper", &enabled, &waker()).unwrap();
-    f.app.sync_accounts(&addons, &crate::vault_state::VaultSettings::default());
+    f.app.sync_accounts(&addons, &[], &crate::vault_state::VaultSettings::default());
     let net = std::sync::Arc::clone(&f.app.hosts["paper"].net);
     assert!(net.knows("p1") && !net.knows("p2"), "the manifest declares a credential: the account has a connection made by the host");
     // an account added in the settings, one removed
     model::upsert(&mut addons, "paper", account("p2"));
     model::remove(&mut addons, "paper", "p1");
-    f.app.sync_accounts(&addons, &crate::vault_state::VaultSettings::default());
+    f.app.sync_accounts(&addons, &[], &crate::vault_state::VaultSettings::default());
     assert!(!net.knows("p1") && net.knows("p2"));
     // the same list is not told again
     let seen = f.app.hosts["paper"].registered.clone();
-    f.app.sync_accounts(&addons, &crate::vault_state::VaultSettings::default());
+    f.app.sync_accounts(&addons, &[], &crate::vault_state::VaultSettings::default());
     assert_eq!(f.app.hosts["paper"].registered, seen);
 }
 
@@ -198,6 +198,7 @@ fn ext_095_an_add_on_whose_note_layout_collides_with_another_installed_ones_is_n
     let mut app = f.app;
     // the shipped Zammad has its manifest next to its helper (EXT-106): its layout is known before it runs
     std::fs::write(f.dir.join("shipped").join("shale-source-zammad.toml"), shale_addon_zammad::MANIFEST).unwrap();
+    app.installer_changed();
     let why = app.layout_collision("paper").expect("both name notes by zammad-id");
     assert!(why.contains("collides with the one of Zammad") && why.contains("zammad-id"), "{why}");
     assert!(app.layout_collision("zammad").unwrap().contains("collides with the one of Paper"), "{:?}", app.layout_collision("zammad"));
@@ -208,6 +209,7 @@ fn ext_095_an_add_on_whose_note_layout_collides_with_another_installed_ones_is_n
     let g = with_manifest("layout-no-collision", "paper", "", &LAYOUT.replace("IDENTITY", "paper-id"));
     let mut app = g.app;
     std::fs::write(g.dir.join("shipped").join("shale-source-zammad.toml"), shale_addon_zammad::MANIFEST).unwrap();
+    app.installer_changed();
     assert_eq!(app.layout_collision("paper"), None);
     assert!(app.start("paper", &strings(&["paper"]), &waker()).is_ok());
     // an add-on with no layout collides with nothing
@@ -223,6 +225,7 @@ fn ext_111_an_add_on_whose_second_family_collides_with_another_add_ons_is_not_st
     let f = with_manifest("family-collision", "paper", "", &LAYOUTS.replace("IDENTITY", "zammad-id"));
     let mut app = f.app;
     std::fs::write(f.dir.join("shipped").join("shale-source-zammad.toml"), shale_addon_zammad::MANIFEST).unwrap();
+    app.installer_changed();
     let why = app.layout_collision("paper").expect("the second family of Paper collides with the tickets of Zammad");
     assert!(why.contains("collides with the one of Zammad") && why.contains("zammad-id"), "{why}");
     let refused = app.start("paper", &strings(&["paper"]), &waker()).unwrap_err();
@@ -231,6 +234,7 @@ fn ext_111_an_add_on_whose_second_family_collides_with_another_add_ons_is_not_st
     let g = with_manifest("family-no-collision", "paper", "", &LAYOUTS.replace("IDENTITY", "paper-p-id"));
     let mut app = g.app;
     std::fs::write(g.dir.join("shipped").join("shale-source-zammad.toml"), shale_addon_zammad::MANIFEST).unwrap();
+    app.installer_changed();
     assert_eq!(app.layout_collision("paper"), None);
     assert!(app.start("paper", &strings(&["paper"]), &waker()).is_ok());
     // two families of one add-on that share their folder, or their identity keys, cannot live together either
@@ -259,6 +263,7 @@ fn ext_120_a_family_folder_inside_or_holding_another_add_ons_or_a_core_sources_f
         let f = with_manifest(tag, "paper", "", &LAYOUTS.replace("FOLDER", folder));
         let mut app = f.app;
         std::fs::write(f.dir.join("shipped").join("shale-source-zammad.toml"), shale_addon_zammad::MANIFEST).unwrap();
+        app.installer_changed();
         app.refresh_claims(addons, &settings, core.clone(), false);
         (app.layout_collision("paper"), app.layout_collision("zammad"), app.start("paper", &strings(&["paper"]), &waker()))
     };

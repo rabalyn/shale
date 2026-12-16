@@ -16,6 +16,7 @@
 //! tests only until the download of #1028 is written (EXT-027); the page of Settings → Add-ons and the vault's `requires`
 //! list (EXT-029) are the app's (`super::app`).
 
+pub mod cached;
 pub mod installer;
 pub mod state;
 pub mod store;

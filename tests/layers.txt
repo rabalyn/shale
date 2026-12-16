@@ -21,6 +21,7 @@
 [modules]
 actions shell
 addon_settings feature
+addon_templates shell
 addon_ui shell
 addons feature
 app shell
@@ -30,6 +31,7 @@ bench shell
 bibliography feature
 block_cuts base
 board feature
+broker base
 busy shared
 calendar feature
 callout shared
@@ -45,17 +47,20 @@ colour_tags shared
 config base
 conflict base
 connect feature
+connector_hosts base
+connlog base
 console base
 contacts feature
 cursor_style shared
 data_usage feature
 device_local base
+diag shared
+diagram_canvas shared
 dialog shared
 digest base
 dms feature
 doc_text base
 docx_export feature
-dokuwiki_import feature
 download base
 drawing feature
 editor shared
@@ -64,8 +69,11 @@ editor_preview shared
 embed_size shared
 encoding base
 env_lock base
+events shared
 exe_paths base
 extension feature
+eyeballs base
+field_select shared
 file_drag shared
 file_picker shared
 find shared
@@ -76,63 +84,78 @@ fold shared
 fold_ui shared
 font_list shared
 fonts shared
+forge feature
 format shared
 format_bar shared
 formula_builder shared
 formula_menu shared
+front_assist shell
 fsutil base
 fts_query base
 galley_index shared
 git shared
 gitsync feature
+grant base
 graph feature
 graph_tree feature
 heading_levels shared
+heading_list shell
 history feature
 html_markdown base
 http_curl base
 http_redirect base
+i18n base
 image_cache shared
 import feature
+importers shell
 insert_assist shared
 instance base
 jobs base
 key_badges shared
+key_overlay shared
 keymap_view feature
 keys shared
 keys_ui shell
 known_vaults shared
+latex_engine shell
 layout shell
 limits base
 link_assist shared
 link_list shared
 link_preview shared
+link_row shared
 linkage shared
 lists shared
+logins base
 mail feature
 markdown base
 math shared
-matrix feature
 media shared
 media_download base
 mermaid feature
 modal_sources shell
 name_match shared
 netguard base
+netlimits base
 note_blocks shared
+note_create shared
 note_props shared
 note_rules shared
+note_types shared
 notify feature
 oauth_loopback base
 open_sources shell
 opener base
+own base
 outline_follow shared
 overlay shared
+palette shared
 pandoc_limit base
 panel_settle shared
 panel_sources shell
 panels shell
 pdf feature
+people shared
 personal_data feature
 picker shared
 proc_run base
@@ -140,6 +163,7 @@ program base
 properties shared
 properties_ui shared
 publish_rules shared
+push_status shared
 query_block feature
 quick_switch shell
 quote_levels shared
@@ -168,18 +192,23 @@ settings_file shell
 sidebar shell
 sidebar_sources shell
 sidebar_ui shell
+sink_doc shell
+sinks shared
 site_export feature
 social feature
 source_folders shared
 stitch shared
+svg_safe base
 syntax base
 table shared
 table_grid shared
 table_select shared
 tag_assist shared
 task_box shared
+templates feature
 text_buffer shared
 text_memo base
+text_menu shared
 text_view feature
 theme shared
 themes shared
@@ -190,6 +219,7 @@ time base
 today base
 trash shared
 tree_rows shared
+typst_engine shell
 ui_text shared
 undo shared
 unlinked feature
@@ -210,7 +240,6 @@ virtual_list shared
 web_images shared
 work_dir base
 xml_limits base
-xwiki_export feature
 
 [exceptions]
 addons -> chat
@@ -226,14 +255,13 @@ board -> drawing
 board -> panels
 busy -> script_live
 calendar -> app
-calendar -> connect
 calendar -> drawing
 callout -> layout
 callout -> thesis
 chat -> addons
 chat -> app
+chat -> extension
 chat -> import
-chat -> matrix
 chat -> personal_data
 chat -> thread
 cite_assist -> bibliography
@@ -269,9 +297,9 @@ data_usage -> addons
 data_usage -> app
 data_usage -> calendar
 data_usage -> chat
+data_usage -> extension
 data_usage -> import
 data_usage -> mail
-data_usage -> matrix
 data_usage -> mermaid
 data_usage -> social
 device_local -> git
@@ -282,8 +310,6 @@ docx_export -> import
 docx_export -> mermaid
 docx_export -> pdf
 docx_export -> thesis
-dokuwiki_import -> import
-download -> pdf
 editor -> bibliography
 editor -> clip
 editor -> dms
@@ -303,9 +329,11 @@ extension -> chat
 extension -> connect
 extension -> contacts
 extension -> data_usage
+extension -> forge
 extension -> import
 extension -> notify
 extension -> open_sources
+extension -> pdf
 extension -> update
 file_drag -> app
 file_drag -> board
@@ -331,22 +359,18 @@ git -> update
 gitsync -> actions
 gitsync -> addons
 gitsync -> app
-gitsync -> drawing
 graph -> graph_tree
 heading_levels -> app
 history -> app
 history -> data_usage
 history -> drawing
 history -> layout
-http_curl -> connect
-http_redirect -> connect
 image_cache -> data_usage
 import -> addons
 import -> app
 import -> calendar
 import -> clip
 import -> mail
-import -> pdf
 import -> social
 import -> thread
 instance -> actions
@@ -377,7 +401,6 @@ markdown -> reader
 markdown -> text_view
 markdown -> theme
 markdown -> vault
-matrix -> chat
 media -> addons
 media -> drawing
 mermaid -> pdf
@@ -393,7 +416,6 @@ notify -> sidebar_sources
 notify -> social
 opener -> media
 opener -> recovery
-pandoc_limit -> pdf
 pdf -> app
 pdf -> bibliography
 pdf -> board
@@ -408,6 +430,7 @@ properties_ui -> calendar
 properties_ui -> contacts
 publish_rules -> addons
 publish_rules -> board
+push_status -> addons
 query_block -> bases
 query_block -> board
 reader -> contacts
@@ -455,7 +478,6 @@ undo -> data_usage
 unlinked -> app
 unlinked -> layout
 update -> app
-update -> pdf
 update -> settings
 vault -> bases
 vault -> drawing
@@ -470,6 +492,3 @@ vault_state -> extension
 vault_state -> import
 vault_state -> sidebar_sources
 vault_state -> social
-vault_state -> xwiki_export
-xwiki_export -> app
-xwiki_export -> pdf

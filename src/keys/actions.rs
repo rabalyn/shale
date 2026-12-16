@@ -129,8 +129,11 @@ source_actions! {
     MAIL_LOAD => "mail.load", "Load the message (or the list of the folder) from the server", MailView, ["Shift+L"];
     MAIL_NEXT => "mail.next", "Next folder, message or line of the pane with the keyboard", MailView, ["J", "Down"];
     MAIL_PREV => "mail.prev", "Previous folder, message or line of the pane with the keyboard", MailView, ["K", "Up"];
-    MAIL_NEXT_FOLDER => "mail.next_folder", "Next folder", MailView, ["Ctrl+J"];
-    MAIL_PREV_FOLDER => "mail.prev_folder", "Previous folder", MailView, ["Ctrl+K"];
+    MAIL_NEXT_FOLDER => "mail.next_folder", "Next folder", MailView, ["Shift+J", "Ctrl+J"];
+    MAIL_PREV_FOLDER => "mail.prev_folder", "Previous folder", MailView, ["Shift+K", "Ctrl+K"];
+    // H / L step out of / into the pane: the mail folders, the mail list, the open mail (KEY-079)
+    MAIL_PANE_OUT => "mail.pane_out", "Out of the pane: the keyboard one pane to the left (folders, list, open mail)", MailView, ["H"];
+    MAIL_PANE_IN => "mail.pane_in", "Into the pane: the keyboard one pane to the right (folders, list, open mail)", MailView, ["L"];
     MAIL_MARK => "mail.mark", "Mark the message for a selection", MailView, ["X"];
     MAIL_SEARCH => "mail.search", "Search mail", MailView, ["Slash"];
     MAIL_SEARCH_SCOPE => "mail.search_scope", "Search all folders or this folder", MailView, ["T"];

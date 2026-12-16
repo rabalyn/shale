@@ -54,6 +54,10 @@ pub const MAX_IMAP_RESPONSE_LINES: usize = 100_000;
 /// Time one IMAP command may take to be answered, however slowly the server sends.
 pub const IMAP_COMMAND_BUDGET: Duration = Duration::from_secs(1800);
 
+/// The most bytes of a text file that are read, edited and kept in the history (EDIT-204, EDIT-315, SYNC-034): a longer one is shown read-only
+/// from its start and gets no version.
+pub const MAX_TEXT_FILE_BYTES: usize = 2 << 20;
+
 /// A code block of more bytes than this is not highlighted on the GUI thread, whatever its number of lines.
 pub const MAX_HIGHLIGHT_SYNC_BYTES: usize = 4096;
 /// A line longer than this ends the highlighting of its block: the rest stays plain.
@@ -180,12 +184,9 @@ pub fn load_texture(ctx: &egui::Context, name: impl Into<String>, image: egui::C
 
 /// Most bytes of one Word file that is looked at or imported.
 pub const MAX_DOCX_FILE_BYTES: u64 = 256 << 20;
-/// Most bytes of one iCalendar file or answer that is parsed.
-pub const MAX_ICS_FILE_BYTES: usize = 32 << 20;
-/// Most events one iCalendar text gives.
-pub const MAX_ICS_EVENTS: usize = 100_000;
-/// Most `RDATE` values, and most `EXDATE` values, one event keeps; the rest are dropped with a log (SEC-059).
-pub const MAX_ICS_DATES_PER_EVENT: usize = 10_000;
+/// Most bytes of one iCalendar file or answer that is parsed: the cap of the reader in the protocol crate (`ical`, EXT-190), which
+/// also caps the events of a text and the `RDATE` and `EXDATE` values of one event (the rest are dropped, SEC-059).
+pub use shale_ical::MAX_ICS_FILE_BYTES;
 /// Most bytes of one `.canvas` file that is opened.
 pub const MAX_CANVAS_FILE_BYTES: usize = 32 << 20;
 /// Most elements (a canvas's nodes and edges, a drawing's elements) one drawing file has.
@@ -215,6 +216,23 @@ pub const MAX_TB_MAILDIR_FILES: usize = 200_000;
 pub const MAX_TB_INDEX_BYTES: u64 = 256 << 20;
 #[cfg(target_os = "linux")]
 pub const MAX_TB_INDEX_ROWS: usize = 2_000_000;
+
+/// The biggest text file the personal-data check reads (SITE-099); a bigger one is a finding of its own, because it was not looked into.
+pub const MAX_PERSONAL_FILE_BYTES: u64 = 4 << 20;
+
+/// The longest stretch of a line the personal-data check looks at in one piece (SITE-099): a longer line is cut into pieces of
+/// this size, so no single line makes the check slow.
+pub const MAX_PERSONAL_LINE_BYTES: usize = 64 << 10;
+
+/// How far neighbouring pieces of a long line overlap (SITE-099): more than the longest thing the check looks for (an
+/// e-mail address is at most 254 bytes, a postal address or a contact's name is shorter than this), so nothing is lost at a cut.
+pub const MAX_PERSONAL_PIECE_OVERLAP: usize = 2048;
+
+/// The most findings the personal-data check lists for one file (SITE-099); the file then counts as "not checked to the end".
+pub const MAX_PERSONAL_FINDINGS_PER_FILE: usize = 200;
+
+/// The most names and addresses of known contacts the personal-data check holds (SITE-100); the rest is not looked for, and the dialog says so.
+pub const MAX_PERSONAL_KNOWN_PHRASES: usize = 200_000;
 
 /// Read a file of at most `max` bytes: its size is asked first, and the read itself stops one byte past `max`, so a file that
 /// grows while it is read, or a file with no size (a pipe), is not read whole either. A longer file is an `InvalidData`

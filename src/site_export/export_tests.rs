@@ -1057,3 +1057,25 @@ fn site_097_publishing_copies_the_files_a_note_links_also_when_they_lie_outside_
     media.sort();
     assert_eq!(media, ["static/media/files/Other/files/c.pdf", "static/media/files/addons/shared/b.png", "static/media/files/z_media/2026/12/a.pdf"], "each file once, the unlinked one not at all");
 }
+
+// spec: OWN-020, SITE-001
+#[test]
+fn own_020_no_file_of_the_site_holds_a_version_of_the_person_not_even_in_an_embedding_note_and_a_marker_without_a_partner_leaves_the_note_out_and_says_so() {
+    let f = Fixture::with(
+        "own020",
+        "\"all_notes\": true",
+        &[
+            ("A.md", "# A\n\ntext of a\n\n<!-- shale: mine -->\n## h\nSECRET ![[pic.png]]\n<!-- /shale: mine -->\n\n<!-- shale: check 1 sha256-64 a=0123456789abcdef -->\n"),
+            ("B.md", "# B\n\nbefore\n\n![[A#h]]\n\n![[A]]\n"),
+            ("C.md", "# C\n\n<!-- shale: mine -->\nSECRET\n"),
+            ("pic.png", "png"),
+        ],
+    );
+    let e = f.export();
+    let all = everything(&e);
+    assert!(!all.contains("SECRET") && !all.contains("shale: check") && !all.contains("shale: mine"), "a version of the person's is in the site");
+    assert!(all.contains("text of a"), "the rest of the note is");
+    assert!(e.warnings.iter().any(|w| w.contains("1 of your versions was not exported")), "{:?}", e.warnings);
+    assert!(e.warnings.iter().any(|w| w.contains("“C.md” is left out") && w.contains("line 3")), "the note is named: {:?}", e.warnings);
+    assert!(!e.notes.iter().any(|(n, _)| n == "C.md"), "and it is not in the site");
+}

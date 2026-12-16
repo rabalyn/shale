@@ -2,16 +2,50 @@
 
 Every change is listed in the header of `CHECKSUMS`; after a change run `sh scripts/check-vendor.sh --update`.
 
-## hayro-interpret: render deadline
+## hayro 0.10.0 (#1278)
+
+`hayro`, `hayro-interpret`, `hayro-syntax` 0.10.0, `hayro-font` 0.6.0, `hayro-cmap` 0.1.2, `hayro-ccitt` 0.6.0, `hayro-jbig2` 0.5.0 and
+`hayro-jpeg2000` 0.6.0 are the crates.io sources of 2026-12-07 (`hayro-postscript` 0.2.0 is unchanged), with `vello_cpu` and `vello_common`
+0.4.0, `glifo` 0.5.0, `skrifa` 0.50.0, `read-fonts` 0.47.0 and `fearless_simd_macros` 0.1.0 (new with the vello 0.4 crates), none of them in
+the offline cache. `skrifa` 0.49.0 and `read-fonts` 0.46.0 stay (glifo 0.5 and the Mermaid and window code use them), so those two have
+two entries each in `[patch.crates-io]` (`skrifa_49`, `skrifa_50`, `read-fonts_46`, `read-fonts_47`, with `package =`). Four changes of Shale,
+each marked by a `Shale` comment where it is made. Check them again at the next hayro release: the two upstream ones are dropped when 0.10.1
+has them, and hayro's own cancel hook (LaurenzV/hayro#1052) would replace the deadline.
+
+### hayro-interpret: render deadline
 
 In `src/interpret/mod.rs`, before `pub fn interpret`, add a thread-local `DEADLINE: Cell<Option<Instant>>`,
 `pub fn set_deadline(Option<Instant>)` and `fn deadline_passed()`; at the top of the `while let Some(op) = ops.next()`
-loop of `interpret` add `if deadline_passed() { break; }`. Shale sets it per page in `src/pdf/view.rs` (`render_each`).
+loop of `interpret` add `if deadline_passed() { break; }`. Shale sets it per page in `src/pdf/view.rs` (`render_each`). Forms, tiling
+patterns and Type 3 glyphs all run their content through `interpret`, so one check covers them (0.10 rewrote the file; the patch was
+applied again by hand).
 
-## hayro-syntax: inflate output cap
+### hayro-syntax: inflate output cap
 
-In `src/filter/lzw_flate.rs` add `const MAX_INFLATED: usize = 128 << 20;` and, in the flate2 (`unsafe` feature) decode, read
-each stream through `.take(MAX_INFLATED + 1)`; a longer result is refused (`None`) and no other decoder is tried.
+In `src/filter/lzw_flate.rs` (0.10 inflates with its own loops over `zlib-rs`, or `miniz_oxide` without the feature `unsafe`; the loops
+of 0.9 on `flate2` are gone) add `const MAX_INFLATED: usize = 128 << 20;` and an enum `Inflated { Done, Partial, TooLong }` as the
+result of both `inflate` functions. Each loop grows its output buffer to at most `MAX_INFLATED + 1` bytes (the zero window of the second try in
+front of it not counted) and returns `TooLong` when more than `MAX_INFLATED` bytes came out; `decode` then returns `None` and does not try
+the zero-window pass. Tests: `src/pdf/hayro_tests.rs::sec_045_a_flate_stream_*`.
+
+### hayro-interpret, hayro: negative dash lengths (upstream PR #1974, fixes LaurenzV/hayro#1971)
+
+Not in 0.10.0, merged upstream on 2026-12-12. A dash array with a negative length made kurbo run for ever. `src/convert.rs` gets
+`convert_dash_array` (an array with a negative length is dropped, a zero becomes 0.01, as before), `src/interpret/mod.rs` and
+`src/interpret/state.rs` call it for `d` and for `/D` of an ExtGState, and `hayro/src/path.rs` sums the lengths without `abs()`. Comments:
+"Shale: from upstream PR #1974, drop at hayro 0.10.1". Tests: `src/pdf/hayro_tests.rs::sec_098_*dash*`.
+
+### hayro-syntax: the end of an inline image (upstream PR #1979, fixes LaurenzV/hayro#1610)
+
+Not in 0.10.0, merged upstream on 2026-12-13. The end of inline image data was looked for by reading the rest of the content, which holds
+more inline images: the time doubled per image and a long chain overflowed the stack. `src/content/mod.rs`: `read_inline_image` calls
+`image_end` (one pass over the data; `InlineImageState` remembers that no later `EI` is followed by content), `is_image_end` and
+`follows_content` replace `starts_with_content`, and `UntypedIter` carries the state. Comments: "Shale: from upstream PR #1979, drop at
+hayro 0.10.1". The three PDFs of the upstream tests are not vendored. Tests: `src/pdf/hayro_tests.rs::sec_098_*inline*`.
+
+### read-fonts 0.47.0
+
+`src/tables/name/language.rs`: line endings only (CRLF to LF), as for 0.46.0.
 
 ## biblatex and hayagriva: no `paste`
 
@@ -81,9 +115,40 @@ build of Shale turns on), `examples/`, `tests/` and `benches/` are not vendored.
   (`bincode` read it through the decompressor in pieces of a few bytes). `Cargo.toml`: the `bincode` dependency and the feature name `bincode`
   (the features `dump-load` and `dump-create` keep their names) are gone. Tests of Shale's own: `tests/syntect_dumps.rs`.
 
+## mermaid-rs-renderer and sctk-adwaita: no `ttf-parser` (#268)
+
+`ttf-parser` (RUSTSEC-2026-0192, unmaintained) is also needed by Typst's crates, `krilla` and `usvg`/`fontdb` 0.23; those stay until a Typst
+release moves off it (#268, #852 stay open). The two users outside Typst are changed here and both end on `skrifa` 0.49, the copy of
+`vendor/skrifa-0.49.0` that Shale already uses. `ab_glyph` and `owned_ttf_parser` are out of `Cargo.lock` with them. The published `tests/`,
+`benches/`, `examples/`, `Cargo.lock`, the CI folder and, for `mermaid-rs-renderer`, `flake.nix` and `clippy.toml` are not vendored.
+
+- **`mermaid-rs-renderer` 0.3.1: text widths on `skrifa`, `fontdb` 0.24.** `src/font_metrics.rs` (new) is what `ttf_parser::Face` gave
+  `src/text_metrics.rs`: `Face::parse(data, index)`, `units_per_em`, `glyph_index(char)` and `glyph_hor_advance(glyph)`, written rule by rule after
+  `ttf-parser` 0.25 so that the widths, which decide the layout of every diagram, stay the same: the same refusals of a font (a face index
+  that does not exist, `head` of at least 54 bytes with 16 to 16384 units per em and a location format of 0 or 1, `hhea` of at least 36 bytes,
+  `maxp` of version 0.5 or 1.0 with at least one glyph), the same lookup (every Unicode `cmap` subtable in file order, the first hit wins, format 0
+  never maps to glyph 0) and the same `hmtx` rules (the last long record serves the glyphs after it, none for a glyph the table does not cover or
+  for a table that is too short). The raw table bytes are read with checked reads, the `cmap` subtables with `read-fonts`; nothing panics on a
+  broken font. Known differences: a variable font is measured at its default instance by both; `cmap` formats 2 and 8 never map (they are not
+  Unicode tables), and a few malformed subtables may be read differently by `read-fonts` and `ttf-parser`. `src/text_metrics.rs`: the `use`
+  line and six call sites (`Option` for `Result`, the glyph is a `u16`). `src/lib.rs`: `mod font_metrics;`. `Cargo.toml`: `ttf-parser` is
+  replaced by `skrifa` "0.49", `fontdb` "0.23" by "0.24" (same public API, no `ttf-parser`), and the `[[example]]`, `[[test]]` and `[[bench]]`
+  entries and the `criterion` dev-dependency are removed with their files. The optional `resvg` and `usvg` stay. The crate still keeps its font
+  copies in `$XDG_CACHE_HOME/mmdr/font-cache` as before (MERM-021). Test of Shale's own: `src/mermaid/fonts_tests.rs`.
+- **`sctk-adwaita` 0.10.1: the title text on `skrifa`.** The window frame that winit draws on Wayland when the compositor draws none
+  (GNOME) draws the title with the feature `ab_glyph`, which winit 0.30.13 turns on. `src/title/skrifa_renderer.rs` is the title renderer of
+  `sctk-adwaita` 0.12.0, unchanged (the system title font through `fc-match`, the memory-mapped file, the bundled Cantarell as the fallback when
+  the system font does not parse, the size in points times 96/72 and the scale, the colour; no kerning, and a hinted outline drawn with
+  `tiny-skia`, so the glyphs are not pixel for pixel those of `ab_glyph`); `src/title/ab_glyph_renderer.rs` is removed and
+  `src/title.rs` names the new module and type in its three places. `Cargo.toml`: the dependency `ab_glyph` is replaced by `skrifa` "0.49" (the
+  published 0.12.0 allows `>=0.40, <=0.44`), and the feature `ab_glyph` keeps its name (winit asks for it) and now means `dep:skrifa` with
+  `memmap2`. Everything else of 0.10.1 (`smithay-client-toolkit` 0.19, `tiny-skia` 0.11) is unchanged.
+
 ## oauth2 and syntect: the lifetime lint of rustc 1.100
 
 Path dependencies are not lint-capped, so `cargo build` warned (`mismatched_lifetime_syntaxes`) about code of the published crates. The elided lifetime
 is written `'_` and nothing else changes: in oauth2 `src/client.rs` ten return types (`AuthorizationRequest<'_>`, `ClientCredentialsTokenRequest<'_, TE, TR>`,
 `CodeTokenRequest<'_, TE, TR>`, `DeviceAuthorizationRequest<'_, TE>`, `RevocationRequest<'_, RT, TRE>`, also inside `Result<...>`); in syntect
 `src/parsing/yaml_load.rs` `Parser<'_>` of `Parser::new`.
+
+`sctk-adwaita` also gets the `'_` fix of the lifetime lint (`src/parts.rs` `Iter<'_, Part>`; `src/theme.rs` five `Paint<'_>` return types), nothing else changes there.

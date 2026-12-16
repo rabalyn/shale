@@ -212,7 +212,7 @@ impl ShaleApp {
         }
         // the feeds open in tabs look for new posts every few minutes
         self.social.check_every = Duration::from_secs(u64::from(self.cfg.social_check_minutes) * 60);
-        self.social.week_monday = self.cfg.week_starts_monday;
+        self.social.week_monday = self.cfg.calendar.week_starts_monday;
         // a code that is no code (a hand-edited settings file) is the system's language
         self.social.post_language = if crate::social::language::is_code(&self.cfg.social_post_language) { self.cfg.social_post_language.clone() } else { crate::social::language::system() };
         // the Notifications feeds are checked too while the Feeds source of the notifications is on (NOTIF-103)

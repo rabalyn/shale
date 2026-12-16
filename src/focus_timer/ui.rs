@@ -172,7 +172,7 @@ impl ShaleApp {
             };
             ui.add_space(6.0);
             ui.horizontal(|ui| {
-                if pointer(ui.button(if m.running() { "Pause" } else { "Resume" })).on_hover_text("Pause or go on (Ctrl+Shift+P)").clicked() {
+                if pointer(ui.button(if m.running() { "Pause" } else { "Resume" })).on_hover_text("Pause or go on (Ctrl+Alt+P; no default key on Windows)").clicked() {
                     act = Act::Toggle;
                 }
                 if pointer(ui.button("Skip")).on_hover_text("Go to the next phase now (Ctrl+Shift+S)").clicked() {
@@ -182,7 +182,7 @@ impl ShaleApp {
                     act = Act::Reset;
                 }
             });
-        } else if pointer(ui.add_sized([ui.available_width().min(160.0), 30.0], egui::Button::new("Start"))).on_hover_text("Start the preset (Ctrl+Shift+P)").clicked() {
+        } else if pointer(ui.add_sized([ui.available_width().min(160.0), 30.0], egui::Button::new("Start"))).on_hover_text("Start the preset (Ctrl+Alt+P; no default key on Windows)").clicked() {
             act = Act::Toggle;
         }
         ui.add_space(10.0);

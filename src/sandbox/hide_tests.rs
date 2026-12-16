@@ -44,7 +44,7 @@ fn sec_060_the_hidden_roots_are_run_tmp_the_home_and_the_runtime_folder_and_the_
 // spec: SEC-060
 #[test]
 fn sec_060_below_a_hidden_root_only_the_places_of_the_policy_and_its_sockets_are_bound_back() {
-    let dir = test_dir::TestDir::new("hide-plan");
+    let dir = test_dir::TestDir::for_sockets("hide-plan");
     let root = std::fs::canonicalize(dir.path()).unwrap();
     for d in ["lib", "lib/sub", "data", "work", "run/agent", "elsewhere"] {
         std::fs::create_dir_all(root.join(d)).unwrap();

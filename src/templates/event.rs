@@ -1,0 +1,281 @@
+//! The calendar event of a template (TPL-081 to TPL-083, TPL-086, #1215): the values `{{event:…}}` is filled from, the keys a made note keeps
+//! (`event`, `event-stamp`, `event-data`) and what "Update from event" works out from them. Templates may not use the calendar (ADR-0066), so
+//! the window turns the event into [`EventValues`], plain data, and this is a pure function of it; nothing here reads a calendar.
+
+use super::expand::{format_date, Stamp};
+use crate::markdown;
+use crate::properties::{self, Value};
+
+/// The front matter key that holds the uid of the event, and for a repeating event the date of the occurrence (TPL-083).
+pub const KEY: &str = "event";
+/// The key that holds the stamp of the event's version, `SEQUENCE/LAST-MODIFIED` (TPL-086).
+pub const STAMP: &str = "event-stamp";
+/// The key that holds the snapshot: the values of the event that the template wrote into the front matter, as one line of JSON (TPL-086).
+pub const DATA: &str = "event-data";
+/// The label of the one question a template asks for its event (TPL-081); the step shows it as the palette's own message.
+pub const LABEL: &str = "event";
+
+/// What `{{event:…}}` is filled from: the chosen occurrence, as text, made by the window from the calendar (TPL-081).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct EventValues {
+    /// the uid, and for a repeating event `#` and the date of the occurrence (TPL-083)
+    pub key: String,
+    /// `SEQUENCE/LAST-MODIFIED` as the event says them, empty when it has neither (TPL-086)
+    pub stamp: String,
+    pub title: String,
+    pub start: Option<Stamp>,
+    pub end: Option<Stamp>,
+    pub all_day: bool,
+    pub location: String,
+    /// the organizer as a line: a link to the person note, else the name (TPL-082)
+    pub organizer: String,
+    /// one line per attendee: the link or the name, and the reply in parentheses (TPL-082)
+    pub attendees: Vec<String>,
+    pub description: String,
+    pub url: String,
+    pub calendar: String,
+    /// who is invited, each person once (the own addresses of the person count as one, CAL-047): what "Update from event" compares (TPL-088)
+    pub people: Vec<Invitee>,
+}
+
+/// One person invited to the event, as the snapshot keeps them (TPL-088).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Invitee {
+    /// what identifies the person across a reload: the lower-case address (`own` for the person's own addresses, all as one), else the name
+    pub key: String,
+    /// how the note writes the person: a link to the person note, else the plain name
+    pub who: String,
+    /// the name for a question
+    pub name: String,
+    /// the reply: `accepted`, `declined`, `tentative` or `none`
+    pub reply: String,
+}
+
+/// A name after `event:` (TPL-081).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Field {
+    Title,
+    /// with an optional `:FORMAT` of the letters of `{{date:…}}`
+    Start(Option<String>),
+    End(Option<String>),
+    Date,
+    Time,
+    Location,
+    Organizer,
+    Attendees,
+    Description,
+    Url,
+    Calendar,
+}
+
+impl Field {
+    /// The field of what follows `event:` in a placeholder; none for any other name (it stays as written, TPL-081).
+    pub fn parse(rest: &str) -> Option<Field> {
+        let (name, format) = match rest.split_once(':') {
+            Some((n, f)) => (n, Some(f.to_string())),
+            None => (rest, None),
+        };
+        match (name, format) {
+            ("start", f) => Some(Field::Start(f.filter(|f| !f.is_empty()))),
+            ("end", f) => Some(Field::End(f.filter(|f| !f.is_empty()))),
+            ("title", None) => Some(Field::Title),
+            ("date", None) => Some(Field::Date),
+            ("time", None) => Some(Field::Time),
+            ("location", None) => Some(Field::Location),
+            ("organizer", None) => Some(Field::Organizer),
+            ("attendees", None) => Some(Field::Attendees),
+            ("description", None) => Some(Field::Description),
+            ("url", None) => Some(Field::Url),
+            ("calendar", None) => Some(Field::Calendar),
+            _ => None,
+        }
+    }
+
+    /// Can the value have several lines?
+    pub fn multi_line(&self) -> bool {
+        matches!(self, Field::Attendees | Field::Description)
+    }
+}
+
+impl EventValues {
+    fn stamped(&self, at: Option<Stamp>, format: Option<&str>) -> String {
+        let Some(at) = at else { return String::new() };
+        format_date(format.unwrap_or(if self.all_day { "YYYY-MM-DD" } else { "YYYY-MM-DD HH:mm" }), &at)
+    }
+
+    /// The value of `field`, as text; the lines of the attendees are separated by a line break (TPL-081).
+    pub fn value(&self, field: &Field) -> String {
+        match field {
+            Field::Title => self.title.clone(),
+            Field::Start(f) => self.stamped(self.start, f.as_deref()),
+            Field::End(f) => self.stamped(self.end, f.as_deref()),
+            Field::Date => self.stamped(self.start, Some("YYYY-MM-DD")),
+            Field::Time if self.all_day => String::new(),
+            Field::Time => self.stamped(self.start, Some("HH:mm")),
+            Field::Location => self.location.clone(),
+            Field::Organizer => self.organizer.clone(),
+            Field::Attendees => self.attendees.join("\n"),
+            Field::Description => self.description.clone(),
+            Field::Url => self.url.clone(),
+            Field::Calendar => self.calendar.clone(),
+        }
+    }
+
+    /// The value on one line, as the snapshot keeps it and as a front matter value is written.
+    pub fn flat(&self, field: &Field) -> String {
+        self.value(field).lines().map(str::trim).filter(|l| !l.is_empty()).collect::<Vec<_>>().join(", ")
+    }
+}
+
+/// What the template wrote into one front matter key from the event (TPL-086): the key, the `event:` part of the placeholder and the value.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Entry {
+    pub key: String,
+    /// what follows `event:` in the placeholder, for example `location` or `start:HH:mm`
+    pub field: String,
+    pub value: String,
+}
+
+/// What `event-data` holds: the values written into front matter keys and the people invited (TPL-086, TPL-088).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Snapshot {
+    pub entries: Vec<Entry>,
+    pub people: Vec<Invitee>,
+}
+
+/// The snapshot as the line of JSON that `event-data` holds: `{"keys": {"key": ["field", "value"], …}, "people": [["key", "who", "name", "reply"], …]}`.
+pub fn snapshot_text(snapshot: &Snapshot) -> String {
+    let keys: serde_json::Map<String, serde_json::Value> = snapshot.entries.iter().map(|e| (e.key.clone(), serde_json::json!([e.field, e.value]))).collect();
+    let people: Vec<serde_json::Value> = snapshot.people.iter().map(|p| serde_json::json!([p.key, p.who, p.name, p.reply])).collect();
+    serde_json::json!({ "keys": keys, "people": people }).to_string()
+}
+
+/// The snapshot of a note: what `event-data` holds; empty when the note has none or it is not what [`snapshot_text`] writes.
+pub fn read_snapshot(note: &str) -> Snapshot {
+    let Some(json) = value_of(note, DATA) else { return Snapshot::default() };
+    let Ok(serde_json::Value::Object(map)) = serde_json::from_str::<serde_json::Value>(&json) else { return Snapshot::default() };
+    let entries = map
+        .get("keys")
+        .and_then(|k| k.as_object())
+        .map(|keys| {
+            keys.iter()
+                .filter_map(|(key, v)| {
+                    let pair = v.as_array()?;
+                    Some(Entry { key: key.clone(), field: pair.first()?.as_str()?.to_string(), value: pair.get(1)?.as_str()?.to_string() })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let people = map
+        .get("people")
+        .and_then(|p| p.as_array())
+        .map(|list| {
+            list.iter()
+                .filter_map(|p| {
+                    let p = p.as_array()?;
+                    let text = |i: usize| p.get(i).and_then(|v| v.as_str()).map(str::to_string);
+                    Some(Invitee { key: text(0)?, who: text(1)?, name: text(2)?, reply: text(3)? })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    Snapshot { entries, people }
+}
+
+/// The first value of the front matter key `key` of `note` (case ignored).
+pub fn value_of(note: &str, key: &str) -> Option<String> {
+    markdown::front_matter_values(note).into_iter().find(|(k, _)| k.eq_ignore_ascii_case(key)).and_then(|(_, v)| v.into_iter().next()).filter(|v| !v.trim().is_empty())
+}
+
+/// The `event:` of a note, none when it has none.
+pub fn key_of(note: &str) -> Option<String> {
+    value_of(note, KEY)
+}
+
+/// `text` (a made note's or template's text) with the keys that tie it to the event: `event` and `event-stamp` when there is a stamp, and the
+/// snapshot when the template wrote values of the event into its front matter (TPL-083, TPL-086).
+pub fn with_keys(text: &str, event: &EventValues, snapshot: &[Entry]) -> String {
+    let mut out = properties::write(text, KEY, &Value::Text(event.key.clone()));
+    if !event.stamp.is_empty() {
+        out = properties::write(&out, STAMP, &Value::Text(event.stamp.clone()));
+    }
+    let snapshot = Snapshot { entries: snapshot.to_vec(), people: event.people.clone() };
+    if !snapshot.entries.is_empty() || !snapshot.people.is_empty() {
+        out = properties::write(&out, DATA, &Value::Text(snapshot_text(&snapshot)));
+    }
+    out
+}
+
+/// One key of the note whose value the event says differently now (TPL-086): the key and the value of the event now.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Change {
+    pub key: String,
+    pub new: String,
+}
+
+/// The values of the snapshot of `note` that the event `current` says differently now, for the keys the note still has (TPL-086): a key the person
+/// removed is not brought back, and a value that is the same in the event is no change, however the note's own value reads.
+pub fn changes(note: &str, current: &EventValues) -> Vec<Change> {
+    let has = |k: &str| markdown::front_matter_values(note).iter().any(|(n, _)| n.eq_ignore_ascii_case(k));
+    read_snapshot(note)
+        .entries
+        .into_iter()
+        .filter(|e| has(&e.key))
+        .filter_map(|e| {
+            let new = current.flat(&Field::parse(&e.field)?);
+            (new != e.value).then_some(Change { key: e.key, new })
+        })
+        .collect()
+}
+
+/// The front matter, `---` lines and all, that holds the new values of `changes`: what the merge of #1211 compares the note with (TPL-086).
+pub fn front_of(changes: &[Change]) -> String {
+    let mut out = String::from("---\n");
+    for c in changes {
+        out.push_str(&format!("{}: {}\n", c.key, super::escape::yaml_value(&c.new)));
+    }
+    out.push_str("---\n");
+    out
+}
+
+/// `note` with the stamp and the snapshot of the event as `current` says them now: what is done after the questions, whatever was answered (TPL-086).
+pub fn refreshed(note: &str, current: &EventValues) -> String {
+    let entries: Vec<Entry> = read_snapshot(note).entries.into_iter().filter_map(|e| Some(Entry { value: current.flat(&Field::parse(&e.field)?), ..e })).collect();
+    let snapshot = Snapshot { entries, people: current.people.clone() };
+    let mut out = note.to_string();
+    if !current.stamp.is_empty() {
+        out = properties::write(&out, STAMP, &Value::Text(current.stamp.clone()));
+    }
+    if !snapshot.entries.is_empty() || !snapshot.people.is_empty() {
+        out = properties::write(&out, DATA, &Value::Text(snapshot_text(&snapshot)));
+    }
+    out
+}
+
+/// What the event says about the people since the snapshot of the note (TPL-088): who was invited since, who is not any more, and who is still
+/// invited with another reply. Compared with the snapshot, never with the text of the note, so what the person wrote does not show up.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PeopleChange {
+    pub added: Vec<Invitee>,
+    pub removed: Vec<Invitee>,
+    /// (the person as the snapshot has them, the person as the event says now)
+    pub replied: Vec<(Invitee, Invitee)>,
+}
+
+/// The change of the people between the snapshot of `note` and the event `current` (TPL-088). A note with no list of people in its snapshot has no change.
+pub fn people_changes(note: &str, current: &EventValues) -> PeopleChange {
+    let before = read_snapshot(note).people;
+    if before.is_empty() && !markdown::front_matter_values(note).iter().any(|(k, _)| k.eq_ignore_ascii_case(DATA)) {
+        return PeopleChange::default();
+    }
+    let mut change = PeopleChange::default();
+    for now in &current.people {
+        match before.iter().find(|b| b.key == now.key) {
+            None => change.added.push(now.clone()),
+            Some(old) if old.reply != now.reply => change.replied.push((old.clone(), now.clone())),
+            Some(_) => {}
+        }
+    }
+    change.removed = before.into_iter().filter(|b| !current.people.iter().any(|n| n.key == b.key)).collect();
+    change
+}

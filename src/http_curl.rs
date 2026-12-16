@@ -10,9 +10,10 @@
 //!   never sends the password along a redirect to another server;
 //! - header values with line breaks or control characters are refused (no header injection).
 //!
-//! It lived in `calendar/dav.rs` until #868 and moved here unchanged.
+//! It lived in `calendar/dav.rs` until #868 and moved here unchanged (the CalDAV client left the host in #1023: the CalDAV add-on reaches its server through the
+//! host's connection service, which sends through [`request_hop`]).
 
-use crate::connect::Grant;
+use crate::grant::Grant;
 use crate::http_redirect::{self, HttpError};
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, Ipv6Addr};
@@ -106,8 +107,8 @@ impl Origin {
 /// A host in its one canonical form, for [`Origin`] and for the grants of `connect::Grant` (SEC-065): lower case, a name
 /// in its IDNA punycode form (`bücher.example` is `xn--bcher-kva.example`), one trailing dot removed, an IPv4 address in
 /// dotted decimal and an IPv6 address in its shortest form in brackets (also when it came without them). Text that is no
-/// host (an empty name, `a..b`, a name ending in a number such as `0x7f.1` or `2130706433` that a resolver would read as an address, a
-/// name IDNA refuses) is an error.
+/// host (an empty name, `a..b`, a name ending in a number such as `0x7f.1`, `0177.0.0.1` or `2130706433` that a resolver would read as an address, a
+/// zone id such as `fe80::1%eth0`, a name IDNA refuses) is an error.
 pub fn normalize_host(host: &str) -> Result<String, String> {
     let h = host.trim();
     let bad = || format!("bad server name {host:?}");
@@ -124,10 +125,9 @@ pub fn normalize_host(host: &str) -> Result<String, String> {
     if let Ok(a) = h.parse::<Ipv4Addr>() {
         return Ok(a.to_string());
     }
-    // a name whose last label is a number (`127.1`, `0x7f.1`, `2130706433`) is an address to a resolver, not a name
-    let last = h.rsplit('.').next().unwrap_or("");
-    let hex = last.strip_prefix("0x").or_else(|| last.strip_prefix("0X"));
-    if last.chars().all(|c| c.is_ascii_digit()) || hex.is_some_and(|r| r.chars().all(|c| c.is_ascii_hexdigit())) {
+    // a name whose last label is a number (`127.1`, `0x7f.1`, `2130706433`, `0177.0.0.1`, `1.2.3.04`) is an address to a
+    // resolver, not a name: refused, never interpreted (SEC-073)
+    if crate::netguard::number_like(h) {
         return Err(bad());
     }
     let ascii = idna::domain_to_ascii(h).map_err(|_| bad())?.to_ascii_lowercase();
@@ -150,11 +150,6 @@ pub fn check_url(url: &str) -> Result<Origin, String> {
         return Err("only https:// addresses are allowed: http:// would send your password unencrypted (it is only accepted for a server on this computer)".into());
     }
     Ok(o)
-}
-
-/// Both addresses are on the same server (scheme, host and port).
-pub fn same_server(a: &str, b: &str) -> bool {
-    matches!((Origin::parse(a), Origin::parse(b)), (Ok(x), Ok(y)) if x == y)
 }
 
 /// The host of an address, for messages.
@@ -246,7 +241,9 @@ pub fn clean_etag(s: &str) -> Option<String> {
 #[cfg(test)]
 pub(crate) static TEST_CA: std::sync::Mutex<Option<std::path::PathBuf>> = std::sync::Mutex::new(None);
 
-/// One HTTP request with any headers; the answer's body as text.
+/// One HTTP request with any headers; the answer's body as text. The server of `url` is the account's own (tests: the
+/// connectors name their server with [`server_grant`] and send through [`request_text_granted`]).
+#[cfg(test)]
 pub fn request_with(method: &str, url: &str, headers: &[&str], body: &str, acct: &Account) -> Result<Response, String> {
     request_opts(method, url, headers, body, acct, true)
 }
@@ -255,10 +252,22 @@ pub fn request_with(method: &str, url: &str, headers: &[&str], body: &str, acct:
 /// its form holds secrets and must go only where it was addressed).
 pub fn request_opts(method: &str, url: &str, headers: &[&str], body: &str, acct: &Account, follow: bool) -> Result<Response, String> {
     let grant = own_grant(url)?;
-    let mut r = request_bytes_opts(method, url, headers, body, acct, MAX_BYTES, How { follow, upload: None, grant: &grant })?;
+    let r = request_bytes_opts(method, url, headers, body, acct, MAX_BYTES, How { follow, upload: None, grant: &grant })?;
+    Ok(text_response(r))
+}
+
+/// Like [`request_with`] with the hosts of `grant` (a connector's server and the redirects the person allowed) and a
+/// structured error: a redirect to a host that is not on the list is [`HttpError::NeedsApproval`] (SEC-066).
+pub fn request_text_granted(method: &str, url: &str, headers: &[&str], body: &str, acct: &Account, grant: &Grant) -> Result<Response, HttpError> {
+    let r = request_bytes_opts(method, url, headers, body, acct, MAX_BYTES, How { follow: true, upload: None, grant })?;
+    Ok(text_response(r))
+}
+
+/// The answer with its body as text; the bytes are wiped.
+fn text_response(mut r: BytesResponse) -> Response {
     let text = String::from_utf8_lossy(&r.body).into_owned();
     r.body.zeroize();
-    Ok(Response { status: r.status, body: text, url: r.url, etag: r.etag })
+    Response { status: r.status, body: text, url: r.url, etag: r.etag }
 }
 
 /// The answer to `request_bytes`: the body is raw (pictures, video).
@@ -275,12 +284,14 @@ pub struct BytesResponse {
     pub date: Option<String>,
     /// the `Retry-After` header of the answer, when it holds no control character
     pub retry_after: Option<String>,
-    /// the `XWiki-Form-Token` header of the answer (XWIKI-049), when it holds no control character
-    pub form_token: Option<String>,
-    /// the `XWiki-User` header of the answer: the signed-in user, absent for a guest (XWIKI-050)
-    pub xwiki_user: Option<String>,
+    /// the headers of the answer whose name starts with `X` (a token or a user the target names), the last of each name, each without a control
+    /// character and at most 32: only the host reads them, and a sink's helper gets those its manifest names (EXT-135)
+    pub x_headers: Vec<(String, String)>,
+    /// the `Set-Cookie` lines of the answer, each without a control character: only the host reads them (the session jar of a sink, EXT-135)
+    pub set_cookies: Vec<String>,
 }
 
+#[cfg(test)]
 /// One HTTP request with any headers and a binary answer of at most `max_bytes` (bigger answers
 /// are an error). All the security rules of this file apply. The server of `url` is the account's own and the
 /// only one that gets the login (`acct`, an `Authorization`, `Cookie` or `Proxy-Authorization` header): a redirect to
@@ -291,13 +302,6 @@ pub fn request_bytes(method: &str, url: &str, headers: &[&str], body: &str, acct
     Ok(request_bytes_granted(method, url, headers, body, acct, max_bytes, &grant)?)
 }
 
-/// Like [`request_bytes`], but a redirect is not followed: the answer is the `3xx` itself (the XWiki session cookie login, XWIKI-047:
-/// a redirect of a REST call is a sign-in page).
-pub fn request_bytes_nofollow(method: &str, url: &str, headers: &[&str], body: &str, acct: &Account, max_bytes: u64) -> Result<BytesResponse, String> {
-    let grant = own_grant(url)?;
-    Ok(request_bytes_opts(method, url, headers, body, acct, max_bytes, How { follow: false, upload: None, grant: &grant })?)
-}
-
 /// Like [`request_bytes`] with the hosts of `grant` (the account's own server and the hosts a redirect may go to) and a
 /// structured error: a redirect to a host that is not granted is [`HttpError::NeedsApproval`].
 pub fn request_bytes_granted(method: &str, url: &str, headers: &[&str], body: &str, acct: &Account, max_bytes: u64, grant: &Grant) -> Result<BytesResponse, HttpError> {
@@ -306,18 +310,28 @@ pub fn request_bytes_granted(method: &str, url: &str, headers: &[&str], body: &s
 
 /// The grant of a request that names no other server: `url` is the account's own server.
 fn own_grant(url: &str) -> Result<Grant, String> {
-    Grant::new().own_url(url)
+    server_grant("", url)
 }
 
-/// Whether a header line carries a login (`Authorization`, `Cookie`, `Proxy-Authorization`, the XWiki form token): it goes only to the own server.
+/// The grant of a connector: `url` is its server as the person set it (SEC-065), the only one that gets the login, and the
+/// hosts the person allowed redirects to for it (`connector_hosts`, SEC-066) are on the list without one. `kind` names the
+/// connector in a refusal and in the question about a redirect ("CalDAV server", "Paperless server"); empty: "the server".
+pub fn server_grant(kind: &str, url: &str) -> Result<Grant, String> {
+    let o = Origin::parse(url)?;
+    let key = o.label();
+    let kind = if kind.is_empty() { "the server" } else { kind };
+    Ok(Grant::new().named(&format!("{kind} {key}")).keyed(&key).own(&o.host, &[o.port]).approved(&crate::connector_hosts::approved(&key)))
+}
+
+/// Whether a header line carries a login (`Authorization`, `Cookie`, `Proxy-Authorization`, a header named like a token): it goes only to the own server.
 fn is_login_header(line: &str) -> bool {
     let name = line.split(':').next().unwrap_or("").trim().to_ascii_lowercase();
-    matches!(name.as_str(), "authorization" | "cookie" | "proxy-authorization" | "xwiki-form-token")
+    matches!(name.as_str(), "authorization" | "cookie" | "proxy-authorization") || name.ends_with("token")
 }
 
 /// Like [`request_bytes`] for an address that another person supplied (a picture of a post, the host of a `did:web`
 /// account): no login, and only servers on the public internet. The name is resolved here, every address must be
-/// public, and curl is pinned to the one that was checked, also for each redirect (SEC-050).
+/// public, and the connection broker connects to the one that was checked, also for each redirect (SEC-050, SEC-071).
 pub fn request_bytes_public(method: &str, url: &str, headers: &[&str], max_bytes: u64) -> Result<BytesResponse, String> {
     let none = Account { url: String::new(), username: String::new(), password: crate::secret::Secret::default() };
     Ok(request_bytes_opts(method, url, headers, "", &none, max_bytes, How { follow: true, upload: None, grant: &Grant::any() })?)
@@ -353,12 +367,29 @@ fn curl_plain(s: &str) -> bool {
 
 /// Like [`request_bytes`] with a file as the body (SOC-053). The path must be one Shale made (no
 /// `"`, `;`, `,` or control character in it; a backslash is a normal part of a Windows path). Uploads may take longer than other requests.
+/// (Tests: the connectors send through [`request_upload_granted`].)
+#[cfg(test)]
 pub fn request_upload(method: &str, url: &str, headers: &[&str], upload: Upload, acct: &Account, max_bytes: u64) -> Result<BytesResponse, String> {
     request_upload_opts(method, url, headers, upload, acct, max_bytes, true)
 }
 
-/// Like [`request_upload`]; `follow` = false follows no redirect: the answer is the `3xx` itself (XWIKI-047).
+#[cfg(test)]
+/// Like [`request_upload`]; `follow` = false follows no redirect: the answer is the `3xx` itself.
 pub fn request_upload_opts(method: &str, url: &str, headers: &[&str], upload: Upload, acct: &Account, max_bytes: u64, follow: bool) -> Result<BytesResponse, String> {
+    plain_upload(upload)?;
+    let grant = own_grant(url)?;
+    Ok(request_bytes_opts(method, url, headers, "", acct, max_bytes, How { follow, upload: Some(upload), grant: &grant })?)
+}
+
+/// Like [`request_upload`] with the hosts of `grant` and a structured error (a redirect to a host that is not on the list is
+/// [`HttpError::NeedsApproval`], SEC-066).
+pub fn request_upload_granted(method: &str, url: &str, headers: &[&str], upload: Upload, acct: &Account, max_bytes: u64, grant: &Grant) -> Result<BytesResponse, HttpError> {
+    plain_upload(upload)?;
+    request_bytes_opts(method, url, headers, "", acct, max_bytes, How { follow: true, upload: Some(upload), grant })
+}
+
+/// The file of an upload has a name and a type that curl's input can carry unchanged.
+fn plain_upload(upload: Upload) -> Result<(), String> {
     let (path, mime) = match upload {
         Upload::Raw { path } => (path, ""),
         Upload::Form { path, mime, .. } => (path, mime),
@@ -367,14 +398,12 @@ pub fn request_upload_opts(method: &str, url: &str, headers: &[&str], upload: Up
     if !curl_plain(p) || !curl_plain(mime) {
         return Err("the file cannot be sent (its name or type has special characters)".into());
     }
-    let grant = own_grant(url)?;
-    Ok(request_bytes_opts(method, url, headers, "", acct, max_bytes, How { follow, upload: Some(upload), grant: &grant })?)
+    Ok(())
 }
 
 /// The curl command of a request: its arguments hold no user name, password, header or body (they
 /// arrive on standard input, `-K -`, SEC-002), and `-q` comes first so that `~/.curlrc` is ignored.
-fn curl_command(protos: &str, max_time: &str, max_bytes: u64, method: &str, url: &str, pin: (Option<&str>, crate::sandbox::Target), upload: Option<&std::path::Path>) -> std::process::Command {
-    let (pin, target) = pin;
+fn curl_command(protos: &str, max_time: &str, max_bytes: u64, method: &str, url: &str, target: crate::sandbox::Target, upload: Option<&std::path::Path>) -> Result<std::process::Command, String> {
     // the sandbox (SEC-060): the system and the certificates to read and no home, nothing to write (the answer goes to
     // standard output), only the port of `url` (and of the proxy) to connect to, no redirect (SEC-051) and a clean environment
     #[cfg(test)]
@@ -383,23 +412,28 @@ fn curl_command(protos: &str, max_time: &str, max_bytes: u64, method: &str, url:
     let test_ca: Vec<std::path::PathBuf> = Vec::new();
     // the file of an upload is read by curl itself (named in the configuration on standard input)
     let reads: Vec<&std::path::Path> = test_ca.iter().map(std::path::PathBuf::as_path).chain(upload).collect();
-    let mut policy = crate::sandbox::curl::curl(&crate::sandbox::curl::Fetch { url, follows: false, output_dir: None, timeout: std::time::Duration::from_secs(max_time.parse().unwrap_or(300)), max_bytes: None, read_also: &reads });
-    // the kind of address curl is pinned to (a Windows AppContainer chooses its network capability by it; other systems ignore it)
-    policy.target = target;
-    let mut curl = crate::program::confined("curl", &policy);
+    // curl has no network and no resolver and goes through the connection broker's endpoint, which resolves, checks and pins the name
+    // itself (SEC-067, SEC-071)
+    let fetch = crate::sandbox::curl::Fetch { url, output_dir: None, timeout: std::time::Duration::from_secs(max_time.parse().unwrap_or(300)), max_bytes: None, read_also: &reads };
+    let (mut curl, endpoint) = crate::sandbox::curl::confined_curl(&fetch, target, "curl")?;
     // -q must come first: don't read ~/.curlrc (it could turn off certificate checks or trace the password to a file)
     // curl never follows a redirect itself (SEC-051): `request_bytes_opts` reads the answer, checks the next address and asks again
-    curl.args(["-q", "-sS", "-g", "-i", "--max-redirs", "0"]).args(["--proto", protos, "--proto-redir", protos]).args(["--connect-timeout", "10", "--max-time", max_time, "--max-filesize", &max_bytes.to_string()]);
-    if let Some(p) = pin {
-        curl.args(["--resolve", p]);
-    }
+    curl.args(["-q", "-sS", "-g", "-i", "--max-redirs", "0"]).args(["--proto", protos, "--proto-redir", protos]).args([
+        "--connect-timeout",
+        &crate::netlimits::CURL_CONNECT_TIMEOUT.as_secs().to_string(),
+        "--max-time",
+        max_time,
+        "--max-filesize",
+        &max_bytes.to_string(),
+    ]);
+    curl.args(crate::sandbox::curl::proxy_args(&endpoint));
     // tests only: trust the test environment's certificate authority (tests/caldav-env/, CALENV-002)
     #[cfg(test)]
     if let Some(ca) = TEST_CA.lock().unwrap().as_ref() {
         curl.arg("--cacert").arg(ca);
     }
     curl.args(["-X", method, "-w", WRITE_OUT, "-K", "-", url]);
-    curl
+    Ok(curl)
 }
 
 /// One request, and the redirects of its answer when `how.follow`: the core `http_redirect::follow` makes each hop a
@@ -419,7 +453,38 @@ fn request_bytes_opts(method: &str, url: &str, headers: &[&str], body: &str, acc
     http_redirect::follow(&plan, &http_redirect::SYSTEM, &mut send).map(|(r, _)| r)
 }
 
-/// One request to `url`, no redirect followed, curl pinned to `pin`; the answer and the address its `Location` header names.
+/// The lines of curl's configuration that name what is sent: the body (in the line itself, or the file `body_file`) and the file or form of an upload.
+fn push_payload(cfg: &mut String, body: &str, body_file: Option<&BodyFile>, upload: Option<Upload>) {
+    if let Some(file) = body_file {
+        cfg.push_str("data-binary = ");
+        quote_into(cfg, &["@", &file.0.to_string_lossy()]);
+        cfg.push('\n');
+    } else if !body.is_empty() {
+        cfg.push_str("data-binary = ");
+        quote_into(cfg, &[body]);
+        cfg.push('\n');
+    }
+    match upload {
+        Some(Upload::Raw { path }) => {
+            cfg.push_str("data-binary = ");
+            quote_into(cfg, &["@", &path.to_string_lossy()]);
+            cfg.push('\n');
+        }
+        Some(Upload::Form { field, path, mime, fields }) => {
+            cfg.push_str("form = ");
+            quote_into(cfg, &[field, "=@", &path.to_string_lossy(), ";type=", mime]);
+            cfg.push('\n');
+            for (k, v) in fields {
+                cfg.push_str("form-string = ");
+                quote_into(cfg, &[k, "=", v]);
+                cfg.push('\n');
+            }
+        }
+        None => {}
+    }
+}
+
+/// One request to `url`, no redirect followed, the kind of address in `pin`; the answer and the address its `Location` header names.
 pub(crate) fn request_hop(hop: &http_redirect::Hop, headers: &[&str], acct: &Account, max_bytes: u64) -> Result<(BytesResponse, Option<String>), String> {
     let http_redirect::Hop { method, url, body, upload, pin, .. } = *hop;
     let origin = check_url(url)?;
@@ -444,29 +509,10 @@ pub(crate) fn request_hop(hop: &http_redirect::Hop, headers: &[&str], acct: &Acc
         quote_into(&mut cfg, &[&acct.username, ":", acct.password.expose()]);
         cfg.push('\n');
     }
-    if !body.is_empty() {
-        cfg.push_str("data-binary = ");
-        quote_into(&mut cfg, &[body]);
-        cfg.push('\n');
-    }
-    match upload {
-        Some(Upload::Raw { path }) => {
-            cfg.push_str("data-binary = ");
-            quote_into(&mut cfg, &["@", &path.to_string_lossy()]);
-            cfg.push('\n');
-        }
-        Some(Upload::Form { field, path, mime, fields }) => {
-            cfg.push_str("form = ");
-            quote_into(&mut cfg, &[field, "=@", &path.to_string_lossy(), ";type=", mime]);
-            cfg.push('\n');
-            for (k, v) in fields {
-                cfg.push_str("form-string = ");
-                quote_into(&mut cfg, &[k, "=", v]);
-                cfg.push('\n');
-            }
-        }
-        None => {}
-    }
+    // a body that is more than a line of curl's configuration can hold (an older curl takes about 100 KB) is read by curl from a private
+    // file that is gone when this function ends, however it ends
+    let body_file = if body.len() > CONFIG_BODY_MAX { Some(BodyFile::new(body.as_bytes())?) } else { None };
+    push_payload(&mut cfg, body, body_file.as_ref(), upload);
     for h in headers {
         cfg.push_str("header = ");
         quote_into(&mut cfg, &[h]);
@@ -475,14 +521,16 @@ pub(crate) fn request_hop(hop: &http_redirect::Hop, headers: &[&str], acct: &Acc
     // a local http server may redirect to http; the final address is checked below
     let protos = if origin.scheme == "http" { "=http,https" } else { "=https" };
     let max_time = if max_bytes > 10_000_000 || upload.is_some() { "300" } else { "30" };
-    let upload_file = upload.map(|u| match u {
-        Upload::Raw { path } | Upload::Form { path, .. } => path,
-    });
+    let upload_file = upload
+        .map(|u| match u {
+            Upload::Raw { path } | Upload::Form { path, .. } => path,
+        })
+        .or(body_file.as_ref().map(|f| f.0.as_path()));
     // a connection the server dropped before any answer came is tried once more when asking again is harmless (EXT-084)
     let mut again = repeatable(method);
     let out = loop {
-        let mut curl = curl_command(protos, max_time, max_bytes, method, url, (pin.resolve_arg.as_deref(), pin.target), upload_file);
-        let child = curl.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| format!("could not run curl ({e}) — is curl installed?"))?;
+        let mut curl = curl_command(protos, max_time, max_bytes, method, url, pin.target, upload_file)?;
+        let child = crate::program::spawn(curl.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped())).map_err(|e| format!("could not run curl ({e}) — is curl installed?"))?;
         let out = feed_and_finish(child, cfg.as_bytes(), max_bytes)?;
         if again && out.status.code().is_some_and(|code| lost_without_answer(code, &out.stdout)) {
             again = false;
@@ -495,16 +543,17 @@ pub(crate) fn request_hop(hop: &http_redirect::Hop, headers: &[&str], acct: &Acc
     drop(cfg);
     // curl failed: whatever status line was parsed (the last 302 of a redirect loop, the 200 of an answer
     // cut short) is not an answer, so the person gets the reason in words (CAL-030)
-    match out.status.code() {
+    match exit_of(&out) {
         Some(0) => {}
         // a refusal that reached curl before the server cut the connection (it answered 401 without reading the body, and
         // its reset came while curl was reading) is the refusal: the status says all, the unread body does not matter
         Some(code) if refusal_cut_short(code, &out.stdout) => {}
         Some(code) => {
             // a server that refuses the login and closes before it read the body can reset the connection before curl has the
-            // answer (the kernel drops what it had received): ask once more without a body, which it has nothing to leave unread
+            // answer (the kernel drops what it had received; through the connection broker curl sees the end of the connection and no reset, which
+            // is exit 52 after a large body, that a server may have left unread): ask once more without a body, which it has nothing to leave unread
             // of, so the refusal is told as a refusal and not as a broken connection (EXT-084)
-            if matches!(code, 18 | 55 | 56) && !acct.username.is_empty() && (!body.is_empty() || upload.is_some()) {
+            if (matches!(code, 18 | 55 | 56) || (code == 52 && (upload.is_some() || body.len() >= RESET_BODY))) && !acct.username.is_empty() && (!body.is_empty() || upload.is_some()) {
                 if let Some(refusal) = refusal_probe(hop, acct) {
                     return Ok(refusal);
                 }
@@ -522,8 +571,7 @@ pub(crate) fn request_hop(hop: &http_redirect::Hop, headers: &[&str], acct: &Acc
         return Err(if err.is_empty() { "no answer from the server".into() } else { err });
     };
     let tail = String::from_utf8_lossy(&raw[pos + MARK.len()..]).into_owned();
-    let mut fields = tail.splitn(2, '\t');
-    let (code, header_len) = (fields.next().unwrap_or(""), fields.next().unwrap_or(""));
+    let (code, header_len) = tail.split_once('\t').unwrap_or((tail.as_str(), ""));
     let status: u16 = code.trim().parse().unwrap_or(0);
     let header_len = header_len.trim().parse::<usize>().unwrap_or(0).min(pos);
     let head = String::from_utf8_lossy(&raw[..header_len]).into_owned();
@@ -549,11 +597,53 @@ pub(crate) fn request_hop(hop: &http_redirect::Hop, headers: &[&str], acct: &Acc
             content_type,
             date: plain_header("date"),
             retry_after: plain_header("retry-after"),
-            form_token: plain_header("xwiki-form-token"),
-            xwiki_user: plain_header("xwiki-user"),
+            x_headers: x_headers(&head),
+            set_cookies: all_headers(&head, "set-cookie").into_iter().filter(|c| !has_control(c)).collect(),
         },
         location,
     ))
+}
+
+/// The most of a request body that goes into curl's configuration as a line of its own: a longer one goes through a file.
+/// Escaping can double it, and curl 7.88 (Debian 12) refuses a line of more than about 100,000 bytes (exit 26).
+const CONFIG_BODY_MAX: usize = 32 << 10;
+
+/// A request body that is too long for a line of curl's configuration, in a file that only this user can read, in a folder only
+/// this user can enter, and removed when this is dropped. Not a second pipe: a
+/// pipe that a sandboxed curl inherits is not the same on every system (Windows), and curl reads this file itself.
+struct BodyFile(std::path::PathBuf);
+
+impl BodyFile {
+    fn new(bytes: &[u8]) -> Result<BodyFile, String> {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static N: AtomicUsize = AtomicUsize::new(0);
+        #[cfg(test)]
+        let own = BODY_DIR_OF_TEST.with(|d| d.borrow().clone());
+        #[cfg(not(test))]
+        let own: Option<std::path::PathBuf> = None;
+        let dir = match own {
+            Some(dir) => dir,
+            None => crate::fsutil::private_temp_root(BODY_DIR).map_err(|e| format!("could not prepare the request ({e})"))?,
+        };
+        let path = dir.join(format!("{}-{}.body", std::process::id(), N.fetch_add(1, Ordering::SeqCst)));
+        crate::fsutil::create_new_private(&path, bytes).map_err(|e| format!("could not prepare the request ({e})"))?;
+        Ok(BodyFile(path))
+    }
+}
+
+impl Drop for BodyFile {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+/// The prefix of the private folder of [`BodyFile`]s.
+const BODY_DIR: &str = "shale-body";
+
+#[cfg(test)]
+thread_local! {
+    /// Tests only: the folder the [`BodyFile`]s of requests made on this thread go to, so that a test counts exactly its own files.
+    static BODY_DIR_OF_TEST: std::cell::RefCell<Option<std::path::PathBuf>> = const { std::cell::RefCell::new(None) };
 }
 
 /// Give `input` to the standard input of `child` and read its answer. A curl that stops reading before the end (it ended
@@ -594,6 +684,16 @@ fn refusal_probe(hop: &http_redirect::Hop, acct: &Account) -> Option<(BytesRespo
     matches!(answer.0.status, 401 | 403).then_some(answer)
 }
 
+/// The size of a request body from which a server can refuse before it has read it all, and an end of the connection without an
+/// answer (curl exit 52) is the refusal that its reset was before the connection broker (EXT-084).
+const RESET_BODY: usize = 16 << 10;
+
+/// The exit code of curl, as it would be without the connection broker: a connection the broker did not make is exit 97 with the broker's
+/// reply in the words of curl, read back to the code of a direct connection (SEC-071).
+fn exit_of(out: &std::process::Output) -> Option<i32> {
+    out.status.code().map(|c| crate::sandbox::curl::unbrokered_exit(c, &String::from_utf8_lossy(&out.stderr)))
+}
+
 /// The wait before a request is sent a second time after a lost connection (EXT-084).
 const RETRY_PAUSE: std::time::Duration = std::time::Duration::from_millis(300);
 
@@ -601,15 +701,15 @@ const RETRY_PAUSE: std::time::Duration = std::time::Duration::from_millis(300);
 /// `PROPFIND`, `REPORT`) and a `DELETE` (a second one finds the resource gone, and that counts as removed). A write is not:
 /// even one that names the version it expects (`If-Match`, `If-None-Match`) is refused (`412`) the second time when the
 /// first one was done and only its answer was lost, which would be told as a change on the server. Its caller reads the
-/// resource first and decides (`is_lost_answer`, `calendar/dav.rs`).
+/// resource first and decides (the CalDAV add-on's `settle_lost_put`, EXT-084).
 fn repeatable(method: &str) -> bool {
     matches!(method, "GET" | "HEAD" | "OPTIONS" | "PROPFIND" | "REPORT" | "DELETE")
 }
 
-/// Whether curl failed with a reset or an empty answer (exit 52, 55 or 56) and no status line had come: the connection was
-/// dropped before any answer.
+/// Whether curl failed with a reset or an empty answer (exit 52, 55 or 56), or with a secure connection that was cut off
+/// while it was set up (exit 35, a busy server drops it), and no status line had come: the connection was dropped before any answer.
 fn lost_without_answer(code: i32, stdout: &[u8]) -> bool {
-    if !matches!(code, 52 | 55 | 56) {
+    if !matches!(code, 35 | 52 | 55 | 56) {
         return false;
     }
     let Some(pos) = stdout.windows(MARK.len()).rposition(|w| w == MARK.as_bytes()) else {
@@ -682,14 +782,6 @@ const LOST_52: &str = "the server closed the connection without an answer";
 const LOST_55: &str = "the connection broke while the request was going out";
 const LOST_56: &str = "the connection broke while the answer was coming in";
 
-/// Whether `error` is the report of a request whose connection was lost before any answer (curl exit 52, 55 or 56): the
-/// server may have done what was asked or not. A write that names the version it expects is never sent again by this
-/// file for that (EXT-084): its caller reads the resource and decides, because sending it twice can be refused (`412`) after
-/// the first one was done.
-pub(crate) fn is_lost_answer(error: &str) -> bool {
-    [LOST_52, LOST_55, LOST_56].contains(&error)
-}
-
 /// The words for a curl exit code other than 0 (CAL-030). Unknown codes say the number, so a report can name it.
 fn curl_failure(code: i32, max_bytes: u64) -> String {
     match code {
@@ -699,26 +791,30 @@ fn curl_failure(code: i32, max_bytes: u64) -> String {
         26 => "curl could not read the request it was given (a request body of more than about 100 KB is more than an older curl takes)".into(),
         18 => "the answer was cut short — the server stopped sending before it was complete".into(),
         28 => "the server took too long to answer".into(),
-        35 | 60 => "the secure connection failed — the server's certificate is not trusted or does not match the address".into(),
+        35 => "the secure connection could not be set up — the server closed it, or does not speak TLS at this address; trying again may help (curl error 35)".into(),
+        60 => "the secure connection failed — the server's certificate is not trusted or does not match the address (curl error 60)".into(),
         47 => "the server sent the request on too many times (a redirect loop) — check the address".into(),
         52 => LOST_52.into(),
         55 => LOST_55.into(),
         56 => LOST_56.into(),
         63 => too_big(max_bytes),
+        // through the connection broker (SEC-071) a refused or unreachable server is the proxy's answer, not a connect error of
+        // curl's own: the broker's line in the connection log names the reason
+        97 => "the connection was not let through or the server could not be reached — Settings → Data → Connections says why".into(),
         c => format!("the connection to the server failed (curl error {c})"),
     }
 }
 
 /// The words for a connection that failed on macOS to an address of the local network (SEC-068): macOS 15 and newer
 /// ask once before a program connects to the local network and give a program that was refused no error of its own, only a
-/// connection that does not come (curl exit 7, or 28 when nothing answered), so the message names both causes. `None`
+/// connection that does not come (curl exit 7, 97 through the connection broker, or 28 when nothing answered), so the message names both causes. `None`
 /// for every other code, for a public or loopback address and for every system but macOS (`macos`), where the message of
 /// [`curl_failure`] stays.
 fn local_network_hint(code: i32, target: crate::sandbox::Target, macos: bool) -> Option<String> {
-    if !macos || target != crate::sandbox::Target::Private || !matches!(code, 7 | 28) {
+    if !macos || target != crate::sandbox::Target::Private || !matches!(code, 7 | 28 | 97) {
         return None;
     }
-    let what = if code == 7 { "could not connect to the server" } else { "the server did not answer" };
+    let what = if code != 28 { "could not connect to the server" } else { "the server did not answer" };
     Some(format!("{what} — it may be switched off, or macOS has not allowed Shale to reach the local network (System Settings → Privacy & Security → Local Network, then turn Shale on)"))
 }
 
@@ -730,8 +826,8 @@ fn hint_target(origin: &Origin, known: crate::sandbox::Target, proxy: Option<(St
         return known;
     }
     let (host, port) = proxy.unwrap_or_else(|| (origin.host.clone(), origin.port));
-    let ips = crate::netguard::addresses(&host, port, &crate::netguard::system_resolve);
-    ips.first().map_or(known, |ip| crate::netguard::classify(*ip))
+    let ips = crate::netguard::own_addresses(&host, port, &crate::netguard::system_resolve).unwrap_or_default();
+    ips.first().map_or(known, |ip| crate::netguard::classify(*ip).unwrap_or(known))
 }
 
 /// The address without a `user:password@` part in its authority.
@@ -753,6 +849,37 @@ fn too_big(max_bytes: u64) -> String {
 }
 
 /// A header of the last response in curl's `-i` output (after redirects and "100 Continue").
+/// Every header called `name` of the last answer in `headers` (a header that may come twice, `Set-Cookie`).
+fn all_headers(headers: &str, name: &str) -> Vec<String> {
+    let block = headers.replace("\r\n", "\n");
+    let Some(last) = block.split("\n\n").filter(|b| !b.trim().is_empty()).last() else { return Vec::new() };
+    last.lines().skip(1).filter_map(|l| l.split_once(':').filter(|(k, _)| k.trim().eq_ignore_ascii_case(name)).map(|(_, v)| v.trim().to_string())).collect()
+}
+
+/// The longest `Link` header value passed on, in bytes (EXT-305).
+const MAX_LINK_HEADER: usize = 8 * 1024;
+
+/// The headers of the last answer in `headers` whose name starts with `X`, and `Link` (the paging header of RFC 8288, EXT-305), the last value of each
+/// name, with the name as the server wrote it. A `Link` over [`MAX_LINK_HEADER`] bytes is dropped.
+fn x_headers(headers: &str) -> Vec<(String, String)> {
+    let block = headers.replace("\r\n", "\n");
+    let Some(last) = block.split("\n\n").filter(|b| !b.trim().is_empty()).last() else { return Vec::new() };
+    let mut out: Vec<(String, String)> = Vec::new();
+    for line in last.lines().skip(1) {
+        let Some((k, v)) = line.split_once(':') else { continue };
+        let (k, v) = (k.trim(), v.trim());
+        let link = k.eq_ignore_ascii_case("link");
+        if !(link || k.starts_with(['x', 'X'])) || v.is_empty() || has_control(v) || has_control(k) || k.contains(' ') || (link && v.len() > MAX_LINK_HEADER) {
+            continue;
+        }
+        out.retain(|(name, _)| !name.eq_ignore_ascii_case(k));
+        if out.len() < 32 {
+            out.push((k.to_string(), v.to_string()));
+        }
+    }
+    out
+}
+
 fn last_header(headers: &str, name: &str) -> Option<String> {
     let block = headers.replace("\r\n", "\n");
     let last = block.split("\n\n").filter(|b| !b.trim().is_empty()).last()?;
@@ -765,6 +892,13 @@ fn last_header(headers: &str, name: &str) -> Option<String> {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    /// Whether `error` is the report of a request whose connection was lost before any answer (curl exit 52, 55 or 56): the server may have done what was
+    /// asked or not. A write that names the version it expects is never sent again by this file for that (EXT-084): its caller reads the resource and decides,
+    /// because sending it twice can be refused (`412`) after the first one was done (the CalDAV add-on does, `settle_lost_put`).
+    fn is_lost_answer(error: &str) -> bool {
+        [LOST_52, LOST_55, LOST_56].contains(&error)
+    }
 
     /// A request the way CalDAV makes it (a `Depth` header and an XML body).
     fn request(method: &str, url: &str, depth: &str, body: &str, acct: &Account) -> Result<Response, String> {
@@ -781,18 +915,23 @@ pub(crate) mod tests {
             (18, "cut short"),
             (26, "could not read the request"),
             (28, "took too long"),
-            (35, "certificate is not trusted"),
+            (35, "trying again may help"),
+            (35, "(curl error 35)"),
             (60, "certificate is not trusted"),
+            (60, "(curl error 60)"),
             (47, "redirect loop"),
             (52, "closed the connection without an answer"),
             (56, "connection broke"),
             (63, "bigger than 1000 bytes"),
+            (97, "Settings → Data → Connections says why"),
             (99, "curl error 99"),
         ] {
             let text = curl_failure(code, 1000);
             assert!(text.contains(words), "{code}: {text}");
             assert!(!text.contains("status"), "{code}: {text}");
         }
+        assert!(!curl_failure(35, 1000).contains("certificate"), "a cut-off handshake is not a certificate problem");
+        assert!(!curl_failure(60, 1000).contains("trying again"));
         assert!(curl_failure(63, 20_000_000).contains("20 MB"));
     }
 
@@ -800,7 +939,7 @@ pub(crate) mod tests {
     #[test]
     fn sec_068_a_failed_connection_to_the_local_network_on_macos_names_both_causes() {
         use crate::sandbox::Target;
-        for code in [7, 28] {
+        for code in [7, 28, 97] {
             let text = local_network_hint(code, Target::Private, true).unwrap();
             assert!(text.contains("switched off") && text.contains("Privacy & Security → Local Network"), "{code}: {text}");
             // elsewhere, for a public or loopback address and for other codes the plain message stays
@@ -818,15 +957,16 @@ pub(crate) mod tests {
         assert_eq!(hint_target(&at("http://93.184.216.34/"), Target::Private, None), Target::Private);
     }
 
-    // spec: SEC-060, SEC-066
+    // spec: SEC-060, SEC-066, SEC-067
     #[test]
-    fn sec_060_the_pin_and_the_kind_of_address_reach_the_curl_command() {
+    fn sec_067_curl_is_given_the_broker_socket_never_an_address() {
         use crate::sandbox::Target;
         let args = |c: &std::process::Command| c.get_args().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>();
-        let cmd = curl_command("=https", "30", 1000, "PROPFIND", "https://nas.lan:5232/", (Some("nas.lan:5232:192.168.1.20,[fd00::5]"), Target::Private), None);
-        assert!(args(&cmd).windows(2).any(|w| w == ["--resolve", "nas.lan:5232:192.168.1.20,[fd00::5]"]), "{:?}", args(&cmd));
-        let cmd = curl_command("=https", "30", 1000, "GET", "http://127.0.0.1:1/", (None, Target::Loopback), None);
-        assert!(!args(&cmd).iter().any(|a| a == "--resolve"), "an address in the URL is not pinned: {:?}", args(&cmd));
+        for (url, target) in [("https://nas.lan:5232/", Target::Private), ("http://127.0.0.1:1/", Target::Loopback)] {
+            let cmd = curl_command("=https", "30", 1000, "PROPFIND", url, target, None).unwrap();
+            assert!(!args(&cmd).iter().any(|a| a == "--resolve"), "{:?}", args(&cmd));
+            assert!(args(&cmd).iter().any(|a| a.starts_with("socks5h://localhost/")), "{:?}", args(&cmd));
+        }
     }
 
     // spec: SEC-065
@@ -853,7 +993,6 @@ pub(crate) mod tests {
         let o = Origin::parse("HTTPS://B\u{fc}cher.Example.:443/x").unwrap();
         assert_eq!((o.host.as_str(), o.port), ("xn--bcher-kva.example", 443));
         assert_eq!(Origin::parse("http://[0:0:0:0:0:0:0:1]:80/").unwrap().host, "[::1]");
-        assert!(same_server("https://H.example./a", "https://h.example:443/b"));
         assert_eq!(Origin::parse("https://h.example:8443/").unwrap().label(), "h.example:8443");
         assert_eq!(Origin::parse("https://h.example/").unwrap().label(), "h.example");
     }
@@ -878,9 +1017,10 @@ pub(crate) mod tests {
     }
 
     // spec: SEC-002, SEC-051, XWIKI-047
+    #[cfg(unix)]
     #[test]
     fn the_curl_command_has_no_secret_in_it_and_ignores_the_curlrc() {
-        let cmd = curl_command("=https", "30", 1000, "PROPFIND", "https://dav.example.com/cal/", (None, crate::sandbox::Target::Public), None);
+        let cmd = curl_command("=https", "30", 1000, "PROPFIND", "https://dav.example.com/cal/", crate::sandbox::Target::Public, None).unwrap();
         let args: Vec<String> = cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
         // (on macOS and Windows the sandbox's own arguments and the program, curl or curl.exe, come before)
         let q = args.iter().position(|a| a == "-q").expect("-q is there");
@@ -930,7 +1070,24 @@ pub(crate) mod tests {
     use std::process::Command;
 
     pub(crate) fn has_curl() -> bool {
-        Command::new("curl").arg("--version").output().is_ok()
+        crate::test_net::curl_usable()
+    }
+
+    // spec: SEC-073
+    #[test]
+    fn sec_073_a_host_that_looks_like_a_number_or_has_a_zone_is_refused_and_a_literal_stays_a_literal() {
+        for bad in ["2130706433", "0x7f.1", "0X7F000001", "0177.0.0.1", "127.1", "1.2.3.04", "10.1", "1.2.3.4.5", "example.0x1f", "fe80::1%eth0", "[fe80::1%eth0]", "[fe80::1%25eth0]", "fe80::1%25eth0", "127.0.0.1%25lo"] {
+            assert!(normalize_host(bad).is_err(), "{bad:?}");
+        }
+        for url in ["http://2130706433/", "http://0x7f.1/", "http://0177.0.0.1:5232/", "http://127.1/", "https://1.2.3.04/", "http://[fe80::1%25eth0]/", "http://[fe80::1%eth0]/", "https://fe80::1%25eth0/", "https://0x7f000001:443/"] {
+            assert!(check_url(url).is_err(), "{url}");
+        }
+        for (typed, literal) in [("127.0.0.1", "127.0.0.1"), ("[::ffff:7f00:1]", "[::ffff:127.0.0.1]"), ("::FFFF:127.0.0.1", "[::ffff:127.0.0.1]"), ("8.8.8.8.", "8.8.8.8"), ("[2002:808:808::1]", "[2002:808:808::1]")] {
+            assert_eq!(normalize_host(typed).as_deref(), Ok(literal), "{typed}");
+        }
+        assert_eq!(check_url("http://127.0.0.1:5232/x").unwrap().host, "127.0.0.1");
+        assert_eq!(check_url("https://8.8.8.8/x").unwrap().host, "8.8.8.8");
+        assert!(normalize_host("1.example").is_ok() && normalize_host("a.b1").is_ok(), "a name with a number in it is a name");
     }
 
     // spec: SEC-001, SEC-004
@@ -953,10 +1110,6 @@ pub(crate) mod tests {
         ] {
             assert!(check_url(bad).is_err(), "{bad}");
         }
-        assert!(same_server("https://H.example/a", "https://h.example:443/b"));
-        assert!(!same_server("https://h.example/a", "http://h.example/a"));
-        assert!(!same_server("https://h.example/a", "https://h.example:8443/a"));
-        assert!(!same_server("https://h.example/a", "https://other.example/a"));
         // refused before curl even runs
         let acct = Account { url: String::new(), username: "ada".into(), password: "pw".into() };
         let err = request("PROPFIND", "http://dav.example.com/", "0", "", &acct).unwrap_err();
@@ -973,6 +1126,132 @@ pub(crate) mod tests {
         assert_eq!(clean_etag(" \"a\" "), Some("\"a\"".into()));
         let bad_user = Account { username: "a:b".into(), ..acct };
         assert!(request("PROPFIND", "http://127.0.0.1:1/", "0", "", &bad_user).is_err());
+    }
+
+    fn acct(url: &str) -> Account {
+        Account { url: url.into(), username: "ada".into(), password: "pw".into() }
+    }
+
+    /// A server that sends `bytes` to the first connection, whatever it asks, and hangs up.
+    fn raw_server(bytes: Vec<u8>) -> (String, std::thread::JoinHandle<()>) {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://127.0.0.1:{}", l.local_addr().unwrap().port());
+        let h = std::thread::spawn(move || {
+            let (mut s, _) = crate::test_net::accept(&l).unwrap();
+            let mut buf = [0u8; 4096];
+            let _ = s.read(&mut buf);
+            s.write_all(&bytes).unwrap();
+        });
+        (base, h)
+    }
+
+    // spec: CAL-019
+    #[test]
+    fn an_answer_that_is_not_http_is_an_error() {
+        if !has_curl() {
+            return;
+        }
+        for bytes in [&b"this is not http\r\n"[..], &b""[..], &b"HTTP/1.1 2"[..]] {
+            let (base, h) = raw_server(bytes.to_vec());
+            let err = request_bytes("GET", &format!("{base}/"), &[], "", &acct(&base), 10_000).unwrap_err();
+            assert!(!err.is_empty(), "{bytes:?}");
+            h.join().unwrap();
+        }
+        // nobody listens at all
+        let down = closed_port();
+        let base = format!("http://127.0.0.1:{}", down.port);
+        assert!(!request_bytes("GET", &format!("{base}/"), &[], "", &acct(&base), 10_000).unwrap_err().is_empty());
+    }
+
+    // spec: SEC-001
+    #[test]
+    fn bad_requests_are_refused_before_anything_is_sent() {
+        let a = acct("http://127.0.0.1:1/");
+        let url = "http://127.0.0.1:1/";
+        assert!(request_bytes("get", url, &[], "", &a, 10).unwrap_err().contains("bad request method"));
+        assert!(request_bytes("", url, &[], "", &a, 10).unwrap_err().contains("bad request method"));
+        let colon = Account { username: "a:b".into(), ..a.clone() };
+        assert!(request_bytes("GET", url, &[], "", &colon, 10).unwrap_err().contains("user name"));
+        let nul = Account { password: "a\0b".into(), ..a.clone() };
+        assert!(request_bytes("GET", url, &[], "", &nul, 10).unwrap_err().contains("NUL"));
+        assert!(request_bytes("PUT", url, &[], "a\0b", &a, 10).unwrap_err().contains("NUL"));
+    }
+
+    // spec: SEC-001
+    #[test]
+    fn an_answer_bigger_than_allowed_is_an_error_and_a_small_one_keeps_its_headers() {
+        if !has_curl() {
+            return;
+        }
+        let (base, h) = mock_http_with(2, |_, _, _, _| (200, "ETag: \"abc\"\r\n".into(), "x".repeat(5000)));
+        let err = request_bytes("GET", &format!("{base}/big"), &[], "", &acct(&base), 1000);
+        assert!(err.unwrap_err().contains("bigger than 1000 bytes"));
+        let ok = request_bytes("GET", &format!("{base}/big"), &[], "", &acct(&base), 10_000).unwrap();
+        assert_eq!((ok.status, ok.body.len(), ok.etag.as_deref(), ok.content_type.as_deref()), (200, 5000, Some("\"abc\""), Some("application/xml")));
+        h.join().unwrap();
+    }
+
+    // spec: CAL-030
+    #[test]
+    fn a_redirect_loop_is_named_and_not_shown_as_its_last_status() {
+        if !has_curl() {
+            return;
+        }
+        // ten redirects are followed and the eleventh answer ends it
+        let (base, h) = mock_http_with(11, |_, _, _, _| (302, "Location: /again\r\n".into(), String::new()));
+        let err = request_bytes("GET", &format!("{base}/loop"), &[], "", &acct(&base), 10_000).unwrap_err();
+        assert!(err.contains("redirect loop") && !err.contains("302"), "{err}");
+        h.join().unwrap();
+    }
+
+    // spec: CAL-030
+    #[test]
+    fn an_empty_reply_a_refused_connection_and_a_cut_short_answer_are_named() {
+        if !has_curl() {
+            return;
+        }
+        // a server that hangs up on every connection without an answer: a read is asked twice (EXT-084), then the person is told
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://127.0.0.1:{}", l.local_addr().unwrap().port());
+        let h = std::thread::spawn(move || {
+            for _ in 0..2 {
+                let (mut s, _) = crate::test_net::accept(&l).unwrap();
+                let mut buf = [0u8; 4096];
+                let _ = s.read(&mut buf);
+            }
+        });
+        let err = request_bytes("GET", &format!("{base}/"), &[], "", &acct(&base), 10_000).unwrap_err();
+        assert!(err.contains("closed the connection without an answer"), "{err}");
+        h.join().unwrap();
+        // nobody listens at this port
+        let down = closed_port();
+        let base = format!("http://127.0.0.1:{}", down.port);
+        let err = request_bytes("GET", &format!("{base}/"), &[], "", &acct(&base), 10_000).unwrap_err();
+        assert!(err.contains("could not connect"), "{err}");
+        // a 200 with a body that stops before its announced length is not a success
+        let (base, h) = raw_server(b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\nabc".to_vec());
+        let err = request_bytes("GET", &format!("{base}/"), &[], "", &acct(&base), 10_000).unwrap_err();
+        assert!(err.contains("cut short"), "{err}");
+        h.join().unwrap();
+    }
+
+    // spec: SEC-060
+    #[test]
+    fn sec_060_a_confined_curl_reaches_a_public_host_by_its_name() {
+        use std::net::ToSocketAddrs;
+        if !has_curl() {
+            eprintln!("SKIPPED: curl is not installed");
+            return;
+        }
+        // unconfined, in this process: when the name does not resolve here, there is nothing to compare with
+        if ("api.github.com", 443).to_socket_addrs().map_or(true, |mut a| a.next().is_none()) {
+            eprintln!("SKIPPED: api.github.com does not resolve without the sandbox either (no network)");
+            return;
+        }
+        let none = Account { url: String::new(), username: String::new(), password: crate::secret::Secret::default() };
+        // any answer counts as reached; a name that is not found (curl 6), no connection (7) or a timeout (28) is the failure
+        let got = request_bytes("GET", "https://api.github.com/", &["Accept: application/json"], "", &none, 1 << 20);
+        assert!(got.is_ok(), "a confined curl reaches the host by its name: {:?}", got.err());
     }
 
     // spec: SEC-007, SEC-016
@@ -1126,7 +1405,7 @@ pub(crate) mod tests {
     // spec: SOC-053, SEC-026
     #[test]
     fn an_upload_names_its_file_to_curl_through_its_input_never_the_command_line_and_odd_names_are_refused() {
-        if std::process::Command::new("curl").arg("--version").output().is_err() {
+        if !crate::test_net::curl_usable() {
             return;
         }
         let dir = test_dir::TestDir::new("upload-test");
@@ -1240,6 +1519,23 @@ pub(crate) mod tests {
         assert_eq!(r.body, "<x>HTTP/1.1 200 OK\r\n\r\nnot a header</x>");
     }
 
+    // spec: SEC-065, SEC-066
+    #[test]
+    fn sec_065_a_connectors_grant_names_it_lists_its_server_and_the_hosts_the_person_allowed() {
+        let key = "grant994.example";
+        let g = server_grant("CalDAV server", &format!("https://{key}/dav/")).unwrap();
+        assert_eq!((g.key(), g.connector().as_str()), (Some(key), "CalDAV server grant994.example"));
+        assert!(g.is_own(key, 443) && !g.permits("cdn994.example", 443));
+        let refusal = g.check("evil.example", 443).unwrap_err();
+        assert!(refusal.contains("CalDAV server grant994.example") && refusal.contains("evil.example") && !refusal.contains("manifest"), "{refusal}");
+        assert!(server_grant("", "https://x.example/").unwrap().connector() == "the server x.example");
+        crate::connector_hosts::allow_redirects(key, &Origin::parse("https://cdn994.example/").unwrap()).unwrap();
+        let g = server_grant("CalDAV server", &format!("https://{key}/dav/")).unwrap();
+        assert!(g.permits("cdn994.example", 443) && !g.is_own("cdn994.example", 443), "allowed for redirects, no login there");
+        crate::connector_hosts::forget(key).unwrap();
+        assert!(!server_grant("CalDAV server", &format!("https://{key}/")).unwrap().permits("cdn994.example", 443), "removed again");
+    }
+
     /// Another server of this computer (another port) as a grant host.
     fn granted(first: &str, second: &str) -> Grant {
         let (a, b) = (Origin::parse(first).unwrap(), Origin::parse(second).unwrap());
@@ -1248,11 +1544,31 @@ pub(crate) mod tests {
 
     // spec: XWIKI-047
     #[test]
-    fn xwiki_047_the_cookie_and_the_form_token_are_login_headers_that_stay_with_the_own_server() {
-        for line in ["Cookie: JSESSIONID=x", "cookie:a=b", "XWiki-Form-Token: t", "Authorization: Basic x"] {
+    fn sec_051_a_cookie_and_a_token_header_are_login_headers_that_stay_with_the_own_server() {
+        for line in ["Cookie: JSESSIONID=x", "cookie:a=b", "X-Form-Token: t", "Authorization: Basic x"] {
             assert!(is_login_header(line), "{line}");
         }
         assert!(!is_login_header("Accept: application/xml") && !is_login_header("Content-Type: application/xml"));
+    }
+
+    // spec: EXT-135
+    #[test]
+    fn ext_135_the_headers_that_start_with_x_are_collected_from_the_last_answer_only() {
+        let head = "HTTP/1.1 302 Found\r\nX-Old: 1\r\n\r\nHTTP/1.1 200 OK\r\nX-User: ada\r\nx-user: grace\r\nContent-Type: a\r\nX-Empty:\r\nX-Token: t\r\nSet-Cookie: a=b\r\n\r\n";
+        assert_eq!(x_headers(head), [("x-user".to_string(), "grace".to_string()), ("X-Token".to_string(), "t".to_string())], "the last answer, the last value of a name, nothing empty, no cookie");
+        assert!(x_headers("").is_empty());
+    }
+
+    // spec: EXT-305
+    #[test]
+    fn ext_305_the_link_header_is_collected_up_to_8_kib_and_never_with_a_control_character() {
+        let head = "HTTP/1.1 200 OK\r\nLink: <https://h.example/r?page=2>; rel=\"next\"\r\nX-A: 1\r\n\r\n";
+        assert_eq!(x_headers(head), [("Link".to_string(), "<https://h.example/r?page=2>; rel=\"next\"".to_string()), ("X-A".to_string(), "1".to_string())]);
+        let big = format!("HTTP/1.1 200 OK\r\nlink: {}\r\n\r\n", "a".repeat(MAX_LINK_HEADER + 1));
+        assert!(x_headers(&big).is_empty(), "over 8 KiB is dropped");
+        let ok = format!("HTTP/1.1 200 OK\r\nlink: {}\r\n\r\n", "a".repeat(MAX_LINK_HEADER));
+        assert_eq!(x_headers(&ok).len(), 1, "exactly 8 KiB stays");
+        assert!(x_headers("HTTP/1.1 200 OK\r\nLink: <a>\u{7}\r\n\r\n").is_empty(), "a control character drops it");
     }
 
     // spec: SEC-051, SEC-066, XWIKI-047
@@ -1372,6 +1688,67 @@ pub(crate) mod tests {
         assert_eq!(h.join().unwrap().len(), 2);
     }
 
+    /// A server that closes each of `n` connections at once, without a word; its answer is how many it took.
+    fn closes_every_connection(n: usize) -> (String, std::thread::JoinHandle<usize>) {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = l.local_addr().unwrap();
+        let h = std::thread::spawn(move || (0..n).take_while(|_| crate::test_net::accept(&l).is_ok()).count());
+        (format!("https://{address}"), h)
+    }
+
+    // spec: CAL-030, EXT-084
+    #[test]
+    fn cal_030_a_secure_connection_cut_off_is_tried_once_more_for_a_read_and_named_and_not_a_certificate_problem() {
+        if !has_curl() {
+            return;
+        }
+        let acct = Account { url: String::new(), username: String::new(), password: Default::default() };
+        // a read is sent twice (counted: the server took two connections), and the words of the second failure are the ones of exit 35
+        let (base, h) = closes_every_connection(2);
+        let e = request_with("PROPFIND", &format!("{base}/"), &["Depth: 0"], "<x/>", &acct).unwrap_err();
+        assert_eq!(h.join().unwrap(), 2, "tried once more, not more");
+        assert!(e.contains("trying again may help") && e.contains("(curl error 35)") && !e.contains("certificate"), "{e}");
+        // a write is told the same way (whether it is sent again is `repeatable`'s, tested above)
+        let (base, h) = closes_every_connection(1);
+        let e = request_with("PUT", &format!("{base}/e.ics"), &[], "BEGIN:VCALENDAR", &acct).unwrap_err();
+        assert_eq!(h.join().unwrap(), 1);
+        assert!(e.contains("trying again may help"), "{e}");
+    }
+
+    // spec: SEC-002, EXT-084
+    #[test]
+    fn ext_084_a_body_of_more_than_300_kb_reaches_the_server_byte_for_byte_and_leaves_no_file() {
+        if !crate::test_net::curl_usable() {
+            return;
+        }
+        // text with the characters that curl's configuration escapes, so that the body is more than 300 KB and not one line of it
+        let body: String = "BEGIN:VEVENT\r\nSUMMARY:a \"quoted\" \\ text ü\r\n".repeat(8000);
+        assert!(body.len() > 300_000);
+        let acct = Account { url: String::new(), username: "u".into(), password: crate::secret::Secret::new("p") };
+        // the body files of this test go to a folder of its own, so that they are counted exactly
+        let dir = test_dir::TestDir::new("body-file");
+        BODY_DIR_OF_TEST.with(|d| *d.borrow_mut() = Some(dir.to_path_buf()));
+        let (expected, during) = (body.clone(), dir.to_path_buf());
+        let (base, h) = mock_http(1, move |_, _, _, got| {
+            // while the request runs the body is one file that only this user can read
+            let files: Vec<_> = std::fs::read_dir(&during).unwrap().map(|e| e.unwrap().path()).collect();
+            assert_eq!(files.len(), 1, "{files:?}");
+            #[cfg(unix)]
+            assert_eq!(std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(&files[0]).unwrap().permissions()) & 0o777, 0o600);
+            (200, if got == expected { "same".into() } else { format!("different, {} bytes", got.len()) })
+        });
+        let r = request_with("PUT", &format!("{base}/big.ics"), &["Content-Type: text/calendar"], &body, &acct).unwrap();
+        h.join().unwrap();
+        assert_eq!(r.body, "same");
+        assert_eq!(std::fs::read_dir(&*dir).unwrap().count(), 0, "no body file is left after an answer");
+        // and after a failure (nothing listens at a closed port)
+        let closed = closed_port();
+        let e = request_with("PUT", &format!("http://127.0.0.1:{}/big.ics", closed.port), &[], &body, &acct).unwrap_err();
+        assert!(!e.is_empty());
+        assert_eq!(std::fs::read_dir(&*dir).unwrap().count(), 0, "no body file is left after a failure");
+        BODY_DIR_OF_TEST.with(|d| *d.borrow_mut() = None);
+    }
+
     // spec: EXT-084
     #[test]
     fn ext_084_which_requests_are_safe_to_repeat_and_which_failures_are_a_lost_connection() {
@@ -1379,6 +1756,8 @@ pub(crate) mod tests {
         assert!(!repeatable("PUT") && !repeatable("PROPPATCH") && !repeatable("POST"), "a write is read back by its caller, never sent blindly again");
         let none = b"\n__SHALE__000\t0";
         assert!(lost_without_answer(52, none) && lost_without_answer(56, none) && lost_without_answer(55, b""));
+        assert!(lost_without_answer(35, none), "a secure connection cut off while it was set up is tried again");
+        assert!(!lost_without_answer(60, none), "an untrusted certificate is not a lost connection");
         assert!(!lost_without_answer(7, none) && !lost_without_answer(28, none), "no connection, or too slow: not a lost one");
         assert!(!lost_without_answer(56, b"HTTP/1.1 201 Created\r\n\r\n\n__SHALE__201\t30"), "an answer that came is not lost");
     }

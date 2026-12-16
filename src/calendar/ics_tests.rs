@@ -1,5 +1,5 @@
 //! Property tests of the iCalendar reader and writer (CAL-006, CAL-012, CAL-013, CAL-033,
-//! DEV-042): what `to_ics` writes is read back as it was, every line is folded to 75 octets, the
+//! DEV-042, EXT-190): what `to_ics` writes is read back as it was, every line is folded to 75 octets, the
 //! repeat rules the dialog makes are read back, the occurrences of an event are in their window,
 //! and no text makes the reader panic. The example tests are in `ics.rs`.
 //!

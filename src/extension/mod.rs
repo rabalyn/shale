@@ -8,8 +8,11 @@
 //! * [`supervise`]: the pure timing rules of EXT-002 (backoff, crash loop, idle).
 //! * [`host`]: the [`Host`](host::Host), a handle for the UI thread over one supervisor thread; nothing in it blocks
 //!   the caller, and it calls a waker when there is something to read.
+//! * [`chat`]: the host side of a chat add-on (EXT-170 to EXT-177): the mapping of the chat traits to the protocol, the session secret, the run-time hosts, the
+//!   migration and the offline data.
 //! * [`net`]: the host's answer to `net/connect` and `http/request` (EXT-062), for the accounts of [`accounts`].
 //! * [`accounts`]: the accounts an add-on has (EXT-104), their credentials kept by the host (EXT-094) and their form.
+//! * [`engine`]: the engines of the installed add-ons, a compile service (EXT-220 to EXT-229, #1026).
 //! * [`package`]: packages and installing: the signed package and index, the program folders, the installer (EXT-026 to EXT-030, EXT-036, EXT-037, EXT-081 to EXT-083).
 //! * [`sandbox`]: the helper runs confined (EXT-031) or not at all.
 //! * [`services`]: what the host does for an extension beyond running it (ADR-0056 step 3b, #1027): the index, the
@@ -23,16 +26,29 @@
 
 pub mod accounts;
 pub mod app;
+pub mod chat;
 pub mod check;
+pub mod engine;
+pub mod forge;
+pub mod helper_log;
 pub mod host;
+pub mod jar;
 pub mod launch;
 pub mod net;
 pub mod package;
 pub mod sandbox;
 pub mod services;
+pub mod sink;
 pub mod supervise;
 
 #[cfg(test)]
+mod helper_log_tests;
+#[cfg(test)]
 mod host_tests;
 #[cfg(test)]
+mod jar_tests;
+#[cfg(test)]
 mod net_tests;
+// the real helpers of the add-ons under the macOS profile (EXT-069, EXT-079); Linux runs them in its sandbox in the env suites
+#[cfg(all(test, target_os = "macos"))]
+mod shipped_helpers_tests;

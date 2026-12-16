@@ -20,12 +20,15 @@
 //! touched (EXT-050).
 
 use super::page::name_of;
+use crate::addon_ui::family_notes::NoteScope;
 use crate::addon_ui::register::{Facets, Registered};
 use crate::addon_ui::view::OpenItem;
 use crate::app::Action;
 use crate::busy::Busy;
 use crate::data_usage::caches::{addon_cache, register_live as register_cache, unregister_live as unregister_cache, AddonCache};
 use crate::data_usage::{CacheStats, Freed};
+use crate::extension::chat::inbox::{inbox_for, ChatInbox, Inbound};
+use crate::extension::check::Incoming;
 use crate::extension::host::{Host, Pending, Requester, Status};
 use crate::extension::services::index::Index;
 use crate::extension::services::notify::{notifications, ExtNotification};
@@ -36,7 +39,7 @@ use crate::notify::{Incoming as BusItem, SourcePolicy, Target};
 use crate::open_sources::OpenOp;
 use crate::picker::Hit;
 use crate::registry::{leak_str, Key, Payload};
-use crate::search_sources::{register_live as register_search, unregister_live as unregister_search, AddonSearch, Gate, SearchSource, Searches, NO_PREFIX};
+use crate::search_sources::{register_live as register_search, unregister_live as unregister_search, AddonSearch, Gate, NoteFilter, SearchSource, Searches, NO_PREFIX};
 use serde_json::json;
 use shale_source_protocol::{methods, Manifest, UsageClear};
 use std::collections::{BTreeMap, HashMap};
@@ -76,9 +79,21 @@ pub struct IndexHandle {
     /// The open action of the add-on while it is registered: a hit that is picked opens its item in the view of its family
     /// (the registry that has it is the UI thread's, so the handle is kept here for the search worker, EXT-090).
     open: Mutex<Option<OpenOp>>,
+    /// The notes of a layout-note add-on that its search reads besides the index (EXT-282); none for an add-on without a `note_layout`
+    /// and while it is not wired. The window sets it every frame, the search worker reads it.
+    /// What the scope was made from (`family_notes::search_key`), so the window makes it again only when that changes.
+    scope: Mutex<(String, Option<Arc<NoteScope>>)>,
 }
 
 impl IndexHandle {
+    /// Sets the notes the search of the add-on reads (EXT-282): `make` runs only when `key` is not the one the scope was made for.
+    pub fn set_scope(&self, key: String, make: impl FnOnce() -> Option<NoteScope>) {
+        let mut held = lock(&self.scope);
+        if held.0 != key {
+            *held = (key, make().map(Arc::new));
+        }
+    }
+
     /// Reads the index (the views draw from it, EXT-017).
     pub fn with<R>(&self, f: impl FnOnce(&Index) -> R) -> R {
         f(&lock(&self.index))
@@ -86,6 +101,10 @@ impl IndexHandle {
 }
 
 impl AddonSearch for IndexHandle {
+    fn notes(&self) -> Option<Arc<dyn NoteFilter>> {
+        lock(&self.scope).1.clone().map(|s| s as Arc<dyn NoteFilter>)
+    }
+
     fn run(&self, text: &str, limit: usize) -> Vec<Hit> {
         let index = lock(&self.index);
         index
@@ -116,7 +135,7 @@ fn handle_for(addon: &str) -> &'static IndexHandle {
     let mut handles = lock(HANDLES.get_or_init(Default::default));
     handles.entry(addon.to_string()).or_insert_with(|| {
         let name = name_of(addon);
-        Box::leak(Box::new(IndexHandle { addon: addon.to_string(), group: leak_str(&name), name, index: Mutex::new(Index::new()), open: Mutex::new(None) }))
+        Box::leak(Box::new(IndexHandle { addon: addon.to_string(), group: leak_str(&name), name, index: Mutex::new(Index::new()), open: Mutex::new(None), scope: Mutex::new((String::new(), None)) }))
     })
 }
 
@@ -277,6 +296,8 @@ pub(super) struct Wired {
     writer: Writer,
     dirty: bool,
     last_save: Option<Instant>,
+    /// Where the chat notifications of this add-on wait for the source of their account (EXT-170).
+    chat: Arc<ChatInbox>,
 }
 
 impl Wired {
@@ -324,6 +345,7 @@ impl Wired {
             writer: Writer::new(index_path),
             dirty: false,
             last_save: None,
+            chat: inbox_for(id),
         };
         wired.sync_views();
         wired
@@ -364,6 +386,7 @@ impl Wired {
         self.save_now();
         self.registered.detach();
         *lock(&self.handle.open) = None;
+        self.handle.set_scope("detached".to_string(), || None);
         if let Some(key) = &self.search_key {
             unregister_search(key);
         }
@@ -375,6 +398,11 @@ impl Wired {
             *lock(&cache_handle(&key).link) = None;
         }
         self.tasks.finish_all();
+    }
+
+    /// No long task of the add-on is going: a safe point to stop its helper (EXT-172).
+    pub(super) fn idle(&self) -> bool {
+        self.tasks.len() == 0
     }
 
     /// The run of the task `key` ended: it leaves the busy list at the next frame (EXT-058).
@@ -410,7 +438,18 @@ impl Wired {
                 let incoming = host.drain();
                 if !incoming.is_empty() {
                     self.tasks.absorb(&incoming, now);
-                    let changed = incoming.iter().any(|i| matches!(i, crate::extension::check::Incoming::Changes(_)));
+                    let changed = incoming.iter().any(|i| matches!(i, Incoming::Changes(_) | Incoming::ChatRooms(_)));
+                    // what is for the chat (the timelines, the room list and the notices) goes to the source of its account (EXT-170)
+                    for i in &incoming {
+                        match i {
+                            Incoming::Timeline(c) => self.chat.push(Inbound::Timeline(c.clone())),
+                            Incoming::ChatRooms(r) => self.chat.push(Inbound::Rooms(r.clone())),
+                            Incoming::Chat(n) => self.chat.push(Inbound::Notice(n.clone())),
+                            // what the forge add-on refreshed waits for the source of the forge views (EXT-304)
+                            Incoming::Forge(c) if self.id == crate::forge::ADDON => crate::extension::forge::push_changed(c.clone()),
+                            Incoming::Changes(_) | Incoming::Progress(_) | Incoming::Notify(_) | Incoming::Forge(_) => {}
+                        }
+                    }
                     self.dirty |= changed;
                     // the index takes each batch in the order it came, so a notification finds the item of the batch before it
                     let found = notifications(&self.id, &incoming, &mut lock(&self.handle.index));

@@ -94,7 +94,7 @@ fn net_013_the_frame_does_not_wait_for_the_scan_and_the_change_arrives_when_it_i
     let ctx = egui::Context::default();
     let began = Instant::now();
     frame(&mut app, &ctx);
-    assert!(began.elapsed() < Duration::from_secs(5), "the frame waited for the scan");
+    assert!(began.elapsed() < Duration::from_secs(60), "the frame waited for the scan (the scan is held shut: a guard against a hang, DEV-130)");
     assert!(app.rescan.in_flight(), "the scan runs in the background");
     assert_eq!(app.notes[Path::new("N.md")].text, "one\n", "nothing is applied before the scan is done");
     gates.scan_now();
@@ -282,6 +282,89 @@ fn net_013_a_result_from_before_a_rename_is_dropped_and_the_next_scan_shows_the_
     frames_until(&mut app, "the scan did not end", |a| !a.rescan.in_flight());
     let v = app.vault.as_ref().unwrap();
     assert!(v.notes.contains_key(Path::new("B.md")) && !v.notes.contains_key(Path::new("A.md")), "the old file list did not come back");
+}
+
+/// How often another thread (a job, not a frame of the test) asked a context for a frame at once.
+fn wakes_of(ctx: &egui::Context) -> Arc<AtomicUsize> {
+    let n = Arc::new(AtomicUsize::new(0));
+    let (count, frames) = (n.clone(), std::thread::current().id());
+    ctx.set_repaint_observer(move |info| {
+        if info.delay.is_zero() && std::thread::current().id() != frames {
+            count.fetch_add(1, Ordering::SeqCst);
+        }
+    });
+    n
+}
+
+/// Start a scan that finds nothing new or, with `change`, what was changed before it looks; `late` frames come while it runs, when the next one is
+/// due already. The wakes its end made; the result is not taken in yet.
+fn wakes_of_a_scan(app: &mut ShaleApp, gates: &Gates, change: impl FnOnce(), late: bool) -> usize {
+    // the other jobs of the window wake it at their end too: they are over first
+    app.rescan.postpone();
+    frames_until(app, "the jobs of the window did not end", |a| a.busy_jobs().is_empty());
+    let ctx = egui::Context::default();
+    app.rescan.due_now();
+    frame(app, &ctx);
+    assert!(app.rescan.in_flight());
+    if late {
+        app.rescan.due_now();
+        frame(app, &ctx);
+    }
+    change();
+    gates.scan_now();
+    let wakes = wakes_of(&ctx);
+    gates.deliver();
+    crate::ui_test_support::poll_until("the job of the scan is over", || app.rescan.job_over());
+    wakes.load(Ordering::SeqCst)
+}
+
+// spec: NET-013, PERF-024
+#[test]
+fn net_013_a_scan_wakes_the_window_only_when_it_brings_something_or_a_frame_waits_for_its_end() {
+    let (mut app, d) = app_in("quiet-end", &[("N.md", b"one\n")]);
+    app.open(Path::new("N.md"), false);
+    // the vault is polled, and a first scan was applied: the next ones are compared with it
+    frames_until(&mut app, "the vault is not polled", |a| a.rescan.watch.mode_name() == "polling");
+    app.rescan.due_now();
+    frame(&mut app, &egui::Context::default());
+    frames_until(&mut app, "the first scan did not end", |a| !a.rescan.in_flight() && !a.rescan.watch.is_pending());
+    let gates = Gates::new(&mut app);
+    // (no scan of this test is slow enough to be listed, also on a loaded machine)
+    app.rescan.list_after(Duration::from_secs(3600));
+    let end = |app: &mut ShaleApp| frames_until(app, "the result was not taken in", |a| !a.rescan.in_flight());
+    assert_eq!(wakes_of_a_scan(&mut app, &gates, || {}, false), 0, "nothing new: no frame for it");
+    assert!(app.rescan.next_due().is_some(), "a vault that is polled has its next scan as a due time, though the result was not taken in");
+    app.rescan.postpone();
+    end(&mut app);
+    // what another program wrote arrives with no frame in between
+    assert!(wakes_of_a_scan(&mut app, &gates, || write(&d, "N.md", "two, written outside\n"), false) > 0, "a change wakes the window");
+    app.rescan.postpone();
+    end(&mut app);
+    assert_eq!(app.notes[Path::new("N.md")].text, "two, written outside\n");
+    // the next scan was due while this one ran (the watcher said something, or the poll): its end is waited for
+    assert!(wakes_of_a_scan(&mut app, &gates, || {}, true) > 0, "a frame waits for the end of the scan");
+    app.rescan.postpone();
+    end(&mut app);
+}
+
+// spec: NET-013, JOB-022, PERF-024
+#[test]
+fn net_013_a_scan_that_takes_long_enough_to_be_listed_wakes_the_window_while_it_runs() {
+    let (mut app, _d) = app_in("listed-wake", &[("N.md", b"one\n")]);
+    let gates = Gates::new(&mut app);
+    app.rescan.postpone();
+    frames_until(&mut app, "the jobs of the window did not end", |a| a.busy_jobs().is_empty());
+    app.rescan.list_after(Duration::ZERO);
+    let ctx = egui::Context::default();
+    app.rescan.due_now();
+    let wakes = wakes_of(&ctx);
+    frame(&mut app, &ctx);
+    // the scan is held by its gate: only the time at which it is listed can wake the window
+    crate::ui_test_support::poll_until("the window was woken to list the scan", || wakes.load(Ordering::SeqCst) > 0);
+    assert!(app.rescan.in_flight() && !app.rescan.job_over());
+    gates.scan_now();
+    gates.deliver();
+    frames_until(&mut app, "the scan did not end", |a| !a.rescan.in_flight());
 }
 
 // spec: NET-013, JOB-022

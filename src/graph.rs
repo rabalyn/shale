@@ -1,22 +1,40 @@
 //! Force-directed graph of notes and their links.
 
+mod back;
 mod build;
+pub(crate) mod colours;
+mod dates;
 mod filter_ui;
+mod follow;
 pub(crate) mod left_out;
 mod menu;
 pub(crate) mod rings;
 mod rings_draw;
+mod rings_labels;
+mod rings_spread;
+mod rings_weeks;
+pub(crate) mod search;
+mod search_ui;
+mod sync_ui;
+pub(crate) mod tags;
+pub(crate) mod views;
 
-use crate::contacts::colour::{self, Surface};
+pub(crate) use crate::graph::dates::DateBy;
 pub(crate) use crate::graph::rings::Layout;
+use crate::note_types::colours::TypeColour;
+use crate::note_types::Registry;
+use crate::search_all::SearchWorker;
+use crate::search_sources::Prefixes;
 use crate::theme;
 use crate::vault::{FileKind, GraphNode, Vault};
 use crate::vault_state::{GraphFilter, VaultSettings};
 use build::{Wanted, DEFAULT_LIMIT};
 use eframe::egui::{self, Align2, FontId, Painter, Pos2, Rect, Response, Sense, Stroke, Ui, Vec2};
+use search::Term;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
+pub use views::{GraphId, Graphs, Roster};
 
 /// How long the physics may take in one frame.
 /// The accessible name of the drawing area of the graph: pan, zoom and click on a node are its own handling.
@@ -29,10 +47,14 @@ const STEP_BUDGET: Duration = Duration::from_millis(6);
 const FULL_RUN: (u32, f32) = (400, 1.0);
 /// A change of a graph that was there before moves it gently: the notes that stay keep their places.
 const GENTLE_RUN: (u32, f32) = (150, 0.3);
+/// A change of the chosen tags or of a strength of the tag forces: the notes of a tag need room and time to come together (LINK-059).
+const TAGS_RUN: (u32, f32) = (250, 0.6);
 /// After a node was dragged (and while it is held).
 const DRAG_RUN: (u32, f32) = (120, 0.5);
 /// The movement is at rest when the notes move by less than this on average in a step.
 const REST_SPEED: f32 = 0.05;
+/// The year rings zoom in this far, so a day of a month is wide enough for its number (LINK-038).
+const RINGS_ZOOM_MAX: f32 = 40.0;
 /// The zoom to fit is at its target when it is this near (in zoom units).
 const FIT_NEAR: f32 = 0.002;
 
@@ -59,6 +81,15 @@ impl Run {
 }
 
 pub struct GraphView {
+    /// the id of the view and its name, which is the title of its tab (LINK-070)
+    pub(crate) id: GraphId,
+    pub(crate) name: String,
+    /// when the view is written to its file in the vault (LINK-072)
+    save: views::Autosave,
+    /// the steps Back and Forward walk: the changes of the filter and of the notes left out, in memory only (LINK-054)
+    history: back::History,
+    /// whether the pointer was over the graph in the last frame it was drawn: Back and Forward are the graph's then (LINK-055)
+    hot: bool,
     /// the vault (`uid`) and the state of its names and links (`index_epoch`) the graph was built from; none: build again
     built: Option<(u64, u64)>,
     nodes: Vec<GraphNode>,
@@ -88,16 +119,56 @@ pub struct GraphView {
     depth_key: usize,
     /// Zoom to fit until the person pans or zooms themselves.
     auto_fit: bool,
+    /// the label of the rings a click zoomed to: the zoom to fit aims at it instead of the whole picture or the focused month (LINK-075)
+    fit_to: Option<rings_labels::Target>,
+    /// the sticky label and the labels that zoom out: worked out when the view moves (LINK-074, LINK-076)
+    labels: rings_labels::Labels,
     /// the keys of the notes this graph leaves out, as the vault's settings have them (LINK-030)
     left_out: Vec<String>,
     /// the node a right-click was on, by its key: the menu is about it
     menu_target: Option<String>,
-    /// how the notes are laid out, as the vault's settings have it (LINK-031)
+    /// how the notes are laid out: the view's own (LINK-031, LINK-070); changed by `set_layout`
     layout: Layout,
-    /// the years and months that are off, the number of the most linked and the limit on the links, as the vault's settings have them (LINK-034 to LINK-036)
+    /// the date the year rings go by: the view's own, part of its look (LINK-056); changed by `set_rings_by`
+    dates: DateBy,
+    /// when saves that only gave `modified:` another value make the graph again, while the rings go by that date (LINK-056)
+    watch: dates::Watch,
+    /// when `watch` wants to look again: the frame asks to be drawn then
+    wake: Option<Instant>,
+    /// the notes in the slices of the weeks and days the rings show: the places for the zoom and the move to them (LINK-056)
+    spread: rings_spread::Spread,
+    /// the years and months that are off, the number of the most linked and the limit on the links: the view's own (LINK-034 to LINK-036, LINK-070); changed by `set_filter`
     filter: GraphFilter,
-    /// what the filter lists (LINK-034, LINK-035)
+    /// the tags whose notes are pulled together, with their strengths: the view's own, part of its layout (LINK-059); changed by `set_tag_forces`
+    tag_forces: Vec<tags::TagForce>,
+    /// the search term with its kind and depth: the view's own, part of its look (LINK-077); changed by `set_term`
+    term: Term,
+    /// the text of the search field, the check of it and what the worker answered (LINK-077, LINK-083)
+    search: search::Search,
+    /// which of the nodes are hits of the term, worked out when the graph is built (LINK-081); none without a term
+    hit_flags: Vec<bool>,
+    /// the notes of each chosen tag, by place in the list of nodes, worked out when the graph is built (LINK-059); none in the year rings
+    groups: Vec<tags::Group>,
+    /// the nodes are the notes (the first `note_count`) and then the tag nodes; the edges are the links of the notes (the first `link_count`) and then
+    /// the links to the tags (LINK-058)
+    note_count: usize,
+    link_count: usize,
+    /// the colour of each tag node, in the order of the tag nodes, worked out with the fills (LINK-069)
+    tag_fills: Vec<egui::Color32>,
+    /// whether the weeks of the rings start on Monday, as the calendar setting has it (LINK-038)
+    week_monday: bool,
+    /// the graph tab follows the open note: the view's own (LINK-040, LINK-070); changed by `set_follow`
+    follow: bool,
+    /// the note the view went to last, by its key: one change of the open note is one move (LINK-040)
+    followed: Option<String>,
+    /// the note the view is moving to, by its key, until it is there (LINK-040)
+    glide: Option<String>,
+    /// what the filter lists (LINK-034, LINK-035, LINK-049)
     facts: build::Facts,
+    /// the note types there are, as the window last said (LINK-049): the graph is built again when they change
+    types: Registry,
+    /// how the notes are filled, and the fills (LINK-051 to LINK-053): the mode is the view's own, saved in its file
+    colouring: colours::Colouring,
     /// the links the year rings leave out (LINK-036): one flag for each link, none when the layout or the settings leave none out
     hidden_edges: Vec<bool>,
     hidden_links: usize,
@@ -107,43 +178,49 @@ pub struct GraphView {
     year_labels: Vec<(Rect, i32)>,
     /// the rings the notes lie on, in the layout of the year rings; none in the other (LINK-031)
     rings: Option<rings::Arranged>,
-    /// the colour surface of each node that is a person with a colour, by its place in the list (PPL-018); made again when the theme or the
-    /// person colours change (`fills_key`) or the nodes do
-    fills: Vec<Option<Surface>>,
-    /// the theme generation and the person colour generation `fills` was made under
-    fills_key: Option<(u64, u64)>,
     /// how often the nodes and edges were made again (the tests count it)
     #[cfg(test)]
     rebuilds: u32,
-    /// how often `fills` were made (the tests count it)
+    /// how many centres of tags the steps worked out (the tests count it)
     #[cfg(test)]
-    fills_made: u32,
+    centroids: usize,
+    /// where the pin button of the line above the graph was drawn (the tests click it)
+    #[cfg(test)]
+    pin_rect: Rect,
 }
 
-/// What the vault's settings say of how the graphs look (LINK-030, LINK-031, LINK-034).
+/// What the window says of how the graphs look and what the menus list (LINK-030, LINK-038, LINK-071, LINK-045). The layout, the follow
+/// switch and the years, months and focus of the filter are not here: every view has its own (LINK-070).
 #[derive(Clone, Copy)]
 pub struct Prefs<'a> {
     pub left_out: &'a [String],
-    pub layout: Layout,
-    pub filter: &'a GraphFilter,
+    /// the weeks of the year rings start on Monday: the app's calendar setting `week_starts_monday` (LINK-038)
+    pub week_monday: bool,
+    /// the vault-wide numbers of the filter (`top`, `limit_links`, `limit_over`, `limit_keep`, Settings → Graph): only these four are read
+    pub numbers: &'a GraphFilter,
+    /// the views in memory and the saved ones, for the Sync and Open menus
+    pub roster: Roster<'a>,
+    /// the note types there are: Shale's and those of the add-ons that are on, for the type switches of the filter (LINK-049)
+    pub types: &'a Registry,
+    /// the colours the person chose for the note types, on this computer (LINK-064): the colours of the graph are worked out from them
+    pub type_colours: &'a [TypeColour],
+    /// the letters of the prefixes of the search (Settings → Search): the search field of a graph view reads them as the sidebar does (LINK-084)
+    pub prefixes: Prefixes,
 }
 
 impl<'a> Prefs<'a> {
-    pub fn of(settings: &'a VaultSettings) -> Prefs<'a> {
-        Prefs { left_out: &settings.graph_left_out, layout: Layout::from_name(&settings.graph_layout), filter: &settings.graph_filter }
+    pub fn of(settings: &'a VaultSettings, week_monday: bool, roster: Roster<'a>, types: &'a Registry, type_colours: &'a [TypeColour], prefixes: Prefixes) -> Prefs<'a> {
+        Prefs { left_out: &settings.graph_left_out, week_monday, numbers: &settings.graph_filter, roster, types, type_colours, prefixes }
     }
 }
 
-/// The two graphs of the window: the one of the whole vault and the local one in the side panel.
-pub struct Graphs {
-    pub global: GraphView,
-    pub local: GraphView,
-}
-
-impl Graphs {
-    pub fn new() -> Self {
-        Self { global: GraphView::new(false), local: GraphView::new(true) }
-    }
+/// What the window lends a graph view for a frame besides its preferences: the state of the vault's names and links the graph is made again for, and the worker of
+/// the search, which the search of the view asks (LINK-083).
+pub struct Env<'a> {
+    /// the state of the vault's names and links (`Vault::index_epoch`) the graph is made again for: the graph of a view gives the vault's own, the local graph beside a
+    /// note the one that settled (`Settle::index_epoch`, PERF-062), so that a link typed does not move it at every key
+    pub epoch: u64,
+    pub worker: &'a mut SearchWorker,
 }
 
 /// Where the graph is on the screen: the screen point of its origin and the zoom.
@@ -159,40 +236,6 @@ impl Cam {
     }
 }
 
-/// How a node is drawn: its fill (one colour, or the two halves of a split) and the ring that marks it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct NodeLook {
-    fill: Surface,
-    ring: Option<egui::Color32>,
-}
-
-/// The look of a node (PPL-018). A person with a colour is filled with it (split when it has two), and that beats the colour of the kind
-/// of file; any other note is filled by its kind, a missing one in the missing colour. The open note and the one pointed at are in the
-/// accent: a node of the kind colours is filled with it as before, a person keeps the person's fill and gets the accent as a ring around it.
-/// A node out of the focus is dimmed.
-fn node_look(person: Option<Surface>, exists: bool, kind: FileKind, marked: bool, dim: bool) -> NodeLook {
-    let p = theme::palette();
-    let (mut fill, ring) = match person.filter(|_| exists) {
-        Some(s) => (s, marked.then_some(p.accent)),
-        None => {
-            let col = match (exists, kind) {
-                (false, _) => p.link_missing.gamma_multiply(0.7),
-                (true, FileKind::Drawing) => p.graph_node_drawing,
-                _ => p.graph_node,
-            };
-            (Surface::One(if marked { p.accent } else { col }), None)
-        }
-    };
-    if dim {
-        let faded = |c: egui::Color32| c.gamma_multiply(0.35);
-        fill = match fill {
-            Surface::One(c) => Surface::One(faded(c)),
-            Surface::Split { left, right } => Surface::Split { left: faded(left), right: faded(right) },
-        };
-    }
-    NodeLook { fill, ring: ring.map(|c| if dim { c.gamma_multiply(0.35) } else { c }) }
-}
-
 fn radius(degree: usize) -> f32 {
     (3.5 + (degree as f32).sqrt() * 2.2).min(14.0)
 }
@@ -200,6 +243,11 @@ fn radius(degree: usize) -> f32 {
 impl GraphView {
     pub fn new(local: bool) -> Self {
         GraphView {
+            id: if local { GraphId::side() } else { GraphId::main() },
+            name: if local { "Side panel" } else { "Graph" }.to_string(),
+            save: Default::default(),
+            history: Default::default(),
+            hot: false,
             built: None,
             nodes: vec![],
             edges: vec![],
@@ -221,28 +269,239 @@ impl GraphView {
             focus_key: None,
             depth_key: 1,
             auto_fit: true,
+            fit_to: None,
+            labels: Default::default(),
             left_out: vec![],
             menu_target: None,
             layout: Layout::Force,
+            dates: DateBy::Created,
+            watch: Default::default(),
+            wake: None,
+            spread: Default::default(),
             filter: GraphFilter::default(),
+            tag_forces: vec![],
+            term: Term::default(),
+            search: Default::default(),
+            hit_flags: vec![],
+            groups: vec![],
+            note_count: 0,
+            link_count: 0,
+            tag_fills: vec![],
+            week_monday: true,
+            follow: false,
+            followed: None,
+            glide: None,
             facts: Default::default(),
+            types: Registry::new(&[]),
+            colouring: Default::default(),
             hidden_edges: vec![],
             hidden_links: 0,
             center: None,
             year_labels: vec![],
             rings: None,
-            fills: vec![],
-            fills_key: None,
             #[cfg(test)]
             rebuilds: 0,
             #[cfg(test)]
-            fills_made: 0,
+            centroids: 0,
+            #[cfg(test)]
+            pin_rect: Rect::NOTHING,
         }
+    }
+
+    /// The view with the id `id`, for a view that is not one of the two the window always has (LINK-070).
+    pub(crate) fn with_id(id: GraphId, local: bool) -> Self {
+        GraphView { id, ..GraphView::new(local) }
+    }
+
+    /// What a pull and a push copy and a file keeps of the view (LINK-071, LINK-072).
+    pub(crate) fn look(&self) -> views::Look {
+        views::Look::new(self.layout, views::own_part(&self.filter), self.follow).with_colours(self.colouring.mode).by(self.dates).with_tag_forces(self.tag_forces.clone()).with_search(self.term.clone())
+    }
+
+    /// The title of the view: its name (LINK-070).
+    pub(crate) fn title(&self) -> &str {
+        views::shown(&self.name)
+    }
+
+    /// Lay the notes out like this. The other layout starts from nothing: the places of one are no start for the other (LINK-031). A change
+    /// is saved later (LINK-072). Whether it changed.
+    pub(crate) fn set_layout(&mut self, layout: Layout) -> bool {
+        if self.layout == layout {
+            return false;
+        }
+        self.layout = layout;
+        self.rings = None;
+        self.built = None;
+        self.nodes.clear();
+        self.pos.clear();
+        self.note_count = 0;
+        self.link_count = 0;
+        self.run = Run::default();
+        self.auto_fit = true;
+        self.fit_to = None;
+        self.save.changed(crate::scheduler::now());
+        true
+    }
+
+    /// Let the year rings go by this date (LINK-056): the notes' days, the years and months of the filter and the month focus all follow it, so
+    /// the graph is made again. A change is saved later (LINK-072). Whether it changed.
+    pub(crate) fn set_rings_by(&mut self, dates: DateBy) -> bool {
+        if self.dates == dates {
+            return false;
+        }
+        self.dates = dates;
+        self.built = None;
+        self.save.changed(crate::scheduler::now());
+        true
+    }
+
+    /// Show what this filter lets through (clamped, LINK-034). A month to focus on, or all months again, goes there (LINK-039). A change
+    /// is saved later (LINK-072). Whether it changed.
+    pub(crate) fn set_filter(&mut self, filter: GraphFilter) -> bool {
+        // the numbers stay what the vault's settings say
+        let filter = views::with_numbers(filter, &self.filter).clamped();
+        if self.filter == filter {
+            return false;
+        }
+        if self.filter.focus != filter.focus {
+            // the view goes to the focused month, or to the whole picture again, not to a label clicked before (LINK-075)
+            self.auto_fit = true;
+            self.fit_to = None;
+        }
+        self.filter = filter;
+        self.built = None;
+        self.save.changed(crate::scheduler::now());
+        true
+    }
+
+    /// Pull the notes of these tags together, each with its strength (LINK-059; cleaned by `tags::clean`). The graph is built again at the next frame, which
+    /// works the groups out and starts one run of movement when they changed. A change is saved later (LINK-072). Whether it changed.
+    pub(crate) fn set_tag_forces(&mut self, list: Vec<tags::TagForce>) -> bool {
+        let list = tags::clean(list);
+        if self.tag_forces == list {
+            return false;
+        }
+        self.tag_forces = list;
+        self.built = None;
+        self.save.changed(crate::scheduler::now());
+        true
+    }
+
+    /// Whether the graph follows the open note (LINK-040).
+    pub(crate) fn follows(&self) -> bool {
+        self.follow
+    }
+
+    /// Follow the open note, or not (LINK-040). A change is saved later (LINK-072). Whether it changed.
+    pub(crate) fn set_follow(&mut self, on: bool) -> bool {
+        if self.follow == on {
+            return false;
+        }
+        self.follow = on;
+        self.save.changed(crate::scheduler::now());
+        true
+    }
+
+    /// The layout, the filter, the tag forces, the follow switch, the colour mode and the search term of `look`; whether any changed. (Pull and Push take the layout,
+    /// the filter and the tag forces only, LINK-071.)
+    pub(crate) fn set_look(&mut self, look: &views::Look) -> bool {
+        let layout = self.set_layout(look.layout());
+        let dates = self.set_rings_by(look.dates());
+        let filter = self.set_filter(look.filter.clone());
+        let follow = self.set_follow(look.follow);
+        let colours = self.set_colours(look.colours());
+        let forces = self.set_tag_forces(look.tag_forces.clone());
+        let search = self.set_term(look.search.clone());
+        layout | dates | filter | follow | colours | forces | search
+    }
+
+    /// Take an earlier version of this view (LINK-045): its name too, when it had one.
+    pub(crate) fn restore(&mut self, version: &views::Version) -> bool {
+        let changed = self.set_look(&version.look);
+        if changed {
+            self.history.clear();
+        }
+        let name = views::clean_name(&version.name);
+        let renamed = !name.is_empty() && name != self.name;
+        if renamed {
+            self.name = name;
+            self.save.changed(crate::scheduler::now());
+        }
+        changed | renamed
+    }
+
+    /// Take what a file says, which is no change: nothing is written for it (LINK-072).
+    pub(crate) fn apply_file(&mut self, file: views::SavedView) {
+        if !file.name.is_empty() {
+            self.name = file.name.clone();
+        }
+        self.set_look(&file.look);
+        self.save = views::Autosave::loaded(file);
+    }
+
+    /// Apply a click that changes the view itself: the layout, the filter, the follow switch. Whether it changed.
+    pub(crate) fn apply(&mut self, click: &GraphClick) -> bool {
+        match click {
+            GraphClick::Layout(layout) => self.set_layout(*layout),
+            GraphClick::RingsBy(dates) => self.set_rings_by(*dates),
+            GraphClick::Filter(filter) => {
+                // a change the person made is a step of the history (LINK-054)
+                let before = views::own_part(&self.filter);
+                let changed = self.set_filter(filter.clone());
+                if changed {
+                    self.history.record(back::Change::Filter { before, after: views::own_part(&self.filter) });
+                }
+                changed
+            }
+            GraphClick::Follow(on) => self.set_follow(*on),
+            GraphClick::Colours(mode) => self.set_colours(*mode),
+            GraphClick::TagForces(list) => self.set_tag_forces(list.clone()),
+            _ => false,
+        }
+    }
+
+    /// Note a change of the notes left out, which the window makes in the vault's list, as a step of this view (LINK-054).
+    pub(crate) fn record_left_out(&mut self, keys: Vec<String>, out: bool) {
+        self.history.record(back::Change::LeftOut { keys, out });
+    }
+
+    /// Undo the newest step (`undo`) or do the newest undone step again (LINK-054). A step of the filter is made here, one of the notes
+    /// left out in `list`, the vault's list. Whether the filter or the list changed.
+    pub(crate) fn walk(&mut self, undo: bool, list: &mut Vec<String>) -> bool {
+        let Some(change) = (if undo { self.history.back() } else { self.history.forward() }) else { return false };
+        match &change {
+            back::Change::Filter { before, after } => {
+                let to = if undo { before } else { after };
+                self.set_filter(to.clone())
+            }
+            back::Change::Search { before, after } => {
+                let to = if undo { before } else { after };
+                self.set_term(to.clone())
+            }
+            back::Change::LeftOut { .. } => change.apply_list(list, undo),
+        }
+    }
+
+    /// Write the view to its file when its time has come, or when `force` says so (LINK-072). Whether a file was written; a problem as text.
+    pub(crate) fn write(&mut self, store: &views::Store, now: Instant, unix: u64, force: bool) -> Result<bool, String> {
+        if !(force || self.save.is_due(now)) {
+            return Ok(false);
+        }
+        let look = self.look();
+        self.save.save(store, &self.id, &self.name, &look, unix).map_err(|e| crate::i18n::tr_args("graph-view-save-failed", &[("name", self.title()), ("why", &e.to_string())]))
+    }
+
+    /// Write a change that waits, now (a tab or the vault closes). A problem as text.
+    pub(crate) fn flush(&mut self, store: &views::Store) -> Option<String> {
+        if !self.save.pending() {
+            return None;
+        }
+        self.write(store, Instant::now(), crate::scheduler::unix_now(), true).err()
     }
 
     /// How many notes the limit leaves out (LINK-029).
     pub(crate) fn hidden(&self) -> usize {
-        self.total.saturating_sub(self.nodes.len())
+        self.total.saturating_sub(self.note_count)
     }
 
     /// Whether the notes still move (PERF-013): no repaint is asked for when they do not, also while a node is held still.
@@ -260,26 +519,30 @@ impl GraphView {
 
     /// Build the graph again if the vault, its names and links, or what the view shows changed (PERF-014).
     fn sync(&mut self, vault: &Vault, prefs: Prefs, epoch: u64) {
-        let (left_out, layout) = (prefs.left_out, prefs.layout);
-        let filter = prefs.filter.clone().clamped();
-        if self.filter != filter {
-            self.filter = filter;
+        let left_out = prefs.left_out;
+        // the colours the person chose or the colour scheme changed: the fills are worked out again, the graph is not built again (LINK-051)
+        let recolour = self.colouring.set_inputs(prefs.type_colours, theme::palette());
+        // the four numbers of the filter are the vault's (Settings → Graph): no change of the view, so nothing is saved
+        let numbers = views::with_numbers(self.filter.clone(), prefs.numbers).clamped();
+        if self.filter != numbers {
+            self.filter = numbers;
             self.built = None;
         }
-        if self.layout != layout {
-            // the other layout starts from nothing: the places of one are no start for the other
-            self.layout = layout;
-            self.rings = None;
+        if self.week_monday != prefs.week_monday {
+            // the weeks are worked out with the places (LINK-038)
+            self.week_monday = prefs.week_monday;
             self.built = None;
-            self.nodes.clear();
-            self.pos.clear();
-            self.run = Run::default();
-            self.auto_fit = true;
         }
         if self.left_out != left_out {
             self.left_out = left_out.to_vec();
             self.built = None;
         }
+        // an add-on was switched on or off: its notes change type, so the graph is built again (LINK-049)
+        if self.types != *prefs.types {
+            self.types = prefs.types.clone();
+            self.built = None;
+        }
+
         if self.focus_key.as_deref() != self.focus.as_deref() {
             self.focus_key = self.focus.clone();
             self.built = None;
@@ -291,16 +554,34 @@ impl GraphView {
             self.depth_key = self.depth;
             self.built = None;
         }
+        // a save that only gave `modified:` another value moves no epoch: with the rings going by that date it makes the graph again, once the
+        // typing has settled (LINK-056)
+        let now = crate::scheduler::now();
+        if self.layout == Layout::Rings && self.dates == DateBy::Modified {
+            match self.watch.poll(vault.modified_edits(), now) {
+                dates::Poll::Rebuild => self.built = None,
+                dates::Poll::Wait(at) => self.wake = Some(at),
+                dates::Poll::Idle => {}
+            }
+        }
         let state = (vault.uid, epoch);
         if self.built != Some(state) {
             self.built = Some(state);
+            self.watch.built(vault.modified_edits(), now);
             self.rebuild(vault);
+        } else if recolour {
+            self.recolour();
         }
     }
 
     /// Make the nodes and edges again. When they are the ones the graph has, nothing moves; otherwise
     /// the notes that stay keep their places and the movement starts again, gently (PERF-014).
     pub(crate) fn rebuild(&mut self, vault: &Vault) {
+        #[cfg(test)]
+        {
+            self.rebuilds += 1;
+        }
+        let state = self.term_state();
         let want = Wanted {
             show_missing: self.show_missing,
             show_orphans: self.show_orphans,
@@ -309,37 +590,49 @@ impl GraphView {
             left_out: &self.left_out,
             filter: &self.filter,
             newest: self.layout == Layout::Rings,
+            registry: &self.types,
+            by: self.dates,
+            tags: None,
+            search: self.hits_for(&state),
         };
-        #[cfg(test)]
-        {
-            self.rebuilds += 1;
-        }
         let mut built = build::build(vault, &want);
         self.total = built.total;
+        (self.note_count, self.link_count) = (built.notes, built.links);
         self.facts = std::mem::take(&mut built.facts);
         if !build::same((&built.nodes, &built.edges), (&self.nodes, &self.edges)) {
             self.take(built);
         }
         let focus_key = self.focus.as_deref().map(crate::vault::rel_to_string);
         self.center = focus_key.and_then(|k| self.nodes.iter().position(|n| n.key == k));
+        // which nodes are hits: once for this build (LINK-081)
+        self.flag_hits();
         self.hidden_edges.clear();
         self.hidden_links = 0;
         if self.layout == Layout::Rings {
             self.arrange_rings();
             self.limit_links();
         }
+        self.work_out_groups(vault);
+        // the types and dates of the new nodes: the fills are worked out once for this build (LINK-051)
+        self.recolour();
     }
 
     /// The places of the year rings (LINK-031): worked out again with the graph, whose notes or dates changed, and never by a frame.
     /// Nothing moves, so the movement is over.
     fn arrange_rings(&mut self) {
-        let items: Vec<(&str, Option<i64>)> = self.nodes.iter().map(|n| (n.key.as_str(), n.day)).collect();
-        let arranged = rings::arrange(&items, self.center, &self.filter.years_off);
+        let items: Vec<(&str, Option<i64>)> = tags::notes(&self.nodes, self.note_count).iter().map(|n| (n.key.as_str(), n.day)).collect();
+        let arranged = rings::arrange(&items, self.center, &self.filter.years_off, self.filter.focus, self.week_monday);
         self.pos = arranged.pos.clone();
+        // the tag nodes lie in columns beside the rings (LINK-068)
+        self.pos.extend(tags::beside(self.nodes.len().saturating_sub(self.note_count), arranged.radius));
         self.vel = vec![Vec2::ZERO; self.pos.len()];
         self.dragging = None;
         self.run = Run::default();
         self.rings = Some(arranged);
+        // the labels are worked out again for these rings (LINK-074)
+        self.labels.generation += 1;
+        // the notes of the weeks and days the rings show lie in their slices (LINK-056)
+        self.respread();
     }
 
     /// The links a busy note leaves out in the year rings (LINK-036), worked out with the places.
@@ -347,10 +640,27 @@ impl GraphView {
         if !self.filter.limit_links {
             return;
         }
-        let items: Vec<(&str, Option<i64>)> = self.nodes.iter().map(|n| (n.key.as_str(), n.day)).collect();
-        let out = rings::left_out_links(&items, &self.edges, self.filter.limit_over, self.filter.limit_keep);
+        let items: Vec<(&str, Option<i64>)> = tags::notes(&self.nodes, self.note_count).iter().map(|n| (n.key.as_str(), n.day)).collect();
+        let out = rings::left_out_links(&items, &self.edges[..self.link_count], self.filter.limit_over, self.filter.limit_keep);
         self.hidden_links = out.iter().filter(|o| **o).count();
         self.hidden_edges = if self.hidden_links > 0 { out } else { vec![] };
+    }
+
+    /// The notes of each chosen tag, worked out once for each build of the graph (LINK-059): none in the year rings, which fix the places. A change of
+    /// them (another tag or strength, or notes that gained or lost the tag) starts one run of movement.
+    fn work_out_groups(&mut self, vault: &Vault) {
+        let groups = if self.layout == Layout::Force && !self.tag_forces.is_empty() {
+            let per: Vec<&[String]> = tags::notes(&self.nodes, self.note_count).iter().map(|n| n.rel.as_deref().map_or(&[][..], |r| vault.tags_of(r))).collect();
+            tags::groups(&self.tag_forces, &per)
+        } else {
+            vec![]
+        };
+        if groups != self.groups {
+            self.groups = groups;
+            if self.layout == Layout::Force {
+                self.warm(TAGS_RUN);
+            }
+        }
     }
 
     /// Take the new graph: the notes that stay keep their places and the movement starts again, gently.
@@ -384,7 +694,6 @@ impl GraphView {
         self.dragging = held.and_then(|key| nodes.iter().position(|n| n.key == key));
         self.nodes = nodes;
         self.edges = edges;
-        self.fills_key = None;
         kept
     }
 
@@ -403,6 +712,12 @@ impl GraphView {
             let f = d / len * (len - 90.0) * 0.04;
             force[*a] += f;
             force[*b] -= f;
+        }
+        // the notes of a chosen tag are pulled towards the centre of that tag's notes: one centre for each tag, no pair of notes (LINK-059)
+        let _centres = tags::pull(&self.groups, &self.pos, &mut force);
+        #[cfg(test)]
+        {
+            self.centroids += _centres;
         }
         let temperature = self.run.temperature();
         let mut total = 0.0;
@@ -445,14 +760,21 @@ impl GraphView {
     }
 
     /// Returns a note to open when a node is clicked.
-    /// `left_out` is the list of the vault's settings (LINK-030). `epoch` is the state of the vault's names and links (`Vault::index_epoch`)
-    /// the graph is made again for: the graph of a view gives the vault's own, the local graph beside a note the one that settled
-    /// (`Settle::index_epoch`, PERF-062), so that a link typed does not move it at every key.
-    pub fn ui(&mut self, ui: &mut Ui, vault: &Vault, current: Option<&Path>, compact: bool, prefs: Prefs, epoch: u64) -> Option<GraphClick> {
+    /// `prefs.left_out` is the list of the vault's settings (LINK-030). `env` says the state of the vault's names and links the graph is made again for, and lends the
+    /// worker of the search (LINK-083).
+    pub fn ui(&mut self, ui: &mut Ui, vault: &Vault, current: Option<&Path>, compact: bool, prefs: Prefs, env: Env) -> Option<GraphClick> {
+        let Env { epoch, worker } = env;
+        // the search: the letters of the prefixes first, then the typing that settled, the question and the answer (LINK-083)
+        self.set_prefixes(prefs.prefixes);
+        self.search_tick(vault, worker, ui.ctx());
         self.sync(vault, prefs, epoch);
+        // the local graph of the side panel is not moved by the open note: it is built round it (LINK-040)
+        if !compact {
+            self.follow_note(current);
+        }
         let mut tool = None;
         if !compact {
-            let (changed, click) = self.toolbar(ui);
+            let (changed, click) = self.toolbar(ui, prefs.roster);
             tool = click;
             if changed {
                 self.built = None;
@@ -461,37 +783,60 @@ impl GraphView {
         }
         let (rect, resp) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::GenericContainer, true, CANVAS));
+        self.hot = resp.hovered();
+        if !compact {
+            self.search_keys(ui, &resp);
+        }
         let painter = ui.painter_at(rect);
         painter.rect_filled(rect, 0.0, theme::palette().bg_primary);
 
         self.relax(STEP_BUDGET);
         let fitting = self.fit(rect, compact);
-        if self.moving() || fitting {
+        let gliding = self.glide_step();
+        let spreading = self.spread_step();
+        if self.moving() || fitting || gliding || spreading {
             ui.ctx().request_repaint();
+        }
+        if let Some(at) = self.wake.take() {
+            ui.ctx().request_repaint_after(at.saturating_duration_since(crate::scheduler::now()));
         }
         self.wheel(ui, &resp, rect);
         let cam = Cam { center: rect.center() + self.offset, zoom: self.zoom };
+        self.refresh_labels(rect);
         let hover_pos = ui.input(|i| i.pointer.hover_pos()).filter(|p| rect.contains(*p));
         // the years are written over the dots on plates, and the plate wins: a dot under it is not hovered (LINK-033)
         let avoid = self.center_label(cam);
-        let plates = self.rings.as_ref().map(|a| rings_draw::year_plates(&painter, cam, &a.rings, if compact { 24.0 } else { 14.0 }, avoid)).unwrap_or_default();
+        let plates = self.rings.as_ref().map(|a| rings_draw::year_plates(&painter, cam, &a.rings, if compact { 24.0 } else { 14.0 }, avoid, &self.labels.out)).unwrap_or_default();
         self.year_labels = plates.iter().map(|p| (p.rect, p.year)).collect();
         let over_plate = hover_pos.is_some_and(|p| self.year_labels.iter().any(|(r, _)| r.contains(p)));
         let hovered = self.node_at(cam, hover_pos.filter(|_| !over_plate));
         let highlight = self.dragging.or(hovered);
         let current_key = current.map(crate::vault::rel_to_string);
+        // the ages are counted from the open note in the side panel's graph (LINK-052); the graph tab has the note that was clicked
+        if compact {
+            self.select(current_key.clone());
+        }
+        if let Some(i) = hovered {
+            self.hover_tooltip(&resp, i);
+        }
         let lit = self.lit_place(highlight, current_key.as_deref());
         if let Some(a) = &self.rings {
-            rings_draw::draw(&painter, cam, a, lit);
+            rings_draw::draw(&painter, cam, a, lit, &self.labels);
         }
         self.draw_edges(&painter, cam, highlight);
-        self.refresh_fills();
         self.draw_nodes(&painter, cam, highlight, current_key.as_deref(), compact);
+        self.draw_legend(&painter, rect, compact);
         rings_draw::draw_years(&painter, &plates, lit.map(|(y, _)| y));
-        if self.edges.is_empty() {
+        if let Some(text) = &self.labels.sticky {
+            rings_draw::draw_sticky(&painter, rect, text);
+        }
+        // with a term, a graph of hits has no links at depth 0: it says what the search found instead (LINK-078)
+        if let Some(text) = self.search_message() {
+            painter.text(rect.center(), Align2::CENTER_CENTER, text, FontId::proportional(13.0), theme::palette().muted);
+        } else if self.edges.is_empty() && !self.search.active {
             painter.text(rect.center(), Align2::CENTER_CENTER, "No linked notes yet", FontId::proportional(13.0), theme::palette().muted);
         }
-        let sign = compact_sign(self.hidden(), filter_ui::off_count(&self.filter, &self.facts), self.layout == Layout::Rings);
+        let sign = compact_sign(self.hidden(), filter_ui::off_count(&self.filter, &self.facts), filter_ui::focus_text(&self.filter).as_deref(), self.layout == Layout::Rings);
         if compact && !sign.is_empty() {
             painter.text(rect.left_bottom() + Vec2::new(6.0, -4.0), Align2::LEFT_BOTTOM, sign, FontId::proportional(10.5), theme::palette().muted);
         }
@@ -499,54 +844,135 @@ impl GraphView {
             let galley = painter.layout(NO_DATES.to_string(), FontId::proportional(if compact { 10.5 } else { 12.0 }), theme::palette().muted, (rect.width() - 16.0).max(40.0));
             painter.galley(rect.left_top() + Vec2::new(8.0, 6.0), galley, theme::palette().muted);
         }
-        let menu = self.context_menu(&resp, hovered, compact);
-        let click = self.interact(ui, &resp, hovered);
-        tool.or(menu).or(click)
+        let menu = self.context_menu(&resp, hovered, compact, prefs.roster);
+        let click = self.interact(ui, &resp, hovered, cam);
+        if !compact && resp.clicked() && self.select(hovered.map(|i| self.nodes[i].key.clone())) {
+            ui.ctx().request_repaint();
+        }
+        tool.or(menu).or(click).or_else(|| self.escape(ui, &resp))
+    }
+
+    /// Esc in the graph shows every month again when it is focused on one (LINK-039): while the pointer is over the graph or it has the
+    /// keyboard, and no popup is open (it takes the key to close itself).
+    fn escape(&self, ui: &Ui, resp: &Response) -> Option<GraphClick> {
+        self.filter.focus?;
+        if !(resp.hovered() || resp.has_focus()) || egui::Popup::is_any_open(ui.ctx()) {
+            return None;
+        }
+        ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)).then(|| self.all_months())
+    }
+
+    /// What a click on empty ground at `at` does (LINK-039): on a month part of a ring, with no month focused on, it focuses on that
+    /// month (`Some(Some((year, month 1 to 12)))`); outside the rings, with one focused on, it shows every month again
+    /// (`Some(None)`); else nothing: inside the rings with a month focused on, a week or a day has no filter of its own.
+    fn month_target(&self, cam: Cam, at: Pos2) -> Option<Option<(i32, u32)>> {
+        let hit = rings::month_at(&self.rings.as_ref()?.rings, (at - cam.center) / cam.zoom);
+        match (hit, self.filter.focus) {
+            (Some((year, month)), None) => Some(Some((year, month + 1))),
+            (None, Some(_)) => Some(None),
+            _ => None,
+        }
+    }
+
+    fn ring_click(&self, cam: Cam, at: Pos2) -> Option<GraphClick> {
+        let focus = self.month_target(cam, at)?;
+        Some(GraphClick::Filter(GraphFilter { focus, ..self.filter.clone() }))
+    }
+
+    /// What a click at `at` would do, for the tooltip (LINK-039).
+    fn month_hint(&self, cam: Cam, at: Pos2) -> Option<String> {
+        Some(match self.month_target(cam, at)? {
+            Some((year, month)) => crate::i18n::tr_args("graph-month-only", &[("month", crate::time::MONTHS[month as usize - 1]), ("year", &year.to_string())]),
+            None => crate::i18n::tr("graph-month-all"),
+        })
+    }
+
+    /// The filter as it is, with no month focused on (LINK-039).
+    fn all_months(&self) -> GraphClick {
+        GraphClick::Filter(GraphFilter { focus: None, ..self.filter.clone() })
     }
 
     /// Whether the year rings have no date to show (LINK-037): every note shown lies on the spiral in the middle, and the filter has not
     /// switched a year or month off (then the dates are only hidden, and the sign says how many filters are off).
     fn no_dates(&self) -> bool {
-        let dates_off = filter_ui::off_count(&self.filter, &self.facts) - usize::from(self.filter.undated_off);
+        let dates_off = filter_ui::off_count(&self.filter, &self.facts) - usize::from(self.filter.undated_off) - filter_ui::types_off_count(&self.filter, &self.facts);
         self.layout == Layout::Rings && dates_off == 0 && !self.nodes.is_empty() && self.nodes.iter().all(|n| n.day.is_none())
     }
 
-    /// The right-click menu of a node, and in the compact graph, which has no line above it, of the empty area (LINK-030).
-    fn context_menu(&mut self, resp: &Response, hovered: Option<usize>, compact: bool) -> Option<GraphClick> {
+    /// The right-click menu of a node and of the empty area, with the **Filter** submenu (LINK-030, LINK-048).
+    fn context_menu(&mut self, resp: &Response, hovered: Option<usize>, compact: bool, roster: Roster) -> Option<GraphClick> {
         if resp.secondary_clicked() {
             self.menu_target = hovered.map(|i| self.nodes[i].key.clone());
         }
-        let node = self.menu_target.as_deref().and_then(|k| self.nodes.iter().find(|n| n.key == k));
+        // a tag node has no menu of a note: the menu of the empty area
+        let node = self.menu_target.as_deref().and_then(|k| self.nodes.iter().find(|n| n.key == k)).filter(|n| !tags::is_tag(n));
         let list: &[String] = if compact { &self.left_out } else { &[] };
-        // the compact graph has no line above it: its menu is where the layout is switched (LINK-031)
-        if node.is_none() && list.is_empty() && !compact {
-            return None;
-        }
         let focus_key = self.focus.as_deref().map(crate::vault::rel_to_string);
         let mut out = None;
-        let shown = compact.then_some(menu::Compact { layout: self.layout, filter: &self.filter, facts: &self.facts, left_out: &self.left_out });
-        resp.context_menu(|ui| out = menu::items(ui, node, focus_key.as_deref(), list, shown.as_ref()));
+        // the compact graph has no line above it: its menu is where the layout is switched (LINK-031); every menu has the Filter submenu (LINK-048)
+        let shown = compact.then_some(menu::Compact { layout: self.layout, colours: self.colouring.mode, dates: self.dates, left_out: &self.left_out, own: sync_ui::Own { id: &self.id, history: self.save.history(), roster } });
+        let filtering = menu::Filtering { filter: &self.filter, facts: &self.facts, history: &self.history, swatches: self.type_swatches() };
+        resp.context_menu(|ui| out = menu::items(ui, node, focus_key.as_deref(), list, &filtering, shown.as_ref()));
         out
     }
 
     /// The line above the graph; whether a choice changed that needs the graph made again, and what a click in it asks for.
-    fn toolbar(&mut self, ui: &mut Ui) -> (bool, Option<GraphClick>) {
+    fn toolbar(&mut self, ui: &mut Ui, roster: Roster) -> (bool, Option<GraphClick>) {
         ui.horizontal_wrapped(|ui| {
             let mut changed = false;
-            let mut click = None;
+            let mut click = back::buttons(ui, &self.history);
+            // the search field, its kinds and its depth (LINK-077, LINK-079, LINK-084)
+            self.search_group(ui);
             changed |= crate::clickable::pointer(ui.checkbox(&mut self.show_missing, "Show missing notes")).changed();
             changed |= crate::clickable::pointer(ui.checkbox(&mut self.show_orphans, "Show unlinked notes")).changed();
-            if ui.button("Fit").clicked() {
+            if ui.button(crate::i18n::tr("graph-show-all")).on_hover_text(crate::i18n::tr("graph-show-all-tip")).clicked() {
                 self.auto_fit = true;
+                self.fit_to = None;
+                self.glide = None;
+                if self.filter.focus.is_some() {
+                    click = Some(self.all_months());
+                }
+            }
+            let pin = follow::pin_button(ui, self.follow);
+            #[cfg(test)]
+            {
+                self.pin_rect = pin.rect;
+            }
+            if pin.clicked() {
+                click = Some(GraphClick::Follow(!self.follow));
             }
             ui.menu_button(format!("Layout: {}", self.layout.label()), |ui| click = menu::layouts(ui, self.layout));
-            if let Some(c) = filter_ui::button(ui, &self.filter, &self.facts, &self.left_out, self.layout) {
+            // the tag forces are an option of the force-directed layout: the year rings fix the places (LINK-059, LINK-068)
+            if self.layout == Layout::Force {
+                if let Some(c) = tags::forces_button(ui, &self.tag_forces, &self.facts.vault_tags) {
+                    click = Some(c);
+                }
+            }
+            let mode = self.colouring.mode;
+            ui.menu_button(colours::button_text(mode), |ui| click = colours::choices(ui, mode));
+            if self.layout == Layout::Rings {
+                let by = ui.menu_button(crate::i18n::tr_args("graph-rings-by-now", &[("date", self.dates.label().as_str())]), |ui| menu::dates(ui, self.dates));
+                by.response.on_hover_text(crate::i18n::tr("graph-rings-by-tip"));
+                if let Some(c) = by.inner.flatten() {
+                    click = Some(c);
+                }
+            }
+            if let Some(c) = filter_ui::button(ui, &self.filter, &self.facts, &self.left_out, self.type_swatches()) {
+                click = Some(c);
+            }
+            // the name of the view, Sync and Open (LINK-070 to LINK-045)
+            if let Some(c) = sync_ui::name_menu(ui, &mut self.name) {
+                click = Some(c);
+            }
+            let own = sync_ui::Own { id: &self.id, history: self.save.history(), roster };
+            let (synced, opened) = (sync_ui::sync_menu(ui, &own), sync_ui::open_menu(ui, &own));
+            if let Some(c) = synced.or(opened) {
                 click = Some(c);
             }
             ui.label(egui::RichText::new(self.count_text()).color(theme::palette().muted));
             if self.total > DEFAULT_LIMIT {
-                let text = if self.show_all { format!("Show only the {DEFAULT_LIMIT} {}", self.limit_word()) } else { format!("Show all {}", self.total) };
-                let why = if self.layout == Layout::Rings { "The graph draws at most 500 notes: the newest ones" } else { "The graph draws at most 500 notes: the ones with the most links" };
+                let text = if self.show_all { self.limit_only_text() } else { crate::i18n::tr_args("graph-limit-show-all", &[("total", &self.total.to_string())]) };
+                let why = if self.layout == Layout::Rings { crate::i18n::tr("graph-limit-why-newest") } else { crate::i18n::tr("graph-limit-why-linked") };
                 if ui.button(text).on_hover_text(why).clicked() {
                     self.show_all = !self.show_all;
                     changed = true;
@@ -554,7 +980,11 @@ impl GraphView {
             }
             if !self.left_out.is_empty() {
                 let list = &self.left_out;
-                ui.menu_button(format!("{} left out", list.len()), |ui| click = menu::entries(ui, list));
+                ui.menu_button(crate::i18n::tr_count("graph-left-out-n", list.len()), |ui| click = menu::entries(ui, list));
+            }
+            // the three dots: Graph settings… (LINK-053)
+            if let Some(c) = colours::more_button(ui) {
+                click = Some(c);
             }
             (changed, click)
         })
@@ -562,45 +992,76 @@ impl GraphView {
     }
 
     /// What the limit keeps, in the words of the layout: the most linked notes, or the newest in the year rings (LINK-029).
-    fn limit_word(&self) -> &'static str {
+    fn limit_only_text(&self) -> String {
         if self.layout == Layout::Rings {
-            "newest"
+            crate::i18n::tr("graph-limit-only-newest")
         } else {
-            "most linked"
+            crate::i18n::tr("graph-limit-only-linked")
         }
     }
 
     /// The count above the graph: one text, with the hidden notes in it when there are some (LINK-029).
     fn count_text(&self) -> String {
         let links = match self.hidden_links {
-            0 => format!("{} links", self.edges.len()),
-            n => format!("{} links, {n} hidden", self.edges.len()),
+            0 => crate::i18n::tr_count("graph-count-links", self.link_count),
+            n => crate::i18n::tr_args("graph-count-links-hidden", &[("links", &self.link_count.to_string()), ("hidden", &n.to_string())]),
         };
+        let tags = match self.nodes.len().saturating_sub(self.note_count) {
+            0 => String::new(),
+            n => format!(" · {}", crate::i18n::tr_count("graph-count-tags", n)),
+        };
+        if let Some(notes) = self.search_count_text() {
+            return format!("{notes} · {links}{tags}");
+        }
         if self.hidden() > 0 {
-            format!("{} {} of {} notes · {links}", self.nodes.len(), self.limit_word(), self.total)
+            let args = [("shown", self.note_count.to_string()), ("total", self.total.to_string())];
+            let args: Vec<(&str, &str)> = args.iter().map(|(k, v)| (*k, v.as_str())).collect();
+            let notes = if self.layout == Layout::Rings { crate::i18n::tr_args("graph-count-limited-newest", &args) } else { crate::i18n::tr_args("graph-count-limited-linked", &args) };
+            format!("{notes} · {links}{tags}")
         } else {
-            format!("{} notes · {links}", self.nodes.len())
+            format!("{} · {links}{tags}", crate::i18n::tr_count("graph-count-notes", self.note_count))
         }
     }
 
     /// The zoom to fit, one step towards its target while it is on; whether it still has to move (PERF-013).
     fn fit(&mut self, rect: Rect, compact: bool) -> bool {
-        if !self.auto_fit || self.pos.is_empty() {
+        // a month with no note has its ring all the same (LINK-039): there is something to fit
+        if !self.auto_fit || (self.pos.is_empty() && self.rings.as_ref().is_none_or(|a| a.rings.is_empty())) {
             return false;
         }
-        let (lo, hi) = self.bounds();
-        let ext = (hi - lo).max(Vec2::splat(60.0)) + Vec2::splat(80.0);
-        let target = ((rect.width() / ext.x).min(rect.height() / ext.y) * 0.85).clamp(if self.rings.is_some() { self.zoom_range().0 } else { 0.3 }, if compact { 1.6 } else { 2.2 });
+        // all of it, with room round it; or a label of the rings that was clicked, or one month of a ring, as close as the zoom goes
+        // (LINK-075, LINK-039)
+        let clicked = self.fit_to.and_then(|t| {
+            let ring = self.rings.as_ref()?.rings.iter().find(|r| r.year == t.year())?;
+            Some((t.bbox(ring), self.target_zoom(rect, t, ring)))
+        });
+        let month = clicked.map(|c| c.0).or_else(|| self.month_box());
+        let (lo, hi) = month.unwrap_or_else(|| self.bounds());
+        let (room, floor, most) = if month.is_some() { (16.0, 10.0, self.zoom_range().1) } else { (80.0, 60.0, if compact { 1.6 } else { 2.2 }) };
+        let target = clicked.map_or_else(|| self.box_zoom(rect, (lo, hi), room, floor, most), |c| c.1);
         let near = (target - self.zoom).abs() <= FIT_NEAR;
         self.zoom = if near { target } else { self.zoom + (target - self.zoom) * 0.2 };
         self.offset = -((lo + hi) / 2.0) * self.zoom;
         !near
     }
 
+    /// The zoom that fits the box `lo..hi` in `rect` with `room` points round it (and at least `floor` units of box), at 0.85 of the view, kept
+    /// between the least zoom of the layout and `most`: the one rule of the zoom to fit and of the labels that say where a click goes (LINK-076).
+    fn box_zoom(&self, rect: Rect, (lo, hi): (Vec2, Vec2), room: f32, floor: f32, most: f32) -> f32 {
+        let ext = (hi - lo).max(Vec2::splat(floor)) + Vec2::splat(room);
+        ((rect.width() / ext.x).min(rect.height() / ext.y) * 0.85).clamp(if self.rings.is_some() { self.zoom_range().0 } else { 0.3 }, most)
+    }
+
     /// The corners of what the graph covers: the notes, or the whole disc of the rings, which has its middle at the origin.
     fn bounds(&self) -> (Vec2, Vec2) {
         if let Some(a) = &self.rings {
-            return (Vec2::splat(-a.radius), Vec2::splat(a.radius));
+            // the tag nodes beside the rings are in the picture too (LINK-068)
+            let (mut lo, mut hi) = (Vec2::splat(-a.radius), Vec2::splat(a.radius));
+            for p in self.pos.iter().skip(self.note_count) {
+                lo = lo.min(*p);
+                hi = hi.max(*p);
+            }
+            return (lo, hi);
         }
         let mut lo = Vec2::splat(f32::MAX);
         let mut hi = Vec2::splat(f32::MIN);
@@ -611,9 +1072,21 @@ impl GraphView {
         (lo, hi)
     }
 
-    /// The least and the most the view can be zoomed to: the rings of many years need a wider view.
+    /// The box of the month the graph is focused on, in its ring (LINK-039).
+    fn month_box(&self) -> Option<(Vec2, Vec2)> {
+        let (year, month) = self.filter.focus?;
+        let ring = self.rings.as_ref()?.rings.iter().find(|r| r.year == year)?;
+        Some(rings::month_box(ring, month.saturating_sub(1)))
+    }
+
+    /// The least and the most the view can be zoomed to: the rings of many years need a wider view, and the days of a month a close one
+    /// (LINK-038).
     fn zoom_range(&self) -> (f32, f32) {
-        (if self.rings.is_some() { 0.04 } else { 0.15 }, 5.0)
+        if self.rings.is_some() {
+            (0.04, RINGS_ZOOM_MAX)
+        } else {
+            (0.15, 5.0)
+        }
     }
 
     /// Zoom with the wheel or a pinch, about the pointer.
@@ -625,6 +1098,7 @@ impl GraphView {
         let factor = if zd != 1.0 { zd } else { (scroll * 0.002).exp() };
         let Some(h) = hover.filter(|_| factor != 1.0) else { return };
         self.auto_fit = false;
+        self.glide = None;
         let center = rect.center() + self.offset;
         let before = (h - center) / self.zoom;
         self.zoom = (self.zoom * factor).clamp(self.zoom_range().0, self.zoom_range().1);
@@ -653,7 +1127,9 @@ impl GraphView {
     fn node_at(&self, cam: Cam, hover: Option<Pos2>) -> Option<usize> {
         let hp = hover?;
         let dist = |i: usize| (cam.to_screen(self.pos[i]) - hp).length();
-        (0..self.nodes.len()).filter(|i| dist(*i) < self.dot(*i) * cam.zoom.max(0.6) + 4.0).min_by(|a, b| dist(*a).partial_cmp(&dist(*b)).unwrap_or(std::cmp::Ordering::Equal))
+        // a dot is drawn at most twice its size (`draw_nodes`); the zoom of the rings goes much further, the dot to hit stays as drawn
+        let scale = if self.rings.is_some() { cam.zoom.clamp(0.6, 2.0) } else { cam.zoom.max(0.6) };
+        (0..self.nodes.len()).filter(|i| dist(*i) < self.dot(*i) * scale + 4.0).min_by(|a, b| dist(*a).partial_cmp(&dist(*b)).unwrap_or(std::cmp::Ordering::Equal))
     }
 
     /// The radius of the dot of a node, in graph units: by its links, and not wider than the room the rings give a note.
@@ -677,6 +1153,10 @@ impl GraphView {
         // on the rings the links are faint, so the rings stay readable; the ones of the note in focus are as strong as ever
         let faint = if self.rings.is_some() { 0.4 } else { 1.0 };
         for (e, (a, b)) in self.edges.iter().enumerate() {
+            if e >= self.link_count {
+                self.draw_tag_link(painter, cam, (*a, *b), highlight);
+                continue;
+            }
             if !self.link_shown(e, highlight) {
                 continue;
             }
@@ -694,20 +1174,22 @@ impl GraphView {
         }
     }
 
-    /// The colours of the people among the nodes, made again only when the theme, the person colours or the nodes changed (PPL-018):
-    /// a frame asks the resolver for no node.
-    fn refresh_fills(&mut self) {
-        let key = (theme::generation(), colour::generation());
-        if self.fills_key == Some(key) && self.fills.len() == self.nodes.len() {
-            return;
-        }
-        let palette = theme::palette();
-        self.fills = self.nodes.iter().map(|n| n.rel.as_deref().and_then(|rel| colour::of_path(rel).surface(&palette))).collect();
-        self.fills_key = Some(key);
-        #[cfg(test)]
-        {
-            self.fills_made += 1;
-        }
+    /// The line from a note to a tag node (LINK-069): thinner and fainter than a link, in the colour of the tag.
+    fn draw_tag_link(&self, painter: &Painter, cam: Cam, (a, b): (usize, usize), highlight: Option<usize>) {
+        let base = self.tag_fill(b).unwrap_or(theme::palette().graph_edge);
+        let col = if highlight.is_some_and(|h| h == a || h == b) {
+            theme::palette().accent
+        } else if highlight.is_some() {
+            base.gamma_multiply(0.15)
+        } else {
+            base.gamma_multiply(0.45)
+        };
+        painter.line_segment([cam.to_screen(self.pos[a]), cam.to_screen(self.pos[b])], Stroke::new(0.8, col));
+    }
+
+    /// The colour of the tag node `i`; none for a note (LINK-069).
+    fn tag_fill(&self, i: usize) -> Option<egui::Color32> {
+        self.tag_fills.get(i.checked_sub(self.note_count)?).copied()
     }
 
     fn draw_nodes(&self, painter: &Painter, cam: Cam, highlight: Option<usize>, current_key: Option<&str>, compact: bool) {
@@ -736,10 +1218,27 @@ impl GraphView {
             let r = self.dot(i) * zoom.clamp(0.5, 2.0);
             let is_current = current_key == Some(n.key.as_str());
             let dim = highlight.is_some() && highlight != Some(i) && !neighbours.contains(&i);
-            let look = node_look(self.fills.get(i).copied().flatten(), n.rel.is_some(), n.kind, is_current || highlight == Some(i), dim);
-            colour::paint::dot(painter, p, r, look.fill);
-            if let Some(ring) = look.ring {
-                painter.circle_stroke(p, r + 1.5, Stroke::new(1.6, ring));
+            // the colour mode on gives the fill (LINK-051); off, the colours of the kinds of file
+            let tag = self.tag_fill(i);
+            let mut col = tag.or_else(|| self.node_fill(i)).unwrap_or_else(|| match (n.rel.is_some(), n.kind) {
+                (false, _) => theme::palette().link_missing.gamma_multiply(0.7),
+                (true, FileKind::Drawing) => theme::palette().graph_node_drawing,
+                _ => theme::palette().graph_node,
+            });
+            if is_current || highlight == Some(i) {
+                col = theme::palette().accent;
+            }
+            if dim {
+                col = col.gamma_multiply(0.35);
+            }
+            match tag {
+                // a tag is a rounded square, a note a circle (LINK-069)
+                Some(_) => painter.rect_filled(Rect::from_center_size(p, Vec2::splat(r * 1.8)), 3.0, col),
+                None => painter.circle_filled(p, r, col),
+            };
+            // a hit of the term has a ring, a note the depth brought has none (LINK-081)
+            if self.is_hit(i) {
+                painter.circle_stroke(p, r + 3.0, Stroke::new(1.5, theme::palette().accent));
             }
             let show_label = zoom > if self.rings.is_some() { 1.6 } else { 0.55 } || highlight == Some(i) || neighbours.contains(&i) || is_current;
             if show_label && !(compact && dim) {
@@ -750,7 +1249,7 @@ impl GraphView {
     }
 
     /// Dragging a node or the view, the cursor, a click on a node.
-    fn interact(&mut self, ui: &Ui, resp: &Response, hovered: Option<usize>) -> Option<GraphClick> {
+    fn interact(&mut self, ui: &Ui, resp: &Response, hovered: Option<usize>, cam: Cam) -> Option<GraphClick> {
         if resp.drag_started() {
             // a dot on a ring has its place: dragging it pans the view (LINK-031)
             self.dragging = hovered.filter(|_| self.rings.is_none());
@@ -766,6 +1265,7 @@ impl GraphView {
                 Some(_) => {}
                 None => {
                     self.auto_fit = false;
+                    self.glide = None;
                     self.offset += d;
                 }
             }
@@ -773,22 +1273,36 @@ impl GraphView {
         if resp.drag_stopped() {
             self.dragging = None;
         }
-        let label = ui.input(|i| i.pointer.hover_pos()).and_then(|p| self.year_labels.iter().find(|(r, _)| r.contains(p)).map(|(_, y)| *y));
+        // a label written on the rings (a year, a month, a week or a day): a click zooms into it (LINK-075); a note under a week or a day wins
+        let label = ui.input(|i| i.pointer.hover_pos()).filter(|p| resp.rect.contains(*p)).and_then(|p| self.label_at(cam, p)).filter(|t| hovered.is_none() || matches!(t, rings_labels::Target::Year(_)));
         if hovered.is_some() || label.is_some() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }
-        if let Some(year) = label {
-            resp.clone().on_hover_text(format!("Hide {year}"));
+        if let Some(target) = label {
+            resp.clone().on_hover_text(self.label_hint(target));
         }
-        // the year written on a ring: a click switches it off (LINK-034)
-        if let Some(year) = label.filter(|_| resp.clicked()) {
-            let mut filter = self.filter.clone();
-            filter.years_off.push(year);
-            return Some(GraphClick::Filter(filter.clamped()));
+        if let Some(target) = label.filter(|_| resp.clicked()) {
+            return self.label_click(ui.ctx(), target);
         }
-        let n = hovered.filter(|_| resp.clicked()).map(|i| &self.nodes[i])?;
+        // empty ground of a ring or outside the rings (LINK-039)
+        if hovered.is_none() && label.is_none() {
+            let at = ui.input(|i| i.pointer.hover_pos()).filter(|p| resp.rect.contains(*p));
+            if let Some(month) = at.and_then(|p| self.month_hint(cam, p)) {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                resp.clone().on_hover_text(month);
+            }
+            if let Some(c) = resp.clicked().then(|| resp.interact_pointer_pos().and_then(|p| self.ring_click(cam, p))).flatten() {
+                return Some(c);
+            }
+        }
+        let i = hovered.filter(|_| resp.clicked()).filter(|i| !tags::is_tag(&self.nodes[*i]))?;
+        let n = &self.nodes[i];
         Some(match &n.rel {
-            Some(r) => GraphClick::Open(r.clone()),
+            // a hit opens at its first match (LINK-082)
+            Some(r) => match self.first_match(i) {
+                Some((line, col)) => GraphClick::OpenAt { rel: r.clone(), line, col },
+                None => GraphClick::Open(r.clone()),
+            },
             None => GraphClick::Create(n.label.clone()),
         })
     }
@@ -796,6 +1310,12 @@ impl GraphView {
 
 pub enum GraphClick {
     Open(PathBuf),
+    /// open the note at the line and column (0-based, bytes) of the first match of the term: a click on a hit (LINK-082)
+    OpenAt {
+        rel: PathBuf,
+        line: usize,
+        col: usize,
+    },
     Create(String),
     /// leave the note with this key out of the graph (LINK-030)
     LeaveOut(String),
@@ -805,17 +1325,63 @@ pub enum GraphClick {
     BringAllBack,
     /// lay the graphs out like this (LINK-031)
     Layout(Layout),
+    /// the year rings of the view go by this date (LINK-056)
+    RingsBy(DateBy),
     /// the filter of the graphs is now this (LINK-034 to LINK-036)
     Filter(GraphFilter),
+    /// follow the open note, or not: a switch of the view (LINK-040)
+    Follow(bool),
+    /// undo the newest step of the filter or of the notes left out; and do the newest undone step again (LINK-054, LINK-055)
+    Back,
+    Forward,
+    /// fill the notes like this: a switch of the view, not copied by Pull and Push (LINK-051)
+    Colours(colours::Mode),
+    /// the tags the force-directed layout pulls together, with their strengths: the view's own, copied by Pull and Push (LINK-059)
+    TagForces(Vec<tags::TagForce>),
+    /// open Settings on the Graph tab: the three dots (LINK-053)
+    Settings,
+    /// the name of the view was edited (LINK-070)
+    Renamed,
+    /// take the layout and the filter of this other view into the view the click came from (LINK-071)
+    Pull(GraphId),
+    /// send the layout and the filter of the view the click came from to this other view (LINK-071)
+    Push(GraphId),
+    /// open the saved view with this id in its tab (LINK-045)
+    OpenSaved(GraphId),
+    /// delete the saved file of the view with this id (LINK-045)
+    Forget(GraphId),
+    /// put the version of the history with this index into the view (LINK-045)
+    Restore(usize),
+    /// the Open menu was opened: read the saved views again (LINK-045)
+    RefreshSaved,
+    /// make a new graph view in a new tab (LINK-070)
+    NewView,
+    /// save the view now (LINK-072)
+    SaveNow,
 }
 
 /// What the year rings say when no note shown has a date (LINK-037), in the picture of both graphs.
 const NO_DATES: &str = "None of these notes has a date yet, so they all lie in the middle. A date comes from created: in a note's properties or from a date at the start of its file name.";
 
-/// The small sign of the compact graph, which has no line above it: notes the limit leaves out (LINK-029) and the years, months
-/// or undated notes the filter has off (LINK-034).
-fn compact_sign(hidden: usize, off: usize, newest: bool) -> String {
-    let parts = [(hidden > 0).then(|| format!("+{hidden} {}", if newest { "older hidden" } else { "hidden" })), (off > 0).then(|| format!("filter: {off} off"))];
+/// The small sign of the compact graph, which has no line above it: notes the limit leaves out (LINK-029), the month the graph is
+/// focused on (LINK-039) and the years, months or undated notes the filter has off (LINK-034).
+fn compact_sign(hidden: usize, off: usize, focus: Option<&str>, newest: bool) -> String {
+    let filter = match (focus, off) {
+        (None, 0) => None,
+        (None, n) => Some(crate::i18n::tr_args("graph-sign-filter-off", &[("off", &n.to_string())])),
+        (Some(f), 0) => Some(crate::i18n::tr_args("graph-sign-filter-focus", &[("focus", f)])),
+        (Some(f), n) => Some(crate::i18n::tr_args("graph-sign-filter-focus-off", &[("focus", f), ("off", &n.to_string())])),
+    };
+    let hide = |hidden: usize| {
+        let n = hidden.to_string();
+        let args = [("hidden", n.as_str())];
+        if newest {
+            crate::i18n::tr_args("graph-sign-older-hidden", &args)
+        } else {
+            crate::i18n::tr_args("graph-sign-hidden", &args)
+        }
+    };
+    let parts = [(hidden > 0).then(|| hide(hidden)), filter];
     parts.into_iter().flatten().collect::<Vec<_>>().join(" · ")
 }
 
@@ -937,10 +1503,25 @@ mod tests {
         screen: Vec2,
         /// the notes the vault's settings leave out of the graph (LINK-030)
         left_out: Vec<String>,
-        /// the layout the vault's settings ask for (LINK-031)
+        /// the layout the view is given (LINK-031)
         layout: Layout,
-        /// the filter of the vault's settings (LINK-034)
+        /// the filter the view is given (LINK-034)
         filter: GraphFilter,
+        /// whether the weeks of the rings start on Monday (the calendar's setting, LINK-038)
+        week_monday: bool,
+        /// whether the graph tab follows the open note (the view's switch, LINK-040)
+        follow: bool,
+        /// the views in memory and the saved ones the menus list (LINK-071, LINK-045)
+        live: Vec<views::Entry>,
+        saved: Vec<views::Entry>,
+        /// the colour mode the view is given (LINK-051), the colours the person chose and the note types there are
+        colour_mode: colours::Mode,
+        type_colours: Vec<TypeColour>,
+        registry: Registry,
+        /// the worker of the search the view asks (LINK-083)
+        worker: SearchWorker,
+        /// the circles painted without a fill, by their middle and their radius: the rings of the hits (LINK-081)
+        rings: Vec<(Pos2, f32)>,
         /// the note that is open in the window, by its path (the vault graph marks it, LINK-033)
         current: Option<PathBuf>,
         /// the colour the last frame painted each text with, when it was not its own (the year of a ring in the accent)
@@ -954,6 +1535,14 @@ mod tests {
         match shape {
             egui::Shape::Text(t) => out.push((t.galley.text().to_string(), t.pos + t.galley.rect.center().to_vec2())),
             egui::Shape::Vec(v) => v.iter().for_each(|s| collect_text(s, out)),
+            _ => {}
+        }
+    }
+
+    fn collect_rings(shape: &egui::Shape, out: &mut Vec<(Pos2, f32)>) {
+        match shape {
+            egui::Shape::Circle(c) if c.fill == egui::Color32::TRANSPARENT && c.stroke.width > 0.0 => out.push((c.center, c.radius)),
+            egui::Shape::Vec(v) => v.iter().for_each(|s| collect_rings(s, out)),
             _ => {}
         }
     }
@@ -998,10 +1587,19 @@ mod tests {
                 left_out: vec![],
                 layout: Layout::Force,
                 filter: GraphFilter::default(),
+                week_monday: true,
+                follow: false,
+                live: vec![],
+                saved: vec![],
                 a11y: HashMap::new(),
                 focused: None,
                 current: None,
                 colours: vec![],
+                colour_mode: colours::Mode::Off,
+                type_colours: vec![],
+                registry: Registry::new(&[]),
+                worker: SearchWorker::default(),
+                rings: vec![],
             };
             f.frame(vec![]);
             f.g.auto_fit = false;
@@ -1013,13 +1611,30 @@ mod tests {
 
         fn frame(&mut self, events: Vec<egui::Event>) {
             self.t += 0.05;
+            self.worker.begin_frame(&self.ctx);
             let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.screen)), time: Some(self.t), events, ..Default::default() };
             let (g, vault) = (&mut self.g, &self.vault);
             let mut click = None;
             let compact = self.compact;
             let left_out = self.left_out.clone();
-            let (layout, filter, current) = (self.layout, self.filter.clone(), self.current.clone());
-            let mut out = self.ctx.run_ui(raw, |ui| click = g.ui(ui, vault, current.as_deref(), compact, Prefs { left_out: &left_out, layout, filter: &filter }, vault.index_epoch()));
+            let (current, filter, live, saved) = (self.current.clone(), self.filter.clone(), self.live.clone(), self.saved.clone());
+            // the view owns its layout, filter and follow switch (LINK-070): the test sets them as the window would by a click
+            g.set_layout(self.layout);
+            g.set_filter(filter.clone());
+            g.set_follow(self.follow);
+            g.set_colours(self.colour_mode);
+            let (type_colours, registry) = (self.type_colours.clone(), self.registry.clone());
+            let worker = &mut self.worker;
+            let mut out = self.ctx.run_ui(raw, |ui| {
+                click = g.ui(
+                    ui,
+                    vault,
+                    current.as_deref(),
+                    compact,
+                    Prefs { left_out: &left_out, week_monday: self.week_monday, numbers: &filter, roster: Roster { live: &live, saved: &saved }, types: &registry, type_colours: &type_colours, prefixes: Prefixes::default() },
+                    Env { epoch: vault.index_epoch(), worker },
+                )
+            });
             out.textures_delta.clear();
             if click.is_some() {
                 self.click = click;
@@ -1036,6 +1651,8 @@ mod tests {
             out.shapes.iter().for_each(|c| collect_text(&c.shape, &mut self.boxes));
             self.colours.clear();
             out.shapes.iter().for_each(|c| collect_colours(&c.shape, &mut self.colours));
+            self.rings.clear();
+            out.shapes.iter().for_each(|c| collect_rings(&c.shape, &mut self.rings));
             self.text = self.boxes.iter().map(|(t, _)| t.clone()).collect();
         }
 
@@ -1216,7 +1833,7 @@ mod tests {
         crate::app::graph_click(&mut actions, GraphClick::Open(PathBuf::from("dir/B.md")));
         crate::app::graph_click(&mut actions, GraphClick::Create("Missing".into()));
         assert!(matches!(&actions[0], crate::app::Action::Open { rel, new_tab: false } if rel == Path::new("dir/B.md")));
-        assert!(matches!(&actions[1], crate::app::Action::OpenLink { target, heading: None, from: None, new_tab: false } if target == "Missing"));
+        assert!(matches!(&actions[1], crate::app::Action::OpenLink { target, heading: None, from: None, new_tab: false, .. } if target == "Missing"));
         assert_eq!(actions.len(), 2);
     }
 
@@ -1611,9 +2228,20 @@ mod tests {
         assert_eq!((g.nodes.len(), g.hidden()), (301, 0));
     }
 
+    mod back_tests;
+    mod calendar_tests;
+    mod colour_tests;
+    mod dates_tests;
     mod filter_tests;
+    mod follow_tests;
+    mod label_tests;
     mod left_out_tests;
     mod rings_tests;
+    mod search_tests;
+    mod spread_tests;
+    mod tag_tests;
+    mod type_tests;
+    mod views_tests;
 
     // spec: NAV-047
     #[test]
@@ -1740,121 +2368,5 @@ mod tests {
         assert_eq!(f.g.rebuilds, rebuilds + 1, "it looked once");
         assert_eq!(f.g.pos, pos, "and nothing moved");
         assert!(!f.g.moving() && !f.repaint);
-    }
-
-    /// A vault of a hub that links to two people (Anna: blue, Bob: no colour) and a plain note with a colour property, and the person
-    /// colours of it set in `mode` (PPL-018). No automatic colours: nothing was counted.
-    fn people_frames(tag: &str, mode: colour::Mode) -> (Frames, colour::State) {
-        let files = vec![
-            note("Hub", &["Anna".to_string(), "Bob".to_string(), "Plain".to_string()]),
-            ("Anna.md".to_string(), "---\ntype: person\ncolour: blue\n---\n".to_string()),
-            ("Bob.md".to_string(), "---\ntype: person\n---\n".to_string()),
-            ("Plain.md".to_string(), "---\ncolour: red\n---\n".to_string()),
-        ];
-        let mut f = Frames::of(tag, files);
-        let mut state = colour::State::new();
-        state.refresh(Some(&f.vault), mode, &[]);
-        f.frame(vec![]);
-        (f, state)
-    }
-
-    fn blue() -> Surface {
-        Surface::One(colour::Hue::Named(7).surface(&theme::palette()))
-    }
-
-    // spec: PPL-018
-    #[test]
-    fn ppl_018_a_person_node_is_filled_with_its_colour_and_another_node_keeps_the_colour_of_its_kind() {
-        let (f, _state) = people_frames("ppl018-fill", colour::Mode::Auto);
-        let fill = |label: &str| f.g.fills[f.index(label)];
-        assert_eq!(fill("Anna"), Some(blue()), "the person with a colour");
-        assert_eq!((fill("Bob"), fill("Plain"), fill("Hub")), (None, None, None), "a person with none and notes that are no person");
-        let anna = node_look(fill("Anna"), true, FileKind::Note, false, false);
-        assert_eq!(anna, NodeLook { fill: blue(), ring: None });
-        let p = theme::palette();
-        let plain = node_look(fill("Plain"), true, FileKind::Note, false, false);
-        assert_eq!(plain.fill, Surface::One(p.graph_node), "the colour of the kind");
-        assert_eq!(node_look(None, true, FileKind::Drawing, false, false).fill, Surface::One(p.graph_node_drawing));
-        assert_eq!(node_look(None, false, FileKind::Note, false, false).fill, Surface::One(p.link_missing.gamma_multiply(0.7)));
-    }
-
-    // spec: PPL-018
-    #[test]
-    fn ppl_018_a_person_with_two_colours_is_a_split_node_and_dims_with_both_halves() {
-        let p = theme::palette();
-        let two = colour::Colour { own: Some(colour::Hue::Named(7)), group: Some(colour::Hue::Named(2)), auto: None };
-        let split = two.surface(&p).expect("a surface");
-        let Surface::Split { left, right } = split else { panic!("two colours make a split") };
-        assert_eq!(left, colour::Hue::Named(2).surface(&p), "left the group");
-        assert_eq!(right, colour::Hue::Named(7).surface(&p), "right the personal colour");
-        assert_eq!(node_look(Some(split), true, FileKind::Note, false, false).fill, split);
-        let dim = node_look(Some(split), true, FileKind::Note, false, true).fill;
-        assert_eq!(dim, Surface::Split { left: left.gamma_multiply(0.35), right: right.gamma_multiply(0.35) });
-    }
-
-    // spec: PPL-018
-    #[test]
-    fn ppl_018_the_open_note_and_the_one_pointed_at_keep_their_marking() {
-        let p = theme::palette();
-        // a person keeps the fill and gets the accent as a ring
-        let person = node_look(Some(blue()), true, FileKind::Note, true, false);
-        assert_eq!(person, NodeLook { fill: blue(), ring: Some(p.accent) });
-        // any other node is filled with the accent, as before
-        assert_eq!(node_look(None, true, FileKind::Note, true, false), NodeLook { fill: Surface::One(p.accent), ring: None });
-        // the open person note of the graph, by the frames
-        let (mut f, _state) = people_frames("ppl018-current", colour::Mode::Auto);
-        f.current = Some(PathBuf::from("Anna.md"));
-        f.frame(vec![]);
-        assert_eq!(f.g.fills[f.index("Anna")], Some(blue()), "the fill is still the person's");
-    }
-
-    // spec: PPL-018
-    #[test]
-    fn ppl_018_with_the_setting_off_every_node_has_the_colour_of_its_kind() {
-        let (mut f, mut state) = people_frames("ppl018-off", colour::Mode::Auto);
-        assert!(f.g.fills.iter().any(Option::is_some));
-        state.refresh(Some(&f.vault), colour::Mode::Off, &[]);
-        f.frame(vec![]);
-        assert!(f.g.fills.iter().all(Option::is_none), "the colours are gone with the snapshot");
-        let anna = &f.g.nodes[f.index("Anna")];
-        assert_eq!(node_look(f.g.fills[f.index("Anna")], anna.rel.is_some(), anna.kind, false, false).fill, Surface::One(theme::palette().graph_node));
-    }
-
-    // spec: PPL-018
-    #[test]
-    fn ppl_018_both_layouts_fill_the_person_nodes() {
-        for layout in [Layout::Force, Layout::Rings] {
-            let (mut f, _state) = people_frames(&format!("ppl018-{layout:?}").to_lowercase(), colour::Mode::Auto);
-            f.layout = layout;
-            f.frame(vec![]);
-            f.frame(vec![]);
-            assert_eq!(f.g.rings.is_some(), layout == Layout::Rings);
-            assert_eq!(f.g.fills[f.index("Anna")], Some(blue()), "{layout:?}");
-            assert_eq!(f.g.fills[f.index("Plain")], None, "{layout:?}");
-        }
-    }
-
-    // spec: PPL-018
-    #[test]
-    fn ppl_018_the_colours_are_made_again_only_when_the_colours_the_theme_or_the_nodes_change() {
-        let (mut f, mut state) = people_frames("ppl018-cache", colour::Mode::Auto);
-        let made = f.g.fills_made;
-        assert!(made >= 1);
-        for _ in 0..5 {
-            f.frame(vec![]);
-        }
-        assert_eq!(f.g.fills_made, made, "frames with nothing changed ask the resolver for no node");
-        state.refresh(Some(&f.vault), colour::Mode::Set, &[]);
-        f.frame(vec![]);
-        assert_eq!(f.g.fills_made, made + 1, "new person colours");
-        let mut dark = theme::palette();
-        dark.bg_primary = egui::Color32::from_rgb(1, 2, 3);
-        theme::set_palette(dark);
-        f.frame(vec![]);
-        assert_eq!(f.g.fills_made, made + 2, "a new theme");
-        f.g.built = None;
-        f.frame(vec![]);
-        f.frame(vec![]);
-        assert!(f.g.fills_made <= made + 3, "a rebuilt graph makes them at most once more");
     }
 }

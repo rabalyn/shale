@@ -66,17 +66,17 @@ impl W {
 fn ext_087_the_tab_lists_the_add_ons_and_the_switch_writes_the_setting() {
     let (mut w, _keep) = W::new("list", plain("ui-list"));
     w.open();
-    for text in ["Zammad 0.9.0", "Paper 1.2.0", "From: ships with Shale", "From: downloaded", "It may: not known until it runs", "It may: may reach the network, sign in through the browser (OAuth)", "In this vault: not asked yet"] {
+    for text in ["zammad 0.9.0", "paper 1.2.0", "From: ships with Shale", "From: downloaded", "It may: not known until it runs", "It may: may reach the network, sign in through the browser (OAuth)", "In this vault: not asked yet"] {
         assert!(w.shows(text), "{text:?} is on the page: {:?}", w.hl.text);
     }
     assert!(w.shows("Add-ons ship with Shale for now"), "the page says how add-ons come");
     assert!(w.app.cfg.enabled_addons.is_empty(), "off until the person turns one on");
     assert!(w.shows("off") && !w.hl.text.iter().any(|(t, _)| t == "Start"), "an add-on that is off has no Start");
-    w.click("Zammad 0.9.0");
+    w.click("zammad 0.9.0");
     assert_eq!(w.app.cfg.enabled_addons, vec!["zammad".to_string()], "the switch writes the setting");
     assert!(w.shows("on, starts when something needs it") && w.shows("Start"));
     assert!(crate::config::text::to_toml(&w.app.cfg).contains("enabled_addons = [\"zammad\"]"), "and the settings file has it");
-    w.click("Zammad 0.9.0");
+    w.click("zammad 0.9.0");
     assert!(w.app.cfg.enabled_addons.is_empty());
     assert!(w.app.addons_app.status("zammad").is_none() && w.app.addons_app.missing_views.is_empty(), "nothing was started by clicking");
 }
@@ -122,7 +122,7 @@ fn ext_002_the_banner_of_a_crash_loop_is_drawn_with_a_retry_that_starts_the_add_
     w.open();
     w.click("Start");
     w.wait_status("zammad", |s| *s == Some(Status::CrashLoop));
-    poll_until("the banner", || w.shows("Zammad keeps stopping and was switched off"));
+    poll_until("the banner", || w.shows("zammad keeps stopping and was switched off"));
     assert!(w.shows("Retry") && w.shows("switched off after it kept stopping"));
     let toasts = w.app.toasts.iter().filter(|(t, _)| t.starts_with("Zammad keeps stopping")).count();
     assert_eq!(toasts, 1, "one toast for the crash loop: {:?}", w.app.toasts);
@@ -189,7 +189,7 @@ fn ext_039_the_page_and_its_tab_say_add_on_and_the_search_finds_it() {
     w.open();
     w.click("Start");
     w.wait_status("zammad", |s| matches!(s, Some(Status::Refused(_))));
-    poll_until("the refusal", || w.shows("Zammad was not started"));
+    poll_until("the refusal", || w.shows("zammad was not started"));
     let all: Vec<String> = w.hl.text.iter().map(|(t, _)| t.clone()).collect();
     assert!(all.iter().any(|t| t == "Add-ons"), "the tab: {all:?}");
     for t in &all {

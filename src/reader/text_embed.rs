@@ -18,7 +18,7 @@ pub(super) fn show(ui: &mut Ui, vault: &Vault, host: &Path, l: &LinkSpan, look: 
         let caption = format!("{name}{}", part.map(|p| format!(" › {p}")).unwrap_or_default());
         ui.horizontal(|ui| {
             if crate::clickable::clickable(ui, egui::Label::new(egui::RichText::new(caption).small().color(theme::palette().link))).on_hover_text("Open the file in a tab").clicked() {
-                *out = Some(ReaderAction::OpenLink { target: l.target.clone(), heading: l.heading.clone(), new_tab: false });
+                *out = Some(ReaderAction::OpenLink { target: l.target.clone(), heading: l.heading.clone(), new_tab: false, at: None });
             }
             // the source is shown, never run: a page or a script is opened by the system's program from here (EDIT-205)
             if let Embed::Code(c) = &embed {

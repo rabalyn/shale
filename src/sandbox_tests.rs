@@ -271,7 +271,7 @@ fn sec_060_a_confined_program_cannot_connect_to_a_unix_socket_outside_its_policy
         eprintln!("skipping: this kernel has no Landlock");
         return;
     }
-    let dir = test_dir::TestDir::new("sandbox-pathsock");
+    let dir = test_dir::TestDir::for_sockets("sandbox-pathsock");
     let path = dir.join("s.sock");
     let _listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
     let what = format!("unixsock:{}", path.display());
@@ -456,7 +456,7 @@ fn sec_060_names_are_still_resolved_and_the_resolver_files_read_under_the_curl_p
         return;
     }
     use crate::sandbox::curl::{curl, Fetch};
-    let fetch = Fetch { url: "https://example.org/", follows: true, output_dir: None, timeout: std::time::Duration::from_secs(5), max_bytes: None, read_also: &[] };
+    let fetch = Fetch { url: "https://example.org/", output_dir: None, timeout: std::time::Duration::from_secs(5), max_bytes: None, read_also: &[] };
     let policy = curl(&fetch);
     let d = desktop("sandbox-resolve");
     if !free("resolve:localhost") {
@@ -485,7 +485,7 @@ fn sec_060_a_public_name_is_resolved_under_the_curl_policy_with_the_roots_hidden
         return;
     }
     use crate::sandbox::curl::{curl, Fetch};
-    let fetch = Fetch { url: "https://github.com/", follows: true, output_dir: None, timeout: std::time::Duration::from_secs(5), max_bytes: None, read_also: &[] };
+    let fetch = Fetch { url: "https://github.com/", output_dir: None, timeout: std::time::Duration::from_secs(5), max_bytes: None, read_also: &[] };
     let policy = curl(&fetch);
     let _d = desktop("sandbox-resolve-public");
     assert!(attempt(&policy, "resolve:github.com").0, "github.com is resolved under {:?}", policy.unix_sockets);
@@ -517,6 +517,33 @@ fn sec_060_a_program_that_starts_in_a_hidden_root_works_in_its_folder_again_and_
     cmd.current_dir(&work).args(["--exact", "sandbox_tests::sec_037_child_of_the_sandbox_tests", "--nocapture", "--test-threads=1"]).env(TRY, "write:relative.txt");
     assert!(cmd.output().unwrap().status.success(), "a file with a relative name is made in the working directory");
     assert!(work.join("relative.txt").exists());
+}
+
+// spec: SEC-060
+#[test]
+fn sec_060_a_place_reached_through_a_link_below_a_hidden_root_works_under_the_name_it_was_given() {
+    if !can_hide() {
+        return;
+    }
+    let d = desktop("sandbox-link");
+    let (home, outside) = (d.dir.join("h"), d.dir.join("outside"));
+    std::fs::create_dir_all(home.join("target/work")).unwrap();
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::write(outside.join("f.txt"), "f").unwrap();
+    // an absolute link to a folder of the same root, a relative one, a link to a link, and a link out of the root
+    std::os::unix::fs::symlink(home.join("target"), home.join("abs")).unwrap();
+    std::os::unix::fs::symlink("target", home.join("rel")).unwrap();
+    std::os::unix::fs::symlink("rel", home.join("chain")).unwrap();
+    std::os::unix::fs::symlink(&outside, home.join("out")).unwrap();
+    for through in ["abs", "rel", "chain"] {
+        let work = home.join(through).join("work");
+        let policy = Policy { write: vec![work.clone()], unix_sockets: vec![d.allowed.clone()], ..Policy::default() };
+        let file = work.join(format!("{through}.txt"));
+        assert!(attempt(&policy, &format!("write:{}", file.display())).0, "{through}: the write folder is there under the name it was given");
+        assert!(home.join("target/work").join(format!("{through}.txt")).exists(), "{through}: written in the real folder");
+    }
+    let policy = Policy { read: vec![home.join("out")], unix_sockets: vec![d.allowed.clone()], ..Policy::default() };
+    assert!(attempt(&policy, &format!("read:{}", home.join("out/f.txt").display())).0, "a link that leads out of the root is there too");
 }
 
 // spec: SEC-060
@@ -652,7 +679,7 @@ fn sec_060_child_of_the_not_dumpable_tests() {
         libc::getuid()
     };
     use crate::sandbox::curl::{curl, Fetch};
-    let fetch = Fetch { url: "https://example.org/", follows: true, output_dir: None, timeout: std::time::Duration::from_secs(5), max_bytes: None, read_also: &[] };
+    let fetch = Fetch { url: "https://example.org/", output_dir: None, timeout: std::time::Duration::from_secs(5), max_bytes: None, read_also: &[] };
     let worked = match mode.split_once(':') {
         Some(("resolve", name)) => attempt(&curl(&fetch), &format!("resolve:{name}")).0,
         _ if mode == "uid-hidden" => attempt(&curl(&fetch), &format!("uid:{uid}")).0,
@@ -699,4 +726,15 @@ fn sec_060_names_are_resolved_under_the_curl_policy_when_shale_is_not_dumpable()
         return;
     }
     assert!(not_dumpable("resolve:github.com"), "a public name is resolved");
+}
+
+// spec: SEC-061
+#[test]
+fn sec_061_the_support_line_names_the_lfs_exception_on_every_system() {
+    use crate::sandbox::{with_lfs_exception, Support, LFS_EXCEPTION};
+    let whole = Support { files: true, network: true, how: "AppContainer".into(), missing: None };
+    let line = with_lfs_exception(whole);
+    assert_eq!((line.missing.as_deref(), line.how.as_str()), (None, "AppContainer; git LFS transfers keep their own network until #1244"));
+    assert!(line.how.ends_with(LFS_EXCEPTION) && line.describe().starts_with("confined (AppContainer; git LFS"), "{}", line.describe());
+    assert!(!crate::sandbox::support().describe().contains("broker is missing"), "no system says the broker is missing (Windows has it since #1250)");
 }

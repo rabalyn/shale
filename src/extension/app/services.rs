@@ -12,18 +12,21 @@ use super::page::name_of;
 use crate::addons::layout_note::collide::Claim;
 use crate::addons::layout_note::files::Fetch;
 use crate::addons::layout_note::Families;
+use crate::extension::chat::services::ChatServices;
 use crate::extension::net::NetService;
 use crate::extension::services::folders::AccountFolders;
+use crate::extension::services::ledger::Ledger;
 use crate::extension::services::net::NetFetch;
 use crate::extension::services::propose::{uses_links, Grant, Propose, Pumped};
 use crate::extension::services::spool::Spool;
 use crate::extension::services::state::StateService;
 use crate::extension::services::vault::VaultService;
 use crate::extension::services::{Dispatch, ServiceHandler};
+use crate::git::TreeLock;
 use crate::vault::Vault;
 use serde_json::Value;
 use shale_source_protocol::framing::{Request, RpcError, INTERNAL_ERROR};
-use shale_source_protocol::{feature, methods, Manifest, NoteLayout};
+use shale_source_protocol::{feature, methods, Manifest, NoteLayout, PendingProposal};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -43,6 +46,7 @@ struct Bound {
     addons_folder: String,
     dispatch: Arc<Dispatch>,
     propose: Option<Arc<Propose>>,
+    vault: Option<Arc<VaultService>>,
 }
 
 impl Bound {
@@ -69,13 +73,74 @@ pub struct Services {
     /// The services of the vault that was closed: when the same vault is opened again they are taken back, with what was not written yet
     /// (EXT-118); another vault drops them.
     parked: Mutex<Option<Bound>>,
+    /// The requests only a chat add-on sends (`account/session`, `net/allow`, EXT-171, EXT-172): they need no vault, so they are answered before one is asked for.
+    chat: Mutex<Option<Arc<ChatServices>>>,
+    /// The vault's lock of the window (SYNC-013), which the writes of the notes hold; the window sets it once, before it writes anything.
+    tree: Mutex<TreeLock>,
+    /// The source folders are being moved (ADDON-028): nothing is written or retired until it goes on.
+    paused: AtomicBool,
 }
 
 impl Services {
     /// The services of add-on `id`. `net` is its connection service, whose `to_blob` answers go into `spool` (EXT-101).
     pub fn new(id: &str, manifest: Option<&Manifest>, net: Arc<NetService>, spool: Arc<Spool>) -> Arc<Services> {
         net.set_spool(Arc::clone(&spool), MAX_FILE_BYTES);
-        Arc::new(Services { id: id.to_string(), layout: manifest.and_then(Families::of), folders: AccountFolders::new(&name_of(id)), net, spool, changed: Arc::new(AtomicBool::new(false)), bound: Mutex::new(None), parked: Mutex::new(None) })
+        // what a write that ended badly left of its downloads goes with the start of the add-on
+        let _ = std::fs::remove_dir_all(spool.dir().with_file_name("addon-scratch"));
+        Arc::new(Services {
+            id: id.to_string(),
+            layout: manifest.and_then(Families::of),
+            folders: AccountFolders::new(&name_of(id)),
+            net,
+            spool,
+            changed: Arc::new(AtomicBool::new(false)),
+            bound: Mutex::new(None),
+            parked: Mutex::new(None),
+            chat: Mutex::new(None),
+            tree: Mutex::new(TreeLock::default()),
+            paused: AtomicBool::new(false),
+        })
+    }
+
+    /// The private folder for the downloads of the notes: next to the spool, outside the vault.
+    fn scratch(&self) -> PathBuf {
+        self.spool.dir().with_file_name("addon-scratch")
+    }
+
+    /// The vault's lock of the window: the notes of this add-on are written inside a hold of it (SYNC-013, #1377), also by the writers that run already.
+    pub fn set_tree(&self, tree: TreeLock) {
+        for bound in [&self.bound, &self.parked] {
+            if let Some(b) = lock(bound).as_ref() {
+                if let Some(p) = &b.propose {
+                    p.set_tree(tree.clone());
+                }
+                if let Some(v) = &b.vault {
+                    v.set_tree(tree.clone());
+                }
+            }
+        }
+        *lock(&self.tree) = tree;
+    }
+
+    /// The window says every frame whether the source folders are being moved or were moved by a newer Shale (ADDON-028, #1389): the proposals wait,
+    /// the notes of the writer queue are not started, a retirement is refused with an error the add-on can repeat.
+    pub fn set_paused(&self, paused: bool) {
+        self.paused.store(paused, Ordering::SeqCst);
+        for bound in [&self.bound, &self.parked] {
+            if let Some(b) = lock(bound).as_ref() {
+                if let Some(p) = &b.propose {
+                    p.set_paused(paused);
+                }
+                if let Some(v) = &b.vault {
+                    v.set_paused(paused);
+                }
+            }
+        }
+    }
+
+    /// The add-on is a chat add-on: its session and run-time host requests are answered by `chat` (EXT-171, EXT-172).
+    pub fn set_chat(&self, chat: Arc<ChatServices>) {
+        *lock(&self.chat) = Some(chat);
     }
 
     /// The features of protocol 1.1 the host serves this add-on beyond the accounts' (EXT-094, EXT-101 to EXT-103): the add-on's `hello`
@@ -126,10 +191,48 @@ impl Services {
         *bound = Some(back.unwrap_or_else(|| self.make(root, addons_folder)));
     }
 
+    /// The ledger of this add-on's accepted and not yet written proposals in the vault at `root` (EXT-289): a file of the vault's device-local folder,
+    /// never in a folder that travels with a synced vault.
+    fn open_ledger(&self, root: &Path) -> Ledger {
+        let name = format!("{}.jsonl", crate::fsutil::portable_name(&self.id, 100));
+        let path = crate::device_local::local_dir(root).join("addon-ledger").join(name);
+        match crate::device_local::write_path(root, &path) {
+            Ok(checked) => Ledger::open(&checked),
+            Err(e) => Ledger::unusable(&path, &e.to_string()),
+        }
+    }
+
+    /// The proposals of `account` that the host accepted and has not written yet, to name to the add-on at the run that begins now (feature `sync-pending`, EXT-289).
+    /// None while no vault is open. Call it once, when the run starts, and never while another run of the account is going.
+    pub fn pending(&self, account: &str) -> Vec<PendingProposal> {
+        lock(&self.bound).as_ref().and_then(|b| b.propose.as_ref()).and_then(|p| p.ledger()).map(|l| l.begin_run(account)).unwrap_or_default()
+    }
+
+    /// The run of `account` is over, `clean` when it ended well, had no more pages, was not cancelled and had no error (EXT-289): the entries it was told to
+    /// propose again and did not are dropped then, and stay after any other run. Only an add-on that negotiated `sync-pending` is told them, so the caller
+    /// passes `clean` false for one that did not.
+    pub fn run_ended(&self, account: &str, clean: bool) {
+        let propose = [&self.bound, &self.parked].into_iter().find_map(|b| lock(b).as_ref().and_then(|b| b.propose.clone()));
+        if let Some(ledger) = propose.and_then(|p| p.ledger()) {
+            ledger.end_run(account, clean);
+        }
+    }
+
+    /// What the person is to be told about the ledgers of this add-on (a damaged one that was set aside, one that cannot be read), once.
+    pub fn take_notices(&self) -> Vec<String> {
+        lock(&self.bound).as_ref().and_then(|b| b.propose.as_ref()).and_then(|p| p.ledger()).map(|l| l.take_notices()).unwrap_or_default()
+    }
+
     fn make(&self, root: &Path, addons_folder: &str) -> Bound {
         let fetch: Arc<dyn Fetch> = Arc::new(NetFetch { net: Arc::clone(&self.net), spool: Arc::clone(&self.spool) });
         let propose = match Propose::build(&self.id, Arc::clone(&self.folders), self.layout.clone().map(|l| (l, Some(fetch), MAX_FILE_BYTES))) {
-            Ok(p) => Some(p),
+            Ok(p) => {
+                p.set_ledger(Arc::new(self.open_ledger(root)));
+                p.set_tree(lock(&self.tree).clone());
+                p.set_scratch(self.scratch());
+                p.set_paused(self.paused.load(Ordering::SeqCst));
+                Some(p)
+            }
             Err(why) => {
                 tracing::warn!("the add-on {} cannot propose notes: {why}", self.id);
                 None
@@ -144,15 +247,19 @@ impl Services {
                 uses_links,
             );
         }
+        let mut vault_service = None;
         if let Some(families) = &self.layout {
             let vault = VaultService::new(root, addons_folder, Arc::clone(&self.folders), families.clone());
+            vault.set_tree(lock(&self.tree).clone());
+            vault.set_paused(self.paused.load(Ordering::SeqCst));
+            vault_service = Some(Arc::clone(&vault));
             dispatch = dispatch
                 .route_feature(methods::VAULT_LIST, feature::VAULT_RETIRE, vault.route_list())
                 .route_feature(methods::VAULT_RETIRE, feature::VAULT_RETIRE, vault.route_retire())
                 .gate_param(methods::VAULT_LIST, "family", feature::VAULT_FAMILIES)
                 .gate_param(methods::VAULT_RETIRE, "family", feature::VAULT_FAMILIES);
         }
-        Bound { root: root.to_path_buf(), addons_folder: addons_folder.to_string(), dispatch: Arc::new(dispatch), propose }
+        Bound { root: root.to_path_buf(), addons_folder: addons_folder.to_string(), dispatch: Arc::new(dispatch), propose, vault: vault_service }
     }
 
     /// The call of every frame, on the thread that owns `vault` (EXT-057, EXT-118): hands what `grant` allows to the background writer, writes the
@@ -218,6 +325,13 @@ impl Services {
 
 impl ServiceHandler for Services {
     fn handle(&self, request: &Request, accounts: &HashSet<String>, features: &[String]) -> Result<Value, RpcError> {
+        if ChatServices::handles(&request.method) {
+            let chat = lock(&self.chat).clone();
+            return match chat {
+                Some(c) => c.handle(request, accounts, features),
+                None => Err(RpcError::new(shale_source_protocol::framing::METHOD_NOT_FOUND, format!("the host does not offer {} to this add-on", request.method))),
+            };
+        }
         let dispatch = lock(&self.bound).as_ref().map(|b| Arc::clone(&b.dispatch));
         match dispatch {
             Some(d) => d.handle(request, accounts, features),
@@ -396,5 +510,58 @@ mod tests {
         s.handle(&again, &work(), &both).unwrap();
         let out = s.apply(&mut v, Grant { folders: vec!["addons".into()] });
         assert!(matches!(&out[..], [Outcome::Layout { path, .. }] if crate::vault::rel_to_string(path).starts_with("addons/Kontakte/")), "{out:?}");
+    }
+
+    // spec: EXT-289
+    #[test]
+    fn ext_289_a_proposal_that_was_accepted_and_not_written_is_named_at_the_next_run_after_a_restart_and_only_a_clean_run_drops_the_rest() {
+        let d = TestDir::new("services-ledger");
+        let propose = |s: &Services, id: u64| {
+            let p = VaultPropose { account: "Work".into(), id: id.to_string(), title: String::new(), text: String::new(), tags: vec![], time: None, folder: None, layout: Some(item(id, "Printer")), family: None };
+            s.handle(&request(methods::VAULT_PROPOSE, serde_json::to_value(p).unwrap()), &work(), &features(&[feature::VAULT_LAYOUT])).unwrap()
+        };
+        let s = services(&d, true);
+        assert!(s.pending("Work").is_empty(), "no vault is open: nothing is named");
+        s.bind(Some(&d), "addons");
+        assert_eq!(propose(&s, 7)["status"], json!("waiting"));
+        propose(&s, 8);
+        // Shale ends before anything was written: the ledger is a file of the vault's local folder, not of the vault's notes
+        assert!(crate::device_local::local_dir(&d).join("addon-ledger").join("zammad.jsonl").is_file());
+        drop(s);
+        let s = services(&d, true);
+        s.bind(Some(&d), "addons");
+        let ids = |l: Vec<PendingProposal>| l.into_iter().map(|p| (p.family, p.id)).collect::<Vec<_>>();
+        assert_eq!(ids(s.pending("Work")), [(None, "7".to_string()), (None, "8".to_string())], "the next run is told to propose both again");
+        // the run was not clean (or the add-on does not know the feature, and the caller says not clean): nothing is dropped
+        s.run_ended("Work", false);
+        // the next run is told both again, proposes 7 again and not 8 (the ticket is gone) and is clean: 8 is dropped, 7 waits to be written
+        assert_eq!(s.pending("Work").len(), 2, "nothing was dropped");
+        propose(&s, 7);
+        s.run_ended("Work", true);
+        assert!(s.pending("Work").is_empty(), "7 is waited for in this session, 8 is gone");
+        let mut v = Vault::open(&d).unwrap();
+        assert_eq!(s.apply(&mut v, Grant { folders: vec!["addons".into()] }).len(), 1, "the proposal of 7 is written");
+        s.run_ended("Work", true);
+        drop(s);
+        let s = services(&d, true);
+        s.bind(Some(&d), "addons");
+        assert!(s.pending("Work").is_empty(), "written and dropped: the ledger is empty after another restart");
+    }
+
+    // spec: EXT-289
+    #[test]
+    fn ext_289_a_ledger_that_cannot_be_read_refuses_the_proposals_of_the_add_on_and_tells_the_person() {
+        let d = TestDir::new("services-ledger-broken");
+        let file = crate::device_local::local_dir(&d).join("addon-ledger").join("zammad.jsonl");
+        std::fs::create_dir_all(&file).unwrap();
+        let s = services(&d, true);
+        s.bind(Some(&d), "addons");
+        let p = VaultPropose { account: "Work".into(), id: "7".into(), title: String::new(), text: String::new(), tags: vec![], time: None, folder: None, layout: Some(item(7, "Printer")), family: None };
+        let refused = s.handle(&request(methods::VAULT_PROPOSE, serde_json::to_value(p).unwrap()), &work(), &features(&[feature::VAULT_LAYOUT])).unwrap_err();
+        assert!(refused.message.contains("cannot be read"), "{}", refused.message);
+        assert!(file.is_dir(), "left as it is");
+        assert_eq!(s.take_notices().len(), 1);
+        assert!(s.take_notices().is_empty());
+        assert!(s.all_written());
     }
 }

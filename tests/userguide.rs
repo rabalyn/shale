@@ -100,13 +100,17 @@ fn dev_018_every_setting_is_in_the_settings_reference() {
     let reference = fs::read_to_string(guide().join("Settings reference.md")).unwrap();
     let mut missing = vec![];
     let mut seen = 0;
-    for (file, structs) in [("src/config.rs", &["Config", "MailAccount", "CacheRetention", "ThemeCfg", "SidebarCfg", "RightViewCfg"][..]), ("src/vault_state.rs", &["VaultSettings", "SyncSettings", "VaultState", "SavedTab"][..])] {
+    for (file, structs) in [
+        ("src/config.rs", &["Config", "MailAccount", "CacheRetention", "ThemeCfg", "SidebarCfg", "RightViewCfg", "InterfaceCfg", "TroubleshootCfg"][..]),
+        ("src/vault_state.rs", &["VaultSettings", "SyncSettings", "VaultState", "SavedTab"][..]),
+    ] {
         let source = fs::read_to_string(root().join(file)).unwrap();
         for s in structs {
             for f in fields_of(&source, s) {
                 // `other` keeps what a newer Shale wrote, `read_only` is a flag of the loaded file, and `legacy` (the flattened
-                // old per-vault keys) and the `legacy_…` fields only move old values into the vault (CFG-008): none is a setting
-                if f == "other" || f == "read_only" || f == "legacy" || f.starts_with("legacy_") {
+                // old per-vault keys) and the `legacy_…` fields only move old values into the vault (CFG-008): none is a setting;
+                // `interface` and `troubleshoot` are flattened too, their fields (`InterfaceCfg`: `dark_canvas`, `language`; `TroubleshootCfg`: `input_log`) are the keys
+                if f == "other" || f == "read_only" || f == "legacy" || f == "interface" || f == "troubleshoot" || f.starts_with("legacy_") {
                     continue;
                 }
                 seen += 1;
@@ -323,7 +327,7 @@ fn chat_014_the_guide_has_a_page_for_matrix_at_northfield_university_that_chat_a
     for note in ["Chat.md", "Start here.md", "Glossary.md"] {
         assert!(fs::read_to_string(guide().join(note)).unwrap().contains("[[Matrix at Northfield University]]"), "{note} links the page");
     }
-    assert!(fs::read_to_string(root().join("README.md")).unwrap().contains("feature `matrix`, on by default"), "the README names the cargo feature");
+    assert!(fs::read_to_string(root().join("README.md")).unwrap().contains("It is the Matrix add-on"), "the README names the add-on");
 }
 
 // spec: DEV-048

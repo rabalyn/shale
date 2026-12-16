@@ -13,7 +13,6 @@ pub struct Bib {
     pub(crate) files: Vec<(String, Vec<u8>)>,
 }
 
-#[cfg(feature = "typst")]
 impl Bib {
     /// The files of the bibliography: the name in the work folder and the bytes (the Typst export joins them, TYP-004).
     pub fn files(&self) -> &[(String, Vec<u8>)] {

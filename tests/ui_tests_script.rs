@@ -50,6 +50,10 @@ ok='{"version":1,"ok":true,"failure":null,"total":2,"steps":[{"index":1,"step":"
 bad='{"version":1,"ok":false,"failure":"expected label <b>\"A&B\"; seen: C","total":3,"steps":[{"index":1,"step":"click:@A","ok":true,"ms":1},{"index":2,"step":"expect:@B<i>","ok":false,"ms":2}]}'
 echo "stdout of $name"
 echo "stderr of $name" >&2
+# the event log of a run that asked for one (--events): the file `modes/<scenario>.jsonl` when the test made it
+for ((i = 0; i < ${#args[@]}; i++)); do
+    [ "${args[$i]}" != --events ] || { [ ! -f "$FAKE_MODES/$name.jsonl" ] || cp "$FAKE_MODES/$name.jsonl" "$out/$stem.jsonl"; }
+done
 case $mode in
     pass) echo "$ok" > "$out/$stem.json"; touch "$out/$stem.png"; exit 0 ;;
     fail) echo "$bad" > "$out/$stem.json"; touch "$out/$stem-failed.png"; exit 4 ;;
@@ -95,7 +99,7 @@ impl Rig {
         }
         executable(&dir.join("bin/ui-env.sh"), FAKE_UI_ENV);
         for stack in ["mail", "caldav", "forgejo"] {
-            executable(&dir.join(format!("bin/{stack}.sh")), &format!("#!/usr/bin/env bash\necho \"{stack} $*\" >> \"$FAKE_LOG\"\ncase \"$1 {stack}\" in \"up $FAKE_UP_FAILS\"|\"reset $FAKE_RESET_FAILS\") exit 1 ;; esac\n[ \"$1\" != oauth-token ] || echo '{{\"refresh_token\":\"fake-refresh\",\"access_token\":\"fake-access\"}}'\n"));
+            executable(&dir.join(format!("bin/{stack}.sh")), &format!("#!/usr/bin/env bash\necho \"{stack} $*\" >> \"$FAKE_LOG\"\ncase \"$1 {stack}\" in \"up $FAKE_UP_FAILS\"|\"reset $FAKE_RESET_FAILS\") exit 1 ;; esac\n[ \"$1\" != add-key ] || echo \"dir $SHALE_UI_SERVER_DIR\" >> \"$FAKE_LOG\"\n[ \"$1\" != oauth-token ] || echo '{{\"refresh_token\":\"fake-refresh\",\"access_token\":\"fake-access\"}}'\n"));
         }
         // the engine: `ps --filter label=com.docker.compose.project=<project>` names a container when running/<project> exists
         executable(
@@ -183,7 +187,7 @@ impl Rig {
 
     /// The calls of the stack stand-ins, in order: `mail up`.
     fn stack_calls(&self) -> Vec<String> {
-        self.log().into_iter().filter(|l| !l.starts_with("ui-env ") && !l.starts_with("vault ") && !l.starts_with("seed ") && !l.starts_with("answer ") && !l.starts_with("links: ")).collect()
+        self.log().into_iter().filter(|l| !l.starts_with("ui-env ") && !l.starts_with("vault ") && !l.starts_with("seed ") && !l.starts_with("answer ") && !l.starts_with("links: ") && !l.starts_with("dir ")).collect()
     }
 
     fn report(&self, file: &str) -> String {
@@ -553,6 +557,24 @@ fn dev_106_a_request_runs_the_prepared_command_of_its_stack_in_order_and_the_ans
     assert!(rig.report("alpha.server.log").contains("== server:change-it (caldav change-event work Server lunch Lunch moved)"));
 }
 
+// spec: DEV-170
+#[test]
+fn dev_170_the_forgejo_add_key_command_gets_the_folder_of_the_windows_requests_and_no_other_stack_may_ask_for_it() {
+    let rig = Rig::new("server-add-key");
+    rig.conf("one", "[alpha]\nsteps = waitfor:@A|server:reg\nspec = AAA-001\nstacks = forgejo\nreset = yes\nserver = reg forgejo add-key\nenv = HOME=/server/home\n");
+    rig.mode("alpha", "request:reg");
+    let out = rig.run(&[]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(rig.stack_calls(), ["forgejo up", "forgejo add-key", "forgejo reset"]);
+    assert_eq!(answers(&rig), ["answer 1 reg: ok/"]);
+    // the command runs on the host: it is told the host's folder (the one mounted at /server), not the container's path
+    let dir = rig.log().into_iter().find_map(|l| l.strip_prefix("dir ").map(str::to_string)).expect("the command was told the folder");
+    assert!(dir.contains("server-") && dir != "/server", "{dir}");
+    // a verb the table does not list is an error before anything runs
+    rig.conf("one", "[alpha]\nsteps = server:reg\nspec = AAA-001\nstacks = forgejo\nreset = yes\nserver = reg forgejo reset\n");
+    assert_eq!(rig.run(&["--list"]).status.code(), Some(2));
+}
+
 // spec: DEV-106
 #[test]
 fn dev_106_a_command_that_fails_is_answered_failed_with_its_exit_code_and_output() {
@@ -661,7 +683,7 @@ fn dev_106_every_mistake_in_a_server_key_or_step_is_exit_2_with_file_and_line() 
 #[test]
 fn dev_106_the_table_of_commands_is_one_line_and_the_runner_and_the_app_count_the_same_number() {
     let script = std::fs::read_to_string(root().join("scripts/ui-tests.sh")).unwrap();
-    assert!(script.contains("SERVER_VERBS=\"caldav:change-event\"\n"), "the table of verbs is one line, easy to review");
+    assert!(script.contains("SERVER_VERBS=\"caldav:change-event forgejo:add-key\"\n"), "the table of verbs is one line, easy to review");
     let live = std::fs::read_to_string(root().join("src/script_live.rs")).unwrap();
     assert!(script.contains("MAX_SERVER_CALLS=20 ") && live.contains("MAX_SERVER_CALLS: u32 = 20;"), "app and runner count the same number");
 }
@@ -908,6 +930,143 @@ fn dev_091_each_other_way_to_fail_has_its_own_reason() {
         assert!(md.contains(&format!("- reason: {want}")) || md.contains(&format!("- reason: {want}, no result file")), "{mode}: {want} missing in {md}");
         assert!(md.contains("| one | alpha | FAILED |"), "{mode}");
     }
+}
+
+// ---- DEV-138 -------------------------------------------------------------------------------------------------------------
+
+const EVENT_LOG: &str = concat!(
+    r#"{"format":"shale-events","version":1,"build":"t","meta":{},"clock":"fake","content":false}"#,
+    "\n",
+    r#"{"f":30,"ms":1000,"kind":"input","what":"key","key":"Escape","mods":"","pressed":true,"repeat":false}"#,
+    "\n",
+    r#"{"f":31,"ms":1033,"kind":"ui","what":"modal","id":"settings","open":true}"#,
+    "\n",
+    r##"{"f":35,"ms":1166,"kind":"state","what":"note_saved","note":"#00000000000000aa"}"##,
+    "\n",
+    r#"{"f":40,"ms":1333,"kind":"ui","what":"modal","id":"settings","open":false}"#,
+    "\n",
+);
+
+/// A run of the one scenario `alpha` with `keys` (lines of the scenario) whose event log is `log`; the report line of its reason.
+fn log_run(tag: &str, keys: &str, log: Option<&str>) -> (Rig, Output) {
+    let rig = Rig::new(tag);
+    rig.conf("one", &format!("[alpha]\nsteps = a\nspec = AAA-001\n{keys}"));
+    if let Some(log) = log {
+        std::fs::write(rig.dir.join("modes/alpha.jsonl"), log).unwrap();
+    }
+    let out = rig.run(&[]);
+    (rig, out)
+}
+
+// spec: DEV-138
+#[test]
+fn dev_138_a_scenario_with_events_or_never_gets_an_events_file_and_content_only_when_it_asks() {
+    let (rig, out) = log_run("args", "events = kind=ui what=modal\n", Some(EVENT_LOG));
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert!(rig.fence_calls()[0].ends_with("--screenshot /out/alpha.png --result /out/alpha.json --size 1360x840 --events /out/alpha.jsonl --keys a"), "{}", rig.fence_calls()[0]);
+    let (rig, out) = log_run("args-never", "never = kind=ui what=toast\nevents-content = yes\n", Some(EVENT_LOG));
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert!(rig.fence_calls()[0].contains("--events /out/alpha.jsonl --events-content --keys a"), "{}", rig.fence_calls()[0]);
+    // without the keys nothing changes: no file, no check
+    let (rig, out) = log_run("args-none", "", None);
+    assert_eq!(out.status.code(), Some(0));
+    assert!(!rig.fence_calls()[0].contains("--events"), "{}", rig.fence_calls()[0]);
+}
+
+// spec: DEV-138
+#[test]
+fn dev_138_the_patterns_must_match_in_order_with_other_events_between_and_never_patterns_must_not() {
+    let ok = [
+        "events = kind=ui what=modal id=settings open=true ; kind=ui what=modal id=settings open=false\n",
+        "events = kind=state what=note_saved ; open=false\n",
+        "events = f=35\nnever = kind=ui what=toast\n",
+        "events = kind=input what=key key=Escape pressed=true repeat=false\n",
+        "never = kind=ui what=modal id=settings open=maybe\n",
+    ];
+    for keys in ok {
+        let (rig, out) = log_run("match", keys, Some(EVENT_LOG));
+        assert_eq!(out.status.code(), Some(0), "{keys}: {} {}", stderr(&out), rig.report("report.md"));
+    }
+    let bad: [(&str, &str); 4] = [
+        ("events = open=false ; open=true\n", "event log: no event matches `open=true`"),
+        ("events = kind=ui what=toast\n", "event log: no event matches `kind=ui what=toast`"),
+        ("never = kind=state what=note_saved\n", "event log: an event that must never happen did: `kind=state what=note_saved` matches {\"f\":35"),
+        ("events = kind=ui\nnever = id=settings open=false\n", "event log: an event that must never happen did: `id=settings open=false`"),
+    ];
+    for (keys, want) in bad {
+        let (rig, out) = log_run("nomatch", keys, Some(EVENT_LOG));
+        assert_eq!(out.status.code(), Some(1), "{keys}");
+        let md = rig.report("report.md");
+        assert!(md.contains("| one | alpha | FAILED |") && md.contains(want), "{keys}: {want} missing in {md}");
+    }
+}
+
+// spec: DEV-138
+#[test]
+fn dev_138_the_last_events_are_named_when_a_pattern_is_missing_and_a_failed_run_is_not_checked() {
+    let (rig, _) = log_run("last", "events = kind=ui what=toast\n", Some(EVENT_LOG));
+    let md = rig.report("report.md");
+    assert!(md.contains("4 events, the last: ") && md.contains("\"what\":\"note_saved\"") && md.contains("\"open\":false"), "{md}");
+    // a run that failed has its own reason, and the log is not the one that is named
+    let rig = Rig::new("last-failed");
+    rig.conf("one", "[alpha]\nsteps = a\nspec = AAA-001\nevents = kind=ui what=toast\n");
+    rig.mode("alpha", "fail");
+    let out = rig.run(&[]);
+    assert_eq!(out.status.code(), Some(1));
+    let md = rig.report("report.md");
+    assert!(md.contains("step 2 `expect:@B<i>` failed") && !md.contains("event log"), "{md}");
+}
+
+// spec: DEV-138
+#[test]
+fn dev_138_a_log_that_is_missing_empty_broken_or_of_another_format_fails_the_run_with_its_reason() {
+    let header = |format: &str, version: u32| format!("{{\"format\":\"{format}\",\"version\":{version}}}\n");
+    let cases: Vec<(&str, Option<String>, &str)> = vec![
+        ("none", None, "event log: the run wrote no event log"),
+        ("empty", Some(String::new()), "event log: the run wrote no event log"),
+        ("broken", Some(format!("{}this is not json\n", header("shale-events", 1))), "event log: the event log is not JSON Lines: line 2 of alpha.jsonl is not a JSON object"),
+        ("format", Some(header("other", 1)), "event log: the log is not shale-events version 1"),
+        ("version", Some(header("shale-events", 2)), "event log: the log is not shale-events version 1"),
+    ];
+    for (tag, log, want) in cases {
+        let (rig, out) = log_run(tag, "events = kind=ui\n", log.as_deref());
+        assert_eq!(out.status.code(), Some(1), "{tag}");
+        let md = rig.report("report.md");
+        assert!(md.contains(want), "{tag}: {want} missing in {md}");
+    }
+}
+
+// spec: DEV-138
+#[test]
+fn dev_138_a_bad_pattern_is_exit_2_with_file_and_line_before_anything_runs() {
+    let cases: &[(&str, &str)] = &[
+        ("events = kind\n", "bad.conf:4: events: 'kind' is not key=value"),
+        ("never = kind=ui what\n", "bad.conf:4: never: 'what' is not key=value"),
+        ("events = kind=ui ;\n", "bad.conf:4: events: an empty pattern at the start or end"),
+        ("events = ; kind=ui\n", "bad.conf:4: events: an empty pattern at the start or end"),
+        ("events = kind=ui ; ; kind=state\n", "bad.conf:4: events: ';' is not key=value"),
+        ("events = kind=ui kind=state\n", "bad.conf:4: events: the key 'kind' is twice in the pattern"),
+        ("events =\n", "bad.conf:4: events: no pattern"),
+        ("events = a=b;c=d\n", "bad.conf:4: events: 'a=b;c=d' is not key=value"),
+        ("events-content = maybe\n", "bad.conf:4: events-content is yes or no, not 'maybe'"),
+        ("events-content = yes\n", "bad.conf:1: the scenario 'a' has events-content without events or never"),
+    ];
+    for (keys, want) in cases {
+        let rig = Rig::new("bad-patterns");
+        rig.conf("bad", &format!("[a]\nsteps = x\nspec = AAA-001\n{keys}"));
+        let out = rig.run(&["--list"]);
+        assert_eq!(out.status.code(), Some(2), "{keys}: {}", stderr(&out));
+        assert!(stderr(&out).contains(want), "{keys}: {want} missing in {}", stderr(&out));
+        assert!(rig.fence_calls().is_empty(), "{keys}: nothing runs");
+    }
+}
+
+// spec: DEV-138
+#[test]
+fn dev_138_the_event_log_stays_in_the_report_folder_and_the_patterns_are_normalized() {
+    let (rig, out) = log_run("kept", "events =   kind=ui    what=modal  ;   kind=state\n", Some(EVENT_LOG));
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(rig.report("alpha.jsonl"), EVENT_LOG);
 }
 
 // ---- DEV-092 -------------------------------------------------------------------------------------------------------------

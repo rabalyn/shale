@@ -4,6 +4,7 @@ use crate::app::{Options, ShaleApp, View};
 use crate::editor::NoteEditor;
 use crate::keys::{Action, Binding};
 use crate::link_preview::{Content, Target};
+#[cfg(unix)]
 use crate::social::fake_server::FakeServer;
 use crate::ui_test_support::Headless;
 use eframe::egui::{self, text::CCursor, text::CCursorRange, Event, Key, Modifiers, Pos2, Rect};
@@ -298,11 +299,15 @@ fn edit_036_ctrl_enter_opens_the_note_in_a_new_pane_on_the_right() {
 
 // spec: EDIT-035, EDIT-034
 #[test]
-fn edit_035_enter_on_a_missing_note_creates_it_like_gt() {
+fn edit_035_enter_on_a_missing_note_asks_where_to_make_it_like_gt() {
     let mut w = W::new("create", NOTE);
     w.cursor_at("Nothing");
     w.shift_k();
     w.shift_k();
+    w.plain(Key::Enter, "");
+    // the question of LINK-042, as `gt` asks it; Enter takes its first entry, the usual place
+    assert!(w.app.palette.is_open(), "Enter asks where to make the missing note");
+    assert!(!w.dir.join("Nothing.md").exists(), "nothing is made before the answer");
     w.plain(Key::Enter, "");
     assert_eq!(w.view(), View::Note("Nothing.md".into()));
     assert!(w.dir.join("Nothing.md").exists());
@@ -333,6 +338,7 @@ fn edit_033_the_action_can_be_bound_to_space_space() {
 }
 
 // spec: EDIT-034
+#[cfg(unix)]
 #[test]
 fn edit_034_a_web_link_loads_in_the_background_and_is_kept() {
     let server = FakeServer::start();

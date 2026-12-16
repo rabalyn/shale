@@ -1,6 +1,7 @@
 //! Drag and drop into the app (e-mails, calendar events, files, text) and the Import dialog.
 
-use super::{Action, Modal, ShaleApp};
+use super::sync::TreeHold;
+use super::{Action, Modal, NoteDoc, ShaleApp};
 use crate::file_picker::Request;
 use crate::import::dialog::{ImportAction, ImportDialog};
 use crate::import::{self, Item};
@@ -67,6 +68,13 @@ pub(crate) struct DragState {
 }
 
 impl DragState {
+    /// The start of a frame: nothing is a place to drop yet, the widgets say where they are while they are drawn.
+    pub(crate) fn begin_frame(&mut self) {
+        self.drop_zones.clear();
+        self.calendar_areas.clear();
+        self.tree_targets.clear();
+    }
+
     /// Remember where things can be dropped this frame (the smallest zone under the pointer wins).
     pub fn add_drop_zone(&mut self, rect: Rect, folder: PathBuf, note: Option<PathBuf>) {
         if rect.is_positive() {
@@ -293,6 +301,12 @@ impl ShaleApp {
 
     /// The files the person chose with "Add files…" are added to the Import dialog (IMP-075).
     pub(crate) fn take_import_picks(&mut self, d: &mut ImportDialog) {
+        // the button of an importer: its add-on's page takes the place of this dialog (EXT-244)
+        if let Some(key) = d.importer.take() {
+            if !self.open_importer(&key) {
+                d.error = Some("That importer is not installed.".into());
+            }
+        }
         if let Some(picked) = self.pick.take(IMPORT_PICK) {
             self.add_import_paths(d, &picked.paths);
         }
@@ -309,6 +323,10 @@ impl ShaleApp {
                 }
                 false
             }
+            ImportAction::AddonLink(click) => {
+                self.actions.push(Action::AddonLink(click));
+                false
+            }
             ImportAction::Browse => {
                 self.pick.ask(IMPORT_PICK, Request::files("Add files to import").button("Add").filters(import::pick_filters()));
                 false
@@ -316,13 +334,7 @@ impl ShaleApp {
             ImportAction::Import => {
                 // the box is the free subfolder of a source folder when every ticked item is a mail, event or post, else a vault folder
                 let mode = import::addon::of_items(&d.items);
-                let free = d.folder.trim().trim_matches('/').to_string();
-                let folder = match mode {
-                    Some(_) if free.is_empty() => Ok(PathBuf::new()),
-                    Some(m) => crate::addons::path::check_relative(&free).map(|p| p.into_path_buf()).map_err(|r| format!("{}: {r}", m.setting_name())),
-                    None => import::clean_folder(&d.folder),
-                };
-                let folder = match folder {
+                let folder = match import_folder(&d.folder, mode) {
                     Ok(f) => f,
                     Err(e) => {
                         d.error = Some(e);
@@ -355,7 +367,7 @@ impl ShaleApp {
                 // an item imported before and ticked again replaces its note: an open buffer of it is saved first, then reloaded (ADDON-012)
                 let replaces = d.items.iter().any(|i| i.include && i.already.is_some() && import::addon::of_source(&i.source).is_some());
                 let chains = replaces || d.items.iter().any(|i| i.include && i.continues.as_ref().is_some_and(|c| c.on));
-                let _tree = if chains {
+                let tree = if chains {
                     let Some(g) = self.hold_sync_tree() else {
                         d.error = Some("The sync is still changing files in the vault; try again in a moment.".into());
                         return false;
@@ -384,11 +396,9 @@ impl ShaleApp {
                     }
                 }
                 let import::Imported { notes: made, files, linked, reused, errors, touched } = import::import(v, &d.items, &opts);
-                // the open buffers of the neighbours show the line that was written
+                // the open buffers of the neighbours show the line that was written, unless they hold unsaved edits (#1372)
                 for c in &touched {
-                    if let (Some(doc), Some(n)) = (self.notes.get_mut(c), v.notes.get(c)) {
-                        doc.reload(n.text.clone(), n.unreadable.clone());
-                    }
+                    self.reload_buffer(c);
                 }
                 if made.is_empty() && files.is_empty() && linked.is_empty() && reused.is_empty() {
                     d.error = Some(if errors.is_empty() { "Nothing was imported.".into() } else { errors.join("\n") });
@@ -400,7 +410,7 @@ impl ShaleApp {
                 self.clip_dialog_done(&d.items);
                 if d.link_on {
                     if let Some(note) = d.link_into.clone() {
-                        self.add_links(&note, &made, &files, &linked, &reused);
+                        self.add_links(&note, &made, &files, &linked, &reused, tree.as_ref());
                     }
                 }
                 // remember the folder and tags for next time
@@ -492,8 +502,9 @@ impl ShaleApp {
 
     /// Add "- [[note]]" lines for the new notes and "- ![[file]]" / "- [[file]]" lines for the saved
     /// media files, and a line with the link of each file that stays where it is, at the end of
-    /// `note` (also when it is open).
-    fn add_links(&mut self, note: &Path, made: &[PathBuf], files: &[PathBuf], linked: &[import::Linked], reused: &[import::Reused]) {
+    /// `note` (also when it is open). `tree` is the guard of the tree lock that the caller holds already (the lock is not
+    /// re-entrant: taking it again would wait 30 s and then add nothing, #1373); none: it is taken here.
+    pub(super) fn add_links(&mut self, note: &Path, made: &[PathBuf], files: &[PathBuf], linked: &[import::Linked], reused: &[import::Reused], tree: Option<&crate::git::TreeGuard>) {
         let mut lines: String = made.iter().map(|m| format!("- [[{}]]\n", crate::markdown::strip_md_ext(&m.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()))).collect();
         lines.extend(files.iter().map(|f| format!("- {}\n", crate::media::link_for(f))));
         lines.extend(linked.iter().map(|l| format!("- {}\n", l.link)));
@@ -507,18 +518,51 @@ impl ShaleApp {
             t.push_str(&lines);
             t
         };
-        if let Some(doc) = self.notes.get_mut(note) {
+        let append = |doc: &mut NoteDoc| {
             doc.text = join(&doc.text).into();
             doc.dirty = true;
             doc.last_edit = std::time::Instant::now() - std::time::Duration::from_secs(10);
+        };
+        if let Some(doc) = self.notes.get_mut(note) {
+            append(doc);
             return;
         }
-        let Some(_tree) = self.hold_sync_tree() else { return };
+        let _own = if tree.is_some() {
+            None
+        } else {
+            match self.hold_or_follow() {
+                TreeHold::Held(g) => Some(g),
+                // the lock was not free in time (a sync), or a move of the source folders had ended and was followed, which renames buffers: the links
+                // are not dropped. A buffer that is at the note now gets them; else a new one is made from the index; both are saved by the
+                // autosave as soon as the lock is free and flushed at the exit (SYNC-013, DATA-018)
+                TreeHold::Busy | TreeHold::Followed => {
+                    if let Some(doc) = self.notes.get_mut(note) {
+                        append(doc);
+                        return;
+                    }
+                    let from_index = self.vault.as_ref().and_then(|v| v.notes.get(note)).filter(|n| n.unreadable.is_none()).map(|n| n.text.clone());
+                    match from_index {
+                        Some(text) => {
+                            let mut doc = NoteDoc::loaded(text, None);
+                            append(&mut doc);
+                            self.notes.insert(note.to_path_buf(), doc);
+                        }
+                        None => self.links_not_added(note, "the note is not in the vault at this place any more, or it could not be read"),
+                    }
+                    return;
+                }
+            }
+        };
         let Some(v) = &mut self.vault else { return };
         // the file as it is now; one that can't be read is left alone
         if let Err(e) = v.edit_note(note, |old| Some(join(old))) {
-            self.toast(format!("Could not add the links: {e}"));
+            self.links_not_added(note, &e.to_string());
         }
+    }
+
+    /// Say that the links were not put into `note`. The imported files are in the vault, so the person must not import again.
+    fn links_not_added(&mut self, note: &Path, why: &str) {
+        self.toast(format!("The links were NOT added to “{}” ({why}). The imported notes and files are in the vault: add the links by hand, and do not import again", rel_to_string(note)));
     }
 
     /// Take drops (files from the window system, data from Wayland, events dragged out of the
@@ -757,4 +801,14 @@ impl ShaleApp {
 
 fn pointer_now(ctx: &egui::Context) -> Option<Pos2> {
     ctx.input(|i| i.pointer.latest_pos())
+}
+
+/// The folder the Import dialog's box names: a free subfolder of a source folder for a mail, event or post (`mode`), else a vault folder.
+fn import_folder(typed: &str, mode: Option<crate::source_folders::Source>) -> Result<PathBuf, String> {
+    let free = typed.trim().trim_matches('/');
+    match mode {
+        Some(_) if free.is_empty() => Ok(PathBuf::new()),
+        Some(m) => crate::addons::path::check_relative(free).map(|p| p.into_path_buf()).map_err(|r| format!("{}: {r}", m.setting_name())),
+        None => import::clean_folder(typed),
+    }
 }

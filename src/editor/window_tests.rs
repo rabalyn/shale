@@ -174,6 +174,8 @@ impl Rig {
 
 /// Ctrl, as the keyboard gives it on Linux and Windows.
 pub(super) const CTRL: Modifiers = Modifiers { alt: false, ctrl: true, shift: false, mac_cmd: false, command: true };
+/// Cmd, as the keyboard gives it on a Mac.
+pub(super) const CMD: Modifiers = Modifiers { alt: false, ctrl: false, shift: false, mac_cmd: true, command: true };
 
 pub(super) fn key(k: Key, mods: Modifiers) -> Event {
     Event::Key { key: k, physical_key: Some(k), pressed: true, repeat: false, modifiers: mods }
@@ -244,6 +246,13 @@ impl Duo {
         for whole in [true, false] {
             let (s, vault) = self.side(whole);
             s.0.frame(&mut s.1, &mut s.2, vault, events.clone());
+        }
+    }
+
+    /// Both editors run on this system: egui's text box and the editor's keys decide by it (on a Mac, Ctrl is the Emacs keys, #1326).
+    pub(super) fn set_os(&mut self, os: egui::os::OperatingSystem) {
+        for whole in [true, false] {
+            self.side(whole).0 .0.ctx.set_os(os);
         }
     }
 
@@ -334,30 +343,6 @@ fn act_for(rng: &mut Rng, chars: usize) -> Act {
     }
 }
 
-/// The cursor sits after an unfinished `[[` and outside the slice the window shows. The whole-note editor lists the notes there (its
-/// `[[` list is at the cursor wherever that is, even below the view where nobody sees it) and the list takes Up, Down, Tab, Enter and
-/// Escape. The window has no list for a cursor that is not in its slice (a list drawn at the slice's end stands over text the pointer
-/// is on, seed 39), so those keys do what they do without a list. The whole-note editor sends them to a list nobody sees, which is
-/// not an answer to copy. Nor is a click: its list is drawn on the screen where the click is (seed 87: the click picked the entry of a
-/// list for a cursor 10 000 chars away and replaced "missing picture.png" with "mail-accounts.png"). The differential leaves those keys
-/// and clicks out of the frames in which that holds (every other event of the frame stays).
-fn list_far(duo: &Duo) -> bool {
-    let Some((c, _)) = duo.selection(true).filter(|(a, b)| a == b) else { return false };
-    let base = duo.part.1.base;
-    let byte = markdown::char_to_byte(&duo.whole.2, c);
-    crate::link_assist::link_query(&duo.whole.2, c).is_some() && (c < base.char || byte > base.end)
-}
-
-fn without_list_input(act: Act) -> Act {
-    let keep = |e: &Event| !matches!(e, Event::Key { key: Key::ArrowUp | Key::ArrowDown | Key::Tab | Key::Enter | Key::Escape, .. });
-    match act {
-        Act::Events(e) => Act::Events(e.into_iter().filter(keep).collect()),
-        Act::Batch(e) => Act::Batch(e.into_iter().filter(keep).collect()),
-        Act::Click(_) | Act::ShiftClick(..) | Act::Drag(..) => Act::Events(Vec::new()),
-        other => other,
-    }
-}
-
 impl Duo {
     fn act(&mut self, act: &Act) {
         match act {
@@ -414,7 +399,7 @@ impl Duo {
 
     /// A press on a char both editors show, the wheel `dy` points with the button down, a release where the pointer is: a drag across the
     /// note. The char pressed on, if there was one.
-    fn drag(&mut self, pick: usize, dy: f32) -> Option<usize> {
+    pub(super) fn drag(&mut self, pick: usize, dy: f32) -> Option<usize> {
         let c = self.part.1.view.as_ref()?.char_at(Pos2::new(100.0, 80.0 + (pick % 200) as f32));
         let at = |s: &(Rig, NoteEditor, String)| s.1.view.as_ref().and_then(|v| v.char_rect(c)).map(|r| r.center()).filter(|p| p.y > 30.0 && p.y < s.0.height - 30.0);
         let (pw, pp) = (at(&self.whole)?, at(&self.part)?);
@@ -565,7 +550,6 @@ fn edit_253_the_window_answers_as_the_whole_note_does_for_seeded_events() {
         let mut partial = 0;
         for step in 0..steps {
             let act = act_for(&mut rng, chars);
-            let act = if list_far(&duo) { without_list_input(act) } else { act };
             let events = [format!("{act:?}")];
             let before = (duo.selection(true), duo.selection(false));
             let text_before = duo.whole.2.clone();
@@ -605,8 +589,68 @@ fn edit_253_the_window_answers_as_the_whole_note_does_for_seeded_events() {
             assert!((x.min - y.min).abs().max_elem() < 0.6, "seed {seed}: the char {i} in view is at {x:?} in the whole note and at {y:?} in the window");
         }
     }
-    // at least 5%: the frames with a far link list leave out clicks and keys (#1145), which lowers the share of partial steps in long runs
+    // at least 5% of the steps are made while the text box shows a part of the note
     assert!(partial_steps * 20 > seeds as usize * steps, "the text box showed a part of the note in {partial_steps} of {} steps", seeds as usize * steps);
+}
+
+/// The place on the screen of the cursor of the note, in the whole-note editor and in the window.
+fn cursor_places(duo: &Duo) -> [Option<Rect>; 2] {
+    let at = |whole: bool| {
+        let s = if whole { &duo.whole } else { &duo.part };
+        duo.selection(whole).and_then(|(c, _)| s.1.view.as_ref().and_then(|v| v.char_rect(c)))
+    };
+    [at(true), at(false)]
+}
+
+// spec: EDIT-299
+#[test]
+fn edit_299_a_key_with_a_far_cursor_and_a_drag_from_there_end_where_the_whole_note_ends() {
+    // (the cursor in permille of the note, the wheel away from it, the wheel back toward it: a view below the cursor)
+    let scenes = [(5, 5600.0, 0.0), (5, 3000.0, 0.0)];
+    for (seed, ppp) in [(8, 1.0), (3, 1.0), (8, 2.0), (3, 2.0)] {
+        for (permille, away, back) in scenes {
+            for key_event in [key(Key::Enter, Modifiers::NONE), Event::Text("q".into())] {
+                let mut duo = Duo::new(&format!("edge{seed}"), generated_note_with(seed, test_lines(), rich_notes()), 360.0, false);
+                // (the same on a screen of two pixels to the point: the rectangles are rounded to pixels there)
+                for s in [&duo.whole, &duo.part] {
+                    s.0.ctx.set_pixels_per_point(ppp);
+                }
+                for _ in 0..4000 {
+                    if duo.part.1.win.blocks().all_measured() {
+                        break;
+                    }
+                    duo.step(vec![]);
+                }
+                duo.settle();
+                let at = duo.whole.2.chars().count() * permille / 1000;
+                duo.place(at);
+                for dy in [away, back].into_iter().filter(|dy| *dy != 0.0) {
+                    duo.wheel(dy);
+                    duo.settle();
+                }
+                // a key that acts on a cursor that is far from the view: the view goes to the cursor, to the edge it came to
+                duo.step(vec![key_event]);
+                duo.settle();
+                let what = format!("seed {seed}, {ppp} pixels per point, cursor at {at}, wheel {away} and {back}");
+                assert_eq!(difference(&duo), None, "{what}");
+                let [a, b] = cursor_places(&duo);
+                let (a, b) = (a.expect("the whole note shows its cursor"), b.expect("the window shows its cursor"));
+                assert!((a.min - b.min).abs().max_elem() < 0.6, "{what}: the cursor is at {a:?} in the whole note and at {b:?} in the window");
+                // and a click then a drag far below the view ends at the same char in both (once every block is measured again: the wheel
+                // is in points, and the heights of blocks that are not measured yet are estimates, EDIT-250)
+                for _ in 0..4000 {
+                    if duo.part.1.win.blocks().all_measured() {
+                        break;
+                    }
+                    duo.step(vec![]);
+                }
+                duo.settle();
+                let from = duo.drag(41944, 1281.0);
+                duo.settle();
+                assert_eq!(difference(&duo), None, "{what}: a drag from the char {from:?}");
+            }
+        }
+    }
 }
 
 /// A note editor on its own, in a scroll area of `height` points.
@@ -649,6 +693,58 @@ impl Solo {
     pub(super) fn work(&self) -> (usize, usize) {
         self.ed.layout.work()
     }
+}
+
+/// A whole-note editor (`whole_window`) with the keyboard and the cursor at `c`, after a few frames.
+fn solo_with_cursor_at(solo: &mut Solo, c: usize) {
+    solo.ed.restore_selection_chars(&solo.rig.ctx.clone(), &solo.text.clone(), (c, c));
+    solo.ed.request_focus = true;
+    solo.frames(4);
+}
+
+/// Is the line of the char `c` of the note outside the screen of the editor, below it?
+fn below_the_view(solo: &Solo, c: usize) -> bool {
+    solo.view().char_rect(c).is_some_and(|r| r.min.y > solo.rig.height)
+}
+
+// spec: EDIT-293
+#[test]
+fn edit_293_a_link_list_for_a_cursor_below_the_view_takes_no_keys_and_no_click() {
+    let note = format!("{}\n\n[[", generated_note(3, 400));
+    let end = note.chars().count();
+    let mut solo = Solo::new("far-list-keys", note.clone(), 360.0, true);
+    solo.frames(4);
+    solo_with_cursor_at(&mut solo, end);
+    assert!(below_the_view(&solo, end), "the cursor after the [[ is below the 360 points of the view");
+    assert!(!solo.ed.assist.is_open(), "no list for a cursor nobody sees");
+    // ArrowUp moves the cursor, a list would have taken it as a move of its selection
+    solo.frame(vec![key(Key::ArrowUp, Modifiers::NONE)]);
+    let (a, b) = solo.ed.selection_chars(&solo.rig.ctx).expect("a cursor");
+    assert!(a == b && a < end, "the cursor went up a line, it is at {a} of {end}");
+    assert_eq!(solo.text, note, "no entry was picked");
+    // a click on text in view does not pick an entry of a list for the far cursor
+    solo_with_cursor_at(&mut solo, end);
+    let p = Pos2::new(100.0, 60.0);
+    solo.frame(vec![Event::PointerMoved(p), press_with(p, true, Modifiers::NONE)]);
+    solo.frame(vec![press_with(p, false, Modifiers::NONE)]);
+    assert_eq!(solo.text, note, "the click replaced no text");
+    assert!(!solo.ed.assist.ac_active);
+}
+
+// spec: EDIT-293
+#[test]
+fn edit_293_a_link_list_for_a_cursor_in_view_opens_and_goes_again_when_the_cursor_leaves() {
+    let note = format!("[[\n{}\n\n[[", generated_note(4, 400));
+    let end = note.chars().count();
+    let mut solo = Solo::new("far-list-near", note, 360.0, true);
+    solo.frames(4);
+    solo_with_cursor_at(&mut solo, 2);
+    assert!(solo.ed.assist.ac_active, "the list of the notes opens for a cursor in view");
+    solo_with_cursor_at(&mut solo, end);
+    assert!(below_the_view(&solo, end));
+    assert!(!solo.ed.assist.ac_active, "and closes when the cursor is below the view");
+    solo_with_cursor_at(&mut solo, 2);
+    assert!(solo.ed.assist.ac_active, "and shows again when the cursor is back in view");
 }
 
 // spec: EDIT-247, EDIT-250, EDIT-280, EDIT-286

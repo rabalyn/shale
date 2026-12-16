@@ -23,6 +23,9 @@ impl Fx {
         crate::userguide::write_demo_vault(&dir).unwrap();
         let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.to_path_buf()), view: None, keys: None }, false);
         app.keymap = crate::keys::Keymap::from_overrides_for(&app.cfg.keybindings, false);
+        // the two actions that move the keyboard one place have no default key since KEY-075: these tests bind Ctrl+H / Ctrl+L, as a person can
+        app.keymap.set(crate::keys::Action::FocusSidebar, crate::keys::Binding::parse("Ctrl+H").unwrap()).unwrap();
+        app.keymap.set(crate::keys::Action::FocusEditor, crate::keys::Binding::parse("Ctrl+L").unwrap()).unwrap();
         app.cfg.cursor_blink = false;
         app.open(Path::new(NOTE), false);
         let mut hl = Headless::new();
@@ -96,10 +99,19 @@ impl Fx {
         self.hl.ctx().memory(|m| m.has_focus(self.editor_id()))
     }
 
-    /// Ctrl+F and then these characters.
+    /// Ctrl+F (F3 with vim-lite, where Ctrl+F is a page down in normal mode, KEY-081) and then these characters.
     pub(crate) fn find(&mut self, needle: &str) {
-        self.press(Key::F, CTRL);
+        self.open_bar();
         self.type_text(needle);
+    }
+
+    /// Open the bar with its key: Ctrl+F, or F3 (no search yet) in vim-lite's normal mode, where Ctrl+F pages (KEY-081).
+    pub(crate) fn open_bar(&mut self) {
+        if self.app.cfg.vim_mode {
+            self.press(Key::F3, Modifiers::NONE);
+        } else {
+            self.press(Key::F, CTRL);
+        }
     }
 
     pub(crate) fn scroll(&self) -> f32 {
@@ -222,7 +234,7 @@ fn edit_135_with_vim_lite_esc_puts_the_cursor_on_the_start_of_the_match() {
     fx.app.cfg.vim_mode = true;
     fx.frames(3);
     fx.select(0, 0);
-    fx.press(Key::F, CTRL);
+    fx.open_bar();
     fx.type_text("three");
     fx.press(Key::Escape, Modifiers::NONE);
     fx.frames(3);
@@ -238,8 +250,9 @@ fn edit_135_a_match_in_a_fold_unfolds_it() {
     text.push_str("more\n");
     let mut fx = Fx::new("fold", &text);
     fx.select(0, 0);
-    fx.press(Key::K, Modifiers { alt: false, ctrl: true, shift: true, mac_cmd: false, command: true });
-    fx.press(Key::O, Modifiers { alt: false, ctrl: true, shift: true, mac_cmd: false, command: true });
+    // fold all: Ctrl+K Ctrl+0
+    fx.press(Key::K, CTRL);
+    fx.press(Key::Num0, CTRL);
     fx.frames(3);
     // the rows of the laid-out text: a folded line has a row of no height
     let hidden = |fx: &Fx| fx.editor().last_layout().unwrap().0.rows.get(4).is_some_and(|r| r.row.size.y < 1.0);
@@ -284,6 +297,79 @@ fn edit_135_ctrl_f_in_an_open_bar_selects_its_field() {
     assert!(fx.field_has_focus(), "the field has the keyboard again");
     fx.type_text("two");
     assert_eq!(fx.bar().text, "two", "its text was selected, so typing replaced it");
+}
+
+// spec: EDIT-135
+#[test]
+fn edit_135_empty_find_and_replace_fields_keep_their_full_width_and_clear_the_buttons() {
+    let mut fx = Fx::new("empty-width", "one two\n");
+    fx.select(0, 0);
+    fx.press(Key::H, CTRL);
+    fx.frames(2);
+    assert!(fx.bar().open && fx.bar().replace_open && fx.bar().text.is_empty() && fx.bar().replace_text.is_empty());
+    // the bar sits above the note's own text box: its two fields are the first two text boxes
+    let empty = fx.hl.text_boxes(&mut fx.app);
+    let (find, replace) = (empty[0], empty[1]);
+    // the "Aa" of the bar is the one on the row of the Find field (other things on screen may carry the same label)
+    let aa = fx.hl.labels(&mut fx.app, "Aa").into_iter().find(|r| (r.center().y - find.center().y).abs() < find.height()).unwrap_or_else(|| panic!("no Aa button on the row of the Find field {find:?}"));
+    assert!(find.max.x <= aa.min.x, "the empty Find field {find:?} does not reach under the Aa button {aa:?}");
+    assert!(find.width() >= 200.0, "the empty Find field has its full width, not {}", find.width());
+    assert!(replace.width() >= 200.0, "the empty Replace field has its full width, not {}", replace.width());
+    // with text in both, the fields are what they were
+    fx.type_text("one");
+    fx.app.tabbar.tabs[fx.app.tabbar.active].editor.find.replace_text = "1".into();
+    fx.frames(2);
+    let full = fx.hl.text_boxes(&mut fx.app);
+    assert_eq!(empty[0], full[0], "the Find field is the same with and without text");
+    assert_eq!(empty[1].width(), full[1].width(), "the Replace field is the same with and without text");
+}
+
+/// The cursor of a field of the bar, in chars.
+fn field_cursor(fx: &Fx, id: egui::Id) -> usize {
+    egui::text_edit::TextEditState::load(fx.hl.ctx(), id).and_then(|st| st.cursor.char_range()).map_or(0, |r| r.primary.index.0)
+}
+
+/// Left, Left, Right in the field that has the keyboard, which holds "abcd" with the cursor at its end: the cursor goes 3, 2, 3.
+fn arrows_move(fx: &mut Fx, id: egui::Id, what: &str) {
+    assert_eq!(field_cursor(fx, id), 4, "{what}: the cursor is at the end of the text");
+    for want in [3, 2] {
+        fx.press(Key::ArrowLeft, Modifiers::NONE);
+        assert_eq!(field_cursor(fx, id), want, "{what}: Left moves the cursor");
+    }
+    fx.press(Key::ArrowRight, Modifiers::NONE);
+    assert_eq!(field_cursor(fx, id), 3, "{what}: Right moves the cursor");
+    assert!(fx.hl.ctx().memory(|m| m.has_focus(id)), "{what}: the field keeps the keyboard");
+}
+
+// spec: EDIT-307
+#[test]
+fn edit_307_left_and_right_move_the_cursor_in_both_fields_in_the_editor_and_the_reading_view_with_and_without_vim() {
+    for vim in [false, true] {
+        for reading in [false, true] {
+            let what = format!("vim {vim}, reading view {reading}");
+            let mut fx = Fx::new(&format!("arrows-{vim}-{reading}"), "one two\n");
+            fx.app.cfg.vim_mode = vim;
+            fx.frames(3);
+            if reading {
+                fx.press(Key::E, CTRL);
+                fx.frames(3);
+            }
+            fx.open_bar();
+            fx.type_text("abcd");
+            assert_eq!(fx.bar().text, "abcd", "{what}");
+            let id = crate::find_bar::field_id(fx.editor_id());
+            arrows_move(&mut fx, id, &format!("{what}, Find"));
+            if !reading {
+                // the replace row (EDIT-139) is in the editor only
+                fx.press(Key::H, CTRL);
+                assert!(fx.bar().replace_open && fx.replace_has_focus(), "{what}: the Replace field has the keyboard");
+                fx.type_text("abcd");
+                assert_eq!(fx.bar().replace_text, "abcd", "{what}");
+                let id = crate::find_bar::replace_id(fx.editor_id());
+                arrows_move(&mut fx, id, &format!("{what}, Replace"));
+            }
+        }
+    }
 }
 
 // spec: EDIT-136
@@ -438,7 +524,7 @@ fn edit_140_typing_in_the_bar_does_not_reach_vim_leader_alt_keys_or_the_note() {
     fx.app.cfg.vim_mode = true;
     fx.frames(3);
     fx.select(0, 0);
-    fx.press(Key::F, CTRL);
+    fx.open_bar();
     fx.type_text("dd w  ff");
     assert_eq!(fx.bar().text, "dd w  ff", "the text, the spaces and the vim keys went into the field");
     fx.press(Key::B, Modifiers::ALT);
@@ -826,7 +912,7 @@ fn edit_137_a_change_from_outside_switches_the_range_off() {
     fx.find("a");
     fx.click_label("[ ]");
     assert!(fx.bar().within.is_some());
-    fx.app.notes.get_mut(Path::new(NOTE)).unwrap().reload("a\na\na\nnew\n".to_string(), None);
+    fx.app.notes.get_mut(Path::new(NOTE)).unwrap().reload_dropping_edits("a\na\na\nnew\n".to_string(), None);
     fx.frames(3);
     assert_eq!(fx.bar().within, None);
     assert_eq!(fx.bar().matches().len(), 3, "searching the whole note again");

@@ -1,4 +1,4 @@
-//! The settings of an add-on, drawn on Settings → Add-ons (EXT-089, EXT-048): each field of the add-on's section with the
+//! The settings of an add-on, drawn on the add-on's own page below Settings → Add-ons (EXT-089, EXT-048, EXT-232): each field of the add-on's section with the
 //! app's own widget for its kind (a switch, a number in its range, a text, a choice) and its description, and the Settings
 //! search finding a field by its label and description. The values are the table `[addons.<id>]` of the settings file
 //! (`Config::addons`); a change is written into it and the normal settings save writes the file (the section is made whole
@@ -6,6 +6,7 @@
 
 use super::anchor::anchor;
 use super::registry::Extra;
+use super::rows_ui;
 use crate::addon_settings::{Field, Kind, Section};
 use crate::clickable::ComboBoxPointer;
 use crate::extension::app::page::name_of;
@@ -19,14 +20,21 @@ pub fn anchor_id(addon: &str, field: &str) -> String {
     format!("addons.{addon}.{field}")
 }
 
-/// The fields of every add-on that has a section, as rows of the search: the add-on's name and the label of the field,
-/// and the field's description.
-pub fn extras(app: &AddonsApp) -> Vec<Extra> {
+/// The fields of every installed add-on that has a section (one that is switched off too, its fields are shown read-only, EXT-234), as rows of the search:
+/// the add-on's name and the label of the field, and the field's description; a list of rows (EXT-152) also has a row for each field of each row it holds
+/// now. A row names the add-on's own page (EXT-234).
+pub fn extras(app: &AddonsApp, addons: &Map<String, Value>) -> Vec<Extra> {
     let mut out = Vec::new();
     for shipped in app.installed() {
         let Some(section) = app.settings.section(&shipped.id) else { continue };
         let name = name_of(&shipped.id);
-        out.extend(section.fields.iter().map(|f| Extra { id: anchor_id(&shipped.id, &f.name), label: format!("{name}: {}", f.label), help: f.description.clone() }));
+        let tab = super::SettingsTab::Addon(super::addon_tabs::key_of(app, &shipped.id));
+        out.extend(section.fields.iter().map(|f| Extra { id: anchor_id(&shipped.id, &f.name), tab, label: format!("{name}: {}", f.label), help: f.description.clone() }));
+        for f in &section.fields {
+            if let Kind::Rows(spec) = &f.kind {
+                out.extend(rows_ui::extras(tab, &anchor_id(&shipped.id, &f.name), &name, &f.label, spec, &current(addons, &shipped.id, f)));
+            }
+        }
     }
     out
 }
@@ -53,8 +61,9 @@ pub(super) fn store(addons: &mut Map<String, Value>, addon: &str, f: &Field, val
     true
 }
 
-/// One field with its widget and its description; the value the person made of it, when they changed it.
-fn widget(ui: &mut Ui, addon: &str, f: &Field, value: &Value) -> Option<Value> {
+/// One field with its widget and its description; the value the person made of it, when they changed it. `choose` is the key of the **Choose…**
+/// button of a text that is a folder of the vault (PICK-015); the text stays editable.
+pub(super) fn widget(ui: &mut Ui, addon: &str, f: &Field, value: &Value, choose: Option<&str>) -> Option<Value> {
     let mut out = None;
     match (&f.kind, value) {
         (Kind::Bool, Value::Bool(b)) => {
@@ -77,7 +86,10 @@ fn widget(ui: &mut Ui, addon: &str, f: &Field, value: &Value) -> Option<Value> {
             ui.horizontal(|ui| {
                 ui.label(&f.label);
                 if ui.add(egui::TextEdit::singleline(&mut text).id_salt(("addon-field", addon, &f.name))).changed() {
-                    out = Some(Value::String(text));
+                    out = Some(Value::String(text.clone()));
+                }
+                if let Some(rel) = choose.and_then(|key| crate::file_picker::vault::choose_button(ui, key, &text, true)) {
+                    out = Some(Value::String(rel));
                 }
             });
         }
@@ -106,7 +118,12 @@ pub fn show(ui: &mut Ui, addon: &str, section: &Section, addons: &mut Map<String
     theme::hint(ui, &section.description);
     for f in &section.fields {
         let value = current(addons, addon, f);
-        let made = anchor(ui, &anchor_id(addon, &f.name), |ui| widget(ui, addon, f, &value));
+        let made = if let Kind::Rows(spec) = &f.kind {
+            let (base, mut rows) = (anchor_id(addon, &f.name), value.as_array().cloned().unwrap_or_default());
+            anchor(ui, &base, |ui| rows_ui::show(ui, &format!("addon-{addon}-{}", f.name), &base, &f.label, &f.description, spec, &mut rows)).then_some(Value::Array(rows))
+        } else {
+            anchor(ui, &anchor_id(addon, &f.name), |ui| widget(ui, addon, f, &value, None))
+        };
         if let Some(v) = made {
             changed |= store(addons, addon, f, v);
         }
@@ -115,19 +132,22 @@ pub fn show(ui: &mut Ui, addon: &str, section: &Section, addons: &mut Map<String
     changed
 }
 
-/// The page's part for the add-on settings: a heading and the fields of each add-on that has a section, and the reason for
-/// each one whose settings are not available. Whether a setting changed.
-pub fn page(ui: &mut Ui, app: &AddonsApp, addons: &mut Map<String, Value>) -> bool {
+/// The part of the page of add-on `id` for its settings: a heading and its fields, or the reason when its settings are not available. Whether a setting
+/// changed. Nothing is drawn for an add-on with no settings (the page says so, EXT-232).
+pub fn of(ui: &mut Ui, app: &AddonsApp, addons: &mut Map<String, Value>, id: &str) -> bool {
     let mut changed = false;
-    for shipped in app.installed() {
-        let name = name_of(&shipped.id);
-        if let Some(section) = app.settings.section(&shipped.id) {
-            theme::section(ui, format!("Settings of {name}"));
-            changed |= show(ui, &shipped.id, section, addons);
-        } else if let Some(why) = app.settings.refusal(&shipped.id) {
-            theme::section(ui, format!("Settings of {name}"));
-            theme::problem(ui, format!("The settings of {name} are not available: {why}. What is written for it in the settings file is kept as it is."));
-        }
+    if let Some(section) = app.settings.section(id) {
+        theme::section(ui, "Settings");
+        changed |= show(ui, id, section, addons);
+    } else if let Some(why) = app.settings.refusal(id) {
+        let name = name_of(id);
+        theme::section(ui, "Settings");
+        theme::problem(ui, format!("The settings of {name} are not available: {why}. What is written for it in the settings file is kept as it is."));
     }
     changed
+}
+
+/// Whether add-on `id` has settings, or a refused schema, to draw.
+pub fn has_any(app: &AddonsApp, id: &str) -> bool {
+    app.settings.section(id).is_some() || app.settings.refusal(id).is_some()
 }

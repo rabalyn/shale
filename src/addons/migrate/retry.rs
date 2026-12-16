@@ -23,6 +23,21 @@ pub struct Retry {
     pub copy: bool,
 }
 
+impl Retry {
+    /// The entry as one line, without its end.
+    pub(super) fn line(&self) -> String {
+        let rel = crate::vault::rel_to_string;
+        format!("{}\t{}\t{}\t{}", rel(&self.note), rel(&self.files_dir), rel(&self.from), if self.copy { "copy" } else { "move" })
+    }
+
+    /// The entry a line holds; none when a field is missing.
+    pub(super) fn parse(line: &str) -> Option<Retry> {
+        let mut p = line.split('\t');
+        let (note, files_dir, from, copy) = (p.next()?, p.next()?, p.next()?, p.next()?);
+        Some(Retry { note: PathBuf::from(note), files_dir: PathBuf::from(files_dir), from: PathBuf::from(from), copy: copy == "copy" })
+    }
+}
+
 fn path(root: &Path) -> PathBuf {
     crate::device_local::local_dir(root).join(FILE)
 }
@@ -30,13 +45,7 @@ fn path(root: &Path) -> PathBuf {
 /// The files the last run left, in the order they were written.
 pub fn read(root: &Path) -> Vec<Retry> {
     let Ok(text) = crate::fsutil::read_to_string(path(root)) else { return vec![] };
-    text.lines()
-        .filter_map(|l| {
-            let mut p = l.split('\t');
-            let (note, files_dir, from, copy) = (p.next()?, p.next()?, p.next()?, p.next()?);
-            Some(Retry { note: PathBuf::from(note), files_dir: PathBuf::from(files_dir), from: PathBuf::from(from), copy: copy == "copy" })
-        })
-        .collect()
+    text.lines().filter_map(Retry::parse).collect()
 }
 
 /// Keep `left` for the next run; an empty list takes the file away.
@@ -48,7 +57,7 @@ pub fn write(root: &Path, left: &[Retry]) -> io::Result<()> {
             _ => Ok(()),
         };
     }
-    let text: String = left.iter().map(|r| format!("{}\t{}\t{}\t{}\n", crate::vault::rel_to_string(&r.note), crate::vault::rel_to_string(&r.files_dir), crate::vault::rel_to_string(&r.from), if r.copy { "copy" } else { "move" })).collect();
+    let text: String = left.iter().map(|r| r.line() + "\n").collect();
     if let Some(dir) = file.parent() {
         crate::device_local::write_path(root, dir)?;
         fs::create_dir_all(dir)?;

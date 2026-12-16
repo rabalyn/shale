@@ -1,10 +1,14 @@
 //! The data model (EXT-009 to EXT-011, EXT-025). All ids are opaque strings owned by the extension. Unknown fields
 //! are ignored (no `deny_unknown_fields`), every optional field has a default, and every enum has an `Other` arm.
 
+use super::engine::EngineDecl;
 use super::flow::FlowStep;
 use super::hello::ProtocolRange;
+use super::importers::ImporterDecl;
 use super::layout::NoteLayout;
 use super::schema::{AccountSchema, CredentialDecl};
+use super::sink::SinkDecl;
+use super::templates::TemplateDecl;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -75,6 +79,15 @@ pub struct Action {
     /// The result carries an undo token.
     #[serde(default)]
     pub undoable: bool,
+    /// The action belongs to the account, not to an item: the form of an account draws a button with the `label` that sends it with the
+    /// account's values (EXT-104, #1101). The answer's `summary` (or its `lines`) is shown under the button; an answer with `records`
+    /// (`{"list": id, "items": [record]}`) puts one of its records that the list lacks into the list `id`, for the person to edit.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub account: bool,
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
 }
 
 /// The items an action fits: a family and flags the item must have. Empty means all.
@@ -122,6 +135,34 @@ pub struct Manifest {
     /// The fields of an account besides the host's own (feature `account-schema`, EXT-104).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub account_schema: Option<AccountSchema>,
+    /// The sinks the add-on offers (feature `sinks`, EXT-132, TOML `[[sinks]]`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sinks: Vec<SinkDecl>,
+    /// The importers of the add-on (feature `importers`, EXT-144, TOML `[[importers]]`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub importers: Vec<ImporterDecl>,
+    /// The engines of the add-on (feature `engines`, EXT-220, TOML `[[engines]]`); an older host ignores the table.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub engines: Vec<EngineDecl>,
+    /// The note templates of the add-on (EXT-127, TOML `[[templates]]`); an older host ignores the table.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub templates: Vec<TemplateDecl>,
+    /// The catalogue of template sets the add-on ships as package data (EXT-272, TOML `[catalogue]`); an older host ignores the table.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub catalogue: Option<super::catalogue::CatalogueDecl>,
+    /// The links the add-on asks the host to draw in its places (EXT-238, TOML `[[links]]`), as the raw entries: they are checked one by one by
+    /// [`Manifest::read_links`] and never refuse the manifest (EXT-240); an older host ignores the table.
+    #[serde(default, skip_serializing_if = "Vec::is_empty", deserialize_with = "super::links::link_entries")]
+    pub links: Vec<Value>,
+    /// The add-on ships switched on: the host switches it on once, the first time it sees it installed (EXT-144).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub default_enabled: bool,
+    /// The name the host shows for the add-on ("DokuWiki"); none: the id as written.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// The note types of the add-on, as data only (EXT-157, TOML `[[note_types]]`): the host checks every entry and skips the bad ones (EXT-158).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub note_types: Vec<super::note_types::NoteTypeDecl>,
 }
 
 impl Manifest {
@@ -129,6 +170,26 @@ impl Manifest {
     /// the main family, the one a request that names no family means.
     pub fn layouts(&self) -> Vec<&NoteLayout> {
         self.note_layout.iter().chain(&self.note_layouts).collect()
+    }
+
+    /// The ids of the sections of the add-on's page (EXT-232), in the order of the page: `status` always, `settings` with a settings schema or a family,
+    /// `accounts` with an account schema or a credential, then `importer.<id>` and `sink.<id>` for each declaration. A link may name one of them (EXT-238).
+    pub fn section_ids(&self) -> Vec<String> {
+        let mut out = vec!["status".to_string()];
+        if self.settings_schema.is_some() || !self.layouts().is_empty() {
+            out.push("settings".to_string());
+        }
+        if self.account_schema.is_some() || self.credential.is_some() {
+            out.push("accounts".to_string());
+        }
+        out.extend(self.importers.iter().map(|i| format!("importer.{}", i.id)));
+        out.extend(self.sinks.iter().map(|s| format!("sink.{}", s.id)));
+        out
+    }
+
+    /// The links of the manifest checked one by one (EXT-238 to EXT-240): the entries that passed and the ones that were refused with their reason.
+    pub fn read_links(&self) -> super::Links {
+        super::links::read_links(&self.links, Some(&self.section_ids()))
     }
 }
 
@@ -175,6 +236,12 @@ pub struct Collection {
     /// The sync token, held by the extension and echoed to the host.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sync_token: Option<String>,
+    /// Feature `collection-discovery` (EXT-192): the colour the source gives the collection, `#RRGGBB`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+    /// Feature `collection-discovery` (EXT-192): the collection's address on its server.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -220,6 +287,10 @@ pub struct Envelope {
     pub reply_to: Option<String>,
     #[serde(default)]
     pub tags: Vec<String>,
+    /// Feature `item-versions` (EXT-192): an opaque version of the item (a CalDAV ETag, a revision), which only the extension
+    /// reads and which the host sends back as `expected_version` of a write.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
 }
 
 /// The body of an item, fetched with `fetch` when it is opened.
@@ -344,6 +415,7 @@ pub(crate) mod fixtures {
                 thread_key: Some("t1".into()),
                 reply_to: None,
                 tags: vec!["work".into()],
+                version: None,
             },
             body: Some(BodyRef { id: "b1".into(), mime: Some("text/plain".into()), size: Some(3) }),
             attachments: vec![blob()],
@@ -359,7 +431,15 @@ pub(crate) mod fixtures {
             families: vec![Family::Rfc5322, Family::Icalendar],
             capabilities: Capabilities { network: true, oauth: true, notify: true, ..Capabilities::default() },
             settings_schema: Some(json!({"type": "object"})),
-            actions: vec![Action { id: "delete".into(), label: "Delete".into(), applies_to: AppliesTo { family: Some(Family::Rfc5322), flags: vec!["unread".into()] }, params_schema: None, destructive: true, undoable: true }],
+            actions: vec![Action {
+                id: "delete".into(),
+                label: "Delete".into(),
+                applies_to: AppliesTo { family: Some(Family::Rfc5322), flags: vec!["unread".into()] },
+                params_schema: None,
+                destructive: true,
+                undoable: true,
+                account: false,
+            }],
             targets: vec!["x86_64-unknown-linux-gnu".into()],
             link_assist: Some("mail".into()),
             search_prefix: Some("e".into()),
@@ -367,6 +447,15 @@ pub(crate) mod fixtures {
             note_layout: None,
             note_layouts: vec![],
             account_schema: None,
+            sinks: vec![],
+            importers: vec![],
+            engines: vec![],
+            templates: vec![],
+            catalogue: None,
+            links: vec![],
+            default_enabled: false,
+            name: None,
+            note_types: vec![],
         }
     }
 }
@@ -380,6 +469,17 @@ mod tests {
     fn round_trip<T: Serialize + serde::de::DeserializeOwned + PartialEq + std::fmt::Debug>(v: &T) {
         let text = serde_json::to_string(v).unwrap();
         assert_eq!(&serde_json::from_str::<T>(&text).unwrap(), v, "{text}");
+    }
+
+    // spec: EXT-104
+    #[test]
+    fn ext_104_an_action_of_the_account_form_is_marked_and_a_manifest_without_the_mark_is_unchanged() {
+        let plain: Action = serde_json::from_value(json!({"id": "a", "label": "A"})).unwrap();
+        assert!(!plain.account);
+        assert!(serde_json::to_value(&plain).unwrap().get("account").is_none(), "the wire of an action that is not the form's is unchanged");
+        let button: Action = serde_json::from_value(json!({"id": "check", "label": "Check the account", "account": true})).unwrap();
+        assert!(button.account);
+        round_trip(&button);
     }
 
     // spec: EXT-013
@@ -474,7 +574,36 @@ mod tests {
             counts: Counts { total: 3, unread: 1 },
             caps: CollectionCaps { read: true, write: true, create: false },
             sync_token: Some("tok".into()),
+            color: None,
+            url: None,
         });
+    }
+
+    // spec: EXT-192
+    #[test]
+    fn ext_192_an_item_may_carry_a_version_and_a_1_0_item_is_unchanged_on_the_wire() {
+        let mut i = fixtures::item("1");
+        assert!(serde_json::to_value(&i).unwrap()["envelope"].get("version").is_none(), "not sent when there is none");
+        i.envelope.version = Some("\"e1\"".into());
+        round_trip(&i);
+        assert_eq!(serde_json::to_value(&i).unwrap()["envelope"]["version"], json!("\"e1\""));
+        let old: Item = serde_json::from_value(json!({"id": "1", "collection": "c", "family": "icalendar", "envelope": {"title": "t"}})).unwrap();
+        assert_eq!(old.envelope.version, None);
+        let c = Collection {
+            id: "c".into(),
+            account: "a".into(),
+            kind: CollectionKind::Calendar,
+            name: "Work".into(),
+            parent: None,
+            counts: Counts::default(),
+            caps: CollectionCaps::default(),
+            sync_token: None,
+            color: Some("#336699".into()),
+            url: Some("https://dav.example/cal/".into()),
+        };
+        round_trip(&c);
+        let v = serde_json::to_value(Collection { color: None, url: None, ..c }).unwrap();
+        assert!(v.get("color").is_none() && v.get("url").is_none());
     }
 
     #[test]

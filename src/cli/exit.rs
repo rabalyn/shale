@@ -17,7 +17,7 @@ pub enum Exit {
     NoInstance,
     /// busy: a task or a lock is held
     Busy,
-    /// refused: only the app can do it, or `SHALE_UPDATES=off`
+    /// refused: only the app can do it, `SHALE_UPDATES=off`, or notes with personal data nobody checked
     Refused,
     /// interrupted with Ctrl-C
     Interrupted,
@@ -37,7 +37,7 @@ impl Exit {
             Exit::SignIn => "needs a sign-in, or the keyring cannot be reached",
             Exit::NoInstance => "no running Shale (with --instance require), or a version mismatch",
             Exit::Busy => "busy: a task or a lock is held",
-            Exit::Refused => "refused: only the app can do it, or updates are off",
+            Exit::Refused => "refused: only the app can do it, updates are off, or the notes hold personal data nobody checked",
             Exit::Interrupted => "interrupted with Ctrl-C",
         }
     }

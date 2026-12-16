@@ -118,7 +118,12 @@ fn name_of(a: &Account) -> &str {
 /// The title of a note: its first `# ` line after the front matter, else its file name.
 fn title_of(rel: &Path, text: &str) -> String {
     let skipped = front_matter_lines(text);
-    let heading = text.split('\n').skip(skipped).find_map(|l| l.strip_prefix("# ")).map(|t| t.trim().to_string()).filter(|t| !t.is_empty());
+    // (a version of the person's is no title: a card shows parts only, OWN-021)
+    let lines: Vec<&str> = text.split('\n').collect();
+    // (the markers pair whatever lies between them, a heading inside a version too; a marker without a partner: nothing can be told to be public, the title is the file name)
+    let heading = crate::own::output::pairs(&lines)
+        .ok()
+        .and_then(|spans| lines.iter().enumerate().skip(skipped).filter(|(i, _)| !spans.iter().any(|s| s.0 <= *i && *i <= s.1)).find_map(|(_, l)| l.strip_prefix("# ")).map(|t| t.trim().to_string()).filter(|t| !t.is_empty()));
     heading.unwrap_or_else(|| rel.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default())
 }
 
@@ -201,6 +206,85 @@ impl<'a> Via<'a> {
     fn finish(self) -> HashMap<PathBuf, Contact> {
         self.used
     }
+}
+
+/// Where the notes of one family are: the folder of an account, checked on the resolved path, and the folders its scan leaves out.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Folder {
+    folder: PathBuf,
+    skip: Vec<PathBuf>,
+}
+
+/// The notes that the search of a layout-note add-on looks at (EXT-282): for every family of the add-on, the folders of every account.
+/// The search worker holds no settings, so the window makes this once per frame and hands it to the add-on's search source.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct NoteScope {
+    families: Vec<(NoteLayout, Vec<Folder>)>,
+}
+
+impl crate::search_sources::NoteFilter for NoteScope {
+    fn is_empty(&self) -> bool {
+        NoteScope::is_empty(self)
+    }
+
+    fn admits(&self, rel: &Path, text: &str) -> bool {
+        NoteScope::admits(self, rel, text)
+    }
+}
+
+impl NoteScope {
+    /// Whether the note `rel` with this `text` is a note of the add-on: below a folder of a family (not in `data/`, not in the folder of
+    /// another family, no conflict copy) and with all the identity keys of that family in its front matter (as EXT-119 lists it).
+    pub fn admits(&self, rel: &Path, text: &str) -> bool {
+        if is_conflict_copy(rel) {
+            return false;
+        }
+        let mut values = None;
+        self.families.iter().any(|(layout, folders)| {
+            let place_holds = |f: &Folder| {
+                let Ok(inner) = rel.strip_prefix(&f.folder) else { return false };
+                let in_data = inner.components().count() > 1 && inner.components().next().is_some_and(|c| c.as_os_str() == DATA_DIR);
+                !in_data && !f.skip.iter().any(|s| rel.starts_with(s))
+            };
+            folders.iter().any(place_holds) && identity_of(layout, values.get_or_insert_with(|| front_matter_values(text))).is_some()
+        })
+    }
+
+    /// Whether no folder is known (the add-on has no account, or every folder was refused): nothing is searched then.
+    pub fn is_empty(&self) -> bool {
+        self.families.iter().all(|(_, folders)| folders.is_empty())
+    }
+}
+
+/// What [`search_scope`] is made from, as text without a read of the disk: the same while the vault, the addons folder and the folders as the
+/// settings name them are (EXT-282), so the window makes the scope again only when this changes.
+pub fn search_key(root: &Path, scope: &Scope) -> String {
+    let typed: Vec<_> = scope
+        .families
+        .names()
+        .into_iter()
+        .filter_map(|name| scope.families.get(Some(name)).ok())
+        .map(|layout| {
+            let t = typed_of(scope, layout);
+            (t.addons_folder, t.accounts)
+        })
+        .collect();
+    format!("{:?}", (root, typed))
+}
+
+/// The scope of the search of the add-on `scope` describes (EXT-282): every family it declares, in the resolved folders of every account.
+pub fn search_scope(root: &Path, scope: &Scope) -> NoteScope {
+    let families = scope
+        .families
+        .names()
+        .into_iter()
+        .filter_map(|name| scope.families.get(Some(name)).ok())
+        .map(|layout| {
+            let folders = places(root, scope, &typed_of(scope, layout)).into_iter().map(|p| Folder { folder: p.folder, skip: p.skip }).collect();
+            (layout.clone(), folders)
+        })
+        .collect();
+    NoteScope { families }
 }
 
 /// The rows of the family `layout`, newest first (EXT-119). Read from the vault's index only; the cache holds them while the index and what
@@ -334,6 +418,15 @@ mod tests {
         PathBuf::from(rel)
     }
 
+    // spec: OWN-021
+    #[test]
+    fn own_021_a_card_shows_no_block_text() {
+        let text = "---\nzammad-id: 1\n---\n\n<!-- shale: mine -->\nSECRET above\n<!-- /shale: mine -->\n\n# The ticket\n\ntext\n";
+        assert_eq!(title_of(Path::new("T.md"), text), "The ticket");
+        let only_block = "---\nzammad-id: 1\n---\n<!-- shale: mine -->\n# SECRET\n<!-- /shale: mine -->\n";
+        assert_eq!(title_of(Path::new("T.md"), only_block), "T", "the heading of a block is no title");
+    }
+
     // spec: EXT-119
     #[test]
     fn ext_119_the_view_of_a_layout_add_on_lists_the_notes_of_the_family_folders_of_every_account_after_a_sync() {
@@ -375,6 +468,31 @@ mod tests {
         assert_eq!(before.len(), 2, "{before:?}");
         let v = Vault::open(&d).unwrap();
         assert_eq!(list_of(&mut Cache::default(), &v, &folders, &accounts), before);
+    }
+
+    // spec: EXT-282
+    #[test]
+    fn ext_282_the_scope_of_the_search_admits_the_notes_of_the_family_folders_of_every_account_only() {
+        let d = test_dir::TestDir::new("ext-281-scope");
+        let folders = AccountFolders::new("Zammad");
+        folders.set(HashMap::from([("Home".to_string(), "Zammad-Home".to_string())]));
+        let fam = families();
+        let accounts = [account("Work", "Support", ""), account("Home", "Private", "Zammad-Home")];
+        let scope = search_scope(&d, &Scope { addon: "zammad", families: &fam, folders: &folders, accounts: &accounts, addons_folder: "addons" });
+        assert!(!scope.is_empty());
+        let ticket = "---\nzammad-account: Work\nzammad-id: 7\n---\n# T\n";
+        let at = |rel: &str, text: &str| scope.admits(&Path::new("addons").join(rel), text);
+        assert!(at("Zammad/2026/10/a.md", ticket), "an account's folder");
+        assert!(at("Zammad-Home/2026/10/b.md", ticket), "the folder of the other account");
+        assert!(!at("Zammad/2026/10/c.md", "# no front matter\n"), "no identity keys");
+        assert!(!at("Zammad/data/d.md", ticket), "data/ is no note of the family");
+        assert!(!at("Elsewhere/e.md", ticket), "outside the family folders");
+        assert!(!scope.admits(Path::new("Zammad/f.md"), ticket), "not below the addons folder");
+        let none = search_scope(&d, &Scope { accounts: &[], addon: "zammad", families: &fam, folders: &folders, addons_folder: "addons" });
+        assert!(none.is_empty() && !none.admits(&Path::new("addons").join("Zammad/a.md"), ticket), "an add-on without an account searches no note");
+        let key = |accounts: &[Account]| search_key(&d, &Scope { accounts, addon: "zammad", families: &fam, folders: &folders, addons_folder: "addons" });
+        assert_eq!(key(&accounts), key(&accounts));
+        assert_ne!(key(&accounts), key(&accounts[..1]), "another account is another key");
     }
 
     // spec: EXT-119

@@ -21,6 +21,7 @@ use crate::registry::{Error, Key, Registry};
 use serde_json::{Map, Value};
 use std::sync::{Arc, Mutex};
 
+pub mod rows;
 pub mod schema;
 
 /// The name of add-on `id` as the page shows it: the id with a capital letter and spaces (`git-sync` is "Git sync").
@@ -28,6 +29,11 @@ pub fn name_of(id: &str) -> String {
     let spaced = id.replace(['-', '_'], " ");
     let mut chars = spaced.chars();
     chars.next().map(|c| c.to_uppercase().chain(chars).collect()).unwrap_or_default()
+}
+
+/// The name the pages show for add-on `id`: the `name` of its manifest, else the id as written (the importers' list and Settings → Add-ons).
+pub fn addon_name(manifest_name: Option<&str>, id: &str) -> String {
+    manifest_name.map(str::trim).filter(|n| !n.is_empty()).unwrap_or(id).to_string()
 }
 
 /// What a field holds.
@@ -42,10 +48,12 @@ pub enum Kind {
     Text,
     /// one of these words
     Choice(Vec<String>),
+    /// a list of rows of flat fields (EXT-152)
+    Rows(rows::Rows),
 }
 
 /// One setting of a section.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Field {
     /// 1 to 48 characters of `a-z`, `0-9`, `-` and `_`, starting with a letter or digit
     pub name: String,
@@ -66,6 +74,7 @@ impl Field {
             (Kind::Bool, Value::Bool(_)) | (Kind::Text, Value::String(_)) => v.clone(),
             (Kind::Int { min, max }, Value::Number(n)) => n.as_i64().map(|i| Value::from(i.clamp(*min, *max))).unwrap_or_else(|| self.default.clone()),
             (Kind::Choice(words), Value::String(s)) if words.contains(s) => v.clone(),
+            (Kind::Rows(rows), Value::Array(_)) => rows.fix(v, &self.default),
             _ => self.default.clone(),
         }
     }
@@ -106,6 +115,7 @@ impl Section {
                 (Kind::Bool, Value::Bool(_)) | (Kind::Text, Value::String(_)) => true,
                 (Kind::Int { .. }, Value::Number(n)) => n.as_i64().is_some(),
                 (Kind::Choice(words), Value::String(s)) => words.contains(s),
+                (Kind::Rows(rows), list @ Value::Array(_)) => rows.fits(list),
                 _ => false,
             };
             if !fits || f.fix(Some(&f.default)) != f.default {

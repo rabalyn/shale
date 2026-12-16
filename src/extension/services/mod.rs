@@ -28,6 +28,7 @@ pub mod adapter;
 pub mod banner;
 pub mod folders;
 pub mod index;
+pub mod ledger;
 pub mod net;
 pub mod notify;
 pub mod panels;
@@ -38,6 +39,8 @@ pub mod state;
 pub mod tasks;
 pub mod usage;
 pub mod vault;
+pub mod whole;
+pub mod whole_write;
 pub mod writer;
 
 #[cfg(test)]

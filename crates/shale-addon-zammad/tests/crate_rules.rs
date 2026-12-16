@@ -31,8 +31,11 @@ fn ext_106_the_crate_depends_on_the_protocol_crate_and_external_crates_only() {
     assert!(doc.get("target").is_none(), "no target-specific dependency has been looked at: add the check when there is one");
     assert!(deps.contains(&"shale-source-protocol".to_string()));
     let shale: Vec<&String> = deps.iter().filter(|d| d.as_str() == "shale" || d.starts_with("shale-")).collect();
-    assert_eq!(shale, ["shale-source-protocol"], "an add-on depends on no Shale crate but the protocol: {deps:?}");
-    assert!(!deps.iter().any(|d| d.starts_with("shale-addon-")), "{deps:?}");
+    // the protocol crate and the pure domain helper crates of EXT-253 (BUILD-056), no other Shale crate
+    // and the add-on SDK (EXT-250)
+    let allowed = ["shale-source-protocol", "shale-addon-sdk", "shale-fsio", "shale-tzrule", "shale-ical", "shale-dav", "shale-people"];
+    assert!(shale.iter().all(|d| allowed.contains(&d.as_str())), "an add-on depends on no Shale crate but the protocol and the helper crates: {deps:?}");
+    assert!(!deps.iter().any(|d| d.starts_with("shale-addon-") && d != "shale-addon-sdk"), "{deps:?}");
     // the binary is the helper of BUILD-054
     let bins: Vec<&str> = doc["bin"].as_array().unwrap().iter().filter_map(|b| b["name"].as_str()).collect();
     assert_eq!(bins, ["shale-source-zammad"]);
@@ -163,6 +166,8 @@ fn ext_106_the_manifest_is_valid_asks_for_no_network_and_declares_the_credential
     assert_eq!(field("user_id_field").kind, FieldKind::Text, "the attribute of the Zammad user that holds the organisation's user ID (ZAM-063)");
     // the actions the form uses
     assert_eq!(m.actions.iter().map(|a| a.id.as_str()).collect::<Vec<_>>(), ["check", "examples", "preview"]);
+    // the buttons of the form (#1101): the check and the examples are the account's, the preview is the button of a row
+    assert_eq!(m.actions.iter().filter(|a| a.account).map(|a| (a.id.as_str(), a.label.as_str())).collect::<Vec<_>>(), [("check", "Check the account"), ("examples", "Add an example")]);
     // what the helper is built with is the file
     assert_eq!(shale_addon_zammad::MANIFEST, fs::read_to_string(root().join("manifest.toml")).unwrap());
     assert_eq!(m.version, env!("CARGO_PKG_VERSION"), "the manifest and the crate are of one version");
@@ -201,7 +206,7 @@ fn zam_126_the_manifest_names_the_key_of_the_ticket_address_and_it_is_owned() {
 #[test]
 fn ext_106_the_hello_of_the_helper_lists_the_features_of_1_1_and_the_manifests_id_and_version() {
     let h = shale_addon_zammad::server::hello();
-    assert_eq!(h.features, feature::V1_1.map(String::from));
+    assert_eq!(h.features, feature::V1_1.iter().chain([&feature::SYNC_PENDING]).map(|f| f.to_string()).collect::<Vec<_>>(), "the features of 1.1 and `sync-pending` (EXT-289)");
     let e = h.extension.unwrap();
     assert_eq!((e.id.as_str(), e.version.as_str()), (manifest().id.as_str(), manifest().version.as_str()));
     // EXT-004: the hash of the manifest text, which the host compares with the manifest it read
@@ -237,4 +242,14 @@ fn zam_067_the_crate_names_no_key_of_the_matching_and_no_family_but_its_own() {
     for (name, text) in sources() {
         assert!(!text.contains("vault/read") && !text.contains("VAULT_READ"), "{name}");
     }
+}
+
+// spec: EXT-157
+#[test]
+fn ext_157_the_manifest_declares_the_note_types_of_the_notes_it_writes_and_every_one_is_usable() {
+    let m = manifest();
+    let (good, problems) = shale_source_protocol::usable_note_types("zammad", &m.note_types, &["email", "person"]);
+    assert!(problems.is_empty(), "{problems:?}");
+    let values: Vec<&str> = good.iter().map(|t| t.value.as_str()).collect();
+    assert_eq!(values, ["zammad-ticket", "zammad-contact"], "the `type:` of a ticket note and of a contact note");
 }

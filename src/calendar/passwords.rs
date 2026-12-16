@@ -9,7 +9,7 @@ impl PasswordAccount for CalendarSource {
     fn login(&mut self) -> Option<(&str, &str, &mut Secret)> {
         match &mut self.kind {
             SourceKind::Caldav { url, username, password } => Some((url, username, password)),
-            SourceKind::Local { .. } => None,
+            SourceKind::Local { .. } | SourceKind::Addon { .. } => None,
         }
     }
 }

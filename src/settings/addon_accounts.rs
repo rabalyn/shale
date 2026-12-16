@@ -9,6 +9,8 @@ use crate::extension::accounts::form::{secret_fields, Form, RowState};
 use crate::extension::accounts::model::{default_of, MAX_SYNC_HOURS};
 use crate::extension::app::page::name_of;
 use crate::extension::app::AddonAccounts;
+use crate::i18n::tr;
+use crate::logins::Login;
 use crate::theme;
 use eframe::egui::{self, RichText, Ui};
 use serde_json::{json, Value};
@@ -32,6 +34,12 @@ pub enum Action {
     SignIn(String, String),
     /// The button of a row of a list was pressed (EXT-104, ZAM-015): the id of the list field and the row.
     PressRow(String, usize),
+    /// The button of an account action was pressed (EXT-104, #1101): the id of the manifest action.
+    PressButton(String),
+    /// "New login" beside the login field of the account form (EXT-194): the form of a new login opens.
+    NewLogin,
+    /// "Edit" beside the login field: the form of this login opens.
+    EditLogin(String),
     Save,
     CancelForm,
 }
@@ -58,7 +66,7 @@ fn number(v: f64) -> Value {
 
 /// One field of a record or of the account with its widget; whether the person changed it. A `list` draws its table, a `secret`
 /// is not here (it is typed in the secrets part of the form).
-fn field(ui: &mut Ui, salt: &str, f: &SchemaField, value: &mut Value, row_ui: Option<&mut RowUi>) -> bool {
+fn field(ui: &mut Ui, salt: &str, f: &SchemaField, value: &mut Value, row_ui: Option<&mut RowUi>, registry: &[Login], actions: &mut Vec<Action>) -> bool {
     let mut changed = false;
     match &f.kind {
         FieldKind::Text => {
@@ -89,12 +97,39 @@ fn field(ui: &mut Ui, salt: &str, f: &SchemaField, value: &mut Value, row_ui: Op
             }
         }
         FieldKind::List => changed |= list(ui, salt, f, value, row_ui),
+        FieldKind::Login => changed |= login_picker(ui, salt, f, value, registry, actions),
         // (a secret is typed apart, a password and an unknown kind never pass the manifest's checks)
         _ => {}
     }
     if let Some(h) = &f.help {
         theme::hint(ui, h);
     }
+    changed
+}
+
+/// A field of the kind `login` (EXT-194): a choice among the logins of the registry, with a button for a new login and one to edit the chosen one. The
+/// value is the login's id; the account is made from the login's address and credentials, and the add-on never gets the password.
+fn login_picker(ui: &mut Ui, salt: &str, f: &SchemaField, value: &mut Value, registry: &[Login], actions: &mut Vec<Action>) -> bool {
+    let mut changed = false;
+    let chosen = value.as_str().unwrap_or_default().to_string();
+    let shown = crate::logins::find(registry, &chosen).map_or_else(|| tr("login-field-none"), |l| l.name.clone());
+    ui.horizontal(|ui| {
+        ui.label(&f.label);
+        egui::ComboBox::from_id_salt((salt, &f.id, "login")).selected_text(shown).show_ui(ui, |ui| {
+            for l in registry {
+                if ui.selectable_label(l.id == chosen, &l.name).clicked() && l.id != chosen {
+                    *value = Value::String(l.id.clone());
+                    changed = true;
+                }
+            }
+        });
+        if crate::clickable::pointer(ui.small_button(tr("login-field-new"))).clicked() {
+            actions.push(Action::NewLogin);
+        }
+        if crate::logins::find(registry, &chosen).is_some() && crate::clickable::pointer(ui.small_button(tr("login-field-edit"))).clicked() {
+            actions.push(Action::EditLogin(chosen.clone()));
+        }
+    });
     changed
 }
 
@@ -221,17 +256,20 @@ fn cell_widget(ui: &mut Ui, salt: &str, c: &SchemaField, value: &mut Value, widt
 }
 
 /// The form of an account: the host's fields, the secrets, the schema's fields, and Save and Cancel.
-fn form_ui(ui: &mut Ui, f: &mut Form, manifest: &shale_source_protocol::Manifest, actions: &mut Vec<Action>) {
+fn form_ui(ui: &mut Ui, f: &mut Form, manifest: &shale_source_protocol::Manifest, registry: &[Login], actions: &mut Vec<Action>) {
     theme::section(ui, if f.editing { "Edit the account" } else { "New account" });
     let id = f.addon.clone();
     ui.horizontal(|ui| {
         ui.label("Name");
         ui.add(egui::TextEdit::singleline(&mut f.account.name).id_salt(("addon-account", &id, "name")));
     });
-    ui.horizontal(|ui| {
-        ui.label("Address");
-        ui.add(egui::TextEdit::singleline(&mut f.account.url).id_salt(("addon-account", &id, "url")).hint_text("https://…"));
-    });
+    // an account that names a login has the login's address (EXT-194)
+    if !manifest.account_schema.iter().flat_map(|s| &s.fields).any(|sf| sf.kind == FieldKind::Login) {
+        ui.horizontal(|ui| {
+            ui.label("Address");
+            ui.add(egui::TextEdit::singleline(&mut f.account.url).id_salt(("addon-account", &id, "url")).hint_text("https://…"));
+        });
+    }
     ui.horizontal(|ui| {
         ui.label("Folder");
         ui.add(egui::TextEdit::singleline(&mut f.account.folder).id_salt(("addon-account", &id, "folder")).hint_text("empty: the add-on's own"));
@@ -260,7 +298,7 @@ fn form_ui(ui: &mut Ui, f: &mut Form, manifest: &shale_source_protocol::Manifest
             let states = (0..rows).map(|i| f.row_state(&sf.id, i, f.asked(action, &sf.id, i).as_ref())).collect();
             RowUi { action, blocked: (!f.editing).then_some("Save the account first: the token is kept for a saved account only."), states, pressed: None }
         });
-        if field(ui, &salt, sf, &mut value, row_ui.as_mut()) {
+        if field(ui, &salt, sf, &mut value, row_ui.as_mut(), registry, actions) {
             f.account.values.insert(sf.id.clone(), value);
         } else {
             f.account.values.entry(sf.id.clone()).or_insert(value);
@@ -270,6 +308,7 @@ fn form_ui(ui: &mut Ui, f: &mut Form, manifest: &shale_source_protocol::Manifest
         }
         ui.add_space(theme::ITEM_GAP);
     }
+    account_actions(ui, f, manifest, actions);
     if let Some(p) = &f.problem {
         theme::problem(ui, p);
     }
@@ -286,14 +325,55 @@ fn form_ui(ui: &mut Ui, f: &mut Form, manifest: &shale_source_protocol::Manifest
     });
 }
 
+/// The buttons of the manifest's account actions (EXT-104, #1101): each asks the add-on in the background (a spinner beside it) and what it said
+/// is written under the buttons. The add-on is asked with the token kept for a saved account, so a new account says to save first.
+fn account_actions(ui: &mut Ui, f: &Form, manifest: &shale_source_protocol::Manifest, actions: &mut Vec<Action>) {
+    let buttons: Vec<_> = manifest.actions.iter().filter(|a| a.account).collect();
+    if buttons.is_empty() {
+        return;
+    }
+    ui.horizontal(|ui| {
+        for a in &buttons {
+            let running = f.action_state(&a.id) == RowState::Running;
+            let button = ui.add_enabled(f.editing && !running, egui::Button::new(&a.label));
+            if !f.editing {
+                button.clone().on_disabled_hover_text("Save the account first: the token is kept for a saved account only.");
+            }
+            if crate::clickable::pointer(button).clicked() {
+                actions.push(Action::PressButton(a.id.clone()));
+            }
+            if running {
+                ui.spinner();
+            }
+        }
+    });
+    for a in &buttons {
+        let RowState::Said(said) = f.action_state(&a.id) else { continue };
+        match said {
+            Ok(text) => theme::hint(ui, format!("{}: {text}", a.label)),
+            Err(why) => theme::problem(ui, format!("{}: {why}", a.label)),
+        };
+    }
+}
+
+/// The anchor of the accounts of add-on `id` on its page.
+pub fn anchor_of(id: &str) -> String {
+    format!("addon-accounts.{id}")
+}
+
 /// Draws the accounts of every add-on in `views`, and the form when there is one; what the person did.
-pub fn show(ui: &mut Ui, views: &[AddonAccounts], mut form: Option<&mut Form>) -> Vec<Action> {
+pub fn show(ui: &mut Ui, views: &[AddonAccounts], mut form: Option<&mut Form>, registry: &[Login]) -> Vec<Action> {
     let mut actions = Vec::new();
     for v in views {
         let name = name_of(&v.id);
         theme::section(ui, format!("Accounts of {name}"));
-        // (one row of the registry, `addons.accounts`, for the accounts of every add-on: a search jumps to the first)
-        anchor(ui, "addons.accounts", |ui| {
+        // (the search finds the accounts of each add-on by a row of its own, `addon_page::extras`, which names this anchor)
+        anchor(ui, &anchor_of(&v.id), |ui| {
+            // a chat add-on keeps its accounts in the chat, not in the settings this section reads and writes: no list and no form for them (EXT-284)
+            if v.chat {
+                theme::hint(ui, format!("The accounts of {name} are managed in Settings → Chat."));
+                return;
+            }
             if v.rows.is_empty() {
                 theme::hint(ui, format!("No {name} account yet."));
             }
@@ -301,7 +381,8 @@ pub fn show(ui: &mut Ui, views: &[AddonAccounts], mut form: Option<&mut Form>) -
                 let a = &r.account;
                 ui.horizontal(|ui| {
                     ui.label(RichText::new(&a.name).strong());
-                    ui.label(RichText::new(&a.url).color(theme::palette().muted));
+                    // (an account that names a login shows the login's address, EXT-194)
+                    ui.label(RichText::new(crate::extension::accounts::logins::resolve(a, registry).url).color(theme::palette().muted));
                     if crate::clickable::pointer(ui.small_button("Edit")).clicked() {
                         actions.push(Action::Edit(v.id.clone(), a.id.clone()));
                     }
@@ -356,7 +437,7 @@ pub fn show(ui: &mut Ui, views: &[AddonAccounts], mut form: Option<&mut Form>) -
             }
         });
         if let Some(f) = form.as_deref_mut().filter(|f| f.addon == v.id) {
-            form_ui(ui, f, &v.manifest, &mut actions);
+            form_ui(ui, f, &v.manifest, registry, &mut actions);
         }
         ui.add_space(theme::ITEM_GAP);
     }

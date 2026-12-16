@@ -50,7 +50,7 @@ fn ext_060_a_token_is_added_as_token_token_for_the_accounts_own_server_only_and_
 /// An SMTP account on the pretend server: its own server `localhost` at the server's port.
 pub(crate) fn smtp_account(security: MailSecurity, port: u16, password: &'static str) -> StreamAccount {
     let factory: Factory = Arc::new(move |_, _| Ok(Arc::new(PasswordAuth { user: "ada".into(), password: password.into() }) as Arc<dyn AuthFactory>));
-    StreamAccount { grant: Grant::new().own("localhost", &[port]), login: Arc::new(SmtpLogin::with(security, factory, server_cert())) }
+    StreamAccount { grant: Grant::new().own("localhost", &[port]), login: Arc::new(SmtpLogin::with(security, factory, server_cert())), who: String::new() }
 }
 
 /// Sends `line` on `s` and reads until what came back holds `until`.
@@ -116,8 +116,8 @@ fn ext_060_an_smtp_stream_is_refused_for_a_stranger_a_wrong_password_and_a_kind_
     // the logins together: each kind goes to the one that offers it
     let both = Logins(vec![acct.login.clone()]);
     assert!(both.offers(Kind::Smtp) && !both.offers(Kind::Imap));
-    assert!(both.open(Kind::Imap, "localhost", port).err().unwrap().contains("no imap connection"));
-    let joined = StreamAccount { grant: acct.grant.clone(), login: Arc::new(both) };
+    assert!(both.open(Kind::Imap, "localhost", port, &[]).err().unwrap().contains("no imap connection"));
+    let joined = StreamAccount { grant: acct.grant.clone(), login: Arc::new(both), who: acct.who.clone() };
     assert!(stream::open(&joined, Kind::Smtp, "localhost", port).is_ok());
 }
 
@@ -126,7 +126,7 @@ fn ext_060_an_smtp_stream_is_refused_for_a_stranger_a_wrong_password_and_a_kind_
 fn ext_060_a_tls_stream_signs_in_nowhere_and_reaches_a_host_of_the_manifest() {
     let server = FakeSmtp::start(MailSecurity::ImplicitTls);
     let port = server.port;
-    let acct = StreamAccount { grant: Grant::new().extra("localhost", &[port]), login: Arc::new(TlsLogin::with(server_cert())) };
+    let acct = StreamAccount { grant: Grant::new().extra("localhost", &[port]), login: Arc::new(TlsLogin::with(server_cert())), who: String::new() };
     let mut s = stream::open(&acct, Kind::Tls, "localhost", port).unwrap();
     // the bytes are the server's own, from its greeting on: no sign-in came before
     let seen = say_and_read(&mut s, "", "\r\n");
@@ -140,7 +140,7 @@ fn ext_060_a_tls_stream_signs_in_nowhere_and_reaches_a_host_of_the_manifest() {
     assert!(stream::open(&acct, Kind::Tls, "evil.example", port).err().unwrap().contains("may not connect"));
     // a server that does not speak TLS fails the connect, not the first read
     let plain = FakeSmtp::start(MailSecurity::StartTls);
-    let acct = StreamAccount { grant: Grant::new().extra("localhost", &[plain.port]), login: Arc::new(TlsLogin::with(server_cert())) };
+    let acct = StreamAccount { grant: Grant::new().extra("localhost", &[plain.port]), login: Arc::new(TlsLogin::with(server_cert())), who: String::new() };
     assert!(stream::open(&acct, Kind::Tls, "localhost", plain.port).is_err());
 }
 
@@ -153,7 +153,7 @@ fn imap_account(server: &crate::mail::imap_fake_tests::FakeServer) -> (Arc<crate
     let factory: Factory = Arc::new(move |_, _| Ok(Arc::new(PasswordAuth { user: user.clone(), password: password.as_str().into() }) as Arc<dyn AuthFactory>));
     let login = Arc::new(crate::mail::host_connect::ImapLogin::with(MailSecurity::ImplicitTls, factory, server_cert()));
     let port = server.settings().port;
-    (login.clone(), StreamAccount { grant: Grant::new().own("localhost", &[port]), login })
+    (login.clone(), StreamAccount { grant: Grant::new().own("localhost", &[port]), login, who: String::new() })
 }
 
 // spec: EXT-085, EXT-042
@@ -241,7 +241,89 @@ fn ext_085_the_mail_sender_goes_on_over_a_stream_the_host_signed_in_and_sends() 
     let port = server.port;
     let factory: Factory = Arc::new(|_, _| Ok(Arc::new(PasswordAuth { user: "ada".into(), password: "WRONG".into() }) as Arc<dyn AuthFactory>));
     let login = Arc::new(crate::mail::host_connect::SmtpLogin::with(MailSecurity::ImplicitTls, factory, server_cert()));
-    let account = StreamAccount { grant: Grant::new().own("localhost", &[port]), login: login.clone() };
+    let account = StreamAccount { grant: Grant::new().own("localhost", &[port]), login: login.clone(), who: String::new() };
     assert!(stream::open(&account, Kind::Smtp, "localhost", port).is_err());
     assert!(matches!(login.take_failure(), Some(SmtpError::Auth(_))));
+}
+
+/// A login that opens nothing and keeps the addresses the host gave it.
+struct Recorder {
+    seen: std::sync::Mutex<Vec<Vec<std::net::IpAddr>>>,
+}
+
+impl StreamLogin for Recorder {
+    fn offers(&self, _: Kind) -> bool {
+        true
+    }
+
+    fn open(&self, _: Kind, _: &str, _: u16, addrs: &[std::net::IpAddr]) -> Result<Stream, String> {
+        self.seen.lock().unwrap().push(addrs.to_vec());
+        Err("recorded".into())
+    }
+}
+
+fn recorder() -> Arc<Recorder> {
+    Arc::new(Recorder { seen: std::sync::Mutex::new(Vec::new()) })
+}
+
+// spec: SEC-066, SEC-050
+#[test]
+fn sec_066_a_stream_to_a_stranger_goes_only_to_the_public_address_that_was_checked() {
+    let ip = |s: &str| s.parse::<std::net::IpAddr>().unwrap();
+    crate::netguard::ENFORCE.with(|e| e.set(true));
+    let login = recorder();
+    let stranger = StreamAccount { grant: Grant::new().extra("93.184.216.34", &[443]).extra("127.0.0.1", &[443]).extra("192.168.1.5", &[443]).extra("[::1]", &[443]), login: login.clone(), who: String::new() };
+    // a public address passes, and the login is given exactly that address
+    assert_eq!(stream::open(&stranger, Kind::Tls, "93.184.216.34", 443).err().as_deref(), Some("recorded"));
+    assert_eq!(*login.seen.lock().unwrap(), vec![vec![ip("93.184.216.34")]]);
+    // an address on this computer or its network is refused before the login sees anything
+    for internal in ["127.0.0.1", "192.168.1.5", "[::1]"] {
+        let e = stream::open(&stranger, Kind::Tls, internal, 443).err().unwrap();
+        assert!(e.contains("not on the internet"), "{internal}: {e}");
+    }
+    assert_eq!(login.seen.lock().unwrap().len(), 1, "nothing was opened for an internal address");
+    // the account's own server may be on this computer or its network (SEC-060), and is connected to at the address given
+    let own = StreamAccount { grant: Grant::new().own("127.0.0.1", &[1143]), login: login.clone(), who: String::new() };
+    assert_eq!(stream::open(&own, Kind::Imap, "127.0.0.1", 1143).err().as_deref(), Some("recorded"));
+    assert_eq!(login.seen.lock().unwrap().last().unwrap(), &vec![ip("127.0.0.1")]);
+    crate::netguard::ENFORCE.with(|e| e.set(false));
+}
+
+// spec: SEC-066
+#[test]
+fn sec_066_a_name_is_resolved_once_and_the_login_gets_every_address_of_it() {
+    let login = recorder();
+    let own = StreamAccount { grant: Grant::new().own("localhost", &[1143]), login: login.clone(), who: String::new() };
+    assert_eq!(stream::open(&own, Kind::Imap, "localhost", 1143).err().as_deref(), Some("recorded"));
+    let seen = login.seen.lock().unwrap();
+    assert_eq!(seen.len(), 1);
+    assert!(!seen[0].is_empty() && seen[0].iter().all(|a| a.is_loopback()), "{seen:?}");
+    drop(seen);
+    // a name that has no address is refused in words
+    let nowhere = StreamAccount { grant: Grant::new().own("no-such-host.invalid", &[1143]), login: login.clone(), who: String::new() };
+    let e = stream::open(&nowhere, Kind::Imap, "no-such-host.invalid", 1143).err().unwrap();
+    assert!(e.contains("could not be found"), "{e}");
+    assert_eq!(login.seen.lock().unwrap().len(), 1);
+}
+
+// spec: SEC-066
+#[test]
+fn sec_066_the_mail_client_connects_to_the_addresses_it_is_given_and_to_no_other() {
+    use crate::mail::imap_client::{tcp_connect, ConnectSettings, Limits};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    // the name says one thing and the pinned address another: the connection follows the address
+    let settings = ConnectSettings { host: "elsewhere.invalid".into(), port, security: MailSecurity::ImplicitTls, limits: Limits::default() };
+    let tcp = tcp_connect(&settings, &["127.0.0.1".parse().unwrap()]).unwrap();
+    assert_eq!(tcp.peer_addr().unwrap().ip().to_string(), "127.0.0.1");
+    assert!(crate::test_net::accept(&listener).is_ok());
+    // no address: no connection, and no lookup of the name
+    assert!(tcp_connect(&settings, &[]).is_err());
+}
+
+// spec: SEC-078
+#[test]
+fn sec_078_connecting_to_one_address_gives_up_after_10_s_for_the_host_and_its_own_mail_alike() {
+    assert_eq!(crate::connect::CONNECT_TIMEOUT, std::time::Duration::from_secs(10));
+    assert_eq!(crate::mail::imap_client::Limits::default().connect_timeout, crate::connect::CONNECT_TIMEOUT);
 }

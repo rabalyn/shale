@@ -25,6 +25,10 @@ pub(crate) struct Script {
     pub sync_results: Mutex<VecDeque<Value>>,
     /// `sync` is not answered until `tasks/cancel` comes.
     pub hold_sync: bool,
+    /// The `changes` notifications sent before each answer of `sync`, one list for each call; the last one repeats (EXT-011).
+    pub changes: Mutex<VecDeque<Vec<Value>>>,
+    /// The answer of `invoke` for an action (the others get `{"step": "done"}`).
+    pub invoke_answers: Mutex<std::collections::HashMap<String, Value>>,
     /// Every request the host sent, but the `hello` and the pings: its method and params.
     pub seen: Mutex<Vec<(String, Value)>>,
 }
@@ -35,7 +39,7 @@ impl Script {
     }
 
     pub(crate) fn with_sync(features: &[&'static str], results: Vec<Value>, hold: bool) -> Arc<Script> {
-        Arc::new(Script { features: features.to_vec(), sync_results: Mutex::new(results.into()), hold_sync: hold, seen: Mutex::default() })
+        Arc::new(Script { features: features.to_vec(), sync_results: Mutex::new(results.into()), hold_sync: hold, changes: Mutex::default(), invoke_answers: Mutex::default(), seen: Mutex::default() })
     }
 
     /// The params of the requests of `method` the add-on got, in order.
@@ -46,6 +50,11 @@ impl Script {
     /// Everything the add-on got, as one text (to look for a secret in it).
     pub(crate) fn everything(&self) -> String {
         self.seen.lock().unwrap().iter().map(|(m, p)| format!("{m} {p}")).collect::<Vec<_>>().join("\n")
+    }
+
+    fn next_changes(&self) -> Vec<Value> {
+        let mut q = self.changes.lock().unwrap();
+        if q.len() > 1 { q.pop_front() } else { q.front().cloned() }.unwrap_or_default()
     }
 
     fn next_sync(&self) -> Value {
@@ -86,7 +95,12 @@ pub(crate) fn source(id: &str, script: &Script, mut end: PipeEndpoint) {
                 held = Some(r.id);
                 continue;
             }
-            methods::SYNC => Message::ok(r.id, script.next_sync()),
+            methods::SYNC => {
+                for c in script.next_changes() {
+                    let _ = end.send(&Message::notification(methods::CHANGES, c));
+                }
+                Message::ok(r.id, script.next_sync())
+            }
             methods::TASKS_CANCEL => {
                 let _ = end.send(&Message::ok(r.id, json!({})));
                 match held.take() {
@@ -114,7 +128,7 @@ pub(crate) fn source(id: &str, script: &Script, mut end: PipeEndpoint) {
                         },
                     )
                 }
-                None => Message::ok(r.id, json!({"step": "done"})),
+                None => Message::ok(r.id, r.params.get("action").and_then(Value::as_str).and_then(|a| script.invoke_answers.lock().unwrap().get(a).cloned()).unwrap_or_else(|| json!({"step": "done"}))),
             },
             other => Message::err(r.id, RpcError::new(METHOD_NOT_FOUND, format!("no method {other}"))),
         };

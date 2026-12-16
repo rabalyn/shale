@@ -1,8 +1,9 @@
 name: shale-xwiki-env
 
-# A stock XWiki Standard (no extension installed beyond what the image ships) on PostgreSQL: the server the XWiki
-# export of Shale (XWIKI-001...) is tested against. The version is the one of the office's XWiki, 18.4.8 (DEV-100); `up` writes
-# `.work/xwiki.cfg` (the image's own xwiki.cfg plus the password of `superadmin`) before it starts the containers.
+# XWiki Standard with its default flavor on PostgreSQL: the server the XWiki export of Shale (XWIKI-001...) is tested against. The version
+# is the one of the office's XWiki, 18.4.8 (DEV-100), and the flavor is the office's too (#1172: the same macros, office-macros.txt). `up`
+# writes `.work/xwiki.cfg` (the image's own xwiki.cfg plus the password of `superadmin`) and `.work/xwiki.properties` (the image's own plus
+# the two lines that install the flavor without the Distribution Wizard) before it starts the containers.
 services:
   db:
     image: docker.io/library/postgres:17.12-alpine
@@ -26,12 +27,14 @@ services:
       DB_PASSWORD: shale-xwiki-env-db-1
       DB_HOST: db
       DB_DATABASE: xwiki
-      # a heap that leaves the machine room for the other stacks (the stack takes about 2 GB in all)
-      JAVA_OPTS: "-Xmx1024m"
+      # a heap that leaves the machine room for the other stacks (about 2 GB in all; the install of the flavor wants a little more than 1 GB)
+      JAVA_OPTS: "-Xmx1536m"
     volumes:
       - xwikidata:/usr/local/xwiki
       # the image copies a xwiki.cfg found in its data folder over the stock one at every start
       - ./.work/xwiki.cfg:/usr/local/xwiki/data/xwiki.cfg:Z
+      # and the same for xwiki.properties (the flavor to install, see xwiki-env.sh)
+      - ./.work/xwiki.properties:/usr/local/xwiki/data/xwiki.properties:Z
 
 volumes:
   xwikidb:

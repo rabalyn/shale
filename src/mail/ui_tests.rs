@@ -127,6 +127,9 @@ impl W {
         let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.to_path_buf()), view: None, keys: None }, false);
         // these tests drive the Linux/Windows defaults (Ctrl+H, the Alt keys of the buttons); macOS has other ones (KEY-019, MAIL-229)
         app.keymap = crate::keys::Keymap::from_overrides_for(&app.cfg.keybindings, false);
+        // (the two actions that move the keyboard one place have no default key since KEY-075: the tests of the pane moves bind Ctrl+H / Ctrl+L, as a person can)
+        app.keymap.set(crate::keys::Action::FocusSidebar, crate::keys::Binding::parse("Ctrl+H").unwrap()).unwrap();
+        app.keymap.set(crate::keys::Action::FocusEditor, crate::keys::Binding::parse("Ctrl+L").unwrap()).unwrap();
         app.cfg.mail_sync_minutes = 0;
         // the watched folders have their own tests; here they would add connections that other tests count
         app.mail.watch.enabled = false;
@@ -1586,7 +1589,7 @@ fn an_oauth2_account_signs_in_through_the_dialog_syncs_renews_its_token_and_asks
     use crate::http_test_client::{http_get, try_http_get};
     use crate::mail::oauth_fake_tests::FakeOAuth;
     use std::sync::atomic::{AtomicBool, Ordering};
-    if std::process::Command::new("curl").arg("--version").output().is_err() {
+    if !crate::test_net::curl_usable() {
         return;
     }
     let provider = FakeOAuth::start();
@@ -3411,6 +3414,35 @@ fn ctrl_h_and_ctrl_l_move_the_keyboard_across_the_panes_and_the_marker_follows()
     assert!(marked(&w, "list"));
 }
 
+// spec: KEY-079
+#[test]
+fn key_079_h_and_l_move_between_folders_list_and_mail() {
+    let mut w = inbox_with_a_long_mail("hl");
+    assert_eq!(w.app.mail.pane, Pane::List);
+    // l: into the pane to the right, and at the open mail it stays
+    w.press(Key::L, Modifiers::NONE);
+    assert_eq!(w.app.mail.pane, Pane::Message);
+    w.press(Key::L, Modifiers::NONE);
+    assert_eq!(w.app.mail.pane, Pane::Message, "nothing to the right of the message");
+    // h: out of the pane, to the list, to the folders; at the folders it stays (it does not leave for the sidebar)
+    w.press(Key::H, Modifiers::NONE);
+    assert_eq!(w.app.mail.pane, Pane::List);
+    w.press(Key::H, Modifiers::NONE);
+    assert_eq!(w.app.mail.pane, Pane::Folders);
+    w.press(Key::H, Modifiers::NONE);
+    assert_eq!(w.app.mail.pane, Pane::Folders);
+    assert!(w.app.tree.sel.is_none(), "h does not go on into the file list");
+    // Shift+J / Shift+K: the next / previous folder (Ctrl+J / Ctrl+K stay as the keys of a field that has the keyboard)
+    let inbox = w.folder_id("INBOX");
+    w.press(Key::J, Modifiers::SHIFT);
+    assert_ne!(w.app.mail.folder, Some(inbox), "Shift+J: next folder");
+    w.press(Key::K, Modifiers::SHIFT);
+    assert_eq!(w.app.mail.folder, Some(inbox), "Shift+K: back");
+    // the other mail keys do not change: Shift+L is still load, and l is no load key
+    assert_eq!(w.app.keymap.display(crate::keys::Action::MAIL_LOAD), "Shift+L");
+    assert_eq!(w.app.keymap.display(crate::keys::Action::MAIL_PANE_IN), "l");
+}
+
 // spec: MAIL-064
 #[test]
 fn j_and_k_act_in_the_pane_that_has_the_keyboard_only() {
@@ -4388,7 +4420,7 @@ fn alt_keys_do_nothing_while_the_search_field_has_the_keyboard() {
 fn job_032_the_browser_sign_in_is_a_listed_task_that_cancel_and_closing_the_dialog_stop_and_success_ends() {
     use crate::mail::oauth_fake_tests::{pretend_browser, FakeOAuth, Visit};
     use crate::mail::ui::{SignInState, MAIL_SIGNIN};
-    if std::process::Command::new("curl").arg("--version").output().is_err() {
+    if !crate::test_net::curl_usable() {
         return;
     }
     let provider = FakeOAuth::start();

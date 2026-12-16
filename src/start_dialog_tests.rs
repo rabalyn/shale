@@ -225,3 +225,41 @@ fn vault_031_the_start_dialog_shows_the_parent_folder_of_vaults_with_the_same_na
     let parent = |p: &PathBuf| crate::known_vaults::canonical(p).parent().unwrap().to_string_lossy().into_owned();
     assert!(w.painted(&format!("notes ({})", parent(&a))).is_some() && w.painted(&format!("notes ({})", parent(&b))).is_some());
 }
+
+// spec: TPL-071
+#[test]
+fn tpl_071_the_start_dialog_shows_both_buttons_side_by_side() {
+    let w = W::new();
+    let (with, empty) = (w.painted("Create vault with examples").expect("the button with examples"), w.painted("Create empty vault").expect("the empty button"));
+    assert!((with.y - empty.y).abs() < 2.0 && with.x < empty.x, "on one row: {with:?} {empty:?}");
+}
+
+// spec: TPL-071
+#[test]
+fn tpl_071_create_vault_with_examples_makes_the_english_folders_and_empty_makes_nothing() {
+    let mut w = W::new();
+    let empty = w.dir.join("empty one");
+    w.type_path(&empty.to_string_lossy());
+    w.click_text("Create empty vault");
+    w.settle();
+    assert!(!empty.join("templates").exists() && !empty.join("Addressbook").exists(), "empty is empty");
+    // the empty vault is open now: a window of its own is on the start dialog again
+    let mut w = W::new();
+    // the language of the window is German: the folders and the file names stay English, the texts inside are German
+    let vault = w.dir.join("with examples");
+    w.app.cfg.interface.language = "de".to_string();
+    w.hl.frames(&mut w.app, 3);
+    assert!(w.painted("Create vault with examples").is_none() && w.painted("Vault mit Beispielen anlegen").is_some(), "the labels are i18n messages");
+    w.type_path(&vault.to_string_lossy());
+    w.click_text("Vault mit Beispielen anlegen");
+    w.settle();
+    for folder in ["Addressbook", "Meetings", "Inbox"] {
+        assert!(vault.join(folder).is_dir(), "{folder}");
+    }
+    assert!(vault.join("Journal").join("Daily").is_dir() && vault.join("Journal").join("Weekly").is_dir());
+    let person = vault.join("templates").join("notes").join("Examples").join("Person.md");
+    assert!(person.is_file(), "{}", person.display());
+    let meeting = std::fs::read_to_string(vault.join("templates").join("notes").join("Examples").join("Meeting.md")).unwrap();
+    assert!(meeting.contains("## Teilnehmer"), "the headings are German: {meeting}");
+    crate::i18n::select(crate::i18n::ENGLISH);
+}

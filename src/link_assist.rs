@@ -93,6 +93,9 @@ pub struct LinkAssist {
     pub numbered_headings: bool,
     /// the setting for files from outside the vault (MEDIA-019): what a pick does with them
     pub outside: OutsideFiles,
+    /// the text box only takes text (the capture window, a question of a template, #1205): no entry makes a note, a contact or a
+    /// block ID, and the `[!` picker and the `[[d ` list stay shut, so no pick needs the app to do more than write its link
+    pub links_only: bool,
     pub(crate) ac_active: bool,
     /// byte where the `[[` of the open suggestions starts
     ac_start: Option<usize>,
@@ -123,6 +126,10 @@ pub struct LinkAssist {
     pub(crate) callouts: crate::tag_assist::ListAssist,
     /// the `!` menu of insert actions (EDIT-170)
     pub(crate) bang: crate::tag_assist::ListAssist,
+    /// the lists of a template note: the placeholders after `{{` and the keys of its `template:` block (EDIT-295 to EDIT-297)
+    pub(crate) template: crate::tag_assist::TemplateLists,
+    /// the lists of the front matter of any note: the property names and their values (EDIT-310 to EDIT-314)
+    pub(crate) front: crate::tag_assist::TemplateLists,
     /// the document of the note, which the list of citations reads from
     pub(crate) thesis: std::sync::Arc<crate::thesis::View>,
     /// this frame: the `[[` entry picked by keyboard
@@ -130,6 +137,42 @@ pub struct LinkAssist {
     /// this frame: the text going into the text box, and the picker state then
     text_before: String,
     picker_before: Option<(usize, usize, String)>,
+}
+
+/// What a text box with the helpers reads besides its text: the vault and the settings that shape the lists.
+#[derive(Clone, Copy)]
+pub struct Setup<'a> {
+    pub vault: &'a Vault,
+    pub cfg: &'a crate::config::Config,
+    pub vault_settings: &'a crate::vault_state::VaultSettings,
+}
+
+impl<'a> Setup<'a> {
+    /// The setup when a vault is open (none: the text box has no helpers).
+    pub fn of(vault: Option<&'a Vault>, cfg: &'a crate::config::Config, vault_settings: &'a crate::vault_state::VaultSettings) -> Option<Setup<'a>> {
+        vault.map(|vault| Setup { vault, cfg, vault_settings })
+    }
+}
+
+impl LinkAssist {
+    /// The helpers for a text box that only takes text (`links_only`), id `id`.
+    pub fn for_text(id: egui::Id) -> LinkAssist {
+        LinkAssist { links_only: true, ..LinkAssist::new(id) }
+    }
+
+    /// Before the text box of a frame: the settings of `setup` (see [`LinkAssist::apply_settings`]).
+    pub fn set_up(&mut self, setup: &Setup) {
+        self.apply_settings(setup.cfg, setup.vault_settings);
+    }
+}
+
+/// Keep the elements of `v` whose place in `keep` is true (those past its end stay).
+fn masked<T>(v: &mut Vec<T>, keep: &[bool]) {
+    let mut i = 0;
+    v.retain(|_| {
+        i += 1;
+        keep.get(i - 1).copied().unwrap_or(true)
+    });
 }
 
 /// What was typed after a `[!` in the text: the path so far (`typed`) sits at `start..cursor` (byte
@@ -152,6 +195,7 @@ impl LinkAssist {
             books: vec![crate::import::people::DEFAULT_DIR.into()],
             numbered_headings: true,
             outside: OutsideFiles::default(),
+            links_only: false,
             ac_active: false,
             ac_start: None,
             ac_dismissed: None,
@@ -169,6 +213,8 @@ impl LinkAssist {
             cites: Default::default(),
             callouts: Default::default(),
             bang: Default::default(),
+            template: Default::default(),
+            front: Default::default(),
             thesis: Default::default(),
             ac_pick: None,
             text_before: String::new(),
@@ -183,7 +229,7 @@ impl LinkAssist {
 
     /// Is a suggestion list or the file picker open?
     pub fn is_open(&self) -> bool {
-        self.media.active || self.ac_active || self.dms.open || self.tags.active || self.cites.is_open() || self.callouts.is_open() || self.bang.is_open()
+        self.media.active || self.ac_active || self.dms.open || self.tags.active || self.cites.is_open() || self.callouts.is_open() || self.bang.is_open() || self.template.is_open() || self.front.is_open()
     }
 
     /// Short description of the picker state (testing aid).
@@ -265,11 +311,8 @@ impl LinkAssist {
                 }
             });
         }
-        self.tags.take_keys(ui, self.id.with("tags"));
-        self.cites.take_keys(ui, self.id.with("cites"));
-        self.callouts.take_keys(ui, self.id.with("callout-types"));
-        self.bang.take_keys(ui, self.id.with("bang-menu"));
-        out.picking = self.ac_pick.is_some() || self.dms_pick.is_some() || self.tags.pick.is_some() || self.cites.pick.is_some() || self.callouts.pick.is_some() || self.bang.pick.is_some();
+        self.take_list_keys(ui);
+        out.picking = self.ac_pick.is_some() || self.dms_pick.is_some() || self.tags.pick.is_some() || self.cites.pick.is_some() || self.callouts.pick.is_some() || self.bang.pick.is_some() || self.template.picking() || self.front.picking();
 
         // `[!path` file picker: Tab completes, arrows choose, Enter picks, Esc closes.
         let home = crate::userdirs::home_dir().unwrap_or_default();
@@ -382,7 +425,7 @@ impl LinkAssist {
     pub fn after(&mut self, ui: &mut Ui, text: &mut String, vault: &Vault, output: &egui::text_edit::TextEditOutput, typing: bool, handled: bool) -> (bool, Option<EditorAction>) {
         let mut changed = false;
         let mut action = None;
-        let out = &crate::editor::BoxOut::of(output, self.sel());
+        let out = &crate::editor::BoxOut::of(output, self.sel(), ui.clip_rect());
         let resp = out.response;
         let home = crate::userdirs::home_dir().unwrap_or_default();
         let mut media_handled = handled;
@@ -400,7 +443,7 @@ impl LinkAssist {
             ui.ctx().memory_mut(|m| m.request_focus(self.id));
             ui.ctx().request_repaint();
         }
-        let cursor = out.cursor_range.filter(|r| r.is_empty()).map(|r| r.primary.index.0).or_else(|| on_list.then(|| self.sel().get(ui.ctx()).filter(|r| r.is_empty()).map(|r| r.primary.index.0)).flatten());
+        let cursor = out.cursor_range.filter(|r| r.is_empty()).map(|r| r.primary.index.0).or_else(|| on_list.then(|| self.sel().get(ui.ctx()).filter(|r| r.is_empty()).map(|r| r.primary.index.0).filter(|c| out.on_screen(*c))).flatten());
         let query = if (resp.has_focus() || on_list) && typing { cursor.and_then(|c| link_query(text, c)) } else { None };
         // a dismissed `[[` stays closed until that `[[` is gone from the text
         if let Some(d) = self.ac_dismissed {
@@ -545,7 +588,7 @@ impl LinkAssist {
                 }
             }
         }
-        let mq = if (resp.has_focus() || keep) && typing { cur_byte.or(self.media.cursor).and_then(|cb| crate::media::media_query(text, cb).map(|q| (cb, q))) } else { None };
+        let mq = if (resp.has_focus() || keep) && typing && !self.links_only { cur_byte.or(self.media.cursor).and_then(|cb| crate::media::media_query(text, cb).map(|q| (cb, q))) } else { None };
         match mq {
             Some((cb, (start, typed))) if self.media.dismissed != Some(start) => {
                 let (dir, partial, _) = crate::media::split_typed(&typed, &vault.root, &home);
@@ -610,12 +653,9 @@ impl LinkAssist {
         }
         // --- #tag list (EDIT-120)
         changed |= self.tags.after_in(ui, self.id, text, &crate::tag_assist::Tags(vault), out, typing);
-        // --- citation keys and labels after `@` (EDIT-124)
-        changed |= self.cites.after_in(ui, self.id, text, &crate::cite_assist::Cites(&self.thesis), out, typing);
-        // --- callout types after `[!` in a quote (EDIT-169) and the `!` menu (EDIT-170)
-        changed |= self.callouts.after_in(ui, self.id, text, &crate::insert_assist::CalloutTypes, out, typing);
-        changed |= self.bang.after_in(ui, self.id, text, &crate::insert_assist::Bang, out, typing);
-        if self.cites.notice_clicked {
+        let (listed, notice) = self.note_lists(ui, text, out, typing);
+        changed |= listed;
+        if notice {
             action = Some(EditorAction::OpenVaultSettings);
         }
         // While a suggestion popup is open, switch the desktop input method (IBus, Fcitx, dead
@@ -633,6 +673,46 @@ impl LinkAssist {
             ui.ctx().request_repaint();
         }
         (changed, action)
+    }
+
+    /// Give the helpers the settings of the window, as the note editor and every other text box with them has it
+    /// ([`crate::editor::NoteEditor::apply_settings`], the capture window, the palette's questions): the numbered headings, the
+    /// files from outside the vault, the address books and, unless the box only takes text, the Paperless server.
+    pub fn apply_settings(&mut self, cfg: &crate::config::Config, vault_settings: &crate::vault_state::VaultSettings) {
+        self.people_dir = vault_settings.new_contact_folder();
+        self.books = vault_settings.book_folders();
+        self.numbered_headings = cfg.numbered_headings;
+        self.outside = cfg.outside_files;
+        if !self.links_only {
+            self.set_paperless(&vault_settings.paperless);
+        }
+    }
+
+    /// The keys of the open list of tags, citations, callout types, the `!` menu and, in a template note, the placeholders and keys:
+    /// each takes its keys before the text box sees them.
+    fn take_list_keys(&mut self, ui: &mut Ui) {
+        self.tags.take_keys(ui, self.id.with("tags"));
+        self.cites.take_keys(ui, self.id.with("cites"));
+        self.callouts.take_keys(ui, self.id.with("callout-types"));
+        self.bang.take_keys(ui, self.id.with("bang-menu"));
+        self.template.take_keys(ui, self.id.with("template-lists"));
+        self.front.take_keys(ui, self.id.with("front-lists"));
+    }
+
+    /// The lists of a note that a box which only takes text (`links_only`) does not have: the citation keys after `@` (EDIT-124),
+    /// the callout types after `[!` (EDIT-169), the `!` menu (EDIT-170) and, in a template note, the `{{` list and the keys of its
+    /// `template:` block (EDIT-295 to EDIT-297). Whether the text changed, and whether the notice of the
+    /// citations, which opens the settings, was clicked.
+    fn note_lists(&mut self, ui: &mut Ui, text: &mut String, out: &crate::editor::BoxOut, typing: bool) -> (bool, bool) {
+        if self.links_only {
+            return (false, false);
+        }
+        let mut changed = self.cites.after_in(ui, self.id, text, &crate::cite_assist::Cites(&self.thesis), out, typing);
+        changed |= self.callouts.after_in(ui, self.id, text, &crate::insert_assist::CalloutTypes, out, typing);
+        changed |= self.bang.after_in(ui, self.id, text, &crate::insert_assist::Bang, out, typing);
+        changed |= self.template.after_in(ui, self.id, text, out, typing);
+        changed |= self.front.after_in(ui, self.id, text, out, typing);
+        (changed, self.cites.notice_clicked)
     }
 
     /// Follow the vault's Paperless settings (DMS-030): without a server the `[[d ` list never opens and nothing is asked.
@@ -742,6 +822,16 @@ impl LinkAssist {
     /// when what it is made from changed (PERF-043): the query, the names of the vault (for the people list the vault
     /// itself: the contacts are read from the notes), and the settings of the people list.
     fn fill_suggestions(&mut self, vault: &Vault, q: &str, open: &str) {
+        self.fill_all(vault, q, open);
+        if self.links_only {
+            let keep: Vec<bool> = self.ac_items.iter().enumerate().map(|(i, (_, exists))| *exists && self.ac_new.get(i).is_none_or(Option::is_none)).collect();
+            masked(&mut self.ac_items, &keep);
+            masked(&mut self.ac_labels, &keep);
+            masked(&mut self.ac_new, &keep);
+        }
+    }
+
+    fn fill_all(&mut self, vault: &Vault, q: &str, open: &str) {
         if q.contains('#') && !q.starts_with("p ") {
             self.ac_people = false;
             self.ac_made = None;

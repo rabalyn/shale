@@ -51,7 +51,7 @@ impl ShaleApp {
                     }
                     // a click on an event shows it in the Calendar tab (LAY-033)
                     Pane::Calendar => {
-                        let monday = self.cfg.week_starts_monday;
+                        let monday = self.cfg.calendar.week_starts_monday;
                         // a drop on the pane that is not on a day moves nothing and imports nothing: the pane is the calendar's (CAL-041)
                         self.drag.add_calendar_area(ui.available_rect_before_wrap());
                         let font = self.fonts.area(crate::fonts::Area::Calendar);
@@ -63,6 +63,10 @@ impl ShaleApp {
                         if let Some(a) = out.action {
                             self.calendar_action(a);
                         }
+                        // the button under a calendar whose add-on is off or not installed (EXT-187)
+                        if let Some(addon) = out.open_addon {
+                            self.open_addon_page(&addon, None);
+                        }
                     }
                     // a click on a post opens its conversation in the Feeds tab (LAY-034)
                     Pane::Feeds => {
@@ -70,6 +74,16 @@ impl ShaleApp {
                         let clicked = crate::fonts::with_area(ui, &font, |ui| self.side.panes.social.show(ui, &mut self.social, &self.cfg.social_accounts));
                         if let Some((feed, post)) = clicked {
                             self.actions.push(Action::open_feed_post(feed, post));
+                        }
+                    }
+                    // a click on a repository's entry opens its list in a forge tab (FRG-132)
+                    Pane::Forge => {
+                        let out = self.side.panes.forge.show(ui, &mut self.forge);
+                        if let Some(p) = out.pick {
+                            self.forge_ask(crate::forge::view::Ask::Open { r: p.r, new_tab: p.new_tab });
+                        }
+                        if let Some(addon) = out.open_addon {
+                            self.open_addon_page(&addon, None);
                         }
                     }
                     // a click on a room opens it in a chat tab (CHAT-109)
@@ -163,8 +177,10 @@ impl ShaleApp {
                     self.actions.push(Action::NewDrawing { folder: PathBuf::new(), embed_into: None });
                     ui.close();
                 }
-                if ui.button("New document from a template…").clicked() {
-                    self.actions.push(Action::NewTexDocument { folder: PathBuf::new() });
+                // the vault's templates, the LaTeX starters and the add-ons' (TPL-010, TPL-011)
+                let templates = self.template_list(ui.ctx());
+                if let Some(pick) = ui.menu_button("New note from template", |ui| crate::templates::new_note_menu(ui, &templates, &self.cfg.dismissed_hints, &self.addon_links(shale_source_protocol::Place::DialogNewNote))).inner.flatten() {
+                    self.actions.push(crate::app::templates::pick_action(pick, &PathBuf::new()));
                     ui.close();
                 }
                 ui.separator();
@@ -203,8 +219,8 @@ impl ShaleApp {
         tree_rows::build(v, self.cfg.file_sort, &self.tree.expanded).into_iter().map(|r| (r.rel.clone(), r.is_folder())).collect()
     }
 
-    /// Keys while the file list has the keyboard: j / k files, Ctrl+J / Ctrl+K folders, Space
-    /// opens or closes a folder, Enter opens, Esc back to the editor.
+    /// Keys while the file list has the keyboard: j / k files, Shift+J / Shift+K folders, l into the folder and h out of it
+    /// (KEY-078), Space opens or closes a folder, Enter opens, Esc back to the editor.
     fn tree_keys(&mut self, ui: &Ui) {
         let Some(sel) = self.tree.sel.clone() else { return };
         if ui.ctx().memory(|m| m.focused().is_some()) {
@@ -226,7 +242,16 @@ impl ShaleApp {
             let found = if down { (cur + 1..rows.len()).find(pick) } else { (0..cur).rev().find(pick) };
             found.unwrap_or(cur)
         };
-        let new = if next_dir {
+        // l: open the folder, or step into it when it is open; h: close the open folder, or go to the parent (KEY-078)
+        let (into, out) = (is(KeyAction::TreeIntoFolder), is(KeyAction::TreeOutOfFolder));
+        let open_folder = rows[cur].is_folder() && self.tree.expanded.contains(&rows[cur].rel);
+        let parent = rows.iter().position(|r| r.is_folder() && rows[cur].rel.parent() == Some(r.rel.as_path()));
+        let first_child = (cur + 1 < rows.len() && rows[cur + 1].rel.parent() == Some(rows[cur].rel.as_path())).then_some(cur + 1);
+        let new = if into && open_folder {
+            first_child.unwrap_or(cur)
+        } else if out && !open_folder {
+            parent.unwrap_or(cur)
+        } else if next_dir {
             step(true, true)
         } else if prev_dir {
             step(false, true)
@@ -245,6 +270,10 @@ impl ShaleApp {
             if !self.tree.expanded.remove(&path) {
                 self.tree.expanded.insert(path);
             }
+        } else if into && is_dir && !open_folder {
+            self.tree.expanded.insert(path);
+        } else if out && open_folder {
+            self.tree.expanded.remove(&path);
         } else if enter && !is_link {
             // a symbolic link is never opened (VAULT-008)
             self.actions.push(Action::Open { rel: path, new_tab: false });
@@ -313,8 +342,8 @@ impl ShaleApp {
             let open = self.tree.expanded.contains(&f);
             let mark = self.tree.marks.folders.get(&f).copied();
             let resp = tree_row(ui, row.depth, &row.name, Lead::Folder(open), false, theme::palette().text, Tag { mark, ..Tag::default() });
-            let resp = match mark {
-                Some(m) => resp.on_hover_text(format!("{}: something below this folder", m.words())),
+            let resp = match self.tree.marks.folder_hint(&f) {
+                Some(hint) => resp.on_hover_text(hint),
                 None => resp,
             };
             self.mark_tree_sel(ui, &f, &resp);
@@ -339,8 +368,9 @@ impl ShaleApp {
                     self.actions.push(Action::NewDrawing { folder: f.clone(), embed_into: None });
                     ui.close();
                 }
-                if ui.button("New document from a template here…").clicked() {
-                    self.actions.push(Action::NewTexDocument { folder: f.clone() });
+                let templates = self.template_list(ui.ctx());
+                if let Some(pick) = ui.menu_button("New note from template", |ui| crate::templates::new_note_menu(ui, &templates, &self.cfg.dismissed_hints, &self.addon_links(shale_source_protocol::Place::DialogNewNote))).inner.flatten() {
+                    self.actions.push(crate::app::templates::pick_action(pick, &f));
                     ui.close();
                 }
                 if ui.button("New folder here").clicked() {
@@ -394,9 +424,7 @@ impl ShaleApp {
         let text = row.ghost.clone().unwrap_or_default();
         let resp = tree_row(ui, row.depth, &row.name, Lead::File, false, theme::palette().text, Tag { mark: Some(crate::push_status::Mark::Gone), ..Tag::default() });
         self.mark_tree_sel(ui, &row.rel, &resp);
-        let words = crate::push_status::Mark::Gone.words();
-        let note = if text.is_empty() { words.to_string() } else { format!("{words}: {text}") };
-        let _hover = resp.on_hover_text(note);
+        let _hover = resp.on_hover_text(self.tree.marks.ghost_hint(&text));
     }
 
     fn tree_file(&mut self, ui: &mut Ui, row: &Row, active: bool) {
@@ -405,9 +433,8 @@ impl ShaleApp {
             let color = if kind == FileKind::Other { theme::palette().muted } else { theme::palette().text };
             let note = self.tree.marks.notes.get(&rel).cloned();
             let resp = tree_row(ui, row.depth, &row.name, Lead::File, active, color, Tag { badge: &row.badge, mark: note.as_ref().map(|n| n.mark) });
-            let resp = match &note {
-                Some(n) if n.text.is_empty() => resp.on_hover_text(n.mark.words()),
-                Some(n) => resp.on_hover_text(format!("{}: {}", n.mark.words(), n.text)),
+            let resp = match self.tree.marks.note_hint(&rel) {
+                Some(hint) => resp.on_hover_text(hint),
                 None => resp,
             };
             self.mark_tree_sel(ui, &rel, &resp);
@@ -445,6 +472,13 @@ impl ShaleApp {
                     let link = self.vault.as_ref().and_then(|v| v.file(&rel).map(|f| format!("[[{}]]", f.link_name))).unwrap_or_default();
                     ui.ctx().copy_text(link);
                     ui.close();
+                }
+                // the person's copy of a shipped template (TPL-023)
+                if let Some(id) = self.template_copy_key(&rel) {
+                    if ui.button("Restore original template").on_hover_text("Your copy goes to the trash and the original is offered again").clicked() {
+                        self.actions.push(Action::RestoreTemplate { id });
+                        ui.close();
+                    }
                 }
                 self.file_list_menu(ui, &rel);
                 if ui.button("Open in file browser").clicked() {
@@ -571,7 +605,7 @@ impl ShaleApp {
                 for (display, target) in &out.outside {
                     let resp = crate::clickable::clickable(ui, egui::Label::new(egui::RichText::new(display).color(theme::palette().link))).on_hover_text("Click to open it with your system's program");
                     if resp.clicked() {
-                        self.actions.push(Action::OpenLink { target: target.clone(), heading: None, from: Some(rel.to_path_buf()), new_tab: false });
+                        self.actions.push(Action::OpenLink { target: target.clone(), heading: None, at: None, from: Some(rel.to_path_buf()), new_tab: false });
                     }
                 }
             }
@@ -582,7 +616,7 @@ impl ShaleApp {
                 ui.horizontal_wrapped(|ui| {
                     let resp = crate::clickable::clickable(ui, egui::Label::new(egui::RichText::new(&m.display).color(theme::palette().link_missing))).on_hover_text("Click to create this note");
                     if resp.clicked() {
-                        self.actions.push(Action::OpenLink { target: m.target.clone(), heading: None, from: Some(rel.to_path_buf()), new_tab: false });
+                        self.actions.push(Action::OpenLink { target: m.target.clone(), heading: None, at: None, from: Some(rel.to_path_buf()), new_tab: false });
                     }
                     if writable && !m.candidates.is_empty() {
                         ui.menu_button(egui::RichText::new("Fix link").small(), |ui| {
@@ -724,8 +758,13 @@ impl ShaleApp {
         if self.graphs.local.focus.as_deref() != Some(rel) {
             self.graphs.local.focus = Some(rel.to_path_buf());
         }
-        if let Some(c) = self.graphs.local.ui(ui, v, Some(rel), true, crate::graph::Prefs::of(&self.vdata.settings), self.side.settle.index_epoch()) {
-            graph_event(&mut self.vdata, self.persist_config, &mut self.actions, c);
+        let (week_monday, epoch, prefixes) = (self.cfg.calendar.week_starts_monday, self.side.settle.index_epoch(), self.cfg.search.prefixes());
+        let types = self.settings_note_types(ui.ctx());
+        let (view, roster) = self.graphs.split_local();
+        let env = crate::graph::Env { epoch, worker: &mut self.search_worker };
+        if let Some(c) = view.ui(ui, v, Some(rel), true, crate::graph::Prefs::of(&self.vdata.settings, week_monday, roster, &types, &self.cfg.note_type_colours, prefixes), env) {
+            let id = self.graphs.local.id.clone();
+            graph_event(&mut self.graphs, &id, &mut self.vdata, self.persist_config, &mut self.actions, c);
         }
     }
 
@@ -864,20 +903,54 @@ impl ShaleApp {
         });
     }
 
+    /// The formula builder dialog for one frame (EDIT-152): whether it stays open.
+    fn formula_modal(&mut self, ctx: &egui::Context, f: &mut crate::formula_builder::FormulaBuilder) -> bool {
+        let mut keep = true;
+        let outcome = f.show(ctx);
+        // the peek of a use is drawn over the dialog; a close of it counts the uses again (EDIT-152)
+        self.formula_use_peek(ctx);
+        if std::mem::take(&mut self.boards.used_stale) {
+            f.used = f.place.svg_file().and_then(|file| self.vault.as_ref().map(|v| crate::formula_builder::Used::new(v.embeds_of(file))));
+        }
+        match outcome {
+            crate::formula_builder::Outcome::Keep => {}
+            crate::formula_builder::Outcome::Close => {
+                keep = false;
+                self.close_peek();
+                self.focus_editor();
+            }
+            crate::formula_builder::Outcome::Insert(req) => {
+                let (rel, place) = (f.rel.clone(), f.place.clone());
+                match self.formula_answer(&rel, &place, &req) {
+                    Ok(()) => {
+                        keep = false;
+                        self.close_peek();
+                    }
+                    Err(why) => f.error = Some(why),
+                }
+            }
+            crate::formula_builder::Outcome::ShowUses => {
+                if let Some(used) = f.used.clone() {
+                    self.open_formula_use(ctx, used, 0);
+                }
+            }
+        }
+        keep
+    }
+
     pub fn modals(&mut self, ui: &mut Ui) {
         // the font scan of the exports runs whether or not a dialog is open (JOB-040)
         self.font_scan_tick(ui.ctx());
         self.shared_edit_dialog(ui.ctx());
-        let Some(mut modal) = self.modal.take() else { return };
+        // the palette is drawn by `palette_dialog` (which does nothing when no dialog is open); every other dialog is taken out here
+        let Some(mut modal) = self.modal.take_if(|m| !matches!(m, Modal::Palette)) else { return self.palette_dialog(ui) };
         let mut keep = true;
-        let mut open_calendars = false;
-        let mut open_usage = false;
+        let (mut open_calendars, mut open_usage) = (false, false);
         let mut open_history = false;
         let mut open_guide = false;
         let mut open_restore = false;
         let mut open_guide_in = false;
-        let mut open_mail = false;
-        let mut open_social = false;
+        let (mut open_mail, mut open_social) = (false, false);
         let mut open_tex_setup = false;
         let mut open_release_notes = false;
         let ctx = ui.ctx().clone();
@@ -901,9 +974,8 @@ impl ShaleApp {
                     }
                 }
             }
-            Modal::QuickSwitch { query, sel } => {
-                keep = crate::quick_switch::show(&ctx, query, sel, &mut self.quick_switch, self.vault.as_ref(), &self.keymap, &mut self.actions);
-            }
+            Modal::QuickSwitch { query, sel } => keep = crate::quick_switch::show(&ctx, query, sel, &mut self.quick_switch, self.vault.as_ref(), &self.keymap, &mut self.actions),
+            Modal::Headings { rel, query, sel } => keep = self.headings_window(&ctx, rel, query, sel),
             Modal::Rename { rel, name, error } => {
                 let resp = crate::dialog::Dialog::new("rename", "Rename").width(420.0).show(&ctx, |ui| {
                     let r = ui.add(egui::TextEdit::singleline(name).desired_width(f32::INFINITY));
@@ -1110,6 +1182,7 @@ impl ShaleApp {
                     keep = false;
                 }
             }
+            Modal::AddonsMove => keep = self.addons_move_dialog(&ctx),
             Modal::OutsideFiles { text } => {
                 // the keyboard belongs to the question, not to the note behind it
                 if let Some(id) = ctx.memory(|m| m.focused()) {
@@ -1162,41 +1235,14 @@ impl ShaleApp {
                     keep = false;
                 }
             },
-            Modal::Formula(f) => {
-                let outcome = f.show(&ctx);
-                // the peek of a use is drawn over the dialog; a close of it counts the uses again (EDIT-152)
-                self.formula_use_peek(&ctx);
-                if std::mem::take(&mut self.boards.used_stale) {
-                    f.used = f.place.svg_file().and_then(|file| self.vault.as_ref().map(|v| crate::formula_builder::Used::new(v.embeds_of(file))));
-                }
-                match outcome {
-                    crate::formula_builder::Outcome::Keep => {}
-                    crate::formula_builder::Outcome::Close => {
-                        keep = false;
-                        self.close_peek();
-                        self.focus_editor();
-                    }
-                    crate::formula_builder::Outcome::Insert(req) => {
-                        let (rel, place) = (f.rel.clone(), f.place.clone());
-                        match self.formula_answer(&rel, &place, &req) {
-                            Ok(()) => {
-                                keep = false;
-                                self.close_peek();
-                            }
-                            Err(why) => f.error = Some(why),
-                        }
-                    }
-                    crate::formula_builder::Outcome::ShowUses => {
-                        if let Some(used) = f.used.clone() {
-                            self.open_formula_use(&ctx, used, 0);
-                        }
-                    }
-                }
-            }
+            Modal::Formula(f) => keep = self.formula_modal(&ctx, f),
             Modal::Vaults(_)
             | Modal::Source(_)
             | Modal::TexSetup
             | Modal::NewTexDocument(_)
+            | Modal::TemplateChanges(_)
+            | Modal::CaptureMenu(_)
+            | Modal::Capture(_)
             | Modal::Export(_)
             | Modal::ExportDocx(_)
             | Modal::Import(_)
@@ -1206,7 +1252,8 @@ impl ShaleApp {
             | Modal::History
             | Modal::Changes
             | Modal::Conflict(_)
-            | Modal::SyncWizard => {}
+            | Modal::SyncWizard
+            | Modal::Palette => {}
             Modal::ConvertCanvas { rel, new_tab, always, existing } => {
                 let resp = crate::dialog::Dialog::new("convert-canvas", "Convert to an editable drawing?").width(460.0).show(&ctx, |ui| {
                     let name = rel.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
@@ -1267,6 +1314,7 @@ impl ShaleApp {
                     },
                 );
                 let done = st.6;
+                self.settings_leave(&mut asks);
                 if done || asks.close {
                     keep = false;
                 }
@@ -1379,15 +1427,17 @@ impl ShaleApp {
         if let Modal::NewTexDocument(w) = &mut modal {
             keep = self.new_tex_document_dialog(&ctx, w);
         }
+        if let Some(k) = self.template_modals(&ctx, &mut modal) {
+            keep = k;
+        }
         if let Modal::Import(d) = &mut modal {
-            let folders = self.import_folders();
-            let tags = self.tag_choices();
+            let (folders, tags, importers, links) = (self.import_folders(), self.tag_choices(), self.importer_entries(), self.addon_links(shale_source_protocol::Place::DialogImport));
             let mut st = (&mut **d, None);
             let resp = crate::dialog::Dialog::new("import", "Import into the vault").width(620.0).show_with_footer(
                 &ctx,
                 &mut st,
                 |ui, (d, out)| *out = crate::import::dialog::show(ui, d, &folders, &tags),
-                |ui, (d, out)| *out = crate::import::dialog::footer(ui, d).or(out.take()),
+                |ui, (d, out)| *out = crate::import::dialog::footer(ui, d, &importers, &links).or(out.take()),
             );
             let close_asked = resp.should_close();
             // the Word files are converted: go on with the import (IMP-035)
@@ -1435,22 +1485,17 @@ impl ShaleApp {
             let resp = crate::dialog::Dialog::new("export-pdf", title).width(460.0).show_with_footer(&ctx, &mut st, |ui, (d, _)| crate::pdf::export_dialog::show(ui, d), |ui, (d, out)| *out = crate::pdf::export_dialog::footer(ui, d));
             let close_asked = resp.should_close();
             let result = st.1;
-            let done = |s: &mut Self, d: &mut crate::pdf::export_dialog::ExportDialog, out: PathBuf| {
-                s.toast(format!("Exported to {}", out.display()));
-                if d.open_after {
-                    if let Err(e) = crate::opener::open_exported_pdf(&out) {
-                        s.toast(e);
-                    }
-                }
-            };
             match finished {
                 Some(Ok(out)) => {
-                    done(self, d, out);
+                    self.exported(d, out);
                     keep = false;
                 }
-                Some(Err(e)) => d.error = Some(e),
+                Some(Err(e)) => d.error = self.export_failed(e),
                 None => {}
             }
+            // a file that is there is not replaced without asking: the first press says so, the second replaces it (DATA-016)
+            let cancelled = result == crate::pdf::export_dialog::DialogResult::Cancel;
+            let result = self.gate_replace(d, result);
             match result {
                 // an export that waited for the font scan starts when it is in, or after a while (PDF-037)
                 crate::pdf::export_dialog::DialogResult::Cancel if d.fonts_wait.is_some() => d.fonts_wait = None,
@@ -1470,20 +1515,21 @@ impl ShaleApp {
                 crate::pdf::export_dialog::DialogResult::Cancel => keep = false,
                 crate::pdf::export_dialog::DialogResult::Open => {}
             }
-            if let Some(on) = d.include_books_asked.take() {
-                self.write_include_books(d, on);
-            }
+            self.book_dialog_asks(d);
             if d.tex.as_ref().is_some_and(|t| t.save_requested) {
                 self.save_failed_tex(d);
             }
             // a hint's "Set up…", or the first LaTeX choice while something is missing (TEX-017)
             if let Some(step) = self.tex_setup_wanted(d) {
-                let ret = if d.book.is_some() { crate::pdf::tex::setup::Return::ExportFolder(d.rel.clone()) } else { crate::pdf::tex::setup::Return::Export(d.rel.clone()) };
-                self.open_tex_setup(Some(step), ret);
+                self.open_tex_setup(Some(step), crate::pdf::tex::setup::Return::of_dialog(d));
                 keep = false;
             }
             if close_asked {
                 keep = false;
+            }
+            // a cancelled export or a closed dialog does not leave the answer "replace" behind (DATA-016)
+            if cancelled || !keep {
+                self.export_replace = None;
             }
         }
         if let Modal::ExportDocx(d) = &mut modal {
@@ -1504,7 +1550,7 @@ fn section_header(ui: &mut Ui, t: &str) {
 #[derive(Default)]
 pub struct FileTree {
     pub expanded: HashSet<PathBuf>,
-    /// the selected row of the file list while it has the keyboard (Ctrl+H, Ctrl+Shift+B)
+    /// the selected row of the file list while it has the keyboard (Ctrl+0, Ctrl+Shift+E)
     pub sel: Option<PathBuf>,
     /// scroll the selected file list row into view on the next frame
     pub(crate) scroll: bool,
@@ -1755,8 +1801,6 @@ mod tree_key_tests {
     use eframe::egui::{self, Event, Key, Modifiers, Pos2, RawInput, Rect, Vec2};
     use std::path::{Path, PathBuf};
 
-    const CTRL: Modifiers = Modifiers { alt: false, ctrl: true, shift: false, mac_cmd: false, command: true };
-
     // spec: VAULT-008
     #[test]
     fn vault_008_enter_on_a_link_row_opens_nothing() {
@@ -1815,7 +1859,7 @@ mod tree_key_tests {
             app.tree.sel.clone()
         };
         let p = |s: &str| Some(PathBuf::from(s));
-        // Ctrl+H / Ctrl+Shift+B: the file list gets the keyboard with the open note selected
+        // Ctrl+0 / Ctrl+Shift+E: the file list gets the keyboard with the open note selected
         app.focus_sidebar(&ctx);
         assert_eq!(app.tree.sel, p("r1.md"));
         // rows: A, B (closed folders), r1, r2. j / k only stop on files
@@ -1823,24 +1867,24 @@ mod tree_key_tests {
         assert_eq!(press(&mut app, Key::J, Modifiers::NONE), p("r2.md"), "stops at the end");
         assert_eq!(press(&mut app, Key::K, Modifiers::NONE), p("r1.md"));
         assert_eq!(press(&mut app, Key::K, Modifiers::NONE), p("r1.md"), "no file above r1 (only folders)");
-        // Ctrl+J / Ctrl+K only stop on folders
-        assert_eq!(press(&mut app, Key::K, CTRL), p("B"));
-        assert_eq!(press(&mut app, Key::K, CTRL), p("A"));
-        assert_eq!(press(&mut app, Key::J, CTRL), p("B"));
-        assert_eq!(press(&mut app, Key::K, CTRL), p("A"));
+        // Shift+J / Shift+K only stop on folders
+        assert_eq!(press(&mut app, Key::K, Modifiers::SHIFT), p("B"));
+        assert_eq!(press(&mut app, Key::K, Modifiers::SHIFT), p("A"));
+        assert_eq!(press(&mut app, Key::J, Modifiers::SHIFT), p("B"));
+        assert_eq!(press(&mut app, Key::K, Modifiers::SHIFT), p("A"));
         // Space opens the folder; its files join the rows
         press(&mut app, Key::Space, Modifiers::NONE);
         assert!(app.tree.expanded.contains(Path::new("A")));
         assert_eq!(press(&mut app, Key::J, Modifiers::NONE), p("A/a1.md"));
         assert_eq!(press(&mut app, Key::J, Modifiers::NONE), p("A/a2.md"));
         assert_eq!(press(&mut app, Key::J, Modifiers::NONE), p("r1.md"), "B is a folder: skipped");
-        assert_eq!(press(&mut app, Key::J, CTRL), p("r1.md"), "no folder below");
-        assert_eq!(press(&mut app, Key::K, CTRL), p("B"));
+        assert_eq!(press(&mut app, Key::J, Modifiers::SHIFT), p("r1.md"), "no folder below");
+        assert_eq!(press(&mut app, Key::K, Modifiers::SHIFT), p("B"));
         press(&mut app, Key::Space, Modifiers::NONE);
         assert_eq!(press(&mut app, Key::J, Modifiers::NONE), p("B/b1.md"));
         // Space again closes A (select it first); Enter on a file opens it, keyboard to the editor
-        press(&mut app, Key::K, CTRL);
-        press(&mut app, Key::K, CTRL);
+        press(&mut app, Key::K, Modifiers::SHIFT);
+        press(&mut app, Key::K, Modifiers::SHIFT);
         assert_eq!(app.tree.sel, p("A"));
         press(&mut app, Key::Space, Modifiers::NONE);
         assert!(!app.tree.expanded.contains(Path::new("A")));

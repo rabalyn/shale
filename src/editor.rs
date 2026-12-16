@@ -16,11 +16,16 @@ mod cite;
 mod embeds;
 mod find_ui;
 mod format;
+#[cfg(test)]
+mod front_ui_tests;
 mod held_keys;
 #[cfg(test)]
 mod insert_assist_ui_tests;
 mod layouter;
 mod mermaid_ui;
+mod page_keys;
+#[cfg(test)]
+mod page_keys_tests;
 mod paint;
 #[cfg(test)]
 mod paperless_ui_tests;
@@ -67,6 +72,17 @@ use paint::{paint_line_numbers, EmbedDraw, TableCx};
 pub(crate) use view::{Base, BoxOut, Sel, View};
 use window::Placed;
 
+/// A template's text for the note and, with a merged front matter, its new front matter (TPL-012, TPL-080).
+struct TemplateEdit {
+    /// the bytes of the note the text replaces (the selection it was started on)
+    replace: Range<usize>,
+    text: String,
+    /// the byte of `text` where the cursor goes
+    cursor: usize,
+    /// how many bytes the note's front matter takes now, and the one that replaces it
+    front: Option<(usize, String)>,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Default, Hash)]
 struct Fmt {
     heading: u8,
@@ -105,8 +121,6 @@ struct Fmt {
     bg: Option<[u8; 4]>,
     /// the colour of `<span style="color: …">` text
     fg: Option<[u8; 4]>,
-    /// a `<mark …>` or `<span …>` tag, long markup that the preview folds up to almost nothing
-    ctag: bool,
     /// the text of a line the preview draws rendered: it has the rendered font (CFG-032)
     rendered: bool,
     /// highlighted code: what this piece of a code block or code span is (EDIT-032)
@@ -244,8 +258,7 @@ fn colour_pairs(line: &str, off: usize, fmts: &mut [Fmt]) {
         for t in [r.open.clone(), r.close.clone()] {
             set(fmts, off + t.start..off + t.end, |f| {
                 f.dim = true;
-                f.syn = true;
-                f.ctag = true
+                f.syn = true
             });
         }
         let inner = off + r.inner().start..off + r.inner().end;
@@ -267,8 +280,7 @@ fn details_pairs(line: &str, off: usize, fmts: &mut [Fmt]) {
     for t in tags {
         set(fmts, off + t.start..off + t.end, |f| {
             f.dim = true;
-            f.syn = true;
-            f.ctag = true
+            f.syn = true
         });
     }
     if let Some(t) = title {
@@ -677,6 +689,10 @@ pub fn outline_label(ui: &mut Ui, job: LayoutJob, base: f32, site: Option<Outlin
     resp
 }
 
+/// The font size of hidden markup (EDIT-016): every glyph still advances by its width at its size, so at one point a long
+/// hidden link target left a visible gap before its alias (#1210); at this size a hundred characters take about half a pixel.
+const HIDDEN_FONT: f32 = 0.01;
+
 fn to_format(f: Fmt, fonts: &EditorFonts) -> TextFormat {
     let area = if f.rendered { &fonts.rendered } else { &fonts.raw };
     let (family, base) = (area.family.clone(), area.size);
@@ -688,9 +704,7 @@ fn to_format(f: Fmt, fonts: &EditorFonts) -> TextFormat {
     }
     let size = base * heading_scale(f.heading) * if f.fnote == 3 { FOOTNOTE_TEXT } else { 1.0 };
     if f.hidden {
-        // the colour tags are far longer than the other markup: folded up smaller, so no gap shows
-        let tiny = if f.ctag { 0.12 } else { 1.0 };
-        return TextFormat { font_id: FontId::new(tiny, family), color: Color32::TRANSPARENT, line_height: Some(size * 1.5), ..Default::default() };
+        return TextFormat { font_id: FontId::new(HIDDEN_FONT, family), color: Color32::TRANSPARENT, line_height: Some(size * 1.5), ..Default::default() };
     }
     let mono = f.code || f.fence;
     // bold and italic in the font's own faces where it has them (CFG-039)
@@ -825,15 +839,13 @@ fn file_name_of(abs: &std::path::Path) -> String {
 /// What the editor asks the app to do.
 pub enum EditorAction {
     /// a document of the Paperless list was picked and its link written: download it when the note or the vault says so (DMS-039)
-    PaperlessPick {
-        id: u64,
-        title: String,
-        flip: bool,
-    },
+    PaperlessPick { id: u64, title: String, flip: bool },
     OpenLink {
         target: String,
         heading: Option<String>,
         new_tab: bool,
+        /// the byte of the note's text where the clicked link starts (LINK-043); none when the link is not a link of the note's text
+        at: Option<usize>,
     },
     /// A web link: open it in the default browser.
     OpenUrl(String),
@@ -849,17 +861,9 @@ pub enum EditorAction {
     /// `[[Name` picked "＋ Create “Name”" (EDIT-001): the link `[[Name]]` is written, make the note now; the
     /// window names it like a click on a red link (LINK-005) and points the link at it. `cursor` is the char
     /// index just after the link, where the text cursor is.
-    CreateLinkedNote {
-        name: String,
-        cursor: usize,
-    },
+    CreateLinkedNote { name: String, cursor: usize },
     /// `[[Note#^` picked a block without an ID: write ` ^id` at the end of its line in `note`, as long as the line still reads `text` (LINK-009)
-    AddBlockId {
-        note: String,
-        line: usize,
-        text: String,
-        id: String,
-    },
+    AddBlockId { note: String, line: usize, text: String, id: String },
     /// pasted pictures / files were saved in the media folder (EDIT-019): refresh the file list and say what was saved
     Pasted(String),
     /// the pasted text has headings, all of them `##` or deeper: ask whether to lift them (EDIT-038);
@@ -981,6 +985,9 @@ pub struct NoteEditor {
     probe: Option<Box<window::Probe>>,
     /// the frames a jump to a place outside the slice has waited for the view to arrive there
     jump_tries: u8,
+    /// the edge of the view that the jump of a held key to a far cursor came to, and, once the key was given to the box, the edge the
+    /// cursor is made exact at (EDIT-299)
+    held_edge: (Option<egui::Align>, Option<egui::Align>),
     /// an input method is composing text in the box: the window stays where it is
     composing: bool,
     /// the keys that wait for the next frame, and how many lines the keys of this frame may move the cursor by (EDIT-260, EDIT-261)
@@ -1024,6 +1031,16 @@ pub struct NoteEditor {
     vim_expected: Option<(usize, usize)>,
     /// scroll this char into view after the text box was drawn
     vim_scroll: Option<usize>,
+    /// the page keys of this frame, done at its start (EDIT-294)
+    pages: Vec<page_keys::Page>,
+    /// Ctrl+O (true) and Ctrl+I (false) taken by the app this frame: vim's jump list goes back or forward (EDIT-303)
+    jump_requests: Vec<bool>,
+    /// the char a page key moved the cursor from: the view scrolls by as much as the cursor moved since
+    page_keep: Option<usize>,
+    /// the char the last page key went to and the column (x in the box) it keeps for the next one
+    page_col: Option<(usize, f32)>,
+    /// a page key went to a char outside the slice of the window: the char and the column it is to be put in when the slice holds it
+    page_pending: Option<(usize, f32)>,
     /// `gt` was typed this frame: follow the link under vim's cursor (EDIT-023)
     vim_follow: bool,
     /// where vim's block cursor was drawn this frame (normal mode with the keyboard): the link preview hangs below it (EDIT-033)
@@ -1049,6 +1066,8 @@ pub struct NoteEditor {
     /// Links dropped from the file list or inserted from its menu, put into the text at the start of the next frame: the place
     /// (a char index of the text, none: the cursor) and the text; one undo step (EDIT-210, EDIT-214, EDIT-217)
     link_request: Option<(Option<usize>, String)>,
+    /// A template's text to put into the note at the start of the next frame; one undo step (TPL-012, TPL-080)
+    template_request: Option<TemplateEdit>,
     /// The selection (char indices, as the text box has them) when the editor last had the keyboard:
     /// a press on the toolbar takes the keyboard away, and the text box then drops its selection
     last_selection: Option<(usize, usize)>,
@@ -1120,6 +1139,7 @@ impl NoteEditor {
             base: Base::WHOLE,
             win: Default::default(),
             jump_tries: 0,
+            held_edge: (None, None),
             wrap_seen: 0.0,
             probe: None,
             composing: false,
@@ -1146,6 +1166,11 @@ impl NoteEditor {
             vim_lost_at: None,
             vim_expected: None,
             vim_scroll: None,
+            pages: Vec::new(),
+            jump_requests: Vec::new(),
+            page_keep: None,
+            page_col: None,
+            page_pending: None,
             table_edit: None,
             grid: Default::default(),
             table_cell_edit: true,
@@ -1165,6 +1190,7 @@ impl NoteEditor {
             thesis_request: None,
             formula_request: None,
             link_request: None,
+            template_request: None,
             last_selection: None,
             fm_seen: None,
             keep_selection: None,
@@ -1282,6 +1308,15 @@ impl NoteEditor {
     }
 
     /// The line (from 0) the cursor is in: vim's cursor in normal mode, else the text box's.
+    /// The folds follow the cursor: a front matter or a block that the cursor entered is opened, but not by a key that only moved it (EDIT-081). Returns
+    /// the line of the cursor while the text box has the keyboard.
+    fn follow_cursor_in_folds(&mut self, ui: &Ui, text: &str, rel: &Path, frame: &crate::fold_ui::Frame, focused: bool, had_cmd: bool) -> Option<usize> {
+        let typed = !had_cmd && ui.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Text(_) | egui::Event::Paste(_) | egui::Event::Key { key: Key::Backspace | Key::Delete | Key::Enter, pressed: true, .. })));
+        let cursor_line = focused.then(|| self.cursor_line(ui, text));
+        self.fold.follow_cursor(rel, frame, cursor_line, typed);
+        cursor_line
+    }
+
     fn cursor_line(&self, ui: &Ui, text: &str) -> usize {
         let normal = self.vim_enabled && self.vim.mode != crate::vim::Mode::Insert && !self.vim.visual();
         let char = if normal { Some(self.vim.cursor) } else { self.text_cursor(ui).map(|c| c.0) };
@@ -1373,6 +1408,13 @@ impl NoteEditor {
         !ctx.egui_wants_keyboard_input() || ctx.memory(|m| m.has_focus(self.id)) || self.grid.cell.is_some()
     }
 
+    /// Is a list of suggestions open (links, files, tags, citations, callout types, the `!` menu, Paperless documents)? Ctrl+J / Ctrl+K
+    /// choose in it, so Ctrl+K does not start a key sequence of the note then (KEY-077).
+    pub fn suggestions_open(&self) -> bool {
+        let a = &self.assist;
+        a.ac_active || a.media.active || a.tags.active || a.cites.active || a.callouts.active || a.bang.active || a.template.is_open() || a.dms.open
+    }
+
     /// Do a toolbar command to the text: one undo step (EDIT-021), the result selected, the keyboard
     /// back in the text box, and vim-lite in a mode that takes keys (EDIT-027). True when the text changed.
     fn apply_format(&mut self, ui: &Ui, text: &mut String, cmd: crate::format::Cmd, hist: &mut crate::undo::History) -> bool {
@@ -1456,6 +1498,18 @@ impl NoteEditor {
         self.link_request = Some((at, links));
     }
 
+    /// Put the text of a template into the note at the next frame, in place of the bytes `replace` (the selection it was started on)
+    /// and with the cursor at `cursor` (a byte of `text`), as one undo step (TPL-012).
+    pub fn insert_template(&mut self, replace: Range<usize>, text: String, cursor: usize) {
+        self.template_request = Some(TemplateEdit { replace, text, cursor, front: None });
+    }
+
+    /// [`insert_template`](Self::insert_template) that also replaces the first `front` bytes of the note (its front matter) with the new
+    /// front matter, as the same undo step (TPL-080). `replace` is a range of the note as it is, and lies behind the front matter.
+    pub fn insert_template_merged(&mut self, replace: Range<usize>, text: String, cursor: usize, front: (usize, String)) {
+        self.template_request = Some(TemplateEdit { replace, text, cursor, front: Some(front) });
+    }
+
     /// The text char index under the pointer `p` in the text of the last frame; the end of the text below it (EDIT-210).
     pub fn char_at(&self, p: Pos2) -> Option<usize> {
         self.view.as_ref().map(|v| v.char_at(p))
@@ -1477,6 +1531,37 @@ impl NoteEditor {
         self.commit(ui, text, new, end..end, hist);
         // a step of its own for the text box's Ctrl+Z: all the links together
         let cursor = CCursor::new(markdown::byte_to_char(text, end));
+        self.record_edit(ui.ctx(), &before, text, CCursorRange::one(cursor));
+        true
+    }
+
+    /// Do the insertion of a template (TPL-012) as one undo step: `ins` replaces `replace` (the end of the selection as it is now when the
+    /// range does not fit the text any more) and the cursor stands `cursor` bytes into it.
+    fn apply_template(&mut self, ui: &Ui, text: &mut String, req: TemplateEdit, hist: &mut crate::undo::History) -> bool {
+        self.request_focus = true;
+        let TemplateEdit { replace, text: ins, cursor, front } = req;
+        // the front matter that is replaced is at the top: the text goes behind it
+        let (old_front, new_front) = front.map_or((0, String::new()), |(n, f)| (n.min(text.len()), f));
+        let fits = old_front <= replace.start && replace.start <= replace.end && replace.end <= text.len() && text.is_char_boundary(replace.start) && text.is_char_boundary(replace.end);
+        let r = if fits {
+            replace
+        } else {
+            let end = self.selection_bytes(ui.ctx(), text).end.max(old_front);
+            end..end
+        };
+        let mut new = String::with_capacity(text.len() + ins.len() + new_front.len());
+        new.push_str(&new_front);
+        new.push_str(&text[old_front..r.start]);
+        let from = new.len();
+        new.push_str(&ins);
+        new.push_str(&text[r.end..]);
+        let mut at = from + cursor.min(ins.len());
+        while !new.is_char_boundary(at) {
+            at -= 1;
+        }
+        let before = text.clone();
+        self.commit(ui, text, new, at..at, hist);
+        let cursor = CCursor::new(markdown::byte_to_char(text, at));
         self.record_edit(ui.ctx(), &before, text, CCursorRange::one(cursor));
         true
     }
@@ -1534,6 +1619,11 @@ impl NoteEditor {
         !self.vim_enabled || self.vim.mode == crate::vim::Mode::Insert
     }
 
+    /// Ctrl+O (`back`) or Ctrl+I: vim's jump list goes back or forward in this frame's keys (EDIT-303).
+    pub(crate) fn request_jump(&mut self, back: bool) {
+        self.jump_requests.push(back);
+    }
+
     /// This editor has the keyboard in vim normal mode, not typing a `:` or `/` command: the
     /// keys of the "Editor normal mode" scope (EDIT-015) are looked up before vim sees them.
     pub fn vim_normal_keys(&self, ctx: &egui::Context) -> bool {
@@ -1577,6 +1667,7 @@ impl NoteEditor {
     /// Returns true when the text changed.
     fn vim_frame(&mut self, ui: &mut Ui, text: &mut String, hist: &mut crate::undo::History) -> bool {
         use crate::vim::{Effects, Mode, VimKey};
+        let jump_keys: Vec<VimKey> = std::mem::take(&mut self.jump_requests).into_iter().map(|back| if back { VimKey::JumpBack } else { VimKey::JumpForward }).collect();
         let focused = ui.ctx().memory(|m| m.has_focus(self.id));
         let now = ui.input(|i| i.time);
         if focused && !self.vim_was_focused {
@@ -1622,46 +1713,9 @@ impl NoteEditor {
         let typing_command = self.vim.typing_command();
         // a picture shown fullscreen takes the Esc (KEY-062)
         let fullscreen = self.embeds.full.is_some();
-        let (keys, pastes) = ui.input_mut(|i| {
-            let (mut keys, mut pastes) = (Vec::new(), Vec::new());
-            i.events.retain(|e| match e {
-                egui::Event::Key { key: Key::Escape, .. } if fullscreen => true,
-                egui::Event::Text(t) => {
-                    keys.extend(t.chars().map(VimKey::Char));
-                    false
-                }
-                // Ctrl+R redoes (EDIT-021); the other Ctrl chords stay
-                egui::Event::Key { key: Key::R, pressed, modifiers, .. } if (modifiers.ctrl || modifiers.command) && !modifiers.alt && !modifiers.shift && !typing_command => {
-                    if *pressed {
-                        keys.push(VimKey::Redo);
-                    }
-                    false
-                }
-                egui::Event::Key { key, pressed, modifiers, .. } if !(modifiers.ctrl || modifiers.command || modifiers.alt || modifiers.mac_cmd) => {
-                    if *pressed {
-                        let k = match key {
-                            Key::Escape => Some(VimKey::Esc),
-                            Key::Enter => Some(VimKey::Enter),
-                            Key::Backspace => Some(VimKey::Backspace),
-                            Key::ArrowLeft => Some(VimKey::Left),
-                            Key::ArrowRight => Some(VimKey::Right),
-                            Key::ArrowUp => Some(VimKey::Up),
-                            Key::ArrowDown => Some(VimKey::Down),
-                            _ => None,
-                        };
-                        keys.extend(k);
-                    }
-                    false
-                }
-                egui::Event::Paste(p) if paste_pending => {
-                    pastes.push(p.clone());
-                    false
-                }
-                egui::Event::Ime(_) => false,
-                _ => true,
-            });
-            (keys, pastes)
-        });
+        let (mut keys, pastes) = take_vim_events(ui, paste_pending, typing_command, fullscreen);
+        // Ctrl+O and Ctrl+I came from the app's key map (EDIT-303): before the typed keys of this frame
+        keys.splice(0..0, jump_keys);
         let mut fx = Effects::default();
         for p in pastes {
             self.vim.paste(&p, text, &mut fx);
@@ -1881,7 +1935,7 @@ impl NoteEditor {
         }
         let colour = if hovered { theme::palette().link } else { theme::palette().muted };
         ui.painter().with_clip_rect(ui.clip_rect()).galley(rect.min, galley, colour);
-        let mut action = resp.clicked().then(|| EditorAction::OpenLink { target: link.target.clone(), heading: link.heading.clone(), new_tab: false });
+        let mut action = resp.clicked().then(|| EditorAction::OpenLink { target: link.target.clone(), heading: link.heading.clone(), new_tab: false, at: Some(link.range.start) });
         if let Some(g) = copy {
             let rect = Rect::from_min_size(Pos2::new(art.min.x + room - g.size().x, art.max.y + crate::caption::GAP), g.size());
             let button = ui.interact(rect, id.with("copy-into-vault"), egui::Sense::click_and_drag());
@@ -1904,7 +1958,7 @@ impl NoteEditor {
     fn follow_action(link: Option<&(LinkSpan, bool)>, web: Option<&crate::lists::WebLink>, new_tab: bool) -> Option<EditorAction> {
         match (web, link) {
             (Some(w), _) => Some(EditorAction::OpenUrl(w.url.clone())),
-            (None, Some((l, _))) => Some(EditorAction::OpenLink { target: l.target.clone(), heading: l.heading.clone(), new_tab }),
+            (None, Some((l, _))) => Some(EditorAction::OpenLink { target: l.target.clone(), heading: l.heading.clone(), new_tab, at: Some(l.range.start) }),
             (None, None) => None,
         }
     }
@@ -2099,12 +2153,8 @@ impl NoteEditor {
         self.vim_enabled = cfg.vim_mode;
         self.cursor_style = crate::cursor_style::CursorStyle { shape: cfg.cursor_shape, normal_shape: cfg.normal_cursor_shape, blink: cfg.cursor_blink };
         self.esc_cursor = cfg.esc_cursor;
-        self.assist.people_dir = vault_settings.new_contact_folder();
-        self.assist.books = vault_settings.book_folders();
-        self.assist.numbered_headings = cfg.numbered_headings;
-        self.assist.outside = cfg.outside_files;
-        self.assist.set_paperless(&vault_settings.paperless);
-        self.dark_canvas = cfg.dark_canvas;
+        self.assist.apply_settings(cfg, vault_settings);
+        self.dark_canvas = cfg.interface.dark_canvas;
         self.media = media.clone();
     }
 
@@ -2220,6 +2270,7 @@ impl NoteEditor {
             self.focus_before_press = focused;
         }
         // the keys that act on the cursor, in the order they came: the box gets those it can handle right in this frame (EDIT-260)
+        self.do_pages(ui, text);
         changed |= self.order_events(ui, text, rel, note_top);
         changed |= self.apply_requests(ui, text, rel, undo, focused);
 
@@ -2294,6 +2345,8 @@ impl NoteEditor {
                 None => CCursorRange::one(CCursor::new(c)),
             };
             self.set_selection(ui.ctx(), range);
+            // the selection the keyboard comes back to is this one, not that of the note this editor showed before (TPL-091)
+            self.last_selection = Some((range.primary.index.0, range.secondary.index.0));
             ui.ctx().memory_mut(|m| m.request_focus(self.id));
             // a note opened just now may not have the keyboard in the first frame: ask again
             self.focus_retry = 3;
@@ -2509,6 +2562,8 @@ impl NoteEditor {
         let quote_slot = preview.is_some().then(|| ui.painter().add(Shape::Noop));
         let find_slot = self.find.open.then(|| ui.painter().add(Shape::Noop));
         let box_slot = (preview.is_some() && fold.blocks.iter().any(|b| b.kind == crate::fold::FoldKind::Code)).then(|| ui.painter().add(Shape::Noop));
+        // the tint of the push state behind the front matter goes behind the text too (XWIKI-139)
+        let (front, front_slot) = paint::front_slot(ui, text, rel);
         // egui's text box edits the note's text through `NoteText`, which finds the byte of a char by counting (PERF-075)
         let mut buffer = crate::text_buffer::NoteText::between(text, base.byte, base.end);
         let edit = egui::TextEdit::multiline(&mut buffer)
@@ -2617,10 +2672,10 @@ impl NoteEditor {
         self.paint_tables(ui, &view, &TableCx { preview: &preview, tables: &tables, table_keys: &table_keys, folds: &shown_folds.view }, rel, right_click);
         // the result of the query blocks, over their hidden lines (QUERY-033)
         if let Some((note, new_tab)) = self.query.paint(ui, &view, rel, &planned, max_w) {
-            action = Some(EditorAction::OpenLink { target: crate::query_block::target_of(&note), heading: None, new_tab });
+            action = Some(EditorAction::OpenLink { target: crate::query_block::target_of(&note), heading: None, new_tab, at: None });
         }
         if let Some((note, new_tab)) = self.query.open.take() {
-            action = Some(EditorAction::OpenLink { target: crate::query_block::target_of(&note), heading: None, new_tab });
+            action = Some(EditorAction::OpenLink { target: crate::query_block::target_of(&note), heading: None, new_tab, at: None });
         }
         // the diagrams of the Mermaid blocks, over their hidden lines (MERM-007)
         mermaid_ui::paint(ui, &view, &diagrams, base_size, max_w);
@@ -2652,9 +2707,8 @@ impl NoteEditor {
             self.keep_cursor_out(ui, &shown_folds, &view, r);
         }
         // the front matter and the cursor (EDIT-081)
-        let typed = !had_cmd && ui.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Text(_) | egui::Event::Paste(_) | egui::Event::Key { key: Key::Backspace | Key::Delete | Key::Enter, pressed: true, .. })));
-        let cursor_line = resp.has_focus().then(|| self.cursor_line(ui, text));
-        self.fold.follow_cursor(rel, &note_fold, cursor_line, typed);
+        let cursor_line = self.follow_cursor_in_folds(ui, text, rel, &note_fold, resp.has_focus(), had_cmd);
+        paint::paint_front(ui, front_slot, front, &view, resp.rect.right());
         // the boxes of the code blocks (EDIT-080)
         if let Some(slot) = box_slot {
             let shapes = crate::code_box::shapes(ui, &query_ui::without_boxes(&shown_folds, &planned, &diagram_starts), (view.galley(), view.index()), view.pos(), resp.rect.right(), base_size);
@@ -2664,7 +2718,7 @@ impl NoteEditor {
         let painted =
             crate::fold_ui::Painted { id: self.id, view: &view, rel, area: resp.rect, base: base_size, vault, card: card_h.zip(card_full).map(|(shown, full)| crate::fold_ui::CardBox { width: max_w, shown, full, limit: card_limit }) };
         match self.fold.paint(ui, &fold, &painted) {
-            Some(crate::reader::ReaderAction::OpenLink { target, heading, new_tab }) => action = Some(EditorAction::OpenLink { target, heading, new_tab }),
+            Some(crate::reader::ReaderAction::OpenLink { target, heading, new_tab, at }) => action = Some(EditorAction::OpenLink { target, heading, new_tab, at }),
             Some(crate::reader::ReaderAction::OpenDay(day)) => action = Some(EditorAction::OpenDay(day)),
             Some(
                 a @ (crate::reader::ReaderAction::SetProperty { .. }
@@ -2817,7 +2871,7 @@ impl NoteEditor {
             if let Some(hp) = hover {
                 if let Some(byte) = view.char_under(hp).map(|c| markdown::char_to_byte(text, c)) {
                     if let Some((l, _)) = self.win.links(text, byte..byte + 1, vault, rel).into_iter().find(|(l, _)| l.range.contains(&byte)) {
-                        action = Some(EditorAction::OpenLink { target: l.target.clone(), heading: l.heading.clone(), new_tab: true });
+                        action = Some(EditorAction::OpenLink { target: l.target.clone(), heading: l.heading.clone(), new_tab: true, at: Some(l.range.start) });
                     }
                 }
             }
@@ -3022,6 +3076,52 @@ pub fn char_under(galley: &Galley, galley_pos: Pos2, p: Pos2) -> Option<usize> {
     None
 }
 
+/// The keys of vim's frame, taken out of the input so the text box does not see them: the typed text, Esc, Enter, Backspace, the
+/// arrows and Ctrl+R (EDIT-021); the other Ctrl chords stay. The paste events that vim's `p` asked for are the second part.
+fn take_vim_events(ui: &mut Ui, paste_pending: bool, typing_command: bool, fullscreen: bool) -> (Vec<crate::vim::VimKey>, Vec<String>) {
+    use crate::vim::VimKey;
+    ui.input_mut(|i| {
+        let (mut keys, mut pastes) = (Vec::new(), Vec::new());
+        i.events.retain(|e| match e {
+            egui::Event::Key { key: Key::Escape, .. } if fullscreen => true,
+            egui::Event::Text(t) => {
+                keys.extend(t.chars().map(VimKey::Char));
+                false
+            }
+            // Ctrl+R redoes (EDIT-021); the other Ctrl chords stay
+            egui::Event::Key { key: Key::R, pressed, modifiers, .. } if (modifiers.ctrl || modifiers.command) && !modifiers.alt && !modifiers.shift && !typing_command => {
+                if *pressed {
+                    keys.push(VimKey::Redo);
+                }
+                false
+            }
+            egui::Event::Key { key, pressed, modifiers, .. } if !(modifiers.ctrl || modifiers.command || modifiers.alt || modifiers.mac_cmd) => {
+                if *pressed {
+                    let k = match key {
+                        Key::Escape => Some(VimKey::Esc),
+                        Key::Enter => Some(VimKey::Enter),
+                        Key::Backspace => Some(VimKey::Backspace),
+                        Key::ArrowLeft => Some(VimKey::Left),
+                        Key::ArrowRight => Some(VimKey::Right),
+                        Key::ArrowUp => Some(VimKey::Up),
+                        Key::ArrowDown => Some(VimKey::Down),
+                        _ => None,
+                    };
+                    keys.extend(k);
+                }
+                false
+            }
+            egui::Event::Paste(p) if paste_pending => {
+                pastes.push(p.clone());
+                false
+            }
+            egui::Event::Ime(_) => false,
+            _ => true,
+        });
+        (keys, pastes)
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3178,7 +3278,7 @@ mod tests {
         assert_eq!(cursor(&ctx, &ed), 6, "arrow keys are motions too");
         vim_frame(&ctx, &mut t, &mut ed, &mut text, &v, &mut undo, key(Key::Enter));
         vim_frame(&ctx, &mut t, &mut ed, &mut text, &v, &mut undo, key(Key::Backspace));
-        vim_frame(&ctx, &mut t, &mut ed, &mut text, &v, &mut undo, typed("q z"));
+        vim_frame(&ctx, &mut t, &mut ed, &mut text, &v, &mut undo, typed("q Q"));
         assert_eq!(text, "alpha beta\ngamma delta\nsee [[Ide", "no key types in normal mode");
         assert_eq!(cursor(&ctx, &ed), 16, "Enter = j, Backspace = h");
         vim_frame(&ctx, &mut t, &mut ed, &mut text, &v, &mut undo, typed("l"));
@@ -3219,6 +3319,58 @@ mod tests {
         assert!(ed.assist.ac_active, "insert mode: the suggestions open");
     }
 
+    // spec: EDIT-300, EDIT-301, EDIT-302, EDIT-303, EDIT-304
+    #[test]
+    fn counts_operators_text_objects_and_jumps_in_the_real_editor() {
+        let (v, _d) = vault_for_tests("vim-ops");
+        let ctx = egui::Context::default();
+        let mut t = 0.0;
+        let mut undo = crate::undo::Histories::default();
+        let mut ed = NoteEditor::new(egui::Id::unique("vim-ops-ed"));
+        ed.vim_enabled = true;
+        let mut text = String::from("say \"hi there\" now\nsecond line\nthird");
+        let cursor = |ctx: &egui::Context, ed: &NoteEditor| egui::text_edit::TextEditState::load(ctx, ed.id).and_then(|s| s.cursor.char_range()).map(|r| r.primary.index.0).unwrap();
+        let typed = |s: &str| vec![Event::Text(s.into())];
+        let key = |k: Key| vec![Event::Key { key: k, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE }];
+        ed.pending_cursor = Some(8);
+        vim_frame(&ctx, &mut t, &mut ed, &mut text, &v, &mut undo, vec![]);
+        vim_frame(&ctx, &mut t, &mut ed, &mut text, &v, &mut undo, vec![]);
+        assert_eq!(ed.vim_status().as_deref(), Some("NORMAL"));
+        // ci" typed as one frame of text events: the string goes, insert mode takes the next keys
+        vim_frame(&ctx, &mut t, &mut ed, &mut text, &v, &mut undo, typed("ci\""));
+        assert_eq!((text.as_str(), ed.vim_status().as_deref()), ("say \"\" now\nsecond line\nthird", Some("INSERT")));
+        assert_eq!(ed.vim.last_command(), Some("ci\""));
+        vim_frame(&ctx, &mut t, &mut ed, &mut text, &v, &mut undo, typed("X"));
+        assert_eq!(text, "say \"X\" now\nsecond line\nthird");
+        vim_frame(&ctx, &mut t, &mut ed, &mut text, &v, &mut undo, key(Key::Escape));
+        // a count and an operator show while they wait, 2dd takes two lines, u brings them back in one step
+        vim_frame(&ctx, &mut t, &mut ed, &mut text, &v, &mut undo, typed("2d"));
+        assert_eq!(ed.vim_status().as_deref(), Some("NORMAL  2d"));
+        let (copied, _) = vim_frame(&ctx, &mut t, &mut ed, &mut text, &v, &mut undo, typed("d"));
+        assert_eq!((text.as_str(), copied.as_deref()), ("third", Some("say \"X\" now\nsecond line\n")));
+        assert_eq!(ed.vim.last_command(), Some("2dd"));
+        vim_frame(&ctx, &mut t, &mut ed, &mut text, &v, &mut undo, typed("u"));
+        assert_eq!(text, "say \"X\" now\nsecond line\nthird");
+        // counts on motions, and the jump list: gg, G, then Ctrl+O and Ctrl+I as the app asks for them
+        vim_frame(&ctx, &mut t, &mut ed, &mut text, &v, &mut undo, typed("gg"));
+        let top = cursor(&ctx, &ed);
+        vim_frame(&ctx, &mut t, &mut ed, &mut text, &v, &mut undo, typed("2j"));
+        assert_eq!(ed.vim.last_command(), Some("2j"));
+        assert_eq!(cursor(&ctx, &ed), text.find("third").unwrap(), "two lines down, in the same column");
+        vim_frame(&ctx, &mut t, &mut ed, &mut text, &v, &mut undo, typed("gg"));
+        vim_frame(&ctx, &mut t, &mut ed, &mut text, &v, &mut undo, typed("G"));
+        let last = cursor(&ctx, &ed);
+        assert_ne!(last, top);
+        ed.request_jump(true);
+        vim_frame(&ctx, &mut t, &mut ed, &mut text, &v, &mut undo, vec![]);
+        assert_eq!(cursor(&ctx, &ed), top, "Ctrl+O goes back");
+        assert_eq!(ed.vim.last_command(), Some("<C-o>"));
+        ed.request_jump(false);
+        vim_frame(&ctx, &mut t, &mut ed, &mut text, &v, &mut undo, vec![]);
+        assert_eq!(cursor(&ctx, &ed), last, "Ctrl+I goes forward");
+        assert_eq!(text, "say \"X\" now\nsecond line\nthird", "no key typed anything");
+    }
+
     /// One frame of the editor alone in vim mode; returns the action it asked for.
     fn vim_action_frame(ctx: &egui::Context, t: &mut f64, ed: &mut NoteEditor, text: &mut String, v: &Vault, undo: &mut crate::undo::Histories, events: Vec<Event>) -> Option<EditorAction> {
         *t += 0.05;
@@ -3257,7 +3409,7 @@ mod tests {
         // a wiki link: the same action a click gives, heading included
         put_cursor(&ctx, &ed, at(&text, "Notes and links"));
         match vim_action_frame(&ctx, &mut t, &mut ed, &mut text, &v, &mut undo, typed("gt")) {
-            Some(EditorAction::OpenLink { target, heading, new_tab }) => assert_eq!((target.as_str(), heading.as_deref(), new_tab), ("Notes and links", Some("Top"), false)),
+            Some(EditorAction::OpenLink { target, heading, new_tab, .. }) => assert_eq!((target.as_str(), heading.as_deref(), new_tab), ("Notes and links", Some("Top"), false)),
             _ => panic!("gt on a wiki link did not open it"),
         }
         // the markdown link and the bare URL
@@ -4780,6 +4932,25 @@ mod tests {
         match click_word(&mut h, &mut ed, &mut text, &v, rel, "example.org") {
             Some(EditorAction::OpenUrl(u)) => assert_eq!(u, "https://example.org/t"),
             _ => panic!("an address in the front matter should open the browser"),
+        }
+    }
+
+    // spec: LINK-044
+    #[test]
+    fn link_044_a_click_on_a_link_in_a_callout_carries_its_place_in_the_note() {
+        let (v, _d) = vault_for_tests("callout-link-place");
+        let rel = Path::new("Start here.md");
+        let mut text = String::from("See [[Zed Missing|Body]] today.\n\n> [!info] Attendees\n> - [[Zed Missing|Listed]]\n> > - [[Zed Missing|Deep]]\n");
+        let mut ed = NoteEditor::new(egui::Id::unique("callout-link-place"));
+        let mut h = Harness { ctx: egui::Context::default(), time: 0.0, texts: vec![], rects: vec![] };
+        h.frame(&mut ed, &mut text, &v, rel, vec![]);
+        h.frame(&mut ed, &mut text, &v, rel, vec![]);
+        for word in ["Body", "Listed", "Deep"] {
+            let link = text.find(&format!("[[Zed Missing|{word}]]")).unwrap();
+            match click_word(&mut h, &mut ed, &mut text, &v, rel, word) {
+                Some(EditorAction::OpenLink { at: Some(at), .. }) => assert!((link..link + "[[Zed Missing|]]".len() + word.len()).contains(&at), "{word}: {at} is inside the link at {link}"),
+                _ => panic!("a click on {word} should open its link with its place"),
+            }
         }
     }
 

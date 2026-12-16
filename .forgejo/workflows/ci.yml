@@ -192,10 +192,6 @@ jobs:
       - name: Clippy
         run: cargo clippy --all-targets --locked -- -D warnings
 
-      # the Matrix client is a default cargo feature: the build without it must keep compiling (CHAT-008)
-      - name: Clippy without the Matrix client
-        run: cargo clippy --all-targets --locked --no-default-features --features typst -- -D warnings
-
       # the seeding tool of the Matrix test stack is a crate of its own, checked by nothing else (CHAT-240)
       - name: Clippy of the Matrix seeding tool
         run: cargo clippy --all-targets --locked --manifest-path tools/matrix-seed/Cargo.toml -- -D warnings
@@ -392,8 +388,19 @@ jobs:
         # podman's image storage, kept between runs (ADR-0022): a tag run reuses the TeX image and the
         # CalDAV and mail images instead of building and pulling them again
         - /srv/data/deployments/forgejo-runner/cache/shale/containers:/var/lib/containers
+        # NO volume for the Matrix CI tenant (#1103, CHAT-560) here: a bind mount of a host folder that does not exist makes the
+        # engine refuse to start the job container. The tenant's folder is mounted as /etc/shale-test/ci by the runner's own
+        # configuration (container.options), where it is made with the runner; without it there is no such folder in the container,
+        # and env-tests.sh runs as before (the tests that need a second user say SKIPPED)
     env:
       CARGO_TARGET_DIR: /cache/target-env
+      # BUILD-076, #1087: a cold build of this job's target folder was killed (SIGKILL, the kernel's out-of-memory
+      # killer) in the weekly run 489, in the warm-up, before any stack started: rustc of the `shale` binary, with
+      # every core's rustc running beside it. Two compile jobs at a time and no line tables for the workspace crates
+      # (the dependencies keep theirs, Cargo.toml) keep the peak low; a failing test still names its line, and the
+      # cost is a slower cold build. The other jobs build with the defaults and are not affected.
+      CARGO_BUILD_JOBS: '2'
+      CARGO_PROFILE_DEV_DEBUG: '0'
     steps:
       - name: Trust the runner's extra CA, if any
         run: |
@@ -520,7 +527,7 @@ jobs:
           # and the TeX image built again from the current TeX Live, so upstream breakage shows up within a week (ADR-0020, ADR-0026); only the weekly run:
           SHALE_ENV_TESTS_TEX_REFRESH: ${{ github.event_name == 'schedule' && 'yes' || 'no' }}
           # explicit and narrower than the all_suites default of `run`: the extension (#872), UI-test and XWiki stacks are untried on the runner; scripts/land.sh runs them
-          SHALE_ENV_TESTS_SUITES: calendar::env_tests mail_env tex_env forgejo_env smb_fuse_env matrix_env zammad::env_tests
+          SHALE_ENV_TESTS_SUITES: addon_caldav::env_tests mail_env tex_env forgejo_env smb_fuse_env matrix_env zammad::env_tests
           # the cargo builds (warm-up, seeding tool, Zammad helper) finish before any server stack starts: rustc was killed (SIGKILL,
           # probably out of memory) while it built next to the running stacks on the arm64 runner (#1087)
           SHALE_ENV_TESTS_BUILD_FIRST: 'yes'

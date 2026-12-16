@@ -86,7 +86,9 @@ impl Account {
         if others.iter().any(|o| o.name.trim().eq_ignore_ascii_case(self.name.trim())) {
             return Some("Another account has this name.".into());
         }
-        if !self.url.trim().is_empty() || needs_url {
+        // an account that names a login of the registry has the login's address (EXT-194), so it has none of its own to check
+        let by_login = schema.fields.iter().any(|f| f.kind == FieldKind::Login);
+        if !self.url.trim().is_empty() || (needs_url && !by_login) {
             if let Err(e) = crate::http_curl::check_url(self.base().as_str()) {
                 return Some(format!("The address: {e}."));
             }
@@ -133,7 +135,8 @@ fn is_blank(v: Option<&Value>) -> bool {
 fn field_problem(f: &SchemaField, v: Option<&Value>) -> Option<String> {
     let label = &f.label;
     match &f.kind {
-        FieldKind::Text if f.required && is_blank(v) => Some(format!("{label} is required.")),
+        FieldKind::Text | FieldKind::Login if f.required && is_blank(v) => Some(format!("{label} is required.")),
+        FieldKind::Login if v.is_some_and(|v| !v.is_string()) => Some(format!("{label} must be a login of the list.")),
         FieldKind::Text if v.is_some_and(|v| !v.is_string()) => Some(format!("{label} must be text.")),
         FieldKind::Number => match v {
             Some(n) if n.as_f64().is_some_and(f64::is_finite) => None,

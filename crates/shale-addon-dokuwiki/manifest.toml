@@ -1,0 +1,48 @@
+# The manifest of the DokuWiki add-on (EXT-009, EXT-143, EXT-144): what the host reads at install and draws. It declares no network
+# capability: the importer reads one folder that the host unpacked and checked (EXT-145) and proposes notes and files (EXT-146).
+id = "dokuwiki"
+version = "0.9.0"
+# ships switched on: the importer works out of the box (EXT-144)
+default_enabled = true
+# the name the host shows
+name = "DokuWiki"
+
+[protocol]
+min = "1.0"
+max = "1.1"
+
+[capabilities]
+
+# The one-time import of a DokuWiki (IMP-088 to IMP-099, CLI-039): the host draws the menu and palette entry and the command
+# `shale import dokuwiki <source> --folder <new folder>` from this table.
+[[importers]]
+id = "import"
+name = "DokuWiki"
+menu_label = "Import a DokuWiki…"
+input = "folder_or_archive"
+archive = ["tar", "tar.gz", "tgz"]
+cli_alias = "dokuwiki"
+network = false
+# What the helper reads (EXT-145): the host looks at nothing else of the input, so a link in `lib/plugins` or `conf/license.php` of a
+# Docker export does not matter. A link inside these is left out and said in the report.
+reads = [
+    "data/pages", "data/media", "data/meta",
+    "pages", "media", "meta",
+    "conf/local.php", "conf/interwiki.conf", "conf/plugins.local.php", "conf/plugins.required.php",
+]
+
+# The doorway to the importer's form (EXT-238, EXT-244): the host draws these links in the Import dialog and on the Import page of Settings, and a
+# click opens this add-on's page at the import section. They replace the importer's button in the Import dialog.
+[[links]]
+id = "import-dialog"
+place = "dialog.import"
+label = "DokuWiki import…"
+labels = { de = "DokuWiki-Import…" }
+section = "importer.import"
+
+[[links]]
+id = "import-settings"
+place = "settings.import"
+label = "DokuWiki import…"
+labels = { de = "DokuWiki-Import…" }
+section = "importer.import"

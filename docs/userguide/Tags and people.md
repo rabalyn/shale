@@ -41,6 +41,14 @@ Shale compares with the user ID of a contact from an add-on such as Zammad when 
 empty skips that step. A book that an add-on adds (Zammad contacts) has no such box and is never written by an import. An example is
 [[Ada Example]].
 
+- **A person from a new link**: click a red `[[John Doe]]` and choose **New person in <book>**: the note is `John Doe.md` in the
+  book (a book sorts by name, so **a note in an address book has no `YYMMDD_` date prefix**; the day it was made is its `created:`
+  property), with `type: person` and the empty keys `email`, `phone`, `organization` and `role` to fill in. When the folder of the
+  book has a template rule ([[Templates]]) the note starts from that template instead. If a person with that name (or "Doe, John") is
+  there already, **Use John Doe** comes first and the link points at them. See [[Notes and links]].
+- **Moving a note into an address book** (drag it onto the book's folder) makes it a person note: the date prefix is dropped from
+  its name (links are updated; a name that exists asks), its day becomes `created:` when it has none, and the person keys are added
+  without changing a key it has. Moving it out again changes nothing back.
 - Type `[[p ` and a name to pick a person from any of the books. The link that is written is a normal `[[Name]]`
   link, so other markdown tools understand it too. "New contact" makes a note from a template
   (e-mail, phone, organization, notes).
@@ -48,6 +56,42 @@ empty skips that step. A book that an add-on adds (Zammad contacts) has no such 
   contact notes (by e-mail address, else by name; "Müller, Hans" is "Hans Müller"). For ticked
   people without a note one is made, and the imported note gets a `people` property, so each contact
   note's backlinks show every mail and meeting with that person.
+
+# Contact groups
+
+A **group** is a note in an address book with `type: group` or a `members` list of links to person notes:
+
+```
+---
+type: group
+members:
+  - "[[Anna]]"
+  - "[[Ben]]"
+---
+```
+
+A group is not a person: it is not offered as a person, not matched to mail senders and has no contact card of its own. A person's card
+shows a **Groups** line with a link to each group the person is in.
+
+- **Inserting a group**: **Insert group…** in the command palette ([[Command palette]]) puts a group at the cursor; the question for people of a
+  template ([[Templates]]) lists the groups too, marked "(group)". Shale asks **Insert the link to the group** (one `[[Team A]]` line) or
+  **Insert all its people**, which writes a **group block**, a callout with one line for each member in the order of `members`:
+
+```
+> [!group] [[Team A]]
+> - [[Anna]]
+> - [[Ben]]
+```
+
+  Use the group question on a line of its own in a template, not behind a prefix such as `- `.
+- **The block follows the group**: when the members of a group change, or the note of a member really changes, Shale marks the group blocks
+  in the notes that link to the group (the backlinks of the group), and nothing else in those notes:
+  `~~[[Anna]]~~ (removed 2026-12-14)` for a person who left, a green `(added 2026-12-14)` line at the end of the block for a new member, a
+  yellow `(changed 2026-12-14)` line for a member whose note changed. The word is in the language of the window, and a line shows only the
+  latest state; the earlier ones are in the file history ([[File history]]). A person you deleted from a block by hand is not written
+  again. A change is a real one only when the note differs in more than `created`, `modified`, `updated` and `synced` (and the `synced` of
+  an identity), so saving without an edit changes no note. A note that is open gets the change as one undo step (Ctrl+Z takes it back);
+  the other notes are updated in the background.
 
 ![[people-import.webp]]
 

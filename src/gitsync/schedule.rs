@@ -5,11 +5,10 @@
 
 use crate::app::ShaleApp;
 use crate::busy::Key;
-use crate::drawing::DrawingDoc;
 use crate::git::host::diagnose;
 use crate::git::host::test_sync::Problem;
 use crate::git::{self, lfs, Git};
-use crate::gitsync::{self, Report};
+use crate::gitsync::{self, Report, SyncFailure};
 use crate::vault::rel_to_string;
 use eframe::egui;
 use std::path::{Path, PathBuf};
@@ -25,12 +24,12 @@ impl ShaleApp {
     pub(crate) fn git_sync_tick(&mut self, ctx: &egui::Context) {
         if let Some((root, rx)) = &self.sync.job {
             let r = match rx.try_recv() {
-                Ok(r) => r.unwrap_or_else(|_| Err("the sync stopped with an internal error".into())),
+                Ok(r) => r.unwrap_or_else(|_| Err(SyncFailure::from("the sync stopped with an internal error"))),
                 Err(TryRecvError::Empty) => {
                     ctx.request_repaint_after(Duration::from_millis(200));
                     return;
                 }
-                Err(TryRecvError::Disconnected) => Err("the sync stopped unexpectedly".into()),
+                Err(TryRecvError::Disconnected) => Err(SyncFailure::from("the sync stopped unexpectedly")),
             };
             let root = root.clone();
             self.sync.job = None;
@@ -104,18 +103,18 @@ impl ShaleApp {
             "Syncing with git…",
             move || {
                 let exclusive = match vault_lock.as_ref().map(|l| l.convert(false)) {
-                    Some(Ok(false)) => return Err("Another Shale command holds this vault; try again in a moment.".to_string()),
-                    Some(Err(e)) => return Err(format!("The lock of the vault could not be taken: {e}")),
+                    Some(Ok(false)) => return Err(SyncFailure::from("Another Shale command holds this vault; try again in a moment.")),
+                    Some(Err(e)) => return Err(SyncFailure::from(format!("The lock of the vault could not be taken: {e}"))),
                     held => held.is_some(),
                 };
                 // a failed sign-in with an SSH key is looked at here, off the frame (SYNC-077)
-                let r = gitsync::sync(&git, &job_root, &opts, &tree);
+                let r = gitsync::sync_report(&git, &job_root, &opts, &tree);
                 if let Some(l) = vault_lock.as_ref().filter(|_| exclusive) {
                     // (a failure to take the shared lock back is not the sync's)
                     let _ = l.convert(true);
                 }
                 let found = match &r {
-                    Err(e) => diagnose::gather(&git, &job_root, &home, e),
+                    Err(f) => diagnose::gather(&git, &job_root, &home, &f.error),
                     Ok(_) => Default::default(),
                 };
                 if let Ok(mut f) = facts.lock() {
@@ -134,19 +133,23 @@ impl ShaleApp {
     }
 
     /// Bring buffers in line with what the sync changed (SYNC-013) and tell the user (SYNC-014).
-    pub(crate) fn after_sync(&mut self, root: &Path, r: Result<Report, String>) {
+    pub(crate) fn after_sync(&mut self, root: &Path, r: Result<Report, SyncFailure>) {
         let when = {
             let (_, sod) = crate::time::utc_to_local(crate::time::now());
             crate::time::hhmm(sod)
         };
         let report = match r {
             Ok(rep) => rep,
-            Err(e) => {
+            Err(SyncFailure { error: e, report }) => {
                 let repeated = matches!(&self.sync.last, Some((_, Err(old))) if *old == e);
                 if !repeated {
                     self.toast(format!("Git sync failed: {}", self.sync_problem(&e).map_or(e.clone(), |p| p.words())));
                 }
                 self.sync.last = Some((when, Err(e)));
+                // SYNC-123: what the sync did before it failed is real: the buffers, the settings and the conflict copies follow it
+                if !report.changed.is_empty() || !report.conflicts.is_empty() {
+                    self.take_in(root, &report);
+                }
                 return;
             }
         };
@@ -160,6 +163,12 @@ impl ShaleApp {
         if lfs::pull_after_sync(&self.vdata.settings.sync.lfs_download, root) && self.vault.as_ref().map(|v| v.root.as_path()) == Some(root) {
             self.sync.pulls.push_back(None);
         }
+        self.take_in(root, &report);
+    }
+
+    /// The files a sync changed, in the window: buffers reloaded, edits made meanwhile kept as copies, the settings read
+    /// again, the notes rescanned, and one message for what came in and for the copies (SYNC-013, SYNC-014).
+    fn take_in(&mut self, root: &Path, report: &Report) {
         if self.vault.as_ref().map(|v| v.root.as_path()) != Some(root) {
             return; // another vault was opened meanwhile
         }
@@ -173,46 +182,7 @@ impl ShaleApp {
                 }
                 continue;
             }
-            let abs = root.join(rel);
-            // edited while the sync ran: the buffer goes to a conflict copy, never over the file
-            let note_copy = match self.notes.get(rel) {
-                Some(doc) if doc.dirty => Some(doc.text.clone().into_bytes()),
-                _ => None,
-            };
-            let drawing_copy = match self.drawings.get(rel) {
-                Some(d) if d.dirty => d.file_text().ok().map(String::into_bytes),
-                _ => None,
-            };
-            let mut keep_buffer = false;
-            if let Some(bytes) = note_copy.or(drawing_copy) {
-                match crate::vault::write_conflict_copy(root, rel, &bytes) {
-                    Ok(copy) => copies.push(copy),
-                    Err(e) => {
-                        failures.push(format!("Could not save your edits of “{}” as a copy: {e}", rel_to_string(rel)));
-                        keep_buffer = true;
-                    }
-                }
-            }
-            if keep_buffer {
-                continue;
-            }
-            let text = match crate::fsutil::read_to_string(&abs) {
-                Ok(t) => t,
-                Err(e) => {
-                    // read-only with the reason, never an empty buffer (DATA-008)
-                    if let Some(doc) = self.notes.get_mut(rel) {
-                        doc.reload(String::new(), Some(e.to_string()));
-                    }
-                    continue;
-                }
-            };
-            if let Some(doc) = self.notes.get_mut(rel) {
-                doc.reload(text, None);
-            } else if self.drawings.contains_key(rel) {
-                let d = DrawingDoc::new(rel.clone(), &text);
-                self.scenes.put(rel, d.scene.clone());
-                self.drawings.insert(rel.clone(), d);
-            }
+            self.sync_buffer(root, rel, &mut copies, &mut failures);
         }
         if let Some(v) = self.vault.as_mut() {
             v.rescan();
@@ -232,6 +202,60 @@ impl ShaleApp {
         }
         for f in failures {
             self.toast(f);
+        }
+    }
+
+    /// One file the sync changed: an open note or drawing with unsaved edits goes to a conflict copy first, then the buffer takes the file (SYNC-013).
+    /// A buffer whose edits could not be put in a copy stays as it is, and the failure is told.
+    fn sync_buffer(&mut self, root: &Path, rel: &Path, copies: &mut Vec<PathBuf>, failures: &mut Vec<String>) {
+        let abs = root.join(rel);
+        // edited while the sync ran: the buffer goes to a conflict copy, never over the file
+        let note_copy = match self.notes.get(rel) {
+            Some(doc) if doc.dirty => Some(doc.text.clone().into_bytes()),
+            _ => None,
+        };
+        // a drawing that gives no bytes stays in its buffer, and the person is told (#1372)
+        let mut keep_buffer = false;
+        let drawing_copy = match self.drawings.get(rel) {
+            Some(d) if d.dirty => match d.file_text() {
+                Ok(text) => Some(text.into_bytes()),
+                Err(e) => {
+                    failures.push(format!("Could not save your edits of “{}” as a copy ({e}), so they stay in the open drawing", rel_to_string(rel)));
+                    keep_buffer = true;
+                    None
+                }
+            },
+            _ => None,
+        };
+        if let Some(bytes) = note_copy.or(drawing_copy) {
+            match crate::vault::write_conflict_copy(root, rel, &bytes) {
+                Ok(copy) => copies.push(copy),
+                Err(e) => {
+                    failures.push(format!("Could not save your edits of “{}” as a copy: {e}", rel_to_string(rel)));
+                    keep_buffer = true;
+                }
+            }
+        }
+        if keep_buffer {
+            return;
+        }
+        // a note is read as the vault reads it, in its own encoding (DATA-008): a Windows-1252 note shows its text, not an empty read-only buffer (#1372)
+        let read = if self.notes.contains_key(rel) { crate::vault::read_note_file(&abs).map(|(text, _)| text) } else { crate::fsutil::read_to_string(&abs) };
+        let text = match read {
+            Ok(t) => t,
+            Err(e) => {
+                // read-only with the reason, never an empty buffer (DATA-008)
+                if let Some(doc) = self.notes.get_mut(rel) {
+                    doc.reload_dropping_edits(String::new(), Some(e.to_string()));
+                }
+                return;
+            }
+        };
+        // the edits were written to a copy above, so the buffer takes the file
+        if let Some(doc) = self.notes.get_mut(rel) {
+            doc.reload_dropping_edits(text, None);
+        } else if self.drawings.contains_key(rel) {
+            self.reload_drawing_dropping_edits(rel);
         }
     }
 }

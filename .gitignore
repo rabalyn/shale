@@ -3,8 +3,10 @@
 # the cargo home of the sandbox this was first made in
 /.cargo-home
 notes/
+!docs/screenshots/fixtures/*/templates/notes/
 /tests/mail-env/certs/
 /tests/caldav-env/certs/
+/tests/forgejo-env/certs/
 /tests/zammad-env/.work/
 /tests/xwiki-env/.work/
 lcov.info

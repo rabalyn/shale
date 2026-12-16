@@ -14,6 +14,7 @@ pub mod look;
 mod package;
 mod reference;
 mod thesis;
+mod webp;
 mod xml;
 
 #[cfg(test)]
@@ -27,9 +28,9 @@ mod schema_check;
 #[cfg(test)]
 mod thesis_tests;
 
-use crate::pdf::tex::compile::WorkDir;
-use crate::pdf::tex::proc::{self, Ending};
+use crate::proc_run::{self, Ending};
 use crate::vault::{rel_to_string, Vault};
+use crate::work_dir::WorkDir;
 pub use look::PrintLook;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -304,6 +305,8 @@ pub struct Job {
     pub thesis: Option<thesis::Setup>,
     /// what the export has to say about the thesis syntax (DOCX-016)
     pub warnings: Vec<String>,
+    /// A note of the export has a marker of the person's version without its partner (OWN-020): nothing is exported, and this says which note and line.
+    pub refused: Option<String>,
     /// the dialog's box "Include images from the web" (EDIT-186, #793): the export downloads them through the cache; off, they are links
     pub web_images: bool,
     /// the images that could not be had, written by the export when it ran, for the dialog to say
@@ -329,6 +332,7 @@ impl Job {
     pub fn new(pandoc: PathBuf, vault: &Vault, rel: &Path, text: &str, original: Option<&Path>, toc: bool, toc_break: bool) -> Job {
         // the comments are gone, a carousel of images shows every image, with its caption (DOCX-020, DOCX-018)
         // the embedded notes are written out first (LINK-019, #766)
+        crate::markdown::export_prep::begin();
         let embedded = crate::markdown::export_embeds::expand(vault, rel, text);
         // a picture or PDF that is still an LFS pointer is left out, with a warning: pandoc would read the pointer's text (SYNC-099)
         let (embedded, pointers) = crate::markdown::export_embeds::leave_out_pointers(vault, rel, &embedded);
@@ -336,6 +340,8 @@ impl Job {
         let text = &*crate::markdown::export_prep::prepare_for_export(&embedded);
         let mut thesis = thesis::prepare(vault, rel, text);
         thesis.warnings.extend(pointers);
+        thesis.warnings.extend(crate::markdown::export_prep::left_out_words(crate::markdown::export_prep::take_left_out(), "exported"));
+        let refused = crate::markdown::export_prep::refused_as_error().err();
         let svg_tex = |target: &str| {
             let abs = crate::math::svg::is_svg_target(target).then(|| vault.resolve(target, Some(rel)).map(|p| vault.abs(&p))).flatten()?;
             crate::math::svg::cached(&abs).map(|f| f.tex.clone())
@@ -356,6 +362,7 @@ impl Job {
             timeout: TIMEOUT,
             thesis: thesis.setup,
             warnings: thesis.warnings,
+            refused,
             web_images: false,
             web_warnings: Default::default(),
             note: rel_to_string(rel),
@@ -364,7 +371,7 @@ impl Job {
 }
 
 /// What pandoc's ending says about a run that has not succeeded; `Ok` for one that has.
-fn ended(run: &proc::Run, timeout: Duration) -> Result<(), String> {
+fn ended(run: &proc_run::Run, timeout: Duration) -> Result<(), String> {
     match run.ending {
         Ending::Exited(Some(0)) => Ok(()),
         Ending::TimedOut => Err(format!("pandoc needed more than {} seconds and was stopped", timeout.as_secs_f64())),
@@ -378,6 +385,9 @@ fn ended(run: &proc::Run, timeout: Duration) -> Result<(), String> {
 /// Make the Word file of the job (DOCX-002): in a private temporary folder, removed afterwards. Returns the
 /// finished file; nothing is written outside the folder. `cancel` stops it.
 pub fn export(job: &Job, cancel: &AtomicBool) -> Result<Vec<u8>, String> {
+    if let Some(why) = &job.refused {
+        return Err(why.clone());
+    }
     let work = WorkDir::new().map_err(|e| format!("could not make a temporary folder: {e}"))?;
     let write = |name: &str, bytes: &[u8]| work.write(name, bytes).map_err(|e| format!("could not write {name} to the temporary folder: {e}"));
     write("filter.lua", FILTER.as_bytes())?;
@@ -402,20 +412,23 @@ pub fn export(job: &Job, cancel: &AtomicBool) -> Result<Vec<u8>, String> {
     let width = reference::text_width(&template, &job.look);
     // the diagrams of the note as pictures of the work folder (MERM-013), then the text pandoc reads
     let note = diagram::embed(&note, &job.note, &work, width, &mut outside, &job.web_warnings);
+    // the WebP pictures as PNG files of the work folder, which pandoc searches before the vault (DOCX-025)
+    let note = webp::as_png(&note, &job.root, &work);
     write("note.md", note.as_bytes())?;
     // the vault for its pictures (vetted by the filter, SEC-038), the folder of the web pictures Shale wrote, and the work folder, the only one pandoc writes in (SEC-060)
     let home = work.path().join("home");
     std::fs::create_dir(&home).map_err(|e| format!("could not make a temporary folder: {e}"))?;
     let policy = crate::sandbox::policies::pandoc_export(&job.pandoc, &job.root, &[crate::web_images::job_dir()], work.path(), job.timeout);
+    let resources = std::env::join_paths([work.path(), job.root.as_path()]).unwrap_or_else(|_| job.root.clone().into_os_string());
     let setup = |cmd: &mut std::process::Command| {
         crate::sandbox::policies::private_home(cmd, &home);
-        cmd.args(args(&work.path().join("note.md"), &work.path().join("filter.lua"), &job.root, &work.path().join("reference.docx"), width, &out, job.toc)).current_dir(work.path());
+        cmd.args(args(&work.path().join("note.md"), &work.path().join("filter.lua"), Path::new(&resources), &work.path().join("reference.docx"), width, &out, job.toc)).current_dir(work.path());
         cmd.args(media_args(&outside));
         if let Some(t) = &job.thesis {
             cmd.args(thesis::args(t, work.path()));
         }
     };
-    let run = crate::pandoc_limit::run(&job.pandoc, &policy, setup, |cmd| proc::run(cmd, job.timeout, Some(cancel), |_| {})).map_err(|e| format!("pandoc could not be started: {e}"))?;
+    let run = crate::pandoc_limit::run(&job.pandoc, &policy, setup, |cmd| proc_run::run(cmd, job.timeout, Some(cancel), |_| {})).map_err(|e| format!("pandoc could not be started: {e}"))?;
     ended(&run, job.timeout)?;
     let made = crate::fsutil::read(&out).map_err(|e| format!("pandoc made no file: {e}"))?;
     finish::finish(&made, &job.look)

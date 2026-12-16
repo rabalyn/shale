@@ -51,7 +51,6 @@ impl ShaleApp {
                 self.usage_start(id, Kind::Clear);
                 false
             }
-            #[cfg(feature = "matrix")]
             Ask::ClearMatrixMedia(account) => {
                 // the Matrix thread empties that account's media cache and answers (`usage_matrix_cleared`)
                 if self.usage.matrix_clear_start(&account) {
@@ -183,7 +182,6 @@ impl ShaleApp {
     }
 
     /// The Matrix client answered a "Clear" of an account's media cache (CHAT-426): say what happened and count again.
-    #[cfg(feature = "matrix")]
     pub fn usage_matrix_cleared(&mut self, account: &str, result: Result<u64, String>) {
         let wake = self.usage_wake();
         let text = self.usage.matrix_cleared(account, result, wake);

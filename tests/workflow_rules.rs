@@ -191,7 +191,7 @@ fn check_vendor(args: &[&str], root: &Path) -> (bool, String) {
     (out.status.success(), format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)))
 }
 
-// spec: FORGE-029, BUILD-060, BUILD-061, BUILD-062, BUILD-063
+// spec: FORGE-029, BUILD-060, BUILD-061, BUILD-062, BUILD-063, BUILD-065
 #[cfg(unix)]
 #[test]
 fn forge_028_vendor_matches_its_checksums() {
@@ -255,7 +255,7 @@ fn build_058_codeql_scans_the_shipped_languages_without_tests_and_keeps_findings
     got.sort();
     assert_eq!(got, vec![("contents", "read"), ("security-events", "write")]);
     let langs: Vec<&str> = get(job, "strategy").and_then(|s| get(s, "matrix")).and_then(|m| get(m, "language")).and_then(Value::as_sequence).unwrap().iter().filter_map(Value::as_str).collect();
-    assert_eq!(langs, ["actions", "javascript-typescript", "rust"]);
+    assert_eq!(langs, ["actions", "javascript-typescript", "python", "rust"]);
     assert_eq!(get(job, "env").and_then(|e| get(e, "CODEQL_EXTRACTOR_RUST_OPTION_CARGO_CFG_OVERRIDES")).and_then(Value::as_str), Some("-test"));
     let step = |prefix: &str| steps(job).into_iter().find(|s| uses(s).starts_with(prefix)).unwrap_or_else(|| panic!("no step {prefix}"));
     let init = get(step("github/codeql-action/init@"), "with").unwrap();
@@ -270,24 +270,37 @@ fn build_058_codeql_scans_the_shipped_languages_without_tests_and_keeps_findings
     assert!(steps(job).iter().all(|s| !run(s).contains("sarif") && !run(s).contains("gh ")), "no step prints or posts findings");
 }
 
-// spec: BUILD-058, #1125: Python and Ruby are not in the CodeQL matrix because every such file is vendored or a test, which the
-// configuration leaves out (CodeQL fails a language without a file to read); a shipped one needs its language in the matrix again
+// spec: BUILD-058, #1125, #1104: the matrix has `python` exactly when a shipped Python file exists (scripts/perf-window/) and `ruby` exactly
+// when a shipped Ruby file exists (outside the folders the configuration leaves out); CodeQL fails a language without a file to read
 #[test]
-fn build_058_no_shipped_python_or_ruby_file_exists_while_the_matrix_lacks_those_languages() {
+fn build_058_the_matrix_has_python_and_ruby_exactly_when_a_shipped_file_of_them_exists() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let out = std::process::Command::new("git").arg("-C").arg(root).args(["ls-files", "-z"]).output().expect("git ls-files");
     assert!(out.status.success(), "git ls-files failed");
     let left_out: Vec<std::path::PathBuf> = ["vendor", "extension/vendor", "tools/matrix-seed", "tests"].iter().map(|p| p.split('/').collect()).collect();
-    let shipped: Vec<String> = String::from_utf8_lossy(&out.stdout)
-        .split('\0')
-        .filter(|f| !f.is_empty())
-        .map(Path::new)
-        .filter(|p| p.extension().is_some_and(|e| e == "py" || e == "rb"))
-        .filter(|p| !left_out.iter().any(|d| p.starts_with(d)))
-        .filter(|p| root.join(p).exists())
-        .map(|p| p.display().to_string())
-        .collect();
-    assert!(shipped.is_empty(), "{shipped:?} is Python or Ruby code outside the folders CodeQL leaves out: add that language to the matrix of .github/workflows/codeql.yml again (BUILD-058, #1125)");
+    let listing = String::from_utf8_lossy(&out.stdout).into_owned();
+    let shipped = |ext: &str| -> Vec<String> {
+        listing
+            .split('\0')
+            .filter(|f| !f.is_empty())
+            .map(Path::new)
+            .filter(|p| p.extension().is_some_and(|e| e == ext))
+            .filter(|p| !left_out.iter().any(|d| p.starts_with(d)))
+            .filter(|p| root.join(p).exists())
+            .map(|p| p.display().to_string())
+            .collect()
+    };
+    let wf = codeql_workflow();
+    let job = jobs(&wf)[0].1;
+    let langs: Vec<&str> = get(job, "strategy").and_then(|s| get(s, "matrix")).and_then(|m| get(m, "language")).and_then(Value::as_sequence).unwrap().iter().filter_map(Value::as_str).collect();
+    for (lang, ext) in [("python", "py"), ("ruby", "rb")] {
+        let files = shipped(ext);
+        assert_eq!(
+            langs.contains(&lang),
+            !files.is_empty(),
+            "the matrix of .github/workflows/codeql.yml must have `{lang}` exactly when a shipped .{ext} file exists outside the folders CodeQL leaves out (BUILD-058, #1125); files: {files:?}"
+        );
+    }
 }
 
 // spec: BUILD-058: what is left out is vendored code and tests, and the entries that name one file name a file that exists
@@ -309,5 +322,32 @@ fn build_058_the_codeql_configuration_leaves_out_vendored_code_and_tests_only() 
         if !p.contains('*') {
             assert!(root.join(p).exists(), "{p} is left out but does not exist: remove the entry");
         }
+    }
+}
+
+// spec: BUILD-076: the env-tests job of the Forgejo CI builds with two jobs and without line tables for the workspace crates (#1087)
+#[test]
+fn build_076_the_env_tests_job_limits_the_memory_of_its_build() {
+    let (_, text) = workflows(".forgejo/workflows").into_iter().find(|(n, _)| n == "ci.yml").expect("ci.yml");
+    let wf: Value = serde_yaml::from_str(&text).unwrap();
+    let job = jobs(&wf).into_iter().find(|(n, _)| n == "env-tests").expect("job env-tests").1;
+    let env = get(job, "env").expect("env of env-tests");
+    let jobs_setting = get(env, "CARGO_BUILD_JOBS").and_then(Value::as_str).expect("CARGO_BUILD_JOBS");
+    assert!(jobs_setting.parse::<u32>().is_ok_and(|n| (1..=2).contains(&n)), "at most two compile jobs, got {jobs_setting}");
+    assert_eq!(get(env, "CARGO_PROFILE_DEV_DEBUG").and_then(Value::as_str), Some("0"));
+}
+
+// spec: CHAT-560: ci.yml has no volume for the Matrix CI tenant's folder: a bind mount of a missing host folder keeps the job from starting, and
+// the runner's own configuration mounts it; env-tests.sh finds the tenant by the path /etc/shale-test/ci (#1103)
+#[test]
+fn chat_560_the_env_tests_job_mounts_no_matrix_tenant_folder_the_script_finds_it_by_path() {
+    let (_, text) = workflows(".forgejo/workflows").into_iter().find(|(n, _)| n == "ci.yml").expect("ci.yml");
+    let wf: Value = serde_yaml::from_str(&text).unwrap();
+    let job = jobs(&wf).into_iter().find(|(n, _)| n == "env-tests").expect("job env-tests").1;
+    let volumes: Vec<&str> = get(get(job, "container").expect("container"), "volumes").and_then(Value::as_sequence).expect("volumes").iter().filter_map(Value::as_str).collect();
+    assert!(!volumes.iter().any(|v| v.contains("/etc/shale-test") || v.contains("matrix")), "a new host folder in `volumes` must exist before the job starts: {volumes:?}");
+    let script = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(".forgejo/scripts/env-tests.sh")).unwrap();
+    for path in ["$etc_dir/ci/matrix-env.env", "$etc_dir/ci/state", "$etc_dir/ci/seed"] {
+        assert!(script.contains(path), "env-tests.sh does not look at {path}");
     }
 }

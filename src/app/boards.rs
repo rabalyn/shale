@@ -38,7 +38,7 @@ impl ShaleApp {
                 b.current = infos.first().map(|i| i.rel.clone());
             }
             let keys = self.modal.is_none() && !egui::Popup::is_any_open(&ctx) && ctx.memory(|m| m.focused().is_none());
-            let mut env = Env { vault, worker: &mut self.search_worker, scenes: &mut self.scenes, dark: self.cfg.dark_canvas, advanced: &mut self.cfg.search.advanced };
+            let mut env = Env { vault, worker: &mut self.search_worker, scenes: &mut self.scenes, dark: self.cfg.interface.dark_canvas, advanced: &mut self.cfg.search.advanced };
             match b.current.clone() {
                 Some(rel) => {
                     let text = vault.notes.get(&rel).map(|n| n.text.as_str()).unwrap_or_default();
@@ -307,6 +307,12 @@ impl ShaleApp {
     /// The keys of the boards (BOARD-033) moved the selected card `step` lanes on (1 next, -1 previous): the same as a drop
     /// below the pinned cards of that lane. Nothing happens in another view, with a text field or the peek's editor
     /// holding the keyboard, without a selected card, or at the first or last lane.
+    /// Do the keys of the scope Boards count now (KEY-078): the boards are the open view of the focused pane, no card is
+    /// peeked at, and no text field, dialog or list has the keyboard.
+    pub(crate) fn boards_keys_active(&self, ctx: &egui::Context) -> bool {
+        self.tabbar.tabs.get(self.tabbar.active).is_some_and(|t| t.view == View::Boards) && self.boards.peek.is_none() && self.main_keys_active(ctx)
+    }
+
     pub(crate) fn board_move_card(&mut self, ctx: &egui::Context, step: isize) {
         let in_boards = self.tabbar.tabs.get(self.tabbar.active).map(|t| &t.view) == Some(&View::Boards);
         if !in_boards || self.boards.view.dragging() || ctx.memory(|m| m.focused().is_some()) || egui::Popup::is_any_open(ctx) {
@@ -331,41 +337,64 @@ impl ShaleApp {
 
     /// Change the board file as `f` changes the lanes: read from the note as it is now, written back
     /// as it is, so that every line the view does not know stays (BOARD-006). Gives the board as written.
-    fn edit_board(&mut self, f: impl FnOnce(&mut Board)) -> Option<Board> {
+    fn edit_board(&mut self, mut f: impl FnMut(&mut Board)) -> Option<Board> {
         let mut made = None;
-        self.edit_board_text(|text| {
+        let written = self.edit_board_text_ok(|text| {
             let mut b = Board::parse(text);
             f(&mut b);
             let out = b.write();
             made = Some(b);
             out
         });
-        made
+        // a change that was not written (the person was told) is no board that was made
+        made.filter(|_| written)
     }
 
     /// Change the text of the board note with `f`.
-    fn edit_board_text(&mut self, f: impl FnOnce(&str) -> String) {
-        let Some(rel) = self.boards.current.clone() else { return };
-        let Some(seen) = self.vault.as_ref().and_then(|v| v.notes.get(&rel)).map(|n| n.text.clone()) else { return };
-        self.edit_note_text(&rel, &seen, |t| Some(f(t)));
+    fn edit_board_text(&mut self, f: impl FnMut(&str) -> String) {
+        self.edit_board_text_ok(f);
+    }
+
+    /// [`Self::edit_board_text`] that says whether the change was written (or nothing was to be written): false when it failed and the person was told.
+    fn edit_board_text_ok(&mut self, mut f: impl FnMut(&str) -> String) -> bool {
+        let Some(rel) = self.boards.current.clone() else { return false };
+        let Some(seen) = self.vault.as_ref().and_then(|v| v.notes.get(&rel)).map(|n| n.text.clone()) else { return false };
+        self.edit_note_text(&rel, &seen, |t| Some(f(t)))
     }
 
     /// Change the text of the note `rel` with `f`, which is given what the note says and answers
     /// with the new text, or none. `expected` is the text the change was made for (what the view
     /// drew): when the note says something else now, nothing changes and the next frame shows
     /// the new state. An open buffer is changed and saved as the editor saves it (DATA-003, an
-    /// undo step each side), a note without one is edited on disk.
-    pub(crate) fn edit_note_text(&mut self, rel: &Path, expected: &str, f: impl FnOnce(&str) -> Option<String>) {
-        let Some(_tree) = self.hold_sync_tree() else { return };
+    /// undo step each side), a note without one is edited on disk, where `f` may run more than once (`Vault::edit_note` reads the note again when another
+    /// program saved it meanwhile, #1430): it must work from the text it is given and set what it captures afresh on each run.
+    /// False when the change failed and the person was told (a caller that goes on with what `f` captured must not count a failed write).
+    pub(crate) fn edit_note_text(&mut self, rel: &Path, expected: &str, f: impl FnMut(&str) -> Option<String>) -> bool {
+        match self.try_edit_note_text(rel, expected, f) {
+            Ok(()) => true,
+            Err(why) => {
+                self.toast(why);
+                false
+            }
+        }
+    }
+
+    /// `edit_note_text` that says why nothing was written when the note could not be changed (the sync holds the
+    /// tree, the buffer could not be read, the file could not be written): `Ok` is a change that was made or one
+    /// that was not wanted (the note said something else than `expected` at the first read, or `f` gave no new text). A note on disk that another program
+    /// saved **after `f` made its change** (the replace found other bytes and the next read says something else than `expected`) is an `Err`, not an `Ok`:
+    /// the change was made for a text that is gone and was never written. A caller that tells the person "done" calls this, so that a failure is never
+    /// reported as success (#1373).
+    pub(crate) fn try_edit_note_text(&mut self, rel: &Path, expected: &str, mut f: impl FnMut(&str) -> Option<String>) -> Result<(), String> {
+        let Some(_tree) = self.hold_sync_tree() else { return Err("The sync is still changing files in the vault; try again in a moment".to_string()) };
         if let Some(doc) = self.notes.get_mut(rel) {
             if doc.unreadable.is_some() {
-                self.toast(format!("“{}” could not be read, so it is not changed", crate::vault::rel_to_string(rel)));
-                return;
+                return Err(format!("“{}” could not be read, so it is not changed", crate::vault::rel_to_string(rel)));
             }
             if doc.text != expected {
-                return;
+                return Ok(());
             }
-            let Some(new) = f(&doc.text).filter(|n| *n != doc.text) else { return };
+            let Some(new) = f(&doc.text).filter(|n| *n != doc.text) else { return Ok(()) };
             self.undo.of(rel).checkpoint(&doc.text);
             doc.text = new.into();
             doc.dirty = true;
@@ -376,10 +405,26 @@ impl ShaleApp {
             }
             self.undo.of(rel).checkpoint(&text);
             self.save_note(rel);
+            Ok(())
         } else if let Some(v) = self.vault.as_mut() {
-            if let Err(e) = v.edit_note(rel, |disk| if disk == expected { f(disk) } else { None }) {
-                self.toast(format!("Could not change “{}”: {e}", crate::vault::rel_to_string(rel)));
+            // `f` ran in an earlier try and a later try finds other text: its change was not written, which is no "nothing wanted" (#1373)
+            let (mut ran, mut overtaken) = (false, false);
+            let r = v.edit_note(rel, |disk| {
+                if disk != expected {
+                    overtaken |= ran;
+                    return None;
+                }
+                ran = true;
+                f(disk)
+            });
+            let name = crate::vault::rel_to_string(rel);
+            match r {
+                Ok(_) if overtaken => Err(format!("Could not change “{name}”: it was changed by another program meanwhile")),
+                Ok(_) => Ok(()),
+                Err(e) => Err(format!("Could not change “{name}”: {e}")),
             }
+        } else {
+            Ok(())
         }
     }
 
@@ -387,9 +432,8 @@ impl ShaleApp {
     fn new_board(&mut self) {
         let name = self.with_date_prefix("Board");
         let folder = self.boards.current.as_deref().and_then(Path::parent).map(Path::to_path_buf).unwrap_or_else(|| self.current_folder());
-        let Some(v) = self.vault.as_mut() else { return };
-        let rel = v.new_note_path(&folder, &name);
-        match v.create_file(&rel, &starter("Board")) {
+        let text = starter("Board");
+        match self.write_note(|root| crate::note_create::create_path(root, &folder, &name, Some(text.as_str()))) {
             Ok(rel) => {
                 self.close_peek();
                 self.boards.current = Some(rel);

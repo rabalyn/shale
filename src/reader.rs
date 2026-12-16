@@ -41,6 +41,8 @@ pub enum ReaderAction {
         /// the heading the link names (LINK-015)
         heading: Option<String>,
         new_tab: bool,
+        /// a byte of the note's text inside the clicked link (LINK-043); none when the link is not one of the note's own text
+        at: Option<usize>,
     },
     ToggleTask(usize),
     /// The card of the front matter, edited: set this property of the note to this value (EDIT-180).
@@ -264,6 +266,7 @@ fn inline_note_spans(text: &str, notes: &markdown::Footnotes) -> Vec<(LinkSpan, 
                     alias: Some(n.number.to_string()),
                     embed: false,
                     markdown_style: false,
+                    title: None,
                 },
                 true,
             )
@@ -275,7 +278,7 @@ const FOOT_REF: &str = "\u{1}footnote-reference";
 const FOOT_DEF: &str = "\u{1}footnote-definition";
 
 fn footnote_span(range: Range<usize>, label: &str, kind: Foot) -> LinkSpan {
-    LinkSpan { target_range: range.clone(), range, target: label.to_string(), heading: Some(if kind == Foot::Reference { FOOT_REF } else { FOOT_DEF }.to_string()), alias: None, embed: false, markdown_style: false }
+    LinkSpan { target_range: range.clone(), range, target: label.to_string(), heading: Some(if kind == Foot::Reference { FOOT_REF } else { FOOT_DEF }.to_string()), alias: None, embed: false, markdown_style: false, title: None }
 }
 
 /// The footnote a link span of [`inline_painted`] stands for: what it is and its label.
@@ -544,7 +547,7 @@ fn painted(line: &str, links: &[(LinkSpan, bool)], size: f32, base_color: Color3
     };
     // web links ride along as link spans whose target is the URL
     let web: Vec<(LinkSpan, bool)> =
-        crate::lists::find_web_links(line).into_iter().map(|w| (LinkSpan { range: w.range, target_range: w.label_range, target: w.url, heading: None, alias: Some(w.label), embed: false, markdown_style: true }, true)).collect();
+        crate::lists::find_web_links(line).into_iter().map(|w| (LinkSpan { range: w.range, target_range: w.label_range, target: w.url, heading: None, alias: Some(w.label), embed: false, markdown_style: true, title: None }, true)).collect();
     let b = line.as_bytes();
     let mut i = 0;
     // the text appended since the last look and the colours it was given
@@ -934,9 +937,19 @@ fn math_block(ui: &mut Ui, tex: &str, base: f32, number: Option<&str>, menu: Opt
 
 /// What the links of a block need: the extra tooltip line for a target (LINK-008, LINK-012) and the path of the note the block is
 /// drawn from, which the preview of a hovered link resolves its target against.
+#[derive(Clone, Copy)]
 struct Links<'a> {
     hint: &'a dyn Fn(&str) -> Option<String>,
     from: &'a Path,
+    /// Where a byte of the text a span was found in is in the text of the note (LINK-043, LINK-044): none when the text is
+    /// no part of the note (a line of the task list). A cell of a table gives its own map; the body of a callout is
+    /// moved into the note's offsets by its caller, as the offsets of a task are.
+    place: Option<&'a dyn Fn(usize) -> Option<usize>>,
+}
+
+/// A byte of the text a block is drawn from, as it is: the place of a link of the text of the note itself.
+fn same_place(byte: usize) -> Option<usize> {
+    Some(byte)
 }
 
 /// The row of the text at character `c` of a laid-out block, as a rect on the screen at the pointer's `x`: where a preview hangs.
@@ -999,7 +1012,7 @@ fn follow_span(ui: &Ui, resp: &egui::Response, (byte, row): (usize, Rect), spans
         }
         if resp.clicked() || resp.middle_clicked() {
             let new_tab = resp.middle_clicked() || ui.input(|i| i.modifiers.command);
-            *out = Some(ReaderAction::OpenLink { target: l.target.clone(), heading: l.heading.clone(), new_tab });
+            *out = Some(ReaderAction::OpenLink { target: l.target.clone(), heading: l.heading.clone(), new_tab, at: links.place.and_then(|place| place(l.target_range.start)) });
         }
     }
 }
@@ -1020,7 +1033,7 @@ pub fn inline_line(ui: &mut Ui, text: &str, vault: &Vault, from: &Path, base: f3
         .collect();
     let (job, spans, maths) = inline_job(text, &links, base, theme::palette().text, done);
     let mut out = None;
-    let resp = inline_block(ui, job, &spans, &maths, &Links { hint: &|t| vault.link_hint(t, Some(from)), from }, None, &mut out);
+    let resp = inline_block(ui, job, &spans, &maths, &Links { hint: &|t| vault.link_hint(t, Some(from)), from, place: None }, None, &mut out);
     let plain_click = resp.clicked() && out.is_none();
     (out, plain_click)
 }
@@ -1096,7 +1109,8 @@ pub fn show(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut Cac
     // the comments are not shown (EDIT-155): written as spaces, so every offset into the text stays
     let masked = markdown::comments::mask(text);
     // the `^id` of a block is not shown either (LINK-009)
-    let masked = markdown::blocks::mask(&masked).into_owned();
+    // (then the check line is not shown, and a version of the person's is drawn as its text under "Your version", OWN-021; every offset stays)
+    let masked = crate::own::output::mask_for_reading(&markdown::blocks::mask(&masked)).into_owned();
     let text = &*masked;
     let mut folds = extras.folds.as_ref().map(|f| f.borrow_mut());
     let (base, dark_canvas) = look;
@@ -1124,7 +1138,7 @@ pub fn show(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut Cac
         }
     }
     let hint = |t: &str| vault.link_hint(t, Some(rel));
-    let links = Links { hint: &hint, from: rel };
+    let links = Links { hint: &hint, from: rel, place: Some(&same_place) };
     let all_links: Vec<(LinkSpan, bool)> = markdown::find_links(text)
         .into_iter()
         .map(|l| {
@@ -1297,11 +1311,7 @@ pub fn show(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut Cac
                     },
                     |ui| from_body = show(ui, body, vault, rel, caches, look, &inner),
                 );
-                out = match from_body {
-                    Some(ReaderAction::ToggleTask(o)) => Some(ReaderAction::ToggleTask(from + o)),
-                    Some(ReaderAction::ToggleCallout { offset, to }) => Some(ReaderAction::ToggleCallout { offset: from + offset, to }),
-                    other => other.or(from_title).or(out.take()),
-                };
+                out = from_body.map(|a| lifted(a, |o| from + o)).or(from_title).or(out.take());
                 i = d.lines.end;
                 break 'line;
             }
@@ -1313,11 +1323,7 @@ pub fn show(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut Cac
                 let mut from_body = None;
                 let flipped = crate::callout::view::show(ui, id, c, (lang, base), |ui| from_body = show(ui, &body.text, vault, rel, caches, look, &inner));
                 // what the body asks for is told in the offsets of the body: they are the note's again
-                out = match from_body {
-                    Some(ReaderAction::ToggleTask(o)) => Some(ReaderAction::ToggleTask(body.original(o))),
-                    Some(ReaderAction::ToggleCallout { offset, to }) => Some(ReaderAction::ToggleCallout { offset: body.original(offset), to }),
-                    other => other.or(out.take()),
-                };
+                out = from_body.map(|a| lifted(a, |o| body.original(o))).or(out.take());
                 if let (Some(to), Some(mark)) = (flipped, crate::callout::model::mark_in_line(lines[i].1)) {
                     out = Some(ReaderAction::ToggleCallout { offset: lines[i].0 + mark, to });
                 }
@@ -1329,7 +1335,7 @@ pub fn show(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut Cac
                 let qlook = crate::query_block::ui::Look::of(ui.ctx(), rel, b, base);
                 let drawn = crate::query_block::ui::draw(ui, rel, b, &qlook, None, None);
                 if let Some((note, new_tab)) = drawn.open {
-                    out = Some(ReaderAction::OpenLink { target: crate::query_block::target_of(&note), heading: None, new_tab });
+                    out = Some(ReaderAction::OpenLink { target: crate::query_block::target_of(&note), heading: None, new_tab, at: None });
                 }
                 ui.add_space(6.0);
                 i = b.lines.end;
@@ -1766,15 +1772,35 @@ fn table_block(ui: &mut Ui, b: &crate::table::Block, (vault, rel, base): (&Vault
             let cell = &laid.cells[r][c];
             if let Some(ch) = char_under(&cell.galley, anchor, hp) {
                 let byte = markdown::char_to_byte(&cell.galley.job.text, ch);
+                // a link of the cell is at the place its text has in the line of the table (LINK-044)
+                let cell_place = |at: usize| table_cell_place(text, b, (r, c), at);
                 // a formula of the cell that failed says why (EDIT-049)
                 if let Some(Err(why)) = cell.maths.iter().find(|m| m.range.contains(&byte)).map(|m| &m.formula) {
                     resp.clone().on_hover_text(format!("This formula cannot be typeset: {why}"));
                 }
-                follow_span(ui, &resp, (byte, row_at(&cell.galley, anchor, ch, hp.x)), &cell.spans, links, out);
+                follow_span(ui, &resp, (byte, row_at(&cell.galley, anchor, ch, hp.x)), &cell.spans, &Links { place: links.place.map(|_| &cell_place as &dyn Fn(usize) -> Option<usize>), ..*links }, out);
             }
         }
     }
     ui.add_space(base * 0.4);
+}
+
+/// The action of the body of a callout or a `<details>` block, told in the offsets of the note: `to_note` moves a byte of the body there.
+fn lifted(action: ReaderAction, to_note: impl Fn(usize) -> usize) -> ReaderAction {
+    match action {
+        ReaderAction::ToggleTask(o) => ReaderAction::ToggleTask(to_note(o)),
+        ReaderAction::ToggleCallout { offset, to } => ReaderAction::ToggleCallout { offset: to_note(offset), to },
+        ReaderAction::OpenLink { target, heading, new_tab, at: Some(o) } => ReaderAction::OpenLink { target, heading, new_tab, at: Some(to_note(o)) },
+        other => other,
+    }
+}
+
+/// The byte of `text` that byte `at` of the text of the cell (`row`, `col`) of the table `b` is (LINK-044): the map of the cell
+/// knows the `\|` that took a byte more in the line, and the blanks that were cut off.
+fn table_cell_place(text: &str, b: &crate::table::Block, (row, col): (usize, usize), at: usize) -> Option<usize> {
+    let lines = markdown::lines_with_offsets(text);
+    let (start, line) = lines.get(b.table_lines().start + if row == 0 { 0 } else { row + 1 })?;
+    crate::table::cell_maps(line).get(col)?.get(at).map(|m| start + m)
 }
 
 /// A span of the note as a span of the text of a cell, where it is `range`.
@@ -1937,7 +1963,7 @@ fn embed(ui: &mut Ui, vault: &Vault, (target, abs, outside): (&Path, &Path, Opti
     let (base, dark) = text;
     // a click opens the file: a file of the vault in its program or tab, an outside one through its link (MEDIA-017)
     let open = || match outside {
-        Some(link) => ReaderAction::OpenLink { target: link.to_string(), heading: None, new_tab: false },
+        Some(link) => ReaderAction::OpenLink { target: link.to_string(), heading: None, new_tab: false, at: None },
         None => ReaderAction::OpenFile(target.to_path_buf()),
     };
     let kind = vault.file(target).map(|f| f.kind).unwrap_or(FileKind::Other);
@@ -1990,11 +2016,10 @@ fn embed(ui: &mut Ui, vault: &Vault, (target, abs, outside): (&Path, &Path, Opti
                     ui.add_space(6.0);
                     return;
                 }
-                match crate::pdf::view::pdf_pages(ui.ctx(), abs, ask.page.unwrap_or(50)) {
-                    crate::pdf::view::PdfState::Ready { pages, total } => {
-                        // `#page=3` shows that page only (the last one when the file has fewer), `#height=400` at most that high (PDF-045)
-                        let only = ask.page.map(|p| p.min(pages.len()).saturating_sub(1));
-                        for (i, tex) in pages.iter().enumerate().filter(|(i, _)| only.is_none_or(|o| o == *i)) {
+                match crate::pdf::view::pdf_pages(ui.ctx(), abs, crate::pdf::view::Which::of(ask.page, 50)) {
+                    crate::pdf::view::PdfState::Ready { pages, first, total, stopped } => {
+                        // `#page=3` renders that page only (the last one when the file has fewer), `#height=400` at most that high (PDF-045)
+                        for (i, tex) in pages.iter().enumerate().map(|(i, t)| (first + i, t)) {
                             let [tw, th] = tex.size_vec2().into();
                             let k = (w / tw).min(ask.height.unwrap_or(f32::INFINITY) / th).min(1.0);
                             let resp = ui.add(egui::Image::from_texture(egui::load::SizedTexture::new(tex.id(), egui::vec2(tw * k, th * k))).sense(Sense::click()));
@@ -2003,8 +2028,10 @@ fn embed(ui: &mut Ui, vault: &Vault, (target, abs, outside): (&Path, &Path, Opti
                             }
                             ui.add_space(4.0);
                         }
-                        if total > pages.len() && only.is_none() {
-                            ui.label(egui::RichText::new(format!("{} more pages — open the PDF to see them all", total - pages.len())).color(theme::palette().muted));
+                        if total > pages.len() && ask.page.is_none() {
+                            // pages left out by the limits of one document say why (PDF-048); else the first 50 are all that is asked for
+                            let words = stopped.map_or_else(|| format!("{} more pages — open the PDF to see them all", total - pages.len()), |why| crate::pdf::view::stopped_line(why, total - pages.len()));
+                            ui.label(egui::RichText::new(words).color(theme::palette().muted));
                         }
                     }
                     crate::pdf::view::PdfState::Loading => {
@@ -2192,6 +2219,12 @@ mod tests {
     /// Draw `text` in the reading view of a 700 x 500 window (in a scroll area, like the app's)
     /// for some frames (a scroll is animated); returns the last action and what was painted.
     pub(super) fn read(v: &Vault, text: &str, extras: &Extras, frames: Vec<Vec<Event>>) -> (Option<ReaderAction>, Vec<(String, Rect)>) {
+        let (action, shapes) = read_shapes(v, text, extras, frames);
+        (action, shapes_text(&shapes))
+    }
+
+    /// [`read`] with the shapes of the last frame as they are.
+    fn read_shapes(v: &Vault, text: &str, extras: &Extras, frames: Vec<Vec<Event>>) -> (Option<ReaderAction>, Vec<egui::epaint::ClippedShape>) {
         let (mut scenes, media) = (SceneCache::default(), crate::media::MediaPlayer::default());
         let ctx = egui::Context::default();
         let mut time = 0.0;
@@ -2219,9 +2252,30 @@ mod tests {
                 });
             });
             out.textures_delta.clear();
-            last = (action.or(last.0), shapes_text(&out.shapes));
+            last = (action.or(last.0), out.shapes);
         }
         last
+    }
+
+    /// Where `shown` is painted: one rectangle for each place, in the order of the shapes. A text that has more in its line (a paragraph with a
+    /// link in it is one galley) gives the rectangle of `shown` inside it.
+    fn places_of(shapes: &[egui::epaint::ClippedShape], shown: &str) -> Vec<Rect> {
+        fn walk(s: &egui::Shape, shown: &str, out: &mut Vec<Rect>) {
+            match s {
+                egui::Shape::Text(t) => {
+                    if let Some(at) = t.galley.job.text.find(shown) {
+                        let from = t.galley.job.text[..at].chars().count();
+                        let (a, b) = (t.galley.pos_from_cursor(egui::text::CCursor::new(from)), t.galley.pos_from_cursor(egui::text::CCursor::new(from + shown.chars().count())));
+                        out.push(Rect::from_min_max(a.min, b.max).translate(t.pos.to_vec2()));
+                    }
+                }
+                egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, shown, out)),
+                _ => {}
+            }
+        }
+        let mut out = Vec::new();
+        shapes.iter().for_each(|c| walk(&c.shape, shown, &mut out));
+        out
     }
 
     // spec: LINK-014
@@ -2267,6 +2321,82 @@ mod tests {
         let (_, after) = read(&v, &text, &Extras { numbers: Default::default(), scroll_to: Some(line), ..Default::default() }, vec![vec![]]);
         let y = after.iter().find(|(t, _)| t == "Down here").unwrap().1.min.y;
         assert!((0.0..40.0).contains(&y), "the heading is at the top of the view: {y}");
+    }
+
+    // spec: LINK-043
+    #[test]
+    fn link_043_a_click_in_the_reading_view_carries_the_place_of_its_link() {
+        let d = test_dir::TestDir::new("reader-link-place");
+        crate::userguide::write_demo_vault(&d).unwrap();
+        let v = Vault::open(&d).unwrap();
+        // the same name in the attendee list and in the body: each click says which of the two it was
+        let text = "## Attendees\n\n- [[Zed Missing]]\n\n## Notes\n\nSee [[Zed Missing]] today.\n";
+        let places: Vec<usize> = text.match_indices("[[Zed Missing]]").map(|(i, _)| i).collect();
+        let (_, shapes) = read_shapes(&v, text, &Extras::default(), vec![vec![]]);
+        let mut rows = places_of(&shapes, "Zed Missing");
+        rows.sort_by(|a, b| a.min.y.total_cmp(&b.min.y));
+        assert_eq!(rows.len(), 2, "both links are painted: {rows:?}");
+        for (row, place) in rows.iter().zip(&places) {
+            let at = row.center();
+            let click = |pressed| vec![Event::PointerMoved(at), Event::PointerButton { pos: at, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE }];
+            match read(&v, text, &Extras::default(), vec![click(true), click(false)]).0 {
+                Some(ReaderAction::OpenLink { target, at: Some(found), .. }) => {
+                    assert_eq!(target, "Zed Missing");
+                    assert!((*place..*place + "[[Zed Missing]]".len()).contains(&found), "{found} is inside the link at {place}");
+                }
+                _ => panic!("the click carries the place of its link"),
+            }
+        }
+    }
+
+    /// The place in the note that a click on the link shown as `shown` carries, and whether it is inside the link written `written`.
+    fn clicked_inside(v: &Vault, text: &str, shown: &str, written: &str) -> bool {
+        let (_, shapes) = read_shapes(v, text, &Extras::default(), vec![vec![]]);
+        let at = places_of(&shapes, shown).first().unwrap_or_else(|| panic!("{shown} is painted")).center();
+        let click = |pressed| vec![Event::PointerMoved(at), Event::PointerButton { pos: at, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE }];
+        let start = text.find(written).unwrap_or_else(|| panic!("{written} is in the text"));
+        match read(v, text, &Extras::default(), vec![click(true), click(false)]).0 {
+            Some(ReaderAction::OpenLink { at: Some(found), .. }) => (start..start + written.len()).contains(&found),
+            other => panic!("the click on {shown} carries the place of its link, not {:?}", other.map(|a| matches!(a, ReaderAction::OpenLink { .. }))),
+        }
+    }
+
+    // spec: LINK-044
+    #[test]
+    fn link_044_a_click_in_a_callout_carries_the_place_of_its_link_in_the_note() {
+        let d = test_dir::TestDir::new("reader-link-place-callout");
+        crate::userguide::write_demo_vault(&d).unwrap();
+        let v = Vault::open(&d).unwrap();
+        // the same name in the body, in the list of a callout under a heading of its own, and in a callout titled with the word
+        let text = "See [[Zed Missing|Body]] today.\n\n> [!info] Meeting\n> ## Attendees\n> - [[Zed Missing|Listed]]\n\n> [!note] Teilnehmer\n> - [[Zed Missing|Titled]]\n";
+        for (shown, written) in [("Body", "[[Zed Missing|Body]]"), ("Listed", "[[Zed Missing|Listed]]"), ("Titled", "[[Zed Missing|Titled]]")] {
+            assert!(clicked_inside(&v, text, shown, written), "{shown}");
+        }
+    }
+
+    // spec: LINK-044
+    #[test]
+    fn link_044_a_click_in_a_nested_callout_carries_the_place_of_its_link_in_the_note() {
+        let d = test_dir::TestDir::new("reader-link-place-nested");
+        crate::userguide::write_demo_vault(&d).unwrap();
+        let v = Vault::open(&d).unwrap();
+        let text = "# Top\n\n> [!info] Outer\n> See [[Zed Missing|Outer link]] here.\n>\n> > [!tip] Attendees\n> > - [[Zed Missing|Deep]]\n";
+        for (shown, written) in [("Outer link", "[[Zed Missing|Outer link]]"), ("Deep", "[[Zed Missing|Deep]]")] {
+            assert!(clicked_inside(&v, text, shown, written), "{shown}");
+        }
+    }
+
+    // spec: LINK-044
+    #[test]
+    fn link_044_a_click_in_a_table_cell_carries_the_place_of_its_link_in_the_note() {
+        let d = test_dir::TestDir::new("reader-link-place-table");
+        crate::userguide::write_demo_vault(&d).unwrap();
+        let v = Vault::open(&d).unwrap();
+        // a `\|` in an earlier cell takes a byte more in the line than in the text of the cell, and the alias of a link in a cell is written with one
+        let text = "## Attendees\n\n| Name | Link |\n| --- | --- |\n| a \\| b | [[Zed Missing\\|Cell one]] |\n| c | [[Zed Missing\\|Cell two]] |\n\n> [!info] Attendees\n> | Name |\n> | --- |\n> | [[Zed Missing]] |\n";
+        for (shown, written) in [("Cell one", "[[Zed Missing\\|Cell one]]"), ("Cell two", "[[Zed Missing\\|Cell two]]"), ("Zed Missing", "[[Zed Missing]]")] {
+            assert!(clicked_inside(&v, text, shown, written), "{shown}");
+        }
     }
 
     // spec: EDIT-029

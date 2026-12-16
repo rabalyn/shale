@@ -98,6 +98,83 @@ fn pdf_export_book_docx(fx: &mut Fixtures) -> Prep {
     }))
 }
 
+// ---- the Typst engine (EXT-228, ADR-0073) -------------------------------------------------------
+// The export through Typst is Shale's writer and the folder it prepares, and the compile in the Typst add-on. The scenarios take the three parts apart: the writer and the
+// folder preparation alone (always), the start of the add-on's helper with its `engine/check` (the process start), and the whole export through the add-on (the numbers to
+// compare with the in-process compile of the releases before the move). The last two need the add-on installed and are skipped with the reason without it.
+
+/// The engine that only fills its folder: what the export does besides the compile, with the counts of the folder asserted.
+struct FillOnly(crate::extension::engine::folder::InputFolder);
+
+impl crate::pdf::typst::compile::Engine for FillOnly {
+    fn compile(mut self: Box<Self>, input: &crate::pdf::typst::compile::Input<'_>, _: &crate::busy::Cancel) -> Result<crate::pdf::typst::compile::Compiled, Vec<String>> {
+        crate::typst_engine::fill(&mut self.0, input).map_err(|e| vec![e])?;
+        let prepared = self.0.prepared();
+        // a file that the host has already is linked, never copied (EXT-223): the benchmark folders are on one volume
+        assert!(prepared.written > 0 && prepared.copied == 0, "{prepared:?}");
+        black_box(prepared);
+        Ok(crate::pdf::typst::compile::Compiled { pdf: Vec::new(), pages: 0, warnings: Vec::new() })
+    }
+}
+
+fn typst_options(engine: crate::pdf::typst::compile::Slot) -> crate::pdf::export::ExportOptions {
+    crate::pdf::export::ExportOptions { typst: Some("thesis"), engine: Some(engine), ..crate::pdf::export::ExportOptions::for_note() }
+}
+
+/// The writer and the preparation of the folder for the long note, without the compile.
+fn typst_folder_note(fx: &mut Fixtures) -> Body {
+    let g = fx.vault(Size::Large);
+    let vault = super::scenarios::open(&g);
+    let text = fx.long_text(Size::Large);
+    let data = fx.scratch("typst-folder");
+    Box::new(move || {
+        let folder = crate::extension::engine::folder::InputFolder::create(&data).expect("the folder of the compile");
+        let opts = typst_options(crate::pdf::typst::compile::Slot::new(FillOnly(folder)));
+        black_box(crate::pdf::export::export_note_until(&vault, &g.long_note, &text, &opts, None).expect("the note is written and its folder prepared"));
+    })
+}
+
+/// The Typst add-on as the window would find it, switched on: its engine's ticket, or why there is none here.
+fn typst_addons() -> Result<crate::extension::app::AddonsApp, String> {
+    let data = crate::userdirs::data_dir().ok_or("this computer has no data folder")?;
+    let addons = crate::extension::app::AddonsApp::real(data);
+    crate::typst_engine::slot(&addons, &enabled_typst()).map(drop).map_err(|e| format!("{e} (the Typst add-on has to be installed next to the program or in Settings → Add-ons)"))?;
+    Ok(addons)
+}
+
+fn enabled_typst() -> Vec<String> {
+    vec![crate::pdf::typst::ADDON_ID.to_string()]
+}
+
+/// The start of the add-on's helper and its `engine/check`: the process start of a compile, on its own.
+fn typst_engine_check(_: &mut Fixtures) -> Prep {
+    let addons = typst_addons()?;
+    Ok(Box::new(move || {
+        let job = crate::extension::engine::call::check_job(&addons, &enabled_typst(), "typst/typst", None).expect("the engine of the Typst add-on");
+        black_box(job.run(&crate::busy::Cancel::default()).expect("the engine answers"));
+    }))
+}
+
+fn pdf_export_note_typst(fx: &mut Fixtures) -> Prep {
+    let addons = typst_addons()?;
+    let g = fx.vault(Size::Large);
+    let vault = super::scenarios::open(&g);
+    let text = fx.long_text(Size::Large);
+    Ok(Box::new(move || {
+        let engine = crate::typst_engine::slot(&addons, &enabled_typst()).expect("the engine of the Typst add-on");
+        black_box(crate::pdf::export::export_note_until(&vault, &g.long_note, &text, &typst_options(engine), None).expect("the note exports through Typst"));
+    }))
+}
+
+fn pdf_export_book_typst(fx: &mut Fixtures) -> Prep {
+    let addons = typst_addons()?;
+    let vault = super::scenarios::open(&fx.vault(Size::Large));
+    Ok(Box::new(move || {
+        let engine = crate::typst_engine::slot(&addons, &enabled_typst()).expect("the engine of the Typst add-on");
+        black_box(crate::pdf::book_export::export_book_made(&vault, Path::new("Area 00"), &typst_options(engine), None).expect("the book exports through Typst").bytes);
+    }))
+}
+
 fn pdf_render(fx: &mut Fixtures) -> Body {
     let vault = super::scenarios::open(&fx.vault(Size::Large));
     let pdf = book_of(&vault, "Area 01");
@@ -114,12 +191,51 @@ fn tex_blocks(fx: &mut Fixtures) -> Body {
     })
 }
 
-/// The engine run of the TeX export: the program's time, not Shale's. It needs a TeX.
-fn tex_engine(_fx: &mut Fixtures) -> Prep {
+// ---- the LaTeX engine (EXT-278, ADR-0078) ----------------------------------------------------
+// The LaTeX export is Shale's writer and the folder it prepares, and the compile in the LaTeX add-on's helper. `pdf.tex.engine` is the compile of the small test document through the
+// add-on (the helper's start and LuaLaTeX and biber, the numbers to compare with the in-host compile of the releases before the move); `pdf.export.note.latex` is the whole export of
+// the long note through Shale's own thesis set. Both need the add-on installed and a TeX, and are skipped with the reason without them.
+
+/// The LaTeX add-on as the window would find it, switched on, and the TeX of this computer, or why there is none here.
+fn latex_parts() -> Result<(crate::pdf::tex::addon::Addon, crate::pdf::tex::engine::Engine), String> {
+    let data = crate::userdirs::data_dir().ok_or("this computer has no data folder")?;
+    let addons = crate::extension::app::AddonsApp::real(data);
+    let addon = crate::latex_engine::addon(&addons, &[crate::pdf::tex::addon::ADDON_ID.to_string()]).map_err(|note| format!("the {} add-on is not usable (it has to be installed next to the program or in Settings → Add-ons)", note.name))?;
     let found = crate::pdf::tex::engine::detect(None, std::env::var_os("PATH").as_deref());
-    let engine = found.selected(crate::pdf::tex::engine::TexChoice::System).map_err(|e| format!("no TeX for the engine run: {e}"))?.clone();
+    let tex = found.selected(crate::pdf::tex::engine::TexChoice::System).map_err(|e| format!("no TeX for the engine run: {e}"))?.clone();
+    Ok((addon, tex))
+}
+
+/// The engine run of the TeX export: the helper's start and the programs' time, not Shale's. It needs the add-on and a TeX.
+fn tex_engine(_fx: &mut Fixtures) -> Prep {
+    let (addon, tex) = latex_parts()?;
     Ok(Box::new(move || {
-        black_box(crate::pdf::tex::compile::compile_test_document(&engine).expect("the test document compiles"));
+        let compiler = addon.compiler(&tex).expect("the LaTeX add-on makes a compiler");
+        black_box(crate::pdf::tex::compile::compile_test_document(compiler).expect("the test document compiles"));
+    }))
+}
+
+/// The whole LaTeX export of the long note through the add-on, with the thesis set Shale ships: the writer, the folder, the helper and the programs.
+fn pdf_export_note_latex(fx: &mut Fixtures) -> Prep {
+    use crate::pdf::tex::{compile, import, sets, writer};
+    let (addon, tex) = latex_parts()?;
+    let text = fx.long_text(Size::Large);
+    let dir = fx.scratch("latex-note");
+    std::fs::write(dir.join("Long.md"), &text).map_err(|e| e.to_string())?;
+    let request = import::Request { vault: dir.clone(), what: import::What::Thesis, helpers: Vec::new(), tree: TreeLock::default(), tree_wait: import::TREE_WAIT };
+    import::import(request, &crate::pdf::tex::install::Handle::default(), &|| {}).map_err(|e| format!("the thesis set could not be made: {e}"))?;
+    let vault = Vault::open(&dir).map_err(|e| format!("the vault of the benchmark could not be opened: {e}"))?;
+    Ok(Box::new(move || {
+        let export = crate::pdf::tex::dialog::TexExport::new(&dir, "Long".to_string(), &text, None);
+        let (set, kind) = (export.current_set().expect("the thesis set is in the vault"), export.current_kind().expect("the set has a kind"));
+        let opts = crate::pdf::export::ExportOptions::for_note();
+        // (the thesis set asks for an author, which the dialog would have filled in)
+        let mut fields = export.values.clone();
+        fields.insert("author".to_string(), "Ada Lovelace".to_string());
+        let doc = writer::write(&writer::Request { vault: &vault, rel: Path::new("Long.md"), text: &text, opts: &opts, set, kind, fields: &fields, fonts: None }).expect("the note is written");
+        let files: Vec<(&str, &[u8])> = doc.files.iter().map(|(n, b)| (n.as_str(), b.as_slice())).collect();
+        let compiler = addon.compiler(&tex).expect("the LaTeX add-on makes a compiler");
+        black_box(sets::compile_with_set(set, &doc.tex, &files, &compile::Options { compiler, ..compile::Options::default() }).expect("the note exports through LaTeX").output.pdf);
     }))
 }
 
@@ -257,10 +373,15 @@ pub fn list() -> Vec<Scenario> {
         m("import.docx.big", 2, false, import_docx_big),
         p("pdf.export.note.long", 5, true, pdf_export_note),
         p("pdf.export.book.large", 3, true, pdf_export_book),
+        p("pdf.typst.folder.note", 5, false, typst_folder_note),
+        m("pdf.typst.engine.check", 5, false, typst_engine_check),
+        m("pdf.export.note.typst", 3, false, pdf_export_note_typst),
+        m("pdf.export.book.typst", 2, false, pdf_export_book_typst),
         m("pdf.export.book.docx", 3, false, pdf_export_book_docx),
         p("pdf.render.book", 3, false, pdf_render),
         p("pdf.tex.blocks.long", 20, false, tex_blocks),
         m("pdf.tex.engine", 2, false, tex_engine),
+        m("pdf.export.note.latex", 2, false, pdf_export_note_latex),
         m("git.sync.initial.large", 1, false, git_initial).cold(),
         m("git.sync.incremental.large", 5, true, git_incremental),
         m("git.sync.pull.large", 1, false, git_pull).cold(),

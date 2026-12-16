@@ -409,7 +409,7 @@ fn the_export_counts_the_notes_and_can_be_stopped() {
 fn the_command_line_export_writes_a_pdf_and_says_why_it_cannot() {
     let (_, d) = handbook("cli");
     let out = d.join("out/book.pdf");
-    export_folder(&d.join("Handbook"), std::path::Path::new(""), &out, false, None).unwrap();
+    export_folder(&d.join("Handbook"), std::path::Path::new(""), &out, false, None, None).unwrap();
     let bytes = std::fs::read(&out).unwrap();
     assert!(bytes.starts_with(b"%PDF"));
     // the folder is the vault: its notes are the chapters
@@ -417,13 +417,13 @@ fn the_command_line_export_writes_a_pdf_and_says_why_it_cannot() {
     assert!(bookmarks(&bytes).iter().any(|m| m.1 == "1 Getting started"));
     // the folder inside a vault that holds it (CLI-021)
     let inside = d.join("out/inside.pdf");
-    export_folder(&d, std::path::Path::new("Handbook"), &inside, false, None).unwrap();
+    export_folder(&d, std::path::Path::new("Handbook"), &inside, false, None, None).unwrap();
     assert!(bookmarks(&std::fs::read(&inside).unwrap()).iter().any(|m| m.1 == "1 Getting started"));
-    assert!(export_folder(&d, std::path::Path::new("Missing"), &d.join("z.pdf"), false, None).unwrap_err().contains("not a folder"));
-    assert!(export_folder(&d.join("nothing"), std::path::Path::new(""), &d.join("x.pdf"), false, None).unwrap_err().contains("not a folder"));
+    assert!(export_folder(&d, std::path::Path::new("Missing"), &d.join("z.pdf"), false, None, None).unwrap_err().contains("not a folder"));
+    assert!(export_folder(&d.join("nothing"), std::path::Path::new(""), &d.join("x.pdf"), false, None, None).unwrap_err().contains("not a folder"));
     assert!(!d.join("nothing").exists(), "a folder that is not there is not made");
     std::fs::create_dir_all(d.join("empty")).unwrap();
-    assert!(export_folder(&d.join("empty"), std::path::Path::new(""), &d.join("y.pdf"), false, None).unwrap_err().contains("no notes"));
+    assert!(export_folder(&d.join("empty"), std::path::Path::new(""), &d.join("y.pdf"), false, None, None).unwrap_err().contains("no notes"));
     assert!(!d.join("y.pdf").exists());
 }
 
@@ -641,7 +641,7 @@ fn dev_029_dataflow_of_a_folder_export_to_a_file() {
     let out = test_dir::TestDir::new("dataflow-folder-out");
     let file = out.join("pdf").join("Handbook.pdf");
     let flow = crate::dataflow::record(|| {
-        crate::pdf::book_export::export_folder(&d, Path::new("Handbook"), &file, false, None).unwrap();
+        crate::pdf::book_export::export_folder(&d, Path::new("Handbook"), &file, false, None, None).unwrap();
     });
     assert!(std::fs::read(&file).unwrap().starts_with(b"%PDF"));
     crate::dataflow::verify(&dataflow_doc("pdf-export-folder.md"), "pdf_export_folder", &crate::dataflow::render_mermaid(&flow));
@@ -1074,4 +1074,77 @@ fn dms_062_a_paperless_link_is_an_ordinary_web_link_in_the_pdf() {
     assert!(raw.contains("/URI (https://paperless.lan/documents/8/details)"), "the link of an alias: no address is rewritten or looked at");
     let c = contents(&bytes);
     assert!(c.contains(&hex("Rechnung")) && c.contains(&hex("Brief")), "the labels are printed");
+}
+
+/// The folder of the owner's thesis sample: a book note named like its folder, with two chapters.
+const SCHIEFE_EBENE: &[(&str, &str)] = &[
+    (
+        "Schiefe Ebene/Schiefe Ebene.md",
+        "---\nlatex-template: tuda/thesis\ntitle: Die schiefe Ebene\nsubtitle: Ein Versuch\nauthor: Ada Example\nreviewer: Prof. Babbage\ndepartment: phys\nbibliography: refs.bib\norder: [01 Einleitung, 02 Versuch]\n---\n",
+    ),
+    ("Schiefe Ebene/01 Einleitung.md", "# Einleitung\n\nText.\n"),
+    ("Schiefe Ebene/02 Versuch.md", "# Versuch\n\nText.\n"),
+    ("Plain.md", "---\nlatex-template: tuda/pub\n---\nA note of the top folder.\n"),
+];
+
+// spec: BOOK-030, BOOK-026
+#[test]
+fn book_030_the_folder_note_that_makes_its_folder_a_book_is_a_book_note_with_the_title_and_the_chapters() {
+    let (v, _d) = vault_with("book-note", SCHIEFE_EBENE);
+    let note = Path::new("Schiefe Ebene").join("Schiefe Ebene.md");
+    let got = book::book_of_note(&v, &note).expect("the note makes its folder a book");
+    assert_eq!((got.title.as_str(), got.chapters, got.dir.as_path(), got.note.as_path()), ("Die schiefe Ebene", 2, Path::new("Schiefe Ebene"), note.as_path()));
+    // a chapter is no book note, and neither is a note of the top folder that names a template
+    assert_eq!(book::book_of_note(&v, &Path::new("Schiefe Ebene").join("01 Einleitung.md")), None);
+    assert_eq!(book::book_of_note(&v, Path::new("Plain.md")), None, "the vault's top folder is no book of its own");
+}
+
+// spec: BOOK-030, BOOK-002, BOOK-026
+#[test]
+fn book_030_a_folder_note_without_the_keys_or_a_folder_without_chapters_is_no_book_note() {
+    let (v, _d) = vault_with(
+        "book-note-not",
+        &[
+            ("A/A.md", "---\ntitle: Only a title\n---\n"),
+            ("A/one.md", "# One\n"),
+            ("B/index.md", "---\nbibliography: x.bib\n---\n"),
+            ("C/C.md", "---\nthesis-part: abstract\n---\nAbstract.\n"),
+            ("C/Other.md", "# Other\n"),
+            ("D/not named like its folder.md", "---\nlatex-template: tuda/thesis\n---\n"),
+            ("D/one.md", "# One\n"),
+            ("E/Main.md", "---\nfolder-note: true\nlatex-template: tuda/thesis\n---\n"),
+            ("E/one.md", "# One\n"),
+        ],
+    );
+    let of = |rel: &str| book::book_of_note(&v, Path::new(rel));
+    assert_eq!(of("A/A.md"), None, "no key of BOOK-026");
+    assert_eq!(of("B/index.md"), None, "a folder with no chapter has no book");
+    assert_eq!(of("C/C.md").map(|b| (b.title, b.chapters)), Some(("C".to_string(), 1)), "thesis-part: is a key too, and the title is the folder's name");
+    assert_eq!(of("D/not named like its folder.md"), None, "it is not the folder's note (BOOK-002)");
+    assert_eq!(of("E/Main.md").map(|b| b.chapters), Some(1), "the folder note of folder-note: true");
+}
+
+// spec: BOOK-031, BOOK-026
+#[test]
+fn book_031_a_chapter_finds_the_book_note_of_the_nearest_folder_above_it() {
+    let (v, _d) = vault_with(
+        "book-chapter",
+        &[
+            ("Thesis/Thesis.md", "---\nlatex-template: tuda/thesis\ntitle: The Thesis\nauthor: Ada\n---\n"),
+            ("Thesis/One.md", "# One\n"),
+            ("Thesis/Part/Two.md", "# Two\n"),
+            ("Thesis/Inner/Inner.md", "---\nlatex-template: tuda/pub\n---\n"),
+            ("Thesis/Inner/Three.md", "# Three\n"),
+            ("Loose/Four.md", "# Four\n"),
+            ("Five.md", "# Five\n"),
+        ],
+    );
+    let of = |rel: &str| book::book_of_chapter(&v, Path::new(rel)).map(|b| (b.title, b.note, b.props.iter().any(|(k, _)| k == "author")));
+    let thesis = Path::new("Thesis").join("Thesis.md");
+    assert_eq!(of("Thesis/One.md"), Some(("The Thesis".to_string(), thesis.clone(), true)));
+    assert_eq!(of("Thesis/Part/Two.md").map(|b| b.1), Some(thesis.clone()), "a chapter of a part is the book's too");
+    assert_eq!(of("Thesis/Inner/Three.md").map(|b| b.1), Some(Path::new("Thesis").join("Inner").join("Inner.md")), "the nearest book of its own");
+    assert_eq!(of("Thesis/Thesis.md"), None, "the book note is no chapter of its own book");
+    assert_eq!(of("Loose/Four.md"), None, "a folder whose note is no book note");
+    assert_eq!(of("Five.md"), None, "a note of the top folder");
 }

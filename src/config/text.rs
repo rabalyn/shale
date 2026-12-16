@@ -40,6 +40,7 @@ const DESCRIPTIONS: &[(&str, &str)] = &[
     ("new_notes_next_to_current", "true: a note made from a red link goes next to the current note; false: into the vault's top folder."),
     ("update_links_on_rename", "true: renaming a note changes the links to it in other notes."),
     ("dark_canvas", "true: drawings are drawn on a dark canvas."),
+    ("language", "The language of the window: \"system\" (the language of the computer; English when Shale has none for it), \"en\", \"de\", or the name of a file in the i18n folder next to this file without .ftl (Settings > Appearance)."),
     ("theme", "The colours of the window. A theme is a built-in one or an Alacritty theme file in the themes folder next to this file (Settings > Appearance)."),
     ("theme.name", "The theme by name, such as \"Shale\", \"Dracula\" or the name of a file in the themes folder. An unknown name gives Shale."),
     ("theme.follow_system", "true: the theme follows the system's light or dark mode, using light and dark below instead of name."),
@@ -99,6 +100,9 @@ const DESCRIPTIONS: &[(&str, &str)] = &[
     ("addon_tree_width", "The width of the tree beside the reading pane in the view of an add-on (the Zammad tickets) in points; dragging the border between them changes it (at least 240, and the pane keeps at least 320). Left out: about a third of the view."),
     ("font_colours", "The font colours of the toolbar's palette, each as [red, green, blue] (0 to 255)."),
     ("highlight_colours", "The highlight colours of the toolbar's palette, each as [red, green, blue] (0 to 255)."),
+    ("note_type_colours", "The colours you chose for the note types of the graph (Settings, Graph), one table per type; a type without one has the colour of the colour scheme. A colour stays here while the add-on of its type is off or removed."),
+    ("note_type_colours.id", "The type: person, note, drawing, board, mail, event, clipping, chat, missing, other, or <add-on id>/<type id> for the type of an add-on."),
+    ("note_type_colours.colour", "The colour as [red, green, blue] (0 to 255)."),
     ("live_preview", "true: the editor draws every line but the cursor's rendered (Markdown preview)."),
     ("preview_raw_lines", "How many lines before and after the cursor line stay raw in the preview."),
     ("table_cell_edit", "true: a click on the grid of a table edits that cell in place."),
@@ -116,13 +120,24 @@ const DESCRIPTIONS: &[(&str, &str)] = &[
     ("calendars.color", "The colour of the calendar's events, as #rrggbb."),
     ("calendars.enabled", "true: the calendar is shown."),
     ("calendars.sync_minutes", "CalDAV: load the calendar again every this many minutes; 0: only at the start and by hand."),
-    ("calendars.type", "\"local\" (an .ics file on this computer) or \"caldav\" (a server)."),
+    ("calendars.type", "\"local\" (an .ics file on this computer), \"caldav\" (a server) or \"addon\" (a calendar that an add-on offers)."),
     ("calendars.file", "local: the path of the .ics file."),
+    ("calendars.addon", "addon: the id of the add-on that offers the calendar, such as \"caldav\"."),
+    ("calendars.account", "addon: the id of the add-on's account the calendar belongs to."),
+    ("calendars.collection", "addon: the add-on's own name for the calendar (its address on the server for CalDAV)."),
     ("calendars.url", "caldav: the address of the calendar on the server."),
     ("calendars.username", "caldav: the user name."),
     ("calendars.password", "caldav: the password. It is kept in the system keyring when there is one and then not written here."),
+    ("logins", "The logins registry: a server and a user name that more than one add-on may use (Settings > Add-ons > Logins). The password is in the system keyring, never here."),
+    ("logins.id", "A short name made when the login was made; accounts and the keyring use it, so do not change it."),
+    ("logins.name", "What the login is called in the windows."),
+    ("logins.url", "The address of the server."),
+    ("logins.user", "The user name; empty for a server that needs no login."),
     ("week_starts_monday", "true: calendar weeks start on Monday; false: on Sunday."),
-    ("input_log", "Troubleshooting: true records every key and typed text to a file. It is not recorded in password fields."),
+    ("calendar_own_addresses", "Extra addresses of yours for each CalDAV account, as \"user@host\" = [\"shared@example.com\"]. An event counts as declined only when every address of yours that is invited declined."),
+    ("calendar_own_addresses.*", "The other addresses of yours at this CalDAV account (\"user@host\"), such as [\"shared@example.com\"]."),
+    ("recent_actions", "Troubleshooting: true keeps the last few minutes of actions (keys pressed, clicks, which windows opened) in memory for a bug report, without note text or typed text. They are never written to disk and never sent by Shale; Settings → Help can copy them."),
+    ("input_log", "Troubleshooting: true records the keys pressed, the mouse and what the window shows to a file (JSON Lines), not the text you type or the names of your notes. Nothing is recorded in password fields."),
     ("vim_mode", "true: notes are edited the way Vim does (normal, insert and visual mode)."),
     ("cursor_shape", "The text cursor while typing: bar (before the character), bar_after, block or underline."),
     ("normal_cursor_shape", "The text cursor in vim's normal mode: bar, bar_after, block or underline."),
@@ -248,6 +263,8 @@ const DESCRIPTIONS: &[(&str, &str)] = &[
     ("updates.last_check", "When the last check for a new release succeeded, in seconds since 1970 (0: never)."),
     ("updates.install_on_start", "A downloaded version that is installed at the next start (empty: none)."),
     ("updates.release_notes", "true: the first start of a new version opens its release notes, and those of the versions skipped on the way, in a tab; false: they open only when you ask in Settings > Updates. A fresh install and a return to an older version never open them."),
+    ("dismissed_hints", "The hints that you dismissed for good on this computer, by id (such as the line of the template menu that offers to set up an add-on). Settings > Templates lists them and shows one again."),
+    ("addons_move_yes", "The vaults whose source folders (the chat archive, the mail and social imports, the web clips) Shale may move into the addons folder on this computer, by their full path. Shale writes a vault here when you press Move in its question, or Move now in Settings > Vault; without the line it asks before it moves anything. It is never kept inside the vault. Remove a line and Shale asks again."),
     ("enabled_addons", "The add-ons that are switched on, by id, such as [\"zammad\"] (Settings > Add-ons). An add-on that is not in the list never starts; one that is starts only when something needs it, and stops again when it is idle. The id of an add-on that is not installed stays in the list."),
     ("focus_timer", "The focus timer (Settings > Focus timer): a pomodoro-style timer that runs presets of work and break phases."),
     ("focus_timer.sound", "true: a sound plays when a phase ends (each phase says which); false: none."),
@@ -634,11 +651,22 @@ mod tests {
             calendars: vec![
                 CalendarSource { id: "a".into(), name: "Home".into(), color: "#ff0000".into(), enabled: true, sync_minutes: 15, kind: SourceKind::Local { file: "/x/a.ics".into() } },
                 CalendarSource { id: "b".into(), name: "Work".into(), color: "#00ff00".into(), enabled: false, sync_minutes: 5, kind: SourceKind::Caldav { url: "https://dav".into(), username: "u".into(), password: "p".into() } },
+                CalendarSource {
+                    id: "c".into(),
+                    name: "Team".into(),
+                    color: "#0000ff".into(),
+                    enabled: true,
+                    sync_minutes: 10,
+                    kind: SourceKind::Addon { addon: "caldav".into(), account: "c".into(), collection: "https://dav.example.com/cal/team/".into() },
+                },
             ],
+            logins: vec![crate::logins::Login { id: "work".into(), name: "Work".into(), url: "https://dav.example.com".into(), user: "ada".into() }],
             mail_accounts: vec![MailAccount { id: "m1".into(), name: "Mail".into(), host: "imap.example.com".into(), user: "ada".into(), signature: "Ada\nLovelace".into(), ..MailAccount::default() }],
             clipper: crate::clip::ClipperConfig { vault: Some("/w".into()), folder: "webclipper".into(), rev: 2 },
             settings_tab_width: Some(150),
             enabled_addons: vec!["zammad".into()],
+            dismissed_hints: vec!["templates.sink-hint".into()],
+            addons_move_yes: vec!["/w/vault".into()],
             keyboard_layout: Some("de".into()),
             left_sidebar_width: Some(280),
             right_sidebar_width: Some(310),
@@ -656,6 +684,7 @@ mod tests {
             social_last: Some(("a".into(), "home".into())),
             media_volume: 0.8,
             outside_files: crate::media::intake::OutsideFiles::Link,
+            note_type_colours: vec![crate::config::TypeColour { id: "person".into(), colour: [230, 159, 0] }],
             media_libraries: vec![Library { name: "Videos".into(), path: "/media/ada/Videos".into() }, Library { name: "Pictures".into(), path: "/home/ada/Pictures".into() }],
             focus_timer: crate::focus_timer::FocusTimerConfig {
                 presets: vec![crate::focus_timer::Preset {
@@ -677,6 +706,7 @@ mod tests {
         };
         c.keybindings.insert("some.action".into(), vec!["Ctrl+K".into()]);
         c.keybindings.insert("cleared".into(), vec![]);
+        c.calendar.calendar_own_addresses.insert("ada@example.com".into(), vec!["shared@example.com".into()]);
         c
     }
 

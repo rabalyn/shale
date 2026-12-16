@@ -3,8 +3,8 @@
 //! as a single note (`writer.rs`). What the LaTeX book (`pdf/tex/book.rs`) does with `\part`, `\chapter`, `\frontmatter`, `\appendix`
 //! and a `refsection` is here a heading level, a numbering and a page numbering set for the part of the document that has it.
 
-use super::compile::Compiled;
-use super::fonts;
+use super::compile::{self, Compiled, Files, Item as FileItem, Job};
+use super::fonts::{self, FontFile};
 use super::packages;
 use super::template::{self, Kind};
 use super::writer::{self, BookLinks, Options, Writer};
@@ -91,7 +91,9 @@ impl Walk<'_> {
                         self.warnings.push(w);
                     }
                 }
-                labels::strip_heading_classes(&markdown::export_prep::prepare_for_export(&web.text)).0
+                let text = labels::strip_heading_classes(&markdown::export_prep::prepare_for_export(&web.text)).0;
+                self.warnings.extend(markdown::export_prep::notices(&r.to_string_lossy()));
+                text
             }
             (None, None) => String::new(),
         };
@@ -159,11 +161,11 @@ fn bibliography(vault: &Vault, plan: &Plan, secs: &[Section], tops: &[Option<Pat
     let mut texts = Vec::new();
     for seg in 0..=tops.len() {
         let top = if seg == 0 { plan.note.as_deref() } else { tops[seg - 1].as_deref() };
-        let top = top.and_then(|n| vault.notes.get(n).map(|note| (n, note.text.as_str())));
+        let top = top.map(|n| (n, markdown::export_prep::note_text_quiet(vault, n)));
         if !secs.iter().any(|s| s.seg == seg && s.text.contains('@')) {
             continue;
         }
-        let (bib, messages) = crate::bibliography::load::load_bib_in(vault, top, &opts.thesis.default_bibliography, true, seg);
+        let (bib, messages) = crate::bibliography::load::load_bib_in(vault, top.as_ref().map(|(n, t)| (*n, &**t)), &opts.thesis.default_bibliography, true, seg);
         warnings.extend(messages);
         for (_, bytes) in bib.iter().flat_map(|b| b.files()) {
             if seen.contains(bytes) {
@@ -186,22 +188,25 @@ fn bibliography(vault: &Vault, plan: &Plan, secs: &[Section], tops: &[Option<Pat
 #[derive(Debug)]
 pub(super) struct Written {
     pub source: String,
-    pub files: HashMap<String, Vec<u8>>,
+    pub files: Files,
     pub warnings: Vec<String>,
     /// the files of the fonts the book chose (TYP-008)
-    pub font_files: Vec<Vec<u8>>,
+    pub font_files: Vec<FontFile>,
 }
 
 /// The folder `dir` of the vault as a PDF made by Typst with the template `opts.typst` names (`thesis` or `pub`): the same book as
 /// the LaTeX export (TYP-005). `progress` counts the notes written and can stop it.
 pub fn export_book(vault: &Vault, dir: &Path, opts: &ExportOptions, progress: Option<&Progress>) -> Result<Made, String> {
+    markdown::export_prep::begin();
     let Written { source, files, mut warnings, font_files } = write_book(vault, dir, opts, progress)?;
     // a template of the catalogue needs its packages installed (TYP-011)
     let store = packages::default_store();
-    if let Some(entry) = template::named(opts.typst.unwrap_or("thesis")).and_then(|t| packages::find(t.id)).filter(|e| !store.installed(e)) {
+    let entry = template::named(opts.typst.unwrap_or("thesis")).and_then(|t| packages::find(t.id));
+    if let Some(entry) = entry.filter(|e| !store.installed(e)) {
         return Err(packages::not_installed(entry));
     }
-    let Compiled { pdf, pages, warnings: compiled } = super::compile::pdf(source, files, &font_files, Some(&store), progress.map(|p| &p.cancel)).map_err(|errors| format!("Typst could not make the PDF: {}", errors.join("; ")))?;
+    let job = Job { source, files, fonts: &font_files, packages: entry.map(|e| (&store, e)), cancel: progress.map(|p| &p.cancel), engine: opts.engine.as_ref() };
+    let Compiled { pdf, pages, warnings: compiled } = compile::pdf(job).map_err(|errors| format!("Typst could not make the PDF: {}", errors.join("; ")))?;
     tracing::info!(pages, "typst book export");
     warnings.extend(compiled);
     Ok(Made { bytes: pdf, warnings })
@@ -215,7 +220,7 @@ pub(super) fn write_book(vault: &Vault, dir: &Path, opts: &ExportOptions, progre
         return Err(TYPST_SLIDES_ONE_NOTE.to_string());
     }
     let stop = || if progress.is_some_and(|p| p.cancel.is_cancelled()) { Err(crate::pdf::export::CANCELLED.to_string()) } else { Ok(()) };
-    let plan = book::plan_with(vault, dir, opts.include_books)?;
+    let plan = book::plan_ordered(vault, dir, opts.include_books, &opts.order)?;
     let mut walk = Walk { vault, book: template.kind == Kind::Thesis, web_images: opts.web_images, web_files: Vec::new(), warnings: Vec::new(), out: Vec::new(), seg: 0, books: Vec::new() };
     if let Some(rel) = &plan.intro {
         walk.push(Role::Intro, walk.chapter_at(0), plan.title.clone(), Some(rel.clone()));
@@ -244,9 +249,9 @@ pub(super) fn write_book(vault: &Vault, dir: &Path, opts: &ExportOptions, progre
     }
     // the front matter of the exported book before the first chapter has roman page numbers, its appendix is lettered
     let has_front = secs.iter().any(|s| s.seg == 0 && s.part == Part::Front);
-    let top_text = plan.note.as_deref().and_then(|n| vault.notes.get(n)).map(|n| n.text.as_str()).unwrap_or_default();
-    let lang = Lang::property(top_text).unwrap_or_default();
-    let mut fm = markdown::front_matter_values(top_text);
+    let top_text = plan.note.as_deref().map(|n| markdown::export_prep::note_text_quiet(vault, n)).unwrap_or_default();
+    let lang = Lang::property(&top_text).unwrap_or_default();
+    let mut fm = markdown::front_matter_values(&top_text);
     for (key, value) in [("author", &plan.author), ("date", &plan.date)] {
         if let (false, Some(v)) = (fm.iter().any(|(k, _)| k == key), value) {
             fm.push((key.to_string(), vec![v.clone()]));
@@ -268,7 +273,7 @@ pub(super) fn write_book(vault: &Vault, dir: &Path, opts: &ExportOptions, progre
     // the headings by their rank in the plan: the smallest rank is level 1, a heading of the template that starts a chapter
     let min = secs.iter().filter(|s| s.role != Role::Intro).map(|s| s.rank).min().unwrap_or(0);
     let level_of = |rank: usize| rank.saturating_sub(min) + 1;
-    let mut files: HashMap<String, Vec<u8>> = HashMap::new();
+    let mut files = Files::new();
     let mut body = String::new();
     let (mut main_started, mut appendix): (bool, Option<usize>) = (!has_front, None);
     let mut appendix_used = false;
@@ -323,7 +328,7 @@ pub(super) fn write_book(vault: &Vault, dir: &Path, opts: &ExportOptions, progre
         // the pictures of the note, read where the note links them
         for name in std::mem::take(&mut w.out.files) {
             let target = name.strip_prefix(&w.image_prefix).unwrap_or(&name);
-            let abs = vault.resolve(target, s.rel.as_deref()).map(|r| vault.abs(&r)).or_else(|| s.rel.as_deref().and_then(|r| vault.abs(r).parent().map(|p| p.join(target))));
+            let abs = super::reads::picture_abs(vault, s.rel.as_deref(), target);
             // only a file inside the vault is opened (SEC-087)
             let path = match abs.map(|a| super::reads::vault_file(&vault.root, &a)) {
                 Some(Ok(p)) => p,
@@ -340,22 +345,22 @@ pub(super) fn write_book(vault: &Vault, dir: &Path, opts: &ExportOptions, progre
             if let Some(words) = crate::git::lfs::not_downloaded_words(&path) {
                 return Err(words);
             }
-            match super::reads::read(&path) {
-                Ok(bytes) => {
-                    files.insert(name, bytes);
+            match super::reads::picture(&path) {
+                Ok(()) => {
+                    files.insert(name, FileItem::Host(path));
                 }
                 Err(e) => w.warn(format!("The picture {target} could not be read ({e})")),
             }
         }
         // the SVG files of the diagrams (MERM-012, MERM-015)
         for (name, svg) in std::mem::take(&mut w.out.diagrams) {
-            files.insert(name, svg.into_bytes());
+            files.insert(name, FileItem::Text(svg.into_bytes()));
         }
         // the pictures from the web that were fetched into the cache (EDIT-186)
         for (name, uri) in std::mem::take(&mut w.out.web) {
             match super::reads::web_picture(&uri, &web_files) {
-                Ok(bytes) => {
-                    files.insert(name, bytes);
+                Ok(path) => {
+                    files.insert(name, FileItem::Host(path));
                 }
                 Err(e) => w.warn(format!("The picture {uri} could not be read ({e})")),
             }
@@ -381,17 +386,17 @@ pub(super) fn write_book(vault: &Vault, dir: &Path, opts: &ExportOptions, progre
     }
     warnings.append(&mut w.out.warnings);
     // one font for the whole book: the top folder note's (or the dialog's fields), else the vault's; a chapter's own is a warning (BOOK-022, TYP-008)
-    let note_of = |rel: &Path| vault.notes.get(rel).map(|n| n.text.as_str()).unwrap_or_default();
+    let note_of = |rel: &Path| markdown::export_prep::note_text_quiet(vault, rel).into_owned();
     let top_rel = plan.note.as_deref().or(plan.intro.as_deref());
-    let chapters: Vec<(String, Values)> = plan.notes().iter().filter(|rel| Some(rel.as_path()) != top_rel).map(|rel| (rel.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), Values::of_note(note_of(rel)))).collect();
-    let top_values = opts.font_note.clone().unwrap_or_else(|| top_rel.map(|rel| Values::of_note(note_of(rel))).unwrap_or_default());
+    let chapters: Vec<(String, Values)> = plan.notes().iter().filter(|rel| Some(rel.as_path()) != top_rel).map(|rel| (rel.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), Values::of_note(&note_of(rel)))).collect();
+    let top_values = opts.font_note.clone().unwrap_or_else(|| top_rel.map(|rel| Values::of_note(&note_of(rel))).unwrap_or_default());
     let chosen = fonts::choose(&vault.root, top_values, Some(chapters), opts.fonts.as_deref());
     warnings.extend(chosen.warnings.iter().cloned());
     let source = fonts::insert_rules(&format!("{head}\n{body}"), &chosen.rules(!template.source.is_empty()));
     if !template.source.is_empty() {
-        files.insert(template.file.to_string(), template.source.as_bytes().to_vec());
+        files.insert(template.file.to_string(), FileItem::Text(template.source.as_bytes().to_vec()));
     }
-    files.insert("refs.bib".to_string(), bib.map(|(text, _)| text).unwrap_or_default().into_bytes());
+    files.insert("refs.bib".to_string(), FileItem::Text(bib.map(|(text, _)| text).unwrap_or_default().into_bytes()));
     stop()?;
     Ok(Written { source, files, warnings, font_files: chosen.files })
 }

@@ -248,7 +248,7 @@ fn sec_030_an_address_from_the_vault_s_settings_is_asked_about_once_before_anyth
     assert!(!t.shows("Publish to this address?"));
 }
 
-// spec: SITE-092, SITE-093
+// spec: SITE-092, SITE-093, SITE-102
 #[test]
 fn site_092_the_dialog_lists_the_findings_and_publish_anyway_publishes_and_is_not_asked_again() {
     let mut t = T::new("personal", ON, &[("Plan.md", "Mail Ada at ada@example.org\n"), ("Clean.md", "fine\n")]);
@@ -257,6 +257,7 @@ fn site_092_the_dialog_lists_the_findings_and_publish_anyway_publishes_and_is_no
     assert!(t.shows("Check for personal data before publishing") && t.shows("Plan.md") && t.shows("e-mail address (line 1)") && t.shows("Mail Ada at ada@example.org"), "{:?}", t.hl.text);
     assert!(t.shows("Open the note") && t.shows("Exclude this note") && !t.shows("Exclude the folder"), "a note in the top folder has no folder to exclude");
     assert!(!t.shows("Clean.md"));
+    assert!(t.shows(crate::site_export::personal_ui::NOT_LOOKED_INTO), "the dialog says what the check does not do");
     assert_eq!(git_ok(&hermetic(false), &t.remote, &["for-each-ref", "refs/heads"]), "", "nothing was pushed");
     t.click("Publish anyway (I checked)");
     t.wait();
@@ -403,4 +404,22 @@ fn site_081_the_address_of_the_site_is_saved_when_it_is_allowed_and_refused_othe
     type_text(&mut t, "?x=1");
     assert!(t.shows("can't have a query or a fragment"), "{:?}", t.hl.text);
     assert_eq!(t.app.vdata.settings.publish.site_address, "https://wiki.example.org/wiki/");
+}
+
+// spec: PICK-015, SITE-053
+#[test]
+fn pick_015_choose_under_the_folder_lists_adds_a_vault_folder_as_a_line_and_not_twice() {
+    let mut t = T::new("pick-folders", ON, &[("A.md", "a note\n"), ("Garden/p.md", "x\n")]);
+    assert!(t.shows("Choose…"), "{:?}", t.hl.text);
+    for _ in 0..2 {
+        // the first of the two buttons is the one of the list of folders to publish
+        let first = t.hl.labels(&mut t.app, "Choose…").into_iter().next().expect("the button is there");
+        t.hl.click(&mut t.app, first.center(), PointerButton::Primary);
+        t.hl.frames(&mut t.app, 4);
+        t.app.pick.vault_picker().expect("the dialog is open").selected = Some("Garden".into());
+        t.click("Choose");
+        t.hl.frames(&mut t.app, 4);
+    }
+    assert_eq!(t.app.publishing.lists.include_folders, "Garden", "the first list; a folder that is there already is not added again");
+    assert_eq!(t.app.vdata.settings.publish.include_folders, ["Garden"], "and the rules hold it");
 }

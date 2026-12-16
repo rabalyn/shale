@@ -264,7 +264,7 @@ impl<'a> Writer<'a> {
     pub(super) fn block(&mut self, b: &Block) -> String {
         match b {
             Block::Heading { .. } => String::new(),
-            Block::Para(lines) => format!("{}\n\n", lines.iter().map(|l| self.inline(l)).collect::<Vec<_>>().join(" \\\n")),
+            Block::Para(lines) => format!("{}\n\n", lines.iter().map(|l| self.inline(&l.text)).collect::<Vec<_>>().join(" \\\n")),
             Block::Quote(lines) => self.quote(lines),
             Block::List(lines) => self.list(lines),
             Block::Code { lang, lines } if lang.trim() == "mermaid" => self.diagram(lines),

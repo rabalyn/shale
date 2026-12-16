@@ -14,13 +14,13 @@
 use crate::account::AccountConfig;
 use crate::client::{Article, Client, Ticket};
 use crate::clock::{iso_utc, months_before, parse_iso_utc};
-use crate::host::{request, Host};
 use crate::note::PersonName;
 use crate::note::{self, name_of, one_line};
 use crate::people::FAMILY;
 use crate::state::{path_of, people_path, retired_path, sha256_hex, size_all, PeopleStore, Retired, TicketPeople};
 use crate::sync::{known_of, list_family, list_notes, user_ids, People};
 use serde_json::json;
+use shale_addon_sdk::host::{request, Host};
 use shale_source_protocol::{methods, BodyKind, KeyValue, LayoutKey, LayoutProposal, PruneAction, RetireMode, Usage, VaultRetire, VaultRetired, VaultState, VaultStateValue};
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -116,6 +116,9 @@ pub fn prune(host: &mut dyn Host, dir: &Path, job: &Prune) -> Result<Pruned, Str
     let mut out = Pruned::default();
     let state_path = path_of(dir, job.account, job.vault);
     let (retired_file, people_file) = (retired_path(&state_path), people_path(&state_path));
+    // (a stored file that is damaged or cannot be read stops the run, #1394: not read as empty and written over)
+    crate::state::check::<Retired>(&retired_file, false)?;
+    crate::state::check::<PeopleStore>(&people_file, true)?;
     let (mut retired, mut store) = (Retired::load(&retired_file), PeopleStore::load(&people_file));
     // the tickets the host retired: they name no one any more
     let mut done: BTreeSet<u64> = BTreeSet::new();

@@ -16,6 +16,10 @@ open_enum! {
         /// A list of records, each a row of fields of the other kinds (EXT-104, feature `account-schema`); in a
         /// manifest's account schema only.
         List = "list",
+        /// The id of a login of the host's registry (EXT-194, feature `account-schema`); in a manifest's account schema only, at
+        /// the top of the form (not in a record). The value is no secret: the host builds the account's server and credentials from
+        /// the login.
+        Login = "login",
     }
 }
 
@@ -38,6 +42,13 @@ pub enum FlowStep {
     /// The host opens `url` and runs the loopback listener that waits for the redirect.
     OpenUrlAndWait {
         url: String,
+    },
+    /// Feature `session-secret` (EXT-168, #1021): like `OpenUrlAndWait`, and the redirect's `give` (the OAuth `code` or the SSO `loginToken`) is
+    /// handed to **this add-on only, once**, in the answer's values ([`RedirectAnswer`](super::RedirectAnswer)); matrix-sdk does the token
+    /// exchange itself. A host that does not know the step ends the flow with `Unknown`.
+    OpenUrlAndGive {
+        url: String,
+        give: super::RedirectGive,
     },
     ShowCode {
         code: String,

@@ -87,6 +87,8 @@ pub(crate) struct Headless {
     pub text: Vec<(String, Pos2)>,
     /// the filled rectangles painted in the last frame, with their fill
     pub rects: Vec<(Rect, egui::Color32)>,
+    /// every other shape painted in the last frame (circles, paths, lines, meshes, curves, rects with or without a fill), by kind, with its bounds
+    pub shapes: Vec<(&'static str, Rect)>,
     /// the mouse cursor the last frame asked for
     pub cursor: egui::CursorIcon,
     /// the wall-clock timers held while the window lives ([`Headless::new_held`])
@@ -100,11 +102,24 @@ pub(crate) struct Headless {
     in_frame: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
-fn collect_text(shape: &egui::Shape, out: &mut Vec<(String, Pos2)>, rects: &mut Vec<(Rect, egui::Color32)>) {
+fn collect_text(shape: &egui::Shape, out: &mut Vec<(String, Pos2)>, rects: &mut Vec<(Rect, egui::Color32)>, shapes: &mut Vec<(&'static str, Rect)>) {
+    let kind = match shape {
+        egui::Shape::Circle(_) => Some("circle"),
+        egui::Shape::Ellipse(_) => Some("ellipse"),
+        egui::Shape::LineSegment { .. } => Some("line"),
+        egui::Shape::Path(_) => Some("path"),
+        egui::Shape::Rect(_) => Some("rect"),
+        egui::Shape::Mesh(_) => Some("mesh"),
+        egui::Shape::QuadraticBezier(_) | egui::Shape::CubicBezier(_) => Some("curve"),
+        _ => None,
+    };
+    if let Some(kind) = kind {
+        shapes.push((kind, shape.visual_bounding_rect()));
+    }
     match shape {
         egui::Shape::Text(t) => out.push((t.galley.text().to_string(), t.pos)),
         egui::Shape::Rect(r) if r.fill != egui::Color32::TRANSPARENT => rects.push((r.rect, r.fill)),
-        egui::Shape::Vec(v) => v.iter().for_each(|s| collect_text(s, out, rects)),
+        egui::Shape::Vec(v) => v.iter().for_each(|s| collect_text(s, out, rects, shapes)),
         _ => {}
     }
 }
@@ -120,7 +135,7 @@ impl Headless {
                 count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             }
         });
-        Headless { ctx, t: 0.0, text: vec![], rects: vec![], cursor: egui::CursorIcon::Default, _clock: None, size: Vec2::new(1500.0, 900.0), wakes, in_frame }
+        Headless { ctx, t: 0.0, text: vec![], rects: vec![], shapes: vec![], cursor: egui::CursorIcon::Default, _clock: None, size: Vec2::new(1500.0, 900.0), wakes, in_frame }
     }
 
     /// Like `new`, and the wall-clock timers of the window (the autosave wait, the life of a toast) stand still on this thread
@@ -158,7 +173,8 @@ impl Headless {
         self.cursor = out.platform_output.cursor_icon;
         self.text.clear();
         self.rects.clear();
-        out.shapes.iter().for_each(|c| collect_text(&c.shape, &mut self.text, &mut self.rects));
+        self.shapes.clear();
+        out.shapes.iter().for_each(|c| collect_text(&c.shape, &mut self.text, &mut self.rects, &mut self.shapes));
         out
     }
 
@@ -190,6 +206,23 @@ impl Headless {
         let mut out = self.frame(app, vec![]);
         let tree = out.platform_output.accesskit_update.take().expect("accessibility is on");
         tree.nodes.iter().find(|(_, n)| n.label() == Some(label)).and_then(|(_, n)| n.bounds()).map(|b| Rect::from_min_max(Pos2::new(b.x0 as f32, b.y0 as f32), Pos2::new(b.x1 as f32, b.y1 as f32)))
+    }
+
+    /// The places of all the widgets with this accessibility label (or, for a plain text, value), the highest on the screen first (a window above a page may have the same
+    /// label as a button of the page behind it).
+    pub fn labels(&mut self, app: &mut ShaleApp, label: &str) -> Vec<Rect> {
+        self.ctx.enable_accesskit();
+        let mut out = self.frame(app, vec![]);
+        let tree = out.platform_output.accesskit_update.take().expect("accessibility is on");
+        let mut found: Vec<Rect> = tree
+            .nodes
+            .iter()
+            .filter(|(_, n)| n.label() == Some(label) || n.value() == Some(label))
+            .filter_map(|(_, n)| n.bounds())
+            .map(|b| Rect::from_min_max(Pos2::new(b.x0 as f32, b.y0 as f32), Pos2::new(b.x1 as f32, b.y1 as f32)))
+            .collect();
+        found.sort_by(|a, b| a.min.y.total_cmp(&b.min.y));
+        found
     }
 
     /// The place of a widget with this accessibility label (an icon button: its tooltip).
@@ -262,6 +295,12 @@ impl Headless {
             asked.waits.push(delay);
             on_wait(delay);
         }
+    }
+
+    /// How often something outside a frame (a thread) asked for a frame at once since the last call, and forget it: a test that
+    /// lets a thread act checks that the window was told (a frame it runs itself proves nothing).
+    pub fn take_wakes(&mut self) -> usize {
+        self.wakes.swap(0, std::sync::atomic::Ordering::SeqCst)
     }
 
     pub fn frames(&mut self, app: &mut ShaleApp, n: usize) {

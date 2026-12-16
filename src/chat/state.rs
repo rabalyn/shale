@@ -15,7 +15,19 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::Duration;
 
+/// What a window that may not start the Matrix client (a test, a screenshot) says about a real account (CHAT-157).
+const NOT_STARTED: &str = "The Matrix client is not started in this window";
+
 pub mod files;
+
+/// The note under the accounts of Settings when the Matrix add-on cannot be used, with the button that opens the add-on's page (EXT-186, EXT-187).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AddonNote {
+    pub note: String,
+    pub button: String,
+    /// The id of the add-on whose page the button opens.
+    pub addon: String,
+}
 
 /// A new message that should notify: what the notification center posts (CHAT-176). No text of the message.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -65,6 +77,16 @@ pub struct AccountRt {
     /// the account's client is being built again because `chat_exclude_insecure_devices` changed (CHAT-516), since this time of
     /// the window's clock: a task of the busy registry until the client says it is done (CHAT-529)
     pub rebuilding: Option<f64>,
+}
+
+impl AccountRt {
+    /// The account's new state: a client that syncs again ends the window's "Applying the setting…".
+    fn take_info(&mut self, info: AccountInfo) {
+        if info.sync == SyncState::Syncing {
+            self.rebuilding = None;
+        }
+        self.info = info;
+    }
 }
 
 impl AccountRt {
@@ -148,6 +170,8 @@ pub struct ChatState {
     /// the Matrix client (CHAT-150), started on first use when `real` allows it
     backend: Option<Arc<dyn RealBackend>>,
     backend_problem: Option<String>,
+    /// The note and the button for the Matrix add-on that is not installed or is switched off (EXT-186): set every frame by the window, shown in the settings of the accounts.
+    pub addon_note: Option<AddonNote>,
     /// this window may start the client: false in tests and screenshots, whose accounts are made up
     real: bool,
     /// `Restore` was sent: the accounts of earlier runs are on their way
@@ -205,6 +229,7 @@ impl ChatState {
             wake,
             backend: None,
             backend_problem: None,
+            addon_note: None,
             real: false,
             restored: false,
             demo_unverified: false,
@@ -237,13 +262,7 @@ impl ChatState {
         if let Some(p) = &self.backend_problem {
             return Err(p.clone());
         }
-        let started = if self.real {
-            super::backend::start_real(self.wake.clone())
-        } else if cfg!(feature = "matrix") {
-            Err("The Matrix client is not started in this window".into())
-        } else {
-            Err(super::backend::NO_SUPPORT.into())
-        };
+        let started = if self.real { crate::extension::chat::start(self.wake.clone()) } else { Err(NOT_STARTED.to_string()) };
         match started {
             Ok(b) => {
                 self.backend = Some(b.clone());
@@ -521,7 +540,7 @@ impl ChatState {
 
     /// The client was given these sending settings (CHAT-516, CHAT-529). When `chat_exclude_insecure_devices` changed after
     /// the first time, every account's client is built again; that is a task of the busy registry (`chat-send-rebuild`)
-    /// until the client says it is done (`Restarted`).
+    /// until the client syncs again (EXT-180) or two minutes have passed.
     pub fn policy_applied(&mut self, policy: SendPolicy) {
         let now = self.clock;
         if self.policy_told && policy.exclude_insecure != self.policy_sent.exclude_insecure {
@@ -648,7 +667,9 @@ impl ChatState {
             for u in src.poll() {
                 any = true;
                 match u {
-                    ChatUpdate::Account(i) => a.info = i,
+                    // the account's client that is built again (the key recipient strategy changed, CHAT-516) syncs again: the add-on opens the open timelines again
+                    // itself, and its next state of the account that syncs ends the window's "Applying the setting…" (EXT-180)
+                    ChatUpdate::Account(i) => a.take_info(i),
                     ChatUpdate::Trust(t) => a.trust.apply(t),
                     ChatUpdate::Rooms(d) => {
                         a.rooms.apply(d);
@@ -699,18 +720,6 @@ impl ChatState {
                     ChatUpdate::KeysArrived { rooms } => self.archive.follow.keys_arrived(&a.entry.id, rooms, std::time::Instant::now()),
                     ChatUpdate::ArchiveEvents { events, .. } => self.archive.follow.answered(&a.entry.id, events),
                     ChatUpdate::Error(e) => self.messages.push(format!("{}: {e}", a.entry.user_id)),
-                    // the client was built again (CHAT-516): its timelines are asked for again, they come as a `Reset`
-                    #[cfg(feature = "matrix")]
-                    ChatUpdate::Restarted => {
-                        a.rebuilding = None;
-                        let ids: Vec<TimelineId> = a.timelines.keys().cloned().collect();
-                        for id in ids {
-                            a.send(match id.thread {
-                                Some(root) => ChatCommand::OpenThread { room: id.room, root },
-                                None => ChatCommand::OpenRoom { room: id.room },
-                            });
-                        }
-                    }
                     // a message the send queue could not take: back in its box, with the reason (CHAT-509, CHAT-510)
                     ChatUpdate::Queued { .. } => self.in_flight = self.in_flight.saturating_sub(1),
                     // a file the source was given: in its stored send queue, or why not (CHAT-528, CHAT-529)
@@ -918,19 +927,25 @@ impl ChatState {
     }
 
     /// Copy the files whose picker has answered. Called every frame.
-    pub fn take_saves(&mut self, ctx: &egui::Context) {
+    pub fn take_saves(&mut self, ctx: &egui::Context, vault_root: Option<&std::path::Path>) {
         let keys: Vec<String> = self.saves.keys().cloned().collect();
         for k in keys {
             if let Some(dest) = crate::file_picker::take(ctx, &k).and_then(|p| p.paths.into_iter().next()) {
-                self.complete_save(&k, &dest);
+                self.complete_save(&k, &dest, vault_root);
             }
         }
     }
 
     /// Write the file where the person chose: the one place decrypted content reaches a disk, by their own choice. Nothing goes to the server.
-    pub fn complete_save(&mut self, key: &str, dest: &std::path::Path) {
+    /// The file the person picked may be one that exists: it is replaced in one step (DATA-004, CHAT-402), so a write that fails halfway
+    /// (a full disk, a closed folder) leaves the old file as it was, and no temporary file stays. The write is the one of an export of a note
+    /// (`vault::write_export`, SEC-047): inside the open vault (`vault_root`) no link on the way is followed, one is an error and nothing is
+    /// written behind it; outside it the place is the person's own and a link they keep at the file itself (a dotfile manager, a synced folder)
+    /// is followed and stays a link. A file that exists keeps its permissions, a new one gets the usual default (not owner-only: the person
+    /// chose where it goes and may share it).
+    pub fn complete_save(&mut self, key: &str, dest: &std::path::Path, vault_root: Option<&std::path::Path>) {
         let Some(bytes) = self.saves.remove(key) else { return };
-        self.messages.push(match std::fs::write(dest, bytes.as_slice()) {
+        self.messages.push(match crate::vault::write_export(vault_root.unwrap_or(std::path::Path::new("")), dest, bytes.as_slice()) {
             Ok(_) => format!("Saved {}", dest.display()),
             Err(e) => format!("Could not save {}: {e}", dest.display()),
         });
@@ -1014,11 +1029,7 @@ pub(crate) mod testing {
 
     /// What a window without a running client says about a real account (CHAT-157).
     pub fn no_client() -> &'static str {
-        if cfg!(feature = "matrix") {
-            "The Matrix client is not started in this window"
-        } else {
-            crate::chat::backend::NO_SUPPORT
-        }
+        super::NOT_STARTED
     }
 
     pub fn entry(n: &str) -> ChatAccountEntry {
@@ -1175,16 +1186,106 @@ mod tests {
         st.start_save(&ctx, &id, &att, bytes);
         let k = st.saves.keys().next().unwrap().clone();
         let dest = dir.join("saved.pdf");
-        st.complete_save(&k, &dest);
+        st.complete_save(&k, &dest, None);
         assert_eq!(std::fs::read(&dest).unwrap(), b"%PDF-bytes");
         assert!(st.messages[0].starts_with("Saved "), "{:?}", st.messages);
-        st.complete_save(&k, &dest);
+        st.complete_save(&k, &dest, None);
         assert_eq!(st.messages.len(), 1, "an answer counts once");
         // a place that cannot be written says so
         st.start_save(&ctx, &id, &att, Arc::new(vec![1]));
-        st.complete_save(&k, &dir.join("no-such-folder").join("x.pdf"));
+        // (a folder that is not there is made, as for an export; a place below a file cannot be)
+        std::fs::write(dir.join("a-file"), b"x").unwrap();
+        st.complete_save(&k, &dir.join("a-file").join("x.pdf"), None);
         assert!(st.messages[1].starts_with("Could not save "), "{:?}", st.messages);
-        st.take_saves(&ctx);
+        st.take_saves(&ctx, None);
+    }
+
+    /// The names in a folder, sorted.
+    fn names_in(dir: &std::path::Path) -> Vec<String> {
+        let mut v: Vec<String> = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        v.sort();
+        v
+    }
+
+    // spec: CHAT-402, DATA-004
+    #[cfg(unix)]
+    #[test]
+    fn chat_402_a_link_at_the_place_the_person_chose_is_followed_and_stays_a_link() {
+        let dir = test_dir::TestDir::new("chat-state-save-link");
+        let (mut st, _s) = state_with("ada");
+        let real = dir.join("real.txt");
+        std::fs::write(&real, b"old").unwrap();
+        let link = dir.join("chosen.txt");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        st.saves.insert("k".into(), Arc::new(b"new".to_vec()));
+        st.complete_save("k", &link, None);
+        assert!(st.messages[0].starts_with("Saved "), "{:?}", st.messages);
+        assert_eq!(std::fs::read(&real).unwrap(), b"new", "the file behind the link is written");
+        assert!(std::fs::symlink_metadata(&link).unwrap().file_type().is_symlink(), "and the link stays");
+    }
+
+    // spec: CHAT-402, SEC-047
+    #[cfg(unix)]
+    #[test]
+    fn chat_402_a_link_inside_the_open_vault_is_refused_and_nothing_is_written_behind_it() {
+        let dir = test_dir::TestDir::new("chat-state-save-vault-link");
+        let (mut st, _s) = state_with("ada");
+        let outside = dir.join("outside.txt");
+        std::fs::write(&outside, b"old").unwrap();
+        let vault = dir.join("vault");
+        std::fs::create_dir(&vault).unwrap();
+        let link = vault.join("chosen.txt");
+        std::os::unix::fs::symlink(&outside, &link).unwrap();
+        st.saves.insert("k".into(), Arc::new(b"new".to_vec()));
+        st.complete_save("k", &link, Some(&vault));
+        assert!(st.messages[0].starts_with("Could not save "), "{:?}", st.messages);
+        assert_eq!(std::fs::read(&outside).unwrap(), b"old");
+    }
+
+    // spec: CHAT-402, DATA-004
+    #[test]
+    fn chat_402_a_save_replaces_a_file_in_one_step_and_a_failed_one_keeps_the_old_file_and_leaves_no_temporary_file() {
+        let dir = test_dir::TestDir::new("chat-state-save-atomic");
+        let (mut st, _s) = state_with("ada");
+        let id = st.accounts[0].entry.id.clone();
+        let att = Attachment { name: "a.pdf".into(), mime: "application/pdf".into(), size: 10, source: MediaKey("mxc://x/a".into()), thumbnail: None, width: 0, height: 0 };
+        let ctx = egui::Context::default();
+        let save = |st: &mut ChatState, dest: &std::path::Path, bytes: &[u8]| {
+            st.start_save(&ctx, &id, &att, Arc::new(bytes.to_vec()));
+            let k = st.saves.keys().next().unwrap().clone();
+            st.complete_save(&k, dest, None);
+            st.messages.last().cloned().unwrap_or_default()
+        };
+        // a file that is there is replaced, whole, and nothing else is left in the folder
+        let dest = dir.join("saved.pdf");
+        std::fs::write(&dest, b"the old file").unwrap();
+        assert!(save(&mut st, &dest, b"the new bytes").starts_with("Saved "));
+        assert_eq!(std::fs::read(&dest).unwrap(), b"the new bytes");
+        assert_eq!(names_in(&dir), vec!["saved.pdf"], "no temporary file");
+        // the place is a folder: the save fails, says so, and the folder is as it was
+        let folder = dir.join("a folder");
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(folder.join("inside"), b"keep").unwrap();
+        assert!(save(&mut st, &folder, b"x").starts_with("Could not save "));
+        assert_eq!(std::fs::read(folder.join("inside")).unwrap(), b"keep");
+        assert_eq!(names_in(&dir), vec!["a folder", "saved.pdf"], "no temporary file");
+        // the folder is closed (not for root, which ignores it, and not on Windows, where a folder's mode does not stop a file)
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let closed = dir.join("closed");
+            std::fs::create_dir(&closed).unwrap();
+            std::fs::write(closed.join("keep.pdf"), b"the old file").unwrap();
+            std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o555)).unwrap();
+            let really_closed = std::fs::File::create(closed.join("probe")).is_err();
+            let said = save(&mut st, &closed.join("keep.pdf"), b"the new bytes");
+            std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o755)).unwrap();
+            if really_closed {
+                assert!(said.starts_with("Could not save "), "{said}");
+                assert_eq!(std::fs::read(closed.join("keep.pdf")).unwrap(), b"the old file", "the old file is kept");
+                assert_eq!(names_in(&closed), vec!["keep.pdf"], "no temporary file");
+            }
+        }
     }
 
     // spec: CHAT-104, CHAT-157

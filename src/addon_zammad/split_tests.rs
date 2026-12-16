@@ -45,12 +45,25 @@ fn ext_096_the_parts_of_a_big_note_written_one_after_the_other_are_the_note_writ
     // the whole note at once
     let vb = Vault::open(&b).unwrap();
     let layout = zammad_layout();
-    let ctx = Ctx { layout: &layout, account: Path::new("addons/Zammad"), fetch: None, max_file_bytes: 1000, item: None, rescan: None };
+    let ctx = Ctx { layout: &layout, account: Path::new("addons/Zammad"), fetch: None, max_file_bytes: 1000, item: None, rescan: None, hold: &layout_write::free_hold, scratch: &std::env::temp_dir().join("shale-addon-scratch") };
     let written = layout_write::write(&vb.root, &ctx, &mut Index::default(), &whole).unwrap();
     assert_eq!(&written.path, path, "the same name and place");
+    // without `created:` and `modified:`, which the host stamps (VAULT-069): they are taken from the clock when a note is made, so two notes made apart are
+    // not the same by them
     let (text_a, text_b) = (std::fs::read_to_string(a.join(path)).unwrap(), std::fs::read_to_string(b.join(&written.path)).unwrap());
-    assert!(text_a.contains("articles: 5\nzammad-queries: [a, b]\nzammad-updated-at: 2026-10-20T09:30:00.000Z\n"), "the front matter is in the order of the whole note");
-    assert!(text_a == text_b, "the note of the parts is not the note of the whole ({} and {} bytes)", text_a.len(), text_b.len());
+    // and without the fingerprint, which is made over the owned keys, `created:` among them
+    let plain = |t: &str| crate::note_props::unstamped(t).split_inclusive('\n').filter(|l| !l.starts_with("zammad-hash:")).collect::<String>();
+    // the check line holds a value for each part, the values of the fields of `created:` among them: the notes have the same parts (the ids of the line), not the same values (OWN-003)
+    let ids = |t: &str| match crate::own::line::take(t, &|l| l.starts_with("## ")).state {
+        crate::own::line::State::Entries(e) => e.into_iter().map(|e| e.id).collect::<Vec<_>>(),
+        other => panic!("a note without a line: {other:?}"),
+    };
+    assert_eq!(ids(&text_a), ids(&text_b), "the same parts have a value in both lines");
+    let line_out = |t: &str| crate::own::line::take(t, &|l| l.starts_with("## ")).text;
+    let (text_a, text_b) = (line_out(&plain(&text_a)), line_out(&plain(&text_b)));
+    assert!(text_a.contains("articles: 5\nzammad-queries: [a, b]\nzammad-updated-at: 2026-10-20T09:30:00.000Z\n"), "the front matter is in the order of the whole note: {text_a}");
+    let first_difference = text_a.lines().zip(text_b.lines()).enumerate().find(|(_, (x, y))| x != y).map(|(n, (x, y))| format!("line {n}: {} and {}", &x[..x.len().min(80)], &y[..y.len().min(80)]));
+    assert!(text_a == text_b, "the note of the parts is not the note of the whole ({} and {} bytes): {first_difference:?}", text_a.len(), text_b.len());
 }
 
 // spec: EXT-096

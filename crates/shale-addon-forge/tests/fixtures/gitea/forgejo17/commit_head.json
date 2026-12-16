@@ -1,0 +1,28 @@
+{
+ "sha": "81c708a5b8cee4a123da89ccea5a3cd50c1a0071",
+ "html_url": "https://forge.example/labowner/forge-lab/commit/81c708a5b8cee4a123da89ccea5a3cd50c1a0071",
+ "created": "2026-12-14T16:29:14+01:00",
+ "commit": {
+  "message": "Change 60: adjust src.txt for measurement\n\nBody of commit 60. Refs #61\n",
+  "author": {
+   "name": "Lab Owner",
+   "date": "2026-12-14T16:29:14+01:00"
+  }
+ },
+ "author": {
+  "login": "labowner",
+  "full_name": "",
+  "avatar_url": "https://forge.example/avatars/996cabff6fad707827d11b18f75c06aa"
+ },
+ "stats": {
+  "total": 1,
+  "additions": 1,
+  "deletions": 0
+ },
+ "files": [
+  {
+   "filename": "src.txt",
+   "status": "modified"
+  }
+ ]
+}

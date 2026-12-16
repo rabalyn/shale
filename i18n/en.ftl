@@ -1,0 +1,769 @@
+# Shale interface texts, English: the source of truth (LANG-001, ADR-0071).
+# One message per text. Copy this file to translate (docs/userguide/Translating Shale.md).
+
+language-name = English
+
+# Numbers: the separator between groups of three digits (LANG-011).
+number-group = ,
+
+# The command palette (LANG-014).
+palette-title = Command palette
+palette-hint = Type a command…
+palette-no-match = Nothing matches
+palette-group-global = Global
+palette-matches =
+    { $count ->
+        [one] { $shown } match
+       *[other] { $shown } matches
+    }
+palette-hint-item = { $key } { $what }
+palette-key-next = next
+palette-key-previous = previous
+palette-key-next-group = next group
+palette-key-previous-group = previous group
+palette-key-run = run
+palette-key-close = close
+
+# Settings → Appearance → Language (LANG-009).
+settings-language = Language
+settings-language-system = System
+settings-language-not-found = { $tag } (not found)
+settings-language-failed = { $file }: { $reason }
+
+# templates #1207
+tpl-ph-title = the name of the new note
+tpl-ph-date = today's date, as 2026-12-03
+tpl-ph-time = the time now, as 09:05
+tpl-ph-date-format = today's date in your own format
+tpl-ph-cursor = where the cursor goes
+tpl-ph-selection = the text selected in the open note
+tpl-ph-clipboard = the text on the clipboard
+tpl-ph-link = a link to the note that was open
+tpl-ph-prompt = a question, your answer goes here
+tpl-ph-prompt-choices = a question with choices, the first is the default
+tpl-ph-prompt-again = the answer to an earlier question, once more
+tpl-ph-people = a question for people, one line per person
+tpl-ph-people-again = the people of an earlier question, once more
+tpl-letter-year4 = year, four digits
+tpl-letter-year2 = year, two digits
+tpl-letter-month = month
+tpl-letter-day = day
+tpl-letter-hour = hour, 00 to 23
+tpl-letter-minute = minute
+tpl-letter-second = second
+tpl-unknown-placeholder = not a placeholder: stays as written
+
+# templates #1203
+palette-person-typed = Use “{ $name }” as typed
+palette-person-none = Nobody picked yet
+palette-person-picked = Picked: { $names }
+palette-person-end = Enter on an empty field ends the list
+
+# templates #1211
+tpl-merge-title = Insert "{ $template }"
+tpl-merge-title-capture = Capture "{ $template }"
+tpl-merge-header = { $title } · key { $i } of { $n } that differ
+tpl-merge-field = { $key }: keep { $old } or use { $new }?
+tpl-merge-keep = Keep { $old }
+tpl-merge-overwrite = Overwrite with { $new }
+tpl-merge-add = Add the new entries of { $new }
+tpl-merge-keep-rest = Keep all the rest
+tpl-merge-overwrite-rest = Overwrite all the rest
+tpl-merge-empty = (empty)
+tpl-merge-added = Added: { $keys }
+tpl-merge-same = Same: { $keys }
+tpl-merge-kept = Kept: { $keys }
+tpl-merge-kept-created = created ({ $date })
+tpl-merge-kept-created-undated = created
+tpl-merge-kept-owned = { $key } (owned by { $owner })
+tpl-merge-owner-shale = Shale
+tpl-merge-closed = The note is not open for editing any more, so nothing was inserted
+
+# templates #1215
+palette-event-label = Event
+palette-event-field = Event: …
+palette-event-today = Today
+palette-event-all-day = all day
+palette-event-untitled = (no title)
+palette-event-planner = Planner…
+palette-event-planner-key = Tab
+palette-event-none = No event
+palette-event-refresh = Refresh the calendars
+palette-event-as-of = Calendar data as of { $time }
+palette-event-own = Your replies: { $replies }
+palette-event-keys = Tab opens the planner, Enter picks, Esc cancels
+palette-planner-day = Day
+palette-planner-week = Week
+palette-planner-month = Month
+palette-planner-search = Search events in ±1 year…
+palette-planner-no-match = No event matches
+palette-planner-more = + { $shown } more
+palette-planner-keys = Arrows move, PgUp and PgDn change the range, D W M switch the view, / searches, Enter picks, Esc goes back
+palette-weekday-0 = Mon
+palette-weekday-1 = Tue
+palette-weekday-2 = Wed
+palette-weekday-3 = Thu
+palette-weekday-4 = Fri
+palette-weekday-5 = Sat
+palette-weekday-6 = Sun
+palette-update-from-event = Update the note from its calendar event
+tpl-ph-event-title = the title of the calendar event you pick
+tpl-ph-event-start = when the event starts, like the date and the time
+tpl-ph-event-start-format = when the event starts, in your own format
+tpl-ph-event-end = when the event ends, like the date and the time
+tpl-ph-event-end-format = when the event ends, in your own format
+tpl-ph-event-date = the day the event starts
+tpl-ph-event-time = the time the event starts
+tpl-ph-event-location = the place of the event
+tpl-ph-event-organizer = who organizes the event, as a link when you know them
+tpl-ph-event-attendees = the attendees, one line each, with their reply
+tpl-ph-event-description = the description of the event
+tpl-ph-event-url = the link of the event
+tpl-ph-event-calendar = the name of the calendar
+tpl-event-fallback-title = Meeting
+tpl-event-reply-accepted = accepted
+tpl-event-reply-declined = declined
+tpl-event-reply-tentative = tentative
+tpl-event-reply-none = no answer
+tpl-event-update = Update from event
+tpl-event-update-title = Update from "{ $title }"
+tpl-event-update-no-key = This note has no calendar event
+tpl-event-update-missing = The event of this note was not found in the calendars that are shown
+tpl-event-update-same = The event has not changed since this note was made
+tpl-event-update-nothing = The event changed, but nothing in the note's properties needs to change
+calendar-meeting-note = Meeting note
+calendar-meeting-note-hover = Open the note that was made from this event
+settings-own-addresses = Your other addresses
+settings-own-addresses-hint = Shared or functional addresses that invitations are sent to, for each CalDAV account, separated by commas. An event counts as declined only when every address of yours that is invited declined.
+settings-own-addresses-example = shared@example.com, team@example.com
+
+# templates #1204
+link-make-title = Make “{ $name }”
+link-make-use = Use { $name } ({ $why })
+link-make-same-email = same e-mail
+link-make-same-name = same name
+link-make-person = New person in { $book } (no date prefix)
+link-make-note = New note in { $folder }
+link-make-another = New note in another folder…
+link-make-folder = Make “{ $name }” in
+link-make-root = the top of the vault
+link-attendees-heading = Attendees
+person-created-failed = Could not write the date it was made into “{ $name }”: { $why }
+person-move-taken = “{ $folder }” already has a “{ $name }”
+
+# templates #1206
+example-h-notes = Notes
+example-h-attendees = Attendees
+example-h-agenda = Agenda
+example-h-decisions = Decisions
+example-h-actions = Action items
+example-h-plan = Plan
+example-h-log = Log
+example-h-done = Done
+example-h-goals = Goals
+example-h-todos = Todos
+example-h-review = Review
+example-label-todo = Todo
+templates-examples-title = Example templates
+templates-examples-hint = Adds a Person, a Meeting, a Daily, a Weekly and a Quick note template, and the captures for a journal entry and a todo of the week, to the group Examples. Files that are there are skipped; nothing is overwritten.
+templates-examples-rules = Also add the folder rules for them (a folder that has a rule keeps it)
+templates-examples-book = Also add the address book Addressbook
+templates-examples-button = Add the example templates
+templates-examples-done = Example templates: { $files } written, { $skipped } skipped (already there), { $rules } folder rules and { $book } address book added
+templates-examples-failed = Could not add the example templates: { $reason }
+tpl-ph-week-start = the first day of this week, as 2026-12-07
+tpl-ph-week-end = the last day of this week, as 2026-12-13
+tpl-ph-week-start-format = the first day of this week in your own format
+tpl-ph-week-end-format = the last day of this week in your own format
+tpl-letter-iso-year = year of the ISO week, four digits
+tpl-letter-iso-week = ISO week, two digits
+start-create-examples = Create vault with examples
+start-create-examples-hover = A new vault with example templates for people, meetings, a daily and a weekly journal and quick notes
+start-create-empty = Create empty vault
+start-create-empty-hover = A new vault with nothing in it
+
+# templates #1215 (people of Update from event)
+tpl-event-removed = removed from the event
+tpl-event-person-header = { $title } · person { $i } of { $n }
+tpl-event-person-added = { $name } is invited now: add them to the attendees?
+tpl-event-person-add = Add them to the attendees
+tpl-event-person-skip = Skip
+tpl-event-person-removed = { $name } is not invited any more: what about their line?
+tpl-event-person-strike = Strike the line through
+tpl-event-person-remove = Remove the line
+tpl-event-person-keep = Keep the line
+tpl-event-person-missing = Not in the note any more: { $names }
+
+# add-on pages #1093 (Settings → Add-ons and the page of each add-on)
+addon-page-open-link = Open the page of { $name }
+addon-page-add-ons-note = An add-on's settings are on its own page below Add-ons.
+addon-page-not-installed-line = { $name } is not installed
+addon-page-switch-line = Switch and permissions:
+addon-page-switch-link = Settings → Add-ons
+addon-page-off-note = { $name } is switched off. Its settings are shown as they are stored and cannot be changed until it is on.
+addon-page-off-button = Click here to enable { $name }
+addon-page-missing-note = { $name } is not installed.
+addon-page-missing-button = Click here to install { $name }
+addon-page-no-settings = { $name } has no settings.
+addon-page-publishing-line = The settings of { $sink } are on the page of its add-on.
+addon-page-links-refused = Links not shown:
+addon-page-link-refused = { $name }: { $reason }
+addon-page-links-refused-more = and { $count } more
+# the engine of a PDF export is an add-on (EXT-227, #1026)
+engine-missing-note = Typst needs the { $name } add-on, which is not installed.
+engine-missing-button = Click here to open the install and setup of { $name }
+engine-off-note = Typst needs the { $name } add-on, which is switched off.
+engine-off-button = Click here to enable { $name }
+# the LaTeX export and the LaTeX templates are an add-on too (EXT-275, #1239)
+latex-missing-note = The LaTeX export and the LaTeX templates need the { $name } add-on, which is not installed.
+latex-off-note = The LaTeX export and the LaTeX templates need the { $name } add-on, which is switched off.
+addon-page-engine-line = { $name }: { $version }, fonts: { $fonts }
+addon-page-engine-checking = { $name }: checking...
+addon-page-engine-disabled = { $name } is disabled: { $reason }
+addon-page-engine-check = Check { $name }
+importer-page-read-from = Read from
+importer-page-into-folder = Into a new folder
+importer-page-cancel = Cancel
+importer-page-another = Import another
+importer-page-no-vault = Open a vault first: the notes go into a new folder of it.
+
+# links of the add-ons at the places of the host #1240 (the Import dialog and page, the new-note menu, the chat view, the Add-ons page)
+import-more-ways = More ways to import
+addon-link-tip = { $name } add-on
+addon-links-more = and { $count } more…
+addon-links-more-tip = There are more links of add-ons than fit here: see Settings → Add-ons
+
+# web clipper page #1093 (Settings → Web clipper, below Add-ons)
+clipper-page-name = Web clipper
+clipper-page-extension-title = Browser extension
+clipper-page-extension-get = The extension is installed in the browser: from the store listing of the browser, or from the package of the extension in each Shale release. Then tick the browser below, so that it can hand saved pages to Shale.
+clipper-page-extension-options = What a save takes (the article or the whole page) and how pictures are saved are set in the browser, on the settings page of the extension, not here.
+
+# graph: tags (LINK-058 and following, #1135)
+graph-tag-forces = Tag forces
+graph-tag-forces-n = Tag forces ({ $n })
+graph-tag-forces-tip = Choose tags whose notes pull together: the notes that carry a chosen tag move towards the middle of that tag's notes
+graph-tag-search = Find a tag
+graph-tag-clear = Clear
+graph-tag-none = No #tags in this vault yet.
+graph-tag-strength-tip = How strongly the notes of this tag are pulled together (1 to 10)
+graph-tags = Tags
+graph-tags-tip = Show a node for each tag, linked to its notes
+graph-tag-scope-all = All tags
+graph-tag-scope-open = Tags of the open note
+graph-tag-scope-open-linked = Tags of the open note and the notes it links to
+
+# graph: dates of the rings (LINK-056) and the follow pin (LINK-040)
+graph-date-created = Created
+graph-date-modified = Modified
+graph-rings-by = Rings by
+graph-rings-by-tip = Which date the rings go by: the day a note was created, or the day it was last changed. The years, the months and the month you focus on follow it.
+graph-follow = Follow the open note
+graph-follow-tip = Follow the open note: the graph moves to the note you open (in any pane) and lights it. Off: the graph stays as it is.
+
+# graph: the menus of the graph views (LINK-070 to LINK-045, #1131)
+graph-view-title = View: { $name }
+graph-view-name = Name of this graph view
+graph-view-new = New graph view
+graph-view-save-now = Save now (Ctrl+S)
+graph-view-sync = Sync
+graph-view-pull = Pull
+graph-view-push = Push
+graph-view-pull-tip = Take the layout and the filter of this graph view into the one you are in
+graph-view-push-tip = Send the layout and the filter of the graph view you are in to this one
+graph-view-no-other = No other graph view is open
+graph-view-open = Open
+graph-view-no-saved = No saved graph view yet
+graph-view-forget = Forget
+graph-view-forget-tip = Delete the saved file of this graph view
+graph-view-history = History
+graph-view-no-history = No earlier version yet
+graph-view-restore-tip = Take this version into the graph view
+
+# graph: the line above the graph, the count and the small sign (LINK-029, LINK-034, LINK-039, LINK-056, LINK-058)
+graph-month-only = Show only { $month } { $year }
+graph-month-all = Show all months
+graph-show-all = Show all
+graph-show-all-tip = Fit everything in the view, and show every month again
+graph-rings-by-now = Rings by: { $date }
+graph-limit-show-all = Show all { $total }
+graph-limit-only-newest = Show only the 500 newest
+graph-limit-only-linked = Show only the 500 most linked
+graph-limit-why-newest = The graph draws at most 500 notes: the newest ones
+graph-limit-why-linked = The graph draws at most 500 notes: the ones with the most links
+graph-left-out-n = { $shown } left out
+graph-count-notes =
+    { $count ->
+        [one] { $shown } note
+       *[other] { $shown } notes
+    }
+graph-count-links =
+    { $count ->
+        [one] { $shown } link
+       *[other] { $shown } links
+    }
+graph-count-links-hidden = { $links } links, { $hidden } hidden
+graph-count-tags =
+    { $count ->
+        [one] { $shown } tag
+       *[other] { $shown } tags
+    }
+graph-count-limited-newest = { $shown } newest of { $total } notes
+graph-count-limited-linked = { $shown } most linked of { $total } notes
+graph-sign-filter-off = filter: { $off } off
+graph-sign-filter-focus = filter: { $focus }
+graph-sign-filter-focus-off = filter: { $focus }, { $off } off
+graph-sign-older-hidden = +{ $hidden } older hidden
+graph-sign-hidden = +{ $hidden } hidden
+
+# graph: the search field, its kinds, and what the graph says while a term is set (LINK-077 to LINK-084)
+graph-search-hint = Search the graph…
+graph-search-tip = Show only the notes that match. The query language of the search works here. / or Ctrl+F jumps to this field
+graph-search-clear = Clear the search
+graph-search-kind-notes = Notes
+graph-search-kind-tip = Search only { $kind }{ $letter }
+graph-search-kind-prefix-tip = The prefix in the text chooses the kind
+graph-search-depth = Depth
+graph-search-depth-tip = How many links away from a hit notes are shown. 0 shows only the hits
+graph-search-addon-off = add-on off
+graph-search-searching = Searching…
+graph-search-partial = partial
+graph-search-partial-tip = The search stopped early. Narrow the query
+graph-search-none = No notes match
+graph-search-hidden =
+    { $count ->
+        [one] { $shown } hit hidden by the filters
+       *[other] { $shown } hits hidden by the filters
+    }
+graph-search-refused = { $source } is not in the graph
+graph-search-several = Choose one kind of notes
+graph-count-hits =
+    { $count ->
+        [one] { $shown } hit
+       *[other] { $shown } hits
+    }
+graph-count-hits-limited = showing { $shown } of { $total } hits
+graph-count-near = { $shown } nearby
+
+# graph: the filter popup and its submenu (LINK-034 to LINK-036, LINK-048, LINK-049, LINK-053)
+graph-filter = Filter
+graph-filter-off = Filter ({ $off } off)
+graph-filter-focus = Filter: { $focus }
+graph-filter-focus-off = Filter: { $focus } ({ $off } off)
+graph-filter-more = More filters
+graph-filter-more-off = More filters ({ $off } off)
+graph-filter-time = Time
+graph-filter-years = Years
+graph-filter-months = Months
+graph-filter-type = Type
+graph-filter-types = Types
+graph-filter-none-yet = No notes yet
+graph-filter-only = Only { $focus }
+graph-filter-months-all-tip = Show the notes of every month again (Esc in the graph does the same)
+graph-filter-all = All
+graph-filter-none = None
+graph-filter-show-years = Show every year
+graph-filter-hide-years = Hide every year
+graph-filter-show-months = Show every month
+graph-filter-hide-months = Hide every month
+graph-filter-show-types = Show every type
+graph-filter-hide-types = Hide every type
+graph-numbers-link = Numbers: Settings → Graph
+graph-numbers-tip = The number of notes in this list and the limit on the links of a busy note
+
+# graph: colours and their legend (LINK-051, LINK-052, LINK-053), the weeks of the rings (LINK-038)
+graph-colours = Colours
+graph-colours-now = Colours: { $mode }
+graph-colours-off = Off
+graph-colours-type = Type
+graph-colours-age = Age
+graph-settings-item = Graph settings…
+graph-more-tip = More graph options
+graph-age-no-date = No date
+graph-age-title = Age, from
+graph-age-today = today
+graph-legend-more = +{ $n } more
+graph-age-same = Same day
+graph-age-week-before = Within a week before
+graph-age-week-after = Within a week after
+graph-age-month-before = Within a month before
+graph-age-month-after = Within a month after
+graph-age-quarter-before = Within 3 months before
+graph-age-quarter-after = Within 3 months after
+graph-age-year-before = Within a year before
+graph-age-year-after = Within a year after
+graph-age-older-before = More than a year before
+graph-age-older-after = More than a year after
+graph-age-same-as = the same day as
+graph-age-before = { $span } before
+graph-age-after = { $span } after
+graph-span-days =
+    { $count ->
+        [one] { $shown } day
+       *[other] { $shown } days
+    }
+graph-span-weeks =
+    { $count ->
+        [one] { $shown } week
+       *[other] { $shown } weeks
+    }
+graph-span-months =
+    { $count ->
+        [one] { $shown } month
+       *[other] { $shown } months
+    }
+graph-span-years =
+    { $count ->
+        [one] { $shown } year
+       *[other] { $shown } years
+    }
+graph-week-short = W{ $number }
+
+# graph: the labels of the year rings (LINK-073 to LINK-076)
+graph-week-dated = W{ $number } · { $day } { $month }
+graph-sticky = { $year } · { $month }
+graph-sticky-week = { $year } · { $month } · { $week }
+graph-label-out = − { $label }
+graph-label-zoom = Zoom to { $what }
+graph-label-zoom-out = Zoom out to { $what }
+graph-label-day = { $day } { $month } { $year }
+graph-month-short-1 = Jan
+graph-month-short-2 = Feb
+graph-month-short-3 = Mar
+graph-month-short-4 = Apr
+graph-month-short-5 = May
+graph-month-short-6 = Jun
+graph-month-short-7 = Jul
+graph-month-short-8 = Aug
+graph-month-short-9 = Sep
+graph-month-short-10 = Oct
+graph-month-short-11 = Nov
+graph-month-short-12 = Dec
+graph-month-long-1 = January
+graph-month-long-2 = February
+graph-month-long-3 = March
+graph-month-long-4 = April
+graph-month-long-5 = May
+graph-month-long-6 = June
+graph-month-long-7 = July
+graph-month-long-8 = August
+graph-month-long-9 = September
+graph-month-long-10 = October
+graph-month-long-11 = November
+graph-month-long-12 = December
+
+# graph: the steps of Back and Forward (LINK-054, LINK-055)
+graph-back = Back: { $what }
+graph-back-none = Back: nothing to undo
+graph-forward = Forward: { $what }
+graph-forward-none = Forward: nothing to do again
+graph-back-leave-out = Leave out “{ $name }”
+graph-back-bring-back = Bring back “{ $name }”
+graph-back-leave-out-n =
+    { $count ->
+        [one] Leave out { $shown } note
+       *[other] Leave out { $shown } notes
+    }
+graph-back-bring-back-n =
+    { $count ->
+        [one] Bring back { $shown } note
+       *[other] Bring back { $shown } notes
+    }
+graph-back-year-off = Year { $year } off
+graph-back-year-on = Year { $year } on
+graph-back-month-off = { $month } off
+graph-back-month-on = { $month } on
+graph-back-type-off = Type { $type } off
+graph-back-type-on = Type { $type } on
+graph-back-undated-off = Undated notes off
+graph-back-undated-on = Undated notes on
+graph-back-tags-off = Tags off
+graph-back-tags-on = Tags on
+graph-back-tag-scope = Choice of tags
+graph-back-focus = Focus on { $month } { $year }
+graph-back-filter-change = Filter change
+graph-back-search = Search “{ $term }”
+graph-back-search-clear = Clear the search
+graph-back-search-change = Search change
+
+# search: the button that shows the search in a graph view (NAV-082)
+search-show-in-graph = Graph
+search-show-in-graph-tip = Show this search in a graph view
+graph-view-save-failed = Could not save the graph view “{ $name }”: { $why }
+graph-view-forget-failed = Could not delete the saved graph view: { $why }
+
+# settings: the Graph tab (LINK-065, LINK-066)
+settings-graph-colours = Colours of the note types
+settings-graph-colours-hint = The graph colours a note by its type. A colour of the colour scheme is used until you choose one; it is the same in a dark and a light scheme as far as it reads there. Add-ons can add types; every `type:` value your notes have is listed with its own colour (the value of an add-on that is off dimmed), and what you chose for the types of an add-on that is off comes back with the add-on. Stored in the settings file of this computer.
+settings-graph-colour-tip = Choose the colour of this type
+settings-graph-addon = ({ $addon })
+settings-graph-addon-off = ({ $addon }, off)
+settings-graph-reset = Reset
+settings-graph-reset-tip = Back to the colour of the colour scheme
+settings-graph-type-skipped = A note type was skipped: { $problem }
+settings-graph-links = Links of a busy note
+settings-graph-limit = Limit the links of a busy note
+settings-graph-limit-tip = In the year rings: a note with many links draws only its newest ones; point at it to see them all
+settings-graph-limit-over = more than
+settings-graph-limit-keep = links: only the newest
+settings-graph-top = Most linked notes
+settings-graph-top-count = Notes in the list of the most linked
+settings-graph-numbers-hint = These numbers are kept in this vault. The years, the months and the notes the graph leaves out are set in the graph itself, in its filter.
+
+# note types: the names of the types of Shale (LINK-064, LINK-067)
+note-type-notes = Notes
+note-type-drawings = Drawings
+note-type-boards = Boards
+note-type-persons = Persons
+note-type-mails = Mails
+note-type-events = Events
+note-type-clippings = Clippings and posts
+note-type-chats = Chat archives
+note-type-missing = Missing notes
+note-type-other = Other
+
+# the logins registry (EXT-194): Settings → Add-ons → Logins, and the choice of a login in an account
+settings-logins-title = Logins
+settings-logins-intro = A login is a server and a user name that more than one add-on can use. The password is kept in the system keyring and is never shown to an add-on.
+settings-logins-none = No login yet.
+settings-logins-new = New login
+settings-logins-edit = Edit
+settings-logins-remove = Remove
+settings-logins-name = Name
+settings-logins-address = Address
+settings-logins-user = User name
+settings-logins-password = Password
+settings-logins-password-keep = empty: keep the stored one
+settings-logins-save = Save
+settings-logins-cancel = Cancel
+settings-logins-form-new = New login
+settings-logins-form-edit = Edit the login
+settings-logins-saved = Saved the login
+settings-logins-removed = Removed the login. Its password is gone from the keyring.
+login-field-none = (no login)
+login-field-new = New login
+login-field-edit = Edit
+
+# calendars of an add-on (EXT-195, EXT-187)
+calendar-addon-missing = This calendar needs the add-on { $name }, which is not installed.
+calendar-addon-off = This calendar needs the add-on { $name }, which is switched off.
+
+# the Matrix chat without its add-on (EXT-186, EXT-187)
+chat-addon-missing = Matrix chat needs the add-on { $name }, which is not installed.
+chat-addon-off = Matrix chat needs the add-on { $name }, which is switched off.
+
+# the calendar settings and the calendar pane (EXT-199, EXT-195, EXT-187)
+calendar-caldav-not-moved = This calendar is waiting for the CalDAV add-on: it moves there when Shale starts with the add-on installed and switched on.
+calendar-pane-unavailable = Calendars that cannot be loaded now
+calendar-account-button = Account
+calendar-account-hover = The server, user name and password of this calendar are those of its account: change them in Settings → Add-ons
+calendar-add-heading = Add CalDAV calendars
+calendar-add-no-account = CalDAV is an add-on that ships with Shale. Add an account of it, then come back here to find its calendars.
+calendar-add-account = Account
+calendar-add-account-button = Add a CalDAV account
+calendar-add-account-hover = Opens Settings → Add-ons with the form of a new account. What you changed here is kept.
+calendar-find-button = Find calendars
+calendar-find-hover = Ask the server which calendars this account has
+calendar-find-label = Looking for the calendars of { $name }…
+calendar-find-running = The look for calendars is still running.
+calendar-find-failed = Could not find calendars: { $why }
+calendar-find-lost = the look for calendars stopped unexpectedly
+calendar-find-stopped = The look for calendars was stopped.
+calendar-find-found =
+    { $count ->
+        [one] Found { $shown } calendar. Tick the ones to add.
+       *[other] Found { $shown } calendars. Tick the ones to add.
+    }
+calendar-found-added = in the list
+calendar-found-add-button = Add selected calendars
+calendar-add-added = Added. Press Done to save.
+calendar-add-note = New CalDAV calendars sync every { $minutes } minutes; change it per calendar above. Saving an event syncs its calendar right away.
+
+secrets-kept-in = Passwords are kept in { $store }.
+secrets-store-macos = the macOS Keychain
+secrets-store-windows = the Windows Credential Manager
+secrets-store-linux = the system keyring
+secrets-no-keyring-linux = No system keyring found (install secret-tool / libsecret to use one): passwords are stored in the settings file, readable only by you.
+secrets-no-keyring-macos = The macOS Keychain cannot be reached: passwords are stored in the settings file, readable only by you.
+secrets-no-keyring-windows = The Windows Credential Manager cannot be used: passwords are stored in the settings file, readable only by you.
+secrets-no-keyring-other = This system has no keyring support in Shale: passwords are stored in the settings file, readable only by you.
+secrets-lock-failed = The system would not lock typed passwords into memory ({ $limit }), so they could end up in swap; use encrypted swap.
+
+event-people-added =
+    { $count ->
+        [one] Added { $shown } new person to the address book.
+       *[other] Added { $shown } new people to the address book.
+    }
+event-people-no-book =
+    { $count ->
+        [one] There is no address book to add { $shown } new attendee to: no person note was made.
+       *[other] There is no address book to add { $shown } new attendees to: no person notes were made.
+    }
+event-people-failed = Could not make the person note for { $name }: { $why }
+
+# Contact groups (PPL-039 to PPL-046): the words of the markers in a group block, the card, the questions of an insert.
+group-marker-removed = removed
+group-marker-added = added
+group-marker-changed = changed
+group-card-label = Groups
+group-list-suffix = group
+group-insert-pick = Group to insert
+group-insert-how = Insert the group
+group-insert-link = Insert the link to the group
+group-insert-people = Insert all its people
+group-insert-none = There is no group in the address books
+palette-insert-group = Insert group…
+group-update-failed = The group lists in the notes were not updated: { $why }
+group-update-note-failed = Could not update the group list in “{ $name }”: { $why }
+
+# A PDF shown in a note: pages left out by the limits of one document (PDF-048, #1277).
+pdf-rest-not-shown-memory =
+    { $count ->
+        [one] { $shown } more page is not shown: this PDF has reached its memory limit. Open the PDF to see it.
+       *[other] { $shown } more pages are not shown: this PDF has reached its memory limit. Open the PDF to see them.
+    }
+pdf-rest-not-shown-time =
+    { $count ->
+        [one] { $shown } more page is not shown: drawing this PDF took too long. Open the PDF to see it.
+       *[other] { $shown } more pages are not shown: drawing this PDF took too long. Open the PDF to see them.
+    }
+
+# The question before the first move of the source folders into the addons folder (ADDON-041, #1389).
+addons-move-title = Move the source folders into the addons folder?
+addons-move-folder = The folder: { $path }
+addons-move-interrupted = A move of the source folders in this folder was interrupted: a journal of it is here. Shale has read, repaired and removed nothing of it so far. Moving takes it up again and finishes it.
+addons-move-top-folder = the top folder of the vault
+addons-move-group = { $notes } and { $files } move from { $from } to { $to }
+addons-move-notes =
+    { $count ->
+        [one] { $shown } note
+       *[other] { $shown } notes
+    }
+addons-move-files =
+    { $count ->
+        [one] { $shown } file
+       *[other] { $shown } files
+    }
+addons-move-left-files =
+    { $count ->
+        [one] { $shown } file that an earlier move could not move is tried again first.
+       *[other] { $shown } files that an earlier move could not move are tried again first.
+    }
+addons-move-rewrite =
+    { $count ->
+        [one] The links in { $shown } note are rewritten to follow what moves.
+       *[other] The links in { $shown } notes are rewritten to follow what moves.
+    }
+addons-move-open-links =
+    { $count ->
+        [one] { $shown } note has links that an earlier move could not rewrite; they are tried again.
+       *[other] { $shown } notes have links that an earlier move could not rewrite; they are tried again.
+    }
+addons-move-open-title =
+    { $count ->
+        [one] The links in { $shown } note could not be rewritten after the move. They are tried again at every start and with Move now; nothing else waits for them:
+       *[other] The links in { $shown } notes could not be rewritten after the move. They are tried again at every start and with Move now; nothing else waits for them:
+    }
+addons-move-open-item = { $note }: { $why }
+addons-move-open-more =
+    { $count ->
+        [one] and { $shown } more note
+       *[other] and { $shown } more notes
+    }
+addons-move-count-failed = What would move could not be counted: { $why }
+addons-move-hint = Nothing in this folder has been changed. The move is one entry of the history and can be stopped; what is left is moved the next time. Until you answer, nothing is written into the source folders and the add-ons wait. Not now asks again the next time Shale starts.
+addons-move-yes = Move
+addons-move-yes-hover = Shale remembers your answer for this folder on this computer, then moves the notes and their files.
+addons-move-not-now = Not now
+addons-move-not-now-hover = Nothing changes. You can still use Move now in Settings → Vault.
+
+# the forge views: issues, pull requests, commits and CI runs of GitHub, Gitea, Forgejo and GitLab accounts (FRG-130 to FRG-139)
+forge-title = Forges
+forge-kind-issues = Issues
+forge-kind-pulls = Pull requests
+forge-kind-commits = Commits
+forge-kind-runs = Actions
+forge-state-open = open
+forge-state-closed = closed
+forge-state-merged = merged
+forge-state-draft = draft
+forge-state-unknown = unknown
+forge-ci-passed = passed
+forge-ci-failed = failed
+forge-ci-pending = pending
+forge-ci-running = running
+forge-ci-cancelled = cancelled
+forge-ci-skipped = skipped
+forge-ci-unknown = unknown
+forge-ci-overall = CI
+forge-ci = CI
+forge-ci-failed-marker = CI failed on a repository you follow
+forge-ago-now = just now
+forge-ago-seconds =
+    { $count ->
+        [one] { $shown } second ago
+       *[other] { $shown } seconds ago
+    }
+forge-ago-minutes =
+    { $count ->
+        [one] { $shown } minute ago
+       *[other] { $shown } minutes ago
+    }
+forge-ago-hours =
+    { $count ->
+        [one] { $shown } hour ago
+       *[other] { $shown } hours ago
+    }
+forge-ago-days =
+    { $count ->
+        [one] { $shown } day ago
+       *[other] { $shown } days ago
+    }
+forge-comments =
+    { $count ->
+        [one] { $shown } comment
+       *[other] { $shown } comments
+    }
+forge-comments-title =
+    { $count ->
+        [one] { $shown } comment
+       *[other] { $shown } comments
+    }
+forge-chip-open = Open
+forge-chip-closed = Closed
+forge-chip-all = All
+forge-chip-mine = Mine
+forge-chip-assigned = Assigned
+forge-chip-review = Review requested
+forge-chip-label = Label
+forge-no-labels = No labels on the pages that are loaded
+forge-filter-hint = Filter, Enter asks the server
+forge-nothing-here = Nothing here.
+forge-no-match = Nothing matches.
+forge-loading = Loading…
+forge-retry = Try again
+forge-failed = The forge did not answer: { $why }
+forge-not-running = The forge add-on is not running. What was loaded is shown.
+forge-footer-count = { $shown } of { $total }
+forge-footer-shown = { $shown } shown
+forge-updated = updated { $age }
+forge-stale = stale, refreshing
+forge-refresh = Refresh
+forge-shortened = The text is longer than this and was shortened. Open it in the browser to read the rest.
+forge-no-account = No forge account yet. Add one in Settings → Add-ons → Forges.
+forge-add-account = Open the add-on's page
+forge-choose = Choose a repository in the sidebar.
+forge-back = Back to the list
+forge-close = Close the detail
+forge-opened-by = opened by { $author } { $age }
+forge-assigned = Assigned to { $names }
+forge-milestone = Milestone { $name }
+forge-branch = Branch { $name }
+forge-open-browser = Open in browser
+forge-copy-link = Copy link
+forge-copy-md-link = Copy as Markdown link
+forge-more-comments = More comments
+forge-all-repos = All repos…
+forge-picker-hint = Find a repository
+forge-addon-missing = The forge views need the add-on { $name }, which is not installed.
+forge-addon-off = The forge views need the add-on { $name }, which is switched off.

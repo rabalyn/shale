@@ -1,0 +1,113 @@
+Before.
+
+{{info}}
+**Note**
+{{/info}}
+
+{{warning}}
+**Title only**
+{{/warning}}
+
+{{success}}
+**Tip**
+{{/success}}
+
+{{error}}
+**Title and empty line**
+{{/error}}
+
+{{info}}
+**Folded and empty**
+{{/info}}
+
+{{info}}
+**Outer with an empty inner**
+
+{{error}}
+**Bug**
+{{/error}}
+{{/info}}
+
+{{info}}
+**Image in a callout**
+
+[[image:pic.png]]
+{{/info}}
+
+{{info}}
+**Video in a callout**
+
+[[clip.mp4>>attach:clip.mp4]]
+{{/info}}
+
+{{gallery}}
+[[image:pic.png]]
+{{/gallery}}
+
+== Images ==
+
+[[image:pic.png]]
+
+[[image:pic.png||width="120"]]
+
+[[image:pic.png||width="120"]]
+
+[[image:pic.png||alt="Alt text"]]
+
+[[image:pic.png||alt="Alt text" title="A title"]]
+
+(% class="figure" %)
+(((
+[[image:pic.png]]
+
+//Figure 1: a caption//
+)))
+
+Text before [[image:pic.png||width="20"]] and after in one line.
+
+[[image:pic.png]] [[image:pic.png]]
+
+[[image:https://example.org/remote.png]]
+
+missing.png
+
+* item with [[image:pic.png||width="20"]]
+
+|=Picture|=Empty
+|[[image:pic.png||width="20"]]| 
+
+[[pic.png>>attach:pic.png]]
+
+== Videos, sound, PDF ==
+
+[[clip.mp4>>attach:clip.mp4]]
+
+[[clip.webm>>attach:clip.webm]]
+
+[[A clip>>attach:clip.mp4]]
+
+[[clip.mp4>>attach:clip.mp4]]
+
+Text [[clip.mp4>>attach:clip.mp4]] in a line.
+
+[[sound.mp3>>attach:sound.mp3]]
+
+[[doc.pdf>>attach:doc.pdf]]
+
+[[clip.mp4>>attach:clip.mp4]]
+
+== Empty things ==
+
+
+-
+
+* ☐ 
+
+{{code}}{{/code}}
+
+~#~#
+
+|= |= 
+| | 
+
+After.

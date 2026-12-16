@@ -1,0 +1,241 @@
+//! Every kind of open buffer, in one place (#1369, DATA-009, VAULT-037): the notes, the drawings and the text files that the window holds in memory
+//! while they are edited. What the window does with all of them (save them, refuse to go on while one could not be saved, drop them with a vault
+//! or a trash, move them with a rename, save them at exit) is asked of this module, which has one `match` without a `_` arm for each question:
+//! a new kind does not compile until every question has an answer, and it cannot be left out of [`BufferKind::ALL`], which is made from the same
+//! list as the enum. What belongs to one kind only (a drawing's `rel`, the scenes, the undo files, the folds, the reload of a note) stays where it is.
+
+use super::ShaleApp;
+use crate::drawing::DrawingDoc;
+use crate::vault::rel_to_string;
+use std::path::{Path, PathBuf};
+
+/// The enum of the kinds and the list of all of them, from one list of names.
+macro_rules! buffer_kinds {
+    ($($kind:ident),+ $(,)?) => {
+        /// A kind of open buffer.
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        pub(crate) enum BufferKind {
+            $($kind),+
+        }
+
+        impl BufferKind {
+            /// Every kind, in the order they are saved and asked about (notes first).
+            pub(crate) const ALL: &'static [BufferKind] = &[$(BufferKind::$kind),+];
+        }
+    };
+}
+
+buffer_kinds!(Note, Drawing, Text);
+
+/// Where a path goes when a file or a folder moves: `None` for a path that stays.
+pub(crate) type Remap<'a> = &'a dyn Fn(&Path) -> Option<PathBuf>;
+
+impl ShaleApp {
+    /// The open buffers of `kind` with unsaved edits.
+    pub(crate) fn dirty_of(&self, kind: BufferKind) -> Vec<PathBuf> {
+        match kind {
+            BufferKind::Note => self.notes.iter().filter(|(_, d)| d.dirty).map(|(r, _)| r.clone()).collect(),
+            BufferKind::Drawing => self.drawings.iter().filter(|(_, d)| d.dirty).map(|(r, _)| r.clone()).collect(),
+            BufferKind::Text => self.text_tabs.iter().filter(|(_, t)| t.doc.as_ref().is_some_and(|d| d.dirty)).map(|(r, _)| r.clone()).collect(),
+        }
+    }
+
+    /// Every open buffer with unsaved edits, whatever its kind.
+    pub(crate) fn dirty_buffers(&self) -> Vec<PathBuf> {
+        BufferKind::ALL.iter().flat_map(|k| self.dirty_of(*k)).collect()
+    }
+
+    /// The first unsaved buffer at or below `below` (the whole vault for the empty path), notes before drawings before text files.
+    pub(crate) fn first_dirty_buffer(&self, below: &Path) -> Option<PathBuf> {
+        BufferKind::ALL.iter().find_map(|k| self.dirty_of(*k).into_iter().find(|p| p.starts_with(below)))
+    }
+
+    /// Has a buffer of any kind at `p` unsaved edits?
+    pub(crate) fn is_dirty_at(&self, p: &Path) -> bool {
+        BufferKind::ALL.iter().any(|k| match k {
+            BufferKind::Note => self.notes.get(p).is_some_and(|d| d.dirty),
+            BufferKind::Drawing => self.drawings.get(p).is_some_and(|d| d.dirty),
+            BufferKind::Text => self.text_tabs.get(p).and_then(|t| t.doc.as_ref()).is_some_and(|d| d.dirty),
+        })
+    }
+
+    /// Did the last save of a buffer at `p` fail (the tab shows a red mark, DATA-009)?
+    pub(crate) fn save_failed_at(&self, p: &Path) -> bool {
+        BufferKind::ALL.iter().any(|k| match k {
+            BufferKind::Note => self.notes.get(p).is_some_and(|d| d.save_error.is_some()),
+            BufferKind::Drawing => self.drawings.get(p).is_some_and(|d| d.save_error.is_some()),
+            BufferKind::Text => self.text_tabs.get(p).and_then(|t| t.doc.as_ref()).is_some_and(|d| d.save_error.is_some()),
+        })
+    }
+
+    /// Save the buffer of `kind` at `rel` now.
+    fn save_buffer(&mut self, kind: BufferKind, rel: &Path) {
+        match kind {
+            BufferKind::Note => self.save_note(rel),
+            BufferKind::Drawing => self.save_drawing(rel),
+            BufferKind::Text => self.save_text(rel),
+        }
+    }
+
+    /// Save every buffer with unsaved edits; the caller holds the tree lock.
+    pub(crate) fn flush_buffers(&mut self) {
+        for kind in BufferKind::ALL {
+            for rel in self.dirty_of(*kind) {
+                self.save_buffer(*kind, &rel);
+            }
+        }
+    }
+
+    /// The file at `rel` was changed on disk by Shale itself (the links in it were rewritten by a rename, a move, an import or "Fix link"): every open
+    /// buffer of it takes the file as it is now, except one with unsaved edits. That one keeps its text and its old base, so that its next save finds the
+    /// file changed and writes the edits to a conflict copy, and the file stays as Shale wrote it (#1372, DATA-003, DATA-009). One `match` without a `_` arm.
+    pub(crate) fn reload_buffer(&mut self, rel: &Path) {
+        for kind in BufferKind::ALL {
+            match kind {
+                BufferKind::Note => {
+                    if let (Some(doc), Some(n)) = (self.notes.get_mut(rel), self.vault.as_ref().and_then(|v| v.notes.get(rel))) {
+                        doc.reload_clean(n.text.clone(), n.unreadable.clone());
+                    }
+                }
+                BufferKind::Drawing => {
+                    self.reload_drawing_unless_dirty(rel);
+                }
+                BufferKind::Text => {
+                    if let (Some(tab), Some(v)) = (self.text_tabs.get_mut(rel), self.vault.as_ref()) {
+                        tab.take_disk(&v.abs(rel));
+                    }
+                }
+            }
+        }
+    }
+
+    /// Take the open drawing `rel` from disk again, unless it has unsaved edits: then nothing changes and the answer is false.
+    pub(crate) fn reload_drawing_unless_dirty(&mut self, rel: &Path) -> bool {
+        if self.drawings.get(rel).is_none_or(|d| d.dirty) {
+            return false;
+        }
+        self.reload_drawing_dropping_edits(rel);
+        true
+    }
+
+    /// The open drawing `rel` as it is on disk, its unsaved edits dropped: only for a caller that has put them somewhere else (a copy that was written,
+    /// the answer "Cancel" to the question of a shared drawing). A file that cannot be read gives an unreadable drawing, never an empty one.
+    pub(crate) fn reload_drawing_dropping_edits(&mut self, rel: &Path) {
+        let Some(v) = self.vault.as_ref() else { return };
+        let doc = match crate::fsutil::read_to_string(v.abs(rel)) {
+            Ok(t) => DrawingDoc::new(rel.to_path_buf(), &t),
+            Err(e) => DrawingDoc::unreadable(rel.to_path_buf(), &e.to_string()),
+        };
+        self.scenes.put(rel, doc.scene.clone());
+        self.drawings.insert(rel.to_path_buf(), doc);
+    }
+
+    /// Drop the buffers at or below `rel`: the file or the folder went to the trash.
+    pub(crate) fn drop_buffers_below(&mut self, rel: &Path) {
+        for kind in BufferKind::ALL {
+            match kind {
+                BufferKind::Note => self.notes.retain(|k, _| !k.starts_with(rel)),
+                BufferKind::Drawing => self.drawings.retain(|k, _| !k.starts_with(rel)),
+                BufferKind::Text => self.text_tabs.retain(|k, _| !k.starts_with(rel)),
+            }
+        }
+    }
+
+    /// Drop every buffer: the vault is left.
+    pub(crate) fn clear_buffers(&mut self) {
+        for kind in BufferKind::ALL {
+            match kind {
+                BufferKind::Note => self.notes.clear(),
+                BufferKind::Drawing => self.drawings.clear(),
+                BufferKind::Text => self.text_tabs.clear(),
+            }
+        }
+    }
+
+    /// Move the buffers to their new paths after a rename or a move: an unsaved edit goes with its file. For a text file the choices kept for it in
+    /// the vault's state (its encoding, the kept line ends and the kept encoding) go too.
+    pub(crate) fn move_buffers(&mut self, remap: Remap) {
+        for kind in BufferKind::ALL {
+            match kind {
+                BufferKind::Note => rekey(&mut self.notes, remap, |_, _| {}),
+                BufferKind::Drawing => rekey(&mut self.drawings, remap, |to, d| d.rel = to.to_path_buf()),
+                BufferKind::Text => {
+                    rekey(&mut self.text_tabs, remap, |_, _| {});
+                    self.move_text_choices(remap);
+                }
+            }
+        }
+    }
+
+    /// The choices the vault's state keeps for text files follow a move (EDIT-315).
+    fn move_text_choices(&mut self, remap: Remap) {
+        let state = &mut self.vdata.state;
+        let new_key = |k: &str| remap(Path::new(k)).map(|to| rel_to_string(&to));
+        for k in state.text_charsets.keys().cloned().collect::<Vec<_>>() {
+            // asked first: the choice of a file that does not move stays where it is
+            let Some(to) = new_key(&k) else { continue };
+            if let Some(v) = state.text_charsets.remove(&k) {
+                state.text_charsets.insert(to, v);
+            }
+        }
+        for list in [&mut state.keep_encoding, &mut state.keep_line_ends] {
+            for k in list.iter_mut() {
+                if let Some(to) = new_key(k) {
+                    *k = to;
+                }
+            }
+        }
+    }
+
+    /// What of the unsaved buffers goes to the recovery folder at exit (DATA-011): the bytes of each, by path, and what could not even be turned
+    /// into bytes (a drawing that cannot be written), which is reported and never dropped silently.
+    pub(crate) fn buffers_to_rescue(&self) -> (Vec<(PathBuf, Vec<u8>)>, Vec<String>) {
+        let (mut out, mut problems) = (Vec::new(), Vec::new());
+        for kind in BufferKind::ALL {
+            match kind {
+                BufferKind::Note => out.extend(self.notes.iter().filter(|(_, d)| d.dirty && d.unreadable.is_none()).map(|(r, d)| (r.clone(), d.text.clone().into_bytes()))),
+                BufferKind::Drawing => {
+                    for (r, d) in self.drawings.iter().filter(|(_, d)| d.dirty) {
+                        match d.file_text() {
+                            Ok(t) => out.push((r.clone(), t.into_bytes())),
+                            Err(e) => problems.push(format!("could not save “{}” and could not rescue it either: {e}", rel_to_string(r))),
+                        }
+                    }
+                }
+                BufferKind::Text => out.extend(self.text_tabs.iter().filter_map(|(r, t)| t.doc.as_ref().filter(|d| d.dirty).map(|d| (r.clone(), d.rescue_bytes())))),
+            }
+        }
+        (out, problems)
+    }
+}
+
+/// The map `buffers` with its keys moved by `remap`; `moved` tells the buffer its new path.
+fn rekey<T>(buffers: &mut std::collections::HashMap<PathBuf, T>, remap: Remap, moved: impl Fn(&Path, &mut T)) {
+    for k in buffers.keys().cloned().collect::<Vec<_>>() {
+        if let Some(to) = remap(&k) {
+            if let Some(mut buffer) = buffers.remove(&k) {
+                moved(&to, &mut buffer);
+                buffers.insert(to, buffer);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // spec: DATA-009
+    #[test]
+    fn data_009_the_list_of_kinds_has_every_kind_once() {
+        // (the list is made from the enum's own list of names; a kind that a question does not answer does not compile)
+        let all = BufferKind::ALL;
+        assert_eq!(all, [BufferKind::Note, BufferKind::Drawing, BufferKind::Text]);
+        let index = |k: &BufferKind| match k {
+            BufferKind::Note => 0,
+            BufferKind::Drawing => 1,
+            BufferKind::Text => 2,
+        };
+        assert_eq!(all.iter().map(index).collect::<Vec<_>>(), [0, 1, 2]);
+    }
+}

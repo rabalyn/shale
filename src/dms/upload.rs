@@ -176,10 +176,12 @@ fn form_fields(meta: &UploadMeta) -> Vec<(String, String)> {
 
 #[cfg(test)]
 impl super::seam::DocumentSource for Client {
+    #[cfg(unix)]
     fn remote_search(&self, query: &str, limit: usize) -> Result<Vec<super::seam::Hit>, Error> {
         self.search(query, limit)
     }
 
+    #[cfg(unix)]
     fn export_blob(&self, id: u64, title: &str) -> Result<super::seam::Blob, Error> {
         self.download(id, title, MAX_FILE_BYTES)
     }

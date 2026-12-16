@@ -1,0 +1,244 @@
+//! The two small windows of a capture: the one-key menu (TPL-030, TPL-031) and the capture window that shows only the new text
+//! (TPL-035). They draw and say what the person did; what is written where, and the way back, is `app/capture.rs`.
+
+use super::keys::{up, Keys, Press};
+use super::plan::Spot;
+use crate::dialog::Dialog;
+use crate::link_assist::{LinkAssist, Setup};
+use crate::templates::merge::{Decision, Plan};
+use crate::templates::muted;
+use crate::theme;
+use eframe::egui::{self, text::CCursor, text::CCursorRange, Event, Key, Modifiers};
+use std::path::PathBuf;
+
+/// The one-key menu: the keys and the level (prefix) that is shown.
+pub struct Menu {
+    pub keys: Keys,
+    pub prefix: String,
+}
+
+/// What the menu did in a frame.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MenuStep {
+    Open,
+    /// Esc on the first level, the cross, or a click outside
+    Close,
+    /// the template (its id) the person picked
+    Pick(String),
+}
+
+impl Menu {
+    pub fn new(keys: Keys) -> Menu {
+        Menu { keys, prefix: String::new() }
+    }
+
+    fn press(&mut self, c: char) -> Option<MenuStep> {
+        match self.keys.press(&self.prefix, c) {
+            Press::Pick(id) => Some(MenuStep::Pick(id)),
+            Press::Enter(prefix) => {
+                self.prefix = prefix;
+                None
+            }
+            Press::Nothing => None,
+        }
+    }
+
+    /// One frame. Letters and digits go by the keys; Esc goes up one level and then closes.
+    pub fn show(&mut self, ctx: &egui::Context) -> MenuStep {
+        if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
+            if self.prefix.is_empty() {
+                return MenuStep::Close;
+            }
+            self.prefix = up(&self.prefix);
+        }
+        let typed: Vec<char> = ctx.input(|i| i.events.iter().filter_map(|e| if let Event::Text(t) = e { Some(t.chars().collect::<Vec<_>>()) } else { None }).flatten().collect());
+        for c in typed {
+            if let Some(step) = self.press(c) {
+                return step;
+            }
+        }
+        let mut clicked = None;
+        let title = if self.prefix.is_empty() { "Capture".to_string() } else { format!("Capture: {} ({})", self.keys.group_name(&self.prefix), self.prefix) };
+        let resp = Dialog::new("capture-menu", title).width(340.0).show(ctx, |ui| {
+            for row in self.keys.rows(&self.prefix) {
+                let text = format!("{}   {}{}", row.key, row.label, if row.group { " ▸" } else { "" });
+                if ui.button(text).clicked() {
+                    clicked = Some(row.key);
+                }
+            }
+            if !self.keys.problems.is_empty() {
+                let all: Vec<String> = self.keys.problems.iter().map(|(id, why)| format!("{id}: {why}")).collect();
+                ui.separator();
+                ui.label(muted(format!("{} template key problem(s)", all.len()))).on_hover_text(all.join("\n"));
+            }
+            theme::hint(ui, "Press the key. Esc: back.");
+        });
+        if let Some(c) = clicked {
+            if let Some(step) = self.press(c) {
+                return step;
+            }
+        }
+        if resp.should_close() {
+            return MenuStep::Close;
+        }
+        MenuStep::Open
+    }
+}
+
+/// Where the person was when the capture started (TPL-035): to go back there when it is done.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Back {
+    /// the pane that had the focus, and its active tab
+    pub pane: usize,
+    pub tab: usize,
+    /// the note of that tab (none: a view that is no note)
+    pub note: Option<PathBuf>,
+    /// the cursor (primary, secondary) of the note, as char indices
+    pub cursor: Option<(usize, usize)>,
+}
+
+/// Where the text of the window goes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Dest {
+    /// a new note named `name` in `folder`; `prefix`: the vault's date prefix goes in front of the name (not for the template's own `filename`, TPL-090)
+    NewNote { folder: PathBuf, name: String, prefix: bool },
+    /// into the note `rel` (made when it is not there; a name alone goes into `folder`) at `spot`
+    Note { rel: PathBuf, spot: Spot },
+}
+
+impl Dest {
+    /// What the window says about where the text goes.
+    pub fn describe(&self) -> String {
+        match self {
+            Dest::NewNote { folder, name, .. } => {
+                if folder.as_os_str().is_empty() {
+                    format!("Into a new note “{name}”")
+                } else {
+                    format!("Into a new note “{name}” in {}", folder.display())
+                }
+            }
+            Dest::Note { rel, spot } => {
+                let note = rel.file_name().map(|n| crate::markdown::strip_md_ext(&n.to_string_lossy()).to_string()).unwrap_or_default();
+                match spot {
+                    Spot::Heading { path, prepend } => format!("Into “{note}” under {}{}", path.join(" ▸ "), if *prepend { " (at the top)" } else { "" }),
+                    Spot::Journal { heading } => format!("Into “{note}” under today: {heading}"),
+                }
+            }
+        }
+    }
+}
+
+/// The capture window: only the new text (TPL-035).
+pub struct Window {
+    pub title: String,
+    pub dest: Dest,
+    pub text: String,
+    pub back: Back,
+    /// the merge of the template's properties into the target note, planned and decided before the window opened (TPL-092); none for a new note
+    pub props: Option<(Plan, Vec<Decision>)>,
+    /// the front matter of a new note: not shown, written unchanged in front of the text by Done (TPL-093); empty for a capture into a note
+    pub front: String,
+    /// why the last Done did not write; the window stays open and the text is kept
+    pub error: Option<String>,
+    /// the char index the cursor starts at, until the first frame has put it there
+    cursor: Option<usize>,
+    /// the note editor's completion for the text box (TPL-035): `[[`, `![[`, `[[Note#`, aliases and `#tags`, as in a note
+    assist: LinkAssist,
+}
+
+/// What the window did in a frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    Open,
+    /// Done, Ctrl+Enter: write the text
+    Done,
+    /// Cancel, Esc, the cross: nothing is written
+    Cancel,
+}
+
+/// The id of the text box, which the completion works on.
+fn text_id() -> egui::Id {
+    egui::Id::unique("capture-text")
+}
+
+impl Window {
+    /// Enter, Tab and Shift+Tab on lists as the note editor does them (TPL-035, EDIT-005: `lists::take_key_edit`, the same code). Each
+    /// step is an undo point of the text box before and after it, so one Ctrl+Z takes back one step. Before the text box, after the
+    /// completion took its keys.
+    fn list_keys(&mut self, ui: &egui::Ui, id: egui::Id) {
+        if self.cursor.is_some() || !ui.memory(|m| m.has_focus(id)) {
+            return;
+        }
+        let Some(mut state) = egui::TextEdit::load_state(ui.ctx(), id) else { return };
+        let Some(range) = state.cursor.char_range() else { return };
+        let (a, b) = (crate::markdown::char_to_byte(&self.text, range.primary.index.into()), crate::markdown::char_to_byte(&self.text, range.secondary.index.into()));
+        let Some((text, sel)) = ui.input_mut(|i| crate::lists::take_key_edit(i, &self.text, a.min(b)..a.max(b), |_, _| None)) else { return };
+        let mut undoer = state.undoer();
+        undoer.add_undo(&(range, self.text.clone()));
+        self.text = text;
+        let now = CCursorRange::two(CCursor::new(crate::markdown::byte_to_char(&self.text, sel.start)), CCursor::new(crate::markdown::byte_to_char(&self.text, sel.end)));
+        undoer.add_undo(&(now, self.text.clone()));
+        state.set_undoer(undoer);
+        state.cursor.set_char_range(Some(now));
+        state.store(ui.ctx(), id);
+    }
+
+    /// The window for `text` with the cursor at the char index `cursor`.
+    pub fn new(title: String, dest: Dest, text: String, cursor: usize, back: Back) -> Window {
+        Window { title, dest, text, back, props: None, front: String::new(), error: None, cursor: Some(cursor), assist: LinkAssist::for_text(text_id()) }
+    }
+
+    /// Is a suggestion list of the completion open (tests)?
+    #[cfg(test)]
+    pub(crate) fn list_open(&self) -> bool {
+        self.assist.is_open()
+    }
+
+    /// One frame. With a `setup` the text box completes links and tags as a note does (TPL-035); the list takes Esc first, so the
+    /// first Esc with a list open closes only the list.
+    pub fn show(&mut self, ctx: &egui::Context, setup: Option<Setup>) -> Outcome {
+        let mut outcome = Outcome::Open;
+        if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Enter)) {
+            outcome = Outcome::Done;
+        }
+        let id = text_id();
+        let resp = Dialog::new("capture", &self.title).width(560.0).show(ctx, |ui| {
+            ui.label(muted(self.dest.describe()));
+            // the completion takes its keys before the text box (arrows, Enter, Tab, Esc), then looks at what the box did
+            if let Some(s) = &setup {
+                self.assist.set_up(s);
+            }
+            let handled = setup.is_some_and(|s| self.assist.take_keys(ui, &mut self.text, s.vault).handled);
+            self.assist.arm(&self.text, handled);
+            if !handled {
+                self.list_keys(ui, id);
+            }
+            let mut out = egui::TextEdit::multiline(&mut self.text).id(id).desired_rows(8).desired_width(f32::INFINITY).lock_focus(true).show(ui);
+            if let Some(at) = self.cursor.take() {
+                out.state.cursor.set_char_range(Some(CCursorRange::one(CCursor::new(at))));
+                out.state.clone().store(ui.ctx(), id);
+                out.response.request_focus();
+            }
+            if let Some(s) = setup {
+                // (the helpers only take text here, so no pick has an action to do, TPL-035)
+                self.assist.after(ui, &mut self.text, s.vault, &out, true, handled);
+            }
+            if let Some(e) = &self.error {
+                ui.colored_label(ui.visuals().error_fg_color, e);
+            }
+            ui.horizontal(|ui| {
+                if ui.button(egui::RichText::new("Done").strong()).clicked() {
+                    outcome = Outcome::Done;
+                }
+                if ui.button("Cancel").clicked() {
+                    outcome = Outcome::Cancel;
+                }
+            });
+            theme::hint(ui, "Ctrl+Enter: Done. Esc: close the list, then Cancel: nothing is written.");
+        });
+        if outcome == Outcome::Open && resp.should_close() {
+            outcome = Outcome::Cancel;
+        }
+        outcome
+    }
+}

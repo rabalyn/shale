@@ -5,7 +5,7 @@ verification tests. A crate of its own (own `Cargo.toml` and `Cargo.lock`, not a
 
 ## The stack
 
-The real-server tests of the Matrix client (`matrix_env`, spec CHAT-240, `src/matrix/env_tests.rs`) run against a
+The real-server tests of the Matrix client (`matrix_env`, spec CHAT-240, `crates/shale-addon-matrix/src/env_tests.rs`) run against a
 persistent stack on the homelab, not a podman stack (owner decision, ADR-0045): Synapse, the Matrix
 Authentication Service (MAS) and Keycloak as the upstream login, behind Caddy, on `matrix-test.`, `auth-test.`
 and `sso-test.home.rabalyn.de`. LAN only, no federation, registration closed, seeded test users. It is deployed
@@ -27,6 +27,12 @@ by the gaia-ansible role `matrix_test`, whose playbooks are
   else in `~/.config/shale-test`.
 
 Without them the tests print `SKIPPED`.
+
+The Forgejo CI has a tenant of its own (#1103, CHAT-560): other users (`alice-ci`, `bob-ci`, `carol-ci`, named by the
+`matrix-env.env` the runner mounts), so its devices are never the developer's. Its sessions are kept in
+`/etc/shale-test/ci/state` (`SHALE_MATRIX_TEST_STATE_DIR` or `--state-dir`), its manifest and recovery key in
+`/etc/shale-test/ci/seed` and its accounts in `/etc/shale-test/ci/matrix-env.env`: one kept folder that the runner's configuration mounts. Seed it once from a checkout on the runner's host:
+`SHALE_TEST_ETC_DIR=<the folder that holds matrix-env.env, seed/ and state/> sh .forgejo/scripts/env-tests.sh matrix-seed seed`.
 
 ## Running
 

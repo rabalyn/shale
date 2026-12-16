@@ -5,10 +5,11 @@ use super::*;
 use crate::fake_host::FakeHost;
 use crate::fake_server::TOKEN;
 use crate::state::{path_of, AccountState};
-use serde_json::json;
-use shale_source_protocol::framing::Message;
+use serde_json::{json, Value};
+use shale_addon_sdk::host::Host;
+use shale_source_protocol::framing::{Message, RpcError, INTERNAL_ERROR, INVALID_PARAMS, METHOD_NOT_FOUND, NO_COMMON_VERSION};
 use shale_source_protocol::transport::{in_process, PipeEndpoint};
-use shale_source_protocol::{Usage, UsagePruned};
+use shale_source_protocol::{feature, methods, negotiate, Hello, NeedsConfirm, Negotiated, ProtocolVersion, SyncCounts, SyncResult, Usage, UsagePruned};
 
 const VAULT: &str = "9f2c4a1b07";
 
@@ -80,7 +81,7 @@ fn ext_106_the_hello_names_the_add_on_speaks_1_0_and_1_1_and_lists_the_features_
     assert_eq!(n.features, feature::V1_1.map(String::from));
     let theirs: Hello = serde_json::from_value(w.call(methods::HELLO, serde_json::to_value(Hello::new(vec![ProtocolVersion::new(1, 1)], &[])).unwrap()).unwrap()).unwrap();
     assert_eq!(theirs.extension.as_ref().map(|e| e.id.as_str()), Some("zammad"));
-    assert_eq!(theirs.features, feature::V1_1.map(String::from));
+    assert_eq!(theirs.features, feature::V1_1.iter().chain([&feature::SYNC_PENDING]).map(|f| f.to_string()).collect::<Vec<_>>(), "the features of 1.1 and `sync-pending` (EXT-289)");
     // an older host that lists nothing of 1.1: the add-on does not sync (it needs the layout, the retirement and the state) and says why
     let n = w.hello(&Hello::new(vec![ProtocolVersion::CURRENT], &[])).unwrap();
     assert_eq!((n.version, n.features.len()), (ProtocolVersion::CURRENT, 0));
@@ -219,6 +220,7 @@ fn zam_002_the_check_the_example_queries_and_the_preview_are_actions_that_answer
     let examples = w.invoke("examples", json!({})).unwrap();
     assert_eq!(examples["examples"].as_array().unwrap().len(), 7);
     assert!(examples["examples"].as_array().unwrap().iter().any(|e| e["text"] == "owner.login:\"julia\""));
+    assert_eq!((examples["records"]["list"].as_str(), &examples["records"]["items"]), (Some("queries"), &examples["examples"]), "the host's button puts these records into the list of queries");
     let preview = w.invoke("preview", json!({"text": "tags:vpn"})).unwrap();
     assert_eq!(preview["total"], 4);
     assert_eq!(preview["titles"], json!(["Ticket 3 about printers", "Ticket 6 about printers", "Ticket 9 about printers", "Ticket 12 about printers"]));
@@ -393,4 +395,18 @@ fn ext_094_no_message_between_the_helper_and_the_host_carries_the_token() {
     w.sync(true, Wire::record()).unwrap();
     let all = format!("{:?}", w.host.calls);
     assert!(!all.contains(TOKEN));
+}
+
+// spec: EXT-252, EXT-254
+#[test]
+fn ext_254_zammad_conforms() {
+    use shale_addon_sdk::conformance::{assert_conforms, Helper, Subject};
+    use shale_addon_sdk::retry::RetryPolicy;
+    let mut manifest: shale_source_protocol::Manifest = toml::from_str(crate::MANIFEST).expect("manifest.toml is a manifest");
+    // the packaging names the targets; the file does not
+    manifest.targets.push("x86_64-unknown-linux-gnu".into());
+    let dir = test_dir::TestDir::new("zammad-conformance");
+    let data_dir = dir.path().to_path_buf();
+    let subject = Subject { id: crate::ID.to_string(), start: Box::new(move || Helper::serving(Zammad { data_dir: data_dir.clone() })), manifest, retry: RetryPolicy::DEFAULT };
+    assert_conforms(&subject);
 }

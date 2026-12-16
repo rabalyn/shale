@@ -94,6 +94,8 @@ struct Entry {
     cancel: Option<Cancel>,
     /// the indicator lists the task only when it has run this long (JOB-022)
     listed_after: Duration,
+    /// the job wakes the window itself when the task comes into the list: see [`Task::wakes_when_listed`]
+    wakes: bool,
 }
 
 #[derive(Default)]
@@ -128,7 +130,7 @@ impl Busy {
         }
         let id = tasks.next;
         tasks.next += 1;
-        tasks.list.push(Entry { id, key, label: label.into(), started: Instant::now(), cancel: None, listed_after });
+        tasks.list.push(Entry { id, key, label: label.into(), started: Instant::now(), cancel: None, listed_after, wakes: false });
         Some(Task { busy: self.clone(), id, cancel: None })
     }
 
@@ -158,6 +160,12 @@ impl Busy {
         Some(task.run(move || f(&cancel), notify))
     }
 
+    /// The running tasks as number and kind: the action that runs, as the constant of the module that owns it, without a subject
+    /// (an account or a calendar's name is not in it). What the event log may say of a task (DEV-134).
+    pub fn kinds(&self) -> Vec<(u64, String)> {
+        self.tasks().list.iter().map(|e| (e.id, e.key.0.split('\u{1f}').next().unwrap_or_default().to_string())).collect()
+    }
+
     /// The task of this action, if it runs.
     pub fn info(&self, key: &Key) -> Option<TaskInfo> {
         self.tasks().list.iter().find(|e| e.key == *key).map(Entry::info)
@@ -180,9 +188,9 @@ impl Busy {
     }
 
     /// How long until the next task that waits to be listed comes into the list at `now`: the
-    /// indicator repaints then.
+    /// indicator repaints then. A task whose job wakes the window itself ([`Task::wakes_when_listed`]) is not asked for.
     pub fn next_listing(&self, now: Instant) -> Option<Duration> {
-        self.tasks().list.iter().filter(|e| !e.listed(now)).map(|e| (e.started + e.listed_after).saturating_duration_since(now)).min()
+        self.tasks().list.iter().filter(|e| !e.listed(now) && !e.wakes).map(|e| (e.started + e.listed_after).saturating_duration_since(now)).min()
     }
 
     /// Ask the task to stop; true when it can be stopped. It stays listed until its job has ended.
@@ -225,6 +233,14 @@ impl Task {
         self.cancel = Some(cancel.clone());
         if let Some(e) = self.busy.tasks().list.iter_mut().find(|e| e.id == self.id) {
             e.cancel = Some(cancel);
+        }
+    }
+
+    /// Whoever runs the work wakes the window when the task has run long enough to be listed, so the indicator asks for no frame then: a frame
+    /// that is asked for cannot be taken back, and nearly always the work is over long before (the net scan of an idle window, PERF-024).
+    pub fn wakes_when_listed(&self) {
+        if let Some(e) = self.busy.tasks().list.iter_mut().find(|e| e.id == self.id) {
+            e.wakes = true;
         }
     }
 

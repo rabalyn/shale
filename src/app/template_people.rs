@@ -1,0 +1,107 @@
+//! The question for people of a template (TPL-089, TPL-067): who can be offered from the address books, and how an answer is
+//! written into the note. The groups of the address books are offered too (PPL-041): picking one asks whether to insert the link
+//! to the group or all its people.
+
+use crate::i18n::tr;
+use crate::import::people::Contacts;
+use crate::people::books::in_books;
+use crate::people::groups::insert::{self, How};
+use crate::people::groups::{is_group, model};
+use crate::templates::{plain_name, Flow};
+use crate::vault::{name_key, Vault};
+use std::path::PathBuf;
+
+/// The names of the person notes of every address book (PPL-001, ZAM-060), sorted by name, each name once. A group is no person (PPL-039).
+pub(super) fn people_names(vault: &Vault, books: &[String]) -> Vec<String> {
+    let mut names: Vec<String> = vault.notes.iter().filter(|(rel, n)| in_books(rel, books) && !is_group(&n.text)).filter_map(|(rel, _)| rel.file_stem().map(|s| s.to_string_lossy().into_owned())).collect();
+    names.sort_by_cached_key(|n| (name_key(n), n.clone()));
+    names.dedup_by(|a, b| name_key(a) == name_key(b));
+    names
+}
+
+/// The group notes of the address books, sorted by name (PPL-039).
+pub(super) fn group_notes(vault: &Vault, books: &[String]) -> Vec<PathBuf> {
+    let mut groups: Vec<PathBuf> = vault.notes.keys().filter(|rel| model::is_group_note(vault, books, rel)).cloned().collect();
+    groups.sort_by_cached_key(|g| (g.file_stem().map(|s| name_key(&s.to_string_lossy())).unwrap_or_default(), g.clone()));
+    groups
+}
+
+/// How a group is listed in the question, marked as a group: `Team A (group)` (PPL-041).
+pub(super) fn group_entry(rel: &std::path::Path) -> String {
+    format!("{} ({})", rel.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default(), tr("group-list-suffix"))
+}
+
+/// The group note a line of the list stands for, none for a name that is no group.
+pub(super) fn group_of_entry(vault: &Vault, books: &[String], entry: &str) -> Option<PathBuf> {
+    group_notes(vault, books).into_iter().find(|g| group_entry(g) == entry)
+}
+
+/// The line of one person of the answer (TPL-067): a link, as the vault writes links, when `name` is the name of a person note
+/// (PPL-002, by name); else the name as plain text, which no link to a missing note comes from.
+pub(super) fn person_line(vault: &Vault, books: &[String], name: &str) -> String {
+    let found = Contacts::index(vault, books).find(name, "");
+    match found.and_then(|rel| crate::file_drag::links::link_for(vault, &rel, None)) {
+        Some(link) => link,
+        None => plain_name(name),
+    }
+}
+
+/// The step that asks what to insert for a picked group (PPL-041): the link or all its people.
+pub(super) fn group_step() -> crate::palette::Step {
+    crate::palette::Step::Choice { label: tr("group-insert-how"), options: vec![tr("group-insert-link"), tr("group-insert-people")], header: String::new(), footer: String::new() }
+}
+
+impl super::ShaleApp {
+    /// What the step of a question for people lists (PAL-041): the person notes of every address book of the vault, then its groups
+    /// marked as groups (PPL-041).
+    pub(super) fn template_people(&self) -> Vec<String> {
+        let books = self.vdata.settings.book_folders();
+        let Some(v) = self.vault.as_ref() else { return vec![] };
+        people_names(v, &books).into_iter().chain(group_notes(v, &books).iter().map(|g| group_entry(g))).collect()
+    }
+
+    /// The lines of the answer to a question for people, one per name picked or typed (TPL-067, TPL-068); a group picked is its link or the
+    /// group block with all its people, as it was answered (PPL-041).
+    pub(super) fn template_person_lines(&self, flow: &Flow) -> Vec<String> {
+        let books = self.vdata.settings.book_folders();
+        flow.picked()
+            .iter()
+            .map(|n| {
+                let Some(v) = self.vault.as_ref() else { return plain_name(n) };
+                match (flow.group_answer(n), group_of_entry(v, &books, n)) {
+                    (Some(people), Some(group)) => insert::for_group(v, &books, &group, None, if people { How::People } else { How::Link }).unwrap_or_else(|| plain_name(n)),
+                    _ => person_line(v, &books, n),
+                }
+            })
+            .collect()
+    }
+}
+
+impl super::ShaleApp {
+    /// The answer of the step of a question for people (PAL-041): a name is one more person and the question is asked again, an empty
+    /// field ends it and the question is answered with the lines of the people. A group asks its own question first (PPL-041): the answer
+    /// to that one comes here too, and is the choice of the link or of the people.
+    pub(super) fn answer_people_question(&self, flow: &mut Flow, last: &crate::palette::Answer) {
+        if let Some(entry) = flow.take_group_asked() {
+            if let crate::palette::Answer::Choice(i) = last {
+                flow.answer_group(entry, *i == 1);
+            }
+            return;
+        }
+        let name = match last {
+            crate::palette::Answer::Text(t) => t.trim().to_string(),
+            _ => String::new(),
+        };
+        if name.is_empty() {
+            let lines = self.template_person_lines(flow);
+            flow.answer_people(&lines);
+        } else if !flow.picked().iter().any(|p| name_key(p) == name_key(&name)) {
+            let is_group = self.vault.as_ref().is_some_and(|v| group_of_entry(v, &self.vdata.settings.book_folders(), &name).is_some());
+            if is_group {
+                flow.ask_group(name);
+            } else {
+                flow.pick(name);
+            }
+        }
+    }
+}

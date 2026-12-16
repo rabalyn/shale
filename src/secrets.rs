@@ -57,15 +57,8 @@ const MAIL: &str = "shale-mail";
 const SOCIAL: &str = "shale-social";
 /// Keyring application name of git tokens (the sync wizard, SYNC-053): their own entries too.
 const GIT: &str = "shale-git";
-/// Keyring application name of XWiki passwords (`xwiki_export/`, XWIKI-011): their own entries too.
-const XWIKI: &str = "shale-xwiki";
-/// Keyring application name of XWiki session cookies (XWIKI-048): not the passwords' entries, so a cookie is never read as a password.
-const XWIKI_COOKIE: &str = "shale-xwiki-cookie";
 /// Keyring application name of the Paperless-ngx token (`dms/`, DMS-011): its own entries too.
 const PAPERLESS: &str = "shale-paperless";
-/// Keyring application name of Matrix accounts (`matrix/`, CHAT-005, CHAT-230): their own entries too.
-#[cfg(feature = "matrix")]
-const MATRIX: &str = "shale-matrix";
 
 /// What a mail account secret is.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -134,11 +127,6 @@ fn social_name<'a>(server: &'a str, handle: &'a str) -> Option<(addon::Name, Old
 
 fn caldav_name<'a>(server: &'a str, user: &'a str) -> Option<(addon::Name, OldName<'a>)> {
     Some((core_name(format!("caldav:{}:{server}:{user}", server.len()), "password")?, OldName(CALDAV, server, user)))
-}
-
-#[cfg(feature = "matrix")]
-fn matrix_name(account_id: &str, kind: MatrixSecret) -> Option<(addon::Name, OldName<'_>)> {
-    Some((core_name(format!("matrix:{account_id}"), kind.name())?, OldName(MATRIX, account_id, kind.name())))
 }
 
 /// A map of per-run secret state. In the app one process-wide map; in tests one per test thread, so
@@ -369,31 +357,6 @@ pub fn social_secret(server: &str, handle: &str, from_file: &Secret) -> Secret {
     social_lookup(server, handle).or_else(|| SOCIAL_SESSION.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|m| m.get(&(server.to_string(), handle.to_string())).cloned())).unwrap_or_else(|| from_file.clone())
 }
 
-// ---------------------------------------------------------------- XWiki (XWIKI-011)
-
-/// The password of the user on an XWiki, from the keyring. `server` is the address of the XWiki.
-pub fn xwiki_lookup(server: &str, user: &str) -> Option<Secret> {
-    backend::lookup(XWIKI, server, user)
-}
-
-/// Put the password into the keyring. False when no keyring works.
-pub fn xwiki_store(server: &str, user: &str, secret: &str) -> bool {
-    backend::store(XWIKI, server, user, secret)
-}
-
-/// The account name of the one session cookie line an XWiki address has in the keyring.
-const XWIKI_COOKIE_ACCOUNT: &str = "session";
-
-/// The browser session cookies (one line, `name=value; name=value`) of the login to the XWiki at `server`, from the keyring (XWIKI-048).
-pub fn xwiki_cookie_lookup(server: &str) -> Option<Secret> {
-    backend::lookup(XWIKI_COOKIE, server, XWIKI_COOKIE_ACCOUNT)
-}
-
-/// Put the cookie line into the keyring. False when no keyring works.
-pub fn xwiki_cookie_store(server: &str, cookie: &str) -> bool {
-    backend::store(XWIKI_COOKIE, server, XWIKI_COOKIE_ACCOUNT, cookie)
-}
-
 // ---------------------------------------------------------------- Paperless-ngx (DMS-011)
 
 /// The API token of a Paperless server, from the keyring. `server` is the base address of the vault's server.
@@ -444,56 +407,26 @@ pub fn git_token_store(server: &str, user: &str, token: &str) -> bool {
     backend::store(GIT, server, user, token)
 }
 
-// ---------------------------------------------------------------- Matrix accounts
-
-/// What of a Matrix account is in the keyring (CHAT-230).
-#[cfg(feature = "matrix")]
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum MatrixSecret {
-    /// The passphrase of the account's encrypted store (random, made at sign-in).
-    StoreKey,
-    /// The access token and the refresh token of the session, as one JSON text.
-    Tokens,
-}
-
-#[cfg(feature = "matrix")]
-impl MatrixSecret {
-    fn name(self) -> &'static str {
-        match self {
-            MatrixSecret::StoreKey => "store-key",
-            MatrixSecret::Tokens => "tokens",
-        }
-    }
-}
-
-/// A secret of a Matrix account (`account_id` is Shale's own id of it, not the Matrix user id), if the keyring has it.
-#[cfg(feature = "matrix")]
-pub fn matrix_secret(account_id: &str, kind: MatrixSecret) -> Option<Secret> {
-    let (name, old) = matrix_name(account_id, kind)?;
-    addon::get(&name, Some(old.legacy()))
-}
-
-/// Put a secret of a Matrix account into the keyring and read it back. False when that did not work: the
-/// secret is then not kept anywhere (never in a settings file).
-#[cfg(feature = "matrix")]
-pub fn set_matrix_secret(account_id: &str, kind: MatrixSecret, secret: &str) -> bool {
-    matrix_name(account_id, kind).is_some_and(|(name, old)| addon::put(&name, Some(old.legacy()), secret))
-}
-
-/// Remove a secret of a Matrix account (the account was signed out or forgotten).
-#[cfg(feature = "matrix")]
-pub fn clear_matrix_secret(account_id: &str, kind: MatrixSecret) {
-    if let Some((name, old)) = matrix_name(account_id, kind) {
-        addon::remove(&name, Some(old.legacy()));
-    }
-}
-
 // ---------------------------------------------------------------- the secrets of add-ons (EXT-094, EXT-104)
 
 /// The secret `field` of account `account` of add-on `addon` (`shale-addon/<addon>/<account>/<field>`, EXT-049), if the
 /// keyring has it. Only the host reads it (EXT-018): it goes onto a connection, never to the add-on.
 pub fn addon_secret(addon: &str, account: &str, field: &str) -> Option<Secret> {
-    addon::get(&addon::Name::new(addon, account, field).ok()?, None)
+    let name = addon::Name::new(addon, account, field).ok()?;
+    #[cfg(test)]
+    ADDON_LOOKUPS.lock().unwrap_or_else(|e| e.into_inner()).push(name.keyring_name());
+    addon::get(&name, None)
+}
+
+/// Tests: the keyring names of every add-on secret read with `addon_secret` (EXT-094: a run reads its secret once).
+#[cfg(test)]
+static ADDON_LOOKUPS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// Tests: how many times `addon_secret` read this secret (use an id of your own: tests run at the same time).
+#[cfg(test)]
+pub fn addon_secret_lookups(addon: &str, account: &str, field: &str) -> usize {
+    let Ok(name) = addon::Name::new(addon, account, field).map(|n| n.keyring_name()) else { return 0 };
+    ADDON_LOOKUPS.lock().unwrap_or_else(|e| e.into_inner()).iter().filter(|n| **n == name).count()
 }
 
 /// Put the secret `field` of an add-on's account into the keyring (read back). False when that did not work (no keyring,
@@ -516,6 +449,58 @@ pub fn move_legacy_addon_secret(addon: &str, account: &str, field: &str, legacy_
         return Ok(());
     }
     Err(format!("the secret of the account \u{201c}{account}\u{201d} could not be saved in the system keyring"))
+}
+
+// ---------------------------------------------------------------- the logins registry (EXT-194)
+
+/// Keyring application name of the passwords of the logins registry (`shale/login/<id>`, `logins.rs`): the server of the entry is the login's id.
+const LOGIN_APP: &str = "shale/login";
+/// The name of the one secret of a login.
+const LOGIN_FIELD: &str = "password";
+
+/// The password of login `id` (`shale/login/<id>`), if the keyring has it. Only the host reads it (EXT-018, EXT-194): it goes onto a connection of
+/// whichever add-on's account names the login, never to an add-on.
+pub fn login_secret(id: &str) -> Option<Secret> {
+    (!id.is_empty()).then(|| backend::lookup(LOGIN_APP, id, LOGIN_FIELD)).flatten()
+}
+
+/// Put the password of login `id` into the keyring (read back). False when that did not work (no keyring, or the unlock was refused): the password
+/// is then not kept anywhere, never in a file.
+pub fn set_login_secret(id: &str, password: &str) -> bool {
+    !id.is_empty() && backend::store(LOGIN_APP, id, LOGIN_FIELD, password)
+}
+
+/// Remove the password of login `id` (the login was removed).
+pub fn clear_login_secret(id: &str) {
+    if !id.is_empty() {
+        backend::clear(LOGIN_APP, id, LOGIN_FIELD);
+    }
+}
+
+/// Moves the password of a CalDAV calendar of an older Shale to the login `login` (EXT-196): `in_memory` is what the settings hold for it now (the
+/// keyring's entry `shale-caldav` of the calendar's server and user read in, EXT-049, or the settings file's own); without it the old entry is read
+/// (the namespaced name, then `shale-caldav`). The login's entry is written and read back, and only then the old entries are cleared, so a keyring
+/// that refuses the new entry keeps the password where it was. A login that has its password already is left as it is. Nothing to move (a calendar
+/// that needs no password) is no error. `Err` says why the old data stays for a later try.
+pub fn move_caldav_password_to_login(url: &str, user: &str, in_memory: &str, login: &str) -> Result<(), String> {
+    let acct = account_of(url, user);
+    let old = || acct.as_ref().and_then(|(server, user)| caldav_name(server, user));
+    let password: Option<Secret> = if in_memory.is_empty() { old().and_then(|(name, legacy)| addon::get(&name, Some(legacy.legacy()))) } else { Some(Secret::new(in_memory)) };
+    let Some(password) = password.filter(|p| !p.is_empty()) else { return Ok(()) };
+    if login_secret(login).is_none() && !set_login_secret(login, password.expose()) {
+        return Err(format!("the password of the login \u{201c}{login}\u{201d} could not be saved in the system keyring"));
+    }
+    if login_secret(login).as_ref().map(Secret::expose) != Some(password.expose()) {
+        return Err(format!("the login \u{201c}{login}\u{201d} has another password in the system keyring than the calendar had; the calendar keeps its own"));
+    }
+    if let Some((name, legacy)) = old() {
+        addon::remove(&name, Some(legacy.legacy()));
+    }
+    if let Some(acct) = &acct {
+        // (the run's memory of the entry goes with it, so saving the settings does not write it again)
+        known().get_or_insert_with(HashMap::new).remove(acct);
+    }
+    Ok(())
 }
 
 /// Puts an entry under any name into the pretend keyring and reads one: how the tests set up and look at the entry an older Shale made.
@@ -547,7 +532,7 @@ thread_local! {
 const SECRET_FRAMES: u8 = 3;
 
 /// The one way to show a password field. The text box hides what is typed and edits the locked
-/// [`Secret`] buffer directly, the key recording (`ShaleApp::log_input`) writes nothing while any
+/// [`Secret`] buffer directly, the event log (`EventLog::record`) writes only a `secret` marker while any
 /// such field is on screen, and the field's undo history is emptied every frame: egui keeps plain
 /// text copies of the field there (SEC-015). A test refuses `.password(true)` anywhere else, so a
 /// new password field cannot forget this. `hint` is the grey text of an empty field (may be empty).
@@ -565,6 +550,12 @@ pub fn password_edit(ui: &mut egui::Ui, secret: &mut Secret, hint: &str, width: 
     response
 }
 
+/// Is a password field on screen (or just was)? Unlike [`secret_field_shown`] it does not count a frame off, so a second reader in
+/// the same frame (the key overlay, KEY-086) is safe.
+pub fn secret_field_on_screen() -> bool {
+    SECRET_ON_SCREEN.with(|c| c.get() > 0)
+}
+
 /// Called once per frame by the key recording: is (or was just) a password field on screen?
 pub fn secret_field_shown() -> bool {
     SECRET_ON_SCREEN.with(|c| {
@@ -574,161 +565,64 @@ pub fn secret_field_shown() -> bool {
     })
 }
 
-/// Where passwords end up, for the settings dialog. Says so when secrets could not be locked
+/// Where passwords end up, for the settings dialog, in the language of the window. Says so when secrets could not be locked
 /// into memory (they are then only wiped when dropped, SEC-018).
 pub fn where_stored() -> String {
-    let base = if backend::available() { format!("Passwords are kept in {}.", store_name()) } else { no_keyring_text().to_string() };
+    use crate::i18n::tr_args;
+    let base = if backend::available() { tr_args("secrets-kept-in", &[("store", store_name().as_str())]) } else { no_keyring_text() };
     if crate::secret::lock_failures() > 0 {
-        format!("{base} The system would not lock typed passwords into memory ({}), so they could end up in swap; use encrypted swap.", crate::secret::LOCK_LIMIT)
+        format!("{base} {}", tr_args("secrets-lock-failed", &[("limit", crate::secret::LOCK_LIMIT)]))
     } else {
         base
     }
 }
 
 /// What the settings dialog calls the store of this system (SEC-003).
-fn store_name() -> &'static str {
+fn store_name() -> String {
+    use crate::i18n::tr;
     if cfg!(target_os = "macos") {
-        "the macOS Keychain"
+        tr("secrets-store-macos")
     } else if cfg!(windows) {
-        "the Windows Credential Manager"
+        tr("secrets-store-windows")
     } else {
-        "the system keyring"
+        tr("secrets-store-linux")
     }
 }
 
 /// What the settings dialog says when the system's store cannot be used (SEC-003, SEC-021).
-fn no_keyring_text() -> &'static str {
+fn no_keyring_text() -> String {
+    use crate::i18n::tr;
     if cfg!(target_os = "linux") {
-        "No system keyring found (install secret-tool / libsecret to use one): passwords are stored in the settings file, readable only by you."
+        tr("secrets-no-keyring-linux")
     } else if cfg!(target_os = "macos") {
-        "The macOS Keychain cannot be reached: passwords are stored in the settings file, readable only by you."
+        tr("secrets-no-keyring-macos")
     } else if cfg!(windows) {
-        "The Windows Credential Manager cannot be used: passwords are stored in the settings file, readable only by you."
+        tr("secrets-no-keyring-windows")
     } else {
-        "This system has no keyring support in Shale: passwords are stored in the settings file, readable only by you."
+        tr("secrets-no-keyring-other")
     }
 }
 
 #[cfg(all(target_os = "linux", not(test)))]
 mod backend {
+    use super::secret_tool::Tool;
     use crate::secret::Secret;
-    use std::io::{Read, Write};
-    use std::process::Stdio;
-    use std::time::{Duration, Instant};
-    use zeroize::Zeroizing;
-
-    /// The attribute list, after `--` so a value that starts with a dash (a user or server name)
-    /// is never taken for an option of `secret-tool` (SEC-049).
-    fn attrs<'a>(app: &'a str, server: &'a str, user: &'a str) -> [&'a str; 7] {
-        ["--", "application", app, "server", server, "user", user]
-    }
-
-    /// The most a secret-tool answer may hold; more counts as no answer.
-    const MAX_ANSWER: usize = 8192;
-
-    /// Run secret-tool with `input` on stdin. Gives up after a while (an unlock prompt left open).
-    /// What it prints comes back in a buffer that is zeroed when dropped (it never reallocates).
-    fn run(args: &[&str], input: Option<&str>) -> Option<(bool, Zeroizing<Vec<u8>>)> {
-        let mut child = crate::program::unconfined("secret-tool", crate::program::Why::UsersOwnTool).args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
-        {
-            let mut stdin = child.stdin.take()?;
-            if let Some(i) = input {
-                // a borrowed slice of the caller's Secret: no copy of ours; the pipe is the kernel's
-                let _ = stdin.write_all(i.as_bytes());
-            }
-        }
-        let deadline = Instant::now() + Duration::from_secs(60);
-        let status = loop {
-            match child.try_wait() {
-                Ok(Some(s)) => break s,
-                Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(20)),
-                _ => {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    return None;
-                }
-            }
-        };
-        let mut out = Zeroizing::new(Vec::with_capacity(MAX_ANSWER));
-        let mut chunk = Zeroizing::new([0u8; 1024]);
-        let mut stdout = child.stdout.take()?;
-        loop {
-            let n = stdout.read(&mut chunk[..]).unwrap_or(0);
-            if n == 0 {
-                break;
-            }
-            if out.len() + n > MAX_ANSWER {
-                return None;
-            }
-            out.extend_from_slice(&chunk[..n]);
-        }
-        Some((status.success(), out))
-    }
 
     pub fn available() -> bool {
         static AVAILABLE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        *AVAILABLE.get_or_init(|| {
-            // a search that finds nothing still succeeds, but only with a running Secret Service
-            crate::program::unconfined("secret-tool", crate::program::Why::UsersOwnTool)
-                .args(["search", "application", "shale-caldav-probe"])
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status()
-                .map(|s| s.success())
-                .unwrap_or(false)
-        })
+        *AVAILABLE.get_or_init(|| Tool::system().available())
     }
 
     pub fn lookup(app: &str, server: &str, user: &str) -> Option<Secret> {
-        let mut args = vec!["lookup"];
-        args.extend(attrs(app, server, user));
-        match run(&args, None) {
-            Some((true, p)) if !p.is_empty() => std::str::from_utf8(&p).ok().map(Secret::new),
-            _ => None,
-        }
+        Tool::system().lookup(app, server, user)
     }
 
     pub fn store(app: &str, server: &str, user: &str, password: &str) -> bool {
-        if !available() {
-            return false;
-        }
-        let label = format!(
-            "{}: {user} on {server}",
-            if app == super::CALDAV {
-                "Shale CalDAV"
-            } else if app == super::SOCIAL {
-                "Shale social"
-            } else if app == super::GIT {
-                "Shale git"
-            } else if app == "shale-zammad" {
-                "Shale Zammad"
-            } else if app == "shale-xwiki-cookie" {
-                "Shale XWiki session"
-            } else if app == "shale-xwiki" {
-                "Shale XWiki"
-            } else if app == "shale-paperless" {
-                "Shale Paperless"
-            } else if app.starts_with("shale-addon/") {
-                // (the namespaced layer, `addon.rs`: the built-in sources and the extensions)
-                "Shale source"
-            } else if app == "shale-matrix" {
-                // (the name of `MATRIX`, which only a build with the Matrix feature has)
-                "Shale Matrix"
-            } else {
-                "Shale mail"
-            }
-        );
-        let mut args = vec!["store", "--label", label.as_str()];
-        args.extend(attrs(app, server, user));
-        // the stored password must read back exactly (no trailing newline is added)
-        matches!(run(&args, Some(password)), Some((true, _))) && lookup(app, server, user).is_some_and(|s| s.expose() == password)
+        available() && Tool::system().store(app, server, user, password)
     }
 
     pub fn clear(app: &str, server: &str, user: &str) {
-        let mut args = vec!["clear"];
-        args.extend(attrs(app, server, user));
-        let _ = run(&args, None);
+        Tool::system().clear(app, server, user);
     }
 }
 
@@ -816,6 +710,9 @@ mod addon;
 mod keychain;
 #[cfg(any(target_os = "macos", windows, test))]
 mod names;
+// (compiled in test builds too: its tests run a pretend `secret-tool`)
+#[cfg(target_os = "linux")]
+mod secret_tool;
 #[cfg(windows)]
 mod wincred;
 
@@ -1025,18 +922,6 @@ mod tests {
         assert_eq!(caldav_entry("https://c049.example.com:443", "ada"), None, "an account that is gone leaves no entry");
     }
 
-    // spec: EXT-049
-    #[cfg(feature = "matrix")]
-    #[test]
-    fn ext_049_a_matrix_secret_of_an_earlier_version_is_found_under_the_namespaced_name() {
-        let _serial = serial();
-        assert!(backend::store(MATRIX, "m-049", "tokens", "{\"old\":1}"));
-        assert_eq!(matrix_secret("m-049", MatrixSecret::Tokens).as_ref().map(|s| s.expose()), Some("{\"old\":1}"));
-        assert_eq!(backend::lookup(MATRIX, "m-049", "tokens"), None);
-        clear_matrix_secret("m-049", MatrixSecret::Tokens);
-        assert_eq!(matrix_secret("m-049", MatrixSecret::Tokens), None);
-    }
-
     /// Every notice so far, also those an app frame of another test already took.
     fn notices_now() -> Vec<String> {
         SEEN.lock().unwrap_or_else(|e| e.into_inner()).clone()
@@ -1186,9 +1071,10 @@ mod tests {
         let _unlocked = Secret::new("x");
         crate::secret::fail_locks_on_this_thread(false);
         let text = where_stored();
-        assert!(text.contains(crate::secret::LOCK_LIMIT) && text.contains("encrypted swap"), "{text}");
+        let warning = crate::i18n::tr_args("secrets-lock-failed", &[("limit", crate::secret::LOCK_LIMIT)]);
+        assert!(text.contains(crate::secret::LOCK_LIMIT) && text.ends_with(&warning), "{text}");
         // the store of this system is still named (the Keychain and the Credential Manager are not called "keyring")
-        assert!(text.contains(store_name()), "{text}");
+        assert!(text.contains(&store_name()), "{text}");
     }
 
     // spec: SEC-021
@@ -1198,7 +1084,7 @@ mod tests {
         pretend_no_keyring(true);
         let text = where_stored();
         pretend_no_keyring(false);
-        assert!(text.contains("settings file") && text.contains("readable only by you"), "{text}");
+        assert!(text.starts_with(&no_keyring_text()), "{text}");
         assert_eq!(text.contains("secret-tool"), cfg!(target_os = "linux"), "{text}");
     }
 
@@ -1207,13 +1093,6 @@ mod tests {
     fn the_dialog_names_the_store_of_this_system() {
         let _serial = serial();
         let text = where_stored();
-        let name = if cfg!(target_os = "macos") {
-            "macOS Keychain"
-        } else if cfg!(windows) {
-            "Windows Credential Manager"
-        } else {
-            "system keyring"
-        };
-        assert!(text.contains(name), "{text}");
+        assert!(text.starts_with(&crate::i18n::tr_args("secrets-kept-in", &[("store", store_name().as_str())])), "{text}");
     }
 }

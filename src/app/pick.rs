@@ -14,6 +14,7 @@ impl ShaleApp {
     pub(crate) fn pick_tick(&mut self, ctx: &Context) {
         let (cfg, vault) = (&self.cfg, self.vault.as_ref());
         self.pick.frame(ctx, cfg.system_file_dialog, || place_inputs(cfg, vault));
+        self.pick.vault_frame(ctx, self.vault.as_ref().map(|v| v.root.as_path()), self.cfg.system_file_dialog);
         self.vault_pick_tick();
     }
 }

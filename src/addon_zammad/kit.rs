@@ -89,7 +89,7 @@ fn unbase64(text: &str) -> Vec<u8> {
 /// and the body (as text: the files of the tests are plain text).
 fn answer(zammad: &Mutex<FakeZammad>, method: &str, path: &str, headers: &str) -> (u16, String, String) {
     let headers: Vec<Header> = headers.lines().filter_map(|l| l.split_once(':')).map(|(n, v)| Header { name: n.trim().to_string(), value: v.trim().to_string() }).collect();
-    let request = HttpRequest { account: ACCOUNT.into(), method: method.into(), url: format!("http://zammad.test{path}"), headers, body: None, follow: true, to_blob: false };
+    let request = HttpRequest { account: ACCOUNT.into(), method: method.into(), url: format!("http://zammad.test{path}"), headers, body: None, follow: true, to_blob: false, from_input: None, from_output: None };
     let reply = zammad.lock().unwrap_or_else(|e| e.into_inner()).handle(&request);
     match reply {
         Ok(r) => {
@@ -201,7 +201,7 @@ impl Rig {
         };
         rig.app.bind_vault(Some(&rig.root), "addons");
         rig.app.start("zammad", &rig.enabled, &waker()).unwrap();
-        rig.app.sync_accounts(&rig.addons, &rig.settings);
+        rig.app.sync_accounts(&rig.addons, &[], &rig.settings);
         Some(rig)
     }
 
@@ -210,14 +210,14 @@ impl Rig {
         let mut account = model::read(&self.addons, "zammad").remove(0);
         f(&mut account);
         model::upsert(&mut self.addons, "zammad", account);
-        self.app.sync_accounts(&self.addons, &self.settings);
+        self.app.sync_accounts(&self.addons, &[], &self.settings);
     }
 
     /// The address books of the vault (the person's own and the contacts' book) and tells the add-on, which writes its contacts in the
     /// folder of the book of its kind (EXT-114).
     pub(crate) fn set_books(&mut self, books: Vec<crate::vault_state::AddressBook>) {
         self.settings.address_books = books;
-        self.app.sync_accounts(&self.addons, &self.settings);
+        self.app.sync_accounts(&self.addons, &[], &self.settings);
     }
 
     /// Runs `f` on the pretend server.
@@ -402,7 +402,24 @@ pub(crate) fn touch(s: &mut dyn Seed, id: u64, tick: u32, state: &str) {
 /// address is written to, but `zammad-hash` is the fingerprint of the owned text that holds it and the headings, so the fingerprint is
 /// made again from the text with the common address: it is still the fingerprint of the owned text, and a different one for a text that differs).
 pub(crate) fn same_server(notes: BTreeMap<String, String>, base: &str) -> BTreeMap<String, String> {
-    notes.into_iter().map(|(path, text)| (path, rehash(&without_clock(&text.replace(base, "http://zammad.test"))))).collect()
+    notes.into_iter().map(|(path, text)| (path, rehash(&without_host_dates(&without_clock(&text.replace(base, "http://zammad.test")))))).collect()
+}
+
+/// The text without the dates the host stamps on a note an add-on makes (VAULT-069, VAULT-070): the `modified:` line of the front matter, and the
+/// `created:` of a person, which the host takes from the month folder. The built-in Zammad, whose notes the golden files hold, wrote neither. A
+/// ticket's own `created:` and `updated:` stay in the comparison.
+fn without_host_dates(text: &str) -> String {
+    // (and without the check line that the host writes last, OWN-003: the golden files are the notes of the built-in renderer, which had none)
+    let text = crate::own::line::without_line(text);
+    let text = text.as_str();
+    let front = crate::markdown::front_matter_lines(text);
+    let person = text.starts_with("---\ntype: person\n");
+    text.split_inclusive('\n').enumerate().filter(|(i, line)| !(*i < front && (line.starts_with("modified:") || (person && line.starts_with("created:"))))).map(|(_, l)| l).collect()
+}
+
+/// `notes` as [`same_server`] compares them but for the address: without the dates the host stamps (see [`without_host_dates`]).
+pub(crate) fn without_dates(notes: BTreeMap<String, String>) -> BTreeMap<String, String> {
+    notes.into_iter().map(|(path, text)| (path, without_host_dates(&text))).collect()
 }
 
 /// The text with the date and time of each article heading (`## 1. Max, 2026-11-01 10:00, mail`) replaced by `<time>`.

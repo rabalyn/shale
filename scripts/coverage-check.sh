@@ -25,7 +25,7 @@
 # little) and, when it fails, the files with the most uncovered lines. A pass is recorded in `<git dir>/land/coverage-passed.tsv`
 # (COVERAGE_RECORD names another file; the last 50 lines are kept): fingerprint, total, limit, unix time, branch, commit, runner.
 # The fingerprint is a hash of the code the measurement depends on: every `*.rs`, every Cargo.toml and Cargo.lock, rust-toolchain*,
-# and .forgejo/coverage-baseline, but not the version of the package `shale` in the root Cargo.toml and in Cargo.lock. So a
+# and .forgejo/coverage-baseline, but not the one version (FORGE-038) in the root Cargo.toml and of the packages `shale` and `shale-*` in Cargo.lock. So a
 # version bump, a changelog or any documentation change keeps a record valid, and any change of code or of the baseline does not.
 # The CI job is the reference: this check runs the tests in the same way (`cargo llvm-cov`, which uses `cargo test`) unless land.sh
 # measures with nextest, which runs the same tests, and the total can differ from the arm64 CI run by a few hundredths of a point.
@@ -53,7 +53,7 @@ require_tool() {
 }
 
 # The lines "<path><TAB><hash>" of the files a measurement depends on, of REF ($1, empty: the working tree). The package version
-# is cut out of the root Cargo.toml and out of the `shale` entry of Cargo.lock (what scripts/release-lib.sh set_version changes).
+# is cut out of the root Cargo.toml and out of the `shale` and `shale-*` entries of Cargo.lock (what scripts/release-lib.sh set_version changes).
 CODE_FILES='\.rs$|(^|/)Cargo\.(toml|lock)$|(^|/)rust-toolchain|^\.forgejo/coverage-baseline$'
 content() { # <ref|""> <path>
   if [ -n "$1" ]; then git show "$1:$2"; else cat -- "$2"; fi
@@ -61,7 +61,7 @@ content() { # <ref|""> <path>
 normalised() { # <ref|""> <path>: the content, without the version of the package shale
   case $2 in
     Cargo.toml) content "$1" "$2" | sed '0,/^version = ".*"/s//version = "0"/' ;;
-    Cargo.lock) content "$1" "$2" | awk '/^name = "shale"$/ { on = 1; print; next } on && /^version = / { print "version = \"0\""; on = 0; next } { print }' ;;
+    Cargo.lock) content "$1" "$2" | awk '/^name = "shale(-[^"]*)?"$/ { on = 1; print; next } on && /^version = / { print "version = \"0\""; on = 0; next } { print }' ;;
     *) return 1 ;;
   esac
 }

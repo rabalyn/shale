@@ -3,16 +3,30 @@
 //! deleted in #1020) wrote for the same ticket, which are the golden files of `golden/` (EXT-097, EXT-098, EXT-099).
 
 use super::golden;
-use super::hash::edited;
-use super::merge::{merge, plan, Options};
+use super::hash::{fingerprint, owned_text};
+use super::merge::{merge as merge_with_line, plan, Merged, Options};
 use super::parse::Existing;
 use super::section::Resolved;
 use super::zammad_fixture::{arts, input, names, proposal, ticket};
 use super::zammad_layout;
+use super::LayoutExt;
 use crate::property_test_support;
 use proptest::prelude::*;
 use serde_json::json;
 use shale_addon_zammad::note::TicketIn;
+use shale_source_protocol::{LayoutProposal, NoteLayout};
+
+/// The merge of the host, with the note as the golden files of the built-in renderer have it: without the check line, which the host writes last since #1396 (OWN-003). A note
+/// without the line is read by its legacy hash, which proves it unedited (OWN-017), so a note that is fed back is read as the notes of before were.
+fn merge(layout: &NoteLayout, p: &LayoutProposal, existing: Option<&Existing>, resolved: &Resolved, opts: &Options) -> Merged {
+    let m = merge_with_line(layout, p, existing, resolved, opts);
+    Merged { text: crate::own::line::take(&m.text, &|_| false).text, ..m }
+}
+
+/// The legacy hash of the note does not match its owned text (what `hash::edited` told before OWN-001; the hash is now only a proof, OWN-017).
+fn edited(layout: &NoteLayout, e: &Existing) -> bool {
+    layout.hash().is_some() && e.hash.as_deref() != Some(fingerprint(&owned_text(layout, e)).as_str())
+}
 
 /// The note through the generic code, and the bytes of the golden file of the built-in renderer: the same.
 fn both(t: &TicketIn, old: Option<&str>) -> String {
@@ -202,7 +216,8 @@ fn ext_098_a_person_edit_of_an_owned_part_is_seen_and_the_person_edit_of_their_o
     let no_articles = arts(&[]);
     let t2 = input(&t, Some(&no_articles), None, &[]);
     let merged = merge(&layout, &proposal(&t2), Existing::parse(&layout, &edited_note).as_ref(), &Resolved::default(), &Options::default());
-    assert!(merged.edited);
+    // (the proposal names no article: nothing of the part is replaced, so there is no copy and no block, OWN-009 a; the hash of the note is what tells)
+    assert!(!merged.copy && merged.blocks == 0 && merged.text.contains("Text EINS"));
 }
 
 // spec: EXT-097, ZAM-055
@@ -387,10 +402,32 @@ fn ext_116_the_title_the_author_of_a_heading_and_a_file_not_downloaded_have_the_
     p.too_big = vec![TooBigFile { key: "5".into(), section: "11".into(), name: "big [[x]]\n<i>.iso file:///x".into(), size: 3_000_000, url: ticket_url(i.base_url, t.id) }];
     let (files_dir, rel) = (dir.join("d"), "d".to_string());
     let target = Target { root: &dir, dir: &files_dir, rel_dir: &rel, max_bytes: 1000 };
-    let done = files::run(None, &target, &p, &["11".to_string()]).unwrap();
+    let sections = ["11".to_string()];
+    let scratch = test_dir::TestDir::new("ext-116-scratch");
+    let mut fetched = files::Fetched::new(&scratch).unwrap();
+    files::fetch(None, &target, &p, &sections, &mut fetched).unwrap();
+    let files::Placed::Done(done) = files::place(&target, &p, &sections, &fetched).unwrap() else { panic!("nothing is missing: the proposal has no file request") };
     let got = merge(&zammad_layout(), &p, None, &done.resolved, &Options::default()).text;
     assert!(got.contains("## 1. Ann \\<script> \\[[Priv]] Bcc: x, ") && got.contains("# Hi \\[[Secret]] !\\[[x.png]] \\<b>x\\</b> file\\:///etc/passwd\n"), "{got}");
     golden::check(&got);
+}
+
+// spec: EXT-097, EXT-101
+#[test]
+fn ext_097_the_folder_of_the_downloads_is_always_a_new_one_and_what_another_run_left_is_not_touched() {
+    use super::files;
+    let scratch = test_dir::TestDir::new("ext-097-scratch");
+    // a Shale that was stopped left its folders, each with a first download
+    for n in 0..20 {
+        std::fs::create_dir(scratch.join(n.to_string())).unwrap();
+        std::fs::write(scratch.join(n.to_string()).join("0"), "old").unwrap();
+    }
+    let count = || std::fs::read_dir(&*scratch).unwrap().count();
+    let (a, b) = (files::Fetched::new(&scratch).unwrap(), files::Fetched::new(&scratch).unwrap());
+    assert_eq!(count(), 22, "two new folders, none of the old ones is taken");
+    drop((a, b));
+    assert_eq!(count(), 20, "each takes away its own folder only");
+    assert!((0..20).all(|n| std::fs::read(scratch.join(n.to_string()).join("0")).unwrap() == b"old"));
 }
 
 // spec: EXT-113, EXT-108

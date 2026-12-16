@@ -10,8 +10,10 @@ use super::target::target_of;
 use super::AddonsApp;
 use crate::chat::Waker;
 use crate::extension::accounts::form::{secret_fields, Form};
+use crate::extension::accounts::login_form::LoginForm;
 use crate::extension::accounts::{self, credential, model, Account};
 use crate::extension::services::propose::{Grant, Outcome as Written};
+use crate::logins::Login;
 use crate::vault::Vault;
 use crate::vault_state::VaultSettings;
 use serde_json::{json, Map, Value};
@@ -56,6 +58,15 @@ pub struct AddonAccounts {
     pub rows: Vec<AccountRow>,
     /// This computer syncs the add-on in the open vault (EXT-105); none: no vault is open.
     pub here: Option<bool>,
+    /// A chat add-on (EXT-284): its accounts are the chat's (its accounts file and the account book), not the `[addons.<id>.accounts]` of the settings this page lists.
+    pub chat: bool,
+}
+
+/// Whether a run ended cleanly (EXT-289): it ended well and had no more pages (the scheduler says `Done` only then), was not cancelled, had no error, no
+/// item that failed and **no right that the token lacked** (`counts.lacked`): an item that could not be read is not an item that is gone, so the entries of
+/// the ledger stay.
+fn run_was_clean(done: &Done) -> bool {
+    done.outcome == Outcome::Done && done.counts.as_ref().is_none_or(|c| c.failed == 0 && c.lacked.is_empty())
 }
 
 /// Whether a manifest describes accounts: a schema or a credential (an add-on without either has none to draw).
@@ -112,25 +123,52 @@ impl AddonsApp {
 
     /// Every frame: tells each started add-on which accounts it has and how a request for one is answered (EXT-005, EXT-062),
     /// when the accounts in `addons` (the settings file's table) are not the ones it was told last.
-    pub fn sync_accounts(&mut self, addons: &Map<String, Value>, settings: &VaultSettings) {
+    pub fn sync_accounts(&mut self, addons: &Map<String, Value>, registry: &[crate::logins::Login], settings: &VaultSettings) {
+        // the logins registry (EXT-194): an account that names a login is told its address and name, and its connection is made from it
+        if self.logins != registry {
+            self.logins = registry.to_vec();
+        }
+        self.runs.lock().unwrap_or_else(|e| e.into_inner()).set_accounts(addons, registry);
         for (id, running) in &mut self.hosts {
             // (the folders of the families are a table of their own, and an address-book family goes to the folder of the vault's book: a rename must
             // reach the services whatever the accounts say, EXT-114)
             running.services.set_family_folders(super::matching::family_folders(addons, id, &running.services.address_books(), settings));
             let table = addons.get(id).and_then(|t| t.get(model::KEY));
-            if running.registered.as_ref().map(Option::as_ref) == Some(table) {
+            if running.registered.as_ref().map(Option::as_ref) == Some(table) && running.registered_logins == registry {
                 continue;
             }
             let manifest = self.env.installer.manifest(id);
-            let reg = accounts::registration(addons, id, manifest.as_ref());
+            let reg = accounts::registration(addons, registry, id, manifest.as_ref());
             running.host.set_accounts(reg.ids);
             running.net.set_built(reg.built);
             running.services.set_account_folders(model::read(addons, id).into_iter().map(|a| (a.id, a.folder)).collect());
             running.registered = Some(table.cloned());
+            running.registered_logins = registry.to_vec();
         }
     }
 
     // ---------------------------------------------------------------- the vault the services are bound to
+
+    /// The window's lock on the vault's files (SYNC-013): the notes of the add-ons are written inside a hold of it (#1377). Told once, by the window,
+    /// before an add-on writes; the services of the add-ons started already get it too.
+    pub fn set_tree(&mut self, tree: &crate::git::TreeLock) {
+        self.tree = tree.clone();
+        self.matching.set_tree(tree.clone());
+        for running in self.hosts.values() {
+            running.services.set_tree(tree.clone());
+        }
+    }
+
+    /// Every frame: whether the source folders are being moved or were moved by a newer Shale (ADDON-028, #1389). While they are, no sync starts, the
+    /// proposals wait (they are not refused), and a retirement answers an error that the add-on can repeat; they go on when it is over.
+    pub fn set_paused(&mut self, paused: bool) {
+        self.paused = paused;
+        // (the matching of the contacts writes notes too: none starts while paused, the due ones wait, #1389)
+        self.matching.set_paused(paused);
+        for running in self.hosts.values() {
+            running.services.set_paused(paused);
+        }
+    }
 
     /// Every frame: the open vault (none: no vault is open) and its addons folder setting, which the services of every started add-on
     /// are bound to (EXT-057, EXT-102, EXT-103); nothing changes while they stay the same.
@@ -156,8 +194,8 @@ impl AddonsApp {
             self.batch_done |= pumped.batch_done;
             idle &= pumped.idle;
             for outcome in pumped.outcomes {
-                if let Written::Layout { account, conflicts, files_skipped, .. } = &outcome {
-                    self.scheduler.wrote(id, account, *conflicts, *files_skipped);
+                if let Written::Layout { account, conflicts, files_skipped, change, .. } = &outcome {
+                    self.scheduler.wrote(id, account, *conflicts, *files_skipped, u32::from(*change == crate::addons::layout_note::write::Change::Foreign));
                 }
                 out.push((id.clone(), outcome));
             }
@@ -174,8 +212,8 @@ impl AddonsApp {
         for (id, running) in &self.hosts {
             let grant = grants.get(id).map(|g| Grant { folders: g.folders.clone() }).unwrap_or_default();
             for outcome in running.services.apply(vault, grant) {
-                if let Written::Layout { account, conflicts, files_skipped, .. } = &outcome {
-                    self.scheduler.wrote(id, account, *conflicts, *files_skipped);
+                if let Written::Layout { account, conflicts, files_skipped, change, .. } = &outcome {
+                    self.scheduler.wrote(id, account, *conflicts, *files_skipped, u32::from(*change == crate::addons::layout_note::write::Change::Foreign));
                 }
                 out.push((id.clone(), outcome));
             }
@@ -193,12 +231,19 @@ impl AddonsApp {
     /// Notes the grant covers wait to be written or taken (a writer at work, whole notes waiting for the next frame): the window comes back soon
     /// (EXT-118).
     pub fn writing(&self) -> bool {
-        self.pending
+        // (while the source folders move the proposals wait, and that can last a whole session: no repaint is asked for them, #1389)
+        self.pending && !self.paused
     }
 
     /// Notes were written since the last call and nothing covered waits any more: the window asks for the background scan of the vault (EXT-118).
     pub fn take_batch_done(&mut self) -> bool {
         std::mem::take(&mut self.batch_done)
+    }
+
+    /// What the person is to be told about the ledgers of the add-ons' accepted notes (a damaged one that was set aside, one that cannot be
+    /// read), once (EXT-289).
+    pub fn take_ledger_notices(&mut self) -> Vec<String> {
+        self.hosts.values().flat_map(|r| r.services.take_notices()).collect()
     }
 
     /// An add-on wrote a value of its per-vault state since the last call: the window reads the vault's settings again, so it does
@@ -250,8 +295,19 @@ impl AddonsApp {
         if let (Some(months), Some(object)) = (self.horizons.get(&form.addon), params.as_object_mut()) {
             object.insert("horizon_months".into(), json!(months));
         }
-        let invoke = InvokeParams { account: form.account.id.clone(), action: action.action.clone(), items: vec![], params, record: Some(super::target::record_of(&form.account, Some(&manifest))) };
+        let invoke = InvokeParams { account: form.account.id.clone(), action: action.action.clone(), items: vec![], params, record: Some(super::target::record_of(&accounts::logins::resolve(&form.account, &self.logins), Some(&manifest))) };
         Some((form.addon.clone(), invoke, asked))
+    }
+
+    /// The request that a press of the button of account action `action` makes for the open form (EXT-104, #1101): the add-on's id and the `invoke`
+    /// of the manifest action (one with `account` set) with the account's record as the form holds it now (never a secret). None: no form, or no
+    /// such account action.
+    pub fn action_request(&self, action: &str) -> Option<(String, InvokeParams)> {
+        let form = self.form.as_ref()?;
+        let manifest = self.manifest(&form.addon)?;
+        manifest.actions.iter().find(|a| a.account && a.id == action)?;
+        let record = super::target::record_of(&accounts::logins::resolve(&form.account, &self.logins), Some(&manifest));
+        Some((form.addon.clone(), InvokeParams { account: form.account.id.clone(), action: action.to_string(), items: vec![], params: json!({}), record: Some(record) }))
     }
 
     /// A form for a new account of add-on `id`; false when the add-on has no manifest that describes accounts.
@@ -286,6 +342,74 @@ impl AddonsApp {
             let _ = self.claim_if_none(root, &addon, me);
         }
         true
+    }
+
+    // ---------------------------------------------------------------- the logins registry (EXT-194)
+
+    pub fn login_form(&self) -> Option<&LoginForm> {
+        self.login_form.as_ref()
+    }
+
+    pub fn login_form_mut(&mut self) -> Option<&mut LoginForm> {
+        self.login_form.as_mut()
+    }
+
+    /// A form for a new login.
+    pub fn new_login(&mut self) {
+        self.login_form = Some(LoginForm::new_login());
+    }
+
+    /// A form to edit the login `id` of `registry`.
+    pub fn edit_login(&mut self, registry: &[Login], id: &str) {
+        if let Some(l) = crate::logins::find(registry, id) {
+            self.login_form = Some(LoginForm::edit(l));
+        }
+    }
+
+    pub fn close_login_form(&mut self) {
+        self.login_form = None;
+    }
+
+    /// Checks the form of the login and starts keeping its password in the keyring; `notify` repaints the window when that has ended.
+    pub fn save_login(&mut self, registry: &[Login], notify: impl FnOnce() + Send + 'static) {
+        if let Some(form) = self.login_form.as_mut() {
+            form.save(registry, notify);
+        }
+    }
+
+    /// Every frame: takes in the end of the login form's keyring step. The login that was saved goes into `registry` (the caller saves the settings),
+    /// and an account form that is open and has no login yet takes a new one. Whether `registry` changed.
+    pub fn poll_login(&mut self, registry: &mut Vec<Login>) -> bool {
+        let Some(saved) = self.login_form.as_mut().and_then(LoginForm::poll) else { return false };
+        let new = !self.login_form.as_ref().is_some_and(|f| f.editing);
+        self.login_form = None;
+        match registry.iter_mut().find(|l| l.id == saved.id) {
+            Some(old) => *old = saved.clone(),
+            None => registry.push(saved.clone()),
+        }
+        if let Some(form) = self.form.as_mut().filter(|_| new) {
+            let blank = form.account.values.get(crate::logins::FIELD).and_then(Value::as_str).is_some_and(str::is_empty);
+            if blank {
+                form.account.values.insert(crate::logins::FIELD.to_string(), json!(saved.id));
+            }
+        }
+        true
+    }
+
+    /// Removes the login `id` from `registry` and its password from the keyring (on a thread of its own: a keyring may ask for a password), unless an
+    /// account uses it: then the reason names the accounts. Whether `registry` changed.
+    pub fn remove_login(&mut self, addons: &Map<String, Value>, registry: &mut Vec<Login>, id: &str) -> Result<bool, String> {
+        if let Some(why) = accounts::logins::removal_blocked(addons, id) {
+            return Err(why);
+        }
+        let before = registry.len();
+        registry.retain(|l| l.id != id);
+        if registry.len() == before {
+            return Ok(false);
+        }
+        let id = id.to_string();
+        crate::jobs::run(move || crate::logins::clear(&id), |_| {});
+        Ok(true)
     }
 
     // ---------------------------------------------------------------- removal
@@ -355,7 +479,13 @@ impl AddonsApp {
     }
 
     fn sync_with(&mut self, addons: &Map<String, Value>, id: &str, account: &str, vault: &Path, (confirmed, manual): (bool, bool), env: &RunEnv) -> Result<(), String> {
+        // the source folders are being moved, or were moved by a newer Shale: nothing is fetched or written, the next due run goes on (ADDON-028, #1389)
+        if self.paused {
+            return Err("the source folders are being moved into the addons folder, or were moved by a newer Shale: no sync starts until that is done".to_string());
+        }
         let Some(record) = model::read(addons, id).into_iter().find(|a| a.id == account) else { return Err("there is no such account".to_string()) };
+        // (an account that names a login is told the login's address and name, EXT-194)
+        let record = accounts::logins::resolve(&record, &self.logins);
         // the matching of the add-on's contacts writes notes the run would write: a run waits for it (EXT-115)
         if self.matching.running(id) {
             return Err("the matching of the contacts with your address book is running: a sync waits for it".to_string());
@@ -369,7 +499,13 @@ impl AddonsApp {
         let running = self.hosts.get(id).ok_or("the add-on did not start")?;
         running.services.bind(Some(vault), &addons_folder);
         let requester = running.host.requester();
-        let target = Target { confirmed, manual, ..target_of(vault, &record, self.env.installer.manifest(id).as_ref(), self.horizons.get(id).copied()) };
+        // the proposals the host accepted and has not written (EXT-289): named to the run; never while a run of the account is going, whose
+        // own list this would replace
+        if self.scheduler.is_running(id, account) {
+            return Err("a sync of this account is running already".to_string());
+        }
+        let pending = running.services.pending(account);
+        let target = Target { confirmed, manual, pending, ..target_of(vault, &record, self.env.installer.manifest(id).as_ref(), self.horizons.get(id).copied()) };
         let waker = env.waker.clone();
         self.scheduler.start(requester, id, account, vault, &target, move || waker())
     }
@@ -381,7 +517,7 @@ impl AddonsApp {
         let Some(root) = vault else { return Vec::new() };
         let mut started = Vec::new();
         for id in enabled {
-            if !self.is_installed(id) || !self.syncs_here(root, id, me) {
+            if !self.is_installed(id) || self.is_stopped_by_person(id) || !self.syncs_here(root, id, me) {
                 continue;
             }
             for account in model::read(addons, id) {
@@ -401,6 +537,11 @@ impl AddonsApp {
         for d in &done {
             if let Some(w) = self.wired.get_mut(&d.addon) {
                 w.end_task(&super::scheduler::cancel_key(&d.account));
+            }
+            // the entries of the ledger that the run was told to propose again and did not are dropped after a clean run only: one that ended well, with no
+            // more pages and no failed item, and an add-on that negotiated `sync-pending` and so was told them (EXT-289)
+            if let Some(r) = self.hosts.get(&d.addon) {
+                r.services.run_ended(&d.account, run_was_clean(d) && r.host.negotiated().is_some_and(|n| n.has(shale_source_protocol::feature::SYNC_PENDING)));
             }
         }
         // a run that ended (no failure, no cancel, no question) is followed by the matching of its add-on's contacts (EXT-115)
@@ -429,7 +570,7 @@ impl AddonsApp {
             return model::read(addons, id).into_iter().map(|a| (a.id, Err("the matching of the contacts with your address book is running: the retention waits for it".to_string()))).collect();
         }
         // a failed start is told with each account below, in place of the bare "is not running"
-        let start_error = self.start(id, enabled, waker).err();
+        let start_error = if self.is_stopped_by_person(id) { Some(format!("{} was stopped in Settings → Add-ons", name_of(id))) } else { self.start(id, enabled, waker).err() };
         let manifest = self.env.installer.manifest(id);
         let mut out = Vec::new();
         for account in model::read(addons, id) {
@@ -443,7 +584,7 @@ impl AddonsApp {
                 action: job.action.clone(),
                 account: Some(account.id.clone()),
                 vault: Some(super::target::vault_id(vault)),
-                record: Some(super::target::record_of(&account, manifest.as_ref())),
+                record: Some(super::target::record_of(&accounts::logins::resolve(&account, &self.logins), manifest.as_ref())),
             };
             let waker = waker.clone();
             let started = self.scheduler.prune(requester, id, params, move || waker());
@@ -489,8 +630,31 @@ impl AddonsApp {
                 })
                 .collect();
             let here = vault.map(|root| self.syncs_here(root, &shipped.id, me));
-            out.push(AddonAccounts { id: shipped.id, manifest, rows, here });
+            let chat = !crate::extension::chat::services::features(&shipped.id, Some(&manifest)).is_empty();
+            out.push(AddonAccounts { id: shipped.id, manifest, rows, here, chat });
         }
         out
+    }
+}
+
+#[cfg(test)]
+mod clean_tests {
+    use super::*;
+    use shale_source_protocol::SyncCounts;
+
+    fn done(outcome: Outcome, counts: Option<SyncCounts>) -> Done {
+        Done { addon: "a".into(), account: "w".into(), outcome, counts }
+    }
+
+    // spec: EXT-289
+    #[test]
+    fn ext_289_a_run_that_lacked_a_right_or_failed_an_item_or_did_not_end_well_is_not_clean() {
+        assert!(run_was_clean(&done(Outcome::Done, None)));
+        assert!(run_was_clean(&done(Outcome::Done, Some(SyncCounts { new: 3, ..SyncCounts::default() }))));
+        assert!(!run_was_clean(&done(Outcome::Done, Some(SyncCounts { lacked: vec!["users".into()], ..SyncCounts::default() }))), "a right the token lacked");
+        assert!(!run_was_clean(&done(Outcome::Done, Some(SyncCounts { failed: 1, ..SyncCounts::default() }))));
+        for o in [Outcome::Cancelled, Outcome::Failed("x".into())] {
+            assert!(!run_was_clean(&done(o, None)));
+        }
     }
 }

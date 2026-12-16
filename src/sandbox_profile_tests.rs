@@ -263,7 +263,7 @@ fn ext_069_the_macos_profile_of_a_helper_has_the_network_only_when_the_manifest_
 // the text is tested here; a program started under it is tested on a Mac by `macos_run::*` (SEC-B13)
 #[test]
 fn ext_079_the_macos_profile_of_a_helper_looks_up_only_the_listed_mach_services() {
-    use crate::sandbox::sbpl::{HELPER_MACH_SERVICES, HELPER_NETWORK_MACH_SERVICES, MDNS_SOCKET};
+    use crate::sandbox::sbpl::{HELPER_MACH_SERVICES, MDNS_SOCKET};
     let rules = |t: &str| t.lines().filter(|l| l.contains("mach-lookup")).map(str::to_string).collect::<Vec<_>>();
     let none = sbpl::profile(&mac_extension_policy(false, &[])).unwrap();
     assert_eq!(rules(&none).len(), 1, "one rule: {none}");
@@ -271,24 +271,42 @@ fn ext_079_the_macos_profile_of_a_helper_looks_up_only_the_listed_mach_services(
     for (name, why) in HELPER_MACH_SERVICES {
         assert!(none.contains(&format!("(global-name \"{name}\")")) && !why.is_empty(), "{name} is looked up, and its reason is written down");
     }
-    for (name, why) in HELPER_NETWORK_MACH_SERVICES {
-        assert!(!none.contains(name), "{name} is for a helper with the network only");
-        assert!(!why.is_empty());
-    }
     assert!(!none.contains(MDNS_SOCKET), "the resolver's socket is for the network only");
     let net = sbpl::profile(&mac_extension_policy(true, &[443])).unwrap();
-    assert_eq!(rules(&net).len(), 1, "{net}");
-    for (name, _) in HELPER_MACH_SERVICES.iter().chain(HELPER_NETWORK_MACH_SERVICES) {
-        assert!(net.contains(&format!("(global-name \"{name}\")")), "{name}");
-    }
+    assert_eq!(rules(&net), rules(&none), "the network adds no Mach service (a run resolves names through the resolver's socket alone): {net}");
     assert!(net.contains(&format!("(allow network-outbound (literal \"{MDNS_SOCKET}\"))")), "{net}");
     // the services of the framework side are not in it
-    for never in ["SecurityServer", "cfprefsd", "trustd", "windowserver", "pasteboard", "coreservices"] {
+    for never in ["SecurityServer", "cfprefsd", "trustd", "windowserver", "pasteboard", "coreservices", "configd", "dnssd"] {
         assert!(!net.to_lowercase().contains(&never.to_lowercase()), "{never}");
     }
     // every other program keeps the broad rules as before
     let other = sbpl::profile(&Policy { network: true, ..Policy::default() }).unwrap();
     assert!(other.contains("(allow mach-lookup)\n") && other.contains("(allow network*)"), "{other}");
+}
+
+// spec: EXT-079, EXT-178
+// the text is tested here; the Matrix helper under it is tested on a Mac by `extension::shipped_helpers_tests::ext_079_the_tls_check_*` and `ext_178_*`
+#[test]
+fn ext_079_a_helper_that_checks_tls_itself_also_looks_up_the_listed_trust_services_and_no_other() {
+    use crate::sandbox::sbpl::{HELPER_MACH_SERVICES, HELPER_TLS_MACH_SERVICES};
+    let rules = |t: &str| t.lines().filter(|l| l.contains("mach-lookup")).map(str::to_string).collect::<Vec<_>>();
+    let plain = sbpl::profile(&mac_extension_policy(false, &[])).unwrap();
+    let tls = sbpl::profile(&Policy { macos_tls: true, ..mac_extension_policy(false, &[]) }).unwrap();
+    assert_eq!(rules(&tls).len(), 1, "one rule: {tls}");
+    assert!(!tls.contains("(allow mach-lookup)\n"), "never every service: {tls}");
+    for (name, why) in HELPER_MACH_SERVICES.iter().chain(HELPER_TLS_MACH_SERVICES) {
+        assert!(tls.contains(&format!("(global-name \"{name}\")")) && !why.is_empty(), "{name} is looked up, and its reason is written down");
+    }
+    for (name, _) in HELPER_TLS_MACH_SERVICES {
+        assert!(!plain.contains(name), "a helper that does no TLS of its own has no trust service: {name}");
+    }
+    // the trust services only: the rest of the framework side stays out
+    for never in ["SecurityServer", "cfprefsd", "windowserver", "pasteboard", "coreservices", "configd", "dnssd"] {
+        assert!(!tls.to_lowercase().contains(&never.to_lowercase()), "{never}");
+    }
+    // everything else of the profile is the plain helper's
+    let without = |t: &str| t.lines().filter(|l| !l.contains("mach-lookup")).map(str::to_string).collect::<Vec<_>>();
+    assert_eq!(without(&tls), without(&plain));
 }
 
 /// Programs started under the real macOS profile (SEC-B13). On macOS every program died at its start (`deny(1) file-read-data /`, then
@@ -367,7 +385,7 @@ mod macos_run {
     fn sec_060_curl_runs_under_the_macos_profile_of_its_policy_and_reaches_a_server_on_this_computer() {
         let dir = test_dir::TestDir::new("macos-curl");
         let curl_program = Path::new("/usr/bin/curl");
-        let fetch = |url: &'static str| Fetch { url, follows: false, output_dir: None, timeout: Duration::from_secs(20), max_bytes: None, read_also: &[] };
+        let fetch = |url: &'static str| Fetch { url, output_dir: None, timeout: Duration::from_secs(20), max_bytes: None, read_also: &[] };
         let out = start(curl_program, &curl(&fetch("https://example.org/")), &["--version"], &dir);
         assert!(out.status.success() && text(&out.stdout).starts_with("curl "), "curl --version: {:?} {}", out.status, text(&out.stderr));
         // a server on 127.0.0.1 that answers once; it ends at its limit, so a curl that never connects is a failure and not a hang
@@ -457,7 +475,7 @@ mod macos_run {
         let cat = Path::new("/bin/cat");
         let out = start(cat, &policies::pandoc_query(cat), &[&secret.to_string_lossy()], &dir);
         assert!(!out.status.success() && !text(&out.stdout).contains("CANARY"), "a file outside the policy is not read: {}", text(&out.stderr));
-        let out = start(cat, &policies::media(cat, &secret), &[&secret.to_string_lossy()], &dir);
+        let out = start(cat, &policies::media(cat, &secret, policies::MediaRun::Probe), &[&secret.to_string_lossy()], &dir);
         assert!(out.status.success() && text(&out.stdout).contains("SHALE-CANARY-9b1c"), "a file the policy names is read: {} {}", text(&out.stdout), text(&out.stderr));
     }
 

@@ -74,12 +74,20 @@ last_release() {
   git tag --list 'v*' | sed 's/^v//' | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | sort -t. -k1,1n -k2,2n -k3,3n | tail -n 1 || true
 }
 
-# set_version <folder> <version>: Cargo.toml's package version and the `shale` entry of Cargo.lock
+# set_version <folder> <version>: the one version of Shale and of every first-class add-on (FORGE-038, #1270): the first
+# `version = "..."` line of the root Cargo.toml (`[workspace.package]`; a plain `[package]` version in older layouts), the
+# `version` of every crates/*/manifest.toml, and the entries of Cargo.lock of the package `shale` and of every `shale-*` crate
+# (the add-ons and the protocol crate, which say `version.workspace = true`). The internal crates (serde_yaml, test-dir) keep theirs.
 set_version() {
-  local dir=$1 v=$2
+  local dir=$1 v=$2 m
   sed -i "0,/^version = \".*\"/s//version = \"$v\"/" "$dir/Cargo.toml"
+  for m in "$dir"/crates/*/manifest.toml; do
+    [ -f "$m" ] || continue
+    sed -i "0,/^version = \".*\"/s//version = \"$v\"/" "$m"
+  done
   awk -v v="$v" '
-    /^name = "shale"$/ { on = 1; print; next }
+    /^\[\[package\]\]/ { on = 0 }
+    /^name = "shale(-[^"]*)?"$/ { on = 1; print; next }
     on && /^version = / { print "version = \"" v "\""; on = 0; next }
     { print }
   ' "$dir/Cargo.lock" > "$dir/Cargo.lock.new"
@@ -181,6 +189,18 @@ github_code_scanning() {
     return 0
   fi
   die "$msg"
+}
+
+# hayro_watch_note: a reminder, never a check (BUILD-071, #1278). hayro publishes its hangs and crashes as ordinary issues, not as
+# advisories, so `cargo audit` does not see them; a release asks for a look at the issues closed upstream since the vendored version
+# and at the three open ones Shale waits for. Printed only, because the look needs the network and a person's judgement.
+hayro_watch_note() {
+  local v
+  v=$(git show "refs/remotes/$REMOTE/main:Cargo.toml" 2>/dev/null | sed -n 's|^hayro = { path = "vendor/hayro-\([0-9][0-9.]*\)".*|\1|p' | head -n 1) || true
+  [ -n "$v" ] || return 0
+  echo "note: hayro $v is vendored (BUILD-071): read the issues LaurenzV/hayro closed since its release and the open ones #1052, #1588, #1865:"
+  echo "  gh api 'repos/LaurenzV/hayro/issues?state=closed&since=<date of hayro $v>&per_page=100' -q '.[] | \"#\\(.number) \\(.title)\"'"
+  echo "  gh issue view 1052 -R LaurenzV/hayro; and 1588, 1865; a Shale patch of vendor/PATCHES.md is dropped when its fix is released"
 }
 
 # release_issue <x.y.z>: the number of the open issue "Release x.y.z", made when there is none

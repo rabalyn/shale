@@ -4,7 +4,6 @@
 //! answer. The decisions are pure and in [`crate::media::shared_edit`].
 
 use super::{ShaleApp, View};
-use crate::drawing::DrawingDoc;
 use crate::media::shared_edit::{self, Batch, Question, Reply, Verdict};
 use crate::vault::rel_to_string;
 use eframe::egui;
@@ -96,7 +95,7 @@ impl ShaleApp {
             Reply::Copy(note) => self.save_copy_for_note(file, &note),
             Reply::Cancel => {
                 // the file stays as it was (VAULT-063): the buffer takes what is on disk
-                self.reload_drawing(file);
+                self.reload_drawing_dropping_edits(file);
                 self.toast(format!("“{}” is shared by several notes and was not changed", rel_to_string(file)));
             }
         }
@@ -128,7 +127,7 @@ impl ShaleApp {
             }),
             None => false,
         };
-        self.reload_drawing(file);
+        self.reload_drawing_dropping_edits(file);
         self.open(&dest, false);
         if linked {
             self.toast(format!("Saved a copy for “{}” as “{}”; the other notes keep “{}”", rel_to_string(note), rel_to_string(&dest), rel_to_string(file)));
@@ -150,17 +149,6 @@ impl ShaleApp {
         crate::fsutil::create_new(&abs, text.as_bytes()).map_err(|e| e.to_string())?;
         v.rescan();
         Ok(dest)
-    }
-
-    /// The open drawing `rel` as it is on disk, its unwritten edit dropped.
-    fn reload_drawing(&mut self, rel: &Path) {
-        let Some(v) = self.vault.as_ref() else { return };
-        let doc = match crate::fsutil::read_to_string(v.abs(rel)) {
-            Ok(t) => DrawingDoc::new(rel.to_path_buf(), &t),
-            Err(e) => DrawingDoc::unreadable(rel.to_path_buf(), &e.to_string()),
-        };
-        self.scenes.put(rel, doc.scene.clone());
-        self.drawings.insert(rel.to_path_buf(), doc);
     }
 
     /// The notes that link to the file `rel`, when deleting it must name them first (VAULT-065);

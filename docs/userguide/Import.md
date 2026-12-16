@@ -17,6 +17,7 @@ Turn mails, events and files into notes. Back to [[Start here]].
   kinds of the import are the filters (mail, events, notes, pictures, PDFs, sounds and videos, Word
   files). Your system's own dialog opens first; see [[Vault settings]] for the picker. You can still
   type or paste a path in the field next to it.
+  A right-click on a field of the Import dialog, or of an importer's form on its add-on's page, opens a small menu with Cut, Copy, Paste and Select all.
 - A `.md` or `.markdown` file becomes a note with its text unchanged ("Markdown note"). When it has headings
   but no `#`, a ticked box "Lift headings (## → #, ### → ##, …)" moves them all up so that the highest
   becomes `#` (code and front matter stay as they are).
@@ -99,7 +100,7 @@ Turn mails, events and files into notes. Back to [[Start here]].
 
   ![[import-outside.webp]]
 
-- Messages that were imported before are recognised and left out unless you tick them again. Ticked again, a mail, an event or a post **replaces its note** (and its files of the same name) where it is, also when you moved it within its source folder; no second note is made. Edits you had not saved in an open tab are saved first, then the tab shows the new text. Your own edits in the note are lost with the replacement, so leave it unticked when you changed the note.
+- Messages that were imported before are recognised and left out unless you tick them again. Ticked again, a mail, an event or a post **replaces its note** (and its files of the same name) where it is, also when you moved it within its source folder; no second note is made. Edits you had not saved in an open tab are saved first, then the tab shows the new text. What the note or a file held before, when it differs from what the import writes, is first copied to the trash (`.trash/<date>/…` in the vault); when that copy cannot be made, that note or file is not replaced and the import says why. Your own edits are still gone from the note, so leave it unticked when you changed the note.
 - After an import of two or more items the window **Import summary** lists what was made: each new
   note with a line about it (an e-mail: sender and date; an event: time and place; other notes: their
   first line) and an **Open** button, the files saved in the media folder, and anything that went
@@ -138,29 +139,48 @@ ticked.
 
 # A DokuWiki
 
-The data of a **DokuWiki** can be imported once, from the command line: the folder of the wiki, or a tar of it that the
-administrator makes with `tar czf wiki.tar.gz data conf`. Shale needs `data/pages`, and uses `data/media` (pictures and
-files), `data/meta` (who changed a page, and when) and `conf/` (how the file names are encoded, the start page, the
-interwiki shortcuts and the plugins) when they are there.
+The data of a **DokuWiki** can be imported once, from its own page, **Settings → Add-ons → DokuWiki** (the link **DokuWiki import…** in the Import dialog's row **More ways to import**, and at the end of Settings → Import, opens it), or from the command line: the folder of the wiki, or a tar of it that the
+administrator makes with `tar czf wiki.tar.gz data conf`. The import is done by the **DokuWiki add-on** that ships with Shale
+([[Add-ons]]): Shale reads the folder or the tar itself and hands the add-on only what it checked. The add-on needs `data/pages`, and
+uses `data/media` (pictures and files), `data/meta` (who changed a page, and when) and `conf/` (how the file names are encoded, the
+start page, the interwiki shortcuts and the plugins) when they are there.
+
+On the page, **Read from** takes the folder or the tar (choose it with **Choose folder…** or **Choose file…**, or type its path) and
+**Into a new folder** the folder of the vault that gets the notes; the media folder is shown under them. **Import a DokuWiki…**
+starts the run, which shows its steps and can be cancelled; **Cancel** clears the form, and when the import is done the page
+says what was made and has **Open the report**. Without an open vault the form is off, and while the add-on is switched off the page
+says so and offers to switch it on.
+
+![Settings, Add-ons, DokuWiki: the add-on's page with its state and the import form](z_media/screenshots/settings-addon-dokuwiki.webp)
+
+The same from the command line:
 
 ```sh
 shale import dokuwiki wiki.tar.gz --folder "Old wiki" --dry-run   # read and convert everything, write nothing
 shale import dokuwiki wiki.tar.gz --folder "Old wiki"
 ```
 
-- The **folder must not exist yet**; nothing in the vault is replaced, and nothing is written when the import fails.
+- The **folder must not exist yet**; nothing in the vault is replaced, and nothing is written when the import fails. Naming the
+  new folder is your permission for this one import: nothing is asked and nothing is kept for the next one.
 - A **namespace is a folder**, a page is a note, and the start page of a namespace is the folder note of its folder (`ns/ns.md`).
   The first start page is the note named like the import folder.
-- Pictures and files go to the **media folder** of the vault ([[Vault settings]]). Links between pages are wikilinks with
-  the full path of the note.
+- Pictures and files go to the **media folder** of the vault ([[Vault settings]]), and a file the vault already has is linked, not
+  copied again. Links between pages are wikilinks with the full path of the note.
 - The text is converted from DokuWiki syntax to Markdown: headings, lists, tables, code, quotes, footnotes, links, images,
   and the plugins **note**, **wrap**, **tag**, **folded**, **mermaid** and **include** (callouts, `<details>`, tags). Every
   note gets the property `dokuwiki` with its old id, and `created`, `modified` and `author` when `data/meta` has them.
 - What has no clean Markdown form is written as well as it goes, and **the note "DokuWiki import report"** in the folder
-  lists it: markup of unknown plugins (it stays as it was written), tables with merged cells (they become HTML tables),
-  underlined text, image captions and alignment, links to pages or files that are not in the data, and names that had to change.
-- The source may be a stranger's file: a tar with a path that climbs out of its folder, a link, a device file or a very big
-  file is refused as a whole before anything is written ([[Command line]], limits as in the size limits above).
+  lists it: markup of unknown plugins (it stays as it was written), tables with merged cells (they stay tables), underlined text, image captions
+  and alignment, links to pages or files that are not in the data, and names that had to change. **HTML in a page is written as text**
+  (the angle brackets are escaped) as in every note an add-on writes, except `<u>`, `<sub>`, `<sup>`, `<details>` and `<summary>`
+  without attributes and the tags of a table (`<table>`, `<tr>`, `<td>`, `<th>`) with only `colspan` and `rowspan`, which stay. A link to a page that is not in the data is written as its words, not as a link.
+- The source may be a stranger's file: a tar with a path that climbs out of its folder, a device file or a very big
+  file is refused as a whole before the add-on is started and before anything is written ([[Command line]], limits as in the size
+  limits above). The add-on runs in a sandbox that lets it read only that folder, and it has no network.
+- **Links are never followed.** Only `data/pages`, `data/media`, `data/meta` and four files of `conf/` (`local.php`, `interwiki.conf`,
+  `plugins.local.php`, `plugins.required.php`) are looked at, so an export of the official DokuWiki Docker image works, although its
+  `conf/license.php` and its plugins are links into the program. A link inside what is read is left out and named in the report note
+  under "About the source".
 
 # Word files
 

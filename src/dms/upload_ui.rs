@@ -259,6 +259,6 @@ pub struct Ask {
     pub stage: Stage,
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 #[path = "upload_ui_tests.rs"]
 mod tests;

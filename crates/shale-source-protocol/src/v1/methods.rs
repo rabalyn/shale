@@ -21,6 +21,11 @@ pub const USAGE_PRUNE: &str = "usage/prune";
 /// kept of the account (its state, the retired ids, what it knows of the people of its tickets). The notes are the host's and stay.
 pub const ACCOUNT_REMOVED: &str = "account_removed";
 
+/// Feature `importers` (EXT-146): run the importer on the checked input folder; the answer is the first page of proposals.
+pub const IMPORTER_RUN: &str = "importer/run";
+/// Feature `importers` (EXT-146): the next page of proposals of the run.
+pub const IMPORTER_ENTRIES: &str = "importer/entries";
+
 // extension to host, notifications
 pub const CHANGES: &str = "changes";
 pub const PROGRESS: &str = "progress";
@@ -46,7 +51,7 @@ pub const VAULT_STATE: &str = "vault/state";
 pub const NET_DATA: &str = "net/data";
 /// The receiver has taken this many bytes of the stream and the sender may send that many more (`NetAck`).
 pub const NET_ACK: &str = "net/ack";
-/// The stream ends (`NetClose`); either side may say it, and says nothing more on that stream.
+/// The stream ends (`NetClose`); either side may say it, and says nothing more on that stream. The host's carries a `reason` when a limit ended it.
 pub const NET_CLOSE: &str = "net/close";
 
 /// Every method of the protocol, for the host's check of what an extension sends.

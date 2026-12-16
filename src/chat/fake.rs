@@ -1065,7 +1065,6 @@ impl backend::RealBackend for DemoBackend {
             AccountCmd::SignOut { account } => end(&mut s, &account, true),
             AccountCmd::ForgetLocally { account } => end(&mut s, &account, false),
             // the made-up client has no store: nothing was cached, nothing is given back
-            #[cfg(feature = "matrix")]
             AccountCmd::ClearMediaCache { account } => s.events.push_back(AccountEvent::MediaCacheCleared { account, result: Ok(0) }),
             // the made-up client has no strategy and no receipts
             AccountCmd::Policy(_) => {}
@@ -1707,8 +1706,8 @@ mod tests {
         let mut s = source(Duration::from_millis(300));
         let start = Instant::now();
         s.command(ChatCommand::OpenRoom { room: DEV.into() });
+        // the call and the poll returned with nothing there yet: they did not wait for the answer (no time bound, DEV-130)
         assert!(s.poll().is_empty());
-        assert!(start.elapsed() < Duration::from_millis(100), "command and poll never wait");
         let got = collect(&mut s, |g| g.iter().any(|u| matches!(u, ChatUpdate::Timeline { .. })));
         assert!(start.elapsed() >= Duration::from_millis(300), "the answer came after the delay");
         assert!(got.iter().any(|u| matches!(u, ChatUpdate::Rooms(_))));

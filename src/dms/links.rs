@@ -214,7 +214,7 @@ impl Shared {
     }
 
     /// The kept entry of a document, without asking for it.
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(crate) fn peek(&self, id: u64) -> Option<Peek> {
         self.inner().cache.get(&id).map(|(p, _)| p.clone())
     }
@@ -259,7 +259,7 @@ impl Previews {
     }
 
     /// Tests: a server answered by `fetcher` for `base`.
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(crate) fn set_fetcher(&mut self, base: &str, fetcher: Fetcher) {
         self.shared.follow(base);
         self.jobs.clear();
@@ -408,7 +408,7 @@ pub(crate) fn open_menu(ctx: &egui::Context, pos: Pos2, rel: &Path, url: &str) {
 }
 
 /// Whether the menu is open.
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub(crate) fn menu_is_open(ctx: &egui::Context) -> bool {
     ctx.data(|d| d.get_temp::<Option<Open>>(menu_id()).flatten().is_some())
 }
@@ -445,6 +445,6 @@ pub(crate) fn show_menu(ctx: &egui::Context) -> Option<Pick> {
     choice.map(|choice| Pick { choice, rel: open.rel, url: open.url })
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 #[path = "links_tests.rs"]
 mod tests;

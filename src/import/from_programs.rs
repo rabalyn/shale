@@ -468,6 +468,7 @@ mod tests {
     }
 
     // spec: IMP-032
+    #[cfg(unix)]
     #[test]
     fn a_picture_comes_from_a_real_address() {
         // the real downloader against a tiny local server

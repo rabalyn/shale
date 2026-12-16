@@ -3,13 +3,14 @@
 //! made as vector PDF, embedded PDFs) collected for the work folder. Headings are the writer's
 //! (`writer.rs`): what a heading becomes depends on the kind.
 
-use super::inline::{cell, inline, lead, picture_file, Look};
+use super::inline::{cell, inline, lead, Look};
 use super::sets::tex_escape;
 use super::thesis::Thesis;
 use crate::drawing::Scene;
 use crate::markdown::citations::Kind;
 use crate::markdown::LinkSpan;
-use crate::pdf::blocks::{Block, Item, ListLine, QuoteLine};
+use crate::media::picture_file::picture_file;
+use crate::pdf::blocks::{Block, Item, ListLine, ParaLine, QuoteLine};
 use crate::pdf::export::ExportOptions;
 use crate::table::Col;
 use crate::thesis::view::CaptionAt;
@@ -82,8 +83,8 @@ impl<'a> Body<'a> {
     }
 
     /// The lines of a paragraph, a line break between them (the reading view keeps them too).
-    fn lines(&self, lines: &[String]) -> String {
-        lines.iter().map(|l| inline(&self.look, l)).collect::<Vec<_>>().join(" \\newline\n")
+    fn lines(&self, lines: &[ParaLine]) -> String {
+        lines.iter().map(|l| inline(&self.look, &l.text)).collect::<Vec<_>>().join(" \\newline\n")
     }
 
     fn quote(&self, lines: &[QuoteLine]) -> String {

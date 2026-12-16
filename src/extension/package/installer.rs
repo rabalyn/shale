@@ -23,6 +23,21 @@ pub fn shipped_manifest_name(id: &str) -> String {
     format!("shale-source-{id}.toml")
 }
 
+/// The name of the data folder that ships beside the helper `shale-source-<id>` for the `[catalogue]` table of its manifest (EXT-272):
+/// `shale-source-<id>.<dir>`. A shipped helper shares its folder with the program and with the other helpers, so the folder carries the
+/// helper's name; the crate's build puts it there and the packaging scripts copy it with the helper.
+pub fn shipped_data_name(id: &str, dir: &str) -> String {
+    format!("shale-source-{id}.{dir}")
+}
+
+/// The data folder `dir` (a plain name, checked by the caller) of add-on `id`: beside a shipped helper it is [`shipped_data_name`], in the
+/// package folder of a downloaded add-on it is `dir` itself. `None` when the add-on has no helper. The folder may not exist, and nothing in
+/// it is trusted (EXT-272).
+pub fn data_dir(installer: &dyn Installer, id: &str, dir: &str) -> Option<PathBuf> {
+    let parent = installer.helper(id)?.parent()?.to_path_buf();
+    Some(if installer.ships(id) { parent.join(shipped_data_name(id, dir)) } else { parent.join(dir) })
+}
+
 /// How add-ons come to a system.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -259,7 +274,7 @@ impl Installer for BundledInstaller {
 
 /// The installer of `kind`: the in-app one on `store`, or one that ships its helpers in `bundled_dir` (for the in-app
 /// one: the helpers next to the app's executable, EXT-083).
-pub fn installer(kind: Kind, store: Store, target: Target, shale_version: &str, bundled_dir: PathBuf) -> Box<dyn Installer> {
+pub fn installer(kind: Kind, store: Store, target: Target, shale_version: &str, bundled_dir: PathBuf) -> Box<dyn Installer + Send> {
     match kind {
         Kind::InApp => Box::new(InAppInstaller::new(store, target, bundled_dir, shale_version)),
         Kind::MacBundle | Kind::Flatpak => Box::new(BundledInstaller::new(kind, bundled_dir, shale_version, target)),

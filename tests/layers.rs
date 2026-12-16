@@ -1,4 +1,4 @@
-//! Four layers, checked by a test (DEV-124, ADR-0066, #1106). Every top-level module of `src/` is
+//! Four layers, checked by a test (DEV-124, ADR-0066, #1106; TPL-066: `templates` names no add-on). Every top-level module of `src/` is
 //! in one layer of `tests/layers.txt`: `base`, `shared` (services and widgets), `feature` or `shell`
 //! (the app). A module uses its own layer or a lower one, and a feature does not use another
 //! feature. A use that breaks this must be an exception pair of `tests/layers.txt`; the list may

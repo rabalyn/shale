@@ -48,7 +48,7 @@ pub fn register_app(server: &str) -> Result<AppCredentials, String> {
     let _step = tracing::info_span!("flow.social_mastodon.register_app", peer = "server").entered();
     let server = base(server)?;
     let body = json!({"client_name": "Shale", "redirect_uris": REDIRECT, "scopes": SCOPE});
-    let mut v = api("POST", &format!("{server}/api/v1/apps"), None, Some(&body))?;
+    let mut v = api(&server, "POST", &format!("{server}/api/v1/apps"), None, Some(&body))?;
     let (id, secret) = (text(&v["client_id"]), secret_of(&v["client_secret"]));
     wipe_value(&mut v);
     if id.is_empty() || secret.is_empty() {
@@ -69,7 +69,7 @@ pub fn exchange_code(server: &str, app: &AppCredentials, code: &str) -> Result<(
     let _step = tracing::info_span!("flow.social_mastodon.exchange_code", peer = "server").entered();
     let server = base(server)?;
     let mut body = json!({"client_id": app.client_id, "client_secret": app.client_secret.expose(), "redirect_uri": REDIRECT, "grant_type": "authorization_code", "code": code.trim(), "scope": SCOPE});
-    let answer = api("POST", &format!("{server}/oauth/token"), None, Some(&body));
+    let answer = api(&server, "POST", &format!("{server}/oauth/token"), None, Some(&body));
     wipe_value(&mut body);
     let mut v = answer?;
     let tok = secret_of(&v["access_token"]);
@@ -86,7 +86,7 @@ pub fn exchange_code(server: &str, app: &AppCredentials, code: &str) -> Result<(
 pub fn verify(server: &str, token: &str) -> Result<Identity, String> {
     let _step = tracing::info_span!("flow.social_mastodon.verify", peer = "server").entered();
     let server = base(server)?;
-    let v = api("GET", &format!("{server}/api/v1/accounts/verify_credentials"), Some(token), None)?;
+    let v = api(&server, "GET", &format!("{server}/api/v1/accounts/verify_credentials"), Some(token), None)?;
     let acct = text(&v["acct"]);
     if acct.is_empty() {
         return Err("this does not look like a Mastodon account".into());
@@ -111,7 +111,7 @@ pub fn feeds(server: &str, token: &str) -> Result<Vec<Feed>, String> {
     let server = base(server)?;
     let mut out = vec![Feed { id: "home".into(), title: "Home".into() }];
     out.extend(notifications::extra_feeds());
-    let lists = api("GET", &format!("{server}/api/v1/lists"), Some(token), None)?;
+    let lists = api(&server, "GET", &format!("{server}/api/v1/lists"), Some(token), None)?;
     for l in lists.as_array().into_iter().flatten() {
         let (id, title) = (text(&l["id"]), text(&l["title"]));
         if !id.is_empty() {
@@ -126,7 +126,7 @@ pub fn feeds(server: &str, token: &str) -> Result<Vec<Feed>, String> {
 fn timeline_path(server: &str, token: &str, feed: &Feed, me: &mut Option<String>) -> Result<String, String> {
     if feed.id == notifications::OWN {
         if me.is_none() {
-            let v = api("GET", &format!("{server}/api/v1/accounts/verify_credentials"), Some(token), None)?;
+            let v = api(server, "GET", &format!("{server}/api/v1/accounts/verify_credentials"), Some(token), None)?;
             let id = text(&v["id"]);
             if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric()) {
                 return Err("the server did not say which account this is".into());
@@ -159,7 +159,7 @@ pub fn timeline(server: &str, token: &str, feed: &Feed, cursor: Option<&str>, me
     if let Some(c) = cursor.filter(|c| !c.is_empty()) {
         params.push(("max_id", c));
     }
-    let v = api("GET", &format!("{server}/api/v1/{path}{}", query(&params)), Some(token), None)?;
+    let v = api(&server, "GET", &format!("{server}/api/v1/{path}{}", query(&params)), Some(token), None)?;
     let items = v.as_array().ok_or("the server's answer is not a timeline")?;
     // the next page starts after the last status as the timeline lists it (a boost has its own id)
     let next = items.last().map(|s| text(&s["id"])).filter(|c| !c.is_empty());
@@ -185,7 +185,7 @@ pub fn newer(server: &str, token: &str, feed: &Feed, top: Option<&str>, cap: usi
         if let Some(m) = min {
             params.push(("min_id", m));
         }
-        Ok(api("GET", &format!("{server}/api/v1/{path}{}", query(&params)), Some(token), None)?)
+        Ok(api(&server, "GET", &format!("{server}/api/v1/{path}{}", query(&params)), Some(token), None)?)
     })
 }
 
@@ -222,7 +222,7 @@ pub fn thread_full(server: &str, token: &str, post: &Post) -> Result<ThreadFetch
     if post.id.is_empty() || !post.id.chars().all(|c| c.is_ascii_alphanumeric()) {
         return Err("bad post id".into());
     }
-    let v = api("GET", &format!("{server}/api/v1/statuses/{}/context", post.id), Some(token), None)?;
+    let v = api(&server, "GET", &format!("{server}/api/v1/statuses/{}/context", post.id), Some(token), None)?;
     let t = thread_from_context(post, &v, &server);
     let r = replies_from_context(&t, &v, &server);
     // the first ancestor is the status that starts the conversation
@@ -236,7 +236,7 @@ pub fn thread_view(server: &str, token: &str, post: &Post) -> Result<ThreadView,
     if post.id.is_empty() || !post.id.chars().all(|c| c.is_ascii_alphanumeric()) {
         return Err("bad post id".into());
     }
-    let v = api("GET", &format!("{server}/api/v1/statuses/{}/context", post.id), Some(token), None)?;
+    let v = api(&server, "GET", &format!("{server}/api/v1/statuses/{}/context", post.id), Some(token), None)?;
     Ok(thread_view_from_context(post, &v, &server))
 }
 
@@ -252,7 +252,7 @@ pub fn fetch_post(server: &str, token: &str, id: &str) -> Result<Post, String> {
     if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric()) {
         return Err("bad post id".into());
     }
-    let v = api("GET", &format!("{server}/api/v1/statuses/{id}"), Some(token), None)?;
+    let v = api(&server, "GET", &format!("{server}/api/v1/statuses/{id}"), Some(token), None)?;
     parse_status(&v, &server).ok_or_else(|| "the server's answer is not a post".to_string())
 }
 
@@ -356,7 +356,7 @@ pub fn react(server: &str, token: &str, id: &str, kind: Reaction, on: bool) -> R
         (Reaction::Boost, true) => "reblog",
         (Reaction::Boost, false) => "unreblog",
     };
-    let v = api("POST", &format!("{server}/api/v1/statuses/{id}/{verb}"), Some(token), Some(&json!({}))).map_err(write_error)?;
+    let v = api(&server, "POST", &format!("{server}/api/v1/statuses/{id}/{verb}"), Some(token), Some(&json!({}))).map_err(write_error)?;
     // a boost answers with the boost, the post inside it
     let status = if kind == Reaction::Boost && v["reblog"].is_object() { &v["reblog"] } else { &v };
     let field = if kind == Reaction::Like { "favourites_count" } else { "reblogs_count" };
@@ -366,7 +366,7 @@ pub fn react(server: &str, token: &str, id: &str, kind: Reaction, on: bool) -> R
 /// What the server allows in a post (`/api/v2/instance`); a server that names nothing gets Mastodon's defaults.
 pub fn instance_info(server: &str, token: &str) -> Result<InstanceInfo, String> {
     let server = base(server)?;
-    let v = api("GET", &format!("{server}/api/v2/instance"), Some(token), None)?;
+    let v = api(&server, "GET", &format!("{server}/api/v2/instance"), Some(token), None)?;
     Ok(instance_from(&v))
 }
 
@@ -433,7 +433,7 @@ pub fn send(server: &str, token: &str, d: &Draft, poll: std::time::Duration) -> 
     // the same key for a retry of the same draft: the server answers with the post it made the first time (SOC-057)
     let key = format!("Idempotency-Key: {}", d.key);
     let extra: Vec<&str> = if d.key.is_empty() { vec![] } else { vec![&key] };
-    let v = api_with("POST", &format!("{server}/api/v1/statuses"), Some(token), Some(&status_body(d, &media)), &extra).map_err(write_error)?;
+    let v = api_with(&server, "POST", &format!("{server}/api/v1/statuses"), Some(token), Some(&status_body(d, &media)), &extra).map_err(write_error)?;
     if d.schedule.is_some() {
         return Scheduled::parse(&v).map(Sent::Scheduled).ok_or_else(|| "the server's answer is not a scheduled post".into());
     }
@@ -459,7 +459,7 @@ fn upload_video(server: &str, token: &str, v: &DraftVideo, limit: u64, poll: std
 fn upload_file(server: &str, token: &str, file: &TempFile, mime: &str, alt: &str, poll: std::time::Duration, tries: u32) -> Result<String, ActionError> {
     let alt = alt.trim();
     let fields: Vec<(&str, &str)> = if alt.is_empty() { vec![] } else { vec![("description", alt)] };
-    let v = api_upload("POST", &format!("{server}/api/v2/media"), token, None, http_curl::Upload::Form { field: "file", path: &file.0, mime, fields: &fields }).map_err(write_error)?;
+    let v = api_upload(server, "POST", &format!("{server}/api/v2/media"), token, None, http_curl::Upload::Form { field: "file", path: &file.0, mime, fields: &fields }).map_err(write_error)?;
     let id = text(&v["id"]);
     if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric()) {
         return Err("the server did not accept the file".into());
@@ -470,7 +470,7 @@ fn upload_file(server: &str, token: &str, file: &TempFile, mime: &str, alt: &str
             return Ok(id);
         }
         std::thread::sleep(poll);
-        let m = api("GET", &format!("{server}/api/v1/media/{id}"), Some(token), None).map_err(write_error)?;
+        let m = api(server, "GET", &format!("{server}/api/v1/media/{id}"), Some(token), None).map_err(write_error)?;
         ready = !m["url"].is_null();
     }
     Err("the server is still processing the file; try again in a minute".into())
@@ -486,7 +486,7 @@ pub fn vote(server: &str, token: &str, poll: &Poll, choices: &[usize]) -> Result
     if choices.is_empty() || choices.iter().any(|c| *c >= poll.options.len()) {
         return Err("choose an option first".into());
     }
-    let v = api("POST", &format!("{server}/api/v1/polls/{}/votes", poll.id), Some(token), Some(&json!({"choices": choices}))).map_err(write_error)?;
+    let v = api(&server, "POST", &format!("{server}/api/v1/polls/{}/votes", poll.id), Some(token), Some(&json!({"choices": choices}))).map_err(write_error)?;
     Poll::parse(&v).ok_or_else(|| "the server's answer is not a poll".into())
 }
 
@@ -494,7 +494,7 @@ pub fn vote(server: &str, token: &str, poll: &Poll, choices: &[usize]) -> Result
 pub fn scheduled(server: &str, token: &str) -> Result<Vec<Scheduled>, String> {
     let _step = tracing::info_span!("flow.social_mastodon.scheduled", peer = "server").entered();
     let server = base(server)?;
-    let v = api("GET", &format!("{server}/api/v1/scheduled_statuses"), Some(token), None)?;
+    let v = api(&server, "GET", &format!("{server}/api/v1/scheduled_statuses"), Some(token), None)?;
     Ok(v.as_array().into_iter().flatten().filter_map(Scheduled::parse).collect())
 }
 
@@ -505,7 +505,7 @@ pub fn cancel_scheduled(server: &str, token: &str, id: &str) -> Result<(), Actio
     if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric()) {
         return Err("bad id of the scheduled post".into());
     }
-    api("DELETE", &format!("{server}/api/v1/scheduled_statuses/{id}"), Some(token), None).map_err(write_error)?;
+    api(&server, "DELETE", &format!("{server}/api/v1/scheduled_statuses/{id}"), Some(token), None).map_err(write_error)?;
     Ok(())
 }
 
@@ -566,7 +566,7 @@ mod tests {
     // spec: SOC-056
     #[test]
     fn sign_in_feeds_paging_thread_and_media_against_a_mock_server() {
-        if std::process::Command::new("curl").arg("--version").output().is_err() {
+        if !crate::test_net::curl_usable() {
             return;
         }
         let page1: Vec<Value> = (0..6).rev().map(|i| status(&format!("{}", 100 + i), "1", "ada", "2024-05-17T10:00:00Z", None, &format!("<p>post {i}</p>"))).collect();
@@ -624,7 +624,7 @@ mod tests {
     // spec: SOC-001
     #[test]
     fn errors_are_readable() {
-        if std::process::Command::new("curl").arg("--version").output().is_err() {
+        if !crate::test_net::curl_usable() {
             return;
         }
         let (base, h) = mock_http(1, |_, _, _, _| (401, json!({"error": "The access token is invalid"}).to_string()));
@@ -654,7 +654,7 @@ mod tests {
     // spec: SOC-060
     #[test]
     fn a_quoted_status_keeps_its_id_state_counts_and_address_and_can_be_reacted_to_by_them() {
-        if std::process::Command::new("curl").arg("--version").output().is_err() {
+        if !crate::test_net::curl_usable() {
             return;
         }
         let mut inner = status("200", "2", "bob", "2024-05-16T10:00:00Z", Some("150"), "<p>quoted</p>");
@@ -688,7 +688,7 @@ mod tests {
     // spec: SOC-050, SOC-056
     #[test]
     fn favourite_and_boost_post_to_the_status_and_read_the_counts_the_server_names() {
-        if std::process::Command::new("curl").arg("--version").output().is_err() {
+        if !crate::test_net::curl_usable() {
             return;
         }
         let (base, handle) = mock_http(6, |method, path, headers, body| {
@@ -761,7 +761,7 @@ mod tests {
     // spec: SOC-051, SOC-052, SOC-054
     #[test]
     fn a_status_is_posted_with_its_visibility_warning_and_the_post_it_answers_against_a_mock_server() {
-        if std::process::Command::new("curl").arg("--version").output().is_err() {
+        if !crate::test_net::curl_usable() {
             return;
         }
         let (base, handle) = mock_http(2, |method, path, headers, body| {
@@ -797,7 +797,7 @@ mod tests {
     // spec: SOC-057
     #[test]
     fn a_status_carries_the_key_of_its_draft_so_a_retry_cannot_post_twice() {
-        if std::process::Command::new("curl").arg("--version").output().is_err() {
+        if !crate::test_net::curl_usable() {
             return;
         }
         let (base, handle) = mock_http(3, |_, _, headers, _| {
@@ -819,7 +819,7 @@ mod tests {
         let old = instance_from(&json!({"api_versions": {"mastodon": 6}, "configuration": {"statuses": {"max_media_attachments": 2}}}));
         assert_eq!((old.max_chars, old.max_pictures, old.image_bytes, old.quotes), (500, 2, 16 * 1024 * 1024, false));
         assert_eq!(instance_from(&json!({})), InstanceInfo::defaults(Network::Mastodon));
-        if std::process::Command::new("curl").arg("--version").output().is_err() {
+        if !crate::test_net::curl_usable() {
             return;
         }
         let (base, handle) = mock_http(1, move |method, path, headers, _| {
@@ -833,7 +833,7 @@ mod tests {
     // spec: SOC-053
     #[test]
     fn pictures_are_uploaded_with_their_description_and_waited_for_before_the_status_names_them() {
-        if std::process::Command::new("curl").arg("--version").output().is_err() {
+        if !crate::test_net::curl_usable() {
             return;
         }
         let png = crate::social::actions::tests::file("up.png", &crate::social::actions::tests::png(30, 20, false));
@@ -901,7 +901,7 @@ mod tests {
     // spec: SOC-062
     #[test]
     fn a_vote_posts_the_choices_to_the_poll_and_the_answer_is_the_new_poll() {
-        if std::process::Command::new("curl").arg("--version").output().is_err() {
+        if !crate::test_net::curl_usable() {
             return;
         }
         let poll = Poll::parse(&poll_json(false)).unwrap();
@@ -928,7 +928,7 @@ mod tests {
             json!({"status": "Which?", "visibility": "public", "poll": {"options": ["Tea", "Coffee"], "expires_in": 3600, "multiple": true, "hide_totals": true}, "scheduled_at": "2030-01-01T10:00:00.000Z", "language": "de"})
         );
         assert_eq!(status_body(&draft("x"), &[]), json!({"status": "x", "visibility": "public"}), "no language, no time, no poll: none sent");
-        if std::process::Command::new("curl").arg("--version").output().is_err() {
+        if !crate::test_net::curl_usable() {
             return;
         }
         let (base, handle) = mock_http(2, |_, path, _, body| {
@@ -966,7 +966,7 @@ mod tests {
     // spec: SOC-064
     #[test]
     fn scheduled_posts_are_listed_and_deleted_by_their_id() {
-        if std::process::Command::new("curl").arg("--version").output().is_err() {
+        if !crate::test_net::curl_usable() {
             return;
         }
         let (base, handle) = mock_http(2, |method, path, headers, _| {
@@ -988,7 +988,7 @@ mod tests {
     // spec: SOC-066, SEC-026, SEC-027
     #[test]
     fn a_video_goes_up_like_a_picture_with_a_longer_wait_and_a_big_one_is_refused_before_any_request() {
-        if std::process::Command::new("curl").arg("--version").output().is_err() {
+        if !crate::test_net::curl_usable() {
             return;
         }
         let mut mp4 = vec![0, 0, 0, 24, b'f', b't', b'y', b'p', b'i', b's', b'o', b'm', 0, 0, 2, 0, b'i', b's', b'o', b'm', b'm', b'p', b'4', b'1'];
@@ -1074,7 +1074,7 @@ mod tests {
     // spec: SOC-026
     #[test]
     fn the_request_for_newer_posts_carries_min_id_against_a_mock_server() {
-        if std::process::Command::new("curl").arg("--version").output().is_err() {
+        if !crate::test_net::curl_usable() {
             return;
         }
         let page = entries(&[12, 11]);
@@ -1121,7 +1121,7 @@ mod tests {
     // spec: SOC-045, SOC-046
     #[test]
     fn the_conversation_of_a_post_is_asked_from_the_servers_context() {
-        if std::process::Command::new("curl").arg("--version").output().is_err() {
+        if !crate::test_net::curl_usable() {
             return;
         }
         let ctx = json!({"ancestors": [counted(status("2", "1", "ada", "2024-05-17T10:01:00Z", None, "<p>above</p>"), 1)], "descendants": [counted(status("4", "3", "cy", "2024-05-17T10:03:00Z", Some("3"), "<p>below</p>"), 0)]});

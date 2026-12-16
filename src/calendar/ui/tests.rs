@@ -37,6 +37,7 @@ impl H {
                 CalAction::Reschedule { occ, start, end, scope } => format!("reschedule:{}:{}:{start}:{end}:{scope:?}", store.event(&occ).map(|e| e.summary.clone()).unwrap_or_default(), occ.start),
                 CalAction::Undo => "undo".into(),
                 CalAction::Notice(m) => format!("notice:{m}"),
+                CalAction::OpenNote(p) => format!("note:{}", p.display()),
             });
         }
     }
@@ -165,6 +166,25 @@ fn cal_034_the_popup_of_a_clicked_event_has_an_import_button() {
     h.click(&mut v, &store, false, "popup-import");
     assert_eq!(h.actions.len(), 1, "{:?}", h.actions);
     assert!(h.actions[0].starts_with("import:Design review:"), "{:?}", h.actions);
+    assert!(v.popup.is_none(), "the popup closes");
+}
+
+// spec: CAL-046
+#[test]
+fn cal_046_an_event_with_a_note_shows_meeting_note_and_opens_it() {
+    let (mut store, _, _dir) = store_with_samples("meeting-note");
+    let uid = store.events.values().flatten().find(|e| e.summary == "Design review").map(|e| e.uid.clone()).unwrap();
+    let mut v = CalendarView::new(Size::Small);
+    let mut h = H { ctx: egui::Context::default(), t: 0.0, actions: vec![] };
+    h.frame(&mut v, &store, false, vec![]);
+    h.frame(&mut v, &store, false, vec![]);
+    h.click(&mut v, &store, false, "agenda:Design review");
+    assert!(v.popup.is_some() && !v.rects.iter().any(|r| r.0 == "popup-meeting-note"), "no note, no button");
+    let note = std::path::Path::new("Meetings").join("Design review.md");
+    store.meeting_notes.insert(uid, note.clone());
+    h.frame(&mut v, &store, false, vec![]);
+    h.click(&mut v, &store, false, "popup-meeting-note");
+    assert_eq!(h.actions, [format!("note:{}", note.display())], "the button opens the note");
     assert!(v.popup.is_none(), "the popup closes");
 }
 

@@ -310,7 +310,7 @@ fn note_lines(s: &snapshot::SnapNote, texts: &[Needle], query: &Query, run: &mut
     let name = f.display_name();
     let before = out.len();
     if let (Some(n), false) = (&s.note, texts.is_empty()) {
-        for (i, line) in n.text.lines().enumerate() {
+        for (i, line) in crate::own::output::search_lines(&n.text).enumerate() {
             let mut found = None;
             for pat in texts {
                 if found.is_none() {
@@ -563,6 +563,7 @@ pub fn search_within(notes: &Snapshot, mail: Option<&Connection>, posts: Option<
     let mut counts = Counts::default();
     counts.set(Kind::NOTES, hits.len());
     let mut skipped = Vec::new();
+    let mut own_stopped = false;
     let stores = Stores { mail, posts, chat };
     // (the other sources, in the order of the registry: each takes the query as text when it has no term that its fields lack)
     for kind in Kind::all() {
@@ -576,6 +577,22 @@ pub fn search_within(notes: &Snapshot, mail: Option<&Connection>, posts: Option<
         if cancel.load(Ordering::Relaxed) {
             return None;
         }
+        // (an add-on whose notes are layout notes sends no `changes`: its source also reads the notes of its family folders with the whole
+        // query language, as the search of notes does, EXT-282)
+        let mut own = Vec::new();
+        let mut scoped = false;
+        if let Searches::Addon(addon) = how {
+            if let Some(scope) = addon.notes().filter(|s| !s.is_empty()) {
+                scoped = true;
+                let only = notes.restricted(|n| n.note.as_ref().is_some_and(|i| scope.admits(&n.file.rel, &i.text)));
+                let mut within = Run::new(&only, cancel, budget);
+                own = scan_notes(&only, query, expr, &mut within);
+                own_stopped |= within.stopped == Some(Stop::Budget);
+                for h in &mut own {
+                    h.group = kind.group();
+                }
+            }
+        }
         match foreign_text(checked, expr, fields) {
             Ok(text) => {
                 let found = match how {
@@ -583,17 +600,23 @@ pub fn search_within(notes: &Snapshot, mail: Option<&Connection>, posts: Option<
                     Searches::Addon(addon) => Some(addon.run(&text, query.limit)),
                     Searches::Notes => None,
                 };
-                if let Some(found) = found {
+                if let Some(mut found) = found {
+                    found.append(&mut own);
                     counts.set(kind, found.len());
                     hits.extend(found);
                 }
             }
             // (a source whose store is closed is not asked, so it does not skip either)
+            // (a query with terms that the index lacks is still run over the notes of the add-on)
+            Err(_) if scoped => {
+                counts.set(kind, own.len());
+                hits.append(&mut own);
+            }
             Err(what) if stores.is_open(kind) => skipped.push(Skipped { kind, what }),
             Err(_) => {}
         }
     }
-    (!cancel.load(Ordering::Relaxed)).then_some(Found { hits, counts: Some(counts), stopped_early: run.stopped == Some(Stop::Budget), lane: Vec::new(), lines: MatchLines::new(), skipped, vocab: None })
+    (!cancel.load(Ordering::Relaxed)).then_some(Found { hits, counts: Some(counts), stopped_early: own_stopped || run.stopped == Some(Stop::Budget), lane: Vec::new(), lines: MatchLines::new(), skipped, vocab: None })
 }
 
 /// [`search_in`] of what a [`Ctx`] reads, here and now (tests).

@@ -155,7 +155,7 @@ pub fn bluesky_embed(api: &mut Api, video: &DraftVideo) -> Result<Value, ActionE
     // may this account upload now?
     let limits = {
         let token = service_token(api, &service_aud, "app.bsky.video.getUploadLimits")?;
-        super::api("GET", &format!("{service}/xrpc/app.bsky.video.getUploadLimits"), Some(token.expose()), None).map_err(String::from)?
+        super::api(&service, "GET", &format!("{service}/xrpc/app.bsky.video.getUploadLimits"), Some(token.expose()), None).map_err(String::from)?
     };
     if limits["canUpload"].as_bool() == Some(false) {
         let why = text(&limits["message"]);
@@ -164,7 +164,7 @@ pub fn bluesky_embed(api: &mut Api, video: &DraftVideo) -> Result<Value, ActionE
     // the upload: the token is for the account's own server (the video service hands the file to it)
     let upload_token = service_token(api, &aud_of(&http_curl::host_of(&pds)), "com.atproto.repo.uploadBlob")?;
     let url = format!("{service}/xrpc/app.bsky.video.uploadVideo{}", query(&[("did", &did), ("name", &prepared.name)]));
-    let answer = match super::api_upload("POST", &url, upload_token.expose(), Some(prepared.mime), http_curl::Upload::Raw { path: &prepared.file.0 }) {
+    let answer = match super::api_upload(&service, "POST", &url, upload_token.expose(), Some(prepared.mime), http_curl::Upload::Raw { path: &prepared.file.0 }) {
         Ok(v) => v,
         // the same video was processed before: the job is named in the answer, and has the blob
         Err(e) if e.status == 409 && !text(&job_of(&e.body)["jobId"]).is_empty() => e.body,
@@ -186,7 +186,7 @@ pub fn bluesky_embed(api: &mut Api, video: &DraftVideo) -> Result<Value, ActionE
             std::thread::sleep(poll);
         }
         // the status of a job is public: no token goes with this request
-        match super::api("GET", &format!("{service}/xrpc/app.bsky.video.getJobStatus{}", query(&[("jobId", &job_id)])), None, None) {
+        match super::api(&service, "GET", &format!("{service}/xrpc/app.bsky.video.getJobStatus{}", query(&[("jobId", &job_id)])), None, None) {
             Ok(v) => {
                 failures = 0;
                 last = job_of(&v).clone();

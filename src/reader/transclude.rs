@@ -65,7 +65,7 @@ pub(super) fn show(ui: &mut Ui, vault: &Vault, host: &Path, l: &LinkSpan, caches
         let caption = format!("{name}{}", part.map(|p| format!(" › {}", p.trim())).unwrap_or_default());
         let source = crate::clickable::clickable(ui, egui::Label::new(egui::RichText::new(caption).small().color(theme::palette().link)));
         if source.on_hover_text("Open the source note").clicked() {
-            *out = Some(ReaderAction::OpenLink { target: l.target.clone(), heading: l.heading.clone(), new_tab: false });
+            *out = Some(ReaderAction::OpenLink { target: l.target.clone(), heading: l.heading.clone(), new_tab: false, at: None });
         }
         OPEN.with(|o| {
             let mut o = o.borrow_mut();

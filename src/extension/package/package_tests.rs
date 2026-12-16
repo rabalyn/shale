@@ -169,6 +169,60 @@ fn ext_026_a_good_package_is_unpacked_and_its_helper_is_a_program() {
     }
 }
 
+// spec: EXT-143
+#[test]
+fn ext_143_the_manifest_of_the_dokuwiki_add_on_declares_one_importer_and_is_accepted() {
+    let env = Env::new("143");
+    let e = exp("dokuwiki", SHALE);
+    let text = shale_addon_dokuwiki::MANIFEST.replace(&format!("version = \"{}\"", env!("CARGO_PKG_VERSION")), &format!("version = \"{SHALE}\"\ntargets = [\"{}\"]", linux().triples()[0]));
+    let files = write_files(&env.dir, "dl", &e, &archive(&text, &linux().helper_name("dokuwiki"), &[]), SEED, &e.namespace());
+    let got = verify_and_unpack(&e, &files.downloaded(), &env.ctx(SHALE), &env.dest()).unwrap();
+    assert_eq!(got.manifest.importers.len(), 1);
+    let i = &got.manifest.importers[0];
+    assert_eq!((i.id.as_str(), i.cli_alias.as_deref(), i.network, i.menu_label.as_str()), ("import", Some("dokuwiki"), false, "Import a DokuWiki…"));
+    assert!(!got.manifest.capabilities.network, "the DokuWiki add-on asks for nothing");
+    assert!(got.manifest.default_enabled, "and ships switched on");
+}
+
+// spec: EXT-144
+#[test]
+fn ext_144_an_importer_with_network_true_or_an_unknown_input_kind_is_refused() {
+    let env = Env::new("144");
+    let importer = |extra: &str| format!("{}[[importers]]\nid = \"import\"\nname = \"W\"\nmenu_label = \"Import…\"\ninput = \"folder\"\n{extra}\n", good_manifest("wiki", SHALE, ""));
+    let e = exp("wiki", SHALE);
+    let try_install = |tag: &str, text: &str| {
+        let files = write_files(&env.dir, tag, &e, &archive(text, &linux().helper_name("wiki"), &[]), SEED, &e.namespace());
+        verify_and_unpack(&e, &files.downloaded(), &env.ctx(SHALE), &env.dir.join(format!("unpacked-{tag}")))
+    };
+    assert!(try_install("good", &importer("")).is_ok());
+    let network = try_install("net", &importer("network = true")).unwrap_err();
+    assert!(network.contains("no network"), "{network}");
+    let kind = try_install("kind", &importer("").replace("input = \"folder\"", "input = \"zip\"")).unwrap_err();
+    assert!(kind.contains("not a manifest"), "{kind}");
+    let twice = try_install("twice", &format!("{}[[importers]]\nid = \"import\"\nname = \"W\"\nmenu_label = \"Import…\"\ninput = \"folder\"\n", importer(""))).unwrap_err();
+    assert!(twice.contains("declared twice"), "{twice}");
+}
+
+// spec: EXT-220
+#[test]
+fn ext_220_a_package_with_a_bad_engine_is_not_installed() {
+    let env = Env::new("220");
+    let engine =
+        |extra: &str| format!("{}[[engines]]\nid = \"typst\"\nname = \"Typst\"\noutput = \"pdf\"\naccepts = \"typst\"\nlimits = {{ wall_seconds = 60, max_pages = 100, max_bytes = 1000000 }}\n{extra}", good_manifest("wiki", SHALE, ""));
+    let e = exp("wiki", SHALE);
+    let try_install = |tag: &str, text: &str| {
+        let files = write_files(&env.dir, tag, &e, &archive(text, &linux().helper_name("wiki"), &[]), SEED, &e.namespace());
+        verify_and_unpack(&e, &files.downloaded(), &env.ctx(SHALE), &env.dir.join(format!("unpacked-{tag}")))
+    };
+    assert_eq!(try_install("good", &engine("")).unwrap().manifest.engines.len(), 1);
+    let ceiling = try_install("ceiling", &engine("").replace("wall_seconds = 60", "wall_seconds = 601")).unwrap_err();
+    assert!(ceiling.contains("engines.limits.wall_seconds"), "{ceiling}");
+    let output = try_install("output", &engine("").replace("output = \"pdf\"", "output = \"html\"")).unwrap_err();
+    assert!(output.contains("engines.output"), "{output}");
+    let twice = try_install("twice", &format!("{}[[engines]]\nid = \"typst\"\nname = \"Again\"\noutput = \"pdf\"\naccepts = \"typst\"\nlimits = {{ wall_seconds = 60, max_pages = 100, max_bytes = 1000000 }}\n", engine(""))).unwrap_err();
+    assert!(twice.contains("declared twice"), "{twice}");
+}
+
 #[test]
 fn ext_026_a_damaged_package_a_wrong_checksum_file_and_missing_files_install_nothing() {
     let env = Env::new("026-sum");
@@ -332,6 +386,7 @@ fn entry(id: &str, version: &str, target: &str) -> Entry {
         sha256: sha256_hex(file.as_bytes()),
         size: 1234,
         capabilities: Capabilities { network: true, ..Default::default() },
+        links: vec![],
     }
 }
 
@@ -806,4 +861,71 @@ fn ext_083_the_helper_path_for_the_launcher_comes_from_the_installer() {
     let helper = inst.helper("zammad").unwrap();
     let launcher = crate::extension::launch::ProcessLauncher::new("zammad", helper, env.dir.join("data"));
     assert!(launcher.is_ok());
+}
+
+// ---------------------------------------------------------------- EXT-132: the sinks of a manifest
+
+fn with_sink(extra: &str) -> String {
+    format!("{}\n[[sinks]]\nid = \"push\"\nname = \"Wiki\"\npush_label = \"Push to the wiki\"\n{extra}\n", good_manifest("zammad", SHALE, ""))
+}
+
+fn stage_manifest(env: &Env, tag: &str, manifest: &str) -> Result<(), String> {
+    let e = exp("zammad", SHALE);
+    let files = write_files(&env.dir, tag, &e, &archive(manifest, "shale-source-zammad", &[]), SEED, &e.namespace());
+    env.store().stage(&e, &files.downloaded(), &env.ctx(SHALE)).map(|_| ())
+}
+
+// spec: EXT-132
+#[test]
+fn ext_132_a_sink_with_a_bad_key_or_an_unknown_choose_is_refused() {
+    let env = Env::new("132-sinks");
+    stage_manifest(&env, "good", &with_sink("choose = \"publish_rules\"")).unwrap();
+    for (tag, extra) in [("choose", "choose = \"everything\""), ("login", "credentials = [\"kerberos\"]")] {
+        let env = Env::new(&format!("132-sinks-{tag}"));
+        let why = stage_manifest(&env, tag, &with_sink(extra)).unwrap_err();
+        assert!(why.contains("sink"), "{tag}: {why}");
+        assert!(env.store().state().unwrap().installed.is_empty());
+    }
+    let env = Env::new("132-sinks-key");
+    let why = stage_manifest(&env, "key", &with_sink("").replace("id = \"push\"", "id = \"Push/..\"")).unwrap_err();
+    assert!(why.contains("sink.id"), "{why}");
+}
+
+// ---------------------------------------------------------------- EXT-238 to EXT-242: links
+
+// spec: EXT-240
+#[test]
+fn ext_240_a_package_with_an_unknown_place_installs_and_keeps_its_valid_links() {
+    let env = Env::new("240-install");
+    let links = "network = true\n[[links]]\nplace = \"on.the.moon\"\nlabel = \"Far\"\n[[links]]\nplace = \"view.chat\"\nlabel = \"Chat\"\nlabels = { de = \"Gespräch\" }\n";
+    install(&env, "v1", "zammad", SHALE, links, false).expect("a link never refuses a package");
+    assert_eq!(installed_version(&env, "zammad").as_deref(), Some(SHALE));
+    let read = env.store().manifest_of("zammad").expect("the manifest is read").read_links();
+    assert_eq!(read.accepted.len(), 1);
+    assert_eq!((read.accepted[0].id.as_str(), read.accepted[0].label_for("de")), ("link-2", "Gespräch"), "the default id counts the refused entry too");
+    assert_eq!(read.refused.len(), 1);
+    assert_eq!(read.refused[0].name, "Far");
+}
+
+// spec: EXT-242
+#[test]
+fn ext_242_an_index_entry_may_carry_links_and_one_that_is_not_valid_is_ignored_without_refusing_the_index() {
+    let key = public(SEED);
+    let mut with_links = entry("dokuwiki", SHALE, "linux-x86_64");
+    with_links.links = vec![
+        serde_json::json!({"place": "dialog.import", "label": "DokuWiki import…", "section": "importer.import"}),
+        serde_json::json!({"place": "on.the.moon", "label": "Far"}),
+        serde_json::json!({"place": "view.chat", "label": "Chat", "target": "section"}),
+    ];
+    let bytes = index(5, NOW + 100, vec![with_links, entry("plain", SHALE, "linux-x86_64")]);
+    let idx = Index::verify(&bytes, &signed(&bytes), &key, NOW, 0).expect("the index with links verifies");
+    assert!(idx.entries[1].links.is_empty() && idx.entries[1].read_links().accepted.is_empty(), "an entry without links has none");
+    let read = idx.entries[0].read_links();
+    assert_eq!(read.accepted.len(), 1);
+    assert_eq!((read.accepted[0].place.as_str(), read.accepted[0].section()), ("dialog.import", Some("importer.import")), "the section is only checked for its shape: an add-on that is not installed has no manifest");
+    assert_eq!(read.refused.len(), 2, "an unknown place and a section target without a section are ignored: {:?}", read.refused);
+    // a `links` value that is not a list does not refuse the index either
+    let odd = serde_json::to_string(&idx).unwrap().replacen("\"links\":[", "\"links\":7,\"unused\":[", 1).into_bytes();
+    let idx = Index::verify(&odd, &signed(&odd), &key, NOW, 0).expect("a wrong typed links value is only ignored");
+    assert_eq!(idx.entries[0].read_links().refused.len(), 1);
 }

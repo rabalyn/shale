@@ -1226,7 +1226,7 @@ mod tests {
         let port = listener.local_addr().unwrap().port();
         let _t = std::thread::spawn(move || {
             let (_s, _) = crate::test_net::accept(&listener).unwrap();
-            std::thread::sleep(Duration::from_secs(3));
+            std::thread::sleep(Duration::from_secs(600));
         });
         // an address, not "localhost": Windows tries ::1 first, and a refused connection there takes a second
         let mut settings = ConnectSettings { host: "127.0.0.1".into(), port, security: MailSecurity::ImplicitTls, limits: Limits::default() };
@@ -1234,7 +1234,7 @@ mod tests {
         let mut auth = PlainAuth::new("a", "b");
         let started = std::time::Instant::now();
         let err = Client::connect_test(&settings, server_cert(), &mut auth).err().expect("must fail");
-        assert!(started.elapsed() < Duration::from_secs(2), "took {:?}", started.elapsed());
+        assert!(started.elapsed() < Duration::from_secs(60), "the time out of 300 ms ended it, not the 600 s of the server (a guard against a hang): {:?}", started.elapsed());
         assert!(matches!(err, ImapError::Connection(_) | ImapError::Tls(_)), "{err}");
     }
 
@@ -1244,10 +1244,11 @@ mod tests {
         let server = seeded(MailSecurity::ImplicitTls);
         let mut settings = server.settings();
         settings.security = MailSecurity::StartTls;
-        settings.limits.io_timeout = Duration::from_secs(1);
+        // a long time out: a client that waited for it would hang, and the answer is the same either way (DEV-130)
+        settings.limits.io_timeout = Duration::from_secs(600);
         let started = std::time::Instant::now();
         let err = Client::connect_test(&settings, server_cert(), &mut account(&server)).err().expect("must fail");
-        assert!(started.elapsed() < Duration::from_secs(5), "took {:?}", started.elapsed());
+        assert!(started.elapsed() < Duration::from_secs(60), "told at once, not after the time out (a guard against a hang): {:?}", started.elapsed());
         assert!(matches!(&err, ImapError::Tls(m) if m == "the server speaks TLS at once on this port: choose SSL/TLS"), "{err}");
         assert!(server.state().verbs().is_empty(), "nothing was sent to it that is a command");
     }
@@ -1329,7 +1330,7 @@ mod tests {
         use crate::mail::imap_sync::{connect_with_retry, AuthFactory};
         use crate::mail::oauth::{OAuthConfig, OAuthFactory, TokenSource};
         use crate::mail::oauth_fake_tests::FakeOAuth;
-        if std::process::Command::new("curl").arg("--version").output().is_err() {
+        if !crate::test_net::curl_usable() {
             return;
         }
         let provider = FakeOAuth::start();

@@ -59,7 +59,7 @@ it. See [[Notifications]].
 # Reading and keys
 
 Search with `/` (words, `"phrases"` and fields such as `from:` and `subject:`: [[Search syntax]]). One of the three
-panes has the keyboard and is framed; Ctrl+H / Ctrl+L (macOS: Cmd+Shift+H / Cmd+Shift+L) move it. j / k, `u` read or unread, `s`
+panes has the keyboard and is framed; **h** / **l** move it out of / into the pane. j / k, `u` read or unread, `s`
 or `f` flag, `d` delete, Shift+D delete the local copy of a mail deleted on the server, `m` move, `i` import to the vault ([[Import]]). All mail keys are in
 [[Keyboard shortcuts]] and can be changed in Settings → Keybindings.
 

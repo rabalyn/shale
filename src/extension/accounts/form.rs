@@ -11,7 +11,7 @@ use super::credential;
 use super::model::Account;
 use crate::extension::host::Pending;
 use crate::secret::Secret;
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 use shale_source_protocol::{AccountSchema, FieldKind, Manifest, RowAction};
 use std::collections::BTreeMap;
 use std::sync::mpsc::{Receiver, TryRecvError};
@@ -43,9 +43,33 @@ pub enum RowState {
     Said(Result<String, String>),
 }
 
-/// The text of an answer of a row action: its `summary`, or the answer as it is.
+/// The text of an answer of an action of the form: its `summary`, else its `lines` one under the other, or the answer as it is.
 fn said(answer: &Value) -> String {
-    answer.get("summary").and_then(Value::as_str).map_or_else(|| answer.to_string(), str::to_string)
+    if let Some(summary) = answer.get("summary").and_then(Value::as_str) {
+        return summary.to_string();
+    }
+    match answer.get("lines").and_then(Value::as_array) {
+        Some(lines) if !lines.is_empty() => lines.iter().filter_map(Value::as_str).collect::<Vec<_>>().join("\n"),
+        _ => answer.to_string(),
+    }
+}
+
+/// What the answer of an account action puts into a list of the account (EXT-104, #1101): `records` is `{"list": id, "items": [record]}`
+/// and the first item that no row of the list holds yet is added, for the person to edit (the columns it leaves out get their defaults when
+/// the list is drawn). The sentence to show when the answer had `records`; none: the answer is only text.
+fn add_example(values: &mut Map<String, Value>, answer: &Value) -> Option<String> {
+    let records = answer.get("records")?;
+    let list = records.get("list")?.as_str()?;
+    let items = records.get("items")?.as_array()?;
+    let rows = values.entry(list.to_string()).or_insert_with(|| json!([]));
+    let rows = rows.as_array_mut()?;
+    let held = |item: &Value, row: &Value| item.as_object().is_some_and(|o| o.iter().all(|(k, v)| row.get(k) == Some(v)));
+    let Some(item) = items.iter().find(|item| !rows.iter().any(|row| held(item, row))) else {
+        return Some("All the examples are in the list already.".to_string());
+    };
+    let said = item.get("name").and_then(Value::as_str).map_or_else(|| "Added an example to the list.".to_string(), |n| format!("Added the example “{n}” to the list."));
+    rows.push(item.clone());
+    Some(said)
 }
 
 /// A secret field of the form: its id, what the person calls it and whether an account needs it.
@@ -58,7 +82,9 @@ pub struct SecretField {
 
 /// The secret fields of a manifest's accounts: the credential first, then the `secret` fields of the schema.
 pub fn secret_fields(manifest: &Manifest) -> Vec<SecretField> {
-    let mut out: Vec<SecretField> = manifest.credential.iter().map(|c| SecretField { id: c.field.clone(), label: "Token or password".to_string(), required: true }).collect();
+    // an account that names a login of the registry has its credential from it (EXT-194): there is nothing to type for the manifest's own
+    let by_login = manifest.account_schema.iter().flat_map(|s| &s.fields).any(|f| f.kind == FieldKind::Login);
+    let mut out: Vec<SecretField> = manifest.credential.iter().filter(|_| !by_login).map(|c| SecretField { id: c.field.clone(), label: "Token or password".to_string(), required: true }).collect();
     for f in manifest.account_schema.iter().flat_map(|s| &s.fields).filter(|f| f.kind == FieldKind::Secret) {
         match out.iter_mut().find(|o| o.id == f.id) {
             Some(o) => o.label.clone_from(&f.label),
@@ -86,15 +112,17 @@ pub struct Form {
     saving: Option<Saving>,
     /// The row actions that were pressed, by the id of the list and the row (EXT-104).
     calls: BTreeMap<(String, usize), RowCall>,
+    /// The account actions that were pressed (the buttons of the form), by the id of the manifest action (EXT-104, #1101).
+    account_calls: BTreeMap<String, Call>,
 }
 
 impl Form {
     pub fn new_account(addon: &str, schema: &AccountSchema) -> Form {
-        Form { addon: addon.to_string(), editing: false, account: Account::new(schema), secrets: BTreeMap::new(), problem: None, original_url: String::new(), saving: None, calls: BTreeMap::new() }
+        Form { addon: addon.to_string(), editing: false, account: Account::new(schema), secrets: BTreeMap::new(), problem: None, original_url: String::new(), saving: None, calls: BTreeMap::new(), account_calls: BTreeMap::new() }
     }
 
     pub fn edit(addon: &str, account: &Account) -> Form {
-        Form { addon: addon.to_string(), editing: true, original_url: account.base(), account: account.clone(), secrets: BTreeMap::new(), problem: None, saving: None, calls: BTreeMap::new() }
+        Form { addon: addon.to_string(), editing: true, original_url: account.base(), account: account.clone(), secrets: BTreeMap::new(), problem: None, saving: None, calls: BTreeMap::new(), account_calls: BTreeMap::new() }
     }
 
     /// What a row action of `list` asks for row `row` with the form as it is now: the parameters and everything else in the account's values,
@@ -112,6 +140,25 @@ impl Form {
     /// A row action that could not be sent.
     pub fn fail_call(&mut self, list: &str, row: usize, asked: Value, why: String) {
         self.calls.insert((list.to_string(), row), RowCall { asked, call: Call::Said(Err(why)) });
+    }
+
+    /// An account action was sent: its answer comes to [`Form::poll_calls`].
+    pub fn start_action(&mut self, action: &str, pending: Pending) {
+        self.account_calls.insert(action.to_string(), Call::Running(pending));
+    }
+
+    /// An account action that could not be sent.
+    pub fn fail_action(&mut self, action: &str, why: String) {
+        self.account_calls.insert(action.to_string(), Call::Said(Err(why)));
+    }
+
+    /// What the button of account action `action` shows: nothing, a spinner, or the answer.
+    pub fn action_state(&self, action: &str) -> RowState {
+        match self.account_calls.get(action) {
+            Some(Call::Running(_)) => RowState::Running,
+            Some(Call::Said(r)) => RowState::Said(r.clone()),
+            None => RowState::Idle,
+        }
     }
 
     /// What row `row` of `list` shows: nothing, a spinner, or the answer, when it was asked about the row as it is (`asked`, from [`Form::asked`]).
@@ -133,6 +180,14 @@ impl Form {
                 match p.wait(Duration::ZERO) {
                     None => waiting = true,
                     Some(answer) => c.call = Call::Said(answer.map(|v| said(&v)).map_err(|e| e.message)),
+                }
+            }
+        }
+        for c in self.account_calls.values_mut() {
+            if let Call::Running(p) = &*c {
+                match p.wait(Duration::ZERO) {
+                    None => waiting = true,
+                    Some(answer) => *c = Call::Said(answer.map(|v| add_example(&mut self.account.values, &v).unwrap_or_else(|| said(&v))).map_err(|e| e.message)),
                 }
             }
         }

@@ -215,7 +215,7 @@ impl<'a> Run<'a> {
         let snapshot = self.snapshot;
         let note = &snapshot.notes[idx];
         // (the TeX of a formula SVG is its text, NAV-075)
-        for line in note.note.iter().flat_map(|n| n.text.lines()).chain(note.formula.iter().flat_map(|f| f.tex.lines())) {
+        for line in note.note.iter().flat_map(|n| crate::own::output::search_lines(&n.text)).chain(note.formula.iter().flat_map(|f| f.tex.lines())) {
             if self.find_needle(line, needle)?.is_some() {
                 return Ok(true);
             }
@@ -228,7 +228,7 @@ impl<'a> Run<'a> {
     fn within(&mut self, idx: usize, part: Part, words: &[String]) -> Result<bool, Stop> {
         let snapshot = self.snapshot;
         let Some(index) = snapshot.notes[idx].note.as_deref() else { return Ok(false) };
-        let lines: Vec<&str> = index.text.lines().collect();
+        let lines: Vec<&str> = crate::own::output::search_lines(&index.text).collect();
         let groups: Vec<Range<usize>> = match part {
             Part::Line => (0..lines.len()).map(|i| i..i + 1).collect(),
             Part::Block | Part::Section => {
@@ -304,7 +304,7 @@ impl<'a> Run<'a> {
             }
             TermKind::Within { part, words } => return self.within(idx, *part, words),
             TermKind::Task { state, pat } => {
-                for line in index.iter().flat_map(|n| n.text.lines()) {
+                for line in index.iter().flat_map(|n| crate::own::output::search_lines(&n.text)) {
                     if self.find_needle(line, Needle::Task(*state, pat))?.is_some() {
                         return Ok(true);
                     }
@@ -741,7 +741,7 @@ mod tests {
                 prop_assert!(found.len() <= snap.notes.len());
                 prop_assert!(run.budget.chars <= 3_000_000);
             }
-            prop_assert!(started.elapsed() < Duration::from_secs(5), "{text:?} took {:?}", started.elapsed());
+            prop_assert!(started.elapsed() < Duration::from_secs(60), "{text:?} took {:?} (a guard against a hang, DEV-130)", started.elapsed());
             Ok(())
         });
         if let Err(e) = result {

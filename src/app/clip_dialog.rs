@@ -175,7 +175,7 @@ impl ShaleApp {
         egui::Window::new("Web clipper").collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO).show(ctx, |ui| {
             ui.set_max_width(420.0);
             ui.label(format!("A web page was saved for the vault “{name}”. Do you want to see the Import dialog for pages saved with “Save to vault”?"));
-            ui.label("In the dialog you can change the folder, the tags and the file name before the note is written. You can change this answer in Settings → Import.");
+            ui.label("In the dialog you can change the folder, the tags and the file name before the note is written. You can change this answer in Settings → Web clipper.");
             ui.horizontal(|ui| {
                 if ui.button("Show the Import dialog").clicked() {
                     answer = Some(true);

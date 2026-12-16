@@ -551,6 +551,31 @@ fn thinning_never_runs_beside_a_snapshot_or_a_read_and_a_snapshot_waits_for_it()
     assert_eq!(t.versions("Note.md").len(), 3, "the start, two and three");
 }
 
+// spec: SYNC-070, PERF-027
+#[test]
+fn sync_070_a_thinning_that_found_the_tree_in_use_is_not_tried_again_before_the_tree_is_free() {
+    let mut t = setup("thin-busy", false);
+    t.start();
+    let base = THIN_BASE as u64;
+    let held = t.app.sync.tree.try_hold().expect("the tree is free");
+    t.at(base);
+    t.app.history_tick(&t.ctx);
+    assert!(t.app.history.thin.is_some(), "the first try waits for the tree for a moment");
+    t.settle();
+    assert_eq!(stamp(&t), None, "it found the tree in use");
+    // the time of the next try is long past, and the tree is still held
+    for later in [THIN_RETRY + 1, 600] {
+        t.at(base + later);
+        t.app.history_tick(&t.ctx);
+        assert!(t.app.history.thin.is_none(), "no job that only waits, {later} s later");
+    }
+    drop(held);
+    t.app.history_tick(&t.ctx);
+    assert!(t.app.history.thin.is_some(), "tried with the first frame after the release");
+    t.settle();
+    assert_eq!(stamp(&t), Some((base + 600).to_string()));
+}
+
 // spec: SYNC-069, SYNC-070
 #[test]
 fn a_vault_with_its_own_git_is_never_thinned_by_the_window() {
@@ -645,7 +670,8 @@ fn addon_012_a_re_import_keeps_the_text_it_replaces_in_the_history() {
     run(&mut t);
     // the note is the import's again, and the text it had is in the history
     let now = crate::fsutil::read_to_string(t.vault.join(&rel)).unwrap();
-    assert!(!now.contains("my own words"), "{now}");
+    // (the same mail again: the source says nothing new, so the person's words stay in place and in no block, OWN-009; they are in the history all the same)
+    assert!(now.contains("my own words") && !now.contains(crate::own::blocks::OPEN), "{now}");
     let mut kept = false;
     for v in t.versions(&name) {
         t.app.history_view_version(&v);
@@ -786,4 +812,554 @@ fn dev_055_the_history_read_is_a_busy_job_until_its_answer_is_taken() {
     hl.settle(&mut t.app);
     assert!(t.app.history.query.is_none());
     assert!(t.app.busy_jobs().is_empty(), "{:?}", t.app.busy_jobs());
+}
+
+// spec: SYNC-040, SYNC-038, SYNC-039, DATA-008, EDIT-315
+#[test]
+fn a_windows_1252_note_deleted_comes_back_byte_identical_and_an_old_version_of_it_is_shown_and_restored_in_windows_1252() {
+    use crate::encoding::Charset::Windows1252;
+    let _clock = crate::time::pin_now(1_795_000_000);
+    let mut t = setup("history-1252", false);
+    let original = Windows1252.encode_single("# Café\n\nIl était “là”, 5 € – déjà.\n").unwrap();
+    std::fs::write(t.vault.join("Old.md"), &original).unwrap();
+    t.app.vault.as_mut().unwrap().rescan();
+    t.start();
+    t.app.open(Path::new("Old.md"), false);
+    assert_eq!(t.app.notes[Path::new("Old.md")].text, "# Café\n\nIl était “là”, 5 € – déjà.\n");
+    // an edit: a second version, saved in Windows-1252
+    t.at(2_000);
+    t.type_into("Old.md", "# Café\n\nNeu, Äpfel – ok.\n");
+    t.settle();
+    let versions = t.versions("Old.md");
+    let first = versions.last().unwrap().clone();
+    // the oldest version is shown as text, in the panel's own view
+    t.app.history_view_version(&first);
+    t.settle();
+    let (_, shown) = t.app.history.changes.alone.clone().unwrap();
+    assert_eq!(shown, "# Café\n\nIl était “là”, 5 € – déjà.\n", "the old version is read as Windows-1252");
+    // restoring it writes it in Windows-1252 again (the chokepoint), not as UTF-8
+    t.app.history_restore_version(Path::new("Old.md"), &first);
+    t.settle();
+    let disk = std::fs::read(t.vault.join("Old.md")).unwrap();
+    assert!(std::str::from_utf8(&disk).is_err(), "still Windows-1252");
+    assert_eq!(crate::note_props::unstamped(&Windows1252.decode_single(&disk)), "# Café\n\nIl était “là”, 5 € – déjà.\n");
+    // deleted and restored: the blob's own bytes
+    std::fs::write(t.vault.join("Gone.md"), &original).unwrap();
+    t.app.vault.as_mut().unwrap().rescan();
+    t.at(3_000);
+    t.app.history.note_saved(Path::new("Gone.md"));
+    t.settle();
+    t.app.trash(Path::new("Gone.md"));
+    t.settle();
+    assert!(!t.vault.join("Gone.md").exists());
+    t.app.open_history_deleted();
+    t.settle();
+    let gone = t.app.history.deleted.list.iter().find(|d| d.path == Path::new("Gone.md")).cloned().expect("listed as deleted");
+    t.app.history_restore_deleted(&gone);
+    t.settle();
+    assert_eq!(std::fs::read(t.vault.join("Gone.md")).unwrap(), original, "byte-identical");
+}
+
+// spec: SYNC-039, DATA-008, EDIT-315
+#[test]
+fn a_version_that_cannot_be_decoded_is_not_shown_or_restored() {
+    let mut t = setup("history-damaged", false);
+    let damaged = ["# Größe Über ".as_bytes(), &[0xff][..], " Äpfel\n".as_bytes()].concat();
+    t.app.history_use_text_for_test(Use::View("v".into()), damaged.clone(), Path::new("Old.md"));
+    assert!(t.app.history.changes.alone.is_none() && t.toasted("cannot be read"), "{:?}", t.app.toasts);
+    t.app.toasts.clear();
+    t.app.history_use_text_for_test(Use::View("v".into()), b"a\0\xe9b".to_vec(), Path::new("Old.md"));
+    assert!(t.app.history.changes.alone.is_none() && t.toasted("cannot be read"));
+}
+
+/// Open the text file `rel` in a tab and give the tab its buffer, as the first frame of the tab does.
+fn open_text(t: &mut T, rel: &str) {
+    t.app.open(Path::new(rel), false);
+    let abs = t.vault.join(rel);
+    t.app.text_tabs.entry(PathBuf::from(rel)).or_default().take_disk(&abs);
+}
+
+/// Type `text` into the buffer of the text file `rel` and save it, as the autosave does.
+fn type_text_file(t: &mut T, rel: &str, text: &str) {
+    let doc = t.app.text_tabs.get_mut(Path::new(rel)).and_then(|tab| tab.doc.as_mut()).expect("the file is edited");
+    doc.text = text.into();
+    doc.dirty = true;
+    t.app.save_text(Path::new(rel));
+}
+
+// spec: SYNC-033, SYNC-034, EDIT-315
+#[test]
+fn a_text_file_is_kept_in_the_history_from_its_first_save_and_looking_at_it_adds_nothing() {
+    let mut t = setup("text-kept", false);
+    write(&t.vault, "Plain.txt", "one\n");
+    t.app.vault.as_mut().unwrap().rescan();
+    t.start();
+    assert_eq!(t.reasons(), [Some(Reason::Initial)], "a text file is not part of the first snapshot of the vault");
+    // opened and looked at: nothing is added to the history
+    open_text(&mut t, "Plain.txt");
+    t.settle();
+    assert_eq!(t.reasons(), [Some(Reason::Initial)]);
+    // typed and saved: the file as it was comes first, then the text as typed (no front matter and no stamp)
+    t.at(1_030);
+    type_text_file(&mut t, "Plain.txt", "two\n");
+    t.settle();
+    assert_eq!(t.reasons(), [Some(Reason::Save), Some(Reason::Save), Some(Reason::Initial)]);
+    assert_eq!(t.repo().run_for_test(&["show", "HEAD~1:Plain.txt"]), "one\n", "the original, taken before the save wrote over it");
+    assert_eq!(t.repo().run_for_test(&["show", "HEAD:Plain.txt"]), "two\n");
+    // saves within the window while it is edited make none, and the last tab closing makes one
+    t.at(1_040);
+    type_text_file(&mut t, "Plain.txt", "three\n");
+    t.app.text_tabs.get_mut(Path::new("Plain.txt")).unwrap().doc.as_mut().unwrap().dirty = true;
+    t.settle();
+    let before = t.messages().len();
+    t.app.text_tabs.get_mut(Path::new("Plain.txt")).unwrap().doc.as_mut().unwrap().dirty = false;
+    t.app.close_tab(0);
+    t.settle();
+    assert_eq!((t.messages().len(), t.reasons()[0]), (before + 1, Some(Reason::Close)));
+    assert_eq!(t.repo().run_for_test(&["show", "HEAD:Plain.txt"]), "three\n");
+}
+
+// spec: SYNC-038, SYNC-039, EDIT-315
+#[test]
+fn an_old_version_of_a_text_file_is_shown_and_restored_byte_for_byte_with_its_line_ends_and_encoding() {
+    let mut t = setup("text-restore", false);
+    let original = b"caf\xe9\r\nna\xefve\r\n".to_vec();
+    std::fs::write(t.vault.join("Plain.txt"), &original).unwrap();
+    t.app.vault.as_mut().unwrap().rescan();
+    t.start();
+    open_text(&mut t, "Plain.txt");
+    t.settle();
+    t.at(1_030);
+    type_text_file(&mut t, "Plain.txt", "caf\u{e9}\nna\u{ef}ve, and more\n");
+    t.settle();
+    assert_eq!(std::fs::read(t.vault.join("Plain.txt")).unwrap(), b"caf\xe9\r\nna\xefve, and more\r\n", "saved in its own encoding and line ends");
+    let versions = t.versions("Plain.txt");
+    assert_eq!(versions.len(), 2, "{versions:?}");
+    let first = versions.last().unwrap().clone();
+    // shown: decoded in the file's encoding, the line ends taken off as the tab shows it
+    t.app.history_view_version(&first);
+    t.settle();
+    assert_eq!(t.app.history.changes.alone.clone().unwrap().1, "caf\u{e9}\nna\u{ef}ve\n");
+    // restored: the very bytes
+    t.app.history_restore_version(Path::new("Plain.txt"), &first);
+    t.settle();
+    assert_eq!(std::fs::read(t.vault.join("Plain.txt")).unwrap(), original);
+    let doc = t.app.text_tabs[Path::new("Plain.txt")].doc.as_ref().unwrap();
+    assert_eq!((doc.text.as_str(), doc.dirty), ("caf\u{e9}\nna\u{ef}ve\n", false), "the open tab shows it");
+    assert_eq!(t.reasons()[0], Some(Reason::Restore));
+}
+
+// spec: SYNC-034, EDIT-204, EDIT-315
+#[test]
+fn a_text_file_over_the_size_limit_gets_no_version() {
+    let mut t = setup("text-big", false);
+    let big = "x".repeat(crate::limits::MAX_TEXT_FILE_BYTES + 10) + "\n";
+    write(&t.vault, "Big.txt", &big);
+    write(&t.vault, "Small.txt", "one\n");
+    t.app.vault.as_mut().unwrap().rescan();
+    t.start();
+    // read-only: opened, never edited, never in the history
+    open_text(&mut t, "Big.txt");
+    t.settle();
+    assert!(t.app.text_tabs[Path::new("Big.txt")].doc.is_none());
+    assert!(!t.repo().run_for_test(&["log", "--name-only", "--format="]).contains("Big.txt"));
+    // a file that grows over the limit while it is edited: the save is written and no version is made of it
+    open_text(&mut t, "Small.txt");
+    t.settle();
+    t.at(1_030);
+    type_text_file(&mut t, "Small.txt", &big);
+    t.settle();
+    assert_eq!(t.repo().run_for_test(&["show", "HEAD:Small.txt"]), "one\n", "the big text was not kept");
+    assert!(!t.app.history.sched.has_pending());
+}
+
+/// Type `text` into the buffer of the text file `rel` as the person does, with the edit rested long enough for the autosave; nothing is saved.
+fn edit_text_file(t: &mut T, rel: &str, text: &str) {
+    let doc = t.app.text_tabs.get_mut(Path::new(rel)).and_then(|tab| tab.doc.as_mut()).expect("the file is edited");
+    doc.text = text.into();
+    doc.dirty = true;
+    doc.last_edit = Instant::now() - Duration::from_secs(5);
+}
+
+// spec: SYNC-013, SYNC-034, EDIT-315
+#[test]
+fn the_first_version_of_a_text_file_is_kept_with_the_tree_lock_held_whichever_way_it_is_first_saved() {
+    let mut t = setup("text-lock-held", false);
+    for name in ["A.txt", "B.txt", "C.txt"] {
+        write(&t.vault, name, "one\n");
+    }
+    t.app.vault.as_mut().unwrap().rescan();
+    t.start();
+    for name in ["A.txt", "B.txt", "C.txt"] {
+        open_text(&mut t, name);
+    }
+    // the three ways to a first save, through their real entry points, one file for each (the others are not edited yet): the autosave,
+    // save all and Save as UTF-8 of the status line
+    edit_text_file(&mut t, "A.txt", "two\n");
+    t.app.autosave();
+    edit_text_file(&mut t, "B.txt", "two\n");
+    t.app.flush_all();
+    edit_text_file(&mut t, "C.txt", "two\n");
+    let abs = t.vault.join("C.txt");
+    t.app.text_act(Path::new("C.txt"), &abs, crate::text_view::ui::Act::SaveUtf8);
+    let mut kept = t.app.history.kept_under_lock.clone();
+    kept.sort();
+    // one record for each file, and each was made with the lock held: without the lock in Save as UTF-8 the third would say false
+    assert_eq!(kept, [(PathBuf::from("A.txt"), true), (PathBuf::from("B.txt"), true), (PathBuf::from("C.txt"), true)]);
+    t.settle();
+    for name in ["A.txt", "B.txt", "C.txt"] {
+        assert_eq!(std::fs::read_to_string(t.vault.join(name)).unwrap(), "two\n", "{name} was saved");
+    }
+}
+
+// spec: SYNC-013, SYNC-034, EDIT-315
+#[test]
+fn a_text_file_is_not_saved_while_a_sync_holds_the_tree_and_is_when_it_lets_go() {
+    let mut t = setup("text-lock-busy", false);
+    write(&t.vault, "D.txt", "one\n");
+    t.app.vault.as_mut().unwrap().rescan();
+    t.start();
+    open_text(&mut t, "D.txt");
+    edit_text_file(&mut t, "D.txt", "two\n");
+    let before = t.messages().len();
+    // the sync has the files: the autosave skips, and Save as UTF-8 leaves the buffer dirty for the autosave (never flush_all here: it waits for 30 s)
+    let guard = t.app.sync.tree.clone().try_hold().expect("the lock is free");
+    t.app.autosave();
+    let abs = t.vault.join("D.txt");
+    t.app.text_act(Path::new("D.txt"), &abs, crate::text_view::ui::Act::SaveUtf8);
+    t.settle();
+    assert_eq!(std::fs::read(t.vault.join("D.txt")).unwrap(), b"one\n", "nothing was written inside the sync");
+    assert_eq!(t.messages().len(), before, "and no version was made");
+    assert!(t.app.history.kept_under_lock.is_empty(), "the original was not kept either");
+    assert!(t.app.text_tabs[Path::new("D.txt")].doc.as_ref().unwrap().dirty, "the buffer is still dirty");
+    // the sync is done: the autosave saves, and the history holds the original and then the text
+    drop(guard);
+    // (Save as UTF-8 made the edit fresh: the autosave takes it once it has rested, which the test clock shows by an older edit)
+    t.app.text_tabs.get_mut(Path::new("D.txt")).unwrap().doc.as_mut().unwrap().last_edit = Instant::now() - Duration::from_secs(5);
+    t.app.autosave();
+    t.settle();
+    assert_eq!(std::fs::read(t.vault.join("D.txt")).unwrap(), b"two\n");
+    assert_eq!(t.repo().run_for_test(&["show", "HEAD~1:D.txt"]), "one\n");
+    assert_eq!(t.repo().run_for_test(&["show", "HEAD:D.txt"]), "two\n");
+    assert_eq!(t.app.history.kept_under_lock, [(PathBuf::from("D.txt"), true)]);
+}
+
+// spec: SYNC-038, DATA-009, EDIT-315
+#[test]
+fn a_text_file_is_not_restored_over_unsaved_typing_and_not_when_its_current_state_cannot_be_kept() {
+    let mut t = setup("text-restore-dirty", false);
+    write(&t.vault, "Plain.txt", "one\n");
+    t.app.vault.as_mut().unwrap().rescan();
+    t.start();
+    open_text(&mut t, "Plain.txt");
+    type_text_file(&mut t, "Plain.txt", "two\n");
+    t.settle();
+    let first = t.versions("Plain.txt").last().unwrap().clone();
+    // the restore is asked, then the person types before its job comes: the buffer is newer than the file and stays
+    t.app.history_restore_version(Path::new("Plain.txt"), &first);
+    edit_text_file(&mut t, "Plain.txt", "typed since\n");
+    t.settle();
+    assert_eq!(std::fs::read_to_string(t.vault.join("Plain.txt")).unwrap(), "two\n", "the file was not replaced");
+    let doc = t.app.text_tabs[Path::new("Plain.txt")].doc.as_ref().unwrap();
+    assert_eq!((doc.text.as_str(), doc.dirty), ("typed since\n", true), "and the buffer kept its text");
+    assert!(t.toasted("has changes that are not saved, so it is not restored"), "{:?}", t.app.toasts);
+
+    // a vault with a git of its own, whose index is locked: what is on disk cannot be kept in the history, so nothing is replaced
+    let mut t = setup("text-restore-busy", true);
+    write(&t.vault, "Plain.txt", "one\n");
+    t.app.vault.as_mut().unwrap().rescan();
+    t.start();
+    std::fs::write(t.vault.join(".git/index.lock"), "").unwrap();
+    t.app.history_apply_restore_text(Path::new("Plain.txt"), "0000000", b"old\n");
+    assert_eq!(std::fs::read_to_string(t.vault.join("Plain.txt")).unwrap(), "one\n");
+    assert!(t.toasted("could not be kept in the history as it is now"), "{:?}", t.app.toasts);
+}
+
+// spec: SYNC-034, EDIT-315
+#[test]
+fn the_first_version_goes_to_the_trash_when_the_history_is_busy_and_that_happens_once() {
+    let mut t = setup("text-busy", true);
+    write(&t.vault, "Plain.txt", "one\n");
+    t.app.vault.as_mut().unwrap().rescan();
+    t.start();
+    open_text(&mut t, "Plain.txt");
+    // the history cannot take a snapshot now (git's index is locked)
+    std::fs::write(t.vault.join(".git/index.lock"), "").unwrap();
+    edit_text_file(&mut t, "Plain.txt", "two\n");
+    t.app.autosave();
+    assert_eq!(std::fs::read_to_string(t.vault.join("Plain.txt")).unwrap(), "two\n", "the typed text is saved all the same");
+    let in_trash = |t: &T| -> Vec<Vec<u8>> {
+        let days: Vec<_> = std::fs::read_dir(t.vault.join(".trash")).map(|d| d.map(|e| e.unwrap().path()).collect()).unwrap_or_default();
+        days.iter().flat_map(|day| std::fs::read_dir(day).unwrap().map(|e| std::fs::read(e.unwrap().path()).unwrap())).collect()
+    };
+    assert_eq!(in_trash(&t), [b"one\n".to_vec()], "the file as it was is in the trash");
+    assert!(t.toasted("The history could not keep “Plain.txt” as it was"), "{:?}", t.app.toasts);
+    // the next saves do not put the file there again
+    edit_text_file(&mut t, "Plain.txt", "three\n");
+    t.app.autosave();
+    assert_eq!(in_trash(&t).len(), 1, "once, not at every autosave");
+}
+
+// spec: SYNC-013, SYNC-034, EDIT-315
+#[test]
+fn the_flushes_of_keeping_a_conflict_copy_and_of_restoring_a_template_hold_the_tree_lock() {
+    let mut t = setup("text-lock-flush", false);
+    write(&t.vault, "One.txt", "one\n");
+    write(&t.vault, "Two.txt", "two\n");
+    let copy = crate::vault::write_conflict_copy(&t.vault, Path::new("Note.md"), b"copy\n").unwrap();
+    t.app.vault.as_mut().unwrap().rescan();
+    t.start();
+    assert!(t.app.vault.as_ref().unwrap().conflict_of(&copy).is_some_and(|c| c.original.is_some()), "the copy is a conflict copy of the note");
+    open_text(&mut t, "One.txt");
+    open_text(&mut t, "Two.txt");
+    edit_text_file(&mut t, "One.txt", "typed\n");
+    t.app.conflict_keep_this(&copy);
+    let id = crate::templates::shipped().iter().flat_map(|s| s.offered()).map(|o| o.key).next().expect("a shipped template");
+    edit_text_file(&mut t, "Two.txt", "typed\n");
+    t.app.restore_template(&id);
+    let mut kept = t.app.history.kept_under_lock.clone();
+    kept.sort();
+    // each file's first save was made by the flush of one of them, and each flush held the lock (without it a record says false)
+    assert_eq!(kept, [(PathBuf::from("One.txt"), true), (PathBuf::from("Two.txt"), true)]);
+}
+
+// spec: SYNC-033, SYNC-034, DATA-008, EDIT-315
+#[test]
+fn a_note_converted_to_utf8_is_kept_in_the_history_like_any_save() {
+    use crate::encoding::Charset::Windows1252;
+    let mut t = setup("note-convert-history", false);
+    std::fs::write(t.vault.join("Old.md"), Windows1252.encode_single("# Café\n").unwrap()).unwrap();
+    t.app.vault.as_mut().unwrap().rescan();
+    t.start();
+    t.app.open(Path::new("Old.md"), false);
+    t.app.convert_note_to_utf8(Path::new("Old.md"));
+    t.settle();
+    assert_eq!(t.reasons()[0], Some(Reason::Save), "{:?}", t.reasons());
+    assert_eq!(t.repo().run_for_test(&["show", "HEAD:Old.md"]), "# Café\n", "the converted note is the newest version");
+}
+
+// spec: SYNC-124, SYNC-128
+#[test]
+fn a_snapshot_that_waits_for_something_the_person_must_settle_says_why_once_and_a_passing_wait_says_nothing() {
+    let merge = "git is in the middle of a merge; finish or abort it in the vault first (sync paused)";
+    let lock = "git's lock file /v/.git/index.lock is left over from a git program that ended; if no git program runs, delete it (sync paused)";
+    let notice = waiting_notice(merge, None).expect("a merge in the way is said");
+    assert!(notice.contains("The file history waits") && notice.contains("middle of a merge"), "{notice}");
+    assert_eq!(waiting_notice(merge, Some(merge)), None, "the same reason once");
+    assert!(waiting_notice(lock, Some(merge)).is_some(), "another reason is said");
+    assert_eq!(waiting_notice("the vault's files are in use", None), None, "a wait that passes is no message");
+}
+
+/// The files in the trash of the vault `t`, as bytes.
+fn trash_contents(t: &T) -> Vec<Vec<u8>> {
+    let days: Vec<_> = std::fs::read_dir(t.vault.join(".trash")).map(|d| d.map(|e| e.unwrap().path()).collect()).unwrap_or_default();
+    days.iter().flat_map(|day| std::fs::read_dir(day).unwrap().map(|e| std::fs::read(e.unwrap().path()).unwrap())).collect()
+}
+
+/// The conflict copies in the folder `dir`, by name.
+fn conflict_copies(dir: &Path) -> Vec<String> {
+    let mut v: Vec<String> = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).filter(|n| n.contains("conflict")).collect();
+    v.sort();
+    v
+}
+
+// spec: IMP-071, IMP-072, DATA-009, DATA-003
+#[test]
+fn an_import_that_rewrites_a_neighbour_keeps_the_unsaved_buffer_of_it_and_the_next_save_is_a_conflict_copy() {
+    use crate::encoding::Charset::Windows1252;
+    use crate::thread_tests::{eml, D17};
+    let mut t = setup("import-neighbour-open", false);
+    let head = |id: &str, date: &str| format!("---\ntype: email\ndate: {date}\nmessage-id: \"<{id}@h>\"\nthread-id: \"<a@h>\"\n---\n\n");
+    let a_text = format!("{}# café a\n", head("a", "2026-11-16 12:00"));
+    let a_rel = Path::new("Mail/2026-11-16 A.md");
+    std::fs::create_dir_all(t.vault.join("Mail")).unwrap();
+    std::fs::write(t.vault.join(a_rel), Windows1252.encode_single(&a_text).unwrap()).unwrap();
+    write(&t.vault, "Mail/2026-11-18 C.md", &format!("{}# c\n", head("c", "2026-11-18 12:00")));
+    t.app.vault.as_mut().unwrap().rescan();
+    t.start();
+    // the neighbour is open with typing that cannot be saved (Ł is not in Windows-1252)
+    t.app.open(a_rel, false);
+    let typed = a_text.replace("café a", "café a Ł");
+    let doc = t.app.notes.get_mut(a_rel).unwrap();
+    doc.text = typed.clone().into();
+    doc.dirty = true;
+    doc.last_edit = Instant::now() - Duration::from_secs(5);
+    t.app.open_import(vec![crate::import::eml_item(eml("b@h", D17, "Middle", Some("a@h"), &["a@h"]), None)], vec![], None);
+    let Some(crate::app::Modal::Import(mut d)) = t.app.modal.take() else { panic!("no dialog") };
+    assert!(t.app.import_action(&mut d, crate::import::dialog::ImportAction::Import), "the import is done");
+    t.settle();
+    let on_disk = std::fs::read(t.vault.join(a_rel)).unwrap();
+    assert_ne!(on_disk, Windows1252.encode_single(&a_text).unwrap(), "the import wrote the line of the neighbour into its file");
+    let doc = &t.app.notes[a_rel];
+    assert_eq!((doc.text.to_string(), doc.dirty), (typed, true), "the unsaved buffer was not replaced by the file");
+    // the person takes the Ł out: the next save is a conflict copy with the edits, and the file stays
+    let fixed = a_text.replace("café a", "café a, typed");
+    let doc = t.app.notes.get_mut(a_rel).unwrap();
+    doc.text = fixed.clone().into();
+    doc.dirty = true;
+    t.app.save_note(a_rel);
+    let copies = conflict_copies(&t.vault.join("Mail"));
+    assert_eq!(copies.len(), 1, "{copies:?}");
+    assert_eq!(std::fs::read(t.vault.join("Mail").join(&copies[0])).unwrap(), Windows1252.encode_single(&fixed).unwrap(), "the edits are in the copy");
+    assert_eq!(std::fs::read(t.vault.join(a_rel)).unwrap(), on_disk, "the file stays as the import wrote it");
+}
+
+// spec: SYNC-038, DATA-009
+#[test]
+fn a_note_and_a_drawing_are_not_restored_over_unsaved_typing() {
+    let mut t = setup("restore-dirty-note", false);
+    let scene = crate::drawing::Scene::parse(crate::drawing::SAMPLE_SCENE).unwrap().to_json();
+    write(&t.vault, "D.excalidraw", &scene);
+    t.app.vault.as_mut().unwrap().rescan();
+    t.start();
+    t.app.open(Path::new("Note.md"), false);
+    t.type_into("Note.md", "two\n");
+    t.settle();
+    let first = t.versions("Note.md").last().unwrap().clone();
+    // the restore is asked, then the person types before its job comes: the buffer is newer than the file and stays
+    t.app.history_restore_version(Path::new("Note.md"), &first);
+    let doc = t.app.notes.get_mut(Path::new("Note.md")).unwrap();
+    let typed = format!("{}typed since\n", doc.text);
+    doc.text = typed.clone().into();
+    doc.dirty = true;
+    t.settle();
+    assert!(crate::fsutil::read_to_string(t.vault.join("Note.md")).unwrap().contains("two"), "the file was not replaced");
+    assert_eq!((t.app.notes[Path::new("Note.md")].text.to_string(), t.app.notes[Path::new("Note.md")].dirty), (typed.clone(), true), "and the buffer kept its text");
+    assert!(t.toasted("has changes that are not saved, so it is not restored"), "{:?}", t.app.toasts);
+    // what comes next: the typing is saved as a note is saved
+    t.app.save_note(Path::new("Note.md"));
+    assert!(crate::fsutil::read_to_string(t.vault.join("Note.md")).unwrap().contains("typed since"));
+
+    // a drawing whose buffer has unsaved edits
+    t.app.open(Path::new("D.excalidraw"), false);
+    let doc = t.app.drawings.get_mut(Path::new("D.excalidraw")).unwrap();
+    doc.scene.elements.truncate(1);
+    doc.dirty = true;
+    t.app.toasts.clear();
+    t.app.history_apply_restore(Path::new("D.excalidraw"), "0000000", crate::drawing::Scene::parse(crate::drawing::SAMPLE_SCENE).unwrap().to_json());
+    assert_eq!(std::fs::read_to_string(t.vault.join("D.excalidraw")).unwrap(), scene, "the file was not replaced");
+    let doc = &t.app.drawings[Path::new("D.excalidraw")];
+    assert_eq!((doc.scene.elements.len(), doc.dirty), (1, true), "and the drawing kept its edit");
+    assert!(t.toasted("has changes that are not saved, so it is not restored"), "{:?}", t.app.toasts);
+}
+
+// spec: SYNC-038, DATA-009
+#[test]
+fn restoring_a_note_that_is_not_open_keeps_what_another_program_wrote_after_the_last_snapshot() {
+    let mut t = setup("restore-closed-other", false);
+    t.start();
+    t.app.close_tab(0);
+    t.app.notes.remove(Path::new("Note.md"));
+    // another program wrote the file after the snapshot of the history: the restore keeps it in the history before it writes over it
+    write(&t.vault, "Note.md", "written by another program\n");
+    t.app.history_apply_restore(Path::new("Note.md"), "0000000", "restored\n".into());
+    t.settle();
+    assert_eq!(crate::note_props::unstamped(&crate::fsutil::read_to_string(t.vault.join("Note.md")).unwrap()), "restored\n");
+    let kept = t.repo().run_for_test(&["log", "--format=%H"]).lines().any(|c| t.repo().run_for_test(&["show", &format!("{c}:Note.md")]) == "written by another program\n");
+    assert!(kept, "the file as the other program wrote it is a version of the history");
+}
+
+// spec: SYNC-034, EDIT-315
+#[test]
+fn the_first_version_of_a_text_file_that_the_history_leaves_out_goes_to_the_trash_and_that_happens_once() {
+    let mut t = setup("text-skipped", false);
+    // `desktop.ini` is a text file and a name that no snapshot takes (SYNC-034)
+    write(&t.vault, "desktop.ini", "one\n");
+    t.app.vault.as_mut().unwrap().rescan();
+    t.start();
+    open_text(&mut t, "desktop.ini");
+    edit_text_file(&mut t, "desktop.ini", "two\n");
+    t.app.autosave();
+    assert_eq!(std::fs::read_to_string(t.vault.join("desktop.ini")).unwrap(), "two\n", "the typed text is saved");
+    assert_eq!(trash_contents(&t), [b"one\n".to_vec()], "the file as it was is in the trash: no history holds it");
+    assert!(t.toasted("The history does not keep “desktop.ini” as it was"), "{:?}", t.app.toasts);
+    edit_text_file(&mut t, "desktop.ini", "three\n");
+    t.app.autosave();
+    assert_eq!(trash_contents(&t).len(), 1, "once, not at every autosave");
+}
+
+// spec: SYNC-038, SYNC-034, EDIT-315
+#[test]
+fn a_text_file_the_history_leaves_out_goes_to_the_trash_before_a_restore_writes_over_it() {
+    let mut t = setup("text-skipped-restore", false);
+    write(&t.vault, "desktop.ini", "one\n");
+    t.app.vault.as_mut().unwrap().rescan();
+    t.start();
+    t.app.history_apply_restore_text(Path::new("desktop.ini"), "0000000", b"old\n");
+    assert_eq!(std::fs::read_to_string(t.vault.join("desktop.ini")).unwrap(), "old\n", "the restore went on");
+    assert_eq!(trash_contents(&t), [b"one\n".to_vec()], "what it replaced is in the trash");
+}
+
+/// A note that is not open, with an old version in the history, and its text on disk now ("three").
+fn closed_note_with_a_version(t: &mut T) -> crate::git::history::Version {
+    t.start();
+    t.app.close_tab(0);
+    t.app.notes.remove(Path::new("Note.md"));
+    write(&t.vault, "Note.md", "two\n");
+    t.app.history.note_saved(Path::new("Note.md"));
+    t.settle();
+    let old = t.versions("Note.md").last().unwrap().clone();
+    write(&t.vault, "Note.md", "three\n");
+    old
+}
+
+/// A move of the source folders that has put `from` at `to` and let go of the lock, and that the window has not followed.
+fn move_ended(t: &mut T, from: &str, to: &str) -> crate::app::addons_move::MoveGates {
+    let report = crate::addons::migrate::Report { moves: vec![(PathBuf::from(from), PathBuf::from(to))], ..Default::default() };
+    let gates = t.app.addons_move_test_job(report);
+    let vault = t.vault.clone();
+    gates.run_to_the_end(|| {
+        std::fs::create_dir_all(vault.join(to).parent().unwrap()).unwrap();
+        std::fs::rename(vault.join(from), vault.join(to)).unwrap();
+    });
+    gates
+}
+
+fn restores(t: &T) -> usize {
+    t.reasons().iter().filter(|r| **r == Some(Reason::Restore)).count()
+}
+
+// spec: SYNC-038, ADDON-023, DATA-003
+#[test]
+fn sync_038_a_restore_with_the_path_from_before_a_move_that_ended_makes_no_file_at_the_old_path() {
+    let _cfg = crate::config::testing::TestConfig::new("history-restore-move-ended");
+    let mut t = setup("restore-move-ended", false);
+    let old = closed_note_with_a_version(&mut t);
+    let _gates = move_ended(&mut t, "Note.md", "addons/Note.md");
+    // the restore is applied now: the moved note is at its new path, and the window has not followed the move
+    t.app.history_apply_restore(Path::new("Note.md"), &old.commit, "one\n".into());
+    assert!(!t.app.addons_move.running(), "the move was followed");
+    assert!(!t.vault.join("Note.md").exists(), "nothing was written at the old path");
+    assert_eq!(std::fs::read_to_string(t.vault.join("addons/Note.md")).unwrap(), "three\n", "the moved file keeps its bytes");
+    assert!(t.toasted("were just moved into the addons folder, so this was not done"), "{:?}", t.app.toasts);
+    t.settle();
+    assert_eq!(restores(&t), 0, "no version is recorded as restored");
+}
+
+// spec: SYNC-038, ADDON-023, DATA-003
+#[test]
+fn sync_038_a_note_and_a_text_file_are_not_restored_at_a_place_they_were_moved_from_when_the_move_was_followed_before_the_restore() {
+    for (kind, rel) in [("note", "Note.md"), ("text file", "Plain.txt")] {
+        let tag = format!("restore-moved-{}", kind.replace(' ', "-"));
+        let _cfg = crate::config::testing::TestConfig::new(&tag);
+        let mut t = setup(&tag, false);
+        write(&t.vault, "Plain.txt", "three\n");
+        t.app.vault.as_mut().unwrap().rescan();
+        let old = closed_note_with_a_version(&mut t);
+        let target = format!("addons/{rel}");
+        let _gates = move_ended(&mut t, rel, &target);
+        // a frame follows the move; then the restore, read in a job before it, is applied
+        t.app.addons_move_follow();
+        assert!(!t.app.addons_move.running(), "{kind}: followed");
+        if rel == "Note.md" {
+            t.app.history_apply_restore(Path::new(rel), &old.commit, "one\n".into());
+        } else {
+            t.app.history_apply_restore_text(Path::new(rel), &old.commit, b"one\n");
+        }
+        assert!(!t.vault.join(rel).exists(), "{kind}: nothing was written at the old path");
+        assert_eq!(std::fs::read_to_string(t.vault.join(&target)).unwrap(), "three\n", "{kind}: the moved file keeps its bytes");
+        assert!(t.toasted("is not at this place any more, so it is not restored to the version"), "{kind}: {:?}", t.app.toasts);
+        t.settle();
+        assert_eq!(restores(&t), 0, "{kind}: no version is recorded as restored");
+    }
 }

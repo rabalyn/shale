@@ -262,7 +262,7 @@ mod tests {
     #[test]
     fn ext_123_only_what_opens_something_passes_and_nothing_that_writes() {
         let opens = [
-            ReaderAction::OpenLink { target: "A".into(), heading: None, new_tab: false },
+            ReaderAction::OpenLink { target: "A".into(), heading: None, new_tab: false, at: None },
             ReaderAction::OpenFile("a.png".into()),
             ReaderAction::OpenInProgram("a.pdf".into()),
             ReaderAction::OpenUrl("https://example.org".into()),

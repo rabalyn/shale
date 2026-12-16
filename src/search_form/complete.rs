@@ -4,14 +4,13 @@
 //! is laid out below the row, not in a window of its own), so it is inside the popover of a lane and
 //! the window of the picker, and a click on it is a click in the form.
 
-use super::vocab::Vocab;
+use super::vocab::Feed;
 use crate::link_assist::{down_key, up_key};
-use crate::search_all::{Lease, Request, SearchWorker};
+use crate::search_all::SearchWorker;
 use crate::theme;
 use crate::vault::Vault;
 use eframe::egui::{self, Id, Key, Modifiers, Rect, RichText, Ui};
 use egui::text::{CCursor, CCursorRange};
-use std::sync::Arc;
 
 /// The most the list shows before it scrolls.
 const MAX_HEIGHT: f32 = 170.0;
@@ -64,13 +63,8 @@ pub(super) struct Spec<'a> {
 /// The state of the lists of one form: at most one field has its list.
 #[derive(Default)]
 pub struct Complete {
-    /// what the vault knew when it was last built, and for which state of the vault (it is shown
-    /// while a newer one is built)
-    vocab: Option<((u64, u64), Arc<Vocab>)>,
-    /// the request on the search worker (QUERY-030): for which state of the vault, and its number
-    asked: Option<((u64, u64), u64)>,
-    /// the queue of this form on the worker
-    queue: Option<Lease>,
+    /// what the vault knows, built on the search worker (QUERY-030)
+    feed: Feed,
     /// the field the list belongs to: the id of its text box, the row, which of its fields
     field: Option<(Id, usize, Slot)>,
     /// Esc or a pick closed it; typing in the field or coming back to it opens it
@@ -103,39 +97,22 @@ impl Complete {
     pub(super) fn begin(&mut self, vault: &Vault, worker: &mut SearchWorker) {
         self.was = std::mem::take(&mut self.shown);
         self.typed = false;
-        if self.vocab.is_some() || self.asked.is_some() {
+        if self.feed.started() {
             self.sync(vault, worker);
         }
     }
 
-    /// Ask the search worker for the vocabulary of the vault as it is now, when it is not there or
-    /// on its way, and take it in when it has come (QUERY-030). A request for an older state of the
-    /// vault is replaced at once by the new one, so its answer is never used.
+    /// Ask the search worker for the vocabulary of the vault as it is now, and take it in when it has come (QUERY-030).
     fn sync(&mut self, vault: &Vault, worker: &mut SearchWorker) {
-        let stamp = (vault.uid, vault.generation);
-        let queue = self.queue.get_or_insert_with(|| worker.lease()).slot;
-        if self.asked.is_some_and(|(at, _)| at != stamp) || (self.asked.is_none() && self.vocab.as_ref().map(|v| v.0) != Some(stamp)) {
-            let id = worker.submit(queue, Request::vocabulary(vault.search_snapshot()));
-            self.asked = Some((stamp, id));
+        if self.feed.sync(vault, worker) {
+            // (what was listed was made from the old vocabulary)
+            self.made_for = None;
         }
-        let Some((at, id)) = self.asked else { return };
-        if let Some(vocab) = worker.take(queue, id).and_then(|f| f.vocab) {
-            self.vocab = Some((at, vocab));
-        } else if worker.gave_up(queue, id) {
-            // (a build that ended without an answer is not asked again for the same state)
-            let old = self.vocab.take().map(|v| v.1);
-            self.vocab = Some((at, old.unwrap_or_default()));
-        } else {
-            return;
-        }
-        self.asked = None;
-        // (what was listed was made from the old vocabulary)
-        self.made_for = None;
     }
 
     /// Is the first vocabulary on its way, with nothing to list until it comes?
     fn loading(&self) -> bool {
-        self.vocab.is_none() && self.asked.is_some()
+        self.feed.loading()
     }
 
     /// The keys of the open list, before its field is drawn; true when one took an entry into `value`.
@@ -211,7 +188,7 @@ impl Complete {
         if self.made_for.as_ref() == Some(&made_for) {
             return;
         }
-        let all = self.vocab.as_ref().map_or(&[][..], |v| v.1.entries(spec.slot, spec.key));
+        let all = self.feed.vocab().map_or(&[][..], |v| v.entries(spec.slot, spec.key));
         self.items = narrow(typed, all);
         // (the one entry that is what is typed has nothing to add)
         if self.items.len() == 1 && self.items[0] == typed {
@@ -264,7 +241,7 @@ impl Complete {
     /// For which state of the vault the vocabulary was built (tests).
     #[cfg(test)]
     pub(super) fn vocab_stamp(&self) -> Option<(u64, u64)> {
-        self.vocab.as_ref().map(|v| v.0)
+        self.feed.stamp()
     }
 
     /// Does the list say "Loading…" (tests)?

@@ -9,7 +9,7 @@ fn no_env(_: &str) -> Option<String> {
 }
 
 fn fetch<'a>(url: &'a str, output_dir: Option<&'a Path>) -> Fetch<'a> {
-    Fetch { url, follows: false, output_dir, timeout: Duration::from_secs(30), max_bytes: None, read_also: &[] }
+    Fetch { url, output_dir, timeout: Duration::from_secs(30), max_bytes: None, read_also: &[] }
 }
 
 // spec: SEC-060
@@ -43,12 +43,10 @@ fn sec_060_curl_reads_the_system_and_no_home_and_writes_only_its_output_folder()
 
 // spec: SEC-060
 #[test]
-fn sec_060_curl_connects_to_the_port_of_its_address_and_of_a_proxy_and_of_https_after_a_redirect() {
+fn sec_060_curl_connects_to_the_port_of_its_address_and_of_a_proxy() {
     assert_eq!(curl_with(&fetch("http://127.0.0.1:3000/a", None), &no_env).ports, [3000]);
-    let follow = Fetch { follows: true, ..fetch("https://mirror.example.org:8443/a", None) };
-    assert_eq!(curl_with(&follow, &no_env).ports, [443, 8443], "a redirect leads to https");
-    let follow_http = Fetch { follows: true, ..fetch("http://127.0.0.1:3000/a", None) };
-    assert!(curl_with(&follow_http, &no_env).ports.is_empty(), "an http address is this computer's: a redirect may lead to any of its ports");
+    // every hop of a redirect is a run of its own (SEC-066): only the port of its address
+    assert_eq!(curl_with(&fetch("https://mirror.example.org:8443/a", None), &no_env).ports, [8443]);
     let proxied = |name: &str| {
         let name = name.to_string();
         move |n: &str| (n == name).then(|| "http://user:pw@proxy.example.org:3128".to_string())
@@ -171,18 +169,18 @@ mod kernel {
             return;
         }
         let dir = TestDir::new("curl-internet");
-        // the policy of a download (`download.rs`): follows redirects, writes in the folder of its output file; the proxy and
+        // the policy of a download (`download.rs`): writes in the folder of its output file; the proxy and
         // certificate variables of this machine apply as they do in Shale
-        let policy = curl(&Fetch { follows: true, ..fetch("https://example.com/", Some(dir.path())) });
+        let policy = curl(&Fetch { ..fetch("https://example.com/", Some(dir.path())) });
         assert_eq!(policy.unix_sockets, resolver_sockets(), "names may be resolved over a unix socket");
         let mut cmd = confined("curl", &policy);
-        cmd.args(["-q", "-sS", "-f", "-L", "--proto", "=https", "-o"]).arg(dir.join("got")).arg("https://example.com/");
+        cmd.args(["-q", "-sS", "-f", "--proto", "=https", "-o"]).arg(dir.join("got")).arg("https://example.com/");
         let (worked, why) = run(cmd);
         assert!(worked, "https://example.com/ is fetched: {why}");
         assert!(std::fs::read_to_string(dir.join("got")).unwrap().contains("Example Domain"));
         // the same policy without the opt-in may or may not resolve the name, by how the system resolves (informative only)
         let mut blocked = confined("curl", &Policy { unix_sockets: vec![], ..policy.clone() });
-        blocked.args(["-q", "-sS", "-f", "-L", "--proto", "=https", "-o"]).arg(dir.join("got2")).arg("https://example.com/");
+        blocked.args(["-q", "-sS", "-f", "--proto", "=https", "-o"]).arg(dir.join("got2")).arg("https://example.com/");
         eprintln!("without unix_sockets: {:?}", run(blocked));
     }
 
@@ -270,4 +268,179 @@ mod kernel {
             assert_eq!(proxy_for(&env(set), true, "nas.lan"), some("proxy", 3128), "{list}");
         }
     }
+}
+
+// spec: SEC-071
+#[test]
+fn sec_071_curl_needs_libcurl_7_84_for_a_socks_proxy_on_a_unix_socket() {
+    let line = |v: &str| format!("curl {v} (x86_64-pc-linux-gnu) libcurl/{v} OpenSSL/3.0.2 zlib/1.2.11\nRelease-Date: 2022-06-27\n");
+    assert_eq!(version_of(&line("8.5.0")), Some([8, 5, 0]));
+    assert_eq!(version_of("curl 7.84.0-DEV (x) libcurl/7.84.0-DEV OpenSSL"), Some([7, 84, 0]));
+    assert_eq!(version_of("curl 8.4 (x)"), Some([8, 4, 0]), "no libcurl word: the first line");
+    assert_eq!(version_of("not curl"), None);
+    assert!(check_version_text(&line("7.84.0")).is_ok() && check_version_text(&line("8.24.0")).is_ok());
+    let old = check_version_text(&line("7.83.1")).unwrap_err();
+    assert!(old.contains("7.83.1") && old.contains("7.84.0") && old.contains("update curl"), "{old}");
+    assert!(check_version_text("garbage").unwrap_err().contains("7.84.0"));
+}
+
+// spec: SEC-071, SEC-075
+#[test]
+fn sec_071_curl_gets_the_proxy_of_the_broker_socket_and_never_a_resolved_address() {
+    // Windows (#1250): the device path of the socket, with `\?` encoded, since curl decodes its URL
+    let (socket, url) = if cfg!(windows) {
+        (r"C:\Users\a\AppData\Local\Temp\shale-broker-a\1-0\s.sock", "socks5h://localhost/%5C%3F/C:/Users/a/AppData/Local/Temp/shale-broker-a/1-0/s.sock")
+    } else {
+        ("/run/shale-broker/1-0/s.sock", "socks5h://localhost/run/shale-broker/1-0/s.sock")
+    };
+    let args = proxy_args(Path::new(socket));
+    assert_eq!(args, ["--proxy", url, "--noproxy", ""], "socks5h: the broker resolves the name; an empty list: no_proxy cannot keep a host from it");
+    assert!(!args.iter().any(|a| a.contains("resolve")), "{args:?}");
+}
+
+// spec: SEC-071
+#[cfg(unix)]
+#[test]
+fn sec_071_the_link_of_a_run_names_the_hop_and_the_proxy_of_the_system() {
+    // a stranger's host is on the list as a stranger (public addresses only), a host on this computer or its network as the own server
+    let stranger = link_for("https://mirror.example.org/a", "download", Target::Public);
+    assert!(stranger.grant.permits("mirror.example.org", 443) && !stranger.grant.is_own("mirror.example.org", 443));
+    assert!(!stranger.grant.permits("other.example.org", 443) && !stranger.grant.permits("mirror.example.org", 80), "that host and that port only");
+    let local = link_for("http://127.0.0.1:3000/a", "curl", Target::Loopback);
+    assert!(local.grant.is_own("127.0.0.1", 3000) && !local.grant.permits("127.0.0.1", 3001));
+    assert_eq!(stranger.who, "download");
+    // the proxy comes in the broker's spec, with the login of its address as a header value
+    let env = |name: &str| (name == "https_proxy").then(|| "http://ada:p%40ss@proxy.lan:3128".to_string());
+    let proxy = proxy_link(&env, true, "mirror.example.org").unwrap();
+    assert_eq!((proxy.host.as_str(), proxy.port), ("proxy.lan", 3128));
+    assert_eq!(proxy.authorization.as_deref(), Some("Basic YWRhOnBAc3M="), "ada:p@ss");
+    assert_eq!(proxy_link(&|n: &str| (n == "https_proxy").then(|| "http://proxy.lan:3128".to_string()), true, "x.org").unwrap().authorization, None);
+    assert_eq!(proxy_link(&no_env, true, "x.org"), None);
+}
+
+// spec: SEC-067, SEC-071, SEC-075
+#[cfg(unix)]
+#[test]
+fn sec_075_a_curl_that_goes_through_the_broker_has_no_network_no_port_and_no_resolver() {
+    let socket = Path::new("/run/shale-broker/1-0/s.sock");
+    let direct = curl_with(&fetch("https://dav.example.org/cal/", None), &no_env);
+    assert!(direct.network && direct.ports == [443], "the policy before the broker: the port of the address");
+    let p = crate::sandbox::policies::broker::through(&direct, socket);
+    assert!(!p.network && p.ports.is_empty(), "no network: {p:?}");
+    assert_eq!(p.unix_sockets, [socket], "the endpoint is the one socket");
+    let resolver = resolver_sockets_where(&|_| true);
+    assert!(!p.unix_sockets.iter().any(|s| resolver.contains(s)) && !p.read.iter().any(|r| r == Path::new("/run/systemd/resolve")), "no resolver socket or folder: {p:?}");
+}
+
+// spec: SEC-067
+#[cfg(unix)]
+#[test]
+fn sec_067_curl_does_not_run_when_the_broker_cannot_start() {
+    let missing = std::env::temp_dir().join("shale-no-such-broker-program");
+    let link = link_for("https://example.org/", "curl", Target::Public);
+    let policy = curl_with(&fetch("https://example.org/", None), &no_env);
+    let e = crate::program::confined_net_with(&missing, "curl", &policy, &link).unwrap_err();
+    assert!(e.contains("connection broker"), "the error says what failed: {e}");
+}
+
+/// A pretend web server on this computer that answers every request with `hello` and counts the requests it was sent.
+#[cfg(any(target_os = "linux", windows))]
+fn pretend_server() -> (u16, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let asked = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let count = asked.clone();
+    std::thread::spawn(move || {
+        for mut s in listener.incoming().flatten() {
+            let mut buf = [0u8; 2048];
+            if s.read(&mut buf).is_ok_and(|n| n > 0) {
+                count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            }
+            let _ = s.write_all(b"HTTP/1.0 200 OK\r\nContent-Length: 5\r\n\r\nhello");
+        }
+    });
+    (port, asked)
+}
+
+/// Start `cmd` as Shale starts a program (Windows tells the broker the started process there, #1250) and wait for its output.
+#[cfg(any(target_os = "linux", windows))]
+fn run_brokered(cmd: &mut std::process::Command) -> std::process::Output {
+    cmd.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
+    crate::program::spawn(cmd).unwrap().wait_with_output().unwrap()
+}
+
+// spec: SEC-071, SEC-072
+#[cfg(any(target_os = "linux", windows))]
+#[test]
+fn sec_071_a_confined_curl_reaches_a_listed_host_through_the_broker_and_nothing_else() {
+    if crate::program::unconfined("curl", crate::program::Why::TestOnly).arg("--version").output().is_err() || !crate::sandbox::available() {
+        eprintln!("skipping: no curl or no sandbox here");
+        return;
+    }
+    let ((listed, _), (other, other_asked)) = (pretend_server(), pretend_server());
+    let ask = |port: u16, granted: u16| -> (bool, String) {
+        let url = format!("http://127.0.0.1:{port}/a");
+        let fetch = fetch(&url, None);
+        let link = link_for(&format!("http://127.0.0.1:{granted}/a"), "test", Target::Loopback);
+        let mut policy = curl(&fetch);
+        policy.target = Target::Loopback;
+        let (mut cmd, endpoint) = crate::program::confined_net("curl", &policy, &link).unwrap();
+        cmd.args(["-q", "-sS", "-f"]).args(proxy_args(&endpoint)).arg(&url);
+        let out = run_brokered(&mut cmd);
+        (out.status.success(), format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)))
+    };
+    assert_eq!(ask(listed, listed), (true, "hello".to_string()), "the listed host is reached through the broker");
+    assert!(!ask(other, listed).0, "a host the grant does not list is refused by the broker");
+    assert_eq!(other_asked.load(std::sync::atomic::Ordering::SeqCst), 0, "the host that is not listed never saw a request");
+    // without the broker's proxy the same confined curl has no network at all
+    let url = format!("http://127.0.0.1:{listed}/a");
+    let link = link_for(&url, "test", Target::Loopback);
+    let mut policy = curl(&fetch(&url, None));
+    policy.target = Target::Loopback;
+    let (mut cmd, _) = crate::program::confined_net("curl", &policy, &link).unwrap();
+    cmd.args(["-q", "-sS", "-f", "--noproxy", "*"]).arg(&url);
+    assert!(!run_brokered(&mut cmd).status.success(), "no connection of its own");
+}
+
+// spec: SEC-071, SEC-072
+#[cfg(windows)]
+#[test]
+fn sec_071_a_confined_git_reaches_a_listed_host_through_the_broker_and_nothing_else() {
+    if crate::program::unconfined("git", crate::program::Why::TestOnly).arg("--version").output().is_err() || !crate::sandbox::available() {
+        eprintln!("skipping: no git or no sandbox here");
+        return;
+    }
+    let ((listed, listed_asked), (other, other_asked)) = (pretend_server(), pretend_server());
+    let home = test_dir::TestDir::new("broker-git-home");
+    let ask = |port: u16, granted: u16| -> String {
+        let url = format!("http://127.0.0.1:{port}/a.git");
+        let link = crate::program::Link::new("test", crate::grant::Grant::new().own("127.0.0.1", &[granted]));
+        let policy = Policy { write: vec![home.to_path_buf()], network: true, ports: vec![granted], target: Target::Loopback, ..Policy::default() };
+        let (mut cmd, endpoint) = crate::program::confined_net("git", &policy, &link).unwrap();
+        cmd.env("HOME", home.as_os_str()).env("GIT_CONFIG_NOSYSTEM", "1").env("GIT_TERMINAL_PROMPT", "0");
+        crate::sandbox::policies::git::through_broker(&mut cmd, &endpoint);
+        cmd.args(["ls-remote", &url]);
+        let out = run_brokered(&mut cmd);
+        String::from_utf8_lossy(&out.stderr).into_owned()
+    };
+    // the pretend server is no git server: the request arriving is what counts
+    let said = ask(listed, listed);
+    assert!(listed_asked.load(std::sync::atomic::Ordering::SeqCst) >= 1, "the listed host is reached through the broker: {said}");
+    let said = ask(other, listed);
+    assert_eq!(other_asked.load(std::sync::atomic::Ordering::SeqCst), 0, "a host the grant does not list is refused by the broker: {said}");
+}
+
+// spec: SEC-071
+#[test]
+fn sec_071_a_connection_the_broker_did_not_make_is_read_back_to_the_exit_code_of_a_direct_connection() {
+    let said = |reply: u8| format!("curl: (97) cannot complete SOCKS5 connection to 127.0.0.1. ({reply})\n");
+    assert_eq!(unbrokered_exit(97, &said(5)), 7, "refused is a failure to connect");
+    assert_eq!(unbrokered_exit(97, &said(3)), 7, "a connection that could not be made is a failure to connect");
+    assert_eq!(unbrokered_exit(97, &said(4)), 6, "a name that was not found");
+    assert_eq!(unbrokered_exit(97, &said(6)), 28, "no answer in time");
+    assert_eq!(unbrokered_exit(97, &said(2)), 97, "not allowed by the rules stays what it is");
+    assert_eq!(unbrokered_exit(97, "curl: (97) something else"), 97, "no reply code to read");
+    assert_eq!(unbrokered_exit(56, &said(5)), 56, "only exit 97 is read");
+    assert_eq!(unbrokered_exit(7, ""), 7);
 }

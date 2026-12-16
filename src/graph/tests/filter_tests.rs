@@ -180,9 +180,9 @@ fn link_035_a_note_that_is_left_out_stays_in_the_list_unticked_and_a_click_bring
     assert!(matches!(f.click_at(at), Some(GraphClick::BringBack(key)) if key == "Pat.md"));
 }
 
-// spec: LINK-034
+// spec: LINK-034, LINK-075
 #[test]
-fn link_034_a_click_on_the_year_of_a_ring_switches_it_off() {
+fn link_034_a_click_on_the_year_of_a_ring_zooms_to_it_and_no_longer_switches_it_off() {
     let mut f = Frames::of("filter-label", desk());
     f.layout = Layout::Rings;
     f.frame(vec![]);
@@ -194,7 +194,10 @@ fn link_034_a_click_on_the_year_of_a_ring_switches_it_off() {
     f.move_to(rect.center());
     f.frame(vec![]);
     assert_eq!(f.cursor, egui::CursorIcon::PointingHand);
-    assert!(matches!(f.click_at(rect.center()), Some(GraphClick::Filter(new)) if new.years_off == [year]));
+    // the click asks the window for no change of the filter: the view moves to the ring (LINK-075), hiding a year is the Filter's
+    assert!(f.click_at(rect.center()).is_none(), "a year is no longer hidden by a click on its label");
+    assert_eq!((f.g.fit_to, f.g.auto_fit), (Some(rings_labels::Target::Year(year)), true));
+    assert!(f.g.filter.years_off.is_empty());
 }
 
 /// A hub that 30 tickets of different days link, and one that two link.
@@ -325,8 +328,9 @@ fn link_033_a_year_is_on_a_plate_over_the_dots_wins_the_click_over_a_dot_under_i
         f.frame(vec![]);
     }
     assert_eq!(f.cursor, egui::CursorIcon::PointingHand);
-    assert!(f.text.iter().any(|t| t == &format!("Hide {year}")), "{:?}", f.text);
-    assert!(matches!(f.click_at(rect.center()), Some(GraphClick::Filter(new)) if new.years_off == [year]), "not the note under the plate");
+    assert!(f.text.iter().any(|t| t == &format!("Zoom to {year}")), "{:?}", f.text);
+    assert!(f.click_at(rect.center()).is_none(), "not the note under the plate, and no filter change");
+    assert_eq!(f.g.fit_to, Some(rings_labels::Target::Year(year)), "the plate wins the click over the dot under it");
 }
 
 // spec: LINK-033
@@ -352,18 +356,17 @@ fn link_033_the_compact_graph_writes_fewer_years_and_keeps_them_off_the_name_of_
     assert!(compact.g.year_labels.iter().all(|(r, _)| !r.intersects(name)));
 }
 
-// spec: LINK-034
+// spec: LINK-034, LINK-053
 #[test]
-fn link_034_every_switch_and_number_of_the_filter_has_a_name_and_the_space_key_switches_a_year() {
+fn link_034_every_switch_of_the_filter_has_a_name_and_the_space_key_switches_a_year() {
     use egui::accesskit::Role;
     let mut f = popup("filter-keys", desk(), Layout::Rings);
     let named = |f: &Frames, role: Role| f.a11y.values().filter(|(r, _, _)| *r == role).map(|(_, name, by)| (name.clone(), by.iter().filter_map(|id| f.a11y.get(id)).map(|(_, n, _)| n.clone()).collect::<Vec<_>>())).collect::<Vec<_>>();
     let boxes = named(&f, Role::CheckBox);
-    assert!(boxes.len() > 3 + 12 + 1 + 10, "years, months, undated, the most linked, the limit: {}", boxes.len());
+    assert!(boxes.len() > 3 + 12 + 1 + 10, "years, months, undated, the types, the most linked: {}", boxes.len());
     assert!(boxes.iter().all(|(name, _)| !name.is_empty()), "{boxes:?}");
-    let numbers = named(&f, Role::SpinButton);
-    assert_eq!(numbers.len(), 3, "most linked, and the two numbers of the limit: {numbers:?}");
-    assert!(numbers.iter().all(|(name, by)| !name.is_empty() || by.iter().any(|n| !n.is_empty())), "a number has its own name or the one of the label that names it: {numbers:?}");
+    // the numbers are edited in Settings → Graph (LINK-066), the popup has no number to name (LINK-053)
+    assert!(named(&f, Role::SpinButton).is_empty(), "no number in the popup");
     // Tab to the year 2023 and press Space
     let tab = |f: &mut Frames| {
         for pressed in [true, false] {

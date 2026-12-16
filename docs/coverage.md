@@ -28,10 +28,10 @@ regions, so there is no Regions row (`cargo llvm-cov report` prints them).
   ```
 
 - Test code is not counted: `cargo llvm-cov` leaves out `*_tests.rs` and `tests/` itself, the option `--ignore-filename-regex '_tests/'` the files in
-  folders like `src/calendar/env_tests/` (#1121).
+  folders like `src/addon_caldav/env_tests/` (#1121).
 - The numbers are the unit and UI tests only. The ignored suites against real servers
-  (`calendar::env_tests`, `mail_env`) are not in them; they reach more of the network code (see "Biggest
-  gaps"). `cargo llvm-cov --locked -- --ignored calendar::env_tests` with the stacks up measures them.
+  (`addon_caldav::env_tests`, `mail_env`) are not in them; they reach more of the network code (see "Biggest
+  gaps"). `cargo llvm-cov --locked -- --ignored addon_caldav::env_tests` with the stacks up measures them.
 
 ## The local check before a tag (DEV-128)
 
@@ -156,11 +156,11 @@ proposed to the owner first; **test** means a plain unit or UI test is enough.
    the settings mapping is checked. Not tested: `auth_factory` for a password account without a
    session password (it asks the real keyring; a fake keyring seam in `secrets.rs` would be
    needed) and the OAuth2 token fetch itself (covered in `mail/oauth.rs`).
-6. **`calendar/dav.rs` `discover` (469 to 513), `request_bytes_opts` (245 to 315), `write_error`,
-   `delete_event` (585 to 709)**: closed (#59, CAL-019, CAL-020).
-   `calendar/dav_status_tests.rs` runs the client against the scripted loopback server
-   `calendar::dav::tests::mock_http_with` (and a raw socket that is not HTTP). Originally: well-known and principal discovery with redirects and the words
-   for 401, 403, 412 and 5xx are reached mainly by the ignored `calendar::env_tests` suite. Test: a scripted
+6. **`calendar/dav.rs` `discover`, `request_bytes_opts`, `write_error`, `delete_event`** (the file is gone): closed (#59, CAL-019, CAL-020).
+   The client has since left the host (#1023, EXT-199): its cases are the CalDAV add-on's, run on a fake host with a pretend server
+   in `crates/shale-addon-caldav/src/*_tests.rs`, and the curl-level ones (a raw socket that is not HTTP, a redirect loop, a cut-short answer) are in
+   `http_curl.rs` against the scripted loopback server `http_curl::tests::mock_http_with`. Originally: well-known and principal discovery with redirects and the words
+   for 401, 403, 412 and 5xx are reached mainly by the ignored `addon_caldav::env_tests` suite. Test: a scripted
    HTTP server for the status and redirect cases (the "redirect and certificate rules" test of
    CALENV-002 shows the shape). Kind: test.
 7. **`calendar/store.rs` `delete_occurrence`, `save_event`, `poll`, `default_trash_dir` (139 to 638)**:

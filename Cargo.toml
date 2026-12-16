@@ -1,6 +1,6 @@
 [package]
 name = "shale"
-version = "0.9.0"
+version.workspace = true
 edition = "2021"
 license = "GPL-3.0-or-later"
 description = "A native Rust notes vault with wiki links, drawings, tasks and a graph"
@@ -13,9 +13,14 @@ default-run = "shale"
 # tests; it stays out of the workspace (`exclude`), so `cargo fmt --check` keeps skipping it as before.
 # `tools/matrix-seed` has a workspace of its own.
 [workspace]
-members = ["crates/shale-source-protocol", "crates/shale-addon-zammad", "crates/serde_yaml"]
+members = ["crates/shale-source-protocol", "crates/shale-tzrule", "crates/shale-fsio", "crates/shale-ical", "crates/shale-dav", "crates/shale-people", "crates/shale-addon-zammad", "crates/shale-addon-caldav", "crates/shale-addon-dokuwiki", "crates/shale-addon-forge", "crates/shale-addon-typst", "crates/shale-addon-latex", "crates/shale-addon-xwiki", "crates/shale-addon-matrix", "crates/shale-addon-sdk", "crates/serde_yaml"]
 exclude = ["crates/test-dir"]
-default-members = [".", "crates/shale-source-protocol", "crates/shale-addon-zammad", "crates/serde_yaml"]
+default-members = [".", "crates/shale-source-protocol", "crates/shale-tzrule", "crates/shale-fsio", "crates/shale-ical", "crates/shale-dav", "crates/shale-people", "crates/shale-addon-zammad", "crates/shale-addon-caldav", "crates/shale-addon-dokuwiki", "crates/shale-addon-forge", "crates/shale-addon-typst", "crates/shale-addon-latex", "crates/shale-addon-xwiki", "crates/shale-addon-matrix", "crates/shale-addon-sdk", "crates/serde_yaml"]
+
+# The one version of Shale and of every first-class add-on (FORGE-038, #1270): `version.workspace = true` in each shipped crate,
+# the same `version` in each `crates/*/manifest.toml`; `scripts/make-tag.sh` and `scripts/make-release.sh` bump it.
+[workspace.package]
+version = "0.9.0"
 
 # the console launcher of Windows, shipped as `shale.com` (CLI-009); outside `src/` on purpose
 [[bin]]
@@ -35,9 +40,13 @@ eframe = "0.37"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 dirs = "6"
+# interface languages (ADR-0071, #1216): Fluent messages with plurals and variables, one `.ftl` file per language; the one i18n crate
+fluent-bundle = "0.16"
+# the language of the system for Settings -> Appearance -> Language "System" (LANG-009, #1216); already in the tree through egui_system_font_provider
+sys-locale = "0.3"
 # the match engine of find and replace (EDIT-133): linear-time search, Unicode case folding
 regex = { version = "1", default-features = false, features = ["std", "unicode", "perf"] }
-hayro = "0.9"
+hayro = "0.10"
 epaint_default_fonts = { version = "0.37", features = ["monochrome_emoji_fonts"] }
 miniz_oxide = "0.8"
 # the one crypto implementation (CHAT-002, ADR-0045): SHA-256/512 digests and the Ed25519 check of update signatures; rustls uses it too
@@ -49,7 +58,7 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 rusqlite = { version = "0.41.1", features = ["bundled"] }
 rustls = { version = "0.23.46", default-features = false, features = ["aws_lc_rs", "std", "tls12", "prefer-post-quantum"] }
 rustls-platform-verifier = "0.7.1"
-lettre = { version = "0.11.23", default-features = false, features = ["builder"] }
+lettre = { version = "0.11.26", default-features = false, features = ["builder"] }
 zeroize = "1.9"
 symphonia = { version = "0.6.1", default-features = false, features = ["mp3", "ogg", "vorbis", "flac", "isomp4", "aac", "alac", "wav", "pcm", "id3v1", "id3v2"] }
 cpal = "0.18.2"
@@ -66,6 +75,12 @@ serde_yaml = { path = "crates/serde_yaml" }
 toml = { version = "1", default-features = false, features = ["parse", "display", "serde"] }
 # the host side of the extension API (src/extension, EXT-001, ADR-0056): the app runs the add-on host (#992, EXT-086)
 shale-source-protocol = { path = "crates/shale-source-protocol" }
+# the pure domain helpers that left the protocol crate (EXT-253): the POSIX TZ rule, iCalendar and the people rule; the host needs no DAV helper
+shale-tzrule = { path = "crates/shale-tzrule" }
+# the safe file functions (atomic write, create-new, copy-new, rename without replace), shared with the add-ons; `fsutil` re-exports them (DATA-004, DATA-010, #1366)
+shale-fsio = { path = "crates/shale-fsio" }
+shale-ical = { path = "crates/shale-ical" }
+shale-people = { path = "crates/shale-people" }
 # the Mermaid parser and layout (MERM-001, ADR-0057): always built in, no cargo feature; `default-features = false` leaves out its CLI and PNG output. Pinned: 0.x, one maintainer
 mermaid-rs-renderer = { version = "=0.3.1", default-features = false }
 # the PNG of a Mermaid diagram for the Word export (MERM-013): it draws the SVG file of the diagram; text only (the fonts are Shale's own), no raster images; already in the tree through typst-pdf
@@ -92,25 +107,6 @@ citationberg = "0.7"
 pulldown-cmark = { version = "0.13", default-features = false }
 # the length of a post in graphemes, as Bluesky counts it (SOC-052)
 unicode-segmentation = "1"
-# the Typst engine (ADR-0053, #705): the feature `typst`, on by default
-typst = { version = "0.15", optional = true }
-typst-layout = { version = "0.15", optional = true }
-typst-pdf = { version = "0.15", optional = true }
-# The Matrix client (CHAT, ADR-0045): the feature `matrix`, on by default. matrix-sdk with end-to-end
-# encryption and its SQLite stores (bundled, as rusqlite), TLS by rustls with aws-lc-rs (no OpenSSL, no native-tls);
-# its OAuth 2.0 sign-in is part of the crate.
-matrix-sdk = { version = "0.20", default-features = false, features = ["e2e-encryption", "automatic-room-key-forwarding", "sqlite", "bundled-sqlite", "rustls-aws-lc-rs"], optional = true }
-# the one async runtime of Shale, on the one thread of `matrix::MatrixHandle` (ADR-0045)
-tokio = { version = "1", default-features = false, features = ["rt", "sync", "time"], optional = true }
-# the room list service, the sync service and the timelines that the Chat view reads (CHAT-150, #761); aws-lc-rs only
-matrix-sdk-ui = { version = "0.20", default-features = false, features = ["rustls-aws-lc-rs"], optional = true }
-# the SDK's base types: the reason a message cannot be decrypted (`crypto::types::events::UtdCause`), which the SDK's
-# own crates do not re-export
-matrix-sdk-base = { version = "0.20", default-features = false, features = ["e2e-encryption"], optional = true }
-# the MIME type that `Timeline::send_attachment` takes (CHAT-528): already in the tree through the SDK, the same 0.3
-mime = { version = "0.3", optional = true }
-# the streams of the room list and of the timelines (`StreamExt`)
-futures-util = { version = "0.3", default-features = false, optional = true }
 # the file watching of the vault (VAULT-005, DATA-002, #926): inotify, FSEvents, ReadDirectoryChangesW; CC0-1.0, no default feature is turned off (the macOS one is the FSEvents backend)
 notify = "9"
 
@@ -118,22 +114,36 @@ notify = "9"
 # The benchmark harness (BUILD-038): `shale --bench`, scenarios, a counting allocator, comparison and
 # report. Off by default, so no shipped build contains any of it.
 bench = []
-# The Typst engine (ADR-0053, #705): a Markdown to Typst writer and an in-process compile to PDF,
-# the engine "Typst" of the PDF export dialog. On by default, so it is in the release build;
-# `--no-default-features` builds without it (its crates and fonts are +41 MB).
-default = ["typst", "matrix"]
-typst = ["dep:typst", "dep:typst-layout", "dep:typst-pdf"]
-# The embedded Matrix client (CHAT-001, ADR-0045). On by default (owner decision, #843; the sources become optional
-# plugins later, #842); `--no-default-features --features typst` builds without it, and `scripts/land.sh` and
-# `scripts/cross-check.sh` check that build too, so the `cfg(feature = "matrix")` gate keeps compiling (CHAT-008).
-matrix = ["dep:matrix-sdk", "dep:matrix-sdk-base", "dep:matrix-sdk-ui", "dep:futures-util", "dep:tokio", "dep:mime"]
+# The Typst compiler is not in `shale` any more (ADR-0073, #1026, EXT-229): it is the engine of the Typst add-on (`crates/shale-addon-typst`), and the cargo feature `typst`
+# is gone. The writer, the templates and the export stay in Shale. Only Windows links the add-on's crate (a dependency below), to run it in process until the
+# sandbox is verified there (#1046); `tests/typst_feature.rs` keeps the compiler out of `shale` on Linux and macOS.
+# The Matrix client is not in `shale` on Linux (ADR-0072, #1021, EXT-180): it is the add-on `crates/shale-addon-matrix` (matrix-sdk and its SQLite stores are its dependencies),
+# which the window talks to through the protocol as a helper program; the cargo feature `matrix` is gone. macOS does the same (#1046); only Windows links the crate
+# and serves it in process (EXT-178), in the target table below (`tests/matrix_feature.rs`).
 
 [dev-dependencies]
+# the Typst add-on, run in process by the tests of the export (src/pdf/typst/test_engine.rs): they compile what the writer makes, as Typst reads it; a dev-dependency only,
+# so the compiler is in the test build and not in `shale` (EXT-229)
+shale-addon-typst = { path = "crates/shale-addon-typst" }
+# the LaTeX add-on, run in process by the env tests of the template import (`src/pdf/tex/import_tests.rs`, EXT-273): its helper builds the set; a dev-dependency only (BUILD-056 allows this direction only)
+shale-addon-latex = { path = "crates/shale-addon-latex" }
+# the parser of Typst, for the tests that check that no text of a note becomes Typst code (SEC-086); tests only
+typst-syntax = "0.15"
+# the address type of the headless browser of the Matrix env suite, a file of the add-on's crate that the host's tests include (`src/extension/chat/env_tests.rs`); tests only
+url = "2"
 # unique temp folders for tests (DEV-052)
 test-dir = { path = "crates/test-dir" }
+# the access-list checks of the file crate (Windows), for the tests of `fsutil` (DATA-014)
+shale-fsio = { path = "crates/shale-fsio", features = ["testing", "fault-injection"] }
 # the Zammad add-on, run in process with its pretend server by the host-side suite `addon_zammad` (EXT-109, BUILD-056 allows this
 # direction only: the add-on never depends on `shale`)
 shale-addon-zammad = { path = "crates/shale-addon-zammad", features = ["fake"] }
+# the CalDAV add-on, run in process with its pretend server by the host-side suite `addon_caldav` (EXT-198; the add-on never depends on `shale`)
+shale-addon-caldav = { path = "crates/shale-addon-caldav", features = ["fake"] }
+# the DokuWiki add-on, run in process by the host-side suites of the importer point (EXT-143, EXT-148); the add-on never depends on `shale`
+shale-addon-dokuwiki = { path = "crates/shale-addon-dokuwiki" }
+# the XWiki add-on, run in process by the host-side suites of the sink point (EXT-141), with its pretend XWiki; the add-on never depends on `shale`
+shale-addon-xwiki = { path = "crates/shale-addon-xwiki", features = ["fake"] }
 # the time zone database that Windows builds bundle (below): the tests read it on every system
 jiff-tzdb = "1"
 # the patched oauth2 of `[patch.crates-io]` (jiff instead of chrono, BUILD-061, #853), the same copy matrix-sdk uses; tests/oauth2_jiff.rs
@@ -210,6 +220,30 @@ notify-rust = { version = "4.19", default-features = false }
 # the few Win32 calls Shale needs: the keyboard layout (KEY-071), no-replace rename, VirtualLock, local time zone, opening files, the parent console, owner-only access lists
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Networking_WinSock", "Win32_Security", "Win32_Security_Authorization", "Win32_Security_Credentials", "Win32_Security_Isolation", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_System_Console", "Win32_System_ErrorReporting", "Win32_System_JobObjects", "Win32_System_IO", "Win32_System_Memory", "Win32_System_Pipes", "Win32_System_Registry", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_System_Time", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
+# The add-ons Windows runs in process until its sandbox is verified for them (#1046). Linux and macOS link none of them: every add-on runs as its own helper
+# program in the sandbox there (EXT-107; on macOS since #1046, under the Seatbelt profile of EXT-079), so `shale` has no add-on crate and no add-on SDK (EXT-250).
+# the Zammad add-on, linked in and run in process on Windows until its sandbox is verified (EXT-107, #1046);
+# Linux and macOS run its helper `shale-source-zammad` out of process and do not link it. BUILD-056 allows this direction only
+# (the core depends on an add-on crate, the add-on never on the core).
+shale-addon-zammad = { path = "crates/shale-addon-zammad" }
+# the CalDAV add-on likewise (EXT-107, EXT-197)
+shale-addon-caldav = { path = "crates/shale-addon-caldav" }
+# the DokuWiki add-on's importer runs in process on Windows for the same reason (EXT-107, EXT-143)
+shale-addon-dokuwiki = { path = "crates/shale-addon-dokuwiki" }
+# and so does the XWiki add-on's sink (EXT-107, EXT-141)
+shale-addon-xwiki = { path = "crates/shale-addon-xwiki" }
+# and the Matrix add-on (EXT-178, owner 2026-12-12): linked in and served in process on Windows until #1046; Linux and macOS run the helper
+# `shale-source-matrix` out of process behind the broker and link none of it, so `shale` has no Matrix SDK there (`tests/matrix_feature.rs`)
+shale-addon-matrix = { path = "crates/shale-addon-matrix" }
+# and the LaTeX add-on's engine (EXT-279, owner 2026-12-13, "keep the sandbox"): served in process on Windows with the host's confined starter for LuaLaTeX and biber
+# (`extension/engine/programs.rs`); Linux and macOS run the helper `shale-source-latex` out of process in its sandbox and link none of it (`tests/latex_engine.rs`)
+shale-addon-latex = { path = "crates/shale-addon-latex" }
+# the thread that resolves a name for the in-process route without holding up the add-on's runtime (`extension::chat::inproc`)
+tokio = { version = "1", default-features = false, features = ["rt"] }
+# and the Typst add-on's engine (ADR-0073 decision 8, #1046, EXT-224); on Linux and macOS the add-on is
+# a helper program and the Typst crates are not in `shale` at all (EXT-229, tests/typst_feature.rs). This is the only table in which `shale` may name them.
+shale-addon-typst = { path = "crates/shale-addon-typst" }
+
 [target.'cfg(target_os = "linux")'.dependencies]
 # drag and drop from other programs on Wayland (the window toolkit only does it on X11)
 winit = "0.30"
@@ -217,12 +251,6 @@ wayland-client = "0.31"
 wayland-backend = { version = "0.3", features = ["client_system"] }
 # the freedesktop notification service (NOTIF-151): Notify and the ActionInvoked signal; the version the window toolkit's accessibility bridge already uses
 zbus = "5"
-
-[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
-# the Zammad add-on, linked in and run in process on Windows and macOS until their sandboxes are verified (EXT-107, #1046);
-# Linux runs its helper `shale-source-zammad` out of process and does not link it. BUILD-056 allows this direction only
-# (the core depends on an add-on crate, the add-on never on the core).
-shale-addon-zammad = { path = "crates/shale-addon-zammad" }
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 # a fake compositor in the tests of the drop glue (DEV-022)
@@ -245,35 +273,44 @@ biblatex = { path = "vendor/biblatex-0.12.0" }
 brotli = { path = "vendor/brotli-8.0.4" }
 # the CSL reader of hayagriva with quick-xml 0.41 for 0.38.4, which RUSTSEC-2026-0194 and RUSTSEC-2026-0195 hit (#646)
 citationberg = { path = "vendor/citationberg-0.7.0" }
-fearless_simd_07 = { path = "vendor/fearless_simd-0.7.0", package = "fearless_simd" }
 fearless_simd_12 = { path = "vendor/fearless_simd-1.2.0", package = "fearless_simd" }
-glifo = { path = "vendor/glifo-0.4.0" }
+# the proc macros of fearless_simd that vello_cpu and vello_common 0.4 call (the one crate that came new with hayro 0.10, #1278)
+fearless_simd_macros = { path = "vendor/fearless_simd_macros-0.1.0" }
+glifo = { path = "vendor/glifo-0.5.0" }
 hayagriva = { path = "vendor/hayagriva-0.10.1" }
-hayro = { path = "vendor/hayro-0.9.0" }
-hayro-ccitt = { path = "vendor/hayro-ccitt-0.5.0" }
-hayro-cmap = { path = "vendor/hayro-cmap-0.1.1" }
-hayro-font = { path = "vendor/hayro-font-0.5.0" }
-hayro-interpret = { path = "vendor/hayro-interpret-0.9.0" }
-hayro-jbig2 = { path = "vendor/hayro-jbig2-0.4.0" }
-hayro-jpeg2000 = { path = "vendor/hayro-jpeg2000-0.5.0" }
+# hayro 0.10.0 with a render deadline, an inflate cap and two fixes of upstream main (vendor/PATCHES.md; #1278)
+hayro = { path = "vendor/hayro-0.10.0" }
+hayro-ccitt = { path = "vendor/hayro-ccitt-0.6.0" }
+hayro-cmap = { path = "vendor/hayro-cmap-0.1.2" }
+hayro-font = { path = "vendor/hayro-font-0.6.0" }
+hayro-interpret = { path = "vendor/hayro-interpret-0.10.0" }
+hayro-jbig2 = { path = "vendor/hayro-jbig2-0.5.0" }
+hayro-jpeg2000 = { path = "vendor/hayro-jpeg2000-0.6.0" }
 hayro-postscript = { path = "vendor/hayro-postscript-0.2.0" }
-hayro-syntax = { path = "vendor/hayro-syntax-0.9.0" }
+hayro-syntax = { path = "vendor/hayro-syntax-0.10.0" }
+# the Mermaid layout with its text widths read by skrifa and fontdb 0.24 instead of ttf-parser and fontdb 0.23 (#268, RUSTSEC-2026-0192; BUILD-065)
+mermaid-rs-renderer = { path = "vendor/mermaid-rs-renderer-0.3.1" }
 # oauth2 on `jiff` instead of `chrono` (RUSTSEC-2026-0543, #853), as the open pull request ramosbugs/oauth2-rs 355 does it; jiff without
-# its default features, so no time zone database comes with it; matrix-sdk reaches it through the `matrix` feature
+# its default features, so no time zone database comes with it; matrix-sdk (the Matrix add-on's crate) reaches it too
 oauth2 = { path = "vendor/oauth2-5.0.0" }
 phf = { path = "vendor/phf-0.13.1" }
 phf_generator = { path = "vendor/phf_generator-0.13.1" }
 phf_macros = { path = "vendor/phf_macros-0.13.1" }
 phf_shared = { path = "vendor/phf_shared-0.13.1" }
 pic-scale = { path = "vendor/pic-scale-0.7.12" }
-read-fonts = { path = "vendor/read-fonts-0.46.0" }
+# two read-fonts and two skrifa: skrifa 0.49 (Shale, glifo, the Mermaid and window code) needs read-fonts 0.46, hayro-font 0.6 needs skrifa 0.50 and read-fonts 0.47
+read-fonts_46 = { path = "vendor/read-fonts-0.46.0", package = "read-fonts" }
+read-fonts_47 = { path = "vendor/read-fonts-0.47.0", package = "read-fonts" }
 # ruma-common and ruma-events with a type spelled out where the original lets the compiler infer it
 # (`<Box<RawJsonValue>>::deserialize`, `BundledMessageLikeRelationsJsonRepr::<E>`): the Typst engine's icu_provider_blob turns on zerovec's `serde`
 # feature, which gives `Box<VarZeroSlice<_>>` a Deserialize impl, and the inferred `Box::deserialize` then overflows the
 # compiler's recursion in a build with both `typst` and `matrix` (E0275)
 ruma-common = { path = "vendor/ruma-common-0.21.0" }
 ruma-events = { path = "vendor/ruma-events-0.36.0" }
-skrifa = { path = "vendor/skrifa-0.49.0" }
+# the window frame that winit draws on Wayland, its title text drawn with skrifa instead of ab_glyph and ttf-parser (#268, RUSTSEC-2026-0192; BUILD-065)
+sctk-adwaita = { path = "vendor/sctk-adwaita-0.10.1" }
+skrifa_49 = { path = "vendor/skrifa-0.49.0", package = "skrifa" }
+skrifa_50 = { path = "vendor/skrifa-0.50.0", package = "skrifa" }
 # not a vendored copy: Shale's own adapter with the name and the version of serde_yaml 0.9.34 (#682); hayagriva and typst-library get it, so
 # `unsafe-libyaml` (RUSTSEC-2024-0449) is out of Cargo.lock
 serde_yaml = { path = "crates/serde_yaml" }
@@ -281,8 +318,8 @@ serde_yaml = { path = "crates/serde_yaml" }
 # two-face and the lazy contexts of a built syntax set are read and written by a private module that keeps bincode 1.3's default byte format,
 # and the `.sublime-syntax` reader runs on `yaml-rust2`, as syntect's master does; Shale and typst-library both get this copy
 syntect = { path = "vendor/syntect-5.3.0" }
-vello_common = { path = "vendor/vello_common-0.3.0" }
-vello_cpu = { path = "vendor/vello_cpu-0.3.0" }
+vello_common = { path = "vendor/vello_common-0.4.0" }
+vello_cpu = { path = "vendor/vello_cpu-0.4.0" }
 # without `derivative` (RUSTSEC-2024-0388): the Debug, Clone, PartialEq and Eq impls its derive made are written by hand (#851); it is
 # in Cargo.lock only for the wasm part of matrix-sdk and in no build of Shale
 wasm_evt_listener = { path = "vendor/wasm_evt_listener-0.1.0" }

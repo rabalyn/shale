@@ -219,9 +219,9 @@ impl ShaleApp {
         if self.keymap.overrides() != new.keybindings {
             self.keymap = crate::keys::Keymap::from_overrides(&new.keybindings);
         }
-        let log_was_on = self.cfg.input_log;
+        let log_was_on = self.cfg.troubleshoot.input_log;
         self.cfg = new;
-        if self.cfg.input_log && !log_was_on {
+        if self.cfg.troubleshoot.input_log && !log_was_on {
             self.start_input_log();
         }
     }

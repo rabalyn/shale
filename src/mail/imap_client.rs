@@ -32,7 +32,7 @@ use rustls_platform_verifier::BuilderVerifierExt;
 use std::collections::HashSet;
 use std::fmt;
 use std::io::{self, Read, Write};
-use std::net::{TcpStream, ToSocketAddrs};
+use std::net::{IpAddr, TcpStream};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use zeroize::Zeroizing;
@@ -53,7 +53,7 @@ pub struct Limits {
 
 impl Default for Limits {
     fn default() -> Self {
-        Limits { max_message: 200 << 20, max_line: 16 << 20, max_small_literal: 1 << 20, connect_timeout: Duration::from_secs(20), io_timeout: Duration::from_secs(60) }
+        Limits { max_message: 200 << 20, max_line: 16 << 20, max_small_literal: 1 << 20, connect_timeout: crate::connect::CONNECT_TIMEOUT, io_timeout: Duration::from_secs(60) }
     }
 }
 
@@ -1151,21 +1151,28 @@ pub fn test_tls_config(extra_root: rustls::pki_types::CertificateDer<'static>) -
     Arc::new(cfg)
 }
 
-pub(crate) fn tcp_connect(s: &ConnectSettings) -> Result<TcpStream> {
-    let addrs = (s.host.as_str(), s.port).to_socket_addrs().map_err(|e| ImapError::Connection(format!("cannot find {}: {e}", s.host)))?;
-    let mut last = None;
-    for a in addrs {
-        match TcpStream::connect_timeout(&a, s.limits.connect_timeout) {
-            Ok(t) => {
-                let _ = t.set_nodelay(true);
-                t.set_read_timeout(Some(s.limits.io_timeout)).map_err(io_error)?;
-                t.set_write_timeout(Some(s.limits.io_timeout)).map_err(io_error)?;
-                return Ok(t);
-            }
-            Err(e) => last = Some(e),
-        }
+#[cfg(test)]
+/// The addresses of the server of `s`, resolved once (SEC-066): the connection goes to these and to no address that a
+/// second lookup might give. An error in words when the name has none.
+pub(crate) fn server_addresses(s: &ConnectSettings) -> Result<Vec<IpAddr>> {
+    let addrs = crate::netguard::own_addresses(&s.host, s.port, &crate::netguard::system_resolve).map_err(ImapError::Connection)?;
+    if addrs.is_empty() {
+        return Err(ImapError::Connection(format!("cannot find {}: the name has no address — check the address and your network", s.host)));
     }
-    Err(last.map(io_error).unwrap_or_else(|| ImapError::Connection(format!("no address for {}", s.host))))
+    Ok(addrs)
+}
+
+/// Connect to the first of `addrs` that answers (SEC-099), at the port of `s`: exactly the addresses that were resolved and
+/// checked (SEC-066); the name of `s` is only for the certificate (`tls_stream`).
+pub(crate) fn tcp_connect(s: &ConnectSettings, addrs: &[IpAddr]) -> Result<TcpStream> {
+    if addrs.is_empty() {
+        return Err(ImapError::Connection(format!("no address for {}", s.host)));
+    }
+    let t = crate::eyeballs::connect(addrs, s.port, s.limits.connect_timeout).map_err(io_error)?;
+    let _ = t.set_nodelay(true);
+    t.set_read_timeout(Some(s.limits.io_timeout)).map_err(io_error)?;
+    t.set_write_timeout(Some(s.limits.io_timeout)).map_err(io_error)?;
+    Ok(t)
 }
 
 pub(crate) fn tls_stream(cfg: Arc<ClientConfig>, host: &str, tcp: TcpStream) -> Result<Io> {
@@ -1247,20 +1254,32 @@ const GREETING_WAIT: Duration = Duration::from_secs(3);
 pub(crate) const TLS_AT_ONCE: &str = "the server speaks TLS at once on this port: choose SSL/TLS";
 
 impl Client {
+    #[cfg(test)]
     /// Connect, secure the connection and sign in. The server certificate is checked by the
     /// operating system's verifier.
     pub fn connect(settings: &ConnectSettings, auth: &mut dyn Authenticator) -> Result<Client> {
-        Client::connect_with(settings, platform_tls_config()?, auth)
+        Client::connect_at(settings, &server_addresses(settings)?, auth)
+    }
+
+    /// Like [`Client::connect`], but to exactly the addresses `addrs` (resolved and checked by the caller, SEC-066).
+    pub fn connect_at(settings: &ConnectSettings, addrs: &[IpAddr], auth: &mut dyn Authenticator) -> Result<Client> {
+        Client::connect_with(settings, platform_tls_config()?, addrs, auth)
     }
 
     /// Tests only: trust the pretend server's certificate in addition.
     #[cfg(test)]
     pub fn connect_test(settings: &ConnectSettings, root: rustls::pki_types::CertificateDer<'static>, auth: &mut dyn Authenticator) -> Result<Client> {
-        Client::connect_with(settings, test_tls_config(root), auth)
+        Client::connect_test_at(settings, &server_addresses(settings)?, root, auth)
     }
 
-    fn connect_with(settings: &ConnectSettings, tls: Arc<ClientConfig>, auth: &mut dyn Authenticator) -> Result<Client> {
-        let tcp = tcp_connect(settings)?;
+    /// Tests only: [`Client::connect_at`], and the pretend server's certificate is trusted in addition.
+    #[cfg(test)]
+    pub fn connect_test_at(settings: &ConnectSettings, addrs: &[IpAddr], root: rustls::pki_types::CertificateDer<'static>, auth: &mut dyn Authenticator) -> Result<Client> {
+        Client::connect_with(settings, test_tls_config(root), addrs, auth)
+    }
+
+    fn connect_with(settings: &ConnectSettings, tls: Arc<ClientConfig>, addrs: &[IpAddr], auth: &mut dyn Authenticator) -> Result<Client> {
+        let tcp = tcp_connect(settings, addrs)?;
         let mut c = match settings.security {
             MailSecurity::ImplicitTls => {
                 let mut c = Client::new(tls_stream(tls, &settings.host, tcp)?, true, &settings.limits);

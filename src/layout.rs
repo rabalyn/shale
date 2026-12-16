@@ -40,6 +40,8 @@ pub enum Icon {
     Mail,
     Social,
     Chat,
+    /// the forge accounts: a branching line (FRG-132)
+    Forge,
     Backlinks,
     Outgoing,
     Outline,
@@ -60,6 +62,24 @@ pub enum Icon {
     Callout(crate::callout::Kind),
 }
 
+/// The search icon: a lens and its handle.
+fn paint_search(p: &egui::Painter, cx: Pos2, w: f32, s: Stroke) {
+    p.circle_stroke(cx - Vec2::splat(w * 0.08), w * 0.26, s);
+    p.line_segment([cx + Vec2::splat(w * 0.12), cx + Vec2::splat(w * 0.36)], s);
+}
+
+/// The forge icon: a line that forks, the trunk below, two branches above, a dot at each end.
+fn paint_forge(p: &egui::Painter, cx: Pos2, w: f32, s: Stroke, c: Color32) {
+    let (base, left, right) = (cx + Vec2::new(0.0, w * 0.34), cx + Vec2::new(-w * 0.24, -w * 0.3), cx + Vec2::new(w * 0.24, -w * 0.3));
+    let fork = cx + Vec2::new(0.0, w * 0.08);
+    p.line_segment([base, fork], s);
+    p.line_segment([fork, left], s);
+    p.line_segment([fork, right], s);
+    for dot in [base, left, right] {
+        p.circle_filled(dot, w * 0.07, c);
+    }
+}
+
 pub fn paint_icon(p: &egui::Painter, r: Rect, icon: Icon, c: Color32) {
     let s = Stroke::new(1.5, c);
     let cx = r.center();
@@ -70,10 +90,7 @@ pub fn paint_icon(p: &egui::Painter, r: Rect, icon: Icon, c: Color32) {
             let b = Rect::from_center_size(cx + Vec2::new(0.0, 1.0), Vec2::new(w * 0.8, w * 0.6));
             p.add(Shape::closed_line(vec![b.left_top(), b.left_top() + Vec2::new(w * 0.28, 0.0), b.left_top() + Vec2::new(w * 0.36, w * 0.1), b.right_top() + Vec2::new(0.0, w * 0.1), b.right_bottom(), b.left_bottom()], s));
         }
-        Icon::Search => {
-            p.circle_stroke(cx - Vec2::splat(w * 0.08), w * 0.26, s);
-            p.line_segment([cx + Vec2::splat(w * 0.12), cx + Vec2::splat(w * 0.36)], s);
-        }
+        Icon::Search => paint_search(p, cx, w, s),
         Icon::Graph => {
             let a = cx + Vec2::new(-w * 0.3, w * 0.2);
             let b = cx + Vec2::new(w * 0.3, w * 0.25);
@@ -285,6 +302,7 @@ pub fn paint_icon(p: &egui::Painter, r: Rect, icon: Icon, c: Color32) {
                 p.circle_filled(cx + Vec2::new(w * dx, -w * 0.04), w * 0.04, c);
             }
         }
+        Icon::Forge => paint_forge(p, cx, w, s, c),
         Icon::Social => {
             // a speech bubble with two lines of text
             let b = Rect::from_center_size(cx - Vec2::new(0.0, w * 0.07), Vec2::new(w * 0.8, w * 0.56));
@@ -430,7 +448,13 @@ impl ShaleApp {
                                     Err(e) => self.toast(format!("Could not create the vault: {e}")),
                                 }
                             }
-                            if ui.button("Create empty vault").clicked() {
+                            if ui.button(crate::i18n::tr("start-create-examples")).on_hover_text(crate::i18n::tr("start-create-examples-hover")).clicked() {
+                                match crate::vault_menu::start_vault_with_examples(&path) {
+                                    Ok(()) => self.actions.push(Action::OpenVault(path.clone())),
+                                    Err(e) => self.toast(format!("Could not create the vault: {e}")),
+                                }
+                            }
+                            if ui.button(crate::i18n::tr("start-create-empty")).on_hover_text(crate::i18n::tr("start-create-empty-hover")).clicked() {
                                 match std::fs::create_dir_all(&path) {
                                     Ok(()) => self.actions.push(Action::OpenVault(path.clone())),
                                     Err(e) => self.toast(format!("Could not create the vault: {e}")),
@@ -566,10 +590,11 @@ impl ShaleApp {
         self.panes.rects.clear();
         self.panes.borders.clear();
         if n == 1 {
+            let full = ui.max_rect();
             let top = ui.available_rect_before_wrap().min.y;
             self.tab_bar(ui);
             self.view_header(ui);
-            let area = ui.available_rect_before_wrap();
+            let area = body_rect(ui, full);
             let place = self.history_place(area.width());
             self.history.panel.place = Some(place);
             if place == crate::history::place::Place::Margin {
@@ -586,7 +611,7 @@ impl ShaleApp {
                 ui.allocate_rect(area, Sense::hover());
                 crate::busy::ui::indicator(ui.ctx(), &self.busy, Pos2::new(note.max.x, top));
             } else {
-                self.content(ui);
+                in_rect(ui, area, |ui| self.content(ui));
                 crate::busy::ui::indicator(ui.ctx(), &self.busy, Pos2::new(area.max.x, top));
             }
             return;
@@ -608,7 +633,8 @@ impl ShaleApp {
             child.set_clip_rect(rect.intersect(ui.clip_rect()));
             self.tab_bar(&mut child);
             self.view_header(&mut child);
-            self.content(&mut child);
+            let body = body_rect(&child, rect);
+            in_rect(&mut child, body, |ui| self.content(ui));
             if i + 1 == n {
                 indicator_at = rect.right_top();
             }
@@ -679,7 +705,7 @@ impl ShaleApp {
                 self.focus_editor_if_note();
             }
             Item::Switcher => self.modal = Some(Modal::QuickSwitch { query: String::new(), sel: 0 }),
-            Item::Graph => self.actions.push(Action::ShowView(View::Graph)),
+            Item::Graph => self.actions.push(Action::ShowView(View::graph())),
             Item::Tasks => self.actions.push(Action::ShowView(View::Tasks)),
             Item::Boards => self.actions.push(Action::ShowView(View::Boards)),
             Item::Keymap => self.actions.push(Action::ShowView(View::Keymap)),
@@ -715,7 +741,7 @@ impl ShaleApp {
         match view {
             View::Empty => "New tab".into(),
             View::Tasks => "Tasks".into(),
-            View::Graph => "Graph".into(),
+            View::Graph(id) => self.graphs.view(id).map_or_else(|| "Graph".into(), |v| v.title().to_string()),
             View::Boards => "Boards".into(),
             View::Keymap => "Keymap".into(),
             View::Unlinked => "Unlinked notes".into(),
@@ -747,7 +773,7 @@ impl ShaleApp {
         let mut split = None;
         for i in 0..self.tabbar.tabs.len() {
             let title = self.tab_title(&self.tabbar.tabs[i].view);
-            let dirty = self.tabbar.tabs[i].view.path().map(|p| self.notes.get(p).map(|d| d.dirty).unwrap_or(false) || self.drawings.get(p).map(|d| d.dirty).unwrap_or(false)).unwrap_or(false);
+            let dirty = self.tabbar.tabs[i].view.path().is_some_and(|p| self.is_dirty_at(p));
             let (r, resp) = child.allocate_exact_size(Vec2::new(tab_w, h - 6.0), Sense::click_and_drag());
             let resp = crate::clickable::pointer(resp);
             let active = i == self.tabbar.active;
@@ -776,7 +802,7 @@ impl ShaleApp {
             let close_resp = crate::clickable::pointer(close_resp);
             self.tabbar.tab_rects.push((r, cr));
             crate::script::hint(ui.ctx(), &format!("Tab {}", i + 1), r);
-            let failed = self.tabbar.tabs[i].view.path().map(|p| self.notes.get(p).map(|d| d.save_error.is_some()).unwrap_or(false) || self.drawings.get(p).map(|d| d.save_error.is_some()).unwrap_or(false)).unwrap_or(false);
+            let failed = self.tabbar.tabs[i].view.path().is_some_and(|p| self.save_failed_at(p));
             if failed && dirty && !close_resp.hovered() {
                 // not saved, and the save failed: a red mark instead of the grey dot (DATA-009)
                 child.painter().circle_filled(cr.center(), 4.5, theme::palette().link_missing);
@@ -853,6 +879,32 @@ impl ShaleApp {
         }
     }
 
+    /// "History of this note" and, for a note that goes to a sink, check, open and update cookie (XWIKI-106) in the note's ⋯ menu.
+    fn history_and_sink_entries(&mut self, ui: &mut Ui, note: &std::path::Path) {
+        if ui.button("History of this note").clicked() {
+            self.actions.push(Action::History(note.to_path_buf()));
+            ui.close();
+        }
+        if let Some(act) = self.sink_note_menu_entries(ui, note) {
+            self.sink_note_act(act, note);
+        }
+    }
+
+    /// The banners and bars between the toolbars and the text of the note `rel`: a conflict copy of a cloud client or of Shale, or a note that has
+    /// one (NET-015), the copy of a shipped template whose original changed (TPL-024) and the bar of a note that goes to a sink (XWIKI-103).
+    fn note_notices(&mut self, ui: &mut Ui, rel: &std::path::Path) {
+        if let Some(notice) = self.vault.as_ref().and_then(|v| crate::app::conflict::notice(v, rel)) {
+            ui.add_space(4.0);
+            if let Some(a) = crate::app::conflict::banner(ui, &notice) {
+                self.actions.push(a);
+            }
+        }
+        self.template_banner(ui, rel);
+        // a note in another encoding: the banner asks whether to convert it to UTF-8 (EDIT-315, ADR-0079)
+        self.note_encoding_bar(ui, rel);
+        self.sink_note_bar(ui, rel);
+    }
+
     fn view_header(&mut self, ui: &mut Ui) {
         let Some(tab) = self.tabbar.tabs.get(self.tabbar.active) else { return };
         let view = tab.view.clone();
@@ -922,6 +974,8 @@ impl ShaleApp {
                             self.actions.push(Action::NewDrawing { folder, embed_into: Some(p2.clone()) });
                             ui.close();
                         }
+                        // a template at the cursor, in place of the selection: only in a note that is open for editing (TPL-012)
+                        self.insert_template_menu(ui, &p2, reading);
                         // the file the link under the cursor or the selection names (DMS-030, DMS-048)
                         if self.vdata.settings.paperless.is_configured() {
                             if ui.button("Upload the linked file to Paperless").on_hover_text("The file that the link under the cursor, or the selected name, stands for; the Paperless link is added next to the link").clicked() {
@@ -933,10 +987,7 @@ impl ShaleApp {
                                 ui.close();
                             }
                         }
-                        if ui.button("History of this note").clicked() {
-                            self.actions.push(Action::History(p2.clone()));
-                            ui.close();
-                        }
+                        self.history_and_sink_entries(ui, &p2);
                         // the thesis bar of this tab, on or off (EDIT-130)
                         let mut thesis_bar = self.tabbar.tabs.iter().find(|t| t.id == tab_id).is_some_and(|t| t.thesis_bar);
                         if crate::clickable::pointer(ui.checkbox(&mut thesis_bar, "Thesis tools"))
@@ -992,9 +1043,9 @@ impl ShaleApp {
                             self.actions.push(Action::Trash(p2.clone()));
                             ui.close();
                         }
-                        let mut dark = self.cfg.dark_canvas;
+                        let mut dark = self.cfg.interface.dark_canvas;
                         if crate::clickable::pointer(ui.checkbox(&mut dark, "Dark canvas")).changed() {
-                            self.cfg.dark_canvas = dark;
+                            self.cfg.interface.dark_canvas = dark;
                             self.save_config();
                         }
                     });
@@ -1019,7 +1070,7 @@ impl ShaleApp {
             View::Empty => self.empty_view(ui),
             View::Note(rel) => self.note_view(ui, rel),
             View::Drawing(rel) => {
-                let dark = self.cfg.dark_canvas;
+                let dark = self.cfg.interface.dark_canvas;
                 let outside = self.cfg.outside_files;
                 match (self.drawings.get_mut(&rel), &self.vault) {
                     (Some(d), Some(v)) => {
@@ -1043,15 +1094,27 @@ impl ShaleApp {
             View::SettingsFile => self.settings_file_view(ui),
             View::ReleaseNotes => self.release_notes_view(ui),
             View::Source(s) => self.source_view(ui, &s),
-            View::Graph => {
+            View::Graph(id) => {
                 let cur = self.tabbar.tabs.iter().rev().find_map(|t| match &t.view {
                     View::Note(p) => Some(p.clone()),
                     _ => None,
                 });
+                // a view that is not in memory yet (a restored tab, a tab that was reopened) is read from its file (LINK-070)
+                self.graphs.ensure(&id);
+                // following the open note, the note of any pane is the open one (LINK-040)
+                let follow = self.graphs.view(&id).is_some_and(|v| v.follows());
+                let open = if follow { self.graphs.open.clone().or(cur) } else { cur };
+                let week_monday = self.cfg.calendar.week_starts_monday;
+                let types = self.settings_note_types(ui.ctx());
+                let prefixes = self.cfg.search.prefixes();
                 if let Some(v) = &self.vault {
                     egui::Frame::new().inner_margin(egui::Margin::symmetric(10, 4)).show(ui, |ui| {
-                        if let Some(c) = self.graphs.global.ui(ui, v, cur.as_deref(), false, crate::graph::Prefs::of(&self.vdata.settings), v.index_epoch()) {
-                            graph_event(&mut self.vdata, self.persist_config, &mut self.actions, c);
+                        let worker = &mut self.search_worker;
+                        let click = self.graphs.split(&id).and_then(|(g, roster)| {
+                            g.ui(ui, v, open.as_deref(), false, crate::graph::Prefs::of(&self.vdata.settings, week_monday, roster, &types, &self.cfg.note_type_colours, prefixes), crate::graph::Env { epoch: v.index_epoch(), worker })
+                        });
+                        if let Some(c) = click {
+                            graph_event(&mut self.graphs, &id, &mut self.vdata, self.persist_config, &mut self.actions, c);
                         }
                     });
                 }
@@ -1068,7 +1131,7 @@ impl ShaleApp {
             if ui.link("Create new note (Ctrl+N)").clicked() {
                 self.actions.push(Action::NewNote { folder: folder.clone() });
             }
-            if ui.link("Go to file (Ctrl+O)").clicked() {
+            if ui.link("Go to file (Ctrl+P)").clicked() {
                 self.modal = Some(Modal::QuickSwitch { query: String::new(), sel: 0 });
             }
             if ui.link("Open the to-do list").clicked() {
@@ -1113,6 +1176,16 @@ impl ShaleApp {
         }
     }
 
+    /// The shortcuts the find bar of a note shows (EDIT-135).
+    fn find_bar_keys(&self) -> crate::find_bar::Keys {
+        crate::find_bar::Keys {
+            find: self.keymap.display(crate::keys::Action::NoteFind),
+            replace: self.keymap.display(crate::keys::Action::NoteReplace),
+            next: self.keymap.display(crate::keys::Action::NoteFindNext),
+            prev: self.keymap.display(crate::keys::Action::NoteFindPrev),
+        }
+    }
+
     fn note_view(&mut self, ui: &mut Ui, rel: PathBuf) {
         if !self.notes.contains_key(&rel) {
             self.actions.push(Action::Open { rel, new_tab: false });
@@ -1122,7 +1195,7 @@ impl ShaleApp {
         let base = fonts.rendered.size;
         let readable = self.cfg.readable_width;
         let ctrl = self.cfg.ctrl_to_follow;
-        let dark = self.cfg.dark_canvas;
+        let dark = self.cfg.interface.dark_canvas;
         let active = self.tabbar.active;
         // the document of the note: its labels, the bibliography in effect, and in the reading view the formatted citations (#646)
         let thesis = self.thesis_view(&rel, self.tabbar.tabs[active].reading);
@@ -1137,12 +1210,7 @@ impl ShaleApp {
         // the find bar, between the toolbars and the text (EDIT-135); over the reading view it says what the reader is to search for (EDIT-138)
         let mut reader_search = None;
         if self.notes.get(&rel).is_some_and(|d| d.unreadable.is_none()) {
-            let keys = crate::find_bar::Keys {
-                find: self.keymap.display(crate::keys::Action::NoteFind),
-                replace: self.keymap.display(crate::keys::Action::NoteReplace),
-                next: self.keymap.display(crate::keys::Action::NoteFindNext),
-                prev: self.keymap.display(crate::keys::Action::NoteFindPrev),
-            };
+            let keys = self.find_bar_keys();
             let keys_on = !self.shortcuts_blocked();
             if self.tabbar.tabs[active].reading {
                 reader_search = self.tabbar.tabs[active].editor.reader_find_bar(ui, &keys, keys_on);
@@ -1157,13 +1225,7 @@ impl ShaleApp {
                 self.actions.push(Action::ShiftHeadings(rel.clone()));
             }
         }
-        // a conflict copy of a cloud client or of Shale, or a note that has one (NET-015)
-        if let Some(notice) = self.vault.as_ref().and_then(|v| crate::app::conflict::notice(v, &rel)) {
-            ui.add_space(4.0);
-            if let Some(a) = crate::app::conflict::banner(ui, &notice) {
-                self.actions.push(a);
-            }
-        }
+        self.note_notices(ui, &rel);
         let mut area = egui::ScrollArea::vertical().id_salt(("note-scroll", self.tabbar.tabs[active].id)).auto_shrink([false, false]);
         // a restored tab is scrolled where it was left, when it is first shown (NAV-038)
         if let Some(y) = self.tabbar.tabs[active].place.restore_scroll.take() {
@@ -1249,7 +1311,8 @@ impl ShaleApp {
                         }
                     } else {
                         tab.editor.apply_settings(&self.cfg, &self.vdata.settings, &self.media);
-                        tab.editor.thesis = thesis.clone();
+                        self.front_hub.tick(vault, &mut self.search_worker);
+                        note_aids(&mut tab.editor, &thesis, &rel, &vault.root, &self.front_hub);
                         if let Some(sel) = tab.place.restore_cursor.take() {
                             tab.editor.restore_selection_chars(ui.ctx(), &doc.text, sel);
                         }
@@ -1330,6 +1393,13 @@ impl ShaleApp {
                     } else {
                         ui.label(small(if d.dirty { "Saving…".to_string() } else { "Saved".to_string() }));
                     }
+                } else if let Some(d) = self.text_tabs.get(&rel).and_then(|t| t.doc.as_ref()) {
+                    // a text file whose save failed says so with the reason, as a note does (DATA-009)
+                    if let (true, Some(e)) = (d.dirty, &d.save_error) {
+                        ui.label(egui::RichText::new("Not saved").size(11.5).color(theme::palette().link_missing)).on_hover_text(e);
+                    } else {
+                        ui.label(small(if d.dirty { "Saving…".to_string() } else { "Saved".to_string() }));
+                    }
                 }
             }
             if let Some(v) = &self.vault {
@@ -1343,7 +1413,7 @@ impl ShaleApp {
             if self.remote.mcp_clients() > 0 {
                 ui.label(egui::RichText::new("● AI tool connected").size(11.5).color(theme::palette().accent)).on_hover_text("An AI tool uses Shale through `shale mcp`. Tools that change things ask you first (Settings → Vault).");
             }
-            if self.cfg.input_log {
+            if self.cfg.troubleshoot.input_log {
                 ui.label(egui::RichText::new("● recording keys").size(11.5).color(theme::palette().link_missing)).on_hover_text(crate::config::input_log_path().to_string_lossy());
             }
             ui.label(small(format!("Shale {} · build {}", env!("CARGO_PKG_VERSION"), crate::config::build_stamp())));
@@ -1426,9 +1496,35 @@ const LEFT_RANGE: std::ops::RangeInclusive<f32> = 170.0..=520.0;
 const RIGHT_WIDTH: f32 = 290.0;
 const RIGHT_RANGE: std::ops::RangeInclusive<f32> = 200.0..=560.0;
 
+/// The part of a pane (`full`, as the pane's Ui was given before anything was drawn in it) that is below what is drawn so far
+/// (its tab bar and header), up to the pane's own edges (#1298). The Ui's own `max_rect` is not that: egui widens it to
+/// every widget that is laid out wider than the pane, and a view that takes its width from it wraps at the wider width and
+/// is cut by the clip rect.
+pub(crate) fn body_rect(ui: &Ui, full: Rect) -> Rect {
+    let top = ui.available_rect_before_wrap().min.y.clamp(full.min.y, full.max.y);
+    Rect::from_min_max(Pos2::new(full.min.x, top), full.max)
+}
+
+/// Draw `add` in a Ui that is exactly `body` and clipped to it (see [`body_rect`]); the pane's Ui takes the room.
+pub(crate) fn in_rect<R>(ui: &mut Ui, body: Rect, add: impl FnOnce(&mut Ui) -> R) -> R {
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(body).layout(egui::Layout::top_down(egui::Align::Min)));
+    child.set_clip_rect(body.intersect(ui.clip_rect()));
+    let r = add(&mut child);
+    ui.allocate_rect(body, Sense::hover());
+    r
+}
+
 /// The width a sidebar starts with: the stored one, within its limits, else the default (LAY-018).
 fn sidebar_width(stored: Option<u32>, default: f32, range: std::ops::RangeInclusive<f32>) -> f32 {
     stored.map_or(default, |w| w as f32).clamp(*range.start(), *range.end())
+}
+
+/// The note's own aids of the editor, set each frame: the thesis view, and for a template note the `{{` list and the keys of its `template:`
+/// block, which also marks what is no placeholder (#1207), and for every note the lists of its front matter (#1295).
+fn note_aids(editor: &mut crate::editor::NoteEditor, thesis: &std::sync::Arc<crate::thesis::View>, rel: &std::path::Path, root: &std::path::Path, front: &crate::front_assist::Hub) {
+    editor.thesis = thesis.clone();
+    editor.assist.template.set(crate::templates::is_template_note(rel).then_some(root), crate::templates::aid);
+    editor.assist.front.set_with(Some(&root.join(rel)), || front.aid(root, rel));
 }
 
 #[cfg(test)]

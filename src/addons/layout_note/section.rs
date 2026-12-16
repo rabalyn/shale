@@ -237,7 +237,7 @@ mod tests {
             url_tail: url_tail.map(str::to_string),
             size: None,
             skip_repeat_below: None,
-            request: HttpRequest { account: "a".into(), method: "GET".into(), url: "https://z.example/f".into(), headers: vec![], body: None, follow: true, to_blob: true },
+            request: HttpRequest { account: "a".into(), method: "GET".into(), url: "https://z.example/f".into(), headers: vec![], body: None, follow: true, to_blob: true, from_input: None, from_output: None },
         }
     }
 

@@ -402,6 +402,28 @@ fn join(text: &str, parts: &[(usize, usize, Arc<Out>)], fonts: &EditorFonts) -> 
     (job, marks)
 }
 
+/// The part of a link that is drawn strongly: the label of `[label](target)`, the alias or the target of a wiki link without the
+/// blanks around it (#1210).
+fn shown_part(text: &str, l: &LinkMark) -> Range<usize> {
+    if l.markdown_style {
+        // [label](target): colour the label
+        let start = l.range.start + if l.embed { 2 } else { 1 };
+        let label_end = text[start..l.range.end].find("](").map(|p| start + p).unwrap_or(l.range.end);
+        start..label_end
+    } else {
+        let inner_start = l.range.start + if l.embed { 3 } else { 2 };
+        let inner_end = l.range.end - 2;
+        let inner = &text[inner_start..inner_end];
+        let (from, shown) = match inner.find('|') {
+            Some(p) => (p + 1, &inner[p + 1..]),
+            None => (0, inner),
+        };
+        // the blanks around the shown text are markup too (#1210): `[[x | Link A ]]` draws `Link A` and nothing else
+        let lead = shown.len() - shown.trim_start().len();
+        inner_start + from + lead..inner_start + from + lead + shown.trim().len()
+    }
+}
+
 /// The format of one block (EDIT-109): what [`highlight_with_math`] makes of a whole text, for the text of a block that starts where nothing is carried over.
 fn format_chunk(text: &str, input: &Input, defined: &HashSet<String>, fonts: &EditorFonts, coloured: &mut Vec<Coloured>) -> Out {
     let raw_lines = input.raw.clone();
@@ -552,20 +574,7 @@ fn format_chunk(text: &str, input: &Input, defined: &HashSet<String>, fonts: &Ed
         });
         let kind = if l.exists { 1 } else { 2 };
         // colour the shown part (target, or alias) strongly
-        let shown = if l.markdown_style {
-            // [label](target): colour the label
-            let start = l.range.start + if l.embed { 2 } else { 1 };
-            let label_end = text[start..l.range.end].find("](").map(|p| start + p).unwrap_or(l.range.end);
-            start..label_end
-        } else {
-            let inner_start = l.range.start + if l.embed { 3 } else { 2 };
-            let inner_end = l.range.end - 2;
-            let inner = &text[inner_start..inner_end];
-            match inner.find('|') {
-                Some(p) => inner_start + p + 1..inner_end,
-                None => inner_start..inner_end,
-            }
-        };
+        let shown = shown_part(text, l);
         set(&mut fmts, l.range.clone(), |f| {
             f.link = kind;
             f.person = l.colour;
@@ -1129,5 +1138,67 @@ mod tests {
         State::new().refresh(Some(&v), Mode::Off, &testing::books());
         assert_eq!(run(&mut cache), (p.link, 1));
         assert_eq!(run(&mut cache), (p.link, 0));
+    }
+
+    /// The text a preview line shows: what is not hidden (transparent) in the laid-out job.
+    fn shown_text(text: &str) -> String {
+        let links: Vec<_> = markdown::find_links(text).into_iter().map(|l| (l, true)).collect();
+        let (job, _) = FormatCache::default().highlight(text, &links, &fonts(), &[], Some(99..99));
+        job.sections.iter().filter(|s| s.format.color != Color32::TRANSPARENT).map(|s| &job.text[s.byte_range.start.0..s.byte_range.end.0]).collect()
+    }
+
+    // spec: EDIT-016, LINK-001, #1210
+    #[test]
+    fn edit_016_a_wiki_link_with_blanks_around_its_bar_shows_only_the_trimmed_alias() {
+        for spaced in ["a [[x | Link A]] b", "a [[x |Link A ]] b", "a [[ x |  Link A  ]] b", "a [[x#Head | Link A]] b", "a [[x\t|\tLink A]] b"] {
+            assert_eq!(shown_text(spaced), "a Link A b", "{spaced:?}");
+        }
+        assert_eq!(shown_text("a [[x|Link A]] b"), "a Link A b");
+        assert_eq!(shown_text("a [[ Target ]] b"), "a Target b", "no alias: the target without its blanks");
+        assert_eq!(shown_text("a  [[x | Link A]]  b"), "a  Link A  b", "the text around the link stays as typed");
+    }
+
+    /// The x of the cursor before the last `probe` in `text` (or at its end when `probe` is empty), in the real layout of the preview line.
+    fn x_of(text: &str, probe: &str) -> f32 {
+        let links: Vec<_> = markdown::find_links(text).into_iter().map(|l| (l, true)).collect();
+        let (mut job, _) = FormatCache::default().highlight(text, &links, &fonts(), &[], Some(99..99));
+        job.wrap.max_width = 100_000.0;
+        let at = if probe.is_empty() { text.len() } else { text.rfind(probe).unwrap() };
+        let chars = text[..at].chars().count();
+        let ctx = egui::Context::default();
+        let raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::Vec2::new(900.0, 700.0))), ..Default::default() };
+        let mut x = None;
+        let mut out = ctx.run_ui(raw, |ui| {
+            let galley = ui.ctx().fonts_mut(|f| f.layout_job(job.clone()));
+            x = Some(galley.pos_from_cursor(egui::text::CCursor::new(chars)).min.x);
+        });
+        out.textures_delta.clear();
+        x.unwrap()
+    }
+
+    // spec: EDIT-016, LINK-001, #1210
+    #[test]
+    fn edit_016_hidden_markup_takes_no_width_so_the_text_after_it_sits_where_it_does_without_the_markup() {
+        // (marked line, the same line without the markup, where to look, whether the text after the markup is looked at too)
+        let cases: [(&str, &str, &str, bool); 9] = [
+            ("- [[261212_Sebastian Reisinger and more|Sebastian]] x", "- Sebastian x", "Sebastian", true),
+            ("- [[a long target name of thirty chars]] x", "- a long target name of thirty chars x", "target", true),
+            ("**bold** x", "bold x", "bold", false),
+            ("*it* x", "it x", "it", false),
+            ("~~s~~ x", "s x", "s", true),
+            ("==mark== x", "mark x", "mark", true),
+            ("`code` x", "code x", "code", false),
+            ("[label](https://a.very.long/url/of/forty/characters) x", "label x", " x", true),
+            ("## H x", "H x", "H", false),
+        ];
+        for (marked, plain, probe, tail) in cases {
+            let room = 1.0;
+            let (a, b) = (x_of(marked, probe), x_of(plain, probe));
+            assert!((a - b).abs() <= room, "{marked:?}: the text is at x {a}, without the markup at {b}");
+            if tail {
+                let (a, b) = (x_of(marked, ""), x_of(plain, ""));
+                assert!((a - b).abs() <= room, "{marked:?}: the line ends at x {a}, without the markup at {b}");
+            }
+        }
     }
 }

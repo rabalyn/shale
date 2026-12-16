@@ -29,8 +29,10 @@ pub(super) fn attaching(tag: &str, encryption: Encryption, files: &[(&str, &[u8]
 
 /// What the window does every frame the text changed: resolve the links against the vault.
 pub(super) fn resolve_links(h: &mut H) {
-    let vault = crate::vault::Vault::open(&h.dir.path().join("vault")).unwrap();
-    h.st.composer.refresh_links(&|t| attach::resolve(&vault, t));
+    // (the box resolves the text it changed with this vault, too, as the window gives it, CHAT-546)
+    h.vault = Some(crate::vault::Vault::open(&h.dir.path().join("vault")).unwrap());
+    let vault = h.vault.as_ref().unwrap();
+    h.st.composer.refresh_links(&|t| attach::resolve(vault, t));
     // (the chips move the buttons: a click must not miss while the box finds its height)
     h.settle_box();
 }
@@ -301,7 +303,7 @@ fn chat_526_a_remembered_decision_does_not_skip_the_confirmation() {
     let (mut h, s) = attaching("chat-526-remembered", Encryption::Encrypted, &[("Dirty.md", DIRTY)], "[[Dirty]]");
     // #835 remembers that this finding was allowed for publishing
     let root = h.dir.path().join("vault");
-    let found = crate::personal_data::scan_vault(&root, &[std::path::Path::new("Dirty.md")], &[]);
+    let found = crate::personal_data::scan_vault(&root, &[std::path::Path::new("Dirty.md")], &[], &crate::personal_data::Known::default(), true, &mut |_, _| true).unwrap();
     assert!(!found.is_empty());
     let mut memory = crate::personal_data::Memory::load(&root);
     memory.allow(crate::publish_rules::PERSONAL_SCOPE, &found);
@@ -420,13 +422,10 @@ fn chat_529_an_upload_is_a_task_with_cancel_and_the_notify_change_is_a_task() {
     h.st.policy_applied(SendPolicy { exclude_insecure: true, ..Default::default() });
     h.frame(vec![]);
     assert_eq!(tasks(&h), [("Applying the setting…".to_string(), false)]);
-    #[cfg(feature = "matrix")]
-    {
-        s.push(ChatUpdate::Restarted);
-        h.frame(vec![]);
-        h.frame(vec![]);
-        assert!(tasks(&h).is_empty(), "{:?}", tasks(&h));
-    }
+    s.push(ChatUpdate::Account(AccountInfo { sync: SyncState::Syncing, ..AccountInfo::default() }));
+    h.frame(vec![]);
+    h.frame(vec![]);
+    assert!(tasks(&h).is_empty(), "{:?}", tasks(&h));
 }
 
 // spec: CHAT-529

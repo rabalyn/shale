@@ -263,7 +263,7 @@ impl Completion {
         &self.base
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(crate) fn phase(&self) -> Phase {
         self.phase
     }
@@ -282,7 +282,7 @@ impl Completion {
     }
 
     /// How many queries the cache holds.
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(crate) fn cache_len(&self) -> usize {
         self.cache.len()
     }
@@ -407,6 +407,6 @@ impl Completion {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 #[path = "completion_tests.rs"]
 mod tests;

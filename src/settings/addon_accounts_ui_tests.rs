@@ -1,4 +1,4 @@
-//! The accounts of an add-on on Settings → Add-ons (EXT-104, EXT-094), driven through the whole window: the form drawn from the
+//! The accounts of an add-on on its own page below Settings → Add-ons (EXT-104, EXT-094, EXT-232), driven through the whole window: the form drawn from the
 //! manifest's schema with a list of records as a table, a form that is refused with the reason, an account that is saved
 //! (its secret in the keyring and not in the settings file), edited and removed. The add-ons are the fixture of
 //! `extension::app::testkit`; `paper` has the manifest with a credential and an account schema.
@@ -6,7 +6,7 @@
 use crate::app::{Options, SettingsTab, ShaleApp};
 use crate::config::text::to_toml_with;
 use crate::extension::accounts::model;
-use crate::extension::app::testkit::{with_settings, Fixture, PAPER_ACCOUNTS};
+use crate::extension::app::testkit::{with_manifest, with_settings, Fixture, PAPER_ACCOUNTS};
 use crate::secret::Secret;
 use crate::ui_test_support::Headless;
 use eframe::egui::PointerButton;
@@ -26,10 +26,12 @@ impl W {
         let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.to_path_buf()), view: None, keys: None }, false);
         let Fixture { app: addons, dir: fixture_dir, .. } = f;
         app.addons_app = addons;
+        // (the page of an add-on that is switched off is read-only, EXT-233: these tests change accounts)
+        app.cfg.enabled_addons = vec!["paper".to_string()];
         let mut hl = Headless::new();
         hl.set_size(eframe::egui::Vec2::new(1500.0, 2400.0));
         hl.frames(&mut app, 4);
-        app.open_settings(SettingsTab::Addons);
+        app.open_settings(SettingsTab::addon("paper"));
         hl.frames(&mut app, 4);
         W { app, hl, dir, _fixture_dir: fixture_dir }
     }
@@ -194,6 +196,77 @@ fn zam_015_the_preview_button_of_a_query_row_runs_in_the_background_and_shows_th
     assert_eq!(script.seen("invoke").len(), 2);
 }
 
+/// The tail of a manifest like Zammad's: the buttons of the form (`account`: the check and the examples) and the list the examples go into.
+const BUTTON_ACCOUNTS: &str = "
+[credential]
+field = \"token\"
+scheme = \"token\"
+[[actions]]
+id = \"check\"
+label = \"Check the account\"
+account = true
+[[actions]]
+id = \"examples\"
+label = \"Add an example\"
+account = true
+[account_schema]
+[[account_schema.fields]]
+id = \"queries\"
+label = \"Queries\"
+kind = \"list\"
+[[account_schema.fields.fields]]
+id = \"name\"
+label = \"Name\"
+kind = \"text\"
+[[account_schema.fields.fields]]
+id = \"text\"
+label = \"Search\"
+kind = \"text\"
+";
+
+// spec: ZAM-002, ZAM-014, EXT-104, EXT-094
+#[test]
+fn zam_002_the_account_form_has_the_buttons_check_the_account_and_add_an_example_from_the_manifest() {
+    let f = with_settings("acct-buttons", BUTTON_ACCOUNTS);
+    let script = f.script.clone();
+    let examples = json!([{"name": "By tag", "text": "tags:vpn"}, {"name": "By state", "text": "state.name:closed"}]);
+    script.answer("examples", vec![json!({"records": {"list": "queries", "items": examples}}), json!({"records": {"list": "queries", "items": examples}}), json!({"records": {"list": "queries", "items": examples}})]);
+    script.answer("check", vec![json!({"lines": ["Signed in as Julia Agent (julia), roles: Agent.", "The token may read tickets (ticket.agent)."]})]);
+    let mut w = W::new("buttons", f);
+    // a new account has both buttons, but the token is kept for a saved account only: nothing is asked
+    w.click("Add account");
+    assert!(w.shows("Check the account") && w.shows("Add an example"), "{:?}", w.hl.text);
+    w.click("Check the account");
+    w.click("Add an example");
+    assert!(script.seen("invoke").is_empty() && w.rows_of_queries() == 0, "a new account asks nothing");
+    w.click("Cancel");
+    // a saved account
+    let mut a = crate::extension::accounts::Account::new(&w.app.addons_app.manifest("paper").and_then(|m| m.account_schema).unwrap());
+    (a.id, a.name, a.url) = ("acct".into(), "Support".into(), "https://helpdesk.example.com".into());
+    model::upsert(&mut w.app.cfg.addons, "paper", a);
+    w.click("Edit");
+    // the check runs in the background and says what the add-on found
+    w.click("Check the account");
+    crate::ui_test_support::poll_until("the check", || w.shows("Check the account: Signed in as Julia Agent (julia), roles: Agent."));
+    assert!(w.shows("The token may read tickets (ticket.agent)."), "{:?}", w.hl.text);
+    let seen = script.seen("invoke");
+    assert_eq!((seen.len(), seen[0]["action"].as_str(), seen[0]["account"].as_str()), (1, Some("check"), Some("acct")), "{seen:?}");
+    // an example goes into the list, one more each time, and no example twice
+    w.click("Add an example");
+    crate::ui_test_support::poll_until("the first example", || w.rows_of_queries() == 1);
+    assert_eq!(w.app.addons_app.form().unwrap().account.values["queries"][0], json!({"name": "By tag", "text": "tags:vpn"}));
+    assert!(w.shows("Add an example: Added the example “By tag” to the list."), "{:?}", w.hl.text);
+    w.click("Add an example");
+    crate::ui_test_support::poll_until("the second example", || w.rows_of_queries() == 2);
+    w.click("Add an example");
+    crate::ui_test_support::poll_until("all examples are in", || w.shows("All the examples are in the list already."));
+    assert_eq!(w.rows_of_queries(), 2);
+    // a refusal is shown in the add-on's own words
+    script.refuse("check", &["Zammad refused the token."]);
+    w.click("Check the account");
+    crate::ui_test_support::poll_until("the refusal", || w.shows("Check the account: Zammad refused the token."));
+}
+
 /// The tail of a manifest whose list has two text columns, like Zammad's queries (a name and a search).
 const TWO_TEXT_COLUMNS: &str = "
 [credential]
@@ -233,4 +306,14 @@ fn ext_104_the_text_boxes_of_a_table_are_wide_enough_to_read_in_a_wide_and_in_a_
             assert!(row.iter().all(|b| b.width() > 200.0), "a wide window gives the boxes the room: {boxes:?}");
         }
     }
+}
+
+// spec: EXT-284, EXT-104
+#[test]
+fn ext_284_a_chat_add_on_shows_where_its_accounts_are_managed_and_no_account_list_or_form() {
+    // (a manifest whose families name the chat events is a chat add-on, EXT-162; its accounts are the chat's)
+    let mut w = W::new("chat", with_manifest("acct-chat", "paper", "families = [\"chat_event\"]", PAPER_ACCOUNTS));
+    assert!(w.shows("Accounts of Paper") && w.shows("The accounts of Paper are managed in Settings → Chat."), "{:?}", w.hl.text);
+    assert!(!w.shows("No Paper account yet.") && !w.shows("Add account"), "the account of the settings file is not offered: {:?}", w.hl.text);
+    assert!(model::read(&w.app.cfg.addons, "paper").is_empty());
 }

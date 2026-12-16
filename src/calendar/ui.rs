@@ -80,6 +80,8 @@ pub enum CalAction {
     },
     /// undo the last move or resize (CAL-040)
     Undo,
+    /// open the note that was made from the event (CAL-046)
+    OpenNote(std::path::PathBuf),
     /// tell the person something (a drag that cannot be done and why, CAL-039)
     Notice(String),
 }
@@ -1021,6 +1023,7 @@ impl CalendarView {
                         action = Some(CalAction::Import(occ.clone()));
                         close = true;
                     }
+                    meeting_note_button(ui, store, &e, &occ, &mut rects, &mut action, &mut close);
                     if !series {
                         let b = ui.button("Edit").on_hover_text("Change the event or move it to another calendar");
                         rects.push(("popup-edit".into(), b.rect));
@@ -1037,32 +1040,7 @@ impl CalendarView {
                 });
                 // a repeating event: this date only, or all of them (CAL-007)
                 if series {
-                    ui.horizontal(|ui| {
-                        let b = ui.button("Edit this date").on_hover_text("Change only this date; the other repeats stay as they are");
-                        rects.push(("popup-edit-one".into(), b.rect));
-                        if b.clicked() {
-                            action = Some(CalAction::EditOne(occ.clone()));
-                            close = true;
-                        }
-                        let b = ui.button("Edit all repeats").on_hover_text("Change the repeating event: its times, how it repeats, its reminders");
-                        rects.push(("popup-edit".into(), b.rect));
-                        if b.clicked() {
-                            action = Some(CalAction::Edit(occ.clone()));
-                            close = true;
-                        }
-                    });
-                    ui.horizontal(|ui| {
-                        let b = ui.button(egui::RichText::new("Delete this date").color(theme::palette().link_missing)).on_hover_text("Remove only this date; the other repeats stay");
-                        rects.push(("popup-delete-one".into(), b.rect));
-                        if b.clicked() {
-                            new_confirm = Some(Confirm::One);
-                        }
-                        let b = ui.button(egui::RichText::new("Delete all repeats").color(theme::palette().link_missing)).on_hover_text(format!("Remove it, with all its repeats, from “{}”", src.name));
-                        rects.push(("popup-delete".into(), b.rect));
-                        if b.clicked() {
-                            new_confirm = Some(Confirm::All);
-                        }
-                    });
+                    series_buttons(ui, &occ, &src.name, &mut rects, &mut action, &mut close, &mut new_confirm);
                 }
             });
         });
@@ -1080,6 +1058,47 @@ impl CalendarView {
             p.confirm = new_confirm;
         }
         action
+    }
+}
+
+/// The buttons of a repeating event in the popup: change or delete this date only, or all repeats (CAL-007).
+fn series_buttons(ui: &mut Ui, occ: &Occ, calendar: &str, rects: &mut Vec<(String, Rect)>, action: &mut Option<CalAction>, close: &mut bool, new_confirm: &mut Option<Confirm>) {
+    ui.horizontal(|ui| {
+        let b = ui.button("Edit this date").on_hover_text("Change only this date; the other repeats stay as they are");
+        rects.push(("popup-edit-one".into(), b.rect));
+        if b.clicked() {
+            *action = Some(CalAction::EditOne(occ.clone()));
+            *close = true;
+        }
+        let b = ui.button("Edit all repeats").on_hover_text("Change the repeating event: its times, how it repeats, its reminders");
+        rects.push(("popup-edit".into(), b.rect));
+        if b.clicked() {
+            *action = Some(CalAction::Edit(occ.clone()));
+            *close = true;
+        }
+    });
+    ui.horizontal(|ui| {
+        let b = ui.button(egui::RichText::new("Delete this date").color(theme::palette().link_missing)).on_hover_text("Remove only this date; the other repeats stay");
+        rects.push(("popup-delete-one".into(), b.rect));
+        if b.clicked() {
+            *new_confirm = Some(Confirm::One);
+        }
+        let b = ui.button(egui::RichText::new("Delete all repeats").color(theme::palette().link_missing)).on_hover_text(format!("Remove it, with all its repeats, from “{calendar}”"));
+        rects.push(("popup-delete".into(), b.rect));
+        if b.clicked() {
+            *new_confirm = Some(Confirm::All);
+        }
+    });
+}
+
+/// "Meeting note" in the popup of an event that a note was made from (CAL-046, TPL-083): it opens the note.
+fn meeting_note_button(ui: &mut Ui, store: &CalendarStore, e: &crate::calendar::ics::Event, occ: &Occ, rects: &mut Vec<(String, Rect)>, action: &mut Option<CalAction>, close: &mut bool) {
+    let Some(note) = store.note_of(e, occ) else { return };
+    let b = ui.button(crate::i18n::tr("calendar-meeting-note")).on_hover_text(crate::i18n::tr("calendar-meeting-note-hover"));
+    rects.push(("popup-meeting-note".into(), b.rect));
+    if b.clicked() {
+        *action = Some(CalAction::OpenNote(note.clone()));
+        *close = true;
     }
 }
 

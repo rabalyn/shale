@@ -4,7 +4,7 @@
 use super::*;
 use crate::extension::accounts::testkit::{self, wait_for, Script};
 use serde_json::json;
-use shale_source_protocol::{feature, AccountSchema};
+use shale_source_protocol::{feature, AccountSchema, PendingProposal};
 use std::path::Path;
 
 const FEATURES: [&str; 1] = [feature::SYNC_CONFIRM];
@@ -50,7 +50,7 @@ fn ext_105_a_run_asks_for_everything_of_the_account_until_there_is_no_more_and_o
     assert_eq!(calls, vec![json!({"account": "a1", "collection": "*"}); 2]);
     // the vault, the time zone, the account's record and the horizon are sent when the caller has them (EXT-099, EXT-103, EXT-104)
     let record = AccountRecord { name: "Work".into(), url: "https://zammad.example".into(), folder: "Tickets".into(), values: serde_json::Map::from_iter([("max_file_mb".to_string(), json!(25))]) };
-    let target = Target { vault: Some("v1".into()), time_zone: Some("UTC0".into()), record: Some(record), horizon_months: Some(6), confirmed: false, manual: false };
+    let target = Target { vault: Some("v1".into()), time_zone: Some("UTC0".into()), record: Some(record), horizon_months: Some(6), confirmed: false, manual: false, pending: Vec::new() };
     s.start(host.requester(), "ext105run", "a2", vault, &target, || {}).unwrap();
     finished(&mut s);
     assert_eq!(
@@ -165,17 +165,24 @@ fn zam_035_the_counts_of_a_run_are_the_line_of_the_account_that_the_sync_of_toda
     assert_eq!(counts_line(&SyncCounts::default(), 0, 0), "0 new, 0 changed, 0 unchanged");
 }
 
-// spec: ZAM-035, EXT-105
+// spec: ZAM-035, EXT-105, OWN-003
 #[test]
 fn zam_035_the_last_result_of_an_account_says_what_the_run_counted_and_what_the_host_wrote() {
     let mut s = Scheduler::default();
     let k = ("x".to_string(), "a1".to_string());
     s.last.insert(k.clone(), (Outcome::Done, Some(SyncCounts { new: 1, ..SyncCounts::default() })));
     assert_eq!(s.last_text("x", "a1").unwrap(), "The last sync finished. 1 new, 0 changed, 0 unchanged");
-    s.wrote("x", "a1", 2, 1);
+    s.wrote("x", "a1", 2, 1, 0);
     assert_eq!(s.last_text("x", "a1").unwrap(), "The last sync finished. 1 new, 0 changed, 0 unchanged, 1 repeated logos left out, 2 conflict copies");
     s.last.insert(k.clone(), (Outcome::Failed("no network".into()), Some(SyncCounts { failed: 1, ..SyncCounts::default() })));
     assert_eq!(s.last_text("x", "a1").unwrap(), "The last sync failed: no network. 0 new, 0 changed, 0 unchanged, 1 repeated logos left out, 2 conflict copies, 1 failed");
+    // notes that a newer Shale wrote are left as they are, and that is said once for the run with their number (OWN-003)
+    s.last.insert(k.clone(), (Outcome::Done, Some(SyncCounts { new: 1, ..SyncCounts::default() })));
+    s.wrote("x", "a1", 0, 0, 2);
+    s.wrote("x", "a1", 0, 0, 1);
+    let said = s.last_text("x", "a1").unwrap();
+    assert!(said.ends_with("3 notes were left as they are: a newer Shale wrote their check line. Update Shale.") && said.matches("Update Shale").count() == 1, "{said}");
+    s.written.clear();
     // a run that said nothing has the sentence only, and an account that never ran has none
     s.last.insert(k, (Outcome::Cancelled, None));
     assert_eq!(s.last_text("x", "a1").unwrap(), "The last sync was cancelled.");
@@ -219,4 +226,30 @@ fn zam_059_a_run_the_person_started_says_so_and_a_scheduled_one_does_not() {
     finished(&mut s);
     let calls = script.seen(methods::SYNC);
     assert_eq!(calls, vec![json!({"account": "a1", "collection": "*"}), json!({"account": "a1", "collection": "*", "manual": true})]);
+}
+
+// spec: EXT-289, EXT-004
+#[test]
+fn ext_289_a_run_names_the_pending_proposals_to_an_add_on_that_listed_the_feature_and_to_no_other() {
+    let target = Target { pending: vec![PendingProposal { family: None, id: "7".into() }, PendingProposal { family: Some("contact".into()), id: "9".into() }], ..Target::default() };
+    let named = json!([{"id": "7"}, {"family": "contact", "id": "9"}]);
+    let mut s = Scheduler::default();
+    // the add-on lists `sync-pending`: every call of the run carries the entries, and nothing about them is a text
+    let script = Script::with_sync(&[feature::SYNC_CONFIRM, feature::SYNC_PENDING], vec![json!({"more": true}), json!({})], false);
+    let host = testkit::host("ext289yes", &script, None);
+    s.start(host.requester(), "ext289yes", "a1", Path::new("v"), &target, || {}).unwrap();
+    assert_eq!(finished(&mut s).outcome, Outcome::Done);
+    assert_eq!(script.seen(methods::SYNC), vec![json!({"account": "a1", "collection": "*", "pending": named}); 2]);
+    // an add-on of before the feature: the call is the one it always got
+    let script = Script::with_sync(&FEATURES, vec![json!({})], false);
+    let host = testkit::host("ext289no", &script, None);
+    s.start(host.requester(), "ext289no", "a1", Path::new("v"), &target, || {}).unwrap();
+    assert_eq!(finished(&mut s).outcome, Outcome::Done);
+    assert_eq!(script.seen(methods::SYNC), vec![json!({"account": "a1", "collection": "*"})], "no `pending` for an add-on that did not negotiate it");
+    // nothing pending: no field at all, as before
+    let script = Script::with_sync(&[feature::SYNC_CONFIRM, feature::SYNC_PENDING], vec![json!({})], false);
+    let host = testkit::host("ext289none", &script, None);
+    s.start(host.requester(), "ext289none", "a1", Path::new("v"), &Target::default(), || {}).unwrap();
+    finished(&mut s);
+    assert_eq!(script.seen(methods::SYNC), vec![json!({"account": "a1", "collection": "*"})]);
 }

@@ -97,7 +97,49 @@ pub(super) fn forget_clipboard(texts: &[String]) {
     }
 }
 
+/// The answers of the window to the questions about the text below deleted messages, done (OWN-016): Keep is remembered, Delete takes exactly the blocks that were shown out of the
+/// note and its copies. What could not be written waits (told once) and is returned; what the note says has changed since it was shown is told, and it asks again.
+fn do_answers(
+    io: &mut AppIo,
+    st: &mut crate::chat::archive::state::ArchiveState,
+    dir: &std::path::Path,
+    answers: Vec<crate::chat::archive::questions::Answer>,
+    now: i64,
+    told: &mut Vec<String>,
+) -> Vec<crate::chat::archive::questions::Answer> {
+    use crate::chat::archive::questions::{self, Deleted, Reply};
+    let mut waiting = vec![];
+    for a in answers {
+        let done = match a.reply {
+            Reply::Keep => questions::keep(dir, &a.question.note, &a.question.anchor, now).map(|_| Deleted::Done),
+            Reply::Delete => questions::delete(io, dir, &a.question, now),
+        };
+        let name = crate::vault::rel_to_string(&a.question.note);
+        match done {
+            Ok(Deleted::Done) => st.questions.retain(|q| !(q.note == a.question.note && q.anchor == a.question.anchor)),
+            Ok(Deleted::Changed) => told.push(format!("{name} changed since it was shown: it asks again.")),
+            Ok(Deleted::Nothing) => told.push(format!("Your text in {name} was not taken out: the note could not be changed.")),
+            // not written: the answer waits and is tried again
+            Err(e) => {
+                // told once; the answer stays and is tried again later
+                if st.answers_told.insert((a.question.note.clone(), a.question.anchor.clone())) {
+                    told.push(format!("Could not answer for {name}: {e}. Shale tries again."));
+                }
+                waiting.push(a);
+            }
+        }
+    }
+    waiting
+}
+
 impl ShaleApp {
+    /// The lock on the vault's files for what the archive does in a frame by itself: taken when it is free right now. While a sync or a move has
+    /// it nothing is done, what was to be done stays where it is, and the release wakes the window (PERF-027). The window never waits for the lock
+    /// here: that stopped it for up to 30 seconds, again and again for as long as the sync ran.
+    fn archive_tree(&mut self, ctx: &eframe::egui::Context) -> Option<crate::git::TreeGuard> {
+        self.try_hold_sync_tree_or_wake(Some(ctx.clone()))
+    }
+
     /// The archive folder of the settings, as a folder of the vault: below the addons folder (ADDON-002, CHAT-412),
     /// checked again each time it is used (ADDON-006). A refusal names the setting; the action stops and nothing is written.
     pub(super) fn archive_folder(&self) -> Result<PathBuf, String> {
@@ -266,10 +308,126 @@ impl ShaleApp {
         }
         self.archive_sync(ctx);
         self.archive_follow(ctx);
+        self.archive_questions(ctx);
         self.archive_files(ctx, &rooms);
         self.archive_room_search();
         self.archive_menu_link();
         self.archive_room_dir();
+    }
+
+    /// The question about the text below deleted messages (OWN-016): the notes are scanned when the vault or an open buffer has changed and stayed so for a moment, the window
+    /// opens when there is something to ask that was not put off and the person is not typing (until then they are told once), and what was answered is done: Keep is remembered,
+    /// Delete takes exactly the blocks that were shown out of the note and its copies. Nothing is written while a sync changes the files: the answers wait in the state until it is
+    /// done, and none is dropped. It runs with the frames the window has anyway, and with the one that the end of the sync asks for.
+    fn archive_questions(&mut self, ctx: &eframe::egui::Context) {
+        use crate::chat::archive::questions::{self, Answer};
+        if self.vault.is_none() {
+            return;
+        }
+        let now = crate::time::now();
+        let replies = crate::chat::archive::ui::questions_window(ctx, &mut self.chat.archive);
+        for (note, anchor, reply) in replies {
+            if let Some(question) = self.chat.archive.questions.iter().find(|q| q.note == note && q.anchor == anchor).cloned() {
+                // one answer for a note and a block id: the last one wins
+                self.chat.archive.answers.retain(|a| !(a.question.note == note && a.question.anchor == anchor));
+                self.chat.archive.answers.push(Answer { question, reply });
+                self.chat.archive.answers_retry = None;
+            }
+        }
+        // has the vault, or a note that is open, changed since the notes were looked at?
+        let key = self.vault.as_ref().map(|v| (v.generation, self.notes.values().fold(0u64, |a, d| a.wrapping_add(d.text.rev())))).unwrap_or_default();
+        let st = &mut self.chat.archive;
+        if st.questions_seen.as_ref().map(|s| s.0) != Some(key) {
+            st.questions_seen = Some((key, Instant::now()));
+        }
+        let settled = st.questions_seen.as_ref().is_some_and(|s| s.1.elapsed() > Duration::from_secs(1));
+        let scan = st.questions_show || (settled && st.questions_key != Some(key));
+        // the questions that waited for the person to stop typing are shown as soon as they have (no scan for that)
+        if !st.questions_ready.is_empty() && !ctx.egui_wants_keyboard_input() && !st.questions_open {
+            st.questions = std::mem::take(&mut st.questions_ready);
+            st.questions_open = true;
+            st.questions_told = false;
+        }
+        // answers that failed are tried again after a while or when the notes changed, not every frame
+        let retry = st.answers_retry.is_none_or(|t| t.elapsed() > Duration::from_secs(30)) || st.questions_key != Some(key);
+        let answering = !st.answers.is_empty() && retry;
+        if !scan && !answering {
+            return;
+        }
+        // writing waits for the sync to be done, the window does not
+        let Some(_tree) = self.archive_tree(ctx) else { return };
+        let Some(vault) = self.vault.as_mut() else { return };
+        let mut io = AppIo { vault, notes: &mut self.notes, undo: &mut self.undo };
+        let Ok(dir) = io.purge_store() else { return };
+        let mut told = vec![];
+        let answers = if answering { std::mem::take(&mut self.chat.archive.answers) } else { vec![] };
+        let waiting = do_answers(&mut io, &mut self.chat.archive, &dir, answers, now, &mut told);
+        if !waiting.is_empty() {
+            self.chat.archive.answers_retry = Some(Instant::now());
+        }
+        // (what is waiting was not tried now: it stays, with what failed)
+        let mut kept: Vec<Answer> = std::mem::take(&mut self.chat.archive.answers);
+        kept.extend(waiting);
+        self.chat.archive.answers = kept;
+        if scan || !told.is_empty() {
+            let st = &mut self.chat.archive;
+            st.questions_key = Some(key);
+            let records = match questions::read(&dir) {
+                Ok(r) => r,
+                Err(e) => {
+                    // really nothing is asked: what was answered Keep is not known now
+                    if !st.questions_damaged_told {
+                        st.questions_damaged_told = true;
+                        told.push(format!("The record of the questions about deleted messages could not be read, so nothing is asked now: {e}"));
+                    }
+                    st.questions_show = false;
+                    for t in told {
+                        self.toast(t);
+                    }
+                    return;
+                }
+            };
+            if !st.questions_damaged_told && !questions::damaged(&dir).is_empty() {
+                st.questions_damaged_told = true;
+                told.push("The record of the questions about deleted messages was damaged and was set aside as questions.json.broken-… beside the purge queue; what you answered Keep is asked again.".to_string());
+            }
+            // a Delete that was interrupted is finished first (the purge of the history must not be lost)
+            if records.iter().any(|r| r.deleting && !r.deleted) && questions::finish(&mut io, &dir, now).is_err() {
+                told.push("Taking your text out of the copies of a note was not finished; Shale tries again.".to_string());
+            }
+            let records = questions::read(&dir).unwrap_or(records);
+            let all = questions::scan(&io, &records);
+            let _ = questions::reconcile(&dir, &records, &all);
+            st.questions_total = all.len();
+            let unanswered: Vec<_> = all.iter().filter(|q| !q.kept).cloned().collect();
+            let fresh = unanswered.iter().any(|q| !st.questions_later.contains(&(q.note.clone(), q.anchor.clone())));
+            if st.questions_show {
+                // asked for from the settings: everything, what was kept too, and what was put off
+                st.questions_show = false;
+                st.questions = all;
+                st.questions_open = !st.questions.is_empty();
+            } else if !st.questions_open && fresh {
+                if ctx.egui_wants_keyboard_input() {
+                    // (not while the person types: the result of this scan is kept and shown when they stop)
+                    st.questions_ready = unanswered.clone();
+                    if !st.questions_told {
+                        st.questions_told = true;
+                        told.push(format!("{} deleted messages have text of yours below them. Shale asks when you stop typing, or from Settings, Matrix.", unanswered.len()));
+                    }
+                } else {
+                    st.questions = unanswered;
+                    st.questions_open = true;
+                    st.questions_told = false;
+                }
+            } else if st.questions_open {
+                // the list shown follows the notes: what was answered or changed elsewhere goes, what is new comes
+                st.questions = unanswered;
+                st.questions_open = !st.questions.is_empty();
+            }
+        }
+        for t in told {
+            self.toast(t);
+        }
     }
 
     /// The archive follows the server (CHAT-438…CHAT-441): what the sources answered (a text that could be read at last, an
@@ -283,12 +441,18 @@ impl ShaleApp {
             return;
         }
         if self.chat.archive.follow.has_answers() {
-            let Some(_tree) = self.hold_sync_tree() else { return ctx.request_repaint_after(AUTO_EVERY) };
+            let Some(_tree) = self.archive_tree(ctx) else { return };
             for (account, events) in self.chat.archive.follow.take_answers() {
                 let (Some(entry), Some(vault)) = (self.cfg.chat_accounts.iter().find(|e| e.id == account).cloned(), self.vault.as_mut()) else { continue };
                 let mut io = AppIo { vault, notes: &mut self.notes, undo: &mut self.undo };
-                if let Err(e) = follow::apply(&mut io, &entry, &events) {
-                    self.toast(e);
+                match follow::apply(&mut io, &entry, &events) {
+                    Ok(written) => {
+                        let left = written.iter().filter(|w| w.left && self.chat.archive.left_alone.insert(w.path.clone())).count();
+                        if left > 0 {
+                            self.toast(format!("{left} chat notes were left as they are: a newer Shale wrote their check line. Update Shale."));
+                        }
+                    }
+                    Err(e) => self.toast(e),
                 }
             }
         }
@@ -349,7 +513,7 @@ impl ShaleApp {
             ctx.request_repaint_after(AUTO_EVERY);
             return;
         }
-        let Some(_tree) = self.hold_sync_tree() else { return };
+        let Some(_tree) = self.archive_tree(ctx) else { return };
         self.chat.archive.last_auto = Some(Instant::now());
         let folder = match self.archive_folder() {
             Ok(f) => f,
@@ -360,6 +524,7 @@ impl ShaleApp {
         };
         let mut told = vec![];
         let limit = files::limit_bytes(self.cfg.chat_archive_max_file_mb);
+        let mut left = 0usize;
         for chat in std::mem::take(&mut self.chat.archive.dirty) {
             let Some(entry) = self.cfg.chat_accounts.iter().find(|e| e.id == chat.account).cloned() else { continue };
             let Some(since) = consent::auto_since(&entry, &chat.room).filter(|_| consent::given(&entry)) else { continue };
@@ -370,6 +535,8 @@ impl ShaleApp {
             let room = Room { entry: &entry, room_id: &chat.room, room_name: &room_name, folder: &folder, since };
             match auto::sync_room(&mut io, &room, &events) {
                 Ok(written) => {
+                    // notes of a newer Shale are left as they are; that is said once, with their number, not for each note (OWN-003)
+                    left += written.iter().filter(|w| w.left && self.chat.archive.left_alone.insert(w.path.clone())).count();
                     // one line for the notes of the days this round made (a new room has several)
                     let made: Vec<_> = written.iter().filter(|w| w.created).collect();
                     if let Some(first) = made.first() {
@@ -383,6 +550,9 @@ impl ShaleApp {
                 }
                 Err(e) => told.push(e),
             }
+        }
+        if left > 0 {
+            told.push(format!("{left} chat notes were left as they are: a newer Shale wrote their check line. Update Shale."));
         }
         for t in told {
             self.toast(t);
@@ -404,16 +574,19 @@ impl ShaleApp {
         if on {
             self.chat.pump_archive_files();
         }
-        // a write that ended: link the file in its block
-        if let Some((w, result)) = self.chat.archive.files.poll_write() {
-            match result {
-                Ok(rel) => self.archive_link_file(&w, &rel),
-                Err(why) => self.chat.archive.files.failed(&w, &format!("Could not save {}: {why}", w.name)),
+        // a write that ended: link the file in its block; while a sync changes the files the end of the write stays where it is
+        if self.chat.archive.files.is_writing() {
+            let Some(_tree) = self.archive_tree(ctx) else { return };
+            if let Some((w, result)) = self.chat.archive.files.poll_write() {
+                match result {
+                    Ok(rel) => self.archive_link_file(&w, &rel),
+                    Err(why) => self.chat.archive.files.failed(&w, &format!("Could not save {}: {why}", w.name)),
+                }
             }
         }
         // the next file that arrived is written
         while on && self.chat.archive.files.can_write() {
-            let Some(_tree) = self.hold_sync_tree() else { break };
+            let Some(_tree) = self.archive_tree(ctx) else { return };
             let Some((w, bytes)) = self.chat.archive.files.next_write() else { break };
             let Some(entry) = self.cfg.chat_accounts.iter().find(|e| e.id == w.chat.account).cloned() else { continue };
             let event = state::loaded_events(&self.chat, &w.chat).into_iter().find(|e| e.event_id == w.event_id && save::attachment_of(e).is_some_and(|a| a.source == w.key));
@@ -443,11 +616,10 @@ impl ShaleApp {
         }
     }
 
-    /// Put the link of a file that was written into its message's block.
+    /// Put the link of a file that was written into its message's block. The caller holds the lock on the vault's files.
     fn archive_link_file(&mut self, w: &files::Want, rel: &Path) {
         let Some(entry) = self.cfg.chat_accounts.iter().find(|e| e.id == w.chat.account).cloned() else { return };
         let event = state::loaded_events(&self.chat, &w.chat).into_iter().find(|e| e.event_id == w.event_id);
-        let Some(_tree) = self.hold_sync_tree() else { return self.chat.archive.files.failed(w, "The sync was changing files.") };
         let (Some(event), Some(vault)) = (event, self.vault.as_mut()) else { return self.chat.archive.files.failed(w, "The message is not loaded any more.") };
         let mut io = AppIo { vault, notes: &mut self.notes, undo: &mut self.undo };
         match files::link(&mut io, &entry, &event, rel) {

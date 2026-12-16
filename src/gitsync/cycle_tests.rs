@@ -66,6 +66,92 @@ fn commits_everything_with_prefix_and_suffix_but_not_temp_files() {
     assert!(r.summary().contains("no remote"));
 }
 
+// spec: SYNC-006, DATA-021
+#[test]
+fn data_021_a_half_renamed_note_gets_its_name_back_before_the_commit_and_hidden_swap_files_are_never_committed() {
+    let env = Env::new("hidden-names");
+    let v = env.folder("vault");
+    env.git(&v, &["init", "--quiet"]);
+    write(&v, "Plan.md", "my plan\n");
+    let opts = Options { commit_prefix: String::new(), commit_suffix: String::new(), host: "laptop".into(), stamp: STAMP.into(), holding: None, private_folders: vec![] };
+    sync(&env.git, &v, &opts, &TreeLock::default()).unwrap();
+    // a crash left the note under its hidden name (long ago), and a swap file next to it
+    fs::rename(v.join("Plan.md"), v.join(format!("{}1-2-0-Plan.md", shale_fsio::CASE_PREFIX))).unwrap();
+    write(&v, &format!("{}1-3-0-{:016x}-Other.md", shale_fsio::SWAP_PREFIX, 0), "left over");
+    let r = sync(&env.git, &v, &opts, &TreeLock::default()).unwrap();
+    // the note is back under its name, so nothing is deleted; the old swap file is settled before the commit: its text is a visible conflict
+    // copy (the one change of this sync), and no hidden name is ever committed
+    assert_eq!(r.committed, 1);
+    assert_eq!(fs::read_to_string(v.join("Plan.md")).unwrap(), "my plan\n");
+    let files = env.git(&v, &["ls-files"]);
+    let files: Vec<&str> = files.lines().collect();
+    assert!(files.len() == 2 && files.contains(&"Plan.md") && files.iter().any(|f| f.starts_with("Other (conflict ")), "{files:?}");
+    // a young swap file (a save that may be running now) and a temporary file are left out of the commit, and the sync does not wait for them
+    let now = std::time::UNIX_EPOCH.elapsed().unwrap().as_secs();
+    write(&v, &format!("{}1-9-{now}-{:016x}-Young.md", shale_fsio::SWAP_PREFIX, 0), "running");
+    write(&v, &format!("{}1-9-9", shale_fsio::TMP_PREFIX), "half written");
+    let r = sync(&env.git, &v, &opts, &TreeLock::default()).unwrap();
+    assert_eq!(r.committed, 0);
+    // a name that is too young may belong to a rename that is running now: the sync stops with an error and commits nothing
+    let now = std::time::UNIX_EPOCH.elapsed().unwrap().as_secs();
+    fs::rename(v.join("Plan.md"), v.join(format!("{}1-4-{now}-Plan.md", shale_fsio::CASE_PREFIX))).unwrap();
+    let Err(e) = sync(&env.git, &v, &opts, &TreeLock::default()) else { panic!("the sync must stop") };
+    assert!(e.contains("renamed"), "{e}");
+    assert_eq!(env.git(&v, &["rev-list", "--count", "HEAD"]), "2");
+}
+
+// spec: SYNC-006, DATA-021, DATA-022
+#[cfg(unix)]
+#[test]
+fn data_021_a_hidden_name_that_cannot_be_settled_stops_the_sync_and_names_the_file() {
+    let env = Env::new("hidden-stuck");
+    let v = env.folder("vault");
+    env.git(&v, &["init", "--quiet"]);
+    write(&v, "Note.md", "hello\n");
+    let opts = Options { commit_prefix: String::new(), commit_suffix: String::new(), host: "laptop".into(), stamp: STAMP.into(), holding: None, private_folders: vec![] };
+    sync(&env.git, &v, &opts, &TreeLock::default()).unwrap();
+    // a hidden link whose old name is taken: it is neither a file nor a folder, so nothing can be done with it
+    let hidden = v.join(format!("{}1-2-0-Link.md", shale_fsio::CASE_PREFIX));
+    std::os::unix::fs::symlink("Note.md", &hidden).unwrap();
+    write(&v, "Link.md", "taken\n");
+    let Err(e) = sync(&env.git, &v, &opts, &TreeLock::default()) else { panic!("the sync must stop") };
+    assert!(e.contains(".shale-case-") && e.contains("hidden name"), "{e}");
+    assert_eq!(env.git(&v, &["rev-list", "--count", "HEAD"]), "1", "nothing was committed");
+}
+
+// spec: SYNC-006, DATA-021, DATA-022
+#[cfg(unix)]
+#[test]
+fn data_021_an_unreadable_folder_stops_the_sync_only_when_git_tracks_files_below_it() {
+    use std::os::unix::fs::PermissionsExt;
+    let env = Env::new("unreadable");
+    let v = env.folder("vault");
+    env.git(&v, &["init", "--quiet"]);
+    write(&v, "Note.md", "hello\n");
+    write(&v, "tracked/a.md", "a\n");
+    let opts = Options { commit_prefix: String::new(), commit_suffix: String::new(), host: "laptop".into(), stamp: STAMP.into(), holding: None, private_folders: vec![] };
+    sync(&env.git, &v, &opts, &TreeLock::default()).unwrap();
+    // a `lost+found` that git knows nothing of: the sync goes on (git ignores what it cannot read only when it is no tracked folder)
+    let lost = v.join("lost+found");
+    fs::create_dir(&lost).unwrap();
+    fs::set_permissions(&lost, fs::Permissions::from_mode(0o000)).unwrap();
+    if fs::read_dir(&lost).is_ok() {
+        fs::set_permissions(&lost, fs::Permissions::from_mode(0o755)).unwrap();
+        return; // root reads everything
+    }
+    write(&v, "Note.md", "changed\n");
+    let r = sync(&env.git, &v, &opts, &TreeLock::default());
+    // a tracked folder that cannot be read stops it, with an error that names the folder
+    let tracked = v.join("tracked");
+    fs::set_permissions(&tracked, fs::Permissions::from_mode(0o000)).unwrap();
+    let stopped = sync(&env.git, &v, &opts, &TreeLock::default());
+    fs::set_permissions(&tracked, fs::Permissions::from_mode(0o755)).unwrap();
+    fs::set_permissions(&lost, fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(r.is_ok(), "an untracked unreadable folder does not stop the sync: {:?}", r.err());
+    let Err(e) = stopped else { panic!("a tracked folder that cannot be read must stop the sync") };
+    assert!(e.contains("tracked") && e.contains("cannot be read"), "{e}");
+}
+
 // spec: SYNC-007
 #[test]
 fn two_vaults_sync_through_a_bare_remote() {
@@ -1035,4 +1121,319 @@ fn cli_024_the_status_counts_what_a_sync_would_commit_push_and_fetch() {
     env.git(&v, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "--quiet", "-m", "x"]);
     let s = crate::git::status::status(&env.git, &v).unwrap();
     assert_eq!((s.changed, s.ahead, s.behind), (0, Some(1), Some(0)));
+}
+
+// spec: SYNC-120
+#[test]
+fn a_merge_is_checked_for_deletions_of_files_the_person_never_had_here() {
+    let env = Env::new("foreign-deletions");
+    let v = env.folder("vault");
+    let commit = |why: &str| {
+        env.git(&v, &["add", "-A"]);
+        env.git(&v, &["-c", "user.name=t", "-c", "user.email=t@example.org", "commit", "-q", "-m", why]);
+        env.git(&v, &["rev-parse", "HEAD"])
+    };
+    env.git(&v, &["init", "--quiet"]);
+    write(&v, "A.md", "a\n");
+    write(&v, "Gone.md", "was here, deleted by the person\n");
+    commit("ours 1");
+    fs::remove_file(v.join("Gone.md")).unwrap();
+    let ours = commit("ours 2");
+    // the remote's own line: it still has Gone.md and has a note this history never saw
+    env.git(&v, &["checkout", "-q", "--orphan", "other"]);
+    env.git(&v, &["rm", "-rfq", "."]);
+    write(&v, "A.md", "a\n");
+    write(&v, "Gone.md", "was here, deleted by the person\n");
+    write(&v, "Theirs.md", "written by another device\n");
+    let theirs = commit("theirs");
+    // a result that has neither (what `reset --mixed` + `add -A` made of it)
+    env.git(&v, &["checkout", "-q", "--orphan", "result"]);
+    env.git(&v, &["rm", "-rfq", "."]);
+    write(&v, "A.md", "a\n");
+    let new = commit("result");
+    // the line to undo: the `.filter(|p| !known.contains(p))` of `foreign_deletions` (every deletion then counts as the person's)
+    let foreign = crate::gitsync::cycle::foreign_deletions(&env.git, &v, &ours, &theirs, &new).unwrap();
+    assert_eq!(foreign, vec!["Theirs.md".to_string()], "Gone.md was deleted by the person, Theirs.md was never here");
+    assert!(crate::gitsync::cycle::foreign_deletions(&env.git, &v, &ours, &theirs, &theirs).unwrap().is_empty());
+}
+
+// spec: SYNC-121
+#[test]
+fn a_merge_and_a_fast_forward_keep_an_ignored_file_of_this_device_as_a_copy_before_they_replace_it() {
+    let env = Env::new("ignored-clash");
+    let remote = env.bare();
+    let a = env.vault("a", &remote);
+    // a (no ignore rule) syncs an address book file; b ignores that folder and holds its own, never committed file there
+    write(&a, "Adressbuch/Max.md", "a's Max\n");
+    env.sync(&a);
+    let b = env.vault("b", &remote);
+    write(&b, ".gitignore", "/Adressbuch/\n");
+    write(&b, "Adressbuch/Max.md", "b's own Max\n");
+    write(&b, "Own.md", "b's note\n");
+    // a merge (unrelated histories): git would replace the ignored file and say nothing
+    let r = env.sync(&b);
+    // the line to undo: the `keep_clashing` call at the top of `integrate` (without it the local text is gone)
+    assert_eq!(read(&b, "Adressbuch/Max.md"), "a's Max\n", "the shared one is in place");
+    assert_eq!(read(&b, "Adressbuch/Max (conflict 2026-11-14 1200).md"), "b's own Max\n", "and the local text is kept next to it");
+    assert_eq!(r.conflicts, vec![(PathBuf::from("Adressbuch/Max.md"), PathBuf::from("Adressbuch/Max (conflict 2026-11-14 1200).md"))]);
+    assert!(r.changed.contains(&PathBuf::from("Adressbuch/Max (conflict 2026-11-14 1200).md")), "{r:?}");
+    assert!(!env.git(&b, &["ls-files"]).contains("conflict"), "an ignored copy stays out of the history");
+    // a fast-forward: a adds another file, b has an ignored one at the same path and nothing of its own to merge
+    write(&a, "Adressbuch/Eva.md", "a's Eva\n");
+    env.git(&a, &["add", "-f", "Adressbuch/Eva.md"]);
+    env.sync(&a);
+    env.sync(&b);
+    // now b is level with the remote; the next change of a is a fast-forward for b
+    write(&b, "Adressbuch/Zoe.md", "b's own Zoe\n");
+    write(&a, "Adressbuch/Zoe.md", "a's Zoe\n");
+    env.git(&a, &["add", "-f", "Adressbuch/Zoe.md"]);
+    env.sync(&a);
+    env.sync(&b);
+    assert_eq!(read(&b, "Adressbuch/Zoe.md"), "a's Zoe\n");
+    assert_eq!(read(&b, "Adressbuch/Zoe (conflict 2026-11-14 1200).md"), "b's own Zoe\n");
+    assert_eq!(read(&b, "Adressbuch/Eva.md"), "a's Eva\n");
+}
+
+// spec: SYNC-122, SYNC-008
+#[test]
+fn a_note_renamed_differently_on_two_devices_stays_whole_under_both_names_without_markers() {
+    let env = Env::new("rename-rename");
+    let remote = env.bare();
+    let a = env.vault("a", &remote);
+    let base: String = (1..=12).map(|n| format!("line {n} of the note, long enough for git to see the same file\n")).collect();
+    write(&a, "Note.md", &base);
+    env.sync(&a);
+    let b = env.vault("b", &remote);
+    env.sync(&b);
+    // each device renames the note and edits another line of it
+    let (a_text, b_text) = (base.replace("line 2 ", "a's line 2 "), base.replace("line 10 ", "b's line 10 "));
+    fs::remove_file(a.join("Note.md")).unwrap();
+    write(&a, "Renamed by a.md", &a_text);
+    env.sync(&a);
+    fs::remove_file(b.join("Note.md")).unwrap();
+    write(&b, "Renamed by b.md", &b_text);
+    let r = env.sync(&b);
+    // the lines to undo: `-X no-renames` of the merge and the `side` function of `resolve`, which takes the commit's text and not git's stage
+    assert_eq!(read(&b, "Renamed by a.md"), a_text);
+    assert_eq!(read(&b, "Renamed by b.md"), b_text);
+    assert!(!b.join("Note.md").exists());
+    assert_no_markers(&b);
+    assert!(r.pushed, "{r:?}");
+    env.sync(&a);
+    assert_eq!(read(&a, "Renamed by b.md"), b_text);
+    assert_eq!(read(&a, "Renamed by a.md"), a_text);
+    assert_no_markers(&a);
+    assert_eq!(env.git(&b, &["status", "--porcelain"]), "");
+}
+
+// spec: SYNC-123, SYNC-014
+#[cfg(unix)]
+#[test]
+fn a_push_that_fails_after_a_good_merge_hands_back_what_the_merge_did() {
+    let env = Env::new("failed-push-report");
+    let remote = env.bare();
+    let a = env.vault("a", &remote);
+    write(&a, "Note.md", "base\n");
+    env.sync(&a);
+    let b = env.vault("b", &remote);
+    env.sync(&b);
+    write(&a, "Note.md", "a's version\n");
+    write(&a, "New.md", "from a\n");
+    env.sync(&a);
+    write(&b, "Note.md", "b's version\n");
+    // the server refuses every push from now on
+    crate::test_exec::write_script(&remote.join("hooks").join("pre-receive"), "#!/bin/sh\necho no >&2\nexit 1\n");
+    let failure = crate::gitsync::sync_report(&env.git, &b, &env.opts("test"), &TreeLock::default()).unwrap_err();
+    assert!(failure.error.contains("git push"), "{}", failure.error);
+    // the line to undo: `Err(error) => Err(SyncFailure { error, report })` of `sync_report` (without it the report is empty)
+    let r = &failure.report;
+    assert_eq!(r.conflicts.len(), 1, "{r:?}");
+    assert!(r.changed.contains(&PathBuf::from("New.md")) && r.changed.contains(&r.conflicts[0].1), "{r:?}");
+    let mut unique = r.changed.clone();
+    unique.sort();
+    unique.dedup();
+    assert_eq!(unique.len(), r.changed.len(), "no file twice, although the push was tried three times: {r:?}");
+    assert!(r.changed.len() >= r.conflicts.len(), "the count of the summary cannot underflow");
+    assert!(!r.pushed && r.summary().contains("conflict copy"), "{}", r.summary());
+    // the merge is there and nothing is lost
+    assert_eq!(read(&b, "Note.md"), "a's version\n");
+    assert_eq!(read(&b, "Note (conflict 2026-11-14 1200).md"), "b's version\n");
+    assert_eq!(read(&b, "New.md"), "from a\n");
+}
+
+// spec: SYNC-126, SYNC-008
+#[test]
+fn a_text_written_into_a_conflicted_file_while_the_merge_runs_is_kept_as_a_copy() {
+    let env = Env::new("edit-during-merge");
+    let remote = env.bare();
+    let a = env.vault("a", &remote);
+    write(&a, "Note.md", "one\ntwo\nthree\n");
+    env.sync(&a);
+    let b = env.vault("b", &remote);
+    env.sync(&b);
+    write(&a, "Note.md", "one\ntwo by a\nthree\n");
+    env.sync(&a);
+    write(&b, "Note.md", "one\ntwo by b\nthree\n");
+    env.git(&b, &["add", "-A"]);
+    env.git(&b, &["-c", "user.name=b", "-c", "user.email=b@x", "commit", "-q", "-m", "b"]);
+    env.git(&b, &["fetch", "-q", "origin"]);
+    let m = env.git.run(&b, args!["-c", "user.name=t", "-c", "user.email=t@example.org", "merge", "--no-ff", "--no-edit", "refs/remotes/origin/main"]).unwrap();
+    assert!(!m.ok, "the merge stops with a conflict");
+    // git's merge has ended; then another program (or a second computer on a shared folder) writes the file
+    let seen = crate::gitsync::cycle::merge_fingerprints(&env.git, &b).unwrap();
+    write(&b, "Note.md", "typed by another program\n");
+    let mut report = Report::default();
+    let ident = identity(&env.git, &b).unwrap();
+    // the line to undo: the `now.is_some() && seen.get(path) != Some(&now)` test in `resolve` (without it the text is overwritten and gone)
+    crate::gitsync::cycle::resolve(&env.git, &b, &env.opts("test"), &ident, &mut report, &seen).unwrap();
+    assert_eq!(read(&b, "Note.md"), "one\ntwo by a\nthree\n");
+    let mut texts: Vec<String> = report.conflicts.iter().map(|(_, c)| read(&b, &c.to_string_lossy())).collect();
+    texts.sort();
+    assert_eq!(texts, vec!["one\ntwo by b\nthree\n".to_string(), "typed by another program\n".to_string()], "{report:?}");
+    assert_no_markers(&b);
+    assert_eq!(env.git(&b, &["status", "--porcelain"]), "");
+}
+
+// spec: SYNC-126
+#[test]
+fn a_text_written_after_the_commit_is_kept_before_a_hard_reset_puts_the_commit_over_it() {
+    let env = Env::new("keep-edited");
+    let v = env.folder("vault");
+    env.git(&v, &["init", "--quiet"]);
+    write(&v, "Note.md", "committed\n");
+    write(&v, "Clean.md", "unchanged\n");
+    env.git(&v, &["add", "-A"]);
+    env.git(&v, &["-c", "user.name=t", "-c", "user.email=t@example.org", "commit", "-q", "-m", "c"]);
+    assert!(crate::git::incoming::keep_edited(&env.git, &v, STAMP).unwrap().is_empty(), "nothing differs");
+    write(&v, "Note.md", "edited by another program\n");
+    let made = crate::git::incoming::keep_edited(&env.git, &v, STAMP).unwrap();
+    assert_eq!(made, vec![(PathBuf::from("Note.md"), PathBuf::from("Note (conflict 2026-11-14 1200).md"))]);
+    assert_eq!(read(&v, "Note (conflict 2026-11-14 1200).md"), "edited by another program\n");
+    assert_eq!(read(&v, "Note.md"), "edited by another program\n", "the file itself is for the caller's reset to change");
+}
+
+// spec: SYNC-126
+#[test]
+fn a_sync_waits_for_the_lock_of_the_git_folder_and_says_when_the_folder_cannot_hold_one() {
+    let env = Env::new("repo-lock");
+    let remote = env.bare();
+    let a = env.vault("a", &remote);
+    write(&a, "Note.md", "x\n");
+    env.sync(&a);
+    let lock_path = a.join(".git").join("shale-sync.lock");
+    assert!(lock_path.exists(), "the first sync made the lock file in the git folder");
+    #[cfg(unix)]
+    let mode = |p: &std::path::Path| std::os::unix::fs::PermissionsExt::mode(&fs::metadata(p).unwrap().permissions());
+    #[cfg(unix)]
+    let before = mode(&a.join(".git"));
+    // another computer (or another program) holds the lock: this sync stops and says why
+    let held = crate::fsutil::try_lock_file_in_place(&lock_path).unwrap().expect("free between syncs");
+    let e = env.try_sync(&a).unwrap_err();
+    assert!(e.contains("Another computer or program is syncing"), "{e}");
+    drop(held);
+    assert!(env.sync(&a).no_lock.is_none());
+    #[cfg(unix)]
+    assert_eq!(mode(&a.join(".git")), before, "the folder others share is left as it is");
+    // a folder that cannot hold a lock: the sync goes on and says so
+    fs::remove_file(&lock_path).unwrap();
+    fs::create_dir(&lock_path).unwrap();
+    let r = env.sync(&a);
+    assert!(r.no_lock.is_some() && r.summary().contains("no lock in this folder"), "{r:?}");
+}
+
+// spec: SYNC-121
+#[test]
+fn an_ignored_file_where_a_folder_comes_and_an_ignored_folder_where_a_file_comes_are_kept() {
+    // (a) here an ignored FILE `priv`, incoming `priv/a.md`
+    let env = Env::new("clash-file-folder");
+    let remote = env.bare();
+    let a = env.vault("a", &remote);
+    write(&a, "priv/a.md", "a's note\n");
+    env.sync(&a);
+    let b = env.vault("b", &remote);
+    write(&b, ".gitignore", "priv\n");
+    write(&b, "priv", "b's local file\n");
+    write(&b, "Own.md", "own\n");
+    let r = env.sync(&b);
+    // the lines to undo: the walk over the parents of the incoming path in `incoming::keep_clashing`
+    assert_eq!(read(&b, "priv/a.md"), "a's note\n");
+    assert_eq!(read(&b, "priv (conflict 2026-11-14 1200)"), "b's local file\n", "the file that was in the way is kept");
+    assert!(r.conflicts.contains(&(PathBuf::from("priv"), PathBuf::from("priv (conflict 2026-11-14 1200)"))), "{r:?}");
+    // (b) here an ignored FOLDER `priv` with files, incoming the file `priv`
+    let env = Env::new("clash-folder-file");
+    let remote = env.bare();
+    let a = env.vault("a", &remote);
+    write(&a, "priv", "a's file\n");
+    env.sync(&a);
+    let b = env.vault("b", &remote);
+    write(&b, ".gitignore", "priv\n");
+    write(&b, "priv/x.md", "b's first\n");
+    write(&b, "priv/sub/y.md", "b's second\n");
+    write(&b, "Own.md", "own\n");
+    let r = env.sync(&b);
+    assert_eq!(read(&b, "priv"), "a's file\n");
+    assert_eq!(read(&b, "priv (conflict 2026-11-14 1200)/x.md"), "b's first\n");
+    assert_eq!(read(&b, "priv (conflict 2026-11-14 1200)/sub/y.md"), "b's second\n");
+    assert_eq!(r.conflicts.len(), 2, "{r:?}");
+    assert_no_markers(&b);
+}
+
+// spec: SYNC-121
+#[test]
+fn a_copy_is_not_made_again_by_the_next_try_a_link_in_the_way_stops_the_sync_and_a_replaced_file_is_put_back() {
+    let env = Env::new("clash-again");
+    let remote = env.bare();
+    let a = env.vault("a", &remote);
+    write(&a, "Adressbuch/Max.md", "a's Max\n");
+    env.sync(&a);
+    let b = env.vault("b", &remote);
+    write(&b, "Adressbuch/Max.md", "b's own Max\n");
+    env.git(&b, &["fetch", "-q", "origin"]);
+    let theirs = "refs/remotes/origin/main";
+    let first = crate::git::incoming::keep_clashing(&env.git, &b, STAMP, theirs).unwrap();
+    assert_eq!(first.len(), 1);
+    assert!(first[0].new);
+    // the sync failed after that and tries again, later (another stamp): the same text is not copied a second time, but the pair is still named
+    let again = crate::git::incoming::keep_clashing(&env.git, &b, "2026-11-15 0900", theirs).unwrap();
+    assert_eq!(again.len(), 1);
+    assert!(!again[0].new, "nothing new is reported");
+    assert_eq!((again[0].file.clone(), again[0].copy.clone()), first[0].pair(), "the pair is the same, so the note and the restore still have it");
+    let copies = fs::read_dir(b.join("Adressbuch")).unwrap().count();
+    assert_eq!(copies, 2, "the file and one copy");
+    let first = crate::git::incoming::all_pairs(&first);
+    // the file was replaced (what an undone merge leaves): it comes back under its own name from the copy
+    fs::remove_file(b.join("Adressbuch/Max.md")).unwrap();
+    crate::git::incoming::restore_kept(&b, &first).unwrap();
+    assert_eq!(read(&b, "Adressbuch/Max.md"), "b's own Max\n");
+    // a link where an incoming folder needs a place: nothing is replaced, the sync stops with the reason
+    #[cfg(unix)]
+    {
+        let outside = test_dir::TestDir::new("clash-link-outside");
+        let a2 = env.vault("a2", &remote);
+        write(&a2, "lnk/a.md", "x\n");
+        env.sync(&a2);
+        let c = env.vault("c", &remote);
+        std::os::unix::fs::symlink(&*outside, c.join("lnk")).unwrap();
+        env.git(&c, &["fetch", "-q", "origin"]);
+        let e = crate::git::incoming::keep_clashing(&env.git, &c, STAMP, theirs).unwrap_err();
+        assert!(e.contains("link"), "{e}");
+    }
+}
+
+// spec: SYNC-124
+#[test]
+fn the_text_written_into_a_conflict_copy_is_kept_as_a_copy_of_it_and_never_taken_for_its_own_copy() {
+    // found by the randomised test (SYNC-127): a text typed into `Note (conflict …).md` was "the same copy" as the file itself, so no copy was made and the reset took it away
+    let env = Env::new("copy-of-a-copy");
+    let v = env.folder("vault");
+    env.git(&v, &["init", "--quiet"]);
+    write(&v, "Note (conflict 2026-11-14 1200).md", "a copy that was made earlier\n");
+    env.git(&v, &["add", "-A"]);
+    env.git(&v, &["-c", "user.name=t", "-c", "user.email=t@example.org", "commit", "-q", "-m", "c"]);
+    write(&v, "Note (conflict 2026-11-14 1200).md", "a copy that was made earlier\ntyped into the copy\n");
+    let made = crate::git::incoming::keep_edited(&env.git, &v, STAMP).unwrap();
+    // the line to undo: the `.filter(|p| p != orig)` and the `rfind` of `conflict_siblings`
+    assert_eq!(made.len(), 1, "{made:?}");
+    assert_ne!(made[0].0, made[0].1, "the copy is another file than the original");
+    assert_eq!(read(&v, &made[0].1.to_string_lossy()), "a copy that was made earlier\ntyped into the copy\n");
 }

@@ -1185,6 +1185,7 @@ fn word(md: &str, toc: bool) -> Option<Made> {
         warnings: vec![],
         web_images: false,
         web_warnings: Default::default(),
+        refused: None,
         note: String::new(),
     };
     let bytes = export_valid(&job);
@@ -1400,6 +1401,7 @@ fn pandocs_table_of_contents_is_followed_by_a_page_break_by_default_and_not_when
             warnings: vec![],
             web_images: false,
             web_warnings: Default::default(),
+            refused: None,
             note: String::new(),
         };
         let bytes = export_valid(&job);
@@ -1551,7 +1553,21 @@ fn docx_023_only_pictures_of_the_vault_and_the_ones_shale_wrote_reach_the_word_f
         outside.display(),
         crate::media::testdata::file_address(&outside)
     );
-    let job = Job { pandoc, root: vault_dir.clone(), text, look: PrintLook::default(), original: None, toc: false, timeout: TIMEOUT, thesis: None, warnings: vec![], web_images: false, web_warnings: Default::default(), note: String::new() };
+    let job = Job {
+        pandoc,
+        root: vault_dir.clone(),
+        text,
+        look: PrintLook::default(),
+        original: None,
+        toc: false,
+        timeout: TIMEOUT,
+        thesis: None,
+        warnings: vec![],
+        web_images: false,
+        web_warnings: Default::default(),
+        refused: None,
+        note: String::new(),
+    };
     let bytes = export_valid(&job);
     let media: Vec<String> = Package::read(&bytes).unwrap().names().filter(|n| n.starts_with("word/media/")).map(String::from).collect();
     assert_eq!(media.len(), 1, "only the picture of the vault: {media:?}");
@@ -1575,7 +1591,21 @@ fn sec_095_a_link_of_the_word_file_goes_to_a_web_mail_or_phone_address_or_a_plac
     let Some(pandoc) = real_pandoc() else { return };
     let dir = temp_dir("links");
     let text = "[w](https://example.org/a) [m](mailto:a@example.org) [t](tel:+4912345) [h](#head) [f](file:///etc/passwd) [u](<\\\\host\\share>) [j](JavaScript:alert(1)) [r](other.txt)\n\n# Head\n".to_string();
-    let job = Job { pandoc, root: dir.to_path_buf(), text, look: PrintLook::default(), original: None, toc: false, timeout: TIMEOUT, thesis: None, warnings: vec![], web_images: false, web_warnings: Default::default(), note: String::new() };
+    let job = Job {
+        pandoc,
+        root: dir.to_path_buf(),
+        text,
+        look: PrintLook::default(),
+        original: None,
+        toc: false,
+        timeout: TIMEOUT,
+        thesis: None,
+        warnings: vec![],
+        web_images: false,
+        web_warnings: Default::default(),
+        refused: None,
+        note: String::new(),
+    };
     let bytes = export_valid(&job);
     let rels = part(&bytes, "word/_rels/document.xml.rels");
     for kept in ["https://example.org/a", "mailto:a@example.org", "tel:+4912345"] {
@@ -1648,6 +1678,7 @@ fn job_with(pandoc: PathBuf, root: &Path, text: &str) -> Job {
         warnings: vec![],
         web_images: false,
         web_warnings: Default::default(),
+        refused: None,
         note: String::new(),
     }
 }
@@ -1706,7 +1737,12 @@ fn pandoc_runs_in_a_folder_of_its_own_with_the_arguments_and_a_failure_writes_no
     let recorded = |name: &str| PathBuf::from(std::fs::read_to_string(record.join(name)).unwrap().trim());
     let (cwd, note_dir, out_dir) = (recorded("cwd"), recorded("notedir"), recorded("outdir"));
     assert!(args[0].ends_with("/note.md") && args[1] == "-f" && args[3] == "-t" && args[4] == "docx", "{args:?}");
-    assert!(args[5].starts_with("--lua-filter=") && args[6] == format!("--resource-path={}", dir.display()) && args[7].starts_with("--reference-doc="), "{args:?}");
+    assert!(args[5].starts_with("--lua-filter=") && args[6].starts_with("--resource-path=") && args[7].starts_with("--reference-doc="), "{args:?}");
+    // DOCX-025: the work folder first, then the vault root, joined the way the system joins a path list
+    let resources: Vec<PathBuf> = std::env::split_paths(args[6].trim_start_matches("--resource-path=")).collect();
+    assert_eq!(resources.len(), 2, "{args:?}");
+    assert_eq!(resources[0].file_name(), cwd.file_name(), "the folder pandoc runs in: {args:?}");
+    assert_eq!(resources[1].as_path(), dir.as_ref() as &std::path::Path, "{args:?}");
     assert_eq!(&args[8..args.len() - 1], ["--toc", "--toc-depth=3", "-M", "shale-text-width=6.268", "-o"], "{args:?}");
     assert!(args[0].ends_with("/note.md") && args[args.len() - 1].ends_with("/out.docx"), "{args:?}");
     assert_eq!(std::fs::read_to_string(record.join("outname")).unwrap().trim(), "out.docx", "-o names out.docx");
@@ -2121,4 +2157,25 @@ fn sec_038_a_style_id_of_the_original_is_written_escaped_into_the_merged_styles(
     let doc = roxmltree::Document::parse(&merged).unwrap_or_else(|e| panic!("the merged styles are well formed: {e}\n{merged}"));
     let based: Vec<&str> = doc.descendants().filter(|n| n.tag_name().name() == "basedOn").filter_map(|n| n.attribute((W, "val"))).collect();
     assert_eq!(based, ["Kopf\"><x"], "{merged}");
+}
+
+// spec: OWN-020
+#[test]
+fn own_020_the_text_pandoc_reads_has_no_version_of_the_person_not_even_through_an_embedding_note_and_a_marker_without_a_partner_ends_the_export() {
+    let dir = temp_dir("own020");
+    std::fs::write(dir.join("A.md"), "# A\n\ntext of a\n\n<!-- shale: mine -->\n## h\nSECRET\n<!-- /shale: mine -->\n").unwrap();
+    std::fs::write(dir.join("B.md"), "# B\n\n![[A#h]]\n\n![[A]]\n").unwrap();
+    std::fs::write(dir.join("C.md"), "# C\n\n<!-- shale: mine -->\nSECRET\n").unwrap();
+    let vault = crate::vault::Vault::open(&dir).unwrap();
+    let job = Job::new(PathBuf::from("pandoc"), &vault, Path::new("B.md"), &vault.notes[Path::new("B.md")].text, None, false, false);
+    assert!(!job.text.contains("SECRET") && job.text.contains("text of a"), "{}", job.text);
+    assert!(job.warnings.iter().any(|w| w.contains("1 of your versions was not exported")), "{:?}", job.warnings);
+    assert!(job.refused.is_none());
+    // a failed export does not leave its count to the next one
+    let bad = Job::new(PathBuf::from("pandoc"), &vault, Path::new("C.md"), &vault.notes[Path::new("C.md")].text, None, false, false);
+    assert!(bad.refused.as_deref().is_some_and(|w| w.contains("line 3")), "{:?}", bad.refused);
+    assert!(!bad.text.contains("SECRET"));
+    assert!(export(&bad, &AtomicBool::new(false)).is_err());
+    let again = Job::new(PathBuf::from("pandoc"), &vault, Path::new("B.md"), &vault.notes[Path::new("B.md")].text, None, false, false);
+    assert_eq!(again.warnings.iter().filter(|w| w.contains("of your versions")).count(), 1, "{:?}", again.warnings);
 }

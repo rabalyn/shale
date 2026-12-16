@@ -3,16 +3,6 @@
 version = 4
 
 [[package]]
-name = "ab_glyph"
-version = "0.2.32"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "01c0457472c38ea5bd1c3b5ada5e368271cb550be7a4ca4a0b4634e9913f6cc2"
-dependencies = [
- "ab_glyph_rasterizer",
- "owned_ttf_parser",
-]
-
-[[package]]
 name = "ab_glyph_rasterizer"
 version = "0.1.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1994,9 +1984,9 @@ checksum = "0e9c71c2167ca323c882b99918929403426e2373ea17242ff5653e0d5e1058be"
 
 [[package]]
 name = "email-encoding"
-version = "0.4.3"
+version = "0.4.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9f690ae2169f2ceb3f45b28b6fcd8fa16839f2f5c8818546774b9425f5f71004"
+checksum = "3a39e1f97267413d1585683852a5abb1dd99046e53ad175512f193565a1edc2b"
 dependencies = [
  "base64 0.23.1",
  "memchr",
@@ -2266,11 +2256,16 @@ checksum = "b97b65636e5b9ef369943878ac74335ba1c55c1cb6adbf1e2c293c624248d693"
 
 [[package]]
 name = "fearless_simd"
-version = "0.7.0"
+version = "1.2.0"
 
 [[package]]
-name = "fearless_simd"
-version = "1.2.0"
+name = "fearless_simd_macros"
+version = "0.1.0"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
+]
 
 [[package]]
 name = "fiat-crypto"
@@ -2308,6 +2303,41 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "98de4bbd547a563b716d8dfa9aad1cb19bfab00f4fa09a6a4ed21dbcf44ce9c4"
 dependencies = [
  "num-traits",
+]
+
+[[package]]
+name = "fluent-bundle"
+version = "0.16.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "01203cb8918f5711e73891b347816d932046f95f54207710bda99beaeb423bf4"
+dependencies = [
+ "fluent-langneg",
+ "fluent-syntax",
+ "intl-memoizer",
+ "intl_pluralrules",
+ "rustc-hash 2.1.3",
+ "self_cell",
+ "smallvec",
+ "unic-langid",
+]
+
+[[package]]
+name = "fluent-langneg"
+version = "0.13.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7eebbe59450baee8282d71676f3bfed5689aeab00b27545e83e5f14b1195e8b0"
+dependencies = [
+ "unic-langid",
+]
+
+[[package]]
+name = "fluent-syntax"
+version = "0.12.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "54f0d287c53ffd184d04d8677f590f4ac5379785529e5e08b1c8083acdd5c198"
+dependencies = [
+ "memchr",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -2676,7 +2706,7 @@ dependencies = [
 
 [[package]]
 name = "glifo"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "bytemuck",
  "foldhash 0.2.0",
@@ -2684,9 +2714,9 @@ dependencies = [
  "log",
  "peniko",
  "png",
- "skrifa 0.44.0",
+ "skrifa 0.49.0",
  "smallvec",
- "vello_common 0.3.0",
+ "vello_common 0.4.0",
 ]
 
 [[package]]
@@ -2956,17 +2986,16 @@ dependencies = [
 
 [[package]]
 name = "hayro"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "ab_glyph_rasterizer",
  "bytemuck",
  "fearless_simd 1.2.0",
- "hayro-interpret 0.9.0",
- "image",
+ "hayro-interpret 0.10.0",
  "kurbo",
  "pic-scale",
  "rustc-hash 2.1.3",
- "vello_cpu 0.3.0",
+ "vello_cpu 0.4.0",
 ]
 
 [[package]]
@@ -2983,11 +3012,11 @@ checksum = "2866f0d976e76497480b853d5e258dab6e4b89ecfe991124e08f15dfa8fd03ad"
 
 [[package]]
 name = "hayro-ccitt"
-version = "0.5.0"
+version = "0.6.0"
 
 [[package]]
 name = "hayro-cmap"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "brotli",
  "hayro-postscript",
@@ -2995,16 +3024,16 @@ dependencies = [
 
 [[package]]
 name = "hayro-font"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "bitflags 2.13.2",
  "hayro-cmap",
- "hayro-syntax 0.9.0",
+ "hayro-syntax 0.10.0",
  "kurbo",
  "phf 0.13.1",
  "rustc-hash 2.1.3",
  "siphasher",
- "skrifa 0.49.0",
+ "skrifa 0.50.0",
 ]
 
 [[package]]
@@ -3028,12 +3057,13 @@ dependencies = [
 
 [[package]]
 name = "hayro-interpret"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "bitflags 2.13.2",
  "hayro-cmap",
  "hayro-font",
- "hayro-syntax 0.9.0",
+ "hayro-postscript",
+ "hayro-syntax 0.10.0",
  "kurbo",
  "moxcms",
  "rustc-hash 2.1.3",
@@ -3053,10 +3083,10 @@ dependencies = [
 
 [[package]]
 name = "hayro-jbig2"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "fearless_simd 1.2.0",
- "hayro-ccitt 0.5.0",
+ "hayro-ccitt 0.6.0",
 ]
 
 [[package]]
@@ -3070,7 +3100,7 @@ dependencies = [
 
 [[package]]
 name = "hayro-jpeg2000"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "fearless_simd 1.2.0",
 ]
@@ -3111,15 +3141,16 @@ dependencies = [
 
 [[package]]
 name = "hayro-syntax"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
- "flate2",
- "hayro-ccitt 0.5.0",
- "hayro-jbig2 0.4.0",
- "hayro-jpeg2000 0.5.0",
+ "hayro-ccitt 0.6.0",
+ "hayro-jbig2 0.5.0",
+ "hayro-jpeg2000 0.6.0",
  "memchr",
+ "miniz_oxide 0.8.9",
  "rustc-hash 2.1.3",
  "smallvec",
+ "zlib-rs",
  "zune-jpeg",
 ]
 
@@ -3664,6 +3695,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "intl-memoizer"
+version = "0.5.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "310da2e345f5eb861e7a07ee182262e94975051db9e4223e909ba90f392f163f"
+dependencies = [
+ "type-map",
+ "unic-langid",
+]
+
+[[package]]
+name = "intl_pluralrules"
+version = "7.0.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "078ea7b7c29a2b4df841a7f6ac8775ff6074020c6776d48491ce2268e068f972"
+dependencies = [
+ "unic-langid",
+]
+
+[[package]]
 name = "ipnet"
 version = "2.12.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3964,9 +4014,9 @@ checksum = "20870f649af7073d53e38067b2a84312175d56ea15217e1b15bc83506ec50afb"
 
 [[package]]
 name = "lettre"
-version = "0.11.24"
+version = "0.11.26"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f294f3d7cdb313e578acef7d7727d4e8d897e0fcd0d6d58c19959cec95073f19"
+checksum = "35263186e88019728d6587ceb8f70b0ce8fd1b9eb53de5b0707fbf9aecff237e"
 dependencies = [
  "email-encoding",
  "email_address",
@@ -4599,18 +4649,16 @@ dependencies = [
 [[package]]
 name = "mermaid-rs-renderer"
 version = "0.3.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6cb5b469222ce6b9896edf0a969cf68464f5a028ef394fd6643f00bd943df117"
 dependencies = [
  "anyhow",
- "fontdb 0.23.0",
+ "fontdb 0.24.0",
  "json5",
  "once_cell",
  "regex",
  "serde",
  "serde_json",
+ "skrifa 0.49.0",
  "thiserror 2.0.21",
- "ttf-parser",
 ]
 
 [[package]]
@@ -5409,15 +5457,6 @@ checksum = "7d8fae84b431384b68627d0f9b3b1245fcf9f46f6c0e3dc902e9dce64edd1967"
 dependencies = [
  "libc",
  "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "owned_ttf_parser"
-version = "0.25.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "36820e9051aca1014ddc75770aab4d68bc1e9e632f0f5627c4086bc216fb583b"
-dependencies = [
- "ttf-parser",
 ]
 
 [[package]]
@@ -6234,6 +6273,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "read-fonts"
+version = "0.47.0"
+dependencies = [
+ "bytemuck",
+ "foldhash 0.2.0",
+ "font-types 0.12.7",
+ "once_cell",
+ "smallvec",
+ "yoke",
+]
+
+[[package]]
 name = "readlock"
 version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6929,12 +6980,10 @@ checksum = "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49"
 [[package]]
 name = "sctk-adwaita"
 version = "0.10.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b6277f0217056f77f1d8f49f2950ac6c278c0d607c45f5ee99328d792ede24ec"
 dependencies = [
- "ab_glyph",
  "log",
  "memmap2",
+ "skrifa 0.49.0",
  "smithay-client-toolkit 0.19.2",
  "tiny-skia 0.11.4",
 ]
@@ -7004,9 +7053,9 @@ checksum = "cd0b0ec5f1c1ca621c432a25813d8d60c88abe6d3e08a3eb9cf37d97a0fe3d73"
 
 [[package]]
 name = "serde"
-version = "1.0.229"
+version = "1.0.230"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4148590afebada386688f18773da617792bf2ef03ffc1e4cbd2b1d45b023e0ba"
+checksum = "8437a8b4601ee770ce0c773480d21c760ee62f8fd64acfa662c4ab70a984f7a9"
 dependencies = [
  "serde_core",
  "serde_derive",
@@ -7035,18 +7084,18 @@ dependencies = [
 
 [[package]]
 name = "serde_core"
-version = "1.0.229"
+version = "1.0.230"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "67dca2c9c51e58a4791a4b1ed58308b39c64224d349a935ab5039aa360942a48"
+checksum = "10d1b8f4d9b0d838d1d99669695e4f1624eee663c864b8082bf19e9ee97d9d28"
 dependencies = [
  "serde_derive",
 ]
 
 [[package]]
 name = "serde_derive"
-version = "1.0.229"
+version = "1.0.230"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e7a5d71263a5a7d47b41f6b3f06ba276f10cc18b0931f1799f710578e2309348"
+checksum = "b0ae7ca74a3d1f19b1f0505dd53c9be96d8f4b54175516764124da7422cfb85e"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -7173,20 +7222,16 @@ dependencies = [
  "eframe",
  "emojis",
  "epaint_default_fonts",
+ "fluent-bundle",
  "fontdb 0.24.0",
- "futures-util",
  "hayagriva",
- "hayro 0.9.0",
+ "hayro 0.10.0",
  "idna",
  "image",
  "jiff-tzdb",
  "lettre",
  "libc",
- "matrix-sdk",
- "matrix-sdk-base",
- "matrix-sdk-ui",
  "mermaid-rs-renderer",
- "mime",
  "miniz_oxide 0.8.9",
  "notify",
  "notify-rust",
@@ -7208,11 +7253,22 @@ dependencies = [
  "serde",
  "serde_json",
  "serde_yaml",
+ "shale-addon-caldav",
+ "shale-addon-dokuwiki",
+ "shale-addon-latex",
+ "shale-addon-matrix",
+ "shale-addon-typst",
+ "shale-addon-xwiki",
  "shale-addon-zammad",
+ "shale-fsio",
+ "shale-ical",
+ "shale-people",
  "shale-source-protocol",
+ "shale-tzrule",
  "skrifa 0.49.0",
  "symphonia",
  "syntect",
+ "sys-locale",
  "test-dir",
  "tokio",
  "toml 1.2.1+spec-1.1.0",
@@ -7220,11 +7276,10 @@ dependencies = [
  "tracing-subscriber",
  "two-face 0.4.5",
  "two-face 0.5.2+bat-0.26.1",
- "typst",
- "typst-layout",
- "typst-pdf",
+ "typst-syntax",
  "unicode-normalization",
  "unicode-segmentation",
+ "url",
  "wayland-backend",
  "wayland-client",
  "wayland-server",
@@ -7235,26 +7290,188 @@ dependencies = [
 ]
 
 [[package]]
-name = "shale-addon-zammad"
-version = "0.1.0"
+name = "shale-addon-caldav"
+version = "0.9.0"
 dependencies = [
  "base64 0.22.1",
- "getrandom 0.3.4",
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "shale-addon-sdk",
+ "shale-dav",
+ "shale-ical",
+ "shale-source-protocol",
+ "toml 1.2.1+spec-1.1.0",
+]
+
+[[package]]
+name = "shale-addon-dokuwiki"
+version = "0.9.0"
+dependencies = [
+ "regex",
+ "serde_json",
+ "sha2 0.10.9",
+ "shale-addon-sdk",
+ "shale-fsio",
+ "shale-source-protocol",
+ "shale-tzrule",
+ "test-dir",
+ "toml 1.2.1+spec-1.1.0",
+ "unicode-normalization",
+]
+
+[[package]]
+name = "shale-addon-forge"
+version = "0.9.0"
+dependencies = [
+ "base64 0.22.1",
+ "serde",
+ "serde_json",
+ "shale-addon-sdk",
  "shale-source-protocol",
  "test-dir",
  "toml 1.2.1+spec-1.1.0",
 ]
 
 [[package]]
-name = "shale-source-protocol"
-version = "0.1.0"
+name = "shale-addon-latex"
+version = "0.9.0"
+dependencies = [
+ "libc",
+ "miniz_oxide 0.8.9",
+ "serde",
+ "serde_json",
+ "shale-addon-sdk",
+ "shale-fsio",
+ "shale-source-protocol",
+ "test-dir",
+ "toml 1.2.1+spec-1.1.0",
+]
+
+[[package]]
+name = "shale-addon-matrix"
+version = "0.9.0"
+dependencies = [
+ "futures-util",
+ "getrandom 0.3.4",
+ "matrix-sdk",
+ "matrix-sdk-base",
+ "matrix-sdk-ui",
+ "mime",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "shale-addon-sdk",
+ "shale-fsio",
+ "shale-source-protocol",
+ "test-dir",
+ "tokio",
+ "toml 1.2.1+spec-1.1.0",
+ "tracing",
+]
+
+[[package]]
+name = "shale-addon-sdk"
+version = "0.9.0"
 dependencies = [
  "serde",
  "serde_json",
+ "shale-source-protocol",
 ]
+
+[[package]]
+name = "shale-addon-typst"
+version = "0.9.0"
+dependencies = [
+ "epaint_default_fonts",
+ "serde_json",
+ "shale-addon-sdk",
+ "shale-fsio",
+ "shale-source-protocol",
+ "test-dir",
+ "toml 1.2.1+spec-1.1.0",
+ "typst",
+ "typst-layout",
+ "typst-pdf",
+]
+
+[[package]]
+name = "shale-addon-xwiki"
+version = "0.9.0"
+dependencies = [
+ "base64 0.22.1",
+ "roxmltree 0.20.0",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "shale-addon-sdk",
+ "shale-fsio",
+ "shale-source-protocol",
+ "test-dir",
+ "toml 1.2.1+spec-1.1.0",
+]
+
+[[package]]
+name = "shale-addon-zammad"
+version = "0.9.0"
+dependencies = [
+ "base64 0.22.1",
+ "getrandom 0.3.4",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "shale-addon-sdk",
+ "shale-fsio",
+ "shale-people",
+ "shale-source-protocol",
+ "shale-tzrule",
+ "test-dir",
+ "toml 1.2.1+spec-1.1.0",
+]
+
+[[package]]
+name = "shale-dav"
+version = "0.9.0"
+dependencies = [
+ "roxmltree 0.20.0",
+ "shale-ical",
+]
+
+[[package]]
+name = "shale-fsio"
+version = "0.9.0"
+dependencies = [
+ "libc",
+ "test-dir",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "shale-ical"
+version = "0.9.0"
+dependencies = [
+ "shale-tzrule",
+]
+
+[[package]]
+name = "shale-people"
+version = "0.9.0"
+
+[[package]]
+name = "shale-source-protocol"
+version = "0.9.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "shale-tzrule",
+ "toml 1.2.1+spec-1.1.0",
+ "zeroize",
+]
+
+[[package]]
+name = "shale-tzrule"
+version = "0.9.0"
 
 [[package]]
 name = "sharded-slab"
@@ -7354,6 +7571,17 @@ dependencies = [
  "bytemuck",
  "once_cell",
  "read-fonts 0.46.0",
+ "smallvec",
+ "yoke",
+]
+
+[[package]]
+name = "skrifa"
+version = "0.50.0"
+dependencies = [
+ "bytemuck",
+ "once_cell",
+ "read-fonts 0.47.0",
  "smallvec",
  "yoke",
 ]
@@ -7871,7 +8099,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.3.4",
+ "getrandom 0.4.3",
  "once_cell",
  "rustix 1.1.6",
  "windows-sys 0.61.2",
@@ -9064,10 +9292,11 @@ dependencies = [
 
 [[package]]
 name = "vello_common"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "bytemuck",
- "fearless_simd 0.7.0",
+ "fearless_simd 1.2.0",
+ "fearless_simd_macros",
  "guillotiere",
  "log",
  "peniko",
@@ -9104,13 +9333,15 @@ dependencies = [
 
 [[package]]
 name = "vello_cpu"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "bytemuck",
- "glifo 0.4.0",
+ "fearless_simd 1.2.0",
+ "fearless_simd_macros",
+ "glifo 0.5.0",
  "hashbrown 0.17.1",
  "png",
- "vello_common 0.3.0",
+ "vello_common 0.4.0",
 ]
 
 [[package]]

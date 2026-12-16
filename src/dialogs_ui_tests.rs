@@ -178,11 +178,11 @@ fn dialogs_calendars_add_a_local_calendar_and_keep_it_with_done() {
     assert!(p.app.modal.as_ref().and_then(Modal::as_calendars).is_some_and(|d| d.sources.len() == 1 && d.sources[0].name == "Garden club"));
     assert!(p.app.cfg.calendars.is_empty());
     // Monday and Done: kept
-    let monday = p.app.cfg.week_starts_monday;
+    let monday = p.app.cfg.calendar.week_starts_monday;
     click_control(&mut p, "week-monday");
     p.click(Show::Modals, "Done");
     assert!(p.app.modal.is_none());
-    assert_eq!(p.app.cfg.week_starts_monday, !monday);
+    assert_eq!(p.app.cfg.calendar.week_starts_monday, !monday);
     assert_eq!(p.app.cfg.calendars.len(), 1);
     assert_eq!(p.app.cfg.calendars[0].name, "Garden club");
     assert_eq!(p.app.calendar.sources.len(), 1, "the calendar view got it");
@@ -200,9 +200,9 @@ fn dialogs_calendars_add_a_local_calendar_and_keep_it_with_done() {
     assert!(p.app.modal.is_none() && p.app.cfg.calendars.len() == 1);
 }
 
-// spec: CAL-001
+// spec: CAL-001, CAL-010, EXT-199
 #[test]
-fn dialogs_calendars_sample_events_are_written_and_a_bad_address_is_refused() {
+fn dialogs_calendars_sample_events_are_written_and_a_caldav_account_is_made_in_its_add_on_with_the_list_kept() {
     let mut p = P::new("cal-sample", &[]);
     let _dir = own_calendar_dir(&mut p, "sample");
     p.app.open_calendar_settings();
@@ -217,20 +217,17 @@ fn dialogs_calendars_sample_events_are_written_and_a_bad_address_is_refused() {
     assert_eq!(p.app.calendar.events.get(&src.id).map(Vec::len), Some(in_file.len()));
     let said = format!("Added {} sample events around today.", in_file.len());
     assert!(p.shows(Show::Modals, &said), "{said}");
-    // an address that is not https
-    fill(&mut p, "dav-url", "http://calendar.example.com/dav/");
-    click_control(&mut p, "dav-add-url");
-    assert!(p.shows(Show::Modals, "Can't use this address"));
-    assert!(p.app.modal.as_ref().and_then(Modal::as_calendars).is_some_and(|d| d.sources.len() == 1));
-    // one that is: listed, and kept with Done
-    fill(&mut p, "dav-url", "https://127.0.0.1:9/dav/work/");
-    click_control(&mut p, "dav-add-url");
-    assert!(p.shows(Show::Modals, "Added. Press Done to save."));
-    p.click(Show::Modals, "Done");
-    assert!(p.app.modal.is_none());
-    let dav: Vec<_> = p.app.cfg.calendars.iter().filter(|s| matches!(&s.kind, crate::calendar::store::SourceKind::Caldav { url, .. } if url == "https://127.0.0.1:9/dav/work/")).collect();
-    assert_eq!(dav.len(), 1);
-    assert_eq!(dav[0].name, "work");
+    // CalDAV is an add-on: with no account the dialog says so, and offers the way to make one
+    assert!(p.shows(Show::Modals, "CalDAV is an add-on that ships with Shale"));
+    // a calendar added here and not saved yet is kept when the dialog is left for the page of the add-on
+    fill(&mut p, "local-name", "Not saved yet");
+    p.click(Show::Modals, "Add");
+    assert!(p.app.modal.as_ref().and_then(Modal::as_calendars).is_some_and(|d| d.sources.len() == 2));
+    assert_eq!(p.app.cfg.calendars.len(), 1);
+    click_control(&mut p, "add-account");
+    assert!(p.app.modal.as_ref().and_then(Modal::as_calendars).is_none(), "the dialog is closed");
+    assert!(matches!(p.app.modal, Some(Modal::Settings { .. })), "the settings of the add-ons are open");
+    assert_eq!(p.app.cfg.calendars.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["Samples", "Not saved yet"], "what the dialog held is kept");
 }
 
 fn walk_files(dir: &Path) -> Vec<PathBuf> {
@@ -439,6 +436,38 @@ fn dialogs_export_writes_the_pdf_where_asked_and_says_when_it_cannot() {
     // Cancel
     p.click(Show::Modals, "Cancel");
     assert!(p.app.modal.is_none() && !p.dir.join("in-the-way/out.pdf").exists());
+}
+
+// spec: DATA-016
+#[test]
+fn data_016_press_export_again_replaces_the_file_that_was_asked_about_once_and_no_other() {
+    let mut p = P::new("export-replace", &[]);
+    let (target, bystander) = (p.dir.join("exports/Start here.pdf"), p.dir.join("exports/Notes and links.pdf"));
+    std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+    std::fs::write(&target, b"the first one, annotated").unwrap();
+    std::fs::write(&bystander, b"another note's export").unwrap();
+    p.app.open_export_dialog(Path::new("Start here.md"));
+    p.look(Show::Modals);
+    // the first press asks and starts nothing
+    p.click(Show::Modals, "Export");
+    let Some(Modal::Export(d)) = &p.app.modal else { panic!("the dialog closed") };
+    assert!(d.error.as_deref().is_some_and(|e| e.contains("is there already") && e.contains("Press Export again")), "{:?}", d.error);
+    assert!(!d.note_working());
+    assert_eq!(std::fs::read(&target).unwrap(), b"the first one, annotated");
+    // the second press replaces it
+    p.click(Show::Modals, "Export");
+    until(&mut p, Show::Modals, "the export has replaced the file", |p| p.app.modal.is_none());
+    let replaced = std::fs::read(&target).unwrap();
+    assert!(replaced.starts_with(b"%PDF"), "the file asked about is the new PDF");
+    assert_eq!(std::fs::read(&bystander).unwrap(), b"another note's export", "no other file was touched");
+    assert!(std::fs::read_dir(p.dir.join("exports")).unwrap().count() == 2, "no numbered copy was made");
+    // the answer was used once: the next export asks again, and the file stays
+    p.app.open_export_dialog(Path::new("Start here.md"));
+    p.look(Show::Modals);
+    p.click(Show::Modals, "Export");
+    let Some(Modal::Export(d)) = &p.app.modal else { panic!("the dialog closed") };
+    assert!(d.error.as_deref().is_some_and(|e| e.contains("is there already")), "{:?}", d.error);
+    assert_eq!(std::fs::read(&target).unwrap(), replaced);
 }
 
 // spec: PDF-019, PDF-034, PDF-037, JOB-040
@@ -1377,4 +1406,119 @@ fn imp_074_an_item_that_continues_another_item_of_the_import_says_so_and_the_que
     assert!(!keys(&q, "continues:1"), "nothing left to continue: no line");
     click_control(&mut q, "include:0");
     assert!(q.shows(Show::Modals, "Root (in this import)") && keys(&q, "continues:1"));
+}
+
+/// A calendar of its own and a vault with two people in the address book "Adressbuch" (CAL-048).
+fn with_people(tag: &str) -> (P, CalendarSource, test_dir::TestDir) {
+    let hans = "---\ntype: person\nemail: \"hans@arch.example\"\n---\n\n# Hans Müller\n\n- **E-mail:** hans@arch.example\n";
+    let berta = "---\ntype: person\n---\n\n# Berta Frei\n\n- **E-mail:** berta@amt.example\n";
+    let mut p = P::with_files(tag, &[("Adressbuch/Hans Müller.md", hans), ("Adressbuch/Berta Frei.md", berta)]);
+    let dir = own_calendar_dir(&mut p, tag);
+    let src = p.app.calendar.new_local_source(&format!("Calendar {tag}"), &[]);
+    p.app.cfg.calendars = vec![src.clone()];
+    p.app.calendar.set_sources(vec![src.clone()]);
+    (p, src, dir)
+}
+
+/// The attendee chips of the open event dialog: name, address, and whether the person is new.
+fn chips(p: &P) -> Vec<(String, String, bool)> {
+    let Some(d) = p.app.modal.as_ref().and_then(Modal::as_event) else { panic!("the dialog closed") };
+    d.attendees.chips.iter().map(|c| (c.name.clone(), c.address.clone(), c.origin == crate::calendar::attendees::Origin::New)).collect()
+}
+
+/// Type `text` into the attendees field and press Enter.
+fn invite(p: &mut P, text: &str) {
+    click_control(p, "attendee-input");
+    p.type_text(Show::Modals, text);
+    p.key(Show::Modals, egui::Key::Enter);
+}
+
+// spec: CAL-048, CAL-049, CAL-050, CAL-051
+#[test]
+fn cal_048_a_known_person_is_picked_a_new_one_is_typed_and_save_writes_both_and_makes_the_note_of_the_new_one_only() {
+    let (mut p, src, _dir) = with_people("evt-people");
+    p.app.calendar_action(crate::calendar::ui::CalAction::NewEventAt(START));
+    p.look(Show::Modals);
+    p.type_text(Show::Modals, "Planning");
+    // a part of a known name: the list offers the person (name and address), and Enter takes the highlighted row
+    click_control(&mut p, "attendee-input");
+    p.type_text(Show::Modals, "hans");
+    p.look(Show::Modals);
+    dialog_rect(&p, "attendee-suggest:0");
+    p.key(Show::Modals, egui::Key::Enter);
+    assert_eq!(chips(&p), [("Hans Müller".to_string(), "hans@arch.example".to_string(), false)]);
+    // a name with an address that no book has: a new person
+    invite(&mut p, "Jane Roe <jane@example.org>");
+    assert_eq!(chips(&p)[1], ("Jane Roe".to_string(), "jane@example.org".to_string(), true), "marked as new");
+    p.click(Show::Modals, "Save");
+    until(&mut p, Show::Modals, "the event is saved", |p| p.app.modal.is_none());
+    let evs = stored(&src);
+    assert_eq!(evs[0].attendees, ["Hans Müller <hans@arch.example>", "Jane Roe <jane@example.org>"]);
+    // the person note of Jane is in the own address book, with the address; Hans got none
+    let book = p.dir.join("Adressbuch");
+    let mut files: Vec<String> = std::fs::read_dir(&book).unwrap().map(|f| f.unwrap().file_name().to_string_lossy().into_owned()).collect();
+    files.sort();
+    assert_eq!(files, ["Berta Frei.md", "Hans Müller.md", "Jane Roe.md"]);
+    let note = std::fs::read_to_string(book.join("Jane Roe.md")).unwrap();
+    assert!(note.contains("jane@example.org") && note.contains("type: person"), "{note}");
+    assert!(p.app.toasts.iter().any(|(m, _)| *m == crate::i18n::tr_count("event-people-added", 1)), "{:?}", p.app.toasts);
+}
+
+// spec: TPL-082, CAL-051
+#[test]
+fn cal_051_the_meeting_note_links_every_attendee_of_an_event_made_in_the_dialog() {
+    let (mut p, src, _dir) = with_people("evt-people-note");
+    p.app.calendar_action(crate::calendar::ui::CalAction::NewEventAt(START));
+    p.look(Show::Modals);
+    invite(&mut p, "berta@amt.example");
+    invite(&mut p, "Jane Roe <jane@example.org>");
+    p.click(Show::Modals, "Save");
+    until(&mut p, Show::Modals, "the event is saved", |p| p.app.modal.is_none());
+    let uid = stored(&src)[0].uid.clone();
+    let m = p.app.calendar.find_meeting(&uid, None).expect("the event is in the calendar");
+    let none = crate::i18n::tr("tpl-event-reply-none");
+    assert_eq!(p.app.event_values(&m).attendees, [format!("[[Berta Frei]] ({none})"), format!("[[Jane Roe]] ({none})")]);
+}
+
+// spec: CAL-048, CAL-051
+#[test]
+fn cal_048_a_chip_is_removed_with_its_cross_and_what_is_typed_when_saving_is_not_lost() {
+    let (mut p, src, _dir) = with_people("evt-people-del");
+    p.app.calendar_action(crate::calendar::ui::CalAction::NewEventAt(START));
+    p.look(Show::Modals);
+    invite(&mut p, "hans");
+    invite(&mut p, "Max Muster <max@example.org>");
+    assert_eq!(chips(&p).len(), 2);
+    click_control(&mut p, "attendee-del:1");
+    assert_eq!(chips(&p).len(), 1, "Max is out again");
+    // typed, no Enter: Save takes it as an attendee
+    click_control(&mut p, "attendee-input");
+    p.type_text(Show::Modals, "Eva Neu <eva@example.org>");
+    p.click(Show::Modals, "Save");
+    until(&mut p, Show::Modals, "the event is saved", |p| p.app.modal.is_none());
+    assert_eq!(stored(&src)[0].attendees, ["Hans Müller <hans@arch.example>", "Eva Neu <eva@example.org>"]);
+    assert!(p.dir.join("Adressbuch").join("Eva Neu.md").exists() && !p.dir.join("Adressbuch").join("Max Muster.md").exists());
+}
+
+// spec: CAL-052
+#[test]
+fn cal_052_without_an_own_address_book_nobody_is_suggested_no_note_is_made_and_the_toast_says_so() {
+    use crate::vault_state::{AddressBook, BookKind};
+    let (mut p, src, _dir) = with_people("evt-people-nobook");
+    p.app.vdata.settings.address_books = vec![AddressBook { name: "Support".into(), folder: "Support".into(), kind: BookKind::Zammad, ..Default::default() }];
+    p.app.calendar_action(crate::calendar::ui::CalAction::NewEventAt(START));
+    p.look(Show::Modals);
+    click_control(&mut p, "attendee-input");
+    p.type_text(Show::Modals, "hans");
+    p.look(Show::Modals);
+    let d = p.app.modal.as_ref().and_then(Modal::as_event).unwrap();
+    assert!(d.attendees.suggestions().is_empty() && d.attendees.people.as_ref().is_some_and(|x| !x.has_book), "no book, no suggestions");
+    p.key(Show::Modals, egui::Key::Enter);
+    assert_eq!(chips(&p), [("hans".to_string(), String::new(), true)], "a name with nothing known of it is new");
+    invite(&mut p, "Max Muster <max@example.org>");
+    p.click(Show::Modals, "Save");
+    until(&mut p, Show::Modals, "the event is saved", |p| p.app.modal.is_none());
+    assert_eq!(stored(&src)[0].attendees, ["Max Muster <max@example.org>"], "a name with no address is no attendee of the event");
+    assert!(!p.dir.join("Adressbuch").join("Max Muster.md").exists() && !p.dir.join("Support").exists());
+    assert!(p.app.toasts.iter().any(|(m, _)| *m == crate::i18n::tr_count("event-people-no-book", 2)), "{:?}", p.app.toasts);
 }

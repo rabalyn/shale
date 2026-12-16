@@ -75,6 +75,6 @@ fn save_inner(root: &Path, blob: &Blob, base: &str, id: u64, now: i64, date: (i3
     Ok(Saved { rel, reused: false })
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 #[path = "fetch_tests.rs"]
 mod tests;

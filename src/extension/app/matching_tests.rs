@@ -58,7 +58,7 @@ fn ext_115_a_run_that_ended_well_is_followed_by_the_matching_which_a_run_and_a_r
     let (settings, run_env) = (VaultSettings::default(), RunEnv { enabled: &enabled, waker: &w });
     app.start(ID, &enabled, &w).unwrap();
     app.bind_vault(Some(vault_dir.path()), "addons");
-    app.sync_accounts(&addons, &settings);
+    app.sync_accounts(&addons, &[], &settings);
     app.claim(vault_dir.path(), ID, "me").unwrap();
     let mut vault = Vault::open(&vault_dir).unwrap();
     vault.rescan();

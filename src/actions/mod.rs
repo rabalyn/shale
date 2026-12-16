@@ -3,18 +3,19 @@
 //! from the [`Env`] (so a test hands it another one), says its progress through [`Ctx::say`], and
 //! returns what it did; printing it and the exit code are the CLI's (`cli/mod.rs`).
 
+mod capture;
 mod export;
 mod export_tex;
 mod import;
 pub mod lock;
 pub mod mail;
 pub mod remote;
+pub(crate) mod sink;
 mod status;
 pub mod sync;
 pub mod typst_template;
 pub mod update;
 mod vault;
-mod xwiki;
 
 use crate::busy::Cancel;
 use crate::cli::exit::Exit;
@@ -26,6 +27,12 @@ use crate::update::check::Source;
 use serde_json::Value;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+
+/// Makes the engine of one Typst export; a test makes its own.
+pub type TypstEngine = dyn Fn() -> Result<crate::pdf::typst::compile::Slot, crate::extension::engine::run::EngineError> + Send + Sync;
+
+/// Makes the LaTeX add-on of one `export pdf --engine latex`, or says why there is none; a test makes its own.
+pub type LatexAddonMaker = dyn Fn() -> crate::pdf::tex::addon::Ready + Send + Sync;
 
 /// The world an action runs in.
 pub struct Env {
@@ -55,14 +62,21 @@ pub struct Env {
     /// the `PATH` the system's `lualatex` is looked for in
     pub tex_path: Option<std::ffi::OsString>,
     /// the catalogue, the package folder and the registry of `typst-template install` (CLI-038); none: the real ones
-    #[cfg(feature = "typst")]
     pub typst: Option<typst_template::World>,
+    /// the engine that compiles `export pdf --engine typst` (EXT-221, EXT-227); none: the Typst add-on that is installed and switched on
+    pub typst_engine: Option<std::sync::Arc<TypstEngine>>,
+    /// the LaTeX add-on that compiles `export pdf --engine latex` (EXT-267, EXT-275); none: the one that is installed and switched on
+    pub latex_addon: Option<std::sync::Arc<LatexAddonMaker>>,
+    /// the installed add-ons and how their importers run (`import <importer> <source>`, EXT-144, CLI-039)
+    pub importers: crate::importers::start::System,
 }
 
 impl Env {
     /// This device and this process: the settings file, the git of the settings, the real GitHub.
     pub fn real() -> Env {
-        let config = crate::config::config_path().map(|p| Config::load_from(&p).0).unwrap_or_default();
+        let mut config = crate::config::config_path().map(|p| Config::load_from(&p).0).unwrap_or_default();
+        // an add-on that ships switched on is on here too, whether or not the window ran yet (EXT-144)
+        crate::addons::defaults::apply_system(&mut config);
         let git = crate::site_export::cli::device_git(config.git.choice);
         Env::real_with(std::env::current_dir().unwrap_or_default(), config, git)
     }
@@ -94,8 +108,10 @@ impl Env {
             mail: mail::MailWorld::real(),
             tex_data: crate::userdirs::data_dir(),
             tex_path: std::env::var_os("PATH"),
-            #[cfg(feature = "typst")]
             typst: None,
+            typst_engine: None,
+            latex_addon: None,
+            importers: crate::importers::start::System::real(),
         }
     }
 }
@@ -260,9 +276,10 @@ pub fn run(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
         "publish.site" => export::publish(inv, ctx),
         "vault.check" => vault::check(inv, ctx),
         "import.files" => import::files(inv, ctx),
-        "export.xwiki" => xwiki::export(inv, ctx),
-        "publish.xwiki" => xwiki::publish(inv, ctx),
-        "import.dokuwiki" => import::dokuwiki(inv, ctx),
+        "export.addon" => sink::export(inv, ctx),
+        "publish.addon" => sink::publish(inv, ctx),
+        "push" => sink::push(inv, ctx),
+        "import.addon" => import::addon(inv, ctx),
         "mail.fetch" => mail::fetch(inv, ctx),
         "completions" => completions(inv),
         "typst-template.install" => typst_template::install(inv, ctx),
@@ -271,6 +288,7 @@ pub fn run(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
         "sync.now" => crate::gitsync::action::now(ctx),
         "sync.status" => sync::status(ctx),
         "status" => status::status(ctx),
+        "capture" => capture::without_window(inv),
         other => Err(Failure::failed(format!("{other} has no action"))),
     }
 }
@@ -340,8 +358,10 @@ pub(crate) mod test_support {
             mail: mail::MailWorld { root: cwd.join("mail"), factory: crate::mail::imap_sync::real_factory(), store: None },
             tex_data: None,
             tex_path: None,
-            #[cfg(feature = "typst")]
             typst: None,
+            typst_engine: None,
+            latex_addon: None,
+            importers: crate::importers::start::System::real(),
         }
     }
 

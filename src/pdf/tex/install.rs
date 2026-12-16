@@ -6,10 +6,12 @@
 //! complete, so a half-finished install is never used. Everything here runs in a job and
 //! reports progress through a [`Handle`].
 
-use super::compile::{compile_test_document, WorkDir};
+use super::addon::Addon;
+use super::compile::{compile_test_document, CompileError};
 use super::engine::{self, bin_dir_with, exe_name, managed_bin_dir, managed_root, partial_root, Engine, Kind};
-use super::proc::{self, Ending};
 use super::tool_policy::{self, Tool};
+use crate::proc_run::{self as proc, Ending};
+use crate::work_dir::WorkDir;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::AtomicBool;
@@ -277,6 +279,9 @@ pub struct Env {
     pub data: PathBuf,
     /// The TeX Live repository to download from.
     pub repository: String,
+    /// The LaTeX add-on that compiles the test document after an install or an update (EXT-275); none: the add-on is not installed or not switched on, and the test document is not
+    /// compiled (Settings → LaTeX says where the add-on comes from).
+    pub latex: Option<Addon>,
 }
 
 /// What an install or update ended with.
@@ -410,23 +415,16 @@ pub(super) fn after_tries(error: String, tries: usize) -> String {
 fn resolve_mirror_once(handle: &Handle, repo: &str) -> Result<String, String> {
     let work = WorkDir::new().map_err(|e| format!("no temporary folder ({e})"))?;
     let probe = format!("{repo}/{MIRROR_PROBE}");
-    // an https repository is only ever left for https; an http one is not made safer by refusing http
-    let protos = if repo.starts_with("http://") { "=http,https" } else { "=https" };
-    // follows redirects (to the mirror), writes only the probe file in the work folder (SEC-060)
-    let policy = crate::sandbox::curl::curl(&crate::sandbox::curl::Fetch { url: &probe, follows: true, output_dir: Some(work.path()), timeout: Duration::from_secs(120), max_bytes: Some(1_048_576), read_also: &[] });
-    let mut c = crate::program::confined("curl", &policy);
-    c.args(["-q", "-sS", "-f", "-L", "--max-redirs", "5", "--proto", protos, "--proto-redir", protos, "--connect-timeout", "20", "--max-filesize", "1048576", "-w", "%{url_effective}\n", "-o"]).arg(work.path().join("probe")).arg(&probe);
-    let run = proc::run(c, Duration::from_secs(120), Some(&handle.cancel), |_| {}).map_err(|e| format!("could not run curl ({e}) — is curl installed?"))?;
-    match run.ending {
-        Ending::Cancelled => Err("cancelled".into()),
-        Ending::TimedOut => Err(format!("the repository {repo} did not answer")),
-        Ending::Exited(Some(0)) => {
-            let effective = run.tail.iter().rev().map(|l| l.trim()).find(|l| !l.is_empty()).unwrap_or("");
-            let mirror = effective.strip_suffix(MIRROR_PROBE).map(|m| m.trim_end_matches('/')).ok_or_else(|| format!("the repository {repo} sent its {MIRROR_PROBE} to {effective:?}, which is no TeX Live repository"))?;
-            check_repository(mirror).map(str::to_string)
-        }
-        Ending::Exited(_) => Err(format!("the repository {repo} could not be reached: {}", run.tail_text())),
-    }
+    // the core follows the redirects (to the mirror): public addresses and https only, one hop at a time (SEC-066);
+    // curl writes only the probe file in the work folder (SEC-060)
+    let request = crate::download::Request { url: &probe, max_bytes: 1_048_576, timeout: Duration::from_secs(120), allow_http: is_loopback_http(&probe), headers: &[] };
+    let effective = crate::download::fetch_to_file(&handle.cancel, &request, &work.path().join("probe")).map_err(|e| match e.as_str() {
+        "cancelled" => e,
+        "the download took too long and was stopped" => format!("the repository {repo} did not answer"),
+        _ => format!("the repository {repo} could not be reached: {e}"),
+    })?;
+    let mirror = effective.strip_suffix(MIRROR_PROBE).map(|m| m.trim_end_matches('/')).ok_or_else(|| format!("the repository {repo} sent its {MIRROR_PROBE} to {effective:?}, which is no TeX Live repository"))?;
+    check_repository(mirror).map(str::to_string)
 }
 
 /// Run `tlmgr` (made by `cmd` for a mirror) on `mirror`. When `tlmgr` finds that mirror older than
@@ -530,14 +528,14 @@ pub fn install(env: &Env, handle: &Handle, notify: &dyn Fn()) -> Result<Done, St
     })?;
     // the font names database is built here, with the paths it will have from now on
     let repo = check_repository(&env.repository).unwrap_or(&env.repository);
-    let warning = fonts_after(managed_engine(&root), handle, notify, repo, &mut mirrors, "installed");
+    let warning = fonts_after(managed_engine(&root), env.latex.as_ref(), handle, notify, repo, &mut mirrors, "installed");
     Ok(Done { warning, mirrors })
 }
 
 /// The Fonts stage of an install or update, and the warning it ends with (none when the test
 /// document compiled): [`fonts`], with the mirrors named in what it says.
-fn fonts_after(engine: Result<Engine, String>, handle: &Handle, notify: &dyn Fn(), repo: &str, mirrors: &mut Vec<String>, what: &str) -> Option<String> {
-    let result = engine.and_then(|e| fonts(&e, handle, notify, repo, mirrors));
+fn fonts_after(engine: Result<Engine, String>, latex: Option<&Addon>, handle: &Handle, notify: &dyn Fn(), repo: &str, mirrors: &mut Vec<String>, what: &str) -> Option<String> {
+    let result = engine.and_then(|e| fonts(&e, latex, handle, notify, repo, mirrors));
     result.err().map(|e| {
         let from = Done { warning: None, mirrors: mirrors.clone() }.source_text();
         format!("TeX Live is {what}{}, but the test document did not compile: {e}", if from.is_empty() { String::new() } else { format!(" {from}") })
@@ -550,13 +548,13 @@ fn fonts_after(engine: Result<Engine, String>, handle: &Handle, notify: &dyn Fn(
 /// incomplete from a mirror, a database that lacks it), the font packages are installed again from a
 /// freshly resolved mirror, the database is rebuilt and the test document is tried once more. The
 /// install itself is complete whatever happens here: every failure is only what the caller says.
-fn fonts(engine: &Engine, handle: &Handle, notify: &dyn Fn(), repo: &str, mirrors: &mut Vec<String>) -> Result<(), String> {
+fn fonts(engine: &Engine, latex: Option<&Addon>, handle: &Handle, notify: &dyn Fn(), repo: &str, mirrors: &mut Vec<String>) -> Result<(), String> {
     let mut update = engine.tool("luaotfload-tool", &Tool { write: &tree_of(engine), timeout: Some(STEP_TIMEOUT), ..Tool::default() });
     update.arg("--update");
     // a failed update is not the end: the first LuaLaTeX run builds the database as well
     let update_failed = step(handle, notify, Stage::Fonts, "luaotfload-tool", update).err();
-    let first = match compile_test_document(engine) {
-        Ok(_) => return Ok(()),
+    let first = match test_compile(engine, latex) {
+        Ok(()) => return Ok(()),
         Err(e) => e,
     };
     if !first.font_problem() {
@@ -572,9 +570,17 @@ fn fonts(engine: &Engine, handle: &Handle, notify: &dyn Fn(), repo: &str, mirror
         step(handle, notify, Stage::Fonts, "luaotfload-tool", rebuild)
     };
     match repair() {
-        Ok(()) => compile_test_document(engine).map(|_| ()).map_err(|e| e.to_string()),
+        Ok(()) => test_compile(engine, latex).map_err(|e| e.to_string()),
         Err(why) => Err(format!("{first}\nThe fonts could not be installed again: {why}")),
     }
+}
+
+/// The test document compiled by the LaTeX add-on with `engine` (the managed TeX Live that was installed or updated); without the add-on there is nothing to compile it with and
+/// nothing is said (the install is complete either way).
+fn test_compile(engine: &Engine, latex: Option<&Addon>) -> Result<(), CompileError> {
+    let Some(addon) = latex else { return Ok(()) };
+    let compiler = addon.compiler(engine).map_err(|why| CompileError::said(format!("The LaTeX add-on could not be started ({why})")))?;
+    compile_test_document(compiler).map(|_| ())
 }
 
 /// `text`, and `note` (what an earlier step said) after it.
@@ -635,7 +641,9 @@ fn install_into(env: &Env, partial: &Path, handle: &Handle, notify: &dyn Fn()) -
     step(handle, notify, Stage::Base, "install-tl", install_tl)?;
     let bin = bin_dir_with(partial, tlmgr_name()).ok_or("install-tl made no tlmgr")?;
     // `tlmgr` of the tree that was just made, as the engine of its programs
-    let fresh = Engine { confine: true, ..Engine::new(Kind::Managed, bin.clone()) };
+    let fresh = Engine::new(Kind::Managed, bin.clone());
+    #[cfg(test)]
+    let fresh = Engine { confine: true, ..fresh };
     let used = tlmgr_on_mirror(handle, notify, Stage::Packages, repo, mirror, |m, tmp| engine_tlmgr(&fresh, m, tmp, &["install"], &packages()))?;
     add_mirror(&mut mirrors, &used);
     if !bin.join(exe_name("lualatex")).is_file() || !bin.join(exe_name("biber")).is_file() {
@@ -664,7 +672,7 @@ pub fn update(env: &Env, handle: &Handle, notify: &dyn Fn()) -> Result<Done, Str
         add_mirror(&mut mirrors, &used);
     }
     // a new TeX Live may have new fonts and a new kernel: the database again, and the test document
-    let warning = fonts_after(Ok(engine), handle, notify, repo, &mut mirrors, "updated");
+    let warning = fonts_after(Ok(engine), env.latex.as_ref(), handle, notify, repo, &mut mirrors, "updated");
     Ok(Done { warning, mirrors })
 }
 

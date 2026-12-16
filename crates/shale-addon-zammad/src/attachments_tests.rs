@@ -5,8 +5,8 @@
 use super::*;
 use crate::client::Article;
 use crate::fake_host::FakeHost;
-use crate::host::Host;
 use base64::Engine as _;
+use shale_addon_sdk::host::Host;
 use shale_source_protocol::validate::Validate;
 use shale_source_protocol::{methods, HttpResponse, LayoutProposal, LayoutSection, SectionBody};
 

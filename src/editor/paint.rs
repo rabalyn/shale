@@ -259,9 +259,32 @@ impl NoteEditor {
         self.grid.end_frame();
     }
 
+    /// Underline the `{{…}}` of a template note that is no placeholder in the warning colour, with the hover text that it stays as
+    /// written (EDIT-298). Only the rows on the screen are read; a mark that wraps over two rows is not drawn.
+    fn paint_unknown_placeholders(&self, ui: &mut Ui, view: &View, text: &str) {
+        let Some(aid) = self.assist.template.aid() else { return };
+        let marks = aid.unknown(text, view.visible_bytes(ui.clip_rect()));
+        if marks.is_empty() {
+            return;
+        }
+        let hint = aid.unknown_hint();
+        for r in marks {
+            let (Some(a), Some(b)) = (view.byte_rect(r.start), view.byte_rect(r.end)) else { continue };
+            if (a.min.y - b.min.y).abs() > 1.0 || b.min.x <= a.min.x {
+                continue;
+            }
+            let y = a.max.y - 1.0;
+            ui.painter().line_segment([Pos2::new(a.min.x, y), Pos2::new(b.min.x, y)], Stroke::new(1.5, theme::palette().warn));
+            let rect = Rect::from_min_max(a.min, Pos2::new(b.min.x, a.max.y));
+            ui.interact(rect, self.id.with(("tpl-unknown", r.start)), egui::Sense::hover()).on_hover_text(hint.clone());
+        }
+    }
+
     /// The one cursor, in the shape of the mode (EDIT-039, EDIT-040), blinking (EDIT-041), and the scroll to a place the
     /// editor was asked to jump to. `out` is the response of the text box and its selection in chars of the note, `text` the note.
+    /// The marks of a template note's unknown placeholders are painted first, over the same text (EDIT-298).
     pub(super) fn paint_cursor(&mut self, ui: &mut Ui, view: &View, out: (&egui::Response, Option<CCursorRange>), (text, vim_line): (&str, Option<usize>), base_size: f32) {
+        self.paint_unknown_placeholders(ui, view, text);
         let (resp, cursor_range) = out;
         // the one cursor, in the shape of the mode (EDIT-039, EDIT-040), blinking (EDIT-041)
         self.vim_cursor_rect = None;
@@ -294,17 +317,28 @@ impl NoteEditor {
         } else {
             self.cursor_seen = None;
         }
+        // a key that waited for the view to reach a far cursor was given to the box: the cursor is at the edge the view came to (EDIT-299)
+        if let Some(edge) = self.held_edge.1.take() {
+            // (the rectangle egui's TextEdit scrolls to for its cursor, text_cursor_state::cursor_rect, with the row height of its font)
+            let row_height = ui.fonts_mut(|f| f.row_height(&egui::TextStyle::Body.resolve(ui.style())));
+            if let Some(rect) = self.selection(ui.ctx()).and_then(|r| view.cursor_scroll_rect(r.primary.index.0, row_height)) {
+                ui.scroll_to_rect_animation(rect, Some(edge), egui::style::ScrollAnimation::none());
+            }
+        }
         // a jump to a place outside the slice stays until the slice holds it (the view scrolled there, EDIT-251)
         if let Some(c) = self.pending_cursor.or(self.vim_scroll) {
             if let Some(screen) = view.char_rect(c) {
                 // a jump that came from far away is made exact without the smooth scroll: the heights it moves through are settling
                 let animation = if self.jump_tries > 0 { egui::style::ScrollAnimation::none() } else { ui.style().scroll_animation };
                 let min = std::mem::take(&mut self.held.min_scroll);
+                let keep = self.page_keep.take();
                 (self.pending_cursor, self.vim_scroll, self.jump_tries) = (None, None, 0);
                 if std::mem::take(&mut self.scroll_to_top) {
                     ui.scroll_to_rect_animation(screen, Some(egui::Align::TOP), animation);
                 } else if min {
-                    ui.scroll_to_rect_animation(screen, None, animation);
+                    // a page key: the view moves by as much as the cursor did, so that it stays where it was on the screen (EDIT-294)
+                    let want = keep.and_then(|from| view.char_rect(from)).map_or(screen, |old| super::page_keys::follow(ui.clip_rect(), old, screen));
+                    ui.scroll_to_rect_animation(want, None, animation);
                 } else {
                     ui.scroll_to_rect_animation(screen.expand(60.0), Some(egui::Align::Center), animation);
                 }
@@ -313,6 +347,7 @@ impl NoteEditor {
                 if self.jump_tries > 20 {
                     (self.pending_cursor, self.vim_scroll, self.jump_tries) = (None, None, 0);
                     self.held.min_scroll = false;
+                    self.page_keep = None;
                 }
             }
         }
@@ -342,4 +377,39 @@ pub(super) fn paint_line_numbers(ui: &Ui, view: &View, (resp, cursor_range): (&e
         let x = pos.x - quote_room - GUTTER_GAP - g.size().x;
         painter.galley(Pos2::new(x, pos.y + y), g, colour);
     }
+}
+
+/// The tint behind the front matter of the note `rel` and the number of its lines (XWIKI-139); none when the note has no front matter
+/// or its push state has no tint (in sync, no mark, dimmed).
+pub(super) fn front_tint(ui: &Ui, text: &str, rel: &Path) -> Option<(Color32, usize)> {
+    let tint = crate::push_status::front::tint(ui.ctx(), rel)?;
+    Some(markdown::front_matter_lines(text)).filter(|n| *n > 0).map(|n| (tint, n))
+}
+
+/// The box behind the front matter, from its first row to its last, as wide as the text box: a folded front matter has one row (its
+/// summary line or its card) and the box is that row (XWIKI-139). Nothing when the window of the note starts below the front matter.
+/// The tint of the front matter and the place behind the text where it is painted later (XWIKI-139).
+pub(super) fn front_slot(ui: &Ui, text: &str, rel: &Path) -> (Option<(Color32, usize)>, Option<egui::layers::ShapeIdx>) {
+    let front = front_tint(ui, text, rel);
+    (front, front.map(|_| ui.painter().add(egui::Shape::Noop)))
+}
+
+/// Paint the tint into the place that `front_slot` made.
+pub(super) fn paint_front(ui: &Ui, slot: Option<egui::layers::ShapeIdx>, tint: Option<(Color32, usize)>, view: &View, right: f32) {
+    if let (Some(slot), Some(f)) = (slot, tint) {
+        ui.painter().set(slot, egui::Shape::Vec(front_shapes(view, f, right)));
+    }
+}
+
+pub(super) fn front_shapes(view: &View, (tint, lines): (Color32, usize), right: f32) -> Vec<egui::Shape> {
+    let Some(first) = view.to_slice_line(0) else { return Vec::new() };
+    let index = view.index();
+    let last = view.to_slice_line(lines - 1).unwrap_or(index.lines.len() - 1);
+    let row = |line: usize| {
+        let r = view.galley().pos_from_cursor(CCursor::new(index.lines[line].0));
+        Rect::from_min_max(view.pos() + r.min.to_vec2(), view.pos() + r.max.to_vec2())
+    };
+    let (top, bottom) = (row(first), row(last));
+    let rect = Rect::from_min_max(Pos2::new(view.pos().x, top.min.y), Pos2::new(right, bottom.max.y));
+    vec![egui::Shape::rect_filled(rect, 4.0, tint)]
 }

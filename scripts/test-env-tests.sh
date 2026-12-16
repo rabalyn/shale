@@ -1,7 +1,8 @@
 #!/bin/bash
-# Tests the retry of `.forgejo/scripts/env-tests.sh tex-suite` (spec DEV-011, DEV-035, #327): a fake `cargo`
+# Tests the retry of `.forgejo/scripts/env-tests.sh tex-suite` (spec DEV-011, DEV-035, DEV-172, #327): a fake `cargo`
 # prints what each run of the tex_env suite says, a fake `tex-env.sh` records what is asked of it.
 # It also tests that `suites` picks forgejo_env for the sync wizard, the git credentials, the publish of a vault and tests/forgejo-env (SYNC-066, SITE-062).
+# It also tests that the matrix suite finds the Matrix tenant of the CI runner by its path and seeds it with `matrix-seed` (CHAT-560, #1103).
 # It also tests the extension suite (extension_env, CLIP-016 to CLIP-031): `suites` names it for extension/ and tests/ext-env/, `run` sets up and runs it without cargo.
 #   bash scripts/test-env-tests.sh
 set -u
@@ -32,6 +33,8 @@ n=$(cat "$SCENARIO/cargo.count" 2>/dev/null || echo 0)
 n=$((n + 1))
 echo "$n" > "$SCENARIO/cargo.count"
 cat "$SCENARIO/out.$n"
+# cargo's own exit status of run n (#1362): rc.n of the scenario folder, 0 when there is none
+exit "$(cat "$SCENARIO/rc.$n" 2>/dev/null || echo 0)"
 CARGO
 cat > "$TMP/bin/tex-env.sh" <<'TEXENV'
 #!/bin/sh
@@ -84,6 +87,31 @@ scenario "the metric data wording is a font problem too" 0 "from a fresh mirror"
 scenario "an image that cannot be rebuilt is a failure without a second run" 1 "could not be built again" 1 "status,build --refresh" "$FONT" build-fails
 scenario "the second run is not retried again, even when it fails differently" 1 "no tex_env test passed" 2 "status,build --refresh" "$FONT" "$OTHER"
 
+# spec: DEV-011, #1362: a log with one binary ok and one FAILED fails, cargo's exit status counts, a font failure next to an ok binary is still retried
+TWO_OK="$OK
+$OK"
+MIXED="$OK
+$OTHER"
+MIXED_FONT="$OK
+$FONT"
+scenario "dev_011: a log with every binary ok passes" 0 "12 passed" 1 "" "$TWO_OK"
+scenario "dev_011: one ok binary and one FAILED binary fail the suite" 1 "no tex_env test passed" 1 "" "$MIXED"
+scenario "dev_011: a font failure next to an ok binary is still retried, and the second run decides" 0 "looks like a TeX environment problem" 2 "status,build --refresh" "$MIXED_FONT" "$OK"
+# cargo exits non-zero although every line says ok (a build or harness error after the tests): not a pass
+N=$((N + 1))
+export SCENARIO="$TMP/s$N"
+mkdir -p "$SCENARIO"
+printf '%s\n' "$OK" > "$SCENARIO/out.1"
+echo 101 > "$SCENARIO/rc.1"
+OUT=$(PATH="$TMP/bin:$PATH" SHALE_TEX_ENV_SH="$TMP/bin/tex-env.sh" sh "$SCRIPT" tex-suite 2 2>&1)
+GOT=$?
+if [ "$GOT" = 1 ] && printf '%s' "$OUT" | grep -Fq "no tex_env test passed"; then
+  echo "ok $N - dev_011: a non-zero exit status of cargo fails the suite even when the log says ok"
+else
+  echo "not ok $N - dev_011: a non-zero exit status of cargo was accepted (exit $GOT): $OUT"
+  FAILED=1
+fi
+
 # spec: DEV-025: the mirror variable of the environment reaches the build of the fresh image
 SHALE_TEX_ENV_REPOSITORY=https://mirror.example.test/tlnet scenario "dev_025: SHALE_TEX_ENV_REPOSITORY reaches tex-env.sh build" 0 "from a fresh mirror" 2 "status,build --refresh" "$FONT" "$OK"
 if [ "$(tail -n 1 "$SCENARIO/texenv.repos")" = "https://mirror.example.test/tlnet" ]; then
@@ -92,6 +120,38 @@ else
   echo "not ok - dev_025: the build did not see SHALE_TEX_ENV_REPOSITORY"
   FAILED=1
 fi
+
+# --- the guard against a test binary of another checkout (`check-binaries`, DEV-011, #1362) ---
+# a fake checkout (its path has a space, like some real ones), a fake binary that has the manifest dir of ITS checkout baked in, and
+# the JSON that `cargo test --no-run --message-format=json` prints for it
+GUARD="$TMP/guard"
+mkdir -p "$GUARD/this checkout" "$GUARD/other checkout"
+# a checkout has a Cargo.toml: the guard ignores other strings that end in the same words (a URL, a relative path)
+: > "$GUARD/other checkout/Cargo.toml"
+GROOT="$GUARD/this checkout"
+guard_bin() { # <file> <root it was built from>
+  printf 'ELF\000junk\000%s/crates/shale-addon-latex\000more\000%s/docs/userguide\000tail\n' "$2" "$2" > "$1"
+  printf '{"reason":"compiler-artifact","executable":"%s","target":{"src_path":"%s/src/lib.rs"}}\n{"reason":"build-finished","success":true}\n' "$1" "$GROOT" > "$1.json"
+}
+guard_bin "$GUARD/own-bin" "$GROOT"
+guard_bin "$GUARD/foreign-bin" "$GUARD/other checkout"
+OUT=$(sh "$SCRIPT" check-binaries "$GUARD/own-bin.json" "$GROOT" 2>&1); GOT=$?
+if [ "$GOT" = 0 ] && [ -z "$OUT" ]; then echo "ok - dev_011: a test binary of this checkout is accepted"; else echo "not ok - dev_011: own binary refused (exit $GOT): $OUT"; FAILED=1; fi
+OUT=$(sh "$SCRIPT" check-binaries "$GUARD/foreign-bin.json" "$GROOT" 2>&1); GOT=$?
+if [ "$GOT" = 1 ] && printf '%s' "$OUT" | grep -Fq "REFUSED: the test binary $GUARD/foreign-bin was built from another checkout: $GUARD/other checkout" \
+  && printf '%s' "$OUT" | grep -Fq "This checkout is $GROOT" && printf '%s' "$OUT" | grep -Fq "target dir of this checkout"; then
+  echo "ok - dev_011: a test binary of another checkout is refused, with that checkout and what to do"
+else
+  echo "not ok - dev_011: foreign binary (exit $GOT): $OUT"; FAILED=1
+fi
+printf 'ELF\000%s/crates/shale-addon-latex\000https://example.org/blob/main/crates/shale-x\000../../crates/shale-y\000\n' "$GROOT" > "$GUARD/strings-bin"
+printf '{"reason":"compiler-artifact","executable":"%s"}\n' "$GUARD/strings-bin" > "$GUARD/strings-bin.json"
+if sh "$SCRIPT" check-binaries "$GUARD/strings-bin.json" "$GROOT" >/dev/null 2>&1; then echo "ok - dev_011: a URL or a relative path that ends in crates/shale-x is no other checkout"; else echo "not ok - dev_011: a URL or relative path was taken for another checkout"; FAILED=1; fi
+printf 'ELF\000x//%s/crates/shale-addon-latex\000\n' "${GROOT#/}" > "$GUARD/slashes-bin"
+printf '{"reason":"compiler-artifact","executable":"%s"}\n' "$GUARD/slashes-bin" > "$GUARD/slashes-bin.json"
+if sh "$SCRIPT" check-binaries "$GUARD/slashes-bin.json" "$GROOT" >/dev/null 2>&1; then echo "ok - dev_011: the path of this checkout after a slash of the string before it is still this checkout"; else echo "not ok - dev_011: extra slashes before the path made it another checkout"; FAILED=1; fi
+printf 'no json here\n' > "$GUARD/none.json"
+if sh "$SCRIPT" check-binaries "$GUARD/none.json" "$GROOT" >/dev/null 2>&1; then echo "ok - dev_011: no executable in the cargo output, nothing to refuse"; else echo "not ok - dev_011: an output without executables was refused"; FAILED=1; fi
 
 # --- which suites a change needs (`suites`, `wanted`; spec DEV-011, FORGE-011, #447) ---
 REPO="$TMP/repo"
@@ -129,14 +189,16 @@ suites_case() {
     FAILED=1
   fi
 }
-ALL="calendar::env_tests mail_env tex_env forgejo_env smb_fuse_env extension_env matrix_env zammad::env_tests dms::env_tests xwiki_env ui_env"
-suites_case "CalDAV code" "calendar::env_tests" src/calendar/ui.rs
-suites_case "CalDAV environment" "calendar::env_tests" tests/caldav-env/caldav-env.sh
+ALL="addon_caldav::env_tests mail_env tex_env forgejo_env smb_fuse_env extension_env matrix_env zammad::env_tests dms::env_tests xwiki_env ui_env"
+suites_case "CalDAV code" "addon_caldav::env_tests" src/calendar/ui.rs
+suites_case "CalDAV environment" "addon_caldav::env_tests" tests/caldav-env/caldav-env.sh
+suites_case "the CalDAV add-on, its host-side suite and its helper crate" "addon_caldav::env_tests" src/addon_caldav/env_tests/store.rs
 suites_case "mail code (src/mail.rs)" "mail_env" src/mail.rs
 suites_case "mail code (src/mail/)" "mail_env" src/mail/imap.rs
 suites_case "mail environment" "mail_env" tests/mail-env/mail-env.sh
 suites_case "TeX code" "tex_env" src/pdf/tex/build.rs
 suites_case "TeX assets" "tex_env" assets/tex/sets/x.txt
+suites_case "the LaTeX add-on and its host side" "tex_env" crates/shale-addon-latex/src/compile.rs src/latex_engine.rs
 suites_case "TeX environment" "tex_env" tests/tex-env/tex-env.sh
 suites_case "the sync wizard" "forgejo_env" src/gitsync/wizard/ui.rs
 suites_case "the git hosts of the core" "forgejo_env" src/git/host/api.rs
@@ -146,8 +208,8 @@ suites_case "the askpass fake keyring" "forgejo_env" tests/askpass/secret-tool
 suites_case "the publish of a vault" "forgejo_env" src/site_export/publish/env_tests.rs
 suites_case "the LFS code of git sync" "forgejo_env" src/git/lfs.rs
 suites_case "other git sync code needs none" "" src/git/detect.rs
-suites_case "CalDAV and TeX together, in a fixed order" "calendar::env_tests tex_env" src/pdf/tex/a.rs src/calendar/b.rs
-suites_case "CalDAV, mail, TeX, Forgejo, Samba, the extension, Matrix, Zammad, Paperless, XWiki and the UI tests together" "$ALL" src/calendar/b.rs src/mail/c.rs tests/tex-env/d src/gitsync/wizard/e.rs tests/smb-env/f extension/h.js tests/ui-env/i src/matrix/g.rs src/addon_zammad/h.rs src/xwiki_export/i.rs src/dms/j.rs
+suites_case "CalDAV and TeX together, in a fixed order" "addon_caldav::env_tests tex_env" src/pdf/tex/a.rs src/calendar/b.rs
+suites_case "CalDAV, mail, TeX, Forgejo, Samba, the extension, Matrix, Zammad, Paperless, XWiki and the UI tests together" "$ALL" src/calendar/b.rs src/mail/c.rs tests/tex-env/d src/gitsync/wizard/e.rs tests/smb-env/f extension/h.js tests/ui-env/i crates/shale-addon-matrix/src/g.rs src/addon_zammad/h.rs src/addon_xwiki/i.rs src/dms/j.rs
 suites_case "the Zammad add-on, its host-side suite and its helper crate" "zammad::env_tests" src/addon_zammad/env_tests.rs
 suites_case "the layout merge of the host" "zammad::env_tests" src/addons/layout_note/write.rs
 suites_case "the Zammad helper crate" "zammad::env_tests" crates/shale-addon-zammad/src/sync.rs
@@ -155,13 +217,17 @@ suites_case "the Zammad environment" "zammad::env_tests" tests/zammad-env/zammad
 suites_case "the Paperless client code" "dms::env_tests" src/dms/client.rs
 suites_case "the Paperless env suite" "dms::env_tests" src/dms/env_tests.rs
 suites_case "the Paperless environment" "dms::env_tests" tests/paperless-env/paperless-env.sh
-suites_case "the XWiki export code" "xwiki_env" src/xwiki_export/writer.rs
-suites_case "the XWiki env suite" "xwiki_env" src/xwiki_env_tests.rs
+suites_case "the XWiki add-on code" "xwiki_env" src/addon_xwiki/cli_tests.rs
+suites_case "the XWiki helper crate" "xwiki_env" crates/shale-addon-xwiki/src/writer.rs
+suites_case "the move of the XWiki export" "zammad::env_tests xwiki_env" src/addons/migrate_xwiki.rs
+suites_case "the XWiki env suite" "xwiki_env" src/xwiki_env_tests/export.rs
+suites_case "the XWiki env recorder" "xwiki_env" src/xwiki_env_tests/recorder.rs
 suites_case "the XWiki environment" "xwiki_env" tests/xwiki-env/xwiki-env.sh
 suites_case "Zammad and XWiki together, in a fixed order" "zammad::env_tests xwiki_env" tests/xwiki-env/compose.yaml src/addon_zammad/a.rs
-suites_case "mail, the Matrix client and Zammad together, in a fixed order" "mail_env matrix_env zammad::env_tests" src/addon_zammad/a.rs src/matrix/b.rs src/mail/c.rs
+suites_case "mail, the Matrix client and Zammad together, in a fixed order" "mail_env matrix_env zammad::env_tests" src/addon_zammad/a.rs crates/shale-addon-matrix/src/b.rs src/mail/c.rs
 suites_case "the SMB storage checks" "smb_fuse_env" src/netshare_env_tests.rs
 suites_case "the atomic save code" "smb_fuse_env" src/fsutil.rs
+suites_case "the atomic save code, in the file crate the program and the add-ons share" "smb_fuse_env" crates/shale-fsio/src/lib.rs
 suites_case "the vault code" "smb_fuse_env" src/vault.rs
 suites_case "the UI test environment (ui_env, DEV-084)" "ui_env" tests/ui-env/ui-env.sh
 suites_case "the screenshot script (ui_env, DEV-087)" "ui_env" docs/screenshots/regen.sh
@@ -174,11 +240,12 @@ suites_case "the extension's test environment" "extension_env" tests/ext-env/lib
 suites_case "the script that makes the signed CRX" "extension_env" scripts/extension-crx.mjs
 suites_case "the pack script needs no suite (its Rust test runs anyway)" "" scripts/extension-pack.sh
 suites_case "the NFS environment needs none (kernel mount, by hand)" "" tests/nfs-env/nfs-env.sh
-suites_case "the Matrix client code" "matrix_env" src/matrix/hub.rs
-suites_case "the Matrix env suite" "matrix_env" src/matrix/env_tests.rs
+suites_case "the Matrix client code" "matrix_env" crates/shale-addon-matrix/src/hub.rs
+suites_case "the host side of the chat add-on"  "matrix_env" src/extension/chat/source.rs
+suites_case "the Matrix env suite" "matrix_env" crates/shale-addon-matrix/src/env_tests.rs
 suites_case "the Matrix seeding tool" "matrix_env" tools/matrix-seed/src/main.rs
 suites_case "the lock file (the SDK is in it)" "matrix_env" Cargo.lock
-suites_case "mail and the Matrix client together, in a fixed order" "mail_env matrix_env" src/matrix/a.rs src/mail/b.rs
+suites_case "mail and the Matrix client together, in a fixed order" "mail_env matrix_env" crates/shale-addon-matrix/src/a.rs src/mail/b.rs
 suites_case "the CI workflow runs all of them" "$ALL" .forgejo/workflows/ci.yml
 suites_case "env-tests.sh itself runs all of them" "$ALL" .forgejo/scripts/env-tests.sh
 suites_case "another file needs none" "" src/editor/x.rs docs/a.md
@@ -189,7 +256,7 @@ suites_case "another CI file needs none" "" .forgejo/scripts/check-coverage.sh
 cat > "$TMP/addon-envs.map" <<'MAP'
 # comment line, then a blank one
 
-a tests/a-env/ calendar::env_tests package(shale) & test(/^addon_a::/)
+a tests/a-env/ addon_caldav::env_tests package(shale) & test(/^addon_a::/)
 b tests/b-env/ mail_env
 MAP
 export SHALE_ADDON_ENV_MAP="$TMP/addon-envs.map"
@@ -247,9 +314,9 @@ packages_case "the CI workflow: everything" "--workspace" .forgejo/workflows/ci.
 packages_case "a doc file: everything (any other change tests everything)" "--workspace" docs/a.md
 packages_case "an unmapped env dir: everything" "--workspace" tests/c-env/c.sh
 packages_case "no change at all: everything" "--workspace"
-suites_case "an add-on crate names the suite of its map line" "calendar::env_tests" crates/shale-addon-a/src/lib.rs
+suites_case "an add-on crate names the suite of its map line" "addon_caldav::env_tests" crates/shale-addon-a/src/lib.rs
 suites_case "an add-on's env dir names its suite" "mail_env" tests/b-env/b-env.sh
-suites_case "a core suite and an add-on suite together, no duplicate" "calendar::env_tests mail_env" crates/shale-addon-b/src/x.rs src/calendar/y.rs crates/shale-addon-a/src/z.rs
+suites_case "a core suite and an add-on suite together, no duplicate" "addon_caldav::env_tests mail_env" crates/shale-addon-b/src/x.rs src/calendar/y.rs crates/shale-addon-a/src/z.rs
 unset SHALE_ADDON_ENV_MAP
 packages_case "without a map file an add-on path still selects its package" "-p shale-addon-zz" crates/shale-addon-zz/src/lib.rs
 suites_case "without a map file an add-on path names no suite" "" crates/shale-addon-zz/src/lib.rs
@@ -271,6 +338,7 @@ if [ -n "${FAKE_MX_FAIL:-}" ] && [ "$1" = test ] && [ "$3" != --no-run ] && [ "$
 if [ -n "${FAKE_MX_HANG:-}" ] && [ "$1" = test ] && [ "$3" != --no-run ] && [ "$4" != --no-run ]; then echo hanging > "$SCENARIO/hanging"; while :; do sleep 0.05; done; fi
 # what the seeding tool would find, as the Matrix suite sees it (#975)
 case "$*" in *matrix_env*) echo "env_file=${SHALE_MATRIX_TEST_ENV_FILE:-} config_dir=${SHALE_MATRIX_TEST_CONFIG_DIR:-}" >> "$SCENARIO/matrix-vars" ;; esac
+case "$*" in *matrix_env*) echo "state=${SHALE_MATRIX_TEST_STATE_DIR:-} manifest=${SHALE_MATRIX_TEST_SEED_MANIFEST:-} recovery=${SHALE_MATRIX_TEST_ALICE_RECOVERY_KEY_FILE:-}" >> "$SCENARIO/matrix-tenant" ;; esac
 echo 'test result: ok. 3 passed; 0 failed; 0 ignored'
 CARGO
 for name in caldav mail tex forgejo smb ui zammad paperless xwiki; do
@@ -286,6 +354,8 @@ chmod +x "$TMP/runbin/"*
 export SHALE_MATRIX_SEED_TARGET=/seed-target
 unset SHALE_MATRIX_TEST_SEED_BIN
 SEED_BUILD="cargo build --locked --manifest-path tools/matrix-seed/Cargo.toml --target-dir /seed-target"
+# the Matrix helper the host part of the suite starts through the broker and the sandbox (EXT-183): built after the seeding tool
+MATRIX_HELPER="cargo build --locked -p shale-addon-matrix"
 
 # run_case <name> <expected calls, comma separated> [VAR=value…]: `run` with those variables
 run_case() {
@@ -312,7 +382,7 @@ run_case() {
 }
 CAL_UP="caldav up"
 MAIL_UP="mail up"
-CAL_RUN="cargo test --locked -- --ignored calendar::env_tests --test-threads=1"
+CAL_RUN="cargo test --locked -- --ignored addon_caldav::env_tests --test-threads=1"
 MAIL_RUN="cargo test --locked -- --ignored mail_env --test-threads=1"
 TEX_RUN="cargo test --locked -- --ignored tex_env --test-threads=4"
 FJ_UP="forgejo up"
@@ -323,9 +393,10 @@ SMB_RUN="cargo test --locked -- --ignored smb_fuse_env --test-threads=1"
 SMB_DOWN="smb reset"
 CAL_DOWN="caldav reset"
 MAIL_DOWN="mail reset"
-WARM="cargo test --locked --no-run"
+WARM="cargo test --locked --no-run --message-format=json-render-diagnostics"
 MATRIX_RUN="cargo test --locked -- --ignored matrix_env --test-threads=1"
 ZAM_BUILD="cargo build --locked -p shale-addon-zammad"
+CAL_BUILD="cargo build --locked -p shale-addon-caldav"
 ZAM_UP="zammad up"
 ZAM_RUN="cargo test --locked -- --ignored zammad::env_tests --test-threads=1"
 ZAM_DOWN="zammad reset"
@@ -342,7 +413,7 @@ run_case "an XWiki list starts only the XWiki stack, no image (DEV-100)" \
 run_case "a Zammad list starts only the Zammad stack, no image (ZAM-088)" \
   "$WARM,$ZAM_BUILD,$ZAM_DOWN,$ZAM_UP,$ZAM_RUN,$ZAM_DOWN" "SHALE_ENV_TESTS_SUITES=zammad::env_tests"
 run_case "a Matrix list starts no stack and no image, builds the seeding tool, and builds and runs it like the others (CHAT-240)" \
-  "$WARM,$SEED_BUILD,$MATRIX_RUN" "SHALE_ENV_TESTS_SUITES=matrix_env"
+  "$WARM,$SEED_BUILD,$MATRIX_HELPER,$MATRIX_RUN" "SHALE_ENV_TESTS_SUITES=matrix_env"
 # the seeding tool reads the files the run sourced, not its default under ~/.config (CHAT-240, #975); HOME is a test folder
 # with the developer's two files (SHALE_TEST_ETC_DIR is empty, so the system folder is not there)
 MHOME="$TMP/mhome"
@@ -350,7 +421,7 @@ mkdir -p "$MHOME/.config/shale-test"
 echo "SHALE_MATRIX_TEST_HOMESERVER=https://hs.example" > "$MHOME/.config/shale-test/matrix-env.env"
 echo "SHALE_MATRIX_TEST_SEED_MANIFEST=$MHOME/.config/shale-test/matrix-seed.json" > "$MHOME/.config/shale-test/matrix-seed.env"
 run_case "a Matrix run exports the test-values file and the seed folder it sourced (#975)" \
-  "$WARM,$SEED_BUILD,$MATRIX_RUN" "SHALE_ENV_TESTS_SUITES=matrix_env" "HOME=$MHOME"
+  "$WARM,$SEED_BUILD,$MATRIX_HELPER,$MATRIX_RUN" "SHALE_ENV_TESTS_SUITES=matrix_env" "HOME=$MHOME"
 if [ "$(cat "$SCENARIO/matrix-vars")" = "env_file=$MHOME/.config/shale-test/matrix-env.env config_dir=$MHOME/.config/shale-test" ]; then
   echo "ok - dev_011: run exports SHALE_MATRIX_TEST_ENV_FILE and SHALE_MATRIX_TEST_CONFIG_DIR from the files it sourced (#975)"
 else
@@ -362,20 +433,69 @@ ETC="$TMP/etc-full"
 mkdir -p "$ETC/seed"
 echo "SHALE_MATRIX_TEST_HOMESERVER=https://etc.example" > "$ETC/matrix-env.env"
 echo "SHALE_MATRIX_TEST_SEED_MANIFEST=$ETC/seed/matrix-seed.json" > "$ETC/seed/matrix-seed.env"
-# the CI job container has the values but not the saved sessions of the seeded users: no tool, the tests that need it say SKIPPED (#1103)
-run_case "a Matrix run with the system folder's files and no saved session builds no seeding tool (#1103)" \
-  "$WARM,$MATRIX_RUN" "SHALE_ENV_TESTS_SUITES=matrix_env" "HOME=$MHOME" "SHALE_TEST_ETC_DIR=$ETC"
+# THE RUNNER AS IT WAS (#1103): ci.yml mounts two folders of the CI tenant, `<etc>/ci/state` and `<etc>/ci/seed`, which are empty
+# until the tenant is seeded (and with the old runner configuration always). The job starts, the settings are the old ones, and
+# with no saved session of the seeded users the tests that need a second user say SKIPPED, with the hint how to seed. HOME's
+# sessions (the developer's) are not there.
+mkdir -p "$ETC/ci/state" "$ETC/ci/seed"
+run_case "old runner: empty tenant folders and no saved session: no seeding tool, the job is not broken, the run says SKIPPED and how to seed (#1103)" \
+  "$WARM,$MATRIX_HELPER,$MATRIX_RUN" "SHALE_ENV_TESTS_SUITES=matrix_env" "HOME=$MHOME" "SHALE_TEST_ETC_DIR=$ETC"
+case "$OUT" in
+  *"will say SKIPPED"*"env-tests.sh matrix-seed seed"*) echo "ok - dev_011: run with empty tenant folders says SKIPPED and how to seed the CI tenant (#1103)" ;;
+  *) echo "not ok - dev_011: run with empty tenant folders says SKIPPED and how to seed the CI tenant (#1103): $OUT"; FAILED=1 ;;
+esac
 mkdir -p "$MHOME/.cache/shale-test/matrix-seed/bob"
-run_case "a Matrix run takes the files of the system folder before the ones in HOME (#1086)" \
-  "$WARM,$SEED_BUILD,$MATRIX_RUN" "SHALE_ENV_TESTS_SUITES=matrix_env" "HOME=$MHOME" "SHALE_TEST_ETC_DIR=$ETC"
-if [ "$(cat "$SCENARIO/matrix-vars")" = "env_file=$ETC/matrix-env.env config_dir=$ETC/seed" ]; then
+run_case "a Matrix run takes the files of the system folder before the ones in HOME (#1086), also with empty tenant folders (#1103)" \
+  "$WARM,$SEED_BUILD,$MATRIX_HELPER,$MATRIX_RUN" "SHALE_ENV_TESTS_SUITES=matrix_env" "HOME=$MHOME" "SHALE_TEST_ETC_DIR=$ETC"
+if [ "$(cat "$SCENARIO/matrix-vars")" = "env_file=$ETC/matrix-env.env config_dir=$ETC/seed" ] && [ "$(cat "$SCENARIO/matrix-tenant")" = "state= manifest=$ETC/seed/matrix-seed.json recovery=" ]; then
   echo "ok - dev_011: run prefers the system folder's Matrix files over the ones in HOME (#1086)"
 else
-  echo "not ok - dev_011: run prefers the system folder's Matrix files over the ones in HOME (#1086): $(cat "$SCENARIO/matrix-vars")"
+  echo "not ok - dev_011: run prefers the system folder's Matrix files over the ones in HOME (#1086): $(cat "$SCENARIO/matrix-vars") $(cat "$SCENARIO/matrix-tenant")"
+  FAILED=1
+fi
+# the tenant seeded: the tool is built and the tests find its state folder, the manifest and the recovery key of the tenant's seed
+# folder (not the paths inside a matrix-seed.env, which are those of the machine that seeded), and the lock is on that volume
+mkdir -p "$ETC/ci/state/bob"
+echo '{}' > "$ETC/ci/state/bob/session.json"
+echo '{}' > "$ETC/ci/seed/matrix-seed.json"
+echo 'key' > "$ETC/ci/seed/matrix-recovery-alice.key"
+echo "SHALE_MATRIX_TEST_HOMESERVER=https://ci.example" > "$ETC/ci/matrix-env.env"
+run_case "a Matrix run uses the CI tenant once it is seeded (#1103)" \
+  "$WARM,$SEED_BUILD,$MATRIX_HELPER,$MATRIX_RUN" "SHALE_ENV_TESTS_SUITES=matrix_env" "HOME=$MHOME" "SHALE_TEST_ETC_DIR=$ETC" "SHALE_MATRIX_ENV_LOCK_FILE="
+if [ "$(cat "$SCENARIO/matrix-tenant")" = "state=$ETC/ci/state manifest=$ETC/ci/seed/matrix-seed.json recovery=$ETC/ci/seed/matrix-recovery-alice.key" ] \
+  && [ "$(cat "$SCENARIO/matrix-vars")" = "env_file=$ETC/ci/matrix-env.env config_dir=$ETC/ci/seed" ] && [ -f "$ETC/ci/state/matrix-env.lock" ]; then
+  echo "ok - dev_011: run gives the CI tenant's state folder, manifest and recovery key to the tests and takes the lock on the state volume (#1103)"
+else
+  echo "not ok - dev_011: run gives the CI tenant's state folder, manifest and recovery key to the tests and takes the lock on the state volume (#1103): $(cat "$SCENARIO/matrix-tenant")"
+  FAILED=1
+fi
+# a developer's run (HOME's files) has no tenant: no state variable, the tool keeps its default under ~/.cache
+run_case "a Matrix run with HOME's files sets no state folder (#1103)" \
+  "$WARM,$SEED_BUILD,$MATRIX_HELPER,$MATRIX_RUN" "SHALE_ENV_TESTS_SUITES=matrix_env" "HOME=$MHOME" "SHALE_TEST_ETC_DIR=$TMP/no-etc"
+if [ "$(cat "$SCENARIO/matrix-tenant")" = "state= manifest=$MHOME/.config/shale-test/matrix-seed.json recovery=" ]; then
+  echo "ok - dev_011: run sets no CI state folder for a developer's files (#1103)"
+else
+  echo "not ok - dev_011: run sets no CI state folder for a developer's files (#1103): $(cat "$SCENARIO/matrix-tenant")"
+  FAILED=1
+fi
+# `matrix-seed` runs the built tool with the tenant's settings, so the seeding writes where the job container finds it
+mkdir -p "$TMP/seedt/debug"
+cat > "$TMP/seedt/debug/matrix-seed" <<'TOOL'
+#!/bin/sh
+echo "args=$* state=${SHALE_MATRIX_TEST_STATE_DIR:-} config=${SHALE_MATRIX_TEST_CONFIG_DIR:-} fd8=$({ true >&8; } 2>/dev/null && echo open || echo closed)" > "$SCENARIO/seed-tool"
+TOOL
+chmod +x "$TMP/seedt/debug/matrix-seed"
+N=$((N + 1)); export SCENARIO="$TMP/r$N"; mkdir -p "$SCENARIO"; : > "$SCENARIO/calls"
+if SHALE_TEST_ETC_DIR="$ETC" SHALE_MATRIX_SEED_TARGET="$TMP/seedt" SHALE_MATRIX_ENV_LOCK_FILE= PATH="$TMP/runbin:$PATH" HOME="$MHOME" sh "$SCRIPT" matrix-seed seed --force > "$SCENARIO/out" 2>&1 \
+  && [ "$(cat "$SCENARIO/seed-tool")" = "args=seed --force state=$ETC/ci/state config=$ETC/ci/seed fd8=closed" ] \
+  && grep -Fq "cargo build --locked --manifest-path tools/matrix-seed/Cargo.toml --target-dir $TMP/seedt" "$SCENARIO/calls"; then
+  echo "ok - dev_011: matrix-seed builds the seeding tool and runs it with the CI tenant's state and seed folders, the lock closed for it (#1103)"
+else
+  echo "not ok - dev_011: matrix-seed builds the seeding tool and runs it with the CI tenant's state and seed folders (#1103): $(cat "$SCENARIO/seed-tool" 2>&1) $(cat "$SCENARIO/out")"
   FAILED=1
 fi
 run_case "a Matrix run without the files exports neither variable (the tests say SKIPPED, #975)" \
-  "$WARM,$SEED_BUILD,$MATRIX_RUN" "SHALE_ENV_TESTS_SUITES=matrix_env" "HOME=$TMP/nohome"
+  "$WARM,$SEED_BUILD,$MATRIX_HELPER,$MATRIX_RUN" "SHALE_ENV_TESTS_SUITES=matrix_env" "HOME=$TMP/nohome"
 if [ "$(cat "$SCENARIO/matrix-vars")" = "env_file= config_dir=" ]; then
   echo "ok - dev_011: run exports neither Matrix variable without the files (#975)"
 else
@@ -383,21 +503,21 @@ else
   FAILED=1
 fi
 run_case "Matrix and mail: the mail stack only, no second build for Matrix" \
-  "$WARM,$SEED_BUILD,$MAIL_DOWN,$MAIL_UP,$MAIL_RUN,$MATRIX_RUN,$MAIL_DOWN" "SHALE_ENV_TESTS_SUITES=mail_env matrix_env"
+  "$WARM,$SEED_BUILD,$MATRIX_HELPER,$MAIL_DOWN,$MAIL_UP,$MAIL_RUN,$MATRIX_RUN,$MAIL_DOWN" "SHALE_ENV_TESTS_SUITES=mail_env matrix_env"
 run_case "a Samba list starts only the Samba server and its FUSE mount (NET-018), no image" \
   "$WARM,$SMB_DOWN,$SMB_UP,$SMB_RUN,$SMB_DOWN" "SHALE_ENV_TESTS_SUITES=smb_fuse_env"
 run_case "without /dev/fuse the Samba suite is skipped and the others still run" \
   "$WARM,$MAIL_DOWN,$MAIL_UP,$MAIL_RUN,$MAIL_DOWN" "SHALE_ENV_TESTS_SUITES=mail_env smb_fuse_env" SHALE_FUSE_DEVICE=/nonexistent/fuse
 run_case "a Forgejo list starts only the Forgejo stack, no image" \
   "$WARM,$FJ_DOWN,$FJ_UP,$FJ_RUN,$FJ_DOWN" "SHALE_ENV_TESTS_SUITES=forgejo_env"
-run_case "a CalDAV list starts only the CalDAV stack, no image" \
-  "$WARM,$CAL_DOWN,$CAL_UP,$CAL_RUN,$CAL_DOWN" "SHALE_ENV_TESTS_SUITES=calendar::env_tests"
+run_case "a CalDAV list builds the helper and starts only the CalDAV stack, no image (EXT-198, EXT-199)" \
+  "$WARM,$CAL_BUILD,$CAL_DOWN,$CAL_UP,$CAL_RUN,$CAL_DOWN" "SHALE_ENV_TESTS_SUITES=addon_caldav::env_tests"
 run_case "a mail list starts only the mail stack, no image" \
   "$WARM,$MAIL_DOWN,$MAIL_UP,$MAIL_RUN,$MAIL_DOWN" "SHALE_ENV_TESTS_SUITES=mail_env"
 run_case "a TeX list starts no stack and builds the image" \
   "$WARM,tex build,$TEX_RUN" "SHALE_ENV_TESTS_SUITES=tex_env"
 run_case "CalDAV and TeX start the CalDAV stack and build the image" \
-  "$WARM,$CAL_DOWN,$CAL_UP,tex build,$CAL_RUN,$TEX_RUN,$CAL_DOWN" "SHALE_ENV_TESTS_SUITES=calendar::env_tests tex_env"
+  "$WARM,$CAL_BUILD,$CAL_DOWN,$CAL_UP,tex build,$CAL_RUN,$TEX_RUN,$CAL_DOWN" "SHALE_ENV_TESTS_SUITES=addon_caldav::env_tests tex_env"
 run_case "tex_install and tex_import ask for the image, and run on top of the list" \
   "$WARM,$MAIL_DOWN,$MAIL_UP,tex build,$MAIL_RUN,cargo test --locked -- --ignored tex_install --test-threads=1,cargo test --locked -- --ignored tex_import --test-threads=1,$MAIL_DOWN" \
   "SHALE_ENV_TESTS_SUITES=mail_env" SHALE_ENV_TESTS_TEX_INSTALL=yes SHALE_ENV_TESTS_TEX_IMPORT=yes
@@ -422,7 +542,7 @@ run_case "an extension list runs the environment's setup and its tests, and neit
 run_case "the extension suite runs beside another one and the warm-up is for the other" \
   "$WARM,$MAIL_DOWN,$MAIL_UP,$MAIL_RUN,$MAIL_DOWN,ext setup,ext test" "SHALE_ENV_TESTS_SUITES=mail_env extension_env"
 run_case "unset runs every suite of the one list: the four stacks, Zammad, Paperless, XWiki, the image, the extension and Matrix (#880)" \
-  "$WARM,$SEED_BUILD,$ZAM_BUILD,caldav reset,mail reset,$FJ_DOWN,$SMB_DOWN,$CAL_UP,$MAIL_UP,$FJ_UP,$SMB_UP,tex build,$CAL_RUN,$MAIL_RUN,$FJ_RUN,$SMB_RUN,$TEX_RUN,$MATRIX_RUN,$CAL_DOWN,$MAIL_DOWN,$FJ_DOWN,$SMB_DOWN,ext setup,ext test,ui down,ui down,ui image,cargo test --locked -- --ignored ui_env --test-threads=1,$ZAM_RUN,$ZAM_DOWN,$ZAM_DOWN,$ZAM_UP,$PAP_RUN,$PAP_DOWN,$PAP_DOWN,$PAP_UP,$XW_RUN,$XW_DOWN,$XW_DOWN,$XW_UP"
+  "$WARM,$SEED_BUILD,$MATRIX_HELPER,$ZAM_BUILD,$CAL_BUILD,caldav reset,mail reset,$FJ_DOWN,$SMB_DOWN,$CAL_UP,$MAIL_UP,$FJ_UP,$SMB_UP,tex build,$CAL_RUN,$MAIL_RUN,$FJ_RUN,$SMB_RUN,$TEX_RUN,$MATRIX_RUN,$CAL_DOWN,$MAIL_DOWN,$FJ_DOWN,$SMB_DOWN,ext setup,ext test,ui down,ui down,ui image,cargo test --locked -- --ignored ui_env --test-threads=1,$ZAM_RUN,$ZAM_DOWN,$ZAM_DOWN,$ZAM_UP,$PAP_RUN,$PAP_DOWN,$PAP_DOWN,$PAP_UP,$XW_RUN,$XW_DOWN,$XW_DOWN,$XW_UP"
 # spec: DEV-011 (#880): `suites` for a change of the CI files and the default of `run` come from ONE list, and every suite the
 # `case` of `run` knows is in it (a suite added to `run` and forgotten in the list would not run when the CI files change)
 known=$(awk '/^  run\)/ {r=1} r && /for suite in \$suites; do/ {f=1} f && /^ +[a-z_:]+\) need_[a-z]+=yes/ {n=$1; sub(/\)$/, "", n); print n} f && /^    done/ {exit}' "$SCRIPT")
@@ -441,7 +561,7 @@ else
   FAILED=1
 fi
 # spec: DEV-011 (#855): the tag CI names its suites explicitly (narrower than the default of `run`); every one must be a suite `run` knows
-ci_list=$(sed -n 's/^ *SHALE_ENV_TESTS_SUITES: *\(calendar::env_tests .*\)$/\1/p' "$(dirname "$SCRIPT")/../workflows/ci.yml")
+ci_list=$(sed -n 's/^ *SHALE_ENV_TESTS_SUITES: *\(addon_caldav::env_tests .*\)$/\1/p' "$(dirname "$SCRIPT")/../workflows/ci.yml")
 ci_bad=""
 for k in $ci_list; do case " $(printf "%s " $known) " in *" $k "*) ;; *) ci_bad="$ci_bad $k" ;; esac; done
 if [ -n "$ci_list" ] && [ -z "$ci_bad" ]; then
@@ -510,6 +630,8 @@ cat > "$TMP/pbin/cargo" <<'CARGO'
 # cargo test --locked -- --ignored <suite> --test-threads=<n>: three lines of output, FAKE_SLEEP apart; FAKE_FAIL names a suite that fails
 # cargo build (the seeding tool of the Matrix suite): logged, FAKE_FAIL_SEED makes it fail
 if [ "$1" = build ]; then
+  # the Matrix helper (EXT-183) is its own event, so that the builds of the seeding tool and the add-on helpers are counted as before
+  case "$*" in *shale-addon-matrix*) echo "matrix helper build" >> "$SCENARIO/events"; exit 0 ;; esac
   echo "seed build" >> "$SCENARIO/events"
   if [ -n "${FAKE_FAIL_SEED:-}" ]; then echo "seed broke" >&2; exit 101; fi
   exit 0
@@ -520,6 +642,7 @@ if [ "$3" = --no-run ]; then
   sleep "${FAKE_SLEEP:-0}"
   echo "warmup end" >> "$SCENARIO/events"
   echo "warmup log line"
+  if [ -n "${FAKE_FOREIGN_BIN:-}" ]; then printf '{"reason":"compiler-artifact","executable":"%s"}\n' "$FAKE_FOREIGN_BIN"; fi
   if [ -n "${FAKE_FAIL_WARMUP:-}" ]; then echo "warmup broke" >&2; exit 101; fi
   exit 0
 fi
@@ -554,7 +677,7 @@ par_run() {
   EVENTS="$SCENARIO/events"
   local t0 t1
   t0=$(date +%s%N)
-  OUT=$(env -u SHALE_ENV_TESTS_SUITES SHALE_ENV_TESTS_SUITES="calendar::env_tests mail_env tex_env forgejo_env smb_fuse_env matrix_env zammad::env_tests" "$@" PATH="$TMP/pbin:$PATH" SCENARIO="$SCENARIO" \
+  OUT=$(env -u SHALE_ENV_TESTS_SUITES SHALE_ENV_TESTS_SUITES="addon_caldav::env_tests mail_env tex_env forgejo_env smb_fuse_env matrix_env zammad::env_tests" "$@" PATH="$TMP/pbin:$PATH" SCENARIO="$SCENARIO" \
     SHALE_CALDAV_ENV_SH="$TMP/pbin/caldav-env.sh" SHALE_MAIL_ENV_SH="$TMP/pbin/mail-env.sh" \
     SHALE_TEX_ENV_SH="$TMP/pbin/tex-env.sh" SHALE_FORGEJO_ENV_SH="$TMP/pbin/forgejo-env.sh" SHALE_SMB_ENV_SH="$TMP/pbin/smb-env.sh" SHALE_ZAMMAD_ENV_SH="$TMP/pbin/zammad-env.sh" SHALE_PAPERLESS_ENV_SH="$TMP/pbin/paperless-env.sh" SHALE_XWIKI_ENV_SH="$TMP/pbin/xwiki-env.sh" SHALE_TEX_FAILED_LOGS="$SCENARIO/failed" \
     sh "$SCRIPT" run podman 2>&1)
@@ -574,7 +697,7 @@ nopos() { local p; p=$(pos "$1"); echo "${p:-0}"; }
 # (S = FAKE_SLEEP; a big S keeps a loaded machine's start-up and polling overhead, #659, small against the gap)
 S=1
 par_run "all" FAKE_SLEEP=$S
-check "run: all seven suites ran, with their own thread counts, and the run ends well" '[ "$CODE" = 0 ] && grep -qx "start matrix_env --test-threads=1" "$EVENTS" && grep -qx "start smb_fuse_env --test-threads=1" "$EVENTS" && grep -qx "start calendar::env_tests --test-threads=1" "$EVENTS" && grep -qx "start mail_env --test-threads=1" "$EVENTS" && grep -qx "start forgejo_env --test-threads=1" "$EVENTS" && grep -qx "start tex_env --test-threads=4" "$EVENTS" && grep -qx "start zammad::env_tests --test-threads=1" "$EVENTS"'
+check "run: all seven suites ran, with their own thread counts, and the run ends well" '[ "$CODE" = 0 ] && grep -qx "start matrix_env --test-threads=1" "$EVENTS" && grep -qx "start smb_fuse_env --test-threads=1" "$EVENTS" && grep -qx "start addon_caldav::env_tests --test-threads=1" "$EVENTS" && grep -qx "start mail_env --test-threads=1" "$EVENTS" && grep -qx "start forgejo_env --test-threads=1" "$EVENTS" && grep -qx "start tex_env --test-threads=4" "$EVENTS" && grep -qx "start zammad::env_tests --test-threads=1" "$EVENTS"'
 # sequential: 3 helpers (3 S) + the two warm-ups (2 S) + 6 suites of 3 S (18 S) = 23 S = 23 s;
 # at the same time: helpers S + warm-ups 2 S + suites 3 S = 6 S = 6 s plus the polling.
 # The bound 12 S (about half of the sum) sits in the middle: measured 7.4 s, so 4 s of extra overhead are fine, and the sum (23 s) fails by far.
@@ -583,28 +706,28 @@ check "run: the stacks, the image and the suites go at the same time (about as l
 check "run: every helper started before the first suite and ended before it (the suites wait for the stacks)" '
   [ "$(nopos "begin caldav up")" -gt 0 ] && [ "$(nopos "begin mail up")" -gt 0 ] && [ "$(nopos "begin tex build")" -gt 0 ] &&
   [ "$(nopos "begin tex build")" -lt "$(nopos "finish caldav up")" ] && [ "$(nopos "begin mail up")" -lt "$(nopos "finish caldav up")" ] &&
-  [ "$(nopos "finish caldav up")" -lt "$(nopos "start calendar::env_tests --test-threads=1")" ] &&
+  [ "$(nopos "finish caldav up")" -lt "$(nopos "start addon_caldav::env_tests --test-threads=1")" ] &&
   [ "$(nopos "finish mail up")" -lt "$(nopos "start mail_env --test-threads=1")" ] &&
   [ "$(nopos "finish tex build")" -lt "$(nopos "start tex_env --test-threads=4")" ]'
 check "run: the suites overlap (all started before the first ended)" '
-  [ "$(nopos "start tex_env --test-threads=4")" -lt "$(nopos "end calendar::env_tests")" ] && [ "$(nopos "start mail_env --test-threads=1")" -lt "$(nopos "end calendar::env_tests")" ]'
+  [ "$(nopos "start tex_env --test-threads=4")" -lt "$(nopos "end addon_caldav::env_tests")" ] && [ "$(nopos "start mail_env --test-threads=1")" -lt "$(nopos "end addon_caldav::env_tests")" ]'
 # each log is printed on its own, in one piece
 check "run: the output of a suite is not interleaved with another one" '
   [ "$(printf "%s\n" "$OUT" | grep "^out " | awk "{print \$2}" | uniq | wc -l)" = 7 ] && [ "$(printf "%s\n" "$OUT" | grep -c "^out ")" = 21 ]'
 check "run: every log has a heading with its exit code" '
-  printf "%s\n" "$OUT" | grep -q "^===== calendar::env_tests: exit 0" && printf "%s\n" "$OUT" | grep -q "^===== mail_env: exit 0" && printf "%s\n" "$OUT" | grep -q "^===== tex_env: exit 0" && printf "%s\n" "$OUT" | grep -q "^===== forgejo_env: exit 0"'
+  printf "%s\n" "$OUT" | grep -q "^===== addon_caldav::env_tests: exit 0" && printf "%s\n" "$OUT" | grep -q "^===== mail_env: exit 0" && printf "%s\n" "$OUT" | grep -q "^===== tex_env: exit 0" && printf "%s\n" "$OUT" | grep -q "^===== forgejo_env: exit 0"'
 
 # one suite fails: the others still end and are reported, and the failing one is named
 par_run "one failing" FAKE_SLEEP=0.1 FAKE_FAIL=mail_env
 check "run: a failing suite fails the run and is named" '[ "$CODE" = 1 ] && printf "%s\n" "$OUT" | grep -q "^FAILED suites: mail_env$"'
 check "run: the other suites still ran to the end and are reported with their results" '
-  grep -qx "end calendar::env_tests" "$EVENTS" && grep -qx "end tex_env" "$EVENTS" &&
-  printf "%s\n" "$OUT" | grep -q "^===== calendar::env_tests: exit 0" && printf "%s\n" "$OUT" | grep -q "^===== tex_env: exit 0" &&
+  grep -qx "end addon_caldav::env_tests" "$EVENTS" && grep -qx "end tex_env" "$EVENTS" &&
+  printf "%s\n" "$OUT" | grep -q "^===== addon_caldav::env_tests: exit 0" && printf "%s\n" "$OUT" | grep -q "^===== tex_env: exit 0" &&
   printf "%s\n" "$OUT" | grep -q "^===== mail_env: exit 1" && printf "%s\n" "$OUT" | grep -q "test result: FAILED"'
-par_run "two failing" FAKE_SLEEP=0 FAKE_FAIL=calendar::env_tests SHALE_ENV_TESTS_SUITES="calendar::env_tests mail_env"
-check "run: a suite that fails and one that passes: only the failing one is named" '[ "$CODE" = 1 ] && printf "%s\n" "$OUT" | grep -q "^FAILED suites: calendar::env_tests$"'
+par_run "two failing" FAKE_SLEEP=0 FAKE_FAIL=addon_caldav::env_tests SHALE_ENV_TESTS_SUITES="addon_caldav::env_tests mail_env"
+check "run: a suite that fails and one that passes: only the failing one is named" '[ "$CODE" = 1 ] && printf "%s\n" "$OUT" | grep -q "^FAILED suites: addon_caldav::env_tests$"'
 # a suite that ran no test (a filter that matches nothing) is a failure of that suite
-par_run "no test" FAKE_NONE=mail_env SHALE_ENV_TESTS_SUITES="calendar::env_tests mail_env"
+par_run "no test" FAKE_NONE=mail_env SHALE_ENV_TESTS_SUITES="addon_caldav::env_tests mail_env"
 check "run: a suite that ran no test fails on its own, as before" '[ "$CODE" = 1 ] && printf "%s\n" "$OUT" | grep -q "^no mail_env test passed$" && printf "%s\n" "$OUT" | grep -q "^FAILED suites: mail_env$"'
 
 # a stack that does not come up: the other parts of the start are waited for, the status of the stacks is shown, no suite starts
@@ -622,7 +745,7 @@ par_run "warm-up" FAKE_SLEEP=0.05
 check "run: the warm-up cargo test --locked --no-run runs before any suite and after the stacks and the image" '
   [ "$CODE" = 0 ] && [ "$(grep -c "^warmup begin$" "$EVENTS")" = 1 ] && [ "$(nopos "warmup end")" -gt 0 ] &&
   [ "$(nopos "finish tex build")" -lt "$(nopos "warmup begin")" ] && [ "$(nopos "finish caldav up")" -lt "$(nopos "warmup begin")" ] &&
-  [ "$(nopos "warmup end")" -lt "$(nopos "start calendar::env_tests --test-threads=1")" ] &&
+  [ "$(nopos "warmup end")" -lt "$(nopos "start addon_caldav::env_tests --test-threads=1")" ] &&
   [ "$(nopos "warmup end")" -lt "$(nopos "start mail_env --test-threads=1")" ] &&
   [ "$(nopos "warmup end")" -lt "$(nopos "start tex_env --test-threads=4")" ]'
 check "run: a successful warm-up does not print its log" '! printf "%s\n" "$OUT" | grep -q "warmup log line"'
@@ -631,6 +754,14 @@ check "run: a failing warm-up fails the run, names the warm-up, shows its log an
   [ "$CODE" = 1 ] && printf "%s\n" "$OUT" | grep -q "the cargo warm-up (cargo test --locked --no-run) failed" &&
   printf "%s\n" "$OUT" | grep -q "warmup broke" && ! grep -q "^start " "$EVENTS"'
 check "run: and the stacks are taken down after a failing warm-up" '[ "$(grep -c "^begin caldav reset" "$EVENTS")" = 2 ] && [ "$(grep -c "^begin mail reset" "$EVENTS")" = 2 ]'
+
+# the guard (#1362): a test binary built from another checkout stops the run before any suite, and says so
+mkdir -p "$TMP/somewhere/else/worktree" && : > "$TMP/somewhere/else/worktree/Cargo.toml"
+printf 'ELF\000%s/crates/shale-addon-latex\000\n' "$TMP/somewhere/else/worktree" > "$TMP/foreign-test-bin"
+par_run "foreign binary" FAKE_FOREIGN_BIN="$TMP/foreign-test-bin"
+check "run: a test binary of another checkout is refused with the other checkout named, and no suite starts" '
+  [ "$CODE" = 1 ] && printf "%s\n" "$OUT" | grep -Fq "REFUSED: the test binary $TMP/foreign-test-bin was built from another checkout: $TMP/somewhere/else/worktree" &&
+  printf "%s\n" "$OUT" | grep -Fq "no suite was started" && ! grep -q "^start " "$EVENTS"'
 
 # the seeding tool of the Matrix suite (CHAT-240) is built once before the suites, so the verification test does not say SKIPPED
 par_run "seed build" SHALE_ENV_TESTS_SUITES="matrix_env"
@@ -647,13 +778,13 @@ check "run: a failing build of the seeding tool fails the run, shows its log and
 # spec: DEV-011 (#1087): the builds run before any stack starts when SHALE_ENV_TESTS_BUILD_FIRST=yes (the tag CI: rustc was killed
 # next to the running stacks on the arm64 runner), after the stacks are up by default (a landing keeps the overlap of the stack starts)
 par_run "build first" SHALE_ENV_TESTS_BUILD_FIRST=yes
-check "run: with BUILD_FIRST=yes the warm-up, the seeding tool build and the Zammad helper build end before the first stack helper begins" '
-  [ "$CODE" = 0 ] && [ "$(nopos "warmup end")" -gt 0 ] && [ "$(grep -cx "seed build" "$EVENTS")" = 2 ] &&
+check "run: with BUILD_FIRST=yes the warm-up, the seeding tool build and the Zammad and CalDAV helper builds end before the first stack helper begins" '
+  [ "$CODE" = 0 ] && [ "$(nopos "warmup end")" -gt 0 ] && [ "$(grep -cx "seed build" "$EVENTS")" = 3 ] &&
   first_up=$(grep -nE "^begin (caldav|mail|tex|forgejo|smb|zammad|paperless|xwiki) (up|build|fuse-mount)$" "$EVENTS" | head -n 1 | cut -d: -f1) &&
   [ -n "$first_up" ] && [ "$(nopos "warmup end")" -lt "$first_up" ] &&
   [ "$(grep -nx "seed build" "$EVENTS" | tail -n 1 | cut -d: -f1)" -lt "$first_up" ]'
 check "run: with BUILD_FIRST=yes the suites still start after the stacks are up" '
-  [ "$(nopos "finish caldav up")" -lt "$(nopos "start calendar::env_tests --test-threads=1")" ]'
+  [ "$(nopos "finish caldav up")" -lt "$(nopos "start addon_caldav::env_tests --test-threads=1")" ]'
 par_run "build first failing" SHALE_ENV_TESTS_BUILD_FIRST=yes FAKE_FAIL_WARMUP=yes
 check "run: with BUILD_FIRST=yes a failing warm-up starts no stack and no suite" '
   [ "$CODE" = 1 ] && printf "%s\n" "$OUT" | grep -q "the cargo warm-up .* failed" && ! grep -q "^begin .* up" "$EVENTS" && ! grep -q "^start " "$EVENTS"'
@@ -704,7 +835,7 @@ echo "child got through" >> "$LOG"
 CHILD
 
 lt_run() { # runs `env-tests.sh run podman` in the copy, in the background; $1 is the log
-  (cd "$LT" && PATH="$LT/lbin:$PATH" LOG="$1" SHALE_ENV_TESTS_TEX_THREADS=1 SHALE_ENV_TESTS_SUITES="calendar::env_tests mail_env tex_env forgejo_env smb_fuse_env matrix_env" sh .forgejo/scripts/env-tests.sh run podman > "$1.out" 2>&1; echo $? > "$1.rc") &
+  (cd "$LT" && PATH="$LT/lbin:$PATH" LOG="$1" SHALE_ENV_TESTS_TEX_THREADS=1 SHALE_ENV_TESTS_SUITES="addon_caldav::env_tests mail_env tex_env forgejo_env smb_fuse_env matrix_env" sh .forgejo/scripts/env-tests.sh run podman > "$1.out" 2>&1; echo $? > "$1.rc") &
 }
 lt_wait_for() { # <file> <text>: up to 30 s (a landing runs this beside everything else)
   i=0; while [ "$i" -lt 300 ]; do grep -Fq -- "$2" "$1" 2>/dev/null && return 0; i=$((i + 1)); sleep 0.1; done; return 1

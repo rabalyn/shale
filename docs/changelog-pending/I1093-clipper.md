@@ -1,0 +1,3 @@
+### Changed
+
+- **The web clipper has its own settings page**: Settings → Web clipper, listed below Add-ons, holds the clip vault and folder, **Show the Import dialog** and the browsers to tick for the extension, and says how to get the browser extension and that its own options (article or whole page, pictures) are set in the browser. They moved from Settings → Import, which keeps the Word, signature and quoted-mail settings. The settings search finds them on the new page, and the texts of the extension and of Shale that sent you to Settings → Import now name the new page. Nothing in the settings file changed (#1093).

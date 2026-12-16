@@ -33,8 +33,8 @@
 #    from Forgejo's `mirror` job after that run was green, BUILD-016). So the `linux` job builds
 #    and packages only, and a run by hand (workflow_dispatch) tests nothing on Linux; it is only
 #    for trying the workflow. The code of the commit is checked by land.sh and Forgejo.
-# 4. The Matrix client (CHAT-008, ADR-0045): the feature `matrix` is on by default, so every build
-#    and test below has it and the shipped downloads contain it.
+# 4. The Matrix client (CHAT-008, ADR-0045, ADR-0072): it is the add-on `shale-addon-matrix`, a member of the workspace, so every build
+#    and test below has it and the shipped downloads contain its helper (not installed by default).
 name: build
 
 on:
@@ -215,9 +215,24 @@ jobs:
           # the icon is made from assets/icon by iconutil; the script fails here when it cannot
           sh scripts/macos-app.sh target/dist/shale dist "$VERSION"
           test -s dist/Shale.app/Contents/Resources/shale.icns
-          # EXT-106: the helper and its manifest are in the bundle next to the program
+          # EXT-106, EXT-083: every add-on helper and its manifest are in the bundle next to the program (macOS runs each one out of process, #1046)
           test -x dist/Shale.app/Contents/MacOS/shale-source-zammad
           test -s dist/Shale.app/Contents/MacOS/shale-source-zammad.toml
+          test -x dist/Shale.app/Contents/MacOS/shale-source-caldav
+          test -s dist/Shale.app/Contents/MacOS/shale-source-caldav.toml
+          test -x dist/Shale.app/Contents/MacOS/shale-source-dokuwiki
+          test -s dist/Shale.app/Contents/MacOS/shale-source-dokuwiki.toml
+          test -x dist/Shale.app/Contents/MacOS/shale-source-xwiki
+          test -s dist/Shale.app/Contents/MacOS/shale-source-xwiki.toml
+          test -x dist/Shale.app/Contents/MacOS/shale-source-forge
+          test -s dist/Shale.app/Contents/MacOS/shale-source-forge.toml
+          test -x dist/Shale.app/Contents/MacOS/shale-source-typst
+          test -s dist/Shale.app/Contents/MacOS/shale-source-typst.toml
+          test -x dist/Shale.app/Contents/MacOS/shale-source-matrix
+          test -s dist/Shale.app/Contents/MacOS/shale-source-matrix.toml
+          test -x dist/Shale.app/Contents/MacOS/shale-source-latex
+          test -s dist/Shale.app/Contents/MacOS/shale-source-latex.toml
+          test -s dist/Shale.app/Contents/MacOS/shale-source-latex.sets/index.toml
           codesign --force --deep --sign - dist/Shale.app
           codesign --verify --deep --strict --verbose=2 dist/Shale.app
           mkdir -p dist/dmg
@@ -238,6 +253,21 @@ jobs:
           test -x "$MOUNT/Shale.app/Contents/MacOS/shale"
           test -x "$MOUNT/Shale.app/Contents/MacOS/shale-source-zammad"
           test -s "$MOUNT/Shale.app/Contents/MacOS/shale-source-zammad.toml"
+          test -x "$MOUNT/Shale.app/Contents/MacOS/shale-source-caldav"
+          test -s "$MOUNT/Shale.app/Contents/MacOS/shale-source-caldav.toml"
+          test -x "$MOUNT/Shale.app/Contents/MacOS/shale-source-dokuwiki"
+          test -s "$MOUNT/Shale.app/Contents/MacOS/shale-source-dokuwiki.toml"
+          test -x "$MOUNT/Shale.app/Contents/MacOS/shale-source-xwiki"
+          test -s "$MOUNT/Shale.app/Contents/MacOS/shale-source-xwiki.toml"
+          test -x "$MOUNT/Shale.app/Contents/MacOS/shale-source-forge"
+          test -s "$MOUNT/Shale.app/Contents/MacOS/shale-source-forge.toml"
+          test -x "$MOUNT/Shale.app/Contents/MacOS/shale-source-typst"
+          test -s "$MOUNT/Shale.app/Contents/MacOS/shale-source-typst.toml"
+          test -x "$MOUNT/Shale.app/Contents/MacOS/shale-source-matrix"
+          test -s "$MOUNT/Shale.app/Contents/MacOS/shale-source-matrix.toml"
+          test -x "$MOUNT/Shale.app/Contents/MacOS/shale-source-latex"
+          test -s "$MOUNT/Shale.app/Contents/MacOS/shale-source-latex.toml"
+          test -s "$MOUNT/Shale.app/Contents/MacOS/shale-source-latex.sets/index.toml"
           test -L "$MOUNT/Applications"
           hdiutil detach "$MOUNT"
           cd release

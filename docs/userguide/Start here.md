@@ -30,7 +30,7 @@ Writing and finding:
 - [[Search syntax]]: what you can type in a search, for notes, mail and posts.
 - [[Query blocks]]: a list or table of the notes a query finds, inside a note, that follows the vault.
 - [[Bases]]: Obsidian's `.base` files, read-only: a table of notes in a tab and inside a note.
-- [[Text and code files]]: plain text and source code, read-only in a tab with line numbers and colours, `![[tool.rs#L10-L40]]` in a note.
+- [[Text and code files]]: plain text and source code, edited in a tab with line numbers and colours, `![[tool.rs#L10-L40]]` in a note.
 - [[Tabs]]: reorder, pin, come back later.
 - [[Tags and people]]: tags, tag suggestions and contact notes.
 - [[Sounds and videos]]: players for audio and video in your notes.
@@ -39,12 +39,14 @@ Organising:
 
 - [[Tasks]]: every to-do of the vault in one list.
 - [[Focus timer]]: a pomodoro-style timer for work and breaks, with a sound and a break overlay.
+- [[Templates]]: new notes and inserted text from templates, with the date, questions and your answers filled in.
 - [[Unlinked notes]]: the notes and drawings no link connects.
 - [[Boards]]: Kanban boards, lanes made from queries, cards that are notes.
 - [[Drawings]]: sketches, Obsidian drawings and canvases.
 - [[Graph and backlinks]]: how your notes connect.
 - [[Window layout]]: ribbon, sidebars and dialogs.
 - [[Background work]]: spinners, Cancel and the indicator at the top right.
+- [[Command palette]]: every command and its key in one box, found by typing; questions are asked in the same box.
 - [[Keyboard shortcuts]]: all keys, all changeable.
 - [[Glossary]]: every feature from A to Z, with its note, its keys and where to change them.
 
@@ -54,6 +56,7 @@ Your other data:
 - [[Mail]]: IMAP, writing, signing and encrypting.
 - [[Feeds]]: Mastodon and Bluesky.
 - [[Zammad]]: the tickets of your helpdesk as notes: queries, an incremental sync, attachments, tags.
+- [[Forges]]: the issues, pull requests, commits and CI of your forge accounts, read only: the token, the sidebar section, the list and the detail.
 - [[Paperless]]: the Paperless-ngx server of a vault: its address and token, the `[[d` prefix, links or downloads.
 - [[Chat]]: Matrix rooms, read-only. [[Matrix at Northfield University]]: signing in, verifying the device and archiving a room, step by step.
 - [[Import]]: mails, events and files become notes, and notes become Word files.
@@ -78,6 +81,7 @@ Keeping it safe and tidy:
 - [[Settings reference]]: every setting, its default, and where it lives.
 - [[Fonts]]: the font and text size of the editor, dialogs, mail, calendar and feeds.
 - [[Themes]]: light and dark colour themes, your own Alacritty theme files.
+- [[Translating Shale]]: the language of the window, and how to add a language as a file.
 
 # Where this guide comes from
 
@@ -140,7 +144,7 @@ by it too (`docs/screenshots/regen-clips.sh`). Things that are planned but not
 built yet are not described here.
 
 - [ ] Open the graph (ribbon) and find the note with the most links
-- [ ] Press Ctrl+O and jump to [[Keyboard shortcuts]] by typing a few letters of its name
+- [ ] Press Ctrl+P and jump to [[Keyboard shortcuts]] by typing a few letters of its name
 - [x] Open this guide as a vault
 
 #userguide #start

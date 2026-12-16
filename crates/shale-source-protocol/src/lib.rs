@@ -6,17 +6,18 @@
 //!   re-exports the current major, so `shale_source_protocol::Item` is `v1::Item` until a `v2` exists.
 //! * [`transport`] carries the lines over any `Read + Write`, and over an in-process pipe (EXT-008).
 //! * [`validate`] checks what the host receives, because every incoming message is untrusted input (EXT-005).
-//! * [`people`] tells an address that is no person (EXT-114).
-//! * [`tzrule`] is the POSIX TZ rule that carries a time zone on the wire (EXT-099).
 //! * [`testing`] holds a fake host and a fake source (EXT-008).
 //!
-//! Depends on `serde` and `serde_json` only; it must stay free of Shale's own code. It does no I/O (EXT-076): a guard test scans its source.
+//! The domain helpers that used to live here are crates of their own (EXT-253, ADR-0077 decision 3): `shale-tzrule` (the POSIX
+//! TZ rule that carries a time zone on the wire, EXT-099), `shale-ical` (EXT-190), `shale-dav` (EXT-191) and `shale-people` (EXT-114).
+//!
+//! Depends on `serde`, `serde_json`, `zeroize` (the text of a `ChatSecret`) and `shale-tzrule` (a leaf: `validate` checks the zone
+//! rule of a sync with it) only; it must stay free of the rest of Shale's own code. It does no I/O (EXT-076): a guard test scans its source.
 
 pub mod framing;
-pub mod people;
+pub mod scrub;
 pub mod testing;
 pub mod transport;
-pub mod tzrule;
 pub mod v1;
 pub mod validate;
 

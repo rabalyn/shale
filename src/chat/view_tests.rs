@@ -94,7 +94,7 @@ impl H {
         self.st.tick_hold();
         self.st.tick_files();
         let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(self.width, 4000.0))), time: Some(self.t), events, ..Default::default() };
-        let tab = TabCtx { chat: self.chat.clone(), vault: self.vault.as_ref(), account_attachments: self.account_attachments };
+        let tab = TabCtx { chat: self.chat.clone(), vault: self.vault.as_ref(), account_attachments: self.account_attachments, links: Default::default() };
         let mut asks = vec![];
         let mut out = self.ctx.run_ui(raw, |ui| {
             egui::CentralPanel::default().show(ui, |ui| asks = view::show(ui, &mut self.st, &self.entries, &tab));
@@ -287,7 +287,7 @@ fn chat_107_pictures_come_in_lazily_a_missing_one_says_why_and_a_file_is_saved_l
     assert_eq!(h.st.saves.len(), 1, "the picker was asked");
     let key = h.st.saves.keys().next().unwrap().clone();
     let dest = h.dir.join("report.pdf");
-    h.st.complete_save(&key, &dest);
+    h.st.complete_save(&key, &dest, None);
     assert_eq!(std::fs::read(&dest).unwrap(), b"%PDF-1.4 a made-up report");
     assert!(h.st.messages.iter().any(|m| m.starts_with("Saved ")));
     // decrypted media is in memory only: the one file on disk is the one saved by choice
@@ -2236,6 +2236,8 @@ fn chat_522_the_buttons_and_the_keys_press_the_bar_on_the_text_of_the_box() {
     assert_eq!(echoed(&h), ["**sent**"]);
 }
 
+#[cfg(test)]
+mod box_layout;
 #[cfg(test)]
 mod changes;
 #[cfg(test)]

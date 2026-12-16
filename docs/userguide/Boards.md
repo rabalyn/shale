@@ -128,10 +128,10 @@ folder onto the empty part of the board, or onto **+ Add lane**, and a new lane 
 and a text at the pointer says what the drop does; **Esc** cancels. Over the file list itself a drag still moves the file
 into a folder.
 
-**With the keys**: with a card selected, **Alt+Shift+→** moves it to the next lane and **Alt+Shift+←** to the previous
+**With the keys**: with a card selected, **Shift+L** (or **Alt+Shift+→**) moves it to the next lane and **Shift+H** (or **Alt+Shift+←**) to the previous
 one, as if you had dropped it below the pinned cards of that lane. The card stays selected and in view. At the first or
 last lane nothing happens, and the keys do nothing while a text field or the peek's editor has the keyboard. Change
-them in Settings → Keybindings (Main views).
+them in Settings → Keybindings (Boards).
 
 **Long lanes and wide boards**: while you drag a card, hold it near the top or bottom edge of a lane and the lane
 scrolls, near the left or right edge of the board and the board scrolls, faster the closer you get, so you can drop the

@@ -7,6 +7,7 @@ use crate::chat::Waker;
 use crate::extension::app::page::Page;
 use crate::extension::app::scheduler::Outcome;
 use crate::extension::app::{grant, requires};
+use crate::i18n::{tr, tr_args};
 use crate::settings::addon_accounts::Action as AccountAction;
 use crate::settings::addons::Action;
 use eframe::egui::Context;
@@ -30,6 +31,7 @@ impl ShaleApp {
     /// their accounts (EXT-104), the account that was saved is taken in, and the syncs that are due start and the ones that ended are
     /// taken in (EXT-105).
     pub(crate) fn addons_tick(&mut self, ctx: &Context) {
+        self.sinks_tick(ctx);
         for notice in self.addons_app.tick(&self.cfg.enabled_addons) {
             self.toast(notice);
         }
@@ -48,7 +50,20 @@ impl ShaleApp {
             self.save_config();
             self.toast("Saved the account".to_string());
         }
-        self.addons_app.sync_accounts(&self.cfg.addons, &self.vdata.settings);
+        // the logins registry (EXT-194): the end of the keyring step of a login that was saved
+        if self.addons_app.login_form().is_some_and(crate::extension::accounts::login_form::LoginForm::busy) {
+            ctx.request_repaint_after(Duration::from_millis(150));
+        }
+        if self.addons_app.poll_login(&mut self.cfg.logins) {
+            self.save_config();
+            self.toast(tr("settings-logins-saved"));
+        }
+        self.addons_app.sync_accounts(&self.cfg.addons, &self.cfg.logins, &self.vdata.settings);
+        // the helpers of the chat add-ons: what the chat's source and sign-in asked of them, after the accounts were told (EXT-170, EXT-180)
+        for link in crate::extension::chat::link::links() {
+            self.addons_app.serve_chat(&link, &self.cfg.enabled_addons, &waker);
+        }
+        self.calendar_logins_tick();
         self.addons_serve(ctx, root.as_deref());
         let started = self.addons_app.schedule(&self.cfg.addons, &self.cfg.enabled_addons, root.as_deref(), &me, &waker, Instant::now());
         if started.into_iter().fold(false, |any, id| requires::record(&mut self.vdata.settings, &id) | any) {
@@ -69,6 +84,8 @@ impl ShaleApp {
         for post in self.addons_app.pump(&self.cfg.enabled_addons) {
             self.notify_post_extension(post.incoming, post.immediate);
         }
+        // the notes the search of a layout-note add-on reads (EXT-282)
+        crate::addon_ui::view::set_search_scopes(self);
         // the contacts of the address-book families are matched with the own address books after a run and when an own note changed (EXT-115)
         let tick = self.addons_app.match_contacts(&self.cfg.addons, self.vault.as_ref(), &self.vdata.settings, &me, &waker);
         for toast in tick.toasts {
@@ -86,7 +103,13 @@ impl ShaleApp {
     /// they proposed are handed to the background writers and what they finished is taken on this thread, which owns the vault (EXT-118), and the settings of the vault are read again when an add-on kept
     /// a value of its own in them.
     fn addons_serve(&mut self, ctx: &Context, root: Option<&std::path::Path>) {
+        self.addons_app.set_tree(&self.sync.tree);
+        self.addons_app.set_paused(self.sources_blocked().is_some());
         self.addons_app.bind_vault(root, &self.vdata.settings.addons_folder);
+        // the ledger of accepted notes was damaged or cannot be read (EXT-289): the person is told
+        for notice in self.addons_app.take_ledger_notices() {
+            self.toast(notice);
+        }
         self.addons_claims(false);
         if let Some(vault) = self.vault.as_mut() {
             let outcomes = self.addons_app.apply_proposals(vault, &self.vdata.settings.addon_grants);
@@ -115,7 +138,9 @@ impl ShaleApp {
         }
         // a writer is at work: come back soon for what it has finished (EXT-118)
         if self.addons_app.writing() {
-            ctx.request_repaint_after(Duration::from_millis(50));
+            // (a held lock is a sync or a save: the window comes back less often until it is free)
+            let held = self.sync.tree.try_hold().is_none();
+            ctx.request_repaint_after(Duration::from_millis(if held { 500 } else { 50 }));
         }
     }
 
@@ -135,8 +160,17 @@ impl ShaleApp {
         }
     }
 
-    /// `--view zammad-settings` (a screenshot run only): Settings → Add-ons with the Zammad add-on switched on and a made-up account with two
-    /// queries, as the page lists the accounts of an add-on (EXT-104).
+    /// At the start: a profile with Matrix accounts gets the Matrix add-on switched on, once (#1359, EXT-174: `chat::migrate::enable_once`). Saved when it changed.
+    pub(crate) fn migrate_matrix(&mut self) {
+        let Some(data) = crate::userdirs::data_dir() else { return };
+        let installed = self.addons_app.is_installed(crate::extension::chat::MATRIX);
+        if crate::extension::chat::migrate::enable_once(&mut self.cfg, &data, installed) {
+            self.save_config();
+        }
+    }
+
+    /// `--view zammad-settings` (a screenshot run only): the page of the Zammad add-on, switched on, with a made-up account with two
+    /// queries, as the page lists the accounts of an add-on (EXT-104, EXT-232).
     pub(crate) fn show_zammad_demo(&mut self) {
         use crate::extension::accounts::{model, Account};
         if !self.cfg.enabled_addons.iter().any(|e| e == "zammad") {
@@ -151,7 +185,7 @@ impl ShaleApp {
             account.values.insert("queries".into(), serde_json::json!([{"name": "VPN", "text": "tags:vpn", "paused": false}, {"name": "Open at 2nd level", "text": "group.name:\"2nd Level\" AND state.name:open", "paused": false}]));
             model::upsert(&mut self.cfg.addons, "zammad", account);
         }
-        self.open_settings(super::SettingsTab::Addons);
+        self.open_addon_page("zammad", None);
     }
 
     /// `--view data-usage` and `--view settings-data` (a screenshot run only): the cache row of the Zammad add-on as it is listed while the
@@ -159,6 +193,24 @@ impl ShaleApp {
     pub(crate) fn show_addon_cache_demo(&mut self) {
         if let Err(e) = crate::extension::app::demo::register("zammad", &crate::extension::app::demo::zammad_answer()) {
             eprintln!("could not make the demo cache row of the Zammad add-on: {e}");
+        }
+    }
+
+    /// Opens Settings at the page of add-on `id`, at one of its sections (`status`, `settings`, `accounts`, `sink.<id>`) when `section` names one (EXT-235). It is the one way
+    /// to open an add-on's page: the note of a missing add-on, the template hint and a notice that names an add-on use it. An id that is not installed opens
+    /// the Add-ons page with the line "X is not installed" and does not fail.
+    pub(crate) fn open_addon_page(&mut self, id: &str, section: Option<&str>) {
+        let page = crate::settings::addon_tabs::list(&self.addons_app, &self.cfg.enabled_addons).into_iter().find(|p| p.id == id);
+        let Some(page) = page else {
+            self.open_settings(super::SettingsTab::Addons);
+            if let Some(super::Modal::Settings { find, .. }) = &mut self.modal {
+                find.say(tr_args("addon-page-not-installed-line", &[("name", crate::extension::app::page::name_of(id).as_str())]));
+            }
+            return;
+        };
+        self.open_settings(super::SettingsTab::Addon(page.key()));
+        if let (Some(section), Some(super::Modal::Settings { find, .. })) = (section, &mut self.modal) {
+            find.go_to(crate::settings::addon_tabs::section_anchor(id, section));
         }
     }
 
@@ -189,6 +241,7 @@ impl ShaleApp {
     /// records that it uses it (EXT-088). A start that is refused says why and records nothing.
     pub(crate) fn addon_start(&mut self, ctx: &Context, id: &str) -> Result<(), String> {
         self.addons_claims(true);
+        self.addons_app.allow_start(id);
         self.addons_app.start(id, &self.cfg.enabled_addons, &waker_of(ctx))?;
         if self.vault.is_some() && requires::record(&mut self.vdata.settings, id) {
             self.save_config();
@@ -203,6 +256,7 @@ impl ShaleApp {
                 let list = &mut self.cfg.enabled_addons;
                 let was = list.contains(&id);
                 if on && !was {
+                    self.addons_app.allow_start(&id);
                     list.push(id);
                     list.sort();
                 } else if !on && was {
@@ -222,7 +276,7 @@ impl ShaleApp {
                 false
             }
             Action::Stop(id) => {
-                self.addons_app.stop(&id);
+                self.addons_app.stop_by_person(&id);
                 false
             }
             Action::Retry(id) => {
@@ -236,6 +290,13 @@ impl ShaleApp {
                     Some(source) => self.actions.push(crate::app::Action::ShowViewInNewTab(crate::app::View::source(source, crate::registry::Payload::new(crate::addon_ui::view::ViewRef::default())))),
                     None => self.toast("That view is not there: switch the add-on on first."),
                 }
+                false
+            }
+            // (the link to an add-on's page is the Settings tab's: it chooses the page, `settings::addons::addons_tab`)
+            Action::OpenPage(_) => false,
+            // a link of an add-on in its row: the window opens its page or Settings → Add-ons (EXT-241)
+            Action::OpenLink(click) => {
+                self.actions.push(crate::app::Action::AddonLink(click));
                 false
             }
             Action::ShowPanel(key) => {
@@ -270,6 +331,46 @@ impl ShaleApp {
             Err(why) => form.fail_call(list, row, asked, why),
         }
         ctx.request_repaint();
+    }
+
+    /// The button of an account action of the form was pressed (EXT-104, #1101): the add-on is asked in the background and the answer is taken in
+    /// by [`ShaleApp::addons_tick`] and shown under the button.
+    fn addon_account_action(&mut self, ctx: &Context, action: &str) {
+        let Some((addon, invoke)) = self.addons_app.action_request(action) else { return };
+        let sent = self.addon_invoke(ctx, &addon, &invoke);
+        let Some(form) = self.addons_app.form_mut() else { return };
+        match sent {
+            Ok(pending) => form.start_action(action, pending),
+            Err(why) => form.fail_action(action, why),
+        }
+        ctx.request_repaint();
+    }
+
+    /// The logins of Settings → Add-ons (EXT-194): draws the list and the form, and does what was clicked. Whether a setting changed (it is then saved).
+    pub(crate) fn logins_ui(&mut self, ui: &mut eframe::egui::Ui) -> bool {
+        let actions = crate::settings::anchor::anchor(ui, "addons.logins", |ui| crate::settings::logins::show(ui, &self.cfg.logins, self.addons_app.login_form_mut()));
+        let mut changed = false;
+        for action in actions {
+            use crate::settings::logins::Action as Login;
+            match action {
+                Login::New => self.addons_app.new_login(),
+                Login::Edit(id) => self.addons_app.edit_login(&self.cfg.logins, &id),
+                Login::Cancel => self.addons_app.close_login_form(),
+                Login::Save => {
+                    let c = ui.ctx().clone();
+                    self.addons_app.save_login(&self.cfg.logins, move || c.request_repaint());
+                }
+                Login::Remove(id) => match self.addons_app.remove_login(&self.cfg.addons, &mut self.cfg.logins, &id) {
+                    Ok(true) => {
+                        self.toast(tr("settings-logins-removed"));
+                        changed = true;
+                    }
+                    Ok(false) => {}
+                    Err(why) => self.toast(why),
+                },
+            }
+        }
+        changed
     }
 
     /// What the person did with the accounts on the page of Settings → Add-ons; whether a setting changed (it is then saved).
@@ -327,6 +428,18 @@ impl ShaleApp {
             }
             AccountAction::PressRow(list, row) => {
                 self.addon_row_action(ctx, &list, row);
+                false
+            }
+            AccountAction::PressButton(action) => {
+                self.addon_account_action(ctx, &action);
+                false
+            }
+            AccountAction::NewLogin => {
+                self.addons_app.new_login();
+                false
+            }
+            AccountAction::EditLogin(id) => {
+                self.addons_app.edit_login(&self.cfg.logins, &id);
                 false
             }
             AccountAction::SyncHere(id) => {

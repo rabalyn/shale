@@ -1666,7 +1666,7 @@ mod tests {
     }
 
     fn info(validity: char, can_encrypt: bool, fpr: &str) -> KeyInfo {
-        KeyInfo { fingerprint: fpr.into(), key_id: String::new(), uids: Vec::new(), emails: Vec::new(), validity, can_encrypt, can_sign: true, expires: None, secret: false }
+        KeyInfo { fingerprint: fpr.into(), key_id: String::new(), uids: Vec::new(), emails: Vec::new(), validity, can_encrypt, can_sign: true, expires: None, secret: false, rsa_bits: None }
     }
 
     // spec: MAIL-192, MAIL-193, SEC-043

@@ -35,10 +35,11 @@ line numbers). Click it to fold; a folded block always shows ▸, and clicking i
 
 | Keys | What it does |
 |---|---|
-| Ctrl+Shift+K | fold the block at the cursor (on a line inside a block: that block, and the cursor goes to its first line; on an already folded line: the block around it) |
-| Ctrl+Shift+J | unfold the block at the cursor (folds inside it stay folded) |
-| Ctrl+Shift+O, Ctrl+Shift+I | fold all, unfold all |
-| `za` `zc` `zo`, `zM` `zR` | vim-style editing, normal mode: toggle, fold, unfold, fold all, unfold all |
+| Ctrl+Shift+[ | fold the block at the cursor (on a line inside a block: that block, and the cursor goes to its first line; on an already folded line: the block around it) |
+| Ctrl+Shift+] | unfold the block at the cursor (folds inside it stay folded); on keyboards that type the brackets with AltGr the keys are Ctrl+F8 (fold) and Ctrl+F11 (unfold) |
+| Ctrl+K Ctrl+0, Ctrl+K Ctrl+J | fold all, unfold all (press Ctrl+K, then Ctrl+0 or Ctrl+J) |
+| `zc` `zo`, `zM` `zR` | vim-style editing, normal mode: fold, unfold, fold all, unfold all |
+| Page Down / Page Up, Shift for a selection | one page (the visible height less a line) down / up in the same column, passing over a folded block, which stays folded; in vim-style normal mode also Ctrl+F / Ctrl+B (a page, like vim) and Ctrl+D / Ctrl+U (half a page). There Ctrl+F is no longer Find: use F3, the command palette or `/` (see [[Keyboard shortcuts]]) |
 
 The keys can be changed in Settings → Keybindings (Note view), see [[Keyboard shortcuts]]. The text is never
 changed by folding, and undo, selection and copy work as always. The cursor never stays in hidden text: if you move into a folded block
@@ -129,6 +130,27 @@ the editor brings the old value back) and it is saved like typing. **A card edit
 `modified:` to the time of the change. A note that cannot be written (it could not be read, or has a conflict copy that
 is not settled yet) is left as it is and a message says that the property was not saved.
 
+### Completing properties
+
+While you type in the properties of a note, the editor lists what fits, in the same small list as for tags and citations
+(↓ ↑ or Ctrl+J / Ctrl+K choose, **Enter**, **Tab** or a click pick, **Esc** closes it, and it stays closed on that line; in
+vim-style editing it works in insert mode). Nothing is listed in the text of the note.
+
+- **Property names** are listed as soon as you are on an empty line of the properties, before you type anything, so you
+  can see what is there; the list scrolls, and typing narrows it (the letters need not be next to each other: `ltp`
+  finds `latex-template`). Enter on that empty line is still a new line, and Tab still indents, until you choose an entry
+  with the arrows or type a letter. The list has the ones used in your vault (the most used first), the properties of a
+  book and of the exports (`order`, `folder-note`, `export`, `thesis-part`, `latex-template`, `bibliography`,
+  `citation-style`, `language`, `float-numbering`, ...) and, when the note has a `latex-template:`, the fields of that
+  template, with their labels. Names the note already has are not offered. A pick writes `name: `.
+- **`order:`** lists the notes and folders of the note's folder that it does not list yet, also inside `[ ... ]` and in
+  a list with `- `.
+- **`latex-template:`** lists the template sets and their kinds (`set/kind`); **`bibliography:`** lists the `.bib` files of
+  the vault, the ones in the note's folder first; a template field with a fixed set of choices lists them.
+- **`citation-style`, `language`, `float-numbering`, `thesis-part`** and similar properties list the words they know.
+  `tags:` lists your tags, as in the text.
+- **Any other property** lists the values that property has in your other notes, from the first letter on.
+
 ### Created, modified and priority
 
 Shale keeps two properties in every Markdown note it saves. `created:` is the time of the first save, written once
@@ -139,7 +161,15 @@ times with the time zone, for example `2026-11-23T14:05:09+01:00`. A note withou
 when you save it; an empty note stays empty, and drawings and other files are never touched. Notes that carry no
 `created:` (made before, or by another program) are dated by the `YYMMDD_` prefix of their name and then by the file
 time, so **Created** and **Modified** in the file list sort by these dates. If you edit a note in another program,
-Shale notices at its next save, which then sets `modified:`. A new note made from the text of another note (a copy, a template) does not take over `created:` and `modified:`; it gets its own when it is first saved.
+Shale notices at its next save, which then sets `modified:`. A new note made from the text of another note (a copy, a template) does not take over `created:` and `modified:`; it gets its own when it is made.
+
+The first save of a note that has no `created:` does not write the time of that save: it takes the best date the note
+knows, the `date:` of an import (a mail's sent date, an event's start, a clipped page, a chat day), else the `YYMMDD_` prefix of
+its name, else the month folder of a note an add-on made, and only then the time of the save. So a mail of 2019 that you edit
+today stays a mail of 2019. Notes that Shale makes (an import, a contact, a ticket) get `created:` and `modified:` when they are
+made: from the source where it knows them (a ticket's `created:` and `updated:`, a mail's `date:`), else the time they were made. Notes already
+on disk are not rewritten; the older keys (`date:` of an import, `updated:` of a ticket) are read where `created:` and
+`modified:` are missing, so they work at once.
 
 `priority:` is optional and yours to set, with the five levels of Obsidian Tasks: `highest`, `high`, `medium`,
 `low` or `lowest`. Any other value is ignored. A note with a priority shows it in its folded properties line.
@@ -191,7 +221,7 @@ and in its tab instead of the file name. Edit the title line and the property ch
 any edit); the file name and the links to the note stay as they are. In a link, `[[ticket-4711|Printer is on fire]]`
 is the portable form: the file name finds the note, the title is only its label, and the link works in Obsidian and
 Zettlr too. A bare `[[Printer is on fire]]` does **not** find a note by its title. The `[[` suggestions and the quick
-switcher (Ctrl+O) match the title, the title line and the aliases: an entry `Printer is on fire → ticket-4711` writes
+switcher (Ctrl+P) match the title, the title line and the aliases: an entry `Printer is on fire → ticket-4711` writes
 `[[ticket-4711|Printer is on fire]]`. Shale does not rewrite such a label when the title changes later: the label is
 your text, so change it by hand where you want it new. Settings → Editor → "Date prefix for new notes"
 (on by default) names the notes Shale makes `YYMMDD_<name>` with today's date. The title line is not
@@ -597,7 +627,7 @@ reading view; videos work the same way. All about them is in [[Sounds and videos
 Move the mouse over a picture or a video in the editor: its edges and corners
 become handles, and a drag changes the size (the proportions stay). The width is written into
 the link when you let go: `![[photo.png|300]]` (points; this is also what Obsidian writes), and
-the reading view shows the embed at that width. A link with both, `![[photo.png|300x200]]`, draws the picture exactly that size, as Obsidian does (a drag writes a width only). A PDF embed takes `![[paper.pdf#page=3]]` (that page alone) and `#height=400` (at most that high), also together as `#page=3&height=400`. Two round buttons sit in the corner of the
+the reading view shows the embed at that width. A link with both, `![[photo.png|300x200]]`, draws the picture exactly that size, as Obsidian does (a drag writes a width only). A PDF embed takes `![[paper.pdf#page=3]]` (that page alone: only that page is drawn, not the ones before it). A PDF in a note draws at most two documents at a time (the others wait), keeps at most 256 MB of pages and spends at most a minute on one document; a PDF that goes over says how many pages are not shown, and opening it in your PDF viewer shows them all and `#height=400` (at most that high), also together as `#page=3&height=400`. Two round buttons sit in the corner of the
 picture, looking like the play button of the sound player: **100%** sets the natural size, and the
 fullscreen button shows the picture (or the video, with its controls) over the whole window; Esc,
 the cross or a click beside it closes it.
@@ -623,13 +653,17 @@ typing; "Esc from insert mode" can make it step back one character like Vim does
 
 | Keys | What it does |
 |---|---|
-| h j k l, w b, W B, 0 $, gg G | move |
+| h j k l, w b e, W B E, 0 ^ $, gg G | move |
+| a number first: `3j`, `5w`, `3x`, `2p`, `5G` | repeat the motion or command; `5G` and `5gg` go to line 5; the status bar shows the keys typed so far (`2d3`) |
 | `:12` | jump to line 12 |
 | `/text`, n, N | search and go on |
 | i a I A o O | start typing; Esc stops |
 | x | delete a character |
-| v, V | select with the same motions; d cuts, y copies, p pastes |
-| dd | delete the line (onto the clipboard; p puts it back below) |
+| v, V | select with the same motions; d cuts, c cuts and types, y copies, p pastes |
+| d, c, y with a motion | `dw` `d$` `dG` `d2j` `c2w` `y3w`: delete, change (delete and type) or copy what the motion covers; the text goes onto the clipboard; `cw` changes up to the end of the word; one operator is one undo step |
+| dd, cc, yy, D, C, Y | the same for whole lines (`3dd`), or to the end of the line (`D`, `C`) |
+| `iw` `aw`, `i"` `a"`, `i(` `a(` ... after d, c or y (or in visual mode) | text objects: the word (`aw` with its blanks), the text in quotes `"` `'` or backtick on the line, the text in brackets `(` `[` `{` `<` (nesting counted, across lines; `b` is `(` and `B` is `{`): `ciw`, `di"`, `ci(`, `da[`; nothing changes when there is none |
+| Ctrl+O, Ctrl+I | back and forward in the jump list: `gg`, `G`, `:12`, `/`, `n` and `N` leave the place they came from (100 per note, one per line); in insert mode Ctrl+O is the quick switcher |
 | u, Ctrl+R | undo, redo: up to 200 steps per note, an insert session is one step; kept in the vault for 30 days, so it works after a restart ([[Data usage and caches]]) |
 | gt | follow the link under the cursor like a click (a note link or a web address) |
 | za, zc, zo, zM, zR | toggle, fold, unfold, fold all, unfold all (see Folding above) |
@@ -644,7 +678,7 @@ session), so the window never waits: it says "Loading …" first, and says why w
 read. The editor keeps the keyboard: moving the cursor, typing or **Esc** closes the preview. Press
 **Shift+K** again and the keyboard moves into the preview: **j / k** or **↓ / ↑** scroll,
 **Ctrl+D / Ctrl+U** or **PageDown / PageUp** scroll a page, **Enter** opens the link exactly as `gt`
-does (a missing note is created), **Ctrl+Enter** opens it in a new pane to the right of this
+does (for a missing note Shale asks where to make it), **Ctrl+Enter** opens it in a new pane to the right of this
 one (see [[Tabs]]; a web link opens in the browser as with Enter), and **Esc** closes the preview and gives the keyboard back to the
 editor, with the cursor where it was and the text unchanged. **Esc** always closes one layer, the
 innermost: a picture shown fullscreen in front of a preview or a peek closes first, the next Esc closes
@@ -665,8 +699,9 @@ it is. The size is a setting that every preview uses and that is still there aft
 Settings → Vim → "Link preview size" shows it as two numbers (width and height in points;
 at least 240 x 160, and never bigger than the window) with a **Reset size** button, see [[Settings reference]].
 
-The status bar shows NORMAL, INSERT, VISUAL or V-LINE. The vim keys themselves cannot be
-rebound. In normal mode **Space Tab** goes back to the view this tab showed just before, and
+The status bar shows NORMAL, INSERT, VISUAL or V-LINE, and after it the keys of a command that is not finished yet
+(`NORMAL  2d3`). The vim keys themselves cannot be
+rebound, except the jump keys Ctrl+O and Ctrl+I (Settings → Keybindings → Vim-style editing, normal mode). In normal mode **Space Tab** goes back to the view this tab showed just before, and
 again to return. **Space f f** and **Space f g** open the pickers of [[Search and pickers]] (in every view, not only here).
 
 # Find in the note
@@ -687,11 +722,10 @@ nothing is shaded). The options are shared by all notes and last until Shale clo
 
 ![[keybindings.webp]]
 
-Ctrl+H (macOS: Cmd+Shift+H) puts the keyboard one place to the left (with split panes: into the pane on the left,
-from the first pane into the left sidebar), Ctrl+L one place to the right (from the sidebar into
-the first pane, then pane by pane; it stays in the last one). Ctrl+Shift+B opens
-the file list with the open note selected: j / k go from file to file, Ctrl+J / Ctrl+K from
-folder to folder, Space opens or closes a folder, Enter opens a file. All of this can be
+Ctrl+0 puts the keyboard in the left sidebar and Ctrl+1 to Ctrl+9 in the first to ninth pane (with Vim-style editing
+Space w h / Space w l move it one place to the left / right). Ctrl+Shift+E opens
+the file list with the open note selected: j / k go from file to file, Shift+J / Shift+K from
+folder to folder, l goes into a folder and h out of it, Space opens or closes a folder, Enter opens a file. All of this can be
 changed in Settings → Keybindings, see [[Keyboard shortcuts]].
 
 # Text size and width
@@ -723,7 +757,7 @@ What you may notice:
   is far outside the view; the text in view is shown as selected. It is one step of Ctrl+Z. Dragging a selection with the mouse keeps
   the place where you pressed however far you scroll; a drag that started with a double or triple click goes on by characters (not by
   words or lines) once the view has moved a long way.
-- **A burst of keys is done in order.** A key that goes to the end of the note (Ctrl+End, Ctrl+Home, Ctrl+A) takes effect between the
+- **A burst of keys is done in order.** A key that goes to the end of the note (Ctrl+End, Ctrl+Home, Ctrl+A; on a Mac Cmd+Down, Cmd+Up, Cmd+A) takes effect between the
   keys you typed before and after it; a very long burst (hundreds of cursor keys held down after the program stalled) is done over a few
   frames.
 - **A screen reader reads the part in the text box**, not the whole note (a tree of the whole note for screen readers is planned, #914).

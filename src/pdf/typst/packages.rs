@@ -177,7 +177,29 @@ pub fn catalogue() -> &'static [Entry] {
 
 /// The catalogue entry of an id.
 pub fn find(id: &str) -> Option<&'static Entry> {
-    catalogue().iter().find(|e| e.id == id)
+    let shipped = catalogue().iter().find(|e| e.id == id);
+    #[cfg(test)]
+    let shipped = shipped.or_else(|| fixtures::get(id));
+    shipped
+}
+
+/// The entries a test made up (a package of the tests is no template of the catalogue): known to [`find`] on the thread of the test only.
+#[cfg(test)]
+pub(crate) mod fixtures {
+    use super::Entry;
+    use std::cell::RefCell;
+
+    thread_local! {
+        static MADE: RefCell<Vec<&'static Entry>> = const { RefCell::new(Vec::new()) };
+    }
+
+    pub(crate) fn add(entry: &Entry) {
+        MADE.with(|m| m.borrow_mut().push(Box::leak(Box::new(entry.clone()))));
+    }
+
+    pub(super) fn get(id: &str) -> Option<&'static Entry> {
+        MADE.with(|m| m.borrow().iter().rev().find(|e| e.id == id).copied())
+    }
 }
 
 /// Where the bytes of a package come from: the registry in the program, a fake in tests.
@@ -240,20 +262,6 @@ impl Store {
     /// Whether the package and what it imports are all installed.
     pub fn installed(&self, e: &Entry) -> bool {
         e.packages().all(|p| self.dir(p).join("typst.toml").is_file())
-    }
-
-    /// The bytes of a file of an installed package (`@preview/name:version`, the path inside it), none for anything else: a
-    /// package of another namespace, one that is not installed, a path that leaves the package.
-    pub fn read(&self, namespace: &str, name: &str, version: &str, path: &str) -> Option<Vec<u8>> {
-        let safe = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c)) && s != "." && s != "..";
-        if namespace != "preview" || !safe(name) || !safe(version) {
-            return None;
-        }
-        let rel = Path::new(path);
-        if !rel.components().all(|c| matches!(c, std::path::Component::Normal(_))) {
-            return None;
-        }
-        crate::fsutil::read(self.root.join("preview").join(name).join(version).join(rel)).ok()
     }
 
     /// Fetch, check and unpack what an entry pins that is not installed yet. Each archive must have the pinned SHA-256 (a mismatch is an

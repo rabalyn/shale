@@ -194,7 +194,7 @@ fn drawing_href(env: &Env, drawing: &Path, link: &ElementLink) -> Option<String>
         ElementLink::Note { target, heading } => {
             let note = env.vault.resolve(target, Some(drawing)).filter(|_| !target.is_empty() && env.vault.ambiguity(target, Some(drawing)).is_none())?;
             let url = env.layout.notes.get(&note)?.url.clone();
-            let id = heading.as_deref().and_then(|h| anchor::id_in(&anchor::anchors(&env.vault.notes.get(&note)?.text), h));
+            let id = heading.as_deref().and_then(|h| anchor::id_in(&anchor::anchors(&crate::markdown::export_prep::note_text_quiet(env.vault, &note)), h));
             let up = "../".repeat(drawing_path(drawing).matches('/').count());
             let url = url.trim_start_matches('/');
             Some(id.map_or(format!("{up}{url}"), |id| format!("{up}{url}#{}", encode_url(&id))))
@@ -298,7 +298,7 @@ fn render_link(env: &Env, st: &mut State, from: &Path, l: &LinkSpan, in_line: bo
     let label = |s: &str| if l.markdown_style { s.to_string() } else { escape(s) };
     match resolve_target(env, st, from, l) {
         Target::Page { note, url } => {
-            let anchors = st.anchors.entry(note.clone()).or_insert_with(|| env.vault.notes.get(&note).map(|n| anchor::anchors(&n.text)).unwrap_or_default());
+            let anchors = st.anchors.entry(note.clone()).or_insert_with(|| anchor::anchors(&crate::markdown::export_prep::note_text_quiet(env.vault, &note)));
             let id = l.heading.as_deref().and_then(|h| anchor::id_in(anchors, h));
             let dest = id.map_or(url.clone(), |id| format!("{url}#{}", encode_url(&id)));
             let title = env.titles.get(&note).cloned().unwrap_or_default();

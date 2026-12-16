@@ -2,12 +2,27 @@
 # It declares no network capability: the add-on reaches Zammad only through the host's `http/request`, with the token that the
 # host keeps in the keyring and adds for this account's server (EXT-094, EXT-107).
 id = "zammad"
-version = "0.1.0"
+# the name the host shows
+name = "Zammad"
+version = "0.9.0"
 families = ["ticket"]
 
 [protocol]
 min = "1.0"
 max = "1.1"
+
+# The note types of the add-on, data only (EXT-157): the host colours them in the graph with a slot of the colour scheme.
+[[note_types]]
+id = "ticket"
+name = "Tickets"
+value = "zammad-ticket"
+colour = "green"
+
+[[note_types]]
+id = "contact"
+name = "Zammad contacts"
+value = "zammad-contact"
+colour = "orange"
 
 [capabilities]
 
@@ -17,14 +32,17 @@ field = "token"
 scheme = "token"
 
 # The actions of the account form (EXT-059): the check of the account (ZAM-002), the example queries (ZAM-014) and the preview of a
-# query before it is saved (ZAM-015, params: `text`). Each is an `invoke` of the add-on with the account's settings.
+# query (ZAM-015, params: `text`). Each is an `invoke` of the add-on with the account's settings. The check and the examples are
+# buttons of the form (`account`, EXT-104); the preview is the button of each query's row (see `row_action` below).
 [[actions]]
 id = "check"
 label = "Check the account"
+account = true
 
 [[actions]]
 id = "examples"
-label = "Example queries"
+label = "Add an example"
+account = true
 
 [[actions]]
 id = "preview"

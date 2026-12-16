@@ -389,8 +389,63 @@ impl Default for CacheRetention {
 /// The font colour presets of the formatting toolbar: red, orange, blue, green, purple (EDIT-028).
 pub const DEFAULT_FONT_COLOURS: [[u8; 3]; 5] = [[0xE5, 0x3E, 0x3E], [0xF0, 0x8A, 0x1C], [0x2F, 0x80, 0xED], [0x2E, 0xA0, 0x4F], [0x8E, 0x4B, 0xD6]];
 
+/// A colour the person chose for a type of the registry of the note types, as `[red, green, blue]`: one row of the `note_type_colours` of the
+/// settings file (LINK-064). It lives here, with the file; `note_types::colours` works with it.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct TypeColour {
+    /// The id of the type (`person`, `zammad/ticket`).
+    pub id: String,
+    pub colour: [u8; 3],
+}
+
 /// The highlight presets of the formatting toolbar: neon yellow, green, cyan and magenta (EDIT-028).
 pub const DEFAULT_HIGHLIGHT_COLOURS: [[u8; 3]; 4] = [[0xFF, 0xFF, 0x00], [0x39, 0xFF, 0x14], [0x00, 0xFF, 0xFF], [0xFF, 0x00, 0xFF]];
+
+/// The settings of the interface that are not a theme or a font: the canvas and the language. Flattened into [`Config`], so
+/// the file keeps the keys `dark_canvas` and `language`.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(default)]
+pub struct InterfaceCfg {
+    /// Draw on a dark canvas.
+    pub dark_canvas: bool,
+    /// The language of the interface (LANG-009): `"system"` or the tag of a language (`"en"`, `"de"`, a drop-in file's).
+    pub language: String,
+}
+
+impl Default for InterfaceCfg {
+    fn default() -> Self {
+        InterfaceCfg { dark_canvas: true, language: crate::i18n::SYSTEM.to_string() }
+    }
+}
+
+/// The troubleshooting settings. Flattened into [`Config`], so the file keeps the keys `input_log` and `recent_actions`.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
+#[serde(default)]
+pub struct TroubleshootCfg {
+    /// Record the keys, the mouse and what the window shows to a file, without typed text (the event log, DEV-137).
+    pub input_log: bool,
+    /// Keep the last actions in memory for a bug report: no text of notes, none typed, never sent by Shale (DEV-155).
+    pub recent_actions: bool,
+}
+
+/// The calendar's settings that are not its sources. Flattened into [`Config`], so the file keeps the keys `week_starts_monday` and
+/// `calendar_own_addresses`.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(default)]
+pub struct CalendarCfg {
+    /// Calendar weeks start on Monday (otherwise Sunday).
+    pub week_starts_monday: bool,
+    /// Extra addresses of the person for each CalDAV account, by `user@host` (CAL-047): shared or functional addresses that invitations go to. An event
+    /// counts as declined only when every invited address of the person declined.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub calendar_own_addresses: std::collections::BTreeMap<String, Vec<String>>,
+}
+
+impl Default for CalendarCfg {
+    fn default() -> Self {
+        CalendarCfg { week_starts_monday: true, calendar_own_addresses: Default::default() }
+    }
+}
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(default)]
@@ -411,8 +466,9 @@ pub struct Config {
     pub mcp_enabled: bool,
     /// Rewrite links in other notes when a note is renamed.
     pub update_links_on_rename: bool,
-    /// Draw on a dark canvas.
-    pub dark_canvas: bool,
+    /// How the interface looks and reads (stored flat in the file: `dark_canvas`, `language`).
+    #[serde(flatten)]
+    pub interface: InterfaceCfg,
     /// The colour theme of the window (CFG-062).
     pub theme: ThemeCfg,
     /// The font and size of every area of the window (CFG-030).
@@ -477,6 +533,10 @@ pub struct Config {
     pub font_colours: Vec<[u8; 3]>,
     /// The preset highlight colours of the toolbar's palette (EDIT-028), as RGB.
     pub highlight_colours: Vec<[u8; 3]>,
+    /// The colours the person chose for the note types of the graph (LINK-064, #1132), one row per type; a type that has no row has the colour of
+    /// the colour scheme. A row stays while the add-on of its type is off or removed. Left out of the file while empty.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub note_type_colours: Vec<TypeColour>,
     /// Markdown preview in the editor: every line but the cursor's is drawn rendered (EDIT-016).
     pub live_preview: bool,
     /// Lines before and after the cursor line that stay raw in the preview (EDIT-017).
@@ -500,10 +560,17 @@ pub struct Config {
     pub web_images: bool,
     /// Calendars shown in the calendar panel (local .ics files and CalDAV calendars).
     pub calendars: Vec<crate::calendar::store::CalendarSource>,
-    /// Calendar weeks start on Monday (otherwise Sunday).
-    pub week_starts_monday: bool,
-    /// Troubleshooting: record every key, typed text and input-method event to a file.
-    pub input_log: bool,
+    /// The logins registry (EXT-194): the name, server and user name of each login that add-ons' accounts can name; the password is in the keyring
+    /// (`shale/login/<id>`), never here. Left out of the file while empty.
+    #[serde(deserialize_with = "lenient", skip_serializing_if = "Vec::is_empty")]
+    pub logins: Vec<crate::logins::Login>,
+    /// The calendar's settings beside its sources: the first day of the week and the person's other addresses (keys `week_starts_monday`
+    /// and `calendar_own_addresses`).
+    #[serde(flatten)]
+    pub calendar: CalendarCfg,
+    /// The troubleshooting settings `input_log` and `recent_actions`.
+    #[serde(flatten)]
+    pub troubleshoot: TroubleshootCfg,
     /// Vim-style editing in notes: normal / insert / visual mode (off by default).
     pub vim_mode: bool,
     /// The cursor while typing (EDIT-039); an unknown word in the file is the default.
@@ -609,6 +676,15 @@ pub struct Config {
     /// something asks for it; the id of one that is not installed is kept. Left out of the file while empty.
     #[serde(deserialize_with = "lenient", skip_serializing_if = "Vec::is_empty")]
     pub enabled_addons: Vec<String>,
+    /// The hints that the person dismissed "for good" on this device (TPL-026, TPL-046): their ids. Settings > Templates lists them and shows one
+    /// again on request. Left out of the file while empty.
+    #[serde(deserialize_with = "lenient", skip_serializing_if = "Vec::is_empty")]
+    pub dismissed_hints: Vec<String>,
+    /// The vaults whose source folders this device may move into the addons folder (ADDON-041, #1389): the resolved path of each
+    /// ([`crate::known_vaults::canonical`]), written when the person says Move or clicks Move now. It is kept here and never in the vault, because a
+    /// folder that comes from elsewhere can carry its own `.shale/`. Left out of the file while empty.
+    #[serde(deserialize_with = "lenient", skip_serializing_if = "Vec::is_empty")]
+    pub addons_move_yes: Vec<String>,
     /// The search over notes, mail and posts: the letters of the source prefixes and the default
     /// selection of the sources (NAV-050…NAV-054, CFG-067).
     #[serde(deserialize_with = "lenient")]
@@ -642,7 +718,7 @@ impl Default for Config {
             reopen_last_vault: true,
             mcp_enabled: false,
             update_links_on_rename: true,
-            dark_canvas: true,
+            interface: InterfaceCfg::default(),
             theme: ThemeCfg::default(),
             fonts: crate::fonts::FontsCfg::default(),
             readable_width: true,
@@ -670,6 +746,7 @@ impl Default for Config {
             addon_tree_width: None,
             font_colours: DEFAULT_FONT_COLOURS.to_vec(),
             highlight_colours: DEFAULT_HIGHLIGHT_COLOURS.to_vec(),
+            note_type_colours: vec![],
             live_preview: false,
             preview_raw_lines: 0,
             table_cell_edit: true,
@@ -680,8 +757,9 @@ impl Default for Config {
             system_file_dialog: true,
             web_images: false,
             calendars: vec![],
-            week_starts_monday: true,
-            input_log: false,
+            logins: vec![],
+            calendar: CalendarCfg::default(),
+            troubleshoot: TroubleshootCfg::default(),
             vim_mode: false,
             cursor_shape: crate::cursor_style::CursorShape::Bar,
             normal_cursor_shape: crate::cursor_style::CursorShape::Block,
@@ -725,6 +803,8 @@ impl Default for Config {
             notifications: Default::default(),
             addons: serde_json::Map::new(),
             enabled_addons: vec![],
+            dismissed_hints: vec![],
+            addons_move_yes: vec![],
             search: Default::default(),
             clipper: Default::default(),
             keybindings: Default::default(),
@@ -772,13 +852,13 @@ thread_local! {
     pub static INPUT_LOG_TEST_PATH: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
 }
 
-/// Where the troubleshooting key recording goes (~/.cache/shale/input-debug.log).
+/// Where the troubleshooting key recording goes (~/.cache/shale/input-events.jsonl, the event log of DEV-137).
 pub fn input_log_path() -> PathBuf {
     #[cfg(test)]
     if let Some(p) = INPUT_LOG_TEST_PATH.with(|c| c.borrow().clone()) {
         return p;
     }
-    crate::userdirs::cache_dir().unwrap_or_else(crate::userdirs::no_home_dir).join("shale").join("input-debug.log")
+    crate::userdirs::cache_dir().unwrap_or_else(crate::userdirs::no_home_dir).join("shale").join("input-events.jsonl")
 }
 
 /// When this program was built, as "YYYY-MM-DD HH:MM UTC".
@@ -1188,6 +1268,20 @@ mod tests {
         assert!(text.contains("settings_tab_width = 140"), "{text}");
         let (back, _) = Config::parse_text(&text).unwrap();
         assert_eq!(back.settings_tab_width, Some(140));
+    }
+
+    // spec: TPL-046, CFG-001
+    #[test]
+    fn tpl_046_the_dismissed_hints_are_empty_by_default_load_from_old_files_and_round_trip() {
+        let (c, _) = crate::vault_state::parse::<Config>(br#"{"toolbar_size": 120}"#).unwrap();
+        assert!(c.dismissed_hints.is_empty(), "an old file has none");
+        assert_eq!(c.version, 4, "a new field with a default needs no migration (CFG-001)");
+        assert!(!text::to_toml(&Config::default()).contains("dismissed_hints"), "none: left out of the file");
+        let c = Config { dismissed_hints: vec!["templates.sink-hint".into()], ..Config::default() };
+        let text = text::to_toml(&c);
+        assert!(text.contains("dismissed_hints"), "{text}");
+        let (back, _) = Config::parse_text(&text).unwrap();
+        assert_eq!(back.dismissed_hints, vec!["templates.sink-hint".to_string()]);
     }
 
     // spec: LAY-018, CFG-001

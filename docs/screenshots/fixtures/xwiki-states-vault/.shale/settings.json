@@ -1,14 +1,18 @@
 {
   "version": 1,
-  "xwiki": {
-    "enabled": true,
-    "url": "https://wiki.example.org",
-    "wiki": "xwiki",
-    "space": "Handbook",
-    "home": "Handbook",
-    "login": "cookie",
-    "rules": {
-      "all_notes": true
+  "sinks": {
+    "xwiki": {
+      "push": {
+        "enabled": true,
+        "rules": {
+          "all_notes": true
+        },
+        "url": "https://wiki.example.org",
+        "wiki": "xwiki",
+        "space": "Handbook",
+        "home": "Handbook",
+        "login": "cookie"
+      }
     }
   }
 }

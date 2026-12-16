@@ -4,7 +4,10 @@
 //! commit, the history, the ignore rules, LFS, the purge's rollback and adoption) and is the add-on's part:
 //! the core never calls it.
 
-use crate::git::{self, commit, ensure_idle, guard, history, holding, identity, known, lfs, literal_exclude, purge, rev, Git, Options, TreeLock, REMOTE};
+use super::interrupted;
+use super::own_merge;
+use crate::git::incoming::Saved;
+use crate::git::{self, commit, ensure_idle, guard, history, holding, identity, known, lfs, literal_exclude, purge, rev, taken_in, Git, Options, TreeLock, REMOTE};
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
@@ -51,6 +54,13 @@ pub struct Report {
     pub pushed: bool,
     /// Files that may hold personal data and wait for the person's check: the push did not happen (SYNC-092).
     pub blocked: Vec<guard::Finding>,
+    /// Stashes of the repository that still hold text a chat purge took out of the history (SYNC-125).
+    pub stashes_with_deleted_text: usize,
+    /// Why this sync ran without the lock of the vault's git folder (the folder cannot hold one): two computers must not sync the
+    /// vault at once then (SYNC-126). None: the lock was held.
+    pub no_lock: Option<String>,
+    /// Files in the git folder with conflict markers from a cut-off merge or rebase, which may hold what the person typed (absolute paths, SYNC-124).
+    pub shelved: Vec<PathBuf>,
 }
 
 impl Report {
@@ -60,7 +70,7 @@ impl Report {
         if self.committed > 0 {
             parts.push(format!("{} file(s) committed", self.committed));
         }
-        let incoming = self.changed.len() - self.conflicts.len();
+        let incoming = self.changed.len().saturating_sub(self.conflicts.len());
         if incoming > 0 {
             parts.push(format!("{incoming} file(s) updated from the remote"));
         }
@@ -74,6 +84,15 @@ impl Report {
         } else if self.pushed {
             parts.push("up to date with the remote".into());
         }
+        if let Some(first) = self.shelved.first() {
+            parts.push(format!("{} file(s) with conflict markers from a merge that was cut off were kept in {} (they may hold what you typed)", self.shelved.len(), first.parent().unwrap_or(first).display()));
+        }
+        if let Some(why) = &self.no_lock {
+            parts.push(format!("no lock in this folder ({why}): do not sync this vault from two computers at the same time"));
+        }
+        if self.stashes_with_deleted_text > 0 {
+            parts.push(format!("{} git stash(es) still hold deleted chat text (stashes are not rewritten; drop them with git stash drop)", self.stashes_with_deleted_text));
+        }
         if parts.is_empty() {
             "nothing to do".into()
         } else {
@@ -82,9 +101,44 @@ impl Report {
     }
 }
 
+/// A sync that failed, with what it had done before it failed: files merged in and conflict copies made are real, and the
+/// window must still show them, rescan, reload the settings and say so (SYNC-014, SYNC-123).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SyncFailure {
+    /// What went wrong, in git's words.
+    pub error: String,
+    /// What was done until then (boxed: an error is returned often and stays small).
+    pub report: Box<Report>,
+}
+
+impl From<&str> for SyncFailure {
+    fn from(error: &str) -> Self {
+        SyncFailure::from(error.to_string())
+    }
+}
+
+impl From<String> for SyncFailure {
+    fn from(error: String) -> Self {
+        SyncFailure { error, report: Box::default() }
+    }
+}
+
 /// Run one sync cycle (ADR-0008 §4). `tree` is held while files in the vault are changed,
 /// so the app cannot save a note meanwhile.
 pub fn sync(git: &Git, vault: &Path, opts: &Options, tree: &TreeLock) -> Result<Report, String> {
+    sync_report(git, vault, opts, tree).map_err(|f| f.error)
+}
+
+/// [`sync`] that hands back the report with the error when the cycle fails after it changed files (SYNC-123).
+pub fn sync_report(git: &Git, vault: &Path, opts: &Options, tree: &TreeLock) -> Result<Report, SyncFailure> {
+    let mut report = Report::default();
+    match cycle(git, vault, opts, tree, &mut report) {
+        Ok(()) => Ok(report),
+        Err(error) => Err(SyncFailure { error, report: Box::new(report) }),
+    }
+}
+
+fn cycle(git: &Git, vault: &Path, opts: &Options, tree: &TreeLock, report: &mut Report) -> Result<(), String> {
     let _flow = tracing::info_span!("flow.git_sync", peer = "sync").entered();
     if !git::is_repo(vault) {
         return Err("The vault is not a git repository".into());
@@ -93,12 +147,16 @@ pub fn sync(git: &Git, vault: &Path, opts: &Options, tree: &TreeLock) -> Result<
         return Err("The vault's git repository is not trusted: nothing was synced (Settings → Sync asks about it)".into());
     }
     let inspect = tracing::info_span!("flow.git_sync.inspect", peer = "git").entered();
+    // SYNC-126: the lock of the vault's git folder, so a second computer that syncs the same shared folder waits for this sync
+    let _lock = take_repo_lock(git, vault, report)?;
+    // SYNC-124: a merge of ours that was cut off is undone first, what changed meanwhile kept as copies
+    absorb(report, interrupted::recover(git, vault, opts, tree)?);
+    absorb(report, purge::recover_rebase(&history::Repo { git: git.clone(), vault: vault.to_path_buf(), git_dir: None }, &opts.stamp, tree)?);
     let mut branch = ensure_idle(git, vault)?;
     let ident = identity(git, vault)?;
     // a purge of the synced history that was interrupted is rolled back first (CHAT-448)
     purge::recover(&history::Repo { git: git.clone(), vault: vault.to_path_buf(), git_dir: None })?;
     drop(inspect);
-    let mut report = Report::default();
 
     // 0. media in LFS: set up, or stop before a media file lands in the history (SYNC-019); a block of an older Shale gets the pictures and PDFs (SYNC-098)
     tracing::info_span!("flow.git_sync.lfs_guard", peer = "git").in_scope(|| lfs::guard(git, vault).and_then(|()| if lfs::in_use(vault) { lfs::refresh_block(vault) } else { Ok(()) }))?;
@@ -106,7 +164,9 @@ pub fn sync(git: &Git, vault: &Path, opts: &Options, tree: &TreeLock) -> Result<
     // 1. commit everything (SYNC-006)
     let commit_local = tracing::info_span!("flow.git_sync.commit_local", peer = "git").entered();
     let held = opts.holding.as_ref().map(|h| holding::held(vault, h)).unwrap_or_default();
-    let mut add: Vec<OsString> = ["add", "-A", "--", ".", ":(exclude,glob)**/.shale-tmp-*", ":(exclude).shale/undo", ":(exclude).shale/personal-data.json", ":(exclude).shale/media-hashes.json"].iter().map(OsString::from).collect();
+    git::settle_hidden_names(vault, &|rel| git::tracks_below(git, vault, rel))?;
+    let mut add: Vec<OsString> = ["add", "-A", "--", ".", ":(exclude).shale/undo", ":(exclude).shale/personal-data.json", ":(exclude).shale/personal-scan.json", ":(exclude).shale/media-hashes.json"].iter().map(OsString::from).collect();
+    add.extend(git::temp_excludes().into_iter().map(OsString::from));
     add.extend(held.iter().map(|p| literal_exclude(p)));
     let add: Vec<&OsStr> = add.iter().map(OsString::as_os_str).collect();
     git.ok(vault, &add)?;
@@ -127,10 +187,13 @@ pub fn sync(git: &Git, vault: &Path, opts: &Options, tree: &TreeLock) -> Result<
 
     // 2. with a remote: fetch, merge, push (SYNC-007), a few times if the remote moves on
     if !has_remote {
-        return Ok(report);
+        return Ok(());
     }
     report.remote = true;
-    let before = rev(git, vault, &format!("refs/remotes/{REMOTE}/{branch}"))?;
+    let current = rev(git, vault, &format!("refs/remotes/{REMOTE}/{branch}"))?;
+    // CHAT-449, SEC-033: the tip this device last finished taking in, which a try that failed after its fetch must not lose (a note in the git folder)
+    let mut before = taken_in::before(git, vault, &branch, current.as_deref())?;
+    let repo = history::Repo { git: git.clone(), vault: vault.to_path_buf(), git_dir: None };
     for attempt in 0..3 {
         tracing::info_span!("flow.git_sync.fetch", peer = "remote").in_scope(|| git.ok(vault, args!["fetch", "--quiet", "--no-tags", REMOTE]))?;
         if attempt == 0 {
@@ -139,24 +202,20 @@ pub fn sync(git: &Git, vault: &Path, opts: &Options, tree: &TreeLock) -> Result<
         let remote_ref = format!("refs/remotes/{REMOTE}/{branch}");
         let remote_tip = rev(git, vault, &remote_ref)?;
         let push_base = remote_tip.clone();
-        if let Some(theirs) = remote_tip.as_ref().filter(|t| rev(git, vault, "HEAD").ok().flatten().as_ref() != Some(*t)) {
-            // another device rewrote the history to remove deleted chat messages (CHAT-449)
-            let repo = history::Repo { git: git.clone(), vault: vault.to_path_buf(), git_dir: None };
-            tracing::info_span!("flow.git_sync.adopt", peer = "git").in_scope(|| purge::adopt(&repo, opts, tree, before.as_deref(), theirs))?;
-        }
+        take_in_rewrite(&repo, opts, tree, &mut before, &branch, remote_tip.as_deref(), report)?;
         let local = rev(git, vault, "HEAD")?;
         if let Some(theirs) = remote_tip {
             if local.as_deref() != Some(theirs.as_str()) {
                 commit_clashes(git, vault, opts, &ident, &held, local.as_deref(), &theirs)?;
                 let local = rev(git, vault, "HEAD")?;
-                tracing::info_span!("flow.git_sync.integrate", peer = "git").in_scope(|| integrate(git, vault, opts, &ident, Heads { local: local.as_deref(), theirs: &theirs }, tree, &mut report))?;
+                tracing::info_span!("flow.git_sync.integrate", peer = "git").in_scope(|| integrate(git, vault, opts, &ident, Heads { local: local.as_deref(), theirs: &theirs }, tree, report))?;
                 // another machine may have set LFS up (SYNC-019)
                 tracing::info_span!("flow.git_sync.lfs_guard", peer = "git").in_scope(|| lfs::guard(git, vault))?;
             }
         }
         if rev(git, vault, "HEAD")?.is_none() {
             // an empty repository and an empty remote: nothing to push yet
-            return Ok(report);
+            return Ok(());
         }
         // SYNC-092: what the push would send, checked for personal data; the files already committed are found here
         let unpushed = guard::unpushed(git, vault, push_base.as_deref())?;
@@ -166,7 +225,7 @@ pub fn sync(git: &Git, vault: &Path, opts: &Options, tree: &TreeLock) -> Result<
             }
         }
         if !report.blocked.is_empty() {
-            return Ok(report);
+            return Ok(());
         }
         // SYNC-021: the files first, so the pointers never reach the remote without them
         if lfs::in_use(vault) {
@@ -177,14 +236,37 @@ pub fn sync(git: &Git, vault: &Path, opts: &Options, tree: &TreeLock) -> Result<
         let push = tracing::info_span!("flow.git_sync.push", peer = "remote").in_scope(|| git.run(vault, args!["push", "--quiet", "--set-upstream", REMOTE, spec]))?;
         if push.ok {
             report.pushed = true;
-            return Ok(report);
+            // what is on the remote now is this device's: the note moves on to it (it would say "none" after a first push to an empty remote)
+            // (the tip the push moved, not HEAD: a snapshot may have committed since)
+            if let Some(tip) = rev(git, vault, &format!("refs/remotes/{REMOTE}/{branch}"))? {
+                taken_in::moved_on(git, vault, &branch, &tip, false)?;
+            }
+            return Ok(());
         }
         let rejected = ["rejected", "fetch first", "non-fast-forward"].iter().any(|w| push.stderr.contains(w));
         if !rejected || attempt == 2 {
             return Err(format!("git push: {}", push.stderr));
         }
     }
-    Ok(report)
+    Ok(())
+}
+
+/// CHAT-449: the rewrite of another device, if there is one, is taken in; then the note of the tip taken in moves on to the remote's (SEC-033, SYNC-128), and so does
+/// `before`, which the next attempt compares with. The note moves on after a rewrite was taken in, after none was found, and when the device is level with the
+/// remote already (the person pulled by hand: nothing of its own that a marker could delete, nothing to merge back).
+fn take_in_rewrite(repo: &history::Repo, opts: &Options, tree: &TreeLock, before: &mut Option<String>, branch: &str, remote_tip: Option<&str>, report: &mut Report) -> Result<(), String> {
+    let (git, vault) = (&repo.git, repo.vault.as_path());
+    let Some(theirs) = remote_tip else { return Ok(()) };
+    let mut rewrote = false;
+    if rev(git, vault, "HEAD")?.as_deref() != Some(theirs) {
+        let mut adopted = purge::Adopted::default();
+        rewrote = tracing::info_span!("flow.git_sync.adopt", peer = "git").in_scope(|| purge::adopt(repo, opts, tree, before.as_deref(), theirs, &mut adopted))?;
+        absorb(report, Saved { copies: adopted.kept, shelved: vec![] });
+        report.stashes_with_deleted_text = report.stashes_with_deleted_text.max(adopted.stashes);
+    }
+    taken_in::moved_on(git, vault, branch, theirs, rewrote)?;
+    *before = Some(theirs.to_string());
+    Ok(())
 }
 
 /// A held file (CHAT-443) that the remote changed too is committed now: a merge never overwrites an uncommitted file,
@@ -247,6 +329,11 @@ fn integrate(git: &Git, vault: &Path, opts: &Options, ident: &[String], heads: H
         }
     }
     let _tree = tree.hold();
+    // SYNC-121: an ignored file of this device that the incoming commit has too is kept as a copy first
+    let kept = git::incoming::keep_clashing(git, vault, &opts.stamp, theirs)?;
+    // (in the report at once: an error later must not hide that a copy was made)
+    let kept_pairs = git::incoming::all_pairs(&kept);
+    absorb(report, Saved { copies: git::incoming::new_pairs(&kept), shelved: vec![] });
     let fast = match local {
         None => true,
         Some(l) => git.run(vault, args!["merge-base", "--is-ancestor", l, theirs])?.ok,
@@ -255,31 +342,59 @@ fn integrate(git: &Git, vault: &Path, opts: &Options, ident: &[String], heads: H
         tracing::info_span!("flow.git_sync.fast_forward", peer = "git").in_scope(|| git.ok(vault, args!["merge", "--ff-only", "--quiet", theirs]))?;
     } else {
         let msg = opts.message(&format!("Sync from {}: merge", opts.host), history::Reason::Merge);
-        let all: Vec<&OsStr> = ident.iter().map(OsStr::new).chain(["merge", "--no-ff", "--no-edit", "--quiet", "--allow-unrelated-histories", "-m", msg.as_str(), theirs].into_iter().map(OsStr::new)).collect();
+        let all: Vec<&OsStr> = ident.iter().map(OsStr::new).chain(["merge", "--no-ff", "--no-edit", "--quiet", "--allow-unrelated-histories", "-X", "no-renames", "-m", msg.as_str(), theirs].into_iter().map(OsStr::new)).collect();
+        // SYNC-124: a note of our own, so a merge that is cut off (the window closed, a crash) is recognised and undone at the next sync
+        if let Some(l) = local {
+            interrupted::begin(git, vault, l, theirs, &kept_pairs)?;
+        }
         let m = tracing::info_span!("flow.git_sync.merge", peer = "git").in_scope(|| git.run(vault, &all))?;
         if !m.ok {
             let in_merge = vault.join(git.ok(vault, args!["rev-parse", "--git-path", "MERGE_HEAD"])?.text()).exists();
             if !in_merge {
                 // refused before touching anything (e.g. a changed file it would overwrite)
+                interrupted::end(git, vault)?;
                 return Err(format!("git merge: {}", m.stderr));
             }
-            if let Err(e) = tracing::info_span!("flow.git_sync.resolve", peer = "git").in_scope(|| resolve(git, vault, opts, ident, report)) {
-                let _ = git.run(vault, args!["merge", "--abort"]);
-                return Err(format!("{e} (the merge was undone; local changes are in the last commit)"));
+            let seen = merge_fingerprints(git, vault)?;
+            if let Err(e) = tracing::info_span!("flow.git_sync.resolve", peer = "git").in_scope(|| resolve(git, vault, opts, ident, report, &seen)) {
+                // SYNC-123: the undo is checked, and the message says what is true
+                return Err(match git.run(vault, args!["merge", "--abort"]) {
+                    Ok(o) if o.ok => {
+                        let _ = interrupted::end(git, vault);
+                        format!("{e} (the merge was undone; local changes are in the last commit)")
+                    }
+                    Ok(o) => format!("{e} (the merge could NOT be undone: {}; the next sync tries again, or run `git merge --abort` in the vault folder)", o.stderr),
+                    Err(u) => format!("{e} (the merge could NOT be undone: {u}; the next sync tries again, or run `git merge --abort` in the vault folder)"),
+                });
             }
         }
+        interrupted::end(git, vault)?;
     }
     let new = rev(git, vault, "HEAD")?.ok_or("HEAD vanished after merging")?;
+    if let (false, Some(l)) = (fast, local) {
+        // SYNC-120: a merge the sync made never deletes a file of the others that the person never had here
+        let foreign = foreign_deletions(git, vault, l, theirs, &new)?;
+        if !foreign.is_empty() {
+            git.ok(vault, args!["reset", "--keep", "--quiet", l])?;
+            // an ignored file of this device that the merge had replaced is back under its own name
+            git::incoming::restore_kept(vault, &kept_pairs)?;
+            return Err(format!("the merge would have deleted {} file(s) of the others that were never here (for example “{}”); it was undone and nothing was pushed", foreign.len(), foreign[0]));
+        }
+    }
     let changed = match local {
         Some(l) => git.ok(vault, args!["diff", "--name-only", "-z", "--no-renames", l, &new])?,
         None => git.ok(vault, args!["ls-tree", "-r", "--name-only", "-z", &new])?,
     };
-    report.changed = changed.stdout.split(|b| *b == 0).filter(|s| !s.is_empty()).map(|s| PathBuf::from(String::from_utf8_lossy(s).into_owned())).collect();
+    for name in changed.stdout.split(|b| *b == 0).filter(|s| !s.is_empty()).map(|s| PathBuf::from(String::from_utf8_lossy(s).into_owned())) {
+        if !report.changed.contains(&name) {
+            report.changed.push(name);
+        }
+    }
     Ok(())
 }
 
 /// Resolve every conflicted path without markers (SYNC-008…SYNC-010) and commit the merge.
-fn resolve(git: &Git, vault: &Path, opts: &Options, ident: &[String], report: &mut Report) -> Result<(), String> {
+pub(super) fn resolve(git: &Git, vault: &Path, opts: &Options, ident: &[String], report: &mut Report, seen: &BTreeMap<String, Option<u64>>) -> Result<(), String> {
     // path → stage → (mode, blob)
     let mut unmerged: BTreeMap<String, BTreeMap<u8, (String, String)>> = BTreeMap::new();
     let ls = git.ok(vault, args!["ls-files", "--unmerged", "-z"])?;
@@ -300,19 +415,42 @@ fn resolve(git: &Git, vault: &Path, opts: &Options, ident: &[String], report: &m
         if stages.values().any(|(mode, _)| !mode.starts_with("100")) {
             return Err(format!("“{path}” is a link or submodule in conflict; resolve it with git"));
         }
-        let blob = |s: u8| -> Result<Option<Vec<u8>>, String> {
-            match stages.get(&s) {
-                Some((_, b)) => Ok(Some(git.ok(vault, args!["cat-file", "blob", b])?.stdout)),
-                None => Ok(None),
+        // the text of each side is the commit's own file, never git's stage: in a rename/rename conflict the stages hold the
+        // merged text with conflict markers (#1380, SYNC-122)
+        let side = |rev: &str| -> Result<Option<Vec<u8>>, String> {
+            let o = git.run(vault, args!["rev-parse", "--verify", "--quiet", format!("{rev}:{path}")])?;
+            if o.ok {
+                Ok(Some(git.ok(vault, args!["cat-file", "blob", o.text()])?.stdout))
+            } else {
+                Ok(None)
             }
         };
-        let (ours, theirs) = (blob(2)?, blob(3)?);
+        let (ours, theirs) = (side("HEAD")?, side("MERGE_HEAD")?);
         // a link in the way (also in a folder of the path) is never written through (SEC-047)
         let abs = crate::vault::write_path(vault, &vault.join(path)).map_err(|e| e.to_string())?;
+        // SYNC-126: a text that was put in this file since git's merge ended (another program, another computer on the shared folder) is kept
+        let now = digest(&abs);
+        if now.is_some() && seen.get(path) != Some(&now) {
+            let edited = crate::fsutil::read(&abs).map_err(|e| e.to_string())?;
+            let copy = git::conflict_name(Path::new(path), &opts.stamp, |p| std::fs::symlink_metadata(vault.join(p)).is_ok() || taken.iter().any(|x| x == p));
+            let copy_abs = crate::vault::write_path(vault, &vault.join(&copy)).map_err(|e| e.to_string())?;
+            crate::fsutil::create_new(&copy_abs, &edited).map_err(|e| format!("could not keep your changes of “{path}” as a copy: {e}"))?;
+            add.push(copy.to_string_lossy().into_owned());
+            report.conflicts.push((PathBuf::from(path), copy.clone()));
+            taken.push(copy);
+        }
         match (ours, theirs) {
             (Some(o), Some(t)) => {
+                // two devices that changed different parts of a note with a check line make one note, no copy (OWN-025). The base is the file of the merge base at this very
+                // path: all three stages must be here (in a rename/rename conflict stage 1 is of another path), else there is no merge and the copy is made as before.
+                let merged = match (stages.get(&1), stages.get(&2), stages.get(&3)) {
+                    (Some((_, b)), Some(_), Some(_)) if path != git::STATE_PATH => own_merge::resolved(path, Some(&git.ok(vault, args!["cat-file", "blob", b])?.stdout), &o, &t),
+                    _ => None,
+                };
                 if path == git::STATE_PATH {
                     crate::fsutil::write_atomic_in(vault, &abs, &o).map_err(|e| e.to_string())?;
+                } else if let Some(m) = merged {
+                    crate::fsutil::write_atomic_in(vault, &abs, &m).map_err(|e| e.to_string())?;
                 } else {
                     // a pointer whose file this repository holds is written as the file, so a
                     // copy of an LFS file is playable and goes back into LFS (SYNC-022)
@@ -337,12 +475,86 @@ fn resolve(git: &Git, vault: &Path, opts: &Options, ident: &[String], report: &m
         }
         add.push(path.clone());
     }
+    // a conflict copy that lies in a folder git ignores (a tracked file there that both sides changed) stays a local file: `git add` would refuse it
+    let mut probe: Vec<OsString> = ["-c", "core.quotePath=false", "check-ignore", "--"].iter().map(OsString::from).collect();
+    probe.extend(add.iter().map(OsString::from));
+    let probe: Vec<&OsStr> = probe.iter().map(OsString::as_os_str).collect();
+    // (exit 1: none is ignored; a name git has to quote is not recognised here and `git add` then says so)
+    let ignored: Vec<String> = git.run(vault, &probe)?.text().lines().map(str::to_string).collect();
+    add.retain(|p| !ignored.contains(p));
     let specs: Vec<String> = add.iter().map(|p| format!(":(literal){p}")).collect();
-    let mut a: Vec<&OsStr> = vec![OsStr::new("add"), OsStr::new("--")];
+    // (--force: a conflicted path that both sides track in a folder git ignores is no new file, but `git add` takes it for one)
+    let mut a: Vec<&OsStr> = vec![OsStr::new("add"), OsStr::new("--force"), OsStr::new("--")];
     a.extend(specs.iter().map(OsStr::new));
     git.ok(vault, &a)?;
     let n = report.conflicts.len();
     let msg = opts.message(&format!("Sync from {}: merge, {n} conflict copy/copies", opts.host), history::Reason::Merge);
     commit(git, vault, ident, &["commit", "--quiet", "-m", &msg])?;
     Ok(())
+}
+
+/// The files `theirs` has and `new` (the merge of `ours` and `theirs`) lacks although the history of `ours` never had them:
+/// the person cannot have deleted what this device never held (SYNC-120, #1378).
+pub(super) fn foreign_deletions(git: &Git, vault: &Path, ours: &str, theirs: &str, new: &str) -> Result<Vec<String>, String> {
+    let names = |bytes: &[u8]| -> Vec<String> { bytes.split(|b| *b == 0).map(|s| String::from_utf8_lossy(s).trim_start_matches('\n').to_string()).filter(|s| !s.is_empty()).collect() };
+    let gone = names(&git.ok(vault, args!["diff", "--name-only", "-z", "--no-renames", "--diff-filter=D", theirs, new])?.stdout);
+    let mut known: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    for chunk in gone.chunks(100) {
+        let mut a: Vec<OsString> = ["log", "-m", "--format=", "--name-only", "-z", "--no-renames", ours, "--"].iter().map(OsString::from).collect();
+        a.extend(chunk.iter().map(|p| OsString::from(format!(":(literal){p}"))));
+        let a: Vec<&OsStr> = a.iter().map(OsString::as_os_str).collect();
+        known.extend(names(&git.ok(vault, &a)?.stdout));
+    }
+    Ok(gone.into_iter().filter(|p| !known.contains(p)).collect())
+}
+
+/// The lock in the vault's git folder (`shale-sync.lock`), held for the whole cycle (SYNC-126). The window's own lock lies in the
+/// device's data folder, so two computers that open one vault on a network share do not meet it. `Ok(None)` and a note in the
+/// report when this folder cannot hold a lock; an error when another sync holds it.
+fn take_repo_lock(git: &Git, vault: &Path, report: &mut Report) -> Result<Option<crate::fsutil::FileLock>, String> {
+    let path = vault.join(git.ok(vault, args!["rev-parse", "--git-path", "shale-sync.lock"])?.text());
+    match crate::fsutil::try_lock_file_in_place(&path) {
+        Ok(Some(lock)) => Ok(Some(lock)),
+        Ok(None) => Err("Another computer or program is syncing this vault right now (the lock in the vault's .git folder is held); it is tried again at the next sync".into()),
+        Err(e) => {
+            report.no_lock = Some(e.to_string());
+            Ok(None)
+        }
+    }
+}
+
+/// What the files that git left in conflict held when its merge ended, as a digest (None: not a plain file): `resolve` compares
+/// before each write, so a text that another program or computer put there since is kept as a copy (SYNC-126).
+pub(super) fn merge_fingerprints(git: &Git, vault: &Path) -> Result<BTreeMap<String, Option<u64>>, String> {
+    let ls = git.ok(vault, args!["ls-files", "--unmerged", "-z"])?;
+    let mut seen = BTreeMap::new();
+    for entry in ls.stdout.split(|b| *b == 0).filter(|s| !s.is_empty()) {
+        let entry = String::from_utf8_lossy(entry);
+        if let Some((_, path)) = entry.split_once('\t') {
+            seen.insert(path.to_string(), digest(&vault.join(path)));
+        }
+    }
+    Ok(seen)
+}
+
+fn digest(path: &Path) -> Option<u64> {
+    use std::hash::{Hash, Hasher};
+    if !std::fs::symlink_metadata(path).is_ok_and(|m| m.is_file()) {
+        return None;
+    }
+    let bytes = crate::fsutil::read(path).ok()?;
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    bytes.hash(&mut h);
+    Some(h.finish())
+}
+
+/// What an undo or a copy kept goes into the report at once: the copies as changed files and conflicts, the shelved files with their paths.
+fn absorb(report: &mut Report, saved: Saved) {
+    for (file, copy) in saved.copies {
+        if !report.changed.contains(&copy) {
+            report.changed.push(copy.clone());
+        }
+        report.conflicts.push((file, copy));
+    }
+    report.shelved.extend(saved.shelved);
 }

@@ -13,6 +13,8 @@
 //!   host's scheduler that runs their syncs on the one computer that syncs the vault (EXT-104, EXT-105, #1020).
 //! * [`services`]: the services a started add-on is served (`vault/propose`, `vault/list`, `vault/retire`, `vault/state`, the files of a
 //!   proposal through the spool), bound to the open vault; [`target`]: what a run says about the vault and the account.
+//! * [`links`]: the links the manifests (and the index) ask the host to draw at its places, read, checked and ordered (EXT-238 to EXT-242).
+//! * [`runs`]: a call of an add-on that a job makes on its own thread, with the account's connection and record (EXT-195, the calendars of an add-on).
 //! * [`wired`]: what a running add-on reports (its index, notifications, long tasks and caches) reaches the search, the
 //!   notification bus, the busy list and the data usage, through registries that grow while the app runs (EXT-091).
 //!
@@ -20,15 +22,18 @@
 //! calls the waker when its status changes.
 
 mod accounts;
+mod chat_link;
 mod claims;
 pub mod consent;
 pub(crate) mod demo;
 mod device;
 pub mod grant;
 mod launchers;
+pub mod links;
 pub(crate) mod matching;
 pub mod page;
 pub mod requires;
+pub mod runs;
 pub mod scheduler;
 pub mod services;
 pub mod target;
@@ -52,6 +57,7 @@ use super::accounts::form::Form;
 use super::host::{Config, Host, Pending, Requester, Status};
 use super::launch::Launcher;
 use super::net::NetService;
+use super::package::cached::Cached;
 use super::package::installer::{installer, Installer, Kind, Shipped};
 use super::package::plain_id;
 use super::package::store::Store;
@@ -66,10 +72,12 @@ use crate::update::kind::Os;
 use scheduler::Scheduler;
 use serde_json::{json, Value};
 use services::Services;
-use shale_source_protocol::{feature, methods, Capabilities};
+use shale_source_protocol::{feature, methods, Capabilities, SinkDecl};
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use wired::Wired;
@@ -81,6 +89,18 @@ const SAVE_EVERY: Duration = Duration::from_secs(5);
 pub trait Launchers {
     /// A launcher for the helper file `helper` of add-on `id`, which may use what `caps` names (EXT-009).
     fn launcher(&self, id: &str, helper: PathBuf, caps: Capabilities) -> io::Result<Box<dyn Launcher>>;
+
+    /// The launcher of one run of a sink (EXT-136): the helper may also read the paths of `read` (the run's input folder, the state file)
+    /// and read and write the paths of `write` (its output folder). A launcher that confines nothing (an in-process add-on) ignores them.
+    fn sink_launcher(&self, id: &str, helper: PathBuf, caps: Capabilities, _read: Vec<PathBuf>, _write: Vec<PathBuf>) -> io::Result<Box<dyn Launcher>> {
+        self.launcher(id, helper, caps)
+    }
+
+    /// A launcher for one run of an importer's helper (EXT-146): like [`Launchers::launcher`], and the helper may also read the
+    /// folder `input`, read-only. The default is for launchers that confine nothing themselves (an in-process source, a test).
+    fn importer(&self, id: &str, helper: PathBuf, caps: Capabilities, _input: &Path) -> io::Result<Box<dyn Launcher>> {
+        self.launcher(id, helper, caps)
+    }
 }
 
 /// What [`AddonsApp`] is made of; the tests pass their own.
@@ -121,6 +141,24 @@ pub fn shipped_dir(exe: &Path, development: bool) -> PathBuf {
         }
     }
     dir
+}
+
+/// The installer of this system over `data_root` (`userdirs::data_dir()`): what is installed and what ships next to the executable
+/// (EXT-086). The importers of the app (`importers`) read their add-ons from it too.
+pub fn system_installer(data_root: &Path) -> Box<dyn Installer + Send> {
+    let os = Os::current();
+    // a processor there are no packages for lists the helpers next to the executable like any other (the name of a
+    // helper depends on the system only), and downloads nothing
+    let target = Target::current().unwrap_or(Target { os, arch: Arch::X86_64 });
+    let exe = std::env::current_exe().unwrap_or_default();
+    // pattern-ok: a development build looks for the helpers in the cargo target folder; a release build does not (EXT-086)
+    let shipped = shipped_dir(&exe, cfg!(debug_assertions));
+    installer(Kind::choose(os, flatpak()), Store::new(data_root.to_path_buf()), target, env!("CARGO_PKG_VERSION"), shipped)
+}
+
+/// The real launchers of this system over `data_root` (`userdirs::data_dir()`).
+pub fn system_launchers(data_root: &Path) -> Box<dyn Launchers + Send> {
+    launchers::system(data_root.to_path_buf())
 }
 
 /// Whether this copy runs as a Flatpak, whose add-ons are Flatpak extensions (EXT-037).
@@ -165,6 +203,8 @@ struct Running {
     net: Arc<NetService>,
     /// The accounts the add-on was told last: the list as the settings file held it (none: not told yet).
     registered: Option<Option<Value>>,
+    /// The logins registry as the add-on's accounts were made from it last (EXT-194): a login that was edited makes a new registration.
+    registered_logins: Vec<crate::logins::Login>,
     /// The services of this add-on, bound to the open vault (EXT-057, EXT-101 to EXT-103).
     services: Arc<Services>,
 }
@@ -183,6 +223,13 @@ pub struct AddonsApp {
     pub settings: settings::Settings,
     /// The form of the account that is added or edited on Settings → Add-ons (EXT-104).
     form: Option<Form>,
+    /// The logins registry (EXT-194) as the window last told it: the accounts that name a login are told its address and name, and their connections
+    /// are made from its user name and the keyring's password.
+    logins: Vec<crate::logins::Login>,
+    /// What the runner of one-off calls is told: the add-ons that are installed and on, their accounts and the logins (EXT-195).
+    runs: Arc<std::sync::Mutex<runs::Table>>,
+    /// The form of the login that is added or edited on Settings → Add-ons (EXT-194).
+    login_form: Option<super::accounts::login_form::LoginForm>,
     /// The syncs of the accounts (EXT-105).
     scheduler: Scheduler,
     /// The matching of the contacts of the address-book families with the own address books (EXT-115).
@@ -191,10 +238,17 @@ pub struct AddonsApp {
     devices: Option<(PathBuf, device::Devices)>,
     /// The open vault and its addons folder setting, which the services of every started add-on are bound to.
     vault: Option<(PathBuf, String)>,
+    /// The window's lock on the vault's files (SYNC-013), which the writes of the add-ons' notes hold; set once by [`AddonsApp::set_tree`].
+    tree: crate::git::TreeLock,
+    /// The source folders are being moved, or were moved by a newer Shale (ADDON-028): no sync starts, no note is written.
+    paused: bool,
     /// The horizon of the fetch of each add-on in months (ZAM-049), which the data usage settings name.
     horizons: BTreeMap<String, u32>,
     /// The add-ons whose first-write question the person answered with Not now: not asked again in this run (EXT-020).
     consent_declined: BTreeSet<String>,
+    /// The add-ons the person stopped with Stop in Settings → Add-ons: nothing starts them on its own (the chat helper of an add-on with accounts, the scheduled syncs and cleanups) until the person starts them again
+    /// ([`AddonsApp::allow_start`]) or Shale restarts (EXT-283).
+    stopped_by_person: BTreeSet<String>,
     /// The folders the installed add-ons and the core sources write into, as the settings name them now (EXT-120).
     claims: claims::Claims,
     /// The entries of the busy list for the notes an add-on's writer is writing, by add-on (EXT-118).
@@ -203,10 +257,33 @@ pub struct AddonsApp {
     batch_done: bool,
     /// Something the grants cover waits to be written or taken (EXT-118).
     pending: bool,
+    /// The pushes and checks of the sinks and what the page of Settings → Publishing keeps of them (EXT-133, EXT-140).
+    pub sinks: super::sink::state::SinksState,
+    /// The checks of the engines of the installed add-ons, which their pages draw (EXT-221).
+    pub engine_checks: super::engine::state::Checks,
+    /// The installer's list and manifests, kept (EXT-155): the installer in `env` is this one.
+    cached: Rc<Cached>,
+    /// Every sink of every installed add-on, with its add-on's name, built from `cached` when its generation changed (EXT-155).
+    sink_cache: RefCell<Option<(u64, Rc<Vec<SinkEntry>>)>>,
+    /// The add-ons of the signed index that are not installed (EXT-027, EXT-230); empty until the index is downloaded (#1028).
+    offered: Vec<Offered>,
 }
+
+/// An add-on of the index that is not installed: its id, the name the index gives it and the links the index asks for (EXT-242, already checked).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Offered {
+    pub id: String,
+    pub name: String,
+    pub links: Vec<shale_source_protocol::LinkDecl>,
+}
+
+/// One sink of an installed add-on: the id of the add-on, the name of the add-on as its manifest gives it, and the declaration.
+type SinkEntry = (String, Option<String>, SinkDecl);
 
 impl AddonsApp {
     pub fn new(env: Env) -> AddonsApp {
+        let cached = Cached::new(env.installer);
+        let env = Env { installer: Box::new(Rc::clone(&cached)), ..env };
         let settings = settings::Settings::load(env.installer.as_ref());
         AddonsApp {
             env,
@@ -216,17 +293,62 @@ impl AddonsApp {
             missing_views: BTreeSet::new(),
             settings,
             form: None,
+            logins: Vec::new(),
+            runs: Arc::default(),
+            login_form: None,
             scheduler: Scheduler::default(),
             matching: crate::contacts::service::Matching::default(),
             devices: None,
             vault: None,
+            tree: crate::git::TreeLock::default(),
+            paused: false,
             horizons: BTreeMap::new(),
             consent_declined: BTreeSet::new(),
+            stopped_by_person: BTreeSet::new(),
             claims: claims::Claims::default(),
             writing: BTreeMap::new(),
             batch_done: false,
             pending: false,
+            sinks: Default::default(),
+            engine_checks: Default::default(),
+            cached,
+            sink_cache: RefCell::new(None),
+            offered: Vec::new(),
         }
+    }
+
+    /// The runner of one-off calls of the add-ons (EXT-195): it is `Send` and `Sync`, and what it knows (which add-ons are installed and on, their accounts, the
+    /// logins) is kept up to date by [`AddonsApp::tick`] and [`AddonsApp::sync_accounts`].
+    pub fn runner(&self) -> runs::Runner {
+        let root = self.env.data_root.clone();
+        let launch_root = root.clone();
+        let launch: runs::Launch = Arc::new(move |id, helper, caps| launchers::system(launch_root.clone()).launcher(id, helper, caps));
+        runs::Runner::new(Arc::clone(&self.runs), launch, root)
+    }
+
+    /// Tells the runner which add-ons are installed (when the installer's list changed) and which are on.
+    fn refresh_runs(&mut self, enabled: &[String]) {
+        let generation = self.cached.generation();
+        let mut table = self.runs.lock().unwrap_or_else(|e| e.into_inner());
+        table.set_installed(generation, || self.installed().into_iter().filter_map(|s| Some((s.id.clone(), (self.env.installer.helper(&s.id)?, self.env.installer.manifest(&s.id)?)))).collect());
+        table.set_enabled(enabled);
+    }
+
+    /// The add-ons of the index that are not installed, for their pages in Settings (EXT-230).
+    pub fn offered(&self) -> Vec<Offered> {
+        self.offered.clone()
+    }
+
+    /// Lists an add-on of the index that is not installed. Built for tests only until the download of the index (#1028, EXT-027).
+    #[cfg(test)]
+    pub fn offer(&mut self, id: &str, name: &str) {
+        self.offer_with_links(id, name, Vec::new());
+    }
+
+    /// Like [`AddonsApp::offer`], with the links the index asks for (EXT-242). Built for tests only until the download of the index (#1028).
+    #[cfg(test)]
+    pub fn offer_with_links(&mut self, id: &str, name: &str, links: Vec<shale_source_protocol::LinkDecl>) {
+        self.offered.push(Offered { id: id.to_string(), name: name.to_string(), links });
     }
 
     /// The window's busy list: the long tasks that add-ons report are listed in it. Set before the first [`AddonsApp::pump`].
@@ -237,16 +359,14 @@ impl AddonsApp {
     /// The state of this system: the installer of its kind over `data_root` (`userdirs::data_dir()`) and the folder of the
     /// executable (EXT-086).
     pub fn real(data_root: PathBuf) -> AddonsApp {
-        let os = Os::current();
-        // a processor there are no packages for lists the helpers next to the executable like any other (the name of a
-        // helper depends on the system only), and downloads nothing
-        let target = Target::current().unwrap_or(Target { os, arch: Arch::X86_64 });
-        let exe = std::env::current_exe().unwrap_or_default();
-        // pattern-ok: a development build looks for the helpers in the cargo target folder and offers experimental add-ons; a release build does neither (EXT-086)
-        let shipped = shipped_dir(&exe, cfg!(debug_assertions));
-        let installer = installer(Kind::choose(os, flatpak()), Store::new(data_root.clone()), target, env!("CARGO_PKG_VERSION"), shipped);
+        let installer = system_installer(&data_root);
         // pattern-ok: experimental add-ons are offered by a development build only (EXT-086)
         AddonsApp::new(Env { installer, launchers: launchers::system(data_root.clone()), allow_experimental: cfg!(debug_assertions), timing: Timing::default(), data_root, index_save_every: SAVE_EVERY })
+    }
+
+    /// The data folder (`userdirs::data_dir()`) the add-ons' folders are below; the input folder of an engine's compile is made in it (EXT-223).
+    pub fn data_root(&self) -> &Path {
+        &self.env.data_root
     }
 
     /// How add-ons come to this system (EXT-036, EXT-037).
@@ -257,6 +377,75 @@ impl AddonsApp {
     /// The add-ons that are installed or ship with the app, by id.
     pub fn installed(&self) -> Vec<Shipped> {
         self.env.installer.installed()
+    }
+
+    /// What a run of sink `sink` of add-on `addon` needs (EXT-133): the declaration in its manifest, its helper and what the manifest allows it.
+    pub fn sink_target(&self, addon: &str, sink: &str) -> Result<(SinkDecl, PathBuf, Capabilities), String> {
+        let name = page::name_of(addon);
+        if !self.is_installed(addon) {
+            return Err(format!("{name} is not installed"));
+        }
+        let manifest = self.env.installer.manifest(addon).ok_or_else(|| format!("{name} has no manifest"))?;
+        let decl = manifest.sinks.iter().find(|s| s.id == sink).cloned().ok_or_else(|| format!("{name} has no sink {sink}"))?;
+        let helper = self.env.installer.helper(addon).ok_or_else(|| format!("{name} has no program to start"))?;
+        Ok((decl, helper, manifest.capabilities))
+    }
+
+    /// The launcher of one run of a sink: the helper in the sandbox of EXT-031 that may also read `read` and write `write` (EXT-136).
+    pub fn sink_launcher(&self, addon: &str, helper: PathBuf, caps: Capabilities, read: Vec<PathBuf>, write: Vec<PathBuf>) -> io::Result<Box<dyn Launcher>> {
+        self.env.launchers.sink_launcher(addon, helper, caps, read, write)
+    }
+
+    /// The sinks of the installed add-ons that are switched on, with the id of their add-on, in the order of the ids: what Settings → Publishing,
+    /// the palette and the menu list (EXT-133, EXT-140).
+    pub fn sink_list(&self, enabled: &[String]) -> Vec<(String, SinkDecl)> {
+        self.sink_entries().iter().filter(|(addon, _, _)| enabled.contains(addon)).map(|(addon, _, decl)| (addon.clone(), decl.clone())).collect()
+    }
+
+    /// The sinks of add-on `addon`, switched on or not, in the order of its manifest: what its page in Settings draws (EXT-232).
+    pub fn sink_decls(&self, addon: &str) -> Vec<SinkDecl> {
+        self.sink_entries().iter().filter(|(id, _, _)| id == addon).map(|(_, _, decl)| decl.clone()).collect()
+    }
+
+    /// A number that changes whenever the installed set was dropped from what is kept (EXT-155): what is made from the manifests (the note types
+    /// of the add-ons, LINK-067) is made again when it does, and a read of the manifests happens only then.
+    pub fn installed_generation(&self) -> u64 {
+        self.cached.generation()
+    }
+
+    /// What is installed changed (an install, a removal or an update went through the installer): what is kept is read again at the next ask (EXT-155).
+    #[cfg(test)]
+    pub(crate) fn installer_changed(&self) {
+        self.cached.invalidate();
+    }
+
+    /// The name of add-on `addon` as its manifest gives it, from what is kept (EXT-155).
+    pub fn manifest_name(&self, addon: &str) -> Option<String> {
+        self.sink_entries().iter().find(|(id, _, _)| id == addon).and_then(|(_, name, _)| name.clone())
+    }
+
+    /// Every sink of every installed add-on in the order of the ids, built again only when the installed set was dropped from the cache (EXT-155):
+    /// a frame reads no file.
+    fn sink_entries(&self) -> Rc<Vec<SinkEntry>> {
+        let generation = self.cached.generation();
+        let mut kept = self.sink_cache.borrow_mut();
+        if let Some((_, entries)) = kept.as_ref().filter(|(made, _)| *made == generation) {
+            return Rc::clone(entries);
+        }
+        let mut out = Vec::new();
+        for shipped in self.installed() {
+            if let Some(manifest) = self.env.installer.manifest(&shipped.id) {
+                out.extend(manifest.sinks.into_iter().map(|s| (shipped.id.clone(), manifest.name.clone(), s)));
+            }
+        }
+        let entries = Rc::new(out);
+        *kept = Some((generation, Rc::clone(&entries)));
+        entries
+    }
+
+    /// The installer of this system: what is installed and what ships with the app (the importers of the add-ons are read from it, EXT-144).
+    pub fn installer(&self) -> &dyn Installer {
+        self.env.installer.as_ref()
     }
 
     pub fn is_installed(&self, id: &str) -> bool {
@@ -306,17 +495,33 @@ impl AddonsApp {
         // the host serves the accounts' features (EXT-094, EXT-104, EXT-105) and the services (EXT-101 to EXT-103), and answers
         // `http/request` for its accounts (EXT-062)
         let net = Arc::new(NetService::new());
-        let spool = Spool::new(&super::launch::work_dir(&self.env.data_root, id).join("spool")).map_err(|e| format!("{name} could not be started: its spool folder: {e}"))?;
-        let services = Services::new(id, self.env.installer.manifest(id).as_ref(), Arc::clone(&net), Arc::new(spool));
+        let manifest = self.env.installer.manifest(id);
+        let chat = super::chat::services::features(id, manifest.as_ref());
+        let spool_dir = super::launch::work_dir(&self.env.data_root, id).join("spool");
+        // a chat add-on's spool is the one its source reads the files from (EXT-167): one for the run, which a start again does not clean away
+        let spool = if chat.is_empty() { Spool::new(&spool_dir).map(Arc::new) } else { super::chat::link::spool_for(id, &spool_dir) };
+        let spool = spool.map_err(|e| format!("{name} could not be started: its spool folder: {e}"))?;
+        let services = Services::new(id, manifest.as_ref(), Arc::clone(&net), spool);
+        services.set_tree(self.tree.clone());
+        services.set_paused(self.paused);
         if let Some((root, addons_folder)) = &self.vault {
             services.bind(Some(root), addons_folder);
         }
-        config.features = super::accounts::FEATURES.iter().copied().chain(services.features()).map(str::to_string).collect();
+        // a chat add-on gets the chat features (EXT-162), and the session secret when it is the add-on that is handed its own (EXT-171)
+        let is_chat = !chat.is_empty();
+        if is_chat {
+            services.set_chat(super::chat::services::ChatServices::new(id));
+        }
+        config.features = super::accounts::FEATURES.iter().copied().chain(services.features()).chain(chat).chain(super::forge::features(id)).map(str::to_string).collect();
         config.net = Some(Arc::clone(&net));
         config.services = Some(Arc::clone(&services) as Arc<dyn ServiceHandler>);
         let host = Host::new(config, launcher).map_err(|e| format!("{name} could not be started: {e}"))?;
+        // the sync of a chat account is a connection that lives as long as the account is open: the helper is not stopped for being idle (EXT-002)
+        if is_chat {
+            host.set_long_lived(true);
+        }
         host.ensure_started();
-        self.hosts.insert(id.to_string(), Running { host, announced: false, ping: None, check: None, net, registered: None, services });
+        self.hosts.insert(id.to_string(), Running { host, announced: false, ping: None, check: None, net, registered: None, registered_logins: Vec::new(), services });
         Ok(())
     }
 
@@ -339,6 +544,22 @@ impl AddonsApp {
         if let Some(r) = self.hosts.remove(id) {
             release(r.host);
         }
+    }
+
+    /// The person stops add-on `id` (the Stop button): like [`AddonsApp::stop`], and nothing starts it on its own again until [`AddonsApp::allow_start`] (EXT-283).
+    pub fn stop_by_person(&mut self, id: &str) {
+        self.stopped_by_person.insert(id.to_string());
+        self.stop(id);
+    }
+
+    /// The person starts add-on `id` again (the Start button, or switching it on): what [`AddonsApp::stop_by_person`] marked is lifted (EXT-283).
+    pub fn allow_start(&mut self, id: &str) {
+        self.stopped_by_person.remove(id);
+    }
+
+    /// Whether the person stopped add-on `id` and has not started it since (EXT-283).
+    pub fn is_stopped_by_person(&self, id: &str) -> bool {
+        self.stopped_by_person.contains(id)
     }
 
     /// The person retries an add-on that was switched off after crashes.
@@ -421,6 +642,12 @@ impl AddonsApp {
         self.hosts.get(id).and_then(|r| r.host.negotiated()).is_some_and(|n| n.has(feature::CREDENTIAL_STORED))
     }
 
+    /// Did the add-on agree to be handed its own session (`session-secret`, EXT-168, EXT-171)? Only a running chat add-on that is listed for it has: it is what lets a
+    /// sign-in step hand it the code of a redirect, once.
+    pub fn hands_session(&self, id: &str) -> bool {
+        self.hosts.get(id).and_then(|r| r.host.negotiated()).is_some_and(|n| n.has(feature::SESSION_SECRET))
+    }
+
     /// The data usage is opened: the running add-ons are asked for their caches again.
     pub fn refresh_usage(&mut self) {
         for w in self.wired.values_mut() {
@@ -431,8 +658,15 @@ impl AddonsApp {
     /// Every frame, on the UI thread, without waiting: stops what is no longer switched on (`enabled`), and returns the
     /// words for each add-on that has just fallen into a crash loop, once per crash loop (EXT-002).
     pub fn tick(&mut self, enabled: &[String]) -> Vec<String> {
+        self.refresh_runs(enabled);
         let off: Vec<String> = self.hosts.keys().filter(|id| !enabled.contains(id)).cloned().collect();
         for id in off {
+            self.stop(&id);
+        }
+        // a host that a chat add-on asked for at run time is a new grant, which its broker has only when the helper starts: the helper that runs is stopped at a
+        // safe point (no long task of its own and no flow of the host open, such as a sign-in) and starts again with the whole list (EXT-172, EXT-173)
+        let stale: Vec<String> = self.hosts.iter().filter(|(id, r)| r.host.status() == Status::Running && super::chat::hosts::restart_due(id) && self.wired.get(*id).is_none_or(Wired::idle)).map(|(id, _)| id.clone()).collect();
+        for id in stale {
             self.stop(&id);
         }
         let mut notices = Vec::new();

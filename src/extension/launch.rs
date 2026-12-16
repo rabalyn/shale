@@ -40,6 +40,10 @@ pub struct ProcessLauncher {
     env: Vec<(OsString, OsString)>,
     data_root: PathBuf,
     caps: Capabilities,
+    /// Folders the helper may also read, read-only (the input folder of an importer, EXT-146)
+    reads: Vec<PathBuf>,
+    /// Folders the helper may also read and write (the output folder of a sink run, EXT-136)
+    writes: Vec<PathBuf>,
     /// What the system can confine, when a test says (else [`crate::sandbox::support`]).
     #[cfg(test)]
     support: Option<crate::sandbox::Support>,
@@ -61,6 +65,8 @@ impl ProcessLauncher {
             env: Vec::new(),
             data_root,
             caps: Capabilities::default(),
+            reads: Vec::new(),
+            writes: Vec::new(),
             #[cfg(test)]
             support: None,
         })
@@ -87,6 +93,26 @@ impl ProcessLauncher {
         self
     }
 
+    /// A folder the helper may also read and not write (an importer's input folder, EXT-146): added to the read rules of the policy.
+    pub fn reads(mut self, dir: PathBuf) -> ProcessLauncher {
+        self.reads.push(dir);
+        self
+    }
+
+    /// A folder the helper may also read and write (the output folder of a sink run, EXT-136).
+    pub fn writes(mut self, dir: PathBuf) -> ProcessLauncher {
+        self.writes.push(dir);
+        self
+    }
+
+    /// The policy of the helper: the extension helper's (EXT-031) and the folders it may also read.
+    pub(crate) fn policy(&self, dir: &Path) -> crate::sandbox::Policy {
+        let mut policy = super::sandbox::policy(&self.exe, dir, &self.caps);
+        policy.read.extend(self.reads.iter().map(|r| std::path::absolute(r).unwrap_or_else(|_| r.clone())));
+        policy.write.extend(self.writes.iter().map(|w| std::path::absolute(w).unwrap_or_else(|_| w.clone())));
+        policy
+    }
+
     /// Pretend the system can confine only as much as `support` says (tests of the refusal).
     #[cfg(test)]
     pub fn with_support(mut self, support: crate::sandbox::Support) -> ProcessLauncher {
@@ -103,8 +129,8 @@ impl ProcessLauncher {
     }
 
     /// The command that starts the helper: its folder made if it is missing as the working directory (EXT-022), a
-    /// cleaned environment (the kept variables and the added ones), stdio piped and stderr discarded until there is a
-    /// log for it, all inside the sandbox of its policy (EXT-031). This is the one place the program is started. A
+    /// cleaned environment (the kept variables and the added ones), stdio piped (the stderr is kept in `addon-logs/<id>/helper.log` by
+    /// [`Launcher::launch`], EXT-286), all inside the sandbox of its policy (EXT-031). This is the one place the program is started. A
     /// system that cannot confine the helper gets an error of kind `Unsupported` (the host then refuses the extension
     /// and does not start it again), never a helper that runs as it is.
     ///
@@ -117,11 +143,19 @@ impl ProcessLauncher {
         let _root = crate::sandbox::windows::test_root::set(&self.data_root);
         let dir = work_dir(&self.data_root, &self.id);
         std::fs::create_dir_all(&dir)?;
-        let policy = super::sandbox::policy(&self.exe, &dir, &self.caps);
+        let policy = self.policy(&dir);
         if let Some(why) = super::sandbox::refusal(&self.support(), &policy, super::sandbox::start_refusal(&self.exe, &policy)) {
             return Err(io::Error::new(io::ErrorKind::Unsupported, why));
         }
         let mut cmd = crate::program::confined(&self.exe, &policy);
+        // #1308, EXT-270: the helper leads a process group of its own, so that ending it ends what it started too (a TeX program of an engine): the host kills the group, not
+        // only the pid ([`crate::proc_run::kill_tree`]). On Windows the helper's tree is ended by `taskkill /T`, and a confined helper also runs in the job object of the sandbox's
+        // trampoline, which ends with it (`sandbox::container`); an add-on that runs in process there (#1046) has no process of its own to end.
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            cmd.process_group(0);
+        }
         cmd.args(&self.args).env_clear().current_dir(dir);
         for name in KEEP_ENV {
             if let Some(value) = std::env::var_os(name) {
@@ -131,7 +165,7 @@ impl ProcessLauncher {
         cmd.envs(self.env.iter().map(|(k, v)| (k, v)));
         #[cfg(all(test, windows))]
         cmd.env(crate::sandbox::windows::test_root::VAR, &self.data_root);
-        cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
+        cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
         Ok(cmd)
     }
 }
@@ -140,19 +174,23 @@ impl Launcher for ProcessLauncher {
     fn launch(&mut self) -> io::Result<Link> {
         let mut child = crate::program::spawn(&mut self.command()?)?;
         let (Some(stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
-            let _ = child.kill();
+            crate::proc_run::kill_tree(&mut child);
             let _ = child.wait();
             return Err(io::Error::other("the helper has no stdio pipes"));
         };
+        // EXT-286: the host reads the helper's stderr and writes the log (in `<data>/shale/addon-logs/<id>/`, a folder that no helper policy names, so the helper can place no link where the host writes), also when it is not a Matrix helper
+        if let Some(stderr) = child.stderr.take() {
+            super::helper_log::keep(stderr, &self.data_root, &self.id);
+        }
         Ok(Link { reader: Box::new(stdout), writer: Box::new(stdin), process: Some(child) })
     }
 }
 
-// Windows and macOS run the first add-on in process (EXT-107, #1046); on Linux it is built for tests only.
-#[cfg(any(test, windows, target_os = "macos"))]
+// Windows runs the first add-ons in process (EXT-107, #1046); on Linux and macOS it is built for tests only.
+#[cfg(any(test, windows))]
 mod in_process {
     use super::{Launcher, Link};
-    use shale_source_protocol::transport::{pipe, Endpoint, PipeEndpoint};
+    use shale_source_protocol::transport::{pipe, Endpoint, PipeEndpoint, PipeReader, PipeWriter};
     use std::io;
     use std::sync::Arc;
 
@@ -179,7 +217,29 @@ mod in_process {
             Ok(Link { reader: Box::new(host_reader), writer: Box::new(host_writer), process: None })
         }
     }
+
+    /// Like [`InProcessLauncher`] for a helper that takes the two ends of its connection itself (`serve(reader, writer)`), as an
+    /// importer's does: its reader is read on a thread of its own (EXT-146).
+    pub struct InProcessPipes {
+        run: Arc<dyn Fn(PipeReader, PipeWriter) + Send + Sync>,
+    }
+
+    impl InProcessPipes {
+        pub fn new(run: impl Fn(PipeReader, PipeWriter) + Send + Sync + 'static) -> InProcessPipes {
+            InProcessPipes { run: Arc::new(run) }
+        }
+    }
+
+    impl Launcher for InProcessPipes {
+        fn launch(&mut self) -> io::Result<Link> {
+            let (host_writer, source_reader) = pipe();
+            let (source_writer, host_reader) = pipe();
+            let run = Arc::clone(&self.run);
+            std::thread::Builder::new().name("extension-in-process".into()).spawn(move || run(source_reader, source_writer))?;
+            Ok(Link { reader: Box::new(host_reader), writer: Box::new(host_writer), process: None })
+        }
+    }
 }
 
-#[cfg(any(test, windows, target_os = "macos"))]
-pub use in_process::InProcessLauncher;
+#[cfg(any(test, windows))]
+pub use in_process::{InProcessLauncher, InProcessPipes};

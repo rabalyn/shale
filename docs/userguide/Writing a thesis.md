@@ -111,14 +111,14 @@ The reading view ([[Reading view]]) draws the thesis as an export does: citation
 
 # Exporting
 
-Right-click the folder in the file list and choose **Export to PDF…** ([[PDF#A folder as one PDF]]); for one note, use the note's ⋯ menu. The dialog's **Engine** says which program writes the file.
+Right-click the folder in the file list and choose **Export to PDF…** ([[PDF#A folder as one PDF]]); for one note, use the note's ⋯ menu. The dialog's **Engine** says which program writes the file. If you export the thesis's own folder note (the one with `bibliography:` or `latex-template:`), the dialog exports the whole thesis, with its reading order; the box **Only this note** exports just that note, which is only a title page. A single chapter exported on its own through a template gets the title page of the thesis ([[PDF#A folder through a LaTeX template]]).
 
 - **The built-in PDF** needs no TeX. It formats the citations, numbers the floats per chapter, puts the front matter first with roman page numbers, links references and citations, and prints the lists at their markers. It is the quick check, and it shows warnings (a key or label that does not resolve) after the export. The fields of **Fonts** set the text, heading and code fonts for the whole book ([[PDF#Fonts of an export]]).
 - **LaTeX template**, with a TeX Live that the setup of Settings → LaTeX installs ([[PDF]]), writes biblatex, `cleveref` and `glossaries-extra` and compiles with LuaLaTeX and biber until the numbers are stable. Choose the **Template set** by where you study: **Thesis (KOMA-Script)**, Shale's own set, for a thesis at any university (kinds *Thesis (book)* for a long thesis and *Thesis (report)* for a shorter one; nothing to download, no logo, fields title, subtitle, author, supervisor, institution and date, see [[PDF#The thesis set]]), or **TU Darmstadt** if you are there (the TUDa-CI kinds, with the university's logo that the setup asks for). The set decides the layout; the notes do not change.
 
 ![[export-dialog-thesis-set.webp]]
 
-- **Typst** makes the book inside Shale, with no TeX Live: the **Thesis** template for a long thesis, **Article** for a shorter one. The chapters, parts, front matter, appendix, labels, citations and the bibliography are the same as above; one bibliography is printed for the whole book, also when a thesis of its own sits inside a bigger book ([[PDF#Typst export: a note or a folder without TeX]]).
+- **Typst** makes the book with the **Typst** add-on ([[Add-ons]]), with no TeX Live: the **Thesis** template for a long thesis, **Article** for a shorter one. The chapters, parts, front matter, appendix, labels, citations and the bibliography are the same as above; one bibliography is printed for the whole book, also when a thesis of its own sits inside a bigger book ([[PDF#Typst export: a note or a folder without TeX]]).
 
 - **Word** exports a single note, **⋯ → Export to Word…** ([[Import#Export to Word]]): pandoc formats the citations with the same `.bib` and style and Shale writes the numbers, captions and references as text.
 - **The site** ([[Publishing a vault]]) writes the same citations, numbers and bibliography into the pages of the notes.

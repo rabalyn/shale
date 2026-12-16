@@ -7,6 +7,7 @@
 use super::sets::tex_escape;
 use super::thesis::Thesis;
 use crate::markdown;
+use crate::media::picture_file::picture_file;
 use crate::pdf::export::{over_white, print_bg, print_color};
 use crate::theme;
 use crate::vault::Vault;
@@ -219,22 +220,6 @@ impl<'a> Look<'a> {
         };
         Some(format!("\\raisebox{{-0.2\\baselineskip}}{{\\includegraphics[{frame}]{{{name}}}}}"))
     }
-}
-
-/// A picture as a file LuaLaTeX can include: a PNG or JPEG as it is, any other format converted
-/// to PNG. None when it cannot be read.
-pub fn picture_file(abs: &Path) -> Option<(&'static str, Vec<u8>)> {
-    let bytes = crate::fsutil::read(abs).ok()?;
-    if bytes.starts_with(&[0x89, b'P', b'N', b'G']) {
-        return Some(("png", bytes));
-    }
-    if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
-        return Some(("jpg", bytes));
-    }
-    let img = crate::limits::decode_image(&bytes)?;
-    let mut png = std::io::Cursor::new(Vec::new());
-    img.write_to(&mut png, image::ImageFormat::Png).ok()?;
-    Some(("png", png.into_inner()))
 }
 
 /// One line of Markdown as TeX text.

@@ -99,7 +99,8 @@ fn ordered(e: &Event) -> bool {
     matches!(e, Event::Copy | Event::Cut | Event::Text(_) | Event::Paste(_) | Event::PasteImage(_) | Event::Ime(_) | Event::Key { pressed: true, .. })
 }
 
-fn kind(e: &Event) -> Kind {
+/// What an event does, on a Mac (`mac`, the system of the context: egui's text box decides by it too) or elsewhere.
+fn kind(e: &Event, mac: bool) -> Kind {
     let text = |t: &str| !t.is_empty() && t != "\n" && t != "\r";
     match e {
         Event::Copy => Kind::Copy,
@@ -107,17 +108,19 @@ fn kind(e: &Event) -> Kind {
         Event::Text(t) if text(t) => Kind::Replace(Put::Text),
         Event::Paste(_) | Event::PasteImage(_) => Kind::Replace(Put::Text),
         Event::Ime(ImeEvent::Preedit { text: t, .. } | ImeEvent::Commit(t)) if text(t) => Kind::Replace(Put::Ime),
-        Event::Key { key, pressed: true, modifiers: m, .. } => key_kind(*key, *m),
+        Event::Key { key, pressed: true, modifiers: m, .. } => key_kind(*key, *m, mac),
         _ => Kind::Other,
     }
 }
 
-fn key_kind(key: Key, m: Modifiers) -> Kind {
+fn key_kind(key: Key, m: Modifiers, mac: bool) -> Kind {
     let words = m.alt || m.ctrl;
+    // (on a Mac, Ctrl without Shift is the Emacs keys of the text box: on the arrows, Home and End it only ends the selection, EDIT-260)
+    let emacs = mac && m.ctrl && !m.shift;
     match key {
         Key::A if m.command && !m.alt => Kind::Edge { to_end: true, all: true, shift: m.shift },
-        Key::Home | Key::End if m.ctrl && !m.alt => Kind::Edge { to_end: key == Key::End, all: false, shift: m.shift },
-        Key::ArrowUp | Key::ArrowDown if m.command && !m.alt => Kind::Edge { to_end: key == Key::ArrowDown, all: false, shift: m.shift },
+        Key::Home | Key::End if m.ctrl && !m.alt && !emacs => Kind::Edge { to_end: key == Key::End, all: false, shift: m.shift },
+        Key::ArrowUp | Key::ArrowDown if m.command && !m.alt && !emacs => Kind::Edge { to_end: key == Key::ArrowDown, all: false, shift: m.shift },
         Key::Backspace | Key::Delete => Kind::Remove { words },
         Key::H | Key::K | Key::U | Key::W if m.ctrl => Kind::Remove { words: key == Key::W },
         Key::Enter if m.is_none() => Kind::Replace(Put::Enter),
@@ -125,7 +128,7 @@ fn key_kind(key: Key, m: Modifiers) -> Kind {
         Key::ArrowLeft | Key::ArrowRight => Kind::Arrow { right: key == Key::ArrowRight, words, plain: m.is_none() },
         Key::ArrowUp | Key::ArrowDown => Kind::Move { lines: 1 },
         Key::Home | Key::End => Kind::Move { lines: 0 },
-        Key::P | Key::N | Key::B | Key::F | Key::E | Key::A if cfg!(target_os = "macos") && m.ctrl && !m.shift => Kind::Move { lines: 1 },
+        Key::P | Key::N | Key::B | Key::F | Key::E | Key::A if emacs => Kind::Move { lines: 1 },
         _ => Kind::Other,
     }
 }
@@ -245,6 +248,8 @@ impl NoteEditor {
     pub(super) fn order_events(&mut self, ui: &mut Ui, text: &mut String, rel: &Path, top: f32) -> bool {
         if self.held.rel != rel {
             self.held = Held { rel: rel.to_path_buf(), ..Default::default() };
+            // the places of the jump list are of the old note (EDIT-303)
+            self.vim.clear_jumps();
         }
         self.held.need = 0;
         #[cfg(test)]
@@ -272,6 +277,7 @@ impl NoteEditor {
             all.extend(taken);
         });
         if all.is_empty() {
+            self.held_edge.0 = None;
             self.held.waited = 0;
             self.held.force = false;
             return false;
@@ -292,6 +298,8 @@ impl NoteEditor {
                 self.scroll_to_char(ui, c, top);
             }
             None => {
+                // the key is given to the box now: the cursor is made exact at the edge the jump came to (EDIT-299)
+                self.held_edge = (None, if self.held.waited > 0 { self.held_edge.0 } else { None });
                 self.held.waited = 0;
                 self.held.force = false;
             }
@@ -312,9 +320,10 @@ impl NoteEditor {
             return;
         }
         let mut late = Vec::new();
+        let mac = ui.ctx().os() == egui::os::OperatingSystem::Mac;
         ui.input_mut(|i| {
             i.events.retain(|e| {
-                let acts = ordered(e) && kind(e).acts();
+                let acts = ordered(e) && kind(e, mac).acts();
                 if acts {
                     late.push(e.clone());
                 }
@@ -339,7 +348,7 @@ impl NoteEditor {
     fn take_one(&mut self, ui: &mut Ui, text: &mut String, rel: &Path, (event, reach): (&Event, &Range<f32>), run: &mut Run) -> bool {
         let ctx = ui.ctx().clone();
         let (sel, cursor) = self.sel_now(&ctx, reach);
-        let k = if self.vim_takes(event) { Kind::Other } else { kind(event) };
+        let k = if self.vim_takes(event) { Kind::Other } else { kind(event, ctx.os() == egui::os::OperatingSystem::Mac) };
         if let Kind::Edge { to_end, all, shift } = k {
             // (it changes what the keys before it would act on: they come first)
             if !run.now.is_empty() {
@@ -486,12 +495,17 @@ impl NoteEditor {
     }
 
     /// The view scrolls to the char `c` of the note, to where the table says it is (no animation: the keys wait for it).
-    fn scroll_to_char(&self, ui: &Ui, c: usize, top: f32) {
+    fn scroll_to_char(&mut self, ui: &Ui, c: usize, top: f32) {
         let blocks = self.win.blocks();
         let h = blocks.at_char(c.min(blocks.total_chars()));
         let inside = if h.chars == 0 { 0.0 } else { (c - h.char.min(c)) as f32 / h.chars as f32 };
         let rect = egui::Rect::from_min_size(egui::pos2(ui.clip_rect().min.x, top + h.y + h.height * inside), egui::vec2(1.0, 16.0));
-        // (as little as it takes, as the text box does for the key that follows)
+        // (as little as it takes, as the text box does for the key that follows; the heights are estimates, so the cursor is put at the edge
+        // the view came to, as the text box does, when the key is given to the box, EDIT-299)
+        let clip = ui.clip_rect();
+        if self.held_edge.0.is_none() && (rect.min.y < clip.min.y || rect.max.y > clip.max.y) {
+            self.held_edge.0 = Some(if rect.min.y < clip.min.y { egui::Align::TOP } else { egui::Align::BOTTOM });
+        }
         ui.scroll_to_rect_animation(rect, None, egui::style::ScrollAnimation::none());
         ui.ctx().request_repaint();
     }

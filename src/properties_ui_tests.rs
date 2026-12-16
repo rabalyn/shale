@@ -321,7 +321,7 @@ const TICKET: &str = "---\ntype: zammad-ticket\nzammad-url: http://zammad.test/#
 
 fn open_link(a: Option<ReaderAction>) -> (String, Option<String>, bool) {
     match a {
-        Some(ReaderAction::OpenLink { target, heading, new_tab }) => (target, heading, new_tab),
+        Some(ReaderAction::OpenLink { target, heading, new_tab, .. }) => (target, heading, new_tab),
         other => panic!("a note link was clicked: {:?}", other.map(|_| "another action")),
     }
 }

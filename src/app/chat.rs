@@ -11,7 +11,7 @@ impl ShaleApp {
     pub fn chat_view(&mut self, ui: &mut Ui, chat: Option<ChatRef>) {
         let entries = self.cfg.chat_accounts.clone();
         let font = self.fonts.area(crate::fonts::Area::Social);
-        let tab = TabCtx { chat, vault: self.vault.as_ref(), account_attachments: self.cfg.chat_archive_attachments };
+        let tab = TabCtx { chat, vault: self.vault.as_ref(), account_attachments: self.cfg.chat_archive_attachments, links: self.addon_links(shale_source_protocol::Place::ViewChat) };
         for a in crate::fonts::with_area(ui, &font, |ui| view::show(ui, &mut self.chat, &entries, &tab)) {
             self.chat_ask(a);
         }
@@ -35,6 +35,7 @@ impl ShaleApp {
             Ask::OpenFolder(rel) => self.actions.push(super::Action::RevealInFileBrowser(rel)),
             Ask::Consent { account, typed, then } => self.archive_consent(&account, &typed, then),
             Ask::OpenNote(rel) => self.actions.push(super::Action::Open { rel, new_tab: false }),
+            Ask::AddonLink(click) => self.actions.push(super::Action::AddonLink(click)),
             Ask::GotoNote { path, line } => self.actions.push(super::Action::GotoHeading { rel: path, line, entry: None }),
         }
     }
@@ -75,6 +76,8 @@ impl ShaleApp {
     /// are shown as toasts.
     pub fn chat_tick(&mut self, ctx: &Context) {
         self.chat.set_ctx(ctx);
+        // the Matrix add-on that is not installed or is switched off is told in the settings, with a button to its page (EXT-186)
+        self.chat.addon_note = matrix_note(self.addons_app.runner().down(crate::extension::chat::MATRIX));
         // the client is told how to send before an account starts, and again when a setting that decides who learns what
         // changes (CHAT-516, CHAT-517)
         let receipts = crate::chat::ReceiptMode::parse(&self.cfg.chat_read_receipts);
@@ -82,7 +85,6 @@ impl ShaleApp {
         // what the Matrix client said about the accounts (CHAT-151): the list in the settings follows it
         let mut changed = false;
         for change in self.chat.pump_accounts() {
-            #[cfg(feature = "matrix")]
             if let crate::chat::signin_ui::Change::MediaCleared { account, result } = change {
                 self.usage_matrix_cleared(&account, result);
                 continue;
@@ -174,10 +176,7 @@ impl ShaleApp {
         };
         self.chat.files.env = crate::chat::state::files::Env { busy: self.busy.clone(), root: self.vault.as_ref().map(|v| v.root.clone()), check: attach::CheckEnv { private_folders, archive_folder } };
         let vault = self.vault.as_ref();
-        self.chat.composer.refresh_links(&|text| match vault {
-            Some(v) => attach::resolve(v, text),
-            None => attach::Links::all_refused(text, "No vault is open, so a link is only text."),
-        });
+        self.chat.composer.refresh_links(&|text| attach::resolve_or_refuse(vault, text));
     }
 
     /// `--view chat-settings`: Settings → Matrix with the made-up client (`chat::fake::DemoBackend`, CHAT-151): three
@@ -285,5 +284,34 @@ impl ShaleApp {
             self.chat.open_thread(&id, fake::DEV, fake::THREAD_ROOT);
         }
         self.show_view(View::chat(Some(ChatRef { account: id, room: fake::DEV.into() })), false);
+    }
+}
+
+/// The note and the button for the Matrix add-on when it cannot be used (EXT-186, EXT-187): none when it can.
+pub(crate) fn matrix_note(down: Option<crate::extension::app::runs::Down>) -> Option<crate::chat::state::AddonNote> {
+    use crate::extension::app::runs::Down;
+    let name = crate::extension::app::page::name_of(crate::extension::chat::MATRIX);
+    let args = [("name", name.as_str())];
+    let (note, button) = match down? {
+        Down::NotInstalled => (crate::i18n::tr_args("chat-addon-missing", &args), crate::i18n::tr_args("addon-page-missing-button", &args)),
+        Down::Off => (crate::i18n::tr_args("chat-addon-off", &args), crate::i18n::tr_args("addon-page-off-button", &args)),
+    };
+    Some(crate::chat::state::AddonNote { note, button, addon: crate::extension::chat::MATRIX.to_string() })
+}
+
+#[cfg(test)]
+mod matrix_note_tests {
+    use super::*;
+    use crate::extension::app::runs::Down;
+
+    // spec: EXT-186
+    #[test]
+    fn ext_186_the_note_names_the_missing_or_switched_off_add_on_and_has_the_button_that_opens_its_page() {
+        assert_eq!(matrix_note(None), None, "nothing is shown while the add-on can be used");
+        let missing = matrix_note(Some(Down::NotInstalled)).unwrap();
+        assert!(missing.note.contains("not installed") && missing.note.contains("Matrix") && missing.button.contains("install"), "{missing:?}");
+        assert_eq!(missing.addon, "matrix");
+        let off = matrix_note(Some(Down::Off)).unwrap();
+        assert!(off.note.contains("switched off") && off.button.contains("enable"), "{off:?}");
     }
 }

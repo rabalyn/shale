@@ -80,7 +80,7 @@ fn is_media_path(rel: &Path) -> bool {
 
 /// The vault-relative path of a file in the vault at `root` that holds the bytes with this `hash` and `len`, and
 /// that an import may link (IMP-101, IMP-107).
-fn find(root: &Path, hash: &str, len: u64) -> Option<PathBuf> {
+pub(crate) fn find(root: &Path, hash: &str, len: u64) -> Option<PathBuf> {
     if len < MIN_SIZE {
         return None;
     }

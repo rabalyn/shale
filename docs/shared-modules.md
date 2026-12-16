@@ -17,7 +17,7 @@ base and shared, never another feature.
 
 ## Files, paths and the vault on disk
 
-- `fsutil` the one place that writes user data to disk (atomic writes, create-new, copy-new, no following of links); use it for every file you save, never `fs::write` or `File::create`.
+- `fsutil` the one place that writes user data to disk (atomic writes, create-new, copy-new, no following of links); use it for every file you save, never `fs::write` or `File::create`. The write, create, copy, rename and read functions are the crate `crates/shale-fsio`, which `fsutil` re-exports and the add-ons depend on, so there is one implementation (DATA-004, #1366); a place that must call `fs::write` and the like itself is a named exception of `fsutil/guard_tests.rs`, never an unmarked call. A change of a note that was read goes through `vault::replace_note_file` (`Vault::edit_note` and the callers that hold no vault), which replaces the note only if it still holds the bytes that were read (`fsutil::replace_existing_if_unchanged_in`, #1430), never `fsutil::write_atomic_in` over an existing note's text.
 - `vault_path` a path inside the vault that has been checked (relative, no `..`, no root); turn every path a person types into a `VaultPath` before it reaches the disk.
 - `userdirs` the only place that asks for the user's folders (settings, data, cache, home, documents); use it instead of the `dirs` crate, so a test never touches the real folders.
 - `work_dir` a private temporary folder for one run of a program that works in files, removed when dropped; use it for a TeX compile or an unpacking.
@@ -26,7 +26,9 @@ base and shared, never another feature.
 - `unpack` reads a `.zip` or `.tar.gz` archive into a folder with one checked rule for names and kinds of entry; use it for templates and any archive from outside.
 - `limits` the named caps for everything decoded or parsed from outside (bytes, items, pixels, time budgets, image formats); use it for the size or time limit of a decoder, never a number of your own.
 - `xml_limits` parses XML from outside with a depth limit; use it instead of `roxmltree::Document::parse`.
+- `svg_safe` parses SVG from outside (no DTD, no svgz, a depth and size limit) and resolves its pictures only inside the given folder; use it instead of `usvg::Tree::from_data`.
 - `known_vaults` the vaults Shale knows (name and canonical path), kept in the global config; use it to list, add or find a vault.
+- `logins` the logins registry (EXT-194): the name, server and user name of a login that add-ons' accounts can name, with its password in the keyring (`shale/login/<id>`); use it for a login of a server that more than one add-on may use, never to keep a password in a file.
 - `vault_state` versioned JSON files with migrations, and the per-vault files in `<vault>/.shale/`; use it for any settings or state file that must survive a format change.
 - `recovery` puts text that could not be saved at exit into the recovery folder and tells the person at the next start; use it when a buffer cannot be written.
 - `trash` what is in the vault's `.trash/<date>/` and its automatic emptying; use it to list or tidy the trash (moving to it is in `vault`).
@@ -39,7 +41,9 @@ base and shared, never another feature.
 - `vault_watch` the system's file watching (inotify, FSEvents, ReadDirectoryChangesW); it only says that something changed or events may be lost, the scan finds out what.
 - `linkage` the one rule for which notes and drawings are linked (behind `orphan`, `no-backlinks` and the unlinked view); use it, do not count links yourself.
 - `tree_rows` the rows of the file list, made once per state of the vault, sort and open folders; use it to draw the file list, not to walk the vault per frame.
+- `note_create` the one function that makes a new note (`create(root, folder, name)`, `create_path`): VAULT-010 naming, the folder made, after-create hooks (`on_created`); use it for every note a person creates, never `new_note_path_in` and `create_file`.
 - `note_props` the `created:`, `modified:` and `priority:` properties in a note's front matter and how a save stamps them; use it to read or set those.
+- `note_types` the registry of what a note can be (Shale's types and those the add-ons declare, the `type:` values of the vault), for the colours and the filter of the graph; use it to ask the type of a note or the colour of a type, never to match `type:` text yourself.
 - `note_rules` the registry of text rules for notes that add-ons write (is it a note of its own, how an item is redacted); use it in history purge and holding window without naming an add-on.
 - `publish_rules` the vault's publishing rules (which notes are private or chosen, which files may leave); use it in every export and publisher, so none applies its own.
 - `name_match` the names a person types against (file names, paths, titles, aliases) normalised once and kept until the vault's names change, and the typed text normalised once (`Needle`); use it to score typed text against names in any list, never `fuzzy_score` per name per frame.
@@ -52,16 +56,24 @@ base and shared, never another feature.
 ## Windows, dialogs, pickers and keys
 
 - `dialog` the `Dialog` window every dialog goes through (movable, resizable, scrolls, modal dim, Esc and close); use it for a dialog, never `egui::Window::new`.
+- `field_select` selects all the text of a one-line field (the palette, the search box, a lane rename, the find bar) through one function; use it instead of loading and storing a `TextEditState` yourself.
 - `file_picker` one file and folder picker for the whole app (`ask` with a key, `take` the answer on a later frame); use it whenever you need a path from the person.
 - `picker` the picker window (text field, filtered hits, keyboard) over a `Source`; use it for a quick-open style list of choices.
 - `overlay` the one owner of Esc for the layers on top of the window; a layer calls `register` each frame it is open and `take_esc`, so one press closes one layer.
+- `palette` the command palette (Ctrl+Shift+P): a registry of commands (`set_source`, `Command`, `When`, `Run`) listed with fuzzy match and recent first, and `Palette::ask(Step::Text | Choice | Folder | Person | Event)` for a flow of questions in the same box (`Event` takes its rows as data, `palette::EventRow`, so the palette imports no calendar); use it for a command that should be findable, or for a question that would otherwise be a dialog of its own.
 - `clickable` what a clickable label or row looks like and does (pointing hand, hover, focus, no selection); use `clickable` or `button_like` for anything that is a button but not a button widget.
 - `key_badges` the badges that show the Alt key of a button while Alt is held; use it for buttons that have a key.
+- `key_overlay` the overlay that shows the keys pressed (`--overlay keys`): chips of the last chords and the vim mode and command, for recordings and screen sharing; it needs no feature, the app feeds it.
 - `keys` the key registry: every definable action with id, label, scope and default bindings, and the `Keymap` that finds the action of a key press; use it to add a keyboard action (one line in `actions!`).
 - `virtual_list` a long list of rows of different heights that draws only the rows in view; use it for any list that can have thousands of rows.
 - `file_drag` what a drop of files from the file list does on a note, a mail or a chosen target, and the text of the link it makes; use it for drag and drop of files.
 - `registry` the registry core: ordered entries under a validated key `<addon-id>/<name>`; use it when a part of the app lists sources, engines or views without a closed `enum`.
 - `busy` what runs in the background now (tasks with a label and Cancel, no second start of the same action); use it to show and guard every long job.
+- `diag` the facts about this Shale that a bug report or a log may carry (version, system, size class of the vault, add-ons, settings that differ), allow-listed by construction; use it for any text that leaves the computer and describes the setup, never collect those facts by hand.
+- `diagram_canvas` the canvas of a diagram view that names no diagram format: the world-to-screen view with zoom and pan, the grid, the undo history, the hit-test and selection-box geometry, colour helpers and the chrome of floating panels (DRAW-022); a drawing view and a later diagram view use it, never the other way round.
+- `events` the UI event log `shale-events` (JSON Lines: input, script steps, views, tabs, dialogs, vim mode, jobs), off unless a run asks, with an allow-listed event type, no text of a person without the content opt-in and only a marker while a secret is typed; use `EventLog::record` for anything a recording, a test or a bug report should see of what the window did.
+- `sinks` the plan, the input folder and the write-back of a push of a sink (an add-on that sends notes elsewhere): limits, pages of 500, hashes by size and time, copies on demand, the checked taking of `state.json` and `status.json`; `sinks::new_note` marks a note made or moved into a sink's home folder with the sink's note property (the first after-create hook); use it for anything that hands a run's notes to an add-on.
+- `push_status` the push state of notes (in sync, changed, refused, never sent) as a file, its marks for the file list and their colours; use it for any source that pushes notes.
 
 ## Background jobs, programs, network and secrets
 
@@ -73,17 +85,24 @@ base and shared, never another feature.
 - `exe_paths` finds programs and measures their folders (`path_with`, `find_in_path`, `folder_bytes`) for code that runs a program Shale installed or the person has.
 - `finder_path` the `PATH` of an app macOS starts from Finder, with the Homebrew folders appended; use it before looking for a program.
 - `pandoc_limit` the memory limit of every pandoc run (`run`, `run_with`); use it, never a bare pandoc call.
-- `download` downloads a file with `curl` (size limit, timeout, https redirects only, stop flag); use it for the TeX install and the update check.
+- `download` downloads a file with `curl` (size limit, timeout, stop flag; the redirects are followed by `http_redirect`, public addresses and https only); use it for the TeX install and the update check.
 - `media_download` downloads a public media file (https only, no login, only public servers) for the picture cache, feeds and the clipper.
 - `http_curl` the HTTP client for account-based features (CalDAV, forges, Zammad, social, OAuth2, link previews), on the system `curl`, with credentials on stdin; use it for every HTTP request.
 - `http_redirect` the one redirect core (hop limit, every hop checked and pinned); `http_curl` and the host connections go through it, so do not follow redirects yourself.
+- `connector_hosts` the hosts the person allowed redirects to for each connector (Settings, Data) and the question about a redirect to a host that is not on its list; use it to build the `Grant` of a connector's server (`http_curl::server_grant`), never to follow a redirect.
+- `connlog` the local connection log (`connections.log` in the data folder: time, who, host, port, verdict, bytes, duration; never a path, header or content; 30 days, 5 MiB): `record(&Line)` for every connection made or refused, `read()` newest first and `clear()` for Settings, Data, Connections; use it from every place that opens a connection, and never write a log of your own.
+- `grant` the hosts and ports a connection may reach (the account's own server and the hosts it names), pure data and matching; `connect::Grant` is the same type, re-exported; used by `http_redirect`, `http_curl` and `download`.
 - `netguard` classifies addresses only this computer or its network can reach and pins a request to the checked address; use it before a request to a server name a stranger supplied.
+- `netlimits` the numbers of one connection and one run (connect, idle and handshake timeouts, the 2 GiB byte budget, 8 connections at once) that the broker and the host-opened streams of extensions share; use them, never a number of your own.
+- `eyeballs` connects to a list of checked addresses like Happy Eyeballs (families interleaved, a new attempt every 250 ms, the first to connect wins, SEC-099); use it for every connection to resolved addresses, never a loop of `connect_timeout`.
+- `broker` the connection broker for confined programs (`shale --broker`, `shale --relay`): a SOCKS5 endpoint per sandbox run that checks the peer, the grant, the addresses and the first bytes (SNI or Host), splices the bytes and logs each connection; talk to it only through `BrokerSpec`, `write_spec`, `read_ready` and `write_peer`.
 - `oauth_loopback` the generic half of a browser sign-in: loopback listener, check of the answer and PKCE; use it for any OAuth2 sign-in.
 - `secret` `Secret`: a password or token wiped from memory when dropped and locked out of swap; use it for every secret in memory.
 - `secrets` account secrets in the system keyring instead of the settings file; use it to store or load a password or token.
 - `git` the core git service: runs the system `git` with argument lists (never a shell), confined, with file history, ignore rules, the personal-data guard, LFS, credentials, trust, install and the history purge; use it for any git call (the remote sync cycle is `gitsync`).
 - `instance` one Shale per user: a second start hands its folder or file to the running one over a user-only socket; use it for single-instance and the command line to the running app.
 - `opener` opens things with another program (browser, mail program, viewer) after checking them; the only place that starts `xdg-open`, `open` or `ShellExecuteW`.
+- `own` the rule for the person's own text in a note that Shale or an add-on keeps up to date (OWN-001 to OWN-028): the check line, the blocks, the three-way update of a part, the rebase after a rewrite by the host, the merge of two versions, the note kinds that the host reads (`kinds`) and the note for an export (`output`). Pure: text in, text out.
 - `autostart` adds or removes the entry that starts Shale at login (XDG, LaunchAgent, Windows); the system entry is the truth.
 - `console` attaches the Windows release build to the console of its parent, for command-line output.
 - `env_lock` the machine-wide lock of the podman test stacks; every ignored env test calls `hold` first.
@@ -96,7 +115,7 @@ base and shared, never another feature.
 - `html_markdown` HTML to Markdown and small text helpers for networks, chat and the clipper (entities, safe link addresses, plain text of a post); use it for converting outside HTML.
 - `remote_text` makes text from other people inert before it is written into a note (links, embeds); use it for every post, chat message and mail you import.
 - `ui_text` helpers to shape a line of text for a label, a post's links and opening a web address; use it so no source uses another for this.
-- `encoding` base64 (standard and URL), percent and form encoding; use it instead of writing one.
+- `encoding` base64 (standard and URL), percent and form encoding, and the character sets of text (UTF-8, UTF-16, Windows-1252, ISO-8859-1, -2 and -15, Windows-1250 and -1251, KOI8-R: hand-written tables, `Charset::decode_single`, `encode_single`, `from_label`, and `detect`, which finds the set a file is in, ADR-0079); use it for any text that is not UTF-8 and for base64 and percent encoding, never a crate or a second table.
 - `digest` SHA-256 (bytes or hex) and FNV-1a (a short stable file name for an address).
 - `random` random bytes and ids from the operating system; use it for ids and nonces.
 - `time` date and time without a date library: civil dates, day numbers, local time, named time zones, a freezable clock; use it for every date calculation and for the month names (`MONTHS`, `MONTHS_SHORT`: English, also what RFC 2822 and IMAP need), never a list of your own.
@@ -105,6 +124,7 @@ base and shared, never another feature.
 
 ## Appearance: theme, fonts, colours
 
+- `i18n` the texts of the window as Fluent messages (`i18n/<tag>.ftl`, English the source, German first-class, drop-in files untrusted) with per-key fallback; use `tr("key")`, `tr_args` and `tr_count` for every text of a translated area, never a literal.
 - `theme` the palette and egui style of the theme, and the spacing raster; use it for every colour and spacing, never a literal.
 - `themes` the themes of the window (Shale's own, built-in, the user's folder) and which one is in use.
 - `fonts` fonts and text sizes per area of the window and the egui fonts that follow from the settings; use it to get the font of an area.
@@ -131,9 +151,10 @@ base and shared, never another feature.
 - `media` inserting files with `[!` (path completion, copy into the media folder) and the media kinds and file types; use it to classify or insert a file.
 - `image_cache` pictures of feeds, chat and web notes fetched by worker threads into a cache folder; use it for avatars and previews, the window never waits.
 - `web_images` images from the web alone on a line of a note, shown from a cache file.
+- `people` the people of the address books beyond one note each: which notes are in an address book (`people::books::in_books`, the one comparison of a path with the book folders) and contact groups (`people::groups`: what a group note is, the group block with its markers, what changed in a save, the update of the notes that hold a block); use it to ask whether a note is in a book or a group, never compare book folders yourself.
 - `properties` the display model of a note's front matter (summary line, typed card, which keys are technical); no UI.
 - `properties_ui` draws the front matter in the reading view from the `properties` model.
-- `lists` smart editing of lists, to-dos and headings (Enter continues, Tab indents) and finding web links in text.
+- `lists` smart editing of lists, to-dos and headings (Enter continues, Tab indents; `take_key_edit` is the key handling of the note editor and the capture window text box) and finding web links in text.
 - `format` the text transforms of the formatting toolbar, pure functions on a string and selection.
 - `format_bar` the formatting toolbar above a note; it returns the command of a click.
 - `heading_levels` the bar that warns when headings skip levels and moves them.
@@ -147,6 +168,7 @@ base and shared, never another feature.
 - `note_blocks` the block table of a note: its blocks (the cuts of `block_cuts`) with their bytes, chars, lines and heights, found by byte, char, line or height, followed by edits; the editor's window is made from it (#399); use it to find a place of the note or the height above it without reading the note.
 - `stitch` lays the note out block by block and stitches the galley, so a typed key lays out one block.
 - `text_buffer` the note's `String` as egui's text box edits it, with the byte of a char found by counting 64 bytes at a time instead of walking the chars; use it for the text box of a long text.
+- `text_menu` the right-click menu (Cut, Copy, Paste, Select all) of a one-line text box: `text_menu::edit` draws the box and adds it; use it for a field that a person pastes a path or a name into.
 - `galley_index` a lookup over a laid-out note (which char starts which line and row) so markers and badges are placed without asking egui for each position.
 - `fold` the blocks of a note that can be folded, the fold state and its commands; no UI.
 - `fold_ui` what the editor draws for folds (marker, badge, summaries).
@@ -161,6 +183,7 @@ base and shared, never another feature.
 - `link_assist` link helpers for any text box: `[[` suggests notes and drawings, `[[p ` people, `[!` the file picker.
 - `link_list` what the `[[` and `![[` list shows besides the file name (kind, folder, written text, order).
 - `link_preview` the floating link preview of Vim-lite normal mode and the web page reader behind it.
+- `link_row` the links of add-ons (`[[links]]`) at the host's places: draws them dimmed or not with "and N more" and hands back the click; use it for any place of EXT-239, do not draw an add-on link yourself.
 - `tag_assist` tag completion while typing and the list assist it shares with link completion.
 - `cite_assist` completion of citation keys and labels while typing; the source of the list entries.
 - `insert_assist` the callout-type list after `[!` and the `!` menu of insert actions.

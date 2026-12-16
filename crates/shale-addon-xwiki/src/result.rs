@@ -1,0 +1,107 @@
+//! What a push says when it ends (EXT-137): the counts, the summary and the lines of the result the host shows, and the outcome whose exit code the
+//! command gives (0 done, 3 partly, 1 failed, 4 no login, a refused login or an ended session). The texts are the add-on's own (`remote_text`): the host
+//! cuts and cleans them before it shows them.
+
+use crate::client::{Error, Kind};
+use crate::config::Config;
+use crate::plan::Layout;
+use crate::push::Outcome;
+use shale_source_protocol::{LineLevel, SinkCount, SinkLine, SinkOutcome, SinkResult, MAX_OUTSIDE};
+
+fn count(label: &str, n: usize) -> SinkCount {
+    SinkCount { label: label.to_string(), n: n as u64 }
+}
+
+fn line(level: LineLevel, entry: Option<&str>, text: String) -> SinkLine {
+    SinkLine { level, entry: entry.map(str::to_string).filter(|e| !e.is_empty()), text, url: None }
+}
+
+/// The lines of a run over several homes (XWIKI-161): for each home a heading with its folder and its target and the counts of its notes, then one line
+/// for each of its pages that was (or, in a dry run, would be) created or changed. A run over one home has none of this.
+fn by_home(lay: &Layout, out: &Outcome, dry_run: bool) -> Vec<SinkLine> {
+    let would = if dry_run { "would be " } else { "" };
+    let mut lines = Vec::new();
+    for group in &lay.groups {
+        let pages: Vec<(&String, String)> = group.notes.iter().filter_map(|k| lay.refs.get(k).map(|p| (k, p.reference()))).collect();
+        let of_home = |reference: &String| pages.iter().find(|(_, r)| r == reference).map(|(k, _)| (*k).clone());
+        let (created, changed): (Vec<&String>, Vec<&String>) = (out.created.iter().filter(|r| of_home(r).is_some()).collect(), out.changed.iter().filter(|r| of_home(r).is_some()).collect());
+        let mine = |note: &String| group.notes.contains(note);
+        let (refused, failed) = (out.refused.iter().filter(|p| mine(&p.note)).count(), out.failed.iter().filter(|p| mine(&p.note)).count());
+        lines.push(line(LineLevel::Info, None, format!("Home {} into {}: {} {would}created, {} {would}changed, {refused} refused, {failed} failed", group.home.folder(), group.home.space(), created.len(), changed.len())));
+        for (what, list) in [("created", &created), ("changed", &changed)] {
+            for reference in list {
+                lines.push(line(LineLevel::Info, of_home(reference).as_deref(), format!("{would}{what}: {reference}")));
+            }
+        }
+    }
+    lines
+}
+
+/// The result of a run: `error` is why it stopped, if it did; `lay` says which notes are in which home; `outside` are the notes of the plan, and the ones the host
+/// lists (EXT-156), that are not below a home folder and so not pushed (XWIKI-053), `outside_truncated` that the host's list is cut (XWIKI-159). With several homes the lines are grouped by home (XWIKI-161); a dry run of the settings of the time
+/// before the list of homes says so (XWIKI-160).
+pub fn of(cfg: &Config, lay: &Layout, out: &Outcome, error: Option<&Error>, dry_run: bool, outside: &[String], outside_truncated: bool) -> SinkResult {
+    let would = if dry_run { "would be " } else { "" };
+    let mut lines: Vec<SinkLine> = Vec::new();
+    if dry_run && cfg.old_settings {
+        lines.push(line(LineLevel::Info, None, "One home from the old settings: add it as a row on Settings → Publishing".to_string()));
+    }
+    if lay.groups.len() > 1 {
+        lines.extend(by_home(lay, out, dry_run));
+    }
+    for p in &out.refused {
+        lines.push(line(LineLevel::Error, Some(&p.note), format!("refused {}: {}", p.reference, p.why)));
+    }
+    for p in &out.failed {
+        lines.push(line(LineLevel::Error, Some(&p.note), format!("failed {}: {}", p.reference, p.why)));
+    }
+    for w in &out.warnings {
+        lines.push(line(LineLevel::Warn, None, w.clone()));
+    }
+    for (page, name) in &out.deleted {
+        lines.push(line(LineLevel::Info, None, format!("{} the attachment {name} of {page}, no note uses it", if dry_run { "would delete" } else { "deleted" })));
+    }
+    for (page, name, why) in &out.not_deleted {
+        lines.push(line(LineLevel::Warn, None, format!("not deleted: the attachment {name} of {page}: {why}")));
+    }
+    for (page, note) in &out.orphans {
+        let was = if note.is_empty() { String::new() } else { format!(" (was {note})") };
+        // XWIKI-159: a note that still exists outside the home folder is not gone: it moved out
+        let why = if out.moved_out.contains(page) { "its note moved out of the home folder and is not pushed any more" } else { "its note is gone" };
+        lines.push(line(LineLevel::Info, Some(note), format!("stays in the XWiki, {why}: {page}{was}")));
+    }
+    if !outside.is_empty() {
+        lines.push(line(LineLevel::Warn, None, format!("{} chosen note(s) outside the XWiki home folder, not pushed: {}", outside.len(), outside.join(", "))));
+    }
+    if outside_truncated {
+        lines.push(line(LineLevel::Warn, None, format!("the list of notes outside the XWiki home folder is cut at {MAX_OUTSIDE}, more lie outside")));
+    }
+    let counts = vec![
+        count("created", out.created.len()),
+        count("changed", out.changed.len()),
+        count("unchanged", out.unchanged),
+        count("refused", out.refused.len()),
+        count("failed", out.failed.len()),
+        count("attachments sent", out.attachments),
+        count("attachments deleted", out.deleted.len()),
+        count("stay in the XWiki", out.orphans.len()),
+    ];
+    let line_of_counts = format!(
+        "XWiki {} at {}, space {}: {} {would}created, {} {would}changed, {} unchanged, {} attachment(s) {would}sent.",
+        out.server_version,
+        cfg.server,
+        cfg.spaces(),
+        out.created.len(),
+        out.changed.len(),
+        out.unchanged,
+        out.attachments
+    );
+    let (outcome, summary) = match error {
+        Some(e) if matches!(e.kind, Kind::Login | Kind::Session) => (SinkOutcome::Auth, e.message.clone()),
+        Some(e) => (SinkOutcome::Failed, e.message.clone()),
+        None if out.cancelled => (SinkOutcome::Partly, format!("{line_of_counts} Cancelled before the end.")),
+        None if !out.refused.is_empty() || !out.failed.is_empty() => (SinkOutcome::Partly, line_of_counts),
+        None => (SinkOutcome::Done, line_of_counts),
+    };
+    SinkResult { outcome, counts, summary, lines }
+}

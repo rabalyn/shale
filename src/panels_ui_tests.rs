@@ -138,6 +138,12 @@ impl P {
             .2
     }
 
+    /// The button whose label starts with `label` (a menu button has its arrow in its label).
+    pub(super) fn find_starting(&mut self, show: Show, label: &str) -> Rect {
+        let seen = self.look(show);
+        seen.iter().find(|(r, l, _)| l.starts_with(label) && *r == Role::Button).unwrap_or_else(|| panic!("no button {label:?} on screen: {:?}", seen.iter().map(|x| &x.1).collect::<Vec<_>>())).2
+    }
+
     pub(super) fn click_rect(&mut self, show: Show, r: Rect, b: PointerButton) {
         let p = r.center();
         let ev = |pressed| Event::PointerButton { pos: p, button: b, pressed, modifiers: Modifiers::NONE };
@@ -531,7 +537,7 @@ fn panel_settings_dialog_changes_settings_and_closes() {
         assert!(shown.iter().any(|(_, l, _)| l == want), "{want:?} missing");
     }
     // check boxes change the setting
-    let (ctrl, dark) = (p.app.cfg.ctrl_to_follow, p.app.cfg.dark_canvas);
+    let (ctrl, dark) = (p.app.cfg.ctrl_to_follow, p.app.cfg.interface.dark_canvas);
     p.click(Show::Modals, "Editor");
     p.click(Show::Modals, "Follow links only with Ctrl+click (plain click places the cursor)");
     assert_eq!(p.app.cfg.ctrl_to_follow, !ctrl);
@@ -539,7 +545,7 @@ fn panel_settings_dialog_changes_settings_and_closes() {
     assert!(!p.app.cfg.update_links_on_rename);
     p.click(Show::Modals, "Appearance");
     p.click(Show::Modals, "Dark drawing canvas");
-    assert_eq!(p.app.cfg.dark_canvas, !dark);
+    assert_eq!(p.app.cfg.interface.dark_canvas, !dark);
     // opening a vault that is not there is refused with a message, the dialog stays
     p.click(Show::Modals, "Vault");
     if let Some(Modal::Settings { vault_path, .. }) = &mut p.app.modal {
@@ -892,7 +898,9 @@ fn set_002_settings_open_on_a_short_page() {
     for hidden in ["Show line numbers in the editor", "Readable line length", "Git sync", "Troubleshooting", "Data usage…"] {
         assert!(!shown.iter().any(|(_, l, _)| l == hidden), "{hidden:?} is not on the first page");
     }
-    let rect = |l: &str| shown.iter().find(|(_, t, _)| t.starts_with(l)).map(|x| x.2).unwrap_or_else(|| panic!("no {l:?}"));
+    // a text that wraps is in the list twice, as the whole text and as its first row, in no fixed order: its rect is the union of both,
+    // so the height is that of the page and not of whichever came first (#1316: a change of the header changed the order, not the page)
+    let rect = |l: &str| shown.iter().filter(|(_, t, _)| t.starts_with(l)).map(|x| x.2).reduce(|a, b| a.union(b)).unwrap_or_else(|| panic!("no {l:?}"));
     let height = rect("Type [[p followed").bottom() - rect("Vault folder").top();
     // 200 points before the raster of NAV-042 (more room between the lines and the items)
     // (plus one line for each of the two boxes of the start screen and the file dialog, #686, #690)
@@ -900,10 +908,11 @@ fn set_002_settings_open_on_a_short_page() {
     // (and one for the Add address book button, #834)
     // (and one for the Addons folder field, #890: its example is on the hover and under the field only while it is edited; the Move now row only after a run;
     // the page was 474.4 points with the section's heading, hint and example, about 114 more than before; limit 360 plus one line, measured at the batch run: 390.4)
-    assert!(height < 395.0, "the first page is {height} points high");
+    // (measured to the bottom of the last text, which wraps into a second line at this width: 408.4, the 390.4 above plus that line)
+    assert!(height < 413.0, "the first page is {height} points high");
     p.app.open_settings(SettingsTab::Editor);
     let shown = p.look(Show::Modals);
-    let rect = |l: &str| shown.iter().find(|(_, t, _)| t.starts_with(l)).map(|x| x.2).unwrap_or_else(|| panic!("no {l:?}"));
+    let rect = |l: &str| shown.iter().filter(|(_, t, _)| t.starts_with(l)).map(|x| x.2).reduce(|a, b| a.union(b)).unwrap_or_else(|| panic!("no {l:?}"));
     assert!(rect("The colours of the toolbar").bottom() - rect("Cursor while typing").top() > 300.0, "the editor page is the long one");
 }
 
@@ -932,9 +941,9 @@ fn set_004_the_simple_mail_calendar_and_feed_settings_are_on_their_tabs() {
     p.click(Show::Modals, "Mail accounts…");
     assert!(p.app.modal.as_ref().is_some_and(Modal::is_mail_accounts));
     p.app.open_settings(SettingsTab::Calendar);
-    assert!(p.app.cfg.week_starts_monday);
+    assert!(p.app.cfg.calendar.week_starts_monday);
     p.click(Show::Modals, "Calendar weeks start on Monday (otherwise Sunday)");
-    assert!(!p.app.cfg.week_starts_monday);
+    assert!(!p.app.cfg.calendar.week_starts_monday);
     p.app.open_settings(SettingsTab::Social);
     p.click(Show::Modals, "Feed accounts…");
     assert!(p.app.modal.as_ref().is_some_and(Modal::is_social));
@@ -1095,7 +1104,7 @@ fn panel_task_list_says_so_when_there_are_none() {
     assert!(p.shows(Show::Tasks, "0 open · 0 done"));
 }
 
-// spec: VAULT-024, BOOK-010, TEX-071
+// spec: VAULT-024, BOOK-010, TEX-071, TPL-010
 #[test]
 fn panel_file_tree_opens_folds_and_offers_menus() {
     let mut p = P::new("tree", &[("Box/Inner.md", "inner\n")]);
@@ -1152,7 +1161,7 @@ fn panel_file_tree_opens_folds_and_offers_menus() {
         assert!(ok, "{item}: {} actions", a.len());
     }
     // the menu of a folder
-    for (item, want) in [("New note here", 0), ("New drawing here", 1), ("New folder here", 2), ("Rename…", 3), ("Move to trash", 4), ("Export to PDF…", 5), ("New document from a template here…", 6)] {
+    for (item, want) in [("New note here", 0), ("New drawing here", 1), ("New folder here", 2), ("Rename…", 3), ("Move to trash", 4), ("Export to PDF…", 5)] {
         let r = p.row("Box");
         p.click_rect(Show::Files, r, PointerButton::Secondary);
         p.actions();
@@ -1164,16 +1173,25 @@ fn panel_file_tree_opens_folds_and_offers_menus() {
             2 => matches!(a.as_slice(), [Action::NewFolder(f)] if f == Path::new("Box")),
             3 => matches!(a.as_slice(), [Action::Rename(f)] if f == Path::new("Box")),
             4 => matches!(a.as_slice(), [Action::Trash(f)] if f == Path::new("Box")),
-            5 => matches!(a.as_slice(), [Action::ExportFolder(f)] if f == Path::new("Box")),
-            _ => matches!(a.as_slice(), [Action::NewTexDocument { folder }] if folder == Path::new("Box")),
+            _ => matches!(a.as_slice(), [Action::ExportFolder(f)] if f == Path::new("Box")),
         };
         assert!(ok, "{item}: {} actions", a.len());
     }
-    // the menu of the empty space below the list: a new document from a template at the top of the vault (TEX-071)
+    // the LaTeX starters of TEX-071 are the LaTeX group of "New note from template" (TPL-010): in the folder's menu, for that folder
+    let r = p.row("Box");
+    p.click_rect(Show::Files, r, PointerButton::Secondary);
+    p.actions();
+    let r = p.find_starting(Show::Files, "New note from template");
+    p.click_rect(Show::Files, r, PointerButton::Primary);
+    p.click(Show::Files, "New LaTeX document…");
+    assert!(matches!(p.actions().as_slice(), [Action::NewTexDocument { folder }] if folder == Path::new("Box")));
+    // the menu of the empty space below the list: the same at the top of the vault
     let r = p.find(Show::Files, None, crate::panels::EMPTY_LIST_SPACE);
     p.click_rect(Show::Files, r, PointerButton::Secondary);
     p.actions();
-    p.click(Show::Files, "New document from a template…");
+    let r = p.find_starting(Show::Files, "New note from template");
+    p.click_rect(Show::Files, r, PointerButton::Primary);
+    p.click(Show::Files, "New LaTeX document…");
     assert!(matches!(p.actions().as_slice(), [Action::NewTexDocument { folder }] if folder.as_os_str().is_empty()));
 }
 
@@ -1630,6 +1648,7 @@ fn vault_050_a_file_manager_that_cannot_be_started_ends_in_a_toast_without_block
 }
 
 // spec: DMS-003, DMS-025, DMS-026, DMS-028, DMS-030
+#[cfg(unix)]
 #[test]
 fn dms_025_the_paperless_tab_saves_the_server_in_the_vault_and_the_token_in_the_keyring_tests_the_connection_and_removes_it() {
     use crate::dms::fake_server::{FakePaperless, Response};
@@ -1695,6 +1714,7 @@ fn dms_025_the_paperless_tab_saves_the_server_in_the_vault_and_the_token_in_the_
 }
 
 // spec: DMS-037, DMS-039, DMS-040, DMS-041, DMS-042, DMS-043, DMS-044, DMS-045, DMS-046, DMS-047, DMS-024
+#[cfg(unix)]
 #[test]
 fn dms_040_a_picked_document_is_a_link_that_becomes_the_saved_file_once_the_person_allowed_it() {
     use crate::dms::fake_server::{FakePaperless, Response};
@@ -1769,6 +1789,7 @@ fn dms_040_a_picked_document_is_a_link_that_becomes_the_saved_file_once_the_pers
 }
 
 // spec: DMS-040
+#[cfg(unix)]
 #[test]
 fn dms_040_a_download_that_fails_leaves_the_link_and_says_why() {
     use crate::dms::fake_server::{FakePaperless, Response};
@@ -1802,6 +1823,7 @@ fn dms_040_a_download_that_fails_leaves_the_link_and_says_why() {
 }
 
 // spec: DMS-058, DMS-040, DMS-043, DMS-061
+#[cfg(unix)]
 #[test]
 fn dms_058_the_menu_items_open_copy_and_download_with_the_link_in_the_note_as_the_placeholder() {
     use crate::dms::fake_server::{FakePaperless, Response};
@@ -1864,6 +1886,7 @@ fn dms_058_the_menu_items_open_copy_and_download_with_the_link_in_the_note_as_th
 }
 
 // spec: DMS-059, DMS-061
+#[cfg(unix)]
 #[test]
 fn dms_059_a_hover_reads_the_document_once_on_a_task_with_the_token_and_shows_no_error_banner() {
     use crate::dms::fake_server::{FakePaperless, Response};
@@ -1907,6 +1930,7 @@ fn dms_059_a_hover_reads_the_document_once_on_a_task_with_the_token_and_shows_no
     assert!(links::recognise_in(&ctx, &format!("{}.evil.test/documents/7/details", fake.address())).is_none());
 }
 
+#[cfg(unix)]
 /// A pretend Paperless for the uploads: `duplicate` makes the checksum lookup find a document; every upload becomes document 77.
 fn upload_fake(duplicate: std::sync::Arc<std::sync::atomic::AtomicBool>) -> crate::dms::fake_server::FakePaperless {
     use crate::dms::fake_server::{FakePaperless, Request, Response};
@@ -1924,6 +1948,7 @@ fn upload_fake(duplicate: std::sync::Arc<std::sync::atomic::AtomicBool>) -> crat
     })
 }
 
+#[cfg(unix)]
 /// Frames of the app until the uploads that run have ended or a question has come up, bounded.
 fn finish_uploads(p: &mut P) {
     let ctx = p.ctx.clone();
@@ -1940,14 +1965,17 @@ fn finish_uploads(p: &mut P) {
     panic!("the upload did not end");
 }
 
+#[cfg(unix)]
 fn said(p: &P, what: &str) -> bool {
     p.app.toasts.iter().any(|(m, _)| m.contains(what))
 }
 
+#[cfg(unix)]
 fn posts(fake: &crate::dms::fake_server::FakePaperless) -> Vec<String> {
     fake.requests().into_iter().filter(|r| r.method == "POST").map(|r| String::from_utf8_lossy(&r.body).into_owned()).collect()
 }
 
+#[cfg(unix)]
 fn details_form(p: &mut P) -> &mut crate::dms::upload_ui::Form {
     let Some(Modal::PaperlessUpload(d)) = &mut p.app.modal else { panic!("the upload dialog is open") };
     let crate::dms::upload_ui::Stage::Details(f) = &mut d.stage else { panic!("the details stage") };
@@ -1955,6 +1983,7 @@ fn details_form(p: &mut P) -> &mut crate::dms::upload_ui::Form {
 }
 
 // spec: DMS-030, DMS-048, DMS-052, DMS-053, DMS-054, DMS-055, DMS-056, DMS-005, DMS-024
+#[cfg(unix)]
 #[test]
 fn dms_048_the_link_under_the_cursor_is_uploaded_after_the_consent_and_the_paperless_link_comes_next_to_it() {
     use crate::dms::settings::PaperlessVault;
@@ -2011,6 +2040,7 @@ fn dms_048_the_link_under_the_cursor_is_uploaded_after_the_consent_and_the_paper
 }
 
 // spec: DMS-050, DMS-053
+#[cfg(unix)]
 #[test]
 fn dms_050_a_file_the_server_has_already_is_shown_with_its_document_and_goes_up_only_when_the_person_says_so() {
     use crate::dms::settings::PaperlessVault;
@@ -2044,6 +2074,7 @@ fn dms_050_a_file_the_server_has_already_is_shown_with_its_document_and_goes_up_
 }
 
 // spec: DMS-049, DMS-053
+#[cfg(unix)]
 #[test]
 fn dms_049_the_details_dialog_fills_its_lists_from_the_server_and_sends_what_was_chosen() {
     use crate::dms::settings::PaperlessVault;
@@ -2126,4 +2157,56 @@ fn dms_030_the_menu_of_a_file_offers_the_upload_only_with_a_server_and_for_a_typ
     p.click(Show::Files, "Upload to Paperless with details…");
     let a = p.actions();
     assert!(matches!(a.as_slice(), [Action::PaperlessUpload { rel, details: true, local: None }] if rel == std::path::Path::new("Scan.pdf")), "{} actions", a.len());
+}
+
+/// Puts this thread's language back to English when a test ends, also when an assertion fails.
+struct EnglishAgain;
+impl Drop for EnglishAgain {
+    fn drop(&mut self) {
+        crate::i18n::select("en");
+    }
+}
+
+// spec: LANG-009, LANG-010
+#[test]
+fn lang_009_the_language_combo_lists_system_en_de_and_a_drop_in_and_picking_applies_at_once() {
+    let _back = EnglishAgain;
+    let mut p = P::new("i18n-combo", &[]);
+    let dir = p.dir.join("i18n-of-the-user");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("fr.ftl"), "language-name = Fran\u{e7}ais\npalette-hint = Saisir\n").unwrap();
+    crate::i18n::load_drop_ins(&dir);
+    p.app.open_settings(SettingsTab::Appearance);
+    assert_eq!(p.app.cfg.interface.language, "system", "the default");
+    assert!(p.shows(Show::Modals, "Language"));
+    p.click(Show::Modals, "System");
+    for name in ["English", "Deutsch", "Fran\u{e7}ais"] {
+        assert!(p.shows(Show::Modals, name), "{name} can be chosen");
+    }
+    p.click(Show::Modals, "Deutsch");
+    assert_eq!(p.app.cfg.interface.language, "de", "a choice is the setting");
+    assert!(p.shows(Show::Modals, "Sprache"), "the label of the setting is German in the next frame, with no restart");
+    assert_eq!(crate::i18n::tr("palette-hint"), "Befehl eingeben\u{2026}");
+    p.click(Show::Modals, "Deutsch");
+    p.click(Show::Modals, "Fran\u{e7}ais");
+    assert_eq!(p.app.cfg.interface.language, "fr");
+    assert_eq!(crate::i18n::tr("palette-hint"), "Saisir");
+    assert!(p.shows(Show::Modals, "Language"), "a text the file lacks shows in English");
+}
+
+// spec: LANG-007
+#[test]
+fn lang_007_a_broken_drop_in_is_listed_with_its_reason_and_not_offered_in_the_combo() {
+    let _back = EnglishAgain;
+    let mut p = P::new("i18n-broken", &[]);
+    let dir = p.dir.join("i18n-broken-files");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("aa.ftl"), "palette-hint = no name\n").unwrap();
+    std::fs::write(dir.join("bb.ftl"), "language-name = Gut\n").unwrap();
+    crate::i18n::load_drop_ins(&dir);
+    p.app.open_settings(SettingsTab::Appearance);
+    assert!(p.shows(Show::Modals, "aa.ftl: it has no language-name message"), "the file and the reason");
+    p.click(Show::Modals, "System");
+    assert!(p.shows(Show::Modals, "Gut"), "the good file is offered");
+    assert!(!p.shows(Show::Modals, "no name") && crate::i18n::languages().iter().all(|(tag, _)| tag != "aa"), "the broken one is not");
 }

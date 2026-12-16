@@ -1,3 +1,5 @@
+#![cfg(test)]
+
 use super::read::{read, MAX_BYTES, MAX_DEPTH, MAX_FILTER_DEPTH, MAX_NODES, MAX_VIEWS};
 use super::*;
 

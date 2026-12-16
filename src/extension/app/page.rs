@@ -132,7 +132,7 @@ impl Page {
         let rows = installed
             .iter()
             .map(|s| {
-                let name = name_of(&s.id);
+                let name = crate::addon_settings::addon_name(app.manifest(&s.id).and_then(|m| m.name).as_deref(), &s.id);
                 let on = enabled.iter().any(|e| e == &s.id);
                 let status = app.status(&s.id);
                 let (view_keys, panel) = app.drawn(&s.id);

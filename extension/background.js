@@ -120,10 +120,10 @@ const failed = (message) => ({ ok: false, message });
 function hostError(error) {
   const text = String((error && error.message) || error);
   if (/forbidden/i.test(text)) {
-    return "Shale's browser integration does not list this extension. In Shale, open Settings → Import and update it.";
+    return "Shale's browser integration does not list this extension. In Shale, open Settings → Web clipper and update it.";
   }
   if (/not found|no such native application/i.test(text)) {
-    return "Shale's browser integration is not installed. In Shale, open Settings → Import and tick this browser.";
+    return "Shale's browser integration is not installed. In Shale, open Settings → Web clipper and tick this browser.";
   }
   return "Shale's browser integration did not answer: " + text;
 }

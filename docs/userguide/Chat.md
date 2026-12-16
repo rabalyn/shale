@@ -16,6 +16,14 @@ are off unless you turn them on. Messages can be saved into the vault as notes
 sign-in, the verification and the first archived room (for any server, not only Northfield's).
 Related: [[Feeds]] (Mastodon and Bluesky), [[Mail]].
 
+# The Matrix add-on
+
+Matrix is an add-on ([[Add-ons]]): a helper program that Shale starts when you sign in or open a chat account, not a part of Shale itself. It is not installed by default. Install it in **Settings → Add-ons** and switch it on, and everything below works.
+
+- **If it is not installed or is switched off**, **Settings → Matrix** says so: "Matrix chat needs the add-on Matrix, which is not installed." (or "… which is switched off."), with a button, **Click here to install Matrix** (or **Click here to enable Matrix**), that opens the add-on's page. Your accounts stay on the list, shown as not connected, and nothing of them is lost; they connect again when the add-on is on. The `shale matrix-versions`, `matrix-signin`, `matrix-signout`, `matrix-whoami` and `matrix-accounts` commands also need it: without it they say so and exit with a failure.
+- **Accounts from an earlier Shale move over by themselves.** The first time the chat starts after the update, your accounts, their local stores (with the device keys and the verification) and their saved sessions are moved into the add-on's own place. Nothing is copied, nothing needs signing in again, and if a step fails the old data stay where they were and Shale tries again at the next start.
+- **It reaches only your servers.** The add-on talks to the server of each account, the account service that server names for the sign-in, and its media server, and to nothing else. When a server sends it on to another address, Shale asks first, as for every connection ([[Connection security and keys]]): **Allow redirects to the new server for this connector**, **This is the new address of my server** (the account then uses the new server) or **Refuse**. After you answer, or after a sign-in, the add-on starts again at the next quiet moment so that it can reach the new server.
+
 # Accounts
 
 **Settings → Matrix** lists the accounts and signs in to new ones.
@@ -34,7 +42,7 @@ Related: [[Feeds]] (Mastodon and Bluesky), [[Mail]].
   removed, and the message points to **Forget locally**, which removes the account here only (the
   device stays on the server, where you can end it in the account service). An account whose session
   the server ended shows why and **Sign in again**.
-- **Add demo account** (under Advanced, or on its own in a build without Matrix support) adds a
+- **Add demo account** (under Advanced, or on its own, next to the note above, while the Matrix add-on is not installed or is switched off) adds a
   made-up account with made-up rooms that talks to no server. **Remove** takes it off.
 
 The first account puts the Chat icon in the ribbon; like Mail and Feeds it can be placed in the
@@ -120,6 +128,7 @@ told so; set them up in another Matrix client. A QR code is not offered, the pic
   ("cafe" finds "Café"), and a space stays in the list when one of its rooms matches. **Esc** clears the field,
   and **/** jumps to it while you are not typing somewhere else. The Chat pane in the sidebar has the same
   field; a click there opens the room in the chat view.
+- **When the connection fails, it says why.** The line of the account reads "Sync problem: the room list could not be synced: …" followed by the reason the server or the library gave (for example the answer of the server), shortened to one line, with access tokens, passwords and the query part of addresses taken out. The add-on's own notes on it are in its log file (see [[Add-ons]], "What an add-on says when it fails").
 - The header shows the room, its topic, whether the connection is up to date, and what the device
   still needs to read old encrypted messages. The room list shows the beginning of each room's last
   message ("Encrypted message" while it cannot be read) and, after the name, when the room was last active:
@@ -154,7 +163,7 @@ You can write in any room of a signed-in account, and in the demo account's room
 demo account**) to try it without a server. Everything here is built so that a message does not go out by accident, and so
 that you know who can read it.
 
-- The **input box** is under the room's timeline. It grows to six lines and then scrolls. What you type stays in
+- The **input box** is under the room's timeline. A long line breaks into rows at the width of the box, and the box grows with its rows to six, then it scrolls. What you type stays in
   the box of its room while Shale runs (switching rooms keeps each draft) and is **never written to disk**. A message that
   is empty or only white space is never sent.
 - You write **Markdown**: `**bold**`, `*italic*`, `` `code` ``, fenced code blocks, quotes (`>`), lists, links, `~~struck~~`
@@ -416,9 +425,16 @@ must not stay in your vault, so Shale removes it from **everything it keeps**, w
 for a message of **yours** that you delete from Shale (see [[Chat#Writing messages]]): the purge starts when the server's deletion comes
 back with the sync, not at your click.
 
+- **What you wrote under it stays, and Shale asks.** If you wrote under the message, or changed it, in its note, your text is kept
+  between `<!-- shale: mine -->` and `<!-- /shale: mine -->` below the *Message deleted* line, because Shale cannot tell your words from
+  the sender's. A window asks (when you are not typing, and from **Settings → Matrix → Deleted messages → Show**): "This message was
+  deleted. Your text below it may contain parts of it. Delete your text too?" with **Keep** or **Delete** for each message and **Later**; closing
+  the window is Later, never Delete. Keep is remembered and is not asked again by itself. The window says what Delete does: your text below the message is deleted, also from the earlier versions of the note in its history. Delete takes exactly the text that was shown out of the note, its undo
+  steps, its copies (`(conflict …)`) and the copies in `.trash/`; **the earlier versions of the note in the file history and the git history are cleaned of every block below that message by the next purge of the history**, the newest version and a copy on the server too (with your yes, as for the message itself): only text you wrote after your answer stays (also when you edited it since), on every device and in every copy, and so does any block whose text is not one of the deleted ones or of the older drafts of them. Versions with a damaged or newer check line are left as they are and the report of the purge says how many; it also says while a question is open that the message waits for your answer.
+  Notes that were saved before this version have no record of what Shale wrote, so the first deletion in them asks too.
 - Its note says *Message deleted* (the open note changes in its tab). A reply that quotes it, in any note of the vault, keeps its link
   to it, but not the preview of its text; a copy of the message saved by hand loses it too.
-- The picture or file that Shale saved for that message (in the chat folder's `data/` folder, or in `z_media/` for one saved by an older Shale) is deleted, and only that one (never a file the text of a message names, and not when any note of yours, a board or a link in another message names it).
+- The picture or file that Shale saved for that message (in the chat folder's `data/` folder, or in `z_media/` for one saved by an older Shale) is deleted, and only that one (never a file the text of a message names, and not when anything else in your vault uses it: a note that links it by its path, by its short name or by a relative link, a canvas, a drawing, a base or a text file; when in doubt the file stays).
 - The undo steps of that note are dropped, so no **Undo** brings the text back. The copies of the note and of the
   file in `.trash/` lose it too. If the clipboard holds the text, it is emptied.
 - **The file history and git history on your computer.** The older versions of the note are rewritten without the
@@ -445,7 +461,7 @@ sync (a file `.shale/rewrites.json` in the vault tells them, and Shale believes 
 synced yet is kept and put on top, and nothing is merged back from the old history. Until then, and on a device
 that is off, the old history is still there.
 
-**What no purge can reach** (Settings and this guide say it so you do not rely on it): annotated tags and stashes of the repository (they are not rewritten), the git server's own copies until it collects them, clones and forks of others, devices that are offline or run no Shale, Syncthing or Nextcloud file versions, backups of the computer and of the server, sites and exports already published, other chat clients, and the Matrix server itself. Shale
+**What no purge can reach** (Settings and this guide say it so you do not rely on it): annotated tags and stashes of the repository (they are not rewritten, and Shale does not touch them either: when a stash still holds deleted text, the message of the purge or of the next sync says so and how to drop it), the git server's own copies until it collects them, clones and forks of others, devices that are offline or run no Shale, Syncthing or Nextcloud file versions, backups of the computer and of the server, sites and exports already published, other chat clients, and the Matrix server itself. Shale
 removes what it keeps, and leaves a deleted message in the Matrix server's hands (a redaction is the server's job).
 
 Related: [[Settings reference]] lists what Settings → Matrix keeps.

@@ -14,7 +14,7 @@ section of Settings → Keybindings that holds them.
 - `[[Note]]` links are **blue** when the note exists and **red** when it doesn't. Click a blue
   link to open the note, or a red one to create it.
 - Pictures (`![[photo.png]]`), drawings (`![[Sketch.excalidraw]]`) and PDFs are shown inside the
-  editor. Pictures and videos have draggable edges and corners (the width goes into the link,
+  editor. A PDF is drawn in the background within limits (PDF-045, PDF-048): `#page=N` draws that page alone, at most two documents render at a time, a document keeps at most 256 MB of pages and gets 60 s, and what is left out is said in a line. Pictures and videos have draggable edges and corners (the width goes into the link,
   `![[photo.png|300]]`), a round **100%** button for the natural size and a round fullscreen button.
   Every shown embed has its link as a one-line caption below it (the words of an alias,
   `![[photo.png|Sea at dusk]]`, else the file's link); a click on the caption opens the file.
@@ -24,7 +24,7 @@ section of Settings → Keybindings that holds them.
 
 ![The lines of a file embedded in a note](userguide/z_media/screenshots/text-embed.webp)
 
-- **Text and source files** (#1002, VAULT-061, VAULT-062, EDIT-202 to EDIT-205, LINK-025, LINK-026, PDF-046, SEC-069): a `.txt`, `.log`, `.csv`, `.json`, `.yaml`, `.toml` or source code file (`.rs`, `.py`, `.js`, … ) is a text file of its own kind, no note and no link target of the graph. It opens in a **read-only tab** with line numbers, coloured by its language through the same grammars as the code blocks (plain for `.txt`, logs and tables); a file counts as text when it is valid UTF-8 or BOM'd UTF-16 with no NUL in its first 8 KiB, and a file over 2 MiB shows its start with a note. The text is inert (control characters and direction marks are replaced, markup is never read). `![[tool.rs]]` embeds it as a numbered code block (in a frame with its name as a link in the reading view, in place of the link in the editor), `![[tool.rs#L10-L40]]`, `#L10-40` and `#L10` choose lines, `[[tool.rs#L120]]` opens the tab at that line, and the PDF, LaTeX, Word and site exports write an embed as a fenced code block of the file's language. Dropped or imported code files are copied unchanged. Editing them is an open question (OPEN-025).
+- **Text and source files** (#1002, VAULT-061, VAULT-062, EDIT-202 to EDIT-205, EDIT-315, LINK-025, LINK-026, PDF-046, SEC-069): a `.txt`, `.log`, `.csv`, `.json`, `.yaml`, `.toml` or source code file (`.rs`, `.py`, `.js`, … ) is a text file of its own kind, no note and no link target of the graph. It opens in a **tab you can edit** (#1320, EDIT-315: saved as typed, with no front matter and no stamps, CRLF and the byte order mark kept, Ctrl+S and autosave, a `.bib` is read again after a save; encoding detected as Notepad++ does (UTF-8, UTF-16, Windows-1252, ISO-8859-1/-2/-15, Windows-1250/-1251, KOI8-R) and chosen per file from the status line, LF/CRLF/CR and mixed line ends kept line by line with a question to convert; a file over 2 MiB or with control characters stays read-only and the status line says why) with line numbers, coloured by its language through the same grammars as the code blocks (plain for `.txt`, logs and tables); a file counts as text when it has no NUL in its first 8 KiB (valid UTF-8, UTF-16, or any other bytes read in the single-byte set that fits), and a file over 2 MiB shows its start with a note. The text is inert (control characters and direction marks are replaced, markup is never read). `![[tool.rs]]` embeds it as a numbered code block (in a frame with its name as a link in the reading view, in place of the link in the editor), `![[tool.rs#L10-L40]]`, `#L10-40` and `#L10` choose lines, `[[tool.rs#L120]]` opens the tab at that line, and the PDF, LaTeX, Word and site exports write an embed as a fenced code block of the file's language. Dropped or imported code files are copied unchanged.
 - **Comments** (#735, EDIT-154 to EDIT-157): `%%inline%%` and `%%` blocks over several lines (as in Obsidian) are not shown in the
   reading view, dimmed in the editor, and in no export: the built-in PDF, LaTeX, Word, the Hugo site and a book all read the note
   through one pass first (`prepare_for_export`: PDF-043, TEX-067, DOCX-020, SITE-085, BOOK-023). Code and a `%%` that is not closed stay
@@ -48,6 +48,7 @@ section of Settings → Keybindings that holds them.
   colours of its type (one light print palette, the same in every theme), with its title in bold and its body laid out as text; a
   folded callout is printed open. The PDF and the site draw the icon; the site uses the classes of Obsidian Publish and `<details>`
   for a callout with a fold mark.
+- **The LaTeX export is an add-on** (#1239, ADR-0078, EXT-267 to EXT-280): the compile and the template sets are made by the LaTeX add-on in a sandbox (no network, no vault access); without it the LaTeX places show a note with a button to its page, and the command line exits 1 with a hint.
 - **Callouts in the LaTeX export** (#730, TEX-068): a box of the style of its type in every set (`tcolorbox`, the print palette, the icon as a
   TikZ path in the title), a nested callout a box in the box, a folded callout printed open.
 ![Callouts in the reading view, one folded](userguide/z_media/screenshots/callouts-reading.webp)
@@ -107,8 +108,8 @@ section of Settings → Keybindings that holds them.
   folded away: a folded block shows its first line and a muted `… n lines` badge; the rest is hidden (no line
   numbers for it), with the Markdown preview on and off. Hover a line that starts a block and click the ▾ marker left of
   it (a folded block always shows ▸) to fold it; click the marker or the badge to unfold. Keys (Settings →
-  Keybindings → Note view): **Ctrl+Shift+K** fold, **Ctrl+Shift+J** unfold, **Ctrl+Shift+O** fold all,
-  **Ctrl+Shift+I** unfold all; with Vim-style editing `za` `zc` `zo` `zM` `zR`. The cursor never stays in hidden
+  Keybindings → Note view): **Ctrl+Shift+[** fold, **Ctrl+Shift+]** unfold, **Ctrl+K Ctrl+0** fold all,
+  **Ctrl+K Ctrl+J** unfold all (Ctrl+F8 / Ctrl+F11 for fold and unfold on the layouts that type the brackets with AltGr); with Vim-style editing `zc` `zo` `zM` `zR`. The cursor never stays in hidden
   text: moving into a fold (or a link or search jumping there) opens it. Folds are kept per note across restarts (EDIT-079, in the vault's `.shale/state.json`; a fold whose block is gone and a note that is gone are dropped, a renamed or moved note keeps its folds) and
   are never written into the file. Also foldable (EDIT-080 to EDIT-085): **code blocks**, the **front matter** and a
   **signature** (a line `-- ` up to the next heading). A note's front matter starts folded to one muted line
@@ -125,7 +126,7 @@ section of Settings → Keybindings that holds them.
 - **Folding in the reading view** (EDIT-095 to EDIT-099, rabalyn/shale#364): the reading view folds the same blocks with
   the same folds as the editor of the note (fold in one, it is folded in the other; kept across restarts, never written into the note).
   Hover a block's first line and click the ▾ marker left of it, or the `… n lines` badge under a folded block (a folded code block is one row with its badge in the box, EDIT-103);
-  **Ctrl+Shift+O** / **Ctrl+Shift+I** fold and unfold all there (fold and unfold at the cursor are editor keys). A footnote
+  **Ctrl+K Ctrl+0** / **Ctrl+K Ctrl+J** fold and unfold all there (fold and unfold at the cursor are editor keys). A footnote
   jump or a click in the outline on a heading that a fold hides opens the fold. The front matter card keeps its own toggle.
   Large notes stay quick (EDIT-099 to EDIT-102, rabalyn/shale#369): the folds of an unchanged text are not found again, and
   from 2 000 lines on the reading view draws only what is near the visible part. The editor keeps the laid-out note, the
@@ -261,6 +262,11 @@ section of Settings → Keybindings that holds them.
   tags that match, best match first: `#prj` finds `projects/shale`, nested tags included; ↑/↓ or
   Ctrl+J/Ctrl+K choose, Enter, Tab or a click picks, Esc closes. Nothing opens in code, in a link, in
   a URL or on a heading (EDIT-120).
+- In the properties at the top of any note the same list completes the property names (the vault's, most used first, then the
+  book and export ones and the fields of the LaTeX kind the note names) and their values: the notes and folders not yet in
+  `order:`, the `set/kind` pairs for `latex-template:`, the vault's `.bib` files for `bibliography:`, the choices of a template
+  field, the known words of `citation-style`, `language`, `float-numbering` and `thesis-part`, and the values other notes have
+  (EDIT-310 to EDIT-314, #1295).
 - At the start of a quote line, `[!` lists the callout types (the built-in ones with their aliases, the
   carousel and the vault's own), filtered as you type; Enter or Tab writes the type and the `]`
   (EDIT-169). A `!` at the start of a line (after blanks only) opens a menu of insert actions: image
@@ -426,12 +432,13 @@ section of Settings → Keybindings that holds them.
   `export: false`), a folder note (`index.md`, `README.md`, the note named like the folder, or
   `folder-note: true`) introduces a folder, the reading order is its `order:` list, else the order of its
   links, then the rest by name with numbers by value. The dialog has a folded **Reading order** to check the
-  tree; the export is a background job with Cancel.
+  tree, which can be reordered by drag and drop or Alt+Up/Down and saved as the folder note's `order:` (BOOK-037, BOOK-038), and
+  warns about a note with book properties that is not its folder's note or a missing `.bib` file (BOOK-034, BOOK-035); the export is a background job with Cancel.
   `shale export pdf <folder> -o <file.pdf>` does it without a window, and `scripts/userguide-pdf.sh` makes the PDF of this
   user guide (BOOK-001 to BOOK-012, BOOK-019), which every release has as `shale-userguide-<version>.pdf`. A subfolder whose folder
   note has `bibliography:`, `thesis-part:` or `latex-template:` is a book of its own: the enclosing book leaves it out unless the dialog's box
   prints it as a part with its own bibliography, front matter and appendix, in the built-in PDF and in the LaTeX export, its labels and keys its own, and the editor and the reading view number its notes as that export does when the folder note says `print-include-books: true`, which the dialog's box writes (BOOK-026); a book with no bibliography named uses the only `.bib` file
-  of its folder (BOOK-027).
+  of its folder (BOOK-027). **Export to PDF…** of such a folder note exports its book (the dialog says "the book … with N chapters", shows the reading order, and has a box **Only this note**, BOOK-030), and a chapter exported alone through a template takes the template and the title page fields of its book note, marked "from the book" (BOOK-031).
 - **A board as one PDF** (BOARD-030, #604): **Export PDF…** in the board view (and **Export to PDF** of a board note)
   opens the dialog of a book. The PDF has the board on landscape pages (lanes as columns; more lanes than fit go on
   the next pages left to right, more cards than fit continue on the next page; a card shows its title and chips, a
@@ -462,7 +469,7 @@ section of Settings → Keybindings that holds them.
 - **Template sets** (Settings → LaTeX) are the templates a LaTeX export is made with, kept in your vault
   (`templates/tex/<set>/`: the class files, one small manifest per document kind, your settings and the
   logo), so they are synced and backed up with your notes and a TeX Live update cannot change a document.
-  The **template catalogue** (#703, TEX-080 to TEX-083) lists one-click sets, each an entry of data (the
+  The **template catalogue** (#703, TEX-080 to TEX-083) lists one-click sets, each an entry of data that comes with the LaTeX add-on (its package carries the sets and Shale reads them only while the add-on is installed and switched on, EXT-272; without it the list is empty) (the
   pinned commit of the upstream repository and its checksum when it has one, what to copy, the TeX Live packages it
   needs, the document kinds and the wrapper Shale adds, the licence): **Import TU Darmstadt (tuda-ci)**
   downloads the tested tuda-ci (checked by its checksum) and builds the
@@ -519,6 +526,8 @@ section of Settings → Keybindings that holds them.
 
   ![Step 5: the test page, when it did not work](userguide/z_media/screenshots/setup-test-failed.webp)
 
+- **Export through Typst, by the Typst add-on** (#705, #1026, TYP-003, TYP-004, EXT-221 to EXT-229): the third engine of the PDF dialog (for a note and for a folder as a book). The writer, the templates, the pictures, the fonts and the packages of a template of the Typst Universe list are Shale's; the compile is the **Typst** add-on's (`crates/shale-addon-typst`, helper `shale-source-typst`), a program of its own in a sandbox that reads only the one input folder of the export, has no network and is ended at 60 seconds or on Cancel; the PDF is checked (size, `%PDF`, page count) before it is taken. The add-on is not installed by default: without it (or switched off) the dialog shows a note with a button that opens the add-on's page and keeps Export off for Typst, and `shale export pdf --engine typst` prints a hint, exits 1 and writes nothing. Windows and macOS run the add-on in the program until their sandboxes are verified (#1046). Shale on Linux has no Typst crate (`tests/typst_feature.rs`).
+
 - **Export through a LaTeX template**: the PDF dialog of a note has an engine choice, **Built-in** (the
   default) or **LaTeX template**. With the template you pick a set of the vault and a kind (publication,
   report, exercise sheet, thesis, doctoral thesis, slides, letter, poster, scientific poster, leaflet,
@@ -532,7 +541,7 @@ section of Settings → Keybindings that holds them.
   and **Save the .tex** writes the document and its pictures into a folder for debugging with your own
   TeX. The dialog remembers the last engine, set and kind per vault, and a note can name its template
   with `latex-template: tuda/thesis`; a template the vault does not have, or a kind a folder's book cannot use, is said in the dialog (TEX-008 to
-  TEX-016, TEX-018, TEX-019, TEX-030 to TEX-033, TEX-041, TEX-042).
+  TEX-016, TEX-018, TEX-019, TEX-030 to TEX-033, TEX-041, TEX-042). The thesis and doctoral kinds of tuda require the reviewers and the department, which their class needs (TEX-114).
 
   ![The export dialog with the LaTeX template engine](userguide/z_media/screenshots/pdf-export-dialog-latex.webp)
 
@@ -541,7 +550,7 @@ section of Settings → Keybindings that holds them.
   needs (the required fields have a value, a placeholder such as `<Title>` does not count (TEX-090) and the export dialog names the fields that still hold one (TEX-091), and the headings suit the kind: a book needs a `#` chapter besides a first
   `#` that only repeats the title, slides need `##` frames), ○ the note was made for another kind (its name on hover; the kind can still be
   used), ⚠ something is missing (the hover names it) or the note has more words than a kind of one page holds (a poster, a scientific poster, an announcement or a leaflet: the dialog says so, and an export that still comes out with too many pages, or that TeX stops with "Dimension too large", or that draws text below the page, says the note is too long, TEX-093, TEX-094, TEX-107). The dialog opens on the kind the note was made for. The file list's menus have
-  **New document from a template…** (below the list, or on a folder: **New document from a template here…**): a dialog lists the kinds
+  the **LaTeX** group of **New note from template ▸** (below the list, or on a folder; it was **New document from a template…**, TPL-010): a dialog lists the kinds
   of every template set, with a dropdown for each field of the kind that lists its values (a type of thesis, a month), and **Create** makes a
   note in the folder with `latex-template: <set>/<kind>`, every field of the kind in the properties (its label in angle brackets to
   fill in, the first value of a list, your name for the author) and the headings the kind expects (chapters for a book, `##` frames for slides).
@@ -647,6 +656,18 @@ section of Settings → Keybindings that holds them.
 
 ![The Fonts tab of Settings, one row per area](userguide/z_media/screenshots/settings-fonts.webp)
 
+## Interface languages
+
+- Settings → Appearance → Language sets the language of the window: **System** (the language of the computer; English
+  when Shale has none for it), **English**, **Deutsch**, and every extra language file you added. A change shows at once.
+  The setting is `language` in the settings file.
+- English is the source of truth and German is first-class. Both are part of the program; the command palette is the
+  first area that is translated, and the other areas follow one by one. A text that a language lacks shows in English.
+- A language is one file, `i18n/<tag>.ftl` in the Fluent format. To add one, copy `i18n/en.ftl`, translate it, give it a
+  `language-name` and put it into the `i18n` folder next to the settings file; it is a plain text file that Shale reads
+  with limits (at most 256 KiB, 5000 messages), so a broken or hostile file cannot do harm and is listed in Settings
+  with the reason. Texts with counts use the plural rules of the language (1 match, 2 matches).
+
 ## Themes
 
 - Settings → Appearance → Theme sets the colours of the whole window. Nine themes come with Shale: the dark
@@ -701,6 +722,30 @@ reach it, or that Windows cannot type it (AltGr is Ctrl+Alt there, so `Ctrl+[` o
 Every layer of every system as a picture is in [KEYMAP.md](KEYMAP.md); the same keyboard as a web page, with your own
 `[keybindings]` pasted into it, is at <https://rabalyn.github.io/shale/> (and a file of every release, `shale-keymap-<version>.html`).
 
+## Command palette
+
+- **Ctrl+Shift+P** (Cmd+Shift+P on macOS) opens a box with a text field and a list of commands in the middle of the window
+  (#1157, PAL-001). Type a few letters of a name or of its group and the list keeps the commands that fit, best first
+  (PAL-003); with an empty field the ones you used last come first, up to ten, then the rest by group. The list holds every
+  **Global action** of the keymap with the key it has now (a key you changed shows, an action with no key shows none, PAL-002)
+  and the commands that features add (a command can be limited to where it makes sense: a note is open, the editor has the
+  keyboard, text is selected, a folder is known, PAL-005).
+- **Keys** in the box (PAL-009): ↓ ↑ or Ctrl+J / Ctrl+K move by a line, Ctrl+Shift+J / Ctrl+Shift+K by a group, **Enter** runs the
+  command and closes the box, **Esc** closes it, Ctrl+Shift+P again closes it too. They are the list-window actions of the
+  Keybindings tab (`list.next`, `list.prev`, `list.next_group`, `list.prev_group`, `list.open`, `list.close`). The box is a
+  modal dialog: no other shortcut works while it is open (KEY-038), and the keyboard goes back to where it was.
+- **Steps** (PAL-010 to PAL-015): a command that needs an answer asks it in the same box instead of a dialog of its own: a line
+  of **text** (the default selected), a **choice** from a fuzzy list, or a **folder** of the vault (the root first, hidden folders
+  and the add-ons folder left out). Everything works by keyboard; **Esc cancels the whole flow** and nothing is written until
+  the last answer. The recent commands are kept on this computer, not in the vault (PAL-003).
+- **New note** (Ctrl+N, #1156, PAL-020 to PAL-023): asks in the same box first the **name** (empty is "Untitled", numbered when it
+  is taken; the name is made portable as always and a `/` is not a path), then the **folder**. The folder starts at the folder of
+  the open note, else the folder selected in the file list, else the vault root, so Ctrl+N, Enter, Enter makes "Untitled" next to
+  the open note. The note opens with the cursor in it; Esc at either step makes nothing. While the box is open no other key works
+  and Ctrl+N again does nothing. One function, `note_create::create`, makes every note (Ctrl+N, the file list's New note, red
+  links, templates, boards, drawings) and runs the after-create hooks of folder rules (PAL-024 to PAL-028).
+- The focus timer's key moved to **Ctrl+Alt+P**, because Ctrl+Shift+P is the palette's (KEY-074).
+
 ## Find and replace in a note
 
 ![The find bar over a note: every match shaded, the current one stronger, "3 of 12" in the bar](userguide/z_media/screenshots/find-bar.webp)
@@ -714,7 +759,7 @@ Every layer of every system as a picture is in [KEYMAP.md](KEYMAP.md); the same 
   until Shale closes.
 - Ctrl+H (macOS: Cmd+Opt+F) while the text box has the keyboard adds a **Replace** row. **Replace** (Enter in the field) replaces the current match
   and selects the next one, **Replace all** (Ctrl+Enter) replaces every match in one undo step. With the regular expression on, the replacement takes `$1`,
-  `${name}`, `$&`, `$$`, `\n` and `\t`; otherwise it is literal. Elsewhere, and in the reading view, Ctrl+H still puts the keyboard one place to the left.
+  `${name}`, `$&`, `$$`, `\n` and `\t`; otherwise it is literal. Elsewhere, and in the reading view, Ctrl+H does nothing (the keyboard moves with Ctrl+0 to Ctrl+9, unless you give "keyboard one place to the left" that key).
 - In the reading view the bar searches what you see (the text of a link, not its target; no `**` or `[[ ]]`), so its count can differ from the editor's.
 - Vim-style editing keeps `/`, `n` and `N`, which run on the same match engine.
 
@@ -722,11 +767,13 @@ Every layer of every system as a picture is in [KEYMAP.md](KEYMAP.md); the same 
 
 ![The Keybindings tab of the settings](userguide/z_media/screenshots/keybindings.webp)
 
-- Ctrl+H (macOS: Cmd+Shift+H) puts the keyboard one place to the left (with split panes: into the pane on the left,
-  from the first pane into the left sidebar), Ctrl+L one place to the right (from the sidebar into
-  the first pane, then pane by pane; it stays in the last one). Ctrl+Shift+B opens
-  the file list with the open note selected: j / k go from file to file, Ctrl+J / Ctrl+K from
-  folder to folder, Space opens or closes a folder, Enter opens a file.
+- Ctrl+0 puts the keyboard in the left sidebar (the file list), Ctrl+1 to Ctrl+9 in the Nth pane in screen order; F6 / Shift+F6
+  cycle through the panes. In vim normal mode (and in every main view) Space w h / Space w l move it one place to the
+  left / right (through the panes and the sidebar), Space w j / Space w k to the next / previous pane. Ctrl+Shift+E opens
+  the file list with the open note selected: j / k go from file to file, Shift+J / Shift+K from
+  folder to folder, l goes into a folder (it opens it, or steps into it when it is open) and h out of it (it closes it, or goes to
+  its parent), Space opens or closes a folder, Enter opens a file, Shift+I inserts a link to the file into the open note.
+  The two actions "keyboard one place to the left / right" are still definable and have no default key.
 - The Keybindings tab has a filter field (Ctrl+F or `/` focuses it): it keeps the actions whose name or
   keys fit what you type, such as `ctrl+h` or `F6`, hides the groups with no match and says "No
   action matches" when nothing does. Change, Add, Clear and Reset work on the rows shown; Reset all still
@@ -737,9 +784,9 @@ Every layer of every system as a picture is in [KEYMAP.md](KEYMAP.md); the same 
   action already uses asks “Overwrite it?” (Yes takes it from that action and leaves it without a key, No
   changes nothing; Enter answers No), and a binding can be a sequence of keys. While you record, a note
   under the keys says which action they would clash with.
-- Ctrl+PageUp / Ctrl+PageDown and Ctrl+Shift+Tab / Ctrl+Tab (macOS: Cmd+Opt+← / Cmd+Opt+→) switch to the previous / next tab of the focused pane, also from the file list and from
+- Ctrl+PageUp / Ctrl+PageDown (macOS: Cmd+Opt+← / Cmd+Opt+→) switch to the previous / next tab of the focused pane, also from the file list and from
   mail, calendar and Feeds; after the last tab comes the first.
-- In the search results j / k go from hit to hit and Ctrl+J / Ctrl+K from file to file (in the mail and posts groups from group to group). While the search box still has the keyboard, Ctrl+J / Ctrl+K choose the next / previous hit one by one, as in the pickers, and Enter opens it (NAV-076).
+- In the search results j / k go from hit to hit and Shift+J / Shift+K from file to file (in the mail and posts groups from group to group; Ctrl+J / Ctrl+K do it too). While the search box still has the keyboard, Ctrl+J / Ctrl+K choose the next / previous hit one by one, as in the pickers, and Enter opens it (NAV-076).
 - **Markdown preview** (Settings → Editor, or the eye icon in the top right of the editor;
   off by default): every line is drawn rendered, with headings at their size, bold, italic,
   strike and code without their markers, links as just their text, and only the line the cursor
@@ -776,7 +823,14 @@ Every layer of every system as a picture is in [KEYMAP.md](KEYMAP.md); the same 
 - **Vim-style editing** (Settings → Vim, off by default): notes open in normal mode. h j k l, w b,
   W B, 0 $, gg G move; `:12` jumps to line 12; `/text` searches and n / N go on; i a I A o O
   start typing, Esc stops; x deletes a character; `dd` deletes the line (onto the clipboard,
-  `p` puts it back below); v and V select with the same motions, d cuts and y copies to the
+  `p` puts it back below); a number before a motion or command repeats it (`3j`, `5w`, `2dd`,
+  `3x`, `2p`, `d2w`, `2d3w`), and the status bar shows the keys typed so far; `d`, `c` and `y`
+  take any motion (`dw`, `c$`, `y2j`, `dG`; `cw` changes the word only, `cc` the line, `D` and
+  `C` to the line end, `Y` the line) or a text object (`ciw`, `daw`, `ci"`, `di(`, `da[`, `ci{`;
+  also quotes `'` and backtick, `<>`, and in visual mode `viw`); one operator is one undo step;
+  **Ctrl+O** and **Ctrl+I** go back and forward in the jump list that `gg`, `G`, `:12`, `/`, `n`
+  and `N` fill (100 places per editor; Ctrl+O is the quick switcher again outside normal mode);
+  v and V select with the same motions, d cuts, c cuts and types, and y copies to the
   clipboard, p pastes; `gt` follows the link under the cursor like a click (a note link or a web
   address); **Shift+K** (definable, for example as Space P) previews the link under the cursor in a floating frame like neovim's hover: a note as the reading view draws it (from the heading of the link), "Note does not exist yet" for a missing one, a picture, or for a web link the page's title, description and the start of its text, loaded in the background (https only, 30 s, 1.5 MB, kept per address while Shale runs). Moving the cursor, typing or Esc close it; Shift+K again moves the keyboard into it (j / k, ↓ / ↑, Ctrl+D / Ctrl+U, PageDown / PageUp scroll, Enter opens the link like `gt`, Ctrl+Enter opens it in a new pane on the right, Esc gives the keyboard back to the editor with the cursor where it was). The frame is 640 x 480 points at first; its four edges and corners are dragged to resize it, and the size is a setting (`link_preview_width`, `link_preview_height`, Settings → Editor, with Reset size) that every preview uses (EDIT-037). `u` undoes and Ctrl+R redoes, up to 200 steps per note (an insert session
   from i to Esc is one step; the history is shared by all tabs of the note and kept in the vault
@@ -785,7 +839,7 @@ Every layer of every system as a picture is in [KEYMAP.md](KEYMAP.md); the same 
 - In normal mode (and in a calendar, Feeds, … tab) **Space Tab** goes back to the note or sub-app
   this tab showed just before, and again to come back, like vim's alternate file. Space is the
   leader key of its own list in the Keybindings tab; **Space f f** (and Space f g) work in every main view, not only in normal mode: the editor in normal mode, the reading view, mail, calendar, Feeds, tasks, graph; not while a text field has the keyboard, under a dialog or in a drawing (scope "Main views" of the Keybindings tab; in the mail view the mark of a message is **x**, Space is the leader); **Space f f** opens a window to find a file by its
-  name (it never creates a note, unlike Ctrl+O); **Space f g** searches the text of notes, mail
+  name (it never creates a note, unlike Ctrl+P); **Space f g** searches the text of notes, mail
   and posts (and the chat messages the window has loaded) in one list grouped by source (`*` and `?` are wildcards); the vim keys themselves cannot be rebound.
 - **Choose the sources of the search** (the sidebar search, Ctrl+Shift+F, and `Space f g`): a prefix at the start of
   the query limits it (`f:` notes, `m:` mail, `s:` posts, `c:` chat, also combined: `fm:`), and a button per source with its
@@ -887,8 +941,8 @@ Every layer of every system as a picture is in [KEYMAP.md](KEYMAP.md); the same 
 - **A pomodoro-style timer** in the right sidebar (#799, FOCUS-007): pick a preset, press **Start**, and the phases run one
   after the other (25 min work, 5 min break, endless; also *50/10* and *10 min with a break of 30 s*). The widget shows
   the phase, the time left, the round and the next phase, with Pause / Resume, Skip and Reset; while it runs the status bar
-  has "Focus 24:10 · Write", and a click on it shows the widget (FOCUS-008). **Ctrl+Shift+P** starts, pauses or goes on,
-  **Ctrl+Shift+S** skips (FOCUS-014). The timer keeps its time over a restart, on this computer, outside the vault
+  has "Focus 24:10 · Write", and a click on it shows the widget (FOCUS-008). **Ctrl+Alt+P** starts, pauses or goes on (no default key
+  on Windows, where Ctrl+Alt plus a character is AltGr: use the command palette or set a key), **Ctrl+Shift+S** skips (FOCUS-014). The timer keeps its time over a restart, on this computer, outside the vault
   (FOCUS-006).
 - **At the end of a phase** one notification says what ended and what comes next (the notification center, NOTIF-111,
   FOCUS-016; a click shows the widget), a sound plays (Shale's chime, an audio file of yours, or none: FOCUS-009, FOCUS-013), and a
@@ -903,6 +957,61 @@ Every layer of every system as a picture is in [KEYMAP.md](KEYMAP.md); the same 
   overlay on or off and a picture for it; a number of rounds or endless.
 
   ![Settings, Focus timer](userguide/z_media/screenshots/settings-focus-timer.webp)
+
+## Templates
+
+- **Note templates** (TPL-001 to TPL-012, #1150, ADR-0068): a Markdown note in `templates/notes/` of the vault is a template; the
+  `template:` block of its properties (`name`, `kind`, `folder`, `filename`; `key` and `capture` are for the capture of a later
+  version) is taken out, and the rest is filled in. Placeholders: `{{title}}`, `{{date}}`, `{{date:YYYY-MM-DD}}` (`YYYY` `YY` `MM`
+  `DD` `HH` `mm` `ss`), `{{time}}`, `{{cursor}}`, `{{selection}}`, `{{clipboard}}`, `{{link}}`, `{{prompt:Label}}`, `{{prompt:Label|a|b}}` (a
+  choice) and `{{prompt:2}}` (an earlier answer again). There are no scripts (TPL-060): each value is written for the place it lands
+  (a safe one-line value in the properties, no way out of a link, a heading or the folder, `/`, `\` and `..` out of a file name) and
+  is never read for placeholders again. A file over 256 KB, not UTF-8 or with a NUL is not offered and named in the template problems of Settings → Templates.
+- **Capture** (TPL-030 to TPL-038, #1151): a template of `kind: capture` with a `key` is one key of the **Capture** menu (the action `capture.open`, no default key); its `capture:` block (`target: new-note`, `heading` with `file`, `heading` as a path and `position`, or `journal` with `file` and `date-heading`) says where the text goes, and a note or heading that is missing is made. A small window shows only the new text; Done writes it (one undo step in an open note, atomically in a closed one) and goes back to where you were, Cancel and Esc write nothing. `shale capture <key> [text]` starts it in the running Shale; `shale capture --list` lists the keys for the shell completions.
+- **New note from template ▸** in the file list's menus (below the list: the top of the vault or the template's own folder; on a
+  folder: that folder), grouped as **Vault** (with its folders as sub-menus), **LaTeX** (the starters of TEX-071) and one group for each
+  source of shipped templates; the questions are asked one after the other (the name of the note first, when the template uses
+  `{{title}}`; Esc makes nothing), the note is named by the file name pattern (a number on a clash, never replaced; a template's own `filename` is the whole name, without the date prefix of new notes, TPL-090, so the weekly note and its capture meet in one note) and opens with the
+  cursor at `{{cursor}}`. **Insert template ▸** in a note's ⋯ menu puts a template at the cursor in place of the selection, as one undo step.
+- **Shipped templates** (TPL-020 to TPL-025): ✎ makes **your copy** in `templates/notes/<group>/` (with `template-origin` and
+  `template-base`) and opens it; the copy replaces the original in the menu; ↺ and **Restore original template** put it in the trash;
+  **A newer original of this template exists** shows the changes and lets you keep the copy or take the new original; a copy stays your
+  own template when its source is gone.
+- **Folder rules** (TPL-040 to TPL-044, TPL-046, #1152): **Settings → Templates** gives a folder a template; a note made in it with Ctrl+N or
+  New note starts from it after the template's questions (Esc makes nothing), the nearest folder's rule wins and covers the folders inside, a
+  template you chose or a capture keeps its own, and an import, sync or add-on never gets one. A rule whose template is gone does nothing
+- **An add-on may bring note templates** (`[[templates]]` in its manifest, #1148, EXT-127, EXT-153, TPL-065): they appear as a group of **New note from template** while the add-on is on, and are edited as your own copy with **Restore original** like any shipped template. A template may need one of the add-on's publishing targets (`needs_sink`): it is offered only while that target is switched on for the vault in Settings → Publishing; while it is off the menu shows **<group> templates: set up <add-on>…** (it opens that page; its **×** hides it on this computer), and the template's page options (`front_keys`) are left out of a new note. A note made from an add-on's template never has `publish` or the target's property; the text is untrusted (256 KB a file, 64 a package).
+  and says "template not found". The page also lists the template problems and the hints you dismissed for good.
+
+- **A question for people** (TPL-089, TPL-067 to TPL-069, PAL-041, #1203): `{{people:Label}}` asks "Who?" with a fuzzy list of the person
+  notes of every address book (or a typed name), again and again until Enter on an empty field; a person picked once is not offered again,
+  and the answer is one line per person, the template line's prefix (`- `) repeated, each a link to the person note.
+- **Contact groups** (PPL-039 to PPL-046, #1314, #1183): a note in an address book with `type: group` or a `members` list of links to person notes
+  is a group, not a person. A person's card lists their groups as links (PPL-040). **Insert group…** (command palette) and the question for
+  people of a template (groups are listed marked "(group)") ask whether to insert the link or all its people, which is a **group block**
+  `> [!group] [[Team A]]` with a `> - [[Person]]` line for each member (PPL-041, PPL-042). When the members of a group change, or a member's
+  note really changes (not a `created`, `modified`, `updated` or `synced` stamp), the blocks in the notes that link to the group are marked:
+  `~~[[Anna]]~~ (removed 2026-12-14)`, a green `(added …)` line at the end, a yellow `(changed …)` line, the word in the app's language, only the
+  latest state per person (PPL-043 to PPL-045). Open notes change in their buffer as one undo step, closed ones are written in a background
+  job, only notes the vault's backlinks name (PPL-046).
+- **Meeting notes from calendar events** (TPL-081 to TPL-088, PAL-042, PAL-043, CAL-043 to CAL-047, #1215): `{{event:title}}`,
+  `{{event:start:HH:mm}}`, `{{event:attendees}}`, `{{event:description}}` and their kin ask once for an event of today (on now or next
+  first; Tab opens a planner by day, week or month, and a search finds events a year back and ahead), read from the calendars as Shale has
+  them. The note keeps `event:` and a snapshot of what it wrote, so **Update from event** later asks only about what really changed, key by
+  key and person by person (new people: Add or Skip; people no longer invited: strike through, remove or keep), and never touches a line
+  you wrote. An event counts as declined only when every address of yours declined (Settings → Calendar → **Your other addresses**).
+- **Insert template merges the front matter** (TPL-076 to TPL-080, #1211): a key the note already has with another value is asked about
+  (Keep, Overwrite, and Add for lists), keys of add-ons and publishing marks are never touched, Esc writes nothing, and the whole insert is
+  one undo step.
+- **Completion while writing a template** (EDIT-295 to EDIT-298, #1207): in a note below `templates/notes/`, `{{` lists the placeholders,
+  `{{date:` the format letters with today's date as an example, `{{prompt:` the earlier questions by number, and the `template:` and
+  `capture:` blocks complete their keys and values; a `{{word}}` that is no placeholder is underlined.
+- **Example templates** (TPL-070 to TPL-075, TPL-087, #1206): **Create vault with examples** on the start screen makes a new vault with
+  Person, Meeting, Daily, Weekly and Quick note templates, two captures (Journal entry, Todo this week), their folders and folder rules;
+  **Settings → Templates → Add the example templates** adds them to a vault you have, skipping every file that is there. New placeholders
+  for them: `{{week:start}}`, `{{week:end}}` and the date letters `GGGG` and `WW` (ISO week-year and week).
+
+  ![New note from template with the group Examples](userguide/z_media/screenshots/new-note-examples.webp)
 
 ## Kanban boards
 
@@ -961,10 +1070,21 @@ The settings stay open until closed (✕, Esc or the ⋯ button; a click outside
 
 - The right sidebar shows backlinks, unlinked mentions, outgoing links, the outline (headings with their formatting and numbers, as in the editor) and a local
   graph of the open note.
+- **Graph views** (#1140, LINK-070 to LINK-047): several graph tabs, each with its own name, layout, filter and follow pin (the side panel's graph is a view too); **Sync** with pull and push of the filter and layout between open views; views saved in the vault as `.shale/graphs/<id>.json`, autosaved after 2 seconds, saved at once with Ctrl+S, with the last 20 versions listed and restorable in **Open** → **History**, and forgotten from the **Open** menu; the old vault settings `graph_layout`, `graph_filter`, `graph_follow` move into the first view. The four numbers of the filter stay vault-wide.
+- **Search in the graph** (#1343, LINK-077 to LINK-084, NAV-082): every graph view has a search field in the line above the graph (`/` or Ctrl+F jumps to it) that takes the query language of the search and shows only the notes that match, with a ring round each hit. The term, its kind and its **Depth** are part of the view's look (saved with the view and its versions, a step of Back and Forward, not copied by Pull and Push). The hits are the roots of the depth walk (depth 0: only the hits; a multi-source walk through the notes the filters let through, and through tags with all tags on), unlinked hits stay, the 500-node limit keeps the hits first, and the line above the graph says “No notes match”, “n hits hidden by the filters” or “showing n of m hits”. The search runs on the shared search worker in a queue of the view's own, after the 150 ms debounce of the search; the graph is built once for an answer that changed the hits, and the nodes that stay keep their places. Hovering a hit shows its first three matching lines with the heading above each, a click opens the note at the first match. A row of kind buttons (Notes, and one for each add-on that declared note types) and the add-on's prefix letter search only that add-on's notes; Mail, Posts and Chat are not offered. The sidebar search has a **Graph** button (“Show in graph”) that hands its text, prefix and soloed tab to the graph view in front, the first that is open, or a new one; greyed for Mail, Posts and Chat.
+- **Back and Forward for the graph's filter** (LINK-054, LINK-055, #1139): every graph view keeps its last 50 changes of the filter (a year, a month, a note type, the undated notes, the focused month, Show all, a note left out or brought back) in memory; the buttons **←** and **→** at the start of the line above the graph (tooltips “Back: Year 2023 off”, grey when there is nothing) and two entries in the right-click menu of every graph undo and redo them, one step at a time; a new change drops the undone steps; zoom, pan, layout and switches are no steps; a note left out is a step of the view it was done in and Back toggles only that note; a pull or a restored version starts a new history. Over a graph, Alt+← / Alt+→ and the mouse's back and forward buttons do the same and do not go back through the notes.
+- **Filter from the graph's right-click menu, and a type filter** (LINK-048 to LINK-050, #1138, #1132): the right-click menu of every graph (on a note and on the empty area) has **Filter** → **Time** (**Years**, **Months**) and **Type**, every entry a check box with its number of notes; a click switches it and the menu stays open; an entry that no note of this graph has is greyed out but still a switch. The filter panel has the same switches for the note types (one for each type of the vault, the types of add-ons that are on included, notes of other types under **Other**; missing notes keep **Show missing notes**), with **All** and **None**; a type that is off takes its notes out before the 500 notes limit (the newest in the rings, the most linked in the force layout), is kept per graph view as the types that are off, counts in “Filter (N off)” and is copied by Pull and Push. The side panel's popup button is **More filters** now.
 - **The graph shows at most the 500 most linked notes and comes to rest** (LINK-029, PERF-013, PERF-014, #1105): a vault graph or a local graph with more than 500 notes draws the 500 with the most links (missing notes and drawings count like notes; the open note of the local graph always stays, its neighbours come before farther notes; a tie is broken by the note's key). The line above the graph says how many are hidden and has **Show all N** / **Show only the 500 most linked** (kept in the Graph tab, `show_all`, not a setting); the side panel has a small "+N hidden". The movement is a run of at most 400 steps that cools down (150 gently after a change, 120 after a drag) and then stops, with no repaint at rest and an ending zoom to fit; typing or saving a note neither rebuilds nor moves the graph (`Vault::index_epoch` stays), and a changed link or note keeps the places of the notes that stay and moves them only gently.
 - **Leave notes out of the graph** (LINK-030, #1114): a right-click on a node of the vault graph or the local graph offers **Open** and **Leave out of the graph** (missing notes and drawings too; not the open note of a local graph). A note left out and its links are gone from both graphs before the depth is walked, the unlinked notes are dropped and the 500-note limit counts, so the local graph of a ticket no longer reaches every other ticket through a person they all link to. The line above the graph (which wraps in a narrow pane) has **N left out** with **Bring back** per note and **Show all again**; the side panel's graph has the list in the menu of its empty area. Kept per vault in `.shale/settings.json` (`graph_left_out`, so it follows the vault to other computers); a rename or move of the note or its folder in Shale carries the entry along; a change restarts the movement gently, in full when a quarter of the links went away.
 - **Year rings: a second layout of the graph** (LINK-031 to LINK-033, #1066): the menu **Layout** in the line above the graph (in the side panel's graph: its right-click menu) switches to rings: each calendar year is a ring of twelve month parts, January at the top and clockwise, the newest year innermost, a note at the day of its `created:` date (else its `YYMMDD_` name prefix; never the file time); notes without a date lie beside the middle, the open note of the local graph in the middle, years without notes only widen the gap; many notes of one month lie side by side without overlap; the places are fixed (nothing moves or is drawn at rest, a drag pans); the choice is the vault's `graph_layout` setting.
 - **A filter for the graph** (LINK-034 to LINK-036, #1066): the button **Filter** above the graph (the side panel's graph: its right-click menu) is a panel that stays open: a switch for each year (with its number of notes) and month and for the notes without a date, **All**/**None**, the notes with the most links (10, adjustable) each with a tick box that leaves the note out of the graph (LINK-030) or brings it back (it stays in the list when left out), and, for the year rings, the limit on the links of a busy note (more than 20: only the newest 10; both numbers adjustable; the line above the graph counts the hidden links; the open note of the local graph shows all). A year off closes its ring, a month off stays empty in its place; the filter comes before the 500 notes limit; a click on a year on a ring switches it off. The choices are the vault's `graph_filter` setting.
+- **Weeks and days on the year rings, and a click on a month** (LINK-038, LINK-039, #1136): zoomed in far enough (by the width of a month on the screen, so the side panel follows by itself) a month of a ring shows its calendar weeks (“W7”, ISO 8601 with weeks from Monday; with the calendar's `week_starts_monday` off the weeks start on Sunday and week 1 holds 1 January; a week across two months is cut at the border) and, further in, its days; lines and numbers fade in. A click on a month of a ring, also an empty one, filters to that month of that year (`graph_filter.focus`; button “Filter: March 2025”, “filter: March 2025” in the side panel) and zooms to it; Esc, **Show all months** in the filter panel or a click outside the rings shows all again. When the weeks or days show, the notes of a week or day spread across its slice in a small grid instead of piling up along the ring (LINK-057, #1136): the places are worked out when the zoom crosses a level (none, weeks, days) or the graph changes, never in a frame inside a level, and the notes move there in one smooth move, then rest.
+- **Labels of the year rings: start dates, a sticky time label, clicks that zoom in, a − for zooming out** (LINK-073 to LINK-076, #1251): a week label shows the date it starts (“W50 · 7 Dec”, “KW 50 · 7. Dez.”; the first day of the week by the calendar setting, each part of a week cut at a month border its own date, where the week is wide enough); a time label at the top edge (“2025 · December · W50”) says where the view is while the ring's own labels are off the screen (worked out when the view moves, never by an idle frame); a click on a year, a month name, a week or a day zooms to it in one smooth move, then rest (a month keeps its month focus, a week or a day changes no filter; a click on a year no longer hides it, the Filter does that); a **−** in front of a label says its click zooms out.
+- **Year rings by the created or the modified date** (LINK-056, #1131): the menu **Rings by: Created / Modified** next to **Layout** (the side panel's graph: its right-click menu) puts the notes on the day they were made or last changed (`note_props::modified_day`: `modified:`, an import's `updated:`, else the file time); the filter's years and months and the month focus follow it. A view's own setting (`rings_by` in its file under `.shale/graphs/`), copied by Pull and Push. A save that only stamps `modified:` makes no graph again for Created, and one graph after the typing settled for Modified.
+- **The graph tab follows the open note** (LINK-040, LINK-041, #1137): a pin button in the line above the graph (off by default, the vault's `graph_follow` setting, accessible name “Follow the open note”) makes the graph move to the note you open in any pane and centre it, lit as the open note is (in the year rings its ring and month), without changing the filter or the zoom: one smooth move, then rest (a hand pan or zoom ends it, a note the graph does not show moves nothing). Off keeps the view as it is. **Show all** (in the place of Fit) fits everything again and clears the month focus of #1136; the side panel's graph is unchanged.
+- **Colours of the graph: Off, Type, Age, and three dots** (LINK-051 to LINK-053, LINK-067, #1132, #1066): a menu **Colours** in every graph view (the side panel's graph: its right-click menu) fills the notes with the colour of their note type (a legend of the types in view, the colour in front of each type switch of the filter) or by their age from the selected note (a blue and orange scale from "more than a year before" over the same day to "more than a year after", grey for no date, a legend and a tooltip such as "3 weeks before today"); the mode is part of the view and saved in its file, not copied by Pull and Push. Every `type:` value of the vault is a type of its own with a stable colour (200 values at most). The three dots (⋯) open **Graph settings…**, and the four numbers left the filter popup for Settings → Graph.
+- **Tags in the graph: tag nodes and tag forces** (LINK-058, LINK-059, LINK-068, LINK-069, #1135): the switch **Tags** of the filter (off by default, part of the view's filter) adds one node `#tag` for each tag, a rounded square in the stable colour of the tag, joined to its notes by thin, faint lines (one for each note, never between two notes); a graph with an open note can show all tags, those of the open note, or those of it and its linked notes, and while all show, a tag is one step of the local graph's depth. Tags are no notes for the 500 limit. The button **Tag forces** (force-directed layout only) chooses tags, each with a strength 1 to 10, whose notes are pulled towards the centre of that tag's notes: one centre for each tag and step, no lines, with or without the tag nodes, the layout still comes to rest and a change restarts it once; saved with the view and copied by Pull and Push. In the year rings only the tag nodes show, in columns beside the rings, and the button is hidden.
+- **Note types and their colours for the graph** (LINK-060 to LINK-066, EXT-157, EXT-158, #1132): a registry of note types (note, drawing, board, person, mail, event, clipping, chat, missing note, other) tells what a note is by its file, the graph or its `type:` property; an add-on can declare types in its manifest (`[[note_types]]`, data only: a name, the `type:` value in the add-on's own namespace and a slot of the colour scheme; bad or taking-over entries are skipped and named). Every colour scheme, light and dark, has ten type colours that read against its background and, for the first eight, are told apart with colour blindness. The new **Graph** tab of Settings gives every type a colour picker with **Reset** (kept on this computer, also for an add-on that is off), and holds the graph's own numbers (the link limit and the length of the list of the most linked). The graph fills its notes with these colours under **Colours: Type** (LINK-051).
 - **The outline shows where you are** (LINK-028, #1089): the entry of the section in view is highlighted, in the editor and in the reading view, while you scroll
   (the last heading at or above the top of the visible text; nothing while the text above the first heading is there). It is drawn in the theme's selection colour with a bar at its left edge, and a screen
   reader gets its selected state. A long outline scrolls by itself to keep that entry in view, but not while you scroll the outline. After a click on an entry that entry is the
@@ -981,9 +1101,12 @@ The settings stay open until closed (✕, Esc or the ⋯ button; a click outside
   / "Properties in the reading view": folded, card or raw (defaults: folded in the editor, card in the reading view). In the editor a note's front matter starts folded, to its summary line or, with the setting card, to the typed card of the reading view (a click on it opens the lines), unless the setting is raw (EDIT-081, EDIT-084). The date of an e-mail card and the start of an event card are links: a click shows that day in the calendar (EDIT-108). **Links in values** (#1063, EDIT-218): a value that is a `[[wiki link]]` (one or a list), a Markdown link to a note or an `http(s)` address is drawn as a link in the card's rows, subject and place and in the folded line; a click opens the note (Ctrl or middle click: a new tab; a missing note is red as in the body) or the address through the same opener as a link of the body.
   **Typed properties** (#742, ADR-0051, EDIT-178 to EDIT-180): a property has a type, declared for its name in Obsidian's `.obsidian/types.json` or inferred from its value (checkbox, number, date, date and time, list, text). The **Edit** button of the reading view's card turns each row into its widget (a box, a number field, a text field, list chips with a ✕ and an add field, an ISO date field with the calendar's month picker and a time field; EDIT-181); a change writes only the lines of that property (`properties::write`), as one undo step, and sets `modified:`. Each row has a type button (your choice is kept in the vault's `.shale/settings.json` as `property_types`, never in Obsidian's `types.json`, which wins for a name it types; EDIT-183), a ⋯ menu with Delete property, and the card ends with **Add property**, whose name field completes from the property names of the vault's notes (EDIT-182). The folded card of the editor (Properties in the editor: Card) has the same Edit button and widgets (EDIT-187).
 - **A type change converts the value where that is safe** (#809, EDIT-182): choosing a type for a property row also writes the value as that type when nothing is lost (`3` a number, `yes`/`true` a checkbox, one value a list of one item, an ISO date a date; anything else stays as written and the row says why), in one undo step.
-- **Created, modified and priority** (VAULT-045 to VAULT-047, #600): every Markdown note Shale saves gets `created:` (the first save, never
+- **Created, modified and priority** (VAULT-045 to VAULT-047, VAULT-067 to VAULT-070, #600, #1131): every Markdown note Shale saves gets `created:` (the first save, never
   changed) and `modified:` (the last save that changed the body; a change of the properties alone does not move it) in its front matter,
-  as ISO 8601 times with the time zone. A blank note, drawings and other files are left as they are. `priority:` takes `highest`, `high`,
+  as ISO 8601 times with the time zone. The first save of a note without `created:` takes its best known date (an import's `date:`, the
+  `YYMMDD_` name prefix, the month folder of an add-on note) before the time of the save, one reader serves the file list, the boards and the
+  graph (an import's `date:` and a ticket's `updated:` count where `created:` and `modified:` are missing), and a note Shale makes gets
+  both dates when it is made. A blank note, drawings and other files are left as they are. `priority:` takes `highest`, `high`,
   `medium`, `low` or `lowest` (another value is ignored) and shows in the folded properties line. The file list's Created and Modified
   sorts read these properties, then the `YYMMDD_` prefix and the file time. Edits outside Shale are noticed at the next save from Shale.
 - **Title line and date prefix** (VAULT-025, CFG-043): above line 1 a note shows its title line, its file name without `.md` and without a
@@ -1080,6 +1203,15 @@ The settings stay open until closed (✕, Esc or the ⋯ button; a click outside
   the original**, which moves your copy aside as `userguide-<version>.edited-<date>` and unpacks the original
   (DEV-050). Settings → Help also has **Restore user guide…** and **Open user guide in…**, which unpacks the guide
   into an empty folder you choose and opens it there as a known vault (DEV-051, #687).
+  **Recent actions for bug reports** (DEV-155 to DEV-158, #1266): the switch Settings → Help → Troubleshooting → *Keep recent actions for bug reports*
+  (off by default) keeps the last 300 actions of the last two minutes, as event log lines without note text, typed text or note names, in
+  memory only (never on disk, never sent); they are forgotten when the vault closes or changes and when the switch goes off.
+  **Copy recent actions** shows them in a window to copy into a bug report; the feedback dialog of #1096 will attach them.
+  **`shale --dev`** (DEV-150 to DEV-154, #1265): the normal window that also writes the event log (every kind, no note text, typed text or
+  note names; `--dev=content` adds them for that run) to a private file `<cache>/shale/dev-logs/<UTC date-time>.jsonl`, which stops at 50 MB
+  (last line `{"kind":"truncated"}`); the ten newest logs are kept. The `flow.*` spans (DEV-026) go into it by name and phase. A bar says
+  "Dev logging on" while it runs; at exit a `coverage` line and a short text on stderr count the blind spots (kinds never logged, input
+  frames and clicks with no visible result).
   **Online** (#831, BUILD-050 to BUILD-053, SITE-088): every release also has the guide as a website,
   `shale-userguide-site-<version>.tar.gz` (the program's own site export of the guide with its publishing settings,
   built by Hugo with Pagefind search), and GitHub Pages serves every version that is not archived at
@@ -1106,7 +1238,11 @@ The settings stay open until closed (✕, Esc or the ⋯ button; a click outside
   in three sizes.
 - Local calendars (`.ics` files, for testing; with sample events) and **CalDAV** calendars
   (for example Nextcloud). Each CalDAV calendar has its own automatic sync interval (15 minutes
-  by default).
+  by default). **CalDAV is an add-on** (#1023, EXT-197 to EXT-199): the program `shale-source-caldav` ships next to Shale and is on by
+  default; it reaches the server only through Shale and never sees the password, which is kept once in a login of Settings → Add-ons
+  (Logins) that CardDAV can use later too. CalDAV calendars of an earlier version move to it by themselves at the first start. A
+  calendar whose add-on is off or not installed stays in the list and in the sidebar's Calendar pane, dimmed, with a note and a
+  button that opens the add-on's page.
 
 ![Week view and event details](userguide/z_media/screenshots/calendar-week.webp)
 
@@ -1114,6 +1250,11 @@ The settings stay open until closed (✕, Esc or the ⋯ button; a click outside
   categories, reminders and notes. **Edit** and **Delete** work for local and CalDAV calendars. Delete asks first ("Delete
   “Title”?"), and a copy of the event is kept in `calendar-trash` in the data folder. A CalDAV
   save or delete that cannot be sure the server still has what Shale read is refused.
+- **Attendees in the event dialog** (CAL-048 to CAL-052, #1306): New event and Edit event have an **Attendees** row of chips (a ✕ removes one). Typing suggests the people of
+  every address book by name and e-mail, as when you address a mail; **Enter or Tab** takes the highlighted one, and a name or address no book has becomes a
+  **new** person (`Name <address>`, a bare address and a plain name all work). **Save** writes each attendee that has an address to the event (`ATTENDEE` with name,
+  address and "no answer"), for local and CalDAV calendars, makes a person note for each new person in your own address book and tells you how many; with no own
+  address book the event is saved and no notes are made, which the toast says. `{{event:attendees}}` then links all of them in a meeting note.
 - **Move and resize by dragging** (CAL-036 to CAL-042, #928, #941): drag an event to another time or day (week and day views;
   times snap to 15 minutes and the length stays) or to another day (month views), and drag the strip at the bottom edge of a
   block to change its length (at least 15 minutes; all-day events go by whole days and have no edge). A plain drag that ends
@@ -1153,10 +1294,10 @@ The settings stay open until closed (✕, Esc or the ⋯ button; a click outside
 
 ![Calendar settings](userguide/z_media/screenshots/calendar-settings.webp)
 
-- Settings → Calendar: add local calendars or CalDAV accounts ("Find calendars" asks the
-  server), choose colours, show or hide calendars, and set the sync interval per calendar. **Edit**
-  on a CalDAV calendar changes its address, user name or password (empty password = keep the saved
-  one); a new user name or password also goes to the other calendars of the same server and user.
+- Settings → Calendar: add local calendars or the calendars of a CalDAV account ("Add a CalDAV account" opens the form of a new
+  account in Settings → Add-ons and keeps what you changed here; "Find calendars" asks the account's server through the add-on),
+  choose colours, show or hide calendars, and set the sync interval per calendar. The **Account** button of a CalDAV calendar opens the
+  page of its account, where the address, user name and password are changed once for all of its calendars.
 
 In a narrow sidebar the header wraps: the month name on its own line, the buttons below it, never over it (LAY-019).
 
@@ -1247,8 +1388,8 @@ In a narrow sidebar the header wraps: the month name on its own line, the button
   Imports are read within a budget: a PDF or Word file over 256 MiB, an iCalendar file or canvas over 32 MiB, or a drawing with more
   than 100 000 elements is refused with a message ("too large to open"), and a chat file longer than its message says is not saved (SEC-059).
 - **Keyboard first.** One of the three panes has the keyboard and is framed in the accent
-  colour; Ctrl+H / Ctrl+L (Cmd+Shift+H / Cmd+Shift+L on macOS; the keys that go between the file list and the editor) move it between
-  folders, list and message, and from the folders on into the left sidebar. The three panes keep
+  colour; h / l move it out of / into the pane, between
+  folders, list and message (the actions "keyboard one place to the left / right" have no default key and go on from the folders into the left sidebar; Ctrl+0 puts it there). The three panes keep
   a least width (170, 220 and 280 points): in a window too narrow for them the panes scroll
   sideways and the pane that has the keyboard is scrolled into view. j / k act in that pane
   only: folder, message or scroll. `/` goes to the search field (↓ or Enter there go into the
@@ -1344,6 +1485,7 @@ key or a passphrase, never looks a key up on the network by itself, and tells yo
   encrypted part with other parts or text is not decrypted and says so; decrypted text is shown as its own
   message and never joined with anything else of the mail; there is no HTML and no link is followed or
   made clickable. Signed-and-encrypted mail works in both orders and when OpenPGP does both at once.
+- **Hybrid keys and a hint for small RSA keys** (#1038). Keys of GnuPG 2.5 with an ML-KEM encryption subkey (`gpg --quick-gen-key … pqc`) are listed, found, used to encrypt and to decrypt like other keys. In Accounts…, a secret key that is RSA below 3072 bits has a short hint under it (nothing is blocked). The user guide says which key to choose and what a hybrid key protects.
 - **Answers to encrypted mail.** Reply, Reply all and Forward of a decrypted mail start with Encrypt on;
   sending such an answer unencrypted asks first.
 - **Writing.** Set the key of an account in Accounts…, the account, *Signing and encrypting* (the lists come
@@ -1393,7 +1535,10 @@ key or a passphrase, never looks a key up on the network by itself, and tells yo
   "Markdown note"), not an attachment (IMP-033). When it has headings but no `#`, a box "Lift headings
   (## → #, ### → ##, …)" is ticked: all headings move up so that the highest becomes `#`; code and front
   matter stay as they are (IMP-034).
-- **A DokuWiki** is imported once with `shale import dokuwiki <tar or folder> --folder <new folder>`: namespaces become folders, start pages folder notes, DokuWiki syntax Markdown, media go to the vault's media folder, the plugins note, wrap, tag, folded, mermaid and include are mapped, and a report note lists what stayed as text or has no clean Markdown form. The source is hostile input (bounded, no links or device files) and nothing is written when anything fails (IMP-088 to IMP-098, CLI-039).
+- **A DokuWiki** is imported once, by the importer of the DokuWiki add-on, from its own page (Settings → Add-ons → DokuWiki: Read from, Into a new folder, Import, Cancel, the run and a link to the report; the link **DokuWiki import…** in the Import dialog's row "More ways to import" and at the end of Settings → Import opens it, EXT-243, EXT-244) or with `shale import dokuwiki <tar or folder> --folder <new folder>`: namespaces become folders, start pages folder notes, DokuWiki syntax Markdown, media go to the vault's media folder, the plugins note, wrap, tag, folded, mermaid and include are mapped, and a report note lists what stayed as text or has no clean Markdown form. The source is hostile input (bounded, no links or device files; an archive is unpacked by Shale's own checked reader) and nothing is written when anything fails (IMP-088 to IMP-098, CLI-039, EXT-143).
+- **An add-on may bring importers** (`[[importers]]` in its manifest): Shale picks the folder or archive with you, checks it, runs the helper in its sandbox (read-only input, no network, no vault) and writes what it proposes as a new folder of notes and files, all at once or not at all; the text is inert, with a few HTML tags kept, and choosing the new folder is the permission for that one run. `shale import <importer> <source> --folder <new folder>` runs any importer by its key or its own word (EXT-143 to EXT-148). The form of an importer is drawn by Shale on the page of its add-on (EXT-243), found by the settings search.
+- **An add-on may declare an engine** (`[[engines]]` in its manifest, #1026, EXT-220 to EXT-222): a compile service that turns a prepared folder into one PDF. An entry has an `id`, a `name`, `output = "pdf"`, `accepts = "typst"` and `limits` (`wall_seconds` at most 600, `max_pages` at most 5000, `max_bytes` at most 1 GiB); an unknown output or input, a limit above its ceiling, a missing field or an id twice makes the add-on's package refuse to install, with a message that names the field. Shale lists the engines of the installed add-ons and which of them are switched on, hands one a read-only input folder (`main.typ`, the pictures as links, the packages, the fonts) and takes back one PDF it has checked; the **Typst add-on** is the first (EXT-221 to EXT-229, see **Export through Typst** below). The page of an add-on with an engine asks `engine/check` and shows its version and fonts, or that it is disabled and why.
+- **An add-on may ask for a link to its own page** (`[[links]]` in its manifest, #1240, EXT-238 to EXT-240): a `place` (a fixed list of the host: `settings.import`, `dialog.import`, `dialog.new-note`, `view.chat`, `settings.addons`), a plain `label` of at most 60 characters with an optional per-language `labels` table, and an optional `section` of the add-on's page. A link only opens that page, nothing runs. An entry that is not valid (an unknown place, an empty text, a section the page does not have, too many: 16 per add-on, 4 per place) is left out alone and listed on the add-on's page under **Links not shown**; the add-on still loads, and an older Shale ignores the table. The signed index may carry the same entries for an add-on that is not installed yet. **The places draw them** (EXT-239 to EXT-242, #1240): `settings.import` at the end of Settings → Import and `dialog.import` in the row "More ways to import" of the Import dialog; `dialog.new-note` below the templates in "New note from template"; `view.chat` in the chat view when it has no account or no room chosen; `settings.addons` in the add-on's row. Each link is a text button with the add-on's name as its tooltip; those of all add-ons in a place are in the order of the add-ons' names, eight at most and then the line "and N more…" to Settings → Add-ons; one of an add-on that is off or only in the index is dimmed and opens its page with the note to switch it on or install it. An importer whose add-on has a link in the Import dialog has no button there.
 - **Word files** (`.docx`) become notes through **pandoc** when you turn that on in Settings →
   Import and pandoc is installed (`sudo pacman -S pandoc-cli` / `sudo apt install pandoc`, `brew
   install pandoc`, `winget install JohnMacFarlane.Pandoc`); Shale finds it in `PATH` and the usual
@@ -1411,20 +1556,21 @@ key or a passphrase, never looks a key up on the network by itself, and tells yo
   without pandoc, a `.docx` is an attachment as before; the dialog says when pandoc is missing.
 
   ![The Import tab of Settings](userguide/z_media/screenshots/settings-import.webp)
-- **Clip target of the web clipper** (CLIP-057, CLIP-058, CLIP-062, CLIP-063, rabalyn/shale#614): **Settings → Import → Web clipper**
+- **Clip target of the web clipper** (CLIP-057, CLIP-058, CLIP-062, CLIP-063, rabalyn/shale#614): **Settings → Web clipper** (a page of its own below Add-ons, EXT-237, rabalyn/shale#1093; it was in Settings → Import)
   picks the vault (from the known vaults; one that was forgotten stays chosen and is shown as "missing" until another is picked) and the folder in it
   (relative to the addons folder of that vault, default `Clips`, checked by the addons path rules; empty means the default, never the top of the addons folder) where web pages saved with the browser extension become notes: `<addons>/<clip folder>/<year>/<month>/` for the note and `<clip folder>/data/<year>/<month>/<note name> files/` for its pictures (ADDON-017, ADDON-018). The choice is global and
   device-local (`[clipper]` in `config.toml`), never written into a vault, and counted by `clipper.rev`, which every change raises by one. The browser
   extension can ask for a change through the native host (`set_target`); Shale is the only writer of the settings, so it applies the request when it
   sees the file, only when the extension saw the current revision and named a known vault and a good folder, and otherwise drops it with a message.
-- **Browsers for the web clipper** (CLIP-013 to CLIP-015, rabalyn/shale#617): **Settings → Import → Browsers for the web clipper** lists Firefox, Chrome,
+- **The web clipper's page** (EXT-237, rabalyn/shale#1093): Settings → Web clipper is made by Shale, not by an add-on (the Add-ons page does not list it); it says how to get the browser extension and that the extension's own options (article or whole page, pictures) are in the browser, and holds the clip target and the browsers below. The settings search finds them there; the settings file did not change.
+- **Browsers for the web clipper** (CLIP-013 to CLIP-015, rabalyn/shale#617): **Settings → Web clipper → Browsers for the web clipper** lists Firefox, Chrome,
   Chromium, Brave, Edge and Vivaldi with a box each. Ticking one writes the native-messaging manifest `app.shale.clipper.json` where that browser reads it (on
   Windows in Shale's data folder and named by a registry value below `HKEY_CURRENT_USER`), naming this program by absolute path and the extension by its fixed ID;
   unticking removes only what Shale wrote. A manifest left by a moved or updated Shale shows "installed, but out of date" with an **Update** button, and a file of another program in the
   place is left alone. Next to a Flatpak browser the setting says it cannot work (its sandbox); Firefox as a Snap needs
   `widget.use-xdg-desktop-portal.native-messaging` turned on, and other Snap browsers are not promised.
 - **Saved web pages and the Import dialog** (CLIP-009, CLIP-071, CLIP-073, rabalyn/shale#792): a page saved with **Save to Shale with Import dialog**, or with
-  **Save to vault** while the vault's setting **Show the Import dialog** is on (Settings → Import, on until answered), opens the Import dialog with the
+  **Save to vault** while the vault's setting **Show the Import dialog** is on (Settings → Web clipper, on until answered), opens the Import dialog with the
   note, its proposed folder (the clip target), tags and file name, all editable; the page stays in the spool until Import is pressed, and
   Cancel (or Esc) discards it with the notice "Clip discarded – clip it again in the browser to bring it back". Several pages are asked one after the other. The first
   page for a vault that has no answer yet asks once whether to show the dialog or save without it, and the answer is kept in that vault's own settings. The dialog
@@ -1527,7 +1673,7 @@ key or a passphrase, never looks a key up on the network by itself, and tells yo
 - **Thread view** (NAV-070, KEY-050): a panel of the right sidebar lists the notes with the same
   `thread-id` as the open note, oldest first, with date, sender and title and the current one marked; a
   click opens the note (a pinned tab is not replaced). Ctrl+Shift+PageUp / Ctrl+Shift+PageDown step to
-  the previous / next mail or post of the thread, Ctrl+Shift+T opens the view and gives it the keyboard.
+  the previous / next mail or post of the thread, the command palette (Ctrl+Shift+P) opens the view and gives it the keyboard (the action `global.thread_overview` has no default key).
 - Drop onto a folder in the file list to import into that folder, or onto a note to also add
   links to the new notes there.
 - After an import of two or more items a window, **Import summary**, says what was made: the new
@@ -1687,8 +1833,8 @@ key or a passphrase, never looks a key up on the network by itself, and tells yo
 
 Matrix chat in one feature: sign in (any homeserver with a browser login, OAuth or older single sign-on), verify the
 device and unlock the old encrypted history with the recovery key, read spaces, rooms, threads, pictures and files,
-save messages and archive rooms into the vault, and search them, and write: messages, replies, thread replies, reactions, edits and deletions of your own messages, with guards against sending by accident. It is the cargo feature `matrix`
-(on by default, in the release builds and in `cargo build` from source; `--no-default-features --features typst` leaves it out, CHAT-001). The guide has a walk-through for
+save messages and archive rooms into the vault, and search them, and write: messages, replies, thread replies, reactions, edits and deletions of your own messages, with guards against sending by accident. It is the Matrix add-on
+(a helper program that Shale starts and talks to through the protocol, installed and switched on in Settings → Add-ons; there is no cargo feature, EXT-180; on Linux and macOS it runs in the sandbox behind the connection broker (macOS since #1046), on Windows in process; without it Settings → Matrix shows a note and a button to the add-on's page, EXT-186; accounts and stores of earlier versions are moved over at the start, EXT-174; a redirect to another server asks first, with "This is the new address of my server"). The guide has a walk-through for
 a made-up university, Northfield University (`matrix.northfield.example`, login through `login.northfield.example`): *Matrix at Northfield University*.
 
 ![The rooms of a Matrix account](userguide/z_media/screenshots/chat-rooms.webp)
@@ -1749,13 +1895,13 @@ a made-up university, Northfield University (`matrix.northfield.example`, login 
   (those with Matrix's `m.favourite` tag, not in Unread), above the spaces, direct messages and other rooms. A room is shown
   once; the group headings carry the badges of the rooms they show, so the account's count is unchanged; the search filters
   both groups. **Add to favourites** / **Remove from favourites** in the room's **⋯** menu and the list's context menu (not for
-  a space) write the tag (`Room::set_is_favourite`, `matrix/chat_send.rs`, reached only through `ChatCommand::SetFavourite`,
+  a space) write the tag (`Room::set_is_favourite`, `crates/shale-addon-matrix/src/chat_send.rs`, reached only through `ChatCommand::SetFavourite`,
   CHAT-501); the entry says "Saving…" until the room list reports the tag, and a failure says why. A tag set in another
   client reaches the list by the sync.
 - **Change a room's notification mode** (CHAT-530, CHAT-174, #800): the **⋯** menu of a room's header and the room
   list's context menu have **Notifications** with *All messages*, *Mentions and keywords only* and *Mute*, the current
   one ticked. A pick writes the account's push rule for that room (the one write of the chat so far:
-  `matrix/chat_send.rs`, reached only through `ChatCommand::SetNotifyMode`, CHAT-501) and the room says "Saving…"
+  `crates/shale-addon-matrix/src/chat_send.rs`, reached only through `ChatCommand::SetNotifyMode`, CHAT-501) and the room says "Saving…"
   until the settings subscription reports the mode; a failure says why and changes nothing. No keyword or global rule
   is touched.
 - The **Chat** view is laid out like a chat app: the rooms of every account on the left (spaces with their
@@ -1840,6 +1986,16 @@ a made-up university, Northfield University (`matrix.northfield.example`, login 
 - Open tabs come back with the others after a restart (CHAT-111). Try it without an account:
   `shale --screenshot out.png --view chat` (also `chat-rooms`, `chat-thread`).
 
+## Forges: issues, pull requests, commits and CI of your forge accounts
+
+The views of the **forge add-on** (the helper `shale-source-forge`, epic #1327, ADR-0081): read the issues, pull requests, commits and Actions runs of GitHub, Gitea, Forgejo and GitLab accounts without leaving Shale. This part is the window's side (#1332); the add-on reads GitHub, Gitea, Forgejo, Codeberg and GitLab accounts (#1331, #1333, #1334), and writing back is another part of the epic. The add-on is not installed by default: without it the Forges section of the sidebar and the Forges tab say so, with a button to the add-on's page (FRG-026).
+
+- **The sidebar section "Forges"** (a ribbon icon of a forking line, hidden until an account exists, like Chat; FRG-132): the accounts, each with its kind in words and a red dot when the latest run of a followed repository failed; under an account the followed repositories, each with **Issues**, **Pull requests**, **Commits** and **Actions**, the counts the forge reports (open issues and pull requests on Gitea and Forgejo; GitHub and GitLab give no pull request count, so it shows 0, and GitHub's issue count includes pull requests), and a red "failed" marker at Actions; **All repos…** opens a fuzzy picker over the account's repositories. A click opens the list in a tab (Shift or middle click: a tab of its own).
+- **The list tab** (FRG-133, FRG-134, FRG-137): filter chips **Open / Closed / All**, **Mine**, **Assigned**, **Review requested** (pull requests; GitLab has no such filter, the chip has no effect there) and **Label**; a filter box that fuzzy-filters the page at once, and Enter asks the server for the text. A row shows the state as an icon **and** a word, `#N`, the title, label chips, the author, how long ago, the comment count and, for runs, a CI chip with its state in words (pull requests and commits: #1337). `j` and `k` move, Enter opens the detail, `n` and `p` turn the page, `/` goes to the filter box; the footer says "30 of 412", "updated 12 seconds ago" (and "stale, refreshing" when the answer was older than its time to live) and has the refresh button. The commits list shows the short SHA and the subject; the Actions list the workflow, the branch and what started the run.
+- **The detail pane** (a split on the right, or in the place of the list on a narrow window; FRG-135, FRG-136): the title, the state, labels, assignees, the milestone, a CI row (today only for a run in Actions, as one chip with the run's state that opens the run: a pull request, an issue or a commit shows no CI, and a chip per check is #1337, FRG-135), the body drawn with Shale's own Markdown and the comment timeline, loaded in pages (**More comments**). **Open in browser**, **Copy link** and **Copy as Markdown link** work; **Follow** (a note per item) is hidden until it works (#1336, FRG-203). Nothing writes to the forge from these views.
+- **Text from a forge is untrusted** (FRG-012, FRG-013, FRG-014): titles, names and labels lose their control and direction-changing characters, so a hostile title cannot reorder its row; a body is made inert like every text of others (`[[…]]`, `![[…]]` and `file:` addresses stay text), raw HTML is shown as text, a picture is a link and is never loaded by itself, and a link opens only through the address check of the opener.
+- The views never wait for the add-on: what a request has not answered yet shows "Loading…", a stopped add-on shows "not running" and what was loaded, and what the add-on refreshes in the background (`forge/changed`) is asked for again by the views that show it. `shale --view forge` (also `forge-hostile`, `forge-pulls`, `forge-commits`) shows the views with made-up accounts.
+
 ## Paperless-ngx: the server of a vault
 
 ![Settings, Paperless](userguide/z_media/screenshots/settings-paperless.webp)
@@ -1853,11 +2009,11 @@ a made-up university, Northfield University (`matrix.northfield.example`, login 
 
 ## Zammad: tickets of your helpdesk as notes
 
-Zammad is an **add-on** (`crates/shale-addon-zammad`, Settings → Add-ons → Zammad, #1020): it runs as the helper `shale-source-zammad` next to the `shale` program in the sandbox of EXT-031 without any network of its own (it reaches Zammad only through the host's `http/request`, which adds the token), on Windows and macOS inside the program until their sandboxes are verified (#1046). An install of the built-in Zammad moves over by itself at the first start (accounts, tokens, data files, retention settings; the notes stay where they are, EXT-108), and the first note it writes into a vault asks you once (Allow or Not now, EXT-020).
+Zammad is an **add-on** (`crates/shale-addon-zammad`, Settings → Add-ons → Zammad, #1020): it runs as the helper `shale-source-zammad` next to the `shale` program in the sandbox of EXT-031 without any network of its own (it reaches Zammad only through the host's `http/request`, which adds the token), on Windows inside the program until its sandbox is verified (#1046); macOS runs the helper in its Seatbelt sandbox like Linux. An install of the built-in Zammad moves over by itself at the first start (accounts, tokens, data files, retention settings; the notes stay where they are, EXT-108), and the first note it writes into a vault asks you once (Allow or Not now, EXT-020).
 
 ![Settings, Add-ons, Zammad](userguide/z_media/screenshots/settings-zammad.webp)
 
-- **An account** (Settings → Add-ons → Zammad, ZAM-001, ZAM-002, EXT-104): a name, the address of the Zammad server (`https`, or `http` on this computer), the token (a personal access token with `ticket.agent`; it is kept in the system keyring like the other accounts' secrets and never in a log or on a command line), the folder of the notes below the addons folder of the vault (default `Zammad-Tickets`, so `addons/Zammad-Tickets`; the notes are in `<year>/<month>/` of the ticket's creation, the attachments in `data/<year>/<month>/<number> <title> files/`, a note you move there stays where you put it, ZAM-045, ZAM-050, ZAM-053), the queries and the sync settings. **Check the account** says who the token is, whether it may read tickets (a token without `ticket.agent` is not refused by Zammad, so the right is found by asking for another user) and whether the search has an index. Saving makes the computer the one that syncs the vault.
+- **An account** (Settings → Add-ons → Zammad, ZAM-001, ZAM-002, EXT-104): a name, the address of the Zammad server (`https`, or `http` on this computer), the token (a personal access token with `ticket.agent`; it is kept in the system keyring like the other accounts' secrets and never in a log or on a command line), the folder of the notes below the addons folder of the vault (default `Zammad-Tickets`, so `addons/Zammad-Tickets`; the notes are in `<year>/<month>/` of the ticket's creation, the attachments in `data/<year>/<month>/<number> <title> files/`, a note you move there stays where you put it, ZAM-045, ZAM-050, ZAM-053), the queries and the sync settings. **Check the account** (a button of the form, for a saved account, with a spinner while it asks) says who the token is, whether it may read tickets (a token without `ticket.agent` is not refused by Zammad, so the right is found by asking for another user) and whether the search has an index. Saving makes the computer the one that syncs the vault.
 - **Only configured queries are synced** (ZAM-013 to ZAM-017): named queries in the syntax of Zammad's search box, with examples to start from (tag, group, state, title, own tickets, a time range, a text in articles), a **Preview** button on each query row (the count and the first five titles, asked in the background as the sync would ask, ZAM-015, #1094) and a pause switch. **An age limit** (ZAM-124, #1094): *Only tickets updated in the last (days)* (0: none) counts from a ticket's last update, back from the time of each run, and is part of the search text, so the question before a first sync and the preview count what is fetched; the narrower of it and the global fetch window wins, and it never changes a note that exists. A query whose text changed, or a widened limit, runs completely once (ZAM-125). A ticket that several queries find is one note that names them all.
 - **The sync** (ZAM-030 to ZAM-040): the first run of a query fetches everything in order of the ticket ids with progress and Cancel, resumes after a stop and asks first above 2000 tickets; later runs ask `(<query>) AND updated_at:[<last good start minus a day> TO *]` (the range form is the one that works; the day is fixed, there is no "look back days" setting any more), fetch only the tickets whose `updated_at` differs from the note's `zammad-updated-at`, and never record a run that had a failed page or ticket. One task per account in the busy registry, by hand, at start and every hour by default (off, at start, 1, 3, 6, 24 hours). It **never deletes**: nothing of a vanished ticket, a removed query or a removed account leaves the vault, except through the optional retention of the next point.
 - **Retention and the fetch window** (ZAM-046 to ZAM-049, USE-029, USE-030, #878): a cache row of the add-on ("Zammad: …", reported by the add-on while it runs, EXT-058) in Settings → Data → How long caches are kept and in Data usage, like the other caches; its settings are the table `caches.addons."zammad/tickets"`. *Keep tickets for N months* (off by default; asks first, with the number of notes it would touch) moves an older ticket's note and files to the vault's trash (its id is retired on this computer) or anonymizes it (names, addresses and phone numbers become `Person-xxxxxx`, the files go to the trash, the sync leaves the note alone); a file that another note still links to is never trashed: it moves to `addons/shared/data/<year>/<month>/<hash>.<ext>` with every link to it rewritten (ZAM-119, ZAM-120, ADDON-032 to ADDON-034, ADDON-037, #999); *fetch tickets updated within* limits what the sync fetches. The contact notes of the Zammad address book come with it: a contact that no younger ticket names goes to the trash too (ZAM-048, #1017). The scheduled cleanup runs it, "Clean up now" runs it at once. Data usage also lists the sync state (a cache) and the retired ids. The account page links to these settings.
@@ -1877,8 +2033,13 @@ Zammad is an **add-on** (`crates/shale-addon-zammad`, Settings → Add-ons → Z
 
 ![People list](userguide/z_media/screenshots/people-picker.webp)
 
-- **The addons folder** (ADR-0058, ADDON-001 to ADDON-026 and ADDON-039, #890): everything a source syncs, imports or caches into a vault (mail and event imports, saved posts, saved chats, web clips, Zammad tickets and contacts) is to live below one folder of the vault, `addons/` by default, a per-vault setting in Settings → Vault → **Addons folder** (ADDON-008) that must be a folder below the vault and is checked, on the resolved path, when it is saved and each time it is used (a `..`, a full path, a drive or UNC prefix, a name a platform cannot hold, a link or junction that leads out, the vault root, `.shale/` and `.git/` are refused, ADDON-003 to ADDON-007). Each source has `<source>/<YYYY>/<MM>/` for its notes and `<source>/data/<YYYY>/<MM>/` for its files, by the item's own date in local time (ADDON-009, ADDON-010); the person's own address book and `z_media/` are not addons (ADDON-015). The one list of the source folders (`source_folders::source_folders`, ADDON-019, NAV-076) names each source's folder below the addons folder and, until the existing vaults are moved, the folder the setting names today. The Zammad tickets, the mail and event import and the saved posts already use it (ADDON-009 to ADDON-011, ZAM-045, ZAM-050, ZAM-053, IMP-003, IMP-004, IMP-006, SOC-012), and so do the guards (ADDON-019, ADDON-025): the ignore rules name one rule for the addons folder, the push check, publishing and the personal-data check treat everything below it as private, a note dragged out of it stays private by its type and Shale says so, and the data usage lists each addon by its folder. The one-time **move of existing vaults** (ADDON-020 to ADDON-024, ADDON-027 to ADDON-030, `addons/migrate.rs`) runs at every start as a background job with progress and Cancel (JOB-001): the notes of the chat archive, the mail, event and post imports and the web clipper that lie outside the addons folder (found by type, wherever they lie: the chat archive and clip folders are global settings that are converted once at the first start to their last name and never name an old vault folder, ADDON-039; Zammad is not part of it) go to `<source>/<year>/<month>/` and their files from `z_media/` to the source's `data/` folder (a file another note embeds is copied), every link in the vault is rewritten by the engine of rename (VAULT-013, VAULT-016), nothing is overwritten, a file that cannot be moved stays and is tried again at the next start or with Settings → Vault → **Move now**, an interrupted move resumes before any sync (a journal in the device-local state) and the syncs wait while it runs, one history snapshot holds the move, and `addons_moved` in the vault's settings tells a second device that the files are moved and a Shale older than that layout to update. Changing the addons folder asks and moves the whole folder with its links (ADDON-008). **A file that a private note links counts as private** (ADDON-036, ADR-0063, #999): the push check holds a picture or PDF in `z_media/` or `addons/shared/` that a ticket, mail or other private note links, and publishing leaves it out (the public note shows the link as text with a warning) unless the private note is published too, because the link index decides, not the folder. The Git LFS media patterns have no folder, so they cover `addons/shared/` too (SYNC-101), and publishing copies every vault file a note links, also outside the note's folder (SITE-097).
-- Contact notes live in the **address books** of the vault: a named list of folders (Settings → Vault → Address books: add, rename, remove). The first book of your own is the people folder (default `Adressbuch`), where new contacts are made; an old vault with only a people folder shows it as one book "People".
+- **The addons folder** (ADR-0058, ADDON-001 to ADDON-026 and ADDON-039, #890): everything a source syncs, imports or caches into a vault (mail and event imports, saved posts, saved chats, web clips, Zammad tickets and contacts) is to live below one folder of the vault, `addons/` by default, a per-vault setting in Settings → Vault → **Addons folder** (ADDON-008) that must be a folder below the vault and is checked, on the resolved path, when it is saved and each time it is used (a `..`, a full path, a drive or UNC prefix, a name a platform cannot hold, a link or junction that leads out, the vault root, `.shale/` and `.git/` are refused, ADDON-003 to ADDON-007). Each source has `<source>/<YYYY>/<MM>/` for its notes and `<source>/data/<YYYY>/<MM>/` for its files, by the item's own date in local time (ADDON-009, ADDON-010); the person's own address book and `z_media/` are not addons (ADDON-015). The one list of the source folders (`source_folders::source_folders`, ADDON-019, NAV-076) names each source's folder below the addons folder and, until the existing vaults are moved, the folder the setting names today. The Zammad tickets, the mail and event import and the saved posts already use it (ADDON-009 to ADDON-011, ZAM-045, ZAM-050, ZAM-053, IMP-003, IMP-004, IMP-006, SOC-012), and so do the guards (ADDON-019, ADDON-025): the ignore rules name one rule for the addons folder, the push check, publishing and the personal-data check treat everything below it as private, a note dragged out of it stays private by its type and Shale says so, and the data usage lists each addon by its folder. The one-time **move of existing vaults** (ADDON-020 to ADDON-024, ADDON-027 to ADDON-030, `addons/migrate.rs`) runs at every start as a background job with progress and Cancel (JOB-001), **after a question the first time on this computer** (ADDON-041, #1389: the folder, what moves where and how many notes get links rewritten; Move is the yes, saved in the device settings as `addons_move_yes`, Not now changes nothing; until the answer the sources and add-ons write nothing): the notes of the chat archive, the mail, event and post imports and the web clipper that lie outside the addons folder (found by type, wherever they lie: the chat archive and clip folders are global settings that are converted once at the first start to their last name and never name an old vault folder, ADDON-039; Zammad is not part of it) go to `<source>/<year>/<month>/` and their files from `z_media/` to the source's `data/` folder (a file another note embeds is copied), every link in the vault is rewritten by the engine of rename (VAULT-013, VAULT-016), nothing is overwritten, a file that cannot be moved stays and is tried again at the next start or with Settings → Vault → **Move now**, an interrupted move resumes before any sync (a journal in the device-local state) and the syncs wait while it runs (each move is written to the journal before it is made, ADDON-043), a note whose links could not be rewritten is an open link, listed in Settings → Vault and tried again at every start without holding up the sources or the sync (ADDON-042, #1401), one history snapshot holds the move, and `addons_moved` in the vault's settings tells a second device that the files are moved and a Shale older than that layout to update. Changing the addons folder asks and moves the whole folder with its links (ADDON-008). **A file that a private note links counts as private** (ADDON-036, ADR-0063, #999): the push check holds a picture or PDF in `z_media/` or `addons/shared/` that a ticket, mail or other private note links, and publishing leaves it out (the public note shows the link as text with a warning) unless the private note is published too, because the link index decides, not the folder. The Git LFS media patterns have no folder, so they cover `addons/shared/` too (SYNC-101), and publishing copies every vault file a note links, also outside the note's folder (SITE-097).
+- Contact notes live in the **address books** of the vault: a named list of folders (Settings → Vault → Address books: add, rename, remove). The first book of your own is the people folder (default `Adressbuch`), where new contacts are made; an old vault with only a people folder shows it as one book "People". A click on a red link (or `gt`) asks where to make the note: **Use <person>** first when a person of any book has that name (also "Last, First"), then **New person in <book>**, **New note in <usual folder>** and **New note in another folder…** (the books come first on an attendee line); a note made in a book has no date prefix and has `created:`, and a note moved into a book becomes a person note (LINK-042, LINK-043, PPL-022 to PPL-027, #1204).
+- **A link to a missing person makes the person** (LINK-042 to LINK-044, PPL-022 to PPL-027, #1204, #1236): a click on a link to a missing
+  note asks where to make it: **Use <existing person>** first when a person note of any address book matches the name or address, then
+  a new person in an address book (no date prefix), a new note in the usual folder or another folder. On an attendee line (under an `Attendees` heading or in the `attendees` property, also in a callout
+  or a table cell) the address books come first, elsewhere the usual folder. A note made in an address book has no date prefix, a note moved into one becomes a
+  person note, and the book's person template is used when its folder rule names one.
 - Type `[[p ` and a name to pick a person from any of the books. The link that is written is a normal
   `[[Name]]` link, so other markdown tools understand it too. "New contact" makes a contact note
   from a template (e-mail, phone, organization, notes).
@@ -2041,13 +2202,13 @@ installer and `tlmgr` connect to the mirror only (SEC-060).
   calendars, calendar trash, recovered notes and the file history of a vault that has no `.git` (with `.git` it is
   counted in the vault's `.git/`), and, when notes link media from outside the vault, **Outside media linked by this
   vault**: the files that are there, each once, with their size, and how many are not found or not set up (USE-026).
-  In a build with Matrix support, each Matrix account has **Matrix store of @you:server** (its encrypted store: room
+  With the Matrix add-on installed, each Matrix account has **Matrix store of @you:server** (its encrypted store: room
   state, the cache of events, the keys and the cache of media), and a vault with saved chats shows **Chat archive:
   notes and the files they link** (the `type: chat-…` notes and the `z_media/` files they link, part of the vault's
   lines, CHAT-424, CHAT-427). Nothing in this part can be deleted here.
-- With Matrix support, each account has a **Matrix media cache** row among the caches (size, **Clear**): Clear empties
+- With the Matrix add-on, each account has a **Matrix media cache** row among the caches (size, **Clear**): Clear empties
   the Matrix client's cache of pictures and files only, never the keys, the rooms or the sign-in (CHAT-426, CHAT-427).
-- With Matrix support, each Matrix account also has a **Matrix message cache** row (**Clear message cache**: the
+- With the Matrix add-on, each Matrix account also has a **Matrix message cache** row (**Clear message cache**: the
   stored messages load from the server again; keys, notes and sign-in stay, CHAT-456, CHAT-457), and Settings → Data →
   "How long caches are kept" has a block **Matrix @you:server** per account (CHAT-451…CHAT-460): the limits of the media
   cache, **Forget the messages of rooms not opened for N days** (off by default), and **Archive history back to** (the
@@ -2072,6 +2233,7 @@ installer and `tlmgr` connect to the mirror only (SEC-060).
 - **`shale <group> <verb>`** (#662, ADR-0050, CLI-001 to CLI-009) runs an action without a window: `export pdf <note|folder> -o <file>`,
   `export site <out>`, `publish site`, `vault check`, `update check`, `sync now` and `sync status`; `shale help [<command>]` shows them,
   all read from one table. `shale <folder>` and the window's own options (`--screenshot`, `--size`) are as before.
+  `--overlay keys` shows the keys pressed (the last five chips: chords and named keys, and what you type as one chip per run of typing that grows, the last 24 characters; the vim mode and the command as it builds) at the bottom right of the window, for recordings and screen sharing; pasted text is not shown, nothing while a password is typed (KEY-082 to KEY-086).
   The old `shale --export-pdf` and `shale export-site` still work for two releases and say what replaced them on stderr.
 - **More commands** (CLI-025, CLI-027, CLI-031 to CLI-033, CLI-036): `import files <files…> --folder <f> [--tag <t>]`,
   `vault check --fix`, `update install`, `mail fetch [<account>]`, `export docx <note> -o <file>` and
@@ -2148,12 +2310,18 @@ installer and `tlmgr` connect to the mirror only (SEC-060).
 
 ![Settings, Add-ons: the add-ons that ship with Shale, off until switched on](userguide/z_media/screenshots/settings-addons.webp)
 
+- **A page for each add-on below Settings → Add-ons** (#1093, EXT-230 to EXT-236): the tab list has, directly below **Add-ons** and indented like Vim, one page for every
+  add-on that is installed or ships with Shale (also one that is switched off), in the order of the names shown. The page has the add-on's status (version, state, the
+  banner with **Retry**, a link back to the switch), its settings, its accounts and the sections of its sinks (XWiki's push is there; Settings → Publishing keeps a link to it).
+  An add-on that is **off** is dimmed in the list, and its page says so with a button to switch it on and shows its settings as they are stored, read-only. The Add-ons page
+  only lists the add-ons (name, version, where from, what it may do, the switch, Start and Stop) with a link **Open the page of …**. The settings search finds a setting on its
+  page and finds the page by the add-on's name; nothing in the settings file changed its key.
 - **Settings → Add-ons** (#992, #1028, ADR-0056, EXT-086 to EXT-088, EXT-002, EXT-039): the window now runs the add-on host. The page lists the add-ons that
   ship with Shale (the helpers `shale-source-<id>` next to the program; none is built yet), each with its version, where it comes from, what it may do (its
   capabilities), what it may write into the open vault, a switch and its state, with **Start**, **Stop**, and a banner with **Retry** for one that keeps
   stopping (EXT-002). An add-on is off until switched on (`enabled_addons`), starts only when something asks for it, runs in the OS sandbox or is refused
   with the reason, and is stopped when it is switched off or idle. The vault records the add-ons it uses (`requires` in `.shale/settings.json`) and says
-  "needs add-on X" with an **Enable** button where one is missing or off; an add-on's own settings (the `settings_schema` of its manifest: a switch, a number in a range, a text, a choice) are drawn below the list with their descriptions, saved as `[addons.<id>]` and found by the settings search (#990, EXT-089); nothing installs or switches on without a click. User-facing text says
+  "needs add-on X" with an **Enable** button where one is missing or off; an add-on's own settings (the `settings_schema` of its manifest: a switch, a number in a range, a text, a choice) are drawn on the add-on's own page with their descriptions, saved as `[addons.<id>]` and found by the settings search (#990, EXT-089); nothing installs or switches on without a click. User-facing text says
   "add-on" (the web clipper stays the "browser extension"). Not built yet: installing from the signed list (the rest of #1028), asking for the write
   grant (EXT-033) and the deep link `shale://source/<id>/…`.
   An add-on may write several kinds of notes (**families**, #1053, EXT-111 to EXT-117): each has its own folder, which Settings → Add-ons names under "Folders of …" and lets you rename (`addons.<id>.folders.<family>`), the host writes a link to a note of another kind only when exactly one note matches (else the name as text), makes every text an add-on proposes inert, and takes the links to an add-on's notes out of a note it anonymizes.
@@ -2217,9 +2385,11 @@ installer and `tlmgr` connect to the mirror only (SEC-060).
 
 ## A vault as a website (Hugo)
 
-- **Push to an XWiki** (`shale publish xwiki`, `shale export xwiki`): the chosen notes go to a stock XWiki through its REST API in XWiki 2.1 syntax, one **home folder** of the vault as the target (a path of names, typed or pasted as the page address from the browser), its folders as nested pages, pictures and files as attachments. The login is HTTP Basic over HTTPS (the password in the keyring), or for a wiki behind a company sign-in page (SSO) the **cookies of your browser session** pasted into Shale, kept in the keyring only and sent with the XWiki form token; the check says who is signed in, and a session that has ended stops the run before any write with "sign in again in the browser and paste the new cookie" (XWIKI-047 to XWIKI-052, OPEN-023). A page that was changed in the XWiki since the last push is refused and reported, never overwritten; pages of deleted notes are only reported (XWIKI-001 to XWIKI-052, ADR-0062). **Settings → Publishing → Push to an XWiki** has the switch, the address, wiki, home folder and target with an example line, "Dry run", the login choice (user name and password, or the browser session cookie, each with a field that writes only to the keyring and the how-to for the cookie), the rules with the count of the chosen notes, "Check the connection" and "Push to the XWiki" as background tasks with Cancel, and the list of the refused pages. **Page layouts from front matter** (`xwiki-layout:` simple, article, encyclopedia, minutes or techdoc, the shapes of the office's templates) with the callouts `[!lead]`, `[!infobox]` and `[!summary]` placed in them, a table of contents (`toc`, `toc-start`), a list of child pages and of attachments, the grid table style, `[!gallery]`, figures with captions, sub- and superscript, definition lists, line breaks, and `![[note]]` as an include; the layouts are fixed in Shale and never take markup from a note (XWIKI-073 to XWIKI-093, ADR-0068, #1153). **Mermaid diagrams** are drawn during the run as PNG pictures (light colours, white ground, made in memory, nothing written to the vault) and attached as `mermaid-<n>.png`, so an unchanged diagram is not sent again; one that cannot be drawn stays a code block with a line in the report; `shale export xwiki` writes the pictures beside the pages (XWIKI-069 to XWIKI-072, MERM-025, #1113).
-  ![Settings → Publishing, Push to an XWiki](userguide/z_media/screenshots/settings-xwiki.webp)
-  **Push states in the file list** (XWIKI-094 to XWIKI-100, #1155): the notes of the XWiki home folder show where they stand, in the manner of git colours, as a tinted row from the theme and a letter, so the colour is not the only sign: **N** (green) only here and never sent, **M** (yellow) changed since the last push, **!** (red) changed in the wiki by somebody else, so it is not sent, **D** (red) a ghost row for a note that is gone while its page stays in the wiki, and a dimmed note that the publishing rules do not choose; a note that was sent and is unchanged shows nothing, and a folder takes the strongest state of its notes. N, M and the dimming come from the notes and the rules with no network and follow every save; **!** and **D** are as fresh as the last dry run or push, whose time the list shows ("Status of the XWiki as of 14:32"). The states are read from a small status file per vault (`.shale/xwiki-status.json`, written at the end of every push and dry run) in a source-neutral shape, so an add-on can feed it too.
+- **Push to an XWiki** (the XWiki add-on, a sink of the add-on API: `shale publish xwiki`, `shale export xwiki`, `shale push xwiki/push`; #1146): the chosen notes go to a stock XWiki through its REST API in XWiki 2.1 syntax, one or several **home folders** of the vault, each a row with its own target (a path of names, typed or pasted as the page address from the browser; two homes or two targets may not be equal or nested, #1198), their folders as nested pages, pictures and files as attachments. The login is HTTP Basic over HTTPS (the password in the keyring), or for a wiki behind a company sign-in page (SSO) the **cookies of your browser session** pasted into Shale, kept in the keyring only and sent with the XWiki form token; the check says who is signed in, and a session that has ended stops the run before any write with "sign in again in the browser and paste the new cookie" (XWIKI-047 to XWIKI-052, OPEN-023). A page that was changed in the XWiki since the last push is refused and reported, never overwritten, unless its title, text and syntax are exactly what Shale would send and its files are as sent (then its version is taken over and nothing is sent, XWIKI-166); pages are written in the form XWiki's own editor keeps, so opening and closing the editor with nothing typed makes no version (XWIKI-165, XWIKI-170); a page with pictures or files is published **as one version**: the files are uploaded as the XWiki's editor does and one save makes the text and the files a single version, checked afterwards against what the server really holds, and a page that a colleague changed at the same moment is reported, never overwritten (XWIKI-172 to XWIKI-178); a page marked hidden in the XWiki, whose listing of files is empty, is not sent its files again, and one whose only change is the hiding is taken over untouched, because the page and its files are read in one answer (XWIKI-171); an empty callout shows its type as its title and an empty gallery is left out (XWIKI-167); pages of deleted notes are only reported (XWIKI-001 to XWIKI-052, ADR-0062). **Settings → Publishing → Push to an XWiki** is drawn from the add-on's manifest: the switch, the address (a pasted page address also sets the wiki and the target), wiki, the list of home folders with their targets, the login choice (user name and password, or the browser session cookie, each with a field that writes only to the keyring), the rules with the count of the chosen notes, "Check the connection", "Dry run" and "Push to the XWiki" as background tasks with Cancel, and the result with the refused pages; the settings search finds the section and its fields. The add-on is switched on from the start; the push is off until the vault's switch is on. The host parses each note with Shale's own Markdown dialect and hands the add-on a document tree, so the add-on carries no Markdown parser; it never deletes a page and writes only below its one target. **Page layouts from front matter** (`xwiki-layout:` simple, article, encyclopedia, minutes or techdoc, the shapes of the office's templates) with the callouts `[!lead]`, `[!infobox]` and `[!summary]` placed in them, a table of contents (`toc`, `toc-start`), a list of child pages and of attachments, the grid table style, `[!gallery]`, figures with captions and the list of attachments (plain XWiki text, no macro, so they work on every XWiki; only the child list is the `children` macro of the default flavor), sub- and superscript, definition lists, line breaks, and `![[note]]` as an include; the layouts are fixed in Shale and never take markup from a note (XWIKI-073 to XWIKI-093, ADR-0068, #1153). **Mermaid diagrams** are drawn during the run as PNG pictures (light colours, white ground, made in memory, nothing written to the vault) and attached as `mermaid-<n>.png`, so an unchanged diagram is not sent again; one that cannot be drawn stays a code block with a line in the report; `shale export xwiki` writes the pictures beside the pages (XWIKI-069 to XWIKI-072, MERM-025, #1113).
+  **Note bar of a sink** (XWIKI-103 to XWIKI-109, #1174, #1175): a note that goes to a sink (the XWiki add-on's, for one) shows a small bar with the add-on's name, its push state letter, **Check the connection** and, once the note was sent, **Open page** (the address the add-on put into its status); the same actions are in the note's ⋯ menu and are definable keys without a default (`note.sink_check`, `note.sink_open`, `note.sink_cookie`). **Update cookie** (for the browser-session login) takes one paste of the browser's session cookie (for the XWiki a bare JSESSIONID value, `JSESSIONID=…` or a whole cookie line), stores it in the keyring only and checks the connection at once. "Publish this note" waits for the sink protocol to take a choice of entries (XWIKI-104).
+  **The office's five templates** (TPL-050 to TPL-054, #1154): the XWiki add-on ships Enzyklopädie, Besprechungsprotokoll, Artikel, Einfache Seite and Technische Dokumentation as note templates (group **XWiki** in **New note from template**, each with its `xwiki-layout`), offered while the push is on for the vault; with it off the menu shows "XWiki templates: set up XWiki…".
+  ![The page of the XWiki add-on, Push to an XWiki](userguide/z_media/screenshots/settings-xwiki.webp)
+  **Push states in the file list** (XWIKI-094 to XWIKI-100, #1155): the notes of the XWiki home folder show where they stand, in the manner of git colours, as a tinted row from the theme and a letter, so the colour is not the only sign: **N** (green) only here and never sent, **M** (yellow) changed since the last push, **!** (red) changed in the wiki by somebody else, so it is not sent, **D** (red) a ghost row for a note that is gone while its page stays in the wiki, and a dimmed note that the publishing rules do not choose; a note that was sent and is unchanged shows nothing, and a folder takes the strongest state of its notes. N, M and the dimming come from the notes and the rules with no network and follow every save; **!** and **D** are as fresh as the last dry run or push, whose time the list shows ("Status of the XWiki as of 14:32"). The states are read from a small status file per vault (`.shale/xwiki-status.json`, written at the end of every push and dry run) in a source-neutral shape, so an add-on can feed it too. **Hover text and the state in the open note** (XWIKI-138, XWIKI-139, #1181): hovering a marked row of a note or folder gives one line of what the colour and letter mean (with "as of 14:32" for **!** and **D**), and the front matter of the open note is drawn on the same tint in the editor and in the reading view, following every save from the same marks as the file list.
   ![The file list of the XWiki home folder with the push states](userguide/z_media/screenshots/xwiki-states.webp)
   ![The same list in a light theme](userguide/z_media/screenshots/xwiki-states-light.webp)
 - **`shale export site <out>`** (#630, SITE-011 to SITE-016; before #662 `shale export-site <vault> <out>`, CLI-005) writes the notes a vault chooses to publish as a
@@ -2242,12 +2412,12 @@ installer and `tlmgr` connect to the mirror only (SEC-060).
   is the web server's.
 
   ![Settings → Publishing](userguide/z_media/screenshots/settings-publishing.webp)
-- **Personal-data check before publishing** (#835, SITE-090 to SITE-095, ZAM-083): before a publish pushes anything, the notes the rules choose and
+- **Personal-data check before publishing** (#835, SITE-090 to SITE-095, SITE-099 to SITE-102, ZAM-083): before a publish pushes anything, the notes the rules choose and
   the vault files the site copies are scanned on this computer, offline, for e-mail addresses, phone numbers, IBANs and card numbers, postal
   addresses, the front matter of contact notes and notes and attachments that come from imported mail, events, posts, chats, tickets and the
   people folder. A dialog lists the findings per note and offers **Open the note**, **Exclude this note** or **Exclude the folder**, and
   **Publish anyway (I checked)**, which is remembered per finding until the note changes. `shale publish site` stops and prints the list unless
-  `--personal-data-checked` is given. The scan is one function (`personal_data::scan_files`) that git sync reuses.
+  `--personal-data-checked` is given (exit code 7); `--dry-run` only lists the findings. It also looks for the names and addresses of the vault's own contacts (SITE-100), reads text attachments and looks at every file name, says that it does not look into pictures or PDFs and does not find everything, runs in the background with progress and Cancel and skips unchanged clean notes (SITE-099, SITE-101, SITE-102). The scan is one function (`personal_data::scan_files_with`) that git sync reuses (SYNC-102).
 
   ![The check before publishing](userguide/z_media/screenshots/publish-personal-data.webp)
 - **Opt-in and private by default** (SITE-001 to SITE-010, SITE-051 to SITE-057): a vault publishes no note (only a generated hello-world page, with nothing of the vault, to show that publishing works) until
@@ -2485,6 +2655,7 @@ Whatever runs longer than a moment says what it does, cannot be started twice an
 
   ![The start screen with the known vaults](userguide/z_media/screenshots/start-screen.webp)
 - **File picker** (PICK-001 to PICK-011, #690, #688, ADR-0043): every place that needs a path asks one picker: Open…, Create… and Locate… for a vault, the library folders, the template sets and logos of the LaTeX export, the attachments of a mail, the place of a PDF, book or Word export (**Browse…**), the start screen (**Choose…**) and the Import dialog (**Add files…**, several files at once, the kinds of the import as filters). It opens the dialog of the system first (the xdg-desktop-portal on Linux, the native one on Windows and macOS; the window keeps drawing), and Shale's own picker where there is none or when **Settings → Vault → Use the system's file dialog** is off. Shale's own picker has a path field, shortcuts (home, Desktop, Documents, Downloads, Pictures, Videos, Music, your vaults, your library folders, the drives or mounted volumes), folders and files, several files, kinds of file and a **New folder** field that makes a folder inside the shown one and uses it (a name Windows would not take is refused with the reason; a name that exists offers **Use that folder**).
+- **Vault folder picker** (PICK-012 to PICK-015, #1199): a text field that holds a folder of the vault (a folder field in a row of an add-on's or a push's settings, EXT-152, and the folder lists of the publishing rules) has a **Choose…** button. It opens a small picker of the vault's folders only (never above the vault's root; hidden folders and links are left out), starting at the typed folder, with the path above the list, a filter field that has the keyboard (typing narrows the folders), ↑ ↓ Home End PageUp PageDown, Enter or → to go in, Backspace or ← to go up, Ctrl+Enter to choose, Esc to cancel, and the mouse (click, double-click, the parts of the path). **Whole vault** chooses the whole vault where that is allowed; **System dialog…** (only with the system's dialog on) opens the dialog of the system, and a folder outside the vault is refused with the reason.
 
   ![Shale's own file picker](userguide/z_media/screenshots/file-picker.webp)
 - **Opening a vault** (NET-019, #513): a vault is read on a background thread. While it loads, the start screen shows a spinner, "Opening ‹folder›…" and **Cancel** (a vault on a slow network share or an online-only folder no longer freezes the window); the main window appears when the vault has arrived. This covers the last vault at start, `--vault`, a folder a second start hands over, the user guide and Open or Create in the start dialog.
@@ -2501,43 +2672,47 @@ Whatever runs longer than a moment says what it does, cannot be started twice an
 
 ## Keyboard
 
-Ctrl is Cmd on macOS. No default key is one that the system reserves (the app menu's Cmd+H, AltGr on Windows, the workspace keys of the Linux desktops), so macOS has other keys for six actions, named in the rows below; a key you set yourself is never refused for that reason. The keys below are the defaults of the shortcuts that can be changed in **Settings → Keybindings** (Change replaces the keys of an action, Add gives it one more, Clear leaves it without a key)
-(everywhere, file list, search results, mail view, note view, the editor (text box has the keyboard), vim normal mode, the chat's input box (text box has the keyboard); a key that another action uses asks whether to overwrite it: Yes takes it from that action, No changes nothing; the one exception is Ctrl+H, which is Find and replace in the editor and "keyboard one place to the left" everywhere else, and the Keybindings tab says so under both rows).
+Ctrl is Cmd on macOS. No default key is one that the system reserves (the app menu's Cmd+H, Cmd+Tab, AltGr on Windows, the workspace keys of the Linux desktops), so macOS has other keys for some actions, named in the rows below; a key you set yourself is never refused for that reason. The keys below are the defaults of the shortcuts that can be changed in **Settings → Keybindings** (Change replaces the keys of an action, Add gives it one more, Clear leaves it without a key)
+(everywhere, file list, search results, mail view, note view, the editor (text box has the keyboard), vim normal mode, the chat's input box (text box has the keyboard); a key that another action uses asks whether to overwrite it: Yes takes it from that action, No changes nothing; the exceptions are Ctrl+6, which is the alternate view in vim normal mode and the sixth pane everywhere else, Ctrl+B and Ctrl+F, which are the page keys in vim normal mode and the sidebar and the find bar everywhere else, and Ctrl+H if you give it to "keyboard one place to the left" (it stays Find and replace in the editor); the Keybindings tab says so under both rows).
 Text editing keys and vim keys are fixed.
 The user guide's [glossary](userguide/Glossary.md) lists every feature from A to Z with its keys and the Keybindings section they are in.
 
 | Keys | Action |
 |---|---|
-| Ctrl+N | New note |
-| Ctrl+O | Quick switcher (find or create a note) |
+| Ctrl+N | New note: asks the name, then the folder, in the command palette box (the folder starts at the open note's folder) |
+| Ctrl+P / Ctrl+O | Quick switcher (find or create a note) |
+| Ctrl+Shift+O | Go to a heading of the open note: a list window of its headings, found by typing a few letters; Enter jumps to the heading and closes the window, Esc closes it (nothing happens with no note open) |
+| Ctrl+Shift+T | Reopen the last closed tab of the focused pane, at its place and with its view (up to 20 closed tabs are kept in memory, none after a restart; nothing to reopen: nothing happens) |
 | Ctrl+E | Edit / reading view |
 | Ctrl+, | Settings |
 | Ctrl+Shift+N / Ctrl+Shift+X / Ctrl+Shift+R / Ctrl+Shift+A | Notifications: open the newest unread one / the next unread one (cycles) / dismiss all / do not disturb on or off (definable; see Notifications) |
 | Ctrl+Shift+D | Data usage: what Shale keeps on disk, and its caches |
 | Ctrl+Shift+Y | Keymap: the keyboard drawn with every shortcut, by system and layer of modifiers (a main-area tab, also the keyboard icon of the ribbon; the same keyboard is in Settings → Keybindings → Keyboard). Change on a key goes to its row. Definable (macOS: Cmd+Shift+Y) |
 | Ctrl+Shift+PageUp / Ctrl+Shift+PageDown | Previous / next message of the thread of the note (the mails with the same thread-id, by date; nothing happens at the ends, without a thread or in a dialog) |
-| Ctrl+Shift+T | Thread overview: opens the Thread view in the right sidebar and gives it the keyboard (↑ ↓ move, Enter jumps, Esc returns to the note) |
-| Ctrl+Shift+P / Ctrl+Shift+S | Focus timer: start the chosen preset, pause or go on / skip the phase that is on (Esc skips a break while the overlay is up) |
+| (no key) | Thread overview (`global.thread_overview`, definable in Settings → Keybindings; the command palette lists it): opens the Thread view in the right sidebar and gives it the keyboard (↑ ↓ move, Enter jumps, Esc returns to the note) |
+| Ctrl+Shift+P | Command palette: a box with a list of commands, found by typing a few letters of the name or of its group (every Global action with its key, and the commands features add); ↓ ↑ or Ctrl+J / Ctrl+K a line, Ctrl+Shift+J / Ctrl+Shift+K a group, Enter runs, Esc closes; the ones you used last come first. A command that needs an answer asks it in the same box (Esc cancels it). Definable (Everywhere) |
+| Ctrl+Alt+P / Ctrl+Shift+S | Focus timer: start the chosen preset, pause or go on / skip the phase that is on (Esc skips a break while the overlay is up) Ctrl+Alt+P has no default key on Windows (Ctrl+Alt plus a character is AltGr there): start the timer from the command palette or give it a key in Settings → Keybindings. |
 | F1 | Open the user guide (built into Shale, unpacked into its data folder and opened as a vault) |
 | Ctrl+S | Save now (notes also save automatically) |
 | Ctrl+W | Close tab |
 | Ctrl+Shift+F | Search notes, mail and posts |
-| Ctrl+H / Ctrl+L | Keyboard one place left / right: through the split panes in screen order, left of the first pane into the left sidebar, from there into the first pane (macOS: Cmd+Shift+H / Cmd+Shift+L, because Cmd+H hides the app) |
-| Ctrl+PageUp / Ctrl+PageDown, Ctrl+Shift+Tab / Ctrl+Tab | Previous / next tab of the focused pane in the order of the tab bar (from the last tab on to the first), wherever the keyboard is (macOS: Cmd+Opt+← / Cmd+Opt+→ only, Cmd+Tab is the system's) |
+| Ctrl+0, Ctrl+1, Ctrl+2, Ctrl+3, Ctrl+4, Ctrl+5, Ctrl+6, Ctrl+7, Ctrl+8, Ctrl+9 | The keyboard into the left sidebar (Ctrl+0, the file list) or into the Nth pane in screen order (a number without a pane does nothing); F6 / Shift+F6 cycle through the panes. In vim normal mode (and in every main view) Space w h / Space w l move it one place left / right through the panes and the sidebar, Space w j / Space w k focus the next / previous pane. The two actions "Keyboard one place to the left / right" are still definable and have no default key (Ctrl+H is Find and replace in the editor, Ctrl+L is free) |
+| Ctrl+PageUp / Ctrl+PageDown | Previous / next tab of the focused pane in the order of the tab bar (from the last tab on to the first), wherever the keyboard is (macOS: Cmd+Opt+← / Cmd+Opt+→; Ctrl+Tab is the alternate view, below) |
 | Ctrl+\ | Split right: open this tab in a new pane to the right (panes sit side by side, each with its own tabs) |
 | F6 / Shift+F6 | Focus the next / previous pane |
 | Ctrl+Shift+W | Close the pane with all its tabs (macOS: Cmd+Shift+W) |
-| Ctrl+Shift+B | File list with the keyboard in it: j / k (or ↓ / ↑) next / previous file, Ctrl+J / Ctrl+K next / previous folder, Space opens or closes a folder, Enter opens, l inserts a link to the file into the open note, Esc back |
-| ↓ or Enter in the search box | Browse the results (notes, mail and posts): j / k (or ↓ / ↑) next / previous hit, Ctrl+J / Ctrl+K first hit of the next / previous file or group, Enter opens the hit, Esc back to the box |
-| Ctrl+J / Ctrl+K in the search box | Choose the next / previous hit one by one, as in the pickers, while the box keeps the keyboard (typing goes on); Enter opens the chosen hit. Inside the list the same keys go from file to file |
+| Ctrl+Shift+E | File list with the keyboard in it: j / k (or ↓ / ↑) next / previous file, Shift+J / Shift+K next / previous folder, l (or →) into the folder (opens it, or steps into it when it is open) and h (or ←) out of it (closes it, or goes to its parent), Space opens or closes a folder, Enter opens, Shift+I inserts a link to the file into the open note, Esc back |
+| ↓ or Enter in the search box | Browse the results (notes, mail and posts): j / k (or ↓ / ↑) next / previous hit, Shift+J / Shift+K first hit of the next / previous file or group, Enter opens the hit, Esc back to the box |
+| Ctrl+J / Ctrl+K in the search box | Choose the next / previous hit one by one, as in the pickers, while the box keeps the keyboard (typing goes on); Enter opens the chosen hit. Inside the list Shift+J / Shift+K go from file to file (Ctrl+J / Ctrl+K do it too) |
 | Tab / Shift+Tab | In the search over everything (the sidebar search, in its box and while you browse the results, and the picker of Space f g): list only the next / previous source (Notes, Mail, Posts), then the default sources again. Not while the query starts with a prefix (`f:`, `m:`, `s:`). Both can be changed in Settings → Keybindings ("Search results", "List windows") |
 | Ctrl+Shift+G | In the search over everything (the sidebar search box and the picker of Space f g): show or hide the filter form (the ⚙ button) and put the keyboard in it. Can be changed in Settings → Keybindings ("Search results", "List windows") |
 | Ctrl+Shift+M | Mail view (its keys are listed below) |
 | Alt+← / Alt+→ | Back / forward (macOS: Cmd+[ / Cmd+], because Option+← / → move by word in text) |
+| Alt+← / Alt+→ over a graph | With the pointer over the graph, the same keys and the mouse's back and forward buttons undo and redo the last change of the graph's filter instead of going back through the notes (LINK-055) |
 | Alt+B, Alt+I, Alt+S, Alt+H, Alt+C, Alt+Y, Alt+F, Alt+Shift+Y, Alt+Shift+F, Alt+E, Alt+U, Alt+O, Alt+T, Alt+Q, Alt+K, Alt+R, Alt+J, Alt+A, Alt+L, Alt+W, Alt+M, Alt+X | The buttons of the formatting toolbar of a note, each doing what a click on it does (the keyboard stays in the text and nothing is typed): Bold, Italic, Strikethrough, Highlight, Inline code, Highlight colour and Font colour (apply the current colour: the main part of the split button; Alt+Shift+Y and Alt+Shift+F open the palette, the ▾ part, where the digits 1 to 8 pick a swatch and 0 picks none, shown as ⇧Y and ⇧F while Alt is held), Heading level (opens its menu), Bullet list, Numbered list, Task, Quote, Code block, Horizontal rule, Table, Link to a note, Web link, Embed, Clear formatting. A key whose button is not there (reading view) or is greyed out (in a table cell) does nothing |
 | (no key) | The buttons of the thesis bar, each doing what a click on it does, as definable actions of the scope Note view with no default key (Settings → Keybindings): `note.cite` (Insert citation), `note.reference` (Insert reference), `note.label` (Label), `note.thesis_insert` (the Insert menu), `note.thesis_part` (the Part menu), `note.thesis_captions` (the Captions menu), `note.formula` (Formula…, opens the formula builder), and `note.thesis_bar` (show or hide the thesis bar for this tab) |
-| Ctrl+Shift+K / Ctrl+Shift+J | Fold / unfold the block at the cursor (a heading section, quote, list item or list; again on a folded line folds the block around it); the cursor then goes to the block's first line |
-| Ctrl+Shift+O / Ctrl+Shift+I | Fold all / unfold all blocks of the note (also in the reading view) |
+| Ctrl+Shift+[ / Ctrl+Shift+] | Fold / unfold the block at the cursor (a heading section, quote, list item or list; again on a folded line folds the block around it); the cursor then goes to the block's first line. A keyboard sends the curly brackets for them, so Ctrl+Shift+{ and Ctrl+Shift+} are the same keys; where the brackets need AltGr (German, French, Spanish, Italian, Nordic layouts) the defaults are Ctrl+F8 and Ctrl+F11. In vim normal mode: `z c` folds, `z o` unfolds |
+| Ctrl+K Ctrl+0 / Ctrl+K Ctrl+J | Fold all / unfold all blocks of the note (also in the reading view); a sequence of two chords, as in VS Code. In vim normal mode: `z Shift+M` folds all, `z Shift+R` unfolds all |
 | Ctrl+Shift+C | Copy the code of the code block at the cursor (no fences, no newline at the end) |
 | Ctrl+Alt+V (macOS: Cmd+Opt+V; Windows: no key, bind one in Settings → Keybindings) | Paste as Markdown: the web page on the clipboard goes in at the cursor as Markdown (Ctrl+Shift+V stays a plain paste) |
 | Ctrl+F, F3 / Shift+F3 | Find in the open note: opens the find bar between the toolbar and the text (macOS: Cmd+F, and Cmd+G / Cmd+Shift+G because F3 is Mission Control); Enter or F3 goes to the next match, Shift+Enter or Shift+F3 to the previous one, Esc closes the bar and leaves the cursor on the match |
@@ -2545,17 +2720,18 @@ The user guide's [glossary](userguide/Glossary.md) lists every feature from A to
 | Ctrl+B, Ctrl+I, Ctrl+E, Ctrl+K | The formatting bar of the chat's input box, only while that box has the keyboard (the scope Chat input box): Bold `**x**`, Italic `*x*`, Code `` `x` `` and Link `[text](https://)`; they write Markdown only, and Ctrl+E is the code button there and not the reading view |
 | Alt+V, Alt+P, Alt+D, Alt+N | The buttons of the view header and tab bar of a note: edit / reading view, Markdown preview, the ⋯ menu (opens it), New tab |
 | Alt+1, Alt+2, Alt+3, Alt+4, Alt+5, Alt+6, Alt+7, Alt+8, Alt+9, Alt+0 | The ribbon items by position: the first ten icons of the ribbon, as shown (also after you reordered or removed some) |
-| Alt+, / Alt+. | Show or hide the left / right sidebar |
+| Page Down / Page Up | The editor: the cursor goes one page (the visible height less a line) down / up in the same column and the view scrolls with it; Shift extends the selection. A folded section is passed over and stays folded. In vim normal mode also Ctrl+F / Ctrl+B (whole page) and Ctrl+D / Ctrl+U (half a page), definable keymap actions that on Ctrl+B and Ctrl+F take the place of the sidebar and find keys there |
+| Ctrl+B or Alt+, / Alt+. | Show or hide the left sidebar (macOS: Cmd+B only) / the right sidebar |
 | Hold Alt | A small badge with its key appears at the corner of each of these buttons that has an Alt key (it follows a key you changed). On macOS, where Option+letter types characters, these actions, and the Alt keys of the open mail, have no key until you give them one in Settings → Keybindings (scope Note view, Mail view and Everywhere) |
-| Ctrl+6 | Alternate view, in every view (also mail and drawings, where Space is taken): swap with the view this tab showed just before; again: back |
-| Space Tab | Vim-style editing, normal mode (not in the mail view, where Ctrl+6 does it): back to the view this tab showed just before (note, calendar, Feeds, …); again: forward to this one |
+| Ctrl+Tab (macOS: Cmd+Opt+6) | Alternate view, in every view (also mail and drawings, where Space is taken): swap with the view this tab showed just before; again: back. In vim normal mode Ctrl+6 does the same (vim's Ctrl+^); it is the key of pane 6 everywhere else |
+| Space Tab | Vim-style editing, normal mode (not in the mail view, where Ctrl+Tab does it): back to the view this tab showed just before (note, calendar, Feeds, …); again: forward to this one |
 | Space … | A started key sequence (e.g. `Space f`) shows in the status bar and is dropped after 1.5 s without a key |
 | Space f f | In every main view (editor in normal mode, reading view, mail, calendar, Feeds, tasks, graph; not while a text field has the keyboard or a dialog is open; scope "Main views" in Settings → Keybindings): find a file by name (↓ / ↑ or Ctrl+J / Ctrl+K select, Enter opens it in this tab, Esc closes) |
 | Space f g | In every main view (as Space f f): search the text of notes, mail and posts (`*` and `?` are wildcards; `f:` `m:` `s:` at the start look in notes, mail or posts only; results grouped with counts; ↓ / ↑ or Ctrl+J / Ctrl+K select, Enter opens the hit where it belongs, Esc closes) |
 | Space Space | Check or uncheck the task: in the editor (vim normal mode) the task on the cursor's line; in the reading view and the task list the task row under the pointer; a line without a task changes nothing and says so. Not in insert mode or a text field. Definable (Settings → Keybindings, Main views) |
 | Space b | In every main view (as Space f f): show the boards, the Kanban view of Boards (a main-area tab with a strip of every note that has `type: board`). Definable (Settings → Keybindings, Main views) |
-| Alt+Shift+→ / Alt+Shift+← | In the board view, with a card selected: move the card to the next / previous lane, like a drop below the pinned cards of that lane; the card stays selected. Definable (Settings → Keybindings, Main views: `board.card_next_lane`, `board.card_prev_lane`) |
-| ↓ or Ctrl+J, ↑ or Ctrl+K, Enter, Esc | In a picker window (Space f f, Space f g), the quick switcher (Ctrl+O) and the font list: next line, previous line, open, close. The hint between the search field and the list shows the keys as they are bound now; all four can be changed in Settings → Keybindings ("List windows") |
+| Shift+L / Shift+H (also Alt+Shift+→ / Alt+Shift+←) | In the board view, with a card selected: move the card to the next / previous lane, like a drop below the pinned cards of that lane; the card stays selected. Definable (Settings → Keybindings, Boards: `board.card_next_lane`, `board.card_prev_lane`) |
+| ↓ or Ctrl+J, ↑ or Ctrl+K, Enter, Esc | In a picker window (Space f f, Space f g), the quick switcher (Ctrl+P) and the font list: next line, previous line, open, close. The hint between the search field and the list shows the keys as they are bound now; all four can be changed in Settings → Keybindings ("List windows") |
 | Shift+K | Vim-style editing, normal mode: preview the link under the cursor (a note as in the reading view, a web page's title and text; press it again to move the keyboard into the preview: j / k or ↓ / ↑ scroll, Enter opens the link like `gt`, Ctrl+Enter opens it in a new pane on the right, Esc closes). Definable, e.g. as Space P |
 | Alt+↑ / Alt+↓ | Move the current line |
 | Tab / Shift+Tab | Indent lists or change heading levels |
@@ -2566,8 +2742,8 @@ While a dialog (Settings, an import, a confirmation, a wizard, …) is open, the
 ### Mail view keys
 
 In the mail view (Ctrl+Shift+M) one of the three panes (folders, message list, message) has the
-keyboard; it has an accent-coloured frame. **Ctrl+H / Ctrl+L** (macOS: Cmd+Shift+H / Cmd+Shift+L) move it one pane left / right (from
-the folder pane Ctrl+H goes on into the pane on the left, or the left sidebar, from there Ctrl+L comes back). Letters work
+keyboard; it has an accent-coloured frame. **h / l** move it out of / into the pane, one pane left / right (the folders, the list, the open message; the keys
+"keyboard one place to the left / right", which have no default key now, go on from the folder pane into the left sidebar, and Ctrl+0 puts it there). Letters work
 only while no text field has the keyboard. Every key can be changed in Settings → Keybindings
 (scope Mail view); Enter and Esc are fixed.
 
@@ -2575,7 +2751,8 @@ only while no text field has the keyboard. Every key can be changed in Settings 
 |---|---|
 | j / ↓, k / ↑ | Next / previous: folder in the folder pane, message in the list, scroll in the message pane |
 | Enter | Folder pane: go to the list; list: open the message (Drafts: open the draft; Outbox: show the mail) |
-| Ctrl+J / Ctrl+K | Next / previous folder, from any pane |
+| Shift+J / Shift+K (also Ctrl+J / Ctrl+K) | Next / previous folder, from any pane |
+| h / l | Out of / into the pane: the keyboard one pane to the left / right (folders, list, open message) |
 | x | Mark the message for a selection (list); Space is the leader of Space f f / Space f g in the mail view too |
 | / | Search mail (Esc leaves the field, ↓ or Enter go into the results) |
 | t | Search all folders or only this one |

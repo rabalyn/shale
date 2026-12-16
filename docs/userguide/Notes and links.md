@@ -16,6 +16,14 @@ Back to [[Start here]].
   "Create notes from red links next to the current note"). While you type `[[`, the last entry of the
   list, "+ Create “name”", makes the note at once (named the same way) and the link points at it; the
   note is not opened, so you go on typing.
+- **Where a missing note is made.** A click on a red link (or `gt` in Vim-lite) asks first, in the box of the command palette,
+  where to make the note: **Use <person>** when a person of an address book has that name (also written "Last, First"; the link then
+  points at the person and keeps what you wrote as its text), **New person in <address book>**, **New note in <usual folder>** and
+  **New note in another folder…**. Enter alone takes the first line; Esc makes nothing. On a line under an **Attendees** heading
+  (**Teilnehmer** in German) or in the `attendees` list of the properties the address books are offered first, elsewhere the usual folder.
+  The same holds inside a callout: a list line under such a heading in the callout, or any list line of a callout whose title is that
+  word (`> [!info] Attendees`), also in a table cell.
+  A note made in an address book is named after the person, with no date prefix ([[Tags and people#People]]).
 - `[[Note|shown text]]` shows another text, `[[Note#Heading]]` goes to a heading: the note opens with
   that heading at the top of the view, in the mode the tab is in (the cursor on the heading in the
   editor, the reading view scrolled to it in the reading view). `[[#Heading]]` is a heading of this
@@ -36,7 +44,7 @@ Back to [[Start here]].
   with that name wins over an alias; if two notes share an alias, the one in the linking note's folder
   wins, as with two notes of one name, and the tooltip says so. A name with `/`, `|`, `#`, `[` or `]`
   cannot be a link and is ignored. A rename keeps such links working. A link written with an alias
-  shows the alias as its text in the site, the PDF and the Word file (`[[Note|Text]]` shows its text).
+  shows the alias as its text in the site, the PDF and the Word file (`[[Note|Text]]` shows its text). Blanks around the `|` do not count: `[[myNiceLink | Link A]]` links `myNiceLink` and shows just `Link A`, with no gap, in the Markdown preview and the reading view; the text you typed is not changed.
 - Web links `[text](https://…)` open in your browser. A Markdown link or image may have a title,
   `[x](Note.md "title")`, `[x](Note.md 'title')` or `[x](Note.md (title))`: it is a link like any
   other, and renaming or moving what it points to changes only the address, never the title.
@@ -152,7 +160,7 @@ drawing, PDF, sound or video as an embed `![[pic.png]]`; another file as `[[data
 While you drag, the text is outlined and a small label says what the drop does ("Insert link", "Insert embed"); **Esc**
 cancels. One Ctrl+Z takes the link out again. A folder cannot be linked: dropping it inserts nothing and a message says so.
 Without the mouse, right-click the file and choose **Insert link into the open note** (it is there while a note is open in
-the editor), or select it with Ctrl+Shift+B and press **L** (a definable key, Keyboard shortcuts): the link goes in at the
+the editor), or select it with Ctrl+Shift+E and press **Shift+I** (a definable key, Keyboard shortcuts): the link goes in at the
 cursor.
 
 Drag notes, drawings, files and folders in the file list into another folder. Rename a note from

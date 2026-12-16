@@ -227,33 +227,66 @@ pub(crate) mod fake {
         Body(Vec<u8>),
         Redirect(String),
         NotFound,
+        /// The connection is closed with no answer: a mirror that is down (curl says "Empty reply from server").
+        Drop,
     }
 
-    /// A web server on 127.0.0.1 that answers each request with `answer(path)`; the paths asked for
-    /// are recorded. It lives until the test process ends. Gives `http://127.0.0.1:<port>/tlnet`.
+    /// One pretend server of the hub: how it answers, and the paths it was asked for.
+    type Server = (Box<dyn Fn(&str) -> Reply + Send>, Arc<Mutex<Vec<String>>>);
+
+    /// The servers of the hub, by number; the hub's port.
+    fn hub() -> &'static (u16, Arc<Mutex<Vec<Server>>>) {
+        static HUB: std::sync::OnceLock<(u16, Arc<Mutex<Vec<Server>>>)> = std::sync::OnceLock::new();
+        HUB.get_or_init(|| {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let port = listener.local_addr().unwrap().port();
+            let servers: Arc<Mutex<Vec<Server>>> = Arc::new(Mutex::new(vec![]));
+            let shared = servers.clone();
+            std::thread::spawn(move || {
+                for stream in listener.incoming().flatten() {
+                    let servers = shared.clone();
+                    std::thread::spawn(move || answer_one(stream, &servers));
+                }
+            });
+            (port, servers)
+        })
+    }
+
+    /// Answer one request of the hub: the first part of the path (`/s3`) names the server, the rest is what it is asked.
+    fn answer_one(mut stream: std::net::TcpStream, servers: &Mutex<Vec<Server>>) {
+        let mut buf = [0u8; 4096];
+        let n = stream.read(&mut buf).unwrap_or(0);
+        let first = String::from_utf8_lossy(&buf[..n]).lines().next().unwrap_or("").to_string();
+        let path = first.split_whitespace().nth(1).unwrap_or("");
+        let Some((number, inner)) = path.strip_prefix("/s").and_then(|p| p.split_once('/')) else { return };
+        let Ok(number) = number.parse::<usize>() else { return };
+        let inner = format!("/{inner}");
+        let reply = {
+            let servers = servers.lock().unwrap();
+            let Some((answer, log)) = servers.get(number) else { return };
+            log.lock().unwrap().push(inner.clone());
+            answer(&inner)
+        };
+        let (head, body) = match reply {
+            Reply::Body(b) => (format!("HTTP/1.0 200 OK\r\nContent-Length: {}\r\n\r\n", b.len()), b),
+            Reply::Redirect(to) => (format!("HTTP/1.0 302 Found\r\nLocation: {to}\r\nContent-Length: 0\r\n\r\n"), vec![]),
+            Reply::NotFound => ("HTTP/1.0 404 Not Found\r\nContent-Length: 0\r\n\r\n".to_string(), vec![]),
+            Reply::Drop => return,
+        };
+        let _ = stream.write_all(head.as_bytes());
+        let _ = stream.write_all(&body);
+    }
+
+    /// A web server on 127.0.0.1 that answers each request with `answer(path)`; the paths asked for are recorded. It
+    /// lives until the test process ends. Gives `http://127.0.0.1:<port>/s<n>/tlnet`. All servers of a test process
+    /// share one port and differ in `/s<n>`, so a redirect from one to another stays on the same host and port, as the
+    /// download's grant for a server of this computer allows (SEC-066).
     fn serve_with(answer: impl Fn(&str) -> Reply + Send + 'static) -> (String, Arc<Mutex<Vec<String>>>) {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let url = format!("http://127.0.0.1:{}/tlnet", listener.local_addr().unwrap().port());
+        let (port, servers) = hub();
         let asked = Arc::new(Mutex::new(vec![]));
-        let log = asked.clone();
-        std::thread::spawn(move || {
-            for stream in listener.incoming().flatten() {
-                let mut stream = stream;
-                let mut buf = [0u8; 4096];
-                let n = stream.read(&mut buf).unwrap_or(0);
-                let first = String::from_utf8_lossy(&buf[..n]).lines().next().unwrap_or("").to_string();
-                let path = first.split_whitespace().nth(1).unwrap_or("").to_string();
-                log.lock().unwrap().push(path.clone());
-                let (head, body) = match answer(&path) {
-                    Reply::Body(b) => (format!("HTTP/1.0 200 OK\r\nContent-Length: {}\r\n\r\n", b.len()), b),
-                    Reply::Redirect(to) => (format!("HTTP/1.0 302 Found\r\nLocation: {to}\r\nContent-Length: 0\r\n\r\n"), vec![]),
-                    Reply::NotFound => ("HTTP/1.0 404 Not Found\r\nContent-Length: 0\r\n\r\n".to_string(), vec![]),
-                };
-                let _ = stream.write_all(head.as_bytes());
-                let _ = stream.write_all(&body);
-            }
-        });
-        (url, asked)
+        let mut servers = servers.lock().unwrap();
+        servers.push((Box::new(answer), asked.clone()));
+        (format!("http://127.0.0.1:{port}/s{}/tlnet", servers.len() - 1), asked)
     }
 
     /// A pretend repository (a mirror): `body` at `/tlnet/<archive>`, a checksum file at
@@ -352,7 +385,8 @@ wr("$dir/bin/$plat/biber", "#!/bin/sh\nexit 0\n");
     const GOOD_TLMGR: &str = "echo '[1/2, ??:??/??:??] install: koma-script [1k]'\necho '[2/2, ??:??/??:??] install: biber [1k]'";
 
     fn env(data: &Path, repository: &str) -> Env {
-        Env { data: data.to_path_buf(), repository: repository.to_string() }
+        // the test document is compiled by the LaTeX add-on, in process, on the fake TeX the install made
+        Env { data: data.to_path_buf(), repository: repository.to_string(), latex: Some(super::super::test_addon::addon(&data.join("addon-data"))) }
     }
 
     // spec: TEX-002
@@ -598,7 +632,7 @@ wr("$dir/bin/$plat/biber", "#!/bin/sh\nexit 0\n");
         let f = Fake::new("update");
         let data = f.dir.join("data");
         let bin = managed_root(&data).join("bin").join("x86_64-linux");
-        script(&bin, "lualatex", "for a; do last=$a; done\nstem=${last%.tex}\necho ok > $stem.log\necho '%PDF' > $stem.pdf");
+        script(&bin, "lualatex", "for a; do last=$a; done\nstem=${last%.tex}\necho ok > $stem.log\necho '%PDF-1.5 pretend' > $stem.pdf");
         script(&bin, "biber", "exit 0");
         script(&bin, "tlmgr", &format!("echo \"$@\" > '{}/tlmgr.args'\necho '[1/3, ??:??/??:??] update: pdftex [5k]'\necho '[2/3, ??:??/??:??] update: biber [5k]'", f.dir.display()));
         let handle = Handle::default();
@@ -622,7 +656,7 @@ wr("$dir/bin/$plat/biber", "#!/bin/sh\nexit 0\n");
     fn lacking_geometry(f: &Fake) -> PathBuf {
         let data = f.dir.join("data");
         let bin = managed_root(&data).join("bin").join("x86_64-linux");
-        script(&bin, "lualatex", "for a; do last=$a; done\nstem=${last%.tex}\necho ok > $stem.log\necho '%PDF' > $stem.pdf");
+        script(&bin, "lualatex", "for a; do last=$a; done\nstem=${last%.tex}\necho ok > $stem.log\necho '%PDF-1.5 pretend' > $stem.pdf");
         script(&bin, "biber", "exit 0");
         script(&bin, "kpsewhich", &format!("for a; do [ \"$a\" = geometry.sty ] && [ ! -f '{0}/installed' ] || echo /texmf/$a; done", f.dir.display()));
         script(&bin, "tlmgr", &format!("echo \"$@\" >> '{0}/calls'\ncase \"$*\" in *' install '*) touch '{0}/installed' ;; esac", f.dir.display()));
@@ -795,7 +829,7 @@ wr("$dir/bin/$plat/biber", "#!/bin/sh\nexit 0\n");
         let f = Fake::new("older-update");
         let data = f.dir.join("data");
         let bin = managed_root(&data).join("bin").join("x86_64-linux");
-        script(&bin, "lualatex", "for a; do last=$a; done\nstem=${last%.tex}\necho ok > $stem.log\necho '%PDF' > $stem.pdf");
+        script(&bin, "lualatex", "for a; do last=$a; done\nstem=${last%.tex}\necho ok > $stem.log\necho '%PDF-1.5 pretend' > $stem.pdf");
         script(&bin, "biber", "exit 0");
         let (new, _) = serve(vec![]);
         let (old, _) = serve(vec![]);
@@ -824,9 +858,9 @@ wr("$dir/bin/$plat/biber", "#!/bin/sh\nexit 0\n");
     // spec: TEX-105
     #[test]
     fn a_redirector_that_sends_us_to_a_dead_mirror_is_asked_again() {
-        use crate::http_curl::tests::closed_port;
-        let held = closed_port();
-        let dead = format!("http://127.0.0.1:{}/tlnet", held.port);
+        // a mirror that is down: the connection is closed with no answer (a server of the hub, so that the redirect to it
+        // stays on one host and port)
+        let (dead, _) = serve_with(|_| Reply::Drop);
         let (good, _) = serve(vec![]);
         let (redirect, asked) = redirector(vec![dead.clone(), dead.clone(), good.clone()]);
         assert_eq!(resolve_mirror_tries(&Handle::default(), &redirect, MIRROR_TRIES), Ok(good.clone()), "the third mirror was alive");
@@ -958,7 +992,7 @@ fn tex_install_the_managed_tex_live_installs_is_found_compiles_and_is_removed() 
     let data = temp("real tex test");
     // the default repository, what a person gets; SHALE_TEX_INSTALL_REPOSITORY tries another one
     let repository = std::env::var("SHALE_TEX_INSTALL_REPOSITORY").unwrap_or_else(|_| super::engine::DEFAULT_REPOSITORY.to_string());
-    let env = Env { data: data.to_path_buf(), repository };
+    let env = Env { data: data.to_path_buf(), repository, latex: None };
     let handle = Handle::default();
     let started = std::time::Instant::now();
     let h = handle.clone();
@@ -989,7 +1023,8 @@ fn tex_install_the_managed_tex_live_installs_is_found_compiles_and_is_removed() 
     assert!(e.missing.is_empty(), "missing: {:?}", e.missing);
     assert!(d.selected(super::engine::TexChoice::Auto).is_ok());
     // a small document compiles (the install already ran the test document once; this is the fast second run)
-    let out = super::compile::compile_test_document(e).unwrap_or_else(|e| panic!("{e}\n{}\n({mirrors})", e.log_tail));
+    let compiled = test_dir::TestDir::new("tex-install-compile");
+    let out = super::compile::compile_test_document(super::test_addon::compiler(&compiled, e)).unwrap_or_else(|e| panic!("{e}\n{}\n({mirrors})", e.log_tail));
     assert!(out.pdf.starts_with(b"%PDF") && out.runs >= 2, "{mirrors}");
     assert!(!out.font_cache_built, "the font cache was built by the install, not by this run ({mirrors})");
     // and it is removed

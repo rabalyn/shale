@@ -4,7 +4,7 @@
 //! writes ours, so a slow or hung extension blocks none of them but its own two. The waker (as in `chat/`) is called
 //! when there is something to read.
 
-use super::check::{admit_features, check, check_hello, refusal, Checked, Incoming};
+use super::check::{admit_features, check, check_build, check_hello, refusal, Checked, Incoming};
 use super::launch::{Launcher, Link};
 use super::net::NetService;
 use super::services::ServiceHandler;
@@ -13,7 +13,7 @@ use crate::chat::Waker;
 use serde_json::Value;
 use shale_source_protocol::framing::{write_message, FrameError, Id, Message, RpcError, INTERNAL_ERROR, METHOD_NOT_FOUND};
 use shale_source_protocol::transport::Endpoint;
-use shale_source_protocol::{methods, negotiate, Hello, Negotiated, ProtocolVersion};
+use shale_source_protocol::{feature, methods, negotiate, Hello, Negotiated, ProtocolVersion};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::io;
 use std::process::Child;
@@ -34,6 +34,33 @@ pub(crate) const SLOW_ANSWER: Duration = Duration::from_secs(10);
 /// The log line for a request of `method` that the host answered after `took`; none when that was quick (no account, URL or text in it).
 pub(crate) fn slow_answer(method: &str, took: Duration) -> Option<String> {
     (took >= SLOW_ANSWER).then(|| format!("the host took {} s to answer {method} of an add-on", took.as_secs()))
+}
+
+/// The params of a request as the add-on may be sent them: an optional field of a feature that the add-on did not negotiate is left out, so an
+/// add-on that does not know it gets the call it always got (EXT-004, EXT-289). Today the `pending` of `sync` (feature `sync-pending`).
+pub(crate) fn for_negotiated(method: &str, mut params: Value, negotiated: Option<&Negotiated>) -> Value {
+    if method == methods::SYNC && !negotiated.is_some_and(|n| n.has(feature::SYNC_PENDING)) {
+        if let Some(object) = params.as_object_mut() {
+            object.remove("pending");
+        }
+    }
+    params
+}
+
+/// The protocol versions the host lists: 1.0 always, and 1.1 and 1.2 beside it when it offers a feature of the chat additions (EXT-162), which count only
+/// when both sides negotiated 1.2 (`ChatSupport::of`), and 1.3 as well when it offers the forge (EXT-300, `ForgeSupport::of`). An add-on that has none of them
+/// negotiates exactly what it did before, and a 1.2 peer keeps working with a host that lists 1.3 (the highest version both list is agreed).
+fn versions_for(features: &[String]) -> Vec<ProtocolVersion> {
+    let forge = features.iter().any(|f| feature::V1_3.contains(&f.as_str()));
+    let chat = forge || features.iter().any(|f| feature::V1_2.contains(&f.as_str()));
+    let mut versions = vec![ProtocolVersion::CURRENT];
+    if chat {
+        versions.extend([ProtocolVersion::new(1, 1), ProtocolVersion::V1_2]);
+    }
+    if forge {
+        versions.push(ProtocolVersion::V1_3);
+    }
+    versions
 }
 
 pub struct Config {
@@ -85,6 +112,12 @@ fn stopped() -> RpcError {
 }
 
 impl Pending {
+    /// An answer that comes later: the sender is given to whoever answers (the chat link queues a request for a helper that is not running yet, EXT-170).
+    pub fn channel() -> (Sender<Result<Value, RpcError>>, Pending) {
+        let (reply, answer) = channel();
+        (reply, Pending(answer))
+    }
+
     /// Waits for the answer (for a worker thread or a test, not for the UI).
     pub fn wait(&self, timeout: Duration) -> Option<Result<Value, RpcError>> {
         match self.0.recv_timeout(timeout) {
@@ -124,6 +157,11 @@ impl Requester {
         let _ = self.tx.send(Input::Request { method: method.to_string(), params, reply });
         Pending(answer)
     }
+
+    /// Sends a request whose answer goes to `reply` (a request that was queued while the extension was not there, see [`Pending::channel`]).
+    pub fn request_into(&self, method: &str, params: Value, reply: Sender<Result<Value, RpcError>>) {
+        let _ = self.tx.send(Input::Request { method: method.to_string(), params, reply });
+    }
 }
 
 /// A handle to one extension. Dropping it stops the extension.
@@ -147,7 +185,7 @@ impl Host {
             wake: config.waker.clone(),
         });
         let (tx, rx) = sync_channel(INBOX);
-        let ours = Hello::new(vec![ProtocolVersion::CURRENT], &[]);
+        let ours = Hello::new(versions_for(&config.features), &[]);
         let ours = Hello { features: admit_features(config.features.clone(), config.allow_experimental), ..ours };
         let supervisor = Supervisor {
             cfg: config,
@@ -199,9 +237,7 @@ impl Host {
         self.shared.dropped.load(Ordering::Relaxed)
     }
 
-    /// How many times the extension was started; the restarts are one less.
-    /// Built for tests only until a feature of the app needs it (EXT-001).
-    #[cfg(test)]
+    /// How many times the extension was started; the restarts are one less. A chat source tells a restart by it, however quick (EXT-170).
     pub fn starts(&self) -> u64 {
         self.shared.starts.load(Ordering::Relaxed)
     }
@@ -213,9 +249,8 @@ impl Host {
     }
 
     /// An account the extension owns, as the host knows it (it listed it, or the person added it): messages that
-    /// name another account are dropped (EXT-005).
-    /// Built for tests only: the app makes the whole set with [`Host::set_accounts`].
-    #[cfg(test)]
+    /// name another account are dropped (EXT-005). The accounts of a chat add-on (the person's Matrix accounts, which are not accounts of Settings → Add-ons)
+    /// are added one by one with this; [`Host::set_accounts`] makes the whole set for the others.
     pub fn allow_account(&self, id: &str) {
         lock(&self.shared.accounts).insert(id.to_string());
     }
@@ -232,8 +267,6 @@ impl Host {
     }
 
     /// An extension that holds a long-lived connection (a chat sync) is not stopped for being idle.
-    /// Built for tests only until a feature of the app needs it (EXT-001).
-    #[cfg(test)]
     pub fn set_long_lived(&self, on: bool) {
         let _ = self.tx.send(Input::LongLived(on));
     }
@@ -260,7 +293,6 @@ enum Input {
         params: Value,
         reply: Sender<Result<Value, RpcError>>,
     },
-    #[cfg(test)]
     LongLived(bool),
     Retry,
     Shutdown,
@@ -386,7 +418,6 @@ impl Supervisor {
                 }
             }
             Input::Request { method, params, reply } => self.on_request(method, params, reply, now),
-            #[cfg(test)]
             Input::LongLived(on) => self.long_lived = on,
             Input::Retry => {
                 if matches!(self.phase, Phase::CrashLoop) {
@@ -435,6 +466,7 @@ impl Supervisor {
     }
 
     fn send_request(&mut self, method: String, params: Value, reply: Reply) {
+        let params = for_negotiated(&method, params, lock(&self.shared.negotiated).as_ref());
         let id = self.take_id();
         if self.send(Message::request(id, &method, params)) {
             self.pending.insert(id, reply);
@@ -516,7 +548,8 @@ impl Supervisor {
                         Ok(Some(_)) => break,
                         Ok(None) if Instant::now() < end => std::thread::sleep(Duration::from_millis(5)),
                         _ => {
-                            let _ = child.kill();
+                            // the helper and everything it started (EXT-270, #1308)
+                            crate::proc_run::kill_tree(&mut child);
                             let _ = child.wait();
                             break;
                         }
@@ -595,11 +628,22 @@ impl Supervisor {
         if let Err(why) = check_hello(&theirs, &self.cfg.id) {
             return self.refuse(why);
         }
+        if let Err(why) = check_build(&self.ours, &theirs, &self.cfg.id, cfg!(debug_assertions)) {
+            return self.refuse(why);
+        }
         let mut agreed = match negotiate(&self.ours, &theirs) {
             Ok(n) => n,
             Err(e) => return self.refuse(e.to_string()),
         };
         agreed.features = admit_features(agreed.features, self.cfg.allow_experimental);
+        // the chat features count only when both sides speak 1.2 (EXT-162): a 1.1 peer that lists a name by mistake gets none of them, and no session
+        if agreed.version < ProtocolVersion::V1_2 {
+            agreed.features.retain(|f| !feature::V1_2.contains(&f.as_str()));
+        }
+        // the forge features count only when both sides speak 1.3 (EXT-300)
+        if agreed.version < ProtocolVersion::V1_3 {
+            agreed.features.retain(|f| !feature::V1_3.contains(&f.as_str()));
+        }
         if let Some(net) = &self.cfg.net {
             net.set_large_answers(agreed.has(shale_source_protocol::feature::HTTP_READ));
         }
@@ -680,5 +724,28 @@ impl Supervisor {
                 });
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod forge_versions_tests {
+    use super::*;
+
+    fn versions(features: &[&str]) -> Vec<ProtocolVersion> {
+        versions_for(&features.iter().map(|f| (*f).to_string()).collect::<Vec<_>>())
+    }
+
+    // spec: FRG-130
+    #[test]
+    fn frg_130_the_host_lists_1_3_only_with_the_forge_feature_and_a_1_2_peer_still_agrees_on_1_2() {
+        assert_eq!(versions(&[]), [ProtocolVersion::CURRENT]);
+        assert_eq!(versions(&[feature::CHAT_TIMELINE]), [ProtocolVersion::CURRENT, ProtocolVersion::new(1, 1), ProtocolVersion::V1_2], "the chat features list 1.1 and 1.2, as before");
+        let forge = versions(&[feature::FORGE]);
+        assert_eq!(forge, [ProtocolVersion::CURRENT, ProtocolVersion::new(1, 1), ProtocolVersion::V1_2, ProtocolVersion::V1_3]);
+        let ours = Hello::new(forge, &[]);
+        let chat_peer = Hello::new(vec![ProtocolVersion::CURRENT, ProtocolVersion::new(1, 1), ProtocolVersion::V1_2], &[]);
+        assert_eq!(negotiate(&ours, &chat_peer).unwrap().version, ProtocolVersion::V1_2, "a peer of 1.2 keeps working");
+        let forge_peer = Hello::new(vec![ProtocolVersion::CURRENT, ProtocolVersion::V1_3], &[]);
+        assert_eq!(negotiate(&ours, &forge_peer).unwrap().version, ProtocolVersion::V1_3);
     }
 }

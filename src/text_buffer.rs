@@ -15,6 +15,9 @@ use eframe::egui::text::{ByteIndex, CharIndex};
 use eframe::egui::TextBuffer;
 use std::ops::Range;
 
+/// What the box did to a text, in order: the byte, the bytes removed and the bytes inserted.
+pub type EditLog = std::cell::RefCell<Vec<(usize, usize, usize)>>;
+
 /// The text of a note, from the byte `base` on (the whole note for `base` 0), edited by egui's text box.
 pub struct NoteText<'a> {
     note: &'a mut String,
@@ -23,25 +26,33 @@ pub struct NoteText<'a> {
     end: Option<usize>,
     /// the edits the box made to the note, in the order they were made, for the table of blocks: the byte, the bytes removed and inserted
     edits: Vec<(usize, usize, usize)>,
+    /// where every edit the box makes is also put, for a layout that is kept until the text changes and colours moved by the edits (EDIT-315)
+    log: Option<&'a EditLog>,
 }
 
 impl<'a> NoteText<'a> {
     /// The whole note.
     #[cfg(test)]
     pub fn whole(note: &'a mut String) -> Self {
-        NoteText { note, base: 0, end: None, edits: Vec::new() }
+        NoteText { note, base: 0, end: None, edits: Vec::new(), log: None }
     }
 
     /// The note from the byte `base` on (a char boundary).
     #[cfg(test)]
     pub fn from(note: &'a mut String, base: usize) -> Self {
-        NoteText { note, base, end: None, edits: Vec::new() }
+        NoteText { note, base, end: None, edits: Vec::new(), log: None }
     }
 
     /// The note from the byte `base` to the byte `end` (both char boundaries); `usize::MAX` is the end of the note.
     pub fn between(note: &'a mut String, base: usize, end: usize) -> Self {
         let end = (end < note.len()).then_some(end);
-        NoteText { note, base, end, edits: Vec::new() }
+        NoteText { note, base, end, edits: Vec::new(), log: None }
+    }
+
+    /// The same text, with every edit of the box also put in `log` (byte, bytes removed, bytes inserted).
+    pub fn logging(mut self, log: &'a EditLog) -> Self {
+        self.log = Some(log);
+        self
     }
 
     /// Where the text of the box ends in the note now (the end of the note for `usize::MAX`).
@@ -64,6 +75,9 @@ impl<'a> NoteText<'a> {
             *e = *e + inserted - removed;
         }
         self.edits.push((at, removed, inserted));
+        if let Some(log) = self.log {
+            log.borrow_mut().push((at, removed, inserted));
+        }
     }
 
     /// The bytes of the chars `chars` of the text of the box, in the text of the box.
@@ -117,6 +131,11 @@ impl TextBuffer for NoteText<'_> {
     }
 
     fn replace_with(&mut self, text: &str) {
+        // the same text is no edit (#1402): egui's undo puts back the text it was given when there is nothing to undo, and an edit that
+        // changes nothing would mark the file as edited and make the autosave and a conflict out of nothing
+        if self.slice() == text {
+            return;
+        }
         let (base, end) = (self.base, self.end());
         self.note.replace_range(base..end, text);
         self.moved(base, end - base, text.len());
@@ -182,6 +201,19 @@ mod tests {
             assert_eq!(note.take(), "neu ä");
             assert_eq!(note.as_str(), "");
         }
+    }
+
+    // spec: PERF-075, EDIT-315
+    #[test]
+    fn edit_315_replacing_the_text_with_the_same_text_is_no_edit_and_logs_none() {
+        let log = EditLog::default();
+        let mut note = String::from("one\ntwo\n");
+        let mut text = NoteText::between(&mut note, 0, usize::MAX).logging(&log);
+        text.replace_with("one\ntwo\n");
+        assert!(text.edits().is_empty() && log.borrow().is_empty(), "no edit for the same text");
+        text.replace_with("one\n");
+        assert_eq!((text.edits().len(), log.borrow().len()), (1, 1), "a different text is one edit");
+        assert_eq!(text.as_str(), "one\n");
     }
 
     // spec: PERF-075

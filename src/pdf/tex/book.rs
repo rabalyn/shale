@@ -22,7 +22,7 @@ use crate::pdf::export::ExportOptions;
 use crate::vault::{FileKind, Vault};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// Why a kind is greyed in the dialog of a folder (BOOK-013).
 pub const ONLY_ARTICLES_AND_BOOKS: &str = "A folder is printed as an article or a book: slides, letters and posters take a single note";
@@ -144,14 +144,16 @@ impl Sections<'_> {
                             self.warnings.push(w);
                         }
                     }
-                    markdown::labels::strip_heading_classes(&markdown::export_prep::prepare_for_export(&web.text)).0
+                    let text = markdown::labels::strip_heading_classes(&markdown::export_prep::prepare_for_export(&web.text)).0;
+                    self.warnings.extend(markdown::export_prep::notices(&rel.as_deref().map(|r| r.to_string_lossy().into_owned()).unwrap_or_default()));
+                    text
                 }
                 None => String::new(),
             },
         };
         let anchor = format!("shale-{}", self.out.len() + 1);
         let found = match (drawing, rel.as_deref().and_then(|r| self.vault.notes.get(r))) {
-            (None, Some(n)) => super::inline::block_anchors(&markdown::export_embeds::expand(self.vault, rel.as_deref().unwrap_or(std::path::Path::new("")), &n.text), &anchor),
+            (None, Some(n)) => super::inline::block_anchors(&markdown::export_prep::quietly(|| markdown::export_embeds::expand(self.vault, rel.as_deref().unwrap_or(std::path::Path::new("")), &n.text)), &anchor),
             _ => Vec::new(),
         };
         let lines: HashMap<usize, String> = found.iter().map(|(line, _, name)| (*line, name.clone())).collect();
@@ -231,36 +233,17 @@ fn appendix_closed(book: bool) -> String {
     }
 }
 
-/// Write the book as one document of the kind (BOOK-014…BOOK-016). Fails with a sentence for the
-/// person when the kind cannot hold a folder or a required field has no value.
-pub fn write_book(req: &BookRequest) -> Result<Document, String> {
-    write_with_board(req, None)
-}
-
-/// The book, with the board of BOARD-031 on landscape pages in front of the contents when it is one.
-pub(super) fn write_with_board(req: &BookRequest, board: Option<&Resolved>) -> Result<Document, String> {
-    // the paper has Shale's colours, whatever the theme of the window (CFG-061)
-    tracing::info_span!("flow.tex_book.write", peer = "vault").in_scope(|| crate::theme::with_palette(crate::theme::Palette::shale(), || write_book_in_shale(req, board)))
-}
-
-fn write_book_in_shale(req: &BookRequest, board: Option<&Resolved>) -> Result<Document, String> {
+/// The thesis syntax of each book of the document: the exported book and each book of its own that is printed as a part (BOOK-026, ADR-0039).
+fn book_theses(req: &BookRequest, secs: &[Section], nested_tops: &[Option<PathBuf>]) -> Vec<Thesis> {
     let (vault, plan, kind) = (req.vault, req.plan, req.kind);
-    if !holds_a_folder(kind) {
-        return Err(format!("“{}” cannot hold a folder. {ONLY_ARTICLES_AND_BOOKS}.", kind.name));
-    }
-    let book = kind.mapping == Mapping::Book;
-    // the fields: the dialog, else the top folder note's front matter, else the book's title (BOOK-015)
-    let front = plan.note.as_deref().and_then(|n| vault.notes.get(n)).map(|n| markdown::front_matter_values(&n.text)).unwrap_or_default();
-    let values = field_values(kind, &req.set.settings, &front, &plan.title, req.fields)?;
-    let (secs, nested_tops, web_warnings) = sections(vault, plan, book, req.opts.web_images);
-    let targets = targets(&secs);
-    // the thesis syntax of the whole book: one bibliography (the top folder note's), the labels of all its notes (ADR-0039);
-    // a book of its own that is printed as a part has a thesis document of its own (BOOK-026, #773)
-    let top_note = plan.note.as_deref().and_then(|n| vault.notes.get(n).map(|note| (n, note.text.as_str())));
+    // the top notes are read without their versions of the person's (OWN-020)
+    let quiet = |n: &Path| markdown::export_prep::note_text_quiet(vault, n).into_owned();
+    let top_first: Option<(&Path, String)> = plan.note.as_deref().map(|n| (n, quiet(n)));
     let all_text: Vec<&str> = secs.iter().map(|s| s.text.as_str()).collect();
     let mut theses: Vec<Thesis> = Vec::new();
     for seg in 0..=nested_tops.len() {
-        let top_note = if seg == 0 { top_note } else { nested_tops[seg - 1].as_deref().and_then(|n| vault.notes.get(n).map(|note| (n, note.text.as_str()))) };
+        let top_owned = if seg == 0 { top_first.clone() } else { nested_tops[seg - 1].as_deref().map(|n| (n, quiet(n))) };
+        let top_note = top_owned.as_ref().map(|(n, t)| (*n, t.as_str()));
         let top_text = top_note.map_or("", |(_, t)| t);
         let mine: Vec<&Section> = secs.iter().filter(|s| s.seg == seg).collect();
         let sources: Vec<Source> = mine.iter().map(|s| Source { text: &s.text, role: s.part, title: Some(s.title.as_str()), number: None }).collect();
@@ -280,10 +263,64 @@ fn write_book_in_shale(req: &BookRequest, board: Option<&Resolved>) -> Result<Do
             seg,
         }));
     }
+    theses
+}
+
+/// Say which headings of the book have no number (numbering off, the front matter, a folder note's headings): a reference to one prints its title
+/// and its label is an anchor (BOOK-032). Known before the text is written, because a reference may come before its heading.
+fn mark_unnumbered_headings(secs: &[Section], theses: &[Thesis], numbered: bool) {
+    for s in secs {
+        let th = &theses[s.seg];
+        let chapter = s.role == Role::Chapter && s.part != LabelRole::Front;
+        if let Some(h) = s.title_heading.as_deref().filter(|_| !(numbered && s.part != LabelRole::Front)) {
+            th.mark_unnumbered(h);
+        }
+        if !(numbered && chapter) {
+            for b in &s.blocks {
+                if let Block::Heading { text, .. } = b {
+                    th.mark_unnumbered(text);
+                }
+            }
+        }
+    }
+}
+
+/// Write the book as one document of the kind (BOOK-014…BOOK-016). Fails with a sentence for the
+/// person when the kind cannot hold a folder or a required field has no value.
+pub fn write_book(req: &BookRequest) -> Result<Document, String> {
+    write_with_board(req, None)
+}
+
+/// The book, with the board of BOARD-031 on landscape pages in front of the contents when it is one.
+pub(super) fn write_with_board(req: &BookRequest, board: Option<&Resolved>) -> Result<Document, String> {
+    // the paper has Shale's colours, whatever the theme of the window (CFG-061)
+    tracing::info_span!("flow.tex_book.write", peer = "vault").in_scope(|| {
+        crate::theme::with_palette(crate::theme::Palette::shale(), || {
+            markdown::export_prep::begin();
+            write_book_in_shale(req, board)
+        })
+    })
+}
+
+fn write_book_in_shale(req: &BookRequest, board: Option<&Resolved>) -> Result<Document, String> {
+    let (vault, plan, kind) = (req.vault, req.plan, req.kind);
+    if !holds_a_folder(kind) {
+        return Err(format!("“{}” cannot hold a folder. {ONLY_ARTICLES_AND_BOOKS}.", kind.name));
+    }
+    let book = kind.mapping == Mapping::Book;
+    // the fields: the dialog, else the top folder note's front matter, else the book's title (BOOK-015)
+    let front = plan.note.as_deref().map(|n| markdown::front_matter_values(&markdown::export_prep::note_text_quiet(vault, n))).unwrap_or_default();
+    let values = field_values(kind, &req.set.settings, &front, &plan.title, req.fields)?;
+    let (secs, nested_tops, web_warnings) = sections(vault, plan, book, req.opts.web_images);
+    let targets = targets(&secs);
+    // the thesis syntax of the whole book: one bibliography (the top folder note's), the labels of all its notes (ADR-0039);
+    // a book of its own that is printed as a part has a thesis document of its own (BOOK-026, #773)
+    let theses = book_theses(req, &secs, &nested_tops);
     let thesis = &theses[0];
     // the book's numbering, whatever a note's own front matter says (BOOK-006)
     let (numbered, toc) = (req.opts.numbered_headings, req.opts.toc);
     let plain = |t: &str| tex_escape(&markdown::heading_plain(&labels::without_labels(t)));
+    mark_unnumbered_headings(&secs, &theses, numbered);
     // one list of files for all notes: the work folder's files are named by it, so they never collide
     let files = RefCell::new(Files::default());
     files.borrow_mut().warnings.extend(web_warnings);
@@ -310,7 +347,9 @@ fn write_book_in_shale(req: &BookRequest, board: Option<&Resolved>) -> Result<Do
     // A top note that is only list markers (or nothing) has no text to start a page: the lists are chapters
     // of their own, and a break before them would leave an empty page with a stray running head (TEX-051)
     let intro_has_text = secs.iter().find(|s| s.role == Role::Intro).is_none_or(|s| s.blocks.iter().any(|b| !matches!(b, Block::Marker(_))));
-    if (toc || !lists.is_empty()) && req.opts.toc_break && intro_has_text {
+    let contents = toc || !lists.is_empty();
+    let intro_starts_page = contents && req.opts.toc_break && intro_has_text;
+    if intro_starts_page {
         main.push_str(super::body::NEW_PAGE);
     }
     let (mut main_started, mut appendix_started) = (!has_front, false);
@@ -349,6 +388,9 @@ fn write_book_in_shale(req: &BookRequest, board: Option<&Resolved>) -> Result<Do
             main.push_str(&format!("{}\\begin{{abstract}}\n", anchor_named(&s.anchor)));
         }
         match s.role {
+            // the text of the top folder note has no heading that sets the running head: on a page of its own it has none,
+            // not the contents' (BOOK-032)
+            Role::Intro if book && intro_has_text && (intro_starts_page || !contents) => main.push_str(&format!("{}\\markboth{{}}{{}}\n", anchor_named(&s.anchor))),
             Role::Intro => main.push_str(&format!("{}\n", anchor_named(&s.anchor))),
             _ if abstract_env => {}
             _ => {
@@ -404,7 +446,7 @@ fn write_book_in_shale(req: &BookRequest, board: Option<&Resolved>) -> Result<Do
         head.push_str(super::board::PREAMBLE);
     }
     // one font for the book: the top folder note's, else the set's and the vault's; a chapter's own is ignored (BOOK-022)
-    let top = plan.note.as_deref().and_then(|n| vault.notes.get(n)).map(|n| Values::of_note(&n.text)).unwrap_or_default();
+    let top = plan.note.as_deref().map(|n| Values::of_note(&markdown::export_prep::note_text_quiet(vault, n))).unwrap_or_default();
     let top = req.opts.font_note.clone().unwrap_or(top);
     let chapters = secs.iter().filter(|s| s.role != Role::Intro && s.rel.is_some()).map(|s| (s.title.clone(), Values::of_note(&s.text))).collect();
     let font_lines = fonts::overrides(req.fonts, fonts::Source { vault, set: req.set, note: top, book: true, chapters });
