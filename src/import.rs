@@ -651,7 +651,11 @@ pub fn items_from_paths(paths: &[PathBuf]) -> (Vec<Item>, Vec<String>) {
                 Err(e) => notes.push(format!("Could not read “{name}”: {e}")),
             },
             "md" | "markdown" => match crate::fsutil::read_to_string(p) {
-                Ok(text) => items.push(markdown_item(name, text)),
+                Ok(mut text) => {
+                    // it becomes a new note: its properties would be put above a byte order mark (#1479)
+                    crate::vault::strip_mark(&mut text);
+                    items.push(markdown_item(name, text));
+                }
                 Err(e) => notes.push(format!("Could not read “{name}”: {e}")),
             },
             _ if p.is_file() => match media::media_kind(p) {
@@ -2130,5 +2134,18 @@ mod tests {
         assert!(text.contains(".md.txt]]"), "{text}");
         v.rescan();
         assert!(v.files.iter().all(|f| !f.rel.to_string_lossy().contains("z_media") || f.kind == crate::vault::FileKind::Other), "no attachment is a note");
+    }
+
+    // spec: IMP-033, DATA-026
+    #[test]
+    fn data_026_a_markdown_file_with_a_byte_order_mark_is_imported_without_it() {
+        let d = test_dir::TestDir::new("import-md-mark");
+        let file = d.join("Idea.md");
+        std::fs::write(&file, "\u{feff}---\ntitle: T\n---\n# Idea\n").unwrap();
+        // the break: in `items_from_paths` take out the `strip_mark` of the text of a Markdown file (the only guard: `markdown_item` keeps the text as it is)
+        let (items, notes) = items_from_paths(std::slice::from_ref(&file));
+        assert!(notes.is_empty(), "{notes:?}");
+        let Source::Markdown { text, .. } = &items[0].source else { panic!("a Markdown item") };
+        assert_eq!(text, "---\ntitle: T\n---\n# Idea\n");
     }
 }

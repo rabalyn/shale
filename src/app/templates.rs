@@ -391,7 +391,7 @@ impl ShaleApp {
     /// The key of the shipped template that the note `rel` is the copy of: for "Restore original template" in the file list's menu of a note (TPL-023).
     pub(crate) fn template_copy_key(&self, rel: &Path) -> Option<String> {
         tpl::id_of(rel)?;
-        let text = crate::fsutil::read_to_string(self.vault.as_ref()?.abs(rel)).ok()?;
+        let (text, _) = crate::vault::read_note_file(&self.vault.as_ref()?.abs(rel)).ok()?;
         tpl::copy_of(&tpl::shipped(), rel, &text).map(|(key, _)| key)
     }
 

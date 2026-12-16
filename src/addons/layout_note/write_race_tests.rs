@@ -100,3 +100,29 @@ fn own_017_a_note_that_another_program_deletes_between_the_merge_and_the_replace
         assert!(hidden_in(abs.parent().unwrap()).is_empty());
     }
 }
+
+// spec: OWN-017, DATA-003, DATA-026
+#[test]
+fn data_026_a_layout_note_with_a_byte_order_mark_that_another_program_saved_after_it_was_merged_keeps_their_text_and_has_the_mark_once() {
+    for plain in [false, true] {
+        let mut rig = Rig::new(&format!("mark-{plain}"));
+        if !exchanges(&rig.root, plain) {
+            continue;
+        }
+        let (rel, _) = rig.write("first").unwrap();
+        let abs = rig.root.join(&rel);
+        let text = read(&abs);
+        std::fs::write(&abs, format!("\u{feff}{text}")).unwrap();
+        let theirs = format!("\u{feff}{text}my own words\n");
+        // the break: in `commit` give `replace_note` the text bytes (`old.as_bytes()`) instead of the bytes that were read (`read`): they never match a marked file, every round is overtaken and the write is an error; or drop `*form`: the mark is lost
+        let armed = their_moments(&abs, &[saves(&theirs)], plain, 0);
+        let (_, change) = rig.write("changed").unwrap();
+        drop(armed);
+        let bytes = std::fs::read(&abs).unwrap();
+        assert_eq!(change, Change::Changed, "plain {plain}");
+        assert!(bytes.starts_with("\u{feff}".as_bytes()) && !bytes[3..].starts_with("\u{feff}".as_bytes()), "one mark, plain {plain}");
+        let now = String::from_utf8(bytes[3..].to_vec()).unwrap();
+        assert!(now.starts_with("---\n") && now.contains("changed") && now.contains("my own words"), "the source's new text and the person's, plain {plain}: {now}");
+        assert!(hidden_in(abs.parent().unwrap()).is_empty());
+    }
+}

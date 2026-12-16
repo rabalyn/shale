@@ -655,6 +655,16 @@ mod tests {
         assert!(p("Contacts/Anna.md").needs_check() && p("Contacts/card.pdf").needs_check());
     }
 
+    // spec: CHAT-526, DATA-026
+    #[test]
+    fn data_026_a_note_of_a_chat_type_that_starts_with_a_byte_order_mark_is_guarded() {
+        let (dir, _v) = vault_with("chat526-mark", &[("Notes/Marked.md", "\u{feff}---\ntype: chat-thread\n---\nplain words\n".as_bytes())]);
+        let no = AtomicBool::new(false);
+        // the break: take out BOTH `strip_mark` in `ScanFile::text` and `without_mark` in `note_types::type_value`: each one alone still gives the private type (`ImportedNote`), only both together hide it and nothing is guarded
+        let marked = prepare(dir.path(), &cand(dir.path(), "Notes/Marked.md"), &env(), FALLBACK_CAP, &no).unwrap();
+        assert!(marked.guarded.is_some() && marked.needs_check(), "{marked:?}");
+    }
+
     // spec: CHAT-526
     #[test]
     fn chat_526_without_the_check_a_note_is_not_sendable() {

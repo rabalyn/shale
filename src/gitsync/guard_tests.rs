@@ -378,3 +378,34 @@ fn sync_102_a_vault_that_cannot_be_opened_holds_the_files_instead_of_letting_the
     assert_eq!(held.iter().map(|f| (f.path.as_str(), f.why.clone())).collect::<Vec<_>>(), [("Note.md", guard::Why::Found(Kind::Unread, 0)), ("Docs/picture.png", guard::Why::Found(Kind::Unread, 0))]);
     assert!(guard::Why::Found(Kind::Unread, 0).words().contains("could not finish"));
 }
+
+// spec: SYNC-092, DATA-026
+#[test]
+fn data_026_a_marked_mail_and_a_marked_saved_chat_are_held_back_and_a_marked_committed_note_is_checked_as_pushed() {
+    let env = Env::new("guard-mark");
+    let remote = env.bare();
+    let v = env.vault("vault", &remote);
+    write(&v, "Mail/Re Offer.md", "\u{feff}---\ntype: email\n---\nHello\n");
+    write(&v, "Chat/ada.test/Dev/2026-11/Dev 2026-11-27.md", "\u{feff}---\ntype: chat-archive\n---\nprivate\n");
+    write(&v, "Plain.md", "\u{feff}---\ntype: note\n---\nHello\n");
+    let o = Options { private_folders: vec!["addons".into()], ..env.opts("test") };
+    // the break: in `note_types::type_value` take out `crate::vault::without_mark`: `private_type` and `chat_type` see no type in the raw bytes and both notes pass (the fallback scan of `ScanFile::text` skips `ImportedNote`, so nothing else stops them)
+    let r = sync_with(&env, &v, &o);
+    let mut why: Vec<(String, guard::Why)> = r.blocked.iter().map(|f| (f.path.clone(), f.why.clone())).collect();
+    why.sort_by(|a, b| a.0.cmp(&b.0));
+    assert_eq!(why, vec![("Chat/ada.test/Dev/2026-11/Dev 2026-11-27.md".to_string(), guard::Why::Kind("chat-archive".into())), ("Mail/Re Offer.md".to_string(), guard::Why::Kind("email".into()))]);
+    assert!(!r.pushed);
+    assert_eq!(env.git(&v, &["ls-files"]).lines().collect::<Vec<_>>(), vec!["Plain.md"]);
+    // a marked note that is already committed: the blob is what is checked
+    let env = Env::new("guard-mark-blob");
+    let v = env.folder("vault");
+    env.git(&v, &["init", "--quiet"]);
+    write(&v, "Mail/Offer.md", "\u{feff}---\ntype: email\n---\nHello\n");
+    assert_eq!(sync_with(&env, &v, &opts(&env)).committed, 1);
+    std::fs::remove_file(v.join("Mail/Offer.md")).unwrap();
+    let remote = env.bare();
+    connect(&env.git, &v, remote.to_str().unwrap()).unwrap();
+    let r = sync_with(&env, &v, &opts(&env));
+    assert!(r.blocked.len() == 1 && r.blocked[0].committed && r.blocked[0].why == guard::Why::Kind("email".into()), "{r:?}");
+    assert!(!r.pushed && remote_files(&env, &remote).is_empty());
+}

@@ -85,7 +85,9 @@ pub struct ScanFile {
 }
 
 impl ScanFile {
-    pub fn text(path: &str, text: String) -> ScanFile {
+    pub fn text(path: &str, mut text: String) -> ScanFile {
+        // a byte order mark is no part of the text: the front matter is the first line, and the stamp is of the text that is looked at (#1479)
+        crate::vault::strip_mark(&mut text);
         let stamp = crate::digest::fnv(&text);
         ScanFile { path: path.to_string(), text: Some(text), stamp }
     }
@@ -236,12 +238,12 @@ pub fn scan_files(files: &[ScanFile], private_folders: &[String]) -> Vec<Finding
 ///
 /// `progress` is told the number of the file about to be looked at and returns false to stop: the answer is then None.
 pub fn scan_files_with(files: &[ScanFile], private_folders: &[String], known: &Known, progress: &mut dyn FnMut(usize) -> bool) -> Option<Vec<Finding>> {
-    let imported = |f: &ScanFile| f.text.as_deref().and_then(crate::publish_rules::rules::note_type).is_some_and(|t| crate::publish_rules::rules::PRIVATE_TYPES.contains(&t.as_str()));
+    let imported = |f: &ScanFile| f.text.as_deref().and_then(crate::note_types::type_value).is_some_and(|t| crate::publish_rules::rules::PRIVATE_TYPES.contains(&t.as_str()));
     // the folders of imported notes: their other files are attachments
     let mut dirs: Vec<&str> = files.iter().filter(|f| is_note(&f.path) && imported(f)).map(|f| dir_of(&f.path)).filter(|d| !d.is_empty()).collect();
     // a ticket note of the Zammad sync is in `<folder>/<YYYY>/<MM>/` and its files are in `<folder>/data/…` (ZAM-050, ZAM-053):
     // the whole ticket folder holds attachments of personal data
-    let zammad: Vec<&str> = files.iter().filter(|f| is_note(&f.path) && f.text.as_deref().and_then(crate::publish_rules::rules::note_type).as_deref() == Some("zammad-ticket")).filter_map(|f| month_folder_root(dir_of(&f.path))).collect();
+    let zammad: Vec<&str> = files.iter().filter(|f| is_note(&f.path) && f.text.as_deref().and_then(crate::note_types::type_value).as_deref() == Some("zammad-ticket")).filter_map(|f| month_folder_root(dir_of(&f.path))).collect();
     dirs.extend(zammad);
     dirs.sort_unstable();
     dirs.dedup();
@@ -295,7 +297,7 @@ fn scan_file(f: &ScanFile, private_folders: &[String], dirs: &[&str], known: &Kn
     };
     if is_note(&f.path) {
         if in_private || imported {
-            add(Kind::ImportedNote, 0, crate::publish_rules::rules::note_type(text).map_or_else(|| "a note in a folder of personal data".to_string(), |t| format!("type: {t}")), "imported".into());
+            add(Kind::ImportedNote, 0, crate::note_types::type_value(text).map_or_else(|| "a note in a folder of personal data".to_string(), |t| format!("type: {t}")), "imported".into());
         }
         if let Some((line, keys)) = contact(text) {
             add(Kind::Contact, line, keys, "contact".into());

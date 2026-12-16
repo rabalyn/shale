@@ -3,7 +3,6 @@
 //! person ticks it and the property shows that it belongs to the home.
 
 use super::ShaleApp;
-use crate::fsutil;
 use crate::sinks::new_note::{self, Known};
 use crate::vault::{kind_of, FileKind};
 use std::path::{Path, PathBuf};
@@ -36,7 +35,7 @@ impl ShaleApp {
         let mut problems = Vec::new();
         for (old, new) in moved {
             for property in new_note::moved_into(&homes, &old, &new) {
-                let has = self.vault.as_ref().and_then(|v| fsutil::read_to_string(v.abs(&new)).ok()).is_some_and(|t| new_note::has_key(&t, &property));
+                let has = self.vault.as_ref().and_then(|v| crate::vault::read_note_file(&v.abs(&new)).ok()).is_some_and(|(t, _)| new_note::has_key(&t, &property));
                 if !has {
                     if let Err(why) = self.set_note_property_checked(&new, &property, Some("false")) {
                         problems.push(why);

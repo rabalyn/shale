@@ -219,7 +219,7 @@ impl Retirer {
                 // never replaced without being merged (#1390)
                 for round in 0..REPLACE_ROUNDS {
                     // (read after the move: the rewrite of the links changed the note)
-                    let text = crate::fsutil::read_to_string(&note).map_err(|e| format!("could not read {}: {e}", note.display()))?;
+                    let (text, _) = crate::vault::read_note_file(&note).map_err(|e| format!("could not read {}: {e}", note.display()))?;
                     let mut existing = Existing::parse(&self.layout, &text).ok_or_else(|| format!("{} has no front matter", note.display()))?;
                     anonymize(&self.layout, &mut existing, &r.replace_pairs, &family_dirs);
                     let merged = merge(&self.layout, &parts, Some(&existing), &Resolved::default(), &Options { replace: Some(crate::today::today_string()), ..Options::default() });
