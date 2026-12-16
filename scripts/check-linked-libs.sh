@@ -84,6 +84,10 @@ check_one() { # check_one <program>
       ;;
   esac
   libs=$(printf '%s\n' "$out" | sed -n 's/.*(NEEDED).*Shared library: \[\(.*\)\].*/\1/p')
+  if [ -z "$libs" ]; then
+    echo "check-linked-libs.sh: $prog: a dynamic section but no NEEDED entry was found: either the program needs no shared library at all (a static-pie build) or readelf printed them in a form this check does not read; this check cannot say which, so it fails: look at \`readelf -d $prog\` and teach the check" >&2
+    return 1
+  fi
   bad=0
   count=0
   for lib in $libs; do

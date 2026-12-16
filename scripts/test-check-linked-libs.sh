@@ -16,6 +16,7 @@ cat > "$TMP/bin/readelf" <<'READELF'
 f=$2
 if grep -q NOT-ELF "$f"; then echo "readelf: Error: Not an ELF file - it has the wrong magic bytes at the start" >&2; exit 1; fi
 if grep -q NO-DYNAMIC "$f"; then echo "There is no dynamic section in this file."; exit 0; fi
+if grep -q NO-NEEDED "$f"; then echo "Dynamic section at offset 0x1 contains 1 entries:"; echo " 0x000000000000000c (INIT)               0x1000"; exit 0; fi
 echo "Dynamic section at offset 0x1 contains 3 entries:"
 echo "  Tag        Type                         Name/Value"
 while read -r lib; do
@@ -82,6 +83,8 @@ NOELF=$(program shale NOT-ELF)
 check 1 "no ELF file" bin "$NOELF"
 STATIC=$(program shale NO-DYNAMIC)
 check 1 "no dynamic section" bin "$STATIC"
+NONEEDED=$(program shale NO-NEEDED)
+check 1 "no NEEDED entry" bin "$NONEEDED"
 check 1 "no such file" bin "$TMP/empty/shale"
 OTHER=$(program other libc.so.6)
 check 1 "no allow list for a program called other" bin "$OTHER"
