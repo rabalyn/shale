@@ -423,6 +423,16 @@ pub fn set_chat_undelivered_key(key: &str) -> bool {
     backend::store(CHAT_UNDELIVERED, "shale", "key", key)
 }
 
+/// Does the keyring answer now? A random probe value is stored under a name of its own, read back equal and removed. A keyring that refuses (a prompt that
+/// was dismissed, a locked one, a timeout) fails this, and a missing key is then no proof that the key is gone (CHAT-565). It may block: use a thread of its own.
+pub fn chat_undelivered_probe() -> bool {
+    let probe = crate::random::random_hex(16);
+    let stored = backend::store(CHAT_UNDELIVERED, "shale", "probe", &probe);
+    let same = stored && backend::lookup(CHAT_UNDELIVERED, "shale", "probe").is_some_and(|s| s.expose() == probe);
+    backend::clear(CHAT_UNDELIVERED, "shale", "probe");
+    same
+}
+
 /// Remove that key (the chat data is cleared).
 pub fn clear_chat_undelivered_key() {
     backend::clear(CHAT_UNDELIVERED, "shale", "key");

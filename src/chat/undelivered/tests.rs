@@ -18,14 +18,28 @@ struct FakeKeys {
     refuse: Arc<AtomicBool>,
     made: Arc<AtomicUsize>,
     forgotten: Arc<AtomicBool>,
+    /// the keyring refuses everything (a prompt dismissed, locked, a timeout): no key, no probe, no new key
+    refuse_all: Arc<AtomicBool>,
+    /// how many of the next `find` calls get no answer
+    fail_finds: Arc<AtomicUsize>,
+    finds: Arc<AtomicUsize>,
+    make_calls: Arc<AtomicUsize>,
 }
 
 impl Keys for FakeKeys {
     fn find(&self) -> Option<Secret> {
+        self.finds.fetch_add(1, Ordering::SeqCst);
+        if self.refuse_all.load(Ordering::SeqCst) || self.fail_finds.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1)).is_ok() {
+            return None;
+        }
         self.stored.lock().unwrap().as_deref().map(Secret::new)
     }
+    fn answers(&self) -> bool {
+        !self.refuse_all.load(Ordering::SeqCst)
+    }
     fn make(&self) -> Option<Secret> {
-        if self.refuse.load(Ordering::SeqCst) {
+        self.make_calls.fetch_add(1, Ordering::SeqCst);
+        if self.refuse.load(Ordering::SeqCst) || self.refuse_all.load(Ordering::SeqCst) {
             return None;
         }
         self.made.fetch_add(1, Ordering::SeqCst);
@@ -614,4 +628,91 @@ fn chat_565_the_data_usage_lists_the_file() {
     assert_eq!((line(&places).files, line(&places).bytes), (0, 0));
     crate::fsutil::write_atomic(&places.chat_held, b"12345").unwrap();
     assert_eq!((line(&places).files, line(&places).bytes), (1, 5));
+}
+
+// spec: CHAT-565
+#[test]
+fn chat_565_a_keyring_that_refuses_is_no_proof_that_the_key_is_gone_and_asks_again_only_at_the_next_held_message() {
+    let (dir, keys) = (TestDir::new("chat-565-refusing"), FakeKeys::default());
+    let (mut st, _probe) = start(&dir, &keys);
+    send(&mut st, "!a", "first run");
+    end(&mut st);
+    let before = file_bytes(&dir).unwrap();
+    keys.refuse_all.store(true, Ordering::SeqCst);
+    let (mut second, _p) = restart(&dir, &keys);
+    let base = keys.finds.load(Ordering::SeqCst);
+    // a message is held: the worker asks, the keyring does not answer, nothing is touched and nothing is made
+    send(&mut second, "!b", "second run");
+    second.undelivered.settle();
+    second.poll();
+    assert_eq!(file_bytes(&dir).unwrap(), before, "the file is byte for byte the same");
+    assert_eq!((keys.make_calls.load(Ordering::SeqCst), keys.made.load(Ordering::SeqCst)), (1, 1), "no key was made (the one of the first run)");
+    assert_eq!(files_in(&dir), [FILE_NAME]);
+    let asked = keys.finds.load(Ordering::SeqCst);
+    assert_eq!(asked, base + 1);
+    // many frames: the keyring is not asked again by itself
+    for _ in 0..50 {
+        second.poll();
+    }
+    assert_eq!(keys.finds.load(Ordering::SeqCst), asked, "not asked again in every frame");
+    // the next held message asks once more
+    send(&mut second, "!b", "third message");
+    second.undelivered.settle();
+    assert_eq!(keys.finds.load(Ordering::SeqCst), asked + 1);
+    assert_eq!(file_bytes(&dir).unwrap(), before);
+    // and the end writes nothing over it
+    second.keep_undelivered();
+    second.finish_undelivered();
+    assert_eq!(file_bytes(&dir).unwrap(), before);
+}
+
+// spec: CHAT-565
+#[test]
+fn chat_565_a_first_refusal_followed_by_the_key_after_the_probe_reads_the_file_and_sets_nothing_aside() {
+    let (dir, keys) = (TestDir::new("chat-565-probe"), FakeKeys::default());
+    let (mut st, _probe) = start(&dir, &keys);
+    send(&mut st, "!a", "first run");
+    end(&mut st);
+    keys.fail_finds.store(1, Ordering::SeqCst);
+    let (mut second, _p) = restart(&dir, &keys);
+    // (the start got no key; now the first look of the worker is refused too, the probe works, the second look finds it)
+    keys.fail_finds.store(1, Ordering::SeqCst);
+    send(&mut second, "!b", "second run");
+    second.undelivered.settle();
+    second.poll();
+    assert_eq!(second.composer.text(&chat_of("!a")), "first run");
+    assert_eq!(files_in(&dir), [FILE_NAME], "nothing was set aside");
+    assert_eq!(keys.made.load(Ordering::SeqCst), 1, "no new key");
+}
+
+// spec: CHAT-565
+#[test]
+fn chat_565_a_change_in_the_run_keeps_a_restored_message_whose_box_was_just_emptied_and_the_end_lets_it_go() {
+    let (dir, keys) = (TestDir::new("chat-565-flush"), FakeKeys::default());
+    let (mut st, _probe) = start(&dir, &keys);
+    send(&mut st, "!a", "restored one");
+    end(&mut st);
+    st.finish_undelivered();
+    let (mut second, probe) = restart(&dir, &keys);
+    assert_eq!(second.composer.text(&chat_of("!a")), "restored one");
+    second.composer.draft(&chat_of("!a")).text.clear();
+    // a message of another room is sent and confirmed: the file is written again
+    send(&mut second, "!b", "other room");
+    second.clock = 100.0;
+    second.tick_hold();
+    probe.push(ChatUpdate::Queued { room: "!b".into() });
+    second.poll();
+    let texts: Vec<String> = kept(&dir, &keys).unwrap().into_iter().map(|e| e.text).collect();
+    assert_eq!(texts, ["restored one"], "still in the file: a crash now loses nothing");
+    second.finish_undelivered();
+    assert!(kept(&dir, &keys).unwrap().is_empty(), "at the end the empty box lets it go");
+}
+
+// spec: CHAT-565
+#[test]
+fn chat_565_only_the_shale_with_the_instance_lock_keeps_messages() {
+    assert!(keeps(true, true));
+    assert!(!keeps(true, false), "a second Shale keeps nothing");
+    assert!(!keeps(false, true), "a window that is not real keeps nothing");
+    assert!(!keeps(false, false));
 }

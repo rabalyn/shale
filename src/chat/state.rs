@@ -252,7 +252,7 @@ impl ChatState {
     pub fn with_real(mut self, real: bool) -> ChatState {
         self.real = real;
         // only the Shale that holds the lock of the single instance reads, writes or removes the file (a second one would restore the same messages)
-        if real && crate::instance::is_owner() {
+        if super::undelivered::keeps(real, crate::instance::is_owner()) {
             self.undelivered = super::undelivered::Undelivered::system();
         }
         self

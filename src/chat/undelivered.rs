@@ -53,6 +53,8 @@ pub trait Keys: Send + Sync {
     fn find(&self) -> Option<Secret>;
     /// Make a key and keep it. `None` when the keyring takes none.
     fn make(&self) -> Option<Secret>;
+    /// Does the keyring answer now (it takes and gives back a probe value)? A key that cannot be found is only gone when it does.
+    fn answers(&self) -> bool;
     /// Remove the key (the chat data is cleared).
     fn forget(&self);
 }
@@ -68,9 +70,18 @@ impl Keys for SystemKeys {
         let key = crypt::new_key().ok()?;
         crate::secrets::set_chat_undelivered_key(&key).then(|| Secret::new(&key))
     }
+    fn answers(&self) -> bool {
+        crate::secrets::chat_undelivered_probe()
+    }
     fn forget(&self) {
         crate::secrets::clear_chat_undelivered_key();
     }
+}
+
+/// Does this window keep messages in the file? A real window of the Shale that holds the lock of the single instance (a second Shale would restore the
+/// same messages and overwrite the file).
+pub fn keeps(real: bool, owner: bool) -> bool {
+    real && owner
 }
 
 /// How an edit is kept.
@@ -202,6 +213,8 @@ pub struct Undelivered {
     wanted: bool,
     /// a file is there and was not read, because the keyring gave no key (yet): nothing may write or remove it
     waiting: bool,
+    /// the key is being asked for by `acquire` (not by the start)
+    acquiring: bool,
     /// the notice about a waiting file was made (once)
     waiting_told: bool,
     waiting_notice: bool,
@@ -227,6 +240,7 @@ impl Undelivered {
             key: KeyState::NotAsked,
             wanted: false,
             waiting: false,
+            acquiring: false,
             waiting_told: false,
             waiting_notice: false,
             loaded: None,
@@ -277,6 +291,7 @@ impl Undelivered {
             return;
         }
         let (keys, waiting) = (self.keys.clone(), self.waiting);
+        self.acquiring = true;
         self.key = KeyState::Asking(crate::jobs::spawn(move || acquire(&place, &*keys, waiting), crate::jobs::wake_window));
     }
 
@@ -310,6 +325,7 @@ impl Undelivered {
     }
 
     fn take_result(&mut self, done: Result<Loaded, String>) {
+        let acquired = std::mem::take(&mut self.acquiring);
         let Loaded { entries, key, waiting } = match done {
             Ok(l) => l,
             Err(why) => {
@@ -327,6 +343,10 @@ impl Undelivered {
             None if waiting && entries.is_none() => KeyState::NotAsked,
             None => KeyState::Unavailable,
         };
+        if waiting && entries.is_none() && acquired {
+            // (the keyring did not answer: only the next held message asks again, not every frame)
+            self.wanted = false;
+        }
         if waiting && entries.is_none() && !self.waiting_told {
             self.waiting_told = true;
             self.waiting_notice = true;
@@ -553,6 +573,13 @@ fn acquire(path: &Path, keys: &dyn Keys, waiting: bool) -> Loaded {
         return Loaded { entries: None, key, waiting: false };
     }
     if let Some(key) = found {
+        return Loaded { entries: Some(read_aside(path, &key)), key: Some(key), waiting: false };
+    }
+    // no key is no proof that it is gone: the keyring may refuse (a prompt dismissed, locked, a timeout). It must answer first, and then be asked once more.
+    if !keys.answers() {
+        return Loaded { entries: None, key: None, waiting: true };
+    }
+    if let Some(key) = keys.find() {
         return Loaded { entries: Some(read_aside(path, &key)), key: Some(key), waiting: false };
     }
     match crate::fsutil::set_aside(path) {

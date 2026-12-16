@@ -18,8 +18,10 @@ impl ChatState {
 
     /// What the file holds now: the messages that came back at the start and stay (their account is not there, or the box is not empty and no message was
     /// sent from it since), the ones handed over and not confirmed, and, when `with_hold`, the held ones (the file is written before they are handed over).
+    /// The rule that an empty box lets a restored message go is for the end (`at_end`); during the run a restored message stays until a message is sent from
+    /// its box, so a change of another room or a box just cleared loses nothing if the program dies now.
     /// A message that is both (a restored one that was sent again from its box) is listed once, in its newer form.
-    fn undelivered_list(&self, with_hold: bool) -> Vec<Entry> {
+    fn undelivered_list(&self, with_hold: bool, at_end: bool) -> Vec<Entry> {
         let mut newer: Vec<Entry> = self.undelivered.sent.clone();
         if with_hold {
             newer.extend(self.hold.iter().map(|h| Entry::from_held(h, true)));
@@ -30,7 +32,7 @@ impl ChatState {
             .iter()
             .filter(|r| {
                 let again = newer.iter().any(|e| e.boxref() == r.entry.boxref() && e.text.contains(&r.entry.text));
-                !again && (r.placed_at.is_none() || !self.composer.text(r.entry.boxref()).trim().is_empty())
+                !again && (!at_end || r.placed_at.is_none() || !self.composer.text(r.entry.boxref()).trim().is_empty())
             })
             .map(|r| r.entry.clone())
             .collect();
@@ -46,7 +48,7 @@ impl ChatState {
             return;
         }
         self.restore_undelivered();
-        let list = self.undelivered_list(true);
+        let list = self.undelivered_list(true, true);
         if list.is_empty() && !self.undelivered.has_file() {
             return;
         }
@@ -63,7 +65,7 @@ impl ChatState {
         if !self.undelivered.dirty || !self.undelivered.is_kept() || !self.undelivered.has_file() || self.undelivered.blocked() {
             return;
         }
-        let list = self.undelivered_list(false);
+        let list = self.undelivered_list(false, false);
         if let Err(why) = self.undelivered.write(&list) {
             eprintln!("shale: the file of chat messages could not be changed ({why})");
             self.undelivered.dirty = false;
@@ -79,7 +81,7 @@ impl ChatState {
         if !self.undelivered.has_file() || self.undelivered.blocked() {
             return;
         }
-        let list = self.undelivered_list(false);
+        let list = self.undelivered_list(false, true);
         if let Err(why) = self.undelivered.write(&list) {
             if !list.is_empty() {
                 eprintln!("shale: {} chat message(s) could not be kept for the next start ({why})", list.len());
