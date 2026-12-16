@@ -221,6 +221,18 @@ Shale saves your open notes, drawings and text files when you close the window. 
 - No update restarts the program, and no sync starts. An update that was installed stays installed and is used at the next start.
 - Not saved: a post you are writing in a window that is not a note, and text in a chat box that you did not send.
 
+# When Shale crashes
+
+If Shale stops because of an error in the program, it saves nothing on the way out: what failed may be wrong, and saving it could damage a note. What limits the loss is the saving while you work: a note is saved a few seconds after you stop typing, and at the latest 5 seconds after the first change that is not saved yet.
+
+- A small window opens at once, **Shale crashed**. It says what was open, where in the program the error happened, the version, where the report is saved and how much text can be missing. **Start again** starts Shale (it waits until the crashed one has let go of your vault), **Copy report** copies the version, the place and the facts about your setup, **Open folder** shows the reports and **Close** closes the window.
+- The program's own message can hold text of your notes. It is shown in a part of its own, and **Copy report** leaves it out unless you tick **Also copy the program's message**.
+- When Shale crashes a second time soon after it started, the window also offers **Start without the open tabs**, because the note or tab that opens by itself may be the cause. It never does that by itself. The list of tabs you had is saved whole in a file in the folder `tab-copies` of Shale's data folder, so it is not lost.
+- The reports are in the folder `crashes` of Shale's data folder (on Linux `~/.local/share/shale/crashes/`), readable by you only, never in a vault, never synced and never sent. The 10 newest are kept. Settings → Data → **Data usage…** lists them as **Crash reports** and can clear them ([[Data usage and caches]]).
+- A report holds the version and the facts about your setup, the time, the place in Shale's own program, the kind of the open view (not its name) and the program's message, cut after 2,000 characters. It holds no typed text, no list of recent actions, no environment and no file names.
+- If the window cannot open, Shale says so on the terminal and on the desktop and keeps the report. The next start shows a notice with a link to the folder until you dismiss it.
+- An error that Shale can go on from, such as a background job that failed, is no crash and makes no report.
+
 # Go back and forward
 
 Mouse side buttons, the Back and Forward buttons in the header or Alt+← / Alt+→ (macOS: Cmd+[ / Cmd+]). They walk through notes and drawings alike: a drawing opened from a note is a step, and Back returns to the note. A link that switches to a tab where the target is already open, or that a pinned tab sends to a new tab, is a step too: Back there returns to the tab you came from, and Forward goes there again (clicking a tab yourself is not a step). Sort the file list by name, date modified or date

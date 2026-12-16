@@ -51,6 +51,8 @@ connector_hosts base
 connlog base
 console base
 contacts feature
+crash shell
+crash_report base
 cursor_style shared
 data_usage feature
 device_local base

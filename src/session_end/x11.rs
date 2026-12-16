@@ -9,7 +9,7 @@
 //! whether the display is gone (the flag of the Xlib handler, or the file descriptor of the connection reports a hang-up), and if so it does not forward but runs
 //! eframe's `exiting` once: `App::on_exit` then does the work of a session end and ends the process (`ShaleApp::leave_on_exit`), so nothing calls the display.
 //! A forwarded callback that panics while the display is gone (the server died during a frame) takes the same way. A panic while the display is there goes on
-//! unchanged (that belongs to #1451).
+//! unchanged, to the report of a crash (`crash::guard`, CRASH-002).
 
 use super::State;
 use std::ffi::{c_int, c_void};
