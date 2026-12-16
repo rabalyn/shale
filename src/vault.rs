@@ -588,7 +588,8 @@ pub fn encode_note(text: &str, form: Option<NoteForm>) -> io::Result<std::borrow
 //   conflict markers that a pull shelved (`git/incoming.rs`), the contacts run (`contacts/engine.rs`), the layout note (`addons/layout_note/write.rs`),
 //   canvases and drawings (`rewrite_canvas`, `rewrite_drawing`), the scrub of purged text (`git/purge.rs`) and the after-create properties
 //   (`sinks/new_note.rs`); a writer of a note compares with the bytes it read and writes `encode_note(text, form)` with the form of that read, so a byte
-//   order mark or an encoding stays (#1479);
+//   order mark or an encoding stays (#1479); the copies in the trash (`chat/archive/purge.rs`: `read_note_bytes`, `encode_note` with the form of that read, then
+//   `write_atomic_in`) are no checked write: a copy of a note is made, no note is replaced, and the mark or the encoding of the bytes read still stays;
 // - read with `read_to_string`, so a non-UTF-8 note fails before anything is written (safe): the add-on migrations that read notes as text;
 // - bytes copied as they are, never re-encoded: git merge and conflict copies (`gitsync/cycle.rs`), `addons/migrate_*` (files moved), history restore of a
 //   deleted note (the blob's own bytes, a new file at a free name), the trash;

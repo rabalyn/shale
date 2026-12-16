@@ -357,9 +357,10 @@ pub fn converted_file(canvas_rel: &Path, canvas_text: &str) -> Result<String, St
     Ok(file.replacen(at, &format!("{at}{}\n", marker(canvas_rel)), 1))
 }
 
-/// Does this drawing file's front matter say it was converted from `canvas_rel`?
+/// Does this drawing file's front matter say it was converted from `canvas_rel`? A byte order mark that another program put in front is no part of the
+/// text (DATA-026): the front matter starts after it. The drawing is read as it is, not as a note (it may be larger than a note may be).
 pub fn is_converted_from(drawing_text: &str, canvas_rel: &Path) -> bool {
-    let text = drawing_text.replace("\r\n", "\n");
+    let text = crate::vault::without_mark(drawing_text).replace("\r\n", "\n");
     let Some(front) = text.strip_prefix("---\n").and_then(|r| r.split("\n---").next()) else { return false };
     let want = marker(canvas_rel);
     front.lines().any(|l| l.trim_end() == want)
@@ -552,6 +553,25 @@ mod tests {
         assert_eq!(shown(&back), shown(&to_scene(SAMPLE).unwrap()));
         assert_eq!(drawing_name_for(rel), "lending system.excalidraw.md");
         assert!(converted_file(rel, "{oops").is_err());
+    }
+
+    // spec: DRAW-012, DATA-026
+    #[test]
+    fn data_026_a_converted_drawing_that_another_program_saved_with_a_byte_order_mark_is_found_again() {
+        let rel = Path::new("Maps/Map.canvas");
+        let d = test_dir::TestDir::new("canvas-converted-mark");
+        std::fs::create_dir_all(d.join("Maps")).unwrap();
+        let made = converted_file(rel, SAMPLE).unwrap();
+        std::fs::write(d.join("Maps/Map.excalidraw.md"), format!("\u{feff}{made}")).unwrap();
+        // not a copy of this canvas: with the mark too
+        std::fs::write(d.join("Maps/Other.excalidraw.md"), format!("\u{feff}{}", converted_file(Path::new("Maps/Other.canvas"), SAMPLE).unwrap())).unwrap();
+        let v = crate::vault::Vault::open(&d).unwrap();
+        // the break: take `without_mark` out of `is_converted_from`: the marker is not at byte 0 and the drawing is not found
+        assert_eq!(find_converted(&v, rel), Some(PathBuf::from("Maps/Map.excalidraw.md")));
+        assert_eq!(find_converted(&v, Path::new("Maps/Third.canvas")), None);
+        // the text with a mark is the same drawing; no front matter is still none
+        assert!(is_converted_from(&format!("\u{feff}{made}"), rel));
+        assert!(!is_converted_from("\u{feff}no front matter", rel));
     }
 
     // spec: SEC-059
