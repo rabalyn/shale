@@ -452,8 +452,18 @@ back with the sync, not at your click.
   one larger than 64 MB, a chat note that is not known to be the same note, and a quoted, indented or hand-made copy
   of the message's block (Shale does not change a copy it did not write). The history is then not said to be clean:
   the deletion leaves the queue with a **report** in Settings → Matrix → Deleted messages (notes and counts, never
-  the text), which stays until you press **Dismiss report**. The report also names a file that is still in your vault with the text under another name (Shale does not change your files: delete or edit it, or the next save commits the text again), a quote from a note that is not known to be the same, and, on a device that takes in a rewrite from another one, what the remote's history still holds (that device does not rewrite the remote's commits). A version in the current form that has the message taken out is written with `\n` line ends. Not found: text in UTF-16 notes, a copy of a message
-  that has lost its block id, and attachments saved under an earlier name.
+  the text), which stays until you press **Dismiss report**. The report also names a file that is still in your vault with the text under another name (Shale does not change your files: delete or edit it, or the next save commits the text again), a quote from a note that is not known to be the same, and, on a device that takes in a rewrite from another one, what the remote's history still holds (that device does not rewrite the remote's commits). A version in the current form that has the message taken out is written with `\n` line ends. Not found: a copy of a message
+  that has lost its block id, and attachments saved under an earlier name. A UTF-16 note that holds the message is only counted, never read or changed.
+
+**What the clean-up of your files could not do is named.** When a message is deleted, Shale cleans every note that holds it: the note itself, other notes that quote or copy it, and the
+copies in the trash. A note in a single-byte encoding (Windows-1252, ISO-8859-1 and the like) is cleaned in its own encoding, with every other byte as it was; a byte order mark stays.
+A note that Shale **cannot clean** is left exactly as it is and is named in the **report** (Settings → Matrix → Deleted messages), and a toast says so once: a note in UTF-16 or another
+form that cannot be read as text and may hold the message (a note that does not hold it is not named), a note that cannot be read at all, a note that another program saved while Shale
+cleaned it, a text that the note's encoding cannot hold, and a folder that cannot be listed. For such a note nothing is rewritten in the history (a save would write the text there again),
+and the status never says that everything is clean while a line of the report is open. When the note can be read again, fix or delete it yourself; if the server tells Shale about the
+deletion again (when Shale starts, or on a sync), it tries the note of the message once more. The lines stay until you press **Dismiss report**; there is no retry by the clock and no
+hourly message. **A saved attachment** of the deleted message is removed only when no note names it; a note in a single-byte encoding that names it keeps it, and a file that stays
+because a note or drawing that cannot be read may use it is named in the report as well.
 
 **While the history is cleaned, you can keep working.** Searching the history and building the new one take a while for a long history or a very large chat note. Shale does that
 in the background **without holding up your saves and the autosave**: it holds your vault's files only for a moment, to check that nothing moved meanwhile (if it did, the work is
