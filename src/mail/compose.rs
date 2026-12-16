@@ -545,14 +545,10 @@ pub fn att_from_note(file_name: &str, markdown: &str) -> Att {
 }
 
 /// The text of the bytes of a note as the vault reads it ([`crate::vault::decode_note`]: UTF-8, or the single-byte set that fits), the reason when it cannot be read as text (MAIL-127, #1486).
-/// UTF-16 without a byte order mark is refused too: with ASCII text its bytes are valid UTF-8 with NUL bytes, which `decode_note` lets through and in which no marker of an own version is
-/// found. Never a lossy copy.
+/// UTF-16 without a byte order mark is refused by `decode_note` itself (#1487): with ASCII text its bytes are valid UTF-8 with NUL bytes, in which no marker of an own version is found.
+/// Never a lossy copy.
 pub fn note_text(bytes: Vec<u8>) -> Result<String, String> {
-    let text = crate::vault::decode_note(bytes).map(|(text, _)| text)?;
-    if text.contains('\0') {
-        return Err("not valid UTF-8 text".into());
-    }
-    Ok(text)
+    crate::vault::decode_note(bytes).map(|(text, _)| text)
 }
 
 /// The text of the bytes of a note file from disk, for the count of what goes along with it (MAIL-127, #1486): as [`note_text`], and when that fails UTF-16 with or without a byte order mark
@@ -604,7 +600,7 @@ mod tests {
     }
 
     // spec: MAIL-127, OWN-020, #1486
-    // Without the NUL check in `note_text` the two UTF-16 files without a mark come back as text with NUL bytes; with `from_utf8_lossy` instead of `decode_note` the Windows-1252 text is damaged.
+    // Without the NUL check in `vault::decode_note` the two UTF-16 files without a mark come back as text with NUL bytes; with `from_utf8_lossy` instead of `decode_note` the Windows-1252 text is damaged.
     #[test]
     fn mail_127_note_text_reads_a_note_as_the_vault_does_and_refuses_what_is_no_text() {
         use crate::encoding::Charset;

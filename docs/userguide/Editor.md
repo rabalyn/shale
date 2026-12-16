@@ -128,7 +128,7 @@ list stays in the form it had (`[a, b]` stays a flow list, a `- a` list stays a 
 stays, the line ends of the note stay, and every other line is the same as before. It is one undo step (Ctrl+Z in
 the editor brings the old value back) and it is saved like typing. **A card edit is an edit of the note**, so it sets
 `modified:` to the time of the change. A note that cannot be written (it could not be read, or has a conflict copy that
-is not settled yet) is left as it is and a message says that the property was not saved.
+is not settled yet) is left as it is and a message says that the property was not saved. A NUL character in pasted text is replaced by �, and the paste says so once.
 
 ### Completing properties
 
