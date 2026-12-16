@@ -28,7 +28,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// The version of the cache file; another one is read as a missing file.
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 /// The most bytes of the cache file that are read.
 const READ_MAX: u64 = 128 << 20;
 /// The most bytes of the texts that a cache file holds; the rest is asked again.
@@ -56,8 +56,8 @@ pub struct TextKey {
 /// What is known of a file with these bytes under this add-on and version.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Cached {
-    /// The lines of its index ([`crate::diagram_links::index_text`]).
-    Text(String),
+    /// The lines of its index and the page of each ([`crate::diagram_links::index_text`]).
+    Text(crate::diagram_links::PageLines),
     /// It could not be indexed, with the sentence for the person.
     Failed(String),
 }
@@ -85,6 +85,9 @@ struct TextRow {
     version: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     text: Option<String>,
+    /// The id of the page of each line of `text`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pages: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     failed: Option<String>,
 }
@@ -152,8 +155,9 @@ impl Cache {
             }
         }
         for row in disk.texts.into_iter().take(MAX_ROWS) {
+            let pages = row.pages;
             let cached = match (row.text, row.failed) {
-                (Some(text), None) if crate::diagram_links::check_text(&text) => Cached::Text(text),
+                (Some(text), None) if crate::diagram_links::check_lines(&crate::diagram_links::PageLines { text: text.clone(), pages: pages.clone() }) => Cached::Text(crate::diagram_links::PageLines { text, pages }),
                 (None, Some(why)) => Cached::Failed(crate::diagram_links::flat(&why, MAX_WHY_CHARS)),
                 _ => continue,
             };
@@ -211,15 +215,15 @@ impl Cache {
         let mut total = 0usize;
         let mut rows = Vec::new();
         for (key, cached) in texts {
-            let (text, failed) = match cached {
-                Cached::Text(t) => (Some(t.clone()), None),
-                Cached::Failed(w) => (None, Some(w.clone())),
+            let (text, pages, failed) = match cached {
+                Cached::Text(t) => (Some(t.text.clone()), t.pages.clone(), None),
+                Cached::Failed(w) => (None, Vec::new(), Some(w.clone())),
             };
-            total += text.as_deref().map_or(0, str::len) + failed.as_deref().map_or(0, str::len) + 200;
+            total += text.as_deref().map_or(0, str::len) + failed.as_deref().map_or(0, str::len) + pages.iter().map(|p| p.len() + 4).sum::<usize>() + 200;
             if total > MAX_TOTAL_TEXT {
                 break;
             }
-            rows.push(TextRow { digest: key.digest.clone(), addon: key.addon.clone(), version: key.version.clone(), text, failed });
+            rows.push(TextRow { digest: key.digest.clone(), addon: key.addon.clone(), version: key.version.clone(), text, pages, failed });
         }
         let mut paths: Vec<PathRow> = self.paths.iter().map(|(p, s)| PathRow(crate::vault::rel_to_string(p), s.size, s.mtime, s.digest.clone(), s.at)).collect();
         paths.sort_by(|a, b| a.0.cmp(&b.0));

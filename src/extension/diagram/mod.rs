@@ -30,7 +30,7 @@ pub use formats::{Disabled, Format, Formats, Match, Unavailable};
 pub use index_run::{IndexEvent, IndexFile, IndexJob, IndexOutcome};
 pub use pages::{find_page, DiagramPages};
 pub use reload::{decide, Reload};
-pub use service::{ClockMaker, Diagrams, Opened, Opening, Reply, Rules, Session, Source, CALL_SECONDS};
+pub use service::{ClockMaker, Diagrams, Opened, Opening, PageRead, Reply, Rules, Session, Source, CALL_SECONDS};
 
 #[cfg(test)]
 mod files_tests;

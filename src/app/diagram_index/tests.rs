@@ -292,3 +292,23 @@ fn ext_363_a_diagram_is_never_asked_to_write_by_the_second_wall_of_the_vault_or_
     assert!(v.edit_note(Path::new("x.boxes"), |_| Some("changed".to_string())).is_err(), "the writer of a note's text by path refuses it");
     assert_eq!((std::fs::read(d.join("x.boxes")).unwrap(), crate::vault::FileStamp::of(&d.join("x.boxes"))), (before, stamp));
 }
+
+// spec: EXT-363, EXT-405
+#[test]
+fn ext_363_a_line_of_a_diagram_opens_its_tab_at_the_page_by_id_also_when_two_pages_share_a_name() {
+    let d = TestDir::new("diagram-index-ui-goto");
+    put(&d, "x.boxes", "x");
+    put(&d, "Plain.md", "# Plain\n");
+    let mut app = ShaleApp::build(crate::app::Options { screenshot: None, vault: Some(d.to_path_buf()), view: None, keys: None }, false);
+    let v = app.vault.as_mut().unwrap();
+    v.set_diagram_suffixes(vec![".boxes".to_string()]);
+    v.put_diagrams(vec![Found { rel: PathBuf::from("x.boxes"), text: "(Same) first\n(Same) second".to_string(), pages: vec!["p1".to_string(), "p2".to_string()], on: true }]);
+    assert!(app.ask_diagram_page(Path::new("x.boxes"), 1));
+    assert_eq!(app.diagram_tabs.page_id_asked(Path::new("x.boxes")), Some("p2"), "the page of the second line, though both are called Same");
+    assert!(app.ask_diagram_page(Path::new("x.boxes"), 0) && app.diagram_tabs.page_id_asked(Path::new("x.boxes")) == Some("p1"));
+    assert!(!app.ask_diagram_page(Path::new("x.boxes"), 9), "a line the diagram has not: as before");
+    assert!(!app.ask_diagram_page(Path::new("Plain.md"), 0), "a note is no diagram");
+    // an add-on that is off: no page, the file is opened as before
+    app.vault.as_mut().unwrap().put_diagrams(vec![Found { rel: PathBuf::from("x.boxes"), text: "(Same) first".to_string(), pages: vec!["p1".to_string()], on: false }]);
+    assert!(!app.ask_diagram_page(Path::new("x.boxes"), 0));
+}

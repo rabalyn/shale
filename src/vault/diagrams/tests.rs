@@ -18,7 +18,8 @@ fn vault(tag: &str) -> (test_dir::TestDir, Vault) {
 }
 
 fn found(rel: &str, text: &str, on: bool) -> Found {
-    Found { rel: PathBuf::from(rel), text: text.to_string(), on }
+    // (every line of page one, as a test of the lists has it; the pages are tested where they differ)
+    Found { rel: PathBuf::from(rel), text: text.to_string(), pages: text.lines().map(|_| "p1".to_string()).collect(), on }
 }
 
 /// Every file of the vault: its bytes and its stamp, to say later that nothing was written.

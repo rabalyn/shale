@@ -2595,6 +2595,9 @@ impl ShaleApp {
     /// in the editor.
     pub fn goto_match(&mut self, rel: &Path, line: usize, col: usize) {
         self.open(rel, false);
+        if self.ask_diagram_page(rel, line) {
+            return;
+        }
         if let (Some(doc), Some(tab)) = (self.notes.get(rel), self.tabbar.tabs.get_mut(self.tabbar.active)) {
             let start = markdown::line_start_byte(&doc.text, line);
             let line_len = doc.text[start..].find('\n').unwrap_or(doc.text.len() - start);

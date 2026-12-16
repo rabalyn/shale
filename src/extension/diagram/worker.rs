@@ -16,7 +16,7 @@ use super::error::{helper_said, DiagramError};
 use super::files::{read_output, Workspace};
 use super::formats::Format;
 use super::index_run::IndexRun;
-use super::service::{Command, Opened, Shared, Source};
+use super::service::{Command, Opened, PageRead, Shared, Source};
 use crate::busy::Cancel;
 use crate::extension::engine::folder::Confinement;
 use crate::extension::engine::run::{config_for, inert, limit_error, Waited, Watch};
@@ -215,7 +215,7 @@ impl Worker {
         }
     }
 
-    fn page(&mut self, session: &str, page: &str, cancel: &Cancel) -> Result<DisplayPage, DiagramError> {
+    fn page(&mut self, session: &str, page: &str, cancel: &Cancel) -> Result<PageRead, DiagramError> {
         if cancel.is_cancelled() {
             return Err(DiagramError::Cancelled);
         }
@@ -227,7 +227,7 @@ impl Worker {
     }
 
     /// The page, after the session is open in a helper that is up.
-    fn page_once(&mut self, session: &str, page: &str, cancel: &Cancel) -> Result<DisplayPage, DiagramError> {
+    fn page_once(&mut self, session: &str, page: &str, cancel: &Cancel) -> Result<PageRead, DiagramError> {
         let params = DiagramPage { session: session.to_string(), page: page.to_string() };
         params.validate().map_err(|e| DiagramError::Rejected(format!("The page cannot be asked for: {e}")))?;
         let value = self.request(DIAGRAM_PAGE, json!(params), cancel)?;
@@ -241,7 +241,9 @@ impl Worker {
         if parsed.items.len() as u64 > max_items {
             return Err(DiagramError::Rejected(format!("The add-on's page has {} items and the limit of its format is {max_items}.", parsed.items.len())));
         }
-        Ok(parsed)
+        // (what the helper could not draw on this page: inert like the notes of the file, and already bounded by the checks of `DiagramPageFile`)
+        let notes = file.notes.iter().map(|n| inert(n)).collect();
+        Ok(PageRead { page: parsed, notes })
     }
 
     /// A picture of the session's output folder: read by its plain name under the rules of the page, at most [`MAX_PICTURE_BYTES`], and without a call to the helper.

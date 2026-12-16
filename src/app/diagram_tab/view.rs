@@ -224,15 +224,28 @@ impl DiagramTab {
         }
     }
 
-    /// The add-on's notes about the file (what it could not show), each bounded.
+    /// The add-on's notes about the file (what it could not show), each bounded, and the notes about the page shown, apart from them: they change with the page.
     fn notes_menu(&self, ui: &mut Ui) {
-        let Some(opened) = self.opened.as_ref().filter(|o| !o.notes.is_empty()) else { return };
-        let count = opened.notes.len().to_string();
+        let file = self.opened.as_ref().map_or(&[][..], |o| o.notes.as_slice());
+        let page = self.shown().map_or(&[][..], |s| s.notes.as_slice());
+        if file.is_empty() && page.is_empty() {
+            return;
+        }
+        let count = (file.len() + page.len()).to_string();
         ui.menu_button(tr_args("diagram-notes", &[("count", count.as_str())]), |ui| {
             ui.set_max_width(360.0);
             egui::ScrollArea::vertical().max_height(MENU_HEIGHT).show(ui, |ui| {
-                for note in &opened.notes {
-                    ui.label(note.chars().take(MAX_NOTE_CHARS).collect::<String>());
+                for (heading, notes) in [("diagram-notes-file", file), ("diagram-notes-page", page)] {
+                    if notes.is_empty() {
+                        continue;
+                    }
+                    // (a heading only when there are two kinds of notes to tell apart)
+                    if !file.is_empty() && !page.is_empty() {
+                        ui.label(egui::RichText::new(tr(heading)).strong());
+                    }
+                    for note in notes {
+                        ui.label(note.chars().take(MAX_NOTE_CHARS).collect::<String>());
+                    }
                 }
             });
         });

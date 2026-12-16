@@ -932,7 +932,7 @@ Every layer of every system as a picture is in [KEYMAP.md](KEYMAP.md); the same 
 
 - An add-on can declare a file format of diagrams (`[[file_formats]]` in its manifest, ADR-0083, EXT-340 to EXT-387). Its files open
   in a tab of their own, **view only** (editing comes later): the pages (tabs or a menu), zoom (buttons, **+**, **-**, **0**,
-  wheel, pinch), **Page up**/**Page down**, a layers menu for this tab, the add-on's notes, "Open in <program>" when the format
+  wheel, pinch), **Page up**/**Page down**, a layers menu for this tab, the add-on's notes (about the file, and apart those about the page shown), "Open in <program>" when the format
   names one, and Reload; the file is read again by itself when it changes on disk, keeping the page, the view and the layers.
 - Hover shows the tooltip and the link of a shape, a click follows the link: a page of the diagram, a web or mail address (the
   rules of a link in a note) or a note of the vault; never a path outside the vault. Pictures are decoded off the window's thread.
@@ -949,7 +949,7 @@ Every layer of every system as a picture is in [KEYMAP.md](KEYMAP.md); the same 
 - **The links and texts of these diagrams count** (#1439, EXT-363, EXT-400 to EXT-405): in the background the add-on is asked for the
   texts and links of every page, so a `[[note]]` in a diagram (or a link field naming a note or file of the vault) is a backlink of
   that note, an edge of the graph (a missing target a red node) and a line of the Outgoing panel of the open diagram, and the search
-  finds a diagram by a text, with the name of its page. What the add-on answers is kept in Shale's cache folder by the digest of the
+  finds a diagram by a text, with the name of its page; a click on such a result or backlink opens the diagram **at that page**. What the add-on answers is kept in Shale's cache folder by the digest of the
   file and the add-on's version, so a start of Shale with nothing changed asks no add-on, a rename or move costs no new run, and an
   add-on that is switched off takes its diagrams out of every list. Reading only: **links inside a diagram are not rewritten** when
   a note is renamed or moved; the message names the diagrams that still point to the old name (and "and N more").

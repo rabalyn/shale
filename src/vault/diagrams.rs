@@ -20,6 +20,8 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 pub struct DiagramEntry {
     /// The lines of the diagram with the links found in them and what they resolve to (`tasks`, `tags` and the rest stay empty).
     pub index: Arc<NoteIndex>,
+    /// The id of the page of each line of `index.text`, so that a result opens the diagram at its page.
+    pub pages: Vec<String>,
     /// The add-on of its format is on and usable: the entry counts everywhere. Off: it is kept for the rename message only.
     pub on: bool,
 }
@@ -29,6 +31,8 @@ pub struct DiagramEntry {
 pub struct Found {
     pub rel: PathBuf,
     pub text: String,
+    /// The id of the page of each line of `text` ([`crate::diagram_links::PageLines`]).
+    pub pages: Vec<String>,
     pub on: bool,
 }
 
@@ -130,12 +134,12 @@ impl Vault {
         let mut changed = false;
         let mut fresh = Vec::new();
         for f in found {
-            let valid = self.file_pos.contains_key(&f.rel) && self.is_candidate(&f.rel) && crate::diagram_links::check_text(&f.text);
+            let valid = self.file_pos.contains_key(&f.rel) && self.is_candidate(&f.rel) && crate::diagram_links::check_lines(&crate::diagram_links::PageLines { text: f.text.clone(), pages: f.pages.clone() });
             if !valid {
                 changed |= self.diagrams.remove(&f.rel).is_some();
-            } else if !self.diagrams.get(&f.rel).is_some_and(|e| e.index.text == f.text && e.on == f.on) {
+            } else if !self.diagrams.get(&f.rel).is_some_and(|e| e.index.text == f.text && e.pages == f.pages && e.on == f.on) {
                 let index = NoteIndex { text: f.text, ..NoteIndex::default() };
-                self.diagrams.insert(f.rel.clone(), DiagramEntry { index: Arc::new(index), on: f.on });
+                self.diagrams.insert(f.rel.clone(), DiagramEntry { index: Arc::new(index), pages: f.pages, on: f.on });
                 fresh.push(f.rel);
             }
         }
@@ -209,6 +213,11 @@ impl Vault {
     /// The files each diagram that is on links to (resolved links only), for the linkage of a search snapshot: a diagram counts like a drawing.
     pub fn diagram_links(&self) -> impl Iterator<Item = (PathBuf, Vec<PathBuf>)> + '_ {
         self.diagrams.iter().filter(|(_, e)| e.on).map(|(rel, e)| (rel.clone(), e.index.resolved.iter().flatten().cloned().collect()))
+    }
+
+    /// The id of the page the line `line` (as the backlinks and the search count them) of the diagram `rel` belongs to, when the diagram is on: where a result opens the diagram.
+    pub fn diagram_page_of_line(&self, rel: &Path, line: usize) -> Option<&str> {
+        self.diagrams.get(rel).filter(|e| e.on).and_then(|e| e.pages.get(line)).map(String::as_str)
     }
 
     /// Whether the index holds the diagram `rel`, its add-on on or off: such a file is never edited from a panel.

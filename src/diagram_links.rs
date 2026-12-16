@@ -21,6 +21,8 @@ pub const MAX_LINE_CHARS: usize = 1000;
 pub const MAX_TEXT_BYTES: usize = 256 * 1024;
 /// The most characters of the name of a page in a line.
 pub const MAX_PAGE_CHARS: usize = 60;
+/// The most characters of the id of a page.
+const MAX_PAGE_ID_CHARS: usize = 200;
 /// The most characters of a link target.
 const MAX_TARGET_CHARS: usize = 512;
 /// The most texts and links looked at for one diagram, whatever they make of lines: a hostile answer of many empty texts costs this much and no more.
@@ -64,50 +66,61 @@ fn page_label(name: &str) -> String {
     }
 }
 
+/// The lines of a diagram's index and, beside each line, the id of the page it belongs to (so that a result opens the diagram at that page, EXT-363): the id is not the flattened and shortened
+/// name in the line, which two pages may share. `pages` has as many ids as `text` has lines.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PageLines {
+    pub text: String,
+    pub pages: Vec<String>,
+}
+
 /// The lines made so far, and what they cost.
 #[derive(Default)]
-struct Lines {
+struct Builder {
     lines: Vec<String>,
+    pages: Vec<String>,
     seen: HashSet<String>,
     bytes: usize,
 }
 
-impl Lines {
-    /// Adds `line` unless it is there already; false when the diagram has all the lines it may have.
-    fn push(&mut self, line: String) -> bool {
+impl Builder {
+    /// Adds `line` of the page `id` unless it is there already; false when the diagram has all the lines it may have.
+    fn push(&mut self, line: String, id: &str) -> bool {
         if self.lines.len() >= MAX_LINES || self.bytes + line.len() + 1 > MAX_TEXT_BYTES {
             return false;
         }
         if self.seen.insert(line.clone()) {
             self.bytes += line.len() + 1;
             self.lines.push(line);
+            self.pages.push(id.to_string());
         }
         true
     }
 }
 
-/// The text of the index for one file: a line for each text of each page and for each link of a page that names something of the vault, in the order of the pages (EXT-363).
-pub fn index_text(file: &IndexedFile) -> String {
-    let mut out = Lines::default();
+/// The text of the index for one file: a line for each text of each page and for each link of a page that names something of the vault, in the order of the pages (EXT-363), with the id of the
+/// page beside each line.
+pub fn index_text(file: &IndexedFile) -> PageLines {
+    let mut out = Builder::default();
     let mut scanned = 0usize;
     'pages: for page in &file.pages {
         let prefix = format!("({})", page_label(&page.name));
         for text in &page.texts {
             scanned += 1;
             let flat_text = flat(text, MAX_LINE_CHARS);
-            if scanned > MAX_SCANNED || (!flat_text.is_empty() && !out.push(cut(&format!("{prefix} {flat_text}")))) {
+            if scanned > MAX_SCANNED || (!flat_text.is_empty() && !out.push(cut(&format!("{prefix} {flat_text}")), &page.id)) {
                 break 'pages;
             }
         }
         for link in &page.links {
             scanned += 1;
             let target = flat(link, MAX_TARGET_CHARS);
-            if scanned > MAX_SCANNED || (is_vault_link(&target) && !out.push(cut(&format!("{prefix} [[{target}]]")))) {
+            if scanned > MAX_SCANNED || (is_vault_link(&target) && !out.push(cut(&format!("{prefix} [[{target}]]")), &page.id)) {
                 break 'pages;
             }
         }
     }
-    out.lines.join("\n")
+    PageLines { text: out.lines.join("\n"), pages: out.pages }
 }
 
 /// `line` with at most [`MAX_LINE_CHARS`] characters.
@@ -133,6 +146,12 @@ pub fn check_text(text: &str) -> bool {
         }
     }
     true
+}
+
+/// Whether `lines` is one [`index_text`] could have made: [`check_text`], and one plain page id for each line.
+pub fn check_lines(lines: &PageLines) -> bool {
+    let count = if lines.text.is_empty() { 0 } else { lines.text.split('\n').count() };
+    check_text(&lines.text) && lines.pages.len() == count && lines.pages.iter().all(|id| !id.is_empty() && id.chars().count() <= MAX_PAGE_ID_CHARS && flat(id, MAX_PAGE_ID_CHARS) == *id && !id.contains(' '))
 }
 
 #[cfg(test)]

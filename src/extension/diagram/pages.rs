@@ -87,7 +87,7 @@ impl PageSource for DiagramPages {
         let Opening { session, mut reply } = self.diagrams.open(found, Source::Bytes(ask.bytes.as_ref().clone()));
         let opened = reply.wait(cancelled, GIVE_UP).map_err(|e| self.said(e))?;
         let id = pick(&opened, &ask.page)?;
-        let page = session.page(&id).wait(cancelled, GIVE_UP).map_err(|e| self.said(e))?;
+        let page = session.page(&id).wait(cancelled, GIVE_UP).map(|read| read.page).map_err(|e| self.said(e))?;
         // every picture is asked for at once; one that cannot be had is left out (it is painted as failed), the page is still there
         let mut files: Vec<(String, PictureMedia, _)> = Vec::new();
         for pic in page.items.iter().filter_map(|i| i.picture.as_ref()) {

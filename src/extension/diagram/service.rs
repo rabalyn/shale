@@ -68,6 +68,21 @@ pub enum Source {
     Bytes(Vec<u8>),
 }
 
+/// A page as `diagram/page` gave it: the display list, and what the add-on says it could not draw on **this page** (made inert and bounded as the notes of [`Opened`] are, EXT-345). It
+/// reads as the display list it holds.
+#[derive(Debug, Clone)]
+pub struct PageRead {
+    pub page: DisplayPage,
+    pub notes: Vec<String>,
+}
+
+impl std::ops::Deref for PageRead {
+    type Target = DisplayPage;
+    fn deref(&self) -> &DisplayPage {
+        &self.page
+    }
+}
+
 /// What `diagram/open` answered, checked (EXT-344). Every text is made inert (`remote_text`, EXT-017).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Opened {
@@ -99,7 +114,7 @@ pub(super) enum Command {
     Page {
         session: String,
         page: String,
-        answer: Answer<DisplayPage>,
+        answer: Answer<PageRead>,
         cancel: Cancel,
     },
     Picture {
@@ -216,7 +231,7 @@ impl Session {
     }
 
     /// `diagram/page`: the display list of the page `page` (an id of [`Opened::pages`]), read from the session's own output folder and checked (EXT-345, EXT-348).
-    pub fn page(&self, page: &str) -> Reply<DisplayPage> {
+    pub fn page(&self, page: &str) -> Reply<PageRead> {
         let (answer, reply, cancel) = make_reply(&self.waker);
         self.send(Command::Page { session: self.id.clone(), page: page.to_string(), answer, cancel });
         reply

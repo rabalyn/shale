@@ -6,7 +6,7 @@
 use super::pictures::Pictures;
 use crate::diagram::PageIndex;
 use crate::diagram_canvas::Camera;
-use crate::extension::diagram::{DiagramError, Diagrams, Format, Formats, Match, Opened, Opening, Reply, Session, Source, Unavailable};
+use crate::extension::diagram::{DiagramError, Diagrams, Format, Formats, Match, Opened, Opening, PageRead, Reply, Session, Source, Unavailable};
 use crate::vault::FileStamp;
 use eframe::egui::{Context, Rect};
 use shale_source_protocol::DisplayPage;
@@ -46,6 +46,8 @@ pub(super) struct Meta {
 /// One page that was read.
 pub(super) struct Shown {
     pub page: DisplayPage,
+    /// What the add-on could not draw on this page (inert, bounded): the notes menu shows them apart from the file's, and they change with the page shown (EXT-345).
+    pub notes: Vec<String>,
     /// Made once when the page arrives, never per frame (EXT-368).
     pub index: PageIndex,
     pub pictures: Pictures,
@@ -69,7 +71,7 @@ pub(super) enum Why {
 /// A page that is on its way.
 pub(super) struct Want {
     pub id: String,
-    pub reply: Reply<DisplayPage>,
+    pub reply: Reply<PageRead>,
     pub why: Why,
 }
 
@@ -151,6 +153,8 @@ pub(super) struct DiagramTab {
     pub resume: Option<String>,
     /// The name of a page a link asked for (`[[x.drawio#Page]]`, EXT-388): shown when the diagram is open.
     pub want_page: Option<String>,
+    /// The id of the page a result asked for (a line of the search, a backlink, EXT-363): taken before the name, and a page the diagram no longer has leaves the first page shown.
+    pub want_page_id: Option<String>,
 }
 
 impl DiagramTab {
@@ -173,6 +177,7 @@ impl DiagramTab {
             notes: Notes::default(),
             resume: None,
             want_page: None,
+            want_page_id: None,
         }
     }
 

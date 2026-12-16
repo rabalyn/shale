@@ -821,3 +821,42 @@ fn ext_395_a_page_asked_for_by_a_link_is_forgotten_when_the_vault_is_left_or_the
     tab.want_page = Some("Page 2".to_string());
     rig.until(&mut tab, "page two is shown", |t| t.current.as_deref() == Some("p2") && t.want.is_none());
 }
+
+// spec: EXT-345
+#[test]
+fn ext_345_the_notes_of_a_page_are_shown_apart_from_the_notes_of_the_file_and_follow_the_page() {
+    let rig = rig("diagram-tab-page-notes", Script { notes: vec!["a note about the file"], page_notes: vec!["no gradient on this page"], ..Script::default() });
+    rig.file("a.boxes", b"boxes");
+    let mut tab = rig.tab("a.boxes");
+    rig.settled(&mut tab);
+    assert_eq!(tab.opened.as_ref().map(|o| o.notes.clone()), Some(vec!["a note about the file".to_string()]));
+    assert_eq!(tab.shown().map(|s| s.notes.clone()), Some(vec!["no gradient on this page".to_string()]), "the notes of the page are the page's, not the file's");
+    tab.goto("p2");
+    rig.until(&mut tab, "page two is shown", |t| t.current.as_deref() == Some("p2") && t.want.is_none());
+    assert_eq!(tab.shown().map(|s| s.notes.clone()), Some(vec!["no gradient on this page".to_string()]), "each page has its own");
+    assert!(tab.cache.iter().all(|(_, s)| s.notes.len() == 1) && tab.opened.as_ref().is_some_and(|o| o.notes.len() == 1), "the page's notes do not grow the file's");
+    rig.assert_untouched();
+}
+
+// spec: EXT-363, EXT-405
+#[test]
+fn ext_363_a_page_asked_for_by_its_id_is_shown_and_a_page_that_is_gone_leaves_the_first() {
+    let script = Script { pages: vec![("p1", "Same"), ("p2", "Same")], ..Script::default() };
+    let rig = rig("diagram-tab-want-page-id", script);
+    rig.file("a.boxes", b"boxes");
+    let mut tab = rig.tab("a.boxes");
+    tab.want_page_id = Some("p2".to_string());
+    rig.until(&mut tab, "page two is shown", |t| t.current.as_deref() == Some("p2") && t.want.is_none());
+    assert!(tab.want_page_id.is_none(), "taken once");
+    tab.want_page_id = Some("zz".to_string());
+    rig.frame(&mut tab, vec![]);
+    assert_eq!((tab.current.as_deref(), tab.want_page_id.is_none()), (Some("p2"), true), "a page that is gone: nothing moves, nothing is said");
+    let mut tabs = super::DiagramTabs::default();
+    tabs.ask_page_id(Path::new("b.boxes"), "p2");
+    tabs.ask_page_id(Path::new("Folder/c.boxes"), "p2");
+    tabs.drop_below(Path::new("Folder"));
+    assert_eq!(tabs.want_page_ids.keys().collect::<Vec<_>>(), [Path::new("b.boxes")]);
+    tabs.clear();
+    assert!(tabs.want_page_ids.is_empty());
+    rig.assert_untouched();
+}

@@ -6,6 +6,11 @@ use test_dir::TestDir;
 
 const GOOD: &str = "(P) see [[Plan]]";
 
+/// The lines of a good text and the page of its one line.
+fn good() -> Cached {
+    Cached::Text(crate::diagram_links::PageLines { text: GOOD.to_string(), pages: vec!["p1".to_string()] })
+}
+
 fn digest_of(bytes: &[u8]) -> String {
     crate::digest::sha256_hex(bytes)
 }
@@ -54,8 +59,8 @@ fn known(all: &[Prepared]) -> Vec<(&PathBuf, &Cached)> {
 #[test]
 fn ext_362_the_index_is_kept_by_the_digest_the_add_on_and_its_version() {
     let mut cache = Cache::default();
-    cache.set_text(key("aa", "boxes-addon", "1.0.0"), Cached::Text(GOOD.to_string()));
-    assert_eq!(cache.text(&key("aa", "boxes-addon", "1.0.0")), Some(&Cached::Text(GOOD.to_string())));
+    cache.set_text(key("aa", "boxes-addon", "1.0.0"), good());
+    assert_eq!(cache.text(&key("aa", "boxes-addon", "1.0.0")), Some(&good()));
     assert_eq!(cache.text(&key("aa", "boxes-addon", "1.0.1")), None, "another version asks again");
     assert_eq!(cache.text(&key("aa", "other-addon", "1.0.0")), None, "another add-on asks again");
     assert_eq!(cache.text(&key("bb", "boxes-addon", "1.0.0")), None, "other bytes ask again");
@@ -86,9 +91,9 @@ fn ext_362_the_file_round_trips_leaves_out_what_no_path_refers_to_and_drops_ever
     let (d1, d2) = (digest_of(b"one"), digest_of(b"two"));
     let mut cache = Cache::default();
     cache.set_stamp(PathBuf::from("a/one.boxes"), 3, 5, d1.clone());
-    cache.set_text(key(&d1, "x", "1"), Cached::Text(GOOD.to_string()));
+    cache.set_text(key(&d1, "x", "1"), good());
     cache.set_text(key(&d1, "x", "2"), Cached::Failed("it is damaged".to_string()));
-    cache.set_text(key(&d2, "x", "1"), Cached::Text(GOOD.to_string()));
+    cache.set_text(key(&d2, "x", "1"), good());
     let bytes = cache.to_bytes().expect("something changed");
     assert!(cache.to_bytes().is_none(), "nothing changed since");
     std::fs::write(&file, &bytes).unwrap();
@@ -102,10 +107,11 @@ fn ext_362_the_file_round_trips_leaves_out_what_no_path_refers_to_and_drops_ever
         "texts": [
             {"digest": d1, "addon": "x", "version": "1", "text": "no bracket first"},
             {"digest": d1, "addon": "x", "version": "2", "text": "(P) a\n- [ ] task"},
-            {"digest": d1, "addon": "", "version": "1", "text": GOOD},
-            {"digest": d1, "addon": "x", "version": "3", "text": GOOD, "failed": "both"},
+            {"digest": d1, "addon": "", "version": "1", "text": GOOD, "pages": ["p1"]},
+            {"digest": d1, "addon": "x", "version": "3", "text": GOOD, "pages": ["p1"], "failed": "both"},
             {"digest": d1, "addon": "x", "version": "4"},
-            {"digest": d1, "addon": "x", "version": "5", "text": GOOD}
+            {"digest": d1, "addon": "x", "version": "5", "text": GOOD, "pages": ["p1"]},
+            {"digest": d1, "addon": "x", "version": "6", "text": GOOD}
         ]
     });
     std::fs::write(&file, hostile.to_string()).unwrap();
@@ -132,10 +138,10 @@ fn ext_363_the_first_step_asks_for_a_new_file_knows_a_cached_one_and_never_reads
     assert!(known(&all).is_empty());
     assert_eq!(lock(&cache).counts().0, 1, "only the file of the add-on that is on was hashed");
     // the answer is kept: the next step knows it, asks for nothing, and the stamp spares the hash
-    store(&cache, asked[0].key.clone(), Cached::Text(GOOD.to_string()));
+    store(&cache, asked[0].key.clone(), good());
     let all = prepared(&dir, vec![want(&dir, "new.boxes", true), want(&dir, "off.boxes", false)], &cache);
     assert!(runs(&all).is_empty());
-    assert_eq!(known(&all), [(&PathBuf::from("new.boxes"), &Cached::Text(GOOD.to_string()))]);
+    assert_eq!(known(&all), [(&PathBuf::from("new.boxes"), &good())]);
     // the same bytes under another name cost no run; another version of the add-on does
     old_file(&dir, "copy.boxes", b"new");
     let all = prepared(&dir, vec![want(&dir, "copy.boxes", true)], &cache);
@@ -177,7 +183,7 @@ fn ext_362_what_a_run_learned_is_written_from_a_thread_and_a_second_start_reads_
     old_file(&dir, "a.boxes", b"alpha");
     let cache = new_shared();
     let all = prepared(&dir, vec![want(&dir, "a.boxes", true)], &cache);
-    store(&cache, runs(&all)[0].key.clone(), Cached::Text(GOOD.to_string()));
+    store(&cache, runs(&all)[0].key.clone(), good());
     assert!(flush(&cache), "written");
     let file = file_for(&dir);
     assert!(file.exists() && !file.starts_with(&*dir), "the cache lies in Shale's cache folder, never in the vault: {}", file.display());

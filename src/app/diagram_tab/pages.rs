@@ -6,10 +6,9 @@ use super::pictures::Pictures;
 use super::tab::{DiagramTab, Out, Shown, Want, Why, MAX_CACHED_ITEMS, MAX_CACHED_PAGES};
 use crate::diagram::{fit_page, PageIndex};
 use crate::diagram_canvas::View;
-use crate::extension::diagram::DiagramError;
+use crate::extension::diagram::{DiagramError, PageRead};
 use crate::i18n::{tr, tr_args};
 use eframe::egui::Context;
-use shale_source_protocol::DisplayPage;
 
 /// The most characters of the texts of a page that a screen reader is told.
 const MAX_DESCRIPTION_CHARS: usize = 1500;
@@ -62,7 +61,7 @@ impl DiagramTab {
         let Some(result) = self.want.as_mut().and_then(|w| w.reply.poll()) else { return };
         let Some(want) = self.want.take() else { return };
         match result {
-            Ok(page) => self.page_arrived(want.id, page, want.why),
+            Ok(read) => self.page_arrived(want.id, read, want.why),
             Err(DiagramError::Cancelled) => {}
             Err(e) => {
                 self.mark_stale(&want.id);
@@ -88,7 +87,8 @@ impl DiagramTab {
 
     /// A page was read: its index is made once, the person's choice of layers is applied, its pictures are asked for, and it becomes the page shown. A page that a reload or a gone
     /// picture asked for, and that is not the page shown any more, is dropped (its old copy stays, marked old).
-    fn page_arrived(&mut self, id: String, mut page: DisplayPage, why: Why) {
+    fn page_arrived(&mut self, id: String, read: PageRead, why: Why) {
+        let PageRead { mut page, notes } = read;
         if why != Why::Switch && self.current.as_deref() != Some(id.as_str()) {
             self.mark_stale(&id);
             return;
@@ -106,7 +106,7 @@ impl DiagramTab {
         let old = at.map(|i| self.cache.remove(i).1);
         let pictures = Pictures::start(&page, session, old.map(|o| o.pictures));
         let index = PageIndex::new(&page);
-        self.cache.push((id.clone(), Shown { page, index, pictures, regot: why == Why::Gone, stale: false }));
+        self.cache.push((id.clone(), Shown { page, notes, index, pictures, regot: why == Why::Gone, stale: false }));
         if why == Why::Switch {
             self.fit_due = true;
         }
@@ -176,6 +176,13 @@ impl DiagramTab {
     /// The page a link named (`[[x.drawio#Page name]]`, EXT-388) is shown once the diagram is open: the first page of that name; a name that is not there is said and the page stays.
     pub(super) fn apply_wanted_page(&mut self) {
         if !matches!(self.stage, super::tab::Stage::Open) {
+            return;
+        }
+        // (a result of the search or a backlink knows the id of its page: the name in its line is shortened and two pages may share it; a page that is gone leaves the first page shown)
+        if let Some(id) = self.want_page_id.take() {
+            if self.opened.as_ref().is_some_and(|o| o.pages.iter().any(|p| p.id == id)) {
+                self.goto(&id);
+            }
             return;
         }
         let (Some(opened), Some(name)) = (&self.opened, self.want_page.take()) else { return };

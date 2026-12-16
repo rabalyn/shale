@@ -8,7 +8,7 @@ use super::service::{Command, Diagrams, Opened, Opening, Reply, Source};
 use super::testkit::{clock, format, make, page_json, Fault, OpenSeen, PageOut, Plan, Script, Seen, ADDON, MAX_ITEMS};
 use crate::ui_test_support::poll_until;
 use crate::vault::FileStamp;
-use shale_source_protocol::{DisplayPage, MAX_DISPLAY_LIST_BYTES};
+use shale_source_protocol::MAX_DISPLAY_LIST_BYTES;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
@@ -126,7 +126,7 @@ fn opened(rig: &Rig, name: &str, bytes: &[u8]) -> (super::service::Session, Open
     (session, answer)
 }
 
-fn rejected(r: Result<DisplayPage, DiagramError>) -> String {
+fn rejected(r: Result<super::service::PageRead, DiagramError>) -> String {
     match r {
         Err(DiagramError::Rejected(why)) => why,
         other => panic!("expected a rejection, got {other:?}"),
@@ -504,4 +504,17 @@ fn ext_360_after_an_open_that_was_refused_or_cancelled_the_helper_is_told_to_for
     reply.cancel();
     assert_eq!(wait("cancelled", reply).unwrap_err(), DiagramError::Cancelled);
     assert_eq!(rig.seen.closes.lock().unwrap().as_slice(), [session.id().to_string()]);
+}
+
+// spec: EXT-345
+#[test]
+fn ext_345_the_notes_of_a_page_come_with_it_inert_and_the_page_reads_as_its_display_list() {
+    let rig = start("diagram-session-page-notes", Script { page_notes: vec!["see [[Private note]]"], ..Script::default() }, &[]);
+    let (session, answer) = opened(&rig, "a.boxes", b"boxes");
+    assert!(answer.notes.is_empty(), "the notes of the page are not the file's");
+    let read = wait("the page", session.page("p1")).expect("the page");
+    assert_eq!((read.id.as_str(), read.items.len()), ("p1", 1), "it reads as its display list");
+    assert_eq!(read.notes.len(), 1);
+    assert!(read.notes[0].contains("\\[[Private note]]"), "every text of the add-on is made inert (EXT-361): {}", read.notes[0]);
+    rig.assert_vault_untouched();
 }

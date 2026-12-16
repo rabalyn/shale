@@ -62,6 +62,8 @@ pub struct DiagramTabs {
     notices: Vec<String>,
     /// The page (by its name) a link asked for, for a tab that is not made yet (`[[x.drawio#Page]]`, EXT-388): the tab takes it with its first frame.
     want_pages: HashMap<PathBuf, String>,
+    /// The same by the id of the page, for a result of the search or a backlink (EXT-363).
+    want_page_ids: HashMap<PathBuf, String>,
 }
 
 impl DiagramTabs {
@@ -97,10 +99,27 @@ impl DiagramTabs {
         }
     }
 
+    /// A result asks for the page with the id `id` of the diagram `rel`: as [`DiagramTabs::ask_page`], by the id the index carries beside the line (EXT-363).
+    pub(crate) fn ask_page_id(&mut self, rel: &Path, id: &str) {
+        match self.tabs.get_mut(rel) {
+            Some(tab) => tab.want_page_id = Some(id.to_string()),
+            None => {
+                self.want_page_ids.insert(rel.to_path_buf(), id.to_string());
+            }
+        }
+    }
+
+    /// The id of the page asked for `rel` that its tab has not taken yet, for a test.
+    #[cfg(test)]
+    pub(crate) fn page_id_asked(&self, rel: &Path) -> Option<&str> {
+        self.want_page_ids.get(rel).map(String::as_str).or_else(|| self.tabs.get(rel).and_then(|t| t.want_page_id.as_deref()))
+    }
+
     /// The tabs of files at or below `rel` are gone (the file went to the trash): their sessions end.
     pub(crate) fn drop_below(&mut self, rel: &Path) {
         self.tabs.retain(|k, _| !k.starts_with(rel));
         self.want_pages.retain(|k, _| !k.starts_with(rel));
+        self.want_page_ids.retain(|k, _| !k.starts_with(rel));
     }
 
     /// Every tab is gone (the vault is left): every session ends, and so do the jobs of the embeds (EXT-390).
@@ -108,6 +127,7 @@ impl DiagramTabs {
         self.tabs.clear();
         // (a page a link asked for belongs to the vault that was left: a file of the same name in the next one must not jump to it)
         self.want_pages.clear();
+        self.want_page_ids.clear();
         crate::diagram_embed::service().cancel_all();
     }
 
@@ -221,6 +241,9 @@ impl ShaleApp {
         let tab = tabs.tabs.entry(rel.clone()).or_insert_with(|| DiagramTab::new(rel.clone(), indexed));
         if let Some(name) = tabs.want_pages.remove(&rel) {
             tab.want_page = Some(name);
+        }
+        if let Some(id) = tabs.want_page_ids.remove(&rel) {
+            tab.want_page_id = Some(id);
         }
         let env = Env { formats: &formats, diagrams, abs: &abs, indexed, ctx: &ctx };
         let stale = tab.tick(&env);

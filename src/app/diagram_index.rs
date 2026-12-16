@@ -288,7 +288,7 @@ impl DiagramIndexer {
         let (mut found, mut gone) = (Vec::new(), Vec::new());
         for rel in self.touched.drain() {
             match (self.results.get(&rel), self.usable.get(&rel)) {
-                (Some(Cached::Text(text)), Some(on)) => found.push(Found { text: text.clone(), on: *on, rel }),
+                (Some(Cached::Text(lines)), Some(on)) => found.push(Found { text: lines.text.clone(), pages: lines.pages.clone(), on: *on, rel }),
                 // no result yet (a file just renamed or moved, a run that is still under way): the entry the vault has stays, only its state is set
                 (None, Some(on)) => {
                     v.set_diagram_on(&rel, *on);
@@ -333,6 +333,15 @@ impl ShaleApp {
         if let Some(v) = self.vault.as_mut() {
             self.diagram_index.step(v, self.addons_app.data_root(), open, replan, ctx);
         }
+    }
+
+    /// A line of a diagram (a result of the search, a backlink) opens the diagram at the page the line belongs to, by the id the index carries beside it, not by the name in the line, which is
+    /// shortened and may be shared by two pages (EXT-363). True when `rel` is a diagram of the index and its tab was asked; a file that is no diagram, and a graph node or an Outgoing link,
+    /// which belong to no page, are opened as before.
+    pub(super) fn ask_diagram_page(&mut self, rel: &Path, line: usize) -> bool {
+        let Some(id) = self.vault.as_ref().and_then(|v| v.diagram_page_of_line(rel, line)).map(str::to_string) else { return false };
+        self.diagram_tabs.ask_page_id(rel, &id);
+        true
     }
 
     /// The diagrams that are open in a tab, which the index asks for first.

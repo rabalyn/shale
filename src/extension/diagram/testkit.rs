@@ -101,11 +101,13 @@ pub(crate) struct Script {
     pub open_error: Option<&'static str>,
     /// What `diagram/index` answers.
     pub index: IndexOut,
+    /// The notes `diagram/page` gives with each page (what the add-on could not draw on it).
+    pub page_notes: Vec<&'static str>,
 }
 
 impl Default for Script {
     fn default() -> Script {
-        Script { features: vec![feature::DIAGRAMS], pages: vec![("p1", "Page 1"), ("p2", "Page 2")], read_only: None, notes: Vec::new(), page: PageOut::Good, open_error: None, index: IndexOut::Lines }
+        Script { features: vec![feature::DIAGRAMS], pages: vec![("p1", "Page 1"), ("p2", "Page 2")], read_only: None, notes: Vec::new(), page: PageOut::Good, open_error: None, index: IndexOut::Lines, page_notes: Vec::new() }
     }
 }
 
@@ -361,7 +363,7 @@ fn on_page(peer: &mut Peer, r: &Request, script: &Script, seen: &Seen, open: &Op
         }
     };
     // (an answer that is not valid is sent as it is: the host's checks are what is tested)
-    peer.answer(r, json!({"file": file.file, "bytes": file.bytes}));
+    peer.answer(r, json!({"file": file.file, "bytes": file.bytes, "notes": script.page_notes}));
 }
 
 /// The index of the bytes of one file as [`IndexOut::Lines`] says.
