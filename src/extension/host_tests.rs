@@ -383,7 +383,10 @@ fn ext_309_a_refused_room_list_of_a_known_account_wakes_the_window_and_one_of_an
         let host = Host::new(c, script.launcher()).unwrap();
         host.allow_account("known");
         ask(&host, methods::INVOKE);
-        (woken.load(SeqCst), host.take_dropped_rooms())
+        let lost = host.take_dropped_rooms();
+        // (the supervisor answers first and wakes after: dropping the host joins its thread, so the count is read when nothing can add to it; the stop wakes once, as the status changes, in both runs)
+        drop(host);
+        (woken.load(SeqCst), lost)
     };
     let (known_wakes, known_lost) = run("known");
     let (stranger_wakes, stranger_lost) = run("stranger");
