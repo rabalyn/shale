@@ -27,7 +27,7 @@ fn plan_of(vault: &Vault, sink: &SinkSettings, extra: serde_json::Value, blocks:
     if blocks {
         d["note_form"] = json!("blocks");
     }
-    build_with(vault, &VaultSettings::default(), sink, &decl(d), &no_render, Docs { make: Some(&crate::sink_doc::make_json), render_version: "" }, &mut HashCache::default()).unwrap()
+    build_with(vault, &VaultSettings::default(), sink, &decl(d), &no_render, Docs { make: Some(&crate::sink_doc::make_json), render_version: "", overlay: None }, &mut HashCache::default()).unwrap()
 }
 
 fn held_of(file_note: &str) -> Vec<SinkHeld> {
@@ -240,4 +240,51 @@ fn ext_200_a_list_over_the_byte_budget_is_refused_by_the_host_in_words_a_person_
     assert!(err.contains("4000 files of 1 note(s) are held back") && err.contains("send those private notes too, or narrow the rules"), "{err}");
     let held = said((0..1000).map(|i| format!("z_media/{i:0>40}.pdf")).collect()).unwrap();
     assert_eq!(held.len(), 1);
+}
+
+/// The plan of a sink with the property `xwiki` whose rules choose nothing, with the texts of `overlay` for the notes ticked in the window (EXT-331).
+fn overlay_plan(vault: &Vault, overlay: &std::collections::HashMap<std::path::PathBuf, String>, blocks: bool) -> Built {
+    let form = if blocks { "blocks" } else { "markdown" };
+    let docs = Docs { make: Some(&crate::sink_doc::make_json), render_version: "", overlay: Some(overlay) };
+    build_with(vault, &VaultSettings::default(), &rules(|_| {}), &decl(json!({"note_property": "xwiki", "note_form": form})), &no_render, docs, &mut HashCache::default()).unwrap()
+}
+
+// spec: ADDON-044, EXT-331
+#[test]
+fn addon_044_a_file_that_the_text_of_a_ticked_note_links_and_an_unsent_private_note_links_too_is_held_back_for_that_note() {
+    let dir = TestDir::new("sinks-private-files-overlay-held");
+    // the file of T has no link: only the text it has in the window does, and an e-mail that is not sent links the file as well
+    let vault = vault_of(&dir, &[("T.md", "# T\n"), ("Mail.md", MAIL), (FILE, "pdf-bytes")]);
+    let overlay = std::collections::HashMap::from([(std::path::PathBuf::from("T.md"), super::links::marked("# T\n\n![[z_media/plan.pdf]]\n", "xwiki"))]);
+    for blocks in [true, false] {
+        let built = overlay_plan(&vault, &overlay, blocks);
+        // the break: let `shown_by` (choose.rs) read `&note.text` in place of the overlay's text: T shows no file, so nothing is held and nothing is said
+        assert_eq!(keys(&built), [("T.md".to_string(), EntryKind::Note)], "blocks {blocks}: the file is not an entry, the e-mail is not sent");
+        assert_eq!(built.plan.held, held_of("T.md"), "blocks {blocks}");
+        assert_eq!(plan_warnings(&built), [&words("T.md")], "blocks {blocks}");
+        if blocks {
+            let dir_in = TestDir::new("sinks-private-files-overlay-open");
+            let (json, opened) = served(&dir_in, built, "T.md");
+            let doc: Doc = serde_json::from_str(&json).unwrap();
+            assert!(doc.files.is_empty() && !json.contains("plan.pdf"), "its name is not in the tree: {json}");
+            assert!(opened.unwrap_err().contains("not in the plan"));
+        }
+    }
+}
+
+// spec: ADDON-044, EXT-331
+#[test]
+fn addon_044_a_private_note_that_is_ticked_counts_as_sent_so_a_file_only_it_links_is_sent() {
+    let dir = TestDir::new("sinks-private-files-overlay-sent");
+    let vault = vault_of(&dir, &[("Mail.md", MAIL), (FILE, "pdf-bytes")]);
+    let nobody = std::collections::HashMap::new();
+    assert!(keys(&overlay_plan(&vault, &nobody, true)).is_empty(), "the e-mail is not ticked: nothing is sent");
+    // ticked in the window, the e-mail goes with its mark, and the file that only it links goes with it
+    let overlay = std::collections::HashMap::from([(std::path::PathBuf::from("Mail.md"), super::links::marked(MAIL, "xwiki"))]);
+    for blocks in [true, false] {
+        let built = overlay_plan(&vault, &overlay, blocks);
+        // the break: build `published` in `build_pass` from an empty set: the e-mail is then a private note that is not sent and holds its own file back
+        assert_eq!(keys(&built), [("Mail.md".to_string(), EntryKind::Note), (FILE.to_string(), EntryKind::File)], "blocks {blocks}");
+        assert!(built.plan.held.is_empty() && plan_warnings(&built).is_empty(), "blocks {blocks}: {:?}", built.warnings);
+    }
 }

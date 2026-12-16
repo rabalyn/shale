@@ -316,6 +316,9 @@ pub(crate) mod sink_note_bar;
 mod sink_note_bar_ui_tests;
 #[cfg(test)]
 mod sink_plan_cache_tests;
+mod sink_review;
+#[cfg(test)]
+mod sink_review_ui_tests;
 mod sinks;
 #[cfg(test)]
 mod sinks_rows_tests;

@@ -45,6 +45,15 @@ pub struct FileTarget {
     pub image: bool,
 }
 
+/// The extensions of a video a browser plays in a page (XWIKI-146): the embed of such a file is sent as an embed, any other file as a link. `mkv` and
+/// `avi` are no web formats and stay links.
+const PLAYED: [&str; 5] = ["mp4", "m4v", "webm", "ogv", "mov"];
+
+/// Whether the file `name` is a video that is shown as a player (XWIKI-146).
+fn is_played(name: &str) -> bool {
+    name.rsplit_once('.').is_some_and(|(_, ext)| PLAYED.contains(&ext.to_ascii_lowercase().as_str()))
+}
+
 /// The tree and what could not be mapped.
 #[derive(Debug, Default)]
 pub struct Built {
@@ -201,7 +210,7 @@ impl Ctx<'_> {
         if let Some(held) = self.t.held(src) {
             return Some((held_inline(held, alt), used));
         }
-        let f = self.file(src).filter(|f| f.image)?;
+        let f = self.file(src).filter(|f| f.image || is_played(&f.name))?;
         Some((Inline::Embed { key: f.key, url: None, alt, title: title.unwrap_or_default(), width: None }, used))
     }
 
@@ -215,15 +224,15 @@ impl Ctx<'_> {
         }
         if let Some(f) = self.file(&link.target) {
             let (alt, width) = split_alias(link.alias.as_deref());
+            let title = link.title.clone().unwrap_or_default();
+            // a size after the bar (`![[clip.mp4|200]]`) is no link text (XWIKI-165); a file without text shows its name, not its vault path (XWIKI-147)
+            let text = if alt.is_empty() { f.name.clone() } else { alt.clone() };
             return if f.image {
-                Inline::Embed { key: f.key, url: None, alt, title: link.title.clone().unwrap_or_default(), width }
+                Inline::Embed { key: f.key, url: None, alt, title, width }
+            } else if is_played(&f.name) {
+                // XWIKI-146: a video is an embed so the writer can show a player; its alt is the link text it was, for a writer that cannot
+                Inline::Embed { key: f.key, url: None, alt: text, title, width }
             } else {
-                // a size after the bar (`![[clip.mp4|200]]`) is no link text (XWIKI-165): a file with only a size shows its name
-                let text = match (&link.alias, width) {
-                    (Some(_), Some(_)) if alt.is_empty() => markdown::LinkSpan { alias: None, ..link.clone() }.display(),
-                    (Some(_), Some(_)) => alt,
-                    _ => link.display(),
-                };
                 Inline::Link { key: Some(f.key), url: None, colour: None, anchor: None, content: vec![Inline::Text { text }] }
             };
         }
@@ -258,8 +267,12 @@ impl Ctx<'_> {
             if l.embed {
                 return Some((vec![self.embed_inline(&l)], used));
             }
-            let content = vec![Inline::Text { text: l.display() }];
+            let mut content = vec![Inline::Text { text: l.display() }];
             if let Some(f) = self.file(&l.target).filter(|_| l.heading.is_none()) {
+                // XWIKI-147: a link to a file without text is labelled with the file's name, not its path in the vault
+                if l.alias.as_deref().is_none_or(|a| a.trim().is_empty()) {
+                    content = vec![Inline::Text { text: f.name.clone() }];
+                }
                 return Some((vec![Inline::Link { key: Some(f.key), url: None, colour: None, anchor: None, content }], used));
             }
             return Some(match self.t.page(&l.target) {
@@ -473,7 +486,7 @@ impl Ctx<'_> {
         B::Table { align: align.collect(), rows, caption: caption.map(|c| self.inlines(c)).unwrap_or_default() }
     }
 
-    /// An embed alone on its line: a picture is a figure (with the caption lines that follow), a file a link, a pushed note an include.
+    /// An embed alone on its line: a picture or a video is a figure (with the caption lines that follow), another file a link, a pushed note an include.
     fn embed_block(&mut self, link: &markdown::LinkSpan) -> B {
         if let Some(held) = self.t.held(&link.target) {
             return match held_inline(held, split_alias(link.alias.as_deref()).0) {
