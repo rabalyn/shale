@@ -1495,7 +1495,38 @@ impl VaultData {
         result
     }
 
+    /// The tries of [`save_settings_with`](Self::save_settings_with) (#1433): each reads the file once and writes only if the file still holds those bytes
+    /// ([`save_settings_try`](Self::save_settings_try)); when another program saved it in between, the whole save is made again on its version, at most `NOTE_TRIES` times in all.
+    /// The merge of every try starts from the settings as they were changed here (`self.settings` stays as it is until a write went through) and from the same base, so a value
+    /// taken over from one foreign version is never counted as ours against a newer one. The notices for the copies that were made are pushed only when the save is through
+    /// and name every copy; after the last try it is an error, the change stays in memory and is tried at the next save.
     fn save_settings_inner(&mut self) -> Result<SettingsSave, String> {
+        let mut copies: Vec<(PathBuf, Vec<String>)> = Vec::new();
+        let kept = |copies: &[(PathBuf, Vec<String>)]| {
+            if copies.is_empty() {
+                String::new()
+            } else {
+                format!(" The other version(s) of the file are saved as {}.", copies.iter().map(|(c, _)| c.display().to_string()).collect::<Vec<_>>().join(", "))
+            }
+        };
+        for _ in 0..crate::vault::NOTE_TRIES {
+            match self.save_settings_try(&mut copies) {
+                Ok(Some(saved)) => {
+                    for (copy, clash) in copies {
+                        self.notices.push(format!("Another program or a sync changed the vault settings ({}) at the same time. Yours were kept; the other version is saved as {}.", clash.join(", "), copy.display()));
+                    }
+                    return Ok(saved);
+                }
+                Ok(None) => {}
+                Err(e) => return Err(format!("{e}{}", kept(copies.as_slice()))),
+            }
+        }
+        Err(format!("The vault settings were changed by another program again and again; nothing was written. This change is kept and is saved at the next save.{}", kept(copies.as_slice())))
+    }
+
+    /// One try of the save of the settings: `Ok(None)` when the file was saved by another program between the read and the replace (nothing of ours was written, its
+    /// version stays; the caller tries again). The conflict copies it makes are added to `copies`.
+    fn save_settings_try(&mut self, copies: &mut Vec<(PathBuf, Vec<String>)>) -> Result<Option<SettingsSave>, String> {
         let path = self.checked(Self::settings_path(&self.root)).map_err(|e| format!("Could not save the vault settings: {e}"))?;
         let disk = match crate::fsutil::read(&path) {
             Ok(b) => Some(b),
@@ -1505,14 +1536,14 @@ impl VaultData {
         let ours = serde_json::to_value(&self.settings).unwrap_or(Value::Null);
         if disk == self.settings_stamp {
             if disk.is_some() && ours == self.settings_base {
-                return Ok(SettingsSave::Unchanged);
+                return Ok(Some(SettingsSave::Unchanged));
             }
-            return self.write_settings(&path, disk.as_deref());
+            return self.write_settings(&path, disk.as_deref(), self.settings.clone());
         }
         // the file is not the one that was loaded: another program or a sync changed it
         let Some(disk_bytes) = disk else {
             // it was deleted: ours is written, nothing is there to lose
-            return self.write_settings(&path, None);
+            return self.write_settings(&path, None, self.settings.clone());
         };
         let theirs = match parse::<VaultSettings>(&disk_bytes) {
             Ok((t, false)) => t,
@@ -1534,33 +1565,47 @@ impl VaultData {
             self.settings = taken;
             self.settings_stamp = Some(disk_bytes);
             self.settings_base = serde_json::to_value(&self.settings).unwrap_or(Value::Null);
-            return Ok(SettingsSave::Unchanged);
+            return Ok(Some(SettingsSave::Unchanged));
         }
-        let mut settings: VaultSettings = serde_json::from_value(Value::Object(merged)).map_err(|e| format!("The vault settings could not be merged with the file: {e}"))?;
-        settings.sync_people_dir();
+        let mut merged_settings: VaultSettings = serde_json::from_value(Value::Object(merged)).map_err(|e| format!("The vault settings could not be merged with the file: {e}"))?;
+        merged_settings.sync_people_dir();
         if !clash.is_empty() {
             let copy = aside_name(&path, "conflict");
             crate::fsutil::create_new(&copy, &disk_bytes).map_err(|e| format!("The vault settings were changed elsewhere and their copy could not be kept ({e}); this change is kept and the file is left alone."))?;
-            self.notices.push(format!("Another program or a sync changed the vault settings ({}) at the same time. Yours were kept; the other version is saved as {}.", clash.join(", "), copy.display()));
+            copies.push((copy, clash));
         }
-        self.settings = settings;
-        self.write_settings(&path, Some(&disk_bytes))
+        // `self.settings`, the stamp and the base are set only when the write went through
+        self.write_settings(&path, Some(&disk_bytes), merged_settings)
     }
 
-    /// Write `self.settings` over what is on disk (`disk`), when it differs, and take it as loaded.
-    fn write_settings(&mut self, path: &Path, disk: Option<&[u8]>) -> Result<SettingsSave, String> {
-        let bytes = to_bytes(&self.settings);
+    /// Write `settings` over what is on disk (`disk`, the bytes that were read: `None` when there was no file), when it differs, only if the file still holds `disk`
+    /// (`vault::write_file_bytes`, #1433), and then take it as the settings and as loaded. `Ok(None)`: another program saved the file meanwhile, nothing was written and
+    /// nothing here changed. A file that was there at the read and is gone at the replace is an error (the change is saved anew at the next save, which finds no file).
+    fn write_settings(&mut self, path: &Path, disk: Option<&[u8]>, settings: VaultSettings) -> Result<Option<SettingsSave>, String> {
+        let bytes = to_bytes(&settings);
         let wrote = disk != Some(bytes.as_slice());
         if wrote {
             if let Some(dir) = path.parent() {
                 std::fs::create_dir_all(dir).map_err(|e| format!("Could not save the vault settings: {e}"))?;
             }
-            crate::fsutil::write_atomic(path, &bytes).map_err(|e| format!("Could not save the vault settings: {e}"))?;
+            let rel = path.strip_prefix(&self.root).map_err(|_| "Could not save the vault settings: the file is not in the vault.".to_string())?;
+            match crate::vault::write_file_bytes(&self.root, rel, disk, &bytes) {
+                Ok(crate::vault::BytesWrite::Written) => {}
+                Ok(crate::vault::BytesWrite::Changed { copy }) => {
+                    if let Some(copy) = copy {
+                        tracing::warn!("the vault settings were changed by two programs at once; a version of one is kept as {}", self.root.join(copy).display());
+                    }
+                    return Ok(None);
+                }
+                Err(e) if disk.is_some() && e.kind() == std::io::ErrorKind::NotFound => return Err("Could not save the vault settings: the file was deleted meanwhile. This change is kept and is saved at the next save.".into()),
+                Err(e) => return Err(format!("Could not save the vault settings: {e}")),
+            }
             self.settings_existed = true;
         }
+        self.settings = settings;
         self.settings_stamp = Some(bytes);
         self.settings_base = serde_json::to_value(&self.settings).unwrap_or(Value::Null);
-        Ok(if wrote { SettingsSave::Written } else { SettingsSave::Unchanged })
+        Ok(Some(if wrote { SettingsSave::Written } else { SettingsSave::Unchanged }))
     }
 }
 
@@ -2301,6 +2346,88 @@ mod tests {
         assert_eq!((&v["bibliography"], &v["print_font_sans"]), (&Value::from("mine.bib"), &Value::from("Theirs")), "{v}");
         assert!(d.notices.is_empty(), "no key was changed on both sides");
         assert!(!std::fs::read_dir(root.join(".shale")).unwrap().any(|e| e.unwrap().file_name().to_string_lossy().contains(".conflict-")));
+    }
+
+    /// The conflict copies of the settings in `root`, by text.
+    fn settings_copies(root: &Path) -> Vec<String> {
+        let mut texts: Vec<String> = std::fs::read_dir(root.join(".shale"))
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|n| n.contains(".conflict-"))
+            .map(|n| std::fs::read_to_string(root.join(".shale").join(n)).unwrap())
+            .collect();
+        texts.sort();
+        texts
+    }
+
+    // spec: DATA-032, CFG-094
+    #[test]
+    fn data_032_settings_that_another_program_saves_between_the_read_and_the_replace_are_merged_again_and_both_stay() {
+        use crate::vault::race_tests::{hidden_in, saves, their_moments};
+        for plain in [false, true] {
+            let (root, mut d) = vault_with(&format!("d32-merge-{plain}"), r#"{"version": 1, "bibliography": "old.bib", "print_font": "A"}"#);
+            let file = VaultData::settings_path(&root);
+            if !plain && !shale_fsio::exchange_supported(file.parent().unwrap()) {
+                continue;
+            }
+            d.settings.bibliography = "mine.bib".into();
+            // the break: in `write_settings` replace the `write_file_bytes(...)` call by `crate::fsutil::write_atomic(path, &bytes)?` (the unchecked write, answer `Written`): "Theirs" is gone
+            let armed = their_moments(&file, &[saves(r#"{"version": 1, "bibliography": "old.bib", "print_font": "A", "print_font_sans": "Theirs"}"#)], plain, 0);
+            d.save_settings().unwrap();
+            drop(armed);
+            let v = on_disk(&root);
+            assert_eq!((&v["bibliography"], &v["print_font_sans"]), (&Value::from("mine.bib"), &Value::from("Theirs")), "plain {plain}: {v}");
+            assert_eq!(d.settings.print_font_sans, "Theirs", "what is in memory is what is on disk");
+            assert!(d.notices.is_empty() && settings_copies(&root).is_empty(), "no key was changed on both sides");
+            assert!(hidden_in(&root.join(".shale")).is_empty());
+            assert!(!d.settings_dirty(), "the save is through");
+        }
+    }
+
+    // spec: DATA-032, CFG-094
+    #[test]
+    fn data_032_two_foreign_versions_in_a_row_that_change_the_same_key_twice_do_not_make_a_value_of_the_first_count_as_ours() {
+        use crate::vault::race_tests::{saves, their_moments};
+        let (root, mut d) = vault_with("d32-twice", r#"{"version": 1, "bibliography": "old.bib", "print_font": "A"}"#);
+        let file = VaultData::settings_path(&root);
+        if !shale_fsio::exchange_supported(file.parent().unwrap()) {
+            return;
+        }
+        d.settings.bibliography = "mine.bib".into();
+        let (v1, v2) = (r#"{"version": 1, "bibliography": "t1.bib", "print_font": "A", "print_font_sans": "S1"}"#, r#"{"version": 1, "bibliography": "t2.bib", "print_font": "A", "print_font_sans": "S2"}"#);
+        // the break: in `save_settings_try` build `ours` from `self.settings` that the first merge replaced (set `self.settings = merged_settings` before the write): "S1" counts as ours and beats their newer "S2"
+        let armed = their_moments(&file, &[saves(v1), saves(v2)], false, 0);
+        d.save_settings().unwrap();
+        drop(armed);
+        let v = on_disk(&root);
+        assert_eq!((&v["bibliography"], &v["print_font_sans"]), (&Value::from("mine.bib"), &Value::from("S2")), "ours where both changed, their newer value where only they did: {v}");
+        assert_eq!(settings_copies(&root), [v1.to_string(), v2.to_string()], "every foreign version that lost a key is kept");
+        assert_eq!(d.notices.len(), 2, "one notice for each copy, told after the write went through: {:?}", d.notices);
+        assert!(d.notices.iter().all(|n| n.contains("bibliography") && n.contains(".conflict-")), "{:?}", d.notices);
+    }
+
+    // spec: DATA-032, CFG-094
+    #[test]
+    fn data_032_settings_that_are_saved_at_every_try_are_an_error_the_change_stays_in_memory_and_the_next_save_writes_it() {
+        use crate::vault::race_tests::{saves, their_moments, Theirs};
+        let (root, mut d) = vault_with("d32-tries", r#"{"version": 1, "bibliography": "old.bib"}"#);
+        let file = VaultData::settings_path(&root);
+        if !shale_fsio::exchange_supported(file.parent().unwrap()) {
+            return;
+        }
+        d.settings.bibliography = "mine.bib".into();
+        let theirs: Vec<Theirs> = (0..crate::vault::NOTE_TRIES).map(|i| saves(&format!(r#"{{"version": 1, "bibliography": "old.bib", "print_font_sans": "S{i}"}}"#))).collect();
+        // the break: in `save_settings_inner` read `for _ in 0..1`, or end the function with `Ok(SettingsSave::Unchanged)` after the loop
+        let armed = their_moments(&file, &theirs, false, 0);
+        let e = d.save_settings().unwrap_err();
+        drop(armed);
+        assert!(e.contains("again and again") && e.contains("nothing was written"), "{e}");
+        assert_eq!(d.settings.bibliography, "mine.bib", "the change stays in memory");
+        assert!(d.settings_dirty() && d.notices.is_empty());
+        assert_eq!(on_disk(&root)["print_font_sans"], format!("S{}", crate::vault::NOTE_TRIES - 1).as_str());
+        d.save_settings().unwrap();
+        let v = on_disk(&root);
+        assert_eq!((&v["bibliography"], &v["print_font_sans"]), (&Value::from("mine.bib"), &Value::from(format!("S{}", crate::vault::NOTE_TRIES - 1))));
     }
 
     // spec: CFG-094

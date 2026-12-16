@@ -158,11 +158,45 @@ pub(crate) fn prepare_new(git: &Git, vault: &Path, routes: Routes) -> Result<(),
     write_block(vault, routes)
 }
 
+/// Put Shale's block of `routes` into `.gitattributes`: one read, the block derived from exactly those bytes ([`edit_attributes`]).
 fn write_block(vault: &Path, routes: Routes) -> Result<(), String> {
-    // `.gitattributes` as a link would send the write (and the read above) out of the vault (SEC-047)
-    let path = crate::vault::write_path(vault, &vault.join(ATTRIBUTES)).map_err(|e| format!("{ATTRIBUTES} could not be written: {e}"))?;
-    let text = with_block(&read_attributes(vault)?, routes)?;
-    crate::fsutil::write_atomic_in(vault, &path, text.as_bytes()).map_err(|e| format!("{ATTRIBUTES} could not be written: {e}"))
+    edit_attributes(vault, |current| with_block(current, routes).map(Some))
+}
+
+/// Change `.gitattributes` (#1433): it is read once, `change` makes the new text from exactly that text (`None`: nothing to change), and the file is replaced
+/// only if it still holds the bytes that were read (`vault::write_file_bytes`; a file that was not there is made only if it is still not there). When another
+/// program saved it meanwhile its version stays, the file is read again and `change` is applied to the **new** text (so `change` may run more than once), at most
+/// `NOTE_TRIES` times in all; then the answer is an error that says nothing was written. A file that was deleted meanwhile is not made again.
+fn edit_attributes(vault: &Path, mut change: impl FnMut(&str) -> Result<Option<String>, String>) -> Result<(), String> {
+    let words = |e: &dyn std::fmt::Display| format!("{ATTRIBUTES} could not be written: {e}");
+    for _ in 0..crate::vault::NOTE_TRIES {
+        // `.gitattributes` as a link would send the read, and the write, out of the vault: refused before the read (SEC-047)
+        crate::vault::write_path(vault, &vault.join(ATTRIBUTES)).map_err(|e| words(&e))?;
+        let read = match crate::fsutil::read(vault.join(ATTRIBUTES)) {
+            Ok(bytes) => Some(bytes),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) => return Err(format!("{ATTRIBUTES} could not be read: {e}")),
+        };
+        let text = match &read {
+            Some(bytes) => String::from_utf8(bytes.clone()).map_err(|_| format!("{ATTRIBUTES} could not be read: it is not valid UTF-8 text"))?,
+            None => String::new(),
+        };
+        let Some(new) = change(&text)? else { return Ok(()) };
+        if new == text {
+            return Ok(());
+        }
+        match crate::vault::write_file_bytes(vault, Path::new(ATTRIBUTES), read.as_deref(), new.as_bytes()) {
+            Ok(crate::vault::BytesWrite::Written) => return Ok(()),
+            Ok(crate::vault::BytesWrite::Changed { copy }) => {
+                if let Some(copy) = copy {
+                    tracing::warn!("{ATTRIBUTES} was changed by two programs at once; a version of one is kept as {}", vault.join(copy).display());
+                }
+            }
+            Err(e) if read.is_some() && e.kind() == std::io::ErrorKind::NotFound => return Err(format!("{ATTRIBUTES} was deleted meanwhile; nothing was written")),
+            Err(e) => return Err(words(&e)),
+        }
+    }
+    Err(format!("{ATTRIBUTES} was changed by another program again and again; nothing was written"))
 }
 
 /// Store media with Git LFS in this repository (SYNC-017, SYNC-018): filter, block, existing
@@ -335,11 +369,13 @@ pub(crate) fn guard(git: &Git, vault: &Path) -> Result<(), String> {
 /// as plain files. Only the lines between Shale's markers change; a vault without the block, or with a
 /// block that is already current, is left alone. Needs the filter (the guard sets it up first).
 pub(crate) fn refresh_block(vault: &Path) -> Result<(), String> {
-    let current = read_attributes(vault)?;
-    if !has_block(&current) || with_block(&current, Routes::Vault)? == current {
-        return Ok(());
-    }
-    write_block(vault, Routes::Vault)
+    edit_attributes(vault, |current| {
+        if !has_block(current) {
+            return Ok(None);
+        }
+        let new = with_block(current, Routes::Vault)?;
+        Ok((new != current).then_some(new))
+    })
 }
 
 /// This repository sends files to LFS, so the sync uploads them before it pushes (SYNC-021).
@@ -614,5 +650,19 @@ mod link_tests {
         std::os::unix::fs::symlink(outside.join("target"), vault.join(super::ATTRIBUTES)).unwrap();
         assert!(super::write_block(&vault, super::Routes::Vault).is_err());
         assert_eq!(std::fs::read_to_string(outside.join("target")).unwrap(), "keep\n", "the file behind the link is as it was");
+    }
+
+    // spec: SEC-047
+    #[cfg(unix)]
+    #[test]
+    fn sec_047_the_attributes_file_that_is_a_link_is_refused_also_when_nothing_is_to_change() {
+        let vault = test_dir::TestDir::new("lfs-attributes-link-idle");
+        let outside = test_dir::TestDir::new("lfs-attributes-link-idle-outside");
+        // a file behind the link with no block of Shale: `refresh_block` has nothing to change there
+        std::fs::write(outside.join("target"), "keep\n").unwrap();
+        std::os::unix::fs::symlink(outside.join("target"), vault.join(super::ATTRIBUTES)).unwrap();
+        // the break: in `edit_attributes` delete the `write_path(...)` line before the read: the file is read through the link and the answer is `Ok(())`
+        assert!(super::refresh_block(&vault).is_err(), "a link is refused before the read");
+        assert_eq!(std::fs::read_to_string(outside.join("target")).unwrap(), "keep\n");
     }
 }

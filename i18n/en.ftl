@@ -491,6 +491,7 @@ search-show-in-graph = Graph
 search-show-in-graph-tip = Show this search in a graph view
 graph-view-save-failed = Could not save the graph view “{ $name }”: { $why }
 graph-view-forget-failed = Could not delete the saved graph view: { $why }
+graph-view-kept = The graph view “{ $name }” was changed elsewhere in the meantime. Yours was saved; the other version is kept as { $copies }.
 
 # settings: the Graph tab (LINK-065, LINK-066)
 settings-graph-colours = Colours of the note types

@@ -307,6 +307,8 @@ pub fn push(launcher: Box<dyn Launcher>, mut job: Push, cancel: &Cancel, progres
     let state_file = writeback::state_path(&job.vault, &job.addon, &job.decl.id);
     // the helper never writes in the vault: the host looks at the state first and sets a damaged one aside (#1394)
     let state_note = writeback::settle_state(&state_file)?;
+    // the bytes the run is given: the state of the run replaces the file only if it still holds them (#1433)
+    let given = writeback::given_state(&state_file);
     let params = SinkPush {
         run: job.run.clone(),
         sink: job.decl.id.clone(),
@@ -337,7 +339,7 @@ pub fn push(launcher: Box<dyn Launcher>, mut job: Push, cancel: &Cancel, progres
         // (the helper is ended here, with the host)
     };
     let mut result = outcome.cleaned();
-    let taken = writeback::take(&output, &Scope { vault: &job.vault, addon: &job.addon, sink: &job.decl.id, keys: &keys, only: job.only.as_deref(), secret_fields: &job.decl.secret_fields() });
+    let taken = writeback::take(&output, &Scope { vault: &job.vault, addon: &job.addon, sink: &job.decl.id, keys: &keys, only: job.only.as_deref(), secret_fields: &job.decl.secret_fields(), given: given.as_deref() });
     if let Some(why) = no_result.filter(|_| !job.dry_run && job.mode == SinkMode::Push) {
         say_no_result(&mut result, &why, &taken);
     }
