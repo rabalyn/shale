@@ -177,9 +177,15 @@ fn frg_233_the_red_dot_comes_from_the_newest_commit_of_the_index_and_clears_when
     st.ci.insert((FORGEJO.into(), "ada/docs".into()), Ci::Failed);
     assert_eq!((st.ci_in(Some(&failed), FORGEJO, "ada/docs"), st.ci_in(None, FORGEJO, "ada/docs")), (Ci::Failed, Ci::Failed));
     assert_eq!(st.ci_in(None, FORGEJO, MAIN_REPO), Ci::None);
-    // a commit the forge has no result for is no failure
+    // a commit without a state (the sync could not read it, or the forge has none) is no failure: the runs say it, as for a repository that is not in the index
     let quiet = snapshot_of(&[commit_raw(Ci::None, "ccccccc", 300)]);
-    assert_eq!(quiet.head_ci(FORGEJO, MAIN_REPO), Some(Ci::None));
+    assert_eq!((quiet.head_ci(FORGEJO, MAIN_REPO), st.ci_in(Some(&quiet), FORGEJO, MAIN_REPO)), (None, Ci::None));
+    st.ci.insert((FORGEJO.into(), MAIN_REPO.into()), Ci::Failed);
+    assert_eq!(st.ci_in(Some(&quiet), FORGEJO, MAIN_REPO), Ci::Failed);
+    // of two commits of the same second the one with a state counts, in whatever order the index has them
+    for raws in [[commit_raw(Ci::Failed, "aaaaaaa", 100), commit_raw(Ci::None, "bbbbbbb", 100)], [commit_raw(Ci::None, "bbbbbbb", 100), commit_raw(Ci::Failed, "aaaaaaa", 100)]] {
+        assert_eq!(snapshot_of(&raws).head_ci(FORGEJO, &MAIN_REPO.to_uppercase()), Some(Ci::Failed));
+    }
 }
 
 // spec: FRG-233

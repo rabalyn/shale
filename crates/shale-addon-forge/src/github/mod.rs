@@ -244,7 +244,7 @@ impl Backend for Github {
             ForgeItemKind::Issue => (format!("/repos/{repo}/issues/{}", number_id(&p.id)?), ForgeItemKind::Issue),
             ForgeItemKind::Pull => (format!("/repos/{repo}/pulls/{}", number_id(&p.id)?), ForgeItemKind::Pull),
             ForgeItemKind::Commit => (format!("/repos/{repo}/commits/{}", sha_id(&p.id)?), ForgeItemKind::Commit),
-            ForgeItemKind::Run => return Err(ForgeError::NotBuilt("Opening a single CI run is not built yet: the runs are listed.".into())),
+            ForgeItemKind::Run => return Err(ForgeError::NotBuilt("Opening a single CI run is asked with its own request, forge/run.".into())),
             ForgeItemKind::Unknown => return Err(ForgeError::Setup("an item of a kind this add-on does not know".into())),
         };
         let reply = cx.get(&target, etag)?;

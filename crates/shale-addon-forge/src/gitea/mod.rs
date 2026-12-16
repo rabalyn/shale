@@ -252,7 +252,7 @@ impl Backend for Gitea {
             ForgeItemKind::Issue => format!("/repos/{repo}/issues/{}", number_id(&p.id)?),
             ForgeItemKind::Pull => format!("/repos/{repo}/pulls/{}", number_id(&p.id)?),
             ForgeItemKind::Commit => format!("/repos/{repo}/git/commits/{}?stat=true&files=true&verification=false", sha_id(&p.id)?),
-            ForgeItemKind::Run => return Err(ForgeError::NotBuilt("Opening a single CI run is not built yet: the runs are listed.".into())),
+            ForgeItemKind::Run => return Err(ForgeError::NotBuilt("Opening a single CI run is asked with its own request, forge/run.".into())),
             ForgeItemKind::Unknown => return Err(ForgeError::Setup("an item of a kind this add-on does not know".into())),
         };
         let reply = cx.get(&target, etag)?;

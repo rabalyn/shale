@@ -224,7 +224,7 @@ fn run_body(status: &str, conclusion: Option<&str>) -> String {
 
 // spec: FRG-232, FRG-231
 #[test]
-fn frg_232_a_run_that_is_going_on_is_asked_again_after_8_seconds_and_one_that_ended_stays_for_an_hour() {
+fn frg_232_a_run_that_is_going_on_is_asked_again_after_8_seconds_and_one_that_ended_after_a_minute() {
     let r = rig();
     let run_path = format!("/repos/{REPO}/actions/runs/77");
     // not recorded: a single run is built from the documented field names
@@ -241,17 +241,21 @@ fn frg_232_a_run_that_is_going_on_is_asked_again_after_8_seconds_and_one_that_en
     r.clock.advance(std::time::Duration::from_secs(2));
     assert!(r.engine.run(&r.net, p.clone()).unwrap().stale);
     assert_eq!(r.engine.exec().pending(), 1);
-    // the run ended meanwhile: the refresh stores it for an hour
+    // the run ended meanwhile: the refresh stores it for a minute
     r.fake.server(|s| s.overrides.insert(run_path.clone(), run_body("completed", Some("success"))));
     assert_eq!(r.engine.exec().run_pending(), 1);
     let after_refresh = r.fake.count();
     assert!(after_refresh > asked);
-    r.clock.advance(std::time::Duration::from_secs(59 * 60));
+    r.clock.advance(std::time::Duration::from_secs(59));
     let kept = r.engine.run(&r.net, p.clone()).unwrap();
     assert_eq!((kept.run.status, kept.stale), (ForgeCiState::Success, false));
-    assert_eq!(r.fake.count(), after_refresh, "an ended run is not asked again within the hour");
-    r.clock.advance(std::time::Duration::from_secs(2 * 60));
-    assert!(r.engine.run(&r.net, p).unwrap().stale, "after the hour it is stale");
+    assert_eq!(r.fake.count(), after_refresh, "an ended run is not asked again within the minute");
+    // started again on the forge: after the minute it is served stale, and the refresh finds it running
+    r.fake.server(|s| s.overrides.insert(run_path.clone(), run_body("in_progress", None)));
+    r.clock.advance(std::time::Duration::from_secs(2));
+    assert!(r.engine.run(&r.net, p.clone()).unwrap().stale, "after the minute it is stale");
+    assert_eq!(r.engine.exec().run_pending(), 1);
+    assert_eq!(r.engine.run(&r.net, p).unwrap().run.status, ForgeCiState::Running);
 }
 
 // spec: FRG-232

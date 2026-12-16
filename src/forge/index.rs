@@ -278,6 +278,8 @@ pub struct Snapshot {
     keys: BTreeMap<String, usize>,
     /// the hosts that have an address in the snapshot, in lower case: an address of another host is refused before anything else is done
     hosts: Vec<String>,
+    /// the time and the CI state of the newest commit of a repository (in lower case), by account: the sidebar looks at it in every frame (FRG-233)
+    heads: HashMap<String, HashMap<String, (i64, Ci)>>,
 }
 
 impl Snapshot {
@@ -296,6 +298,14 @@ impl Snapshot {
                 snap.keys.entry(addr.key_for(addr.what)).or_insert(at);
                 if !snap.hosts.contains(&addr.host) {
                     snap.hosts.push(addr.host.clone());
+                }
+            }
+            if raw.thing == Thing::Commit {
+                let (when, ci) = (raw.item.updated, raw.item.ci);
+                let kept = snap.heads.entry(raw.account.clone()).or_default().entry(raw.repo.to_ascii_lowercase()).or_insert((when, ci));
+                // (of commits of the same second the one with a state is the newest: the sync asks for the state of that one only)
+                if (when, ci != Ci::None) > (kept.0, kept.1 != Ci::None) {
+                    *kept = (when, ci);
                 }
             }
             snap.entries.push(entry_of(raw, account, found.map(|(url, _)| url)));
@@ -318,9 +328,9 @@ impl Snapshot {
     }
 
     /// The CI state of the newest commit of a repository of an account (FRG-233): the commit the sync saw last on its default branch. None when the index holds no commit of it
-    /// (then the sidebar asks the runs); a commit the forge has no CI result for is `Some(Ci::None)`.
+    /// or no state of that commit (the sync could not read it, or there is none): then the sidebar asks the runs.
     pub fn head_ci(&self, account: &str, repo: &str) -> Option<Ci> {
-        self.entries.iter().filter(|e| e.thing == Thing::Commit && e.account == account && e.repo.eq_ignore_ascii_case(repo)).max_by_key(|e| e.updated).map(|e| e.ci)
+        self.heads.get(account)?.get(&repo.to_ascii_lowercase()).map(|(_, ci)| *ci).filter(|ci| *ci != Ci::None)
     }
 
     /// The entry an address of a note names (FRG-206): the normalised address is looked up in the map; an address of another host is refused before anything

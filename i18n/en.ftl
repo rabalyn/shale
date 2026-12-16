@@ -780,6 +780,7 @@ forge-open-note = Open the note
 forge-open-note-hover = Opens the note of this item in your vault.
 forge-follow-done = The note of { $name } is on its way into your vault.
 forge-follow-failed = The note was not made: { $why } Nothing was written to the forge.
+forge-follow-other-vault = another vault was opened before the forge answered. Press Follow again in the vault that should hold the note.
 forge-more-comments = More comments
 forge-all-repos = All repos…
 forge-picker-hint = Find a repository

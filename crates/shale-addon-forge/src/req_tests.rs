@@ -59,12 +59,12 @@ fn frg_101_lists_runs_statuses_and_searches_are_fresh_for_60_s_and_details_comme
 #[test]
 fn frg_232_how_long_a_run_the_runs_and_the_checks_stay_fresh_depends_on_their_state() {
     use shale_source_protocol::{ForgeRun, ForgeRunAnswer, ForgeRunsAnswer, ForgeStatusesAnswer};
-    assert_eq!((ENDED_TTL_MS, LIVE_TTL_MS), (3_600_000, 8_000));
+    assert_eq!((LIST_TTL_MS, LIVE_TTL_MS), (60_000, 8_000));
     let run_req = Req::Run(ForgeRunParams { account: "gh".into(), repo: "o/n".into(), id: "77".into() });
     assert_eq!((run_req.key().as_str(), run_req.public_key().as_str()), ("gh/o/n/run/77/jobs", "gh/o/n/run/77"), "the host knows a run by its item key");
     let run = |status| Payload::Run(ForgeRunAnswer { run: ForgeRun { status, ..ForgeRun::default() }, ..ForgeRunAnswer::default() });
     for ended in [ForgeCiState::Success, ForgeCiState::Failure, ForgeCiState::Cancelled, ForgeCiState::Skipped] {
-        assert_eq!(run_req.ttl_for(&run(ended)), 3_600_000, "{ended:?}");
+        assert_eq!(run_req.ttl_for(&run(ended)), 60_000, "{ended:?}: it can be started again");
     }
     for live in [ForgeCiState::Pending, ForgeCiState::Running] {
         assert_eq!(run_req.ttl_for(&run(live)), 8_000, "{live:?}");
@@ -77,11 +77,11 @@ fn frg_232_how_long_a_run_the_runs_and_the_checks_stay_fresh_depends_on_their_st
     assert_eq!(runs_req.ttl_for(&runs(&[ForgeCiState::Success, ForgeCiState::Running])), 8_000);
     assert_eq!(runs_req.ttl_for(&runs(&[ForgeCiState::Pending])), 8_000);
     assert_eq!(runs_req.ttl_for(&runs(&[])), 60_000);
-    // the checks of a commit: an hour once ended, 8 s while running, 60 s when there are none
+    // the checks of a commit: 8 s while running, else 60 s
     let statuses_req = Req::Statuses(ForgeStatusesParams { account: "gh".into(), repo: "o/n".into(), sha: "abcdef0".into() });
     let statuses = |state| Payload::Statuses(ForgeStatusesAnswer { state, ..ForgeStatusesAnswer::default() });
-    assert_eq!(statuses_req.ttl_for(&statuses(ForgeCiState::Success)), 3_600_000);
-    assert_eq!(statuses_req.ttl_for(&statuses(ForgeCiState::Failure)), 3_600_000);
+    assert_eq!(statuses_req.ttl_for(&statuses(ForgeCiState::Success)), 60_000);
+    assert_eq!(statuses_req.ttl_for(&statuses(ForgeCiState::Failure)), 60_000);
     assert_eq!(statuses_req.ttl_for(&statuses(ForgeCiState::Running)), 8_000);
     assert_eq!(statuses_req.ttl_for(&statuses(ForgeCiState::Pending)), 8_000);
     assert_eq!(statuses_req.ttl_for(&statuses(ForgeCiState::None)), 60_000);

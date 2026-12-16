@@ -52,11 +52,6 @@ pub fn is_live(ci: Ci) -> bool {
     matches!(ci, Ci::Pending | Ci::Running)
 }
 
-/// Whether a state is final.
-pub fn is_ended(ci: Ci) -> bool {
-    matches!(ci, Ci::Passed | Ci::Failed | Ci::Cancelled | Ci::Skipped)
-}
-
 /// How strong a state is when several are put together: failed beats running beats pending beats passed (the rule of the helper's `combined`, FRG-230).
 fn rank(ci: Ci) -> u8 {
     match ci {
@@ -106,6 +101,8 @@ pub struct Known {
     pub checks: Vec<Check>,
     /// The answer is of the last time the list was refreshed or the source said nothing changed; false: it is shown but asked for again.
     pub fresh: bool,
+    /// The source said it holds a newer answer: asking for it costs the forge no request, so it is not counted against [`ASK_CAP`].
+    pub told: bool,
 }
 
 /// One drawn row of a list of pull requests or commits.
@@ -221,7 +218,7 @@ impl CiBook {
         if self.known.len() >= MAX_KNOWN && !self.known.contains_key(k) {
             self.known.clear();
         }
-        self.known.insert(k.clone(), Known { state, checks, fresh: true });
+        self.known.insert(k.clone(), Known { state, checks, fresh: true, told: false });
         if let Some(list) = list {
             if nothing && self.repo_has_no_run(&k.account, &k.repo) {
                 let n = self.empty.entry(list.clone()).or_default();
@@ -253,19 +250,25 @@ impl CiBook {
 
     /// The row to ask for now, out of the rows drawn (in the order they are drawn): none while a request is on its way, and none for a row whose state is known (the list's own,
     /// the page of runs, or its checks), whose request failed, whose list was given up, whose repository's runs have not arrived yet (they may say it), or whose list has
-    /// used its [`ASK_CAP`].
+    /// used its [`ASK_CAP`]. A commit whose own checks were read once is asked for them again when they are old, also when the page of runs names it: the checks are what is
+    /// shown, so the page alone would leave an old state on the row.
     pub fn pick(&mut self, rows: &[Row]) -> Option<ShaKey> {
         if self.busy() {
             return None;
         }
         for row in rows {
             let list: ListId = (row.key.account.clone(), row.key.repo.clone(), row.kind);
-            let known = self.known.get(&row.key).is_some_and(|k| k.fresh) || self.run_state(&row.key).is_some();
+            let (known, told) = match self.known.get(&row.key) {
+                Some(k) => (k.fresh, k.told),
+                None => (self.run_state(&row.key).is_some(), false),
+            };
             let skip = row.listed || known || self.failures(&row.key) > 0 || self.gave_up.contains(&list) || !self.runs_settled(&row.key.account, &row.key.repo);
-            if skip || self.budget.get(&list).copied().unwrap_or(0) >= ASK_CAP {
+            if skip || (!told && self.budget.get(&list).copied().unwrap_or(0) >= ASK_CAP) {
                 continue;
             }
-            *self.budget.entry(list.clone()).or_default() += 1;
+            if !told {
+                *self.budget.entry(list.clone()).or_default() += 1;
+            }
             self.in_flight.insert(row.key.clone(), Some(list));
             return Some(row.key.clone());
         }
@@ -283,16 +286,18 @@ impl CiBook {
         for (k, v) in self.known.iter_mut() {
             if k.account == account && k.repo == repo {
                 v.fresh = false;
+                v.told = false;
             }
         }
     }
 
-    /// The source said these commits changed (`forge/changed`): `covered` tells which keys of it that is. A state that is going on stays on screen and is asked for again; one that
-    /// ended is kept until the person refreshes (FRG-235).
+    /// The source said these commits changed (`forge/changed`): `covered` tells which keys of it that is. What is known stays on screen and is asked for again by the view that
+    /// draws it, also a state that ended (a run can be started again); the source answers from what it holds, so it costs no request of the forge (FRG-235).
     pub fn changed(&mut self, account: &str, covered: impl Fn(&str) -> bool) {
         for (k, v) in self.known.iter_mut() {
-            if k.account == account && !is_ended(v.state) && covered(&k.item_key()) {
+            if k.account == account && covered(&k.item_key()) {
                 v.fresh = false;
+                v.told = true;
             }
         }
     }
@@ -310,9 +315,13 @@ impl CiBook {
     }
 
     /// What the checks area of the detail of `k` shows: the checks (also old ones while new ones are asked for), else "loading" while a request is on its way or about to be
-    /// made, else "not known" when it failed. Never "passed" for a state that is not known.
+    /// made, else "not known" when it failed. Never "passed" for a state that is not known, and never "running" once the polling of it was given up ([`MAX_FAILS`]): then it is
+    /// "not known" with Try again (FRG-232).
     pub fn detail_row(&self, k: &ShaKey) -> DetailRow {
         if let Some(known) = self.known.get(k) {
+            if is_live(known.state) && self.failures(k) >= MAX_FAILS {
+                return DetailRow::NotKnown;
+            }
             return DetailRow::Checks { state: known.state, checks: known.checks.clone() };
         }
         if self.in_flight(k) || self.failures(k) == 0 {

@@ -779,6 +779,7 @@ forge-open-note = Notiz öffnen
 forge-open-note-hover = Öffnet die Notiz zu diesem Eintrag in deinem Tresor.
 forge-follow-done = Die Notiz zu { $name } ist auf dem Weg in deinen Tresor.
 forge-follow-failed = Die Notiz wurde nicht angelegt: { $why } Auf dem Forge wurde nichts geschrieben.
+forge-follow-other-vault = ein anderer Tresor wurde geöffnet, bevor der Forge geantwortet hat. Drücke in dem Tresor, der die Notiz bekommen soll, noch einmal auf „Folgen“.
 forge-more-comments = Weitere Kommentare
 forge-all-repos = Alle Repos…
 forge-picker-hint = Repository suchen

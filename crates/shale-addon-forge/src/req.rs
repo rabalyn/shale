@@ -8,8 +8,6 @@ use shale_source_protocol::{forge_key, ForgeCiState, ForgeCommentsParams, ForgeI
 pub const LIST_TTL_MS: u64 = 60_000;
 /// How long a detail, the comments and the repositories stay fresh (FRG-101).
 pub const DETAIL_TTL_MS: u64 = 300_000;
-/// How long a run that ended, or a commit whose CI ended, stays fresh (#1337, FRG-232): it cannot change any more.
-pub const ENDED_TTL_MS: u64 = 3_600_000;
 /// How long a run, a list of runs or the checks of a commit stay fresh while something of it is pending or running (#1337, FRG-232): shorter than the host's poll of 10 s.
 pub const LIVE_TTL_MS: u64 = 8_000;
 
@@ -96,24 +94,17 @@ impl Req {
         }
     }
 
-    /// How long the answer `payload` stays fresh (#1337, FRG-232): the one place that says it. A run that ended is fresh for an hour, one that is pending or running for 8 s; a list
-    /// of runs for 8 s while one of its runs is pending or running; the checks of a commit for an hour once their state ended, for 8 s while it runs, and for 60 s when there are
-    /// none. Every other answer has the time of its request ([`Req::ttl_ms`]).
+    /// How long the answer `payload` stays fresh (#1337, FRG-232): the one place that says it. A run or the checks of a commit that are pending or
+    /// running are fresh for 8 s, and so is a list of runs while one of its runs is. Everything else has the time of its request ([`Req::ttl_ms`]): 60 s for what ended too,
+    /// because a run can be started again under the same id.
     pub fn ttl_for(&self, payload: &Payload) -> u64 {
         match payload {
-            Payload::Run(a) if ended(a.run.status) => ENDED_TTL_MS,
             Payload::Run(a) if live(a.run.status) => LIVE_TTL_MS,
             Payload::Runs(a) if a.runs.iter().any(|r| live(r.status)) => LIVE_TTL_MS,
-            Payload::Statuses(a) if ended(a.state) => ENDED_TTL_MS,
             Payload::Statuses(a) if live(a.state) => LIVE_TTL_MS,
             _ => self.ttl_ms(),
         }
     }
-}
-
-/// Whether a state is final: nothing about it changes any more.
-fn ended(ci: ForgeCiState) -> bool {
-    matches!(ci, ForgeCiState::Success | ForgeCiState::Failure | ForgeCiState::Cancelled | ForgeCiState::Skipped)
 }
 
 /// Whether a state is moving: pending or running.

@@ -251,6 +251,7 @@ impl ForgeState {
         self.last_view.clear();
         // (what was on its way to the old source is not answered any more: nothing waits for it, and what is polled is asked of the new one)
         self.book = CiBook::default();
+        self.ci.clear();
         self.polls = Polls::default();
         self.targets.clear();
         self.drawn_rows.clear();
@@ -296,7 +297,7 @@ impl ForgeState {
                 self.composer.on_looked(send, Lookup::Failed(why));
             }
             // nothing was written to the vault or to the forge: the button is free again and says why
-            ForgeCommand::Follow { key, update } => {
+            ForgeCommand::Follow { key, update, .. } => {
                 if let Some(words) = self.follow.finished(&key, update, &Err(why)) {
                     self.messages.push(words);
                 }
@@ -444,7 +445,7 @@ impl ForgeState {
         let Some(sha) = super::ci::row_sha(r.kind, item) else { return (item.ci != Ci::None).then_some(item.ci) };
         let key = ShaKey::new(&r.account, &r.repo, sha);
         let listed = (item.ci != Ci::None).then_some(item.ci);
-        self.drawn_rows.push(Row { key: key.clone(), kind: r.kind, listed: listed.is_some() });
+        self.drawn_rows.push(Row { key: key.clone(), kind: r.kind, listed: listed.is_some_and(|ci| !super::ci::is_live(ci)) });
         // (what is drawn is on screen for the source: the commit's checks and the repository's runs are kept fresh while the row is)
         for k in [key.item_key(), ForgeRef::new(&r.account, &r.repo, ItemKind::Run).list_key()] {
             if !self.visible.contains(&k) {
@@ -765,7 +766,7 @@ impl ForgeState {
             }
         }
         let covered = |own: &str, is_list: bool| keys.iter().any(|k| affects(k, own, is_list));
-        // the checks of commits that are going on are asked for again by the views that show them; the page of runs of a repository that was changed is asked for again here (FRG-232)
+        // the checks of commits are asked for again by the views that show them; the page of runs of a repository that was changed is asked for again here (FRG-232)
         self.book.changed(account, |own| covered(own, false));
         let repos: Vec<String> = self.ci.keys().filter(|k| k.0 == account && covered(&ForgeRef::new(account, &k.1, ItemKind::Run).list_key(), true)).map(|k| k.1.clone()).collect();
         for repo in repos {

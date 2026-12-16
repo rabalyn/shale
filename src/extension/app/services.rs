@@ -14,6 +14,7 @@ use crate::addons::layout_note::files::Fetch;
 use crate::addons::layout_note::Families;
 use crate::extension::chat::services::ChatServices;
 use crate::extension::net::NetService;
+use crate::extension::services::clicks::Clicks;
 use crate::extension::services::folders::AccountFolders;
 use crate::extension::services::ledger::Ledger;
 use crate::extension::services::net::NetFetch;
@@ -77,6 +78,8 @@ pub struct Services {
     chat: Mutex<Option<Arc<ChatServices>>>,
     /// The vault's lock of the window (SYNC-013), which the writes of the notes hold; the window sets it once, before it writes anything.
     tree: Mutex<TreeLock>,
+    /// Set for an add-on whose new notes come only from a click (EXT-324): a proposal that makes a note is taken only in the vault of its click.
+    clicks: Mutex<Option<Arc<Clicks>>>,
     /// The source folders are being moved (ADDON-028): nothing is written or retired until it goes on.
     paused: AtomicBool,
 }
@@ -98,6 +101,7 @@ impl Services {
             parked: Mutex::new(None),
             chat: Mutex::new(None),
             tree: Mutex::new(TreeLock::default()),
+            clicks: Mutex::new(None),
             paused: AtomicBool::new(false),
         })
     }
@@ -141,6 +145,11 @@ impl Services {
     /// The add-on is a chat add-on: its session and run-time host requests are answered by `chat` (EXT-171, EXT-172).
     pub fn set_chat(&self, chat: Arc<ChatServices>) {
         *lock(&self.chat) = Some(chat);
+    }
+
+    /// The add-on makes a note only after a click: `clicks` knows them, and a proposal of a new note that no click in the bound vault asked for is refused (EXT-324).
+    pub fn set_clicks(&self, clicks: Arc<Clicks>) {
+        *lock(&self.clicks) = Some(clicks);
     }
 
     /// The features of protocol 1.1 the host serves this add-on beyond the accounts' (EXT-094, EXT-101 to EXT-103): the add-on's `hello`
@@ -332,9 +341,17 @@ impl ServiceHandler for Services {
                 None => Err(RpcError::new(shale_source_protocol::framing::METHOD_NOT_FOUND, format!("the host does not offer {} to this add-on", request.method))),
             };
         }
-        let dispatch = lock(&self.bound).as_ref().map(|b| Arc::clone(&b.dispatch));
-        match dispatch {
-            Some(d) => d.handle(request, accounts, features),
+        // (the vault is looked at together with what serves it: a vault that is bound after this line gets nothing of this request)
+        let bound = lock(&self.bound).as_ref().map(|b| (b.root.clone(), Arc::clone(&b.dispatch)));
+        match bound {
+            Some((root, d)) => {
+                if request.method == methods::VAULT_PROPOSE {
+                    if let Some(clicks) = lock(&self.clicks).as_ref() {
+                        clicks.check(&root, &request.params)?;
+                    }
+                }
+                d.handle(request, accounts, features)
+            }
             None => Err(RpcError::new(INTERNAL_ERROR, "no vault is open: the notes of an add-on have nowhere to go")),
         }
     }

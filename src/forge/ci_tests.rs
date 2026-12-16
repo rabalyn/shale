@@ -187,7 +187,7 @@ fn frg_235_three_answers_in_a_row_without_a_check_in_a_repository_without_runs_s
 
 // spec: FRG-235
 #[test]
-fn frg_235_a_state_that_ended_is_kept_until_the_person_refreshes_and_one_that_is_going_on_is_asked_again_when_the_source_says_it_changed() {
+fn frg_235_a_state_is_kept_until_the_person_refreshes_or_the_source_says_it_changed_also_one_that_ended() {
     let mut book = settled(&[]);
     let (done, going) = (key(&sha_of(0)), key(&sha_of(1)));
     let all = rows(2);
@@ -197,7 +197,10 @@ fn frg_235_a_state_that_ended_is_kept_until_the_person_refreshes_and_one_that_is
     }
     assert!(book.pick(&all).is_none());
     book.changed(ACCOUNT, |own| own.starts_with("a/o/n/commit/"));
-    assert_eq!(book.pick(&all), Some(going.clone()), "what is going on is asked again; what ended stays");
+    assert_eq!(book.state(&done), Some(Ci::Passed), "it stays on screen until the answer comes");
+    assert_eq!(book.pick(&all), Some(done.clone()), "a run can be started again: what ended is asked again too");
+    book.arrived(&done, Ci::Running, vec![]);
+    assert_eq!(book.pick(&all), Some(going.clone()));
     book.arrived(&going, Ci::Passed, vec![]);
     assert!(book.pick(&all).is_none());
     book.changed("other", |_| true);
@@ -206,6 +209,69 @@ fn frg_235_a_state_that_ended_is_kept_until_the_person_refreshes_and_one_that_is
     assert_eq!(book.pick(&all), Some(done), "the person's refresh asks for what ended too");
     book.forget_account(ACCOUNT);
     assert_eq!((book.state(&going), book.runs_settled(ACCOUNT, REPO)), (None, false), "an account that is removed leaves nothing");
+}
+
+// spec: FRG-235
+#[test]
+fn frg_235_a_refresh_asks_again_for_checks_that_were_read_also_when_the_page_of_runs_names_the_commit_and_what_the_source_told_of_is_not_counted() {
+    // the checks of a commit were read (its detail was open): they are what the row shows, so a refresh asks for them and not for the runs alone
+    let mut book = settled(&[item("1", &sha_of(0), Ci::Passed)]);
+    let all = rows(1);
+    let k = key(&sha_of(0));
+    book.started(k.clone(), None);
+    book.arrived(&k, Ci::Failed, vec![check("lint", Ci::Failed)]);
+    assert!(book.pick(&all).is_none());
+    book.refresh(ACCOUNT, REPO, ItemKind::Pull);
+    assert_eq!(book.pick(&all), Some(k.clone()));
+    book.arrived(&k, Ci::Passed, vec![check("lint", Ci::Passed)]);
+    assert_eq!(book.state(&k), Some(Ci::Passed));
+    // what the source says it has a newer answer of is asked however often it changes, and leaves the 30 of the list to the other rows
+    for n in 0..ASK_CAP + 5 {
+        book.changed(ACCOUNT, |_| true);
+        assert_eq!(book.pick(&all), Some(k.clone()), "change {n}");
+        book.arrived(&k, Ci::Running, vec![check("lint", Ci::Running)]);
+    }
+    assert!(book.pick(&rows(2)).is_some(), "the next row has its turn");
+}
+
+// spec: FRG-232, FRG-236
+#[test]
+fn frg_232_checks_that_were_going_on_are_not_known_after_three_failed_polls_and_try_again_asks() {
+    let _held = crate::ui_test_support::HeldClock::new();
+    let (mut st, log, extra) = silent_state();
+    let k = key("abcdef0");
+    extra.lock().unwrap().push(ForgeUpdate::Checks { account: ACCOUNT.into(), repo: REPO.into(), sha: k.sha.clone(), state: Ci::Running, checks: vec![check("build", Ci::Running)] });
+    st.tick();
+    for n in 1..=MAX_FAILS {
+        assert!(matches!(st.checks_row(&k), DetailRow::Checks { state: Ci::Running, .. }), "before failure {n}");
+        crate::scheduler::advance(POLL_EVERY);
+        st.tick();
+        assert_eq!(checks_sent(&log).len(), n as usize);
+        extra.lock().unwrap().push(ForgeUpdate::Failed { what: Failed::Checks { account: ACCOUNT.into(), repo: REPO.into(), sha: k.sha.clone() }, why: "down".into() });
+        st.tick();
+    }
+    assert_eq!(st.checks_row(&k), DetailRow::NotKnown, "nobody asks any more: it does not say running");
+    crate::scheduler::advance(Duration::from_secs(60));
+    st.tick();
+    assert_eq!(checks_sent(&log).len(), MAX_FAILS as usize);
+    st.retry_checks(&k);
+    assert!(matches!(st.checks_row(&k), DetailRow::Checks { .. }));
+    st.tick();
+    assert_eq!(checks_sent(&log).len(), MAX_FAILS as usize + 1, "Try again asks at once");
+}
+
+// spec: FRG-235
+#[test]
+fn frg_235_another_source_is_asked_for_the_runs_again_so_the_rows_do_not_wait_for_ever() {
+    let (mut st, log, extra) = silent_state();
+    extra.lock().unwrap().push(ForgeUpdate::Runs { account: ACCOUNT.into(), repo: REPO.into(), items: vec![] });
+    st.tick();
+    st.want_runs(ACCOUNT, REPO);
+    assert!(log.lock().unwrap().is_empty(), "known");
+    let second: Arc<Mutex<Vec<ForgeCommand>>> = Arc::default();
+    st.set_source(Box::new(Silent { log: second.clone(), extra }));
+    st.want_runs(ACCOUNT, REPO);
+    assert_eq!(second.lock().unwrap().len(), 1);
 }
 
 // spec: FRG-236
