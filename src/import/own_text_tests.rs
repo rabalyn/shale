@@ -90,6 +90,31 @@ fn addon_012_what_the_person_wrote_in_the_note_stays_when_the_mail_is_imported_a
     assert_eq!((notes_of_item(&v), copies(&v)), (1, 0), "a block, no copy");
 }
 
+// spec: ADDON-012, OWN-009, DATA-003
+#[test]
+fn addon_012_a_note_the_person_saves_between_the_read_and_the_replace_of_a_second_import_keeps_their_text_and_gets_the_new_import() {
+    use shale_fsio::fault::{self, Fault, Step};
+    let (mut v, d) = vault("race");
+    if !shale_fsio::exchange_supported(&d) {
+        return;
+    }
+    let rel = run(&mut v, &mail("1", "first"));
+    let abs = v.abs(&rel);
+    let text = std::fs::read_to_string(&abs).unwrap();
+    let item = again_item(&v, &mail("1", "second"));
+    // the person writes a comment in the moment between the read of `edit_note` and its replace
+    let theirs = text.replace("first\n", "first\n\nMY COMMENT\n");
+    let at = abs.clone();
+    // the break: in `Vault::edit_note` write with `fsutil::write_atomic_in` (the unchecked write): the comment is gone
+    let armed = fault::arm(Step::Exchange, 0, Fault::Run(Box::new(move || std::fs::write(&at, &theirs).unwrap())));
+    let done = import(&mut v, std::slice::from_ref(&item), &options());
+    drop(armed);
+    assert!(done.errors.is_empty(), "{:?}", done.errors);
+    let now = std::fs::read_to_string(&abs).unwrap();
+    assert!(now.contains("second") && !now.contains("first") && now.contains(&format!("{OPEN}\nMY COMMENT\n{CLOSE}")), "{now}");
+    assert_eq!(copies(&v), 0, "no copy: the second try merged their text");
+}
+
 // spec: ADDON-012, OWN-028
 #[test]
 fn addon_012_a_note_the_person_moved_since_the_dialog_is_still_the_note_and_another_file_at_its_old_path_is_not_touched() {

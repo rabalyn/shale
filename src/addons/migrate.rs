@@ -728,6 +728,8 @@ fn retarget(vault: &mut Vault, note: &Path, old: &Path, new: &Path) -> io::Resul
     edits.sort_by_key(|(r, _)| std::cmp::Reverse(r.start));
     let stale = std::cell::Cell::new(false);
     vault.edit_note(note, |current| {
+        // the edit may run again when another program saved the note meanwhile: this run says whether it is stale
+        stale.set(false);
         let mut out = current.to_string();
         // only when the note is still what the edits were made from
         if current != text {

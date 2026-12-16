@@ -234,19 +234,23 @@ pub fn link_neighbours(vault: &mut Vault, note: &std::path::Path, neighbours: Ve
 pub fn replace(vault: &mut Vault, rel: &std::path::Path, made: &str) -> std::io::Result<bool> {
     let (root, note) = (vault.root.clone(), vault.abs(rel));
     let mut failed: Option<String> = None;
-    let changed = vault.edit_note(rel, |old| match again(old, made) {
-        Err(Foreign) => {
-            failed = Some(format!("{} was written by a newer Shale and is left as it is: update Shale", crate::vault::rel_to_string(rel)));
-            None
-        }
-        Ok(m) => {
-            if m.copy {
-                if let Err(e) = crate::addons::layout_note::write::keep_copy(&root, &note, old) {
-                    failed = Some(e);
-                    return None;
-                }
+    let changed = vault.edit_note(rel, |old| {
+        // the edit runs again when another program saved the note meanwhile (#1430): what an earlier run left is not this run's answer
+        failed = None;
+        match again(old, made) {
+            Err(Foreign) => {
+                failed = Some(format!("{} was written by a newer Shale and is left as it is: update Shale", crate::vault::rel_to_string(rel)));
+                None
             }
-            Some(m.text)
+            Ok(m) => {
+                if m.copy {
+                    if let Err(e) = crate::addons::layout_note::write::keep_copy(&root, &note, old) {
+                        failed = Some(e);
+                        return None;
+                    }
+                }
+                Some(m.text)
+            }
         }
     });
     match failed {

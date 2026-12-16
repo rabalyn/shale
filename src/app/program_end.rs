@@ -200,6 +200,12 @@ impl ShaleApp {
             a.save_vault_data_final();
         });
         self.step("the configuration", ShaleApp::save_config);
+        // the updates of the group lists in closed notes that are left: done in the time that is left, or named in the recovery folder. After everything the person typed,
+        // which must not wait for them, and before the history snapshot, which then holds them (PPL-057)
+        self.step("the group updates", |a| {
+            a.limit_tree_wait(budget);
+            a.groups_finish_at_exit();
+        });
     }
 
     /// The post that is being written (SOC-085): what the window has not written yet is written now, in the folder of the data (never in a vault, so no lock of the vault's
