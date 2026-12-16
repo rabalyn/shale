@@ -234,3 +234,40 @@ fn chat_565_the_mark_is_not_shown_over_the_text_of_an_edit_and_is_back_when_the_
     h.frame(vec![]);
     assert!(h.rect("doubt-mark").is_some() && h.st.composer.text(b.clone()) == "hello");
 }
+
+// spec: CHAT-565, EXT-325, #1541
+#[test]
+fn chat_565_new_text_typed_in_the_undo_window_has_no_mark_and_undo_brings_text_and_mark_back() {
+    // To fail: drop the `!held.iter().any(|h| r.entry.went_with(h))` of `ChatState::doubt_mark`.
+    let (mut h, s, b) = window("chat-565-undo-new");
+    send(&mut h, &b, "hello");
+    s.push(unanswered("hello"));
+    h.frame(vec![]);
+    assert!(h.rect("doubt-mark").is_some());
+    h.st.composer.settings.undo_seconds = 5;
+    assert!(h.st.send_message(b.clone()));
+    h.st.composer.draft(&b).text = "new text".into();
+    h.frame(vec![]);
+    assert!(h.rect("doubt-mark").is_none(), "the box shows new text: the mark is about the text that is held");
+    assert_eq!(h.st.undelivered.restored.len(), 1, "the entry stays while the message that takes it along is held");
+    h.st.undo_held(0);
+    h.frame(vec![]);
+    assert_eq!(h.st.composer.text(b.clone()), "hello\n\nnew text");
+    assert!(h.rect("doubt-mark").is_some(), "Undo brings the mark back");
+}
+
+// spec: CHAT-565, EXT-325, #1541
+#[test]
+fn chat_565_an_edit_that_is_sent_does_not_take_a_parked_marked_message_along_also_when_its_text_contains_it() {
+    // To fail: let `Entry::went_with` ignore the edit of the sent message (take every placed entry of the box).
+    let (mut h, s, b) = window("chat-565-edit-parked");
+    send(&mut h, &b, "hello");
+    s.push(unanswered("hello"));
+    h.frame(vec![]);
+    h.st.composer.begin_edit(&b, crate::chat::composer::edit::EditOf { event: "$m:x".into(), original: "mine".into() });
+    // the text of the edit contains the words of the parked message
+    send(&mut h, &b, "mine and hello");
+    assert_eq!(h.st.undelivered.restored.len(), 1, "the parked message was not sent: its entry stays");
+    assert_eq!(h.st.composer.text(b.clone()), "hello", "the parked text is back in the box");
+    assert!(h.rect("doubt-mark").is_some(), "with its mark");
+}

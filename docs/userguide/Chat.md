@@ -230,7 +230,7 @@ that you know who can read it.
   whether it was sent: it says that the message **may have been sent**, and you should look in the room first. The text
   comes back into the box only when the box is empty, and then a note beside it says the same until you send or clear
   the text. If the box holds other text, nothing in it is touched: the message is shown above the box with **Put in the
-  box**, **Copy** and **Delete…**, and it never goes into the box by itself. It is also kept in the file at once.
+  box**, **Copy** and **Delete…**, and it never goes into the box by itself. **Put in the box** is greyed out while you edit or answer a message (an edited or answered message goes only into an empty box). The note beside the text goes when you send or clear it. It is also kept in the file at once.
   Files that went with it are not kept: add them again. Only messages you sent are kept, never what you merely typed.
   **The file is not encrypted.** A message that could not be delivered lies readable on this computer until it is
   delivered or you delete it, also one for an encrypted room, and whoever can read your files or your backups can read it.

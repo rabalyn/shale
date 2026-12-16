@@ -27,10 +27,8 @@ impl Composer {
     pub fn holds_text(&self, b: &BoxRef) -> bool {
         self.drafts.get(b).is_some_and(|d| !d.text.trim().is_empty() || d.editing.as_ref().is_some_and(|e| !e.parked.trim().is_empty()))
     }
-}
 
-/// Whether the box **shows** text (the text that an edit has parked is not shown).
-impl Composer {
+    /// Whether the box **shows** text (the text that an edit has parked is not shown).
     pub fn shows_text(&self, b: &BoxRef) -> bool {
         self.drafts.get(b).is_some_and(|d| !d.text.trim().is_empty())
     }

@@ -37,7 +37,7 @@ impl ChatState {
             .iter()
             .filter(|r| {
                 // (only a message that is placed in its box went out with the box; one that is offered, or waits for its account, was never in it: it stays, #1541)
-                let again = r.placed_at.is_some() && newer.iter().any(|e| e.boxref() == r.entry.boxref() && e.text.contains(&r.entry.text));
+                let again = r.placed_at.is_some() && newer.iter().any(|e| r.entry.went_with(e) && e.text.contains(&r.entry.text));
                 !again && (!at_end || r.placed_at.is_none() || !self.composer.text(r.entry.boxref()).trim().is_empty())
             })
             .map(|r| r.entry.clone())
@@ -203,14 +203,19 @@ impl ChatState {
 }
 
 impl ChatState {
+    /// The held messages as entries (the rule `Entry::went_with` is on entries).
+    fn held_entries(&self) -> Vec<Entry> {
+        self.hold.iter().map(|h| Entry::from_held(h, true)).collect()
+    }
+
     /// The mark of a message that may have been sent (#1541): it ends when the person has sent or cleared the text. An entry that came back and may have been sent goes when its box
     /// holds no text (an edit's parked text counts as held) and nothing of the box is in the hold (the undo window does not end it), from the file too. An entry that is only
     /// offered is not touched. Text typed afterwards has no mark.
     pub(super) fn end_marks(&mut self) {
-        let held: Vec<BoxRef> = self.hold.iter().map(|h| h.boxref()).collect();
+        let held = self.held_entries();
         let composer = &self.composer;
         let before = self.undelivered.restored.len();
-        self.undelivered.restored.retain(|r| !(r.placed_at.is_some() && r.entry.may_have_been_sent && !composer.holds_text(&r.entry.boxref()) && !held.contains(&r.entry.boxref())));
+        self.undelivered.restored.retain(|r| !(r.placed_at.is_some() && r.entry.may_have_been_sent && !composer.holds_text(&r.entry.boxref()) && !held.iter().any(|h| r.entry.went_with(h))));
         self.undelivered.dirty |= self.undelivered.restored.len() < before;
     }
 
@@ -218,9 +223,15 @@ impl ChatState {
     /// edit has parked it: the strip would speak of the text of the edit).
     pub fn doubt_mark(&self, b: &BoxRef) -> bool {
         // (while an edit is under way the box shows the edit's text: only an entry that is that very edit is marked)
+        // (and not an entry that a message of the box that is held takes along: new text typed in the undo window is not the text that may have been sent; Undo brings both back)
         let editing = self.composer.editing(b.clone()).map(|e| e.event.as_str());
+        let held = self.held_entries();
         self.composer.shows_text(b)
-            && self.undelivered.restored.iter().any(|r| r.placed_at.is_some() && r.entry.may_have_been_sent && r.entry.boxref() == *b && (editing.is_none() || editing == r.entry.edit.as_ref().map(|e| e.event.as_str())))
+            && self
+                .undelivered
+                .restored
+                .iter()
+                .any(|r| r.placed_at.is_some() && r.entry.may_have_been_sent && r.entry.boxref() == *b && (editing.is_none() || editing == r.entry.edit.as_ref().map(|e| e.event.as_str())) && !held.iter().any(|h| r.entry.went_with(h)))
     }
 
     /// The messages offered above this box (#1541): the id and the text of each, in the order they came back.

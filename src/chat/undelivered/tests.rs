@@ -543,6 +543,49 @@ fn chat_565_an_offered_message_stays_in_the_file_when_a_longer_text_that_contain
 
 // spec: CHAT-565, EXT-325, #1541
 #[test]
+fn chat_565_an_edit_that_is_sent_leaves_a_parked_marked_message_in_the_file_and_an_edit_in_doubt_sent_again_takes_its_own_entry() {
+    let dir = TestDir::new("chat-565-edit-entries");
+    let (mut st, probe) = start(&dir);
+    let b = crate::chat::composer::BoxRef::from(&chat_of("!a"));
+    hand_over(&mut st, "!a", "x");
+    probe.push(unanswered("!a", "x"));
+    st.poll();
+    assert!(st.doubt_mark(&b));
+    // an edit of another message is sent while `x` is parked; its text contains `x`
+    st.composer.begin_edit(&b, crate::chat::composer::edit::EditOf { event: "$m:x".into(), original: "mine".into() });
+    st.composer.draft(&b).text = "mine x".into();
+    assert!(st.send_message(b.clone()));
+    end(&mut st);
+    // To fail: let `Entry::went_with` take every placed entry of the box for a sent edit (in `handed` and in `again`).
+    let texts: Vec<String> = kept(&dir).unwrap().into_iter().map(|e| e.text).collect();
+    assert_eq!(texts, ["x", "mine x"], "the parked message was never sent again");
+    assert!(st.doubt_mark(&b) && st.composer.text(b.clone()) == "x");
+}
+
+// spec: CHAT-565, EXT-325, #1541
+#[test]
+fn chat_565_an_edit_in_doubt_that_is_sent_again_takes_its_own_entry() {
+    let dir = TestDir::new("chat-565-edit-again");
+    let (mut st, probe) = start(&dir);
+    let b = crate::chat::composer::BoxRef::from(&chat_of("!a"));
+    st.composer.begin_edit(&b, crate::chat::composer::edit::EditOf { event: "$m:x".into(), original: "mine".into() });
+    st.composer.draft(&b).text = "mine edited".into();
+    assert!(st.send_message(b.clone()));
+    st.clock += 100.0;
+    st.tick_hold();
+    probe.push(ChatUpdate::Unanswered(Box::new(ChatUpdate::EditNotSent { timeline: crate::chat::TimelineId::room("!a"), item: "$m:x".into(), message: Outgoing { body: "mine edited".into(), html: None }, why: "x".into() })));
+    st.poll();
+    assert!(st.composer.editing(b.clone()).is_some() && st.doubt_mark(&b), "back in edit mode, marked");
+    assert_eq!(st.undelivered.restored.len(), 1);
+    assert!(st.send_message(b.clone()));
+    st.clock += 100.0;
+    st.tick_hold();
+    // To fail: let `Entry::went_with` never take an entry that is an edit (`sent.edit` of the same event).
+    assert!(st.undelivered.restored.is_empty(), "sent again: its own entry is replaced by the new hand over");
+}
+
+// spec: CHAT-565, EXT-325, #1541
+#[test]
 fn chat_565_an_unanswered_message_at_the_end_stays_in_the_file_as_may_have_been_sent_and_is_back_marked_at_the_next_start() {
     let dir = TestDir::new("chat-565-unanswered-end");
     let (mut st, probe) = start(&dir);

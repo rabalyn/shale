@@ -153,6 +153,13 @@ impl Entry {
         self
     }
 
+    /// Does a message that is sent now (`sent`) take this placed entry along, so that its text is not in the box any more (#1541)? The same box, and a sent edit takes only
+    /// an entry that is an edit of the same event: the text of another message that an edit has parked comes back to the box when the edit is sent, and is not sent with it.
+    /// A message that is no edit takes every placed entry of the box.
+    pub fn went_with(&self, sent: &Entry) -> bool {
+        self.boxref() == sent.boxref() && sent.edit.as_ref().is_none_or(|s| self.edit.as_ref().is_some_and(|e| e.event == s.event))
+    }
+
     /// The box it came from.
     pub fn boxref(&self) -> BoxRef {
         BoxRef { chat: ChatRef { account: self.account.clone(), room: self.room.clone() }, thread: self.thread.clone() }
@@ -289,11 +296,11 @@ impl Undelivered {
     /// A held message was handed over to the client: it may be sent from now on, until the client confirms it. A message that came back at the start and
     /// is in this box has gone out with it (the text of the box is what was sent): it leaves the file now, not only at the end.
     pub fn handed(&mut self, held: &Held, who: Who) {
-        let b = held.boxref();
+        let sent = Entry::from_held(held, true).named(who);
         let before = self.restored.len();
-        self.restored.retain(|r| !(r.placed_at.is_some() && r.entry.boxref() == b));
+        self.restored.retain(|r| !(r.placed_at.is_some() && r.entry.went_with(&sent)));
         self.dirty |= self.restored.len() < before;
-        self.sent.push(Entry::from_held(held, true).named(who));
+        self.sent.push(sent);
     }
 
     /// A held message could not be handed over. After the file was written for the end it is kept as not sent; before, it is back in its box.
