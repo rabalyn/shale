@@ -12,6 +12,7 @@
 //! * [`hash`]: the legacy fingerprint of the owned text, written for older Shales and read as the proof that a note is unedited (OWN-015, OWN-017).
 //! * [`owned`]: the person's own text: the parts of a note, what its check line says, what an update does with each part (OWN-001 to OWN-019).
 //! * [`merge`]: render a new note or merge an update (EXT-097).
+//! * [`rewrite`]: the check line and the legacy fingerprint of a note after a rewrite by the host, for the registry of `note_rules` (OWN-013).
 //! * [`find`]: the note of an item by its identity keys, and the name of a new one (EXT-099).
 //! * [`files`]: the lazy files of a proposal (EXT-101).
 //! * [`check`]: a proposal against the manifest's layout (EXT-095, EXT-096).
@@ -33,6 +34,7 @@ pub mod link;
 pub mod merge;
 pub mod owned;
 pub mod parse;
+pub mod rewrite;
 pub mod safe;
 pub mod scalar;
 pub mod section;
@@ -46,6 +48,8 @@ mod golden;
 mod merge_tests;
 #[cfg(test)]
 mod owned_tests;
+#[cfg(test)]
+mod rewrite_tests;
 #[cfg(test)]
 pub mod zammad_fixture;
 
