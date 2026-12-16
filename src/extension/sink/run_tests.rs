@@ -290,8 +290,10 @@ fn ext_200_the_push_and_its_dry_run_carry_the_files_held_back_and_never_open_the
     use shale_source_protocol::SinkHeld;
     let r = rig("sink-run-held");
     let held = vec![SinkHeld { note: "A.md".into(), files: vec!["z_media/plan.pdf".into()] }];
+    // (a helper that lists `sink-held-back`: an older one is refused, EXT-200)
+    let knows = || Script { features: vec![feature::SINKS, feature::SINK_HELD_BACK], ..Script::default() };
     for dry_run in [false, true] {
-        let (launcher, seen) = sink(Script::default());
+        let (launcher, seen) = sink(knows());
         let mut job = r.job(&[("A.md", "# A")]);
         job.plan.held = held.clone();
         job.dry_run = dry_run;

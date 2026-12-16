@@ -17,8 +17,8 @@ use crate::sinks::writeback::{self, Scope};
 use serde_json::{json, Map, Value};
 use shale_source_protocol::framing::{RpcError, INVALID_PARAMS};
 use shale_source_protocol::{
-    feature, methods, push_task_key, LineLevel, SinkChecked, SinkDecl, SinkEntriesParams, SinkLine, SinkMode, SinkOpen, SinkOutcome, SinkPush, SinkResult, TaskCancel, TaskProgress, MAX_COPIED_BYTES, SINK_CHECK, SINK_ENTRIES, SINK_OPEN,
-    SINK_PUSH,
+    feature, methods, push_task_key, LineLevel, SinkChecked, SinkDecl, SinkEntriesParams, SinkHeld, SinkLine, SinkMode, SinkOpen, SinkOutcome, SinkPush, SinkResult, TaskCancel, TaskProgress, MAX_COPIED_BYTES, SINK_CHECK, SINK_ENTRIES,
+    SINK_OPEN, SINK_PUSH,
 };
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -100,7 +100,7 @@ pub(super) fn vault_name(vault: &Path) -> String {
 pub(super) fn host_for(addon: &str, services: Arc<dyn ServiceHandler>, net: Arc<NetService>) -> Config {
     let mut config = Config::new(addon, Arc::new(|| {}));
     // a big answer (a page of 1 MB) is kept by the host and read with `http/read` (EXT-110, EXT-134)
-    config.features = vec![feature::SINKS.to_string(), feature::HTTP_READ.to_string()];
+    config.features = vec![feature::SINKS.to_string(), feature::SINK_HELD_BACK.to_string(), feature::HTTP_READ.to_string()];
     config.services = Some(services);
     config.net = Some(net);
     config
@@ -196,6 +196,42 @@ fn answer_of(host: &Host, pending: &Pending, key: &str, cancel: &Cancel, grace: 
     }
 }
 
+/// Asks the helper `sink/push` and waits for its result (EXT-133): what it answers, or a failed result that says why not, and whether the person cancelled.
+fn ask_push(host: &Host, params: &SinkPush, (key, cancel, grace): (&str, &Cancel, Duration), progress: &dyn Fn(&TaskProgress)) -> (SinkResult, bool) {
+    let pending = host.request(SINK_PUSH, json!(params));
+    match answer_of(host, &pending, key, cancel, grace, progress) {
+        (Some(Ok(value)), cancelled) => match serde_json::from_value::<SinkResult>(value) {
+            Ok(r) => (r, cancelled),
+            Err(e) => (failed(format!("the add-on's result is not one: {e}"), SinkOutcome::Failed), cancelled),
+        },
+        (Some(Err(e)), cancelled) => (failed(format!("the add-on stopped the push: {}", e.message), SinkOutcome::Failed), cancelled),
+        (None, _) => (failed("Cancelled: the add-on did not answer in time and was ended", SinkOutcome::Partly), true),
+    }
+}
+
+/// The distinct files of the held-back list that a push writes the notes of (EXT-200): all of them for a full push, those of the chosen notes for a push of only some
+/// (EXT-151: the helper cleans up the attachments of the chosen pages only, XWIKI-063).
+fn held_files(held: &[SinkHeld], only: Option<&[String]>) -> usize {
+    let chosen: Option<HashSet<&str>> = only.map(|keys| keys.iter().map(String::as_str).collect());
+    held.iter().filter(|h| chosen.as_ref().is_none_or(|c| c.contains(h.note.as_str()))).flat_map(|h| h.files.iter().map(String::as_str)).collect::<HashSet<&str>>().len()
+}
+
+/// EXT-200: the failed result of a push that is not started, because a file is held back (ADDON-044) and the helper does not list `sink-held-back`: it would ignore
+/// `held_back` and delete from its target the copy it sent earlier. None when nothing is held for the notes pushed, when the helper knows the list, and in the mode
+/// `files` (a copy into a folder, no server: nothing is deleted).
+fn old_helper_refusal(host: &Host, held: &[SinkHeld], only: Option<&[String]>, mode: &SinkMode) -> Option<SinkResult> {
+    if *mode == SinkMode::Files || host.negotiated().is_some_and(|n| n.has(feature::SINK_HELD_BACK)) {
+        return None;
+    }
+    let n = held_files(held, only);
+    (n > 0).then(|| {
+        failed(
+            format!("Nothing was sent: this add-on is too old. {n} file(s) must stay on the target although they are not sent any more, and this version of the add-on would delete them. Update the add-on, then push again."),
+            SinkOutcome::Failed,
+        )
+    })
+}
+
 /// One push (EXT-133): the helper is started by `launcher`, runs `sink/push`, and whatever happens the output is taken, the copies and the
 /// folders are removed and the helper is ended. `progress` hears each `progress` notification of the helper (the busy list, EXT-137).
 pub fn push(launcher: Box<dyn Launcher>, mut job: Push, cancel: &Cancel, progress: &dyn Fn(&TaskProgress)) -> Result<Report, String> {
@@ -258,17 +294,11 @@ pub fn push(launcher: Box<dyn Launcher>, mut job: Push, cancel: &Cancel, progres
         let host = Host::new(host_for(&job.addon, routes(&job.run, &spool), net), launcher).map_err(|e| format!("the add-on could not be started ({e})"))?;
         match started(&host, cancel) {
             Err(why) => (failed(why.clone(), if why == "cancelled" { SinkOutcome::Partly } else { SinkOutcome::Failed }), why == "cancelled"),
-            Ok(()) => {
-                let pending = host.request(SINK_PUSH, json!(params));
-                match answer_of(&host, &pending, &key, cancel, job.cancel_grace, progress) {
-                    (Some(Ok(value)), cancelled) => match serde_json::from_value::<SinkResult>(value) {
-                        Ok(r) => (r, cancelled),
-                        Err(e) => (failed(format!("the add-on's result is not one: {e}"), SinkOutcome::Failed), cancelled),
-                    },
-                    (Some(Err(e)), cancelled) => (failed(format!("the add-on stopped the push: {}", e.message), SinkOutcome::Failed), cancelled),
-                    (None, _) => (failed("Cancelled: the add-on did not answer in time and was ended", SinkOutcome::Partly), true),
-                }
-            }
+            // EXT-200: a helper that does not know `held_back` is not asked while a file is held back (it would delete it from the target)
+            Ok(()) => match old_helper_refusal(&host, &params.held_back, job.only.as_deref(), &job.mode) {
+                Some(refused) => (refused, false),
+                None => ask_push(&host, &params, (key.as_str(), cancel, job.cancel_grace), progress),
+            },
         }
         // (the helper is ended here, with the host)
     };
