@@ -61,6 +61,33 @@ def store_bytes(*folders):
     return total
 
 
+def store_rows(folder):
+    """Rows of the SDK's databases of the Matrix add-on (`<data>/shale/addons/matrix/<account>/*.sqlite3`, plain SQLite: Shale passes no passphrase, crates/shale-addon-matrix/src/hub.rs),
+    the media cache and the tables of locks left out, read-only. A count of rows does not wobble as the bytes of a database do (pages, the write-ahead log). 0 when there is none."""
+    total = 0
+    for dp, _, fn in os.walk(folder):
+        for f in fn:
+            if not f.endswith(".sqlite3") or f.startswith("matrix-sdk-media"):
+                continue
+            try:
+                conn = sqlite3.connect(f"file:{os.path.join(dp, f)}?mode=ro", uri=True, timeout=2)
+                try:
+                    for (name,) in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name <> 'lease_locks'").fetchall():
+                        total += conn.execute(f'SELECT count(*) FROM "{name}"').fetchone()[0]
+                finally:
+                    conn.close()
+            except sqlite3.Error:
+                continue
+    return total
+
+
+def growth(kind, data_dir, vault):
+    """What grows while a sync without a count goes on: the rows of the Matrix store, else the bytes of the store and the vault."""
+    if kind == "matrix":
+        return store_rows(os.path.join(data_dir, "shale", "addons", "matrix"))
+    return store_bytes(data_dir, vault)
+
+
 def read_count(expect, data_dir, vault):
     """The count of the kind's sign now, or None (no count: the fall-back)."""
     sign = expect["sign"]

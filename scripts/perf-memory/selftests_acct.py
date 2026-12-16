@@ -316,7 +316,7 @@ def zammad_forgejo_and_mastodon_accounts_use_the_tokens_of_their_copies_and_neve
         pz = accounts.plan("zammad", z, {}, RUN, tmp)
         acct = parse(pz)["addons"]["zammad"]["accounts"][0]
         assert acct["ask_above"] == 0 and acct["url"] == "http://localhost:18095" and acct["queries"][0]["text"] == "state.name:*" and acct["max_age_days"] == 0
-        assert pz["secrets"] == ["shale-addon/zammad|mem-zammad|token|agt-secret"] and "agt-secret" not in pz["config"] and "adm-secret" not in json.dumps(pz) and pz["expect"] == {"sign": "notes", "count": 496, "folder": "Zammad-Tickets"}
+        assert pz["secrets"] == ["shale-addon/zammad|mem-zammad|token|agt-secret"] and "agt-secret" not in pz["config"] and "adm-secret" not in json.dumps(pz) and pz["expect"] == {"sign": "notes", "count": 496, "folder": "Zammad-Tickets", "helper": "helper:zammad"}
         pf = accounts.plan("forgejo", seeded("forgejo", tmp, issues_per_repo={"mem-repo-00": 25, "mem-repo-01": 25}, counts={"issues": 50}), {}, RUN, tmp, token_of=lambda name: "fj-secret")
         acct = parse(pf)["addons"]["forge"]["accounts"][0]
         assert acct["kind"] == "forgejo" and acct["url"] == "https://forgejo:3443" and [r["name"] for r in acct["repos"]] == ["shale/mem-repo-00", "shale/mem-repo-01"]
@@ -835,3 +835,61 @@ def a_failed_run_carries_no_token_and_a_restart_keeps_the_keyring_mount_of_masto
         env.fences, env.reg, env.sampler, env.vault = [], None, None, None
         acctrun.cleanup(env)
         assert "tok-12345" not in env.rec["reason"] and env.rec["disturbances"] == ["<secret> seen"]
+
+
+@test
+def the_workloads_are_built_from_the_state_file_the_keys_and_the_wheel_and_nothing_runs_for_a_count_of_zero():
+    """feed tab in the state file (version 2, tab {feed}); the Matrix sign-in lines carry the copy's port; the wheel steps of the feed; a sign with an expected count of 0 fails before Shale starts;
+    a helper that was never seen fails the run; Matrix rows are counted read-only"""
+    with Tmp() as tmp:
+        vault = os.path.join(tmp, "v")
+        drivers.write_state(vault, ["a.md"], active=1, feeds=[{"account": "mastodon:anna@social.shale.test", "feed": "home"}])
+        st = json.load(open(os.path.join(vault, ".shale", "state.json")))
+        assert st["version"] == 2 and st["tabs"][1] == {"feed": {"account": "mastodon:anna@social.shale.test", "feed": "home"}} and st["panes"][0]["active"] == 1
+        acctrun, env = acct_env(tmp)
+        env.copy = {**seeded("matrix", tmp), "port": 19458}
+        lines = acctrun.signin_lines(env)
+        assert lines[0] == "0 K 2c 2" and sum(1 for l in lines if l.endswith("K ff09 0")) == env.acct["signin_tabs"] and lines[-1].endswith("K ff0d 0")
+        typed = "".join(chr(int(l.split()[2], 16)) for l in lines if " K " in l and len(l.split()[2]) <= 2 and l.split()[3] == "0" and int(l.split()[2], 16) >= 32)
+        assert "https://matrix.shale.test:19458" in typed and "matrix accounts" in typed
+        sent = []
+        env.win = type("W", (), {"xr": lambda self, lines, *a, **k: sent.append(lines)})()
+        acctrun.scroll_feed(env)()
+        assert sent == [[f"0 M {env.acct['feed_pointer']}", f"200 W d {env.acct['feed_wheel_clicks']}"]]
+        env.p, env.copy = {**env.p, "kind": "zammad"}, seeded("zammad", tmp, tickets_made_here=0)
+        write(os.path.join(env.copy["dir"], ".work"), "tokens.env", "AGENT_TOKEN=t-1234\n")
+        env.spec["vault_src"] = os.path.join(tmp, "v")
+        env.profile, env.vault = os.path.join(tmp, "run", "profile"), os.path.join(tmp, "run", "vault")
+        os.makedirs(os.path.join(tmp, "v", "x"), exist_ok=True)
+        write(os.path.join(tmp, "v"), "Note.md", "\n".join(["l"] * 20))
+        env.plan = None
+        import accounts as ac
+
+        orig = ac.ZAMMAD_READABLE_BASELINE
+        ac.ZAMMAD_READABLE_BASELINE = 0
+        try:
+            env.spec["binary"] = os.path.join(tmp, "b")
+            write(tmp, "b", "x")
+            try:
+                acctrun.prepare(env)
+                raise AssertionError("count 0")
+            except (RuntimeError, OSError) as e:
+                assert "would measure nothing" in str(e) or isinstance(e, OSError), str(e)
+        finally:
+            ac.ZAMMAD_READABLE_BASELINE = orig
+        env.expect = {"helper": "helper:forge"}
+        env.sampler = type("S", (), {"has_kind": lambda self, k: False})()
+        try:
+            acctrun.require_helper(env)
+            raise AssertionError("no helper")
+        except RuntimeError as e:
+            assert "measured nothing" in str(e)
+        db = os.path.join(tmp, "data", "shale", "addons", "matrix", "a1")
+        os.makedirs(db)
+        conn = sqlite3.connect(os.path.join(db, "matrix-sdk-event-cache.sqlite3"))
+        conn.execute("CREATE TABLE events (id INTEGER)")
+        conn.executemany("INSERT INTO events VALUES (?)", [(i,) for i in range(7)])
+        conn.commit()
+        conn.close()
+        sqlite3.connect(os.path.join(db, "matrix-sdk-media.sqlite3")).execute("CREATE TABLE m (x)").connection.close()
+        assert syncwatch.growth("matrix", os.path.join(tmp, "data"), "") == 7

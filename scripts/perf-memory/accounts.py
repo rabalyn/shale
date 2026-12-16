@@ -102,7 +102,7 @@ def plan(kind, copy, p, run, secrets_dir, token_of=None):
             cfg.append(table("calendars", {"id": "mem-" + c, "name": "Memory " + c, "color": "#3366cc", "enabled": True, "sync_minutes": 15, "type": "addon", "addon": "caldav", "account": "mem-cal", "collection": f"{base}/{CALDAV_USER}/{c}/"}))
         secrets.append(f"shale/login|mem-radicale|password|{CALDAV_PASSWORD}")
         mounts.append(("tests/caldav-env/certs/ca.crt", "/etc/ssl/certs/ca-certificates.crt", "ro"))  # the helper gets no SSL_CERT_FILE
-        out["expect"] = {"sign": "quiet", "count": int(seed.get("in_window", 0))}
+        out["expect"] = {"sign": "quiet", "count": int(seed.get("in_window", 0)), "helper": "helper:caldav"}
     elif kind == "zammad":
         stacks = ["zammad"]
         token = read_env_file(os.path.join(copy["dir"], ".work", "tokens.env"), "AGENT_TOKEN")
@@ -111,7 +111,7 @@ def plan(kind, copy, p, run, secrets_dir, token_of=None):
         cfg.append("[[addons.zammad.accounts]]\n" + "".join(f"{k} = {lit(v)}\n" for k, v in {"id": "mem-zammad", "name": "Memory Zammad", "url": "http://localhost:18095", "folder": "Zammad-Tickets", "sync_on_start": True, "sync_hours": 1,
                                                                                          "queries": [{"name": "all", "text": "state.name:*", "paused": False}], "max_file_mb": 25, "ask_above": 0, "max_age_days": 0}.items()) + "\n")
         secrets.append(f"shale-addon/zammad|mem-zammad|token|{token}")
-        out["expect"] = {"sign": "notes", "count": ZAMMAD_READABLE_BASELINE + int(seed.get("tickets_made_here", 0)), "folder": "Zammad-Tickets"}
+        out["expect"] = {"sign": "notes", "count": ZAMMAD_READABLE_BASELINE + int(seed.get("tickets_made_here", 0)), "folder": "Zammad-Tickets", "helper": "helper:zammad"}
     elif kind == "forgejo":
         stacks, env = ["forgejo"], ["SSL_CERT_FILE=/certs/forgejo/ca.crt"]
         repos = sorted((seed.get("issues_per_repo") or {}))
@@ -120,7 +120,7 @@ def plan(kind, copy, p, run, secrets_dir, token_of=None):
                                                                                       "repos": [{"name": f"{FORGEJO_USER}/{r}"} for r in repos]}.items()) + "\n")
         secrets.append(f"shale-addon/forge|mem-forge|token|{token}")
         mounts.append(("tests/forgejo-env/certs/ca.crt", "/etc/ssl/certs/ca-certificates.crt", "ro"))
-        out["expect"] = {"sign": "quiet", "count": int(seed.get("counts", {}).get("issues", 0))}
+        out["expect"] = {"sign": "quiet", "count": int(seed.get("counts", {}).get("issues", 0)), "helper": "helper:forge"}
     elif kind == "mastodon":
         stacks, env = ["feeds"], ["SSL_CERT_FILE=/certs/feeds/ca.crt", "FAKE_SECRET_DIR=/fake-secrets"]
         entry = social_entry(copy["dir"])
@@ -131,7 +131,7 @@ def plan(kind, copy, p, run, secrets_dir, token_of=None):
         out["workload"] = "scroll"
     elif kind == "matrix":
         stacks, env = ["matrix"], ["SSL_CERT_FILE=/certs/matrix/ca.crt"]
-        out["expect"] = {"sign": "quiet", "count": int(seed.get("counts", {}).get("messages", 0))}
+        out["expect"] = {"sign": "quiet", "count": int(seed.get("counts", {}).get("messages", 0)), "helper": "helper:matrix"}
         out["workload"] = "signin"
     elif kind == "dokuwiki":
         mounts.append((copy["dir"], "/import", "ro"))

@@ -221,7 +221,7 @@ def sync_loop(env, watch, step=None):
         rows = env.sampler.rows_since()
         cpu_s = (rows[-1]["cpu"] / memsample.CLK) if rows else 0.0
         count = syncwatch.read_count(env.expect, data_dir(env), env.vault)
-        nbytes = 0 if counted else syncwatch.store_bytes(data_dir(env), env.vault)
+        nbytes = 0 if counted else syncwatch.growth(env.p["kind"], data_dir(env), env.vault)
         watch.feed(env.sampler.run_time(), cpu_s, nbytes, count)
         state = watch.state()
         if state == "done":
@@ -261,10 +261,19 @@ def first_sync(env):
         rec["durations"]["sync_reached_pct"] = round(100 * watch.reached(), 1)
         rec["durations"]["sync_count"] = watch.count
     runone.shot(env, "after-sync")
+    require_helper(env)
     rows = env.sampler.rows_since(t0)
     after = settle(env, since=t1)
     rec["phases"] = {"first-sync": {"peak": memsample.peak_of(rows)}, "after-sync": runone.phase_record(after, env.sampler.rows_since(t1))}
     env.first = after
+
+
+def require_helper(env):
+    """An add-on's account is served by its helper: when none was seen below Shale, nothing was fetched and the run is `failed` (the forge helper only works when a view asks
+    it, and keeps its cache in memory only, crates/shale-addon-forge/src/cache.rs, so there is no store to count: the helper's own process is the proof)."""
+    kind = env.expect.get("helper")
+    if kind and not env.sampler.has_kind(kind):
+        raise RuntimeError(f"no {kind} process was seen below Shale: the add-on's account fetched nothing, so this run measured nothing")
 
 
 def restart(env):
@@ -279,6 +288,7 @@ def restart(env):
         env.rec["durations"]["sync_count"] = count
     elif syncwatch.store_bytes(data_dir(env), env.vault) <= env.acct["min_store_bytes"]:
         raise RuntimeError("after the restart the store on disk is empty: the account is not there")
+    require_helper(env)
     if env.keep.get("cut_off"):
         env.rec["disturbances"].append("restart from a first sync that was cut off at the stop time")
     runone.shot(env, "after-start")
