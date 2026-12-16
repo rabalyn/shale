@@ -115,7 +115,7 @@ impl ShaleApp {
         let Some(r) = copy_in::relink(&doc.text, done) else { return };
         doc.text = (r.text).into();
         doc.dirty = true;
-        doc.last_edit = std::time::Instant::now();
+        doc.last_edit = crate::scheduler::now();
         let text = doc.text.clone();
         if let Some(v) = self.vault.as_mut() {
             v.set_note_text(rel, &text);
