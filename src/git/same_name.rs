@@ -12,7 +12,7 @@
 //!   text first ([`release`], [`write_missing`]).
 
 use super::incoming::{self, Kept};
-use super::{lfs, names, rev, Git};
+use super::{conflict_name, lfs, names, rev, Git};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ffi::{OsStr, OsString};
 use std::path::{Component, Path, PathBuf};
@@ -371,8 +371,8 @@ fn head_text(git: &Git, vault: &Path, name: &Path) -> Result<Option<Vec<u8>>, St
 
 /// SYNC-143, before the merge that takes a renamed pair in: the one file that stands for the names of `files` is read; unless its bytes are exactly the text `HEAD` has under a
 /// name of its group (in doubt a copy is better), they are kept as a conflict copy next to it (new copies are added to `copies`, which the report names). Only when every copy is
-/// made, and the files are still as they were read, are the files removed (git takes a missing file as no obstacle, and writes what the merge changes). A copy that cannot be
-/// written stops everything before any file is removed.
+/// made, are the files removed (git takes a missing file as no obstacle, and writes what the merge changes), each by [`remove_after_move`], which loses no save of another program.
+/// A copy that cannot be written stops everything before any file is removed.
 pub(crate) fn release(git: &Git, vault: &Path, stamp: &str, pairs: &[Pair], files: &[PathBuf], copies: &mut Vec<(PathBuf, PathBuf)>) -> Result<(), String> {
     let groups = groups_of(pairs);
     let mut roots: Vec<PathBuf> = vec![];
@@ -392,19 +392,63 @@ pub(crate) fn release(git: &Git, vault: &Path, stamp: &str, pairs: &[Pair], file
         read.push((file.clone(), mine));
     }
     for (file, bytes) in read {
-        if matches!(std::fs::symlink_metadata(vault.join(&file)), Err(e) if e.kind() == std::io::ErrorKind::NotFound) {
-            continue; // (the same file as an earlier name, removed with it)
-        }
-        if incoming::read_plain(vault, &file)? != bytes {
-            return Err(format!("“{}” changed while the merge was being made ready; nothing was removed, the next sync tries again", names::show(&file)));
-        }
-        std::fs::remove_file(vault.join(&file)).map_err(|e| format!("could not remove “{}” before the merge: {e}", names::show(&file)))?;
+        remove_after_move(vault, stamp, &file, &bytes, &mut roots, copies)?;
     }
     Ok(())
 }
 
+/// Remove the file `file` that was read as `bytes` without losing a save that another program makes at any moment: the file is first **moved** (`rename_noreplace`) to a free
+/// conflict name next to it and the moved file is read; with exactly `bytes` it is deleted, with other bytes (or when it cannot be read or deleted) it is moved back under its own name,
+/// and when that name is taken by now, or the move back fails, the moved file **stays as the conflict copy** (in `copies`, so the report names it) and the error says so. A conflict name
+/// is visible, cleaned by nothing and committed by the next sync, which a hidden `.shale-tmp-` name or a place in the git folder (maybe another file system) is not: a cut-off between
+/// the move and the delete loses nothing and needs no note, at worst one copy too many. A name that is missing is the same file as an earlier name (a one-file disk): nothing to do. If the move
+/// itself fails, the file is untouched and that is the error.
+fn remove_after_move(vault: &Path, stamp: &str, file: &Path, bytes: &[u8], roots: &mut Vec<PathBuf>, copies: &mut Vec<(PathBuf, PathBuf)>) -> Result<(), String> {
+    let from = vault.join(file);
+    if matches!(std::fs::symlink_metadata(&from), Err(e) if e.kind() == std::io::ErrorKind::NotFound) {
+        return Ok(());
+    }
+    #[cfg(test)]
+    tests_moment::reach(tests_moment::Moment::BeforeMove)?;
+    let Some(aside) = move_aside(vault, stamp, file, roots)? else { return Ok(()) };
+    #[cfg(test)]
+    tests_moment::reach(tests_moment::Moment::AfterMove)?;
+    if incoming::read_plain(vault, &aside).is_ok_and(|now| now == bytes) && std::fs::remove_file(vault.join(&aside)).is_ok() {
+        return Ok(());
+    }
+    #[cfg(test)]
+    tests_moment::reach(tests_moment::Moment::BeforePutBack)?;
+    let shown = names::show(file);
+    match crate::fsutil::rename_noreplace(&vault.join(&aside), &from) {
+        Ok(()) => Err(format!("“{shown}” changed while the merge was being made ready, or could not be removed; nothing was removed, the next sync tries again")),
+        Err(_) => {
+            copies.push((file.to_path_buf(), aside.clone()));
+            Err(format!("“{shown}” changed while the merge was being made ready and something else is under its name now; nothing was lost: the file is kept as “{}”", names::show(&aside)))
+        }
+    }
+}
+
+/// Move `file` to the first free conflict name next to it; None when it is gone meanwhile. A name that is taken by now (`AlreadyExists`) is skipped. A failed move is an error and the file is untouched.
+fn move_aside(vault: &Path, stamp: &str, file: &Path, roots: &mut Vec<PathBuf>) -> Result<Option<PathBuf>, String> {
+    loop {
+        let to = conflict_name(file, stamp, |p| std::fs::symlink_metadata(vault.join(p)).is_ok() || roots.iter().any(|r| r == p));
+        let abs = crate::vault::write_path(vault, &vault.join(&to)).map_err(|e| e.to_string())?;
+        match crate::fsutil::rename_noreplace(&vault.join(file), &abs) {
+            Ok(()) => {
+                roots.push(to.clone());
+                return Ok(Some(to));
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => roots.push(to),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(format!("could not move “{}” aside before the merge: {e}; it is as it was", names::show(file))),
+        }
+    }
+}
+
 /// Every name of `names` that the index holds and that is missing on disk is written again from the index (`git checkout-index`, LFS filters included): the one file that was
 /// removed before a merge, and what the merge left in the index unchanged and so did not write. A name that is found on disk (any file under that name) or is not in the index is left alone.
+/// Never with `-f`: a file that another program made between the look and the call stays as it is (git says "already exists" and the disk is looked at again); a name that is still missing
+/// after a failure is git's error.
 pub(crate) fn write_missing(git: &Git, vault: &Path, names_wanted: &[PathBuf]) -> Result<(), String> {
     if names_wanted.is_empty() {
         return Ok(());
@@ -423,9 +467,58 @@ pub(crate) fn write_missing(git: &Git, vault: &Path, names_wanted: &[PathBuf]) -
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
             Err(e) => return Err(format!("could not look at “{}”: {e}", names::show(name))),
         }
-        git.ok(vault, args!["checkout-index", "-f", "--", names::arg(name)])?;
+        #[cfg(test)]
+        tests_moment::reach(tests_moment::Moment::BeforeCheckout)?;
+        let o = git.run(vault, args!["checkout-index", "--", names::arg(name)])?;
+        if !o.ok && matches!(std::fs::symlink_metadata(vault.join(name)), Err(e) if e.kind() == std::io::ErrorKind::NotFound) {
+            return Err(format!("git checkout-index: {}", o.stderr));
+        }
     }
     Ok(())
+}
+
+/// Moments at which another program may save, for the tests: a closure per moment (it may write a file, or fail to stand for a program that ends there); all are cleared when the guard drops.
+#[cfg(test)]
+pub(crate) mod tests_moment {
+    use std::cell::RefCell;
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    pub(crate) enum Moment {
+        /// `remove_after_move`: before the file is moved aside
+        BeforeMove,
+        /// after the move, before the moved file is read
+        AfterMove,
+        /// before the moved file is put back
+        BeforePutBack,
+        /// `write_missing`: after the look at the disk, before `git checkout-index`
+        BeforeCheckout,
+    }
+
+    type Hook = Box<dyn FnOnce() -> Result<(), String>>;
+
+    thread_local!(static HOOKS: RefCell<Vec<(Moment, Hook)>> = const { RefCell::new(Vec::new()) });
+
+    /// Until this is dropped, the next time `moment` is reached `hook` runs once; an error of it is the error of the step.
+    pub(crate) struct Armed;
+
+    pub(crate) fn arm(moment: Moment, hook: impl FnOnce() -> Result<(), String> + 'static) -> Armed {
+        HOOKS.with(|h| h.borrow_mut().push((moment, Box::new(hook))));
+        Armed
+    }
+
+    impl Drop for Armed {
+        fn drop(&mut self) {
+            HOOKS.with(|h| h.borrow_mut().clear());
+        }
+    }
+
+    pub(super) fn reach(moment: Moment) -> Result<(), String> {
+        let hook = HOOKS.with(|h| {
+            let mut all = h.borrow_mut();
+            all.iter().position(|(m, _)| *m == moment).map(|i| all.remove(i).1)
+        });
+        hook.map_or(Ok(()), |f| f())
+    }
 }
 
 /// The answer of the disk, for the tests of a sync: a closure instead of the temporary folder (a disk of Linux holds both names, so a test makes it say what a Mac would, and

@@ -6,9 +6,10 @@
 
 use super::no_loss_fault_tests::refusing_git;
 use super::purge_sync_tests::{red, secret_note, NOTE, PIC};
-use super::{interrupted, sync};
+use super::{interrupted, sync, sync_report};
 use crate::git::history::{self, Outcome as Snap, Reason, Repo, Request};
 use crate::git::purge::{self, Consent, Outcome};
+use crate::git::same_name::tests_moment::{self, Moment};
 use crate::git::same_name::{self, tests_disk};
 use crate::git::tests::{read, write, Env, STAMP};
 use crate::git::TreeLock;
@@ -436,4 +437,124 @@ fn sync_142_a_repository_that_says_the_disk_ignores_case_still_commits_a_second_
     assert!(env.git(&a, &["show", "--name-status", "-M", "--format=", "HEAD"]).starts_with('R'), "{}", env.git(&a, &["show", "--name-status", "-M", "--format=", "HEAD"]));
     let at = names_at(&env, &remote, "main");
     assert!(at.contains(&"other.md".to_string()) && !at.contains(&"Other.md".to_string()), "{at:?}");
+}
+
+/// The texts of the files next to `Note.md` that are conflict copies of it, sorted.
+fn copy_texts(dir: &Path) -> Vec<String> {
+    let mut texts: Vec<String> = fs::read_dir(dir).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().starts_with("Note (conflict")).map(|e| fs::read_to_string(e.path()).unwrap()).collect();
+    texts.sort();
+    texts
+}
+
+/// A save of another program, as a closure of a moment: `text` goes into `Note.md` of `dir`.
+fn saves(dir: &Path, text: &'static str) -> impl FnOnce() -> Result<(), String> + 'static {
+    let dir = dir.to_path_buf();
+    move || {
+        write(&dir, "Note.md", text);
+        Ok(())
+    }
+}
+
+// spec: SYNC-143, SYNC-126
+#[test]
+fn sync_143_a_save_just_before_the_file_is_moved_stops_the_sync_keeps_the_saved_text_and_the_next_sync_copies_it() {
+    let (env, remote, _a, b) = renamed_away("sn-save-before-move", "edited\n");
+    let _disk = mac_disk();
+    let (head_b, tip) = (head(&env, &b), env.git(&remote, &["rev-parse", "main"]));
+    let armed = tests_moment::arm(Moment::BeforeMove, saves(&b, "saved just now\n"));
+    let e = env.try_sync(&b).unwrap_err();
+    drop(armed);
+    assert!(e.contains("changed while"), "{e}");
+    assert_eq!(read(&b, "Note.md"), "saved just now\n", "the saved text is under its own name");
+    assert!(!b.join(".git").join("MERGE_HEAD").exists() && !b.join(".git").join("shale-merge.json").exists(), "nothing merged, no note");
+    assert_eq!((head(&env, &b), env.git(&remote, &["rev-parse", "main"])), (head_b, tip), "nothing committed on top, nothing pushed");
+    let r = env.sync(&b);
+    assert!(r.pushed, "{r:?}");
+    assert_eq!(read(&b, "Note.md"), "one\n");
+    // the break: in `same_name::remove_after_move` delete the moved file without reading it and comparing (`remove_file` at once): the saved text is lost
+    assert_eq!(copy_texts(&b), vec!["edited\n".to_string(), "saved just now\n".to_string()]);
+}
+
+// spec: SYNC-143, SYNC-126
+#[test]
+fn sync_143_a_third_text_under_the_name_after_the_move_keeps_both_texts_and_the_report_names_the_moved_one() {
+    let (env, _remote, _a, b) = renamed_away("sn-third-text", "edited\n");
+    let _disk = mac_disk();
+    let first = tests_moment::arm(Moment::BeforeMove, saves(&b, "saved just now\n"));
+    let second = tests_moment::arm(Moment::BeforePutBack, saves(&b, "third text\n"));
+    let failure = sync_report(&env.git, &b, &env.opts("test"), &TreeLock::default()).unwrap_err();
+    drop((first, second));
+    assert!(failure.error.contains("something else is under its name"), "{}", failure.error);
+    // the break: in `same_name::remove_after_move` put the file back with `std::fs::rename` (replacing) instead of `rename_noreplace`: the third text is lost
+    assert_eq!(read(&b, "Note.md"), "third text\n", "the new file is under its name");
+    let named: Vec<&(PathBuf, PathBuf)> = failure.report.conflicts.iter().filter(|(file, _)| file == Path::new("Note.md")).collect();
+    assert!(named.iter().any(|(_, copy)| fs::read_to_string(b.join(copy)).unwrap() == "saved just now\n"), "the moved text is a copy that the report names: {:?}", failure.report.conflicts);
+    assert!(!b.join(".git").join("MERGE_HEAD").exists() && !b.join(".git").join("shale-merge.json").exists());
+    env.sync(&b);
+    assert_eq!(copy_texts(&b), vec!["edited\n".to_string(), "saved just now\n".to_string(), "third text\n".to_string()]);
+}
+
+// spec: SYNC-143, SYNC-124
+#[test]
+fn sync_143_a_cut_off_between_the_move_and_the_delete_leaves_the_text_in_a_visible_file_that_the_next_sync_commits() {
+    let (env, remote, _a, b) = renamed_away("sn-cut-moved", "edited\n");
+    let _disk = mac_disk();
+    env.git(&b, &["fetch", "-q", "origin"]);
+    let (ours, theirs) = (head(&env, &b), env.git(&b, &["rev-parse", "refs/remotes/origin/main"]));
+    let pairs = same_name::head_pairs(&env.git, &b).unwrap();
+    let released = same_name::present_files(&b, &same_name::members(&pairs)).unwrap();
+    interrupted::begin(&env.git, &b, &ours, &theirs, &[], &released).unwrap();
+    // a save after the bytes were read, and the program ends right after the move
+    let saved = tests_moment::arm(Moment::BeforeMove, saves(&b, "saved just now\n"));
+    let _end = tests_moment::arm(Moment::AfterMove, || Err("the program ends here".to_string()));
+    let e = same_name::release(&env.git, &b, STAMP, &pairs, &released, &mut vec![]).unwrap_err();
+    drop(saved);
+    assert_eq!(e, "the program ends here");
+    assert!(!b.join("Note.md").exists(), "moved, not deleted");
+    assert!(copy_texts(&b).contains(&"saved just now\n".to_string()), "the text is in a visible file next to it");
+    let r = env.sync(&b);
+    assert!(r.pushed, "{r:?}");
+    assert_eq!(read(&b, "Note.md"), "one\n");
+    // the break: in `same_name::move_aside` move to a hidden `.shale-tmp-` name instead of a conflict name: the file is left out of every commit and cleaned, the text is in no committed file
+    let committed: Vec<String> = names_at(&env, &remote, "main").into_iter().filter(|n| n.starts_with("Note (conflict")).collect();
+    assert!(committed.iter().any(|n| env.git(&remote, &["show", &format!("main:{n}")]) == "saved just now"), "{committed:?}");
+    assert_eq!(env.git(&remote, &["log", "--no-renames", "--diff-filter=D", "--name-only", "--format=", "main"]), "note.md", "no commit deletes Note.md");
+}
+
+/// A repository with `Note.md` committed and then removed from the disk.
+fn removed_note(env: &Env) -> PathBuf {
+    let v = env.folder("vault");
+    env.git(&v, &["init", "--quiet"]);
+    write(&v, "Note.md", "from the commit\n");
+    env.git(&v, &["add", "-A"]);
+    env.git(&v, &["-c", "user.name=t", "-c", "user.email=t@x", "commit", "-q", "-m", "c"]);
+    fs::remove_file(v.join("Note.md")).unwrap();
+    v
+}
+
+// spec: SYNC-143
+#[test]
+fn sync_143_a_file_made_between_the_look_and_the_checkout_keeps_its_text_and_the_call_is_ok() {
+    let env = Env::new("sn-checkout-race");
+    let v = removed_note(&env);
+    let _armed = tests_moment::arm(Moment::BeforeCheckout, saves(&v, "typed just now\n"));
+    // the break: put `-f` back into the arguments of `checkout-index` in `same_name::write_missing`: the text of the commit replaces the typed one
+    same_name::write_missing(&env.git, &v, &[PathBuf::from("Note.md")]).unwrap();
+    assert_eq!(read(&v, "Note.md"), "typed just now\n");
+    // a name that is missing is written from the index
+    fs::remove_file(v.join("Note.md")).unwrap();
+    same_name::write_missing(&env.git, &v, &[PathBuf::from("Note.md")]).unwrap();
+    assert_eq!(read(&v, "Note.md"), "from the commit\n");
+}
+
+// spec: SYNC-143
+#[test]
+fn sync_143_a_name_that_is_still_missing_after_git_failed_is_git_s_error() {
+    let env = Env::new("sn-checkout-fails");
+    let v = removed_note(&env);
+    let git = refusing_git(&env, &env.folder("scripts"), " checkout-index ");
+    // the break: in `same_name::write_missing` take the look at the disk out of the failure (treat every failure as "it is there already")
+    let e = same_name::write_missing(&git, &v, &[PathBuf::from("Note.md")]).unwrap_err();
+    assert!(e.contains("refused by the test"), "{e}");
+    assert!(!v.join("Note.md").exists());
 }
