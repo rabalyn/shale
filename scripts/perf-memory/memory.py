@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The memory harness (#1448, DEV-201 to DEV-207): measures how much memory Shale and its helpers use at the points of points.toml.
+"""The memory harness (#1448, DEV-201 to DEV-219): measures how much memory Shale and its helpers use at the points of points.toml.
 
     memory.py list [--stage N]                     the points
     memory.py estimate [--stage N | --points A1,D2]   runs and time of a selection (the table's estimates)
@@ -11,7 +11,7 @@
     memory.py publish [--data FILE] [--out FILE]   copy the complete attempts of the data file into docs/perf/memory.jsonl (after the check for private data)
     memory.py selftest                             the tests of the harness's own parts (no Shale, no display)
 
-Linux only. A run of the points of parts A, B and D is made inside `unshare -rn`, one of the account points of part C (acct-* drivers) inside
+Linux only. The points of part E (accounts connected and idle), F (everything on), G (memory capped) and H (4 cores, the real graphics card, no sampler) are described in docs/perf/README.md. A run of the points of parts A, B and D is made inside `unshare -rn`, one of the account points of part C (acct-* drivers) inside
 `podman unshare` with Shale in the container of tests/ui-env (the place is a property of the driver, `drivers.place_of`): Shale is undumpable, so its PSS can be read only from
 inside the user namespace. The stage itself runs outside both, because the stacks of part C need podman and the network of 127.0.0.1. Everything is in a run folder below /var/tmp (never /tmp, which is memory,
 never in the home folder), with its own HOME and XDG folders, no session bus, no ssh-agent and only an explicit environment. Each run holds

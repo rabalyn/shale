@@ -664,7 +664,7 @@ threads (`llvmpipe-*`) are listed apart from the program's own; latency numbers 
 time and instructions are the numbers to compare, and every run records the load average. A profile run (`--flame`) is a run
 of its own: its latency numbers are not used.
 
-## How much memory does Shale need? (#1448, DEV-201 to DEV-213)
+## How much memory does Shale need? (#1448, DEV-201 to DEV-219)
 
 `scripts/perf-memory/` measures the memory of a real Shale and of everything it starts (add-on helpers, ffmpeg, pandoc, git, a TeX), one change at a
 time from the same **base**: 1,000 notes, one ordinary note open, no account, no add-on. The result is one data file, `memory.jsonl` in the state folder (one JSON
@@ -681,7 +681,7 @@ with the reason. Nothing is downloaded.
 **The points** (`memory.py list`): A1 to A6 vault size (100 to 50,000 notes, with and without pictures and PDFs; A5 and A6 open a note that shows many
 pictures in a second phase), B1 to B5 one feature on (git sync with a local bare repository, Typst, LaTeX, XWiki, DokuWiki), D1 to D13 heavy work (a book of about
 500 or 100 pages exported with the built-in writer, Typst, LaTeX or to Word; video; 10 and 50 tabs; the graph of 1,000, 10,000 and 50,000 notes, each twice: with Shale's default limit of
-500 nodes (LINK-029) and with all nodes, the switch `show_all` of the graph tab). Part C (the size of the accounts, C1 to C8) and D14 (the archive of a Matrix room) are described below; E2, F, G and H are added later. Stage 1 is what the limits of #1317 need (A2, D2, D3, D5, D6, C2, C4 to C8, D14), stage 2 the rest.
+500 nodes (LINK-029) and with all nodes, the switch `show_all` of the graph tab). Part C (the size of the accounts, C1 to C8), D14 (the archive of a Matrix room) and the last points (E2, F, G, H) are described below. Stage 1 is what the limits of #1317 need (A2, D2, D3, D5, D6, C2, C4 to C8, D14, and E2 and H1 to H3, which measure the helpers' processor time and the cores), stage 2 the rest (A1, A3 to A6, B, D1, D4, D7 to D13, C1, C3, F, G, H4, H5).
 
 ### Running it
 
@@ -821,3 +821,30 @@ stage must hold no binary in a `target*` folder:** a clean-up job clears those e
 
 **A restart** has no `--config` and no `--secrets`: the kept profile holds the settings file and the pretend keyring (`data/fake-secrets`) and the marker `.shale-ui-env-profile` that `--profile` accepts, and the feeds
 stack's own `fake-secrets` folder is mounted again. A failed run carries no token in its reason (the values of the run's secrets file are removed).
+
+### The last points: E2, F, G, H (DEV-216 to DEV-219)
+
+**E2, F1 to F3: several accounts in one profile.** `jointrun.py` (driver `acct-joint`). E2 is Matrix, CalDAV, Zammad and Forgejo at the large size, connected for 35 minutes after their joint first sync with nothing new: the processor time of each helper in the busiest
+15 and 30 minutes of that stretch only (`phases.idle.cpu`, `memory-idle.md`) is what EXT-368 (#1317) needs; its memory is in the settled and peak charts. F1 to F3 are 1,000, 10,000 and 50,000 notes with mail, Matrix, Mastodon, CalDAV, Zammad and the forge at the small, medium and large size,
+git sync on, and XWiki, DokuWiki, Typst and LaTeX switched on without a run (their helpers must be in `--addons`: eight helpers in all, else the point is skipped and says which). Run 1 is the joint first sync, runs 2 to 4 restart from its profile (the plan's "1 joint first sync + 3 restarts").
+A joint first sync ends when every kind's own sign says done; the record has when each was (`durations.done_at_<kind>`, in seconds from the start of the sync), the requests and pages of the two kinds that have a server's log (`requests_seen_<kind>`, `pages_seen_forgejo`), and the usual phases. **How the tabs share the window:** the window shows one tab, and the
+Feeds view and the forge list load only when shown, so the window starts on the Feeds tab and the wheel is turned until the post index has the posts of the seeding; then the Issues row of the first repository is clicked (the list opens in a tab of its own, DEV-214) and scrolled until no new page was asked; then the note
+tab is shown again for the settling. The other kinds need no view. **How the accounts get one profile:** one settings file with every account block, one secrets file, one keyring (Mastodon's secret files are copied into the profile's `fake-secrets` instead of pointing `FAKE_SECRET_DIR` at them), and one CA bundle: ui-env can mount one file over the system's bundle
+and does so for Matrix, so the certificates of the other stacks are added to that file in the Matrix copy (a file of our own copy; the normal stacks are never touched) and `SSL_CERT_FILE` names it. **Memory of the machine:** the servers of all the kinds run beside Shale, `[servers_mb]` and `shale_mb` of `points.toml` are estimates
+(F1 about 10 GB, F2 about 17 GB, E2 about 17 GB, F3 about 29.5 GB), and a point whose servers, Shale and the 4 GB that the harness keeps free are more than the memory of the machine is `skipped` with these numbers, never forced; on a machine of 32 GB that is F3 (the first measured F2 and the `podman stats` of the servers replace the estimates; the numbers are data, not code).
+**Seeding is shared where the order allows:** a stack copy stays for the next point when it stands on the same kind and size: H1 stands right after C2-medium (the same Matrix copy), E2 right before C2-large (the large Matrix copy, 80 minutes of seeding, is made once), G1 and G2 after F1, G3 to G8 after F2 (`memory.py estimate` counts it that way; the other copies are seeded again for their rows).
+
+**G1 to G8: the memory of the container capped at 4 and at 8 GB, without swap.** `ui-env.sh run --memory` (`--memory SIZE --memory-swap SIZE`). G1 and G2: F1 settled; G3 and G4: F2 settled; G5 and G6: F2 with the book of about 500 pages exported by LaTeX in the same container; G7 and G8: F2's joint first sync. G1 to G6 restart from the profile of F1 or F2 (kept by the stage while a G point needs it;
+made by an uncapped first sync that is not recorded when it is not there). The question is what fails first and whether Shale says so. A process that the cap ends is a result: outcome `capped`, the reason (what ended, when, whether Shale lived on), the `cap` block with `memory.events`, `memory.peak` and the last values, the tail of the container's log, and a picture of the window (`<point>-run<n>-capped.png` in the
+series folder); the run goes on `cap_after_s` seconds after the first kill to see whether Shale lives on. Where a run is capped it is made again (`runs` 2, the second only after a capped first). **What counts against the cap besides Shale and its helpers:** the virtual X server and Mesa's software drawing (a real card draws differently, H4), the 512 MB memory disk of `/tmp`,
+the page cache of what the container writes; the servers are other containers and are not capped. The book needs a TeX in the container: `--tool lualatex=` must name the `lualatex` of a self-contained TeX Live (`<root>/bin/<system>/lualatex` with `<root>/texmf-dist`), which is mounted read-only at its own path; the TeX of a distribution (in `/usr`) cannot be, and G5 and G6 are then `skipped` with that reason.
+`memory-small-computer.md` lists every run with what the cap did.
+
+**H1 to H3: 4 cores instead of 28.** Not a CPU quota: an affinity of 4 logical processors on 4 separate physical performance cores, picked from the topology (`checks.pick_cores`; on the i7-14700KF of this machine the first thread of each of the P cores, `0,2,4,6`). H1 (Matrix, medium) runs the container on that cpuset (`ui-env.sh run --cpuset-cpus`), H2 and H3 (the 500-page book, Typst and LaTeX) run Shale and the export under `taskset -c`.
+`Cpus_allowed_list` of Shale and of every process below it is checked at the start and at every look (H2, H3: about every second during the export) and a different list fails the run. **What the limit of EXT-368 counts:** `cores()` of `claude/helper-budget-1317` (`src/extension/limits.rs`) takes the most of `available_parallelism` and `sysconf(_SC_NPROCESSORS_ONLN)`, and neither is changed
+by an affinity or a quota, so the limit itself stays that of the whole machine; what H1 to H3 show is how much the helpers use when they see 4 cores. **H4:** the base with the real graphics card: the window is a `kwin_wayland --virtual --xwayland` of its own as `scripts/perf-window/measure.py --display kwin` makes it (its own runtime folder and private bus, never the session of the owner);
+the renderer is read from Shale itself (a DRM render node held open and no software library mapped; the node and kernel driver are in `machine.renderer`) and a run that still draws in software is `failed`. This machine has an AMD Radeon RX 9070 (`/dev/dri/renderD128`); that Vulkan or GL really draw there is only known by the run. **H5:** no sampler; Shale runs for `hold_s` seconds and VmHWM, VmPeak and VmSize of every process are read once
+at the end (`kernel_only` in the record); `memory-checks.md` puts H1 to H5 beside their bases.
+
+**What none of this was run against:** a container, a server or a window (nothing was started to write it): the merged CA bundle, the trust of git sync by device and inode of a bind mount, the keys that change tabs, the readability of the cgroup's files from `podman unshare`, the TeX tree in the container, the kwin window and its renderer, the real size of the servers' memory.
+The dry run (`memory.py dry-run`) runs every point once at its smallest size and is the first thing that shows which of these hold; its pictures (`forge-list`, `capped`, `start`, `after-sync`) are for a person to look at.
