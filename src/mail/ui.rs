@@ -1024,12 +1024,8 @@ impl MailView {
                         c.crypting = None;
                     }
                     match result {
-                        Ok(item) => self.finish_queued(*item),
-                        Err(e) => {
-                            if let Some(c) = self.compose.as_mut() {
-                                c.error = Some(e);
-                            }
-                        }
+                        Ok(item) => self.queued_ok(*item),
+                        Err(e) => self.queue_failed(e),
                     }
                 }
             }
@@ -2532,6 +2528,11 @@ impl MailView {
             cancel.store(true, Ordering::SeqCst);
             return;
         }
+        // a note from disk waits for its answer: the window does not close (MAIL-253)
+        if let Some(words) = c.undecided_words() {
+            c.error = Some(words);
+            return;
+        }
         if c.ask.is_some() {
             return;
         }
@@ -2583,6 +2584,11 @@ impl MailView {
     /// Send pressed (MAIL-132, MAIL-135): check it, ask what has to be asked, then queue it.
     pub fn compose_send(&mut self, cfg: &Config) {
         let Some(c) = self.compose.as_mut() else { return };
+        // never while a note from disk waits for the answer to what is attached of it (MAIL-253)
+        if let Some(words) = c.undecided_words() {
+            c.error = Some(words);
+            return;
+        }
         let Some(a) = cfg.mail_accounts.iter().find(|a| a.id == c.draft.account) else {
             c.error = Some("The account of this mail does not exist any more.".into());
             return;
@@ -2620,6 +2626,11 @@ impl MailView {
     fn compose_queue(&mut self, cfg: &Config) {
         let (Some(ob), Some(c)) = (self.outbox.clone(), self.compose.as_mut()) else { return };
         let Some(a) = cfg.mail_accounts.iter().find(|a| a.id == c.draft.account) else { return };
+        // "Send anyway" and the shortcut end here too (MAIL-253)
+        if let Some(words) = c.undecided_words() {
+            c.error = Some(words);
+            return;
+        }
         c.ask = None;
         let now = crate::time::now();
         if c.draft.sign || c.draft.encrypt {
@@ -2635,6 +2646,57 @@ impl MailView {
         match send::queue_draft(&ob, a, &c.draft, cfg.mail_undo_secs, now, &crate::today::today_string()) {
             Ok(item) => self.finish_queued(item),
             Err(e) => c.error = Some(format!("The mail could not be put in the outbox: {e}")),
+        }
+    }
+
+    /// The job that signs or encrypts and queues the mail ended in an error: the window says it. When the person added files meanwhile (MAIL-253) the job was stopped
+    /// by that, and the window says so instead of "Cancelled.".
+    pub(crate) fn queue_failed(&mut self, e: String) {
+        if let Some(c) = self.compose.as_mut() {
+            c.error = Some(if std::mem::take(&mut c.stopped_by_files) { "Files were added while the mail was being signed or encrypted, so it was not sent. Look at them and send again.".to_string() } else { e });
+        }
+    }
+
+    /// The job queued the mail. When files were added meanwhile (MAIL-253, `stopped_by_files`) the job was already past its last check: the mail is taken back out of the
+    /// outbox (`Outbox::undo`, which only works while it is `Queued`, so what the send job did decides) and the window stays as it is, with its files and questions,
+    /// and says why. What counts is the state of the entry, not only the answer of `undo` (it marks the entry `Undone` first and can still fail after that): `Undone` is
+    /// taken back, anything else is on its way or gone (the window is done and a notice says that it went without the files added last), and an entry that cannot be
+    /// read is said not to be known.
+    pub(crate) fn queued_ok(&mut self, item: Item) {
+        if !self.compose.as_ref().is_some_and(|c| c.stopped_by_files) {
+            return self.finish_queued(item);
+        }
+        let date = crate::today::today_string();
+        let ob = self.outbox.clone();
+        let undone = ob.as_ref().map(|ob| ob.undo(&item.account, &item.id, crate::time::now(), &date));
+        let state = match (&ob, &undone) {
+            (_, Some(Ok(_))) => Some(State::Undone),
+            (Some(ob), _) => ob.list(Some(&item.account)).into_iter().find(|i| i.id == item.id).map(|i| i.state),
+            _ => None,
+        };
+        let (Some(ob), Some(c)) = (ob, self.compose.as_mut()) else { return };
+        match state {
+            Some(State::Undone) => {
+                // the draft that undo wrote is the one the window had when it was sent; the window keeps its own, and the folder of an older account is cleaned as `finish_queued` does
+                if let Some(old) = c.saved_account.clone().filter(|o| o != &item.account) {
+                    let _ = ob.discard_draft(&old, &item.id, &date);
+                }
+                c.saved_account = Some(item.account.clone());
+                if undone.is_some_and(|u| u.is_err()) {
+                    // undo failed after it marked the entry: the draft may not be written, so the window counts as changed and autosave writes it
+                    c.touch();
+                }
+                self.refresh_local();
+                self.queue_failed("Cancelled.".into());
+            }
+            Some(_) => {
+                self.finish_queued(item);
+                self.notices.push("The mail was already on its way and went without the files you added last.".into());
+            }
+            None => {
+                c.stopped_by_files = false;
+                c.error = Some("Shale could not tell whether the mail was sent. Look in the Outbox and in Sent before you send it again.".into());
+            }
         }
     }
 
@@ -2692,6 +2754,8 @@ impl MailView {
                 cancel.store(true, Ordering::SeqCst);
             }
         }
+        // the answers about notes from disk come first: their places are those of the frame that drew them (MAIL-253)
+        self.apply_disk_answers(out.disk_cancel_all, out.disk_answer);
         if let Some(id) = out.account {
             if let (Some(c), Some(a)) = (self.compose.as_mut(), cfg.mail_accounts.iter().find(|a| a.id == id)) {
                 let (name, addr) = send::sender_of(a);
@@ -2738,24 +2802,7 @@ impl MailView {
                 }
             }
         }
-        if out.attach_path {
-            let path = self.compose.as_ref().map(|c| c.path.trim().to_string()).unwrap_or_default();
-            let r = read_for_attachment(std::path::Path::new(&path));
-            if let Some(c) = self.compose.as_mut() {
-                match r.and_then(|a| c.add_attachment(a)) {
-                    Ok(()) => c.path.clear(),
-                    Err(e) => c.error = Some(e),
-                }
-            }
-        }
-        for path in std::mem::take(&mut out.attach_files) {
-            let r = read_for_attachment(&path);
-            if let Some(c) = self.compose.as_mut() {
-                if let Err(e) = r.and_then(|a| c.add_attachment(a)) {
-                    c.error = Some(e);
-                }
-            }
-        }
+        self.attach_from_out(out.attach_path, std::mem::take(&mut out.attach_files));
         if let Some(rel) = out.attach_vault {
             if self.attach_from_vault(&rel) {
                 if let Some(c) = self.compose.as_mut() {
@@ -2789,6 +2836,98 @@ impl MailView {
         }
         if out.close {
             self.compose_close();
+        }
+    }
+
+    /// Everything that comes from disk, from "Choose files…" and from the typed path (MAIL-253, #1491): each file is read once; a file that holds nothing to ask about is attached
+    /// at once, a note (`.md`) that holds comments or versions of the person's own waits in the compose window for the answer (`Compose::disk_asks`), so nothing of it is
+    /// in the draft before the click. Files picked while a question is open join it. The errors of all files are said together (a later file never hides the error of an
+    /// earlier one). True when no file failed.
+    fn attach_from_disk(&mut self, paths: &[PathBuf]) -> bool {
+        let Some(c) = self.compose.as_mut() else { return false };
+        let mut errors: Vec<String> = vec![];
+        let mut added = false;
+        for path in paths {
+            match read_for_attachment(path).map(crate::mail::disk_note::judge) {
+                Ok(crate::mail::disk_note::Judged::Attach(a)) => match c.add_attachment(a) {
+                    Ok(()) => added = true,
+                    Err(e) => errors.push(e),
+                },
+                Ok(crate::mail::disk_note::Judged::Ask(q)) => {
+                    c.disk_asks.push(q);
+                    added = true;
+                }
+                Err(e) => errors.push(e),
+            }
+        }
+        // files that came while the mail is signed or encrypted: the job signs a copy of the draft, so it is stopped (nothing is queued; MAIL-253)
+        if let Some(stop) = c.crypting.as_ref().filter(|_| added) {
+            stop.store(true, Ordering::SeqCst);
+            c.stopped_by_files = true;
+        }
+        // (attaching a file clears the error of the window, so it is set when all are done)
+        let none = errors.is_empty();
+        if !none {
+            c.error = Some(errors.join("\n"));
+        }
+        none
+    }
+
+    /// The files of "Choose files…" and the typed path of one frame (MAIL-253): the field is cleared when the typed file was attached or is waiting for its answer.
+    fn attach_from_out(&mut self, typed: bool, files: Vec<PathBuf>) {
+        if typed {
+            let path = self.compose.as_ref().map(|c| c.path.trim().to_string()).unwrap_or_default();
+            if self.attach_from_disk(&[PathBuf::from(path)]) {
+                if let Some(c) = self.compose.as_mut() {
+                    c.path.clear();
+                }
+            }
+        }
+        if !files.is_empty() {
+            self.attach_from_disk(&files);
+        }
+    }
+
+    /// What the person did in the window of the questions (MAIL-253): leave out all that are open, or answer one.
+    fn apply_disk_answers(&mut self, cancel_all: bool, answer: Option<(usize, crate::mail::compose_ui::DiskAnswer)>) {
+        let before = self.compose.as_ref().and_then(|c| c.undecided_words());
+        self.disk_answers(cancel_all, answer);
+        // the refusal "Decide first …" goes with the question it was about; any other error stays
+        if let Some(c) = self.compose.as_mut().filter(|c| before.is_some() && c.error == before) {
+            c.error = None;
+        }
+    }
+
+    fn disk_answers(&mut self, cancel_all: bool, answer: Option<(usize, crate::mail::compose_ui::DiskAnswer)>) {
+        if cancel_all {
+            if let Some(c) = self.compose.as_mut() {
+                c.disk_asks.clear();
+            }
+        }
+        if let Some((i, answer)) = answer {
+            self.answer_disk_note(i, answer);
+        }
+    }
+
+    /// One click on a question about a note from disk (MAIL-253): the copy without the parts, the whole note, or none. The file is attached at once and leaves the window; if
+    /// attaching fails (the total size) it stays and the window says why. Nothing is decided while signing or encrypting runs.
+    fn answer_disk_note(&mut self, i: usize, answer: crate::mail::compose_ui::DiskAnswer) {
+        use crate::mail::compose_ui::DiskAnswer;
+        let Some(c) = self.compose.as_mut().filter(|c| c.crypting.is_none() && i < c.disk_asks.len()) else { return };
+        let att = match answer {
+            DiskAnswer::Cancel => {
+                c.disk_asks.remove(i);
+                return;
+            }
+            DiskAnswer::Stripped => c.disk_asks[i].stripped(),
+            DiskAnswer::Whole => Some(c.disk_asks[i].whole()),
+        };
+        let Some(att) = att else { return };
+        match c.add_attachment(att) {
+            Ok(()) => {
+                c.disk_asks.remove(i);
+            }
+            Err(e) => c.disk_asks[i].error = Some(e),
         }
     }
 
@@ -3210,7 +3349,7 @@ mod tests {
     }
 
     fn att(name: &str, file: &str) -> Att {
-        Att { name: name.into(), mime: "application/pdf".into(), data: Arc::new(name.as_bytes().to_vec()), file: file.into() }
+        Att { name: name.into(), mime: "application/pdf".into(), data: Arc::new(name.as_bytes().to_vec()), file: file.into(), choice: None }
     }
 
     fn alert(file: &str) -> crate::mail::compose_ui::AttAlertState {

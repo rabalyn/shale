@@ -1425,7 +1425,13 @@ In a narrow sidebar the header wraps: the month name on its own line, the button
   and Bcc complete from the addresses in your people notes and in the mail you already have (↑ ↓,
   Tab or a click); the subject, the text and the attachments are below. Attach a file by its path,
   a file of the vault (also from the media folder) or a **note** (its markdown, as a `.md`
-  attachment). An answer quotes the mail with "On <date>, <name> wrote:" and `> `, sets
+  attachment). A `.md` file from disk (**Choose files…** or a typed path) that holds comments or versions of your own asks first
+  what to attach: the note without them or the whole note, with the parts shown and one click to decide; the mail cannot be sent
+  until it is decided (MAIL-253, #1491).
+
+  ![The question before a note from disk with a comment and a version of your own is attached](userguide/z_media/screenshots/mail-attach-private.webp)
+
+  An answer quotes the mail with "On <date>, <name> wrote:" and `> `, sets
   `In-Reply-To` and `References` (the whole chain), and a forward brings the attachments along.
   Your signature goes below. **Ctrl+Enter** sends, **Esc** closes.
 - **Set up sending** in the account settings, "Sending (SMTP)": server, TLS (465) or STARTTLS (587),

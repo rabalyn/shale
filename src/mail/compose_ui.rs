@@ -9,9 +9,10 @@ use crate::app::muted;
 use crate::clickable::ComboBoxPointer;
 use crate::config::Config;
 use crate::keys::Action as KeyAction;
-use crate::mail::compose::{Confirm, Draft};
+use crate::mail::compose::{Confirm, Draft, PrivateChoice};
 use crate::mail::outbox::{DraftInfo, Item, State};
 use crate::mail::ui::MailView;
+use crate::markdown::private_count::{self, PrivateCount};
 use crate::theme;
 use eframe::egui::{self, Key, Modifiers, Pos2, Rect, RichText, Ui, UiBuilder, Vec2};
 use std::path::PathBuf;
@@ -117,12 +118,17 @@ pub struct Compose {
     /// Where the window and the text of the body were drawn last: what a file dragged from the file list lands on (MAIL-246)
     pub drop_areas: Option<crate::file_drag::ComposeAreas>,
     /// What the notes among the attachments hold of comments and own versions, counted once for each attachment (by its bytes, `Arc::ptr_eq`), not for each
-    /// frame (MAIL-127, #1482): the words of [`crate::markdown::private_count`], or `None` when there is nothing to say
-    private: Vec<(std::sync::Arc<Vec<u8>>, Option<String>)>,
+    /// frame (MAIL-127, #1482): the count of [`crate::markdown::private_count`], or `None` when the text cannot be read
+    private: Vec<(std::sync::Arc<Vec<u8>>, Option<PrivateCount>)>,
+    /// The notes from disk (a chosen file or a typed path) that hold comments or versions of the person's own and wait for the answer to what is attached of
+    /// them (MAIL-253, #1491). They are no attachments of the draft, so a saved draft never holds an undecided file. While there is one, the mail cannot be sent or closed.
+    pub disk_asks: Vec<Box<crate::mail::disk_note::Question>>,
+    /// Files came while the mail was being signed or encrypted and stopped that job (MAIL-253): its error says so instead of "Cancelled.".
+    pub stopped_by_files: bool,
 }
 
 /// Whether an attachment is a note by its name: `.md`, any case.
-fn is_note_name(name: &str) -> bool {
+pub(crate) fn is_note_name(name: &str) -> bool {
     name.len() >= 3 && name.get(name.len() - 3..).is_some_and(|e| e.eq_ignore_ascii_case(".md"))
 }
 
@@ -153,6 +159,8 @@ impl Compose {
             keys_running: false,
             drop_areas: None,
             private: vec![],
+            disk_asks: vec![],
+            stopped_by_files: false,
         }
     }
 
@@ -161,28 +169,41 @@ impl Compose {
     /// and one that is gone is forgotten.
     pub fn refresh_private(&mut self) {
         let mut old = std::mem::take(&mut self.private);
-        let mut now: Vec<(std::sync::Arc<Vec<u8>>, Option<String>)> = vec![];
+        let mut now: Vec<(std::sync::Arc<Vec<u8>>, Option<PrivateCount>)> = vec![];
         for a in self.draft.attachments.iter().filter(|a| is_note_name(&a.name)) {
             if now.iter().any(|(d, _)| std::sync::Arc::ptr_eq(d, &a.data)) {
                 continue;
             }
-            let words = match old.iter().position(|(d, _)| std::sync::Arc::ptr_eq(d, &a.data)) {
+            let seen = match old.iter().position(|(d, _)| std::sync::Arc::ptr_eq(d, &a.data)) {
                 Some(i) => old.swap_remove(i).1,
-                None => match crate::mail::compose::note_text_for_count(&a.data) {
-                    Ok(text) => crate::markdown::private_count::count(&text).words(),
-                    // the bytes stay as they are (a warning only, MAIL-127, #1486); never silent, never the text
-                    Err(_) => Some("Shale could not check this note for comments and versions of your own. It is sent as it is.".to_string()),
-                },
+                // an unreadable text stays as it is (a warning only, MAIL-127, #1486); never silent, never the text
+                None => crate::mail::compose::note_text_for_count(&a.data).ok().map(|text| private_count::count(&text)),
             };
-            now.push((a.data.clone(), words));
+            now.push((a.data.clone(), seen));
         }
         self.private = now;
     }
 
     /// One line for each note among the attachments that holds a comment or an own version (or a mark in doubt): `Plan.md: This note holds …`. Never the text.
-    /// Call [`Compose::refresh_private`] first.
+    /// A note from disk that the person decided about says what was chosen (MAIL-253): "attached without 2 comments and 1 version of your own" only while the bytes
+    /// really hold none, "the whole note is attached, with …" for the whole note; in every other case the normal warning. Call [`Compose::refresh_private`] first.
     pub fn private_notices(&self) -> Vec<String> {
-        self.draft.attachments.iter().filter(|a| is_note_name(&a.name)).filter_map(|a| self.private.iter().find(|(d, _)| std::sync::Arc::ptr_eq(d, &a.data)).and_then(|(_, w)| w.as_ref()).map(|w| format!("{}: {w}", a.name))).collect()
+        let line = |a: &crate::mail::compose::Att| {
+            let seen = &self.private.iter().find(|(d, _)| std::sync::Arc::ptr_eq(d, &a.data))?.1;
+            let words = match (seen, a.choice) {
+                (None, _) => Some("Shale could not check this note for comments and versions of your own. It is sent as it is.".to_string()),
+                (Some(c), Some(PrivateChoice::Stripped { comments, versions })) if c.comments == 0 && c.versions == 0 && c.doubt.is_none() => private_count::phrase(comments, versions).map(|l| format!("attached without {l}.")),
+                (Some(c), Some(PrivateChoice::Whole)) if c.doubt.is_none() => private_count::phrase(c.comments, c.versions).map(|l| format!("the whole note is attached, with {l}.")),
+                (Some(c), _) => c.words(),
+            };
+            words.map(|w| format!("{}: {w}", a.name))
+        };
+        self.draft.attachments.iter().filter(|a| is_note_name(&a.name)).filter_map(line).collect()
+    }
+
+    /// The words that stop sending and closing while a note from disk waits for its answer (MAIL-253), `None` when none does.
+    pub fn undecided_words(&self) -> Option<String> {
+        self.disk_asks.first().map(|q| format!("Decide first what is attached of “{}”.", q.name()))
     }
 
     /// What the key lookup is about: the standard and the addresses.
@@ -300,6 +321,32 @@ pub struct ComposeOut {
     pub account: Option<String>,
     /// Stop the signing or encrypting that is going on.
     pub cancel_crypt: bool,
+    /// The answer to a question about a note from disk (MAIL-253): its place in `Compose::disk_asks` and what was chosen.
+    pub disk_answer: Option<(usize, DiskAnswer)>,
+    /// Esc, the ✕ or "Do not attach any of them": leave out every note that still waits.
+    pub disk_cancel_all: bool,
+}
+
+/// What one click decides about a note from disk that holds comments or versions of the person's own (MAIL-253).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DiskAnswer {
+    Stripped,
+    Whole,
+    Cancel,
+}
+
+/// The Send button: disabled while a question is open or the mail is asked about, with the reason on hover (MAIL-253).
+fn send_button(ui: &mut Ui, c: &Compose, asking: bool, rects: &mut Vec<(String, Rect)>, out: &mut ComposeOut) {
+    let undecided = c.undecided_words();
+    let r = ui.add_enabled(!asking && undecided.is_none(), egui::Button::new(RichText::new("Send").strong()));
+    rec(rects, "mail:compose:send", &r);
+    let r = match undecided {
+        Some(words) => r.on_disabled_hover_text(words),
+        None => r.on_hover_text("Send (Ctrl+Enter). The mail waits in the outbox for a few seconds, so you can still take it back."),
+    };
+    if r.clicked() {
+        out.send = true;
+    }
 }
 
 /// The Sign / Encrypt toggles, the standard and the key found for every recipient (MAIL-192, MAIL-193). Only the local keyrings
@@ -396,6 +443,9 @@ impl MailView {
         if esc {
             if asking {
                 out.cancel_ask = true;
+            } else if self.compose.as_ref().is_some_and(|c| !c.disk_asks.is_empty()) {
+                // the question about a note from disk: Esc leaves it out (MAIL-253)
+                out.disk_cancel_all = true;
             } else if self.compose.as_ref().is_some_and(|c| c.picker.is_some()) {
                 if let Some(c) = self.compose.as_mut() {
                     c.picker = None;
@@ -418,11 +468,7 @@ impl MailView {
             ui.set_clip_rect(body.intersect(ui.clip_rect()));
             let mut touched = false;
             ui.horizontal(|ui| {
-                let r = ui.add_enabled(!asking, egui::Button::new(RichText::new("Send").strong()));
-                rec(rects, "mail:compose:send", &r);
-                if r.on_hover_text("Send (Ctrl+Enter). The mail waits in the outbox for a few seconds, so you can still take it back.").clicked() {
-                    out.send = true;
-                }
+                send_button(ui, c, asking, rects, out);
                 let r = ui.add_enabled(!asking, egui::Button::new("Save draft"));
                 rec(rects, "mail:compose:save", &r);
                 if r.on_hover_text("Drafts are also saved by themselves after a pause").clicked() {
@@ -614,9 +660,10 @@ impl MailView {
                     let h = ui.available_height().max(240.0);
                     // (as `add_sized` does it, but with the text box's output: its text and where it was laid out)
                     let size = Vec2::new(ui.available_width(), h);
+                    // (while a note from disk waits for its answer Tab leaves the text of the mail, so that it reaches the buttons of the question, MAIL-253)
                     let shown = ui
                         .allocate_ui_with_layout(size, egui::Layout::centered_and_justified(ui.layout().main_dir()), |ui| {
-                            egui::TextEdit::multiline(&mut c.draft.body).id(field_id(Field::Body)).desired_width(f32::INFINITY).lock_focus(true).show(ui)
+                            egui::TextEdit::multiline(&mut c.draft.body).id(field_id(Field::Body)).desired_width(f32::INFINITY).lock_focus(c.disk_asks.is_empty()).show(ui)
                         })
                         .inner;
                     let r = shown.response;
@@ -768,6 +815,7 @@ impl MailView {
                 out.cancel_ask = true;
             }
         }
+        disk_window(ctx, c, rects, out);
         if let (Some(p), Some(v)) = (c.picker.as_mut(), vault) {
             let mut close = false;
             let title = if p.notes_only { "Attach a note" } else { "Attach a file from the vault" };
@@ -796,6 +844,96 @@ impl MailView {
                 c.picker = None;
             }
         }
+    }
+}
+
+/// The window of the questions about notes from disk (MAIL-253): one section for each, one click decides a file.
+fn disk_window(ctx: &egui::Context, c: &Compose, rects: &mut Vec<(String, Rect)>, out: &mut ComposeOut) {
+    if c.disk_asks.is_empty() {
+        return;
+    }
+    let enabled = c.crypting.is_none();
+    let mut answer = None;
+    let mut all = false;
+    let asks = &c.disk_asks;
+    // (the title holds no text of the note, nor its name)
+    let resp = crate::dialog::Dialog::new("compose-disk-note", "What should go with this note?").width(520.0).non_modal().show(ctx, |ui| {
+        for (i, q) in asks.iter().enumerate() {
+            if i > 0 {
+                ui.separator();
+            }
+            ui.push_id(("mail-disk-note", i), |ui| disk_question(ui, i, q, enabled, asks.len() > 1, rects, &mut answer));
+        }
+        if asks.len() > 1 {
+            ui.separator();
+            let r = ui.add_enabled(enabled, egui::Button::new("Do not attach any of them"));
+            rec(rects, "mail:compose:disk:cancel-all", &r);
+            if r.clicked() {
+                all = true;
+            }
+        }
+    });
+    // the ✕ in the title bar: leave out what is open, as Esc
+    if all || resp.should_close() {
+        out.disk_cancel_all = true;
+    } else {
+        out.disk_answer = answer;
+    }
+}
+
+/// One note from disk that waits for its answer: its name, what it holds (kind, lines and text of each part, the text cut when it is very long), why no copy
+/// without the parts is offered, and the buttons. No widget holds the text in its id or its key (MAIL-253).
+fn disk_question(ui: &mut Ui, i: usize, q: &crate::mail::disk_note::Question, enabled: bool, many: bool, rects: &mut Vec<(String, Rect)>, answer: &mut Option<(usize, DiskAnswer)>) {
+    use crate::mail::disk_note::{part_label, shown_text, Offer};
+    ui.label(RichText::new(q.name()).strong().color(theme::palette().text));
+    if let Some(summary) = q.summary() {
+        crate::theme::prose(ui, muted(summary).size(12.5));
+    }
+    if let Some(words) = q.doubt_words() {
+        crate::theme::prose(ui, RichText::new(words).size(12.5).color(theme::palette().warn));
+    }
+    let (listed, rest) = q.listed();
+    if !listed.is_empty() {
+        egui::ScrollArea::vertical().id_salt("mail-disk-parts").max_height(220.0).auto_shrink([false, true]).show(ui, |ui| {
+            for p in listed {
+                ui.label(RichText::new(part_label(p)).strong().size(12.0));
+                let (text, more) = shown_text(p);
+                ui.add(egui::Label::new(RichText::new(text).monospace().size(12.5)).wrap());
+                if more > 0 {
+                    crate::theme::hint(ui, format!("… and {more} more characters that are not shown here."));
+                }
+            }
+            if rest > 0 {
+                crate::theme::hint(ui, format!("… and {rest} more parts that are not listed here."));
+            }
+        });
+    }
+    if let Some(reason) = q.reason() {
+        crate::theme::prose(ui, muted(reason).size(12.5));
+    }
+    ui.add_space(4.0);
+    ui.horizontal_wrapped(|ui| {
+        if matches!(q.offer, Offer::Stripped(_)) {
+            let r = ui.add_enabled(enabled, egui::Button::new(RichText::new("Attach without them").strong()));
+            rec(rects, format!("mail:compose:disk:{i}:strip"), &r);
+            if r.on_hover_text("Attach a copy of the note without its comments and versions of your own. The file on your disk is not changed.").clicked() {
+                *answer = Some((i, DiskAnswer::Stripped));
+            }
+        }
+        let r = ui.add_enabled(enabled, egui::Button::new("Attach the whole note"));
+        rec(rects, format!("mail:compose:disk:{i}:whole"), &r);
+        let whole_tip = if q.parts.is_empty() { "Attach the note as it is" } else { "Attach the note as it is: the parts listed above go to the recipient with it" };
+        if r.on_hover_text(whole_tip).clicked() {
+            *answer = Some((i, DiskAnswer::Whole));
+        }
+        let r = ui.add_enabled(enabled, egui::Button::new(if many { "Do not attach" } else { "Cancel" }));
+        rec(rects, format!("mail:compose:disk:{i}:cancel"), &r);
+        if r.clicked() {
+            *answer = Some((i, DiskAnswer::Cancel));
+        }
+    });
+    if let Some(e) = &q.error {
+        ui.label(RichText::new(e.as_str()).size(12.5).color(theme::palette().link_missing));
     }
 }
 

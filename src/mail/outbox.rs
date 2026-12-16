@@ -753,7 +753,7 @@ pub mod tests {
         let root = temp("draft");
         let ob = Outbox::new(&root);
         let mut d = draft("acct1", "Plans für Köln", "Hallo\n\nText äöü");
-        d.attachments.push(Att { name: "Grundriß EG.pdf".into(), mime: "application/pdf".into(), data: Arc::new((0..=255u8).collect()), file: String::new() });
+        d.attachments.push(Att { name: "Grundriß EG.pdf".into(), mime: "application/pdf".into(), data: Arc::new((0..=255u8).collect()), file: String::new(), choice: None });
         d.bcc = "hidden@x.de".into();
         ob.save_draft(&d, NOW).unwrap();
         let f = files(&root);
@@ -779,7 +779,7 @@ pub mod tests {
         // a half-typed address, a line break in a field, no recipient at all: still saved (nothing to lose)
         let mut d3 = draft("acct1", "x\ny", "UNTYPED-TEXT");
         d3.to = "half typed, ok@x.de".into();
-        d3.attachments.push(Att { name: "a\r\nb".into(), mime: "x/y".into(), data: Arc::new(vec![1]), file: String::new() });
+        d3.attachments.push(Att { name: "a\r\nb".into(), mime: "x/y".into(), data: Arc::new(vec![1]), file: String::new(), choice: None });
         ob.save_draft(&d3, NOW).unwrap();
         assert_eq!(ob.load_draft("acct1", &d3.id).unwrap().0.to, "half typed, ok@x.de", "the draft keeps what was typed");
         let m = crate::mail::parse(&std::fs::read(root.join(format!("drafts/acct1/{}.eml", d3.id))).unwrap());
@@ -792,12 +792,12 @@ pub mod tests {
         let root = temp("draft-crash");
         let ob = Outbox::new(&root);
         let mut d = draft("acct1", "S", "version one");
-        d.attachments.push(Att { name: "a.txt".into(), mime: "text/plain".into(), data: Arc::new(b"one".to_vec()), file: String::new() });
+        d.attachments.push(Att { name: "a.txt".into(), mime: "text/plain".into(), data: Arc::new(b"one".to_vec()), file: String::new(), choice: None });
         ob.save_draft(&d, NOW).unwrap();
         for n in 0..6 {
             let mut d2 = d.clone();
             d2.body = format!("version two {n}");
-            d2.attachments.push(Att { name: format!("b{n}.txt"), mime: "text/plain".into(), data: Arc::new(vec![n as u8; 3]), file: String::new() });
+            d2.attachments.push(Att { name: format!("b{n}.txt"), mime: "text/plain".into(), data: Arc::new(vec![n as u8; 3]), file: String::new(), choice: None });
             ob.crash_at_step(n);
             let r = ob.save_draft(&d2, NOW + 1);
             ob.no_crash();
@@ -819,7 +819,7 @@ pub mod tests {
         let root = temp("discard");
         let ob = Outbox::new(&root);
         let mut d = draft("acct1", "S", "precious text");
-        d.attachments.push(Att { name: "a.txt".into(), mime: "text/plain".into(), data: Arc::new(b"x".to_vec()), file: String::new() });
+        d.attachments.push(Att { name: "a.txt".into(), mime: "text/plain".into(), data: Arc::new(b"x".to_vec()), file: String::new(), choice: None });
         ob.save_draft(&d, NOW).unwrap();
         let before = files(&root).len();
         ob.discard_draft("acct1", &d.id, DATE).unwrap();
@@ -898,13 +898,32 @@ pub mod tests {
         assert!(ob.list(None).is_empty());
     }
 
+    // spec: MAIL-253, #1491
+    // Take out `choice` from what is saved of an attachment (`#[serde(skip)]` on `Att::choice`): the draft, the outbox entry and the undone mail lose it.
+    #[test]
+    fn mail_253_the_choice_for_a_note_survives_a_saved_draft_the_outbox_and_undo_send() {
+        use crate::mail::compose::PrivateChoice;
+        let root = temp("choice");
+        let ob = Outbox::new(&root);
+        let choice = Some(PrivateChoice::Stripped { comments: 2, versions: 1 });
+        let mut d = draft("acct1", "C", "text");
+        d.attachments.push(Att { name: "Plan.md".into(), mime: "text/markdown".into(), data: Arc::new(b"# Plan\n".to_vec()), file: String::new(), choice });
+        ob.save_draft(&d, NOW).unwrap();
+        assert_eq!(ob.load_draft("acct1", &d.id).unwrap().0.attachments[0].choice, choice);
+        ob.queue(&d, &built(&d), NOW, NOW + 10, DATE).unwrap();
+        assert_eq!(ob.list(None)[0].draft.attachments[0].choice, choice);
+        let back = ob.undo("acct1", &d.id, NOW + 3, DATE).unwrap();
+        assert_eq!(back.attachments[0].choice, choice);
+        assert_eq!(ob.load_draft("acct1", &d.id).unwrap().0.attachments[0].choice, choice);
+    }
+
     // spec: MAIL-134
     #[test]
     fn undo_gives_the_draft_back_with_attachments_and_only_while_queued() {
         let root = temp("undo");
         let ob = Outbox::new(&root);
         let mut d = draft("acct1", "U", "typed text");
-        d.attachments.push(Att { name: "a.bin".into(), mime: "application/octet-stream".into(), data: Arc::new(vec![9, 8, 7]), file: String::new() });
+        d.attachments.push(Att { name: "a.bin".into(), mime: "application/octet-stream".into(), data: Arc::new(vec![9, 8, 7]), file: String::new(), choice: None });
         ob.queue(&d, &built(&d), NOW, NOW + 10, DATE).unwrap();
         let back = ob.undo("acct1", &d.id, NOW + 3, DATE).unwrap();
         assert_eq!((back.body.as_str(), back.attachments[0].data.as_slice()), ("typed text", &[9u8, 8, 7][..]));
@@ -1061,7 +1080,7 @@ pub mod tests {
         let root = temp("missing-att");
         let ob = Outbox::new(&root);
         let mut d = draft("acct1", "M", "text");
-        d.attachments.push(Att { name: "a.txt".into(), mime: "text/plain".into(), data: Arc::new(b"x".to_vec()), file: String::new() });
+        d.attachments.push(Att { name: "a.txt".into(), mime: "text/plain".into(), data: Arc::new(b"x".to_vec()), file: String::new(), choice: None });
         ob.save_draft(&d, NOW).unwrap();
         let dir = root.join(format!("drafts/acct1/{}.att", d.id));
         for e in std::fs::read_dir(&dir).unwrap().flatten() {
@@ -1078,7 +1097,7 @@ pub mod tests {
         let root = temp("same-size");
         let ob = Outbox::new(&root);
         let mut d = draft("acct1", "S", "text");
-        d.attachments.push(Att { name: "a.txt".into(), mime: "text/plain".into(), data: Arc::new(b"old-bytes".to_vec()), file: String::new() });
+        d.attachments.push(Att { name: "a.txt".into(), mime: "text/plain".into(), data: Arc::new(b"old-bytes".to_vec()), file: String::new(), choice: None });
         ob.save_draft(&d, NOW).unwrap();
         d.attachments[0].data = Arc::new(b"new-bytes".to_vec());
         ob.save_draft(&d, NOW + 1).unwrap();
@@ -1097,7 +1116,7 @@ pub mod tests {
         let root = temp(tag);
         let ob = Outbox::new(&root);
         let mut d = draft("acct1", "R", "text");
-        d.attachments.push(Att { name: "report.pdf".into(), mime: "application/pdf".into(), data: Arc::new(b"old-bytes".to_vec()), file: String::new() });
+        d.attachments.push(Att { name: "report.pdf".into(), mime: "application/pdf".into(), data: Arc::new(b"old-bytes".to_vec()), file: String::new(), choice: None });
         ob.save_draft(&d, NOW).unwrap();
         d.attachments[0].data = Arc::new(b"new-bytes".to_vec());
         ob.crash_at_step(n);
@@ -1124,7 +1143,7 @@ pub mod tests {
         let root = temp("repl-done");
         let ob = Outbox::new(&root);
         let mut d = draft("acct1", "R", "text");
-        d.attachments.push(Att { name: "report.pdf".into(), mime: "application/pdf".into(), data: Arc::new(b"old-bytes".to_vec()), file: String::new() });
+        d.attachments.push(Att { name: "report.pdf".into(), mime: "application/pdf".into(), data: Arc::new(b"old-bytes".to_vec()), file: String::new(), choice: None });
         ob.save_draft(&d, NOW).unwrap();
         d.attachments[0].data = Arc::new(b"new-bytes".to_vec());
         ob.save_draft(&d, NOW + 1).unwrap();
@@ -1193,7 +1212,7 @@ pub mod tests {
         let root = temp("send-missing");
         let ob = Outbox::new(&root);
         let mut d = draft("acct1", "S", "text");
-        d.attachments.push(Att { name: "report.pdf".into(), mime: "application/pdf".into(), data: Arc::new(b"bytes".to_vec()), file: String::new() });
+        d.attachments.push(Att { name: "report.pdf".into(), mime: "application/pdf".into(), data: Arc::new(b"bytes".to_vec()), file: String::new(), choice: None });
         let item = ob.queue(&d, &built(&d), NOW, NOW, DATE).unwrap();
         let att = root.join(format!("outbox/acct1/{}.att/0-5-report.pdf", d.id));
         std::fs::rename(&att, root.join("elsewhere")).unwrap();

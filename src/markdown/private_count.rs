@@ -1,11 +1,14 @@
 //! How much of a note file stays private to its writer and would go along with the file's bytes (#1482, CHAT-525, MAIL-127): the comments
 //! (`%%…%%`, `<!-- … -->`) and the person's own versions (OWN-020). Pure text, no UI.
 //!
-//! A note sent as a file goes out **as its bytes on disk**; nothing is taken out (CHAT-524). This module only counts, so that Shale can say it
-//! before the file is sent. The words hold numbers and a line number and **never the text of the note**.
+//! A note sent as a file goes out **as its bytes on disk**; nothing is taken out here (CHAT-524). This module counts, so that Shale can say it
+//! before the file is sent, and lists the parts ([`parts`], MAIL-253) for the question before a note from disk is attached to a mail; the count is
+//! made from the same scan as the parts. The words hold numbers and a line number and **never the text of the note**; only [`Part`] holds text, for
+//! that one window.
 
 use super::comments;
 use crate::own::output;
+use std::ops::Range;
 
 /// What makes the count uncertain: the line (1-based, in the file) and what stands there.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -34,27 +37,40 @@ pub struct PrivateCount {
     pub doubt: Option<Doubt>,
 }
 
-/// Count the comments and the person's own versions of `text`.
-///
+/// What a scan of `text` found, before it is turned into a count or into parts: the one place that reads the comments and the versions (MAIL-253, #1491).
+struct Scan {
+    /// the versions, as (opening line, closing line), 0-based
+    versions: Vec<(usize, usize)>,
+    /// the comments, as byte ranges of [`Scan::scanned`]
+    comments: Vec<Range<usize>>,
+    /// `text` with the lines of the versions and the check line written as empty lines, when there are any (the line numbers stay those of the file)
+    blanked: Option<String>,
+    doubt: Option<Doubt>,
+}
+
+impl Scan {
+    /// The text the comments are ranges of.
+    fn scanned<'a>(&'a self, text: &'a str) -> &'a str {
+        self.blanked.as_deref().unwrap_or(text)
+    }
+}
+
 /// The lines of the own versions (and the check line) are written as empty lines before the comments are scanned, so a comment inside a version counts
 /// as part of the version and the line numbers stay those of the file. A marker without a partner blanks nothing and is the doubt (its line).
-pub fn count(text: &str) -> PrivateCount {
-    let mut out = PrivateCount::default();
-    let blanked;
-    let mut scanned = text;
+fn scan(text: &str) -> Scan {
+    let mut out = Scan { versions: vec![], comments: vec![], blanked: None, doubt: None };
     if output::mentions_marker(text) {
         let lines: Vec<&str> = text.split('\n').collect();
         match output::pairs(&lines) {
             Ok(spans) => {
-                out.versions = spans.len();
+                out.versions = spans;
                 let private = output::private_lines(text);
-                blanked = lines.iter().enumerate().map(|(i, l)| if private.get(i).copied().unwrap_or(false) { "" } else { *l }).collect::<Vec<_>>().join("\n");
-                scanned = &blanked;
+                out.blanked = Some(lines.iter().enumerate().map(|(i, l)| if private.get(i).copied().unwrap_or(false) { "" } else { *l }).collect::<Vec<_>>().join("\n"));
             }
             Err(e) => out.doubt = Some(Doubt { line: e.line, sign: Sign::Version }),
         }
     }
-    let (comments, doubt) = comments::count(scanned);
+    let (comments, doubt) = comments::found(out.scanned(text));
     out.comments = comments;
     if let Some((line, sign)) = doubt {
         let sign = if sign == "%%" { Sign::Percent } else { Sign::Arrow };
@@ -66,20 +82,77 @@ pub fn count(text: &str) -> PrivateCount {
     out
 }
 
+/// Count the comments and the person's own versions of `text` (derived from the scan that [`parts`] shows, so the two cannot disagree).
+pub fn count(text: &str) -> PrivateCount {
+    let s = scan(text);
+    PrivateCount { comments: s.comments.len(), versions: s.versions.len(), doubt: s.doubt }
+}
+
+/// What kind of part of a note stays with its writer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Comment,
+    Version,
+}
+
+/// One comment or one own version of a note: where it is (1-based lines of the file, the first and the last) and its text. **The text is the person's
+/// private text**: `Debug` shows the counts only, and nothing here goes into a log, an event or a title (MAIL-253).
+#[derive(Clone, PartialEq, Eq)]
+pub struct Part {
+    pub kind: Kind,
+    pub first: usize,
+    pub last: usize,
+    pub text: String,
+}
+
+impl std::fmt::Debug for Part {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Part").field("kind", &self.kind).field("first", &self.first).field("last", &self.last).field("chars", &self.text.chars().count()).finish()
+    }
+}
+
+/// The parts of a note and the first place that is in doubt.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Parts {
+    /// in the order of their first line
+    pub items: Vec<Part>,
+    pub doubt: Option<Doubt>,
+}
+
+/// The comments and the own versions of `text` as parts, from the same scan as [`count`]. A comment is taken from the text with the own versions blanked, so its line
+/// numbers are those of the file. A line ending of the text shown is `\n` (a `\r` is left out).
+pub fn parts(text: &str) -> Parts {
+    let s = scan(text);
+    let scanned = s.scanned(text);
+    let line_of = |at: usize| scanned[..at].matches('\n').count() + 1;
+    let shown = |t: &str| t.replace('\r', "");
+    let lines: Vec<&str> = text.split('\n').collect();
+    let mut items: Vec<Part> = s.comments.iter().map(|r| Part { kind: Kind::Comment, first: line_of(r.start), last: line_of(r.end), text: shown(&scanned[r.clone()]) }).collect();
+    items.extend(s.versions.iter().map(|&(open, close)| Part { kind: Kind::Version, first: open + 1, last: close + 1, text: shown(&lines[open + 1..close].join("\n")) }));
+    items.sort_by_key(|p| (p.first, p.kind == Kind::Version));
+    Parts { items, doubt: s.doubt }
+}
+
+/// "2 comments and 1 version of your own": the numbers of a count in words, `None` when both are 0.
+pub fn phrase(comments: usize, versions: usize) -> Option<String> {
+    let mut items = vec![];
+    if comments > 0 {
+        items.push(format!("{comments} {}", if comments == 1 { "comment" } else { "comments" }));
+    }
+    if versions > 0 {
+        items.push(format!("{versions} {} of your own", if versions == 1 { "version" } else { "versions" }));
+    }
+    (!items.is_empty()).then(|| items.join(" and "))
+}
+
 impl PrivateCount {
     /// The words for the person, `None` when there is nothing to say. Numbers and a line, **never the text of the note**.
     pub fn words(&self) -> Option<String> {
-        let mut parts = vec![];
-        if self.comments > 0 {
-            parts.push(format!("{} {}", self.comments, if self.comments == 1 { "comment" } else { "comments" }));
-        }
-        if self.versions > 0 {
-            parts.push(format!("{} {} of your own", self.versions, if self.versions == 1 { "version" } else { "versions" }));
-        }
+        let list = phrase(self.comments, self.versions);
         let mut words = String::new();
-        if !parts.is_empty() {
+        if let Some(list) = list {
             let pronoun = if self.comments + self.versions == 1 { "It is" } else { "They are" };
-            words = format!("This note holds {}. {pronoun} sent with the file.", parts.join(" and "));
+            words = format!("This note holds {list}. {pronoun} sent with the file.");
         }
         if let Some(d) = self.doubt {
             if !words.is_empty() {
@@ -193,5 +266,31 @@ mod tests {
         assert_eq!(count("---\nexcalidraw-plugin: parsed\n---\n%%\n# Text Elements\n%%\n"), PrivateCount::default());
         let _off = comments::Off::set(true);
         assert_eq!(count("a %%b%% c").comments, 1);
+    }
+    // spec: MAIL-253, #1491
+    // Make `count` scan the text on its own again (not through `scan`) with a different rule for one kind: this fails for the text where they differ.
+    #[test]
+    fn mail_253_the_count_and_the_parts_come_from_one_scan_and_cannot_disagree() {
+        let texts = [
+            format!("a %%{SECRET}%% b\n<!-- {SECRET} -->\n%%\n{SECRET}\nmore\n%%\n<!--\n{SECRET}\n-->\nend"),
+            format!("before\n<!-- shale: mine -->\n%%{SECRET}%% and <!-- {SECRET} -->\n<!-- /shale: mine -->\nafter %%x%%"),
+            format!("a\n<!-- shale: mine -->\n%%{SECRET}%%\nb"),
+            "ok\n%%c%%\nb <!-- tail\nc".to_string(),
+            "50 %% x\n%%c%%".to_string(),
+            "a\n<!-- shale: check 1 sha256-64 x=0123456789abcdef -->\nb".to_string(),
+            "---\nexcalidraw-plugin: parsed\n---\n%%\n# Text Elements\n%%\n".to_string(),
+            String::new(),
+        ];
+        for text in &texts {
+            let (c, p) = (count(text), parts(text));
+            let n = |k| p.items.iter().filter(|i| i.kind == k).count();
+            assert_eq!((c.comments, c.versions, c.doubt), (n(Kind::Comment), n(Kind::Version), p.doubt), "{text:?}");
+            assert!(p.items.iter().all(|i| 1 <= i.first && i.first <= i.last), "{text:?}: {p:?}");
+        }
+        // the lines are those of the file, also behind a version, and the text of a part is never in a Debug
+        let text = format!("a\n<!-- shale: mine -->\nx\ny\n<!-- /shale: mine -->\n%%{SECRET}%%\n");
+        let p = parts(&text);
+        assert_eq!(p.items.iter().map(|i| (i.kind, i.first, i.last)).collect::<Vec<_>>(), vec![(Kind::Version, 2, 5), (Kind::Comment, 6, 6)]);
+        assert!(!format!("{p:?}").contains(SECRET));
     }
 }

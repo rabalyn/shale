@@ -2812,7 +2812,7 @@ fn mail_127_attach_note_says_how_many_comments_go_along_and_the_old_notice_for_t
     assert!(!w.shows("This note holds"), "{:?}", w.texts);
 }
 
-// spec: MAIL-127, #1482
+// spec: MAIL-127, MAIL-253, #1482, #1491
 #[test]
 fn mail_127_a_note_picked_from_disk_by_path_is_counted_with_its_versions_and_a_reopened_draft_says_it_again() {
     let (mut w, _smtp) = compose_world("attach-private-path", 0);
@@ -2821,20 +2821,23 @@ fn mail_127_a_note_picked_from_disk_by_path_is_counted_with_its_versions_and_a_r
     w.press_text(Key::C, Modifiers::NONE, "c");
     w.typ("mail:compose:att-path", &path.display().to_string());
     w.click("mail:compose:att-add");
+    w.settle();
+    // the note holds private parts, so it is asked about first (MAIL-253); the whole note carries the person's versions too
+    assert!(w.app.mail.compose.as_ref().unwrap().draft.attachments.is_empty());
+    w.click("mail:compose:disk:0:whole");
     w.frame(vec![]);
-    // as a file from disk it carries the person's versions too
-    assert!(w.shows("Own.md: This note holds 1 comment and 1 version of your own. They are sent with the file."), "{:?}", w.texts);
+    assert!(w.shows("Own.md: the whole note is attached, with 1 comment and 1 version of your own."), "{:?}", w.texts);
     assert!(!w.shows("SECRET"), "{:?}", w.texts);
     let draft = w.app.mail.compose.as_ref().unwrap().draft.clone();
     assert_eq!(draft.attachments[0].data.as_slice(), PRIVATE_NOTE.as_bytes(), "the bytes are the file");
     // a draft that is opened again
     w.app.mail.compose = Some(crate::mail::compose_ui::Compose::from_saved(draft, 0));
     w.frame(vec![]);
-    assert!(w.shows("Own.md: This note holds 1 comment and 1 version of your own."), "{:?}", w.texts);
+    assert!(w.shows("Own.md: the whole note is attached, with 1 comment and 1 version of your own."), "{:?}", w.texts);
     // the bytes of an attachment that is replaced are counted again
     w.app.mail.compose.as_mut().unwrap().draft.attachments[0].data = Arc::new(b"plain\n".to_vec());
     w.frame(vec![]);
-    assert!(!w.shows("This note holds"), "{:?}", w.texts);
+    assert!(!w.shows("This note holds") && !w.shows("the whole note is attached"), "{:?}", w.texts);
 }
 
 /// A note with umlauts, a comment and an own version, all holding SECRET.
@@ -2928,6 +2931,10 @@ fn mail_127_a_note_from_disk_is_counted_in_utf16_too_and_a_note_nothing_reads_is
         let path = w.dir.join(name);
         w.typ("mail:compose:att-path", &path.display().to_string());
         w.click("mail:compose:att-add");
+        w.settle();
+        // every one of them is asked about first (MAIL-253); here the whole note is attached
+        assert!(w.has("mail:compose:disk:0:whole"), "{name}: the question is open");
+        w.click("mail:compose:disk:0:whole");
         w.frame(vec![]);
         let atts = w.app.mail.compose.as_ref().unwrap().draft.attachments.clone();
         assert_eq!(atts.last().unwrap().data.as_slice(), bytes.as_slice(), "{name}: the bytes are the file");
@@ -2935,12 +2942,512 @@ fn mail_127_a_note_from_disk_is_counted_in_utf16_too_and_a_note_nothing_reads_is
         if *name == "foxtrot.md" {
             assert!(w.shows(&format!("{name}: Shale could not check this note for comments and versions of your own. It is sent as it is.")), "{:?}", w.texts);
         } else {
-            assert!(w.shows(&format!("{name}: This note holds 1 comment and 1 version of your own. They are sent with the file.")), "{name}: {:?}", w.texts);
+            assert!(w.shows(&format!("{name}: the whole note is attached, with 1 comment and 1 version of your own.")), "{name}: {:?}", w.texts);
         }
         // one attachment at a time, so that the window never grows past what it paints
         w.app.mail.compose.as_mut().unwrap().draft.attachments.clear();
         w.frame(vec![]);
     }
+}
+
+// ------------------------------------------------------------ MAIL-253: the question before a note from disk is attached
+
+/// A second note with a comment, holding OTHER.
+const OTHER_NOTE: &str = "# Other\n%%OTHER%% x\n";
+
+/// The note `name` with `bytes` written into the vault folder, typed as a path and attached with the button: the question opens. Returns the path.
+fn ask_by_path(w: &mut W, name: &str, bytes: &[u8]) -> PathBuf {
+    let path = w.dir.join(name);
+    std::fs::write(&path, bytes).unwrap();
+    w.typ("mail:compose:att-path", &path.display().to_string());
+    w.click("mail:compose:att-add");
+    w.settle();
+    path
+}
+
+fn compose_of(w: &W) -> &crate::mail::compose_ui::Compose {
+    w.app.mail.compose.as_ref().expect("a compose window is open")
+}
+
+fn att_names(w: &W) -> Vec<String> {
+    compose_of(w).draft.attachments.iter().map(|a| a.name.clone()).collect()
+}
+
+fn ask_names(w: &W) -> Vec<String> {
+    compose_of(w).disk_asks.iter().map(|q| q.name().to_string()).collect()
+}
+
+/// Apply what the compose view would ask for, without a click (where two dialogs would lie over each other).
+fn apply_out(w: &mut W, out: crate::mail::compose_ui::ComposeOut) {
+    let cfg = w.app.cfg.clone();
+    w.app.mail.apply_compose_out(&cfg, out);
+}
+
+// spec: MAIL-253, #1491
+// Take out `.map(crate::mail::disk_note::judge)` and the `Ask` arm in `MailView::attach_from_disk` (attach every file at once): the first assertions fail.
+// Make `answer_disk_note` take `whole()` for `DiskAnswer::Stripped`: the secret is in the attachment and the line says "the whole note".
+#[test]
+fn mail_253_a_note_from_disk_with_private_parts_asks_first_shows_them_and_each_choice_does_what_it_says() {
+    let (mut w, _smtp) = compose_world("disk-ask", 0);
+    w.press_text(Key::C, Modifiers::NONE, "c");
+    let path = ask_by_path(&mut w, "Own.md", PRIVATE_NOTE.as_bytes());
+    // nothing is attached before the click; the field is cleared because the file is waiting
+    assert!(compose_of(&w).draft.attachments.is_empty());
+    assert_eq!(ask_names(&w), ["Own.md"]);
+    assert!(compose_of(&w).path.is_empty());
+    // the window: the name, what the note holds, each part with its kind and lines and its text
+    assert!(w.shows("What should go with this note?") && w.shows("Own.md"), "{:?}", w.texts);
+    assert!(w.shows("It holds 1 comment and 1 version of your own."), "{:?}", w.texts);
+    assert!(w.shows("Comment, line 2") && w.shows("Your version, lines 4 to 6"), "{:?}", w.texts);
+    assert!(w.shows("%%SECRET%%") && w.shows("SECRET2"), "the text of the parts is shown: {:?}", w.texts);
+    assert!(w.has("mail:compose:disk:0:strip") && w.has("mail:compose:disk:0:whole") && w.has("mail:compose:disk:0:cancel") && !w.has("mail:compose:disk:cancel-all"));
+    // one click: the copy without them
+    w.click("mail:compose:disk:0:strip");
+    w.frame(vec![]);
+    assert!(ask_names(&w).is_empty() && !w.has("mail:compose:disk:0:strip"), "the question is gone");
+    let a = compose_of(&w).draft.attachments[0].clone();
+    assert_eq!(a.choice, Some(crate::mail::compose::PrivateChoice::Stripped { comments: 1, versions: 1 }));
+    let text = String::from_utf8(a.data.to_vec()).unwrap();
+    assert!(text.starts_with("# Priv\nhello ") && text.contains("\nend\n") && !text.contains("SECRET") && !text.contains("shale"), "{text:?}");
+    assert!(w.shows("Own.md: attached without 1 comment and 1 version of your own."), "{:?}", w.texts);
+    assert!(!w.shows("SECRET") && !w.shows("This note holds"), "{:?}", w.texts);
+    assert!(compose_of(&w).rev > 0, "the draft changed");
+    assert_eq!(std::fs::read(&path).unwrap(), PRIVATE_NOTE.as_bytes(), "the file on disk is not changed");
+    // one click: the whole note, the very bytes of the file
+    ask_by_path(&mut w, "Own.md", PRIVATE_NOTE.as_bytes());
+    w.click("mail:compose:disk:0:whole");
+    w.frame(vec![]);
+    let a = compose_of(&w).draft.attachments[1].clone();
+    assert_eq!((a.data.as_slice(), a.choice), (PRIVATE_NOTE.as_bytes(), Some(crate::mail::compose::PrivateChoice::Whole)));
+    assert!(w.shows("Own.md: the whole note is attached, with 1 comment and 1 version of your own."), "{:?}", w.texts);
+    // one click: not at all
+    ask_by_path(&mut w, "Own.md", PRIVATE_NOTE.as_bytes());
+    w.click("mail:compose:disk:0:cancel");
+    w.frame(vec![]);
+    assert!(ask_names(&w).is_empty() && att_names(&w).len() == 2, "{:?}", att_names(&w));
+    assert_eq!(std::fs::read(&path).unwrap(), PRIVATE_NOTE.as_bytes());
+}
+
+// spec: MAIL-253, #1491
+// Make `answer_disk_note` read the file again (`read_for_attachment`) instead of using the question's bytes: the changed file is attached.
+#[test]
+fn mail_253_a_file_that_changed_on_disk_after_the_question_opened_attaches_the_bytes_that_were_read() {
+    let (mut w, _smtp) = compose_world("disk-changed", 0);
+    w.press_text(Key::C, Modifiers::NONE, "c");
+    let path = ask_by_path(&mut w, "Own.md", PRIVATE_NOTE.as_bytes());
+    std::fs::write(&path, "changed meanwhile\n").unwrap();
+    w.click("mail:compose:disk:0:whole");
+    w.frame(vec![]);
+    assert_eq!(compose_of(&w).draft.attachments[0].data.as_slice(), PRIVATE_NOTE.as_bytes());
+    ask_by_path(&mut w, "Own.md", PRIVATE_NOTE.as_bytes());
+    std::fs::write(&path, "changed again, %%SECRET%%\n").unwrap();
+    w.click("mail:compose:disk:0:strip");
+    w.frame(vec![]);
+    let text = String::from_utf8(compose_of(&w).draft.attachments[1].data.to_vec()).unwrap();
+    assert!(text.starts_with("# Priv\n") && !text.contains("SECRET") && !text.contains("changed"), "{text:?}");
+}
+
+// spec: MAIL-253, #1491
+// Make `attach_from_disk` set `c.error` inside the loop (before the later files are attached): the error of the first file is cleared by `touch`.
+// Replace `c.disk_asks.push(q)` by `c.disk_asks = vec![q]`: the second picked note replaces the first.
+#[test]
+fn mail_253_several_files_get_a_choice_each_plain_ones_attach_at_once_and_no_error_is_hidden() {
+    let (mut w, _smtp) = compose_world("disk-several", 0);
+    for (name, text) in [("Plain.md", "# Plain\n"), ("Own.md", PRIVATE_NOTE), ("Other.md", OTHER_NOTE)] {
+        std::fs::write(w.dir.join(name), text).unwrap();
+    }
+    let files = vec![w.dir.join("missing.bin"), w.dir.join("Plain.md"), w.dir.join("Own.md"), w.dir.join("Other.md")];
+    w.app.pick = crate::file_picker::Host::with_native(Arc::new(Answers(files)));
+    w.press_text(Key::C, Modifiers::NONE, "c");
+    w.click("mail:compose:att-browse");
+    w.until("the two questions are open", |a| a.mail.compose.as_ref().is_some_and(|c| c.disk_asks.len() == 2));
+    w.settle();
+    assert_eq!(att_names(&w), ["Plain.md"], "the plain note is attached at once");
+    assert!(compose_of(&w).error.as_deref().is_some_and(|e| e.contains("missing.bin")), "the error of the first file is not hidden: {:?}", compose_of(&w).error);
+    assert_eq!(ask_names(&w), ["Own.md", "Other.md"]);
+    assert!(w.shows("Do not attach any of them") && w.has("mail:compose:disk:1:strip") && w.shows("OTHER") && w.shows("SECRET2"), "{:?}", w.texts);
+    // a choice each: the second one without its comment, then the first one whole
+    w.click("mail:compose:disk:1:strip");
+    w.frame(vec![]);
+    assert_eq!((att_names(&w), ask_names(&w)), (vec!["Plain.md".to_string(), "Other.md".to_string()], vec!["Own.md".to_string()]));
+    w.click("mail:compose:disk:0:whole");
+    w.frame(vec![]);
+    let atts = compose_of(&w).draft.attachments.clone();
+    assert_eq!(atts.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(), ["Plain.md", "Other.md", "Own.md"]);
+    use crate::mail::compose::PrivateChoice;
+    assert_eq!(atts.iter().map(|a| a.choice).collect::<Vec<_>>(), [None, Some(PrivateChoice::Stripped { comments: 1, versions: 0 }), Some(PrivateChoice::Whole)]);
+    assert_eq!(atts[1].data.as_slice(), "# Other\n x\n".as_bytes());
+    // more files picked while a question is open join the list; one button leaves out all that are open
+    let (own, other) = (w.dir.join("Own.md"), w.dir.join("Other.md"));
+    apply_out(&mut w, crate::mail::compose_ui::ComposeOut { attach_files: vec![own], ..Default::default() });
+    apply_out(&mut w, crate::mail::compose_ui::ComposeOut { attach_files: vec![other], ..Default::default() });
+    assert_eq!(ask_names(&w), ["Own.md", "Other.md"]);
+    w.settle();
+    w.click("mail:compose:disk:cancel-all");
+    w.frame(vec![]);
+    assert!(ask_names(&w).is_empty() && att_names(&w).len() == 3, "{:?}", att_names(&w));
+}
+
+// spec: MAIL-253, #1491
+// Take out the `undecided_words` test at the top of `compose_send` (and of `compose_queue`, `compose_close`): the mail goes out with a question open, or the window closes.
+// Take out the `if let Some(c) = self.compose.as_mut().filter(|c| before.is_some() && c.error == before)` block in `apply_disk_answers`: the refusal stays after Cancel.
+#[test]
+fn mail_253_while_a_question_is_open_the_mail_cannot_be_sent_or_closed_and_after_the_answer_it_can() {
+    use crate::mail::compose_ui::{Ask, ComposeOut};
+    let (mut w, smtp) = compose_world("disk-send", 1);
+    w.press_text(Key::C, Modifiers::NONE, "c");
+    w.typ("mail:compose:to", "bob@x.de");
+    w.typ("mail:compose:subject", "Plans");
+    w.write_body("Hello Bob");
+    ask_by_path(&mut w, "Own.md", PRIVATE_NOTE.as_bytes());
+    let said = "Decide first what is attached of “Own.md”.";
+    // the button is disabled and says why
+    w.click("mail:compose:send");
+    assert!(w.compose_open() && w.items().is_empty() && smtp.state().commands.is_empty());
+    // the shortcut
+    w.ctrl_enter();
+    assert!(w.compose_open() && w.items().is_empty() && smtp.state().commands.is_empty());
+    assert_eq!(compose_of(&w).error.as_deref(), Some(said));
+    assert!(w.shows(said), "said in the compose window: {:?}", w.texts);
+    // "Send anyway"
+    w.app.mail.compose.as_mut().unwrap().error = None;
+    w.app.mail.compose.as_mut().unwrap().ask = Some(Ask::Confirm(vec![crate::mail::compose::Confirm::NoBody]));
+    apply_out(&mut w, ComposeOut { confirm_yes: true, ..Default::default() });
+    assert!(w.compose_open() && w.items().is_empty() && smtp.state().commands.is_empty());
+    assert_eq!(compose_of(&w).error.as_deref(), Some(said));
+    w.app.mail.compose.as_mut().unwrap().ask = None;
+    // closing
+    w.app.mail.compose.as_mut().unwrap().error = None;
+    apply_out(&mut w, ComposeOut { close: true, ..Default::default() });
+    assert!(w.compose_open() && compose_of(&w).ask.is_none(), "the window did not close and asked nothing else");
+    assert_eq!(compose_of(&w).error.as_deref(), Some(said));
+    // leaving the question out takes its refusal away; any other error stays
+    apply_out(&mut w, ComposeOut { disk_answer: Some((0, crate::mail::compose_ui::DiskAnswer::Cancel)), ..Default::default() });
+    assert!(ask_names(&w).is_empty() && compose_of(&w).error.is_none(), "the refusal went with the question: {:?}", compose_of(&w).error);
+    ask_by_path(&mut w, "Own.md", PRIVATE_NOTE.as_bytes());
+    let missing = w.dir.join("missing.bin");
+    apply_out(&mut w, ComposeOut { attach_files: vec![missing], ..Default::default() });
+    assert!(compose_of(&w).error.as_deref().is_some_and(|e| e.contains("missing.bin")));
+    apply_out(&mut w, ComposeOut { disk_cancel_all: true, ..Default::default() });
+    assert!(ask_names(&w).is_empty() && compose_of(&w).error.as_deref().is_some_and(|e| e.contains("missing.bin")), "another error stays");
+    ask_by_path(&mut w, "Own.md", PRIVATE_NOTE.as_bytes());
+    // the answer, and then the mail goes (the choice is in it)
+    w.click("mail:compose:disk:0:strip");
+    w.frame(vec![]);
+    w.ctrl_enter();
+    w.until("sent", |_| smtp.state().received.len() == 1);
+    let m = crate::mail::parse(&smtp.state().received[0].data);
+    assert_eq!(m.attachments.len(), 1);
+    assert!(!String::from_utf8_lossy(&m.attachments[0].data).contains("SECRET"), "the copy without the parts went");
+}
+
+// spec: MAIL-253, #1491
+// Make the Enter of the path field attach (call `answer_disk_note` for the first question when a question opens): the attachment list is not empty after Enter.
+// Take out `.lock_focus(c.disk_asks.is_empty())` in `compose_view` (use `.lock_focus(true)`): Tab stops in the text of the mail and never reaches the buttons.
+#[test]
+fn mail_253_enter_attaches_nothing_tab_reaches_every_button_and_esc_leaves_the_note_out() {
+    let (mut w, _smtp) = compose_world("disk-keys", 0);
+    w.press_text(Key::C, Modifiers::NONE, "c");
+    let path = w.dir.join("Own.md");
+    std::fs::write(&path, PRIVATE_NOTE).unwrap();
+    w.typ("mail:compose:att-path", &path.display().to_string());
+    w.press(Key::Enter, Modifiers::NONE);
+    w.settle();
+    assert_eq!(ask_names(&w), ["Own.md"], "Enter in the path field opened the question");
+    for _ in 0..3 {
+        w.press(Key::Enter, Modifiers::NONE);
+    }
+    assert!(compose_of(&w).draft.attachments.is_empty() && ask_names(&w) == ["Own.md"], "Enter attaches nothing");
+    // Tab walks to every button of the question
+    let mut reached = std::collections::BTreeSet::new();
+    for _ in 0..200 {
+        w.press(Key::Tab, Modifiers::NONE);
+        let Some(id) = w.ctx.memory(|m| m.focused()) else { continue };
+        let Some(r) = w.ctx.read_response(id) else { continue };
+        for which in ["strip", "whole", "cancel"] {
+            if r.rect == w.rect(&format!("mail:compose:disk:0:{which}")) {
+                reached.insert(which);
+            }
+        }
+    }
+    assert_eq!(reached.len(), 3, "reached: {reached:?}");
+    assert!(compose_of(&w).draft.attachments.is_empty(), "no Tab or Enter attached anything");
+    // Esc: the note is left out, the window stays
+    w.esc();
+    assert!(w.compose_open() && ask_names(&w).is_empty() && compose_of(&w).draft.attachments.is_empty());
+    assert!(!w.has("mail:compose:disk:0:whole"));
+}
+
+// spec: MAIL-253, #1491
+// Take out `c.crypting.is_none()` in `answer_disk_note` (and the `enabled` of the buttons): the click decides while signing runs.
+#[test]
+fn mail_253_nothing_is_decided_while_signing_or_encrypting_runs() {
+    let (mut w, _smtp) = compose_world("disk-crypting", 0);
+    w.press_text(Key::C, Modifiers::NONE, "c");
+    ask_by_path(&mut w, "Own.md", PRIVATE_NOTE.as_bytes());
+    w.app.mail.compose.as_mut().unwrap().crypting = Some(Arc::new(std::sync::atomic::AtomicBool::new(false)));
+    w.frame(vec![]);
+    w.click("mail:compose:disk:0:whole");
+    apply_out(&mut w, crate::mail::compose_ui::ComposeOut { disk_answer: Some((0, crate::mail::compose_ui::DiskAnswer::Whole)), ..Default::default() });
+    assert!(compose_of(&w).draft.attachments.is_empty() && ask_names(&w) == ["Own.md"]);
+    w.app.mail.compose.as_mut().unwrap().crypting = None;
+    w.frame(vec![]);
+    w.click("mail:compose:disk:0:whole");
+    assert_eq!(att_names(&w), ["Own.md"]);
+}
+
+// spec: MAIL-253, #1491
+// Take out the `stop.store(true, Ordering::SeqCst)` block in `attach_from_disk`: the job is not stopped. Take out `.filter(|_| added)`: it is stopped by files that all failed.
+// Take out `std::mem::take(&mut c.stopped_by_files)` in `queue_failed` (use `false`): the words are "Cancelled." instead.
+#[test]
+fn mail_253_files_that_arrive_while_signing_stop_the_sending() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let (mut w, _smtp) = compose_world("disk-sign", 0);
+    w.press_text(Key::C, Modifiers::NONE, "c");
+    std::fs::write(w.dir.join("Own.md"), PRIVATE_NOTE).unwrap();
+    std::fs::write(w.dir.join("Plain.md"), "# Plain\n").unwrap();
+    let flag = Arc::new(AtomicBool::new(false));
+    w.app.mail.compose.as_mut().unwrap().crypting = Some(flag.clone());
+    let pick = |w: &mut W, name: &str| {
+        let p = w.dir.join(name);
+        apply_out(w, crate::mail::compose_ui::ComposeOut { attach_files: vec![p], ..Default::default() });
+    };
+    // every file failed to read: the job goes on
+    pick(&mut w, "missing.bin");
+    assert!(!flag.load(Ordering::SeqCst) && !compose_of(&w).stopped_by_files);
+    // a question
+    pick(&mut w, "Own.md");
+    assert!(flag.load(Ordering::SeqCst) && compose_of(&w).stopped_by_files);
+    assert_eq!(ask_names(&w), ["Own.md"]);
+    // a plain file
+    flag.store(false, Ordering::SeqCst);
+    pick(&mut w, "Plain.md");
+    assert!(flag.load(Ordering::SeqCst));
+    assert_eq!(att_names(&w), ["Plain.md"]);
+    // the job ends with its own "Cancelled.": the window says why instead, once
+    let words = "Files were added while the mail was being signed or encrypted, so it was not sent. Look at them and send again.";
+    w.app.mail.compose.as_mut().unwrap().crypting = None;
+    w.app.mail.queue_failed("Cancelled.".into());
+    assert_eq!(compose_of(&w).error.as_deref(), Some(words));
+    w.frame(vec![]);
+    assert!(w.shows(words), "{:?}", w.texts);
+    assert!(compose_of(&w).disk_asks.len() == 1, "the question is open");
+    w.app.mail.queue_failed("Cancelled.".into());
+    assert_eq!(compose_of(&w).error.as_deref(), Some("Cancelled."));
+}
+
+/// A compose window with a mail written and one question open, as a job that signs would have left it; and the mail queued from that draft, as the job does.
+fn late_files_world(tag: &str) -> (W, crate::mail::outbox::Item, FakeSmtp) {
+    let (mut w, smtp) = compose_world(tag, 10);
+    w.press_text(Key::C, Modifiers::NONE, "c");
+    w.typ("mail:compose:to", "bob@x.de");
+    w.typ("mail:compose:subject", "Plans");
+    w.write_body("Hello Bob");
+    ask_by_path(&mut w, "Own.md", PRIVATE_NOTE.as_bytes());
+    let att = crate::mail::compose::Att { name: "a.txt".into(), mime: "text/plain".into(), data: Arc::new(b"x".to_vec()), ..Default::default() };
+    w.app.mail.compose.as_mut().unwrap().draft.attachments.push(att);
+    let ob = w.app.mail.outbox.clone().unwrap();
+    let acct = w.app.cfg.mail_accounts[0].clone();
+    let draft = compose_of(&w).draft.clone();
+    let item = crate::mail::send::queue_draft(&ob, &acct, &draft, 10, crate::time::now(), &crate::today::today_string()).unwrap();
+    let c = w.app.mail.compose.as_mut().unwrap();
+    c.crypting = Some(Arc::new(std::sync::atomic::AtomicBool::new(true)));
+    c.stopped_by_files = true;
+    (w, item, smtp)
+}
+
+// spec: MAIL-253, #1491
+// Take out the `ob.undo(…)` branch in `MailView::queued_ok` (call `finish_queued` at once): the window closes and the question is lost.
+#[test]
+fn mail_253_a_mail_queued_after_files_arrived_is_taken_back_and_the_window_stays_as_it_is() {
+    let (mut w, item, smtp) = late_files_world("disk-late");
+    assert_eq!(w.items().len(), 1, "the job queued it");
+    w.app.mail.queued_ok(item.clone());
+    assert!(w.compose_open() && ask_names(&w) == ["Own.md"], "the window stays with its question");
+    assert!(w.items().is_empty(), "the outbox has no entry for it any more");
+    let words = "Files were added while the mail was being signed or encrypted, so it was not sent. Look at them and send again.";
+    assert_eq!(compose_of(&w).error.as_deref(), Some(words));
+    w.frame(vec![]);
+    assert!(w.shows(words), "{:?}", w.texts);
+    assert!(smtp.state().commands.is_empty() && smtp.state().received.is_empty(), "nothing reached the server");
+    // the draft is in Drafts again, and the window saves over it
+    let ob = w.app.mail.outbox.clone().unwrap();
+    assert!(ob.load_draft(&item.account, &item.id).is_ok());
+    w.app.mail.compose.as_mut().unwrap().crypting = None;
+    w.app.mail.compose.as_mut().unwrap().draft.subject = "Plans, later".into();
+    w.app.mail.compose.as_mut().unwrap().touch();
+    assert!(w.app.mail.compose_save());
+    assert_eq!(ob.load_draft(&item.account, &item.id).unwrap().0.subject, "Plans, later");
+}
+
+// spec: MAIL-253, #1491
+// Take out the `self.notices.push(…)` in `queued_ok`: the window closes with nothing said. Make it call `queue_failed` whatever `undo` says: the window claims it was not sent.
+#[test]
+fn mail_253_a_mail_that_is_already_on_its_way_is_not_claimed_unsent_and_says_what_it_went_without() {
+    for state in ["sending", "sent"] {
+        let (mut w, item, _smtp) = late_files_world(&format!("disk-gone-{state}"));
+        let ob = w.app.mail.outbox.clone().unwrap();
+        let later = crate::time::now() + 100;
+        ob.begin_send(&item.account, &item.id, later).unwrap();
+        if state == "sent" {
+            ob.finish(&item.account, &item.id, crate::mail::outbox::Outcome::Sent, later).unwrap();
+        }
+        w.app.mail.queued_ok(item);
+        assert!(!w.compose_open(), "{state}: the window is done");
+        assert_eq!(w.app.mail.notices.last().map(String::as_str), Some("The mail was already on its way and went without the files you added last."), "{state}");
+    }
+}
+
+// spec: MAIL-253, #1491
+// Take out the `ob.list(…)` state in `queued_ok` (decide by the answer of `undo` alone): the window closes and says the mail was on its way, though it was never sent.
+// Take out the `c.touch()` there: the next autosave does not write the draft.
+#[test]
+fn mail_253_an_undo_that_fails_after_it_marked_the_entry_is_still_a_mail_taken_back() {
+    let (mut w, item, smtp) = late_files_world("disk-undo-fails");
+    let ob = w.app.mail.outbox.clone().unwrap();
+    // the attachment file of the queued mail is gone: `undo` marks the entry Undone and then cannot read it
+    let file = w.app.mail.root.join("outbox").join(&item.account).join(format!("{}.att", item.id)).join(&item.draft.attachments[0].file);
+    assert!(file.is_file(), "{}", file.display());
+    std::fs::remove_file(&file).unwrap();
+    w.app.mail.queued_ok(item.clone());
+    assert!(w.app.mail.notices.is_empty(), "{:?}", w.app.mail.notices);
+    assert!(w.compose_open() && ask_names(&w) == ["Own.md"], "the window stays with its question");
+    assert_eq!(ob.list(None).iter().map(|i| i.state).collect::<Vec<_>>(), [crate::mail::outbox::State::Undone], "the entry was marked");
+    assert!(compose_of(&w).error.as_deref().is_some_and(|e| e.starts_with("Files were added while the mail was being signed")));
+    assert!(smtp.state().commands.is_empty());
+    // autosave would write it: the window counts as unsaved
+    assert!(compose_of(&w).unsaved() && compose_of(&w).last_edit.is_some());
+    assert!(w.app.mail.compose_save());
+    assert_eq!(ob.load_draft(&item.account, &item.id).unwrap().0.subject, "Plans");
+}
+
+// spec: MAIL-253, #1491
+// Take out the `stopped_by_files` test at the top of `queued_ok`: a mail that was queued as usual is taken back again.
+#[test]
+fn mail_253_a_mail_queued_with_no_file_added_meanwhile_finishes_the_window_as_before() {
+    let (mut w, item, _smtp) = late_files_world("disk-plain");
+    w.app.mail.compose.as_mut().unwrap().stopped_by_files = false;
+    w.app.mail.queued_ok(item);
+    assert!(!w.compose_open() && w.items().len() == 1);
+}
+
+// spec: MAIL-253, #1491
+// Make `answer_disk_note` remove the question before `add_attachment` is tried: a file over the limit is lost with its error.
+#[test]
+fn mail_253_a_file_that_does_not_fit_stays_in_the_window_with_the_error_said_there() {
+    let (mut w, _smtp) = compose_world("disk-limit", 0);
+    w.press_text(Key::C, Modifiers::NONE, "c");
+    ask_by_path(&mut w, "Own.md", PRIVATE_NOTE.as_bytes());
+    let rest = 50;
+    let big = crate::mail::compose::Att { name: "big.bin".into(), mime: "application/octet-stream".into(), data: Arc::new(vec![0u8; crate::mail::compose::MAX_ATTACHMENTS_TOTAL - rest]), ..Default::default() };
+    w.app.mail.compose.as_mut().unwrap().draft.attachments.push(big);
+    w.click("mail:compose:disk:0:whole");
+    w.frame(vec![]);
+    assert_eq!((att_names(&w), ask_names(&w)), (vec!["big.bin".to_string()], vec!["Own.md".to_string()]), "the whole note (80 bytes) does not fit");
+    assert!(w.shows("The attachments together may not be bigger than 25 MB"), "said in the window: {:?}", w.texts);
+    // the copy without the parts (about 19 bytes) fits
+    w.click("mail:compose:disk:0:strip");
+    w.frame(vec![]);
+    assert_eq!((att_names(&w), ask_names(&w)), (vec!["big.bin".to_string(), "Own.md".to_string()], Vec::<String>::new()));
+}
+
+// spec: MAIL-253, #1491
+// Make `Compose::undecided_words` ignore `disk_asks` for the draft (put the undecided file into `draft.attachments`): the saved draft would hold it; the first assertion fails.
+// Take out `choice` of the serialized `Att` (`skip`): the reopened draft has no choice and no line.
+#[test]
+fn mail_253_a_saved_and_reopened_draft_does_not_ask_again_and_keeps_its_line() {
+    let (mut w, _smtp) = compose_world("disk-reopen", 0);
+    w.press_text(Key::C, Modifiers::NONE, "c");
+    w.typ("mail:compose:subject", "Saved");
+    ask_by_path(&mut w, "Own.md", PRIVATE_NOTE.as_bytes());
+    assert!(w.app.mail.compose_save());
+    let (account, id) = {
+        let d = &compose_of(&w).draft;
+        (d.account.clone(), d.id.clone())
+    };
+    let (saved, _) = w.app.mail.outbox.clone().unwrap().load_draft(&account, &id).unwrap();
+    assert!(saved.attachments.is_empty(), "a draft saved while a question is open holds no undecided file");
+    w.click("mail:compose:disk:0:strip");
+    w.frame(vec![]);
+    assert!(w.app.mail.compose_save());
+    w.app.mail.compose = None;
+    w.app.mail.open_draft(&account, &id);
+    w.settle();
+    assert!(ask_names(&w).is_empty(), "no file is asked about again");
+    let a = compose_of(&w).draft.attachments[0].clone();
+    assert_eq!(a.choice, Some(crate::mail::compose::PrivateChoice::Stripped { comments: 1, versions: 1 }));
+    assert!(!String::from_utf8_lossy(&a.data).contains("SECRET"));
+    assert!(w.shows("Own.md: attached without 1 comment and 1 version of your own."), "{:?}", w.texts);
+}
+
+// spec: MAIL-253, MAIL-127, #1491
+// Make `attach_from_vault` call `attach_from_disk`: the vault note is asked about.
+#[test]
+fn mail_253_a_note_from_the_vault_picker_is_not_asked_about() {
+    let (mut w, _smtp) = compose_world("disk-vault", 0);
+    std::fs::write(w.dir.join("Priv.md"), PRIVATE_NOTE).unwrap();
+    w.app.actions.push(crate::app::Action::Rescan);
+    w.until("the vault knows the note", |a| a.mail.vault.as_ref().is_some_and(|v| v.files.iter().any(|f| f.0 == "Priv.md")));
+    w.press_text(Key::C, Modifiers::NONE, "c");
+    w.click("mail:compose:att-vault");
+    w.settle();
+    w.type_text("priv");
+    w.frame(vec![]);
+    w.click("mail:picker:0");
+    w.frame(vec![]);
+    assert_eq!(att_names(&w), ["Priv.md"]);
+    assert!(ask_names(&w).is_empty() && compose_of(&w).draft.attachments[0].choice.is_none());
+    assert!(w.shows("1 of your versions was not attached"), "the old notice is as before: {:?}", w.texts);
+}
+
+// spec: MAIL-253, #1491
+// Put the text of a part into `rec(rects, format!(…))`, the title, or `q.error`: the secret is in a key or a title.
+#[test]
+fn mail_253_the_text_of_a_part_is_painted_only_as_the_part_and_in_no_title_key_error_or_line() {
+    let (mut w, _smtp) = compose_world("disk-nosecret", 0);
+    w.press_text(Key::C, Modifiers::NONE, "c");
+    ask_by_path(&mut w, "Own.md", PRIVATE_NOTE.as_bytes());
+    let c = compose_of(&w);
+    assert!(c.error.is_none() && c.notes.is_empty());
+    assert!(w.app.mail.rects.iter().all(|r| !r.0.contains("SECRET")), "no key of a control holds the text");
+    let painted: Vec<&String> = w.texts.iter().map(|t| &t.0).filter(|t| t.contains("SECRET")).collect();
+    assert!(painted.iter().all(|t| t.as_str() == "%%SECRET%%" || t.as_str() == "SECRET2"), "{painted:?}");
+    assert!(!format!("{:?}", c.disk_asks).contains("SECRET"), "Debug holds no text");
+    assert!(c.private_notices().is_empty());
+    // nothing of it after the answer either
+    w.click("mail:compose:disk:0:cancel");
+    w.frame(vec![]);
+    assert!(!w.shows("SECRET"), "{:?}", w.texts);
+}
+
+// spec: MAIL-253, MAIL-127, #1491
+// Take out the `c.comments == 0 && c.versions == 0 && c.doubt.is_none()` guard of the `Stripped` arm in `Compose::private_notices`: "attached without" is said for bytes that still hold them.
+#[test]
+fn mail_253_the_line_says_what_was_chosen_and_falls_back_to_the_warning_when_the_bytes_say_otherwise() {
+    use crate::mail::compose::{Att, Draft, PrivateChoice};
+    let lines = |bytes: &[u8], choice: Option<PrivateChoice>| {
+        let att = Att { name: "Plan.md".into(), mime: "text/markdown".into(), data: Arc::new(bytes.to_vec()), file: String::new(), choice };
+        let mut c = crate::mail::compose_ui::Compose::new(Draft { attachments: vec![att], ..Draft::default() });
+        c.refresh_private();
+        c.private_notices()
+    };
+    let stripped = |comments, versions| Some(PrivateChoice::Stripped { comments, versions });
+    assert_eq!(lines(b"plain\n", stripped(2, 1)), ["Plan.md: attached without 2 comments and 1 version of your own."]);
+    assert_eq!(lines(b"plain\n", stripped(1, 0)), ["Plan.md: attached without 1 comment."]);
+    assert_eq!(lines(b"plain\n", stripped(0, 3)), ["Plan.md: attached without 3 versions of your own."]);
+    // the bytes still hold a comment: the normal warning
+    assert_eq!(lines(b"a %%b%%\n", stripped(1, 0)), ["Plan.md: This note holds 1 comment. It is sent with the file."]);
+    // the whole note, singular and plural
+    assert_eq!(lines(PRIVATE_NOTE.as_bytes(), Some(PrivateChoice::Whole)), ["Plan.md: the whole note is attached, with 1 comment and 1 version of your own."]);
+    assert_eq!(lines(b"%%a%% %%b%%\n", Some(PrivateChoice::Whole)), ["Plan.md: the whole note is attached, with 2 comments."]);
+    // a doubt and an unreadable text keep the existing words
+    let doubt = lines(b"a %%x%%\nb %% c", Some(PrivateChoice::Whole));
+    assert!(doubt.len() == 1 && doubt[0].starts_with("Plan.md: This note holds 1 comment.") && doubt[0].contains("Line 2 has a") && !doubt[0].contains("whole note is attached"), "{doubt:?}");
+    let damaged = ["Größe %%SECRET%% ".as_bytes(), &[0xff][..], " und mehr".as_bytes()].concat();
+    assert_eq!(lines(&damaged, Some(PrivateChoice::Whole)), ["Plan.md: Shale could not check this note for comments and versions of your own. It is sent as it is."]);
+    // no choice: as before; a whole note with nothing in it: no line
+    assert_eq!(lines(PRIVATE_NOTE.as_bytes(), None), ["Plan.md: This note holds 1 comment and 1 version of your own. They are sent with the file."]);
+    assert!(lines(b"plain\n", Some(PrivateChoice::Whole)).is_empty());
 }
 
 // ------------------------------------------------------------ phase 4: signing and encrypting (ADR-0011)

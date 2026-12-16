@@ -50,9 +50,17 @@ fn first_doubt(text: &str, scanned: &Scanned) -> Option<(usize, &'static str)> {
 /// marker of the program is no comment, an Excalidraw file has none. It is **never switched off** by [`Off`] (that is for the editor's parse of a block):
 /// a count that missed a comment would say less than the file holds. Never the text of a comment.
 pub fn count(text: &str) -> (usize, Option<(usize, &'static str)>) {
+    let (ranges, doubt) = found(text);
+    (ranges.len(), doubt)
+}
+
+/// The scan behind [`count`]: the byte ranges of the comments of a **note file** (delimiters included, in order) and the first place in doubt, by the same rules as `count`.
+/// `count` is derived from it, so a caller that shows the comments (the question before a note from disk is attached, MAIL-253, #1491) and the count cannot disagree.
+pub fn found(text: &str) -> (Vec<Range<usize>>, Option<(usize, &'static str)>) {
     let _on = Off::set(false);
     let scanned = scan(text, Of::Export);
-    (scanned.ranges.len(), first_doubt(text, &scanned))
+    let doubt = first_doubt(text, &scanned);
+    (scanned.ranges, doubt)
 }
 
 /// The byte offset, within `comment` (one comment as [`find`] gives it, delimiters included), of the first `<!--` inside it (its own marks aside) that has no `-->` behind it

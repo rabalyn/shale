@@ -12,6 +12,7 @@ pub(crate) mod crypto;
 pub(crate) mod db;
 pub(crate) mod demo;
 pub(crate) mod dialog;
+pub(crate) mod disk_note;
 #[cfg(test)]
 mod env_tests;
 pub(crate) mod gpg;
