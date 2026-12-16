@@ -51,6 +51,8 @@ pub enum Reason {
     QuoteKept,
     /// the version holds the message and cannot be cleaned of the blocks of the person's below it for sure (a check line that is foreign, damaged or cut)
     Unclear,
+    /// an old version of the note is still in the repository after the collection: git keeps it for a stash, an annotated tag or a pack that is kept (CHAT-573)
+    KeptByGit,
 }
 
 impl Reason {
@@ -68,6 +70,7 @@ impl Reason {
             Reason::UnknownQuote => "it quotes a message with the same id from a note that is not known to be the same",
             Reason::QuoteKept => "it quotes the message with its text, which a rewrite from another device does not change",
             Reason::Unclear => "its check line cannot be read for sure, so what the person wrote below the message is not cleaned",
+            Reason::KeptByGit => "git still keeps an old version of it after the clean-up (a stash, an annotated tag or a pack that is kept holds it)",
         }
     }
 }

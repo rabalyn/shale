@@ -528,6 +528,8 @@ pub(super) fn stream_blobs(repo: &Repo, ids: &[String], limit: u64, each: &mut d
         }
     }
     for chunk in plan_chunks(&wanted, CHUNK_COUNT, CHUNK_BYTES) {
+        // a request to stop is looked at between two chunks (CHAT-573)
+        super::check_cancel()?;
         for blob in read(repo, &chunk, "blob")? {
             #[cfg(test)]
             BLOBS_READ.with(|c| c.set(c.get() + 1));

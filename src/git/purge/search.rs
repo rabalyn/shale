@@ -410,27 +410,29 @@ fn remains_of(raw: BTreeMap<(Vec<u8>, Reason), BTreeSet<String>>) -> Vec<Remain>
     raw.into_iter().map(|((path, reason), blobs)| Remain { note: String::from_utf8_lossy(&path).into_owned(), versions: blobs.len(), reason }).collect()
 }
 
-/// The files of the deletions in every commit (the notes are the search's own business).
-fn fill_files(repo: &super::Repo, t: &Targets, shas: &[String], commits: &mut [Seen]) -> Result<(), String> {
+/// The files of the deletions in every commit (the notes are the search's own business), and the blobs they are (path, id).
+fn fill_files(repo: &super::Repo, t: &Targets, shas: &[String], commits: &mut [Seen]) -> Result<BTreeSet<(Vec<u8>, String)>, String> {
+    let mut blobs = BTreeSet::new();
     if t.files.is_empty() {
-        return Ok(());
+        return Ok(blobs);
     }
     let paths: Vec<Vec<u8>> = t.files.iter().cloned().collect();
     for (c, found) in commits.iter_mut().zip(objects::walk(repo, shas, &paths)?) {
+        blobs.extend(found.iter().map(|f| (paths[f.path].clone(), f.oid.clone())));
         c.files.extend(found.into_iter().map(|f| paths[f.path].clone()));
     }
-    Ok(())
+    Ok(blobs)
 }
 
 /// Every commit reachable from `tips` with the files it holds and the notes of interest (the versions of the deletions, and those that change), what the deletions make of them,
 /// and what holds a block id and is not cleaned. `visit` is shown every version of the deletions while its text is at hand.
 pub(super) fn scan(repo: &super::Repo, t: &Targets, tips: &[String], scope: &Scope, visit: &mut dyn FnMut(&Visit<'_>)) -> Result<Scan, String> {
     if tips.is_empty() || (t.notes.is_empty() && t.files.is_empty()) {
-        return Ok(Scan { commits: vec![], unclear: vec![], fixed: HashMap::new(), remains: vec![], decisive: HashSet::new() });
+        return Ok(Scan { commits: vec![], unclear: vec![], fixed: HashMap::new(), remains: vec![], decisive: HashSet::new(), file_blobs: BTreeSet::new() });
     }
     let mut commits: Vec<Seen> = list_commits(repo, tips)?.into_iter().map(|(sha, parents)| Seen { sha, parents, notes: vec![], files: vec![] }).collect();
     let shas: Vec<String> = commits.iter().map(|c| c.sha.clone()).collect();
-    fill_files(repo, t, &shas, &mut commits)?;
+    let file_blobs = fill_files(repo, t, &shas, &mut commits)?;
     let names = vec![BTreeSet::new(); t.deletions.len()];
     let mut run = Run { t, scope, fixed: HashMap::new(), matched: HashSet::new(), unclear: BTreeMap::new(), remains: BTreeMap::new(), visit, pass: Pass::First, names, later: BTreeSet::new(), decisive: HashSet::new() };
     let walk = if t.deletions.is_empty() { None } else { Some(objects::walk_notes(repo, &shas)?) };
@@ -472,5 +474,5 @@ pub(super) fn scan(repo: &super::Repo, t: &Targets, tips: &[String], scope: &Sco
         }
     }
     let unclear = run.unclear.into_iter().map(|(p, b)| (String::from_utf8_lossy(&p).into_owned(), b.len())).collect();
-    Ok(Scan { commits, unclear, fixed: run.fixed, remains: remains_of(run.remains), decisive: run.decisive })
+    Ok(Scan { commits, unclear, fixed: run.fixed, remains: remains_of(run.remains), decisive: run.decisive, file_blobs })
 }

@@ -4,7 +4,7 @@
 //! and the history a remote has only when the person turned that on **and** says yes to this run.
 
 use super::ShaleApp;
-use crate::busy::{self, Key};
+use crate::busy::{self, Cancel, Key};
 use crate::git::purge::{self, Assessment, Consent, Outcome, Remain};
 use crate::git::{history, Git, Options, TreeLock};
 use crate::gitsync;
@@ -85,7 +85,7 @@ fn settled(o: &Outcome) -> bool {
     match o {
         Outcome::Clean | Outcome::Unclear(_) | Outcome::Purged { .. } => true,
         Outcome::Left { rest, .. } => settled(rest),
-        Outcome::NeedsConsent(_) | Outcome::Incomplete { .. } => false,
+        Outcome::NeedsConsent(_) | Outcome::Incomplete { .. } | Outcome::Stopped => false,
     }
 }
 
@@ -93,21 +93,31 @@ fn settled(o: &Outcome) -> bool {
 /// person said yes to rewriting what a remote has: the repository is synced first, so the rewrite starts from what the
 /// remote has, and pushed with a lease on that.
 pub(crate) fn run_job(git: &Git, root: &Path, history_root: &Path, opts: &Options, tree: &TreeLock, confirmed: bool) -> Result<Outcome, String> {
+    run_job_with(git, root, history_root, opts, tree, confirmed, &Cancel::default())
+}
+
+/// [`run_job`] that stops while it searches and builds when `cancel` says so (CHAT-573): nothing is changed, the deletions stay queued.
+pub(crate) fn run_job_with(git: &Git, root: &Path, history_root: &Path, opts: &Options, tree: &TreeLock, confirmed: bool, cancel: &Cancel) -> Result<Outcome, String> {
     let Some(dir) = purge::existing_store(root) else { return Ok(Outcome::Clean) };
     // a queue that cannot be read is an error, not an empty queue
     let reds = purge::pending_checked(&dir)?;
+    let repo = history::locate(git, root, history_root)?;
+    // a run that was stopped is finished first, also when nothing is queued (a file test when there is none), and before anything is searched (CHAT-573)
+    let kept = purge::finish_stopped(&repo, tree)?;
+    if !kept.is_empty() {
+        purge::write_report(&dir, &kept, &[], crate::time::now()).map_err(|e| format!("the report of what could not be cleaned could not be kept ({e})"))?;
+    }
     if reds.is_empty() {
         return Ok(Outcome::Clean);
     }
-    let repo = history::locate(git, root, history_root)?;
     if confirmed {
         gitsync::sync(git, root, opts, tree)?;
     }
-    let consent = match (confirmed, purge::assess(&repo, &reds)?.tip) {
-        (true, Some(tip)) => Consent::Given { tip },
-        _ => Consent::No,
+    let consent = match confirmed.then(|| purge::assess(&repo, &reds)).transpose()?.and_then(|a| a.tip) {
+        Some(tip) => Consent::Given { tip },
+        None => Consent::No,
     };
-    let result = purge::run(&repo, opts, tree, &reds, &consent);
+    let result = purge::run_with(&repo, opts, tree, &reds, &consent, cancel);
     let now = crate::time::now();
     // a run that found nothing, purged, or is finished except for paths that cannot be searched and versions that were not cleaned is done; one that asks or failed is tried
     // again in an hour. The report of what was left is on the disk **before** the deletions leave the queue: when it cannot be written they stay (CHAT-447, CHAT-571)
@@ -159,7 +169,9 @@ impl ShaleApp {
         let waiting = queue.map(|q| q.len()).unwrap_or(0);
         self.sync.purge.waiting = waiting;
         let due = asked || crate::time::now() - purge::last_run(&dir) >= EVERY_SECS;
-        if waiting == 0 || !due || self.sync.running() || self.sync.lfs_job_running() || self.history.busy() || self.git_version().is_none() {
+        // the note of a run that was stopped is finished at once, also when nothing is queued (a file test, CHAT-573)
+        let stopped = history::locate(&self.sync.git, &root, &self.usage.places.history).is_ok_and(|repo| purge::note_pending(&repo));
+        if (waiting == 0 && !stopped) || (!due && !stopped) || self.sync.running() || self.sync.lfs_job_running() || self.history.busy() || self.git_version().is_none() {
             ctx.request_repaint_after(LOOK);
             return;
         }
@@ -182,10 +194,11 @@ impl ShaleApp {
         let Some((git, root, history_root, opts)) = self.history_job_data() else { return false };
         let tree = self.sync.tree.clone();
         let ctx = self.ctx.clone();
-        let job = self.busy.spawn(
+        // the task can be stopped (Cancel in the indicator) while it searches and builds; from the recovery note on it cannot (CHAT-573)
+        let job = self.busy.spawn_cancellable(
             PURGE,
             "Removing deleted chat messages from the history…",
-            move || run_job(&git, &root, &history_root, &opts, &tree, confirmed),
+            move |cancel| run_job_with(&git, &root, &history_root, &opts, &tree, confirmed, cancel),
             move || {
                 if let Some(c) = ctx {
                     c.request_repaint();
@@ -263,6 +276,9 @@ impl ShaleApp {
                 self.sync.purge.status = Some(msg.into());
                 self.toast(msg);
                 self.sync.last_start = None;
+            }
+            Ok(Outcome::Stopped) => {
+                self.sync.purge.status = Some("The removal of deleted chat messages from the history was stopped; nothing was changed and it is tried again later".into());
             }
             Ok(Outcome::NeedsConsent(a)) if self.cfg.chat_purge_synced => self.sync.purge.ask = Some(a),
             Ok(Outcome::NeedsConsent(a)) => {
@@ -426,6 +442,46 @@ mod tests {
         app.sync.forget_git_version();
         app.purge_tick(&ctx);
         assert!(!app.sync.purge.running(), "git is missing");
+    }
+
+    // spec: CHAT-573, CHAT-447
+    #[test]
+    fn chat_573_a_run_that_was_stopped_is_finished_when_nothing_is_queued_and_a_cancelled_run_keeps_the_queue() {
+        let (mut app, d) = test_app("purge-stopped");
+        app.sync.git = hermetic();
+        app.cfg.chat_hold_hours = 0;
+        let root = d.to_path_buf();
+        let (git, history_root) = (app.sync.git.clone(), app.usage.places.history.clone());
+        let repo = history::locate(&git, &root, &history_root).unwrap();
+        history::ensure(&repo).unwrap();
+        for text in [note(false), note(true)] {
+            std::fs::create_dir_all(root.join(NOTE).parent().unwrap()).unwrap();
+            std::fs::write(root.join(NOTE), text).unwrap();
+            history::snapshot(&repo, &app.sync_options(), &Request::new(Reason::Save, vec![PathBuf::from(NOTE)]), &app.sync.tree, Duration::from_secs(5)).unwrap();
+        }
+        let holds = |repo: &history::Repo| repo.run_for_test(&["cat-file", "--batch-all-objects", "--batch"]).contains("hunter2");
+        let dir = purge::store_dir(&root).unwrap();
+        purge::queue(&dir, red()).unwrap();
+        // asked to stop before it starts: nothing is changed and the deletion is still queued
+        let cancel = Cancel::default();
+        cancel.cancel();
+        // the break: in `run_job_with` pass `&Cancel::default()` on to `purge::run_with` (the request is then not looked at): the run purges and the queue is empty
+        let out = run_job_with(&git, &root, &history_root, &app.sync_options(), &app.sync.tree, false, &cancel).unwrap();
+        assert_eq!(out, Outcome::Stopped);
+        assert_eq!(purge::pending(&dir), vec![red()]);
+        assert!(holds(&repo));
+        // a run that ends after the refs moved: the note is left
+        {
+            let _hook = purge::on_point(|p| if p == purge::Point::Moved { Err(purge::CRASH.into()) } else { Ok(()) });
+            assert_eq!(run_job(&git, &root, &history_root, &app.sync_options(), &app.sync.tree, false).unwrap_err(), purge::CRASH);
+        }
+        assert!(purge::note_pending(&repo) && holds(&repo));
+        // nothing is queued any more, and the next run finishes the old one first (a file test tells that there is a note)
+        purge::done(&dir, &[red()], 1).unwrap();
+        assert!(purge::pending(&dir).is_empty());
+        // the break: in `run_job_with` return `Clean` for an empty queue before `finish_stopped`: the note and the old objects stay
+        assert_eq!(run_job(&git, &root, &history_root, &app.sync_options(), &app.sync.tree, false).unwrap(), Outcome::Clean);
+        assert!(!holds(&repo) && !purge::note_pending(&repo));
     }
 
     // spec: CHAT-563, CHAT-447, CHAT-571

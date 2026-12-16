@@ -209,6 +209,10 @@ pub fn tracked(rel: &Path) -> bool {
     !matches!(crate::vault::kind_of(rel), crate::vault::FileKind::Other) && !rel.components().any(|c| c.as_os_str().to_string_lossy().starts_with('.')) && !skipped(rel)
 }
 
+/// Tests: how many git programs the purge started on this thread, through `Repo::run` and its own `exec` (work, not time).
+#[cfg(test)]
+thread_local!(pub(crate) static GIT_RUNS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) });
+
 /// The repository of one vault: the git to run, the vault, and the git directory when it is not
 /// the vault's own `.git`.
 #[derive(Clone, Debug)]
@@ -237,6 +241,8 @@ impl Repo {
 
     /// Run `git -C <vault> [--git-dir=… --work-tree=…] args…`.
     pub(crate) fn run(&self, args: &[OsString]) -> Result<Out, String> {
+        #[cfg(test)]
+        GIT_RUNS.with(|c| c.set(c.get() + 1));
         let o = self.command(args).output().map_err(|e| format!("git could not be started ({}): {e}", self.git.program.display()))?;
         Ok(Out { ok: o.status.success(), stdout: o.stdout, stderr: super::hide_passwords(String::from_utf8_lossy(&o.stderr).trim()) })
     }
