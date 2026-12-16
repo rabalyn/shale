@@ -161,11 +161,11 @@ impl<'a> Writer<'a> {
     fn person_text(&self, target: &str, shown: String) -> String {
         let paper = match (&self.people, &self.book_links) {
             (Some(ask), _) => ask(target),
-            (None, Some(b)) => crate::contacts::colour::export::paper_of_resolved(b.vault, target, b.from.as_deref()),
+            (None, Some(b)) => crate::people::colour::export::paper_of_resolved(b.vault, target, b.from.as_deref()),
             (None, None) => None,
         };
         match paper {
-            Some(c) => format!("#text(fill: rgb(\"{}\"))[{shown}]", crate::contacts::colour::palette::hex_of(c)),
+            Some(c) => format!("#text(fill: rgb(\"{}\"))[{shown}]", crate::people::colour::palette::hex_of(c)),
             None => shown,
         }
     }

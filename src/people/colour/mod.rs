@@ -3,7 +3,7 @@
 //!
 //! # What it knows
 //!
-//! - **Who is a person** ([`is_person`], PPL-004): a note in an address-book folder or a note with `type: person`.
+//! - **Who is a person** ([`is_person`], PPL-004): a note in an address-book folder that is no group (PPL-039) or a note with `type: person`.
 //! - **A person's colours** ([`Colour`], PPL-005, PPL-007 to PPL-010): the *own* colour (the front-matter key `colour`, also
 //!   `color`: one of the 12 palette names or a strict `#rrggbb`, [`own_of`]), the *group* colour (#1183, always none until
 //!   the groups exist, PPL-009) and the *automatic* colour (one of the 12 people linked from the most notes of the last
@@ -21,7 +21,7 @@
 //! - [`of_email`]: an e-mail address (PPL-002: any address in the person note);
 //! - [`of_matrix`]: a Matrix id `@user:server` anywhere in the person note;
 //! - [`of_name`]: a name, the note's name or one of its aliases (`Müller, Hans` is `Hans Müller`);
-//! - [`of_link`]: the target of a `[[link]]`, as the link text writes it (a path or a name or an alias, PPL-013); [`look`] is what a
+//! - [`Snapshot::of_link`]: the target of a `[[link]]`, as the link text writes it (a path or a name or an alias, PPL-013); [`look`] is what a
 //!   link to a person looks like in the theme, cached per theme.
 //!
 //! Each gives a [`Colour`] (`Colour::default()` is no colour: draw as before). [`generation`] changes when the snapshot does,
@@ -62,7 +62,7 @@ use std::path::Path;
 
 pub use auto::State;
 pub use look::{look, Look};
-pub use snapshot::{generation, is_person_note, mode, of_email, of_link, of_matrix, of_name, of_path, snapshot, Snapshot};
+pub use snapshot::{generation, is_person_note, mode, of_email, of_matrix, of_name, of_path, with_colours, Snapshot};
 
 /// The vault setting `person_colours` (PPL-011).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -323,16 +323,26 @@ pub fn own_of(text: &str) -> Own {
     }
 }
 
+/// The start of a note's text: where the front matter's `type` is.
+pub(crate) fn head(text: &str) -> &str {
+    let end = (0..=text.len().min(4096)).rev().find(|i| text.is_char_boundary(*i)).unwrap_or(0);
+    &text[..end]
+}
+
 /// The note has `type: person` in its front matter.
 pub fn typed_person(text: &str) -> bool {
-    let h = super::contact_view::head(text);
+    let h = head(text);
     h.starts_with("---") && crate::markdown::front_matter_values(h).iter().any(|(k, v)| k == "type" && v.first().is_some_and(|t| t.trim() == "person"))
 }
 
 /// Is the note `rel` with this `text` a person note (PPL-004)? In a folder of an address book (`books`, the vault's
-/// `book_folders`, PPL-001) or with `type: person`. Every rule of the person colours asks this.
+/// `book_folders`, PPL-001) that is no group note (PPL-039), or elsewhere with `type: person`. Every rule of the person colours asks this.
 pub fn is_person<S: AsRef<str>>(rel: &Path, text: &str, books: &[S]) -> bool {
-    crate::import::people::in_books(rel, books) || typed_person(text)
+    if super::books::in_books(rel, books) {
+        !super::groups::is_group(text)
+    } else {
+        typed_person(text)
+    }
 }
 
 /// The Matrix ids (`@user:server`, lowercased) written anywhere in `text`, in order, each once (PPL-016's matching key). An

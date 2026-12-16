@@ -278,10 +278,10 @@ fn embed(alt: &str, url: &str, parts: &[String]) -> String {
 
 /// The title of a link to a published person note (PPL-019, PPL-020): ` "shale:person=<light>,<dark>"`, and `;group=<light>,<dark>`
 /// for a person with a group colour too, for the theme's render hook, which turns it into the class `shale-person` and its custom
-/// properties. Only the hex forms Shale computes (`contacts::colour`) are written, never a word of the note; empty for a note with
+/// properties. Only the hex forms Shale computes (`people::colour`) are written, never a word of the note; empty for a note with
 /// no colour. A link the export writes as plain text never gets here.
 fn person_title(note: &Path) -> String {
-    use crate::contacts::colour::{self, Shape};
+    use crate::people::colour::{self, Shape};
     let c = colour::of_path(note);
     let (Some(light), Some(dark)) = (c.site_light_hex(), c.site_dark_hex()) else { return String::new() };
     let group = match c.shape() {

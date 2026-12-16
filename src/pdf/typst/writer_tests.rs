@@ -18,7 +18,7 @@ fn body(o: &Output) -> &str {
 // spec: PPL-019, PPL-020
 #[test]
 fn ppl_020_a_link_to_a_person_is_written_in_the_paper_colour_and_any_other_link_as_before() {
-    use crate::contacts::colour::Hue;
+    use crate::people::colour::Hue;
     let blue = Hue::parse("blue").unwrap().paper_hex();
     let people = |target: &str| (target == "Alice").then(|| Hue::parse("blue").unwrap().paper());
     let note = "# T\n\nWith [[Alice]], [[Alice|Al]] and [[Bob]] and `[[Alice]]`.\n";

@@ -124,7 +124,7 @@ pub fn pdf(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
     let web_images = inv.flag("web-images");
     // no window gives the colours of the people here (PPL-019); the LaTeX export sets them where it opens the vault
     if engine != Engine::Latex {
-        crate::contacts::colour::export::use_root(&root).map_err(Failure::failed)?;
+        crate::people::colour::export::use_root(&root).map_err(Failure::failed)?;
     }
     let (kind, warnings) = if from.is_dir() {
         if engine == Engine::Latex {
@@ -183,7 +183,7 @@ pub fn docx(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
     let mut vault = crate::vault::Vault::open(&root).map_err(|e| Failure::failed(format!("could not open {}: {e}", root.display())))?;
     vault.set_libraries(&ctx.env.config.media_libraries);
     // no window gives the colours of the people here (PPL-019)
-    crate::contacts::colour::export::use_vault(&vault);
+    crate::people::colour::export::use_vault(&vault);
     let original = crate::docx_export::original_of(&vault, &rel, &text);
     let opts = ExportOptions { numbered_headings: ctx.env.config.numbered_headings, ..ExportOptions::for_note() }.with_note_properties(&text);
     let mut job = crate::docx_export::Job::new(pandoc, &vault, &rel, &text, original.as_deref(), opts.toc, opts.toc_break);
@@ -222,7 +222,7 @@ mod tests {
         let (code, _, err) = cli(&["export", "site", "../site", "-q"], world);
         assert_eq!(code, 0, "{err}");
         let page = std::fs::read_to_string(d.join("site/content/a.md")).unwrap();
-        let blue = crate::contacts::colour::Hue::parse("blue").unwrap();
+        let blue = crate::people::colour::Hue::parse("blue").unwrap();
         assert!(page.contains(&format!("[Alice](/alice/ \"shale:person={},{}\")", blue.paper_hex(), blue.site_dark_hex())), "{page}");
     }
 

@@ -4,7 +4,7 @@
 //! note (EDIT-180). The note's own text is the source: nothing is stored here.
 
 use super::edit;
-use crate::contacts::colour::{self, paint, palette, Hue, Mode, Own, Source};
+use crate::people::colour::{self, paint, palette, Hue, Mode, Own, Source};
 use crate::properties::Value;
 use crate::reader::ReaderAction;
 use crate::theme;

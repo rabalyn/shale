@@ -9,6 +9,7 @@
 
 use super::matching::{parse_link, MANUAL, NONE, OWN_CONTACT, OWN_MATCH, OWN_POSSIBLE};
 use crate::markdown;
+use crate::people::colour::head;
 use crate::vault::Vault;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -77,12 +78,6 @@ pub struct Views {
 fn key(path: &str) -> String {
     let p = path.trim();
     p.strip_suffix(".md").or_else(|| p.strip_suffix(".MD")).unwrap_or(p).to_lowercase()
-}
-
-/// The start of a note's text: where the front matter's `type` and `source` are.
-pub(super) fn head(text: &str) -> &str {
-    let end = (0..=text.len().min(4096)).rev().find(|i| text.is_char_boundary(*i)).unwrap_or(0);
-    &text[..end]
 }
 
 impl Views {
@@ -179,7 +174,7 @@ pub fn of_vault(vault: &Vault) -> Arc<Views> {
 /// the person colours (`colour::typed_person`, PPL-004); a note of an address-book folder without the type is a person there, and gets
 /// no views here, as before.
 pub fn is_contact(text: &str) -> bool {
-    super::colour::typed_person(text)
+    crate::people::colour::typed_person(text)
 }
 
 #[cfg(test)]

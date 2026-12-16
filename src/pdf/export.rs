@@ -1808,7 +1808,7 @@ impl<'a> Writer<'a> {
             let person = spans
                 .iter()
                 .find(|(sr, l, ok)| *ok && !l.embed && sr.start <= r.start && r.end <= sr.end && !crate::lists::is_web_url(&l.target))
-                .and_then(|(_, l, _)| crate::contacts::colour::export::paper_of_resolved(vault, &l.target, Some(rel)))
+                .and_then(|(_, l, _)| crate::people::colour::export::paper_of_resolved(vault, &l.target, Some(rel)))
                 .map(|[r, g, b]| Rgba(r, g, b, 255));
             // inline code keeps its screen colours on the code background (PDF-007)
             let on_code = f.background == theme::Palette::shale().code_bg;
@@ -3432,7 +3432,7 @@ pub(crate) mod tests {
     // spec: PPL-019, PPL-020
     #[test]
     fn ppl_020_a_link_to_a_person_is_printed_in_the_paper_colour_and_any_other_link_in_the_link_colour() {
-        use crate::contacts::colour::{Hue, Mode, State};
+        use crate::people::colour::{Hue, Mode, State};
         let (_, d) = vault();
         std::fs::write(d.join("Zorbaxx.md"), "---\ntype: person\ncolour: blue\n---\nZ\n").unwrap();
         std::fs::write(d.join("Quuxling.md"), "---\ntype: person\n---\nQ\n").unwrap();

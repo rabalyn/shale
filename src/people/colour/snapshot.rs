@@ -4,7 +4,7 @@
 
 use super::auto::Assigned;
 use super::{is_person, matrix_ids_in, own_of, Colour, Hue, Mode, Own};
-use crate::import::people::{clean_name, emails_in};
+use crate::people::addresses::{clean_name, emails_in};
 use crate::vault::Vault;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -194,9 +194,9 @@ pub fn generation() -> u64 {
     read(|c| c.generation)
 }
 
-/// The snapshot of the open vault, for a view that asks many times in one pass.
-pub fn snapshot() -> Arc<Snapshot> {
-    current()
+/// The snapshot of the open vault when a person has a colour in it: asked once for a pass over many links.
+pub fn with_colours() -> Option<Arc<Snapshot>> {
+    Some(current()).filter(|s| s.has_colours())
 }
 
 fn current() -> Arc<Snapshot> {
@@ -211,11 +211,6 @@ pub fn of_path(rel: &Path) -> Colour {
 /// Whether the note at `rel` is a person note of the open vault (PPL-004), as of the last snapshot.
 pub fn is_person_note(rel: &Path) -> bool {
     current().is_person(rel)
-}
-
-/// The colour of the person a link target names (PPL-013).
-pub fn of_link(target: &str) -> Colour {
-    current().of_link(target)
 }
 
 /// The colour of the person with this e-mail address.

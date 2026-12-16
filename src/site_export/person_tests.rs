@@ -2,7 +2,7 @@
 
 use super::plan::Content;
 use super::test_support::{page, Fixture};
-use crate::contacts::colour::{Hue, Mode, State};
+use crate::people::colour::{Hue, Mode, State};
 
 /// The text of a page below its front matter.
 fn body(page: &str) -> String {

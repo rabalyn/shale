@@ -194,6 +194,9 @@ fn ppl_004_a_person_note_is_in_an_address_book_or_has_the_type_person() {
         ("Other/Gus.md", "# Gus\n\ntype: person\n", false),
         ("Adressbuchs/Hal.md", plain, false),
         ("Kunden/Ivy.md", plain, false),
+        // a group of an address book is no person (PPL-039)
+        ("Adressbuch/Team A.md", "---\ntype: group\nmembers:\n  - \"[[Anna]]\"\n---\n", false),
+        ("Adressbuch/Team B.md", "---\nmembers: [\"[[Anna]]\"]\n---\n", false),
     ] {
         let rel: PathBuf = rel.split('/').collect();
         assert_eq!(is_person(&rel, text, &books), want, "{rel:?}");

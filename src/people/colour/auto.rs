@@ -1,15 +1,14 @@
 //! The automatic colours (PPL-007, PPL-008, ADR-0070 section 4): the 12 person notes linked from the most distinct notes dated in the last
 //! 90 days each get one palette colour. The count and the choice are pure functions of the notes and of "today" (given, so that no test
 //! reads the clock); [`State`] runs them in the background after a change of the vault, at most every 10 minutes, keeps the choice in the cache
-//! `.shale/person-colours.json` (never in a note) and hands the colours to the snapshot every view asks (`colour::snapshot`).
+//! `.shale/person-colours.json` (never in a note) and hands the colours to the snapshot every view asks (`snapshot.rs`).
 //!
 //! A person keeps their palette index while they stay among the 12; a newcomer takes the lowest free index; people with an own colour take
 //! no slot; ties go by count, then by name. So a colour changes only when someone enters or leaves the 12.
 
 use super::snapshot::{self, Snapshot};
 use super::{is_person, own_of, Mode, Own};
-use crate::busy::{Busy, Cancel};
-use crate::import::tagwords::LISTED_AFTER;
+use crate::busy::{Busy, Cancel, LISTED_AFTER};
 use crate::vault::{rel_to_string, NoteIndex, Vault};
 use crate::vault_state::VaultSettings;
 use serde::{Deserialize, Serialize};
@@ -127,8 +126,7 @@ impl Input {
 /// The date of a note as a day number (PPL-007): the day of its `date` property, else the day of its file's modification time.
 fn day_of(n: &InputNote) -> Option<i64> {
     let date = crate::markdown::front_matter_values(&n.note.text).into_iter().find(|(k, _)| k == "date").and_then(|(_, v)| v.into_iter().next());
-    let key = date.map(|d| crate::thread::date_key(&d)).unwrap_or_default();
-    key.get(..10).and_then(crate::time::parse_ymd).or(n.modified_day)
+    date.and_then(|d| d.trim().get(..10).and_then(crate::time::parse_ymd)).or(n.modified_day)
 }
 
 /// The new choice from the notes (PPL-007): the number of distinct notes dated in the last 90 days (today included) that link to each person

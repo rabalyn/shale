@@ -1,7 +1,7 @@
 //! Links to people (PPL-013): which target names which person, and what a link to a person looks like in the theme. The editor and
 //! the reading view draw it; their tests are in `editor/format.rs` and `reader.rs`.
 
-use super::testing::{self, blue, people_vault};
+use super::testing::{self, blue, of_link, people_vault};
 use super::*;
 use crate::theme;
 use crate::vault::Vault;
@@ -19,7 +19,7 @@ fn ppl_013_a_link_target_names_a_person_by_name_alias_or_path() {
     for target in ["Bob Berg", "Plain", "Notes/Plain", "Notes/Other", "Nobody", "https://example.org/Anna Berg", "Other/Anna Berg", "../Adressbuch/Anna Berg", "./Anna Berg/../Anna Berg", ""] {
         assert!(of_link(target).is_none(), "{target}");
     }
-    assert!(snapshot().has_colours());
+    assert!(with_colours().is_some());
 }
 
 // spec: PPL-013, PPL-011
@@ -29,7 +29,7 @@ fn ppl_013_with_the_setting_off_no_link_has_a_colour() {
     for target in ["Anna Berg", "Annie", "Adressbuch/Anna Berg"] {
         assert!(of_link(target).is_none(), "{target}");
     }
-    assert!(!snapshot().has_colours());
+    assert!(with_colours().is_none());
 }
 
 // spec: PPL-013

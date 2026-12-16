@@ -3,8 +3,8 @@
 
 use super::package::Package;
 use super::*;
-use crate::contacts::colour::{Hue, Mode, State};
 use crate::import::docx;
+use crate::people::colour::{Hue, Mode, State};
 use std::sync::atomic::AtomicBool;
 
 fn blue() -> String {

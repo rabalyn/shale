@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 /// The colour of the person note that the link `target` of the note `from` resolves to; none for a link to anything else, and for a
 /// link to a heading of the note itself. **For an export that has the vault** and so resolves the target exactly as the link does; a painter
-/// without a vault (the editor, the reading view) asks [`super::of_link`], which goes by the target as written.
+/// without a vault (the editor, the reading view) asks [`super::Snapshot::of_link`], which goes by the target as written.
 pub fn resolve_link(vault: &Vault, target: &str, from: Option<&Path>) -> Colour {
     if target.trim().is_empty() {
         return Colour::default();
@@ -20,7 +20,7 @@ pub fn resolve_link(vault: &Vault, target: &str, from: Option<&Path>) -> Colour 
 }
 
 /// The paper form of the colour of [`resolve_link`] (PDF, TeX, Typst, Word): the personal colour, else the group colour. Exports only; a
-/// painter without a vault uses [`super::of_link`].
+/// painter without a vault uses [`super::Snapshot::of_link`].
 pub fn paper_of_resolved(vault: &Vault, target: &str, from: Option<&Path>) -> Option<[u8; 3]> {
     resolve_link(vault, target, from).paper()
 }

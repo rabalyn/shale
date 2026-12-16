@@ -3,8 +3,8 @@
 use super::sets::SetSettings;
 use super::writer::{write, Request};
 use super::writer_tests::{body_of, fields, kind, temp_vault, tuda_set};
-use crate::contacts::colour::{Hue, Mode, State};
 use crate::pdf::export::ExportOptions;
+use crate::people::colour::{Hue, Mode, State};
 use std::path::Path;
 
 /// The LaTeX of `note` (`Plan.md`) in a vault that has the people `people` (path, text); the colours of the vault are the ones asked.

@@ -882,7 +882,7 @@ pub struct ShaleApp {
     /// the tag words learned from the vault, and the job that learns them (see tagwords)
     pub tag_learner: crate::import::tagwords::TagLearner,
     /// the automatic colours of the people, their count and the snapshot every view asks (PPL-007, PPL-008)
-    pub person_colours: crate::contacts::colour::State,
+    pub person_colours: crate::people::colour::State,
     /// the names and the list of the quick switcher, kept from one frame of the dialog to the next (PERF-041)
     pub quick_switch: crate::quick_switch::State,
     /// the command palette: its commands, recent list and box (PAL-001)
@@ -1272,12 +1272,7 @@ impl ShaleApp {
             }
         }
         crate::data_usage::dialog::sanitize(&mut cfg.caches);
-        // screenshots and scripted checks of vim-lite: SHALE_VIM=1 turns it on
-        cfg.vim_mode |= opts.screenshot.is_some() && std::env::var("SHALE_VIM").as_deref() == Ok("1");
-        // screenshots only: SHALE_THEME=Catppuccin_Latte picks a theme (a `_` stands for a space)
-        if let (Some(_), Ok(name)) = (&opts.screenshot, std::env::var("SHALE_THEME")) {
-            cfg.theme.name = name.replace('_', " ");
-        }
+        screenshot_overrides(&opts, &mut cfg);
         // Which vault to open: --vault, else (normal start) the last one, else a demo for screenshots.
         let vault_path = match (&opts.vault, &screenshot) {
             (Some(v), _) => Some(v.clone()),
@@ -1394,7 +1389,7 @@ impl ShaleApp {
             ctx: None,
             drag: drops::DragState::default(),
             tag_learner: crate::import::tagwords::TagLearner::new(),
-            person_colours: crate::contacts::colour::State::new(),
+            person_colours: crate::people::colour::State::new(),
             quick_switch: Default::default(),
             palette: Default::default(),
             palette_handlers: Default::default(),
@@ -4658,16 +4653,21 @@ impl ShaleApp {
         }
     }
 
-    /// One frame of the window (the body of `eframe::App::ui`; tests call it directly).
-    pub(crate) fn run_frame(&mut self, ui: &mut Ui) {
+    /// What the views below the window ask for in a frame without a way to the settings: set before anything is drawn.
+    fn hand_settings_to_views(&mut self, ctx: &egui::Context) {
         // the open vault's own callout types are the ones every parse resolves a word through (EDIT-162)
         crate::callout::custom::set(&self.vdata.settings.callout_types);
         // the colours of the people: counted in the background, and the snapshot the editor, the reader and the cards ask (PPL-008)
         self.person_colours_tick();
-        crate::properties_ui::set_week_monday(ui.ctx(), self.cfg.calendar.week_starts_monday);
+        crate::properties_ui::set_week_monday(ctx, self.cfg.calendar.week_starts_monday);
         if let Some(v) = self.vault.as_mut() {
             v.prop_types.set_own(&self.vdata.settings.property_types);
         }
+    }
+
+    /// One frame of the window (the body of `eframe::App::ui`; tests call it directly).
+    pub(crate) fn run_frame(&mut self, ui: &mut Ui) {
+        self.hand_settings_to_views(ui.ctx());
         crate::overlay::begin_frame(ui.ctx());
         self.observers_begin(ui);
         self.drag.begin_frame();
@@ -4799,6 +4799,19 @@ impl ShaleApp {
 /// "Reopen the last vault at start" is on and its folder is still there. A folder that is gone is not made again (VAULT-038): the start dialog shows.
 fn last_vault(cfg: &Config) -> Option<PathBuf> {
     cfg.vault.clone().filter(|p| cfg.reopen_last_vault && p.is_dir())
+}
+
+/// Screenshots and scripted checks: what the environment sets in the settings.
+fn screenshot_overrides(opts: &Options, cfg: &mut Config) {
+    if opts.screenshot.is_none() {
+        return;
+    }
+    // vim-lite: SHALE_VIM=1 turns it on
+    cfg.vim_mode |= std::env::var("SHALE_VIM").as_deref() == Ok("1");
+    // SHALE_THEME=Catppuccin_Latte picks a theme (a `_` stands for a space)
+    if let Ok(name) = std::env::var("SHALE_THEME") {
+        cfg.theme.name = name.replace('_', " ");
+    }
 }
 
 /// Screenshots (`--view start`): known vaults for the start screen, three whose folders exist and

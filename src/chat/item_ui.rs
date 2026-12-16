@@ -4,7 +4,7 @@
 
 use super::media::{MediaCache, MediaState};
 use super::*;
-use crate::contacts::colour::{paint, views, Surface};
+use crate::people::colour::{paint, views, Surface};
 use crate::theme;
 use crate::time as t;
 use crate::ui_text::{open_web, rich_text};
@@ -755,8 +755,8 @@ mod tests {
     // spec: PPL-016
     #[test]
     fn ppl_016_a_sender_known_as_a_person_shows_the_colour_of_the_person_and_others_keep_the_hash_colour() {
-        use crate::contacts::colour::views_tests::{vault, ANNA_MATRIX};
-        use crate::contacts::colour::{Hue, Mode};
+        use crate::people::colour::views_tests::{vault, ANNA_MATRIX};
+        use crate::people::colour::{Hue, Mode};
         let sender = |user_id: &str, name: &str| Sender { user_id: user_id.into(), name: name.into(), avatar: None };
         let (_v, _d) = vault("chat", Mode::Auto);
         let p = theme::palette();

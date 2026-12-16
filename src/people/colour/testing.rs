@@ -13,6 +13,11 @@ pub fn blue() -> Colour {
     Colour { own: Some(Hue::Named(7)), ..Default::default() }
 }
 
+/// The colour of the person a link target names in the open vault, as the views ask it ([`super::with_colours`]).
+pub fn of_link(target: &str) -> Colour {
+    super::with_colours().map(|people| people.of_link(target)).unwrap_or_default()
+}
+
 /// A vault with Anna Berg (own colour blue, the alias Annie), Bob Berg (a person with no colour), `Notes/Plain` (a red `colour` key but no
 /// person) and `Notes/Other` (no key), and the snapshot of its colours in `mode`.
 pub fn people_vault(tag: &str, mode: Mode) -> (Vault, test_dir::TestDir) {

@@ -1,4 +1,4 @@
-//! The colour row of the contact card (PPL-012), drawn in the reading view headless. The model is `contacts::colour`; the write of the key
+//! The colour row of the contact card (PPL-012), drawn in the reading view headless. The model is `people::colour`; the write of the key
 //! into the note is the existing property edit (EDIT-180, `app/property_edit_tests.rs`).
 
 use super::auto::{Assigned, State};

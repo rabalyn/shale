@@ -115,7 +115,7 @@ pub struct Address {
 
 /// The addresses of a header value (`From`, `To`, `Cc`) with the colour of each, matched by address (PPL-015).
 pub fn addresses(list: &str) -> Vec<Address> {
-    crate::import::people::parse_addresses(list)
+    crate::people::addresses::parse_addresses(list)
         .into_iter()
         .map(|(name, email)| {
             let colour = if email.is_empty() { Colour::default() } else { of_email(&email) };
@@ -131,5 +131,5 @@ pub fn addresses(list: &str) -> Vec<Address> {
 
 /// The colour of the first address of a header value (the sender of a mail list row), matched by address (PPL-015).
 pub fn of_first_address(list: &str) -> Colour {
-    crate::import::people::parse_addresses(list).into_iter().next().map_or_else(Colour::default, |(_, email)| if email.is_empty() { Colour::default() } else { of_email(&email) })
+    crate::people::addresses::parse_addresses(list).into_iter().next().map_or_else(Colour::default, |(_, email)| if email.is_empty() { Colour::default() } else { of_email(&email) })
 }

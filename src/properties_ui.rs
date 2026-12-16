@@ -3,7 +3,7 @@
 //! `properties`; this file only draws it.
 
 use crate::config::PropertiesView;
-use crate::contacts::colour::{paint, views, Colour, Surface};
+use crate::people::colour::{paint, views, Colour, Surface};
 use crate::properties::{self, Card, Kind, Person, PropType};
 use crate::reader::ReaderAction;
 use crate::theme;
@@ -176,7 +176,7 @@ fn people(ui: &mut Ui, value: &str, strong: bool, vault: &Vault, rel: &Path, out
 fn person_colour(p: &Person, vault: &Vault, rel: &Path) -> Colour {
     let c = views::of_person(&p.name, &p.email);
     if c.is_none() && !p.name.is_empty() {
-        vault.resolve(&p.name, Some(rel)).map_or(c, |path| crate::contacts::colour::of_path(&path))
+        vault.resolve(&p.name, Some(rel)).map_or(c, |path| crate::people::colour::of_path(&path))
     } else {
         c
     }

@@ -1,9 +1,9 @@
 //! Settings → Vault → Person colours (PPL-011, ADR-0070): whether people have colours: all of them, only the ones that are set, or none.
-//! The frame sets the snapshot of the colours from the setting (`contacts::colour::State::frame`), so a change shows at once.
+//! The frame sets the snapshot of the colours from the setting (`people::colour::State::frame`), so a change shows at once.
 
 use super::anchor::anchor;
 use crate::app::ShaleApp;
-use crate::contacts::colour::Mode;
+use crate::people::colour::Mode;
 use eframe::egui::Ui;
 
 /// The label of a choice.

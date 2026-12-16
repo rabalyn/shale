@@ -23,7 +23,15 @@ struct LinkMark {
     /// the note it points to exists
     exists: bool,
     /// the colour of the person it points to (PPL-013); none for a missing link, an embed and a note that is no person
-    colour: crate::contacts::colour::Colour,
+    colour: crate::people::colour::Colour,
+}
+
+impl LinkMark {
+    /// The mark of a link in the block that starts at byte `start`; `people` is `None` when nobody has a colour.
+    fn new((l, exists): &(LinkSpan, bool), start: usize, people: Option<&crate::people::colour::Snapshot>) -> LinkMark {
+        let colour = people.filter(|_| *exists && !l.embed).map(|p| p.of_link(&l.target)).unwrap_or_default();
+        LinkMark { range: l.range.start.saturating_sub(start)..l.range.end.saturating_sub(start), markdown_style: l.markdown_style, embed: l.embed, exists: *exists, colour }
+    }
 }
 
 /// The height `images` gives (in place of a row height) a picture that stands inside its line
@@ -225,8 +233,7 @@ impl FormatCache {
         let Marked { cites, embeds } = marked;
         let cuts = cuts(text, links, self.min_block);
         // the people of the open vault: asked once for the pass, and not at all when no person has a colour (PPL-013)
-        let people = crate::contacts::colour::snapshot();
-        let people = people.has_colours().then_some(people);
+        let people = crate::people::colour::with_colours();
         self.starts = cuts.iter().map(|c| c.byte).collect();
         let end_of = |n: usize| cuts.get(n + 1).map_or(text.len(), |c| c.byte);
         // the labels the note defines: a block with a footnote mark is formatted for them
@@ -266,14 +273,7 @@ impl FormatCache {
                 next_link += 1;
             }
             mine.sort_unstable();
-            let links_here = mine
-                .into_iter()
-                .map(|i| {
-                    let (l, exists) = &links[i];
-                    let colour = people.as_ref().filter(|_| *exists && !l.embed).map(|p| p.of_link(&l.target)).unwrap_or_default();
-                    LinkMark { range: l.range.start.saturating_sub(a)..l.range.end.saturating_sub(a), markdown_style: l.markdown_style, embed: l.embed, exists: *exists, colour }
-                })
-                .collect();
+            let links_here = mine.into_iter().map(|i| LinkMark::new(&links[i], a, people.as_deref())).collect();
             let cites_here: Vec<(Range<usize>, bool)> = {
                 let mut mine = Vec::new();
                 while next_cite < cites.len() && cites[next_cite].0.start < b {
@@ -575,10 +575,7 @@ fn format_chunk(text: &str, input: &Input, defined: &HashSet<String>, fonts: &Ed
         let kind = if l.exists { 1 } else { 2 };
         // colour the shown part (target, or alias) strongly
         let shown = shown_part(text, l);
-        set(&mut fmts, l.range.clone(), |f| {
-            f.link = kind;
-            f.person = l.colour;
-        });
+        set(&mut fmts, l.range.clone(), |f| (f.link, f.person) = (kind, l.colour));
         set(&mut fmts, shown, |f| {
             f.dim = false;
             f.syn = false
@@ -1094,7 +1091,7 @@ mod tests {
     // spec: PPL-013
     #[test]
     fn ppl_013_a_link_to_a_person_is_drawn_in_the_colour_of_the_person_by_name_alias_or_path() {
-        use crate::contacts::colour::{testing, Mode};
+        use crate::people::colour::{testing, Mode};
         let (_v, _d) = testing::people_vault("editor-links", Mode::Auto);
         let text = "See [[Anna Berg]], [[Annie|the alias]], [[Adressbuch/Anna Berg|the path]], [[Bob Berg]], [[Notes/Other]], [[Nobody]] and ![[Anna Berg]].\n";
         let (links, p) = (existing_links(text), theme::palette());
@@ -1120,7 +1117,7 @@ mod tests {
     // spec: PPL-013, PPL-011
     #[test]
     fn ppl_013_with_the_setting_off_no_link_is_coloured_and_a_change_of_the_colours_formats_the_blocks_again() {
-        use crate::contacts::colour::{testing, Mode, State};
+        use crate::people::colour::{testing, Mode, State};
         let (v, _d) = testing::people_vault("editor-off", Mode::Auto);
         let text = "See [[Anna Berg]] here.\n";
         let (links, p) = (existing_links(text), theme::palette());

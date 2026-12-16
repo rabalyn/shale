@@ -448,30 +448,33 @@ pub(crate) fn cell_painted_people(line: &str, links: &[(LinkSpan, bool)], size: 
 }
 
 /// What a link to a person looks like (PPL-013): the link span `l` of a line (`ok`: the note exists) points to a person with a colour in
-/// the vault's snapshot `people` (`colour::snapshot()`, `None` when nobody has a colour). The reading view draws the look; the spans of
+/// the vault's snapshot `people` (`colour::with_colours()`, `None` when nobody has a colour). The reading view draws the look; the spans of
 /// [`inline_painted`] carry the link (`LinkSpan::target`, as written), which is all an export needs to ask the same of its own colours.
-pub(crate) fn person_look(people: Option<&crate::contacts::colour::Snapshot>, l: &LinkSpan, ok: bool) -> Option<crate::contacts::colour::Look> {
+pub(crate) fn person_look(people: Option<&crate::people::colour::Snapshot>, l: &LinkSpan, ok: bool) -> Option<crate::people::colour::Look> {
     if !ok || l.embed || crate::lists::is_web_url(&l.target) {
         return None;
     }
-    crate::contacts::colour::look(&people?.of_link(&l.target))
+    crate::people::colour::look(&people?.of_link(&l.target))
 }
 
-/// The snapshot of the people of the open vault when a person has a colour in it: asked once for a pass over many links.
-pub(crate) fn people_with_colours() -> Option<std::sync::Arc<crate::contacts::colour::Snapshot>> {
-    Some(crate::contacts::colour::snapshot()).filter(|s| s.has_colours())
+/// The colour and the underline of a link (`ok`: the note exists), `person` for a link to a person with a colour. A split colour has
+/// its underline painted over the text, in two colours ([`paint_people_underlines`]).
+fn link_look(person: Option<crate::people::colour::Look>, ok: bool) -> (Color32, Stroke) {
+    let color = if ok { person.map_or(theme::palette().link, |k| k.text) } else { theme::palette().link_missing };
+    let split = person.is_some_and(|k| k.split.is_some());
+    (color, if split { Stroke::NONE } else { Stroke::new(1.0, color.gamma_multiply(LINK_UNDERLINE)) })
 }
 
 /// The underline of the links of `spans` to people with a split colour, drawn over the galley at `pos` (PPL-013): the layout has no
 /// underline for them (a text format has one colour), so this is the only one.
 pub(crate) fn paint_people_underlines(painter: &egui::Painter, galley: &Galley, pos: Pos2, spans: &[(Range<usize>, LinkSpan, bool)]) {
-    let Some(people) = people_with_colours() else { return };
+    let Some(people) = crate::people::colour::with_colours() else { return };
     for (range, l, ok) in spans {
         let Some((left, right)) = person_look(Some(people.as_ref()), l, *ok).and_then(|k| k.split) else { continue };
         let text = &galley.job.text;
         let (a, b) = (markdown::byte_to_char(text, range.start.min(text.len())), markdown::byte_to_char(text, range.end.min(text.len())));
         let rects = crate::find_bar::match_rects(galley, pos, a, b);
-        painter.extend(crate::contacts::colour::paint::split_underline(&rects, left, right, LINK_UNDERLINE));
+        painter.extend(crate::people::colour::paint::split_underline(&rects, left, right, LINK_UNDERLINE));
     }
 }
 
@@ -490,7 +493,7 @@ fn br_len(s: &str) -> Option<usize> {
 /// `people`: a link to a person is drawn in the person's colour (the screen); the exports draw links as the theme says and colour them from
 /// the spans (PPL-013).
 fn painted(line: &str, links: &[(LinkSpan, bool)], size: f32, base_color: Color32, strike_all: bool, breaks: bool, people: bool) -> Painted {
-    let people = people.then(people_with_colours).flatten();
+    let people = people.then(crate::people::colour::with_colours).flatten();
     let mut job = LayoutJob::default();
     let mut paints: Vec<Paint> = Vec::new();
     let runs = colour_tags::find(line);
@@ -636,13 +639,9 @@ fn painted(line: &str, links: &[(LinkSpan, bool)], size: f32, base_color: Color3
                 let extra = if is_small_inline(pic.size, l, size * 1.5) { crate::embed_size::inline_row_extra(drawn, size * 1.5) } else { 0.0 };
                 append_picture_room(&mut job, &shown, drawn.x, size * 1.5, extra);
             } else {
-                let person = person_look(people.as_deref(), l, *ok);
-                let color = if *ok { person.map_or(theme::palette().link, |k| k.text) } else { theme::palette().link_missing };
-                let mut f = fmt(&st, color);
-                f.color = if st.strike { theme::palette().done } else { color };
-                // a split colour has its underline painted over the text, in two colours (`paint_people_underlines`)
-                f.underline = if person.is_some_and(|k| k.split.is_some()) { Stroke::NONE } else { Stroke::new(1.0, color.gamma_multiply(LINK_UNDERLINE)) };
-                job.append(&shown, 0.0, f);
+                let (color, underline) = link_look(person_look(people.as_deref(), l, *ok), *ok);
+                let drawn = if st.strike { theme::palette().done } else { color };
+                job.append(&shown, 0.0, TextFormat { color: drawn, underline, ..fmt(&st, color) });
             }
             link_spans.push((start..job.text.len(), l.clone(), *ok));
             i = l.range.end;
@@ -2816,7 +2815,7 @@ mod tests {
     // spec: PPL-013
     #[test]
     fn ppl_013_the_reading_view_draws_a_link_to_a_person_in_the_colour_of_the_person() {
-        use crate::contacts::colour::{testing, Mode};
+        use crate::people::colour::{testing, Mode};
         let (_v, _d) = testing::people_vault("reader-links", Mode::Auto);
         let (p, links) = (theme::palette(), people_links());
         let blue = testing::blue().text(&p).unwrap();
@@ -2834,7 +2833,7 @@ mod tests {
         // the spans are the ones of before: the link as written, whether it exists; what a person looks like is asked of them
         assert_eq!(spans.len(), 6);
         assert_eq!((spans[0].1.target.as_str(), spans[0].2), ("Anna Berg", true));
-        let people = people_with_colours();
+        let people = crate::people::colour::with_colours();
         let looks: Vec<Option<Color32>> = spans.iter().map(|(_, l, ok)| person_look(people.as_deref(), l, *ok).map(|k| k.text)).collect();
         assert_eq!(looks, [Some(blue), Some(blue), Some(blue), None, None, None]);
     }
@@ -2842,7 +2841,7 @@ mod tests {
     // spec: PPL-013
     #[test]
     fn ppl_013_a_table_cell_draws_it_too_and_the_painter_of_the_exports_does_not() {
-        use crate::contacts::colour::{testing, Mode};
+        use crate::people::colour::{testing, Mode};
         let (_v, _d) = testing::people_vault("reader-cells", Mode::Auto);
         let (p, links) = (theme::palette(), people_links());
         let blue = testing::blue().text(&p).unwrap();
@@ -2858,13 +2857,13 @@ mod tests {
     // spec: PPL-013, PPL-011
     #[test]
     fn ppl_013_with_the_setting_off_no_link_is_coloured_in_the_reading_view() {
-        use crate::contacts::colour::{testing, Mode};
+        use crate::people::colour::{testing, Mode};
         let (_v, _d) = testing::people_vault("reader-off", Mode::Off);
         let (p, links) = (theme::palette(), people_links());
         let (job, ..) = inline_job(PEOPLE_LINE, &links, 14.0, p.text, false);
         for word in ["Anna Berg", "the alias", "Adressbuch/Anna Berg"] {
             assert_eq!(format_at(&job, word).color, p.link, "{word}");
         }
-        assert!(people_with_colours().is_none());
+        assert!(crate::people::colour::with_colours().is_none());
     }
 }
