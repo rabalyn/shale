@@ -47,17 +47,22 @@ restart_min_fraction = 0.98   # after a restart the store must still hold this p
 min_store_bytes = 100000      # a store on disk with fewer bytes is no account
 cli_pre_s = 4                 # a command point waits this long inside the container before it starts Shale, so the sampler is there from its first moment
 signin_timeout_s = 120        # the Matrix sign-in must show in the settings within this time
-feed_page_keys = 20           # Page Down keys per round of scrolling the Feeds view
+feed_pointer = "700 500"      # xrig `M x y`: the pointer is moved into the feed's body (window coordinates of the 1360 x 840 window; the feed fills the right of the sidebar)
+feed_wheel_clicks = 15        # xrig `W d n`: wheel clicks down per round of scrolling the Feeds view (src/social/feed_ui.rs loads more when the end of the list is in view)
 feed_stall_rounds = 12        # rounds with no new post in the index: the scrolling has reached the end of what the server gives
 archive_consent_date = "2026-12-01 00:00:00"   # the date kept with the consent of D14 (the sentence is typed by a person; the harness writes the answer as Shale stores it)
-# The keys of the windows, as xrig lines (`<ms> K <keysym hex> <modifiers>`, `<ms> C <x> <y>`), in the 1600 x 1000 display. NOT VERIFIED against a running Shale: the
-# dry run (`memory.py dry-run`) is what checks them; a sign-in that does not show in the settings fails the run with that reason.
-matrix_signin = [
-  "0 K ff1b 0",
+# The keys of the Matrix sign-in, as xrig lines (`<ms> K <keysym hex> <modifiers: 2 = Ctrl>`). DERIVED FROM THE SOURCE, NOT RUN: Ctrl+, opens Settings (`global.settings`,
+# src/keys.rs), Ctrl+F puts the keyboard in the search over all settings (src/settings/find.rs), the text finds "Matrix accounts and saving chats" (src/settings/registry.rs)
+# and Enter goes to the Matrix tab; Tab then walks the focusable widgets after the search field (the tab buttons and the page's widgets) `signin_tabs` times to the field
+# "@you:example.org or example.org" (src/chat/accounts_ui.rs `sign_in`), where the address is typed and Enter signs in. `signin_tabs` is a GUESS (the order of the widgets is
+# not written anywhere): the dry run shows in the pictures (`signin-typed`, `signin-failed`) where the text went, and the number is data here. The address is
+# `https://matrix.shale.test:<port of the copy>`: the stack's container ports equal the published ones (tests/matrix-env/compose.yaml), the fence gives the name to the
+# copy's container, and its pretend provider is on port + 32 (its redirect prefix is made from the same port).
+signin_open = [
+  "0 K 2c 2",
 ]
-feed_open = [
-  "0 K ff1b 0",
-]
+signin_search = "matrix accounts"
+signin_tabs = 25
 [accounts.seed_timeout_s]     # the most a seeding may take (a seeding goes on where it stopped, so a second start of the stage continues)
 mail = 7200
 calendar = 1800
@@ -452,7 +457,7 @@ size = "tiny"
 # ---- part C: the size of the accounts (#1448, DEV-208, DEV-209). driver acct-sync: first_runs first syncs, then restart_runs normal starts on a copy of the profile kept
 # from the first first sync; acct-cli: a command of Shale (import, push) as the root; acct-archive: D14. kind: the kind of the seeding (scripts/perf-memory/seed), size: its size.
 # seed_minutes: the estimate of making and seeding the copy of the stack once per stage (README of the seeding; the first stage replaces it). addons: the helpers the point needs.
-# D14 seeds the tiny Matrix size with 20,000 messages: its two rooms get 10,000 each, and the plain one is archived (an encrypted room needs the keys).
+# D14 seeds the Matrix size `archive` of the seeding: one plain room of 10,000 messages (rooms 1, messages 10,000) and nothing else.
 
 [[point]]
 id = "C1-small"
@@ -930,13 +935,12 @@ title = "Archive of a Matrix room with 10,000 messages"
 driver = "acct-archive"
 runs = 3
 minutes = 15
-seed_minutes = 40
+seed_minutes = 8
 need_mem_mb = 5000
 notes = 1000
 kind = "matrix"
-size = "tiny"
+size = "archive"
 first_runs = 3
 restart_runs = 0
 addons = ["matrix"]
-seed_extra = ["--count", "20000"]
 archive_room = "Mem Room 0000"

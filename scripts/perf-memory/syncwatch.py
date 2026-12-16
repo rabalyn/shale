@@ -18,6 +18,7 @@ The end of a first sync is Shale having everything it fetches by itself. Each ki
 import os
 import sqlite3
 
+COUNTED = ("mail-index", "posts-index", "notes", "cli-notes")  # the signs that have a count to reach
 SQL = {"mail-index": ("shale/mail/index.sqlite", "SELECT count(*) FROM messages"), "posts-index": ("shale/social-posts.db", "SELECT count(*) FROM posts")}
 
 

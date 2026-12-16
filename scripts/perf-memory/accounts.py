@@ -18,11 +18,13 @@ run folder (mode 0600) that is mounted read-only; they are never printed, logged
 import json
 import os
 import re
+import tomllib
 import urllib.request
 
 MAIL_USER, MAIL_PASSWORD = "alice@shale.test", "shale-test-pw"
 CALDAV_USER, CALDAV_PASSWORD = "shale", "shale-test-pw"
 FORGEJO_USER, FORGEJO_PASSWORD = "shale", "shale-forgejo-test-1"
+ZAMMAD_READABLE_BASELINE = 18  # the tickets of the stack's own seed that the agent token reads (1st and 2nd Level; src/addon_zammad/env_tests.rs, READABLE)
 ADDON_OF = {"calendar": "caldav", "zammad": "zammad", "forgejo": "forge", "matrix": "matrix", "dokuwiki": "dokuwiki", "xwiki": "xwiki"}
 
 
@@ -59,11 +61,11 @@ def read_env_file(path, name):
     return None
 
 
-def forgejo_token(port, opener=urllib.request.urlopen, tag="mem"):
+def forgejo_token(port, opener=urllib.request.urlopen, tag=None):
     """A read-only token of the user of the copy, made through its API (plain HTTP on 127.0.0.1); the value is returned and never shown."""
     import base64
 
-    body = json.dumps({"name": f"memory-{tag}", "scopes": ["read:issue", "read:repository", "read:user"]}).encode()
+    body = json.dumps({"name": "memory-" + (tag or os.urandom(4).hex()), "scopes": ["read:issue", "read:repository", "read:user"]}).encode()
     auth = base64.b64encode(f"{FORGEJO_USER}:{FORGEJO_PASSWORD}".encode()).decode()
     req = urllib.request.Request(f"http://127.0.0.1:{port}/api/v1/users/{FORGEJO_USER}/tokens", data=body, method="POST",
                                  headers={"Authorization": "Basic " + auth, "Content-Type": "application/json"})
@@ -86,7 +88,7 @@ def plan(kind, copy, p, run, secrets_dir, token_of=None):
     files with passwords may be written; `token_of(name)` gives a token (tests put a fake)."""
     seed = copy.get("seed") or {}
     cfg, secrets, env, mounts, stacks = [], [], [], [], []
-    out = {"kind": kind, "cli": None, "stack_args": [], "expect": {}, "addons": [ADDON_OF[kind]] if kind in ADDON_OF else [], "workload": "none"}
+    out = {"kind": kind, "cli": None, "stack_args": [], "expect": {}, "feeds": [], "addons": [ADDON_OF[kind]] if kind in ADDON_OF else [], "workload": "none"}
     if kind == "mail":
         stacks, env = ["mail"], ["SSL_CERT_FILE=/certs/mail/ca.crt"]
         cfg.append(table("mail_accounts", {"id": "mem-mail", "name": "Memory mail", "host": "dovecot", "port": 31993, "user": MAIL_USER, "auth": "Password", "security": "ImplicitTls"}))
@@ -109,7 +111,7 @@ def plan(kind, copy, p, run, secrets_dir, token_of=None):
         cfg.append("[[addons.zammad.accounts]]\n" + "".join(f"{k} = {lit(v)}\n" for k, v in {"id": "mem-zammad", "name": "Memory Zammad", "url": "http://localhost:18095", "folder": "Zammad-Tickets", "sync_on_start": True, "sync_hours": 1,
                                                                                          "queries": [{"name": "all", "text": "state.name:*", "paused": False}], "max_file_mb": 25, "ask_above": 0, "max_age_days": 0}.items()) + "\n")
         secrets.append(f"shale-addon/zammad|mem-zammad|token|{token}")
-        out["expect"] = {"sign": "notes", "count": int(seed.get("tickets_made_here", 0)), "folder": "Zammad-Tickets"}
+        out["expect"] = {"sign": "notes", "count": ZAMMAD_READABLE_BASELINE + int(seed.get("tickets_made_here", 0)), "folder": "Zammad-Tickets"}
     elif kind == "forgejo":
         stacks, env = ["forgejo"], ["SSL_CERT_FILE=/certs/forgejo/ca.crt"]
         repos = sorted((seed.get("issues_per_repo") or {}))
@@ -121,7 +123,9 @@ def plan(kind, copy, p, run, secrets_dir, token_of=None):
         out["expect"] = {"sign": "quiet", "count": int(seed.get("counts", {}).get("issues", 0))}
     elif kind == "mastodon":
         stacks, env = ["feeds"], ["SSL_CERT_FILE=/certs/feeds/ca.crt", "FAKE_SECRET_DIR=/fake-secrets"]
-        cfg.append(social_entry(copy["dir"]))
+        entry = social_entry(copy["dir"])
+        cfg.append(entry)
+        out["feeds"] = [{"account": tomllib.loads(entry)["social_accounts"][0]["id"], "feed": "home"}]  # the Feeds tab that the vault's state file restores
         mounts.append((os.path.join(copy["dir"], "out", "fake-secrets"), "/fake-secrets", "ro"))
         out["expect"] = {"sign": "posts-index", "count": min(int(seed.get("counts", {}).get("posts", 0)), run["post_index_keep"])}
         out["workload"] = "scroll"

@@ -59,6 +59,7 @@ def prepare(env):
     """The run folder: a copy of the vault (the XWiki point: the seeded one), the profile (empty, or a copy of the kept one), the program with its helpers, xrig."""
     spec, p = env.spec, env.p
     env.vault = os.path.join(env.dir, "vault")
+    env.plan = accounts.plan(p["kind"], env.copy, p, env.cfg["run"] | {"post_index_keep": env.acct["post_index_keep"]}, os.path.join(env.dir, "seed"))
     src = os.path.join(env.copy["dir"], "vault") if p["kind"] == "xwiki" else spec["vault_src"]
     if not env.first_run and p["driver"] == "acct-sync":
         drivers.copy_tree(os.path.join(env.keep["dir"], "vault"), env.vault)
@@ -68,14 +69,15 @@ def prepare(env):
         os.makedirs(env.profile, mode=0o700)
         first = drivers.pick_open_note(env.vault) if p["kind"] != "xwiki" else None
         if first:
-            drivers.write_state(env.vault, [first])
+            drivers.write_state(env.vault, [first], active=1 if env.plan["feeds"] else 0, feeds=env.plan["feeds"])
     os.makedirs(env.out, exist_ok=True)
     env.shale = drivers.install_bin(env.dir, spec["binary"], spec["addons"], p)
     xr = os.path.join(env.dir, "xrig")
     os.makedirs(xr)
     shutil.copy(drivers.measure.build_xrig(), os.path.join(xr, "xrig"))
-    env.plan = accounts.plan(p["kind"], env.copy, p, env.cfg["run"] | {"post_index_keep": env.acct["post_index_keep"]}, os.path.join(env.dir, "seed"))
     env.expect = env.plan["expect"]
+    if env.expect["sign"] in syncwatch.COUNTED and env.expect["count"] <= 0:
+        raise RuntimeError(f"the expected count of the {env.p['kind']} sync is {env.expect['count']}: a run that expects nothing would measure nothing, so it is not started")
 
 
 def seed_files(env):
@@ -151,14 +153,31 @@ def wait_window(env):
 # ---------------------------------------------------------------- the work of a kind
 
 
+def signin_lines(env):
+    """The xrig lines of the Matrix sign-in: Settings, the search over all settings, the page, Tab to the field, the address and Enter (see `[accounts]` of points.toml:
+    derived from the source, not run). The address is the copy's: the container ports of the stack equal the published ones."""
+    a = env.acct
+    address = f"https://matrix.shale.test:{env.copy['port']}"
+    enter, tab = "{} K ff0d 0", "{} K ff09 0"
+    lines = list(a["signin_open"]) + ["400 K 66 2"] + drivers.type_lines(a["signin_search"], 800)
+    t = 800 + 45 * len(a["signin_search"]) + 600
+    lines.append(enter.format(t))
+    lines += [tab.format(t + 800 + 150 * i) for i in range(a["signin_tabs"])]
+    t += 800 + 150 * a["signin_tabs"] + 400
+    lines += drivers.type_lines(address, t)
+    lines.append(enter.format(t + 45 * len(address) + 400))
+    return lines
+
+
 def signin_matrix(env):
-    """Matrix: Shale signs in only through the browser. In the fence the pretend browser is `xdg-open` (mounted by ui-env for the stack), so the steps are the
-    keys and clicks of the sign-in dialog, `[accounts] matrix_signin` of points.toml (xrig lines); the first sync is sampled from this moment on (its time is
-    `signin_at_s`). Proof: the settings file holds the account Shale made."""
+    """Matrix: Shale signs in only through the browser. In the fence the pretend browser is `xdg-open` (mounted by ui-env for the stack), so the steps are the keys
+    of the sign-in dialog (`signin_lines`); the first sync is sampled from this moment on (its time is `signin_at_s`). Proof: the settings file holds the account Shale
+    made. A picture is taken after the typing and, when it did not work, before the run gives up, so the dry run shows what was on the screen."""
     t = env.sampler.run_time() if env.sampler else 0.0
     if env.sampler:
         env.rec["durations"]["signin_at_s"] = round(t, 1)
-    env.win.xr(env.acct["matrix_signin"], 1, wait=env.g["start_timeout_s"])
+    env.win.xr(signin_lines(env), 1, wait=env.g["start_timeout_s"])
+    runone.shot(env, "signin-typed")
     end = time.monotonic() + env.acct["signin_timeout_s"]
     path = os.path.join(env.profile, "config", "shale", "config.toml")
     while time.monotonic() < end:
@@ -171,17 +190,17 @@ def signin_matrix(env):
         except OSError:
             pass
         time.sleep(1.0)
-    raise RuntimeError(f"the sign-in to Matrix did not show in the settings within {env.acct['signin_timeout_s']} s: the keys of [accounts] matrix_signin did not do it")
+    runone.shot(env, "signin-failed")
+    raise RuntimeError(f"the sign-in to Matrix did not show in the settings within {env.acct['signin_timeout_s']} s: the keys of signin_lines (points.toml [accounts]) did not do it, see the picture signin-failed")
 
 
 def scroll_feed(env):
-    """Mastodon: Shale loads what is scrolled to, so the Feeds view is opened (`[accounts] feed_open`) and Page Down is pressed in rounds, until the post index
-    has the posts of the seeding, or has not grown for `feed_stall_rounds` rounds."""
-    env.win.xr(env.acct["feed_open"], 1, wait=env.g["start_timeout_s"])
-    keys = [f"{400 * i} K ff56 0" for i in range(env.acct["feed_page_keys"])]
+    """Mastodon: Shale loads what is scrolled to. The Feeds tab is restored from the vault's state file (no keys to open it); the pointer is moved into the feed and the
+    wheel is turned down in rounds (xrig `M`, `W`), until the post index has the posts of the seeding, or has not grown for `feed_stall_rounds` rounds."""
+    a = env.acct
 
     def step():
-        env.win.xr(keys, 1, wait=60, focus=False)
+        env.win.xr([f"0 M {a['feed_pointer']}", f"200 W d {a['feed_wheel_clicks']}"], 1, wait=60, focus=False)
 
     return step
 

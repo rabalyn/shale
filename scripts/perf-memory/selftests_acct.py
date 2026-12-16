@@ -316,7 +316,7 @@ def zammad_forgejo_and_mastodon_accounts_use_the_tokens_of_their_copies_and_neve
         pz = accounts.plan("zammad", z, {}, RUN, tmp)
         acct = parse(pz)["addons"]["zammad"]["accounts"][0]
         assert acct["ask_above"] == 0 and acct["url"] == "http://localhost:18095" and acct["queries"][0]["text"] == "state.name:*" and acct["max_age_days"] == 0
-        assert pz["secrets"] == ["shale-addon/zammad|mem-zammad|token|agt-secret"] and "agt-secret" not in pz["config"] and "adm-secret" not in json.dumps(pz) and pz["expect"] == {"sign": "notes", "count": 478, "folder": "Zammad-Tickets"}
+        assert pz["secrets"] == ["shale-addon/zammad|mem-zammad|token|agt-secret"] and "agt-secret" not in pz["config"] and "adm-secret" not in json.dumps(pz) and pz["expect"] == {"sign": "notes", "count": 496, "folder": "Zammad-Tickets"}
         pf = accounts.plan("forgejo", seeded("forgejo", tmp, issues_per_repo={"mem-repo-00": 25, "mem-repo-01": 25}, counts={"issues": 50}), {}, RUN, tmp, token_of=lambda name: "fj-secret")
         acct = parse(pf)["addons"]["forge"]["accounts"][0]
         assert acct["kind"] == "forgejo" and acct["url"] == "https://forgejo:3443" and [r["name"] for r in acct["repos"]] == ["shale/mem-repo-00", "shale/mem-repo-01"]
@@ -512,7 +512,7 @@ def part_c_has_the_runs_sizes_and_stages_of_the_plan_and_every_account_driver_ha
         assert [(r["first_runs"], r["restart_runs"]) for r in rows] == [(3, 3), (3, 3), (2, 3), (1, 3)] and sum(r["minutes"] for r in rows) == mins and all(r["driver"] == "acct-sync" and r["runs"] == r["first_runs"] + r["restart_runs"] for r in rows)
     assert (by["C6-small"]["first_runs"], by["C6-small"]["restart_runs"], by["C6-large"]["first_runs"]) == (3, 3, 3) and sum(by[f"C6-{s}"]["minutes"] for s in ("small", "large")) == 24
     assert [by[f"C7-{s}"]["runs"] for s in ("small", "medium", "large")] == [3, 3, 2] and [by[f"C8-{s}"]["runs"] for s in ("small", "medium", "large")] == [3, 3, 2]
-    assert by["D14"]["driver"] == "acct-archive" and by["D14"]["runs"] == 3 and by["D14"]["size"] == "tiny" and by["D14"]["seed_extra"] == ["--count", "20000"]
+    assert by["D14"]["driver"] == "acct-archive" and by["D14"]["runs"] == 3 and by["D14"]["size"] == "archive" and "seed_extra" not in by["D14"]
     assert all(drivers.place_of(p) == "podman" for p in cfg["point"] if p["driver"].startswith("acct-")) and all(drivers.place_of(p) == "unshare" for p in cfg["point"] if not p["driver"].startswith("acct-"))
     assert drivers.PLACES == {"unshare": ["unshare", "-rn"], "podman": ["podman", "unshare"]}
     assert {p["id"] for p in cfg["point"] if p["stage"] == 1 and (p["part"] == "C" or p["id"] == "D14")} == {i for i in by if i.split("-")[0] in ("C2", "C4", "C5", "C6", "C7", "C8", "D14")}

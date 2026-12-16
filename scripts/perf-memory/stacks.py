@@ -21,7 +21,7 @@ import time
 import runenv
 
 STACK_MARKER = ".shale-memory-stack"
-SIZES = ("tiny", "small", "medium", "large", "very-large")
+SIZES = ("tiny", "small", "medium", "large", "very-large", "archive")
 # kind of account -> its stack (None: no server), the script, the first port of the copies (+10 per size), the order of up and seed, what else it needs
 KINDS = {
     "mail": {"stack": "mail", "script": "tests/mail-env/mail-env.sh", "port": 11100, "order": "seed-up", "fence": "mail"},

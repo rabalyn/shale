@@ -214,10 +214,10 @@ class Window:
 # ---------------------------------------------------------------- the session state of the vault (NAV-026), the git trust, the TeX set
 
 
-def write_state(vault, files, active=0, graph=None):
+def write_state(vault, files, active=0, graph=None, feeds=()):
     """`<vault>/.shale/state.json` with these tabs open: note files (vault-relative, '/'), then a graph tab when `graph` is a dict of its
-    switches (`{"show_all": bool}`, NAV-047, LINK-029). Shale restores them on start (NAV-026, NAV-044): the one reliable way to open notes."""
-    tabs = [{"file": f} for f in files] + ([{"view": "graph", "graph": dict(graph)}] if graph is not None else [])
+    switches (`{"show_all": bool}`, NAV-047, LINK-029), then a Feeds tab per `feeds` entry (`{"account": id, "feed": "home"}`, `FeedRef`, src/social/mod.rs; version 2 of the file, src/vault_state.rs). Shale restores them on start (NAV-026, NAV-044): the one reliable way to open notes."""
+    tabs = [{"file": f} for f in files] + ([{"view": "graph", "graph": dict(graph)}] if graph is not None else []) + [{"feed": dict(f)} for f in feeds]
     state = {"version": 2, "tabs": tabs, "panes": [{"tabs": tabs, "active": min(active, max(0, len(tabs) - 1)), "weight": 1.0}], "focused_pane": 0}
     os.makedirs(os.path.join(vault, ".shale"), exist_ok=True)
     with open(os.path.join(vault, ".shale", "state.json"), "w") as f:
