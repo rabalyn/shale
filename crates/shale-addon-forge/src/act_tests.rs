@@ -494,3 +494,142 @@ fn frg_183_a_404_to_taking_a_reaction_back_is_read_again_because_the_host_may_ha
         assert_eq!(r.fake.writes().len(), 1, "{which}");
     }
 }
+
+/// A rig of Gitea (or Forgejo) whose owner of the repository is an organisation with these labels.
+fn org_rig(names: &[&str]) -> WriteRig {
+    let r = seeded(Flavour::Gitea);
+    r.fake.set_org_labels(names);
+    r
+}
+
+/// The requests for the labels of an organisation.
+fn org_reads(r: &WriteRig) -> Vec<String> {
+    r.fake.log().iter().filter(|l| l.target.starts_with("/orgs/")).map(Logged::line).collect()
+}
+
+/// The id the organisation's label of this name has.
+fn org_id(r: &WriteRig, name: &str) -> u64 {
+    r.fake.org_label_ids().into_iter().find(|(_, n)| n == name).map(|(id, _)| id).expect("an organisation label")
+}
+
+/// The id the repository's label of this name has.
+fn repo_id(r: &WriteRig, name: &str) -> u64 {
+    r.fake.repo_label_ids().into_iter().find(|(_, n)| n == name).map(|(id, _)| id).expect("a repository label")
+}
+
+/// The `labels` of the body of the only write that was sent.
+fn sent_labels(r: &WriteRig) -> Vec<u64> {
+    let sent = r.fake.writes();
+    assert_eq!(sent.len(), 1, "one write: {:?}", writes(r));
+    let body: serde_json::Value = serde_json::from_str(&sent[0].body).expect("a JSON body");
+    body["labels"].as_array().expect("labels").iter().map(|v| v.as_u64().expect("an id")).collect()
+}
+
+fn item_labels(result: &ForgeActResult) -> Vec<String> {
+    match result {
+        ForgeActResult::Item { item } => item.labels.iter().map(|l| l.name.clone()).collect(),
+        other => panic!("not an item: {other:?}"),
+    }
+}
+
+fn set_labels_of(names: &[&str]) -> ForgeAction {
+    ForgeAction::SetLabels { repo: REPO.into(), kind: ForgeItemKind::Issue, number: 1, labels: names.iter().map(|n| (*n).to_string()).collect() }
+}
+
+fn create_with(names: &[&str]) -> ForgeAction {
+    ForgeAction::CreateIssue { repo: REPO.into(), title: "t".into(), body: String::new(), labels: names.iter().map(|n| (*n).to_string()).collect() }
+}
+
+// spec: FRG-193
+#[test]
+fn frg_193_a_label_of_the_organisation_is_sent_by_its_id_next_to_one_of_the_repository_on_gitea_and_forgejo() {
+    for action in [set_labels_of(&["bug", "org-wide"]), create_with(&["bug", "org-wide"])] {
+        let r = org_rig(&["org-wide", "org-other"]);
+        let result = act(&r, &action);
+        assert_eq!(item_labels(&result), ["bug", "org-wide"], "{action:?}: {result:?}");
+        assert_eq!(sent_labels(&r), [repo_id(&r, "bug"), org_id(&r, "org-wide")], "the ids, in the order of the names: {action:?}");
+        assert_eq!(org_reads(&r), ["GET /orgs/labowner/labels?limit=50&page=1"], "one read of the organisation's list: {action:?}");
+    }
+}
+
+// spec: FRG-193
+#[test]
+fn frg_193_the_list_of_the_organisation_is_read_over_every_page_and_only_once_for_a_write() {
+    let r = org_rig(&["first", "second", "org-wide"]);
+    r.fake.set_page_cap(1);
+    let result = act(&r, &set_labels_of(&["first", "org-wide"]));
+    assert_eq!(item_labels(&result), ["first", "org-wide"], "{result:?}");
+    assert_eq!(sent_labels(&r), [org_id(&r, "first"), org_id(&r, "org-wide")]);
+    assert_eq!(org_reads(&r), ["GET /orgs/labowner/labels?limit=50&page=1", "GET /orgs/labowner/labels?limit=50&page=2", "GET /orgs/labowner/labels?limit=50&page=3"]);
+}
+
+// spec: FRG-193
+#[test]
+fn frg_193_a_name_that_both_lists_have_is_the_repositorys_when_it_is_asked_with_a_label_of_the_organisation_only() {
+    let r = org_rig(&["bug", "org-wide"]);
+    assert_ne!(org_id(&r, "bug"), repo_id(&r, "bug"), "the ids differ for the same name");
+    let result = act(&r, &set_labels_of(&["bug", "org-wide"]));
+    assert_eq!(item_labels(&result), ["bug", "org-wide"], "{result:?}");
+    assert_eq!(sent_labels(&r), [repo_id(&r, "bug"), org_id(&r, "org-wide")], "the repository's id for the shared name");
+}
+
+// spec: FRG-193
+#[test]
+fn frg_193_labels_that_are_all_the_repositorys_never_ask_for_the_organisation_whatever_it_answers() {
+    let rigs = [seeded(Flavour::Gitea), org_rig(&["org-wide"]), org_rig(&["org-wide"]), org_rig(&["org-wide"])];
+    rigs[2].fake.fail_org_labels(403);
+    rigs[3].fake.fail_org_labels(500);
+    for (i, r) in rigs.iter().enumerate() {
+        let result = act(r, &set_labels_of(&["docs", "ready"]));
+        assert_eq!(item_labels(&result), ["docs", "ready"], "rig {i}: {result:?}");
+        assert_eq!(sent_labels(r), [repo_id(r, "docs"), repo_id(r, "ready")], "rig {i}");
+        assert!(org_reads(r).is_empty(), "rig {i}: no request to /orgs/: {:?}", org_reads(r));
+    }
+}
+
+// spec: FRG-193
+#[test]
+fn frg_193_for_a_person_or_a_name_that_no_list_has_the_refusal_is_the_old_one_and_nothing_is_written_or_created() {
+    // the owner is a person (404 for the list), or an organisation that has no label of this name
+    for r in [seeded(Flavour::Gitea), org_rig(&["org-wide"])] {
+        let before = r.fake.labels();
+        for action in [create_with(&["bug", "no such label"]), set_labels_of(&["no such label"])] {
+            let result = act(&r, &action);
+            assert!(matches!(&result, ForgeActResult::Refused { message } if message.contains("no such label") && message.contains("does not create labels") && message.contains("Nothing was written")), "{action:?}: {result:?}");
+        }
+        assert_eq!(r.fake.labels(), before, "no label was created");
+        assert!(r.fake.writes().is_empty(), "the labels were only read");
+        assert_eq!(org_reads(&r).len(), 2, "one read of the organisation's list for each refused write");
+    }
+}
+
+// spec: FRG-193
+#[test]
+fn frg_193_a_list_of_the_organisation_that_cannot_be_read_refuses_the_write_and_names_the_scope_for_a_403() {
+    let words = |status: u16| {
+        let r = org_rig(&["org-wide"]);
+        r.fake.fail_org_labels(status);
+        let result = act(&r, &create_with(&["bug", "org-wide"]));
+        assert!(r.fake.writes().is_empty(), "{status}: nothing was written");
+        assert_eq!(r.fake.item_count(), 2, "{status}: no issue was made");
+        message(&result).to_string()
+    };
+    let forbidden = words(403);
+    assert!(forbidden.contains("org-wide") && forbidden.contains("organisation") && forbidden.contains("read:organization") && forbidden.contains("Nothing was written"), "{forbidden}");
+    assert!(!forbidden.contains("does not create labels"), "{forbidden}");
+    let broken = words(500);
+    assert!(broken.contains("org-wide") && broken.contains("organisation") && broken.contains("Nothing was written") && broken.contains("500"), "{broken}");
+    assert!(!broken.contains("read:organization") && !broken.contains("does not create labels"), "{broken}");
+}
+
+// spec: FRG-193
+#[test]
+fn frg_193_github_never_asks_for_an_organisation_because_it_has_no_such_labels() {
+    let r = seeded(Flavour::Github);
+    for action in [create_with(&["bug", "org-wide"]), set_labels_of(&["org-wide"])] {
+        let result = act(&r, &action);
+        assert!(matches!(&result, ForgeActResult::Refused { message } if message.contains("org-wide") && message.contains("does not create labels")), "{action:?}: {result:?}");
+    }
+    assert!(org_reads(&r).is_empty(), "no request to /orgs/");
+    assert!(r.fake.writes().is_empty());
+}

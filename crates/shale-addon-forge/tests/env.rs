@@ -637,24 +637,32 @@ fn case_write_labels(f: &Forge) {
     r.finish();
 }
 
-/// FRG-180, FRG-185: the repository of an organisation has 55 labels of its own (two pages of the labels), and one label of the organisation. The labels of the pages are found.
-/// **Known gap, not asserted away (#1520):** the Gitea family lists the organisation's labels apart (`/orgs/<org>/labels`), which the helper does not read, so it refuses `org-wide`
-/// there ("has no label"); GitLab lists a group's labels with the project's and takes it. This case asserts what the helper does; when it reads the organisation's labels, the
-/// refusal below becomes an item.
+/// FRG-180, FRG-185, FRG-193: the repository of an organisation has 55 labels of its own (two pages of the labels), and one label of the organisation (`org-wide`; on GitLab of the
+/// group, which the project's list holds already). Every forge takes the labels of the pages, the label of the organisation alone and together with a label of the repository, on
+/// an issue that is there and on a new one (Gitea drops an id it does not accept without a word, so the labels of the answer are the proof), and each is found by the lookup. A
+/// name that neither the repository nor the organisation has is refused with "Nothing was written".
 fn case_write_labels_of_an_organisation(f: &Forge) {
     let r = rig(f, true, false, &[], Duration::ZERO);
     let set = |labels: &[&str]| ForgeAction::SetLabels { repo: ORG_LAB.into(), kind: ForgeItemKind::Issue, number: 1, labels: labels.iter().map(ToString::to_string).collect() };
+    let names = |labels: &[&str]| labels.iter().map(ToString::to_string).collect::<BTreeSet<String>>();
     let paged = item_of(r.engine.act(&r.dyn_net, ACCOUNT, &set(&["label-01", "label-55"])), "the labels of two pages");
-    assert_eq!(label_names(&paged), BTreeSet::from(["label-01".to_string(), "label-55".to_string()]), "{}: a label of the second page is found", f.name);
+    assert_eq!(label_names(&paged), names(&["label-01", "label-55"]), "{}: a label of the second page is found", f.name);
     assert!(found(&r, &set(&["label-01", "label-55"]), &since()).is_some(), "{}: the lookup finds them", f.name);
-    let org = r.engine.act(&r.dyn_net, ACCOUNT, &set(&["org-wide"]));
-    if r.gitlab() {
-        assert_eq!(label_names(&item_of(org, "the label of the group")), BTreeSet::from(["org-wide".to_string()]), "{}: the group's label", f.name);
-    } else {
-        let said = refusal_of(org, "the label of the organisation");
-        assert!(said.contains("org-wide") && said.contains("Nothing was written"), "{}: {said}", f.name);
-    }
+    let org = item_of(r.engine.act(&r.dyn_net, ACCOUNT, &set(&["org-wide"])), "the label of the organisation");
+    assert_eq!(label_names(&org), names(&["org-wide"]), "{}: the label of the organisation alone", f.name);
+    assert!(found(&r, &set(&["org-wide"]), &since()).is_some(), "{}: the lookup finds it", f.name);
+    let both = item_of(r.engine.act(&r.dyn_net, ACCOUNT, &set(&["label-01", "org-wide"])), "a label of the repository and one of the organisation");
+    assert_eq!(label_names(&both), names(&["label-01", "org-wide"]), "{}: both labels", f.name);
+    assert!(found(&r, &set(&["label-01", "org-wide"]), &since()).is_some(), "{}: the lookup finds both", f.name);
+    let unknown = refusal_of(r.engine.act(&r.dyn_net, ACCOUNT, &set(&["label-01", "no-such-label"])), "a label that neither has");
+    assert!(unknown.contains("no-such-label") && unknown.contains("Nothing was written"), "{}: {unknown}", f.name);
     item_of(r.engine.act(&r.dyn_net, ACCOUNT, &set(&[])), "no labels");
+    let title = format!("Both labels “org-wide” & ünï ✓ <b>tag</b> `code` {}", tag());
+    let issue = ForgeAction::CreateIssue { repo: ORG_LAB.into(), title: title.clone(), body: String::new(), labels: vec!["label-01".into(), "org-wide".into()] };
+    let since = since();
+    let made = item_of(r.engine.act(&r.dyn_net, ACCOUNT, &issue), "a new issue with both labels");
+    assert_eq!((made.title.as_str(), label_names(&made)), (title.as_str(), names(&["label-01", "org-wide"])), "{}: the new issue has both labels", f.name);
+    assert!(found(&r, &issue, &since).is_some(), "{}: the lookup finds the new issue", f.name);
     r.finish();
 }
 

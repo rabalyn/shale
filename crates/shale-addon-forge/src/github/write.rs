@@ -1,7 +1,8 @@
 //! The writes of GitHub and of the Gitea family (FRG-180, FRG-186): their REST APIs have the same routes and differ in a few places, which [`Dialect`] names. Every write
 //! sends one request per step and never repeats one (FRG-183); every path part goes through `encode` or is a checked number; every text of the person goes into the JSON
 //! body as it was typed. A read the write needs first (the ids of labels, the account's own reaction) that fails refuses the write, because nothing was sent yet; a label
-//! the repository does not have is refused and never created (GitHub and Gitea would otherwise create it without a word).
+//! that neither the repository nor, on Gitea and Forgejo, the organisation of the repository has is refused and never created (GitHub and Gitea would otherwise create it
+//! without a word, FRG-193).
 //!
 //! Differences: labels are names on GitHub and ids on Gitea; a reaction is taken back by its id on GitHub and by its content on Gitea; Gitea has no draft pull request in its
 //! API; the page size is `per_page` (100) on GitHub and `limit` (50) on Gitea.
@@ -12,7 +13,7 @@ use crate::backend::Cx;
 use crate::error::ForgeError;
 use crate::page::next_page;
 use crate::parse::text;
-use crate::write::{after_404, after_write, all_pages, before_write, comment_id, is_user, number, refused, repo_ok, result_of, sent_json, unreadable, NewPull, Page, Wrote};
+use crate::write::{after_404, after_write, all_pages, before_write, comment_id, is_user, number, refused, repo_ok, result_of, sent_json, unreadable, Fail, NewPull, Page, Wrote};
 use serde_json::{json, Value};
 use shale_source_protocol::{ForgeActResult, ForgeAction, ForgeItemKind, ForgeOpenState, ForgeReaction, ForgeTarget, FORGE_REACTIONS};
 
@@ -96,26 +97,60 @@ pub(crate) fn reactions_of(list: &[Value], login: &str) -> Vec<ForgeReaction> {
         .collect()
 }
 
-/// The labels of a repository as `(id, name)`.
-fn repo_labels(cx: &Cx, d: Dialect, repo: &str) -> Result<Vec<(Value, String)>, ForgeError> {
+/// Every label of a list below `base` (`/repos/…` or `/orgs/…`) as `(id, name)`, all pages.
+fn label_list(cx: &Cx, d: Dialect, base: &str) -> Result<Vec<(Value, String)>, ForgeError> {
     let (key, n) = d.per_page();
-    let path = cx.account.repo_path(repo);
     let mut previous = None;
-    let list = all_pages(|page| Ok(without_repeat(&mut previous, page_of(d, &cx.get(&format!("/repos/{path}/labels?{key}={n}&page={page}"), None)?, page, |_| false)?)))?;
+    let list = all_pages(|page| Ok(without_repeat(&mut previous, page_of(d, &cx.get(&format!("{base}/labels?{key}={n}&page={page}"), None)?, page, |_| false)?)))?;
     Ok(list.iter().filter_map(|l| Some((l.get("id")?.clone(), l.get("name")?.as_str()?.to_string()))).collect())
 }
 
-/// What the forge takes for the labels named: names on GitHub, ids on Gitea. A label the repository does not have is a refusal: the forge would create it without a word.
+/// The labels of a repository as `(id, name)`.
+fn repo_labels(cx: &Cx, d: Dialect, repo: &str) -> Result<Vec<(Value, String)>, ForgeError> {
+    label_list(cx, d, &format!("/repos/{}", cx.account.repo_path(repo)))
+}
+
+/// The labels of the organisation that owns `repo` (the part before the first `/`), as `(id, name)`. `None`: the forge has no such organisation, so the owner is a person.
+fn org_labels(cx: &Cx, d: Dialect, repo: &str) -> Result<Option<Vec<(Value, String)>>, ForgeError> {
+    let owner = repo.split('/').next().unwrap_or("");
+    match label_list(cx, d, &format!("/orgs/{}", crate::client::encode(owner))) {
+        Ok(list) => Ok(Some(list)),
+        Err(ForgeError::NotFound(_)) => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+/// The refusal when the list of the organisation's labels could not be read: the first name the repository does not have may be one of the organisation.
+fn org_unreadable(name: &str, e: &ForgeError) -> Fail {
+    let scope = if matches!(e, ForgeError::Forbidden(_)) { " The token needs the scope read:organization to read them." } else { "" };
+    refused(format!("The repository has no label {:?}. It may be a label of an organisation, whose labels could not be read ({e}).{scope} Nothing was written.", crate::sanitize::line(name, 64)))
+}
+
+/// The refusal of a name that no list has.
+fn no_label(name: &str) -> Fail {
+    refused(format!("The repository has no label {:?}. Shale does not create labels: add it on the forge first. Nothing was written.", crate::sanitize::line(name, 64)))
+}
+
+/// The labels of the organisation, read once and only when a name is not among the repository's; the list stays empty for a person or on a forge that has none.
+fn extra_labels(cx: &Cx, d: Dialect, repo: &str, names: &[String], known: &[(Value, String)]) -> Wrote<Vec<(Value, String)>> {
+    let Some(missing) = names.iter().find(|n| !known.iter().any(|(_, k)| k == *n)) else { return Ok(vec![]) };
+    if d != Dialect::Gitea {
+        return Ok(vec![]);
+    }
+    org_labels(cx, d, repo).map(Option::unwrap_or_default).map_err(|e| org_unreadable(missing, &e))
+}
+
+/// What the forge takes for the labels named: names on GitHub, ids on Gitea. A label that the repository does not have is taken from the organisation of the repository on Gitea
+/// and Forgejo (FRG-193), the repository's own winning when both have the name; a label that no list has is a refusal: the forge would create it without a word.
 pub(crate) fn resolve_labels(cx: &Cx, d: Dialect, repo: &str, names: &[String]) -> Wrote<Vec<Value>> {
     if names.is_empty() {
         return Ok(vec![]);
     }
     let known = before_write(repo_labels(cx, d, repo), "The labels of the repository could not be read")?;
+    let extra = extra_labels(cx, d, repo, names, &known)?;
     let mut out: Vec<Value> = Vec::new();
     for name in names {
-        let Some((id, _)) = known.iter().find(|(_, n)| n == name) else {
-            return Err(refused(format!("The repository has no label {:?}. Shale does not create labels: add it on the forge first. Nothing was written.", crate::sanitize::line(name, 64))));
-        };
+        let Some((id, _)) = known.iter().chain(extra.iter()).find(|(_, n)| n == name) else { return Err(no_label(name)) };
         let value = if d == Dialect::Github { Value::String(name.clone()) } else { id.clone() };
         if !out.contains(&value) {
             out.push(value);
@@ -167,7 +202,7 @@ fn react(cx: &Cx, d: Dialect, repo: &str, target: &ForgeTarget, content: &str, r
     Ok(ForgeActResult::Reactions { reactions: reactions_of(&list, &login) })
 }
 
-/// A new issue, with labels the repository has.
+/// A new issue, with labels the repository has (or, on Gitea and Forgejo, its organisation).
 fn create_issue(cx: &Cx, d: Dialect, repo: &str, title: &str, body: &str, labels: &[String]) -> Wrote<ForgeActResult> {
     let path = repo_path(cx, repo)?;
     let labels = resolve_labels(cx, d, repo, labels)?;

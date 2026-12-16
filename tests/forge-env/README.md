@@ -50,7 +50,7 @@ data is the same on every Python and every forge. A forge that is seeded is left
 | `shale/forge-lab` | 150 issues (bodies 0.2 to 60 KB, every third one closed, 8 labels), 39 of them with comments (#10 and #20 with 35), the 4 hostile ones (#3 raw HTML, #4 vault links and a file link, #5 bidi and zero-width characters and a BEL, #6 a body of 60 KB), `needlewort` in the title of #42, 56 commits on `main` and 5 branches of one commit each (61), 5 pull requests, statuses (`lab/build`, `lab/lint`) on the newest 20 commits and `lab/pr` on the head of each pull request | the read cases; nothing changes it |
 | `shale/sync-lab` | 30 issues (10 closed), 12 commits on `main`, 2 pull requests | the index sync; the case comments on #1 and #2 for its second run |
 | `shale/write-lab` | 6 open issues, the 8 labels | the write cases; every run adds an issue, a pull request, comments |
-| `shale-org/org-lab` | 55 labels of the repository, one label of the organisation (`org-wide`), 2 issues | label paging and organisation labels |
+| `shale-org/org-lab` | 55 labels of the repository, one label of the organisation (`org-wide`), 2 issues (more with every run of the write cases) | label paging and organisation labels |
 | `shale/renamed-lab` | 3 issues; made as `renamed-before` and renamed | the redirect of a renamed repository |
 
 `seed_forge.py branch <kind> <address> <repository> <name>` makes a branch with one commit on top of `main` (the token on stdin): the write cases need a head that no pull request uses yet, and the
@@ -69,8 +69,9 @@ script of ADR-0081 with the simulated delay. The four tests of the stand-in itse
 
 **What the cases found** (they assert what the helper does today; when it changes, the case says which row to change):
 
-- The Gitea family keeps the labels of an organisation apart (`GET /orgs/<org>/labels`; the repository's list does not hold them, measured on Forgejo 15, 17 and Gitea 1.27) and the helper reads the
-  repository's list only, so it refuses the label `org-wide` of `shale-org/org-lab` ("has no label ... Nothing was written") although the issue would take it. GitLab lists a group's labels with the project's.
+- The Gitea family keeps the labels of an organisation apart (`GET /orgs/<org>/labels`; the repository's list does not hold them, measured on Forgejo 15, 17 and Gitea 1.27). The helper reads that list
+  too, once, when a name is not among the repository's (FRG-193, #1520), so the case sets `org-wide` alone and with `label-01`, and a new issue of `shale-org/org-lab` carries both: the issues of that repository grow
+  with every run (the other cases do not count them). GitLab lists a group's labels with the project's.
 - The count of all requests of the browsing script is not the 20 of the measurements of ADR-0081: the helper fetches the comments of every commented item of a page (FRG-105), the measurement only the first
   eight. What FRG-222 asserts is what the person waits for, the requests one after another.
 

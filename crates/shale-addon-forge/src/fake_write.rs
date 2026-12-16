@@ -132,6 +132,10 @@ struct State {
     notes: Vec<Note>,
     reactions: Vec<Reaction>,
     labels: Vec<(u64, String)>,
+    /// The labels of the organisation that owns `REPO` (Gitea and Forgejo); `None`: the owner is a person and the forge has no such organisation (404).
+    org_labels: Option<Vec<(u64, String)>>,
+    /// The status that the list of the organisation's labels answers instead of the list.
+    org_fault: Option<u16>,
     next: u64,
     now: String,
     fault: Option<Fault>,
@@ -183,7 +187,7 @@ fn number_of(s: &str) -> Option<u64> {
 impl WriteFake {
     pub fn new(flavour: Flavour) -> std::sync::Arc<WriteFake> {
         let labels = vec![(1, "bug".to_string()), (2, "docs".to_string()), (3, "ready".to_string())];
-        let state = State { log: vec![], items: vec![], notes: vec![], reactions: vec![], labels, next: 100, now: NOW.into(), fault: None, read_fault: None, reads: 0, cap: None, waits: vec![] };
+        let state = State { log: vec![], items: vec![], notes: vec![], reactions: vec![], labels, org_labels: None, org_fault: None, next: 100, now: NOW.into(), fault: None, read_fault: None, reads: 0, cap: None, waits: vec![] };
         std::sync::Arc::new(WriteFake { flavour, state: Mutex::new(state) })
     }
 
@@ -220,6 +224,32 @@ impl WriteFake {
 
     pub fn waits(&self) -> Vec<Duration> {
         lock(&self.state).waits.clone()
+    }
+
+    /// The owner of `REPO` becomes an organisation (Gitea and Forgejo) that has these labels; their ids are not the repository's, even for a name the repository has too.
+    pub fn set_org_labels(&self, names: &[&str]) {
+        let mut s = lock(&self.state);
+        let mut list = Vec::new();
+        for name in names {
+            list.push((s.next, (*name).to_string()));
+            s.next += 1;
+        }
+        s.org_labels = Some(list);
+    }
+
+    /// The ids and names of the organisation's labels (empty for a person).
+    pub fn org_label_ids(&self) -> Vec<(u64, String)> {
+        lock(&self.state).org_labels.clone().unwrap_or_default()
+    }
+
+    /// The ids and names of the repository's labels.
+    pub fn repo_label_ids(&self) -> Vec<(u64, String)> {
+        lock(&self.state).labels.clone()
+    }
+
+    /// Only the list of the organisation's labels answers this status; every other request works.
+    pub fn fail_org_labels(&self, status: u16) {
+        lock(&self.state).org_fault = Some(status);
     }
 
     /// The names of the labels the forge has.
@@ -298,11 +328,15 @@ impl State {
         };
         for entry in list {
             let name = match &entry {
-                Value::Number(id) => self.labels.iter().find(|(i, _)| Some(*i) == id.as_u64()).map(|(_, n)| n.clone()),
-                Value::String(n) => Some(n.clone()),
-                _ => None,
+                Value::Number(id) => {
+                    // an id of the repository or of its organisation; one that is neither is dropped without a word, like Gitea does, and none creates a label
+                    let own = self.labels.iter().chain(self.org_labels.iter().flatten()).find(|(i, _)| Some(*i) == id.as_u64());
+                    out.extend(own.map(|(_, n)| n.clone()));
+                    continue;
+                }
+                Value::String(n) => n.clone(),
+                _ => continue,
             };
-            let Some(name) = name else { continue };
             if !self.labels.iter().any(|(_, n)| *n == name) {
                 let id = self.next;
                 self.next += 1;
@@ -314,7 +348,7 @@ impl State {
     }
 
     fn label_json(&self, name: &str) -> Value {
-        let id = self.labels.iter().find(|(_, n)| n == name).map_or(0, |(i, _)| *i);
+        let id = self.labels.iter().chain(self.org_labels.iter().flatten()).find(|(_, n)| n == name).map_or(0, |(i, _)| *i);
         json!({"id": id, "name": name, "color": "ededed"})
     }
 
@@ -545,6 +579,17 @@ impl WriteFake {
         }
     }
 
+    /// The labels of the organisation that owns the repository (Gitea and Forgejo): a 404 for a person, the status of `fail_org_labels` when it is set.
+    fn org_routes(&self, s: &State, query: &str) -> Answer {
+        if let Some(code) = s.org_fault {
+            return (code, json!({"message": "the pretend forge cannot read the labels of the organisation"}), vec![]);
+        }
+        match &s.org_labels {
+            Some(list) => s.page(self.flavour, list.iter().map(|(id, n)| json!({"id": id, "name": n, "color": "ededed"})).collect(), query),
+            None => not_found(),
+        }
+    }
+
     /// The routes of GitLab below `/projects/{id}`.
     fn gl_routes(&self, s: &mut State, method: &str, rest: &[&str], query: &str, body: &Value) -> Answer {
         let flavour = self.flavour;
@@ -624,6 +669,7 @@ impl WriteFake {
             (_, ["user"]) => done(200, if self.flavour == Flavour::Gitlab { json!({"username": OWN}) } else { json!({"login": OWN}) }),
             (Flavour::Gitlab, ["projects", project, rest @ ..]) if decoded(project) == REPO => self.gl_routes(&mut s, &req.method, rest, query, &body),
             (Flavour::Github | Flavour::Gitea, ["repos", owner, name, rest @ ..]) if format!("{owner}/{name}") == REPO => self.gh_routes(&mut s, &req.method, rest, query, &body),
+            (Flavour::Gitea, ["orgs", owner, "labels"]) if REPO.split('/').next() == Some(*owner) => self.org_routes(&s, query),
             _ => not_found(),
         };
         match fault {

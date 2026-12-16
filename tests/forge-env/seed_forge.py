@@ -392,7 +392,7 @@ def seed_org_lab(forge):
     forge.make_repo(ORG, "org-lab")
     forge.make_labels(ORG, "org-lab", {"label-%02d" % k: "ededed" for k in range(1, 56)})
     forge.make_org_label(ORG, "org-wide", "1d76db")
-    # a Gitea or Forgejo repository of an organisation lists the organisation's labels too: the cases look for `org-wide` there
+    # the repository's own list on Gitea and Forgejo does not hold the organisation's label; the helper reads `/orgs/<org>/labels` for it (FRG-193)
     if isinstance(forge, Gitea):
         forge.load_labels(ORG, "org-lab")
     forge.issue(ORG, "org-lab", "An issue of the organisation", "Labelled by the write cases.", [])

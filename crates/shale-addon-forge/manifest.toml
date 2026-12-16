@@ -77,7 +77,7 @@ id = "write"
 label = "May write"
 kind = "checkbox"
 default = false
-help = "Off: Shale only reads. On: Shale may comment, react, open issues and pull requests, close and reopen them and set their labels, each time after you confirmed it. A token that may only read cannot write whatever this says (GitHub fine-grained: Issues and Pull requests read and write; GitLab api; Gitea and Forgejo write:issue and write:repository)."
+help = "Off: Shale only reads. On: Shale may comment, react, open issues and pull requests, close and reopen them and set their labels, each time after you confirmed it. A token that may only read cannot write whatever this says (GitHub fine-grained: Issues and Pull requests read and write; GitLab api; Gitea and Forgejo write:issue and write:repository, and read:organization to set a label of an organisation)."
 
 # The settings of the add-on that are not of an account (EXT-089): the host draws them in Settings, Add-ons, Forges, and stores them as [addons.forge].
 # The window reads both (FRG-204): the prefix after [[ and the text of the link that a pick writes.
