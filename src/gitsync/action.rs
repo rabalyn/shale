@@ -28,7 +28,7 @@ pub fn now(ctx: &Ctx) -> Result<Outcome, Failure> {
         failed: Default::default(),
     };
     (ctx.say)(&format!("syncing {}", vault.display()));
-    let report = super::sync(&ctx.env.git, &vault, &opts, &TreeLock::default()).map_err(Failure::failed)?;
+    let report = super::sync(&ctx.env.git, &vault, &opts, &TreeLock::for_vault(&vault)).map_err(Failure::failed)?;
     drop(lock);
     Ok(outcome_of_report(&vault, &report))
 }

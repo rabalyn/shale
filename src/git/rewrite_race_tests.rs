@@ -25,7 +25,7 @@ fn data_032_the_block_of_an_older_shale_is_brought_up_to_date_on_the_text_that_a
         let theirs = format!("{old}# theirs\n*.txt text\n");
         // the break: in `edit_attributes` replace the `write_file_bytes(...)` call by `crate::fsutil::write_atomic_in(vault, &vault.join(ATTRIBUTES), new.as_bytes())?` (answer `Written`, the unchecked write): their lines are gone
         let armed = their_moments(&file, &[saves(&theirs)], plain, 0);
-        lfs::refresh_block(&d).unwrap();
+        lfs::refresh_block(&crate::git::TreeLock::default().hold(), &d).unwrap();
         drop(armed);
         let now = fs::read_to_string(&file).unwrap();
         assert!(now.ends_with("# theirs\n*.txt text\n"), "their lines stay, plain {plain}: {now}");
@@ -47,7 +47,7 @@ fn data_032_gitattributes_that_is_saved_at_every_try_is_left_as_saved_and_the_er
     let theirs: Vec<Theirs> = (0..NOTE_TRIES).map(|i| saves(&format!("{old}# saved {i}\n"))).collect();
     // the break: in `edit_attributes` read `for _ in 0..1` (one try), or end the function with `Ok(())` after the loop
     let armed = their_moments(&file, &theirs, false, 0);
-    let e = lfs::refresh_block(&d).unwrap_err();
+    let e = lfs::refresh_block(&crate::git::TreeLock::default().hold(), &d).unwrap_err();
     drop(armed);
     assert!(e.contains("nothing was written"), "{e}");
     assert_eq!(fs::read_to_string(&file).unwrap(), format!("{old}# saved {}\n", NOTE_TRIES - 1));
@@ -55,7 +55,7 @@ fn data_032_gitattributes_that_is_saved_at_every_try_is_left_as_saved_and_the_er
     fs::write(&file, &old).unwrap();
     // the break: in `edit_attributes` answer the `NotFound` of the replace with `continue` (the next try reads no file and makes it)
     let armed = their_moments(&file, &[None], false, 0);
-    let e = lfs::refresh_block(&d).unwrap_err();
+    let e = lfs::refresh_block(&crate::git::TreeLock::default().hold(), &d).unwrap_err();
     drop(armed);
     assert!(e.contains("deleted meanwhile"), "{e}");
     assert!(!file.exists());

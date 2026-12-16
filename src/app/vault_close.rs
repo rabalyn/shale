@@ -101,8 +101,18 @@ impl ShaleApp {
         self.search = Default::default();
         self.tasks = TasksFilter::default();
         // the views that changed are written before they go (LINK-072)
-        for problem in self.graphs.flush_all() {
-            self.toast(problem);
+        // nothing unsaved: no lock is asked for. Unsaved: one try (the leave waited for the lock before, without freezing, `leave_blocked`); when it is not got the views
+        // go to the recovery folder and the person is told where. The window does not wait (SYNC-146)
+        if self.graphs.has_unsaved() {
+            match self.sync.tree.try_hold() {
+                Some(held) => {
+                    for problem in self.graphs.flush_all() {
+                        self.toast(problem);
+                    }
+                    drop(held);
+                }
+                None => self.keep_unsaved_graph_views(),
+            }
         }
         self.graphs = crate::graph::Graphs::new();
         self.thread = Default::default();
@@ -120,6 +130,7 @@ impl ShaleApp {
         self.rescan.reset();
         self.state_tick = (std::time::Instant::now(), None, false);
         self.trashed.clear();
+        self.trash_auto.leave();
         self.outside_copy = None;
         self.media_index.stop();
         self.outside_opens.clear();
@@ -132,9 +143,28 @@ impl ShaleApp {
         self.presence.clear();
     }
 
-    /// What a close or switch has to wait for: a running sync or the updates of the group lists in closed notes (#1431).
+    /// What a close or switch has to wait for: a running sync, the updates of the group lists in closed notes (#1431), or a graph view with a change that waits while
+    /// another job holds the lock on the vault's files (SYNC-146).
     fn leave_blocked(&self) -> bool {
-        self.sync.running() || self.groups_pending()
+        self.sync.running() || self.groups_pending() || self.graphs_wait_for_lock()
+    }
+
+    /// A graph view has a change that waits and another job holds the lock that its write needs.
+    pub(crate) fn graphs_wait_for_lock(&self) -> bool {
+        self.graphs.has_unsaved() && self.sync.tree.is_held()
+    }
+
+    /// The lock is held by another job at the last moment: the bytes of each view that was not written go to the recovery folder (`graphs/<id>.json`), and the person is
+    /// told where, or that they could not be kept either (SYNC-146).
+    fn keep_unsaved_graph_views(&mut self) {
+        for (id, title, bytes) in self.graphs.unsaved_files(crate::scheduler::unix_now()) {
+            let rel = PathBuf::from("graphs").join(format!("{}.json", id.as_str()));
+            let said = match self.place_text(&format!("graph-{}", id.as_str()), &rel, &bytes) {
+                Ok(file) => crate::i18n::tr_args("graph-view-kept-in-recovery", &[("name", title.as_str()), ("where", &file.display().to_string())]),
+                Err(why) => crate::i18n::tr_args("graph-view-not-kept", &[("name", title.as_str()), ("why", why.as_str())]),
+            };
+            self.toast(said);
+        }
     }
 
     /// A sync runs or the group lists are being updated: the close or switch `what` waits for it, as a task with Cancel (VAULT-036,
@@ -145,9 +175,10 @@ impl ShaleApp {
         }
         if self.pending_leave.is_none() {
             let label = match (self.sync.running(), self.groups_pending()) {
-                (true, true) => "Waiting for the sync and the group lists…",
-                (true, false) => "Waiting for the sync to finish…",
-                _ => "Waiting for the group lists to be updated…",
+                (true, true) => "Waiting for the sync and the group lists…".to_string(),
+                (true, false) => "Waiting for the sync to finish…".to_string(),
+                (false, true) => "Waiting for the group lists to be updated…".to_string(),
+                (false, false) => crate::i18n::tr("graph-leave-waiting"),
             };
             if let Some(mut task) = self.busy.begin(LEAVE_WAIT, label) {
                 let cancel = task.cancellable();
@@ -188,7 +219,13 @@ impl ShaleApp {
         } else if self.leave_blocked() {
             if now.saturating_duration_since(p.since) >= SYNC_WAIT {
                 self.pending_leave = None;
-                let why = if self.sync.running() { "The sync is still running, so the vault is not left. Try again when it is done".to_string() } else { crate::i18n::tr("group-leave-still-updating") };
+                let why = if self.sync.running() {
+                    "The sync is still running, so the vault is not left. Try again when it is done".to_string()
+                } else if self.groups_pending() {
+                    crate::i18n::tr("group-leave-still-updating")
+                } else {
+                    crate::i18n::tr("graph-leave-still-busy")
+                };
                 self.toast(why);
             }
         } else if let Some(p) = self.pending_leave.take() {
@@ -213,7 +250,7 @@ impl ShaleApp {
         self.save_vault_data_final();
         self.drop_vault_state();
         self.calendar.vault_root = None;
-        self.calendar.tree = None;
+        self.calendar.tree = crate::git::TreeLock::unbound();
         self.vault = None;
         self.vdata = Default::default();
     }

@@ -505,20 +505,23 @@ impl ShaleApp {
         let marked = locked.clone();
         let job = task.run(
             move || {
-                let _tree = tree.hold();
+                let tree = tree.hold();
                 marked.store(true, Ordering::SeqCst);
                 // a history that does not exist yet starts with the vault as it is *before* the move, so that the move is one entry of it (ADDON-023)
                 let repo = hist.as_ref().and_then(|(git, vault, history_root, _)| history::locate(git, vault, history_root).ok());
                 if let (Some(repo), Some((.., opts))) = (&repo, &hist) {
                     let _ = history::snapshot_held(repo, opts, &Request::new(Reason::Initial, vec![]));
                 }
-                let report = migrate::run(&job_root, &inputs, &skip, &cancel, &|done, total| labeller.step(&format!("{done} of {total}")))?;
+                let ran = migrate::run(&job_root, &inputs, &skip, &cancel, &|done, total| labeller.step(&format!("{done} of {total}")));
+                // folders may have moved even when the run ended with an error: a path worked out before this hold is not to be trusted (SYNC-145)
+                tree.moved();
+                let report = ran?;
                 let paths = paths_of(&report);
                 // the journal is gone now: a panic of the history part must not lose the report the window follows (#1372)
                 let snapshot = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match (&repo, &hist) {
                     // a vault with its own git: one commit that holds the old and the new places of everything that moved, the data files
                     // included, made before the next sync (ADDON-023)
-                    (Some(repo), Some((git, vault, _, opts))) if !paths.is_empty() && repo.git_dir.is_none() => git::commit_move(git, vault, opts, &paths),
+                    (Some(repo), Some((git, vault, _, opts))) if !paths.is_empty() && repo.git_dir.is_none() => git::commit_move(&tree, git, vault, opts, &paths),
                     // without git: one snapshot of the notes in the history of its own
                     (Some(repo), Some((.., opts))) if !paths.is_empty() => history::snapshot_held(repo, opts, &Request::new(Reason::Move, paths)).map(|o| match o {
                         Outcome::Committed(id) => Some(id),

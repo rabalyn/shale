@@ -570,7 +570,7 @@ pub fn snapshot_held(repo: &Repo, opts: &Options, req: &Request) -> Result<Outco
 fn commit(repo: &Repo, opts: &Options, req: &Request) -> Result<Outcome, String> {
     // the whole tree is taken: a note under a hidden name of an interrupted rename would be left out and look deleted (DATA-021)
     if req.reason == Reason::Initial && repo.git_dir.is_none() {
-        if let Err(e) = super::settle_hidden_names(&repo.vault, &|rel| super::tracks_below(&repo.git, &repo.vault, rel)) {
+        if let Err(e) = super::settle_hidden_names_held(&repo.vault, &|rel| super::tracks_below(&repo.git, &repo.vault, rel)) {
             return Ok(Outcome::Busy(e));
         }
     }

@@ -440,7 +440,7 @@ fn sync_140_the_move_commit_takes_a_file_with_such_a_name_under_its_bytes() {
     put(&v, CAFE, "moved\n");
     write(&v, "Other.md", "not part of the move\n");
     // the break: in `git::commit_move` build the pathspecs with `rel_to_string` text again (`:(literal)caf\u{FFFD}.md` matches nothing: the move commits nothing, or `git add` fails)
-    let id = crate::git::commit_move(&env.git, &v, &env.opts("test"), &[bad(CAFE)]).unwrap();
+    let id = crate::git::commit_move(&crate::git::TreeLock::default().hold(), &env.git, &v, &env.opts("test"), &[bad(CAFE)]).unwrap();
     assert!(id.is_some(), "a commit was made");
     let o = env.git.ok(&v, &[OsStr::new("ls-tree"), OsStr::new("-r"), OsStr::new("--name-only"), OsStr::new("-z"), OsStr::new("HEAD")]).unwrap();
     assert_eq!(o.stdout, [CAFE, b"\0"].concat(), "only the file of the move, under its bytes");

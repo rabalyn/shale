@@ -1389,7 +1389,7 @@ pub fn adopt(repo: &Repo, opts: &Options, tree: &TreeLock, before: Option<&str>,
     super::same_name::refuse_adopt(&repo.git, &repo.vault, theirs)?;
     // the commits of the remote are never rewritten here: they are the remote's, and a commit with another id would part the two histories again
     let frozen: HashSet<String> = list_commits(repo, &[theirs.to_string()])?.into_iter().map(|(sha, _)| sha).collect();
-    let _tree = tree.hold();
+    let tree = tree.hold();
     // adopt commits everything first (`add -A`), which would replace a version that only the staging area holds: it stops instead, and the sync says why
     guard_staged(repo, None, stands::NOTHING_MOVED)?;
     let ident = repo.identity()?;
@@ -1400,7 +1400,7 @@ pub fn adopt(repo: &Repo, opts: &Options, tree: &TreeLock, before: Option<&str>,
     if diverged {
         // everything of this device is committed first (what is held back too), so a rebase has a clean tree
         let commit_all = |why: &str| -> Result<(), String> {
-            super::settle_hidden_names(&repo.vault, &|rel| super::tracks_below(&repo.git, &repo.vault, rel))?;
+            super::settle_hidden_names(&tree, &repo.vault, &|rel| super::tracks_below(&repo.git, &repo.vault, rel))?;
             let mut add = os(&["add", "-A", "--"]);
             add.extend(super::WHOLE_VAULT.iter().map(OsString::from));
             add.extend(super::temp_excludes().into_iter().map(OsString::from));

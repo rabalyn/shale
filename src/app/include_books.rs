@@ -50,6 +50,14 @@ impl ShaleApp {
     /// [`Self::set_note_property_checked`] for a value of any kind: the front matter writer keeps the other properties, and a list
     /// that is written as a block stays one.
     pub(crate) fn set_note_value_checked(&mut self, rel: &Path, key: &str, value: Option<&Value>) -> Result<(), String> {
+        // an open note waits for the lock as it always did; a closed note, which was written without a lock before, only tries it once, so the window waits no longer than before (SYNC-013, SYNC-145)
+        let tree = if self.notes.contains_key(rel) { self.hold_sync_tree() } else { self.try_hold_sync_tree() };
+        let Some(tree) = tree else { return Err("The sync is still changing files in the vault; try again in a moment, so the choice is not kept".to_string()) };
+        self.set_note_value_held(&tree, rel, key, value)
+    }
+
+    /// [`Self::set_note_value_checked`] for a caller that has the lock on the vault's files already (`tree`): it takes none (#1540, SYNC-145).
+    pub(crate) fn set_note_value_held(&mut self, tree: &crate::git::TreeGuard, rel: &Path, key: &str, value: Option<&Value>) -> Result<(), String> {
         let name = rel_to_string(rel);
         let change = |text: &str| match value {
             Some(v) => crate::properties::write(text, key, v),
@@ -60,7 +68,7 @@ impl ShaleApp {
                 return Err(format!("“{name}” could not be read, so it is not changed"));
             }
             let (seen, was_dirty, was_error) = (doc.text.clone(), doc.dirty, doc.save_error.clone());
-            if let Err(why) = self.try_edit_note_text(rel, &seen, |t| Some(change(t))) {
+            if let Err(why) = self.edit_note_text_held(tree, rel, &seen, |t| Some(change(t))) {
                 return Err(format!("{why}, so the choice is not kept"));
             }
             // a note that could not be saved goes back to what it was: the choice is kept nowhere. What was typed before stays unsaved as it was (#1372, DATA-009)
