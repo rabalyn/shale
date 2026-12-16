@@ -152,7 +152,7 @@ fn nested_of(defs: &Defs) -> Nested {
     let mut out = Nested::default();
     for (label, raw) in &defs.texts {
         let mut run = Run::new(defs, label, false);
-        out.texts.insert(label.clone(), run.fill(raw, 0));
+        out.texts.insert(label.clone(), run.fill(raw, 0).trim().to_string());
         out.left.append(&mut run.left);
     }
     out.left.sort();

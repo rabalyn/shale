@@ -366,13 +366,14 @@ fn typ_001_a_footnote_that_names_itself_or_a_pair_that_name_each_other_ends_and_
     // #1492: this ended the whole program (endless recursion)
     let o = typst("# T\n\na[^1] b\n\n[^1]: see [^1]\n", &template::THESIS, None);
     let b = body(&o);
-    assert!(b.contains("#footnote[see ") && b.contains("^1"), "{b}");
+    // (the mark that names its own footnote is taken out: its words are there)
+    assert!(b.contains("#footnote[see]"), "{b}");
     assert_eq!(b.matches("#footnote[").count(), 1, "{b}");
     let o = typst("# T\n\na[^1] b[^2] c[^1]\n\n[^1]: one [^2]\n\n[^2]: two [^1]\n", &template::THESIS, None);
     let b = body(&o);
-    // each mark of the text is a footnote with its words, the mark inside is characters, and the notes are in reach again for the second mark of [^1]
+    // each mark of the text is a footnote with its words, the other one written into it once, and the notes are in reach again for the second mark of [^1]
     assert_eq!(b.matches("#footnote[").count(), 3, "{b}");
-    assert!(b.contains("#footnote[one ") && b.contains("#footnote[two "), "{b}");
+    assert!(b.contains("#footnote[one (two)]") && b.contains("#footnote[two (one)]"), "{b}");
 }
 
 // spec: EDIT-318
