@@ -7327,6 +7327,7 @@ dependencies = [
  "base64 0.22.1",
  "miniz_oxide 0.8.9",
  "roxmltree 0.20.0",
+ "shale-source-protocol",
  "toml 1.2.1+spec-1.1.0",
 ]
 
