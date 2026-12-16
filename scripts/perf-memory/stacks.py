@@ -349,3 +349,8 @@ class Stacks:
             self.remove_dir(path)
             done.append(name)
         return done
+
+
+def default_runner_env(cmd, env=None, timeout=None):
+    """`default_runner` for a program whose environment is given whole (a TeX of the tree under test: its own PATH, no HOME of ours)."""
+    return default_runner(cmd, env=env, timeout=timeout)

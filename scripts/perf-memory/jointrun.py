@@ -70,17 +70,22 @@ def prepare(env):
 
 
 def tex_options(env):
-    """The options that give the container a TeX tree (G5, G6): the folder of the `lualatex` that `--tool lualatex=` names, if it is a self-contained TeX Live in a folder of its own, mounted
-    read-only at the same place and put on PATH. `RuntimeError` (the point is skipped by the caller) with the reason when there is none."""
+    """The options that give the container a TeX tree (G5, G6): the folder of the `lualatex` of `--tool lualatex=` (by default the tree of `memory.py tex`), which must be a self-contained TeX Live
+    (`<root>/bin/<system>/lualatex` and `<root>/texmf-dist`). A tree inside a dot folder of the home folder (the state folder is one) is copied into the run's own folder first, because the fence
+    refuses to mount those (`deny_mount_source`); it is mounted read-only at its own place and its programs are put on PATH. The compile makes a private copy of the font cache and only reads the tree
+    (`src/pdf/tex/confine.rs`). A skipped point with the reason when there is none."""
     tool = drivers.find_tool("lualatex", env.spec["tools"])
     if not tool:
-        raise drivers.Skipped("lualatex was not found (give --tool lualatex=PATH; nothing is downloaded)")
+        raise drivers.Skipped("lualatex was not found: run `memory.py tex` (it copies the TeX Live of the local test image; nothing is downloaded) or give --tool lualatex=PATH")
     real = os.path.realpath(os.path.join(tool, "lualatex"))
-    root = os.path.dirname(os.path.dirname(real))
-    if os.path.basename(os.path.dirname(os.path.dirname(real))) == "bin" or os.path.isdir(os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(real))), "texmf-dist")):
-        root = os.path.dirname(os.path.dirname(os.path.dirname(real)))  # <root>/bin/<system>/lualatex
+    root = os.path.dirname(os.path.dirname(os.path.dirname(real)))  # <root>/bin/<system>/lualatex
     if root in env.acct["tex_refused_roots"] or not os.path.isdir(os.path.join(root, "texmf-dist")):
-        raise drivers.Skipped("the TeX of this machine is not a TeX Live in a folder of its own (it is in the system's folders), so the container cannot be given it: give --tool lualatex= the lualatex of such a tree, for example one in /usr/local/texlive/<year>/bin/<system>")
+        raise drivers.Skipped("the TeX of this machine is not a TeX Live in a folder of its own (it is in the system's folders), so the container cannot be given it: run `memory.py tex` or give --tool lualatex= the lualatex of such a tree")
+    home = os.path.realpath(os.path.expanduser("~"))
+    if root.startswith(os.path.join(home, ".")):
+        copy = os.path.join(env.dir, "texlive")
+        drivers.copy_tree(root, copy)
+        real, root = os.path.join(copy, os.path.relpath(real, root)), copy
     return ["--mount", f"{root}:{root}:ro", "--env", f"PATH={os.path.dirname(real)}:/usr/local/bin:/usr/bin:/bin"]
 
 

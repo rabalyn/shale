@@ -1259,3 +1259,121 @@ def the_seconds_of_making_a_copy_go_into_the_record_of_the_point_that_made_it_on
     assert memory.Stage.with_seed_time((rec, None), [c1, c2])[0]["durations"]["seed_s"] == 120.5
     rec2 = {"durations": {}}
     assert "seed_s" not in memory.Stage.with_seed_time((rec2, None), [c1, c2])[0]["durations"]
+
+
+class FakeTexEngine:
+    """A runner of podman and of the copied TeX's programs: the image, the container that is made and removed, `cp` that makes a tree, kpsewhich and lualatex of that tree."""
+
+    def __init__(self, image_id="sha256:abcdef0123456789", tree=True, names=True, biber=True, selfparent_wrong=False, nested=False):
+        self.image_id, self.tree, self.names, self.biber, self.wrong, self.nested, self.cmds = image_id, tree, names, biber, selfparent_wrong, nested, []
+
+    def __call__(self, cmd, env=None, timeout=None, cwd=None):
+        self.cmds.append(list(cmd))
+        if cmd[0] == "podman" and cmd[1:3] == ["image", "inspect"]:
+            return (0, self.image_id + "\n", "") if self.image_id else (1, "", "no such image")
+        if cmd[0] == "podman" and cmd[1] == "cp":
+            dest = cmd[3]
+            top = os.path.join(dest, "texlive") if self.nested else dest
+            if self.tree:
+                b = os.path.join(top, "bin", "x86_64-linux")
+                os.makedirs(b)
+                for n in ("lualatex", "kpsewhich") + (("biber",) if self.biber else ()):
+                    write(b, n, "#!/bin/sh\n")
+                os.makedirs(os.path.join(top, "texmf-dist"))
+                if self.names:
+                    os.makedirs(os.path.join(top, "texmf-var", "luatex-cache", "generic", "names"))
+                    write(os.path.join(top, "texmf-var", "luatex-cache", "generic", "names"), "luaotfload-names.lua.gz", "x")
+            return 0, "", ""
+        if cmd[0].endswith("kpsewhich"):
+            return 0, ("/elsewhere" if self.wrong else os.path.dirname(os.path.dirname(os.path.dirname(cmd[0])))) + "\n", ""
+        if cmd[0].endswith("lualatex"):
+            return 0, "This is LuaTeX, Version 1.22.0\n", ""
+        return 0, "", ""
+
+
+@test
+def the_tex_live_is_copied_out_of_the_local_image_once_by_a_container_of_our_name_and_checked_where_it_lands():
+    """texprep.prepare: no image = a message that says what to do and no copy; create with --pull=never, our name and label, cp, rm even when cp fails; the tree is checked (programs, texmf-dist, font names database, kpsewhich names the copy, lualatex starts) and
+    the meta records the image id; a second call with the same image does nothing, a new image id copies again; a bad copy leaves nothing behind"""
+    import json as js
+    import texprep
+
+    out = []
+    with Tmp() as tmp:
+        eng = FakeTexEngine(image_id="")
+        try:
+            texprep.prepare(tmp, eng, say=out.append)
+            raise AssertionError("no image")
+        except texprep.TexError as e:
+            assert "never builds or downloads" in str(e) and "tex-env.sh build" in str(e) and not [c for c in eng.cmds if c[1] in ("create", "cp")]
+        eng = FakeTexEngine()
+        meta = texprep.prepare(tmp, eng, say=out.append)
+        create = next(c for c in eng.cmds if c[1] == "create")
+        assert "--pull=never" in create and create[create.index("--name") + 1].startswith("shale-ui-run-mem-tex-") and "shale.memory-harness=tex" in create and create[-2:] == ["localhost/shale-tex-env:latest", "/bin/true"]
+        assert eng.cmds[-1][1:3] == ["rm", "-f"] or any(c[1] == "rm" for c in eng.cmds)
+        assert meta["image_id"] == "sha256:abcdef0123456789" and meta["bin"] == os.path.join("bin", "x86_64-linux") and js.load(open(os.path.join(tmp, "texlive.json")))["image_id"] == meta["image_id"]
+        assert texprep.tool_dir(tmp) == os.path.join(tmp, "texlive", "bin", "x86_64-linux") and not os.path.exists(os.path.join(tmp, "texlive.partial"))
+        n = len(eng.cmds)
+        texprep.prepare(tmp, eng, say=out.append)
+        assert not [c for c in eng.cmds[n:] if c[1] in ("create", "cp")] and "nothing to do" in out[-1]
+        eng.image_id = "sha256:new"
+        texprep.prepare(tmp, eng, say=out.append)
+        assert any(c[1] == "cp" for c in eng.cmds[n:]) and js.load(open(os.path.join(tmp, "texlive.json")))["image_id"] == "sha256:new"
+    for kw, why in (({"biber": False}, "lacks biber"), ({"names": False}, "font names database"), ({"selfparent_wrong": True}, "does not work at this place"), ({"tree": False}, "no TeX Live")):
+        with Tmp() as tmp:
+            eng = FakeTexEngine(**kw)
+            try:
+                texprep.prepare(tmp, eng, say=out.append)
+                raise AssertionError(why)
+            except texprep.TexError as e:
+                assert why in str(e), str(e)
+            assert os.listdir(tmp) == [] and any(c[1] == "rm" for c in eng.cmds), (kw, os.listdir(tmp))
+            assert texprep.tool_dir(tmp) is None
+    with Tmp() as tmp:  # a podman that puts the tree one folder deeper (the copy of a folder into an existing one)
+        texprep.prepare(tmp, FakeTexEngine(nested=True), say=out.append)
+        assert texprep.tool_dir(tmp)
+
+
+@test
+def the_latex_points_say_run_memory_py_tex_first_and_use_the_prepared_tree_and_the_container_gets_a_copy_of_a_tree_in_a_dot_folder():
+    """use_prepared_tex: no tool and no tree refuses the start naming the points (check-only, --skip-latex and a --tool do not); with the tree its programs become --tool lualatex=; tex_options copies a tree below a dot folder of the home folder into the run's folder and mounts the copy"""
+    import argparse
+    import texprep
+    import jointrun
+
+    cfg = memory.load_cfg()
+    pts = memory.select(cfg, None, 1)
+    assert texprep.needs_latex(pts) == ["D3", "D6", "H3"] and texprep.needs_latex(memory.select(cfg, "G5,G6,F1")) == ["G5", "G6"]
+    with Tmp() as tmp:
+        a = argparse.Namespace(cmd="run", tool=[], state_dir=tmp, skip_latex=False, check_only=False)
+        try:
+            memory.use_prepared_tex(a, pts)
+            raise AssertionError("refused")
+        except SystemExit as e:
+            assert "D3, D6, H3" in str(e) and "run `memory.py tex` first" in str(e) and "nothing is built or downloaded" in str(e)
+        for ns in ({"skip_latex": True}, {"check_only": True}, {"tool": ["lualatex=/x"]}, {"cmd": "list"}):
+            b = argparse.Namespace(**{**vars(a), **ns})
+            memory.use_prepared_tex(b, pts)
+        texprep.prepare(tmp, FakeTexEngine(), say=lambda x: None)
+        a2 = argparse.Namespace(cmd="run", tool=[], state_dir=tmp, skip_latex=False, check_only=False)
+        memory.use_prepared_tex(a2, pts)
+        assert a2.tool == [f"lualatex={os.path.join(tmp, 'texlive', 'bin', 'x86_64-linux')}"]
+        # a tree in a dot folder of the home folder cannot be mounted (the fence refuses it): the run gets its own copy
+        home = os.path.join(tmp, "h")
+        real_home = os.environ.get("HOME")
+        os.environ["HOME"] = home
+        tree = os.path.join(home, ".local", "state", "tex")
+        os.makedirs(os.path.join(tree, "bin", "x86_64-linux"))
+        os.makedirs(os.path.join(tree, "texmf-dist"))
+        write(os.path.join(tree, "bin", "x86_64-linux"), "lualatex", "x")
+        os.chmod(os.path.join(tree, "bin", "x86_64-linux", "lualatex"), 0o755)
+        acctrun, env = acct_env(os.path.join(tmp, "e")) if os.makedirs(os.path.join(tmp, "e")) is None else (None, None)
+        env.spec["tools"] = {"lualatex": os.path.join(tree, "bin", "x86_64-linux")}
+        env.dir = os.path.join(tmp, "e", "run2")
+        os.makedirs(env.dir)
+        try:
+            opts = jointrun.tex_options(env)
+        finally:
+            os.environ["HOME"] = real_home or ""
+        copy = os.path.join(env.dir, "texlive")
+        assert opts[:2] == ["--mount", f"{copy}:{copy}:ro"] and os.path.isfile(os.path.join(copy, "bin", "x86_64-linux", "lualatex")) and opts[3].startswith(f"PATH={copy}/bin/x86_64-linux:")

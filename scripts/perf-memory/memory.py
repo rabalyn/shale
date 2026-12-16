@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The memory harness (#1448, DEV-201 to DEV-219): measures how much memory Shale and its helpers use at the points of points.toml.
+"""The memory harness (#1448, DEV-201 to DEV-221): measures how much memory Shale and its helpers use at the points of points.toml.
 
     memory.py list [--stage N]                     the points
     memory.py estimate [--stage N | --points A1,D2]   runs and time of a selection (the table's estimates)
@@ -9,6 +9,8 @@
     memory.py status [--list]                      one line: stage, done / failed / skipped / left, the current run, time left, alive
     memory.py stop                                 end the stage after cleaning up (only the recorded process)
     memory.py publish [--data FILE] [--out FILE]   copy the complete attempts of the data file into docs/perf/memory.jsonl (after the check for private data)
+    memory.py tex                                  copy the TeX Live of the local test image into the state folder (the LaTeX points need it; nothing is built or downloaded)
+    memory.py estimate --measured                  the measured minutes, seeding minutes and servers' memory of a result file next to the estimates
     memory.py selftest                             the tests of the harness's own parts (no Shale, no display)
 
 Linux only. The points of part E (accounts connected and idle), F (everything on), G (memory capped) and H (4 cores, the real graphics card, no sampler) are described in docs/perf/README.md. A run of the points of parts A, B and D is made inside `unshare -rn`, one of the account points of part C (acct-* drivers) inside
@@ -41,6 +43,7 @@ import runenv  # noqa: E402
 import runone  # noqa: E402
 import stacks  # noqa: E402
 import state  # noqa: E402
+import texprep  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(HERE))
 LOCK_SCRIPT = os.path.join(ROOT, "scripts", "test-lock.sh")
@@ -612,6 +615,7 @@ def add_run_args(ap):
     ap.add_argument("--build-version")
     ap.add_argument("--build-commit")
     ap.add_argument("--build-profile")
+    ap.add_argument("--skip-latex", action="store_true", help="start although the LaTeX points have no TeX (run `memory.py tex` first): they are recorded as skipped")
     ap.add_argument("--check-only", action="store_true", help="look at the guards once and say whether a run would start")
 
 
@@ -663,7 +667,22 @@ def prepare(a):
     points = select(cfg, a.points, a.stage)
     if not points:
         sys.exit("memory.py: no point selected (--stage N or --points A1,D2)")
+    use_prepared_tex(a, points)
     return cfg, points
+
+
+def use_prepared_tex(a, points):
+    """The LaTeX points use the TeX Live that `memory.py tex` copied out of the local image, unless `--tool lualatex=` names another. Without either the start is refused and says what to do
+    (five points would be skipped without a number otherwise); `--skip-latex` starts anyway."""
+    ids = texprep.needs_latex(points)
+    if not ids or any(t.startswith("lualatex=") for t in getattr(a, "tool", [])):
+        return
+    tool = texprep.tool_dir(a.state_dir)
+    if tool:
+        a.tool = list(a.tool) + [f"lualatex={tool}"]
+    elif not getattr(a, "skip_latex", False) and not getattr(a, "check_only", False) and getattr(a, "cmd", "") in ("run", "start", "dry-run"):
+        sys.exit(f"memory.py: the points {', '.join(ids)} need a LaTeX and this machine has none of its own: run `memory.py tex` first (it copies the TeX Live out of the local image {texprep.IMAGE}; nothing is built or "
+                 "downloaded), or give --tool lualatex=PATH, or start with --skip-latex to have these points recorded as skipped")
 
 
 def cmd_list(a):
@@ -844,6 +863,10 @@ def main(argv=None):
     s.add_argument("--data", help="the data file of a stage (default <state folder>/memory.jsonl)")
     s.add_argument("--state-dir", default=state.default_state_dir())
     s.add_argument("--out", default=PUBLISHED, help="the file in the repository that gets only the complete attempts")
+    s = sub.add_parser("tex")
+    s.add_argument("--state-dir", default=state.default_state_dir())
+    s.add_argument("--image", default=texprep.IMAGE, help="the local image that has a self-contained TeX Live in /opt/texlive (tests/tex-env)")
+    s.add_argument("--podman", default=PODMAN)
     sub.add_parser("selftest")
     one = sub.add_parser("_one")
     one.add_argument("spec")
@@ -859,6 +882,13 @@ def main(argv=None):
         return cmd_stop(a)
     if a.cmd == "publish":
         return cmd_publish(a)
+    if a.cmd == "tex":
+        try:
+            runenv.refuse_volatile(a.state_dir)
+        except ValueError as e:
+            sys.exit("memory.py: " + str(e))
+        os.makedirs(a.state_dir, mode=0o700, exist_ok=True)
+        return texprep.main(a, stacks.default_runner_env, a.state_dir)
     if a.cmd == "selftest":
         import selftests
 
