@@ -10,6 +10,8 @@ struct Stub {
     pages: HashMap<&'static str, &'static str>,
     files: HashMap<&'static str, (&'static str, bool)>,
     renders: HashMap<u32, &'static str>,
+    /// no download path to give (a sub-wiki): a video is a link
+    no_player: bool,
 }
 
 impl Resolver for Stub {
@@ -24,6 +26,10 @@ impl Resolver for Stub {
     fn render(&mut self, block: u32) -> Option<Attachment> {
         self.renders.get(&block).map(|name| Attachment { name: name.to_string(), image: true })
     }
+
+    fn download_path(&mut self, name: &str) -> Option<String> {
+        (!self.no_player).then(|| format!("/ctx/bin/download/Space/Note/WebHome/{}", crate::names::encode(name)))
+    }
 }
 
 fn stub() -> Stub {
@@ -31,6 +37,27 @@ fn stub() -> Stub {
     s.pages.insert("Other note.md", "Space.Other note.WebHome");
     s.files.insert("pic.png", ("pic.png", true));
     s.files.insert("doc.pdf", ("doc.pdf", false));
+    for (key, name) in [
+        ("clip.mp4", "clip.mp4"),
+        ("clip.m4v", "clip.m4v"),
+        ("clip.webm", "clip.webm"),
+        ("clip.ogv", "clip.ogv"),
+        ("clip.mov", "clip.mov"),
+        ("LOUD.MP4", "LOUD.MP4"),
+        ("clip.mkv", "clip.mkv"),
+        ("clip.avi", "clip.avi"),
+        ("sound.mp3", "sound.mp3"),
+        ("noext", "noext"),
+        ("quote", "a\"><script>.mp4"),
+        ("macro", "x{{/html}}{{groovy}}.mp4"),
+        ("bar", "a|b.mp4"),
+        ("amp", "a&b 'c'.mp4"),
+        ("umlaut", "Größe ä.mp4"),
+        ("space", "my clip.mp4"),
+        ("folder/own.mp4", "folder_own.mp4"),
+    ] {
+        s.files.insert(key, (name, false));
+    }
     s.renders.insert(1, "mermaid-1.png");
     s.renders.insert(2, "mermaid-2.png");
     s
@@ -761,4 +788,253 @@ fn xwiki_165_each_layout_is_the_page_the_editor_keeps() {
         };
         assert_eq!(text(&with(props, blocks)), expected.trim_end_matches('\n'), "{name}");
     }
+}
+
+/// The player the writer makes of the attachment `name` shown at `path`, with the `type` (empty: none) and the width.
+fn player(name: &str, path: &str, kind: &str, width: &str) -> String {
+    let kind = if kind.is_empty() { String::new() } else { format!(" type=\"{kind}\"") };
+    format!("{{{{html}}}}<video controls preload=\"metadata\" style=\"max-width:100%\"{width}><source src=\"{path}\"{kind}><a href=\"{path}\">{name}</a></video>{{{{/html}}}}")
+}
+
+fn embed(key: &str, alt: &str, width: Option<u32>) -> I {
+    I::Embed { key: key.into(), url: None, alt: alt.into(), title: String::new(), width }
+}
+
+// spec: XWIKI-146
+#[test]
+fn xwiki_146_a_video_embed_alone_on_its_line_is_the_fixed_html_player_on_one_line() {
+    let figure = B::Figure { key: "clip.mp4".into(), url: None, alt: "clip.mp4".into(), title: String::new(), caption: vec![], width: None };
+    let expected = player("clip.mp4", "/ctx/bin/download/Space/Note/WebHome/clip.mp4", "video/mp4", "");
+    assert_eq!(text(&doc(vec![figure.clone()])), expected);
+    assert!(!expected.contains('\n'), "one line");
+    // a width of the embed is the width of the video element
+    let wide = B::Figure { key: "clip.mp4".into(), url: None, alt: String::new(), title: String::new(), caption: vec![], width: Some(480) };
+    assert_eq!(text(&doc(vec![wide])), player("clip.mp4", "/ctx/bin/download/Space/Note/WebHome/clip.mp4", "video/mp4", " width=\"480\""));
+    // with a caption line it is a figure group
+    let captioned = B::Figure { key: "clip.mp4".into(), url: None, alt: "clip.mp4".into(), title: String::new(), caption: vec![t("A talk")], width: None };
+    assert_eq!(text(&doc(vec![captioned])), page(&["(% class=\"figure\" %)\n(((", &expected, "", "//A talk//", ")))"]));
+}
+
+// spec: XWIKI-146
+#[test]
+fn xwiki_146_each_video_kind_has_its_type_by_the_extension_in_any_case_and_a_mov_has_none() {
+    for (key, kind) in [("clip.mp4", "video/mp4"), ("clip.m4v", "video/mp4"), ("clip.webm", "video/webm"), ("clip.ogv", "video/ogg"), ("clip.mov", ""), ("LOUD.MP4", "video/mp4")] {
+        let got = text(&doc(vec![para(vec![embed(key, key, None)])]));
+        assert_eq!(got, player(key, &format!("/ctx/bin/download/Space/Note/WebHome/{key}"), kind, ""), "{key}");
+        assert_eq!(got.contains("type="), !kind.is_empty(), "{key}");
+    }
+}
+
+// spec: XWIKI-146
+#[test]
+fn xwiki_146_a_video_in_a_line_a_list_a_callout_and_a_cell_is_the_same_player() {
+    let p = player("clip.mp4", "/ctx/bin/download/Space/Note/WebHome/clip.mp4", "video/mp4", "");
+    assert_eq!(text(&doc(vec![para(vec![t("See "), embed("clip.mp4", "clip.mp4", None), t(" here.")])])), format!("See {p} here."));
+    let item = |content: Vec<I>| ListItem { checked: None, blocks: vec![para(content)] };
+    assert_eq!(text(&doc(vec![B::List { ordered: false, start: None, items: vec![item(vec![embed("clip.mp4", "clip.mp4", None)])] }])), format!("* {p}"));
+    let o = text(&doc(vec![titled("info", "A video", vec![B::Figure { key: "clip.mp4".into(), url: None, alt: String::new(), title: String::new(), caption: vec![], width: None }])]));
+    assert_eq!(o, format!("{{{{info}}}}\n**A video**\n\n{p}\n{{{{/info}}}}"));
+    let table = B::Table { align: vec![Align::None], rows: vec![Row { cells: vec![cell("A", true)] }, Row { cells: vec![Cell { content: vec![embed("clip.mp4", "clip.mp4", None)], ..cell("", false) }] }], caption: vec![] };
+    assert_eq!(text(&doc(vec![table])), format!("|=A\n|{p}"));
+}
+
+// spec: XWIKI-146
+#[test]
+fn xwiki_146_a_link_to_a_video_a_sound_and_the_other_files_stay_links() {
+    let link = |key: &str, label: &str| I::Link { key: Some(key.into()), url: None, colour: None, anchor: None, content: vec![t(label)] };
+    assert_eq!(text(&doc(vec![para(vec![link("clip.mp4", "clip.mp4")])])), "[[clip.mp4>>attach:clip.mp4]]");
+    // embeds of what is no video to play: its text, as before
+    for key in ["clip.mkv", "clip.avi", "sound.mp3", "noext", "doc.pdf"] {
+        let o = xw(&doc(vec![para(vec![embed(key, "shown", None)])]));
+        assert_eq!(o.text, "shown", "{key}");
+        assert!(!o.text.contains("{{html"), "{key}");
+    }
+}
+
+// spec: XWIKI-146
+#[test]
+fn xwiki_146_without_a_download_path_a_video_is_the_link_with_the_text_of_the_embed() {
+    let mut s = stub();
+    s.no_player = true;
+    assert_eq!(write(&doc(vec![para(vec![embed("clip.mp4", "A clip", Some(200))])]), &mut s).text, "[[A clip>>attach:clip.mp4]]");
+    let mut s = stub();
+    s.no_player = true;
+    // an older host sends no text: the name
+    assert_eq!(write(&doc(vec![para(vec![embed("clip.webm", "", None)])]), &mut s).text, "[[clip.webm>>attach:clip.webm]]");
+    // the attachment is still listed
+    let mut s = stub();
+    s.no_player = true;
+    let listed = write(&with(vec![prop("xwiki-attachments", PropValue::Bool(true))], vec![para(vec![embed("clip.mp4", "clip.mp4", None)])]), &mut s).text;
+    assert!(listed.contains("attach:clip.mp4"), "{listed}");
+}
+
+// spec: XWIKI-146, XWIKI-037
+#[test]
+fn xwiki_146_a_hostile_file_name_cannot_end_the_macro_a_cell_or_the_element() {
+    for key in ["quote", "macro", "bar", "amp", "umlaut", "space"] {
+        let o = text(&doc(vec![para(vec![embed(key, "", None)])]));
+        // exactly the one macro: one start, one end, at the two ends of the text, one element of each kind
+        assert!(o.starts_with("{{html}}<video ") && o.ends_with("</video>{{/html}}"), "{key}: {o}");
+        let inner = &o["{{html}}".len()..o.len() - "{{/html}}".len()];
+        assert!(!inner.contains(['{', '}', '|', '\n']) && !inner.contains("<script"), "{key}: {inner}");
+        assert_eq!(inner.matches('<').count(), 5, "{key}: video, source, a and the two end tags only: {inner}");
+        assert_eq!(inner.matches("</a>").count(), 1, "{key}");
+    }
+    let shown = |key: &str| text(&doc(vec![para(vec![embed(key, "", None)])]));
+    assert!(shown("macro").contains(">x&#123;&#123;/html&#125;&#125;&#123;&#123;groovy&#125;&#125;.mp4</a>"), "{}", shown("macro"));
+    assert!(shown("bar").contains(">a&#124;b.mp4</a>"));
+    assert!(shown("amp").contains(">a&amp;b &#39;c&#39;.mp4</a>"));
+    assert!(shown("quote").contains(">a&quot;&gt;&lt;script&gt;.mp4</a>"));
+    assert!(shown("umlaut").contains(">Größe ä.mp4</a>"));
+    // the path is percent-encoded (the stub's resolver does it), also for the umlaut and the space
+    assert!(shown("space").contains("src=\"/ctx/bin/download/Space/Note/WebHome/my%20clip.mp4\""));
+    assert!(shown("umlaut").contains("Gr%C3%B6%C3%9Fe%20%C3%A4.mp4\""));
+}
+
+//
+
+const PATH: &str = "/ctx/bin/download/Space/Note/WebHome/clip.mp4";
+
+/// A figure group of `image` and the already written `caption` (the italics of its lines included).
+fn group(image: &str, caption: &str) -> String {
+    page(&["(% class=\"figure\" %)\n(((", image, "", caption, ")))"])
+}
+
+fn video_figure(alt: &str, title: &str, caption: Vec<I>, width: Option<u32>) -> B {
+    B::Figure { key: "clip.mp4".into(), url: None, alt: alt.into(), title: title.into(), caption, width }
+}
+
+fn captions() -> Vec<Property> {
+    vec![prop("xwiki-captions", PropValue::Bool(true))]
+}
+
+// spec: XWIKI-146, XWIKI-087
+#[test]
+fn xwiki_146_the_label_of_a_video_alone_on_its_line_is_its_caption_in_the_figure_group() {
+    let p = player("clip.mp4", PATH, "video/mp4", "");
+    let expected = group(&p, "//A clip//");
+    let o = xw(&doc(vec![video_figure("A clip", "", vec![], None)]));
+    assert_eq!(o.text, expected);
+    assert!(o.warnings.is_empty(), "nothing is dropped any more: {:?}", o.warnings);
+    // a paragraph that is only the video is the same
+    assert_eq!(text(&doc(vec![para(vec![embed("clip.mp4", "A clip", None)])])), expected);
+    // the width works with a label, and the player is the one a video without a label has
+    let wide = player("clip.mp4", PATH, "video/mp4", " width=\"300\"");
+    assert_eq!(text(&doc(vec![video_figure("A clip", "", vec![], Some(300))])), group(&wide, "//A clip//"));
+    // white space of the label is folded to one line
+    assert_eq!(text(&doc(vec![video_figure("A \n  clip", "", vec![], None)])), expected);
+}
+
+// spec: XWIKI-146, XWIKI-087
+#[test]
+fn xwiki_146_a_written_caption_with_the_same_words_is_shown_once_another_follows_the_label() {
+    let p = player("clip.mp4", PATH, "video/mp4", "");
+    // the same words (white space folded, case ignored): the written caption only, as it was written
+    assert_eq!(text(&doc(vec![video_figure("A  Clip", "", vec![t("a clip")], None)])), group(&p, "//a clip//"));
+    assert_eq!(text(&doc(vec![video_figure("A clip", "", vec![I::Strong { content: vec![t("A CLIP")] }], None)])), group(&p, "//**A CLIP**//"));
+    // another caption: the label first and the written one on the next line of the same caption, each line in its own italics
+    let both = text(&doc(vec![video_figure("A clip", "", vec![t("Written")], None)]));
+    assert_eq!(both, group(&p, "//A clip//\n\\\\//Written//"));
+    assert_eq!(both.matches("//").count(), 4);
+}
+
+// spec: XWIKI-146, XWIKI-087
+#[test]
+fn xwiki_146_a_title_that_is_a_caption_follows_the_same_rule_as_a_written_caption() {
+    let p = player("clip.mp4", PATH, "video/mp4", "");
+    let on = |blocks: Vec<B>| text(&with(captions(), blocks));
+    // title equal to the label: once; another title: the label first
+    assert_eq!(on(vec![video_figure("A clip", "a  CLIP", vec![], None)]), group(&p, "//a  CLIP//"));
+    assert_eq!(on(vec![video_figure("A clip", "The title", vec![], None)]), group(&p, "//A clip//\n\\\\//The title//"));
+    // a written caption wins over the title, as for a picture
+    assert_eq!(on(vec![video_figure("A clip", "The title", vec![t("Written")], None)]), group(&p, "//A clip//\n\\\\//Written//"));
+    // the page does not make captions of titles: the label alone
+    assert_eq!(text(&doc(vec![video_figure("A clip", "The title", vec![], None)])), group(&p, "//A clip//"));
+    // no label: the title alone, as before
+    assert_eq!(on(vec![video_figure("clip.mp4", "The title", vec![], None)]), group(&p, "//The title//"));
+    // a paragraph that is only the video with a title
+    let line = para(vec![I::Embed { key: "clip.mp4".into(), url: None, alt: "A clip".into(), title: "The title".into(), width: None }]);
+    assert_eq!(on(vec![line]), group(&p, "//A clip//\n\\\\//The title//"));
+}
+
+// spec: XWIKI-146
+#[test]
+fn xwiki_146_the_label_of_a_video_in_a_line_a_list_a_cell_a_heading_and_a_quote_is_in_italics_after_the_player() {
+    let p = player("clip.mp4", PATH, "video/mp4", "");
+    let v = || embed("clip.mp4", "A clip", None);
+    assert_eq!(text(&doc(vec![para(vec![t("See "), v(), t(" here.")])])), format!("See {p} //A clip// here."));
+    let item = ListItem { checked: None, blocks: vec![para(vec![v()])] };
+    assert_eq!(text(&doc(vec![B::List { ordered: false, start: None, items: vec![item] }])), format!("* {p} //A clip//"));
+    assert_eq!(text(&doc(vec![B::Heading { level: 2, content: vec![t("Talk "), v()] }])), format!("== Talk {p} //A clip// =="));
+    assert_eq!(text(&doc(vec![B::Quote { blocks: vec![para(vec![v()])] }])), format!("> {p} //A clip//"));
+    let table = B::Table { align: vec![Align::None], rows: vec![Row { cells: vec![cell("A", true)] }, Row { cells: vec![Cell { content: vec![v()], ..cell("", false) }] }], caption: vec![] };
+    assert_eq!(text(&doc(vec![table])), format!("|=A\n|{p} //A clip//"));
+    // a title is no caption inside a line, even when the page makes captions of titles
+    let titled = I::Embed { key: "clip.mp4".into(), url: None, alt: "A clip".into(), title: "T".into(), width: None };
+    assert_eq!(text(&with(captions(), vec![para(vec![t("See "), titled])])), format!("See {p} //A clip//"));
+}
+
+// spec: XWIKI-146
+#[test]
+fn xwiki_146_a_label_that_is_the_file_name_or_empty_is_no_caption_and_the_link_has_none() {
+    let p = player("clip.mp4", PATH, "video/mp4", "");
+    for alt in ["", "   ", "clip.mp4", " clip.mp4 "] {
+        assert_eq!(text(&doc(vec![video_figure(alt, "", vec![], None)])), p, "{alt:?}");
+        assert_eq!(text(&doc(vec![para(vec![t("x "), embed("clip.mp4", alt, None)])])), format!("x {p}"), "{alt:?}");
+    }
+    // the vault name and the attachment name of a file that has two
+    let own = player("folder_own.mp4", "/ctx/bin/download/Space/Note/WebHome/folder_own.mp4", "video/mp4", "");
+    for alt in ["own.mp4", "folder_own.mp4"] {
+        let figure = B::Figure { key: "folder/own.mp4".into(), url: None, alt: alt.into(), title: String::new(), caption: vec![], width: None };
+        assert_eq!(text(&doc(vec![figure])), own, "{alt}");
+    }
+    let figure = B::Figure { key: "folder/own.mp4".into(), url: None, alt: "own".into(), title: String::new(), caption: vec![], width: None };
+    assert_eq!(text(&doc(vec![figure])), group(&own, "//own//"));
+    // without a download path the link has the label as its text and no caption is added
+    let mut s = stub();
+    s.no_player = true;
+    let link = "[[A clip>>attach:clip.mp4]]";
+    assert_eq!(write(&doc(vec![video_figure("A clip", "", vec![], None)]), &mut s).text, link);
+    let mut s = stub();
+    s.no_player = true;
+    assert_eq!(write(&doc(vec![video_figure("A clip", "", vec![t("Written")], None)]), &mut s).text, group(link, "//Written//"));
+}
+
+// spec: XWIKI-146, XWIKI-037
+#[test]
+fn xwiki_146_the_label_is_escaped_and_never_in_the_html() {
+    let p = player("clip.mp4", PATH, "video/mp4", "");
+    let hostile = "a//b {{/html}} ]] x/";
+    let escaped = "a~/~/b ~{~{/html~}~} ~]~] x~/";
+    assert_eq!(text(&doc(vec![para(vec![t("See "), embed("clip.mp4", hostile, None), t(" here.")])])), format!("See {p} //{escaped}// here."));
+    assert_eq!(text(&doc(vec![video_figure(hostile, "", vec![], None)])), group(&p, &format!("//{escaped}//")));
+    // a bar in a cell is escaped, and in a figure it is only text
+    let table = B::Table { align: vec![Align::None], rows: vec![Row { cells: vec![cell("A", true)] }, Row { cells: vec![Cell { content: vec![embed("clip.mp4", "a|b", None)], ..cell("", false) }] }], caption: vec![] };
+    assert_eq!(text(&doc(vec![table])), format!("|=A\n|{p} //a~|b//"));
+    assert_eq!(text(&doc(vec![video_figure("a|b", "", vec![], None)])), group(&p, "//a|b//"));
+    // the player is byte for byte the one of a video with no label, whatever the label holds
+    for label in ["<b>x</b> & \"q\" '{{groovy}}'", hostile, "a|b"] {
+        let o = text(&doc(vec![video_figure(label, "", vec![], None)]));
+        let (from, to) = (o.find("{{html}}").unwrap(), o.find("{{/html}}").unwrap() + "{{/html}}".len());
+        assert_eq!(&o[from..to], p, "{label}");
+        assert_eq!((o.matches("{{html}}").count(), o.matches("{{/html}}").count()), (1, 1), "{label}: {o}");
+        assert!(!o[from..to].contains(label.split(' ').next().unwrap()), "{label}");
+    }
+    assert!(text(&doc(vec![video_figure("{{groovy}}x", "", vec![], None)])).contains("//~{~{groovy~}~}x//"));
+}
+
+// spec: XWIKI-146, XWIKI-091, XWIKI-080
+#[test]
+fn xwiki_146_a_video_with_a_label_in_a_gallery_and_the_article_layout() {
+    let p = player("clip.mp4", PATH, "video/mp4", "");
+    let cap = group(&p, "//A clip//");
+    // a gallery with a video is an ordinary callout and the same rules hold in it
+    let pic = B::Figure { key: "pic.png".into(), url: None, alt: String::new(), title: String::new(), caption: vec![], width: None };
+    let o = text(&doc(vec![titled("gallery", "Videos", vec![pic, video_figure("A clip", "", vec![], None)])]));
+    assert_eq!(o, format!("{{{{info}}}}\n**Videos**\n\n[[image:pic.png]]\n\n{cap}\n{{{{/info}}}}"));
+    // the article layout puts a captioned figure in the side column, a video with a label too
+    let article = text(&with(vec![prop("xwiki-layout", PropValue::Text("article".into()))], vec![ptext("Body"), video_figure("A clip", "", vec![], None)]));
+    let (side, at) = (article.find("col-sm-4").unwrap(), article.find(&cap).unwrap());
+    assert!(side < at, "{article}");
+    assert!(article.find("Body").unwrap() < side && article.matches(&p).count() == 1, "{article}");
 }

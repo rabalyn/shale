@@ -42,7 +42,7 @@ pub struct Ctx<'a> {
 }
 
 /// How often the note is read and planned again when it changed, or needs a file that was not fetched, between the fetch and the write.
-const ROUNDS: usize = 3;
+pub const ROUNDS: usize = 3;
 
 /// A lock that is free, for the tests that write without a window (a test that wants a held lock builds its own).
 #[cfg(test)]
@@ -243,10 +243,11 @@ fn replace_note(root: &Path, rel: &Path, read: &[u8], text: &str, form: Option<c
     }
 }
 
-/// The part of [`write`] that holds the vault's lock (`_tree` is the proof): read again, plan again, place the files, keep the person's version,
-/// write the note.
-fn commit(_tree: &TreeGuard, job: &Job, index: &mut Index, got: &Fetched) -> Result<Attempt, String> {
+/// The part of [`write`] that holds the vault's lock (`tree` is the proof, and it must be the lock of this vault, SYNC-145): read again, plan again, place the
+/// files, keep the person's version, write the note.
+fn commit(tree: &TreeGuard, job: &Job, index: &mut Index, got: &Fetched) -> Result<Attempt, String> {
     let Job { root, ctx, proposal, .. } = *job;
+    tree.covers(root).map_err(|e| e.to_string())?;
     let layout = ctx.layout;
     let found = locate(layout, ctx, index, &job.identity)?;
     // (read again under the lock: nothing is placed, kept or written for a note whose text failed)

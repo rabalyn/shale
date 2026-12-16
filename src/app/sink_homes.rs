@@ -21,8 +21,9 @@ impl ShaleApp {
 
     /// `from` (a note or a folder) was moved to `to`: every note that is now in the home of a sink and was not before gets the property `false`,
     /// unless it has the key (XWIKI-148). The notes of a moved folder count one by one. Only the moves of the file list and the rename come here,
-    /// so no import, sync or add-on is asked.
-    pub(crate) fn mark_moved_into_homes(&mut self, from: &Path, to: &Path, is_dir: bool) {
+    /// so no import, sync or add-on is asked, and they call it with the lock on the vault's files that they hold (`tree`): the property of an open note is written under
+    /// it and takes no second one (#1540).
+    pub(crate) fn mark_moved_into_homes(&mut self, tree: &crate::git::TreeGuard, from: &Path, to: &Path, is_dir: bool) {
         let homes = new_note::homes(&self.vdata.settings, &new_note::known());
         let Some(vault) = self.vault.as_ref().filter(|_| !homes.is_empty()) else { return };
         let moved: Vec<(PathBuf, PathBuf)> = if is_dir {
@@ -37,7 +38,7 @@ impl ShaleApp {
             for property in new_note::moved_into(&homes, &old, &new) {
                 let has = self.vault.as_ref().and_then(|v| crate::vault::read_note_file(&v.abs(&new)).ok()).is_some_and(|(t, _)| new_note::has_key(&t, &property));
                 if !has {
-                    if let Err(why) = self.set_note_property_checked(&new, &property, Some("false")) {
+                    if let Err(why) = self.set_note_value_held(tree, &new, &property, Some(&crate::properties::Value::Raw("false".to_string()))) {
                         problems.push(why);
                     }
                 }

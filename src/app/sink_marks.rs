@@ -77,6 +77,8 @@ pub struct SinkMarks {
     epoch: u64,
     /// the dialog of "Update cookie" of the note bar of a sink (#1175)
     pub(super) cookie: super::sink_note_bar::CookieDialog,
+    /// the window before a push of a sink (XWIKI-179)
+    pub(super) review: Option<Box<super::sink_review::ReviewUi>>,
     /// a test's own clock: while it is set, it is the time, whatever the window says
     #[cfg(test)]
     pub(crate) clock: Option<f64>,
@@ -107,7 +109,8 @@ impl SinkMarks {
 }
 
 /// The function that makes the tree of a note for a plan (EXT-149), through `cache` (EXT-154): a tree is kept by the note's file (key, size, modified time) and by
-/// what it may name: the notes and files of the plan, the page keys, the diagrams that were drawn and the version of the drawing (MERM-025). The marks of the file
+/// what it may name: the notes and files of the plan, the page keys, the diagrams that were drawn and the version of the drawing (MERM-025), and **the text it was made from when that is not the
+/// note's own** (an overlay, EXT-331). The marks of the file
 /// list and a push use the same cache, so a plan builds only the trees of the notes that changed since the one before.
 pub(crate) fn cached_make(cache: &DocCache, render_version: String) -> impl Fn(&Vault, &Path, &str, &choose::DocInputs) -> (Vec<u8>, Vec<String>) + '_ {
     // what the notes, files and held-back files of the plan hash to, worked out once for the plan and again when their counts change: a plan made again
@@ -128,7 +131,9 @@ pub(crate) fn cached_make(cache: &DocCache, render_version: String) -> impl Fn(&
         });
         let mut drawn: Vec<u32> = inputs.drawn.iter().copied().collect();
         drawn.sort_unstable();
-        let fp = fingerprint([common.as_str(), drawn.iter().map(u32::to_string).collect::<Vec<_>>().join(",").as_str()]);
+        // a text that is not the vault's own for the note (the overlay of a note ticked in the window, EXT-331) is in the key: a tree made from it is never given for the file, nor the other way round
+        let overlay = (!vault.notes.get(rel).is_some_and(|n| n.text == text)).then(|| fingerprint([text]).to_string());
+        let fp = fingerprint([common.as_str(), drawn.iter().map(u32::to_string).collect::<Vec<_>>().join(",").as_str(), overlay.as_deref().unwrap_or("")]);
         cache.get(&crate::vault::rel_to_string(rel), &vault.abs(rel), fp, || crate::sink_doc::make_json(vault, rel, text, inputs))
     }
 }
@@ -137,7 +142,15 @@ pub(crate) fn cached_make(cache: &DocCache, render_version: String) -> impl Fn(&
 fn compute(root: &Path, vault_settings: &VaultSettings, t: &Target, cache: &DocCache) -> Result<Marks, String> {
     let vault = Vault::open(root).map_err(|e| format!("could not open {}: {e}", root.display()))?;
     let make = cached_make(cache, crate::actions::sink::render_version());
-    let built = choose::build_with(&vault, vault_settings, &t.mine, &t.decl, &crate::actions::sink::render_probe, choose::Docs { make: Some(&make), render_version: &crate::actions::sink::render_version() }, &mut HashCache::default())?;
+    let built = choose::build_with(
+        &vault,
+        vault_settings,
+        &t.mine,
+        &t.decl,
+        &crate::actions::sink::render_probe,
+        choose::Docs { make: Some(&make), render_version: &crate::actions::sink::render_version(), overlay: None },
+        &mut HashCache::default(),
+    )?;
     let (status, dropped) = model::read(&writeback::status_path(root, &t.addon, &t.decl.id))?.unwrap_or_default();
     // the hash of each note of the plan as it would be sent now
     let mut current: HashMap<PathBuf, String> = HashMap::new();
@@ -192,6 +205,7 @@ impl ShaleApp {
         // the editor and the reader tint the front matter of the open note from the same marks (XWIKI-139)
         crate::push_status::front::publish(ctx, &self.tree.marks);
         self.sink_cookie_dialog(ctx);
+        self.sink_review_tick(ctx);
     }
 
     /// The work of [`sink_marks_tick`](Self::sink_marks_tick) on the marks.

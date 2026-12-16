@@ -275,6 +275,18 @@ mod tests {
         }
     }
 
+    // spec: XWIKI-183, XWIKI-185
+    #[test]
+    fn xwiki_185_the_command_line_has_no_option_that_overwrites_forces_or_marks() {
+        for flag in ["--overwrite", "--force", "--mark", "--yes", "--confirm"] {
+            for command in [&["publish", "xwiki"][..], &["push", "xwiki/push"][..]] {
+                let mut args = command.to_vec();
+                args.push(flag);
+                assert_eq!(bad(&args), format!("unknown option {flag}"), "{args:?}");
+            }
+        }
+    }
+
     // spec: CLI-001
     #[test]
     fn cli_001_a_command_is_a_group_and_a_verb_and_the_rest_is_the_window() {
