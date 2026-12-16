@@ -19,5 +19,5 @@ fn draw_022_the_canvas_names_no_excalidraw_type() {
             assert!(!bad, "{name}:{}: names a type of the drawing editor: {line}", i + 1);
         }
     }
-    assert!(checked >= 7, "the canvas files were found: {checked}");
+    assert!(checked >= 10, "the canvas files were found: {checked}");
 }
