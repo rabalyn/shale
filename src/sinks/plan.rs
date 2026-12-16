@@ -30,6 +30,8 @@ pub struct PlanEntry {
 pub struct LeftOut {
     pub key: String,
     pub reason: String,
+    /// the entry is a note (not a file or a picture): only notes are told to the helper (EXT-204)
+    pub note: bool,
 }
 
 /// The plan of one run.
@@ -44,6 +46,8 @@ pub struct Plan {
     pub outside: Vec<SinkOutside>,
     /// More notes were outside than `outside` holds.
     pub outside_truncated: bool,
+    /// The notes with the property outside the homes that the gate refuses, so they are not in `outside` (EXT-204): their keys.
+    pub outside_refused: Vec<String>,
     /// The files a note of the plan shows but that are held back because a private note that is not sent links them (EXT-200, ADDON-044): not entries of the plan, so
     /// `sink/open` never serves them; the helper is told, so that it does not take a file it sent earlier for one the page dropped.
     pub held: Vec<SinkHeld>,
@@ -58,7 +62,7 @@ impl Plan {
         for item in items {
             let max = if item.entry.kind == EntryKind::Note { note_max } else { file_max };
             if item.entry.size > max {
-                plan.left_out.push(LeftOut { key: item.entry.key.clone(), reason: format!("too big: {} MB is over the limit of {} MB", mb(item.entry.size), mb(max)) });
+                plan.left_out.push(LeftOut { key: item.entry.key.clone(), note: item.entry.kind == EntryKind::Note, reason: format!("too big: {} MB is over the limit of {} MB", mb(item.entry.size), mb(max)) });
             } else {
                 plan.entries.push(item);
             }
@@ -71,6 +75,15 @@ impl Plan {
 
     pub fn len(&self) -> usize {
         self.entries.len()
+    }
+
+    /// The keys, by key, of the notes that exist and are chosen, or carry the sink's property outside the homes, but are not sent in this run (EXT-204): too big, or refused
+    /// by the gate. The helper is told these, so a page it sent earlier is not called gone.
+    pub fn left_out_notes(&self) -> Vec<String> {
+        let mut keys: Vec<String> = self.left_out.iter().filter(|l| l.note).map(|l| l.key.clone()).chain(self.outside_refused.iter().cloned()).collect();
+        keys.sort();
+        keys.dedup();
+        keys
     }
 
     /// Records that the note `note` shows the file `file` (EXT-151); a file that is not an entry of the plan is not recorded.

@@ -57,7 +57,23 @@ pub fn review(host: &mut dyn Host, p: &SinkReview) -> SinkReviewed {
     let lay = layout(&cfg, &Entries::note_keys(&entries));
     let task = push_task_key(crate::ID, &p.sink);
     let only: HashSet<String> = p.only.iter().cloned().collect();
-    let run = Run { run: &p.run, input: &p.input, output: &p.output, dry_run: true, cfg: &cfg, entries: &by_kind, layout: &lay, task: &task, now: 0, only: Some(&only), outside: &p.outside, overwrite: &[], held: &[] };
+    let run = Run {
+        run: &p.run,
+        input: &p.input,
+        output: &p.output,
+        dry_run: true,
+        cfg: &cfg,
+        entries: &by_kind,
+        layout: &lay,
+        task: &task,
+        now: 0,
+        only: Some(&only),
+        outside: &p.outside,
+        overwrite: &[],
+        held: &[],
+        left_out: &[],
+        left_out_truncated: false,
+    };
     let mut client = Client::new(&p.sink, &cfg).with_output(&p.output);
     let mut state = match files::read_state(&p.state) {
         Ok(s) => s,

@@ -58,6 +58,8 @@ impl World {
             outside_truncated: false,
             overwrite: Vec::new(),
             held_back: self.held.clone(),
+            left_out: Vec::new(),
+            left_out_truncated: false,
         }
     }
 
@@ -192,6 +194,42 @@ fn xwiki_004_the_page_of_a_note_that_is_gone_is_only_reported_and_no_page_is_eve
     assert_eq!(w.state().pages.len(), 3);
     // no request of any run deleted a page: a `DELETE` goes only to the address of an attachment
     assert!(w.host.requests.iter().all(|r| r.method != "DELETE" || r.url.contains("/attachments/")), "{:?}", w.host.seen());
+}
+
+// spec: XWIKI-004, EXT-204
+#[test]
+fn xwiki_004_the_page_of_a_note_the_host_leaves_out_is_not_called_gone_has_no_orphan_entry_and_is_never_deleted() {
+    let mut w = world("xwiki-push-left-out");
+    for (key, text) in [("Keep.md", "k"), ("Open.md", "o"), ("Gone.md", "g")] {
+        w.host.note(key, &text_doc(key, text));
+    }
+    w.go();
+    // Open.md gets a comment that is never closed: the host leaves it out of the plan and says so; Gone.md is really gone
+    w.host.entries.clear();
+    w.host.note("Keep.md", &text_doc("Keep.md", "k"));
+    let mut p = w.params(false, SinkMode::Push);
+    p.left_out = vec!["Open.md".to_string()];
+    let r = push(&mut w.host, &p);
+    // the break: take the `left.contains` test out of `push::run` and the line "its note is gone" comes back for Open.md, counted as an orphan
+    let (stay, kept) = (count(&r, "stay in the XWiki"), count(&r, "not sent, stay as they were"));
+    assert_eq!((stay, kept), (1, 1), "{:?}", r.lines);
+    let gone: Vec<&str> = r.lines.iter().map(|l| l.text.as_str()).filter(|t| t.contains("its note is gone")).collect();
+    assert!(gone.len() == 1 && gone[0].contains("Gone.md") && !gone[0].contains("Open"), "{gone:?}");
+    let not_sent: Vec<&shale_source_protocol::SinkLine> = r.lines.iter().filter(|l| l.text.contains("is not sent in this run")).collect();
+    assert_eq!(not_sent.len(), 1, "{:?}", r.lines);
+    assert_eq!((not_sent[0].text.as_str(), not_sent[0].level.clone(), not_sent[0].entry.as_deref()), ("Docs.Open.WebHome: stays in the XWiki as it was; its note Open.md is not sent in this run", LineLevel::Warn, Some("Open.md")));
+    let s = w.status();
+    assert!(s.entries.iter().all(|e| e.entry != "Open.md"), "no mark of an orphan: {:?}", s.entries);
+    assert!(s.entries.iter().any(|e| e.entry == "Gone.md" && e.state == Mark::Orphan));
+    assert_eq!(w.state().pages.len(), 3, "the state still holds the page, so the next push knows it");
+    assert!(w.host.xwiki.pages.contains_key("Docs.Open") && w.host.requests.iter().all(|r| r.method != "DELETE" || r.url.contains("/attachments/")), "nothing is deleted");
+    // the host's list was cut: an orphan that is not in it may be gone or may be left out, and nothing is claimed
+    let mut cut = w.params(false, SinkMode::Push);
+    cut.left_out_truncated = true;
+    let r = push(&mut w.host, &cut);
+    let told: Vec<&str> = r.lines.iter().map(|l| l.text.as_str()).filter(|t| t.starts_with("stays in the XWiki,")).collect();
+    assert_eq!(told.len(), 2, "{told:?}");
+    assert!(told.iter().all(|t| t.starts_with("stays in the XWiki, its note is gone or was not sent: ")), "{told:?}");
 }
 
 // spec: EXT-142
@@ -686,7 +724,23 @@ fn xwiki_003_the_state_is_written_every_50_pages_and_at_the_end_also_after_a_can
         let entries = crate::sink::read_plan(&mut w.host, &p.run).unwrap();
         let by = Entries::of(&entries);
         let lay = layout(&cfg, &Entries::note_keys(&entries));
-        let run = Run { run: &p.run, input: &p.input, output: &p.output, dry_run: false, cfg: &cfg, entries: &by, layout: &lay, task: "xwiki/push-push", now: 1, only: None, outside: &[], overwrite: &[], held: &[] };
+        let run = Run {
+            run: &p.run,
+            input: &p.input,
+            output: &p.output,
+            dry_run: false,
+            cfg: &cfg,
+            entries: &by,
+            layout: &lay,
+            task: "xwiki/push-push",
+            now: 1,
+            only: None,
+            outside: &[],
+            overwrite: &[],
+            held: &[],
+            left_out: &[],
+            left_out_truncated: false,
+        };
         let mut client = Client::new("push", &cfg);
         push::run(&mut w.host, &mut client, &run, State::default())
     };

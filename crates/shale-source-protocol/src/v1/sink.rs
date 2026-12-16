@@ -51,6 +51,31 @@ pub const MAX_HELD_FILES: usize = 5000;
 /// (up to 1000 notes), `only` (up to 1000 keys) and the settings, which must still fit.
 pub const MAX_HELD_BYTES: usize = 512 * 1024;
 
+/// The most notes of the `left_out` list of a push (EXT-204); the first ones by key, the rest is `left_out_truncated`.
+pub const MAX_LEFT_OUT: usize = 1000;
+/// The most bytes of the `left_out` list as JSON (EXT-204). The line of `sink/push` is at most `MAX_LINE` = 1 MiB = 1 048 576 bytes (`framing.rs`). `held_back` may take 512 KiB
+/// ([`MAX_HELD_BYTES`]) and `left_out` 64 KiB, which leaves 448 KiB for `outside` (up to 1000 notes of a key and 64 hex digits: 200 bytes each with keys of 100 characters, 200 KB),
+/// `only` (up to 1000 keys of that size, 100 KB), `overwrite` (up to 200 pages of about 700 bytes, 140 KB) and the settings (a few KB): 440 KB, so the line still fits. Keys much longer
+/// than 100 characters in all of them can make it too long; the host then refuses the push with its words (EXT-201) and a list is never cut by it.
+pub const MAX_LEFT_OUT_BYTES: usize = 64 * 1024;
+
+/// The first keys of `keys` (in the order given: by key) that [`MAX_LEFT_OUT`] and [`MAX_LEFT_OUT_BYTES`] allow, and whether some were left off (EXT-204). A key is never cut.
+pub fn bound_left_out(keys: Vec<String>) -> (Vec<String>, bool) {
+    // the brackets, and a comma more than there are keys for each key: the sum is the list as JSON
+    let (mut kept, mut bytes) = (Vec::new(), 1usize);
+    let total = keys.len();
+    for key in keys {
+        let cost = json_len(&key).saturating_add(1);
+        if kept.len() >= MAX_LEFT_OUT || bytes.saturating_add(cost) > MAX_LEFT_OUT_BYTES {
+            break;
+        }
+        bytes += cost;
+        kept.push(key);
+    }
+    let cut = kept.len() < total;
+    (kept, cut)
+}
+
 /// The size of a `held_back` list as JSON, the bytes it takes in the line of `sink/push` (measured, not estimated).
 pub fn held_json_len(held: &[SinkHeld]) -> usize {
     serde_json::to_vec(held).map_or(usize::MAX, |bytes| bytes.len())
@@ -566,6 +591,15 @@ pub struct SinkPush {
     /// [`MAX_HELD`] notes, [`MAX_HELD_FILES`] keys and [`MAX_HELD_BYTES`] bytes of JSON (the host refuses a push that would need more, so a list is never cut). An older helper ignores the field.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub held_back: Vec<SinkHeld>,
+    /// The notes that exist and are chosen, or carry the sink's note property outside the home folders, but that the host does **not send in this run** (EXT-204, #1470): the gate
+    /// refuses them (a marker of a version without its partner, a comment that never closes), or they are over the size limit. They are no entries of the plan, so a helper
+    /// that finds a page of its state whose note is not in the plan must not call that note **gone** when its key is here: the page stays as it was. Keys only, in the order of the
+    /// keys, at most [`MAX_LEFT_OUT`] and [`MAX_LEFT_OUT_BYTES`] bytes of JSON (arithmetic at [`MAX_LEFT_OUT_BYTES`]); more are `left_out_truncated`. An older helper ignores the field.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub left_out: Vec<String>,
+    /// There were more such notes than `left_out` holds: a page whose note is not in the plan and not in the list may be gone or may be left out (EXT-204).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub left_out_truncated: bool,
 }
 
 /// The files of one note of the plan that the host holds back (EXT-200): the note's key and the keys of the files, in the order of the keys.
@@ -878,6 +912,12 @@ impl Validate for SinkPush {
             check_held_key("held_back.note", &held.note)?;
             held.files.iter().try_for_each(|f| check_held_key("held_back.files", f))?;
         }
+        check_len("left_out", self.left_out.len(), MAX_LEFT_OUT)?;
+        let bytes = json_len(&self.left_out);
+        if bytes > MAX_LEFT_OUT_BYTES {
+            return Err(fail("left_out", format!("takes {bytes} bytes as JSON, more than the {MAX_LEFT_OUT_BYTES} that one line of a push has room for")));
+        }
+        self.left_out.iter().try_for_each(|k| check_held_key("left_out", k))?;
         Ok(())
     }
 }

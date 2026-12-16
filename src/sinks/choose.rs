@@ -414,7 +414,7 @@ fn build_pass(inputs: &Inputs, cache: &mut HashCache, too_big: &HashSet<PathBuf>
                 Ok(g) => g,
                 Err(reason) => {
                     // in the plan's list of what is left out, so that a push of only this note says why, and the result says it once
-                    refused.push(LeftOut { key, reason });
+                    refused.push(LeftOut { key, reason, note: true });
                     continue;
                 }
             };
@@ -452,7 +452,7 @@ fn build_pass(inputs: &Inputs, cache: &mut HashCache, too_big: &HashSet<PathBuf>
     // the notes with the sink's property that left the homes, by key and hash (EXT-156)
     if let (Some(homes), Some(property), true) = (&homes, decl.note_property.as_deref(), notes) {
         let ctx = outside::Ctx { vault, decl, render, docs: &docs, make_doc, rules: &rules, vault_settings, notes: &notes_all, files: &files_all, held: &held_all };
-        (built.plan.outside, built.plan.outside_truncated) = outside::of(&ctx, homes, property, &mut built.warnings);
+        (built.plan.outside, built.plan.outside_truncated) = outside::of(&ctx, homes, property, &mut built.warnings, &mut built.plan.outside_refused);
     }
     // the files each chosen note shows, for a push of only some notes (EXT-151)
     for (rel, targets) in &shown {

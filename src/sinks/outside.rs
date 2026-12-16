@@ -32,8 +32,8 @@ pub struct Ctx<'a> {
 
 /// The notes of the vault outside every one of `homes` that have the front matter property `property`, the first [`MAX_OUTSIDE`] by key, and
 /// whether there were more. The hash of each is the one the plan gives an entry: the gated text's or the tree's (one build, kept by the
-/// window's cache of trees); a note that the gate refuses is left out with a line in `warnings`.
-pub fn of(ctx: &Ctx, homes: &[PathBuf], property: &str, warnings: &mut Vec<String>) -> (Vec<SinkOutside>, bool) {
+/// window's cache of trees); a note that the gate refuses is left out with a line in `warnings`, and its key is added to `refused` (EXT-204).
+pub fn of(ctx: &Ctx, homes: &[PathBuf], property: &str, warnings: &mut Vec<String>, refused: &mut Vec<String>) -> (Vec<SinkOutside>, bool) {
     let mut found: Vec<(String, &PathBuf)> = ctx
         .vault
         .notes
@@ -56,6 +56,8 @@ pub fn of(ctx: &Ctx, homes: &[PathBuf], property: &str, warnings: &mut Vec<Strin
             Ok(g) => g,
             Err(why) => {
                 warnings.push(format!("{key} is not listed as outside the homes: {why}"));
+                // it is not sent either, and the helper is told so (EXT-204)
+                refused.push(key);
                 continue;
             }
         };

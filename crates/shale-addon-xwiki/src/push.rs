@@ -75,6 +75,10 @@ pub struct Outcome {
     pub not_deleted: Vec<(String, String, String)>,
     /// pages whose note is gone or no longer chosen: they stay in the XWiki (XWIKI-004): page reference and the note's former key
     pub orphans: Vec<(String, String)>,
+    /// pages whose note exists but is not sent in this run (EXT-204, #1470): they stay in the XWiki as they were, and are no orphans: page reference and the note's key
+    pub not_sent: Vec<(String, String)>,
+    /// the host's list of notes that are not sent was cut, so an orphan may be one of them (EXT-204)
+    pub left_out_truncated: bool,
     /// the references among the orphans whose note still exists, but outside every home folder now (XWIKI-159): it is in the plan as a note that is
     /// not pushed, or the host lists it as outside (by key, or by the hash that was sent); the page is not deleted (XWIKI-067)
     pub moved_out: Vec<String>,
@@ -176,6 +180,10 @@ pub struct Run<'a> {
     pub overwrite: &'a [SinkOverwrite],
     /// the files a note still shows that the host holds back because a private note links them (XWIKI-191, EXT-200): never deleted, whatever the page names
     pub held: &'a [SinkHeld],
+    /// the notes that exist and are chosen but that the host does not send in this run (EXT-204, #1470): a page whose note is one of these is not a page whose note is gone
+    pub left_out: &'a [String],
+    /// the host's list of those notes is cut: a page whose note is not in the plan and not in the list may be gone or left out
+    pub left_out_truncated: bool,
 }
 
 impl Run<'_> {
@@ -246,8 +254,15 @@ pub fn run(host: &mut dyn Host, client: &mut Client, r: &Run, previous: State) -
     // (a note outside the homes is told by the plan, or by the host's list of keys and hashes: the same key, or the hash of what was sent, since a moved note has a new key)
     let outside: HashSet<&str> = r.layout.outside.iter().map(String::as_str).chain(r.outside.iter().map(|o| o.key.as_str())).collect();
     let outside_hashes: HashSet<&str> = r.outside.iter().map(|o| o.sha256.as_str()).filter(|h| !h.is_empty()).collect();
+    // EXT-204: a page whose note exists and is not sent in this run is not one whose note is gone
+    let left: HashSet<&str> = r.left_out.iter().map(String::as_str).collect();
+    out.left_out_truncated = r.left_out_truncated;
     for (reference, s) in state.pages.iter().filter(|_| r.only.is_none()) {
         if !planned.contains(reference) {
+            if left.contains(s.note.as_str()) {
+                out.not_sent.push((reference.clone(), s.note.clone()));
+                continue;
+            }
             out.orphans.push((reference.clone(), s.note.clone()));
             if outside.contains(s.note.as_str()) || (!s.sent.is_empty() && outside_hashes.contains(s.sent.as_str())) {
                 out.moved_out.push(reference.clone());

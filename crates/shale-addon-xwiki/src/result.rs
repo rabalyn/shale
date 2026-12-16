@@ -87,8 +87,17 @@ pub fn of(cfg: &Config, lay: &Layout, out: &Outcome, error: Option<&Error>, dry_
     for (page, note) in &out.orphans {
         let was = if note.is_empty() { String::new() } else { format!(" (was {note})") };
         // XWIKI-159: a note that still exists outside the home folder is not gone: it moved out
-        let why = if out.moved_out.contains(page) { "its note moved out of the home folder and is not pushed any more" } else { "its note is gone" };
+        let why = match (out.moved_out.contains(page), out.left_out_truncated) {
+            (true, _) => "its note moved out of the home folder and is not pushed any more",
+            // the host's list of notes it does not send is cut: nothing is claimed that is not known
+            (false, true) => "its note is gone or was not sent",
+            (false, false) => "its note is gone",
+        };
         lines.push(line(LineLevel::Info, Some(note), format!("stays in the XWiki, {why}: {page}{was}")));
+    }
+    // EXT-204: the note exists and is not sent in this run: the page is as it was, and the host says why the note is not sent
+    for (page, note) in &out.not_sent {
+        lines.push(line(LineLevel::Warn, Some(note), format!("{page}: stays in the XWiki as it was; its note {note} is not sent in this run")));
     }
     if !outside.is_empty() {
         lines.push(line(LineLevel::Warn, None, format!("{} chosen note(s) outside the XWiki home folder, not pushed: {}", outside.len(), outside.join(", "))));
@@ -105,6 +114,7 @@ pub fn of(cfg: &Config, lay: &Layout, out: &Outcome, error: Option<&Error>, dry_
         count("attachments sent", out.attachments),
         count("attachments deleted", out.deleted.len()),
         count("stay in the XWiki", out.orphans.len()),
+        count("not sent, stay as they were", out.not_sent.len()),
     ];
     let line_of_counts = format!(
         "XWiki {} at {}, space {}: {} {would}created, {} {would}changed, {} unchanged, {} attachment(s) {would}sent.",

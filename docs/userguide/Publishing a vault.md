@@ -588,6 +588,9 @@ there is something for you to decide**. If there is nothing, the push goes on as
   anybody changed it since, nothing is written and the window shows it again. The version you overwrite stays in the page's history in the
   XWiki; the report names it so you can restore it there. A file a colleague replaced on the page is named and replaced with the page; a
   file they added is never deleted. A page with a text too large to show (over 256 KB) cannot be overwritten from the window: it has no tick, and the window says to merge the change in the XWiki by hand or to make the page smaller.
+- **Not sent.** A note that Shale does not send now is listed here with the reason: its comment is never closed, a marker of your own
+  version has no partner, or it is over the size limit. It cannot be ticked and it does not go. A link to it from a note that goes is
+  published as plain text, which you confirm like the other plain-text links. The page it had in the XWiki stays as it was.
 
 The button says what happens: **Publish 3 pages**, **Publish 3 pages, overwrite 1** (or **Overwrite 1 page** in the window the report opens
 with **Overwrite in the XWiki…**). **Cancel** (or Escape) writes nothing: no page, no mark, nothing remembered. If a note was edited, or a page changed, while

@@ -17,8 +17,8 @@ use crate::sinks::writeback::{self, Scope};
 use serde_json::{json, Map, Value};
 use shale_source_protocol::framing::{RpcError, INVALID_PARAMS, MAX_LINE, MESSAGE_TOO_LONG};
 use shale_source_protocol::{
-    feature, methods, push_task_key, LineLevel, SinkChecked, SinkDecl, SinkEntriesParams, SinkHeld, SinkLine, SinkMode, SinkOpen, SinkOutcome, SinkPush, SinkResult, TaskCancel, TaskProgress, MAX_COPIED_BYTES, SINK_CHECK, SINK_ENTRIES,
-    SINK_OPEN, SINK_PUSH,
+    bound_left_out, feature, methods, push_task_key, LineLevel, SinkChecked, SinkDecl, SinkEntriesParams, SinkHeld, SinkLine, SinkMode, SinkOpen, SinkOutcome, SinkPush, SinkResult, TaskCancel, TaskProgress, MAX_COPIED_BYTES, SINK_CHECK,
+    SINK_ENTRIES, SINK_OPEN, SINK_PUSH,
 };
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -313,6 +313,9 @@ pub fn push(launcher: Box<dyn Launcher>, mut job: Push, cancel: &Cancel, progres
     let total = job.plan.len() as u64;
     let (outside, outside_truncated) = (job.plan.outside.clone(), job.plan.outside_truncated);
     let held_back = job.plan.held.clone();
+    // EXT-204: the notes that exist and are not sent in this run; the whole set is the host's own to keep an older helper's status right, the list the helper is told is bounded
+    let left_notes: HashSet<String> = job.plan.left_out_notes().into_iter().collect();
+    let (left_out_list, left_out_truncated) = bound_left_out(job.plan.left_out_notes());
     let mut copies = Spool::new(input.clone(), job.plan, job.copy_cap);
     if let Some(only) = &job.only {
         copies.restrict(only);
@@ -352,6 +355,8 @@ pub fn push(launcher: Box<dyn Launcher>, mut job: Push, cancel: &Cancel, progres
         outside_truncated,
         overwrite: job.overwrite.clone(),
         held_back,
+        left_out: left_out_list,
+        left_out_truncated,
     };
     let key = push_task_key(&job.addon, &job.decl.id);
     let (outcome, cancelled, no_result) = {
@@ -371,7 +376,7 @@ pub fn push(launcher: Box<dyn Launcher>, mut job: Push, cancel: &Cancel, progres
         // (the helper is ended here, with the host)
     };
     let mut result = outcome.cleaned();
-    let taken = writeback::take(&output, &Scope { vault: &job.vault, addon: &job.addon, sink: &job.decl.id, keys: &keys, only: job.only.as_deref(), secret_fields: &job.decl.secret_fields() });
+    let taken = writeback::take(&output, &Scope { vault: &job.vault, addon: &job.addon, sink: &job.decl.id, keys: &keys, left_out: &left_notes, only: job.only.as_deref(), secret_fields: &job.decl.secret_fields() });
     if let Some(why) = no_result.filter(|_| !job.dry_run && job.mode == SinkMode::Push) {
         say_no_result(&mut result, &why, &taken);
     }

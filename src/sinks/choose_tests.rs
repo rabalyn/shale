@@ -792,3 +792,17 @@ fn ext_323_the_hash_of_a_note_outside_the_homes_is_of_its_overlay_text_when_ther
     // the break: let `outside::of` take `&note.text` in place of `ctx.docs.text_of(rel, &note.text)` where it makes the hash (and where it looks for the property): the file's text is hashed, and a note whose file has no property is not listed
     assert_eq!(listed, [("Other/Moved.md".to_string(), crate::digest::sha256_hex(gated.as_bytes())), ("Other/Own.md".to_string(), crate::digest::sha256_hex(own.as_bytes()))]);
 }
+
+// spec: EXT-204, EXT-159
+#[test]
+fn ext_204_a_chosen_note_that_gets_an_unclosed_comment_and_a_note_outside_the_homes_that_the_gate_refuses_are_left_out_not_gone() {
+    let dir = TestDir::new("sinks-left-out-told");
+    let vault = vault_of(&dir, &[("Team/In.md", "# in\n"), ("Team/Open.md", "# Open\n\nthen %% SECRET\nand on\n"), ("Other/Bad.md", "---\nxwiki: true\n---\nx %% SECRET\n"), ("Other/Fine.md", "---\nxwiki: true\n---\nfine\n")]);
+    let declared = decl(json!({ "home_keys": "home", "note_property": "xwiki" }));
+    let away = with_values(rules(|r| r.all_notes = true), json!({ "home": "Team" }));
+    let built = build(&vault, &VaultSettings::default(), &away, &declared, &no_render, &mut HashCache::default()).unwrap();
+    assert_eq!(note_keys(&built), ["Team/In.md"], "the note with the comment that never closes is not in the plan");
+    // the break: take the `refused.push(key)` out of `outside::of` and the note outside the homes that the gate refuses is not told
+    assert_eq!(built.plan.left_out_notes(), ["Other/Bad.md", "Team/Open.md"]);
+    assert_eq!(built.plan.outside.iter().map(|o| o.key.as_str()).collect::<Vec<_>>(), ["Other/Fine.md"], "a note that is refused is not listed as outside, as before");
+}
