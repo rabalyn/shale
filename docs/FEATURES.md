@@ -189,7 +189,7 @@ section of Settings → Keybindings that holds them.
   `[^1]: text` (continuation lines indented by four spaces or a tab) is a small raised label in the
   link colour, the definition shows its label raised and its text a little smaller; in the reading
   view a click on a reference jumps to its definition and back. A footnote written in place, `^[text]`, is
-  numbered with them and shown in the editor, the reading view, the PDF, the LaTeX, the site and the Word export (EDIT-167). `<u>text</u>` underlines,
+  numbered with them and shown in the editor, the reading view, the PDF, the LaTeX, the site and the Word export (EDIT-167). A footnote inside a footnote is written into the outer one, in parentheses, in the Word, LaTeX and Typst exports, which have none (EDIT-318). `<u>text</u>` underlines,
   `<sub>…</sub>` lowers and `<sup>…</sup>` raises, and `<br>` in a table cell starts a new line.
   All of it shows in the Markdown preview, the reading view, the outline, table cells and the PDF
   export (a reference links to its definition) and is what pandoc writes for a Word document.

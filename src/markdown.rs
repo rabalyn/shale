@@ -19,6 +19,9 @@ pub mod export_embeds;
 #[cfg(test)]
 mod export_embeds_tests;
 pub mod export_prep;
+pub mod footnote_nest;
+#[cfg(test)]
+mod footnote_nest_tests;
 pub mod labels;
 pub mod line_edit;
 #[cfg(test)]

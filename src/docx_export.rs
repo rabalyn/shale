@@ -317,6 +317,9 @@ impl Job {
         let mut warnings = thesis.warnings;
         warnings.extend(picture_warnings);
         let prepared = prepare_text_with(&with_pictures, &|target| vault.resolve(target, Some(rel)).map(|p| rel_to_string(&p)), &svg_tex);
+        // pandoc has no footnote in a footnote and makes a mark inside a definition an empty text: the inner text goes into the outer one (EDIT-318)
+        let (prepared, nest_warnings) = crate::markdown::footnote_nest::rewrite_for_pandoc(&prepared, &rel_to_string(rel));
+        warnings.extend(nest_warnings);
         // the dialog's box says whether the table of contents is followed by a page break (DOCX-013)
         let look = PrintLook { toc_page_break: Some(toc && toc_break), ..PrintLook::of(text) };
         Job {

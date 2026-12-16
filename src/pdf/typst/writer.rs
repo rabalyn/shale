@@ -47,7 +47,8 @@ pub fn write(text: &str, opts: &Options) -> Output {
     let fm = markdown::front_matter_values(text);
     let mut blocks = blocks::parse_anchored(text, &Default::default());
     let mut w = Writer::new(opts, lang);
-    w.notes = blocks::footnote_texts(text);
+    // a footnote in a footnote is written into the outer one (EDIT-318)
+    w.notes = markdown::footnote_nest::nested_texts(text).texts;
     w.glossary = Glossary::of_texts(&[text]);
     for m in citations::malformed_labels(text) {
         w.warn(m.warning(text, None));

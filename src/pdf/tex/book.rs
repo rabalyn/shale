@@ -400,6 +400,9 @@ fn write_book_in_shale(req: &BookRequest, board: Option<&Resolved>) -> Result<Do
             }
         }
         let Some(rel) = &s.rel else { continue };
+        // a footnote in a footnote is written into the outer one (EDIT-318)
+        let nested = markdown::footnote_nest::nested_texts(&s.text);
+        files.borrow_mut().warnings.extend(markdown::footnote_nest::warnings(&crate::vault::rel_to_string(rel), &nested.left));
         let look = Look {
             vault,
             rel,
@@ -408,7 +411,7 @@ fn write_book_in_shale(req: &BookRequest, board: Option<&Resolved>) -> Result<Do
             block_anchors: &no_blocks,
             embeds: req.opts.embeds,
             files: &files,
-            notes: blocks::footnote_texts(&s.text),
+            notes: nested.texts,
             deferred: RefCell::new(None),
             targets: Some(&targets),
             thesis: (!citations::is_foreign(&s.text)).then_some(th),
