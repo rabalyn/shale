@@ -524,6 +524,8 @@ fn chat_575_a_message_whose_write_failed_at_the_drop_out_is_written_when_the_acc
     st.composer.draft(&chat_of("!a")).text.clear();
     st.finish_undelivered();
     assert!(!place.exists());
+    // the folder that the write made is empty now: asking again with nothing to keep creates nothing, and does not fail
+    std::fs::remove_dir(&sub).unwrap();
     st.finish_undelivered();
-    assert!(!place.exists() && !sub.exists());
+    assert!(!place.exists() && !sub.exists(), "writing an empty list creates neither the file nor its folder");
 }
