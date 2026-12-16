@@ -153,6 +153,7 @@ and `shale-userguide-<version>.pdf`, the same guide as one book to print or read
 What differs from Linux:
 
 - **No console window**: `shale.exe` opens only its window. Started from a terminal it still prints there (`-h`, errors), and the console launcher `shale.com` next to it makes `cmd.exe` wait for it and pass its exit code on, so `shale export pdf …` in a console has the right `%ERRORLEVEL%`.
+- **A window that cannot open** is not silent: Shale says why (no display, a missing Wayland, X11 or keyboard library, no usable graphics driver, any other error), what is missing and what to try, on the terminal and on the desktop (a notification, a dialog or a message box), and ends with exit code 1 (BUILD-079, BUILD-080).
 - **Passwords** and tokens go to the macOS Keychain and the Windows Credential Manager (on Linux to
   the Secret Service through `secret-tool`). If the store cannot be used, or you cancel its unlock
   prompt, Shale says so: they are then kept in the settings file, which only you can read, or for this run only.

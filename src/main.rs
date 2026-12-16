@@ -17,6 +17,8 @@
 //! A release build on Windows has no console window of its own (BUILD-042): it attaches to the one of the terminal it was started from, if any.
 //!
 //! An unknown option or a missing value is an error (exit code 2), never a vault folder.
+//!
+//! When the window cannot open (no display, a missing library, no graphics driver) or has to close because of an error, Shale says why, what is missing and what to try, on stderr and on the desktop, and ends with exit code 1 (BUILD-079, BUILD-080).
 
 // no console window next to the app on Windows (BUILD-042); a debug build keeps its console
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
@@ -407,6 +409,8 @@ mod view_sources_tests;
 mod vim;
 mod virtual_list;
 mod web_images;
+// what Shale says when its window cannot open or has to close (BUILD-079, BUILD-080)
+mod window_error;
 mod work_dir;
 mod xml_limits;
 #[cfg(test)]
@@ -823,23 +827,65 @@ fn main() -> eframe::Result {
             b.with_activate_ignoring_other_apps(false);
         }));
     }
+    // the testing aids (screenshots, recordings, scripts) never show a dialog on the desktop when the window fails (BUILD-080)
+    let script_run = screenshot.is_some() || keys.is_some();
     let opts = app::Options { screenshot, vault, view, keys };
     let extras = Extras { result, events: events.map(|path| (path, events_content)), overlay_keys, record_limit, dev: dev.then_some(dev_content), replay };
-    #[cfg(target_os = "linux")]
-    {
-        // Our own event loop, so drops from other programs can be listened for on Wayland
-        // before the clipboard helper starts (see wl_drop).
-        let event_loop = winit::event_loop::EventLoop::<eframe::UserEvent>::with_user_event().build().map_err(eframe::Error::WinitEventLoop)?;
-        import::wl_drop::attach(&event_loop);
-        // a lost X server is a request to end the session too (DATA-029): a window run only
-        if windowed {
-            session_end::x11::attach(&event_loop);
-        }
-        let mut app = eframe::create_native("Shale", options, Box::new(move |cc| Ok(Box::new(new_app(cc, opts, handover, extras)))), &event_loop);
-        event_loop.run_app(&mut app).map_err(eframe::Error::WinitEventLoop)
+    let failure = open_window(options, opts, handover, extras);
+    // the instance lock goes before the program ends with a message; the hand-over socket went with the app
+    drop(_instance_lock);
+    if let Some(failure) = failure {
+        failure.end(script_run);
     }
-    #[cfg(not(target_os = "linux"))]
-    eframe::run_native("Shale", options, Box::new(move |cc| Ok(Box::new(new_app(cc, opts, handover, extras)))))
+    Ok(())
+}
+
+/// Makes the window and runs the app in it until it ends. `None` when the window ended the way the person asked; else why it did not
+/// open or had to close (BUILD-079). The failure happens before `new_app`, so it never touches the vault or the settings.
+#[cfg(target_os = "linux")]
+fn open_window(options: eframe::NativeOptions, opts: app::Options, handover: Option<instance::Handover>, extras: Extras) -> Option<window_error::Failure> {
+    // no display and no keyboard library are found here, before winit panics or fails on them
+    if let Some(failure) = window_error::session::preflight() {
+        return Some(failure);
+    }
+    // eframe only logs the error that ends its window and then returns success: keep that one record
+    window_error::capture::install();
+    // Our own event loop, so drops from other programs can be listened for on Wayland
+    // before the clipboard helper starts (see wl_drop).
+    let event_loop = match winit::event_loop::EventLoop::<eframe::UserEvent>::with_user_event().build() {
+        Ok(event_loop) => event_loop,
+        Err(e) => return Some(window_error::Failure::connection(&e.to_string())),
+    };
+    import::wl_drop::attach(&event_loop);
+    // a lost X server is a request to end the session too (DATA-029): a window run only
+    if opts.screenshot.is_none() {
+        session_end::x11::attach(&event_loop);
+    }
+    let mut app = eframe::create_native(
+        "Shale",
+        options,
+        Box::new(move |cc| {
+            window_error::window_is_open();
+            Ok(Box::new(new_app(cc, opts, handover, extras)))
+        }),
+        &event_loop,
+    );
+    let ran = event_loop.run_app(&mut app).map_err(|e| e.to_string());
+    window_error::outcome(ran, window_error::capture::recorded())
+}
+
+/// Makes the window and runs the app in it (see the Linux one): `eframe::run_native` returns the error itself here.
+#[cfg(not(target_os = "linux"))]
+fn open_window(options: eframe::NativeOptions, opts: app::Options, handover: Option<instance::Handover>, extras: Extras) -> Option<window_error::Failure> {
+    let ran = eframe::run_native(
+        "Shale",
+        options,
+        Box::new(move |cc| {
+            window_error::window_is_open();
+            Ok(Box::new(new_app(cc, opts, handover, extras)))
+        }),
+    );
+    window_error::outcome(ran.map_err(|e| e.to_string()), None)
 }
 
 #[cfg(test)]

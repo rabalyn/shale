@@ -239,6 +239,7 @@ view_sources shell
 vim shared
 virtual_list shared
 web_images shared
+window_error shell
 work_dir base
 xml_limits base
 
