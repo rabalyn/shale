@@ -1,0 +1,345 @@
+use super::edge::ends::{End, EndInput, Side, Terminal};
+use super::edge::heads;
+use super::edge::route::{self, Kind};
+use crate::model::{CellKind, Point, Rect};
+use crate::style::Style;
+use crate::testkit::{edge, item, render, shape};
+use shale_source_protocol::{ItemKind, PathCmd};
+
+fn pt(x: f64, y: f64) -> Point {
+    Point { x, y }
+}
+
+fn close(a: [f64; 4], b: [f64; 4]) -> bool {
+    a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1.0e-6)
+}
+
+fn near(a: Point, x: f64, y: f64) -> bool {
+    (a.x - x).abs() < 1.0e-6 && (a.y - y).abs() < 1.0e-6
+}
+
+fn terminal(rect: [f64; 4], style: &str) -> Terminal {
+    Terminal::new(Rect { x: rect[0], y: rect[1], width: rect[2], height: rect[3] }, &Style::parse(style).with_defaults(CellKind::Vertex))
+}
+
+/// The points of the first path of an edge item (the line, with its curve points).
+fn line_of(r: &crate::scene::Rendered, id: &str) -> Vec<Point> {
+    item(r, id).paths[0]
+        .cmds
+        .iter()
+        .filter_map(|c| match *c {
+            PathCmd::Move(x, y) | PathCmd::Line(x, y) => Some(pt(x, y)),
+            _ => None,
+        })
+        .collect()
+}
+
+// spec: DIO-083
+#[test]
+fn dio_083_every_head_is_a_finite_path_behind_its_tip_and_a_hollow_one_shortens_the_line() {
+    for name in heads::NAMES {
+        for filled in [true, false] {
+            let head = heads::make(name, filled, pt(100.0, 50.0), pt(1.0, 0.0), 6.0, 1.0).unwrap_or_else(|| panic!("{name} is a head"));
+            assert!(!head.paths.is_empty(), "{name}");
+            assert!(head.shorten >= 0.0 && head.shorten <= 20.0, "{name}");
+            for path in &head.paths {
+                assert!(matches!(path.cmds.first(), Some(PathCmd::Move(..))), "{name}");
+                for c in &path.cmds {
+                    let xs: Vec<f64> = match *c {
+                        PathCmd::Move(x, y) | PathCmd::Line(x, y) => vec![x, y],
+                        PathCmd::Quad(a, b, x, y) => vec![a, b, x, y],
+                        PathCmd::Cubic(a, b, c2, d, x, y) => vec![a, b, c2, d, x, y],
+                        PathCmd::Close => vec![],
+                    };
+                    assert!(xs.iter().all(|v| (70.0..=100.0 + 1.0e-6).contains(v) || (20.0..=80.0).contains(v)), "{name}: {xs:?}");
+                }
+            }
+        }
+    }
+    assert!(heads::make("none", true, pt(0.0, 0.0), pt(1.0, 0.0), 6.0, 1.0).is_none());
+    for hollow in ["classic", "block", "oval", "diamond", "box"] {
+        assert!(heads::make(hollow, false, pt(0.0, 0.0), pt(1.0, 0.0), 6.0, 1.0).is_some_and(|h| h.shorten > 0.0), "{hollow} hollow");
+        assert!(heads::make(hollow, true, pt(0.0, 0.0), pt(1.0, 0.0), 6.0, 1.0).is_some_and(|h| h.shorten == 0.0), "{hollow} filled");
+    }
+    let mut line = [pt(0.0, 0.0), pt(100.0, 0.0)];
+    heads::shortened(&mut line, 7.0);
+    assert!(near(line[1], 93.0, 0.0));
+    let mut whole = [pt(0.0, 0.0), pt(100.0, 0.0)];
+    heads::shortened(&mut whole, 1000.0);
+    assert!(near(whole[1], 10.0, 0.0), "never the whole segment: {whole:?}");
+}
+
+// spec: DIO-083
+#[test]
+fn dio_083_the_er_heads_have_their_marks() {
+    let count = |name: &str| heads::make(name, true, pt(0.0, 0.0), pt(1.0, 0.0), 6.0, 1.0).map(|h| (h.paths.len(), h.paths.iter().filter(|p| p.surface).count()));
+    assert_eq!(count("ERone"), Some((1, 0)));
+    assert_eq!(count("ERmandOne"), Some((2, 0)));
+    assert_eq!(count("ERmany"), Some((3, 0)));
+    assert_eq!(count("ERoneToMany"), Some((4, 0)));
+    assert_eq!(count("ERzeroToOne"), Some((2, 1)));
+    assert_eq!(count("ERzeroToMany"), Some((4, 1)));
+}
+
+// spec: DIO-083
+#[test]
+fn dio_083_an_edge_has_its_own_heads_as_paths_and_none_of_the_hosts() {
+    let cells = format!("{}{}{}", shape("a", "", 0.0, 0.0, 50.0, 50.0), shape("b", "", 200.0, 0.0, 50.0, 50.0), edge("e", "endArrow=block;endFill=0;startArrow=oval;endSize=10;", "a", "b", "", ""));
+    let r = render(&cells);
+    let e = item(&r, "e");
+    assert_eq!(e.kind, ItemKind::Edge);
+    assert_eq!(e.paths.len(), 3, "the line, the end head and the start head");
+    let ends = e.edge.as_ref().unwrap();
+    assert!(ends.start_head.is_none() && ends.end_head.is_none());
+    let line = line_of(&r, "e");
+    // the line ends at the back of the hollow head (11 pixels: size 10 and the stroke width)
+    assert!(near(line[1], 189.0, 25.0), "{line:?}");
+    assert_eq!(e.paths[2].cmds[0], PathCmd::Move(200.0, 25.0), "the tip of the end head is on the shape");
+    assert!(e.paths[2].fill.is_none(), "a hollow head is not filled");
+    assert!(e.paths[1].fill.is_some(), "a filled head (the start) takes the paint of the line");
+}
+
+// spec: DIO-081
+#[test]
+fn dio_081_the_source_and_the_target_are_named_when_they_are_on_the_page() {
+    let hidden = "<mxCell id=\"c\" value=\"\" style=\"\" vertex=\"1\" parent=\"1\" visible=\"0\"><mxGeometry x=\"300\" y=\"0\" width=\"50\" height=\"50\" as=\"geometry\"/></mxCell>";
+    let cells = format!("{}{}{}{}{}", shape("a", "", 0.0, 0.0, 50.0, 50.0), shape("b", "", 100.0, 0.0, 50.0, 50.0), hidden, edge("e", "", "a", "b", "", ""), edge("f", "", "a", "c", "", ""));
+    let r = render(&cells);
+    let e = item(&r, "e").edge.as_ref().unwrap();
+    assert_eq!((e.from.as_ref().unwrap().item.as_str(), e.to.as_ref().unwrap().item.as_str()), ("a", "b"));
+    let f = item(&r, "f").edge.as_ref().unwrap();
+    assert!(f.from.is_some() && f.to.is_none(), "a hidden shape is not an end on the page");
+}
+
+// spec: DIO-081
+#[test]
+fn dio_081_a_floating_end_leaves_each_perimeter_where_the_line_from_the_centre_crosses_it() {
+    // a rectangle
+    let rect = terminal([0.0, 0.0, 100.0, 50.0], "");
+    assert!(near(rect.edge_point(pt(300.0, 25.0)), 100.0, 25.0));
+    let diagonal = rect.edge_point(pt(150.0, 100.0));
+    assert!(near(diagonal, 50.0 + 100.0 / 3.0, 50.0), "{diagonal:?}");
+    // an ellipse
+    let ellipse = terminal([0.0, 0.0, 100.0, 100.0], "ellipse;");
+    assert!(near(ellipse.edge_point(pt(250.0, 50.0)), 100.0, 50.0));
+    let half = 50.0 * std::f64::consts::FRAC_1_SQRT_2;
+    assert!(near(ellipse.edge_point(pt(150.0, 150.0)), 50.0 + half, 50.0 + half));
+    // a rhombus
+    let rhombus = terminal([0.0, 0.0, 100.0, 100.0], "rhombus;");
+    assert!(near(rhombus.edge_point(pt(300.0, 50.0)), 100.0, 50.0));
+    assert!(near(rhombus.edge_point(pt(150.0, 150.0)), 75.0, 75.0));
+    // a triangle that points east, and one turned to the north
+    let triangle = terminal([0.0, 0.0, 100.0, 100.0], "triangle;");
+    assert!(near(triangle.edge_point(pt(300.0, 50.0)), 100.0, 50.0));
+    assert!(near(triangle.edge_point(pt(-200.0, 50.0)), 0.0, 50.0));
+    let north = terminal([0.0, 0.0, 100.0, 100.0], "triangle;direction=north;");
+    assert!(near(north.edge_point(pt(50.0, -100.0)), 50.0, 0.0));
+    // a hexagon and a parallelogram
+    let hexagon = terminal([0.0, 0.0, 100.0, 100.0], "hexagon;");
+    assert!(near(hexagon.edge_point(pt(300.0, 50.0)), 100.0, 50.0));
+    assert!(near(hexagon.edge_point(pt(50.0, -100.0)), 50.0, 0.0));
+    let parallelogram = terminal([0.0, 0.0, 100.0, 100.0], "shape=parallelogram;");
+    assert!(near(parallelogram.edge_point(pt(300.0, 50.0)), 87.5, 50.0));
+}
+
+// spec: DIO-081
+#[test]
+fn dio_081_rotation_perimeter_spacing_and_a_box_with_no_size_are_honoured() {
+    let turned = terminal([0.0, 0.0, 100.0, 50.0], "rotation=90;");
+    assert!(near(turned.edge_point(pt(50.0, 200.0)), 50.0, 75.0), "{:?}", turned.edge_point(pt(50.0, 200.0)));
+    let rotated_ellipse = terminal([0.0, 0.0, 100.0, 50.0], "ellipse;rotation=90;");
+    assert!(near(rotated_ellipse.edge_point(pt(50.0, 200.0)), 50.0, 75.0));
+    for rect in [[0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 40.0], [0.0, 0.0, 40.0, 0.0]] {
+        for style in ["", "ellipse;", "rhombus;", "hexagon;"] {
+            let p = terminal(rect, style).edge_point(pt(100.0, 100.0));
+            assert!(p.x.is_finite() && p.y.is_finite(), "{rect:?} {style}");
+        }
+    }
+    let spaced = terminal([0.0, 0.0, 100.0, 50.0], "perimeterSpacing=10;");
+    let source = EndInput { terminal: Some(&spaced), free: None, prefix: "exit", spacing: 5.0 };
+    let target = EndInput { terminal: None, free: Some(pt(300.0, 25.0)), prefix: "entry", spacing: 0.0 };
+    let (s, t) = super::edge::ends::resolve(&Style::parse(""), &source, &target, &[]).unwrap();
+    assert!(near(s.p, 115.0, 25.0), "the spacing of the shape and the spacing of the edge add up: {:?}", s.p);
+    assert_eq!(s.side, Some(Side::East));
+    assert_eq!((t.p, t.side), (pt(300.0, 25.0), None));
+    let none = EndInput { terminal: None, free: None, prefix: "entry", spacing: 0.0 };
+    assert!(super::edge::ends::resolve(&Style::parse(""), &source, &none, &[]).is_none(), "an end with neither is dangling");
+}
+
+// spec: DIO-081
+#[test]
+fn dio_081_exit_and_entry_points_put_the_end_at_the_named_point_of_the_shape() {
+    let cells = format!("{}{}{}", shape("a", "", 0.0, 0.0, 100.0, 50.0), shape("b", "rotation=180;", 200.0, 100.0, 100.0, 50.0), edge("e", "exitX=0.5;exitY=1;exitDy=4;entryX=0;entryY=0.5;endArrow=none;", "a", "b", "", ""));
+    let r = render(&cells);
+    let line = line_of(&r, "e");
+    assert!(near(line[0], 50.0, 54.0), "{line:?}");
+    assert!(near(*line.last().unwrap(), 300.0, 125.0), "the entry point is turned with the shape: {line:?}");
+}
+
+fn end(x: f64, y: f64, side: Option<Side>) -> End {
+    End { p: pt(x, y), side }
+}
+
+/// Whether the point is on one of the segments of the route.
+fn on_route(route: &[Point], p: Point) -> bool {
+    route.windows(2).any(|w| {
+        let cross = (w[1].x - w[0].x) * (p.y - w[0].y) - (w[1].y - w[0].y) * (p.x - w[0].x);
+        cross.abs() < 1.0e-6 && (w[0].x.min(w[1].x) - 1.0e-6..=w[0].x.max(w[1].x) + 1.0e-6).contains(&p.x) && (w[0].y.min(w[1].y) - 1.0e-6..=w[0].y.max(w[1].y) + 1.0e-6).contains(&p.y)
+    })
+}
+
+fn axis_aligned(points: &[Point]) -> bool {
+    points.windows(2).all(|w| (w[0].x - w[1].x).abs() < 1.0e-9 || (w[0].y - w[1].y).abs() < 1.0e-9)
+}
+
+// spec: DIO-082
+#[test]
+fn dio_082_a_straight_edge_goes_through_its_waypoints() {
+    let s = end(0.0, 0.0, None);
+    let t = end(100.0, 50.0, None);
+    assert_eq!(route::route(Kind::Straight, &s, &t, &[], 30.0), vec![s.p, t.p]);
+    let via = [pt(10.0, 40.0), pt(60.0, -5.0)];
+    assert_eq!(route::route(Kind::Straight, &s, &t, &via, 30.0), vec![s.p, via[0], via[1], t.p]);
+}
+
+// spec: DIO-082
+#[test]
+fn dio_082_an_orthogonal_edge_with_no_waypoints_turns_at_right_angles_by_the_sides_of_its_ends() {
+    // facing sides: a Z
+    let z = route::route(Kind::Orthogonal, &end(100.0, 25.0, Some(Side::East)), &end(200.0, 125.0, Some(Side::West)), &[], 30.0);
+    assert_eq!(z, vec![pt(100.0, 25.0), pt(150.0, 25.0), pt(150.0, 125.0), pt(200.0, 125.0)]);
+    // the target is behind the source: a C round the shapes
+    let c = route::route(Kind::Orthogonal, &end(100.0, 25.0, Some(Side::East)), &end(0.0, 125.0, Some(Side::West)), &[], 30.0);
+    assert!(axis_aligned(&c) && c.len() == 6 && c[1].x > 100.0 && c[4].x < 0.0, "{c:?}");
+    // both on the east side: a U
+    let u = route::route(Kind::Orthogonal, &end(100.0, 25.0, Some(Side::East)), &end(100.0, 125.0, Some(Side::East)), &[], 30.0);
+    assert!(axis_aligned(&u) && u.len() == 4 && u[1].x > 100.0, "{u:?}");
+    // a vertical Z, and an L
+    let v = route::route(Kind::Orthogonal, &end(50.0, 50.0, Some(Side::South)), &end(150.0, 150.0, Some(Side::North)), &[], 30.0);
+    assert_eq!(v, vec![pt(50.0, 50.0), pt(50.0, 100.0), pt(150.0, 100.0), pt(150.0, 150.0)]);
+    let l = route::route(Kind::Orthogonal, &end(100.0, 25.0, Some(Side::East)), &end(200.0, 125.0, Some(Side::North)), &[], 30.0);
+    assert_eq!(l, vec![pt(100.0, 25.0), pt(200.0, 25.0), pt(200.0, 125.0)]);
+    // no sides: by the larger distance
+    let free = route::route(Kind::Orthogonal, &end(0.0, 0.0, None), &end(100.0, 40.0, None), &[], 30.0);
+    assert_eq!(free, vec![pt(0.0, 0.0), pt(50.0, 0.0), pt(50.0, 40.0), pt(100.0, 40.0)]);
+    // the same height: a straight line
+    assert_eq!(route::route(Kind::Orthogonal, &end(0.0, 10.0, None), &end(100.0, 10.0, None), &[], 30.0), vec![pt(0.0, 10.0), pt(100.0, 10.0)]);
+}
+
+// spec: DIO-082
+#[test]
+fn dio_082_an_orthogonal_edge_with_waypoints_passes_through_them_in_right_angles() {
+    let s = end(0.0, 0.0, Some(Side::East));
+    let t = end(200.0, 100.0, Some(Side::West));
+    let via = [pt(100.0, 60.0)];
+    let r = route::route(Kind::Orthogonal, &s, &t, &via, 30.0);
+    assert!(axis_aligned(&r), "{r:?}");
+    assert!(on_route(&r, via[0]) && r[0] == s.p && *r.last().unwrap() == t.p, "{r:?}");
+    let last = r[r.len() - 1];
+    let before = r[r.len() - 2];
+    assert!((last.y - before.y).abs() < 1.0e-9, "the last segment enters the west side horizontally: {r:?}");
+    let many = route::route(Kind::Segment, &s, &t, &[pt(50.0, 20.0), pt(120.0, 80.0), pt(150.0, 10.0)], 30.0);
+    assert!(axis_aligned(&many) && many[0] == s.p && *many.last().unwrap() == t.p, "{many:?}");
+}
+
+// spec: DIO-082
+#[test]
+fn dio_082_elbow_entity_relation_and_segment_routes() {
+    let s = end(0.0, 0.0, None);
+    let t = end(100.0, 60.0, None);
+    assert_eq!(route::route(Kind::Elbow { vertical: false }, &s, &t, &[], 30.0), vec![pt(0.0, 0.0), pt(50.0, 0.0), pt(50.0, 60.0), pt(100.0, 60.0)]);
+    assert_eq!(route::route(Kind::Elbow { vertical: true }, &s, &t, &[], 30.0), vec![pt(0.0, 0.0), pt(0.0, 30.0), pt(100.0, 30.0), pt(100.0, 60.0)]);
+    assert_eq!(route::route(Kind::Elbow { vertical: false }, &s, &t, &[pt(20.0, 5.0)], 30.0), vec![pt(0.0, 0.0), pt(20.0, 0.0), pt(20.0, 60.0), pt(100.0, 60.0)]);
+    assert_eq!(route::route(Kind::EntityRelation, &s, &t, &[], 30.0), vec![pt(0.0, 0.0), pt(30.0, 0.0), pt(70.0, 60.0), pt(100.0, 60.0)]);
+    assert_eq!(route::route(Kind::EntityRelation, &t, &s, &[], 30.0)[1], pt(70.0, 60.0), "to the left when the target is on the left");
+    assert_eq!(route::route(Kind::Segment, &s, &t, &[], 30.0).len(), 4, "with no waypoint a segment edge is an elbow");
+    let styled = |text: &str| route::kind_of(&Style::parse(text));
+    assert_eq!(styled("edgeStyle=orthogonalEdgeStyle;"), Kind::Orthogonal);
+    assert_eq!(styled("edgeStyle=elbowEdgeStyle;elbow=vertical;"), Kind::Elbow { vertical: true });
+    assert_eq!(styled("edgeStyle=entityRelationEdgeStyle;"), Kind::EntityRelation);
+    assert_eq!(styled("edgeStyle=segmentEdgeStyle;"), Kind::Segment);
+    assert_eq!(styled(""), Kind::Straight);
+    assert_eq!(styled("edgeStyle=somethingElse;"), Kind::Straight);
+}
+
+// spec: DIO-082
+#[test]
+fn dio_082_a_loop_leaves_the_right_side_and_comes_back_into_the_top() {
+    let cells = format!("{}{}", shape("a", "", 100.0, 100.0, 100.0, 50.0), edge("e", "edgeStyle=orthogonalEdgeStyle;endArrow=none;", "a", "a", "", ""));
+    let r = render(&cells);
+    let line = line_of(&r, "e");
+    assert_eq!(line.len(), 5, "{line:?}");
+    assert!(near(line[0], 200.0, 115.0) && near(line[4], 170.0, 100.0), "{line:?}");
+    assert!(line.iter().all(|p| p.x >= 100.0 && p.y <= 150.0));
+    let ends = item(&r, "e").edge.as_ref().unwrap();
+    assert_eq!(ends.from, ends.to);
+}
+
+// spec: DIO-082
+#[test]
+fn dio_082_rounded_corners_and_curves_are_made_from_the_route() {
+    let points = [pt(0.0, 0.0), pt(100.0, 0.0), pt(100.0, 100.0)];
+    let plain = route::line_cmds(&points, None, false);
+    assert_eq!(plain, vec![PathCmd::Move(0.0, 0.0), PathCmd::Line(100.0, 0.0), PathCmd::Line(100.0, 100.0)]);
+    let rounded = route::line_cmds(&points, Some(20.0), false);
+    assert_eq!(rounded, vec![PathCmd::Move(0.0, 0.0), PathCmd::Line(80.0, 0.0), PathCmd::Quad(100.0, 0.0, 100.0, 20.0), PathCmd::Line(100.0, 100.0)]);
+    let tight = route::line_cmds(&[pt(0.0, 0.0), pt(10.0, 0.0), pt(10.0, 10.0)], Some(20.0), false);
+    assert_eq!(tight[1], PathCmd::Line(5.0, 0.0), "the radius is held to half the shorter side");
+    let curved = route::line_cmds(&points, None, true);
+    assert_eq!(curved.len(), 3);
+    assert!(curved[1..].iter().all(|c| matches!(c, PathCmd::Cubic(..))));
+    assert_eq!(route::line_cmds(&points[..2], None, true).len(), 2, "two points are a straight line");
+    assert!(route::line_cmds(&[], Some(5.0), true).is_empty());
+    assert_eq!(route::line_cmds(&[pt(1.0, 2.0)], None, false), vec![PathCmd::Move(1.0, 2.0)]);
+    let cells = format!("{}{}{}", shape("a", "", 0.0, 0.0, 50.0, 50.0), shape("b", "", 200.0, 100.0, 50.0, 50.0), edge("e", "edgeStyle=orthogonalEdgeStyle;rounded=1;endArrow=none;", "a", "b", "", ""));
+    assert!(item(&render(&cells), "e").paths[0].cmds.iter().any(|c| matches!(c, PathCmd::Quad(..))));
+    let curvy = format!("{}{}{}", shape("a", "", 0.0, 0.0, 50.0, 50.0), shape("b", "", 200.0, 100.0, 50.0, 50.0), edge("e", "edgeStyle=orthogonalEdgeStyle;curved=1;endArrow=none;", "a", "b", "", ""));
+    assert!(item(&render(&curvy), "e").paths[0].cmds.iter().any(|c| matches!(c, PathCmd::Cubic(..))));
+}
+
+fn labelled_edge(id: &str, label_geometry: &str) -> String {
+    format!(
+        "<mxCell id=\"{id}\" value=\"L\" style=\"endArrow=none;\" edge=\"1\" parent=\"1\"><mxGeometry relative=\"1\" {label_geometry} as=\"geometry\"><mxPoint x=\"0\" y=\"0\" as=\"sourcePoint\"/><mxPoint x=\"100\" y=\"0\" as=\"targetPoint\"/><mxPoint x=\"4\" y=\"10\" as=\"offset\"/></mxGeometry></mxCell>"
+    )
+}
+
+// spec: DIO-084
+#[test]
+fn dio_084_the_label_of_an_edge_is_at_minus_one_zero_and_one_along_the_edge_plus_the_offset() {
+    let r = render(&format!("{}{}{}", labelled_edge("s", "x=\"-1\""), labelled_edge("m", ""), labelled_edge("t", "x=\"1\"")));
+    let at = |id: &str| {
+        let text = &item(&r, id).texts[0];
+        assert_eq!((text.rect[2], text.rect[3]), (0.0, 0.0), "the text is centred on a point");
+        (text.rect[0], text.rect[1])
+    };
+    assert_eq!(at("s"), (4.0, 10.0));
+    assert_eq!(at("m"), (54.0, 10.0));
+    assert_eq!(at("t"), (104.0, 10.0));
+    let across = render(&labelled_edge("a", "x=\"0\" y=\"-20\""));
+    assert_eq!(across.page.items[0].texts[0].rect[1], -10.0, "y is the distance across, plus the offset");
+    assert_eq!(item(&r, "m").texts[0].runs[0].size, 11.0, "the text of an edge is 11");
+}
+
+// spec: DIO-084
+#[test]
+fn dio_084_a_vertex_that_is_a_relative_child_of_an_edge_is_a_label_on_it() {
+    let child =
+        "<mxCell id=\"lab\" value=\"mid\" style=\"text;\" vertex=\"1\" parent=\"e\"><mxGeometry x=\"0.5\" y=\"0\" width=\"20\" height=\"10\" relative=\"1\" as=\"geometry\"><mxPoint x=\"0\" y=\"-6\" as=\"offset\"/></mxGeometry></mxCell>";
+    let r = render(&format!("{}{}", labelled_edge("e", ""), child));
+    // the middle of the edge is at x 50; x 0.5 is three quarters along: 75; the box is centred on the point
+    assert!(close(item(&r, "lab").bounds, [65.0, -11.0, 20.0, 10.0]), "{:?}", item(&r, "lab").bounds);
+    assert_eq!(item(&r, "lab").parent.as_deref(), Some("e"));
+    let ids: Vec<&str> = r.page.items.iter().map(|i| i.id.as_str()).collect();
+    assert_eq!(ids, ["e", "lab"]);
+}
+
+// spec: DIO-081
+#[test]
+fn dio_081_an_edge_with_an_end_that_is_nowhere_is_left_out_with_a_note_and_so_are_its_labels() {
+    let child = "<mxCell id=\"lab\" value=\"mid\" style=\"\" vertex=\"1\" parent=\"d\"><mxGeometry relative=\"1\" width=\"4\" height=\"4\" as=\"geometry\"/></mxCell>";
+    let cells = format!("{}{}{}{}", shape("a", "", 0.0, 0.0, 50.0, 50.0), edge("d", "", "a", "", "", ""), child, edge("ok", "", "a", "", "", "<mxPoint x=\"200\" y=\"0\" as=\"targetPoint\"/>"));
+    let r = render(&cells);
+    let ids: Vec<&str> = r.page.items.iter().map(|i| i.id.as_str()).collect();
+    assert_eq!(ids, ["a", "ok"]);
+    assert!(r.notes.iter().any(|n| n.starts_with("1 connector with an end that is attached to nothing")), "{:?}", r.notes);
+}
