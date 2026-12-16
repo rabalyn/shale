@@ -1,5 +1,8 @@
 //! The markers of a group block (PPL-043): plain Markdown with a word and the date of the change. A person's line is found by
-//! the person's link whatever the marker, colour or language, so a line keeps only its latest state.
+//! the person's link whatever the marker, colour or language, so a line keeps only its latest state. [`around`] finds the marker Shale wrote
+//! itself around a link, so that an update replaces that and the link, never the text a person wrote on the line (#1466).
+
+use std::ops::Range;
 
 /// What happened to a person in a group.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -42,8 +45,68 @@ impl Words {
 pub fn content(mark: Mark, link: &str, date: &str, words: &Words) -> String {
     let word = words.of(mark);
     match mark {
-        Mark::Removed => format!("~~{link}~~ ({word} {date})"),
-        Mark::Added => format!("<mark style=\"background: {GREEN};\">{link} ({word} {date})</mark>"),
-        Mark::Changed => format!("<mark style=\"background: {YELLOW};\">{link} ({word} {date})</mark>"),
+        Mark::Removed => format!("{STRIKE}{link}{STRIKE} ({word} {date})"),
+        Mark::Added => format!("{}{link} ({word} {date}){CLOSE}", open(GREEN)),
+        Mark::Changed => format!("{}{link} ({word} {date}){CLOSE}", open(YELLOW)),
+    }
+}
+
+const STRIKE: &str = "~~";
+const CLOSE: &str = "</mark>";
+
+/// The opening tag of a coloured marker.
+fn open(colour: &str) -> String {
+    format!("<mark style=\"background: {colour};\">")
+}
+
+/// What lies around a link of a block line (#1466).
+#[derive(Debug, PartialEq, Eq)]
+pub enum Around {
+    /// the link has no `~~` and no `<mark` around it: only the link is replaced
+    Plain,
+    /// the exact marker Shale writes (`~~LINK~~ (WORD DATE)`, or `<mark style="background: #c6efce;">LINK … (WORD DATE)</mark>`, also
+    /// with #ffeb9c): `range` is all of it and `kept` the text a person typed inside a `<mark` between the link and ` (WORD DATE)`
+    Marker { range: Range<usize>, kept: String },
+    /// the link is wrapped in `~~` or lies in a `<mark …>` that is not Shale's exact form (a person's own, or an edited one): nothing is replaced
+    Foreign,
+}
+
+/// Is `s` (the inside of the brackets) `WORD DATE`: a word or words without parentheses, then `YYYY-MM-DD`?
+fn word_date(s: &str) -> bool {
+    let Some((word, date)) = s.rsplit_once(' ') else { return false };
+    let d = date.as_bytes();
+    let date_ok = d.len() == 10 && d.iter().enumerate().all(|(i, c)| if i == 4 || i == 7 { *c == b'-' } else { c.is_ascii_digit() });
+    date_ok && !word.is_empty() && word.trim() == word && !word.contains(['(', ')'])
+}
+
+/// The byte where ` (WORD DATE)` starts when `s` ends with it.
+fn stamp_start(s: &str) -> Option<usize> {
+    let inner = s.strip_suffix(')')?;
+    let open_at = inner.rfind('(')?;
+    let at = open_at.checked_sub(1).filter(|a| s.as_bytes()[*a] == b' ')?;
+    word_date(&inner[open_at + 1..]).then_some(at)
+}
+
+/// What lies around the link `link` (a byte range of `line`) of a block line: Shale's own marker (with what a person typed in it), nothing,
+/// or something Shale cannot tell from the person's own text. Never guesses: only the exact form is a [`Around::Marker`].
+pub fn around(line: &str, link: Range<usize>) -> Around {
+    let (Some(before), Some(after)) = (line.get(..link.start), line.get(link.end..)) else { return Around::Foreign };
+    for colour in [GREEN, YELLOW] {
+        let tag = open(colour);
+        let (Some(head), Some(end)) = (before.strip_suffix(tag.as_str()), after.find(CLOSE)) else { continue };
+        if let Some(typed) = stamp_start(&after[..end]) {
+            return Around::Marker { range: head.len()..link.end + end + CLOSE.len(), kept: after[..typed].to_string() };
+        }
+    }
+    if let (Some(head), Some(rest)) = (before.strip_suffix(STRIKE), after.strip_prefix(STRIKE)) {
+        if let Some(inner) = rest.strip_prefix(" (").and_then(|r| r.split_once(')')).map(|(i, _)| i).filter(|i| word_date(i)) {
+            return Around::Marker { range: head.len()..link.end + STRIKE.len() + 2 + inner.len() + 1, kept: String::new() };
+        }
+    }
+    let in_mark = before.rfind("<mark") > before.rfind(CLOSE);
+    if in_mark || before.ends_with(STRIKE) || after.starts_with(STRIKE) {
+        Around::Foreign
+    } else {
+        Around::Plain
     }
 }
