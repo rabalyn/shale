@@ -440,7 +440,10 @@ impl Wired {
             Some(host) => {
                 let status = host.status();
                 // (a room list that came in parts is one message here, at its last part, for the chat and for the index alike, EXT-309)
-                let incoming = self.room_parts.feed(host.starts(), host.drain());
+                let incoming = {
+                    let drained = host.drain();
+                    self.room_parts.feed(host.starts(), drained, host.take_dropped_rooms())
+                };
                 if !incoming.is_empty() {
                     self.tasks.absorb(&incoming, now);
                     let changed = incoming.iter().any(|i| matches!(i, Incoming::Changes(_) | Incoming::ChatRooms(_)));

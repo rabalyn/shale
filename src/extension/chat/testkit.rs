@@ -534,7 +534,7 @@ impl Rig {
     pub fn pump(&self) {
         let drained = self.host.drain();
         let starts = self.host.starts();
-        for i in self.parts.lock().unwrap_or_else(|e| e.into_inner()).feed(starts, drained) {
+        for i in self.parts.lock().unwrap_or_else(|e| e.into_inner()).feed(starts, drained, self.host.take_dropped_rooms()) {
             match i {
                 Incoming::Timeline(c) => self.inbox.push(Inbound::Timeline(c)),
                 Incoming::ChatRooms(r) => self.inbox.push(Inbound::Rooms(r)),

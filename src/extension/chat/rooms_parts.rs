@@ -65,7 +65,12 @@ pub struct RoomsParts {
 
 impl RoomsParts {
     /// What the host drained, with every gathered list as one message at its last part. `starts` is `Host::starts()`.
-    pub fn feed(&mut self, starts: u64, incoming: Vec<Incoming>) -> Vec<Incoming> {
+    ///
+    /// `lost` are the accounts a room list message was dropped for (`Host::take_dropped_rooms`: refused by the checks, or the queue was full): their unfinished list
+    /// is thrown away, the old list stays, and the person is told once, by the same [`RoomsParts::fail`] as for a missing part. They are taken after the drained
+    /// messages; when a whole list of the account was completed in this same drain, the words are still true enough ("may be out of date"), and no order between the two
+    /// is kept on purpose.
+    pub fn feed(&mut self, starts: u64, incoming: Vec<Incoming>, lost: impl IntoIterator<Item = String>) -> Vec<Incoming> {
         if starts != self.starts {
             self.starts = starts;
             self.clear();
@@ -76,6 +81,9 @@ impl RoomsParts {
                 Incoming::ChatRooms(rooms) => self.rooms(rooms, &mut out),
                 other => out.push(other),
             }
+        }
+        for account in lost {
+            self.fail(&account, &mut out);
         }
         out
     }
