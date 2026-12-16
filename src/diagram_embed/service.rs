@@ -114,7 +114,13 @@ pub struct Limits {
 }
 
 impl Limits {
-    pub const STANDARD: Limits = Limits { running: MAX_RUNNING, queued: MAX_QUEUED, records: MAX_RECORDS, held: Bounds { pages: 96, items: 150_000, bytes: 384 << 20 }, recent: 256 };
+    pub const STANDARD: Limits = Limits { running: MAX_RUNNING, queued: MAX_QUEUED, records: MAX_RECORDS, held: Bounds { pages: 96, items: 150_000, bytes: 384 << 20 }, recent: 1024 };
+
+    /// How many looks ago an embed was still on the screen: never less than twice the table, because a frame looks at every embed of a note once, and a note with as many diagrams as the table holds must not
+    /// find its own pages old.
+    fn recent_looks(&self) -> u64 {
+        self.recent.max(self.records as u64 * 2)
+    }
 }
 
 struct Inner {
@@ -181,10 +187,12 @@ impl Service {
         let st = &mut *guard;
         st.tick += 1;
         let tick = st.tick;
-        let rec = record(&mut st.records, want.abs, want.page, self.inner.limits.records);
+        let (most, recent) = (self.inner.limits.records, self.inner.limits.recent_looks());
+        // (a table that is full of embeds that are on the screen has no room: this one is not tried, and says so)
+        let Some(rec) = record(&mut st.records, (want.abs, want.page), (most, tick, recent)) else { return Seen::Failed(crate::i18n::tr("diagram-embed-too-many")) };
         let away = tick.saturating_sub(rec.used);
         rec.used = tick;
-        let crowded_for_long = rec.crowded && away > self.inner.limits.recent;
+        let crowded_for_long = rec.crowded && away > recent;
         let current = !crowded_for_long && rec.settled.as_ref().is_some_and(|s| s.stamp == want.stamp && s.addon == usable.addon && s.version == usable.version);
         let seen = match (&rec.shown, &rec.failed) {
             (Some(page), _) => Seen::Ready(Arc::clone(page)),
@@ -244,27 +252,29 @@ fn find<'a>(records: &'a mut HashMap<PathBuf, Vec<Record>>, abs: &Path, page: &P
     records.get_mut(abs)?.iter_mut().find(|r| r.page == *page)
 }
 
-/// The record of an embed, made when there is none (the one used longest ago goes first when the table is full and the record of an embed that is busy stays).
-fn record<'a>(records: &'a mut HashMap<PathBuf, Vec<Record>>, abs: &Path, page: &PageSel, most: usize) -> &'a mut Record {
+/// The record of an embed, made when there is none. When the table is full the one used longest ago goes (and the record of an embed that is busy stays), but **not when it was looked at in the last
+/// `recent` looks**: it is on the screen, and throwing it away would make every frame start the work again. Then there is no record.
+fn record<'a>(records: &'a mut HashMap<PathBuf, Vec<Record>>, (abs, page): (&Path, &PageSel), (most, tick, recent): (usize, u64, u64)) -> Option<&'a mut Record> {
     if find(records, abs, page).is_none() {
-        if records.values().map(Vec::len).sum::<usize>() >= most {
-            forget_oldest(records);
+        if records.values().map(Vec::len).sum::<usize>() >= most && !forget_oldest(records, tick, recent) {
+            return None;
         }
         records.entry(abs.to_path_buf()).or_default().push(Record { page: page.clone(), settled: None, shown: None, failed: None, busy: Busy::Idle, used: 0, crowded: false });
     }
-    find(records, abs, page).expect("the record was just made")
+    find(records, abs, page)
 }
 
-fn forget_oldest(records: &mut HashMap<PathBuf, Vec<Record>>) {
+/// Forgets the record that was looked at longest ago and is not busy; false when there is none, or it was looked at within `recent` looks of `tick`.
+fn forget_oldest(records: &mut HashMap<PathBuf, Vec<Record>>, tick: u64, recent: u64) -> bool {
     let oldest = records.iter().flat_map(|(path, list)| list.iter().filter(|r| r.busy == Busy::Idle).map(move |r| (r.used, path.clone(), r.page.clone()))).min_by_key(|(used, _, _)| *used);
-    if let Some((_, path, page)) = oldest {
-        if let Some(list) = records.get_mut(&path) {
-            list.retain(|r| r.page != page);
-            if list.is_empty() {
-                records.remove(&path);
-            }
+    let Some((_, path, page)) = oldest.filter(|(used, _, _)| tick.saturating_sub(*used) > recent) else { return false };
+    if let Some(list) = records.get_mut(&path) {
+        list.retain(|r| r.page != page);
+        if list.is_empty() {
+            records.remove(&path);
         }
     }
+    true
 }
 
 /// Starts queued jobs while there is room.
@@ -338,7 +348,7 @@ fn make_room(st: &mut State, limits: &Limits, page: &Arc<Embedded>) -> bool {
         let oldest = st
             .records
             .iter()
-            .flat_map(|(path, list)| list.iter().filter(|r| r.used.saturating_add(limits.recent) < tick && r.shown.as_ref().is_some_and(|p| !cache.holds(p))).map(move |r| (r.used, path.clone(), r.page.clone())))
+            .flat_map(|(path, list)| list.iter().filter(|r| r.used.saturating_add(limits.recent_looks()) < tick && r.shown.as_ref().is_some_and(|p| !cache.holds(p))).map(move |r| (r.used, path.clone(), r.page.clone())))
             .min_by_key(|(used, _, _)| *used);
         let Some((_, path, at)) = oldest else { return false };
         if let Some(rec) = find(&mut st.records, &path, &at) {

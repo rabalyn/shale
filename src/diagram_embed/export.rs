@@ -49,10 +49,10 @@ impl Picture {
         fitted(Vec2::new(self.width, self.height), (width, height), max_w)
     }
 
-    /// The picture as pixels at `scale` for each unit, for an export that takes only pictures (the built-in PDF, LaTeX).
-    pub fn pixels(&self, scale: f32) -> Result<image::RgbaImage, String> {
+    /// The picture as pixels at `scale` for each unit, for an export that takes only pictures (the built-in PDF, LaTeX); `cancelled` is looked at between its parts.
+    pub fn pixels(&self, scale: f32, cancelled: &dyn Fn() -> bool) -> Result<image::RgbaImage, String> {
         match &self.layers {
-            Some(layers) => crate::diagram::render_layers(layers, scale),
+            Some(layers) => crate::diagram::render_layers(layers, scale, cancelled),
             None => crate::diagram::render(&self.svg, scale),
         }
     }

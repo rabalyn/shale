@@ -378,7 +378,7 @@ impl<'a> Body<'a> {
         let made = match for_export(rel, abs, link.heading.as_deref(), crate::diagram_embed::Form::Pixels, &|| false) {
             Exported::Unclaimed => return None,
             Exported::Failed(why) => Err(why),
-            Exported::Picture(p) => p.pixels(2.0).and_then(|img| crate::diagram::png(&img)).map(|png| (p.size_in(link.embed_width(), link.embed_ask().height, column), format!("{}.png", p.name), png)),
+            Exported::Picture(p) => p.pixels(2.0, &|| false).and_then(|img| crate::diagram::png(&img)).map(|png| (p.size_in(link.embed_width(), link.embed_ask().height, column), format!("{}.png", p.name), png)),
         };
         Some(match made {
             Ok((size, name, png)) => {

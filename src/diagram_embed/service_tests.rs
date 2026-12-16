@@ -373,7 +373,7 @@ fn ext_393_an_export_gets_the_page_as_a_picture_with_a_stable_name_and_a_sentenc
     assert_eq!(r.source.fetched(), 1, "and the second was in the cache");
     let Exported::Picture(second) = for_export(Path::new("a.fake"), &abs, Some("Second"), Form::Pixels, &never) else { panic!("a picture") };
     assert_ne!(second.name, first.name);
-    assert!(first.pixels(1.0).is_ok());
+    assert!(first.pixels(1.0, &|| false).is_ok());
     let Exported::Failed(why) = for_export(Path::new("a.fake"), &abs, Some("Nope"), Form::Pixels, &never) else { panic!("a sentence") };
     assert_eq!(why, "The diagram a.fake is not in the export: There is no page named Nope.");
     r.source.set(Mode::Off);
@@ -391,13 +391,13 @@ fn ext_393_the_pixels_of_an_export_hold_the_pictures_of_the_page() {
     r.source.pictures.lock().unwrap().push(("pic.png".into(), PictureMedia::Png, crate::media::png_bytes(&egui::ColorImage::new([4, 4], vec![egui::Color32::RED; 16])).unwrap()));
     let _own = use_service(r.service.clone());
     let Exported::Picture(p) = for_export(Path::new("a.fake"), &abs, None, Form::Pixels, &|| false) else { panic!("a picture") };
-    let img = p.pixels(1.0).unwrap();
+    let img = p.pixels(1.0, &|| false).unwrap();
     assert!(img.pixels().any(|px| px.0 == [255, 0, 0, 255]), "the red picture is in the pixels, which the SVG text alone would leave out");
 }
 
 fn tight(recent: u64) -> Service {
     // (the cache keeps one page, the embeds and the cache together two)
-    Service::new(Bounds { pages: 1, items: usize::MAX, bytes: usize::MAX }, Limits { recent, held: Bounds { pages: 2, items: usize::MAX, bytes: usize::MAX }, ..Limits::STANDARD })
+    Service::new(Bounds { pages: 1, items: usize::MAX, bytes: usize::MAX }, Limits { recent, records: 3, held: Bounds { pages: 2, items: usize::MAX, bytes: usize::MAX }, ..Limits::STANDARD })
 }
 
 fn rig_over(tag: &str, service: Service) -> Rig {
@@ -412,6 +412,12 @@ fn ext_390_over_the_bounds_the_page_of_the_embed_looked_at_longest_ago_goes_and_
     let r = rig_over("embed-service-room", tight(2));
     for name in ["a.fake", "b.fake", "c.fake"] {
         r.file(name, name.as_bytes());
+        if name == "c.fake" {
+            // (b is on the screen, a is not looked at any more)
+            for _ in 0..20 {
+                r.look("b.fake", &PageSel::First, at(1), false);
+            }
+        }
         r.ready(name, &PageSel::First, at(1));
     }
     assert!(matches!(r.look("a.fake", &PageSel::First, at(1), false), Seen::Loading), "the oldest was let go: loading when it is looked at again");
@@ -451,4 +457,23 @@ fn ext_390_the_pages_on_the_screen_stay_and_the_page_that_has_no_room_says_so_an
         look("b.fake");
     }
     assert!(matches!(look("c.fake"), Seen::Loading), "tried again after it was away");
+}
+
+// spec: EXT-390
+#[test]
+fn ext_390_more_embeds_than_the_table_holds_are_not_tried_and_the_ones_in_it_are_not_thrown_away_round_after_round() {
+    let limits = Limits { records: 2, ..Limits::STANDARD };
+    let r = rig_with("embed-service-table", Bounds::STANDARD, limits);
+    let names = ["a.fake", "b.fake", "c.fake", "d.fake"];
+    for name in names {
+        r.file(name, name.as_bytes());
+    }
+    let round = || names.map(|n| r.look(n, &PageSel::First, at(1), true));
+    poll_until("the two in the table are there", || matches!(round(), [Seen::Ready(_), Seen::Ready(_), _, _]));
+    for _ in 0..100 {
+        let [a, b, c, d] = round();
+        assert!(matches!((a, b), (Seen::Ready(_), Seen::Ready(_))), "the embeds in the table stay");
+        assert!(matches!(&c, Seen::Failed(why) if why.contains("Too many large diagrams")) && matches!(d, Seen::Failed(_)), "the others say so");
+    }
+    assert_eq!(r.source.fetched(), 2, "the count of fetches stops growing");
 }

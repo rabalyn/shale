@@ -69,44 +69,96 @@ pub fn render(svg: &str, scale: f32) -> Result<image::RgbaImage, String> {
     picture_of(&pixmap)
 }
 
+/// The most bytes of decoded pictures kept while the parts of a page are drawn.
+const MAX_DECODED_BYTES: usize = 64 << 20;
+
+#[cfg(test)]
+thread_local! {
+    static DECODES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// How many pictures this thread has decoded, for a test.
+#[cfg(test)]
+pub(super) fn decodes() -> usize {
+    DECODES.with(std::cell::Cell::get)
+}
+
+/// The pictures decoded for the parts of a page, by the bytes they came from (the same `Arc` is the same picture): a picture that many items name is decoded once, up to [`MAX_DECODED_BYTES`].
+#[derive(Default)]
+struct Decoded {
+    held: Vec<(usize, Option<Arc<tiny_skia::Pixmap>>)>,
+    bytes: usize,
+}
+
+impl Decoded {
+    /// The pixels of the picture of `r`, premultiplied as tiny-skia holds them (those of an egui image are); none when it cannot be decoded again.
+    fn get(&mut self, r: &RasterPart) -> Option<Arc<tiny_skia::Pixmap>> {
+        let key = Arc::as_ptr(&r.bytes) as usize;
+        if let Some((_, pixmap)) = self.held.iter().find(|(k, _)| *k == key) {
+            return pixmap.clone();
+        }
+        #[cfg(test)]
+        DECODES.with(|d| d.set(d.get() + 1));
+        let pixmap = decode_picture(&r.bytes, &r.media).ok().and_then(|img| {
+            let data: Vec<u8> = img.pixels.iter().flat_map(|c| c.to_array()).collect();
+            let size = tiny_skia::IntSize::from_wh(img.size[0] as u32, img.size[1] as u32)?;
+            tiny_skia::Pixmap::from_vec(data, size).map(Arc::new)
+        });
+        let size = pixmap.as_ref().map_or(0, |p| p.data().len());
+        if self.bytes + size > MAX_DECODED_BYTES {
+            self.held.clear();
+            self.bytes = 0;
+        }
+        if size <= MAX_DECODED_BYTES {
+            self.bytes += size;
+            self.held.push((key, pixmap.clone()));
+        }
+        pixmap
+    }
+}
+
 /// The parts of a page drawn one over the other, in their order, into one picture (EXT-393): the SVG parts by resvg, the pictures of pixels by tiny-skia from the images that `decode_picture`
-/// makes of their checked bytes (stretched into their rectangle, turned with their item, at the opacity of the item).
-pub fn render_layers(layers: &Layers, scale: f32) -> Result<image::RgbaImage, String> {
+/// makes of their checked bytes (stretched into their rectangle, turned with their item, at the opacity of the item; one picture that many parts name is decoded once). `cancelled` is looked at
+/// before each part, so an export can be stopped.
+pub fn render_layers(layers: &Layers, scale: f32, cancelled: &dyn Fn() -> bool) -> Result<image::RgbaImage, String> {
     let (w, h) = (layers.frame.width(), layers.frame.height());
     let (pw, ph) = pixels_of(w, h, scale)?;
     let mut pixmap = tiny_skia::Pixmap::new(pw, ph).ok_or_else(|| "the picture has no size".to_string())?;
     let (kx, ky) = (pw as f32 / w, ph as f32 / h);
     let options = crate::svg_safe::options(None, fonts());
+    let mut decoded = Decoded::default();
     for part in &layers.parts {
+        if cancelled() {
+            return Err(crate::i18n::tr("diagram-embed-cancelled"));
+        }
         match part {
             Part::Svg(doc) => {
                 let tree = crate::svg_safe::parse(doc, &options)?;
                 resvg::render(&tree, tiny_skia::Transform::from_scale(kx, ky), &mut pixmap.as_mut());
             }
-            Part::Raster(r) => draw_raster(&mut pixmap, r, layers.frame.min, (kx, ky)),
+            Part::Raster(r) => {
+                if let Some(src) = decoded.get(r) {
+                    draw_raster(&mut pixmap, (r, &src), layers.frame.min, (kx, ky));
+                }
+            }
         }
     }
     picture_of(&pixmap)
 }
 
-/// One picture of pixels into the pixmap. One that cannot be decoded again is left out (it passed the checks once, and the page is drawn without it).
-fn draw_raster(pixmap: &mut tiny_skia::Pixmap, r: &RasterPart, origin: eframe::egui::Pos2, (kx, ky): (f32, f32)) {
-    let Ok(img) = decode_picture(&r.bytes, &r.media) else { return };
-    let [iw, ih] = img.size;
+/// One picture of pixels into the pixmap.
+fn draw_raster(pixmap: &mut tiny_skia::Pixmap, (r, src): (&RasterPart, &tiny_skia::Pixmap), origin: eframe::egui::Pos2, (kx, ky): (f32, f32)) {
+    let (iw, ih) = (src.width() as f32, src.height() as f32);
     let (rw, rh) = (r.rect.width(), r.rect.height());
-    if iw == 0 || ih == 0 || !(rw.is_finite() && rh.is_finite() && rw > 0.0 && rh > 0.0) {
+    if !(rw.is_finite() && rh.is_finite() && rw > 0.0 && rh > 0.0) {
         return;
     }
-    // (the pixels of an egui image are premultiplied, as tiny-skia's are)
-    let data: Vec<u8> = img.pixels.iter().flat_map(|c| c.to_array()).collect();
-    let Some(size) = tiny_skia::IntSize::from_wh(iw as u32, ih as u32) else { return };
-    let Some(src) = tiny_skia::Pixmap::from_vec(data, size) else { return };
     // the pixels of the image into its rectangle, turned about the centre of the item, the frame to the pixmap
     let mut t = tiny_skia::Transform::from_scale(kx, ky).pre_translate(-origin.x, -origin.y);
     if let Some((degrees, c)) = r.turn {
         t = t.pre_concat(tiny_skia::Transform::from_rotate_at(degrees, c.x, c.y));
     }
-    t = t.pre_translate(r.rect.min.x, r.rect.min.y).pre_scale(rw / iw as f32, rh / ih as f32);
+    t = t.pre_translate(r.rect.min.x, r.rect.min.y).pre_scale(rw / iw, rh / ih);
     let paint = tiny_skia::PixmapPaint { opacity: r.opacity.clamp(0.0, 1.0), quality: tiny_skia::FilterQuality::Bilinear, ..Default::default() };
     pixmap.draw_pixmap(0, 0, src.as_ref(), &paint, t, None);
 }

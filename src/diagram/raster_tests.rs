@@ -42,7 +42,7 @@ fn drawn(page: &proto::DisplayPage) -> image::RgbaImage {
     let png = Arc::new(red_png());
     let pictures = move |_: &proto::Picture| Some(Arc::clone(&png));
     let layers = page_layers(page, &index, &SvgOptions { look: Look::paper(), pictures: &pictures, links: false, max_bytes: super::DEFAULT_MAX_BYTES }).unwrap();
-    render_layers(&layers, 1.0).unwrap()
+    render_layers(&layers, 1.0, &|| false).unwrap()
 }
 
 fn picture_item(bounds: [f64; 4]) -> proto::DisplayItem {
@@ -78,4 +78,35 @@ fn ext_393_a_picture_of_pixels_keeps_the_opacity_the_rotation_and_the_stretch_of
     let img = drawn(&page(vec![turned]));
     assert_eq!(at(&img, 30, 5), [255, 0, 0, 255], "the rotated picture stands over x 20 to 40 and y 0 to 40, stretched to the rectangle");
     assert_eq!(at(&img, 12, 12), [255, 255, 255, 255], "where the picture was before it was turned there is nothing");
+}
+
+// spec: EXT-393
+#[test]
+fn ext_393_a_picture_that_many_items_name_is_decoded_once_and_a_cancel_between_the_parts_ends_the_drawing() {
+    let items: Vec<proto::DisplayItem> = (0..50).map(|i| picture_item([f64::from(i), 0.0, 10.0, 10.0])).collect();
+    let page = page(
+        items
+            .into_iter()
+            .enumerate()
+            .map(|(i, mut item)| {
+                item.id = format!("p{i}");
+                item
+            })
+            .collect(),
+    );
+    let index = PageIndex::new(&page);
+    let png = Arc::new(red_png());
+    let pictures = move |_: &proto::Picture| Some(Arc::clone(&png));
+    let layers = page_layers(&page, &index, &SvgOptions { look: Look::paper(), pictures: &pictures, links: false, max_bytes: super::DEFAULT_MAX_BYTES }).unwrap();
+    let before = super::raster::decodes();
+    render_layers(&layers, 1.0, &|| false).unwrap();
+    assert_eq!(super::raster::decodes() - before, 1, "fifty parts, one decode");
+    let looks = std::cell::Cell::new(0);
+    let before = super::raster::decodes();
+    let stopped = render_layers(&layers, 1.0, &|| {
+        looks.set(looks.get() + 1);
+        looks.get() > 1
+    });
+    assert!(stopped.is_err(), "the export was stopped between two parts");
+    assert_eq!(super::raster::decodes() - before, 0, "before the first picture");
 }
