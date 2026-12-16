@@ -103,10 +103,7 @@ def run_options(env):
 def start_cap(env):
     """After the container runs: the cgroup of its first process is watched at every look (`on_tick`); a capped run ends when the container is gone or `cap_after_s` have passed since the
     first kill; any run ends with a reason when the container is gone."""
-    p = env.p
-    init, _ = env.fence.init_key(env.fs)
-    env.cap = checks.CapWatch(p["cap_mb"], init) if p.get("cap_mb") else None
-    env.cap_t0 = env.sampler.run_time()
+    env.cap_t0 = env.sampler.run_time()  # (the watch itself was made in `acctrun.launch`, as soon as the container ran)
     env.on_tick = on_tick
 
 
@@ -134,10 +131,40 @@ def cap_block(env, ended):
     return out
 
 
-def cap_result(env, exc):
-    """A run that the cap ended is a RESULT: the outcome `capped`, the reason in words, the `cap` block, a picture. Called by `acctrun.execute`."""
+def capped_run(rec):
+    """Whether the cap ended a process in this run: outcome `capped`, or any outcome whose `cap` block saw the kernel end one (a second run of a capped point is made for either)."""
+    return rec["outcome"] == "capped" or bool((rec.get("cap") or {}).get("oom_kill"))
+
+
+def cap_settle(env):
+    """At the end of every run of a capped point, whatever ended it: the cgroup is read once more (the last good read when it is gone). When the kernel ended a process, or the container ended by
+    a signal (137), a run that came to a RuntimeError or a FenceError first ("no helper process", stuck, the container gone) is recorded `capped` with that text kept in the reason; a run that
+    thrashed until the stop time (`longer-than`) or did not settle keeps its outcome and gets the `cap` block; a failed run without a kill is left alone."""
+    if env.cap is None or env.rec["outcome"] in ("skipped", "capped"):
+        return
+    env.cap.poll(env.sampler.run_time() if env.sampler else 0.0)
+    rc = env.fence.proc.poll() if env.fence and env.fence.proc else None
+    killed = env.cap.killed() or rc in (137, -9)
+    out, why = env.rec["outcome"], env.rec["reason"]
+    if out == "ok" or not (killed or out in ("longer-than", "did-not-settle")):
+        return
+    if out == "failed":
+        cap_result(env, CapEnded("another error ended the run first"), prior=why)
+        return
+    env.rec["cap"] = cap_block(env, ended_of(env))
+
+
+def ended_of(env):
+    """The processes that ended after the cap was watched: Shale and helpers, and anything within 5 s before the first kill."""
     t0 = getattr(env, "cap_t0", 0.0)
-    ended = [(k, t) for k, t in env.sampler.ended_since(t0) if k.startswith(("shale", "helper:")) or (env.cap and env.cap.first_kill is not None and t >= env.cap.first_kill - 5)] if env.sampler else []
+    if not env.sampler:
+        return []
+    return [(k, t) for k, t in env.sampler.ended_since(t0) if k.startswith(("shale", "helper:")) or (env.cap and env.cap.first_kill is not None and t >= env.cap.first_kill - 5)]
+
+
+def cap_result(env, exc, prior=None):
+    """A run that the cap ended is a RESULT: the outcome `capped`, the reason in words, the `cap` block, a picture. Called by `acctrun.execute`."""
+    ended = ended_of(env)
     try:
         runone.shot(env, "capped")
     except Exception:  # noqa: BLE001  (a picture of a window that the cap may have ended: never a reason to lose the result)
@@ -145,7 +172,7 @@ def cap_result(env, exc):
     block = cap_block(env, ended)
     env.rec["cap"], env.rec["outcome"] = block, "capped"
     first = ", ".join(f"{k} at {t} s" for k, t in ended[:4]) or "no process was seen to end (see the cgroup's numbers)"
-    env.rec["reason"] = f"the memory cap of {env.p['cap_mb']} MB ended the run ({exc.why}); ended: {first}; Shale {'lived on' if block['shale_lived'] else 'did not live on'}"
+    env.rec["reason"] = f"the memory cap of {env.p['cap_mb']} MB ended the run ({exc.why}); ended: {first}; Shale {'lived on' if block['shale_lived'] else 'did not live on'}" + (f"; first seen as: {prior}" if prior else "")
     log = env.fence.log_path if env.fence else None
     try:
         tail = [x for x in open(log, errors="replace").read().strip().splitlines()[-3:]] if log else []

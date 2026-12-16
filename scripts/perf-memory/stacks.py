@@ -270,11 +270,13 @@ class Stacks:
             raise
         return copy
 
-    def ensure_many(self, wanted, now, limits, tag=None):
+    def ensure_many(self, wanted, now, limits, tag=None, gate=None):
         """The copies of several kinds at once (a joint run: `wanted` is [(kind, size, extra)], `limits` {kind: seconds of seeding}); {kind: copy}. They stand side by side, so the
         servers are all up while the run goes on; one that cannot be made raises its `StackSkipped` or `StackFailed` and the point is not run (the others stay for the next point)."""
         keys = {(k, sz, tuple(ex)) for k, sz, ex in wanted}
         for kind, size, extra in wanted:
+            if gate and (kind, size, tuple(extra)) not in self.copies:
+                gate(kind, size)  # the memory of the machine, before a server is started (it raises StackFailed when it stays tight)
             self.ensure(kind, size, now, limits[kind], extra, tag, keep=keys)
         return {k: self.copies[(k, sz, tuple(ex))] for k, sz, ex in wanted}
 

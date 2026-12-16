@@ -226,6 +226,11 @@ def check_root(fs, pid, harness_pid, home_dir):
     if not descends_from(fs, pid, harness_pid):
         raise Refused(f"process {pid} was not started by the harness (pid {harness_pid}): it is not read")
     home = fs.home(pid)
+    for _ in range(30):  # a process that was just started is between fork and exec for a moment, and its environment reads empty then (the race that made a run fail at its start)
+        if home is not None or fs.stat(pid)[0] is None:
+            break
+        time.sleep(0.1)
+        home = fs.home(pid)
     if home is None:
         raise Refused(f"process {pid}: HOME cannot be read, so it cannot be shown to belong to this run")
     if not inside(home, home_dir):

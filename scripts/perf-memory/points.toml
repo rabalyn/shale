@@ -1069,7 +1069,9 @@ cpus = 4
 # add-ons XWiki, DokuWiki, Typst and LaTeX switched on without a run (their helpers are installed, `addons`). One joint first sync (run 1: every kind until its own sign says done, the time of
 # each in `durations.done_at_*`), then restarts from its profile. The Feeds view and the forge list need to be open and scrolled to load anything, and a window shows one tab: the window starts
 # on the Feeds tab and presses the wheel until the post index has its count, then clicks the Issues row (which opens the list in a tab of its own) and scrolls it, then shows the note again for
-# the settling; the other kinds need no view. `shale_mb` and `[servers_mb]` are estimates: F3 does not fit a machine of 32 GB by them and is then skipped with the numbers, never forced.
+# the settling; the other kinds need no view. `shale_mb` and `[servers_mb]` are estimates. A point whose servers and Shale do not fit the machine is skipped with the numbers, never forced. `shale_mb` of F3 is a plain guess (10,000): nothing measured says more, and F3 is the number a heavy
+# user looks for, so the RUNTIME guard protects the machine instead of the guess: MemAvailable under `mem_floor_mb` or memory pressure ends the point (failed, recorded, the stage waits for the machine and goes on), and the same
+# gate waits before each server of a joint point is started (needs.py, memory.py `Stage.gate`).
 [[point]]
 id = "F1"
 part = "F"
@@ -1343,8 +1345,8 @@ runs = 4
 minutes = 90
 seed_minutes = 150
 seed_by_kind = { mail = 2, matrix = 80, mastodon = 50, calendar = 1, zammad = 12, forgejo = 5 }
-shale_mb = 18000
-need_mem_mb = 29500
+shale_mb = 10000
+need_mem_mb = 21500
 notes = 50000
 kind = "joint"
 kinds = ["mail", "matrix", "mastodon", "calendar", "zammad", "forgejo"]

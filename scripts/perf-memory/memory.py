@@ -90,6 +90,11 @@ def load_cfg(path=None):
     return cfg
 
 
+def capped_run(rec):
+    """Whether the memory cap ended a process in a run (jointrun.capped_run): outcome `capped`, or a `cap` block that saw the kernel end one."""
+    return rec["outcome"] == "capped" or bool((rec.get("cap") or {}).get("oom_kill"))
+
+
 def check_joint(cfg, p):
     """A joint point (E2, F, G) names its kinds and their seeding, and its memory is Shale's plus the servers' (needs.py), so a change of one number cannot leave the other behind."""
     bad = [k for k in ("kinds", "mode", "seed_by_kind", "shale_mb") if k not in p]
@@ -394,7 +399,7 @@ class Stage:
             safe_append(a.data, rec[0])
             records.append(rec[0])
             self.refresh(records, todo[i + 1 :], wanted)
-            self.outcomes[(p["id"], n)] = rec[0]["outcome"]
+            self.outcomes[(p["id"], n)] = "capped" if needs.is_joint(p) and capped_run(rec[0]) else rec[0]["outcome"]
             if not any(q["id"] == p["id"] for q, _ in todo[i + 1 :]):
                 self.end_row(folders, p, [q for q, _ in todo[i + 1 :]])
             if rec[1] == "disk":
@@ -494,6 +499,20 @@ class Stage:
             return {}, f"the profile of {src} could not be made ({rec['outcome']}: {rec['reason']})"
         return {"dir": folder, "save": False, "cut_off": rec["outcome"] == "longer-than"}, None
 
+    def gate(self, p):
+        """The memory guard of the seeding of a joint point: before a server is started MemAvailable must hold the servers already up (it shows), this one's estimate and the floor of
+        the machine; else wait up to `clear_wait_s`, then `StackFailed` (the point is failed and recorded, the stage goes on). The same floor and pressure end a run (`runone.tick`)."""
+        g = self.cfg["guards"]
+
+        def wait(kind, size):
+            need, end = self.cfg["servers_mb"][kind][size] + g["mem_floor_mb"], time.monotonic() + g["clear_wait_s"]
+            while guards.mem_available_mb() < need or guards.psi_memory() > g["psi_some_avg10_max"]:
+                if time.monotonic() > end:
+                    raise stacks.StackFailed(f"the memory of the machine stayed too tight to start the {kind} server (MemAvailable {guards.mem_available_mb()} MB, it needs about {need} MB with the floor)")
+                self.update(note=f"waiting for memory before the {kind} server")
+                time.sleep(10)
+        return wait
+
     def one_joint(self, folders, p, n, vaults, build, stub):
         """A joint point (E2, F, G): the machine must have the memory for the servers and Shale (else it is skipped with the numbers), a second run of a capped point is made only when the first was
         ended by the cap, the copies of every kind stand side by side, then the run."""
@@ -510,13 +529,17 @@ class Stage:
             stub.update(outcome="failed", reason="other containers stayed on the network of the fence (shale-ui-net): " + ", ".join(foreign)[:200])
             return stub, None
         try:
-            copies = self.pool.ensure_many([(k, p["size"], ()) for k in p["kinds"]], self.now, cfg["accounts"]["seed_timeout_s"], tag=self.label)
+            copies = self.pool.ensure_many([(k, p["size"], ()) for k in p["kinds"]], self.now, cfg["accounts"]["seed_timeout_s"], tag=self.label, gate=self.gate(p))
         except stacks.StackSkipped as e:
             stub.update(outcome="skipped", reason=memdata.scrub(str(e)))
             return stub, None
         except (stacks.StackFailed, OSError, subprocess.SubprocessError) as e:
             stub.update(outcome="failed", reason=memdata.scrub(str(e))[:300])
             return stub, None
+        low = guards.during(guards.quick(a.run_dir), cfg["guards"])
+        if low and low[0] == "memory":  # the servers are up and the machine is tight: this point is failed, the stage waits and goes on
+            stub.update(outcome="failed", reason=memdata.scrub(low[1]))
+            return stub, "memory"
         vault_src = seed_vault(cfg, folders, vaults, p)
         keep, why = self.keep_for(folders, p, n, vault_src, build, copies)
         if why:

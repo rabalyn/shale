@@ -145,6 +145,9 @@ def launch(env, first, args, sampled=True, extra=()):
     env.fence.start(options(env, first) + list(extra), shale_args, harness_env(), os.path.join(env.dir, f"ui-env-{token[-4:]}.log"))
     env.reg.add(env.fence.proc, "infra")
     env.fence.wait_running(env.g["start_timeout_s"])
+    if sampled and env.p.get("cap_mb"):  # as soon as the container runs: a process the cap ends in its first seconds is counted by the cgroup (DEV-217)
+        env.cap = checks.CapWatch(env.p["cap_mb"], env.fence.info["State"]["Pid"])
+        env.cap.poll(0.0)
     pid = env.fence.wait_shale(env.fs, env.g["start_timeout_s"], poll_s=0.1 if env.plan["cli"] else 0.5)
     env.win = fence.Window(env.run, env.podman, env.fence.name, "/xrig/xrig", env.dir, fence.inner_pid(env.fs, pid))
     if sampled:
@@ -472,6 +475,10 @@ def execute(spec):
     except (fence.FenceError, memsample.Refused, RuntimeError, OSError) as e:
         env.rec["outcome"], env.rec["reason"] = "failed", memdata.scrub(f"{type(e).__name__}: {e}")[:300]
     finally:
+        if env.p.get("cap_mb") and not env.guard:
+            import jointrun
+
+            jointrun.cap_settle(env)  # before the container is taken away: the cgroup is read once more, and a kill that another exception came first of is still the result
         cleanup(env)
     return {"record": env.rec, "guard": env.guard}
 

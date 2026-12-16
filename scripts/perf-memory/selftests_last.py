@@ -391,7 +391,7 @@ def a_joint_plan_merges_the_settings_the_secrets_and_the_stacks_and_uses_one_ca_
 
 @test
 def the_joint_points_of_the_table_are_consistent_and_a_point_that_does_not_fit_the_machine_is_skipped_with_the_numbers():
-    """points.toml: E2 (stage 1, 4 kinds, large, idle 35 minutes, 2 runs), F1-F3 (stage 2, 1 + 3 runs), G1-G8 (the caps 4 and 8 GB, the works), H1-H5; need_mem_mb is shale_mb plus the servers; needs.fits: F3 does not fit 32 GB by the estimates, the others do; the order of copies saves seeding"""
+    """points.toml: E2 (stage 1, 4 kinds, large, idle 35 minutes, 2 runs), F1-F3 (stage 2, 1 + 3 runs), G1-G8 (the caps 4 and 8 GB, the works), H1-H5; need_mem_mb is shale_mb plus the servers; needs.fits: F3 fits 32 GB by the estimates; a smaller machine skips it with the numbers; the order of copies saves seeding"""
     import needs
 
     cfg = memory.load_cfg()
@@ -412,8 +412,9 @@ def the_joint_points_of_the_table_are_consistent_and_a_point_that_does_not_fit_t
             assert p["need_mem_mb"] == p["shale_mb"] + needs.servers_mb(cfg, p) and p["seed_minutes"] == sum(p["seed_by_kind"].values()), p["id"]
     total = 32625664 // 1024
     assert needs.fits(cfg, by["F1"], total) == (True, "") and needs.fits(cfg, by["F2"], total)[0] and needs.fits(cfg, by["E2"], total)[0]
-    ok, why = needs.fits(cfg, by["F3"], total)
-    assert not ok and "29500" in why and "does not fit" in why and str(total) in why
+    assert needs.fits(cfg, by["F3"], total)[0] and by["F3"]["shale_mb"] == 10000 and by["F3"]["need_mem_mb"] == 21500
+    ok, why = needs.fits(cfg, by["F3"], 20000)
+    assert not ok and "21500" in why and "does not fit" in why and "20000" in why
     # the order of the table saves seeding: H1 stands on C2-medium's Matrix copy, C2-large on E2's, the G rows on F's
     order = [p for p in cfg["point"] if p["stage"] == 1 and p["id"] != "D14"]
     ids = [p["id"] for p in order]
@@ -707,8 +708,13 @@ def a_capped_point_is_made_again_only_when_the_first_run_was_capped_and_a_point_
         by = {p["id"]: p for p in pts}
         stub = lambda p, n: memory.runone.skeleton(memory.make_spec(st.a, cfg, p, n, "", "", {"version": "0.9.0", "commit": "abc", "profile": "release"}))  # noqa: E731
         build = {"version": "0.9.0", "commit": "abc", "profile": "release"}
-        rec, _ = st.one_joint(folders, by["F3"], 1, {}, build, stub(by["F3"], 1))
-        assert rec["outcome"] == "skipped" and "does not fit" in rec["reason"] and "29500" in rec["reason"] and "<path>" not in rec["reason"]
+        real_mi = memory.memdata.machine_info
+        memory.memdata.machine_info = lambda *a, **k: {"memory_kb": 16 * 1024 * 1024}
+        try:
+            rec, _ = st.one_joint(folders, by["F3"], 1, {}, build, stub(by["F3"], 1))
+        finally:
+            memory.memdata.machine_info = real_mi
+        assert rec["outcome"] == "skipped" and "does not fit" in rec["reason"] and "21500" in rec["reason"] and "<path>" not in rec["reason"]
         st.outcomes[("G1", 1)] = "ok"
         rec, _ = st.one_joint(folders, by["G1"], 2, {}, build, stub(by["G1"], 2))
         assert rec["outcome"] == "skipped" and "not ended by the cap" in rec["reason"]
@@ -1046,7 +1052,12 @@ def a_joint_point_that_cannot_fit_is_recorded_before_the_machine_is_waited_for_a
         memory.wait_ready = lambda *a, **k: (_ for _ in ()).throw(AssertionError("the machine must not be waited for"))
         try:
             drivers.missing_needs = lambda p, a, t, search_path=None: []
-            rec, _ = st.one(folders, pts[0], 1, {}, build)
+            real_mi = memory.memdata.machine_info
+            memory.memdata.machine_info = lambda *a, **k: {"memory_kb": 16 * 1024 * 1024}
+            try:
+                rec, _ = st.one(folders, pts[0], 1, {}, build)
+            finally:
+                memory.memdata.machine_info = real_mi
             assert rec["outcome"] == "skipped" and "does not fit" in rec["reason"]
             drivers.missing_needs = real_miss
             st.a.addons = os.path.join(tmp, "addons")
@@ -1057,3 +1068,114 @@ def a_joint_point_that_cannot_fit_is_recorded_before_the_machine_is_waited_for_a
             assert rec["outcome"] == "skipped" and "latex add-on helper" in rec["reason"] and "typst" not in rec["reason"]
         finally:
             memory.wait_ready, drivers.missing_needs = real_wait, real_miss
+
+
+@test
+def a_kill_by_the_cap_is_the_result_whatever_error_came_first_and_a_run_that_thrashed_keeps_its_outcome_with_the_block():
+    """cap_settle: failed + a kill (cgroup) or exit 137 = capped with the first error kept in the reason; longer-than and did-not-settle keep their outcome and get the cap block; a failed run without a kill is left alone; capped_run counts all that saw a kill; a kill before the cgroup was found is not lost"""
+    import checks
+    import jointrun
+    from selftests import sample_record
+
+    counter = [0]
+
+    def make(tmp, outcome, reason, rc=None, kill=0):
+        counter[0] += 1
+        os.makedirs(os.path.join(tmp, f"e{counter[0]}"))
+        acctrun, env = acct_env(os.path.join(tmp, f"e{counter[0]}"))
+        env.p = {**env.p, "cap_mb": 4096, "id": "G3"}
+        env.sampler = FakeSampler(lambda: None)
+        env.sampler.ended_since, env.sampler.root_alive = (lambda t: [("helper:matrix", 50.0)]), (lambda: False)
+        env.sampler.run_time = lambda: 100.0
+        env.fence = FakeFence(rc, None)
+        env.cap_t0 = 0.0
+        env.cap = checks.CapWatch(4096, 99, "/nonexistent", "/nonexistent")
+        if kill:
+            env.cap.last = {"events": {"max": 4, "oom_kill": kill}, "peak_kb": 4194304, "current_kb": 100, "swap_current_kb": 0}
+        env.rec = sample_record(point="G3", part="G", outcome=outcome, reason=reason)
+        env.rec["settled"] = env.rec["peak"] = None
+        env.rec["pss_ok"] = False
+        return env
+
+    with Tmp() as tmp:
+        env = make(tmp, "failed", "RuntimeError: no helper:matrix process was seen below Shale", kill=1)
+        jointrun.cap_settle(env)
+        assert env.rec["outcome"] == "capped" and "first seen as: RuntimeError: no helper:matrix process" in env.rec["reason"] and env.rec["cap"]["oom_kill"] == 1 and jointrun.capped_run(env.rec)
+        env = make(tmp, "failed", "FenceError: the container is gone", rc=137)
+        jointrun.cap_settle(env)
+        assert env.rec["outcome"] == "capped" and "first seen as: FenceError" in env.rec["reason"] and env.rec["cap"]["exit_code"] == 137 and env.rec["cap"]["readable"] is False
+        env = make(tmp, "failed", "RuntimeError: log showed none")
+        jointrun.cap_settle(env)
+        assert env.rec["outcome"] == "failed" and "cap" not in env.rec and not jointrun.capped_run(env.rec)
+        for outcome in ("longer-than", "did-not-settle"):
+            env = make(tmp, outcome, "x", kill=2 if outcome == "longer-than" else 0)
+            jointrun.cap_settle(env)
+            assert env.rec["outcome"] == outcome and env.rec["cap"]["limit_mb"] == 4096 and jointrun.capped_run(env.rec) == (outcome == "longer-than")
+        env = make(tmp, "ok", "")
+        jointrun.cap_settle(env)
+        assert env.rec["outcome"] == "ok" and "cap" not in env.rec  # `work` writes the block of an ok run
+        assert memory.capped_run({"outcome": "longer-than", "cap": {"oom_kill": 1}}) and not memory.capped_run({"outcome": "longer-than", "cap": {"oom_kill": 0}})
+    # the cgroup is found late: the counters are cumulative, so the kill is seen at the first read and said to be older than it
+    with Tmp() as tmp:
+        proc, root, scope = fake_cgroup(tmp, 4096 * 1024 * 1024)
+        os.rename(os.path.join(proc, "50", "cgroup"), os.path.join(proc, "50", "later"))
+        w = checks.CapWatch(4096, 50, proc, root)
+        w.poll(1.0)
+        assert w.dir is None and not w.killed()
+        os.rename(os.path.join(proc, "50", "later"), os.path.join(proc, "50", "cgroup"))
+        w.poll(2.0)
+        assert w.dir == scope and w.killed() and w.first_kill == 2.0 and w.late is True and w.record()["kill_seen_at_first_read"] is True
+
+
+@test
+def a_just_started_root_is_waited_for_until_its_environment_can_be_read_and_the_seeding_waits_for_memory_before_each_server():
+    """check_root: HOME that reads empty between fork and exec is tried again (the race that made a self-test and could make a run fail at its start); Stage.gate waits for MemAvailable and pressure, then StackFailed; ensure_many calls the gate for a copy that is not there yet"""
+    import guards
+    import memsample
+    import stacks as st
+
+    class Fs:
+        def __init__(self):
+            self.n = 0
+
+        def stat(self, pid):
+            return {"start": 5, "ppid": 77}, None
+
+        def home(self, pid):
+            self.n += 1
+            return None if self.n < 3 else "/var/tmp/run"
+
+    real = memsample.descends_from
+    memsample.descends_from = lambda fs, pid, anc: True
+    try:
+        assert memsample.check_root(Fs(), 10, 77, "/var/tmp/run") == (10, 5)
+    finally:
+        memsample.descends_from = real
+    from selftests_acct import FakeEngine, stage_with
+
+    with Tmp() as tmp:
+        stg, cfg, folders, pts = stage_with(tmp, FakeEngine(), "F1")
+        stg.cfg["guards"]["clear_wait_s"] = -1
+        real_m, real_p = guards.mem_available_mb, guards.psi_memory
+        guards.mem_available_mb, guards.psi_memory = (lambda *a: 100), (lambda *a: 0.0)
+        try:
+            stg.gate(pts[0])("zammad", "small")
+            raise AssertionError("tight")
+        except st.StackFailed as e:
+            assert "too tight to start the zammad server" in str(e)
+        guards.mem_available_mb = lambda *a: 20000
+        stg.gate(pts[0])("zammad", "small")
+        guards.psi_memory = lambda *a: 99.0
+        try:
+            stg.gate(pts[0])("zammad", "small")
+            raise AssertionError("pressure")
+        except st.StackFailed:
+            pass
+        finally:
+            guards.mem_available_mb, guards.psi_memory = real_m, real_p
+        seen = []
+        pool = st.Stacks("/x", folders, runner=FakeEngine())
+        pool.ensure = lambda kind, size, now, limit, extra=(), tag=None, keep=(): (seen.append(kind), pool.copies.setdefault((kind, size, tuple(extra)), {}))
+        pool.copies = {("mail", "small", ()): {}}
+        pool.ensure_many([("mail", "small", ()), ("calendar", "small", ())], "d", {"mail": 1, "calendar": 1}, gate=lambda k, s: seen.append("gate " + k))
+        assert seen == ["mail", "gate calendar", "calendar"]

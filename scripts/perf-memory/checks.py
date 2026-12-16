@@ -179,19 +179,28 @@ def read_cgroup(d):
 
 
 class CapWatch:
-    """Reads the cap's cgroup at every `poll`, keeps the last good read and the first moment `oom_kill` rose (the cgroup is gone when the container is)."""
+    """Reads the cap's cgroup at every `poll`, keeps the last good read and the first moment `oom_kill` was seen above 0 (the cgroup is gone when the container is). It is made as soon as the
+    container runs and looks for the cgroup again at every poll until it is found: the counters are cumulative, so a process that the kernel ended before the first read is not lost."""
 
     def __init__(self, limit_mb, init_pid, proc="/proc", root="/sys/fs/cgroup"):
-        self.limit_mb, self.dir = limit_mb, cgroup_dir(init_pid, limit_mb * 1024 * 1024, proc, root)
-        self.last, self.first_kill, self.reads, self.t_last = None, None, 0, None
+        self.limit_mb, self.init_pid, self.proc, self.root = limit_mb, init_pid, proc, root
+        self.dir = cgroup_dir(init_pid, limit_mb * 1024 * 1024, proc, root)
+        self.last, self.first_kill, self.reads, self.t_last, self.late = None, None, 0, None, False
 
     def poll(self, t):
+        if self.dir is None:
+            self.dir = cgroup_dir(self.init_pid, self.limit_mb * 1024 * 1024, self.proc, self.root)
         got = read_cgroup(self.dir) if self.dir else None
         if got is None:
             return
+        first = self.reads == 0
         self.last, self.reads, self.t_last = got, self.reads + 1, t
         if self.first_kill is None and got["events"].get("oom_kill", 0) > 0:
-            self.first_kill = t
+            self.first_kill, self.late = t, first  # `late`: already there at the first read, so it happened before it (it is not lost, its time is)
+
+    def killed(self):
+        """Whether the kernel has ended a process of the cap's cgroup, as far as the last good read says."""
+        return bool(self.last and self.last["events"].get("oom_kill", 0) > 0)
 
     def record(self):
         """The part of the record that is about the cgroup (empty facts are said as such: `readable` false)."""
@@ -199,4 +208,4 @@ class CapWatch:
             return {"readable": False, "why": "the cgroup of the container could not be found or read from here, so memory.events and memory.peak are not in the record"}
         e = self.last["events"]
         return {"readable": True, "memory_events": {k: e[k] for k in sorted(e)}, "memory_peak_kb": self.last["peak_kb"], "last_current_kb": self.last["current_kb"], "swap_current_kb": self.last["swap_current_kb"],
-                "oom_kill": e.get("oom_kill", 0), "last_read_s": None if self.t_last is None else round(self.t_last, 1)}
+                "oom_kill": e.get("oom_kill", 0), "last_read_s": None if self.t_last is None else round(self.t_last, 1), "kill_seen_at_first_read": self.late}

@@ -16,6 +16,8 @@ import re
 import struct
 import time
 
+import runone
+
 DUMP_RE = re.compile(r'script: "((?:[^"\\]|\\.)*)" at (-?\d+),(-?\d+)')
 
 
@@ -67,6 +69,7 @@ def locate(env, first, launch, options_extra):
     log = env.fence.log_path
     end = time.monotonic() + a["locate_timeout_s"] + 60
     while env.fence.proc.poll() is None and time.monotonic() < end:
+        runone.tick(env)  # the guards of the machine are looked at while the start waits
         time.sleep(0.5)
     rc = env.fence.proc.poll()
     env.fence.stop(env.g["quit_timeout_s"])
