@@ -193,12 +193,11 @@ impl Details {
     }
 }
 
-/// Write the details into the set's `settings.toml` (TEX-017). A re-import keeps that file.
+/// Write the details into the set's `settings.toml` (TEX-017): put into what the file holds now, with the logos and the other keys as they are there (`sets::change_settings_in`, #1433). A re-import keeps that file.
 pub fn save_details(vault: &VaultRef, set: &SetInfo, d: &Details) -> Result<(), String> {
-    let s = d.apply(&set.settings);
-    s.check()?;
+    d.apply(&set.settings).check()?;
     let _lock = vault.tree.hold_for(Duration::from_secs(5)).ok_or("The sync is still changing files in the vault: try again in a moment.")?;
-    tracing::info_span!("flow.tex_setup.save_details", peer = "vault").in_scope(|| sets::save_settings_in(&vault.root, &set.dir, &s))
+    tracing::info_span!("flow.tex_setup.save_details", peer = "vault").in_scope(|| sets::change_settings_in(&vault.root, &set.dir, |s| *s = d.apply(s)))
 }
 
 /// The note of the test page.
