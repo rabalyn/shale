@@ -203,7 +203,7 @@ fn ext_137_lines_and_texts_over_their_limits_are_cut_and_control_characters_are_
         outcome: SinkOutcome::Partly,
         counts: (0..30).map(|i| SinkCount { label: format!("c{i}{}", "x".repeat(60)), n: i }).collect(),
         summary: format!("one\ntwo\u{1b}[31m{}", "y".repeat(600)),
-        lines: (0..2100)
+        lines: (0..3)
             .map(|i| SinkLine {
                 level: if i == 0 { LineLevel::Other("fatal".into()) } else { LineLevel::Error },
                 entry: Some("a\n.md".into()),
@@ -215,7 +215,7 @@ fn ext_137_lines_and_texts_over_their_limits_are_cut_and_control_characters_are_
     let c = r.cleaned();
     assert_eq!(c.counts.len(), MAX_COUNTS);
     assert!(c.counts.iter().all(|c| c.label.chars().count() <= MAX_COUNT_LABEL));
-    assert_eq!(c.lines.len(), MAX_LINES);
+    assert_eq!(c.lines.len(), 3, "they fit, so none is left out and none is added");
     assert!(c.lines.iter().all(|l| l.text.chars().count() <= MAX_LINE));
     assert!(c.summary.chars().count() <= MAX_LINE && !c.summary.contains(['\n', '\u{1b}']));
     assert_eq!(c.lines[0].level, LineLevel::Warn, "an unknown level is a warning");
@@ -467,4 +467,121 @@ fn ext_200_a_list_over_the_byte_budget_and_under_the_counts_is_refused_and_a_lis
     assert!(line.len() <= MAX_LINE, "{} bytes", line.len());
     // a list as big as a budget of 1 MiB would make the line about 1 290 000 bytes: too long for a transport
     assert!(line.len() - held + (1 << 20) > MAX_LINE);
+}
+
+fn said(level: LineLevel, text: impl Into<String>) -> SinkLine {
+    SinkLine { level, entry: None, text: text.into(), url: None }
+}
+
+fn result_of(lines: Vec<SinkLine>) -> SinkResult {
+    SinkResult { outcome: SinkOutcome::Partly, counts: vec![SinkCount { label: "refused".into(), n: 12 }], summary: "12 refused".into(), lines }
+}
+
+// spec: EXT-203
+#[test]
+fn ext_203_errors_at_the_end_of_a_long_list_are_kept_and_the_line_that_says_what_is_left_out_counts_them_by_level() {
+    let mut lines: Vec<SinkLine> = (0..7000).map(|i| said(LineLevel::Info, format!("page {i}"))).collect();
+    for i in 0..5 {
+        lines.insert(100 + i * 1000, said(LineLevel::Warn, format!("warn {i}")));
+    }
+    lines.extend((0..3).map(|i| said(LineLevel::Error, format!("refused {i}"))));
+    let total = lines.len();
+    let c = result_of(lines).cleaned();
+    // the break: cut with `self.lines.truncate(MAX_LINES)` as before: the three errors at the end are gone
+    assert_eq!(c.lines.len(), MAX_LINES);
+    assert_eq!(c.lines.iter().filter(|l| l.level == LineLevel::Error).count(), 3);
+    assert_eq!(c.lines.iter().filter(|l| l.level == LineLevel::Warn).count(), 5 + 1, "the five warnings and the line that says what is left out");
+    let kept_info = c.lines.iter().filter(|l| l.level == LineLevel::Info).count();
+    assert_eq!(kept_info, MAX_LINES - 1 - 8);
+    let left = total - (MAX_LINES - 1);
+    assert_eq!(c.lines[0], said(LineLevel::Warn, format!("{left} more lines are not shown: {left} others")), "first, and a warning because no error is left out");
+    assert_eq!((c.outcome.clone(), c.counts.len(), c.summary.as_str()), (SinkOutcome::Partly, 1, "12 refused"), "counts, summary and outcome stay");
+    // what is kept stays in its order: the informations are the first ones
+    let pages: Vec<usize> = c.lines.iter().filter(|l| l.level == LineLevel::Info).map(|l| l.text["page ".len()..].parse().unwrap()).collect();
+    assert!(pages.iter().copied().eq(0..kept_info));
+}
+
+// spec: EXT-203
+#[test]
+fn ext_203_when_errors_are_left_out_the_line_is_an_error_and_names_every_level_that_is_missing() {
+    let mut lines: Vec<SinkLine> = (0..2500).map(|i| said(LineLevel::Error, format!("refused {i}"))).collect();
+    lines.extend((0..30).map(|i| said(LineLevel::Warn, format!("warn {i}"))));
+    lines.extend((0..70).map(|i| said(LineLevel::Info, format!("page {i}"))));
+    let c = result_of(lines).cleaned();
+    assert_eq!(c.lines.len(), MAX_LINES);
+    // 2600 lines, 1999 kept (all errors of the first ones): 501 errors, 30 warnings and 70 others are left out
+    assert_eq!(c.lines[0], said(LineLevel::Error, "601 more lines are not shown: 501 errors, 30 warnings, 70 others"));
+    assert!(c.lines[1..].iter().all(|l| l.level == LineLevel::Error), "no warning is kept while an error is left out");
+    assert_eq!(c.lines[1].text, "refused 0");
+    assert_eq!(c.lines[MAX_LINES - 1].text, "refused 1998", "the first ones of a level");
+}
+
+// spec: EXT-203
+#[test]
+fn ext_203_the_line_that_says_what_is_left_out_leaves_out_the_zero_parts_and_gets_the_singular_right() {
+    let left = |errors, warnings, others| Left { errors, warnings, others }.line();
+    assert_eq!(left(1, 0, 0).text, "1 more line is not shown: 1 error");
+    assert_eq!(left(0, 1, 0).text, "1 more line is not shown: 1 warning");
+    assert_eq!(left(0, 0, 1).text, "1 more line is not shown: 1 other");
+    assert_eq!(left(0, 2, 4948).text, "4950 more lines are not shown: 2 warnings, 4948 others");
+    assert_eq!(left(12, 40, 4948).text, "5000 more lines are not shown: 12 errors, 40 warnings, 4948 others");
+    assert_eq!((left(1, 0, 0).level, left(0, 5, 5).level), (LineLevel::Error, LineLevel::Warn));
+}
+
+// spec: EXT-203
+#[test]
+fn ext_203_lines_of_four_byte_characters_are_fitted_to_the_bytes_so_the_answer_is_one_line_on_the_wire() {
+    use crate::framing::{message_line, Id, Message};
+    let text = "\u{1D11E}".repeat(MAX_LINE);
+    let lines: Vec<SinkLine> = (0..MAX_LINES).map(|i| said(if i % 100 == 0 { LineLevel::Error } else { LineLevel::Info }, text.clone())).collect();
+    assert!(serde_json::to_vec(&result_of(lines.clone())).unwrap().len() > 3_000_000, "2000 lines of 500 four-byte characters are about 4 MB");
+    let c = result_of(lines).cleaned();
+    // the break: set MAX_RESULT_BYTES to 2 MiB: the answer is then longer than one line
+    assert!(message_line(&Message::ok(Id::Number(1), &c)).is_ok(), "the answer fits one line of framing");
+    assert!(serde_json::to_vec(&c).unwrap().len() <= MAX_RESULT_BYTES);
+    assert!(c.lines.len() < MAX_LINES / 2, "the bytes, not the count, decided: {} lines", c.lines.len());
+    assert_eq!(c.lines[0].level, LineLevel::Warn, "only informations were left out");
+    let kept = c.lines.len() - 1;
+    assert_eq!(c.lines.iter().filter(|l| l.level == LineLevel::Error).count(), 20, "all 20 errors are kept before any other line");
+    assert!(c.lines[0].text.starts_with(&format!("{} more lines are not shown: ", MAX_LINES - kept)), "{}", c.lines[0].text);
+    assert_eq!(c.counts.len(), 1, "counts and summary stay");
+}
+
+// spec: EXT-203
+#[test]
+fn ext_203_exactly_the_most_lines_stay_unchanged_and_one_more_makes_the_line_that_says_what_is_left_out() {
+    let lines: Vec<SinkLine> = (0..MAX_LINES).map(|i| said(LineLevel::Info, format!("page {i}"))).collect();
+    // the break: write `self.lines.len() < MAX_LINES` in the early return of `fit_lines`: a result of exactly the most lines then gets a line that says what is left out
+    assert_eq!(result_of(lines.clone()).cleaned().lines, lines);
+    let mut more = lines.clone();
+    more.push(said(LineLevel::Info, "one more"));
+    let c = result_of(more).cleaned();
+    assert_eq!(c.lines.len(), MAX_LINES);
+    assert_eq!(c.lines[0].text, "2 more lines are not shown: 2 others");
+    assert_eq!(c.lines[1..], lines[..MAX_LINES - 1]);
+}
+
+// spec: EXT-203
+#[test]
+fn ext_203_cleaning_a_cleaned_result_changes_nothing() {
+    let lines: Vec<SinkLine> = (0..9000).map(|i| said(if i % 3 == 0 { LineLevel::Warn } else { LineLevel::Info }, format!("line {i}"))).collect();
+    let once = result_of(lines).cleaned();
+    // the break: take the early `return` out of `fit_lines`: a result that is cleaned already then loses its last line and gets a line that says so
+    assert_eq!(once.clone().cleaned(), once);
+}
+
+// spec: EXT-203
+#[test]
+fn ext_203_the_line_of_the_helper_is_not_lost_when_the_host_adds_its_own_warnings_and_cleans_again() {
+    let helper = result_of((0..3000).map(|i| said(LineLevel::Info, format!("page {i}"))).collect()).cleaned();
+    let first = helper.lines[0].text.clone();
+    assert_eq!(first, "1001 more lines are not shown: 1001 others");
+    let mut host = helper;
+    host.lines.extend((0..3).map(|i| said(LineLevel::Warn, format!("note {i} was left out by Shale"))));
+    let c = host.cleaned();
+    // the break: let `Left::rank` give 0 for every level: the lines are cut in list order and the three warnings of the host at the end are gone
+    assert_eq!(c.lines.len(), MAX_LINES);
+    assert_eq!(c.lines[0].text, "4 more lines are not shown: 4 others");
+    assert_eq!(c.lines[1].text, first, "the first line is kept: it is first of its level");
+    assert!((0..3).all(|i| c.lines.iter().any(|l| l.text == format!("note {i} was left out by Shale"))));
 }

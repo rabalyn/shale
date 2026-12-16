@@ -44,17 +44,42 @@ pub fn load(root: &Path) -> Vec<Origin> {
     files
 }
 
-/// Add a file to the record (written whole and atomically); an entry for the same file is replaced.
-pub fn record(root: &Path, origin: Origin) -> std::io::Result<()> {
-    let mut files = load(root);
-    files.retain(|o| o.file != origin.file);
-    files.push(origin);
-    let bytes = serde_json::to_vec_pretty(&Store { version: 1, files }).map_err(std::io::Error::other)?;
-    let p = path(root);
-    if let Some(dir) = p.parent() {
-        std::fs::create_dir_all(dir)?;
+/// The record as it is on disk, with the bytes it was read from (`None`: there is no record). A record that is there and does not parse, or is over its limits, is
+/// **not replaced**: it is kept beside as `paperless.json.broken-…` (`fsutil::keep_beside`: never through a link of the vault) and a new record is started, and a warning says so (#1433).
+fn read_record(root: &Path, p: &Path) -> std::io::Result<(Option<Vec<u8>>, Vec<Origin>)> {
+    let bytes = match crate::limits::read_capped(p, MAX_BYTES) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok((None, Vec::new())),
+        // over the limit (the only `InvalidData` of the read)
+        Err(e) if e.kind() == std::io::ErrorKind::InvalidData => return crate::fsutil::keep_beside(root, p, "the record of downloaded files").map(|_| (None, Vec::new())),
+        Err(e) => return Err(e),
+    };
+    match serde_json::from_slice::<Store>(&bytes) {
+        Ok(store) if store.files.len() <= MAX_ENTRIES => Ok((Some(bytes), store.files)),
+        _ => crate::fsutil::keep_beside(root, p, "the record of downloaded files").map(|_| (None, Vec::new())),
     }
-    crate::fsutil::write_atomic_in(root, &p, &bytes)
+}
+
+/// Add a file to the record (written whole and atomically); an entry for the same file is replaced. The record is read once and replaced only if it still holds
+/// the bytes that were read (`vault::write_file_bytes`, #1433): another download that saved it meanwhile keeps its entry, the record is read again and this
+/// entry is added to it, at most `NOTE_TRIES` times in all; then the answer is an error and nothing was written. A record that was deleted meanwhile is not made again.
+pub fn record(root: &Path, origin: Origin) -> std::io::Result<()> {
+    let p = path(root);
+    let rel = Path::new(".shale").join("paperless.json");
+    for _ in 0..crate::vault::NOTE_TRIES {
+        let (read, mut files) = read_record(root, &p)?;
+        files.retain(|o| o.file != origin.file);
+        files.push(origin.clone());
+        let bytes = serde_json::to_vec_pretty(&Store { version: 1, files }).map_err(std::io::Error::other)?;
+        if let Some(dir) = p.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        match crate::vault::write_file_bytes(root, &rel, read.as_deref(), &bytes)? {
+            crate::vault::BytesWrite::Written => return Ok(()),
+            crate::vault::BytesWrite::Changed { .. } => {}
+        }
+    }
+    Err(std::io::Error::other("the record of downloaded files was changed by another program again and again; nothing was written"))
 }
 
 /// A copy of this document with this checksum that is still in the vault (DMS-044).

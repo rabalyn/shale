@@ -220,14 +220,14 @@ impl ShaleApp {
         if plans.is_empty() {
             return;
         }
-        let root = v.root.clone();
+        let (root, failed) = (v.root.clone(), v.failed_texts());
         let (date, words) = (crate::today::today_string(), Words::current());
         let (open, closed): (Vec<_>, Vec<_>) = plans.into_iter().partition(|p| self.notes.contains_key(&p.rel));
         for plan in &open {
             self.groups_edit_buffer(plan, &date, &words);
         }
         if !closed.is_empty() {
-            self.history.groups.waiting.push_back(Batch { root, plans: closed, date, words });
+            self.history.groups.waiting.push_back(Batch { root, failed, plans: closed, date, words });
         }
     }
 

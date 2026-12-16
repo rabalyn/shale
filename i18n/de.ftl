@@ -490,6 +490,7 @@ search-show-in-graph = Graph
 search-show-in-graph-tip = Zeigt diese Suche in einer Graph-Ansicht
 graph-view-save-failed = Die Graph-Ansicht „{ $name }“ konnte nicht gespeichert werden: { $why }
 graph-view-forget-failed = Die gespeicherte Graph-Ansicht konnte nicht gelöscht werden: { $why }
+graph-view-kept = Die Graph-Ansicht „{ $name }“ wurde zwischenzeitlich woanders geändert. Deine wurde gespeichert; die andere Version bleibt als { $copies } erhalten.
 
 # Einstellungen: der Reiter Graph (LINK-065, LINK-066)
 settings-graph-colours = Farben der Notiztypen

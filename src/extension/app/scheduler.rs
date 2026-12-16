@@ -227,6 +227,16 @@ impl Scheduler {
         self.prunes.contains_key(&key(addon, account))
     }
 
+    /// Why a retention of the account's notes cannot start now, or none: a sync of the account runs or waits for the person's yes, or its retention runs already
+    /// (ZAM-049). The host asks it before it lets a retention wait (EXT-412), and [`Scheduler::prune`] refuses with the same words.
+    pub fn prune_refusal(&self, addon: &str, account: &str) -> Option<&'static str> {
+        let k = key(addon, account);
+        if self.runs.contains_key(&k) || self.asks.contains_key(&k) {
+            return Some("a sync of this account is running: the retention waits for it");
+        }
+        self.prunes.contains_key(&k).then_some("the retention of this account is running already")
+    }
+
     /// A run of an account of `addon` or a retention of its notes is going (the matching of its contacts waits, EXT-115).
     pub fn busy_for(&self, addon: &str) -> bool {
         self.runs.keys().chain(self.prunes.keys()).any(|(a, _)| a == addon)
@@ -332,11 +342,8 @@ impl Scheduler {
     pub fn prune(&mut self, requester: Requester, addon: &str, params: UsagePrune, notify: impl FnOnce() + Send + 'static) -> Result<(), String> {
         let account = params.account.clone().ok_or("the retention names no account")?;
         let k = key(addon, &account);
-        if self.runs.contains_key(&k) || self.asks.contains_key(&k) {
-            return Err("a sync of this account is running: the retention waits for it".to_string());
-        }
-        if self.prunes.contains_key(&k) {
-            return Err("the retention of this account is running already".to_string());
+        if let Some(why) = self.prune_refusal(addon, &account) {
+            return Err(why.to_string());
         }
         let params_id = params.id.clone();
         let value = to_value(&params).map_err(|e| e.to_string())?;
@@ -399,6 +406,24 @@ impl Scheduler {
         if let Some(retention) = self.prunes.get_mut(&k) {
             retention.left = true;
             retention.cancel.store(true, Ordering::SeqCst);
+        }
+    }
+
+    /// The account is due in the vault at `vault` as if none had run there in this session: a sync that waited for the add-on and was dropped (EXT-412).
+    pub fn forget_started(&mut self, vault: &Path, addon: &str, account: &str) {
+        self.started.remove(&(vault.to_path_buf(), key(addon, account)));
+    }
+
+    /// The person took a sync that waited out of the line (EXT-412): an account that is due counts as started at `now`, so it is not asked for again in the
+    /// same second; one that is not due keeps its interval.
+    pub fn counts_as_started(&mut self, addon: &str, account: &Account, vault: &Path, now: Instant) {
+        let at = (vault.to_path_buf(), key(addon, &account.id));
+        let due = match self.started.get(&at) {
+            None => account.sync_on_start,
+            Some(t) => account.sync_hours > 0 && now.saturating_duration_since(*t) >= Duration::from_secs(u64::from(account.sync_hours) * 3600),
+        };
+        if due {
+            self.started.insert(at, now);
         }
     }
 

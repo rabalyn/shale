@@ -12,10 +12,14 @@
 //!   the same moments as ever: at "Send now" or the end, and on each change after that (a confirmation, a refusal, an account that is gone), or
 //!   while a file of an earlier run is there.
 //! * **Matching a confirmation.** `Queued` names only the room (the add-on sends each message from a task of its own, so their order in a
-//!   room is not certain, and the protocol to the add-on carries no id; adding one would change it for every add-on). So a room's entries leave the
-//!   file only when **every** entry of the room is confirmed (as many `Queued` as entries): with one message that is exact; with several the
-//!   file may keep a message that was confirmed, and never drops one that was not. A refusal (`NotSent`, `NotSentIn`, `EditNotSent`) returns the
-//!   message and so names it: it is matched by room and text, and kept as "not sent".
+//!   room is not certain, and the protocol names no message; adding an id would change it for every add-on). It names the **connection** now (#1532): the number
+//!   of the source that gave the command comes back on the notice, and the source tells a notice of an older connection (`ChatUpdate::Earlier`) from its own. A
+//!   confirmation counts only for a message that was given to the very connection it comes from, and an entry leaves the file only after such a confirmation: an
+//!   `Earlier` one confirms nothing, and when the number is not known (an add-on that does not return it, after a swap) the entry stays and is asked about at the
+//!   next start. So a room's entries of the connection leave the file only when **every** one of them is confirmed (as many `Queued` as entries): with one message that is
+//!   exact; with several the file may keep a message that was confirmed, and never drops one that was not. A refusal (`NotSent`, `NotSentIn`, `EditNotSent`) returns the
+//!   message and so names it: it is matched by room and text, and kept as "not sent". A refusal of an earlier connection is matched by room and text with an entry
+//!   that was **frozen** (given to an earlier connection) and with none other ([`Undelivered::refused_earlier`]).
 //! * **At the next start** the messages are back in their boxes (a new message, an edit, a reply, a thread's box), with a notice that names
 //!   the room, and are **never sent by themselves**. A message that came back **stays in the file with its first text** until a message is sent from
 //!   its box (it leaves the file when that is handed over) or its box is empty at the end. The entries of an account that is not there stay, unplaced, and are shown (CHAT-575).
@@ -301,6 +305,20 @@ impl Undelivered {
     /// file is kept it stays there as a message that came back, until it is sent or the box is empty.
     pub fn refused(&mut self, account: &str, room: &str, body: &str) {
         let Some(i) = self.sent.iter().position(|e| e.counts(account, room) && e.body == body) else { return };
+        self.refuse_at(i, account, room);
+    }
+
+    /// The refusal of a message that was given to an **earlier connection** of the account came late (#1532, `ChatUpdate::Earlier`): the entry of that message, which was frozen
+    /// when its source was replaced, is treated as `refused` treats its own, and true is returned: its text goes back to its box. With no such entry (the text is in its box or
+    /// waits unplaced, CHAT-575) nothing changes, false is returned, and no entry of the new connection is touched, also when it has the same text.
+    pub fn refused_earlier(&mut self, account: &str, room: &str, body: &str) -> bool {
+        let Some(i) = self.sent.iter().position(|e| e.in_room(account, room) && e.may_have_been_sent && e.frozen && e.body == body) else { return false };
+        self.refuse_at(i, account, room);
+        true
+    }
+
+    /// The entry `i` was refused: see `refused`.
+    fn refuse_at(&mut self, i: usize, account: &str, room: &str) {
         if self.ending {
             self.sent[i].may_have_been_sent = false;
         } else {
@@ -331,8 +349,16 @@ impl Undelivered {
     /// The source of an account was replaced: a message it did not confirm will never be confirmed by the new one. It stays in the file, out of the count,
     /// so that the confirmations of later messages release those (CHAT-565).
     pub fn source_replaced(&mut self, account: &str) {
-        for e in self.sent.iter_mut().filter(|e| e.account == account) {
-            e.frozen = true;
+        self.connection_over(account, 0);
+    }
+
+    /// The connection of an account is over (its source was replaced, or its add-on stopped, #1532): what was handed over and not confirmed was given to it, and no confirmation
+    /// of the next one is about it. Those entries are frozen, except the newest `held` that may have been sent and are not frozen yet: the source still holds those commands
+    /// and gives them to the next connection, whose confirmation releases them (in doubt the entry stays: with too few held it is frozen and kept).
+    pub fn connection_over(&mut self, account: &str, held: usize) {
+        let open: Vec<usize> = self.sent.iter().enumerate().filter(|(_, e)| e.account == account && e.may_have_been_sent && !e.frozen).map(|(i, _)| i).collect();
+        for i in &open[..open.len().saturating_sub(held)] {
+            self.sent[*i].frozen = true;
         }
         self.confirmed.retain(|(a, _), _| a != account);
     }

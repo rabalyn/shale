@@ -173,32 +173,32 @@ impl Details {
         Details { accent: s.accent.clone(), language: s.language, department: s.department.clone(), author: s.author.clone() }
     }
 
-    /// The settings with these details put in; the logos stay.
-    pub fn apply(&self, base: &SetSettings) -> SetSettings {
-        SetSettings {
-            accent: self.accent.trim().to_string(),
-            language: self.language,
-            department: self.department.trim().to_string(),
-            author: self.author.trim().to_string(),
-            logo: base.logo.clone(),
-            department_logo: base.department_logo.clone(),
-            date: base.date.clone(),
-            font: base.font.clone(),
-            font_sans: base.font_sans.clone(),
-            font_mono: base.font_mono.clone(),
-            citation_style: base.citation_style.clone(),
-            table_caption: base.table_caption.clone(),
-            figure_caption: base.figure_caption.clone(),
+    /// The settings `base` with the details put in that the person changed: a field that differs from `filled` (the details the dialog was filled with, read from the
+    /// settings when the step was shown). A field that was not touched is left as `base` has it, so a hand edit made while the dialog was open stays (#1433); the logos
+    /// and every other key stay too.
+    pub fn apply(&self, filled: &Details, base: &SetSettings) -> SetSettings {
+        let mut s = base.clone();
+        if self.accent != filled.accent {
+            s.accent = self.accent.trim().to_string();
         }
+        if self.language != filled.language {
+            s.language = self.language;
+        }
+        if self.department != filled.department {
+            s.department = self.department.trim().to_string();
+        }
+        if self.author != filled.author {
+            s.author = self.author.trim().to_string();
+        }
+        s
     }
 }
 
-/// Write the details into the set's `settings.toml` (TEX-017). A re-import keeps that file.
-pub fn save_details(vault: &VaultRef, set: &SetInfo, d: &Details) -> Result<(), String> {
-    let s = d.apply(&set.settings);
-    s.check()?;
+/// Write the details into the set's `settings.toml` (TEX-017): the fields that differ from `filled` (what the dialog was filled with) are put into what the file holds now,
+/// with the logos, the date and the other keys as they are there (`sets::change_settings_in`, #1433). A re-import keeps that file.
+pub fn save_details(vault: &VaultRef, set: &SetInfo, filled: &Details, d: &Details) -> Result<(), String> {
     let _lock = vault.tree.hold_for(Duration::from_secs(5)).ok_or("The sync is still changing files in the vault: try again in a moment.")?;
-    tracing::info_span!("flow.tex_setup.save_details", peer = "vault").in_scope(|| sets::save_settings_in(&vault.root, &set.dir, &s))
+    tracing::info_span!("flow.tex_setup.save_details", peer = "vault").in_scope(|| sets::change_settings_in(&vault.root, &set.dir, |s| *s = d.apply(filled, s)))
 }
 
 /// The note of the test page.
@@ -284,6 +284,8 @@ pub struct TexSetup {
     /// The typed path of the department logo (TEX-035).
     pub department_logo_path: String,
     pub details: Details,
+    /// The details as the step was filled from the settings (`setup_go`): what the person changed is what differs from these (`save_details`).
+    pub filled: Details,
     pub accents: Vec<Swatch>,
     /// What the last action of the step said (a logo copied, details that could not be saved).
     pub message: Option<Notice>,
@@ -357,6 +359,7 @@ impl TexState {
         match step {
             Step::Details => {
                 let (details, accents) = self.chosen_set().map(|s| (Details::from_settings(&s.settings), read_accents(&s.dir))).unwrap_or_default();
+                self.setup.filled = details.clone();
                 self.setup.details = details;
                 self.setup.accents = accents;
             }
@@ -385,7 +388,7 @@ impl TexState {
             return Ok(());
         }
         let (Some(vault), Some(set)) = (self.sets.vault.clone(), self.chosen_set().cloned()) else { return Ok(()) };
-        save_details(&vault, &set, &self.setup.details)?;
+        save_details(&vault, &set, &self.setup.filled, &self.setup.details)?;
         self.sets.dirty = true;
         self.sets.refresh();
         Ok(())

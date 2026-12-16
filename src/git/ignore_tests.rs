@@ -121,10 +121,10 @@ fn the_file_is_written_only_when_the_text_changes_and_never_made_for_nothing() {
     let v = env.folder("vault");
     ignore::write(&v, &ignore::Doc::default()).unwrap();
     assert!(!v.join(ignore::FILE).exists(), "no empty .gitignore is made");
-    ignore::write_raw(&v, "x\n").unwrap();
+    ignore::write_raw(&v, "", "x\n").unwrap();
     assert_eq!(ignore::read_raw(&v).unwrap(), "x\n");
     // the expert's editor writes the text as it is
-    ignore::write_raw(&v, "# only a comment\n\n\n*.a\n").unwrap();
+    ignore::write_raw(&v, "x\n", "# only a comment\n\n\n*.a\n").unwrap();
     assert_eq!(ignore::read_raw(&v).unwrap(), "# only a comment\n\n\n*.a\n");
 }
 
@@ -284,7 +284,7 @@ fn sec_056_a_linked_gitignore_is_neither_read_nor_written_through() {
         return;
     }
     assert!(ignore::read_raw(&v).is_err(), "a link is not read");
-    assert!(ignore::write_raw(&v, "*.log\n").is_err());
+    assert!(ignore::write_raw(&v, "", "*.log\n").is_err());
     assert!(ignore::apply_defaults(&v, &sources().rules()).is_err());
     assert_eq!(std::fs::read_to_string(outside.join("target")).unwrap(), "keep me\n", "nothing was written behind the link");
 }

@@ -56,10 +56,13 @@ pub const MAX_SINK_LABEL: usize = 80;
 pub const MAX_COUNTS: usize = 20;
 /// The longest label of a count, in characters (EXT-137).
 pub const MAX_COUNT_LABEL: usize = 40;
-/// The most lines of a result (EXT-137).
+/// The most lines of a result, the line that says what is left out included (EXT-137, EXT-203).
 pub const MAX_LINES: usize = 2000;
 /// The longest line or summary of a result, in characters (EXT-137).
 pub const MAX_LINE: usize = 500;
+/// The most bytes of a whole result as JSON (EXT-203): the answer of `sink/push` is one line of at most 1 MiB (`MAX_LINE` of `framing.rs`, not the one above), and
+/// this leaves room for its envelope. 2000 lines of 500 four-byte characters are 4 MB, so [`MAX_LINES`] alone does not keep a result in one line.
+pub const MAX_RESULT_BYTES: usize = 768 * 1024;
 
 /// The most response headers a sink may name in `response_headers` (EXT-135).
 pub const MAX_RESPONSE_HEADERS: usize = 8;
@@ -725,14 +728,14 @@ fn plain(text: &str, max: usize) -> String {
 
 impl SinkResult {
     /// The result as the host shows it (EXT-137): the lists and texts cut at their limits, control characters made plain, an unknown
-    /// level a warning, and a `url` that is not https (or `http://` of this computer) dropped.
+    /// level a warning, and a `url` that is not https (or `http://` of this computer) dropped. Too many lines, or too many bytes of them, are not cut in list
+    /// order: the errors are kept before the warnings before the rest, and a first line says how many are left out (EXT-203). Cleaning a cleaned result changes nothing.
     pub fn cleaned(mut self) -> SinkResult {
         self.counts.truncate(MAX_COUNTS);
         for c in &mut self.counts {
             c.label = plain(&c.label, MAX_COUNT_LABEL);
         }
         self.summary = plain(&self.summary, MAX_LINE);
-        self.lines.truncate(MAX_LINES);
         for l in &mut self.lines {
             l.text = plain(&l.text, MAX_LINE);
             l.entry = l.entry.take().map(|e| plain(&e, MAX_LINE)).filter(|e| !e.is_empty());
@@ -741,7 +744,85 @@ impl SinkResult {
                 l.level = LineLevel::Warn;
             }
         }
+        self.fit_lines();
         self
+    }
+
+    /// EXT-203: the lines within [`MAX_LINES`] lines and, with the rest of the result, [`MAX_RESULT_BYTES`] bytes of JSON (each line measured once, a comma
+    /// counted for each, so the sum is at most one byte over). What fits stays as it is. Otherwise the first lines of the errors, then of the warnings, then of
+    /// the rest are kept, up to the first one that does not fit, in their old order, and a line first in the list says how many are left out.
+    fn fit_lines(&mut self) {
+        let costs: Vec<usize> = self.lines.iter().map(|l| json_len(l).saturating_add(1)).collect();
+        let bare = SinkResult { outcome: self.outcome.clone(), counts: self.counts.clone(), summary: self.summary.clone(), lines: Vec::new() };
+        let room = MAX_RESULT_BYTES.saturating_sub(json_len(&bare));
+        if self.lines.len() <= MAX_LINES && costs.iter().fold(0usize, |sum, c| sum.saturating_add(*c)) <= room {
+            return;
+        }
+        let worst = Left { errors: usize::MAX, warnings: usize::MAX, others: usize::MAX };
+        let (mut bytes, mut kept) = (json_len(&worst.line()).saturating_add(1), 0usize);
+        let mut keep = vec![false; self.lines.len()];
+        let mut order: Vec<usize> = (0..self.lines.len()).collect();
+        order.sort_by_key(|i| Left::rank(&self.lines[*i].level));
+        for i in order {
+            if kept + 1 >= MAX_LINES || bytes.saturating_add(costs[i]) > room {
+                break;
+            }
+            (keep[i], kept, bytes) = (true, kept + 1, bytes + costs[i]);
+        }
+        let mut left = Left::default();
+        let mut lines = Vec::with_capacity(kept + 1);
+        lines.push(left.line());
+        for (line, keep) in std::mem::take(&mut self.lines).into_iter().zip(keep) {
+            if keep {
+                lines.push(line);
+            } else {
+                left.add(&line.level);
+            }
+        }
+        lines[0] = left.line();
+        self.lines = lines;
+    }
+}
+
+/// The bytes of a value as JSON (measured, not estimated).
+fn json_len<T: Serialize>(value: &T) -> usize {
+    serde_json::to_vec(value).map_or(usize::MAX, |bytes| bytes.len())
+}
+
+/// How many lines of each level a result leaves out (EXT-203).
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+struct Left {
+    errors: usize,
+    warnings: usize,
+    others: usize,
+}
+
+impl Left {
+    /// The order lines are kept in: errors, warnings, the rest.
+    fn rank(level: &LineLevel) -> u8 {
+        match level {
+            LineLevel::Error => 0,
+            LineLevel::Warn | LineLevel::Other(_) => 1,
+            LineLevel::Info => 2,
+        }
+    }
+
+    fn add(&mut self, level: &LineLevel) {
+        match Self::rank(level) {
+            0 => self.errors += 1,
+            1 => self.warnings += 1,
+            _ => self.others += 1,
+        }
+    }
+
+    /// The line that says what is missing: an error when errors are, else a warning.
+    fn line(self) -> SinkLine {
+        let part = |n: usize, one: &str, many: &str| (n > 0).then(|| format!("{n} {}", if n == 1 { one } else { many }));
+        let parts: Vec<String> = [part(self.errors, "error", "errors"), part(self.warnings, "warning", "warnings"), part(self.others, "other", "others")].into_iter().flatten().collect();
+        let n = self.errors.saturating_add(self.warnings).saturating_add(self.others);
+        let (lines, are) = if n == 1 { ("line", "is") } else { ("lines", "are") };
+        let level = if self.errors > 0 { LineLevel::Error } else { LineLevel::Warn };
+        SinkLine { level, entry: None, text: format!("{n} more {lines} {are} not shown: {}", parts.join(", ")), url: None }
     }
 }
 
