@@ -17,8 +17,8 @@ use crate::sinks::writeback::{self, Scope};
 use serde_json::{json, Map, Value};
 use shale_source_protocol::framing::{RpcError, INVALID_PARAMS, MAX_LINE, MESSAGE_TOO_LONG};
 use shale_source_protocol::{
-    feature, methods, push_task_key, LineLevel, SinkChecked, SinkDecl, SinkEntriesParams, SinkHeld, SinkLine, SinkMode, SinkOpen, SinkOutcome, SinkPush, SinkResult, TaskCancel, TaskProgress, MAX_COPIED_BYTES, SINK_CHECK, SINK_ENTRIES,
-    SINK_OPEN, SINK_PUSH,
+    bound_left_out, feature, methods, push_task_key, LineLevel, SinkChecked, SinkDecl, SinkEntriesParams, SinkHeld, SinkLine, SinkMode, SinkOpen, SinkOutcome, SinkPush, SinkResult, TaskCancel, TaskProgress, MAX_COPIED_BYTES, SINK_CHECK,
+    SINK_ENTRIES, SINK_OPEN, SINK_PUSH,
 };
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -81,6 +81,9 @@ pub struct Push {
     /// A push of only some notes (EXT-151): the keys of the plan's note entries to write. None is the full push. The plan is the whole one and
     /// `sink/open` serves only these notes and what they show.
     pub only: Option<Vec<String>>,
+    /// The pages the person confirmed to overwrite, as a review showed them (EXT-329, XWIKI-183). Sent only to a helper that lists `sink-review`; for any
+    /// other the run is not started, so nothing is overwritten and nothing is silently left out.
+    pub overwrite: Vec<shale_source_protocol::SinkOverwrite>,
     /// What the plan said of the notes it did not send or sent plainly (`choose::Built::warnings`, EXT-159), as lines of the result. The window sets it, because it has no other
     /// place to show them; the command line prints them itself from the plan and leaves it empty, so that no line is said twice.
     pub warnings: Vec<String>,
@@ -88,7 +91,23 @@ pub struct Push {
 
 impl Push {
     pub fn new(addon: &str, decl: SinkDecl, values: Map<String, Value>, vault: PathBuf, plan: Plan, dirs: (String, RunDirs)) -> Push {
-        Push { addon: addon.to_string(), decl, values, vault, plan, dry_run: false, mode: SinkMode::Push, run: dirs.0, dirs: dirs.1, copy_cap: MAX_COPIED_BYTES, cancel_grace: CANCEL_GRACE, export_to: None, only: None, warnings: Vec::new() }
+        Push {
+            addon: addon.to_string(),
+            decl,
+            values,
+            vault,
+            plan,
+            dry_run: false,
+            mode: SinkMode::Push,
+            run: dirs.0,
+            dirs: dirs.1,
+            copy_cap: MAX_COPIED_BYTES,
+            cancel_grace: CANCEL_GRACE,
+            export_to: None,
+            only: None,
+            overwrite: Vec::new(),
+            warnings: Vec::new(),
+        }
     }
 }
 
@@ -100,7 +119,7 @@ pub(super) fn vault_name(vault: &Path) -> String {
 pub(crate) fn host_for(addon: &str, services: Arc<dyn ServiceHandler>, net: Arc<NetService>) -> Config {
     let mut config = Config::new(addon, Arc::new(|| {}));
     // a big answer (a page of 1 MB) is kept by the host and read with `http/read` (EXT-110, EXT-134)
-    config.features = vec![feature::SINKS.to_string(), feature::SINK_HELD_BACK.to_string(), feature::HTTP_READ.to_string()];
+    config.features = vec![feature::SINKS.to_string(), feature::SINK_HELD_BACK.to_string(), feature::SINK_REVIEW.to_string(), feature::HTTP_READ.to_string()];
     config.services = Some(services);
     config.net = Some(net);
     config
@@ -111,7 +130,7 @@ fn bad(why: impl Into<String>) -> RpcError {
 }
 
 /// The routes of a run: the pages of the plan and the copies, for this run only (a request that names another run is refused).
-fn routes(run: &str, spool: &Arc<Mutex<Spool>>) -> Arc<dyn ServiceHandler> {
+pub(super) fn routes(run: &str, spool: &Arc<Mutex<Spool>>) -> Arc<dyn ServiceHandler> {
     let (entries_run, entries_spool) = (run.to_string(), Arc::clone(spool));
     let (open_run, open_spool) = (run.to_string(), Arc::clone(spool));
     Arc::new(
@@ -145,7 +164,7 @@ pub struct Report {
 }
 
 pub(super) fn failed(summary: impl Into<String>, outcome: SinkOutcome) -> SinkResult {
-    SinkResult { outcome, counts: Vec::new(), summary: summary.into(), lines: Vec::new() }
+    SinkResult { outcome, counts: Vec::new(), summary: summary.into(), lines: Vec::new(), stale: Vec::new() }
 }
 
 /// Waits for the hello of the helper and checks that it speaks the sinks (EXT-139); an error says it in words.
@@ -170,7 +189,7 @@ pub(super) fn started(host: &Host, cancel: &Cancel) -> Result<(), String> {
 
 /// Runs `request` (a `sink/push` or `sink/check`) and waits for its answer, passing the helper's progress on and sending `tasks/cancel`
 /// once when the person cancels. After the cancel the helper has `grace`; then the answer is none (the caller ends the helper).
-fn answer_of(host: &Host, pending: &Pending, key: &str, cancel: &Cancel, grace: Duration, progress: &dyn Fn(&TaskProgress)) -> (Option<Result<Value, RpcError>>, bool) {
+pub(super) fn answer_of(host: &Host, pending: &Pending, key: &str, cancel: &Cancel, grace: Duration, progress: &dyn Fn(&TaskProgress)) -> (Option<Result<Value, RpcError>>, bool) {
     let mut asked_to_stop: Option<Instant> = None;
     let hear = || {
         for incoming in host.drain() {
@@ -207,7 +226,7 @@ fn ask_push(host: &Host, params: &SinkPush, (key, cancel, grace): (&str, &Cancel
             Err(e) => (failed(format!("the add-on's result is not one: {e}"), SinkOutcome::Failed), cancelled, Some(format!("its result is not one: {e}"))),
         },
         // EXT-201: the host could not send `sink/push` at all, which is no fault of the add-on
-        (Some(Err(e)), cancelled) if e.code == MESSAGE_TOO_LONG => (failed(too_long_words(&e), SinkOutcome::Failed), cancelled, None),
+        (Some(Err(e)), cancelled) if e.code == MESSAGE_TOO_LONG => (failed(too_long_words(&e, Asked::Push), SinkOutcome::Failed), cancelled, None),
         (Some(Err(e)), cancelled) => (failed(format!("the add-on stopped the push: {}", e.message), SinkOutcome::Failed), cancelled, Some(e.message)),
         (None, _) => (failed("Cancelled: the add-on did not answer in time and was ended", SinkOutcome::Partly), true, None),
     }
@@ -237,10 +256,20 @@ pub(super) fn say_no_result(result: &mut SinkResult, why: &str, taken: &writebac
     }
 }
 
-/// What the person reads when the line of `sink/push` was too long (EXT-201): the size is in the error's `data`.
-fn too_long_words(e: &RpcError) -> String {
+/// What the host asked the helper when its line was too long (EXT-201): the words of the failure differ, a push sent nothing, a review asked nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Asked {
+    Push,
+    Review,
+}
+
+/// What the person reads when the line of `sink/push` or `sink/review` was too long (EXT-201): the size is in the error's `data`.
+pub(super) fn too_long_words(e: &RpcError, asked: Asked) -> String {
     let bytes = e.data.as_ref().and_then(|d| d["bytes"].as_u64()).map_or_else(String::new, |n| format!("{n} bytes, "));
-    format!("Nothing was sent: what Shale has to tell the add-on about this push is too long ({bytes}at most {MAX_LINE}). Shorten the settings of the sink or narrow the notes it sends, then push again.")
+    match asked {
+        Asked::Push => format!("Nothing was sent: what Shale has to tell the add-on about this push is too long ({bytes}at most {MAX_LINE}). Shorten the settings of the sink or narrow the notes it sends, then push again."),
+        Asked::Review => format!("The review was not asked: what Shale has to tell the add-on about this review is too long ({bytes}at most {MAX_LINE}). Shorten the settings of the sink or choose fewer notes, then open the review again."),
+    }
 }
 
 /// The distinct files of the held-back list that a push writes the notes of (EXT-200): all of them for a full push, those of the chosen notes for a push of only some
@@ -284,6 +313,9 @@ pub fn push(launcher: Box<dyn Launcher>, mut job: Push, cancel: &Cancel, progres
     let total = job.plan.len() as u64;
     let (outside, outside_truncated) = (job.plan.outside.clone(), job.plan.outside_truncated);
     let held_back = job.plan.held.clone();
+    // EXT-204: the notes that exist and are not sent in this run; the whole set is the host's own to keep an older helper's status right, the list the helper is told is bounded
+    let left_notes: HashSet<String> = job.plan.left_out_notes().into_iter().collect();
+    let (left_out_list, left_out_truncated) = bound_left_out(job.plan.left_out_notes());
     let mut copies = Spool::new(input.clone(), job.plan, job.copy_cap);
     if let Some(only) = &job.only {
         copies.restrict(only);
@@ -323,13 +355,20 @@ pub fn push(launcher: Box<dyn Launcher>, mut job: Push, cancel: &Cancel, progres
         only: job.only.clone(),
         outside,
         outside_truncated,
+        overwrite: job.overwrite.clone(),
         held_back,
+        left_out: left_out_list,
+        left_out_truncated,
     };
     let key = push_task_key(&job.addon, &job.decl.id);
     let (outcome, cancelled, no_result) = {
         let host = Host::new(host_for(&job.addon, routes(&job.run, &spool), net), launcher).map_err(|e| format!("the add-on could not be started ({e})"))?;
         match started(&host, cancel) {
             Err(why) => (failed(why.clone(), if why == "cancelled" { SinkOutcome::Partly } else { SinkOutcome::Failed }), why == "cancelled", None),
+            // EXT-329: a helper without the review is never sent an overwrite, and nothing is silently left out
+            Ok(()) if !params.overwrite.is_empty() && !host.negotiated().is_some_and(|n| n.has(feature::SINK_REVIEW)) => {
+                (failed("this add-on does not give a review, so it cannot overwrite a page: nothing was written; update the add-on and Shale together", SinkOutcome::Failed), false, None)
+            }
             // EXT-200: a helper that does not know `held_back` is not asked while a file is held back (it would delete it from the target)
             Ok(()) => match old_helper_refusal(&host, &params.held_back, job.only.as_deref(), &job.mode) {
                 Some(refused) => (refused, false, None),
@@ -339,7 +378,7 @@ pub fn push(launcher: Box<dyn Launcher>, mut job: Push, cancel: &Cancel, progres
         // (the helper is ended here, with the host)
     };
     let mut result = outcome.cleaned();
-    let taken = writeback::take(&output, &Scope { vault: &job.vault, addon: &job.addon, sink: &job.decl.id, keys: &keys, only: job.only.as_deref(), secret_fields: &job.decl.secret_fields(), given: given.as_deref() });
+    let taken = writeback::take(&output, &Scope { vault: &job.vault, addon: &job.addon, sink: &job.decl.id, keys: &keys, left_out: &left_notes, only: job.only.as_deref(), secret_fields: &job.decl.secret_fields(), given: given.as_deref() });
     if let Some(why) = no_result.filter(|_| !job.dry_run && job.mode == SinkMode::Push) {
         say_no_result(&mut result, &why, &taken);
     }

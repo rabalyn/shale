@@ -115,6 +115,8 @@ impl VaultLoad {
         let (labeller, wait) = (task.labeller(), cancel.clone());
         let rx = crate::jobs::spawn(
             move || {
+                // the stored form of the path, once, here and not on the window's thread: the lock of the vault is looked up by it (SYNC-145)
+                let root = crate::known_vaults::canonical(&root);
                 let lock = locks.and_then(|dir| hold_shared(&dir, &root, &labeller, &wait));
                 tracing::info_span!("flow.vault_open.scan", peer = "disk").in_scope(|| if must_exist && !root.is_dir() { Err("its folder is missing".to_string()) } else { open(&root) }).map(|v| (v, lock))
             },

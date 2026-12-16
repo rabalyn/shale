@@ -886,3 +886,24 @@ fn chat_461_the_menu_of_a_list_finds_the_rooms_folder_opens_it_and_opens_the_sea
     s.app.chat_ask(Ask::Accounts);
     assert!(matches!(s.app.modal, Some(Modal::Settings { tab: SettingsTab::Chat, .. })));
 }
+
+// spec: SYNC-145, CHAT-420
+#[test]
+fn sync_145_the_write_of_a_chat_file_writes_nothing_when_a_folder_was_moved_since_its_folder_was_worked_out() {
+    let dir = test_dir::TestDir::new("chat-files-moved");
+    let tree = crate::git::TreeLock::for_vault(&dir);
+    let folder = std::path::Path::new("Chat/files");
+    let noted = tree.moves();
+    // a folder of the vault was moved after the folder of the file was worked out
+    tree.hold().moved();
+    // the break: leave out the comparison of the count in `write_file`
+    let err = super::chat_archive::write_file(&tree, noted, &dir, folder, "a.bin", b"data").unwrap_err();
+    assert_eq!(err, crate::chat::archive::files::FOLDER_MOVED);
+    assert!(!dir.join("Chat").exists(), "nothing was made at the old place");
+    // worked out again, under the count of now: it is written
+    let written = super::chat_archive::write_file(&tree, tree.moves(), &dir, folder, "a.bin", b"data").unwrap();
+    assert_eq!(std::fs::read(dir.join(&written)).unwrap(), b"data");
+    // and the lock of another vault is no lock for this one
+    let other = test_dir::TestDir::new("chat-files-moved-other");
+    assert!(super::chat_archive::write_file(&crate::git::TreeLock::for_vault(&other), 0, &dir, folder, "b.bin", b"x").is_err());
+}

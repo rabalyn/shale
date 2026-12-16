@@ -37,7 +37,7 @@ Before.
 {{info}}
 **Video in a callout**
 
-[[clip.mp4>>attach:clip.mp4]]
+{{html}}<video controls preload="metadata" style="max-width:100%"><source src="/wiki/bin/download/Space/WebHome/clip.mp4" type="video/mp4"><a href="/wiki/bin/download/Space/WebHome/clip.mp4">clip.mp4</a></video>{{/html}}
 {{/info}}
 
 {{gallery}}
@@ -80,15 +80,62 @@ missing.png
 
 == Videos, sound, PDF ==
 
-[[clip.mp4>>attach:clip.mp4]]
+{{html}}<video controls preload="metadata" style="max-width:100%"><source src="/wiki/bin/download/Space/WebHome/clip.mp4" type="video/mp4"><a href="/wiki/bin/download/Space/WebHome/clip.mp4">clip.mp4</a></video>{{/html}}
 
-[[clip.webm>>attach:clip.webm]]
+{{html}}<video controls preload="metadata" style="max-width:100%"><source src="/wiki/bin/download/Space/WebHome/clip.webm" type="video/webm"><a href="/wiki/bin/download/Space/WebHome/clip.webm">clip.webm</a></video>{{/html}}
 
-[[A clip>>attach:clip.mp4]]
+(% class="figure" %)
+(((
+{{html}}<video controls preload="metadata" style="max-width:100%"><source src="/wiki/bin/download/Space/WebHome/clip.mp4" type="video/mp4"><a href="/wiki/bin/download/Space/WebHome/clip.mp4">clip.mp4</a></video>{{/html}}
 
-[[clip.mp4>>attach:clip.mp4]]
+//A clip//
+)))
 
-Text [[clip.mp4>>attach:clip.mp4]] in a line.
+{{html}}<video controls preload="metadata" style="max-width:100%" width="200"><source src="/wiki/bin/download/Space/WebHome/clip.mp4" type="video/mp4"><a href="/wiki/bin/download/Space/WebHome/clip.mp4">clip.mp4</a></video>{{/html}}
+
+{{html}}<video controls preload="metadata" style="max-width:100%"><source src="/wiki/bin/download/Space/WebHome/clip.mov"><a href="/wiki/bin/download/Space/WebHome/clip.mov">clip.mov</a></video>{{/html}}
+
+(% class="figure" %)
+(((
+{{html}}<video controls preload="metadata" style="max-width:100%"><source src="/wiki/bin/download/Space/WebHome/clip.mp4" type="video/mp4"><a href="/wiki/bin/download/Space/WebHome/clip.mp4">clip.mp4</a></video>{{/html}}
+
+//A clip with its caption//
+)))
+
+Text {{html}}<video controls preload="metadata" style="max-width:100%"><source src="/wiki/bin/download/Space/WebHome/clip.mp4" type="video/mp4"><a href="/wiki/bin/download/Space/WebHome/clip.mp4">clip.mp4</a></video>{{/html}} in a line.
+
+* item with {{html}}<video controls preload="metadata" style="max-width:100%" width="320"><source src="/wiki/bin/download/Space/WebHome/clip.mp4" type="video/mp4"><a href="/wiki/bin/download/Space/WebHome/clip.mp4">clip.mp4</a></video>{{/html}}
+
+|=Video
+|{{html}}<video controls preload="metadata" style="max-width:100%"><source src="/wiki/bin/download/Space/WebHome/clip.mp4" type="video/mp4"><a href="/wiki/bin/download/Space/WebHome/clip.mp4">clip.mp4</a></video>{{/html}}
+
+(% class="figure" %)
+(((
+{{html}}<video controls preload="metadata" style="max-width:100%" width="300"><source src="/wiki/bin/download/Space/WebHome/clip.webm" type="video/webm"><a href="/wiki/bin/download/Space/WebHome/clip.webm">clip.webm</a></video>{{/html}}
+
+//A talk//
+)))
+
+(% class="figure" %)
+(((
+{{html}}<video controls preload="metadata" style="max-width:100%"><source src="/wiki/bin/download/Space/WebHome/clip.mp4" type="video/mp4"><a href="/wiki/bin/download/Space/WebHome/clip.mp4">clip.mp4</a></video>{{/html}}
+
+//A clip//
+)))
+
+(% class="figure" %)
+(((
+{{html}}<video controls preload="metadata" style="max-width:100%"><source src="/wiki/bin/download/Space/WebHome/clip.mp4" type="video/mp4"><a href="/wiki/bin/download/Space/WebHome/clip.mp4">clip.mp4</a></video>{{/html}}
+
+//A clip//
+\\//Another caption//
+)))
+
+Text {{html}}<video controls preload="metadata" style="max-width:100%"><source src="/wiki/bin/download/Space/WebHome/clip.mp4" type="video/mp4"><a href="/wiki/bin/download/Space/WebHome/clip.mp4">clip.mp4</a></video>{{/html}} //The clip// in a line.
+
+* item with {{html}}<video controls preload="metadata" style="max-width:100%" width="320"><source src="/wiki/bin/download/Space/WebHome/clip.mp4" type="video/mp4"><a href="/wiki/bin/download/Space/WebHome/clip.mp4">clip.mp4</a></video>{{/html}} //Item//
+
+[[clip.mkv>>attach:clip.mkv]]
 
 [[sound.mp3>>attach:sound.mp3]]
 

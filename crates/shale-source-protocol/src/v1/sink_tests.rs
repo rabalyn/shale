@@ -211,6 +211,7 @@ fn ext_137_lines_and_texts_over_their_limits_are_cut_and_control_characters_are_
                 url: Some(if i == 1 { "javascript:alert(1)".into() } else { "https://wiki.example/x".into() }),
             })
             .collect(),
+        stale: Vec::new(),
     };
     let c = r.cleaned();
     assert_eq!(c.counts.len(), MAX_COUNTS);
@@ -474,7 +475,7 @@ fn said(level: LineLevel, text: impl Into<String>) -> SinkLine {
 }
 
 fn result_of(lines: Vec<SinkLine>) -> SinkResult {
-    SinkResult { outcome: SinkOutcome::Partly, counts: vec![SinkCount { label: "refused".into(), n: 12 }], summary: "12 refused".into(), lines }
+    SinkResult { outcome: SinkOutcome::Partly, counts: vec![SinkCount { label: "refused".into(), n: 12 }], summary: "12 refused".into(), lines, stale: vec![] }
 }
 
 // spec: EXT-203
@@ -584,4 +585,61 @@ fn ext_203_the_line_of_the_helper_is_not_lost_when_the_host_adds_its_own_warning
     assert_eq!(c.lines[0].text, "4 more lines are not shown: 4 others");
     assert_eq!(c.lines[1].text, first, "the first line is kept: it is first of its level");
     assert!((0..3).all(|i| c.lines.iter().any(|l| l.text == format!("note {i} was left out by Shale"))));
+}
+
+// spec: EXT-204
+#[test]
+fn ext_204_left_out_is_absent_when_empty_an_older_reader_ignores_it_and_the_bounds_and_the_keys_hold() {
+    let base = json!({"run": "r1", "sink": "xwiki/push", "input": "in"});
+    let none: SinkPush = serde_json::from_value(base.clone()).unwrap();
+    assert!(none.left_out.is_empty() && !none.left_out_truncated, "a host that does not send it (an older Shale) names no note");
+    let wire = serde_json::to_value(&none).unwrap();
+    assert!(wire.get("left_out").is_none() && wire.get("left_out_truncated").is_none(), "absent stays absent, so an older helper never sees it");
+    let mut with = base;
+    with["left_out"] = json!(["Team/Open.md"]);
+    with["left_out_truncated"] = json!(true);
+    let p: SinkPush = serde_json::from_value(with.clone()).unwrap();
+    assert_eq!((p.left_out.clone(), p.left_out_truncated), (vec!["Team/Open.md".to_string()], true));
+    assert!(p.validate().is_ok());
+    #[derive(serde::Deserialize)]
+    struct Old {
+        run: String,
+    }
+    assert_eq!(serde_json::from_value::<Old>(with).unwrap().run, "r1");
+    // a key is a name to compare, as for `held_back`: not empty, no NUL; a backslash is a file name on Linux
+    for bad in ["", "x\0y"] {
+        let mut worse = p.clone();
+        worse.left_out = vec![bad.to_string()];
+        assert!(worse.validate().is_err(), "{bad:?} is no key");
+    }
+    let mut odd = p.clone();
+    odd.left_out = vec!["a\\b.md".to_string()];
+    assert!(odd.validate().is_ok());
+    // the count and the bytes
+    let mut many = p.clone();
+    many.left_out = (0..=MAX_LEFT_OUT).map(|i| format!("n{i}.md")).collect();
+    assert!(many.validate().is_err(), "one more than the count");
+    let mut long = p.clone();
+    long.left_out = (0..40).map(|i| format!("{i:02}{}", "k".repeat(2000))).collect();
+    assert!(long.validate().is_err(), "under the count, over the bytes: {} bytes", serde_json::to_vec(&long.left_out).unwrap().len());
+}
+
+// spec: EXT-204
+#[test]
+fn ext_204_the_first_keys_that_fit_are_told_whole_and_the_rest_is_said_to_be_cut() {
+    let keys: Vec<String> = (0..MAX_LEFT_OUT + 3).map(|i| format!("n{i:05}.md")).collect();
+    let (kept, cut) = bound_left_out(keys.clone());
+    assert!(cut && kept == keys[..MAX_LEFT_OUT], "by count: the first ones");
+    let (all, cut) = bound_left_out(keys[..MAX_LEFT_OUT].to_vec());
+    assert!(!cut && all.len() == MAX_LEFT_OUT, "exactly the most is not cut");
+    // by bytes: keys of 2000 characters, the list is as JSON at most MAX_LEFT_OUT_BYTES, and no key is cut
+    let long: Vec<String> = (0..100).map(|i| format!("{i:03}{}", "k".repeat(1997))).collect();
+    let (kept, cut) = bound_left_out(long.clone());
+    // the break: take the byte test out of `bound_left_out` and all 100 are told (200 KB), which the push of the line cannot carry
+    assert!(cut && !kept.is_empty() && kept.len() < 100 && kept == long[..kept.len()]);
+    assert!(serde_json::to_vec(&kept).unwrap().len() <= MAX_LEFT_OUT_BYTES);
+    let mut p: SinkPush = serde_json::from_value(json!({"run": "r1", "sink": "xwiki/push", "input": "in"})).unwrap();
+    p.left_out = kept;
+    assert!(p.validate().is_ok(), "what is told is always accepted");
+    assert_eq!(bound_left_out(Vec::new()), (Vec::new(), false));
 }

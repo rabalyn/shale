@@ -318,7 +318,7 @@ impl AddonsApp {
             matching: crate::contacts::service::Matching::default(),
             devices: None,
             vault: None,
-            tree: crate::git::TreeLock::default(),
+            tree: crate::git::TreeLock::unbound(),
             paused: false,
             horizons: BTreeMap::new(),
             consent_declined: BTreeSet::new(),

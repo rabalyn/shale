@@ -13,7 +13,7 @@ fn run(vault: &Path, out: &Path, plan: &HashSet<String>) -> super::writeback::Ta
     let secrets = vec!["password".to_string(), "cookie".to_string()];
     // the state as the run was given it
     let given = std::fs::read(state_path(vault, "xwiki", "push")).ok();
-    take(out, &Scope { vault, addon: "xwiki", sink: "push", keys: plan, only: None, secret_fields: &secrets, given: given.as_deref() })
+    take(out, &Scope { vault, addon: "xwiki", sink: "push", keys: plan, left_out: &HashSet::new(), only: None, secret_fields: &secrets, given: given.as_deref() })
 }
 
 fn setup(tag: &str) -> (test_dir::TestDir, std::path::PathBuf, std::path::PathBuf) {
@@ -198,7 +198,7 @@ fn ext_151_an_only_status_replaces_the_chosen_keys_and_keeps_the_marks_of_the_ot
     let only = vec!["A.md".to_string(), "C.md".to_string()];
     let secrets: Vec<String> = Vec::new();
     let given = std::fs::read(state_path(&vault, "xwiki", "push")).ok();
-    let taken = take(&out, &Scope { vault: &vault, addon: "xwiki", sink: "push", keys: &plan, only: Some(&only), secret_fields: &secrets, given: given.as_deref() });
+    let taken = take(&out, &Scope { vault: &vault, addon: "xwiki", sink: "push", keys: &plan, left_out: &HashSet::new(), only: Some(&only), secret_fields: &secrets, given: given.as_deref() });
     assert!(taken.status, "{taken:?}");
     assert_eq!(taken.lines.len(), 1, "{:?}", taken.lines);
     let (read, _) = crate::push_status::model::read(&status_path(&vault, "xwiki", "push")).unwrap().unwrap();
@@ -230,6 +230,27 @@ fn ext_138_the_host_sets_a_damaged_state_aside_before_the_run_and_leaves_an_unre
     assert!(super::writeback::settle_state(&path).unwrap_err().contains("nothing was pushed") && path.is_dir());
 }
 
+// spec: EXT-204, EXT-138
+#[test]
+fn ext_204_an_orphan_entry_of_a_note_the_plan_leaves_out_is_dropped_and_the_other_entries_stay() {
+    let (_d, vault, out) = setup("sinks-wb-left-out");
+    // an older helper calls every note that is not in the plan gone: the note that was left out is among its orphans, and a note that is gone really is too
+    std::fs::write(out.join(STATUS_NAME), status_json(&[("A.md", "in_sync", Some(&hash('a'))), ("Open.md", "orphan", None), ("Gone.md", "orphan", None)])).unwrap();
+    let secrets: Vec<String> = Vec::new();
+    let left_out = keys(&["Open.md"]);
+    // the break: take the line that drops an orphan named in `scope.left_out` out of `take_status` and "Open.md" is an orphan again
+    let taken = take(&out, &Scope { vault: &vault, addon: "xwiki", sink: "push", keys: &keys(&["A.md"]), left_out: &left_out, only: None, secret_fields: &secrets, given: None });
+    assert!(taken.status && taken.lines.is_empty(), "no line: the note is not wrong, only not an orphan: {taken:?}");
+    let (status, _) = crate::push_status::model::read(&status_path(&vault, "xwiki", "push")).unwrap().unwrap();
+    assert_eq!(status.entries.iter().map(|e| e.entry.as_str()).collect::<Vec<_>>(), ["A.md", "Gone.md"]);
+    // a note that is in the plan keeps its entry whatever the list says
+    std::fs::write(out.join(STATUS_NAME), status_json(&[("A.md", "in_sync", Some(&hash('a')))])).unwrap();
+    let left_a = keys(&["A.md"]);
+    take(&out, &Scope { vault: &vault, addon: "xwiki", sink: "push", keys: &keys(&["A.md"]), left_out: &left_a, only: None, secret_fields: &secrets, given: None });
+    let (status, _) = crate::push_status::model::read(&status_path(&vault, "xwiki", "push")).unwrap().unwrap();
+    assert_eq!(status.entries.len(), 1, "only an orphan is dropped");
+}
+
 // ----- the state file changes while the push runs (DATA-032, EXT-138, #1433) -----
 
 /// The conflict copies of the state file in `vault`, by text.
@@ -243,7 +264,7 @@ fn state_copies(vault: &Path) -> Vec<String> {
 /// `take` with the state file as the run was given it: `given` (`None`: it was not there).
 fn take_given(vault: &Path, out: &Path, given: Option<&[u8]>) -> super::writeback::Taken {
     let secrets: Vec<String> = Vec::new();
-    take(out, &Scope { vault, addon: "xwiki", sink: "push", keys: &keys(&[]), only: None, secret_fields: &secrets, given })
+    take(out, &Scope { vault, addon: "xwiki", sink: "push", keys: &keys(&[]), left_out: &HashSet::new(), only: None, secret_fields: &secrets, given })
 }
 
 // spec: DATA-032, EXT-138
@@ -314,7 +335,7 @@ fn data_032_a_state_saved_between_the_look_and_the_replace_is_kept_as_a_copy_too
 /// `take` of a push of only the notes `only`, with no state in the run.
 fn take_only(vault: &Path, out: &Path, only: &[&str]) -> super::writeback::Taken {
     let (secrets, only): (Vec<String>, Vec<String>) = (Vec::new(), only.iter().map(|k| k.to_string()).collect());
-    take(out, &Scope { vault, addon: "xwiki", sink: "push", keys: &keys(&["A.md", "B.md", "C.md"]), only: Some(&only), secret_fields: &secrets, given: None })
+    take(out, &Scope { vault, addon: "xwiki", sink: "push", keys: &keys(&["A.md", "B.md", "C.md"]), left_out: &HashSet::new(), only: Some(&only), secret_fields: &secrets, given: None })
 }
 
 /// The names of the notes in the status of the sink, sorted.
