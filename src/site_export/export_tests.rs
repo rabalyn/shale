@@ -1122,3 +1122,14 @@ fn site_002_notes_that_cannot_be_read_are_not_published_and_the_result_says_so_i
     assert_eq!(lines.len(), 1, "{:?}", many.warnings);
     assert!(lines[0].starts_with("5 notes") && lines[0].contains("and 2 more"), "{lines:?}");
 }
+
+// spec: SITE-002, #1488
+#[test]
+fn site_002_a_vault_whose_chosen_notes_are_all_unreadable_gives_an_empty_site_that_still_says_why() {
+    let f = Fixture::with("s1488-all", "\"all_notes\": true", &[]);
+    f.bytes("Bad.md", crate::markdown::export_unreadable_tests::DAMAGED);
+    let e = super::plan::build(&f.vault()).unwrap();
+    assert!(e.notes.is_empty() && e.empty_because.is_some());
+    // (removing `refused` from the `empty_site` call in `plan::build_with` drops the words)
+    assert_eq!(e.warnings.iter().filter(|w| w.contains("“Bad.md”")).count(), 1, "{:?}", e.warnings);
+}

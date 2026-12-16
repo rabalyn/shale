@@ -28,22 +28,10 @@ pub struct Choice {
 
 impl Choice {
     /// One line for the result of a run that says which notes were not published because they cannot be read, or None (#1488). One note is named with its reason, several are listed
-    /// by name, the first few only.
+    /// by name, the first three only.
     pub fn unreadable_words(&self, vault: &Vault) -> Option<String> {
-        const NAMED: usize = 3;
-        let names: Vec<String> = self.unreadable.iter().map(|r| crate::vault::rel_to_string(r)).collect();
-        match self.unreadable.as_slice() {
-            [] => None,
-            [one] => {
-                let why = crate::markdown::export_prep::unreadable(vault, one).unwrap_or_default();
-                Some(format!("{}, so it is not published (the rules may have chosen it)", crate::markdown::export_prep::could_not_read(&names[0], &why)))
-            }
-            _ => {
-                let more = names.len().saturating_sub(NAMED);
-                let shown = names.iter().take(NAMED).map(|n| format!("“{n}”")).collect::<Vec<_>>().join(", ");
-                Some(format!("{} notes could not be read, so they are not published (the rules may have chosen them): {shown}{}", names.len(), if more > 0 { format!(" and {more} more") } else { String::new() }))
-            }
-        }
+        let what = crate::markdown::export_prep::unreadable_phrase(vault, &self.unreadable)?;
+        Some(if self.unreadable.len() == 1 { format!("{what}, so it is not published (the rules may have chosen it)") } else { format!("{what}, so they are not published (the rules may have chosen them)") })
     }
 }
 

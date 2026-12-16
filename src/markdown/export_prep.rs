@@ -173,6 +173,20 @@ pub fn could_not_read(name: &str, why: &str) -> String {
     format!("“{name}” could not be read ({why})")
 }
 
+/// What names the notes `rels` that cannot be read, in one phrase (#1488): one note with its reason, several by name (the first three, then "and N more"). None for none.
+pub fn unreadable_phrase(vault: &crate::vault::Vault, rels: &[std::path::PathBuf]) -> Option<String> {
+    const NAMED: usize = 3;
+    match rels {
+        [] => None,
+        [one] => Some(could_not_read(&crate::vault::rel_to_string(one), &unreadable(vault, one).unwrap_or_default())),
+        _ => {
+            let shown = rels.iter().take(NAMED).map(|r| format!("“{}”", crate::vault::rel_to_string(r))).collect::<Vec<_>>().join(", ");
+            let more = rels.len().saturating_sub(NAMED);
+            Some(format!("{} notes could not be read ({shown}{})", rels.len(), if more > 0 { format!(" and {more} more") } else { String::new() }))
+        }
+    }
+}
+
 /// The words for a book or a board that leaves the note `rel` out because it cannot be read, or None (#1488).
 pub fn unreadable_left_out(vault: &crate::vault::Vault, rel: &std::path::Path) -> Option<String> {
     let why = unreadable(vault, rel)?;

@@ -89,3 +89,20 @@ fn board_030_a_card_whose_note_cannot_be_read_is_left_out_of_the_pdf_and_named_o
     assert_eq!(named.len(), 1, "{:?}", made.warnings);
     assert!(named[0].contains(&reason(&v, "Bad.md")), "{named:?}");
 }
+
+// spec: BOOK-001, #1488
+#[test]
+fn book_001_a_folder_whose_notes_cannot_all_be_read_is_an_error_that_names_them_and_a_board_of_such_cards_names_them_in_the_pdf() {
+    let (v, _d) = vault("all-bad", &[("T/B1.md", DAMAGED), ("T/B2.md", DAMAGED), ("T/B3.md", DAMAGED), ("T/B4.md", DAMAGED)]);
+    // (removing the words in `plan_ordered`'s "no notes to export" error leaves an empty-looking folder)
+    let e = book::plan(&v, Path::new("T")).unwrap_err();
+    assert!(e.contains("has no notes to export") && e.contains("4 notes could not be read") && e.contains("“T/B1.md”") && e.contains("and 1 more"), "{e}");
+    let board: &[u8] = b"---\ntype: board\n---\n# Sprint\n\n## Todo\n\n- [[B1]]\n- [[B2]]\n";
+    let (v, _d) = vault("all-bad-board", &[("Board.md", board), ("B1.md", DAMAGED), ("B2.md", DAMAGED)]);
+    // (removing the `unreadable` term in the lane filter of `board::plan` drops the lane and its warnings with it)
+    let made = crate::pdf::board::export_board(&v, Path::new("Board.md"), &ExportOptions::for_note(), None);
+    match made {
+        Ok(made) => assert!(["“B1.md”", "“B2.md”"].iter().all(|n| made.warnings.iter().filter(|w| w.contains(n)).count() == 1), "{:?}", made.warnings),
+        Err(e) => assert!(e.contains("B1.md") && e.contains("B2.md"), "{e}"),
+    }
+}

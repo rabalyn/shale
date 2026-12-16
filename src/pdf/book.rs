@@ -473,6 +473,17 @@ impl Ctx<'_> {
     }
 }
 
+/// The chapters of `items` (parts too) that the vault cannot read.
+fn unreadable_chapters(vault: &Vault, items: &[Item], out: &mut Vec<PathBuf>) {
+    for item in items {
+        match item {
+            Item::Chapter(c) if markdown::export_prep::unreadable(vault, &c.rel).is_some() => out.push(c.rel.clone()),
+            Item::Chapter(_) => {}
+            Item::Part(p) => unreadable_chapters(vault, &p.items, out),
+        }
+    }
+}
+
 fn has_chapter(items: &[Item]) -> bool {
     items.iter().any(|i| match i {
         Item::Chapter(c) => !c.left_out,
@@ -520,7 +531,11 @@ pub fn plan_ordered(vault: &Vault, dir: &Path, include_books: bool, order: &Orde
     let mut items = cx.items(dir, note.as_deref());
     thesis_order(&mut items);
     if !has_chapter(&items) {
-        return Err(format!("“{name}” has no notes to export"));
+        // a folder whose notes cannot be read says which, so it is not taken for an empty one (#1488)
+        let mut bad = Vec::new();
+        unreadable_chapters(vault, &items, &mut bad);
+        let why = markdown::export_prep::unreadable_phrase(vault, &bad).map(|w| format!(": {w}")).unwrap_or_default();
+        return Err(format!("“{name}” has no notes to export{why}"));
     }
     let text = note.as_deref().map(|n| cx.text(n)).unwrap_or_default();
     let text = &*text;
