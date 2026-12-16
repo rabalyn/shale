@@ -466,6 +466,8 @@ pub struct Rig {
     pub restarts: Arc<AtomicUsize>,
     /// The folder of the rig, kept until the rig is dropped.
     pub _dir: TestDir,
+    /// What the window does with the parts of a room list before the inbox (EXT-309).
+    parts: Mutex<super::rooms_parts::RoomsParts>,
 }
 
 impl Rig {
@@ -485,7 +487,7 @@ impl Rig {
         config.features = feature::V1_2.iter().map(|f| (*f).to_string()).collect();
         config.services = Some(super::services::ChatServices::new(&addon) as Arc<dyn crate::extension::services::ServiceHandler>);
         let host = Arc::new(Host::new(config, fake.launcher()).expect("a host"));
-        Rig { addon, host, fake, inbox: Arc::default(), spool, restarts: Arc::default(), _dir: dir }
+        Rig { addon, host, fake, inbox: Arc::default(), spool, restarts: Arc::default(), _dir: dir, parts: Mutex::default() }
     }
 
     /// What every source of the rig's add-on shares.
@@ -510,7 +512,9 @@ impl Rig {
 
     /// What `app::wired` does every frame: what the host drained that is for the chat goes to the inbox.
     pub fn pump(&self) {
-        for i in self.host.drain() {
+        let drained = self.host.drain();
+        let starts = self.host.starts();
+        for i in self.parts.lock().unwrap_or_else(|e| e.into_inner()).feed(starts, drained) {
             match i {
                 Incoming::Timeline(c) => self.inbox.push(Inbound::Timeline(c)),
                 Incoming::ChatRooms(r) => self.inbox.push(Inbound::Rooms(r)),
@@ -529,7 +533,7 @@ impl Rig {
     /// The room list as the fake sends it.
     pub fn emit_rooms(&self, account: &str, reset: bool, names: &[(&str, &str)]) {
         let rooms = names.iter().map(|(id, name)| shale_source_protocol::ChatRoom::new(account, id, name, None, 3, shale_source_protocol::ChatRoomSummary::default())).collect();
-        self.emit(vec![(CHAT_ROOMS, serde_json::to_value(ChatRooms { account: account.into(), reset, rooms }).expect("rooms"))]);
+        self.emit(vec![(CHAT_ROOMS, serde_json::to_value(ChatRooms { account: account.into(), reset, rooms, part: None }).expect("rooms"))]);
     }
 }
 

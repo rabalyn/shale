@@ -7,7 +7,7 @@
 
 use crate::accounts::{self, Layout};
 use crate::browser::Browser;
-use crate::model::{ChatCommand, ChatUpdate, MediaKey, TimelineDiff, TimelineId};
+use crate::model::{ChatCommand, ChatUpdate, MediaKey, RoomDiff, RoomSummary, TimelineDiff, TimelineId};
 use crate::net::{BoxFuture, Grants, Network, Redirect, Resolver, Route, SystemResolver};
 use crate::server::{request_async, Outbox};
 use crate::sessions::{Handover, Session, Sessions};
@@ -226,6 +226,8 @@ pub struct Service {
     builders: Mutex<HashMap<(String, TimelineId), TimelineBuilder>>,
     open: Mutex<HashSet<(String, TimelineId)>>,
     waiters: Mutex<Waiters>,
+    /// The rooms (by host account and room id; "" is the list itself) that the person was told were too big to be listed whole (EXT-309): told once, not at every list.
+    told: Mutex<HashSet<(String, String)>>,
     flow: Mutex<Option<Flow>>,
     blobs: AtomicU64,
     stop: Arc<AtomicBool>,
@@ -271,6 +273,7 @@ impl Service {
             builders: Mutex::new(HashMap::new()),
             open: Mutex::new(HashSet::new()),
             waiters: Mutex::new(Waiters::default()),
+            told: Mutex::new(HashSet::new()),
             flow: Mutex::new(None),
             blobs: AtomicU64::new(0),
             stop: Arc::new(AtomicBool::new(false)),
@@ -355,7 +358,10 @@ impl Service {
         match update {
             ChatUpdate::Rooms(diffs) => {
                 for diff in &diffs {
-                    self.out.notify(CHAT_ROOMS, wire::rooms_diff_to_proto(&account, diff));
+                    match diff {
+                        RoomDiff::Reset(list) => self.send_room_list(&account, list),
+                        RoomDiff::Upsert(_) => self.out.notify(CHAT_ROOMS, wire::rooms_diff_to_proto(&account, diff)),
+                    }
                 }
             }
             ChatUpdate::Timeline { id, diffs } => self.on_timeline(&account, local, id, diffs),
@@ -374,6 +380,29 @@ impl Service {
                     self.out.notify(CHAT_UPDATE, ChatNotification { account, notice });
                 }
             }
+        }
+    }
+
+    /// A whole room list: one message when it fits in a line, else its parts in order (EXT-309). A room that had to be listed with fewer children, and rooms
+    /// left out of a list that is far bigger than any account's, are told to the person once in words, after the list.
+    fn send_room_list(&self, account: &str, list: &[RoomSummary]) {
+        let sent = wire::rooms_reset_to_proto(account, list);
+        for message in sent.messages {
+            self.out.notify(CHAT_ROOMS, message);
+        }
+        let mut told = lock(&self.told);
+        let mut words = Vec::new();
+        for (id, name) in sent.shortened {
+            if told.insert((account.to_string(), id)) {
+                words.push(format!("The space {name} names more rooms than fit in one message to Shale, so Shale shows only some of them."));
+            }
+        }
+        if sent.left_out > 0 && told.insert((account.to_string(), String::new())) {
+            words.push(format!("This account has more rooms than Shale can list: {} of them are not shown.", sent.left_out));
+        }
+        drop(told);
+        for message in words {
+            self.out.notify(CHAT_UPDATE, ChatNotification { account: account.to_string(), notice: ChatNotice::Error { message } });
         }
     }
 

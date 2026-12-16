@@ -286,3 +286,75 @@ fn ext_172_a_redirect_to_an_unlisted_host_is_a_net_allow_of_its_own_reason_that_
     }
     service.shutdown();
 }
+
+fn rooms_message(host: &mut Host) -> ChatRooms {
+    match host.recv().unwrap().expect("a message") {
+        Message::Notification(n) if n.method == CHAT_ROOMS => {
+            let rooms: ChatRooms = serde_json::from_value(n.params).unwrap();
+            rooms.validate().unwrap();
+            rooms
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+/// All the messages of one room list: the first one says how many follow.
+fn whole_list(host: &mut Host) -> Vec<ChatRooms> {
+    let first = rooms_message(host);
+    let of = first.part.map_or(1, |p| p.of);
+    let mut all = vec![first];
+    while all.len() < of as usize {
+        all.push(rooms_message(host));
+    }
+    all
+}
+
+// spec: EXT-309
+#[test]
+fn ext_309_a_room_list_that_is_too_big_goes_out_in_parts_and_the_room_that_had_to_be_cut_is_told_once_not_at_every_list() {
+    // take out the `told.insert(..)` test for `shortened` in `send_room_list`: the second list is followed by the words again
+    let (_dir, _out, service, mut host) = started();
+    let base = RoomSummary {
+        id: String::new(),
+        name: "R".into(),
+        kind: crate::model::RoomKind::Room,
+        topic: String::new(),
+        children: vec![],
+        unread: 0,
+        mentions: 0,
+        notify: crate::model::NotifyMode::All,
+        favourite: false,
+        encryption: crate::model::Encryption::Plain,
+        members: 1,
+        last_activity: 0,
+        last_message: String::new(),
+        avatar: None,
+    };
+    let space = RoomSummary { id: "!s:x".into(), name: "Big".into(), kind: crate::model::RoomKind::Space, children: (0..10_000).map(|i| format!("!{i:0>254}")).collect(), ..base.clone() };
+    let mut list = vec![space];
+    list.extend((0..12_000).map(|i| RoomSummary { id: format!("!r{i}:x"), ..base.clone() }));
+    service.on_event(Event::Chat { account: "acct1".into(), update: Box::new(ChatUpdate::Rooms(vec![RoomDiff::Reset(list.clone())])) });
+    let parts = whole_list(&mut host);
+    assert!(parts.len() >= 2 && parts[0].reset && parts[1..].iter().all(|p| !p.reset));
+    let ids: Vec<&str> = parts.iter().flat_map(|p| &p.rooms).map(|r| r.collection.id.as_str()).collect();
+    assert_eq!(ids.len(), list.len(), "no room is left out");
+    assert_eq!(ids[..3], ["!s:x", "!r0:x", "!r1:x"], "in the order of the list");
+    match host.recv().unwrap().expect("the words") {
+        Message::Notification(n) if n.method == CHAT_UPDATE => {
+            let note: ChatNotification = serde_json::from_value(n.params).unwrap();
+            assert!(matches!(&note.notice, ChatNotice::Error { message } if message.contains("Big")), "{note:?}");
+        }
+        other => panic!("{other:?}"),
+    }
+    service.on_event(Event::Chat { account: "acct1".into(), update: Box::new(ChatUpdate::Rooms(vec![RoomDiff::Reset(list)])) });
+    whole_list(&mut host);
+    service.on_event(Event::Chat { account: "acct1".into(), update: Box::new(ChatUpdate::Queued { room: "!r:x".into() }) });
+    match host.recv().unwrap().expect("the next message") {
+        Message::Notification(n) => {
+            let note: ChatNotification = serde_json::from_value(n.params).unwrap();
+            assert_eq!(note.notice, ChatNotice::Queued { room: "!r:x".into() }, "no second telling");
+        }
+        other => panic!("{other:?}"),
+    }
+    service.shutdown();
+}

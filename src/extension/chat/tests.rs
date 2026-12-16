@@ -178,6 +178,34 @@ fn ext_163_the_room_list_comes_as_a_reset_and_then_as_upserts() {
     assert!(matches!(&got[..], [ChatUpdate::Rooms(d)] if matches!(&d[..], [RoomDiff::Upsert(r)] if r.name == "Cooking club")), "{got:?}");
 }
 
+// spec: EXT-309
+#[test]
+fn ext_309_a_room_list_in_parts_reaches_the_window_whole_at_its_last_part_and_never_with_a_room_missing() {
+    // take out `self.rooms(rooms, &mut out)` for a part in `RoomsParts::feed` (or the `feed` call in `Rig::pump`): the parts reach the inbox one by one and the first poll shows a short list
+    use shale_source_protocol::{ChatRoom, ChatRoomSummary, ChatRooms, ChatRoomsPart, CHAT_ROOMS};
+    let rig = Rig::new("rooms-parts");
+    let mut source = rig.source("m1");
+    wait_for("the account to be open", || {
+        rig.pump();
+        source.poll();
+        source.is_open()
+    });
+    rig.emit_rooms("m1", true, &[("!old1:x", "Old one"), ("!old2:x", "Old two")]);
+    collect(&rig, &mut source, "the old list", |u| u.iter().any(|u| matches!(u, ChatUpdate::Rooms(_))));
+    let room = |id: &str| ChatRoom::new("m1", id, id, None, 3, ChatRoomSummary::default());
+    let part = |index: u32, ids: &[&str]| (CHAT_ROOMS, serde_json::to_value(ChatRooms { account: "m1".into(), reset: index == 0, rooms: ids.iter().map(|i| room(i)).collect(), part: Some(ChatRoomsPart { index, of: 3 }) }).expect("part"));
+    // the first two parts, and then a notice that is passed on at once: when it is there, the parts before it were drained
+    rig.emit(vec![part(0, &["!a:x", "!b:x"]), part(1, &["!c:x"]), (shale_source_protocol::CHAT_UPDATE, json!({"account": "m1", "notice": serde_json::to_value(ChatNotice::Error { message: "between".into() }).unwrap()}))]);
+    let got = collect(&rig, &mut source, "the notice between the parts", |u| u.iter().any(|u| matches!(u, ChatUpdate::Error(_))));
+    assert!(!got.iter().any(|u| matches!(u, ChatUpdate::Rooms(_))), "no list yet, so the old one stays whole in the window: {got:?}");
+    rig.emit(vec![part(2, &["!d:x"])]);
+    let got = collect(&rig, &mut source, "the whole list", |u| u.iter().any(|u| matches!(u, ChatUpdate::Rooms(_))));
+    let lists: Vec<&Vec<RoomDiff>> = got.iter().filter_map(|u| if let ChatUpdate::Rooms(d) = u { Some(d) } else { None }).collect();
+    let [diffs] = &lists[..] else { panic!("one update: {lists:?}") };
+    let [RoomDiff::Reset(list)] = &diffs[..] else { panic!("one reset: {diffs:?}") };
+    assert_eq!(list.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), ["!a:x", "!b:x", "!c:x", "!d:x"], "in order, and the old rooms are gone");
+}
+
 // spec: EXT-165
 #[test]
 fn ext_165_the_notices_of_the_add_on_reach_the_window_and_an_unknown_one_does_not_stop_the_rest() {
@@ -523,7 +551,7 @@ fn ext_164_the_host_admits_the_chat_notifications_and_requests_and_refuses_what_
         i.payload = None;
     }
     assert!(matches!(check(Message::notification(methods::CHANGES, &plain), &known), Ok(Checked::Incoming(Incoming::Changes(_)))));
-    let rooms = shale_source_protocol::ChatRooms { account: "m1".into(), reset: true, rooms: vec![] };
+    let rooms = shale_source_protocol::ChatRooms { account: "m1".into(), reset: true, rooms: vec![], part: None };
     assert!(matches!(check(Message::notification(shale_source_protocol::CHAT_ROOMS, &rooms), &known), Ok(Checked::Incoming(Incoming::ChatRooms(_)))));
     assert!(check(Message::notification(shale_source_protocol::CHAT_ROOMS, shale_source_protocol::ChatRooms { account: "other".into(), ..rooms }), &known).is_err(), "an account the host never saw");
     let note = ChatNotification { account: "m1".into(), notice: ChatNotice::Queued { room: "!r:x".into() } };

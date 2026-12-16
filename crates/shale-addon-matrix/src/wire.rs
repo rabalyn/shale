@@ -2,7 +2,10 @@
 //! A name the protocol does not know (`Other`) is refused or read as the safe default, never guessed.
 
 use crate::model::*;
+use shale_source_protocol::framing::{message_line, Message as Frame, MAX_LINE};
+use shale_source_protocol::validate::MAX_ENTRIES;
 use shale_source_protocol::*;
+use std::collections::HashMap;
 use std::sync::Arc;
 
 fn media(key: &Option<MediaKey>) -> Option<String> {
@@ -115,10 +118,17 @@ fn encryption_of(e: Encryption) -> ChatEncryption {
 
 /// The rooms of a list as the protocol's `ChatRoom`s: a room's `parent` is the space whose children name it.
 pub fn rooms_to_proto(account: &str, rooms: &[RoomSummary]) -> Vec<ChatRoom> {
+    // the first space (in the order of the list) that names a room is its parent; found once, not by a search for each room
+    let mut parents: HashMap<&str, &str> = HashMap::new();
+    for space in rooms.iter().filter(|s| s.kind == RoomKind::Space) {
+        for child in &space.children {
+            parents.entry(child.as_str()).or_insert(space.id.as_str());
+        }
+    }
     rooms
         .iter()
         .map(|r| {
-            let parent = rooms.iter().find(|s| s.kind == RoomKind::Space && s.children.contains(&r.id)).map(|s| s.id.as_str());
+            let parent = parents.get(r.id.as_str()).copied();
             let summary = ChatRoomSummary {
                 kind: match r.kind {
                     RoomKind::Space => ChatRoomKind::Space,
@@ -142,12 +152,101 @@ pub fn rooms_to_proto(account: &str, rooms: &[RoomSummary]) -> Vec<ChatRoom> {
 }
 
 /// What the room list changed as one `chat/rooms` notification: a reset is the whole list, an upsert is one room (the parent of a single room is not
-/// known without the list, so the host keeps the one it had when `rooms` has one room whose parent is none).
+/// known without the list, so the host keeps the one it had when `rooms` has one room whose parent is none). A reset list that does not fit in one line
+/// is made by [`rooms_reset_to_proto`] in parts; this gives it as one message, whatever its size.
 pub fn rooms_diff_to_proto(account: &str, diff: &RoomDiff) -> ChatRooms {
     match diff {
-        RoomDiff::Reset(rooms) => ChatRooms { account: account.to_string(), reset: true, rooms: rooms_to_proto(account, rooms) },
-        RoomDiff::Upsert(room) => ChatRooms { account: account.to_string(), reset: false, rooms: rooms_to_proto(account, std::slice::from_ref(room)) },
+        RoomDiff::Reset(rooms) => ChatRooms { account: account.to_string(), reset: true, rooms: rooms_to_proto(account, rooms), part: None },
+        RoomDiff::Upsert(room) => ChatRooms { account: account.to_string(), reset: false, rooms: rooms_to_proto(account, std::slice::from_ref(room)), part: None },
     }
+}
+
+/// A whole room list as the messages that carry it (EXT-309).
+#[derive(Debug, Clone, PartialEq)]
+pub struct RoomsOut {
+    /// One message without `part` when the list fits in one line, else the parts in order.
+    pub messages: Vec<ChatRooms>,
+    /// The names of the rooms that were too big for one line by themselves and are sent with fewer children.
+    pub shortened: Vec<(String, String)>,
+    /// How many rooms of a list longer than [`MAX_LIST_ROOMS`] are left out.
+    pub left_out: usize,
+}
+
+/// The length of the JSON of `value`.
+fn json_len(value: &impl serde::Serialize) -> usize {
+    serde_json::to_vec(value).map_or(0, |v| v.len())
+}
+
+/// The bytes of a `chat/rooms` line without any room (its newline and `[]` included): what is left of a line is for the rooms.
+fn envelope_len(account: &str, part: Option<ChatRoomsPart>, reset: bool) -> usize {
+    let empty = ChatRooms { account: account.to_string(), reset, rooms: Vec::new(), part };
+    message_line(&Frame::notification(CHAT_ROOMS, &empty)).map_or(MAX_LINE, |line| line.len())
+}
+
+/// A room that is too big for `cap` bytes (its JSON and a comma) by itself: the children are the only long list in it, so it keeps as many of them as fit.
+/// Returns the room, its size and whether it was cut.
+fn fit_room(mut room: ChatRoom, cap: usize) -> (ChatRoom, usize, bool) {
+    let mut size = json_len(&room) + 1;
+    if size <= cap {
+        return (room, size, false);
+    }
+    let excess = size - cap;
+    let (mut keep, mut saved) = (room.summary.children.len(), 0);
+    while keep > 0 && saved < excess {
+        keep -= 1;
+        saved += json_len(&room.summary.children[keep]) + 1;
+    }
+    room.summary.children.truncate(keep);
+    size = json_len(&room) + 1;
+    // (the sum above may be a byte short: the comma of the last child)
+    while size > cap && room.summary.children.pop().is_some() {
+        size = json_len(&room) + 1;
+    }
+    (room, size, true)
+}
+
+/// The messages for a whole room list (EXT-309). A list that fits in one line, with at most [`MAX_ENTRIES`] rooms, is one message as it always was. A bigger
+/// one is cut by the real size of each room (counted once, never by serializing the growing list again), so that every part fits in one line and
+/// holds at most [`MAX_ENTRIES`] rooms: the first part resets the list, the others add to it. A room that does not fit in a line by itself is not dropped:
+/// it keeps as many children as fit and is named in `shortened`.
+pub fn rooms_reset_to_proto(account: &str, rooms: &[RoomSummary]) -> RoomsOut {
+    let mut protos = rooms_to_proto(account, rooms);
+    let mut left_out = protos.len().saturating_sub(MAX_LIST_ROOMS);
+    protos.truncate(MAX_LIST_ROOMS);
+    let whole_cap = MAX_LINE.saturating_sub(envelope_len(account, None, true));
+    let part_cap = MAX_LINE.saturating_sub(envelope_len(account, Some(ChatRoomsPart { index: MAX_ROOM_PARTS, of: MAX_ROOM_PARTS }), false));
+    let mut shortened = Vec::new();
+    let mut sized = Vec::with_capacity(protos.len());
+    for room in protos {
+        let (room, size, cut) = fit_room(room, part_cap);
+        if cut {
+            shortened.push((room.collection.id.clone(), room.collection.name.clone()));
+        }
+        sized.push((room, size));
+    }
+    let total: usize = sized.iter().map(|(_, size)| size).sum();
+    if total <= whole_cap && sized.len() <= MAX_ENTRIES {
+        let rooms = sized.into_iter().map(|(room, _)| room).collect();
+        return RoomsOut { messages: vec![ChatRooms { account: account.to_string(), reset: true, rooms, part: None }], shortened, left_out };
+    }
+    let mut parts: Vec<Vec<ChatRoom>> = Vec::new();
+    let (mut current, mut used) = (Vec::new(), 0);
+    for (room, size) in sized {
+        if !current.is_empty() && (used + size > part_cap || current.len() >= MAX_ENTRIES) {
+            parts.push(std::mem::take(&mut current));
+            used = 0;
+        }
+        current.push(room);
+        used += size;
+    }
+    parts.push(current);
+    // (only rooms of a size no real account has fill more parts than the protocol allows; they are counted, not sent)
+    if parts.len() > MAX_ROOM_PARTS as usize {
+        left_out += parts.drain(MAX_ROOM_PARTS as usize..).map(|p| p.len()).sum::<usize>();
+    }
+    let of = u32::try_from(parts.len()).unwrap_or(u32::MAX);
+    let messages = parts.into_iter().zip(0u32..).map(|(rooms, index)| ChatRooms { account: account.to_string(), reset: index == 0, rooms, part: Some(ChatRoomsPart { index, of }) }).collect();
+    RoomsOut { messages, shortened, left_out }
 }
 
 fn sync_of(s: &SyncState) -> ChatSync {
