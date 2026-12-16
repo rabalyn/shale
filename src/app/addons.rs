@@ -65,6 +65,8 @@ impl ShaleApp {
         }
         self.calendar_logins_tick();
         self.addons_serve(ctx, root.as_deref());
+        // the retentions that are on in this frame's settings, before the line starts anything: a retention that waited begins with them, or not at all (EXT-412)
+        self.addons_app.set_retentions(Self::addon_retentions(&self.cfg.caches));
         let started = self.addons_app.schedule(&self.cfg.addons, &self.cfg.enabled_addons, root.as_deref(), &me, &waker, Instant::now());
         // a forge view that is on screen asks for a run of the index when the last one is a minute old (FRG-201)
         if self.forge.showing() {

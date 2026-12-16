@@ -534,9 +534,9 @@ impl Supervisor {
         let refusal = |why: &str| RpcError::new(INTERNAL_ERROR, why);
         self.last_activity = now;
         match self.phase {
-            Phase::CrashLoop => reply.answer(Err(refusal("the add-on keeps crashing"))),
-            Phase::Refused => reply.answer(Err(refusal("the add-on was refused"))),
-            Phase::Waiting { .. } => reply.answer(Err(refusal("the add-on is restarting"))),
+            Phase::CrashLoop => self.answer_woken(reply, Err(refusal("the add-on keeps crashing"))),
+            Phase::Refused => self.answer_woken(reply, Err(refusal("the add-on was refused"))),
+            Phase::Waiting { .. } => self.answer_woken(reply, Err(refusal("the add-on is restarting"))),
             Phase::Running => self.send_request(method, params, reply),
             Phase::Handshaking { .. } => self.queued.push((method, params, reply)),
             Phase::Stopped => {
@@ -577,10 +577,17 @@ impl Supervisor {
             }
             Err(Unsent::TooLong(bytes)) => {
                 tracing::warn!(extension = %self.cfg.id, "the request {method} of {bytes} bytes was not sent: more than one line holds");
-                reply.answer(Err(too_long(MESSAGE_TOO_LONG, bytes, &format!("the request {method}"))));
+                self.answer_woken(reply, Err(too_long(MESSAGE_TOO_LONG, bytes, &format!("the request {method}"))));
             }
-            Err(Unsent::Closed) => reply.answer(Err(stopped())),
+            Err(Unsent::Closed) => self.answer_woken(reply, Err(stopped())),
         }
+    }
+
+    /// Answers a request that was never sent, and wakes the window: what the services remembered of the request is gone with the answer (EXT-411), and a sync that
+    /// waits for it to end (EXT-412) comes back for it. (An answer of the add-on wakes the window in [`Self::on_message`].)
+    fn answer_woken(&self, reply: Reply, outcome: Result<Value, RpcError>) {
+        reply.answer(outcome);
+        (self.shared.wake)();
     }
 
     fn set_status(&self, status: Status) {
@@ -692,12 +699,19 @@ impl Supervisor {
     /// request fail because the extension died also sees that it is being started again, and does not send the next one into the backoff (EXT-412).
     fn answer_open(&mut self) {
         // (every request that is open ends here, with its guard: after a stop nothing of the old link is remembered, EXT-411)
+        let mut any = false;
         for (_, reply) in self.pending.drain() {
             reply.answer(Err(unanswered()));
+            any = true;
         }
         // (a queued request never went to the add-on: certain)
         for (_, _, reply) in self.queued.drain(..) {
             reply.answer(Err(stopped()));
+            any = true;
+        }
+        // the status of a failure was set, and woke the window, before this: the wake that comes after the requests are forgotten is this one (EXT-412)
+        if any {
+            (self.shared.wake)();
         }
     }
 

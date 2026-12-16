@@ -353,6 +353,17 @@ impl AddonRetention {
         let kept = if self.confirmed { self.months } else { None };
         [self.fetch_months, kept].into_iter().flatten().min()
     }
+
+    /// What the retention does now (EXT-102, EXT-412): the age limit in months and the action, only while the retention is on (`months` set) and the person said
+    /// yes (`confirmed`); none otherwise. The one place that makes this pair, for the start of a retention and for the line of what waits.
+    pub fn prune_job(&self) -> Option<(u32, shale_source_protocol::PruneAction)> {
+        let months = self.months.filter(|_| self.confirmed)?;
+        let action = match self.action {
+            RetentionAction::Delete => shale_source_protocol::PruneAction::Delete,
+            RetentionAction::Anonymize => shale_source_protocol::PruneAction::Anonymize,
+        };
+        Some((months, action))
+    }
 }
 
 /// What a retention does with an item that is older than its limit (ZAM-046).

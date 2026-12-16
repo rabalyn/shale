@@ -138,7 +138,7 @@ impl ShaleApp {
         let (addon, cache) = key.split_once('/').map(|(a, c)| (a.to_string(), c.to_string())).unwrap_or_default();
         let accounts = crate::extension::accounts::model::read(&self.cfg.addons, &addon).len();
         let root = self.vault.as_ref().map(|v| v.root.clone());
-        let (Some(months), true, Some(root), true) = (setting.months, setting.confirmed, root, accounts > 0) else {
+        let (Some((months, action)), Some(root), true) = (setting.prune_job(), root, accounts > 0) else {
             // (nothing to do is a clean end, as a prune of a cache that is within its limits)
             let f = Finished { id, kind, result: Ok(crate::data_usage::Freed::default()) };
             self.usage.record.note(&f, crate::time::now());
@@ -150,10 +150,6 @@ impl ShaleApp {
         if !self.usage.start_external(id, kind, accounts) {
             return;
         }
-        let action = match setting.action {
-            crate::config::RetentionAction::Delete => shale_source_protocol::PruneAction::Delete,
-            crate::config::RetentionAction::Anonymize => shale_source_protocol::PruneAction::Anonymize,
-        };
         let ctx = self.ctx.clone();
         let waker: crate::chat::Waker = std::sync::Arc::new(move || {
             if let Some(c) = &ctx {
@@ -166,6 +162,13 @@ impl ShaleApp {
                 self.usage.external_answer(id, Err(why));
             }
         }
+    }
+
+    /// The retentions of the add-ons that are on now (EXT-412): for each add-on and cache of `caches.addons` that is switched on and that the person said yes to,
+    /// the months and the action the start of a retention uses (`AddonRetention::prune_job`). A retention that waits for its add-on reads this when its turn comes.
+    pub(crate) fn addon_retentions(caches: &crate::config::CacheRetention) -> crate::extension::app::queue::Retentions {
+        let on = caches.addons.iter().filter_map(|(key, r)| Some((key.split_once('/')?, r.prune_job()?)));
+        on.map(|((addon, cache), job)| ((addon.to_string(), cache.to_string()), job)).collect()
     }
 
     /// Every frame: the retentions of the add-ons' accounts that ended are taken into the jobs of the data usage, and the add-ons are told
