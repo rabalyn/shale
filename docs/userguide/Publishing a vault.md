@@ -324,6 +324,7 @@ The same settings can be written in `<vault>/.shale/settings.json`:
   gave it (in `.shale/sinks/xwiki/push.json`). A page that has another version now (a colleague edited it), that was deleted there, or
   that exists and was not made by Shale is **refused and listed** with who changed it and when; the other pages go on, and the
   command ends with exit code 3. To take Shale's version, delete that page in the XWiki. Nothing is read back from the XWiki into a note.
+  If a sync changes that file while a push runs, Shale keeps the other version beside it (as `….conflict-<date>`) before it writes the state of the push, and the result of the push names the copy.
   **One exception, for a page nobody really changed:** when the page has another version, but its title and its text on the server are
   **exactly** what Shale would send now (and its files are the ones Shale sent, each in its version), the version is simply taken over: nothing is
   sent, and the page counts as unchanged. That is what happens after somebody opened the page in XWiki's editor and pressed "Done" with nothing

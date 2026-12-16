@@ -108,7 +108,9 @@ reads which files it leaves alone.
 - **Your own rules.** Type a pattern (`*.tmp`, `/Drafts/`) and press **Add**, or choose a folder from the list **Add a folder…**.
   **Remove** takes a rule out again. **Show files** lists the files a rule matches (and how many of them git tracks
   already); it asks git itself, so the list is what git does. **Edit .gitignore as text…** opens the whole file for
-  those who know the format.
+  those who know the format. The text is saved only if the file is still as it was when you opened the editor: when another program
+  changed the `.gitignore` meanwhile, nothing is saved, your text stays in the editor and the message says so; copy it, close the editor and open it again.
+  A `.gitignore` that cannot be read is not opened as an empty file.
 - **A push waits for your check.** Before a sync pushes, Shale looks at the files it would send. A file in one of
   those folders, or a note of the type `email`, `event`, `post` or `person`, that you have not checked is **not committed
   and not pushed**, and the sync says "push held back". The part **Waiting for your check before the push** lists the files and why.
