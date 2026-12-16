@@ -37,7 +37,11 @@ Choosing an item shows it in a split on the right, or in the place of the list i
 - The text of the item and then its **comments**, thirty at a time: **More comments** loads the next ones.
 - **Open in browser**, **Copy link** and **Copy as Markdown link**.
 
-Everything a forge sends is treated as **untrusted text**. Control characters and characters that turn text around are taken out of titles and names. A text is shown as plain text: `[[links]]` and `![[embeds]]` of your vault stay words, raw HTML is not drawn, a picture is only a link and is never loaded by itself, and a link opens only if it is a web address.
+Everything a forge sends is treated as **untrusted text**. Control characters and characters that turn text around are taken out of titles and names. A text is shown as plain text: `[[links]]` and `![[embeds]]` of your vault stay words, raw HTML is not drawn, and a link opens only if it is a web address; while the pointer is on a link, Shale says which host it really goes to, whatever the link's own words say, and says so when it will not open the address. `@name` and `#12` stay plain text. A picture that stands alone on a line follows the setting for pictures from the web (off by default): you see a box that says where the picture would come from, and a click loads that one; with the setting on, it loads when shown. Any other picture is only a link.
+
+# The command palette
+
+With a forge account, the command palette (Ctrl+Shift+P) has three commands. **Forge: open issue…** asks for one of your followed repositories and then the number of the issue (`12` or `#12`) and opens it with its detail. **Forge: open repo…** asks for one of your followed repositories, or any other repository of the account, and opens its issues. **Forge: refresh** asks the forge again for the list in the tab you are looking at, and for the item open in it.
 
 The views never make you wait: while an answer is on its way you see "Loading…", and when the add-on is not running you see that, with what was loaded before.
 

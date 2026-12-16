@@ -347,6 +347,7 @@ mod chat_archive_tests;
 mod chat_tests;
 mod event_people;
 mod forge;
+mod forge_palette;
 mod idle;
 mod open_program;
 #[cfg(all(test, target_os = "linux"))]

@@ -2,7 +2,7 @@
 
 use super::detail::{markdown_link, open_checked};
 use super::state::ForgeState;
-use super::text::{ago, blocks, inert, line, multiline, Block, MAX_BODY, MAX_LINE};
+use super::text::{ago, blocks, inert, line, link_hover, multiline, Block, MAX_BODY, MAX_LINE};
 use super::*;
 
 // spec: FRG-012
@@ -96,10 +96,31 @@ fn frg_013_control_and_direction_characters_of_a_body_are_removed_and_a_long_bod
 
 // spec: FRG-014
 #[test]
-fn frg_014_a_picture_of_a_body_is_a_link_and_is_never_loaded_by_itself() {
+fn frg_014_a_picture_inside_a_line_is_a_link_and_one_alone_on_its_line_is_left_to_the_setting_for_pictures_from_the_web() {
     assert_eq!(inert("![tracking](https://t.example/p.png)"), "[picture: tracking](https://t.example/p.png)");
-    let (parts, _) = blocks("![x](https://t.example/p.png)");
-    assert_eq!(parts, [Block::Para("[picture: x](https://t.example/p.png)".into())]);
+    let (parts, _) = blocks("see ![x](https://t.example/p.png) here");
+    assert_eq!(parts, [Block::Para("see [picture: x](https://t.example/p.png) here".into())], "inside a line it is a link and nothing loads");
+    let (parts, _) = blocks("before\n![x\u{202E}y](https://t.example/p.png)\nafter");
+    assert_eq!(parts, [Block::Para("before".into()), Block::Image { alt: "xy".into(), url: "https://t.example/p.png".into() }, Block::Para("after".into())], "alone on its line it is a picture, which `web_images` loads or not");
+    let (parts, _) = blocks("![x](file:///etc/passwd)\n![y](javascript:alert(1))\n![z](ftp://h.example/p.png)");
+    assert!(parts.iter().all(|b| !matches!(b, Block::Image { .. })), "an address that is no http or https address is never a picture to load: {parts:?}");
+}
+
+// spec: FRG-014
+#[test]
+fn frg_014_the_pointer_on_a_link_says_the_real_host_and_a_refused_address_says_it_is_not_opened() {
+    assert_eq!(link_hover("https://github.com/ada/shale/issues/1"), "Opens github.com");
+    assert_eq!(link_hover("https://evil.example/login"), "Opens evil.example", "the words of the link do not matter, the address does");
+    assert_eq!(link_hover("javascript:alert(1)"), "Shale does not open this address: javascript:alert(1)");
+    assert!(link_hover("https://good.example@evil.example/").starts_with("Shale does not open this address"), "an address with a user name is refused");
+    assert!(link_hover(&format!("file:///{}", "a".repeat(500))).chars().count() < 200, "a long address is cut");
+}
+
+// spec: FRG-014
+#[test]
+fn frg_014_at_user_and_a_number_sign_stay_plain_text_and_a_vault_link_is_broken() {
+    let (parts, _) = blocks("thanks @ada, see #12 and [[ada]] or #tag");
+    assert_eq!(parts, [Block::Para("thanks @ada, see #12 and \\[[ada]] or #tag".into())], "no `@user` or `#12` becomes a link; `[[` is guarded");
 }
 
 // spec: FRG-014

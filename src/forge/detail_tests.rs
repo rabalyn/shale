@@ -74,7 +74,7 @@ fn frg_013_a_hostile_body_is_shown_as_text_and_nothing_in_it_reorders_the_pane_o
     let h = open(ItemKind::Issue, HOSTILE);
     assert!(h.has_part("<script>alert(1)</script>"), "raw HTML is text: {:?}", h.text);
     assert!(h.has_part("<b>code stays text</b>"));
-    assert!(h.has_part("Private note") && h.has_part("picture: tracking"), "a vault link is text and a picture is a link");
+    assert!(h.has_part("Private note") && h.has_part("the image “tracking” from tracker.example.test"), "a vault link is text and a picture alone on its line is a box to click, as the setting for pictures from the web is off");
     assert!(h.has_part("Evilgnp.exe second line"), "the title lost its control and direction characters");
     let bad = |c: char| (c.is_control() && c != '\n') || matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{200B}'..='\u{200F}');
     assert!(h.text.iter().all(|t| !t.chars().any(bad)), "no painted text can reorder the pane: {:?}", h.text);

@@ -39,6 +39,7 @@ impl ShaleApp {
     pub(crate) fn register_palette_builtins(&mut self) {
         self.palette.set_source(SOURCE, commands());
         self.register_palette_handler(SOURCE, Arc::new(|app, flow| app.run_shale_command(flow)));
+        self.register_forge_palette();
     }
 
     fn run_shale_command(&mut self, flow: &Flow) {
