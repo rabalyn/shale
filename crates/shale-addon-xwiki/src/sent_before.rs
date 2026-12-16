@@ -7,7 +7,7 @@
 //! comment is `<!~-~- x ~-~->` (the `>` has a `~` before it at the start of a line). What is in `{{code}}…{{/code}}`, `{{{…}}}` or `##…##` is code or verbatim and no comment.
 
 use crate::client::Remote;
-use crate::push::Decision;
+use crate::push::{Decision, Stored};
 
 /// The text without its code and verbatim parts (each is one space): a `%%` in code is no comment.
 fn without_code(text: &str) -> String {
@@ -29,28 +29,35 @@ fn without_code(text: &str) -> String {
     out
 }
 
-/// How many comments the text of a page shows: `%%` … `%%` and `<!~-~-` … `~-~->`, over lines too; a sign that is never closed is no comment (as for `find`).
-fn comments_in(text: &str) -> usize {
-    let plain = without_code(text);
-    let mut rest = plain.as_str();
+/// How many comments `text` shows: for each of `shapes` (opener, closer) the text from an opener to the next closer, over lines too; a sign that is never closed is no comment (as
+/// for `find`). `tilde` says that the closer of the shape may be followed by the `~` the writer puts before a `>` at the start of a line.
+fn count(text: &str, shapes: &[(&str, &str)], tilde: bool) -> usize {
+    let mut rest = text;
     let mut n = 0;
     loop {
-        let next = [("%%", "%%"), ("<!~-~-", "~-~-")].into_iter().filter_map(|(open, close)| rest.find(open).map(|at| (at, open, close))).min_by_key(|m| m.0);
+        let next = shapes.iter().filter_map(|(open, close)| rest.find(open).map(|at| (at, open, close))).min_by_key(|m| m.0);
         let Some((at, open, close)) = next else { return n };
         let after = &rest[at + open.len()..];
         let Some(end) = after.find(close) else { return n };
-        // (a closing `-->` is `~-~->` or, at the start of a line, `~-~-~>`)
         let tail = &after[end + close.len()..];
-        rest = tail.strip_prefix('~').unwrap_or(tail);
+        rest = if tilde { tail.strip_prefix('~').unwrap_or(tail) } else { tail };
         n += 1;
     }
 }
 
-/// The line for the page of note `key` when the server's text holds a comment that `ours` (the text to send) does not, or none. `decision` says what happens to the page:
-/// an update takes the comment off the page (a dry run: would), a refused page keeps it. The comment itself is never in the line.
-pub fn warning(key: &str, remote: Option<&Remote>, ours: &str, decision: &Decision, dry_run: bool) -> Option<String> {
-    let theirs = remote?.content.as_deref()?;
-    if comments_in(theirs) <= comments_in(ours) {
+/// How many comments the page shows, as the writer wrote them: in the text `%%` … `%%` and `<!~-~-` … `~-~->` (the `--` pair is escaped, a `>` at the start of a line too), and
+/// in the title, which the writer takes as it is, `%%` … `%%` and `<!--` … `-->`.
+fn comments_in(title: Option<&str>, content: Option<&str>) -> usize {
+    let body = content.map_or(0, |c| count(&without_code(c), &[("%%", "%%"), ("<!~-~-", "~-~-")], true));
+    body + title.map_or(0, |t| count(t, &[("%%", "%%"), ("<!--", "-->")], false))
+}
+
+/// The line for the page of note `key` when the server's title or text holds a comment that `ours` (the title and the text to send) does not, and Shale made the page
+/// (`stored`: a page that is not Shale's is a colleague's, and a `%%` there says nothing about us), or none. `decision` says what happens to the page: an update takes the
+/// comment off the page (a dry run: would), a refused page may have been changed since, so its text is said to *look like* a comment. The comment itself is never in the line.
+pub fn warning(key: &str, stored: Option<&Stored>, remote: Option<&Remote>, ours: (&str, &str), decision: &Decision, dry_run: bool) -> Option<String> {
+    let (remote, _) = remote.zip(stored)?;
+    if comments_in(remote.title.as_deref(), remote.content.as_deref()) <= comments_in(Some(ours.0), Some(ours.1)) {
         return None;
     }
     match decision {
@@ -58,7 +65,9 @@ pub fn warning(key: &str, remote: Option<&Remote>, ours: &str, decision: &Decisi
             let takes = if dry_run { "this push would take it off the page" } else { "this push takes it off the page" };
             Some(format!("{key}: a private comment was sent before: {takes}, but the XWiki keeps it in the history of the page"))
         }
-        Decision::Refuse(_) => Some(format!("{key}: a private comment that was sent before is still on the page, which is not updated, and the XWiki keeps it in the history of the page")),
+        Decision::Refuse(_) => {
+            Some(format!("{key}: its page still shows text that looks like a private comment; if an earlier push sent it, it is still on the page, which is not updated, and the XWiki keeps it in the history of the page"))
+        }
         Decision::Create | Decision::Same | Decision::TakeOver(_) => None,
     }
 }

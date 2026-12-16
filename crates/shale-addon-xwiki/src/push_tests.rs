@@ -1685,7 +1685,7 @@ fn xwiki_190_a_page_that_holds_a_comment_sent_before_is_updated_and_the_line_nam
 
 // spec: XWIKI-190
 #[test]
-fn xwiki_190_a_refused_page_says_the_comment_is_still_on_it() {
+fn xwiki_190_a_refused_page_says_its_text_looks_like_a_comment_that_an_earlier_push_may_have_sent() {
     let mut w = world("xwiki-push-comment-refused");
     w.host.note("A.md", &commented_doc("A"));
     assert_eq!(w.go().outcome, SinkOutcome::Done);
@@ -1697,7 +1697,7 @@ fn xwiki_190_a_refused_page_says_the_comment_is_still_on_it() {
     assert_eq!(count(&r, "refused"), 1, "{r:?}");
     let said = said_before(&r);
     assert_eq!(said.len(), 1, "{:?}", r.lines);
-    assert!(said[0].starts_with("A.md: ") && said[0].contains("still on the page") && !said[0].contains("SECRET"), "{}", said[0]);
+    assert!(said[0].starts_with("A.md: ") && said[0].contains("looks like a private comment") && said[0].contains("if an earlier push sent it") && !said[0].contains("SECRET"), "{}", said[0]);
 }
 
 // spec: XWIKI-190
@@ -1714,4 +1714,22 @@ fn xwiki_190_a_percent_sign_in_code_and_a_clean_page_say_nothing() {
     let r = w.go();
     assert_eq!(count(&r, "changed"), 2, "{r:?}");
     assert!(said_before(&r).is_empty(), "{:?}", r.lines);
+}
+
+// spec: XWIKI-190
+#[test]
+fn xwiki_190_a_comment_only_in_the_title_of_a_page_is_told_and_the_page_is_updated() {
+    let mut w = world("xwiki-push-comment-title");
+    w.host.note("T.md", &text_doc("Head %%SECRET%% and <!-- SECRET -->", "same body"));
+    assert_eq!(w.go().outcome, SinkOutcome::Done);
+    assert!(w.host.xwiki.pages["Docs.T"].title.contains("%%SECRET%%"), "{}", w.host.xwiki.pages["Docs.T"].title);
+    w.host.entries.clear();
+    w.host.note("T.md", &text_doc("Head and", "same body"));
+    let r = w.go();
+    assert_eq!(count(&r, "changed"), 1, "{r:?}");
+    let said = said_before(&r);
+    assert_eq!(said.len(), 1, "{:?}", r.lines);
+    assert!(said[0].starts_with("T.md: a private comment was sent before: this push takes it off the page"), "{}", said[0]);
+    assert!(r.lines.iter().all(|l| !l.text.contains("SECRET")), "{r:?}");
+    assert_eq!(w.host.xwiki.pages["Docs.T"].title, "Head and");
 }
