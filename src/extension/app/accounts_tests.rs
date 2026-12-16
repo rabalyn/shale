@@ -651,7 +651,8 @@ fn ext_390_an_add_on_that_is_off_or_not_installed_says_so_in_words_and_a_calenda
     assert_eq!(f.app.form().unwrap().action_state("check"), RowState::Said(Err("Paper is switched off: turn it on in Settings \u{2192} Add-ons".to_string())));
     assert!(f.made.lock().unwrap().is_empty());
     let calendar: shale_source_protocol::Manifest = serde_json::from_value(json!({"id": "caldav", "version": "0.1.0", "protocol": {"min": "1.0", "max": "1.1"}, "families": ["icalendar"]})).unwrap();
-    assert_eq!(super::accounts::form_needs(&calendar), ["item-versions", "item-write", "collection-discovery"]);
+    assert_eq!(super::accounts::form_needs(&calendar), crate::extension::accounts::CALENDAR_NEEDS);
+    assert!(!crate::extension::accounts::CALENDAR_NEEDS.is_empty());
     let other: shale_source_protocol::Manifest = serde_json::from_value(json!({"id": "zammad", "version": "0.1.0", "protocol": {"min": "1.0", "max": "1.1"}})).unwrap();
     assert!(super::accounts::form_needs(&other).is_empty());
 }

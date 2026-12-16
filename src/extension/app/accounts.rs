@@ -19,7 +19,7 @@ use crate::logins::Login;
 use crate::vault::Vault;
 use crate::vault_state::VaultSettings;
 use serde_json::{json, Map, Value};
-use shale_source_protocol::{feature, methods, InvokeParams, Manifest, NeedsConfirm};
+use shale_source_protocol::{methods, InvokeParams, Manifest, NeedsConfirm};
 use std::collections::BTreeMap;
 use std::io;
 use std::path::Path;
@@ -83,13 +83,10 @@ fn has_accounts(m: &Manifest) -> bool {
 }
 
 /// The features a call of the form needs the add-on to speak (EXT-390): none for most add-ons; a calendar add-on's `invoke` asks the host for the versions of items,
-/// writes and the discovery of collections (EXT-192, CalDAV's `NEEDED`), which the call then announces.
+/// writes and the discovery of collections (EXT-192, CalDAV's `NEEDED`). They are the shared list of the calendar family (`accounts::family_features`, #1478), the one
+/// the other calls of the host announce.
 pub(super) fn form_needs(m: &Manifest) -> Vec<&'static str> {
-    if m.families.contains(&shale_source_protocol::Family::Icalendar) {
-        vec![feature::ITEM_VERSIONS, feature::ITEM_WRITE, feature::COLLECTION_DISCOVERY]
-    } else {
-        Vec::new()
-    }
+    accounts::family_features(Some(m)).to_vec()
 }
 
 /// The account `account` of add-on `addon` is gone: the answers about its redirects go too (SEC-066, #1455). A list that cannot be written keeps them, which
