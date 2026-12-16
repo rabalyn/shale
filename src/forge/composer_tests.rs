@@ -5,6 +5,7 @@
 use super::composer::{Composer, Env, Intent, Phase, DEBOUNCE};
 use super::drafts::{key_of, Draft, Store};
 use super::fake::*;
+use super::state::ForgeState;
 use super::testkit::H;
 use super::*;
 use eframe::egui::{Event, Key, Modifiers};
@@ -47,7 +48,7 @@ fn preview(h: &mut H, text: &str) {
 }
 
 fn env() -> Env {
-    Env { now: 1_000, write: true, account_name: "Home".into(), host: "git.example.test".into(), labels: vec![] }
+    Env { now: 1_000, write: true, account_name: "Home".into(), host: "git.example.test".into(), labels: vec![], item_labels: vec![] }
 }
 
 fn composer_at(path: PathBuf) -> Composer {
@@ -425,20 +426,292 @@ fn frg_182_close_asks_one_confirm_line_naming_the_target_and_a_cancelled_confirm
 
 // spec: FRG-182
 #[test]
-fn frg_182_labels_are_chosen_reviewed_in_one_confirm_line_and_sent_as_the_exact_list() {
+fn frg_182_labels_are_changed_in_the_editor_and_the_confirm_line_names_what_is_added_and_what_is_taken_away() {
     let (mut h, _dir) = open();
+    let items_before = h.commands().iter().filter(|c| matches!(c, ForgeCommand::Item(_))).count();
     h.click("forge:labels");
+    let items_after = h.commands().iter().filter(|c| matches!(c, ForgeCommand::Item(_))).count();
+    assert_eq!(items_after, items_before + 1, "opening the editor asks for the item again");
     h.click("forge:labels:review");
-    assert!(h.has_part("Set the labels of ada/shale#1 to"), "{:?}", h.text);
+    assert!(h.has_part("Nothing is added and nothing is taken away") && h.rect("forge:labels:confirm").is_none(), "no change, no confirm: {:?}", h.text);
+    h.click("forge:labels:label:addons");
+    h.type_into("forge:labels:name", "needs, a comma");
+    h.click("forge:labels:add");
+    h.click("forge:labels:review");
+    assert!(h.has_part("Add: needs, a comma. Take away: addons. Result: search, needs, a comma"), "{:?}", h.text);
     assert!(h.acts().is_empty());
     h.click("forge:labels:cancel");
     h.click("forge:labels:review");
     h.click("forge:labels:confirm");
     let acts = h.acts();
     assert_eq!(acts.len(), 1);
-    assert!(matches!(&acts[0].1, Act::SetLabels { number: 1, labels, .. } if labels.iter().any(|l| l == "addons") && labels.iter().any(|l| l == "search")), "{:?}", acts);
+    assert!(matches!(&acts[0].1, Act::SetLabels { number: 1, labels, .. } if labels == &["search".to_string(), "needs, a comma".to_string()]), "a name with a comma is one name: {acts:?}");
 }
 
+fn labels_box(c: &mut Composer, current: &[String]) -> String {
+    let template = Act::SetLabels { repo: "o/r".into(), kind: ItemKind::Issue, number: 4, labels: vec![] };
+    c.edit_labels("acc", template.clone(), current);
+    key_of("acc", &template)
+}
+
+fn names(n: usize) -> Vec<String> {
+    (0..n).map(|i| format!("label {i}")).collect()
+}
+
+// spec: FRG-182
+#[test]
+fn frg_182_labels_are_never_cut_an_item_with_many_labels_loses_none_and_one_with_too_many_cannot_be_edited_here() {
+    let dir = test_dir::TestDir::new("forge-labels-many");
+    let mut c = composer_at(file_of(&dir));
+    let mut current = names(35);
+    current.push("with, a comma".into());
+    let key = labels_box(&mut c, &current);
+    c.entry_mut(&key).unwrap().labels.added.push("one more".into());
+    let env = Env { item_labels: current.clone(), ..env() };
+    c.apply(&key, Intent::Preview, &env);
+    let (_, act) = sent(c.apply(&key, Intent::Confirm, &env));
+    let mut want = current.clone();
+    want.push("one more".into());
+    assert!(matches!(&act, Act::SetLabels { labels, .. } if *labels == want), "all 36 names, the comma inside one of them: {act:?}");
+    // more than one write can carry: said in words, no confirm, nothing cut
+    let mut c = composer_at(file_of(&dir));
+    let many = names(101);
+    let key = labels_box(&mut c, &many);
+    assert!(c.get(&key).unwrap().labels.too_many);
+    c.entry_mut(&key).unwrap().labels.added.push("x".into());
+    let env = Env { item_labels: many, ..env() };
+    c.apply(&key, Intent::Preview, &env);
+    let e = c.get(&key).unwrap();
+    assert!(matches!(e.phase, Phase::Editing) && e.notice.as_deref().is_some_and(|n| n.contains("cannot be edited here")), "{:?}", e.notice);
+    assert!(c.apply(&key, Intent::Confirm, &env).is_none());
+    // a new issue with too many names: a problem of the write, not a cut
+    let issue = c.open("acc", Act::CreateIssue { repo: "o/r".into(), title: String::new(), body: String::new(), labels: vec![] }).unwrap();
+    let e = c.entry_mut(&issue).unwrap();
+    (e.fields.title, e.fields.labels) = ("A title".into(), names(101).join(", "));
+    c.apply(&issue, Intent::Preview, &env());
+    assert!(matches!(c.get(&issue).unwrap().phase, Phase::Editing) && c.get(&issue).unwrap().notice.is_some(), "no preview, and nothing cut");
+}
+
+// spec: FRG-182
+#[test]
+fn frg_182_the_labels_list_is_made_again_from_the_newest_labels_at_the_confirm_and_a_changed_line_sends_nothing() {
+    let dir = test_dir::TestDir::new("forge-labels-newest");
+    let mut c = composer_at(file_of(&dir));
+    let current = vec!["bug".to_string(), "old".to_string()];
+    let key = labels_box(&mut c, &current);
+    c.entry_mut(&key).unwrap().labels.removed.push("old".into());
+    let env = Env { item_labels: current, ..env() };
+    c.apply(&key, Intent::Preview, &env);
+    // somebody added a label since the review
+    let newer = Env { item_labels: vec!["bug".into(), "old".into(), "late".into()], ..env.clone() };
+    assert!(c.apply(&key, Intent::Confirm, &newer).is_none(), "nothing is sent on the press that found the line changed");
+    let e = c.get(&key).unwrap();
+    assert!(e.notice.as_deref().is_some_and(|n| n.contains("changed meanwhile")), "{:?}", e.notice);
+    assert!(matches!(&e.phase, Phase::Confirm { act: Act::SetLabels { labels, .. } } if *labels == ["bug".to_string(), "late".to_string()]), "the new line is the one on screen");
+    let (_, act) = sent(c.apply(&key, Intent::Confirm, &newer));
+    assert!(matches!(&act, Act::SetLabels { labels, .. } if *labels == ["bug".to_string(), "late".to_string()]), "{act:?}");
+}
+
+// spec: FRG-183
+#[test]
+fn frg_183_a_reaction_click_after_a_confirm_that_stayed_open_sends_the_write_that_was_clicked() {
+    let dir = test_dir::TestDir::new("forge-react-stays");
+    let mut c = composer_at(file_of(&dir));
+    let react = |remove| Act::React { repo: "o/r".into(), kind: ItemKind::Issue, number: 1, comment: None, content: "+1".into(), remove };
+    let armed = fault::arm(Step::OpenTemp, 0, Fault::Error);
+    assert!(c.quick_send("acc", react(false), &env()).is_none(), "the mark could not be saved: nothing was sent");
+    drop(armed);
+    let (_, act) = sent(c.quick_send("acc", react(true), &env()));
+    assert_eq!(act, react(true), "the click for taking it back sends taking it back, not the add that was left open");
+}
+
+// spec: FRG-187
+#[test]
+fn frg_187_a_draft_that_cannot_be_read_locks_the_box_is_not_written_over_and_is_read_again_on_a_retry() {
+    let dir = test_dir::TestDir::new("forge-unreadable");
+    let path = file_of(&dir);
+    let mut c = composer_at(path.clone());
+    let key = ready(&mut c, 1, "the text that was saved");
+    sent(c.apply(&key, Intent::Send, &env()));
+    drop(c);
+    // the file cannot be read now (a folder stands where it was)
+    let kept = path.with_extension("kept");
+    std::fs::rename(&path, &kept).unwrap();
+    std::fs::create_dir_all(&path).unwrap();
+    let mut c = composer_at(path.clone());
+    let key = c.open("acc", Act::Comment { repo: "o/r".into(), kind: ItemKind::Issue, number: 1, body: String::new() }).unwrap();
+    assert!(c.get(&key).unwrap().locked.is_some(), "the box is locked, with the reason");
+    c.entry_mut(&key).unwrap().fields.body = "typed over it".into();
+    c.entry_mut(&key).unwrap().edited();
+    c.flush_all(1);
+    assert!(path.is_dir(), "nothing was written over what could not be read");
+    c.apply(&key, Intent::Preview, &env());
+    assert!(c.apply(&key, Intent::Send, &env()).is_none() && !matches!(c.get(&key).unwrap().phase, Phase::Sending { .. }));
+    // it can be read again: the saved text and its mark come back, not the typed text
+    std::fs::remove_dir(&path).unwrap();
+    std::fs::rename(&kept, &path).unwrap();
+    c.apply(&key, Intent::Retry, &env());
+    let e = c.get(&key).unwrap();
+    assert!(e.locked.is_none() && matches!(e.phase, Phase::Unsure { .. }) && e.fields.body == "the text that was saved", "{:?}", e.locked);
+}
+
+// spec: FRG-187
+#[test]
+fn frg_187_an_item_whose_saved_writes_could_not_be_read_is_looked_up_again_later() {
+    let _held = crate::ui_test_support::HeldClock::new();
+    let dir = test_dir::TestDir::new("forge-resume-retry");
+    let path = file_of(&dir);
+    let mut c = composer_at(path.clone());
+    let react = Act::React { repo: "o/r".into(), kind: ItemKind::Issue, number: 3, comment: None, content: "+1".into(), remove: false };
+    sent(c.quick_send("acc", react, &env()));
+    drop(c);
+    let kept = path.with_extension("kept");
+    std::fs::rename(&path, &kept).unwrap();
+    std::fs::create_dir_all(&path).unwrap();
+    let mut c = composer_at(path.clone());
+    c.resume_item("acc", "o/r", ItemKind::Issue, 3);
+    assert!(c.quick_keys("acc", "o/r", ItemKind::Issue, 3).is_empty());
+    std::fs::remove_dir(&path).unwrap();
+    std::fs::rename(&kept, &path).unwrap();
+    crate::scheduler::advance(DEBOUNCE * 6);
+    c.resume_item("acc", "o/r", ItemKind::Issue, 3);
+    assert_eq!(c.quick_keys("acc", "o/r", ItemKind::Issue, 3).len(), 1, "the write that was not known is shown after the read worked");
+}
+
+// spec: FRG-183
+#[test]
+fn frg_183_a_look_after_send_again_still_reaches_back_to_the_first_press_and_a_found_write_starts_over() {
+    let dir = test_dir::TestDir::new("forge-first-press");
+    let path = file_of(&dir);
+    let mut c = composer_at(path.clone());
+    let key = ready(&mut c, 1, "text");
+    let at = |now| Env { now, ..env() };
+    let look = |c: &mut Composer, key: &str| match c.check(key) {
+        Some(ForgeCommand::ActLookup { send, since, .. }) => (send, since),
+        other => panic!("a look was expected: {other:?}"),
+    };
+    let (send, _) = sent(c.apply(&key, Intent::Send, &at(10_000)));
+    c.on_acted(send, ActOutcome::Unsure("broke".into()));
+    let (lookup, since) = look(&mut c, &key);
+    assert_eq!(since, 10_000 - 600);
+    c.on_looked(lookup, Lookup::NotFound);
+    c.apply(&key, Intent::SendAgain, &at(20_000));
+    assert_eq!(c.store.get(&key).unwrap().unwrap().first_press, Some(10_000), "the first press is in the draft too");
+    c.apply(&key, Intent::Preview, &at(20_000));
+    let (send, _) = sent(c.apply(&key, Intent::Send, &at(20_000)));
+    c.on_acted(send, ActOutcome::Unsure("broke again".into()));
+    assert_eq!(look(&mut c, &key).1, 10_000 - 600, "the second press does not move the window of the look");
+    // after a restart too
+    let mut next = composer_at(path);
+    let key2 = next.open("acc", Act::Comment { repo: "o/r".into(), kind: ItemKind::Issue, number: 1, body: String::new() }).unwrap();
+    assert_eq!(look(&mut next, &key2).1, 10_000 - 600);
+    // a write that was found is a new write: the next press is a first press again
+    let mut c = composer_at(file_of(&test_dir::TestDir::new("forge-first-press-found")));
+    let key = ready(&mut c, 1, "text");
+    let (send, _) = sent(c.apply(&key, Intent::Send, &at(10_000)));
+    c.on_acted(send, ActOutcome::Unsure("broke".into()));
+    let (lookup, _) = look(&mut c, &key);
+    c.on_looked(lookup, Lookup::Found(Done::Comment(Comment { id: "f".into(), author: "a".into(), body: "text".into(), body_truncated: false, created: 0, reactions: vec![] })));
+    c.apply(&key, Intent::SendAgain, &at(20_000));
+    c.apply(&key, Intent::Preview, &at(20_000));
+    let (send, _) = sent(c.apply(&key, Intent::Send, &at(20_000)));
+    c.on_acted(send, ActOutcome::Unsure("again".into()));
+    assert_eq!(look(&mut c, &key).1, 20_000 - 600);
+    // and editing the text starts over as well
+    let mut c = composer_at(file_of(&test_dir::TestDir::new("forge-first-press-edit")));
+    let key = ready(&mut c, 1, "text");
+    let (send, _) = sent(c.apply(&key, Intent::Send, &at(10_000)));
+    c.on_acted(send, ActOutcome::Unsure("broke".into()));
+    let (lookup, _) = look(&mut c, &key);
+    c.on_looked(lookup, Lookup::NotFound);
+    c.apply(&key, Intent::SendAgain, &at(20_000));
+    c.entry_mut(&key).unwrap().fields.body = "other text".into();
+    c.entry_mut(&key).unwrap().edited();
+    c.apply(&key, Intent::Preview, &at(20_000));
+    let (send, _) = sent(c.apply(&key, Intent::Send, &at(20_000)));
+    c.on_acted(send, ActOutcome::Unsure("again".into()));
+    assert_eq!(look(&mut c, &key).1, 20_000 - 600, "another text is another write");
+}
+
+// spec: FRG-183
+#[test]
+fn frg_183_a_write_without_a_source_is_refused_in_words_and_a_source_that_is_replaced_makes_writes_not_known() {
+    let mut st = ForgeState::new();
+    st.sync_accounts(&accounts());
+    let dir = test_dir::TestDir::new("forge-no-source");
+    st.composer = composer_at(file_of(&dir));
+    let key = ready(&mut st.composer, 1, "nobody listens");
+    let cmd = st.composer.apply(&key, Intent::Send, &env()).expect("the box sends");
+    st.send_cmd(cmd);
+    let e = st.composer.get(&key).unwrap();
+    assert!(matches!(e.phase, Phase::Editing) && e.fields.body == "nobody listens", "not stuck in sending");
+    assert!(e.notice.as_deref().is_some_and(|n| n.contains("not connected")), "{:?}", e.notice);
+    // a source that is replaced while a write and a look are on their way
+    let (mut h, _dir) = open();
+    h.plan.lock().unwrap().hold = true;
+    preview(&mut h, "on its way");
+    h.click("forge:comment:send");
+    assert!(matches!(h.st.composer.get(&key1()).unwrap().phase, Phase::Sending { .. }));
+    let waker = h.st.waker();
+    let held = || {
+        let source = FakeSource::new(waker.clone());
+        source.plan.lock().unwrap().hold = true;
+        Box::new(source)
+    };
+    h.st.set_source(held());
+    let e = h.st.composer.get(&key1()).unwrap();
+    assert!(matches!(&e.phase, Phase::Unsure { why, .. } if why.contains("replaced")), "the write is not known now");
+    h.frame(vec![]);
+    h.click("forge:comment:check");
+    h.st.set_source(held());
+    let e = h.st.composer.get(&key1()).unwrap();
+    assert!(matches!(&e.phase, Phase::Unsure { lookup: None, found: Some(Lookup::Failed(_)), .. }), "the look did not work");
+}
+
+// spec: FRG-010
+#[test]
+fn frg_010_unsent_texts_that_cannot_be_counted_or_removed_are_told_with_the_file_and_removed_later() {
+    let _held = crate::ui_test_support::HeldClock::new();
+    let dir = test_dir::TestDir::new("forge-removal");
+    let path = file_of(&dir);
+    let mut st = ForgeState::new();
+    st.composer = composer_at(path.clone());
+    st.composer.store.put(Draft { key: "acc|o/r|comment|issue|1".into(), account: "acc".into(), act: comment_act(1, "kept text"), sending_since: None, first_press: None, updated: 1 }).unwrap();
+    let kept = path.with_extension("kept");
+    std::fs::rename(&path, &kept).unwrap();
+    std::fs::create_dir_all(&path).unwrap();
+    let told = st.warn_removal("acc").expect("not counted is told, and the removal waits");
+    assert!(told.contains("drafts.json") && told.contains("could not be counted"), "{told}");
+    assert_eq!(st.warn_removal("acc"), None, "the next press removes");
+    st.account_removed("acc");
+    assert!(st.messages.iter().any(|m| m.contains("drafts.json") && m.contains("could not be removed")), "{:?}", st.messages);
+    // the file can be read again: the removal that was remembered is done
+    std::fs::remove_dir(&path).unwrap();
+    std::fs::rename(&kept, &path).unwrap();
+    crate::scheduler::advance(DEBOUNCE * 6);
+    st.composer.tick(crate::scheduler::now(), 1);
+    assert!(Store::at(path).of_account("acc").unwrap().is_empty(), "the drafts went with the account after all");
+}
+
+// spec: FRG-185
+#[test]
+fn frg_185_a_new_comment_on_a_long_thread_stays_after_the_refresh_and_after_more_comments_and_is_drawn_once() {
+    let (mut h, _dir) = open();
+    h.open_item(TALKY);
+    let thread = ItemKey { r: h.r.clone().unwrap(), id: TALKY.into() };
+    assert!(h.st.details[&thread].next_page.is_some(), "the thread has a next page");
+    h.type_into("forge:comment:body", "posted on a long thread");
+    h.click("forge:comment:preview");
+    h.click("forge:comment:send");
+    h.settle("the refreshed item", |h| !h.st.waiting());
+    h.frame(vec![]);
+    let drawn = |h: &H| h.text.iter().filter(|t| t.contains("posted on a long thread")).count();
+    assert_eq!(drawn(&h), 1, "the refresh brought the first page only, and the comment is still there, once: {:?}", h.text);
+    h.click("forge:more-comments");
+    h.settle("the second page", |h| !h.st.waiting());
+    h.frame(vec![]);
+    assert_eq!(drawn(&h), 1, "after the page that has it, still once");
+}
 // spec: FRG-182, FRG-183
 #[test]
 fn frg_182_a_reaction_is_sent_by_its_click_and_taken_back_by_clicking_it_again_on_an_item_and_on_a_comment() {
@@ -521,9 +794,9 @@ fn frg_010_removing_an_account_with_unsent_texts_tells_the_person_first_and_remo
     let (mut h, dir) = open();
     h.type_into("forge:comment:body", "an unsent text");
     h.st.flush_drafts();
-    let other = Draft { key: "other|o/r|comment|issue|1".into(), account: "other".into(), act: comment_act(1, "other account"), sending_since: None, updated: 1 };
+    let other = Draft { key: "other|o/r|comment|issue|1".into(), account: "other".into(), act: comment_act(1, "other account"), sending_since: None, first_press: None, updated: 1 };
     h.st.composer.store.put(other).unwrap();
-    assert_eq!(h.st.warn_removal(FORGEJO), Some(1), "the person is told how many there are, and nothing is removed yet");
+    assert!(h.st.warn_removal(FORGEJO).is_some_and(|w| w.contains("1 unsent text")), "the person is told how many there are, and nothing is removed yet");
     assert_eq!(on_disk(&dir).len(), 1);
     assert_eq!(h.st.warn_removal(FORGEJO), None, "the next press goes through");
     h.st.account_removed(FORGEJO);
@@ -576,9 +849,9 @@ fn frg_185_a_found_write_and_a_done_write_are_put_into_the_item_the_view_holds()
     preview(&mut h, "added now");
     h.click("forge:comment:send");
     h.frame(vec![]);
-    let d = &h.st.details[&key];
-    assert_eq!(d.comments.len(), before + 1);
-    assert_eq!(d.comments.last().unwrap().body, "added now");
+    assert_eq!(h.st.details[&key].comments.len(), before, "the new comment is kept apart until a page has it");
+    h.settle("the refreshed item", |h| !h.st.waiting());
+    assert_eq!(h.text.iter().filter(|t| t.contains("added now")).count(), 1, "it is in the timeline, once: {:?}", h.text);
     h.extra
         .lock()
         .unwrap()

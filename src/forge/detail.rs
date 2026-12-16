@@ -159,20 +159,15 @@ fn buttons(ui: &mut Ui, st: &mut ForgeState, key: &ItemKey, data: &DetailData, a
 
 /// The comment timeline: the comments that arrived, then the button for the next page (FRG-136).
 fn comments(ui: &mut Ui, st: &mut ForgeState, key: &ItemKey, data: &DetailData, asks: &mut Vec<Ask>) {
-    let pal = theme::palette();
-    if data.comments.is_empty() && data.next_page.is_none() {
+    // the comments this window posted that no page has brought yet are drawn after the others, once each (FRG-185)
+    let posted = st.posted_of(key, &data.comments);
+    if data.comments.is_empty() && data.next_page.is_none() && posted.is_empty() {
         return;
     }
     ui.add_space(6.0);
     ui.label(RichText::new(crate::i18n::tr_count("forge-comments-title", data.detail.item.comments as usize)).strong());
-    for c in &data.comments {
-        ui.separator();
-        let when = ago(st.now, c.created);
-        ui.label(RichText::new(format!("{} · {when}", c.author)).color(pal.muted).size(12.5));
-        if let Some(url) = text::draw_body(ui, &c.body, c.body_truncated) {
-            open_checked(st, asks, &url);
-        }
-        super::composer::reactions_row(ui, st, key, Some(&c.id), &c.reactions);
+    for c in data.comments.iter().chain(posted.iter()) {
+        one_comment(ui, st, key, c, asks);
     }
     if data.next_page.is_some() {
         let label = if data.more_asked { crate::i18n::tr("forge-loading") } else { crate::i18n::tr("forge-more-comments") };
@@ -182,4 +177,15 @@ fn comments(ui: &mut Ui, st: &mut ForgeState, key: &ItemKey, data: &DetailData, 
             st.more_comments(key);
         }
     }
+}
+
+fn one_comment(ui: &mut Ui, st: &mut ForgeState, key: &ItemKey, c: &Comment, asks: &mut Vec<Ask>) {
+    let pal = theme::palette();
+    ui.separator();
+    let when = ago(st.now, c.created);
+    ui.label(RichText::new(format!("{} · {when}", c.author)).color(pal.muted).size(12.5));
+    if let Some(url) = text::draw_body(ui, &c.body, c.body_truncated) {
+        open_checked(st, asks, &url);
+    }
+    super::composer::reactions_row(ui, st, key, Some(&c.id), &c.reactions);
 }

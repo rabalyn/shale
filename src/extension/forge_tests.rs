@@ -449,9 +449,9 @@ fn frg_183_a_look_sends_reads_only_needs_no_write_permission_and_says_found_not_
     }
 }
 
-// spec: FRG-188
+// spec: FRG-192
 #[test]
-fn frg_188_an_older_answer_of_the_same_list_never_covers_a_newer_one_in_either_order_of_arrival() {
+fn frg_192_an_older_answer_of_the_same_list_never_covers_a_newer_one_in_either_order_of_arrival() {
     for older_first in [true, false] {
         let (link, mut source) = rig();
         source.command(ForgeCommand::List(list_key(1)));
@@ -471,9 +471,9 @@ fn frg_188_an_older_answer_of_the_same_list_never_covers_a_newer_one_in_either_o
     }
 }
 
-// spec: FRG-188
+// spec: FRG-192
 #[test]
-fn frg_188_the_failure_of_an_older_request_and_an_older_item_do_not_replace_what_a_newer_one_gave() {
+fn frg_192_the_failure_of_an_older_request_and_an_older_item_do_not_replace_what_a_newer_one_gave() {
     let (link, mut source) = rig();
     let key = ItemKey { r: repo(ItemKind::Issue), id: "12".into() };
     source.command(ForgeCommand::Item(key.clone()));

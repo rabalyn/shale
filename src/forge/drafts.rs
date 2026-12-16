@@ -34,6 +34,10 @@ pub struct Draft {
     /// Seconds since 1970 of the first press of Send, while the answer is not known: a draft found with this mark is not known to have arrived (FRG-183).
     #[serde(default)]
     pub sending_since: Option<i64>,
+    /// Seconds since 1970 of the first press of Send of this text, kept when the person sends it again after a look that did not find it, so that the next look still reaches back
+    /// to the first write (an older file has none).
+    #[serde(default)]
+    pub first_press: Option<i64>,
     #[serde(default)]
     pub updated: i64,
 }
@@ -80,6 +84,8 @@ pub struct Store {
     blocked: Option<String>,
     /// What the person is to be told about the file (a damaged one that was set aside), until the composer took it.
     problems: Mutex<Vec<String>>,
+    /// What was told already: the same trouble found again on the next try is not told again.
+    told: Mutex<Vec<String>>,
 }
 
 /// The folder of the drafts: its own folder, so that it can be made private.
@@ -90,7 +96,7 @@ pub fn default_path() -> Option<PathBuf> {
 impl Store {
     /// The store over the file `path`.
     pub fn at(path: PathBuf) -> Store {
-        Store { path: Some(path), blocked: None, problems: Mutex::default() }
+        Store { path: Some(path), blocked: None, problems: Mutex::default(), told: Mutex::default() }
     }
 
     /// Tells the store which vault is open: a file that would lie inside it is never written (the vault is synced, published and read by other programs).
@@ -129,13 +135,27 @@ impl Store {
         }
     }
 
-    /// The file as it is now and whether it may be written. A damaged file is set aside by `vault_state::load` and the person is told.
-    fn read(&self, path: &Path) -> (File, bool) {
+    /// The file as it is now, whether it may be written, and whether it could not be read at all (it is there, and its content is not known: nothing may be taken for what it holds,
+    /// and nothing written over it). A damaged file is set aside by `vault_state::load` and the person is told.
+    fn read(&self, path: &Path) -> (File, bool, bool) {
         let loaded = vault_state::load::<File>(path);
+        let unreadable = loaded.existed && !loaded.writable && loaded.bytes.is_none();
         if let Some(problem) = loaded.problem {
-            self.problems.lock().unwrap_or_else(|e| e.into_inner()).push(problem);
+            let mut told = self.told.lock().unwrap_or_else(|e| e.into_inner());
+            if !told.contains(&problem) {
+                told.push(problem.clone());
+                self.problems.lock().unwrap_or_else(|e| e.into_inner()).push(problem);
+            }
         }
-        (loaded.value, loaded.writable)
+        (loaded.value, loaded.writable, unreadable)
+    }
+
+    /// The file, or the words of why it cannot be read.
+    fn read_ok(&self, path: &Path) -> Result<File, String> {
+        match self.read(path) {
+            (_, _, true) => Err(tr("forge-drafts-unreadable")),
+            (file, _, false) => Ok(file),
+        }
     }
 
     fn write(path: &Path, mut file: File) -> Result<(), String> {
@@ -148,18 +168,18 @@ impl Store {
 
     /// The draft `key`, if there is one.
     pub fn get(&self, key: &str) -> Result<Option<Draft>, String> {
-        self.locked(|path| Ok(self.read(path).0.drafts.into_iter().find(|d| d.key == key)))
+        self.locked(|path| Ok(self.read_ok(path)?.drafts.into_iter().find(|d| d.key == key)))
     }
 
     /// Every draft of an account.
     pub fn of_account(&self, account: &str) -> Result<Vec<Draft>, String> {
-        self.locked(|path| Ok(self.read(path).0.drafts.into_iter().filter(|d| d.account == account).collect()))
+        self.locked(|path| Ok(self.read_ok(path)?.drafts.into_iter().filter(|d| d.account == account).collect()))
     }
 
     /// Saves a draft (a new one, or the one with the same key replaced). Full: nothing is written and nothing older is dropped.
     pub fn put(&self, draft: Draft) -> Result<(), String> {
         self.locked(|path| {
-            let (mut file, writable) = self.read(path);
+            let (mut file, writable, _) = self.read(path);
             if !writable {
                 return Err(tr("forge-drafts-readonly"));
             }
@@ -188,7 +208,10 @@ impl Store {
 
     fn remove_where(&self, gone: impl Fn(&Draft) -> bool) -> Result<usize, String> {
         self.locked(|path| {
-            let (mut file, writable) = self.read(path);
+            let (mut file, writable, unreadable) = self.read(path);
+            if unreadable {
+                return Err(tr("forge-drafts-unreadable"));
+            }
             let before = file.drafts.len();
             if !file.drafts.iter().any(&gone) {
                 return Ok(0);

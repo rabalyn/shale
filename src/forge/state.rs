@@ -16,6 +16,8 @@ use std::sync::{Arc, Mutex};
 const MAX_KEPT: usize = 300;
 /// The most comments the window keeps of one item.
 const MAX_COMMENTS: usize = 2000;
+/// The most comments of one item that the window posted and keeps apart until they arrive in a page.
+const MAX_POSTED: usize = 20;
 /// The most repositories of an account the window keeps.
 const MAX_REPOS: usize = 2000;
 /// The most followed repositories of an account that the sidebar shows when the settings name none.
@@ -131,6 +133,9 @@ pub struct ForgeState {
     pub accounts_seen: bool,
     /// The boxes of the writes and the file of unsent texts (FRG-180 to FRG-187).
     pub composer: Composer,
+    /// The comments the window posted (or found on the forge after a write that was not known), by item: they are drawn after the comments that arrived until a page that arrives has
+    /// their id, so a refresh of the item (which brings the first page only) does not make a new comment vanish, and nobody posts it twice (FRG-185).
+    posted: HashMap<ItemKey, Vec<Comment>>,
     /// The account whose removal was refused once because it has unsent texts: the person was told, the next removal goes through (FRG-010).
     removal_told: Option<String>,
     ctx: Arc<Mutex<Option<egui::Context>>>,
@@ -191,6 +196,7 @@ impl ForgeState {
             demo: false,
             accounts_seen: false,
             composer: Composer::default(),
+            posted: HashMap::new(),
             removal_told: None,
             ctx: Arc::default(),
         }
@@ -198,6 +204,10 @@ impl ForgeState {
 
     /// Gives the window its source: the made-up one, or the add-on's (`extension::forge`). A new source forgets what was asked of the old one.
     pub fn set_source(&mut self, source: Box<dyn ForgeSource>) {
+        if self.source.is_some() {
+            // (what was on its way to the old source is not answered any more: the writes are not known, the looks did not work)
+            self.composer.source_lost(&crate::i18n::tr("forge-source-replaced"));
+        }
         self.source = Some(source);
         self.asked.clear();
         self.last_view.clear();
@@ -223,24 +233,52 @@ impl ForgeState {
         !self.asked.is_empty() || self.composer.waiting()
     }
 
-    /// Hands a command to the source (the composer's writes and looks).
+    /// Hands a command of the composer (a write or a look) to the source. Without a source it is answered at once: a write was certainly not sent, a look did not work.
     pub fn send_cmd(&mut self, cmd: ForgeCommand) {
-        self.send(cmd);
+        if self.source.is_some() {
+            self.send(cmd);
+            return;
+        }
+        let why = crate::i18n::tr("forge-no-source");
+        match cmd {
+            ForgeCommand::Act { send, .. } => {
+                self.composer.on_acted(send, ActOutcome::Refused(why));
+            }
+            ForgeCommand::ActLookup { send, .. } => {
+                self.composer.on_looked(send, Lookup::Failed(why));
+            }
+            _ => {}
+        }
     }
 
-    /// The person removes an account: when it has unsent texts, they are told and the removal waits for the next press (FRG-010). The number of drafts when it waits.
-    pub fn warn_removal(&mut self, account: &str) -> Option<usize> {
-        let n = self.composer.drafts_of(account);
-        if n == 0 || self.removal_told.as_deref() == Some(account) {
+    /// The words that name the file of unsent texts and what went wrong with it.
+    fn drafts_trouble(&self, key: &str, why: &str) -> String {
+        let file = self.composer.store.path().map(|p| p.display().to_string()).unwrap_or_default();
+        crate::i18n::tr_args(key, &[("file", file.as_str()), ("why", why)])
+    }
+
+    /// The person removes an account: when it has unsent texts, they are told and the removal waits for the next press (FRG-010). The words to tell, when it waits. When the
+    /// texts cannot be counted, that is told too (with the file), and the next press removes the account anyway.
+    pub fn warn_removal(&mut self, account: &str) -> Option<String> {
+        if self.removal_told.as_deref() == Some(account) {
             return None;
         }
+        let words = match self.composer.drafts_of(account) {
+            Ok(0) => return None,
+            Ok(n) => crate::i18n::tr_count("forge-remove-drafts", n),
+            Err(why) => self.drafts_trouble("forge-drafts-not-counted", &why),
+        };
         self.removal_told = Some(account.to_string());
-        Some(n)
+        Some(words)
     }
 
-    /// The account is removed: its unsent texts go with it.
+    /// The account is removed: its unsent texts go with it. When they cannot be removed the person is told (naming the file); they stay and the removal is tried again.
     pub fn account_removed(&mut self, account: &str) {
-        self.composer.drop_account(account);
+        if let Err(why) = self.composer.drop_account(account) {
+            let words = self.drafts_trouble("forge-drafts-not-removed", &why);
+            self.messages.push(words);
+        }
+        self.posted.retain(|k, _| k.r.account != account);
         self.removal_told = None;
     }
 
@@ -265,6 +303,7 @@ impl ForgeState {
             self.details.retain(|k, _| k.r.account != *id);
             self.ci.retain(|k, _| k.0 != *id);
             self.ui.retain(|r, _| r.account != *id);
+            self.posted.retain(|k, _| k.r.account != *id);
         }
         self.accounts.retain(|a| !gone.contains(&a.entry.id));
         for e in entries {
@@ -405,6 +444,7 @@ impl ForgeState {
                 put_capped(&mut self.lists, key, ListData { items, next_page, total, stale, fetched }, MAX_KEPT);
             }
             ForgeUpdate::Item { key, mut detail, mut comments, next_page, stale, fetched } => {
+                self.arrived(&key, &comments);
                 let id = req_id(&ForgeCommand::Item(key.clone()));
                 self.asked.remove(&id);
                 self.failed.remove(&id);
@@ -416,6 +456,7 @@ impl ForgeState {
                 put_capped(&mut self.details, key, DetailData { detail: *detail, comments, next_page, stale, fetched, more_asked: false }, MAX_KEPT);
             }
             ForgeUpdate::Comments { key, comments, next_page } => {
+                self.arrived(&key, &comments);
                 if let Some(d) = self.details.get_mut(&key) {
                     for mut c in comments {
                         clean_comment(&mut c);
@@ -447,6 +488,32 @@ impl ForgeState {
         }
     }
 
+    /// A comment the window posted or found: it is kept for the item until a page that arrives has it. False when it was kept already (or no room is left).
+    fn post(&mut self, key: &ItemKey, mut c: Comment) -> bool {
+        clean_comment(&mut c);
+        let list = self.posted.entry(key.clone()).or_default();
+        if list.len() < MAX_POSTED && !list.iter().any(|o| o.id == c.id) {
+            list.push(c);
+            return true;
+        }
+        false
+    }
+
+    /// A page of comments arrived: what it holds is no longer kept apart.
+    fn arrived(&mut self, key: &ItemKey, comments: &[Comment]) {
+        if let Some(list) = self.posted.get_mut(key) {
+            list.retain(|p| !comments.iter().any(|c| c.id == p.id));
+            if list.is_empty() {
+                self.posted.remove(key);
+            }
+        }
+    }
+
+    /// The comments posted by this window that no page has brought yet and that are not among `shown`, in the order they were posted (drawn after the others, once each).
+    pub fn posted_of(&self, key: &ItemKey, shown: &[Comment]) -> Vec<Comment> {
+        self.posted.get(key).map(|l| l.iter().filter(|p| !shown.iter().any(|c| c.id == p.id)).cloned().collect()).unwrap_or_default()
+    }
+
     /// A write is done (or was found on the forge): the views show what the forge returned, and what they show of the item and its list is asked for again (FRG-185).
     fn applied(&mut self, a: Applied) {
         let Applied { account, act, done } = a;
@@ -458,6 +525,13 @@ impl ForgeState {
         let r = ForgeRef::new(&account, act.repo(), kind);
         if let Some((_, number)) = act.item() {
             let key = ItemKey { r: r.clone(), id: number.to_string() };
+            if let Done::Comment(c) = &done {
+                if self.post(&key, c.clone()) {
+                    if let Some(d) = self.details.get_mut(&key) {
+                        d.detail.item.comments += 1;
+                    }
+                }
+            }
             if let Some(d) = self.details.get_mut(&key) {
                 put_done(d, &act, done);
             }
@@ -535,13 +609,8 @@ impl ForgeState {
 /// Puts what the forge returned for a write into the detail it is about: the new comment at the end of the timeline, the item as it is now, the reactions.
 fn put_done(d: &mut DetailData, act: &Act, done: Done) {
     match done {
-        Done::Comment(mut c) => {
-            clean_comment(&mut c);
-            if d.comments.len() < MAX_COMMENTS && !d.comments.iter().any(|o| o.id == c.id) {
-                d.comments.push(c);
-                d.detail.item.comments += 1;
-            }
-        }
+        // (a new comment is kept apart, `ForgeState::post`, and drawn after the loaded ones: a refresh brings the first page only)
+        Done::Comment(_) => {}
         Done::Item(mut item) => {
             clean_item(&mut item);
             d.detail.item = item;

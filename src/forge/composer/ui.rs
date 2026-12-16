@@ -2,7 +2,7 @@
 //! issue or pull request, and in each the preview, the confirm line and the words of a write that is on its way or not known. A click is returned as an [`Intent`] and
 //! done by [`Composer::apply`](super::Composer::apply), so the drawing never touches the file or the source. No key sends: the only Send is the button of the preview.
 
-use super::{build, Act, Entry, Env, Form, Intent, Phase, REACTIONS};
+use super::{build, Act, Entry, Env, Form, Intent, LabelEdit, Phase, REACTIONS};
 use crate::forge::state::{DetailData, ForgeState};
 use crate::forge::text;
 use crate::forge::{Done, ForgeRef, ItemKey, ItemKind, ItemState, Lookup, Reaction};
@@ -16,7 +16,7 @@ type Rects = Vec<(String, Rect)>;
 /// What the views know of the account and the repository of a box; none when the account may not write (no composer and no write button, FRG-007).
 fn env_for(st: &ForgeState, account: &str, repo: &str) -> Option<Env> {
     let a = st.account(account).filter(|a| a.entry.write)?;
-    Some(Env { now: st.now, write: true, account_name: a.entry.name.clone(), host: crate::http_curl::host_of(&a.entry.url), labels: known_labels(st, account, repo) })
+    Some(Env { now: st.now, write: true, account_name: a.entry.name.clone(), host: crate::http_curl::host_of(&a.entry.url), labels: known_labels(st, account, repo), item_labels: Vec::new() })
 }
 
 /// The labels the items of a repository show (the ones that arrived), to choose from.
@@ -61,19 +61,25 @@ fn describe(act: &Act) -> String {
         Act::Comment { .. } => tr_args("forge-act-comment", &[("target", t.as_str())]),
         Act::CreateIssue { .. } => tr_args("forge-act-issue", &[("repo", t.as_str())]),
         Act::CreatePull { head, base, .. } => tr_args("forge-act-pull", &[("repo", t.as_str()), ("head", head.as_str()), ("base", base.as_str())]),
-        _ => confirm_text(act),
+        _ => confirm_text(act, None),
     }
 }
 
-/// The one line of a confirm: "Close raba/shale#1062?".
-fn confirm_text(act: &Act) -> String {
+/// The line of a confirm of a labels change, which names what is added and what is taken away (FRG-182).
+fn confirm_words(e: &Entry, act: &Act) -> String {
+    confirm_text(act, Some((&e.labels.added, &e.labels.removed)))
+}
+
+/// The one line of a confirm: "Close raba/shale#1062?". For labels, `diff` is what is added and what is taken away.
+fn confirm_text(act: &Act, diff: Option<(&[String], &[String])>) -> String {
     let t = target(act);
     match act {
         Act::SetState { open: false, .. } => tr_args("forge-confirm-close", &[("target", t.as_str())]),
         Act::SetState { open: true, .. } => tr_args("forge-confirm-reopen", &[("target", t.as_str())]),
         Act::SetLabels { labels, .. } => {
-            let names = if labels.is_empty() { tr("forge-labels-none") } else { labels.join(", ") };
-            tr_args("forge-confirm-labels", &[("target", t.as_str()), ("labels", names.as_str())])
+            let names = |l: &[String]| if l.is_empty() { tr("forge-labels-none") } else { l.join(", ") };
+            let (added, removed) = diff.unwrap_or((&[][..], &[][..]));
+            tr_args("forge-confirm-labels", &[("target", t.as_str()), ("added", names(added).as_str()), ("removed", names(removed).as_str()), ("labels", names(labels).as_str())])
         }
         Act::React { content, remove, comment, .. } => {
             let e = emoji(content);
@@ -117,11 +123,12 @@ fn show_key(ui: &mut Ui, st: &mut ForgeState, env: &Env, key: &str) {
 
 /// Close or reopen, edit the labels, and the reactions of the item, with the confirm lines and the words of what was asked (FRG-182).
 pub fn item_actions(ui: &mut Ui, st: &mut ForgeState, key: &ItemKey, data: &DetailData) {
-    let Some(env) = env_for(st, &key.r.account, &key.r.repo) else { return };
+    let Some(mut env) = env_for(st, &key.r.account, &key.r.repo) else { return };
     let (Ok(number), true) = (key.id.parse::<u64>(), matches!(key.r.kind, ItemKind::Issue | ItemKind::Pull)) else { return };
     st.composer.resume_item(&key.r.account, &key.r.repo, key.r.kind, number);
     let state = data.detail.item.state;
     let current: Vec<String> = data.detail.item.labels.iter().map(|l| l.name.clone()).collect();
+    env.item_labels = current.clone();
     let mut asked = None;
     ui.horizontal_wrapped(|ui| {
         let open = matches!(state, ItemState::Open | ItemState::Draft);
@@ -140,7 +147,11 @@ pub fn item_actions(ui: &mut Ui, st: &mut ForgeState, key: &ItemKey, data: &Deta
         }
     });
     match asked {
-        Some(act @ Act::SetLabels { .. }) => st.composer.edit_labels(&key.r.account, act, &current),
+        Some(act @ Act::SetLabels { .. }) => {
+            // (the editor starts from the newest labels: the item is asked for again, and the list is made again from the newest at the review and at the confirm)
+            st.refresh_item(key);
+            st.composer.edit_labels(&key.r.account, act, &current);
+        }
         Some(act) => {
             st.composer.ask_confirm(&key.r.account, act);
         }
@@ -248,6 +259,14 @@ pub(super) fn show_entry(ui: &mut Ui, e: &mut Entry, env: &Env, ready: &Result<(
     if let Err(why) = ready {
         ui.label(RichText::new(why).color(pal.warn));
     }
+    let word = e.form.word();
+    if let Some(why) = &e.locked {
+        // (the saved draft of this box could not be read: nothing is typed over it until it can)
+        ui.label(RichText::new(tr_args("forge-draft-unreadable", &[("why", why.as_str())])).color(pal.warn));
+        let retry = ui.button(tr("forge-try-again"));
+        rects.push((format!("forge:{word}:retry"), retry.rect));
+        return retry.clicked().then_some(Intent::Retry);
+    }
     if e.form.has_text() || (e.form == Form::Labels && matches!(e.phase, Phase::Editing)) {
         let locked = matches!(e.phase, Phase::Sending { .. } | Phase::Unsure { .. });
         let changed = ui.add_enabled_ui(!locked, |ui| fields(ui, e, env, rects)).inner;
@@ -255,11 +274,10 @@ pub(super) fn show_entry(ui: &mut Ui, e: &mut Entry, env: &Env, ready: &Result<(
             e.edited();
         }
     }
-    let word = e.form.word();
     let mut intent = match &e.phase {
         Phase::Editing => editing_buttons(ui, e, rects),
         Phase::Preview { act } => preview_card(ui, act, e.secret_found.as_deref(), env, ready, word, rects),
-        Phase::Confirm { act } => confirm_line(ui, act, env, ready, word, rects),
+        Phase::Confirm { act } => confirm_line(ui, confirm_words(e, act), env, ready, word, rects),
         Phase::Sending { .. } => {
             ui.horizontal(|ui| {
                 ui.spinner();
@@ -319,11 +337,74 @@ fn fields(ui: &mut Ui, e: &mut Entry, env: &Env, rects: &mut Rects) -> bool {
         rects.push((format!("forge:{word}:body"), resp.rect));
         changed |= edited;
     }
-    if matches!(e.form, Form::NewIssue | Form::Labels) {
+    if e.form == Form::NewIssue {
         changed |= line_edit(ui, &mut e.fields.labels, &key, word, "labels", tr("forge-compose-labels"), rects);
         changed |= label_chips(ui, &mut e.fields.labels, &env.labels, word, rects);
     }
+    if e.form == Form::Labels {
+        changed |= labels_editor(ui, e, env, rects);
+    }
     changed
+}
+
+/// The labels of an item as chips (pressed: it stays), the labels of the repository that it does not have as chips that add one, and a line that adds a name of its own (a name
+/// may hold a comma). Nothing here is cut or split: what goes out is made from lists ([`build::merged`]). Whether anything changed.
+fn labels_editor(ui: &mut Ui, e: &mut Entry, env: &Env, rects: &mut Rects) -> bool {
+    if e.labels.too_many {
+        ui.label(RichText::new(tr("forge-labels-too-many")).color(theme::palette().warn));
+        return false;
+    }
+    let key = e.key.clone();
+    let mut changed = false;
+    let mut shown = env.item_labels.clone();
+    shown.extend(e.labels.added.iter().filter(|a| !env.item_labels.contains(a)).cloned());
+    ui.horizontal_wrapped(|ui| {
+        for name in &shown {
+            let r = ui.selectable_label(!e.labels.removed.contains(name), RichText::new(name).size(12.0));
+            rects.push((format!("forge:labels:label:{name}"), r.rect));
+            if r.clicked() {
+                toggle_label(&mut e.labels, name, &env.item_labels);
+                changed = true;
+            }
+        }
+    });
+    ui.horizontal_wrapped(|ui| {
+        for name in env.labels.iter().filter(|n| !shown.contains(n)) {
+            let r = ui.selectable_label(false, RichText::new(format!("＋ {name}")).size(12.0));
+            rects.push((format!("forge:labels:add:{name}"), r.rect));
+            if r.clicked() {
+                e.labels.added.push(name.clone());
+                changed = true;
+            }
+        }
+    });
+    ui.horizontal(|ui| {
+        line_edit(ui, &mut e.fields.labels, &key, "labels", "name", tr("forge-compose-label-name"), rects);
+        let add = ui.button(tr("forge-add-label"));
+        rects.push(("forge:labels:add".into(), add.rect));
+        let name = e.fields.labels.trim().to_string();
+        if add.clicked() && !name.is_empty() && name.chars().count() <= build::MAX_LABEL_NAME {
+            if shown.contains(&name) {
+                e.labels.removed.retain(|r| *r != name);
+            } else {
+                e.labels.added.push(name);
+            }
+            e.fields.labels.clear();
+            changed = true;
+        }
+    });
+    changed
+}
+
+/// A chip of the editor was pressed: a label of the item is taken away or kept again, a label that was added is dropped.
+fn toggle_label(edit: &mut LabelEdit, name: &str, item_labels: &[String]) {
+    if !item_labels.iter().any(|l| l == name) {
+        edit.added.retain(|a| a != name);
+    } else if let Some(i) = edit.removed.iter().position(|r| r == name) {
+        edit.removed.remove(i);
+    } else {
+        edit.removed.push(name.to_string());
+    }
 }
 
 /// The labels the repository's items show, as chips that add or take away the name in the typed list.
@@ -467,10 +548,10 @@ fn preview_card(ui: &mut Ui, act: &Act, secret: Option<&str>, env: &Env, ready: 
 }
 
 /// The one line that asks before a close, a reopen, a labels change or a reaction (FRG-182).
-fn confirm_line(ui: &mut Ui, act: &Act, env: &Env, ready: &Result<(), String>, word: &str, rects: &mut Rects) -> Option<Intent> {
+fn confirm_line(ui: &mut Ui, words: String, env: &Env, ready: &Result<(), String>, word: &str, rects: &mut Rects) -> Option<Intent> {
     let mut intent = None;
     ui.horizontal_wrapped(|ui| {
-        ui.label(RichText::new(confirm_text(act)).strong());
+        ui.label(RichText::new(words).strong());
         let yes = ui.add_enabled(ready.is_ok() && env.write, egui::Button::new(tr("forge-confirm-do")));
         rects.push((format!("forge:{word}:confirm"), yes.rect));
         if yes.clicked() {

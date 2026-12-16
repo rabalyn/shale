@@ -104,6 +104,16 @@ pub enum Phase {
     },
 }
 
+/// What the person did to the labels of an item in the editor: names taken away and names added, kept as lists (a name may hold a comma, and an item may have more labels than a
+/// text box would show). The list that is sent is made from the newest labels of the item and these two lists ([`build::merged`]), and is never cut.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct LabelEdit {
+    pub added: Vec<String>,
+    pub removed: Vec<String>,
+    /// The item has more labels than one write can carry: its labels cannot be edited here.
+    pub too_many: bool,
+}
+
 /// One box: a target, what was typed, and where the write stands.
 pub struct Entry {
     pub account: String,
@@ -120,6 +130,12 @@ pub struct Entry {
     pub secret_found: Option<String>,
     /// What the forge returned for the last write of this box.
     pub created: Option<Done>,
+    /// Why the saved draft of this box could not be read: the box stays locked (nothing typed, nothing sent, nothing written over it) until a read works.
+    pub locked: Option<String>,
+    /// The labels editor (the form `Labels`).
+    pub labels: LabelEdit,
+    /// The first press of Send of this text, kept while the write is sent again after a look that did not find it (the next look reaches back to it).
+    first_press: Option<i64>,
     key: String,
     dirty: Option<Instant>,
 }
@@ -133,12 +149,13 @@ impl Entry {
         }
         self.secret_found = None;
         self.notice = None;
+        self.first_press = None;
     }
 
     /// Whether the box is in the way of nothing: no text, no write, no words.
     fn idle(&self) -> bool {
         // (the labels editor is open because the person asked for it, whatever it holds)
-        matches!(self.phase, Phase::Editing) && self.dirty.is_none() && self.notice.is_none() && self.form != Form::Labels && build::blank(self.form, &self.fields)
+        matches!(self.phase, Phase::Editing) && self.dirty.is_none() && self.notice.is_none() && self.locked.is_none() && self.form != Form::Labels && build::blank(self.form, &self.fields)
     }
 }
 
@@ -154,6 +171,8 @@ pub struct Env {
     pub host: String,
     /// The labels the repository's items show, for choosing.
     pub labels: Vec<String>,
+    /// The labels of the item a labels box is about, as the window holds them now (the newest it has).
+    pub item_labels: Vec<String>,
 }
 
 /// What a click in a box asks.
@@ -169,6 +188,8 @@ pub enum Intent {
     SendAgain,
     Discard,
     Dismiss,
+    /// Read the saved draft again (a box that is locked because it could not be read).
+    Retry,
 }
 
 /// A write that is done (or was found to be): the views show it and ask again for the item.
@@ -191,6 +212,11 @@ pub struct Composer {
     pub new_open: Option<(String, String, Form)>,
     /// The items whose saved writes were looked up once (`account|repo|kind|number`): a write that was marked as sending before the window ended is shown as not known.
     resumed: std::collections::HashSet<String>,
+    /// When an item whose saved writes could not be read is tried again.
+    resume_retry: HashMap<String, Instant>,
+    /// Accounts whose drafts could not be removed with them (told once), and when the removal is tried again.
+    unremoved: Vec<String>,
+    removal_retry: Option<Instant>,
 }
 
 impl Composer {
@@ -209,12 +235,27 @@ impl Composer {
             let idle = self.entries.iter().find(|(_, e)| e.idle()).map(|(k, _)| k.clone())?;
             self.entries.remove(&idle);
         }
-        let mut entry =
-            Entry { account: account.to_string(), form: Form::of(&template), fields: Fields::default(), phase: Phase::Editing, notice: None, save_problem: None, secret_found: None, created: None, key: key.clone(), dirty: None, template };
+        let mut entry = Entry {
+            account: account.to_string(),
+            form: Form::of(&template),
+            fields: Fields::default(),
+            phase: Phase::Editing,
+            notice: None,
+            save_problem: None,
+            secret_found: None,
+            created: None,
+            locked: None,
+            labels: LabelEdit::default(),
+            first_press: None,
+            key: key.clone(),
+            dirty: None,
+            template,
+        };
         match self.store.get(&key) {
             Ok(Some(draft)) => resume(&mut entry, draft),
             Ok(None) => {}
-            Err(why) => entry.save_problem = Some(why),
+            // (a draft that cannot be read may be there: nothing is typed over it or sent until a read works)
+            Err(why) => entry.locked = Some(why),
         }
         self.entries.insert(key.clone(), entry);
         Some(key)
@@ -222,13 +263,37 @@ impl Composer {
 
     /// Brings back the writes of this item that the file holds (a reaction, a close or a labels change whose answer was not known when Shale ended), once.
     pub fn resume_item(&mut self, account: &str, repo: &str, kind: ItemKind, number: u64) {
-        if !self.resumed.insert(format!("{account}|{repo}|{}|{number}", kind.key_word())) {
+        let id = format!("{account}|{repo}|{}|{number}", kind.key_word());
+        let now = crate::scheduler::now();
+        if self.resumed.contains(&id) || self.resume_retry.get(&id).is_some_and(|t| now < *t) {
             return;
         }
-        for draft in self.store.of_account(account).unwrap_or_default() {
+        // (marked only after a read that worked; one that did not is tried again after a while)
+        let Ok(drafts) = self.store.of_account(account) else {
+            self.resume_retry.insert(id, now + DEBOUNCE * 5);
+            return;
+        };
+        self.resumed.insert(id.clone());
+        self.resume_retry.remove(&id);
+        for draft in drafts {
             if draft.act.repo() == repo && draft.act.item() == Some((kind, number)) {
                 self.open(account, draft.act);
             }
+        }
+    }
+
+    /// Reads the saved draft of a locked box again.
+    fn retry(&mut self, key: &str) {
+        let got = self.store.get(key);
+        let Some(e) = self.entries.get_mut(key) else { return };
+        match got {
+            Ok(draft) => {
+                e.locked = None;
+                if let Some(draft) = draft {
+                    resume(e, draft);
+                }
+            }
+            Err(why) => e.locked = Some(why),
         }
     }
 
@@ -248,12 +313,14 @@ impl Composer {
         keys
     }
 
-    /// Opens the labels editor of an item with its labels as they are.
+    /// Opens the labels editor of an item: nothing added, nothing taken away. An item with more labels than one write carries cannot be edited here.
     pub fn edit_labels(&mut self, account: &str, template: Act, current: &[String]) {
         if let Some(key) = self.open(account, template) {
             if let Some(e) = self.entries.get_mut(&key) {
                 if matches!(e.phase, Phase::Editing) {
-                    e.fields.labels = current.join(", ");
+                    e.labels = LabelEdit { too_many: !build::fits(current), ..LabelEdit::default() };
+                    e.fields = Fields::default();
+                    e.notice = None;
                 }
             }
         }
@@ -263,7 +330,8 @@ impl Composer {
     pub fn ask_confirm(&mut self, account: &str, act: Act) -> Option<String> {
         let key = self.open(account, act.clone())?;
         let e = self.entries.get_mut(&key)?;
-        if matches!(e.phase, Phase::Editing) {
+        // (the act of a confirm that is still open is replaced too: a click for the other write must not send the old one)
+        if matches!(e.phase, Phase::Editing | Phase::Confirm { .. }) {
             e.phase = Phase::Confirm { act };
             e.notice = None;
         }
@@ -279,13 +347,14 @@ impl Composer {
     /// What a click asked: the command to give the source, if the click was the one that sends or looks.
     pub fn apply(&mut self, key: &str, intent: Intent, env: &Env) -> Option<ForgeCommand> {
         match intent {
-            Intent::Preview => self.preview(key),
+            Intent::Preview => self.preview(key, env),
             Intent::Send | Intent::Confirm => return self.send(key, env),
             Intent::ClosePreview | Intent::Cancel => self.close_preview(key),
             Intent::Check => return self.check(key),
             Intent::ClearFound => self.clear_found(key),
-            Intent::SendAgain => self.send_again(key, env.now),
+            Intent::SendAgain => self.send_again(key, env),
             Intent::Discard => self.discard(key),
+            Intent::Retry => self.retry(key),
             Intent::Dismiss => {
                 self.entries.remove(key);
             }
@@ -294,12 +363,19 @@ impl Composer {
     }
 
     /// Opens the preview (or, for labels, the confirm line) of what is typed.
-    fn preview(&mut self, key: &str) {
+    fn preview(&mut self, key: &str, env: &Env) {
         let Some(e) = self.entries.get_mut(key) else { return };
-        if !matches!(e.phase, Phase::Editing) {
+        if !matches!(e.phase, Phase::Editing) || e.locked.is_some() {
             return;
         }
-        let act = build::act_of(&e.template, &e.fields);
+        let act = if e.form == Form::Labels {
+            match labels_act(e, env) {
+                Some(act) => act,
+                None => return,
+            }
+        } else {
+            build::act_of(&e.template, &e.fields)
+        };
         if let Some(why) = build::problem(&act) {
             e.notice = Some(tr(why));
             return;
@@ -325,8 +401,15 @@ impl Composer {
     pub fn send(&mut self, key: &str, env: &Env) -> Option<ForgeCommand> {
         let ready = self.store.ready();
         let e = self.entries.get_mut(key)?;
+        if let Some(why) = &e.locked {
+            e.notice = Some(tr_args("forge-not-sent", &[("why", why.as_str())]));
+            return None;
+        }
         let (Phase::Preview { act } | Phase::Confirm { act }) = &e.phase else { return None };
         let draft_act = act.clone();
+        if e.form == Form::Labels && recheck_labels(e, env) {
+            return None;
+        }
         if !env.write {
             e.notice = Some(tr("forge-no-write"));
             return None;
@@ -341,7 +424,8 @@ impl Composer {
                 return None;
             }
         }
-        let draft = Draft { key: key.to_string(), account: e.account.clone(), act: draft_act.clone(), sending_since: Some(env.now), updated: env.now };
+        let first = e.first_press.unwrap_or(env.now);
+        let draft = Draft { key: key.to_string(), account: e.account.clone(), act: draft_act.clone(), sending_since: Some(env.now), first_press: Some(first), updated: env.now };
         if let Err(why) = self.store.put(draft) {
             e.notice = Some(tr_args("forge-not-sent", &[("why", why.as_str())]));
             return None;
@@ -349,7 +433,8 @@ impl Composer {
         let (Phase::Preview { act } | Phase::Confirm { act }) = std::mem::replace(&mut e.phase, Phase::Editing) else { return None };
         self.next_send += 1;
         let send = self.next_send;
-        e.phase = Phase::Sending { send, since: env.now, act: draft_act };
+        e.phase = Phase::Sending { send, since: first, act: draft_act };
+        e.first_press = Some(first);
         e.dirty = None;
         e.notice = None;
         e.secret_found = None;
@@ -390,6 +475,7 @@ impl Composer {
             e.phase = Phase::Editing;
             e.dirty = None;
             e.save_problem = None;
+            e.first_press = None;
             e.created = Some(done.clone());
             e.notice = Some(match removed {
                 Ok(()) => tr("forge-sent"),
@@ -407,6 +493,7 @@ impl Composer {
         let Some(e) = self.entries.get_mut(key) else { return };
         e.phase = Phase::Editing;
         e.notice = Some(words);
+        e.first_press = None;
         if !quick {
             e.dirty = Some(crate::scheduler::now());
         } else if let Err(why) = removed {
@@ -458,7 +545,7 @@ impl Composer {
     /// The person throws the text away (or says it is there): the draft goes, the box is empty. A write that is on its way is not touched.
     fn discard(&mut self, key: &str) {
         let Some(e) = self.entries.get(key) else { return };
-        if matches!(e.phase, Phase::Sending { .. } | Phase::Unsure { lookup: Some(_), .. }) {
+        if e.locked.is_some() || matches!(e.phase, Phase::Sending { .. } | Phase::Unsure { lookup: Some(_), .. }) {
             return;
         }
         let result = self.store.remove(key);
@@ -476,21 +563,30 @@ impl Composer {
         e.dirty = None;
         e.notice = None;
         e.save_problem = None;
+        e.first_press = None;
     }
 
-    /// "Send again" after a write that was not known: the mark is cleared on disk first, then the box can be previewed again (a quick action asks its confirm again).
-    fn send_again(&mut self, key: &str, now: i64) {
+    /// "Send again" after a write that was not known: the mark is cleared on disk first, then the box can be previewed again (a quick action asks its confirm again, the labels
+    /// editor opens with what was asked). The first press is kept, so that a look still reaches back to it, unless the write was found (then it is a new write).
+    fn send_again(&mut self, key: &str, env: &Env) {
         let Some(e) = self.entries.get(key) else { return };
-        let Phase::Unsure { act, lookup: None, .. } = &e.phase else { return };
+        let Phase::Unsure { act, since, found, lookup: None, .. } = &e.phase else { return };
+        let first = (!matches!(found, Some(Lookup::Found(_)))).then_some(*since);
         let (act, quick, account) = (act.clone(), e.form.is_quick(), e.account.clone());
-        let result = if quick { self.store.remove(key) } else { self.store.put(Draft { key: key.to_string(), account, act: act.clone(), sending_since: None, updated: now }) };
+        let result = if quick { self.store.remove(key) } else { self.store.put(Draft { key: key.to_string(), account, act: act.clone(), sending_since: None, first_press: first, updated: env.now }) };
         let Some(e) = self.entries.get_mut(key) else { return };
         if let Err(why) = result {
             e.notice = Some(why);
             return;
         }
         e.notice = None;
-        if quick {
+        e.first_press = first;
+        let asked = if let Act::SetLabels { labels, .. } = &act { Some(labels.clone()) } else { None };
+        if let Some(labels) = asked {
+            let have = &env.item_labels;
+            e.labels = LabelEdit { added: labels.iter().filter(|l| !have.contains(l)).cloned().collect(), removed: have.iter().filter(|l| !labels.contains(l)).cloned().collect(), too_many: false };
+            e.phase = Phase::Editing;
+        } else if quick {
             e.phase = Phase::Confirm { act };
         } else {
             e.fields = build::fields_of(&act);
@@ -500,6 +596,7 @@ impl Composer {
 
     /// Every frame: drafts whose last key is older than the debounce are written (a failure stays told and is tried again after the next debounce).
     pub fn tick(&mut self, now: Instant, unix: i64) {
+        self.retry_removals(now);
         let due: Vec<String> = self.entries.values().filter(|e| e.dirty.is_some_and(|d| now.saturating_duration_since(d) >= DEBOUNCE)).map(|e| e.key.clone()).collect();
         for key in due {
             self.save(&key, unix);
@@ -521,12 +618,15 @@ impl Composer {
 
     fn save(&mut self, key: &str, unix: i64) {
         let Some(e) = self.entries.get_mut(key) else { return };
-        if !e.form.has_text() || !matches!(e.phase, Phase::Editing | Phase::Preview { .. }) {
+        if !e.form.has_text() || e.locked.is_some() || !matches!(e.phase, Phase::Editing | Phase::Preview { .. }) {
             e.dirty = None;
             return;
         }
-        let result =
-            if build::blank(e.form, &e.fields) { self.store.remove(key) } else { self.store.put(Draft { key: key.to_string(), account: e.account.clone(), act: build::act_of(&e.template, &e.fields), sending_since: None, updated: unix }) };
+        let result = if build::blank(e.form, &e.fields) {
+            self.store.remove(key)
+        } else {
+            self.store.put(Draft { key: key.to_string(), account: e.account.clone(), act: build::act_of(&e.template, &e.fields), sending_since: None, first_press: e.first_press, updated: unix })
+        };
         match result {
             Ok(()) => {
                 e.dirty = None;
@@ -539,27 +639,125 @@ impl Composer {
         }
     }
 
-    /// How many unsent texts an account has (FRG-010: the person is told before it is removed).
-    pub fn drafts_of(&self, account: &str) -> usize {
-        self.store.of_account(account).map_or(0, |d| d.len())
+    /// How many unsent texts an account has (FRG-010: the person is told before it is removed). An error is the file's trouble, in words; with no file there are none.
+    pub fn drafts_of(&self, account: &str) -> Result<usize, String> {
+        if self.store.ready().is_err() {
+            return Ok(0);
+        }
+        self.store.of_account(account).map(|d| d.len())
     }
 
-    /// The account is removed: its drafts and boxes go. How many drafts there were.
-    pub fn drop_account(&mut self, account: &str) -> usize {
+    /// The account is removed: its drafts and boxes go. How many drafts there were, or why they could not be removed: then they stay in the file, the account's removal is
+    /// remembered and tried again after a while ([`Composer::tick`]), and the caller tells the person.
+    pub fn drop_account(&mut self, account: &str) -> Result<usize, String> {
         self.entries.retain(|_, e| e.account != account);
         self.sends.retain(|_, k| self.entries.contains_key(k));
         self.resumed.retain(|k| !k.starts_with(&format!("{account}|")));
         if self.new_open.as_ref().is_some_and(|(a, _, _)| a == account) {
             self.new_open = None;
         }
-        self.store.remove_account(account).unwrap_or(0)
+        if self.store.ready().is_err() {
+            return Ok(0);
+        }
+        let result = self.store.remove_account(account);
+        if result.is_err() {
+            if !self.unremoved.iter().any(|a| a == account) {
+                self.unremoved.push(account.to_string());
+            }
+            self.removal_retry = Some(crate::scheduler::now() + DEBOUNCE * 5);
+        }
+        result
     }
+
+    /// A write cannot reach any source any more (the source was replaced): what was on its way is not known, a look that was on its way did not work.
+    pub fn source_lost(&mut self, why: &str) {
+        for (send, key) in std::mem::take(&mut self.sends) {
+            let Some(e) = self.entries.get_mut(&key) else { continue };
+            let sending = match &e.phase {
+                Phase::Sending { send: s, since, act } if *s == send => Some((act.clone(), *since)),
+                _ => None,
+            };
+            if let Some((act, since)) = sending {
+                e.phase = Phase::Unsure { act, since, why: why.to_string(), lookup: None, found: None };
+            } else if let Phase::Unsure { lookup, found, .. } = &mut e.phase {
+                if *lookup == Some(send) {
+                    *lookup = None;
+                    *found = Some(Lookup::Failed(why.to_string()));
+                }
+            }
+        }
+    }
+
+    /// The removals of drafts that failed are tried again (told once when they first failed).
+    fn retry_removals(&mut self, now: Instant) {
+        if !self.removal_retry.is_some_and(|t| now >= t) {
+            return;
+        }
+        let accounts = std::mem::take(&mut self.unremoved);
+        self.removal_retry = None;
+        for account in accounts {
+            if self.store.remove_account(&account).is_err() {
+                self.unremoved.push(account);
+            }
+        }
+        if !self.unremoved.is_empty() {
+            self.removal_retry = Some(now + DEBOUNCE * 5);
+        }
+    }
+}
+
+/// The labels write of a labels box: what the newest labels of the item become with what was added and taken away. None, with words in the box, when there is nothing to change or
+/// the list does not fit one write (it is never cut).
+fn labels_act(e: &mut Entry, env: &Env) -> Option<Act> {
+    let Act::SetLabels { repo, kind, number, .. } = &e.template else { return None };
+    if !build::fits(&env.item_labels) {
+        e.labels.too_many = true;
+        e.notice = Some(tr("forge-labels-too-many"));
+        return None;
+    }
+    if e.labels.added.is_empty() && e.labels.removed.is_empty() {
+        e.notice = Some(tr("forge-labels-nothing"));
+        return None;
+    }
+    let labels = build::merged(&env.item_labels, &e.labels.added, &e.labels.removed);
+    if !build::fits(&labels) {
+        e.notice = Some(tr("forge-labels-too-many"));
+        return None;
+    }
+    Some(Act::SetLabels { repo: repo.clone(), kind: *kind, number: *number, labels })
+}
+
+/// At the confirm of a labels change the list is made again from the newest labels the window holds: when it is not the one the line showed, the line is replaced and nothing is sent on
+/// this press (FRG-182). True when the press must not send.
+fn recheck_labels(e: &mut Entry, env: &Env) -> bool {
+    if e.labels.added.is_empty() && e.labels.removed.is_empty() {
+        e.notice = Some(tr("forge-labels-nothing"));
+        return true;
+    }
+    let labels = build::merged(&env.item_labels, &e.labels.added, &e.labels.removed);
+    if matches!(&e.phase, Phase::Confirm { act: Act::SetLabels { labels: shown, .. } } if *shown == labels) && build::fits(&labels) {
+        return false;
+    }
+    if !build::fits(&labels) {
+        e.labels.too_many = !build::fits(&env.item_labels);
+        e.phase = Phase::Editing;
+        e.notice = Some(tr("forge-labels-too-many"));
+        return true;
+    }
+    if let Phase::Confirm { act: Act::SetLabels { labels: shown, .. } } = &mut e.phase {
+        *shown = labels;
+    }
+    e.notice = Some(tr("forge-labels-changed"));
+    true
 }
 
 /// A box made from the draft the file holds. A mark `sending since` says it is not known whether it arrived (FRG-183).
 fn resume(e: &mut Entry, draft: Draft) {
     e.fields = build::fields_of(&draft.act);
-    if let Some(since) = draft.sending_since {
+    e.first_press = draft.first_press;
+    if let Some(mark) = draft.sending_since {
+        let since = draft.first_press.unwrap_or(mark);
+        e.first_press = Some(since);
         e.phase = Phase::Unsure { act: draft.act, since, why: tr("forge-unsure-restart"), lookup: None, found: None };
     }
 }

@@ -397,8 +397,8 @@ impl ShaleApp {
             AccountAction::Remove(id, account) => {
                 // the unsent texts of a forge account go with it: the person is told first, and the next press removes it (FRG-010)
                 if id == crate::forge::ADDON {
-                    if let Some(n) = self.forge.warn_removal(&account) {
-                        self.toast(crate::i18n::tr_count("forge-remove-drafts", n));
+                    if let Some(words) = self.forge.warn_removal(&account) {
+                        self.toast(words);
                         return false;
                     }
                 }

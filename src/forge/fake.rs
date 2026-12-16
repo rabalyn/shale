@@ -357,10 +357,13 @@ impl FakeSource {
             ForgeCommand::Item(key) => match detail_of(&key.r.account, &key.r.repo, key.r.kind, &key.id) {
                 Some(mut d) => {
                     let (mut comments, next_page) = comments_of(&d.item, 1);
+                    // (a new comment is the last one of the thread: on the first page only when there is no next one)
                     let plan = self.plan.lock().unwrap_or_else(|e| e.into_inner());
                     for (_, c) in plan.added.iter().filter(|(k, _)| k == key) {
-                        comments.push(c.clone());
                         d.item.comments += 1;
+                        if next_page.is_none() {
+                            comments.push(c.clone());
+                        }
                     }
                     vec![ForgeUpdate::Item { key: key.clone(), detail: Box::new(d), comments, next_page, stale: false, fetched: FETCHED }]
                 }
@@ -368,7 +371,10 @@ impl FakeSource {
             },
             ForgeCommand::Comments { key, page } => match detail_of(&key.r.account, &key.r.repo, key.r.kind, &key.id) {
                 Some(d) => {
-                    let (comments, next_page) = comments_of(&d.item, *page);
+                    let (mut comments, next_page) = comments_of(&d.item, *page);
+                    if next_page.is_none() {
+                        comments.extend(self.plan.lock().unwrap_or_else(|e| e.into_inner()).added.iter().filter(|(k, _)| k == key).map(|(_, c)| c.clone()));
+                    }
                     vec![ForgeUpdate::Comments { key: key.clone(), comments, next_page }]
                 }
                 None => vec![ForgeUpdate::Failed { what: Failed::Comments(key.clone()), why: "There is no such item.".into() }],

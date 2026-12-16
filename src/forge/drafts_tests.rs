@@ -13,7 +13,7 @@ fn comment(repo: &str, number: u64, body: &str) -> Act {
 }
 
 fn draft(account: &str, act: Act) -> Draft {
-    Draft { key: key_of(account, &act), account: account.into(), act, sending_since: None, updated: 1 }
+    Draft { key: key_of(account, &act), account: account.into(), act, sending_since: None, first_press: None, updated: 1 }
 }
 
 fn store(tag: &str) -> (test_dir::TestDir, Store, PathBuf) {
