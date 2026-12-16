@@ -320,8 +320,8 @@ fn data_035_quitting_with_three_unsaved_texts_stops_as_a_crash_would_and_the_fil
     every_step_of_quitting(Kind::Crash);
 }
 
-/// The vault folder is read-only, so no save works and every text must be rescued; then each step of the rescue fails in turn: that one text may be
-/// lost (at `on_exit` it is only named on stderr; the close of the window asks before, DATA-037, #1533), the others never.
+/// The vault folder is read-only, so no save works and every text must be rescued; then each step of the rescue fails in turn: the check of the close
+/// (DATA-037, #1533) names that one text, the others are kept, and the end after it keeps them all.
 fn every_step_of_the_rescue(kind: Kind) {
     struct Unlock(PathBuf);
     impl Drop for Unlock {
@@ -346,15 +346,20 @@ fn every_step_of_the_rescue(kind: Kind) {
     };
     for (step, nth) in pairs(&seen) {
         let (mut w, want) = three("rescue-run");
-        let label = format!("on_exit in a read-only folder: {step:?} #{nth} {kind:?}");
+        let label = format!("a close in a read-only folder: {step:?} #{nth} {kind:?}");
         let _unlock = Unlock(w.dir.to_path_buf());
         locked(&w.dir, true);
         let armed = fault::arm(step, nth, kind.fault());
-        eframe::App::on_exit(&mut w.app);
+        // the check of a close (DATA-037): a text that is in no file is named, so the close is held, and the others are kept
+        let unkept = w.app.keep_texts(Duration::ZERO);
         drop(armed);
-        locked(&w.dir, false);
         let missing = missing_after_exit(&w, &want, &label);
-        assert!(missing <= 1, "{label}: {missing} texts are lost, a failing step of one rescue must not stop the others");
+        assert!(missing <= unkept.len(), "{label}: {missing} texts are in no file and only {unkept:?} are named");
+        assert!(unkept.len() <= 1, "{label}: a failing step of one rescue must not stop the others: {unkept:?}");
+        // the fault is over: the end keeps every text
+        eframe::App::on_exit(&mut w.app);
+        locked(&w.dir, false);
+        assert_eq!(missing_after_exit(&w, &want, &label), 0, "{label}: a text is in neither its file nor the recovery folder");
     }
 }
 

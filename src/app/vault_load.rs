@@ -240,8 +240,11 @@ impl ShaleApp {
         if self.vault.is_none() || self.dirty_buffers().is_empty() {
             return false;
         }
-        if let Some(_tree) = self.try_hold_sync_tree() {
-            self.flush_buffers();
+        // (once per load: a save that keeps failing is tried again by the autosave with its growing pauses, not every frame)
+        if !self.vault_load.unsaved_told {
+            if let Some(_tree) = self.try_hold_sync_tree() {
+                self.flush_buffers();
+            }
         }
         if let Some(bad) = self.first_dirty_buffer(Path::new("")) {
             if self.vault_load.tell_unsaved_once() {
