@@ -37,7 +37,7 @@ mod view_tests;
 
 pub use chrome::{blocker, panel_frame, UiRects};
 pub use color::{dark_variant, parse_color, with_opacity};
-pub use geom::{dist_to_segment, hit_outline, hit_path, path_midpoint, point_in_poly, rotate_about};
+pub use geom::{hit_outline, hit_path, path_midpoint, rotate_about};
 pub use history::History;
 pub use marks::{link_mark_rect, paint_anchor_markers, paint_corner_handles, paint_line_end_handle, paint_link_mark, paint_marquee, paint_selection_box, paint_snap_marker, ACCENT};
 pub use select::{box_scale, far_corner, marquee_rect, min_scale, resize_corners, selection_box, CORNER_HIT_PX};

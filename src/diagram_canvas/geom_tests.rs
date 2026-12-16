@@ -1,4 +1,5 @@
-use super::{dist_to_segment, hit_outline, hit_path, path_midpoint, point_in_poly, rotate_about};
+use super::geom::{dist_to_segment, point_in_poly};
+use super::{hit_outline, hit_path, path_midpoint, rotate_about};
 use eframe::egui::Pos2;
 
 // spec: DRAW-022
