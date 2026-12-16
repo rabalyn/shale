@@ -3028,6 +3028,14 @@ impl MailView {
                     ));
                 }
             }
+            // the mail is queued, but its draft (or a part of it) could not be put away (MAIL-257): said as it is, whatever the reason; the mail may be waiting
+            if let Some(why) = &item.draft_left {
+                told.push(format!(
+                    "The mail is queued and will be sent from the Outbox, but its draft under “{}” could not be moved to the trash ({why}). The draft, or a part of it, may still be in the folder {}: do not send it again.",
+                    self.account_title(&item.account),
+                    ob.drafts_folder(&item.account).display()
+                ));
+            }
         }
         self.problems.extend(told);
         self.compose = None;
