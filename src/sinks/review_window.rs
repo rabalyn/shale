@@ -104,8 +104,8 @@ pub struct Window {
     mode: Mode,
     roots: Vec<String>,
     ticked: BTreeSet<String>,
-    /// the pages ticked to be overwritten, with the hash of the text Shale would write that was shown with the tick
-    overwrite: BTreeMap<String, String>,
+    /// the pages ticked to be overwritten, each **with the confirmation as it was shown when it was ticked** (version, date, both texts, files): that is what is sent, and a new review that shows the page otherwise takes the tick back
+    overwrite: BTreeMap<String, SinkOverwrite>,
     /// the exact links (note, target) that were on the list when the person ticked the confirmation: it counts only while the list asked now is within it (XWIKI-181)
     confirmed_plain: Option<BTreeSet<(String, String)>>,
     remembered: BTreeSet<(String, String)>,
@@ -285,11 +285,12 @@ impl Window {
         }
         let pages: BTreeMap<String, ReviewPage> = reviewed.pages.into_iter().map(|p| (p.key.clone(), p)).collect();
         // an overwrite tick counts for the text that was shown with it (XWIKI-179)
-        let ticks: Vec<(String, String)> = self.overwrite.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+        let ticks: Vec<(String, SinkOverwrite)> = self.overwrite.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
         for (key, shown) in ticks {
             let why = match pages.get(&key).and_then(ReviewPage::overwrite) {
                 None => Some("it can not be overwritten any more: the page is not refused as it was"),
-                Some(o) if o.new_sha256 != shown => Some("what Shale would write changed after you ticked it (you ticked a note it links to): look at it and tick it again"),
+                Some(o) if o.new_sha256 != shown.new_sha256 => Some("what Shale would write changed after you ticked it (you ticked a note it links to): look at it and tick it again"),
+                Some(o) if o != shown => Some("the page in the XWiki is not what it was when you ticked it: look at it and tick it again"),
                 Some(_) => None,
             };
             if let Some(why) = why {
@@ -353,7 +354,7 @@ impl Window {
         if self.mode == Mode::BeforePush && !self.going(src).iter().any(|g| g == key) {
             return Err("this page is not one of the pages that go".into());
         }
-        self.overwrite.insert(key.to_string(), shown.new_sha256);
+        self.overwrite.insert(key.to_string(), shown);
         self.taken_back.retain(|(k, _)| k != key);
         Ok(())
     }
@@ -446,7 +447,7 @@ impl Window {
         let (going, _) = self.walk(src);
         let mark = self.to_mark(src);
         let sent = self.sent_keys(src);
-        let overwrite: Vec<SinkOverwrite> = self.counted_overwrites(src).iter().filter_map(|k| self.page(k).and_then(ReviewPage::overwrite)).collect();
+        let overwrite: Vec<SinkOverwrite> = self.counted_overwrites(src).iter().filter_map(|k| self.overwrite.get(k).cloned()).collect();
         let hashes = self.answer.as_ref().map(|a| a.hashes.iter().filter(|(k, _)| sent.contains(k)).map(|(k, v)| (k.clone(), v.clone())).collect()).unwrap_or_default();
         let remember = listing.plain_asked.iter().map(|(from, l)| (from.clone(), l.key.clone())).collect();
         let plain_now = listing.plain_asked.iter().chain(listing.plain_folded.iter()).map(|(from, l)| (from.clone(), l.key.clone())).collect();

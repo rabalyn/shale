@@ -392,3 +392,30 @@ fn xwiki_179_pages_beyond_the_review_are_said_to_be_not_checked_and_never_offere
     w.tick_overwrite("n0.md", true, &v).unwrap();
     assert!(Window::new(Mode::BeforePush, vec!["a.md".into()], true, BTreeSet::new()).unchecked(&v).is_empty());
 }
+
+// spec: XWIKI-183, XWIKI-184
+#[test]
+fn xwiki_183_a_tick_is_for_the_page_as_it_was_shown_and_a_review_that_shows_the_page_of_the_wiki_otherwise_takes_it_back() {
+    let v = vault();
+    let mut w = window();
+    w.confirm_plain(true, &v);
+    answer(&mut w, &v, vec![page("a.md", ReviewState::Refused, NEW), page("p.md", ReviewState::Same, NEW)]);
+    w.tick_overwrite("a.md", true, &v).unwrap();
+    // another review comes (a tick of a note that does not change this page's text); the wiki's page was edited meanwhile: same text to write, other text there
+    w.tick("b.md", true, &v).unwrap();
+    let mut moved = page("a.md", ReviewState::Refused, NEW);
+    moved.remote_text.sha256 = NEWER.into();
+    moved.remote = Some(ReviewRemote { version: "3.3".into(), author: "bob".into(), modified: "later".into() });
+    answer(&mut w, &v, vec![moved, page("b.md", ReviewState::New, NEW), page("p.md", ReviewState::Same, NEW)]);
+    assert!(!w.is_overwrite_ticked("a.md") && w.taken_back.iter().any(|(k, why)| k == "a.md" && why.contains("not what it was when you ticked")), "{:?}", w.taken_back);
+    // a page shown the same stays ticked, and what is sent is what was shown at the tick
+    let mut w = window();
+    w.confirm_plain(true, &v);
+    answer(&mut w, &v, vec![page("a.md", ReviewState::Refused, NEW), page("p.md", ReviewState::Same, NEW)]);
+    w.tick_overwrite("a.md", true, &v).unwrap();
+    w.tick("b.md", true, &v).unwrap();
+    answer(&mut w, &v, vec![page("a.md", ReviewState::Refused, NEW), page("b.md", ReviewState::New, NEW), page("p.md", ReviewState::Same, NEW)]);
+    w.confirm_plain(true, &v);
+    assert!(w.is_overwrite_ticked("a.md"));
+    assert_eq!(w.go(&v).unwrap().overwrite[0].version, "3.2");
+}

@@ -490,7 +490,8 @@ fn decide(ctx: &egui::Context, ui: &mut ReviewUi, src: &dyn LinkSource, polled: 
     }
     if ui.stage == Stage::Asking && !ui.window.pending(src) && ui.task.is_none() {
         let l = ui.window.listing(src);
-        if l.plain_asked.is_empty() && l.along.is_empty() && l.refused.is_empty() {
+        // (a review that failed is said in the window: the push is not started behind it, XWIKI-186)
+        if l.plain_asked.is_empty() && l.along.is_empty() && l.refused.is_empty() && ui.window.failure().is_none() {
             return ui.window.go(src).map_or(Step::Close, Step::Launch);
         }
         ui.stage = Stage::Shown;
