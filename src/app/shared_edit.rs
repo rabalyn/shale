@@ -103,7 +103,7 @@ impl ShaleApp {
 
     /// "Make a copy for this note" (VAULT-064): the edited drawing goes into a new file, only the link
     /// of `note` follows it, and the shared file keeps its bytes; the copy opens.
-    fn save_copy_for_note(&mut self, file: &Path, note: &Path) {
+    pub(in crate::app) fn save_copy_for_note(&mut self, file: &Path, note: &Path) {
         let text = match self.drawings.get(file).map(|d| d.file_text()) {
             Some(Ok(t)) => t,
             Some(Err(e)) => return self.toast(format!("Could not make a copy of “{}”: {e}", rel_to_string(file))),
