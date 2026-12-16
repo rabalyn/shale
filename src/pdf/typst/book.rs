@@ -227,6 +227,8 @@ pub(super) fn write_book(vault: &Vault, dir: &Path, opts: &ExportOptions, progre
     }
     walk.walk(&plan.items, 0);
     let (mut secs, tops, mut warnings, web_files) = (walk.out, walk.books, walk.warnings, walk.web_files);
+    // the notes the book left out because they cannot be read are named, once each (#1488)
+    warnings.extend(plan.unreadable_warnings(vault));
     if let Some(p) = progress {
         p.total.store(secs.len(), Ordering::SeqCst);
     }

@@ -17,7 +17,7 @@ thread_local! {
     static REFUSED: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
     /// The notes whose versions of the person's were counted since the export began: a note that is embedded twice leaves its versions out once.
     static COUNTED: std::cell::RefCell<std::collections::BTreeSet<String>> = const { std::cell::RefCell::new(std::collections::BTreeSet::new()) };
-    /// The notices about the comments of the notes read since the list was last taken (a comment that holds another `<!--`, an opener that is never closed, text held back, #1461).
+    /// The notices about the notes read since the list was last taken (a comment that holds another `<!--`, an opener that is never closed, text held back, #1461; an embedded note that cannot be read, #1488).
     static COMMENT_NOTICES: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
     /// The notes whose comments were checked since the export began: a note that is read twice (embedded in two places) is said once.
     static CHECKED: std::cell::RefCell<std::collections::BTreeSet<String>> = const { std::cell::RefCell::new(std::collections::BTreeSet::new()) };
@@ -161,6 +161,43 @@ pub fn refusal(vault: &crate::vault::Vault, rel: &std::path::Path) -> Option<Str
     }
     let e = crate::own::output::strip_for_export(text).err()?;
     Some(format!("“{}” is left out: line {} has a marker of your version without its partner, so Shale cannot tell what is private", crate::vault::rel_to_string(rel), e.line))
+}
+
+/// Why the vault could not read the note `rel` as text (damaged UTF-8, no permission), or None when it could (#1488): its text is empty then.
+pub fn unreadable(vault: &crate::vault::Vault, rel: &std::path::Path) -> Option<String> {
+    vault.notes.get(rel)?.unreadable.clone()
+}
+
+/// "“name” could not be read (reason)": how every export names a note it cannot read, the start of its error or warning (#1488). Never the note's text.
+pub fn could_not_read(name: &str, why: &str) -> String {
+    format!("“{name}” could not be read ({why})")
+}
+
+/// What names the notes `rels` that cannot be read, in one phrase (#1488): one note with its reason, several by name (the first three, then "and N more"). None for none.
+pub fn unreadable_phrase(vault: &crate::vault::Vault, rels: &[std::path::PathBuf]) -> Option<String> {
+    const NAMED: usize = 3;
+    match rels {
+        [] => None,
+        [one] => Some(could_not_read(&crate::vault::rel_to_string(one), &unreadable(vault, one).unwrap_or_default())),
+        _ => {
+            let shown = rels.iter().take(NAMED).map(|r| format!("“{}”", crate::vault::rel_to_string(r))).collect::<Vec<_>>().join(", ");
+            let more = rels.len().saturating_sub(NAMED);
+            Some(format!("{} notes could not be read ({shown}{})", rels.len(), if more > 0 { format!(" and {more} more") } else { String::new() }))
+        }
+    }
+}
+
+/// The words for a book or a board that leaves the note `rel` out because it cannot be read, or None (#1488).
+pub fn unreadable_left_out(vault: &crate::vault::Vault, rel: &std::path::Path) -> Option<String> {
+    let why = unreadable(vault, rel)?;
+    Some(format!("{}, so it is left out", could_not_read(&crate::vault::rel_to_string(rel), &why)))
+}
+
+/// An embed of the note `name`, which cannot be read, was written as words in its place: the export's warnings say so once for the note (#1488). Nothing for a quiet reading.
+pub fn unreadable_embed(name: &str, why: &str) {
+    if !QUIET.with(|q| q.get()) && CHECKED.with(|c| c.borrow_mut().insert(format!("{name}\0unreadable"))) {
+        COMMENT_NOTICES.with(|c| c.borrow_mut().push(format!("{}, so its embed is left out", could_not_read(name, why))));
+    }
 }
 
 /// A note of the vault as an export reads it: [`private_out`] of its text. **The one accessor** that the code of the exports uses instead of `vault.notes[..].text`.

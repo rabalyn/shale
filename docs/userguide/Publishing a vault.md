@@ -49,6 +49,9 @@ A private note (mail, event, post, chat, contact, ticket, or a note in the peopl
 `publish: true` or because its kind is ticked in **Also publish**. "All notes", a folder rule and a tag rule never choose
 it; the Publishing page counts the private notes the rules would have chosen and says they are held back. A file that a private note that is not published links (a ticket's PDF that a public note shares) counts as private too: it is not copied, wherever it lies, and the public note shows the link as text with a warning.
 
+A note that Shale cannot read (damaged text) is not published. The result says so in one line, naming the notes that the
+rules would have chosen; what such a note says about itself (`publish: false`) cannot be known.
+
 Changing a rule changes no note. Shale reads the rules and your notes and never writes to the vault.
 
 # What is written, and what never is

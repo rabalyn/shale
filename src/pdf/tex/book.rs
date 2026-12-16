@@ -324,6 +324,8 @@ fn write_book_in_shale(req: &BookRequest, board: Option<&Resolved>) -> Result<Do
     // one list of files for all notes: the work folder's files are named by it, so they never collide
     let files = RefCell::new(Files::default());
     files.borrow_mut().warnings.extend(web_warnings);
+    // the notes the book left out because they cannot be read are named, once each (#1488)
+    files.borrow_mut().warnings.extend(plan.unreadable_warnings(vault));
     // the headings have the book's anchors, not those of a single note (TEX-032)
     let no_anchors = HashSet::new();
     let no_blocks = HashMap::new();

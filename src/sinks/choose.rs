@@ -220,8 +220,11 @@ pub fn build_with(vault: &Vault, vault_settings: &VaultSettings, sink: &SinkSett
     if let Some(homes) = &homes {
         chosen.chosen.retain(|r| homes::holds(homes, r));
         chosen.held_back.retain(|r| homes::holds(homes, r));
+        chosen.unreadable.retain(|r| homes::holds(homes, r));
     }
     let mut built = Built { chosen: chosen.chosen.len(), held_back: chosen.held_back.len(), ..Built::default() };
+    // a note that cannot be read is not sent, and the result says so (#1488)
+    built.warnings.extend(chosen.unreadable_words(vault));
     let (notes, file_kind) = (wants(decl, &SinkRead::Notes), wants(decl, &SinkRead::Files));
     let blocks_form = decl.note_form == shale_source_protocol::NoteForm::Blocks;
     let (make_doc, render_version) = (docs.make.filter(|_| blocks_form), docs.render_version);

@@ -170,6 +170,11 @@ fn written(vault: &Vault, l: &super::LinkSpan, open: &mut Vec<PathBuf>, prep: Pr
     if open.len() > MAX_DEPTH {
         return Some(format!("*“{label}” is nested too deep*"));
     }
+    // a note that cannot be read has no text to write: words in its place, and the reason in the warnings, never a path or text (#1488)
+    if let Some(why) = super::export_prep::unreadable(vault, &rel) {
+        super::export_prep::unreadable_embed(&crate::vault::rel_to_string(&rel), &why);
+        return Some(format!("*Note “{}” could not be read*", l.target.trim()));
+    }
     if let Some(n) = vault.notes.get(&rel) {
         super::export_prep::check_comments(&n.text, &crate::vault::rel_to_string(&rel));
     }

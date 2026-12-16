@@ -80,7 +80,7 @@ fn hello_page(exported: i64) -> String {
 
 /// The site without a note: the config, the theme, empty data files and the hello-world page. The
 /// site is called after Shale, not after the vault, so that nothing of the vault is in it.
-fn empty_site(why: String, address: Option<&str>) -> Export {
+fn empty_site(why: String, address: Option<&str>, warnings: Vec<String>) -> Export {
     let mut files = theme::files("Shale site", address).into_iter().map(|(path, text)| OutFile { path, content: Content::Text(text) }).collect::<Vec<_>>();
     for name in ["backlinks", "graph"] {
         let text = if name == "graph" { "{\"nodes\": [], \"links\": []}\n" } else { "{}\n" };
@@ -88,17 +88,12 @@ fn empty_site(why: String, address: Option<&str>) -> Export {
     }
     files.push(OutFile { path: "content/_index.md".into(), content: Content::Text(hello_page(crate::time::now())) });
     files.sort_by(|a, b| a.path.cmp(&b.path));
-    Export { files, notes: vec![], media: vec![], links: 0, plain: 0, warnings: vec![], empty_because: Some(why) }
+    Export { files, notes: vec![], media: vec![], links: 0, plain: 0, warnings, empty_because: Some(why) }
 }
 
 /// The notes of `vault` the publishing rules choose and those they hold back (SITE-002, SITE-056).
 pub fn choice(vault: &Vault, settings: &crate::vault_state::VaultSettings) -> Choice {
     choice_by(vault, settings, &settings.publish, "publish")
-}
-
-/// The notes of `vault` the publishing rules choose, in path order (SITE-002).
-pub fn chosen_notes(vault: &Vault, settings: &crate::vault_state::VaultSettings) -> Vec<PathBuf> {
-    choice(vault, settings).chosen
 }
 
 /// Work out the site of `vault`, whose libraries (MEDIA-014) are set. Reads the vault, never writes it.
@@ -132,13 +127,16 @@ pub fn build_with(vault: &Vault, web_images: bool) -> Result<Export, String> {
     let settings = rules::read_settings(&vault.root)?;
     let address = super::address::check(&settings.publish.site_address).map_err(|e| format!("{e} (publish.site_address in .shale/settings.json)"))?;
     if !settings.publish.enabled {
-        return Ok(empty_site("Publishing is off for this vault (publish.enabled in .shale/settings.json), so the site has no note".into(), address.as_deref()));
+        return Ok(empty_site("Publishing is off for this vault (publish.enabled in .shale/settings.json), so the site has no note".into(), address.as_deref(), vec![]));
     }
     // a note with a marker of the person's version that has no partner is left out of the site, and the result says so (OWN-020)
-    let (published, refused): (Vec<PathBuf>, Vec<PathBuf>) = chosen_notes(vault, &settings).into_iter().partition(|rel| markdown::export_prep::refusal(vault, rel).is_none());
-    let refused: Vec<String> = refused.iter().filter_map(|rel| markdown::export_prep::refusal(vault, rel)).collect();
+    let chosen = choice(vault, &settings);
+    let (published, refused): (Vec<PathBuf>, Vec<PathBuf>) = chosen.chosen.iter().cloned().partition(|rel| markdown::export_prep::refusal(vault, rel).is_none());
+    let mut refused: Vec<String> = refused.iter().filter_map(|rel| markdown::export_prep::refusal(vault, rel)).collect();
+    // a note that cannot be read is not published, and the result says so (#1488)
+    refused.extend(chosen.unreadable_words(vault));
     if published.is_empty() {
-        return Ok(empty_site("No note is chosen for publishing by the rules of this vault, so the site has no note".into(), address.as_deref()));
+        return Ok(empty_site("No note is chosen for publishing by the rules of this vault, so the site has no note".into(), address.as_deref(), refused));
     }
     // what is read of a note for its title, its flags and its place is read without its versions of the person's (OWN-020); the page itself is made by `expand`, which strips first
     let text_of = |rel: &Path| markdown::export_prep::note_text_quiet(vault, rel);
