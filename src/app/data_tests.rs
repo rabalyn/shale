@@ -3,7 +3,7 @@
 
 use super::*;
 
-fn app_in(tag: &str, files: &[(&str, &[u8])]) -> (ShaleApp, test_dir::TestDir) {
+pub(super) fn app_in(tag: &str, files: &[(&str, &[u8])]) -> (ShaleApp, test_dir::TestDir) {
     let d = test_dir::TestDir::new(&format!("data-{tag}"));
     for (name, bytes) in files {
         let p = d.join(name);
@@ -14,19 +14,19 @@ fn app_in(tag: &str, files: &[(&str, &[u8])]) -> (ShaleApp, test_dir::TestDir) {
     (app, d)
 }
 
-fn read(d: &Path, name: &str) -> String {
+pub(super) fn read(d: &Path, name: &str) -> String {
     crate::fsutil::read_to_string(d.join(name)).unwrap()
 }
 
 /// Files of the vault folder whose name starts with `prefix`.
-fn names(d: &Path, prefix: &str) -> Vec<String> {
+pub(super) fn names(d: &Path, prefix: &str) -> Vec<String> {
     let mut v: Vec<String> = std::fs::read_dir(d).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).filter(|n| n.starts_with(prefix)).collect();
     v.sort();
     v
 }
 
 /// Type into the buffer the way the editor does: the text changes and the note is dirty.
-fn type_text(app: &mut ShaleApp, rel: &str, text: &str) {
+pub(super) fn type_text(app: &mut ShaleApp, rel: &str, text: &str) {
     let doc = app.notes.get_mut(Path::new(rel)).unwrap();
     doc.text = (text.to_string()).into();
     doc.dirty = true;
@@ -34,12 +34,12 @@ fn type_text(app: &mut ShaleApp, rel: &str, text: &str) {
     app.vault.as_mut().unwrap().set_note_text(Path::new(rel), text);
 }
 
-fn toasted(app: &ShaleApp, part: &str) -> bool {
+pub(super) fn toasted(app: &ShaleApp, part: &str) -> bool {
     app.toasts.iter().any(|(t, _)| t.contains(part))
 }
 
 /// Type into the buffer of `rel` as `type_text` does, but the last edit was `ago` ago.
-fn edited_ago(app: &mut ShaleApp, rel: &str, text: &str, ago: Duration) {
+pub(super) fn edited_ago(app: &mut ShaleApp, rel: &str, text: &str, ago: Duration) {
     type_text(app, rel, text);
     app.notes.get_mut(Path::new(rel)).unwrap().last_edit = Instant::now() - ago;
 }
@@ -275,7 +275,7 @@ fn a_drawing_with_edits_over_an_outside_change_becomes_a_conflict_copy() {
 /// Make a folder read-only (`on`) or writable again. Only on Unix does that close the folder: a
 /// read-only folder on Windows still takes new files, so there this does nothing and the tests
 /// that need a closed folder skip themselves with a note (`locks_do_not_hold`).
-fn locked(dir: &Path, on: bool) {
+pub(super) fn locked(dir: &Path, on: bool) {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -286,7 +286,7 @@ fn locked(dir: &Path, on: bool) {
 }
 
 /// Can this process write into a read-only folder (running as root, for example)?
-fn locks_do_not_hold(d: &Path) -> bool {
+pub(super) fn locks_do_not_hold(d: &Path) -> bool {
     locked(d, true);
     let works = crate::fsutil::create_new(&d.join("probe.tmp"), b"x").is_ok();
     locked(d, false);

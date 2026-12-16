@@ -4936,6 +4936,8 @@ mod idle_tests;
 mod rescan_tests;
 #[cfg(test)]
 mod tree_wake_tests;
+#[cfg(test)]
+mod write_failure_tests;
 
 #[cfg(test)]
 pub(crate) mod tests {

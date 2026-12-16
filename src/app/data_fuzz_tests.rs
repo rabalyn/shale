@@ -84,7 +84,7 @@ enum Holder {
 }
 
 /// Every file under `root` (the trash and `.shale` too): path and content.
-fn all_files(root: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+pub(super) fn all_files(root: &Path) -> Vec<(PathBuf, Vec<u8>)> {
     fn walk(root: &Path, rel: &Path, out: &mut Vec<(PathBuf, Vec<u8>)>) {
         let mut entries: Vec<_> = std::fs::read_dir(root.join(rel)).unwrap().map(|e| e.unwrap()).collect();
         entries.sort_by_key(|e| e.file_name());
