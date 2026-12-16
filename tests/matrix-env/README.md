@@ -99,15 +99,17 @@ provider's port is that plus 32 unless `SHALE_MATRIX_ENV_OIDC_PORT` says otherwi
 Nothing here reaches the internet or the homelab: the container needs no outside address after the image is there, Synapse has no federation
 resource and an empty list of federation domains, no trusted key servers, no identity server, no e-mail, no statistics, no URL previews.
 
-## The first start (not done yet)
+## The first start (2026-12-16)
 
-Nothing here was started when it was written. What to look at, the least certain first:
+Done on the host: Synapse starts with TLS on its own listener; `up` seeds (dates, edits, reactions, uploads, the unread counts above, one mention, one
+invitation); a second `up` changes nothing; `token` works for all three users; `status`; `pretend-browser.sh` with `SHALE_MATRIX_PRETEND_LOCAL=1` goes from
+Synapse's sign-in address to the loopback answer; `down`. The server offers the sliding sync Shale uses (`org.matrix.simplified_msc3575`). The two
+containers take about 160 MB of memory.
 
-1. Synapse starts with TLS on its own listener. If not: a TLS front as in `tests/forgejo-env/` (DEV-170).
-2. `up` seeds: the registration with the shared secret, `?ts=` on messages, edits and reactions, the uploads, the unread counts named above. Rooms and
-   joins carry the real time while the messages are older: look at how Shale shows the day lines of such a room before a clip uses it.
-3. `SHALE_MATRIX_PRETEND_LOCAL=1 SHALE_MATRIX_PRETEND_CA=…/certs/ca.crt pretend-browser.sh <sign-in address>` ends at the loopback answer (one provider, no
-   page in between, the provider's `anna` is the seeded `@anna:shale.test`).
-4. In the fence: the bundle's mount lands on the target of the link, the add-on's helper trusts it, Shale signs in and syncs.
-5. A second copy next to the first, and `reset` of one of them.
-6. `matrix-env.sh e2ee` and `responder`, once `tools/matrix-seed` is built.
+Still to look at:
+
+1. In the fence: the bundle's mount lands on the target of the link, the add-on's helper trusts it, Shale signs in and syncs.
+2. The events of a room's creation and the joins carry the real time while the messages after them are older: look at how Shale shows the day lines of
+   such a room before a clip uses it.
+3. A second copy next to the first, and `reset` of one of them.
+4. `matrix-env.sh e2ee` and `responder`, once `tools/matrix-seed` is built.

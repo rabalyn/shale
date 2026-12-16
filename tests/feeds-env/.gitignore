@@ -1,0 +1,3 @@
+# made by feeds-env.sh: the test CA, the state of the stack, the sign-in entries (tokens)
+data/
+__pycache__/

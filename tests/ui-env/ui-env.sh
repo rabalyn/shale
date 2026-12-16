@@ -29,11 +29,14 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 root=$(cd "$here/../.." && pwd)
 engine=${SHALE_UI_ENV_PODMAN:-podman}
 NET="shale-ui-net"
+# TEST-NET-2 (RFC 5737): addresses nobody on the internet has. Shale loads pictures and videos of posts only from public addresses
+# (SEC-050), and a private subnet, podman's default, would refuse every picture of the feeds stack (DEV-179)
+SUBNET="198.51.100.0/24"
 PROBE="shale-ui-probe"
 PROBE_IMAGE=docker.io/library/alpine:3.24.2
 dry=${SHALE_UI_ENV_DRY_RUN:-}
 # the stacks `stack_info` knows (DEV-085, DEV-173)
-STACKS="mail caldav forgejo paperless zammad xwiki matrix"
+STACKS="mail caldav forgejo paperless zammad xwiki matrix feeds"
 
 die() { echo "ui-env: $*" >&2; exit 1; }
 usage() { sed -n '2,27p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
@@ -64,6 +67,8 @@ stack_info() {
         zammad) echo "shale-zammad-env zammad-nginx zammad -" ;;
         xwiki) echo "shale-xwiki-env xwiki xwiki -" ;;
         matrix) echo "shale-matrix-env synapse matrix.shale.test tests/matrix-env/certs/ca.crt" ;;
+        # plc.directory and video.bsky.app are fixed in the program's code: on this network they are the stack's stand-in (DEV-181)
+        feeds) echo "shale-feeds-env front social.shale.test bsky.shale.test plc.directory video.bsky.app tests/feeds-env/data/certs/ca.crt" ;;
         *) return 1 ;;
     esac
 }
@@ -94,6 +99,7 @@ stack_files() {
     esac
 }
 
+net_subnet() { "$engine" network inspect "$NET" --format '{{range .Subnets}}{{.Subnet}}{{end}}'; }
 net_exists() { "$engine" network exists "$NET" 2>/dev/null; }
 
 # the stacks' lock (DEV-034): the network and the attachments are shared state of the machine
@@ -108,8 +114,14 @@ unlock() { exec 7>&-; }
 
 net_up() {
     lock
+    # a network of an older version of this script has another subnet: made again when nothing is on it
+    if net_exists && [ "$(net_subnet)" != "$SUBNET" ]; then
+        [ -z "$("$engine" ps -a --filter "network=$NET" --format '{{.Names}}')" ] ||
+            die "the network $NET has an old subnet and containers on it: run '$0 net down' when no UI test or recording runs, then again"
+        "$engine" network rm "$NET" >/dev/null 7>&-
+    fi
     if ! net_exists; then
-        "$engine" network create --internal "$NET" >/dev/null 7>&-
+        "$engine" network create --internal --subnet "$SUBNET" "$NET" >/dev/null 7>&-
         echo "network $NET created (internal: no route out)" >&2
     fi
     unlock
@@ -369,7 +381,7 @@ do_check() {
     fi
     # the host has no address on the network (a host service that listens everywhere cannot be reached through the gateway)
     local subnet
-    subnet=$("$engine" network inspect "$NET" --format '{{range .Subnets}}{{.Subnet}}{{end}}')
+    subnet=$(net_subnet)
     if command -v ip >/dev/null 2>&1 && [ -n "$subnet" ] && ip -4 -o addr | grep -q " ${subnet%.*}\."; then
         echo "FAIL: the host has an address on $subnet" >&2
         rc=1

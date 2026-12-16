@@ -16,7 +16,9 @@ tests/ui-env/ui-env.sh down                   # network and helper containers go
 
 `shale-ui-net` is made with `podman network create --internal`: the containers on it have a route to the
 other containers of the network and to nothing else (no default route, no masquerading, no address of
-the host on the subnet). The program's container is on this network only, with the root file system
+the host on the subnet). Its subnet is `198.51.100.0/24` (TEST-NET-2, RFC 5737: addresses nobody on the internet has), because Shale loads
+the pictures of posts from public addresses only (SEC-050) and podman's default subnet is private; a network of an older version is made
+again when nothing is on it, else `net up` says to run `net down`. The program's container is on this network only, with the root file system
 read-only, no capabilities, no proxy variables, and no published port. It runs as the host user (`--userns=keep-id`, the profile folder is made over to it): a root user without capabilities cannot write its own id maps, which the confinement of every program Shale starts (git, pandoc) needs (DEV-108). A wrong URL in a scenario fails
 with "no route" / "name not known" instead of reaching a real host.
 
@@ -43,6 +45,7 @@ stack, not the ones published on `127.0.0.1`.
 | `zammad` | `zammad` (the container `zammad-nginx`) | `8080` HTTP (host `127.0.0.1:18095`; forwarded as `localhost:18095`) |
 | `xwiki` | `xwiki` | `8080` HTTP (host `127.0.0.1:18190`; forwarded as `localhost:18190`) |
 | `matrix` | `matrix.shale.test` (the container `synapse`) | `18448` HTTPS (the same port on the host), `18480` the pretend sign-in provider, plain HTTP for the browser only |
+| `feeds` | `social.shale.test` (Mastodon), `bsky.shale.test` (Bluesky), `plc.directory` and `video.bsky.app` (all the container `front`) | `443` HTTPS (host `127.0.0.1:19443`) |
 
 `paperless`, `zammad` and `xwiki` speak plain HTTP and have no certificate, so nothing is mounted at `/certs/<stack>/` for them; their
 host name works for a tool that takes `http://` for any host. Shale's clients take plain `http://` for `localhost` only, so the fence forwards (as for the mail
@@ -54,7 +57,11 @@ their compose files and scripts, which `tests/ui_env_script.rs` compares; **they
 Shale signs in to Matrix through the browser and the fence has none, and its CA over the system's bundle (`/etc/ssl/certs/ca-certificates.crt`), because the
 helper of the Matrix add-on gets no `SSL_CERT_FILE`. In such a run the system's bundle trusts this one CA and nothing else (`stack_files` in `ui-env.sh`).
 
-The TLS certificates of `mail`, `caldav`, `forgejo` and `matrix` have these names in their subject alternative names, next to
+`feeds` (DEV-179, **not tried in podman yet**): two of its names, `plc.directory` and `video.bsky.app`, are real hosts that are fixed in Shale's code. On this
+network they lead to the stack's stand-in and cannot lead anywhere else. Its CA is at `/certs/feeds/ca.crt`: set `SSL_CERT_FILE` to it. The accounts and
+secrets come from the stack's `out/` folder (`tests/feeds-env/README.md`).
+
+The TLS certificates of `mail`, `caldav`, `forgejo`, `matrix` and `feeds` have these names in their subject alternative names, next to
 `localhost` and `127.0.0.1` (a certificate made before is made again by `setup-certs.sh`). The CA file of
 each stack with one is mounted read-only at `/certs/<stack>/ca.crt`.
 

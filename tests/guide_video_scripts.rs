@@ -386,7 +386,7 @@ fn dev_146_promotion_refuses_a_missing_note_a_bad_or_taken_name_and_a_folder_tha
 /// recording run makes in the folder it was given with `--out`, where the program of the container would see `/out`.
 const FAKE_UI_ENV: &str = r#"#!/bin/sh
 echo "ui-env $*" >> "$FAKE_LOG"
-if [ "$1" = stacks ]; then echo "mail caldav forgejo paperless zammad xwiki matrix"; exit 0; fi
+if [ "$1" = stacks ]; then echo "mail caldav forgejo paperless zammad xwiki matrix feeds"; exit 0; fi
 while [ $# -gt 0 ]; do
     case $1 in
         --out) out=$2; shift ;;

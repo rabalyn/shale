@@ -223,7 +223,8 @@ def main():
     first = users[0]["localpart"]
     for _ in range(60):
         try:
-            if call("GET", "/health")[0] == 200:
+            # plain text ("OK"), not JSON like the rest
+            with urllib.request.urlopen(BASE + "/health", timeout=10):
                 break
         except OSError:
             pass

@@ -76,10 +76,58 @@ fn dev_084_the_container_is_on_the_internal_network_only_and_can_do_nothing_else
 fn dev_084_the_network_script_has_no_other_way_out() {
     // the network is made `--internal` (no route and no gateway on the host); nothing in the script publishes a port or joins the host's network
     let text = std::fs::read_to_string(ui_env_sh()).unwrap();
-    assert!(text.contains(r#"network create --internal "$NET""#), "the network must be created with --internal");
+    assert!(text.contains(r#"network create --internal --subnet "$SUBNET" "$NET""#) && text.matches("network create").count() == 1, "the network must be created with --internal");
     for forbidden in ["--network host", "--network=host", "--publish", "--publish-all", "--privileged"] {
         assert!(!text.contains(forbidden), "ui-env.sh must not contain {forbidden:?}");
     }
+}
+
+/// A stand-in for podman that knows one network (the file `net` holds its subnet) and the containers on it (the file `on`).
+const FAKE_ENGINE: &str = r#"#!/bin/sh
+echo "$*" >> "$FAKE/log"
+case "$1 $2" in
+  "network exists") [ -f "$FAKE/net" ] ;;
+  "network inspect") cat "$FAKE/net" ;;
+  "network rm") rm "$FAKE/net" ;;
+  "network create") echo made > "$FAKE/net" ;;
+  "ps -a") cat "$FAKE/on" ;;
+esac
+"#;
+
+// spec: DEV-084, DEV-179
+#[test]
+fn dev_084_a_network_with_an_old_subnet_is_made_again_only_when_nothing_is_on_it() {
+    let net_up = |subnet: Option<&str>, on: &str| {
+        let dir = TestDir::new("ui-env-net");
+        executable(&dir.join("podman"), FAKE_ENGINE);
+        std::fs::write(dir.join("on"), on).unwrap();
+        if let Some(s) = subnet {
+            std::fs::write(dir.join("net"), s).unwrap();
+        }
+        let out = Command::new("bash")
+            .arg(ui_env_sh())
+            .args(["net", "up"])
+            .env("SHALE_UI_ENV_PODMAN", dir.join("podman"))
+            .env("FAKE", &*dir)
+            .env("SHALE_ENV_LOCK_FILE", dir.join("lock"))
+            .env_remove("SHALE_ENV_LOCK_TOKEN")
+            .output()
+            .expect("bash runs");
+        let log = std::fs::read_to_string(dir.join("log")).unwrap_or_default();
+        (out, log)
+    };
+    let create = "network create --internal --subnet 198.51.100.0/24 shale-ui-net\n";
+    let (out, log) = net_up(None, "");
+    assert!(out.status.success() && log.contains(create) && !log.contains("network rm"), "{}{log}", stderr(&out));
+    let (out, log) = net_up(Some("198.51.100.0/24"), "shale-ui-run\n");
+    assert!(out.status.success() && !log.contains("network create") && !log.contains("network rm"), "{}{log}", stderr(&out));
+    let (out, log) = net_up(Some("10.89.3.0/24"), "");
+    let (gone, made) = (log.find("network rm shale-ui-net"), log.find(create));
+    assert!(out.status.success() && gone.is_some() && gone < made, "{}{log}", stderr(&out));
+    // something runs on the old one: it is left alone
+    let (out, log) = net_up(Some("10.89.3.0/24"), "shale-mail-env_dovecot_1\n");
+    assert_eq!(out.status.code(), Some(1), "{log}");
+    assert!(stderr(&out).contains("net down") && !log.contains("network rm") && !log.contains("network create"), "{}{log}", stderr(&out));
 }
 
 // spec: DEV-085
@@ -641,9 +689,9 @@ fn dev_173_paperless_zammad_and_xwiki_have_a_host_name_and_a_forward_to_the_port
     let dir = TestDir::new("ui-env-more-stacks");
     let shale = fake_binary(&dir);
     let listed = Command::new("bash").arg(ui_env_sh()).arg("stacks").output().expect("bash runs");
-    assert_eq!(String::from_utf8_lossy(&listed.stdout).trim(), "mail caldav forgejo paperless zammad xwiki matrix");
+    assert_eq!(String::from_utf8_lossy(&listed.stdout).trim(), "mail caldav forgejo paperless zammad xwiki matrix feeds");
     let refused = dry(&dir, &shale, &["run", "--stacks", "nonesuch", "--", "x"]);
-    assert!(stderr(&refused).contains("(known: mail caldav forgejo paperless zammad xwiki matrix)"), "{}", stderr(&refused));
+    assert!(stderr(&refused).contains("(known: mail caldav forgejo paperless zammad xwiki matrix feeds)"), "{}", stderr(&refused));
     let tests = root().join("tests");
     let text = |f: &str| std::fs::read_to_string(tests.join(f)).unwrap();
     // (stack, forward, what the stack's own files say: the compose project, the service, the port inside and the one on 127.0.0.1)
@@ -693,6 +741,30 @@ fn dev_177_the_matrix_stack_brings_its_ca_its_pretend_browser_and_its_bundle_int
     // another stack gets none of it
     let other = dry(&dir, &shale, &["run", "--stacks", "caldav", "--", "x"]);
     assert!(!lines(&other).iter().any(|x| x.contains("xdg-open") || x.contains("ca-certificates")), "{:?}", lines(&other));
+}
+
+// spec: DEV-085, DEV-179, DEV-181
+#[test]
+fn dev_179_the_feeds_stack_has_its_names_and_its_ca_in_the_fence() {
+    let dir = TestDir::new("ui-env-feeds");
+    let shale = fake_binary(&dir);
+    let out = dry(&dir, &shale, &["run", "--stacks", "feeds", "--", "x"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let l = lines(&out);
+    let ca = format!("{}/tests/feeds-env/data/certs/ca.crt:/certs/feeds/ca.crt:ro", root().display());
+    assert!(l.windows(2).any(|w| w[0] == "-v" && w[1] == ca), "{ca} in {l:?}");
+    assert!(!env_of(&l).iter().any(|e| e.starts_with("UI_ENV_FORWARD")), "the stack has TLS and its own names: no forward");
+    let script = std::fs::read_to_string(ui_env_sh()).unwrap();
+    let row = script.lines().find_map(|r| r.trim().strip_prefix("feeds) echo \"")).expect("a row of stack_info");
+    let words: Vec<&str> = row.split('"').next().unwrap().split_whitespace().collect();
+    let names = &words[2..words.len() - 1];
+    assert_eq!(names, ["social.shale.test", "bsky.shale.test", "plc.directory", "video.bsky.app"]);
+    // what the table says is what the stack's own files say
+    let stack = |f: &str| std::fs::read_to_string(root().join("tests/feeds-env").join(f)).unwrap();
+    assert!(stack("feeds-env.sh").contains(&format!("SHALE_FEEDS_ENV_PROJECT:-{}}}", words[0])) && stack("compose.yaml").contains(&format!("\n  {}:\n", words[1])), "project and service");
+    for name in names {
+        assert!(stack("setup-certs.sh").contains(&format!("DNS:{name},")), "the certificate has no {name}");
+    }
 }
 
 // spec: DEV-173
