@@ -1,0 +1,216 @@
+//! File names as git gives them, without loss (#1475, SYNC-140).
+//!
+//! git hands names over as bytes (`-z`). On Linux a name is any bytes but `/` and NUL, so `caf\xe9.md` is a real file, and turning it into a `String`
+//! (`String::from_utf8_lossy`) gives a name with U+FFFD that exists nowhere: the sync then looked for a file that is not there, took "not there" for "nothing to
+//! lose" and undid a merge over typed text. This module is the one place where bytes become a path and a path becomes a git argument again; everything the
+//! sync works with is a [`PathBuf`], and a lossy text (`show`) is only for words a person reads.
+//!
+//! - Unix: `OsString::from_vec`, the bytes as they are. Windows: git gives UTF-8, and a name that is not is an error, never a replacement.
+//! - macOS and Windows cannot hold such a name at all ([`system_holds_any_name`]); [`refuse_unholdable`] turns an incoming one into an error that a person can act on.
+
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+
+/// Can this system hold a file whose name is not valid UTF-8? Linux can; APFS and HFS+ (macOS) refuse it and Windows names are text.
+pub const fn system_holds_any_name() -> bool {
+    cfg!(not(any(windows, target_os = "macos")))
+}
+
+/// The path that the bytes `bytes` (one name of git's `-z` output) name.
+#[cfg(unix)]
+pub fn path_of(bytes: &[u8]) -> Result<PathBuf, String> {
+    use std::os::unix::ffi::OsStringExt;
+    Ok(PathBuf::from(OsString::from_vec(bytes.to_vec())))
+}
+
+/// The path that the bytes `bytes` (one name of git's `-z` output) name: git gives UTF-8 here, and anything else is an error.
+#[cfg(not(unix))]
+pub fn path_of(bytes: &[u8]) -> Result<PathBuf, String> {
+    utf8_path(bytes)
+}
+
+/// A name that must be valid UTF-8 (the branch of systems whose file names are text; kept as its own function so that it is tested everywhere).
+#[cfg(any(not(unix), test))]
+pub(crate) fn utf8_path(bytes: &[u8]) -> Result<PathBuf, String> {
+    std::str::from_utf8(bytes).map(PathBuf::from).map_err(|_| format!("the file name “{}” is not valid UTF-8, which this system cannot hold", String::from_utf8_lossy(bytes)))
+}
+
+/// Every name of a NUL separated list (`-z`), empty entries left out, in git's order.
+pub fn paths(bytes: &[u8]) -> Result<Vec<PathBuf>, String> {
+    bytes.split(|b| *b == 0).filter(|s| !s.is_empty()).map(path_of).collect()
+}
+
+/// The two parts of an entry of `ls-files -z --stage`, `ls-files --unmerged -z` or `ls-tree -z`: the text before the tab (mode, object, stage: ASCII) and the path.
+pub fn ls_entry(entry: &[u8]) -> Result<(String, PathBuf), String> {
+    let at = entry.iter().position(|b| *b == b'\t').ok_or("unexpected git output (no tab in an entry)")?;
+    Ok((String::from_utf8_lossy(&entry[..at]).into_owned(), path_of(&entry[at + 1..])?))
+}
+
+/// `path` as git writes it in an argument or a listing: `/` between the parts. On Unix the bytes as they are.
+#[cfg(unix)]
+pub fn arg(path: &Path) -> OsString {
+    path.as_os_str().to_owned()
+}
+
+/// `path` as git writes it in an argument or a listing: `/` between the parts.
+#[cfg(not(unix))]
+pub fn arg(path: &Path) -> OsString {
+    OsString::from(crate::vault::rel_to_string(path))
+}
+
+/// The path's own bytes, separators as they are (what the stored notes of a sync keep for a name that is not UTF-8, `path_of` reads them back, and what the name checks compare).
+#[cfg(unix)]
+pub fn raw_bytes(path: &Path) -> Vec<u8> {
+    use std::os::unix::ffi::OsStrExt;
+    path.as_os_str().as_bytes().to_vec()
+}
+
+/// The path's own bytes, separators as they are.
+#[cfg(not(unix))]
+pub fn raw_bytes(path: &Path) -> Vec<u8> {
+    path.to_string_lossy().into_owned().into_bytes()
+}
+
+/// An argument or a name made of `bytes`: on Unix as they are, elsewhere as text (a name there is text; the bytes are UTF-8 when they come from [`arg`] or [`bytes_of`]).
+#[cfg(unix)]
+pub fn os_string(bytes: Vec<u8>) -> OsString {
+    use std::os::unix::ffi::OsStringExt;
+    OsString::from_vec(bytes)
+}
+
+/// An argument or a name made of `bytes`: on Unix as they are, elsewhere as text.
+#[cfg(not(unix))]
+pub fn os_string(bytes: Vec<u8>) -> OsString {
+    OsString::from(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+/// The bytes of [`arg`]: what git reads on its standard input (`check-ignore --stdin -z`).
+pub fn bytes_of(path: &Path) -> Vec<u8> {
+    if cfg!(unix) {
+        raw_bytes(path)
+    } else {
+        arg(path).to_string_lossy().into_owned().into_bytes()
+    }
+}
+
+/// The pathspec that names exactly this path: `:(literal)path`.
+pub fn literal(path: &Path) -> OsString {
+    prefixed(":(literal)", path)
+}
+
+/// The pathspec that leaves exactly this path out of an add: `:(exclude,literal)path`.
+pub fn exclude_literal(path: &Path) -> OsString {
+    prefixed(":(exclude,literal)", path)
+}
+
+/// The argument `<rev>:<path>` that names a file in a commit.
+pub fn rev_path(rev: &str, path: &Path) -> OsString {
+    prefixed(&format!("{rev}:"), path)
+}
+
+fn prefixed(prefix: &str, path: &Path) -> OsString {
+    let mut s = OsString::from(prefix);
+    s.push(arg(path));
+    s
+}
+
+/// The name for a person to read: a name that is not UTF-8 shows U+FFFD. Never to be used to find a file again.
+pub fn show(path: &Path) -> String {
+    crate::vault::rel_to_string(path)
+}
+
+/// The first name of a NUL separated list that is not valid UTF-8, shown for a person.
+fn first_not_text(listing: &[u8]) -> Option<String> {
+    listing.split(|b| *b == 0).filter(|s| !s.is_empty()).find(|s| std::str::from_utf8(s).is_err()).map(|s| String::from_utf8_lossy(s).into_owned())
+}
+
+/// SYNC-140: stop before anything is changed when `listing` (the files of the incoming tip, NUL separated) holds a name that is not UTF-8 and this system cannot hold
+/// it (`holds` is [`system_holds_any_name`]; a value, so that the refusal is tested on Linux). The words tell what to do; the file is never skipped (a skipped file could
+/// be committed as a deletion).
+pub fn refuse_unholdable(listing: &[u8], holds: bool) -> Result<(), String> {
+    if holds {
+        return Ok(());
+    }
+    match first_not_text(listing) {
+        None => Ok(()),
+        Some(name) => Err(format!(
+            "the other device has a file named “{name}” whose name is not valid text (not UTF-8), and this system cannot hold such a name. Nothing here was changed, and your local changes are in the last commit. Rename the file on the device it comes from; the sync then goes on by itself"
+        )),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // spec: SYNC-140
+    #[test]
+    fn sync_140_a_system_whose_names_are_text_refuses_bytes_that_are_not_and_never_replaces_them() {
+        // the break: in `utf8_path` use `String::from_utf8_lossy` (the name of a file that exists nowhere), or return Ok for any bytes
+        assert_eq!(utf8_path(b"Note.md").unwrap(), PathBuf::from("Note.md"));
+        assert_eq!(utf8_path("café/Ä.md".as_bytes()).unwrap(), PathBuf::from("café/Ä.md"));
+        let e = utf8_path(b"caf\xe9.md").unwrap_err();
+        assert!(e.contains("not valid UTF-8") && e.contains("caf\u{FFFD}.md"), "{e}");
+    }
+
+    // spec: SYNC-140
+    #[test]
+    fn sync_140_the_refusal_of_a_name_that_is_not_text_takes_the_systems_ability_as_a_value() {
+        // the break: in `refuse_unholdable` return `Ok(())` at once, or look at the first name only
+        let listing = b"Note.md\0dir/caf\xe9.md\0later.md\0";
+        assert_eq!(refuse_unholdable(listing, true), Ok(()));
+        assert_eq!(refuse_unholdable(b"Note.md\0caf\xc3\xa9.md\0", false), Ok(()), "a name that is text is held everywhere");
+        assert_eq!(refuse_unholdable(b"", false), Ok(()));
+        let e = refuse_unholdable(listing, false).unwrap_err();
+        assert!(e.contains("“dir/caf\u{FFFD}.md”") && e.contains("Nothing here was changed") && e.contains("local changes are in the last commit") && e.contains("Rename the file"), "{e}");
+    }
+
+    // spec: SYNC-140
+    #[cfg(unix)]
+    #[test]
+    fn sync_140_names_keep_their_bytes_between_git_and_the_path_and_back() {
+        use std::os::unix::ffi::OsStrExt;
+        // the break: in `path_of` use `String::from_utf8_lossy` (the bytes of the arguments change, and the file is not found)
+        let name = b"dir\xff/caf\xe9\n.md";
+        let p = path_of(name).unwrap();
+        assert_eq!(p.as_os_str().as_bytes(), name);
+        assert_eq!(literal(&p).as_bytes(), b":(literal)dir\xff/caf\xe9\n.md");
+        assert_eq!(exclude_literal(&p).as_bytes(), b":(exclude,literal)dir\xff/caf\xe9\n.md");
+        assert_eq!(rev_path("HEAD", &p).as_bytes(), b"HEAD:dir\xff/caf\xe9\n.md");
+        assert_eq!(rev_path(":0", &p).as_bytes(), b":0:dir\xff/caf\xe9\n.md");
+        assert_eq!(bytes_of(&p), name);
+        assert_eq!(raw_bytes(&p), name);
+        assert_eq!(show(&p), "dir\u{FFFD}/caf\u{FFFD}\n.md");
+    }
+
+    // spec: SYNC-140
+    #[cfg(unix)]
+    #[test]
+    fn sync_140_a_listing_gives_every_name_whole_a_leading_line_break_included() {
+        // the break: in `paths` take a leading `\n` off a name (what the old `trim_start_matches('\n')` did) or keep empty entries
+        let listed = paths(b"a.md\0\nlead.md\0\0caf\xe9.md\0").unwrap();
+        assert_eq!(listed, vec![PathBuf::from("a.md"), PathBuf::from("\nlead.md"), path_of(b"caf\xe9.md").unwrap()]);
+    }
+
+    // spec: SYNC-140
+    #[cfg(unix)]
+    #[test]
+    fn sync_140_an_entry_of_ls_files_is_split_at_the_first_tab_only() {
+        use std::os::unix::ffi::OsStrExt;
+        // the break: in `ls_entry` split at the last tab (a name with a tab is cut) or read the path as lossy text
+        let (meta, p) = ls_entry(b"100644 0123 2\tdir/a\tb\xe9.md").unwrap();
+        assert_eq!(meta, "100644 0123 2");
+        assert_eq!(p.as_os_str().as_bytes(), b"dir/a\tb\xe9.md");
+        assert!(ls_entry(b"no tab here").is_err());
+    }
+
+    // spec: SYNC-144
+    #[cfg(unix)]
+    #[test]
+    fn sync_144_an_argument_made_of_bytes_keeps_every_byte() {
+        use std::os::unix::ffi::OsStrExt;
+        // the break: in `os_string` use `String::from_utf8_lossy` (the byte `\xe9` becomes the three bytes of U+FFFD, the name of another file)
+        assert_eq!(os_string(b"caf\xe9 ?1?\xff.bin".to_vec()).as_bytes(), b"caf\xe9 ?1?\xff.bin");
+        assert_eq!(os_string("caf\u{FFFD}".as_bytes().to_vec()).as_bytes(), "caf\u{FFFD}".as_bytes());
+    }
+}

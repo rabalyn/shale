@@ -1,0 +1,7 @@
+{{- /* A link of a note (SITE-047, SITE-104): the render hook of links (a Markdown link) and the shortcode `shale-html` (a link in an HTML block) both write it here, so the check of the address is made once. Takes `dest` (a web, mail or phone address or a path of this site), `title` and `text` (HTML for the hook, plain text from the shortcode: a plain string is escaped). Only a web, mail or phone address or a path on this site is a link; any other scheme (`javascript:`, `data:`, ...) is the text alone (SEC-039). */ -}}
+{{- $dest := .dest -}}{{- $d := $dest -}}{{- if and (strings.HasPrefix $d "/") (not (strings.HasPrefix $d "//")) }}{{ $d = relURL (strings.TrimPrefix "/" $d) }}{{ end -}}
+{{- if or (findRE `(?i)^(https?|mailto|tel):` $dest) (findRE `^[^:/?#\x00-\x20]*([/?#]|$)` $dest) -}}
+<a href="{{ $d | safeURL }}"{{ with .title }} title="{{ . }}"{{ end }}>{{ .text }}</a>
+{{- else -}}
+{{ .text }}
+{{- end -}}

@@ -72,6 +72,8 @@ pub(crate) struct Script {
     pub describe_http: Option<String>,
     /// The first `sink/describe` is answered only when this gate is opened: an answer that comes late.
     pub hold_first_describe: Option<Arc<Gate>>,
+    /// It answers `sink/push` with an error of this code at once.
+    pub push_error: Option<i64>,
 }
 
 /// A gate that is shut until a test opens it: waiting is a condition, not a time (DEV-130).
@@ -114,6 +116,7 @@ impl Default for Script {
             describe_echo: None,
             describe_http: None,
             hold_first_describe: None,
+            push_error: None,
         }
     }
 }
@@ -239,6 +242,9 @@ fn serve(end: PipeEndpoint, script: &Script, seen: &Arc<Seen>) {
                     peer.send(&Message::err(r.id, RpcError::new(INVALID_PARAMS, e.to_string())));
                 }
             },
+            SINK_PUSH if script.push_error.is_some() => {
+                peer.send(&Message::err(r.id, RpcError::new(script.push_error.unwrap_or_default(), "an error of the add-on")));
+            }
             SINK_PUSH => {
                 let result = match serde_json::from_value::<SinkPush>(r.params.clone()) {
                     Ok(p) => push(&mut peer, script, seen, p),

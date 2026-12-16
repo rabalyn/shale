@@ -267,7 +267,7 @@ impl ShaleApp {
             draft.text = text.into();
             draft.links = Links { text: text.into(), items: vec![Resolved { range: start..text.len(), link: Link::Attach(cand.clone()) }] };
             let finding = crate::personal_data::Finding { path: cand.rel.clone(), kind: crate::personal_data::Kind::Email, line: 12, preview: "Questions to anna.beispiel@example.org".into(), id: "email:demo".into(), stamp: 0 };
-            self.chat.files.demo(&chat, cand, Prepared { size: 4300, hash: 0, findings: vec![finding], guarded: None, scanned: true });
+            self.chat.files.demo(&chat, cand, Prepared { size: 4300, hash: 0, findings: vec![finding], guarded: None, scanned: true, private: Default::default() });
             self.show_view(View::chat(Some(chat)), false);
             return;
         }

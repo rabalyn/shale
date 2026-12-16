@@ -1022,13 +1022,8 @@ pub fn scrub_tree(vault: &Path, reds: &[Redaction]) -> io::Result<()> {
     let addons = addons_of(vault);
     for r in reds {
         for p in r.note_paths() {
-            let Some(abs) = note_path(p).and_then(|rel| confined(vault, &rel)) else { continue };
-            let Ok(text) = crate::fsutil::read_to_string(&abs) else { continue };
-            // the blocks of the list go from the notes on disk too, the copies included (they would come back into the history with the next commit); a block that is not in
-            // the list stays, wherever it is
-            if let Some(new) = redact_note(&text, r) {
-                crate::fsutil::write_atomic_in(vault, &abs, new.as_bytes())?;
-            }
+            let Some(rel) = note_path(p).filter(|rel| confined(vault, rel).is_some()) else { continue };
+            scrub_note(vault, rel, r)?;
         }
         for f in &r.files {
             let Some(abs) = file_path(f, &media, &addons).and_then(|rel| confined(vault, &rel)) else { continue };
@@ -1042,6 +1037,41 @@ pub fn scrub_tree(vault: &Path, reds: &[Redaction]) -> io::Result<()> {
         }
     }
     Ok(())
+}
+
+/// The note `rel` (and every conflict copy that a replace of it made) without the text of the deletion `r`. The blocks of the list go from the notes on disk too, the copies
+/// included (they would come back into the history with the next commit); a block that is not in the list stays, wherever it is. The note is replaced only if it still
+/// holds the bytes that were read (`vault::replace_file_bytes`, #1432): another program that saved it in between keeps its text, the note is read again and the new text
+/// is redacted, at most `NOTE_TRIES` times in all; then it is an error (`adopt` stops before it commits or rebases anything, and the next sync takes the rewrite in
+/// again: the marker is not applied yet). A third version that the replace kept as a conflict copy may hold the deleted text as well: it is scrubbed the same way. A note
+/// that is gone is fine; one that is not UTF-8 is left as it is (its text cannot be read as a note); any other error is one.
+fn scrub_note(vault: &Path, rel: PathBuf, r: &Redaction) -> io::Result<()> {
+    let mut todo = vec![rel];
+    while let Some(rel) = todo.pop() {
+        if !scrub_once(vault, &rel, r, &mut todo)? {
+            return Err(io::Error::other(format!("“{}” was changed by another program again and again while the deleted text was taken out; it may still be in it", rel.display())));
+        }
+    }
+    Ok(())
+}
+
+/// The tries of [`scrub_note`] for one file: true when the file is settled, false when every try found it saved again. A conflict copy that a replace made goes to `todo`.
+fn scrub_once(vault: &Path, rel: &Path, r: &Redaction, todo: &mut Vec<PathBuf>) -> io::Result<bool> {
+    for _ in 0..crate::vault::NOTE_TRIES {
+        let bytes = match crate::fsutil::read(vault.join(rel)) {
+            Ok(b) => b,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(true),
+            Err(e) => return Err(e),
+        };
+        let Some(new) = String::from_utf8(bytes.clone()).ok().and_then(|text| redact_note(&text, r)) else { return Ok(true) };
+        match crate::vault::replace_file_bytes(vault, rel, &bytes, new.as_bytes()) {
+            Ok(crate::vault::BytesWrite::Written) => return Ok(true),
+            Ok(crate::vault::BytesWrite::Changed { copy }) => todo.extend(copy),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(true),
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(false)
 }
 
 /// Did the remote's history really lose what the marker names (SEC-033)? Its branch must not be a plain continuation of
@@ -1081,6 +1111,8 @@ pub fn adopt(repo: &Repo, opts: &Options, tree: &TreeLock, before: Option<&str>,
     if !really_rewritten(repo, &reds, before, theirs)? {
         return Ok(false);
     }
+    // SYNC-143: before a file is scrubbed, a commit made or a ref moved: two names that this disk takes as one stop the rewrite, nothing is changed
+    super::same_name::refuse_adopt(&repo.git, &repo.vault, theirs)?;
     let _tree = tree.hold();
     let ident = repo.identity()?;
     scrub_tree(&repo.vault, &reds).map_err(|e| format!("could not take the deleted messages out of the files: {e}"))?;

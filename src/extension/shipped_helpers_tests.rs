@@ -114,7 +114,9 @@ fn ext_069_every_shipped_helper_answers_under_its_macos_profile() {
         let mut child = link.process.expect("a child process");
         let mut talk = Talk { id: id.clone(), reader: BufReader::new(link.reader), writer: link.writer, next: 1 };
         // the hello: the add-on of the shipped manifest, in its version and protocol range, and one the host can negotiate with
-        let offered: Vec<&str> = [&feature::V1_1[..], &feature::V1_2[..], &[feature::SINKS, feature::IMPORTERS, feature::ENGINES, feature::ITEM_VERSIONS, feature::ITEM_WRITE, feature::COLLECTION_DISCOVERY, feature::SYNC_PENDING]].concat();
+        let offered: Vec<&str> =
+            [&feature::V1_1[..], &feature::V1_2[..], &[feature::SINKS, feature::SINK_HELD_BACK, feature::IMPORTERS, feature::ENGINES, feature::ITEM_VERSIONS, feature::ITEM_WRITE, feature::COLLECTION_DISCOVERY, feature::SYNC_PENDING]]
+                .concat();
         let ours = Hello::new(vec![ProtocolVersion::CURRENT, ProtocolVersion::new(1, 1), ProtocolVersion::V1_2], &offered);
         let answer = talk.call(methods::HELLO, serde_json::to_value(&ours).unwrap()).unwrap_or_else(|e| panic!("{id}: the hello was refused: {e:?}"));
         let theirs: Hello = serde_json::from_value(answer).unwrap_or_else(|e| panic!("{id}: the answer to the hello is no hello: {e}"));
@@ -179,7 +181,8 @@ fn ext_069_the_caldav_helper_syncs_under_its_macos_profile() {
     let mut host = FakeHost::with_calendar();
     host.dav().write(CAL, "a.ics", &ics("a", "Lunch", "20261113"));
     host.dav().write(CAL, "b.ics", &ics("b", "Dinner", "20261114"));
-    let ours = Hello::new(vec![ProtocolVersion::CURRENT, ProtocolVersion::new(1, 1)], &[feature::ITEM_VERSIONS, feature::ITEM_WRITE, feature::COLLECTION_DISCOVERY, feature::ACCOUNT_SCHEMA, feature::HTTP_READ]);
+    // (the hello of the calendar's own calls, #1454)
+    let ours = super::app::runs::call_config("caldav", &super::accounts::CALENDAR_NEEDS).hello();
     host.request_over(&mut wire, 1, methods::HELLO, serde_json::to_value(&ours).unwrap()).unwrap();
     let sync = json!({"account": "Work", "collection": format!("{SERVER}{CAL}"), "record": record()});
     let done: SyncResult = serde_json::from_value(host.request_over(&mut wire, 2, methods::SYNC, sync).unwrap()).unwrap();

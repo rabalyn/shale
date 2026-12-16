@@ -378,11 +378,13 @@ fn drop_page_breaks(blocks: &mut Vec<Block>, family: Family) {
 fn write_in_shale(req: &Request) -> Result<Document, String> {
     // the comments are gone, a carousel of images shows every image, with its caption (TEX-067, TEX-060)
     // the embedded notes are written out first (LINK-019, #766)
-    let embedded = markdown::export_embeds::expand(req.vault, req.rel, req.text);
+    let embedded = markdown::export_embeds::expand(req.vault, req.rel, req.text, crate::markdown::export_scope::Scope::All);
     // the images from the web are fetched into the cache and printed, or stay links (EDIT-186, #793)
     let web = crate::web_images::for_export(&embedded, req.opts.web_images, None);
     let embedded = web.text;
     let prepared = markdown::export_prep::prepare_for_export(&embedded);
+    // a raw HTML tag with an address is not printed as characters (PDF-051, #1504)
+    let prepared = markdown::export_prep::raw_html_out(&prepared, &crate::vault::rel_to_string(req.rel), req.text);
     let text = &*prepared;
     let (vault, kind) = (req.vault, req.kind);
     let family = family_of(kind);
@@ -410,6 +412,8 @@ fn write_in_shale(req: &Request) -> Result<Document, String> {
     let markers = blocks.iter().filter_map(|b| if let Block::Marker(m) = b { Some(*m) } else { None }).collect();
     let (bib, bib_messages) = if text.contains('@') { crate::bibliography::load::load_bib(vault, Some((req.rel, text)), &req.opts.thesis.default_bibliography, false) } else { (None, Vec::new()) };
     let thesis = Thesis::new(Input { top: text, opts: req.opts, set: req.set, kind, book: false, labels: labels::of_note(text), glossary: crate::thesis::glossary::Glossary::of_texts(&[text]), bib, bib_messages, markers, seg: 0 });
+    // a footnote in a footnote is written into the outer one (EDIT-318)
+    let nested = markdown::footnote_nest::nested_texts(text);
     let look = Look {
         vault,
         rel: req.rel,
@@ -418,7 +422,7 @@ fn write_in_shale(req: &Request) -> Result<Document, String> {
         block_anchors: &block_anchors,
         embeds: req.opts.embeds,
         files: &files,
-        notes: blocks::footnote_texts(text),
+        notes: nested.texts,
         deferred: RefCell::new(None),
         targets: None,
         thesis: (!citations::is_foreign(text)).then_some(&thesis),
@@ -523,6 +527,8 @@ fn write_in_shale(req: &Request) -> Result<Document, String> {
     files.list.extend(thesis.bib_files());
     files.warnings.extend(thesis.warnings());
     files.warnings.extend(web.warnings);
+    files.warnings.extend(markdown::footnote_nest::warnings(&crate::vault::rel_to_string(req.rel), &nested.left));
+    files.warnings.extend(markdown::export_prep::take_footnote_notices());
     markdown::export_prep::finish(&mut files.warnings)?;
     Ok(Document { max_pages: kind.max_pages, ..Document::new(tex, files, font_lines) })
 }

@@ -1618,6 +1618,38 @@ fn sec_095_a_link_of_the_word_file_goes_to_a_web_mail_or_phone_address_or_a_plac
     assert!(words.contains("f u j r"), "a link of another scheme is its words: {words}");
 }
 
+// spec: DOCX-029
+#[test]
+fn docx_029_a_link_in_angle_brackets_to_a_file_is_a_word_not_its_address_and_the_other_links_are_as_before() {
+    // (taking the line of `vet_link` that tests whether the words are the address out of the filter prints `file:///home/anna/x.md` in the Word file)
+    assert!(FILTER.contains("(link to a file)"), "the filter has the word");
+    let Some(pandoc) = real_pandoc() else { return };
+    let dir = temp_dir("filelink");
+    let text = "Link <file:///home/anna/x.md> and [words](file:///home/anna/y.md) and [file:///home/anna/z.md](file:///home/anna/z.md) and <https://example.org/a> and <a@example.org>\n".to_string();
+    let job = Job {
+        pandoc,
+        root: dir.to_path_buf(),
+        text,
+        look: PrintLook::default(),
+        original: None,
+        toc: false,
+        timeout: TIMEOUT,
+        thesis: None,
+        warnings: vec![],
+        web_images: false,
+        web_warnings: Default::default(),
+        refused: None,
+        note: String::new(),
+    };
+    let bytes = export_valid(&job);
+    let document = part(&bytes, "word/document.xml");
+    let words = text_of(&document);
+    assert!(!document.contains("anna") && !part(&bytes, "word/_rels/document.xml.rels").contains("anna"), "{words}");
+    assert!(words.contains("Link (link to a file) and words and (link to a file) and"), "{words}");
+    assert!(words.contains("https://example.org/a") && words.contains("a@example.org"), "a web and a mail link keep their words: {words}");
+    assert!(part(&bytes, "word/_rels/document.xml.rels").contains("https://example.org/a"), "and stay links");
+}
+
 // ---------------------------------------------------------------- DOCX-008: a note without an original
 
 // spec: DOCX-008, DOCX-009
@@ -2129,6 +2161,48 @@ fn docx_020_a_comment_is_not_in_the_text_pandoc_reads_but_a_percent_sign_in_code
         assert!(sent.contains(kept), "{kept} is not in the text: {sent}");
     }
     assert_eq!(sent.matches('\n').count(), text.matches('\n').count(), "every line stays where it was");
+}
+
+// spec: EDIT-317
+#[test]
+fn edit_317_the_word_export_says_the_text_held_back_as_a_comment() {
+    let dir = temp_dir("e317");
+    std::fs::write(dir.join("N.md"), "x").unwrap();
+    let vault = Vault::open(&dir).unwrap();
+    let job = Job::new(PathBuf::from("pandoc"), &vault, Path::new("N.md"), "# N\n\n%%a%% PRIVATEMID %% c\n", None, false, true);
+    let said: Vec<&String> = job.warnings.iter().filter(|w| w.contains(", line ")).collect();
+    assert_eq!(said.len(), 1, "{:?}", job.warnings);
+    assert!(said[0].starts_with("“N.md”, line 3") && said[0].contains("left out as a comment") && !said[0].contains("PRIVATE"), "{said:?}");
+    assert!(!job.text.contains("PRIVATEMID"), "the text held back is not in the text pandoc reads: {}", job.text);
+}
+
+// spec: EDIT-172
+#[test]
+fn edit_172_the_word_export_keeps_the_list_marker_it_writes_and_a_persons_comment_with_the_same_word_is_gone() {
+    let kept = super::list_markers_kept("<!-- list: lower-alpha -->\n1. a\n\n<!-- -->\n\n<!-- shale is slow, TOMWORDS -->\n");
+    assert!(kept.starts_with("<!-- shale-list lower-alpha -->\n1. a\n\n<!-- shale-list -->\n"), "{kept}");
+    let dir = temp_dir("e172");
+    std::fs::write(dir.join("N.md"), "x").unwrap();
+    let vault = Vault::open(&dir).unwrap();
+    let sent = Job::new(PathBuf::from("pandoc"), &vault, Path::new("N.md"), "<!-- list: lower-alpha -->\n1. a\n\n<!-- shale is slow, TOMWORDS -->\n\n<!-- shale-table cols=1 -->\ntext\n", None, false, true).text;
+    assert!(sent.contains("<!-- shale-list lower-alpha -->") && !sent.contains("TOMWORDS") && !sent.contains("shale is slow"), "{sent}");
+}
+
+// spec: EDIT-316
+#[test]
+fn edit_316_no_comment_mark_pairs_across_the_notes_of_the_word_export_and_the_list_markers_of_every_note_stay() {
+    use crate::block_cuts_tests::cross_note::*;
+    let dir = temp_dir("e316");
+    for (name, text) in [("E.md", E), ("E2.md", E2), ("H1.md", HOST_ONE), ("H2.md", HOST_TWO), ("L.md", "<!-- list: upper-roman -->\n1. embedded item\n")] {
+        std::fs::write(dir.join(name), text).unwrap();
+    }
+    let vault = Vault::open(&dir).unwrap();
+    let sent = |rel: &str, text: &str| Job::new(PathBuf::from("pandoc"), &vault, Path::new(rel), text, None, false, true).text;
+    let (one, two) = (sent("H1.md", HOST_ONE), sent("H2.md", HOST_TWO));
+    check("the Word export", &|w| one.contains(w), &|w| two.contains(w));
+    // the comment line of a list is kept in the text of each note: the host's and the embedded note's
+    let both = sent("H3.md", "<!-- list: lower-alpha -->\n1. host item\n\n![[L]]\n");
+    assert!(both.contains("<!-- shale-list lower-alpha -->") && both.contains("<!-- shale-list upper-roman -->"), "{both}");
 }
 
 // spec: DOCX-022, EDIT-177

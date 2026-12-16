@@ -267,13 +267,15 @@ impl Limits {
                 if into.notes.len() >= MAX_NOTES {
                     return Err(failed(format!("the importer proposed more than {MAX_NOTES} notes: refused")));
                 }
-                let text = match text_blob {
+                let mut text = match text_blob {
                     Some(blob) => {
                         let file = checked_file(output, &blob.path, blob.size, &blob.sha256, MAX_NOTE_BYTES)?;
                         String::from_utf8(crate::fsutil::read(&file).map_err(|e| failed(format!("a note of the importer cannot be read ({e})")))?).map_err(|_| failed("a note of the importer is not text"))?
                     }
                     None => text.clone(),
                 };
+                // a new note starts with its front matter, not with a byte order mark that its properties would be put above (#1479)
+                crate::vault::strip_mark(&mut text);
                 if text.len() as u64 > MAX_NOTE_BYTES {
                     return Err(failed(format!("the note {path} is longer than {} MB: refused", MAX_NOTE_BYTES >> 20)));
                 }

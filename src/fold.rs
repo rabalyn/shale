@@ -209,12 +209,12 @@ fn find_signatures(doc: &Doc) -> Vec<Raw> {
 
 /// Is this a mail note: front matter with `type: email` (EDIT-082)?
 pub fn is_mail(text: &str) -> bool {
-    markdown::front_matter_values(text).iter().any(|(k, v)| k == "type" && v.first().is_some_and(|v| v.eq_ignore_ascii_case("email")))
+    crate::note_types::type_value(text).as_deref() == Some("email")
 }
 
 /// Is this a Zammad ticket note: front matter with `type: zammad-ticket` (ZAM-023)?
 pub fn is_ticket(text: &str) -> bool {
-    markdown::front_matter_values(text).iter().any(|(k, v)| k == "type" && v.first().is_some_and(|v| v.eq_ignore_ascii_case("zammad-ticket")))
+    crate::note_types::type_value(text).as_deref() == Some("zammad-ticket")
 }
 
 /// The badge of a folded block that says how many lines it hides (EDIT-071; in a mail or ticket note a quote

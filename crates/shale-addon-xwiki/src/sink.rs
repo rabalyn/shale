@@ -50,7 +50,7 @@ pub fn push(host: &mut dyn Host, p: &SinkPush) -> SinkResult {
     let lay = layout(&cfg, &Entries::note_keys(&entries));
     let task = push_task_key(crate::ID, &p.sink);
     let only: Option<HashSet<String>> = p.only.as_ref().map(|keys| keys.iter().cloned().collect());
-    let run = Run { run: &p.run, input: &p.input, output: &p.output, dry_run: p.dry_run, cfg: &cfg, entries: &by_kind, layout: &lay, task: &task, now: now(), only: only.as_ref(), outside: &p.outside };
+    let run = Run { run: &p.run, input: &p.input, output: &p.output, dry_run: p.dry_run, cfg: &cfg, entries: &by_kind, layout: &lay, task: &task, now: now(), only: only.as_ref(), outside: &p.outside, held: &p.held_back };
     if p.mode == SinkMode::Files {
         return export::run(host, &run);
     }

@@ -161,6 +161,19 @@ pub fn forget(key: &str) -> Result<(), String> {
     })
 }
 
+/// The account behind `key` is gone (removed, or never saved): what the person allowed for it, the questions that wait and the refusals of this run go with
+/// it (#1455). The file is written only when it holds something of the account, so nothing else of it is touched for an account that never asked.
+pub fn account_gone(key: &str) -> Result<(), String> {
+    with_state(|st| {
+        st.pending.retain(|q| q.key != key);
+        st.refused.retain(|(k, _)| k != key);
+    });
+    if approved(key).is_empty() {
+        return Ok(());
+    }
+    forget(key)
+}
+
 /// Whether `url` is an address on `server` (the same host and port).
 pub fn on_server(url: &str, server: &Origin) -> bool {
     Origin::parse(url).is_ok_and(|o| o.host == server.host && o.port == server.port)
