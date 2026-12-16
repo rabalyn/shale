@@ -332,14 +332,15 @@ enum Unsent {
     TooLong(usize),
 }
 
-/// The error of a message of the host that is too long (EXT-201): the code is its own and the size is in `data`, so a caller can say it in its own words.
-fn too_long(bytes: usize, what: &str) -> RpcError {
-    RpcError { data: Some(serde_json::json!({ "bytes": bytes })), ..RpcError::new(MESSAGE_TOO_LONG, format!("{what} was not sent: its message is {bytes} bytes, more than the {MAX_LINE} bytes one line holds")) }
+/// The error of a message of the host that is too long (EXT-201): the size is in `data`, so a caller can say it in its own words. `code` is `MESSAGE_TOO_LONG` for a request
+/// the host did not send (it stays in the host), `INTERNAL_ERROR` for an answer that goes over the wire.
+fn too_long(code: i64, bytes: usize, what: &str) -> RpcError {
+    RpcError { data: Some(serde_json::json!({ "bytes": bytes })), ..RpcError::new(code, format!("{what} was not sent: its message is {bytes} bytes, more than the {MAX_LINE} bytes one line holds")) }
 }
 
 /// The error answer in place of an answer of the host that is too long (EXT-201): the helper that waits for the answer to `id` gets this, in words, and goes on.
 fn too_long_answer(id: Id, bytes: usize) -> Message {
-    Message::err(id, too_long(bytes, "the host's answer"))
+    Message::err(id, too_long(INTERNAL_ERROR, bytes, "the host's answer"))
 }
 
 /// The line of a message that is no request of the host's own (an answer, a notification, the hello, a ping), or none (EXT-201): an answer that is too long is the
@@ -531,7 +532,7 @@ impl Supervisor {
             }
             Err(Unsent::TooLong(bytes)) => {
                 tracing::warn!(extension = %self.cfg.id, "the request {method} of {bytes} bytes was not sent: more than one line holds");
-                let _ = reply.send(Err(too_long(bytes, &format!("the request {method}"))));
+                let _ = reply.send(Err(too_long(MESSAGE_TOO_LONG, bytes, &format!("the request {method}"))));
             }
             Err(Unsent::Closed) => drop(reply.send(Err(stopped()))),
         }
@@ -747,7 +748,8 @@ impl Supervisor {
                     self.next_ping = now + self.cfg.timing.heartbeat;
                 } else if let Some(reply) = self.pending.remove(&n) {
                     self.last_activity = now;
-                    let _ = reply.send(r.outcome);
+                    // `MESSAGE_TOO_LONG` is the host's own and never comes over the wire: an add-on that sends it is not believed (EXT-201)
+                    let _ = reply.send(r.outcome.map_err(|e| if e.code == MESSAGE_TOO_LONG { RpcError { code: INTERNAL_ERROR, ..e } } else { e }));
                     (self.shared.wake)();
                 } else {
                     self.drop_message("an answer to a request nobody made");

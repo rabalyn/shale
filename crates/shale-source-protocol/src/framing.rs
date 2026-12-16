@@ -15,7 +15,9 @@ pub const INVALID_PARAMS: i64 = -32602;
 pub const INTERNAL_ERROR: i64 = -32603;
 /// `ssp/hello` found no protocol major both sides speak (EXT-004).
 pub const NO_COMMON_VERSION: i64 = -32001;
-/// A message of the host was not sent because its line would be longer than [`MAX_LINE`] (EXT-201); `data` is `{"bytes": N}`, the size the line would have had.
+/// The host did not send a request of its own because its line would be longer than [`MAX_LINE`] (EXT-201); `data` is `{"bytes": N}`, the size the line would have had. It is the
+/// error of a reply inside the host and **never goes over the wire**: the host's error answer to a helper is `INTERNAL_ERROR`, and the host turns this code into `INTERNAL_ERROR`
+/// where it takes a helper's answer, so that an add-on cannot make a push look as if nothing was sent.
 pub const MESSAGE_TOO_LONG: i64 = -32002;
 
 /// The id of a request: a number or a string, as in JSON-RPC.
