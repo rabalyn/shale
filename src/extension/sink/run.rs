@@ -97,7 +97,7 @@ pub(super) fn vault_name(vault: &Path) -> String {
     vault.file_name().map(|n| n.to_string_lossy().into_owned()).filter(|n| !n.is_empty()).unwrap_or_else(|| "Vault".to_string())
 }
 
-pub(super) fn host_for(addon: &str, services: Arc<dyn ServiceHandler>, net: Arc<NetService>) -> Config {
+pub(crate) fn host_for(addon: &str, services: Arc<dyn ServiceHandler>, net: Arc<NetService>) -> Config {
     let mut config = Config::new(addon, Arc::new(|| {}));
     // a big answer (a page of 1 MB) is kept by the host and read with `http/read` (EXT-110, EXT-134)
     config.features = vec![feature::SINKS.to_string(), feature::SINK_HELD_BACK.to_string(), feature::HTTP_READ.to_string()];

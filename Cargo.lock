@@ -7256,6 +7256,7 @@ dependencies = [
  "serde_yaml",
  "shale-addon-caldav",
  "shale-addon-dokuwiki",
+ "shale-addon-forge",
  "shale-addon-latex",
  "shale-addon-matrix",
  "shale-addon-typst",
