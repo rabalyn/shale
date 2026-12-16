@@ -14,15 +14,16 @@
 //! Only the Shale that holds the lock of the single instance keeps a post (`instance::is_owner`); a script or picture run keeps nothing.
 
 use super::actions::{InstanceInfo, Visibility};
-use super::compose::{Compose, Stage};
+use super::compose::{video_alt_limit, Compose, Stage, ALT_CHARS};
 use super::poll::ComposePoll;
 use super::schedule::ScheduleInput;
 use super::state::SocialState;
-use super::{Network, Post, SocialAccountEntry};
+use super::{Network, Post, PostRef, SocialAccountEntry};
 use crate::scheduler::Retry;
 use crate::vault_state::Versioned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
+use std::collections::HashMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -42,7 +43,6 @@ const MEDIA: &str = "media";
 /// What a restored post takes from an untrusted file at most.
 const MAX_PICTURES: usize = 8;
 const MAX_OPTIONS: usize = 16;
-const MAX_ALT: usize = 1500;
 const MAX_OPTION: usize = 500;
 
 /// Where the post is kept on this computer.
@@ -88,8 +88,9 @@ pub struct Saved {
     pub feed: String,
     /// "new", "reply" or "quote" (the box has no edit)
     pub kind: String,
-    pub reply: Option<Post>,
-    pub quote: Option<Post>,
+    /// the post that is answered or quoted: a reference only, never its text (it can be someone's followers-only or direct post)
+    pub reply: Option<SavedRef>,
+    pub quote: Option<SavedRef>,
     pub text: String,
     pub cw_on: bool,
     pub cw: String,
@@ -121,9 +122,56 @@ impl Versioned for Saved {
     }
 }
 
-/// A post of the box as the file keeps it: what the box needs to name it and to answer it, not its pictures or its poll.
-fn slim(p: &Post) -> Post {
-    Post { media: vec![], link_card: None, quote: None, reposted_by: None, mine: Default::default(), poll: None, notice: None, ..p.clone() }
+/// The post that is answered or quoted, as the file keeps it: what is needed to find it again and to send the answer, nothing of its content (no text, no
+/// content warning, no author, no pictures). It is a type of its own, so a later field of `Post` can never get into the file.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct SavedRef {
+    /// Mastodon status id / Bluesky at-uri
+    pub id: String,
+    /// Bluesky content id
+    pub cid: String,
+    /// the web address (a quote that the server cannot make carries it in the text)
+    pub url: String,
+    /// the word of the API ("private" …): the answer is never more public than it
+    pub visibility: String,
+    /// Bluesky: the root of the conversation
+    pub root_uri: String,
+    pub root_cid: String,
+}
+
+impl SavedRef {
+    fn of(p: &Post) -> SavedRef {
+        let (root_uri, root_cid) = p.reply_root.as_ref().map(|r| (r.uri.clone(), r.cid.clone())).unwrap_or_default();
+        SavedRef { id: p.id.clone(), cid: p.cid.clone(), url: p.url.clone(), visibility: p.visibility.clone().unwrap_or_default(), root_uri, root_cid }
+    }
+
+    /// A post that holds only the reference (the box shows it as not loaded; `Compose::unloaded`).
+    pub(crate) fn stub(&self, network: Network) -> Post {
+        Post {
+            network,
+            id: self.id.clone(),
+            cid: self.cid.clone(),
+            url: self.url.clone(),
+            author: Default::default(),
+            created_at: 0,
+            text_markdown: String::new(),
+            content_warning: None,
+            media: vec![],
+            quote: None,
+            link_card: None,
+            reply_to: None,
+            reposted_by: None,
+            reply_count: 0,
+            boost_count: 0,
+            like_count: 0,
+            mine: Default::default(),
+            reply_root: (!self.root_uri.is_empty()).then(|| PostRef { uri: self.root_uri.clone(), cid: self.root_cid.clone() }),
+            visibility: (!self.visibility.is_empty()).then(|| self.visibility.clone()),
+            poll: None,
+            notice: None,
+        }
+    }
 }
 
 fn media_of(path: &Path, alt: &str, c: &Compose) -> SavedMedia {
@@ -132,7 +180,7 @@ fn media_of(path: &Path, alt: &str, c: &Compose) -> SavedMedia {
 
 /// Is something written that is worth keeping: more than the mention a reply starts with.
 pub fn worth(c: &Compose) -> bool {
-    let bare_mention = c.reply.as_ref().is_some_and(|r| c.text.trim() == format!("@{}", r.author.handle)) && c.pictures.is_empty() && c.video.is_none() && c.cw.trim().is_empty() && c.poll.is_none();
+    let bare_mention = c.reply.as_ref().is_some_and(|r| !r.author.handle.is_empty() && c.text.trim() == format!("@{}", r.author.handle)) && c.pictures.is_empty() && c.video.is_none() && c.cw.trim().is_empty() && c.poll.is_none();
     c.has_content() && !bare_mention
 }
 
@@ -155,8 +203,8 @@ impl Saved {
                 "new"
             })
             .to_string(),
-            reply: c.reply.as_deref().map(slim),
-            quote: c.quote.as_deref().map(slim),
+            reply: c.reply.as_deref().map(SavedRef::of),
+            quote: c.quote.as_deref().map(SavedRef::of),
             text: c.text.clone(),
             cw_on: c.cw_on,
             cw: c.cw.clone(),
@@ -172,7 +220,7 @@ impl Saved {
         }
     }
 
-    /// The text for the clipboard and for the recovery folder: the content warning, the text and the options of a poll.
+    /// The text for the clipboard and for the recovery folder: the content warning, the text, the options of a poll and the descriptions of pictures and video.
     pub fn plain_text(&self) -> String {
         let mut out = String::new();
         if self.cw_on && !self.cw.trim().is_empty() {
@@ -181,6 +229,10 @@ impl Saved {
         out.push_str(&self.text);
         if let Some(p) = &self.poll {
             out.push_str(&format!("\n\nPoll: {}", p.options.join(" | ")));
+        }
+        for m in self.pictures.iter().chain(self.video.iter()).filter(|m| !m.alt.trim().is_empty()) {
+            let name = Path::new(&m.path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            out.push_str(&format!("\n\nDescription of {name}: {}", m.alt.trim()));
         }
         out
     }
@@ -211,7 +263,7 @@ fn rank(v: Visibility) -> u8 {
 pub fn restored_visibility(s: &Saved) -> (Visibility, bool) {
     let known = Visibility::from_key(&s.visibility);
     let own = known.unwrap_or(Visibility::Direct);
-    let parent = s.reply.as_ref().and_then(|p| p.visibility.as_deref()).and_then(Visibility::from_key);
+    let parent = s.reply.as_ref().and_then(|p| Visibility::from_key(&p.visibility));
     (parent.filter(|p| rank(*p) > rank(own)).unwrap_or(own), known.is_none())
 }
 
@@ -219,6 +271,8 @@ pub fn restored_visibility(s: &Saved) -> (Visibility, bool) {
 #[derive(Clone, Debug)]
 pub struct Kept {
     pub saved: Saved,
+    /// why it cannot be put into a box although its account is the same (a file of a newer Shale that could not be set aside)
+    pub blocked: Option<String>,
 }
 
 /// What can be done with a kept post now.
@@ -232,6 +286,9 @@ pub enum Status {
 
 impl Kept {
     pub fn status(&self, accounts: &[SocialAccountEntry]) -> Status {
+        if let Some(why) = &self.blocked {
+            return Status::TextOnly(why.clone());
+        }
         match accounts.iter().find(|e| e.account.id == self.saved.account) {
             None => Status::TextOnly("Its account is not in Shale any more, so it cannot be put into a box.".into()),
             Some(e) if !same_account(&self.saved, e) => Status::TextOnly("Its account has changed since (another server or name), so it is not put into a box by itself.".into()),
@@ -256,15 +313,19 @@ impl Kept {
         if unknown && e.account.network == Network::Mastodon {
             notes.push("Who may see the post was not kept: it is set to the most private.".into());
         }
+        // the post that is answered comes back as a reference; it is loaded after the box is open (nothing is asked from the network at the start). A reference that is
+        // missing or damaged stays an answer that cannot be sent: only the person turns it into a new post (`Compose::make_new_post`)
+        let network = e.account.network;
         match s.kind.as_str() {
-            "reply" if s.reply.is_some() => c.reply = s.reply.clone().map(Box::new),
-            "quote" if s.quote.is_some() => c.quote = s.quote.clone().map(Box::new),
-            "reply" | "quote" => notes.push("The post it answered was not kept: this is a new post now.".into()),
+            "reply" => c.reply = Some(Box::new(s.reply.clone().unwrap_or_default().stub(network))),
+            "quote" => c.quote = Some(Box::new(s.quote.clone().unwrap_or_default().stub(network))),
             _ => {}
         }
-        self.restore_media(&mut c, info, dir, &mut notes);
+        c.unloaded = c.reply.is_some() || c.quote.is_some();
+        self.restore_media(&mut c, info, e.account.network, dir, &mut notes);
+        // the server's limits are not known yet (they are asked for as the box opens): everything typed comes back, and Send refuses what the server will not take
         if c.pictures.is_empty() && c.video.is_none() && e.account.network == Network::Mastodon {
-            c.poll = s.poll.as_ref().map(|p| poll_of(p, info));
+            c.poll = s.poll.as_ref().map(poll_of);
         }
         if e.account.network == Network::Mastodon {
             c.schedule = s.schedule.as_ref().map(|(date, time)| ScheduleInput { date: date.chars().take(32).collect(), time: time.chars().take(32).collect() });
@@ -277,18 +338,22 @@ impl Kept {
     }
 
     /// The pictures and the video again, through the checks of adding a file (a missing or changed file is refused and named).
-    fn restore_media(&self, c: &mut Compose, info: &InstanceInfo, dir: &Path, notes: &mut Vec<String>) {
+    fn restore_media(&self, c: &mut Compose, info: &InstanceInfo, network: Network, dir: &Path, notes: &mut Vec<String>) {
         let s = &self.saved;
-        for m in s.pictures.iter().take(MAX_PICTURES).chain(s.video.iter()) {
+        // the limits of the server are checked at Send, not here (they are not known yet): a video that this server allows must not drop out
+        let lenient = InstanceInfo { video_bytes: super::video::MAX_VIDEO_BYTES, max_pictures: MAX_PICTURES, ..info.clone() };
+        for (i, m) in s.pictures.iter().take(MAX_PICTURES).map(|m| (false, m)).chain(s.video.iter().map(|m| (true, m))).map(|(v, m)| (if v { video_alt_limit(network) } else { ALT_CHARS }, m)) {
+            let alt: String = m.alt.chars().take(i).collect();
+            // what was typed is never lost with the file: the description of what is refused goes into the message, where it can be copied
+            let said = |why: &str| if alt.trim().is_empty() { why.to_string() } else { format!("{why} Its description: “{}”.", alt.trim()) };
             let Some(path) = media_path(m, dir) else {
-                notes.push(if m.pasted { "A pasted picture was not kept (it was too big or could not be copied).".into() } else { "A picture or video of the post has no usable path.".into() });
+                notes.push(said(if m.pasted { "A pasted picture was not kept (it was too big or could not be copied)." } else { "A picture or video of the post has no usable path." }));
                 continue;
             };
-            if let Err(why) = c.attach_files(std::slice::from_ref(&path), info) {
-                notes.push(why);
+            if let Err(why) = c.attach_files(std::slice::from_ref(&path), &lenient) {
+                notes.push(said(&why));
                 continue;
             }
-            let alt: String = m.alt.chars().take(MAX_ALT).collect();
             if let Some(p) = c.pictures.iter_mut().find(|p| p.path == path) {
                 p.alt = alt;
             } else if let Some(v) = c.video.as_mut().filter(|v| v.path == path) {
@@ -303,10 +368,10 @@ impl Kept {
     /// One line that says what the kept post is: its kind, its account and its beginning.
     pub fn describe(&self) -> String {
         let s = &self.saved;
-        let kind = match (s.kind.as_str(), &s.reply, &s.quote) {
-            ("reply", Some(r), _) => format!("Reply to @{}", r.author.handle),
-            ("quote", _, Some(q)) => format!("Quote of @{}", q.author.handle),
-            _ => "New post".to_string(),
+        let kind = match s.kind.as_str() {
+            "reply" => "Reply",
+            "quote" => "Quote",
+            _ => "New post",
         };
         let network = if s.network == Network::Bluesky.key() { Network::Bluesky.label() } else { Network::Mastodon.label() };
         let text = crate::ui_text::short(s.text.trim(), 80);
@@ -314,14 +379,12 @@ impl Kept {
     }
 }
 
-fn poll_of(p: &SavedPoll, info: &InstanceInfo) -> ComposePoll {
+fn poll_of(p: &SavedPoll) -> ComposePoll {
     let mut options: Vec<String> = p.options.iter().take(MAX_OPTIONS).map(|o| o.chars().take(MAX_OPTION).collect()).collect();
     while options.len() < 2 {
         options.push(String::new());
     }
-    let mut poll = ComposePoll { options, expires_in: p.expires_in, multiple: p.multiple, hide_totals: p.hide_totals };
-    poll.fit(&info.poll);
-    poll
+    ComposePoll { options, expires_in: p.expires_in, multiple: p.multiple, hide_totals: p.hide_totals }
 }
 
 /// The file a picture or video comes back from: its copy in `media/` (a plain file name only) or its own absolute path.
@@ -348,13 +411,33 @@ pub struct Keeper {
     retry: Retry,
     /// the failure of the write was told; a write that works makes it new again
     told: bool,
+    /// the file is one of a newer Shale: it is left alone until "Continue writing" sets it aside (`release_newer`)
+    newer: bool,
+    media: MediaCache,
     #[cfg(test)]
     pub(crate) writes: u32,
     #[cfg(test)]
     pub(crate) tries: u32,
 }
 
+/// What is known of the pasted pictures between two writes: a pasted file never changes, so it is read, hashed and copied once, not at every write.
+#[derive(Default)]
+struct MediaCache {
+    /// the pasted file → its copy in `media/` and its size (none: it is too big to keep)
+    copied: HashMap<PathBuf, Option<(String, u64)>>,
+    /// copies that a restored box could not attach again: they stay while the box is open (the file may be there again later)
+    protect: Vec<String>,
+    #[cfg(test)]
+    copies: u32,
+}
+
 impl Keeper {
+    /// How many pasted pictures were copied so far (a test counts work, not time).
+    #[cfg(test)]
+    pub(crate) fn copies(&self) -> u32 {
+        self.media.copies
+    }
+
     /// Keeps nothing (a script or picture run, a second instance, a test).
     pub fn off() -> Keeper {
         Keeper {
@@ -366,6 +449,8 @@ impl Keeper {
             dirty: false,
             retry: Retry::default(),
             told: false,
+            newer: false,
+            media: MediaCache::default(),
             #[cfg(test)]
             writes: 0,
             #[cfg(test)]
@@ -393,6 +478,7 @@ impl Keeper {
                 Ok((s, false)) => (Some(s), None),
                 Ok((s, true)) => {
                     self.writable = false;
+                    self.newer = true;
                     (Some(s), Some("The kept post was written by a newer Shale. It is used as far as this version understands it, and not changed.".to_string()))
                 }
                 Err(why) => (None, Some(aside(&path, &format!("it could not be read: {why}")))),
@@ -403,8 +489,30 @@ impl Keeper {
                 (None, Some(format!("The kept post could not be read ({e}); the file is left alone.")))
             }
         };
+        // a damaged file that could not be set aside is still there: the next post must not overwrite what was said to be kept
+        if saved.is_none() && problem.is_some() && path.exists() {
+            self.writable = false;
+        }
         self.on_disk = saved.clone();
         (saved, problem)
+    }
+
+    /// "Continue writing" with a file of a newer Shale: the file is set aside under its own name (never deleted or overwritten) and a fresh file keeps the post from
+    /// now on. When it cannot be set aside the post is not continued (the error says why). None to say when the file is not one of a newer Shale.
+    pub fn release_newer(&mut self) -> Result<Option<String>, String> {
+        let Some(dir) = self.dir.as_ref().filter(|_| self.newer) else { return Ok(None) };
+        let file = dir.join(FILE);
+        let to = crate::vault_state::aside_name(&file, "newer");
+        crate::fsutil::rename_noreplace(&file, &to).map_err(|e| format!("The kept post was written by a newer Shale and could not be set aside ({e}), so it is not put into a box. You can copy its text."))?;
+        self.newer = false;
+        self.writable = true;
+        self.on_disk = None;
+        Ok(Some(format!("The kept post was written by a newer Shale. That file was kept as {}; a new file keeps the post now.", to.display())))
+    }
+
+    /// Copies of pasted pictures that a restored box could not attach: they are not pruned while the box is open.
+    pub fn protect(&mut self, names: Vec<String>) {
+        self.media.protect = names;
     }
 
     /// The box has been looked at: is it different from the last look and from the file.
@@ -475,7 +583,7 @@ impl Keeper {
         {
             self.tries += 1;
         }
-        store(&dir, &snap)?;
+        store(&dir, &snap, &mut self.media)?;
         #[cfg(test)]
         {
             self.writes += 1;
@@ -494,6 +602,7 @@ impl Keeper {
         self.dirty = false;
         self.told = false;
         self.retry.clear();
+        self.media = MediaCache::default();
         let dir = self.dir.as_ref().filter(|_| self.writable)?;
         remove(dir)
     }
@@ -501,6 +610,7 @@ impl Keeper {
     /// The person chose Discard: the file goes, also one of a newer Shale.
     pub fn discard(&mut self) -> Option<String> {
         self.writable = true;
+        self.newer = false;
         self.forget()
     }
 }
@@ -529,48 +639,74 @@ fn aside(path: &Path, why: &str) -> String {
 }
 
 /// Write the file atomically, readable by the user only, with the pasted pictures beside it.
-fn store(dir: &Path, snap: &Saved) -> Result<(), String> {
+fn store(dir: &Path, snap: &Saved, cache: &mut MediaCache) -> Result<(), String> {
     crate::fsutil::ensure_private_dir(dir).map_err(|e| e.to_string())?;
     let mut out = snap.clone();
     out.saved_at = crate::time::now();
-    keep_media(dir, &mut out);
+    keep_media(dir, &mut out, cache);
     let bytes = crate::vault_state::to_bytes(&out);
     if bytes.len() as u64 > MAX_FILE {
         return Err("it is too long to keep".into());
     }
     crate::fsutil::write_atomic_private(&dir.join(FILE), &bytes).map_err(|e| e.to_string())?;
-    prune_media(dir, &out);
+    prune_media(dir, &out, cache);
     Ok(())
 }
 
-/// Copy the pasted pictures that are not beside the file yet. A picture that is too big, or that cannot be copied, is not kept (the restored box says so).
-fn keep_media(dir: &Path, out: &mut Saved) {
+/// Copy the pasted pictures that are not beside the file yet, each once. A picture that is too big, or that cannot be copied, is not kept (the restored box says so). The total
+/// counts the pictures that lie in `media/` already.
+fn keep_media(dir: &Path, out: &mut Saved, cache: &mut MediaCache) {
     let media = dir.join(MEDIA);
     let mut total = 0u64;
     for m in out.pictures.iter_mut().filter(|m| m.pasted) {
         let path = PathBuf::from(&m.path);
-        m.kept = if path.parent() == Some(media.as_path()) { path.file_name().map(|n| n.to_string_lossy().into_owned()) } else { copy_pasted(&media, &path, &mut total) };
+        if !cache.copied.contains_key(&path) {
+            let known = if path.parent() == Some(media.as_path()) {
+                path.file_name().zip(std::fs::metadata(&path).ok()).map(|(n, md)| (n.to_string_lossy().into_owned(), md.len()))
+            } else {
+                let copied = copy_pasted(&media, &path, total);
+                #[cfg(test)]
+                if copied.is_some() {
+                    cache.copies += 1;
+                }
+                copied
+            };
+            match known {
+                Some(k) => {
+                    cache.copied.insert(path.clone(), Some(k));
+                }
+                // too big (or unreadable) pictures are not looked at again at every write; one that did not fit the total is tried again
+                None if !std::fs::metadata(&path).is_ok_and(|md| md.len() <= MAX_MEDIA) => {
+                    cache.copied.insert(path.clone(), None);
+                }
+                None => {}
+            }
+        }
+        let kept = cache.copied.get(&path).cloned().flatten();
+        total += kept.as_ref().map_or(0, |k| k.1);
+        m.kept = kept.map(|k| k.0);
     }
 }
 
-fn copy_pasted(media: &Path, path: &Path, total: &mut u64) -> Option<String> {
-    let bytes = crate::fsutil::read_small(path, MAX_MEDIA as usize)?;
-    if *total + bytes.len() as u64 > MAX_MEDIA_TOTAL {
+fn copy_pasted(media: &Path, path: &Path, total: u64) -> Option<(String, u64)> {
+    let size = std::fs::metadata(path).ok()?.len();
+    if size >= MAX_MEDIA || total + size > MAX_MEDIA_TOTAL {
         return None;
     }
+    let bytes = crate::fsutil::read_small(path, MAX_MEDIA as usize)?;
     let name = format!("{}.png", &crate::digest::sha256_hex(&bytes)[..32]);
     let target = media.join(&name);
     if !target.exists() {
         crate::fsutil::ensure_private_dir(media).ok()?;
         crate::fsutil::write_atomic_private(&target, &bytes).ok()?;
     }
-    *total += bytes.len() as u64;
-    Some(name)
+    Some((name, bytes.len() as u64))
 }
 
-/// Remove the copies that the file just written does not name any more.
-fn prune_media(dir: &Path, out: &Saved) {
-    let keep: Vec<&str> = out.pictures.iter().filter_map(|m| m.kept.as_deref()).collect();
+/// Remove the copies that the file just written does not name any more (and forget the pictures that are not in the box any more).
+fn prune_media(dir: &Path, out: &Saved, cache: &mut MediaCache) {
+    cache.copied.retain(|p, _| out.pictures.iter().any(|m| Path::new(&m.path) == p));
+    let keep: Vec<&str> = out.pictures.iter().filter_map(|m| m.kept.as_deref()).chain(cache.protect.iter().map(String::as_str)).collect();
     let Ok(rd) = std::fs::read_dir(dir.join(MEDIA)) else { return };
     for e in rd.flatten() {
         if !keep.iter().any(|k| e.file_name() == std::ffi::OsStr::new(k)) {
@@ -594,7 +730,7 @@ impl SocialState {
     pub fn start_keeping(&mut self, dir: PathBuf) {
         self.keep = Keeper::at(dir);
         let (saved, problem) = self.keep.load();
-        self.kept = saved.map(|saved| Kept { saved });
+        self.kept = saved.map(|saved| Kept { saved, blocked: None });
         self.messages.extend(problem);
     }
 
@@ -624,13 +760,34 @@ impl SocialState {
         self.messages.extend(told);
     }
 
-    /// "Continue writing": the kept post becomes the box of the tab `tab`. Only for an account that is the same; nothing is sent.
+    /// "Continue writing": the kept post becomes the box of the tab `tab`. Only for an account that is the same, and never while a box is open; nothing is sent. A file of
+    /// a newer Shale is set aside first (the post is then kept in a fresh file); when that fails the post stays, with its text to copy. The post that is answered or quoted
+    /// is loaded in the background once the box is open.
     pub fn continue_kept(&mut self, ctx: &eframe::egui::Context, e: &SocialAccountEntry, tab: u64) {
-        let Some(kept) = self.kept.take_if(|k| same_account(&k.saved, e)) else { return };
+        if self.compose.is_some() || !self.kept.as_ref().is_some_and(|k| k.blocked.is_none() && same_account(&k.saved, e)) {
+            return;
+        }
+        match self.keep.release_newer() {
+            Ok(told) => self.messages.extend(told),
+            Err(why) => {
+                self.messages.push(why.clone());
+                if let Some(k) = self.kept.as_mut() {
+                    k.blocked = Some(why);
+                }
+                return;
+            }
+        }
+        let Some(kept) = self.kept.take() else { return };
         self.ensure_info(ctx, e);
         let info = self.info_for(&e.account);
         let dir = self.keep.dir().map(Path::to_path_buf).unwrap_or_default();
-        self.compose = Some(kept.restore(e, &info, tab, &dir, crate::time::now()));
+        let c = kept.restore(e, &info, tab, &dir, crate::time::now());
+        // a pasted copy whose picture could not be attached is not pruned while the box is open
+        let refused = kept.saved.pictures.iter().filter(|m| m.pasted).filter_map(|m| m.kept.clone()).filter(|n| !c.pictures.iter().any(|p| p.path.file_name().is_some_and(|f| f == std::ffi::OsStr::new(n)))).collect();
+        self.keep.protect(refused);
+        let role = if c.reply.is_some() { super::compose::Role::Reply } else { super::compose::Role::Quote };
+        self.compose = Some(c);
+        self.fetch_answer(ctx, e, role);
     }
 
     /// "Discard": the kept post goes.

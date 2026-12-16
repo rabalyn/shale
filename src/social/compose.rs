@@ -58,6 +58,33 @@ pub struct Compose {
     pub attempt: Option<(String, String)>,
     /// the box was kept from a send that had begun (SOC-085): the post may be out already
     pub maybe_out: bool,
+    /// the post that is answered or quoted is only a reference (a box that was kept, SOC-085): its text is not here, and not asked for until the box is open
+    pub unloaded: bool,
+    /// why the post that is answered could not be loaded
+    pub answer_error: Option<String>,
+    /// the post that is answered is being loaded
+    pub answer_loading: bool,
+}
+
+/// Which post of the box a reference stands for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Role {
+    Reply,
+    Quote,
+}
+
+/// The most characters of the description of a picture, and of a Mastodon video (the fields of the box and what a restored post keeps).
+pub const ALT_CHARS: usize = 1500;
+/// The most characters of the description of a Bluesky video.
+pub const ALT_CHARS_BLUESKY_VIDEO: usize = 10_000;
+
+/// The limit of the description field of a video.
+pub fn video_alt_limit(network: Network) -> usize {
+    if network == Network::Bluesky {
+        ALT_CHARS_BLUESKY_VIDEO
+    } else {
+        ALT_CHARS
+    }
 }
 
 /// Characters of a text as Mastodon counts them: an address counts 23, a mention `@user@host` only `@user`.
@@ -105,6 +132,9 @@ impl Compose {
             error: None,
             attempt: None,
             maybe_out: false,
+            unloaded: false,
+            answer_error: None,
+            answer_loading: false,
             focus: true,
         }
     }
@@ -143,8 +173,66 @@ impl Compose {
         }
     }
 
+    /// The id of the post that the box answers or quotes, by role.
+    pub fn answer_id(&self, role: Role) -> Option<&str> {
+        match role {
+            Role::Reply => self.reply.as_deref(),
+            Role::Quote => self.quote.as_deref(),
+        }
+        .map(|p| p.id.as_str())
+    }
+
+    /// A box kept from an earlier run holds its answered post as a reference: it can be sent as an answer only when the reference is enough for what the network sends
+    /// (Mastodon: the id of a reply; the id of a quote, or its web address for a server that cannot quote; Bluesky: the id and the content id of both). Never silently as a new post.
+    pub fn answer_problem(&self, network: Network, info: &InstanceInfo) -> Option<String> {
+        if !self.unloaded {
+            return None;
+        }
+        let missing = |p: &Post, quote: bool| -> Option<&'static str> {
+            match network {
+                Network::Mastodon if quote && !info.quotes => p.url.is_empty().then_some("its web address"),
+                Network::Mastodon => p.id.is_empty().then_some("its id"),
+                Network::Bluesky => (p.id.is_empty() || p.cid.is_empty()).then_some("its address and content id"),
+            }
+        };
+        let gap = self.reply.as_deref().and_then(|p| missing(p, false)).or_else(|| self.quote.as_deref().and_then(|p| missing(p, true)))?;
+        Some(format!("The post you are answering is not known well enough ({gap} is missing). Load it again, or make this a new post."))
+    }
+
+    /// The person turned an answer that could not be sent into a new post. Who may see it does not change.
+    pub fn make_new_post(&mut self) {
+        self.reply = None;
+        self.quote = None;
+        self.unloaded = false;
+        self.answer_error = None;
+        self.answer_loading = false;
+    }
+
+    /// The post that was answered arrived: it takes the place of the reference (the web address stays as it was, so the key of a draft that may be out already does not change).
+    /// Who may see the post, the text and everything else are not touched.
+    pub fn fill_answer(&mut self, role: Role, mut post: Post) {
+        let slot = match role {
+            Role::Reply => &mut self.reply,
+            Role::Quote => &mut self.quote,
+        };
+        if let Some(stub) = slot.take() {
+            if !stub.url.is_empty() {
+                post.url = stub.url.clone();
+            }
+            post.reply_root = post.reply_root.take().or(stub.reply_root.clone());
+        }
+        post.reposted_by = None;
+        *slot = Some(Box::new(post));
+        self.unloaded = false;
+        self.answer_error = None;
+        self.answer_loading = false;
+    }
+
     /// Why the post cannot be sent now; None when it can.
     pub fn problem(&self, network: Network, info: &InstanceInfo) -> Option<String> {
+        if let Some(why) = self.answer_problem(network, info) {
+            return Some(why);
+        }
         let text_empty = self.text.trim().is_empty();
         if text_empty && self.pictures.is_empty() && self.video.is_none() && self.poll.is_none() {
             return Some("Write something or add a picture".into());
@@ -375,6 +463,50 @@ impl SocialState {
             c.quote = Some(Box::new(Post { reposted_by: None, ..q.clone() }));
         }
         self.compose = Some(c);
+    }
+
+    /// Load the post that a kept box answers or quotes (SOC-085; the result arrives as `Msg::Answer` and is put in by `answered`), with the fetch of one post that the search uses. Only after the box is open, never at the start.
+    pub fn fetch_answer(&mut self, ctx: &Context, e: &SocialAccountEntry, role: Role) {
+        let Some(c) = self.compose.as_mut().filter(|c| c.unloaded && c.account == e.account.id) else { return };
+        let Some(id) = c.answer_id(role).map(str::to_string).filter(|id| !id.is_empty()) else { return };
+        c.answer_loading = true;
+        c.answer_error = None;
+        let (client, src, account) = (self.client_source(e), self.source.clone(), e.account.id.clone());
+        let (account2, id2) = (account.clone(), id.clone());
+        run(
+            ctx,
+            &self.tx,
+            move || {
+                let (client, result) = match src {
+                    Some(s) => (None, s.post(&id).map(Box::new)),
+                    None => {
+                        let mut c = client();
+                        let r = c.fetch_post(&id).map(Box::new);
+                        (Some(c), r)
+                    }
+                };
+                Msg::Answer { account, role, id, client, result }
+            },
+            move |m| Msg::Answer { account: account2, role, id: id2, client: None, result: Err(m) },
+        );
+    }
+
+    /// "Try again" of a box whose answered post could not be loaded.
+    pub fn retry_answer(&mut self, ctx: &Context, e: &SocialAccountEntry) {
+        let role = if self.compose.as_ref().is_some_and(|c| c.reply.is_some()) { Role::Reply } else { Role::Quote };
+        self.fetch_answer(ctx, e, role);
+    }
+
+    /// The answered post arrived, or could not be loaded: it fills the box only when the box still holds that same reference.
+    pub(super) fn answered(&mut self, account: &str, role: Role, id: &str, result: Result<Box<Post>, String>) {
+        let Some(c) = self.compose.as_mut().filter(|c| c.unloaded && c.account == account && c.answer_id(role) == Some(id)) else { return };
+        match result {
+            Ok(post) => c.fill_answer(role, *post),
+            Err(e) => {
+                c.answer_loading = false;
+                c.answer_error = Some(format!("The post you are answering could not be loaded ({e})."));
+            }
+        }
     }
 
     /// Send what the box holds, in a background job (SOC-051). The box waits, disabled, until

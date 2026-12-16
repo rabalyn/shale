@@ -260,6 +260,7 @@ pub(super) enum Msg {
     Instance { account: String, client: Option<Client>, result: Result<InstanceInfo, String> },
     Marked { account: String, client: Option<Client>, result: Result<(), String> },
     Picked { result: Result<Vec<std::path::PathBuf>, String> },
+    Answer { account: String, role: super::compose::Role, id: String, client: Option<Client>, result: Result<Box<Post>, String> },
 }
 
 pub struct SocialState {
@@ -1031,6 +1032,15 @@ impl SocialState {
                     if let Err(e) = result {
                         self.messages.push(format!("Could not mark the notifications as read: {e}"));
                     }
+                }
+                Msg::Answer { account, role, id, client, mut result } => {
+                    if let Some(c) = client {
+                        self.clients.insert(account.clone(), c);
+                    }
+                    if let Ok(p) = &mut result {
+                        self.adopt_known(&account, std::iter::once(&mut **p));
+                    }
+                    self.answered(&account, role, &id, result);
                 }
                 Msg::Fetched { tab, account, feed, client, mut result } => {
                     if let Some(c) = client {
