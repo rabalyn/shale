@@ -41,6 +41,16 @@ pub enum Reason {
     OtherIdentity,
     /// a quoted, an indented or a hand-made copy of the message's block
     Copy,
+    /// the version is in the history of the remote, which this device does not rewrite (it is not what decides whether a rewrite of the remote is believed)
+    InRemote,
+    /// the file is still in the vault with the text; it is not changed there
+    InVault,
+    /// a quote of the message with the same id, from a note that is not known to be the same
+    UnknownQuote,
+    /// a quote that shows the text of the message, which a rewrite taken in from another device does not change
+    QuoteKept,
+    /// the version holds the message and cannot be cleaned of the blocks of the person's below it for sure (a check line that is foreign, damaged or cut)
+    Unclear,
 }
 
 impl Reason {
@@ -53,6 +63,11 @@ impl Reason {
             Reason::TooLarge => "it is larger than the limit of the search and was not read",
             Reason::OtherIdentity => "it holds a message with the same id but is not known to be the same note",
             Reason::Copy => "it holds a copy of the message's block that Shale does not change",
+            Reason::InRemote => "it is in the history of the remote, which this device does not rewrite",
+            Reason::InVault => "the file is still in the vault with it; delete or edit it there",
+            Reason::UnknownQuote => "it quotes a message with the same id from a note that is not known to be the same",
+            Reason::QuoteKept => "it quotes the message with its text, which a rewrite from another device does not change",
+            Reason::Unclear => "its check line cannot be read for sure, so what the person wrote below the message is not cleaned",
         }
     }
 }

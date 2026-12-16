@@ -99,6 +99,7 @@ fn chat_571_the_note_of_a_month_and_the_note_of_a_day_of_the_same_room_are_the_s
     lab.put(&now_name(), &secret_note());
     lab.commit("two");
     assert!(lab.all().contains("hunter2"));
+    remove(&lab, &old); // (a file that is still in the vault is said, see the test of it)
     let out = lab.run(&[red(&now_name())]);
     // the break: in `note_rules::Identity::same` compare `when` for equality only (a `month` and a `date` are then two notes and the monthly note stays)
     assert_eq!(purged(&out), (2, false), "{out:?}");
@@ -174,10 +175,16 @@ fn chat_571_a_missing_field_on_either_side_widens_nothing_and_is_reported() {
     assert_eq!(remains, vec![remain("Other/full.md", 1, Reason::OtherIdentity)]);
 }
 
-/// A reply of a chat note of another room: two quotes of the message, one by the link to the note of the deletion and one by a link to another note.
-fn reply(front: &str) -> String {
+/// A chat note of another room with one quote line for each of `links` (the name of the note it links to and the preview shown).
+fn reply_lines(front: &str, links: &[(&str, &str)]) -> String {
     let id = anchor(EVENT);
-    format!("---\ntype: chat-archive\nnetwork: matrix\n{front}\n---\n\n# Dev\n\n#### 09:12 · ada:x\n\n*@ada:x*\n\nhello ^m-0000000000000001\n\n> ↩ **Ben**: [[Dev 2026-11-27#^{id}|{SECRET}]]\n> ↩ **Ben**: [[Other note#^{id}|keep this preview]]\n\nthanks ^m-0000000000000009\n")
+    let quotes: String = links.iter().map(|(name, preview)| format!("> ↩ **Ben**: [[{name}#^{id}|{preview}]]\n")).collect();
+    format!("---\ntype: chat-archive\nnetwork: matrix\n{front}\n---\n\n# Dev\n\n#### 09:12 · ada:x\n\n*@ada:x*\n\nhello ^m-0000000000000001\n\n{quotes}\nthanks ^m-0000000000000009\n")
+}
+
+/// A reply with two quotes of the message: one by the link to the note of the deletion and one to a note that nothing says is the same.
+fn reply(front: &str) -> String {
+    reply_lines(front, &[("Dev 2026-11-27", SECRET), ("Other note", "keep this preview")])
 }
 
 // spec: CHAT-571
@@ -191,10 +198,15 @@ fn chat_571_the_preview_of_a_quote_that_links_to_the_note_goes_and_nothing_else_
     lab.commit("one");
     lab.put(&now_name(), &secret_note());
     lab.commit("two");
+    remove(&lab, b"Replies/Lf.md");
+    remove(&lab, b"Replies/Crlf.md");
     let out = lab.run(&[red(&now_name())]);
     // the break: in `reach::forget_in_line` replace the whole line, or in `reach::split_end` drop the `\r` of the line end (the CRLF note changes more than the preview), or in
     // `search::Run::cleaned` skip `note_rules::forget_previews` (the preview stays)
-    assert_eq!(purged(&out), (2, false), "the commit with the previews and the one with the text; a quote is no copy and no other note: {out:?}");
+    let (remains, rest) = left(out);
+    // the quote of "Other note" is from a note that is not known to be the same: it keeps its preview and is said
+    assert_eq!(remains, vec![remain("Replies/Crlf.md", 1, Reason::UnknownQuote), remain("Replies/Lf.md", 1, Reason::UnknownQuote)]);
+    assert_eq!(purged(&rest), (2, false), "the commit with the previews and the one with the text");
     assert!(!lab.all().contains("hunter2"));
     for (name, was) in [(&b"Replies/Lf.md"[..], lf), (&b"Replies/Crlf.md"[..], crlf)] {
         for c in lab.commits() {
@@ -217,6 +229,9 @@ fn chat_571_versions_with_line_ends_a_byte_order_mark_and_a_single_byte_encoding
     let latin: Vec<u8> = secret_note().replace("# Dev", "# Développement").chars().map(|c| c as u8).collect();
     write_bytes(&lab, b"Enc/Latin.md", &latin);
     lab.commit("one");
+    for name in [&b"Enc/Crlf.md"[..], b"Enc/Mark.md", b"Enc/Latin.md"] {
+        remove(&lab, name);
+    }
     let out = lab.run(&[red(&now_name())]);
     // the break: in `search::Run::judge` decode with `String::from_utf8` (the Latin-1 note is passed over) or write `now.into_bytes()` in place of `encode_note` (the mark and the encoding are lost)
     assert_eq!(purged(&out), (1, false), "{out:?}");
@@ -335,7 +350,13 @@ fn chat_571_a_marker_cleans_the_version_under_an_earlier_path_when_this_devices_
     let (took, adopted) = taken_in(&lab, Some(first.as_str()), &theirs);
     // the break: in `purge::adopt` compute the scope after the rebase (the identity is then taken from what the remote brought) or with the notes on the disk, or in `search::Run::cleaned` make the previews in every mode
     assert!(took);
-    assert!(adopted.remains.is_empty(), "{:?}", adopted.remains);
+    let mut got: Vec<(String, Reason)> = adopted.remains.iter().map(|r| (r.note.clone(), r.reason)).collect();
+    got.sort();
+    assert_eq!(
+        got,
+        vec![("Old/Dev.md".to_string(), Reason::InVault), ("Replies/Reply.md".to_string(), Reason::UnknownQuote), ("Replies/Reply.md".to_string(), Reason::QuoteKept)],
+        "the file under the earlier name is still in the vault, the quote of the known name keeps its text, the one of the unknown name is said"
+    );
     let all = lab.all();
     assert_eq!(all.matches("hunter2").count(), 1, "only the preview of the reply, which a marker never changes");
     for c in lab.commits() {
@@ -405,4 +426,184 @@ fn chat_571_commits_that_do_not_touch_the_notes_add_no_blob_to_read_and_a_blob_w
     // the break: in `search::Run::look` decode every blob before the test of the raw bytes (`PARSED` is then 6), or in `objects::walk_notes` memoise nothing (more commits read more blobs)
     assert_eq!(small, big, "from n to 2n commits that do not touch the notes the same blobs are read");
     assert_eq!(big.1, 2, "only the two versions that hold the block id are decoded");
+}
+
+// spec: CHAT-571
+#[test]
+fn chat_571_a_quote_that_links_to_an_earlier_name_of_the_note_loses_its_preview_and_one_to_an_unknown_name_is_said() {
+    let lab = Lab::new("ps-old-names");
+    let (first, second, now) = (b"Inbox/Dev.md".to_vec(), b"Archive/Room 2026-11.md".to_vec(), now_name());
+    // the reply quotes the message by the first name of its note ("Dev"), which is no name of it now
+    lab.put(b"Replies/Old.md", &reply_lines(OTHER_ROOM, &[("Dev", SECRET)]));
+    lab.put(&first, &secret_note());
+    lab.commit("one");
+    remove(&lab, &first);
+    lab.put(&second, &secret_note());
+    lab.commit("two");
+    remove(&lab, &second);
+    lab.put(&now, &later_note());
+    lab.commit("three");
+    remove(&lab, b"Replies/Old.md");
+    let out = lab.run(&[red(&now)]);
+    // the break: in `search::Run::judge` leave out the second look at the versions in `later` (the first name is then not known when the quote is judged), or `names[d].insert(..)` of the versions found by identity
+    assert_eq!(purged(&out), (3, false), "{out:?}");
+    assert!(!lab.all().contains("hunter2"));
+    for c in lab.commits() {
+        assert!(lab.content(&blob(&lab, &c, b"Replies/Old.md")).contains("|message]]"));
+    }
+    // a quote from a name that nothing says is the same note stays and is said
+    let lab = Lab::new("ps-unknown-name");
+    lab.put(&now, &secret_note());
+    lab.put(b"Replies/Who.md", &reply_lines(OTHER_ROOM, &[("Somebody else", SECRET)]));
+    lab.commit("one");
+    remove(&lab, b"Replies/Who.md");
+    let (remains, _) = left(lab.run(&[red(&now)]));
+    assert_eq!(remains, vec![remain("Replies/Who.md", 1, Reason::UnknownQuote)]);
+    assert!(lab.content(&blob(&lab, "HEAD", b"Replies/Who.md")).contains(&format!("|{SECRET}]]")));
+}
+
+// spec: CHAT-571
+#[test]
+fn chat_571_a_file_that_is_still_in_the_vault_with_the_text_is_said() {
+    let lab = Lab::new("ps-in-vault");
+    let old = b"Old/Dev 2026-11-27.md".to_vec();
+    lab.put(&old, &secret_note());
+    lab.put(b"Replies/Mine.md", &reply_lines(OTHER_ROOM, &[("Dev 2026-11-27", SECRET)]));
+    lab.put(&now_name(), &secret_note());
+    lab.commit("one");
+    let (remains, rest) = left(lab.run(&[red(&now_name())]));
+    // the break: in `search::Run::still_in_vault` skip the files (the run then says it is done while the next save commits the text again), or read the whole vault
+    assert_eq!(purged(&rest), (1, false));
+    assert_eq!(remains, vec![remain("Old/Dev 2026-11-27.md", 1, Reason::InVault), remain("Replies/Mine.md", 1, Reason::InVault)]);
+    assert!(read(&lab.vault, "Old/Dev 2026-11-27.md").contains("hunter2"), "the working tree is not changed");
+    // the files are gone: nothing to say
+    remove(&lab, &old);
+    remove(&lab, b"Replies/Mine.md");
+    assert_eq!(lab.run(&[red(&now_name())]), Outcome::Clean);
+}
+
+// spec: CHAT-571, DATA-026
+#[test]
+fn chat_571_a_version_with_crlf_line_ends_and_a_block_of_the_person_between_two_messages_loses_only_the_message() {
+    let lab = Lab::new("ps-crlf-block");
+    let id = anchor(EVENT);
+    let lf = format!("{}\n{}\n\n*09:13*\n\n{SECRET} ^{id}\n", head().trim_end(), crate::own::blocks::wrap("my own words"));
+    let crlf = lf.replace('\n', "\r\n");
+    lab.put(b"Old/Dev.md", &crlf);
+    lab.put(&now_name(), &secret_note());
+    lab.commit("one");
+    remove(&lab, b"Old/Dev.md");
+    let out = lab.run(&[red(&now_name())]);
+    // the break: in `search::Run::applies` do not take a note whose front matter has `\r\n` for a chat note (it is then neither cleaned nor said, or said as a copy)
+    assert_eq!(purged(&out), (1, false), "{out:?}");
+    let got = String::from_utf8(bytes_of(&lab, &blob(&lab, "HEAD", b"Old/Dev.md"))).unwrap();
+    let expected = crate::note_rules::redact(&lf, EVENT).unwrap();
+    assert_eq!(got.lines().collect::<Vec<_>>(), expected.lines().collect::<Vec<_>>(), "line by line the same as the note with `\n` line ends, which is the rules' own work");
+    assert!(got.contains("my own words") && got.contains("*Message deleted*") && !got.contains("hunter2"));
+}
+
+/// Two devices over a bare remote and the commit that the remote has: see [`adopt_scene`].
+struct Scene {
+    lab: Lab,
+    theirs: String,
+    adopted: Adopted,
+    took: bool,
+    own_old: String,
+}
+
+/// A vault `lab` whose own history holds the note now (`secret`) and, under `Moved/Dev.md`, an earlier name of it that was never pushed; the remote's history is the rewritten first
+/// commit with `remote_files` and the marker on top (it holds what an older Shale or a device that knows less leaves). `rebase`: the device knows the commit the remote's history
+/// was rewritten from (so its own commits are rebased onto it); else its own history is only cleaned.
+fn adopt_scene(tag: &str, remote_files: &[(&[u8], Vec<u8>)], rebase: bool) -> Scene {
+    let lab = Lab::new(tag);
+    let now = now_name();
+    lab.put(&now, head());
+    lab.commit("one");
+    let first = lab.commits()[0].clone();
+    lab.put(b"Moved/Dev.md", &secret_note());
+    lab.commit("two");
+    lab.put(&now, &secret_note());
+    lab.commit("three");
+    let own_old = lab.commits()[2].clone();
+    let back = lab.env.git(&lab.vault, &["rev-parse", "--abbrev-ref", "HEAD"]);
+    let tree = lab.env.git(&lab.vault, &["rev-parse", &format!("{first}^{{tree}}")]);
+    let rewritten = lab.env.git(&lab.vault, &["-c", "user.name=t", "-c", "user.email=t@x", "commit-tree", &tree, "-m", "rewritten"]);
+    lab.env.git(&lab.vault, &["checkout", "-q", "-b", "theirs", &rewritten]);
+    for (name, bytes) in remote_files {
+        write_bytes(&lab, name, bytes);
+    }
+    let theirs = marker_on_top(&lab, &[red(&now)]);
+    lab.env.git(&lab.vault, &["checkout", "-q", &back]);
+    let (took, adopted) = taken_in(&lab, rebase.then_some(first.as_str()), &theirs);
+    Scene { lab, theirs, adopted, took, own_old }
+}
+
+fn assert_theirs_untouched(s: &Scene, theirs_before: &str, is_ancestor: bool) {
+    assert!(s.took);
+    assert_eq!(s.lab.env.git(&s.lab.vault, &["rev-parse", "theirs"]), theirs_before, "no commit of the remote got a new id");
+    if is_ancestor {
+        s.lab.env.git(&s.lab.vault, &["merge-base", "--is-ancestor", theirs_before, "HEAD"]);
+    }
+    assert!(s.lab.git_bytes(&["cat-file".into(), "-e".into(), s.own_old.clone().into()]).is_none(), "the old commits of this device are gone");
+    let moved = s.lab.commits().iter().filter_map(|c| s.lab.blob_at(c, b"Moved/Dev.md")).map(|b| s.lab.content(&b)).collect::<Vec<_>>();
+    assert!(!moved.is_empty() && moved.iter().all(|t| t.contains("*Message deleted*")), "the earlier name of this device is cleaned");
+}
+
+// spec: CHAT-571, CHAT-449, SEC-033
+#[test]
+fn chat_571_a_marker_is_believed_when_the_remote_still_holds_the_text_under_an_earlier_name_and_the_remotes_commits_are_not_rewritten() {
+    let remote = [(&b"Old/Dev.md"[..], secret_note().into_bytes())];
+    let s = adopt_scene("ps-remote-earlier", &remote, true);
+    let theirs = s.theirs.clone();
+    // the break: in `purge::really_rewritten` let every changed version of the remote decide (not only the files and the plain UTF-8 versions at the paths of the marker), or in `rewrite_in` do not leave the commits of `frozen`
+    assert_theirs_untouched(&s, &theirs, true);
+    assert!(s.adopted.remains.iter().any(|r| r.note == "Old/Dev.md" && r.reason == Reason::InRemote), "{:?}", s.adopted.remains);
+    assert_eq!(s.lab.all().matches("hunter2").count(), 1, "only the remote's own blob");
+}
+
+// spec: CHAT-571, CHAT-449
+#[test]
+fn chat_571_a_version_at_the_path_in_another_encoding_does_not_decide_either_and_is_said() {
+    let latin: Vec<u8> = secret_note().replace("# Dev", "# Développement").chars().map(|c| c as u8).collect();
+    let s = adopt_scene("ps-remote-latin", &[(now_name().as_slice(), latin)], false);
+    let theirs = s.theirs.clone();
+    assert_theirs_untouched(&s, &theirs, false);
+    assert!(s.adopted.remains.iter().any(|r| r.reason == Reason::InRemote && r.note.ends_with("Dev 2026-11-27.md")), "{:?}", s.adopted.remains);
+}
+
+// spec: CHAT-571, CHAT-449
+#[test]
+fn chat_571_own_commits_that_were_not_pushed_and_hold_an_earlier_name_are_cleaned_and_the_remote_stays_as_it_is() {
+    let s = adopt_scene("ps-remote-clean", &[], true);
+    let theirs = s.theirs.clone();
+    assert_theirs_untouched(&s, &theirs, true);
+    assert!(s.adopted.remains.iter().all(|r| r.reason == Reason::InVault), "only the files that are still in the vault: {:?}", s.adopted.remains);
+    assert!(!s.lab.all().contains("hunter2"));
+}
+
+// spec: CHAT-571, CHAT-449
+#[test]
+fn chat_571_a_sync_that_takes_a_rewrite_in_with_remains_writes_the_report_and_the_summary_has_a_line_without_the_text() {
+    let name = now_name();
+    let d = super::purge_names_tests::pair("ps-sync-report", &name);
+    put_at(&d.a, b"Other.md", &chat(OTHER_ROOM, SECRET));
+    d.env.sync(&d.a);
+    d.env.sync(&d.b);
+    let red = red(&name);
+    scrub_tree(&d.a, std::slice::from_ref(&red)).unwrap();
+    d.env.sync(&d.a);
+    let repo = crate::git::history::Repo { git: d.env.git.clone(), vault: d.a.clone(), git_dir: None };
+    let go = |consent: &Consent| run(&repo, &d.env.opts("a"), &TreeLock::default(), std::slice::from_ref(&red), consent).unwrap();
+    let Outcome::NeedsConsent(asked) = go(&Consent::No) else { panic!("asks") };
+    go(&Consent::Given { tip: asked.tip.unwrap() });
+    let report = d.env.sync(&d.b);
+    // the break: in `gitsync/cycle.rs::take_in_rewrite` leave out the `note_left` call (nothing is written and the summary says nothing)
+    let line = report.purge_left.clone().expect("the sync says what was left");
+    let summary = report.summary();
+    assert!(summary.contains(&line), "{summary}");
+    for said in [line.as_str(), summary.as_str()] {
+        assert!(!said.contains("hunter2") && !said.contains(EVENT) && !said.contains(&anchor(EVENT)), "{said}");
+    }
+    let saved = read_report(&store_dir(&d.b).unwrap()).expect("the report is on this device");
+    assert!(saved.remains.iter().any(|r| r.note == "Other.md" && r.reason == Reason::OtherIdentity), "{saved:?}");
 }

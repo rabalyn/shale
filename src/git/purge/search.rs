@@ -173,6 +173,13 @@ struct Hit {
     ids: Vec<String>,
 }
 
+/// Which look at a blob it is: the first one over the history, or the second one at the versions that quote the message from a name that was not known then.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Pass {
+    First,
+    Second,
+}
+
 /// What a search has found so far.
 struct Run<'a> {
     t: &'a Targets<'a>,
@@ -183,6 +190,13 @@ struct Run<'a> {
     unclear: BTreeMap<Vec<u8>, BTreeSet<String>>,
     remains: BTreeMap<(Vec<u8>, Reason), BTreeSet<String>>,
     visit: &'a mut dyn FnMut(&Visit<'_>),
+    pass: Pass,
+    /// the names (as a link writes them) of the versions that were found to be the same note as the deletion's, by deletion: where a quote of the message may link to
+    names: Vec<BTreeSet<String>>,
+    /// the versions (indexes) that quote the message from a name that is not known yet: they are looked at again when every name is known
+    later: BTreeSet<u32>,
+    /// the changed versions that decide whether a rewrite of the remote is believed: at a path of the deletions, plain UTF-8 without a byte order mark
+    decisive: HashSet<(Vec<u8>, String)>,
 }
 
 impl Run<'_> {
@@ -202,10 +216,11 @@ impl Run<'_> {
         hits
     }
 
-    /// The deletions that change this version (at one of their paths, or a chat note of the same identity that holds the message), and whether it holds a live message of
-    /// a chat note that is not known to be the same.
-    fn applies(&self, v: &NoteVersion, text: &str, hits: &[Hit]) -> (Vec<usize>, bool) {
+    /// The deletions that change this version (at one of their paths, or a chat note of the same identity that holds the message), whether it holds a live message of
+    /// a chat note that is not known to be the same, and the deletions it is the same note of by its identity (not by its path).
+    fn applies(&self, v: &NoteVersion, text: &str, hits: &[Hit]) -> (Vec<usize>, bool, Vec<usize>) {
         let mut apply = vec![];
+        let mut by_identity = vec![];
         let mut other = false;
         for h in hits {
             if self.t.deletions[h.d].paths.contains(&v.path) {
@@ -219,12 +234,37 @@ impl Run<'_> {
                 }
                 if ident.as_ref().is_some_and(|i| self.scope.ids[h.d].iter().any(|k| k.same(i))) {
                     apply.push(h.d);
+                    by_identity.push(h.d);
                     break;
                 }
                 other |= held == Held::Live;
             }
         }
-        (apply, other)
+        (apply, other, by_identity)
+    }
+
+    /// The names that a quote of the message of the deletion `d` may link to: the notes of the deletion and the names of the versions that were found to be the same note.
+    fn known_names(&self, d: usize) -> Vec<String> {
+        self.t.deletions[d].stems.iter().chain(&self.names[d]).cloned().collect()
+    }
+
+    /// What the quotes of the messages say of this text (the text as it is after the cleaning): whether one links to a name that is not known, and whether one links to a
+    /// known name and still shows the text (what a rewrite taken in from another device leaves).
+    fn quotes_left(&self, text: &str, hits: &[Hit]) -> (bool, bool) {
+        let (mut unknown, mut kept) = (false, false);
+        for h in hits {
+            let known = self.known_names(h.d);
+            for id in &h.ids {
+                for target in note_rules::quote_targets(text, id) {
+                    if known.contains(&target) {
+                        kept = true;
+                    } else {
+                        unknown = true;
+                    }
+                }
+            }
+        }
+        (unknown, kept)
     }
 
     /// The text with what the deletions of `apply` take out, and (in a search of this device's own queue) the previews of the message in the quotes that link to its note.
@@ -238,7 +278,7 @@ impl Run<'_> {
         if self.scope.mode == Mode::Own {
             for h in hits {
                 for id in &h.ids {
-                    if let Some(next) = note_rules::forget_previews(&now, id, &self.t.deletions[h.d].stems) {
+                    if let Some(next) = note_rules::forget_previews(&now, id, &self.known_names(h.d)) {
                         now = next;
                     }
                 }
@@ -254,6 +294,7 @@ impl Run<'_> {
         });
         if unclear {
             self.unclear.entry(v.path.clone()).or_default().insert(v.oid.clone());
+            self.remain(v, Reason::Unclear);
         }
     }
 
@@ -278,14 +319,30 @@ impl Run<'_> {
             }
             return;
         };
-        let (apply, other) = self.applies(v, &text, hits);
+        let (apply, other, by_identity) = self.applies(v, &text, hits);
+        for d in by_identity {
+            if let Some(name) = super::stem_of(&v.path) {
+                self.names[d].insert(name);
+            }
+        }
         let now = self.cleaned(&text, &apply, hits);
         if other {
             self.remain(v, Reason::OtherIdentity);
         }
         if !apply.is_empty() {
             self.note_unclear(v, &text, &apply);
-            (self.visit)(&Visit { path: &v.path, oid: &v.oid, text: &text, deletions: &apply });
+            if self.pass == Pass::First {
+                (self.visit)(&Visit { path: &v.path, oid: &v.oid, text: &text, deletions: &apply });
+            }
+        }
+        let (unknown, kept) = self.quotes_left(&now, hits);
+        if unknown && self.pass == Pass::First {
+            self.later.insert(vi);
+        } else if unknown {
+            self.remain(v, Reason::UnknownQuote);
+        }
+        if kept {
+            self.remain(v, Reason::QuoteKept);
         }
         if !apply.is_empty() || now != text {
             self.matched.insert(vi);
@@ -293,6 +350,10 @@ impl Run<'_> {
         if now != text {
             match crate::vault::encode_note(&now, form) {
                 Ok(bytes) => {
+                    let plain = std::str::from_utf8(raw).is_ok() && !raw.starts_with(&[0xEF, 0xBB, 0xBF]);
+                    if plain && self.t.notes.contains_key(&v.path) {
+                        self.decisive.insert(fix_key(&v.path, &v.oid));
+                    }
                     self.fixed.insert(fix_key(&v.path, &v.oid), bytes.into_owned());
                 }
                 Err(_) => self.remain(v, Reason::Unencodable),
@@ -310,7 +371,35 @@ impl Run<'_> {
             return;
         }
         for vi in &by_oid[&blob.oid] {
+            if self.pass == Pass::Second && !self.later.contains(vi) {
+                continue;
+            }
             self.judge(*vi, &walk.versions[*vi as usize], &blob.content, &hits);
+        }
+    }
+
+    /// The files of the vault that are still there under a path that is not one of the deletions, of which a version was changed: when the same rules would still change them,
+    /// or they cannot be judged and hold the block id, they are said (the working tree is not changed here, and the next save would commit the text again).
+    fn still_in_vault(&mut self, vault: &std::path::Path) {
+        let paths: BTreeSet<Vec<u8>> = self.fixed.keys().map(|(p, _)| p.clone()).filter(|p| !self.t.notes.contains_key(p)).collect();
+        for path in paths {
+            let Some(abs) = super::names::path_of(&path).ok().and_then(|rel| super::confined(vault, &rel)) else { continue };
+            let Ok(raw) = crate::fsutil::read(&abs) else { continue };
+            let hits = self.mentions(&raw);
+            if hits.iter().all(|h| h.ids.is_empty()) {
+                continue;
+            }
+            let v = NoteVersion { path, oid: String::new(), mode: "100644" };
+            let still = match crate::vault::decode_note(raw.clone()) {
+                Ok((text, _)) if !raw.starts_with(&TWO_MARKS) => {
+                    let (apply, _, _) = self.applies(&v, &text, &hits);
+                    self.cleaned(&text, &apply, &hits) != text
+                }
+                _ => true,
+            };
+            if still {
+                self.remain(&v, Reason::InVault);
+            }
         }
     }
 }
@@ -336,12 +425,13 @@ fn fill_files(repo: &super::Repo, t: &Targets, shas: &[String], commits: &mut [S
 /// and what holds a block id and is not cleaned. `visit` is shown every version of the deletions while its text is at hand.
 pub(super) fn scan(repo: &super::Repo, t: &Targets, tips: &[String], scope: &Scope, visit: &mut dyn FnMut(&Visit<'_>)) -> Result<Scan, String> {
     if tips.is_empty() || (t.notes.is_empty() && t.files.is_empty()) {
-        return Ok(Scan { commits: vec![], unclear: vec![], fixed: HashMap::new(), remains: vec![] });
+        return Ok(Scan { commits: vec![], unclear: vec![], fixed: HashMap::new(), remains: vec![], decisive: HashSet::new() });
     }
     let mut commits: Vec<Seen> = list_commits(repo, tips)?.into_iter().map(|(sha, parents)| Seen { sha, parents, notes: vec![], files: vec![] }).collect();
     let shas: Vec<String> = commits.iter().map(|c| c.sha.clone()).collect();
     fill_files(repo, t, &shas, &mut commits)?;
-    let mut run = Run { t, scope, fixed: HashMap::new(), matched: HashSet::new(), unclear: BTreeMap::new(), remains: BTreeMap::new(), visit };
+    let names = vec![BTreeSet::new(); t.deletions.len()];
+    let mut run = Run { t, scope, fixed: HashMap::new(), matched: HashSet::new(), unclear: BTreeMap::new(), remains: BTreeMap::new(), visit, pass: Pass::First, names, later: BTreeSet::new(), decisive: HashSet::new() };
     let walk = if t.deletions.is_empty() { None } else { Some(objects::walk_notes(repo, &shas)?) };
     if let Some(walk) = &walk {
         let mut by_oid: HashMap<String, Vec<u32>> = HashMap::new();
@@ -362,6 +452,16 @@ pub(super) fn scan(repo: &super::Repo, t: &Targets, tips: &[String], scope: &Sco
                 run.remain(&walk.versions[*vi as usize], Reason::TooLarge);
             }
         }
+        // the versions that quote the message from a name that was not known then: now every name that is known is
+        if !run.later.is_empty() {
+            run.pass = Pass::Second;
+            let again: Vec<String> = run.later.iter().map(|vi| walk.versions[*vi as usize].oid.clone()).collect::<BTreeSet<_>>().into_iter().collect();
+            objects::stream_blobs(repo, &again, limit(), &mut |blob: &Obj| {
+                run.look(blob, walk, &by_oid);
+                Ok(())
+            })?;
+        }
+        run.still_in_vault(&repo.vault);
         let mut has = HashMap::new();
         for (i, c) in commits.iter_mut().enumerate() {
             for vi in walk.held_by(i, &run.matched, &mut has) {
@@ -371,5 +471,5 @@ pub(super) fn scan(repo: &super::Repo, t: &Targets, tips: &[String], scope: &Sco
         }
     }
     let unclear = run.unclear.into_iter().map(|(p, b)| (String::from_utf8_lossy(&p).into_owned(), b.len())).collect();
-    Ok(Scan { commits, unclear, fixed: run.fixed, remains: remains_of(run.remains) })
+    Ok(Scan { commits, unclear, fixed: run.fixed, remains: remains_of(run.remains), decisive: run.decisive })
 }

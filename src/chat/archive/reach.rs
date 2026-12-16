@@ -8,7 +8,7 @@ use crate::note_rules::{Held, Identity, Reach};
 
 /// The reach of the notes of the chat archive.
 pub fn reach() -> Reach {
-    Reach { block_id: anchor, identity, held, previews, copies }
+    Reach { block_id: anchor, identity, held, previews, copies, quotes }
 }
 
 /// The day of a note: the first 10 characters of its `date`, or its `month` (7 characters) when it has none; None when the value is no date.
@@ -85,6 +85,28 @@ fn previews(text: &str, id: &str, targets: &[String]) -> Option<String> {
     changed.then_some(out)
 }
 
+/// The names of the notes that the quote lines of the text link to for the message `id`, where the preview still shows a text (`[[name#^id|text]]` on a `> ↩ ` line).
+fn quotes(text: &str, id: &str) -> Vec<String> {
+    let key = format!("#^{id}|");
+    let mut out = vec![];
+    for line in text.lines().filter(|l| l.starts_with("> ↩ ")) {
+        let mut from = 0;
+        while let Some(at) = line[from..].find(&key) {
+            let at = from + at;
+            let start = at + key.len();
+            let preview = line[start..].split("]]").next().unwrap_or("");
+            if let (Some(open), true) = (line[..at].rfind("[["), preview != "message") {
+                let name = line[open + 2..at].to_string();
+                if !out.contains(&name) {
+                    out.push(name);
+                }
+            }
+            from = start;
+        }
+    }
+    out
+}
+
 /// Does the line end with the block id `id` (a space or the start of the line before the `^`)? A link `[[note#^id]]` and a mention `note#^id` do not.
 fn ends_with_id(line: &str, id: &str) -> bool {
     let l = line.trim_end();
@@ -153,5 +175,14 @@ mod tests {
         assert_eq!(copies(&more, ID), 2, "a quoted and an indented copy; a link and a mention are none");
         assert_eq!(copies(&format!("my own words ^{ID}\n"), ID), 1, "a note of the person's");
         assert_eq!(copies("nothing\n", ID), 0);
+    }
+
+    // spec: CHAT-571
+    #[test]
+    fn chat_571_the_quotes_of_a_message_name_the_notes_they_link_to_while_a_preview_still_shows_a_text() {
+        // the break: in `quotes` leave out the test of the preview `message`, or take the name from the wrong `[[`
+        let text = format!("---\ntype: chat-archive\n---\n\n> ↩ **Ben**: [[Old name#^{ID}|the text]]\r\n> ↩ **Ben**: [[Done#^{ID}|message]]\n> not a quote [[Mine#^{ID}|text]]\n");
+        assert_eq!(quotes(&text, ID), vec!["Old name".to_string()]);
+        assert!(quotes(&text, "m-00000000000000bb").is_empty());
     }
 }

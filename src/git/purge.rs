@@ -43,7 +43,7 @@ use std::time::Duration;
 pub const MARKER: &str = ".shale/rewrites.json";
 
 /// What no purge can reach (CHAT-450): said in the question before a rewrite, in the settings and in the user guide.
-pub const LIMITS: &str = "Not reached: annotated tags and stashes of the repository (they are not rewritten), the git server's own copies until it collects them, clones and forks of others, devices that are offline or run no Shale, Syncthing or Nextcloud file versions, backups of the computer and of the server, sites and exports already published, other chat clients, and the Matrix server itself. The search of the history finds a message by its block id in notes that are text in UTF-8 or a single-byte encoding: it does not look into UTF-16 files, finds no copy of a message that has lost its block id, only counts and says the copies made by hand, and does not look for attachments under an earlier path.";
+pub const LIMITS: &str = "Not reached: annotated tags and stashes of the repository (they are not rewritten), the git server's own copies until it collects them, clones and forks of others, devices that are offline or run no Shale, Syncthing or Nextcloud file versions, backups of the computer and of the server, sites and exports already published, other chat clients, and the Matrix server itself. The search of the history finds a message by its block id in notes that are text in UTF-8 or a single-byte encoding: it does not look into UTF-16 files, finds no copy of a message that has lost its block id, only counts and says the copies made by hand, and does not look for attachments under an earlier path. It does not change the files that are still in the vault (it says them), and a device that takes in a rewrite does not rewrite the remote's history (it says what that still holds).";
 
 /// The sentence that turns the purge of the synced history on (CHAT-448), typed as the consent of mail is (CHAT-400).
 pub const PHRASE: &str = "I agree to rewrite the synced history";
@@ -562,6 +562,8 @@ struct Scan {
     fixed: Fixed,
     /// What holds the block id of a deleted message and is not cleaned (CHAT-571).
     remains: Vec<Remain>,
+    /// The changed versions that decide whether a rewrite of the remote is believed (`really_rewritten`): at a path of the deletions, plain UTF-8 without a byte order mark.
+    decisive: HashSet<(Vec<u8>, String)>,
 }
 
 type Fixed = HashMap<(Vec<u8>, String), Vec<u8>>;
@@ -698,12 +700,14 @@ pub fn rewrite(repo: &Repo, reds: &[Redaction]) -> Result<Rewritten, String> {
     rewrite_in(repo, reds, None)
 }
 
-/// [`rewrite`] with what the search knows of the deletions' notes given (`adopt` makes it before anything of the remote is merged); None: this device's own queue.
-fn rewrite_in(repo: &Repo, reds: &[Redaction], adopt: Option<&search::Scope>) -> Result<Rewritten, String> {
+/// [`rewrite`] with what the search knows of the deletions' notes given (`adopt` makes it before anything of the remote is merged) and the commits of the remote, which are
+/// never rewritten (the two histories would part again); None: this device's own queue.
+fn rewrite_in(repo: &Repo, reds: &[Redaction], adopt: Option<(&search::Scope, &HashSet<String>)>) -> Result<Rewritten, String> {
     let t = targets(reds, &MediaFolder::load(&repo.vault), &addons_of(&repo.vault));
     let refs = commit_refs(repo)?;
     let own;
-    let scope = match adopt {
+    let frozen = adopt.map(|a| a.1);
+    let scope = match adopt.map(|a| a.0) {
         Some(s) => s,
         None => {
             own = search::scope(repo, &t, search::Mode::Own)?;
@@ -711,7 +715,8 @@ fn rewrite_in(repo: &Repo, reds: &[Redaction], adopt: Option<&search::Scope>) ->
         }
     };
     let s = search::scan(repo, &t, &tips(&refs), scope, &mut |_: &search::Visit<'_>| {})?;
-    if !s.commits.iter().any(|c| c.bad(&s.fixed)) {
+    let is_bad = |c: &Seen| c.bad(&s.fixed) && !frozen.is_some_and(|f| f.contains(&c.sha));
+    if !s.commits.iter().any(is_bad) {
         return Ok(Rewritten { old_refs: vec![], commits: 0, remains: s.remains });
     }
     let mut new_blob: HashMap<(Vec<u8>, String), String> = HashMap::new();
@@ -726,7 +731,7 @@ fn rewrite_in(repo: &Repo, reds: &[Redaction], adopt: Option<&search::Scope>) ->
     let result = (|| -> Result<(), String> {
         for c in &s.commits {
             let parents: Vec<String> = c.parents.iter().map(|p| map.get(p).cloned().unwrap_or_else(|| p.clone())).collect();
-            let bad = c.bad(&s.fixed);
+            let bad = is_bad(c);
             if !bad && parents == c.parents {
                 continue;
             }
@@ -1217,7 +1222,21 @@ fn really_rewritten(repo: &Repo, t: &Targets, scope: &search::Scope, before: Opt
         return Ok((false, vec![]));
     }
     let s = search::scan(repo, t, &[theirs.to_string()], scope, &mut |_: &search::Visit<'_>| {})?;
-    Ok((!s.commits.iter().any(|c| c.bad(&s.fixed)), s.remains))
+    // what decides is what decided before the search of every version (CHAT-571): the files, and the versions at the paths the marker names that are plain UTF-8 without a
+    // byte order mark. Whatever else the search finds in the remote's history does not decide: an older Shale or a device that knows less leaves such versions, and the
+    // marker is believed all the same. They are counted and said.
+    let decides = |c: &Seen| !c.files.is_empty() || c.notes.iter().any(|n| s.decisive.contains(&fix_key(&n.path, &n.blob)));
+    let mut left: BTreeMap<Vec<u8>, BTreeSet<String>> = BTreeMap::new();
+    for n in s.commits.iter().flat_map(|c| &c.notes) {
+        let key = fix_key(&n.path, &n.blob);
+        if s.fixed.contains_key(&key) && !s.decisive.contains(&key) {
+            left.entry(n.path.clone()).or_default().insert(n.blob.clone());
+        }
+    }
+    let mut remains = s.remains.clone();
+    let in_remote: Vec<Remain> = left.into_iter().map(|(p, b)| Remain { note: String::from_utf8_lossy(&p).into_owned(), versions: b.len(), reason: Reason::InRemote }).collect();
+    merge_remains(&mut remains, &in_remote);
+    Ok((!s.commits.iter().any(decides), remains))
 }
 
 /// A sync found the remote's `theirs`: if a device rewrote the history since this one last took it in (the marker
@@ -1247,6 +1266,8 @@ pub fn adopt(repo: &Repo, opts: &Options, tree: &TreeLock, before: Option<&str>,
     if !real {
         return Ok(false);
     }
+    // the commits of the remote are never rewritten here: they are the remote's, and a commit with another id would part the two histories again
+    let frozen: HashSet<String> = list_commits(repo, &[theirs.to_string()])?.into_iter().map(|(sha, _)| sha).collect();
     let _tree = tree.hold();
     let ident = repo.identity()?;
     scrub_tree_report(&repo.vault, &reds, &mut adopted.remains).map_err(|e| format!("could not take the deleted messages out of the files: {e}"))?;
@@ -1296,10 +1317,11 @@ pub fn adopt(repo: &Repo, opts: &Options, tree: &TreeLock, before: Option<&str>,
         // nothing is committed on top of the remote's branch (that recorded every file of the others as deleted): the
         // device's own history is only scrubbed of the text, here, so the merge that follows cannot bring it back, and
         // the normal merge of the sync (conflict copies, no lost side) takes the rest in.
-        rewritten = rewrite_in(repo, &reds, Some(&scope))?;
+        rewritten = rewrite_in(repo, &reds, Some((&scope, &frozen)))?;
     }
-    // what the search of the whole history (own commits and the remote's) left, or, when nothing of this device's own was rewritten, what the remote's history holds
-    merge_remains(&mut adopted.remains, if diverged { &rewritten.remains } else { &theirs_remains });
+    // what the search of the remote's history left, and what the rewrite's search of this device's own left
+    merge_remains(&mut adopted.remains, &theirs_remains);
+    merge_remains(&mut adopted.remains, &rewritten.remains);
     adopted.refused = t.refused.clone();
     for e in &fresh {
         repo.ok(&os(&["config", "--add", APPLIED, &e.id]))?;

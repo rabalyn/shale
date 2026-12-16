@@ -205,13 +205,16 @@ fn own_016_a_version_whose_line_cannot_be_read_is_left_as_it_is_and_said_and_is_
     snap();
     // only that version holds it: nothing to rewrite, and it is not "clean"
     let out = run(&repo, &env.opts("laptop"), &TreeLock::default(), &[red()], &Consent::No).unwrap();
-    assert_eq!(out, Outcome::Unclear(vec![(NOTE.to_string(), 1)]));
+    // (it is a remain of the lasting report as well: the deletion leaves the queue with it, CHAT-571)
+    let unclear = Remain { note: NOTE.to_string(), versions: 1, reason: crate::git::purge::Reason::Unclear };
+    assert_eq!(out, Outcome::Left { paths: vec![], remains: vec![unclear.clone()], rest: Box::new(Outcome::Unclear(vec![(NOTE.to_string(), 1)])) });
     assert!(all_objects(&repo).contains(SECRET), "it is left as it is");
     // a readable version next to it is cleaned, the other one is still said
     write(&vault, NOTE, &v1);
     snap();
-    let Outcome::Purged { commits, unclear, .. } = run(&repo, &env.opts("laptop"), &TreeLock::default(), &[red()], &Consent::No).unwrap() else { panic!("purged") };
-    assert_eq!((commits, unclear), (1, vec![(NOTE.to_string(), 1)]));
+    let Outcome::Left { remains, rest, .. } = run(&repo, &env.opts("laptop"), &TreeLock::default(), &[red()], &Consent::No).unwrap() else { panic!("left") };
+    let Outcome::Purged { commits, unclear: said, .. } = *rest else { panic!("purged") };
+    assert_eq!((commits, said, remains), (1, vec![(NOTE.to_string(), 1)], vec![unclear]));
     let assess = assess(&repo, &[red()]).unwrap();
     assert_eq!((assess.commits, assess.unclear.len()), (0, 1), "what a device that adopts the rewrite checks agrees: the unclear version is no commit to clean");
 }

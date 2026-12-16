@@ -214,7 +214,9 @@ impl ShaleApp {
             Ok(Outcome::Left { paths, remains, rest }) => (Ok(*rest), paths, remains),
             other => (other, vec![], vec![]),
         };
-        let extra = left_words(&refused, &remains);
+        // (the versions whose check line cannot be read are in the lasting report too; the status says them in its own words)
+        let said: Vec<Remain> = remains.iter().filter(|r| r.reason != purge::Reason::Unclear).cloned().collect();
+        let extra = left_words(&refused, &said);
         let news = (refused.clone(), remains.clone()) != self.sync.purge.left_told;
         self.sync.purge.left_told = (refused, remains);
         match r {

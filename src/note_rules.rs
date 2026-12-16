@@ -71,6 +71,8 @@ pub struct Reach {
     pub previews: fn(&str, &str, &[String]) -> Option<String>,
     /// How many lines of the text are a copy of the item's block that no rule knows how to take out: a line that ends with the block id and is no link, not counting the item's own place.
     pub copies: fn(&str, &str) -> usize,
+    /// The names of the notes that the quote previews of the item `block id` link to (the quote lines whose preview still shows a text), as a link writes them.
+    pub quotes: fn(&str, &str) -> Vec<String>,
 }
 
 /// The parts of a note of an add-on whose check line names them (OWN-013).
@@ -167,6 +169,17 @@ pub fn forget_previews(text: &str, id: &str, targets: &[String]) -> Option<Strin
         }
     }
     (now != text).then_some(now)
+}
+
+/// The names of the notes that the quote previews of the item `id` link to, in a text that is a note of a rule that has a reach (CHAT-571).
+pub fn quote_targets(text: &str, id: &str) -> Vec<String> {
+    let mut out: Vec<String> = vec![];
+    for (_, r) in registry().iter() {
+        if let Some(x) = r.reach.filter(|_| (r.is_note)(text)) {
+            out.extend((x.quotes)(text, id));
+        }
+    }
+    out
 }
 
 /// How many lines of the text are a copy of the block `id` that is neither the item's own place nor a link (CHAT-571); any text, a note of a rule or not.
