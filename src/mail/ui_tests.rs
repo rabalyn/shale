@@ -3342,6 +3342,39 @@ fn mail_253_the_window_of_an_undo_that_failed_after_the_mark_sends_the_mail_once
     assert!(ob.begin_send(&item.account, &item.id, now).is_err(), "it goes out once");
 }
 
+// spec: MAIL-254, #1512
+// Take out the `Found::Unreadable(p, why) => return Err(cannot_read(&p, &why)),` arm of `Outbox::queue`: the window queues over the damaged entry and closes.
+#[test]
+fn mail_254_a_window_whose_mail_has_an_entry_that_cannot_be_read_says_why_keeps_everything_and_sends_nothing() {
+    let (mut w, smtp) = compose_world("entry-damaged", 0);
+    w.press_text(Key::C, Modifiers::NONE, "c");
+    w.typ("mail:compose:to", "bob@x.de");
+    w.typ("mail:compose:subject", "Plans");
+    w.write_body("Hello Bob");
+    let att = crate::mail::compose::Att { name: "a.txt".into(), mime: "text/plain".into(), data: Arc::new(b"x".to_vec()), ..Default::default() };
+    w.app.mail.compose.as_mut().unwrap().draft.attachments.push(att);
+    let (account, id) = {
+        let d = &compose_of(&w).draft;
+        (d.account.clone(), d.id.clone())
+    };
+    let json = w.app.mail.root.join("outbox").join(&account).join(format!("{id}.json"));
+    std::fs::create_dir_all(json.parent().unwrap()).unwrap();
+    std::fs::write(&json, b"{ not json").unwrap();
+    w.click("mail:compose:send");
+    assert!(w.compose_open(), "the window stays");
+    let error = compose_of(&w).error.clone().unwrap_or_default();
+    assert!(error.contains("cannot read") && error.contains("Look in Sent") && error.contains(&json.display().to_string()), "{error}");
+    w.frame(vec![]);
+    assert!(w.shows("Look in Sent"), "{:?}", w.texts);
+    assert!(compose_of(&w).draft.body.contains("Hello Bob") && compose_of(&w).draft.attachments.len() == 1);
+    assert_eq!(std::fs::read(&json).unwrap(), b"{ not json", "the entry is as it was");
+    for _ in 0..20 {
+        w.frame(vec![]);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(smtp.state().received.is_empty() && smtp.state().commands.is_empty(), "nothing went out");
+}
+
 // spec: MAIL-253, #1491
 // Take out the `stopped_by_files` test at the top of `queued_ok`: a mail that was queued as usual is taken back again.
 #[test]

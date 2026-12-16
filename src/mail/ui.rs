@@ -1145,23 +1145,7 @@ impl MailView {
                 }
                 self.dirty = true;
             }
-            Event::Recovered(r) => {
-                self.recovered = true;
-                match r {
-                    Ok(rec) => {
-                        if !rec.unsure.is_empty() {
-                            self.notices.push(format!("{} mail{} may have been sent when Shale was closed: look in the Outbox before sending again.", rec.unsure.len(), if rec.unsure.len() == 1 { "" } else { "s" }));
-                        }
-                    }
-                    Err(e) => self.problems.push(format!("The check of drafts and outbox failed: {e}")),
-                }
-                self.local_dirty = true;
-                self.refresh_local();
-                if !std::mem::replace(&mut self.announced_local, true) && !self.local_drafts.is_empty() {
-                    let n = self.local_drafts.len();
-                    self.notices.push(format!("{n} unsent draft{} found: open Drafts to continue writing.", if n == 1 { "" } else { "s" }));
-                }
-            }
+            Event::Recovered(r) => self.on_recovered(r),
             Event::Sent { account, result } => {
                 self.send_running.remove(&account);
                 self.local_dirty = true;
@@ -2283,6 +2267,31 @@ impl MailView {
 
     // ------------------------------------------------------------ phase 3: writing and sending (ADR-0010)
 
+    /// The start-up check of drafts and outbox is done.
+    pub(crate) fn on_recovered(&mut self, r: Result<Recovery, String>) {
+        self.recovered = true;
+        match r {
+            Ok(rec) => {
+                if !rec.unsure.is_empty() {
+                    self.notices.push(format!("{} mail{} may have been sent when Shale was closed: look in the Outbox before sending again.", rec.unsure.len(), if rec.unsure.len() == 1 { "" } else { "s" }));
+                }
+                if let Some(words) = unreadable_notice(&rec) {
+                    self.notices.push(words);
+                }
+                if let Some(first) = rec.failed.first() {
+                    self.problems.push(format!("The check of the outbox failed for {} entr{} (the others were checked): {first}", rec.failed.len(), if rec.failed.len() == 1 { "y" } else { "ies" }));
+                }
+            }
+            Err(e) => self.problems.push(format!("The check of drafts and outbox failed: {e}")),
+        }
+        self.local_dirty = true;
+        self.refresh_local();
+        if !std::mem::replace(&mut self.announced_local, true) && !self.local_drafts.is_empty() {
+            let n = self.local_drafts.len();
+            self.notices.push(format!("{n} unsent draft{} found: open Drafts to continue writing.", if n == 1 { "" } else { "s" }));
+        }
+    }
+
     /// The check of drafts and outbox at start-up: a mail found in `Sending` becomes `Unsure`, a cut-off undo or
     /// queuing is finished. Nothing is sent before it is done.
     fn start_recovery(&mut self) {
@@ -3195,6 +3204,25 @@ pub fn weak_key_hint(k: &crate::mail::gpg::KeyInfo) -> Option<String> {
     Some(format!("This is an RSA key of {bits} bits. A new key of 3072 bits or more, or an Ed25519 or hybrid key, protects better."))
 }
 
+/// One notice for the files of the start-up check that are there and cannot be read (#1512): they are left where they are.
+pub(crate) fn unreadable_notice(rec: &Recovery) -> Option<String> {
+    let outbox = rec.unreadable.iter().filter(|u| u.kind == "outbox").count();
+    let drafts = rec.unreadable.len() - outbox;
+    let plural = |n: usize, one: &str, many: &str| if n == 1 { one.to_string() } else { many.to_string() };
+    let mut parts = vec![];
+    if outbox > 0 {
+        parts.push(format!("{outbox} mail{} in the outbox cannot be read. {} may have been sent: look in Sent before you send {} again", plural(outbox, "", "s"), plural(outbox, "It", "They"), plural(outbox, "it", "them")));
+    }
+    if drafts > 0 {
+        parts.push(format!("{drafts} draft{} cannot be read", plural(drafts, "", "s")));
+    }
+    if parts.is_empty() {
+        return None;
+    }
+    let first = rec.unreadable.first().map(|u| u.path.display().to_string()).unwrap_or_default();
+    Some(format!("{}. The files stay where they are, nothing was changed (first: {first}).", parts.join(". ")))
+}
+
 /// Bytes as "12 KB" / "3.4 MB".
 pub fn size_text(n: u64) -> String {
     if n >= 1 << 20 {
@@ -3515,5 +3543,25 @@ mod tests {
             std::thread::sleep(Duration::from_millis(2));
         }
         assert!(v.busy.info(&MAIL_INDEX).is_none());
+    }
+
+    // spec: MAIL-254, #1512
+    // Take out the `unreadable_notice` push in `on_recovered`: no notice at all.
+    #[test]
+    fn the_start_up_check_tells_once_how_many_mails_and_drafts_cannot_be_read() {
+        use crate::mail::outbox::Unreadable;
+        let u = |kind, id: &str| Unreadable { kind, account: "acct1".into(), id: id.into(), path: std::path::PathBuf::from(format!("{kind}-{id}.json")) };
+        assert_eq!(unreadable_notice(&Recovery::default()), None);
+        let rec = Recovery { unreadable: vec![u("outbox", "a"), u("outbox", "b"), u("drafts", "c")], ..Recovery::default() };
+        let words = unreadable_notice(&rec).unwrap();
+        assert!(words.contains("2 mails in the outbox cannot be read. They may have been sent: look in Sent before you send them again"), "{words}");
+        assert!(words.contains("1 draft cannot be read") && words.contains("stay where they are") && words.contains("outbox-a.json"), "{words}");
+        let one = unreadable_notice(&Recovery { unreadable: vec![u("outbox", "a")], ..Recovery::default() }).unwrap();
+        assert!(one.starts_with("1 mail in the outbox cannot be read. It may have been sent"), "{one}");
+        // one notice, from the event
+        let root = temp("recovered-notice");
+        let mut v = MailView::new(root.to_path_buf());
+        v.on_recovered(Ok(rec));
+        assert_eq!(v.notices.iter().filter(|n| n.contains("cannot be read")).count(), 1, "{:?}", v.notices);
     }
 }
