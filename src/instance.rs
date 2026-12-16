@@ -6,8 +6,10 @@
 pub mod socket;
 mod start;
 
-#[cfg(any(target_os = "linux", test))]
+#[cfg(test)]
 pub use start::args_after_wait;
+#[cfg(all(target_os = "linux", test))]
+pub use start::exec_again;
 #[cfg(target_os = "linux")]
 pub use start::go_on_after_wait;
 pub use start::{decide, run_started, wait_for_old, who_holds, Found, Start, Step, Waited, Who};

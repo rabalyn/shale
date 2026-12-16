@@ -101,8 +101,8 @@ fn crash_007_the_run_that_holds_the_lock_is_told_by_its_start_and_an_answer_that
 // spec: CRASH-007
 #[test]
 fn crash_007_the_window_of_the_wait_moves_by_what_happens_and_asks_the_holder_again_each_time() {
-    use Event as E;
-    use Phase as P;
+    use super::start::Event as E;
+    use super::start::Phase as P;
     let timed = P::TimedOut { pid: Some(7) };
     // the lock is taken, in any phase that is not over
     assert_eq!(advance(P::Waiting, E::Got), P::Got);
