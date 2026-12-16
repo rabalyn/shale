@@ -90,6 +90,13 @@ that folder or account is gone), without asking for anything. See [[Tabs]].
   (a file, a file of the vault or a note). To, Cc and Bcc complete from your people notes
   ([[Tags and people]]) and from the people you wrote to (the mail in your Sent folder), not from
   everybody who wrote to you. **Ctrl+Enter** sends.
+- **Changing From of a saved draft.** The draft is saved under the new account, and the old copy under the
+  account it was in before goes to Shale's trash folder once the new draft is whole. If a file attached to the
+  draft could not be read when you opened it, the new draft lacks it, so the old draft stays as it is under the
+  old account, and the window says which attachment it is and what to do: attach the file again or remove it, and the
+  old draft is put away at the next save. If the old draft cannot be put away, the window says so, names the
+  folder and tries again at the next save; when you have sent the mail already, a message names the account and
+  the folder where the old draft, or a part of it, may still be, and says that it must not be sent again.
 - **Drag a file from the file list into the mail you are writing** to attach it: a drop anywhere on the window except the
   text of the body attaches it (a note as "Attach note", its markdown as `text/markdown`; the compose window tells you, under its
   other notices, how many comments and own versions a note attachment holds, such as "Plan.md: This note holds 2 comments. They are sent
@@ -123,6 +130,14 @@ If the connection ends after the whole mail was handed over, nobody can know whe
 out: Shale never sends it again by itself.
 
 ![[outbox-unsure.webp]]
+
+- **Drafts and mails that cannot be read.** If a file of a draft or of an outbox mail is damaged, Shale has no
+  permission for it, or its folder cannot be read, the **Drafts** and **Outbox** lists show a line in the warning
+  colour above the list, also when nothing else is there: how many cannot be read, where their files are (the
+  path, or the folder when there are several), and for the Outbox that a mail may have been **sent already**, so
+  look in **Sent** before you send it again. The number beside **Drafts** and **Outbox** counts them too. Shale only
+  tells you: it never deletes, moves, repairs or sends these files. The line goes away when the file can be read
+  again or is gone. Removing an account whose mails cannot be read asks first and counts them too.
 
 - **When an account is missing.** If a mail account is not in Shale's settings any more (the settings file
   was edited, damaged, rolled back or synced from another computer), its drafts and unsent mails stay on

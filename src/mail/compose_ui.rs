@@ -82,6 +82,13 @@ pub struct AttAlertState {
     pub dismissed: bool,
 }
 
+/// A copy of the open draft that is still in the folder of an account it was saved under before the sender was changed (MAIL-256).
+pub struct OldCopy {
+    pub account: String,
+    /// The line in `Compose::notes` that tells why it waits, so that it is told once and taken away when the copy is.
+    note: Option<String>,
+}
+
 pub struct Compose {
     pub draft: Draft,
     /// Counts every change the person made; 0 = untouched since it was opened.
@@ -90,6 +97,8 @@ pub struct Compose {
     pub saved_rev: Option<u64>,
     /// The account folder the draft files are in now (it changes when the sender does).
     pub saved_account: Option<String>,
+    /// The copies under the accounts the draft was saved under before, that wait to be put away until the draft under `saved_account` is whole (MAIL-256).
+    pub old_copies: Vec<OldCopy>,
     pub last_edit: Option<Instant>,
     pub error: Option<String>,
     pub ask: Option<Ask>,
@@ -139,6 +148,7 @@ impl Compose {
             rev: 0,
             saved_rev: None,
             saved_account: None,
+            old_copies: vec![],
             last_edit: None,
             error: None,
             ask: None,
@@ -219,6 +229,82 @@ impl Compose {
         c.saved_account = Some(c.draft.account.clone());
         c.saved_at = Some(now);
         c
+    }
+
+    /// The draft is on disk under `account` now (MAIL-256). The account it was saved under before holds an old copy that waits to be put away (nothing is
+    /// forgotten when the sender is changed several times); the account it is under now holds none, also when it was an old copy before (the sender was changed back).
+    pub fn saved_under(&mut self, account: &str) {
+        if let Some(prev) = self.saved_account.replace(account.to_string()) {
+            if prev != account && !self.old_copies.iter().any(|o| o.account == prev) {
+                self.old_copies.push(OldCopy { account: prev, note: None });
+            }
+        }
+        let notes = &mut self.notes;
+        self.old_copies.retain(|o| {
+            if o.account != account {
+                return true;
+            }
+            if let Some(n) = &o.note {
+                notes.retain(|x| x != n);
+            }
+            false
+        });
+    }
+
+    /// Every account folder an old copy of the draft may be in (the ones that wait, and the one it was last saved under when that is not `except`).
+    pub fn old_accounts(&self, except: &str) -> Vec<String> {
+        let mut out: Vec<String> = self.old_copies.iter().map(|o| o.account.clone()).collect();
+        if let Some(a) = self.saved_account.clone() {
+            if !out.contains(&a) {
+                out.push(a);
+            }
+        }
+        out.retain(|a| a != except);
+        out
+    }
+
+    /// Look at the old copies again (MAIL-256): each one is put away when the draft under `saved_account` is whole, checked on disk. One that is not put away
+    /// stays, and the window says why once (a line in `notes`, as long as the reason is the same); the line goes when the copy does. Cheap when no copy waits.
+    /// `titles` holds the names of the accounts that the words use (the account id when one is not in it); the state keeps the ids.
+    pub fn settle_old_copies(&mut self, ob: &crate::mail::outbox::Outbox, date: &str, titles: &std::collections::HashMap<String, String>) {
+        if self.old_copies.is_empty() {
+            return;
+        }
+        let Some(here) = self.saved_account.clone() else { return };
+        let title = |id: &str| titles.get(id).cloned().unwrap_or_else(|| id.to_string());
+        let id = self.draft.id.clone();
+        let mut waiting = vec![];
+        for mut o in std::mem::take(&mut self.old_copies) {
+            let words = match ob.retire_draft(&o.account, &here, &id, date) {
+                Ok(crate::mail::outbox::Retired::Done) => None,
+                Ok(crate::mail::outbox::Retired::Kept(names)) => {
+                    let list = names.iter().map(|n| format!("“{n}”")).collect::<Vec<_>>().join(", ");
+                    Some(format!(
+                        "The attachment {list} could not be read, so it is not in the saved draft under “{}”. The old draft stays as it is under “{}”. Attach the file again or remove it, and the old draft is put away.",
+                        title(&here),
+                        title(&o.account)
+                    ))
+                }
+                Err(e) => Some(format!(
+                    "The old draft under “{}” could not be moved to the trash: {e}. Shale tries again at the next save. Until then it, or a part of it, may still be in the folder {}.",
+                    title(&o.account),
+                    ob.drafts_folder(&o.account).display()
+                )),
+            };
+            if o.note != words {
+                if let Some(n) = o.note.take() {
+                    self.notes.retain(|x| *x != n);
+                }
+                if let Some(w) = &words {
+                    self.notes.push(w.clone());
+                }
+                o.note = words.clone();
+            }
+            if words.is_some() {
+                waiting.push(o);
+            }
+        }
+        self.old_copies = waiting;
     }
 
     pub fn touch(&mut self) {
@@ -1002,7 +1088,9 @@ impl MailView {
                     ui.label(RichText::new(format!("Drafts  ·  {}", self.account_title(&account))).size(13.0).color(theme::palette().muted));
                 });
                 let list: Vec<DraftInfo> = self.local_drafts.iter().filter(|d| d.account == account).cloned().collect();
-                if list.is_empty() {
+                let damage = self.damage_line("drafts", &account);
+                damage_label(ui, damage.as_deref());
+                if list.is_empty() && damage.is_none() {
                     ui.horizontal(|ui| {
                         ui.add_space(10.0);
                         ui.label(muted("No drafts."));
@@ -1041,7 +1129,9 @@ impl MailView {
                     ui.label(RichText::new(format!("Outbox  ·  {}", self.account_title(&account))).size(13.0).color(theme::palette().muted));
                 });
                 let list: Vec<Item> = self.local_items.iter().filter(|i| i.account == account).cloned().collect();
-                if list.is_empty() {
+                let damage = self.damage_line("outbox", &account);
+                damage_label(ui, damage.as_deref());
+                if list.is_empty() && damage.is_none() {
                     ui.horizontal(|ui| {
                         ui.add_space(10.0);
                         ui.label(muted("Nothing waits to be sent."));
@@ -1199,6 +1289,16 @@ pub fn queued_text(items: &[Item], now: i64, waits_for_person: impl Fn(&Item) ->
         .filter(|i| i.state == State::Queued && i.send_after > now && !waits_for_person(i))
         .max_by_key(|i| i.created)
         .map(|i| (i.account.clone(), i.id.clone(), format!("“{}” will be sent {}.", if i.subject.trim().is_empty() { "(no subject)" } else { i.subject.as_str() }, wait_text(i.send_after, now).replace("sent ", ""))))
+}
+
+/// The line above a list for what cannot be read (#1516): plain text in the warning colour, wrapped and selectable, so the path can be copied.
+/// It offers nothing that deletes, moves, repairs or sends.
+fn damage_label(ui: &mut Ui, words: Option<&str>) {
+    let Some(words) = words else { return };
+    ui.horizontal_wrapped(|ui| {
+        ui.add_space(10.0);
+        ui.add(egui::Label::new(RichText::new(words).size(13.0).color(theme::palette().link_missing)).wrap().selectable(true));
+    });
 }
 
 /// A colour for the unsure and failed entries of the folder list.

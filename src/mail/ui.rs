@@ -23,7 +23,7 @@ use crate::mail::imap_client::decode_mutf7;
 use crate::mail::imap_client::MailFlag;
 use crate::mail::imap_sync::{self, ConnectorFactory, FolderKind, LazyConnector, Progress, SyncOptions, SyncSummary, NO_PASSWORD};
 use crate::mail::ops::{self, Action, Confirmed, OpsReport};
-use crate::mail::outbox::{DraftInfo, Item, Outbox, Recovery, State};
+use crate::mail::outbox::{DraftInfo, Item, Outbox, Recovery, State, Unreadable, UnreadableFolder};
 use crate::mail::send::{self, SendReport, SmtpConnector};
 use crate::mail::store::{MailStore, Reader};
 use crate::mail::watch::{Wanted, Watch};
@@ -56,16 +56,82 @@ pub const AWAY_MARK_WHY: &str = "The mail account was not in Shale's settings, s
 pub const AWAY_NO_SEND: &str =
     "The mail account of this mail is not in Shale's settings, so nothing is sent from it. It is sent only when the same account is back in the settings. To send it now, choose Edit and pick another account in From.";
 
-/// "2 drafts and 1 mail that was not sent" (no part for a zero).
-pub fn unsent_words(drafts: usize, unsent: usize) -> String {
-    let mut parts = vec![];
-    if drafts > 0 {
-        parts.push(format!("{drafts} draft{}", if drafts == 1 { "" } else { "s" }));
+/// What an account has on disk that is not finished (MAIL-255, MAIL-254): the counts of one look.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Unsent {
+    pub drafts: usize,
+    /// Outbox entries that are queued, failed, unsure or being sent.
+    pub mails: usize,
+    /// Drafts and outbox entries that are there and cannot be read (#1516): they may be anything, so they count.
+    pub cannot_read: usize,
+    /// Folders of drafts or of the outbox that cannot be read: how many entries are in them is not known.
+    pub folders: usize,
+}
+
+impl Unsent {
+    pub fn any(&self) -> bool {
+        self.drafts + self.mails + self.cannot_read + self.folders > 0
     }
-    if unsent > 0 {
-        parts.push(format!("{unsent} mail{} that {} not sent", if unsent == 1 { "" } else { "s" }, if unsent == 1 { "was" } else { "were" }));
+}
+
+/// "2 drafts and 1 mail that was not sent and 1 that cannot be read" (no part for a zero).
+pub fn unsent_words(u: &Unsent) -> String {
+    let mut parts = vec![];
+    if u.drafts > 0 {
+        parts.push(format!("{} draft{}", u.drafts, if u.drafts == 1 { "" } else { "s" }));
+    }
+    if u.mails > 0 {
+        parts.push(format!("{} mail{} that {} not sent", u.mails, if u.mails == 1 { "" } else { "s" }, if u.mails == 1 { "was" } else { "were" }));
+    }
+    if u.cannot_read > 0 {
+        parts.push(format!("{} that cannot be read", u.cannot_read));
+    }
+    match u.folders {
+        0 => {}
+        1 => parts.push("a folder that cannot be read".to_string()),
+        n => parts.push(format!("{n} folders that cannot be read")),
     }
     parts.join(" and ")
+}
+
+/// What the last look at the disk found that is there and cannot be read, for drafts and outbox entries together (#1516).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Damage {
+    pub files: Vec<Unreadable>,
+    pub folders: Vec<UnreadableFolder>,
+}
+
+/// The line above the Drafts or Outbox list for what cannot be read (#1516), or `None` when it is all readable. Words only: it offers nothing that
+/// changes a file. `kind` is `drafts` or `outbox`.
+pub fn damage_words(kind: &str, files: &[&Unreadable], folders: &[&UnreadableFolder]) -> Option<String> {
+    let outbox = kind == "outbox";
+    let mut parts = vec![];
+    let n = files.len();
+    if n > 0 {
+        let one = n == 1;
+        let place = match (one, files.first()) {
+            (true, Some(u)) => format!("The file stays where it is, nothing was changed: {}", u.path.display()),
+            (_, first) => format!("The files stay where they are, nothing was changed; they are in the folder {}", first.and_then(|u| u.path.parent()).map(|p| p.display().to_string()).unwrap_or_default()),
+        };
+        if outbox {
+            parts.push(format!(
+                "{n} mail{} in the outbox cannot be read. {} may have been sent already: look in Sent before you send {} again. {place}.",
+                if one { "" } else { "s" },
+                if one { "It" } else { "They" },
+                if one { "it" } else { "them" }
+            ));
+        } else {
+            parts.push(format!("{n} draft{} cannot be read. {place}.", if one { "" } else { "s" }));
+        }
+    }
+    for f in folders {
+        if outbox {
+            parts.push(format!("The folder {} cannot be read, so it is not known which mails are in it. They may have been sent already: look in Sent before you send one again.", f.path.display()));
+        } else {
+            parts.push(format!("The folder {} cannot be read, so it is not known which drafts are in it.", f.path.display()));
+        }
+    }
+    (!parts.is_empty()).then(|| parts.join(" "))
 }
 
 /// An account that is not in the settings but has drafts or unsent mails (MAIL-255).
@@ -481,6 +547,8 @@ pub struct MailView {
     recovered: bool,
     pub local_drafts: Vec<DraftInfo>,
     pub local_items: Vec<Item>,
+    /// Drafts, outbox entries and folders that are there and cannot be read, from the same look at the disk as the two lists (#1516).
+    pub local_damage: Damage,
     local_dirty: bool,
     last_local: Option<Instant>,
     pub local_view: Option<LocalView>,
@@ -677,6 +745,7 @@ impl MailView {
             recovered: false,
             local_drafts: vec![],
             local_items: vec![],
+            local_damage: Damage::default(),
             local_dirty: false,
             last_local: None,
             local_view: None,
@@ -2397,16 +2466,39 @@ impl MailView {
     pub fn away_accounts(&self) -> Vec<AwayAccount> {
         let drafts = self.local_drafts.iter().filter(|d| self.is_away(&d.account)).map(|d| d.account.as_str());
         let mails = self.local_items.iter().filter(|i| self.is_away(&i.account) && i.state != State::Sent).map(|i| i.account.as_str());
-        let ids: std::collections::BTreeSet<&str> = drafts.chain(mails).collect();
+        // entries that cannot be read count: they may be mails that were not sent (#1516)
+        let files = self.local_damage.files.iter().filter(|u| self.is_away(&u.account)).map(|u| u.account.as_str());
+        let folders = self.local_damage.folders.iter().filter_map(|f| f.account.as_deref()).filter(|a| self.is_away(a));
+        let ids: std::collections::BTreeSet<&str> = drafts.chain(mails).chain(files).chain(folders).collect();
         ids.into_iter().map(|id| AwayAccount { title: self.account_title(id), id: id.to_string() }).collect()
     }
 
     /// How many drafts and unsent mails (queued, failed, unsure or being sent) an account has on disk, counted now (MAIL-255).
-    pub fn unsent_of(&self, account: &str) -> (usize, usize) {
+    pub fn unsent_of(&self, account: &str) -> Unsent {
         let ob = self.outbox.clone().unwrap_or_else(|| Arc::new(Outbox::new(&self.root)));
-        let drafts = ob.list_drafts(Some(account)).len();
-        let unsent = ob.list(Some(account)).iter().filter(|i| matches!(i.state, State::Queued | State::Failed | State::Unsure | State::Sending)).count();
-        (drafts, unsent)
+        let drafts = ob.drafts_listing(Some(account));
+        let mails = ob.listing(Some(account));
+        Unsent {
+            drafts: drafts.found.len(),
+            mails: mails.found.iter().filter(|i| matches!(i.state, State::Queued | State::Failed | State::Unsure | State::Sending)).count(),
+            cannot_read: drafts.unreadable.len() + mails.unreadable.len(),
+            folders: drafts.folders.len() + mails.folders.len(),
+        }
+    }
+
+    /// The files of `kind` (`drafts` or `outbox`) of an account that cannot be read, from the last look at the disk (#1516).
+    pub fn damaged_files(&self, kind: &str, account: &str) -> Vec<&Unreadable> {
+        self.local_damage.files.iter().filter(|u| u.kind == kind && u.account == account).collect()
+    }
+
+    /// The folders of `kind` that cannot be read and hide entries of this account: its own, and the folder `drafts` or `outbox` itself (#1516).
+    pub fn damaged_folders(&self, kind: &str, account: &str) -> Vec<&UnreadableFolder> {
+        self.local_damage.folders.iter().filter(|f| f.kind == kind && f.account.as_deref().is_none_or(|a| a == account)).collect()
+    }
+
+    /// The line above the Drafts or Outbox list of an account while something of it cannot be read (#1516).
+    pub fn damage_line(&self, kind: &str, account: &str) -> Option<String> {
+        damage_words(kind, &self.damaged_files(kind, account), &self.damaged_folders(kind, account))
     }
 
     /// A queued mail of an account that is not in the settings is held back in memory as soon as a frame sees it (MAIL-255). It cannot hold back
@@ -2462,8 +2554,11 @@ impl MailView {
         self.local_dirty = false;
         self.last_local = Some(Instant::now());
         if let Some(ob) = &self.outbox {
-            self.local_drafts = ob.list_drafts(None);
-            self.local_items = ob.list(None);
+            // one pass: each file is read once and gives the entry, or the word that it cannot be read (#1516)
+            let (drafts, items) = (ob.drafts_listing(None), ob.listing(None));
+            self.local_drafts = drafts.found;
+            self.local_items = items.found;
+            self.local_damage = Damage { files: drafts.unreadable.into_iter().chain(items.unreadable).collect(), folders: drafts.folders.into_iter().chain(items.folders).collect() };
         }
         if let Some((a, i)) = self.outbox_sel.clone() {
             if !self.local_items.iter().any(|x| x.account == a && x.id == i) {
@@ -2639,8 +2734,25 @@ impl MailView {
         }
     }
 
+    /// The titles (as the panes show them) of the accounts the open draft is or was saved under, by id: what the words about its old copies use.
+    fn compose_titles(&self) -> HashMap<String, String> {
+        let Some(c) = self.compose.as_ref() else { return HashMap::new() };
+        let mut ids = c.old_accounts("");
+        if !ids.contains(&c.draft.account) {
+            ids.push(c.draft.account.clone());
+        }
+        ids.into_iter()
+            .map(|id| {
+                let title = self.account_title(&id);
+                (id, title)
+            })
+            .collect()
+    }
+
     /// Save the draft now. Returns false if that failed (the window stays open and says so).
     pub fn compose_save(&mut self) -> bool {
+        // the titles of the accounts for the words of the window, taken before the window is borrowed
+        let titles = self.compose_titles();
         let (Some(ob), Some(c)) = (self.outbox.clone(), self.compose.as_mut()) else { return false };
         if !c.has_content() && c.saved_rev.is_none() {
             return true; // nothing typed that anyone would miss: no draft file
@@ -2648,11 +2760,11 @@ impl MailView {
         let now = crate::time::now();
         match ob.save_draft(&c.draft, now) {
             Ok(()) => {
-                // the sender changed: the draft is in the new account's folder, the old files are put away after that
-                if let Some(old) = c.saved_account.clone().filter(|o| o != &c.draft.account) {
-                    let _ = ob.discard_draft(&old, &c.draft.id, &crate::today::today_string());
-                }
-                c.saved_account = Some(c.draft.account.clone());
+                // the sender changed: the draft is in the new account's folder; the old copy is put away when that draft is whole, and looked at
+                // again at every save until it is (MAIL-256)
+                let account = c.draft.account.clone();
+                c.saved_under(&account);
+                c.settle_old_copies(&ob, &crate::today::today_string(), &titles);
                 c.saved_rev = Some(c.rev);
                 c.saved_at = Some(now);
                 self.local_dirty = true;
@@ -2730,7 +2842,11 @@ impl MailView {
         let date = crate::today::today_string();
         // every account folder the draft may be in
         let mut failed = None;
-        for acct in [c.saved_account.clone(), Some(c.draft.account.clone())].into_iter().flatten().collect::<HashSet<_>>() {
+        let mut accounts: Vec<String> = c.old_accounts("");
+        if !accounts.contains(&c.draft.account) {
+            accounts.push(c.draft.account.clone());
+        }
+        for acct in accounts {
             if let Err(e) = ob.discard_draft(&acct, &c.draft.id, &date) {
                 failed = Some(e);
             }
@@ -2842,14 +2958,14 @@ impl MailView {
             (Some(ob), _) => ob.list(Some(&item.account)).into_iter().find(|i| i.id == item.id).map(|i| i.state),
             _ => None,
         };
+        let titles = self.compose_titles();
         let (Some(ob), Some(c)) = (ob, self.compose.as_mut()) else { return };
         match state {
             Some(State::Undone) => {
                 // the draft that undo wrote is the one the window had when it was sent; the window keeps its own, and the folder of an older account is cleaned as `finish_queued` does
-                if let Some(old) = c.saved_account.clone().filter(|o| o != &item.account) {
-                    let _ = ob.discard_draft(&old, &item.id, &date);
-                }
-                c.saved_account = Some(item.account.clone());
+                // (the draft that undo wrote is whole: it was read back, or undo failed)
+                c.saved_under(&item.account);
+                c.settle_old_copies(&ob, &date, &titles);
                 if undone.is_some_and(|u| u.is_err()) {
                     // undo failed after it marked the entry: the draft may not be written, so the window counts as changed and autosave writes it
                     c.touch();
@@ -2871,11 +2987,22 @@ impl MailView {
     /// The mail is in the outbox: the compose window is done.
     fn finish_queued(&mut self, item: Item) {
         self.send_stopped.remove(&item.account);
+        // the outbox entry is whole (`queue` refuses an attachment that was not read), so every old copy goes now; one that cannot be put away is told, as the
+        // window is gone with it (MAIL-256)
+        let mut told = vec![];
         if let (Some(ob), Some(c)) = (self.outbox.clone(), self.compose.as_ref()) {
-            if let Some(old) = c.saved_account.clone().filter(|o| o != &item.account) {
-                let _ = ob.discard_draft(&old, &item.id, &crate::today::today_string());
+            let date = crate::today::today_string();
+            for old in c.old_accounts(&item.account) {
+                if let Err(e) = ob.discard_draft(&old, &item.id, &date) {
+                    told.push(format!(
+                        "The mail was queued, but its old draft under “{}” could not be moved to the trash ({e}). It, or a part of it, may still be in the folder {}: do not send it again.",
+                        self.account_title(&old),
+                        ob.drafts_folder(&old).display()
+                    ));
+                }
             }
         }
+        self.problems.extend(told);
         self.compose = None;
         self.refresh_local();
     }
@@ -3205,9 +3332,15 @@ impl MailView {
         self.refresh_local();
     }
 
-    /// Entries of the outbox that are not finished (the number in the folder list).
+    /// Entries of the outbox that are not finished (the number in the folder list). An entry that cannot be read counts: it may be a mail that
+    /// was not sent, and the Outbox must not say 0 while it is there (#1516).
     pub fn outbox_count(&self, account: &str) -> usize {
-        self.local_items.iter().filter(|i| i.account == account && i.state != State::Sent).count()
+        self.local_items.iter().filter(|i| i.account == account && i.state != State::Sent).count() + self.damaged_files("outbox", account).len()
+    }
+
+    /// Drafts of an account, those that cannot be read included for the same reason (#1516).
+    pub fn drafts_count(&self, account: &str) -> usize {
+        self.local_drafts.iter().filter(|d| d.account == account).count() + self.damaged_files("drafts", account).len()
     }
 }
 
@@ -3731,6 +3864,28 @@ mod tests {
         let mut v = MailView::new(root.to_path_buf());
         v.on_recovered(Ok(rec));
         assert_eq!(v.notices.iter().filter(|n| n.contains("cannot be read")).count(), 1, "{:?}", v.notices);
+    }
+
+    // spec: MAIL-254, #1516
+    // Take out the `if u.cannot_read > 0 { … }` part of `unsent_words`: the first assertion fails.
+    // Take out the `for f in folders { … }` loop of `damage_words`: the folder is not named.
+    #[test]
+    fn mail_254_the_words_for_what_cannot_be_read_name_the_count_and_the_place() {
+        let u = |kind, id: &str| Unreadable { kind, account: "acct1".into(), id: id.into(), path: std::path::Path::new("outbox").join("acct1").join(format!("{id}.json")) };
+        let none: Vec<&UnreadableFolder> = vec![];
+        assert_eq!(damage_words("outbox", &[], &none), None);
+        let (a, b) = (u("outbox", "a"), u("outbox", "b"));
+        let one = damage_words("outbox", &[&a], &none).unwrap();
+        assert!(one.starts_with("1 mail in the outbox cannot be read. It may have been sent already: look in Sent before you send it again.") && one.contains(&a.path.display().to_string()), "{one}");
+        let two = damage_words("outbox", &[&a, &b], &none).unwrap();
+        assert!(two.starts_with("2 mails in the outbox cannot be read. They may have been sent already") && two.contains(&std::path::Path::new("outbox").join("acct1").display().to_string()), "{two}");
+        assert!(damage_words("drafts", &[&u("drafts", "c")], &none).unwrap().starts_with("1 draft cannot be read. The file stays where it is"));
+        let folder = UnreadableFolder { kind: "outbox", account: Some("acct1".into()), path: std::path::PathBuf::from("outbox").join("acct1") };
+        let words = damage_words("outbox", &[], &[&folder]).unwrap();
+        assert!(words.contains("cannot be read, so it is not known which mails are in it") && words.contains(&folder.path.display().to_string()), "{words}");
+        assert_eq!(unsent_words(&Unsent { drafts: 2, mails: 1, cannot_read: 3, folders: 2 }), "2 drafts and 1 mail that was not sent and 3 that cannot be read and 2 folders that cannot be read");
+        assert_eq!(unsent_words(&Unsent { folders: 1, ..Unsent::default() }), "a folder that cannot be read");
+        assert!(!Unsent::default().any() && Unsent { cannot_read: 1, ..Unsent::default() }.any());
     }
 
     // spec: MAIL-254, #1512
