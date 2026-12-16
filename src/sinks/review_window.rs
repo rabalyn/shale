@@ -117,6 +117,8 @@ pub struct Window {
     /// the set a review in flight is for
     in_flight: Option<BTreeSet<String>>,
     failed: Option<String>,
+    /// the plan could not be built (a note Shale could not read, DATA-034): nothing can be published, which is not a review that failed (XWIKI-186); cleared by [`Window::changed`] and by a review that is made
+    no_plan: Option<String>,
     /// overwrite ticks that were taken back, with why (XWIKI-179)
     pub taken_back: Vec<(String, String)>,
     /// notes or pages that changed while the window was open (XWIKI-184)
@@ -145,6 +147,7 @@ impl Window {
             answer: None,
             in_flight: None,
             failed: None,
+            no_plan: None,
             taken_back: Vec::new(),
             changed_meanwhile: BTreeSet::new(),
             left_out: BTreeMap::new(),
@@ -271,7 +274,7 @@ impl Window {
     /// The review to start now, if one is needed: the keys to ask. At most one is on its way; it is not asked again for a set that is answered or on its way.
     pub fn want_review(&mut self, src: &dyn LinkSource) -> Option<Vec<String>> {
         let keys = self.ask_keys(src);
-        if keys.is_empty() || self.in_flight.is_some() || self.failed.is_some() {
+        if keys.is_empty() || self.in_flight.is_some() || self.failed.is_some() || self.no_plan.is_some() {
             return None;
         }
         let set: BTreeSet<String> = keys.iter().cloned().collect();
@@ -285,12 +288,25 @@ impl Window {
     /// Whether the rows the review decides say "checking…" and the button is off (XWIKI-179).
     pub fn pending(&self, src: &dyn LinkSource) -> bool {
         let keys: BTreeSet<String> = self.ask_keys(src).into_iter().collect();
-        !keys.is_empty() && self.failed.is_none() && self.answer.as_ref().is_none_or(|a| a.keys != keys)
+        !keys.is_empty() && self.failed.is_none() && self.no_plan.is_none() && self.answer.as_ref().is_none_or(|a| a.keys != keys)
     }
 
     /// The words when the review failed (no network, a refused login, a helper that does not answer): the plain push stays possible, no overwrite is offered.
     pub fn failure(&self) -> Option<&str> {
         self.failed.as_deref()
+    }
+
+    /// The words when the plan could not be built: nothing can be published, no page is overwritten, and no note is said to be left out or gone (XWIKI-186).
+    pub fn no_plan(&self) -> Option<&str> {
+        self.no_plan.as_deref()
+    }
+
+    /// The plan could not be built, so no review was made and no push is possible (XWIKI-186): the button is off, `go` is none and no overwrite is offered.
+    pub fn plan_failed(&mut self, why: String) {
+        self.in_flight = None;
+        self.no_plan = Some(why);
+        self.answer = None;
+        self.overwrite.clear();
     }
 
     /// A review could not even be started (the add-on cannot be launched, no data folder): the window says so and does not ask again (XWIKI-186).
@@ -311,6 +327,8 @@ impl Window {
         if set != now {
             return false;
         }
+        // a plan was built for this review
+        self.no_plan = None;
         self.leave_out(&set, left_out);
         if !reviewed.done() {
             self.failed = Some(if reviewed.summary.is_empty() { "the review could not be made".to_string() } else { reviewed.summary });
@@ -394,6 +412,9 @@ impl Window {
         if !on {
             self.overwrite.remove(key);
             return Ok(());
+        }
+        if self.no_plan.is_some() {
+            return Err("nothing can be published, so nothing can be overwritten".into());
         }
         if self.failed.is_some() || !self.offered {
             return Err("there is no review, so nothing can be overwritten".into());
@@ -488,7 +509,7 @@ impl Window {
             (Mode::BeforePush, p, 0) => format!("Publish {}", plural(p)),
             (Mode::BeforePush, p, n) => format!("Publish {}, overwrite {n}", plural(p)),
         };
-        let enabled = !self.pending(src) && self.plain_confirmed(src) && publish + overwrite > 0;
+        let enabled = self.no_plan.is_none() && !self.pending(src) && self.plain_confirmed(src) && publish + overwrite > 0;
         Button { label, enabled }
     }
 
@@ -530,6 +551,7 @@ impl Window {
     pub fn changed(&mut self, keys: &[String]) {
         self.answer = None;
         self.in_flight = None;
+        self.no_plan = None;
         self.left_out.clear();
         for k in keys {
             self.changed_meanwhile.insert(k.clone());

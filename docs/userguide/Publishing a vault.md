@@ -597,7 +597,7 @@ The button says what happens: **Publish 3 pages**, **Publish 3 pages, overwrite 
 with **Overwrite in the XWiki…**). **Cancel** (or Escape) writes nothing: no page, no mark, nothing remembered. If a note was edited, or a page changed, while
 the window was open, it is shown again instead of sent. A **push of everything** has no review before it (it would read every page twice); the
 window then only asks about plain-text links, and **Overwrite in the XWiki…** of the report looks at the refused pages. If the review cannot be
-made (no network, a refused login), the window says so: you can still publish, and no page is overwritten. There is no option and no setting that
+made (no network, a refused login), the window says so: you can still publish, and no page is overwritten. If a note could not be read because of an error in Shale, nothing can be published: the window names the note, says so, and its button is off. There is no option and no setting that
 overwrites on the command line; `shale publish xwiki` prints the links that would be plain text as warnings and publishes what the rules choose.
 
 ## Signing in with a browser session

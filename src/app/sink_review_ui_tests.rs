@@ -176,3 +176,42 @@ fn xwiki_184_typed_and_not_saved_text_is_written_before_the_review_so_the_push_d
     assert!(std::fs::read_to_string(root.join("Wiki/Edited.md")).unwrap().contains("typed now"), "written before the review was made from the files");
     assert!(!app.notes.get(Path::new("Wiki/Edited.md")).unwrap().dirty);
 }
+
+// spec: XWIKI-186
+#[test]
+fn xwiki_186_a_note_that_could_not_be_read_says_nothing_can_be_published_and_does_not_offer_to_publish() {
+    let (_d, mut app, mut hl, root) = window("sink-review-unread");
+    // the review reads the vault again from its files: a note that Shale cannot read stops every push (DATA-034)
+    std::fs::write(root.join("Wiki/Bad.md"), format!("{}\n", crate::vault::PANIC_MARKER)).unwrap();
+    opened(&mut app, &mut hl);
+    poll_until("the words for a plan that cannot be built", || {
+        hl.frame(&mut app, vec![]);
+        painted(&hl, "Nothing can be published")
+    });
+    // the break: map the error of `build_with` to `Failed::Task` in the task of `spawn` (sink_review.rs) and the window says "The review could not be made ... You can still publish"
+    assert!(painted(&hl, "Bad.md"), "{:?}", hl.text);
+    assert!(!painted(&hl, "You can still publish") && !painted(&hl, "The review could not be made"), "{:?}", hl.text);
+    click(&mut app, &mut hl, "Publish 1 page");
+    assert!(app.addons_app.sinks.pushing("xwiki/push").is_none() && painted(&hl, "Before publishing"), "the button is off: no push behind it");
+}
+
+// spec: XWIKI-179, DATA-036
+#[test]
+fn xwiki_179_a_dialog_that_holds_text_is_not_replaced_by_the_window_before_publishing_and_stays_open() {
+    let (_d, mut app, mut hl, root) = window("sink-review-dialog");
+    app.open(Path::new("Wiki/Edited.md"), false);
+    hl.settle(&mut app);
+    app.modal = Some(super::dialog_text_tests::capture_modal(" typed"));
+    hl.frames(&mut app, 2);
+    let before = files(&root);
+    let told = |app: &ShaleApp| app.toasts.iter().filter(|(t, _)| t.contains("Capture “Todo”")).count();
+    app.sink_publish(ADDON, "push", Some(vec!["Wiki/Edited.md".to_string()]));
+    // the break: take the `refuse_for_dialog` test out of `sink_publish`
+    assert!(app.sink_marks.review.is_none() && matches!(app.modal, Some(super::Modal::Capture(_))), "the window did not open and the dialog stays");
+    assert_eq!(told(&app), 1, "{:?}", app.toasts);
+    assert_eq!(files(&root), before, "nothing was saved");
+    app.sink_overwrite_window(ADDON, "push", vec!["Wiki/Edited.md".to_string()]);
+    // the break: take the `refuse_for_dialog` test out of `sink_overwrite_window`
+    assert!(app.sink_marks.review.is_none() && matches!(app.modal, Some(super::Modal::Capture(_))));
+    assert_eq!(told(&app), 2, "{:?}", app.toasts);
+}

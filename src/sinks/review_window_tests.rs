@@ -562,3 +562,32 @@ fn xwiki_192_in_the_window_of_a_report_a_page_whose_note_is_left_out_is_not_aske
     assert_eq!(w.button(&v).label, "Overwrite 1 page");
     assert!(w.tick_overwrite("p.md", true, &v).is_err());
 }
+
+// spec: XWIKI-186
+#[test]
+fn xwiki_186_a_plan_that_could_not_be_built_says_nothing_can_be_published_and_the_next_change_clears_it() {
+    let v = vault();
+    let mut w = window();
+    answer(&mut w, &v, vec![page("a.md", ReviewState::Refused, NEW), page("p.md", ReviewState::Same, NEW)]);
+    w.tick_overwrite("a.md", true, &v).unwrap();
+    assert!(w.button(&v).enabled && w.go(&v).is_some());
+    w.plan_failed("“Bad.md” could not be read".to_string());
+    assert_eq!((w.no_plan(), w.failure()), (Some("“Bad.md” could not be read"), None), "it is no review that failed");
+    // the break: take `self.no_plan.is_none() &&` out of `button` and the button is on again (and `go` gives a push)
+    assert!(!w.button(&v).enabled && w.go(&v).is_none());
+    assert!(!w.pending(&v) && w.want_review(&v).is_none(), "nothing is asked again, and nothing says checking");
+    assert!(!w.is_overwrite_ticked("a.md") && w.tick_overwrite("a.md", true, &v).is_err(), "no overwrite is offered");
+    let l = w.listing(&v);
+    assert!(l.left_out.is_empty() && l.refused.is_empty(), "no note is counted as left out or gone");
+    // a change clears it, and a review that is made does too
+    w.changed(&[]);
+    // the break: take `self.no_plan = None;` out of `changed`
+    let keys = w.want_review(&v);
+    assert!(w.no_plan().is_none() && keys.is_some(), "a review is asked again");
+    // a review that is made after it (one that was on its way) takes it away too
+    let keys = keys.unwrap();
+    w.plan_failed("late".to_string());
+    assert!(w.review_arrived(&keys, reviewed(vec![page("a.md", ReviewState::Changed, NEW)]), BTreeMap::new(), Vec::new(), &v));
+    // the break: take `self.no_plan = None;` out of `review_arrived`
+    assert!(w.no_plan().is_none());
+}
