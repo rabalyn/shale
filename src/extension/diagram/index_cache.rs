@@ -436,3 +436,6 @@ fn look(want: &Want, cache: &Shared) -> Look {
         None => Look::Nothing,
     }
 }
+
+#[cfg(test)]
+mod tests;
