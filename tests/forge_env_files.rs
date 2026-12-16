@@ -203,6 +203,11 @@ fn frg_226_the_seeder_refuses_what_it_cannot_do_with_words_and_the_status_2() {
     assert_eq!(none.status.code(), Some(2), "{}", text(&none.stderr));
     let kind = seeder(&["seed", "bitbucket", "http://127.0.0.1:1"], "x\n", "0");
     assert_eq!(kind.status.code(), Some(2), "{}", text(&kind.stderr));
+    // the seed writes hundreds of things: an address that is not this computer's is refused before the token is read
+    for elsewhere in ["https://forge.example", "http://forge.example:80", "http://127.0.0.1.forge.example:80", "http://127.0.0.1:80@forge.example:80", "http://127.0.0.1"] {
+        let out = seeder(&["seed", "forgejo", elsewhere], "", "0");
+        assert!(out.status.code() == Some(2) && text(&out.stderr).contains("nothing was sent"), "{elsewhere}: {}", text(&out.stderr));
+    }
     let empty = seeder(&["seed", "forgejo", "http://127.0.0.1:1"], "", "0");
     assert!(empty.status.code() == Some(2) && text(&empty.stderr).contains("standard input"), "{}", text(&empty.stderr));
     let short = seeder(&["branch", "forgejo", "http://127.0.0.1:1", "shale/write-lab"], "x\n", "0");

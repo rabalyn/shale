@@ -430,9 +430,21 @@ def branch(forge, repo, name):
     forge.commit(owner, project, "heads/%s.md" % name, "# Head %s\n" % name, "A commit for the branch %s" % name, new_branch=name)
 
 
+def is_local(base):
+    """Whether BASE is a server of this computer: the seed writes hundreds of things, so it never goes to a forge somebody uses."""
+    try:
+        parts = urllib.parse.urlsplit(base)
+        return parts.scheme == "http" and parts.hostname == "127.0.0.1" and parts.port is not None and parts.username is None
+    except ValueError:
+        return False
+
+
 def main(argv):
     if len(argv) < 4 or argv[1] not in ("seed", "branch") or argv[2] not in ("forgejo", "gitea", "gitlab"):
         print(__doc__, file=sys.stderr)
+        return 2
+    if not is_local(argv[3]):
+        print("%s is not a server of this computer (http://127.0.0.1:<port>): nothing was sent" % argv[3], file=sys.stderr)
         return 2
     token = sys.stdin.readline().strip()
     if not token:

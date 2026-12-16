@@ -26,7 +26,7 @@ use shale_addon_forge::sync;
 use shale_source_protocol::framing::RpcError;
 use shale_source_protocol::{
     methods, AccountRecord, Changes, ForgeActResult, ForgeAction, ForgeCiState, ForgeCommentsParams, ForgeItem, ForgeItemKind, ForgeItemParams, ForgeItemState, ForgeListFilter, ForgeListParams, ForgeOpenState, ForgeReposParams,
-    ForgeRunsParams, ForgeSearchParams, ForgeStateFilter, ForgeStatusesParams, ForgeTarget, HttpRequest, HttpResponse, Item, SyncParams,
+    ForgeRunParams, ForgeRunsParams, ForgeSearchParams, ForgeStateFilter, ForgeStatusesParams, ForgeTarget, HttpRequest, HttpResponse, Item, SyncParams,
 };
 use std::collections::{BTreeSet, HashMap};
 use std::io::{Read, Write};
@@ -638,7 +638,7 @@ fn case_write_labels(f: &Forge) {
 }
 
 /// FRG-180, FRG-185: the repository of an organisation has 55 labels of its own (two pages of the labels), and one label of the organisation. The labels of the pages are found.
-/// **Known gap, not asserted away:** the Gitea family lists the organisation's labels apart (`/orgs/<org>/labels`), which the helper does not read, so it refuses `org-wide`
+/// **Known gap, not asserted away (#1520):** the Gitea family lists the organisation's labels apart (`/orgs/<org>/labels`), which the helper does not read, so it refuses `org-wide`
 /// there ("has no label"); GitLab lists a group's labels with the project's and takes it. This case asserts what the helper does; when it reads the organisation's labels, the
 /// refusal below becomes an item.
 fn case_write_labels_of_an_organisation(f: &Forge) {
