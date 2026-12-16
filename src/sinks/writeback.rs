@@ -72,6 +72,9 @@ pub struct Scope<'a> {
     pub sink: &'a str,
     /// The keys of the plan: a status entry names one of them, or is an orphan (a former path).
     pub keys: &'a HashSet<String>,
+    /// The keys of the notes the plan leaves out (too big, refused by the gate): they exist, so an orphan entry that names one is dropped, which keeps the status of an older helper
+    /// right (it calls every note that is not in the plan gone, EXT-204, #1470).
+    pub left_out: &'a HashSet<String>,
     /// A push of only some notes (EXT-151): the keys it wrote. The status of the run replaces the entries of these keys in the kept status and
     /// keeps every other entry; an entry of the run that names another key is dropped.
     pub only: Option<&'a [String]>,
@@ -268,6 +271,8 @@ fn take_status(bytes: &[u8], scope: &Scope, kept: Option<Status>) -> Result<(Sta
     if dropped.orphans > 0 {
         lines.push(format!("{} more pages that are in the remote and have no note were not listed", dropped.orphans));
     }
+    // a note the plan leaves out exists: it is not an orphan, and the other entries stay as they are (EXT-204)
+    status.entries.retain(|e| e.state != State::Orphan || !scope.left_out.contains(&e.entry));
     let before = status.entries.len();
     // an orphan may name a former path, but never a hidden folder or file (`.shale`, `.git`): the host shows no ghost row there
     status.entries.retain(|e| if e.state == State::Orphan { !e.entry.split('/').any(|part| part.starts_with('.')) } else { scope.keys.contains(&e.entry) });

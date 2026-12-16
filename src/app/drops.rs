@@ -257,7 +257,7 @@ impl ShaleApp {
 
     /// Let the tag learner work a step; what it reports is shown as toasts.
     pub fn learn_tags_tick(&mut self) {
-        for m in self.tag_learner.tick(self.vault.as_ref(), &self.busy) {
+        for m in self.tag_learner.tick(self.vault.as_ref(), &self.busy, Some(&*self.sync.tree)) {
             self.toast(m);
         }
     }

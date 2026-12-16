@@ -63,7 +63,7 @@ fn plan_hash(app: &ShaleApp, rel: &Path) -> String {
     let (decl, _, _) = app.addons_app.sink_target(ADDON, SINK).unwrap();
     let mine = settings::read(&app.vdata.settings, ADDON, SINK);
     let make = |v: &crate::vault::Vault, r: &Path, text: &str, inputs: &choose::DocInputs| crate::sink_doc::make_json(v, r, text, inputs);
-    let docs = choose::Docs { make: Some(&make), render_version: &crate::actions::sink::render_version() };
+    let docs = choose::Docs { make: Some(&make), render_version: &crate::actions::sink::render_version(), overlay: None };
     let built = choose::build_with(app.vault.as_ref().unwrap(), &app.vdata.settings, &mine, &decl, &crate::actions::sink::render_probe, docs, &mut HashCache::default()).unwrap();
     let key = crate::vault::rel_to_string(rel);
     let mut offset = 0u64;

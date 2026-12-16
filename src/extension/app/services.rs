@@ -122,7 +122,7 @@ impl Services {
             parked: Mutex::new(None),
             works: Arc::new(Works::default()),
             chat: Mutex::new(None),
-            tree: Mutex::new(TreeLock::default()),
+            tree: Mutex::new(TreeLock::unbound()),
             clicks: Mutex::new(None),
             paused: AtomicBool::new(false),
         })

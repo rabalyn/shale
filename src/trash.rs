@@ -4,6 +4,7 @@
 //! [`crate::vault::Vault::restore`]); the Trash view is in `app/trash_ui.rs`.
 
 use crate::fsutil;
+use crate::git::TreeLock;
 use crate::time::{civil_from_days, days_from_civil, days_in_month};
 use crate::vault::rel_to_string;
 use crate::vault::{trash_origin, TRASH_DIR};
@@ -11,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
 
 /// Days a date folder of the trash is kept by default (VAULT-058).
 pub const DEFAULT_KEEP_DAYS: u32 = 30;
@@ -124,8 +126,12 @@ fn change_manifest(root: &Path, day_rel: &Path, mut change: impl FnMut(Vec<Folde
 
 /// A folder was moved to the trash whole (VAULT-059): `day_rel` is `.trash/<date>` (relative to the vault `root`),
 /// `trashed` its path in that day and `orig` its path in the vault. Best effort: when the manifest cannot be written
-/// the folder is listed by its files, as before.
+/// the folder is listed by its files, as before. The manifest is text: a folder whose path is not valid UTF-8 gets no entry, because the text with U+FFFD is the
+/// path of another folder, whose own entry it would replace (SYNC-148).
 pub fn note_folder(root: &Path, day_rel: &Path, trashed: &Path, orig: &Path) {
+    if trashed.to_str().is_none() || orig.to_str().is_none() {
+        return;
+    }
     let trashed = rel_to_string(trashed);
     let entry = FolderEntry { trashed: trashed.clone(), orig: rel_to_string(orig) };
     let done = change_manifest(root, day_rel, |mut entries| {
@@ -302,27 +308,36 @@ pub struct Emptied {
 /// Remove the date folders of the trash that are `keep_days` or more days before `today` (a day number) with
 /// everything in them, for good (VAULT-058). `keep_days` 0 is off: nothing is removed. A date folder of today or of a
 /// later day, an old entry directly in `.trash/` and anything that is not a date folder stay. A link is removed
-/// as a link and never followed.
-pub fn empty_old(root: &Path, keep_days: u32, today: i64) -> Emptied {
+/// as a link and never followed. Each date folder is removed under the lock on the vault's files (`tree`, SYNC-146), taken for that folder only; see [`empty_all`].
+pub fn empty_old(root: &Path, keep_days: u32, today: i64, tree: &TreeLock, left: &AtomicBool) -> Emptied {
     if keep_days == 0 {
         return Emptied::default();
     }
-    empty_days(root, |day| today - day >= i64::from(keep_days))
+    empty_days(root, tree, left, |day| today - day >= i64::from(keep_days))
 }
 
 /// Remove every date folder of the trash with everything in it, for good (VAULT-060): what [`list`] shows and
 /// [`totals`] counts. An old entry directly in `.trash/` and anything that is not a date folder stay. A link is
-/// removed as a link and never followed.
-pub fn empty_all(root: &Path) -> Emptied {
-    empty_days(root, |_| true)
+/// removed as a link and never followed. The job takes the lock on the vault's files (`tree`) for one date folder at a time, waits for it in steps and stops
+/// when `left` says that the vault was left (SYNC-146): the folders that were not emptied are named in `error` and are still in the trash.
+pub fn empty_all(root: &Path, tree: &TreeLock, left: &AtomicBool) -> Emptied {
+    empty_days(root, tree, left, |_| true)
 }
 
-/// Remove the date folders whose day number `due` accepts, with everything in them.
-fn empty_days(root: &Path, due: impl Fn(i64) -> bool) -> Emptied {
+/// Remove the date folders whose day number `due` accepts, with everything in them, each under the lock on the vault's files.
+fn empty_days(root: &Path, tree: &TreeLock, left: &AtomicBool, due: impl Fn(i64) -> bool) -> Emptied {
     let mut done = Emptied::default();
     for (day, dir) in day_folders(root) {
         if !due(day) {
             continue;
+        }
+        let Some(held) = tree.hold_in_steps(left) else {
+            done.error.get_or_insert_with(|| "the vault was left before it was done; what is left is still in the trash".to_string());
+            break;
+        };
+        if let Err(e) = held.covers(root) {
+            done.error.get_or_insert_with(|| e.to_string());
+            break;
         }
         match fs::remove_dir_all(&dir) {
             Ok(()) => done.days.push(day_name(day)),
@@ -429,7 +444,7 @@ mod tests {
         put(&outside, "2000-01-01/Elsewhere.md", "x\n");
         crate::fsutil::must_link(&outside, &d.join(".trash"));
         assert!(list(&d).is_empty());
-        assert_eq!(empty_old(&d, 30, time::today()), Emptied::default());
+        assert_eq!(empty_old(&d, 30, time::today(), &no_lock(), &stay()), Emptied::default());
         assert!(outside.join("2000-01-01/Elsewhere.md").exists(), "nothing behind the link was removed");
     }
 
@@ -499,7 +514,7 @@ mod tests {
         put(&d, ".trash/Direct.md", "x\n");
         put(&d, ".trash/not-a-date/x.md", "x\n");
         put(&d, &format!(".trash/{}/Future.md", day_name(today + 5)), "x\n");
-        let done = empty_old(&d, 30, today);
+        let done = empty_old(&d, 30, today, &no_lock(), &stay());
         assert_eq!(done.days, [day_name(today - 30), day_name(today - 31), day_name(today - 100)], "the days that are 30 or more days old, newest first");
         assert_eq!(done.error, None);
         let left: Vec<String> = list(&d).iter().map(|i| i.orig.to_string_lossy().into_owned()).collect();
@@ -507,7 +522,7 @@ mod tests {
         assert!(d.join(".trash/Direct.md").exists() && d.join(".trash/not-a-date/x.md").exists(), "only date folders are emptied");
         // a shorter time, a day later: the clock moves on
         let _later = time::pin_now(time::now() + 86_400);
-        let done = empty_old(&d, 1, time::today());
+        let done = empty_old(&d, 1, time::today(), &no_lock(), &stay());
         assert_eq!(done.days, [day_name(today), day_name(today - 1), day_name(today - 29)], "everything up to yesterday, as the day has changed");
     }
 
@@ -516,9 +531,9 @@ mod tests {
     fn vault_058_with_the_setting_turned_off_nothing_is_emptied() {
         let d = TestDir::new("trash-off");
         put(&d, ".trash/2000-01-01/Old.md", "x\n");
-        assert_eq!(empty_old(&d, 0, time::today()), Emptied::default());
+        assert_eq!(empty_old(&d, 0, time::today(), &no_lock(), &stay()), Emptied::default());
         assert!(d.join(".trash/2000-01-01/Old.md").exists());
-        assert_eq!(empty_old(&d, 30, time::today()).days, ["2000-01-01"], "and with a number of days it goes");
+        assert_eq!(empty_old(&d, 30, time::today(), &no_lock(), &stay()).days, ["2000-01-01"], "and with a number of days it goes");
     }
 
     // spec: VAULT-058
@@ -529,7 +544,7 @@ mod tests {
         put(&outside, "Behind.md", "x\n");
         put(&d, ".trash/2000-01-01/Old.md", "x\n");
         crate::fsutil::must_link(&outside, &d.join(".trash/2000-01-01/Linked folder"));
-        assert_eq!(empty_old(&d, 30, time::today()).days, ["2000-01-01"]);
+        assert_eq!(empty_old(&d, 30, time::today(), &no_lock(), &stay()).days, ["2000-01-01"]);
         assert!(!d.join(".trash/2000-01-01").exists());
         assert!(outside.join("Behind.md").exists(), "what the link pointed at is untouched");
     }
@@ -665,13 +680,89 @@ mod tests {
         crate::fsutil::must_link(&outside, &d.join(".trash/2000-01-01/Linked"));
         put(&d, ".trash/Direct.md", "x\n");
         put(&d, ".trash/not-a-date/x.md", "x\n");
-        let done = empty_all(&d);
+        let done = empty_all(&d, &no_lock(), &stay());
         assert_eq!(done.error, None);
         assert_eq!(done.days.len(), 3, "every day, today's and a day ahead of the clock too: {:?}", done.days);
         assert!(list(&d).is_empty());
         assert!(d.join(".trash/Direct.md").exists() && d.join(".trash/not-a-date/x.md").exists());
         assert!(outside.join("Behind.md").exists(), "what the link pointed at is untouched");
-        assert_eq!(empty_all(&d), Emptied::default(), "nothing more to do");
+        assert_eq!(empty_all(&d, &no_lock(), &stay()), Emptied::default(), "nothing more to do");
+    }
+
+    /// A lock that no vault has, and a vault that was not left: the way the older tests empty the trash.
+    fn no_lock() -> TreeLock {
+        TreeLock::default()
+    }
+
+    fn stay() -> AtomicBool {
+        AtomicBool::new(false)
+    }
+
+    /// The date folders of `.trash/` that are there.
+    fn days_there(root: &Path) -> Vec<String> {
+        let mut found: Vec<String> = fs::read_dir(root.join(TRASH_DIR)).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        found.sort();
+        found
+    }
+
+    // spec: SYNC-146, VAULT-060
+    #[test]
+    fn sync_146_the_trash_is_emptied_one_date_folder_at_a_time_under_the_lock_and_the_lock_is_free_after_each() {
+        let d = TestDir::new("trash-held-steps");
+        put(&d, ".trash/2000-01-01/Old.md", "x\n");
+        put(&d, ".trash/2000-01-02/Old.md", "x\n");
+        let tree = TreeLock::for_vault(&d);
+        let takes = tree.takes();
+        // the break: take the lock once for the whole job (move `hold_in_steps` out of the loop of `empty_days`)
+        let done = empty_all(&d, &tree, &stay());
+        assert_eq!(done.error, None);
+        assert_eq!(done.days.len(), 2);
+        assert_eq!(tree.takes() - takes, 2, "once for each date folder");
+        assert!(tree.try_hold().is_some(), "and let go at the end");
+    }
+
+    // spec: SYNC-146, VAULT-060
+    #[test]
+    fn sync_146_a_job_that_finds_the_lock_held_removes_nothing_until_it_is_let_go() {
+        let d = TestDir::new("trash-held-wait");
+        put(&d, ".trash/2000-01-01/Old.md", "x\n");
+        put(&d, ".trash/2000-01-02/Old.md", "x\n");
+        let tree = TreeLock::for_vault(&d);
+        let sync = tree.try_hold().unwrap();
+        let (job_tree, job_root) = (tree.clone(), d.to_path_buf());
+        let job = std::thread::spawn(move || empty_all(&job_root, &job_tree, &stay()));
+        crate::ui_test_support::poll_until("the job waits for the lock", || tree.waits() >= 1);
+        // the break: remove the date folders before the lock is taken
+        assert_eq!(days_there(&d), ["2000-01-01", "2000-01-02"], "nothing was removed while the lock was held");
+        drop(sync);
+        let done = job.join().unwrap();
+        assert_eq!((done.error, done.days.len()), (None, 2));
+        assert!(days_there(&d).is_empty());
+    }
+
+    // spec: SYNC-146, VAULT-060
+    #[test]
+    fn sync_146_a_job_stops_when_the_vault_is_left_and_names_what_it_did_not_empty() {
+        let d = TestDir::new("trash-held-left");
+        put(&d, ".trash/2000-01-01/Old.md", "x\n");
+        let tree = TreeLock::for_vault(&d);
+        let sync = tree.try_hold().unwrap();
+        let left = AtomicBool::new(true);
+        // the break: leave out the look at `left` in `hold_in_steps` (the job then waits as long as the lock is held)
+        let done = empty_old(&d, 30, time::today(), &tree, &left);
+        assert!(done.error.is_some_and(|e| e.contains("still in the trash")) && done.days.is_empty());
+        assert_eq!(days_there(&d), ["2000-01-01"]);
+        drop(sync);
+    }
+
+    // spec: SYNC-146
+    #[test]
+    fn sync_146_the_lock_of_another_vault_empties_nothing() {
+        let (d, other) = (TestDir::new("trash-held-this"), TestDir::new("trash-held-other"));
+        put(&d, ".trash/2000-01-01/Old.md", "x\n");
+        let done = empty_all(&d, &TreeLock::for_vault(&other), &stay());
+        assert!(done.error.is_some() && done.days.is_empty());
+        assert_eq!(days_there(&d), ["2000-01-01"]);
     }
     // ----- the manifest of a day, saved by another program meanwhile (DATA-032, VAULT-059, #1433) -----
 

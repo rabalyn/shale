@@ -19,7 +19,7 @@ fn plan(dir: &TestDir, files: &[(&str, &str)], extra: Value) -> Built {
     let mut d = json!({"note_form": "blocks", "page_keys": ["cover"]});
     d.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
     let sink = rules(|r| r.all_notes = true);
-    build_with(&vault, &VaultSettings::default(), &sink, &decl(d), &no_render, Docs { make: Some(&crate::sink_doc::make_json), render_version: "" }, &mut HashCache::default()).unwrap()
+    build_with(&vault, &VaultSettings::default(), &sink, &decl(d), &no_render, Docs { make: Some(&crate::sink_doc::make_json), render_version: "", overlay: None }, &mut HashCache::default()).unwrap()
 }
 
 /// The lines about names that a note holds.

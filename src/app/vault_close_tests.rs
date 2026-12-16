@@ -52,7 +52,7 @@ fn fill(app: &mut ShaleApp) {
     app.rescan_tick(&ctx);
     assert!(app.rescan.in_flight(), "a scan of the old vault runs");
     app.tag_learner.forget();
-    app.tag_learner.tick(app.vault.as_ref(), &app.busy);
+    app.tag_learner.tick(app.vault.as_ref(), &app.busy, None);
     assert!(app.busy.is_running(&crate::import::tagwords::TAG_LEARNING) && app.busy.is_running(&super::rescan::VAULT_RESCAN), "the work of the old vault is listed");
 }
 

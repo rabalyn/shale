@@ -152,6 +152,17 @@ pub type MakeDoc<'a> = &'a dyn Fn(&Vault, &Path, &str, &DocInputs) -> (Vec<u8>, 
 pub struct Docs<'a> {
     pub make: Option<MakeDoc<'a>>,
     pub render_version: &'a str,
+    /// The notes whose text is not the file's: the notes a person ticked in the window before the push, **with the mark of the sink in their front matter**,
+    /// made in memory by the function that later writes the mark (XWIKI-182, EXT-331). Each is added to the chosen notes (when it lies in a home) and sent with
+    /// this text, so the review's hashes are those of the real push. Nothing is written.
+    pub overlay: Option<&'a HashMap<PathBuf, String>>,
+}
+
+impl Docs<'_> {
+    /// The text of the note `rel` as this plan has it: the one of the overlay, else `own`, the vault's. It is **not gated**: what a sink gets goes through [`super::stripped`] first.
+    pub(super) fn text_of<'t>(&'t self, rel: &Path, own: &'t str) -> &'t str {
+        self.overlay.and_then(|o| o.get(rel)).map_or(own, String::as_str)
+    }
 }
 
 /// A note that Shale could not read (an error in Shale) has no text here and is left out of every plan: the helper cannot be told "it is there, but not readable", and a page it
@@ -167,22 +178,30 @@ fn refuse_unread(vault: &Vault) -> Result<(), String> {
 /// comment, behind a backtick that hid the comment, in a version of the person's, in a marker-like comment) shows nothing, and a note the gate refuses shows nothing. A text the gate
 /// leaves as it is has the targets the index holds; any other is read for links the way the index does it. Only the targets are kept, never the gated texts. The second answer is the
 /// notes the gate refuses: they are not sent, so a private note among them does not publish its files (ADDON-044).
-fn shown_by(vault: &Vault, chosen: &[PathBuf], blocks: bool) -> (HashMap<PathBuf, Vec<PathBuf>>, HashSet<PathBuf>) {
+fn shown_by(vault: &Vault, chosen: &[PathBuf], docs: &Docs, blocks: bool) -> (HashMap<PathBuf, Vec<PathBuf>>, HashSet<PathBuf>) {
     let (mut out, mut refused) = (HashMap::new(), HashSet::new());
     for rel in chosen {
         let Some(note) = vault.notes.get(rel) else { continue };
-        let gated = if blocks { super::stripped::gate(&note.text) } else { super::stripped::gate_file(&note.text) };
-        let targets = match gated {
+        let targets = match targets_gated(vault, rel, docs.text_of(rel, &note.text), blocks) {
             Err(_) => {
                 refused.insert(rel.clone());
                 Vec::new()
             }
-            Ok(g) if g.text == note.text => note.resolved.iter().flatten().cloned().collect(),
-            Ok(g) => vault.targets_of_text(rel, &g.text),
+            Ok(targets) => targets,
         };
         out.insert(rel.clone(), targets);
     }
     (out, refused)
+}
+
+/// The targets of the note `rel` as a sink gets it: those of `own`, the text of the plan (the vault's or the window's overlay), after the gate of EXT-159 (`blocks`: the gate of
+/// the tree form, else of the file form). A link or an embed that the gate takes out has no target, and a note it refuses has none, with its reason as the error. A text the gate
+/// leaves as it is has the targets the index holds; any other is read for links the way the index does it. The plan ([`shown_by`]) and the window's finder
+/// ([`super::links::Finder::links_of`]) both ask this, so a link inside a private comment is offered in neither.
+pub(super) fn targets_gated(vault: &Vault, rel: &Path, own: &str, blocks: bool) -> Result<Vec<PathBuf>, String> {
+    let Some(note) = vault.notes.get(rel) else { return Ok(Vec::new()) };
+    let gated = (if blocks { super::stripped::gate(own) } else { super::stripped::gate_file(own) })?;
+    Ok(if gated.text == note.text { note.resolved.iter().flatten().cloned().collect() } else { vault.targets_of_text(rel, &gated.text) })
 }
 
 /// What a file that a note shows does with the plan (ADDON-036, ADDON-044, SITE-096).
@@ -357,6 +376,12 @@ fn choose_notes(inputs: &Inputs) -> Result<(PublishSettings, choice::Choice, Opt
         chosen.held_back.retain(|r| homes::holds(homes, r));
         chosen.unreadable.retain(|r| homes::holds(homes, r));
     }
+    // the notes a person ticked in the window count as chosen (EXT-331), and so as sent: a file that such a note links is not held back for it (ADDON-044)
+    if let Some(overlay) = inputs.docs.overlay {
+        let mut added: Vec<&PathBuf> = overlay.keys().filter(|rel| inputs.vault.notes.contains_key(*rel) && !chosen.chosen.contains(rel) && homes.as_ref().is_none_or(|h| homes::holds(h, rel))).collect();
+        added.sort();
+        chosen.chosen.extend(added.into_iter().cloned());
+    }
     Ok((rules, chosen, homes))
 }
 
@@ -371,7 +396,7 @@ fn build_pass(inputs: &Inputs, cache: &mut HashCache, too_big: &HashSet<PathBuf>
     let (make_doc, render_version) = (docs.make.filter(|_| decl.note_form == shale_source_protocol::NoteForm::Blocks), docs.render_version);
     // a tree may name only what is in the plan: the keys of the chosen notes and of the files they show that may leave the vault
     let notes_all: HashSet<String> = chosen.chosen.iter().map(|r| rel_to_string(r)).collect();
-    let (shown, gated_out) = if file_kind { shown_by(vault, &chosen.chosen, make_doc.is_some()) } else { (HashMap::new(), HashSet::new()) };
+    let (shown, gated_out) = if file_kind { shown_by(vault, &chosen.chosen, &docs, make_doc.is_some()) } else { (HashMap::new(), HashSet::new()) };
     // ADDON-044: the files a private note links that this sink does not send count as private, as for the site (ADDON-036); a sink that sends the whole vault keeps every file
     let sent: HashSet<PathBuf> = chosen.chosen.iter().filter(|r| !gated_out.contains(*r) && !too_big.contains(*r)).cloned().collect();
     let counted = decl.choose != SinkChoose::All && file_kind;
@@ -389,14 +414,16 @@ fn build_pass(inputs: &Inputs, cache: &mut HashCache, too_big: &HashSet<PathBuf>
         // the names of held files that the note writes by hand (ADDON-046): words only, the text and the tree stay as they are
         let mut named: Vec<String> = Vec::new();
         if notes {
+            // the note's text, or the one with the mark of the window (EXT-331); both go through the gate
+            let own = docs.text_of(rel, &note.text);
             // the text a sink may read: without the check line, the person's versions and the comments (OWN-020, EXT-159). A note with a marker that has no
             // partner, or a comment that never closes, is not sent in any form; the diagrams are drawn from this text, so a diagram in a comment is none
-            let gated = if make_doc.is_some() { super::stripped::gate(&note.text) } else { super::stripped::gate_file(&note.text) };
+            let gated = if make_doc.is_some() { super::stripped::gate(own) } else { super::stripped::gate_file(own) };
             let gated = match gated {
                 Ok(g) => g,
                 Err(reason) => {
                     // in the plan's list of what is left out, so that a push of only this note says why, and the result says it once
-                    refused.push(LeftOut { key, reason });
+                    refused.push(LeftOut { key, reason, note: true });
                     continue;
                 }
             };
@@ -405,13 +432,13 @@ fn build_pass(inputs: &Inputs, cache: &mut HashCache, too_big: &HashSet<PathBuf>
             let entry = SinkEntry { key: key.clone(), kind: EntryKind::Note, size: 0, sha256: String::new(), title, block: None, source_sha256: None, format: None };
             match make_doc {
                 Some(make) => {
-                    let (json, warnings) = make(vault, rel, &note.text, &DocInputs { notes: &notes_all, files: &files_all, held: &held_all, drawn: &drawn, page_keys: &decl.page_keys });
+                    let (json, warnings) = make(vault, rel, own, &DocInputs { notes: &notes_all, files: &files_all, held: &held_all, drawn: &drawn, page_keys: &decl.page_keys });
                     built.warnings.extend(warnings.into_iter().map(|w| format!("{key}: {w}")));
                     let (shown_here, page_keys) = (shown.get(rel).map(Vec::as_slice).unwrap_or(&[]), &decl.page_keys);
                     named = held_names::of(&held_names::Note { vault, rel, key: &key, shown: shown_here, text: &gated.text, page_keys, private: &private }, &json);
                     items.push(memory_entry(entry, json));
                 }
-                // a note is always sent from memory, as the gated text of the index: never as its file, which may have changed since the index was read, and holds what nobody
+                // a note is always sent from memory, as the gated text of the index (or of the overlay): never as its file, which may have changed since the index was read, and holds what nobody
                 // gated; its hash is the hash of what is sent (OWN-020, EXT-159). A file in another character set goes out as the UTF-8 text Shale reads.
                 None => {
                     built.warnings.extend(super::stripped::words(gated.left).map(|w| format!("{key}: {w}")));
@@ -433,8 +460,8 @@ fn build_pass(inputs: &Inputs, cache: &mut HashCache, too_big: &HashSet<PathBuf>
     built.plan.held = settle_refused(&built.plan, refused_by_note, &mut built.warnings)?;
     // the notes with the sink's property that left the homes, by key and hash (EXT-156)
     if let (Some(homes), Some(property), true) = (&homes, decl.note_property.as_deref(), notes) {
-        let ctx = outside::Ctx { vault, decl, render, render_version, make_doc, rules: &rules, vault_settings, notes: &notes_all, files: &files_all, held: &held_all };
-        (built.plan.outside, built.plan.outside_truncated) = outside::of(&ctx, homes, property, &mut built.warnings);
+        let ctx = outside::Ctx { vault, decl, render, docs: &docs, make_doc, rules: &rules, vault_settings, notes: &notes_all, files: &files_all, held: &held_all };
+        (built.plan.outside, built.plan.outside_truncated) = outside::of(&ctx, homes, property, &mut built.warnings, &mut built.plan.outside_refused);
     }
     // the files each chosen note shows, for a push of only some notes (EXT-151)
     for (rel, targets) in &shown {

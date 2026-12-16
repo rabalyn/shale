@@ -15,7 +15,7 @@ use std::collections::HashSet;
 
 /// A result that says why nothing was done.
 fn failed(outcome: SinkOutcome, why: impl Into<String>) -> SinkResult {
-    SinkResult { outcome, counts: Vec::new(), summary: why.into(), lines: Vec::new() }
+    SinkResult { outcome, counts: Vec::new(), summary: why.into(), lines: Vec::new(), stale: Vec::new() }
 }
 
 /// The whole plan of the run, page by page (`sink/entries`, EXT-134).
@@ -55,7 +55,23 @@ fn push_run(host: &mut dyn Host, p: &SinkPush) -> SinkResult {
     let lay = layout(&cfg, &Entries::note_keys(&entries));
     let task = push_task_key(crate::ID, &p.sink);
     let only: Option<HashSet<String>> = p.only.as_ref().map(|keys| keys.iter().cloned().collect());
-    let run = Run { run: &p.run, input: &p.input, output: &p.output, dry_run: p.dry_run, cfg: &cfg, entries: &by_kind, layout: &lay, task: &task, now: now(), only: only.as_ref(), outside: &p.outside, held: &p.held_back };
+    let run = Run {
+        run: &p.run,
+        input: &p.input,
+        output: &p.output,
+        dry_run: p.dry_run,
+        cfg: &cfg,
+        entries: &by_kind,
+        layout: &lay,
+        task: &task,
+        now: now(),
+        only: only.as_ref(),
+        outside: &p.outside,
+        overwrite: &p.overwrite,
+        held: &p.held_back,
+        left_out: &p.left_out,
+        left_out_truncated: p.left_out_truncated,
+    };
     if p.mode == SinkMode::Files {
         return export::run(host, &run);
     }

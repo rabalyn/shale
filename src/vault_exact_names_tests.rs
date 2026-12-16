@@ -1,12 +1,12 @@
-//! The copy of a file or folder in the trash has the exact name of the original, also when the name is not valid UTF-8 (#1535, SYNC-145, SYNC-144, VAULT-017). Names that are not
+//! The copy of a file or folder in the trash has the exact name of the original, also when the name is not valid UTF-8 (#1535, SYNC-148, SYNC-144, VAULT-017). Names that are not
 //! text exist only on Linux (APFS and Windows refuse them); the numbering of names that are text is checked everywhere. Every test names in `// the break:` the line that
 //! brings the old behaviour back.
 
 use super::*;
 
-// spec: SYNC-145, VAULT-017
+// spec: SYNC-148, VAULT-017
 #[test]
-fn sync_145_numbering_a_name_that_is_text_gives_what_the_text_reading_gave() {
+fn sync_148_numbering_a_name_that_is_text_gives_what_the_text_reading_gave() {
     // the break: in `numbered` (vault.rs) cut at the first dot instead of the last (`rposition` replaced by `position`), or put the ` (n)` after the extension of a file
     let p = |s: &str| PathBuf::from(s);
     assert_eq!(numbered(&p("a").join("Note.md"), 2, false), p("a").join("Note (2).md"));
@@ -43,9 +43,9 @@ mod linux {
         dest.components().take(2).collect()
     }
 
-    // spec: SYNC-145, SYNC-144
+    // spec: SYNC-148, SYNC-144
     #[test]
-    fn sync_145_the_copy_in_the_trash_of_a_name_that_is_not_text_has_its_bytes_and_the_look_alike_is_apart() {
+    fn sync_148_the_copy_in_the_trash_of_a_name_that_is_not_text_has_its_bytes_and_the_look_alike_is_apart() {
         let d = test_dir::TestDir::new("exact-trash-bytes");
         let v = Vault::open(&d).unwrap();
         let (odd, alike) = (bad(b"caf\xe9.md"), bad("caf\u{FFFD}.md".as_bytes()));
@@ -74,9 +74,9 @@ mod linux {
         assert_eq!(plain, day.join("Plain (original).md"));
     }
 
-    // spec: SYNC-145, VAULT-017
+    // spec: SYNC-148, VAULT-017
     #[test]
-    fn sync_145_move_to_trash_twice_on_one_day_numbers_the_exact_name_of_a_file_and_a_folder_and_a_restore_finds_it() {
+    fn sync_148_move_to_trash_twice_on_one_day_numbers_the_exact_name_of_a_file_and_a_folder_and_a_restore_finds_it() {
         let d = test_dir::TestDir::new("exact-trash-move");
         let cases: [(&[u8], &[u8]); 3] = [(b"caf\xe9.md", b"caf\xe9 (2).md"), (b"caf\xe9", b"caf\xe9 (2)"), (b"caf\xe9.excalidraw.md", b"caf\xe9.excalidraw (2).md")];
         let mut second_ones = vec![];
@@ -104,9 +104,9 @@ mod linux {
         }
     }
 
-    // spec: SYNC-145, VAULT-059
+    // spec: SYNC-148, VAULT-059
     #[test]
-    fn sync_145_a_folder_moved_to_the_trash_twice_keeps_its_exact_name_and_is_listed_and_restored_by_its_files() {
+    fn sync_148_a_folder_moved_to_the_trash_twice_keeps_its_exact_name_and_is_listed_and_restored_by_its_files() {
         let d = test_dir::TestDir::new("exact-trash-folder");
         let dir = bad(b"d\xe9");
         put(&d, &dir.join("in.md"), b"one");
@@ -128,9 +128,30 @@ mod linux {
         assert_eq!(fs::read(d.join(dir.join("in.md"))).unwrap(), b"one");
     }
 
-    // spec: SYNC-145, VAULT-017
+    // spec: SYNC-148, VAULT-059
     #[test]
-    fn sync_145_copy_to_trash_twice_on_one_day_numbers_the_exact_name_and_never_replaces() {
+    fn sync_148_a_folder_whose_name_is_not_text_leaves_the_manifest_entry_of_its_look_alike_alone() {
+        let d = test_dir::TestDir::new("exact-trash-manifest");
+        // a folder really called `d\u{FFFD} (2)` is in the trash, whole, with its entry
+        let alike = bad("d\u{FFFD} (2)".as_bytes());
+        put(&d, &alike.join("in.md"), b"alike");
+        let kept = move_to_trash(&d, &alike).unwrap();
+        // the second `d\xe9` of the day is `d\xe9 (2)`, which reads as the same text
+        let odd = bad(b"d\xe9");
+        for text in [b"one", b"two"] {
+            put(&d, &odd.join("in.md"), text);
+            move_to_trash(&d, &odd).unwrap();
+        }
+        let listed = crate::trash::list(&d);
+        let item = listed.iter().find(|i| i.rel == kept).unwrap();
+        assert!(item.whole.is_some(), "still a folder that was moved whole");
+        // the break: in `trash::note_folder` take the early return for a path that is not text out: the entry is replaced, and the folder would go back to `d\u{FFFD}`
+        assert_eq!(item.orig, alike);
+    }
+
+    // spec: SYNC-148, VAULT-017
+    #[test]
+    fn sync_148_copy_to_trash_twice_on_one_day_numbers_the_exact_name_and_never_replaces() {
         let d = test_dir::TestDir::new("exact-trash-copy");
         let cases: [(&[u8], &[u8]); 3] = [(b"cp\xe9.md", b"cp\xe9 (2).md"), (b"cp\xe9", b"cp\xe9 (2)"), (b"cp\xe9.excalidraw.md", b"cp\xe9.excalidraw (2).md")];
         for (name, second) in cases {

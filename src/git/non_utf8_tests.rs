@@ -152,9 +152,9 @@ fn sync_144_a_plain_picture_is_not_taken_for_stored_because_another_file_is_show
     assert_eq!(found.bytes, media(2).len() as u64);
 }
 
-// spec: SYNC-145, SYNC-091
+// spec: SYNC-148, SYNC-091
 #[test]
-fn sync_145_the_preview_tells_names_that_differ_in_an_invalid_byte_apart_and_counts_the_tracked_one() {
+fn sync_148_the_preview_tells_names_that_differ_in_an_invalid_byte_apart_and_counts_the_tracked_one() {
     let env = Env::new("nu-preview");
     let v = env.folder("vault");
     env.git(&v, &["init", "--quiet"]);
@@ -184,9 +184,9 @@ fn sync_145_the_preview_tells_names_that_differ_in_an_invalid_byte_apart_and_cou
     assert_eq!(different.len(), 4);
 }
 
-// spec: SYNC-145, SYNC-091
+// spec: SYNC-148, SYNC-091
 #[test]
-fn sync_145_a_file_name_that_looks_like_pathspec_magic_is_looked_at_and_the_preview_does_not_stop() {
+fn sync_148_a_file_name_that_looks_like_pathspec_magic_is_looked_at_and_the_preview_does_not_stop() {
     let env = Env::new("nu-preview-magic");
     let v = env.folder("vault");
     env.git(&v, &["init", "--quiet"]);

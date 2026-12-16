@@ -125,9 +125,9 @@ mod tests {
         assert!(c.starts_with(&root), "{c:?}");
     }
 
-    // spec: SYNC-145, DATA-011
+    // spec: SYNC-148, DATA-011
     #[test]
-    fn sync_145_the_number_of_a_rescued_copy_goes_into_the_name_as_the_text_reading_did_for_a_name_that_is_text() {
+    fn sync_148_the_number_of_a_rescued_copy_goes_into_the_name_as_the_text_reading_did_for_a_name_that_is_text() {
         // the break: in `numbered` cut the name at the first dot (`rposition` replaced by `position`) or leave the extension out
         assert_eq!(numbered(&Path::new("d").join("Plan.md"), 2), Path::new("d").join("Plan (2).md"));
         assert_eq!(numbered(Path::new("Plan"), 3), Path::new("Plan (3)"));
@@ -136,10 +136,10 @@ mod tests {
         assert_eq!(numbered(Path::new("Ünï.excalidraw.md"), 2), Path::new("Ünï.excalidraw (2).md"));
     }
 
-    // spec: SYNC-145, SYNC-144
+    // spec: SYNC-148, SYNC-144
     #[cfg(target_os = "linux")]
     #[test]
-    fn sync_145_a_second_rescued_copy_of_a_name_that_is_not_text_is_numbered_in_bytes_and_the_look_alike_is_apart() {
+    fn sync_148_a_second_rescued_copy_of_a_name_that_is_not_text_is_numbered_in_bytes_and_the_look_alike_is_apart() {
         use crate::git::names::path_of;
         let root = tmp("rescue-bytes");
         let odd = path_of(b"Projects/caf\xe9.md").unwrap();
