@@ -1,0 +1,375 @@
+//! The search of the history by block id (CHAT-571, #1483): a deleted message is found in every version of the history, not only in the note at the path it has now.
+//!
+//! Every commit's notes are walked ([`objects::walk_notes`]: every name that ends with `.md`, in any folder but `.git` and `.shale` at the top, the trash included), their blobs
+//! are streamed ([`objects::stream_blobs`]: sizes first, chunks limited by count and bytes, nothing kept, a version above the limit not read) and the **raw bytes** are
+//! tested for the block id (`m-` and 16 hex digits) first: a blob that does not hold it is never decoded or parsed. What may change of a version that does:
+//!
+//! - **at a path of the deletion** (its note and copies): as before, whatever the note is;
+//! - **at any other path**: only when the text is a chat note that holds a saved message with exactly this block id and has the **identity** of the deletion's note (type,
+//!   account, room, and the day or the month). The identity is the one of this device's own versions of the deletion's notes ([`scope`]): never taken from what a remote
+//!   brings, and for a marker (`adopt`) only from the history before anything of the remote is merged;
+//! - **the preview of a quote** (`> ↩ … [[note#^id|text]]`) of a link to the deletion's note goes in a chat note of any identity, in a search of this device's own queue only;
+//! - **every other note keeps every byte**: a note of the person that mentions, links or embeds the block id is not changed.
+//!
+//! What holds the block id and is not cleaned is counted, by reason ([`Reason`]), and said: never passed over.
+
+use super::objects::{self, NoteVersion, NoteWalk, Obj};
+use super::report::{Reason, Remain};
+use super::{fix_key, list_commits, redact_note, Fixed, NoteAt, Scan, Seen, Targets};
+use crate::note_rules::{self, Held, Identity};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+
+/// A version above this many bytes is not read (the text of a note that Shale writes is far below it).
+pub(super) const LIMIT: u64 = 64 << 20;
+
+/// Two byte order marks in front of a text: no reader of the front matter sees it, so what the file is is not known.
+pub(super) const TWO_MARKS: [u8; 6] = [0xEF, 0xBB, 0xBF, 0xEF, 0xBB, 0xBF];
+
+/// Tests: the limit of a version, in place of [`LIMIT`], on this thread.
+#[cfg(test)]
+thread_local!(static TEST_LIMIT: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) });
+
+/// Tests: how many blobs were decoded for a look on this thread (work, not time).
+#[cfg(test)]
+thread_local!(pub(crate) static PARSED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) });
+
+/// Tests: the limit of the search on this thread (None: [`LIMIT`]).
+#[cfg(test)]
+pub(crate) fn set_limit(limit: Option<u64>) {
+    TEST_LIMIT.with(|l| l.set(limit));
+}
+
+fn limit() -> u64 {
+    #[cfg(test)]
+    if let Some(n) = TEST_LIMIT.with(|l| l.get()) {
+        return n;
+    }
+    LIMIT
+}
+
+/// Whose search it is: this device's own queue, or a marker that another device wrote (CHAT-449).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Mode {
+    Own,
+    Adopt,
+}
+
+/// What the search knows of the notes of the deletions of `t`, from this device only: for each deletion (by its place in `Targets::deletions`) the identities of its notes.
+pub(super) struct Scope {
+    mode: Mode,
+    ids: Vec<Vec<Identity>>,
+}
+
+/// A version that a deletion changes or reads, shown to the caller of [`scan`] while its text is at hand: its path, its blob, its text and the deletions (places in
+/// `Targets::deletions`) that apply to it.
+pub(super) struct Visit<'a> {
+    pub path: &'a [u8],
+    pub oid: &'a str,
+    pub text: &'a str,
+    pub deletions: &'a [usize],
+}
+
+/// Does `hay` hold `needle`?
+pub(super) fn contains(hay: &[u8], needle: &[u8]) -> bool {
+    let Some((&first, rest)) = needle.split_first() else { return true };
+    let mut at = 0;
+    while let Some(p) = hay[at..].iter().position(|b| *b == first) {
+        let start = at + p;
+        if hay[start + 1..].starts_with(rest) {
+            return true;
+        }
+        at = start + 1;
+    }
+    false
+}
+
+fn push_identity(into: &mut Vec<Identity>, i: Identity) {
+    if !into.contains(&i) {
+        into.push(i);
+    }
+}
+
+/// The commits that the local branches point at (this device's own history; what a fetch brought into the remote-tracking branches is not).
+fn own_tips(repo: &super::Repo) -> Result<Vec<String>, String> {
+    let heads: Vec<(String, String)> = super::commit_refs(repo)?.into_iter().filter(|(n, _)| n.starts_with("refs/heads/")).collect();
+    Ok(super::tips(&heads))
+}
+
+/// Add the identities that the blob `raw` at one of the paths of the deletions gives (the message is held, live or deleted, by a chat note).
+fn identities_of_blob(t: &Targets, path: &[u8], raw: &[u8], ids: &mut [Vec<Identity>]) {
+    let Ok((text, _)) = crate::vault::decode_note(raw.to_vec()) else { return };
+    for (d, del) in t.deletions.iter().enumerate().filter(|(_, del)| del.paths.iter().any(|p| p == path)) {
+        for id in del.ids.iter().filter(|id| contains(raw, id.as_bytes())) {
+            if let (held, Some(i)) = note_rules::held_in(&text, id) {
+                if held != Held::No {
+                    push_identity(&mut ids[d], i);
+                }
+            }
+        }
+    }
+}
+
+/// The identities from this device's own history: every version at a path of a deletion on the local branches that holds the message.
+fn identities_in_history(repo: &super::Repo, t: &Targets, ids: &mut [Vec<Identity>]) -> Result<(), String> {
+    let tips = own_tips(repo)?;
+    if tips.is_empty() {
+        return Ok(());
+    }
+    let commits: Vec<String> = list_commits(repo, &tips)?.into_iter().map(|(sha, _)| sha).collect();
+    let paths: Vec<Vec<u8>> = t.notes.keys().cloned().collect();
+    let mut at: HashMap<String, Vec<usize>> = HashMap::new();
+    let mut order: Vec<String> = vec![];
+    for found in objects::walk(repo, &commits, &paths)? {
+        for f in found {
+            let e = at.entry(f.oid.clone()).or_default();
+            if e.is_empty() {
+                order.push(f.oid.clone());
+            }
+            if !e.contains(&f.path) {
+                e.push(f.path);
+            }
+        }
+    }
+    objects::stream_blobs(repo, &order, limit(), &mut |blob: &Obj| {
+        for p in &at[&blob.oid] {
+            identities_of_blob(t, &paths[*p], &blob.content, ids);
+        }
+        Ok(())
+    })?;
+    Ok(())
+}
+
+/// The identities from the notes on the disk at the paths of the deletions (this device's own queue only; a note that is gone or cannot be read gives none).
+fn identities_on_disk(repo: &super::Repo, t: &Targets, ids: &mut [Vec<Identity>]) {
+    for (d, del) in t.deletions.iter().enumerate() {
+        for p in &del.paths {
+            let Some(abs) = super::names::path_of(p).ok().and_then(|rel| super::confined(&repo.vault, &rel)) else { continue };
+            let Ok(raw) = crate::fsutil::read(&abs) else { continue };
+            let mut one = vec![vec![]; t.deletions.len()];
+            identities_of_blob(t, p, &raw, &mut one);
+            for i in std::mem::take(&mut one[d]) {
+                push_identity(&mut ids[d], i);
+            }
+        }
+    }
+}
+
+/// What the search knows of the deletions of `t` before it looks at anything else: who their notes are. For [`Mode::Adopt`] it must be made before anything of the remote is merged.
+pub(super) fn scope(repo: &super::Repo, t: &Targets, mode: Mode) -> Result<Scope, String> {
+    let mut ids: Vec<Vec<Identity>> = vec![vec![]; t.deletions.len()];
+    if t.deletions.iter().all(|d| d.ids.is_empty()) {
+        return Ok(Scope { mode, ids });
+    }
+    identities_in_history(repo, t, &mut ids)?;
+    if mode == Mode::Own {
+        identities_on_disk(repo, t, &mut ids);
+    }
+    Ok(Scope { mode, ids })
+}
+
+/// Which deletion the raw bytes of a blob mention: the block ids of it that are there (empty when only its event id is).
+struct Hit {
+    d: usize,
+    ids: Vec<String>,
+}
+
+/// What a search has found so far.
+struct Run<'a> {
+    t: &'a Targets<'a>,
+    scope: &'a Scope,
+    fixed: Fixed,
+    /// the versions that were looked at and are of the deletions or change (indexes into the walk's versions)
+    matched: HashSet<u32>,
+    unclear: BTreeMap<Vec<u8>, BTreeSet<String>>,
+    remains: BTreeMap<(Vec<u8>, Reason), BTreeSet<String>>,
+    visit: &'a mut dyn FnMut(&Visit<'_>),
+}
+
+impl Run<'_> {
+    fn remain(&mut self, v: &NoteVersion, reason: Reason) {
+        self.remains.entry((v.path.clone(), reason)).or_default().insert(v.oid.clone());
+    }
+
+    fn mentions(&self, raw: &[u8]) -> Vec<Hit> {
+        let mut hits = vec![];
+        for (d, del) in self.t.deletions.iter().enumerate() {
+            let ids: Vec<String> = del.ids.iter().filter(|i| contains(raw, i.as_bytes())).cloned().collect();
+            let event = !del.red.event_id.is_empty() && contains(raw, del.red.event_id.as_bytes());
+            if !ids.is_empty() || event {
+                hits.push(Hit { d, ids });
+            }
+        }
+        hits
+    }
+
+    /// The deletions that change this version (at one of their paths, or a chat note of the same identity that holds the message), and whether it holds a live message of
+    /// a chat note that is not known to be the same.
+    fn applies(&self, v: &NoteVersion, text: &str, hits: &[Hit]) -> (Vec<usize>, bool) {
+        let mut apply = vec![];
+        let mut other = false;
+        for h in hits {
+            if self.t.deletions[h.d].paths.contains(&v.path) {
+                apply.push(h.d);
+                continue;
+            }
+            for id in &h.ids {
+                let (held, ident) = note_rules::held_in(text, id);
+                if held == Held::No {
+                    continue;
+                }
+                if ident.as_ref().is_some_and(|i| self.scope.ids[h.d].iter().any(|k| k.same(i))) {
+                    apply.push(h.d);
+                    break;
+                }
+                other |= held == Held::Live;
+            }
+        }
+        (apply, other)
+    }
+
+    /// The text with what the deletions of `apply` take out, and (in a search of this device's own queue) the previews of the message in the quotes that link to its note.
+    fn cleaned(&self, text: &str, apply: &[usize], hits: &[Hit]) -> String {
+        let mut now = text.to_string();
+        for d in apply {
+            if let Some(next) = redact_note(&now, self.t.deletions[*d].red) {
+                now = next;
+            }
+        }
+        if self.scope.mode == Mode::Own {
+            for h in hits {
+                for id in &h.ids {
+                    if let Some(next) = note_rules::forget_previews(&now, id, &self.t.deletions[h.d].stems) {
+                        now = next;
+                    }
+                }
+            }
+        }
+        now
+    }
+
+    fn note_unclear(&mut self, v: &NoteVersion, text: &str, apply: &[usize]) {
+        let unclear = apply.iter().any(|d| {
+            let r = self.t.deletions[*d].red;
+            r.blocks_of.as_deref().is_some_and(|anchor| note_rules::blocks_unclear(text, anchor, &r.blocks))
+        });
+        if unclear {
+            self.unclear.entry(v.path.clone()).or_default().insert(v.oid.clone());
+        }
+    }
+
+    /// One version whose blob mentions a deletion: decode it, clean it, and count what stays.
+    fn judge(&mut self, vi: u32, v: &NoteVersion, raw: &[u8], hits: &[Hit]) {
+        let at_path = hits.iter().any(|h| self.t.deletions[h.d].paths.contains(&v.path));
+        let any_id = hits.iter().any(|h| !h.ids.is_empty());
+        if !at_path && !any_id {
+            return;
+        }
+        if raw.starts_with(&TWO_MARKS) {
+            if any_id {
+                self.remain(v, Reason::TwoMarks);
+            }
+            return;
+        }
+        #[cfg(test)]
+        PARSED.with(|c| c.set(c.get() + 1));
+        let Ok((text, form)) = crate::vault::decode_note(raw.to_vec()) else {
+            if any_id {
+                self.remain(v, Reason::Undecodable);
+            }
+            return;
+        };
+        let (apply, other) = self.applies(v, &text, hits);
+        let now = self.cleaned(&text, &apply, hits);
+        if other {
+            self.remain(v, Reason::OtherIdentity);
+        }
+        if !apply.is_empty() {
+            self.note_unclear(v, &text, &apply);
+            (self.visit)(&Visit { path: &v.path, oid: &v.oid, text: &text, deletions: &apply });
+        }
+        if !apply.is_empty() || now != text {
+            self.matched.insert(vi);
+        }
+        if now != text {
+            match crate::vault::encode_note(&now, form) {
+                Ok(bytes) => {
+                    self.fixed.insert(fix_key(&v.path, &v.oid), bytes.into_owned());
+                }
+                Err(_) => self.remain(v, Reason::Unencodable),
+            }
+        }
+        if hits.iter().flat_map(|h| &h.ids).any(|id| note_rules::copies(&now, id) > 0) {
+            self.remain(v, Reason::Copy);
+        }
+    }
+
+    /// A blob that was read: if its raw bytes mention a deletion, every version that has it is judged.
+    fn look(&mut self, blob: &Obj, walk: &NoteWalk, by_oid: &HashMap<String, Vec<u32>>) {
+        let hits = self.mentions(&blob.content);
+        if hits.is_empty() {
+            return;
+        }
+        for vi in &by_oid[&blob.oid] {
+            self.judge(*vi, &walk.versions[*vi as usize], &blob.content, &hits);
+        }
+    }
+}
+
+/// The remains as a person reads them: the name of the note, the number of versions, the reason.
+fn remains_of(raw: BTreeMap<(Vec<u8>, Reason), BTreeSet<String>>) -> Vec<Remain> {
+    raw.into_iter().map(|((path, reason), blobs)| Remain { note: String::from_utf8_lossy(&path).into_owned(), versions: blobs.len(), reason }).collect()
+}
+
+/// The files of the deletions in every commit (the notes are the search's own business).
+fn fill_files(repo: &super::Repo, t: &Targets, shas: &[String], commits: &mut [Seen]) -> Result<(), String> {
+    if t.files.is_empty() {
+        return Ok(());
+    }
+    let paths: Vec<Vec<u8>> = t.files.iter().cloned().collect();
+    for (c, found) in commits.iter_mut().zip(objects::walk(repo, shas, &paths)?) {
+        c.files.extend(found.into_iter().map(|f| paths[f.path].clone()));
+    }
+    Ok(())
+}
+
+/// Every commit reachable from `tips` with the files it holds and the notes of interest (the versions of the deletions, and those that change), what the deletions make of them,
+/// and what holds a block id and is not cleaned. `visit` is shown every version of the deletions while its text is at hand.
+pub(super) fn scan(repo: &super::Repo, t: &Targets, tips: &[String], scope: &Scope, visit: &mut dyn FnMut(&Visit<'_>)) -> Result<Scan, String> {
+    if tips.is_empty() || (t.notes.is_empty() && t.files.is_empty()) {
+        return Ok(Scan { commits: vec![], unclear: vec![], fixed: HashMap::new(), remains: vec![] });
+    }
+    let mut commits: Vec<Seen> = list_commits(repo, tips)?.into_iter().map(|(sha, parents)| Seen { sha, parents, notes: vec![], files: vec![] }).collect();
+    let shas: Vec<String> = commits.iter().map(|c| c.sha.clone()).collect();
+    fill_files(repo, t, &shas, &mut commits)?;
+    let mut run = Run { t, scope, fixed: HashMap::new(), matched: HashSet::new(), unclear: BTreeMap::new(), remains: BTreeMap::new(), visit };
+    let walk = if t.deletions.is_empty() { None } else { Some(objects::walk_notes(repo, &shas)?) };
+    if let Some(walk) = &walk {
+        let mut by_oid: HashMap<String, Vec<u32>> = HashMap::new();
+        let mut order: Vec<String> = vec![];
+        for (i, v) in walk.versions.iter().enumerate() {
+            let e = by_oid.entry(v.oid.clone()).or_default();
+            if e.is_empty() {
+                order.push(v.oid.clone());
+            }
+            e.push(i as u32);
+        }
+        let big = objects::stream_blobs(repo, &order, limit(), &mut |blob: &Obj| {
+            run.look(blob, walk, &by_oid);
+            Ok(())
+        })?;
+        for oid in &big {
+            for vi in &by_oid[oid] {
+                run.remain(&walk.versions[*vi as usize], Reason::TooLarge);
+            }
+        }
+        let mut has = HashMap::new();
+        for (i, c) in commits.iter_mut().enumerate() {
+            for vi in walk.held_by(i, &run.matched, &mut has) {
+                let v = &walk.versions[vi as usize];
+                c.notes.push(NoteAt { path: v.path.clone(), blob: v.oid.clone(), mode: v.mode.to_string() });
+            }
+        }
+    }
+    let unclear = run.unclear.into_iter().map(|(p, b)| (String::from_utf8_lossy(&p).into_owned(), b.len())).collect();
+    Ok(Scan { commits, unclear, fixed: run.fixed, remains: remains_of(run.remains) })
+}

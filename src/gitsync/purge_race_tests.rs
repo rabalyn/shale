@@ -124,9 +124,11 @@ fn chat_449_a_note_that_cannot_be_read_is_an_error_and_one_that_is_not_utf8_is_l
     fs::create_dir_all(d.join(NOTE)).unwrap();
     assert!(scrub_tree(&d, &[red()]).is_err());
     fs::remove_dir(d.join(NOTE)).unwrap();
-    // not UTF-8: not read as a note, left byte for byte; a deleted text in it stays, here and in the history (`purge::scan` skips it too): a known gap with an issue of its own
+    // not text: not read as a note, left byte for byte and **reported** (CHAT-571), here and in the history
     let bytes: Vec<u8> = [&b"\xff\xfe"[..], secret_note().as_bytes()].concat();
     fs::write(d.join(NOTE), &bytes).unwrap();
-    scrub_tree(&d, &[red()]).unwrap();
+    let mut remains = vec![];
+    crate::git::purge::scrub_tree_report(&d, &[red()], &mut remains).unwrap();
     assert_eq!(fs::read(d.join(NOTE)).unwrap(), bytes);
+    assert_eq!(remains.iter().map(|r| (r.versions, r.reason)).collect::<Vec<_>>(), vec![(1, crate::git::purge::Reason::Undecodable)]);
 }

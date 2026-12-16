@@ -200,7 +200,6 @@ fn chat_563_a_note_with_a_name_that_is_not_text_is_queued_by_the_deletion_stored
     assert_eq!(reds.len(), 1);
     assert_eq!(names::key_bytes(&reds[0].note).as_deref(), Some(name), "{:?}", reds[0].note);
     assert!(reds[0].note.starts_with('\u{0}'));
-    assert!(refused(&root, &reds[0]).is_empty());
     let repo = history::locate(&env.git, &root, &env.folder("data/history")).unwrap();
     let out = run(&repo, &env.opts("laptop"), &TreeLock::default(), &reds, &Consent::No).unwrap();
     assert_eq!(purged(&out), (1, false), "{out:?}");
@@ -232,7 +231,6 @@ fn chat_563_an_attachment_with_each_of_these_names_is_dropped_from_every_commit(
     let before: Vec<Vec<Vec<u8>>> = lab.commits().iter().map(|c| lab.names_at(c)).collect();
     assert!(files.iter().all(|f| before[1].contains(f)), "the commit holds them");
     let reds = [Redaction { files: files.iter().map(|f| names::key(&path(f))).collect(), ..red(&day) }];
-    assert!(refused(&lab.vault, &reds[0]).is_empty());
     let out = lab.run(&reds);
     // the break: in `plain_parts` refuse a name with `\n` or `\` again, or in `file_bytes` read the key as lossy text: the files stay in the commits
     assert_eq!(purged(&out), (2, false), "{out:?}");
@@ -369,17 +367,18 @@ fn chat_563_a_path_that_cannot_be_used_is_not_clean_the_rest_is_purged_and_the_r
     let name = newline_note();
     three_versions(&lab, &name);
     let bad = Redaction { files: vec!["Notes/outside.png".into(), "../escape.png".into()], ..red(&name) };
-    assert_eq!(refused(&lab.vault, &bad), vec!["../escape.png".to_string(), "Notes/outside.png".to_string()]);
-    assert!(refused(&lab.vault, &red(&name)).is_empty());
     let out = lab.run(std::slice::from_ref(&bad));
     // the break: in `run` return the outcome of `run_usable` as it is (a `Purged` or `Clean` that forgets the refused paths), or leave the refused paths out of `Targets::refused`
-    let Outcome::Refused { paths, rest } = out else { panic!("refused: {out:?}") };
+    let Outcome::Left { paths, remains, rest } = out else { panic!("left: {out:?}") };
     assert_eq!(paths, vec!["../escape.png".to_string(), "Notes/outside.png".to_string()]);
+    assert!(remains.is_empty());
     assert_eq!(purged(&rest), (2, false), "everything that could be done was done");
     assert!(!lab.all().contains("hunter2"));
     // never clean while one is refused
-    let Outcome::Refused { rest, .. } = lab.run(std::slice::from_ref(&bad)) else { panic!("refused again") };
+    let Outcome::Left { rest, .. } = lab.run(std::slice::from_ref(&bad)) else { panic!("left again") };
     assert_eq!(*rest, Outcome::Clean);
+    // a deletion without such a path is clean
+    assert_eq!(lab.run(&[red(&name)]), Outcome::Clean);
 }
 
 // spec: CHAT-563

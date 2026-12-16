@@ -26,6 +26,51 @@ pub struct NoteRules {
     pub parts: Option<Parts>,
     /// What the history half of OWN-016 needs of the blocks of the person's below a deleted message: None for a note that has none.
     pub blocks: Option<Blocks>,
+    /// What the search of the history by block id needs of the notes of the add-on (CHAT-571): None for an add-on whose items have no block id.
+    pub reach: Option<Reach>,
+}
+
+/// Who a note is, so that two versions of one note under different names are known for the same note (CHAT-571): the fields that must be equal (`who`: the type, the account,
+/// the room) and the day or the month it is for (`when`: 10 characters `2026-11-27` or 7 characters `2026-11`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Identity {
+    pub who: Vec<String>,
+    pub when: String,
+}
+
+impl Identity {
+    /// The same note: every field equal, and the same day, or a month and a day of it (the first version of the archive wrote one note for a month).
+    pub fn same(&self, o: &Identity) -> bool {
+        let (a, b) = (self.when.as_str(), o.when.as_str());
+        self.who == o.who && (a == b || (a.len() != b.len() && (a.starts_with(b) || b.starts_with(a))))
+    }
+}
+
+/// How a note holds a saved item with a block id (CHAT-571).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Held {
+    /// no item with this block id
+    No,
+    /// the item is there and its text is taken out already
+    Deleted,
+    /// the item is there with its text
+    Live,
+}
+
+/// What the history search by block id asks of the notes an add-on writes (CHAT-571). All pure.
+#[derive(Clone, Copy)]
+pub struct Reach {
+    /// The block id that the item `item_id` has in a note.
+    pub block_id: fn(&str) -> String,
+    /// Who the note is; None when the text is no note of the add-on or a field that makes the identity is missing.
+    pub identity: fn(&str) -> Option<Identity>,
+    /// Does the note hold the item with this block id?
+    pub held: fn(&str, &str) -> Held,
+    /// The text with the preview of the item `block id` taken out of the quotes whose link goes to one of the notes named (their names, as a link writes them); None when nothing
+    /// changes. Every other byte stays.
+    pub previews: fn(&str, &str, &[String]) -> Option<String>,
+    /// How many lines of the text are a copy of the item's block that no rule knows how to take out: a line that ends with the block id and is no link, not counting the item's own place.
+    pub copies: fn(&str, &str) -> usize,
 }
 
 /// The parts of a note of an add-on whose check line names them (OWN-013).
@@ -86,6 +131,52 @@ fn redact_with(rules: &Registry<NoteRules>, text: &str, item_id: &str) -> Option
         }
     }
     (now != text).then_some(now)
+}
+
+/// The block id of the item `item_id`, by the first registered rule that has one (CHAT-571).
+pub fn block_id(item_id: &str) -> Option<String> {
+    registry().iter().find_map(|(_, r)| r.reach.map(|x| (x.block_id)(item_id)))
+}
+
+/// How the text holds the item with the block id `id`, and who the note is when it is a note of a rule that has a reach: `(held, identity)`. `(No, None)` for a text that is no note
+/// of such a rule or has no such item.
+pub fn held_in(text: &str, id: &str) -> (Held, Option<Identity>) {
+    for (_, r) in registry().iter() {
+        let Some(x) = r.reach else { continue };
+        if !(r.is_note)(text) {
+            continue;
+        }
+        match (x.held)(text, id) {
+            Held::No => {}
+            h => return (h, (x.identity)(text)),
+        }
+    }
+    (Held::No, None)
+}
+
+/// Who the note is, by the first rule that knows the text for one of its notes.
+pub fn identity_of(text: &str) -> Option<Identity> {
+    registry().iter().find(|(_, r)| (r.is_note)(text)).and_then(|(_, r)| r.reach.and_then(|x| (x.identity)(text)))
+}
+
+/// The text with the previews of the item `id` taken out of the quotes that link to one of the notes `targets` (CHAT-571), by every rule that has a reach and knows the text for
+/// a note of its own; None when nothing changes.
+pub fn forget_previews(text: &str, id: &str, targets: &[String]) -> Option<String> {
+    let mut now = text.to_string();
+    for (_, r) in registry().iter() {
+        let Some(x) = r.reach else { continue };
+        if (r.is_note)(&now) {
+            if let Some(next) = (x.previews)(&now, id, targets) {
+                now = next;
+            }
+        }
+    }
+    (now != text).then_some(now)
+}
+
+/// How many lines of the text are a copy of the block `id` that is neither the item's own place nor a link (CHAT-571); any text, a note of a rule or not.
+pub fn copies(text: &str, id: &str) -> usize {
+    registry().iter().filter_map(|(_, r)| r.reach).map(|x| (x.copies)(text, id)).max().unwrap_or(0)
 }
 
 /// The check values of the blocks below the message `anchor` of a text, by every registered rule that has blocks.
@@ -180,8 +271,8 @@ mod tests {
         assert!(is_note(archive), "the chat rule knows its notes");
         assert!(!is_note("# a plain note\n"), "and no other");
         let mut rules = Registry::new();
-        rules.register(key("one"), NoteRules { is_note: |t| t.starts_with("one"), redact: upper, parts: None, blocks: None }).unwrap();
-        rules.register(key("two"), NoteRules { is_note: |t| t.starts_with("two"), redact: |t, id| t.contains("x").then(|| t.replace('x', id)), parts: None, blocks: None }).unwrap();
+        rules.register(key("one"), NoteRules { is_note: |t| t.starts_with("one"), redact: upper, parts: None, blocks: None, reach: None }).unwrap();
+        rules.register(key("two"), NoteRules { is_note: |t| t.starts_with("two"), redact: |t, id| t.contains("x").then(|| t.replace('x', id)), parts: None, blocks: None, reach: None }).unwrap();
         // the rules run in the order they were registered, each on the text the one before it left: "one" makes "AB x", and "two" takes that x out
         assert_eq!(redact_with(&rules, "ab x", "ab").as_deref(), Some("AB ab"));
         assert_eq!(redact_with(&rules, "nothing here", "zz"), None, "no rule changed it");

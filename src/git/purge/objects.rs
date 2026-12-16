@@ -5,11 +5,15 @@
 //! trees), reads the raw tree objects itself (`<mode> SP <name> NUL <raw id>`; the raw id is half as long as the hex one, so a repository of SHA-256 works) and goes down the
 //! wanted paths part by part, level by level in batches, with a memo per tree so that each tree is read once ([`walk`]).
 //!
+//! [`walk_notes`] goes down **every** folder instead of the wanted paths and keeps, for each commit, which notes it holds (every name that ends with `.md`, below any folder but `.git` and
+//! `.shale` at the top): only ids, names and modes, and a tree that many commits share is read once. [`stream_blobs`] reads the blobs of those versions without keeping them: it asks
+//! their sizes first, leaves a blob above the limit unread and reads the others in chunks limited by their number and by their total size, and the caller drops each blob after it looked.
+//!
 //! [`parse_batch`] is the one strict reader of an answer of `--batch`: as many answers as questions, in order, each of the kind expected, none missing, none cut, nothing left over.
 //! Anything else is an error, and it is found before anything is rewritten.
 
 use super::{exec_ok, Repo};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// How many questions go to one `git cat-file --batch` (the answers of a batch are held in memory).
 const BATCH: usize = 4096;
@@ -277,6 +281,262 @@ pub(super) fn walk(repo: &Repo, commits: &[String], paths: &[Vec<u8>]) -> Result
         .collect())
 }
 
+// ---------------------------------------------------------------------------------------------------------------
+// every note of every commit (CHAT-571)
+
+/// A note as one commit holds it: the bytes of its path, the object id of its blob and the mode of its entry (written as git writes it).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(super) struct NoteVersion {
+    pub path: Vec<u8>,
+    pub oid: String,
+    pub mode: &'static str,
+}
+
+/// What one tree holds at one place: the notes (indexes into [`NoteWalk::versions`]) and the folders to go into (place, tree id).
+#[derive(Default)]
+struct Folder {
+    notes: Vec<u32>,
+    down: Vec<(u32, String)>,
+}
+
+/// Every note of the commits of a walk. A version that many commits hold is one entry; a commit is its root tree.
+#[derive(Default)]
+pub(super) struct NoteWalk {
+    /// the distinct (path, blob, mode) of every note of every commit
+    pub versions: Vec<NoteVersion>,
+    index: HashMap<NoteVersion, u32>,
+    /// the folders by place: the bytes of the path of the folder, `/` between the parts (the top is empty)
+    folders: Vec<Vec<u8>>,
+    folder_index: HashMap<Vec<u8>, u32>,
+    /// the root tree of each commit asked for, in order
+    roots: Vec<String>,
+    memo: HashMap<(u32, String), Folder>,
+}
+
+/// Does the name end with `.md`, the case of the letters ignored?
+fn is_markdown(name: &[u8]) -> bool {
+    name.len() >= 3 && name[name.len() - 3..].eq_ignore_ascii_case(b".md")
+}
+
+impl NoteWalk {
+    fn path_in(&self, place: u32, name: &[u8]) -> Vec<u8> {
+        let mut p = self.folders[place as usize].clone();
+        if !p.is_empty() {
+            p.push(b'/');
+        }
+        p.extend_from_slice(name);
+        p
+    }
+
+    fn folder_at(&mut self, place: u32, name: &[u8]) -> u32 {
+        let path = self.path_in(place, name);
+        if let Some(i) = self.folder_index.get(&path) {
+            return *i;
+        }
+        let i = self.folders.len() as u32;
+        self.folders.push(path.clone());
+        self.folder_index.insert(path, i);
+        i
+    }
+
+    fn version(&mut self, v: NoteVersion) -> u32 {
+        if let Some(i) = self.index.get(&v) {
+            return *i;
+        }
+        let i = self.versions.len() as u32;
+        self.index.insert(v.clone(), i);
+        self.versions.push(v);
+        i
+    }
+
+    /// What `tree` holds at `place`: the notes, and the folders (a gitlink is nothing, a mode that is none of the known ones is an error, as in [`look`]).
+    fn look_notes(&mut self, place: u32, tree: &Obj) -> Result<Folder, String> {
+        #[cfg(test)]
+        TREES_READ.with(|c| c.set(c.get() + 1));
+        let mut f = Folder::default();
+        for e in tree_entries(&tree.content, tree.oid.len())? {
+            match kind_of(e.mode)? {
+                Kind::Tree => {
+                    if place == 0 && matches!(e.name, b".git" | b".shale") {
+                        continue;
+                    }
+                    let child = self.folder_at(place, e.name);
+                    f.down.push((child, e.oid));
+                }
+                Kind::Gitlink => {}
+                Kind::File(mode) if is_markdown(e.name) => {
+                    let v = NoteVersion { path: self.path_in(place, e.name), oid: e.oid, mode };
+                    f.notes.push(self.version(v));
+                }
+                Kind::File(_) => {}
+            }
+        }
+        Ok(f)
+    }
+
+    /// Does the tree at the place hold a note of `wanted` (an index), however deep? Memoised.
+    fn holds(&self, place: u32, tree: &str, wanted: &HashSet<u32>, has: &mut HashMap<(u32, String), bool>) -> bool {
+        let key = (place, tree.to_string());
+        if let Some(h) = has.get(&key) {
+            return *h;
+        }
+        let h = self.memo.get(&key).is_some_and(|f| f.notes.iter().any(|i| wanted.contains(i)) || f.down.iter().any(|(p, t)| self.holds(*p, t, wanted, has)));
+        has.insert(key, h);
+        h
+    }
+
+    fn collect(&self, place: u32, tree: &str, wanted: &HashSet<u32>, has: &mut HashMap<(u32, String), bool>, out: &mut Vec<u32>) {
+        if !self.holds(place, tree, wanted, has) {
+            return;
+        }
+        let Some(f) = self.memo.get(&(place, tree.to_string())) else { return };
+        out.extend(f.notes.iter().filter(|i| wanted.contains(i)));
+        for (p, t) in &f.down {
+            self.collect(*p, t, wanted, has, out);
+        }
+    }
+
+    /// The versions of `wanted` (indexes into `versions`) that the `commit`-th commit of the walk holds. `has` is the memo of the question "does this tree hold one", shared by the
+    /// calls for the commits of one walk, so a folder that holds none is passed over at once.
+    pub(super) fn held_by(&self, commit: usize, wanted: &HashSet<u32>, has: &mut HashMap<(u32, String), bool>) -> Vec<u32> {
+        let mut out = vec![];
+        self.collect(0, &self.roots[commit], wanted, has, &mut out);
+        out
+    }
+}
+
+/// Every note of every one of `commits` (a name that ends with `.md`, in any folder but a `.git` or `.shale` at the top; the trash is included): the distinct versions, and
+/// for each commit its root tree. Every tree is read once for the place it is at (a memo), a level at a time in batches. An object that is missing is an error.
+pub(super) fn walk_notes(repo: &Repo, commits: &[String]) -> Result<NoteWalk, String> {
+    let mut w = NoteWalk::default();
+    w.folders.push(vec![]);
+    w.folder_index.insert(vec![], 0);
+    let mut next: Vec<(u32, String)> = vec![];
+    for chunk in commits.chunks(BATCH) {
+        let asked: Vec<String> = chunk.iter().map(|c| format!("{c}^{{tree}}")).collect();
+        for root in read(repo, &asked, "tree")? {
+            if !w.memo.contains_key(&(0, root.oid.clone())) {
+                let f = w.look_notes(0, &root)?;
+                next.extend(f.down.iter().cloned());
+                w.memo.insert((0, root.oid.clone()), f);
+            }
+            w.roots.push(root.oid);
+        }
+    }
+    while !next.is_empty() {
+        let mut ids: Vec<String> = vec![];
+        let mut at: HashMap<String, Vec<u32>> = HashMap::new();
+        for (place, tree) in next.drain(..) {
+            if w.memo.contains_key(&(place, tree.clone())) {
+                continue;
+            }
+            let places = at.entry(tree.clone()).or_default();
+            if places.is_empty() {
+                ids.push(tree);
+            }
+            if !places.contains(&place) {
+                places.push(place);
+            }
+        }
+        for chunk in ids.chunks(BATCH) {
+            for tree in read(repo, chunk, "tree")? {
+                for place in &at[&tree.oid] {
+                    let f = w.look_notes(*place, &tree)?;
+                    next.extend(f.down.iter().cloned());
+                    w.memo.insert((*place, tree.oid.clone()), f);
+                }
+            }
+        }
+    }
+    Ok(w)
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// blobs, streamed (CHAT-571)
+
+/// A chunk of blobs holds at most this many.
+const CHUNK_COUNT: usize = 1024;
+
+/// A chunk of blobs holds at most this many bytes in all (a blob is never larger than the limit, which is not above this).
+pub(super) const CHUNK_BYTES: u64 = 64 << 20;
+
+/// The sizes that `git cat-file --batch-check` gave for the blobs `asked` (object ids): one line `<id> blob <size>` for each, in order, as strict as [`parse_batch`]: a missing
+/// object, another object, another kind, a size that is no number, a missing, a cut or an extra line is an error.
+pub(super) fn parse_sizes(out: &[u8], asked: &[String]) -> Result<Vec<u64>, String> {
+    let text = std::str::from_utf8(out).map_err(|_| "git cat-file gave an answer that is not text".to_string())?;
+    let mut lines = text.split('\n');
+    let mut sizes = Vec::with_capacity(asked.len());
+    for q in asked {
+        let head = lines.next().ok_or_else(|| format!("git cat-file gave fewer answers than asked (none for {q})"))?;
+        let f: Vec<&str> = head.split(' ').collect();
+        if f.len() == 2 && f[1] == "missing" {
+            return Err(format!("the repository lacks an object that the history needs ({q})"));
+        }
+        let (true, Ok(size)) = (f.len() == 3 && is_oid(q) && f[0] == q && f[1] == "blob", f.get(2).copied().unwrap_or("").parse::<u64>()) else {
+            return Err(format!("git cat-file gave an answer that was not expected for {q}"));
+        };
+        sizes.push(size);
+    }
+    // the line break after the last answer, and nothing else
+    if lines.next() != Some("") || lines.next().is_some() {
+        return Err("git cat-file gave more answers than asked".into());
+    }
+    Ok(sizes)
+}
+
+/// The blobs `items` (id, size) in chunks of at most `max_count` blobs and `max_bytes` bytes together, in order (a blob larger than `max_bytes` is a chunk of its own).
+pub(super) fn plan_chunks(items: &[(String, u64)], max_count: usize, max_bytes: u64) -> Vec<Vec<String>> {
+    let mut out: Vec<Vec<String>> = vec![];
+    let mut cur: Vec<String> = vec![];
+    let mut bytes = 0u64;
+    for (id, size) in items {
+        if !cur.is_empty() && (cur.len() >= max_count || bytes.saturating_add(*size) > max_bytes) {
+            out.push(std::mem::take(&mut cur));
+            bytes = 0;
+        }
+        cur.push(id.clone());
+        bytes = bytes.saturating_add(*size);
+    }
+    if !cur.is_empty() {
+        out.push(cur);
+    }
+    out
+}
+
+/// Tests: how many blobs [`stream_blobs`] read on this thread (work, not time).
+#[cfg(test)]
+thread_local!(pub(crate) static BLOBS_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) });
+
+/// Show `each` every blob of `ids` that is not larger than `limit` bytes, one after the other, and keep none: the sizes are asked first (ids only), the blobs are read in chunks
+/// limited by their number and by their total size, and a chunk is dropped before the next is read. The ids of the blobs above the limit are returned unread. Strict: a missing
+/// object, an answer of another kind and a cut answer are an error.
+pub(super) fn stream_blobs(repo: &Repo, ids: &[String], limit: u64, each: &mut dyn FnMut(&Obj) -> Result<(), String>) -> Result<Vec<String>, String> {
+    let mut sizes: Vec<u64> = Vec::with_capacity(ids.len());
+    for chunk in ids.chunks(BATCH) {
+        let mut input = chunk.join("\n").into_bytes();
+        input.push(b'\n');
+        let out = exec_ok(repo, &["cat-file", "--batch-check"], &[], Some(input))?;
+        sizes.extend(parse_sizes(&out.stdout, chunk)?);
+    }
+    let mut too_large = vec![];
+    let mut wanted: Vec<(String, u64)> = vec![];
+    for (id, size) in ids.iter().zip(&sizes) {
+        if *size > limit {
+            too_large.push(id.clone());
+        } else {
+            wanted.push((id.clone(), *size));
+        }
+    }
+    for chunk in plan_chunks(&wanted, CHUNK_COUNT, CHUNK_BYTES) {
+        for blob in read(repo, &chunk, "blob")? {
+            #[cfg(test)]
+            BLOBS_READ.with(|c| c.set(c.get() + 1));
+            each(&blob)?;
+        }
+    }
+    Ok(too_large)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -418,5 +678,33 @@ mod tests {
         assert_eq!(small, n + 2, "n root trees, and `keep` and `sub` once");
         let big = work(&commits(n));
         assert_eq!(big - small, n, "n more commits that do not touch the folder add n root trees and nothing else");
+    }
+
+    // spec: CHAT-571
+    #[test]
+    fn chat_571_the_sizes_of_blobs_are_read_as_strictly_as_the_blobs_are() {
+        // the break: in `parse_sizes` leave out the check of the line after the last answer, or of the kind, or take "missing" for a size
+        let ids = [A.to_string(), B.to_string()];
+        assert_eq!(parse_sizes(format!("{A} blob 12\n{B} blob 0\n").as_bytes(), &ids).unwrap(), vec![12, 0]);
+        assert_eq!(parse_sizes(b"", &[]).unwrap(), Vec::<u64>::new());
+        assert!(parse_sizes(format!("{A} blob 12\n").as_bytes(), &ids).unwrap_err().contains("fewer answers"));
+        assert!(parse_sizes(format!("{A} blob 12\n{B} blob 0\n{A} blob 1\n").as_bytes(), &ids).unwrap_err().contains("more answers"));
+        assert!(parse_sizes(format!("{A} blob 12\n{B} blob 0").as_bytes(), &ids).is_err(), "the line break after the last answer is there");
+        assert!(parse_sizes(format!("{A} blob 12\n{B} missing\n").as_bytes(), &ids).unwrap_err().contains("lacks an object"));
+        for bad in [format!("{A} tree 12\n{B} blob 0\n"), format!("{B} blob 12\n{B} blob 0\n"), format!("{A} blob x\n{B} blob 0\n"), format!("{A} blob -1\n{B} blob 0\n"), format!("{A}  blob 1\n{B} blob 0\n")] {
+            assert!(parse_sizes(bad.as_bytes(), &ids).is_err(), "{bad:?}");
+        }
+    }
+
+    // spec: CHAT-571
+    #[test]
+    fn chat_571_blobs_are_read_in_chunks_limited_by_their_number_and_by_their_total_size() {
+        // the break: in `plan_chunks` leave out the test of the bytes (a chunk then holds as many blobs as the count allows) or of the count
+        let item = |n: &str, size: u64| (n.to_string(), size);
+        let items = [item("a", 10), item("b", 10), item("c", 10), item("d", 35), item("e", 1), item("f", 1)];
+        let got = plan_chunks(&items, 2, 25);
+        assert_eq!(got, vec![vec!["a", "b"], vec!["c"], vec!["d"], vec!["e", "f"]], "two at most, 25 bytes at most, a larger one alone");
+        assert_eq!(plan_chunks(&items, 100, 1000), vec![vec!["a", "b", "c", "d", "e", "f"]]);
+        assert!(plan_chunks(&[], 2, 25).is_empty());
     }
 }
