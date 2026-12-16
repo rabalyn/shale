@@ -176,3 +176,45 @@ pub fn dismiss(dir: &Path) -> io::Result<()> {
         _ => Ok(()),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn remain(note: &str, versions: usize, reason: Reason) -> Remain {
+        Remain { note: note.into(), versions, reason }
+    }
+
+    // spec: CHAT-571
+    #[test]
+    fn chat_571_the_report_is_merged_limited_read_tolerantly_and_a_damaged_one_is_set_aside() {
+        // the break: in `write` add the counts of the same note and reason instead of keeping the larger one, or leave out the `truncate`, or in `read_to_write` write over a damaged file
+        let d = test_dir::TestDir::new("purge-report-unit");
+        assert_eq!(read(&d), None, "no file, no report");
+        write(&d, &[], &[], 1).unwrap();
+        assert_eq!(read(&d), None, "nothing to say writes nothing");
+        write(&d, &[remain("a.md", 2, Reason::Copy)], &["Notes/x.png".to_string()], 5).unwrap();
+        write(&d, &[remain("a.md", 1, Reason::Copy), remain("a.md", 1, Reason::TooLarge)], &["Notes/x.png".to_string()], 6).unwrap();
+        let r = read(&d).unwrap();
+        assert_eq!((r.time, r.remains.clone(), r.refused.clone()), (6, vec![remain("a.md", 2, Reason::Copy), remain("a.md", 1, Reason::TooLarge)], vec!["Notes/x.png".to_string()]));
+        assert_eq!(r.lines().len(), 3, "{:?}", r.lines());
+        // a long one is cut and says how many are left out
+        let many: Vec<Remain> = (0..MAX_ITEMS + 7).map(|i| remain(&format!("note {i:04}.md"), 1, Reason::Undecodable)).collect();
+        write(&d, &many, &[], 7).unwrap();
+        let r = read(&d).unwrap();
+        assert_eq!((r.remains.len(), r.more), (MAX_ITEMS, 9), "the two of before and the seven more do not fit");
+        // a damaged file is no report, and is set aside before a new one is written
+        fs_write_bad(&d);
+        assert_eq!(read(&d), None);
+        write(&d, &[remain("b.md", 1, Reason::TwoMarks)], &[], 8).unwrap();
+        assert_eq!(read(&d).unwrap().remains, vec![remain("b.md", 1, Reason::TwoMarks)]);
+        assert!(d.join("report.json.damaged-1").exists(), "what was damaged is kept");
+        dismiss(&d).unwrap();
+        assert_eq!(read(&d), None);
+        dismiss(&d).unwrap();
+    }
+
+    fn fs_write_bad(d: &Path) {
+        std::fs::write(d.join(FILE), b"{ not json").unwrap();
+    }
+}

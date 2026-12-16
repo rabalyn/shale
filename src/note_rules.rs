@@ -154,11 +154,6 @@ pub fn held_in(text: &str, id: &str) -> (Held, Option<Identity>) {
     (Held::No, None)
 }
 
-/// Who the note is, by the first rule that knows the text for one of its notes.
-pub fn identity_of(text: &str) -> Option<Identity> {
-    registry().iter().find(|(_, r)| (r.is_note)(text)).and_then(|(_, r)| r.reach.and_then(|x| (x.identity)(text)))
-}
-
 /// The text with the previews of the item `id` taken out of the quotes that link to one of the notes `targets` (CHAT-571), by every rule that has a reach and knows the text for
 /// a note of its own; None when nothing changes.
 pub fn forget_previews(text: &str, id: &str, targets: &[String]) -> Option<String> {

@@ -473,6 +473,71 @@ mod tests {
         assert_eq!(toasts(&app), 1, "told once");
     }
 
+    // spec: CHAT-571, CHAT-447
+    #[test]
+    fn chat_571_a_deletion_that_leaves_remains_leaves_the_queue_with_a_report_that_survives_and_names_no_text_and_an_error_keeps_it_queued() {
+        let (mut app, d) = test_app("purge-report");
+        app.sync.git = hermetic();
+        app.cfg.chat_hold_hours = 0;
+        let ctx = egui::Context::default();
+        let root = d.to_path_buf();
+        let (git, history_root) = (app.sync.git.clone(), app.usage.places.history.clone());
+        let repo = history::locate(&git, &root, &history_root).unwrap();
+        history::ensure(&repo).unwrap();
+        let id = crate::chat::archive::render::anchor(EVENT);
+        // a note of the person's with a copy of the block made by hand: no rule takes it out, so it is said
+        let mine = "Chat/Mine.md";
+        std::fs::create_dir_all(root.join(NOTE).parent().unwrap()).unwrap();
+        std::fs::write(root.join(mine), format!("my words\n\nby hand ^{id}\n")).unwrap();
+        for text in [note(false), note(true)] {
+            std::fs::write(root.join(NOTE), text).unwrap();
+            history::snapshot(&repo, &app.sync_options(), &Request::new(Reason::Save, vec![PathBuf::from(NOTE), PathBuf::from(mine)]), &app.sync.tree, Duration::from_secs(5)).unwrap();
+        }
+        let dir = purge::store_dir(&root).unwrap();
+        purge::queue(&dir, red()).unwrap();
+        let finish = |app: &mut ShaleApp| {
+            let out = run_job(&git, &root, &history_root, &app.sync_options(), &app.sync.tree, false);
+            let at = out.clone();
+            app.sync.purge.job = app.busy.spawn(PURGE, "test", move || at, || {});
+            wait(app, &ctx);
+            out
+        };
+        let out = finish(&mut app).unwrap();
+        // the break: in `run_job` call `done` before `write_report` (or not write it), or in `settled` take `Left` for a run that is tried again
+        let Outcome::Left { paths, remains, rest } = &out else { panic!("left: {out:?}") };
+        assert!(paths.is_empty() && matches!(**rest, Outcome::Purged { .. }), "{out:?}");
+        assert_eq!(remains, &vec![Remain { note: mine.into(), versions: 1, reason: purge::Reason::Copy }]);
+        assert!(purge::pending(&dir).is_empty(), "the deletion is finished except for the copy: it leaves the queue");
+        let on_disk = std::fs::read_to_string(dir.join("report.json")).expect("the report is a file next to the queue");
+        assert!(on_disk.contains("Chat/Mine.md"));
+        // nothing of the deleted text, no event id, no block id: not in the report, the status or a toast
+        let status = app.sync.purge.status.clone().unwrap_or_default();
+        assert!(status.contains("Mine.md") && status.contains("not clean"), "{status}");
+        let toasts: Vec<String> = app.toasts.iter().map(|(t, _)| t.clone()).collect();
+        for said in [on_disk.as_str(), status.as_str()].into_iter().chain(toasts.iter().map(String::as_str)) {
+            assert!(!said.contains("hunter2") && !said.contains(EVENT) && !said.contains(&id), "{said}");
+        }
+        // a restart of the state reads the report again; the settings show these lines
+        app.sync.purge = PurgeState::default();
+        app.purge_tick(&ctx);
+        assert_eq!(app.sync.purge.report.len(), 1, "{:?}", app.sync.purge.report);
+        assert!(app.sync.purge.report[0].contains("Mine.md"));
+        // a second run has nothing queued and searches nothing
+        purge::BLOBS_READ.with(|c| c.set(0));
+        assert_eq!(run_job(&git, &root, &history_root, &app.sync_options(), &app.sync.tree, false), Ok(Outcome::Clean));
+        assert_eq!(purge::BLOBS_READ.with(|c| c.get()), 0, "an empty queue reads nothing");
+        // the person dismisses it
+        app.purge_dismiss_report();
+        assert!(app.sync.purge.report.is_empty() && purge::read_report(&dir).is_none());
+        assert!(!dir.join("report.json").exists());
+        // an error: the deletion stays queued and nothing is reported
+        purge::queue(&dir, red()).unwrap();
+        let no_git = Git { program: "git-that-is-not-installed".into(), env: vec![] };
+        assert!(run_job(&no_git, &root, &history_root, &app.sync_options(), &app.sync.tree, false).is_err());
+        assert_eq!(purge::pending(&dir), vec![red()]);
+        assert!(purge::read_report(&dir).is_none());
+    }
+
     // spec: CHAT-448
     #[test]
     fn chat_448_what_a_remote_has_is_asked_about_only_when_the_setting_is_on_and_a_failure_is_told() {

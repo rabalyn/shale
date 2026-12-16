@@ -12,64 +12,64 @@ use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-const EVENT: &str = "$secret:x";
-const SECRET: &str = "The password is hunter2";
-const DIR: &str = "addons/Chat/ada-x/Dev/2026/11/";
-const MEDIA: &str = "z_media/2026/11/";
+pub(super) const EVENT: &str = "$secret:x";
+pub(super) const SECRET: &str = "The password is hunter2";
+pub(super) const DIR: &str = "addons/Chat/ada-x/Dev/2026/11/";
+pub(super) const MEDIA: &str = "z_media/2026/11/";
 
-fn head() -> &'static str {
+pub(super) fn head() -> &'static str {
     "---\ntype: chat-archive\nnetwork: matrix\naccount: \"@ada:x\"\nroom-id: \"!r:x\"\ndate: 2026-11-27\n---\n\n# Dev\n\n#### 09:12 · ada:x\n\n*@ada:x*\n\nhello ^m-0000000000000001\n"
 }
 
-fn anchor(event_id: &str) -> String {
+pub(super) fn anchor(event_id: &str) -> String {
     format!("m-{:016x}", crate::digest::fnv(event_id))
 }
 
 /// The note: hello, and the message of `EVENT` with the text `body`.
-fn note(body: &str) -> String {
+pub(super) fn note(body: &str) -> String {
     format!("{}\n*09:13*\n\n{body} ^{}\n", head(), anchor(EVENT))
 }
 
-fn secret_note() -> String {
+pub(super) fn secret_note() -> String {
     note(SECRET)
 }
 
 /// A later version of the note: the secret and one message more.
-fn later_note() -> String {
+pub(super) fn later_note() -> String {
     format!("{}\n*09:14*\n\nlater ^m-0000000000000009\n", secret_note().trim_end())
 }
 
 /// The name `n` (bytes, `/` between the parts) as a path of this system.
-fn path(n: &[u8]) -> PathBuf {
+pub(super) fn path(n: &[u8]) -> PathBuf {
     names::path_of(n).unwrap()
 }
 
 /// Write `text` to the file named by the bytes `name` below `vault`.
-fn put_at(vault: &Path, name: &[u8], text: &str) {
+pub(super) fn put_at(vault: &Path, name: &[u8], text: &str) {
     let p = vault.join(path(name));
     fs::create_dir_all(p.parent().unwrap()).unwrap();
     fs::write(p, text).unwrap();
 }
 
 /// The deletion of the message `EVENT` in the note named by the bytes `name`, queued as the archive queues it (`names::key`).
-fn red(name: &[u8]) -> Redaction {
+pub(super) fn red(name: &[u8]) -> Redaction {
     Redaction { note: names::key(&path(name)), event_id: EVENT.into(), ..Default::default() }
 }
 
-fn commit_in(env: &Env, vault: &Path, msg: &str) {
+pub(super) fn commit_in(env: &Env, vault: &Path, msg: &str) {
     env.git(vault, &["add", "-A"]);
     env.git(vault, &["-c", "user.name=t", "-c", "user.email=t@x", "commit", "-q", "-m", msg]);
 }
 
 /// A vault with its own `.git`, no remote, and a hermetic git.
-struct Lab {
-    env: Env,
-    vault: PathBuf,
-    repo: history::Repo,
+pub(super) struct Lab {
+    pub(super) env: Env,
+    pub(super) vault: PathBuf,
+    pub(super) repo: history::Repo,
 }
 
 impl Lab {
-    fn new(tag: &str) -> Lab {
+    pub(super) fn new(tag: &str) -> Lab {
         let env = Env::new(tag);
         let vault = env.folder("vault");
         env.git(&vault, &["init", "--quiet"]);
@@ -77,66 +77,66 @@ impl Lab {
         Lab { env, vault, repo }
     }
 
-    fn put(&self, name: &[u8], text: &str) {
+    pub(super) fn put(&self, name: &[u8], text: &str) {
         put_at(&self.vault, name, text);
     }
 
-    fn commit(&self, msg: &str) {
+    pub(super) fn commit(&self, msg: &str) {
         commit_in(&self.env, &self.vault, msg);
     }
 
-    fn try_run(&self, reds: &[Redaction]) -> Result<Outcome, String> {
+    pub(super) fn try_run(&self, reds: &[Redaction]) -> Result<Outcome, String> {
         run(&self.repo, &self.env.opts("laptop"), &TreeLock::default(), reds, &Consent::No)
     }
 
-    fn run(&self, reds: &[Redaction]) -> Outcome {
+    pub(super) fn run(&self, reds: &[Redaction]) -> Outcome {
         self.try_run(reds).unwrap()
     }
 
-    fn all(&self) -> String {
+    pub(super) fn all(&self) -> String {
         objects(&self.env, &self.vault)
     }
 
-    fn git_bytes(&self, args: &[OsString]) -> Option<Vec<u8>> {
+    pub(super) fn git_bytes(&self, args: &[OsString]) -> Option<Vec<u8>> {
         let a: Vec<&OsStr> = args.iter().map(OsString::as_os_str).collect();
         let o = self.env.git.run(&self.vault, &a).unwrap();
         o.ok.then_some(o.stdout)
     }
 
     /// The commits of `HEAD`, oldest first.
-    fn commits(&self) -> Vec<String> {
+    pub(super) fn commits(&self) -> Vec<String> {
         let out = self.git_bytes(&["rev-list".into(), "--reverse".into(), "HEAD".into()]).unwrap();
         String::from_utf8(out).unwrap().lines().map(String::from).collect()
     }
 
     /// The blob id of the file named by the bytes `name` in `rev`, none when `rev` has no such file.
-    fn blob_at(&self, rev: &str, name: &[u8]) -> Option<String> {
+    pub(super) fn blob_at(&self, rev: &str, name: &[u8]) -> Option<String> {
         let out = self.git_bytes(&["rev-parse".into(), "--verify".into(), "--quiet".into(), names::rev_path(rev, &path(name))])?;
         Some(String::from_utf8(out).unwrap().trim().to_string())
     }
 
     /// The names of all files of `rev`, as bytes, in git's order.
-    fn names_at(&self, rev: &str) -> Vec<Vec<u8>> {
+    pub(super) fn names_at(&self, rev: &str) -> Vec<Vec<u8>> {
         let out = self.git_bytes(&["ls-tree".into(), "-r".into(), "-z".into(), "--name-only".into(), rev.into()]).unwrap();
         out.split(|b| *b == 0).filter(|s| !s.is_empty()).map(<[u8]>::to_vec).collect()
     }
 
-    fn content(&self, blob: &str) -> String {
+    pub(super) fn content(&self, blob: &str) -> String {
         String::from_utf8_lossy(&self.git_bytes(&["cat-file".into(), "blob".into(), blob.into()]).unwrap()).into_owned()
     }
 
-    fn refs(&self) -> String {
+    pub(super) fn refs(&self) -> String {
         String::from_utf8(self.git_bytes(&["for-each-ref".into()]).unwrap()).unwrap()
     }
 }
 
-fn purged(out: &Outcome) -> (usize, bool) {
+pub(super) fn purged(out: &Outcome) -> (usize, bool) {
     let Outcome::Purged { commits, pushed, .. } = out else { panic!("purged: {out:?}") };
     (*commits, *pushed)
 }
 
 /// A note named `name` in a history of three versions: no secret, the secret, the secret and a later message.
-fn three_versions(lab: &Lab, name: &[u8]) {
+pub(super) fn three_versions(lab: &Lab, name: &[u8]) {
     lab.put(name, head());
     lab.commit("one");
     lab.put(name, &secret_note());
@@ -146,7 +146,7 @@ fn three_versions(lab: &Lab, name: &[u8]) {
 }
 
 /// The bytes of `dir` and `name`.
-fn join(dir: &str, name: &[u8]) -> Vec<u8> {
+pub(super) fn join(dir: &str, name: &[u8]) -> Vec<u8> {
     let mut v = dir.as_bytes().to_vec();
     v.extend_from_slice(name);
     v
@@ -401,14 +401,14 @@ fn chat_563_the_mode_of_a_note_survives_the_rewrite() {
 }
 
 /// Two devices over one bare remote; `a` archived the secret in the note named `name`, `b` has it.
-struct Pair {
-    env: Env,
-    remote: PathBuf,
-    a: PathBuf,
-    b: PathBuf,
+pub(super) struct Pair {
+    pub(super) env: Env,
+    pub(super) remote: PathBuf,
+    pub(super) a: PathBuf,
+    pub(super) b: PathBuf,
 }
 
-fn pair(tag: &str, name: &[u8]) -> Pair {
+pub(super) fn pair(tag: &str, name: &[u8]) -> Pair {
     let env = Env::new(tag);
     let remote = env.bare();
     let (a, b) = (env.vault("a", &remote), env.vault("b", &remote));

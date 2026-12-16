@@ -73,6 +73,8 @@ mod purge_blocks_tests;
 mod purge_names_tests;
 #[cfg(all(test, unix))]
 mod purge_race_tests;
+#[cfg(all(test, unix))]
+mod purge_search_tests;
 #[cfg(test)]
 mod purge_sync_tests;
 #[cfg(test)]
