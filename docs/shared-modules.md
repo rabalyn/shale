@@ -39,7 +39,7 @@ base and shared, never another feature.
 
 ## The vault and its index
 
-- `vault` the vault: a folder of notes and drawings with an index of links, tasks and tags; use it to read the notes, backlinks, outgoing links and file entries.
+- `vault` the vault: a folder of notes and drawings with an index of links, tasks and tags; use it to read the notes, backlinks, outgoing links and file entries. `vault::bytes_may_hold(bytes, text)` says whether a file that cannot be decoded (`decode_note`) may still hold a text, also as UTF-16 with or without a mark, for the code that must name such a file and not pass it over (CHAT-577).
 - `vault_cache` what the window works out from the whole vault (backlinks, unlinked mentions, tasks) and keeps while the vault is unchanged; use it when a view needs those and must not scan again each frame.
 - `vault_watch` the system's file watching (inotify, FSEvents, ReadDirectoryChangesW); it only says that something changed or events may be lost, the scan finds out what.
 - `linkage` the one rule for which notes and drawings are linked (behind `orphan`, `no-backlinks` and the unlinked view); use it, do not count links yourself.
