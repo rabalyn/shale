@@ -203,7 +203,9 @@ Handbook/                     the book: its title is the folder note's `title`, 
 ```
 
 - **Chapters are notes.** Every note of the folder and its subfolders is a chapter, except one with
-  `export: false` in its properties. Pictures, drawings, PDFs, sounds and videos are no chapters: they are
+  `export: false` in its properties, or one that Shale cannot read (damaged text): it is left out, and the warnings name it
+  with the reason. Exporting such a note alone is an error that names it, and a note that embeds it shows "Note “X” could
+  not be read" in its place. If the folder's own note cannot be read, the export stops and says so. Pictures, drawings, PDFs, sounds and videos are no chapters: they are
   printed where a note embeds them. Folders that start with `.` or `_`, the folders `exports` and `templates`
   of the vault and folders without a chapter are left out.
 - **The folder note** introduces a folder: `index.md`, else `README.md`, else the note named like the

@@ -69,7 +69,12 @@ fn chapter(vault: &Vault, card: &Card) -> Chapter {
     // (the properties of the card's note: read without its versions of the person's, OWN-020)
     let text = crate::markdown::export_prep::note_text_quiet(vault, &card.rel);
     let text = &*text;
-    Chapter { rel: card.rel.clone(), title: book::property(text, "title").unwrap_or_else(|| card.title.clone()), left_out: book::left_out(text), part: crate::markdown::labels::Role::of_note(text) }
+    Chapter {
+        rel: card.rel.clone(),
+        title: book::property(text, "title").unwrap_or_else(|| card.title.clone()),
+        left_out: book::left_out(text) || crate::markdown::export_prep::unreadable(vault, &card.rel).is_some(),
+        part: crate::markdown::labels::Role::of_note(text),
+    }
 }
 
 /// The reading order of the board `rel`, or why there is no board.

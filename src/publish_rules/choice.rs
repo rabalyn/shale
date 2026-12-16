@@ -21,6 +21,30 @@ pub struct Choice {
     /// the private notes the rules would have chosen but that are held back until their type is
     /// ticked or they say `publish: true` (SITE-056), in path order
     pub held_back: Vec<PathBuf>,
+    /// the notes that cannot be read (their text is empty, so no rule can look at it) and that the rules would choose or hold back by their place and name alone (#1488); they are
+    /// not published, and what they say about themselves (`publish: false`) is not known
+    pub unreadable: Vec<PathBuf>,
+}
+
+impl Choice {
+    /// One line for the result of a run that says which notes were not published because they cannot be read, or None (#1488). One note is named with its reason, several are listed
+    /// by name, the first few only.
+    pub fn unreadable_words(&self, vault: &Vault) -> Option<String> {
+        const NAMED: usize = 3;
+        let names: Vec<String> = self.unreadable.iter().map(|r| crate::vault::rel_to_string(r)).collect();
+        match self.unreadable.as_slice() {
+            [] => None,
+            [one] => {
+                let why = crate::markdown::export_prep::unreadable(vault, one).unwrap_or_default();
+                Some(format!("{}, so it is not published (the rules may have chosen it)", crate::markdown::export_prep::could_not_read(&names[0], &why)))
+            }
+            _ => {
+                let more = names.len().saturating_sub(NAMED);
+                let shown = names.iter().take(NAMED).map(|n| format!("“{n}”")).collect::<Vec<_>>().join(", ");
+                Some(format!("{} notes could not be read, so they are not published (the rules may have chosen them): {shown}{}", names.len(), if more > 0 { format!(" and {more} more") } else { String::new() }))
+            }
+        }
+    }
 }
 
 /// [`choice`] with other rules and the note property `key` that wins over them (the XWiki export, XWIKI-001).
@@ -31,7 +55,15 @@ pub fn choice_by(vault: &Vault, settings: &crate::vault_state::VaultSettings, pu
     for rel in notes {
         let n = &vault.notes[rel];
         // a note that cannot be read is no note (DATA-008); a file that may not be written is no page (SITE-003…SITE-005)
-        if n.unreadable.is_some() || !file_allowed(rel) || !vault.file(rel).is_some_and(|f| f.kind == crate::vault::FileKind::Note) {
+        if !file_allowed(rel) || !vault.file(rel).is_some_and(|f| f.kind == crate::vault::FileKind::Note) {
+            continue;
+        }
+        if n.unreadable.is_some() {
+            // its own `publish:` cannot be read: the rules by place, name and type alone say whether it could concern them (#1488)
+            let c = Candidate { rel, text: "", tags: &[] };
+            if rules::chosen_by(publish, settings, &c, key) || rules::held_back(publish, settings, &c) {
+                out.unreadable.push(rel.clone());
+            }
             continue;
         }
         // a board's tags are those of its page, not those of its lanes' queries (SITE-045)

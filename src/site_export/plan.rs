@@ -135,8 +135,11 @@ pub fn build_with(vault: &Vault, web_images: bool) -> Result<Export, String> {
         return Ok(empty_site("Publishing is off for this vault (publish.enabled in .shale/settings.json), so the site has no note".into(), address.as_deref()));
     }
     // a note with a marker of the person's version that has no partner is left out of the site, and the result says so (OWN-020)
-    let (published, refused): (Vec<PathBuf>, Vec<PathBuf>) = chosen_notes(vault, &settings).into_iter().partition(|rel| markdown::export_prep::refusal(vault, rel).is_none());
-    let refused: Vec<String> = refused.iter().filter_map(|rel| markdown::export_prep::refusal(vault, rel)).collect();
+    let chosen = choice(vault, &settings);
+    let (published, refused): (Vec<PathBuf>, Vec<PathBuf>) = chosen.chosen.iter().cloned().partition(|rel| markdown::export_prep::refusal(vault, rel).is_none());
+    let mut refused: Vec<String> = refused.iter().filter_map(|rel| markdown::export_prep::refusal(vault, rel)).collect();
+    // a note that cannot be read is not published, and the result says so (#1488)
+    refused.extend(chosen.unreadable_words(vault));
     if published.is_empty() {
         return Ok(empty_site("No note is chosen for publishing by the rules of this vault, so the site has no note".into(), address.as_deref()));
     }

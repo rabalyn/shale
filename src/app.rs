@@ -3652,11 +3652,27 @@ impl ShaleApp {
         self.notes.get(rel).map(|n| n.text.clone()).or_else(|| self.vault.as_ref().and_then(|v| v.notes.get(rel)).map(|n| n.text.clone())).unwrap_or_default()
     }
 
+    /// The error that ends the export of the note `rel` when it cannot be read (#1488): the buffer's own state when the note is open (it may keep the last text of a file
+    /// that became unreadable, which must not be exported), else the vault's. It names the note and the reason; nothing is written.
+    pub(crate) fn refuse_unreadable(&self, rel: &Path) -> Result<(), String> {
+        let why = match self.notes.get(rel) {
+            Some(doc) => doc.unreadable.clone(),
+            None => self.vault.as_ref().and_then(|v| crate::markdown::export_prep::unreadable(v, rel)),
+        };
+        match why {
+            Some(why) => Err(format!("{}, so it is not exported", crate::markdown::export_prep::could_not_read(&crate::vault::rel_to_string(rel), &why))),
+            None => Ok(()),
+        }
+    }
+
     /// Lay the PDF of the dialog's note or drawing out as a task (PDF-001, JOB-017): the window stays
     /// free, the export can be stopped before the next picture, and nothing is written until it is done.
     pub fn start_note_export(&mut self, d: &mut crate::pdf::export_dialog::ExportDialog, ctx: &egui::Context) -> Result<(), String> {
         use crate::pdf::note_export::{NoteExport, What, Work};
         self.flush_all();
+        if !d.drawing {
+            self.refuse_unreadable(&d.rel)?;
+        }
         let fonts = if d.drawing {
             None
         } else {
@@ -3888,6 +3904,7 @@ impl ShaleApp {
         };
         // the add-on makes the PDF; without it nothing starts and the dialog shows the note (EXT-275)
         let addon = self.tex.latex.clone().map_err(|note| latex_engine::missing_text(&note))?;
+        self.refuse_unreadable(&d.rel)?;
         let text = self.note_text(&d.rel);
         let column = self.editor_column(&d.rel);
         // the fonts the window knows and the vault's own choice (TEX-059)
@@ -5780,6 +5797,31 @@ mod export_tests {
         // a file where a folder is needed: cannot be written on any system
         dialog.path = d.join("Notes and links.md").join("x.pdf").to_string_lossy().into_owned();
         assert!(export_now(&mut app, &mut dialog).is_err());
+    }
+
+    // spec: PDF-001, DATA-008, #1488
+    #[test]
+    fn pdf_001_the_export_of_a_note_that_cannot_be_read_is_an_error_that_names_it_and_writes_nothing_also_when_the_open_buffer_kept_its_text() {
+        let (mut app, d) = test_app("unreadable");
+        std::fs::write(d.join("Bad.md"), crate::markdown::export_unreadable_tests::DAMAGED).unwrap();
+        app.vault.as_mut().unwrap().rescan();
+        let why = app.vault.as_ref().unwrap().notes[Path::new("Bad.md")].unreadable.clone().unwrap();
+        app.open_export_dialog(Path::new("Bad.md"));
+        let Some(Modal::Export(mut dialog)) = app.modal.take() else { panic!("the export dialog opens") };
+        dialog.engine = crate::pdf::export_dialog::ExportEngine::Builtin;
+        // (removing `refuse_unreadable` in `start_note_export` lays out an empty document)
+        let e = app.start_note_export(&mut dialog, &egui::Context::default()).unwrap_err();
+        assert!(e.contains("“Bad.md”") && e.contains(&why), "{e}");
+        assert!(!dialog.note_working() && !d.join("exports").join("Bad.pdf").exists(), "nothing was started or written");
+        // a note that became unreadable while it is open keeps its last text in the buffer: that text is not exported either
+        app.open(Path::new("Notes and links.md"), false);
+        app.notes.get_mut(Path::new("Notes and links.md")).unwrap().unreadable = Some("damaged UTF-8 (byte 7)".into());
+        app.open_export_dialog(Path::new("Notes and links.md"));
+        let Some(Modal::Export(mut dialog)) = app.modal.take() else { panic!("the export dialog opens") };
+        dialog.engine = crate::pdf::export_dialog::ExportEngine::Builtin;
+        let e = app.start_note_export(&mut dialog, &egui::Context::default()).unwrap_err();
+        assert!(e.contains("“Notes and links.md”") && e.contains("damaged UTF-8 (byte 7)"), "{e}");
+        assert!(!dialog.note_working() && !d.join("exports").join("Notes and links.pdf").exists());
     }
 
     // spec: PDF-001, JOB-010, JOB-017

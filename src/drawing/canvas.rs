@@ -326,7 +326,12 @@ pub fn decorate(scene: &mut Scene, vault: &crate::vault::Vault, rel: &Path) {
             let heading = sub.filter(|s| !s.starts_with('^'));
             let mut lines = vec![title];
             // (a card of a canvas shows the note without its versions of the person's: it is drawn and exported, OWN-020)
-            lines.extend(excerpt(&crate::markdown::export_prep::note_text_quiet(vault, &file), heading, w, h));
+            // a note that cannot be read says so, not an empty card (#1488); the reason is not drawn (it may name a path)
+            if crate::markdown::export_prep::unreadable(vault, &file).is_some() {
+                lines.push("(could not be read)".to_string());
+            } else {
+                lines.extend(excerpt(&crate::markdown::export_prep::note_text_quiet(vault, &file), heading, w, h));
+            }
             let text = lines.join("\n");
             if let Some(l) = scene.elements.iter_mut().find(|e| e.id == label) {
                 l.text = Some(text.clone());
@@ -518,6 +523,18 @@ mod tests {
         assert!(s.embedded.iter().any(|(id, target)| *id == pic.extra["fileId"] && target == "wide.png"));
         let at = |id: &str| s.elements.iter().position(|e| e.id == id).unwrap();
         assert_eq!(at("p-picture"), at("p") + 1);
+    }
+
+    // spec: EDIT-184, #1488
+    #[test]
+    fn edit_184_a_file_card_of_a_note_that_cannot_be_read_says_so_and_not_an_empty_excerpt() {
+        let d = test_dir::TestDir::new("canvas-unreadable");
+        std::fs::write(d.join("Bad.md"), crate::markdown::export_unreadable_tests::DAMAGED).unwrap();
+        let v = crate::vault::Vault::open(&d).unwrap();
+        let mut s = to_scene(r#"{"nodes":[{"id":"n","type":"file","file":"Bad.md","x":0,"y":0,"width":300,"height":200}],"edges":[]}"#).unwrap();
+        decorate(&mut s, &v, Path::new("Map.canvas"));
+        // (removing the check in `decorate` shows the title and nothing under it)
+        assert_eq!(el(&s, "n-text").text.as_deref(), Some("Bad\n(could not be read)"));
     }
 
     // spec: DRAW-012, EDIT-184

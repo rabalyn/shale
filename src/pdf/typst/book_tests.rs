@@ -269,3 +269,17 @@ fn edit_316_no_comment_mark_pairs_across_the_notes_of_a_typst_book() {
     let w = write_book(&v, Path::new("Book"), &opts(false), None).unwrap();
     check("the Typst book", &|word| w.source.contains(word), &|word| w.source.contains(word));
 }
+
+// spec: BOOK-028, #1488
+#[test]
+fn book_028_a_note_that_cannot_be_read_is_no_chapter_of_the_typst_book_and_the_warnings_name_it_once() {
+    let dir = TestDir::with_name("typst-book-unreadable", "vault");
+    std::fs::create_dir_all(dir.join("Book")).unwrap();
+    std::fs::write(dir.join("Book/Alpha.md"), "# Alpha\n\nalpha words\n").unwrap();
+    std::fs::write(dir.join("Book/Bad.md"), crate::markdown::export_unreadable_tests::DAMAGED).unwrap();
+    let v = Vault::open(&dir).unwrap();
+    let w = write_book(&v, Path::new("Book"), &opts(false), None).unwrap();
+    assert!(w.source.contains("alpha words") && !w.source.contains("nderungen") && !w.source.contains("SECRETTEXT"), "{}", w.source);
+    // (removing `plan.unreadable_warnings` in `typst::book::write_book` leaves the note out without a word)
+    assert_eq!(w.warnings.iter().filter(|x| x.contains("“Book/Bad.md”")).count(), 1, "{:?}", w.warnings);
+}

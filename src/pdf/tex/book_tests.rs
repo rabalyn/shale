@@ -603,3 +603,13 @@ fn edit_316_no_comment_mark_pairs_across_the_notes_of_a_latex_book() {
     let tex = tex_of(&v, "thesis", &ExportOptions::for_note());
     check("the LaTeX book", &|w| tex.contains(w), &|w| tex.contains(w));
 }
+
+// spec: BOOK-014, #1488
+#[test]
+fn book_014_a_note_that_cannot_be_read_is_no_chapter_of_the_tex_book_and_the_warnings_name_it_once() {
+    let (v, _d) = vault("unreadable", &[("Book/Alpha.md", b"# Alpha\n\nalpha words\n"), ("Book/Bad.md", crate::markdown::export_unreadable_tests::DAMAGED)]);
+    let doc = write_as(&v, "thesis", &ExportOptions::for_note(), &[("author", "Ada")]).unwrap_or_else(|e| panic!("{e}"));
+    assert!(doc.tex.contains("alpha words") && !doc.tex.contains("SECRETTEXT") && !doc.tex.contains("nderungen"), "{}", doc.tex);
+    // (removing `plan.unreadable_warnings` in `tex::book::write_book_in_shale` leaves the note out without a word)
+    assert_eq!(doc.warnings.iter().filter(|x| x.contains("“Book/Bad.md”")).count(), 1, "{:?}", doc.warnings);
+}

@@ -710,3 +710,17 @@ fn ext_159_a_note_with_a_comment_that_holds_a_sign_nothing_closes_is_left_out_wi
         assert!(built.plan.check_only(&["A.md".to_string()]).unwrap_err().contains("is not sent"), "{form}");
     }
 }
+
+// spec: EXT-134, #1488
+#[test]
+fn ext_134_a_note_that_cannot_be_read_is_not_sent_and_the_warnings_name_it_once_with_its_reason() {
+    let dir = TestDir::new("sinks-choose-unreadable");
+    std::fs::write(dir.join("Bad.md"), crate::markdown::export_unreadable_tests::DAMAGED).unwrap();
+    let vault = vault_of(&dir, &[("A.md", "# A\n")]);
+    let built = build(&vault, &VaultSettings::default(), &rules(|r| r.all_notes = true), &decl(json!({})), &no_render, &mut HashCache::default()).unwrap();
+    assert_eq!(keys(&built), [("A.md".to_string(), EntryKind::Note)]);
+    // (removing `chosen.unreadable_words` in `choose::build_with` sends nothing and says nothing)
+    let said: Vec<&String> = built.warnings.iter().filter(|w| w.contains("“Bad.md”")).collect();
+    assert_eq!(said.len(), 1, "{:?}", built.warnings);
+    assert!(said[0].contains(&vault.notes[std::path::Path::new("Bad.md")].unreadable.clone().unwrap()), "{said:?}");
+}

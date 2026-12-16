@@ -1101,3 +1101,24 @@ fn own_020_no_file_of_the_site_holds_a_version_of_the_person_not_even_in_an_embe
     assert!(e.warnings.iter().any(|w| w.contains("“C.md” is left out") && w.contains("line 3")), "the note is named: {:?}", e.warnings);
     assert!(!e.notes.iter().any(|(n, _)| n == "C.md"), "and it is not in the site");
 }
+
+// spec: SITE-002, #1488
+#[test]
+fn site_002_notes_that_cannot_be_read_are_not_published_and_the_result_says_so_in_one_line() {
+    let f = Fixture::with("s1488", "\"all_notes\": true", &[("Plan.md", "# Plan\n\nwords\n")]);
+    f.bytes("Bad.md", crate::markdown::export_unreadable_tests::DAMAGED);
+    let one = super::plan::build(&f.vault()).unwrap();
+    assert_eq!(written_notes(&one), ["Plan.md"]);
+    // (removing `chosen.unreadable_words` in `plan::build_with` leaves the note out without a word)
+    let said: Vec<&String> = one.warnings.iter().filter(|w| w.contains("“Bad.md”")).collect();
+    assert_eq!(said.len(), 1, "{:?}", one.warnings);
+    assert!(said[0].contains(&f.vault().notes[std::path::Path::new("Bad.md")].unreadable.clone().unwrap()), "{said:?}");
+    // many: one line, and not all of them by name
+    for n in ["B2", "B3", "B4", "B5"] {
+        f.bytes(&format!("{n}.md"), crate::markdown::export_unreadable_tests::DAMAGED);
+    }
+    let many = super::plan::build(&f.vault()).unwrap();
+    let lines: Vec<&String> = many.warnings.iter().filter(|w| w.contains("could not be read")).collect();
+    assert_eq!(lines.len(), 1, "{:?}", many.warnings);
+    assert!(lines[0].starts_with("5 notes") && lines[0].contains("and 2 more"), "{lines:?}");
+}
