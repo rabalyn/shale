@@ -155,45 +155,48 @@ def wait_window(env):
 # ---------------------------------------------------------------- the work of a kind
 
 
-def signin_lines(env):
-    """The xrig lines of the Matrix sign-in: Settings, the search over all settings, the page, Tab to the field, the address and Enter (see `[accounts]` of points.toml:
-    derived from the source, not run). The address is the copy's: the container ports of the stack equal the published ones."""
-    a = env.acct
-    address = f"https://matrix.shale.test:{env.copy['port']}"
-    enter, tab = "{} K ff0d 0", "{} K ff09 0"
-    lines = list(a["signin_open"]) + ["400 K 66 2"] + drivers.type_lines(a["signin_search"], 800)
-    t = 800 + 45 * len(a["signin_search"]) + 600
-    lines.append(enter.format(t))
-    lines += [tab.format(t + 800 + 150 * i) for i in range(a["signin_tabs"])]
-    t += 800 + 150 * a["signin_tabs"] + 400
-    lines += drivers.type_lines(address, t)
-    lines.append(enter.format(t + 45 * len(address) + 400))
-    return lines
-
-
-def signin_matrix(env):
-    """Matrix: Shale signs in only through the browser. In the fence the pretend browser is `xdg-open` (mounted by ui-env for the stack), so the steps are the keys
-    of the sign-in dialog (`signin_lines`); the first sync is sampled from this moment on (its time is `signin_at_s`). Proof: the settings file holds the account Shale
-    made. A picture is taken after the typing and, when it did not work, before the run gives up, so the dry run shows what was on the screen."""
-    t = env.sampler.run_time() if env.sampler else 0.0
-    if env.sampler:
-        env.rec["durations"]["signin_at_s"] = round(t, 1)
-    env.win.xr(signin_lines(env), 1, wait=env.g["start_timeout_s"])
-    runone.shot(env, "signin-typed")
+def cli_signin(env):
+    """Matrix: Shale signs in through the browser, and in the fence the pretend browser is `xdg-open` (mounted by ui-env for the stack). The sign-in is made before the measured
+    start, not sampled, by the command `shale matrix-signin --legacy <address>` (src/extension/chat/cli.rs:230: the same helper, the same add-on folder `accounts_root`, the same
+    keyring layer, no window), in the same fence and profile. `--legacy` skips the question for an account service (MAS) which this Synapse has not: without it the helper falls
+    back to single sign-on by itself (crates/shale-addon-matrix/src/signin.rs:84, `is_not_supported`), with it the probe is not made. Proof: exit code 0 and the account in the
+    add-on's `accounts.json`. The command only signs in (client, session in the keyring, an SDK store): no sync of rooms runs after it (its helper ends with it), so the first
+    sync, the room list and the messages are what the sampled start does. Raises `RuntimeError` with the reason and a picture's name when it did not work."""
+    args = ["matrix-signin", "--legacy", env.plan["address"]]
+    launch(env, True, args, sampled=False)
     end = time.monotonic() + env.acct["signin_timeout_s"]
+    while env.fence.proc.poll() is None and time.monotonic() < end:
+        tick(env)
+        time.sleep(0.5)
+    rc = env.fence.proc.poll()
+    if rc != 0:
+        env.fence.stop(env.g["quit_timeout_s"])
+        raise RuntimeError(f"`shale matrix-signin` {'did not end within ' + str(env.acct['signin_timeout_s']) + ' s' if rc is None else 'ended with exit code ' + str(rc)} (see the log of the run)")
+    book = os.path.join(env.profile, "data", "shale", "addons", "matrix", "accounts.json")
+    try:
+        text = open(book, encoding="utf-8").read()
+    except OSError:
+        text = ""
+    if "@anna:shale.test" not in text:
+        raise RuntimeError("`shale matrix-signin` ended 0 but the add-on's list of accounts has no @anna:shale.test")
+    env.fence.stop(env.g["quit_timeout_s"])
+
+
+def wait_chat_entry(env):
+    """D14: the window at its start restores the account of the add-on (`AccountCmd::Restore`, src/chat/state.rs:304) and the settings file gets its `[[chat_accounts]]` entry
+    from the result (src/app/chat.rs:92); the archive's consent and room go into that entry, so a start that is not sampled waits for it."""
     path = os.path.join(env.profile, "config", "shale", "config.toml")
+    end = time.monotonic() + env.acct["signin_timeout_s"]
     while time.monotonic() < end:
         tick(env)
         try:
             if "chat_accounts" in open(path, encoding="utf-8").read():
-                if env.sampler:
-                    env.rec["durations"]["signin_s"] = round(env.sampler.run_time() - t, 1)
                 return
         except OSError:
             pass
         time.sleep(1.0)
-    runone.shot(env, "signin-failed")
-    raise RuntimeError(f"the sign-in to Matrix did not show in the settings within {env.acct['signin_timeout_s']} s: the keys of signin_lines (points.toml [accounts]) did not do it, see the picture signin-failed")
+    runone.shot(env, "chat-entry-missing")
+    raise RuntimeError(f"the window did not write the chat account into the settings within {env.acct['signin_timeout_s']} s after its start")
 
 
 def scroll_feed(env):
@@ -249,8 +252,6 @@ def first_sync(env):
     watch = syncwatch.Watch(env.expect, a["quiet_min"] * 60, env.cfg["sampler"]["settle_cpu_low_cores"], stuck_s=a["stuck_min"] * 60)
     runone.shot(env, "start")
     step = None
-    if env.plan["workload"] == "signin":
-        signin_matrix(env)
     if env.plan["workload"] == "scroll":
         step = scroll_feed(env)
     t0 = env.sampler.run_time()
@@ -314,9 +315,9 @@ def run_command(env):
             raise RuntimeError(f"the import wrote {got} notes, the source has {env.expect['count']} pages")
         env.rec["durations"]["sync_count"] = got
     if env.expect["sign"] == "cli-rest":
-        got = syncwatch.xwiki_pages(env.expect["port"], env.expect["space"])
-        if got < env.expect["count"]:
-            raise RuntimeError(f"the push left {got} pages below {env.expect['space']} on the server, the vault has {env.expect['count']} notes")
+        got, asked = syncwatch.xwiki_pages(env.expect["port"], env.expect["space"], env.vault)
+        if asked < env.expect["count"] or got < asked:
+            raise RuntimeError(f"the server has {got} of the {asked} notes of the vault as pages below {env.expect['space']} (the seeding made {env.expect['count']})")
         env.rec["durations"]["sync_count"] = got
     rows = env.sampler.rows_since()
     window = [r for r in rows if rows[-1]["t"] - r["t"] <= env.cfg["sampler"]["settle_window_s"] and r["total"] is not None]
@@ -342,9 +343,10 @@ def keep_profile(env):
 def archive_run(env):
     """D14: sign in (a start that is not measured), switch the archive of the room on in the settings file as Shale stores it (the consent and the room,
     CHAT-400, CHAT-409, `since` 0: from the beginning), end Shale, start it again and measure until the room's notes are written and the store is quiet."""
-    launch(env, True, ["--vault", "/vault"], sampled=False)
+    cli_signin(env)
+    launch(env, False, ["--vault", "/vault"], sampled=False)
     wait_window(env)
-    signin_matrix(env)
+    wait_chat_entry(env)
     env.fence.stop(env.g["quit_timeout_s"])
     path = os.path.join(env.profile, "config", "shale", "config.toml")
     accounts.switch_archive_on(path, accounts.matrix_room(env.copy, env.p["archive_room"]), env.acct["archive_consent_date"])
@@ -372,12 +374,16 @@ ENCRYPTED_NOTE = ("the encrypted half of the rooms is listed but its messages ar
 
 def work(env):
     if env.p["kind"] == "matrix" and env.p["driver"] == "acct-sync":
-        env.rec.setdefault("notes", []).append("Matrix: no room is opened, this is the memory after sign-in and the first sync with the room list; " + ENCRYPTED_NOTE)
+        env.rec.setdefault("notes", []).append("Matrix: the sign-in was made before the sampled start by `shale matrix-signin` (it syncs no room), no room is opened: this is the memory of the first sync with the room list; " + ENCRYPTED_NOTE)
     prepare(env)
     if env.p["driver"] == "acct-archive":
         return archive_run(env)
     args = env.plan["cli"] or ["--vault", "/vault"]
-    launch(env, env.first_run or bool(env.plan["cli"]), args)
+    first_start = env.first_run or bool(env.plan["cli"])
+    if env.plan["workload"] == "cli-signin" and env.first_run:
+        cli_signin(env)  # unsampled, in the same fence and profile
+        first_start = False  # the profile holds the settings file the sign-in start copied
+    launch(env, first_start, args)
     if env.plan["cli"]:
         run_command(env)
     elif env.first_run:

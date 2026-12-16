@@ -51,18 +51,9 @@ feed_pointer = "700 500"      # xrig `M x y`: the pointer is moved into the feed
 feed_wheel_clicks = 15        # xrig `W d n`: wheel clicks down per round of scrolling the Feeds view (src/social/feed_ui.rs loads more when the end of the list is in view)
 feed_stall_rounds = 12        # rounds with no new post in the index: the scrolling has reached the end of what the server gives
 archive_consent_date = "2026-12-01 00:00:00"   # the date kept with the consent of D14 (the sentence is typed by a person; the harness writes the answer as Shale stores it)
-# The keys of the Matrix sign-in, as xrig lines (`<ms> K <keysym hex> <modifiers: 2 = Ctrl>`). DERIVED FROM THE SOURCE, NOT RUN: Ctrl+, opens Settings (`global.settings`,
-# src/keys.rs), Ctrl+F puts the keyboard in the search over all settings (src/settings/find.rs), the text finds "Matrix accounts and saving chats" (src/settings/registry.rs)
-# and Enter goes to the Matrix tab; Tab then walks the focusable widgets after the search field (the tab buttons and the page's widgets) `signin_tabs` times to the field
-# "@you:example.org or example.org" (src/chat/accounts_ui.rs `sign_in`), where the address is typed and Enter signs in. `signin_tabs` is a GUESS (the order of the widgets is
-# not written anywhere): the dry run shows in the pictures (`signin-typed`, `signin-failed`) where the text went, and the number is data here. The address is
-# `https://matrix.shale.test:<port of the copy>`: the stack's container ports equal the published ones (tests/matrix-env/compose.yaml), the fence gives the name to the
-# copy's container, and its pretend provider is on port + 32 (its redirect prefix is made from the same port).
-signin_open = [
-  "0 K 2c 2",
-]
-signin_search = "matrix accounts"
-signin_tabs = 25
+# Matrix signs in before the measured start, without a window and not sampled: `shale matrix-signin --legacy https://matrix.shale.test:<port of the copy>` in the same fence and
+# the same profile (src/extension/chat/cli.rs, CHAT-241, EXT-182). Its exit code and the add-on's `accounts.json` say whether it worked; no key and no pixel is involved. The
+# stack's container ports equal the published ones (tests/matrix-env/compose.yaml) and its pretend provider is on port + 32, whose redirect prefix is made from the same port.
 [accounts.seed_timeout_s]     # the most a seeding may take (a seeding goes on where it stopped, so a second start of the stage continues)
 mail = 7200
 calendar = 1800

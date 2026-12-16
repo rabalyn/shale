@@ -20,7 +20,7 @@ address, as in src/addon_caldav/env_tests.rs); `[[social_accounts]]` is copied a
 `ChatAccountEntry` (src/chat/mod.rs:63); the importer id `dokuwiki/import` (crates/shale-addon-dokuwiki/manifest.toml:19, `import.addon` of src/cli/table.rs:192) and the command
 `publish xwiki` (sink `push`, manifest.toml:20, `publish.addon` of src/cli/table.rs:117); the sink's password is `credential::store(addon, sink id, field)` (src/extension/sink/net.rs:173).
 NOT RUN in Shale: none of these files was loaded by a real Shale.
-  matrix    only `enabled_addons`: Shale signs in through the browser (the stack's pretend browser is `xdg-open` in the fence), `acctrun` drives that sign-in
+  matrix    only `enabled_addons`: Shale signs in through the browser (the stack's pretend browser is `xdg-open` in the fence); `acctrun.cli_signin` runs `shale matrix-signin --legacy <address>` before the measured start
   dokuwiki  no account: the command `shale import dokuwiki/import /import --folder <new folder>` (the importer is `dokuwiki/import`, EXT-145)
   xwiki     the vault of the seeding (its `.shale/settings.json` names the sink) and the command `shale publish xwiki`
 """
@@ -142,7 +142,8 @@ def plan(kind, copy, p, run, secrets_dir, token_of=None):
     elif kind == "matrix":
         stacks, env = ["matrix"], ["SSL_CERT_FILE=/certs/matrix/ca.crt"]
         out["expect"] = {"sign": "quiet", "count": int(seed.get("counts", {}).get("messages", 0)), "helper": "helper:matrix"}
-        out["workload"] = "signin"
+        out["workload"] = "cli-signin"
+        out["address"] = f"https://matrix.shale.test:{copy['port']}"
     elif kind == "dokuwiki":
         mounts.append((copy["dir"], "/import", "ro"))
         out["cli"] = ["import", "dokuwiki/import", "/import", "--folder", "DokuWiki", "--vault", "/vault"]

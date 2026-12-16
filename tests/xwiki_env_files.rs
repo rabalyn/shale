@@ -27,7 +27,7 @@ fn dev_100_the_stack_is_the_pinned_office_version_listens_on_loopback_only_and_t
     }
     // the machine-wide lock of the podman stacks (DEV-034) and the time limit of the start (DEV-095)
     assert!(script.contains("up|down|reset) . ../env-lock.sh; . ../env-up.sh; shale_env_lock"), "up, down and reset take the lock");
-    assert!(script.contains("shale_env_limited \"${COMPOSE%% *}\" shale-xwiki-env"), "the start of the containers has its time limit");
+    assert!(script.contains("shale_env_limited \"${COMPOSE%% *}\" \"$PROJECT\""), "the start of the containers has its time limit and names the containers of the project (shale-xwiki-env unless a copy)");
     // the one extension-free switch that makes the login possible
     assert!(script.contains("xwiki.superadminpassword"), "superadmin is switched on in xwiki.cfg");
     let readme = read("tests/xwiki-env/README.md");

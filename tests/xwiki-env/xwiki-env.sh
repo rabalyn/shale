@@ -261,7 +261,7 @@ case "${1:-}" in
       : > "$WORK/flavor-installed"
     fi
     # shellcheck disable=SC2086 # COMPOSE is a command and its words
-    shale_env_limited "${COMPOSE%% *}" shale-xwiki-env $COMPOSE -p "$PROJECT" -f compose.yaml up -d 7>&-
+    shale_env_limited "${COMPOSE%% *}" "$PROJECT" $COMPOSE -p "$PROJECT" -f compose.yaml up -d 7>&-
     wait_http "${SHALE_XWIKI_ENV_WAIT:-600}" || { echo "XWiki did not come up on $URL (see: $0 logs)" >&2; exit 1; }
     if [ ! -f "$WORK/flavor-installed" ]; then
       install_flavor "${SHALE_XWIKI_ENV_FLAVOR_WAIT:-3600}" || exit 1
@@ -273,7 +273,7 @@ case "${1:-}" in
     if [ "$COPY" = 0 ] && [ "$use_snapshot" = 1 ] && [ ! -f "$SNAP/data.tar" ]; then
       snapshot_save
       # shellcheck disable=SC2086
-      shale_env_limited "${COMPOSE%% *}" shale-xwiki-env $COMPOSE -p "$PROJECT" -f compose.yaml up -d 7>&-
+      shale_env_limited "${COMPOSE%% *}" "$PROJECT" $COMPOSE -p "$PROJECT" -f compose.yaml up -d 7>&-
       wait_http "${SHALE_XWIKI_ENV_WAIT:-600}" || { echo "XWiki did not come up again on $URL (see: $0 logs)" >&2; exit 1; }
     fi
     echo "XWiki test environment is up on $URL. See tests/xwiki-env/README.md for the accounts."

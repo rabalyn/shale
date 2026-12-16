@@ -336,7 +336,7 @@ def matrix_dokuwiki_and_xwiki_have_their_own_ways_in():
     """matrix: only the add-on is on (the sign-in is driven); dokuwiki: the import command on the mounted folder; xwiki: the push command; the secrets file is mode 0600"""
     with Tmp() as tmp:
         pm = accounts.plan("matrix", seeded("matrix", tmp, counts={"messages": 1000}), {}, RUN, tmp)
-        assert parse(pm) == {"enabled_addons": ["matrix"]} and pm["workload"] == "signin" and pm["stack_args"][-2:] == ["--stack-dir", f"matrix={tmp}/matrix"]
+        assert parse(pm) == {"enabled_addons": ["matrix"]} and pm["workload"] == "cli-signin" and pm["stack_args"][-2:] == ["--stack-dir", f"matrix={tmp}/matrix"]
         pd = accounts.plan("dokuwiki", seeded("dokuwiki", tmp, counts={"pages": 100}), {}, RUN, tmp)
         assert pd["cli"][:3] == ["import", "dokuwiki/import", "/import"] and pd["mounts"] == [(os.path.join(tmp, "dokuwiki"), "/import", "ro")] and pd["stacks"] == [] and pd["expect"]["sign"] == "cli-notes"
         px = accounts.plan("xwiki", seeded("xwiki", tmp, counts={"pages": 50}), {}, RUN, tmp)
@@ -850,10 +850,49 @@ def the_workloads_are_built_from_the_state_file_the_keys_and_the_wheel_and_nothi
         assert st["version"] == 2 and st["tabs"][1] == {"feed": {"account": "mastodon:anna@social.shale.test", "feed": "home"}} and st["panes"][0]["active"] == 1
         acctrun, env = acct_env(tmp)
         env.copy = {**seeded("matrix", tmp), "port": 19458}
-        lines = acctrun.signin_lines(env)
-        assert lines[0] == "0 K 2c 2" and sum(1 for l in lines if l.endswith("K ff09 0")) == env.acct["signin_tabs"] and lines[-1].endswith("K ff0d 0")
-        typed = "".join(chr(int(l.split()[2], 16)) for l in lines if " K " in l and len(l.split()[2]) <= 2 and l.split()[3] == "0" and int(l.split()[2], 16) >= 32)
-        assert "https://matrix.shale.test:19458" in typed and "matrix accounts" in typed
+        env.plan = accounts.plan("matrix", env.copy, env.p, RUN, tmp)
+        assert env.plan["address"] == "https://matrix.shale.test:19458" and env.plan["workload"] == "cli-signin"
+
+        class Proc:
+            def __init__(self, rc):
+                self.rc = rc
+
+            def poll(self):
+                return self.rc
+
+        class Fx:
+            def __init__(self, rc):
+                self.proc, self.stopped = Proc(rc), False
+
+            def stop(self, grace=0):
+                self.stopped = True
+
+        book = os.path.join(env.profile, "data", "shale", "addons", "matrix")
+        launched = []
+
+        def fake_launch(e, first, args, sampled=True):
+            launched.append((first, args, sampled))
+            e.fence = Fx(0)
+
+        real_launch, acctrun.launch = acctrun.launch, fake_launch
+        try:
+            try:
+                acctrun.cli_signin(env)
+                raise AssertionError("no account in the list")
+            except RuntimeError as e:
+                assert "no @anna:shale.test" in str(e)
+            os.makedirs(book)
+            write(book, "accounts.json", '[{"user_id": "@anna:shale.test"}]')
+            acctrun.cli_signin(env)
+            assert launched[-1] == (True, ["matrix-signin", "--legacy", "https://matrix.shale.test:19458"], False) and env.fence.stopped
+            acctrun.launch = lambda e, first, args, sampled=True: setattr(e, "fence", Fx(1))
+            try:
+                acctrun.cli_signin(env)
+                raise AssertionError("exit 1")
+            except RuntimeError as e:
+                assert "exit code 1" in str(e)
+        finally:
+            acctrun.launch = real_launch
         sent = []
         env.win = type("W", (), {"xr": lambda self, lines, *a, **k: sent.append(lines)})()
         acctrun.scroll_feed(env)()
@@ -911,3 +950,37 @@ def the_matrix_records_say_that_no_room_was_opened_and_the_encrypted_half_was_no
         except RuntimeError:
             pass
         assert env.rec["notes"] and "undecryptable" in env.rec["notes"][0] and "no room is opened" in env.rec["notes"][0] and env.rec["disturbances"] == [] and memdata.validate(env.rec) == [], memdata.validate(env.rec)
+
+
+@test
+def the_xwiki_proof_asks_for_every_note_as_a_nested_page_without_a_cap():
+    """xwiki_pages: one GET per note of the vault at its nested WebHome path (encoded), 404 is a page that is not there, any other error is raised"""
+    import urllib.error
+
+    with Tmp() as tmp:
+        for rel in ("Section 01/Part 1/A b.md", "Section 01/Part 2/C.md", "Top.md"):
+            os.makedirs(os.path.dirname(os.path.join(tmp, rel)) or tmp, exist_ok=True)
+            write(tmp, rel, "x")
+        os.makedirs(os.path.join(tmp, ".shale"))
+        write(os.path.join(tmp, ".shale"), "x.md", "x")
+        asked = []
+
+        class R:
+            status = 200
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+        def opener(req, timeout=0):
+            asked.append(req.full_url)
+            if "C/pages" in req.full_url:
+                raise urllib.error.HTTPError(req.full_url, 404, "no", {}, None)
+            return R()
+
+        found, n = syncwatch.xwiki_pages(19190, "MemorySeed", tmp, opener=opener, workers=1)
+        assert (found, n) == (2, 3)
+        assert "http://127.0.0.1:19190/rest/wikis/xwiki/spaces/MemorySeed/spaces/Section%2001/spaces/Part%201/spaces/A%20b/pages/WebHome" in asked
+        assert not any("number=" in u for u in asked)

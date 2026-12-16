@@ -88,18 +88,36 @@ def growth(kind, data_dir, vault):
     return store_bytes(data_dir, vault)
 
 
-def xwiki_pages(port, space, opener=None):
-    """The pages below the space the push writes to, asked over the server's REST API as the stack's test user (127.0.0.1, the copy's port): an XWQL query for the full names
-    that begin with `<space>.`. NOT RUN against a server: the shape of the answer (`searchResults` of the query resource) is read from the REST documentation."""
+def xwiki_pages(port, space, vault, opener=None, workers=8):
+    """How many of the vault's notes exist as pages on the server, asked over its REST API as the stack's test user (127.0.0.1, the copy's port). One note is one page `WebHome` of
+    nested spaces below `space` (the form the add-on uses: `.../spaces/Docs/spaces/Printers/spaces/Old/spaces/Notes/pages/WebHome`, crates/shale-addon-xwiki, its tests, XWIKI-021),
+    so every nested page is counted and there is no cap on a page size or a number of results: each page is a GET that answers 200 or 404. Returns (found, asked)."""
     import base64
-    import json
+    import concurrent.futures
+    import urllib.error
     import urllib.parse
     import urllib.request
 
-    q = urllib.parse.quote(f"where doc.fullName like '{space}.%'")
-    req = urllib.request.Request(f"http://127.0.0.1:{port}/rest/wikis/xwiki/query?q={q}&type=xwql&number=1000000", headers={"Accept": "application/json", "Authorization": "Basic " + base64.b64encode(b"shale:shale-xwiki-env-user-1").decode()})
-    with (opener or urllib.request.urlopen)(req, timeout=120) as r:
-        return len(json.loads(r.read()).get("searchResults", []))
+    notes = []
+    for dp, dn, fn in os.walk(vault):
+        dn[:] = [d for d in dn if not d.startswith(".")]
+        notes += [os.path.relpath(os.path.join(dp, f), vault) for f in fn if f.endswith(".md")]
+    auth = "Basic " + base64.b64encode(b"shale:shale-xwiki-env-user-1").decode()
+
+    def exists(rel):
+        parts = [space] + rel[: -len(".md")].split(os.sep)
+        path = "".join("/spaces/" + urllib.parse.quote(p, safe="") for p in parts) + "/pages/WebHome"
+        req = urllib.request.Request(f"http://127.0.0.1:{port}/rest/wikis/xwiki{path}", headers={"Authorization": auth, "Accept": "application/json"})
+        try:
+            with (opener or urllib.request.urlopen)(req, timeout=60) as r:
+                return r.status == 200
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                return False
+            raise
+
+    with concurrent.futures.ThreadPoolExecutor(workers) as pool:
+        return sum(pool.map(exists, notes)), len(notes)
 
 
 def read_count(expect, data_dir, vault):
