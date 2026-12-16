@@ -31,8 +31,8 @@ KINDS = {
     "forgejo": {"stack": "forgejo", "script": "tests/forgejo-env/forgejo-env.sh", "port": 14000, "order": "up-seed", "fence": "forgejo"},
     "mastodon": {"stack": "feeds", "script": "tests/feeds-env/feeds-env.sh", "port": 19444, "order": "up-seed", "fence": "feeds"},
     "dokuwiki": {"stack": None, "order": "seed"},
-    "xwiki": {"stack": "xwiki", "script": "tests/xwiki-env/xwiki-env.sh", "order": "seed", "fence": "xwiki",
-               "no_copy": "the xwiki stack has no setting for a project or a port of its own (tests/xwiki-env/xwiki-env.sh), so a copy cannot be made without touching the normal stack"},
+    # a copy restores the offline snapshot of the stack (`snapshot_present`) and never installs the flavor from the network (tests/xwiki-env/xwiki-env.sh, DEV-213)
+    "xwiki": {"stack": "xwiki", "script": "tests/xwiki-env/xwiki-env.sh", "port": 18290, "order": "up-seed", "fence": "xwiki", "snapshot": True},
 }
 # the kinds whose folder the seeding makes itself and refuses to use when it is not empty and has no marker of its own (DEV-192): the harness's marker and the run
 # folder's marker are in the outer folder, the seeding gets a folder `data` below it
@@ -46,6 +46,16 @@ class StackSkipped(Exception):
 
 class StackFailed(Exception):
     """Making or seeding the copy failed: the reason becomes `failed` for the points of that size."""
+
+
+def snapshot_present(env=None):
+    """Whether the XWiki stack's offline snapshot (the two volumes as tar files in `$SHALE_XWIKI_ENV_CACHE`, default `~/.cache/shale-xwiki-env`) is there: a copy restores from it."""
+    env = os.environ if env is None else env
+    cache = env.get("SHALE_XWIKI_ENV_CACHE") or os.path.join(env.get("XDG_CACHE_HOME") or os.path.join(os.path.expanduser("~"), ".cache"), "shale-xwiki-env")
+    try:
+        return any(os.path.isfile(os.path.join(cache, d, "data.tar")) and os.path.isfile(os.path.join(cache, d, "db.tar")) for d in os.listdir(cache))
+    except OSError:
+        return False
 
 
 def default_runner(cmd, env=None, timeout=None, cwd=None):
@@ -142,8 +152,8 @@ class Stacks:
         k = KINDS[kind]
         if size not in SIZES:
             raise StackSkipped(f"{kind}: unknown size {size}")
-        if k.get("no_copy"):
-            raise StackSkipped(k["no_copy"])
+        if k.get("snapshot") and not snapshot_present():
+            raise StackSkipped("the XWiki stack has no offline snapshot (~/.cache/shale-xwiki-env): a copy only restores it and never installs the flavor from the network; start the normal stack once to make one")
         if k.get("tool") and not self.tools.get(k["tool"]):
             raise StackSkipped(f"the tool {k['tool']} was not given (--tool {k['tool']}=PATH; nothing is downloaded)")
         if k.get("upstream") and not (self.upstream and os.path.isdir(self.upstream)):
@@ -173,6 +183,8 @@ class Stacks:
             env.update({"SHALE_ZAMMAD_ENV_PORT": str(port), "SHALE_ZAMMAD_ENV_DIR": folder})
         elif kind == "forgejo":
             env["SHALE_FORGEJO_ENV_PORT"] = str(port)
+        elif kind == "xwiki":
+            env.update({"SHALE_XWIKI_ENV_PORT": str(port), "SHALE_XWIKI_ENV_DIR": os.path.join(os.path.dirname(folder), "stack")})
         elif kind == "mastodon":
             env.update({"SHALE_FEEDS_ENV_PORT": str(port), "SHALE_FEEDS_ENV_DIR": folder})
         return env

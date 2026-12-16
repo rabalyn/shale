@@ -64,6 +64,14 @@ ui --stack-dir mail=/x > /dev/null 2> /dev/null; [ $? -ne 0 ]; ok $? "--stack-di
 ui --stack-dir matrix=relative/dir > /dev/null 2> /dev/null; [ $? -ne 0 ]; ok $? "--stack-dir must be an absolute folder"
 bash "$UI" image-tag 2> /dev/null | grep -q '^localhost/shale-ui-env:[0-9a-f]\{12\}$'; ok $? "image-tag prints the tag and builds nothing"
 
+# the XWiki stack's copy (DEV-213): the refusals happen before anything is started
+XW="$HERE/../tests/xwiki-env/xwiki-env.sh"
+SHALE_XWIKI_ENV_PROJECT=shale-xwiki-env-x SHALE_XWIKI_ENV_PORT=19190 SHALE_XWIKI_ENV_DIR="$TMP/xw" sh "$XW" status > /dev/null 2> "$TMP/err"; [ $? -eq 2 ] && grep -q 'must be shale-xwiki-env or begin with shale-xwiki-mem-' "$TMP/err"; ok $? "xwiki-env.sh refuses a project that is neither the normal one nor ours"
+SHALE_XWIKI_ENV_PROJECT=shale-mail-mem-x sh "$XW" status > /dev/null 2> /dev/null; [ $? -eq 2 ]; ok $? "xwiki-env.sh refuses the project of another stack"
+SHALE_XWIKI_ENV_PROJECT=shale-xwiki-mem-x sh "$XW" status > /dev/null 2> "$TMP/err"; [ $? -ne 0 ] && grep -q 'needs SHALE_XWIKI_ENV_PORT' "$TMP/err"; ok $? "a copy needs its port"
+SHALE_XWIKI_ENV_PROJECT=shale-xwiki-mem-x SHALE_XWIKI_ENV_PORT=18190 SHALE_XWIKI_ENV_DIR="$TMP/xw" sh "$XW" status > /dev/null 2> "$TMP/err"; [ $? -eq 2 ] && grep -q "normal stack's 18190" "$TMP/err"; ok $? "a copy may not take the normal port"
+SHALE_XWIKI_ENV_PROJECT=shale-xwiki-mem-x SHALE_XWIKI_ENV_PORT=19190 SHALE_XWIKI_ENV_DIR="$TMP/xw" sh "$XW" forget > /dev/null 2> "$TMP/err"; [ $? -eq 2 ] && grep -q 'never forgets the snapshot' "$TMP/err"; ok $? "a copy never forgets the snapshot"
+
 if command -v shellcheck > /dev/null 2>&1; then
   shellcheck -S warning "$0" > "$TMP/sc" 2>&1; ok $? "shellcheck of this script"
 else

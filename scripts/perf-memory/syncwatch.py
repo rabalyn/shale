@@ -18,7 +18,7 @@ The end of a first sync is Shale having everything it fetches by itself. Each ki
 import os
 import sqlite3
 
-COUNTED = ("mail-index", "posts-index", "notes", "cli-notes")  # the signs that have a count to reach
+COUNTED = ("mail-index", "posts-index", "notes", "cli-notes", "cli-rest")  # the signs that have a count to reach
 SQL = {"mail-index": ("shale/mail/index.sqlite", "SELECT count(*) FROM messages"), "posts-index": ("shale/social-posts.db", "SELECT count(*) FROM posts")}
 
 
@@ -86,6 +86,20 @@ def growth(kind, data_dir, vault):
     if kind == "matrix":
         return store_rows(os.path.join(data_dir, "shale", "addons", "matrix"))
     return store_bytes(data_dir, vault)
+
+
+def xwiki_pages(port, space, opener=None):
+    """The pages below the space the push writes to, asked over the server's REST API as the stack's test user (127.0.0.1, the copy's port): an XWQL query for the full names
+    that begin with `<space>.`. NOT RUN against a server: the shape of the answer (`searchResults` of the query resource) is read from the REST documentation."""
+    import base64
+    import json
+    import urllib.parse
+    import urllib.request
+
+    q = urllib.parse.quote(f"where doc.fullName like '{space}.%'")
+    req = urllib.request.Request(f"http://127.0.0.1:{port}/rest/wikis/xwiki/query?q={q}&type=xwql&number=1000000", headers={"Accept": "application/json", "Authorization": "Basic " + base64.b64encode(b"shale:shale-xwiki-env-user-1").decode()})
+    with (opener or urllib.request.urlopen)(req, timeout=120) as r:
+        return len(json.loads(r.read()).get("searchResults", []))
 
 
 def read_count(expect, data_dir, vault):

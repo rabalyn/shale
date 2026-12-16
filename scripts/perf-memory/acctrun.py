@@ -83,7 +83,7 @@ def prepare(env):
 def seed_files(env):
     """The settings file and the secrets file of a first start (mode 0600, in the run folder, read-only in the container)."""
     folder = os.path.join(env.dir, "seed")
-    os.makedirs(folder, mode=0o700)
+    os.makedirs(folder, mode=0o700, exist_ok=True)
     cfg = accounts.write_private(os.path.join(folder, "config.toml"), env.plan["config"])
     sec = accounts.write_private(os.path.join(folder, "secrets"), "\n".join(env.plan["secrets"]) + "\n") if env.plan["secrets"] else None
     return cfg, sec
@@ -106,7 +106,7 @@ def options(env, first):
         opts += ["--mount", f"{src}:{m[1]}" + (":" + m[2] if len(m) > 2 else "")]
     for e in pl["env"]:
         opts += ["--env", e]
-    if first and not pl["cli"]:
+    if first:  # also a command point: the add-on must be on, and the XWiki push needs its password in the keyring
         cfg, sec = seed_files(env)
         opts += ["--config", cfg] + (["--secrets", sec] if sec else [])
     if pl["cli"]:
@@ -312,6 +312,11 @@ def run_command(env):
         got = syncwatch.count_notes(env.vault, env.expect["folder"])
         if got < env.expect["count"]:
             raise RuntimeError(f"the import wrote {got} notes, the source has {env.expect['count']} pages")
+        env.rec["durations"]["sync_count"] = got
+    if env.expect["sign"] == "cli-rest":
+        got = syncwatch.xwiki_pages(env.expect["port"], env.expect["space"])
+        if got < env.expect["count"]:
+            raise RuntimeError(f"the push left {got} pages below {env.expect['space']} on the server, the vault has {env.expect['count']} notes")
         env.rec["durations"]["sync_count"] = got
     rows = env.sampler.rows_since()
     window = [r for r in rows if rows[-1]["t"] - r["t"] <= env.cfg["sampler"]["settle_window_s"] and r["total"] is not None]

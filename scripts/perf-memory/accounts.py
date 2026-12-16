@@ -23,6 +23,7 @@ import urllib.request
 
 MAIL_USER, MAIL_PASSWORD = "alice@shale.test", "shale-test-pw"
 CALDAV_USER, CALDAV_PASSWORD = "shale", "shale-test-pw"
+XWIKI_USER, XWIKI_PASSWORD = "shale", "shale-xwiki-env-user-1"  # the test account of tests/xwiki-env/xwiki-env.sh
 FORGEJO_USER, FORGEJO_PASSWORD = "shale", "shale-forgejo-test-1"
 ZAMMAD_READABLE_BASELINE = 18  # the tickets of the stack's own seed that the agent token reads (1st and 2nd Level; src/addon_zammad/env_tests.rs, READABLE)
 ADDON_OF = {"calendar": "caldav", "zammad": "zammad", "forgejo": "forge", "matrix": "matrix", "dokuwiki": "dokuwiki", "xwiki": "xwiki"}
@@ -140,7 +141,10 @@ def plan(kind, copy, p, run, secrets_dir, token_of=None):
     elif kind == "xwiki":
         stacks = ["xwiki"]
         out["cli"] = ["publish", "xwiki", "--vault", "/vault"]
-        out["expect"] = {"sign": "cli-exit", "count": int(seed.get("counts", {}).get("pages", 0))}
+        # the sink's password: `credential::store(addon, sink id, field)` (src/extension/sink/net.rs), the user and URL are in the vault's settings (the seeding wrote them);
+        # inside the fence the server is `localhost:18190` whatever the port of the copy, because ui-env forwards that port to `xwiki:8080`
+        secrets.append(f"shale-addon/xwiki|push|password|{XWIKI_PASSWORD}")
+        out["expect"] = {"sign": "cli-rest", "count": int(seed.get("counts", {}).get("pages", 0)), "port": copy.get("port"), "space": "MemorySeed"}
     out["config"] = "".join(["enabled_addons = " + lit(out["addons"]) + "\n\n" if out["addons"] else ""] + cfg)
     out["secrets"], out["env"], out["mounts"], out["stacks"] = secrets, env, mounts, stacks
     if copy.get("project") and stacks:

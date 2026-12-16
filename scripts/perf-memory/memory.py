@@ -389,7 +389,7 @@ class Stage:
     def announce_images(self, todo):
         """At the start of the stage: which images the account points need that are not here (said in the log and in the status; nothing is pulled)."""
         missing = {}
-        for kind in sorted({p["kind"] for p, _ in todo if drivers.place_of(p) == "podman" and stacks.KINDS[p["kind"]]["stack"] and not stacks.KINDS[p["kind"]].get("no_copy")}):
+        for kind in sorted({p["kind"] for p, _ in todo if drivers.place_of(p) == "podman" and stacks.KINDS[p["kind"]]["stack"]}):
             miss = self.pool.missing_images(kind)
             if miss:
                 missing[kind] = miss

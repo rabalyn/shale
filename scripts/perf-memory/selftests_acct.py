@@ -142,7 +142,8 @@ def the_kinds_that_cannot_be_measured_here_are_skipped_with_the_reason():
     """xwiki has no copy, zammad needs the upstream folder (no download), matrix needs the matrix-seed tool; each is `skipped` with what is missing"""
     with Tmp() as tmp:
         eng = FakeEngine(images={"docker.io/test/dovecot:1", "docker.io/test/b:2"})
-        for kind, word in (("xwiki", "project or a port of its own"), ("zammad", "--zammad-upstream"), ("matrix", "--tool matrix-seed")):
+        os.environ["SHALE_XWIKI_ENV_CACHE"] = os.path.join(tmp, "nocache")
+        for kind, word in (("xwiki", "offline snapshot"), ("zammad", "--zammad-upstream"), ("matrix", "--tool matrix-seed")):
             d = os.path.join(tmp, kind)
             os.makedirs(d)
             sp, _ = pool(d, eng, kind=kind) if kind != "xwiki" else pool(d, eng, kind="mail")
@@ -152,6 +153,7 @@ def the_kinds_that_cannot_be_measured_here_are_skipped_with_the_reason():
             except stacks.StackSkipped as e:
                 assert word in str(e), (kind, str(e))
         assert not [c for c, _ in eng.cmds if c[0] != "podman"]
+        del os.environ["SHALE_XWIKI_ENV_CACHE"]
 
 
 @test
@@ -338,7 +340,7 @@ def matrix_dokuwiki_and_xwiki_have_their_own_ways_in():
         pd = accounts.plan("dokuwiki", seeded("dokuwiki", tmp, counts={"pages": 100}), {}, RUN, tmp)
         assert pd["cli"][:3] == ["import", "dokuwiki/import", "/import"] and pd["mounts"] == [(os.path.join(tmp, "dokuwiki"), "/import", "ro")] and pd["stacks"] == [] and pd["expect"]["sign"] == "cli-notes"
         px = accounts.plan("xwiki", seeded("xwiki", tmp, counts={"pages": 50}), {}, RUN, tmp)
-        assert px["cli"][:2] == ["publish", "xwiki"] and px["expect"]["sign"] == "cli-exit"
+        assert px["cli"][:2] == ["publish", "xwiki"] and px["expect"]["sign"] == "cli-rest" and px["secrets"] == ["shale-addon/xwiki|push|password|shale-xwiki-env-user-1"] and px["expect"]["space"] == "MemorySeed"
         f = accounts.write_private(os.path.join(tmp, "secret"), "x\n")
         assert os.stat(f).st_mode & 0o777 == 0o600
 
