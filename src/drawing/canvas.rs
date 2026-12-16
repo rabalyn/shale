@@ -326,7 +326,12 @@ pub fn decorate(scene: &mut Scene, vault: &crate::vault::Vault, rel: &Path) {
             let heading = sub.filter(|s| !s.starts_with('^'));
             let mut lines = vec![title];
             // (a card of a canvas shows the note without its versions of the person's: it is drawn and exported, OWN-020)
-            lines.extend(excerpt(&crate::markdown::export_prep::note_text_quiet(vault, &file), heading, w, h));
+            // a note that cannot be read says so, not an empty card (#1488); the reason is not drawn (it may name a path)
+            if crate::markdown::export_prep::unreadable(vault, &file).is_some() {
+                lines.push("(could not be read)".to_string());
+            } else {
+                lines.extend(excerpt(&crate::markdown::export_prep::note_text_quiet(vault, &file), heading, w, h));
+            }
             let text = lines.join("\n");
             if let Some(l) = scene.elements.iter_mut().find(|e| e.id == label) {
                 l.text = Some(text.clone());
@@ -352,9 +357,10 @@ pub fn converted_file(canvas_rel: &Path, canvas_text: &str) -> Result<String, St
     Ok(file.replacen(at, &format!("{at}{}\n", marker(canvas_rel)), 1))
 }
 
-/// Does this drawing file's front matter say it was converted from `canvas_rel`?
+/// Does this drawing file's front matter say it was converted from `canvas_rel`? A byte order mark that another program put in front is no part of the
+/// text (DATA-026): the front matter starts after it. The drawing is read as it is, not as a note (it may be larger than a note may be).
 pub fn is_converted_from(drawing_text: &str, canvas_rel: &Path) -> bool {
-    let text = drawing_text.replace("\r\n", "\n");
+    let text = crate::vault::without_mark(drawing_text).replace("\r\n", "\n");
     let Some(front) = text.strip_prefix("---\n").and_then(|r| r.split("\n---").next()) else { return false };
     let want = marker(canvas_rel);
     front.lines().any(|l| l.trim_end() == want)
@@ -520,6 +526,18 @@ mod tests {
         assert_eq!(at("p-picture"), at("p") + 1);
     }
 
+    // spec: EDIT-184, #1488
+    #[test]
+    fn edit_184_a_file_card_of_a_note_that_cannot_be_read_says_so_and_not_an_empty_excerpt() {
+        let d = test_dir::TestDir::new("canvas-unreadable");
+        std::fs::write(d.join("Bad.md"), crate::markdown::export_unreadable_tests::DAMAGED).unwrap();
+        let v = crate::vault::Vault::open(&d).unwrap();
+        let mut s = to_scene(r#"{"nodes":[{"id":"n","type":"file","file":"Bad.md","x":0,"y":0,"width":300,"height":200}],"edges":[]}"#).unwrap();
+        decorate(&mut s, &v, Path::new("Map.canvas"));
+        // (removing the check in `decorate` shows the title and nothing under it)
+        assert_eq!(el(&s, "n-text").text.as_deref(), Some("Bad\n(could not be read)"));
+    }
+
     // spec: DRAW-012, EDIT-184
     #[test]
     fn converted_files_are_plugin_drawings_marked_with_their_canvas() {
@@ -535,6 +553,25 @@ mod tests {
         assert_eq!(shown(&back), shown(&to_scene(SAMPLE).unwrap()));
         assert_eq!(drawing_name_for(rel), "lending system.excalidraw.md");
         assert!(converted_file(rel, "{oops").is_err());
+    }
+
+    // spec: DRAW-012, DATA-026
+    #[test]
+    fn data_026_a_converted_drawing_that_another_program_saved_with_a_byte_order_mark_is_found_again() {
+        let rel = Path::new("Maps/Map.canvas");
+        let d = test_dir::TestDir::new("canvas-converted-mark");
+        std::fs::create_dir_all(d.join("Maps")).unwrap();
+        let made = converted_file(rel, SAMPLE).unwrap();
+        std::fs::write(d.join("Maps/Map.excalidraw.md"), format!("\u{feff}{made}")).unwrap();
+        // not a copy of this canvas: with the mark too
+        std::fs::write(d.join("Maps/Other.excalidraw.md"), format!("\u{feff}{}", converted_file(Path::new("Maps/Other.canvas"), SAMPLE).unwrap())).unwrap();
+        let v = crate::vault::Vault::open(&d).unwrap();
+        // the break: take `without_mark` out of `is_converted_from`: the marker is not at byte 0 and the drawing is not found
+        assert_eq!(find_converted(&v, rel), Some(PathBuf::from("Maps/Map.excalidraw.md")));
+        assert_eq!(find_converted(&v, Path::new("Maps/Third.canvas")), None);
+        // the text with a mark is the same drawing; no front matter is still none
+        assert!(is_converted_from(&format!("\u{feff}{made}"), rel));
+        assert!(!is_converted_from("\u{feff}no front matter", rel));
     }
 
     // spec: SEC-059

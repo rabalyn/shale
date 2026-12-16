@@ -15,7 +15,7 @@ use crate::forge::{self, ActOutcome, Ci, Comment, Detail, Done, Failed, ForgeCom
 use crate::i18n::{tr, tr_args};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
-use shale_source_protocol::framing::RpcError;
+use shale_source_protocol::framing::{RpcError, MESSAGE_TOO_LONG};
 use shale_source_protocol::validate::Validate;
 use shale_source_protocol::{
     feature, ForgeActAnswer, ForgeActLookupAnswer, ForgeActLookupParams, ForgeActParams, ForgeActResult, ForgeAction, ForgeChanged, ForgeCiState, ForgeCommentsAnswer, ForgeCommentsParams, ForgeItem, ForgeItemAnswer, ForgeItemKind,
@@ -632,9 +632,11 @@ impl ProtocolForgeSource {
         }
     }
 
-    /// The outcome of a write: done, refused, or not known (FRG-183). An error of the request, a helper that ended and an answer that cannot be read are not known.
+    /// The outcome of a write: done, refused, or not known (FRG-183). A request that was too long to send is refused; any other error of the request, a helper that ended and an answer that cannot be read are not known.
     fn act_done(&mut self, send: u64, generation: Option<u64>, result: Result<Value, RpcError>) {
         let outcome = match result {
+            // (the host's own code for a message it did not send: it never comes over the wire, so the write certainly did not leave, EXT-201)
+            Err(e) if e.code == MESSAGE_TOO_LONG => ActOutcome::Refused(failure(&e)),
             Err(e) => ActOutcome::Unsure(failure(&e)),
             Ok(value) => match answer_of::<ForgeActAnswer>(value) {
                 None => ActOutcome::Unsure(unreadable()),

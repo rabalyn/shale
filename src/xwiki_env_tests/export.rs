@@ -412,6 +412,34 @@ fn xwiki_063_a_removed_picture_is_deleted_to_the_recycle_bin_and_a_colleagues_or
     clean(&space, &notes);
 }
 
+// spec: XWIKI-191, ADDON-044, XWIKI-063
+#[test]
+#[ignore = "needs tests/xwiki-env/xwiki-env.sh up"]
+fn xwiki_191_a_picture_that_a_private_note_links_is_kept_on_the_page_said_and_not_deleted() {
+    crate::env_lock::hold();
+    let space = format!("{SPACE}Held");
+    let notes = ["Pics"];
+    clean(&space, &notes);
+    let rig = Rig::new("held", &space, "basic", "", &[("Pics.md", b"One picture.\n\n![[a.png]]\n"), ("a.png", b"AAA")]);
+    rig.secret("password", USER.1);
+    let o = rig.publish(&[]).unwrap();
+    assert_eq!((Rig::count(&o, "created"), Rig::count(&o, "attachments sent")), (1, 1), "{}", o.text);
+    let page = [space.as_str(), "Pics"];
+    // an e-mail that is not pushed links the picture: the page is written without it, and the picture on the XWiki stays
+    rig.write("Mail.md", "---\ntype: email\n---\n[[a.png]]\n");
+    let o = rig.publish(&[]).unwrap();
+    assert_eq!((Rig::count(&o, "changed"), Rig::count(&o, "attachments deleted"), Rig::count(&o, "refused"), Rig::count(&o, "failed")), (1, 0, 0, 0), "{}", o.text);
+    assert_eq!(attachment_status(&page, "a.png"), 200, "the file is not deleted");
+    assert!(o.text.contains("Pics.md: a.png is not sent: a private note links it") && o.text.contains("kept: the note still shows this file"), "{}", o.text);
+    assert!(!o.text.contains("deleted the attachment a.png"), "{}", o.text);
+    // the next push sends nothing, deletes nothing and says it again
+    let again = rig.publish(&[]).unwrap();
+    assert_eq!((Rig::count(&again, "unchanged"), Rig::count(&again, "refused"), Rig::count(&again, "attachments deleted"), Rig::count(&again, "attachments sent")), (1, 0, 0, 0), "{}", again.text);
+    assert!(again.text.contains("kept: the note still shows this file"), "{}", again.text);
+    assert_eq!(attachment_status(&page, "a.png"), 200);
+    clean(&space, &notes);
+}
+
 // spec: XWIKI-067, EXT-142
 #[test]
 #[ignore = "needs tests/xwiki-env/xwiki-env.sh up"]

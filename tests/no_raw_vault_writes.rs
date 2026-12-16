@@ -19,6 +19,11 @@ const ALLOWED_LINES: &[(&str, &str, &str)] = &[
     ("src/git.rs", "let _ = std::fs::create_dir_all(&dir);", "the folder of the hooks blocker, in Shale's own data folder"),
     ("src/import/addon.rs", "std::fs::create_dir_all(&abs)?;", "the files folder of an imported item, whose path went through `vault::write_path` just before"),
     ("src/media/in_folder.rs", "fs::create_dir_all(vault_root.join(dir))?;", "the files folder of a chat note, whose path went through `vault::write_path` just before; the file itself is made with `create_new_private`"),
+    (
+        "src/gitsync/foreign.rs",
+        r#"std::fs::create_dir_all(parent).map_err(|e| Cant::other(format!("could not make {}: {e}", parent.display()), true))?;"#,
+        "the folder of a file that comes back after a merge, whose path went through `vault::write_path` just before (a link in an existing part of it is refused there); the file itself is made with `create_new`",
+    ),
     ("src/media/mod.rs", "fs::create_dir_all(p)?;", "the media folder, whose path went through `vault::write_path` just before"),
     (
         "src/calendar/store.rs",

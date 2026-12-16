@@ -234,6 +234,11 @@ fn frg_223_the_live_test_is_ignored_and_named_by_no_suite_no_landing_and_no_work
             }
         }
     }
+    // (the list of the ignored tests that no suite runs has to name it, DEV-173: as one that a person runs)
+    let elsewhere = ".forgejo/scripts/env-tests-elsewhere.txt";
+    let listed = read(elsewhere);
+    assert!(listed.lines().any(|l| l.starts_with("crates/shale-addon-forge/tests/github_live.rs::frg_223_github_live_smoke") && l.contains("| by hand")), "the live test is listed as run by hand");
+    places.retain(|p| p != elsewhere);
     for place in places {
         let body = std::fs::read_to_string(root().join(&place)).unwrap_or_default();
         assert!(!body.contains("github_live") && !body.contains("SHALE_FORGE_LIVE_TOKEN_FILE"), "{place} runs or names the live GitHub test");

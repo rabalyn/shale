@@ -42,6 +42,13 @@ impl Jumps {
         })
     }
 
+    /// The text moved under the places (the front matter got longer): each place goes where its char went.
+    pub(super) fn shift(&mut self, shift: &dyn Fn(usize) -> usize) {
+        for p in &mut self.list {
+            *p = shift(*p);
+        }
+    }
+
     pub(super) fn clear(&mut self) {
         *self = Jumps::default();
     }

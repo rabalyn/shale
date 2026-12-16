@@ -79,6 +79,22 @@ pub fn blank(form: Form, f: &Fields) -> bool {
     f.title.trim().is_empty() && f.body.trim().is_empty() && f.head.trim().is_empty() && !labels
 }
 
+/// What was typed as a text of its own, with the target named on top, and the name of its file: for the recovery folder, when the draft cannot be kept (FRG-187).
+pub fn rescued(template: &Act, f: &Fields) -> (&'static str, String) {
+    let repo = template.repo();
+    let (name, mut head) = match template {
+        Act::CreateIssue { .. } => ("forge-issue.txt", format!("New issue in {repo}")),
+        Act::CreatePull { .. } => ("forge-pull-request.txt", format!("New pull request in {repo}")),
+        _ => ("forge-comment.txt", template.item().map_or_else(|| format!("Comment in {repo}"), |(kind, number)| format!("Comment on {} {number} of {repo}", kind.key_word()))),
+    };
+    for (label, value) in [("Title", &f.title), ("Labels", &f.labels), ("From", &f.head), ("Into", &f.base)] {
+        if !value.trim().is_empty() {
+            head.push_str(&format!("\n{label}: {value}"));
+        }
+    }
+    (name, format!("{head}\n\n{}\n", f.body))
+}
+
 /// The key of the words that say why the write cannot be previewed yet; none when it can.
 pub fn problem(act: &Act) -> Option<&'static str> {
     let chars = |s: &str| s.chars().count();

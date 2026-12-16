@@ -62,7 +62,7 @@
 #       runs the suites of SHALE_ENV_TESTS_SUITES (space separated, from `suites`; unset: all eleven (the tag CI sets its own list, ci.yml; `forge_gitlab_env` is in no default list);
 #       empty or an unknown name: `run` fails at once) and starts only the stacks they need
 #       (CalDAV for `addon_caldav::env_tests`, mail for `mail_env`, Zammad for `zammad::env_tests`, the forges for `forge_env` (forgejo, lts, gitea) and `forge_gitlab_env` (GitLab, in the same `tests/forge-env/forge-env.sh up`), XWiki for `xwiki_env`, Paperless for `dms::env_tests`, the Samba server mounted by rclone over FUSE for `smb_fuse_env`; none for `matrix_env`, which builds the helper `shale-source-matrix` first (`cargo build -p shale-addon-matrix`, for the host's part that runs it through the broker and the sandbox, EXT-183) and runs
-#       `cargo test --locked -- --ignored matrix_env`, after `run` sourced `matrix-env.env` and `matrix-seed.env` from `/etc/shale-test/`
+#       `cargo test --locked --no-fail-fast -- --ignored matrix_env`, after `run` sourced `matrix-env.env` and `matrix-seed.env` from `/etc/shale-test/`
 #       or `~/.config/shale-test/`, CHAT-240: a run of that suite alone needs no container engine and does not take the lock of the stacks, but the machine-wide Matrix lock, #897, #921) and builds the TeX image only when a TeX suite
 #       (`tex_env`, `tex_install`, `tex_import`) runs: `cargo test -- --ignored addon_caldav::env_tests`,
 #       `… mail_env` and `… tex_env` (SHALE_TEX_ENV_REPOSITORY and SHALE_TEX_INSTALL_REPOSITORY, when set (the CI job sets them for v* tags from vars.SHALE_TEX_MIRROR, DEV-025), reach the TeX build and the tex_install test through the environment; the TeX image is built with --refresh when SHALE_ENV_TESTS_TEX_REFRESH=yes, as the weekly run of the CI job does, not tags, ADR-0021, ADR-0026, so a change of the current TeX Live shows up; `… tex_install` with SHALE_ENV_TESTS_TEX_INSTALL=yes and `… tex_import` with SHALE_ENV_TESTS_TEX_IMPORT=yes), and always takes the stacks down again; exits 1 if a stack or a test fails or no test ran
@@ -92,6 +92,14 @@
 #   env-tests.sh check-binaries <cargo-json-file> [<root>]
 #       the guard of `run` (DEV-172, #1362) on its own: refuses (exit 1, and says which checkout) a test binary named in the
 #       `cargo test --no-run --message-format=json` output that was built from a checkout other than <root> (default: this one)
+#   env-tests.sh check-covered [<root>]
+#       the guard against env tests nobody runs (DEV-173, #1345), without cargo: every `#[ignore]`d test of the tracked .rs files of
+#       `src/`, `crates/` and `tests/` of <root> (default: this checkout) must be run by one of the suites above (cargo's filter
+#       is a substring of `module::path::fn`: the module path is taken from the file path) or be listed in
+#       `.forgejo/scripts/env-tests-elsewhere.txt` (`<file>::<test or prefix*> | <who runs it and how>`); a listed test that no suite
+#       and no line matches, a stale line, and a crate with an ignored test that is not in `default-members` of the root Cargo.toml
+#       (a plain `cargo test` would skip it) fail too, each with the file and the test named. Modules declared inside a file
+#       (`mod x { … }`) and `#[path]` are not followed: list such a test by file if its suite name is only in that part
 #   env-tests.sh seed-target
 #       prints the target dir the seeding tool `tools/matrix-seed` is built into: SHALE_MATRIX_SEED_TARGET, else
 #       ${CARGO_TARGET_DIR:-<checkout>/target}/matrix-seed, a dir of this checkout, never one shared by all sessions (#921)
@@ -456,7 +464,7 @@ EOF
     texenv=${SHALE_TEX_ENV_SH:-tests/tex-env/tex-env.sh}
     log=$(mktemp)
     trap 'rm -f "$log" "$log.rc"' EXIT
-    cargo_logged "$log" test --locked -- --ignored tex_env --test-threads="$threads"
+    cargo_logged "$log" test --locked --no-fail-fast -- --ignored tex_env --test-threads="$threads"
     if passed "$log" "$(cargo_rc "$log")"; then exit 0; fi
     if grep -Eiq "$font_signature" "$log"; then
       echo "The tex_env suite failed with a font that could not be loaded: this looks like a TeX environment problem, not a code error" >&2
@@ -464,7 +472,7 @@ EOF
       sh "$texenv" status || true
       echo "Building the TeX image again from a fresh mirror, then running tex_env once more." >&2
       if sh "$texenv" build --refresh; then
-        cargo_logged "$log" test --locked -- --ignored tex_env --test-threads="$threads"
+        cargo_logged "$log" test --locked --no-fail-fast -- --ignored tex_env --test-threads="$threads"
         if passed "$log" "$(cargo_rc "$log")"; then exit 0; fi
         echo "tex_env failed again on the fresh image." >&2
       else
@@ -821,7 +829,7 @@ EOF
       _slog=$(mktemp "$wd/suite.XXXXXX")
       _src=0
       # one stack or one install per suite: one thread; cargo's own status counts (#1362)
-      cargo_logged "$_slog" test --locked -- --ignored "$1" --test-threads=1
+      cargo_logged "$_slog" test --locked --no-fail-fast -- --ignored "$1" --test-threads=1
       if ! passed "$_slog" "$(cargo_rc "$_slog")"; then
         echo "no $1 test passed" >&2
         _src=1
@@ -904,8 +912,108 @@ EOF
     exit "$status"
     ;;
 
+  check-covered)
+    # every ignored test is run by a suite of `run` or says who runs it (DEV-173, #1345): one awk reads the tracked files
+    root=${2:-.}
+    elsewhere="$root/.forgejo/scripts/env-tests-elsewhere.txt"
+    [ -f "$elsewhere" ] || elsewhere=/dev/null
+    rc=0
+    list=$(mktemp)
+    trap 'rm -f "$list" "$list.err"' EXIT
+    if ! git -C "$root" ls-files -- 'src/*.rs' 'crates/*.rs' 'tests/*.rs' > "$list" 2> "$list.err"; then
+      echo "check-covered failed (DEV-173): git could not list the tracked files of $root: $(cat "$list.err")" >&2
+      echo "Run it in a git checkout that this user may read (CI: check the owner of the folder, git config safe.directory, and that .git was not left out of the archive)." >&2
+      exit 1
+    fi
+    if [ ! -s "$list" ]; then
+      echo "check-covered failed (DEV-173): git lists no tracked .rs file below src/, crates/ or tests/ of $root, so nothing was checked: run it in the root of the checkout." >&2
+      exit 1
+    fi
+    out=$( (cd "$root" && awk -v suites="$all_suites tex_install tex_import" -v exc="$elsewhere" '
+      function trim(x) { sub(/^[ \t]+/, "", x); sub(/[ \t]+$/, "", x); return x }
+      function bad(m) { print m; nbad++ }
+      BEGIN {
+        ns = split(suites, S, " "); nt = 0
+        # the default members of the root Cargo.toml (the list may stand on several lines)
+        while ((getline line < "Cargo.toml") > 0) {
+          if (line ~ /^default-members/) inb = 1
+          if (inb) {
+            t = line
+            while (match(t, /"[^"]*"/)) { dm[substr(t, RSTART + 1, RLENGTH - 2)] = 1; t = substr(t, RSTART + RLENGTH) }
+            if (line ~ /\]/) inb = 0
+          }
+        }
+        # the exceptions: <file>::<test or prefix*> | <reason>
+        while ((getline line < exc) > 0) {
+          eline++
+          if (line ~ /^[ \t]*(#|$)/) continue
+          i = index(line, " | ")
+          left = trim(i ? substr(line, 1, i - 1) : line)
+          j = index(left, "::")
+          if (!i || !j || trim(substr(line, i + 3)) == "") { bad(".forgejo/scripts/env-tests-elsewhere.txt line " eline ": \"" line "\" is not `<file>::<test or prefix*> | <who runs it and how>`: fix the line"); continue }
+          ne++; ef[ne] = substr(left, 1, j - 1); en[ne] = substr(left, j + 2); el[ne] = eline; hit[ne] = 0
+          ep[ne] = (en[ne] ~ /\*$/); if (ep[ne]) sub(/\*$/, "", en[ne])
+        }
+      }
+      {
+        f = $0; pend = 0; ln = 0
+        if ((getline junk < f) < 0) { bad(f ": tracked by git but cannot be read: restore the file (git checkout -- " f ") or fix its permissions, then run again"); next }
+        close(f)
+        while ((getline l < f) > 0) {
+          ln++
+          sub(/^[ \t]+/, "", l)
+          if (l ~ /^#\[ignore[ \t]*([]=(]|$)/) { pend = ln; continue }
+          if (!pend) continue
+          if (l ~ /^(pub(\([a-z]+\))?[ \t]+)?(async[ \t]+)?(unsafe[ \t]+)?fn[ \t]+[A-Za-z0-9_$]+/) {
+            fn = l; sub(/^(pub(\([a-z]+\))?[ \t]+)?(async[ \t]+)?(unsafe[ \t]+)?fn[ \t]+/, "", fn); sub(/[^A-Za-z0-9_$].*$/, "", fn)
+            found(f, pend, fn); pend = 0
+          } else if (l ~ /^(}|mod |struct |impl |use |enum |static |const )/ || ln - pend > 12) {
+            bad(f ":" pend ": the #[ignore] has no fn after it that this check can read: put the fn right below its attributes"); pend = 0
+          }
+        }
+        close(f)
+      }
+      function found(f, at, fn,   p, full, i, k, hits, runner) {
+        nt++
+        # the unit that cargo test runs: the root package, or a crate that must be a default member
+        unit = "."
+        if (f ~ /^crates\/[^\/]+\//) { unit = substr(f, 1, 7 + index(substr(f, 8), "/") - 1) }
+        if (!(unit in dm) && !(unit in told)) {
+          told[unit] = 1
+          bad(f ":" at ": " unit " is not in default-members of Cargo.toml, so a plain `cargo test` does not build it and the ignored test " fn " never runs: add \"" unit "\" to default-members")
+        }
+        # module path from the file path (what cargo matches its filter against, with the fn name)
+        p = f
+        if (p ~ /^src\//) sub(/^src\//, "", p)
+        else if (p ~ /^crates\/[^\/]+\/src\//) sub(/^crates\/[^\/]+\/src\//, "", p)
+        else { sub(/^(crates\/[^\/]+\/)?tests\//, "", p); if (p !~ /\//) p = ""; else sub(/^[^\/]+\//, "", p) }
+        sub(/\.rs$/, "", p); sub(/(^|\/)(mod|lib|main)$/, "", p); gsub(/\//, "::", p)
+        full = (p == "" ? fn : p "::" fn)
+        runner = ""
+        for (i = 1; i <= ns; i++) if (index(full, S[i])) { runner = S[i]; break }
+        hits = 0
+        for (k = 1; k <= ne; k++) if (ef[k] == f && (ep[k] ? index(fn, en[k]) == 1 : fn == en[k])) { hit[k]++; hits++ }
+        if (runner == "" && !hits)
+          bad(f ":" at ": the ignored test " fn " (" full ") is run by no suite of env-tests.sh and is not listed: rename it so that a suite name is part of it, or add the line \"" f "::" fn " | <who runs it and how>\" to .forgejo/scripts/env-tests-elsewhere.txt")
+        else if (runner != "" && hits)
+          bad(".forgejo/scripts/env-tests-elsewhere.txt: " f "::" fn " is listed, but the suite " runner " runs it: remove the line")
+      }
+      END {
+        for (k = 1; k <= ne; k++) if (!hit[k]) bad(".forgejo/scripts/env-tests-elsewhere.txt line " el[k] ": " ef[k] "::" en[k] (ep[k] ? "*" : "") " matches no ignored test any more: remove the line, or fix the file or the name")
+        if (nt == 0) bad("no #[ignore]d test was found in any tracked file, but this repository has some: the check read nothing useful, run it in the root of a complete checkout")
+        print "checked " nt " ignored tests"
+        exit (nbad > 0)
+      }' < "$list")) || rc=$?
+    printf '%s\n' "$out" | tail -n 1 >&2
+    if [ "$rc" != 0 ]; then
+      echo "check-covered failed (DEV-173):" >&2
+      printf '%s\n' "$out" | sed '$d' >&2
+      exit 1
+    fi
+    ;;
+
   *)
-    echo "usage: $0 suites <base> <head> | wanted <base> <head> | install-wanted <base> <head> | import-wanted <base> <head> | detect | tex-suite [threads] | ext-suite | check-binaries <json> [<root>] | run [podman|docker]" >&2
+    echo "usage: $0 suites <base> <head> | wanted <base> <head> | install-wanted <base> <head> | import-wanted <base> <head> | detect | tex-suite [threads] | ext-suite | check-binaries <json> [<root>] | check-covered [<root>] | run [podman|docker]" >&2
     exit 2
     ;;
 esac

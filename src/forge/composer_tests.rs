@@ -861,3 +861,28 @@ fn frg_185_a_found_write_and_a_done_write_are_put_into_the_item_the_view_holds()
     h.frame(vec![]);
     assert!(h.st.details[&key].comments.iter().all(|c| c.id != "ghost"), "an outcome of a press that was never made is not shown");
 }
+
+// spec: FRG-187
+#[test]
+fn frg_187_the_texts_that_are_not_saved_are_named_with_everything_typed_and_a_text_that_was_saved_or_left_is_not_among_them() {
+    let dir = test_dir::TestDir::new("forge-unsaved");
+    let mut c = composer_at(file_of(&dir));
+    let left = ready(&mut c, 1, "left for the forge");
+    sent(c.apply(&left, Intent::Send, &env()));
+    ready(&mut c, 2, "saved");
+    c.flush_all(1);
+    assert!(c.unsaved().is_empty(), "everything is in the file");
+    let key = c.open("acc", Act::CreatePull { repo: "o/r".into(), head: String::new(), base: String::new(), title: String::new(), body: String::new(), draft: false }).unwrap();
+    let e = c.entry_mut(&key).unwrap();
+    (e.fields.title, e.fields.body, e.fields.head, e.fields.base) = ("Fix".into(), "why".into(), "topic".into(), "main".into());
+    e.edited();
+    let key = c.open("acc", Act::CreateIssue { repo: "o/r".into(), title: String::new(), body: String::new(), labels: vec![] }).unwrap();
+    let e = c.entry_mut(&key).unwrap();
+    (e.fields.title, e.fields.labels) = ("Broken".into(), "bug, later".into());
+    e.edited();
+    let mut got = c.unsaved();
+    got.sort();
+    assert_eq!(got, [("forge-issue.txt", "New issue in o/r\nTitle: Broken\nLabels: bug, later\n\n\n".to_string()), ("forge-pull-request.txt", "New pull request in o/r\nTitle: Fix\nFrom: topic\nInto: main\n\nwhy\n".to_string())]);
+    c.flush_all(2);
+    assert!(c.unsaved().is_empty(), "and now they are kept too");
+}

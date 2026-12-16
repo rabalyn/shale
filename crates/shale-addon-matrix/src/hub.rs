@@ -16,6 +16,7 @@ use matrix_sdk::authentication::oauth::{ClientId, OAuthSession, UserSession};
 use matrix_sdk::ruma::api::error::ErrorKind;
 use matrix_sdk::ruma::UserId;
 use matrix_sdk::{AuthSession, Client, SessionMeta};
+use shale_source_protocol::AccountCommand;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
@@ -40,7 +41,7 @@ impl Out {
         (self.notify)();
     }
 
-    pub(super) fn failed(&self, command: &'static str, message: String) {
+    pub(super) fn failed(&self, command: AccountCommand, message: String) {
         self.send(Event::Failed { command, message });
     }
 }
@@ -220,7 +221,7 @@ impl Hub {
                     Ok(SessionChange::TokensRefreshed) => {
                         if let Some(tokens) = watched.session_tokens() {
                             if let Err(message) = sessions.save(&account, None, &Session { tokens, store_key: store_key.clone() }) {
-                                out.failed("keep the sign-in", format!("The renewed sign-in could not be saved: {message}"));
+                                out.failed(AccountCommand::KeepSignIn, format!("The renewed sign-in could not be saved: {message}"));
                             }
                         }
                     }
@@ -315,7 +316,7 @@ impl Hub {
     pub(super) async fn restore_all(&self) {
         let records = match self.layout.accounts() {
             Ok(records) => records,
-            Err(message) => return self.out.failed("restore", message),
+            Err(message) => return self.out.failed(AccountCommand::Restore, message),
         };
         for record in &records {
             match self.client_of(record).await {

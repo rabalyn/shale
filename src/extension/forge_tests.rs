@@ -435,6 +435,18 @@ fn frg_183_an_error_a_hung_request_and_a_helper_that_ended_are_not_known_and_are
     assert!(matches!(got.as_slice(), [(3, ActOutcome::Unsure(m))] if !m.is_empty()), "{got:?}");
 }
 
+// spec: FRG-183, EXT-201
+#[test]
+fn frg_183_a_write_that_is_too_long_to_send_is_refused_and_so_its_text_can_be_sent_again() {
+    let (link, mut source) = writer(true);
+    source.command(act_cmd(1, comment_act("long")));
+    let n = link.requests.lock().unwrap().iter().position(|(m, _)| m == FORGE_ACT).expect("the write was requested");
+    link.complete(n, Err(RpcError::new(MESSAGE_TOO_LONG, "the request was not sent: it is too long")));
+    let got = outcomes(&mut source);
+    // the break: take the `MESSAGE_TOO_LONG` arm out of `act_done` and the person is sent to look for a write that never left
+    assert!(matches!(got.as_slice(), [(1, ActOutcome::Refused(m))] if m.contains("too long")), "{got:?}");
+}
+
 // spec: FRG-183
 #[test]
 fn frg_183_a_write_is_never_sent_again_not_after_an_error_and_not_after_the_helper_started_again() {

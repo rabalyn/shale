@@ -118,7 +118,7 @@ fn transient(e: &str) -> bool {
 }
 
 /// What the host's words say a request that went wrong did before it failed: the phrases of the failures that are decided **before** the request leaves for the forge.
-const BEFORE_SENDING: [&str; 15] = [
+const BEFORE_SENDING: [&str; 16] = [
     "may not connect",
     "list of servers",
     "could not be found",
@@ -134,12 +134,14 @@ const BEFORE_SENDING: [&str; 15] = [
     "could not prepare the request",
     "a request with a body goes only",
     "the address must",
+    // the SDK's words for a request that does not fit in one line (EXT-202); "the host's answer was not sent" is something else: that request may have been made
+    "the request http/request was not sent",
 ];
 
 /// Whether the error of the host's `http/request` is certain to have come before anything went to the forge (FRG-183).
 ///
 /// **The phrases of [`BEFORE_SENDING`] are the words of the host's own errors** (`src/http_curl.rs` `curl_failure`, `src/http_redirect.rs`, `src/grant.rs`,
-/// `src/connect/http.rs`), copied here; the helper cannot see that code. When the host changes such a word, the phrase stops matching and a refusal becomes "not sure": that is
+/// `src/connect/http.rs`), the last one those of the SDK (`crates/shale-addon-sdk/src/long.rs`), copied here; the helper cannot see that code. When the host changes such a word, the phrase stops matching and a refusal becomes "not sure": that is
 /// the only thing a stale phrase can do, never the other way round. (A comment at `curl_failure` names this list.)
 ///
 /// The host's errors are of two kinds. A request it refuses to make: its params are wrong (`INVALID_PARAMS`: an unknown account, a header or an address that is not allowed),

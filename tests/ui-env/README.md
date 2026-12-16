@@ -104,3 +104,14 @@ more than 100). The image tag is made from the Containerfile, so this change bui
 fresh profile). The podman tests are the suite `ui_env`: `cargo test --test ui_env_script -- --ignored ui_env`
 The ignored tests share one network and must run with `--test-threads=1`, as the env suite does
 (`.forgejo/scripts/env-tests.sh` runs it when these files change; `scripts/land.sh` calls that).
+
+## Scenarios that need a display
+
+Two scripts start an Xvfb inside the fence (`ui-env.sh run --no-display`) and drive a real window of Shale; each has a test in `tests/ui_env_script.rs` that parses it (no podman) and an
+ignored `ui_env_` test that runs it (the suite `ui_env`):
+
+- `session-end-x11.sh`: the X server goes away under a running Shale, and the typed text must be saved (DATA-029).
+- `start-again-x11.sh`: "Start again" after a crash while the old Shale still holds the instance lock. The script holds `<data folder>/shale/instance.lock` from outside with `flock -F`
+  (the kind of lock Shale takes), starts Shale as the crash window does (`--restarted --after-crash unknown`, as a script run with `SHALE_SCRIPT_INSTANCE=1` and a picture, which ends by
+  itself), waits for the line `shale: waiting for the old Shale to end`, lets the lock go, and Shale must reach its steps, make its picture and end with 0 (CRASH-007). It fails without
+  the new start of the program after the wait, because winit allows one event loop per process.

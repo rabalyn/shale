@@ -277,7 +277,7 @@ fn frg_183_the_status_of_a_write_decides_refused_or_unsure_and_a_used_up_quota_b
 // spec: FRG-183, FRG-188
 #[test]
 fn frg_183_an_error_of_the_host_is_refused_only_when_it_came_before_the_request_left_and_unsure_otherwise() {
-    let before_sending: [(i64, &str); 14] = [
+    let before_sending: [(i64, &str); 15] = [
         (shale_source_protocol::framing::INVALID_PARAMS, "headers.value: has a control character"),
         (shale_source_protocol::framing::INVALID_PARAMS, "is an account this extension has no connection for"),
         (INTERNAL_ERROR, "the forge account may not connect to \"x.example\": it is not on the list of servers"),
@@ -292,8 +292,9 @@ fn frg_183_an_error_of_the_host_is_refused_only_when_it_came_before_the_request_
         (INTERNAL_ERROR, "could not prepare the request (no space left)"),
         (INTERNAL_ERROR, "a request with a body goes only to the account's own server, not to y.example"),
         (INTERNAL_ERROR, "the address must not contain a user name or password; enter them in their own fields"),
+        (INTERNAL_ERROR, "the request http/request was not sent: it is 1200000 bytes, bigger than the 1048576 bytes one line holds"),
     ];
-    let maybe_sent: [(i64, &str); 13] = [
+    let maybe_sent: [(i64, &str); 14] = [
         (INTERNAL_ERROR, "the server took too long to answer"),
         (INTERNAL_ERROR, "the connection broke while the request was going out"),
         (INTERNAL_ERROR, "the connection broke while the answer was coming in"),
@@ -306,6 +307,7 @@ fn frg_183_an_error_of_the_host_is_refused_only_when_it_came_before_the_request_
         (INTERNAL_ERROR, "could not reach the server"),
         (INTERNAL_ERROR, "the request was stopped before it got an answer"),
         (INTERNAL_ERROR, "the host's answer is not an HTTP answer (missing field `status`)"),
+        (INTERNAL_ERROR, "the host's answer was not sent: its message is 1200000 bytes, more than the 1048576 bytes one line holds"),
         (shale_source_protocol::framing::METHOD_NOT_FOUND, "something nobody has seen before"),
     ];
     let (client, _, account) = write_fixture();
@@ -331,6 +333,9 @@ fn frg_183_every_phrase_of_before_sending_is_still_a_word_of_the_hosts_own_error
     let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     let host: String =
         ["src/http_curl.rs", "src/http_redirect.rs", "src/grant.rs", "src/connect/http.rs"].iter().map(|f| std::fs::read_to_string(root.join(f)).unwrap_or_else(|e| panic!("{f}: {e}"))).collect::<Vec<_>>().join("\n").to_lowercase();
+    // (the SDK fills in the method)
+    let sdk = std::fs::read_to_string(root.join("crates/shale-addon-sdk/src/long.rs")).expect("the SDK's file of long messages").replace("{method}", "http/request");
+    let host = host + &sdk.to_lowercase();
     for phrase in BEFORE_SENDING {
         assert!(host.contains(phrase), "the host no longer says {phrase:?}: bring BEFORE_SENDING (client.rs) up to date");
     }

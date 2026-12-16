@@ -20,8 +20,14 @@ struct W {
 
 impl W {
     fn new(tag: &str) -> W {
+        W::with_mark(tag, "")
+    }
+
+    /// The window of a vault whose `Plan.md` starts with `mark` (a byte order mark that another program put there, or nothing).
+    fn with_mark(tag: &str, mark: &str) -> W {
         let root = test_dir::TestDir::new(&format!("conflict-ui-{tag}"));
-        for (n, t) in [("Plan.md", ORIGINAL_TEXT), (COPY, COPY_TEXT), (ORPHAN, "orphan\n"), ("Other.md", "# Other\n")] {
+        let original = format!("{mark}{ORIGINAL_TEXT}");
+        for (n, t) in [("Plan.md", original.as_str()), (COPY, COPY_TEXT), (ORPHAN, "orphan\n"), ("Other.md", "# Other\n")] {
             std::fs::write(root.join(n), t).unwrap();
         }
         let app = ShaleApp::build(Options { screenshot: None, vault: Some(root.to_path_buf()), view: None, keys: None }, false);
@@ -166,6 +172,20 @@ fn net_015_keep_this_one_takes_the_edited_text_of_the_open_copy_and_writes_an_un
     assert!(!w.root.join(COPY).exists() && w.in_trash(COPY));
     assert_eq!(w.view().as_deref(), Some(Path::new("Plan.md")));
     assert!(w.has_text("edited in the copy"), "the original is shown with the text: {:?}", w.hl.text);
+}
+
+// spec: NET-015, DATA-026
+#[test]
+fn data_026_keep_this_one_writes_an_unopened_original_with_a_byte_order_mark_and_keeps_the_mark_once() {
+    let mut w = W::with_mark("keep-this-mark", "\u{feff}");
+    w.open(COPY);
+    // the break: in `conflict_keep_this` take the stamp from `fsutil::read_to_string` instead of `read_note_file` (it differs from the stamp of the text, the save is a conflict and the original is not changed); or `write_form` of `save_checked` without the file's mark (the mark is lost)
+    w.press("Keep this one");
+    let bytes = std::fs::read(w.root.join("Plan.md")).unwrap();
+    assert!(bytes.starts_with("\u{feff}".as_bytes()) && !bytes[3..].starts_with("\u{feff}".as_bytes()), "one mark");
+    assert_eq!(crate::note_props::unstamped(std::str::from_utf8(&bytes[3..]).unwrap()), COPY_TEXT);
+    assert_eq!(w.trash_texts("Plan (before").iter().map(|t| crate::vault::without_mark(t).to_string()).collect::<Vec<_>>(), [ORIGINAL_TEXT], "the old text of the original is in the trash");
+    assert!(!w.root.join(COPY).exists() && w.in_trash(COPY));
 }
 
 // spec: NET-015

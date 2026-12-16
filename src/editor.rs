@@ -2220,7 +2220,9 @@ impl NoteEditor {
         self.sel().follow_front_matter(ctx, &shift, (&before.0, &now.0), text);
         self.last_selection = self.last_selection.map(|(a, b)| (shift(a), shift(b)));
         if self.vim_enabled {
-            self.vim.set_cursor(text, shift(self.vim.cursor));
+            // every place vim remembers, in insert mode as well: the cursor, the start of visual mode, the jump list, and where the text box was expected to have the cursor
+            self.vim.follow(text, &shift);
+            self.vim_expected = self.vim_expected.map(|(a, b)| (shift(a), shift(b)));
         }
     }
 
@@ -6225,6 +6227,89 @@ mod tests {
         let back = undoer.undo(&now).expect("one step back").1.clone();
         assert!(back.starts_with(props), "{back:?}");
         assert!(back.len() < text.len(), "the typed words are what the step takes away: {back:?}");
+    }
+
+    // spec: VAULT-045, EDIT-021
+    #[test]
+    fn a_save_between_the_preedit_and_the_commit_of_an_input_method_leaves_the_composed_text_and_the_cursor_right() {
+        let (v, _d) = vault_for_tests("props-ime");
+        let ctx = egui::Context::default();
+        let mut t = 0.0;
+        let mut ed = NoteEditor::new(egui::Id::unique("props-ime-ed"));
+        let mut text = String::from("one two");
+        ed.pending_cursor = Some(7);
+        paste_frame(&ctx, &mut t, &mut ed, &mut text, &v, vec![]);
+        paste_frame(&ctx, &mut t, &mut ed, &mut text, &v, vec![]);
+        let preedit = |s: &str| Event::Ime(egui::ImeEvent::Preedit { text: s.into(), active_range_chars: None });
+        paste_frame(&ctx, &mut t, &mut ed, &mut text, &v, vec![preedit("k")]);
+        assert_eq!(text, "one twok", "the preliminary text is in the note");
+        // a save puts the properties in; the next preedit replaces the preliminary text, nothing before it
+        let props = "---\ncreated: a\nmodified: b\n---\n";
+        text.insert_str(0, props);
+        paste_frame(&ctx, &mut t, &mut ed, &mut text, &v, vec![preedit("ka")]);
+        assert_eq!(text, format!("{props}one twoka"));
+        // the next save makes a longer value of `modified:`; the commit puts the composed text where the preliminary text was
+        text = text.replacen("modified: b", "modified: bbbb", 1);
+        paste_frame(&ctx, &mut t, &mut ed, &mut text, &v, vec![Event::Ime(egui::ImeEvent::Commit("か".into()))]);
+        assert_eq!(text, "---\ncreated: a\nmodified: bbbb\n---\none twoか");
+        let cursor = egui::text_edit::TextEditState::load(&ctx, ed.id).and_then(|st| st.cursor.char_range()).map(|r| (r.primary.index.0, r.secondary.index.0));
+        assert_eq!(cursor, Some((text.chars().count(), text.chars().count())), "the cursor is behind the composed text, with no selection left");
+    }
+
+    // spec: VAULT-045, EDIT-021
+    #[test]
+    fn a_save_in_the_middle_of_a_vim_insert_session_moves_the_cursor_and_the_session_stays_one_step() {
+        let (v, _d) = vault_for_tests("props-vim");
+        let ctx = egui::Context::default();
+        let mut t = 0.0;
+        let mut undo = crate::undo::Histories::default();
+        let mut ed = NoteEditor::new(egui::Id::unique("props-vim-ed"));
+        ed.vim_enabled = true;
+        let mut text = String::from("one two");
+        let typed = |s: &str| vec![Event::Text(s.into())];
+        ed.pending_cursor = Some(0);
+        vim_frame(&ctx, &mut t, &mut ed, &mut text, &v, &mut undo, vec![]);
+        vim_frame(&ctx, &mut t, &mut ed, &mut text, &v, &mut undo, vec![]);
+        vim_frame(&ctx, &mut t, &mut ed, &mut text, &v, &mut undo, typed("A"));
+        vim_frame(&ctx, &mut t, &mut ed, &mut text, &v, &mut undo, typed("abc"));
+        assert_eq!((text.as_str(), ed.vim_status().as_deref()), ("one twoabc", Some("INSERT")));
+        // the save: the properties go into the note and the history follows (what `save_note` does)
+        let props = "---\ncreated: a\nmodified: b\n---\n";
+        let stamped = format!("{props}{text}");
+        undo.of(Path::new("Start here.md")).rebase(&text, &stamped);
+        text = stamped;
+        vim_frame(&ctx, &mut t, &mut ed, &mut text, &v, &mut undo, vec![]);
+        vim_frame(&ctx, &mut t, &mut ed, &mut text, &v, &mut undo, typed("def"));
+        assert_eq!(text, format!("{props}one twoabcdef"), "the typing goes on where it was");
+        vim_frame(&ctx, &mut t, &mut ed, &mut text, &v, &mut undo, vec![Event::Key { key: Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE }]);
+        vim_frame(&ctx, &mut t, &mut ed, &mut text, &v, &mut undo, typed("u"));
+        assert_eq!(text, format!("{props}one two"), "one undo takes the whole insert session back, from before and after the save, and leaves the properties");
+        vim_frame(&ctx, &mut t, &mut ed, &mut text, &v, &mut undo, typed("u"));
+        assert_eq!(text, format!("{props}one two"), "the save was no step of its own");
+    }
+
+    // spec: VAULT-045, EDIT-021
+    #[test]
+    fn a_save_in_visual_mode_moves_where_the_selection_began_and_keeps_the_mode() {
+        let (v, _d) = vault_for_tests("props-visual");
+        let ctx = egui::Context::default();
+        let mut t = 0.0;
+        let mut undo = crate::undo::Histories::default();
+        let mut ed = NoteEditor::new(egui::Id::unique("props-visual-ed"));
+        ed.vim_enabled = true;
+        let mut text = String::from("one two");
+        let typed = |s: &str| vec![Event::Text(s.into())];
+        ed.pending_cursor = Some(0);
+        vim_frame(&ctx, &mut t, &mut ed, &mut text, &v, &mut undo, vec![]);
+        vim_frame(&ctx, &mut t, &mut ed, &mut text, &v, &mut undo, vec![]);
+        vim_frame(&ctx, &mut t, &mut ed, &mut text, &v, &mut undo, typed("vl"));
+        assert_eq!(ed.vim_status().as_deref(), Some("VISUAL"));
+        let props = "---\ncreated: a\n---\n";
+        text.insert_str(0, props);
+        vim_frame(&ctx, &mut t, &mut ed, &mut text, &v, &mut undo, vec![]);
+        assert_eq!(ed.vim_status().as_deref(), Some("VISUAL"), "a save does not end visual mode");
+        vim_frame(&ctx, &mut t, &mut ed, &mut text, &v, &mut undo, typed("d"));
+        assert_eq!(text, format!("{props}e two"), "the two selected characters go, and nothing else");
     }
 
     // spec: EDIT-019

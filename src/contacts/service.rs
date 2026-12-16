@@ -100,7 +100,7 @@ fn work(root: &Path, books: &[OwnBook], families: &[Family]) -> Report {
     for f in families {
         match &f.folder {
             Err(why) => report.errors.push(why.clone()),
-            Ok(folder) => match engine::run(&own, &engine::family_notes(root, folder, &f.identity)) {
+            Ok(folder) => match engine::run(root, &own, &engine::family_notes(root, folder, &f.identity)) {
                 Ok(n) => report.changed += n,
                 Err(why) => report.errors.push(why),
             },

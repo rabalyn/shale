@@ -191,7 +191,7 @@ save. The PDF has
 - then the **notes of the cards** on portrait pages, lane by lane and card by card (the order of the view), each lane a
   part of the book and each card a chapter. A card in several lanes (the setting "A card in every lane it matches")
   is printed once, in the first lane that has it. A card whose note says `export: false` stays on the board page and is
-  not printed.
+  not printed; so is a card whose note Shale cannot read, and the export's warnings name it.
 - a **contents** page whose first line is the board; each card on the board page is a link to its note, and the PDF has
   bookmarks for the board, the lanes and the cards.
 

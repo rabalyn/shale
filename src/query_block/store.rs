@@ -288,7 +288,7 @@ fn shown_of(vault: &Vault, ask: &Ask, r: &Resolved, search: Search, lines: Optio
         Search::Invalid(e) => Shown::Error(e.reason.clone()),
         Search::Found { notes, partial } if r.plan.is_some() => {
             let plan = r.plan.as_ref().expect("a plan");
-            Shown::Found { listed: entries::arrange_base(vault, &ask.host, notes, plan, partial), table: true, columns: plan.headers.clone(), refreshing, translated: None }
+            Shown::Found { listed: entries::arrange_base(vault, &ask.host, notes, plan, partial, crate::markdown::export_scope::Scope::All), table: true, columns: plan.headers.clone(), refreshing, translated: None }
         }
         Search::Found { notes, partial } => match entries::arrange(vault, &ask.host, notes, lines.unwrap_or(&MatchLines::new()), &r.sort, &ask.spec, partial) {
             Ok(listed) => Shown::Found { listed, table: ask.spec.table, columns: ask.spec.columns.clone(), refreshing, translated: r.translated.clone() },

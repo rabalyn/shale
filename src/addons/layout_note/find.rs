@@ -50,7 +50,7 @@ fn read_head(path: &Path) -> Option<String> {
     let mut f = crate::fsutil::open_read(path).ok()?;
     let mut buf = Vec::new();
     (&mut f).take(HEADER_BYTES as u64).read_to_end(&mut buf).ok()?;
-    Some(String::from_utf8_lossy(&buf).into_owned())
+    Some(crate::vault::without_mark(&String::from_utf8_lossy(&buf)).to_string())
 }
 
 /// The front matter of a note, read from its first bytes.

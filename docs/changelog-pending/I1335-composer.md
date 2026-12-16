@@ -5,3 +5,4 @@
 ### Fixed
 
 - Forge views: a comment you just posted stays on a long thread until the page that has it is loaded, and an older answer of a list or an item can no longer cover a newer one, so a comment you just wrote does not vanish from view (#1335).
+- Forge views: a comment, issue or pull request you were writing is saved when Shale ends, also when the computer logs out; when it cannot be saved there, the text goes to the recovery folder. A text that is too long to be sent is refused in words instead of "may have been sent" (#1335).

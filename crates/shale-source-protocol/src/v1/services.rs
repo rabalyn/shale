@@ -74,6 +74,11 @@ pub const MAX_RETENTION_MONTHS: u32 = 120;
 
 /// The params of `usage/prune` (feature `vault-retire`, EXT-102): the add-on decides which items are older than
 /// `months` and carries it out through `vault/retire`; the host never names an item.
+///
+/// The host stops a cleanup that was started for a vault it has left (another vault was opened, or none) with `tasks/cancel`, the key of the account's
+/// sync (`sync_task_key`; a run and a cleanup of one account never overlap, EXT-105): an add-on that sees it stops at its next item, keeps what it retired
+/// and answers an error that says so, which the host reports and the next cleanup goes on from (EXT-410). The host refuses every `vault/*` request of a
+/// cleanup of the earlier vault whatever the add-on does, so a cleanup that ignores the cancel changes nothing in the vault that is open. No wire change.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct UsagePrune {
     pub id: String,

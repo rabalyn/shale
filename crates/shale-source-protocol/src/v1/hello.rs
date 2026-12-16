@@ -158,6 +158,10 @@ pub mod feature {
     /// Used only when both sides list it; within a major it changes only by adding.
     pub const SINKS: &str = "sinks";
 
+    /// The helper of a sink knows the `held_back` list of `sink/push` and keeps a file on the target that the list names (EXT-200, #1515). A helper that does not
+    /// list it ignores the list and deletes such a file, so the host does not push to it while a file is held back. Used only when both sides list it; it needs `sinks`.
+    pub const SINK_HELD_BACK: &str = "sink-held-back";
+
     /// The chat timeline: `chat/open`, `chat/close`, `chat/paginate`, the `chat_event` payload, the room list and the notices (EXT-163, EXT-164, #1021).
     pub const CHAT_TIMELINE: &str = "chat-timeline";
     /// `chat/command` and its answers (EXT-165, #1021).

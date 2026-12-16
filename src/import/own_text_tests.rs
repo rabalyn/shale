@@ -90,6 +90,31 @@ fn addon_012_what_the_person_wrote_in_the_note_stays_when_the_mail_is_imported_a
     assert_eq!((notes_of_item(&v), copies(&v)), (1, 0), "a block, no copy");
 }
 
+// spec: ADDON-012, OWN-009, DATA-003
+#[test]
+fn addon_012_a_note_the_person_saves_between_the_read_and_the_replace_of_a_second_import_keeps_their_text_and_gets_the_new_import() {
+    use shale_fsio::fault::{self, Fault, Step};
+    let (mut v, d) = vault("race");
+    if !shale_fsio::exchange_supported(&d) {
+        return;
+    }
+    let rel = run(&mut v, &mail("1", "first"));
+    let abs = v.abs(&rel);
+    let text = std::fs::read_to_string(&abs).unwrap();
+    let item = again_item(&v, &mail("1", "second"));
+    // the person writes a comment in the moment between the read of `edit_note` and its replace
+    let theirs = text.replace("first\n", "first\n\nMY COMMENT\n");
+    let at = abs.clone();
+    // the break: in `Vault::edit_note` write with `fsutil::write_atomic_in` (the unchecked write): the comment is gone
+    let armed = fault::arm(Step::Exchange, 0, Fault::Run(Box::new(move || std::fs::write(&at, &theirs).unwrap())));
+    let done = import(&mut v, std::slice::from_ref(&item), &options());
+    drop(armed);
+    assert!(done.errors.is_empty(), "{:?}", done.errors);
+    let now = std::fs::read_to_string(&abs).unwrap();
+    assert!(now.contains("second") && !now.contains("first") && now.contains(&format!("{OPEN}\nMY COMMENT\n{CLOSE}")), "{now}");
+    assert_eq!(copies(&v), 0, "no copy: the second try merged their text");
+}
+
 // spec: ADDON-012, OWN-028
 #[test]
 fn addon_012_a_note_the_person_moved_since_the_dialog_is_still_the_note_and_another_file_at_its_old_path_is_not_touched() {
@@ -389,4 +414,48 @@ fn walk_named(dir: &std::path::Path, name: &str) -> Option<PathBuf> {
         }
     }
     None
+}
+
+// spec: ADDON-012, OWN-027, DATA-026
+#[test]
+fn data_026_a_mail_note_with_a_byte_order_mark_is_found_and_updated_by_the_next_import_and_keeps_its_mark() {
+    let (mut v, _d) = vault("mark");
+    let rel = run(&mut v, &mail("1", "first"));
+    let abs = v.abs(&rel);
+    let text = std::fs::read_to_string(&abs).unwrap();
+    std::fs::write(&abs, format!("\u{feff}{text}")).unwrap();
+    v.rescan();
+    // the break: in `vault::decode_note` leave the mark in the text: the line of the note is not found behind it, and a second note is made
+    let rel2 = run_again(&mut v, &mail("1", "second"));
+    assert_eq!(rel2, rel);
+    let bytes = std::fs::read(&abs).unwrap();
+    assert!(bytes.starts_with("\u{feff}".as_bytes()) && !bytes[3..].starts_with("\u{feff}".as_bytes()), "one mark");
+    let now = String::from_utf8(bytes[3..].to_vec()).unwrap();
+    assert!(now.starts_with("---\n") && now.contains("second") && !now.contains("first"), "{now}");
+    assert_eq!((notes_of_item(&v), copies(&v)), (1, 0));
+}
+
+// spec: ADDON-012, OWN-028, DATA-026
+#[test]
+fn data_026_a_shorter_thread_does_not_replace_a_longer_one_when_the_note_starts_with_a_byte_order_mark() {
+    use crate::social::demo;
+    let (mut v, _d) = vault("shorter-mark");
+    let posts = demo::posts();
+    let full = social_item(demo::saved(&posts[4]), "Mastodon", false);
+    let done = import(&mut v, std::slice::from_ref(&full), &options());
+    assert!(done.errors.is_empty(), "{:?}", done.errors);
+    let rel = done.notes[0].clone();
+    let text = std::fs::read_to_string(v.abs(&rel)).unwrap();
+    let marked = format!("\u{feff}{text}");
+    std::fs::write(v.abs(&rel), &marked).unwrap();
+    v.rescan();
+    let mut short = demo::saved(&posts[4]);
+    short.thread.truncate(2);
+    let mut item = social_item(short, "Mastodon", false);
+    mark_duplicates(&v, std::slice::from_mut(&mut item));
+    item.include = true;
+    // the break: in `own_text::refuse` read the note with `fsutil::read_to_string`: the post ids are not seen behind the mark and the thread is replaced
+    let done = import(&mut v, &[item], &options());
+    assert!(done.errors.iter().any(|e| e.contains("does not have")), "{:?}", done.errors);
+    assert_eq!(std::fs::read_to_string(v.abs(&rel)).unwrap(), marked, "the note is as it was, mark included");
 }
