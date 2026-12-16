@@ -90,6 +90,13 @@ that folder or account is gone), without asking for anything. See [[Tabs]].
   (a file, a file of the vault or a note). To, Cc and Bcc complete from your people notes
   ([[Tags and people]]) and from the people you wrote to (the mail in your Sent folder), not from
   everybody who wrote to you. **Ctrl+Enter** sends.
+- **Changing From of a saved draft.** The draft is saved under the new account, and the old copy under the
+  account it was in before goes to Shale's trash folder once the new draft is whole. If a file attached to the
+  draft could not be read when you opened it, the new draft lacks it, so the old draft stays where it is, with the
+  file, and the window says which attachment it is and what to do: attach the file again or remove it, and the
+  old draft is put away at the next save. If the old draft cannot be put away, the window says so and tries again
+  at the next save; when you have sent the mail already, a message tells you that the text is still in Drafts of
+  the old account and must not be sent again.
 - **Drag a file from the file list into the mail you are writing** to attach it: a drop anywhere on the window except the
   text of the body attaches it (a note as "Attach note", its markdown as `text/markdown`; the compose window tells you, under its
   other notices, how many comments and own versions a note attachment holds, such as "Plan.md: This note holds 2 comments. They are sent

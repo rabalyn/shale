@@ -2648,11 +2648,11 @@ impl MailView {
         let now = crate::time::now();
         match ob.save_draft(&c.draft, now) {
             Ok(()) => {
-                // the sender changed: the draft is in the new account's folder, the old files are put away after that
-                if let Some(old) = c.saved_account.clone().filter(|o| o != &c.draft.account) {
-                    let _ = ob.discard_draft(&old, &c.draft.id, &crate::today::today_string());
-                }
-                c.saved_account = Some(c.draft.account.clone());
+                // the sender changed: the draft is in the new account's folder; the old copy is put away when that draft is whole, and looked at
+                // again at every save until it is (MAIL-256)
+                let account = c.draft.account.clone();
+                c.saved_under(&account);
+                c.settle_old_copies(&ob, &crate::today::today_string());
                 c.saved_rev = Some(c.rev);
                 c.saved_at = Some(now);
                 self.local_dirty = true;
@@ -2730,7 +2730,11 @@ impl MailView {
         let date = crate::today::today_string();
         // every account folder the draft may be in
         let mut failed = None;
-        for acct in [c.saved_account.clone(), Some(c.draft.account.clone())].into_iter().flatten().collect::<HashSet<_>>() {
+        let mut accounts: Vec<String> = c.old_accounts("");
+        if !accounts.contains(&c.draft.account) {
+            accounts.push(c.draft.account.clone());
+        }
+        for acct in accounts {
             if let Err(e) = ob.discard_draft(&acct, &c.draft.id, &date) {
                 failed = Some(e);
             }
@@ -2846,10 +2850,9 @@ impl MailView {
         match state {
             Some(State::Undone) => {
                 // the draft that undo wrote is the one the window had when it was sent; the window keeps its own, and the folder of an older account is cleaned as `finish_queued` does
-                if let Some(old) = c.saved_account.clone().filter(|o| o != &item.account) {
-                    let _ = ob.discard_draft(&old, &item.id, &date);
-                }
-                c.saved_account = Some(item.account.clone());
+                // (the draft that undo wrote is whole: it was read back, or undo failed)
+                c.saved_under(&item.account);
+                c.settle_old_copies(&ob, &date);
                 if undone.is_some_and(|u| u.is_err()) {
                     // undo failed after it marked the entry: the draft may not be written, so the window counts as changed and autosave writes it
                     c.touch();
@@ -2871,11 +2874,21 @@ impl MailView {
     /// The mail is in the outbox: the compose window is done.
     fn finish_queued(&mut self, item: Item) {
         self.send_stopped.remove(&item.account);
+        // the outbox entry is whole (`queue` refuses an attachment that was not read), so every old copy goes now; one that cannot be put away is told, as the
+        // window is gone with it (MAIL-256)
+        let mut told = vec![];
         if let (Some(ob), Some(c)) = (self.outbox.clone(), self.compose.as_ref()) {
-            if let Some(old) = c.saved_account.clone().filter(|o| o != &item.account) {
-                let _ = ob.discard_draft(&old, &item.id, &crate::today::today_string());
+            let date = crate::today::today_string();
+            for old in c.old_accounts(&item.account) {
+                if let Err(e) = ob.discard_draft(&old, &item.id, &date) {
+                    told.push(format!(
+                        "The mail was queued, but its old draft under the account “{old}” could not be moved to the trash ({e}). The text is still in Drafts there, in {}: do not send it again.",
+                        ob.drafts_folder(&old).display()
+                    ));
+                }
             }
         }
+        self.problems.extend(told);
         self.compose = None;
         self.refresh_local();
     }

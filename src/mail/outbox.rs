@@ -203,6 +203,15 @@ fn cannot_read(path: &Path, why: &str) -> String {
 /// Transitions are done one at a time (the check and the write of the state).
 static LOCK: Mutex<()> = Mutex::new(());
 
+/// What [`Outbox::retire_draft`] did with the old copy of a draft.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Retired {
+    /// The old copy is in the trash (or was not there).
+    Done,
+    /// The old copy stays: the draft under the new account lacks these attachments (their names).
+    Kept(Vec<String>),
+}
+
 pub struct Outbox {
     root: PathBuf,
     /// The mails that must be marked as waiting for the person (MAIL-255): the single truth for "must be marked". A queued mail of an
@@ -500,6 +509,34 @@ impl Outbox {
     pub fn discard_draft(&self, account: &str, id: &str, date: &str) -> Result<()> {
         let _g = lock();
         self.put_away_all("drafts", account, id, date)
+    }
+
+    /// The folder of the drafts of an account (to name it in a message).
+    pub fn drafts_folder(&self, account: &str) -> PathBuf {
+        self.root.join("drafts").join(account)
+    }
+
+    /// The names of the attachments that the saved draft under `account` names and whose file is not in its folder, whole (checked on disk now, MAIL-256).
+    /// An error when the saved draft is not there or cannot be read.
+    fn draft_gaps(&self, account: &str, id: &str) -> Result<Vec<String>> {
+        match self.find_draft(account, id)? {
+            Found::Read(f) => Ok(f.draft.attachments.iter().filter(|a| a.file.is_empty() || !self.att_whole("drafts", account, id, &a.file)).map(|a| a.name.clone()).collect()),
+            Found::Absent => Err(format!("the draft is not in the folder of the account {account}")),
+            Found::Unreadable(p, why) => Err(format!("the draft file cannot be read ({why}): {}", p.display())),
+        }
+    }
+
+    /// The sender of a saved draft was changed (MAIL-256): the copy under the old account `old` is put away only when the draft under the new account `new` is whole,
+    /// that is when every attachment it names is in its folder, readable and with its length. Otherwise nothing is touched and the names of the attachments that
+    /// are not there are returned. The check and the move happen under one lock.
+    pub fn retire_draft(&self, old: &str, new: &str, id: &str, date: &str) -> Result<Retired> {
+        let _g = lock();
+        let gaps = self.draft_gaps(new, id)?;
+        if !gaps.is_empty() {
+            return Ok(Retired::Kept(gaps));
+        }
+        self.put_away_all("drafts", old, id, date)?;
+        Ok(Retired::Done)
     }
 
     fn accounts(&self, kind: &str, only: Option<&str>) -> Vec<String> {
@@ -2152,5 +2189,27 @@ pub mod tests {
         assert_eq!(ob.get("acct1", &kept).unwrap().state, State::Queued);
         assert!(ob.is_held("acct1", &kept));
         assert!(ob.begin_send("acct1", &kept, NOW + 1).is_err(), "still refused");
+    }
+
+    // spec: MAIL-255, #1510, #1526
+    // Move the `self.release(account, id);` of `Outbox::discard` above `self.put_away_all(…)?;`: the mail leaves the held set although its files could not be put away,
+    // and the `is_held` assertion after the failed discard fails.
+    #[test]
+    fn mail_255_a_discard_releases_a_held_mail_only_after_its_files_were_put_away() {
+        let root = temp("held-discard");
+        let ob = Outbox::new(&root);
+        let d = draft("acct1", "held", "held");
+        ob.queue(&d, &built(&d), NOW, NOW, DATE).unwrap();
+        ob.hold_back("acct1", &d.id);
+        // not Queued any more (the mark of the person's choice), so that it can be discarded at all
+        std::fs::write(entry_json(&root, &d.id), std::fs::read_to_string(entry_json(&root, &d.id)).unwrap().replace("\"state\": \"Queued\"", "\"state\": \"Failed\"")).unwrap();
+        let before = snap(&root);
+        ob.crash_at_step(0);
+        assert!(ob.discard("acct1", &d.id, DATE).is_err());
+        ob.no_crash();
+        assert!(ob.is_held("acct1", &d.id), "the files were not put away: it is still held");
+        assert_eq!(snap(&root), before, "nothing moved");
+        ob.discard("acct1", &d.id, DATE).unwrap();
+        assert!(!ob.is_held("acct1", &d.id), "put away: released");
     }
 }

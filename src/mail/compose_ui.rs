@@ -82,6 +82,13 @@ pub struct AttAlertState {
     pub dismissed: bool,
 }
 
+/// A copy of the open draft that is still in the folder of an account it was saved under before the sender was changed (MAIL-256).
+pub struct OldCopy {
+    pub account: String,
+    /// The line in `Compose::notes` that tells why it waits, so that it is told once and taken away when the copy is.
+    note: Option<String>,
+}
+
 pub struct Compose {
     pub draft: Draft,
     /// Counts every change the person made; 0 = untouched since it was opened.
@@ -90,6 +97,8 @@ pub struct Compose {
     pub saved_rev: Option<u64>,
     /// The account folder the draft files are in now (it changes when the sender does).
     pub saved_account: Option<String>,
+    /// The copies under the accounts the draft was saved under before, that wait to be put away until the draft under `saved_account` is whole (MAIL-256).
+    pub old_copies: Vec<OldCopy>,
     pub last_edit: Option<Instant>,
     pub error: Option<String>,
     pub ask: Option<Ask>,
@@ -139,6 +148,7 @@ impl Compose {
             rev: 0,
             saved_rev: None,
             saved_account: None,
+            old_copies: vec![],
             last_edit: None,
             error: None,
             ask: None,
@@ -219,6 +229,75 @@ impl Compose {
         c.saved_account = Some(c.draft.account.clone());
         c.saved_at = Some(now);
         c
+    }
+
+    /// The draft is on disk under `account` now (MAIL-256). The account it was saved under before holds an old copy that waits to be put away (nothing is
+    /// forgotten when the sender is changed several times); the account it is under now holds none, also when it was an old copy before (the sender was changed back).
+    pub fn saved_under(&mut self, account: &str) {
+        if let Some(prev) = self.saved_account.replace(account.to_string()) {
+            if prev != account && !self.old_copies.iter().any(|o| o.account == prev) {
+                self.old_copies.push(OldCopy { account: prev, note: None });
+            }
+        }
+        let notes = &mut self.notes;
+        self.old_copies.retain(|o| {
+            if o.account != account {
+                return true;
+            }
+            if let Some(n) = &o.note {
+                notes.retain(|x| x != n);
+            }
+            false
+        });
+    }
+
+    /// Every account folder an old copy of the draft may be in (the ones that wait, and the one it was last saved under when that is not `except`).
+    pub fn old_accounts(&self, except: &str) -> Vec<String> {
+        let mut out: Vec<String> = self.old_copies.iter().map(|o| o.account.clone()).collect();
+        if let Some(a) = self.saved_account.clone() {
+            if !out.contains(&a) {
+                out.push(a);
+            }
+        }
+        out.retain(|a| a != except);
+        out
+    }
+
+    /// Look at the old copies again (MAIL-256): each one is put away when the draft under `saved_account` is whole, checked on disk. One that is not put away
+    /// stays, and the window says why once (a line in `notes`, as long as the reason is the same); the line goes when the copy does. Cheap when no copy waits.
+    pub fn settle_old_copies(&mut self, ob: &crate::mail::outbox::Outbox, date: &str) {
+        if self.old_copies.is_empty() {
+            return;
+        }
+        let Some(here) = self.saved_account.clone() else { return };
+        let id = self.draft.id.clone();
+        let mut waiting = vec![];
+        for mut o in std::mem::take(&mut self.old_copies) {
+            let words = match ob.retire_draft(&o.account, &here, &id, date) {
+                Ok(crate::mail::outbox::Retired::Done) => None,
+                Ok(crate::mail::outbox::Retired::Kept(names)) => {
+                    let list = names.iter().map(|n| format!("“{n}”")).collect::<Vec<_>>().join(", ");
+                    Some(format!(
+                        "The attachment {list} could not be read, so it is not in the saved draft under the account “{here}”. The old draft, with the file, is still under the account “{}”. Attach the file again or remove it, and the old draft is put away.",
+                        o.account
+                    ))
+                }
+                Err(e) => Some(format!("The old draft under the account “{}” could not be moved to the trash: {e}. Shale tries again at the next save; until then it is still in Drafts there.", o.account)),
+            };
+            if o.note != words {
+                if let Some(n) = o.note.take() {
+                    self.notes.retain(|x| *x != n);
+                }
+                if let Some(w) = &words {
+                    self.notes.push(w.clone());
+                }
+                o.note = words.clone();
+            }
+            if words.is_some() {
+                waiting.push(o);
+            }
+        }
+        self.old_copies = waiting;
     }
 
     pub fn touch(&mut self) {
