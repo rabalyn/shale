@@ -7,7 +7,7 @@ use crate::encoding::Charset;
 use crate::text_view::edit::TextDoc;
 
 /// Open the text file `rel` in a tab with its buffer.
-fn open_text(app: &mut ShaleApp, rel: &str) {
+pub(super) fn open_text(app: &mut ShaleApp, rel: &str) {
     app.open(Path::new(rel), false);
     let abs = app.vault.as_ref().unwrap().abs(Path::new(rel));
     let tab = app.text_tabs.entry(PathBuf::from(rel)).or_default();
@@ -17,7 +17,7 @@ fn open_text(app: &mut ShaleApp, rel: &str) {
 }
 
 /// The person types `text` over the whole buffer of `rel`: the bytes it will be saved as.
-fn type_into(app: &mut ShaleApp, rel: &str, text: &str) -> Vec<u8> {
+pub(super) fn type_into(app: &mut ShaleApp, rel: &str, text: &str) -> Vec<u8> {
     let doc = app.text_tabs.get_mut(Path::new(rel)).and_then(|t| t.doc.as_mut()).unwrap();
     doc.text = text.to_string();
     doc.dirty = true;
