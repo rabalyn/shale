@@ -359,3 +359,18 @@ fn edit_316_no_comment_mark_pairs_across_the_notes_of_the_typst_export_before_th
     let (one, two) = (source_of("H1.md", HOST_ONE), source_of("H2.md", HOST_TWO));
     check("the Typst export", &|w| one.contains(w), &|w| two.contains(w));
 }
+
+// spec: TYP-001
+#[test]
+fn typ_001_a_footnote_that_names_itself_or_a_pair_that_name_each_other_ends_and_keeps_its_words() {
+    // #1492: this ended the whole program (endless recursion)
+    let o = typst("# T\n\na[^1] b\n\n[^1]: see [^1]\n", &template::THESIS, None);
+    let b = body(&o);
+    assert!(b.contains("#footnote[see ") && b.contains("^1"), "{b}");
+    assert_eq!(b.matches("#footnote[").count(), 1, "{b}");
+    let o = typst("# T\n\na[^1] b[^2] c[^1]\n\n[^1]: one [^2]\n\n[^2]: two [^1]\n", &template::THESIS, None);
+    let b = body(&o);
+    // each mark of the text is a footnote with its words, the mark inside is characters, and the notes are in reach again for the second mark of [^1]
+    assert_eq!(b.matches("#footnote[").count(), 3, "{b}");
+    assert!(b.contains("#footnote[one ") && b.contains("#footnote[two "), "{b}");
+}
