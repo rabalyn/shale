@@ -159,18 +159,19 @@ impl Engine {
 
     /// Keeps a fetched answer, and the details its page held (they are as fresh as the page), **unless entries of the account were dropped since `seen`** (a write, a changed
     /// account, FRG-104): the answer was asked before and shows the state from before; it goes to its caller and nowhere else. The check and every put are under one lock.
-    /// Whether it was kept.
+    /// The flag says whether it was still current (no drop since `seen`); an answer that is too big for the cache is current too, so the view is not told to ask again for it
+    /// over and over.
     fn store(&self, req: &Req, got: Got, now: u64, seen: u64) -> (Served, bool) {
         let mut cache = lock(&self.cache);
-        let mut kept = true;
+        let current = cache.generation(&req.key()) == seen;
         for detail in got.seeds {
             let key = detail.item.key();
             let entry = Entry::new(Payload::Detail(Box::new(detail)), None, now, DETAIL_TTL_MS, key.clone());
-            kept &= cache.put_since(&key, entry, seen);
+            cache.put_since(&key, entry, seen);
         }
         let payload = got.payload.clone();
-        kept &= cache.put_since(&req.key(), Entry::new(got.payload, got.etag, now, req.ttl_ms(), req.public_key()), seen);
-        (Served { payload, stale: false, fetched_ms: now }, kept)
+        cache.put_since(&req.key(), Entry::new(got.payload, got.etag, now, req.ttl_ms(), req.public_key()), seen);
+        (Served { payload, stale: false, fetched_ms: now }, current)
     }
 
     /// The answer to a read: from the cache when it is there (a stale one at once, with a refresh queued), else from the forge.
@@ -221,9 +222,9 @@ impl Engine {
             }
             Ok(Some(fetched)) => {
                 let changed = old.as_ref().is_some_and(|o| o.payload != fetched.payload);
-                let (_, kept) = self.store(req, fetched, self.clock.now_ms(), seen);
+                let (_, current) = self.store(req, fetched, self.clock.now_ms(), seen);
                 // an answer that was not kept was asked before a write or a change of the account: the view that is told asks again and gets the forge's state
-                if changed || !kept {
+                if changed || !current {
                     tell();
                 }
             }

@@ -7,7 +7,7 @@
 use super::*;
 use crate::fake_write::{Flavour, EARLY, OTHER};
 use crate::req::Req;
-use crate::testkit::{config, item_params, list_params, write_rig, WriteRig, ACCOUNT};
+use crate::testkit::{config, item_params, list_params, rig_with, write_rig, WriteRig, ACCOUNT};
 use serde_json::Value;
 use shale_source_protocol::framing::RpcError;
 use shale_source_protocol::{ForgeItemKind, ForgeTarget, HttpRequest, HttpResponse};
@@ -181,4 +181,19 @@ fn frg_104_a_read_that_began_before_a_change_of_the_account_is_not_kept_after_it
     r.engine.item(&net, item_params(ForgeItemKind::Issue, "1")).ok();
     r.engine.set_account(config(ACCOUNT));
     assert!(!r.engine.cached(&detail_key), "a read in flight across the removal of the account is not kept");
+}
+
+#[test]
+fn frg_104_an_answer_too_big_for_the_cache_is_not_told_as_outdated() {
+    let r = rig_with(Limits { bytes: 1, ..Limits::default() });
+    let req = Req::List(list_params(ForgeItemKind::Issue, 1));
+    let fetch = || r.engine.fetch(&*r.net, &req, None).unwrap().expect("an answer with a body");
+    // it is not kept, but it is the forge's state: a view told to ask again would get the same big answer and ask for ever
+    let (_, current) = r.engine.store(&req, fetch(), r.clock.now_ms(), r.engine.seen(&req));
+    assert!(current && !r.engine.cached(&req.key()));
+    // after a drop the same answer is outdated
+    let seen = r.engine.seen(&req);
+    let got = fetch();
+    r.engine.after_write(ACCOUNT, &comment_action());
+    assert!(!r.engine.store(&req, got, r.clock.now_ms(), seen).1);
 }
