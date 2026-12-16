@@ -51,6 +51,8 @@ pub struct Row {
     pub ticked: bool,
     /// what the review says of its page, once it is there (`None`: still checking, or no review)
     pub state: Option<ReviewState>,
+    /// the note is beyond the [`MAX_REVIEW_PAGES`] a review is asked about: **not checked**, never "checking…" (XWIKI-179)
+    pub unchecked: bool,
 }
 
 /// What the window lists, from the ticks and the answers.
@@ -82,6 +84,8 @@ pub struct Button {
 pub struct Go {
     /// the notes the push writes, `only` of it
     pub only: Vec<String>,
+    /// the keys that are sent in all: the notes that go and the pages to overwrite; the comparison before the marks and the push's own are made for exactly these (XWIKI-184)
+    pub sent: Vec<String>,
     /// the ticked notes that are marked first
     pub mark: Vec<String>,
     /// the pages confirmed to be overwritten, as shown
@@ -102,7 +106,8 @@ pub struct Window {
     ticked: BTreeSet<String>,
     /// the pages ticked to be overwritten, with the hash of the text Shale would write that was shown with the tick
     overwrite: BTreeMap<String, String>,
-    confirmed_plain: bool,
+    /// the exact links (note, target) that were on the list when the person ticked the confirmation: it counts only while the list asked now is within it (XWIKI-181)
+    confirmed_plain: Option<BTreeSet<(String, String)>>,
     remembered: BTreeSet<(String, String)>,
     offered: bool,
     answer: Option<Answer>,
@@ -123,7 +128,7 @@ impl Window {
     /// A window for `roots`, the notes that go (`BeforePush`) or the refused pages (`OverwriteOnly`). `offered` is whether the sink gives a review at all
     /// (XWIKI-186); `remembered` the links confirmed once before (XWIKI-181). Nothing is ticked.
     pub fn new(mode: Mode, roots: Vec<String>, offered: bool, remembered: BTreeSet<(String, String)>) -> Window {
-        Window { mode, roots, ticked: BTreeSet::new(), overwrite: BTreeMap::new(), confirmed_plain: false, remembered, offered, answer: None, in_flight: None, failed: None, taken_back: Vec::new(), changed_meanwhile: BTreeSet::new() }
+        Window { mode, roots, ticked: BTreeSet::new(), overwrite: BTreeMap::new(), confirmed_plain: None, remembered, offered, answer: None, in_flight: None, failed: None, taken_back: Vec::new(), changed_meanwhile: BTreeSet::new() }
     }
 
     pub fn mode(&self) -> Mode {
@@ -182,6 +187,52 @@ impl Window {
         };
         keys.truncate(MAX_REVIEW_PAGES);
         keys
+    }
+
+    /// The notes that would be asked about beyond [`MAX_REVIEW_PAGES`]: they are **not checked**, the window says so, and no overwrite is offered for them (XWIKI-179).
+    pub fn unchecked(&self, src: &dyn LinkSource) -> BTreeSet<String> {
+        if !self.offered {
+            return BTreeSet::new();
+        }
+        let asked: BTreeSet<String> = self.ask_keys(src).into_iter().collect();
+        let (going, edges) = self.walk(src);
+        let all = match self.mode {
+            Mode::OverwriteOnly => self.roots.clone(),
+            Mode::BeforePush => going.into_iter().chain(edges.iter().filter(|(_, l)| l.standing == Standing::Published).map(|(_, l)| l.key.clone())).collect(),
+        };
+        all.into_iter().filter(|k| !asked.contains(k)).collect()
+    }
+
+    /// The pages that carry an overwrite and are shown: in `BeforePush` only those of notes that go (a page whose note is not going is not in the list, so it is not
+    /// written), in `OverwriteOnly` the refused pages of the window. The one place that says which ticks count (XWIKI-183).
+    fn counted_overwrites(&self, src: &dyn LinkSource) -> Vec<String> {
+        let going = match self.mode {
+            Mode::BeforePush => Some(self.going(src)),
+            Mode::OverwriteOnly => None,
+        };
+        self.overwrite.keys().filter(|k| going.as_ref().is_none_or(|g| g.contains(k)) && (self.mode == Mode::BeforePush || self.roots.contains(k))).cloned().collect()
+    }
+
+    /// The keys that are sent: the notes that go and the pages to overwrite (XWIKI-184).
+    fn sent_keys(&self, src: &dyn LinkSource) -> Vec<String> {
+        let mut keys = self.going(src);
+        for k in self.counted_overwrites(src) {
+            if !keys.contains(&k) {
+                keys.push(k);
+            }
+        }
+        keys
+    }
+
+    /// An overwrite tick is taken back for a page that is not listed any more (its note does not go: it was unticked, or the note that brought it was), with the words
+    /// (XWIKI-183). Ticking the note again does not bring the tick back.
+    fn drop_unlisted_overwrites(&mut self, src: &dyn LinkSource) {
+        let keep: BTreeSet<String> = self.counted_overwrites(src).into_iter().collect();
+        let gone: Vec<String> = self.overwrite.keys().filter(|k| !keep.contains(*k)).cloned().collect();
+        for k in gone {
+            self.overwrite.remove(&k);
+            self.taken_back.push((k, "its note does not go any more, so its page is not overwritten".to_string()));
+        }
     }
 
     /// The review to start now, if one is needed: the keys to ask. At most one is on its way; it is not asked again for a set that is answered or on its way.
@@ -247,6 +298,7 @@ impl Window {
             }
         }
         self.answer = Some(Answer { keys: set, pages, hashes });
+        self.drop_unlisted_overwrites(src);
         true
     }
 
@@ -265,6 +317,7 @@ impl Window {
     pub fn tick(&mut self, key: &str, on: bool, src: &dyn LinkSource) -> Result<(), String> {
         if !on {
             self.ticked.remove(key);
+            self.drop_unlisted_overwrites(src);
             return Ok(());
         }
         let (_, edges) = self.walk(src);
@@ -310,12 +363,21 @@ impl Window {
     }
 
     /// The person ticked the line that confirms the plain-text links (XWIKI-181).
-    pub fn confirm_plain(&mut self, on: bool) {
-        self.confirmed_plain = on;
+    /// The confirmation is for **the links on the list now**: it holds those pairs and counts only while the list asked is within them, so a link that a later tick
+    /// brought onto the list is not published as plain text, nor remembered, without having been confirmed (XWIKI-181).
+    pub fn confirm_plain(&mut self, on: bool, src: &dyn LinkSource) {
+        self.confirmed_plain = on.then(|| self.listing(src).plain_asked.iter().map(|(from, l)| (from.clone(), l.key.clone())).collect());
     }
 
-    pub fn plain_confirmed(&self) -> bool {
-        self.confirmed_plain
+    /// Whether the confirmation covers every link asked now (true for a list that is empty).
+    pub fn plain_confirmed(&self, src: &dyn LinkSource) -> bool {
+        let asked: BTreeSet<(String, String)> = self.listing(src).plain_asked.iter().map(|(from, l)| (from.clone(), l.key.clone())).collect();
+        asked.is_empty() || self.confirmed_plain.as_ref().is_some_and(|c| asked.is_subset(c))
+    }
+
+    /// Whether the line of the confirmation is ticked, for its box: it is, while it covers the list.
+    pub fn plain_line_ticked(&self, src: &dyn LinkSource) -> bool {
+        self.confirmed_plain.is_some() && self.plain_confirmed(src)
     }
 
     /// What the review says of the page of `key`, once it is there.
@@ -326,6 +388,7 @@ impl Window {
     /// What is listed (XWIKI-179, XWIKI-180, XWIKI-181).
     pub fn listing(&self, src: &dyn LinkSource) -> Listing {
         let mut out = Listing::default();
+        let unchecked = self.unchecked(src);
         let (going, edges) = self.walk(src);
         let mut seen: BTreeSet<String> = BTreeSet::new();
         for (from, l) in &edges {
@@ -344,11 +407,11 @@ impl Window {
             }
             match &l.standing {
                 Standing::Cannot(_) => out.cannot.push(l.clone()),
-                Standing::Unmarked => out.unmarked.push(Row { linked: l.clone(), ticked, state }),
+                Standing::Unmarked => out.unmarked.push(Row { linked: l.clone(), ticked, state, unchecked: unchecked.contains(&l.key) }),
                 Standing::Published => {
                     let behind = matches!(state, Some(ReviewState::New | ReviewState::Changed));
                     if ticked || behind {
-                        out.along.push(Row { linked: l.clone(), ticked, state });
+                        out.along.push(Row { linked: l.clone(), ticked, state, unchecked: unchecked.contains(&l.key) });
                     }
                 }
             }
@@ -363,15 +426,14 @@ impl Window {
 
     /// The button: its words, with the numbers, and whether it can be pressed (XWIKI-179).
     pub fn button(&self, src: &dyn LinkSource) -> Button {
-        let overwrite = self.overwrite.len();
+        let overwrite = self.counted_overwrites(src).len();
         let publish = self.going(src).len();
         let label = match (self.mode, publish, overwrite) {
             (Mode::OverwriteOnly, _, n) => format!("Overwrite {}", plural(n)),
             (Mode::BeforePush, p, 0) => format!("Publish {}", plural(p)),
             (Mode::BeforePush, p, n) => format!("Publish {}, overwrite {n}", plural(p)),
         };
-        let needs_confirm = !self.listing(src).plain_asked.is_empty();
-        let enabled = !self.pending(src) && (!needs_confirm || self.confirmed_plain) && publish + overwrite > 0;
+        let enabled = !self.pending(src) && self.plain_confirmed(src) && publish + overwrite > 0;
         Button { label, enabled }
     }
 
@@ -383,11 +445,12 @@ impl Window {
         let listing = self.listing(src);
         let (going, _) = self.walk(src);
         let mark = self.to_mark(src);
-        let overwrite: Vec<SinkOverwrite> = self.overwrite.keys().filter_map(|k| self.page(k).and_then(ReviewPage::overwrite)).collect();
-        let hashes = self.answer.as_ref().map(|a| a.hashes.iter().filter(|(k, _)| going.contains(k)).map(|(k, v)| (k.clone(), v.clone())).collect()).unwrap_or_default();
+        let sent = self.sent_keys(src);
+        let overwrite: Vec<SinkOverwrite> = self.counted_overwrites(src).iter().filter_map(|k| self.page(k).and_then(ReviewPage::overwrite)).collect();
+        let hashes = self.answer.as_ref().map(|a| a.hashes.iter().filter(|(k, _)| sent.contains(k)).map(|(k, v)| (k.clone(), v.clone())).collect()).unwrap_or_default();
         let remember = listing.plain_asked.iter().map(|(from, l)| (from.clone(), l.key.clone())).collect();
         let plain_now = listing.plain_asked.iter().chain(listing.plain_folded.iter()).map(|(from, l)| (from.clone(), l.key.clone())).collect();
-        Some(Go { only: going, mark, overwrite, hashes, remember, plain_now })
+        Some(Go { only: going, sent, mark, overwrite, hashes, remember, plain_now })
     }
 
     /// The ticked notes that go and are not marked: they are marked first (XWIKI-182), and the review's plan has them with the mark in memory (EXT-323).
@@ -398,9 +461,12 @@ impl Window {
     }
 
     /// The notes of the push whose copy is not the one the review was made from (XWIKI-184): `now` are the hashes of the plan built just before the write.
-    pub fn moved(&self, now: &BTreeMap<String, String>) -> Vec<String> {
+    /// Compared are exactly the keys that are sent (`sent`, [`Go::sent`]): one that is missing now, or has another hash, counts as moved; one the review had no copy of and
+    /// the plan has none of is the same. **A note that is not sent itself but changed a page that is sent is not caught here: the add-on compares the text it would write with
+    /// the hash that was confirmed (`new_sha256`, EXT-321) and writes nothing when it differs.**
+    pub fn moved(&self, sent: &[String], now: &BTreeMap<String, String>) -> Vec<String> {
         let Some(a) = &self.answer else { return Vec::new() };
-        a.hashes.iter().filter(|(k, h)| now.get(*k) != Some(*h)).map(|(k, _)| k.clone()).collect()
+        sent.iter().filter(|k| a.hashes.get(*k) != now.get(*k)).cloned().collect()
     }
 
     /// Notes or pages changed while the window was open, or a confirmed overwrite the add-on did not write because the page moved (`stale`, EXT-321): their

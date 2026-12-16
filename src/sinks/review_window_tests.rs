@@ -1,5 +1,5 @@
 use super::*;
-use shale_source_protocol::{Refusal, RefusalKind, ReviewRemote, ReviewText, SinkOutcome};
+use shale_source_protocol::{Refusal, RefusalKind, ReviewRemote, ReviewText, SinkOutcome, MAX_REVIEW_PAGES};
 use std::collections::HashMap;
 
 const OLD: &str = "1111111111111111111111111111111111111111111111111111111111111111";
@@ -129,7 +129,7 @@ fn xwiki_181_a_link_that_stays_unmarked_needs_the_confirmation_and_a_remembered_
     assert_eq!(asked, ["b.md", "x.md"]);
     assert_eq!(l.plain_folded.len(), 1, "confirmed once for the same note and target: listed folded");
     assert!(!w.button(&v).enabled, "off until the confirmation is ticked, with no review at all");
-    w.confirm_plain(true);
+    w.confirm_plain(true, &v);
     assert!(w.button(&v).enabled);
     let go = w.go(&v).unwrap();
     assert_eq!(go.remember, [("a.md".to_string(), "b.md".to_string()), ("a.md".to_string(), "x.md".to_string())]);
@@ -144,11 +144,13 @@ fn xwiki_181_a_link_that_stays_unmarked_needs_the_confirmation_and_a_remembered_
 fn xwiki_179_the_button_names_what_happens_with_numbers_and_marks_only_ticked_unmarked_notes() {
     let v = vault();
     let mut w = Window::new(Mode::BeforePush, vec!["a.md".into()], true, BTreeSet::new());
-    w.confirm_plain(true);
+    w.confirm_plain(true, &v);
     answer(&mut w, &v, vec![page("a.md", ReviewState::Changed, NEW), page("p.md", ReviewState::New, NEW)]);
     assert_eq!(w.button(&v).label, "Publish 1 page");
     w.tick("p.md", true, &v).unwrap();
     w.tick("b.md", true, &v).unwrap();
+    assert!(!w.plain_confirmed(&v), "the tick put c on the list: the confirmation does not cover it");
+    w.confirm_plain(true, &v);
     answer(&mut w, &v, vec![page("a.md", ReviewState::Changed, NEW), page("b.md", ReviewState::New, NEW), page("p.md", ReviewState::New, NEW)]);
     assert_eq!(w.button(&v).label, "Publish 3 pages");
     let go = w.go(&v).unwrap();
@@ -162,7 +164,7 @@ fn xwiki_179_the_button_names_what_happens_with_numbers_and_marks_only_ticked_un
 fn xwiki_183_an_overwrite_is_ticked_only_for_a_refused_page_with_a_review_and_the_button_says_so() {
     let v = vault();
     let mut w = window();
-    w.confirm_plain(true);
+    w.confirm_plain(true, &v);
     assert!(w.tick_overwrite("a.md", true, &v).is_err(), "no review yet");
     answer(&mut w, &v, vec![page("a.md", ReviewState::Refused, NEW), page("p.md", ReviewState::Same, NEW)]);
     assert_eq!(w.listing(&v).refused, ["a.md"]);
@@ -178,7 +180,7 @@ fn xwiki_183_an_overwrite_is_ticked_only_for_a_refused_page_with_a_review_and_th
 fn xwiki_179_a_later_tick_that_changes_the_text_takes_the_overwrite_tick_back_and_says_why() {
     let v = vault();
     let mut w = window();
-    w.confirm_plain(true);
+    w.confirm_plain(true, &v);
     answer(&mut w, &v, vec![page("a.md", ReviewState::Refused, NEW), page("p.md", ReviewState::Same, NEW)]);
     w.tick_overwrite("a.md", true, &v).unwrap();
     w.tick("b.md", true, &v).unwrap();
@@ -195,7 +197,7 @@ fn xwiki_179_a_later_tick_that_changes_the_text_takes_the_overwrite_tick_back_an
 fn xwiki_186_a_failed_review_offers_the_plain_push_and_no_overwrite() {
     let v = vault();
     let mut w = window();
-    w.confirm_plain(true);
+    w.confirm_plain(true, &v);
     let keys = w.want_review(&v).unwrap();
     let failed = Reviewed { outcome: SinkOutcome::Failed, summary: "no network".into(), pages: Vec::new(), dropped: Vec::new() };
     assert!(w.review_arrived(&keys, failed, BTreeMap::new(), &v));
@@ -211,11 +213,11 @@ fn xwiki_186_a_failed_review_offers_the_plain_push_and_no_overwrite() {
 fn xwiki_184_a_note_that_is_not_the_one_reviewed_is_found_and_its_review_and_tick_are_dropped() {
     let v = vault();
     let mut w = window();
-    w.confirm_plain(true);
+    w.confirm_plain(true, &v);
     answer(&mut w, &v, vec![page("a.md", ReviewState::Refused, NEW), page("p.md", ReviewState::Same, NEW)]);
     w.tick_overwrite("a.md", true, &v).unwrap();
-    assert!(w.moved(&BTreeMap::from([("a.md".to_string(), "h-a".to_string())])).is_empty());
-    assert_eq!(w.moved(&BTreeMap::from([("a.md".to_string(), "h-other".to_string())])), ["a.md"]);
+    assert!(w.moved(&["a.md".to_string()], &BTreeMap::from([("a.md".to_string(), "h-a".to_string())])).is_empty());
+    assert_eq!(w.moved(&["a.md".to_string()], &BTreeMap::from([("a.md".to_string(), "h-other".to_string())])), ["a.md"]);
     w.changed(&["a.md".to_string()]);
     assert!(!w.is_overwrite_ticked("a.md") && w.changed_meanwhile.contains("a.md"));
     assert!(w.pending(&v), "shown again: a new review is asked");
@@ -240,7 +242,7 @@ fn xwiki_179_the_window_of_a_report_lists_only_the_refused_pages_and_the_button_
 fn xwiki_183_a_page_whose_texts_were_left_out_cannot_be_ticked_until_it_is_loaded_and_only_the_same_page_replaces_it() {
     let v = vault();
     let mut w = window();
-    w.confirm_plain(true);
+    w.confirm_plain(true, &v);
     let mut omitted = page("a.md", ReviewState::Refused, NEW);
     omitted.remote_text.text = None;
     omitted.remote_text.text_omitted = true;
@@ -264,7 +266,7 @@ fn xwiki_183_a_page_whose_texts_were_left_out_cannot_be_ticked_until_it_is_loade
 fn xwiki_182_ticking_an_unmarked_note_and_overwriting_a_page_that_links_to_it_goes_through_in_one_go() {
     let v = vault();
     let mut w = window();
-    w.confirm_plain(true);
+    w.confirm_plain(true, &v);
     answer(&mut w, &v, vec![page("a.md", ReviewState::Refused, NEW), page("p.md", ReviewState::Same, NEW)]);
     w.tick_overwrite("a.md", true, &v).unwrap();
     // the tick changes the text a.md would get (the link to b is a link now): the review comes again, the tick is taken back and made again
@@ -273,6 +275,7 @@ fn xwiki_182_ticking_an_unmarked_note_and_overwriting_a_page_that_links_to_it_go
     answer(&mut w, &v, vec![page("a.md", ReviewState::Refused, NEWER), page("b.md", ReviewState::New, NEW), page("p.md", ReviewState::Same, NEW)]);
     assert!(w.taken_back.iter().any(|(k, _)| k == "a.md"));
     w.tick_overwrite("a.md", true, &v).unwrap();
+    w.confirm_plain(true, &v);
     let go = w.go(&v).unwrap();
     assert_eq!((go.only.as_slice(), go.mark.as_slice()), (["a.md".to_string(), "b.md".to_string()].as_slice(), ["b.md".to_string()].as_slice()));
     assert_eq!((go.overwrite[0].key.as_str(), go.overwrite[0].new_sha256.as_str(), go.overwrite[0].version.as_str()), ("a.md", NEWER, "3.2"), "the confirmation carries the text of the second review");
@@ -289,4 +292,103 @@ fn xwiki_180_a_private_note_that_nobody_ticked_is_not_asked_about_and_ticked_it_
     assert!(w.listing(&v).unmarked[0].linked.private);
     w.tick("m.md", true, &v).unwrap();
     assert!(w.ask_keys(&v).contains(&"m.md".to_string()));
+}
+
+/// Asks and answers the review for what the window wants now, with the hashes `hashes`.
+fn answer_with(w: &mut Window, v: &Vault, pages: Vec<ReviewPage>, hashes: &[(&str, &str)]) {
+    let keys = w.want_review(v).expect("a review is wanted");
+    assert!(w.review_arrived(&keys, reviewed(pages), hashes.iter().map(|(k, h)| (k.to_string(), h.to_string())).collect(), v));
+}
+
+// spec: XWIKI-183
+#[test]
+fn xwiki_183_a_page_whose_note_is_unticked_or_falls_out_is_not_overwritten_and_ticking_it_again_does_not_bring_the_tick_back() {
+    let v = vault();
+    let mut w = window();
+    w.tick("p.md", true, &v).unwrap();
+    answer(&mut w, &v, vec![page("a.md", ReviewState::Changed, NEW), page("p.md", ReviewState::Refused, NEW)]);
+    w.tick_overwrite("p.md", true, &v).unwrap();
+    w.confirm_plain(true, &v);
+    assert_eq!(w.button(&v).label, "Publish 2 pages, overwrite 1");
+    // the note is unticked: its page is not listed any more and is not overwritten
+    w.tick("p.md", false, &v).unwrap();
+    assert!(!w.is_overwrite_ticked("p.md") && w.taken_back.iter().any(|(k, _)| k == "p.md"));
+    let go = w.go(&v).expect("the review still holds: p stays in the set asked, as a published note a note links to");
+    assert!(go.overwrite.is_empty() && !go.sent.contains(&"p.md".to_string()) && !go.only.contains(&"p.md".to_string()), "{go:?}");
+    // ticked again: the old tick does not come back
+    w.tick("p.md", true, &v).unwrap();
+    assert!(!w.is_overwrite_ticked("p.md") && w.go(&v).unwrap().overwrite.is_empty());
+    // a page that falls out because the note that brought it was unticked
+    let mut w = window();
+    w.tick("b.md", true, &v).unwrap();
+    w.tick("c.md", true, &v).unwrap();
+    answer(&mut w, &v, vec![page("a.md", ReviewState::Changed, NEW), page("b.md", ReviewState::New, NEW), page("c.md", ReviewState::Refused, NEW), page("p.md", ReviewState::Same, NEW)]);
+    w.tick_overwrite("c.md", true, &v).unwrap();
+    w.tick("b.md", false, &v).unwrap();
+    assert!(!w.is_overwrite_ticked("c.md"), "c is reached only through b");
+    w.tick("b.md", true, &v).unwrap();
+    assert!(!w.is_overwrite_ticked("c.md"), "and b ticked again does not bring the tick back");
+}
+
+// spec: XWIKI-181
+#[test]
+fn xwiki_181_the_confirmation_is_for_the_links_that_were_on_the_list_and_not_for_one_a_later_tick_brought() {
+    let v = vault();
+    let mut w = Window::new(Mode::BeforePush, vec!["a.md".into()], false, BTreeSet::new());
+    w.confirm_plain(true, &v);
+    assert!(w.plain_confirmed(&v) && w.button(&v).enabled);
+    w.tick("b.md", true, &v).unwrap();
+    assert!(!w.plain_confirmed(&v), "b brought c onto the list, which nobody confirmed");
+    assert!(!w.button(&v).enabled && w.go(&v).is_none(), "so nothing is published or remembered");
+    w.confirm_plain(true, &v);
+    assert!(w.go(&v).unwrap().remember.iter().any(|(f, t)| (f.as_str(), t.as_str()) == ("b.md", "c.md")), "now c was confirmed, as shown");
+    w.tick("b.md", false, &v).unwrap();
+    assert!(!w.plain_confirmed(&v), "b is on the list again, and was not in what was confirmed");
+    w.confirm_plain(false, &v);
+    assert!(!w.button(&v).enabled);
+}
+
+// spec: XWIKI-184
+#[test]
+fn xwiki_184_the_comparison_is_for_exactly_the_keys_that_are_sent_in_both_modes() {
+    let v = vault();
+    // a note that goes, and a published note it links to that does not go: its hash is in the review and not in the comparison
+    let mut w = window();
+    w.confirm_plain(true, &v);
+    answer_with(&mut w, &v, vec![page("a.md", ReviewState::Changed, NEW), page("p.md", ReviewState::Same, NEW)], &[("a.md", "h-a"), ("p.md", "h-p")]);
+    let go = w.go(&v).unwrap();
+    assert_eq!(go.sent, ["a.md"]);
+    assert_eq!(go.hashes, BTreeMap::from([("a.md".to_string(), "h-a".to_string())]), "the push compares what it sends");
+    let now = |pairs: &[(&str, &str)]| -> BTreeMap<String, String> { pairs.iter().map(|(k, h)| (k.to_string(), h.to_string())).collect() };
+    assert!(w.moved(&go.sent, &now(&[("a.md", "h-a")])).is_empty(), "p does not go: its hash is not asked and not compared");
+    assert_eq!(w.moved(&go.sent, &now(&[("a.md", "h-a2"), ("p.md", "h-p")])), ["a.md"]);
+    assert_eq!(w.moved(&go.sent, &now(&[])), ["a.md"], "a note that is not in the plan now counts as moved");
+    // the window of a report: nothing goes, the ticked pages are sent and compared
+    let mut o = Window::new(Mode::OverwriteOnly, vec!["a.md".into(), "p.md".into()], true, BTreeSet::new());
+    answer_with(&mut o, &v, vec![page("a.md", ReviewState::Refused, NEW), page("p.md", ReviewState::Refused, NEW)], &[("a.md", "h-a"), ("p.md", "h-p")]);
+    o.tick_overwrite("a.md", true, &v).unwrap();
+    let go = o.go(&v).unwrap();
+    assert_eq!((go.only.is_empty(), go.sent.as_slice()), (true, ["a.md".to_string()].as_slice()));
+    assert_eq!(go.hashes, BTreeMap::from([("a.md".to_string(), "h-a".to_string())]), "the push has a note hash to compare");
+    assert!(o.moved(&go.sent, &now(&[("a.md", "h-a")])).is_empty(), "p is not sent, so it is not compared");
+    assert_eq!(o.moved(&go.sent, &now(&[("a.md", "other")])), ["a.md"]);
+}
+
+// spec: XWIKI-179
+#[test]
+fn xwiki_179_pages_beyond_the_review_are_said_to_be_not_checked_and_never_offered_for_overwriting() {
+    let v = vault();
+    let roots: Vec<String> = (0..MAX_REVIEW_PAGES).map(|i| format!("n{i}.md")).chain(std::iter::once("a.md".to_string())).collect();
+    let mut w = Window::new(Mode::BeforePush, roots, true, BTreeSet::new());
+    assert_eq!(w.ask_keys(&v).len(), MAX_REVIEW_PAGES);
+    assert_eq!(w.unchecked(&v), BTreeSet::from(["a.md".to_string(), "p.md".to_string()]), "the note beyond the 200 and the published note it links to");
+    w.tick("p.md", true, &v).unwrap();
+    let keys = w.ask_keys(&v);
+    let pages = keys.iter().map(|k| page(k, ReviewState::Refused, NEW)).collect();
+    w.confirm_plain(true, &v);
+    answer_with(&mut w, &v, pages, &[]);
+    assert!(w.listing(&v).along.iter().any(|r| r.linked.key == "p.md" && r.unchecked && r.state.is_none()), "{:?}", w.listing(&v).along);
+    assert!(w.tick_overwrite("p.md", true, &v).is_err() && w.tick_overwrite("a.md", true, &v).is_err(), "no page of what was not checked can be overwritten");
+    w.tick_overwrite("n0.md", true, &v).unwrap();
+    assert!(Window::new(Mode::BeforePush, vec!["a.md".into()], true, BTreeSet::new()).unchecked(&v).is_empty());
 }

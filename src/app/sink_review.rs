@@ -58,6 +58,8 @@ enum Stage {
 /// The two texts of one page side by side (EXT-322: hidden characters are drawn as placeholders, a cut line says so).
 struct DiffView {
     key: String,
+    /// the hashes of the two texts it was made from: when the page of the window has others, the picture is made again or closed (XWIKI-183)
+    from: (String, String),
     rows: Vec<Side>,
     shortened: bool,
 }
@@ -179,6 +181,7 @@ impl ShaleApp {
             ui.finder = Finder::new(vault, &self.vdata.settings, &mine, &ui.decl).map(Arc::new);
         }
         ui.window.changed(stale);
+        refresh_diff(&mut ui);
         ui.stage = Stage::Shown;
         self.sink_marks.review = Some(ui);
     }
@@ -206,7 +209,10 @@ impl ShaleApp {
                 if let Err(why) = self.save_open_notes() {
                     ui.problem = Some(why.clone());
                     if review {
-                        ui.window.review_failed(why);
+                        // (a page that cannot be loaded does not end the review)
+                        if ui.loading.take().is_none() {
+                            ui.window.review_failed(why);
+                        }
                     } else {
                         ui.stage = Stage::Shown;
                         ui.go = None;
@@ -224,7 +230,9 @@ impl ShaleApp {
     /// Starts a task: a review of `keys` (`review`), or only the hashes of the plan with the marks of `mark` in memory.
     fn spawn(&mut self, ui: &mut ReviewUi, keys: Vec<String>, mark: Vec<String>, review: bool) {
         let fail = |ui: &mut ReviewUi, why: String| {
-            if review {
+            // a page whose texts were asked for alone that cannot be loaded does not end the review: the window says so and the page stays unticked
+            let loading = ui.loading.take().is_some();
+            if review && !loading {
                 ui.window.review_failed(why);
             } else {
                 ui.problem = Some(why);
@@ -274,7 +282,8 @@ impl ShaleApp {
         );
         match job {
             Some(job) => ui.task = Some((asked, job)),
-            None if review => ui.window.review_failed("another review is running".into()),
+            None if review && ui.loading.take().is_none() => ui.window.review_failed("another review is running".into()),
+            None if review => ui.problem = Some("another review is running".into()),
             None => ui.problem = Some("another review is running".into()),
         }
         if ui.task.is_none() && !review {
@@ -401,12 +410,30 @@ fn poll(ui: &mut ReviewUi) -> Option<(Vec<String>, Result<Done, String>)> {
     }
 }
 
+/// The button was pressed: the comparison of the notes that are sent with what was shown, before anything is marked (XWIKI-184). Not while a task runs (a page's texts being
+/// loaded, a review on its way): what the button stands for may change in it.
+fn press(ui: &mut ReviewUi, src: &dyn LinkSource) -> Option<Step> {
+    let go = ui.window.go(src).filter(|_| ui.task.is_none())?;
+    let (mark, keys) = (ui.window.to_mark(src), go.sent.clone());
+    ui.loading = None;
+    ui.go = Some(go);
+    ui.stage = Stage::Comparing;
+    Some(Step::Spawn(keys, mark, false))
+}
+
+/// The answer of a task, and the open diff made again from the page as it is now (a new review may have other texts, XWIKI-183).
+fn arrived(ui: &mut ReviewUi, answer: (Vec<String>, Result<Done, String>), src: &dyn LinkSource) {
+    arrived_in(ui, answer, src);
+    refresh_diff(ui);
+}
+
 /// The answer of a task: a review goes into the window; the comparison before the marks either lets the push go on or sends the window back to its start.
-fn arrived(ui: &mut ReviewUi, (keys, done): (Vec<String>, Result<Done, String>), src: &dyn LinkSource) {
+fn arrived_in(ui: &mut ReviewUi, (keys, done): (Vec<String>, Result<Done, String>), src: &dyn LinkSource) {
     if ui.stage == Stage::Comparing {
         match done {
             Ok(d) => {
-                let moved = ui.window.moved(&d.hashes);
+                let sent = ui.go.as_ref().map(|g| g.sent.clone()).unwrap_or_default();
+                let moved = ui.window.moved(&sent, &d.hashes);
                 if !moved.is_empty() {
                     ui.window.changed(&moved);
                     ui.problem = Some(format!("{} changed while this window was open: nothing was written; look at it again", moved.join(", ")));
@@ -446,6 +473,7 @@ fn decide(ctx: &egui::Context, ui: &mut ReviewUi, src: &dyn LinkSource, polled: 
     if let Some(p) = polled {
         arrived(ui, p, src);
     }
+    refresh_diff(ui);
     if ui.stage == Stage::Comparing {
         return match (ui.task.is_some(), ui.go.take()) {
             (false, Some(go)) => Step::Launch(go),
@@ -476,7 +504,7 @@ fn decide(ctx: &egui::Context, ui: &mut ReviewUi, src: &dyn LinkSource, polled: 
             Act::Cancel => return Step::Close,
             Act::Tick(key, on) => ui.problem = ui.window.tick(&key, on, src).err(),
             Act::Overwrite(key, on) => ui.problem = ui.window.tick_overwrite(&key, on, src).err(),
-            Act::Confirm(on) => ui.window.confirm_plain(on),
+            Act::Confirm(on) => ui.window.confirm_plain(on, src),
             Act::Load(key) if ui.task.is_none() => {
                 ui.loading = Some(key.clone());
                 return Step::Spawn(vec![key], ui.window.to_mark(src), true);
@@ -484,15 +512,24 @@ fn decide(ctx: &egui::Context, ui: &mut ReviewUi, src: &dyn LinkSource, polled: 
             Act::Load(_) => {}
             Act::Diff(key) => ui.diff = if ui.diff.as_ref().is_some_and(|d| d.key == key) { None } else { diff_of(&ui.window, &key) },
             Act::Press => {
-                let Some(go) = ui.window.go(src) else { continue };
-                let (mark, keys) = (ui.window.to_mark(src), go.only.clone());
-                ui.go = Some(go);
-                ui.stage = Stage::Comparing;
-                return Step::Spawn(keys, mark, false);
+                if let Some(step) = press(ui, src) {
+                    return step;
+                }
             }
         }
     }
     Step::Keep
+}
+
+/// The open diff stands for the page as it is now: when the page has other texts than the picture was made from (a new review, a page that moved), the picture is made
+/// again from the page, or closed when there is none (XWIKI-183: what is on screen is what the box beside it stands for).
+fn refresh_diff(ui: &mut ReviewUi) {
+    let Some(d) = &ui.diff else { return };
+    let key = d.key.clone();
+    let now = ui.window.page(&key).map(|p| (p.remote_text.sha256.clone(), p.new_text.sha256.clone()));
+    if now.as_ref() != Some(&d.from) {
+        ui.diff = diff_of(&ui.window, &key);
+    }
 }
 
 /// The side-by-side of the page `key`: the text on the server against the text Shale would write, hidden characters drawn as placeholders (EXT-322).
@@ -500,7 +537,7 @@ fn diff_of(window: &Window, key: &str) -> Option<DiffView> {
     let p: &ReviewPage = window.page(key)?;
     let (old, new) = (p.remote_text.text.as_deref()?, p.new_text.text.as_deref()?);
     let (a, b) = (visible(old, MAX_REVIEW_DRAWN_LINE), visible(new, MAX_REVIEW_DRAWN_LINE));
-    Some(DiffView { key: key.to_string(), rows: diff::side_by_side(&a.text, &b.text), shortened: a.cut || b.cut })
+    Some(DiffView { key: key.to_string(), from: (p.remote_text.sha256.clone(), p.new_text.sha256.clone()), rows: diff::side_by_side(&a.text, &b.text), shortened: a.cut || b.cut })
 }
 
 /// What a state of a page says in words.
@@ -539,7 +576,7 @@ fn draw(ctx: &egui::Context, st: &ReviewUi, src: &dyn LinkSource) -> Vec<Act> {
         |ui, acts| body(ui, st, src, acts),
         |ui, acts| {
             ui.horizontal(|ui| {
-                if ui.add_enabled(button.enabled, egui::Button::new(button.label.clone())).clicked() {
+                if ui.add_enabled(button.enabled && st.task.is_none(), egui::Button::new(button.label.clone())).clicked() {
                     acts.push(Act::Press);
                 }
                 if ui.button("Cancel").clicked() {
@@ -565,12 +602,16 @@ fn body(ui: &mut Ui, st: &ReviewUi, src: &dyn LinkSource, acts: &mut Vec<Act>) {
         } else if st.window.pending(src) {
             theme::hint(ui, format!("Checking what {} has…", st.decl.name));
         }
+        let unchecked = st.window.unchecked(src);
+        if !unchecked.is_empty() {
+            theme::problem(ui, format!("{} page(s) are beyond the {} a review is asked about: they are not checked, and no overwrite is offered for them.", unchecked.len(), shale_source_protocol::MAX_REVIEW_PAGES));
+        }
         if st.window.mode() == Mode::BeforePush {
             theme::hint(ui, format!("Publishes: {}", st.window.going(src).join(", ")));
         }
         along_section(ui, st, &l.along, acts);
         marking_section(ui, st, &l, acts);
-        plain_section(ui, st, &l, acts);
+        plain_section(ui, st, &l, src, acts);
         refused_section(ui, st, &l.refused, src, acts);
     });
 }
@@ -587,7 +628,7 @@ fn along_section(ui: &mut Ui, st: &ReviewUi, rows: &[crate::sinks::review_window
             if ui.checkbox(&mut on, format!("{}{}", row.linked.title, private_label(&row.linked))).changed() {
                 acts.push(Act::Tick(row.linked.key.clone(), on));
             }
-            ui.label(row.state.as_ref().map_or("checking…", state_words));
+            ui.label(if row.unchecked { "not checked: more than 200 pages" } else { row.state.as_ref().map_or("checking…", state_words) });
             if st.window.page(&row.linked.key).is_some_and(|p| p.remote_text.text.is_some() || p.new_text.text.is_some()) && ui.small_button("Show changes").clicked() {
                 acts.push(Act::Diff(row.linked.key.clone()));
             }
@@ -616,13 +657,13 @@ fn marking_section(ui: &mut Ui, st: &ReviewUi, l: &crate::sinks::review_window::
     }
 }
 
-fn plain_section(ui: &mut Ui, st: &ReviewUi, l: &crate::sinks::review_window::Listing, acts: &mut Vec<Act>) {
+fn plain_section(ui: &mut Ui, st: &ReviewUi, l: &crate::sinks::review_window::Listing, src: &dyn LinkSource, acts: &mut Vec<Act>) {
     if !l.plain_asked.is_empty() {
         ui.separator();
         for (from, to) in &l.plain_asked {
             theme::hint(ui, format!("The link to “{}” in “{}” is published as plain text, without a link.", to.title, from.trim_end_matches(".md")));
         }
-        let mut on = st.window.plain_confirmed();
+        let mut on = st.window.plain_line_ticked(src);
         let n = l.plain_asked.len();
         if ui.checkbox(&mut on, format!("Publish {n} link{} as plain text", if n == 1 { "" } else { "s" })).changed() {
             acts.push(Act::Confirm(on));
@@ -704,4 +745,152 @@ fn diff_area(ui: &mut Ui, st: &ReviewUi, key: &str) {
     }
     theme::hint(ui, "Left: the page there now. Right: what Shale would write.");
     ui.allocate_ui(egui::vec2(ui.available_width(), 260.0), |ui| source_view(ui, &d.rows, None));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sinks::links::Linked;
+    use shale_source_protocol::{Refusal, RefusalKind, ReviewRemote, ReviewText, SinkOutcome};
+
+    const H: &str = "1111111111111111111111111111111111111111111111111111111111111111";
+    const H2: &str = "2222222222222222222222222222222222222222222222222222222222222222";
+    const H3: &str = "3333333333333333333333333333333333333333333333333333333333333333";
+
+    fn linked(key: &str, standing: Standing) -> Linked {
+        Linked { key: key.into(), title: key.into(), standing, private: false }
+    }
+
+    /// `a.md` links to the published `p.md`.
+    fn links(k: &str) -> Vec<Linked> {
+        if k == "a.md" {
+            vec![linked("p.md", Standing::Published)]
+        } else {
+            Vec::new()
+        }
+    }
+
+    fn page(key: &str, state: ReviewState, new: (&str, &str)) -> ReviewPage {
+        let text = |sha: &str, t: &str| ReviewText { sha256: sha.into(), bytes: t.len() as u64, text: Some(t.into()), ..ReviewText::default() };
+        let refused = state == ReviewState::Refused;
+        ReviewPage {
+            key: key.into(),
+            reference: key.into(),
+            state,
+            refusal: refused.then(|| Refusal { kind: RefusalKind::RemoteChanged, why: "changed".into() }),
+            remote: refused.then(|| ReviewRemote { version: "3.2".into(), author: "ada".into(), modified: "m".into() }),
+            remote_text: if refused { text(H, "Guide\n\nold") } else { ReviewText::default() },
+            new_text: text(new.0, new.1),
+            files: Vec::new(),
+            files_over: false,
+        }
+    }
+
+    fn ui(mode: Mode, roots: &[&str]) -> ReviewUi {
+        let decl: SinkDecl = serde_json::from_value(serde_json::json!({"id": "push", "name": "Test sink", "push_label": "Push", "review": true})).unwrap();
+        let window = Window::new(mode, roots.iter().map(|r| r.to_string()).collect(), true, BTreeSet::new());
+        ReviewUi {
+            addon: "x".into(),
+            decl,
+            window,
+            finder: None,
+            full: false,
+            stage: Stage::Shown,
+            task: None,
+            go: None,
+            problem: None,
+            diff: None,
+            memory: PathBuf::new(),
+            held: BTreeSet::new(),
+            world: (PathBuf::new(), String::new()),
+            loading: None,
+        }
+    }
+
+    /// The review of what the window wants now arrives, with `pages` and the hashes of their notes.
+    fn review(ui: &mut ReviewUi, pages: Vec<ReviewPage>, hashes: &[(&str, &str)]) {
+        let keys = ui.window.want_review(&links).expect("a review is wanted");
+        let reviewed = Reviewed { outcome: SinkOutcome::Done, summary: String::new(), pages, dropped: Vec::new() };
+        let done = Done { keys: keys.clone(), reviewed: Some(reviewed), hashes: hashes.iter().map(|(k, h)| (k.to_string(), h.to_string())).collect() };
+        arrived(ui, (keys, Ok(done)), &links);
+    }
+
+    fn compared(ui: &mut ReviewUi, keys: Vec<String>, hashes: &[(&str, &str)]) {
+        let done = Done { keys: keys.clone(), reviewed: None, hashes: hashes.iter().map(|(k, h)| (k.to_string(), h.to_string())).collect() };
+        arrived(ui, (keys, Ok(done)), &links);
+    }
+
+    fn spawned(step: Option<Step>) -> Vec<String> {
+        match step {
+            Some(Step::Spawn(keys, _, false)) => keys,
+            _ => panic!("the comparison was not started"),
+        }
+    }
+
+    // spec: XWIKI-184, XWIKI-189
+    #[test]
+    fn xwiki_184_pressing_with_a_published_linked_note_that_does_not_go_compares_what_is_sent_and_goes_on() {
+        let mut u = ui(Mode::BeforePush, &["a.md"]);
+        review(&mut u, vec![page("a.md", ReviewState::Changed, (H2, "Guide\n\nnew")), page("p.md", ReviewState::Same, (H2, "x"))], &[("a.md", "h-a"), ("p.md", "h-p")]);
+        u.window.confirm_plain(true, &links);
+        let keys = spawned(press(&mut u, &links));
+        assert_eq!(keys, ["a.md"], "p is linked and published and does not go: its hash is not compared");
+        assert!(u.stage == Stage::Comparing && u.go.is_some());
+        compared(&mut u, keys.clone(), &[("a.md", "h-a")]);
+        assert!(u.stage == Stage::Comparing && u.go.is_some(), "nothing moved: the push goes on");
+        // the same press, and a note that is sent changed meanwhile: the window is back at its start, nothing was written
+        let mut u = ui(Mode::BeforePush, &["a.md"]);
+        review(&mut u, vec![page("a.md", ReviewState::Changed, (H2, "x")), page("p.md", ReviewState::Same, (H2, "x"))], &[("a.md", "h-a"), ("p.md", "h-p")]);
+        u.window.confirm_plain(true, &links);
+        let keys = spawned(press(&mut u, &links));
+        compared(&mut u, keys, &[("a.md", "h-other")]);
+        assert!(u.stage == Stage::Shown && u.go.is_none() && u.problem.as_deref().is_some_and(|p| p.contains("a.md changed")), "{:?}", u.problem);
+    }
+
+    // spec: XWIKI-184, XWIKI-189
+    #[test]
+    fn xwiki_184_the_window_of_a_report_compares_the_ticked_pages_and_the_push_gets_their_hashes() {
+        let mut u = ui(Mode::OverwriteOnly, &["a.md", "p.md"]);
+        review(&mut u, vec![page("a.md", ReviewState::Refused, (H2, "x")), page("p.md", ReviewState::Refused, (H2, "x"))], &[("a.md", "h-a"), ("p.md", "h-p")]);
+        u.window.tick_overwrite("a.md", true, &links).unwrap();
+        let keys = spawned(press(&mut u, &links));
+        assert_eq!(keys, ["a.md"], "the pages to overwrite are what is sent, though no note goes");
+        assert_eq!(u.go.as_ref().unwrap().hashes.keys().collect::<Vec<_>>(), ["a.md"], "the push has a note hash to compare");
+        compared(&mut u, keys, &[("a.md", "h-a")]);
+        assert!(u.stage == Stage::Comparing && u.go.is_some(), "it goes on");
+    }
+
+    // spec: XWIKI-179
+    #[test]
+    fn xwiki_179_a_page_that_cannot_be_loaded_does_not_stay_loading_and_is_shown_anew() {
+        let mut u = ui(Mode::OverwriteOnly, &["a.md"]);
+        review(&mut u, vec![page("a.md", ReviewState::Refused, (H2, "x"))], &[("a.md", "h-a")]);
+        u.window.tick_overwrite("a.md", true, &links).unwrap();
+        u.loading = Some("a.md".into());
+        // the load ended with nothing: `loading` is gone, the page is shown anew and its tick is taken back
+        arrived(&mut u, (vec!["a.md".into()], Err("no".into())), &links);
+        assert!(u.loading.is_none() && !u.window.is_overwrite_ticked("a.md"));
+        review(&mut u, vec![page("a.md", ReviewState::Refused, (H2, "x"))], &[("a.md", "h-a")]);
+        u.window.tick_overwrite("a.md", true, &links).unwrap();
+        let keys = spawned(press(&mut u, &links));
+        assert!(u.loading.is_none() && keys == ["a.md"], "a comparison starts with no page marked as loading");
+    }
+
+    // spec: XWIKI-183
+    #[test]
+    fn xwiki_183_the_open_diff_is_made_again_after_a_new_review_and_closed_when_the_page_is_gone() {
+        let mut u = ui(Mode::OverwriteOnly, &["a.md"]);
+        review(&mut u, vec![page("a.md", ReviewState::Refused, (H2, "Guide\n\nnew"))], &[("a.md", "h-a")]);
+        u.diff = diff_of(&u.window, "a.md");
+        let shows = |u: &ReviewUi, text: &str| u.diff.as_ref().is_some_and(|d| d.rows.iter().any(|r| r.right.as_ref().is_some_and(|(_, spans)| spans.iter().any(|s| s.text.contains(text)))));
+        assert!(shows(&u, "new"));
+        // a second review: Shale would write other text now
+        u.window.changed(&[]);
+        review(&mut u, vec![page("a.md", ReviewState::Refused, (H3, "Guide\n\nnewer"))], &[("a.md", "h-a")]);
+        assert!(shows(&u, "newer") && u.diff.as_ref().unwrap().from.1 == H3, "what is on screen is the text the box beside it stands for");
+        // changed(): the page is not there until the next review, and the picture goes
+        u.window.changed(&["a.md".to_string()]);
+        refresh_diff(&mut u);
+        assert!(u.diff.is_none());
+    }
 }
