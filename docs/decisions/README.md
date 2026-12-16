@@ -71,7 +71,7 @@ way it is. They are append-only. *What* Shale does today is in the living specs 
 | [0063](0063-store-the-same-file-once.md) | Store the same file once: a vault-wide hash index, links that carry the source's own name, an edit question for shared files, cleanup by reference (#999) | Accepted |
 | [0064](0064-network-allowlist-and-socket-relay.md) | Each connector and extension reaches only its hosts: an allowlist in the core, redirects followed and addresses pinned by the core, and a socket relay so a confined program has no network of its own | Proposed |
 | [0065](0065-one-connection-broker.md) | One connection broker: Shale alone resolves, checks and opens every connection of a confined program and hands it over through one per-sandbox socket (curl and git over SOCKS5, ssh through `shale --relay`), extensions over the protocol channel | Accepted |
-| [0084](0084-trail-of-private-notes.md) | A trail for private notes that are not synced (#1444): a synced list of which device changed which private note and when, as a plain list, a keyed hash, an encrypted list, or the notes themselves encrypted; what each gives away | Proposed |
+| [0084](0084-trail-of-private-notes.md) | A trail for private notes that are not synced (#1444): how two devices know the same note, and a plain list, a keyed hash, an encrypted list or the notes themselves encrypted; what each gives away | Proposed |
 
 Format: Context, Decision, Consequences (and Alternatives if any). Statuses: *Proposed* →
 *Accepted* → (*Superseded by NNNN*). An accepted ADR is not edited; a new one supersedes it.

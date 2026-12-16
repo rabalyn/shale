@@ -4,131 +4,114 @@
 - **Date**: 2026-12-16
 - **Issue**: #1444 (refs #1253, #1404)
 - **Specs**: SYNC-006, SYNC-036, SYNC-084, SYNC-089, SYNC-092, SYNC-095 ([`docs/spec/vault-and-files.md`](../spec/vault-and-files.md))
-- **Builds on**: [ADR-0003](0003-data-safety.md) (never lose or corrupt a file), [ADR-0008](0008-git-sync.md) (git sync),
-  [ADR-0011](0011-mail-encryption.md) (the encryption Shale has)
+- **Builds on**: [ADR-0003](0003-data-safety.md), [ADR-0008](0008-git-sync.md), [ADR-0011](0011-mail-encryption.md)
 
 ## Context
 
-Address books and the add-ons folder are on the sync's ignore list by default (SYNC-089), because they hold personal data. So
-two devices can hold different versions of one private note, and nothing tells the person. The owner asked for a small synced
-list that says "device X changed this note at this time", so that the person can follow the trail by hand. It must show and
-explain only; it never changes a note.
+Address books and the add-ons folder are not synced by default (SYNC-089), because they hold personal data. So two devices can
+hold different versions of one private note, and nothing says so. The owner asked for a small synced list: which device
+changed which private note, when, and a value to compare versions by. It shows and explains; it changes no note.
 
-The list goes into the repository, so **whoever can read the repository can read it** (the server, a backup, a person who
-gets access later). That is the point of each option below.
+The list is in the repository, so **whoever can read the repository can read it**, now and from the old history.
+A commit already shows `Shale-Device:` (the computer's name), the time, the paths and the git user (SYNC-006, SYNC-036;
+`git::host_name`). So device and time are new only for private notes, which are not in the repository otherwise.
 
-What a commit already shows today: `Shale-Device:` (the computer's name, `git::host_name`), the time, the git user name and
-e-mail (or `Shale <shale@localhost>`), the paths and the reason (SYNC-006, SYNC-036). So a trail that gives away "device and
-time of a change" adds nothing for a normal note; it adds something only because the private notes are otherwise not in the
-repository at all (their number, their change times).
+## Which note is the same note?
+
+Every option needs this answer first. Two devices must know that their two files are one note.
+
+| Way to recognise | Notes that exist on both already | Hand copy to the other device | After a rename | Gives away | Changes the note |
+|---|---|---|---|---|---|
+| (a) random ID in a device-local map | No | No | Shale's own rename moves the entry; a move from outside is a new note | Nothing | No |
+| (b) random ID in the front matter | Only once the ID is written on both | Yes (the ID travels), which is wanted | Yes | The ID, random | **Yes**; a copy inside one vault shares the ID, so Shale must give the second one a new ID |
+| (c) keyed hash of the vault path | Yes, if the path is the same on both | Yes, if the same path | No, unless Shale writes the old value next to the new one | Nothing without the key | No |
+| (d) an ID a source wrote in the note (`zammad-user-id` of a contact, ZAM-061) | Yes, same on both | Yes | Yes | The number names a customer, so it must go through the key too | No |
+
+(a) cannot work alone: device B never learns that its note is the one device A listed. (c) and (d) need the key; (d) works only
+for notes a source made. (c) says "same path", not "same text". Equal text under another path needs a keyed hash of the text (B).
 
 ## Options
 
 ### 0. Nothing
 
-Costs nothing and gives away nothing. Two devices can still diverge unnoticed; the person finds out by chance. This is
-the baseline the others are measured against.
+Gives away nothing. Two devices diverge unnoticed.
 
-### A. A plain list: random note ID, device, time, random version ID
+### A. A plain list: note ID, device, time, random version ID. No key.
 
-- **How**: each device keeps a map from a private note to a random note ID, and on every save of that note picks a **new
-  random version ID**. The list has one line per change: note ID, device, time, version ID. No key, no hash of the text.
-- **It can tell**: "device X has a newer version than this one" (this device's version ID is not the newest in the list, and
-  the list says who wrote the newest).
-- **It cannot tell**: that two texts are equal. Two devices that hold the same text by hand-copying have different version IDs.
-- **Gives away to a reader of the repository**: the number of private notes, and when and from which device each was edited.
-  Nothing about the text, because the IDs are random and carry no content.
-- **Needs**: nothing to carry between devices.
-- **Goes wrong**: a note edited on two devices before they sync shows two branches, which is correct but cannot be merged
-  automatically. A note edited back to its old text gets a new version ID, so it looks changed.
+- **Can say** "device X has a newer version" only when the notes are linked. With (a) the person must link each pair once
+  ("this is the same note"), and must confirm each hand takeover: after the text is carried over, the next save gives a
+  new random version ID, so the devices look different for ever until the person says "taken over". With (b) no link is
+  needed, but Shale writes into private notes.
+- **Cannot say** that two texts are equal.
+- **Gives away**: the number of private notes, and when and from which device each was edited. With the whole history the
+  rhythm of edits of single notes can be followed.
+- **Needs**: no key. **Goes wrong**: a person who does not link or confirm sees only noise.
 
-### B. The same, with a keyed hash instead of a random version ID
+### B. The same with a keyed hash of the text as the version value
 
-- **How**: the version value is HMAC(key, text). The key never enters the repository and must be brought to each device by
-  the person (typed, or a file).
-- **It can tell**: that two texts are equal, so a note copied by hand, or one that already exists on both devices, is
-  recognised; and "this device has the newer version" as in A.
-- **Gives away more than A**: when a text **returns to an earlier state** (same value again). With a leaked key, short texts
-  (a name and a phone number) can be guessed offline, also from the **old history**, which a later key change cannot
-  take back.
-- **Why a hash without key is rejected**: anyone can compute it. A short private note has few possible texts, so it can be
-  found by trying them, and the repository keeps the value forever.
-- **Needs**: the key on every device. A device without the key cannot take part. Losing the key on all devices loses the
-  ability to compare, not the notes.
-- **Goes wrong**: a typed key that differs by one character gives "everything is different" on that device.
+- The key never enters the repository and must be brought to each device. Equal texts have equal values, so hand copies
+  and notes that exist on both already are found by content.
+- **Gives away** what A does, and also when a text **returns to an earlier state**. With a leaked key, short texts (a name
+  and a phone number) can be guessed offline, also from the **old history**.
+- **A hash without a key is rejected**: anyone can compute it, a short private note has few possible texts, and the repository
+  keeps the value for good.
 
-### C. The list itself encrypted
+### C. The list itself encrypted (IDs and values may be plain inside)
 
-- **How**: lines as in B (or A), the whole file encrypted with a key that is on the devices only.
-- **Gives away**: only that a file exists, its size and its commit times. Not the number of notes exactly, not which device.
-- **Needs**: the key on every device, as in B. Losing the key loses **the list only**, never a note.
-- **Goes wrong**: the file is one blob to git, so two devices that both change it conflict as bytes (see "One file per
-  device" below, which is then a must). The cipher text stays in the history; a broken cipher later is a risk for old
-  entries.
+- **Gives away least**: that a file exists, its size and its commit times. Because the file is one per device
+  (`.shale/trail/<device>.json`), the commit also shows **which device** wrote it and when (`Shale-Device`), but not which note,
+  how many notes, or the rhythm of one note. A key that leaks later opens the old history of the list.
+- **Needs the key as B does**, so the same effort for the person. Since the recognition by (c) or (d) needs the key too, C
+  costs little more than B and gives away less; inside the file the path hash can be a keyed one and the version value
+  can be a random ID or a keyed hash of the text.
+- **Needs what B does not**: a cipher. **Verified**: `aws-lc-rs` 1.19 (already in `Cargo.toml` and `Cargo.lock`) has
+  `aead::AES_256_GCM` and `aead::CHACHA20_POLY1305` (authenticated), `hmac`, `rand` and `pbkdf2` in its source. **Not used by
+  Shale today** (no `aws_lc_rs::aead` in `src`), so it is new code and a design of its own (nonce, format, key check).
+- **Key store**: `src/secrets.rs` keeps account secrets in the system keyring through `secrets::addon::{get, put, remove}`
+  (`Secret`: locked, zeroed on drop, SEC-016); without a keyring the secret stays in the settings file or in memory. It could
+  hold the key on one device; it does **not** carry it to another, so the person types or imports it once on each device.
+- **Losing the key** (on all devices) loses the list only, never a note.
 
 ### D. Sync the private notes themselves, encrypted
 
-- **How**: instead of a trail, the private notes are put in the repository as encrypted files, and the other device
-  decrypts them. The text arrives, not only a hint.
-- **Solves more**: no manual follow-up; the text on the other device is the text.
-- **Gives away**: the number of private notes, their rough size, and their change times (file names can be random).
-- **Needs**: a key on every device. Losing the key on **all** devices loses all the copies. The cipher text stays in the
-  history for good, so a key that leaks later opens every old version.
-- **Encryption Shale has** (verified): ADR-0011 uses the system's **GnuPG** (`gpg`, `gpgsm`) for mail; the Matrix chat has
-  the matrix-sdk end-to-end encryption (`e2e-encryption`, Cargo.toml); the crypto library for digests and signatures is
-  `aws-lc-rs`. Shale has **no file or vault encryption of its own** (searched `docs/spec`, `docs/decisions` and `Cargo.toml`
-  for it). GnuPG could encrypt a file, but it would make the sync depend on `gpg` and on a key ring on every device, which
-  ADR-0011 accepted for mail only. A symmetric cipher with `aws-lc-rs` is possible but is code and a design of its own.
-  Not decided here.
-- **Goes wrong**: two devices edit one private note; the sync must merge cipher text, which git cannot, so the conflict
-  rules of ADR-0003 and a copy of both versions are needed, and the plain text is on disk again after decrypt.
+- The text arrives, so no manual follow-up. Gives away the number of notes, their rough size and times. It needs the same key
+  as C, so a key brought to the devices for C serves D later. Losing the key on every device loses the copies. The cipher text
+  stays in the history, and a key that leaks later opens every old version.
+- **Encryption Shale has**: ADR-0011 uses the system's GnuPG for mail; matrix-sdk has end-to-end encryption for chat;
+  `aws-lc-rs` offers the ciphers above. There is **no file or vault encryption of Shale's own** (searched `docs/spec`,
+  `docs/decisions`, `Cargo.toml`). GnuPG would make sync depend on `gpg` and a key ring on every device.
+- **Goes wrong**: two devices edit one note, and git cannot merge cipher text, so a design for conflicts and for copies of both
+  versions is needed (ADR-0003). It is a project of its own.
 
 ## Questions that A, B and C share
 
-- **Is it the same note?** The obvious ID in the note's front matter travels with a copied note, so a copy shares the ID and
-  looks like the same note. A device-local map (path to ID) does not travel, but does not recognise a note that was moved or
-  that already exists on the other device. Proposal: the ID is kept in the device-local map and is tied to the path; a
-  move inside Shale (rename) moves the entry (Shale knows it); a note that appears from outside is a new ID. With B, equal
-  keyed values let the person say "these two are the same" once, and Shale remembers it.
-- **Copies by hand**: A cannot see them (different version IDs). B can (equal value). That is the main thing B buys.
-- **Notes that exist on both devices already**: when the trail is switched on, each device lists its notes with new IDs, so
-  every note looks different between the devices. With B the first list already shows which are equal. With A the person
-  confirms by hand, or Shale offers "mark this one as the same as ..." from the other device's list.
-- **One file per device**: each device writes only its own file (`.shale/trail/<device>.json`), so a merge never conflicts
-  and no device edits a file of another. A device reads all files.
-- **Size and trimming**: only the newest N entries per note (for example 20) and nothing older than a limit
-  (for example one year) is kept in the working file; older lines stay in the git history, which is not rewritten (SYNC-084 is
-  the one exception and is for chat messages only).
-- **Deleting or anonymizing a note**: the entries for it are removed from the working file, or the note ID is replaced by
-  `deleted`. The **old lines stay in the git history** (note ID, device, time, and for B the keyed value). Only the purge of
-  SYNC-084 reaches that, and it is not built for this list. So the list must hold nothing that is bad when it stays forever;
-  this is a reason for random IDs and for A.
-- **Off until switched on**: the trail is off by default, per vault, and turning it on shows what it writes and gives away
-  (this ADR's lists, in plain words). Turning it off stops new lines; old lines stay in the history.
-- **A check before the push**: like SYNC-092, the sync checks the trail file before it commits and refuses a line that holds
-  anything but the allowed fields (note ID, device, time, version value). No path, no title, no text.
-- **Coarser times**: a day instead of a minute. This gives away less ("some day last week") and is enough to follow a trail.
-  The order within a day is by the version chain, not by the clock.
+- **One file per device**, so a merge never conflicts; each device reads all files.
+- **Size and trimming**: only the newest entries per note and nothing older than a limit stay in the working file. The numbers
+  (**20 entries per note, one year**) are a **suggestion of this ADR**, not a rule. Older lines stay in the git history;
+  SYNC-084 (the purge) is for chat messages only.
+- **Deleting or anonymizing**: the entries are removed from the working file or the note ID becomes `deleted`; **the old lines
+  stay in the git history**. So the list must hold nothing that does harm if it stays for ever (a reason for C).
+- **Off until switched on**, per vault. Switching on shows, in plain words, what the option gives away.
+- **A check before the push**, like SYNC-092: a line with anything but the allowed fields (note ID, device, time, version
+  value) stops the sync. No path, title or text.
+- **Coarser times**: a day instead of a minute; the order within a day comes from the version chain.
 
 ## Proposal (the owner decides)
 
-**If only the hint is wanted: option A, one file per device, times by day, off until switched on**, with the check before the
-push. It needs no key, gives away the least of the options with a trail, and cannot spoil the notes. Its limit is honest:
-it cannot say "these two copies are equal", so a hand-copied note and a note that exists on both devices already must be
-confirmed by the person.
+- **If only the hint is wanted: C, with the recognition of (c) and (d)**, one file per device, times by day, off until
+  switched on, with the check before the push. It gives away least, and finds notes that exist on both already.
+- **A only if no key is acceptable**, with its limits named: the person links each pair once and confirms each takeover, and
+  the repository shows the number of private notes and the rhythm of their edits.
+- **D as a project of its own** if the text should arrive too; the key brought for C serves it later.
 
-**If the text should arrive too: option D, as a project of its own**, with its own ADR (which cipher, where the key lives,
-how a conflict is shown). It is more work and the cipher text stays in the history, but it is the only option that solves the
-divergence instead of pointing at it.
-
-**Where the issue and the code speak against the proposal**: the issue asks that a note "copied by hand to the other
-device" be compared too. A cannot do that (different random version IDs); only B and D can. And the commits already show device
-and time for notes that are synced, so the only new information A adds is for private notes.
+**Where the issue may be wrong.** The issue asks that a hand copy be compared too. Only (b), (c) with the same path, (d) and
+B/D do that; A with (a) cannot. The issue's wish that the trail changes no note excludes (b). Also, (c) recognises a path, not
+a text: two private notes that were moved apart on the devices are not recognised without B's text hash.
 
 ## Decisions the owner has to make
 
-1. Which option: 0, A, B, C or D (or A now, D later).
-2. If B or C: how the key reaches a device (typed, a file, the keyring of `secrets.rs`) and what happens when it is lost.
-3. Whether a hand-copied note must be recognised as the same (decides A against B).
-4. Times by day or by minute, and how long entries are kept.
-5. If D: whether GnuPG may be a condition of git sync (ADR-0011) or Shale gets its own cipher.
+1. Does the person accept bringing a key to each device once? (No: A, with its limits. Yes: B, C or D.)
+2. Hint only (C) or the notes themselves (D, its own ADR)?
+3. If a key: how it gets to a device (typed, a file) and what happens when it is lost.
+4. Must a hand copy under another path be recognised (B's text hash), or is the same path enough (c, d)?
+5. Times by day or by minute, and the limits for trimming.
