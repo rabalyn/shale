@@ -160,9 +160,10 @@ fn xwiki_148_a_property_of_a_closed_note_is_not_written_while_another_holds_the_
     app.sync.tree_wait = Some(std::time::Duration::ZERO);
     let before = folder_tree(&dir);
     let sync = app.sync.tree.try_hold().expect("the lock is free");
-    // the break: in `set_note_value_checked` take no lock (call `set_note_value_held` with a guard of a lock of its own)
+    // the break: in `set_note_value_checked` take no lock for a closed note (call `set_note_value_held` with a guard of a lock of its own), or use `hold_sync_tree` for it (the window then waits: `waits()` is 1)
     let busy = app.set_note_property_checked(Path::new("Closed.md"), "moved-prop", Some("false"));
     assert!(busy.unwrap_err().contains("so the choice is not kept"));
+    assert_eq!(app.sync.tree.waits(), 0, "a closed note does not make the window wait");
     assert_eq!(folder_tree(&dir), before, "nothing was written while the sync held the lock");
     drop(sync);
     app.set_note_property_checked(Path::new("Closed.md"), "moved-prop", Some("false")).unwrap();

@@ -2991,17 +2991,17 @@ impl ShaleApp {
     /// setting is on), open buffers and tabs follow. Returns what happened to links and the notes
     /// that could not be updated. No toast: the callers tell.
     pub(crate) fn rename_path(&mut self, rel: &Path, to: &Path) -> Result<(crate::vault::LinkUpdate, Vec<(PathBuf, String)>), String> {
-        let _tree = self.hold_sync_tree().ok_or("The sync is still changing files in the vault; try again in a moment")?;
+        let tree = self.hold_sync_tree().ok_or("The sync is still changing files in the vault; try again in a moment")?;
         self.flush_dirty();
         let update_links = self.cfg.update_links_on_rename;
         let v = self.vault.as_mut().ok_or("no vault")?;
         let is_dir = v.abs(rel).is_dir();
         let changed = v.rename(rel, to, update_links).map_err(|e| e.to_string())?;
-        _tree.moved();
+        tree.moved();
         let failed = v.failed_rewrites.clone();
         self.after_move(rel, to, is_dir, &changed.changed);
         // (not in `after_move`, which the move of the source folders calls without the lock: only the file list and the rename mark the homes of sinks, XWIKI-148)
-        self.mark_moved_into_homes(&_tree, rel, to, is_dir);
+        self.mark_moved_into_homes(&tree, rel, to, is_dir);
         let failed = self.rewrite_reasons(failed);
         self.remember_open_files();
         Ok((changed, failed))
@@ -3122,7 +3122,7 @@ impl ShaleApp {
         if rel.parent().unwrap_or(Path::new("")) == into {
             return Ok(rel.to_path_buf());
         }
-        let _tree = self.hold_sync_tree().ok_or("The sync is still changing files in the vault; try again in a moment")?;
+        let tree = self.hold_sync_tree().ok_or("The sync is still changing files in the vault; try again in a moment")?;
         self.flush_dirty();
         // a note moved into an own address book becomes a person note without its date prefix (PPL-024)
         let person = self.person_move(rel, into)?;
@@ -3135,10 +3135,10 @@ impl ShaleApp {
             None => v.move_into(rel, into),
         }
         .map_err(|e| e.to_string())?;
-        _tree.moved();
+        tree.moved();
         let failed = v.failed_rewrites.clone();
         self.after_move(rel, &to, is_dir, &changed.changed);
-        self.mark_moved_into_homes(&_tree, rel, &to, is_dir);
+        self.mark_moved_into_homes(&tree, rel, &to, is_dir);
         let failed = self.rewrite_reasons(failed);
         if let Some(m) = rewrite_problems("Moved", &changed.changed, &failed) {
             self.toast(format!("{m}{}", formula_problems(&changed)));
@@ -3152,7 +3152,7 @@ impl ShaleApp {
         self.remember_open_files();
         // the person note is made inside the same hold as the move: a sync cannot get in between (SYNC-145)
         if let Some(p) = &person {
-            self.make_person_note(&_tree, &to, p.created.as_deref());
+            self.make_person_note(&tree, &to, p.created.as_deref());
         }
         Ok(to)
     }
@@ -3209,7 +3209,7 @@ impl ShaleApp {
     /// Put the item moved to the trash last back at its original path (VAULT-020). Refuses, and
     /// keeps it in the trash, when something is there already.
     pub fn restore_trashed(&mut self) {
-        let Some(_tree) = self.hold_sync_tree() else { return };
+        let Some(tree) = self.hold_sync_tree() else { return };
         let Some(v) = self.vault.as_mut() else { return };
         while let Some(t) = self.trashed.last().cloned() {
             if std::fs::symlink_metadata(v.abs(&t)).is_err() {
@@ -3218,7 +3218,7 @@ impl ShaleApp {
             }
             match v.restore(&t) {
                 Ok(back) => {
-                    _tree.moved();
+                    tree.moved();
                     self.trashed.pop();
                     self.toast(format!("Restored “{}”", rel_to_string(&back)));
                 }

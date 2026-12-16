@@ -81,11 +81,11 @@ impl ShaleApp {
     /// Put `trash_rel` (an entry of `.trash/<date>/`, a folder moved whole included) back at `orig`, its original path
     /// (VAULT-057, VAULT-059): never over something that is there; the message says so in the view and the item stays.
     pub(crate) fn restore_from_trash(&mut self, trash_rel: &Path, orig: &Path) {
-        let Some(_tree) = self.hold_sync_tree() else { return };
+        let Some(tree) = self.hold_sync_tree() else { return };
         let Some(v) = self.vault.as_mut() else { return };
         match v.restore_to(trash_rel, orig) {
             Ok(back) => {
-                _tree.moved();
+                tree.moved();
                 self.trashed.retain(|t| t != trash_rel);
                 let linking = v.backlinks(&back).len();
                 let again = match linking {

@@ -272,3 +272,79 @@ fn data_032_a_graph_view_that_was_changed_elsewhere_is_saved_and_the_other_versi
     assert_eq!(std::fs::read_to_string(&file).unwrap(), newer);
     assert_eq!(copies(), 4);
 }
+
+/// The files below the recovery folder of the window called `name`, with their text.
+fn recovered(app: &ShaleApp, name: &str) -> Vec<String> {
+    let mut found = vec![];
+    let mut stack = vec![app.recovery.root.clone()];
+    while let Some(dir) = stack.pop() {
+        for e in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+            if e.path().is_dir() {
+                stack.push(e.path());
+            } else if e.file_name().to_string_lossy() == name {
+                found.push(std::fs::read_to_string(e.path()).unwrap());
+            }
+        }
+    }
+    found
+}
+
+// spec: SYNC-146, VAULT-037
+#[test]
+fn sync_146_leaving_with_nothing_unsaved_asks_for_no_lock_while_another_job_holds_it() {
+    let (mut app, _d) = writing("graph-leave-clean");
+    app.graphs.set_tree(app.sync.tree.clone());
+    let left = app.sync.tree.clone();
+    let other = left.try_hold().expect("the lock is free");
+    let takes = left.takes();
+    // the break: in `drop_vault_state` take the lock (`hold_for`) before `has_unsaved` is asked
+    assert!(!app.graphs_wait_for_lock(), "nothing unsaved: the leave is not put off");
+    app.drop_vault_state();
+    assert_eq!((left.waits(), left.takes()), (0, takes), "the lock of the vault that was left was not asked for");
+    drop(other);
+}
+
+// spec: SYNC-146, VAULT-037
+#[test]
+fn sync_146_leaving_with_an_unsaved_view_is_put_off_while_another_job_holds_the_lock_and_done_after_its_release() {
+    let (mut app, _d) = writing("graph-leave-wait");
+    app.graphs.set_tree(app.sync.tree.clone());
+    app.show_view(View::graph(), false);
+    let main = GraphId::main();
+    event(&mut app, &main, GraphClick::Layout(Layout::Rings));
+    let file = graph_file(&app, &main);
+    let left = app.sync.tree.clone();
+    let other = left.try_hold().expect("the lock is free");
+    // the break: leave out `graphs_wait_for_lock` in `leave_blocked`
+    assert!(app.graphs_wait_for_lock());
+    assert!(!app.leave_ready(&super::vault_close::Leave::Start), "put off");
+    assert!(app.pending_leave.is_some() && !file.exists(), "it waits, as for a sync, and nothing was written");
+    app.vault_leave_step(std::time::Instant::now());
+    assert!(app.pending_leave.is_some(), "still waiting while the lock is held");
+    drop(other);
+    app.vault_leave_step(std::time::Instant::now());
+    assert!(app.pending_leave.is_none() && app.vault.is_none(), "the vault was left after the release");
+    assert!(file.exists(), "and the view was written");
+    assert_eq!(left.waits(), 0, "without a wait on the window's thread");
+}
+
+// spec: SYNC-146, DATA-011
+#[test]
+fn sync_146_the_last_net_puts_an_unsaved_view_into_the_recovery_folder_when_the_lock_is_held_and_tells_where() {
+    let (mut app, _d) = writing("graph-leave-net");
+    app.graphs.set_tree(app.sync.tree.clone());
+    let main = GraphId::main();
+    event(&mut app, &main, GraphClick::Layout(Layout::Rings));
+    let file = graph_file(&app, &main);
+    let left = app.sync.tree.clone();
+    let other = left.try_hold().expect("the lock is free");
+    app.toasts.clear();
+    // the break: in `drop_vault_state` drop the views without `keep_unsaved_graph_views` when the lock is not got
+    app.drop_vault_state();
+    assert!(!file.exists(), "nothing was written into the vault");
+    let kept = recovered(&app, "main.json");
+    assert!(kept.len() == 1 && kept[0].contains("rings"), "{kept:?}");
+    assert!(app.toasts.iter().any(|(t, _)| t.contains("is kept in")), "{:?}", app.toasts);
+    assert_eq!(left.waits(), 0, "no wait");
+    drop(other);
+}

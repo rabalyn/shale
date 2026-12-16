@@ -56,6 +56,7 @@ fn sync_145_keep_this_copy_is_one_hold_from_the_save_to_the_trash() {
 fn sync_145_keep_the_original_takes_the_lock_once_and_changes_only_the_copys_place() {
     let (mut app, root) = window("other");
     let takes = app.sync.tree.takes();
+    // the break: in `conflict_keep_other` call `self.trash_held(...)` after taking a second lock of its own (`hold_sync_tree` twice): the count of holds is 2
     app.conflict_keep_other(Path::new(COPY));
     assert_eq!(std::fs::read_to_string(root.join("Plan.md")).unwrap(), ORIGINAL_TEXT);
     assert!(!root.join(COPY).exists() && in_trash(&root, "Plan (conflict"));

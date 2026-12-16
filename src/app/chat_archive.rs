@@ -212,7 +212,7 @@ impl ShaleApp {
             Err(e) => return self.toast(e),
         };
         let room_name = self.chat.account(&req.chat.account).and_then(|a| a.rooms.get(&req.chat.room)).map(|r| r.name.clone()).unwrap_or_else(|| req.chat.room.clone());
-        let Some(_tree) = self.hold_sync_tree() else { return };
+        let Some(tree) = self.hold_sync_tree() else { return };
         let Some(vault) = self.vault.as_mut() else { return };
         let bytes = |a: &Attachment| p.files.get(&a.source).cloned();
         let job = Job { entry: &entry, room_id: &req.chat.room, room_name: &room_name, folder: &folder, scope: p.scope, thread_root: p.thread_root.as_deref(), events: &p.events, bytes: &bytes };
@@ -611,7 +611,7 @@ impl ShaleApp {
         }
         // the next file that arrived is written
         while on && self.chat.archive.files.can_write() {
-            let Some(_tree) = self.archive_tree(ctx) else { return };
+            let Some(tree) = self.archive_tree(ctx) else { return };
             let Some((w, bytes)) = self.chat.archive.files.next_write() else { break };
             let Some(entry) = self.cfg.chat_accounts.iter().find(|e| e.id == w.chat.account).cloned() else { continue };
             let event = state::loaded_events(&self.chat, &w.chat).into_iter().find(|e| e.event_id == w.event_id && save::attachment_of(e).is_some_and(|a| a.source == w.key));
@@ -634,8 +634,8 @@ impl ShaleApp {
             let (name, wake) = (w.name.clone(), ctx.clone());
             // the folder was worked out under the lock, which is let go before the job writes: the job takes the lock in steps and compares the count of moves with the one
             // of now (SYNC-145)
-            let (tree, noted) = (self.sync.tree.clone(), _tree.moves());
-            let rx = crate::jobs::spawn(move || write_file(&tree, noted, &root, &dir, &name, &bytes), move || wake.request_repaint());
+            let (lock, noted) = (self.sync.tree.clone(), tree.moves());
+            let rx = crate::jobs::spawn(move || write_file(&lock, noted, &root, &dir, &name, &bytes), move || wake.request_repaint());
             self.chat.archive.files.begin_write(&w, rx);
             break;
         }

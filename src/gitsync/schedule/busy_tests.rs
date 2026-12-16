@@ -94,6 +94,7 @@ fn sync_146_a_drawing_with_unsaved_edits_is_left_as_it_is_while_another_job_hold
     let root = app.vault.as_ref().unwrap().root.clone();
     let before = folder_tree(&dir);
     let other_job = app.sync.tree.try_hold().expect("the lock is free");
+    // the break: in `sync_buffer` leave out `if unsaved && tree.is_none() { return; }` (the drawing is then written to a copy and replaced while the lock is held)
     app.take_in(&root, &changed("D.excalidraw"));
     assert_eq!(folder_tree(&dir), before, "nothing was written while the other job held the lock");
     let doc = &app.drawings[rel];

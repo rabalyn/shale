@@ -50,8 +50,9 @@ impl ShaleApp {
     /// [`Self::set_note_property_checked`] for a value of any kind: the front matter writer keeps the other properties, and a list
     /// that is written as a block stays one.
     pub(crate) fn set_note_value_checked(&mut self, rel: &Path, key: &str, value: Option<&Value>) -> Result<(), String> {
-        // an open note and one that is closed are written under the lock on the vault's files, so a sync that merges does not get a note written into it (SYNC-013)
-        let Some(tree) = self.hold_sync_tree() else { return Err("The sync is still changing files in the vault; try again in a moment, so the choice is not kept".to_string()) };
+        // an open note waits for the lock as it always did; a closed note, which was written without a lock before, only tries it once, so the window waits no longer than before (SYNC-013, SYNC-145)
+        let tree = if self.notes.contains_key(rel) { self.hold_sync_tree() } else { self.try_hold_sync_tree() };
+        let Some(tree) = tree else { return Err("The sync is still changing files in the vault; try again in a moment, so the choice is not kept".to_string()) };
         self.set_note_value_held(&tree, rel, key, value)
     }
 

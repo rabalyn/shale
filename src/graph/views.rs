@@ -286,6 +286,15 @@ impl Autosave {
         self.due().is_some_and(|t| now >= t)
     }
 
+    /// The bytes the file would get if the change that waits were written now: none when nothing waits, the file is locked, or nothing differs. For the last net
+    /// that puts a view into the recovery folder when the file cannot be written (SYNC-146).
+    pub fn pending_bytes(&self, name: &str, look: &Look, unix: u64) -> Option<Vec<u8>> {
+        if self.dirty.is_none() || self.locked {
+            return None;
+        }
+        next_file(self.last.as_ref(), name, look, unix).map(|f| crate::vault_state::to_bytes(&f))
+    }
+
     /// The earlier versions of the file, the newest first.
     pub fn history(&self) -> &[Version] {
         self.last.as_ref().map_or(&[], |l| &l.history)
@@ -539,11 +548,12 @@ impl Graphs {
     pub fn open_vault(&mut self, root: &Path, write: bool, settings: &mut VaultSettings) -> (bool, Vec<String>) {
         let store = Store { root: root.to_path_buf(), write };
         let had_file = store.exists(&GraphId::main());
-        // the first view is written from the old keys of the settings under the lock, tried once: while another job has it the keys stay in the settings and
-        // are taken at the next opening (SYNC-146)
+        // the first view is written from the old keys of the settings under the lock, tried once: while another job has it the look is worked out from a copy of the
+        // settings and set in the view at once, marked as changed (the tick writes it when the lock is free), and the keys stay in the settings, taken at the next
+        // opening, when the file is there (SYNC-146)
         let held = if had_file { None } else { self.tree.as_ref().map(crate::git::TreeLock::try_hold) };
         let busy = matches!(held, Some(None));
-        let old = if busy { None } else { take_old(settings) };
+        let old = if busy { take_old(&mut settings.clone()) } else { take_old(settings) };
         for v in [&mut self.global, &mut self.local] {
             if let Some((file, bytes)) = store.load_raw(&v.id) {
                 v.apply_file(file, bytes);
@@ -552,15 +562,19 @@ impl Graphs {
         let mut problems = vec![];
         if let Some(look) = old.as_ref().filter(|_| !had_file) {
             self.global.set_look(look);
-            match self.global.write(&store, crate::scheduler::now(), crate::scheduler::unix_now(), true) {
-                Ok((_, said)) => problems.extend(said),
-                Err(e) => problems.push(e),
+            if busy {
+                self.global.save.changed(crate::scheduler::now());
+            } else {
+                match self.global.write(&store, crate::scheduler::now(), crate::scheduler::unix_now(), true) {
+                    Ok((_, said)) => problems.extend(said),
+                    Err(e) => problems.push(e),
+                }
             }
         }
         self.saved = store.list();
         self.store = Some(store);
         self.refresh_live();
-        (old.is_some(), problems)
+        (old.is_some() && !busy, problems)
     }
 
     pub fn view(&self, id: &GraphId) -> Option<&GraphView> {
@@ -792,6 +806,20 @@ impl Graphs {
             return None;
         }
         [&self.global, &self.local].into_iter().chain(self.more.iter()).filter_map(|v| v.save.due()).min()
+    }
+
+    /// Whether a view has a change that waits and writing is on, whatever `waiting` says (the vault is not left while the lock is held by another job, and
+    /// a change is never dropped without a word, SYNC-146).
+    pub fn has_unsaved(&self) -> bool {
+        self.store.as_ref().is_some_and(|s| s.write) && [&self.global, &self.local].into_iter().chain(self.more.iter()).any(|v| v.save.pending())
+    }
+
+    /// The views with a change that waits: the id, the title and the bytes of the file they would be written as.
+    pub fn unsaved_files(&self, unix: u64) -> Vec<(GraphId, String, Vec<u8>)> {
+        if !self.store.as_ref().is_some_and(|s| s.write) {
+            return vec![];
+        }
+        [&self.global, &self.local].into_iter().chain(self.more.iter()).filter_map(|v| v.save.pending_bytes(&v.name, &v.look(), unix).map(|b| (v.id.clone(), v.title().to_string(), b))).collect()
     }
 
     /// Write every view that has a change that waits (the vault closes, LINK-072); the problems, and the other versions that were kept as a copy (#1433).
@@ -1065,23 +1093,26 @@ mod tests {
 
     // spec: SYNC-146, LINK-047
     #[test]
-    fn sync_146_the_old_keys_stay_in_the_settings_while_another_job_has_the_lock_and_become_the_first_view_at_the_next_opening() {
+    fn sync_146_the_old_look_is_shown_at_once_while_another_job_has_the_lock_and_is_written_by_the_tick_and_the_keys_go_at_the_next_opening() {
         let (s, dir) = store("busy-migrate");
         let mut settings = VaultSettings { graph_layout: "rings".into(), ..Default::default() };
         let tree = crate::git::TreeLock::for_vault(&dir);
         let other = tree.try_hold().unwrap();
         let mut g = Graphs::new();
         g.set_tree(tree.clone());
-        // the break: take the keys out of the settings (`take_old`) before the lock is tried
+        // the break: take the keys out of the settings (`take_old(settings)`) when the lock is busy, or leave out the `save.changed` of the view
         let (migrated, problems) = g.open_vault(&dir, true, &mut settings);
         assert!((migrated, problems.is_empty()) == (false, true) && settings.graph_layout == "rings", "the keys stay in the settings");
-        assert!(!s.exists(&GraphId::main()), "nothing was written");
+        assert_eq!(g.global.layout, Layout::Rings, "the look is in the view at once");
+        assert!(g.has_unsaved() && !s.exists(&GraphId::main()), "marked as changed, and nothing was written");
         drop(other);
+        assert!(g.tick(Instant::now() + SAVE_AFTER * 2, 10).is_empty());
+        assert_eq!(s.load(&GraphId::main()).unwrap().look.layout(), Layout::Rings, "written by the tick, when the lock is free");
         let mut again = Graphs::new();
         again.set_tree(tree);
         let (migrated, _) = again.open_vault(&dir, true, &mut settings);
-        assert!(migrated && settings.graph_layout.is_empty());
-        assert_eq!(s.load(&GraphId::main()).unwrap().look.layout(), Layout::Rings, "written once, when the lock was free");
+        assert!(migrated && settings.graph_layout.is_empty(), "the next opening clears the keys");
+        assert_eq!(again.global.layout, Layout::Rings);
     }
 
     // spec: SYNC-146, LINK-045, LINK-072
@@ -1123,6 +1154,7 @@ mod tests {
         g.open_vault(&dir, true, &mut settings);
         let id = g.create();
         let other = tree.try_hold().unwrap();
+        // the break: in `close` leave out the `return vec![]` for a busy lock (the view is then written without the lock and dropped)
         assert!(g.close(&id).is_empty());
         assert!(g.view(&id).is_some(), "the view stays, and the tick of the window writes it when the lock is free");
         drop(other);
