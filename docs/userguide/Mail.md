@@ -100,6 +100,17 @@ that folder or account is gone), without asking for anything. See [[Tabs]].
   you drop it. A folder is refused with a message. While you drag, the place is outlined and a label says what happens
   ("Attach", "Insert link"); **Esc** cancels the drag and keeps the window open. Without the mouse, right-click the file
   in the file list and choose **Attach to the mail being written**.
+- **A note file from your disk that holds your private parts asks first.** When you attach a `.md` file with **Choose files…**
+  or by typing its path, and the file holds comments (`%%…%%`, `<!-- … -->`) or versions of your own, a window shows each of
+  those parts, with its kind and its line ("Comment, line 12", "Your version, lines 20 to 31") and its text, and one click
+  decides: **Attach without them** (a copy without the parts, in the same encoding as the file), **Attach the whole note**
+  (the file as it is, parts included) or **Cancel**. Nothing is attached before you click, the file on your disk is never
+  changed, and with several files each one has its own choice. If Shale cannot take the parts out for sure (a `%%` or a marker
+  without its partner, or a text it cannot read), the window says why and offers only the whole note or nothing. Until you have
+  decided, the mail cannot be sent or closed (the window says which note it waits for). Afterwards the compose window says what
+  you chose, for example "Plan.md: attached without 2 comments and 1 version of your own." or "Plan.md: the whole note is
+  attached, with 2 comments and 1 version of your own." A note with no such part is attached at once, and **Attach note…**
+  and **From vault…** work as before (see above).
 - Set up sending in the account settings ("Sending (SMTP)": TLS 465 or STARTTLS 587, your name,
   address and signature). The wait before sending ("Undo send", 10 seconds) is set there too.
 - **Never lost, never twice.** Drafts are saved as you type. **Send** puts the mail into the
