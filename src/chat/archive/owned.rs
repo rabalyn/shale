@@ -36,6 +36,10 @@ pub fn is_part_start(l: &str) -> bool {
 /// damaged line (its blocks and values cannot be told for sure), one in which the blocks below the message are not the ones the reader of the note finds, and one that has no
 /// such message. Nothing is written anew: the lines of the blocks go out of the text, so every other byte stays. The blocks of another message and the person's blocks outside the messages are never touched.
 pub fn redact_history(text: &str, anchor: &str, blocks: &[String]) -> Option<String> {
+    super::notes::behind_mark(text, |bare| redact_history_bare(bare, anchor, blocks))
+}
+
+fn redact_history_bare(text: &str, anchor: &str, blocks: &[String]) -> Option<String> {
     if !line_is_readable(text) {
         return None;
     }
@@ -65,6 +69,7 @@ fn line_is_readable(text: &str) -> bool {
 
 /// Whether an earlier version holds the message `anchor` and cannot be cleaned of it for sure (a foreign, damaged or cut line): the purge counts and names such versions.
 pub fn history_unclear(text: &str, anchor: &str, blocks: &[String]) -> bool {
+    let text = crate::vault::without_mark(text);
     text.contains(&format!("^{anchor}")) && (!line_is_readable(text) || still_holds_blocks(&redact_history(text, anchor, blocks).unwrap_or_else(|| text.to_string()), anchor, blocks))
 }
 
@@ -88,7 +93,7 @@ fn still_holds_blocks(text: &str, anchor: &str, blocks: &[String]) -> bool {
 
 /// The check values of the blocks below the message `anchor` in a text (the person's versions, never read as text by anything else).
 pub fn block_values(text: &str, anchor: &str) -> Vec<String> {
-    transcript::parse(&crate::own::canon::unix(text)).msgs.into_iter().find(|m| m.anchor == anchor).map(|m| m.blocks.iter().map(|b| value(b)).collect()).unwrap_or_default()
+    transcript::parse(&crate::own::canon::unix(crate::vault::without_mark(text))).msgs.into_iter().find(|m| m.anchor == anchor).map(|m| m.blocks.iter().map(|b| value(b)).collect()).unwrap_or_default()
 }
 
 /// The check values of the blocks that the note on disk **and its copies** hold below the message `anchor` now: the note `rel` of the vault `root` (or, when it is not there or has no
@@ -702,6 +707,23 @@ pub(crate) mod tests {
         // a message nobody touched: nothing is kept and nobody is asked
         let mut doc = transcript::parse(&t);
         assert!(!delete(&mut doc, 1, true) && doc.msgs[1].blocks.is_empty());
+    }
+
+    // spec: OWN-016, DATA-026
+    #[test]
+    fn data_026_an_earlier_version_with_a_byte_order_mark_loses_the_blocks_and_keeps_the_mark() {
+        let mut msgs = three();
+        msgs[1].blocks = vec!["secret below two".into()];
+        let t = note(&msgs);
+        let marked = format!("\u{feff}{t}");
+        let list = vec![value("secret below two")];
+        // the break: in `redact_history` call `redact_history_bare` at once (no `behind_mark`), or in `block_values` drop the `without_mark`: the mark would be cut with the line or the values differ
+        let plain = redact_history(&t, &msgs[1].anchor, &list).unwrap();
+        assert_eq!(redact_history(&marked, &msgs[1].anchor, &list), Some(format!("\u{feff}{plain}")));
+        assert_eq!(crate::note_rules::redact_blocks(&marked, &msgs[1].anchor, &list), Some(format!("\u{feff}{plain}")));
+        assert_eq!(block_values(&marked, &msgs[1].anchor), block_values(&t, &msgs[1].anchor));
+        assert_eq!(history_unclear(&marked, &msgs[1].anchor, &list), history_unclear(&t, &msgs[1].anchor, &list));
+        assert_eq!(redact_history(&format!("\u{feff}{plain}"), &msgs[1].anchor, &list), None);
     }
 
     // spec: OWN-016

@@ -129,14 +129,14 @@ impl LazyKnown<'_> {
 fn private_type(bytes: &[u8]) -> Option<String> {
     // a cut in the middle of a character is harmless: only the front matter is read for the type
     let head = String::from_utf8_lossy(&bytes[..bytes.len().min(HEAD)]);
-    crate::publish_rules::rules::note_type(&head).filter(|t| KINDS.contains(&t.as_str()))
+    crate::note_types::type_value(&head).filter(|t| KINDS.contains(&t.as_str()))
 }
 
 /// The `chat-*` type of a saved chat that its first bytes name (ADDON-039).
 fn chat_type(bytes: &[u8]) -> Option<String> {
     // a cut in the middle of a character is harmless: only the front matter is read for the type
     let head = String::from_utf8_lossy(&bytes[..bytes.len().min(HEAD)]);
-    crate::publish_rules::rules::note_type(&head).filter(|t| t.starts_with("chat-"))
+    crate::note_types::type_value(&head).filter(|t| t.starts_with("chat-"))
 }
 
 /// The files that a private note of the vault links (ADDON-036): a note in one of the private `folders`, or of a private

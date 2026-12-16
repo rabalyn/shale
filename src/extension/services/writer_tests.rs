@@ -496,3 +496,29 @@ fn ext_097_the_downloads_wait_in_a_folder_outside_the_vault_that_is_empty_when_t
     assert_eq!(left, 0, "the folder of the write is removed");
     assert!(dir.join("addons").is_dir());
 }
+
+// spec: EXT-099, EXT-098, DATA-026
+#[test]
+fn data_026_a_layout_note_that_starts_with_a_byte_order_mark_is_found_by_its_identity_updated_and_keeps_its_mark() {
+    let (mut v, dir) = vault("mark");
+    let propose = layout_propose(None);
+    propose.set_grant(grant());
+    propose.propose(&params(1)).unwrap();
+    let (out, _) = frames(&propose, &mut v);
+    let Outcome::Layout { path: old, .. } = &out[0] else { panic!("{out:?}") };
+    let text = std::fs::read_to_string(dir.join(old)).unwrap();
+    std::fs::write(dir.join(old), format!("\u{feff}{text}")).unwrap();
+    let mut again = item(1, "Ticket 1");
+    again.sections[0].body.text = "Fixed.".into();
+    propose.propose(&json!({"account": "Work", "id": "1", "layout": again})).unwrap();
+    // the break: in `layout_note::write::locate` read the note with `fsutil::read_to_string` (the mark hides its front matter): a second note is made
+    let (out, _) = frames(&propose, &mut v);
+    let [Outcome::Layout { path, change: Change::Changed, .. }] = &out[..] else { panic!("the same note, changed: {out:?}") };
+    assert_eq!(path, old);
+    let bytes = std::fs::read(dir.join(old)).unwrap();
+    assert!(bytes.starts_with("\u{feff}".as_bytes()) && !bytes[3..].starts_with("\u{feff}".as_bytes()), "one mark");
+    let now = String::from_utf8(bytes[3..].to_vec()).unwrap();
+    assert!(now.starts_with("---\n") && now.contains("Fixed."), "{now}");
+    let notes = std::fs::read_dir(dir.join(old).parent().unwrap()).unwrap().filter(|e| e.as_ref().unwrap().file_name().to_string_lossy().ends_with(".md")).count();
+    assert_eq!(notes, 1, "not doubled");
+}

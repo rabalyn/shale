@@ -20,7 +20,7 @@ use std::path::{Path, PathBuf};
 pub fn block_of(io: &dyn NoteIo, rel: &Path, event_id: &str) -> Option<String> {
     let text = match io.open_text(rel) {
         Some(t) => t.to_string(),
-        None => crate::fsutil::read_to_string(io.vault().root.join(rel)).ok()?,
+        None => crate::vault::read_note_file(&io.vault().root.join(rel)).ok()?.0,
     };
     let id = anchor(event_id);
     transcript::parse(&text).msgs.into_iter().find(|m| m.anchor == id).map(|m| m.body).filter(|b| b != render::DELETED)

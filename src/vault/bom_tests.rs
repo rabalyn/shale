@@ -8,10 +8,10 @@ use crate::properties::Value;
 const MARK: &str = "\u{feff}";
 const MARK_BYTES: &[u8] = &[0xEF, 0xBB, 0xBF];
 
-/// A note with the properties of the front matter that readers look at.
 /// A text that only a single-byte set holds.
 const CAFE: &str = "# Café\n\nIl était “là”, 5 € – déjà.\n";
 
+/// A note with the properties of the front matter that readers look at.
 const PROPS: &str = "---\ncreated: 2020-01-02T03:04:05+00:00\nmodified: 2020-01-02T03:04:05+00:00\ntitle: Marked\naliases: [Other name]\ntags: [alpha]\nstatus: open\n---\n# Body\n\n- [ ] one\n";
 
 /// The bytes of a note that starts with the mark.

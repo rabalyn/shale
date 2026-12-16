@@ -40,15 +40,22 @@ impl Kind {
 
 /// The kind of an archive note, from its front matter; None for any other note.
 pub fn kind_of(text: &str) -> Option<Kind> {
-    if !text.starts_with("---") {
-        return None;
-    }
-    crate::markdown::front_matter_values(text).iter().find(|(k, _)| k == "type").and_then(|(_, v)| v.first()).and_then(|t| Kind::from_type(t))
+    // (behind a byte order mark too: #1479)
+    crate::note_types::type_value(text).and_then(|t| Kind::from_type(&t))
+}
+
+/// The answer of `f` for `text` without a leading byte order mark, and when it is a changed text, with the mark on again (#1479): the one place where the rules of the archive
+/// take the mark off and put it back, so that the rules read the front matter in the first line and the bytes they do not change stay. `None` stays `None`; a text that had
+/// no mark gets none.
+pub fn behind_mark(text: &str, f: impl FnOnce(&str) -> Option<String>) -> Option<String> {
+    let bare = crate::vault::without_mark(text);
+    let marked = bare.len() != text.len();
+    f(bare).map(|new| if marked { format!("\u{feff}{new}") } else { new })
 }
 
 /// One front matter value of a note (the first of a list), unquoted by the reader.
 pub fn front_value(text: &str, key: &str) -> Option<String> {
-    crate::markdown::front_matter_values(text).iter().find(|(k, _)| k == key).and_then(|(_, v)| v.first().map(|s| s.trim().to_string())).filter(|s| !s.is_empty())
+    crate::markdown::front_matter_values(crate::vault::without_mark(text)).iter().find(|(k, _)| k == key).and_then(|(_, v)| v.first().map(|s| s.trim().to_string())).filter(|s| !s.is_empty())
 }
 
 /// Is the note a note of one day of the automatic archive? (The notes of the first version were of
@@ -181,7 +188,7 @@ pub const UNDECRYPTED: &str = "undecrypted-ids";
 
 /// The event ids a note lists as not readable yet.
 pub fn undecrypted_ids(text: &str) -> Vec<String> {
-    crate::markdown::front_matter_values(text).into_iter().find(|(k, _)| k == UNDECRYPTED).map(|(_, v)| v.into_iter().map(|i| i.trim().to_string()).filter(|i| !i.is_empty()).collect()).unwrap_or_default()
+    crate::markdown::front_matter_values(crate::vault::without_mark(text)).into_iter().find(|(k, _)| k == UNDECRYPTED).map(|(_, v)| v.into_iter().map(|i| i.trim().to_string()).filter(|i| !i.is_empty()).collect()).unwrap_or_default()
 }
 
 /// `text` with the front matter line `key` (and the lines of its list) taken away; the text itself when it has none.
