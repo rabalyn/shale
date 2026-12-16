@@ -111,7 +111,7 @@ fn site_103_what_is_closed_keeps_its_meaning_and_what_follows_it_is_on_the_page(
         "<textarea>boxtext</textarea>",
         "<style>.x { color: red }</style>",
         "<svg width=\"1\" height=\"1\"><title>t</title></svg>",
-        // (a file that the vault does not have is no address of the site: the attribute is out, SITE-105)
+        // (a file that the vault does not have is no address of the site: the attribute is out, SITE-107)
         "<video></video>",
         "<summary>Sum</summary>",
         "<em>em</em>",

@@ -290,7 +290,7 @@ pub(super) fn embed(alt: &str, url: &str, parts: &[String]) -> String {
 /// What stands for one link: the piece is written as Markdown in a paragraph and as HTML in an HTML block (SITE-104).
 fn render_link(env: &Env, st: &mut State, from: &Path, l: &LinkSpan, in_line: bool) -> Piece {
     let (alt, width) = if l.embed { embed_parts(l) } else { (String::new(), None) };
-    // (an alt text that is only the path of a note or file that is not published goes, SITE-105)
+    // (an alt text that is only the path of a note or file that is not published goes, SITE-107)
     let alt = if html_addr::unpublished_path(env, from, &alt) { String::new() } else { alt };
     // the label of a `[text](…)` link is Markdown already; an alias of a wiki link is text
     let markdown = l.markdown_style;
@@ -365,7 +365,7 @@ fn render_link(env: &Env, st: &mut State, from: &Path, l: &LinkSpan, in_line: bo
     }
 }
 
-/// The address on the site of the note or file that an address of a raw HTML tag names (SITE-105): the one a Markdown link to it gets, a path from the root of the
+/// The address on the site of the note or file that an address of a raw HTML tag names (SITE-107): the one a Markdown link to it gets, a path from the root of the
 /// site (`/media/files/a.png`, `/other/#head`). `None` for what is not published, is missing or is ambiguous. What the check says on the way is dropped, as it names
 /// the address.
 pub(super) fn site_address(env: &Env, st: &mut State, from: &Path, target: &str, heading: Option<&str>) -> Option<String> {
@@ -392,7 +392,7 @@ pub fn flatten_links(env: &Env, from: &Path, value: &str) -> String {
         };
         out.replace_range(l.range.clone(), &text);
     }
-    // (a tag with an address that is not a web address would be shown as characters, with the address in it: SITE-105)
+    // (a tag with an address that is not a web address would be shown as characters, with the address in it: SITE-107)
     html_addr::without_address_tags(&out)
 }
 
@@ -617,7 +617,7 @@ pub fn convert(env: &Env, st: &mut State, from: &Path, body: &str) -> String {
     late.assemble(&apply(&text, &mut edits))
 }
 
-/// The attributes of a picture tag of the note that the page keeps; a text that is only the path of a note or file that is not published goes (SITE-105).
+/// The attributes of a picture tag of the note that the page keeps; a text that is only the path of a note or file that is not published goes (SITE-107).
 fn own_attrs(env: &Env, from: &Path, tag: &str) -> super::html_form::ImgAttrs {
     let mut a = img_attrs(tag);
     for text in [&mut a.alt, &mut a.title] {

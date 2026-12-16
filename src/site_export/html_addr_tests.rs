@@ -1,4 +1,4 @@
-//! The reading of the addresses in raw HTML (SITE-105, #1497): what an address is from its characters, the attributes of a tag, the lines of a tag in a quote or a
+//! The reading of the addresses in raw HTML (SITE-107, #1497): what an address is from its characters, the attributes of a tag, the lines of a tag in a quote or a
 //! list item, the title and the properties of a note, and the one list of the attributes that hold an address. What an export makes of them is in
 //! `html_addr_export_tests.rs`.
 
@@ -19,9 +19,9 @@ fn other(a: &str) -> bool {
     kind(a) == Kind::Other
 }
 
-// spec: SITE-105
+// spec: SITE-107
 #[test]
-fn site_105_a_web_mail_or_phone_address_or_a_place_on_the_page_is_written_as_typed_in_every_form_a_browser_reads_it() {
+fn site_107_a_web_mail_or_phone_address_or_a_place_on_the_page_is_written_as_typed_in_every_form_a_browser_reads_it() {
     for a in [
         "https://example.org/a?b=1&c=2",
         "HTTP://EXAMPLE.ORG",
@@ -46,9 +46,9 @@ fn site_105_a_web_mail_or_phone_address_or_a_place_on_the_page_is_written_as_typ
     assert!(matches!(kind("//example.org/x"), Kind::WebOrPath(_)), "a web address of the same scheme, unless the vault has that path");
 }
 
-// spec: SITE-105
+// spec: SITE-107
 #[test]
-fn site_105_every_other_scheme_and_every_path_of_this_computer_is_held_back() {
+fn site_107_every_other_scheme_and_every_path_of_this_computer_is_held_back() {
     for a in [
         "file:///home/anna/Private/Plan.md",
         "FILE:///x",
@@ -71,9 +71,9 @@ fn site_105_every_other_scheme_and_every_path_of_this_computer_is_held_back() {
     }
 }
 
-// spec: SITE-105
+// spec: SITE-107
 #[test]
-fn site_105_what_may_be_a_path_of_the_vault_is_looked_for_in_the_vault_after_it_is_read_as_a_browser_reads_it() {
+fn site_107_what_may_be_a_path_of_the_vault_is_looked_for_in_the_vault_after_it_is_read_as_a_browser_reads_it() {
     for a in [
         "Private/Plan.md",
         "Private/Plan for Anna.md",
@@ -105,9 +105,9 @@ fn site_105_what_may_be_a_path_of_the_vault_is_looked_for_in_the_vault_after_it_
     assert_eq!(unescape("%+1"), "%+1", "a sign is no digit");
 }
 
-// spec: SITE-105
+// spec: SITE-107
 #[test]
-fn site_105_character_references_are_decoded_as_a_browser_decodes_them_in_an_attribute() {
+fn site_107_character_references_are_decoded_as_a_browser_decodes_them_in_an_attribute() {
     for (typed, decoded) in [
         ("a&amp;b", Some("a&b")),
         ("&lt;&gt;&quot;&apos;", Some("<>\"'")),
@@ -131,9 +131,9 @@ fn site_105_character_references_are_decoded_as_a_browser_decodes_them_in_an_att
     }
 }
 
-// spec: SITE-105
+// spec: SITE-107
 #[test]
-fn site_105_a_srcset_is_read_candidate_by_candidate_as_the_standard_reads_it() {
+fn site_107_a_srcset_is_read_candidate_by_candidate_as_the_standard_reads_it() {
     let pairs = srcset;
     let one = |a: &str, d: &str| (a.to_string(), d.to_string());
     assert_eq!(pairs("a.png 1x, b.png 2x"), [one("a.png", "1x"), one("b.png", "2x")]);
@@ -144,9 +144,9 @@ fn site_105_a_srcset_is_read_candidate_by_candidate_as_the_standard_reads_it() {
     assert!(pairs("").is_empty() && pairs("  ,  ").is_empty());
 }
 
-// spec: SITE-105
+// spec: SITE-107
 #[test]
-fn site_105_the_address_of_a_refresh_is_found_with_or_without_url() {
+fn site_107_the_address_of_a_refresh_is_found_with_or_without_url() {
     assert_eq!(refresh("5"), None);
     assert_eq!(refresh("0; url=Private/x.md"), Some(("0".to_string(), "Private/x.md".to_string())));
     assert_eq!(refresh("3;URL='x.md'"), Some(("3".to_string(), "x.md".to_string())));
@@ -154,9 +154,9 @@ fn site_105_the_address_of_a_refresh_is_found_with_or_without_url() {
     assert_eq!(refresh("1.5, url = \"x.md\""), Some(("1.5".to_string(), "x.md".to_string())));
 }
 
-// spec: SITE-105
+// spec: SITE-107
 #[test]
-fn site_105_a_style_stays_when_it_loads_nothing_that_is_not_a_web_address() {
+fn site_107_a_style_stays_when_it_loads_nothing_that_is_not_a_web_address() {
     for safe in [
         "color: red",
         "color: #F00; background: #FF0",
@@ -193,9 +193,9 @@ fn pair(n: &str, v: Option<&str>) -> (String, Option<String>) {
     (n.to_string(), v.map(str::to_string))
 }
 
-// spec: SITE-105
+// spec: SITE-107
 #[test]
-fn site_105_the_attributes_of_a_tag_are_cut_as_the_tokenizer_of_html_cuts_them() {
+fn site_107_the_attributes_of_a_tag_are_cut_as_the_tokenizer_of_html_cuts_them() {
     assert_eq!(attrs("<a href=\"x\" title='y' data-a=b disabled>"), [pair("href", Some("x")), pair("title", Some("y")), pair("data-a", Some("b")), pair("disabled", None)]);
     assert_eq!(attrs("<a href=\"x\"title=\"y\">"), [pair("href", Some("x")), pair("title", Some("y"))], "no blank between attributes");
     assert_eq!(attrs("<a/href=x>"), [pair("href", Some("x"))], "a slash between");
@@ -214,9 +214,9 @@ fn placed(text: &str, tag: &super::html_raw::TagText, r: std::ops::Range<usize>)
     tag.places(r).iter().map(|p| &text[p.clone()]).collect()
 }
 
-// spec: SITE-105
+// spec: SITE-107
 #[test]
-fn site_105_a_tag_over_several_lines_in_a_quote_a_list_item_or_a_block_is_read_without_the_marks_in_front_of_its_lines() {
+fn site_107_a_tag_over_several_lines_in_a_quote_a_list_item_or_a_block_is_read_without_the_marks_in_front_of_its_lines() {
     for (text, value) in [
         ("> <a\n> href=\"Private/x.md\">words</a>\n", "Private/x.md"),
         ("> <a href=\"Private/\n> x.md\">words</a>\n", "Private/\nx.md"),
@@ -235,9 +235,9 @@ fn site_105_a_tag_over_several_lines_in_a_quote_a_list_item_or_a_block_is_read_w
     }
 }
 
-// spec: SITE-105
+// spec: SITE-107
 #[test]
-fn site_105_the_tags_of_a_long_text_are_read_once_and_the_work_grows_with_the_text() {
+fn site_107_the_tags_of_a_long_text_are_read_once_and_the_work_grows_with_the_text() {
     let one = "<a href=\"Private/x.md\" title=\"t\">w</a>\n\n";
     for n in [2000usize, 4000] {
         let text = one.repeat(n);
@@ -250,9 +250,9 @@ fn site_105_the_tags_of_a_long_text_are_read_once_and_the_work_grows_with_the_te
     }
 }
 
-// spec: SITE-105
+// spec: SITE-107
 #[test]
-fn site_105_the_one_list_of_the_attributes_that_hold_an_address_is_lower_case_and_has_each_name_once() {
+fn site_107_the_one_list_of_the_attributes_that_hold_an_address_is_lower_case_and_has_each_name_once() {
     for name in [
         "href",
         "src",
@@ -287,9 +287,9 @@ fn site_105_the_one_list_of_the_attributes_that_hold_an_address_is_lower_case_an
     assert!(ADDRESS_ATTRS.iter().all(|n| *n == n.to_ascii_lowercase()));
 }
 
-// spec: SITE-105
+// spec: SITE-107
 #[test]
-fn site_105_a_title_or_a_property_shows_no_tag_with_an_address_that_is_not_a_web_address() {
+fn site_107_a_title_or_a_property_shows_no_tag_with_an_address_that_is_not_a_web_address() {
     for (typed, shown) in [
         ("The <a href=\"Private/Plan.md\">plan</a> of it", "The plan</a> of it"),
         ("<a href=\"https://example.org/a\">web</a>", "<a href=\"https://example.org/a\">web</a>"),
@@ -305,9 +305,9 @@ fn site_105_a_title_or_a_property_shows_no_tag_with_an_address_that_is_not_a_web
     }
 }
 
-// spec: SITE-105
+// spec: SITE-107
 #[test]
-fn site_105_an_address_without_a_host_of_the_web_is_a_path_and_an_end_tag_shows_its_attributes() {
+fn site_107_an_address_without_a_host_of_the_web_is_a_path_and_an_end_tag_shows_its_attributes() {
     for a in ["///home/anna/x.md", "//Private/Plan.md", "//home/anna/x.md", "//./x.md"] {
         assert!(path(a), "{a:?}: {:?}", kind(a));
     }
@@ -315,9 +315,9 @@ fn site_105_an_address_without_a_host_of_the_web_is_a_path_and_an_end_tag_shows_
     assert_eq!(attrs("</a href=\"Private/x.md\">"), [pair("href", Some("Private/x.md"))]);
 }
 
-// spec: SITE-105
+// spec: SITE-107
 #[test]
-fn site_105_a_link_definition_is_found_where_markdown_reads_one_and_nowhere_else() {
+fn site_107_a_link_definition_is_found_where_markdown_reads_one_and_nowhere_else() {
     let text = "[a]: Private/a.md \"t\"\n\n- [b]: Private/b.md\n\n> [c]:\n> Private/c.md\n\n[d\\]d]: <Private/d e.md>\n\n    [code]: Private/f.md\n\n```\n[g]: Private/g.md\n```\n\nwords\n[h]: Private/h.md\n\n[^1]: Private/i.md\n";
     let found = analyse(text, &[]).definitions;
     assert_eq!(found.iter().map(|(_, a)| a.as_str()).collect::<Vec<_>>(), ["Private/a.md", "Private/b.md", "Private/c.md", "Private/d e.md"]);

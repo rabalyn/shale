@@ -1,4 +1,4 @@
-//! The attributes of one raw HTML tag, as a browser reads them (SITE-105, #1497): the tag text from its `<` to its `>` (`html_raw::TagText`) cut into
+//! The attributes of one raw HTML tag, as a browser reads them (SITE-107, #1497): the tag text from its `<` to its `>` (`html_raw::TagText`) cut into
 //! attributes, each with where its name, its value and the whole of it stand. The reading follows the tokenizer of the HTML standard: blanks and `/` between
 //! attributes (or none at all after a quote), a value in `"`, in `'` or with no quote, a name that may start with `=`, and no value after a name alone.
 

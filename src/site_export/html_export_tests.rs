@@ -78,7 +78,7 @@ fn site_104_a_picture_or_link_in_an_html_block_is_a_shortcode_and_in_a_paragraph
     assert_eq!(codes[5], img("/media/files/pic.png", "Cap", "width=200"));
     // a note that is not published, and one that does not exist, are their text; so is a file that is not there
     assert!(b.contains("and Hidden and ") && b.contains(" and Nope and missing.png\n"), "{b}");
-    // what is not a picture tag keeps its other attributes, and its address is the one of the site (SITE-105)
+    // what is not a picture tag keeps its other attributes, and its address is the one of the site (SITE-107)
     assert!(b.contains("<source srcset=\"{{< shale-url \"") && b.contains("\" >}}\">\n{{< shale-html \""), "{b}");
     assert_eq!(urls(&b), ["/media/files/pic.png"], "{b}");
     assert!(unclosed(&e).is_empty(), "{:?}", e.warnings);
@@ -106,7 +106,7 @@ fn site_104_a_link_in_a_tag_a_script_a_style_or_a_textarea_is_its_words_and_neve
     }
     assert!(!b.contains("Secret"), "the place of a note that is not published is nowhere: {b}");
     assert_eq!(shortcodes(&b).len(), 2, "the link and the picture tag of the pre are the only ones: {b}");
-    assert!(b.contains("<a href=\"{{< shale-url \""), "the address of a tag is the address of the site (SITE-105): {b}");
+    assert!(b.contains("<a href=\"{{< shale-url \""), "the address of a tag is the address of the site (SITE-107): {b}");
     assert_eq!(urls(&b), ["/other/"], "{b}");
 }
 

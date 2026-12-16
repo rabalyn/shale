@@ -1,4 +1,4 @@
-//! The addresses in the raw HTML of a note (SITE-105, #1497). A link or picture of Markdown is looked up in the vault: a note that is not published is only its
+//! The addresses in the raw HTML of a note (SITE-107, #1497). A link or picture of Markdown is looked up in the vault: a note that is not published is only its
 //! words (SITE-007). The same address typed as HTML (`<a href="Private/Plan.md">`, `<source srcset="Private/photo.png">`) was written to the page as it was
 //! typed, and with it the folder and the name of a note that is not published (SITE-010), or the name of the user of this computer in a `file:///home/…`
 //! address. This module reads every tag of raw HTML, in an HTML block and in a paragraph, and decides for each address in it:
@@ -325,7 +325,7 @@ fn replace_in(text: &str, tag: &TagText, r: Range<usize>, with: &str, in_tag: bo
 }
 
 /// `value` (a property of a note, its title, the name of a lane of a board: text that is shown as it is) without the tags that hold an address that is not a web,
-/// mail or phone address or a place on the page, and without the links in angle brackets that do (SITE-105): the words between the tags stay. A tag here would be
+/// mail or phone address or a place on the page, and without the links in angle brackets that do (SITE-107): the words between the tags stay. A tag here would be
 /// shown as characters, with the address in them. No vault is looked at: a tag with the address of a note that is published goes too.
 pub fn without_address_tags(value: &str) -> String {
     if !value.contains('<') {
