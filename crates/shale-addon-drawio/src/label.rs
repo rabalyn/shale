@@ -15,7 +15,8 @@
 //! - **Broken HTML**: a `<` that starts no tag is text; an end tag closes the nearest open tag of its name and ignores the ones in between
 //!   (an end tag with no open tag is dropped); a tag or comment that does not end drops the rest of the label; tags nest to [`Limits::label_depth`],
 //!   deeper ones add no look.
-//! - **Bounds**: a label is cut to [`Limits::text_chars`] characters in the input and in the output; the result then says `truncated`.
+//! - **Bounds**: the source of a label is cut to [`Limits::label_source_chars`] characters (HTML pasted from a browser has far more markup than
+//!   text) and the resulting text to [`Limits::text_chars`]; the result then says `truncated`.
 //! - **Placeholders** (`placeholders="1"` on the wrapper): [`expand_placeholders`] puts the attribute `%name%` names in; an unknown name stays
 //!   as written, the value is put in once and not expanded again.
 
@@ -622,7 +623,7 @@ fn cut_input(text: &str, max: usize) -> (&str, bool) {
 }
 
 fn read_html(text: &str, base: Look, limits: &Limits) -> Label {
-    let (input, cut) = cut_input(text, limits.text_chars);
+    let (input, cut) = cut_input(text, limits.label_source_chars);
     let mut reader = Reader::new(base, limits);
     let mut rest = input;
     while !rest.is_empty() {
@@ -665,7 +666,7 @@ fn read_html(text: &str, base: Look, limits: &Limits) -> Label {
 }
 
 fn read_plain(text: &str, base: &Look, limits: &Limits) -> Label {
-    let (input, cut) = cut_input(text, limits.text_chars);
+    let (input, cut) = cut_input(text, limits.label_source_chars);
     let literal: String = input.chars().filter(|c| *c == '\n' || *c == '\t' || !c.is_control()).collect();
     let mut out = Out::new(limits.text_chars);
     out.push_str(&literal, base);
@@ -744,7 +745,7 @@ fn base_look(style: &Style) -> Look {
 pub fn cell_label(cell: &Cell, style: &Style, limits: &Limits) -> Label {
     let base = base_look(style);
     let expand = cell.wrapper.as_ref().is_some_and(|w| w.placeholders);
-    let (text, cut) = if expand { expand_placeholders(&cell.value, |name| cell.attribute(name).map(str::to_string), limits.text_chars) } else { (cell.value.clone(), false) };
+    let (text, cut) = if expand { expand_placeholders(&cell.value, |name| cell.attribute(name).map(str::to_string), limits.label_source_chars) } else { (cell.value.clone(), false) };
     let mut label = if style.boolean("html") == Some(true) { read_html(&text, base, limits) } else { read_plain(&text, &base, limits) };
     label.truncated |= cut;
     label

@@ -16,7 +16,9 @@
 //! - *Source or target that names no cell*: the edge stays with that end free ([`Cell::source_cell`] is `None`, the id is kept).
 //! - *Numbers* in a geometry, a point or the settings must be finite and at most [`MAX_COORD`] in size (`NaN`, `inf`, `1e400`, text and such
 //!   are not). A missing number is `0` (draw.io leaves out a zero); a bad one is `0` too and counted; a point with a bad coordinate is dropped.
-//! - *Texts* longer than [`Limits::text_chars`] are cut; a style longer than [`Limits::style_chars`] is dropped (empty).
+//! - *Cells* are limited per page ([`Limits::cells_per_page`]) and for the whole file ([`Limits::cells_per_file`]); the second is checked while
+//!   the pages are built.
+//! - *Labels* (`value`, `label`) longer than [`Limits::label_source_chars`] and other texts longer than [`Limits::text_chars`] are cut; a style longer than [`Limits::style_chars`] is dropped (empty).
 //! - *A cell that is both `vertex` and `edge`* is an edge. `visible="0"` hides a cell, `collapsed="1"` collapses it.
 //! - *Ids for the protocol*: [`Cell::item_id`] and [`Page::item_id`] are safe to hand on (at most [`MAX_ID_BYTES`] bytes, no control
 //!   character): the id of the file when it is safe and the first of its kind, else `cell-<n>` or `page-<n>` with the position, made unique.
@@ -24,7 +26,7 @@
 use crate::container::{self, is_element, Container, Kind, RawPage};
 use crate::error::Error;
 use crate::limits::Limits;
-use crate::xml;
+use crate::xml::{self, Tally};
 use roxmltree::Node;
 use std::collections::{HashMap, HashSet};
 
@@ -247,8 +249,10 @@ impl Diagram {
         let ids: Vec<&str> = found.pages.iter().map(|p| p.id.as_deref().unwrap_or("")).collect();
         let item_ids = assign_item_ids(&ids, "page");
         let mut pages = Vec::with_capacity(found.pages.len());
+        let mut tally = found.tally;
+        let mut file_cells = 0usize;
         for (index, (raw, item_id)) in found.pages.iter().zip(item_ids).enumerate() {
-            let page = build_page(raw, item_id, index, limits).map_err(|cause| Error::InPage { page: index + 1, cause: Box::new(cause) })?;
+            let page = build_page(raw, item_id, index, limits, &mut tally, &mut file_cells).map_err(|cause| Error::InPage { page: index + 1, cause: Box::new(cause) })?;
             pages.push(page);
         }
         Ok(Diagram { kind: found.kind, attributes: found.attributes, pages })
@@ -461,7 +465,7 @@ fn read_cell(node: &Node<'_, '_>, limits: &Limits, repairs: &mut Repairs) -> Par
         kind,
         parent: None,
         layer: 0,
-        value: cut_text(value, limits.text_chars, repairs),
+        value: cut_text(value, limits.label_source_chars, repairs),
         style,
         source: reference("source"),
         source_cell: None,
@@ -476,7 +480,7 @@ fn read_cell(node: &Node<'_, '_>, limits: &Limits, repairs: &mut Repairs) -> Par
 }
 
 /// The cells below `<root>`, in order; at most [`Limits::cells_per_page`] (the root cell counts).
-fn read_cells(root: &Node<'_, '_>, limits: &Limits, repairs: &mut Repairs) -> Result<Vec<Parsed>, Error> {
+fn read_cells(root: &Node<'_, '_>, limits: &Limits, repairs: &mut Repairs, file_cells: &mut usize) -> Result<Vec<Parsed>, Error> {
     let mut out = Vec::new();
     for child in root.children().filter(|c| c.is_element()) {
         if !matches!(child.tag_name().name(), "mxCell" | "object" | "UserObject" | "XmlObject") {
@@ -485,6 +489,10 @@ fn read_cells(root: &Node<'_, '_>, limits: &Limits, repairs: &mut Repairs) -> Re
         }
         if out.len() >= limits.cells_per_page {
             return Err(Error::TooManyCells { limit: limits.cells_per_page });
+        }
+        *file_cells += 1;
+        if *file_cells > limits.cells_per_file {
+            return Err(Error::TooManyCellsInFile { limit: limits.cells_per_file });
         }
         out.push(read_cell(&child, limits, repairs));
     }
@@ -587,21 +595,21 @@ fn link_cells(mut parsed: Vec<Parsed>, limits: &Limits, repairs: &mut Repairs) -
 }
 
 /// The page of `raw`: its `<mxGraphModel>` read, linked and given ids.
-fn build_page(raw: &RawPage, item_id: String, index: usize, limits: &Limits) -> Result<Page, Error> {
+fn build_page(raw: &RawPage, item_id: String, index: usize, limits: &Limits, tally: &mut Tally, file_cells: &mut usize) -> Result<Page, Error> {
     let name = Some(plain(raw.name.as_deref().unwrap_or(""))).filter(|n| !n.is_empty()).unwrap_or_else(|| format!("Page-{}", index + 1));
     let mut repairs = Repairs::default();
     let (settings, root_id, mut cells) = if raw.xml.trim().is_empty() {
         let empty = Settings { dx: 0.0, dy: 0.0, grid: true, grid_size: 10.0, page: true, page_width: 827.0, page_height: 1169.0, background: None, math: false, shadow: false };
         (empty, "0".to_string(), Vec::new())
     } else {
-        xml::parse_with(&raw.xml, limits, |doc, _| {
+        xml::parse_counted(&raw.xml, limits, tally, |doc, _| {
             let model = doc.root_element();
             if !is_element(&model, "mxGraphModel") {
                 return Err(Error::NotDrawio);
             }
             let settings = read_settings(&model, limits, &mut repairs);
             let parsed = match model.children().find(|c| is_element(c, "root")) {
-                Some(root) => read_cells(&root, limits, &mut repairs)?,
+                Some(root) => read_cells(&root, limits, &mut repairs, file_cells)?,
                 None => Vec::new(),
             };
             let (root_id, cells) = link_cells(parsed, limits, &mut repairs);

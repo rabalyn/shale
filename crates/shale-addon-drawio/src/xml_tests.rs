@@ -1,6 +1,16 @@
 use crate::error::Error;
 use crate::limits::Limits;
-use crate::xml::{parse_with, root_element};
+use crate::xml::{parse_counted, parse_with, root_element, Tally};
+
+fn name_of(doc: &roxmltree::Document<'_>, _: &str) -> Result<String, Error> {
+    Ok(doc.root_element().tag_name().name().to_string())
+}
+
+type Root = Result<(String, Vec<(String, String)>), Error>;
+
+fn root(text: &str, limits: &Limits) -> Root {
+    root_element(text, limits, &Tally::default())
+}
 
 fn limits(depth: usize) -> Limits {
     Limits { xml_depth: depth, ..Limits::STANDARD }
@@ -85,12 +95,60 @@ fn dio_016_the_number_of_nodes_is_bounded() {
 #[test]
 fn dio_006_the_root_element_is_read_from_its_start_tag_alone() {
     let text = "<?xml version=\"1.0\"?><!-- c --><!DOCTYPE svg PUBLIC \"-//W3C//DTD SVG 1.1//EN\" \"x.dtd\"><svg xmlns=\"http://www.w3.org/2000/svg\" width=\"5\" content=\"&lt;mxfile a=&quot;1&quot;/&gt;\"><<<< not xml at all";
-    let (name, attributes) = root_element(text, &Limits::STANDARD).unwrap();
+    let (name, attributes) = root(text, &Limits::STANDARD).unwrap();
     assert_eq!(name, "svg");
     assert_eq!(attributes, [("width".to_string(), "5".to_string()), ("content".to_string(), "<mxfile a=\"1\"/>".to_string())]);
-    assert_eq!(root_element("<svg content=\"a\"/>", &Limits::STANDARD).unwrap().1, [("content".to_string(), "a".to_string())]);
-    assert_eq!(root_element("<!DOCTYPE svg [<!ENTITY a \"b\">]><svg/>", &Limits::STANDARD), Err(Error::Doctype));
-    assert_eq!(root_element("</a>", &Limits::STANDARD), Err(Error::NotDrawio));
-    assert_eq!(root_element("just text", &Limits::STANDARD), Err(Error::NotDrawio));
-    assert_eq!(root_element("<svg a=\"unfinished", &Limits::STANDARD), Err(Error::NotDrawio));
+    assert_eq!(root("<svg content=\"a\"/>", &Limits::STANDARD).unwrap().1, [("content".to_string(), "a".to_string())]);
+    assert_eq!(root("<!DOCTYPE svg [<!ENTITY a \"b\">]><svg/>", &Limits::STANDARD), Err(Error::Doctype));
+    assert_eq!(root("</a>", &Limits::STANDARD), Err(Error::NotDrawio));
+    assert_eq!(root("just text", &Limits::STANDARD), Err(Error::NotDrawio));
+    assert_eq!(root("<svg a=\"unfinished", &Limits::STANDARD), Err(Error::NotDrawio));
+}
+
+/// A start tag with `n` attributes.
+fn tag_with(n: usize) -> String {
+    let attributes: Vec<String> = (0..n).map(|i| format!("a{i}=\"\"")).collect();
+    format!("<a {}/>", attributes.join(" "))
+}
+
+// spec: DIO-021
+#[test]
+fn dio_021_a_tag_with_too_many_attributes_is_refused_before_roxmltree_compares_them() {
+    let three = Limits { attributes_per_element: 3, ..Limits::STANDARD };
+    assert_eq!(root_name("<a b=\"1\" c=\"2\" d=\"3\"/>", &three), Ok("a".to_string()));
+    assert_eq!(root_name("<a b=\"1\" c=\"2\" d=\"3\" e='4'/>", &three), Err(Error::TooManyAttributes { limit: 3 }));
+    assert_eq!(root_name(&tag_with(1000), &Limits::STANDARD), Ok("a".to_string()));
+    assert_eq!(root_name(&tag_with(1001), &Limits::STANDARD), Err(Error::TooManyAttributes { limit: 1000 }));
+    // an end tag, a comment and a CDATA section hold none
+    assert_eq!(root_name("<a><!-- <b x=\"1\" y=\"2\"/> --><![CDATA[ <b x=\"1\" y=\"2\"/> ]]></a>", &Limits { attributes_per_element: 1, ..Limits::STANDARD }), Ok("a".to_string()));
+    // the root element is checked too
+    let one = Limits { attributes_per_element: 1, ..Limits::STANDARD };
+    assert_eq!(root("<svg a=\"1\" b=\"2\"/>", &one), Err(Error::TooManyAttributes { limit: 1 }));
+    assert!(root("<svg a=\"1\"/>", &one).is_ok());
+}
+
+// spec: DIO-021
+#[test]
+fn dio_021_the_attributes_of_a_file_are_counted_in_one_tally_over_all_its_documents() {
+    let limits = Limits { attributes_per_file: 5, ..Limits::STANDARD };
+    let mut tally = Tally::default();
+    assert!(parse_counted("<a b=\"1\" c=\"2\" d=\"3\"/>", &limits, &mut tally, name_of).is_ok());
+    assert_eq!(tally.attributes, 3);
+    assert_eq!(parse_counted("<a b=\"1\" c=\"2\" d=\"3\"/>", &limits, &mut tally, name_of), Err(Error::TooManyAttributesInFile { limit: 5 }));
+    assert_eq!(root_name("<a><b x=\"1\"/><b x=\"1\"/><b x=\"1\"/><b x=\"1\"/><b x=\"1\"/><b x=\"1\"/></a>", &limits), Err(Error::TooManyAttributesInFile { limit: 5 }));
+}
+
+// spec: DIO-021
+#[test]
+fn dio_021_namespace_declarations_are_counted_outside_of_quotes_only() {
+    let one = Limits { namespaces_per_document: 1, ..Limits::STANDARD };
+    assert_eq!(root_name("<a x=\"xmlns=1 xmlns:b=2\" y='xmlns:c=3'/>", &one), Ok("a".to_string()), "a value that says xmlns is no declaration");
+    assert_eq!(root_name("<a xmlns=\"u\"/>", &one), Ok("a".to_string()));
+    assert_eq!(root_name("<a xmlns=\"u\" xmlns:b=\"v\"/>", &one), Err(Error::TooManyNamespaces { limit: 1 }));
+    assert_eq!(root_name("<a xmlns=\"u\"><b xmlns=\"v\"/></a>", &one), Err(Error::TooManyNamespaces { limit: 1 }));
+    assert_eq!(root_name("<a xmlns=\"u\"><b xmlns=\"v\"/></a>", &Limits { namespaces_per_document: 2, ..Limits::STANDARD }), Ok("a".to_string()));
+    let declarations = |n: usize| format!("<a {}/>", (0..n).map(|i| format!("xmlns:n{i}=\"u{i}\"")).collect::<Vec<_>>().join(" "));
+    assert_eq!(root_name(&declarations(100), &Limits::STANDARD), Ok("a".to_string()));
+    assert_eq!(root_name(&declarations(101), &Limits::STANDARD), Err(Error::TooManyNamespaces { limit: 100 }));
+    assert_eq!(root("<svg xmlns=\"u\" xmlns:b=\"v\"/>", &one), Err(Error::TooManyNamespaces { limit: 1 }));
 }

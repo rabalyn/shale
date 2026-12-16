@@ -173,8 +173,9 @@ fn dio_053_a_label_of_10001_characters_is_cut_in_the_input_and_in_the_output() {
     let small_limit = Limits { text_chars: 12, ..Limits::STANDARD };
     let rules = html_label("<hr><hr><hr>", &small_limit);
     assert!(rules.text().chars().count() <= 12 && rules.truncated, "{:?}", rules.text());
-    let cut = html_label("<b>abcdefghij</b>", &small_limit);
-    assert!(cut.truncated && cut.text().chars().count() <= 12);
+    let five = Limits { text_chars: 5, ..Limits::STANDARD };
+    let cut = html_label("<b>abcdefghij</b>", &five);
+    assert_eq!((cut.text().as_str(), cut.truncated), ("abcde", true));
     assert_eq!(html(&"<br>".repeat(30_000)).runs.len(), 0);
 }
 
@@ -230,4 +231,22 @@ fn dio_051_the_style_gives_the_look_under_the_tags() {
     assert_eq!((label.text().as_str(), run.bold, run.italic, run.colour), ("x", true, true, Some(Colour::Default)));
     let literal = cell_label(&tagged, &Style::parse("whiteSpace=wrap"), &small());
     assert_eq!(literal.text(), "<i>x</i>", "without html=1 the markup is text");
+}
+
+// spec: DIO-053
+#[test]
+fn dio_053_markup_around_a_short_text_does_not_cost_the_text() {
+    let source = format!("{}short text{}", "<b></b>".repeat(1500), "<i></i>".repeat(1500));
+    assert!(source.chars().count() > 20_000);
+    let label = html(&source);
+    assert_eq!((label.text().as_str(), label.truncated), ("short text", false));
+    // the same through a cell: the label may be ten times longer than the text it gives
+    let escaped = format!("{}short text", "&lt;b&gt;&lt;/b&gt;".repeat(3000));
+    let cell = cell_with(&escaped);
+    assert!(cell.value.chars().count() > 50_000);
+    let label = cell_label(&cell, &Style::parse("html=1"), &small());
+    assert_eq!((label.text().as_str(), label.truncated), ("short text", false));
+    // the source has a limit of its own
+    let long = format!("{}x", "<b></b>".repeat(20_000));
+    assert!(html(&long).truncated);
 }

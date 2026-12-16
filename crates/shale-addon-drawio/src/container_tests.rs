@@ -236,6 +236,7 @@ fn dio_010_the_standard_limits_are_the_ones_of_the_spec() {
     let l = Limits::STANDARD;
     assert_eq!((l.file_bytes, l.unpacked_bytes, l.pages, l.cells_per_page), (32 << 20, 128 << 20, 200, 20_000));
     assert_eq!((l.text_chars, l.parent_depth, l.xml_depth), (10_000, 64, 64));
+    assert_eq!((l.label_source_chars, l.cells_per_file, l.attributes_per_element, l.attributes_per_file, l.namespaces_per_document), (100_000, 200_000, 1_000, 2_000_000, 100));
     assert_eq!(Limits::default(), l);
 }
 
@@ -274,4 +275,21 @@ fn dio_019_error_texts_are_plain_sentences_without_the_file() {
         assert!(!text.contains(secret), "{text}");
         assert!(text.ends_with('.') && text.chars().next().is_some_and(char::is_uppercase), "a sentence: {text}");
     }
+}
+
+// spec: DIO-006
+#[test]
+fn dio_006_a_content_attribute_that_is_percent_encoded_is_decoded_under_the_budget() {
+    let xml = mxfile(&[("Caf\u{e9}", &model(&crate::testkit::vertex("v", "x")))]);
+    let plain = read(&drawio_svg(&xml));
+    let encoded = encode_uri_component(&xml);
+    assert!(encoded.starts_with('%'));
+    let found = read(&drawio_svg(&encoded));
+    assert_eq!((found.kind, &found.pages, &found.attributes), (Kind::Svg, &plain.pages, &plain.attributes));
+    assert_eq!(found.pages[0].name.as_deref(), Some("Caf\u{e9}"));
+    assert_eq!(open(drawio_svg("%zz<mxfile/>").as_bytes(), &small()), Err(Error::BadPercent));
+    assert_eq!(open(drawio_svg("%E2%82").as_bytes(), &small()), Err(Error::BadPercent));
+    assert_eq!(open(drawio_svg("%41%41").as_bytes(), &small()), Err(Error::NotDrawio), "decoded, it is no mxfile");
+    let tight = Limits { unpacked_bytes: 50, ..small() };
+    assert_eq!(open(drawio_svg(&encoded).as_bytes(), &tight), Err(Error::UnpackedTooLarge { limit: 50 }));
 }

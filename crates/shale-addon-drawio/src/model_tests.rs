@@ -227,16 +227,19 @@ fn dio_036_the_waypoints_of_an_edge_are_limited() {
 
 // spec: DIO-018
 #[test]
-fn dio_018_a_label_of_10001_characters_is_cut_and_a_style_over_its_limit_is_dropped() {
+fn dio_018_a_label_source_and_an_attribute_over_their_limits_are_cut_and_a_style_is_dropped() {
     for ch in ["a", "\u{e9}", "\u{1f600}"] {
-        let page = page_of(&vertex("v", &ch.repeat(10_001)));
+        let page = page_of(&vertex("v", &ch.repeat(100_001)));
         let v = &page.cells[1];
-        assert_eq!(v.value.chars().count(), 10_000, "{ch}");
+        assert_eq!(v.value.chars().count(), 100_000, "{ch}");
         assert!(v.value.chars().all(|c| c.to_string() == ch));
         assert_eq!(page.repairs.cut_texts, 1);
     }
     let exact = page_of(&vertex("v", &"a".repeat(10_000)));
     assert_eq!((exact.cells[1].value.len(), exact.repairs.cut_texts), (10_000, 0));
+    let wrapped = page_of(&format!("<object id=\"o\" label=\"x\" tooltip=\"{}\"><mxCell vertex=\"1\" parent=\"1\"/></object>", "t".repeat(10_001)));
+    let tooltip = wrapped.cells[1].wrapper.as_ref().and_then(|w| w.tooltip.as_deref()).map(str::len);
+    assert_eq!((tooltip, wrapped.repairs.cut_texts), (Some(10_000), 1), "an attribute other than a label keeps the shorter limit");
     let limits = Limits { style_chars: 50, ..small() };
     let styled = |style: &str| format!("<mxCell id=\"v\" vertex=\"1\" parent=\"1\" style=\"{style}\"/>");
     let ok = read_with(&styled(&"k=v;".repeat(12)), &limits).unwrap();
@@ -321,4 +324,30 @@ fn dio_020_a_file_with_one_byte_changed_never_panics() {
             let _ = Diagram::read(&changed, &small());
         }
     }
+}
+
+// spec: DIO-022
+#[test]
+fn dio_022_the_cells_of_all_pages_together_are_limited_while_the_pages_are_built() {
+    let four = "<mxCell parent=\"1\"/>".repeat(4);
+    let page = model(&four);
+    let limits = Limits { cells_per_file: 12, ..small() };
+    let two = mxfile(&[("A", page.as_str()), ("B", page.as_str())]);
+    assert_eq!(Diagram::read(two.as_bytes(), &limits).unwrap().pages.len(), 2, "twelve cells are within the limit");
+    let three = mxfile(&[("A", page.as_str()), ("B", page.as_str()), ("C", page.as_str())]);
+    assert_eq!(Diagram::read(three.as_bytes(), &limits), Err(Error::InPage { page: 3, cause: Box::new(Error::TooManyCellsInFile { limit: 12 }) }));
+    assert_eq!(Limits::STANDARD.cells_per_file, 200_000);
+}
+
+// spec: DIO-022
+#[test]
+fn dio_022_the_attributes_of_the_file_and_of_all_its_pages_are_counted_together() {
+    // the file has 6 attributes of its own and every page 9: the second page is the one that passes 20
+    let page = model("");
+    let pages = [("A", page.as_str()), ("B", page.as_str())];
+    let file = compressed_mxfile(&pages);
+    let limits = Limits { attributes_per_file: 20, ..small() };
+    assert_eq!(Diagram::read(file.as_bytes(), &limits), Err(Error::InPage { page: 2, cause: Box::new(Error::TooManyAttributesInFile { limit: 20 }) }));
+    assert_eq!(Diagram::read(file.as_bytes(), &Limits { attributes_per_file: 24, ..small() }).unwrap().pages.len(), 2);
+    assert_eq!(Limits::STANDARD.attributes_per_file, 2_000_000);
 }

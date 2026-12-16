@@ -8,14 +8,16 @@
 //! | an `<svg>` whose `content` attribute holds an mxfile as text (`.drawio.svg`) | [`Kind::Svg`] |
 //! | a PNG with an `mxfile` text chunk (`.drawio.png`) | [`Kind::Png`] |
 //!
+//! An svg whose `content` starts with `%` holds the mxfile percent-encoded; it is decoded under the budget first.
+//!
 //! The text is UTF-8 with or without a byte order mark; UTF-16 is refused with its reason. Everything that unpacks is charged to one
 //! [`Budget`] for the whole file (DIO-012).
 
-use crate::compress::{unpack_page, Budget};
+use crate::compress::{percent_decode, unpack_page, Budget, Unpack};
 use crate::error::Error;
 use crate::limits::Limits;
 use crate::png;
-use crate::xml;
+use crate::xml::{self, Tally};
 use roxmltree::Node;
 
 /// Where the model was found.
@@ -52,6 +54,8 @@ pub struct Container {
     /// The attributes of the `<mxfile>` element in file order (`host`, `modified`, `agent`, `version`, `compressed`, …); empty for a bare model.
     pub attributes: Vec<(String, String)>,
     pub pages: Vec<RawPage>,
+    /// The attributes of the XML read so far (DIO-021); the pages' own XML is counted on top of it.
+    pub tally: Tally,
 }
 
 /// Reads the bytes of a file under the limits.
@@ -63,12 +67,13 @@ pub fn open(bytes: &[u8], limits: &Limits) -> Result<Container, Error> {
         return Err(Error::FileTooLarge { limit: limits.file_bytes });
     }
     let mut budget = Budget::new(limits.unpacked_bytes);
+    let mut tally = Tally::default();
     if bytes.starts_with(&png::SIGNATURE) {
         let text = png::mxfile_text(bytes, &mut budget)?;
-        return from_text(&text, Some(Kind::Png), limits, &mut budget);
+        return from_text(&text, Some(Kind::Png), limits, &mut budget, &mut tally);
     }
     let text = utf8_text(bytes)?;
-    from_text(text, None, limits, &mut budget)
+    from_text(text, None, limits, &mut budget, &mut tally)
 }
 
 /// The bytes as text: a UTF-8 byte order mark is dropped, UTF-16 and UTF-32 (with or without a mark) are refused with their reason.
@@ -86,14 +91,24 @@ fn utf8_text(bytes: &[u8]) -> Result<&str, Error> {
 
 /// The container in `text`. `outer` is the kind of the container `text` came out of (an SVG or a PNG), which then must hold an mxfile or a
 /// model and no other container.
-fn from_text(text: &str, outer: Option<Kind>, limits: &Limits, budget: &mut Budget) -> Result<Container, Error> {
-    let (name, attributes) = xml::root_element(text, limits)?;
+fn from_text(text: &str, outer: Option<Kind>, limits: &Limits, budget: &mut Budget, tally: &mut Tally) -> Result<Container, Error> {
+    let (name, attributes) = xml::root_element(text, limits, tally)?;
     match name.as_str() {
-        "mxfile" | "mxGraphModel" => read_xml(text, outer, limits, budget),
+        "mxfile" | "mxGraphModel" => read_xml(text, outer, limits, budget, tally),
         "svg" if outer.is_none() => {
             let content = attributes.iter().find(|(k, _)| k == "content").map(|(_, v)| v.as_str()).ok_or(Error::NotDrawio)?;
+            // draw.io also writes the content percent-encoded
+            if content.trim_start().starts_with('%') {
+                let decoded = match percent_decode(content.as_bytes(), budget.left()) {
+                    Ok(text) => text,
+                    Err(Unpack::TooBig { .. }) => return Err(budget.exceeded()),
+                    Err(Unpack::Damaged) => return Err(Error::BadPercent),
+                };
+                budget.take(decoded.len())?;
+                return from_text(&decoded, Some(Kind::Svg), limits, budget, tally);
+            }
             budget.take(content.len())?;
-            from_text(content, Some(Kind::Svg), limits, budget)
+            from_text(content, Some(Kind::Svg), limits, budget, tally)
         }
         _ => Err(Error::NotDrawio),
     }
@@ -114,14 +129,14 @@ fn text_of(node: &Node<'_, '_>) -> String {
     node.children().filter(|c| c.is_text()).filter_map(|c| c.text()).collect()
 }
 
-fn read_xml(text: &str, outer: Option<Kind>, limits: &Limits, budget: &mut Budget) -> Result<Container, Error> {
-    xml::parse_with(text, limits, |doc, src| {
+fn read_xml(text: &str, outer: Option<Kind>, limits: &Limits, budget: &mut Budget, tally: &mut Tally) -> Result<Container, Error> {
+    let mut found = xml::parse_counted(text, limits, tally, |doc, src| {
         let root = doc.root_element();
         if is_element(&root, "mxGraphModel") {
             let xml = src[root.range()].to_string();
             budget.take(xml.len())?;
             let page = RawPage { id: None, name: None, xml, compressed: false };
-            return Ok(Container { kind: outer.unwrap_or(Kind::Model), attributes: Vec::new(), pages: vec![page] });
+            return Ok(Container { kind: outer.unwrap_or(Kind::Model), attributes: Vec::new(), pages: vec![page], tally: Tally::default() });
         }
         let diagrams: Vec<Node<'_, '_>> = root.children().filter(|c| is_element(c, "diagram")).collect();
         if diagrams.len() > limits.pages {
@@ -136,8 +151,10 @@ fn read_xml(text: &str, outer: Option<Kind>, limits: &Limits, budget: &mut Budge
             pages.push(page);
         }
         let attributes = root.attributes().map(|a| (a.name().to_string(), cut(a.value(), limits.text_chars))).collect();
-        Ok(Container { kind: outer.unwrap_or(Kind::Mxfile), attributes, pages })
-    })
+        Ok(Container { kind: outer.unwrap_or(Kind::Mxfile), attributes, pages, tally: Tally::default() })
+    })?;
+    found.tally = *tally;
+    Ok(found)
 }
 
 /// One `<diagram>`: a plain page has the `<mxGraphModel>` as its child, a compressed one has text.

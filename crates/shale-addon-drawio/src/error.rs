@@ -24,6 +24,14 @@ pub enum Error {
     TooManyCells { limit: usize },
     /// The XML has more nodes than the limit.
     TooManyNodes,
+    /// A start tag has more attributes than the limit.
+    TooManyAttributes { limit: usize },
+    /// The XML of the file has more attributes in all than the limit.
+    TooManyAttributesInFile { limit: usize },
+    /// A document declares more namespaces than the limit.
+    TooManyNamespaces { limit: usize },
+    /// The pages together have more cells than the limit.
+    TooManyCellsInFile { limit: usize },
     /// The XML nests deeper than the limit.
     TooDeep { limit: usize },
     /// The XML has a document type declaration with an internal subset, or one that does not end (DIO-015).
@@ -62,6 +70,10 @@ impl fmt::Display for Error {
             Error::UnpackedTooLarge { limit } => write!(f, "The pages of the file are larger than {} when unpacked.", size(*limit)),
             Error::TooManyPages { limit } => write!(f, "The file has more than {limit} pages."),
             Error::TooManyCells { limit } => write!(f, "A page has more than {limit} cells."),
+            Error::TooManyAttributes { limit } => write!(f, "An element has more than {limit} attributes."),
+            Error::TooManyAttributesInFile { limit } => write!(f, "The file has more than {limit} attributes in all."),
+            Error::TooManyNamespaces { limit } => write!(f, "The file declares more than {limit} namespaces."),
+            Error::TooManyCellsInFile { limit } => write!(f, "The pages of the file have more than {limit} cells in all."),
             Error::TooManyNodes => write!(f, "The file has too many elements."),
             Error::TooDeep { limit } => write!(f, "The file nests its elements deeper than {limit} levels."),
             Error::Doctype => write!(f, "The file has a document type declaration with definitions, which is not allowed."),
