@@ -151,14 +151,19 @@ impl Retry {
         *self = Retry::default();
     }
 
+    /// The rest rule alone: `edit + wait`, or later while a failure of this very edit waits (for work that must not be cut by the limit).
+    pub fn due_rest(&self, edit: Instant, wait: Duration) -> Instant {
+        match (self.edit, self.at) {
+            (Some(e), Some(at)) if e == edit => (edit + wait).max(at),
+            _ => edit + wait,
+        }
+    }
+
     /// When the work for the edit stamped `edit` is due: the earlier of the rest (`edit + wait`, or later while a failure of this very edit
     /// waits) and the limit (`limit` after the first edit that is not saved, or later while a failure waits). A buffer that was not looked at
     /// yet has `edit` for its first edit.
     pub fn due(&self, edit: Instant, wait: Duration, limit: Duration) -> Instant {
-        let rest = match (self.edit, self.at) {
-            (Some(e), Some(at)) if e == edit => (edit + wait).max(at),
-            _ => edit + wait,
-        };
+        let rest = self.due_rest(edit, wait);
         let first = self.since.unwrap_or(edit) + limit;
         rest.min(self.limit_at.map_or(first, |at| first.max(at)))
     }

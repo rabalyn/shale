@@ -24,7 +24,7 @@ fn marks(text: &str) -> usize {
 
 fn edit_note(app: &mut ShaleApp, rel: &Path) {
     let doc = app.notes.get_mut(rel).unwrap();
-    doc.text.push_str("◆");
+    doc.text.push('◆');
     doc.dirty = true;
     doc.last_edit = scheduler::now();
     let text = doc.text.clone();
@@ -42,7 +42,7 @@ fn edit_drawing(app: &mut ShaleApp, rel: &Path) {
 
 fn edit_text(app: &mut ShaleApp, rel: &Path) {
     let t = app.text_tabs.get_mut(rel).and_then(|t| t.doc.as_mut()).expect("the text file is edited");
-    t.text.push_str("◆");
+    t.text.push('◆');
     t.dirty = true;
     t.last_edit = scheduler::now();
 }
@@ -291,4 +291,70 @@ fn edit_021_saves_in_the_middle_of_typing_make_no_step_and_one_undo_takes_all_th
     assert_eq!(marks(&text), 0, "one undo takes the typing of all 24 keys back");
     assert!(text.contains("created:"), "and leaves the properties");
     assert_eq!(w.app.undo.of(&k.rel).undo(&mut text), None, "no step of a save");
+}
+
+fn gesture(w: &mut W, rel: &Path, g: Option<bool>) {
+    w.app.drawings.get_mut(rel).unwrap().set_test_gesture(g);
+}
+
+// spec: DATA-001, PERF-021
+#[test]
+fn data_001_a_gesture_that_changes_a_drawing_holds_the_limit_back_and_the_next_frame_after_its_end_saves_the_whole_shape() {
+    let _held = HeldClock::new();
+    let mut w = W::new("limit-gesture");
+    let k = kinds(&mut w).swap_remove(1);
+    let (limit, step, start) = (autosave_limit(), autosave_limit() / 10, scheduler::now());
+    gesture(&mut w, &k.rel, Some(false));
+    // the shape grows for one and a half limits; nothing is written, and the due time is not in the past (no loop of frames)
+    for i in 0..15 {
+        go_to(start + step * i);
+        w.app.autosave();
+        (k.edit)(&mut w.app, &k.rel);
+        let due = w.app.autosave_due().unwrap();
+        assert!(due > scheduler::now(), "key {i}: a due time that autosave does not act on");
+    }
+    go_to(start + step * 14 + step / 2);
+    w.app.autosave();
+    assert!((k.dirty)(&w.app, &k.rel) && (k.on_disk)(&w, &k.rel) == k.base, "nothing is written while the gesture goes on past the limit");
+    // the gesture ends: the limit is over, the next frame saves every edit
+    gesture(&mut w, &k.rel, None);
+    assert!(w.app.autosave_due().unwrap() <= scheduler::now(), "due at once, counted from the first edit");
+    w.app.autosave();
+    assert!(!(k.dirty)(&w.app, &k.rel) && (k.on_disk)(&w, &k.rel) - k.base == 15, "the whole shape is written");
+}
+
+// spec: DATA-001, DATA-003
+#[test]
+fn data_003_a_conflict_on_disk_does_not_replace_a_drawing_before_its_gesture_ends() {
+    let _held = HeldClock::new();
+    let mut w = W::new("limit-gesture-conflict");
+    let k = kinds(&mut w).swap_remove(1);
+    let (limit, start) = (autosave_limit(), scheduler::now());
+    (k.edit)(&mut w.app, &k.rel);
+    w.app.autosave();
+    gesture(&mut w, &k.rel, Some(false));
+    let mut other = crate::drawing::Scene::parse(crate::drawing::SAMPLE_SCENE).unwrap();
+    other.elements.truncate(1);
+    crate::fsutil::write_atomic(&w.dir.join(&k.rel), other.to_json().as_bytes()).unwrap();
+    go_to(start + limit * 2);
+    w.app.autosave();
+    let d = &w.app.drawings[&k.rel];
+    assert!(d.dirty && d.gesture_running(), "the drawing under the pointer is still the one being drawn");
+    gesture(&mut w, &k.rel, None);
+    w.app.autosave();
+    assert!(!w.app.drawings[&k.rel].dirty, "after the gesture the save finds the conflict and handles it");
+}
+
+// spec: DATA-001
+#[test]
+fn data_001_panning_a_drawing_does_not_hold_the_limit_back() {
+    let _held = HeldClock::new();
+    let mut w = W::new("limit-pan");
+    let k = kinds(&mut w).swap_remove(1);
+    (k.edit)(&mut w.app, &k.rel);
+    w.app.autosave();
+    gesture(&mut w, &k.rel, Some(true));
+    scheduler::advance(autosave_limit());
+    w.app.autosave();
+    assert!(!(k.dirty)(&w.app, &k.rel), "saved at the limit during a pan");
 }

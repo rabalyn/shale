@@ -1007,6 +1007,17 @@ fn autosave_wait() -> Duration {
     Duration::from_millis(800)
 }
 
+/// When an open drawing is due: as a note, but while a gesture that changes the scene is going on only the rest rule counts, so that the limit never saves
+/// a half-made shape, a conflict never replaces the drawing under the pointer and the question of a shared drawing (VAULT-063) does not come up under it.
+/// The one place for `autosave` and `autosave_due`: a due time in the past that `autosave` does not act on would make the window ask for frames in a loop.
+fn drawing_due(d: &crate::drawing::DrawingDoc, wait: Duration, limit: Duration) -> Instant {
+    if d.gesture_running() {
+        d.retry.due_rest(d.last_edit, wait)
+    } else {
+        d.retry.due(d.last_edit, wait, limit)
+    }
+}
+
 /// The longest an edit waits for the autosave: this long after the first edit that is not saved the buffer is written, however steadily
 /// the person types (DATA-001, PERF-021). No setting.
 pub(crate) fn autosave_limit() -> Duration {
@@ -2866,7 +2877,7 @@ impl ShaleApp {
         for rel in notes {
             self.save_note(&rel);
         }
-        let drawings: Vec<PathBuf> = self.drawings.iter().filter(|(_, d)| d.dirty && now >= d.retry.due(d.last_edit, wait, limit)).map(|(r, _)| r.clone()).collect();
+        let drawings: Vec<PathBuf> = self.drawings.iter().filter(|(_, d)| d.dirty && now >= drawing_due(d, wait, limit)).map(|(r, _)| r.clone()).collect();
         for rel in drawings {
             self.save_drawing(&rel);
         }
@@ -2889,7 +2900,7 @@ impl ShaleApp {
     pub(crate) fn autosave_due(&self) -> Option<Instant> {
         let (wait, limit) = (autosave_wait(), autosave_limit());
         let notes = self.notes.values().filter(|d| d.dirty).map(|d| d.retry.due(d.last_edit, wait, limit));
-        notes.chain(self.drawings.values().filter(|d| d.dirty).map(|d| d.retry.due(d.last_edit, wait, limit))).chain(self.texts_due(wait, limit)).min()
+        notes.chain(self.drawings.values().filter(|d| d.dirty).map(|d| drawing_due(d, wait, limit))).chain(self.texts_due(wait, limit)).min()
     }
 
     pub fn rename(&mut self, rel: &Path, new_name: &str) -> Result<(), String> {
