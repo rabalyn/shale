@@ -24,6 +24,9 @@ rules: [`docs/spec/addon-api.md`](../../docs/spec/addon-api.md) (EXT-003 to EXT-
   timeline as a collection per (room, thread) with `TimelineBuilder` and `apply_order`, `v1/chat_cmd.rs` the requests
   (`chat/command`, `chat/trust`, media and archive by blob handle) and the notices, `v1/chat_session.rs` the OAuth redirect
   answer, the session secret and `net/allow`. Secrets show only a length in `Debug`, and a `ChatSecret` is wiped when it is dropped.
+  `ChatCommandParams::connection` and `ChatNotification::connection` (EXT-165, #1532, both optional): the host numbers its connection on a
+  command, and an add-on that knows the field returns the number unchanged on the notice that tells that command's outcome (`queued`,
+  `not_sent`, `not_sent_in`, `file_queued`, `file_not_sent`, `edit_not_sent`), so the host can tell a late notice of an older connection from its own.
 - `transport`: an `Endpoint` over any `Read + Write`, and `in_process()`, two endpoints in one process that carry the
   same lines as stdio.
 - `validate`: the size and shape checks the host runs on what an extension sends.
