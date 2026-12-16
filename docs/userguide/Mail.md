@@ -124,6 +124,16 @@ out: Shale never sends it again by itself.
 
 ![[outbox-unsure.webp]]
 
+- **When an account is missing.** If a mail account is not in Shale's settings any more (the settings file
+  was edited, damaged, rolled back or synced from another computer), its drafts and unsent mails stay on
+  your computer. Mail shows them below your accounts under **Not in the settings** with the same **Drafts**
+  and **Outbox**. A mail that was waiting to be sent is **not sent**, not even when the account comes back:
+  it becomes a mail that was not sent, with the reason, and Shale tells you how many there are. Look at it,
+  and choose **Retry** when you want it to go. For an account that is missing, **Retry** and **Send again**
+  are off; you can still open, edit, copy and discard its drafts and mails, and choose another sender in
+  **From**. When you remove an account yourself and it has drafts or unsent mails, Shale asks first and
+  names how many there are; they stay on your computer and nothing is sent from them.
+
 - Questions before sending: no subject, no text, or "attached" but nothing attached.
 
 # Signed and encrypted mail

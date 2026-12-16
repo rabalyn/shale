@@ -23,6 +23,7 @@
 use crate::fsutil;
 use crate::mail::compose::{Att, BuildOptions, Built, Draft};
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
@@ -86,6 +87,8 @@ pub struct DraftInfo {
     pub account: String,
     pub subject: String,
     pub to: String,
+    /// The sender address the draft was written with (to name an account that is not in the settings, MAIL-255).
+    pub from: String,
     pub saved: i64,
     pub attachments: usize,
 }
@@ -202,6 +205,9 @@ static LOCK: Mutex<()> = Mutex::new(());
 
 pub struct Outbox {
     root: PathBuf,
+    /// Mails that must not be sent in this run although their entry may still say `Queued`: the mark that holds them for the
+    /// person could not be written (MAIL-255). In memory only; the mark on disk is what survives a restart.
+    held: Mutex<HashSet<(String, String)>>,
     /// Tests: the n-th durable step fails (a crash at that point). `usize::MAX`: never.
     crash_at: AtomicUsize,
     steps: AtomicUsize,
@@ -217,7 +223,7 @@ fn valid_id(id: &str) -> bool {
 
 impl Outbox {
     pub fn new(root: &Path) -> Outbox {
-        Outbox { root: root.to_path_buf(), crash_at: AtomicUsize::new(usize::MAX), steps: AtomicUsize::new(0) }
+        Outbox { root: root.to_path_buf(), held: Mutex::new(HashSet::new()), crash_at: AtomicUsize::new(usize::MAX), steps: AtomicUsize::new(0) }
     }
 
     /// Tests: crash (fail) at the n-th durable step from now on, counting from 0.
@@ -480,7 +486,7 @@ impl Outbox {
         for acct in self.accounts("drafts", account) {
             for id in self.ids("drafts", &acct) {
                 let Ok(Found::Read(f)) = self.find_draft(&acct, &id) else { continue };
-                out.push(DraftInfo { id, account: acct.clone(), subject: f.draft.subject.clone(), to: f.draft.to.clone(), saved: f.saved, attachments: f.draft.attachments.len() });
+                out.push(DraftInfo { id, account: acct.clone(), subject: f.draft.subject.clone(), to: f.draft.to.clone(), from: f.draft.from_addr.clone(), saved: f.saved, attachments: f.draft.attachments.len() });
             }
         }
         out.sort_by(|a, b| b.saved.cmp(&a.saved).then(b.id.cmp(&a.id)));
@@ -639,6 +645,8 @@ impl Outbox {
             draft: d,
         };
         self.write_item(&item)?;
+        // a mail of this id that was held and then taken back is queued by the person now
+        self.held.lock().unwrap_or_else(|e| e.into_inner()).remove(&(item.account.clone(), item.id.clone()));
         self.put_away_all("drafts", &item.account, &item.id, date)?;
         Ok(item)
     }
@@ -650,6 +658,10 @@ impl Outbox {
         let mut item = self.read_item(account, id)?;
         if item.state != State::Queued {
             return Err(format!("this mail is {} and is not sent again by itself", item.state.label()));
+        }
+        // its account was away and the mark could not be written: it waits for the person in this run too (MAIL-255)
+        if self.is_held(account, id) {
+            return Err("this mail waits for you: its mail account was not in Shale's settings".into());
         }
         if now < item.send_after {
             return Err("the time to take it back has not passed yet".into());
@@ -727,7 +739,44 @@ impl Outbox {
         item.send_after = now;
         item.error = None;
         self.write_item(&item)?;
+        // the person chose to send it: it is not held any more
+        self.held.lock().unwrap_or_else(|e| e.into_inner()).remove(&(account.to_string(), id.to_string()));
         Ok(item)
+    }
+
+    /// Is this mail held back in this run (the mark of `hold_for_person` could not be written)?
+    pub fn is_held(&self, account: &str, id: &str) -> bool {
+        self.held.lock().unwrap_or_else(|e| e.into_inner()).contains(&(account.to_string(), id.to_string()))
+    }
+
+    /// A queued mail whose account was away is never sent by itself (MAIL-255): it becomes `Failed` with `why`, so that only the
+    /// person's Retry sends it. Only a `Queued` entry changes (`Ok(true)`); every other state is left exactly as it is (`Ok(false)`).
+    /// The mail is held in memory first, so that it is not sent in this run even when the write fails (then `Err`).
+    pub fn hold_for_person(&self, account: &str, id: &str, why: &str) -> Result<bool> {
+        let _g = lock();
+        let mut item = self.read_item(account, id)?;
+        if item.state != State::Queued {
+            return Ok(false);
+        }
+        let key = (account.to_string(), id.to_string());
+        self.held.lock().unwrap_or_else(|e| e.into_inner()).insert(key.clone());
+        item.state = State::Failed;
+        item.error = Some(why.to_string());
+        self.write_item(&item)?;
+        self.held.lock().unwrap_or_else(|e| e.into_inner()).remove(&key);
+        Ok(true)
+    }
+
+    /// Does the store hold any draft or outbox folder with something in it? (a look at the disk, nothing is created)
+    pub fn holds_mail(&self) -> bool {
+        ["drafts", "outbox"].iter().any(|kind| match self.try_accounts(kind) {
+            Ok(accounts) => accounts.iter().any(|a| match self.try_ids(kind, a) {
+                Ok(ids) => !ids.is_empty(),
+                Err(_) => true,
+            }),
+            // a folder that cannot be read may hold mail: the check looks, and reports it
+            Err(_) => true,
+        })
     }
 
     /// Undo send (MAIL-134): only while `Queued`. The entry is marked `Undone` first (so a crash can never send
@@ -1940,5 +1989,99 @@ pub mod tests {
         assert!(ob.get("acct2", &d2.id).is_none() && ob.list_drafts(Some("acct2")).len() == 1);
         assert_eq!(r.unsure, vec![d3.id.clone()]);
         assert_eq!(ob.get("acct3", &d3.id).unwrap().state, State::Unsure);
+    }
+
+    const WHY: &str = "The mail account was not in Shale's settings, so this mail was not sent. Check it and choose Retry to send it.";
+
+    // spec: MAIL-255, #1510
+    // Take out the `if item.state != State::Queued { return Ok(false); }` of `hold_for_person`: the mails in the other states are written as Failed too, and the byte
+    // comparison of five of the six fails.
+    #[test]
+    fn mail_255_the_mark_changes_a_queued_mail_only_and_leaves_every_other_state_byte_for_byte() {
+        let root = temp("hold-states");
+        let ob = Outbox::new(&root);
+        let mut ids = vec![];
+        for subject in ["queued", "sending", "sent", "failed", "unsure", "undone"] {
+            let d = draft("acct1", subject, subject);
+            ob.queue(&d, &built(&d), NOW, NOW, DATE).unwrap();
+            match subject {
+                "sending" => drop(ob.begin_send("acct1", &d.id, NOW).unwrap()),
+                "sent" | "failed" | "unsure" => {
+                    ob.begin_send("acct1", &d.id, NOW).unwrap();
+                    let out = match subject {
+                        "sent" => Outcome::Sent,
+                        "failed" => Outcome::Failed("550 no".into()),
+                        _ => Outcome::Unsure("no answer".into()),
+                    };
+                    ob.finish("acct1", &d.id, out, NOW).unwrap();
+                }
+                "undone" => {
+                    let p = entry_json(&root, &d.id);
+                    let text = std::fs::read_to_string(&p).unwrap();
+                    std::fs::write(&p, text.replace("\"state\": \"Queued\"", "\"state\": \"Undone\"")).unwrap();
+                }
+                _ => {}
+            }
+            ids.push((subject, d.id));
+        }
+        for (subject, id) in &ids {
+            let before = snap(&root);
+            let marked = ob.hold_for_person("acct1", id, WHY).unwrap();
+            assert_eq!(marked, *subject == "queued", "{subject}");
+            if *subject == "queued" {
+                let it = ob.get("acct1", id).unwrap();
+                assert_eq!((it.state, it.error.as_deref()), (State::Failed, Some(WHY)));
+                // only its JSON changed
+                let after = snap(&root);
+                let changed: Vec<&String> = after.iter().zip(&before).filter(|(a, b)| a != b).map(|(a, _)| &a.0).collect();
+                assert_eq!(changed.len(), 1, "{changed:?}");
+                assert!(changed[0].ends_with(&format!("{id}.json")), "{changed:?}");
+            } else {
+                assert_eq!(snap(&root), before, "{subject} is left alone");
+            }
+        }
+        // marked once, a second mark finds a Failed mail and does nothing
+        let before = snap(&root);
+        assert!(!ob.hold_for_person("acct1", &ids[0].1, WHY).unwrap());
+        assert_eq!(snap(&root), before);
+    }
+
+    // spec: MAIL-255, #1510
+    // Take out the `insert` line of `hold_for_person` (the mail is held in memory before the write): after the failed write `begin_send` sends the mail.
+    // Take out the `is_held` check of `begin_send`: the same. Take out the `remove` in `requeue`: Retry would not send it in this run.
+    #[test]
+    fn mail_255_a_mail_whose_mark_cannot_be_written_is_not_sent_in_this_run_and_retry_by_the_person_frees_it() {
+        let root = temp("hold-crash");
+        let ob = Outbox::new(&root);
+        let d = draft("acct1", "S", "text");
+        ob.queue(&d, &built(&d), NOW, NOW, DATE).unwrap();
+        let before = snap(&root);
+        ob.crash_at_step(0);
+        assert!(ob.hold_for_person("acct1", &d.id, WHY).is_err());
+        ob.no_crash();
+        assert_eq!(snap(&root), before, "nothing was written");
+        assert_eq!(ob.get("acct1", &d.id).unwrap().state, State::Queued);
+        assert!(ob.is_held("acct1", &d.id));
+        assert!(ob.begin_send("acct1", &d.id, NOW + 1).is_err(), "not sent in this run, though the entry still says Queued");
+        assert_eq!(ob.get("acct1", &d.id).unwrap().state, State::Queued, "and begin_send changed nothing");
+        // the mark can be tried again, and written
+        assert!(ob.hold_for_person("acct1", &d.id, WHY).unwrap());
+        assert!(!ob.is_held("acct1", &d.id), "written: the entry says it");
+        assert!(ob.begin_send("acct1", &d.id, NOW + 2).is_err());
+        // a new run (a new Outbox) does not send it either: it is Failed on disk; only Retry queues it
+        let ob = Outbox::new(&root);
+        assert!(ob.begin_send("acct1", &d.id, NOW + 3).is_err());
+        ob.retry("acct1", &d.id, NOW + 4).unwrap();
+        ob.begin_send("acct1", &d.id, NOW + 4).unwrap();
+        // held and then retried by the person (the mark could not be written, the entry is still Queued: Retry is for Failed, Undo for Queued)
+        let d2 = draft("acct1", "T", "text");
+        ob.queue(&d2, &built(&d2), NOW, NOW, DATE).unwrap();
+        ob.crash_at_step(0);
+        assert!(ob.hold_for_person("acct1", &d2.id, WHY).is_err());
+        ob.no_crash();
+        ob.undo("acct1", &d2.id, NOW, DATE).unwrap();
+        ob.queue(&d2, &built(&d2), NOW, NOW, DATE).unwrap();
+        assert!(!ob.is_held("acct1", &d2.id), "the person queued it again");
+        ob.begin_send("acct1", &d2.id, NOW).unwrap();
     }
 }

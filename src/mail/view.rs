@@ -100,7 +100,7 @@ impl MailView {
             body.min.y = strip.max.y;
         }
         // a mail that waits in the outbox can still be taken back (MAIL-134)
-        if let Some((_, _, text)) = crate::mail::compose_ui::queued_text(&self.local_items, crate::time::now()) {
+        if let Some((_, _, text)) = crate::mail::compose_ui::queued_text(&self.local_items, crate::time::now(), |i| self.waits_for_person(i)) {
             let strip = Rect::from_min_size(body.min, Vec2::new(body.width(), 30.0));
             let mut undo = false;
             let undo_tip = self.tip("Take the mail back into the editor", KeyAction::MAIL_UNDO_SEND);
@@ -142,7 +142,8 @@ impl MailView {
                     }
                 });
             }
-            StoreState::Ready(_) if cfg.mail_accounts.is_empty() => {
+            // with no account but drafts or unsent mails of one that is not in the settings, or a mail being written, the panes show them (MAIL-255)
+            StoreState::Ready(_) if cfg.mail_accounts.is_empty() && self.compose.is_none() && self.away_accounts().is_empty() => {
                 ui.scope_builder(UiBuilder::new().max_rect(body.shrink(30.0)), |ui| {
                     ui.add_space(40.0);
                     ui.label(RichText::new("No mail account yet").size(crate::fonts::px(20.0)).color(theme::palette().text));
@@ -566,7 +567,7 @@ impl MailView {
         }
         ui.scope_builder(UiBuilder::new().max_rect(left.shrink2(Vec2::new(8.0, 6.0))), |ui| {
             ui.set_clip_rect(left.intersect(ui.clip_rect()));
-            self.folder_pane(ui, cfg, rects);
+            self.folder_pane(ui, cfg, actions, rects);
         });
         ui.scope_builder(UiBuilder::new().max_rect(mid.shrink2(Vec2::new(0.0, 4.0))), |ui| {
             ui.set_clip_rect(mid.intersect(ui.clip_rect()));
@@ -586,7 +587,7 @@ impl MailView {
         }
     }
 
-    fn folder_pane(&mut self, ui: &mut Ui, cfg: &Config, rects: &mut Vec<(String, Rect)>) {
+    fn folder_pane(&mut self, ui: &mut Ui, cfg: &Config, actions: &mut Vec<MailAction>, rects: &mut Vec<(String, Rect)>) {
         let mut chosen: Option<i64> = None;
         let mut chosen_local: Option<LocalView> = None;
         egui::ScrollArea::vertical().id_salt("mail-folders").auto_shrink([false, false]).show(ui, |ui| {
@@ -625,25 +626,23 @@ impl MailView {
                         });
                     }
                     // what is being written and what waits to be sent (MAIL-151)
-                    let drafts = self.local_drafts.iter().filter(|d| d.account == a.id).count();
-                    let out = self.outbox_count(&a.id);
-                    let attention = crate::mail::compose_ui::attention(&self.local_items, &a.id);
-                    for (key, label, view, n, warn) in [("drafts", "Drafts", LocalView::Drafts(a.id.clone()), drafts, false), ("outbox", "Outbox", LocalView::Outbox(a.id.clone()), out, attention)] {
-                        let text = if n > 0 { format!("{label}  ({n})") } else { label.to_string() };
-                        let rt = if warn {
-                            RichText::new(text).color(theme::palette().link_missing).strong()
-                        } else if n > 0 {
-                            RichText::new(text).strong().color(theme::palette().text_strong)
-                        } else {
-                            RichText::new(text).color(theme::palette().muted)
-                        };
-                        let r = ui.selectable_label(self.local_view.as_ref() == Some(&view), rt);
-                        rec(rects, format!("mail:{key}:{}", a.id), &r);
-                        if r.clicked() {
-                            chosen_local = Some(view);
-                        }
-                    }
+                    self.local_entries(ui, &a.id, rects, &mut chosen_local);
                 });
+            }
+            // accounts that dropped out of the settings keep their drafts and unsent mails: shown here, nothing is sent from them (MAIL-255)
+            for a in self.away_accounts() {
+                egui::CollapsingHeader::new(RichText::new(format!("Not in the settings: {}", a.title)).color(theme::palette().text_strong)).id_salt(("mail-away", a.id.clone())).default_open(true).show_pointer(ui, |ui| {
+                    ui.label(muted("This account is not in Shale's settings. Its drafts and unsent mails stay here; nothing is sent from it.").size(crate::fonts::px(12.0)));
+                    self.local_entries(ui, &a.id, rects, &mut chosen_local);
+                });
+            }
+            if cfg.mail_accounts.is_empty() {
+                ui.add_space(8.0);
+                let r = ui.button("Add an account…");
+                rec(rects, "mail:add-account", &r);
+                if r.clicked() {
+                    actions.push(MailAction::OpenAccounts);
+                }
             }
         });
         let chosen_local_set = chosen_local.is_some();
@@ -655,6 +654,28 @@ impl MailView {
         }
         if chosen.is_some() || chosen_local_set {
             self.pane = Pane::List;
+        }
+    }
+
+    /// The entries Drafts and Outbox of one account, with their counts (MAIL-151): the same drawing for an account of the settings and for one that is not (MAIL-255).
+    fn local_entries(&self, ui: &mut Ui, id: &str, rects: &mut Vec<(String, Rect)>, chosen_local: &mut Option<LocalView>) {
+        let drafts = self.local_drafts.iter().filter(|d| d.account == id).count();
+        let out = self.outbox_count(id);
+        let attention = crate::mail::compose_ui::attention(&self.local_items, id);
+        for (key, label, view, n, warn) in [("drafts", "Drafts", LocalView::Drafts(id.to_string()), drafts, false), ("outbox", "Outbox", LocalView::Outbox(id.to_string()), out, attention)] {
+            let text = if n > 0 { format!("{label}  ({n})") } else { label.to_string() };
+            let rt = if warn {
+                RichText::new(text).color(theme::palette().link_missing).strong()
+            } else if n > 0 {
+                RichText::new(text).strong().color(theme::palette().text_strong)
+            } else {
+                RichText::new(text).color(theme::palette().muted)
+            };
+            let r = ui.selectable_label(self.local_view.as_ref() == Some(&view), rt);
+            rec(rects, format!("mail:{key}:{id}"), &r);
+            if r.clicked() {
+                *chosen_local = Some(view);
+            }
         }
     }
 

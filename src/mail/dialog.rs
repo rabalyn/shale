@@ -27,6 +27,10 @@ pub struct MailDialog {
     pub client_secrets: HashMap<String, crate::secret::Secret>,
     /// Ids of accounts that were removed (their keyring entries are cleared with Done).
     pub removed: Vec<String>,
+    /// The question asked before accounts with drafts or unsent mails are removed (MAIL-255); `Some` while it is open.
+    pub remove_ask: Option<String>,
+    /// The person answered Remove: the next Done does not ask again.
+    pub remove_confirmed: bool,
     /// Id, server and user of each account as the dialog opened (MAIL-199).
     originals: Vec<(String, String, String)>,
     pub minutes: String,
@@ -85,6 +89,8 @@ impl MailDialog {
             passwords: HashMap::new(),
             client_secrets: HashMap::new(),
             removed: vec![],
+            remove_ask: None,
+            remove_confirmed: false,
             originals,
             minutes: minutes.to_string(),
             mark_read: true,
@@ -151,9 +157,14 @@ impl MailDialog {
     }
 
     /// An id for a new account: letters and digits, not used by an account that exists or was
-    /// removed in this dialog (its local mail would be mixed up with the new account's).
+    /// removed in this dialog, and with no folder of local mail, drafts or outbox (its mail would be mixed up with the new
+    /// account's, and a queued mail of the old one would be sent through the new one, MAIL-255). A folder that cannot be told
+    /// to be absent (any error but "not found") counts as there. The search ends after 10000 ids and gives an empty id then.
     pub fn fresh_id(&self, store_root: &Path) -> String {
-        (1..).map(|n| format!("mail{n}")).find(|id| !self.accounts.iter().any(|a| &a.id == id) && !self.removed.contains(id) && !store_root.join(id).exists()).unwrap_or_default()
+        (1..10_000)
+            .map(|n| format!("mail{n}"))
+            .find(|id| !self.accounts.iter().any(|a| &a.id == id) && !self.removed.contains(id) && ["", "drafts", "outbox"].iter().all(|kind| !folder_taken(&store_root.join(kind).join(id))))
+            .unwrap_or_default()
     }
 
     pub fn add(&mut self, store_root: &Path) {
@@ -197,6 +208,11 @@ impl MailDialog {
             self.removed.push(a.id);
             self.sel = if self.accounts.is_empty() { None } else { Some(i.min(self.accounts.len() - 1)) };
         }
+    }
+
+    /// The ids of the accounts that `split_changed_mailboxes` would give a new id (their server or user was changed).
+    pub fn changed_ids(&self) -> Vec<String> {
+        self.accounts.iter().filter(|a| self.originals.iter().find(|o| o.0 == a.id).is_some_and(|(_, host, user)| !(a.host.trim().eq_ignore_ascii_case(host.trim()) && a.user.trim() == user.trim()))).map(|a| a.id.clone()).collect()
     }
 
     /// An existing account that now has another server or user is another mailbox: it gets a new id and the old id
@@ -266,6 +282,11 @@ impl MailDialog {
     }
 }
 
+/// Is there something at `path`, or can that not be told? Only "not found" means it is free (MAIL-255).
+fn folder_taken(path: &Path) -> bool {
+    !matches!(std::fs::symlink_metadata(path), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+}
+
 /// The dialog's content.
 pub fn show(ui: &mut Ui, d: &mut MailDialog, mail: &MailView) -> Option<MailDialogAction> {
     let mut rects: Vec<(String, Rect)> = Vec::new();
@@ -304,7 +325,9 @@ pub fn show(ui: &mut Ui, d: &mut MailDialog, mail: &MailView) -> Option<MailDial
             if let Some(i) = d.sel {
                 let r = ui.button("Remove account");
                 rects.push(("md:remove".into(), r.rect));
-                if r.on_hover_text("The settings and the saved password go; the mail already copied stays on disk").clicked() {
+                if r.on_hover_text("The settings and the saved password go. The mail already copied, the drafts and the mails not yet sent stay on this computer; Mail shows them under “Not in the settings”, and nothing is sent from them.")
+                    .clicked()
+                {
                     d.remove(i);
                 }
             }
@@ -349,6 +372,25 @@ pub fn show(ui: &mut Ui, d: &mut MailDialog, mail: &MailView) -> Option<MailDial
 /// content (NAV-028); call it after [`show`] in the same frame.
 pub fn footer(ui: &mut Ui, d: &mut MailDialog) -> Option<MailDialogAction> {
     let mut out = None;
+    // accounts with drafts or unsent mails are removed only after the person says so; Cancel changes nothing and leaves everything typed
+    if let Some(q) = d.remove_ask.clone() {
+        ui.label(RichText::new(q).color(theme::palette().text));
+        ui.horizontal(|ui| {
+            let r = ui.button("Remove");
+            d.rects.push(("md:remove-yes".into(), r.rect));
+            if r.clicked() {
+                d.remove_ask = None;
+                d.remove_confirmed = true;
+                out = Some(MailDialogAction::Done);
+            }
+            let r = ui.button("Cancel");
+            d.rects.push(("md:remove-no".into(), r.rect));
+            if r.clicked() {
+                d.remove_ask = None;
+            }
+        });
+        return out;
+    }
     if let Some(e) = &d.error {
         ui.label(RichText::new(e.as_str()).color(theme::palette().link_missing));
     }
@@ -977,5 +1019,37 @@ mod tests {
         let ids: Vec<&str> = d.accounts.iter().map(|a| a.id.as_str()).collect();
         assert_eq!(ids, vec!["mail3", "mail4"]);
         assert_eq!(d.removed.len(), 2);
+    }
+
+    // spec: MAIL-255, #1510
+    // Take out `"drafts", "outbox"` from the list in `fresh_id` (leave `[""]`): `mail1` and `mail2` are given again although their drafts and outbox are there.
+    #[test]
+    fn mail_255_a_new_account_never_gets_the_id_of_an_account_that_has_a_drafts_or_outbox_folder() {
+        let root = test_dir::TestDir::new("fresh-id-away");
+        let d = MailDialog::new(vec![], 5, false);
+        assert_eq!(d.fresh_id(&root), "mail1");
+        // only a drafts folder, only an outbox folder, only the mail copy
+        std::fs::create_dir_all(root.join("drafts").join("mail1")).unwrap();
+        assert_eq!(d.fresh_id(&root), "mail2");
+        std::fs::create_dir_all(root.join("outbox").join("mail2")).unwrap();
+        assert_eq!(d.fresh_id(&root), "mail3");
+        std::fs::create_dir_all(root.join("mail3")).unwrap();
+        assert_eq!(d.fresh_id(&root), "mail4");
+        // an account of the dialog or one removed in it is skipped as before
+        let mut d = MailDialog::new(vec![account("mail4", "a.example.com", "ada")], 5, false);
+        d.removed.push("mail5".into());
+        assert_eq!(d.fresh_id(&root), "mail6");
+    }
+
+    // spec: MAIL-255, #1510
+    // Make `folder_taken` say "free" for every error (`Err(_)`): the search finds `mail1` although it cannot be told whether it is there.
+    // Unix only: a file in place of `drafts` makes every `drafts/<id>` "not a directory" there; Windows reports that as "not found".
+    #[cfg(unix)]
+    #[test]
+    fn mail_255_an_id_that_cannot_be_told_to_be_free_is_taken_and_the_search_ends() {
+        let root = test_dir::TestDir::new("fresh-id-cannot-tell");
+        std::fs::write(root.join("drafts"), b"a file, not a folder").unwrap();
+        let d = MailDialog::new(vec![], 5, false);
+        assert_eq!(d.fresh_id(&root), "", "no id is free, and the search came to an end");
     }
 }

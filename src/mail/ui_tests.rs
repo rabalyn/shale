@@ -4324,9 +4324,15 @@ impl W {
 
     /// The same with the text of the mail and the words of the server (or of the connection) given.
     fn put_in_outbox_with(&mut self, subject: &str, kind: u8, body: &str, error: &str) {
+        let account = self.account.id.clone();
+        self.put_in_outbox_for(&account, subject, kind, body, error);
+    }
+
+    /// The same for the account with this id, set up or not.
+    fn put_in_outbox_for(&mut self, account: &str, subject: &str, kind: u8, body: &str, error: &str) {
         let ob = Outbox::new(&self.app.mail.root);
         let real = crate::time::now();
-        let d = crate::mail::outbox::tests::draft(&self.account.id, subject, body);
+        let d = crate::mail::outbox::tests::draft(account, subject, body);
         let b = crate::mail::compose::build(&d, &crate::mail::compose::BuildOptions { now: real, ..Default::default() }).unwrap();
         ob.queue(&d, &b, real, real + 3600, "2026-11-14").unwrap();
         if kind > 0 {
@@ -5283,4 +5289,270 @@ fn perf_024_a_mail_that_arrives_in_the_watched_folder_wakes_the_window_with_no_f
     }
     // the frames that follow are the window's own: the list is read again while the view is busy
     w.until("the new mail is in the list", |a| a.mail.total == 4);
+}
+
+// ---------------------------------------------------------------- MAIL-255: an account that is not in the settings (#1510)
+
+/// The pretend SMTP server of `smtp` wired into the first account of the settings (as `compose_world` does).
+fn wire_smtp(w: &mut W, smtp: &FakeSmtp) {
+    {
+        let a = &mut w.app.cfg.mail_accounts[0];
+        a.smtp_host = "localhost".into();
+        a.smtp_port = smtp.port;
+        a.from_name = "Ada Lovelace".into();
+        a.from_address = "ada@example.com".into();
+    }
+    let (settings, user, password) = {
+        let g = smtp.state();
+        (smtp.settings(), g.user.clone(), g.password.clone())
+    };
+    w.app.mail.smtp_factory = Arc::new(move |_, _| {
+        Ok(Arc::new(crate::mail::send::tests::TestSmtp { settings: settings.clone(), user: user.clone(), password: password.clone(), connects: std::sync::atomic::AtomicUsize::new(0) }) as Arc<dyn crate::mail::send::SmtpConnector>)
+    });
+}
+
+/// Frames with short pauses: whatever a job would start has had its chance.
+fn quiet(w: &mut W, frames: usize) {
+    for _ in 0..frames {
+        w.frame(vec![]);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// A mail that is due now, queued on disk for `account` (set up or not).
+fn queue_due_for(w: &W, account: &crate::config::MailAccount, subject: &str) -> crate::mail::outbox::Item {
+    let mut d = crate::mail::send::new_draft(account);
+    d.to = "bob@x.de".into();
+    d.subject = subject.into();
+    d.body = "words".into();
+    crate::mail::send::queue_draft(&Outbox::new(&w.app.mail.root), account, &d, 0, crate::time::now(), &crate::today::today_string()).unwrap()
+}
+
+// spec: MAIL-255, #1510
+// Take out the `self.hold_away_mail();` call in `tick_local`: the mail stays Queued while the account is away, and when it is back it is sent (the server gets it).
+// Take out the `is_away` branch in `apply_local_out` for `retry` only for the last step: Retry of a mail that is marked works as before (this test then still passes: the
+// refusal has its own test below).
+#[test]
+fn mail_255_a_queued_mail_of_an_account_that_dropped_out_waits_for_the_person_when_it_is_back_also_after_a_restart_and_retry_sends_it_once() {
+    let (mut w, smtp) = compose_world("away-hold", 0);
+    let acct = w.app.cfg.mail_accounts[0].clone();
+    // the account drops out of the settings (edited, damaged, rolled back or synced)
+    w.app.cfg.mail_accounts.clear();
+    w.frame(vec![]);
+    let item = queue_due_for(&w, &acct, "Waited for weeks");
+    w.app.mail.refresh_local();
+    w.until("the mail is marked", |a| a.mail.local_items.iter().any(|i| i.state == OutState::Failed));
+    let on_disk = w.items();
+    assert_eq!((on_disk.len(), on_disk[0].state), (1, OutState::Failed));
+    assert_eq!(on_disk[0].error.as_deref(), Some(crate::mail::ui::AWAY_MARK_WHY));
+    assert!(w.app.toasts.iter().any(|(t, _)| t.contains("1 mail for an account that is not in Shale's settings was not sent")), "{:?}", w.app.toasts);
+    // the account is back in the same run: nothing goes out by itself
+    w.app.cfg.mail_accounts = vec![acct.clone()];
+    quiet(&mut w, 40);
+    assert!(smtp.state().received.is_empty() && smtp.state().commands.is_empty(), "the server got nothing");
+    assert_eq!(w.items()[0].state, OutState::Failed);
+    // a restart (a new view over the same folder): still nothing
+    w.restart(|_| {});
+    wire_smtp(&mut w, &smtp);
+    w.until("the store is open and the check is done", |a| a.mail.ready_store().is_some() && a.mail.outbox.is_some() && a.mail.outbox_ready());
+    quiet(&mut w, 40);
+    assert!(smtp.state().received.is_empty() && smtp.state().commands.is_empty(), "after the restart too");
+    assert_eq!(w.items()[0].state, OutState::Failed);
+    // it is under the account again, as a failed mail with the reason, and Retry sends it exactly once
+    let id = acct.id.clone();
+    w.click(&format!("mail:outbox:{id}"));
+    w.until("the entry is listed", |a| a.mail.rects.iter().any(|r| r.0 == "mail:outbox:0"));
+    w.click("mail:outbox:0");
+    w.frame(vec![]);
+    assert!(w.shows("was not sent") && w.shows("not in Shale's settings"), "the reason is shown: {:?}", w.texts);
+    w.click("mail:outbox:retry");
+    w.until("sent", |_| smtp.state().received.len() == 1);
+    quiet(&mut w, 40);
+    assert_eq!(smtp.state().received.len(), 1, "exactly once");
+    assert_eq!(w.items()[0].id, item.id);
+    assert_eq!(w.items()[0].state, OutState::Sent);
+}
+
+// spec: MAIL-255, #1510
+// Take out the `self.hold_away_mail();` call in `tick_local`: the mail of the missing account is still Queued at the end.
+// Make `send_due` list the mails of every account (`ob.list(None)`): the mail of the missing account is sent through the other one and the server gets two.
+#[test]
+fn mail_255_the_mail_of_a_missing_account_is_not_sent_through_another_account_and_the_other_accounts_mail_goes_as_usual() {
+    let (mut w, smtp) = compose_world("away-two", 0);
+    let live = w.app.cfg.mail_accounts[0].clone();
+    // the same server settings, another id: were its mail sent through the live account, the server would get it
+    let gone = crate::config::MailAccount { id: "mail77".into(), ..live.clone() };
+    queue_due_for(&w, &gone, "Away mail");
+    queue_due_for(&w, &live, "Live mail");
+    w.app.mail.refresh_local();
+    w.until("the live mail went out", |_| smtp.state().received.len() == 1);
+    w.until("the other is marked", |a| a.mail.local_items.iter().any(|i| i.account == "mail77" && i.state == OutState::Failed));
+    quiet(&mut w, 40);
+    let got = smtp.state().received.clone();
+    assert_eq!(got.len(), 1, "only the live mail");
+    assert!(String::from_utf8_lossy(&got[0].data).contains("Subject: Live mail"));
+    let away = w.items().into_iter().find(|i| i.account == "mail77").unwrap();
+    assert_eq!((away.state, away.error.as_deref()), (OutState::Failed, Some(crate::mail::ui::AWAY_MARK_WHY)));
+}
+
+// spec: MAIL-255, #1510
+// Take out the `for a in self.away_accounts()` block of `folder_pane`: no entry shows the mails of the missing account and the first assertion fails.
+// Take out the `if self.is_away(&a)` branch of `out.retry` in `apply_local_out`: the key press (Shift+S) puts the mail in the queue.
+// Replace `add_enabled_ui(!off, …)` in `outbox_detail` by `add_enabled_ui(true, …)`: the click on Retry works.
+#[test]
+fn mail_255_the_drafts_and_mails_of_an_account_that_is_not_in_the_settings_are_shown_and_cannot_be_sent() {
+    let (mut w, smtp) = compose_world("away-pane", 30);
+    let gone = "mail77".to_string();
+    let ob = Outbox::new(&w.app.mail.root);
+    ob.save_draft(&crate::mail::outbox::tests::draft(&gone, "Old draft", "words"), NOW).unwrap();
+    w.put_in_outbox_for(&gone, "Failed away", 1, "the text", "550 no such user");
+    w.put_in_outbox_for(&gone, "Unsure away", 2, "the text", "no answer");
+    w.frame(vec![]);
+    w.frame(vec![]);
+    assert!(w.shows("Not in the settings: ada@example.com"), "named by the sender address: {:?}", w.texts);
+    assert!(w.has(&format!("mail:drafts:{gone}")) && w.has(&format!("mail:outbox:{gone}")));
+    assert!(w.shows_exactly("Drafts  (1)") && w.shows_exactly("Outbox  (2)"), "the same entries with their counts: {:?}", w.texts);
+    // a draft opens (for reading, copying, editing); From says it is not an account of the settings; Send is refused with the reason that exists
+    w.click(&format!("mail:drafts:{gone}"));
+    w.click("mail:draft:0");
+    assert!(w.compose_open());
+    w.frame(vec![]);
+    assert!(w.shows("Not in the settings: ada@example.com  ·"), "From does not look like the first account: {:?}", w.texts);
+    w.click("mail:compose:send");
+    assert!(w.app.mail.compose.as_ref().unwrap().error.as_deref().is_some_and(|e| e.contains("does not exist")), "{:?}", w.app.mail.compose.as_ref().unwrap().error);
+    w.app.mail.compose = None;
+    w.frame(vec![]);
+    // the outbox: Retry and Send again are off by mouse and by key
+    w.click(&format!("mail:outbox:{gone}"));
+    let at = |w: &W, subject: &str| w.app.mail.local_items.iter().filter(|i| i.account == "mail77").position(|i| i.subject == subject).unwrap();
+    let state_of = |w: &W, subject: &str| w.items().into_iter().find(|i| i.subject == subject).unwrap().state;
+    let i = at(&w, "Failed away");
+    w.click(&format!("mail:outbox:{i}"));
+    w.frame(vec![]);
+    w.click("mail:outbox:retry");
+    quiet(&mut w, 10);
+    assert_eq!(state_of(&w, "Failed away"), OutState::Failed, "the click did nothing");
+    w.press_text(Key::S, Modifiers::SHIFT, "S");
+    assert_eq!(state_of(&w, "Failed away"), OutState::Failed, "the key did nothing");
+    assert!(w.app.mail.problems.iter().any(|p| p.starts_with("Retry: ") && p.contains("not in Shale's settings")), "{:?}", w.app.mail.problems);
+    w.app.mail.problems.clear();
+    let i = at(&w, "Unsure away");
+    w.click(&format!("mail:outbox:{i}"));
+    w.frame(vec![]);
+    w.click("mail:outbox:send-again");
+    w.press_text(Key::S, Modifiers::SHIFT, "S");
+    quiet(&mut w, 10);
+    assert_eq!(state_of(&w, "Unsure away"), OutState::Unsure);
+    assert!(w.app.mail.problems.iter().any(|p| p.starts_with("Send again: ")), "{:?}", w.app.mail.problems);
+    assert!(smtp.state().received.is_empty() && smtp.state().commands.is_empty(), "nothing went out");
+    // Edit takes the mail back into the editor, Discard puts it in the trash
+    w.click("mail:outbox:edit");
+    assert!(w.compose_open(), "Edit works");
+    assert!(w.items().iter().all(|i| i.subject != "Unsure away"));
+    w.app.mail.compose = None;
+    w.frame(vec![]);
+    w.click(&format!("mail:outbox:{gone}"));
+    let i = at(&w, "Failed away");
+    w.click(&format!("mail:outbox:{i}"));
+    w.frame(vec![]);
+    w.click("mail:outbox:discard");
+    assert!(w.items().is_empty(), "Discard works: {:?}", w.items());
+    // the drafts are still there, whole
+    assert_eq!(w.drafts_on_disk().iter().filter(|d| d.account == "mail77").count(), 2, "the draft and the one Edit made");
+}
+
+// spec: MAIL-255, #1510
+// Take out the `&& self.compose.is_none() && self.away_accounts().is_empty()` of the first `StoreState::Ready(_)` arm in `show`: only "No mail account yet" is drawn.
+#[test]
+fn mail_255_with_no_account_at_all_the_panes_show_the_mails_of_the_missing_one_with_the_add_button_and_a_draft_opens() {
+    let (mut w, _smtp) = compose_world("away-none", 30);
+    let acct = w.account.id.clone();
+    Outbox::new(&w.app.mail.root).save_draft(&crate::mail::outbox::tests::draft(&acct, "Kept draft", "words"), NOW).unwrap();
+    w.put_in_outbox("Kept mail", 1);
+    w.app.cfg.mail_accounts.clear();
+    w.frame(vec![]);
+    w.frame(vec![]);
+    assert!(!w.shows("No mail account yet"), "the panes are shown: {:?}", w.texts);
+    assert!(w.has("mail:add-account") && w.has(&format!("mail:drafts:{acct}")) && w.has(&format!("mail:outbox:{acct}")));
+    assert!(w.shows("Not in the settings: Test mail"), "the name it had in this run: {:?}", w.texts);
+    // a draft opens, and the window is drawn although there is no account
+    w.click(&format!("mail:drafts:{acct}"));
+    w.click("mail:draft:0");
+    assert!(w.compose_open() && w.has("mail:compose:send"), "the compose window is drawn");
+    w.app.mail.compose = None;
+    w.frame(vec![]);
+    // without a draft or a mail the old page is back
+    w.app.mail.compose = None;
+    let ob = Outbox::new(&w.app.mail.root);
+    for d in ob.list_drafts(None) {
+        ob.discard_draft(&d.account, &d.id, "2026-11-14").unwrap();
+    }
+    for i in ob.list(None) {
+        ob.discard(&i.account, &i.id, "2026-11-14").unwrap();
+    }
+    w.app.mail.refresh_local();
+    w.frame(vec![]);
+    w.frame(vec![]);
+    assert!(w.shows("No mail account yet"));
+}
+
+// spec: MAIL-255, #1510
+// Take out the `!waits_for_person(i)` in `queued_text`: the strip says "will be sent in …" for a mail that is not sent by itself and offers Undo for it.
+#[test]
+fn mail_255_the_strip_does_not_promise_a_send_for_a_mail_of_a_missing_account() {
+    let (mut w, _smtp) = compose_world("away-strip", 30);
+    // the mark cannot be written, so the mail stays Queued (held back in memory) with a time in the future
+    w.app.mail.outbox.as_ref().unwrap().crash_at_step(0);
+    w.put_in_outbox_for("mail77", "Away and queued", 0, "the text", "");
+    quiet(&mut w, 10);
+    assert!(w.app.mail.local_items.iter().any(|i| i.subject == "Away and queued" && i.state == OutState::Queued));
+    assert!(!w.has("mail:undo-send") && !w.shows("will be sent"), "no promise: {:?}", w.texts);
+    // the mail of an account of the settings has its countdown
+    w.put_in_outbox("Live and queued", 0);
+    w.frame(vec![]);
+    assert!(w.has("mail:undo-send") && w.shows("“Live and queued” will be sent"), "{:?}", w.texts);
+}
+
+// spec: MAIL-255, #1510
+// Take out the `if !std::mem::take(&mut d.remove_confirmed) { … }` block in `Done`: the account goes at once, without a question.
+// Take out the `d.remove_ask = None;` in the Cancel button of the question: the question stays open after Cancel.
+#[test]
+fn mail_255_removing_an_account_with_drafts_and_unsent_mails_asks_first_counts_them_and_keeps_every_file() {
+    let (mut w, _smtp) = compose_world("remove-ask", 30);
+    let acct = w.account.id.clone();
+    let ob = Outbox::new(&w.app.mail.root);
+    for (i, subject) in ["One", "Two"].iter().enumerate() {
+        ob.save_draft(&crate::mail::outbox::tests::draft(&acct, subject, "words"), NOW + i as i64).unwrap();
+    }
+    w.put_in_outbox("Failed mail", 1);
+    w.put_in_outbox("Unsure mail", 2);
+    let snap = |w: &W| -> Vec<(PathBuf, Vec<u8>)> {
+        let mut v: Vec<(PathBuf, Vec<u8>)> = ["drafts", "outbox", ".trash"].iter().flat_map(|k| walk_files(&w.app.mail.root.join(k))).map(|p| (p.clone(), std::fs::read(&p).unwrap())).collect();
+        v.sort();
+        v
+    };
+    let before = snap(&w);
+    assert!(!before.is_empty());
+    w.app.open_mail_settings();
+    w.settle();
+    w.click("md:remove");
+    w.click("md:done");
+    w.settle();
+    assert_eq!(w.app.cfg.mail_accounts.len(), 1, "nothing changed yet");
+    assert!(w.shows("Remove the account “Test mail”? It has 2 drafts and 2 mails that were not sent. They stay on this computer and are shown in Mail under “Not in the settings”; nothing is sent from them."), "{:?}", w.texts);
+    // Cancel: back in the dialog, nothing changed, the question is gone
+    w.click("md:remove-no");
+    w.settle();
+    assert!(!w.shows("Remove the account") && w.app.modal.is_some() && w.app.cfg.mail_accounts.len() == 1);
+    // Done asks again, Remove removes
+    w.click("md:done");
+    w.settle();
+    assert!(w.shows("Remove the account “Test mail”?"));
+    w.click("md:remove-yes");
+    w.until("the account is gone", |a| a.cfg.mail_accounts.is_empty());
+    assert!(w.app.modal.is_none());
+    assert!(w.app.toasts.iter().any(|(t, _)| t.contains("2 drafts and 2 mails that were not sent") && t.contains("Not in the settings")), "{:?}", w.app.toasts);
+    quiet(&mut w, 10);
+    assert_eq!(snap(&w), before, "every file is as it was");
+    assert!(w.shows("Not in the settings: Test mail") && w.shows_exactly("Drafts  (2)") && w.shows_exactly("Outbox  (2)"), "{:?}", w.texts);
 }
