@@ -13,7 +13,7 @@ mod memory;
 #[cfg(test)]
 mod tests;
 
-pub use known::Known;
+pub use known::{Known, KnownSource};
 pub use memory::Memory;
 
 use crate::markdown;
@@ -265,6 +265,19 @@ pub fn scan_files_with(files: &[ScanFile], private_folders: &[String], known: &K
 /// The "path" of a finding about the whole check and no file (the contact list was too long): it has no note to open or exclude.
 pub const VAULT_WIDE: &str = "(address books)";
 
+/// The finding that the list of known contacts was cut at its limit, so the names and addresses of the rest were not looked for
+/// (SITE-100): every check that uses the list adds it, for every file it looks at, whatever the file is. `None` when the list is whole.
+pub fn list_cut_finding(known: &Known) -> Option<Finding> {
+    known.truncated.then(|| Finding {
+        path: VAULT_WIDE.into(),
+        kind: Kind::Unread,
+        line: 0,
+        preview: "more contacts than the check can hold: the names and addresses of the rest were not looked for".into(),
+        id: "unread".into(),
+        stamp: crate::digest::fnv(known.print()),
+    })
+}
+
 /// The finding for a file that was not looked into to the end.
 fn unread(path: &str, stamp: u64, why: &str) -> Finding {
     Finding { path: path.to_string(), kind: Kind::Unread, line: 0, preview: why.to_string(), id: "unread".into(), stamp }
@@ -398,16 +411,7 @@ pub fn scan_vault(root: &Path, rels: &[&Path], private_folders: &[String], known
         clean.save(root);
     }
     // the contact list was cut at its limit: the rest of the names was not looked for, and the person is told (SITE-100)
-    if known.truncated {
-        found.push(Finding {
-            path: VAULT_WIDE.into(),
-            kind: Kind::Unread,
-            line: 0,
-            preview: "more contacts than the check can hold: the names and addresses of the rest were not looked for".into(),
-            id: "unread".into(),
-            stamp: crate::digest::fnv(known.print()),
-        });
-    }
+    found.extend(list_cut_finding(known));
     // in the order of the files, and in the order of the file's own findings
     let order: HashMap<&str, usize> = paths.iter().enumerate().map(|(i, p)| (p.as_str(), i)).collect();
     found.sort_by_key(|f| order.get(f.path.as_str()).copied().unwrap_or(usize::MAX));

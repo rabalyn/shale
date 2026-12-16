@@ -335,7 +335,10 @@ that you know who can read it.
   its button is enabled, on this computer and offline. When it finds something (an address, a phone number, an IBAN…) it lists
   what, where and a preview, and **Send anyway (I checked)** works only after you used **Open the note** (it opens in a tab) and the
   question was asked again. Notes of the chat archive (below your chat folder, `type: chat-messages`) and guarded data (address books,
-  the ticket folder, imported mail and tickets) always need this step, finding or not. A choice that publishing remembers is not used
+  the ticket folder, imported mail and tickets) always need this step, finding or not. The check also looks for the full names and
+  street addresses of your own contacts (your address books and the notes with `type: person`), in the note and in the name of the
+  file, also of a picture. If your list of contacts is too long to be checked to the end, the question says so, and the step is needed
+  for every file. A choice that publishing remembers is not used
   here. If the check cannot run, fails or takes too long, the note is **not sent** and the question says why; there is no switch that
   skips it. A picture, a PDF or an archive is not read for personal data ("Not checked for personal data (a picture)"); it is only
   checked by where it lies.

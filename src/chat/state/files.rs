@@ -18,6 +18,7 @@ use super::{AccountRt, ChatState};
 use crate::busy::{Busy, Cancel, Job, Key, Labeller, Task};
 use crate::chat::composer::attach::{self, Candidate, CheckEnv, Prepared, ReadError};
 use crate::chat::{ChatCommand, ChatRef, Content, FileOut, SendState, TimelineId, TimelineItem};
+use crate::personal_data::KnownSource;
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, TryRecvError};
@@ -146,6 +147,9 @@ pub struct Files {
     sessions: HashMap<u64, Session>,
     pub uploads: Vec<Upload>,
     next: u64,
+    /// the notes of the open vault for the check that is about to start (CHAT-526): offered by the window for the file in front, taken
+    /// by the check's job (which builds the list of known contacts from it), and dropped when that file is no longer waiting for its check
+    contacts: Option<KnownSource>,
     /// test: a read of the file of this name waits until its sender sends (or is dropped)
     #[cfg(test)]
     pub(in crate::chat) read_gates: HashMap<String, Receiver<()>>,
@@ -163,6 +167,18 @@ impl Files {
         self.begin(chat, vec![cand], true, false, 0.0);
         if let Some(p) = self.asking.back_mut() {
             p.stage = Stage::Ready(prepared);
+        }
+    }
+
+    /// Every frame, the window offers the notes of the open vault (`None`: no vault is open). `snapshot` is called only when a check is
+    /// about to start (the file in front is being checked and its job has not begun) and none is held yet: once per check, and on every
+    /// other frame nothing is taken. One that was taken for a file that no longer waits for its check is dropped (CHAT-526).
+    pub fn offer_contacts(&mut self, snapshot: impl FnOnce() -> Option<KnownSource>) {
+        let starting = self.asking.front().is_some_and(|p| p.stage == Stage::Checking && p.job.is_none());
+        if !starting {
+            self.contacts = None;
+        } else if self.contacts.is_none() {
+            self.contacts = snapshot();
         }
     }
 
@@ -318,7 +334,7 @@ impl Files {
     /// Start the check of the file whose dialog is shown, and take its answer (CHAT-526). Only the first file is looked at.
     fn check_tick(&mut self, now: f64, wake: &crate::chat::Waker) {
         let env = self.env.clone();
-        let limits = &self.limits;
+        let (limits, contacts) = (&self.limits, &mut self.contacts);
         let Some(p) = self.asking.front_mut() else { return };
         if p.stage != Stage::Checking {
             return;
@@ -334,10 +350,20 @@ impl Files {
                 p.stage = Stage::Unsendable("No vault is open, so the file cannot be read.".into());
                 return;
             };
-            let Some(mut task) = env.busy.begin(CHECK.with(&p.id.to_string()), format!("Checking {}…", p.cand.name)) else { return };
+            // the notes to look for contacts in come from the window's next frame; a check never starts without them (CHAT-526)
+            let Some(known) = contacts.take() else {
+                if now - p.since > CHECK_TIMEOUT {
+                    p.stage = Stage::Unsendable("The check could not start, so the file is not sent.".into());
+                }
+                return;
+            };
+            let Some(mut task) = env.busy.begin(CHECK.with(&p.id.to_string()), format!("Checking {}…", p.cand.name)) else {
+                *contacts = Some(known);
+                return;
+            };
             let flag = task.cancellable().flag();
             let (cand, check, wake) = (p.cand.clone(), env.check.clone(), wake.clone());
-            p.job = Some(task.run(move || attach::prepare(&root, &cand, &check, cap, &flag), move || wake()));
+            p.job = Some(task.run(move || attach::prepare(&root, &cand, &check, known, cap, &flag), move || wake()));
             p.since = now;
         }
         let Some(job) = &p.job else { return };
@@ -618,6 +644,25 @@ mod tests {
         assert!(matches!(&p.stage, Stage::Unsendable(why) if why.contains("did not finish in time")), "{:?}", p.stage);
         assert!(p.blocked(None).is_some_and(|why| why.contains("did not finish in time")), "and it cannot be confirmed");
         assert!(files.confirm_front().is_none() && files.uploads.is_empty());
+    }
+
+    // spec: CHAT-526
+    #[test]
+    fn chat_526_a_check_does_not_start_without_the_notes_of_the_vault_and_is_not_sendable_when_they_never_come() {
+        let busy = Busy::default();
+        let mut files = Files { env: Env { busy: busy.clone(), root: Some(std::env::temp_dir()), check: CheckEnv::default() }, ..Default::default() };
+        let chat = ChatRef { account: "a".into(), room: "!r".into() };
+        files.limits.insert("a".into(), None);
+        files.begin(&chat, vec![note("N.md")], false, false, 0.0);
+        let wake: crate::chat::Waker = std::sync::Arc::new(|| {});
+        files.check_tick(1.0, &wake);
+        assert!(busy.list().is_empty() && files.front().unwrap().job.is_none(), "no check runs as if there were no contacts");
+        assert_eq!(files.front().unwrap().stage, Stage::Checking, "it waits for the next frame");
+        files.check_tick(CHECK_TIMEOUT + 1.0, &wake);
+        assert!(matches!(&files.front().unwrap().stage, Stage::Unsendable(why) if why.contains("could not start")), "{:?}", files.front().unwrap().stage);
+        // the notes that were offered are dropped when no file waits for its check
+        files.offer_contacts(|| Some(KnownSource::empty()));
+        assert!(files.contacts.is_none());
     }
 
     // spec: CHAT-525, CHAT-526

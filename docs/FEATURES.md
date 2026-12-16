@@ -1964,7 +1964,7 @@ a made-up university, Northfield University (`matrix.northfield.example`, login 
   with a Markdown preview that shows what other clients will show (the HTML subset of the Matrix spec; callouts, `[[links]]`,
   embeds and math are not passed on as if they rendered), emoji (picker and `:shortcode:`), a formatting bar that inserts
   Markdown, `[[` completion with the notes editor's list of notes and files (only what a chip would accept; a thread's box lists notes as plain links, CHAT-540, #874), and vault files as attachments through `[[links]]` (only the linked file, a confirmation per attachment naming the
-  room, its encryption, the file and its size, and the personal-data check of #835). Guards: Enter or Ctrl+Enter to send, a few
+  room, its encryption, the file and its size, and the personal-data check of #835, which also looks for the names and street addresses of your own contacts, #1498). Guards: Enter or Ctrl+Enter to send, a few
   seconds to undo, a warning in unencrypted rooms, read receipts and typing notices off unless you turn them on, Element X's behaviour for who gets the
   keys of your messages (with its opt-in "exclude insecure devices"), and the chat archive stays read-only toward the server.
   You can edit and delete your own messages, thread replies too (CHAT-533, CHAT-534, #871; a deletion is purged from the vault as in CHAT-443 to CHAT-450 when the
@@ -1981,7 +1981,7 @@ a made-up university, Northfield University (`matrix.northfield.example`, login 
   in red with the reason and goes as plain text. Pressing Send asks about **every** file in a dialog of its own, one after the
   other: the room, whether it is encrypted ("NOT encrypted: the server and its administrators can read it" in the warning
   colour), how many people receive it, the file and its size, and what the personal-data check of the publishing guard found in a
-  note; **Cancel has the focus**, nothing is remembered, and Cancel leaves the text and the chips as they were. A note with a
+  note or in a file name (also the names and addresses of your contacts; a list of contacts that is too long to be checked is said, #1498); **Cancel has the focus**, nothing is remembered, and Cancel leaves the text and the chips as they were. A note with a
   finding, a note of the chat archive and a note of guarded data (address books, tickets) must be opened from the dialog first
   ("Send anyway (I checked)"); a note that cannot be checked is not sent. The file is read through the vault's checked path (no
   `..`, no absolute path, no symbolic link out, nothing hidden such as `.shale/`), goes as `m.file` or `m.image` with its name
@@ -2410,7 +2410,7 @@ installer and `tlmgr` connect to the mirror only (SEC-060).
   addresses, the front matter of contact notes and notes and attachments that come from imported mail, events, posts, chats, tickets and the
   people folder. A dialog lists the findings per note and offers **Open the note**, **Exclude this note** or **Exclude the folder**, and
   **Publish anyway (I checked)**, which is remembered per finding until the note changes. `shale publish site` stops and prints the list unless
-  `--personal-data-checked` is given (exit code 7); `--dry-run` only lists the findings. It also looks for the names and addresses of the vault's own contacts (SITE-100), reads text attachments and looks at every file name, says that it does not look into pictures or PDFs and does not find everything, runs in the background with progress and Cancel and skips unchanged clean notes (SITE-099, SITE-101, SITE-102). The scan is one function (`personal_data::scan_files_with`) that git sync reuses (SYNC-102).
+  `--personal-data-checked` is given (exit code 7); `--dry-run` only lists the findings. It also looks for the names and addresses of the vault's own contacts (SITE-100), reads text attachments and looks at every file name, says that it does not look into pictures or PDFs and does not find everything, runs in the background with progress and Cancel and skips unchanged clean notes (SITE-099, SITE-101, SITE-102). The scan is one function (`personal_data::scan_files_with`) that git sync reuses (SYNC-102) and that the check of a file before it is sent in a chat uses with the same list of contacts (CHAT-526, #1498).
 
   ![The check before publishing](userguide/z_media/screenshots/publish-personal-data.webp)
 - **Opt-in and private by default** (SITE-001 to SITE-010, SITE-051 to SITE-057): a vault publishes no note (only a generated hello-world page, with nothing of the vault, to show that publishing works) until
