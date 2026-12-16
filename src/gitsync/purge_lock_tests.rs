@@ -339,6 +339,21 @@ fn stopped_run_single(r: &Rig, stop: Stop) {
     stopped_run(r, stop);
 }
 
+/// The loose objects are made an hour old, so that a collection of what is older than the cut takes all of them whatever the second the test runs in: the clock is no part of what a
+/// test looks at.
+#[cfg(unix)]
+fn age_objects(r: &Rig) {
+    let past = std::time::SystemTime::now() - Duration::from_secs(3600);
+    for dir in std::fs::read_dir(gitdir(r).join("objects")).unwrap().flatten().filter(|d| d.file_name().len() == 2) {
+        for file in std::fs::read_dir(dir.path()).unwrap().flatten() {
+            std::fs::File::open(file.path()).unwrap().set_modified(past).unwrap();
+        }
+    }
+}
+
+#[cfg(not(unix))]
+fn age_objects(_: &Rig) {}
+
 fn there(r: &Rig, id: &str) -> bool {
     r.repo.run(&[OsString::from("cat-file"), OsString::from("-e"), OsString::from(id)]).unwrap().ok
 }
@@ -350,6 +365,7 @@ fn chat_573_a_blob_written_after_the_cut_stays_the_same_content_written_in_betwe
         // (a) a blob that a save writes after the lock was let go, with no commit yet, is newer than the cut and stays
         let r = rig("cut-new", own);
         history3(&r);
+        age_objects(&r);
         let tmp = r.env.root.join("fresh.txt");
         std::fs::write(&tmp, "written after the cut").unwrap();
         let fresh = g(&r.repo, &["hash-object", tmp.to_str().unwrap()]);
@@ -370,6 +386,7 @@ fn chat_573_a_blob_written_after_the_cut_stays_the_same_content_written_in_betwe
         // (b) the bytes of an old version, written in between, freshen the old blob: the first collection keeps it, the second one takes it
         let r = rig("cut-old", own);
         history3(&r);
+        age_objects(&r);
         std::fs::write(&tmp, secret_note()).unwrap();
         let old = g(&r.repo, &["hash-object", tmp.to_str().unwrap()]);
         let (repo, t2, o2) = (r.repo.clone(), tmp.clone(), old.clone());

@@ -223,9 +223,8 @@ fn cut_time() -> i64 {
 /// left, collected once more with `--prune=now` under the lock. With `throughout` the lock is held to the end and the collection is `--prune=now` (the last try of a run). The
 /// remains are the old blobs that git still keeps.
 pub(super) fn finish(repo: &Repo, tree: &TreeLock, guard: TreeGuard, names: &[String], blobs: &[(String, String)], throughout: bool) -> Result<Vec<Remain>, String> {
-    if repo.git_dir.is_none() {
-        let _ = repo.run(&os(&["reset", "--quiet"]));
-    }
+    // the index follows the branch (the working tree stays as it is): an entry of the old index would keep an old blob alive
+    let _ = repo.run(&os(&["reset", "--quiet"]));
     super::forget_old(repo, names)?;
     control::at(Point::Cleaned)?;
     let left = if throughout {
