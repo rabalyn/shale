@@ -288,8 +288,8 @@ impl Follower {
             let (asking, job) = (self.asking.clone(), self.job.clone());
             let started = std::thread::Builder::new().name("layout-follow".into()).spawn(move || {
                 // (a panic of the question is an error in Shale: it is told once, the layout stays as it was, and the next question can be asked, CRASH-012)
-                let answer = crate::jobs::catch_job(crate::job_failure::Job::KeyboardLayout, || job()).unwrap_or_default();
-                if let Ok(mut slot) = asking.answer.lock() {
+                let answer = crate::jobs::catch_job(crate::job_failure::Job::KeyboardLayout, || job());
+                if let (Ok(answer), Ok(mut slot)) = (answer, asking.answer.lock()) {
                     *slot = Some(answer);
                 }
                 asking.busy.store(false, Ordering::Release);
@@ -635,5 +635,34 @@ mod tests {
             std::thread::sleep(Duration::from_millis(10));
         }
         assert_eq!(got, Layout::Italian, "picked up by a later poll");
+    }
+
+    // spec: CRASH-012
+    #[test]
+    fn crash_012_a_question_that_panics_keeps_the_layout_and_the_next_one_is_asked() {
+        let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let count = asked.clone();
+        let job: Job = Arc::new(move || match count.fetch_add(1, Ordering::SeqCst) {
+            0 => Some(Layout::Italian),
+            1 => panic!("the question broke"),
+            _ => None,
+        });
+        let t0 = Instant::now();
+        let mut f = Follower::with_job(Layout::German, job);
+        // ask question `n` (a second after the one before), wait until its thread is done, and take its answer in
+        let mut ask = |n: u32| {
+            let now = t0 + FOLLOW_EVERY * n;
+            f.poll_async(now);
+            let guard = Instant::now() + Duration::from_secs(60);
+            while f.asking.busy.load(Ordering::Acquire) {
+                assert!(Instant::now() < guard, "question {n} never ended");
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            f.poll_async(now)
+        };
+        assert_eq!(ask(0), Layout::Italian);
+        assert_eq!(ask(1), Layout::Italian, "the question that panicked says nothing: the layout stays as it was");
+        assert_eq!(ask(2), Layout::German, "the next question is asked, and its answer counts");
+        assert_eq!(asked.load(Ordering::SeqCst), 3);
     }
 }
