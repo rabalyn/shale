@@ -224,8 +224,8 @@ fn docx_016_the_warnings_of_the_note_are_in_the_job_and_the_toast_names_them() {
 fn docx_017_a_pandoc_without_citeproc_says_so_and_a_missing_pandoc_is_an_error_that_names_it() {
     let old = proc_run::Run { ending: Ending::Exited(Some(2)), tail: vec!["pandoc: unrecognized option `--citeproc'".to_string(), "Try pandoc --help".to_string()] };
     let said = ended(&old, Duration::from_secs(1)).unwrap_err();
-    assert_eq!(said, thesis::OLD_PANDOC);
-    assert!(said.contains("--citeproc") && said.contains("pandoc 2.11") && said.contains("Settings → Import"), "{said}");
+    assert_eq!(said, PANDOC_TOO_OLD);
+    assert!(said.contains("pandoc 3.0 or newer") && said.contains("Settings → Import"), "{said}");
     let other = proc_run::Run { ending: Ending::Exited(Some(1)), tail: vec!["Error running filter".to_string()] };
     assert_eq!(ended(&other, Duration::from_secs(1)).unwrap_err(), "pandoc could not make the Word file: Error running filter");
     let dir = temp_dir("gone");
@@ -233,6 +233,30 @@ fn docx_017_a_pandoc_without_citeproc_says_so_and_a_missing_pandoc_is_an_error_t
     let vault = vault_with("gone-vault", &text);
     let job = Job::new(dir.join("no-pandoc"), &vault, Path::new("Thesis.md"), &text, None, false, true);
     assert!(export(&job, &AtomicBool::new(false)).unwrap_err().starts_with("pandoc could not be started"));
+}
+
+// spec: DOCX-017
+#[test]
+fn docx_017_a_pandoc_older_than_3_0_says_so_in_every_wording_and_an_unrelated_error_stays_as_it_is() {
+    let run = |line: &str| proc_run::Run { ending: Ending::Exited(Some(2)), tail: vec![line.to_string()] };
+    for line in [
+        "The extension wikilinks_title_after_pipe is not supported for commonmark",
+        "pandoc: Unknown extension: wikilinks_title_after_pipe",
+        "pandoc: Unsupported Extension 'wikilinks_title_after_pipe' for commonmark",
+        "pandoc: unrecognized option `--citeproc'",
+    ] {
+        assert_eq!(ended(&run(line), Duration::from_secs(1)).unwrap_err(), PANDOC_TOO_OLD, "{line}");
+    }
+    for line in ["The extension footnotes is not supported for commonmark", "wikilinks_title_after_pipe", "Error running filter"] {
+        assert_eq!(ended(&run(line), Duration::from_secs(1)).unwrap_err(), format!("pandoc could not make the Word file: {line}"), "{line}");
+    }
+}
+
+// spec: DOCX-017
+#[test]
+fn docx_017_the_reader_holds_the_extension_that_the_old_pandoc_detection_looks_for() {
+    assert!(READER.contains(NEWEST_EXTENSION), "the minimum pandoc is the one that knows {}", NEWEST_EXTENSION);
+    assert!(PANDOC_TOO_OLD.contains("3.0"));
 }
 
 // ---------------------------------------------------------------- the real pandoc

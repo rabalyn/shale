@@ -312,7 +312,13 @@ pub fn redact_text(text: &str, event_id: &str) -> Option<String> {
     redacted(text, event_id, false)
 }
 
+/// The one entry and exit of [`redact_text`] and [`redact_keeping`]: the text without a leading byte order mark goes in, a changed text has the mark again (#1479); no change is
+/// `None`, and a text that had no mark gets none.
 fn redacted(text: &str, event_id: &str, keep: bool) -> Option<String> {
+    notes::behind_mark(text, |bare| redacted_bare(bare, event_id, keep))
+}
+
+fn redacted_bare(text: &str, event_id: &str, keep: bool) -> Option<String> {
     let id = anchor(event_id);
     // a note of the first version (monthly) is changed where the messages are, with the same steps (OWN-017)
     if notes::front_value(text, "month").is_some() {

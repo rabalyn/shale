@@ -488,6 +488,16 @@ impl SocialState {
         found.map(|p| Post { reposted_by: like.reposted_by.clone(), ..p.clone() })
     }
 
+    /// One post came from a job: the client the job made is kept, and the post learns what the person did with the posts Shale knows.
+    fn one_post_arrived(&mut self, account: &str, client: Option<Client>, result: &mut Result<Box<Post>, String>) {
+        if let Some(c) = client {
+            self.clients.insert(account.to_string(), c);
+        }
+        if let Ok(p) = result {
+            self.adopt_known(account, std::iter::once(&mut **p));
+        }
+    }
+
     /// Posts that came in with quotes whose state is not known (SOC-060) take the state from a
     /// copy of the quoted post that a feed or conversation holds and knows.
     pub(super) fn adopt_known<'a>(&self, account: &str, posts: impl Iterator<Item = &'a mut Post>) {
@@ -1034,21 +1044,11 @@ impl SocialState {
                     }
                 }
                 Msg::Answer { account, role, id, client, mut result } => {
-                    if let Some(c) = client {
-                        self.clients.insert(account.clone(), c);
-                    }
-                    if let Ok(p) = &mut result {
-                        self.adopt_known(&account, std::iter::once(&mut **p));
-                    }
+                    self.one_post_arrived(&account, client, &mut result);
                     self.answered(&account, role, &id, result);
                 }
                 Msg::Fetched { tab, account, feed, client, mut result } => {
-                    if let Some(c) = client {
-                        self.clients.insert(account.clone(), c);
-                    }
-                    if let Ok(p) = &mut result {
-                        self.adopt_known(&account, std::iter::once(&mut **p));
-                    }
+                    self.one_post_arrived(&account, client, &mut result);
                     match result {
                         Ok(post) => {
                             self.index.add(&account, &feed, std::slice::from_ref(&*post));

@@ -988,10 +988,14 @@ fn run_query(repo: &Repo, q: &Query) -> Result<Answer, String> {
     })
 }
 
+#[cfg(all(test, target_os = "linux"))]
+mod history_non_utf8_tests;
 #[cfg(test)]
 mod history_tests;
 #[cfg(test)]
 mod history_ui_tests;
+#[cfg(test)]
+mod restore_failure_tests;
 
 /// The message when a snapshot waits for something the person has to settle (git is in the middle of an operation, an old lock file): said once
 /// for each reason, never for the passing "the vault's files are in use" (SYNC-124).

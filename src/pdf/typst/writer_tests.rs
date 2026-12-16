@@ -333,10 +333,87 @@ fn own_020_the_source_of_a_typst_note_is_made_from_the_note_without_its_versions
     // the first steps of the export of a note (`export::export_note`), then the writer
     let rel = std::path::Path::new("B.md");
     crate::markdown::export_prep::begin();
-    let embedded = crate::markdown::export_embeds::expand(&vault, rel, &vault.notes[rel].text);
+    let embedded = crate::markdown::export_embeds::expand(&vault, rel, &vault.notes[rel].text, crate::markdown::export_scope::Scope::All);
     let flat = crate::markdown::export_prep::prepare_for_export(&embedded);
     let out = typst(&flat, &template::THESIS, None);
     assert!(!out.source.contains("SECRET") && !out.source.contains("web.png") && out.source.contains("text of a"), "{}", out.source);
     assert!(out.files.is_empty(), "no file of a version of the person's is read: {:?}", out.files);
     assert_eq!(crate::markdown::export_prep::left_out_words(crate::markdown::export_prep::take_left_out(), "exported").as_deref(), Some("1 of your versions was not exported"));
+}
+
+// spec: PDF-051
+#[test]
+fn pdf_051_a_raw_tag_with_an_address_is_not_in_the_typst_source_but_its_words_are() {
+    use crate::markdown::html_out_tests::{KEPT, NOTE, PRIVATE_BITS};
+    crate::markdown::export_prep::begin();
+    // what `export_note` hands to the writer: the one pass of every export, then the step of this row (taking `raw_html_out` out of `export_note` leaves every address)
+    let flat = crate::markdown::export_prep::prepare_for_export(NOTE);
+    let flat = crate::markdown::export_prep::raw_html_out(&flat, "Plan.md", NOTE);
+    let out = typst(&flat, &template::THESIS, None);
+    for bit in PRIVATE_BITS {
+        assert!(!out.source.contains(bit), "{bit} is in the Typst source: {}", out.source);
+    }
+    for word in KEPT {
+        assert!(out.source.contains(word), "{word} is not in the Typst source: {}", out.source);
+    }
+    assert_eq!(crate::markdown::export_prep::take_comment_notices().len(), 1);
+}
+
+// spec: EDIT-316
+#[test]
+fn edit_316_no_comment_mark_pairs_across_the_notes_of_the_typst_export_before_the_source_is_written() {
+    use crate::block_cuts_tests::cross_note::*;
+    let d = test_dir::TestDir::new("typst316");
+    for (name, text) in [("E.md", E), ("E2.md", E2), ("H1.md", HOST_ONE), ("H2.md", HOST_TWO)] {
+        std::fs::write(d.join(name), text).unwrap();
+    }
+    let v = crate::vault::Vault::open(&d).unwrap();
+    let source_of = |rel: &str, text: &str| {
+        // what `export_note` hands to the writer: the note with its embeds written out, then the one pass of every export
+        let embedded = crate::markdown::export_embeds::expand(&v, std::path::Path::new(rel), text, crate::markdown::export_scope::Scope::All);
+        let flat = crate::markdown::export_prep::prepare_for_export(&embedded).into_owned();
+        typst(&flat, template::named("thesis").unwrap(), None).source
+    };
+    let (one, two) = (source_of("H1.md", HOST_ONE), source_of("H2.md", HOST_TWO));
+    check("the Typst export", &|w| one.contains(w), &|w| two.contains(w));
+}
+
+// spec: TYP-001
+#[test]
+fn typ_001_a_footnote_that_names_itself_or_a_pair_that_name_each_other_ends_and_keeps_its_words() {
+    // #1492: this ended the whole program (endless recursion)
+    let o = typst("# T\n\na[^1] b\n\n[^1]: see [^1]\n", &template::THESIS, None);
+    let b = body(&o);
+    // (the mark that names its own footnote is taken out: its words are there)
+    assert!(b.contains("#footnote[see]"), "{b}");
+    assert_eq!(b.matches("#footnote[").count(), 1, "{b}");
+    let o = typst("# T\n\na[^1] b[^2] c[^1]\n\n[^1]: one [^2]\n\n[^2]: two [^1]\n", &template::THESIS, None);
+    let b = body(&o);
+    // each mark of the text is a footnote with its words, the other one written into it once, and the notes are in reach again for the second mark of [^1]
+    assert_eq!(b.matches("#footnote[").count(), 3, "{b}");
+    assert!(b.contains("#footnote[one (two)]") && b.contains("#footnote[two (one)]"), "{b}");
+}
+
+// spec: EDIT-318
+#[test]
+fn edit_318_a_footnote_inside_a_footnote_is_in_parentheses_in_the_typst_footnote() {
+    let o = typst("# T\n\na[^1]\n\n[^1]: x[^2] end\n\n[^2]: inner wörds\n", &template::THESIS, None);
+    let b = body(&o);
+    assert!(b.contains("a#footnote[x (inner wörds) end]"), "{b}");
+    assert_eq!(b.matches("#footnote[").count(), 1, "{b}");
+}
+
+// spec: EDIT-320
+#[test]
+fn edit_320_a_footnote_of_an_embedded_note_has_its_own_text_in_typst_also_with_the_same_label() {
+    let host = "# T\n\nhost[^1]\n\n![[E]]\n\n[^1]: words of the host\n";
+    let d = test_dir::TestDir::new("typst-embed-320");
+    std::fs::write(d.join("E.md"), "embedded[^1]\n\n[^1]: words of E\n").unwrap();
+    std::fs::write(d.join("Host.md"), host).unwrap();
+    let vault = crate::vault::Vault::open(&d).unwrap();
+    let expanded = crate::markdown::export_embeds::expand(&vault, std::path::Path::new("Host.md"), host, crate::markdown::export_scope::Scope::All);
+    let flat = crate::markdown::export_prep::prepare_for_export(&expanded);
+    let o = typst(&flat, &template::THESIS, None);
+    let b = body(&o);
+    assert!(b.contains("host#footnote[words of the host]") && b.contains("embedded#footnote[words of E]"), "{b}");
 }

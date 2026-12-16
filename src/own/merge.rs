@@ -136,7 +136,7 @@ mod tests {
 
     fn doc(texts: &[&str]) -> String {
         let parts: Vec<String> = texts.iter().enumerate().map(|(i, t)| part(i, t)).collect();
-        let entries: Vec<Entry> = parts.iter().enumerate().map(|(i, p)| Entry { id: format!("p{i}"), value: value(p) }).collect();
+        let entries: Vec<Entry> = parts.iter().enumerate().map(|(i, p)| Entry::new(format!("p{i}"), value(p))).collect();
         attach(&format!("{}\n", parts.join("\n\n")), &entries)
     }
 

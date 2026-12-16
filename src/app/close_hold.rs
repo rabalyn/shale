@@ -123,7 +123,7 @@ fn same_texts(a: &[Unkept], b: &[Unkept]) -> bool {
 }
 
 impl ShaleApp {
-    /// Every pass of the window (`logic`): a close request that would lose text is held (see the module). Not for the end of a session (its request is the system's, DATA-026)
+    /// Every pass of the window (`logic`): a close request that would lose text is held (see the module). Not for the end of a session (its request is the system's, DATA-038)
     /// and not for a screenshot or script run, which must end.
     pub(crate) fn close_hold_tick(&mut self, ctx: &egui::Context) {
         self.close_hold.held_now = false;

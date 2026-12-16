@@ -491,6 +491,7 @@ search-show-in-graph = Graph
 search-show-in-graph-tip = Show this search in a graph view
 graph-view-save-failed = Could not save the graph view “{ $name }”: { $why }
 graph-view-forget-failed = Could not delete the saved graph view: { $why }
+graph-view-kept = The graph view “{ $name }” was changed elsewhere in the meantime. Yours was saved; the other version is kept as { $copies }.
 
 # settings: the Graph tab (LINK-065, LINK-066)
 settings-graph-colours = Colours of the note types
@@ -816,6 +817,8 @@ crash-try-again = Try again
 crash-quit = Quit
 crash-unclean = Shale did not end properly last time. No reason is known: the system may have ended it, for example because memory ran out.
 crash-old-running-maybe = A Shale still holds your notes, perhaps the one that crashed, which has not ended. A second Shale does not start: two of them on one vault could damage it. End the old one in the task manager or the system monitor, or restart the computer, then try again.
+update-old-running = The old Shale has not ended after the update. It still holds your notes, so a second Shale does not start: two of them on one vault could damage it. End the old one in the task manager or the system monitor, or restart the computer, then try again.
+update-old-running-maybe = A Shale still holds your notes, perhaps the old one, which has not ended after the update. A second Shale does not start: two of them on one vault could damage it. End the old one in the task manager or the system monitor, or restart the computer, then try again.
 crash-exec-failed = The old Shale has ended, but Shale could not start itself again: { $why }. Please start Shale by hand.
 
 # A close that would lose text is held and asked about (DATA-037)
@@ -844,3 +847,14 @@ keep-name-mail = Mail draft “{ $subject }”
 keep-name-mail-plain = Mail draft
 keep-name-post = Unsent post
 keep-name-check = Open texts
+
+job-failed-search = The search failed because of an error in Shale.
+job-failed-chat-accounts = A command for a chat account failed because of an error in Shale.
+job-failed-chat-files = Loading or sending a chat file failed because of an error in Shale.
+job-failed-mail-index = Saving to the mail index failed because of an error in Shale.
+job-failed-mail-sync = Fetching mail failed because of an error in Shale.
+job-failed-fonts = Reading a font for the list failed because of an error in Shale.
+job-failed-keyboard-layout = Following the keyboard layout failed because of an error in Shale.
+job-failed-addon-network = A network request of an add-on failed because of an error in Shale.
+job-failed-times = It happened { $count } times.
+search-failed-list = The search failed, so this is not a result: notes that match may exist.

@@ -442,7 +442,7 @@ fn worker(store: &MailStore, connector: &dyn Connector, opts: &SyncOptions, shar
         };
         let _ = progress.send(Progress::FolderStarted { folder: shown.clone() });
         let mut c = c;
-        let outcome = tracing::info_span!("flow.mail_sync.folder", peer = "sync").in_scope(|| crate::jobs::catch(|| sync_folder(store, &mut c, &folder, opts, progress, cancel)).unwrap_or_else(Err));
+        let outcome = tracing::info_span!("flow.mail_sync.folder", peer = "sync").in_scope(|| crate::jobs::catch_job(crate::job_failure::Job::MailSync, || sync_folder(store, &mut c, &folder, opts, progress, cancel)).unwrap_or_else(Err));
         match outcome {
             Ok((added, _)) => {
                 client = Some(c); // the connection is still good: next folder
@@ -641,7 +641,7 @@ pub fn check_folder(store: &MailStore, client: &mut Client, account_id: &str, fo
     let row = folder_row(store, account_id, folder_name)?;
     let (tx, _rx) = channel();
     let never = AtomicBool::new(false);
-    crate::jobs::catch(|| sync_folder(store, client, &row, opts, &tx, &never)).unwrap_or_else(Err).map(Some)
+    crate::jobs::catch_job(crate::job_failure::Job::MailSync, || sync_folder(store, client, &row, opts, &tx, &never)).unwrap_or_else(Err).map(Some)
 }
 
 // ---------------------------------------------------------------- browsing Trash and Junk

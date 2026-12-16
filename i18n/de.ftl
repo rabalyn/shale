@@ -490,6 +490,7 @@ search-show-in-graph = Graph
 search-show-in-graph-tip = Zeigt diese Suche in einer Graph-Ansicht
 graph-view-save-failed = Die Graph-Ansicht „{ $name }“ konnte nicht gespeichert werden: { $why }
 graph-view-forget-failed = Die gespeicherte Graph-Ansicht konnte nicht gelöscht werden: { $why }
+graph-view-kept = Die Graph-Ansicht „{ $name }“ wurde zwischenzeitlich woanders geändert. Deine wurde gespeichert; die andere Version bleibt als { $copies } erhalten.
 
 # Einstellungen: der Reiter Graph (LINK-065, LINK-066)
 settings-graph-colours = Farben der Notiztypen
@@ -815,6 +816,8 @@ crash-try-again = Noch einmal versuchen
 crash-quit = Beenden
 crash-unclean = Shale wurde beim letzten Mal nicht ordentlich beendet. Ein Grund ist nicht bekannt: Das System kann es beendet haben, zum Beispiel weil der Speicher voll war.
 crash-old-running-maybe = Ein Shale hält deine Notizen noch fest, vielleicht das abgestürzte, das nicht beendet ist. Darum startet kein zweites Shale: zwei davon auf einem Vault könnten ihn beschädigen. Beende das alte im Task-Manager oder im Systemmonitor oder starte den Computer neu, dann versuche es noch einmal.
+update-old-running = Das alte Shale ist nach dem Update nicht beendet. Es hält deine Notizen noch fest, darum startet kein zweites Shale: zwei davon auf einem Vault könnten ihn beschädigen. Beende das alte im Task-Manager oder im Systemmonitor oder starte den Computer neu, dann versuche es noch einmal.
+update-old-running-maybe = Ein Shale hält deine Notizen noch fest, vielleicht das alte, das nach dem Update nicht beendet ist. Darum startet kein zweites Shale: zwei davon auf einem Vault könnten ihn beschädigen. Beende das alte im Task-Manager oder im Systemmonitor oder starte den Computer neu, dann versuche es noch einmal.
 crash-exec-failed = Das alte Shale ist beendet, aber Shale konnte sich nicht selbst neu starten: { $why }. Bitte starte Shale von Hand.
 
 # Ein Schließen, bei dem Text verloren ginge, wird angehalten und erfragt (DATA-037)
@@ -843,3 +846,14 @@ keep-name-mail = Mail-Entwurf „{ $subject }“
 keep-name-mail-plain = Mail-Entwurf
 keep-name-post = Nicht gesendeter Beitrag
 keep-name-check = Offene Texte
+
+job-failed-search = Die Suche ist wegen eines Fehlers in Shale fehlgeschlagen.
+job-failed-chat-accounts = Ein Befehl für ein Chat-Konto ist wegen eines Fehlers in Shale fehlgeschlagen.
+job-failed-chat-files = Das Laden oder Senden einer Chat-Datei ist wegen eines Fehlers in Shale fehlgeschlagen.
+job-failed-mail-index = Das Speichern im Mail-Index ist wegen eines Fehlers in Shale fehlgeschlagen.
+job-failed-mail-sync = Das Abrufen der Mails ist wegen eines Fehlers in Shale fehlgeschlagen.
+job-failed-fonts = Das Lesen einer Schrift für die Liste ist wegen eines Fehlers in Shale fehlgeschlagen.
+job-failed-keyboard-layout = Das Verfolgen der Tastaturbelegung ist wegen eines Fehlers in Shale fehlgeschlagen.
+job-failed-addon-network = Eine Netzwerkanfrage eines Add-ons ist wegen eines Fehlers in Shale fehlgeschlagen.
+job-failed-times = Es ist { $count } Mal passiert.
+search-failed-list = Die Suche ist fehlgeschlagen, das ist also kein Ergebnis: Passende Notizen kann es trotzdem geben.

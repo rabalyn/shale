@@ -2,7 +2,7 @@
 //! kept and offers "Continue writing" and "Discard", and it stays, over any number of starts, until one is chosen. A post whose account is gone or
 //! changed is not put into a box by itself: its text can be copied. The state is in `draft_keep.rs`; the window acts on the answer.
 
-use super::draft_keep::Status;
+use super::draft_keep::{Kept, Status, Why};
 use super::state::SocialState;
 use super::SocialAccountEntry;
 use crate::theme;
@@ -15,17 +15,35 @@ pub enum Act {
     Discard,
 }
 
+/// What the notice says first. A post of an earlier run was kept when Shale closed; a parked box (#1511) was kept because its account dropped out of the settings or its
+/// tab was closed, and the words say which. "May be out already" is said in both.
+pub(super) fn head(kept: &Kept, status: &Status) -> String {
+    let out = " It may be out already: look at your feed before you send it again.";
+    let lead = match (&kept.parked, status) {
+        (None, _) if kept.saved.maybe_out => return format!("A post was being sent when Shale closed.{out}"),
+        (None, _) => return "A post you were writing was kept. It has not been sent.".to_string(),
+        (Some(p), Status::TextOnly(_)) if p.why == Why::Account => "The account of the post you were writing is not in Shale's settings any more.",
+        (Some(p), _) if p.why == Why::Account => "The post you were writing was kept because its account was not in Shale's settings.",
+        (Some(_), _) => "The tab of the post you were writing was closed.",
+    };
+    if kept.saved.maybe_out {
+        format!("{lead} The post is kept.{out}")
+    } else {
+        format!("{lead} The post is kept and has not been sent.")
+    }
+}
+
 /// Show the notice while a kept post waits. Every control puts its place into `rects` under `kept-post:…` (tests click them there).
 pub fn notice(ctx: &egui::Context, st: &mut SocialState, accounts: &[SocialAccountEntry]) -> Option<Act> {
     let kept = st.kept.as_ref()?;
     let status = kept.status(accounts);
-    let head = if kept.saved.maybe_out { "A post was being sent when Shale closed. It may be out already: look at your feed before you send it again." } else { "A post you were writing was kept. It has not been sent." };
+    let head = head(kept, &status);
     let (what, text) = (kept.describe(), kept.saved.plain_text());
     st.rects.retain(|r| !r.0.starts_with("kept-post:"));
     let (mut act, mut copied, mut rects) = (None, false, vec![]);
     // the notices at the bottom left stand one above the other by their measured height (`notice_stack`)
     crate::notice_stack::notice(ctx, "kept-post", crate::notice_stack::Look::Plain, |ui| {
-        let r = ui.add(egui::Label::new(egui::RichText::new(head).color(theme::palette().text)).wrap());
+        let r = ui.add(egui::Label::new(egui::RichText::new(&head).color(theme::palette().text)).wrap());
         rects.push(("kept-post:text".to_string(), r.rect));
         ui.add(egui::Label::new(egui::RichText::new(&what).color(theme::palette().muted)).wrap());
         if let Status::TextOnly(why) = &status {

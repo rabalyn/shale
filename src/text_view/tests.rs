@@ -273,7 +273,7 @@ fn edit_204_highlighting_has_a_size_and_time_budget_and_falls_back_to_plain_text
 fn pdf_046_an_embedded_text_file_is_written_as_a_fenced_block_with_its_language_and_its_name_above() {
     let (v, _d) = vault_with("text-export", &[("Host.md", b"x"), ("code/app.py", b"a = 1\nb = 2\nc = 3\n"), ("log.txt", b"one\ntwo\n"), ("bin.json", b"{\0}")]);
     let host = "# H\n\n![[app.py#L2-L3]]\n\ntext\n\n![[app.py]]\n\n![[log.txt]]\n\n![[bin.json]]\n\n![[app.py#L9]]\n\n- ![[app.py]] in a list\n\n```\n![[app.py]]\n```\n";
-    let out = crate::markdown::export_embeds::expand(&v, Path::new("Host.md"), host);
+    let out = crate::markdown::export_embeds::expand(&v, Path::new("Host.md"), host, crate::markdown::export_scope::Scope::All);
     let expect = "\n*app.py, lines 2-3*\n\n```py\nb = 2\nc = 3\n```\n";
     assert!(out.contains(expect), "{out}");
     assert!(out.contains("*app.py*\n\n```py\na = 1\nb = 2\nc = 3\n```"), "the whole file: {out}");
@@ -290,7 +290,7 @@ fn pdf_046_an_embedded_text_file_is_written_as_a_fenced_block_with_its_language_
 fn pdf_046_a_file_with_backticks_cannot_end_its_block_and_write_markdown_after_it() {
     let hostile = "ok\n```\n# Injected\n![[Secret]]\n````\n[x](javascript:alert(1))\n";
     let (v, _d) = vault_with("text-export-fence", &[("Host.md", b"x"), ("evil.txt", hostile.as_bytes()), ("a_b&c.rs", b"fn a() {}")]);
-    let out = crate::markdown::export_embeds::expand(&v, Path::new("Host.md"), "![[evil.txt]]\n\n![[a_b&c.rs]]\n");
+    let out = crate::markdown::export_embeds::expand(&v, Path::new("Host.md"), "![[evil.txt]]\n\n![[a_b&c.rs]]\n", crate::markdown::export_scope::Scope::All);
     assert!(out.contains("\n`````\nok\n```\n# Injected\n![[Secret]]\n````\n[x](javascript:alert(1))\n`````"), "the fence is longer than any run in the file: {out}");
     assert!(out.contains("*a\\_b\\&c.rs*"), "the name is plain words: {out}");
 }

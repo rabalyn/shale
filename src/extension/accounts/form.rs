@@ -6,27 +6,59 @@
 //! keyring on a thread of its own (a keyring may ask for a password); the account reaches the settings file only after that
 //! worked, and never holds the secret (EXT-094, EXT-104). A blank secret of an account that is edited keeps the stored one,
 //! except when the address changed: a credential is for one server (EXT-042), so it is typed again.
+//!
+//! The buttons of the form (a manifest's account actions and its row actions) make calls of their own (EXT-390): each runs in a helper that is started for
+//! it, from the account as the form holds it now, on a job; [`Form::call_secret`] says which secret that helper uses.
 
 use super::credential;
+use super::logins;
 use super::model::Account;
-use crate::extension::host::Pending;
+use crate::logins::Login;
 use crate::secret::Secret;
 use serde_json::{json, Map, Value};
 use shale_source_protocol::{AccountSchema, FieldKind, Manifest, RowAction};
 use std::collections::BTreeMap;
 use std::sync::mpsc::{Receiver, TryRecvError};
-use std::time::Duration;
+
+/// What a person is told when the address of an account that is edited changed and no secret was typed (EXT-042, EXT-390): a stored secret is for the server it
+/// was stored for.
+const ADDRESS_CHANGED: &str = "The address changed: type the token or password again.";
 
 /// The parameters of a row action for one record (EXT-104): each parameter the declaration names, with the value of the column it names.
 pub fn row_params(action: &RowAction, record: &Value) -> Value {
     Value::Object(action.params.iter().map(|(param, column)| (param.clone(), record.get(column).cloned().unwrap_or(Value::Null))).collect())
 }
 
+/// The answer of a call of the form on its way (EXT-390): what its job brings, the add-on's answer or the reason there is none, or the reason the job ended
+/// without one.
+pub type Answer = Receiver<Result<Result<Value, String>, String>>;
+
 /// What a pressed row action is doing or said (EXT-104).
 enum Call {
-    Running(Pending),
+    Running(Answer),
     /// The answer's `summary` text, or the error in the add-on's words.
     Said(Result<String, String>),
+}
+
+/// The answer, when it has come (without waiting); a job that ended without one is an answer in words.
+fn arrived(answer: &Answer) -> Option<Result<Value, String>> {
+    match answer.try_recv() {
+        Err(TryRecvError::Empty) => None,
+        Ok(Ok(result)) => Some(result),
+        Ok(Err(why)) => Some(Err(why)),
+        Err(TryRecvError::Disconnected) => Some(Err("The call ended without an answer.".to_string())),
+    }
+}
+
+/// Which secret a call of the form is made with (EXT-390, EXT-042).
+#[derive(Debug, PartialEq, Eq)]
+pub enum CallSecret {
+    /// The secret typed in the form, for the address typed: held in memory only.
+    Typed(Secret),
+    /// The stored secret of the keyring: the account is saved and its address is the one the secret was stored for.
+    Stored,
+    /// The credential is a login of the registry (EXT-194): the call is made from the login the form names.
+    Login,
 }
 
 /// A row action that was pressed: what it was asked, so that an answer is only shown for the row as it was asked about, and the state.
@@ -133,8 +165,13 @@ impl Form {
     }
 
     /// A row action was sent: its answer comes to [`Form::poll_calls`].
-    pub fn start_call(&mut self, list: &str, row: usize, asked: Value, pending: Pending) {
-        self.calls.insert((list.to_string(), row), RowCall { asked, call: Call::Running(pending) });
+    pub fn start_call(&mut self, list: &str, row: usize, asked: Value, answer: Answer) {
+        self.calls.insert((list.to_string(), row), RowCall { asked, call: Call::Running(answer) });
+    }
+
+    /// Whether the row action of row `row` of `list` is being answered (a press then starts nothing, EXT-390).
+    pub fn row_running(&self, list: &str, row: usize) -> bool {
+        matches!(self.calls.get(&(list.to_string(), row)), Some(RowCall { call: Call::Running(_), .. }))
     }
 
     /// A row action that could not be sent.
@@ -143,8 +180,8 @@ impl Form {
     }
 
     /// An account action was sent: its answer comes to [`Form::poll_calls`].
-    pub fn start_action(&mut self, action: &str, pending: Pending) {
-        self.account_calls.insert(action.to_string(), Call::Running(pending));
+    pub fn start_action(&mut self, action: &str, answer: Answer) {
+        self.account_calls.insert(action.to_string(), Call::Running(answer));
     }
 
     /// An account action that could not be sent.
@@ -164,10 +201,8 @@ impl Form {
     /// What row `row` of `list` shows: nothing, a spinner, or the answer, when it was asked about the row as it is (`asked`, from [`Form::asked`]).
     pub fn row_state(&self, list: &str, row: usize, asked: Option<&Value>) -> RowState {
         match self.calls.get(&(list.to_string(), row)) {
-            Some(c) if Some(&c.asked) == asked => match &c.call {
-                Call::Running(_) => RowState::Running,
-                Call::Said(r) => RowState::Said(r.clone()),
-            },
+            Some(RowCall { call: Call::Running(_), .. }) => RowState::Running,
+            Some(RowCall { asked: was, call: Call::Said(r) }) if Some(was) == asked => RowState::Said(r.clone()),
             _ => RowState::Idle,
         }
     }
@@ -176,22 +211,58 @@ impl Form {
     pub fn poll_calls(&mut self) -> bool {
         let mut waiting = false;
         for c in self.calls.values_mut() {
-            if let Call::Running(p) = &c.call {
-                match p.wait(Duration::ZERO) {
+            if let Call::Running(rx) = &c.call {
+                match arrived(rx) {
                     None => waiting = true,
-                    Some(answer) => c.call = Call::Said(answer.map(|v| said(&v)).map_err(|e| e.message)),
+                    Some(answer) => c.call = Call::Said(answer.map(|v| said(&v))),
                 }
             }
         }
         for c in self.account_calls.values_mut() {
-            if let Call::Running(p) = &*c {
-                match p.wait(Duration::ZERO) {
+            if let Call::Running(rx) = &*c {
+                match arrived(rx) {
                     None => waiting = true,
-                    Some(answer) => *c = Call::Said(answer.map(|v| add_example(&mut self.account.values, &v).unwrap_or_else(|| said(&v))).map_err(|e| e.message)),
+                    Some(answer) => *c = Call::Said(answer.map(|v| add_example(&mut self.account.values, &v).unwrap_or_else(|| said(&v)))),
                 }
             }
         }
         waiting
+    }
+
+    /// The account is one that is edited and its address is not the one it was saved with: a secret stored for it is for another server (EXT-042).
+    fn address_changed(&self) -> bool {
+        self.editing && self.account.base() != self.original_url
+    }
+
+    /// What is wrong with the account's address, which a call of the form is not made with (EXT-390): the part of the check of saving that is about `url`, not
+    /// the name and the folder, which a call does not need.
+    pub fn call_problem(&self, manifest: &Manifest) -> Option<String> {
+        self.account.url_problem(&manifest.account_schema.clone().unwrap_or_default(), manifest.credential.is_some())
+    }
+
+    /// Which secret a call of the form is made with, or why there is none (EXT-390, EXT-042; nothing is started then):
+    /// * the secret typed in the form, for the address typed (it is held in memory only: never in the keyring, the settings, a log or the add-on);
+    /// * not typed, a saved account whose address is unchanged: the stored one;
+    /// * not typed, a saved account whose address changed: none, a stored secret is never sent to another server than the one it was stored for;
+    /// * not typed, a new account: none, the missing field is named;
+    /// * a credential that is a login of the registry (EXT-194): the login the form has chosen, none chosen is said.
+    pub fn call_secret(&self, manifest: &Manifest, registry: &[Login]) -> Result<CallSecret, String> {
+        let name = crate::extension::app::page::name_of(&self.addon);
+        let decl = manifest.credential.as_ref().ok_or_else(|| format!("{name} has no credential to connect with"))?;
+        if let Some(by_login) = manifest.account_schema.iter().flat_map(|s| &s.fields).find(|f| f.kind == FieldKind::Login) {
+            return logins::login_of(&self.account, registry).map(|_| CallSecret::Login).ok_or_else(|| format!("{} is required.", by_login.label));
+        }
+        if let Some(typed) = self.secrets.get(&decl.field).filter(|t| !t.is_empty()) {
+            return Ok(CallSecret::Typed(typed.clone()));
+        }
+        match (self.editing, self.address_changed()) {
+            (true, false) => Ok(CallSecret::Stored),
+            (true, true) => Err(ADDRESS_CHANGED.to_string()),
+            (false, _) => {
+                let label = secret_fields(manifest).into_iter().find(|f| f.id == decl.field).map_or_else(|| "Token or password".to_string(), |f| f.label);
+                Err(format!("{label} is required."))
+            }
+        }
     }
 
     /// A save is on its way into the keyring.
@@ -206,12 +277,12 @@ impl Form {
         if let Some(p) = self.account.problem(&schema, manifest.credential.is_some(), &others) {
             return Some(p);
         }
-        let address_changed = self.editing && self.account.base() != self.original_url;
+        let address_changed = self.address_changed();
         for f in secret_fields(manifest) {
             let typed = self.secrets.get(&f.id).is_some_and(|t| !t.is_empty());
             let kept = self.editing && !address_changed;
             if f.required && !typed && !kept {
-                return Some(if address_changed && f.id == manifest.credential.as_ref().map_or("", |c| c.field.as_str()) { "The address changed: type the token or password again.".to_string() } else { format!("{} is required.", f.label) });
+                return Some(if address_changed && f.id == manifest.credential.as_ref().map_or("", |c| c.field.as_str()) { ADDRESS_CHANGED.to_string() } else { format!("{} is required.", f.label) });
             }
         }
         None

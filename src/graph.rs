@@ -431,12 +431,12 @@ impl GraphView {
     }
 
     /// Take what a file says, which is no change: nothing is written for it (LINK-072).
-    pub(crate) fn apply_file(&mut self, file: views::SavedView) {
+    pub(crate) fn apply_file(&mut self, file: views::SavedView, bytes: Vec<u8>) {
         if !file.name.is_empty() {
             self.name = file.name.clone();
         }
         self.set_look(&file.look);
-        self.save = views::Autosave::loaded(file);
+        self.save = views::Autosave::loaded(file, bytes);
     }
 
     /// Apply a click that changes the view itself: the layout, the filter, the follow switch. Whether it changed.
@@ -482,21 +482,30 @@ impl GraphView {
         }
     }
 
-    /// Write the view to its file when its time has come, or when `force` says so (LINK-072). Whether a file was written; a problem as text.
-    pub(crate) fn write(&mut self, store: &views::Store, now: Instant, unix: u64, force: bool) -> Result<bool, String> {
+    /// Write the view to its file when its time has come, or when `force` says so (LINK-072). Whether a file was written, and the sentence that tells the other version
+    /// of the file that was kept as a copy while this one was saved (#1433); a problem as text.
+    pub(crate) fn write(&mut self, store: &views::Store, now: Instant, unix: u64, force: bool) -> Result<(bool, Option<String>), String> {
         if !(force || self.save.is_due(now)) {
-            return Ok(false);
+            return Ok((false, None));
         }
         let look = self.look();
-        self.save.save(store, &self.id, &self.name, &look, unix).map_err(|e| crate::i18n::tr_args("graph-view-save-failed", &[("name", self.title()), ("why", &e.to_string())]))
+        let saved = self.save.save(store, &self.id, &self.name, &look, unix).map_err(|e| crate::i18n::tr_args("graph-view-save-failed", &[("name", self.title()), ("why", &e.to_string())]))?;
+        let said = (!saved.kept.is_empty()).then(|| {
+            let copies = saved.kept.iter().map(|c| c.display().to_string()).collect::<Vec<_>>().join(", ");
+            crate::i18n::tr_args("graph-view-kept", &[("name", self.title()), ("copies", &copies)])
+        });
+        Ok((saved.wrote, said))
     }
 
-    /// Write a change that waits, now (a tab or the vault closes). A problem as text.
+    /// Write a change that waits, now (a tab or the vault closes). A problem as text, or the sentence about a kept copy.
     pub(crate) fn flush(&mut self, store: &views::Store) -> Option<String> {
         if !self.save.pending() {
             return None;
         }
-        self.write(store, Instant::now(), crate::scheduler::unix_now(), true).err()
+        match self.write(store, Instant::now(), crate::scheduler::unix_now(), true) {
+            Ok((_, said)) => said,
+            Err(e) => Some(e),
+        }
     }
 
     /// How many notes the limit leaves out (LINK-029).

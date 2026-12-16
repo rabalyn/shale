@@ -28,7 +28,7 @@
 //! `core.autocrlf=false`) plus a file `worktree` with the vault folder it belongs to. Git runs with
 //! `--git-dir=<it> --work-tree=<vault>`.
 
-use super::{ensure_idle, Git, Options, Out, TreeLock};
+use super::{ensure_idle, names, Git, Options, Out, TreeLock};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
@@ -394,20 +394,14 @@ pub enum Outcome {
     Busy(String),
 }
 
-fn pathspec(p: &Path) -> OsString {
-    let mut s = OsString::from(":(literal)");
-    s.push(crate::vault::rel_to_string(p));
-    s
-}
-
-/// `*?[\` of a folder name made literal for a glob pathspec.
-fn glob_escape(s: &str) -> String {
-    let mut out = String::new();
-    for c in s.chars() {
-        if "*?[\\".contains(c) {
-            out.push('\\');
+/// `*?[\` of a folder name made literal for a glob pathspec: on the bytes of the name (the escaped characters are ASCII), so a name that is not UTF-8 stays what it is (#1484).
+fn glob_escape(s: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(s.len());
+    for b in s {
+        if b"*?[\\".contains(b) {
+            out.push(b'\\');
         }
-        out.push(c);
+        out.push(*b);
     }
     out
 }
@@ -428,13 +422,19 @@ fn excludes() -> Vec<OsString> {
     out
 }
 
-/// One `git add` per kind: a pathspec that matches nothing makes git add nothing at all.
-fn kind_globs(dir: &str) -> Vec<Vec<OsString>> {
-    let base = if dir.is_empty() { String::new() } else { format!("{}/", glob_escape(dir)) };
+/// One `git add` per kind: a pathspec that matches nothing makes git add nothing at all. `dir` is the folder (empty: the vault), as its bytes.
+fn kind_globs(dir: &Path) -> Vec<Vec<OsString>> {
+    let mut base = b":(icase,glob)".to_vec();
+    if !dir.as_os_str().is_empty() {
+        base.extend(glob_escape(&names::bytes_of(dir)));
+        base.push(b'/');
+    }
     ["*.md", "*.excalidraw", "*.canvas"]
         .iter()
         .map(|g| {
-            let mut v: Vec<OsString> = vec![OsString::from(format!(":(icase,glob){base}**/{g}"))];
+            let mut spec = base.clone();
+            spec.extend(format!("**/{g}").bytes());
+            let mut v: Vec<OsString> = vec![names::os_string(spec)];
             v.extend(excludes());
             v
         })
@@ -466,14 +466,14 @@ fn text_wanted(repo: &Repo, p: &Path, abs: &Path, reason: Reason) -> Result<bool
     if matches!(reason, Reason::Save | Reason::Idle | Reason::Close | Reason::Restore) {
         return Ok(true);
     }
-    let known = repo.run(&osv!["--literal-pathspecs", "ls-files", "-z", "--", crate::vault::rel_to_string(p)])?;
+    let known = repo.run(&osv!["--literal-pathspecs", "ls-files", "-z", "--", names::arg(p)])?;
     Ok(known.ok && !known.stdout.is_empty())
 }
 
 fn plan(repo: &Repo, req: &Request) -> Result<Plan, String> {
     let mut plan = Plan { literal: vec![], globs: vec![] };
     if req.reason == Reason::Initial {
-        plan.globs.extend(kind_globs(""));
+        plan.globs.extend(kind_globs(Path::new("")));
         return Ok(plan);
     }
     let mut seen = HashSet::new();
@@ -484,19 +484,19 @@ fn plan(repo: &Repo, req: &Request) -> Result<Plan, String> {
         let abs = repo.vault.join(p);
         if abs.is_dir() {
             if !skipped(p) && !p.components().any(|c| c.as_os_str().to_string_lossy().starts_with('.')) {
-                plan.globs.extend(kind_globs(&crate::vault::rel_to_string(p)));
+                plan.globs.extend(kind_globs(p));
             }
         } else if abs.symlink_metadata().is_ok() {
             if tracked(p) && text_wanted(repo, p, &abs, req.reason)? {
-                plan.literal.push(pathspec(p));
+                plan.literal.push(names::literal(p));
             }
         } else if !skipped(p) && !p.components().any(|c| c.as_os_str().to_string_lossy().starts_with('.')) {
             // gone: only what the repository knows can change (a deletion or the old side of a move)
-            let known = repo.run(&osv!["--literal-pathspecs", "ls-files", "-z", "--", crate::vault::rel_to_string(p)])?;
-            let names: Vec<&[u8]> = known.stdout.split(|b| *b == 0).filter(|n| !n.is_empty()).collect();
-            let is_file = names.len() == 1 && names[0] == crate::vault::rel_to_string(p).as_bytes();
-            if known.ok && !names.is_empty() && (!is_file || tracked(p)) {
-                plan.literal.push(pathspec(p));
+            let known = repo.run(&osv!["--literal-pathspecs", "ls-files", "-z", "--", names::arg(p)])?;
+            let listed: Vec<&[u8]> = known.stdout.split(|b| *b == 0).filter(|n| !n.is_empty()).collect();
+            let is_file = listed.len() == 1 && listed[0] == names::bytes_of(p).as_slice();
+            if known.ok && !listed.is_empty() && (!is_file || tracked(p)) {
+                plan.literal.push(names::literal(p));
             }
         }
     }
@@ -573,7 +573,7 @@ fn commit(repo: &Repo, opts: &Options, req: &Request) -> Result<Outcome, String>
     let held = opts.holding.as_ref().map(|h| super::holding::held(&repo.vault, h)).unwrap_or_default();
     if !held.is_empty() {
         let held_specs: Vec<OsString> = held.iter().map(|p| super::literal_exclude(p)).collect();
-        plan.literal.retain(|s| !held.iter().any(|p| *s == pathspec(p)));
+        plan.literal.retain(|s| !held.iter().any(|p| *s == names::literal(p)));
         for g in &mut plan.globs {
             g.extend(held_specs.iter().cloned());
         }
@@ -600,7 +600,13 @@ fn commit(repo: &Repo, opts: &Options, req: &Request) -> Result<Outcome, String>
     }
     let mut d = osv!["diff", "--cached", "--name-only", "--no-renames", "-z", "--"].to_vec();
     d.extend(specs);
-    let staged: Vec<OsString> = repo.ok(&d)?.stdout.split(|b| *b == 0).filter(|s| !s.is_empty()).map(|s| OsString::from(String::from_utf8_lossy(s).into_owned())).collect();
+    // (the names as git gives them, bytes; SYNC-143: in the vault's own repository the names of a pair that the disk takes as one are never committed, the one file would be committed under
+    // both. The separate history store is never pushed and has no such pair to fear: it keeps what was saved)
+    let mut staged: Vec<PathBuf> = names::paths(&repo.ok(&d)?.stdout)?;
+    if in_vault && !staged.is_empty() {
+        let pair_names = super::same_name::head_pair_names(&repo.git, &repo.vault)?;
+        staged.retain(|p| !pair_names.contains(p));
+    }
     if staged.is_empty() {
         return Ok(Outcome::Unchanged);
     }
@@ -616,11 +622,7 @@ fn commit(repo: &Repo, opts: &Options, req: &Request) -> Result<Outcome, String>
     if in_vault {
         // only these paths, never what else is staged in the repository
         c.extend(osv!["--only", "--"]);
-        c.extend(staged.iter().map(|n| {
-            let mut s = OsString::from(":(literal)");
-            s.push(n);
-            s
-        }));
+        c.extend(staged.iter().map(|n| names::literal(n)));
     }
     if let Err(e) = repo.ok(&c) {
         return busy(e);
@@ -661,6 +663,11 @@ fn split_records(out: &[u8]) -> Vec<(String, i64, String, Vec<u8>)> {
     records
 }
 
+/// A number of lines of `--numstat` (`-` for a binary file gives None).
+fn line_count(field: &[u8]) -> Option<u32> {
+    std::str::from_utf8(field).ok()?.parse().ok()
+}
+
 /// The versions of `path`, newest first, at most `limit`, following renames (SYNC-041). A commit
 /// that did not change the file (a merge) is not a version.
 pub fn versions(repo: &Repo, path: &Path, limit: usize) -> Result<Vec<Version>, String> {
@@ -669,24 +676,26 @@ pub fn versions(repo: &Repo, path: &Path, limit: usize) -> Result<Vec<Version>, 
         return Ok(vec![]); // nothing committed yet
     }
     let mut a = osv!["--literal-pathspecs", "log", "--follow", "-z", "-M", "--numstat", LOG_FORMAT].to_vec();
-    a.extend(osv!["-n", limit.to_string(), "--", crate::vault::rel_to_string(path)]);
+    a.extend(osv!["-n", limit.to_string(), "--", names::arg(path)]);
     let out = repo.ok(&a)?;
     let mut list = vec![];
     for (commit, time, message, rest) in split_records(&out.stdout) {
         let mut tokens = rest.split(|b| *b == 0).filter(|t| !t.is_empty());
         let Some(first) = tokens.next() else { continue };
-        let first = String::from_utf8_lossy(first).into_owned();
-        let mut parts = first.splitn(3, '\t');
-        let (added, removed, name) = (parts.next().unwrap_or("-"), parts.next().unwrap_or("-"), parts.next().unwrap_or(""));
+        // `added\tremoved\tname`, the name as bytes (#1484)
+        let mut parts = first.splitn(3, |b| *b == b'\t');
+        let (added, removed, name) = (parts.next().unwrap_or(&b"-"[..]), parts.next().unwrap_or(&b"-"[..]), parts.next().unwrap_or_default());
         let at = if name.is_empty() {
             // a rename: the old name, then the new one
             let _old = tokens.next();
-            tokens.next().map(|n| String::from_utf8_lossy(n).into_owned()).unwrap_or_default()
+            tokens.next().unwrap_or_default()
         } else {
-            name.to_string()
+            name
         };
-        let lines = added.parse::<u32>().ok().zip(removed.parse::<u32>().ok());
-        list.push(Version { commit, time, meta: parse_message(&message), path: PathBuf::from(at), lines, binary: lines.is_none() });
+        let lines = line_count(added).zip(line_count(removed));
+        // a name that this system cannot hold (not UTF-8 on Windows) names no file that could be read here: that version is left out, the others are listed
+        let Ok(path) = names::path_of(at) else { continue };
+        list.push(Version { commit, time, meta: parse_message(&message), path, lines, binary: lines.is_none() });
     }
     Ok(list)
 }
@@ -696,7 +705,7 @@ pub fn content_at(repo: &Repo, commit: &str, path: &Path) -> Result<Vec<u8>, Str
     if commit.starts_with('-') {
         return Err("not a commit".into());
     }
-    Ok(repo.ok(&osv!["cat-file", "blob", format!("{commit}:{}", crate::vault::rel_to_string(path))])?.stdout)
+    Ok(repo.ok(&osv!["cat-file", "blob", names::rev_path(commit, path)])?.stdout)
 }
 
 /// A deleted note or drawing (SYNC-040).
@@ -721,22 +730,24 @@ pub fn deleted(repo: &Repo, limit: usize) -> Result<Vec<Deleted>, String> {
     let mut seen = HashSet::new();
     for (commit, time, message, rest) in split_records(&out.stdout) {
         let meta = parse_message(&message);
-        let mut tokens = rest.split(|b| *b == 0).filter(|t| !t.is_empty()).map(|t| String::from_utf8_lossy(t).into_owned());
+        // the names as bytes, never as lossy text: two names that differ in an invalid byte are two notes (#1484)
+        let mut tokens = rest.split(|b| *b == 0).filter(|t| !t.is_empty());
         while let Some(status) = tokens.next() {
-            let (gone, to) = match status.chars().next() {
-                Some('R') => {
+            let (gone, to) = match status.first() {
+                Some(b'R') => {
                     let (old, new) = (tokens.next().unwrap_or_default(), tokens.next().unwrap_or_default());
                     (old, Some(new))
                 }
                 _ => (tokens.next().unwrap_or_default(), None),
             };
             // a move to the trash is a deletion; any other move keeps the note
-            if to.as_deref().is_some_and(|n| !n.starts_with(".trash/")) {
+            if to.is_some_and(|n| !n.starts_with(b".trash/")) {
                 continue;
             }
-            let path = PathBuf::from(&gone);
-            let hidden = gone.split('/').any(|c| c.starts_with('.'));
-            if hidden || !tracked(&path) || repo.vault.join(&path).exists() || !seen.insert(gone.clone()) {
+            // a name that this system cannot hold (not UTF-8 on Windows) cannot be restored here either: it is left out of the list
+            let Ok(path) = names::path_of(gone) else { continue };
+            let hidden = gone.split(|b| *b == b'/').any(|c| c.starts_with(b"."));
+            if hidden || !tracked(&path) || repo.vault.join(&path).exists() || !seen.insert(path.clone()) {
                 continue;
             }
             list.push(Deleted { path, commit: commit.clone(), time, meta: meta.clone() });
@@ -754,9 +765,10 @@ pub fn deleted_content(repo: &Repo, d: &Deleted) -> Result<Vec<u8>, String> {
     content_at(repo, &format!("{}^", d.commit), &d.path)
 }
 
-/// `dir/Name (restored).md`, then `Name (restored 2).md` while the name is taken (SYNC-040).
+/// `dir/Name (restored).md`, then `Name (restored 2).md` while the name is taken (SYNC-040). The bytes of a name that is not UTF-8 stay: the copy of `caf\xe9.md`
+/// is `caf\xe9 (restored).md`, never a name with U+FFFD that the note did not have (SYNC-144).
 pub fn restored_name(path: &Path, taken: impl Fn(&Path) -> bool) -> PathBuf {
-    super::numbered_name(path, "restored", taken)
+    super::numbered_name_exact(path, "restored", taken)
 }
 
 /// When snapshots are due (SYNC-033): a pure schedule, with the time passed in (seconds, any
@@ -865,3 +877,5 @@ pub mod thin;
 
 #[cfg(test)]
 pub(crate) mod history_tests;
+#[cfg(all(test, target_os = "linux"))]
+mod non_utf8_tests;

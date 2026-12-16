@@ -99,7 +99,7 @@ impl Text {
 impl ShaleApp {
     /// Save what can be saved and put the rest into the recovery folder; what is kept in no place is returned, so that the caller can ask. Each step stands apart: one that
     /// panics is a text of its own that is not known to be kept. `wait` is the longest a wait for the lock of the vault's files takes (what the window's own
-    /// waits are, and the settings of the vault, are restored afterwards).
+    /// waits are, and the settings of the vault, are restored afterwards). It does not run the updates of the group lists in closed notes: nothing typed is lost there (PPL-057).
     pub(crate) fn keep_texts(&mut self, wait: Duration) -> Vec<Unkept> {
         let before = (self.tree_wait, self.sync.tree_wait);
         let wait = self.sync.tree_wait.unwrap_or(self.tree_wait).min(wait);
@@ -205,7 +205,8 @@ impl ShaleApp {
     pub(crate) fn keep_post_at_exit(&mut self) -> Vec<Unkept> {
         let accounts = self.cfg.social_accounts.clone();
         let Err(e) = self.social.keep_flush(&accounts) else { return Vec::new() };
-        let text = self.social.compose.as_ref().map(crate::social::draft_keep::rescue_text).unwrap_or_default();
+        // the box, or the parked box when its account or tab was gone (#1511)
+        let text = self.social.unsent_text();
         let rel = PathBuf::from("social-post.txt");
         match self.place_text("post", &rel, text.as_bytes()) {
             Ok(_) => {

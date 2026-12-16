@@ -121,20 +121,8 @@ impl ShaleApp {
                 self.open_addon_page(&id, None);
                 continue;
             }
-            let added = a == crate::chat::accounts_ui::Action::AddDemo;
-            let removed = match &a {
-                crate::chat::accounts_ui::Action::Remove(id) => Some(id.clone()),
-                _ => None,
-            };
-            let did = crate::chat::accounts_ui::apply(&mut self.cfg.chat_accounts, &mut self.chat, a);
-            // Remove is the person's act: the messages of the account that could not be sent go (CHAT-565)
-            if let Some(id) = removed {
-                self.chat.account_removed(&id, self.cfg.chat_accounts.is_empty());
-            }
-            // the first account brings the Chat icon to the ribbon (CHAT-109)
-            if added && did && self.side.layout.restore(crate::sidebar::Item::CHAT) {
-                self.side.layout.store(&mut self.cfg);
-            }
+            // Remove, Sign out and Forget locally ask first when they would delete messages that could not be sent (CHAT-575)
+            let did = self.chat_account_action(a, false);
             changed |= did;
         }
         changed

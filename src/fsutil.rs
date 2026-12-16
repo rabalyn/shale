@@ -296,6 +296,22 @@ pub fn set_aside(path: &Path) -> io::Result<PathBuf> {
     Ok(kept)
 }
 
+/// Keep the unusable record `path` of the vault `root` beside itself under [`broken_name`], so that a new one can start and nothing is lost (#1433): the move is made only
+/// after [`ensure_no_links`], so a link in the way (`.shale`, the trash folder) is an error and nothing outside the vault is renamed (SEC-047, SEC-056). Never over a file.
+/// `Some(new path)` when it was moved, `None` when it is gone already; a warning says where it went, `what` names it ("the record of downloaded files").
+pub fn keep_beside(root: &Path, path: &Path, what: &str) -> io::Result<Option<PathBuf>> {
+    ensure_no_links(root, path)?;
+    let kept = broken_name(path);
+    match rename_noreplace(path, &kept) {
+        Ok(()) => {
+            tracing::warn!("{what} could not be used; it is kept as {}", kept.display());
+            Ok(Some(kept))
+        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
 /// Open an owner-only file for a debug log (not user data): started empty, or with `append`
 /// added to. Created with mode 0600. A link at `path` is an error and is never followed (#1360).
 pub fn open_private_log(path: &Path, append: bool) -> io::Result<File> {

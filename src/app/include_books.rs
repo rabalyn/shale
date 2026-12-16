@@ -78,13 +78,13 @@ impl ShaleApp {
             return Ok(());
         }
         let Some(v) = self.vault.as_mut() else { return Err("No vault is open".into()) };
-        let bytes = crate::fsutil::read(v.abs(rel)).map_err(|e| format!("Could not change “{name}”: {e}"))?;
-        let text = String::from_utf8(bytes.clone()).map_err(|_| format!("“{name}” is not readable text, so it is not changed"))?;
+        // read as the vault reads a note: the text has no byte order mark, and the stamp is over that text (#1479)
+        let (text, _) = crate::vault::read_note_file(&v.abs(rel)).map_err(|_| format!("“{name}” is not readable text, so it is not changed"))?;
         let new = change(&text);
         if new == text {
             return Ok(());
         }
-        match v.save_checked(rel, &new, Stamp::of_bytes(&bytes)) {
+        match v.save_checked(rel, &new, Stamp::of(&text)) {
             Ok(Saved::Written(_)) => Ok(()),
             Ok(Saved::Conflict { copy, .. }) => Err(format!("“{name}” was changed by another program, so it is not changed; the choice is in “{}”", rel_to_string(&copy))),
             Err(e) => Err(format!("Could not change “{name}”: {e}")),

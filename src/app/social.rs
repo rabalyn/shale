@@ -202,6 +202,9 @@ impl ShaleApp {
         if self.social.poll() {
             ctx.request_repaint();
         }
+        // a box whose account or tab is gone is parked as a kept post, before it is written (SOC-085, #1511, #1525)
+        let tabs: Vec<u64> = self.all_tabs().map(|t| t.id).collect();
+        self.social.park_lost(&self.cfg.social_accounts, &tabs, crate::scheduler::now());
         // the post that is being written is kept on disk (SOC-085); a failure is told once
         self.social.keep_tick(&self.cfg.social_accounts, crate::scheduler::now());
         for m in std::mem::take(&mut self.social.messages) {

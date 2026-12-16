@@ -9,12 +9,14 @@ mod store;
 #[cfg(test)]
 mod tests;
 
-pub use store::{default_dir, dismiss, is_inside, is_report_in, list, load, mark_unseen, previous_times, save_tab_copy, started_times, tab_copies_dir, unseen, write, write_unseen};
+pub use store::{default_dir, dismiss, is_inside, is_report_in, list, list_jobs, load, mark_unseen, previous_times, save_tab_copy, started_times, tab_copies_dir, unseen, write, write_job, write_unseen};
 
 use std::path::Path;
 
 /// How many reports are kept (CRASH-003).
 pub const KEEP: usize = 10;
+/// How many reports of failed jobs are kept, apart from the reports of crashes (CRASH-012): a job's report never pushes a crash report out.
+pub const JOB_KEEP: usize = 10;
 /// The most characters of the program's own message (CRASH-002).
 pub const MAX_MESSAGE_CHARS: usize = 2_000;
 /// The most bytes of the line of facts.
@@ -28,8 +30,10 @@ pub const RESTART_GAP_SECS: u64 = 600;
 
 /// The version of the format of the file.
 const FORMAT: &str = "1";
-/// The first line of every report.
+/// The first line of the report of a crash.
 const HEADER: &str = "Shale crash report";
+/// The first line of the report of a job that failed (CRASH-012). A reader of the older format finds no `crash-` file for it and so never reads it.
+const JOB_HEADER: &str = "Shale job report";
 /// The line that starts the program's own message.
 const MESSAGE_MARK: &str = "--- the program's own message (it can hold text of your notes) ---";
 /// What replaces the end of a text that was cut.
@@ -69,6 +73,8 @@ pub struct Report {
     pub message: String,
     /// the message was longer and is cut
     pub message_cut: bool,
+    /// the report is the one of a job that failed, not of a crash: the plain word of the job (CRASH-012)
+    pub job: Option<String>,
 }
 
 /// When a run started and when it crashed (seconds since 1970): what the rule of a repeat looks at.
@@ -93,7 +99,14 @@ impl Report {
             facts,
             message,
             message_cut,
+            job: None,
         }
+    }
+
+    /// The report of a job that failed (CRASH-012): the same fields and limits as [`Report::new`], marked as the report of `job` (a plain word). `crashed` is
+    /// the time of the failure. It is no crash: it is kept in its own files and counts for none of the rules of a crash.
+    pub fn for_job(parts: &Parts<'_>, job: &str, home: Option<&Path>) -> Report {
+        Report { job: Some(plain_word(job, 40)), ..Report::new(parts, home) }
     }
 
     /// The times of the rule of a repeat.
@@ -109,7 +122,10 @@ impl Report {
     /// The text of the report with the program's own message (`with_message`) or without it: what "Copy report" copies (CRASH-004). The message can hold
     /// text of a note, a mail or a chat, so a copy that leaves the computer has it only when the person said so.
     pub fn render(&self, with_message: bool) -> String {
-        let mut text = format!("{HEADER}\nformat: {FORMAT}\nversion: {}\nbuild: {}\nstarted: {}\ncrashed: {}\nplace: {}\nview: {}\nfacts: {}\n", self.version, self.build, self.started, self.crashed, self.place, self.view, self.facts);
+        let header = if self.job.is_some() { JOB_HEADER } else { HEADER };
+        let job_line = self.job.as_ref().map_or_else(String::new, |job| format!("job: {job}\n"));
+        let mut text =
+            format!("{header}\nformat: {FORMAT}\n{job_line}version: {}\nbuild: {}\nstarted: {}\ncrashed: {}\nplace: {}\nview: {}\nfacts: {}\n", self.version, self.build, self.started, self.crashed, self.place, self.view, self.facts);
         if with_message {
             text.push_str(&format!("message cut: {}\n{MESSAGE_MARK}\n{}\n", if self.message_cut { "yes" } else { "no" }, self.message));
         } else {
@@ -129,9 +145,11 @@ impl Report {
         }
         let (head, message) = text.split_once(&format!("\n{MESSAGE_MARK}\n")).ok_or("the part with the program's message is missing")?;
         let mut lines = head.lines();
-        if lines.next() != Some(HEADER) {
-            return Err("the file is not a Shale crash report".to_string());
-        }
+        let is_job = match lines.next() {
+            Some(HEADER) => false,
+            Some(JOB_HEADER) => true,
+            _ => return Err("the file is not a Shale crash report".to_string()),
+        };
         let field = |key: &str| head.lines().skip(1).find_map(|l| l.strip_prefix(key).and_then(|rest| rest.strip_prefix(": "))).ok_or_else(|| format!("the field {key} is missing"));
         if field("format")? != FORMAT {
             return Err("the report is of a format this Shale does not know".to_string());
@@ -155,6 +173,7 @@ impl Report {
             facts: facts.to_string(),
             message: message.to_string(),
             message_cut: field("message cut")? == "yes",
+            job: if is_job { Some(field("job")?.to_string()) } else { None },
         })
     }
 }

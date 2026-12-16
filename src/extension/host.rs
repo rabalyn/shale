@@ -7,19 +7,20 @@
 use super::check::{admit_features, check, check_build, check_hello, refusal, Checked, Incoming};
 use super::launch::{Launcher, Link};
 use super::net::NetService;
+use super::services::binding::Asked;
 use super::services::ServiceHandler;
 use super::supervise::{idle_expired, Next, Restarts, Timing};
 use crate::chat::Waker;
 use serde_json::Value;
-use shale_source_protocol::framing::{write_message, FrameError, Id, Message, RpcError, INTERNAL_ERROR, METHOD_NOT_FOUND};
+use shale_source_protocol::framing::{message_line, FrameError, Id, LineError, Message, RpcError, INTERNAL_ERROR, MAX_LINE, MESSAGE_TOO_LONG, METHOD_NOT_FOUND};
 use shale_source_protocol::transport::Endpoint;
 use shale_source_protocol::{feature, methods, negotiate, Hello, Negotiated, ProtocolVersion};
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::io;
+use std::io::{self, Write};
 use std::process::Child;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{channel, sync_channel, Receiver, RecvTimeoutError, Sender, SyncSender};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::{Duration, Instant};
 
 /// The most checked notifications that wait to be read; more are dropped and counted (a flood is not trusted).
@@ -83,6 +84,11 @@ impl Config {
     pub fn new(id: &str, waker: Waker) -> Config {
         Config { id: id.to_string(), features: Vec::new(), allow_experimental: false, timing: Timing::default(), waker, services: None, net: None }
     }
+
+    /// The `ssp/hello` the host sends with this configuration: the versions its features need and the features it admits.
+    pub fn hello(&self) -> Hello {
+        Hello { features: admit_features(self.features.clone(), self.allow_experimental), ..Hello::new(versions_for(&self.features), &[]) }
+    }
 }
 
 /// Where the extension is, for the UI (the banner of a crash loop, EXT-002).
@@ -133,9 +139,20 @@ struct Shared {
     negotiated: Mutex<Option<Negotiated>>,
     accounts: Mutex<HashSet<String>>,
     incoming: Mutex<VecDeque<Incoming>>,
+    /// The accounts a `chat/rooms` message of was dropped (refused by the checks or for a full queue), until [`Host::take_dropped_rooms`] (EXT-309).
+    lost_rooms: Mutex<HashSet<String>>,
     dropped: AtomicU64,
     starts: AtomicU64,
     wake: Waker,
+}
+
+/// The account of a `chat/rooms` notification that the host knows (a room list or an upsert); none for anything else, or an account that cannot be read or is unknown.
+fn rooms_account(message: &Message, accounts: &HashSet<String>) -> Option<String> {
+    let Message::Notification(n) = message else { return None };
+    if n.method != shale_source_protocol::CHAT_ROOMS {
+        return None;
+    }
+    n.params.get("account").and_then(Value::as_str).filter(|a| accounts.contains(*a)).map(str::to_string)
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -148,19 +165,24 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 #[derive(Clone)]
 pub struct Requester {
     tx: SyncSender<Input>,
+    /// The services of the extension (EXT-411): weak, so a handle that is kept somewhere does not keep the services of a stopped extension alive.
+    services: Option<Weak<dyn ServiceHandler>>,
 }
 
 impl Requester {
     /// Sends a request; the extension is started first when it is not running. The answer is in the [`Pending`].
     pub fn request(&self, method: &str, params: Value) -> Pending {
         let (reply, answer) = channel();
-        let _ = self.tx.send(Input::Request { method: method.to_string(), params, reply });
+        self.request_into(method, params, reply);
         Pending(answer)
     }
 
-    /// Sends a request whose answer goes to `reply` (a request that was queued while the extension was not there, see [`Pending::channel`]).
+    /// Sends a request whose answer goes to `reply` (a request that was queued while the extension was not there, see [`Pending::channel`]). Every request is
+    /// made here: the services are asked to remember it (EXT-411) before it leaves, and what they keep goes with the reply until it has been answered.
     pub fn request_into(&self, method: &str, params: Value, reply: Sender<Result<Value, RpcError>>) {
-        let _ = self.tx.send(Input::Request { method: method.to_string(), params, reply });
+        let held = self.services.as_ref().and_then(Weak::upgrade).and_then(|services| services.asked(method, &params));
+        // (when the host is gone the send fails and the input is dropped with its guard)
+        let _ = self.tx.send(Input::Request { method: method.to_string(), params, reply: Reply { to: reply, held } });
     }
 }
 
@@ -168,6 +190,7 @@ impl Requester {
 pub struct Host {
     shared: Arc<Shared>,
     tx: SyncSender<Input>,
+    services: Option<Weak<dyn ServiceHandler>>,
     thread: Option<std::thread::JoinHandle<()>>,
 }
 
@@ -175,18 +198,19 @@ impl Host {
     /// Nothing is started: the extension starts with [`Host::ensure_started`] or the first [`Host::request`]
     /// (EXT-002, lazy).
     pub fn new(config: Config, launcher: Box<dyn Launcher>) -> io::Result<Host> {
+        let services = config.services.as_ref().map(Arc::downgrade);
         let shared = Arc::new(Shared {
             status: Mutex::new(Status::Stopped),
             negotiated: Mutex::new(None),
             accounts: Mutex::new(HashSet::new()),
             incoming: Mutex::new(VecDeque::new()),
+            lost_rooms: Mutex::new(HashSet::new()),
             dropped: AtomicU64::new(0),
             starts: AtomicU64::new(0),
             wake: config.waker.clone(),
         });
         let (tx, rx) = sync_channel(INBOX);
-        let ours = Hello::new(versions_for(&config.features), &[]);
-        let ours = Hello { features: admit_features(config.features.clone(), config.allow_experimental), ..ours };
+        let ours = config.hello();
         let supervisor = Supervisor {
             cfg: config,
             ours,
@@ -207,7 +231,7 @@ impl Host {
             long_lived: false,
         };
         let thread = std::thread::Builder::new().name("extension-host".into()).spawn(move || supervisor.run())?;
-        Ok(Host { shared, tx, thread: Some(thread) })
+        Ok(Host { shared, tx, services, thread: Some(thread) })
     }
 
     /// Starts the extension if it is not running (EXT-002); it does not wait for it.
@@ -222,7 +246,7 @@ impl Host {
 
     /// A handle that sends requests from another thread.
     pub fn requester(&self) -> Requester {
-        Requester { tx: self.tx.clone() }
+        Requester { tx: self.tx.clone(), services: self.services.clone() }
     }
 
     pub fn status(&self) -> Status {
@@ -266,6 +290,12 @@ impl Host {
         lock(&self.shared.incoming).drain(..).collect()
     }
 
+    /// The accounts a `chat/rooms` message was dropped for since the last call (refused by the checks, or the queue was full): the room list the person sees may be out of
+    /// date, and a list in parts that lost a part is not whole (EXT-309). Only accounts the host knows are in it (EXT-005), so it is as small as the accounts are.
+    pub fn take_dropped_rooms(&self) -> HashSet<String> {
+        std::mem::take(&mut *lock(&self.shared.lost_rooms))
+    }
+
     /// An extension that holds a long-lived connection (a chat sync) is not stopped for being idle.
     pub fn set_long_lived(&self, on: bool) {
         let _ = self.tx.send(Input::LongLived(on));
@@ -291,7 +321,7 @@ enum Input {
     Request {
         method: String,
         params: Value,
-        reply: Sender<Result<Value, RpcError>>,
+        reply: Reply,
     },
     LongLived(bool),
     Retry,
@@ -313,11 +343,66 @@ enum Phase {
 
 struct Live {
     gen: u64,
+    /// The finished lines the writer thread writes (EXT-201): a message is made JSON, and its length checked, before it is queued here.
+    lines: Sender<Vec<u8>>,
+    /// The messages of the host's services (the connection service, [`NetService`]); a thread of the link makes their lines the same way ([`answer_line`]).
     out: Sender<Message>,
     process: Option<Child>,
 }
 
-type Reply = Sender<Result<Value, RpcError>>;
+/// Where the answer to a request of the host goes, with the request as the services remember it (EXT-411).
+struct Reply {
+    to: Sender<Result<Value, RpcError>>,
+    held: Option<Asked>,
+}
+
+impl Reply {
+    /// Gives the answer. What the services remember of the request goes first, so whoever sees the answer finds the request gone from their table.
+    fn answer(self, outcome: Result<Value, RpcError>) {
+        let Reply { to, held } = self;
+        drop(held);
+        let _ = to.send(outcome);
+    }
+}
+
+/// Why a message of the host did not go out.
+enum Unsent {
+    /// There is no link, or its writer ended.
+    Closed,
+    /// The message is `.0` bytes as a line, more than one line holds (EXT-201).
+    TooLong(usize),
+}
+
+/// The error of a message of the host that is too long (EXT-201): the size is in `data`, so a caller can say it in its own words. `code` is `MESSAGE_TOO_LONG` for a request
+/// the host did not send (it stays in the host), `INTERNAL_ERROR` for an answer that goes over the wire.
+fn too_long(code: i64, bytes: usize, what: &str) -> RpcError {
+    RpcError { data: Some(serde_json::json!({ "bytes": bytes })), ..RpcError::new(code, format!("{what} was not sent: its message is {bytes} bytes, more than the {MAX_LINE} bytes one line holds")) }
+}
+
+/// The error answer in place of an answer of the host that is too long (EXT-201): the helper that waits for the answer to `id` gets this, in words, and goes on.
+fn too_long_answer(id: Id, bytes: usize) -> Message {
+    Message::err(id, too_long(INTERNAL_ERROR, bytes, "the host's answer"))
+}
+
+/// The line of a message that is no request of the host's own (an answer, a notification, the hello, a ping), or none (EXT-201): an answer that is too long is the
+/// error answer with the same id; a notification that is too long is dropped and said in the log (method and size, never content).
+pub(super) fn answer_line(message: &Message) -> Option<Vec<u8>> {
+    match message_line(message) {
+        Ok(line) => Some(line),
+        Err(LineError::TooLong { bytes }) => match message {
+            Message::Response(r) => message_line(&too_long_answer(r.id.clone(), bytes)).ok(),
+            Message::Notification(n) => {
+                tracing::warn!("a notification {} of {bytes} bytes was not sent: more than one line holds", n.method);
+                None
+            }
+            Message::Request(r) => {
+                tracing::warn!("a request {} of {bytes} bytes was not sent: more than one line holds", r.method);
+                None
+            }
+        },
+        Err(LineError::Invalid(_)) => None,
+    }
+}
 
 struct Supervisor {
     cfg: Config,
@@ -443,9 +528,9 @@ impl Supervisor {
         let refusal = |why: &str| RpcError::new(INTERNAL_ERROR, why);
         self.last_activity = now;
         match self.phase {
-            Phase::CrashLoop => drop(reply.send(Err(refusal("the add-on keeps crashing")))),
-            Phase::Refused => drop(reply.send(Err(refusal("the add-on was refused")))),
-            Phase::Waiting { .. } => drop(reply.send(Err(refusal("the add-on is restarting")))),
+            Phase::CrashLoop => reply.answer(Err(refusal("the add-on keeps crashing"))),
+            Phase::Refused => reply.answer(Err(refusal("the add-on was refused"))),
+            Phase::Waiting { .. } => reply.answer(Err(refusal("the add-on is restarting"))),
             Phase::Running => self.send_request(method, params, reply),
             Phase::Handshaking { .. } => self.queued.push((method, params, reply)),
             Phase::Stopped => {
@@ -461,17 +546,34 @@ impl Supervisor {
         id
     }
 
+    /// Sends a message that is no request (an answer, the hello, a ping); an answer that is too long goes as an error answer (EXT-201).
     fn send(&self, message: Message) -> bool {
-        self.link.as_ref().is_some_and(|l| l.out.send(message).is_ok())
+        answer_line(&message).is_some_and(|line| self.send_line(line).is_ok())
     }
 
+    fn send_line(&self, line: Vec<u8>) -> Result<(), Unsent> {
+        self.link.as_ref().ok_or(Unsent::Closed)?.lines.send(line).map_err(|_| Unsent::Closed)
+    }
+
+    /// Sends a request of the host and keeps its reply for the answer. A request that cannot go out (too long, or no link) fails alone, at once, with the reason
+    /// and nothing left in `pending`; the link, the ping and the other requests go on (EXT-201).
     fn send_request(&mut self, method: String, params: Value, reply: Reply) {
         let params = for_negotiated(&method, params, lock(&self.shared.negotiated).as_ref());
         let id = self.take_id();
-        if self.send(Message::request(id, &method, params)) {
-            self.pending.insert(id, reply);
-        } else {
-            let _ = reply.send(Err(stopped()));
+        let sent = match message_line(&Message::request(id, &method, params)) {
+            Ok(line) => self.send_line(line),
+            Err(LineError::TooLong { bytes }) => Err(Unsent::TooLong(bytes)),
+            Err(LineError::Invalid(_)) => Err(Unsent::Closed),
+        };
+        match sent {
+            Ok(()) => {
+                self.pending.insert(id, reply);
+            }
+            Err(Unsent::TooLong(bytes)) => {
+                tracing::warn!(extension = %self.cfg.id, "the request {method} of {bytes} bytes was not sent: more than one line holds");
+                reply.answer(Err(too_long(MESSAGE_TOO_LONG, bytes, &format!("the request {method}"))));
+            }
+            Err(Unsent::Closed) => reply.answer(Err(stopped())),
         }
     }
 
@@ -499,9 +601,10 @@ impl Supervisor {
         };
         self.gen += 1;
         let gen = self.gen;
+        let (lines, lines_rx) = channel::<Vec<u8>>();
         let (out, out_rx) = channel::<Message>();
         // from here on the process, if any, belongs to `self.link`, so a failure below kills it
-        self.link = Some(Live { gen, out, process });
+        self.link = Some(Live { gen, lines: lines.clone(), out, process });
         let tx = self.tx.clone();
         let reading = std::thread::Builder::new().name("extension-reader".into()).spawn(move || {
             let mut endpoint = Endpoint::new(reader, io::sink());
@@ -521,13 +624,21 @@ impl Supervisor {
         });
         let writing = std::thread::Builder::new().name("extension-writer".into()).spawn(move || {
             let mut writer = writer;
-            for message in out_rx {
-                if write_message(&mut writer, &message).is_err() {
+            for line in lines_rx {
+                if writer.write_all(&line).and_then(|()| writer.flush()).is_err() {
                     return;
                 }
             }
         });
-        if let Err(e) = reading.and(writing) {
+        // the messages of the host's services become lines the same way, on a thread of their own (EXT-201)
+        let answering = std::thread::Builder::new().name("extension-answers".into()).spawn(move || {
+            for message in out_rx {
+                if answer_line(&message).is_some_and(|line| lines.send(line).is_err()) {
+                    return;
+                }
+            }
+        });
+        if let Err(e) = reading.and(writing).and(answering) {
             return self.failed(now, &format!("could not start threads: {e}"));
         }
         let id = self.take_id();
@@ -539,8 +650,15 @@ impl Supervisor {
     /// Closes the extension's input, gives it the grace to end, kills it if it does not, and forgets the link.
     /// Requests in flight get an error value.
     fn stop_link(&mut self) {
+        self.close_link();
+        self.answer_open();
+    }
+
+    /// The first half of [`Self::stop_link`]: the link is gone, the requests in flight have no answer yet.
+    fn close_link(&mut self) {
         if let Some(live) = self.link.take() {
             drop(live.out);
+            drop(live.lines);
             if let Some(mut child) = live.process {
                 let end = Instant::now() + self.cfg.timing.stop_grace;
                 loop {
@@ -562,18 +680,24 @@ impl Supervisor {
         if let Some(net) = &self.cfg.net {
             net.end_link();
         }
+    }
+
+    /// The second half of [`Self::stop_link`]: every request that is open gets an error value. After a failure the status is set before this, so whoever sees its
+    /// request fail because the extension died also sees that it is being started again, and does not send the next one into the backoff (EXT-412).
+    fn answer_open(&mut self) {
+        // (every request that is open ends here, with its guard: after a stop nothing of the old link is remembered, EXT-411)
         for (_, reply) in self.pending.drain() {
-            let _ = reply.send(Err(stopped()));
+            reply.answer(Err(stopped()));
         }
         for (_, _, reply) in self.queued.drain(..) {
-            let _ = reply.send(Err(stopped()));
+            reply.answer(Err(stopped()));
         }
     }
 
     /// EXT-002: the extension died, hung or did not answer; it starts again after a backoff, or is in a crash loop.
     fn failed(&mut self, now: Instant, why: &str) {
         tracing::warn!(extension = %self.cfg.id, "{why}");
-        self.stop_link();
+        self.close_link();
         match self.restarts.record_failure(now, &self.cfg.timing) {
             Next::RetryAt { at, attempt } => {
                 self.phase = Phase::Waiting { until: at };
@@ -584,6 +708,7 @@ impl Supervisor {
                 self.set_status(Status::CrashLoop);
             }
         }
+        self.answer_open();
     }
 
     fn refuse(&mut self, why: String) {
@@ -591,6 +716,15 @@ impl Supervisor {
         self.stop_link();
         self.phase = Phase::Refused;
         self.set_status(Status::Refused(why));
+    }
+
+    /// A room list message of `account` was dropped: remembered for the window, which tells the person once (EXT-309).
+    fn lose_rooms(&self, account: Option<String>) {
+        if let Some(account) = account {
+            lock(&self.shared.lost_rooms).insert(account);
+            // (the window is told at once, not at the next repaint that something else asks for)
+            (self.shared.wake)();
+        }
     }
 
     /// EXT-005: a message that is not acted on.
@@ -660,9 +794,12 @@ impl Supervisor {
     fn on_message(&mut self, message: Message, now: Instant) {
         // (a request that is refused is still answered, with an error value: its sender waits for the answer, EXT-055)
         let asked = if let Message::Request(r) = &message { Some(r.id.clone()) } else { None };
+        // (the account of a room list message is taken before `check` consumes it, to remember a drop; only a known account is kept)
+        let rooms_of = rooms_account(&message, &lock(&self.shared.accounts));
         let checked = check(message, &lock(&self.shared.accounts));
         match checked {
             Err(e) => {
+                self.lose_rooms(rooms_of);
                 if let Some(id) = asked {
                     self.send(Message::err(id, refusal(&e)));
                 }
@@ -675,7 +812,10 @@ impl Supervisor {
                     self.next_ping = now + self.cfg.timing.heartbeat;
                 } else if let Some(reply) = self.pending.remove(&n) {
                     self.last_activity = now;
-                    let _ = reply.send(r.outcome);
+                    // (what the add-on sent before this answer was handled before it, on this thread: a `vault/propose` of the action found its request still
+                    // remembered, EXT-411; from here on it is gone)
+                    // `MESSAGE_TOO_LONG` is the host's own and never comes over the wire: an add-on that sends it is not believed (EXT-201)
+                    reply.answer(r.outcome.map_err(|e| if e.code == MESSAGE_TOO_LONG { RpcError { code: INTERNAL_ERROR, ..e } } else { e }));
                     (self.shared.wake)();
                 } else {
                     self.drop_message("an answer to a request nobody made");
@@ -686,6 +826,7 @@ impl Supervisor {
                 let mut queue = lock(&self.shared.incoming);
                 if queue.len() >= MAX_INCOMING {
                     drop(queue);
+                    self.lose_rooms(rooms_of);
                     return self.drop_message("too many notifications wait to be read");
                 }
                 queue.push_back(i);

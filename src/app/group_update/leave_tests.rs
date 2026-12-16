@@ -241,7 +241,7 @@ fn ppl_057_the_end_of_the_program_finishes_a_waiting_update_before_the_history_s
     let recovery = test_dir::TestDir::new("group-leave-recovery-done");
     w.app.recovery.root = recovery.to_path_buf();
     w.app.on_exit();
-    // break: in `end_saves` (program_end.rs) take out the step "the group updates"
+    // break: in `end_saves` (program_end.rs) take out the step "the group lists in closed notes"
     assert_marked(&w);
     assert!(!w.app.history.groups.running());
     assert!(crate::recovery::unseen(&recovery).is_empty(), "nothing was left undone");
@@ -267,6 +267,38 @@ fn ppl_057_what_the_end_of_the_program_could_not_do_is_written_to_the_recovery_f
     w.hl.frames(&mut w.app, 3);
     assert_not_marked(&w);
     assert!(!w.app.history.groups.running(), "the update is not kept for later");
+}
+
+/// The end of a session in a window of the test's own request state (never the process's), with `deadline` for all of it.
+fn end_session(w: &mut W, recovery: &Path, deadline: Duration) {
+    w.app.recovery.root = recovery.to_path_buf();
+    w.app.program_end.source = Box::leak(Box::new(crate::session_end::State::new()));
+    w.app.program_end.deadline = deadline;
+    w.app.end_program(crate::app::program_end::Leave::SessionEnd);
+}
+
+// spec: PPL-057, DATA-028
+#[test]
+fn ppl_057_the_end_of_a_session_finishes_the_updates_and_names_in_the_recovery_folder_those_it_has_no_time_for() {
+    // the lock is free and there is time (the length is only the guard against a hang)
+    let mut w = waiting("session");
+    let dir = test_dir::TestDir::new("group-leave-session");
+    end_session(&mut w, &dir.join("recovery"), Duration::from_secs(120));
+    // break: in `end_saves` (program_end.rs) take out the step "the group lists in closed notes"
+    assert_marked(&w);
+    assert!(crate::recovery::unseen(&dir.join("recovery")).is_empty(), "nothing was left undone");
+    // a sync holds the lock and no time is left: the wait the window normally has would be the guard's
+    let mut w = waiting("session-busy");
+    w.app.tree_wait = Duration::from_secs(120);
+    w.app.sync.tree_wait = Some(Duration::from_secs(120));
+    let _hold = w.app.sync.tree.try_hold().expect("the lock is free");
+    let dir = test_dir::TestDir::new("group-leave-session-busy");
+    let recovery = dir.join("recovery");
+    end_session(&mut w, &recovery, Duration::ZERO);
+    assert!(w.app.sync.tree_wait.is_some_and(|t| t.is_zero()), "the wait was cut to the budget");
+    let text = std::fs::read_to_string(recovery.join(crate::today::today_string()).join("group-updates.txt")).expect("the text is in the recovery folder");
+    assert!(text.contains("Meeting.md") && text.contains("Plan.md"), "{text}");
+    assert_not_marked(&w);
 }
 
 // spec: PPL-057

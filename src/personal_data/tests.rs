@@ -1,6 +1,6 @@
 //! The scan and the memory of the personal-data check (SITE-090, SITE-093), with invented data.
 
-use super::{month_folder_root, scan_files, scan_files_with, scan_vault, Finding, Kind, Known, Memory, ScanFile};
+use super::{file_text, month_folder_root, scan_files, scan_files_with, scan_vault, Finding, Kind, Known, Memory, ScanFile};
 use std::path::Path;
 
 fn kinds(findings: &[Finding]) -> Vec<(&str, Kind)> {
@@ -271,4 +271,130 @@ fn site_100_a_contact_list_that_was_cut_at_its_limit_is_a_finding_and_a_scan_tha
     crate::fsutil::write_atomic(&other.join("Clean.md"), b"nothing\n").unwrap();
     super::scan_vault(&other, &[Path::new("Clean.md")], &[], &Known::default(), false, &mut |_, _| true).unwrap();
     assert!(!other.join(".shale").exists());
+}
+
+// spec: SITE-090, DATA-026
+#[test]
+fn data_026_a_note_with_a_byte_order_mark_is_found_as_a_contact_and_an_imported_note_and_its_stamp_is_of_the_text_without_it() {
+    let (plain, marked) = ("---\ntype: person\nname: Ada Example\n---\nNo more here.\n", "\u{feff}---\ntype: person\nname: Ada Example\n---\nNo more here.\n");
+    // the break: in `ScanFile::text` take out `strip_mark`: `contact` reads the front matter of that text itself, so the `Contact` finding and the stamp check fail (`ImportedNote` alone would survive, `type_value` strips the mark too)
+    let found = scan_files(&[ScanFile::text("People/Ada.md", marked.into())], &["People".to_string()]);
+    assert_eq!(kinds(&found), [("People/Ada.md", Kind::ImportedNote), ("People/Ada.md", Kind::Contact)]);
+    assert_eq!(ScanFile::text("A.md", marked.into()).stamp, ScanFile::text("A.md", plain.into()).stamp, "one text, one stamp");
+    let dir = test_dir::TestDir::new("personal-mark");
+    std::fs::create_dir_all(dir.join("Notes")).unwrap();
+    std::fs::write(dir.join("Notes/Ada.md"), marked).unwrap();
+    let found = scan_vault(&dir, &[Path::new("Notes/Ada.md")], &[], &Known::default(), false, &mut |_, _| true).unwrap();
+    assert!(found.iter().any(|f| f.kind == Kind::Contact), "{found:?}");
+}
+
+fn utf16(text: &str, le: bool, bom: bool) -> Vec<u8> {
+    crate::encoding::Charset::encode_utf16(text, le, bom)
+}
+
+fn scan_one(dir: &Path, rels: &[&str], known: &Known) -> Vec<Finding> {
+    let rels: Vec<&Path> = rels.iter().map(Path::new).collect();
+    scan_vault(dir, &rels, &[], known, true, &mut |_, _| true).unwrap()
+}
+
+// spec: SITE-099, SITE-100, SITE-105, #1487
+#[test]
+fn site_105_names_and_text_in_windows_1252_and_utf16_files_are_found_as_the_vault_reads_them() {
+    let dir = test_dir::TestDir::new("personal-1252");
+    std::fs::create_dir_all(dir.join("Notes")).unwrap();
+    // "Hans Müller" with the single byte 0xFC of Windows-1252
+    crate::fsutil::write_atomic(&dir.join("Notes/Brief.md"), b"Hans M\xfcller rief an.\n").unwrap();
+    crate::fsutil::write_atomic(&dir.join("list.csv"), b"name\nHans M\xfcller\n").unwrap();
+    crate::fsutil::write_atomic(&dir.join("wide.csv"), &utf16("mail,ada@example.org\n", true, true)).unwrap();
+    // the break: in `scan_vault` read the text with `String::from_utf8_lossy` again: the umlaut is U+FFFD and no name is found, and the UTF-16 file is garbage
+    let found = scan_one(&dir, &["Notes/Brief.md", "list.csv", "wide.csv"], &known());
+    assert_eq!(kinds(&found), [("Notes/Brief.md", Kind::KnownContact), ("list.csv", Kind::KnownContact), ("wide.csv", Kind::Email)], "{found:?}");
+    // what was read and had findings is not clean; a note with nothing in it is remembered as clean
+    crate::fsutil::write_atomic(&dir.join("Plain.md"), b"Gr\xfc\xdfe aus K\xf6ln\n").unwrap();
+    assert!(scan_one(&dir, &["Plain.md"], &known()).is_empty());
+    let rules = super::clean::rules_key(known().print(), &[]);
+    let clean = super::clean::Clean::load(&dir, &rules);
+    assert!(clean.is_clean("Plain.md", &crate::digest::sha256_hex(b"Gr\xfc\xdfe aus K\xf6ln\n")));
+}
+
+// spec: SITE-099, SITE-105, #1487
+#[test]
+fn site_105_a_file_that_cannot_be_read_as_text_is_not_looked_into_never_clean_and_an_allowed_one_asks_again_when_it_changes() {
+    let dir = test_dir::TestDir::new("personal-unread");
+    let text = "Beispielstra\u{df}e 12, 12345 Musterstadt\n";
+    // damaged UTF-8: a few bad bytes in a text with umlauts; the second is the same length
+    let damaged = b"Gr\xc3\xbc\xc3\x9fe aus K\xc3\xb6ln, ein \xff Byte\n".to_vec();
+    let mut other = damaged.clone();
+    let at = other.iter().position(|b| *b == 0xff).unwrap();
+    other[at] = 0xfe;
+    let files: [(&str, Vec<u8>); 5] = [("Le.md", utf16(text, true, true)), ("LeNoMark.md", utf16(text, true, false)), ("Be.md", utf16(text, false, true)), ("BeNoMark.md", utf16(text, false, false)), ("Damaged.md", damaged.clone())];
+    for (name, bytes) in &files {
+        crate::fsutil::write_atomic(&dir.join(name), bytes).unwrap();
+    }
+    let rels: Vec<&str> = files.iter().map(|(n, _)| *n).collect();
+    // the break: in `scan_vault` drop the `Err(why)` arm of `file_text` (read lossy instead): the files are then read as garbage, found clean and remembered
+    let found = scan_one(&dir, &rels, &Known::default());
+    assert_eq!(found.len(), 5, "{found:?}");
+    assert!(found.iter().all(|f| f.kind == Kind::Unread && f.preview.contains("not looked into") && f.preview.contains("cannot be read as text")), "{found:?}");
+    assert!(found.iter().find(|f| f.path == "Damaged.md").unwrap().preview.contains("damaged UTF-8"));
+    // not remembered as clean: not in the list, so the next check looks at them again
+    let rules = super::clean::rules_key(Known::default().print(), &[]);
+    let clean = super::clean::Clean::load(&dir, &rules);
+    for (name, bytes) in &files {
+        assert!(!clean.is_clean(name, &crate::digest::sha256_hex(bytes)), "{name}");
+    }
+    assert_eq!(scan_one(&dir, &rels, &Known::default()).len(), 5);
+    // the person allows them; the same files are not asked about again
+    let mut memory = Memory::load(&dir);
+    memory.allow("publish", &found);
+    memory.save(&dir).unwrap();
+    let again = scan_one(&dir, &rels, &Known::default());
+    assert!(Memory::load(&dir).open("publish", again).is_empty());
+    // the break: let `bytes_stamp` return the length: a changed file of the same length is then still allowed
+    crate::fsutil::write_atomic(&dir.join("Damaged.md"), &other).unwrap();
+    let changed = scan_one(&dir, &["Damaged.md"], &Known::default());
+    assert_eq!(Memory::load(&dir).open("publish", changed.clone()), changed);
+    assert_eq!(changed.len(), 1);
+    // the same file without a change is allowed
+    crate::fsutil::write_atomic(&dir.join("Damaged.md"), &damaged).unwrap();
+    assert!(Memory::load(&dir).open("publish", scan_one(&dir, &["Damaged.md"], &Known::default())).is_empty());
+}
+
+// spec: SITE-099, SITE-105, #1487
+#[test]
+fn site_105_a_result_stored_with_the_older_detectors_is_not_used() {
+    let dir = test_dir::TestDir::new("personal-old-detectors");
+    let bytes: &[u8] = b"Hans M\xfcller rief an.\n";
+    crate::fsutil::write_atomic(&dir.join("Brief.md"), bytes).unwrap();
+    // a list as the version before wrote it: made with the detectors 2, it holds the file as clean
+    let old_rules = crate::digest::sha256_hex(format!("2\u{1f}{}\u{1f}", known().print()).as_bytes());
+    let stored = serde_json::json!({ "rules": old_rules, "files": { "Brief.md": crate::digest::sha256_hex(bytes) } });
+    std::fs::create_dir_all(dir.join(".shale")).unwrap();
+    crate::fsutil::write_atomic(&dir.join(".shale/personal-scan.json"), stored.to_string().as_bytes()).unwrap();
+    // the break: set `DETECTORS` back to 2 in `personal_data/clean.rs`: the stored result is used and the note is skipped
+    assert_eq!(kinds(&scan_one(&dir, &["Brief.md"], &known())), [("Brief.md", Kind::KnownContact)]);
+}
+
+// spec: SITE-099, SITE-105, #1487
+#[test]
+fn site_105_other_text_files_are_read_as_utf8_utf16_or_a_single_byte_set_and_nothing_else() {
+    assert_eq!(file_text("a.csv", "Grüße\n".as_bytes()).unwrap(), "Grüße\n");
+    assert_eq!(file_text("a.csv", b"Gr\xfc\xdfe\n").unwrap(), "Grüße\n");
+    assert_eq!(file_text("a.csv", &utf16("Grüße\n", true, true)).unwrap(), "Grüße\n");
+    assert_eq!(file_text("a.csv", &utf16("Grüße\n", false, false)).unwrap(), "Grüße\n");
+    // damaged UTF-8, a NUL byte and a lone surrogate are no text
+    assert!(file_text("a.csv", b"Gr\xc3\xbc\xc3\x9fe aus K\xc3\xb6ln, ein \xff Byte\n").unwrap_err().contains("damaged UTF-8"));
+    assert!(file_text("a.csv", b"a\0b\n").is_err());
+    assert!(file_text("a.csv", &[0xff, 0xfe, 0x00, 0xd8, 0x41, 0x00]).is_err());
+    assert!(file_text("a.csv", &vec![b'a'; super::MAX_TEXT as usize + 1]).is_err());
+}
+
+// spec: SITE-099, #1487
+#[test]
+fn site_105_a_note_with_a_nul_byte_is_not_looked_into() {
+    // needs `decode_note` to refuse every NUL (#1487): `file_text` adds no second check for a note
+    assert!(file_text("a.md", b"valid\0utf8\n").is_err());
+    let dir = test_dir::TestDir::new("personal-nul");
+    crate::fsutil::write_atomic(&dir.join("Nul.md"), b"valid\0utf8\n").unwrap();
+    assert_eq!(kinds(&scan_one(&dir, &["Nul.md"], &Known::default())), [("Nul.md", Kind::Unread)]);
 }

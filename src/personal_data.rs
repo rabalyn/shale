@@ -85,7 +85,9 @@ pub struct ScanFile {
 }
 
 impl ScanFile {
-    pub fn text(path: &str, text: String) -> ScanFile {
+    pub fn text(path: &str, mut text: String) -> ScanFile {
+        // a byte order mark is no part of the text: the front matter is the first line, and the stamp is of the text that is looked at (#1479)
+        crate::vault::strip_mark(&mut text);
         let stamp = crate::digest::fnv(&text);
         ScanFile { path: path.to_string(), text: Some(text), stamp }
     }
@@ -236,12 +238,12 @@ pub fn scan_files(files: &[ScanFile], private_folders: &[String]) -> Vec<Finding
 ///
 /// `progress` is told the number of the file about to be looked at and returns false to stop: the answer is then None.
 pub fn scan_files_with(files: &[ScanFile], private_folders: &[String], known: &Known, progress: &mut dyn FnMut(usize) -> bool) -> Option<Vec<Finding>> {
-    let imported = |f: &ScanFile| f.text.as_deref().and_then(crate::publish_rules::rules::note_type).is_some_and(|t| crate::publish_rules::rules::PRIVATE_TYPES.contains(&t.as_str()));
+    let imported = |f: &ScanFile| f.text.as_deref().and_then(crate::note_types::type_value).is_some_and(|t| crate::publish_rules::rules::PRIVATE_TYPES.contains(&t.as_str()));
     // the folders of imported notes: their other files are attachments
     let mut dirs: Vec<&str> = files.iter().filter(|f| is_note(&f.path) && imported(f)).map(|f| dir_of(&f.path)).filter(|d| !d.is_empty()).collect();
     // a ticket note of the Zammad sync is in `<folder>/<YYYY>/<MM>/` and its files are in `<folder>/data/…` (ZAM-050, ZAM-053):
     // the whole ticket folder holds attachments of personal data
-    let zammad: Vec<&str> = files.iter().filter(|f| is_note(&f.path) && f.text.as_deref().and_then(crate::publish_rules::rules::note_type).as_deref() == Some("zammad-ticket")).filter_map(|f| month_folder_root(dir_of(&f.path))).collect();
+    let zammad: Vec<&str> = files.iter().filter(|f| is_note(&f.path) && f.text.as_deref().and_then(crate::note_types::type_value).as_deref() == Some("zammad-ticket")).filter_map(|f| month_folder_root(dir_of(&f.path))).collect();
     dirs.extend(zammad);
     dirs.sort_unstable();
     dirs.dedup();
@@ -295,7 +297,7 @@ fn scan_file(f: &ScanFile, private_folders: &[String], dirs: &[&str], known: &Kn
     };
     if is_note(&f.path) {
         if in_private || imported {
-            add(Kind::ImportedNote, 0, crate::publish_rules::rules::note_type(text).map_or_else(|| "a note in a folder of personal data".to_string(), |t| format!("type: {t}")), "imported".into());
+            add(Kind::ImportedNote, 0, crate::note_types::type_value(text).map_or_else(|| "a note in a folder of personal data".to_string(), |t| format!("type: {t}")), "imported".into());
         }
         if let Some((line, keys)) = contact(text) {
             add(Kind::Contact, line, keys, "contact".into());
@@ -324,6 +326,50 @@ fn scan_file(f: &ScanFile, private_folders: &[String], dirs: &[&str], known: &Kn
         }
     }
     out
+}
+
+/// The text of a file for a check, the one reader of the personal-data check, the push guard and the chat's file check (#1487): a note
+/// (`.md`) as the vault reads it, [`crate::vault::decode_note`] (UTF-8, or a single-byte set; UTF-16, damaged UTF-8 and NUL bytes are no text of a note);
+/// another text file (up to 4 MB) as valid UTF-8 without NUL bytes, else by [`Charset::detect`] as UTF-16 or a single-byte set, never as a single-byte
+/// set when it is damaged UTF-8. The reason when it cannot be read: such a file is "not looked into", never treated as checked and never as clean.
+/// The mark of UTF-8 in a file that is no note stays in the text: [`ScanFile::text`] takes it off.
+pub fn file_text(path: &str, bytes: &[u8]) -> Result<String, String> {
+    use crate::encoding::Charset;
+    if is_note(path) {
+        return crate::vault::decode_note(bytes.to_vec()).map(|(text, _)| text);
+    }
+    if bytes.len() as u64 > MAX_TEXT {
+        return Err("bigger than 4 MB".to_string());
+    }
+    let text = if let Ok(text) = std::str::from_utf8(bytes) {
+        text.to_string()
+    } else {
+        match Charset::detect(bytes) {
+            None => return Err("not text (NUL bytes or UTF-32)".to_string()),
+            Some(set @ (Charset::Utf16Le | Charset::Utf16Be)) => {
+                let le = set == Charset::Utf16Le;
+                let mark: &[u8] = if le { &[0xff, 0xfe] } else { &[0xfe, 0xff] };
+                let body = bytes.strip_prefix(mark).unwrap_or(bytes);
+                Charset::decode_utf16(body, le).ok_or_else(|| "not valid UTF-16".to_string())?
+            }
+            Some(set) if set.is_single_byte() => match Charset::damaged_utf8(bytes) {
+                Some(at) => return Err(format!("damaged UTF-8 (byte {at})")),
+                None => set.decode_single(bytes),
+            },
+            Some(_) => return Err("not valid UTF-8".to_string()),
+        }
+    };
+    if text.contains('\0') {
+        return Err("not text (NUL bytes)".to_string());
+    }
+    Ok(text)
+}
+
+/// What tells a file that could not be read as text from another one of the same length: the start of the SHA-256 of its bytes. A decision "allowed"
+/// about such a file (a finding of kind [`Kind::Unread`]) is bound to it and does not hold for a changed file (#1487).
+pub fn bytes_stamp(bytes: &[u8]) -> u64 {
+    let sum = crate::digest::sha256(bytes);
+    sum.first_chunk::<8>().map_or(0, |b| u64::from_be_bytes(*b))
 }
 
 /// Whether [`scan_vault`] reads a file for what it says (a text file of up to 4 MB) and not only for the place it
@@ -360,7 +406,16 @@ pub fn scan_vault(root: &Path, rels: &[&Path], private_folders: &[String], known
             return None;
         }
         let full = root.join(rel);
-        let Ok(len) = std::fs::metadata(&full).map(|m| m.len()) else { continue };
+        let len = match std::fs::metadata(&full) {
+            Ok(m) => m.len(),
+            // a file that is gone since the list was made is no file; one that cannot be looked at is not checked (#1487)
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(_) => {
+                unreadable.push(unread(path, 0, "the file could not be looked at: not looked into"));
+                files.push(ScanFile::other(path, 0));
+                continue;
+            }
+        };
         if !is_text_name(rel) {
             files.push(ScanFile::other(path, len));
         } else if len > MAX_TEXT {
@@ -373,8 +428,18 @@ pub fn scan_vault(root: &Path, rels: &[&Path], private_folders: &[String], known
                     if clean.is_clean(path, &hash) {
                         continue;
                     }
-                    files.push(ScanFile::text(path, String::from_utf8_lossy(&bytes).into_owned()));
-                    hashes.push((path.clone(), hash));
+                    match file_text(path, &bytes) {
+                        Ok(text) => {
+                            files.push(ScanFile::text(path, text));
+                            hashes.push((path.clone(), hash));
+                        }
+                        // not read as text: held as "not looked into", bound to these bytes, and never remembered as clean (#1487)
+                        Err(why) => {
+                            let stamp = bytes_stamp(&bytes);
+                            unreadable.push(unread(path, stamp, &format!("the file cannot be read as text ({why}): not looked into")));
+                            files.push(ScanFile::other(path, stamp));
+                        }
+                    }
                 }
                 Err(_) => {
                     unreadable.push(unread(path, len, "the file could not be read: not looked into"));

@@ -143,7 +143,7 @@ fn run_batch(tree: &TreeLock, wait: Duration, batch: &Batch, gate: &Gate, until:
             return Err(STOPPED.to_string());
         }
         let note = crate::vault::read_note_bytes(&root.join(rel)).map_err(|e| e.to_string())?;
-        reads.borrow_mut().insert(rel.to_path_buf(), (note.bytes, note.charset));
+        reads.borrow_mut().insert(rel.to_path_buf(), (note.bytes, note.form));
         Ok(note.text)
     };
     let mut write = |rel: &Path, text: &str| {
@@ -188,7 +188,7 @@ impl ShaleApp {
         let v = self.vault.as_ref().filter(|_| !self.history.groups.quiet)?;
         self.notes.get(rel).filter(|d| d.dirty && d.unreadable.is_none())?;
         crate::people::books::in_books(rel, &self.vdata.settings.book_folders()).then_some(())?;
-        crate::fsutil::read_to_string(v.abs(rel)).ok()
+        crate::vault::read_note_file(&v.abs(rel)).ok().map(|(text, _)| text)
     }
 
     /// Look at the saves since the last time (PPL-044): what really changed starts the update of the blocks.
@@ -238,7 +238,7 @@ impl ShaleApp {
         if let Some(doc) = self.notes.get_mut(&rel) {
             doc.text = new.clone().into();
             doc.dirty = true;
-            doc.last_edit = Instant::now();
+            doc.last_edit = crate::scheduler::now();
         }
         if let Some(v) = self.vault.as_mut() {
             v.set_note_text(&rel, &new);
@@ -388,7 +388,7 @@ impl ShaleApp {
         }
     }
 
-    /// The end of the program, after the open files are saved and before the history snapshot (#1431): the updates that are left are finished as
+    /// The end of the program (`program_end.rs`, `end_saves`), after everything else is saved and before the history snapshot (#1431): the updates that are left are finished as
     /// [`Self::groups_finish_now`] does, within the same bound. Nobody sees a message then, so what could not be done is written as plain text into the
     /// recovery folder (the next start tells about it). It is not done again at the next start on purpose: a change that is applied late could be wrong
     /// (owner to confirm).

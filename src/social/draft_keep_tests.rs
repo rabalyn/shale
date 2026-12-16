@@ -54,7 +54,7 @@ fn read_saved(dir: &Path) -> Saved {
 /// What a start finds: the file written by `k` read back by a keeper of the next run.
 fn next_start(dir: &Path) -> (Option<Kept>, Option<String>) {
     let (saved, problem) = Keeper::at(dir.to_path_buf()).load();
-    (saved.map(|saved| Kept { saved, blocked: None }), problem)
+    (saved.map(Kept::from_file), problem)
 }
 
 /// The box of a kept post as the next run restores it (the same account).
@@ -829,4 +829,126 @@ fn soc_085_the_notice_of_a_kept_post_stands_with_the_other_notices_and_covers_no
     assert!(rects[0].max.y > rects[1].max.y && rects[1].max.y > rects[2].max.y, "each stands above the one before: {rects:?}");
     // and its buttons are where the notice is
     assert!(rects[2].contains_rect(w.rect("kept-post:continue")) || rects[2].intersects(w.rect("kept-post:continue")));
+}
+
+/// How many times the line "this post is not saved" is drawn in the box in the last frame.
+fn not_saved_lines(w: &W) -> usize {
+    w.app.social.rects.iter().filter(|r| r.0 == "compose:not-saved").count()
+}
+
+/// Nothing the line may say has gone to the messages or the toasts.
+fn not_told_elsewhere(w: &W) -> bool {
+    !w.app.social.messages.iter().any(|m| m.contains("not saved")) && !toast_has(w, "not saved")
+}
+
+/// A window whose kept file cannot be read: a folder is where `draft.json` should be (reading it fails on Linux, macOS and Windows alike, and nothing is set aside).
+fn window_with_file_in_the_way(tag: &str) -> (W, test_dir::TestDir, PathBuf) {
+    let store = test_dir::TestDir::new(&format!("draft-way-{tag}"));
+    let dir = store.join("post-draft");
+    std::fs::create_dir_all(dir.join(FILE).join("inside")).unwrap();
+    let mut w = W::new(tag);
+    w.app.social.start_keeping(dir.clone());
+    (w, store, dir)
+}
+
+// spec: SOC-085, #1529
+#[test]
+fn soc_085_a_post_that_cannot_be_kept_says_so_in_the_box_once_in_both_steps_with_the_path_and_changes_nothing() {
+    let (mut w, _store, dir) = window_with_file_in_the_way("shown");
+    // to see it fail: in `Keeper::load` do not clear `writable` for a file that cannot be read (the `Err(e)` arm)
+    assert!(w.app.social.keep.unsaved_line(&boxed("x")).is_some(), "the keeper may not write");
+    w.click("new-post");
+    assert_eq!(not_saved_lines(&w), 0, "nothing is written yet");
+    type_text(&mut w, "my words");
+    let expected = format!("This post is not saved while you write. Copy it before you close Shale. The file in the way: {}", dir.join(FILE).display());
+    // to see it fail: in `Keeper::unsaved_line` return None
+    assert_eq!(w.app.social.keep.unsaved_line(compose(&w)), Some(expected.clone()));
+    assert!(expected.contains(&dir.join(FILE).display().to_string()), "the full path is in it");
+    for _ in 0..3 {
+        w.frames(1);
+        // to see it fail: take out the call of `unsaved_note` in `edit` (or draw it twice)
+        assert_eq!(not_saved_lines(&w), 1, "once in the window, frame after frame");
+    }
+    ctrl_enter(&mut w);
+    w.frames(2);
+    assert_eq!(compose(&w).stage, Stage::Confirm);
+    // to see it fail: take out the call of `unsaved_note` in `confirm`
+    assert_eq!(not_saved_lines(&w), 1, "also in the question");
+    w.click("compose:confirm-cancel");
+    w.frames(2);
+    assert_eq!((compose(&w).stage, not_saved_lines(&w)), (Stage::Edit, 1));
+    // to see it fail: push the line into `messages` in `unsaved_note` / `show`
+    assert!(not_told_elsewhere(&w));
+    // words only: the folder in the way is as it was, nothing was written, set aside or removed
+    assert!(dir.join(FILE).is_dir() && dir.join(FILE).join("inside").is_dir());
+    let names: Vec<String> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+    assert_eq!(names, vec![FILE.to_string()]);
+    assert_eq!(compose(&w).text, "my words");
+    assert!(w.script.sends.lock().unwrap().is_empty());
+}
+
+// spec: SOC-085, #1529
+#[test]
+fn soc_085_an_empty_box_says_nothing_of_it_and_the_line_goes_when_the_text_is_deleted() {
+    let (mut w, _store, _dir) = window_with_file_in_the_way("empty");
+    w.click("new-post");
+    w.frames(3);
+    // to see it fail: take out `worth(c)` in `Keeper::unsaved_line`
+    assert_eq!(not_saved_lines(&w), 0, "an empty box has nothing to keep");
+    type_text(&mut w, "words");
+    assert_eq!(not_saved_lines(&w), 1);
+    w.app.social.compose.as_mut().unwrap().text.clear();
+    w.frames(3);
+    assert_eq!(not_saved_lines(&w), 0, "the line goes with the text");
+    assert!(not_told_elsewhere(&w));
+}
+
+// spec: SOC-085, #1529
+#[test]
+fn soc_085_a_keeper_that_may_write_and_one_that_keeps_nothing_say_nothing() {
+    // a keeper with a folder that may be written
+    let store = test_dir::TestDir::new("draft-way-normal");
+    let mut w = W::new("way-normal");
+    w.app.social.keep = Keeper::at(store.join("p"));
+    w.click("new-post");
+    type_text(&mut w, "words");
+    w.frames(3);
+    // to see it fail: make `unsaved_line` ignore `writable`
+    assert_eq!(not_saved_lines(&w), 0);
+    ctrl_enter(&mut w);
+    w.frames(2);
+    assert_eq!((compose(&w).stage, not_saved_lines(&w)), (Stage::Confirm, 0));
+    // a run that keeps nothing
+    let mut off = W::new("way-off");
+    assert!(off.app.social.keep.dir().is_none());
+    off.click("new-post");
+    type_text(&mut off, "words");
+    off.frames(3);
+    // to see it fail: take out the `dir` check (the `?` on `self.dir`) in `unsaved_line`
+    assert_eq!(not_saved_lines(&off), 0);
+    assert_eq!(Keeper::off().unsaved_line(&boxed("words")), None);
+}
+
+// spec: SOC-085, #1529
+#[test]
+fn soc_085_the_line_goes_when_a_post_of_a_newer_shale_is_continued_and_the_file_may_be_written() {
+    let _held = crate::ui_test_support::HeldClock::new();
+    let store = test_dir::TestDir::new("draft-way-newer");
+    let dir = store.join("p");
+    std::fs::create_dir_all(&dir).unwrap();
+    let newer = r#"{"version": 99, "account": "mastodon:ada@demo.social", "server": "https://demo.social", "handle": "ada@demo.social", "network": "mastodon", "text": "from a newer Shale", "visibility": "public"}"#;
+    std::fs::write(dir.join(FILE), newer).unwrap();
+    let mut w = W::new("way-newer");
+    w.app.social.start_keeping(dir.clone());
+    w.frames(3);
+    assert!(w.app.social.keep.unsaved_line(&boxed("x")).is_some(), "while the file of the newer Shale waits it may not be written");
+    w.click("kept-post:continue");
+    w.frames(3);
+    assert_eq!(compose(&w).text, "from a newer Shale");
+    // to see it fail: take out `self.writable = true;` in `Keeper::release_newer`
+    assert_eq!(not_saved_lines(&w), 0);
+    assert_eq!(w.app.social.keep.unsaved_line(compose(&w)), None);
+    ctrl_enter(&mut w);
+    w.frames(2);
+    assert_eq!((compose(&w).stage, not_saved_lines(&w)), (Stage::Confirm, 0), "nor in the question");
 }

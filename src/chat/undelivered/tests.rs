@@ -6,8 +6,10 @@ use crate::chat::rooms::room;
 use crate::chat::state::testing::entry;
 use crate::chat::state::{ChatState, QuitAnswer};
 use crate::chat::{ChatCommand, ChatSource, ChatUpdate, Encryption, Outgoing, RoomDiff, RoomKind, RoomSummary};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use test_dir::TestDir;
+
+mod waiting;
 
 /// A source the test drives: the messages it was given (each with whether the file was on disk at that moment), and the updates to give back.
 #[derive(Clone)]
@@ -347,13 +349,159 @@ fn chat_565_a_confirmation_that_never_comes_does_not_hold_back_the_later_message
     assert_eq!(texts, ["m1"], "only the first, whose confirmation was lost, is kept");
 }
 
+/// The window with one message `m1` that its first source never confirmed, a new source (the add-on was restarted) and a message `m2` handed to the new one.
+fn swapped_with_a_new_message(dir: &TestDir) -> (ChatState, Probe) {
+    let (mut st, _old) = start(dir);
+    send(&mut st, "!a", "m1");
+    st.clock = 100.0;
+    st.tick_hold();
+    let fresh = Probe { file: dir.path().join(FILE_NAME), given: Arc::default(), updates: Arc::default() };
+    st.attach(entry("a"), Ok(Box::new(fresh.clone())));
+    fresh.push(ChatUpdate::Rooms(vec![the_room("!a", Encryption::Encrypted)]));
+    st.poll();
+    send(&mut st, "!a", "m2");
+    st.clock = 200.0;
+    st.tick_hold();
+    (st, fresh)
+}
+
+fn earlier(u: ChatUpdate) -> ChatUpdate {
+    ChatUpdate::Earlier(Box::new(u))
+}
+
+fn not_sent(body: &str) -> ChatUpdate {
+    ChatUpdate::NotSent { room: "!a".into(), message: Outgoing { body: body.into(), html: None }, why: "The room is gone.".into() }
+}
+
+// spec: CHAT-565, #1532
+#[test]
+fn chat_565_a_late_confirmation_of_an_earlier_connection_takes_no_entry_out_of_the_file() {
+    let dir = TestDir::new("chat-565-late-queued");
+    let (mut st, fresh) = swapped_with_a_new_message(&dir);
+    fresh.push(earlier(ChatUpdate::Queued { room: "!a".into() }));
+    st.poll();
+    st.answer_quit(QuitAnswer::SendNow);
+    st.finish_undelivered();
+    // (let `ChatState::outcome` call `undelivered.queued` for an `Earlier` notice: the entry of `m2` is taken out of the file, never confirmed)
+    let texts: Vec<String> = kept(&dir).unwrap().into_iter().map(|e| e.text).collect();
+    assert_eq!(texts, ["m1", "m2"], "both stay: neither is confirmed");
+}
+
+// spec: CHAT-565, #1532
+#[test]
+fn chat_565_a_late_refusal_matches_only_an_entry_that_was_given_to_an_earlier_connection() {
+    let dir = TestDir::new("chat-565-late-refused");
+    let (mut st, fresh) = swapped_with_a_new_message(&dir);
+    // the text of `m2` is the new connection's: a late refusal that names it has no frozen entry to match, so no text goes into a box
+    fresh.push(earlier(not_sent("m2")));
+    st.poll();
+    // (let `Undelivered::refused_earlier` match an entry that is not `frozen`: the text of `m2` is in the box and its entry is not confirmable)
+    assert_eq!(st.composer.text(&chat_of("!a")), "");
+    assert!(said(&st, "The room is gone.") && !said(&st, "back in the box"), "{:?}", st.messages);
+    // the text of `m1` was given to the earlier connection: it is back in its box
+    fresh.push(earlier(not_sent("m1")));
+    st.poll();
+    assert_eq!(st.composer.text(&chat_of("!a")), "m1");
+    assert!(said(&st, "back in the box"), "{:?}", st.messages);
+    // the new message is still waited for and is confirmed by its own notice
+    assert_eq!(st.in_flight(), 1);
+    fresh.push(ChatUpdate::Queued { room: "!a".into() });
+    st.poll();
+    assert_eq!(st.in_flight(), 0);
+}
+
+// spec: CHAT-565, EXT-308, #1532
+#[test]
+fn chat_565_after_the_add_on_restarted_the_confirmation_of_the_next_message_is_not_taken_for_the_one_that_died_with_it() {
+    let dir = TestDir::new("chat-565-restart");
+    let (mut st, probe) = start(&dir);
+    send(&mut st, "!a", "x");
+    st.clock = 100.0;
+    st.tick_hold();
+    // the connection ends (the add-on stopped): `x` was given to it and never confirmed
+    probe.push(ChatUpdate::ConnectionOver { held_messages: 0, held_files: 0 });
+    st.poll();
+    assert_eq!(st.in_flight(), 0);
+    send(&mut st, "!a", "y");
+    st.clock = 200.0;
+    st.tick_hold();
+    probe.push(ChatUpdate::Queued { room: "!a".into() });
+    st.poll();
+    st.answer_quit(QuitAnswer::SendNow);
+    st.finish_undelivered();
+    // (take out the `connection_over` of `ChatState::outcome`: `Queued` takes the oldest entry, `x`, and `y` stays in the file instead)
+    let texts: Vec<String> = kept(&dir).unwrap().into_iter().map(|e| e.text).collect();
+    assert_eq!(texts, ["x"], "x may have been sent and stays; y was confirmed by its own connection and leaves");
+}
+
+// spec: CHAT-565, EXT-308, #1532
+#[test]
+fn chat_565_a_message_the_source_still_holds_when_the_connection_ends_is_released_by_the_next_connection() {
+    let dir = TestDir::new("chat-565-held");
+    let (mut st, probe) = start(&dir);
+    send(&mut st, "!a", "x");
+    send(&mut st, "!a", "held");
+    st.clock = 100.0;
+    st.tick_hold();
+    assert_eq!(st.in_flight(), 2);
+    // `held` is still in the source (it will go out after the next open); `x` was given to the connection that is over
+    probe.push(ChatUpdate::ConnectionOver { held_messages: 1, held_files: 0 });
+    st.poll();
+    assert_eq!(st.in_flight(), 1, "only what the source still holds is waited for");
+    probe.push(ChatUpdate::Queued { room: "!a".into() });
+    st.poll();
+    assert_eq!(st.in_flight(), 0);
+    st.answer_quit(QuitAnswer::SendNow);
+    st.finish_undelivered();
+    // (freeze the held entry too: `held` stays in the file)
+    let texts: Vec<String> = kept(&dir).unwrap().into_iter().map(|e| e.text).collect();
+    assert_eq!(texts, ["x"], "in doubt, the entry stays: only the one the next connection confirmed leaves");
+}
+
+// spec: CHAT-565, EXT-308, #1532
+#[test]
+fn chat_565_a_late_confirmation_while_the_connection_is_over_leaves_the_held_message_in_the_file_until_its_own() {
+    let dir = TestDir::new("chat-565-over-late");
+    let (mut st, probe) = start(&dir);
+    probe.push(ChatUpdate::ConnectionOver { held_messages: 0, held_files: 0 });
+    st.poll();
+    // `x` is given to the source, which holds it for the next connection; the process that died tells a late `Queued`, which the source delivers as `Earlier`
+    send(&mut st, "!a", "x");
+    st.clock = 100.0;
+    st.tick_hold();
+    probe.push(ChatUpdate::Earlier(Box::new(ChatUpdate::Queued { room: "!a".into() })));
+    st.poll();
+    // (let `ChatState::outcome` count an `Earlier` notice: `x` leaves the file and the count falls, though no connection has it)
+    assert_eq!(st.in_flight(), 1);
+    st.answer_quit(QuitAnswer::SendNow);
+    assert!(kept(&dir).unwrap().iter().any(|e| e.text == "x"), "still in the file");
+    probe.push(ChatUpdate::Queued { room: "!a".into() });
+    st.poll();
+    st.finish_undelivered();
+    assert_eq!(st.in_flight(), 0);
+    assert!(kept(&dir).unwrap().is_empty(), "the new connection's own confirmation released it");
+}
+
 // spec: CHAT-565
 #[test]
 fn chat_565_the_writer_keeps_the_newest_messages_that_the_reader_accepts() {
     let dir = TestDir::new("chat-565-limits");
     let mut u = Undelivered::new(dir.path().join(FILE_NAME));
-    u.settle();
-    let entry_of = |text: String| Entry { account: "acct".into(), room: "!r".into(), thread: None, text, edit: None, reply: None, encrypted: true, may_have_been_sent: true, body: String::new(), frozen: false };
+    let entry_of = |text: String| Entry {
+        account: "acct".into(),
+        room: "!r".into(),
+        thread: None,
+        text,
+        edit: None,
+        reply: None,
+        encrypted: true,
+        may_have_been_sent: true,
+        user: None,
+        room_name: None,
+        withheld: false,
+        body: String::new(),
+        frozen: false,
+    };
     let many: Vec<Entry> = (0..600).map(|i| entry_of(format!("m{i}"))).collect();
     u.write(&many).unwrap();
     let list = kept(&dir).unwrap();

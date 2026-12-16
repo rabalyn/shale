@@ -177,7 +177,7 @@ impl ShaleApp {
             return doc.text.to_string();
         }
         let abs = self.vault.as_ref().map(|v| v.abs(rel));
-        abs.and_then(|a| crate::fsutil::read_to_string(&a).ok()).unwrap_or_default()
+        abs.and_then(|a| crate::vault::read_note_file(&a).ok()).map(|(text, _)| text).unwrap_or_default()
     }
 
     /// Was the note `rel` there: in a buffer, in the index or on disk (TPL-098)?

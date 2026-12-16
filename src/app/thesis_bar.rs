@@ -129,8 +129,8 @@ impl ShaleApp {
         let place = match self.vault.as_ref() {
             Some(v) => place.with_embed(|target| {
                 let file = v.resolve(target, Some(rel))?;
-                let svg = crate::math::svg::cached(&v.abs(&file))?;
-                Some((file, svg))
+                let (svg, bytes) = crate::math::svg::open(&v.abs(&file))?;
+                Some((file, svg, bytes))
             }),
             None => place,
         };
@@ -142,11 +142,11 @@ impl ShaleApp {
     /// of the search (#720) or a right click (#718). Its insert rewrites the file in place. Says so in a toast when the
     /// file is not a formula SVG.
     pub fn open_formula_on_svg(&mut self, file: &Path) {
-        let Some(svg) = self.vault.as_ref().and_then(|v| crate::math::svg::cached(&v.abs(file))) else {
+        let Some((svg, bytes)) = self.vault.as_ref().and_then(|v| crate::math::svg::open(&v.abs(file))) else {
             self.toast(format!("{} is not a formula SVG made by Shale.", crate::vault::rel_to_string(file)));
             return;
         };
-        let builder = self.with_uses(FormulaBuilder::new(file.to_path_buf(), Place::on_file(file.to_path_buf(), svg)));
+        let builder = self.with_uses(FormulaBuilder::new(file.to_path_buf(), Place::on_file(file.to_path_buf(), svg, bytes)));
         self.open_modal(Modal::Formula(Box::new(builder)));
     }
 

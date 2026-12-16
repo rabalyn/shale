@@ -434,7 +434,7 @@ fn data_037_logic_alone_holds_the_close_of_a_window_that_draws_no_frame() {
     assert!(w.app.close_hold.asking());
 }
 
-// spec: DATA-037, DATA-026
+// spec: DATA-037, DATA-038
 #[test]
 fn data_037_the_end_of_a_session_is_not_held_and_asks_nothing() {
     let (mut w, state, _recovery) = window("session");
