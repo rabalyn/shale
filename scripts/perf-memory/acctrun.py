@@ -174,18 +174,16 @@ def signin_matrix(env):
     raise RuntimeError(f"the sign-in to Matrix did not show in the settings within {env.acct['signin_timeout_s']} s: the keys of [accounts] matrix_signin did not do it")
 
 
-def scroll_feed(env, watch):
+def scroll_feed(env):
     """Mastodon: Shale loads what is scrolled to, so the Feeds view is opened (`[accounts] feed_open`) and Page Down is pressed in rounds, until the post index
     has the posts of the seeding, or has not grown for `feed_stall_rounds` rounds."""
     env.win.xr(env.acct["feed_open"], 1, wait=env.g["start_timeout_s"])
     keys = [f"{400 * i} K ff56 0" for i in range(env.acct["feed_page_keys"])]
-    state = {"rounds": 0, "best": -1, "flat": 0}
 
     def step():
         env.win.xr(keys, 1, wait=60, focus=False)
-        state["rounds"] += 1
 
-    return step, state
+    return step
 
 
 def data_dir(env):
@@ -233,7 +231,7 @@ def first_sync(env):
     if env.plan["workload"] == "signin":
         signin_matrix(env)
     if env.plan["workload"] == "scroll":
-        step, _ = scroll_feed(env, watch)
+        step = scroll_feed(env)
     t0 = env.sampler.run_time()
     sync_loop(env, watch, step)
     t1 = env.sampler.run_time()

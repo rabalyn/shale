@@ -29,7 +29,6 @@ import tomllib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-import accounts  # noqa: E402,F401  (the run process imports it; selftests too)
 import drivers  # noqa: E402
 import fence  # noqa: E402
 import guards  # noqa: E402
