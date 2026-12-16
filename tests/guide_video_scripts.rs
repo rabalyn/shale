@@ -22,7 +22,9 @@ fn executable(path: &Path, text: &str) {
 }
 
 /// The program as a recording run sees it: it logs its arguments and the profile it got, and (by `FAKE_MODE`) records or fails.
+/// It reads its standard input to the end, so a script that hands it the list of the recipes would lose the recipes after it.
 const FAKE_SHALE: &str = r#"#!/bin/sh
+cat > /dev/null
 echo "args $*" >> "$FAKE_LOG"
 echo "env HOME=$HOME XDG_CONFIG_HOME=$XDG_CONFIG_HOME TZ=$TZ NOW=$SHALE_FAKE_NOW BUS=${DBUS_SESSION_BUS_ADDRESS:-none}" >> "$FAKE_LOG"
 echo "prog $0 [$(ls "$(dirname "$0")" 2>/dev/null | tr '\n' ' ')]" >> "$FAKE_LOG"
@@ -619,6 +621,17 @@ fn dev_173_a_recipe_without_the_new_keys_is_recorded_as_before_and_a_config_is_t
     let out = run_repo(&s, &recipe("c", "config = k.toml"), &[("k.toml", settings)], &[], &[]);
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     assert_eq!(logged(&s, "config"), ["keep=1 mode=600 text=[keybindings]~\"capture.open\" = [\"Ctrl+Alt+C\"]~"]);
+}
+
+// spec: DEV-145, DEV-173
+#[test]
+fn dev_173_every_recipe_is_recorded_when_the_program_reads_its_standard_input() {
+    let s = Setup::new("all-recipes");
+    let fence = fake_fence(&s);
+    let conf = format!("{}{}{}", recipe("one", ""), recipe("two", "fence = yes"), recipe("three", ""));
+    let out = run_repo(&s, &conf, &[], &[], &[("SHALE_GUIDE_VIDEO_UI_ENV", fence.to_str().unwrap())]);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(stdout_lines(&out).len(), 3, "{}", String::from_utf8_lossy(&out.stderr));
 }
 
 // spec: DEV-174
