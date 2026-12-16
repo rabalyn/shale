@@ -3402,6 +3402,42 @@ fn mail_253_a_mail_queued_after_files_arrived_is_taken_back_and_the_window_stays
     assert_eq!(ob.load_draft(&item.account, &item.id).unwrap().0.subject, "Plans, later");
 }
 
+// spec: MAIL-253, MAIL-130, #1458
+// Take out the `c.touch();` before the words in the `None` arm of `queued_ok`: the window counts as saved (the save before the job), `unsaved()` is false, `flush_draft` writes nothing
+// and the draft cannot be loaded. Put it after `c.error = …`: the touch clears the words.
+#[test]
+fn mail_253_a_queued_mail_whose_entry_cannot_be_read_leaves_the_window_unsaved_so_that_the_text_is_saved_again() {
+    let (mut w, item, smtp) = late_files_world("disk-late-damaged");
+    let entry = w.app.mail.root.join("outbox").join(&item.account).join(format!("{}.json", item.id));
+    std::fs::write(&entry, b"{ damaged").unwrap();
+    let damaged = std::fs::read(&entry).unwrap();
+    // the state after the save of #1458 just before the job: the draft is on disk as the window has it
+    {
+        let c = w.app.mail.compose.as_mut().unwrap();
+        c.saved_rev = Some(c.rev);
+    }
+    assert!(!compose_of(&w).unsaved());
+    w.app.mail.queued_ok(item.clone());
+    assert!(w.compose_open(), "the window stays");
+    let words = "Shale could not tell whether the mail was sent.";
+    assert!(compose_of(&w).error.as_deref().is_some_and(|e| e.starts_with(words)), "{:?}", compose_of(&w).error);
+    assert!(compose_of(&w).unsaved(), "the text is in no draft any more: it counts as changed");
+    // closing the app: the flush writes it, and the words stay
+    assert_eq!(w.app.mail.flush_draft(), Ok(()));
+    assert!(!compose_of(&w).unsaved());
+    assert!(compose_of(&w).error.as_deref().is_some_and(|e| e.starts_with(words)), "the save does not take the words away: {:?}", compose_of(&w).error);
+    let ob = w.app.mail.outbox.clone().unwrap();
+    let (d, problems) = ob.load_draft(&item.account, &item.id).unwrap();
+    assert!(problems.is_empty(), "{problems:?}");
+    let window = compose_of(&w).draft.clone();
+    assert_eq!((d.subject.as_str(), d.body.as_str(), d.attachments.len()), (window.subject.as_str(), window.body.as_str(), window.attachments.len()));
+    assert!(d.body.contains("Hello Bob"), "{:?}", d.body);
+    assert_eq!(std::fs::read(&entry).unwrap(), damaged, "the damaged entry is as it was, byte for byte");
+    w.frame(vec![]);
+    assert!(w.shows(words), "{:?}", w.texts);
+    assert!(smtp.state().commands.is_empty() && smtp.state().received.is_empty(), "nothing reached the server");
+}
+
 // spec: MAIL-253, #1491
 // Take out the `self.notices.push(…)` in `queued_ok`: the window closes with nothing said. Make it call `queue_failed` whatever `undo` says: the window claims it was not sent.
 #[test]

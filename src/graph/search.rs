@@ -211,6 +211,8 @@ pub(super) struct Search {
     pub answered: bool,
     /// the search ended early on its budget (QUERY-010)
     pub partial: bool,
+    /// the last search failed because of an error in Shale: the graph says so and does not say "No notes match" (CRASH-012, #1463)
+    pub failed: bool,
     /// whether the term searches, as of the last time it was worked out
     pub active: bool,
     /// give the field the keyboard in the next frame
@@ -238,6 +240,7 @@ impl Search {
         self.snapshot = None;
         self.answered = false;
         self.partial = false;
+        self.failed = false;
         self.hover = None;
     }
 
@@ -412,6 +415,7 @@ impl GraphView {
         self.search.lines = found.lines;
         self.search.snapshot = Some(snapshot);
         self.search.partial = found.stopped_early;
+        self.search.failed = found.failed;
         self.search.answered = true;
         self.search.hover = None;
         if changed {

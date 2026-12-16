@@ -37,7 +37,7 @@ mod tests {
     // spec: EXT-177
     #[test]
     fn ext_177_a_room_is_found_by_its_name_and_topic_and_no_message_text_is_kept() {
-        let rooms = ChatRooms { account: "m1".into(), reset: true, rooms: vec![room("!a:x", "Garden club", "Seeds and soil", 1_700_000_000, "the secret plan"), room("!b:x", "Cooking", "", 0, "")] };
+        let rooms = ChatRooms { account: "m1".into(), reset: true, rooms: vec![room("!a:x", "Garden club", "Seeds and soil", 1_700_000_000, "the secret plan"), room("!b:x", "Cooking", "", 0, "")], part: None };
         let changes = rooms_index_changes(&rooms);
         assert_eq!((changes.collection.as_str(), changes.reset, changes.upserts.len()), (ROOMS_COLLECTION, true, 2));
         assert_eq!(changes.upserts[0].envelope.times.updated, Some(1_700_000_000_000), "the room's seconds are the index's milliseconds");
@@ -55,10 +55,10 @@ mod tests {
     #[test]
     fn ext_177_a_room_that_is_gone_leaves_the_index_with_the_reset_list() {
         let mut index = Index::new();
-        index.apply(&rooms_index_changes(&ChatRooms { account: "m1".into(), reset: true, rooms: vec![room("!a:x", "One", "", 0, ""), room("!b:x", "Two", "", 0, "")] }));
-        index.apply(&rooms_index_changes(&ChatRooms { account: "m1".into(), reset: false, rooms: vec![room("!b:x", "Two renamed", "", 0, "")] }));
+        index.apply(&rooms_index_changes(&ChatRooms { account: "m1".into(), reset: true, rooms: vec![room("!a:x", "One", "", 0, ""), room("!b:x", "Two", "", 0, "")], part: None }));
+        index.apply(&rooms_index_changes(&ChatRooms { account: "m1".into(), reset: false, rooms: vec![room("!b:x", "Two renamed", "", 0, "")], part: None }));
         assert_eq!(index.len(), 2, "an upsert keeps the other rooms");
-        index.apply(&rooms_index_changes(&ChatRooms { account: "m1".into(), reset: true, rooms: vec![room("!b:x", "Two renamed", "", 0, "")] }));
+        index.apply(&rooms_index_changes(&ChatRooms { account: "m1".into(), reset: true, rooms: vec![room("!b:x", "Two renamed", "", 0, "")], part: None }));
         assert_eq!(index.len(), 1);
         assert_eq!(index.get("m1", ROOMS_COLLECTION, "!b:x").unwrap().envelope.title, "Two renamed");
     }

@@ -38,13 +38,14 @@ impl ShaleApp {
         let settings = self.settings_file_due();
         let panels = self.side.settle.due();
         let graphs = self.graphs.due().filter(|_| self.vault.is_some() && self.persist_config);
+        let post_draft = self.social.keep_due();
         let rest = self.cursor_blink_tick(ctx);
         let s = &mut self.wakes;
         if let Some(secs) = rest {
             s.wake_in("cursor", now, Duration::from_secs_f64(secs));
         }
         s.wake_in("day", now, scheduler::until_next_day(crate::time::now()));
-        for (who, when) in [("autosave", autosave), ("state", state), ("rescan", rescan), ("settings", settings), ("panels", panels), ("graphs", graphs)] {
+        for (who, when) in [("autosave", autosave), ("state", state), ("rescan", rescan), ("settings", settings), ("panels", panels), ("graphs", graphs), ("post-draft", post_draft)] {
             if let Some(when) = when {
                 s.wake_at(who, when);
             }

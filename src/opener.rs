@@ -157,6 +157,14 @@ pub fn open_recovery_folder(path: &Path, recovery_root: &Path) -> Result<(), Str
     launch(path.as_os_str())
 }
 
+/// Open the folder of crash reports (CRASH-005) in the file manager. Only the folder `root` and the folders inside it are opened.
+pub fn open_crash_folder(folder: &Path, root: &Path) -> Result<(), String> {
+    if !crate::crash_report::is_inside(root, folder) {
+        return Err("Not opened: not the folder of crash reports".into());
+    }
+    launch(folder.as_os_str())
+}
+
 /// Open the themes folder in the file manager; it is made first when it is not there yet.
 pub fn open_themes_folder(dir: &Path) -> Result<(), String> {
     std::fs::create_dir_all(dir).map_err(|e| format!("Could not make the themes folder: {e}"))?;

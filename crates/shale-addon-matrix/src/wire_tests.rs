@@ -172,3 +172,84 @@ fn ext_166_the_emoji_comparison_is_the_confirm_emoji_step_and_the_recovery_key_g
     assert_eq!(trust_cmd_from_proto(&ChatTrustCmd::Request { device: Some("D".into()) }).unwrap(), TrustCmd::Request { device: Some("D".into()) });
     assert!(trust_cmd_from_proto(&ChatTrustCmd::Other).is_err());
 }
+
+/// Every message of a room list: one line of the wire, valid, in order, and together the rooms of the list, none dropped.
+fn assert_list_in_parts(list: &[RoomSummary], sent: &RoomsOut, parts_expected: bool) {
+    let want: Vec<String> = rooms_to_proto("a1", list).iter().map(|r| r.collection.id.clone()).collect();
+    let mut got = Vec::new();
+    for (i, m) in sent.messages.iter().enumerate() {
+        let line = shale_source_protocol::framing::message_line(&shale_source_protocol::framing::Message::notification(CHAT_ROOMS, m)).expect("one part is one line");
+        assert!(line.len() <= shale_source_protocol::framing::MAX_LINE + 1);
+        m.validate().expect("every part is valid by itself");
+        assert_eq!(m.reset, i == 0, "only the first part resets");
+        match &m.part {
+            Some(p) => assert_eq!((p.index as usize, p.of as usize), (i, sent.messages.len())),
+            None => assert_eq!((sent.messages.len(), parts_expected), (1, false)),
+        }
+        got.extend(m.rooms.iter().map(|r| r.collection.id.clone()));
+    }
+    assert_eq!(parts_expected, sent.messages.len() > 1);
+    assert_eq!(got, want, "the same rooms in the same order");
+}
+
+// spec: EXT-309
+#[test]
+fn ext_309_a_list_of_more_than_one_line_goes_in_parts_that_each_fit_and_arrive_whole_and_in_order() {
+    // take out the `used + size > part_cap` test in `rooms_reset_to_proto`: a part passes 1 MiB and `message_line` fails
+    let fat: Vec<RoomSummary> = (0..700)
+        .map(|i| {
+            let mut r = room(&format!("!r{i}:x"), &format!("Room {i}"), RoomKind::Room, &[]);
+            r.topic = "x".repeat(3000);
+            r
+        })
+        .collect();
+    assert!(serde_json::to_vec(&rooms_diff_to_proto("a1", &RoomDiff::Reset(fat.clone()))).unwrap().len() > shale_source_protocol::framing::MAX_LINE, "more than one line");
+    let sent = rooms_reset_to_proto("a1", &fat);
+    assert!(sent.messages.len() >= 2 && sent.shortened.is_empty() && sent.left_out == 0);
+    assert_list_in_parts(&fat, &sent, true);
+}
+
+// spec: EXT-309
+#[test]
+fn ext_309_a_list_of_more_than_ten_thousand_rooms_goes_in_parts_of_at_most_ten_thousand() {
+    // take out the `current.len() >= MAX_ENTRIES` test in `rooms_reset_to_proto`: a part has more rooms than the host takes and `validate` fails
+    let many: Vec<RoomSummary> = (0..25_000).map(|i| room(&format!("!r{i}:x"), "R", RoomKind::Room, &[])).collect();
+    let sent = rooms_reset_to_proto("a1", &many);
+    assert!(sent.messages.len() >= 3);
+    assert_list_in_parts(&many, &sent, true);
+    assert!(sent.messages.iter().all(|m| m.rooms.len() <= shale_source_protocol::validate::MAX_ENTRIES));
+}
+
+// spec: EXT-309
+#[test]
+fn ext_309_a_list_that_fits_is_one_message_without_a_part_exactly_as_before() {
+    // take out the `total <= whole_cap` early return in `rooms_reset_to_proto`: the small list gets a part
+    let list = [room("!s:x", "Space", RoomKind::Space, &["!r:x"]), room("!r:x", "Room", RoomKind::Room, &[])];
+    let sent = rooms_reset_to_proto("a1", &list);
+    assert_eq!(sent.messages.len(), 1);
+    assert_list_in_parts(&list, &sent, false);
+    let old = serde_json::to_vec(&rooms_diff_to_proto("a1", &RoomDiff::Reset(list.to_vec()))).unwrap();
+    assert_eq!(serde_json::to_vec(&sent.messages[0]).unwrap(), old, "byte for byte");
+    assert!(!String::from_utf8(old).unwrap().contains("part"));
+    let empty = rooms_reset_to_proto("a1", &[]);
+    assert_eq!(empty.messages.len(), 1, "an empty list is a list too, and it resets");
+    assert!(empty.messages[0].reset && empty.messages[0].rooms.is_empty());
+}
+
+// spec: EXT-309
+#[test]
+fn ext_309_a_room_that_is_too_big_by_itself_is_sent_with_the_children_that_fit_and_named_and_no_room_is_dropped() {
+    // take out the `fit_room` call in `rooms_reset_to_proto`: the space is a line of its own that is too long and `message_line` fails
+    let children: Vec<String> = (0..10_000).map(|i| format!("!{i:0>254}")).collect();
+    assert!(children.iter().all(|c| c.len() == 255));
+    let child_refs: Vec<&str> = children.iter().map(String::as_str).collect();
+    let mut other = room("!r:x", "Room", RoomKind::Room, &[]);
+    other.topic = "x".repeat(3000);
+    let list = [room("!s:x", "Big space", RoomKind::Space, &child_refs), other];
+    let sent = rooms_reset_to_proto("a1", &list);
+    assert_list_in_parts(&list, &sent, true);
+    assert_eq!(sent.shortened, vec![("!s:x".to_string(), "Big space".to_string())]);
+    let space = sent.messages.iter().flat_map(|m| &m.rooms).find(|r| r.collection.id == "!s:x").unwrap();
+    assert!(!space.summary.children.is_empty() && space.summary.children.len() < children.len());
+    assert_eq!(space.summary.children[..], children[..space.summary.children.len()], "the first children, in order");
+}

@@ -7,7 +7,8 @@ use super::backend::{AccountBook, BackendEnv, ProtocolChatBackend, ACTION_FORGET
 use super::inbox::{Inbound, MAX_WAITING};
 use super::session;
 use super::testkit::{collect, first_events, wait_for, FakeChat, Rig};
-use crate::chat::backend::{AccountCmd, AccountEvent, AccountRow, RealBackend, SignInStep};
+use crate::chat::backend::{AccountCmd, AccountCommand, AccountEvent, AccountRow, RealBackend, SignInStep};
+use crate::chat::signin_ui::{Change, SignInState};
 use crate::chat::timeline::TimelineState;
 use crate::chat::trust::{Emoji, Recover, Secret, TrustCmd, TrustUpdate, Verify};
 use crate::chat::{ChatCommand, ChatSource, ChatUpdate, MediaKey, Outgoing, Pagination, ReceiptMode, RoomDiff, SendPolicy, SyncState, TimelineId, TimelineItem};
@@ -178,6 +179,136 @@ fn ext_163_the_room_list_comes_as_a_reset_and_then_as_upserts() {
     assert!(matches!(&got[..], [ChatUpdate::Rooms(d)] if matches!(&d[..], [RoomDiff::Upsert(r)] if r.name == "Cooking club")), "{got:?}");
 }
 
+// spec: EXT-309
+#[test]
+fn ext_309_a_room_list_in_parts_reaches_the_window_whole_at_its_last_part_and_never_with_a_room_missing() {
+    // take out `self.rooms(rooms, &mut out)` for a part in `RoomsParts::feed` (or the `feed` call in `Rig::pump`): the parts reach the inbox one by one and the first poll shows a short list
+    use shale_source_protocol::{ChatRoom, ChatRoomSummary, ChatRooms, ChatRoomsPart, CHAT_ROOMS};
+    let rig = Rig::new("rooms-parts");
+    let mut source = rig.source("m1");
+    wait_for("the account to be open", || {
+        rig.pump();
+        source.poll();
+        source.is_open()
+    });
+    rig.emit_rooms("m1", true, &[("!old1:x", "Old one"), ("!old2:x", "Old two")]);
+    collect(&rig, &mut source, "the old list", |u| u.iter().any(|u| matches!(u, ChatUpdate::Rooms(_))));
+    let room = |id: &str| ChatRoom::new("m1", id, id, None, 3, ChatRoomSummary::default());
+    let part = |index: u32, ids: &[&str]| (CHAT_ROOMS, serde_json::to_value(ChatRooms { account: "m1".into(), reset: index == 0, rooms: ids.iter().map(|i| room(i)).collect(), part: Some(ChatRoomsPart { index, of: 3 }) }).expect("part"));
+    // the first two parts, and then a notice that is passed on at once: when it is there, the parts before it were drained
+    rig.emit(vec![part(0, &["!a:x", "!b:x"]), part(1, &["!c:x"]), (shale_source_protocol::CHAT_UPDATE, json!({"account": "m1", "notice": serde_json::to_value(ChatNotice::Error { message: "between".into() }).unwrap()}))]);
+    let got = collect(&rig, &mut source, "the notice between the parts", |u| u.iter().any(|u| matches!(u, ChatUpdate::Error(_))));
+    assert!(!got.iter().any(|u| matches!(u, ChatUpdate::Rooms(_))), "no list yet, so the old one stays whole in the window: {got:?}");
+    rig.emit(vec![part(2, &["!d:x"])]);
+    let got = collect(&rig, &mut source, "the whole list", |u| u.iter().any(|u| matches!(u, ChatUpdate::Rooms(_))));
+    let lists: Vec<&Vec<RoomDiff>> = got.iter().filter_map(|u| if let ChatUpdate::Rooms(d) = u { Some(d) } else { None }).collect();
+    let [diffs] = &lists[..] else { panic!("one update: {lists:?}") };
+    let [RoomDiff::Reset(list)] = &diffs[..] else { panic!("one reset: {diffs:?}") };
+    assert_eq!(list.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), ["!a:x", "!b:x", "!c:x", "!d:x"], "in order, and the old rooms are gone");
+}
+
+/// A room that fails the checks of the host (its topic is too long), so that the whole message it is in is refused.
+fn bad_room(id: &str) -> shale_source_protocol::ChatRoom {
+    let summary = shale_source_protocol::ChatRoomSummary { topic: "x".repeat(5000), ..shale_source_protocol::ChatRoomSummary::default() };
+    shale_source_protocol::ChatRoom::new("m1", id, id, None, 0, summary)
+}
+
+/// What the fake sends: a `chat/rooms` message of `m1`, with `part` or without.
+fn rooms_message(reset: bool, part: Option<(u32, u32)>, rooms: Vec<shale_source_protocol::ChatRoom>) -> (&'static str, Value) {
+    let part = part.map(|(index, of)| shale_source_protocol::ChatRoomsPart { index, of });
+    (shale_source_protocol::CHAT_ROOMS, serde_json::to_value(shale_source_protocol::ChatRooms { account: "m1".into(), reset, rooms, part }).expect("rooms"))
+}
+
+fn marker(text: &str) -> (&'static str, Value) {
+    (CHAT_UPDATE, json!({"account": "m1", "notice": serde_json::to_value(ChatNotice::Error { message: text.into() }).unwrap()}))
+}
+
+/// How many of the errors in `updates` are the words about a list that did not arrive whole.
+fn told_not_whole(updates: &[ChatUpdate]) -> usize {
+    updates.iter().filter(|u| matches!(u, ChatUpdate::Error(m) if m.contains("did not arrive whole"))).count()
+}
+
+/// The rig with an open account `m1` that shows the list `!old:x`.
+fn rig_with_old_list(tag: &str) -> (Rig, super::source::ProtocolChatSource) {
+    let rig = Rig::new(tag);
+    let mut source = rig.source("m1");
+    wait_for("the account to be open", || {
+        rig.pump();
+        source.poll();
+        source.is_open()
+    });
+    rig.emit_rooms("m1", true, &[("!old:x", "Old")]);
+    collect(&rig, &mut source, "the old list", |u| u.iter().any(|u| matches!(u, ChatUpdate::Rooms(_))));
+    (rig, source)
+}
+
+// spec: EXT-309
+#[test]
+fn ext_309_a_last_part_that_the_host_refuses_leaves_the_old_list_and_is_told_once_and_a_whole_list_ends_it() {
+    // take out the `self.lose_rooms(rooms_of)` of the `Err` arm of `Host::on_message`: the last part is gone and nothing is said
+    let (rig, mut source) = rig_with_old_list("rooms-refused-last");
+    let good = |i: &str| shale_source_protocol::ChatRoom::new("m1", i, i, None, 0, shale_source_protocol::ChatRoomSummary::default());
+    rig.emit(vec![rooms_message(true, Some((0, 2)), vec![good("!a:x")]), rooms_message(false, Some((1, 2)), vec![bad_room("!b:x")]), marker("one")]);
+    let got = collect(&rig, &mut source, "the words", |u| told_not_whole(u) >= 1 && u.iter().any(|u| matches!(u, ChatUpdate::Error(m) if m == "one")));
+    assert_eq!(told_not_whole(&got), 1);
+    assert!(!got.iter().any(|u| matches!(u, ChatUpdate::Rooms(_))), "the old list stays: {got:?}");
+    // a second refused list is not told again
+    rig.emit(vec![rooms_message(true, None, vec![bad_room("!c:x")]), marker("two")]);
+    let got = collect(&rig, &mut source, "the second marker", |u| u.iter().any(|u| matches!(u, ChatUpdate::Error(m) if m == "two")));
+    assert_eq!(told_not_whole(&got), 0, "told once");
+    // a whole list arrives and ends it; a later refusal is told again
+    rig.emit(vec![rooms_message(true, None, vec![good("!new:x")])]);
+    collect(&rig, &mut source, "the new list", |u| u.iter().any(|u| matches!(u, ChatUpdate::Rooms(_))));
+    rig.emit(vec![rooms_message(true, None, vec![bad_room("!d:x")]), marker("three")]);
+    let got = collect(&rig, &mut source, "the third marker", |u| u.iter().any(|u| matches!(u, ChatUpdate::Error(m) if m == "three")));
+    assert_eq!(told_not_whole(&got), 1, "told again");
+}
+
+// spec: EXT-309
+#[test]
+fn ext_309_a_whole_list_in_one_message_with_one_bad_room_is_refused_the_old_list_stays_and_the_person_is_told() {
+    // take out the `self.lose_rooms(rooms_of)` of the `Err` arm of `Host::on_message`
+    let (rig, mut source) = rig_with_old_list("rooms-refused-whole");
+    let good = shale_source_protocol::ChatRoom::new("m1", "!a:x", "A", None, 0, shale_source_protocol::ChatRoomSummary::default());
+    rig.emit(vec![rooms_message(true, None, vec![good, bad_room("!b:x")]), marker("one")]);
+    let got = collect(&rig, &mut source, "the words", |u| u.iter().any(|u| matches!(u, ChatUpdate::Error(m) if m == "one")) && told_not_whole(u) >= 1);
+    assert_eq!(told_not_whole(&got), 1);
+    assert!(!got.iter().any(|u| matches!(u, ChatUpdate::Rooms(_))), "{got:?}");
+}
+
+// spec: EXT-309
+#[test]
+fn ext_309_a_room_message_that_finds_the_queue_full_is_told() {
+    // take out the `self.lose_rooms(rooms_of)` after `queue.len() >= MAX_INCOMING` in `Host::on_message`
+    let (rig, mut source) = rig_with_old_list("rooms-queue-full");
+    // more notices than the host keeps waiting, with nobody draining: the room message after them finds the queue full
+    // (in batches, so that no request of the test is longer than one line)
+    for _ in 0..5 {
+        rig.emit((0..2_000).map(|_| marker("f")).collect());
+    }
+    rig.emit(vec![marker("f"), rooms_message(true, None, vec![shale_source_protocol::ChatRoom::new("m1", "!a:x", "A", None, 0, shale_source_protocol::ChatRoomSummary::default())])]);
+    let got = collect(&rig, &mut source, "the words", |u| told_not_whole(u) >= 1);
+    assert_eq!(told_not_whole(&got), 1);
+    assert!(!got.iter().any(|u| matches!(u, ChatUpdate::Rooms(_))), "the list that was dropped is not shown");
+}
+
+// spec: EXT-309
+#[test]
+fn ext_309_a_dropped_room_message_of_an_unknown_account_is_not_remembered_and_a_dropped_message_that_is_no_room_list_tells_nothing() {
+    // take out the `filter(|a| accounts.contains(*a))` in `rooms_account` for the first check, the `n.method != CHAT_ROOMS` test for the second
+    let rig = Rig::new("rooms-dropped-unknown");
+    rig.host.allow_account("m1");
+    let stranger = (shale_source_protocol::CHAT_ROOMS, json!({"account": "stranger", "reset": true, "rooms": [], "part": {"index": 0, "of": 1}}));
+    let no_account = (shale_source_protocol::CHAT_ROOMS, json!({"reset": true, "rooms": 5}));
+    let not_rooms = (CHAT_UPDATE, json!({"account": "m1", "notice": {"notice": "error"}}));
+    rig.emit(vec![stranger, no_account, not_rooms]);
+    assert!(rig.host.take_dropped_rooms().is_empty());
+    // a known account is remembered, once, and taken once
+    rig.emit(vec![rooms_message(true, None, vec![bad_room("!b:x")])]);
+    assert_eq!(rig.host.take_dropped_rooms(), ["m1".to_string()].into_iter().collect::<HashSet<_>>());
+    assert!(rig.host.take_dropped_rooms().is_empty());
+}
+
 // spec: EXT-165
 #[test]
 fn ext_165_the_notices_of_the_add_on_reach_the_window_and_an_unknown_one_does_not_stop_the_rest() {
@@ -205,7 +336,7 @@ fn ext_170_a_flood_that_overflowed_the_inbox_makes_the_source_ask_for_its_timeli
     let (mut source, _state) = open_room(&rig, "m1");
     assert_eq!(rig.fake.requests(CHAT_OPEN).len(), 1);
     for _ in 0..MAX_WAITING + 1 {
-        rig.inbox.push(Inbound::Notice(ChatNotification { account: "m1".into(), notice: ChatNotice::Queued { room: "!r:x".into() } }));
+        rig.inbox.push(Inbound::Notice(ChatNotification { account: "m1".into(), notice: ChatNotice::Queued { room: "!r:x".into() }, connection: None }));
     }
     let got = collect(&rig, &mut source, "the flood", |u| u.iter().filter(|u| matches!(u, ChatUpdate::Queued { .. })).count() == MAX_WAITING);
     assert_eq!(got.len(), MAX_WAITING, "what fitted was told, once each");
@@ -285,6 +416,238 @@ fn ext_165_a_message_the_add_on_refuses_goes_back_to_its_box_with_the_reason() {
     source.command(ChatCommand::Send { room: "!r:x".into(), message: text.clone() });
     let got = collect(&rig, &mut source, "the refusal", |u| u.iter().any(|u| matches!(u, ChatUpdate::NotSent { .. })));
     assert!(got.contains(&ChatUpdate::NotSent { room: "!r:x".into(), message: text, why: "the server said no".into() }), "{got:?}");
+}
+
+/// A notice of the add-on that tells the outcome of a command of the connection `connection`, put into the inbox as the host's pump does.
+fn push_outcome(rig: &Rig, account: &str, notice: ChatNotice, connection: Option<u64>) {
+    rig.inbox.push(Inbound::Notice(ChatNotification { account: account.into(), notice, connection }));
+}
+
+fn earlier_queued() -> ChatUpdate {
+    ChatUpdate::Earlier(Box::new(ChatUpdate::Queued { room: "!r:x".into() }))
+}
+
+fn queued() -> ChatUpdate {
+    ChatUpdate::Queued { room: "!r:x".into() }
+}
+
+/// A source of `account` whose account is open at the add-on: it has taken its number.
+fn opened(rig: &Rig, account: &str) -> crate::extension::chat::source::ProtocolChatSource {
+    let mut source = rig.source(account);
+    wait_for("the account to be open", || {
+        rig.pump();
+        source.poll();
+        source.is_open()
+    });
+    source
+}
+
+// spec: EXT-308, CHAT-565, #1532
+#[test]
+fn ext_308_a_late_outcome_of_an_older_connection_is_earlier_before_between_and_after_the_confirmation_of_a_new_message() {
+    // To fail: make `ProtocolChatSource::is_late` return false, or let `ChatInbox::is_late` compare with another number than the source's own.
+    let rig = Rig::new("late-outcome");
+    let old = opened(&rig, "m1");
+    let old_number = old.connection();
+    drop(old);
+    let mut source = rig.source("m1");
+    // (i) before the new connection is opened: it has no number yet
+    push_outcome(&rig, "m1", ChatNotice::Queued { room: "!r:x".into() }, Some(old_number));
+    let first = collect(&rig, &mut source, "the late notice before the open", |u| u.contains(&earlier_queued()));
+    assert!(!first.contains(&queued()), "not the new connection's confirmation: {first:?}");
+    wait_for("the account to be open", || {
+        rig.pump();
+        source.poll();
+        source.is_open()
+    });
+    assert_ne!(source.connection(), old_number, "each connection has a number of its own");
+    // (ii) between the open and the confirmation of the new message: the late notice is in the inbox before the message goes out
+    push_outcome(&rig, "m1", ChatNotice::Queued { room: "!r:x".into() }, Some(old_number));
+    source.command(ChatCommand::Send { room: "!r:x".into(), message: outgoing("new message") });
+    let mut seen = Vec::new();
+    wait_for("the own confirmation", || {
+        rig.pump();
+        seen.extend(source.poll());
+        seen.contains(&queued())
+    });
+    let at = |u: &ChatUpdate| seen.iter().position(|x| x == u);
+    assert!(at(&earlier_queued()).is_some_and(|e| e < at(&queued()).unwrap_or(0)), "the late one came first and is not the confirmation: {seen:?}");
+    // (iii) after the new message was confirmed
+    push_outcome(&rig, "m1", ChatNotice::Queued { room: "!r:x".into() }, Some(old_number));
+    let after = collect(&rig, &mut source, "the late notice after the confirmation", |u| u.contains(&earlier_queued()));
+    assert!(!after.contains(&queued()), "{after:?}");
+    assert_eq!(rig.fake.connections(), [Some(source.connection())], "the message carried the number of its own connection");
+    // a number that was never given out is in doubt too
+    push_outcome(&rig, "m1", ChatNotice::Queued { room: "!r:x".into() }, Some(987_654));
+    let unknown = collect(&rig, &mut source, "the notice of an unknown number", |u| u.contains(&earlier_queued()));
+    assert!(!unknown.contains(&queued()), "{unknown:?}");
+}
+
+// spec: EXT-308, CHAT-565, #1532
+#[test]
+fn ext_308_an_add_on_that_returns_no_number_counts_for_one_connection_and_not_after_a_second_or_the_end_of_the_first() {
+    // To fail: let `ChatInbox::is_late` answer `false` for `None` (the second connection's notice is taken for its own), or `true` (the one live connection's is not).
+    let rig = Rig::with("no-number", |f| f.without_connection_number());
+    let mut one = rig.source("m1");
+    one.command(ChatCommand::Send { room: "!r:x".into(), message: outgoing("first") });
+    let got = collect(&rig, &mut one, "the confirmation", |u| u.iter().any(|u| matches!(u, ChatUpdate::Queued { .. })));
+    assert!(got.contains(&queued()), "one live connection, no number: its own, as before: {got:?}");
+    drop(one);
+    let mut two = rig.source("m1");
+    two.command(ChatCommand::Send { room: "!r:x".into(), message: outgoing("second") });
+    let got = collect(&rig, &mut two, "the notice", |u| u.iter().any(|u| matches!(u, ChatUpdate::Earlier(_))));
+    assert!(!got.iter().any(|u| matches!(u, ChatUpdate::Queued { .. })), "after a swap a notice with no number confirms nothing: {got:?}");
+    assert_eq!(rig.fake.connections().len(), 2, "both messages went out, each with a number the add-on ignored");
+}
+
+// spec: EXT-308, CHAT-565, #1532
+#[test]
+fn ext_308_a_restart_of_the_add_on_is_a_new_number_and_tells_once_that_the_connection_is_over() {
+    // To fail: do not call `connection_over` in `went_down`, or take no new number in `open_account`.
+    let rig = Rig::new("restart-number");
+    let mut source = opened(&rig, "m1");
+    let first = source.connection();
+    *rig.fake.die_on.lock().unwrap() = Some(CHAT_COMMAND.to_string());
+    source.command(ChatCommand::Send { room: "!r:x".into(), message: outgoing("lost?") });
+    let mut all = Vec::new();
+    wait_for("the helper to run again with the account open", || {
+        rig.pump();
+        all.extend(source.poll());
+        rig.fake.runs.load(std::sync::atomic::Ordering::SeqCst) == 2 && source.is_open()
+    });
+    assert_ne!(source.connection(), first, "a number is used once");
+    let over: Vec<&ChatUpdate> = all.iter().filter(|u| matches!(u, ChatUpdate::ConnectionOver { .. })).collect();
+    assert_eq!(over, [&ChatUpdate::ConnectionOver { held_messages: 0, held_files: 0 }], "once, with nothing held: {all:?}");
+    // the command that failed belongs to the old number: it is told as an earlier one, after the end of the connection
+    let at = |f: &dyn Fn(&ChatUpdate) -> bool| all.iter().position(f);
+    let (end, failed) = (at(&|u| matches!(u, ChatUpdate::ConnectionOver { .. })), at(&|u| matches!(u, ChatUpdate::Earlier(e) if matches!(&**e, ChatUpdate::NotSent { message, .. } if message.body == "lost?"))));
+    assert!(end.is_some() && failed.is_some() && end < failed, "{all:?}");
+    // a connection after it has its own number again
+    let second = source.connection();
+    source.command(ChatCommand::Send { room: "!r:x".into(), message: outgoing("again") });
+    let got = collect(&rig, &mut source, "the confirmation of the new connection", |u| u.contains(&queued()));
+    assert!(!got.iter().any(|u| matches!(u, ChatUpdate::ConnectionOver { .. })));
+    assert_eq!(rig.fake.connections().last(), Some(&Some(second)));
+}
+
+// spec: EXT-308, CHAT-565, #1532
+#[test]
+fn ext_308_after_a_restart_of_an_add_on_that_returns_no_number_nothing_confirms() {
+    // To fail: let `ChatInbox::is_late` ignore `live` for `None` (the first connection that is over keeps counting a notice without a number).
+    let rig = Rig::with("no-number-restart", |f| f.without_connection_number());
+    let mut source = opened(&rig, "m1");
+    *rig.fake.die_on.lock().unwrap() = Some(CHAT_COMMAND.to_string());
+    source.command(ChatCommand::Send { room: "!r:x".into(), message: outgoing("lost?") });
+    wait_for("the helper to run again with the account open", || {
+        rig.pump();
+        source.poll();
+        rig.fake.runs.load(std::sync::atomic::Ordering::SeqCst) == 2 && source.is_open()
+    });
+    source.command(ChatCommand::Send { room: "!r:x".into(), message: outgoing("after") });
+    let got = collect(&rig, &mut source, "the notice", |u| u.iter().any(|u| matches!(u, ChatUpdate::Earlier(e) if matches!(&**e, ChatUpdate::Queued { .. }))));
+    assert!(!got.contains(&queued()), "a notice with no number, from the second connection on, is in doubt: {got:?}");
+}
+
+// spec: EXT-308, EXT-170, #1532
+#[test]
+fn ext_308_only_the_outcome_of_a_message_an_edit_or_a_file_is_told_as_earlier_any_other_failure_is_bare() {
+    // To fail: wrap every failure in `Earlier` in `ProtocolChatSource::refused` (drop the `!is_outcome(&failed)` test): the window ignores what is inside, and a deletion
+    // stays "being deleted" for ever and a media read is never answered.
+    let rig = Rig::new("bare-failures");
+    let mut source = opened(&rig, "m1");
+    *rig.fake.die_on.lock().unwrap() = Some(CHAT_COMMAND.to_string());
+    source.command(ChatCommand::Delete { room: "!r:x".into(), item: "$1".into(), reason: None });
+    let got = collect(&rig, &mut source, "the failure of the deletion", |u| u.iter().any(|u| matches!(u, ChatUpdate::DeleteFailed { .. } | ChatUpdate::Earlier(_))));
+    assert!(got.iter().any(|u| matches!(u, ChatUpdate::DeleteFailed { item, .. } if item == "$1")) && !got.iter().any(|u| matches!(u, ChatUpdate::Earlier(_))), "{got:?}");
+    wait_for("the helper to run again with the account open", || {
+        rig.pump();
+        source.poll();
+        rig.fake.runs.load(std::sync::atomic::Ordering::SeqCst) == 2 && source.is_open()
+    });
+    *rig.fake.die_on.lock().unwrap() = Some(shale_source_protocol::CHAT_FETCH_MEDIA.to_string());
+    source.command(ChatCommand::FetchMedia(MediaKey("mxc://x/a".into())));
+    let got = collect(&rig, &mut source, "the failure of the read", |u| u.iter().any(|u| matches!(u, ChatUpdate::Media { .. } | ChatUpdate::Earlier(_))));
+    assert!(got.iter().any(|u| matches!(u, ChatUpdate::Media { result: Err(_), .. })) && !got.iter().any(|u| matches!(u, ChatUpdate::Earlier(_))), "{got:?}");
+}
+
+// spec: EXT-308, EXT-167, #1532
+#[test]
+fn ext_308_an_upload_that_the_add_on_died_on_is_refused_as_an_earlier_one_and_its_blob_goes() {
+    // To fail: take the `drop_upload` out of `ProtocolChatSource::refused` (the blob stays in the spool until the source is dropped).
+    let rig = Rig::new("lost-upload");
+    let mut source = opened(&rig, "m1");
+    *rig.fake.die_on.lock().unwrap() = Some(CHAT_COMMAND.to_string());
+    source.command(ChatCommand::SendFile { room: "!r:x".into(), file: crate::chat::FileOut { name: "a.png".into(), mime: "image/png".into(), bytes: Arc::new(vec![1, 2, 3]) } });
+    let got = collect(&rig, &mut source, "the failure of the upload", |u| u.iter().any(|u| matches!(u, ChatUpdate::Earlier(e) if matches!(&**e, ChatUpdate::FileNotSent { .. }))));
+    assert!(!got.iter().any(|u| matches!(u, ChatUpdate::FileNotSent { .. })), "{got:?}");
+    wait_for("the blob to be dropped", || {
+        rig.pump();
+        source.poll();
+        rig.spool.size() == 0 && source.uploads_waiting() == 0
+    });
+}
+
+// spec: EXT-308, CHAT-565, #1532
+#[test]
+fn ext_308_a_notice_with_the_number_of_a_connection_that_is_over_is_earlier() {
+    // To fail: drop the `live &&` of the `Some` arm of `ChatInbox::is_late`.
+    let rig = Rig::new("over-number");
+    let mut source = opened(&rig, "m1");
+    rig.inbox.over("m1");
+    push_outcome(&rig, "m1", ChatNotice::Queued { room: "!r:x".into() }, Some(source.connection()));
+    let got = collect(&rig, &mut source, "the notice", |u| u.contains(&earlier_queued()));
+    assert!(!got.contains(&queued()), "{got:?}");
+}
+
+// spec: EXT-308, CHAT-565, #1532
+#[test]
+fn ext_308_a_late_notice_with_no_number_is_not_the_own_of_a_new_source_that_is_not_open_yet() {
+    // To fail: drop the `== Some(&current)` of the `None` rule in `ChatInbox::is_late`. (The first poll of the new source may already open it, which makes a second
+    // connection; then the notice is late anyway, so this cannot fail by itself, it only misses the bug.)
+    let rig = Rig::with("late-none-new", |f| f.without_connection_number());
+    let old = opened(&rig, "m1");
+    drop(old);
+    push_outcome(&rig, "m1", ChatNotice::Queued { room: "!r:x".into() }, None);
+    let mut source = rig.source("m1");
+    source.command(ChatCommand::Send { room: "!r:x".into(), message: outgoing("held") });
+    let mut all = source.poll();
+    all.extend(collect(&rig, &mut source, "the late notice", |u| u.contains(&earlier_queued())));
+    assert!(!all.contains(&queued()), "the held message is not confirmed by a notice of the old connection (the add-on returns no number): {all:?}");
+}
+
+// spec: EXT-308, EXT-170, #1532
+#[test]
+fn ext_308_a_command_that_was_held_for_the_open_is_sent_with_the_new_number_and_its_confirmation_is_its_own() {
+    // To fail: let `ChatInbox::is_late` or `ProtocolChatSource::command` number a held command with the number of the connection that was over.
+    let rig = Rig::new("held-number");
+    let mut source = rig.source("m1");
+    source.command(ChatCommand::Send { room: "!r:x".into(), message: outgoing("early") });
+    let got = collect(&rig, &mut source, "its confirmation", |u| u.contains(&queued()));
+    assert!(!got.iter().any(|u| matches!(u, ChatUpdate::Earlier(_) | ChatUpdate::ConnectionOver { .. })), "{got:?}");
+    assert_eq!(rig.fake.connections(), [Some(source.connection())]);
+}
+
+// spec: EXT-308, EXT-167, #1532
+#[test]
+fn ext_308_a_late_file_notice_of_an_older_connection_does_not_touch_the_uploads_of_this_one() {
+    // To fail: call `upload_done` for the updates of a late notice in `take_inbox` (the `is_late` branch).
+    let rig = Rig::new("late-file");
+    let old = opened(&rig, "m1");
+    let old_number = old.connection();
+    drop(old);
+    let mut source = opened(&rig, "m1");
+    let room = || "!r:x".to_string();
+    push_outcome(&rig, "m1", ChatNotice::FileQueued { room: room(), name: "photo.png".into() }, Some(old_number));
+    push_outcome(&rig, "m1", ChatNotice::FileNotSent { room: room(), name: "photo.png".into(), why: "too big".into() }, Some(old_number));
+    let got = collect(&rig, &mut source, "the late file notices", |u| u.iter().filter(|u| matches!(u, ChatUpdate::Earlier(_))).count() == 2);
+    assert!(!got.iter().any(|u| matches!(u, ChatUpdate::FileQueued { .. } | ChatUpdate::FileNotSent { .. })), "{got:?}");
+    assert_eq!(source.early_waiting(), 0, "nothing waits to drop the blob of a coming upload of the same name");
+    // the upload of the same name that comes now is kept until the add-on has it, and then dropped as always
+    let bytes: Vec<u8> = (0..300u32).map(|i| (i % 251) as u8).collect();
+    source.command(ChatCommand::SendFile { room: room(), file: crate::chat::FileOut { name: "photo.png".into(), mime: "image/png".into(), bytes: Arc::new(bytes.clone()) } });
+    let got = collect(&rig, &mut source, "its own confirmation", |u| u.iter().any(|u| matches!(u, ChatUpdate::FileQueued { .. })));
+    assert!(got.contains(&ChatUpdate::FileQueued { room: room(), name: "photo.png".into() }));
+    assert_eq!(*rig.fake.uploads.lock().unwrap(), [("photo.png".to_string(), bytes)]);
 }
 
 // spec: EXT-165, EXT-170
@@ -481,7 +844,7 @@ fn ext_170_a_helper_that_dies_gives_the_message_back_shows_the_account_as_not_co
         let reset_again = all.iter().any(|u| matches!(u, ChatUpdate::Timeline { diffs, .. } if matches!(diffs.first(), Some(crate::chat::TimelineDiff::Reset(_)))));
         rig.fake.runs.load(std::sync::atomic::Ordering::SeqCst) == 2 && rig.fake.requests(ACCOUNT_OPEN).len() == 2 && rig.fake.requests(CHAT_OPEN).len() == 2 && reset_again
     });
-    assert!(all.iter().any(|u| matches!(u, ChatUpdate::NotSent { message, .. } if message.body == "lost?")), "the text is back in its box: {all:?}");
+    assert!(all.iter().any(|u| matches!(u, ChatUpdate::Earlier(e) if matches!(&**e, ChatUpdate::NotSent { message, .. } if message.body == "lost?"))), "the text is back in its box, as the failure of the connection that is over: {all:?}");
     assert!(all.iter().any(|u| matches!(u, ChatUpdate::Account(a) if matches!(&a.sync, SyncState::Error(m) if m.contains("not running")))), "the account says it has no connection");
 }
 
@@ -523,10 +886,10 @@ fn ext_164_the_host_admits_the_chat_notifications_and_requests_and_refuses_what_
         i.payload = None;
     }
     assert!(matches!(check(Message::notification(methods::CHANGES, &plain), &known), Ok(Checked::Incoming(Incoming::Changes(_)))));
-    let rooms = shale_source_protocol::ChatRooms { account: "m1".into(), reset: true, rooms: vec![] };
+    let rooms = shale_source_protocol::ChatRooms { account: "m1".into(), reset: true, rooms: vec![], part: None };
     assert!(matches!(check(Message::notification(shale_source_protocol::CHAT_ROOMS, &rooms), &known), Ok(Checked::Incoming(Incoming::ChatRooms(_)))));
     assert!(check(Message::notification(shale_source_protocol::CHAT_ROOMS, shale_source_protocol::ChatRooms { account: "other".into(), ..rooms }), &known).is_err(), "an account the host never saw");
-    let note = ChatNotification { account: "m1".into(), notice: ChatNotice::Queued { room: "!r:x".into() } };
+    let note = ChatNotification { account: "m1".into(), notice: ChatNotice::Queued { room: "!r:x".into() }, connection: None };
     assert!(matches!(check(Message::notification(CHAT_UPDATE, &note), &known), Ok(Checked::Incoming(Incoming::Chat(_)))));
     for method in [shale_source_protocol::ACCOUNT_SESSION, shale_source_protocol::NET_ALLOW] {
         assert!(matches!(check(Message::request(7, method, json!({})), &known), Ok(Checked::ServiceRequest(_))), "{method}");
@@ -669,7 +1032,7 @@ fn ext_176_a_sign_in_the_add_on_refuses_or_the_person_cancels_is_a_failure_in_wo
     let (b, book) = backend(&rig, vec![], browser_that_answers("X"));
     b.account(AccountCmd::SignIn { target: "@nobody:example.org".into(), legacy: false });
     let events = events_until(&b, "the failure", |e| e.iter().any(|e| matches!(e, AccountEvent::Failed { .. })));
-    assert!(events.contains(&AccountEvent::Failed { command: "sign in".into(), message: "no such server".into() }), "{events:?}");
+    assert!(events.contains(&AccountEvent::Failed { command: AccountCommand::SignIn, message: "no such server".into() }), "{events:?}");
     assert!(book.rows().is_empty());
     // the person cancels while the browser waits
     let waiting: super::backend::OpenUrl = Arc::new(|_| Ok(()));
@@ -678,7 +1041,7 @@ fn ext_176_a_sign_in_the_add_on_refuses_or_the_person_cancels_is_a_failure_in_wo
     events_until(&b, "the browser step", |e| e.iter().any(|e| matches!(e, AccountEvent::Progress(SignInStep::WaitingForBrowser { .. }))));
     b.account(AccountCmd::CancelSignIn);
     let events = events_until(&b, "the end", |e| e.iter().any(|e| matches!(e, AccountEvent::Failed { .. })));
-    assert!(matches!(&events[..], [AccountEvent::Failed { command, .. }] if command == "sign in"), "{events:?}");
+    assert!(matches!(&events[..], [AccountEvent::Failed { command, .. }] if *command == AccountCommand::SignIn), "{events:?}");
     assert!(book.rows().is_empty() && rig.fake.codes.lock().unwrap().is_empty(), "no account, and no code reached the add-on");
 }
 
@@ -719,7 +1082,66 @@ fn ext_176_signing_out_ends_the_device_and_removes_the_account_and_forgetting_on
     assert!(session::read(&rig.addon, "o2").unwrap().is_none() && book.rows().is_empty());
     b.account(AccountCmd::SignOut { account: "nobody".into() });
     let events = events_until(&b, "the failure", |e| !e.is_empty());
-    assert!(matches!(&events[..], [AccountEvent::Failed { command, .. }] if command == "sign out"));
+    assert!(matches!(&events[..], [AccountEvent::Failed { command, .. }] if *command == AccountCommand::SignOut));
+}
+
+// spec: CRASH-012
+#[test]
+fn crash_012_a_failed_sign_out_or_forgetting_with_the_real_names_gives_the_buttons_of_the_settings_back() {
+    let rig = Rig::new("chat-names");
+    let (b, _book) = backend(&rig, vec![row("o1")], Arc::new(|_| Ok(())));
+    let mut state = SignInState::default();
+    for forget_only in [false, true] {
+        // (an account the backend does not know: the command fails with the name the backend itself gives it)
+        b.account(state.end("nobody", forget_only));
+        assert!(state.busy("nobody"), "the buttons are off while the command runs");
+        let events = events_until(&b, "the failure", |e| !e.is_empty());
+        let want = if forget_only { AccountCommand::ForgetLocally } else { AccountCommand::SignOut };
+        assert!(matches!(&events[..], [AccountEvent::Failed { command, .. }] if *command == want), "{events:?}");
+        for event in events {
+            state.handle(event);
+        }
+        assert!(!state.busy("nobody"), "forget_only {forget_only}: the buttons are back");
+        assert!(state.error.is_some());
+    }
+}
+
+// spec: CRASH-012
+#[test]
+fn crash_012_a_command_that_panics_still_ends_with_an_answer_and_the_next_command_works() {
+    let rig = Rig::new("chat-panics");
+    let (b, _book) = backend(&rig, vec![row("o1")], Arc::new(|_| Ok(())));
+    let said = crate::job_failure::Job::ChatAccounts.sentence();
+    let mut state = SignInState { target: "@ada:example.org".into(), ..Default::default() };
+    for command in [AccountCommand::SignIn, AccountCommand::Restore, AccountCommand::SignOut, AccountCommand::ForgetLocally] {
+        match command {
+            AccountCommand::SignIn => assert!(state.start().is_some() && state.running()),
+            AccountCommand::SignOut => {
+                state.end("o1", false);
+            }
+            AccountCommand::ForgetLocally => {
+                state.end("o1", true);
+            }
+            _ => {}
+        }
+        b.run_panicking(command.clone(), None);
+        let events = events_until(&b, "the answer", |e| !e.is_empty());
+        assert_eq!(events, [AccountEvent::Panicked { command: command.clone(), account: None }], "one answer for {command}");
+        for event in events {
+            assert!(state.handle(event).is_empty());
+        }
+        assert!(!state.running(), "{command}: the sign-in is not left running");
+        assert!(!state.busy("o1"), "{command}: no account is left with its buttons off");
+        assert_eq!(state.error.as_deref(), Some(said.as_str()), "{command}: the person is told in words");
+    }
+    // the clear of a media cache has an answer of its own, which names the account
+    b.run_panicking(AccountCommand::ClearMedia, Some("m1".into()));
+    let events = events_until(&b, "the answer of the clear", |e| !e.is_empty());
+    assert_eq!(state.handle(events.into_iter().next().unwrap()), [Change::MediaCleared { account: "m1".into(), result: Err(said) }]);
+    // the thread of the command is gone and the next command is a new one: the backend works
+    b.account(AccountCmd::SignOut { account: "nobody".into() });
+    let events = events_until(&b, "the failure", |e| !e.is_empty());
+    assert!(matches!(&events[..], [AccountEvent::Failed { command, .. }] if *command == AccountCommand::SignOut));
 }
 
 // spec: EXT-175, EXT-176

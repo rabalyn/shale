@@ -9,7 +9,7 @@
 //! (EXT-164). Nothing panics and nothing waits for a helper that is not there.
 
 use super::inbox::{ChatInbox, Inbound};
-use super::map::{chat_cmd, event_item, failure, host_pagination, host_timeline, notice_updates, policy_cmd, room_summary, send_file_cmd, session_ended, trust_cmd, wire_timeline};
+use super::map::{chat_cmd, event_item, failure, host_pagination, host_timeline, is_outcome, notice_updates, policy_cmd, room_summary, send_file_cmd, session_ended, trust_cmd, wire_timeline};
 use super::session;
 use super::timeline::HostTimeline;
 use crate::chat::trust::{Recover, TrustCmd, TrustUpdate};
@@ -55,6 +55,12 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 /// What a worker thread hands back.
 enum Ready {
     Update(ChatUpdate),
+    /// A file could not be prepared (#1532): the failure of its command, told through the same decision as any other failure, with the number the command began with.
+    Failed {
+        command: ChatCommand,
+        why: String,
+        connection: u64,
+    },
     /// A file was put into the spool and its command sent: the answer is awaited like any other, and the blob is dropped when the add-on says what became of the file.
     Upload {
         room: String,
@@ -62,6 +68,7 @@ enum Ready {
         blob: BlobHandle,
         command: ChatCommand,
         pending: Pending,
+        connection: u64,
     },
 }
 
@@ -71,12 +78,20 @@ enum What {
     Open(TimelineId),
     Paginate(TimelineId),
     Quiet,
-    Command(ChatCommand),
+    /// the command and the number of the connection it was given to (a failure of an older connection is told as `Earlier`)
+    Command(ChatCommand, u64),
     Media(MediaKey),
     ArchiveFile(MediaKey, u64),
-    Chunk { room: String, ids: Vec<String> },
-    CatchUp { room: String },
-    Trust { recover: bool },
+    Chunk {
+        room: String,
+        ids: Vec<String>,
+    },
+    CatchUp {
+        room: String,
+    },
+    Trust {
+        recover: bool,
+    },
 }
 
 struct Flight {
@@ -109,7 +124,8 @@ pub struct ProtocolChatSource {
     timelines: HashMap<TimelineId, HostTimeline>,
     flights: Vec<Flight>,
     ready: Arc<Mutex<VecDeque<Ready>>>,
-    uploads: Vec<(String, String, BlobHandle)>,
+    /// the uploads the add-on may still read: room, name, blob and the number of the connection they were given to
+    uploads: Vec<(String, String, BlobHandle, u64)>,
     out: Vec<ChatUpdate>,
     last_info: Option<AccountInfo>,
     /// The sending settings of the window, shared with the backend that changes them: sent whenever the account is opened.
@@ -126,6 +142,11 @@ pub struct ProtocolChatSource {
     held: Vec<ChatCommand>,
     /// Files whose notice came before their upload was taken in (room and name).
     early: Vec<(String, String)>,
+    /// The number of the connection that is open now (#1532): taken from the inbox each time `account/open` is sent, 0 before the first. It is on every command given, so
+    /// that the outcome notice names it, and is never used again.
+    connection: u64,
+    /// The connection has not been told as over yet (`ChatUpdate::ConnectionOver`).
+    connection_live: bool,
 }
 
 /// The most commands that wait for an add-on that is not running yet.
@@ -159,6 +180,8 @@ impl ProtocolChatSource {
             generation: 0,
             held: Vec::new(),
             early: Vec::new(),
+            connection: 0,
+            connection_live: false,
         }
     }
 
@@ -181,7 +204,16 @@ impl ProtocolChatSource {
     /// What the window hears when a request could not be sent or was not answered with a result.
     fn refused(&mut self, what: &What, why: &str) {
         match what {
-            What::Command(cmd) => self.out.push(failure(cmd, why)),
+            What::Command(cmd, number) => {
+                let failed = failure(cmd, why);
+                // (a message, edit or file of a connection that is over: its text is found by the entry that was frozen with it, #1532; any other failure is told bare)
+                let own = *number == self.connection && self.connection_live;
+                self.out.push(if own || !is_outcome(&failed) { failed } else { ChatUpdate::Earlier(Box::new(failed)) });
+                // the add-on does not read the file of a refused or lost upload any more: its blob goes (only the one of this connection, a new upload of the same name stays)
+                if let ChatCommand::SendFile { room, file } = cmd {
+                    self.drop_upload(room, &file.name, *number);
+                }
+            }
             What::Open(id) | What::Paginate(id) => self.out.push(ChatUpdate::Error(format!("The room {} could not be opened: {why}", id.room))),
             What::Media(key) => self.out.push(ChatUpdate::Media { key: key.clone(), result: Err(why.to_string()) }),
             What::ArchiveFile(key, _) => self.out.push(ChatUpdate::ArchiveFile { key: key.clone(), result: Err(why.to_string()) }),
@@ -228,6 +260,10 @@ impl ProtocolChatSource {
             None
         };
         let open = AccountOpen { account: self.account().to_string(), user_id: self.entry.user_id.clone(), homeserver: self.entry.homeserver.clone(), device_id: self.device_id.clone(), session };
+        // (a new connection: the number of the last one is not used again; when its end was not told yet, it is told now)
+        self.connection_over();
+        self.connection = self.inbox.connect(self.account());
+        self.connection_live = true;
         self.opening = true;
         self.call(ACCOUNT_OPEN, &open, What::OpenAccount);
     }
@@ -250,7 +286,8 @@ impl ProtocolChatSource {
     }
 
     fn send_policy(&mut self, policy: SendPolicy) {
-        let params = ChatCommandParams { account: self.account().to_string(), command: policy_cmd(policy) };
+        // (the settings are no message: no outcome comes back, so they carry no number)
+        let params = ChatCommandParams { account: self.account().to_string(), command: policy_cmd(policy), connection: None };
         self.call(CHAT_COMMAND, &params, What::Quiet);
     }
 
@@ -259,8 +296,23 @@ impl ProtocolChatSource {
         self.call(CHAT_OPEN, &params, What::Open(id.clone()));
     }
 
+    /// The connection that was open is over, once (#1532): the window is told how many of the commands it gave are still held here, which will be sent after the next open
+    /// with its number and confirmed by it; everything else it handed over was given to the connection that is over, and is in doubt. The inbox is told too, so that a
+    /// notice without a number is in doubt from now on. Nothing is told for a source that never opened.
+    fn connection_over(&mut self) {
+        if !std::mem::take(&mut self.connection_live) {
+            return;
+        }
+        self.inbox.over(self.account());
+        let is = |c: &&ChatCommand| matches!(c, ChatCommand::Send { .. } | ChatCommand::SendThread { .. } | ChatCommand::Reply { .. } | ChatCommand::Edit { .. });
+        let held_messages = self.held.iter().filter(is).count();
+        let held_files = self.held.iter().filter(|c| matches!(c, ChatCommand::SendFile { .. })).count();
+        self.out.push(ChatUpdate::ConnectionOver { held_messages, held_files });
+    }
+
     /// The add-on stopped (or was started again): what it held of the account is gone, and the window is told once.
     fn went_down(&mut self) {
+        self.connection_over();
         self.was_running = false;
         self.opened = false;
         self.opening = false;
@@ -332,10 +384,20 @@ impl ProtocolChatSource {
                         }
                     }
                     let updates = notice_updates(&n.notice, &mut self.last_info);
-                    for u in &updates {
-                        self.upload_done(u);
+                    if updates.iter().any(is_outcome) && self.inbox.is_late(self.account(), n.connection, self.connection) {
+                        // (an outcome of a command of an earlier connection: not told to the window as its own; its file notice drops only the upload given to that connection, #1532)
+                        if let Some(number) = n.connection {
+                            for u in &updates {
+                                self.upload_done(u, number);
+                            }
+                        }
+                        self.out.extend(updates.into_iter().map(|u| ChatUpdate::Earlier(Box::new(u))));
+                    } else {
+                        for u in &updates {
+                            self.upload_done(u, self.connection);
+                        }
+                        self.out.extend(updates);
                     }
-                    self.out.extend(updates);
                 }
             }
         }
@@ -346,17 +408,21 @@ impl ProtocolChatSource {
         (t.items, t.overflowed)
     }
 
-    /// A file the add-on has taken or refused is dropped from the spool.
-    fn upload_done(&mut self, update: &ChatUpdate) {
+    /// A file the add-on has taken or refused is dropped from the spool: the upload of that room and name that was given to connection `connection`.
+    fn upload_done(&mut self, update: &ChatUpdate, connection: u64) {
         let (ChatUpdate::FileQueued { room, name } | ChatUpdate::FileNotSent { room, name, .. }) = update else { return };
-        match self.uploads.iter().position(|(r, n, _)| r == room && n == name) {
-            Some(at) => {
-                let (_, _, blob) = self.uploads.remove(at);
-                self.spool.remove(&blob);
-            }
+        if !self.drop_upload(room, name, connection) && connection == self.connection {
             // the notice was quicker than the worker that hands over the upload: the upload is dropped when it comes
-            None => self.early.push((room.clone(), name.clone())),
+            self.early.push((room.clone(), name.clone()));
         }
+    }
+
+    /// The upload of `room` and `name` that was given to connection `connection` is dropped from the spool; whether there was one.
+    fn drop_upload(&mut self, room: &str, name: &str, connection: u64) -> bool {
+        let Some(at) = self.uploads.iter().position(|(r, n, _, c)| r == room && n == name && *c == connection) else { return false };
+        let (_, _, blob, _) = self.uploads.remove(at);
+        self.spool.remove(&blob);
+        true
     }
 
     fn answer(&mut self, flight: Flight, result: Result<Value, shale_source_protocol::framing::RpcError>) {
@@ -370,7 +436,7 @@ impl ProtocolChatSource {
                 Ok(state) => self.out.push(ChatUpdate::Pagination { id, state: host_pagination(&state.pagination) }),
                 Err(_) => self.out.push(ChatUpdate::Pagination { id, state: Pagination::Idle }),
             },
-            What::Quiet | What::Command(_) | What::Trust { .. } => {}
+            What::Quiet | What::Command(..) | What::Trust { .. } => {}
             What::Media(key) => self.read_blob(value, key, None),
             What::ArchiveFile(key, max) => self.read_blob(value, key, Some(max)),
             What::Chunk { room, ids } => self.archive_answer(value, room, Some(ids)),
@@ -412,7 +478,9 @@ impl ProtocolChatSource {
         let worker = std::thread::Builder::new().name("chat-media".into()).spawn({
             let key = key.clone();
             move || {
-                let result = spool.take(&blob, max).map_err(|e| format!("The file could not be read: {e}"));
+                // (a panic ends with an answer too: the file is not left loading for ever, CRASH-012)
+                let result = crate::jobs::catch_job(crate::job_failure::Job::ChatFiles, || spool.take(&blob, max).map_err(|e| format!("The file could not be read: {e}")))
+                    .unwrap_or_else(|_| Err("The file could not be read: Shale had an internal error.".to_string()));
                 let update = if archive { ChatUpdate::ArchiveFile { key, result } } else { ChatUpdate::Media { key, result } };
                 lock(&ready).push_back(Ready::Update(update));
                 wake();
@@ -426,23 +494,26 @@ impl ProtocolChatSource {
     fn send_file(&mut self, command: ChatCommand) {
         let ChatCommand::SendFile { room, file } = &command else { return };
         let (room, name, mime, bytes) = (room.clone(), file.name.clone(), file.mime.clone(), Arc::clone(&file.bytes));
-        let (spool, link, ready, wake, account) = (Arc::clone(&self.spool), Arc::clone(&self.link), Arc::clone(&self.ready), Arc::clone(&self.wake), self.account().to_string());
+        let (spool, link, ready, wake, account, connection) = (Arc::clone(&self.spool), Arc::clone(&self.link), Arc::clone(&self.ready), Arc::clone(&self.wake), self.account().to_string(), self.connection);
         let worker = std::thread::Builder::new().name("chat-upload".into()).spawn({
             let command = command.clone();
             move || {
-                let sent = spool.put(&bytes).map_err(|e| format!("The file could not be prepared: {e}")).and_then(|blob| {
-                    let params = ChatCommandParams { account, command: send_file_cmd(&room, &name, &mime, blob.clone()) };
-                    match params.validate() {
-                        Ok(()) => Ok((blob, serde_json::to_value(&params).map_err(|e| e.to_string())?)),
-                        Err(e) => {
-                            spool.remove(&blob);
-                            Err(e.to_string())
+                let sent = crate::jobs::catch_job(crate::job_failure::Job::ChatFiles, || {
+                    spool.put(&bytes).map_err(|e| format!("The file could not be prepared: {e}")).and_then(|blob| {
+                        let params = ChatCommandParams { account, command: send_file_cmd(&room, &name, &mime, blob.clone()), connection: Some(connection) };
+                        match params.validate() {
+                            Ok(()) => Ok((blob, serde_json::to_value(&params).map_err(|e| e.to_string())?)),
+                            Err(e) => {
+                                spool.remove(&blob);
+                                Err(e.to_string())
+                            }
                         }
-                    }
-                });
+                    })
+                })
+                .unwrap_or_else(|_| Err("The file could not be prepared: Shale had an internal error.".to_string()));
                 let item = match sent {
-                    Ok((blob, params)) => Ready::Upload { room, name, blob, pending: link.request(CHAT_COMMAND, params), command },
-                    Err(why) => Ready::Update(failure(&command, &why)),
+                    Ok((blob, params)) => Ready::Upload { room, name, blob, pending: link.request(CHAT_COMMAND, params), command, connection },
+                    Err(why) => Ready::Failed { command, why, connection },
                 };
                 lock(&ready).push_back(item);
                 wake();
@@ -458,15 +529,16 @@ impl ProtocolChatSource {
         for item in items {
             match item {
                 Ready::Update(u) => self.out.push(u),
-                Ready::Upload { room, name, blob, command, pending } => {
+                Ready::Failed { command, why, connection } => self.refused(&What::Command(command, connection), &why),
+                Ready::Upload { room, name, blob, command, pending, connection } => {
                     match self.early.iter().position(|(r, n)| *r == room && *n == name) {
                         Some(at) => {
                             self.early.remove(at);
                             self.spool.remove(&blob);
                         }
-                        None => self.uploads.push((room, name, blob)),
+                        None => self.uploads.push((room, name, blob, connection)),
                     }
-                    self.flights.push(Flight { pending, what: What::Command(command) });
+                    self.flights.push(Flight { pending, what: What::Command(command, connection) });
                 }
             }
         }
@@ -564,7 +636,8 @@ impl ChatSource for ProtocolChatSource {
             ChatCommand::SendFile { .. } => self.send_file(cmd.clone()),
             other => {
                 if let Some(command) = chat_cmd(other) {
-                    self.call(CHAT_COMMAND, &ChatCommandParams { account, command }, What::Command(cmd.clone()));
+                    let connection = Some(self.connection);
+                    self.call(CHAT_COMMAND, &ChatCommandParams { account, command, connection }, What::Command(cmd.clone(), self.connection));
                 }
             }
         }
@@ -587,7 +660,7 @@ impl Drop for ProtocolChatSource {
                 let _ = self.link.request(ACCOUNT_CLOSE, params);
             }
         }
-        for (_, _, blob) in self.uploads.drain(..) {
+        for (_, _, blob, _) in self.uploads.drain(..) {
             self.spool.remove(&blob);
         }
     }
@@ -606,5 +679,15 @@ impl ProtocolChatSource {
 
     pub fn uploads_waiting(&self) -> usize {
         self.uploads.len()
+    }
+
+    /// The number this source puts on its commands (#1532).
+    pub fn connection(&self) -> u64 {
+        self.connection
+    }
+
+    /// How many file notices wait for their upload to be taken in.
+    pub fn early_waiting(&self) -> usize {
+        self.early.len()
     }
 }
