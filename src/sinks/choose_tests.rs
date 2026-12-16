@@ -754,7 +754,7 @@ fn ext_323_the_overlay_text_of_a_ticked_note_goes_through_the_gate_in_both_forms
     let overlay = std::collections::HashMap::from([(std::path::PathBuf::from("B.md"), super::links::marked(ticked, "xwiki")), (std::path::PathBuf::from("C.md"), super::links::marked(open, "xwiki"))]);
     let sink = rules(|_| {});
     for form in ["markdown", "blocks"] {
-        let make: Option<super::choose::MakeDoc> = (form == "blocks").then_some(&crate::sink_doc::make_json);
+        let make: Option<super::choose::MakeDoc> = if form == "blocks" { Some(&crate::sink_doc::make_json) } else { None };
         let docs = Docs { make, render_version: "", overlay: Some(&overlay) };
         let built = build_with(&vault, &VaultSettings::default(), &sink, &decl(json!({"note_property": "xwiki", "note_form": form})), &draws_its_source, docs, &mut HashCache::default()).unwrap();
         // the break: let `build_pass` give the gate `&note.text` in place of the overlay's text (`docs.text_of`): B holds none of its text and C, whose file is clean, is sent
