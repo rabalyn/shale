@@ -2908,7 +2908,7 @@ fn forget_in_list(w: &mut W, name: &str) {
 #[test]
 fn mail_127_a_note_that_the_capped_list_lacks_is_attached_as_a_note_just_like_one_in_the_list() {
     let (mut w, _smtp) = compose_world("attach-beyond", 0);
-    let text = "# Plan\n<!-- shale-check: abc123 -->\nhello %%SECRET%%\n\n<!-- shale: mine -->\nSECRET2\n<!-- /shale: mine -->\nend\n";
+    let text = "# Plan\nhello %%SECRET%%\n\n<!-- shale: mine -->\nSECRET2\n<!-- /shale: mine -->\nend\n\n<!-- shale: check 1 sha256-64 a=0123456789abcdef -->\n";
     std::fs::write(w.dir.join("Plan.md"), text).unwrap();
     w.app.actions.push(crate::app::Action::Rescan);
     w.until("the vault knows the note", |a| a.mail.vault.as_ref().is_some_and(|v| v.files.iter().any(|f| f.0 == "Plan.md")));
@@ -2937,7 +2937,7 @@ fn mail_127_a_note_that_the_capped_list_lacks_is_attached_as_a_note_just_like_on
     assert!(listed_notices.iter().any(|n| n == "Plan.md: This note holds 1 comment. It is sent with the file."), "{listed_notices:?}");
     assert!(w.shows("1 of your versions was not attached"), "{:?}", w.texts);
     let beyond = String::from_utf8(beyond).unwrap();
-    assert!(!beyond.contains("SECRET2") && !beyond.contains("shale-check") && beyond.contains("%%SECRET%%"), "{beyond:?}");
+    assert!(!beyond.contains("SECRET2") && !beyond.contains("shale: check") && beyond.contains("%%SECRET%%"), "{beyond:?}");
     assert_eq!(std::fs::read_to_string(w.dir.join("Plan.md")).unwrap(), text, "the file on disk is not changed");
 }
 
