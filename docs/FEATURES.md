@@ -1434,7 +1434,7 @@ In a narrow sidebar the header wraps: the month name on its own line, the button
   `SMTP.Send`). There is no unencrypted option, and with STARTTLS nothing, not even the password, goes
   before the encryption. "Test connection" also signs in to the SMTP server (it never sends a mail).
   The wait before sending ("Undo send", 10 seconds, 0 = at once) is set there too.
-- **Never lost, never twice.** What you write is saved as a draft after a pause in typing and when
+- **Never lost, never twice.** What you write is saved as a draft 1.5 s after your last change, at the latest 5 s after the first change that is not saved (also while you type without a pause, #1458, MAIL-130), and when
   you close the window (`~/.local/share/shale/mail/drafts/`, as a `.eml` any program can read, plus
   the fields and attachments); after a crash the drafts are in **Drafts**. Closing with changes asks
   "Keep draft?"; a discarded draft goes to `.trash/`, nothing is deleted. **Send** puts the mail into the

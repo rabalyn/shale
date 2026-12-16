@@ -49,6 +49,9 @@ pub const TEXT_CAP: usize = 200_000;
 /// While a sync runs the counts and the list are read again at most this often.
 const REFRESH_EVERY: Duration = Duration::from_millis(800);
 
+/// What the compose window says when a save of the draft failed (the reason follows).
+const SAVE_FAILED: &str = "The draft could not be saved";
+
 /// The check of the mail index when the store opens (MAIL-006, JOB-015): started at app start, shown by the mail view through this key.
 pub const MAIL_INDEX: Key = Key::new("mail-index");
 
@@ -2312,7 +2315,7 @@ impl MailView {
     }
 
     /// Every frame: the lists, the autosave of the draft, and sending what is due.
-    fn tick_local(&mut self, cfg: &Config) {
+    pub(super) fn tick_local(&mut self, cfg: &Config) {
         for a in &cfg.mail_accounts {
             if !self.account_names.contains_key(&a.id) {
                 self.account_names.insert(a.id.clone(), if a.name.is_empty() { a.host.clone() } else { a.name.clone() });
@@ -2325,11 +2328,9 @@ impl MailView {
         if self.local_dirty || (busy_lists && self.last_local.is_none_or(|t| t.elapsed() >= Duration::from_millis(500))) {
             self.refresh_local();
         }
-        // the draft is saved after a pause in typing (MAIL-130)
-        if let Some(c) = &self.compose {
-            if c.unsaved() && c.ask.is_none() && c.last_edit.is_some_and(|t| t.elapsed() >= crate::mail::compose_ui::AUTOSAVE_AFTER) {
-                self.compose_save();
-            }
+        // the draft is saved after a pause in typing, or at the latest 5 s after the first change that is not saved (MAIL-130, #1458)
+        if self.compose.as_mut().is_some_and(|c| c.autosave_due(crate::scheduler::now())) {
+            self.compose_save();
         }
         if !self.recovered {
             return;
@@ -2479,6 +2480,7 @@ impl MailView {
     pub fn compose_save(&mut self) -> bool {
         let (Some(ob), Some(c)) = (self.outbox.clone(), self.compose.as_mut()) else { return false };
         if !c.has_content() && c.saved_rev.is_none() {
+            c.retry.clear();
             return true; // nothing typed that anyone would miss: no draft file
         }
         let now = crate::time::now();
@@ -2491,11 +2493,19 @@ impl MailView {
                 c.saved_account = Some(c.draft.account.clone());
                 c.saved_rev = Some(c.rev);
                 c.saved_at = Some(now);
+                c.retry.clear();
+                // the failure of an earlier try is over: the window is as at the start
+                if c.error.as_deref().is_some_and(|e| e.starts_with(SAVE_FAILED)) {
+                    c.error = None;
+                }
                 self.local_dirty = true;
                 true
             }
             Err(e) => {
-                c.error = Some(format!("The draft could not be saved: {e}"));
+                // the next try is later and later, also while the person goes on writing (PERF-025)
+                let at = crate::scheduler::now();
+                c.retry.failed(c.last_edit.unwrap_or(at), at);
+                c.error = Some(format!("{SAVE_FAILED}: {e}"));
                 false
             }
         }

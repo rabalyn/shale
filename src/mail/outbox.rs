@@ -144,6 +144,9 @@ pub struct Outbox {
     /// Tests: the n-th durable step fails (a crash at that point). `usize::MAX`: never.
     crash_at: AtomicUsize,
     steps: AtomicUsize,
+    /// Tests: how many times a draft was asked to be saved (#1458).
+    #[cfg(test)]
+    draft_saves: AtomicUsize,
 }
 
 fn lock() -> std::sync::MutexGuard<'static, ()> {
@@ -156,7 +159,13 @@ fn valid_id(id: &str) -> bool {
 
 impl Outbox {
     pub fn new(root: &Path) -> Outbox {
-        Outbox { root: root.to_path_buf(), crash_at: AtomicUsize::new(usize::MAX), steps: AtomicUsize::new(0) }
+        Outbox {
+            root: root.to_path_buf(),
+            crash_at: AtomicUsize::new(usize::MAX),
+            steps: AtomicUsize::new(0),
+            #[cfg(test)]
+            draft_saves: AtomicUsize::new(0),
+        }
     }
 
     /// Tests: crash (fail) at the n-th durable step from now on, counting from 0.
@@ -169,6 +178,12 @@ impl Outbox {
     #[cfg(test)]
     pub fn no_crash(&self) {
         self.crash_at.store(usize::MAX, Ordering::SeqCst);
+    }
+
+    /// Tests: how many saves of a draft were asked for, failed or not.
+    #[cfg(test)]
+    pub fn draft_saves(&self) -> usize {
+        self.draft_saves.load(Ordering::SeqCst)
     }
 
     /// Every write or move calls this first; in a test it can be made to fail ("the power went out here").
@@ -379,6 +394,8 @@ impl Outbox {
     /// Save a draft: attachments, the message file, then the JSON (the commit point). A crash at any
     /// point leaves the previous whole draft, or this one.
     pub fn save_draft(&self, draft: &Draft, now: i64) -> Result<()> {
+        #[cfg(test)]
+        self.draft_saves.fetch_add(1, Ordering::SeqCst);
         let _g = lock();
         if self.get_unlocked(&draft.account, &draft.id).is_some_and(|i| i.state != State::Undone) {
             return Err("this mail is in the outbox already".into());

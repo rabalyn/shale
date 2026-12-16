@@ -90,6 +90,8 @@ pub struct Compose {
     /// The account folder the draft files are in now (it changes when the sender does).
     pub saved_account: Option<String>,
     pub last_edit: Option<Instant>,
+    /// Since when something is unsaved and what failed: the limit of the autosave and its waits after a failure (MAIL-130, #1458)
+    pub retry: crate::scheduler::Retry,
     pub error: Option<String>,
     pub ask: Option<Ask>,
     /// Attachments that could not be read back from a saved draft, and the like.
@@ -126,6 +128,7 @@ impl Compose {
             saved_rev: None,
             saved_account: None,
             last_edit: None,
+            retry: Default::default(),
             error: None,
             ask: None,
             notes: vec![],
@@ -164,7 +167,7 @@ impl Compose {
 
     pub fn touch(&mut self) {
         self.rev += 1;
-        self.last_edit = Some(Instant::now());
+        self.last_edit = Some(crate::scheduler::now());
         self.error = None;
     }
 
@@ -177,6 +180,16 @@ impl Compose {
     /// Changes that are not on disk.
     pub fn unsaved(&self) -> bool {
         self.saved_rev != Some(self.rev) && (self.rev > 0 || self.saved_rev.is_some())
+    }
+
+    /// Is the draft due for the autosave at `now`? It has changes that are not on disk, no question is open over it, no send has begun
+    /// (the mail is on its way to the outbox: a draft saved now would come back as a stale one), and either 1.5 s have passed since the
+    /// last change or 5 s since the first change that is not saved, whichever is first; after a failed save later, by the waits of
+    /// [`crate::scheduler::backoff`] (MAIL-130, #1458). Looks at the draft first, so that "since when" is known.
+    pub fn autosave_due(&mut self, now: Instant) -> bool {
+        let last = self.last_edit.unwrap_or(now);
+        self.retry.look(self.unsaved(), last);
+        self.unsaved() && self.ask.is_none() && self.crypting.is_none() && now >= self.retry.due(last, AUTOSAVE_AFTER, crate::app::autosave_limit())
     }
 
     pub fn add_attachment(&mut self, a: crate::mail::compose::Att) -> Result<(), String> {
