@@ -494,8 +494,14 @@ pub fn encode_note(text: &str, form: Option<NoteForm>) -> io::Result<std::borrow
 //   a file and writes it back changed, through the byte core `replace_file_bytes`: the files of a merge conflict (`gitsync/cycle.rs`), the files with
 //   conflict markers that a pull shelved (`git/incoming.rs`), the contacts run (`contacts/engine.rs`), the layout note (`addons/layout_note/write.rs`),
 //   canvases and drawings (`rewrite_canvas`, `rewrite_drawing`), the scrub of purged text (`git/purge.rs`) and the after-create properties
-//   (`sinks/new_note.rs`); a writer of a note compares with the bytes it read and writes `encode_note(text, form)` with the form of that read, so a byte
-//   order mark or an encoding stays (#1479);
+//   (`sinks/new_note.rs`) and the scrub of the copies in the trash (`chat/archive/purge.rs`, #1479); a writer of a note compares with the bytes it read and writes
+//   `encode_note(text, form)` with the form of that read, so a byte order mark or an encoding stays (#1479); since #1433 the same holds for the other files that are read
+//   and written back (`write_file_bytes` for a file that was not there): local calendar files (`calendar/store.rs`), the vault settings (`vault_state.rs`), the formula SVG
+//   after a rename (`follow_formulas`) and in the formula dialog (`formula_builder/open.rs`, no retry), the repeated import (`import/save_again.rs`), `.gitignore` and its
+//   raw editor (`git/ignore.rs`), `.gitattributes` (`git/lfs.rs`), the template sets (`pdf/tex/sets.rs`), the origin record (`dms/origin.rs`), the trash manifest
+//   (`trash.rs`), the board notice (`board/file_notice.rs`) and `known_hosts` (`git/host/hostkey.rs`); **not yet** (#1433): graph views (`graph/views.rs`) and the state of a
+//   sink (`sinks/writeback.rs`); left on purpose: `import/tagwords.rs` (learned anew, derives nothing from the file), `autostart.rs` (Shale's own entry, written on the
+//   person's click), the site export, caches and other data of Shale's own;
 // - read with `read_to_string`, so a non-UTF-8 note fails before anything is written (safe): the add-on migrations that read notes as text;
 // - bytes copied as they are, never re-encoded: git merge and conflict copies (`gitsync/cycle.rs`), `addons/migrate_*` (files moved), history restore of a
 //   deleted note (the blob's own bytes, a new file at a free name), the trash;
