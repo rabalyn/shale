@@ -2364,7 +2364,7 @@ installer and `tlmgr` connect to the mirror only (SEC-060).
   texts, numbers, boxes, secrets and lists of entries as a small table), saved as `[[addons.<id>.accounts]]` (kept as it is for an add-on that is not
   installed). A token or password goes into the keyring (`shale-addon/<id>/<account>/<field>`), never into the file or to the add-on: the host builds the
   account's grant and credentials from the manifest's `credential` and adds the login to the add-on's `http/request`. The host schedules the syncs: at
-  start, every N hours and by Sync now, only on the one computer that syncs the vault, one run per account, with Cancel, a question before a big first
+  start, every N hours and by Sync now, only on the one computer that syncs the vault, one run of an add-on at a time (the syncs and cleanups of its other accounts wait in a line and say so, EXT-412), with Cancel, a question before a big first
   sync, and the last result on the account. Removing an account clears its secrets, tells the add-on and keeps its notes. The add-on's own sign-in steps are drawn
   (see below, #1027); the retention and the move of the Zammad accounts are built (#1020).
 - **Shale draws what an add-on describes** (#1027, EXT-090, EXT-017, EXT-012, EXT-013, EXT-059, ADR-0056 decision 2): an add-on never draws or gets a webview; Shale
