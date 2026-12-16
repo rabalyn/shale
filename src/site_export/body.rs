@@ -506,8 +506,11 @@ fn structure(st: &mut State, from: &Path, body: &str, late: &mut Late) -> (Strin
 fn warn_unclosed(st: &mut State, from: &Path, found: &html_raw::Fixed, line_of: &dyn Fn(&html_raw::Problem) -> Option<usize>) {
     let (comments, others): (Vec<&html_raw::Problem>, Vec<&html_raw::Problem>) = found.problems.iter().partition(|p| p.tag == "<!--");
     say_openers(st, from, &others, line_of);
-    // (an opener `<!--` that is never closed is said by `export_prep::notices` too, once the branch claude/unclosed-comments-1461 is merged: delete this line then)
-    say_openers(st, from, &comments, line_of);
+    // (an opener `<!--` that is never closed was said already, when the comments of the note were read (EDIT-317): once is enough; one that only Goldmark takes for one is said here)
+    let who = format!("“{}”, line ", crate::vault::rel_to_string(from));
+    if !st.warnings.iter().any(|w| w.starts_with(&who) && w.contains("“<!--” is never closed")) {
+        say_openers(st, from, &comments, line_of);
+    }
 }
 
 fn say_openers(st: &mut State, from: &Path, found: &[&html_raw::Problem], line_of: &dyn Fn(&html_raw::Problem) -> Option<usize>) {

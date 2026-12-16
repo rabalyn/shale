@@ -122,6 +122,19 @@ fn site_103_the_line_is_the_line_of_the_note_as_it_is_stored_or_not_named() {
 }
 
 // spec: SITE-103
+// spec: EDIT-317
+#[test]
+fn site_103_a_comment_that_is_never_closed_is_said_once_and_a_note_with_comments_keeps_its_lines() {
+    let e = vault("s103f", &[("N.md", "%%private%%\n\n<!-- open\n\nafter\n\n<svg>\nend\n")]).export();
+    let said = unclosed(&e);
+    assert_eq!(said.len(), 2, "{said:?}");
+    assert_eq!(said.iter().filter(|w| w.contains("<!--") && w.contains("line 3")).count(), 1, "{said:?}");
+    assert_eq!(said.iter().filter(|w| w.contains("<svg> in line 7 ")).count(), 1, "{said:?}");
+    let b = body(&page(&e, "n.md"));
+    assert!(b.contains("&lt;!-- open\n\nafter") && !b.contains("private"), "{b}");
+}
+
+// spec: SITE-103
 #[test]
 fn site_103_a_note_with_thousands_of_openers_has_a_short_summary() {
     let f = vault("s103e", &[("N.md", &"<svg>\n".repeat(3000))]);

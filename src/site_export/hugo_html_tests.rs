@@ -91,7 +91,7 @@ fn site_103_the_words_below_an_opener_that_is_never_closed_are_on_the_page_in_a_
         assert!(shows(&page, "Linked from"), "{name}: the rest of the page is hidden by {opener}");
         // the opener is shown as the characters it is
         assert!(shows(&page, opener), "{name}: {opener} is not shown as characters:\n{}", from_content(&page));
-        assert!(said.iter().any(|w| w.starts_with(&format!("{name}.md: ")) && w.contains("never closed")), "{name}: a warning names the note: {said:?}");
+        assert!(said.iter().any(|w| (w.starts_with(&format!("{name}.md: ")) || w.starts_with(&format!("“{name}.md”"))) && w.contains("never closed")), "{name}: a warning names the note: {said:?}");
     }
 }
 
@@ -288,7 +288,7 @@ fn site_103_a_word_of_a_generated_note_outside_script_style_comments_and_tags_is
     let mut checked = 0;
     for (name, words) in &notes {
         let page = html(&public, &name.to_lowercase());
-        let named = said.iter().any(|w| w.starts_with(&format!("{name}.md: ")) && w.contains("never closed"));
+        let named = said.iter().any(|w| (w.starts_with(&format!("{name}.md: ")) || w.starts_with(&format!("“{name}.md”"))) && w.contains("never closed"));
         let seen = visible_text(from_content(&page));
         for word in words.iter().map(String::as_str).chain(["Linked from"]) {
             assert!(seen.contains(word) || named, "{name}: {word} is not on the page and no warning names the note:\n{}\n{}", std::fs::read_to_string(f.dir.join(format!("{name}.md"))).unwrap(), from_content(&page));

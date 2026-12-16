@@ -164,8 +164,8 @@ pub fn build_with(vault: &Vault, web_images: bool) -> Result<Export, String> {
         let embedded = markdown::export_embeds::expand(vault, rel, raw_of(rel));
         // the images from the web are fetched into the cache and published with the site, or stay links (EDIT-186, #793)
         let web = crate::web_images::for_export(&embedded, web_images || settings.publish.web_images, None);
-        // (the lines of the note are those of its text when no note was written into it and no picture was fetched, so a warning can name a line, SITE-103)
-        let own_lines = matches!(embedded, std::borrow::Cow::Borrowed(_)) && web.text == *embedded;
+        // (the lines of the note are those of its text when no note was written into it and none was taken out, so a warning can name a line, SITE-103)
+        let own_lines = web.text.matches('\n').count() == raw_of(rel).matches('\n').count();
         st.warnings.extend(web.warnings.into_iter().map(|w| format!("{}: {w}", rel_to_string(rel))));
         let embedded = web.text;
         let prepared = markdown::export_prep::prepare_with_block_marks(&embedded, &|id| format!("<a id=\"{}\"></a>", anchor::block_id(id)));
