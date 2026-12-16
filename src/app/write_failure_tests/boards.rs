@@ -1,4 +1,4 @@
-//! Area 2 of DATA-034: the writes of the boards. Every change of a board's file and of a card's note goes through `edit_note_text` (and so
+//! Area 2 of DATA-035: the writes of the boards. Every change of a board's file and of a card's note goes through `edit_note_text` (and so
 //! through `try_edit_note_text`): an open note is changed in its buffer and saved the editor's way, a note without a buffer is edited on disk.
 //! Edit a lane (`edit_board`), move a card (`carry_out`: the card's note, then the board file), and make a board (`new_board`).
 //!
@@ -52,48 +52,48 @@ fn save_board_buffer(w: &mut World) {
     w.app.save_note(Path::new("Board.md"));
 }
 
-// spec: DATA-034
+// spec: DATA-035
 // the break: src/app/boards.rs, ShaleApp::try_edit_note_text, open-note branch: remove `doc.dirty = true;` (the buffer holds the lane, is called clean and nothing is saved); for Crash:
 // crates/shale-fsio/src/lib.rs, replace_by_exchange: call `fs::remove_file(path)` before `exchange_files(&swap, path)`
-three_kinds!(data_034_edit_a_lane_of_an_open_board_fails_with_an_error, data_034_edit_a_lane_of_an_open_board_fails_with_a_full_disk, data_034_edit_a_lane_of_an_open_board_survives_a_crash, make_board_open, add_lane);
+three_kinds!(data_035_edit_a_lane_of_an_open_board_fails_with_an_error, data_035_edit_a_lane_of_an_open_board_fails_with_a_full_disk, data_035_edit_a_lane_of_an_open_board_survives_a_crash, make_board_open, add_lane);
 
-// spec: DATA-034
+// spec: DATA-035
 // the break: src/app/boards.rs, ShaleApp::try_edit_note_text, disk branch: `Err(e) => Err(format!("Could not change “{name}”: {e}"))` becomes `Err(_) => Ok(())` (a failed write is not told); for Crash:
 // crates/shale-fsio/src/lib.rs, replace_by_exchange: call `fs::remove_file(path)` before `exchange_files(&swap, path)`
-three_kinds!(data_034_edit_a_lane_of_a_closed_board_fails_with_an_error, data_034_edit_a_lane_of_a_closed_board_fails_with_a_full_disk, data_034_edit_a_lane_of_a_closed_board_survives_a_crash, make_board_closed, add_lane);
+three_kinds!(data_035_edit_a_lane_of_a_closed_board_fails_with_an_error, data_035_edit_a_lane_of_a_closed_board_fails_with_a_full_disk, data_035_edit_a_lane_of_a_closed_board_survives_a_crash, make_board_closed, add_lane);
 
-// spec: DATA-034
+// spec: DATA-035
 // the break: src/app/boards.rs, ShaleApp::try_edit_note_text, open-note branch: remove `doc.dirty = true;`
 #[test]
-fn data_034_edit_a_lane_of_an_open_board_in_a_read_only_folder_keeps_the_edit_in_the_buffer() {
+fn data_035_edit_a_lane_of_an_open_board_in_a_read_only_folder_keeps_the_edit_in_the_buffer() {
     read_only_folder(&make_board_open, &add_lane, "");
 }
 
-// spec: DATA-034
+// spec: DATA-035
 // the break: src/app/boards.rs, ShaleApp::try_edit_note_text, disk branch: the `Err(e)` arm returns `Ok(())` (a failed write is not told)
 #[test]
-fn data_034_edit_a_lane_of_a_closed_board_in_a_read_only_folder_tells_the_person() {
+fn data_035_edit_a_lane_of_a_closed_board_in_a_read_only_folder_tells_the_person() {
     read_only_folder(&make_board_closed, &add_lane, "");
 }
 
-// spec: DATA-034
+// spec: DATA-035
 // the break: src/vault.rs, Vault::write_checked: write with `fsutil::write_atomic(abs, bytes)?; Ok(None)` instead of `replace_if_unchanged_in` (the other program's text, written at the exchange, is overwritten)
 #[test]
-fn data_034_a_lane_of_an_open_board_edited_while_another_program_saves_it_loses_neither_text() {
+fn data_035_a_lane_of_an_open_board_edited_while_another_program_saves_it_loses_neither_text() {
     another_program_at_the_replace(&make_board_open, &add_lane);
 }
 
-// spec: DATA-034
+// spec: DATA-035
 // the break: src/vault.rs, Vault::check_conflict: `if stamp == base || same {` becomes `if true {`
 #[test]
-fn data_034_a_lane_of_an_open_board_edited_after_another_program_saved_it_makes_a_conflict_copy() {
+fn data_035_a_lane_of_an_open_board_edited_after_another_program_saved_it_makes_a_conflict_copy() {
     another_program_before_the_save(&make_board_open, &add_lane);
 }
 
-// spec: DATA-034
+// spec: DATA-035
 // the break: src/vault.rs, replace_note_file: replace the call of `fsutil::replace_existing_if_unchanged_in` by `fsutil::write_atomic_in(root, &abs, new.as_bytes())` followed by `Ok(NoteWrite::Written)` (the other program's text is overwritten)
 #[test]
-fn data_034_a_lane_of_a_closed_board_edited_while_another_program_saves_it_is_not_made_and_told() {
+fn data_035_a_lane_of_a_closed_board_edited_while_another_program_saves_it_is_not_made_and_told() {
     another_program_at_the_replace(&make_board_closed, &add_lane);
 }
 
@@ -148,26 +148,26 @@ fn save_both_buffers(w: &mut World) {
     w.app.save_note(Path::new("Board.md"));
 }
 
-// spec: DATA-034
+// spec: DATA-035
 // the break: src/app/boards.rs, ShaleApp::carry_out: remove the `return false;` after the toast “so it was not moved” (a card that could not be saved is pinned in the board all the same: `pinned_only_when_moved` fails); for Crash:
 // crates/shale-fsio/src/lib.rs, replace_by_exchange: call `fs::remove_file(path)` before `exchange_files(&swap, path)`
-three_kinds!(data_034_moving_a_card_between_open_notes_fails_with_an_error, data_034_moving_a_card_between_open_notes_fails_with_a_full_disk, data_034_moving_a_card_between_open_notes_survives_a_crash, make_move_open, move_card);
+three_kinds!(data_035_moving_a_card_between_open_notes_fails_with_an_error, data_035_moving_a_card_between_open_notes_fails_with_a_full_disk, data_035_moving_a_card_between_open_notes_survives_a_crash, make_move_open, move_card);
 
-// spec: DATA-034
+// spec: DATA-035
 // the break: src/app/boards.rs, ShaleApp::carry_out: remove the `return false;` after the toast “so it was not moved”; for Crash: crates/shale-fsio/src/lib.rs, replace_by_exchange: call `fs::remove_file(path)` before `exchange_files(&swap, path)`
-three_kinds!(data_034_moving_a_card_between_closed_notes_fails_with_an_error, data_034_moving_a_card_between_closed_notes_fails_with_a_full_disk, data_034_moving_a_card_between_closed_notes_survives_a_crash, make_move_closed, move_card);
+three_kinds!(data_035_moving_a_card_between_closed_notes_fails_with_an_error, data_035_moving_a_card_between_closed_notes_fails_with_a_full_disk, data_035_moving_a_card_between_closed_notes_survives_a_crash, make_move_closed, move_card);
 
-// spec: DATA-034
+// spec: DATA-035
 // the break: src/app/boards.rs, ShaleApp::try_edit_note_text, disk branch: the `Err(e)` arm returns `Ok(())` and `carry_out` does not toast (remove its `self.toast(...)` “so it was not moved”)
 #[test]
-fn data_034_moving_a_card_between_closed_notes_in_a_read_only_folder_tells_the_person() {
+fn data_035_moving_a_card_between_closed_notes_in_a_read_only_folder_tells_the_person() {
     read_only_folder(&make_move_closed, &move_card, "");
 }
 
-// spec: DATA-034
+// spec: DATA-035
 // the break: src/app/boards.rs, ShaleApp::try_edit_note_text, open-note branch: remove `doc.dirty = true;`
 #[test]
-fn data_034_moving_a_card_between_open_notes_in_a_read_only_folder_keeps_the_edit_in_the_buffer() {
+fn data_035_moving_a_card_between_open_notes_in_a_read_only_folder_keeps_the_edit_in_the_buffer() {
     read_only_folder(&make_move_open, &move_card, "");
 }
 
@@ -197,14 +197,14 @@ fn new_board(w: &mut World) {
     w.app.new_board();
 }
 
-// spec: DATA-034
+// spec: DATA-035
 // the break: src/app/boards.rs, ShaleApp::new_board: the `Err(e)` arm shows nothing (`Err(_) => {}`): a board that could not be made is not told; for Crash:
 // src/note_create.rs, make: write the file with `std::fs::write(&abs, text)` instead of `fsutil::create_new` (the hook sees no rename, and a crash would leave half a board)
-three_kinds!(data_034_making_a_board_fails_with_an_error, data_034_making_a_board_fails_with_a_full_disk, data_034_making_a_board_survives_a_crash, make_new_board, new_board);
+three_kinds!(data_035_making_a_board_fails_with_an_error, data_035_making_a_board_fails_with_a_full_disk, data_035_making_a_board_survives_a_crash, make_new_board, new_board);
 
-// spec: DATA-034
+// spec: DATA-035
 // the break: src/app/boards.rs, ShaleApp::new_board: the `Err(e)` arm shows nothing (`Err(_) => {}`)
 #[test]
-fn data_034_making_a_board_in_a_read_only_folder_tells_the_person() {
+fn data_035_making_a_board_in_a_read_only_folder_tells_the_person() {
     read_only_folder(&make_new_board, &new_board, "");
 }

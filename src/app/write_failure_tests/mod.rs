@@ -1,4 +1,4 @@
-//! Failure tests for the app's own writes (DATA-034, #1392, first part): what every operation that writes a file does when a step of
+//! Failure tests for the app's own writes (DATA-035, #1392, first part): what every operation that writes a file does when a step of
 //! the write fails, runs out of disk, or stops as a crash would, when the folder is read-only, and when another program saves in between.
 //!
 //! The steps are never listed by hand. [`seen_of`] runs the operation once on a fresh folder with a fault that never fires and reads
@@ -59,6 +59,7 @@ macro_rules! three_kinds {
 
 mod boards;
 mod drawings;
+mod edits;
 mod texts;
 
 /// The window on a vault folder, and the folder of the rescued texts of its own (nothing is written to a real data folder).

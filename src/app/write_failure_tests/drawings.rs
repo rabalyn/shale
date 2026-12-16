@@ -1,4 +1,4 @@
-//! Area 1 of DATA-034: the save of a drawing (`.excalidraw`, `.excalidraw.md`, `.canvas`) and the copy of a shared drawing for one note
+//! Area 1 of DATA-035: the save of a drawing (`.excalidraw`, `.excalidraw.md`, `.canvas`) and the copy of a shared drawing for one note
 //! (`save_copy_for_note`, which writes with `write_copy`).
 
 use super::*;
@@ -46,55 +46,55 @@ fn save_md(w: &mut World) {
     w.app.save_drawing(Path::new("D.excalidraw.md"));
 }
 
-// spec: DATA-034
+// spec: DATA-035
 // the break: src/app.rs, ShaleApp::save_drawing: add `d.dirty = false;` to the `Err(e)` arm (a failed save would call the buffer clean); for Crash: crates/shale-fsio/src/lib.rs,
 // replace_by_exchange: call `fs::remove_file(path)` before `exchange_files(&swap, path)` (a crash at the exchange leaves no file)
-three_kinds!(data_034_save_drawing_json_fails_with_an_error, data_034_save_drawing_json_fails_with_a_full_disk, data_034_save_drawing_json_survives_a_crash, make_json, save_json);
+three_kinds!(data_035_save_drawing_json_fails_with_an_error, data_035_save_drawing_json_fails_with_a_full_disk, data_035_save_drawing_json_survives_a_crash, make_json, save_json);
 
-// spec: DATA-034
+// spec: DATA-035
 // the break: src/app.rs, ShaleApp::save_drawing: add `d.dirty = false;` to the `Err(e)` arm (a failed save would call the buffer clean); for Crash: crates/shale-fsio/src/lib.rs,
 // replace_by_exchange: call `fs::remove_file(path)` before `exchange_files(&swap, path)` (a crash at the exchange leaves no file)
-three_kinds!(data_034_save_drawing_md_fails_with_an_error, data_034_save_drawing_md_fails_with_a_full_disk, data_034_save_drawing_md_survives_a_crash, make_md, save_md);
+three_kinds!(data_035_save_drawing_md_fails_with_an_error, data_035_save_drawing_md_fails_with_a_full_disk, data_035_save_drawing_md_survives_a_crash, make_md, save_md);
 
-// spec: DATA-034
+// spec: DATA-035
 // the break: src/vault.rs, Vault::write_checked: replace the `fsutil::replace_if_unchanged_in(...)?` match by `Ok(None)` (nothing is written and the buffer is called clean)
 #[test]
-fn data_034_save_drawing_json_in_a_read_only_folder_keeps_the_buffer_and_says_so() {
+fn data_035_save_drawing_json_in_a_read_only_folder_keeps_the_buffer_and_says_so() {
     read_only_folder(&make_json, &save_json, "");
 }
 
-// spec: DATA-034
+// spec: DATA-035
 // the break: src/app.rs, ShaleApp::save_drawing: add `d.dirty = false;` to the `Err(e)` arm
 #[test]
-fn data_034_save_drawing_md_in_a_read_only_folder_keeps_the_buffer_and_says_so() {
+fn data_035_save_drawing_md_in_a_read_only_folder_keeps_the_buffer_and_says_so() {
     read_only_folder(&make_md, &save_md, "");
 }
 
-// spec: DATA-034
+// spec: DATA-035
 // the break: src/vault.rs, Vault::write_checked: write with `fsutil::write_atomic(abs, bytes)?; Ok(None)` instead of `replace_if_unchanged_in` (the other program's text, written at the exchange, is overwritten)
 #[test]
-fn data_034_save_drawing_json_while_another_program_saves_at_the_replace_loses_neither_text() {
+fn data_035_save_drawing_json_while_another_program_saves_at_the_replace_loses_neither_text() {
     another_program_at_the_replace(&make_json, &save_json);
 }
 
-// spec: DATA-034
+// spec: DATA-035
 // the break: src/vault.rs, Vault::write_checked: write with `fsutil::write_atomic(abs, bytes)?; Ok(None)` instead of `replace_if_unchanged_in`
 #[test]
-fn data_034_save_drawing_md_while_another_program_saves_at_the_replace_loses_neither_text() {
+fn data_035_save_drawing_md_while_another_program_saves_at_the_replace_loses_neither_text() {
     another_program_at_the_replace(&make_md, &save_md);
 }
 
-// spec: DATA-034
+// spec: DATA-035
 // the break: src/vault.rs, Vault::check_conflict: `if stamp == base || same {` becomes `if true {` (the other program's text, saved before, is overwritten without a copy)
 #[test]
-fn data_034_save_drawing_json_after_another_program_saved_makes_a_conflict_copy() {
+fn data_035_save_drawing_json_after_another_program_saved_makes_a_conflict_copy() {
     another_program_before_the_save(&make_json, &save_json);
 }
 
-// spec: DATA-034
+// spec: DATA-035
 // the break: src/vault.rs, Vault::check_conflict: `if stamp == base || same {` becomes `if true {`
 #[test]
-fn data_034_save_drawing_md_after_another_program_saved_makes_a_conflict_copy() {
+fn data_035_save_drawing_md_after_another_program_saved_makes_a_conflict_copy() {
     another_program_before_the_save(&make_md, &save_md);
 }
 
@@ -116,22 +116,22 @@ fn copy_for_a(w: &mut World) {
     w.app.save_copy_for_note(Path::new("D.excalidraw"), Path::new("A.md"));
 }
 
-// spec: DATA-034
+// spec: DATA-035
 // the break: src/app/shared_edit.rs, ShaleApp::write_copy: replace `crate::fsutil::create_new(&abs, text.as_bytes()).map_err(|e| e.to_string())?;` by `let _ = crate::fsutil::create_new(&abs, text.as_bytes());` (a failed copy is not told, the buffer is reloaded and the edit is gone); for Crash:
 // crates/shale-fsio/src/lib.rs, create_new: write the target in place (`fs::write(path, bytes)`) instead of a temporary file and a rename (the hook sees no rename, and a crash would leave half a copy)
-three_kinds!(data_034_the_copy_of_a_shared_drawing_fails_with_an_error, data_034_the_copy_of_a_shared_drawing_fails_with_a_full_disk, data_034_the_copy_of_a_shared_drawing_survives_a_crash, make_copy, copy_for_a);
+three_kinds!(data_035_the_copy_of_a_shared_drawing_fails_with_an_error, data_035_the_copy_of_a_shared_drawing_fails_with_a_full_disk, data_035_the_copy_of_a_shared_drawing_survives_a_crash, make_copy, copy_for_a);
 
-// spec: DATA-034
+// spec: DATA-035
 // the break: src/app/shared_edit.rs, ShaleApp::save_copy_for_note: call `self.reload_drawing_dropping_edits(file);` before `write_copy` (the edit is dropped before the copy exists)
 #[test]
-fn data_034_the_copy_of_a_shared_drawing_in_a_read_only_folder_keeps_the_edit() {
+fn data_035_the_copy_of_a_shared_drawing_in_a_read_only_folder_keeps_the_edit() {
     read_only_folder(&make_copy, &copy_for_a, "");
 }
 
-// spec: DATA-034
+// spec: DATA-035
 // the break: src/drawing.rs, DrawingDoc::file_text: remove the `if self.read_only.is_some() { return Err(..) }` check (a canvas, shown read-only, would be written)
 #[test]
-fn data_034_a_canvas_is_never_written_whatever_the_buffer_says() {
+fn data_035_a_canvas_is_never_written_whatever_the_buffer_says() {
     let canvas = r#"{"nodes":[],"edges":[]}"#;
     let mut w = world("draw-canvas", &[("Plan.canvas", canvas.as_bytes())]);
     w.app.open(Path::new("Plan.canvas"), false);

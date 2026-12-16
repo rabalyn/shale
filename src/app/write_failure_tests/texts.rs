@@ -1,4 +1,4 @@
-//! Area 3 of DATA-034: the save of a text file (`save_text`, reached by `flush_all`) in UTF-8, UTF-8 with a mark and CRLF, Windows-1252 and
+//! Area 3 of DATA-035: the save of a text file (`save_text`, reached by `flush_all`) in UTF-8, UTF-8 with a mark and CRLF, Windows-1252 and
 //! UTF-16 LE; Save as UTF-8 (the original goes to the trash first); `convert_note_to_utf8` and the ordinary save of a Windows-1252 note.
 //! The bytes are compared as they are, in the encoding of the file.
 
@@ -96,69 +96,69 @@ fn save_text_file(w: &mut World) {
     w.app.flush_all();
 }
 
-// spec: DATA-034
+// spec: DATA-035
 // the break: src/text_view/save.rs, ShaleApp::save_text: in the `Err(e)` arm set `doc.dirty = false;` (a failed save would call the buffer clean); for Crash:
 // crates/shale-fsio/src/lib.rs, replace_by_exchange: call `fs::remove_file(path)` before `exchange_files(&swap, path)`
-three_kinds!(data_034_save_text_utf8_fails_with_an_error, data_034_save_text_utf8_fails_with_a_full_disk, data_034_save_text_utf8_survives_a_crash, make_utf8, save_text_file);
+three_kinds!(data_035_save_text_utf8_fails_with_an_error, data_035_save_text_utf8_fails_with_a_full_disk, data_035_save_text_utf8_survives_a_crash, make_utf8, save_text_file);
 
-// spec: DATA-034
+// spec: DATA-035
 // the break: src/text_view/save.rs, ShaleApp::save_text: pass `&rendered.bytes[1..]` to `save_bytes_keeping` (a mark and a line end are cut: the bytes written are not the ones the buffer renders); for Crash:
 // crates/shale-fsio/src/lib.rs, replace_by_exchange: call `fs::remove_file(path)` before `exchange_files(&swap, path)`
 three_kinds!(
-    data_034_save_text_utf8_with_mark_and_crlf_fails_with_an_error,
-    data_034_save_text_utf8_with_mark_and_crlf_fails_with_a_full_disk,
-    data_034_save_text_utf8_with_mark_and_crlf_survives_a_crash,
+    data_035_save_text_utf8_with_mark_and_crlf_fails_with_an_error,
+    data_035_save_text_utf8_with_mark_and_crlf_fails_with_a_full_disk,
+    data_035_save_text_utf8_with_mark_and_crlf_survives_a_crash,
     make_utf8_mark_crlf,
     save_text_file
 );
 
-// spec: DATA-034
+// spec: DATA-035
 // the break: src/text_view/save.rs, ShaleApp::save_text: in the `Err(e)` arm set `doc.dirty = false;`; for Crash: crates/shale-fsio/src/lib.rs, replace_by_exchange: call `fs::remove_file(path)` before `exchange_files(&swap, path)`
-three_kinds!(data_034_save_text_windows_1252_fails_with_an_error, data_034_save_text_windows_1252_fails_with_a_full_disk, data_034_save_text_windows_1252_survives_a_crash, make_windows_1252, save_text_file);
+three_kinds!(data_035_save_text_windows_1252_fails_with_an_error, data_035_save_text_windows_1252_fails_with_a_full_disk, data_035_save_text_windows_1252_survives_a_crash, make_windows_1252, save_text_file);
 
-// spec: DATA-034
+// spec: DATA-035
 // the break: src/text_view/save.rs, ShaleApp::save_text: in the `Err(e)` arm set `doc.dirty = false;`; for Crash: crates/shale-fsio/src/lib.rs, replace_by_exchange: call `fs::remove_file(path)` before `exchange_files(&swap, path)`
-three_kinds!(data_034_save_text_utf16_fails_with_an_error, data_034_save_text_utf16_fails_with_a_full_disk, data_034_save_text_utf16_survives_a_crash, make_utf16, save_text_file);
+three_kinds!(data_035_save_text_utf16_fails_with_an_error, data_035_save_text_utf16_fails_with_a_full_disk, data_035_save_text_utf16_survives_a_crash, make_utf16, save_text_file);
 
-// spec: DATA-034
+// spec: DATA-035
 // the break: src/vault.rs, Vault::write_checked: replace the `fsutil::replace_if_unchanged_in(...)?` match by `Ok(None)` (nothing is written and the buffer is called clean)
 #[test]
-fn data_034_save_text_utf8_in_a_read_only_folder_keeps_the_buffer_and_says_so() {
+fn data_035_save_text_utf8_in_a_read_only_folder_keeps_the_buffer_and_says_so() {
     read_only_folder(&make_utf8, &save_text_file, "");
 }
 
-// spec: DATA-034
+// spec: DATA-035
 // the break: src/vault.rs, Vault::write_checked: replace the `fsutil::replace_if_unchanged_in(...)?` match by `Ok(None)`
 #[test]
-fn data_034_save_text_windows_1252_in_a_read_only_folder_keeps_the_buffer_and_says_so() {
+fn data_035_save_text_windows_1252_in_a_read_only_folder_keeps_the_buffer_and_says_so() {
     read_only_folder(&make_windows_1252, &save_text_file, "");
 }
 
-// spec: DATA-034
+// spec: DATA-035
 // the break: src/vault.rs, Vault::write_checked: write with `fsutil::write_atomic(abs, bytes)?; Ok(None)` instead of `replace_if_unchanged_in` (the other program's text, written at the exchange, is overwritten)
 #[test]
-fn data_034_save_text_utf8_while_another_program_saves_at_the_replace_loses_neither_text() {
+fn data_035_save_text_utf8_while_another_program_saves_at_the_replace_loses_neither_text() {
     another_program_at_the_replace(&make_utf8, &save_text_file);
 }
 
-// spec: DATA-034
+// spec: DATA-035
 // the break: src/vault.rs, Vault::write_checked: write with `fsutil::write_atomic(abs, bytes)?; Ok(None)` instead of `replace_if_unchanged_in`
 #[test]
-fn data_034_save_text_windows_1252_while_another_program_saves_at_the_replace_loses_neither_text() {
+fn data_035_save_text_windows_1252_while_another_program_saves_at_the_replace_loses_neither_text() {
     another_program_at_the_replace(&make_windows_1252, &save_text_file);
 }
 
-// spec: DATA-034
+// spec: DATA-035
 // the break: src/vault.rs, Vault::check_conflict: `if stamp == base || same {` becomes `if true {`
 #[test]
-fn data_034_save_text_utf8_after_another_program_saved_makes_a_conflict_copy() {
+fn data_035_save_text_utf8_after_another_program_saved_makes_a_conflict_copy() {
     another_program_before_the_save(&make_utf8, &save_text_file);
 }
 
-// spec: DATA-034
+// spec: DATA-035
 // the break: src/vault.rs, Vault::check_conflict: `if stamp == base || same {` becomes `if true {`
 #[test]
-fn data_034_save_text_utf16_after_another_program_saved_makes_a_conflict_copy() {
+fn data_035_save_text_utf16_after_another_program_saved_makes_a_conflict_copy() {
     another_program_before_the_save(&make_utf16, &save_text_file);
 }
 
@@ -180,15 +180,15 @@ fn make_save_as_utf8() -> (World, Expect) {
     (w, x)
 }
 
-// spec: DATA-034
+// spec: DATA-035
 // the break: src/vault.rs, Vault::save_bytes_keeping: skip the copy to the trash (`let kept = None;`): the original is then in no file when the UTF-8 text is at the path; for Crash:
 // crates/shale-fsio/src/lib.rs, replace_by_exchange: call `fs::remove_file(path)` before `exchange_files(&swap, path)`
-three_kinds!(data_034_save_as_utf8_fails_with_an_error, data_034_save_as_utf8_fails_with_a_full_disk, data_034_save_as_utf8_survives_a_crash, make_save_as_utf8, save_text_file);
+three_kinds!(data_035_save_as_utf8_fails_with_an_error, data_035_save_as_utf8_fails_with_a_full_disk, data_035_save_as_utf8_survives_a_crash, make_save_as_utf8, save_text_file);
 
-// spec: DATA-034
+// spec: DATA-035
 // the break: src/vault.rs, Vault::save_bytes_keeping: skip the copy to the trash (`let kept = None;`)
 #[test]
-fn data_034_save_as_utf8_in_a_read_only_folder_keeps_the_buffer_and_the_original() {
+fn data_035_save_as_utf8_in_a_read_only_folder_keeps_the_buffer_and_the_original() {
     read_only_folder(&make_save_as_utf8, &save_text_file, "");
 }
 
@@ -233,33 +233,33 @@ fn convert_latin_note(w: &mut World) {
     w.app.convert_note_to_utf8(Path::new("N.md"));
 }
 
-// spec: DATA-034
+// spec: DATA-035
 // the break: src/app.rs, ShaleApp::save_note: add `doc.dirty = false;` to the `Err(e)` arm; for Crash:
 // crates/shale-fsio/src/lib.rs, replace_by_exchange: call `fs::remove_file(path)` before `exchange_files(&swap, path)`
-three_kinds!(data_034_save_a_windows_1252_note_fails_with_an_error, data_034_save_a_windows_1252_note_fails_with_a_full_disk, data_034_save_a_windows_1252_note_survives_a_crash, make_latin_note_save, save_latin_note);
+three_kinds!(data_035_save_a_windows_1252_note_fails_with_an_error, data_035_save_a_windows_1252_note_fails_with_a_full_disk, data_035_save_a_windows_1252_note_survives_a_crash, make_latin_note_save, save_latin_note);
 
-// spec: DATA-034
+// spec: DATA-035
 // the break: src/vault.rs, Vault::convert_note_to_utf8: skip the copy to the trash (remove the `let kept = self.trash_bytes(...)?;` line, use `PathBuf::new()`): the original is then in no file when the UTF-8 text is at the path; for Crash:
 // crates/shale-fsio/src/lib.rs, replace_by_exchange: call `fs::remove_file(path)` before `exchange_files(&swap, path)`
-three_kinds!(data_034_convert_a_note_to_utf8_fails_with_an_error, data_034_convert_a_note_to_utf8_fails_with_a_full_disk, data_034_convert_a_note_to_utf8_survives_a_crash, make_latin_note_convert, convert_latin_note);
+three_kinds!(data_035_convert_a_note_to_utf8_fails_with_an_error, data_035_convert_a_note_to_utf8_fails_with_a_full_disk, data_035_convert_a_note_to_utf8_survives_a_crash, make_latin_note_convert, convert_latin_note);
 
-// spec: DATA-034
+// spec: DATA-035
 // the break: src/vault.rs, Vault::write_checked: replace the `fsutil::replace_if_unchanged_in(...)?` match by `Ok(None)`
 #[test]
-fn data_034_save_a_windows_1252_note_in_a_read_only_folder_keeps_the_buffer_and_says_so() {
+fn data_035_save_a_windows_1252_note_in_a_read_only_folder_keeps_the_buffer_and_says_so() {
     read_only_folder(&make_latin_note_save, &save_latin_note, "");
 }
 
-// spec: DATA-034
+// spec: DATA-035
 // the break: src/text_view/note_bar.rs, ShaleApp::convert_note_to_utf8: in the `Err(e)` arm set `doc.dirty = false;`
 #[test]
-fn data_034_convert_a_note_to_utf8_in_a_read_only_folder_keeps_the_text_in_the_buffer() {
+fn data_035_convert_a_note_to_utf8_in_a_read_only_folder_keeps_the_text_in_the_buffer() {
     read_only_folder(&make_latin_note_convert, &convert_latin_note, "");
 }
 
-// spec: DATA-034
+// spec: DATA-035
 // the break: src/vault.rs, Vault::write_checked: write with `fsutil::write_atomic(abs, bytes)?; Ok(None)` instead of `replace_if_unchanged_in`
 #[test]
-fn data_034_save_a_windows_1252_note_while_another_program_saves_at_the_replace_loses_neither_text() {
+fn data_035_save_a_windows_1252_note_while_another_program_saves_at_the_replace_loses_neither_text() {
     another_program_at_the_replace(&make_latin_note_save, &save_latin_note);
 }
