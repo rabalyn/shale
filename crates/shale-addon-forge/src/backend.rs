@@ -6,6 +6,7 @@
 //! on the page ([`Listed`]) when the list answer holds them, so opening one of them needs no request of its own.
 
 use crate::account::{AccountConfig, Checked};
+use crate::cache::RepoCounts;
 use crate::client::{Client, Reply};
 use crate::error::ForgeError;
 use crate::net::Net;
@@ -52,6 +53,11 @@ pub trait Backend: Send + Sync {
     fn runs(&self, cx: &Cx, params: &ForgeRunsParams, etag: Option<&str>) -> Result<Fetch<ForgeRunsAnswer>, ForgeError>;
     fn statuses(&self, cx: &Cx, params: &ForgeStatusesParams, etag: Option<&str>) -> Result<Fetch<ForgeStatusesAnswer>, ForgeError>;
     fn search(&self, cx: &Cx, params: &ForgeSearchParams, etag: Option<&str>) -> Result<Fetch<Listed>, ForgeError>;
+    /// The open issues and pull requests of one repository the list of repositories did not give (#1417): GitHub and GitLab do not count pull requests in their
+    /// repositories, so each has its own few requests. The backend that gives both counts in the list (Gitea, Forgejo) has none to ask for.
+    fn counts(&self, _cx: &Cx, _repo: &str) -> Result<RepoCounts, ForgeError> {
+        Ok(RepoCounts::default())
+    }
     /// A write, after the account's write permission and the shape of the action were checked (`act`).
     fn act(&self, cx: &Cx, action: &ForgeAction) -> Result<ForgeActResult, ForgeError>;
     /// "Check the account" (FRG-006).

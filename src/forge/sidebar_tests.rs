@@ -74,3 +74,42 @@ fn frg_132_all_repos_opens_a_fuzzy_picker_over_the_account_and_a_click_shows_its
     h.pane_frame(vec![]);
     assert!(h.pane_rect("forgepane:picker").is_none(), "the picker closes after the pick");
 }
+
+fn repo_with(issues: Option<u32>, pulls: Option<u32>) -> Repo {
+    Repo { full_name: MAIN_REPO.into(), description: String::new(), open_issues: issues, open_pulls: pulls }
+}
+
+// spec: FRG-132
+#[test]
+fn frg_132_a_count_that_is_not_known_is_not_drawn_and_a_zero_is() {
+    let (mut h, _log) = H::silent();
+    let numbers = |h: &H| h.text.iter().filter(|t| t.parse::<u32>().is_ok()).cloned().collect::<Vec<String>>();
+    for (issues, pulls, drawn) in [(None, None, vec![]), (Some(0), None, vec!["0"]), (None, Some(7), vec!["7"]), (Some(35), Some(0), vec!["35", "0"])] {
+        h.extra.lock().unwrap().push(ForgeUpdate::Repos { account: FORGEJO.into(), repos: vec![repo_with(issues, pulls)] });
+        h.pane_frame(vec![]);
+        h.pane_frame(vec![]);
+        assert_eq!(numbers(&h), drawn, "{issues:?} and {pulls:?} open: {:?}", h.text);
+    }
+}
+
+// spec: FRG-132
+#[test]
+fn frg_132_when_the_source_says_the_repositories_changed_the_sidebar_asks_for_them_again_and_for_that_account_only() {
+    let (mut h, log) = H::silent();
+    let asked = |account: &str| log.lock().unwrap().iter().filter(|c| matches!(c, ForgeCommand::Repos { account: a, .. } if a == account)).count();
+    h.pane_frame(vec![]);
+    assert_eq!((asked(FORGEJO), asked(GITHUB)), (1, 1), "each account's repositories are asked for once");
+    h.extra.lock().unwrap().push(ForgeUpdate::Repos { account: FORGEJO.into(), repos: vec![repo_with(Some(3), None)] });
+    h.pane_frame(vec![]);
+    h.pane_frame(vec![]);
+    assert_eq!(asked(FORGEJO), 1, "answered, so not asked again by itself");
+    // the counts came to the helper later: it says so, for the list of repositories of one account
+    h.extra.lock().unwrap().push(ForgeUpdate::Changed { account: FORGEJO.into(), keys: vec![format!("{GITHUB}//repos")] });
+    h.pane_frame(vec![]);
+    h.pane_frame(vec![]);
+    assert_eq!((asked(FORGEJO), asked(GITHUB)), (1, 1), "a key of another account asks for nothing of this one");
+    h.extra.lock().unwrap().push(ForgeUpdate::Changed { account: FORGEJO.into(), keys: vec![format!("{FORGEJO}//repos")] });
+    h.pane_frame(vec![]);
+    h.pane_frame(vec![]);
+    assert_eq!(asked(FORGEJO), 2, "the repositories of the account are asked for again");
+}

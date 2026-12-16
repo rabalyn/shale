@@ -31,7 +31,7 @@ fn frg_131_two_accounts_of_two_kinds_with_followed_repositories() {
         ForgeUpdate::Repos { account, repos } => {
             assert_eq!(account, FORGEJO);
             let main = repos.iter().find(|r| r.full_name == MAIN_REPO).unwrap();
-            assert_eq!((main.open_issues, main.open_pulls), (35, 2), "the counts of the sidebar are the open ones");
+            assert_eq!((main.open_issues, main.open_pulls), (Some(35), Some(2)), "the counts of the sidebar are the open ones");
         }
         other => panic!("not repos: {other:?}"),
     }

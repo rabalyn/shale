@@ -40,6 +40,9 @@ fn frg_111_items_comments_statuses_runs_repos_and_searches_have_their_keys_and_t
     assert_eq!((Req::Repos(repos.clone()).key().as_str(), Req::Repos(repos).public_key().as_str()), ("gh//repos?p=3", "gh//repos"));
     let search = ForgeSearchParams { account: "gh".into(), query: "a b&c".into(), kind: None, page: 1 };
     assert!(Req::Search(search.clone()).key().starts_with("gh//search?q=a%20b%26c") && Req::Search(search).public_key() == "gh//search");
+    let counts = CountsParams { account: "gh".into(), repo: "o/n".into() };
+    assert_eq!((Req::Counts(counts.clone()).key().as_str(), Req::Counts(counts.clone()).public_key().as_str()), ("gh//repos/counts/o/n", "gh//repos"), "the host knows the counts by the list of repositories");
+    assert!(is_counts_key(&Req::Counts(counts).key()) && !is_counts_key("gh//repos?p=1") && !is_counts_key("gh/o/n/issue/"));
 }
 
 #[test]

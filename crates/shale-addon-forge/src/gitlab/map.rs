@@ -325,8 +325,8 @@ pub fn repo(account: &str, v: &Value) -> Result<ForgeRepo, String> {
         private: text(v, "visibility") != "public",
         archived: v.get("archived").and_then(Value::as_bool).unwrap_or(false),
         url: sanitize::url(text(v, "web_url")),
-        open_issues: count(v, "open_issues_count"),
-        open_pulls: 0,
+        open_issues: crate::parse::count_opt(v, "open_issues_count"),
+        open_pulls: None,
         updated: sanitize::time(text(v, "last_activity_at")),
     })
 }

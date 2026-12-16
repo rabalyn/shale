@@ -213,8 +213,10 @@ pub struct Comment {
 pub struct Repo {
     pub full_name: String,
     pub description: String,
-    pub open_issues: u32,
-    pub open_pulls: u32,
+    /// The open issues; none: the add-on does not know (yet), and nothing is drawn (#1417).
+    pub open_issues: Option<u32>,
+    /// The open pull requests, with the same meaning of none.
+    pub open_pulls: Option<u32>,
 }
 
 /// Which list: an account's repository and what kind of item.

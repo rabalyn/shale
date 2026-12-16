@@ -8,9 +8,10 @@ mod map;
 
 use crate::account::Checked;
 use crate::backend::{Backend, Cx, Fetch, Listed};
+use crate::cache::RepoCounts;
 use crate::client::{encode, Reply};
 use crate::error::ForgeError;
-use crate::page::next_page;
+use crate::page::{count_of_one_per_page, next_page};
 use map::Ctx;
 use serde_json::Value;
 use shale_source_protocol::{
@@ -251,6 +252,13 @@ impl Backend for Gitlab {
             let repos = list.iter().filter_map(|v| map::repo(&p.account, v).ok()).collect();
             Ok(ForgeReposAnswer { repos, next_page: next_of(&reply, p.page, 30, list.len()) })
         })
+    }
+
+    /// The project's `open_issues_count` counts issues only; the open merge requests are the pages of a list of one a page (`rel="last"`, which GitLab leaves out of a very
+    /// long list: then the number is not known).
+    fn counts(&self, cx: &Cx, repo: &str) -> Result<RepoCounts, ForgeError> {
+        let reply = cx.get(&format!("/projects/{}/merge_requests?state=opened&per_page=1", project(repo)), None)?;
+        Ok(RepoCounts { issues: None, pulls: count_of_one_per_page(reply.header("link"), array(&reply)?.len()) })
     }
 
     fn list(&self, cx: &Cx, p: &ForgeListParams, etag: Option<&str>) -> Result<Fetch<Listed>, ForgeError> {

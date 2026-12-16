@@ -205,8 +205,8 @@ fn repos_of(account: &str) -> Vec<Repo> {
         .map(|n| Repo {
             full_name: (*n).into(),
             description: format!("The repository {n}"),
-            open_issues: all_items(account, n, ItemKind::Issue).iter().filter(|i| i.state == ItemState::Open).count() as u32,
-            open_pulls: all_items(account, n, ItemKind::Pull).iter().filter(|i| i.state == ItemState::Open).count() as u32,
+            open_issues: Some(all_items(account, n, ItemKind::Issue).iter().filter(|i| i.state == ItemState::Open).count() as u32),
+            open_pulls: Some(all_items(account, n, ItemKind::Pull).iter().filter(|i| i.state == ItemState::Open).count() as u32),
         })
         .collect()
 }

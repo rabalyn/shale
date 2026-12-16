@@ -24,10 +24,12 @@ pub fn is_plain_issue(v: &Value) -> bool {
     v.get("pull_request").is_none_or(Value::is_null)
 }
 
-/// A repository, with the pull requests it has open (`open_pr_counter`).
+/// A repository, with the issues (`open_issues_count`) and the pull requests (`open_pr_counter`) it has open: Gitea and Forgejo give both, and a count the answer
+/// does not hold is not known.
 pub fn repo(account: &str, v: &Value) -> Result<ForgeRepo, String> {
     let mut repo = crate::github::map::repo(account, v)?;
-    repo.open_pulls = crate::parse::count(v, "open_pr_counter");
+    repo.open_issues = crate::parse::count_opt(v, "open_issues_count");
+    repo.open_pulls = crate::parse::count_opt(v, "open_pr_counter");
     Ok(repo)
 }
 

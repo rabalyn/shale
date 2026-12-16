@@ -392,8 +392,14 @@ impl ForgeState {
         }
     }
 
-    /// The source refreshed what it holds under `keys`: what a tab shows of it is asked for again; what no tab shows is dropped, so that it is asked for when shown.
+    /// The source refreshed what it holds under `keys`: what a tab shows of it is asked for again; what no tab shows is dropped, so that it is asked for when shown. The
+    /// key `<account>//repos` is the account's list of repositories, whose counts the source asks the forge for after it answered (#1417): the sidebar asks for it again.
     fn changed(&mut self, account: &str, keys: &[String]) {
+        if keys.contains(&format!("{account}//repos")) {
+            let cmd = ForgeCommand::Repos { account: account.into(), page: 1 };
+            self.failed.remove(&req_id(&cmd));
+            self.ask(cmd);
+        }
         let covered = |own: &str, is_list: bool| keys.iter().any(|k| affects(k, own, is_list));
         let lists: Vec<ListKey> = self.lists.keys().filter(|k| k.r.account == account && covered(&k.r.list_key(), true)).cloned().collect();
         for k in lists {

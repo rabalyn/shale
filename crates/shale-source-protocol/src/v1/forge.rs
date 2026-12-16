@@ -213,10 +213,12 @@ pub struct ForgeRepo {
     pub archived: bool,
     #[serde(default)]
     pub url: String,
-    #[serde(default)]
-    pub open_issues: u32,
-    #[serde(default)]
-    pub open_pulls: u32,
+    /// The open issues, when the add-on knows the number; left out: not known, and a view does not draw a number (#1417).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub open_issues: Option<u32>,
+    /// The open pull requests, with the same meaning of "left out".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub open_pulls: Option<u32>,
     /// RFC 3339.
     #[serde(default)]
     pub updated: String,

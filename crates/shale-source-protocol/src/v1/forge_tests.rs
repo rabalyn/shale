@@ -161,8 +161,8 @@ fn ext_301_the_model_round_trips_and_checks() {
         private: true,
         archived: false,
         url: "https://github.com/rabalyn/shale".into(),
-        open_issues: 5,
-        open_pulls: 2,
+        open_issues: Some(5),
+        open_pulls: Some(2),
         updated: "2026-12-14T10:00:00Z".into(),
     };
     repo.check().unwrap();
@@ -177,6 +177,20 @@ fn ext_301_the_model_round_trips_and_checks() {
     assert_eq!((lean.state, lean.ci, lean.comment_count, lean.draft), (ForgeItemState::Open, ForgeCiState::None, 0, false));
     lean.check().unwrap();
     assert_eq!(item().key(), "gh/rabalyn/shale/pull/42");
+}
+
+// spec: EXT-301
+#[test]
+fn ext_301_a_repo_count_that_is_left_out_is_not_known_and_a_zero_is_a_count() {
+    let lean: ForgeRepo = serde_json::from_value(json!({"account": "gh", "full_name": "o/n"})).unwrap();
+    assert_eq!((lean.open_issues, lean.open_pulls), (None, None), "a count that is not there is not known, it is not 0");
+    lean.check().unwrap();
+    let text = serde_json::to_string(&lean).unwrap();
+    assert!(!text.contains("open_issues") && !text.contains("open_pulls"), "an unknown count is left out of what is sent: {text}");
+    let zero: ForgeRepo = serde_json::from_value(json!({"account": "gh", "full_name": "o/n", "open_issues": 0, "open_pulls": 0})).unwrap();
+    assert_eq!((zero.open_issues, zero.open_pulls), (Some(0), Some(0)));
+    round_trip(&zero);
+    round_trip(&lean);
 }
 
 // spec: EXT-301

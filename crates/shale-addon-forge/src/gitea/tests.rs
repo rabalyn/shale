@@ -127,7 +127,7 @@ fn frg_160_repositories_come_from_the_users_repositories_and_the_followed_ones_o
     value.validate().unwrap();
     assert_eq!(value.repos.len(), 1);
     let repo = &value.repos[0];
-    assert_eq!((repo.full_name.as_str(), repo.default_branch.as_str(), repo.private, repo.open_issues, repo.open_pulls), (REPO, "main", true, 100, 5));
+    assert_eq!((repo.full_name.as_str(), repo.default_branch.as_str(), repo.private, repo.open_issues, repo.open_pulls), (REPO, "main", true, Some(100), Some(5)));
     assert_eq!(repo.url, "https://forge.example/labowner/forge-lab");
     assert_eq!(b.fake.requests(), ["GET /user/repos?limit=30&page=1"]);
     // followed repositories: one request each, and one that is gone (a plain-text 404) is left out

@@ -70,7 +70,7 @@ fn frg_100_commits_runs_statuses_repos_and_searches_answer_with_checked_typed_da
     assert_eq!((names, statuses.state), (vec!["lab/build", "lab/lint", "check"], ForgeCiState::Pending), "a pending status keeps the commit pending");
     let repos = r.engine.repos(&r.net, shale_source_protocol::ForgeReposParams { account: ACCOUNT.into(), page: 1 }).unwrap();
     repos.validate().unwrap();
-    assert_eq!((repos.repos.len(), repos.repos[0].full_name.as_str(), repos.repos[0].open_issues, repos.repos[0].private), (1, REPO, 105, true));
+    assert_eq!((repos.repos.len(), repos.repos[0].full_name.as_str(), repos.repos[0].open_issues, repos.repos[0].private), (1, REPO, None, true), "GitHub's list has no honest count of issues: it is asked for in the background (FRG-132)");
     let found = r.engine.search(&r.net, shale_source_protocol::ForgeSearchParams { account: ACCOUNT.into(), query: "hostile".into(), kind: None, page: 1 }).unwrap();
     found.validate().unwrap();
     assert_eq!((found.items.len(), found.total, found.items[0].repo.as_str()), (4, Some(4), REPO));
@@ -142,4 +142,78 @@ fn frg_104_a_confirmed_write_drops_the_item_with_its_comments_and_the_list_of_it
     r.engine.list(&r.net, list_params(ForgeItemKind::Issue, 2)).unwrap();
     r.engine.after_write(ACCOUNT, &ForgeAction::React { repo: REPO.into(), target: shale_source_protocol::ForgeTarget::Item { kind: ForgeItemKind::Issue, number: 30 }, content: "+1".into(), remove: false });
     assert!(key(Req::List(list_params(ForgeItemKind::Issue, 2))) && !key(Req::Detail(item_params(ForgeItemKind::Issue, "30"))));
+}
+
+fn repos_page() -> shale_source_protocol::ForgeReposParams {
+    shale_source_protocol::ForgeReposParams { account: ACCOUNT.into(), page: 1 }
+}
+
+// spec: FRG-132
+#[test]
+fn frg_132_github_counts_come_after_the_list_by_two_requests_and_the_issues_are_the_repos_count_less_the_pull_requests() {
+    let r = rig();
+    let first = r.engine.repos(&r.net, repos_page()).unwrap();
+    assert_eq!((first.repos[0].open_issues, first.repos[0].open_pulls), (None, None), "the list is answered without waiting for the counts, and a count that is not there is not 0");
+    assert_eq!(r.fake.requests(), ["GET /user/repos?per_page=30&page=1&sort=updated"], "nothing is asked before the job runs");
+    assert_eq!(r.engine.exec().pending(), 1, "one job for the one repository the sidebar shows");
+    // what the host is looking at changes meanwhile: the counts are for the sidebar, not for a list, so the job stays
+    r.engine.set_view(vec![format!("gh/{REPO}/issue/")]);
+    assert_eq!(r.engine.exec().pending(), 1);
+    assert_eq!(r.engine.exec().run_pending(), 1);
+    assert_eq!(r.fake.requests()[1..], ["GET /repos/labowner/forge-lab/pulls?state=open&per_page=1", "GET /repos/labowner/forge-lab"]);
+    assert_eq!(r.fake.notices(), [(FORGE_CHANGED.to_string(), json!({"account": ACCOUNT, "keys": [format!("{ACCOUNT}//repos")]}))], "the host is told once, for the list of repositories");
+    let then = r.engine.repos(&r.net, repos_page()).unwrap();
+    then.validate().unwrap();
+    assert_eq!((then.repos[0].open_issues, then.repos[0].open_pulls), (Some(100), Some(5)), "the fixtures' repository says 105 and has 5 open pull requests");
+    assert_eq!((r.fake.count(), r.engine.exec().pending()), (3, 0), "the second answer is the cache's: no request and no new job while the counts are fresh");
+    // after their time to live the counts are asked for again, at the next request of the list
+    r.clock.advance(std::time::Duration::from_secs(301));
+    r.engine.repos(&r.net, repos_page()).unwrap();
+    assert_eq!(r.engine.exec().pending(), 2, "the stale list is served as it is with its refresh queued, and the stale counts are asked for again");
+}
+
+// spec: FRG-132
+#[test]
+fn frg_132_a_repository_with_none_one_or_many_pull_requests_has_that_count_and_the_subtraction_never_goes_below_0() {
+    for (open, issues) in [(0, 105), (1, 104), (137, 0)] {
+        let r = rig();
+        r.fake.server(|s| s.open_pulls = Some(open));
+        r.engine.repos(&r.net, repos_page()).unwrap();
+        r.engine.exec().run_pending();
+        let counted = r.engine.repos(&r.net, repos_page()).unwrap();
+        assert_eq!((counted.repos[0].open_pulls, counted.repos[0].open_issues), (Some(open as u32), Some(issues)), "{open} open pull requests");
+        assert_eq!(r.fake.count(), 3, "the list, the pull requests asked one a page and the repository: the second answer is the cache's");
+        assert_eq!(r.fake.requests()[1], "GET /repos/labowner/forge-lab/pulls?state=open&per_page=1");
+    }
+}
+
+// spec: FRG-132
+#[test]
+fn frg_132_only_the_followed_repositories_are_counted_and_a_count_that_fails_is_not_known_and_never_an_error_of_the_list() {
+    let r = rig();
+    let mut followed = config(ACCOUNT);
+    followed.repos = vec![REPO.to_string(), "labowner/gone".to_string()];
+    r.engine.set_account(followed);
+    let list = r.engine.repos(&r.net, repos_page()).unwrap();
+    assert_eq!(list.repos.len(), 1);
+    assert_eq!(r.engine.exec().pending(), 1, "one job for the one followed repository the forge still has");
+    r.engine.exec().run_pending();
+    assert_eq!(r.fake.requests()[2..], ["GET /repos/labowner/forge-lab/pulls?state=open&per_page=1", "GET /repos/labowner/forge-lab"]);
+    // no repository is followed by name: the first 6 of the first page are what the sidebar shows, so only those are counted; their counts fail here (the pretend forge
+    // knows one repository only), and that leaves them unknown
+    let r = rig();
+    let many: Vec<_> = (1..=8).map(|n| json!({"full_name": format!("labowner/r{n}"), "open_issues_count": 7})).collect();
+    r.fake.server(|s| s.overrides.insert("/user/repos".into(), serde_json::Value::Array(many).to_string()));
+    let list = r.engine.repos(&r.net, repos_page()).unwrap();
+    list.validate().unwrap();
+    assert_eq!((list.repos.len(), r.engine.exec().pending()), (8, 6), "the picker's repositories are not counted");
+    assert_eq!(r.engine.exec().run_pending(), 6);
+    assert_eq!(r.fake.count(), 7, "the list and one request for each of the 6, which the forge answered 404");
+    assert!(r.fake.notices().is_empty(), "unknown stays unknown: nothing changed for the host");
+    let after = r.engine.repos(&r.net, repos_page()).unwrap();
+    assert!(after.repos.iter().all(|x| (x.open_issues, x.open_pulls) == (None, None)), "{after:?}");
+    assert_eq!(r.engine.exec().pending(), 0, "a failed count is not asked again at once");
+    r.clock.advance(std::time::Duration::from_secs(16));
+    r.engine.repos(&r.net, repos_page()).unwrap();
+    assert_eq!(r.engine.exec().pending(), 6, "after a while it is");
 }

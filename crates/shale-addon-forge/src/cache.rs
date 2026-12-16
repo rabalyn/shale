@@ -10,6 +10,13 @@ pub const MAX_ENTRIES: usize = 2_000;
 /// The most bytes of the cache (FRG-103).
 pub const MAX_BYTES: usize = 32 * 1024 * 1024;
 
+/// What a forge says of the open issues and pull requests of one repository (#1417); a count that is none is not known.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct RepoCounts {
+    pub issues: Option<u32>,
+    pub pulls: Option<u32>,
+}
+
 /// What an entry holds: an answer of the protocol, stored without its `stale` and `fetched_at` (the engine says them when it serves it), so two answers compare equal
 /// when the data is the same.
 #[derive(Debug, Clone, PartialEq)]
@@ -21,6 +28,7 @@ pub enum Payload {
     Runs(ForgeRunsAnswer),
     Statuses(ForgeStatusesAnswer),
     Search(ForgeListAnswer),
+    Counts(RepoCounts),
 }
 
 impl Payload {
@@ -34,6 +42,7 @@ impl Payload {
             Payload::Comments(a) => of(serde_json::to_string(a)),
             Payload::Runs(a) => of(serde_json::to_string(a)),
             Payload::Statuses(a) => of(serde_json::to_string(a)),
+            Payload::Counts(_) => std::mem::size_of::<RepoCounts>(),
         }
     }
 }

@@ -125,8 +125,8 @@ impl ForgePane {
         let mut pick = None;
         for kind in ItemKind::ALL {
             let count = match (kind, a.repo(repo)) {
-                (ItemKind::Issue, Some(r)) => Some(r.open_issues),
-                (ItemKind::Pull, Some(r)) => Some(r.open_pulls),
+                (ItemKind::Issue, Some(r)) => r.open_issues,
+                (ItemKind::Pull, Some(r)) => r.open_pulls,
                 _ => None,
             };
             ui.horizontal(|ui| {

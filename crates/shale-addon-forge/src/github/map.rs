@@ -279,8 +279,8 @@ pub fn repo(account: &str, v: &Value) -> Result<ForgeRepo, String> {
         private: v.get("private").and_then(Value::as_bool).unwrap_or(false),
         archived: v.get("archived").and_then(Value::as_bool).unwrap_or(false),
         url: sanitize::url(text(v, "html_url")),
-        open_issues: count(v, "open_issues_count"),
-        open_pulls: 0,
+        open_issues: None,
+        open_pulls: None,
         updated: sanitize::time(text(v, "updated_at")),
     })
 }

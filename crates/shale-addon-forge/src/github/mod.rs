@@ -7,9 +7,10 @@ pub(crate) mod map;
 
 use crate::account::Checked;
 use crate::backend::{Backend, Cx, Fetch, Listed};
+use crate::cache::RepoCounts;
 use crate::client::{encode, Reply};
 use crate::error::ForgeError;
-use crate::page::next_page;
+use crate::page::{count_of_one_per_page, next_page};
 use map::Ctx;
 use serde_json::Value;
 use shale_source_protocol::{
@@ -208,6 +209,19 @@ impl Backend for Github {
             let repos = list.iter().filter_map(|v| map::repo(&p.account, v).ok()).collect();
             Ok(ForgeReposAnswer { repos, next_page: next_of(&reply, p.page, 30, list.len()) })
         })
+    }
+
+    /// The pull requests are the pages of a list of one a page (`rel="last"`); the repository's own `open_issues_count` holds them too, so the issues are what is left of it.
+    /// Without the number of pull requests the issues are not known either, and a failed second request leaves only them unknown.
+    fn counts(&self, cx: &Cx, repo: &str) -> Result<RepoCounts, ForgeError> {
+        let path = cx.account.repo_path(repo);
+        let reply = cx.get(&format!("/repos/{path}/pulls?state=open&per_page=1"), None)?;
+        let pulls = count_of_one_per_page(reply.header("link"), array(&reply)?.len());
+        let issues = pulls.and_then(|p| {
+            let whole = cx.get(&format!("/repos/{path}"), None).ok()?.json().ok()?;
+            crate::parse::count_opt(&whole, "open_issues_count").map(|n| n.saturating_sub(p))
+        });
+        Ok(RepoCounts { issues, pulls })
     }
 
     fn list(&self, cx: &Cx, p: &ForgeListParams, etag: Option<&str>) -> Result<Fetch<Listed>, ForgeError> {

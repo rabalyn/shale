@@ -62,6 +62,8 @@ pub struct FakeGithub {
     pub unreachable: bool,
     /// Every answer is this status with this body (an error the forge words as it likes).
     pub failure: Option<(u16, String)>,
+    /// How many open pull requests a list of them asked one a page (`per_page=1`) has, when it is not the fixtures' five.
+    pub open_pulls: Option<usize>,
 }
 
 /// A weak validator of a body, like GitHub's `W/"…"`.
@@ -80,6 +82,19 @@ fn page_of(pages: &[&str], page: usize) -> String {
 }
 
 impl FakeGithub {
+    /// The page `page` of the open pull requests asked one a page, as GitHub answers it: the one pull request of the page, and a `Link` with the next and the last page while
+    /// there are more; no `Link` at all for none or one.
+    fn one_pull(&self, page: usize, path: &str) -> (String, Option<String>) {
+        let all: Vec<Value> = serde_json::from_str(PULLS).unwrap_or_default();
+        let total = self.open_pulls.unwrap_or(all.len());
+        let body = match all.first() {
+            Some(first) if (1..=total).contains(&page) => Value::Array(vec![first.clone()]).to_string(),
+            _ => "[]".to_string(),
+        };
+        let link = (total > page).then(|| format!("<{HOST}{path}?state=open&per_page=1&page={}>; rel=\"next\", <{HOST}{path}?state=open&per_page=1&page={total}>; rel=\"last\"", page + 1));
+        (body, link)
+    }
+
     pub fn new() -> FakeGithub {
         FakeGithub::default()
     }
@@ -105,6 +120,7 @@ impl FakeGithub {
             (_, true, ["issues", _]) => (ISSUE_BODIES.iter().find(|(n, _)| Some(*n) == number)?.1.to_string(), None),
             (_, true, ["issues", _, "comments"]) if number == Some(20) => (page_of(&COMMENTS_20, page), linked(COMMENTS_20.len())),
             (_, true, ["issues", _, "comments"]) => (COMMENT_BODIES.iter().find(|(n, _)| Some(*n) == number).map_or("[]", |c| c.1).to_string(), None),
+            (_, true, ["pulls"]) if query_of(query, "per_page").as_deref() == Some("1") => self.one_pull(page, path),
             (_, true, ["pulls"]) => (PULLS.to_string(), None),
             (_, true, ["pulls", "155"]) => (PULL_155.to_string(), None),
             (_, true, ["commits"]) => (page_of(&COMMITS, page), linked(COMMITS.len())),

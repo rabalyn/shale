@@ -12,7 +12,7 @@ use crate::testkit::{record, START_MS};
 use serde_json::json;
 use shale_source_protocol::framing::{RpcError, INTERNAL_ERROR};
 use shale_source_protocol::validate::Validate;
-use shale_source_protocol::{ForgeCiState, ForgeItemState, HttpRequest, HttpResponse};
+use shale_source_protocol::{ForgeCiState, ForgeItemState, ForgeReposAnswer, HttpRequest, HttpResponse};
 use std::sync::Arc;
 
 const ACCOUNT: &str = "gl";
@@ -137,7 +137,8 @@ fn frg_170_merge_requests_are_pulls_with_their_branches_and_merged_draft_closed_
 fn frg_170_repos_search_the_account_check_and_a_write_that_is_not_built_yet() {
     let b = bench();
     let repos = fresh(Gitlab.repos(&b.cx(), &ForgeReposParams { account: ACCOUNT.into(), page: 1 }, None).unwrap());
-    assert_eq!((repos.repos.len(), repos.repos[0].full_name.as_str(), repos.repos[0].private, repos.repos[0].open_issues, repos.next_page), (1, REPO, true, 100, None));
+    assert_eq!((repos.repos.len(), repos.repos[0].full_name.as_str(), repos.repos[0].private, repos.repos[0].open_issues, repos.next_page), (1, REPO, true, Some(100), None));
+    assert_eq!(repos.repos[0].open_pulls, None, "GitLab's project has no count of merge requests: it is asked for in the background (FRG-132)");
     assert_eq!(b.fake.requests(), ["GET /projects?membership=true&per_page=30&page=1&order_by=last_activity_at&sort=desc"]);
     // a search names the project of each result by its path, found by the project's id (once for each project)
     let search = |kind| fresh(Gitlab.search(&b.cx(), &ForgeSearchParams { account: ACCOUNT.into(), query: "token\u{7}".into(), kind, page: 1 }, None).unwrap());
@@ -410,4 +411,54 @@ fn frg_005_no_request_of_a_read_session_carries_a_login_and_the_session_holds_no
     assert!(sent.len() >= 9 && sent.iter().flatten().all(|(n, _)| !["authorization", "private-token", "cookie", "job-token", "deploy-token"].contains(&n.to_ascii_lowercase().as_str())), "the host adds the login, the add-on has none");
     let everything = format!("{:?} {:?} {:?}", b.fake.requests(), sent, b.account);
     assert!(!everything.contains("glpat-") && !everything.contains("Bearer") && !everything.contains("127.0.0.1"), "{everything:.200}");
+}
+
+/// An engine with a manual executor over the pretend GitLab, with one account `gl`.
+fn gitlab_engine(fake: &Arc<FakeGitlab>) -> (Arc<crate::engine::Engine>, Arc<dyn Net>) {
+    let engine = crate::engine::Engine::new(crate::engine::Config { clock: Arc::new(ManualClock::new(START_MS)), exec: crate::exec::Exec::manual(), limits: crate::cache::Limits::default() });
+    engine.set_account(AccountConfig::from_record(ACCOUNT, &record(HOST, "gitlab")).expect("a GitLab account"));
+    let net: Arc<dyn Net> = fake.clone();
+    (engine, net)
+}
+
+fn repos_of(engine: &Arc<crate::engine::Engine>, net: &Arc<dyn Net>) -> ForgeReposAnswer {
+    engine.repos(net, ForgeReposParams { account: ACCOUNT.into(), page: 1 }).unwrap()
+}
+
+// spec: FRG-132
+#[test]
+fn frg_132_gitlab_merge_requests_are_counted_in_the_background_by_a_list_of_one_a_page_and_its_last_page() {
+    for open in [0, 1, 137] {
+        let fake = Arc::new(FakeGitlab::new(""));
+        fake.open_merge_requests(open);
+        let (engine, net) = gitlab_engine(&fake);
+        let first = repos_of(&engine, &net);
+        assert_eq!((first.repos[0].open_issues, first.repos[0].open_pulls), (Some(100), None), "the project's own count is issues only; the merge requests come after the list");
+        assert_eq!((fake.total(), engine.exec().pending()), (1, 1));
+        engine.exec().run_pending();
+        assert_eq!(fake.requests()[1..], ["GET /projects/labowner%2Fforge-lab/merge_requests?state=opened&per_page=1"], "one request, and it is a plain GET");
+        let counted = repos_of(&engine, &net);
+        assert_eq!((counted.repos[0].open_issues, counted.repos[0].open_pulls), (Some(100), Some(u32::try_from(open).unwrap())), "{open} open merge requests");
+        assert_eq!(fake.total(), 2, "the second answer is the cache's");
+    }
+}
+
+// spec: FRG-132
+#[test]
+fn frg_132_a_gitlab_that_names_no_last_page_leaves_the_merge_requests_not_known_and_a_refusal_does_too() {
+    let fake = Arc::new(FakeGitlab::new(""));
+    fake.open_merge_requests(137);
+    fake.hide_last_page();
+    let (engine, net) = gitlab_engine(&fake);
+    repos_of(&engine, &net);
+    engine.exec().run_pending();
+    let counted = repos_of(&engine, &net);
+    assert_eq!((counted.repos[0].open_issues, counted.repos[0].open_pulls), (Some(100), None), "a next page and no last page: no total, so no guess");
+    let fake = Arc::new(FakeGitlab::new(""));
+    fake.fail("merge_requests", 403);
+    let (engine, net) = gitlab_engine(&fake);
+    repos_of(&engine, &net);
+    engine.exec().run_pending();
+    let refused = repos_of(&engine, &net);
+    assert_eq!((refused.repos.len(), refused.repos[0].open_pulls), (1, None), "a refused count is not an error of the list");
 }
