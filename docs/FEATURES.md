@@ -1630,8 +1630,8 @@ key or a passphrase, never looks a key up on the network by itself, and tells yo
   in the language of the note, or at `<!-- shale: bibliography -->`; Shale writes the numbers itself with the model of the other
   exports (labelled figures, tables and equations with captions in Word's *Image Caption* and *Table Caption* styles above or below,
   an equation's number at its end, a labelled heading's number before its title, references as "Abbildung 3" / "Figure 3"), so
-  no pandoc-crossref is needed; a key or label that does not resolve is a warning in the toast and stays as written; a pandoc older
-  than 2.11 says so.
+  no pandoc-crossref is needed; a key or label that does not resolve is a warning in the toast and stays as written; the export needs pandoc 3.0 or newer, and an older
+  one stops it with a clear message (DOCX-017).
   `scripts/validate-docx.sh <file.docx>…` checks a Word file against Microsoft's WordprocessingML schema (the export tests do it for every file they
   write) and `scripts/docx-corpus.sh` runs the round trip, the schema check and a page count on 50 real-world Word files (developer tools). A Word
   file whose XML is nested more than 256 levels is refused at import with a message instead of crashing the program. Every pandoc run of

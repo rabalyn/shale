@@ -44,6 +44,14 @@ use std::time::Duration;
 /// The filter, built into the program and written to the work folder for each run (DOCX-002).
 const FILTER: &str = include_str!("../assets/export/shale-docx-export.lua");
 
+/// What the export says when pandoc is too old for it (DOCX-017): the Word export needs pandoc 3.0 (2023-01-18). The reader of the note has
+/// `wikilinks_title_after_pipe`, which came with 3.0, and so has the `Figure` block that the filter builds; an older pandoc refuses the
+/// reader before it reads the note, and `--citeproc`, which came with 2.11, is no reason of its own any more.
+pub const PANDOC_TOO_OLD: &str = "The Word export needs pandoc 3.0 or newer, and this pandoc is older: install a newer pandoc (Settings → Import)";
+
+/// The extension of [`READER`] that an older pandoc does not know: its name in the message of pandoc says that the pandoc is too old.
+const NEWEST_EXTENSION: &str = "wikilinks_title_after_pipe";
+
 /// How long pandoc may run before it is killed (DOCX-002).
 pub const TIMEOUT: Duration = Duration::from_secs(120);
 
@@ -319,6 +327,13 @@ impl Job {
     }
 }
 
+/// Whether a line of what pandoc said is about an option or an extension that this pandoc does not know: `--citeproc` ("unrecognized
+/// option"), or the extension [`NEWEST_EXTENSION`] of the reader ("The extension … is not supported for commonmark", "Unknown extension: …").
+fn names_old_pandoc(line: &str) -> bool {
+    let line = line.to_ascii_lowercase();
+    (line.contains("citeproc") && (line.contains("nrecognized") || line.contains("nknown"))) || (line.contains("extension") && line.contains(NEWEST_EXTENSION))
+}
+
 /// What pandoc's ending says about a run that has not succeeded; `Ok` for one that has.
 fn ended(run: &proc_run::Run, timeout: Duration) -> Result<(), String> {
     match run.ending {
@@ -326,7 +341,7 @@ fn ended(run: &proc_run::Run, timeout: Duration) -> Result<(), String> {
         Ending::TimedOut => Err(format!("pandoc needed more than {} seconds and was stopped", timeout.as_secs_f64())),
         Ending::Cancelled => Err("stopped".into()),
         Ending::Exited(_) if crate::pandoc_limit::overflowed(run) => Err(crate::pandoc_limit::overflow_message(None)),
-        Ending::Exited(_) if run.tail.iter().any(|l| l.contains("citeproc") && (l.contains("nrecognized") || l.contains("nknown"))) => Err(thesis::OLD_PANDOC.into()),
+        Ending::Exited(_) if run.tail.iter().any(|l| names_old_pandoc(l)) => Err(PANDOC_TOO_OLD.into()),
         Ending::Exited(_) => Err(format!("pandoc could not make the Word file: {}", run.tail.iter().find(|l| !l.trim().is_empty()).map_or("it stopped without a message", |l| l.trim()))),
     }
 }
