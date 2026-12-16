@@ -39,6 +39,8 @@ mod moveout_tests;
 
 #[cfg(test)]
 mod before_tests;
+#[cfg(all(test, unix))]
+mod conflict_file_tests;
 #[cfg(test)]
 mod cycle_tests;
 #[cfg(test)]
