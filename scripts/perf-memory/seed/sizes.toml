@@ -1,0 +1,111 @@
+# The sizes of the accounts of the memory measurement (#1448, part C, spec DEV-190). One table per kind, one table per size.
+# Every number is what the seeding makes (counted from the server or on disk at the end), not an estimate. `tiny` is for the
+# dry run of the harness. A size that a kind does not have (a kind of the plan with no medium) is an error that names the sizes it has.
+# The estimates of time and disk space per size are in README.md, marked as estimates.
+
+[mail]
+primary = "messages"
+[mail.tiny]
+messages = 20
+[mail.small]
+messages = 1000
+[mail.medium]
+messages = 10000
+[mail.large]
+messages = 50000
+[mail.very-large]
+messages = 200000
+
+[calendar]
+primary = "events"
+[calendar.tiny]
+events = 10
+[calendar.small]
+events = 100
+[calendar.medium]
+events = 1000
+[calendar.large]
+events = 5000
+[calendar.very-large]
+events = 20000
+
+[matrix]
+primary = "messages"
+# half of the rooms are end-to-end encrypted
+[matrix.tiny]
+rooms = 2
+messages = 20
+[matrix.small]
+rooms = 10
+messages = 1000
+[matrix.medium]
+rooms = 100
+messages = 10000
+[matrix.large]
+rooms = 500
+messages = 50000
+[matrix.very-large]
+rooms = 2000
+messages = 100000
+
+[zammad]
+primary = "tickets"
+# the total in the system: the 22 tickets of the stack's own seed count, so `small` adds none
+[zammad.tiny]
+tickets = 24
+[zammad.small]
+tickets = 22
+[zammad.medium]
+tickets = 500
+[zammad.large]
+tickets = 2000
+[zammad.very-large]
+tickets = 5000
+
+[forgejo]
+primary = "issues"
+[forgejo.tiny]
+issues = 6
+repos = 2
+[forgejo.small]
+issues = 50
+repos = 1
+[forgejo.large]
+issues = 2000
+repos = 20
+
+[dokuwiki]
+primary = "pages"
+[dokuwiki.tiny]
+pages = 10
+[dokuwiki.small]
+pages = 100
+[dokuwiki.medium]
+pages = 1000
+[dokuwiki.large]
+pages = 10000
+
+[xwiki]
+primary = "pages"
+[xwiki.tiny]
+pages = 6
+[xwiki.small]
+pages = 50
+[xwiki.medium]
+pages = 500
+[xwiki.large]
+pages = 2000
+
+[mastodon]
+primary = "posts"
+# the home timeline of anna: posts of the accounts she follows, every third with a picture
+[mastodon.tiny]
+posts = 6
+[mastodon.small]
+posts = 100
+[mastodon.medium]
+posts = 1000
+[mastodon.large]
+posts = 5000
+[mastodon.very-large]
+posts = 10000

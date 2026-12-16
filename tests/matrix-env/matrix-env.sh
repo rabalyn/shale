@@ -11,11 +11,13 @@
 #                     login with the password that `up` made for the user (the same shared secret made the user); the token is the only output
 #   e2ee [binary]     what needs a real client (DEV-178): the end-to-end encrypted room, cross-signing and the key backup of anna, with
 #                     `matrix-seed seed-stack` (the binary: the argument, else $SHALE_MATRIX_SEED_BIN)
+#   bulk <binary> <args>  the encrypted rooms of the large seeding of the memory measurement (#1448): `matrix-seed seed-bulk <args>` with this stack's folders
 #   responder [binary] the other device of anna (`matrix-seed verify-responder`): runs until it has verified a new device of anna
 # Environment (a second copy of the stack shares nothing with the first, DEV-177): SHALE_MATRIX_ENV_PROJECT (compose project and volume name,
 # begins with shale-matrix-, default shale-matrix-env), SHALE_MATRIX_ENV_PORT (the TLS port, the same on 127.0.0.1 and in the fence; default 18448), SHALE_MATRIX_ENV_OIDC_PORT
 # (the pretend provider, default the TLS port + 32), SHALE_MATRIX_ENV_DIR (the folder of certs/ and .work/, default this folder),
-# SHALE_MATRIX_STACK_NOW (the frozen clock of the history, tests/matrix-env/README.md), SHALE_MATRIX_ENV_COMPOSE (e.g. "docker compose").
+# SHALE_MATRIX_ENV_DATA (an absolute folder on disk for Synapse's data instead of the volume <project>-data: a large seeding, #1448; `reset` empties it when it holds the
+# marker of this script), SHALE_MATRIX_STACK_NOW (the frozen clock of the history, tests/matrix-env/README.md), SHALE_MATRIX_ENV_COMPOSE (e.g. "docker compose").
 # up, down and reset take the machine-wide lock of the podman stacks (tests/env-lock.sh, DEV-034).
 set -eu
 cd "$(dirname "$0")"
@@ -46,6 +48,9 @@ case $OIDC_PORT in '' | *[!0-9]*) echo "SHALE_MATRIX_ENV_OIDC_PORT must be a por
 DIR=${SHALE_MATRIX_ENV_DIR:-$here}
 case $DIR in /*) ;; *) echo "SHALE_MATRIX_ENV_DIR must be an absolute path" >&2; exit 2 ;; esac
 WORK=$DIR/.work
+DATA=${SHALE_MATRIX_ENV_DATA:-}
+case $DATA in '' | /*) ;; *) echo "SHALE_MATRIX_ENV_DATA must be an absolute path" >&2; exit 2 ;; esac
+export SHALE_MATRIX_ENV_DATA=${DATA:-matrixdata}
 export SHALE_MATRIX_ENV_PROJECT=$PROJECT SHALE_MATRIX_ENV_PORT=$PORT SHALE_MATRIX_ENV_OIDC_PORT=$OIDC_PORT SHALE_MATRIX_ENV_DIR=$DIR
 MARKER=.shale-matrix-env
 HOST=matrix.shale.test
@@ -133,6 +138,11 @@ case "${1:-}" in
   up)
     SHALE_MATRIX_ENV_DIR=$DIR ./setup-certs.sh
     make_work
+    if [ -n "$DATA" ]; then
+      if [ -e "$DATA" ] && [ ! -f "$DATA/$MARKER" ] && [ -n "$(ls -A "$DATA" 2>/dev/null)" ]; then echo "$DATA is not empty and was not made by matrix-env.sh (no $MARKER in it): not touching it" >&2; exit 1; fi
+      mkdir -p "$DATA"
+      printf '%s\n' "$PROJECT" > "$DATA/$MARKER"
+    fi
     # shellcheck disable=SC2086 # COMPOSE is a command and its words
     shale_env_limited "${COMPOSE%% *}" "$PROJECT" $COMPOSE -p "$PROJECT" -f "$here/compose.yaml" up -d 7>&-
     wait_up
@@ -145,6 +155,8 @@ case "${1:-}" in
     guard_dir
     compose down -v 7>&-
     rm -rf "$WORK/seed-config" "$WORK/seed-state"
+    # a data folder on disk is emptied only when this script made it (its marker); the folder stays
+    if [ -n "$DATA" ] && [ -f "$DATA/$MARKER" ]; then find "$DATA" -mindepth 1 -delete; fi
     ;;
   status) compose ps ;;
   logs) compose logs -f ;;
@@ -157,9 +169,10 @@ case "${1:-}" in
       | sed -n 's/.*"access_token" *: *"\([^"]*\)".*/\1/p' | grep . || { echo "the server gave no token (is the stack up?)" >&2; exit 1; }
     ;;
   e2ee) shift; seed_tool "${1:-}" seed-stack ;;
+  bulk) shift; bin=${1:-}; [ $# -gt 0 ] && shift; seed_tool "$bin" seed-bulk "$@" ;;
   responder) shift; seed_tool "${1:-}" verify-responder --user alice ;;
   *)
-    echo "usage: $0 up | down | reset | status | logs | token <user> | e2ee [matrix-seed binary] | responder [matrix-seed binary]" >&2
+    echo "usage: $0 up | down | reset | status | logs | token <user> | e2ee [matrix-seed binary] | bulk <matrix-seed binary> --plan FILE | responder [matrix-seed binary]" >&2
     exit 2
     ;;
 esac
