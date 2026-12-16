@@ -38,6 +38,35 @@ pub fn find(text: &str) -> Vec<Range<usize>> {
     out
 }
 
+/// The first comment of `text` that never closes: its 1-based line and its opener (`"%%"` or `"<!--"`), by the rules of [`find`] (front matter, fenced code, code spans, Shale's own
+/// markers and Excalidraw files are no comments). [`find`] leaves such an opener as text, so an export that must not send a comment asks this first and refuses the note: whether the
+/// rest of the note was meant to be private is not for Shale to guess (#1460). The scan is the one of [`find`] and changes with it: #1461 replaces it, the name, the shape and the
+/// meaning of this function stay.
+pub fn unclosed(text: &str) -> Option<(usize, &'static str)> {
+    if OFF.get() || (!text.contains("%%") && !text.contains("<!--")) {
+        return None;
+    }
+    let lines = super::lines_with_offsets(text);
+    let front = super::front_matter_lines(text);
+    if lines.iter().take(front).any(|(_, l)| l.trim_start().starts_with("excalidraw-plugin")) {
+        return None;
+    }
+    let fenced = super::fenced_code_lines(text);
+    let mut open: Option<&'static str> = None;
+    let mut at_line = 0;
+    for (li, &(_, line)) in lines.iter().enumerate().skip(front) {
+        if fenced.get(li).copied().unwrap_or(false) {
+            continue;
+        }
+        open = scan_line(line, open, |mark| {
+            if let Mark::Open(_) = mark {
+                at_line = li + 1;
+            }
+        });
+    }
+    open.map(|closer| (at_line, if closer == "%%" { "%%" } else { "<!--" }))
+}
+
 thread_local! {
     static OFF: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }

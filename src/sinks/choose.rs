@@ -150,6 +150,19 @@ pub struct Docs<'a> {
     pub render_version: &'a str,
 }
 
+/// The keys of the files that the notes `chosen` show and that may leave the vault (a link or an embed inside a comment is none: the vault's links skip comments).
+fn files_shown(vault: &Vault, chosen: &[std::path::PathBuf]) -> HashSet<String> {
+    let mut out = HashSet::new();
+    for rel in chosen {
+        for t in vault.notes.get(rel).map(|n| n.resolved.iter().flatten()).into_iter().flatten() {
+            if vault.file(t).map(|f| f.kind) == Some(FileKind::Other) && files::file_allowed(t) && files::active_content(&vault.abs(t)).is_none() {
+                out.insert(rel_to_string(t));
+            }
+        }
+    }
+    out
+}
+
 /// Works out the plan of sink `decl` for `vault` with its settings. Reads the vault and its files, never writes (SITE-059). `render` draws the
 /// blocks of [`DRAWN`]; `cache` remembers hashes by size and modified time.
 #[cfg(test)]
@@ -181,32 +194,25 @@ pub fn build_with(vault: &Vault, vault_settings: &VaultSettings, sink: &SinkSett
     let (make_doc, render_version) = (docs.make.filter(|_| blocks_form), docs.render_version);
     // a tree may name only what is in the plan: the keys of the chosen notes and of the files they show that may leave the vault
     let notes_all: HashSet<String> = chosen.chosen.iter().map(|r| rel_to_string(r)).collect();
-    let mut files_all: HashSet<String> = HashSet::new();
-    if make_doc.is_some() && file_kind {
-        for rel in &chosen.chosen {
-            for t in vault.notes.get(rel).map(|n| n.resolved.iter().flatten()).into_iter().flatten() {
-                if vault.file(t).map(|f| f.kind) == Some(FileKind::Other) && files::file_allowed(t) && files::active_content(&vault.abs(t)).is_none() {
-                    files_all.insert(rel_to_string(t));
-                }
-            }
-        }
-    }
+    let files_all = if make_doc.is_some() && file_kind { files_shown(vault, &chosen.chosen) } else { HashSet::new() };
     let mut items: Vec<PlanEntry> = Vec::new();
     let mut files_seen: HashSet<&Path> = HashSet::new();
     for rel in &chosen.chosen {
         let key = rel_to_string(rel);
         let Some(note) = vault.notes.get(rel) else { continue };
         if notes {
-            // the diagrams are drawn from the text that is sent, without the person's versions (OWN-020)
-            let plain = crate::markdown::export_prep::note_text_quiet(vault, rel);
-            let (renders, drawn) = renders_of(&plain, &key, render, render_version, &mut built.warnings);
+            // the text a sink may read: without the check line, the person's versions and the comments (OWN-020, EXT-159). A note with a marker that has no
+            // partner, or a comment that never closes, is not sent in any form; the diagrams are drawn from this text, so a diagram in a comment is none
+            let gated = match super::stripped::gate(&note.text) {
+                Ok(g) => g,
+                Err(why) => {
+                    built.warnings.push(format!("{key} is not sent: {why}"));
+                    continue;
+                }
+            };
+            let (renders, drawn) = renders_of(&gated.text, &key, render, render_version, &mut built.warnings);
             let title = rel.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
             let entry = SinkEntry { key: key.clone(), kind: EntryKind::Note, size: 0, sha256: String::new(), title, block: None, source_sha256: None, format: None };
-            // a note with a marker that has no partner is not sent in any form (OWN-020)
-            if let (Some(_), Err(why)) = (make_doc, super::stripped::bytes(&note.text)) {
-                built.warnings.push(format!("{key} is not sent: {why}"));
-                continue;
-            }
             match make_doc {
                 Some(make) => {
                     let (json, warnings) = make(vault, rel, &note.text, &DocInputs { notes: &notes_all, files: &files_all, drawn: &drawn, page_keys: &decl.page_keys });
@@ -258,9 +264,8 @@ pub fn build_with(vault: &Vault, vault_settings: &VaultSettings, sink: &SinkSett
     // the files each chosen note shows, for a push of only some notes (EXT-151)
     if file_kind {
         for rel in &chosen.chosen {
-            let key = rel_to_string(rel);
             for target in vault.notes.get(rel).map(|n| n.resolved.iter().flatten()).into_iter().flatten() {
-                built.plan.show(&key, &rel_to_string(target));
+                built.plan.show(&rel_to_string(rel), &rel_to_string(target));
             }
         }
     }

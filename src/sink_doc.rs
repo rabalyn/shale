@@ -578,16 +578,27 @@ fn property(key: &str, value: &str) -> Option<PropValue> {
     (!v.is_empty() && v.chars().count() <= 200 && !v.chars().any(char::is_control) && !key.is_empty()).then(|| PropValue::Text(v.to_string()))
 }
 
-/// The tree of the note `text` (with its front matter): `page_keys` are the front-matter keys the sink reads.
+/// One front-matter value without its comments (`find` does not look into the front matter, so the single value is stripped; a sign that never closes stays text, #1460).
+fn no_comments(value: &str) -> String {
+    markdown::comments::strip(value).trim().to_string()
+}
+
+/// The tree of the note `text` (with its front matter): `page_keys` are the front-matter keys the sink reads. The text is gated first (EXT-159): the check line, the
+/// person's versions and the comments are not in the tree; a note the gate refuses has an empty tree and the words as its warning.
 pub fn build(text: &str, page_keys: &[String], targets: &mut dyn Targets) -> Built {
-    // the check line and the person's versions are not in the tree (OWN-020); a note without them is read as it is
-    let own = crate::sinks::stripped::bytes(text);
-    let (text, left_out, refused) = match &own {
-        Ok(Some((bytes, left))) => (std::str::from_utf8(bytes).unwrap_or(""), *left, None),
-        Ok(None) => (text, 0, None),
-        // a marker without a partner: nothing of the note is read (the callers do not send it; this is the guard behind them)
-        Err(why) => ("", 0, Some(why.clone())),
-    };
+    match crate::sinks::stripped::gate(text) {
+        Ok(g) => build_gated(&g.text, g.left, page_keys, targets),
+        // a marker without a partner or a comment that never closes: nothing of the note is read (the callers do not send it; this is the guard behind them)
+        Err(why) => {
+            let mut built = build_gated("", 0, page_keys, targets);
+            built.warnings.push(why);
+            built
+        }
+    }
+}
+
+/// [`build`] of a text the gate has passed (`left` is the number of versions it left out): it is not gated again, which could join two comment signs.
+fn build_gated(text: &str, left_out: usize, page_keys: &[String], targets: &mut dyn Targets) -> Built {
     let parsed = blocks::parse_anchored(text, &Default::default());
     let fm = markdown::front_matter_values(text);
     let nodes = tag(&crate::callout::model::find(text), parsed);
@@ -598,7 +609,7 @@ pub fn build(text: &str, page_keys: &[String], targets: &mut dyn Targets) -> Bui
         Block::Heading { level: 1, text, .. } => Some(markdown::heading_plain(text)),
         _ => None,
     });
-    let title = first(&fm, "title").filter(|t| !t.is_empty()).map(String::from).or(heading);
+    let title = first(&fm, "title").map(no_comments).filter(|t| !t.is_empty()).or(heading);
     let mut footnotes: Vec<Footnote> = Vec::new();
     let mut at = 0;
     while at < cx.used.len() {
@@ -613,7 +624,7 @@ pub fn build(text: &str, page_keys: &[String], targets: &mut dyn Targets) -> Bui
     let mut properties = Vec::new();
     for key in page_keys {
         if let Some(v) = first(&fm, key) {
-            match property(key, v) {
+            match property(key, &no_comments(v)) {
                 Some(value) => properties.push(Property { key: key.clone(), value }),
                 None => cx.warn(&format!("the value of {key} is not a switch, a number or a short text and is left out")),
             }
@@ -621,7 +632,6 @@ pub fn build(text: &str, page_keys: &[String], targets: &mut dyn Targets) -> Bui
     }
     let mut warnings = cx.warnings;
     warnings.extend(crate::sinks::stripped::words(left_out));
-    warnings.extend(refused);
     Built { doc: Doc { version: DOC_VERSION, title, properties, blocks: body, footnotes, files: cx.files }, warnings }
 }
 
@@ -663,15 +673,25 @@ impl Targets for VaultTargets<'_> {
 }
 
 /// The tree of one note of a vault as JSON, for `sinks::choose` (EXT-149): checked before it goes; a tree that is not valid is sent as one `protected` block of
-/// the note's own Markdown with a warning, so nothing is lost.
+/// the note's own Markdown with a warning, so nothing is lost. The text is gated once (EXT-159): what the fallback sends is the gated text too.
 pub fn make_json(vault: &Vault, rel: &Path, text: &str, inputs: &crate::sinks::choose::DocInputs) -> (Vec<u8>, Vec<String>) {
+    let gated = match crate::sinks::stripped::gate(text) {
+        Ok(g) => g,
+        // the callers refuse such a note before; this is the guard behind them
+        Err(why) => return (serde_json::to_vec(&Doc { version: DOC_VERSION, ..Doc::default() }).unwrap_or_default(), vec![why]),
+    };
     let mut targets = VaultTargets { vault, from: rel, notes: inputs.notes, files: inputs.files, drawn: inputs.drawn };
-    let Built { mut doc, mut warnings } = build(text, inputs.page_keys, &mut targets);
+    let Built { mut doc, mut warnings } = build_gated(&gated.text, gated.left, inputs.page_keys, &mut targets);
     if let Err(why) = doc.validate() {
         warnings.push(format!("the tree of the note is not valid ({why}): it is sent as one block of its own Markdown"));
-        doc = Doc { version: DOC_VERSION, title: doc.title, blocks: vec![B::Protected { syntax: "markdown".into(), source: text.to_string() }], ..Doc::default() };
+        doc = protected(doc.title, &gated.text);
     }
     (serde_json::to_vec(&doc).unwrap_or_default(), warnings)
+}
+
+/// The tree that holds a note as one `protected` block of its own Markdown (what a tree that is not valid is replaced by): `text` is what the gate passed.
+fn protected(title: Option<String>, text: &str) -> Doc {
+    Doc { version: DOC_VERSION, title, blocks: vec![B::Protected { syntax: "markdown".into(), source: text.to_string() }], ..Doc::default() }
 }
 
 #[cfg(test)]

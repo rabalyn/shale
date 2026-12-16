@@ -418,3 +418,83 @@ fn own_020_a_note_with_a_version_of_the_person_goes_to_a_sink_without_it_in_both
     assert!(trees.borrow().iter().all(|t| !t.contains("SECRET")), "{:?}", trees.borrow());
     assert!(!built.plan.page(0).entries.iter().any(|e| e.key == "C.md"));
 }
+
+/// Every byte a plan holds, entry by entry: (key, kind, title, the bytes a helper would be given).
+fn plan_bytes(built: &Built) -> Vec<(String, EntryKind, String, Vec<u8>)> {
+    let mut out = Vec::new();
+    for e in built.plan.page(0).entries {
+        let (_, entry) = built.plan.find(&e.key, e.block).expect("an entry of the page is in the plan");
+        let bytes = match &entry.content {
+            super::plan::Content::Memory(b) => b.clone(),
+            super::plan::Content::File(path) => std::fs::read(path).unwrap(),
+        };
+        assert_eq!(entry.entry.sha256, crate::digest::sha256_hex(&bytes), "the hash of {} is of what is sent", e.key);
+        out.push((e.key.clone(), e.kind.clone(), e.title.clone(), bytes));
+    }
+    out
+}
+
+/// A drawing that holds its source, so that a diagram that is drawn from a comment would show.
+fn draws_its_source(_: &str, source: &str) -> Option<(&'static str, Vec<u8>)> {
+    Some(("svg", source.as_bytes().to_vec()))
+}
+
+const COMMENTED: &str = "---\ntitle: T %%SECRET%%\nxwiki: true\n---\n# A %%SECRET%%\n\nmid %%SECRET%% KEEP and <!-- SECRET --> end\n%%\nSECRET\n%%\n\n- l %%SECRET%%\n> q <!-- SECRET -->\n\n| a |\n|---|\n| %%SECRET%% |\n\n%% ![[Hidden.png]] [[B]] %%\n\n%%\n```mermaid\ngraph SECRET\n```\n%%\n\n```mermaid\ngraph KEEPDIAGRAM\n```\n";
+
+// spec: XWIKI-190, EXT-159
+#[test]
+fn xwiki_190_a_sink_in_the_block_form_is_sent_no_comment_no_diagram_and_no_file_of_a_comment_and_the_entry_hash_is_of_what_is_sent() {
+    let dir = TestDir::new("sinks-comments-blocks");
+    let vault = vault_of(&dir, &[("A.md", COMMENTED), ("B.md", "# B\n"), ("Hidden.png", "png")]);
+    let sink = rules(|r| r.all_notes = true);
+    let blocks = decl(json!({"note_form": "blocks"}));
+    let docs = Docs { make: Some(&crate::sink_doc::make_json), render_version: "" };
+    let built = build_with(&vault, &VaultSettings::default(), &sink, &blocks, &draws_its_source, docs, &mut HashCache::default()).unwrap();
+    let held = plan_bytes(&built);
+    for (key, _, title, bytes) in &held {
+        let text = String::from_utf8_lossy(bytes);
+        assert!(!text.contains("SECRET") && !title.contains("SECRET"), "{key}: {text}");
+    }
+    let keys: Vec<(&str, &EntryKind)> = held.iter().map(|h| (h.0.as_str(), &h.1)).collect();
+    assert!(!keys.iter().any(|k| k.0 == "Hidden.png"), "a file shown only inside a comment is not in the plan: {keys:?}");
+    let renders: Vec<&(String, EntryKind, String, Vec<u8>)> = held.iter().filter(|h| h.1 == EntryKind::Render).collect();
+    assert_eq!(renders.len(), 1, "only the diagram that is not in a comment is drawn: {keys:?}");
+    assert!(String::from_utf8_lossy(&renders[0].3).contains("KEEPDIAGRAM") && renders[0].2 == "mermaid 1");
+    let page = held.iter().find(|h| h.0 == "A.md").unwrap();
+    assert!(String::from_utf8_lossy(&page.3).contains("KEEP"), "the text around the comments is sent");
+    assert!(built.warnings.iter().all(|w| !w.contains("SECRET")), "{:?}", built.warnings);
+}
+
+// spec: XWIKI-190, EXT-159
+#[test]
+fn xwiki_190_a_note_with_a_comment_that_never_closes_is_not_sent_in_either_form_and_the_warning_names_the_line() {
+    let dir = TestDir::new("sinks-comments-unclosed");
+    let vault = vault_of(&dir, &[("A.md", "# A\n\nfine\n\nthen %% SECRET\nand on\n"), ("B.md", "# B\n\nsee ![[pic.png]]\n"), ("pic.png", "png")]);
+    let sink = rules(|r| r.all_notes = true);
+    let docs = || Docs { make: Some(&crate::sink_doc::make_json), render_version: "" };
+    for (form, docs) in [("markdown", Docs::default()), ("blocks", docs())] {
+        let built = build_with(&vault, &VaultSettings::default(), &sink, &decl(json!({"note_form": form})), &no_render, docs, &mut HashCache::default()).unwrap();
+        assert_eq!(note_keys(&built), ["B.md"], "{form}");
+        assert!(built.warnings.iter().any(|w| w.contains("A.md is not sent") && w.contains("line 5") && w.contains("%%")), "{form}: {:?}", built.warnings);
+        assert!(built.warnings.iter().all(|w| !w.contains("SECRET")), "{:?}", built.warnings);
+    }
+}
+
+// spec: XWIKI-190, EXT-156
+#[test]
+fn xwiki_190_the_hash_of_a_note_outside_the_homes_is_the_hash_the_plan_gives_and_a_note_that_is_refused_is_not_listed() {
+    let dir = TestDir::new("sinks-comments-outside");
+    let outside = "---\nxwiki: true\n---\n# Out %%SECRET%%\n\nbody <!-- SECRET --> KEEP\n";
+    let vault = vault_of(&dir, &[("Team/In.md", "# in\n"), ("Other/Moved.md", outside), ("Other/Bad.md", "---\nxwiki: true\n---\nx %% SECRET\n")]);
+    let blocks = decl(json!({ "home_keys": "home", "note_property": "xwiki", "note_form": "blocks" }));
+    let docs = || Docs { make: Some(&crate::sink_doc::make_json), render_version: "" };
+    let away = with_values(rules(|r| r.all_notes = true), json!({ "home": "Team" }));
+    let built = build_with(&vault, &VaultSettings::default(), &away, &blocks, &no_render, docs(), &mut HashCache::default()).unwrap();
+    let listed: Vec<(String, String)> = built.plan.outside.iter().map(|o| (o.key.clone(), o.sha256.clone())).collect();
+    // the same note inside the home gives the entry whose hash this is
+    let home = with_values(rules(|r| r.all_notes = true), json!({ "home": "Other" }));
+    let inside = build_with(&vault, &VaultSettings::default(), &home, &blocks, &no_render, docs(), &mut HashCache::default()).unwrap();
+    let entry = inside.plan.page(0).entries.into_iter().find(|e| e.key == "Other/Moved.md").unwrap();
+    assert_eq!(listed, [("Other/Moved.md".to_string(), entry.sha256)]);
+    assert!(built.warnings.iter().any(|w| w.contains("Other/Bad.md") && w.contains("line 4")), "{:?}", built.warnings);
+}

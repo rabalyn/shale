@@ -1,6 +1,6 @@
 //! The comments of a note (EDIT-154) and the shared pass before every export.
 
-use super::comments::{contains, find, mask, strip};
+use super::comments::{contains, find, mask, strip, unclosed};
 use super::export_prep::prepare_for_export;
 
 // spec: EDIT-154
@@ -129,4 +129,32 @@ fn edit_172_an_html_comment_is_a_comment_but_a_marker_of_shale_is_not() {
     }
     assert!(find("<!-- never closed\nx").is_empty(), "an unclosed one stays text");
     assert!(find("```\n<!-- c -->\n```\n").is_empty(), "not in fenced code");
+}
+
+// spec: EXT-159
+#[test]
+fn ext_159_unclosed_names_the_line_and_the_sign_of_the_first_comment_that_never_closes() {
+    assert_eq!(unclosed("a\nb %% open\nc\n"), Some((2, "%%")));
+    assert_eq!(unclosed("a\n\n<!-- open\nc"), Some((3, "<!--")));
+    // closed ones before it do not count, the line is the one of the opener
+    assert_eq!(unclosed("%%a%% b\n<!-- c -->\nd %% e\nf\n"), Some((3, "%%")));
+    assert_eq!(unclosed("x %%a\nb%% c <!-- d\ne\n"), Some((2, "<!--")));
+    // closed over lines, and nothing at all
+    assert_eq!(unclosed("%%\nx\n%%\n"), None);
+    assert_eq!(unclosed("plain text\n"), None);
+    assert_eq!(unclosed(""), None);
+}
+
+// spec: EXT-159
+#[test]
+fn ext_159_unclosed_looks_where_find_looks() {
+    // code span, fenced code, front matter and Shale's own markers hold no comment
+    assert_eq!(unclosed("a `%%` b\n"), None);
+    assert_eq!(unclosed("```\n%% open\n<!-- open\n```\n"), None);
+    assert_eq!(unclosed("---\ntitle: a %% b\n---\nbody\n"), None);
+    assert_eq!(unclosed("<!-- shale: mine -->\n<!-- shale-table cols=1 -->\n<!-- dataflow:begin x -->\n"), None);
+    // after the front matter and a fence the lines still count from the top of the note
+    assert_eq!(unclosed("---\nk: v\n---\n```\ncode\n```\nx %% y\n"), Some((7, "%%")));
+    // an Excalidraw drawing's `%%` lines are its own
+    assert_eq!(unclosed("---\n\nexcalidraw-plugin: parsed\n---\n## Drawing\n%%\nx\n"), None);
 }
