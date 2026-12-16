@@ -805,3 +805,4 @@ diagram-notes = Hinweise ({ $count })
 diagram-canvas-name = Diagramm { $name }
 diagram-page-missing = Dieser Link führt zu einer Seite, die nicht im Diagramm ist.
 diagram-link-refused = Dieser Link wird nicht geöffnet: { $why }
+diagram-file-size = Die Datei ist { $bytes } Bytes groß.

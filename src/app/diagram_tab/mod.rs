@@ -49,11 +49,13 @@ struct Registry {
 
 /// The diagram tabs of the window (a sub-state of `ShaleApp`, not more fields on it).
 #[derive(Default)]
-pub(crate) struct DiagramTabs {
+pub struct DiagramTabs {
     tabs: HashMap<PathBuf, DiagramTab>,
     /// The sessions' service, made with the first diagram that is shown (it needs the window's context to wake it).
     diagrams: Option<Diagrams>,
     registry: Option<Registry>,
+    /// What the person has still to be told: a suffix that two add-ons claim stays with the first (EXT-341).
+    notices: Vec<String>,
 }
 
 impl DiagramTabs {
@@ -66,8 +68,14 @@ impl DiagramTabs {
         }
         let disabled = self.diagrams.as_ref().map(|d| d.disabled().clone()).unwrap_or_default();
         let formats = Arc::new(addons.file_formats(enabled, &disabled));
+        self.notices.extend(formats.refusals().iter().cloned());
         self.registry = Some(Registry { stamp, formats: Arc::clone(&formats) });
         formats
+    }
+
+    /// The messages the person has not been told yet.
+    fn take_notices(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.notices)
     }
 
     /// The tabs of files at or below `rel` are gone (the file went to the trash): their sessions end.
@@ -108,7 +116,11 @@ impl DiagramTabs {
 impl ShaleApp {
     /// The registry of the file formats of the installed add-ons.
     fn diagram_formats(&mut self) -> Arc<Formats> {
-        self.diagram_tabs.formats(&self.addons_app, &self.cfg.enabled_addons)
+        let formats = self.diagram_tabs.formats(&self.addons_app, &self.cfg.enabled_addons);
+        for notice in self.diagram_tabs.take_notices() {
+            self.toast(notice);
+        }
+        formats
     }
 
     /// Whether `rel`, a file of the kind `kind`, opens in the diagram tab (EXT-378, EXT-365): a usable format claims it, or an add-on claims it, cannot open it now and the file has no

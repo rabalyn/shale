@@ -20,7 +20,7 @@ pub mod service;
 mod worker;
 
 pub use error::DiagramError;
-pub use formats::{Disabled, Format, Formats, Match, Refusal, Unavailable};
+pub use formats::{Disabled, Format, Formats, Match, Unavailable};
 pub use reload::{decide, Reload};
 pub use service::{ClockMaker, Diagrams, Opened, Opening, Reply, Rules, Session, Source, CALL_SECONDS};
 

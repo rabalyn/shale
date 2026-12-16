@@ -59,7 +59,8 @@ impl DiagramTab {
             }
         }
         let Some(session) = &self.session else { return };
-        let old = self.cache.iter().position(|(k, _)| *k == id).map(|i| self.cache.remove(i).1);
+        let at = self.cache.iter().position(|(k, _)| *k == id);
+        let old = at.map(|i| self.cache.remove(i).1);
         let pictures = Pictures::start(&page, session, old.map(|o| o.pictures));
         let index = PageIndex::new(&page);
         self.cache.push((id.clone(), Shown { page, index, pictures, regot: why == Why::Gone }));

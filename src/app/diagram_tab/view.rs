@@ -115,7 +115,8 @@ impl DiagramTab {
             self.zoom_bar(ui);
             self.layers_menu(ui);
             self.notes_menu(ui);
-            ui.label(RichText::new(tr("diagram-view-only")).color(theme::palette().muted));
+            let size = self.opened.as_ref().map_or(0, |o| o.file_bytes).to_string();
+            ui.label(RichText::new(tr("diagram-view-only")).color(theme::palette().muted)).on_hover_text(tr_args("diagram-file-size", &[("bytes", size.as_str())]));
             if let Some(why) = self.read_only() {
                 ui.label(RichText::new(tr_args("diagram-read-only-why", &[("why", why)])).color(theme::palette().muted));
             }

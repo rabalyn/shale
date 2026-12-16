@@ -211,7 +211,9 @@ impl DiagramTab {
 
     /// Drops the session (which closes it) and everything read from it.
     fn forget(&mut self) {
-        self.session = None;
+        if let Some(session) = self.session.take() {
+            session.close();
+        }
         self.opened = None;
         self.current = None;
         self.target = None;

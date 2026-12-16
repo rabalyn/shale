@@ -83,15 +83,14 @@ fn ext_341_a_suffix_two_add_ons_claim_stays_with_the_first_and_the_second_is_ref
     assert_eq!(key_of(&formats, "a.boxes").map(|k| k.0), Some("alpha/boxes".into()));
     assert_eq!(key_of(&formats, "a.beta").map(|k| k.0), Some("beta/more".into()), "the refused format keeps its other suffixes");
     let refusal = &formats.refusals()[0];
-    assert_eq!((refusal.suffix.as_str(), refusal.kept.as_str(), refusal.refused.as_str()), (".boxes", "alpha/boxes", "beta/more"));
     for named in [".boxes", "Add-on alpha", "alpha/boxes", "Add-on beta", "beta/more", "refused"] {
-        assert!(refusal.message.contains(named), "{named}: {}", refusal.message);
+        assert!(refusal.contains(named), "{named}: {refusal}");
     }
     assert_eq!(formats.refusals().len(), 1);
     // the order of the list is the order of the claims: the other way round, the other add-on keeps it
     let other_way = Formats::from_formats(vec![beta.clone(), alpha.clone()]);
     assert_eq!(key_of(&other_way, "a.boxes").map(|k| k.0), Some("beta/more".into()));
-    assert_eq!(other_way.refusals()[0].refused, "alpha/boxes");
+    assert!(other_way.refusals()[0].contains("the claim of Add-on alpha is refused"), "{}", other_way.refusals()[0]);
     // only formats that can be used claim: while the first add-on is off the second has the suffix and nobody is refused
     let mut off = alpha;
     off.on = false;
