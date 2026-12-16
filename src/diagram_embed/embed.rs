@@ -2,8 +2,9 @@
 //! page with the painter of the tab and the look of the window (EXT-362), and the sentence in its place when there is no page. Nothing here reads a file: [`face`] asks the [`Service`],
 //! which answers from memory.
 
+use super::service::{service, Seen, Want};
 use super::source::PageSel;
-use super::{service, Embedded, Seen, Want};
+use super::Embedded;
 use crate::diagram::{fit_page, paint_page, Look, PageView};
 use eframe::egui::{Context, Painter, Rect, Vec2};
 use std::collections::HashSet;

@@ -261,7 +261,7 @@ impl NoteEditor {
 /// The embed of a file an add-on's format claims (EXT-388): the page painted from its display list at the size the link asks for, a strip while it is on its way, a sentence when it cannot be
 /// shown. Nothing is read here: the service answers from memory and starts a job only for an embed the text box plans, which is one that is on the screen. None when no usable format claims the
 /// file (it is what it always was), and when an add-on claims it and cannot open it now only the reason is shown (EXT-365), for a file that has no other meaning.
-fn diagram_embed(ctx: &egui::Context, cx: &EmbedCx, l: &LinkSpan, (rel, abs): (&Path, &Path), (width, height): (Option<f32>, Option<f32>)) -> Option<(f32, Art, Vec2)> {
+fn diagram_embed(ctx: &eframe::egui::Context, cx: &EmbedCx, l: &LinkSpan, (rel, abs): (&Path, &Path), (width, height): (Option<f32>, Option<f32>)) -> Option<(f32, Art, Vec2)> {
     use crate::diagram_embed::{face, Face, Place};
     let EmbedCx { vault, max_w, caption_h, .. } = *cx;
     let stamp = vault.file(rel).and_then(|f| f.modified);
@@ -271,7 +271,7 @@ fn diagram_embed(ctx: &egui::Context, cx: &EmbedCx, l: &LinkSpan, (rel, abs): (&
         Face::Page(held, size) => (Art::Diagram(held), size),
         Face::Loading => (Art::Loading(file_name_of(abs), false), strip()),
         Face::Notice(words) => (Art::Notice(words), strip()),
-        Face::Unavailable(_) if crate::media::media_kind(rel).is_some() => return None,
+        Face::Unavailable(_) if crate::media::media_kind(rel).is_some() || vault.file(rel).is_some_and(|f| f.kind == crate::vault::FileKind::Text) => return None,
         Face::Unavailable(words) => (Art::Notice(words), strip()),
     };
     Some((size.y + 6.0 + caption_h, art, size))

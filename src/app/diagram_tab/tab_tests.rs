@@ -784,3 +784,22 @@ fn ext_380_a_failed_request_and_a_file_over_the_limit_are_failed_pictures_and_a_
     many.request_failed();
     assert!(matches!(many.state(&pic("f0.png")), PictureState::Loading), "a page whose pictures were asked for is not failed by it");
 }
+
+// spec: EXT-395
+#[test]
+fn ext_395_a_link_to_a_page_by_its_name_shows_that_page_when_the_diagram_is_open_and_an_unknown_name_is_said() {
+    let rig = rig("diagram-tab-want-page", Script::default());
+    rig.file("a.boxes", b"boxes");
+    let mut tab = rig.tab("a.boxes");
+    tab.want_page = Some("Page 2".to_string());
+    rig.until(&mut tab, "page two is shown", |t| t.current.as_deref() == Some("p2") && t.want.is_none());
+    assert!(tab.want_page.is_none(), "the link was followed once");
+    tab.want_page = Some("Nope".to_string());
+    rig.frame(&mut tab, vec![]);
+    assert!(tab.notes.page_error.as_deref().is_some_and(|e| e.contains("There is no page named Nope.")), "{:?}", tab.notes.page_error);
+    assert_eq!(tab.current.as_deref(), Some("p2"), "the page that was shown stays");
+    let mut tabs = super::DiagramTabs::default();
+    tabs.ask_page(Path::new("b.boxes"), "Page 2");
+    assert_eq!(tabs.want_pages.get(Path::new("b.boxes")).map(String::as_str), Some("Page 2"), "a tab that is not made yet takes it with its first frame");
+    rig.assert_untouched();
+}

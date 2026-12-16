@@ -22,14 +22,6 @@ impl PageSel {
             None => PageSel::First,
         }
     }
-
-    /// The name, for a sentence.
-    pub fn name(&self) -> Option<&str> {
-        match self {
-            PageSel::First => None,
-            PageSel::Named(name) => Some(name),
-        }
-    }
 }
 
 /// A format that opens the file now: the add-on and its version are what a cached page is keyed by (EXT-362), the limit is the format's.
