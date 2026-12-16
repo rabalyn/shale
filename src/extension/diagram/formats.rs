@@ -6,8 +6,9 @@
 //! suffixes. Only formats that can be used take part (an add-on that is switched off, or whose helper did not negotiate the feature `diagrams`, claims nothing), so switching the
 //! first add-on off gives the suffix to the second. **The longest suffix wins** among the claims that were kept, the case ignored.
 //!
-//! **Without the add-on (EXT-365).** [`Formats::unavailable_for`] says why no format opens a path: the add-on is switched off, its helper does not speak `diagrams`, the claim was
-//! refused (see [`Formats::refusals`]: a refused claim is never the reason a path is not opened, because the add-on that keeps the suffix opens it), or (from the list the caller passes, [`Offer`]) an add-on of the catalogue would open it and is not installed.
+//! **Without the add-on (EXT-365).** [`Formats::unavailable_for`] says why no format opens a path: the add-on is switched off, or its helper does not speak `diagrams` (a refused claim
+//! is never the reason a path is not opened, because the add-on that keeps the suffix opens it, see [`Formats::refusals`]). The signed index of the catalogue has no suffix information, so
+//! "not installed" cannot be told from real data: a file of an add-on that is not installed is a file no format opens, and the tab offers the system's program.
 
 use crate::addon_settings::addon_name;
 use crate::extension::app::AddonsApp;
@@ -83,16 +84,6 @@ pub struct Refusal {
     pub message: String,
 }
 
-/// A suffix some add-on of the catalogue would open and that is not installed (EXT-365). The catalogue (the signed index, EXT-187) has no suffix information yet; the caller
-/// that gets it fills this list, and nothing here names an add-on.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Offer {
-    pub addon: String,
-    pub addon_name: String,
-    /// Suffixes with their dot, lower case.
-    pub suffixes: Vec<String>,
-}
-
 /// Why no format opens a path (EXT-365): the caller shows the note of EXT-187 with the button that fits.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Unavailable {
@@ -100,8 +91,6 @@ pub enum Unavailable {
     Off { addon: String, addon_name: String },
     /// An add-on that is on claims the suffix and its helper does not speak the feature `diagrams`: `why` names the feature.
     Disabled { addon: String, addon_name: String, why: String },
-    /// An add-on of the catalogue would open it and is not installed: the note says "install".
-    NotInstalled { addon: String, addon_name: String },
 }
 
 /// The format that opens a path, and by which suffix.
@@ -211,30 +200,19 @@ impl Formats {
         Some(Match { format, suffix: &claim.suffix, read_only: format.decl.is_read_only(&claim.suffix) })
     }
 
-    /// Why no format opens `path` (EXT-365), or none when one does or nobody claims the suffix. `offered` is what the catalogue would install (see [`Offer`]).
-    pub fn unavailable_for(&self, path: &Path, offered: &[Offer]) -> Option<Unavailable> {
+    /// Why no format opens `path` (EXT-365), or none when one does or nobody claims the suffix.
+    pub fn unavailable_for(&self, path: &Path) -> Option<Unavailable> {
         if self.format_for(path).is_some() {
             return None;
         }
         let name = lower_name(path)?;
-        let longest = self.claims.iter().filter(|c| ends_with_suffix(&name, &c.suffix)).max_by_key(|c| c.suffix.len());
-        if let Some(claim) = longest {
-            let f = &self.formats[claim.format];
-            let (addon, addon_name) = (f.addon.clone(), f.addon_name.clone());
-            return Some(match (&f.disabled, f.on) {
-                (Some(why), true) => Unavailable::Disabled { addon, addon_name, why: why.clone() },
-                _ => Unavailable::Off { addon, addon_name },
-            });
-        }
-        let mut best: Option<(usize, &Offer)> = None;
-        for offer in offered {
-            for suffix in offer.suffixes.iter().filter(|s| ends_with_suffix(&name, s)) {
-                if best.is_none_or(|(len, _)| suffix.len() > len) {
-                    best = Some((suffix.len(), offer));
-                }
-            }
-        }
-        best.map(|(_, o)| Unavailable::NotInstalled { addon: o.addon.clone(), addon_name: o.addon_name.clone() })
+        let claim = self.claims.iter().filter(|c| ends_with_suffix(&name, &c.suffix)).max_by_key(|c| c.suffix.len())?;
+        let f = &self.formats[claim.format];
+        let (addon, addon_name) = (f.addon.clone(), f.addon_name.clone());
+        Some(match (&f.disabled, f.on) {
+            (Some(why), true) => Unavailable::Disabled { addon, addon_name, why: why.clone() },
+            _ => Unavailable::Off { addon, addon_name },
+        })
     }
 }
 

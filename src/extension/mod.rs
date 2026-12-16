@@ -29,8 +29,6 @@ pub mod accounts;
 pub mod app;
 pub mod chat;
 pub mod check;
-// (built for tests only until the tab of a diagram uses it, #1438: the step that makes it live removes the `cfg`, EXT-001)
-#[cfg(test)]
 pub mod diagram;
 pub mod engine;
 pub mod forge;

@@ -1,7 +1,7 @@
 //! The host's side of the file-format contribution point for diagrams (#1438, ADR-0083, EXT-340 to EXT-345, EXT-359, EXT-360, EXT-365): the registry of the formats the installed add-ons
 //! declare, the sessions of open diagrams over one sandboxed helper per add-on, and what decides that a diagram must be opened again. It has **no window and no editing**: phase 2 is view only,
 //! and **nothing here writes, moves or deletes a file of the vault** (the bytes of a file are read, kept in memory and copied into the helper's own input folder; the vault file is never handed over).
-//! The tab that shows a diagram is written on this API (#1438, second half).
+//! The tab that shows a diagram is written on this API (`src/app/diagram_tab/`, #1438, second half).
 //!
 //! * [`formats`]: [`Formats`] is the registry (the longest suffix wins, a suffix claimed by two add-ons stays with the first, a helper without the feature `diagrams` has its formats disabled,
 //!   and [`Formats::unavailable_for`] answers what the note without the add-on needs, EXT-365).
@@ -20,7 +20,7 @@ pub mod service;
 mod worker;
 
 pub use error::DiagramError;
-pub use formats::{Disabled, Format, Formats, Match, Offer, Refusal, Unavailable};
+pub use formats::{Disabled, Format, Formats, Match, Refusal, Unavailable};
 pub use reload::{decide, Reload};
 pub use service::{ClockMaker, Diagrams, Opened, Opening, Reply, Rules, Session, Source, CALL_SECONDS};
 
