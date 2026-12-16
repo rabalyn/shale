@@ -2897,6 +2897,11 @@ pub(crate) mod tests {
         // other tags print as they did
         let (_, c) = export_text(&v, "A <mark>markedword</mark> and <span title=\"Private/Plan.md\">spanword</span>\n");
         assert!(c.contains(&hex("markedword")) && c.contains(&hex("mark")), "an unknown tag is still shown");
+        // a word in angle brackets is no tag: it is printed, and nothing is said
+        let made = export_note_until(&v, Path::new("Start here.md"), "Type cp <source> <dest> here\n", &ExportOptions::for_note(), None).unwrap();
+        let c = contents(&made.bytes);
+        assert!(c.contains(&hex("source")) && c.contains(&hex("dest")), "the words in angle brackets are not in the PDF");
+        assert!(made.warnings.iter().all(|w| !w.contains("HTML tag")), "{:?}", made.warnings);
     }
 
     // spec: EDIT-317

@@ -48,7 +48,7 @@ const FORMS: &[(&str, &str, usize)] = &[
     ("<span data-x=\"file:///home/anna/x\">words</span>", "words", 1),
     ("<span title=\"x\" cite=\"Private/Plan.md\">words</span>", "words", 1),
     ("<iframe src=\"x.html\"><a href=\"Private/x.md\">words</a></iframe>", "words", 2),
-    ("a <<video>a href=\"Private/x.md\">words</a>", "a words", 2),
+    ("a <<video src=x>a href=\"Private/x.md\">words</a>", "a words", 2),
     ("<meta http-equiv=refresh content=\"0; url=Private/x.md\">words", "words", 1),
     ("a <i fill=\"url(Private/x.svg)\">words</i>", "a words", 1),
     ("<span cite=\"https://example.org/\">words</span>", "<span cite=\"https://example.org/\">words</span>", 0),
@@ -85,6 +85,43 @@ fn pdf_051_the_other_tags_stay_as_they_are_and_a_text_that_has_none_of_these_is_
         assert!(matches!(done.text, Cow::Borrowed(t) if t == same), "changed: {same:?} -> {:?}", done.text);
         assert!(done.lines.is_empty());
     }
+}
+
+/// Words in angle brackets that only look like a tag: no address is in them.
+pub(crate) const PLACEHOLDERS: &[&str] = &["cp <source> <dest>", "the <link> field", "<object> is missing", "step <a>, then <b>"];
+
+// spec: PDF-051
+#[test]
+fn pdf_051_a_word_in_angle_brackets_stays_and_an_end_tag_goes_only_with_its_start_tag() {
+    // (taking the `attrs.is_empty()` test out of `Run::tag` loses each of them)
+    super::export_prep::begin();
+    for same in PLACEHOLDERS.iter().copied().chain(["a lone </a> and </video>", "<img> or <VIDEO> or <embed />"]) {
+        let out = raw_html_out(same, "Notes/T.md", same);
+        assert!(matches!(out, Cow::Borrowed(t) if t == same), "changed: {same:?} -> {out:?}");
+        assert!(super::export_prep::take_comment_notices().is_empty(), "{same}");
+    }
+    for (typed, expected, taken) in [
+        ("<video><source src=\"Private/x.mp4\"></video>words", "words", 2),
+        ("x <object>words</object>", "x words", 1),
+        // the end tag belongs to the nearest start tag before it
+        ("step <a>, then <a href=\"Private/x.md\">words</a>", "step <a>, then words", 1),
+        ("<video src=\"x.mp4\">words</video> and </video>", "words and </video>", 1),
+        ("x <i cite=\"Private/x.md\">a <i>b</i> c</i>", "x a <i>b</i> c", 1),
+    ] {
+        let done = without_addresses(typed);
+        assert_eq!((&*done.text, done.lines.len()), (expected, taken), "for {typed}");
+    }
+}
+
+// spec: PDF-051
+#[test]
+fn pdf_051_a_link_in_the_front_matter_is_its_words_and_the_properties_stay() {
+    // (without the `self.front` test in `Run::anchor` the title would be `[y](https://example.org)`)
+    let note = "---\ntitle: <a href=\"https://example.org\">y</a>\nauthor: <a href=\"Private/Anna.md\">Ada</a>\ntags: [one, two]\n---\n\n<a href=\"https://example.org\">y</a>\n";
+    let out = without_addresses(note).text.into_owned();
+    assert_eq!(out, "---\ntitle: y\nauthor: Ada\ntags: [one, two]\n---\n\n[y](https://example.org)\n");
+    let expected: Vec<(String, Vec<String>)> = [("title", vec!["y"]), ("author", vec!["Ada"]), ("tags", vec!["one", "two"])].into_iter().map(|(k, v)| (k.to_string(), v.into_iter().map(str::to_string).collect())).collect();
+    assert_eq!(super::front_matter_values(&out), expected);
 }
 
 // spec: PDF-051
