@@ -532,6 +532,12 @@ impl ForgeState {
                     }
                 }
             }
+            // (a reaction on a comment that is still kept apart)
+            if let (Act::React { comment: Some(id), .. }, Done::Reactions(reactions)) = (&act, &done) {
+                if let Some(c) = self.posted.get_mut(&key).and_then(|l| l.iter_mut().find(|c| c.id == *id)) {
+                    c.reactions = reactions.clone();
+                }
+            }
             if let Some(d) = self.details.get_mut(&key) {
                 put_done(d, &act, done);
             }

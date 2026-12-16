@@ -493,7 +493,7 @@ impl Composer {
         let Some(e) = self.entries.get_mut(key) else { return };
         e.phase = Phase::Editing;
         e.notice = Some(words);
-        e.first_press = None;
+        // (the first press stays: an earlier write of this text that was not known may still arrive, and the next look has to reach back to it)
         if !quick {
             e.dirty = Some(crate::scheduler::now());
         } else if let Err(why) = removed {

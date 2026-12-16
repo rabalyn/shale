@@ -67,7 +67,7 @@ fn describe(act: &Act) -> String {
 
 /// The line of a confirm of a labels change, which names what is added and what is taken away (FRG-182).
 fn confirm_words(e: &Entry, act: &Act) -> String {
-    confirm_text(act, Some((&e.labels.added, &e.labels.removed)))
+    confirm_text(act, Some((e.labels.added.as_slice(), e.labels.removed.as_slice())))
 }
 
 /// The one line of a confirm: "Close raba/shale#1062?". For labels, `diff` is what is added and what is taken away.
@@ -78,7 +78,8 @@ fn confirm_text(act: &Act, diff: Option<(&[String], &[String])>) -> String {
         Act::SetState { open: true, .. } => tr_args("forge-confirm-reopen", &[("target", t.as_str())]),
         Act::SetLabels { labels, .. } => {
             let names = |l: &[String]| if l.is_empty() { tr("forge-labels-none") } else { l.join(", ") };
-            let (added, removed) = diff.unwrap_or((&[][..], &[][..]));
+            let none: &[String] = &[];
+            let (added, removed) = diff.unwrap_or((none, none));
             tr_args("forge-confirm-labels", &[("target", t.as_str()), ("added", names(added).as_str()), ("removed", names(removed).as_str()), ("labels", names(labels).as_str())])
         }
         Act::React { content, remove, comment, .. } => {
