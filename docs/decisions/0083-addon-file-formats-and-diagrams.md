@@ -2,7 +2,7 @@
 
 - **Status**: Accepted (2026-12-15; the owner asked for it and confirmed the six points under "Confirmed by the owner")
 - **Date**: 2026-12-15
-- **Specs**: EXT-340 to EXT-387 (EXT-378 to EXT-387: the view-only tab, #1438) ([`docs/spec/addon-api.md`](../spec/addon-api.md), SHOULD BE except EXT-368 to EXT-375, the painter, and the view part of the host's sessions (EXT-340, EXT-341, EXT-345, EXT-348, EXT-376, EXT-377), which are IS NOW); EXT-220 to EXT-227 are the precedent; DRAW-001, DRAW-006, DRAW-009, DRAW-016, DRAW-017 ([`docs/spec/features.md`](../spec/features.md))
+- **Specs**: EXT-340 to EXT-387 (EXT-378 to EXT-387: the view-only tab, #1438; EXT-400 to EXT-405: the links and texts of diagrams in the index, #1439) ([`docs/spec/addon-api.md`](../spec/addon-api.md), SHOULD BE except EXT-368 to EXT-375, the painter, and the view part of the host's sessions (EXT-340, EXT-341, EXT-345, EXT-348, EXT-376, EXT-377), which are IS NOW); EXT-220 to EXT-227 are the precedent; DRAW-001, DRAW-006, DRAW-009, DRAW-016, DRAW-017 ([`docs/spec/features.md`](../spec/features.md))
 - **Issues**: #1428 (this decision), #1354 (the epic), #1356 (the format-neutral drawing canvas), #1427 (the shape catalogue), #1046 (the sandbox on Windows), #1118 (size goal)
 - **Builds on**: [ADR-0001](0001-spec-driven-development.md), [ADR-0056](0056-addon-api-source-protocol.md) (the protocol; no webview), [ADR-0073](0073-engine-contribution-point.md) (the engine contribution point: the nearest precedent), [ADR-0077](0077-addon-sdk-and-two-classes.md), [ADR-0079](0079-text-encodings.md) (the original goes to the trash before Convert), [ADR-0082](0082-shape-catalogue.md) (shapes and ports)
 

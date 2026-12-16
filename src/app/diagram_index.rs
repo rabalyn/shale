@@ -138,16 +138,8 @@ impl DiagramIndexer {
         for rel in v.diagram_candidates() {
             let Some((format, suffix)) = formats.owner_of(&rel) else { continue };
             usable.insert(rel.clone(), format.usable());
-            let want = Want {
-                abs: v.abs(&rel),
-                addon: format.addon.clone(),
-                version: format.version.clone(),
-                format: format.key(),
-                suffix: suffix.to_string(),
-                max_bytes: format.decl.limits.max_bytes,
-                usable: format.usable(),
-                rel: rel.clone(),
-            };
+            let want =
+                Want { abs: v.abs(&rel), addon: format.addon.clone(), version: format.version.clone(), format: format.key(), suffix: suffix.to_string(), max_bytes: format.decl.limits.max_bytes, usable: format.usable(), rel: rel.clone() };
             if open.contains(&rel) {
                 first.push(want);
             } else {
@@ -336,11 +328,7 @@ pub(super) fn diagram_problems(u: &LinkUpdate) -> String {
     let names: Vec<String> = u.diagrams.iter().take(LISTED).map(|p| format!("“{}”", crate::vault::rel_to_string(p))).collect();
     let list = names.join(", ");
     let more = u.diagrams.len().saturating_sub(LISTED);
-    let text = if more == 0 {
-        crate::i18n::tr_args("diagram-links-not-updated", &[("names", &list)])
-    } else {
-        crate::i18n::tr_args("diagram-links-not-updated-more", &[("names", &list), ("count", &more.to_string())])
-    };
+    let text = if more == 0 { crate::i18n::tr_args("diagram-links-not-updated", &[("names", &list)]) } else { crate::i18n::tr_args("diagram-links-not-updated-more", &[("names", &list), ("count", &more.to_string())]) };
     format!(". {text}")
 }
 

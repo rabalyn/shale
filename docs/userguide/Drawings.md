@@ -69,6 +69,15 @@ This tab is **view only**: Shale never writes, renames or deletes the file of a 
 with it switched off) a file of such a format shows a note with the button that fits, and a picture such as `Name.format.png`
 stays a picture. The page is drawn by Shale itself; the add-on only reads the file.
 
+**The links and texts of a diagram count.** A `[[note]]` in a text of a diagram, or a link on a shape that names a note or a
+file of your vault, shows up like a link in a drawing: the note lists the diagram under its backlinks (with the text of the shape
+and the name of its page), the graph draws the line (a note that does not exist yet as a red dot), the **Outgoing** panel of an
+open diagram lists its links, and the search finds a diagram by the words in it. The first time, Shale asks the add-on for them
+in the background, a few files at a time, and keeps the answer in its own cache folder (never in your vault), so the next start
+asks again only for what changed. If you switch the add-on off, its diagrams leave these lists. Shale **does not change a
+diagram**: when you rename or move a note, the links inside diagrams are not updated, and the message after the rename names the
+diagrams that still point to the old name.
+
 (Screenshot: not made yet.)
 
 #userguide #drawings

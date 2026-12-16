@@ -57,6 +57,7 @@ device_local base
 diag shared
 diagram shared
 diagram_canvas shared
+diagram_links shared
 dialog shared
 digest base
 dms feature

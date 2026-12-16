@@ -83,7 +83,7 @@ fn failed(o: &IndexOutcome) -> &str {
     }
 }
 
-// spec: EXT-363
+// spec: EXT-363, EXT-400
 #[test]
 fn ext_363_the_files_of_a_run_go_in_batches_of_at_most_sixteen_files_and_eight_mebibytes_in_the_order_asked() {
     let rig = rig("diagram-index-batches", Script::default(), &[]);
@@ -105,7 +105,7 @@ fn ext_363_the_files_of_a_run_go_in_batches_of_at_most_sixteen_files_and_eight_m
     assert_eq!(batches.len(), 2, "a file over the limit is alone in its batch");
 }
 
-// spec: EXT-363, EXT-359
+// spec: EXT-363, EXT-400
 #[test]
 fn ext_363_the_helper_reads_a_copy_in_a_folder_of_the_run_never_the_vault_and_it_is_removed_and_the_helper_ends() {
     let rig = rig("diagram-index-copy", Script::default(), &[]);
@@ -125,7 +125,7 @@ fn ext_363_the_helper_reads_a_copy_in_a_folder_of_the_run_never_the_vault_and_it
     assert_eq!(rig.stamps(), before, "no file of the vault was written, moved or removed");
 }
 
-// spec: EXT-363, EXT-360
+// spec: EXT-363, EXT-400
 #[test]
 fn ext_363_a_file_that_crashes_the_helper_is_tried_alone_once_then_failed_and_the_others_go_on() {
     let rig = rig("diagram-index-crash", Script::default(), &[]);
@@ -138,7 +138,7 @@ fn ext_363_a_file_that_crashes_the_helper_is_tried_alone_once_then_failed_and_th
     assert_eq!(all.len(), 4);
 }
 
-// spec: EXT-363, EXT-360
+// spec: EXT-363, EXT-400
 #[test]
 fn ext_363_a_call_that_does_not_answer_ends_the_helper_and_its_files_are_tried_alone() {
     let rig = rig("diagram-index-hang", Script::default(), &[(DIAGRAM_INDEX, Fault::Hang)]);
@@ -151,7 +151,7 @@ fn ext_363_a_call_that_does_not_answer_ends_the_helper_and_its_files_are_tried_a
     assert!(rig.seen.launches.load(Ordering::SeqCst) >= 2, "a helper that was ended is started again");
 }
 
-// spec: EXT-363
+// spec: EXT-363, EXT-400
 #[test]
 fn ext_363_an_answer_for_a_file_that_was_not_asked_or_with_a_text_too_long_is_refused_and_each_file_fails_alone() {
     let other = serde_json::json!({"files": [{"file": "intruder.boxes", "pages": []}]});
@@ -170,7 +170,7 @@ fn ext_363_an_answer_for_a_file_that_was_not_asked_or_with_a_text_too_long_is_re
     }
 }
 
-// spec: EXT-363, EXT-360
+// spec: EXT-363, EXT-400
 #[test]
 fn ext_363_a_file_that_is_too_large_is_failed_without_the_helper_and_one_that_changed_is_not_indexed_under_old_bytes() {
     let rig = rig("diagram-index-read", Script::default(), &[]);
@@ -183,7 +183,7 @@ fn ext_363_a_file_that_is_too_large_is_failed_without_the_helper_and_one_that_ch
     assert_eq!(rig.seen.made.load(Ordering::SeqCst), 0, "no helper was started for files that cannot be read");
 }
 
-// spec: EXT-363, EXT-225
+// spec: EXT-363, EXT-400
 #[test]
 fn ext_363_dropping_the_job_cancels_the_run_and_the_helper_ends() {
     let rig = rig("diagram-index-cancel", Script::default(), &[(DIAGRAM_INDEX, Fault::Hang)]);
@@ -196,7 +196,7 @@ fn ext_363_dropping_the_job_cancels_the_run_and_the_helper_ends() {
     assert!(rig.seen.indexes.lock().unwrap().len() <= 1, "no batch after the cancel");
 }
 
-// spec: EXT-363, EXT-377
+// spec: EXT-363, EXT-400
 #[test]
 fn ext_363_a_call_of_an_open_diagram_waits_for_one_batch_at_most() {
     let rig = rig("diagram-index-fair", Script::default(), &[]);

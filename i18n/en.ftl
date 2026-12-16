@@ -811,3 +811,5 @@ diagram-link-bad = The link is empty, too long or has control characters.
 diagram-link-page-id = The link to a page has no usable page id.
 diagram-link-address = Only plain web and mail addresses are opened, and this one is none.
 diagram-link-scope = Only a note or file inside the vault, a web or mail address, or a page of this diagram is opened.
+diagram-links-not-updated = Links inside diagrams are never rewritten, so these diagrams still point to the old name: { $names }.
+diagram-links-not-updated-more = Links inside diagrams are never rewritten, so these diagrams still point to the old name: { $names } and { $count } more.

@@ -26,7 +26,7 @@ fn snapshot_of(d: &Path, names: &[&str]) -> Vec<(Vec<u8>, Option<FileStamp>)> {
     names.iter().map(|n| (std::fs::read(d.join(n)).unwrap(), FileStamp::of(&d.join(n)))).collect()
 }
 
-// spec: EXT-363
+// spec: EXT-363, EXT-403
 #[test]
 fn ext_363_a_diagram_is_a_backlink_a_node_with_its_edges_and_the_links_of_its_tab() {
     let (_d, mut v) = vault("diagram-vault-lists");
@@ -45,7 +45,7 @@ fn ext_363_a_diagram_is_a_backlink_a_node_with_its_edges_and_the_links_of_its_ta
     assert!(v.has_diagram(Path::new(CHART)) && !v.has_diagram(Path::new("Plan.md")));
 }
 
-// spec: EXT-363
+// spec: EXT-363, EXT-403
 #[test]
 fn ext_363_the_search_finds_a_diagram_by_a_text_with_the_name_of_its_page() {
     let (_d, mut v) = vault("diagram-vault-search");
@@ -58,7 +58,7 @@ fn ext_363_the_search_finds_a_diagram_by_a_text_with_the_name_of_its_page() {
     assert!(note_hits(&v, &Query::picker("unicornword")).is_empty(), "an add-on that is off: no search");
 }
 
-// spec: EXT-363
+// spec: EXT-363, EXT-403
 #[test]
 fn ext_363_an_entry_that_is_off_is_in_no_list_and_a_hostile_text_or_a_file_that_is_no_candidate_is_no_entry() {
     let (_d, mut v) = vault("diagram-vault-off");
@@ -73,7 +73,7 @@ fn ext_363_an_entry_that_is_off_is_in_no_list_and_a_hostile_text_or_a_file_that_
     assert!(v.notes[Path::new("Plan.md")].links.is_empty() && v.drawings.is_empty(), "no note and no drawing was made of it");
 }
 
-// spec: EXT-363
+// spec: EXT-363, EXT-403
 #[test]
 fn ext_363_an_unchanged_entry_is_not_made_again_and_a_changed_one_is() {
     let (_d, mut v) = vault("diagram-vault-same");
@@ -87,7 +87,7 @@ fn ext_363_an_unchanged_entry_is_not_made_again_and_a_changed_one_is() {
     assert!(!v.forget_diagrams(&[PathBuf::from(CHART)]));
 }
 
-// spec: EXT-363
+// spec: EXT-363, EXT-403
 #[test]
 fn ext_363_a_diagram_changed_trashed_or_renamed_on_disk_moves_the_epoch_and_the_entry_follows() {
     let (d, mut v) = vault("diagram-vault-scan");
@@ -116,7 +116,7 @@ fn ext_363_a_diagram_changed_trashed_or_renamed_on_disk_moves_the_epoch_and_the_
     assert!(v.diagram_candidates().is_empty() && !v.has_diagram(Path::new("Moved.boxes")));
 }
 
-// spec: EXT-363
+// spec: EXT-363, EXT-403
 #[test]
 fn ext_363_a_vault_that_no_format_claims_does_no_work_for_diagrams() {
     let d = test_dir::TestDir::new("diagram-vault-none");
@@ -128,7 +128,7 @@ fn ext_363_a_vault_that_no_format_claims_does_no_work_for_diagrams() {
     assert!(v.diagram_candidates().is_empty() && v.diagram_epoch() == epoch && !v.put_diagrams(vec![found("a.boxes", "(P) x", true)]));
 }
 
-// spec: EXT-363
+// spec: EXT-363, EXT-404
 #[test]
 fn ext_363_a_rename_names_the_diagrams_that_still_point_at_the_old_name_and_writes_none() {
     let (d, mut v) = vault("diagram-vault-rename");
@@ -144,7 +144,7 @@ fn ext_363_a_rename_names_the_diagrams_that_still_point_at_the_old_name_and_writ
     assert!(update.diagrams.is_empty(), "with update links off nothing is promised");
 }
 
-// spec: EXT-363
+// spec: EXT-363, EXT-404
 #[test]
 fn ext_363_a_move_names_a_diagram_whose_path_link_breaks_and_not_one_whose_name_still_resolves() {
     let (d, mut v) = vault("diagram-vault-move");
@@ -163,7 +163,7 @@ fn ext_363_a_move_names_a_diagram_whose_path_link_breaks_and_not_one_whose_name_
     assert_eq!(folder.diagrams, vec![PathBuf::from("Sketch.boxes")], "a folder rename names the diagram whose path link names the old folder");
 }
 
-// spec: EXT-363
+// spec: EXT-363, EXT-403
 #[test]
 fn ext_363_a_diagram_that_is_renamed_or_moved_keeps_its_entry_without_a_new_index() {
     let (d, mut v) = vault("diagram-vault-carry");

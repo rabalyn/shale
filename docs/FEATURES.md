@@ -939,6 +939,13 @@ Every layer of every system as a picture is in [KEYMAP.md](KEYMAP.md); the same 
 - Nothing in the tab writes, renames or deletes the file. Without the add-on a file shows a note with "Enable <add-on>" (or the
   reason it cannot open) and "Open with the system's program"; `Name.format.png` and `.svg` stay pictures. The texts are in
   English and German. This needs an add-on that provides a format; Shale itself reads none.
+- **The links and texts of these diagrams count** (#1439, EXT-363, EXT-400 to EXT-405): in the background the add-on is asked for the
+  texts and links of every page, so a `[[note]]` in a diagram (or a link field naming a note or file of the vault) is a backlink of
+  that note, an edge of the graph (a missing target a red node) and a line of the Outgoing panel of the open diagram, and the search
+  finds a diagram by a text, with the name of its page. What the add-on answers is kept in Shale's cache folder by the digest of the
+  file and the add-on's version, so a start of Shale with nothing changed asks no add-on, a rename or move costs no new run, and an
+  add-on that is switched off takes its diagrams out of every list. Reading only: **links inside a diagram are not rewritten** when
+  a note is renamed or moved; the message names the diagrams that still point to the old name (and "and N more").
 
 ## To-do list across all notes
 

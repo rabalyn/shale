@@ -50,7 +50,7 @@ fn known(all: &[Prepared]) -> Vec<(&PathBuf, &Cached)> {
     all.iter().filter_map(|p| if let Prepared::Known(list) = p { Some(list) } else { None }).flatten().map(|(p, c)| (p, c)).collect()
 }
 
-// spec: EXT-362
+// spec: EXT-362, EXT-363, EXT-401
 #[test]
 fn ext_362_the_index_is_kept_by_the_digest_the_add_on_and_its_version() {
     let mut cache = Cache::default();
@@ -61,7 +61,7 @@ fn ext_362_the_index_is_kept_by_the_digest_the_add_on_and_its_version() {
     assert_eq!(cache.text(&key("bb", "boxes-addon", "1.0.0")), None, "other bytes ask again");
 }
 
-// spec: EXT-362
+// spec: EXT-362, EXT-363, EXT-401
 #[test]
 fn ext_362_a_stamp_is_trusted_when_size_and_time_are_as_they_were_and_the_file_was_not_changed_a_moment_before() {
     let mut cache = Cache::default();
@@ -78,7 +78,7 @@ fn ext_362_a_stamp_is_trusted_when_size_and_time_are_as_they_were_and_the_file_w
     assert_eq!(cache.trusted_digest(Path::new("zero.boxes"), 10, 0), None, "a system that gives no time is no stamp");
 }
 
-// spec: EXT-362
+// spec: EXT-362, EXT-363, EXT-401
 #[test]
 fn ext_362_the_file_round_trips_leaves_out_what_no_path_refers_to_and_drops_every_bad_row_on_load() {
     let dir = TestDir::new("diagram-cache-file");
@@ -117,7 +117,7 @@ fn ext_362_the_file_round_trips_leaves_out_what_no_path_refers_to_and_drops_ever
     assert_eq!(Cache::load(&dir.join("missing.json")).counts(), (0, 0));
 }
 
-// spec: EXT-362, EXT-363
+// spec: EXT-362, EXT-363, EXT-401
 #[test]
 fn ext_363_the_first_step_asks_for_a_new_file_knows_a_cached_one_and_never_reads_the_files_of_an_add_on_that_is_off() {
     let dir = TestDir::new("diagram-cache-prepare");
@@ -150,7 +150,7 @@ fn ext_363_the_first_step_asks_for_a_new_file_knows_a_cached_one_and_never_reads
     assert!(known(&prepared(&dir, vec![off], &cache)).is_empty());
 }
 
-// spec: EXT-363
+// spec: EXT-362, EXT-363, EXT-401
 #[test]
 fn ext_363_the_first_step_fails_a_file_over_the_limit_without_reading_it_and_follows_no_link() {
     let dir = TestDir::new("diagram-cache-limits");
@@ -170,7 +170,7 @@ fn ext_363_the_first_step_fails_a_file_over_the_limit_without_reading_it_and_fol
     }
 }
 
-// spec: EXT-362
+// spec: EXT-362, EXT-363, EXT-401
 #[test]
 fn ext_362_what_a_run_learned_is_written_from_a_thread_and_a_second_start_reads_it() {
     let dir = TestDir::new("diagram-cache-flush");

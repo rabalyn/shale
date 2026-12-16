@@ -810,3 +810,5 @@ diagram-link-bad = Der Link ist leer, zu lang oder enthält Steuerzeichen.
 diagram-link-page-id = Der Link auf eine Seite hat keine brauchbare Seiten-ID.
 diagram-link-address = Nur einfache Web- und Mail-Adressen werden geöffnet, und das ist keine.
 diagram-link-scope = Nur eine Notiz oder Datei im Tresor, eine Web- oder Mail-Adresse oder eine Seite dieses Diagramms wird geöffnet.
+diagram-links-not-updated = Links in Diagrammen werden nie umgeschrieben, deshalb zeigen diese Diagramme noch auf den alten Namen: { $names }.
+diagram-links-not-updated-more = Links in Diagrammen werden nie umgeschrieben, deshalb zeigen diese Diagramme noch auf den alten Namen: { $names } und { $count } weitere.
