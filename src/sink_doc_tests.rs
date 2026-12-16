@@ -230,8 +230,8 @@ fn xwiki_190_no_comment_is_in_the_tree_wherever_it_stands_and_the_text_around_it
     let built = build("---\ntitle: T %%SECRET%% KEEP\nstatus: S <!-- SECRET --> KEEP\n---\nbody\n", &keys(&["status"]), &mut fake());
     assert_eq!(built.doc.title.as_deref(), Some("T  KEEP"));
     assert!(matches!(&built.doc.properties[0].value, PropValue::Text(t) if t == "S  KEEP"));
-    // a sign in a value that is not closed stays text (the front matter is no place for a comment that runs on)
-    assert_eq!(build("---\ntitle: a %% b\n---\nbody\n", &[], &mut fake()).doc.title.as_deref(), Some("a %% b"));
+    // a sign in a value that never closes: the value is left out (see the test of the title below)
+    assert_eq!(build("---\ntitle: a %% b\n---\nbody\n", &[], &mut fake()).doc.title, None);
 }
 
 // spec: XWIKI-190, EXT-159
@@ -277,4 +277,49 @@ fn xwiki_190_the_protected_fallback_has_neither_comments_nor_the_versions_of_the
     // a note the gate refuses has an empty tree and its words
     let (json, warnings) = super::make_json(&vault, std::path::Path::new("A.md"), "a %% SECRET\n", &inputs);
     assert!(!String::from_utf8(json).unwrap().contains("SECRET") && warnings[0].contains("line 1"), "{warnings:?}");
+}
+
+// spec: XWIKI-190, EXT-159
+#[test]
+fn xwiki_190_a_value_with_a_comment_sign_that_never_closes_is_left_out_with_the_key_named_and_a_marker_like_comment_is_taken_out() {
+    let note = "---\ntitle: Plan <!-- ask SECRET\nstatus: x %% SECRET\nteam: ok <!-- shale: SECRET --> fine\n---\n# The Heading\n\nbody\n";
+    let built = build(note, &keys(&["status", "team"]), &mut fake());
+    assert_eq!(built.doc.title.as_deref(), Some("The Heading"), "the title falls back to the heading");
+    assert_eq!(built.doc.properties.len(), 1, "{:?}", built.doc.properties);
+    assert!(matches!(&built.doc.properties[0].value, PropValue::Text(t) if t == "ok  fine"), "{:?}", built.doc.properties);
+    let words = built.warnings.join("\n");
+    assert!(words.contains("title") && words.contains("status") && !words.contains("SECRET") && !words.contains("Plan"), "{words}");
+    assert!(!serde_json::to_string(&built.doc).unwrap().contains("SECRET"));
+}
+
+// spec: XWIKI-190, EXT-159
+#[test]
+fn xwiki_190_a_yaml_comment_of_the_properties_does_not_reach_the_tree() {
+    let note = "---\n# SECRET line\ntitle: Plan # SECRET\nstatus: \"a # kept\" # SECRET\nteam: it's #SECRET\ntoc: true # SECRET\n---\nbody\n";
+    let built = build(note, &keys(&["status", "team", "toc"]), &mut fake());
+    let json = serde_json::to_string(&built.doc).unwrap();
+    assert!(!json.contains("SECRET"), "{json}");
+    assert_eq!(built.doc.title.as_deref(), Some("Plan"));
+    let value = |key: &str| built.doc.properties.iter().find(|p| p.key == key).map(|p| p.value.clone());
+    assert!(matches!(value("status"), Some(PropValue::Text(t)) if t == "a # kept"), "a # in quotes is the text");
+    assert!(matches!(value("team"), Some(PropValue::Text(t)) if t == "it's"), "an apostrophe is no quote");
+    assert!(matches!(value("toc"), Some(PropValue::Bool(true))));
+}
+
+// spec: XWIKI-190, EXT-159
+#[test]
+fn xwiki_190_the_fallback_and_the_tree_have_no_comment_that_looks_like_a_marker_or_hides_behind_a_backtick() {
+    use crate::sinks::choose::DocInputs;
+    let dir = test_dir::TestDir::new("sink-doc-fallback-strict");
+    std::fs::write(dir.join("A.md"), "x").unwrap();
+    let vault = crate::vault::Vault::open(&dir).unwrap();
+    let (notes, files, drawn): (HashSet<String>, HashSet<String>, HashSet<u32>) = Default::default();
+    let inputs = DocInputs { notes: &notes, files: &files, drawn: &drawn, page_keys: &[] };
+    let tail = "deep KEEP <!-- shale: SECRET --> <!-- dataflow:x SECRET --> %% ` %% x %%SECRET%% `y`\n\n<!-- shale-table SECRET -->\n";
+    let (json, warnings) = super::make_json(&vault, std::path::Path::new("A.md"), &format!("{}{tail}", "> ".repeat(40)), &inputs);
+    let json = String::from_utf8(json).unwrap();
+    assert!(warnings.iter().any(|w| w.contains("not valid")) && json.contains("KEEP") && !json.contains("SECRET"), "{warnings:?} {json}");
+    // the tree of a note with the same text
+    let (json, _) = json_of(&format!("a {tail}"));
+    assert!(!json.contains("SECRET") && json.contains("KEEP"), "{json}");
 }

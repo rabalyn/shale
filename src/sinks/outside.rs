@@ -50,7 +50,8 @@ pub fn of(ctx: &Ctx, homes: &[PathBuf], property: &str, cache: &mut HashCache, w
     let mut out = Vec::new();
     for (key, rel) in found {
         let Some(note) = ctx.vault.notes.get(rel) else { continue };
-        let gated = match super::stripped::gate(&note.text) {
+        let gated = if ctx.make_doc.is_some() { super::stripped::gate(&note.text) } else { super::stripped::gate_file(&note.text) };
+        let gated = match gated {
             Ok(g) => g,
             Err(why) => {
                 warnings.push(format!("{key} is not listed as outside the homes: {why}"));

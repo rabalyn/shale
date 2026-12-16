@@ -35,4 +35,6 @@ mod settings_tests;
 #[cfg(test)]
 mod spool_tests;
 #[cfg(test)]
+mod stripped_tests;
+#[cfg(test)]
 mod writeback_tests;

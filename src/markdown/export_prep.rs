@@ -64,6 +64,13 @@ pub fn refused_as_error() -> Result<(), String> {
     }
 }
 
+/// Whether a trimmed line is exactly a marker line of the PDF and thesis export (`<!-- shale: bibliography -->`, `list-of-figures`, `list-of-tables`, `list-of-abbreviations`,
+/// `list-of-glossary`): the one HTML comment a sink's tree builder reads (and drops, with its warning), so the gate of the sinks leaves it as text (#1460). Here and not
+/// in `sinks`, which may not use the PDF.
+pub fn is_thesis_marker(trimmed: &str) -> bool {
+    crate::pdf::blocks::Marker::of_line(trimmed).is_some()
+}
+
 /// What an export says of the versions it left out: "3 of your versions were not exported" (None for none).
 pub fn left_out_words(n: usize, verb: &str) -> Option<String> {
     (n > 0).then(|| format!("{n} of your versions {} not {verb}", if n == 1 { "was" } else { "were" }))

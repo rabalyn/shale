@@ -1,7 +1,8 @@
 //! A note on its way to a sink (OWN-020, #1396, #1460): the check line, the markers of the person's versions and what is between them, and the comments (`%%…%%`, `<!-- … -->`,
 //! EDIT-154) never leave the vault. [`gate`] is the one place that makes the text a sink may read, applied once to a note's original text; the sink's plan is made of
 //! what is sent, so the **hash that a push compares with the one of the last push is the hash of the gated text**: a note whose line changed (an update of its parts that left
-//! its text as it was) is no new version of the page, and neither the person's versions nor a comment are ever part of what was sent.
+//! its text as it was) is no new version of the page, and neither the person's versions nor a comment are ever part of what was sent. After the gate the strict scan
+//! ([`marked`] text) finds no comment in the text and none that is open.
 
 /// What a sink may read of a note.
 #[derive(Debug, PartialEq, Eq)]
@@ -12,20 +13,126 @@ pub struct Gated {
     pub left: usize,
 }
 
-/// The note with the lines of its versions made empty, so that a line number of it is the line of the original note: a comment inside a version of the person is theirs and is never asked about.
-fn without_versions(text: &str) -> String {
-    let mut lines: Vec<&str> = text.split('\n').collect();
-    if crate::own::output::mentions_marker(text) {
-        for (open, close) in crate::own::output::pairs(&lines).unwrap_or_default() {
-            lines[open..=close].iter_mut().for_each(|l| *l = "");
-        }
-    }
-    lines.join("\n")
+/// The characters tried, in turn, as the mark of [`marked`]: private use area, which a note has no reason to hold.
+const MARKS: [char; 8] = ['\u{E000}', '\u{E001}', '\u{E002}', '\u{E003}', '\u{E004}', '\u{E005}', '\u{E006}', '\u{E007}'];
+
+/// A mark character that `text` does not hold, or none.
+fn free_mark(text: &str) -> Option<char> {
+    MARKS.into_iter().find(|m| !text.contains(*m))
 }
 
-/// The text of a note that a sink may read: first the check line and the person's versions (OWN-020), then the comments (EDIT-154). `Err` with the words for the person when the
-/// note is not to be sent: a marker of a version has no partner (Shale cannot tell what is private) or a comment is never closed (the rest of the note may be meant as private).
+/// `text` as the scan of the comments is to read it for a sink (#1460): the scan leaves Shale's own markers (`<!-- shale… -->`, `<!-- dataflow:… -->`) as text, but a sink
+/// has no use for any HTML comment except a thesis marker (a line that, trimmed, is exactly one of the five of `pdf::blocks::Marker`, see `export_prep::is_thesis_marker`, which the tree builder drops with its
+/// warning). So `mark`, a character that is not white space and not in `text`, is put right after every `<!--` whose text starts with `shale` or `dataflow:` (blanks
+/// skipped, case ignored) unless its line is such a marker: the scan then sees an ordinary comment, and [`unmarked`] takes the marks away again where they are left (in
+/// code). Byte offsets shift, line numbers do not. One scan with today's rules and the stricter one of #1461 reads this text alike.
+fn marked(text: &str, mark: char) -> String {
+    let mut out = String::with_capacity(text.len());
+    for line in text.split_inclusive('\n') {
+        if !line.contains("<!--") || crate::markdown::export_prep::is_thesis_marker(line.trim()) {
+            out.push_str(line);
+            continue;
+        }
+        let mut rest = line;
+        while let Some(at) = rest.find("<!--") {
+            let (head, tail) = rest.split_at(at + 4);
+            out.push_str(head);
+            let inner = tail.trim_start().to_ascii_lowercase();
+            if inner.starts_with("shale") || inner.starts_with("dataflow:") {
+                out.push(mark);
+            }
+            rest = tail;
+        }
+        out.push_str(rest);
+    }
+    out
+}
+
+/// `text` without the `mark`s that [`marked`] put in.
+fn unmarked(text: &str, mark: char) -> String {
+    text.chars().filter(|c| *c != mark).collect()
+}
+
+/// The text as [`marked`] makes it for the scan, and its mark: for the tests of the postcondition of [`gate`] (no comment is left, none is open).
+#[cfg(test)]
+pub(crate) fn scan_view(text: &str) -> Option<(String, char)> {
+    let mark = free_mark(text)?;
+    Some((marked(text, mark), mark))
+}
+
+/// Why a text cannot be made free of comments.
+enum Refusal {
+    /// A comment that starts with this sign is never closed.
+    Open(&'static str),
+    /// Every mark character is in the text.
+    NoMark,
+}
+
+/// `text` without any comment: [`marked`], then rounds of `unclosed` (a sign that never closes refuses) and `strip` until nothing is left to take out. A round may expose
+/// what an earlier one hid (a backtick inside one comment makes the next look like code, and is gone after the strip), so one strip is not enough; each round shortens the
+/// text or ends. Afterwards the strict scan finds no comment and none open in the result.
+fn strict(text: &str) -> Result<String, Refusal> {
+    let mark = free_mark(text).ok_or(Refusal::NoMark)?;
+    let mut cur = marked(text, mark);
+    loop {
+        if let Some((_, sign)) = crate::markdown::comments::unclosed(&cur) {
+            return Err(Refusal::Open(sign));
+        }
+        let next = crate::markdown::comments::strip(&cur).into_owned();
+        if next == cur {
+            return Ok(unmarked(&cur, mark));
+        }
+        cur = next;
+    }
+}
+
+/// One front-matter value without its comments, or none when a sign in it never closes (the caller leaves the value out and says which key): the same rule as [`gate`]
+/// for the body, since `find` does not look into the front matter.
+pub fn value(text: &str) -> Option<String> {
+    strict(text).ok().map(|v| v.trim().to_string())
+}
+
+/// The note with the lines that are private to the person (their versions, the check line whole or cut) made empty, so that a line number of it is the line of the original
+/// note: a comment inside a version is theirs and is never asked about.
+fn kept_lines(text: &str) -> String {
+    let lines: Vec<&str> = text.split('\n').collect();
+    let private = if crate::own::output::mentions_marker(text) { crate::own::output::private_lines(text) } else { vec![false; lines.len()] };
+    lines.iter().zip(private).map(|(l, p)| if p || crate::own::line::is_cut(l) { "" } else { *l }).collect::<Vec<_>>().join("\n")
+}
+
+/// The line, 1 based, of the original note where the first comment that never closes starts; none when it cannot be told (a glued check line shifts the lines).
+fn open_line(text: &str) -> Option<usize> {
+    let kept = kept_lines(text);
+    let mark = free_mark(&kept)?;
+    crate::markdown::comments::unclosed(&marked(&kept, mark)).map(|(line, _)| line)
+}
+
+/// Whether the front matter of `text` is the one of a drawing of the Excalidraw plugin (`excalidraw-plugin`): `comments::find` reads no comment in such a file, whose own `%%`
+/// lines belong to the drawing, so the gate cannot tell what is private in it. The test of `find`, kept here because the scan is not changed for #1460.
+fn is_excalidraw(text: &str) -> bool {
+    let front = crate::markdown::front_matter_lines(text);
+    crate::markdown::lines_with_offsets(text).iter().take(front).any(|(_, l)| l.trim_start().starts_with("excalidraw-plugin"))
+}
+
+/// The line, 1 based, of the first line of the front matter of `text` that holds `%%` or `<!--`: the file form sends the front matter as it is, without rewriting any YAML, so
+/// such a note is not sent in that form.
+fn front_matter_sign(text: &str) -> Option<usize> {
+    let front = crate::markdown::front_matter_lines(text);
+    text.split('\n').take(front).position(|l| l.contains("%%") || l.contains("<!--")).map(|p| p + 1)
+}
+
+/// The words for a note whose front matter holds a comment sign, for the file form.
+fn front_matter_words(line: usize) -> String {
+    format!("line {line} of its properties has %% or <!--, which Shale cannot take out of a note it sends as its file: write the comment in the text of the note, or send the note in the block form")
+}
+
+/// The text of a note that a sink may read: first the check line and the person's versions (OWN-020), then the comments (EDIT-154), all of them (see [`marked`]). `Err` with the
+/// words for the person when the note is not to be sent: it is a drawing of the Excalidraw plugin, a marker of a version has no partner (Shale cannot tell what is private) or a
+/// comment is never closed (the rest of the note may be meant as private).
 pub fn gate(text: &str) -> Result<Gated, String> {
+    if is_excalidraw(text) {
+        return Err("it is a drawing of the Excalidraw plugin, not a note: its text is the drawing's data".to_string());
+    }
     let (own, left) = if crate::own::output::mentions_marker(text) {
         match crate::own::output::strip_for_export(text) {
             Ok(x) => x,
@@ -34,10 +141,24 @@ pub fn gate(text: &str) -> Result<Gated, String> {
     } else {
         (text.to_string(), 0)
     };
-    if let Some((line, sign)) = crate::markdown::comments::unclosed(&without_versions(text)) {
-        return Err(format!("the comment that starts with {sign} in line {line} is never closed, so Shale cannot tell what is private: close it, or put the sign in code"));
+    match strict(&own) {
+        Ok(text) => Ok(Gated { text, left }),
+        Err(Refusal::Open(sign)) => {
+            let at = open_line(text).map(|l| format!(" in line {l}")).unwrap_or_default();
+            Err(format!("the comment that starts with {sign}{at} is never closed, so Shale cannot tell what is private: close it, or put the sign in code"))
+        }
+        Err(Refusal::NoMark) => Err("the note uses every character that Shale needs to tell its comments from code, so it cannot tell what is private".to_string()),
     }
-    Ok(Gated { text: crate::markdown::comments::strip(&own).into_owned(), left })
+}
+
+/// [`gate`] for a sink that is sent a note as its file (`note_form = "markdown"`): the front matter goes out as it is, so a note whose properties hold `%%` or `<!--` is refused
+/// with the line (no YAML is rewritten).
+pub fn gate_file(text: &str) -> Result<Gated, String> {
+    let gated = gate(text)?;
+    match front_matter_sign(text) {
+        Some(line) => Err(front_matter_words(line)),
+        None => Ok(gated),
+    }
 }
 
 /// What a plan says of the versions left out of a note.

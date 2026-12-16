@@ -21,10 +21,10 @@ const READERS: [(&str, usize, &str); 13] = [
     ("src/sink_doc.rs", 2, "every sink in the block form, XWiki too: the tree of a note, from the text the gate passes (`build`, and `make_json` whose fallback sends that text too)"),
     (
         "src/sinks/choose.rs",
-        1,
+        2,
         "every sink: the gate refuses a note with a marker that has no partner or a comment that never closes, and the diagrams are drawn from the text it passes; in the file form the bytes of a note and their hash are of that text",
     ),
-    ("src/sinks/outside.rs", 1, "the notes that left the homes of a sink: the hash of what would be sent, and the same refusal (the gate)"),
+    ("src/sinks/outside.rs", 2, "the notes that left the homes of a sink: the hash of what would be sent, and the same refusal (the gate)"),
     ("src/sinks/stripped.rs", 1, "the strip for a sink, by the same function: the gate"),
     ("src/site_export/plan.rs", 1, "the site export and the publishing of the site (SITE)"),
     ("src/markdown/export_prep.rs", 1, "the one pass itself"),
@@ -79,7 +79,7 @@ fn scan(patterns: &[&str]) -> Vec<(String, usize)> {
 #[test]
 fn own_020_every_reader_of_a_note_for_an_export_or_a_sink_goes_through_the_pass_that_drops_the_versions_of_the_person() {
     // `prepare_with_block_marks(` is called by `prepare_for_export` in the pass itself and by the site export; the pass calls `strip_for_export`
-    let found = scan(&["prepare_for_export(", "prepare_with_block_marks(", "stripped::gate(", "strip_for_export("]);
+    let found = scan(&["prepare_for_export(", "prepare_with_block_marks(", "stripped::gate(", "stripped::gate_file(", "strip_for_export("]);
     let calls: Vec<(String, usize)> = found.iter().filter(|(f, _)| !f.starts_with("src/own/") && f != "src/markdown/export_prep.rs").cloned().collect();
     let listed: Vec<(String, usize)> = READERS.iter().filter(|r| r.0 != "src/markdown/export_prep.rs").map(|r| (r.0.to_string(), r.1)).collect();
     // sink_doc.rs, choose.rs and outside.rs call `stripped::gate`; the others call the pass

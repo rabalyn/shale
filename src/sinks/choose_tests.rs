@@ -570,3 +570,58 @@ fn ext_159_no_sink_of_any_manifest_is_sent_a_comment_in_either_form_of_a_note() 
         }
     }
 }
+
+const DRAWING: &str = "---\n\nexcalidraw-plugin: parsed\n---\n# Excalidraw Data\n\n## Text Elements\n%%\nSECRET\n%%\n";
+
+// spec: EXT-159, XWIKI-190
+#[test]
+fn ext_159_a_drawing_note_is_refused_in_both_forms_and_a_comment_sign_in_the_properties_refuses_the_file_form_only() {
+    let dir = TestDir::new("sinks-comments-strict");
+    let marker = "# Q\n\nKEEP <!-- shale: SECRET --> <!-- dataflow:x SECRET --> %% ` %% x %%SECRET%% `y`\n\n<!-- shale-table SECRET -->\n| a |\n|---|\n| 1 |\n";
+    let vault = vault_of(&dir, &[("Foo.md", DRAWING), ("P.md", "---\ntitle: T %%SECRET%%\n---\nbody KEEPP\n"), ("Q.md", marker)]);
+    let sink = rules(|r| r.all_notes = true);
+    let docs = || Docs { make: Some(&crate::sink_doc::make_json), render_version: "" };
+    for (form, docs) in [("markdown", Docs::default()), ("blocks", docs())] {
+        let built = build_with(&vault, &VaultSettings::default(), &sink, &decl(json!({"note_form": form})), &draws_its_source, docs, &mut HashCache::default()).unwrap();
+        let held = plan_bytes(&built);
+        let left = |key: &str| built.plan.left_out.iter().find(|l| l.key == key).map(|l| l.reason.clone());
+        assert!(left("Foo.md").is_some_and(|r| r.contains("Excalidraw") && !r.contains("SECRET")), "{form}: {:?}", built.plan.left_out);
+        assert_eq!(left("P.md").is_some(), form == "markdown", "{form}: the file form is refused for the line of its properties: {:?}", built.plan.left_out);
+        if form == "markdown" {
+            assert!(left("P.md").is_some_and(|r| r.starts_with("line 2 of its properties")));
+        }
+        for (key, _, title, bytes) in &held {
+            assert!(!String::from_utf8_lossy(bytes).contains("SECRET") && !title.contains("SECRET"), "{form}: {key}");
+        }
+        let q = String::from_utf8_lossy(&held.iter().find(|h| h.0 == "Q.md").unwrap().3).into_owned();
+        assert!(q.contains("KEEP"), "{form}: {q}");
+        assert!(built.plan.check_only(&["Foo.md".to_string()]).unwrap_err().contains("Excalidraw"));
+    }
+}
+
+// spec: EXT-159, EXT-156
+#[test]
+fn ext_159_the_hash_outside_the_homes_is_of_the_text_the_strict_gate_passes_and_a_refused_note_is_not_listed() {
+    let dir = TestDir::new("sinks-comments-outside-strict");
+    let vault = vault_of(
+        &dir,
+        &[
+            ("Team/In.md", "# in\n"),
+            ("Other/Moved.md", "---\nxwiki: true\n---\nKEEP <!-- shale: SECRET --> `y` %% ` %% z %%SECRET%% `y`\n"),
+            ("Other/Props.md", "---\nxwiki: true\ntitle: a %%SECRET%%\n---\nbody\n"),
+            ("Other/Draw.md", "---\nxwiki: true\nexcalidraw-plugin: parsed\n---\n%%\nSECRET\n%%\n"),
+        ],
+    );
+    let declared = decl(json!({ "home_keys": "home", "note_property": "xwiki" }));
+    let away = with_values(rules(|r| r.all_notes = true), json!({ "home": "Team" }));
+    let built = build(&vault, &VaultSettings::default(), &away, &declared, &no_render, &mut HashCache::default()).unwrap();
+    let listed: Vec<(String, String)> = built.plan.outside.iter().map(|o| (o.key.clone(), o.sha256.clone())).collect();
+    let expected = "---\nxwiki: true\n---\nKEEP  `y`  z  `y`\n";
+    // (the second round takes out what the backtick of the first comment hid)
+    assert_eq!(listed.len(), 1, "{listed:?} {:?}", built.warnings);
+    assert_eq!(listed[0].0, "Other/Moved.md");
+    assert_eq!(listed[0].1, crate::digest::sha256_hex(expected.as_bytes()), "the hash is of the text without any comment");
+    for key in ["Other/Props.md", "Other/Draw.md"] {
+        assert!(built.warnings.iter().any(|w| w.starts_with(key) && w.contains("not listed") && !w.contains("SECRET")), "{key}: {:?}", built.warnings);
+    }
+}

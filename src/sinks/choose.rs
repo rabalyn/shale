@@ -204,7 +204,8 @@ pub fn build_with(vault: &Vault, vault_settings: &VaultSettings, sink: &SinkSett
         if notes {
             // the text a sink may read: without the check line, the person's versions and the comments (OWN-020, EXT-159). A note with a marker that has no
             // partner, or a comment that never closes, is not sent in any form; the diagrams are drawn from this text, so a diagram in a comment is none
-            let gated = match super::stripped::gate(&note.text) {
+            let gated = if make_doc.is_some() { super::stripped::gate(&note.text) } else { super::stripped::gate_file(&note.text) };
+            let gated = match gated {
                 Ok(g) => g,
                 Err(reason) => {
                     // in the plan's list of what is left out, so that a push of only this note says why, and the result says it once

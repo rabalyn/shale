@@ -125,6 +125,12 @@ impl Ctx<'_> {
         }
     }
 
+    /// Says that the value of the property `key` is left out because a comment sign in it never closes (the text is never named); none, for `or_else`.
+    fn warn_value(&mut self, key: &str) -> Option<String> {
+        self.warn(&format!("the value of {key} has a comment sign that is never closed and is left out"));
+        None
+    }
+
     fn file(&mut self, target: &str) -> Option<FileTarget> {
         let f = self.t.file(target)?;
         if !self.files.iter().any(|r| r.key == f.key) {
@@ -578,9 +584,33 @@ fn property(key: &str, value: &str) -> Option<PropValue> {
     (!v.is_empty() && v.chars().count() <= 200 && !v.chars().any(char::is_control) && !key.is_empty()).then(|| PropValue::Text(v.to_string()))
 }
 
-/// One front-matter value without its comments (`find` does not look into the front matter, so the single value is stripped; a sign that never closes stays text, #1460).
-fn no_comments(value: &str) -> String {
-    markdown::comments::strip(value).trim().to_string()
+/// A line of the front matter without its YAML comment: a `#` at the start of the line or after white space, outside quotes, ends it (`title: x # private`). The tree reads
+/// only the values of the keys it needs, but a value is the text up to the end of the line, so the comment would be part of it (#1460).
+fn cut_yaml_comment(line: &str) -> &str {
+    let (mut quote, mut escaped, mut before, mut last) = (None::<char>, false, true, '\0');
+    for (i, c) in line.char_indices() {
+        match quote {
+            Some('"') if escaped => escaped = false,
+            Some('"') if c == '\\' => escaped = true,
+            Some(q) if c == q => quote = None,
+            Some(_) => {}
+            // a quote opens a value only where a value can start
+            None if (c == '"' || c == '\'') && matches!(last, '\0' | ':' | '-' | '[' | ',') => quote = Some(c),
+            None if c == '#' && before => return line[..i].trim_end(),
+            None => {}
+        }
+        before = c.is_whitespace();
+        if !before {
+            last = c;
+        }
+    }
+    line
+}
+
+/// The text with the YAML comments of its front matter cut off, to read the properties from.
+fn without_yaml_comments(text: &str) -> String {
+    let front = markdown::front_matter_lines(text);
+    text.split('\n').enumerate().map(|(i, l)| if i < front { cut_yaml_comment(l) } else { l }).collect::<Vec<_>>().join("\n")
 }
 
 /// The tree of the note `text` (with its front matter): `page_keys` are the front-matter keys the sink reads. The text is gated first (EXT-159): the check line, the
@@ -600,7 +630,7 @@ pub fn build(text: &str, page_keys: &[String], targets: &mut dyn Targets) -> Bui
 /// [`build`] of a text the gate has passed (`left` is the number of versions it left out): it is not gated again, which could join two comment signs.
 fn build_gated(text: &str, left_out: usize, page_keys: &[String], targets: &mut dyn Targets) -> Built {
     let parsed = blocks::parse_anchored(text, &Default::default());
-    let fm = markdown::front_matter_values(text);
+    let fm = markdown::front_matter_values(&without_yaml_comments(text));
     let nodes = tag(&crate::callout::model::find(text), parsed);
     let mut cx = Ctx { t: targets, warnings: Vec::new(), notes: blocks::footnote_texts(text), used: Vec::new(), opened: HashSet::new(), files: Vec::new(), diagrams: 0 };
     let body = cx.blocks(&nodes);
@@ -609,7 +639,8 @@ fn build_gated(text: &str, left_out: usize, page_keys: &[String], targets: &mut 
         Block::Heading { level: 1, text, .. } => Some(markdown::heading_plain(text)),
         _ => None,
     });
-    let title = first(&fm, "title").map(no_comments).filter(|t| !t.is_empty()).or(heading);
+    // a value with a comment sign that never closes is left out, with the key named and never the text; the title is then the heading or the file name
+    let title = first(&fm, "title").and_then(|v| crate::sinks::stripped::value(v).or_else(|| cx.warn_value("title"))).filter(|t| !t.is_empty()).or(heading);
     let mut footnotes: Vec<Footnote> = Vec::new();
     let mut at = 0;
     while at < cx.used.len() {
@@ -624,7 +655,11 @@ fn build_gated(text: &str, left_out: usize, page_keys: &[String], targets: &mut 
     let mut properties = Vec::new();
     for key in page_keys {
         if let Some(v) = first(&fm, key) {
-            match property(key, &no_comments(v)) {
+            let Some(clean) = crate::sinks::stripped::value(v) else {
+                cx.warn_value(key);
+                continue;
+            };
+            match property(key, &clean) {
                 Some(value) => properties.push(Property { key: key.clone(), value }),
                 None => cx.warn(&format!("the value of {key} is not a switch, a number or a short text and is left out")),
             }

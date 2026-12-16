@@ -1,0 +1,236 @@
+//! EXT-159, XWIKI-190: the gate takes out every comment a sink could send (#1460): also one that the check line would close, one that looks like Shale's own marker, one
+//! that a backtick of another comment hid, and it refuses a drawing of the Excalidraw plugin. Every test looks for the secret word in everything that would be sent.
+
+use super::stripped::{gate, gate_file, scan_view, value};
+use crate::markdown::comments::{find, unclosed};
+use crate::sink_doc::{build, FileTarget, Targets};
+
+struct NoTargets;
+
+impl Targets for NoTargets {
+    fn page(&mut self, _: &str) -> Option<String> {
+        None
+    }
+
+    fn file(&mut self, _: &str) -> Option<FileTarget> {
+        None
+    }
+
+    fn drawn(&mut self, _: u32) -> bool {
+        false
+    }
+}
+
+const CHECK: &str = "<!-- shale: check 1 sha256-64 a=0123456789abcdef -->";
+const CUT: &str = "<!-- shale: check 1 sha256-64 a=0123456789";
+
+/// Everything a sink could be sent of `note`: the gated text, the tree as JSON, or the words of the refusal; the secret must be in none of it.
+fn payloads(note: &str) -> Vec<String> {
+    let tree = serde_json::to_string(&build(note, &[], &mut NoTargets).doc).unwrap();
+    match gate(note) {
+        Ok(g) => vec![g.text, tree],
+        Err(why) => vec![why, tree],
+    }
+}
+
+fn assert_no_secret(note: &str) {
+    for p in payloads(note) {
+        assert!(!p.contains("SECRET"), "SECRET in {p:?} of {note:?}");
+    }
+}
+
+// spec: EXT-159
+#[test]
+fn ext_159_the_check_line_does_not_close_a_comment_that_the_note_leaves_open() {
+    for (name, note) in
+        [("whole", format!("a <!-- SECRET\nmore SECRET\n{CHECK}\nafter\n")), ("cut", format!("a <!-- SECRET\nmore SECRET\n{CUT}")), ("glued", format!("a <!-- SECRET {CHECK}")), ("whole and %%", format!("a %% SECRET\n{CHECK}\nafter %% \n"))]
+    {
+        let refused = gate(&note);
+        if name == "whole and %%" {
+            // closed by the later %% of the note itself: a comment, taken out
+            assert!(refused.is_ok_and(|g| !g.text.contains("SECRET")), "{name}");
+            continue;
+        }
+        let why = refused.unwrap_err();
+        assert!(why.contains("never closed") && !why.contains("SECRET"), "{name}: {why}");
+        assert_no_secret(&note);
+    }
+    // the line is the line of the original; a glued check line shifts them, so then it is not named
+    assert!(gate(&format!("x\n<!-- SECRET\n{CHECK}\n")).unwrap_err().contains("line 2"));
+    assert!(!gate(&format!("a <!-- SECRET {CHECK}")).unwrap_err().contains("line"));
+    // a check line that closes nothing is still taken out
+    assert_eq!(gate(&format!("a\n{CHECK}\n")).unwrap().text.trim_end(), "a");
+}
+
+/// The words after `<!--` that look like Shale's own markers.
+const OWN: [&str; 8] = ["shale is too slow, ask Tom", "shale: x", "Shale x", "/shale x", "dataflow:x", "shale-table cols=1", "shale", "dataflow:begin"];
+
+// spec: EXT-159
+#[test]
+fn ext_159_an_html_comment_that_looks_like_a_marker_of_shale_is_a_comment_here_closed_or_not_and_over_lines() {
+    for w in OWN {
+        let closed = format!("a <!-- {w} SECRET --> b\n");
+        let g = gate(&closed).unwrap_or_else(|e| panic!("{w}: {e}"));
+        assert_eq!(g.text, "a  b\n", "{w}");
+        assert_eq!(gate(&format!("a <!-- {w}\nSECRET -->\nb\n")).unwrap().text, "a \n\nb\n", "{w}");
+        assert_eq!(gate(&format!("<!--{w} SECRET-->\nb\n")).unwrap().text, "\nb\n", "{w}: no blank needed after the sign");
+        for open in [format!("a <!-- {w} SECRET\n"), format!("a <!-- {w}\nSECRET\nmore\n")] {
+            let why = gate(&open).unwrap_err();
+            assert!(why.contains("never closed") && !why.contains("SECRET"), "{w}: {why}");
+        }
+        assert_no_secret(&closed);
+        assert_no_secret(&format!("a <!-- {w} SECRET"));
+    }
+    // a table's size line goes as well, and the table is the same table
+    let table = "<!-- shale-table cols=1 SECRET -->\n| a |\n|---|\n| 1 |\n";
+    assert_eq!(gate(table).unwrap().text, "\n| a |\n|---|\n| 1 |\n");
+    assert_no_secret(table);
+    // the five markers of the thesis export stay, with their blanks as they are
+    for m in ["bibliography", "list-of-figures", "list-of-tables", "list-of-abbreviations", "list-of-glossary"] {
+        for line in [format!("<!-- shale: {m} -->"), format!("  <!--   shale:   {m}  -->  ")] {
+            let note = format!("a\n\n{line}\n\nb\n");
+            assert_eq!(gate(&note).unwrap().text, note, "{line:?}");
+        }
+    }
+    // but not when something else is on the line
+    assert_eq!(gate("<!-- shale: bibliography --> %% SECRET %%\n").unwrap().text, " \n", "a marker with anything else on its line is a comment");
+}
+
+// spec: EXT-159
+#[test]
+fn ext_159_a_sign_in_code_stays_byte_for_byte_and_a_note_with_the_mark_character_is_the_same_note() {
+    let code = "a `<!-- shale: CODE --> %% CODE %%` b\n\n```\n<!-- dataflow:x CODE -->\n%% CODE\n```\n\n~~~\n<!-- shale-table CODE\n~~~\n";
+    assert_eq!(gate(code).unwrap().text, code);
+    // a note that holds the first mark character: another one is taken, and nothing of the note changes
+    for with in ["\u{E000}", "\u{E000}\u{E001}\u{E002}\u{E003}"] {
+        let note = format!("x {with} <!-- shale: SECRET --> y\n`<!-- shale: CODE -->` {with}\n");
+        assert_eq!(gate(&note).unwrap().text, format!("x {with}  y\n`<!-- shale: CODE -->` {with}\n"));
+    }
+    // a note that holds every mark character cannot be told, and is refused with words
+    let all: String = ('\u{E000}'..='\u{E007}').collect();
+    let why = gate(&format!("{all} <!-- shale: SECRET -->")).unwrap_err();
+    assert!(!why.contains("SECRET"), "{why}");
+}
+
+// spec: EXT-159
+#[test]
+fn ext_159_a_backtick_in_one_comment_does_not_hide_the_next_and_the_gate_repeats_until_none_is_left() {
+    let note = "%% ` %% x %%SECRET%% `y`\n";
+    let g = gate(note).unwrap();
+    assert_eq!(g.text, " x  `y`\n");
+    assert_no_secret(note);
+    // the same through an HTML comment, and over three rounds
+    let note = "<!-- ` --> x <!-- SECRET --> `y` <!-- ` --> z %%SECRET%% `w`\n";
+    assert_no_secret(note);
+    if let Ok(g) = gate(note) {
+        // the postcondition: the strict scan finds none and none is open
+        let (view, _) = scan_view(&g.text).unwrap();
+        assert!(find(&view).is_empty() && unclosed(&view).is_none(), "{view:?}");
+    }
+}
+
+// spec: EXT-159
+#[test]
+fn ext_159_a_drawing_of_the_excalidraw_plugin_is_refused_as_a_note() {
+    let drawing = "---\n\nexcalidraw-plugin: parsed\n---\n# Excalidraw Data\n\n## Text Elements\n%%\nSECRET\n## Drawing\n```compressed-json\nSECRET\n```\n%%\n";
+    let why = gate(drawing).unwrap_err();
+    assert!(why.contains("Excalidraw") && !why.contains("SECRET"), "{why}");
+    assert!(gate_file(drawing).is_err());
+    let built = build(drawing, &[], &mut NoTargets);
+    assert!(built.doc.blocks.is_empty() && !serde_json::to_string(&built.doc).unwrap().contains("SECRET"), "{:?}", built.doc);
+    // a note that only names the plugin in its text is a note
+    assert!(gate("excalidraw-plugin is a nice thing\n").is_ok());
+}
+
+// spec: EXT-159
+#[test]
+fn ext_159_the_file_form_refuses_a_note_whose_properties_hold_a_comment_sign_with_the_line() {
+    let note = "---\ntitle: T\nstatus: x %%SECRET%% y\n---\nbody\n";
+    let why = gate_file(note).unwrap_err();
+    assert!(why.starts_with("line 3 of its properties") && !why.contains("SECRET"), "{why}");
+    assert!(gate_file("---\ntitle: T <!-- SECRET -->\n---\nbody\n").unwrap_err().contains("line 2"));
+    // the block form reads the value without the comment; the file form without a sign in the properties is the note
+    assert!(gate(note).is_ok());
+    assert_eq!(gate_file("---\ntitle: T\n---\nbody %%SECRET%%\n").unwrap().text, "---\ntitle: T\n---\nbody \n");
+}
+
+// spec: EXT-159
+#[test]
+fn ext_159_a_value_of_the_properties_without_comments_or_none_when_a_sign_never_closes() {
+    assert_eq!(value("T %%SECRET%% <!-- shale: SECRET --> end").as_deref(), Some("T   end"));
+    assert_eq!(value("Plan <!-- ask Tom"), None);
+    assert_eq!(value("a %% b"), None);
+    assert_eq!(value("`<!-- shale: CODE -->`").as_deref(), Some("`<!-- shale: CODE -->`"));
+}
+
+/// The pieces of the notes of the next test: a line, or a few lines, each with the words that must not leave (`SECRET`) or must stay (`WORD`, `CODEn`).
+const PIECES: [&str; 18] = [
+    "a %%SECRET%% b",
+    "a <!-- SECRET --> b",
+    "a %% SECRET",
+    "a <!-- SECRET",
+    "<!-- shale: mine -->\nSECRET %% open <!--\n<!-- /shale: mine -->",
+    CHECK,
+    CUT,
+    "text <!-- shale: check 1 sha256-64 a=0123456789abcdef -->",
+    "```\n%% CODE1 %% <!-- CODE1 -->\n```",
+    "`%% CODE2 %%` and `<!-- CODE2 -->`",
+    "<!-- shale: bibliography -->",
+    "<!-- shale-table SECRET -->",
+    "<!-- shale: SECRET stuff -->",
+    "%% ` %% x %%SECRET%% `y`",
+    "WORD",
+    "```\n<!-- shale: CODE3 -->\n```",
+    "`<!-- dataflow:x CODE4 -->`",
+    "<!-- dataflow:begin SECRET -->",
+];
+
+/// Every ordered sequence of one to three pieces, joined by line breaks.
+fn sequences() -> Vec<Vec<usize>> {
+    let n = PIECES.len();
+    let mut out: Vec<Vec<usize>> = (0..n).map(|i| vec![i]).collect();
+    for len in 2..=3 {
+        let before = out.iter().filter(|s| s.len() == len - 1).cloned().collect::<Vec<_>>();
+        for s in before {
+            for i in 0..n {
+                out.push([s.clone(), vec![i]].concat());
+            }
+        }
+    }
+    out
+}
+
+// spec: EXT-159, XWIKI-190
+#[test]
+fn ext_159_notes_put_together_from_pieces_are_refused_or_leave_no_secret_in_any_payload_and_keep_the_plain_words() {
+    let (mut refused, mut passed) = (0, 0);
+    let total = sequences().len();
+    for seq in sequences() {
+        // a cut check line is the end of a note: anywhere else it is a line of a note that was cut in two
+        if seq.iter().take(seq.len() - 1).any(|i| PIECES[*i] == CUT) {
+            continue;
+        }
+        let note = seq.iter().map(|i| PIECES[*i]).collect::<Vec<_>>().join("\n");
+        // (an open `%%` is closed by the next `%%` of a later piece: such a note may pass, as one long comment, or be refused)
+        let opens = seq.iter().any(|i| *i == 2 || *i == 3);
+        let result = gate(&note);
+        assert!(opens || result.is_ok(), "{note:?}: {result:?}");
+        for p in payloads(&note) {
+            assert!(!p.contains("SECRET"), "SECRET in {p:?} of {note:?}");
+        }
+        let Ok(g) = result else {
+            refused += 1;
+            continue;
+        };
+        passed += 1;
+        let (view, _) = scan_view(&g.text).unwrap();
+        assert!(find(&view).is_empty() && unclosed(&view).is_none(), "a comment is left in {:?} of {note:?}", g.text);
+        if !opens {
+            for word in ["WORD", "CODE1", "CODE2", "CODE3", "CODE4"] {
+                assert_eq!(g.text.contains(word), note.contains(word), "{word} of {note:?} became {:?}", g.text);
+            }
+        }
+    }
+    // (the notes with a cut line that is not the last are not looked at)
+    assert!(refused > 0 && passed > refused, "a gate that refuses everything, or nothing, fails: {refused} refused, {passed} passed of {total}");
+}
