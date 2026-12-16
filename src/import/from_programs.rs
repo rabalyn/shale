@@ -15,9 +15,12 @@ fn text_item(text: String) -> Item {
 
 /// Text from a drop: UTF-8, or UTF-16 (which some programs send).
 pub fn text_of(data: &[u8]) -> String {
-    let utf16 = data.starts_with(&[0xFF, 0xFE]) || (data.len() >= 4 && data.len().is_multiple_of(2) && data[1] == 0 && data[3] == 0);
+    let even = data.len() >= 4 && data.len().is_multiple_of(2);
+    // without a byte order mark too, in both orders (ASCII text has a NUL as every second byte): else its NUL bytes would be replaced one by one (#1487)
+    let be = data.starts_with(&[0xFE, 0xFF]) || (even && data[0] == 0 && data[2] == 0 && data[1] != 0);
+    let utf16 = be || data.starts_with(&[0xFF, 0xFE]) || (even && data[1] == 0 && data[3] == 0);
     if utf16 {
-        let units: Vec<u16> = data.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+        let units: Vec<u16> = data.as_chunks::<2>().0.iter().map(|c| if be { u16::from_be_bytes([c[0], c[1]]) } else { u16::from_le_bytes([c[0], c[1]]) }).collect();
         String::from_utf16_lossy(&units).trim_start_matches('\u{feff}').trim_end_matches('\0').to_string()
     } else {
         String::from_utf8_lossy(data).into_owned()

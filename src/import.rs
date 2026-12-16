@@ -654,6 +654,11 @@ pub fn items_from_paths(paths: &[PathBuf]) -> (Vec<Item>, Vec<String>) {
                 Ok(mut text) => {
                     // it becomes a new note: its properties would be put above a byte order mark (#1479)
                     crate::vault::strip_mark(&mut text);
+                    // UTF-16 without a mark is no text of a note: refused with the reason of the vault, not read with a replacement after every letter
+                    if let Some(why) = crate::vault::utf16_reason(text.as_bytes()) {
+                        notes.push(format!("Could not read “{name}”: {why}"));
+                        continue;
+                    }
                     // a NUL becomes U+FFFD (nothing is lost, #1487), and the person is told
                     let fixed = match crate::vault::replace_nul(&text) {
                         std::borrow::Cow::Owned(fixed) => Some(fixed),

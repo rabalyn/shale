@@ -388,6 +388,15 @@ impl NoteForm {
     }
 }
 
+/// The reason a note is refused when its bytes are UTF-16 (with NUL bytes, with or without a mark), `None` otherwise: the one place that asks this
+/// question for a note (the scan, the imports, #1487).
+pub(crate) fn utf16_reason(bytes: &[u8]) -> Option<&'static str> {
+    if !bytes.contains(&0) {
+        return None;
+    }
+    matches!(Charset::detect(bytes), Some(Charset::Utf16Le | Charset::Utf16Be)).then_some("it is UTF-16, which Shale does not read as a note")
+}
+
 /// The words for a person why `bytes` hold a NUL byte, and where; `None` when they hold none. One search over the bytes with no copy (`contains(&0)`
 /// on bytes is `memchr` in the standard library), so a note without a NUL pays nothing noticeable; the line is counted, and the set looked at, only
 /// for a note that is refused (#1487).
@@ -398,8 +407,8 @@ fn nul_reason(bytes: &[u8]) -> Option<String> {
     }
     let at = bytes.iter().position(|b| *b == 0)?;
     // UTF-16 with ASCII text is valid UTF-8 with a NUL after every letter: the person is told what the file is, not a place in it
-    if matches!(Charset::detect(bytes), Some(Charset::Utf16Le | Charset::Utf16Be)) {
-        return Some("it is UTF-16, which Shale does not read as a note".to_string());
+    if let Some(why) = utf16_reason(bytes) {
+        return Some(why.to_string());
     }
     let line = bytes[..at].iter().filter(|b| **b == b'\n').count() + 1;
     Some(format!("it has a NUL character in line {line}"))
@@ -480,7 +489,7 @@ pub fn decode_file_text(path: &Path, bytes: Vec<u8>) -> Result<String, String> {
 }
 
 /// The reason a note file of the scan cannot be read, without the place of the file (the screen names the note); the text and form when it can.
-fn scan_note_file(abs: &Path) -> Result<(String, Option<NoteForm>), String> {
+pub(crate) fn scan_note_file(abs: &Path) -> Result<(String, Option<NoteForm>), String> {
     let bytes = fsutil::read(abs).map_err(|e| {
         let said = e.to_string();
         said.strip_prefix(&format!("{}: ", abs.display())).map(str::to_string).unwrap_or(said)
@@ -523,6 +532,14 @@ fn disk_note_text(b: &[u8], single: Option<Charset>, is_note: bool) -> Option<st
     }
     let (_, text) = if is_note { split_mark(b)? } else { (false, std::str::from_utf8(b).ok()?) };
     Some(std::borrow::Cow::Borrowed(text))
+}
+
+/// Why the other program's version `bytes` of `rel` is not text, for a conflict: the reason of the reader, without a path ([`decode_note`] for a note).
+fn unreadable_reason(rel: &Path, bytes: &[u8]) -> String {
+    match kind_of(rel) {
+        FileKind::Note => decode_note(bytes.to_vec()).err().unwrap_or_else(|| "it is not readable text".to_string()),
+        _ => "it is not readable text".to_string(),
+    }
 }
 
 /// The bytes of what [`Vault::save_checked`] writes: a note as [`encode_note`] (checked for a NUL, #1487), any other file (a drawing) as its text is.
@@ -2751,7 +2768,7 @@ impl Vault {
             return Ok(None);
         }
         let copy = write_conflict_copy(&self.root, rel, &mine()?)?;
-        let theirs = disk_text.map(str::to_string).ok_or_else(|| "it is not readable text".to_string());
+        let theirs = disk_text.map(str::to_string).ok_or_else(|| unreadable_reason(rel, on_disk));
         self.rescan();
         Ok(Some(Saved::Conflict { copy, theirs }))
     }
@@ -2775,7 +2792,7 @@ impl Vault {
                 let copy = write_conflict_copy(&self.root, rel, bytes).map_err(|e| said_hidden(&hidden, e))?;
                 settle_replaced(&self.root, rel, abs, replaced, bytes)?;
                 let theirs = match Self::read_disk(abs)? {
-                    Some(b) => decode(&b).ok_or_else(|| "it is not readable text".to_string()),
+                    Some(b) => decode(&b).ok_or_else(|| unreadable_reason(rel, &b)),
                     None => Err("it was deleted".to_string()),
                 };
                 self.rescan();

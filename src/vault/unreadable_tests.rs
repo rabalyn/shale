@@ -83,7 +83,8 @@ fn data_008_a_save_over_a_file_that_became_a_note_with_a_nul_is_a_conflict_with_
     fs::write(d.join("N.md"), &theirs).unwrap();
     // the break: in `disk_note_text` take out the first `if is_note && b.contains(&0)`: `theirs` is the text with its NUL characters, which the app would load as an editable note
     let Saved::Conflict { copy, theirs: read } = v.save_checked(rel, "my edits\n", base).unwrap() else { panic!("a conflict") };
-    assert!(read.is_err(), "the other version is not readable text: {read:?}");
+    // the same reason as the index gives, without a path
+    assert_eq!(read.unwrap_err(), "it is UTF-16, which Shale does not read as a note");
     assert_eq!(fs::read(d.join(&copy)).unwrap(), b"my edits\n", "the edits are in the copy");
     assert_eq!(fs::read(d.join("N.md")).unwrap(), theirs, "the file is untouched");
     // a text with a NUL that someone asks to save is refused, nothing is written, and a note that is not a note keeps its way
@@ -150,4 +151,11 @@ fn data_008_every_entry_turns_a_nul_into_the_replacement_character() {
     let crate::import::Source::Markdown { text, .. } = &items[0].source else { panic!("a Markdown note") };
     assert_eq!(text, "# T\n\nx\u{fffd}y\n");
     assert!(said.iter().any(|s| s.contains("NUL") && s.contains("Typed.md")), "{said:?}");
+    // UTF-16 without a mark is refused with the reason of the vault: no item, one message, no replacement after every letter
+    let wide = d.join("Wide.md");
+    fs::write(&wide, Charset::encode_utf16(ASCII, true, false)).unwrap();
+    // the break: in `import::items_from_paths` take out the `utf16_reason` check of the Markdown file
+    let (items, said) = crate::import::items_from_paths(&[wide]);
+    assert!(items.is_empty(), "no note is made of it");
+    assert_eq!(said, ["Could not read “Wide.md”: it is UTF-16, which Shale does not read as a note"]);
 }
