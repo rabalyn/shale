@@ -328,7 +328,7 @@ class Stage:
     def __init__(self, a, cfg, points, label):
         self.a, self.cfg, self.points, self.label = a, cfg, points, label
         self.sdir = state.state_dir(a.state_dir)
-        self.pool, self.keeps, self.now, self.attempts, self.harness, self.outcomes = None, {}, None, {}, None, {}
+        self.pool, self.keeps, self.now, self.attempts, self.harness, self.outcomes, self.vaults = None, {}, None, {}, None, {}, {}
         self.status = {"stage": label, "pid": os.getpid(), "start": runenv.start_ticks(os.getpid()), "state": "running", "done": 0, "failed": 0, "skipped": 0, "left": 0, "current": None, "est_left_s": 0, "updated": time.time()}
 
     def update(self, **kw):
@@ -381,7 +381,7 @@ class Stage:
         todo = plan(self.points, cfg["run"], records, build, a.retry_failed)
         wanted = {(p["id"], n, json.dumps(runone.point_params(p, cfg["run"]), sort_keys=True)) for p in self.points for n in range(1, p["runs"] + 1)}
         self.refresh(records, todo, wanted)
-        vaults = {}
+        vaults = self.vaults = {}
         self.now = stage_now(self.sdir)
         self.harness = {**a.inputs, "now": self.now}
         self.announce_images(todo)
@@ -489,7 +489,7 @@ class Stage:
         if pf is None:
             return {}, f"the point {src} that this one restarts from is not in the table"
         folder = self.keeps.setdefault(src, folders.make())
-        rec, _ = one_record(self.a, self.cfg, folders, pf, 1, seed_vault(self.cfg, folders, {}, pf), build, {"copies": copies, "keep": {"dir": folder, "save": True}})
+        rec, _ = one_record(self.a, self.cfg, folders, pf, 1, seed_vault(self.cfg, folders, self.vaults, pf), build, {"copies": copies, "keep": {"dir": folder, "save": True}})
         if rec["outcome"] not in ("ok", "longer-than", "did-not-settle") or not os.path.isdir(os.path.join(folder, "profile")):
             return {}, f"the profile of {src} could not be made ({rec['outcome']}: {rec['reason']})"
         return {"dir": folder, "save": False, "cut_off": rec["outcome"] == "longer-than"}, None
@@ -531,6 +531,11 @@ class Stage:
         if miss:
             stub.update(outcome="skipped", reason=memdata.scrub("; ".join(miss)))
             return stub, None
+        if needs.is_joint(p):  # a point that can never fit is recorded before the machine is waited for
+            ok, why = needs.fits(cfg, p, memdata.machine_info()["memory_kb"] // 1024)
+            if not ok:
+                stub.update(outcome="skipped", reason=memdata.scrub(why))
+                return stub, None
         busy = wait_ready(a, cfg, p, lambda why: self.update(note=why))
         if busy:
             stub.update(outcome="failed", reason=busy)

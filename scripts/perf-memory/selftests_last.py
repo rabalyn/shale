@@ -1032,3 +1032,28 @@ def the_charts_have_the_tables_of_the_cap_the_idle_helpers_and_the_checks_and_a_
     assert "H5" not in out["memory-settled.md"] and "H5" not in out["memory-peak.md"] and "F1" in out["memory-peak.md"] and "F1" in out["memory-settled.md"]
     assert "| F1 |" in out["memory-peak.md"] and "977 MB" in out["memory-peak.md"] and "868 MB" in out["memory-settled.md"] and "G3" in out["memory-settled.md"] and "not measured" in out["memory-settled.md"]
     assert charts.short_of(g["params"]) == "settled 4 GB cap medium" and charts.short_of(e2["params"]) == "Helpers idle large" and charts.short_of(f1["params"]) == "All accounts small"
+
+
+@test
+def a_joint_point_that_cannot_fit_is_recorded_before_the_machine_is_waited_for_and_a_missing_helper_names_it():
+    """Stage.one: F3 is skipped with the numbers and wait_ready is never called; with a helper missing from --addons the point is skipped naming the add-on (the eight helpers of the joint points)"""
+    from selftests_acct import FakeEngine, stage_with
+
+    with Tmp() as tmp:
+        st, cfg, folders, pts = stage_with(tmp, FakeEngine(), "F3")
+        build = {"version": "0.9.0", "commit": "abc", "profile": "release"}
+        real_wait, real_miss = memory.wait_ready, drivers.missing_needs
+        memory.wait_ready = lambda *a, **k: (_ for _ in ()).throw(AssertionError("the machine must not be waited for"))
+        try:
+            drivers.missing_needs = lambda p, a, t, search_path=None: []
+            rec, _ = st.one(folders, pts[0], 1, {}, build)
+            assert rec["outcome"] == "skipped" and "does not fit" in rec["reason"]
+            drivers.missing_needs = real_miss
+            st.a.addons = os.path.join(tmp, "addons")
+            os.makedirs(st.a.addons)
+            for h in ("caldav", "zammad", "forge", "matrix", "xwiki", "dokuwiki", "typst"):  # no latex helper
+                write(st.a.addons, f"shale-source-{h}", "x")
+            rec, _ = st.one(folders, pts[0], 1, {}, build)
+            assert rec["outcome"] == "skipped" and "latex add-on helper" in rec["reason"] and "typst" not in rec["reason"]
+        finally:
+            memory.wait_ready, drivers.missing_needs = real_wait, real_miss
