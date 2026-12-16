@@ -17,6 +17,17 @@ local PICTURES = {png = true, jpg = true, jpeg = true, gif = true, bmp = true, t
 
 local function lower(s) return s:lower() end
 
+-- the width of a picture that is `size` pixels wide in the editor (the editor's column is COLUMN pixels): the same share of the
+-- page's text, for `![[x.png|300]]` and for the `<img width>` tag that Shale writes as a picture with the title `shale-size=300`
+local function set_width(attributes, size)
+  local share = math.min(1, tonumber(size) / COLUMN)
+  if text_width then
+    attributes.width = string.format('%.4fin', share * text_width)
+  else
+    attributes.width = string.format('%d%%', math.floor(share * 100 + 0.5))
+  end
+end
+
 -- an embed `![[path|size]]`: pandoc reads `!` and a wikilink. A picture becomes an image as wide as the
 -- editor shows it; anything else (a note, a PDF, a sound) its name
 local function embed(link)
@@ -34,14 +45,7 @@ local function embed(link)
   if not words then words, size = label:match('^(.*)|(%d+)x%d+$') end
   local width = size or label:match('^(%d+)$') or label:match('^(%d+)x%d+$')
   local alt = {}
-  if width then
-    local share = math.min(1, tonumber(width) / COLUMN)
-    if text_width then
-      attr.attributes.width = string.format('%.4fin', share * text_width)
-    else
-      attr.attributes.width = string.format('%d%%', math.floor(share * 100 + 0.5))
-    end
-  end
+  if width then set_width(attr.attributes, width) end
   if size and words ~= '' then
     alt = {pandoc.Str(words)}
   elseif not width and label ~= target then
@@ -378,7 +382,16 @@ local function vet_image(img)
     end
     return nil
   end
-  if inside_vault(img.src) then return nil end
+  if inside_vault(img.src) then
+    -- DOCX-027: the width of an `<img>` tag, which Shale writes as the title of the picture; typed by a person, it can only set a width
+    local size = img.title:match('^shale%-size=(%d+)$')
+    if size then
+      set_width(img.attributes, size)
+      img.title = ''
+      return img
+    end
+    return nil
+  end
   local words = pandoc.utils.stringify(img.caption)
   if words == '' then words = img.src:match('([^/\\]+)$') or '' end
   return pandoc.Str(words)

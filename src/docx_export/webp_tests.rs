@@ -127,3 +127,15 @@ fn docx_026_a_webp_of_the_vault_that_cannot_be_converted_is_a_warning_once_and_s
     assert_eq!(told.len(), 1, "{told:?}");
     assert!(told[0].starts_with("Notes/A.md: ") && told[0].contains("broken.webp"), "{told:?}");
 }
+
+// spec: DOCX-027
+#[test]
+fn docx_027_the_title_with_the_width_of_a_tag_stays_when_its_webp_becomes_a_png() {
+    let dir = test_dir::TestDir::new("docxwebp-title");
+    let root = dir.join("vault");
+    std::fs::create_dir_all(root.join("z")).unwrap();
+    put_webp(&root.join("z"), "x.webp", 4);
+    let work = WorkDir::new().unwrap();
+    let out = as_png("![alt](z/x.webp \"shale-size=300\")\n", &root, &work, "", &Default::default());
+    assert_eq!(out, "![alt](shale-webp-0.png \"shale-size=300\")\n");
+}
