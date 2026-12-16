@@ -120,7 +120,8 @@ impl ShaleApp {
     /// Update the blocks for `changes` (PPL-045, PPL-046): the open notes now, in their buffers, the closed ones by the job.
     pub(crate) fn groups_update(&mut self, changes: &[Change]) {
         let Some(v) = self.vault.as_ref() else { return };
-        let plans = update::plan(v, changes);
+        // a note that Shale could not read (an error in Shale) is not written by the update of the lists: its file is not changed (DATA-034)
+        let plans: Vec<_> = update::plan(v, changes).into_iter().filter(|p| !v.read_failed(&p.rel)).collect();
         if plans.is_empty() {
             return;
         }

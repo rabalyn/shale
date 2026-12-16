@@ -667,3 +667,76 @@ fn a_whole_note_that_an_add_on_proposes_over_an_unsaved_buffer_loses_neither_tex
     assert!(all.iter().any(|t| t.contains("second")), "the add-on's version is there: {all:?}");
     assert!(all.iter().any(|t| t.contains("first, typed in the open note")), "and so is what was typed in the open note: {all:?}");
 }
+
+// spec: DATA-034
+#[test]
+fn data_034_a_note_that_fails_to_read_opens_as_unreadable_is_told_once_and_its_file_stays() {
+    let bad = format!("{}\nsee [[Good]]\n- [ ] task\n", crate::vault::PANIC_MARKER);
+    let (mut app, d) = app_in("read-failed", &[("Bad.md", bad.as_bytes()), ("Good.md", b"fine\n")]);
+    let v = app.vault.as_ref().unwrap();
+    assert!(v.file(Path::new("Bad.md")).is_some(), "it is in the file list");
+    assert!(v.notes[Path::new("Good.md")].unreadable.is_none());
+    app.tell_unread_notes();
+    assert!(toasted(&app, "Bad.md"), "the toast names the note: {:?}", app.toasts);
+    let told = app.toasts.len();
+    app.tell_unread_notes();
+    app.rescan();
+    app.tell_unread_notes();
+    assert_eq!(app.toasts.len(), told, "once for the note and the run");
+    app.open(Path::new("Bad.md"), false);
+    let doc = &app.notes[Path::new("Bad.md")];
+    assert_eq!(doc.unreadable.as_deref(), Some(crate::vault::READ_FAILED_WHY));
+    assert_eq!(doc.text, "");
+    // a buffer that was made dirty anyway is never written over the file
+    let doc = app.notes.get_mut(Path::new("Bad.md")).unwrap();
+    doc.text = ("x".to_string()).into();
+    doc.dirty = true;
+    doc.last_edit = Instant::now() - Duration::from_secs(5);
+    app.autosave();
+    app.flush_all();
+    app.save_note(Path::new("Bad.md"));
+    app.rescan();
+    assert_eq!(std::fs::read(d.join("Bad.md")).unwrap(), bad.as_bytes(), "the file is untouched");
+    assert_eq!(names(&d, "Bad"), vec!["Bad.md"], "and nothing else was made");
+    assert!(app.notes[Path::new("Bad.md")].save_error.is_some(), "the refusal is told");
+}
+
+// spec: DATA-034
+#[test]
+fn data_034_several_notes_that_fail_to_read_are_one_toast_with_the_count_and_the_first_names() {
+    let bad = format!("{}\n", crate::vault::PANIC_MARKER);
+    let (mut app, _d) = app_in("read-failed-many", &[("A.md", bad.as_bytes()), ("B.md", bad.as_bytes()), ("C.md", b"fine\n")]);
+    app.tell_unread_notes();
+    assert_eq!(app.toasts.len(), 1, "{:?}", app.toasts);
+    assert!(toasted(&app, "2") && toasted(&app, "A.md") && toasted(&app, "B.md") && !toasted(&app, "C.md"), "{:?}", app.toasts);
+}
+
+// spec: DATA-034
+#[test]
+fn data_034_a_typed_text_that_fails_to_read_stays_in_the_buffer_and_is_saved_whole() {
+    let (mut app, d) = app_in("typed-fails", &[("N.md", b"# N\nbase\n")]);
+    app.open(Path::new("N.md"), false);
+    let typed = format!("{}\n# N\nbase and typed [[N]]\n", crate::vault::PANIC_MARKER);
+    type_text(&mut app, "N.md", &typed);
+    let n = &app.vault.as_ref().unwrap().notes[Path::new("N.md")];
+    assert!(n.unreadable.is_some() && n.text.is_empty(), "the index could not read it");
+    assert!(app.notes[Path::new("N.md")].unreadable.is_none(), "the buffer is the person's own");
+    app.autosave();
+    let doc = &app.notes[Path::new("N.md")];
+    assert!(!doc.dirty, "saved: {:?}", doc.save_error);
+    assert_eq!(doc.text.to_string(), typed, "the buffer did not take the empty text of the index");
+    assert_eq!(crate::note_props::unstamped(&read(&d, "N.md")), typed, "the whole text is on disk");
+    // the next edit is saved as well, and the window's looks at the note do not empty the buffer
+    let more = format!("{typed}more\n");
+    type_text(&mut app, "N.md", &more);
+    app.autosave();
+    assert_eq!(crate::note_props::unstamped(&read(&d, "N.md")), more);
+    app.reload_buffer(Path::new("N.md"));
+    app.ensure_buffer(Path::new("N.md"));
+    assert_eq!(app.notes[Path::new("N.md")].text.to_string(), more);
+    // the same bytes written again from outside: the scan reads the file again, and the buffer keeps its text
+    crate::fsutil::write_atomic(&d.join("N.md"), read(&d, "N.md").as_bytes()).unwrap();
+    app.rescan();
+    let doc = &app.notes[Path::new("N.md")];
+    assert!(doc.unreadable.is_none() && doc.text.to_string() == more && !doc.dirty, "{:?}", doc.unreadable);
+}

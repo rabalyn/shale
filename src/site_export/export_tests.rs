@@ -1079,3 +1079,12 @@ fn own_020_no_file_of_the_site_holds_a_version_of_the_person_not_even_in_an_embe
     assert!(e.warnings.iter().any(|w| w.contains("“C.md” is left out") && w.contains("line 3")), "the note is named: {:?}", e.warnings);
     assert!(!e.notes.iter().any(|(n, _)| n == "C.md"), "and it is not in the site");
 }
+
+// spec: DATA-034, SITE-003
+#[test]
+fn data_034_a_note_that_could_not_be_read_is_not_a_page_and_the_result_says_so() {
+    let f = Fixture::with("data034", "\"all_notes\": true", &[("Good.md", "# Good\n"), ("Bad.md", &format!("{}\n", crate::vault::PANIC_MARKER))]);
+    let e = f.export();
+    assert_eq!(written_notes(&e), ["Good.md"]);
+    assert!(e.warnings.iter().any(|w| w.contains("Bad.md") && w.contains("is not published") && w.contains("error in Shale")), "{:?}", e.warnings);
+}

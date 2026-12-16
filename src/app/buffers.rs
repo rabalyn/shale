@@ -94,7 +94,9 @@ impl ShaleApp {
             match kind {
                 BufferKind::Note => {
                     if let (Some(doc), Some(n)) = (self.notes.get_mut(rel), self.vault.as_ref().and_then(|v| v.notes.get(rel))) {
-                        doc.reload_clean(n.text.clone(), n.unreadable.clone());
+                        if !doc.holds_failed_text(n) {
+                            doc.reload_clean(n.text.clone(), n.unreadable.clone());
+                        }
                     }
                 }
                 BufferKind::Drawing => {

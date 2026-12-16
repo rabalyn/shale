@@ -136,7 +136,9 @@ pub fn build_with(vault: &Vault, web_images: bool) -> Result<Export, String> {
     }
     // a note with a marker of the person's version that has no partner is left out of the site, and the result says so (OWN-020)
     let (published, refused): (Vec<PathBuf>, Vec<PathBuf>) = chosen_notes(vault, &settings).into_iter().partition(|rel| markdown::export_prep::refusal(vault, rel).is_none());
-    let refused: Vec<String> = refused.iter().filter_map(|rel| markdown::export_prep::refusal(vault, rel)).collect();
+    let mut refused: Vec<String> = refused.iter().filter_map(|rel| markdown::export_prep::refusal(vault, rel)).collect();
+    // a note that Shale could not read because of an error in Shale has no text here: it is told, so that it does not look like a note that was taken away (DATA-034)
+    refused.extend(vault.read_failed_notes().into_iter().map(|rel| format!("{} is not published: Shale could not read it because of an error in Shale", crate::vault::rel_to_string(rel))));
     if published.is_empty() {
         return Ok(empty_site("No note is chosen for publishing by the rules of this vault, so the site has no note".into(), address.as_deref()));
     }

@@ -152,6 +152,12 @@ impl NoteDoc {
         NoteDoc { base: crate::vault::Stamp::of(&text), text: text.into(), dirty: false, last_edit: crate::scheduler::now(), unreadable, save_error: None, retry: Default::default(), heading_bar: Default::default(), reloads: 0 }
     }
 
+    /// Is the index's entry `n` one that has no text because Shale's reading failed on exactly the text of this buffer (DATA-034, #1506)? The buffer is the person's own copy of
+    /// the file then and is kept as it is: taking the entry's empty text would lose it.
+    pub fn holds_failed_text(&self, n: &crate::vault::NoteIndex) -> bool {
+        self.unreadable.is_none() && n.failed_on(self.base)
+    }
+
     /// Take the text now on disk and drop what the buffer held: its unsaved edits go with it. Only for a caller that has no edits to keep, or has put them
     /// somewhere else (a conflict copy that was written); for a file that Shale changed itself it is [`NoteDoc::reload_clean`] (#1372).
     pub fn reload_dropping_edits(&mut self, text: String, unreadable: Option<String>) {
@@ -2220,7 +2226,7 @@ impl ShaleApp {
         // a buffer without edits that is behind the index (the file was replaced since it
         // was loaded) takes the index text instead of showing a stale one
         if let (Some(doc), Some(n)) = (self.notes.get_mut(rel), self.vault.as_ref().and_then(|v| v.notes.get(rel))) {
-            if !doc.dirty && (doc.unreadable != n.unreadable || doc.base != crate::vault::Stamp::of(&n.text)) {
+            if !doc.dirty && !doc.holds_failed_text(n) && (doc.unreadable != n.unreadable || doc.base != crate::vault::Stamp::of(&n.text)) {
                 doc.reload_dropping_edits(n.text.clone(), n.unreadable.clone());
             }
         }
@@ -2758,11 +2764,12 @@ impl ShaleApp {
             doc.retry.failed(doc.last_edit, crate::scheduler::now());
             return;
         }
-        let msg = match v.save_checked(rel, &doc.text, doc.base) {
+        let msg = match v.save_buffer(rel, &doc.text, doc.base) {
             Ok(Saved::Written(stamp)) => {
                 doc.base = stamp;
-                // the note as written: a save adds `created:` and `modified:` (VAULT-045, VAULT-046), and the buffer has them too
-                if let Some(n) = v.notes.get(rel).filter(|n| n.text != doc.text) {
+                // the note as written: a save adds `created:` and `modified:` (VAULT-045, VAULT-046), and the buffer has them too. An entry that holds no text because Shale's
+                // reading of the text failed (DATA-034) is no copy of it: the person's text stays in the buffer
+                if let Some(n) = v.notes.get(rel).filter(|n| n.unreadable.is_none() && n.text != doc.text) {
                     self.undo.of(rel).rebase(&doc.text, &n.text);
                     doc.text = (n.text.clone()).into();
                 }
@@ -2777,6 +2784,8 @@ impl ShaleApp {
             }
             Ok(Saved::Conflict { copy, theirs }) => {
                 let (text, unreadable) = match theirs {
+                    // (their text may be one that Shale's reading fails on: it is shown as the scan shows it, DATA-034)
+                    Ok(t) if v.notes.get(rel).is_some_and(|n| n.failed_on(crate::vault::Stamp::of(&t))) => (String::new(), v.notes.get(rel).and_then(|n| n.unreadable.clone())),
                     Ok(t) => (t, None),
                     Err(why) => (String::new(), Some(why)),
                 };

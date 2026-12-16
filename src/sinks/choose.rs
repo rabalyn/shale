@@ -150,6 +150,15 @@ pub struct Docs<'a> {
     pub render_version: &'a str,
 }
 
+/// A note that Shale could not read (an error in Shale) has no text here and is left out of every plan: the helper cannot be told "it is there, but not readable", and a page it
+/// made before would look gone, so nothing is pushed until the note reads again (DATA-034, #1506).
+fn refuse_unread(vault: &Vault) -> Result<(), String> {
+    match vault.read_failed_notes().first() {
+        Some(first) => Err(format!("“{}” could not be read because of an error in Shale, so nothing is pushed: it would look as if the note had been deleted", rel_to_string(first))),
+        None => Ok(()),
+    }
+}
+
 /// Works out the plan of sink `decl` for `vault` with its settings. Reads the vault and its files, never writes (SITE-059). `render` draws the
 /// blocks of [`DRAWN`]; `cache` remembers hashes by size and modified time.
 #[cfg(test)]
@@ -160,6 +169,7 @@ pub fn build(vault: &Vault, vault_settings: &VaultSettings, sink: &SinkSettings,
 /// [`build`], with `make_doc` for a sink whose notes are the document tree (`note_form = "blocks"`, EXT-149): the copy of a note is then the JSON of its
 /// tree and its size and hash are those of that JSON, so the status follows what is sent.
 pub fn build_with(vault: &Vault, vault_settings: &VaultSettings, sink: &SinkSettings, decl: &SinkDecl, render: Render, docs: Docs, cache: &mut HashCache) -> Result<Built, String> {
+    refuse_unread(vault)?;
     let rules = if decl.choose == SinkChoose::All {
         if !sink.all_confirmed {
             return Err("this sink sends every note of the vault: say yes to that in Settings → Publishing first".into());
@@ -177,8 +187,7 @@ pub fn build_with(vault: &Vault, vault_settings: &VaultSettings, sink: &SinkSett
     }
     let mut built = Built { chosen: chosen.chosen.len(), held_back: chosen.held_back.len(), ..Built::default() };
     let (notes, file_kind) = (wants(decl, &SinkRead::Notes), wants(decl, &SinkRead::Files));
-    let blocks_form = decl.note_form == shale_source_protocol::NoteForm::Blocks;
-    let (make_doc, render_version) = (docs.make.filter(|_| blocks_form), docs.render_version);
+    let (make_doc, render_version) = (docs.make.filter(|_| decl.note_form == shale_source_protocol::NoteForm::Blocks), docs.render_version);
     // a tree may name only what is in the plan: the keys of the chosen notes and of the files they show that may leave the vault
     let notes_all: HashSet<String> = chosen.chosen.iter().map(|r| rel_to_string(r)).collect();
     let mut files_all: HashSet<String> = HashSet::new();
