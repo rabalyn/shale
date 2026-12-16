@@ -803,3 +803,21 @@ fn ext_395_a_link_to_a_page_by_its_name_shows_that_page_when_the_diagram_is_open
     assert_eq!(tabs.want_pages.get(Path::new("b.boxes")).map(String::as_str), Some("Page 2"), "a tab that is not made yet takes it with its first frame");
     rig.assert_untouched();
 }
+
+// spec: EXT-395
+#[test]
+fn ext_395_a_page_asked_for_by_a_link_is_forgotten_when_the_vault_is_left_or_the_file_goes_and_a_name_is_found_trimmed() {
+    let mut tabs = super::DiagramTabs::default();
+    tabs.ask_page(Path::new("a.boxes"), "Page 2");
+    tabs.ask_page(Path::new("Folder/b.boxes"), "Page 2");
+    tabs.drop_below(Path::new("Folder"));
+    assert!(tabs.want_pages.contains_key(Path::new("a.boxes")) && !tabs.want_pages.contains_key(Path::new("Folder/b.boxes")), "a file that went to the trash");
+    tabs.clear();
+    assert!(tabs.want_pages.is_empty(), "the vault was left: a file of the same name in the next one does not jump to the old page");
+    let script = Script { pages: vec![("p1", "Page 1"), ("p2", "Page 2 ")], ..Script::default() };
+    let rig = rig("diagram-tab-trimmed", script);
+    rig.file("a.boxes", b"boxes");
+    let mut tab = rig.tab("a.boxes");
+    tab.want_page = Some("Page 2".to_string());
+    rig.until(&mut tab, "page two is shown", |t| t.current.as_deref() == Some("p2") && t.want.is_none());
+}

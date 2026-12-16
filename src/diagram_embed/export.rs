@@ -7,7 +7,7 @@
 use super::embed::fitted;
 use super::service::{service, Seen};
 use super::source::PageSel;
-use crate::diagram::{page_svg, Look, SvgOptions, DEFAULT_MAX_BYTES};
+use crate::diagram::{page_layers, page_svg, Layers, Look, SvgOptions, DEFAULT_MAX_BYTES};
 use crate::i18n::{tr, tr_args};
 use eframe::egui::Vec2;
 use std::path::Path;
@@ -21,6 +21,17 @@ pub struct Picture {
     pub height: f32,
     /// A name made from a digest of the SVG: the same page is the same name in every export, and another page another.
     pub name: String,
+    /// The page in parts for [`Form::Pixels`]: its pictures of pixels are drawn by us, which the SVG text alone would leave out.
+    layers: Option<Layers>,
+}
+
+/// What the export does with the picture.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Form {
+    /// The SVG text is what is written (a site): the plain web links of the items are kept.
+    Site,
+    /// Pixels are drawn from it ([`Picture::pixels`]): the PDF and LaTeX exports.
+    Pixels,
 }
 
 /// What an export gets for the embed of a file.
@@ -40,13 +51,16 @@ impl Picture {
 
     /// The picture as pixels at `scale` for each unit, for an export that takes only pictures (the built-in PDF, LaTeX).
     pub fn pixels(&self, scale: f32) -> Result<image::RgbaImage, String> {
-        crate::diagram::render(&self.svg, scale)
+        match &self.layers {
+            Some(layers) => crate::diagram::render_layers(layers, scale),
+            None => crate::diagram::render(&self.svg, scale),
+        }
     }
 }
 
-/// The page of the file `rel` (at `abs`) that the part after `#` of the link names, for an export. `links` keeps the plain web links of items (a site does). Blocks this thread until the page
+/// The page of the file `rel` (at `abs`) that the part after `#` of the link names, for an export. `form` says whether the plain web links of items are kept (a site) or pixels are drawn (the PDF and LaTeX exports). Blocks this thread until the page
 /// is there or `cancelled` says so.
-pub fn for_export(rel: &Path, abs: &Path, heading: Option<&str>, links: bool, cancelled: &dyn Fn() -> bool) -> Exported {
+pub fn for_export(rel: &Path, abs: &Path, heading: Option<&str>, form: Form, cancelled: &dyn Fn() -> bool) -> Exported {
     let name = rel.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let failed = |why: &str| Exported::Failed(tr_args("diagram-export-failed", &[("name", name.as_str()), ("why", why)]));
     let held = match service().get_blocking(rel, abs, &PageSel::of(heading), cancelled) {
@@ -55,7 +69,7 @@ pub fn for_export(rel: &Path, abs: &Path, heading: Option<&str>, links: bool, ca
         Seen::Ready(held) => held,
     };
     let pictures = |p: &shale_source_protocol::Picture| held.picture_bytes(p);
-    let options = SvgOptions { look: Look::paper(), pictures: &pictures, links, max_bytes: DEFAULT_MAX_BYTES };
+    let options = SvgOptions { look: Look::paper(), pictures: &pictures, links: form == Form::Site, max_bytes: DEFAULT_MAX_BYTES };
     let svg = match page_svg(&held.page, &held.index, &options) {
         Ok(svg) => svg,
         Err(_) => return failed(&tr("diagram-export-too-big")),
@@ -65,6 +79,13 @@ pub fn for_export(rel: &Path, abs: &Path, heading: Option<&str>, links: bool, ca
     if let Err(why) = crate::svg_safe::parse(&svg.text, &checked) {
         return failed(&why);
     }
+    let layers = match form {
+        Form::Pixels => match page_layers(&held.page, &held.index, &options) {
+            Ok(layers) => Some(layers),
+            Err(_) => return failed(&tr("diagram-export-too-big")),
+        },
+        Form::Site => None,
+    };
     let name = format!("diagram-{}", &crate::digest::sha256_hex(svg.text.as_bytes())[..16]);
-    Exported::Picture(Picture { svg: svg.text, width: svg.width, height: svg.height, name })
+    Exported::Picture(Picture { svg: svg.text, width: svg.width, height: svg.height, name, layers })
 }

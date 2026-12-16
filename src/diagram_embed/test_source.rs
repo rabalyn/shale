@@ -2,7 +2,7 @@
 #![cfg(test)]
 
 use super::source::{Ask, Claim, Fetched, PageSel, PageSource, Usable};
-use shale_source_protocol::{DisplayItem, DisplayLayer, DisplayPage, ItemKind, PictureMedia};
+use shale_source_protocol::{DisplayItem, DisplayLayer, DisplayPage, ItemKind, Picture, PictureMedia};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -93,11 +93,18 @@ impl PageSource for FakeSource {
             return Err("The file is damaged.".into());
         }
         let n = ask.bytes.len();
-        let page = match &ask.page {
+        let mut page = match &ask.page {
             PageSel::First => page_of("p1", "First", n),
             PageSel::Named(name) if name == "Second" => page_of("p2", "Second", n + 1),
             PageSel::Named(name) => return Err(format!("There is no page named {name}.")),
         };
-        Ok(Fetched { page, pictures: self.pictures.lock().unwrap().clone() })
+        let pictures = self.pictures.lock().unwrap().clone();
+        // (a page that has pictures shows the first one, stretched over the whole page)
+        if let Some((file, media, data)) = pictures.first() {
+            let mut item = DisplayItem::new("pic", "l1", ItemKind::Picture, [0.0, 0.0, 100.0, 50.0]);
+            item.picture = Some(Picture { file: file.clone(), bytes: data.len() as u64, media: media.clone(), rect: None });
+            page.items.push(item);
+        }
+        Ok(Fetched { page, pictures })
     }
 }

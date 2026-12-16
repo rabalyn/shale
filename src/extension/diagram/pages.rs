@@ -54,11 +54,16 @@ impl DiagramPages {
     }
 }
 
+/// The first page whose name is `name`, both compared without the spaces around them (the name of a link is trimmed, a page may be called "Plan "): the one rule of the embeds and of the links.
+pub fn find_page<'a>(opened: &'a Opened, name: &str) -> Option<&'a shale_source_protocol::DiagramPageInfo> {
+    opened.pages.iter().find(|p| p.name.trim() == name.trim())
+}
+
 /// The id of the page `sel` names: the first, or the first whose name is the name.
 fn pick(opened: &Opened, sel: &PageSel) -> Result<String, String> {
     let page = match sel {
         PageSel::First => opened.pages.first().ok_or_else(|| tr("diagram-no-pages"))?,
-        PageSel::Named(name) => opened.pages.iter().find(|p| p.name == *name).ok_or_else(|| tr_args("diagram-embed-no-page", &[("name", name.as_str())]))?,
+        PageSel::Named(name) => find_page(opened, name).ok_or_else(|| tr_args("diagram-embed-no-page", &[("name", name.as_str())]))?,
     };
     Ok(page.id.clone())
 }

@@ -817,3 +817,4 @@ diagram-embed-cancelled = Abgebrochen.
 diagram-embed-open-button = Öffnen
 diagram-export-failed = Das Diagramm { $name } ist nicht im Export: { $why }
 diagram-export-too-big = sein Bild wäre zu groß.
+diagram-embed-too-many = Es werden zu viele große Diagramme gleichzeitig gezeigt, deshalb wird dieses nicht gezeigt.

@@ -96,3 +96,11 @@ fn ext_390_a_cancel_ends_the_wait_and_a_helper_without_the_feature_makes_the_reg
     assert!(!r.pages.take_stale(), "once");
     assert!(r.diagrams.disabled().get("testboxes", "1.0.0").is_some());
 }
+
+// spec: EXT-388
+#[test]
+fn ext_388_a_page_is_found_by_its_name_without_the_spaces_round_it() {
+    let r = rig("pages-source-trimmed", Script { pages: vec![("p1", "Plan "), ("p2", "Other")], ..Script::default() });
+    let got = r.pages.fetch(&ask(PageSel::of(Some(" Plan"))), &|| false).unwrap();
+    assert_eq!(got.page.id, "p1", "the link says Plan, the page is called \"Plan \"");
+}

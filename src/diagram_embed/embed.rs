@@ -28,7 +28,7 @@ pub struct Place<'a> {
     pub height: Option<f32>,
     /// The width of the place.
     pub max_w: f32,
-    /// The embed is on the screen: only such an embed starts work.
+    /// The caller says the embed is to be shown now: only such an embed starts work.
     pub visible: bool,
 }
 

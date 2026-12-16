@@ -25,8 +25,8 @@ use std::collections::HashSet;
 use std::fmt::{Arguments, Write as _};
 use std::sync::Arc;
 
-/// The most bytes of an SVG that is made unless the caller says another number.
-pub const DEFAULT_MAX_BYTES: usize = 32 << 20;
+/// The most bytes of an SVG that is made unless the caller says another number: what `svg_safe` reads, so a page that is too big is told so by the translator and never by the check.
+pub const DEFAULT_MAX_BYTES: usize = crate::svg_safe::MAX_SVG_BYTES;
 
 /// The end of the text.
 const TAIL: &str = "</svg>\n";
@@ -65,21 +65,58 @@ pub struct Svg {
     pub height: f32,
 }
 
-/// The text being written, with the bytes counted.
+/// A picture of pixels that goes where the text of the page leaves it out: `resvg` here draws no PNG, JPEG, GIF or WebP, so a page for the exports that need pixels comes in parts (see [`Layers`]).
+pub struct RasterPart {
+    /// The checked bytes of the file.
+    pub bytes: Arc<Vec<u8>>,
+    pub media: proto::PictureMedia,
+    /// The rectangle the picture is stretched into, in page units, before the rotation of its item.
+    pub rect: Rect,
+    /// The opacity of the item.
+    pub opacity: f32,
+    /// The rotation of the item in degrees clockwise and the centre of its bounds.
+    pub turn: Option<(f32, Pos2)>,
+}
+
+/// One part of a page for pixels, in the order of the items: a whole SVG document (all of the same size and view box) or a picture of pixels.
+pub enum Part {
+    Svg(String),
+    Raster(RasterPart),
+}
+
+/// A page as parts that are drawn one over the other into one picture (EXT-393): the order of the items stays, a gradient is defined in the part that uses it, and the pictures of pixels are
+/// drawn by `diagram::render_layers` itself.
+pub struct Layers {
+    pub parts: Vec<Part>,
+    /// The frame all parts are drawn in, in page units.
+    pub frame: Rect,
+}
+
+/// The text being written, with the bytes counted (also of the parts that are done).
 pub(super) struct Out {
     defs: String,
     body: String,
     max: usize,
     ids: usize,
+    /// The pictures of pixels are written as parts of their own.
+    split: bool,
+    parts: Vec<Part>,
+    /// The bytes of the parts that are done.
+    flushed: usize,
+    head: String,
 }
 
 impl Out {
-    fn new(max: usize) -> Out {
-        Out { defs: String::new(), body: String::new(), max, ids: 0 }
+    fn new(max: usize, split: bool, head: String) -> Out {
+        Out { defs: String::new(), body: String::new(), max, ids: 0, split, parts: Vec::new(), flushed: 0, head }
+    }
+
+    fn used(&self) -> usize {
+        self.flushed + self.defs.len() + self.body.len()
     }
 
     fn check(&self) -> Result<(), TooBig> {
-        if self.defs.len() + self.body.len() > self.max {
+        if self.used() > self.max {
             Err(TooBig)
         } else {
             Ok(())
@@ -100,7 +137,7 @@ impl Out {
 
     /// Whether `extra` more bytes would still fit (said before a picture's bytes are made into text).
     fn room(&self, extra: usize) -> Result<(), TooBig> {
-        if (self.defs.len() + self.body.len()).saturating_add(extra) > self.max {
+        if self.used().saturating_add(extra) > self.max {
             Err(TooBig)
         } else {
             Ok(())
@@ -111,6 +148,30 @@ impl Out {
         self.ids += 1;
         self.ids
     }
+
+    /// What is written so far becomes a part of its own (with its own definitions).
+    fn flush(&mut self) {
+        if !self.body.is_empty() {
+            let doc = compose(&self.head, &self.defs, &self.body);
+            self.flushed += self.defs.len() + self.body.len();
+            self.parts.push(Part::Svg(doc));
+        }
+        self.defs.clear();
+        self.body.clear();
+    }
+
+    fn raster(&mut self, part: RasterPart) -> Result<(), TooBig> {
+        self.flush();
+        self.flushed += part.bytes.len();
+        self.parts.push(Part::Raster(part));
+        self.check()
+    }
+}
+
+/// The document: the head, the definitions and the body.
+fn compose(head: &str, defs: &str, body: &str) -> String {
+    let defs = if defs.is_empty() { String::new() } else { format!("<defs>{defs}</defs>") };
+    format!("{head}{defs}{body}{TAIL}")
 }
 
 /// A number as text: finite (anything else is 0), at most three decimals, no `-0`.
@@ -194,30 +255,52 @@ struct Env<'a> {
     detail: usize,
 }
 
-/// The page as an SVG picture, or [`TooBig`] when it would be larger than `opts.max_bytes` (or has no usable size).
-pub fn page_svg(page: &proto::DisplayPage, index: &PageIndex, opts: &SvgOptions) -> Result<Svg, TooBig> {
+/// The frame of a page and the head of its SVG document.
+fn frame_of(index: &PageIndex) -> Result<(Rect, String), TooBig> {
     let frame = index.bounds().expand(FRAME_MARGIN);
     let (w, h) = (frame.width(), frame.height());
     if !(w.is_finite() && h.is_finite() && w > 0.0 && h > 0.0 && w <= MAX_SIDE && h <= MAX_SIDE) {
         return Err(TooBig);
     }
+    let head = format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{}\" height=\"{}\" viewBox=\"{} {} {} {}\">", numf(w), numf(h), numf(frame.min.x), numf(frame.min.y), numf(w), numf(h));
+    Ok((frame, head))
+}
+
+/// The page as an SVG picture, or [`TooBig`] when it would be larger than `opts.max_bytes` (or has no usable size).
+pub fn page_svg(page: &proto::DisplayPage, index: &PageIndex, opts: &SvgOptions) -> Result<Svg, TooBig> {
+    let (frame, head) = frame_of(index)?;
+    let mut out = Out::new(opts.max_bytes, false, head);
+    draw(&mut out, page, index, frame, opts)?;
+    let text = compose(&out.head, &out.defs, &out.body);
+    if text.len() > opts.max_bytes {
+        return Err(TooBig);
+    }
+    Ok(Svg { text, width: frame.width(), height: frame.height() })
+}
+
+/// The page as parts for a picture of pixels (EXT-393): the same drawing as [`page_svg`], except that a PNG, JPEG, GIF or WebP picture is a part of its own, with the rotation and the opacity of its
+/// item, and the items before and after it are the parts around it, so the order of the items stays. The links are left out.
+pub fn page_layers(page: &proto::DisplayPage, index: &PageIndex, opts: &SvgOptions) -> Result<Layers, TooBig> {
+    let (frame, head) = frame_of(index)?;
+    let mut out = Out::new(opts.max_bytes, true, head);
+    draw(&mut out, page, index, frame, &SvgOptions { links: false, ..*opts })?;
+    out.flush();
+    Ok(Layers { parts: out.parts, frame })
+}
+
+/// The ground of the frame, the page and its items.
+fn draw(out: &mut Out, page: &proto::DisplayPage, index: &PageIndex, frame: Rect, opts: &SvgOptions) -> Result<(), TooBig> {
     let env = Env { look: opts.look, pictures: opts.pictures, links: opts.links, detail: index.detail() };
-    let mut out = Out::new(opts.max_bytes);
-    out.put(format_args!("<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\"{}/>", numf(frame.min.x), numf(frame.min.y), numf(w), numf(h), color_attrs("fill", env.look.page)))?;
-    ground(&mut out, page, &env.look)?;
+    out.put(format_args!("<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\"{}/>", numf(frame.min.x), numf(frame.min.y), numf(frame.width()), numf(frame.height()), color_attrs("fill", env.look.page)))?;
+    ground(out, page, &env.look)?;
     let hidden = hidden_ids(page, &HashSet::new());
     let mut left = MAX_TEXT_CHARS;
     for item in &page.items {
         if !hidden.contains(item.layer.as_str()) && item.opacity.is_finite() && item.opacity > 0.0 {
-            item_svg(&mut out, item, &env, &mut left)?;
+            item_svg(out, item, &env, &mut left)?;
         }
     }
-    let head = format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{}\" height=\"{}\" viewBox=\"{} {} {} {}\">", numf(w), numf(h), numf(frame.min.x), numf(frame.min.y), numf(w), numf(h));
-    let defs = if out.defs.is_empty() { String::new() } else { format!("<defs>{}</defs>", out.defs) };
-    if head.len() + defs.len() + out.body.len() + TAIL.len() > opts.max_bytes {
-        return Err(TooBig);
-    }
-    Ok(Svg { text: format!("{head}{defs}{}{TAIL}", out.body), width: w, height: h })
+    Ok(())
 }
 
 /// The page itself: its background and a thin edge.
@@ -279,35 +362,63 @@ fn stops(from: Color32, to: Color32) -> String {
     format!("{}{}", stop(0, from), stop(1, to))
 }
 
-/// One item: in a group turned about the centre of its bounds, inside a link when the caller keeps links and the item has a plain web one.
+/// The group that turns an item about the centre of its bounds.
+fn open_turn(out: &mut Out, turn: Option<(f64, Pos2)>) -> Result<(), TooBig> {
+    match turn {
+        Some((degrees, c)) => out.put(format_args!("<g transform=\"rotate({} {} {})\">", num(degrees), numf(c.x), numf(c.y))),
+        None => Ok(()),
+    }
+}
+
+fn close_turn(out: &mut Out, turn: Option<(f64, Pos2)>) -> Result<(), TooBig> {
+    if turn.is_some() {
+        out.put(format_args!("</g>"))?;
+    }
+    Ok(())
+}
+
+/// One item: in a group turned about the centre of its bounds, inside a link when the caller keeps links and the item has a plain web one. In parts, a picture of pixels ends the group, is a
+/// part, and the group goes on after it.
 fn item_svg(out: &mut Out, item: &proto::DisplayItem, env: &Env, left: &mut usize) -> Result<(), TooBig> {
     let bounds = rect_of(item.bounds);
-    let link = if env.links { item.link.as_deref().and_then(plain_web_link) } else { None };
+    let link = if env.links && !out.split { item.link.as_deref().and_then(plain_web_link) } else { None };
     if let Some(link) = &link {
         out.put(format_args!("<a href=\"{}\">", esc(link)))?;
     }
     let degrees = item.rotation % 360.0;
-    let turned = degrees != 0.0 && degrees.is_finite();
-    if turned {
-        let c = bounds.center();
-        out.put(format_args!("<g transform=\"rotate({} {} {})\">", num(degrees), numf(c.x), numf(c.y)))?;
-    }
+    let turn = (degrees != 0.0 && degrees.is_finite()).then(|| (degrees, bounds.center()));
+    open_turn(out, turn)?;
     if is_boxed(item) {
         dashed_box(out, bounds, faded(env.look.line, item.opacity), false)?;
     } else {
         paths(out, item, bounds, env)?;
-        picture(out, item, bounds, env)?;
+        match raster_part(out, item, bounds, env, turn) {
+            Some(part) => {
+                close_turn(out, turn)?;
+                out.raster(part)?;
+                open_turn(out, turn)?;
+            }
+            None => picture(out, item, bounds, env)?,
+        }
     }
     for tb in &item.texts {
         text_box(out, tb, (&env.look, item.opacity), left)?;
     }
-    if turned {
-        out.put(format_args!("</g>"))?;
-    }
+    close_turn(out, turn)?;
     if link.is_some() {
         out.put(format_args!("</a>"))?;
     }
     Ok(())
+}
+
+/// The picture of pixels of an item, when the page is written in parts and its checked bytes are there.
+fn raster_part(out: &Out, item: &proto::DisplayItem, bounds: Rect, env: &Env, turn: Option<(f64, Pos2)>) -> Option<RasterPart> {
+    let pic = item.picture.as_ref().filter(|_| out.split)?;
+    if matches!(pic.media, proto::PictureMedia::Svg | proto::PictureMedia::Other(_)) {
+        return None;
+    }
+    let bytes = (env.pictures)(pic)?;
+    Some(RasterPart { bytes, media: pic.media.clone(), rect: pic.rect.map_or(bounds, rect_of), opacity: item.opacity as f32, turn: turn.map(|(d, c)| (d as f32, c)) })
 }
 
 /// The dashed box of a placeholder (and of a picture that failed, with its two diagonals).

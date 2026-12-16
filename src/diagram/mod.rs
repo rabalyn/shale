@@ -51,5 +51,5 @@ pub use hit::{hit_test, Hit};
 pub use index::{fit_page, PageIndex};
 pub use paint::{page_shapes, paint_page, PageView};
 pub use pictures::{decode_picture, PictureState};
-pub use raster::{png, render};
-pub use svg::{page_svg, plain_web_link, Svg, SvgOptions, TooBig, DEFAULT_MAX_BYTES};
+pub use raster::{png, render, render_layers};
+pub use svg::{page_layers, page_svg, plain_web_link, Layers, Svg, SvgOptions, TooBig, DEFAULT_MAX_BYTES};

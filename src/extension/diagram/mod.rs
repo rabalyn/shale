@@ -23,7 +23,7 @@ mod worker;
 
 pub use error::DiagramError;
 pub use formats::{Disabled, Format, Formats, Match, Unavailable};
-pub use pages::DiagramPages;
+pub use pages::{find_page, DiagramPages};
 pub use reload::{decide, Reload};
 pub use service::{ClockMaker, Diagrams, Opened, Opening, Reply, Rules, Session, Source, CALL_SECONDS};
 

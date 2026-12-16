@@ -57,6 +57,16 @@ impl PageCache {
         }
     }
 
+    /// The pages that are in the cache.
+    pub fn pages(&self) -> impl Iterator<Item = &Arc<Embedded>> {
+        self.entries.iter().map(|(_, e)| e)
+    }
+
+    /// Whether this very page (not a copy) is in the cache.
+    pub fn holds(&self, page: &Arc<Embedded>) -> bool {
+        self.pages().any(|e| Arc::ptr_eq(e, page))
+    }
+
     fn over(&self) -> bool {
         let (items, bytes) = self.entries.iter().fold((0usize, 0usize), |(i, b), (_, e)| (i.saturating_add(e.cost().items), b.saturating_add(e.cost().bytes)));
         self.entries.len() > self.bounds.pages || items > self.bounds.items || bytes > self.bounds.bytes

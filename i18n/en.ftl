@@ -818,3 +818,4 @@ diagram-embed-cancelled = Cancelled.
 diagram-embed-open-button = Open
 diagram-export-failed = The diagram { $name } is not in the export: { $why }
 diagram-export-too-big = its picture would be too large.
+diagram-embed-too-many = Too many large diagrams are shown at once, so this one is not shown.

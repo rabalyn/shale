@@ -258,7 +258,7 @@ impl NoteEditor {
 }
 
 /// The embed of a file an add-on's format claims (EXT-388): the page painted from its display list at the size the link asks for, a strip while it is on its way, a sentence when it cannot be
-/// shown, pushed to `images`. Nothing is read here: the service answers from memory and starts a job only for an embed the text box plans, which is one that is on the screen. False when no usable
+/// shown, pushed to `images`. Nothing is read here: the service answers from memory. The editor asks for **every embed of the text it plans** (a note that is not sliced has all of its embeds planned, `base_end` is `usize::MAX`) and has no position at hand to tell the screen from the rest, so the queue (16), the running limit (2) and the bound on the pages held keep the work down. False when no usable
 /// format claims the file (it is what it always was), and when an add-on claims it and cannot open it now only the reason is shown (EXT-365), for a file that has no other meaning.
 fn diagram_embed(ctx: &eframe::egui::Context, cx: &EmbedCx, l: &LinkSpan, (rel, abs): (&Path, &Path), ((width, height), images): ((Option<f32>, Option<f32>), &mut Vec<Image>)) -> bool {
     use crate::diagram_embed::{face, Face, Place};

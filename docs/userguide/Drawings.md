@@ -76,7 +76,7 @@ with that name; a page that is not there is said in words in its place. The size
 (a width) or `![[Plan.drawio|400x300]]`. In the editor and in the reading view a click on the diagram opens its tab at that page,
 and so does a link `[[Plan.drawio#Page name]]`. A file such as `Plan.drawio.png` goes the same way while the add-on is on (the
 longest ending decides), and is the picture it is while it is off. The pages are read by the add-on once for each version of the file
-(Shale keeps what it read in memory, never in your vault, and reads the file again when it changes), and only for what is on the screen,
+(Shale keeps what it read in memory, never in your vault, and reads the file again when it changes), and a note with many diagrams only holds a bounded number of them at once,
 so a long note stays quick.
 
 The **PDF** export, the **LaTeX** export and the **site** export show the diagram as well: as a picture in the PDF, as a PNG next to the

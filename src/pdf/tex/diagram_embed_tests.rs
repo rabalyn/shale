@@ -46,3 +46,17 @@ fn ext_393_a_diagram_that_failed_is_a_line_and_a_warning_and_without_the_add_on_
     assert!(plain.tex.contains("not in a PDF"), "any other file cannot be on paper: {}", plain.tex);
     assert!(!plain.files.iter().any(|(n, _)| n.starts_with("diagram-")));
 }
+
+// spec: EXT-393
+#[test]
+fn ext_393_a_diagram_with_a_picture_has_the_picture_in_the_png_of_the_work_folder() {
+    let source = FakeSource::new();
+    source.pictures.lock().unwrap().push(("pic.png".into(), shale_source_protocol::PictureMedia::Png, crate::media::png_bytes(&eframe::egui::ColorImage::new([4, 4], vec![eframe::egui::Color32::RED; 16])).unwrap()));
+    let own = Service::standard();
+    own.set_source(Some(source));
+    let _use = use_service(own);
+    let d = doc("# T\n\n![[a.fake]]\n").unwrap();
+    let (_, bytes) = d.files.iter().find(|(n, _)| n.starts_with("diagram-") && n.ends_with(".png")).expect("the picture file");
+    let img = image::load_from_memory(bytes).unwrap().to_rgba8();
+    assert!(img.pixels().any(|p| p.0 == [255, 0, 0, 255]), "the red picture of the page is in it");
+}

@@ -179,7 +179,7 @@ impl DiagramTab {
             return;
         }
         let (Some(opened), Some(name)) = (&self.opened, self.want_page.take()) else { return };
-        let found = opened.pages.iter().find(|p| p.name == name).map(|p| p.id.clone());
+        let found = crate::extension::diagram::find_page(opened, &name).map(|p| p.id.clone());
         match found {
             Some(id) => self.goto(&id),
             None => self.notes.page_error = Some(tr_args("diagram-embed-no-page", &[("name", name.as_str())])),

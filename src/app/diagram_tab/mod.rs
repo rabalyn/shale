@@ -100,11 +100,14 @@ impl DiagramTabs {
     /// The tabs of files at or below `rel` are gone (the file went to the trash): their sessions end.
     pub(crate) fn drop_below(&mut self, rel: &Path) {
         self.tabs.retain(|k, _| !k.starts_with(rel));
+        self.want_pages.retain(|k, _| !k.starts_with(rel));
     }
 
     /// Every tab is gone (the vault is left): every session ends, and so do the jobs of the embeds (EXT-390).
     pub(crate) fn clear(&mut self) {
         self.tabs.clear();
+        // (a page a link asked for belongs to the vault that was left: a file of the same name in the next one must not jump to it)
+        self.want_pages.clear();
         crate::diagram_embed::service().cancel_all();
     }
 

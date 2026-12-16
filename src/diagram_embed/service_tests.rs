@@ -6,7 +6,7 @@ use super::embedded::Embedded;
 use super::service::{Limits, Seen, Service, Want};
 use super::source::{Fetched, PageSel};
 use super::test_source::{page_of, FakeSource, Mode};
-use super::{face, for_export, paint, use_service, Exported, Face, Place};
+use super::{face, for_export, paint, use_service, Exported, Face, Form, Place};
 use crate::ui_test_support::poll_until;
 use crate::vault::FileStamp;
 use eframe::egui::{self, Context, RawInput};
@@ -148,7 +148,7 @@ fn ext_390_an_embed_that_failed_is_not_tried_every_frame_but_when_the_file_or_th
 // spec: EXT-390
 #[test]
 fn ext_390_an_embed_that_is_not_on_the_screen_starts_nothing_and_at_most_the_bounds_run_and_wait() {
-    let r = rig_with("embed-service-bounds", Bounds::STANDARD, Limits { running: 1, queued: 1, records: 100 });
+    let r = rig_with("embed-service-bounds", Bounds::STANDARD, Limits { running: 1, queued: 1, records: 100, ..Limits::STANDARD });
     for name in ["a.fake", "b.fake", "c.fake", "d.fake"] {
         r.file(name, name.as_bytes());
     }
@@ -229,7 +229,7 @@ fn ext_389_an_export_blocks_its_own_thread_shares_the_cache_and_can_be_cancelled
 // spec: EXT-390
 #[test]
 fn ext_390_cancel_all_ends_what_runs_and_drops_what_waits() {
-    let r = rig_with("embed-service-cancel", Bounds::STANDARD, Limits { running: 1, queued: 4, records: 100 });
+    let r = rig_with("embed-service-cancel", Bounds::STANDARD, Limits { running: 1, queued: 4, records: 100, ..Limits::STANDARD });
     r.file("a.fake", b"a");
     r.file("b.fake", b"b");
     r.source.hold.store(true, Ordering::SeqCst);
@@ -366,19 +366,89 @@ fn ext_393_an_export_gets_the_page_as_a_picture_with_a_stable_name_and_a_sentenc
     let abs = r.file("a.fake", b"abcd");
     let _own = use_service(r.service.clone());
     let never = || false;
-    let Exported::Picture(first) = for_export(Path::new("a.fake"), &abs, None, false, &never) else { panic!("a picture") };
+    let Exported::Picture(first) = for_export(Path::new("a.fake"), &abs, None, Form::Pixels, &never) else { panic!("a picture") };
     assert!(first.svg.starts_with("<?xml") && first.name.starts_with("diagram-") && first.name.len() == "diagram-".len() + 16, "{}", first.name);
-    let Exported::Picture(again) = for_export(Path::new("a.fake"), &abs, None, false, &never) else { panic!("a picture") };
+    let Exported::Picture(again) = for_export(Path::new("a.fake"), &abs, None, Form::Pixels, &never) else { panic!("a picture") };
     assert_eq!((again.svg.as_str(), again.name.as_str()), (first.svg.as_str(), first.name.as_str()), "the same page is the same picture and name");
     assert_eq!(r.source.fetched(), 1, "and the second was in the cache");
-    let Exported::Picture(second) = for_export(Path::new("a.fake"), &abs, Some("Second"), false, &never) else { panic!("a picture") };
+    let Exported::Picture(second) = for_export(Path::new("a.fake"), &abs, Some("Second"), Form::Pixels, &never) else { panic!("a picture") };
     assert_ne!(second.name, first.name);
     assert!(first.pixels(1.0).is_ok());
-    let Exported::Failed(why) = for_export(Path::new("a.fake"), &abs, Some("Nope"), false, &never) else { panic!("a sentence") };
+    let Exported::Failed(why) = for_export(Path::new("a.fake"), &abs, Some("Nope"), Form::Pixels, &never) else { panic!("a sentence") };
     assert_eq!(why, "The diagram a.fake is not in the export: There is no page named Nope.");
     r.source.set(Mode::Off);
-    assert!(matches!(for_export(Path::new("a.fake"), &abs, None, false, &never), Exported::Unclaimed), "an add-on that is off: the export does what it does for an unknown file");
+    assert!(matches!(for_export(Path::new("a.fake"), &abs, None, Form::Pixels, &never), Exported::Unclaimed), "an add-on that is off: the export does what it does for an unknown file");
     r.source.set(Mode::Absent);
-    assert!(matches!(for_export(Path::new("a.x.svg"), &abs, None, false, &never), Exported::Unclaimed));
+    assert!(matches!(for_export(Path::new("a.x.svg"), &abs, None, Form::Pixels, &never), Exported::Unclaimed));
     assert_eq!(std::fs::read(&abs).unwrap(), b"abcd");
+}
+
+// spec: EXT-393
+#[test]
+fn ext_393_the_pixels_of_an_export_hold_the_pictures_of_the_page() {
+    let r = rig("export-pixels");
+    let abs = r.file("a.fake", b"abcd");
+    r.source.pictures.lock().unwrap().push(("pic.png".into(), PictureMedia::Png, crate::media::png_bytes(&egui::ColorImage::new([4, 4], vec![egui::Color32::RED; 16])).unwrap()));
+    let _own = use_service(r.service.clone());
+    let Exported::Picture(p) = for_export(Path::new("a.fake"), &abs, None, Form::Pixels, &|| false) else { panic!("a picture") };
+    let img = p.pixels(1.0).unwrap();
+    assert!(img.pixels().any(|px| px.0 == [255, 0, 0, 255]), "the red picture is in the pixels, which the SVG text alone would leave out");
+}
+
+fn tight(recent: u64) -> Service {
+    // (the cache keeps one page, the embeds and the cache together two)
+    Service::new(Bounds { pages: 1, items: usize::MAX, bytes: usize::MAX }, Limits { recent, held: Bounds { pages: 2, items: usize::MAX, bytes: usize::MAX }, ..Limits::STANDARD })
+}
+
+fn rig_over(tag: &str, service: Service) -> Rig {
+    let source = FakeSource::new();
+    service.set_source(Some(source.clone()));
+    Rig { dir: TestDir::new(tag), ctx: Context::default(), source, service }
+}
+
+// spec: EXT-390
+#[test]
+fn ext_390_over_the_bounds_the_page_of_the_embed_looked_at_longest_ago_goes_and_is_asked_for_again() {
+    let r = rig_over("embed-service-room", tight(2));
+    for name in ["a.fake", "b.fake", "c.fake"] {
+        r.file(name, name.as_bytes());
+        r.ready(name, &PageSel::First, at(1));
+    }
+    assert!(matches!(r.look("a.fake", &PageSel::First, at(1), false), Seen::Loading), "the oldest was let go: loading when it is looked at again");
+    assert!(matches!(r.look("b.fake", &PageSel::First, at(1), false), Seen::Ready(_)));
+    assert!(matches!(r.look("c.fake", &PageSel::First, at(1), false), Seen::Ready(_)));
+    assert_eq!(r.source.fetched(), 3);
+    r.ready("a.fake", &PageSel::First, at(1));
+    assert_eq!(r.source.fetched(), 4, "and it is asked for again when it is on the screen");
+}
+
+// spec: EXT-390
+#[test]
+fn ext_390_the_pages_on_the_screen_stay_and_the_page_that_has_no_room_says_so_and_asks_for_nothing_more() {
+    let r = rig_over("embed-service-crowded", tight(50));
+    for name in ["a.fake", "b.fake", "c.fake"] {
+        r.file(name, name.as_bytes());
+    }
+    let look = |name: &str| r.look(name, &PageSel::First, at(1), true);
+    let mut said = None;
+    poll_until("the third page has no room", || {
+        look("a.fake");
+        look("b.fake");
+        if let Seen::Failed(why) = look("c.fake") {
+            said = Some(why);
+        }
+        said.is_some() || r.source.fetched() > 3
+    });
+    assert!(said.as_deref().is_some_and(|w| w.contains("Too many large diagrams")), "{said:?}");
+    for _ in 0..200 {
+        assert!(matches!(look("a.fake"), Seen::Ready(_)) && matches!(look("b.fake"), Seen::Ready(_)));
+        assert!(matches!(look("c.fake"), Seen::Failed(_)));
+    }
+    assert_eq!(r.source.fetched(), 3, "no fetch after it, however often they are looked at");
+    // (c is not looked at for a while; the next look asks again)
+    for _ in 0..100 {
+        look("a.fake");
+        look("b.fake");
+    }
+    assert!(matches!(look("c.fake"), Seen::Loading), "tried again after it was away");
 }

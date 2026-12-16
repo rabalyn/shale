@@ -375,7 +375,7 @@ impl<'a> Body<'a> {
     /// file). None when no usable format claims the file: it is then what it always was. A diagram that fails is a line in the place of it and a warning of the export.
     fn diagram_picture(&self, link: &LinkSpan, (rel, abs): (&std::path::Path, &std::path::Path), column: f32) -> Option<Result<Vec<String>, String>> {
         use crate::diagram_embed::{for_export, Exported};
-        let made = match for_export(rel, abs, link.heading.as_deref(), false, &|| false) {
+        let made = match for_export(rel, abs, link.heading.as_deref(), crate::diagram_embed::Form::Pixels, &|| false) {
             Exported::Unclaimed => return None,
             Exported::Failed(why) => Err(why),
             Exported::Picture(p) => p.pixels(2.0).and_then(|img| crate::diagram::png(&img)).map(|png| (p.size_in(link.embed_width(), link.embed_ask().height, column), format!("{}.png", p.name), png)),

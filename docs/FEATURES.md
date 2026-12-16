@@ -941,7 +941,7 @@ Every layer of every system as a picture is in [KEYMAP.md](KEYMAP.md); the same 
   the first page of that name (an unknown name is said in words), in the editor and the reading view, with the size of every
   embed (`|300`, `|300x200`); a click opens the tab at that page, and so does a link `[[x.drawio#Page name]]`. Pages are read once
   for a file at a version of the add-on (kept in memory only, never in the vault) off the window's thread, and only for an embed
-  that is on the screen. The built-in PDF, the LaTeX export and the site show the page too (as a picture, a PNG next to the `.tex`,
+  that is shown (a bounded number are held at once). The built-in PDF, the LaTeX export and the site show the page too (as a picture, a PNG next to the `.tex`,
   an SVG file); a diagram that cannot be had is a sentence in the report of the export, never a hole and never a failed export.
   Without the add-on a file is what it was (an unknown file, or the picture for `Name.x.png`).
 

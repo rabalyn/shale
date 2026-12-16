@@ -1,7 +1,7 @@
 //! The service of the embeds and the exports (EXT-362, EXT-388): **what a frame asks is answered from memory, and the work is done on jobs.**
 //!
 //! [`Service::look`] is what the editor, the reading view and the other places that show an embed call each frame. It looks the file up in a table (no file is read, no session started), says
-//! whether the page is [`Seen::Ready`], on its way, or failed with a sentence, and, only for an embed that is on the screen (`Want::visible`), queues a job when what it knows is not
+//! whether the page is [`Seen::Ready`], on its way, or failed with a sentence, and, only for an embed that the caller says is visible (`Want::visible`: the reading view looks at the screen; the editor says it of every embed it plans, which for a note that is not sliced is all of them, and leans on the bounds below), queues a job when what it knows is not
 //! of the file as the vault's index sees it now (the modification time) or of the add-on as it is now (its version). At most [`MAX_RUNNING`] jobs run at a time and at most [`MAX_QUEUED`] wait; an
 //! embed that does not fit the queue asks again at its next frame. The job reads the file (within the limit of its format), digests it, and looks the page up in the cache by digest, add-on and
 //! version; only a miss opens a session in the helper ([`PageSource::fetch`]). The page that was shown stays until its new one is there, a file that cannot be read again is a failure, and an embed
@@ -17,7 +17,7 @@ use super::source::{Ask, Claim, PageSel, PageSource, Usable};
 use crate::busy::Cancel;
 use crate::i18n::tr_args;
 use eframe::egui::Context;
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, RwLock};
 use std::time::SystemTime;
@@ -39,7 +39,7 @@ pub struct Want<'a> {
     /// The modification time of the file as the vault's index has it: a change of it is what makes the page be read again, nothing is polled.
     pub stamp: Option<SystemTime>,
     pub page: &'a PageSel,
-    /// The embed is on the screen. Only such an embed starts a job.
+    /// The caller says the embed is to be shown now. Only such an embed starts a job.
     pub visible: bool,
 }
 
@@ -78,6 +78,8 @@ struct Record {
     failed: Option<String>,
     busy: Busy,
     used: u64,
+    /// The page was not kept: too many large diagrams were shown at once. It is tried again when the embed was not looked at for a while, or the file or the add-on changed.
+    crowded: bool,
 }
 
 /// A job that waits or runs.
@@ -105,10 +107,14 @@ pub struct Limits {
     pub running: usize,
     pub queued: usize,
     pub records: usize,
+    /// What the pages that are shown may hold together, the cache and the embeds counted once for each page (a page that both hold is one page).
+    pub held: Bounds,
+    /// An embed that was looked at in the last this many looks is on the screen: its page is never let go to make room.
+    pub recent: u64,
 }
 
 impl Limits {
-    pub const STANDARD: Limits = Limits { running: MAX_RUNNING, queued: MAX_QUEUED, records: MAX_RECORDS };
+    pub const STANDARD: Limits = Limits { running: MAX_RUNNING, queued: MAX_QUEUED, records: MAX_RECORDS, held: Bounds { pages: 96, items: 150_000, bytes: 384 << 20 }, recent: 256 };
 }
 
 struct Inner {
@@ -136,6 +142,8 @@ pub struct Service {
 /// The result of the work of one job.
 enum Done {
     Page(Arc<Embedded>),
+    /// The page is there but there is no room for it among the pages that are shown.
+    Crowded,
     Failed(String),
     Cancelled,
 }
@@ -174,8 +182,10 @@ impl Service {
         st.tick += 1;
         let tick = st.tick;
         let rec = record(&mut st.records, want.abs, want.page, self.inner.limits.records);
+        let away = tick.saturating_sub(rec.used);
         rec.used = tick;
-        let current = rec.settled.as_ref().is_some_and(|s| s.stamp == want.stamp && s.addon == usable.addon && s.version == usable.version);
+        let crowded_for_long = rec.crowded && away > self.inner.limits.recent;
+        let current = !crowded_for_long && rec.settled.as_ref().is_some_and(|s| s.stamp == want.stamp && s.addon == usable.addon && s.version == usable.version);
         let seen = match (&rec.shown, &rec.failed) {
             (Some(page), _) => Seen::Ready(Arc::clone(page)),
             (None, Some(why)) if current => Seen::Failed(why.clone()),
@@ -205,7 +215,7 @@ impl Service {
         match resolve(&self.inner, source.as_ref(), &pending, cancelled) {
             Done::Page(page) => Seen::Ready(page),
             Done::Failed(why) => Seen::Failed(why),
-            Done::Cancelled => Seen::Failed(crate::i18n::tr("diagram-embed-cancelled")),
+            Done::Cancelled | Done::Crowded => Seen::Failed(crate::i18n::tr("diagram-embed-cancelled")),
         }
     }
 
@@ -240,7 +250,7 @@ fn record<'a>(records: &'a mut HashMap<PathBuf, Vec<Record>>, abs: &Path, page: 
         if records.values().map(Vec::len).sum::<usize>() >= most {
             forget_oldest(records);
         }
-        records.entry(abs.to_path_buf()).or_default().push(Record { page: page.clone(), settled: None, shown: None, failed: None, busy: Busy::Idle, used: 0 });
+        records.entry(abs.to_path_buf()).or_default().push(Record { page: page.clone(), settled: None, shown: None, failed: None, busy: Busy::Idle, used: 0, crowded: false });
     }
     find(records, abs, page).expect("the record was just made")
 }
@@ -303,18 +313,65 @@ fn resolve(inner: &Inner, source: &dyn PageSource, job: &Pending, cancelled: &dy
     }
 }
 
+/// The items, the bytes and the pages that the cache and the embeds hold together, each page once.
+fn held_by(st: &State, extra: &Arc<Embedded>) -> Bounds {
+    let mut seen: HashSet<*const Embedded> = HashSet::new();
+    let mut total = Bounds { pages: 0, items: 0, bytes: 0 };
+    let shown = st.records.values().flatten().filter_map(|r| r.shown.as_ref());
+    for page in st.cache.pages().chain(shown).chain(std::iter::once(extra)) {
+        if seen.insert(Arc::as_ptr(page)) {
+            total = Bounds { pages: total.pages + 1, items: total.items.saturating_add(page.cost().items), bytes: total.bytes.saturating_add(page.cost().bytes) };
+        }
+    }
+    total
+}
+
+/// Makes room for `page` among the pages that are held: while the bounds of `limits.held` are over, the page of the embed that was looked at longest ago (and not in the last
+/// `limits.recent` looks) and that nothing else holds is let go (that embed is asked for again when it is looked at); false when nothing can be let go and it is still over.
+fn make_room(st: &mut State, limits: &Limits, page: &Arc<Embedded>) -> bool {
+    loop {
+        let held = held_by(st, page);
+        if held.pages <= limits.held.pages && held.items <= limits.held.items && held.bytes <= limits.held.bytes {
+            return true;
+        }
+        let (tick, cache) = (st.tick, &st.cache);
+        let oldest = st
+            .records
+            .iter()
+            .flat_map(|(path, list)| list.iter().filter(|r| r.used.saturating_add(limits.recent) < tick && r.shown.as_ref().is_some_and(|p| !cache.holds(p))).map(move |r| (r.used, path.clone(), r.page.clone())))
+            .min_by_key(|(used, _, _)| *used);
+        let Some((_, path, at)) = oldest else { return false };
+        if let Some(rec) = find(&mut st.records, &path, &at) {
+            rec.shown = None;
+            rec.settled = None;
+        }
+    }
+}
+
 /// A job ended (also by a panic): its embed has the page or the sentence, and the next job starts.
 fn finish(inner: &Arc<Inner>, job: &Pending, done: Result<Done, String>, ctx: &Context) {
     {
         let mut st = inner.lock();
         st.running = st.running.saturating_sub(1);
+        // a page that arrives needs room among the pages that are held: the ones of embeds that were not looked at for a while are let go, and when that is not enough the page is not kept
+        let done = match done {
+            Ok(Done::Page(page)) if !make_room(&mut st, &inner.limits, &page) => Ok(Done::Crowded),
+            other => other,
+        };
         if let Some(rec) = find(&mut st.records, &job.abs, &job.page) {
             rec.busy = Busy::Idle;
             let settled = Settled { stamp: job.stamp, addon: job.usable.addon.clone(), version: job.usable.version.clone() };
+            rec.crowded = false;
             match done {
                 Ok(Done::Page(page)) => {
                     rec.shown = Some(page);
                     rec.failed = None;
+                    rec.settled = Some(settled);
+                }
+                Ok(Done::Crowded) => {
+                    rec.shown = None;
+                    rec.failed = Some(crate::i18n::tr("diagram-embed-too-many"));
+                    rec.crowded = true;
                     rec.settled = Some(settled);
                 }
                 Ok(Done::Failed(why)) | Err(why) => {

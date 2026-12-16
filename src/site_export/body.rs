@@ -241,7 +241,7 @@ fn claimed(rel: &Path) -> bool {
 fn diagram_target(env: &Env, st: &mut State, from: &Path, rel: &Path, l: &LinkSpan) -> Target {
     use crate::diagram_embed::{for_export, Exported};
     let name = rel.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    match for_export(rel, &env.vault.abs(rel), l.heading.as_deref(), true, &|| false) {
+    match for_export(rel, &env.vault.abs(rel), l.heading.as_deref(), crate::diagram_embed::Form::Site, &|| false) {
         Exported::Unclaimed => Target::Plain,
         Exported::Failed(why) => {
             let w = format!("{}: {why}", crate::vault::rel_to_string(from));

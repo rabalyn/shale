@@ -1980,7 +1980,7 @@ impl<'a> Writer<'a> {
             return true;
         }
         let ask = link.embed_ask();
-        let made = match crate::diagram_embed::for_export(t, abs, link.heading.as_deref(), false, &|| self.stopped()) {
+        let made = match crate::diagram_embed::for_export(t, abs, link.heading.as_deref(), crate::diagram_embed::Form::Pixels, &|| self.stopped()) {
             crate::diagram_embed::Exported::Unclaimed => return false,
             crate::diagram_embed::Exported::Failed(why) => Err(why),
             crate::diagram_embed::Exported::Picture(p) => p.pixels(2.0).map(|img| (p.size_in(ask.width, ask.height, ref_w), img)),

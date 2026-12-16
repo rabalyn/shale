@@ -20,7 +20,7 @@ pub(crate) mod test_source;
 
 pub use embed::{face, fitted, paint, Face, Place};
 pub use embedded::Embedded;
-pub use export::{for_export, Exported, Picture};
+pub use export::{for_export, Exported, Form, Picture};
 pub use service::service;
 #[cfg(test)]
 pub use service::{use_service, Service};
