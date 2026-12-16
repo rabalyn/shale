@@ -388,7 +388,7 @@ impl ShaleApp {
         }
     }
 
-    /// The end of the program, after the open files are saved and before the history snapshot (#1431): the updates that are left are finished as
+    /// The end of the program (`program_end.rs`, `end_saves`), after everything else is saved and before the history snapshot (#1431): the updates that are left are finished as
     /// [`Self::groups_finish_now`] does, within the same bound. Nobody sees a message then, so what could not be done is written as plain text into the
     /// recovery folder (the next start tells about it). It is not done again at the next start on purpose: a change that is applied late could be wrong
     /// (owner to confirm).

@@ -13,7 +13,7 @@ use super::links;
 use super::preview::{self, Preview};
 use super::private;
 use super::BoxRef;
-use super::{box_availability, device_hints, encryption_line, server_of, take_send_key, Availability};
+use super::{box_gate, device_hints, encryption_line, server_of, take_send_key, Availability};
 use crate::chat::item_ui;
 use crate::chat::state::ChatState;
 use crate::chat::{Encryption, IdentityAction};
@@ -36,11 +36,7 @@ const PREVIEW_HEIGHT: f32 = 220.0;
 /// `rects` collects the controls by name for the UI tests.
 pub fn show(ui: &mut Ui, st: &mut ChatState, b: &BoxRef, vault: Option<&Vault>, rects: &mut Vec<(String, Rect)>) -> bool {
     let chat = &b.chat;
-    let avail = {
-        let Some(a) = st.accounts.iter().find(|a| a.entry.id == chat.account) else { return false };
-        let Some(room) = a.rooms.get(&chat.room) else { return false };
-        box_availability(a, room, b.thread.as_deref())
-    };
+    let Some((_, avail)) = box_gate(st, b) else { return false };
     let mut ask = false;
     egui::Panel::bottom(egui::Id::unique(("chat-composer", &b.thread))).resizable(false).show(ui, |ui| {
         ui.add_space(4.0);

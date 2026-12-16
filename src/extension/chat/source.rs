@@ -412,7 +412,9 @@ impl ProtocolChatSource {
         let worker = std::thread::Builder::new().name("chat-media".into()).spawn({
             let key = key.clone();
             move || {
-                let result = spool.take(&blob, max).map_err(|e| format!("The file could not be read: {e}"));
+                // (a panic ends with an answer too: the file is not left loading for ever, CRASH-012)
+                let result = crate::jobs::catch_job(crate::job_failure::Job::ChatFiles, || spool.take(&blob, max).map_err(|e| format!("The file could not be read: {e}")))
+                    .unwrap_or_else(|_| Err("The file could not be read: Shale had an internal error.".to_string()));
                 let update = if archive { ChatUpdate::ArchiveFile { key, result } } else { ChatUpdate::Media { key, result } };
                 lock(&ready).push_back(Ready::Update(update));
                 wake();
@@ -430,16 +432,19 @@ impl ProtocolChatSource {
         let worker = std::thread::Builder::new().name("chat-upload".into()).spawn({
             let command = command.clone();
             move || {
-                let sent = spool.put(&bytes).map_err(|e| format!("The file could not be prepared: {e}")).and_then(|blob| {
-                    let params = ChatCommandParams { account, command: send_file_cmd(&room, &name, &mime, blob.clone()) };
-                    match params.validate() {
-                        Ok(()) => Ok((blob, serde_json::to_value(&params).map_err(|e| e.to_string())?)),
-                        Err(e) => {
-                            spool.remove(&blob);
-                            Err(e.to_string())
+                let sent = crate::jobs::catch_job(crate::job_failure::Job::ChatFiles, || {
+                    spool.put(&bytes).map_err(|e| format!("The file could not be prepared: {e}")).and_then(|blob| {
+                        let params = ChatCommandParams { account, command: send_file_cmd(&room, &name, &mime, blob.clone()) };
+                        match params.validate() {
+                            Ok(()) => Ok((blob, serde_json::to_value(&params).map_err(|e| e.to_string())?)),
+                            Err(e) => {
+                                spool.remove(&blob);
+                                Err(e.to_string())
+                            }
                         }
-                    }
-                });
+                    })
+                })
+                .unwrap_or_else(|_| Err("The file could not be prepared: Shale had an internal error.".to_string()));
                 let item = match sent {
                     Ok((blob, params)) => Ready::Upload { room, name, blob, pending: link.request(CHAT_COMMAND, params), command },
                     Err(why) => Ready::Update(failure(&command, &why)),

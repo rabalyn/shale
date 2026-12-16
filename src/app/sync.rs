@@ -299,7 +299,9 @@ impl ShaleApp {
 
     /// The lock of [`Self::hold_sync_tree`] and what to do about a move of the source folders that ended while it waited (#1372).
     pub(super) fn hold_or_follow(&mut self) -> TreeHold {
-        let Some(g) = self.sync.tree.hold_for(self.sync.tree_wait.unwrap_or(self.tree_wait)) else {
+        // a wait for the lock ends when the system asks the program to end (DATA-038), unless it is the work of the end itself that waits
+        let give_up = self.program_end.give_up_waiting();
+        let Some(g) = self.sync.tree.hold_for_until(self.sync.tree_wait.unwrap_or(self.tree_wait), give_up) else {
             if !std::mem::replace(&mut self.sync.tree_told, true) {
                 self.toast("The sync is still changing files in the vault, so nothing was saved yet. Your edits are kept and are saved when it is done".to_string());
             }

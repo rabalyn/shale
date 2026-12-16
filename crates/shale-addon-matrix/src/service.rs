@@ -325,9 +325,9 @@ impl Service {
             Event::Chat { account, update } => self.on_update(&account, *update),
             Event::SessionEnded { account, message } => self.out.notify(CHAT_UPDATE, ChatNotification { account: self.host(&account), notice: ChatNotice::Account { info: ended(&message) } }),
             Event::SignedIn { account, restored: false } => self.flow_done(Ok(account_json(&account))),
-            Event::Failed { command: "sign in", message } => self.flow_done(Err(message)),
+            Event::Failed { command: AccountCommand::SignIn, message } => self.flow_done(Err(message)),
             Event::ServerVersions { versions, .. } => self.versions_done(Ok(versions)),
-            Event::Failed { command: "server versions", message } => self.versions_done(Err(message)),
+            Event::Failed { command: AccountCommand::ServerVersions, message } => self.versions_done(Err(message)),
             Event::SignInProgress { .. } | Event::SignedIn { .. } => {}
             Event::Failed { command, message } => self.out.notify(CHAT_UPDATE, ChatNotification { account: "none".to_string(), notice: ChatNotice::Error { message: format!("{command}: {message}") } }),
             Event::RestoreFailed { account, message } => self.out.notify(CHAT_UPDATE, ChatNotification { account: self.host(&account.id), notice: ChatNotice::Error { message } }),

@@ -30,6 +30,8 @@ base and shared, never another feature.
 - `known_vaults` the vaults Shale knows (name and canonical path), kept in the global config; use it to list, add or find a vault.
 - `logins` the logins registry (EXT-194): the name, server and user name of a login that add-ons' accounts can name, with its password in the keyring (`shale/login/<id>`); use it for a login of a server that more than one add-on may use, never to keep a password in a file.
 - `vault_state` versioned JSON files with migrations, and the per-vault files in `<vault>/.shale/`; use it for any settings or state file that must survive a format change.
+- `crash_report` the report of a crash of the window (CRASH-002 to CRASH-008): its text and limits, the folder `<data>/shale/crashes` (user only, the 10 newest kept, a mark for a report that was not shown), the rule of a crash that repeats and the copies of tab lists; use it to write, list or read a report, and read a report file only through `load`, which checks it as input.
+- `notice_stack` draws the notices at the bottom left of the window (the recovery folder, a crash that could not show its window, a kept post) one above the other by their measured height; draw every such notice with `notice`, never at a place of its own.
 - `recovery` puts text that could not be saved at exit into the recovery folder and tells the person at the next start; use it when a buffer cannot be written.
 - `trash` what is in the vault's `.trash/<date>/` and its automatic emptying; use it to list or tidy the trash (moving to it is in `vault`).
 - `source_folders` the one function that says which folders Shale itself fills from an outside source; use it to leave them out of orphan and link rules, ignore rules, publishing and the personal-data check.
@@ -77,7 +79,10 @@ base and shared, never another feature.
 
 ## Background jobs, programs, network and secrets
 
-- `jobs` background jobs that always end, with a result or the message of a panic; start every slow job through it, never a bare `thread::spawn`.
+- `run_mark` the mark of a run in the data folder (version, start of the run, start of the computer), written by the normal window that holds the instance lock and removed at every end that is no crash; the next start reads it first and keeps a notice that the last run did not end properly (CRASH-009, CRASH-010); use `end` or `settle` where a new way of ending the program is added.
+- `session_end` hears the system end the session (SIGTERM, SIGHUP, SIGINT; `WM_ENDSESSION` on Windows) and sets a flag the window reads in `logic`; `install` it only for a start with a window, read `process().requested()`, say `finish()` when the saving is done (DATA-038, DATA-027).
+- `jobs` background jobs that always end, with a result or the message of a panic; start every slow job through it, never a bare `thread::spawn`. `jobs::catch_job(Job::…)` where a panic is an error in Shale; `jobs::catch` where it is an expected result (a damaged file).
+- `job_failure` the name of a job that failed (the enum `Job`, with its translated sentence), one report for each place and run in the folder of crash reports, kept apart from the reports of crashes, and the notes the window shows (CRASH-012); add a value of `Job` for a new kind of job, never a text of your own.
 - `scheduler` when an idle window next needs a frame: a tick names its due time (`wake_at`, `wake_in`), the window asks egui for one repaint at the earliest and for a safety frame at least once a minute; use it for every timer that is looked at in a tick (autosave, state save, undo, a day change), never a `request_repaint_after` of your own for a due time, and `scheduler::now` / `advance` for the clock a test moves.
 - `program` finds the external programs (ffmpeg, pandoc) and starts them confined or unconfined, with the usual folders added to `PATH`; use it to run or find an external program.
 - `proc_run` runs a program without a shell, in its own process group, with timeout and cancel, and ends its children too; use it for TeX and managed installs.
@@ -119,6 +124,7 @@ base and shared, never another feature.
 - `ui_text` helpers to shape a line of text for a label, a post's links and opening a web address; use it so no source uses another for this.
 - `encoding` base64 (standard and URL), percent and form encoding (`percent_path` for a path with its `/`), and the character sets of text (UTF-8, UTF-16, Windows-1252, ISO-8859-1, -2 and -15, Windows-1250 and -1251, KOI8-R: hand-written tables, `Charset::decode_single`, `encode_single`, `from_label`, and `detect`, which finds the set a file is in, ADR-0079); use it for any text that is not UTF-8 and for base64 and percent encoding, never a crate or a second table.
 - `digest` SHA-256 (bytes or hex) and FNV-1a (a short stable file name for an address).
+- `kept_file` the read, the write and the remove of a file that Shale keeps on this computer for later, outside a vault (the kept post, the chat messages that could not leave): a read of at most a given size, a whole atomic write into a folder of 0700 with a file of 0600, and a remove that does not mind a missing file; use it for such a file, never your own `fs` calls.
 - `random` random bytes and ids from the operating system; use it for ids and nonces.
 - `time` date and time without a date library: civil dates, day numbers, local time, named time zones, a freezable clock; use it for every date calculation and for the month names (`MONTHS`, `MONTHS_SHORT`: English, also what RFC 2822 and IMAP need), never a list of your own.
 - `today` today's date as a name; use it to name folders and records by day.

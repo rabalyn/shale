@@ -617,14 +617,22 @@ impl TreeLock {
 
     /// Wait for the lock for at most `limit`.
     pub fn hold_for(&self, limit: Duration) -> Option<TreeGuard> {
+        self.hold_for_until(limit, || false)
+    }
+
+    /// Wait for the lock for at most `limit`, and stop waiting at once when `give_up` says so (the system asked the program to end, DATA-038): the
+    /// window's thread must not sit in a wait of half a minute while the work of the end is due. `give_up` is looked at every 50 ms of the wait and
+    /// never when the lock is free.
+    pub fn hold_for_until(&self, limit: Duration, give_up: impl Fn() -> bool) -> Option<TreeGuard> {
+        const LOOK: Duration = Duration::from_millis(50);
         let end = Instant::now() + limit;
         let mut state = self.state();
         while state.held {
             let left = end.saturating_duration_since(Instant::now());
-            if left.is_zero() {
+            if left.is_zero() || give_up() {
                 return None;
             }
-            state = self.0 .1.wait_timeout(state, left).unwrap_or_else(PoisonError::into_inner).0;
+            state = self.0 .1.wait_timeout(state, left.min(LOOK)).unwrap_or_else(PoisonError::into_inner).0;
         }
         state.held = true;
         Some(TreeGuard(self.clone()))

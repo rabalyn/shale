@@ -297,6 +297,15 @@ impl Files {
         Some(p.cand.rel.clone())
     }
 
+    /// The names of the files of an account that the account's client was not given yet (CHAT-575): the ones that wait for their question, the ones of a send that
+    /// is not confirmed whole, and the uploads that are not given. Their bytes are not kept, so these are lost when the account is gone.
+    pub fn unsent_names(&self, account: &str) -> Vec<String> {
+        let asking = self.asking.iter().filter(|p| p.chat.account == account).map(|p| p.cand.name.clone());
+        let sessions = self.sessions.values().filter(|s| s.chat.account == account).flat_map(|s| s.confirmed.iter().map(|(c, _)| c.name.clone()));
+        let uploads = self.uploads.iter().filter(|u| u.chat.account == account && !u.is_given()).map(|u| u.name.clone());
+        asking.chain(sessions).chain(uploads).collect()
+    }
+
     /// Drop the files of an account that is gone.
     pub fn forget_account(&mut self, account: &str) {
         self.asking.retain(|p| p.chat.account != account);
@@ -542,8 +551,7 @@ impl ChatState {
         if files.is_empty() {
             return self.send_message(chat);
         }
-        let blocked = self.account(&chat.account).and_then(|a| a.rooms.get(&chat.room).map(|r| super::composer::availability(a, r)));
-        if let Some(super::composer::Availability::Off(why)) = blocked {
+        if let Some((_, super::composer::Availability::Off(why))) = super::composer::box_gate(self, &chat.into()) {
             self.messages.push(why);
             return false;
         }
@@ -557,6 +565,11 @@ impl ChatState {
     pub fn confirm_file(&mut self) {
         let Some(session) = self.files.confirm_front() else { return };
         let chat = session.chat.clone();
+        // an account that is being signed out starts no upload, and its box keeps its text (CHAT-575)
+        if let Some((_, super::composer::Availability::Off(why))) = super::composer::box_gate(self, &(&chat).into()) {
+            self.messages.push(why);
+            return;
+        }
         if session.with_text {
             // the box must still hold what was confirmed: if the text or its links changed meanwhile, nothing is sent
             let same = self.composer.candidates(&chat).iter().map(|c| &c.rel).eq(session.confirmed.iter().map(|(c, _)| &c.rel));

@@ -1842,7 +1842,10 @@ key or a passphrase, never looks a key up on the network by itself, and tells yo
   4.5 and later); for an older Mastodon server the post's web address is put into the text and
   the box says so. Bluesky links, mentions and hashtags become clickable. When it is sent the box
   closes and the post waits behind the "new posts" button (the view does not move); a failed send
-  keeps your text. **Mastodon accounts need the permission to write**: new sign-ins ask for it;
+  keeps your text. A post you are writing is **kept on this computer** (not in a vault, readable by you only), also at a
+  crash or a normal end: the next start offers **Continue writing** or **Discard** in a notice (nothing opens by itself; a post
+  that was being sent is marked "may be out already"; for a reply or quote only a reference to the post is kept, never its text; it is never sent for you and never more public than it was) (#1459). When the account of the post drops out of the settings, or the tab of the box is closed, the post is offered at once in the same notice (**Continue writing** for the same account, **Copy the text**, **Discard**); nothing is sent or dropped (#1511, #1525). When the post cannot be kept (the file in its folder cannot be read or set aside), the box says in a red line that it is not saved while you write, with the path of that file (#1529).
+  **Mastodon accounts need the permission to write**: new sign-ins ask for it;
   an account you signed in to before with read-only access keeps reading, and the first like,
   boost, reply or post says "Sign in again to allow writing" and opens that account's **Edit**
   sign-in.
@@ -1910,7 +1913,7 @@ a made-up university, Northfield University (`matrix.northfield.example`, login 
   browser (the password is typed there, never in Shale), the steps are shown, with the address as a link when the
   browser did not open, and **Cancel** (CHAT-151). The older single sign-on is under **Advanced**. Accounts come back
   at the next start; **Sign out** ends the device on the server, **Forget locally** removes it here only, and a
-  session the server ended offers **Sign in again**. **Add demo account** adds a made-up account with made-up
+  session the server ended offers **Sign in again** (which keeps the messages that were not sent yet). **Sign out**, **Forget locally** and **Remove** ask **Delete unsent messages?** first when messages, typed text or files of the account would be deleted (CHAT-575). **Add demo account** adds a made-up account with made-up
   rooms (no server is asked). The first account puts the speech-bubble **Chat** icon in the ribbon (it can be moved to
   the right sidebar like Mail and Feeds) (CHAT-104).
 - The real account's rooms, spaces (with their rooms), direct messages and timelines come from the Matrix server
@@ -2004,6 +2007,8 @@ a made-up university, Northfield University (`matrix.northfield.example`, login 
   message for six quick emoji and the full picker, or **React…** in its menu; a click on a chip toggles your own reaction, with no undo window and no question).
   The vault's notes follow all of it as they follow other people's messages (CHAT-538). A room's notification mode
   (all messages, mentions only, mute) can be changed from the room's menu.
+- **A message that could not leave** (CHAT-565, SEC-102, #1477): a sent message that the client did not confirm before Shale ended is kept in a plain, owner-only file in the data folder: not encrypted, readable by whoever can read your files or backups and comes back into its box at the next start with a notice that names the room, marked "may have been sent" when it was handed over; it is never sent by itself. Only sent messages are kept; Discard keeps nothing; the person's own sign-out, forget or removal deletes them after a question that counts them; the file goes when no message is left.
+- **Messages that wait for their account** (CHAT-575, #1495): when an account drops out of the settings (edited, damaged, rolled back or synced file) its held and unconfirmed messages are kept in that file at once, with the Matrix user ID and the room's name, shown by a line "N messages wait for an account that is not in the settings." and a window with Copy and Delete…, and go back to their boxes (never sent by themselves) when the account is back under its own id or the same Matrix user signs in again. Typed text stays in memory only.
 - **Files as attachments** (CHAT-524 to CHAT-529, #847): a `[[link]]` or an embed `![[…]]` in the box that names **exactly one file of the vault**
   becomes a chip under the box (name, kind, size, a cross to take it out); a link that names none, several or a folder is shown
   in red with the reason and goes as plain text. Pressing Send asks about **every** file in a dialog of its own, one after the
@@ -2241,6 +2246,9 @@ installer and `tlmgr` connect to the mirror only (SEC-060).
   are kept"): social pictures 30 days and 500 MB, social posts 365 days and 10 000 per account,
   the newest 3 mail index backups, damaged copies forever, undo histories 30 days, the debug log 10 MB. Every value can
   also be "forever" / "no limit".
+- **The mark of a run** (`<data folder>/shale/run-mark.json`, a few bytes: the version, when the run started and when the computer started) is written by the window of the one Shale that runs and removed when it ends in good order, at a logout or a shutdown, and for the restart after an update. A mark that is still there at the next start, of the same run of the computer and with no crash report of that run, gives the notice "Shale did not end properly last time" (no reason is known; the system may have ended it), which stays until it is closed. Nothing is said after a restart of the computer.
+- **Crash reports** (`<data folder>/shale/crashes`) are the reports that Shale writes when the window stops because of an error in the program (see the guide note "Notes and links", "When Shale crashes"). The row lists their size and clears them after asking; the writer keeps the 10 newest, so there is no retention setting. They are readable by you only and are never sent.
+- **Jobs in the background that fail** (#1451): a job that fails because of an error in Shale (the search, a command for a chat account, a chat file, the mail index, fetching mail, reading a font, the keyboard layout, a network request of an add-on) does not end Shale. It ends with an error, one report per place in the source and run is written beside the crash reports (`job-<time>-<n>.txt`, first line "Shale job report", kept apart: the 10 newest of each kind), and the window shows one notice for the kind of job, with how often and where the report is; a job whose feature shows its own error gets only the report. A search that failed says so in the lists and never "Nothing found"; every command of the chat accounts ends with a result or an error.
 - A cleanup runs in the background a minute after the start (when the last one is more than a
   day ago) and then daily, and 2 seconds after you change a setting. It never touches your notes,
   files or mail.
@@ -2263,6 +2271,7 @@ installer and `tlmgr` connect to the mirror only (SEC-060).
 - **Which vault**: `--vault <folder>`, else the vault that holds the path of the command (a folder with a `.shale` or
   `.obsidian` folder), else the one holding the current folder; a command that changes a vault never takes the vault opened last.
 - **Windows**: `shale.com` next to `shale.exe` makes `cmd.exe` wait for it and pass its exit code on.
+- **A window that cannot open** (BUILD-079, BUILD-080, #1441): Shale says why on stderr (with the system's own words) and on the desktop (a notification of urgency critical on Linux, else `zenity`, `kdialog` or `xmessage`; a message box on Windows; `osascript` on macOS), names what is missing and what to try (no display, missing Wayland, X11 or keyboard libraries with package names, no usable graphics driver with `WGPU_BACKEND=gl` or `vulkan`, any other error, or a window that had to close), and ends with exit code 1. No desktop message in a run of `--screenshot`, `--record` or `--keys`.
 - **A running Shale** (CLI-011, CLI-013, CLI-015, CLI-016; `--instance start` opens the window when none runs, #754; the setting **Start Shale when I log in**, CFG-090): the window listens on a socket only the same user can use (a Unix
   socket in `$XDG_RUNTIME_DIR/shale`, a named pipe on Windows; the TCP port of the second-start hand-over is gone). A second
   start, the web clipper's native host and the command line talk to it in JSON-RPC lines. `--instance require` needs a
