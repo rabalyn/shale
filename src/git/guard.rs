@@ -10,6 +10,7 @@
 //! checked)**; the second is remembered for this version of the file (its git blob id) in `.shale/push-checked.json`,
 //! so a change of the file asks again.
 
+use super::names;
 use super::*;
 use std::collections::BTreeMap;
 
@@ -45,8 +46,11 @@ impl Why {
 /// A file the push would send and the person has not checked.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Finding {
-    /// Vault-relative, with `/`.
+    /// Vault-relative, with `/`, for a person to read (a name that is not UTF-8 shows U+FFFD).
     pub path: String,
+    /// The same path as git has it, lossless (#1475): what is read, held back and found again, and what [`checked_key`] makes the key of the list of checked files from, so
+    /// a file whose name is not UTF-8 is approved under its own bytes and never on the strength of another name.
+    pub at: PathBuf,
     /// The git blob id of the version: what was checked.
     pub blob: String,
     pub why: Why,
@@ -75,16 +79,34 @@ impl Checked {
     }
 
     /// This version of the file was checked.
-    pub fn has(&self, path: &str, blob: &str) -> bool {
-        self.0.get(path).is_some_and(|b| b == blob)
+    pub fn has(&self, path: impl AsRef<Path>, blob: &str) -> bool {
+        self.0.get(&checked_key(path.as_ref())).is_some_and(|b| b == blob)
     }
+}
+
+/// The key of the list of checked files for `path`: the name with `/` when it is text (the file format of before), else a NUL and the hex of the bytes. NUL is in no file name,
+/// so no file can have a key like that, JSON escapes it, and an older Shale just finds no file for it. The one function that makes a key: `Checked::has` and [`approve`] use it.
+pub fn checked_key(path: &Path) -> String {
+    if path.to_str().is_some() {
+        names::show(path)
+    } else {
+        let hex: String = names::raw_bytes(path).iter().map(|b| format!("{b:02x}")).collect();
+        format!("\u{0}{hex}")
+    }
+}
+
+/// May "Exclude them" write an ignore rule for this file (SYNC-092)? A folder rule works when the folder's name is text, which it always is here; a rule for the file
+/// itself needs its name as text: `.gitignore` is text, and a `?` in the place of a byte could exclude another note. Such a file stays held (rename it, or push anyway).
+pub fn excludable(f: &Finding) -> bool {
+    matches!(f.why, Why::Folder(_)) || f.at.to_str().is_some()
 }
 
 /// "Push anyway (I checked)": remember these versions of these files (SYNC-095).
 pub fn approve(vault: &Path, findings: &[Finding]) -> Result<(), String> {
     let mut c = Checked::load(vault);
+    // (a name that is not UTF-8 is approved under its own key, `checked_key`)
     for f in findings {
-        c.0.insert(f.path.clone(), f.blob.clone());
+        c.0.insert(checked_key(&f.at), f.blob.clone());
     }
     c.save(vault)
 }
@@ -160,7 +182,8 @@ struct Judge<'a> {
     known: &'a LazyKnown<'a>,
 }
 
-fn classify(j: &Judge, addons: &str, path: &str, blob: &str, committed: bool) -> Option<Why> {
+/// `path` is the name for judging by its text (folders, the extension); `at` is the file itself.
+fn classify(j: &Judge, addons: &str, path: &str, at: &Path, blob: &str, committed: bool) -> Option<Why> {
     let Judge { git, vault, folders, known } = *j;
     if let Some(f) = folders.iter().find(|f| in_folder(path, f)) {
         return Some(Why::Folder(f.clone()));
@@ -177,7 +200,7 @@ fn classify(j: &Judge, addons: &str, path: &str, blob: &str, committed: bool) ->
         git.ok(vault, args!["cat-file", "blob", blob]).ok()?.stdout
     } else {
         let mut buf = Vec::new();
-        std::io::Read::read_to_end(&mut std::io::Read::take(crate::fsutil::open_read(vault.join(path)).ok()?, MAX_SCAN + 1), &mut buf).ok()?;
+        std::io::Read::read_to_end(&mut std::io::Read::take(crate::fsutil::open_read(vault.join(at)).ok()?, MAX_SCAN + 1), &mut buf).ok()?;
         buf
     };
     if bytes.len() as u64 > MAX_SCAN {
@@ -203,7 +226,7 @@ fn classify(j: &Judge, addons: &str, path: &str, blob: &str, committed: bool) ->
 }
 
 /// (path, blob) of the files of a raw diff (`git diff --raw -z --no-abbrev`): added and changed ones.
-fn parse_raw(out: &[u8]) -> Vec<(String, String)> {
+fn parse_raw(out: &[u8]) -> Result<Vec<(PathBuf, String)>, String> {
     let mut v = vec![];
     let mut it = out.split(|b| *b == 0).filter(|s| !s.is_empty());
     while let (Some(meta), Some(path)) = (it.next(), it.next()) {
@@ -212,33 +235,33 @@ fn parse_raw(out: &[u8]) -> Vec<(String, String)> {
         // old mode, new mode, old blob, new blob, status; a submodule (160000) has no blob to read
         if let [_, new_mode, _, blob, _] = fields[..] {
             if new_mode != "160000" {
-                v.push((String::from_utf8_lossy(path).into_owned(), blob.to_string()));
+                v.push((names::path_of(path)?, blob.to_string()));
             }
         }
     }
-    v
+    Ok(v)
 }
 
 /// The files staged for the next commit.
-pub fn staged(git: &Git, vault: &Path) -> Result<Vec<(String, String)>, String> {
+pub fn staged(git: &Git, vault: &Path) -> Result<Vec<(PathBuf, String)>, String> {
     let o = git.ok(vault, args!["diff", "--cached", "--raw", "-z", "--no-abbrev", "--no-renames", "--diff-filter=AM"])?;
-    Ok(parse_raw(&o.stdout))
+    parse_raw(&o.stdout)
 }
 
 /// Every version of a file that the commits the remote does not have add or change (`log --raw` over `base..HEAD`, all
 /// of the history when the remote has no branch). A file that a later commit deleted or changed is listed with the
 /// version that is pushed, because the push sends every commit, not only the last tree.
-pub fn unpushed(git: &Git, vault: &Path, base: Option<&str>) -> Result<Vec<(String, String)>, String> {
+pub fn unpushed(git: &Git, vault: &Path, base: Option<&str>) -> Result<Vec<(PathBuf, String)>, String> {
     let range = base.map_or_else(|| "HEAD".to_string(), |b| format!("{b}..HEAD"));
     let o = git.ok(vault, args!["log", "--no-merges", "--format=", "--raw", "-z", "--no-abbrev", "--no-renames", "--diff-filter=AM", range])?;
-    let mut v = parse_raw(&o.stdout);
+    let mut v = parse_raw(&o.stdout)?;
     v.sort();
     v.dedup();
     Ok(v)
 }
 
 /// Of these files, those that look like personal data and that the person has not checked at this version.
-pub fn findings(git: &Git, vault: &Path, folders: &[String], files: &[(String, String)], committed: bool) -> Vec<Finding> {
+pub fn findings(git: &Git, vault: &Path, folders: &[String], files: &[(PathBuf, String)], committed: bool) -> Vec<Finding> {
     let checked = Checked::load(vault);
     let known = LazyKnown { cell: std::cell::OnceCell::new(), vault };
     let judge = Judge { git, vault, folders, known: &known };
@@ -248,11 +271,14 @@ pub fn findings(git: &Git, vault: &Path, folders: &[String], files: &[(String, S
     let addons = std::cell::OnceCell::new();
     let addons_folder =
         || -> String { addons.get_or_init(|| crate::addons::path::check_addons_name(&crate::vault_state::VaultData::load(vault).0.settings.addons_folder).map(|p| crate::vault::rel_to_string(p.as_path())).unwrap_or_default()).clone() };
-    let linked = |p: &str| !p.to_ascii_lowercase().ends_with(".md") && links.get_or_init(|| private_links(vault, folders)).contains(Path::new(p));
+    let linked = |p: &Path| !names::show(p).to_ascii_lowercase().ends_with(".md") && links.get_or_init(|| private_links(vault, folders)).contains(p);
     files
         .iter()
         .filter(|(p, b)| !checked.has(p, b))
-        .filter_map(|(p, b)| classify(&judge, &addons_folder(), p, b, committed).or_else(|| linked(p).then_some(Why::Linked)).map(|why| Finding { path: p.clone(), blob: b.clone(), why, committed }))
+        .filter_map(|(p, b)| {
+            let shown = names::show(p);
+            classify(&judge, &addons_folder(), &shown, p, b, committed).or_else(|| linked(p).then_some(Why::Linked)).map(|why| Finding { path: shown, at: p.clone(), blob: b.clone(), why, committed })
+        })
         .collect()
 }
 
@@ -262,7 +288,7 @@ pub fn hold_back(git: &Git, vault: &Path, held: &[Finding]) -> Result<(), String
         return Ok(());
     }
     let mut a: Vec<OsString> = ["reset", "--quiet", "--"].iter().map(OsString::from).collect();
-    a.extend(held.iter().map(|f| OsString::from(format!(":(literal){}", f.path))));
+    a.extend(held.iter().map(|f| names::literal(&f.at)));
     let a: Vec<&OsStr> = a.iter().map(OsString::as_os_str).collect();
     git.ok(vault, &a).map(|_| ())
 }

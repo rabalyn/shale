@@ -158,20 +158,20 @@ fn zam_065_a_run_writes_only_the_zammad_notes_follows_a_changed_own_note_and_kee
     let contacts = [lena.clone(), max.clone()];
     let read = |p: &Path| std::fs::read_to_string(p).unwrap();
     // the ID of Max fits Hans (below the book folder), the address of Lena fits her note
-    assert_eq!(run(&read_own(&root, &with_id("personalnummer")), &contacts).unwrap(), 2);
+    assert_eq!(run(&root, &read_own(&root, &with_id("personalnummer")), &contacts).unwrap(), 2);
     assert!(read(&max).contains("own-contact: \"[[Adressbuch/Kunden/Hans Meier|Hans Meier]]\"\nown-contact-match: id\n"), "{}", read(&max));
     assert!(read(&lena).contains("own-contact: \"[[Adressbuch/Lena Support|Lena Support]]\"\nown-contact-match: email\n"), "{}", read(&lena));
     assert_eq!(snapshot(&root.join("Adressbuch")), before, "no own note was written (ZAM-067)");
     // a run again writes nothing
-    assert_eq!(run(&read_own(&root, &with_id("personalnummer")), &contacts).unwrap(), 0);
+    assert_eq!(run(&root, &read_own(&root, &with_id("personalnummer")), &contacts).unwrap(), 0);
     // the setting is off: the ID is not used, the address of Max fits nobody, his name fits no note
-    assert_eq!(run(&read_own(&root, &with_id("")), &contacts).unwrap(), 1);
+    assert_eq!(run(&root, &read_own(&root, &with_id("")), &contacts).unwrap(), 1);
     assert!(!read(&max).contains("own-contact"), "the link that fits no more is taken away:\n{}", read(&max));
     // the person decides about Lena: a run keeps it, although her own note is gone
     std::fs::write(&lena, decide(&read(&lena), &Decision::Reject)).unwrap();
     std::fs::remove_file(root.join("Adressbuch/Lena Support.md")).unwrap();
     std::fs::write(root.join("Adressbuch/Lena Support Neu.md"), "lena@example.com\n").unwrap();
-    assert_eq!(run(&read_own(&root, &with_id("personalnummer")), &contacts).unwrap(), 1, "only Max, the link by ID, is back");
+    assert_eq!(run(&root, &read_own(&root, &with_id("personalnummer")), &contacts).unwrap(), 1, "only Max, the link by ID, is back");
     assert!(read(&lena).contains("own-contact: none\n") && !read(&lena).contains("own-contact-match"), "{}", read(&lena));
 }
 
@@ -188,7 +188,7 @@ fn zam_064_two_zammad_contacts_with_one_name_are_possible_matches_of_the_one_own
     std::fs::write(&b, note(2)).unwrap();
     std::fs::write(root.join("Adressbuch/Max Mustermann.md"), "# Max\n").unwrap();
     let own = read_own(&root, &[OwnBook { folder: "Adressbuch".into(), id_property: String::new() }]);
-    assert_eq!(run(&own, &[a.clone(), b.clone()]).unwrap(), 2);
+    assert_eq!(run(&root, &own, &[a.clone(), b.clone()]).unwrap(), 2);
     for p in [&a, &b] {
         let t = std::fs::read_to_string(p).unwrap();
         assert!(t.contains("own-contact-possible:\n  - \"[[Adressbuch/Max Mustermann|Max Mustermann]]\"\n") && !t.contains("own-contact:"), "{t}");
@@ -208,7 +208,7 @@ fn zam_063_a_copy_beside_a_contact_note_is_no_contact_so_the_name_still_matches_
     let found = family_notes(&root, Path::new("addons"), &["zammad-user-id".to_string()]);
     assert_eq!(found, vec![note.clone()], "only the note is a contact of the family");
     let own = read_own(&root, &[OwnBook { folder: "Adressbuch".into(), id_property: String::new() }]);
-    assert_eq!(run(&own, &found).unwrap(), 1);
+    assert_eq!(run(&root, &own, &found).unwrap(), 1);
     let read = |p: &Path| std::fs::read_to_string(p).unwrap();
     assert!(read(&note).contains("own-contact: \"[[Adressbuch/Max Mustermann|Max Mustermann]]\"\nown-contact-match: name\n"), "matched by name, not unclear: {}", read(&note));
     assert_eq!((read(&copy), read(&my_edit)), (ZAMMAD.to_string(), ZAMMAD.to_string()), "the copies are byte for byte what they were");
@@ -252,11 +252,11 @@ fn data_026_a_contact_note_with_a_byte_order_mark_is_found_matched_and_written_w
     let found = family_notes(&root, Path::new("addons"), &["zammad-user-id".to_string()]);
     assert_eq!(found, vec![note.clone()], "the note is a contact of the family");
     let own = read_own(&root, &[OwnBook { folder: "Adressbuch".into(), id_property: String::new() }]);
-    assert_eq!(run(&own, &found).unwrap(), 1);
+    assert_eq!(run(&root, &own, &found).unwrap(), 1);
     let bytes = std::fs::read(&note).unwrap();
     assert!(bytes.starts_with("\u{feff}".as_bytes()) && !bytes[3..].starts_with("\u{feff}".as_bytes()), "one mark");
     let text = String::from_utf8(bytes[3..].to_vec()).unwrap();
     assert!(text.starts_with("---\ntype: person\n") && text.matches("\n---\n").count() == 1, "one block: {text}");
     assert!(text.contains("own-contact: \"[[Adressbuch/Max Mustermann|Max Mustermann]]\"\nown-contact-match: email\n"), "matched by the address of the own note, which has a mark too: {text}");
-    assert_eq!(run(&own, &found).unwrap(), 0, "a run again writes nothing");
+    assert_eq!(run(&root, &own, &found).unwrap(), 0, "a run again writes nothing");
 }
