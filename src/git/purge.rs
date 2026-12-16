@@ -82,8 +82,14 @@ impl Redaction {
 /// `reds` with the **complete** list of the blocks that go (see [`Redaction::blocks`]), for each deletion that takes blocks out: the values of the blocks the person deleted, and
 /// those of every block below the message in any version of the history (the older drafts of the deleted text), without the values of the blocks that the note **and its copies**
 /// on disk hold now (what the person wrote after the answer). Made under the lock of the run. `Err` when a note, a copy or a folder cannot be read or the history cannot be
-/// scanned: nothing is rewritten and nothing is said to be clean, never an empty answer.
+/// scanned: nothing is rewritten and nothing is said to be clean, never an empty answer. **When no note of the vault (the trash included) is found that holds the message, it is not
+/// known what the person holds: no older draft goes then, only the values of the answer itself** (CHAT-577).
 pub fn complete(repo: &Repo, reds: &[Redaction]) -> Result<Vec<Redaction>, String> {
+    complete_with(repo, reds).map(|(done, _)| done)
+}
+
+/// [`complete`], and the anchors of the messages for which no note was found: the versions of the history that keep a block outside the list for them are said (`scan_unknown`).
+fn complete_with(repo: &Repo, reds: &[Redaction]) -> Result<(Vec<Redaction>, BTreeSet<String>), String> {
     let wants: Vec<&Redaction> = reds.iter().filter(|r| r.blocks_of.is_some()).collect();
     let mut drafts: BTreeMap<usize, BTreeSet<String>> = BTreeMap::new();
     if !wants.is_empty() {
@@ -115,19 +121,24 @@ pub fn complete(repo: &Repo, reds: &[Redaction]) -> Result<Vec<Redaction>, Strin
             }
         }
     }
-    reds.iter()
-        .enumerate()
-        .map(|(i, r)| {
-            let mut r = r.clone();
-            if let Some(anchor) = r.blocks_of.clone() {
-                let held = crate::note_rules::held_values(&repo.vault, &r.note, &r.also, &anchor)?;
-                let mut all: BTreeSet<String> = drafts.remove(&i).unwrap_or_default().into_iter().filter(|v| !held.contains(v)).collect();
-                all.extend(r.blocks.iter().cloned());
-                r.blocks = all.into_iter().collect();
-            }
-            Ok(r)
-        })
-        .collect()
+    let mut unknown = BTreeSet::new();
+    let mut done = Vec::with_capacity(reds.len());
+    for (i, r) in reds.iter().enumerate() {
+        let mut r = r.clone();
+        if let Some(anchor) = r.blocks_of.clone() {
+            let mut all: BTreeSet<String> = match crate::note_rules::held_values(&repo.vault, &r.note, &r.also, &anchor)? {
+                Some(held) => drafts.remove(&i).unwrap_or_default().into_iter().filter(|v| !held.contains(v)).collect(),
+                None => {
+                    unknown.insert(anchor);
+                    BTreeSet::new()
+                }
+            };
+            all.extend(r.blocks.iter().cloned());
+            r.blocks = all.into_iter().collect();
+        }
+        done.push(r);
+    }
+    Ok((done, unknown))
 }
 
 impl Redaction {
@@ -472,6 +483,16 @@ fn gather(repo: &Repo, t: &Targets, tips: &[String]) -> Result<Gathered, String>
 
 /// Every commit reachable from `tips`, with what it holds of the targets and what the deletions make of it.
 fn scan(repo: &Repo, t: &Targets, tips: &[String]) -> Result<Scan, String> {
+    scan_unknown(repo, t, tips, &BTreeSet::new())
+}
+
+/// Whether a version holds a block below the message `anchor` that is not in the list: an older draft that stays.
+fn keeps_a_draft(text: &str, anchor: &str, blocks: &[String]) -> bool {
+    crate::note_rules::block_values(text, anchor).iter().any(|v| !blocks.contains(v))
+}
+
+/// [`scan`], and for the messages in `unknown` (no note holds them, so no older draft goes, CHAT-577) a version that keeps such a draft is counted as unclear: it may still hold the text.
+fn scan_unknown(repo: &Repo, t: &Targets, tips: &[String], unknown: &BTreeSet<String>) -> Result<Scan, String> {
     let empty = Scan { commits: vec![], unclear: vec![], fixed: HashMap::new() };
     if tips.is_empty() || (t.notes.is_empty() && t.files.is_empty()) {
         return Ok(empty);
@@ -486,7 +507,11 @@ fn scan(repo: &Repo, t: &Targets, tips: &[String]) -> Result<Scan, String> {
                 continue;
             }
             let Some(Ok(text)) = blobs.get(blob).map(|b| String::from_utf8(b.clone())) else { continue };
-            if t.notes[path].iter().filter(|r| r.blocks_of.is_some()).any(|r| crate::note_rules::blocks_unclear(&text, r.blocks_of.as_deref().unwrap_or_default(), &r.blocks)) {
+            let unclear_for = |r: &&Redaction| {
+                let anchor = r.blocks_of.as_deref().unwrap_or_default();
+                crate::note_rules::blocks_unclear(&text, anchor, &r.blocks) || (unknown.contains(anchor) && keeps_a_draft(&text, anchor, &r.blocks))
+            };
+            if t.notes[path].iter().filter(|r| r.blocks_of.is_some()).any(unclear_for) {
                 unclear.entry(path.clone()).or_default().insert(blob.clone());
             }
             let mut now = text.clone();
@@ -572,14 +597,15 @@ fn tips(refs: &[(String, String)]) -> Vec<String> {
 /// Look through the history for what the deletions left.
 pub fn assess(repo: &Repo, reds: &[Redaction]) -> Result<Assessment, String> {
     // the consent is asked for what the complete list finds, not for the answer's own values alone (a draft may be the only thing a remote holds)
-    assess_completed(repo, &complete(repo, reds)?)
+    let (done, unknown) = complete_with(repo, reds)?;
+    assess_completed(repo, &done, &unknown)
 }
 
-/// [`assess`] for deletions whose list is complete already (`run` made it under its lock).
-fn assess_completed(repo: &Repo, reds: &[Redaction]) -> Result<Assessment, String> {
+/// [`assess`] for deletions whose list is complete already (`run` made it under its lock); `unknown`: the messages for which no note was found ([`complete_with`]).
+fn assess_completed(repo: &Repo, reds: &[Redaction], unknown: &BTreeSet<String>) -> Result<Assessment, String> {
     let t = targets(reds, &MediaFolder::load(&repo.vault), &addons_of(&repo.vault));
     let refs = commit_refs(repo)?;
-    let s = scan(repo, &t, &tips(&refs))?;
+    let s = scan_unknown(repo, &t, &tips(&refs), unknown)?;
     let bad: Vec<&Seen> = s.commits.iter().filter(|c| c.bad(&s.fixed)).collect();
     let branch = if repo.git_dir.is_none() { repo.run(&os(&["symbolic-ref", "--quiet", "--short", "HEAD"]))?.text() } else { String::new() };
     let mut pushed = false;
@@ -801,13 +827,13 @@ pub fn run(repo: &Repo, opts: &Options, tree: &TreeLock, reds: &[Redaction], con
     }
     let Some(_tree) = tree.hold_for(Duration::from_secs(60)) else { return Err("the vault's files are in use".into()) };
     // the complete list of the blocks that go is made under the lock, before anything is rewritten (it goes into the marker); a note that cannot be read stops the run
-    let completed = complete(repo, reds)?;
+    let (completed, unknown) = complete_with(repo, reds)?;
     let reds = &completed[..];
     let branch = if repo.git_dir.is_none() { ensure_idle(&repo.git, &repo.vault)? } else { String::new() };
     if repo.git_dir.is_none() {
         recover(repo)?;
     }
-    let a = assess_completed(repo, reds)?;
+    let a = assess_completed(repo, reds, &unknown)?;
     if a.commits == 0 {
         return Ok(if a.unclear.is_empty() { Outcome::Clean } else { Outcome::Unclear(a.unclear) });
     }
@@ -815,13 +841,13 @@ pub fn run(repo: &Repo, opts: &Options, tree: &TreeLock, reds: &[Redaction], con
         let r = rewrite(repo, reds)?;
         collect(repo, &r)?;
         let stashes = stashes_holding(repo, reds)?;
-        let left = assess_completed(repo, reds)?.commits;
+        let left = assess_completed(repo, reds, &unknown)?.commits;
         return Ok(if left > 0 { Outcome::Incomplete { left } } else { Outcome::Purged { commits: r.commits, pushed: false, stashes, unclear: a.unclear, note: None } });
     }
     let Consent::Given { tip } = consent else { return Ok(Outcome::NeedsConsent(a)) };
     let unclear = a.unclear.clone();
     let (commits, stashes, note) = synced(repo, opts, reds, &branch, tip)?;
-    let left = assess_completed(repo, reds)?.commits;
+    let left = assess_completed(repo, reds, &unknown)?.commits;
     Ok(if left > 0 { Outcome::Incomplete { left } } else { Outcome::Purged { commits, pushed: true, stashes, unclear, note } })
 }
 

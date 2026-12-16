@@ -14,7 +14,7 @@ use crate::own::line::Entry;
 use crate::own::parts::{decide, on_delete, Current, Decision};
 use std::cell::Cell;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// The text of a message that is hashed (OWN-004).
 pub fn hashed(m: &Msg) -> String {
@@ -96,74 +96,89 @@ pub fn block_values(text: &str, anchor: &str) -> Vec<String> {
     transcript::parse(&crate::own::canon::unix(crate::vault::without_mark(text))).msgs.into_iter().find(|m| m.anchor == anchor).map(|m| m.blocks.iter().map(|b| value(b)).collect()).unwrap_or_default()
 }
 
-/// The check values of the blocks that the note on disk **and its copies** hold below the message `anchor` now: the note `rel` of the vault `root` (or, when it is not there or has no
-/// such message, the one that holds the message: the person moved it), its conflict copies and the copies `also` names. What the person wrote after the answer is in it. **A
-/// note, a copy or a folder that cannot be read is an error**, never an empty answer: the purge stops and says so.
-pub fn held_values(root: &Path, rel: &str, also: &[String], anchor: &str) -> Result<std::collections::BTreeSet<String>, String> {
-    let read = |p: &Path| match crate::fsutil::read(p) {
-        Ok(b) => Ok(Some(String::from_utf8_lossy(&b).into_owned())),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(format!("{} cannot be read: {e}", p.display())),
-    };
+/// The check values of the blocks that the notes on disk hold below the message `anchor` now (OWN-016, CHAT-577): **every file that a block can be cut from has its blocks here**, so that
+/// what the person wrote after the answer is never taken for an older draft. They are
+/// - the note `rel`, and the copies `also` names (only a note path of the vault, SEC-032, and not through a link),
+/// - **every note of the vault outside `.trash/` that holds the message** (the note moved or renamed, a second copy, its conflict copies), and only when there is none, the notes in `.trash/` that do.
+///
+/// A note is read as the vault reads it (`decode_note`: a single-byte encoding and a byte order mark are read as they are, so the values agree with those of the history). A note that cannot be
+/// decoded and whose bytes hold the block id (also as UTF-16 with a mark) is an **error that names it**: its blocks cannot be told, so nothing is rewritten. One whose bytes do not hold the id holds
+/// no block of this message and is passed over. A note or folder that cannot be read is an error, and so are more than 50,000 notes. Every run reads the bytes of every note of the vault once for
+/// each deletion that takes blocks out. **`None` when no note holds the message** (nothing is known of what the person holds); a note that holds it and no block is `Some` of an empty set.
+pub fn held_values(root: &Path, rel: &str, also: &[String], anchor: &str) -> Result<Option<std::collections::BTreeSet<String>>, String> {
+    let of = |p: &str| crate::git::purge::note_path(p).and_then(|rel| crate::git::purge::confined(root, &rel));
     let mut held = std::collections::BTreeSet::new();
-    let mut note = root.join(rel);
-    let found = read(&note)?.filter(|t| transcript::parse(&crate::own::canon::unix(t)).msgs.iter().any(|m| m.anchor == anchor));
-    match found {
-        Some(text) => held.extend(block_values(&text, anchor)),
-        None => {
-            // moved or renamed: found by the block id of the message
-            let mut stack = vec![root.to_path_buf()];
-            let mut seen = 0usize;
-            'walk: while let Some(dir) = stack.pop() {
-                let entries = std::fs::read_dir(&dir).map_err(|e| format!("the folder {} cannot be read: {e}", dir.display()))?;
-                for e in entries {
-                    let e = e.map_err(|e| format!("the folder {} cannot be read: {e}", dir.display()))?;
-                    let (path, name) = (e.path(), e.file_name().to_string_lossy().into_owned());
-                    if e.file_type().is_ok_and(|t| t.is_dir()) {
-                        if name != ".git" && name != ".shale" {
-                            stack.push(path);
-                        }
-                    } else if name.ends_with(".md") && crate::conflict::original_of(&name).is_none() {
-                        seen += 1;
-                        if seen > 50_000 {
-                            return Err("too many notes to look for the moved note".into());
-                        }
-                        if let Some(text) = read(&path)?.filter(|t| t.contains(&format!("^{anchor}"))) {
-                            if transcript::parse(&crate::own::canon::unix(&text)).msgs.iter().any(|m| m.anchor == anchor) {
-                                held.extend(block_values(&text, anchor));
-                                note = path;
-                                break 'walk;
-                            }
-                        }
-                    }
+    let note = of(rel);
+    let mut found = match &note {
+        Some(n) => values_in(n, anchor, &mut held)?,
+        None => false,
+    };
+    let mut any = found;
+    for copy in also.iter().filter_map(|c| of(c)) {
+        any |= values_in(&copy, anchor, &mut held)?;
+    }
+    let (mut outside, mut trashed) = (vec![], vec![]);
+    md_files(root, &mut outside, &mut trashed)?;
+    for p in outside.iter().filter(|p| Some(*p) != note.as_ref()) {
+        found |= values_in(p, anchor, &mut held)?;
+    }
+    any |= found;
+    if !found {
+        for p in &trashed {
+            any |= values_in(p, anchor, &mut held)?;
+        }
+    }
+    Ok(any.then_some(held))
+}
+
+/// The values of the blocks below the message `anchor` in the note file `path`, added to `held`; true when the file holds the message. A file that is not there, or whose bytes do not hold the
+/// block id, holds none; one that cannot be read, or cannot be decoded and may hold the id, is an error that names it.
+fn values_in(path: &Path, anchor: &str, held: &mut std::collections::BTreeSet<String>) -> Result<bool, String> {
+    let bytes = match crate::fsutil::read(path) {
+        Ok(b) => b,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(format!("{} cannot be read: {e}", path.display())),
+    };
+    if !crate::vault::bytes_may_hold(&bytes, anchor) {
+        return Ok(false);
+    }
+    let (text, _form) = crate::vault::decode_note(bytes).map_err(|why| format!("{} cannot be read as text ({why}) and may hold the message; nothing was changed", path.display()))?;
+    if !transcript::parse(&crate::own::canon::unix(&text)).msgs.iter().any(|m| m.anchor == anchor) {
+        return Ok(false);
+    }
+    held.extend(block_values(&text, anchor));
+    Ok(true)
+}
+
+/// The Markdown files of the vault below `root` (no link followed, not `.git` and `.shale`): those outside the trash and those in `.trash/`. An error when a folder cannot be listed or there are too many.
+fn md_files(root: &Path, outside: &mut Vec<PathBuf>, trashed: &mut Vec<PathBuf>) -> Result<(), String> {
+    let mut stack = vec![(root.to_path_buf(), false)];
+    while let Some((dir, in_trash)) = stack.pop() {
+        let entries = std::fs::read_dir(&dir).map_err(|e| format!("the folder {} cannot be read: {e}", dir.display()))?;
+        for e in entries {
+            let e = e.map_err(|e| format!("the folder {} cannot be read: {e}", dir.display()))?;
+            let (path, name) = (e.path(), e.file_name().to_string_lossy().into_owned());
+            let kind = e.file_type().map_err(|e| format!("{} cannot be read: {e}", path.display()))?;
+            if kind.is_symlink() {
+                continue;
+            }
+            if kind.is_dir() {
+                if name != ".git" && name != ".shale" {
+                    stack.push((path, in_trash || (dir == root && name == crate::vault::TRASH_DIR)));
+                }
+            } else if name.to_lowercase().ends_with(".md") {
+                if outside.len() + trashed.len() >= 50_000 {
+                    return Err("too many notes to look for the moved note".into());
+                }
+                if in_trash {
+                    trashed.push(path);
+                } else {
+                    outside.push(path);
                 }
             }
         }
     }
-    // its conflict copies (the same folder, the name the copy was made from)
-    if let (Some(dir), Some(name)) = (note.parent(), note.file_name().map(|n| n.to_string_lossy().into_owned())) {
-        match std::fs::read_dir(dir) {
-            Ok(entries) => {
-                for e in entries {
-                    let e = e.map_err(|e| format!("the folder {} cannot be read: {e}", dir.display()))?;
-                    let n = e.file_name().to_string_lossy().into_owned();
-                    if crate::conflict::original_of(&n).is_some_and(|(_, base)| base == name) {
-                        if let Some(text) = read(&e.path())? {
-                            held.extend(block_values(&text, anchor));
-                        }
-                    }
-                }
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(format!("the folder {} cannot be read: {e}", dir.display())),
-        }
-    }
-    for copy in also {
-        if let Some(text) = read(&root.join(copy))? {
-            held.extend(block_values(&text, anchor));
-        }
-    }
-    Ok(held)
+    Ok(())
 }
 
 /// The numbers of the lines to cut for the blocks below the message `anchor` of a note: the lines of each block (its two markers and what is between them) and one blank line
