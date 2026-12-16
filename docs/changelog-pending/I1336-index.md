@@ -8,3 +8,4 @@
 - Removing an account of an add-on takes its entries and its sync token out of the add-on's index, also while the add-on is not running (#1336).
 - An index run no longer stops at one repository the token may not read (a 403 for it is said in the run's result and the next one is asked), a failing start of a run is not tried again every frame, the newest 5,000 items of a repository count issues and pull requests together, a long list of repositories no longer starves the later ones, and accounts saved before **Look for changes every (minutes)** existed use its default (#1336).
 - A description of a followed item with a code block that is never closed can no longer swallow the link below it or your own part of the note (#1336).
+- A click on **Follow** makes its note in the vault it was made in or not at all: when you open another vault before the forge has answered, no note is made there and Shale says so (#1336).

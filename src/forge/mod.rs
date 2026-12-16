@@ -62,6 +62,7 @@ mod text_tests;
 pub mod view;
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 
 /// The id of the forge add-on.
 pub const ADDON: &str = "forge";
@@ -361,6 +362,8 @@ pub enum ForgeCommand {
     Follow {
         key: ItemKey,
         update: bool,
+        /// The folder of the vault the click was made in: the note goes there or nowhere (EXT-324). None for an update.
+        vault: Option<PathBuf>,
     },
 }
 

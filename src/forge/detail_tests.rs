@@ -59,7 +59,7 @@ fn frg_135_the_buttons_open_in_the_browser_copy_the_link_and_copy_a_markdown_lin
     assert_eq!(follows(&h), 0, "nothing is asked until the person clicks");
     h.click("forge:follow");
     let asked: Vec<ForgeCommand> = h.commands().into_iter().filter(|c| matches!(c, ForgeCommand::Follow { .. })).collect();
-    assert!(matches!(asked.as_slice(), [ForgeCommand::Follow { key, update: false }] if key.id == "1"), "{asked:?}");
+    assert!(matches!(asked.as_slice(), [ForgeCommand::Follow { key, update: false, .. }] if key.id == "1"), "{asked:?}");
     h.settle("the note on its way", |h| h.has("Note on its way"));
     h.click("forge:follow");
     assert_eq!(follows(&h), 1, "a button that waits for the note asks nothing more");

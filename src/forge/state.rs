@@ -274,7 +274,7 @@ impl ForgeState {
                 self.composer.on_looked(send, Lookup::Failed(why));
             }
             // nothing was written to the vault or to the forge: the button is free again and says why
-            ForgeCommand::Follow { key, update } => {
+            ForgeCommand::Follow { key, update, .. } => {
                 if let Some(words) = self.follow.finished(&key, update, &Err(why)) {
                     self.messages.push(words);
                 }
