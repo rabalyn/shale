@@ -3122,36 +3122,38 @@ impl Vault {
     /// nodes and in group and edge labels change as in notes. Only those JSON strings are replaced; the rest of the file stays
     /// byte for byte.
     fn rewrite_canvas(&mut self, rel: &Path, triples: &[(String, String, PathBuf)], done: &mut LinkUpdate) -> io::Result<()> {
-        let abs = self.abs_checked(rel)?;
-        let original = fsutil::read_to_string(&abs)?;
         let pairs: Vec<(String, String)> = triples.iter().map(|(old, new, _)| (old.clone(), new.clone())).collect();
         let file_edit = |f: &str| triples.iter().find(|(old, ..)| old == f).map(|(.., want)| rel_to_string(want));
         let text_edit = |t: &str| replace_link_targets(t, &pairs);
-        if let Some(text) = crate::drawing::canvas_rewrite::rewrite_links(&original, &file_edit, &text_edit).map_err(io::Error::other)? {
-            fsutil::write_atomic_in(&self.root, &abs, text.as_bytes())?;
-            done.changed.push(rel.to_path_buf());
-            if self.index_drawing(rel) {
-                self.reparse_drawing(rel);
-                self.generation += 1;
-            }
-        }
-        Ok(())
+        self.rewrite_checked(rel, done, &|original| crate::drawing::canvas_rewrite::rewrite_links(original, &file_edit, &text_edit).map_err(io::Error::other))
     }
 
     /// Rewrite the link texts of the drawing at `rel` with `edit` (a canvas goes through
     /// [`Vault::rewrite_canvas`]).
     fn rewrite_drawing(&mut self, rel: &Path, done: &mut LinkUpdate, edit: &dyn Fn(&str) -> String) -> io::Result<()> {
+        self.rewrite_checked(rel, done, &|original| crate::drawing::rewrite_link_texts(rel, original, edit).map_err(io::Error::other))
+    }
+
+    /// The write of [`Vault::rewrite_canvas`] and [`Vault::rewrite_drawing`] (#1432): the file is read, `make` gives its new text (None: nothing to change), and the file is
+    /// replaced only if it still holds the bytes that were read ([`replace_file_bytes`]). When another program saved it in between, its version stays, the file is read
+    /// again and `make` is applied to the new text, at most [`NOTE_TRIES`] times in all; then the answer is an error (the caller lists the file in `failed_rewrites`, as
+    /// for a note). A file deleted meanwhile is an error as well and is not made again.
+    fn rewrite_checked(&mut self, rel: &Path, done: &mut LinkUpdate, make: &dyn Fn(&str) -> io::Result<Option<String>>) -> io::Result<()> {
         let abs = self.abs_checked(rel)?;
-        let original = fsutil::read_to_string(&abs)?;
-        if let Some(text) = crate::drawing::rewrite_link_texts(rel, &original, edit).map_err(io::Error::other)? {
-            fsutil::write_atomic_in(&self.root, &abs, text.as_bytes())?;
-            done.changed.push(rel.to_path_buf());
-            if self.index_drawing(rel) {
-                self.reparse_drawing(rel);
-                self.generation += 1;
+        for _ in 0..NOTE_TRIES {
+            let bytes = fsutil::read(&abs)?;
+            let original = String::from_utf8(bytes.clone()).map_err(|_| io::Error::new(io::ErrorKind::InvalidData, format!("{}: not valid UTF-8 text", abs.display())))?;
+            let Some(text) = make(&original)? else { return Ok(()) };
+            if replace_file_bytes(&self.root, rel, &bytes, text.as_bytes())? == BytesWrite::Written {
+                done.changed.push(rel.to_path_buf());
+                if self.index_drawing(rel) {
+                    self.reparse_drawing(rel);
+                    self.generation += 1;
+                }
+                return Ok(());
             }
         }
-        Ok(())
+        Err(io::Error::other("it was changed by another program meanwhile"))
     }
 
     /// How a link that was written as `written` in the note `src` should be written so it

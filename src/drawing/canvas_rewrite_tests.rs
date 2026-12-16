@@ -274,3 +274,89 @@ fn edit_190_a_canvas_changed_by_another_program_meanwhile_is_left_alone_and_repo
     assert_eq!(v.failed_rewrites[0].0, Path::new("Overview.canvas"));
     assert_eq!(read(&d, "Overview.canvas"), changed, "the other program's version is as it was");
 }
+
+// ----- another program saves the file between the read and the replace (DATA-003, EDIT-190, #1432) -----
+
+use crate::vault::race_tests::{hidden_in, saves, their_moments, Theirs};
+
+/// The canvas as another program saved it the `n`-th time: a word added to a link text that is not renamed.
+fn saved_canvas(n: usize) -> String {
+    CANVAS.replace("[[Elsewhere]]", &format!("[[Elsewhere]] saved {n}"))
+}
+
+// spec: EDIT-190, DATA-003
+#[test]
+fn edit_190_a_canvas_that_another_program_saved_between_the_read_and_the_replace_keeps_that_text_and_gets_the_rewrite() {
+    let (mut v, d) = vault("race", "Overview.canvas");
+    if !shale_fsio::exchange_supported(&d) {
+        return;
+    }
+    let abs = d.join("Overview.canvas");
+    // the break: in `Vault::rewrite_checked` replace the `replace_file_bytes(...)` call by `fsutil::write_atomic_in(&self.root, &abs, text.as_bytes())?` (the unchecked write): their text is overwritten
+    let armed = their_moments(&abs, &[saves(&saved_canvas(1))], false, 0);
+    let done = v.rename(Path::new(OLD), Path::new("Notes/Scheme.md"), true).unwrap();
+    drop(armed);
+    assert_eq!(done.changed, [PathBuf::from("Overview.canvas")]);
+    assert!(v.failed_rewrites.is_empty(), "{:?}", v.failed_rewrites);
+    let expect =
+        saved_canvas(1).replace("\"file\":\"Notes/Plan.md\"", "\"file\":\"Notes/Scheme.md\"").replace("[[Plan]] [[Plan#Goals|the goals]] [[Plan#^abc]] [[Plan.md]]", "[[Scheme]] [[Scheme#Goals|the goals]] [[Scheme#^abc]] [[Scheme.md]]");
+    assert_eq!(read(&d, "Overview.canvas"), expect, "their text and the rewrite");
+    assert!(hidden_in(&d).is_empty());
+}
+
+// spec: EDIT-190, DATA-003
+#[test]
+fn edit_190_a_canvas_that_is_saved_at_every_try_is_reported_like_a_note_and_their_last_text_stays() {
+    let (mut v, d) = vault("race-tries", "Overview.canvas");
+    if !shale_fsio::exchange_supported(&d) {
+        return;
+    }
+    let theirs: Vec<Theirs> = (0..crate::vault::NOTE_TRIES).map(|i| saves(&saved_canvas(i))).collect();
+    // the break: in `Vault::rewrite_checked` read `for _ in 0..1` instead of `for _ in 0..NOTE_TRIES` (one run, then the error: the text is the first, not the last), or end it with `Ok(())`
+    let armed = their_moments(&d.join("Overview.canvas"), &theirs, false, 0);
+    let done = v.rename(Path::new(OLD), Path::new("Notes/Scheme.md"), true).unwrap();
+    drop(armed);
+    assert!(done.changed.is_empty(), "{done:?}");
+    assert_eq!(v.failed_rewrites.len(), 1, "{:?}", v.failed_rewrites);
+    assert_eq!(v.failed_rewrites[0].0, Path::new("Overview.canvas"));
+    assert!(v.failed_rewrites[0].1.contains("another program"), "{:?}", v.failed_rewrites);
+    assert_eq!(read(&d, "Overview.canvas"), saved_canvas(crate::vault::NOTE_TRIES - 1), "their last text, whole");
+    assert!(hidden_in(&d).is_empty());
+}
+
+// spec: EDIT-190, DATA-003
+#[test]
+fn edit_190_a_canvas_that_another_program_deletes_between_the_read_and_the_replace_is_reported_and_not_made_again() {
+    let (mut v, d) = vault("race-gone", "Overview.canvas");
+    if !shale_fsio::exchange_supported(&d) {
+        return;
+    }
+    // the break: in `Vault::rewrite_checked` call `fsutil::replace_if_unchanged_in(&self.root, &abs, Some(&bytes), …)` (which writes a deleted file anew) instead of the checked replace of an existing file
+    let armed = their_moments(&d.join("Overview.canvas"), &[None], false, 0);
+    let done = v.rename(Path::new(OLD), Path::new("Notes/Scheme.md"), true).unwrap();
+    drop(armed);
+    assert!(done.changed.is_empty(), "{done:?}");
+    assert_eq!(v.failed_rewrites.len(), 1, "{:?}", v.failed_rewrites);
+    assert!(!d.join("Overview.canvas").exists(), "it stays deleted");
+}
+
+// spec: DRAW-017, DATA-003
+#[test]
+fn draw_017_a_drawing_that_another_program_saved_between_the_read_and_the_replace_keeps_that_text_and_gets_the_rewrite() {
+    let scene = |extra: &str| crate::drawing::Scene::parse(&crate::drawing::SAMPLE_SCENE.replace("\"Idea\"", &format!("\"see [[Plan]]{extra}\""))).unwrap().to_json();
+    let (mut v, d) = vault("race-drawing", "Overview.canvas");
+    if !shale_fsio::exchange_supported(&d) {
+        return;
+    }
+    // the canvas of the fixture is no part of this test: the drawing is the only file that links the note
+    std::fs::remove_file(d.join("Overview.canvas")).unwrap();
+    crate::fsutil::write_atomic(&d.join("Sketch.excalidraw"), scene("").as_bytes()).unwrap();
+    v.rescan();
+    let armed = their_moments(&d.join("Sketch.excalidraw"), &[saves(&scene(" and theirs"))], false, 0);
+    let done = v.rename(Path::new(OLD), Path::new("Notes/Scheme.md"), true).unwrap();
+    drop(armed);
+    assert!(done.changed.contains(&PathBuf::from("Sketch.excalidraw")), "{done:?} {:?}", v.failed_rewrites);
+    // the break: in `Vault::rewrite_checked` replace the checked replace by the unchecked write: "and theirs" is gone
+    let now = read(&d, "Sketch.excalidraw");
+    assert!(now.contains("see [[Scheme]] and theirs") && !now.contains("[[Plan]]"), "{now}");
+}
