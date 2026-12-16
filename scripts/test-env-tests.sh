@@ -229,7 +229,7 @@ suites_case "the host's seam of the forge add-on" "forge_env" src/extension/forg
 suites_case "the forge environment" "forge_env" tests/forge-env/forge-env.sh
 suites_case "the seeder of the forge environment" "forge_env" tests/forge-env/seed_forge.py
 suites_case "the live test needs no suite (it is in none, FRG-223) but its crate does" "forge_env" crates/shale-addon-forge/tests/github_live.rs
-suites_case "a change never names the GitLab suite, the weekly run does (FRG-220)" "forge_env" tests/forge-env/compose.yaml crates/shale-addon-forge/src/sync.rs
+suites_case "a change never names the GitLab suite, only a person does (FRG-220)" "forge_env" tests/forge-env/compose.yaml crates/shale-addon-forge/src/sync.rs
 suites_case "Zammad and XWiki together, in a fixed order" "zammad::env_tests xwiki_env" tests/xwiki-env/compose.yaml src/addon_zammad/a.rs
 suites_case "mail, the Matrix client and Zammad together, in a fixed order" "mail_env matrix_env zammad::env_tests" src/addon_zammad/a.rs crates/shale-addon-matrix/src/b.rs src/mail/c.rs
 suites_case "the SMB storage checks" "smb_fuse_env" src/netshare_env_tests.rs
@@ -564,8 +564,8 @@ run_case "unset runs every suite of the one list: the four stacks, Zammad, Paper
 # spec: DEV-011 (#880): `suites` for a change of the CI files and the default of `run` come from ONE list, and every suite the
 # `case` of `run` knows is in it (a suite added to `run` and forgotten in the list would not run when the CI files change)
 known=$(awk '/^  run\)/ {r=1} r && /for suite in \$suites; do/ {f=1} f && /^ +[a-z_:]+\) need_[a-z]+=yes/ {n=$1; sub(/\)$/, "", n); print n} f && /^    done/ {exit}' "$SCRIPT")
-# `forge_gitlab_env` is a suite `run` knows and is in no list a change or the default names: only the weekly run and a person name it (FRG-220)
-if printf '%s\n' "$known" | grep -qx forge_gitlab_env; then echo "ok - dev_011: run knows the weekly GitLab suite"; else echo "not ok - dev_011: run does not know forge_gitlab_env"; FAILED=1; fi
+# `forge_gitlab_env` is a suite `run` knows and is in no list a change or the default names: only a person names it (FRG-220)
+if printf '%s\n' "$known" | grep -qx forge_gitlab_env; then echo "ok - dev_011: run knows the GitLab suite"; else echo "not ok - dev_011: run does not know forge_gitlab_env"; FAILED=1; fi
 known=$(printf '%s\n' $known | grep -vx forge_gitlab_env)
 git -C "$REPO" reset -q --hard "$BASE"
 mkdir -p "$REPO/.forgejo/workflows"
@@ -591,12 +591,12 @@ else
   echo "not ok - dev_011: the tag CI's list in ci.yml ('$ci_list') names unknown suites:$ci_bad"
   FAILED=1
 fi
-# spec: FRG-220: the tag CI runs the three small forges (forge_env), and only the weekly run adds GitLab CE
+# spec: FRG-220, FRG-228: no run of the CI that starts by itself names a forge suite, the runner has not been tried with them (#1522); a manual run names them in `env_suites`
 CI_YML="$(dirname "$SCRIPT")/../workflows/ci.yml"
-if printf '%s\n' "$ci_list" | grep -qw forge_env && ! printf '%s\n' "$ci_list" | grep -qw forge_gitlab_env && grep -q 'if \[ "\$EVENT_NAME" = schedule \] && \[ -z "\$ENV_SUITES_INPUT" \]' "$CI_YML" && grep -q 'SHALE_ENV_TESTS_SUITES="\$SHALE_ENV_TESTS_SUITES forge_gitlab_env"' "$CI_YML"; then
-  echo "ok - frg_220: the tag CI names forge_env, and forge_gitlab_env only on the weekly run"
+if [ -n "$ci_list" ] && ! grep 'SHALE_ENV_TESTS_SUITES' "$CI_YML" | grep -Eq 'forge_env|forge_gitlab_env'; then
+  echo "ok - frg_220: the tag CI and the weekly run name no forge suite"
 else
-  echo "not ok - frg_220: ci.yml must name forge_env in its tag list and forge_gitlab_env only for the schedule"
+  echo "not ok - frg_220: ci.yml must name forge_env and forge_gitlab_env in no list before the runner was tried with them (#1522)"
   FAILED=1
 fi
 # a failing extension test fails the suite, a run with no passed test too

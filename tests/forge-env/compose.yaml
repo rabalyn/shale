@@ -67,7 +67,7 @@ services:
       - giteadata:/var/lib/gitea
       - giteaconf:/etc/gitea
 
-  # GitLab CE: weekly and by hand only (`forge-env.sh up gitlab`, the suite `forge_gitlab_env`). The root user's first password is a throw-away value of this server, which is on
+  # GitLab CE: by hand only (`forge-env.sh up gitlab`, the suite `forge_gitlab_env`). The root user's first password is a throw-away value of this server, which is on
   # 127.0.0.1 only and is never used: the tokens are made by a rails script (gitlab-tokens.rb), not by signing in.
   gitlab:
     image: docker.io/gitlab/gitlab-ce:19.6.3-ce.0@sha256:e77539eb7fdda954ae9abee29c893656b3e9978e123765bab4c409e742a1bc1e

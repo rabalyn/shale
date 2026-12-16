@@ -71,7 +71,7 @@ The numbered decisions below give the reasons and the details.
 - The base `shale` gains only the UI and the seam (no HTTP client beyond what exists); the helper is compiled only where the add-on is installed.
 - The cache is the add-on's, so the host stays free of forge types, and a stopped helper means no live data; the index and followed notes are the offline copy.
 - The host protocol grows additively (feature `forge`, `Link`, a typed 304); the version is still soft until the freeze (ADR-0077 decision 4).
-- A weekly contract run against the containers catches API drift before users do; GitLab is not run on every tag because of its size.
+- A weekly contract run against the containers catches API drift before users do; GitLab is not run on every tag because of its size. Until the CI runner was tried with the stack, neither suite is in a CI list: `forge_env` runs at the landing of a change of the add-on, GitLab by name only (#1522).
 - The write path is the largest risk (a message sent to the wrong place): hence the preview with account and target, the per-account switch and no write from a scheduled run.
 
 ## Open questions

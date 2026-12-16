@@ -1,6 +1,6 @@
 //! The contract cases of the forge add-on against real forges (FRG-221, FRG-222, #1338): the helper's engine in process, a stand-in for the host that sends every
 //! `http/request` to the forge with the account's token (`common::CurlNet`), counts the requests and moves a controlled clock instead of waiting. The forges are the podman stack
-//! `tests/forge-env` (Forgejo, Forgejo LTS, Gitea in the suite `forge_env`; GitLab CE in the suite `forge_gitlab_env`, weekly), seeded by `tests/forge-env/seed_forge.py`:
+//! `tests/forge-env` (Forgejo, Forgejo LTS, Gitea in the suite `forge_env`; GitLab CE in the suite `forge_gitlab_env`, by name only), seeded by `tests/forge-env/seed_forge.py`:
 //!
 //! ```sh
 //! tests/forge-env/forge-env.sh up          # (and `up gitlab` for the second suite)

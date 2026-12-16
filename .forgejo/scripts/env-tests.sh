@@ -27,8 +27,8 @@
 #       `tools/matrix-seed/` and `Cargo.lock` (the SDK and its crypto are in the lock file), `zammad::env_tests` (a name that `cargo test` takes as part of a path: it selects `addon_zammad::env_tests::`) for `src/addon_zammad/`, `src/addons/`,
 #       `crates/shale-addon-zammad/` and `tests/zammad-env/` (the Zammad add-on against a real Zammad 7.2 in a podman stack, in process and as the real helper in the sandbox, ZAM-088, EXT-109, the helper built first by `cargo build -p shale-addon-zammad`, about 4 GB of memory), part of the "all" of the CI since the Forgejo runner brought its stack up and passed it (#855); land.sh runs it whenever those files change), `xwiki_env` for `src/xwiki_export/`, `src/xwiki_env_tests.rs` and `tests/xwiki-env/` (the XWiki export against a stock XWiki 17.10 LTS in a podman stack, DEV-100, about 2 GB of memory, and a browser check of the pushed pages in the pinned Playwright image of `tests/ext-env/`, XWIKI-170, so `run` calls `ext-env.sh setup` for it too; the tag CI does not run it, like `extension_env`: not tried on the runner); all ten when
 #       `forge_env` for `crates/shale-addon-forge/`, `src/extension/forge` and `tests/forge-env/` (the contract cases of the forge add-on, FRG-221, FRG-222, against real Forgejo, Forgejo LTS and Gitea in a podman stack,
-#       the helper in process: `cargo test -- --ignored forge_env`; about 1 GB of memory; part of the tag CI list); `forge_gitlab_env` (the same cases against GitLab CE, about 5 GB of memory and minutes to start) is **never named
-#       by a change** and not in the "all" of `run` either: only the weekly run of the CI job and a manual run name it (`env_suites`), or a person who sets SHALE_ENV_TESTS_SUITES (FRG-220),
+#       the helper in process: `cargo test -- --ignored forge_env`; about 1 GB of memory; not in the tag CI, the runner has not been tried with it, #1522); `forge_gitlab_env` (the same cases against GitLab CE, about 5 GB of memory and minutes to start) is **never named
+#       by a change** and not in the "all" of `run` either: only a manual run of the CI job (`env_suites`) or a person who sets SHALE_ENV_TESTS_SUITES names it (FRG-220),
 #       `tests/paperless-env/` (the Paperless client against a real Paperless-ngx 3.x in a podman stack, DMS-006 to DMS-009, about 1 GB of memory and a 2.5 GB image; the opt-in Tika and Gotenberg profile is never started here; not in the tag CI either, the runner has not been tried with it); all eleven when
 #       `.forgejo/workflows/ci.yml` or this script changes; scripts/land.sh runs those suites locally
 #       (FORGE-011, #447)
@@ -215,7 +215,7 @@ matrix_settings() {
 
 # the one list of every suite `run` knows: what `suites` names when the CI files change, and what `run` runs when
 # SHALE_ENV_TESTS_SUITES is unset (DEV-011, #880). A new suite goes here and into the `case` of `run`;
-# scripts/test-env-tests.sh checks that every suite of that `case` is in this list, but `forge_gitlab_env` (weekly and by name only, FRG-220).
+# scripts/test-env-tests.sh checks that every suite of that `case` is in this list, but `forge_gitlab_env` (by name only, FRG-220).
 all_suites="addon_caldav::env_tests mail_env tex_env forgejo_env smb_fuse_env extension_env matrix_env zammad::env_tests dms::env_tests xwiki_env forge_env ui_env"
 
 # the add-on crates' env dirs, suites and host-side tests (BUILD-054, BUILD-055): lines `<id> <env dir> <suite> [<filterset>]`, `#` comments

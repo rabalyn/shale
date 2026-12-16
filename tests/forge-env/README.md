@@ -21,7 +21,7 @@ tests/forge-env/forge-env.sh down          # stop (data and tokens stay)
 tests/forge-env/forge-env.sh reset         # stop and delete the data and the tokens; the next `up` seeds again
 
 cargo test -p shale-addon-forge --test env -- --ignored forge_env --test-threads=1          # the three small forges
-cargo test -p shale-addon-forge --test env -- --ignored forge_gitlab_env --test-threads=1   # GitLab (weekly in CI)
+cargo test -p shale-addon-forge --test env -- --ignored forge_gitlab_env --test-threads=1   # GitLab
 ```
 
 `up`, `down` and `reset` take the machine-wide lock of the podman stacks (`tests/env-lock.sh`, DEV-034); `.forgejo/scripts/env-tests.sh run` holds it for the whole run and starts the stack for the
@@ -74,7 +74,7 @@ script of ADR-0081 with the simulated delay. The four tests of the stand-in itse
 - The count of all requests of the browsing script is not the 20 of the measurements of ADR-0081: the helper fetches the comments of every commented item of a page (FRG-105), the measurement only the first
   eight. What FRG-222 asserts is what the person waits for, the requests one after another.
 
-**GitLab was not started in the change that made the stack** (its seed and its cases were written from the helper's code and GitLab's documentation, and are unverified): the first weekly run or `up gitlab` may find
+**GitLab was not started in the change that made the stack** (its seed and its cases were written from the helper's code and GitLab's documentation, and are unverified): the first `up gitlab` may find
 what the other three did not. Where the answer of GitLab is not known the case says so in its doc comment (the old name of a renamed project).
 
 ## The live GitHub test (FRG-223)
@@ -92,6 +92,6 @@ stops at 60 requests. A fine-grained token for it needs, on that repository only
 
 ## In CI
 
-The tag CI's `env-tests` job runs `forge_env` with the other suites (the images are pulled from codeberg.org and Docker Hub on the runner's podman, with the `vfs` storage like the other stacks); only the weekly
-run adds `forge_gitlab_env` (`ci.yml`), and a manual run can name either. A change of `crates/shale-addon-forge/`, `src/extension/forge*` or this folder makes `scripts/land.sh` run `forge_env`; GitLab is never
+Neither suite is in the tag CI or the weekly run: the runner has not been tried with them, and a red suite would hold up a release (#1522). A manual run of `ci.yml` can name either in `env_suites`.
+A change of `crates/shale-addon-forge/`, `src/extension/forge*` or this folder makes `scripts/land.sh` run `forge_env`; GitLab is never
 picked by a change. `tests/forge_env_files.rs` checks the files (pins, ports, tokens, seeder, the live test in no suite); `scripts/test-env-tests.sh` checks the suites of `env-tests.sh`.
