@@ -3,6 +3,7 @@
 //! sink wins, XWIKI-001); a file only when a chosen note embeds or links it and it may leave the vault (SITE-003 to SITE-005, SITE-096); a
 //! diagram is drawn by the host and offered as a `render` entry beside its note.
 
+use super::held_names;
 use super::plan::{memory_entry, Content, HashCache, LeftOut, Plan, PlanEntry};
 use super::settings::SinkSettings;
 use super::{homes, outside};
@@ -202,6 +203,11 @@ fn verdict(vault: &Vault, private: &BTreeSet<PathBuf>, target: &Path) -> Verdict
     }
 }
 
+/// Whether `target` is a file that this sink holds back because a private note links it (ADDON-044): the one test of the tree and the list, asked for a name that a note writes (ADDON-046).
+pub(super) fn is_held(vault: &Vault, private: &BTreeSet<PathBuf>, target: &Path) -> bool {
+    matches!(verdict(vault, private, target), Verdict::Private(_))
+}
+
 /// The keys of the files that `shown` says the notes show: the ones that go with the plan, and the ones held back because a private note links them (ADDON-044).
 fn files_split(vault: &Vault, private: &BTreeSet<PathBuf>, shown: &HashMap<PathBuf, Vec<PathBuf>>) -> (HashSet<String>, HashSet<String>) {
     let (mut sent, mut held) = (HashSet::new(), HashSet::new());
@@ -371,6 +377,8 @@ fn build_pass(inputs: &Inputs, cache: &mut HashCache, too_big: &HashSet<PathBuf>
     for rel in &chosen.chosen {
         let key = rel_to_string(rel);
         let Some(note) = vault.notes.get(rel) else { continue };
+        // the names of held files that the note writes by hand (ADDON-046): words only, the text and the tree stay as they are
+        let mut named: Vec<String> = Vec::new();
         if notes {
             // the text a sink may read: without the check line, the person's versions and the comments (OWN-020, EXT-159). A note with a marker that has no
             // partner, or a comment that never closes, is not sent in any form; the diagrams are drawn from this text, so a diagram in a comment is none
@@ -390,6 +398,8 @@ fn build_pass(inputs: &Inputs, cache: &mut HashCache, too_big: &HashSet<PathBuf>
                 Some(make) => {
                     let (json, warnings) = make(vault, rel, &note.text, &DocInputs { notes: &notes_all, files: &files_all, held: &held_all, drawn: &drawn, page_keys: &decl.page_keys });
                     built.warnings.extend(warnings.into_iter().map(|w| format!("{key}: {w}")));
+                    let (shown_here, page_keys) = (shown.get(rel).map(Vec::as_slice).unwrap_or(&[]), &decl.page_keys);
+                    named = held_names::of(&held_names::Note { vault, rel, key: &key, shown: shown_here, text: &gated.text, page_keys, private: &private }, &json);
                     items.push(memory_entry(entry, json));
                 }
                 // a note is always sent from memory, as the gated text of the index: never as its file, which may have changed since the index was read, and holds what nobody
@@ -401,12 +411,12 @@ fn build_pass(inputs: &Inputs, cache: &mut HashCache, too_big: &HashSet<PathBuf>
             }
             items.extend(renders);
         }
+        let mut said = Refused { words: named, ..Refused::default() };
         if let Some(targets) = shown.get(rel) {
-            let mut said = Refused::default();
             file_entries(vault, (key.as_str(), targets.as_slice()), &private, (&mut files_seen, &mut *cache), (&mut items, &mut built.warnings, &mut said));
-            if !said.words.is_empty() {
-                refused_by_note.insert(key.clone(), said);
-            }
+        }
+        if !said.words.is_empty() {
+            refused_by_note.insert(key.clone(), said);
         }
     }
     built.plan = Plan::build(items, &decl.limits)?;
