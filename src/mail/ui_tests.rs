@@ -5556,3 +5556,199 @@ fn mail_255_removing_an_account_with_drafts_and_unsent_mails_asks_first_counts_t
     assert_eq!(snap(&w), before, "every file is as it was");
     assert!(w.shows("Not in the settings: Test mail") && w.shows_exactly("Drafts  (2)") && w.shows_exactly("Outbox  (2)"), "{:?}", w.texts);
 }
+
+/// Every file of drafts, outbox and trash with its bytes: what looking must not change (#1516).
+fn mail_files(root: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+    let mut v: Vec<(PathBuf, Vec<u8>)> = ["drafts", "outbox", ".trash"].iter().flat_map(|k| walk_files(&root.join(k))).map(|p| (p.clone(), std::fs::read(&p).unwrap())).collect();
+    v.sort();
+    v
+}
+
+impl W {
+    /// The file of the outbox entry with this subject.
+    fn entry_file(&self, subject: &str) -> PathBuf {
+        let i = self.items().into_iter().find(|i| i.subject == subject).unwrap_or_else(|| panic!("no {subject:?} in the outbox"));
+        self.app.mail.root.join("outbox").join(&i.account).join(format!("{}.json", i.id))
+    }
+
+    /// The file of the draft with this subject.
+    fn draft_file(&self, subject: &str) -> PathBuf {
+        let d = self.drafts_on_disk().into_iter().find(|d| d.subject == subject).unwrap_or_else(|| panic!("no {subject:?} among the drafts"));
+        self.app.mail.root.join("drafts").join(&d.account).join(format!("{}.json", d.id))
+    }
+
+    /// Is a text drawn that holds this part, in the colour of warnings?
+    fn warns(&self, part: &str) -> bool {
+        self.texts.iter().any(|(t, c)| t.contains(part) && *c == crate::theme::palette().link_missing)
+    }
+
+    /// Read the lists again and draw.
+    fn look(&mut self) {
+        self.app.mail.refresh_local();
+        self.frame(vec![]);
+        self.frame(vec![]);
+    }
+}
+
+// spec: MAIL-254, #1516
+// Take out the `damage_label(ui, damage.as_deref());` line of the `LocalView::Outbox` arm of `local_list`: the Outbox pane says nothing and the first assertion fails.
+// Take out the `damage_label(ui, damage.as_deref());` line of the `LocalView::Drafts` arm of `local_list`: the Drafts pane says nothing and the draft assertion fails.
+// Take out the `+ self.damaged_files("outbox", account).len()` in `outbox_count`: the row says "Outbox  (1)" instead of 2.
+// Take out the `+ self.damaged_files("drafts", account).len()` in `drafts_count`: the row says "Drafts  (1)" instead of 2.
+// Take out the `self.local_damage = Damage { … };` line of `refresh_local`: the line stays when the file is repaired (or never comes).
+#[test]
+fn mail_254_the_panes_say_how_many_cannot_be_read_and_where_and_the_line_goes_with_the_fault() {
+    let (mut w, _smtp) = compose_world("unread-panes", 30);
+    let acct = w.account.id.clone();
+    let root = w.app.mail.root.clone();
+    let ob = Outbox::new(&root);
+    ob.save_draft(&crate::mail::outbox::tests::draft(&acct, "Fine draft", "words"), NOW).unwrap();
+    ob.save_draft(&crate::mail::outbox::tests::draft(&acct, "Broken draft", "words"), NOW + 1).unwrap();
+    w.put_in_outbox("Fine mail", 1);
+    w.put_in_outbox("Broken mail", 1);
+    let (item_file, draft_file) = (w.entry_file("Broken mail"), w.draft_file("Broken draft"));
+    let (good_item, good_draft) = (std::fs::read(&item_file).unwrap(), std::fs::read(&draft_file).unwrap());
+    std::fs::write(&item_file, b"{ not json").unwrap();
+    std::fs::write(&draft_file, b"").unwrap();
+    let before = mail_files(&root);
+    w.look();
+    assert!(w.shows_exactly("Outbox  (2)") && w.shows_exactly("Drafts  (2)"), "the unreadable ones are counted: {:?}", w.texts);
+    // the Outbox pane: how many, that they may have been sent, where
+    w.click(&format!("mail:outbox:{acct}"));
+    assert!(w.shows("1 mail in the outbox cannot be read"), "{:?}", w.texts);
+    assert!(w.shows("look in Sent before you send it again"), "{:?}", w.texts);
+    assert!(w.warns(&item_file.display().to_string()), "the path of the file, in the warning colour: {:?}", w.texts);
+    assert!(w.shows("Fine mail"), "the readable one is listed: {:?}", w.texts);
+    w.click("mail:outbox:0");
+    assert!(w.app.mail.outbox_sel.is_some(), "and can be selected");
+    // the Drafts pane
+    w.click(&format!("mail:drafts:{acct}"));
+    assert!(w.warns("1 draft cannot be read") && w.shows(&draft_file.display().to_string()), "{:?}", w.texts);
+    assert!(w.shows("Fine draft"));
+    assert_eq!(mail_files(&root), before, "looking changed nothing");
+    w.click("mail:draft:0");
+    assert!(w.compose_open(), "the readable draft opens");
+    w.app.mail.compose = None;
+    w.frame(vec![]);
+    // repaired: the lines go at the next look
+    std::fs::write(&item_file, &good_item).unwrap();
+    std::fs::write(&draft_file, &good_draft).unwrap();
+    w.look();
+    assert!(!w.shows("cannot be read"), "{:?}", w.texts);
+    assert!(w.shows_exactly("Outbox  (2)") && w.shows_exactly("Drafts  (2)"), "{:?}", w.texts);
+    // gone: the same
+    std::fs::write(&item_file, b"{ not json").unwrap();
+    w.look();
+    w.click(&format!("mail:outbox:{acct}"));
+    assert!(w.shows("1 mail in the outbox cannot be read"));
+    std::fs::remove_file(&item_file).unwrap();
+    w.look();
+    assert!(!w.shows("cannot be read"), "{:?}", w.texts);
+}
+
+// spec: MAIL-254, #1516
+// Take out the `&& damage.is_none()` of the Outbox arm of `local_list`: "Nothing waits to be sent." is drawn beside the line.
+// Take out the `&& damage.is_none()` of the Drafts arm of `local_list`: "No drafts." is drawn beside the line.
+#[test]
+fn mail_254_a_pane_with_nothing_readable_still_shows_the_line_and_not_the_words_for_empty() {
+    let (mut w, _smtp) = compose_world("unread-empty", 30);
+    let acct = w.account.id.clone();
+    Outbox::new(&w.app.mail.root).save_draft(&crate::mail::outbox::tests::draft(&acct, "Only draft", "words"), NOW).unwrap();
+    w.put_in_outbox("Only mail", 1);
+    std::fs::write(w.entry_file("Only mail"), b"{ not json").unwrap();
+    std::fs::write(w.draft_file("Only draft"), b"").unwrap();
+    w.look();
+    w.click(&format!("mail:outbox:{acct}"));
+    assert!(w.warns("1 mail in the outbox cannot be read") && !w.shows("Nothing waits to be sent."), "{:?}", w.texts);
+    assert!(w.shows_exactly("Outbox  (1)"), "it is not 0: {:?}", w.texts);
+    w.click(&format!("mail:drafts:{acct}"));
+    assert!(w.warns("1 draft cannot be read") && !w.shows("No drafts."), "{:?}", w.texts);
+    // two files: the folder, not one path
+    let second = w.app.mail.root.join("drafts").join(&acct).join("second.json");
+    std::fs::write(&second, b"x").unwrap();
+    w.look();
+    let folder = w.app.mail.root.join("drafts").join(&acct);
+    assert!(w.warns("2 drafts cannot be read") && w.shows(&folder.display().to_string()), "{:?}", w.texts);
+}
+
+// spec: MAIL-254, MAIL-255, #1516
+// Take out the `.chain(files)` in `away_accounts`: the account of the damaged mail is not shown (and with no account at all "No mail account yet" is).
+#[test]
+fn mail_254_an_account_not_in_the_settings_with_only_unreadable_entries_is_shown_and_with_no_account_at_all_the_panes_are() {
+    let (mut w, _smtp) = compose_world("unread-away", 30);
+    w.put_in_outbox_for("mail77", "Away broken", 1, "the text", "550 no such user");
+    std::fs::write(w.entry_file("Away broken"), b"{ not json").unwrap();
+    let before = mail_files(&w.app.mail.root);
+    w.look();
+    assert!(w.shows("Not in the settings: mail77") && w.has("mail:outbox:mail77") && w.has("mail:drafts:mail77"), "{:?}", w.texts);
+    w.click("mail:outbox:mail77");
+    assert!(w.warns("1 mail in the outbox cannot be read") && w.shows_exactly("Outbox  (1)"), "{:?}", w.texts);
+    assert_eq!(mail_files(&w.app.mail.root), before);
+    // the same with no account at all
+    w.app.cfg.mail_accounts.clear();
+    w.look();
+    assert!(!w.shows("No mail account yet") && w.has("mail:add-account") && w.has("mail:outbox:mail77"), "{:?}", w.texts);
+}
+
+// spec: MAIL-254, MAIL-255, #1516
+// Take out the `cannot_read: …` line in `unsent_of`: the account has "nothing", so it is removed without the question.
+// Take out the `if u.cannot_read > 0 { … }` part of `unsent_words`: the question has no words for it.
+#[test]
+fn mail_254_removing_an_account_whose_mails_cannot_be_read_asks_and_names_them_and_keeps_every_file() {
+    let (mut w, _smtp) = compose_world("unread-remove", 30);
+    let acct = w.account.id.clone();
+    w.put_in_outbox("Broken mail", 1);
+    std::fs::write(w.entry_file("Broken mail"), b"{ not json").unwrap();
+    let before = mail_files(&w.app.mail.root);
+    assert!(!before.is_empty());
+    w.look();
+    w.app.open_mail_settings();
+    w.settle();
+    w.click("md:remove");
+    w.click("md:done");
+    w.settle();
+    assert_eq!(w.app.cfg.mail_accounts.len(), 1, "nothing changed yet");
+    assert!(w.shows("Remove the account “Test mail”? It has 1 that cannot be read. They stay on this computer"), "{:?}", w.texts);
+    w.click("md:remove-yes");
+    w.until("the account is gone", |a| a.cfg.mail_accounts.is_empty());
+    assert!(w.app.toasts.iter().any(|(t, _)| t.contains("1 that cannot be read") && t.contains("Not in the settings")), "{:?}", w.app.toasts);
+    quiet(&mut w, 10);
+    assert_eq!(mail_files(&w.app.mail.root), before, "every file is as it was");
+    assert!(w.shows("Not in the settings: Test mail") && w.has(&format!("mail:outbox:{acct}")), "{:?}", w.texts);
+}
+
+// spec: MAIL-254, MAIL-255, #1516
+// Take out the `folders: …` line in `unsent_of`: the question does not come for an account whose folders cannot be read.
+// Take out the `Err(_) => { … folders.push(UnreadableFolder { kind, account: Some(acct), … }` arm of `survey`: no line, no question.
+// Unix only: Windows may answer NotFound (not NotADirectory) when a file stands where a folder should be, so the kind is not portable.
+#[cfg(unix)]
+#[test]
+fn mail_254_a_folder_that_cannot_be_read_is_shown_with_its_path_and_asks_before_the_account_is_removed() {
+    let (mut w, _smtp) = compose_world("unread-folder", 30);
+    let acct = w.account.id.clone();
+    let root = w.app.mail.root.clone();
+    Outbox::new(&root).save_draft(&crate::mail::outbox::tests::draft(&acct, "A draft", "words"), NOW).unwrap();
+    w.put_in_outbox("A mail", 1);
+    for kind in ["drafts", "outbox"] {
+        std::fs::remove_dir_all(root.join(kind).join(&acct)).unwrap();
+        std::fs::write(root.join(kind).join(&acct), b"in the way").unwrap();
+    }
+    let before = mail_files(&root);
+    w.look();
+    w.click(&format!("mail:outbox:{acct}"));
+    let outbox = root.join("outbox").join(&acct);
+    assert!(w.warns(&format!("The folder {} cannot be read", outbox.display())) && !w.shows("Nothing waits to be sent."), "{:?}", w.texts);
+    assert!(w.warns("Outbox") && w.shows_exactly("Outbox"), "no number, but the warning colour: {:?}", w.texts);
+    w.click(&format!("mail:drafts:{acct}"));
+    assert!(w.warns(&format!("The folder {} cannot be read", root.join("drafts").join(&acct).display())) && !w.shows("No drafts."), "{:?}", w.texts);
+    w.app.open_mail_settings();
+    w.settle();
+    w.click("md:remove");
+    w.click("md:done");
+    w.settle();
+    assert!(w.shows("It has 2 folders that cannot be read."), "{:?}", w.texts);
+    w.click("md:remove-no");
+    w.settle();
+    assert_eq!(w.app.cfg.mail_accounts.len(), 1);
+    assert_eq!(mail_files(&root), before, "the files in the way are as they were");
+}
