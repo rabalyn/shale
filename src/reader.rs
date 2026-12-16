@@ -2844,4 +2844,17 @@ mod tests {
         crate::link_chip::unregister("reader-chip-test");
         assert_eq!(painted_line(&plain).0, plain, "with the add-on off the link is the plain link of today");
     }
+
+    // spec: FRG-206
+    #[test]
+    fn frg_206_the_find_bar_of_the_reading_view_looks_in_the_words_a_chip_draws_and_the_source_of_the_note_keeps_the_address() {
+        crate::link_chip::this_is_the_window();
+        crate::link_chip::register("reader-chip-find", std::sync::Arc::new(Chips("readerfind.example")));
+        let source = "see https://readerfind.example.test/ada/shale/issues/1062 now";
+        let (drawn, _) = painted_line(source);
+        let by = |text: &str, needle: &str| crate::find::find_all(text, &crate::find::Query::literal(needle)).unwrap().matches.len();
+        assert_eq!((by(&drawn, "add-on search"), by(&drawn, "issues/1062")), (1, 0), "the reading view finds the words of the chip and not the address behind it");
+        assert_eq!(by(source, "issues/1062"), 1, "the text of the note, which the editor, the search over everything and the export read, still has the address");
+        crate::link_chip::unregister("reader-chip-find");
+    }
 }

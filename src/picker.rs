@@ -154,6 +154,10 @@ impl Picker {
     /// True while the list is for an older query.
     fn refresh(&mut self, ctx: &Ctx, worker: &mut SearchWorker, now: bool, cfg: &SearchConfig) -> bool {
         let source = self.source;
+        // (the window draws the search of everything in this frame: an add-on that asks a server for what is typed knows that the search is open, FRG-202)
+        if source == Source::Everything {
+            search_sources::search_drawn();
+        }
         // the text, with the letters of the prefixes and the sources to list, and its check
         let prefixes = cfg.prefixes();
         let query = Query::picker(&self.query).with_sources(prefixes, self.filter.shown(cfg.selection()));
@@ -310,9 +314,6 @@ pub fn show(ctx: &Context, p: &mut Picker, data: &Ctx, worker: &mut SearchWorker
         &mut frame,
         |ui, f| {
             let everything = f.p.source == Source::Everything;
-            if everything {
-                search_sources::search_drawn();
-            }
             // (while a widget of the form has the keyboard, the keys of the list are the form's, except the one that closes the window)
             let box_id = egui::Id::unique("picker-box");
             let in_form = everything && f.p.form_open && ui.memory(|m| m.focused()).is_some_and(|id| id != box_id);

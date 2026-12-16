@@ -83,6 +83,8 @@ fn graph_button(ui: &mut egui::Ui, shown: &Result<crate::graph::search::Term, cr
 impl ShaleApp {
     /// Ctrl+Shift+F: the focus goes into the box, with the old search selected (type to replace it, or press an arrow key to change it).
     fn take_search_focus(&mut self, ui: &mut Ui, id: egui::Id) {
+        // (the first thing the panel does in a frame: an add-on that asks a server for what is typed knows that the search is open, FRG-202)
+        crate::search_sources::search_drawn();
         if std::mem::take(&mut self.search.focus) {
             crate::field_select::select_all(ui.ctx(), id, self.search.query.chars().count());
             ui.ctx().memory_mut(|m| m.request_focus(id));
@@ -116,7 +118,6 @@ impl ShaleApp {
     }
 
     pub(crate) fn search_panel(&mut self, ui: &mut Ui) {
-        crate::search_sources::search_drawn();
         ui.label(egui::RichText::new("Search").size(13.0).color(theme::palette().muted));
         let id = egui::Id::unique("search-input");
         self.take_search_focus(ui, id);
