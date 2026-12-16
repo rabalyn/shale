@@ -740,3 +740,32 @@ fn data_034_a_typed_text_that_fails_to_read_stays_in_the_buffer_and_is_saved_who
     let doc = &app.notes[Path::new("N.md")];
     assert!(doc.unreadable.is_none() && doc.text.to_string() == more && !doc.dirty, "{:?}", doc.unreadable);
 }
+
+// spec: DATA-034, DATA-003
+#[test]
+fn data_034_an_unsaved_text_survives_a_file_that_was_replaced_by_a_text_that_fails_to_read() {
+    let (mut app, d) = app_in("replaced-fails", &[("N.md", b"base\n")]);
+    app.open(Path::new("N.md"), false);
+    let typed = "my own unsaved words\n";
+    type_text(&mut app, "N.md", typed);
+    // another program replaces the file with a text that Shale's reading fails on
+    let bad = format!("{}\nfrom outside\n", crate::vault::PANIC_MARKER);
+    crate::fsutil::write_atomic(&d.join("N.md"), bad.as_bytes()).unwrap();
+    app.rescan();
+    assert!(app.vault.as_ref().unwrap().read_failed(Path::new("N.md")));
+    assert!(app.notes[Path::new("N.md")].dirty, "the buffer keeps its edits");
+    app.autosave();
+    assert_eq!(read(&d, "N.md"), bad, "the file is unchanged");
+    let copies: Vec<String> = names(&d, "N").into_iter().filter(|n| n != "N.md").collect();
+    assert_eq!(copies.len(), 1, "{copies:?}");
+    assert_eq!(read(&d, &copies[0]), typed, "the typed text is in a conflict copy");
+    let doc = &app.notes[Path::new("N.md")];
+    assert_eq!(doc.unreadable.as_deref(), Some(crate::vault::READ_FAILED_WHY), "the buffer shows the unreadable note");
+    assert!(!doc.dirty && doc.text.to_string().is_empty());
+    // and what is in it now can never be saved over the file, not even forced
+    let doc = app.notes.get_mut(Path::new("N.md")).unwrap();
+    doc.dirty = true;
+    app.save_note(Path::new("N.md"));
+    assert_eq!(read(&d, "N.md"), bad);
+    assert!(app.notes[Path::new("N.md")].save_error.is_some());
+}

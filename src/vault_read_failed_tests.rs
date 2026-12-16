@@ -154,10 +154,13 @@ fn data_034_the_file_of_a_note_that_fails_to_read_is_never_changed_by_a_writer_o
     // the saves: a buffer that is forced dirty, one with the stamp of the file that is no open buffer, bytes
     assert!(v.save_checked(rel, "typed\n", Stamp::of_bytes(&[])).is_err());
     assert!(v.save_checked(rel, "typed\n", Stamp::of(&on_disk)).is_err(), "only the open buffer of the person may go on");
-    assert!(v.save_buffer(rel, "typed\n", Stamp::of("")).is_err(), "a buffer that does not hold the file's text");
     assert!(v.save_bytes_checked(rel, b"typed\n", Stamp::of(&on_disk)).is_err());
     same("every writer");
     assert_eq!(bads(), 1, "no copy of any kind was made");
+    // the person's own buffer is never refused: one that is not the file's text is a conflict, whose copy holds what was typed, and the file is not written
+    let Ok(Saved::Conflict { copy, .. }) = v.save_buffer(rel, "typed\n", Stamp::of("")) else { panic!("a conflict is the answer for a buffer that does not hold the file's text") };
+    same("the save of a buffer that is not the file's text");
+    assert_eq!(fs::read_to_string(d.join(&copy)).unwrap(), "typed\n", "the typed text is in the copy");
     // the file itself may be moved
     v.rename(rel, Path::new("Renamed.md"), true).unwrap();
     assert_eq!(fs::read(d.join("Renamed.md")).unwrap(), bytes, "a rename keeps the bytes");

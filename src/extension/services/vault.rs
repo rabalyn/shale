@@ -88,7 +88,10 @@ impl VaultService {
     pub fn list(&self, params: &Value) -> Result<VaultListed, RpcError> {
         let l: VaultList = serde_json::from_value(params.clone()).map_err(|e| invalid(e.to_string()))?;
         l.validate().map_err(|e| invalid(e.to_string()))?;
-        self.with_retirer(&l.account, l.family.as_deref(), |r| r.list(&l))?.map_err(failed)
+        // an error in Shale while the notes are read is an error for the whole list, never a list without that note, which the add-on would take as deleted (DATA-034);
+        // the message of the panic is not passed on, it can hold text of a note
+        let listed = self.with_retirer(&l.account, l.family.as_deref(), |r| crate::jobs::catch_job(crate::job_failure::Job::ReadNote, || r.list(&l)))?;
+        listed.map_err(|_| failed("a note could not be read because of an error in Shale, so the list is not given"))?.map_err(failed)
     }
 
     pub fn retire(&self, params: &Value) -> Result<VaultRetired, RpcError> {

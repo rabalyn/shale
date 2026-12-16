@@ -496,3 +496,65 @@ fn ext_097_the_downloads_wait_in_a_folder_outside_the_vault_that_is_empty_when_t
     assert_eq!(left, 0, "the folder of the write is removed");
     assert!(dir.join("addons").is_dir());
 }
+
+/// A source of files that counts how often it was asked.
+#[derive(Default)]
+struct Counting(Mutex<usize>);
+
+impl Fetch for Counting {
+    fn fetch(&self, _request: &HttpRequest, _max_bytes: u64) -> Result<Option<Vec<u8>>, String> {
+        *self.0.lock().unwrap() += 1;
+        Ok(Some(b"file bytes".to_vec()))
+    }
+}
+
+// spec: DATA-034, EXT-289, EXT-118
+#[test]
+fn data_034_the_writer_refuses_a_note_whose_text_failed_to_read_and_writes_it_when_it_reads_again() {
+    let (mut v, dir) = vault("read-failed");
+    let counting = Arc::new(Counting::default());
+    let propose = layout_propose(Some(counting.clone() as Arc<dyn Fetch>));
+    propose.set_grant(grant());
+    let ledger = Arc::new(super::ledger::Ledger::open(&dir.join("local").join("addon-ledger").join("zammad.jsonl")));
+    propose.set_ledger(Arc::clone(&ledger));
+    propose.propose(&params(1)).unwrap();
+    let (out, _) = frames(&propose, &mut v);
+    let Outcome::Layout { path, .. } = &out[0] else { panic!("{out:?}") };
+    let good = std::fs::read_to_string(dir.join(path)).unwrap();
+    // the person (or another program) changes the note to a text that Shale's reading fails on
+    let bad = format!("{good}\n{}\n", crate::vault::PANIC_MARKER);
+    std::fs::write(dir.join(path), &bad).unwrap();
+    v.rescan();
+    assert!(v.read_failed(path), "the vault knows the text failed");
+    let folder = dir.join(path).parent().unwrap().to_path_buf();
+    let listing = || {
+        let mut all: Vec<String> = Vec::new();
+        let mut stack = vec![dir.join("addons")];
+        while let Some(d) = stack.pop() {
+            for e in std::fs::read_dir(&d).unwrap().flatten() {
+                match e.file_type().unwrap().is_dir() {
+                    true => stack.push(e.path()),
+                    false => all.push(e.path().display().to_string()),
+                }
+            }
+        }
+        all.sort();
+        all
+    };
+    let before = listing();
+    assert!(folder.is_dir());
+    propose.propose(&params_with_file(1)).unwrap();
+    let (out, _) = frames(&propose, &mut v);
+    assert!(matches!(&out[..], [Outcome::Refused { why, .. }] if why.contains("error in Shale")), "{out:?}");
+    assert_eq!(std::fs::read_to_string(dir.join(path)).unwrap(), bad, "the bytes are the same");
+    assert_eq!(listing(), before, "no conflict copy and no file was placed");
+    assert_eq!(*counting.0.lock().unwrap(), 0, "nothing was downloaded for it");
+    assert_eq!(ledger.entries().len(), 1, "the proposal stays in the ledger");
+    // the file changes to a text that reads: the same proposal is written
+    std::fs::write(dir.join(path), &good).unwrap();
+    v.rescan();
+    propose.propose(&params_with_file(1)).unwrap();
+    let (out, _) = frames(&propose, &mut v);
+    assert!(matches!(&out[..], [Outcome::Layout { .. }]), "{out:?}");
+    assert!(ledger.entries().is_empty());
+}

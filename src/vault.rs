@@ -178,7 +178,7 @@ pub struct NoteIndex {
     /// The stamp of the text that made Shale's own reading of a note's text (its links, tasks, tags, front matter) fail with an error in Shale, when it did
     /// (DATA-034, #1506). `text` is empty and `unreadable` says so then, as for a file that cannot be decoded; the file itself is never touched. The scan does not read
     /// such a file again until its stamp changes, and a write over it is refused ([`Vault::refuse_failed_read`]) unless it is the open note's own save
-    /// of exactly that text.
+    /// (which is checked against the file as for any note).
     pub parse_failed: Option<Stamp>,
     /// The single-byte set the note is in when it is not UTF-8 (`None`: UTF-8): `text` is decoded from it, and every write of the note
     /// goes back through it (DATA-008, EDIT-315, ADR-0079).
@@ -518,6 +518,8 @@ pub struct Vault {
     read_failures: Vec<PathBuf>,
     /// Every note the window was told of in this run: a note is told once.
     read_told: HashSet<PathBuf>,
+    /// The texts that failed, for the writers that have no `Vault` ([`Vault::failed_texts`]).
+    failed_texts: FailedTexts,
     /// How many times a note's text was read for the index, for the tests that count the work (PERF-008, DATA-034).
     #[cfg(test)]
     pub(crate) parses: std::sync::atomic::AtomicUsize,
@@ -533,6 +535,31 @@ pub const READ_FAILED_WHY: &str = "Shale had an error while reading it";
 /// next to it is no "plain" edit that reads nothing (EDIT-194).
 #[cfg(test)]
 pub(crate) const PANIC_MARKER: &str = "[shale-test-reader-panic]";
+
+/// The stamps of the texts that Shale's reading failed on in this vault (DATA-034): a text is known by its stamp whatever its path, so a writer that has no `Vault` (the layout
+/// writer of an add-on, the update of group lists, both on threads of their own) can refuse to write over a note that holds one. Cloneable, shared; a stamp is never taken out
+/// while the vault is open (a stamp that is left over only matches that very text).
+#[derive(Clone, Default)]
+pub struct FailedTexts(Arc<std::sync::Mutex<HashSet<Stamp>>>);
+
+impl FailedTexts {
+    fn add(&self, text: Stamp) {
+        self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(text);
+    }
+
+    /// Did Shale's reading fail on exactly this text?
+    pub fn holds(&self, text: &str) -> bool {
+        self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).contains(&Stamp::of(text))
+    }
+
+    /// The refusal of a write over the note `name` (the same words for every writer) when `text` is the text it holds, else `Ok`.
+    pub fn refuse(&self, name: &str, text: &str) -> Result<(), String> {
+        if self.holds(text) {
+            return Err(format!("“{name}” could not be read because of an error in Shale, so it is not changed"));
+        }
+        Ok(())
+    }
+}
 
 /// Run `read`, one reading of the text `text` of one note for the index, where a panic is caught (DATA-034, CRASH-012, #1506): `Err` says that Shale's reading failed.
 /// It is the reading of one note, so the other notes of the vault are read as before and a vault opens whatever one note's text does to the parser.
@@ -1832,7 +1859,11 @@ impl Vault {
     fn mark_read_failed(&mut self, rel: &Path) {
         self.snapshot.clear();
         let Some(n) = self.notes.get_mut(rel) else { return };
-        Arc::make_mut(n).fail_read();
+        let n = Arc::make_mut(n);
+        n.fail_read();
+        if let Some(text) = n.parse_failed {
+            self.failed_texts.add(text);
+        }
         self.set_type(rel, None);
         self.note_read_failure(rel);
     }
@@ -2054,6 +2085,11 @@ impl Vault {
         entry.tags.sort();
         entry.text.replace_range(r.old.clone(), after);
         Some(same_links && same_tasks && same_tags)
+    }
+
+    /// The texts that Shale's reading failed on, shared with the writers that run without this `Vault` (DATA-034).
+    pub fn failed_texts(&self) -> FailedTexts {
+        self.failed_texts.clone()
     }
 
     /// Did Shale's reading of the note `rel` fail with an error in Shale (DATA-034)?
@@ -2536,9 +2572,9 @@ impl Vault {
         self.save_checked_as(rel, text, base, false)
     }
 
-    /// [`Vault::save_checked`] for the save of the person's own open buffer of the note `rel` (autosave, save, the save after an edit of the buffer): the one writer that may
-    /// go on over a note whose file Shale's reading failed on, and only when the buffer holds exactly that file's text (`base`, it was loaded or saved
-    /// from it): the text the person typed is theirs and is never held back for what the parser did with it (DATA-034, #1506). Any other
+    /// [`Vault::save_checked`] for the save of the person's own open buffer of the note `rel` (autosave, save, the save after an edit of the buffer): the one writer that is not
+    /// refused for a note whose file Shale's reading failed on. The text the person typed is theirs and is never held back for what the parser did with it (DATA-034,
+    /// #1506); the conflict check still comes first, so a buffer that is not the file's text (`base`) goes to a conflict copy and the file is not written. Any other
     /// writer is refused for such a note.
     pub fn save_buffer(&mut self, rel: &Path, text: &str, base: Stamp) -> io::Result<Saved> {
         self.save_checked_as(rel, text, base, true)
@@ -2553,8 +2589,9 @@ impl Vault {
             Some(set) => Some(std::borrow::Cow::Owned(set.decode_single(b))),
             None => std::str::from_utf8(b).ok().map(std::borrow::Cow::Borrowed),
         });
-        if let Some(on_disk) = disk_text.as_deref() {
-            self.refuse_failed_read(rel, on_disk, own_buffer.then_some(base))?;
+        // (the person's own buffer is never refused: when it is not the text of the file, the conflict check below writes a conflict copy and never the file)
+        if let Some(on_disk) = disk_text.as_deref().filter(|_| !own_buffer) {
+            self.refuse_failed_read(rel, on_disk)?;
         }
         let mine = || encode_note(text, charset);
         if let Some(conflict) = self.check_conflict(rel, (disk.as_deref(), disk_text.as_deref()), text, &mine, base)? {
@@ -2583,7 +2620,7 @@ impl Vault {
         let bytes = fsutil::read(&abs)?;
         let (on_disk, charset) = decode_note(bytes.clone()).map_err(|why| io::Error::new(io::ErrorKind::InvalidData, why))?;
         let Some(set) = charset else { return Err(io::Error::other("it is UTF-8 already")) };
-        self.refuse_failed_read(rel, &on_disk, None)?;
+        self.refuse_failed_read(rel, &on_disk)?;
         if Stamp::of(&on_disk) != base {
             return Err(io::Error::other("it was changed on disk since it was opened"));
         }
@@ -2615,7 +2652,7 @@ impl Vault {
         let abs = self.abs_checked(rel)?;
         let disk = Self::read_disk(&abs)?;
         if let Some(on_disk) = disk.as_deref().and_then(|b| std::str::from_utf8(b).ok()) {
-            self.refuse_failed_read(rel, on_disk, None)?;
+            self.refuse_failed_read(rel, on_disk)?;
         }
         if let Some(conflict) = self.check_conflict(rel, (disk.as_deref(), None), "", &|| Ok(std::borrow::Cow::Borrowed(bytes)), base)? {
             return Ok((conflict, None));
@@ -2730,7 +2767,7 @@ impl Vault {
     pub fn edit_note(&mut self, rel: &Path, f: impl FnOnce(&str) -> Option<String>) -> io::Result<bool> {
         let abs = self.abs_checked(rel)?;
         let (old, charset) = read_note_file(&abs)?;
-        self.refuse_failed_read(rel, &old, None)?;
+        self.refuse_failed_read(rel, &old)?;
         let Some(new) = f(&old) else { return Ok(false) };
         if new == old {
             return Ok(false);
@@ -2741,13 +2778,12 @@ impl Vault {
     }
 
     /// The guard of every writer of an existing note (DATA-034, #1506): an error, in words, when the file `rel` holds `on_disk` as its text and Shale's reading failed on exactly
-    /// that text. The guards of a note that cannot be decoded rely on the read failing; for this note the read succeeds, so this is the one that stops the write. `own` is the stamp
-    /// of the open buffer the person saves ([`Vault::save_buffer`]): when it is the text of the file, the buffer is the person's own copy of it and its save goes on.
+    /// that text. The guards of a note that cannot be decoded rely on the read failing; for this note the read succeeds, so this is the one that stops the write. The save of
+    /// the person's own open buffer ([`Vault::save_buffer`]) does not come here: it never writes over a file but by the conflict check.
     /// Moving or renaming the file stays allowed (the bytes do not change), and so does a file replaced from outside: its stamp changes and it is read again.
-    fn refuse_failed_read(&self, rel: &Path, on_disk: &str, own: Option<Stamp>) -> io::Result<()> {
-        let at = Stamp::of(on_disk);
-        if own != Some(at) && self.notes.get(rel).is_some_and(|n| n.failed_on(at)) {
-            return Err(io::Error::other(format!("“{}” could not be read because of an error in Shale, so it is not changed", rel_to_string(rel))));
+    fn refuse_failed_read(&self, rel: &Path, on_disk: &str) -> io::Result<()> {
+        if self.notes.get(rel).is_some_and(|n| n.failed_on(Stamp::of(on_disk))) {
+            return self.failed_texts.refuse(&rel_to_string(rel), on_disk).map_err(io::Error::other);
         }
         Ok(())
     }
@@ -3305,7 +3341,7 @@ impl Vault {
         if on_disk != old {
             return Err(io::Error::other("it was changed by another program meanwhile"));
         }
-        self.refuse_failed_read(rel, &on_disk, None)?;
+        self.refuse_failed_read(rel, &on_disk)?;
         // a rewrite by the host is no edit of a part that an add-on, an import or the chat archive keeps a check value for (OWN-013)
         let new = &crate::note_rules::rewritten(old, new);
         write_note_file(&self.root, &abs, new, charset)?;

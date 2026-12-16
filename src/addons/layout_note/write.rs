@@ -37,6 +37,8 @@ pub struct Ctx<'a> {
     pub hold: &'a dyn Fn() -> Result<TreeGuard, String>,
     /// A folder of Shale outside the vault where the downloads wait for the lock (#1377); the write makes a folder of its own below it and removes it.
     pub scratch: &'a Path,
+    /// The texts that Shale's reading failed on (DATA-034): a note that holds one is never written over, nor are files placed for it.
+    pub failed: &'a crate::vault::FailedTexts,
 }
 
 /// How often the note is read and planned again when it changed, or needs a file that was not fetched, between the fetch and the write.
@@ -108,6 +110,14 @@ fn locate(layout: &NoteLayout, ctx: &Ctx, index: &mut Index, identity: &[String]
             }
             _ => return Ok(Located { path: None, text: None }),
         }
+    }
+}
+
+/// A note that holds a text Shale's reading failed on is refused (DATA-034): an `Err`, so the proposal stays in the ledger and is written when the note reads again.
+fn refuse_failed(ctx: &Ctx, root: &Path, found: &Located) -> Result<(), String> {
+    match (&found.path, &found.text) {
+        (Some(path), Some(text)) => ctx.failed.refuse(&path.strip_prefix(root).unwrap_or(path).display().to_string(), text),
+        _ => Ok(()),
     }
 }
 
@@ -199,6 +209,7 @@ pub fn write(root: &Path, ctx: &Ctx, index: &mut Index, proposal: &LayoutProposa
     for _ in 0..ROUNDS {
         // no lock: what the plan needs is downloaded (SYNC-013), and nothing is written into the vault
         let found = locate(layout, ctx, index, &job.identity)?;
+        refuse_failed(ctx, root, &found)?;
         let p = prepare(&job, found)?;
         if !p.plan.frozen {
             let target = Target { root, dir: &p.dir, rel_dir: &p.rel_dir, max_bytes: ctx.max_file_bytes };
@@ -219,6 +230,8 @@ fn commit(_tree: &TreeGuard, job: &Job, index: &mut Index, got: &Fetched) -> Res
     let Job { root, ctx, proposal, .. } = *job;
     let layout = ctx.layout;
     let found = locate(layout, ctx, index, &job.identity)?;
+    // (read again under the lock: nothing is placed, kept or written for a note whose text failed)
+    refuse_failed(ctx, root, &found)?;
     let p = prepare(job, found)?;
     let rel_of = |abs: &Path| abs.strip_prefix(root).map(Path::to_path_buf).map_err(|_| format!("{} is not in the vault", abs.display()));
     if p.plan.frozen {
