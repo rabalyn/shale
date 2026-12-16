@@ -127,3 +127,8 @@ works, e.g. a developer machine: run `sh .forgejo/scripts/env-tests.sh run`).
   `radicale/users`, owner-only rights (the user sees only `/shale/`), no web interface.
 - `setup-certs.sh`: a CA and a server certificate for `localhost` / `127.0.0.1` into `certs/`
   (git-ignored).
+
+## A second copy (the large seeding, #1448)
+
+`SHALE_CALDAV_ENV_PROJECT` (default `shale-caldav-env`, must begin with `shale-caldav-`), `SHALE_CALDAV_ENV_PORT` (published on 127.0.0.1, default 15232) and `SHALE_CALDAV_ENV_DATA` (an absolute folder on disk for
+`/data` instead of the volume) give a copy of its own; `scripts/perf-memory/seed/seed.py calendar` fills the folder (the stack's seed leaves a folder that has `collection-root/shale` alone). Seed first, then `up`: Radicale takes the folder over.

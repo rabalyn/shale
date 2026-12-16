@@ -334,7 +334,9 @@ Other options:
   the glide of a pointer), `say:` (a caption) and `pointer:on` (a drawn pointer that glides to its targets);
   `--record-limit <seconds>` (up to 1800) lifts the one-minute limit. `scripts/guide-video.sh` records the
   recipes of `docs/screenshots/videos.conf` as review takes outside the repository (`~/Videos/shale-review/`,
-  with the event log and a manifest), and `scripts/promote-video.sh` takes a good one into the guide's clips.
+  with the event log and a manifest), and `scripts/promote-video.sh` takes a good one into the guide's clips. A recipe may
+  also ask for the fence of the UI tests (`fence`, `stacks`, `config`, `secrets`, `addons`: a container that reaches only
+  the test stacks, seeded settings and test credentials, and the add-ons it names), described in the header of `videos.conf`.
 
 ## Keyboard
 

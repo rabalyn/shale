@@ -1,4 +1,4 @@
-name: shale-xwiki-env
+name: ${SHALE_XWIKI_ENV_PROJECT:-shale-xwiki-env}
 
 # XWiki Standard with its default flavor on PostgreSQL: the server the XWiki export of Shale (XWIKI-001...) is tested against. The version
 # is the one of the office's XWiki, 18.4.8 (DEV-100), and the flavor is the office's too (#1172: the same macros, office-macros.txt). `up`
@@ -21,7 +21,7 @@ services:
     depends_on:
       - db
     ports:
-      - "127.0.0.1:18190:8080"
+      - "127.0.0.1:${SHALE_XWIKI_ENV_PORT:-18190}:8080"
     environment:
       DB_USER: xwiki
       DB_PASSWORD: shale-xwiki-env-db-1
@@ -32,12 +32,12 @@ services:
     volumes:
       - xwikidata:/usr/local/xwiki
       # the image copies a xwiki.cfg found in its data folder over the stock one at every start
-      - ./.work/xwiki.cfg:/usr/local/xwiki/data/xwiki.cfg:Z
+      - ${SHALE_XWIKI_ENV_WORK:-./.work}/xwiki.cfg:/usr/local/xwiki/data/xwiki.cfg:Z
       # and the same for xwiki.properties (the flavor to install, see xwiki-env.sh)
-      - ./.work/xwiki.properties:/usr/local/xwiki/data/xwiki.properties:Z
+      - ${SHALE_XWIKI_ENV_WORK:-./.work}/xwiki.properties:/usr/local/xwiki/data/xwiki.properties:Z
 
 volumes:
   xwikidb:
-    name: shale-xwiki-env-db
+    name: ${SHALE_XWIKI_ENV_PROJECT:-shale-xwiki-env}-db
   xwikidata:
-    name: shale-xwiki-env-data
+    name: ${SHALE_XWIKI_ENV_PROJECT:-shale-xwiki-env}-data
