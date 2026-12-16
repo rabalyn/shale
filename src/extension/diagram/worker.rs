@@ -92,9 +92,7 @@ fn rejected_answer(why: &str) -> DiagramError {
 /// The bytes of a diagram, at most `max` (EXT-360): a file of the vault is read with its size looked at before and while reading.
 fn read_source(source: Source, max: u64) -> Result<Vec<u8>, DiagramError> {
     match source {
-        #[cfg(test)]
         Source::Bytes(bytes) if bytes.len() as u64 > max => Err(DiagramError::File(format!("The file is {} bytes and the limit of its format is {max}.", bytes.len()))),
-        #[cfg(test)]
         Source::Bytes(bytes) => Ok(bytes),
         Source::Path(path) => crate::limits::read_capped(&path, max).map_err(|e| DiagramError::File(format!("The file could not be read: {e}"))),
     }

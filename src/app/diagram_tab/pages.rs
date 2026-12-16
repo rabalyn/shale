@@ -66,6 +66,9 @@ impl DiagramTab {
             Err(DiagramError::Cancelled) => {}
             Err(e) => {
                 self.mark_stale(&want.id);
+                if let Some((_, shown)) = self.cache.iter_mut().find(|(k, _)| *k == want.id) {
+                    shown.pictures.request_failed();
+                }
                 if want.why == Why::Gone {
                     if let Some((_, shown)) = self.cache.iter_mut().find(|(k, _)| *k == want.id) {
                         shown.regot = true;
@@ -167,6 +170,19 @@ impl DiagramTab {
             }
         } else if self.opened.as_ref().is_some_and(|o| o.pages.iter().any(|p| p.id == id)) {
             self.request_page(id.to_string(), Why::Switch);
+        }
+    }
+
+    /// The page a link named (`[[x.drawio#Page name]]`, EXT-388) is shown once the diagram is open: the first page of that name; a name that is not there is said and the page stays.
+    pub(super) fn apply_wanted_page(&mut self) {
+        if !matches!(self.stage, super::tab::Stage::Open) {
+            return;
+        }
+        let (Some(opened), Some(name)) = (&self.opened, self.want_page.take()) else { return };
+        let found = crate::extension::diagram::find_page(opened, &name).map(|p| p.id.clone());
+        match found {
+            Some(id) => self.goto(&id),
+            None => self.notes.page_error = Some(tr_args("diagram-embed-no-page", &[("name", name.as_str())])),
         }
     }
 

@@ -93,6 +93,11 @@ impl PageIndex {
         self.bounds
     }
 
+    /// The size of the picture that [`fit_page`] shows whole: the bounds of the page and a margin on every side. An embed takes its size from it, so a fitted page fills it.
+    pub fn framed_size(&self) -> Vec2 {
+        self.bounds.expand(FIT_MARGIN).size()
+    }
+
     /// The most pieces a curve of the page is cut into.
     pub fn detail(&self) -> usize {
         self.detail

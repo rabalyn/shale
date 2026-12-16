@@ -81,7 +81,7 @@ fn ground(pv: &PageView, out: &mut Vec<Shape>) {
 }
 
 /// The line of a stroke: none for no width or no colour.
-fn stroke_spec(s: &proto::Stroke, look: &Look, opacity: f64, zoom: f32) -> Option<StrokeSpec> {
+pub(super) fn stroke_spec(s: &proto::Stroke, look: &Look, opacity: f64, zoom: f32) -> Option<StrokeSpec> {
     if s.width <= 0.0 {
         return None;
     }

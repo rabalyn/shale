@@ -17,7 +17,7 @@ use shale_source_protocol::{DiagramPageInfo, DisplayPage};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::mpsc::{channel, Receiver, SendError, Sender, TryRecvError};
+use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, SendError, Sender, TryRecvError};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -26,6 +26,9 @@ pub const CALL_SECONDS: u64 = 10;
 
 /// How the time of a call is told: a new clock for each call. The real one is the wall clock; a test passes one that counts (DEV-130).
 pub type ClockMaker = Arc<dyn Fn() -> Box<dyn Clock> + Send + Sync>;
+
+/// How often a thread that waits for a reply looks at its cancel flag.
+const WAIT_STEP: Duration = Duration::from_millis(25);
 
 /// The limits of a call.
 #[derive(Clone, Copy, Debug)]
@@ -60,8 +63,8 @@ pub(super) struct Shared {
 pub enum Source {
     /// A file of the vault, which the worker reads (never more than the limit of the format, checked before and while reading, EXT-360). Nothing ever writes it.
     Path(PathBuf),
-    /// Bytes the caller has read already (a test hands them over; the tab names the file and the worker reads it).
-    #[cfg(test)]
+    /// Bytes the caller has read already (an embed or an export reads the file once, digests it for its cache and hands the same bytes over, EXT-362; the tab names the file and the worker
+    /// reads it). The limit of the format is checked on them as on a file.
     Bytes(Vec<u8>),
 }
 
@@ -148,6 +151,38 @@ impl<T> Reply<T> {
         };
         self.finished = true;
         Some(got)
+    }
+
+    /// Waits for the answer on the calling thread, which is **not the window's** (an export, a job of an embed): it gives the answer, or `Cancelled` when `cancelled` says so (the call is
+    /// then cancelled, EXT-225), or `Timeout` after `give_up_after` (a guard against a hang: every call has its own limit, EXT-360, so this is long). A reply that was polled has none.
+    pub fn wait(&mut self, cancelled: &dyn Fn() -> bool, give_up_after: Duration) -> Result<T, DiagramError> {
+        if self.finished {
+            return Err(DiagramError::Closed);
+        }
+        let started = std::time::Instant::now();
+        loop {
+            if cancelled() {
+                self.cancel();
+                self.finished = true;
+                return Err(DiagramError::Cancelled);
+            }
+            if started.elapsed() > give_up_after {
+                self.cancel();
+                self.finished = true;
+                return Err(DiagramError::Timeout("The add-on did not answer in time.".to_string()));
+            }
+            match self.rx.recv_timeout(WAIT_STEP) {
+                Ok(answer) => {
+                    self.finished = true;
+                    return answer;
+                }
+                Err(RecvTimeoutError::Disconnected) => {
+                    self.finished = true;
+                    return Err(DiagramError::Closed);
+                }
+                Err(RecvTimeoutError::Timeout) => {}
+            }
+        }
     }
 
     /// The person's Cancel: the call stops at its next step (a call that is running is asked to stop, and the helper is ended when it does not, EXT-225).

@@ -69,6 +69,21 @@ This tab is **view only**: Shale never writes, renames or deletes the file of a 
 with it switched off) a file of such a format shows a note with the button that fits, and a picture such as `Name.format.png`
 stays a picture. The page is drawn by Shale itself; the add-on only reads the file.
 
+### In notes and in exports
+
+Write `![[Plan.drawio]]` in a note to show the **first page** of a diagram, or `![[Plan.drawio#Page name]]` for the first page
+with that name; a page that is not there is said in words in its place. The size works as it does for a picture: `![[Plan.drawio|400]]`
+(a width) or `![[Plan.drawio|400x300]]`. In the editor and in the reading view a click on the diagram opens its tab at that page,
+and so does a link `[[Plan.drawio#Page name]]`. A file such as `Plan.drawio.png` goes the same way while the add-on is on (the
+longest ending decides), and is the picture it is while it is off. The pages are read by the add-on once for each version of the file
+(Shale keeps what it read in memory, never in your vault, and reads the file again when it changes), and a note with many diagrams only holds a bounded number of them at once,
+so a long note stays quick.
+
+The **PDF** export, the **LaTeX** export and the **site** export show the diagram as well: as a picture in the PDF, as a PNG next to the
+`.tex`, and as an SVG file on the site (a link in a shape that is a plain web address stays a link). If a diagram cannot be had, the export
+says so in its report ("The diagram … is not in the export: …") and goes on. The other exports do not show drawings and do not show diagrams
+either. None of this writes, moves or deletes the file of the diagram.
+
 (Screenshot: not made yet.)
 
 #userguide #drawings

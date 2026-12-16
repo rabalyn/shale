@@ -67,6 +67,10 @@ pub fn lines_of<'a>(file: &'a TextFile, part: Option<&str>) -> (&'a str, usize, 
 /// file of the vault (the caller draws it as before).
 pub fn prepare(vault: &Vault, host: &Path, target: &str, part: Option<&str>) -> Option<Embed> {
     let rel = vault.resolve(target, Some(host)).filter(|r| vault.file(r).is_some_and(|f| f.kind == FileKind::Text))?;
+    // a text file that a usable format of an add-on claims (`a.boxes.txt`) is a diagram, not lines of text (EXT-388)
+    if matches!(crate::diagram_embed::service().claim(&rel), crate::diagram_embed::Claim::Usable(_)) {
+        return None;
+    }
     let name = vault.file(&rel).map(|f| f.display_name()).unwrap_or_default();
     Some(match &*cached(&vault.abs(&rel)) {
         Loaded::Text(file) => {

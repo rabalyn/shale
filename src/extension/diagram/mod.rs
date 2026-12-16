@@ -7,6 +7,7 @@
 //!   and [`Formats::unavailable_for`] answers what the note without the add-on needs, EXT-365).
 //! * [`service`]: [`Diagrams`] opens a diagram ([`Diagrams::open`]) and gives a [`Session`]; every call returns a [`Reply`] that the window polls and never blocks.
 //! * `worker`: the thread of one add-on, its helper process, its sessions and the restart rule (EXT-360). `files`: the folders and the safe reading of what the helper leaves.
+//! * `pages`: [`DiagramPages`], the page source of the embeds and the exports (EXT-362): one short session per page, blocking, for a job or an export's thread.
 //! * [`reload`]: [`reload::decide`] says from two fingerprints whether an open diagram must be opened again; [`Session::reopen`] does it.
 //! * [`error`]: [`DiagramError`].
 //!
@@ -15,12 +16,14 @@
 pub mod error;
 mod files;
 pub mod formats;
+mod pages;
 pub mod reload;
 pub mod service;
 mod worker;
 
 pub use error::DiagramError;
 pub use formats::{Disabled, Format, Formats, Match, Unavailable};
+pub use pages::{find_page, DiagramPages};
 pub use reload::{decide, Reload};
 pub use service::{ClockMaker, Diagrams, Opened, Opening, Reply, Rules, Session, Source, CALL_SECONDS};
 
@@ -28,6 +31,8 @@ pub use service::{ClockMaker, Diagrams, Opened, Opening, Reply, Rules, Session, 
 mod files_tests;
 #[cfg(test)]
 mod formats_tests;
+#[cfg(test)]
+mod pages_tests;
 #[cfg(test)]
 mod reload_tests;
 #[cfg(test)]

@@ -81,10 +81,12 @@ impl DiagramTab {
     }
 
     /// The file was opened again: the page shown stays when it still exists (else the first), the other pages are read again when they are shown, and the pictures of the page are
-    /// asked for anew while the ones on screen stay until the new ones are there.
-    fn reopened(&mut self, opened: crate::extension::diagram::Opened) {
+    /// asked for anew while the ones on screen stay until the new ones are there. A switch of the person to another page that is still on its way is not lost: that page is asked for
+    /// (when it still exists, else the switch is dropped), and the page shown stays, marked old, until it arrives.
+    pub(super) fn reopened(&mut self, opened: crate::extension::diagram::Opened) {
         let keep = self.current.clone().filter(|id| opened.pages.iter().any(|p| p.id == *id));
         let page = keep.clone().or_else(|| opened.pages.first().map(|p| p.id.clone()));
+        let target = self.target.take().filter(|id| opened.pages.iter().any(|p| p.id == *id));
         self.opened = Some(opened);
         self.notes.picture_gone = false;
         self.notes.page_error = None;
@@ -92,15 +94,16 @@ impl DiagramTab {
         for (_, shown) in &mut self.cache {
             shown.stale = true;
         }
-        match page {
-            Some(id) => {
+        if keep.is_none() {
+            self.current = None;
+        }
+        match (target, page) {
+            (Some(id), _) => self.request_page(id, Why::Switch),
+            (None, Some(id)) => {
                 let why = if keep.is_some() { Why::Reload } else { Why::Switch };
-                if keep.is_none() {
-                    self.current = None;
-                }
                 self.request_page(id, why);
             }
-            None => self.stage = Stage::Error(crate::i18n::tr("diagram-no-pages")),
+            (None, None) => self.stage = Stage::Error(crate::i18n::tr("diagram-no-pages")),
         }
     }
 }
