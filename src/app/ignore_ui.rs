@@ -68,6 +68,9 @@ enum Act {
     PushAnyway,
 }
 
+/// What the window says when another job has the lock on the vault's files and a change of `.gitignore` or of the approved files cannot be made now (SYNC-146).
+const BUSY: &str = "The vault's files are in use by a sync or a save, so nothing was changed. Your entry is still here: try again in a moment.";
+
 impl ShaleApp {
     /// Where the folders of Shale's default rules come from.
     pub(crate) fn ignore_sources(&self) -> Sources {
@@ -136,9 +139,14 @@ impl ShaleApp {
         );
     }
 
-    /// Change the file: read it fresh (an edit by hand in between is kept), let `f` change it, write it, read it again.
-    fn ignore_edit(&mut self, f: impl FnOnce(&mut Doc) -> Result<Option<String>, String>) {
-        let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) else { return };
+    /// Change the file: read it fresh (an edit by hand in between is kept), let `f` change it, write it, read it again. It is written under the lock on the vault's files,
+    /// tried once (the window never waits for it, SYNC-146): false when another job has it, and then nothing was changed and the message says so.
+    fn try_ignore_edit(&mut self, f: impl FnOnce(&mut Doc) -> Result<Option<String>, String>) -> bool {
+        let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) else { return true };
+        let Some(_tree) = self.try_hold_sync_tree() else {
+            self.sync.ignore.message = Some((BUSY.to_string(), false));
+            return false;
+        };
         let result = ignore::read(&root).and_then(|mut d| {
             let said = f(&mut d)?;
             ignore::write(&root, &d)?;
@@ -151,6 +159,12 @@ impl ShaleApp {
         self.sync.ignore.doc = None;
         self.sync.ignore.tracked = None;
         self.sync.ignore.preview = None;
+        true
+    }
+
+    /// [`Self::try_ignore_edit`] for the changes that need nothing more when the lock is busy: the message says so.
+    fn ignore_edit(&mut self, f: impl FnOnce(&mut Doc) -> Result<Option<String>, String>) {
+        self.try_ignore_edit(f);
     }
 
     /// The part of Settings → Sync that edits `.gitignore` and holds the push check (SYNC-088).
@@ -377,8 +391,10 @@ impl ShaleApp {
                 Act::RemoveEntry(p) => self.ignore_edit(|d| Ok(d.remove_entry(&p).then(|| format!("Removed {p}.")))),
                 Act::RemoveOwn(p) => self.ignore_edit(|d| Ok(d.remove_own(&p).then(|| format!("Removed {p}.")))),
                 Act::AddOwn(p) => {
-                    self.ignore_edit(|d| d.add_own(&p).map(|new| Some(if new { format!("Added {p}.") } else { format!("{p} is there already.") })));
-                    self.sync.ignore.new_rule.clear();
+                    // the typed rule stays in its field when nothing was written
+                    if self.try_ignore_edit(|d| d.add_own(&p).map(|new| Some(if new { format!("Added {p}.") } else { format!("{p} is there already.") }))) {
+                        self.sync.ignore.new_rule.clear();
+                    }
                 }
                 Act::AddFolder(f) => match ignore::folder_pattern(&f) {
                     Some(p) => self.ignore_edit(|d| d.add_own(&p).map(|new| Some(if new { format!("Added {p}.") } else { format!("{p} is there already.") }))),
@@ -401,15 +417,19 @@ impl ShaleApp {
                 }
                 Act::RawOpen => self.sync.ignore.raw = Some(ignore::read_raw(root).unwrap_or_default()),
                 Act::RawCancel => self.sync.ignore.raw = None,
-                Act::RawSave(text) => match ignore::write_raw(root, &text) {
-                    Ok(()) => {
-                        self.sync.ignore.raw = None;
-                        self.sync.ignore.doc = None;
-                        self.sync.ignore.tracked = None;
-                        self.sync.ignore.preview = None;
-                        self.sync.ignore.message = Some((".gitignore saved.".into(), true));
-                    }
-                    Err(e) => self.sync.ignore.message = Some((e, false)),
+                // the text stays in its field when the lock is not free (SYNC-146)
+                Act::RawSave(text) => match self.try_hold_sync_tree() {
+                    None => self.sync.ignore.message = Some((BUSY.to_string(), false)),
+                    Some(_tree) => match ignore::write_raw(root, &text) {
+                        Ok(()) => {
+                            self.sync.ignore.raw = None;
+                            self.sync.ignore.doc = None;
+                            self.sync.ignore.tracked = None;
+                            self.sync.ignore.preview = None;
+                            self.sync.ignore.message = Some((".gitignore saved.".into(), true));
+                        }
+                        Err(e) => self.sync.ignore.message = Some((e, false)),
+                    },
                 },
                 Act::Exclude => self.exclude_blocked(),
                 Act::PushAnyway => self.push_anyway(root),
@@ -421,7 +441,7 @@ impl ShaleApp {
     fn exclude_blocked(&mut self) {
         let Some(blocked) = self.sync.last_report.as_ref().map(|r| r.blocked.clone()) else { return };
         let (held, stuck): (Vec<_>, Vec<_>) = blocked.into_iter().filter(|f| !f.committed).partition(guard::excludable);
-        self.ignore_edit(|d| {
+        let written = self.try_ignore_edit(|d| {
             for f in &held {
                 match &f.why {
                     // a folder rule that is there but off comes back on; one that is not there is the person's own
@@ -439,6 +459,10 @@ impl ShaleApp {
             }
             Ok(Some(format!("{} file(s) are excluded: they are not synced.", held.len())))
         });
+        // busy: nothing was excluded, the files stay held back and the buttons stay
+        if !written {
+            return;
+        }
         // a file whose name is not text gets no rule (a rule is text and could match another note): it stays in the list; rename it, or push anyway
         if !stuck.is_empty() {
             let said = format!("{} file(s) have a name that is not text and cannot be excluded by a rule: rename them, or use “Push anyway (I checked)”.", stuck.len());
@@ -455,7 +479,14 @@ impl ShaleApp {
     /// "Push anyway (I checked)": remember these versions, then sync again (SYNC-095).
     fn push_anyway(&mut self, root: &Path) {
         let Some(blocked) = self.sync.last_report.as_ref().map(|r| r.blocked.clone()) else { return };
-        match guard::approve(root, &blocked) {
+        // `push-checked.json` is a file of the vault: written under the lock, tried once, and let go before the sync starts (it saves what is open under the lock too)
+        let Some(tree) = self.try_hold_sync_tree() else {
+            self.sync.ignore.message = Some((BUSY.to_string(), false));
+            return;
+        };
+        let approved = guard::approve(root, &blocked);
+        drop(tree);
+        match approved {
             Ok(()) => {
                 self.sync.ignore.message = Some((format!("{} file(s) are marked as checked, at their present version.", blocked.len()), true));
                 if let Some(r) = self.sync.last_report.as_mut() {

@@ -576,8 +576,16 @@ pub(crate) fn temp_excludes() -> Vec<String> {
 /// Before a commit takes the whole tree: a file or folder that an interrupted rename left under a hidden `.shale-case-*` name is given its
 /// name back. Without that it would be left out of the commit like any hidden name and look deleted to the sync, which would pass the
 /// deletion on to the other devices (DATA-021). A rename that may be running right now (the name is too young) stops the sync with an error;
-/// the next cycle finds it settled.
-pub(crate) fn settle_hidden_names(vault: &Path, tracked: &dyn Fn(&Path) -> bool) -> Result<(), String> {
+/// the next cycle finds it settled. It gives names back, so it is a write in the vault: the caller holds the lock on the vault's files and says so with
+/// `tree` (SYNC-146).
+pub(crate) fn settle_hidden_names(tree: &TreeGuard, vault: &Path, tracked: &dyn Fn(&Path) -> bool) -> Result<(), String> {
+    tree.covers(vault).map_err(|e| e.to_string())?;
+    settle_hidden_names_held(vault, tracked)
+}
+
+/// [`settle_hidden_names`] for a caller that holds the lock but has no guard to hand over: the first snapshot of a history (`history::snapshot_held`, reached from
+/// the window's saves of text files, which get their guard in the second phase of #1367).
+pub(crate) fn settle_hidden_names_held(vault: &Path, tracked: &dyn Fn(&Path) -> bool) -> Result<(), String> {
     let s = crate::vault::settle_hidden(vault, std::time::SystemTime::now());
     crate::device_local::tell(s.told);
     // a folder that cannot be read (the `lost+found` of a disk that holds only the vault) hides nothing git knows; one with tracked files below it
@@ -642,13 +650,13 @@ pub(crate) fn identity(git: &Git, vault: &Path) -> Result<Vec<String>, String> {
 /// ones, vault-relative, data files included) that git tracks or may track is added and committed with the subject of the move, and nothing
 /// else (other staged changes stay as they are). What the ignore rules keep out of git (the addons folder is one rule, ZAM-011) is not in it. Returns
 /// the commit, None when the paths change nothing in git. The caller holds the tree lock; nothing is fetched or pushed.
-pub fn commit_move(git: &Git, vault: &Path, opts: &Options, paths: &[PathBuf]) -> Result<Option<String>, String> {
+pub fn commit_move(tree: &TreeGuard, git: &Git, vault: &Path, opts: &Options, paths: &[PathBuf]) -> Result<Option<String>, String> {
     if !is_repo(vault) || !known::is_trusted(vault) {
         return Err("The vault is no trusted git repository".into());
     }
     ensure_idle(git, vault)?;
     let ident = identity(git, vault)?;
-    settle_hidden_names(vault, &|rel| tracks_below(git, vault, rel))?;
+    settle_hidden_names(tree, vault, &|rel| tracks_below(git, vault, rel))?;
     // SYNC-143: the names of a pair that this disk takes as one are never committed (the one file would be committed under both)
     let pair_names = same_name::head_pair_names(git, vault)?;
     let all_specs = |keep: &dyn Fn(&Path) -> bool| -> Vec<OsString> {

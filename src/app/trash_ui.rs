@@ -18,6 +18,16 @@ pub(super) struct Auto {
     pub(super) job: Option<Receiver<Result<Emptied, String>>>,
     /// "Empty trash now" (VAULT-060): the job and what it was told to remove
     pub(super) manual: Option<(Receiver<Result<Emptied, String>>, Totals)>,
+    /// Said when the vault is left: the jobs above stop at the next date folder (SYNC-146).
+    pub(super) left: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl Auto {
+    /// The vault was left: the running jobs stop, and the next vault has a flag of its own.
+    pub(super) fn leave(&mut self) {
+        self.left.store(true, std::sync::atomic::Ordering::SeqCst);
+        self.left = Default::default();
+    }
 }
 
 impl ShaleApp {
@@ -57,8 +67,8 @@ impl ShaleApp {
             Some(Empty::Cancel) => view.confirm = Confirm::Idle,
             Some(Empty::Go(totals)) => {
                 view.confirm = Confirm::Idle;
-                let c = ctx.clone();
-                self.trash_auto.manual = Some((crate::jobs::spawn(move || trash::empty_all(&root), move || c.request_repaint()), totals));
+                let (c, tree, left) = (ctx.clone(), self.sync.tree.clone(), self.trash_auto.left.clone());
+                self.trash_auto.manual = Some((crate::jobs::spawn(move || trash::empty_all(&root, &tree, &left), move || c.request_repaint()), totals));
             }
             None => {}
         }
@@ -126,8 +136,8 @@ impl ShaleApp {
             return;
         }
         let root = v.root.clone();
-        let ctx = ctx.clone();
-        self.trash_auto.job = Some(crate::jobs::spawn(move || trash::empty_old(&root, keep, today), move || ctx.request_repaint()));
+        let (ctx, tree, left) = (ctx.clone(), self.sync.tree.clone(), self.trash_auto.left.clone());
+        self.trash_auto.job = Some(crate::jobs::spawn(move || trash::empty_old(&root, keep, today, &tree, &left), move || ctx.request_repaint()));
     }
 
     /// The emptying ended: say what it removed, or why it could not remove something.

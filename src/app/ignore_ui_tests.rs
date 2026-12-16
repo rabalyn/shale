@@ -251,3 +251,56 @@ fn sync_144_stop_tracking_that_git_did_not_do_is_said_in_the_error_style_and_the
     assert!(run(&git, &v, &["ls-files"]).contains("Adressbuch/Max.md") && v.join("Adressbuch/Max.md").exists(), "git tracks it still, and it is in the vault");
     assert!(app.sync.ignore.tracked.is_none(), "the list is read again");
 }
+
+// spec: SYNC-146
+#[test]
+fn sync_146_the_ignore_editor_writes_nothing_while_another_job_has_the_lock_and_keeps_what_was_typed() {
+    let (mut app, _root, v, _remote, _git) = app_with_remote("ignore-ui-busy");
+    crate::fsutil::write_atomic(&v.join(".gitignore"), b"# mine\n*.log\n").unwrap();
+    let rules = app.ignore_sources().rules();
+    let before = ignore::read_raw(&v).unwrap();
+    app.sync.ignore.new_rule = "*.tmp".into();
+    app.sync.ignore.raw = Some("# typed by hand\n*.zip\n".into());
+    let other = app.sync.tree.try_hold().expect("the lock is free");
+    // the break: in `try_ignore_edit` and the arm of `RawSave` write without `try_hold_sync_tree`
+    app.ignore_apply(vec![Act::AddOwn("*.tmp".into()), Act::RawSave("# typed by hand\n*.zip\n".into())], &v, &rules);
+    assert_eq!(ignore::read_raw(&v).unwrap(), before, "nothing was written while the other job had the lock");
+    assert!(app.sync.ignore.message.as_ref().is_some_and(|(m, ok)| !ok && m.contains("in use")), "{:?}", app.sync.ignore.message);
+    assert_eq!(app.sync.ignore.new_rule, "*.tmp", "the typed rule stays in its field");
+    assert_eq!(app.sync.ignore.raw.as_deref(), Some("# typed by hand\n*.zip\n"), "and the typed file stays in its editor");
+    drop(other);
+    app.ignore_apply(vec![Act::AddOwn("*.tmp".into())], &v, &rules);
+    assert_eq!(ignore::read_raw(&v).unwrap(), "# mine\n*.log\n*.tmp\n", "written once, when the lock is free");
+    assert!(app.sync.ignore.new_rule.is_empty());
+    app.ignore_apply(vec![Act::RawSave("# typed by hand\n*.zip\n".into())], &v, &rules);
+    assert_eq!(ignore::read_raw(&v).unwrap(), "# typed by hand\n*.zip\n");
+    assert!(app.sync.ignore.raw.is_none());
+}
+
+// spec: SYNC-146
+#[test]
+fn sync_146_push_anyway_and_exclude_change_nothing_while_another_job_has_the_lock() {
+    let (mut app, _root, v, remote, git) = app_with_remote("ignore-ui-busy-push");
+    let mut d = ignore::Doc::default();
+    d.ensure_block(&app.ignore_sources().rules());
+    d.set_on("/Adressbuch/", false);
+    ignore::write(&v, &d).unwrap();
+    app.start_sync();
+    wait(&mut app);
+    assert_eq!(app.sync.last_report.clone().unwrap().blocked.len(), 1);
+    let rules = app.ignore_sources().rules();
+    let (rules_before, checked_before) = (ignore::read_raw(&v).unwrap(), std::fs::read(v.join(".shale/push-checked.json")).ok());
+    let other = app.sync.tree.try_hold().expect("the lock is free");
+    // the break: in `push_anyway` call `guard::approve` without `try_hold_sync_tree`
+    app.ignore_apply(vec![Act::PushAnyway, Act::Exclude], &v, &rules);
+    assert_eq!(ignore::read_raw(&v).unwrap(), rules_before);
+    assert_eq!(std::fs::read(v.join(".shale/push-checked.json")).ok(), checked_before, "no file was marked as checked");
+    assert_eq!(app.sync.last_report.clone().unwrap().blocked.len(), 1, "the files are still held back, and the buttons stay");
+    assert!(app.sync.ignore.message.as_ref().is_some_and(|(m, ok)| !ok && m.contains("in use")), "{:?}", app.sync.ignore.message);
+    assert!(!app.sync.running(), "no sync was started on the way");
+    drop(other);
+    app.ignore_apply(vec![Act::PushAnyway], &v, &rules);
+    wait(&mut app);
+    assert!(app.sync.last_report.clone().unwrap().pushed);
+    assert!(run(&git, &remote, &["ls-tree", "-r", "--name-only", "main"]).contains("Adressbuch/Max.md"));
+}

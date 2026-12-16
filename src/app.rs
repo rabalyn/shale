@@ -1849,6 +1849,7 @@ impl ShaleApp {
         }
         self.vdata = d;
         // the graph views of the vault: their files are read, and the old keys of the settings become the first view (LINK-047)
+        self.graphs.set_tree(self.sync.tree.clone());
         let (migrated, problems) = self.graphs.open_vault(root, self.persist_config, &mut self.vdata.settings);
         for p in problems {
             self.toast(p);

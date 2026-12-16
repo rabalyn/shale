@@ -97,9 +97,17 @@ impl ShaleApp {
         self.search = Default::default();
         self.tasks = TasksFilter::default();
         // the views that changed are written before they go (LINK-072)
-        for problem in self.graphs.flush_all() {
-            self.toast(problem);
+        // the last write of the views is under the lock on the vault's files, waited for as long as the final save of the settings waits (SYNC-146)
+        let held = self.sync.tree.hold_for(self.sync.tree_wait.unwrap_or(self.tree_wait));
+        if held.is_none() && self.graphs.due().is_some() {
+            self.toast(crate::i18n::tr("graph-view-busy"));
         }
+        if held.is_some() {
+            for problem in self.graphs.flush_all() {
+                self.toast(problem);
+            }
+        }
+        drop(held);
         self.graphs = crate::graph::Graphs::new();
         self.thread = Default::default();
         self.tag_learner = crate::import::tagwords::TagLearner::new();
@@ -116,6 +124,7 @@ impl ShaleApp {
         self.rescan.reset();
         self.state_tick = (std::time::Instant::now(), None, false);
         self.trashed.clear();
+        self.trash_auto.leave();
         self.outside_copy = None;
         self.media_index.stop();
         self.outside_opens.clear();

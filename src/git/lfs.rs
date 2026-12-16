@@ -283,7 +283,7 @@ pub fn convert_documents(git: &Git, vault: &Path, opts: &Options, tree: &TreeLoc
     if !uses_repo(vault) {
         return Err("The vault is not a git repository".into());
     }
-    let _tree = tree.hold();
+    let held = tree.hold();
     ensure_idle(git, vault)?;
     if git.lfs_version().is_none() {
         return Err(missing());
@@ -295,7 +295,7 @@ pub fn convert_documents(git: &Git, vault: &Path, opts: &Options, tree: &TreeLoc
     let ident = identity(git, vault)?;
     install_local(git, vault)?;
     // an older Shale's block has no line for the pictures and PDFs: without it the filter would not turn them into pointers
-    refresh_block(vault)?;
+    refresh_block(&held, vault)?;
     let current = read_attributes(vault)?;
     if let Some(p) = both_cases(document_extensions()).into_iter().find(|p| !current.lines().any(|l| l.split_whitespace().next() == Some(p.as_str()) && l.contains("filter=lfs"))) {
         return Err(format!("{ATTRIBUTES} does not send “{p}” to Git LFS (a line `{p} filter=lfs diff=lfs merge=lfs -text`), so the pictures and PDFs cannot be moved"));
@@ -333,8 +333,9 @@ pub(crate) fn guard(git: &Git, vault: &Path) -> Result<(), String> {
 /// Brings Shale's block of a vault up to date before a sync commits (SYNC-098): a vault set up by an
 /// older Shale has only the sounds and videos in it, so its new pictures and PDFs would go into the history
 /// as plain files. Only the lines between Shale's markers change; a vault without the block, or with a
-/// block that is already current, is left alone. Needs the filter (the guard sets it up first).
-pub(crate) fn refresh_block(vault: &Path) -> Result<(), String> {
+/// block that is already current, is left alone. Needs the filter (the guard sets it up first). The caller holds the lock on the vault's files (SYNC-146).
+pub(crate) fn refresh_block(tree: &TreeGuard, vault: &Path) -> Result<(), String> {
+    tree.covers(vault).map_err(|e| e.to_string())?;
     let current = read_attributes(vault)?;
     if !has_block(&current) || with_block(&current, Routes::Vault)? == current {
         return Ok(());

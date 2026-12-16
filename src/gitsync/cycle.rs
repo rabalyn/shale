@@ -168,12 +168,21 @@ fn cycle(git: &Git, vault: &Path, opts: &Options, tree: &TreeLock, report: &mut 
     drop(inspect);
 
     // 0. media in LFS: set up, or stop before a media file lands in the history (SYNC-019); a block of an older Shale gets the pictures and PDFs (SYNC-098)
-    tracing::info_span!("flow.git_sync.lfs_guard", peer = "git").in_scope(|| lfs::guard(git, vault).and_then(|()| if lfs::in_use(vault) { lfs::refresh_block(vault) } else { Ok(()) }))?;
+    tracing::info_span!("flow.git_sync.lfs_guard", peer = "git").in_scope(|| lfs::guard(git, vault))?;
+    if lfs::in_use(vault) {
+        // the block of `.gitattributes` is a write in the vault: under the lock for this step only, not over the add, the merge or the network (SYNC-146)
+        let held = tree.hold();
+        lfs::refresh_block(&held, vault)?;
+    }
 
     // 1. commit everything (SYNC-006)
     let commit_local = tracing::info_span!("flow.git_sync.commit_local", peer = "git").entered();
     let held = opts.holding.as_ref().map(|h| holding::held(vault, h)).unwrap_or_default();
-    git::settle_hidden_names(vault, &|rel| git::tracks_below(git, vault, rel))?;
+    {
+        // giving a note its name back is a write in the vault: the lock is held for this step only (SYNC-146)
+        let held = tree.hold();
+        git::settle_hidden_names(&held, vault, &|rel| git::tracks_below(git, vault, rel))?;
+    }
     // SYNC-143: the names of a pair that this disk takes as one (a clone, an older Shale, a vault moved here) are in no commit: what was staged for them goes back to `HEAD`, and the add leaves them out
     let pair_names = same_name::head_pair_names(git, vault)?;
     same_name::unstage(git, vault, &pair_names)?;

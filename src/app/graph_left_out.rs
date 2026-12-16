@@ -202,6 +202,17 @@ impl super::ShaleApp {
         if self.vault.is_none() || !self.persist_config {
             return;
         }
+        // nothing but this comparison while no write is due; the lock is tried once and never waited for (SYNC-146): while another job has it the views stay due,
+        // the lock wakes the window when it is let go, and until then no frame is asked for (`Graphs::due`), so there is no loop of repaints
+        if !self.graphs.is_due(crate::scheduler::now()) {
+            self.graphs.set_waiting(false);
+            return;
+        }
+        let Some(_tree) = self.try_hold_sync_tree_or_wake(self.ctx.clone()) else {
+            self.graphs.set_waiting(true);
+            return;
+        };
+        self.graphs.set_waiting(false);
         for problem in self.graphs.tick(crate::scheduler::now(), crate::scheduler::unix_now()) {
             self.toast(problem);
         }

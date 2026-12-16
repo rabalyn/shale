@@ -411,7 +411,7 @@ fn sync_143_a_snapshot_and_a_move_commit_everything_but_the_names_of_the_pair() 
     assert_eq!(env.git(&b, &["show", "--name-status", "--no-renames", "--format=", &id]), "A\tNew.md");
     // the move of a folder: the same
     // the break: in `git::commit_move` take the `.filter(|p| !pair_names.contains(p))` out
-    let moved = crate::git::commit_move(&env.git, &b, &env.opts("test"), &[PathBuf::from("Note.md"), PathBuf::from("note.md"), PathBuf::from("Moved.md")]).unwrap().unwrap();
+    let moved = crate::git::commit_move(&crate::git::TreeLock::default().hold(), &env.git, &b, &env.opts("test"), &[PathBuf::from("Note.md"), PathBuf::from("note.md"), PathBuf::from("Moved.md")]).unwrap().unwrap();
     assert_eq!(env.git(&b, &["show", "--name-status", "--no-renames", "--format=", &moved]), "A\tMoved.md");
 }
 

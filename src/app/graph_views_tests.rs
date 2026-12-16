@@ -179,3 +179,47 @@ fn link_053_the_three_dots_become_the_action_that_opens_settings_on_the_graph_ta
     app.process_actions();
     assert!(matches!(&app.modal, Some(Modal::Settings { tab: SettingsTab::Graph, .. })), "Settings is open on the Graph tab");
 }
+
+// spec: SYNC-146, LINK-072
+#[test]
+fn sync_146_a_graph_view_that_is_due_is_not_written_while_another_job_has_the_lock_and_is_written_once_when_it_is_let_go() {
+    let (mut app, _d) = writing("graph-busy-tick");
+    app.graphs.set_tree(app.sync.tree.clone());
+    // a window that its jobs can wake: the lock keeps a wake for the release
+    app.ctx = Some(eframe::egui::Context::default());
+    app.show_view(View::graph(), false);
+    let main = GraphId::main();
+    event(&mut app, &main, GraphClick::Layout(Layout::Rings));
+    crate::scheduler::advance(Duration::from_secs(3));
+    let other = app.sync.tree.try_hold().expect("the lock is free");
+    // the break: in `graphs_tick` call `self.graphs.tick` without the lock
+    app.graphs_tick();
+    assert!(!graph_file(&app, &main).exists(), "nothing was written while the other job had the lock");
+    assert!(app.graphs.is_due(crate::scheduler::now()), "the change is still due");
+    assert!(app.graphs.due().is_none(), "but no frame is asked for at its time: no loop of repaints");
+    assert!(app.sync.tree.wakes_on_release(), "the release will wake the window");
+    drop(other);
+    app.graphs_tick();
+    assert!(graph_file(&app, &main).exists(), "written when the lock was let go");
+    assert!(!app.graphs.is_due(crate::scheduler::now()) && app.graphs.due().is_none());
+    assert_eq!(app.sync.tree.waits(), 0, "the window waited for nobody");
+}
+
+// spec: SYNC-146, LINK-072
+#[test]
+fn sync_146_the_save_key_on_a_busy_lock_writes_nothing_tells_so_and_keeps_the_change_marked() {
+    let (mut app, _d) = writing("graph-busy-key");
+    app.graphs.set_tree(app.sync.tree.clone());
+    app.show_view(View::graph(), false);
+    let main = GraphId::main();
+    event(&mut app, &main, GraphClick::Layout(Layout::Rings));
+    let other = app.sync.tree.try_hold().expect("the lock is free");
+    app.toasts.clear();
+    app.save_graph_view();
+    assert!(!graph_file(&app, &main).exists());
+    assert!(app.toasts.iter().any(|(t, _)| t.contains("in use")), "{:?}", app.toasts);
+    assert!(app.graphs.due().is_some(), "the change is still marked");
+    drop(other);
+    app.save_graph_view();
+    assert!(graph_file(&app, &main).exists(), "written when the lock is free");
+}
