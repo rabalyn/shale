@@ -4629,6 +4629,8 @@ impl eframe::App for ShaleApp {
         self.undo.flush_all();
         self.rescue_unsaved();
         self.save_mail_draft_at_exit();
+        // the texts typed in a forge box and not yet written (FRG-187)
+        self.forge.flush_drafts();
         // the kept throw-away GnuPG home of the signature checks goes with the program (SEC-063)
         self.mail.gnupg.forget_cached_home();
         self.remember_open_files();

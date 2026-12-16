@@ -11,17 +11,26 @@
 //! - `state`: [`state::ForgeState`], the one sub-state of the window: the accounts, the lists and details that arrived, what was asked, what is shown.
 //! - `text`: one-line fields and bodies made safe, relative times.
 //! - `sidebar`: the section "Forges" of the sidebar. `view`: the tab (the list and the detail pane); `list`, `detail`: their drawing.
+//! - `composer`: the writes (FRG-180 to FRG-187): the boxes for a comment, a new issue and a new pull request, the one-line confirms, the reactions, the preview and
+//!   the outcomes. `drafts`: the file of unsent texts. `secret`: the warning for text that looks like a token.
 //! - `fake`: the made-up source.
 
+pub mod composer;
+#[cfg(test)]
+mod composer_tests;
 pub mod detail;
 #[cfg(test)]
 mod detail_tests;
+pub mod drafts;
+#[cfg(test)]
+mod drafts_tests;
 pub mod fake;
 #[cfg(test)]
 mod fake_tests;
 pub mod list;
 #[cfg(test)]
 mod list_tests;
+pub mod secret;
 pub mod sidebar;
 #[cfg(test)]
 mod sidebar_tests;
@@ -89,10 +98,13 @@ pub struct AccountEntry {
     pub kind: Kind,
     /// The repositories the person follows (`owner/name`), shown under the account in the sidebar.
     pub repos: Vec<String>,
+    /// The account may write (FRG-007): off by default; without it there is no composer and no write button.
+    pub write: bool,
 }
 
 /// What a list or a key is about.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum ItemKind {
     #[default]
     Issue,
@@ -184,6 +196,14 @@ pub struct Check {
     pub url: String,
 }
 
+/// How many reacted with one emoji (one of the eight of the forge feature, or one a forge sent), and whether the account's own user did.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Reaction {
+    pub content: String,
+    pub count: u32,
+    pub mine: bool,
+}
+
 /// An item with everything of its first view.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Detail {
@@ -196,6 +216,7 @@ pub struct Detail {
     /// The whole message of a commit (its first line is the title).
     pub message: String,
     pub checks: Vec<Check>,
+    pub reactions: Vec<Reaction>,
 }
 
 /// A comment of an issue, a pull request or a commit.
@@ -206,6 +227,7 @@ pub struct Comment {
     pub body: String,
     pub body_truncated: bool,
     pub created: i64,
+    pub reactions: Vec<Reaction>,
 }
 
 /// A repository of an account.
@@ -303,6 +325,20 @@ pub enum ForgeCommand {
     View {
         visible: Vec<String>,
     },
+    /// A write (FRG-180). `send` is the number of this press of Send: its outcome comes back as [`ForgeUpdate::Acted`] with the same number, and it is never sent again
+    /// by the source, whatever happens (FRG-183).
+    Act {
+        send: u64,
+        account: String,
+        act: Act,
+    },
+    /// Looks on the forge for what `act` would have made (EXT-309), after an outcome that was not known; `since` is seconds since 1970 (the first press minus ten minutes).
+    ActLookup {
+        send: u64,
+        account: String,
+        act: Act,
+        since: i64,
+    },
 }
 
 /// What a source delivers.
@@ -351,6 +387,127 @@ pub enum ForgeUpdate {
     },
     /// The helper is running, or is not (the views show "not running" with what they have).
     Running(bool),
+    /// What became of the write of press `send` (FRG-183, FRG-185): exactly one of done, refused (nothing changed) and not known.
+    Acted {
+        send: u64,
+        outcome: ActOutcome,
+    },
+    /// What the look of an [`ForgeCommand::ActLookup`] found.
+    Looked {
+        send: u64,
+        found: Lookup,
+    },
+}
+
+/// A write the person asked for, in plain types. Its `Debug` names the action and the repository and never the text.
+#[derive(Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Act {
+    Comment {
+        repo: String,
+        kind: ItemKind,
+        number: u64,
+        body: String,
+    },
+    /// A reaction on an item, or (with `comment`) on one of its comments; `remove` takes the account's own back.
+    React {
+        repo: String,
+        kind: ItemKind,
+        number: u64,
+        comment: Option<String>,
+        content: String,
+        remove: bool,
+    },
+    CreateIssue {
+        repo: String,
+        title: String,
+        body: String,
+        labels: Vec<String>,
+    },
+    CreatePull {
+        repo: String,
+        head: String,
+        base: String,
+        title: String,
+        body: String,
+        draft: bool,
+    },
+    SetState {
+        repo: String,
+        kind: ItemKind,
+        number: u64,
+        open: bool,
+    },
+    SetLabels {
+        repo: String,
+        kind: ItemKind,
+        number: u64,
+        labels: Vec<String>,
+    },
+}
+
+impl Act {
+    pub fn repo(&self) -> &str {
+        match self {
+            Act::Comment { repo, .. } | Act::React { repo, .. } | Act::CreateIssue { repo, .. } | Act::CreatePull { repo, .. } | Act::SetState { repo, .. } | Act::SetLabels { repo, .. } => repo,
+        }
+    }
+
+    /// The word of the action (no text of the person in it).
+    pub fn name(&self) -> &'static str {
+        match self {
+            Act::Comment { .. } => "comment",
+            Act::React { .. } => "react",
+            Act::CreateIssue { .. } => "create_issue",
+            Act::CreatePull { .. } => "create_pull",
+            Act::SetState { .. } => "set_state",
+            Act::SetLabels { .. } => "set_labels",
+        }
+    }
+
+    /// The item an action is about: its kind and number (none for a new issue or pull request).
+    pub fn item(&self) -> Option<(ItemKind, u64)> {
+        match self {
+            Act::Comment { kind, number, .. } | Act::React { kind, number, .. } | Act::SetState { kind, number, .. } | Act::SetLabels { kind, number, .. } => Some((*kind, *number)),
+            Act::CreateIssue { .. } | Act::CreatePull { .. } => None,
+        }
+    }
+}
+
+impl std::fmt::Debug for Act {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Act::{}({})", self.name(), self.repo())
+    }
+}
+
+/// What the forge returned for a write that was done.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Done {
+    /// The new or changed issue or pull request.
+    Item(Item),
+    /// The new comment.
+    Comment(Comment),
+    /// The reactions that are on the target now.
+    Reactions(Vec<Reaction>),
+}
+
+/// What became of a write. Only a typed refusal is `Refused`; everything that is not known is `Unsure` (FRG-183).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ActOutcome {
+    Done(Done),
+    /// Certain that nothing changed on the forge; the words are the forge's, made safe.
+    Refused(String),
+    /// The write may have been made; the words say what is not known.
+    Unsure(String),
+}
+
+/// What the look for a write that was not answered found.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Lookup {
+    Found(Done),
+    NotFound,
+    /// The look itself failed: it is still not known.
+    Failed(String),
 }
 
 /// What a failed request was for.
@@ -411,6 +568,13 @@ pub fn parse_time(text: &str) -> Option<i64> {
     let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
     let days = era * 146_097 + doe - 719_468;
     Some(days * 86_400 + h * 3600 + mi * 60 + s - offset)
+}
+
+/// `2026-12-14T10:00:00Z` for seconds since 1970 (the inverse of [`parse_time`]).
+pub fn rfc3339(secs: i64) -> String {
+    let (y, m, d) = crate::time::civil_from_days(secs.div_euclid(86_400));
+    let s = secs.rem_euclid(86_400);
+    format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z", s / 3600, s % 3600 / 60, s % 60)
 }
 
 /// Puts an entry into a map that holds at most `limit`: when it is full and the key is new, what it holds is dropped first (the views ask again for what they show).

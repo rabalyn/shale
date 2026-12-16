@@ -112,4 +112,5 @@ fn with_account(ui: &mut Ui, st: &mut ForgeState, r: &ForgeRef, asks: &mut Vec<A
         }
         None => list::show(ui, st, r),
     }
+    super::composer::new_dialog(ui, st);
 }

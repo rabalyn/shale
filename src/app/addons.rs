@@ -395,7 +395,17 @@ impl ShaleApp {
                 false
             }
             AccountAction::Remove(id, account) => {
+                // the unsent texts of a forge account go with it: the person is told first, and the next press removes it (FRG-010)
+                if id == crate::forge::ADDON {
+                    if let Some(n) = self.forge.warn_removal(&account) {
+                        self.toast(crate::i18n::tr_count("forge-remove-drafts", n));
+                        return false;
+                    }
+                }
                 let removed = self.addons_app.remove_account(&mut self.cfg.addons, &id, &account, &self.cfg.enabled_addons, &waker);
+                if removed && id == crate::forge::ADDON {
+                    self.forge.account_removed(&account);
+                }
                 if removed {
                     self.toast("Removed the account. Its notes stay in the vault; its stored secrets are gone from the keyring.".to_string());
                 }

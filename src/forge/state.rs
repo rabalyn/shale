@@ -5,6 +5,7 @@
 //! twice; what arrived stays and is shown while a refresh is on its way (stale while revalidate, FRG-134). Every one-line field of what comes in is cleaned at the
 //! door ([`text::line`]), so no view has to remember to.
 
+use super::composer::{Applied, Composer};
 use super::text;
 use super::*;
 use eframe::egui;
@@ -128,6 +129,10 @@ pub struct ForgeState {
     pub demo: bool,
     /// An account was seen once: the icon of the Forges section came to the ribbon then, and a person who took it off does not get it back.
     pub accounts_seen: bool,
+    /// The boxes of the writes and the file of unsent texts (FRG-180 to FRG-187).
+    pub composer: Composer,
+    /// The account whose removal was refused once because it has unsent texts: the person was told, the next removal goes through (FRG-010).
+    removal_told: Option<String>,
     ctx: Arc<Mutex<Option<egui::Context>>>,
 }
 
@@ -185,6 +190,8 @@ impl ForgeState {
             offered: Vec::new(),
             demo: false,
             accounts_seen: false,
+            composer: Composer::default(),
+            removal_told: None,
             ctx: Arc::default(),
         }
     }
@@ -213,7 +220,33 @@ impl ForgeState {
 
     /// Whether a request is on its way: the window looks again soon, whether or not the source wakes it.
     pub fn waiting(&self) -> bool {
-        !self.asked.is_empty()
+        !self.asked.is_empty() || self.composer.waiting()
+    }
+
+    /// Hands a command to the source (the composer's writes and looks).
+    pub fn send_cmd(&mut self, cmd: ForgeCommand) {
+        self.send(cmd);
+    }
+
+    /// The person removes an account: when it has unsent texts, they are told and the removal waits for the next press (FRG-010). The number of drafts when it waits.
+    pub fn warn_removal(&mut self, account: &str) -> Option<usize> {
+        let n = self.composer.drafts_of(account);
+        if n == 0 || self.removal_told.as_deref() == Some(account) {
+            return None;
+        }
+        self.removal_told = Some(account.to_string());
+        Some(n)
+    }
+
+    /// The account is removed: its unsent texts go with it.
+    pub fn account_removed(&mut self, account: &str) {
+        self.composer.drop_account(account);
+        self.removal_told = None;
+    }
+
+    /// Writes the drafts that wait (the window ends, FRG-187).
+    pub fn flush_drafts(&mut self) {
+        self.composer.flush_all(self.now);
     }
 
     pub fn has_source(&self) -> bool {
@@ -338,6 +371,9 @@ impl ForgeState {
         for u in updates {
             self.apply(u);
         }
+        self.composer.tick(crate::scheduler::now(), self.now);
+        let problems = self.composer.store.take_problems();
+        self.messages.extend(problems);
         let visible = std::mem::take(&mut self.visible);
         if visible != self.last_view {
             self.last_view = visible.clone();
@@ -398,9 +434,36 @@ impl ForgeState {
             }
             ForgeUpdate::Changed { account, keys } => self.changed(&account, &keys),
             ForgeUpdate::Failed { what, why } => self.fail(what, text::line(&why)),
+            ForgeUpdate::Acted { send, outcome } => {
+                if let Some(a) = self.composer.on_acted(send, outcome) {
+                    self.applied(a);
+                }
+            }
+            ForgeUpdate::Looked { send, found } => {
+                if let Some(a) = self.composer.on_looked(send, found) {
+                    self.applied(a);
+                }
+            }
         }
     }
 
+    /// A write is done (or was found on the forge): the views show what the forge returned, and what they show of the item and its list is asked for again (FRG-185).
+    fn applied(&mut self, a: Applied) {
+        let Applied { account, act, done } = a;
+        let kind = match &act {
+            Act::CreateIssue { .. } => ItemKind::Issue,
+            Act::CreatePull { .. } => ItemKind::Pull,
+            other => other.item().map_or(ItemKind::Issue, |(k, _)| k),
+        };
+        let r = ForgeRef::new(&account, act.repo(), kind);
+        if let Some((_, number)) = act.item() {
+            let key = ItemKey { r: r.clone(), id: number.to_string() };
+            if let Some(d) = self.details.get_mut(&key) {
+                put_done(d, &act, done);
+            }
+        }
+        self.changed(&account, &[r.list_key()]);
+    }
     /// The source refreshed what it holds under `keys`: what a tab shows of it is asked for again; what no tab shows is dropped, so that it is asked for when shown. The
     /// key `<account>//repos` is the account's list of repositories, whose counts the source asks the forge for after it answered (#1417): the sidebar asks for it again.
     fn changed(&mut self, account: &str, keys: &[String]) {
@@ -466,5 +529,30 @@ impl ForgeState {
         if self.repos_dirty.remove(account) {
             self.ask(ForgeCommand::Repos { account: account.into(), page: 1 });
         }
+    }
+}
+
+/// Puts what the forge returned for a write into the detail it is about: the new comment at the end of the timeline, the item as it is now, the reactions.
+fn put_done(d: &mut DetailData, act: &Act, done: Done) {
+    match done {
+        Done::Comment(mut c) => {
+            clean_comment(&mut c);
+            if d.comments.len() < MAX_COMMENTS && !d.comments.iter().any(|o| o.id == c.id) {
+                d.comments.push(c);
+                d.detail.item.comments += 1;
+            }
+        }
+        Done::Item(mut item) => {
+            clean_item(&mut item);
+            d.detail.item = item;
+        }
+        Done::Reactions(reactions) => match act {
+            Act::React { comment: Some(id), .. } => {
+                if let Some(c) = d.comments.iter_mut().find(|c| c.id == *id) {
+                    c.reactions = reactions;
+                }
+            }
+            _ => d.detail.reactions = reactions,
+        },
     }
 }

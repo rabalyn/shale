@@ -1,8 +1,11 @@
 //! The made-up forge source (FRG-131): two accounts (a GitHub one and a self-hosted Forgejo one) with repositories, issues with labels and comments, pull requests
 //! with CI states, commits and runs, and issues that carry hostile text. The tests, `--view forge` and the screenshots use it; no network and no helper. It answers
-//! at once (in `command`), so a test never waits, and it keeps a log of the commands it was given.
+//! at once (in `command`), so a test never waits, and it keeps a log of the commands it was given. It plays every outcome of a write (FRG-183): the test puts them in
+//! [`Plan`]; with nothing planned the text decides, so the demo can show them: a text with `[refused]` is refused, one with `[unsure]` is not known, and a look finds a
+//! text with `[found]`.
 
 use super::*;
+use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
 /// When the data was fetched, seconds since 1970 (2026-12-10).
@@ -25,8 +28,8 @@ pub const GITHUB: &str = "fk-github";
 /// The two accounts as the settings hold them.
 pub fn accounts() -> Vec<AccountEntry> {
     vec![
-        AccountEntry { id: FORGEJO.into(), name: "git.home.example.test".into(), url: "https://git.home.example.test".into(), kind: Kind::Forgejo, repos: vec![MAIN_REPO.into(), "ada/docs".into()] },
-        AccountEntry { id: GITHUB.into(), name: "github.com (ada)".into(), url: "https://github.com".into(), kind: Kind::Github, repos: vec!["ada/notes-app".into()] },
+        AccountEntry { id: FORGEJO.into(), name: "git.home.example.test".into(), url: "https://git.home.example.test".into(), kind: Kind::Forgejo, repos: vec![MAIN_REPO.into(), "ada/docs".into()], write: true },
+        AccountEntry { id: GITHUB.into(), name: "github.com (ada)".into(), url: "https://github.com".into(), kind: Kind::Github, repos: vec!["ada/notes-app".into()], write: false },
     ]
 }
 
@@ -185,6 +188,7 @@ fn detail_of(account: &str, repo: &str, kind: ItemKind, id: &str) -> Option<Deta
         milestone: if id == "1" { "0.9.0".into() } else { String::new() },
         message: if kind == ItemKind::Commit { format!("{}\n\nThe whole message of the commit, with a second paragraph.", item.title) } else { String::new() },
         checks,
+        reactions: if kind == ItemKind::Issue { base_reactions(id, None) } else { vec![] },
         item,
     })
 }
@@ -194,7 +198,16 @@ fn comments_of(item: &Item, page: u32) -> (Vec<Comment>, Option<u32>) {
     let per = PER_PAGE as usize;
     let from = (page.max(1) as usize - 1) * per;
     let to = (from + per).min(all);
-    let list = (from..to).map(|i| Comment { id: format!("c{i}"), author: user(i as u32).into(), body: format!("Comment {} on {}.", i + 1, item.id), body_truncated: false, created: item.updated - 3000 + i as i64 * 60 }).collect();
+    let list = (from..to)
+        .map(|i| Comment {
+            id: format!("c{i}"),
+            author: user(i as u32).into(),
+            body: format!("Comment {} on {}.", i + 1, item.id),
+            body_truncated: false,
+            created: item.updated - 3000 + i as i64 * 60,
+            reactions: base_reactions(&item.id, Some(&format!("c{i}"))),
+        })
+        .collect();
     (list, (to < all).then_some(page.max(1) + 1))
 }
 
@@ -211,17 +224,123 @@ fn repos_of(account: &str) -> Vec<Repo> {
         .collect()
 }
 
+/// What the made-up source answers to a write and to a look, in order, and the comments it was given (so that the item shows them when it is asked for again).
+#[derive(Default)]
+pub struct Plan {
+    /// Nothing is answered to a write or a look: it stays in flight (the test hands out its outcome itself).
+    pub hold: bool,
+    pub acts: VecDeque<ActOutcome>,
+    pub lookups: VecDeque<Lookup>,
+    added: Vec<(ItemKey, Comment)>,
+}
+
+/// The reactions of issue 1 and of its first comment (the demo shows them; the other items have none).
+fn base_reactions(item: &str, comment: Option<&str>) -> Vec<Reaction> {
+    match (item, comment) {
+        ("1", None) => vec![Reaction { content: "+1".into(), count: 2, mine: false }, Reaction { content: "heart".into(), count: 1, mine: true }],
+        ("1", Some("c0")) => vec![Reaction { content: "rocket".into(), count: 1, mine: false }],
+        _ => vec![],
+    }
+}
+
+/// The reactions after one was added or taken back.
+fn react(mut list: Vec<Reaction>, content: &str, remove: bool) -> Vec<Reaction> {
+    match list.iter_mut().find(|r| r.content == content) {
+        Some(r) if remove => (r.count, r.mine) = (r.count.saturating_sub(1), false),
+        Some(r) => (r.count, r.mine) = (r.count + 1, true),
+        None if !remove => list.push(Reaction { content: content.into(), count: 1, mine: true }),
+        None => {}
+    }
+    list.retain(|r| r.count > 0);
+    list
+}
+
+/// The text of a write that a person typed (what the markers of the demo are looked for in).
+fn typed(act: &Act) -> String {
+    match act {
+        Act::Comment { body, .. } => body.clone(),
+        Act::CreateIssue { title, body, .. } | Act::CreatePull { title, body, .. } => format!("{title}\n{body}"),
+        _ => String::new(),
+    }
+}
+
+/// What the forge would return for a write that was done.
+fn done_of(act: &Act, account: &str, send: u64, plan: &mut Plan) -> Done {
+    let new_item = |repo: &str, kind: ItemKind, title: &str, state: ItemState, labels: &[String], head: &str| Item {
+        id: (u64::from(ISSUES) + 1 + send).to_string(),
+        title: title.into(),
+        state,
+        labels: labels.iter().map(|l| label(l, [90, 90, 90])).collect(),
+        author: "ada".into(),
+        assignees: vec![],
+        updated: NOW,
+        comments: 0,
+        ci: Ci::None,
+        url: format!("{}/{repo}/{}/{}", base_url(account), if kind == ItemKind::Pull { "pulls" } else { "issues" }, u64::from(ISSUES) + 1 + send),
+        head: head.into(),
+    };
+    match act {
+        Act::Comment { repo, kind, number, body } => {
+            let c = Comment { id: format!("new{send}"), author: "ada".into(), body: body.clone(), body_truncated: false, created: NOW, reactions: vec![] };
+            plan.added.push((ItemKey { r: ForgeRef::new(account, repo, *kind), id: number.to_string() }, c.clone()));
+            Done::Comment(c)
+        }
+        Act::CreateIssue { repo, title, labels, .. } => Done::Item(new_item(repo, ItemKind::Issue, title, ItemState::Open, labels, "")),
+        Act::CreatePull { repo, head, title, draft, .. } => Done::Item(new_item(repo, ItemKind::Pull, title, if *draft { ItemState::Draft } else { ItemState::Open }, &[], head)),
+        Act::SetState { repo, kind, number, open } => {
+            let mut item = all_items(account, repo, *kind).into_iter().find(|i| i.id == number.to_string()).unwrap_or_else(|| new_item(repo, *kind, "An item", ItemState::Open, &[], ""));
+            item.state = if *open { ItemState::Open } else { ItemState::Closed };
+            Done::Item(item)
+        }
+        Act::SetLabels { repo, kind, number, labels } => {
+            let mut item = all_items(account, repo, *kind).into_iter().find(|i| i.id == number.to_string()).unwrap_or_else(|| new_item(repo, *kind, "An item", ItemState::Open, &[], ""));
+            item.labels = labels.iter().map(|l| label(l, [90, 90, 90])).collect();
+            Done::Item(item)
+        }
+        Act::React { number, comment, content, remove, .. } => Done::Reactions(react(base_reactions(&number.to_string(), comment.as_deref()), content, *remove)),
+    }
+}
+
 /// The made-up source. It answers in `command`; `poll` hands the answers out.
 pub struct FakeSource {
     out: Vec<ForgeUpdate>,
     wake: Waker,
     /// Every command it was given, in order.
     pub log: Arc<Mutex<Vec<ForgeCommand>>>,
+    /// What it answers to the writes and looks it is given.
+    pub plan: Arc<Mutex<Plan>>,
 }
 
 impl FakeSource {
     pub fn new(wake: Waker) -> FakeSource {
-        FakeSource { out: Vec::new(), wake, log: Arc::default() }
+        FakeSource { out: Vec::new(), wake, log: Arc::default(), plan: Arc::default() }
+    }
+
+    fn act_outcome(&mut self, send: u64, account: &str, act: &Act) -> ActOutcome {
+        let mut plan = self.plan.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(planned) = plan.acts.pop_front() {
+            return planned;
+        }
+        let text = typed(act);
+        if text.contains("[refused]") {
+            ActOutcome::Refused("The forge refused this write (made-up).".into())
+        } else if text.contains("[unsure]") {
+            ActOutcome::Unsure("The connection broke after the request was sent (made-up).".into())
+        } else {
+            ActOutcome::Done(done_of(act, account, send, &mut plan))
+        }
+    }
+
+    fn lookup_result(&mut self, send: u64, account: &str, act: &Act) -> Lookup {
+        let mut plan = self.plan.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(planned) = plan.lookups.pop_front() {
+            return planned;
+        }
+        if typed(act).contains("[found]") {
+            Lookup::Found(done_of(act, account, send, &mut plan))
+        } else {
+            Lookup::NotFound
+        }
     }
 
     fn answer(&mut self, cmd: &ForgeCommand) -> Vec<ForgeUpdate> {
@@ -236,8 +355,13 @@ impl FakeSource {
                 vec![ForgeUpdate::List { key: key.clone(), items, next_page: next, total: Some(all.len() as u64), stale: false, fetched: FETCHED }]
             }
             ForgeCommand::Item(key) => match detail_of(&key.r.account, &key.r.repo, key.r.kind, &key.id) {
-                Some(d) => {
-                    let (comments, next_page) = comments_of(&d.item, 1);
+                Some(mut d) => {
+                    let (mut comments, next_page) = comments_of(&d.item, 1);
+                    let plan = self.plan.lock().unwrap_or_else(|e| e.into_inner());
+                    for (_, c) in plan.added.iter().filter(|(k, _)| k == key) {
+                        comments.push(c.clone());
+                        d.item.comments += 1;
+                    }
                     vec![ForgeUpdate::Item { key: key.clone(), detail: Box::new(d), comments, next_page, stale: false, fetched: FETCHED }]
                 }
                 None => vec![ForgeUpdate::Failed { what: Failed::Item(key.clone()), why: "There is no such item.".into() }],
@@ -251,6 +375,9 @@ impl FakeSource {
             },
             ForgeCommand::Runs { account, repo } => vec![ForgeUpdate::Runs { account: account.clone(), repo: repo.clone(), items: all_items(account, repo, ItemKind::Run) }],
             ForgeCommand::View { .. } => vec![],
+            ForgeCommand::Act { .. } | ForgeCommand::ActLookup { .. } if self.plan.lock().unwrap_or_else(|e| e.into_inner()).hold => vec![],
+            ForgeCommand::Act { send, account, act } => vec![ForgeUpdate::Acted { send: *send, outcome: self.act_outcome(*send, account, act) }],
+            ForgeCommand::ActLookup { send, account, act, .. } => vec![ForgeUpdate::Looked { send: *send, found: self.lookup_result(*send, account, act) }],
         }
     }
 }

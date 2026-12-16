@@ -24,7 +24,14 @@ fn repos_of(value: Option<&serde_json::Value>) -> Vec<String> {
 pub(crate) fn forge_accounts(addons: &serde_json::Map<String, serde_json::Value>) -> Vec<AccountEntry> {
     crate::extension::accounts::model::read(addons, ADDON)
         .into_iter()
-        .map(|a| AccountEntry { kind: Kind::parse(a.values.get("kind").and_then(|v| v.as_str()).unwrap_or_default()), repos: repos_of(a.values.get("repos")), name: crate::forge::text::line(&a.name), url: a.url.clone(), id: a.id })
+        .map(|a| AccountEntry {
+            write: a.values.get("write").and_then(|v| v.as_bool()).unwrap_or(false),
+            kind: Kind::parse(a.values.get("kind").and_then(|v| v.as_str()).unwrap_or_default()),
+            repos: repos_of(a.values.get("repos")),
+            name: crate::forge::text::line(&a.name),
+            url: a.url.clone(),
+            id: a.id,
+        })
         .collect()
 }
 
@@ -86,6 +93,7 @@ impl ShaleApp {
             let records = crate::extension::accounts::model::read(&self.cfg.addons, ADDON).iter().map(|a| (a.id.clone(), crate::extension::app::target::record_of(a, manifest.as_ref()))).collect();
             crate::extension::forge::set_records(records);
             self.forge.sync_accounts(&entries);
+            self.forge_drafts();
             if !entries.is_empty() {
                 let ids: Vec<String> = entries.iter().map(|e| e.id.clone()).collect();
                 crate::extension::forge::allow_accounts(&ids);
@@ -110,6 +118,14 @@ impl ShaleApp {
         }
     }
 
+    /// The file of unsent texts: in the data folder of Shale, and never where the open vault is (FRG-187). Made once, and told which vault is open.
+    fn forge_drafts(&mut self) {
+        if self.forge.composer.store.path().is_none() {
+            self.forge.composer.store = crate::forge::drafts::default_path().map(crate::forge::drafts::Store::at).unwrap_or_default();
+        }
+        self.forge.composer.store.set_vault(self.vault.as_ref().map(|v| v.root.as_path()));
+    }
+
     /// `--view forge…`: the made-up accounts (a Forgejo one and a GitHub one) with a list and its detail: `forge` (issues), `forge-hostile` (the issue with hostile
     /// text), `forge-pulls` (pull requests with CI) and `forge-commits`.
     pub(crate) fn show_forge_demo(&mut self, view: &str) {
@@ -117,6 +133,8 @@ impl ShaleApp {
         self.forge.demo = true;
         self.forge.now = fake::NOW;
         self.forge.sync_accounts(&fake::accounts());
+        // (the drafts of the demo are kept in a folder of its own, never in the real one)
+        self.forge.composer.store = crate::forge::drafts::Store::at(crate::userdirs::temp_dir().join(format!("shale-forge-demo-{}", std::process::id())).join("drafts.json"));
         self.forge.set_source(Box::new(fake::FakeSource::new(self.forge.waker())));
         self.side.layout.restore(crate::sidebar::Item::FORGE);
         let (kind, sel) = match view {

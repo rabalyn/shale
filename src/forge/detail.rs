@@ -1,6 +1,6 @@
 //! The detail pane of a forge tab (FRG-135, FRG-136, FRG-137): the title, the state, the labels, the people, one chip per CI check, the body through Shale's
 //! Markdown after it was made inert ([`text`]), the comments in pages and the buttons. Links of a body and of a check open only through `opener::check_url`.
-//! Nothing here writes to the forge (the composer is another lane's, FRG-180).
+//! What writes to the forge (the comment box, close, reopen, labels, reactions) is the composer's (FRG-180), drawn here for an account that may write only.
 
 use super::list::{ci_chip, label_chips, state_text};
 use super::state::{DetailData, ForgeState};
@@ -59,6 +59,8 @@ pub fn show(ui: &mut Ui, st: &mut ForgeState, key: &ItemKey, asks: &mut Vec<Ask>
         header(ui, st, key, &data);
         checks(ui, st, &data, asks);
         buttons(ui, st, key, &data, asks);
+        super::composer::item_actions(ui, st, key, &data);
+        super::composer::reactions_row(ui, st, key, None, &data.detail.reactions);
         ui.separator();
         if key.r.kind == ItemKind::Commit && !data.detail.message.is_empty() {
             ui.add(egui::Label::new(RichText::new(text::multiline(&data.detail.message)).monospace().size(13.0)).wrap());
@@ -66,6 +68,7 @@ pub fn show(ui: &mut Ui, st: &mut ForgeState, key: &ItemKey, asks: &mut Vec<Ask>
             open_checked(st, asks, &url);
         }
         comments(ui, st, key, &data, asks);
+        super::composer::comment_box(ui, st, key);
     });
 }
 
@@ -169,6 +172,7 @@ fn comments(ui: &mut Ui, st: &mut ForgeState, key: &ItemKey, data: &DetailData, 
         if let Some(url) = text::draw_body(ui, &c.body, c.body_truncated) {
             open_checked(st, asks, &url);
         }
+        super::composer::reactions_row(ui, st, key, Some(&c.id), &c.reactions);
     }
     if data.next_page.is_some() {
         let label = if data.more_asked { crate::i18n::tr("forge-loading") } else { crate::i18n::tr("forge-more-comments") };

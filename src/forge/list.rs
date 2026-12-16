@@ -284,6 +284,7 @@ fn footer(ui: &mut Ui, st: &mut ForgeState, key: &ListKey, u: &mut ListUi, data:
         if refresh.clicked() {
             st.refresh_list(key);
         }
+        super::composer::new_buttons(ui, st, &key.r);
     });
 }
 

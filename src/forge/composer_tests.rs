@@ -1,0 +1,588 @@
+//! The writes of the forge views (FRG-016, FRG-181 to FRG-187): the comment box, the preview and its one Send, the confirm lines, the reactions, what becomes of a write
+//! (done, refused, not known), the drafts, and what happens when the file cannot be written. The window is drawn headless over the fake source; the file is a folder of
+//! the test; nothing here counts time (the clock of the debounce is held and moved by the test).
+
+use super::composer::{Composer, Env, Intent, Phase, DEBOUNCE};
+use super::drafts::{key_of, Draft, Store};
+use super::fake::*;
+use super::testkit::H;
+use super::*;
+use eframe::egui::{Event, Key, Modifiers};
+use shale_fsio::fault::{self, Fault, Step};
+use std::path::PathBuf;
+
+fn comment_act(number: u64, body: &str) -> Act {
+    Act::Comment { repo: MAIN_REPO.into(), kind: ItemKind::Issue, number, body: body.into() }
+}
+
+fn key1() -> String {
+    key_of(FORGEJO, &comment_act(1, ""))
+}
+
+fn file_of(dir: &test_dir::TestDir) -> PathBuf {
+    dir.join("forge-drafts").join("drafts.json")
+}
+
+/// The tab with issue 1 of the Forgejo account open, its comment box drawn, and a file of drafts of its own.
+fn open() -> (H, test_dir::TestDir) {
+    let (mut h, dir) = H::with_drafts(ItemKind::Issue);
+    h.open_item("1");
+    assert!(h.rect("forge:comment:body").is_some(), "the comment box is there: {:?}", h.text);
+    (h, dir)
+}
+
+fn body_of(h: &H) -> String {
+    h.st.composer.get(&key1()).map(|e| e.fields.body.clone()).unwrap_or_default()
+}
+
+fn on_disk(dir: &test_dir::TestDir) -> Vec<Draft> {
+    Store::at(file_of(dir)).of_account(FORGEJO).unwrap()
+}
+
+/// Types `text`, opens the preview.
+fn preview(h: &mut H, text: &str) {
+    h.type_into("forge:comment:body", text);
+    h.click("forge:comment:preview");
+    assert!(h.rect("forge:comment:send").is_some(), "the preview is open: {:?}", h.text);
+}
+
+fn env() -> Env {
+    Env { now: 1_000, write: true, account_name: "Home".into(), host: "git.example.test".into(), labels: vec![] }
+}
+
+fn composer_at(path: PathBuf) -> Composer {
+    Composer::new(Store::at(path))
+}
+
+/// A box for a comment on item `n` of `o/r` with `body` typed and its preview open; its key.
+fn ready(c: &mut Composer, n: u64, body: &str) -> String {
+    let key = c.open("acc", Act::Comment { repo: "o/r".into(), kind: ItemKind::Issue, number: n, body: String::new() }).unwrap();
+    let e = c.entry_mut(&key).unwrap();
+    e.fields.body = body.into();
+    e.edited();
+    c.apply(&key, Intent::Preview, &env());
+    key
+}
+
+fn sent(cmd: Option<ForgeCommand>) -> (u64, Act) {
+    match cmd {
+        Some(ForgeCommand::Act { send, act, .. }) => (send, act),
+        other => panic!("a write was expected: {other:?}"),
+    }
+}
+
+// spec: FRG-181
+#[test]
+fn frg_181_nothing_is_sent_before_the_send_of_the_preview_and_what_is_sent_is_the_previewed_text_byte_for_byte() {
+    let (mut h, _dir) = open();
+    let text = "**Hello**  [[not a vault link]] <b>raw</b> and `code`   ";
+    h.type_into("forge:comment:body", text);
+    assert!(h.acts().is_empty(), "typing sends nothing");
+    h.click("forge:comment:preview");
+    assert!(h.acts().is_empty(), "the preview alone sends nothing");
+    assert!(h.has_part("Comment on ada/shale#1"), "the target is named: {:?}", h.text);
+    assert!(h.has_part("As git.home.example.test on git.home.example.test"), "the account and the host of the instance are named: {:?}", h.text);
+    h.click("forge:comment:send");
+    let acts = h.acts();
+    assert_eq!(acts.len(), 1, "one press, one write");
+    assert_eq!(acts[0].1, comment_act(1, text), "exactly the previewed text, with its spaces and its markup");
+}
+
+// spec: FRG-181
+#[test]
+fn frg_181_editing_after_the_preview_closes_it_and_the_only_send_is_in_the_preview() {
+    let (mut h, _dir) = open();
+    h.type_into("forge:comment:body", "first");
+    assert!(h.rect("forge:comment:send").is_none(), "no Send before a preview");
+    h.click("forge:comment:preview");
+    assert!(h.rect("forge:comment:send").is_some());
+    h.type_into("forge:comment:body", " and more");
+    assert!(h.rect("forge:comment:send").is_none(), "a changed text has no Send until it is previewed again");
+    assert!(h.acts().is_empty());
+    h.click("forge:comment:preview");
+    h.click("forge:comment:send");
+    assert_eq!(h.acts()[0].1, comment_act(1, "first and more"), "what is sent is what was previewed last");
+}
+
+// spec: FRG-181, FRG-183
+#[test]
+fn frg_181_no_key_sends_from_the_text_box_or_the_preview() {
+    let (mut h, _dir) = open();
+    preview(&mut h, "keys do not send");
+    for modifiers in [Modifiers::NONE, Modifiers::COMMAND, Modifiers::CTRL, Modifiers::SHIFT, Modifiers::ALT] {
+        for repeat in [false, true] {
+            h.frame(vec![Event::Key { key: Key::Enter, physical_key: Some(Key::Enter), pressed: true, repeat, modifiers }, Event::Key { key: Key::Enter, physical_key: Some(Key::Enter), pressed: false, repeat: false, modifiers }]);
+        }
+    }
+    h.click("forge:comment:body");
+    h.frame(vec![Event::Key { key: Key::Enter, physical_key: Some(Key::Enter), pressed: true, repeat: false, modifiers: Modifiers::COMMAND }]);
+    h.frame(vec![]);
+    assert!(h.acts().is_empty(), "no key made a request: {:?}", h.acts());
+}
+
+// spec: FRG-183
+#[test]
+fn frg_183_a_double_click_makes_one_request_and_a_key_repeat_on_send_makes_one() {
+    let (mut h, _dir) = open();
+    h.plan.lock().unwrap().hold = true;
+    preview(&mut h, "once");
+    let p = h.rect("forge:comment:send").unwrap().center();
+    h.click_at(p, false);
+    h.click_at(p, false);
+    assert_eq!(h.acts().len(), 1, "the second press found a write on its way: {:?}", h.text);
+    assert!(h.has("Sending…") && h.rect("forge:comment:send").is_none(), "Send is gone while the write is in flight");
+    // the same at the level of the box: a press that finds no preview does nothing, however often it comes
+    let dir = test_dir::TestDir::new("forge-repeat");
+    let mut c = composer_at(file_of(&dir));
+    let key = ready(&mut c, 1, "text");
+    let first = c.apply(&key, Intent::Send, &env());
+    sent(first);
+    for _ in 0..20 {
+        assert!(c.apply(&key, Intent::Send, &env()).is_none() && c.apply(&key, Intent::Confirm, &env()).is_none());
+    }
+}
+
+// spec: FRG-185, FRG-187
+#[test]
+fn frg_185_a_done_write_shows_what_the_forge_returned_refreshes_the_item_and_clears_its_own_draft() {
+    let (mut h, dir) = open();
+    preview(&mut h, "Hello from the test");
+    let items_before = h.commands().iter().filter(|c| matches!(c, ForgeCommand::Item(_))).count();
+    h.click("forge:comment:send");
+    h.frame(vec![]);
+    assert!(h.has_part("Hello from the test"), "the new comment is in the timeline: {:?}", h.text);
+    assert_eq!(body_of(&h), "", "the box is empty again");
+    assert!(on_disk(&dir).is_empty(), "the saved copy of exactly this text is gone");
+    let items_after = h.commands().iter().filter(|c| matches!(c, ForgeCommand::Item(_))).count();
+    assert_eq!(items_after, items_before + 1, "the item is asked for again");
+    h.settle("the refreshed item", |h| h.has_part("Hello from the test") && !h.st.waiting());
+    assert!(h.has("3 comments") || h.has_part("comments"), "{:?}", h.text);
+}
+
+// spec: FRG-183, FRG-187
+#[test]
+fn frg_183_a_refused_write_keeps_the_text_shows_the_forges_words_and_can_be_sent_again_through_the_preview() {
+    let (mut h, dir) = open();
+    h.plan.lock().unwrap().acts.push_back(ActOutcome::Refused("The label is protected".into()));
+    preview(&mut h, "my text");
+    h.click("forge:comment:send");
+    h.frame(vec![]);
+    assert!(h.has_part("The label is protected") && h.has_part("nothing was changed"), "{:?}", h.text);
+    assert_eq!(body_of(&h), "my text", "the text is still in the box");
+    h.st.flush_drafts();
+    let drafts = on_disk(&dir);
+    assert_eq!((drafts.len(), drafts[0].sending_since), (1, None), "the draft is kept, without the mark");
+    assert!(h.rect("forge:comment:send").is_none() && h.rect("forge:comment:preview").is_some(), "Send is only through the preview again");
+    h.click("forge:comment:preview");
+    h.click("forge:comment:send");
+    assert_eq!(h.acts().len(), 2, "the person sent it again, on purpose");
+}
+
+// spec: FRG-183
+#[test]
+fn frg_183_an_unsure_write_turns_send_off_sends_nothing_by_itself_and_waits_for_the_person() {
+    let (mut h, dir) = open();
+    h.plan.lock().unwrap().acts.push_back(ActOutcome::Unsure("The connection broke".into()));
+    preview(&mut h, "did this arrive?");
+    h.click("forge:comment:send");
+    for _ in 0..30 {
+        h.frame(vec![]);
+    }
+    assert!(h.has_part("not known whether this arrived") && h.has_part("The connection broke"), "{:?}", h.text);
+    assert!(h.rect("forge:comment:send").is_none() && h.rect("forge:comment:preview").is_none(), "no way to send from here");
+    assert!(h.rect("forge:comment:check").is_some(), "Check on the forge is offered");
+    assert_eq!((h.acts().len(), h.lookups()), (1, 0), "nothing was sent again and nothing was looked up by itself");
+    let drafts = on_disk(&dir);
+    assert_eq!((drafts.len(), drafts[0].sending_since.is_some()), (1, true), "the text and the mark are on disk");
+    h.type_into("forge:comment:body", "typed on while not known");
+    assert_eq!(body_of(&h), "did this arrive?", "the box is read-only while the write is not known");
+}
+
+// spec: FRG-183
+#[test]
+fn frg_183_a_look_that_finds_the_write_offers_to_clear_the_draft_or_to_send_again_and_does_neither_by_itself() {
+    let (mut h, dir) = open();
+    {
+        let mut plan = h.plan.lock().unwrap();
+        plan.acts.push_back(ActOutcome::Unsure("The connection broke".into()));
+        plan.lookups.push_back(Lookup::Found(Done::Comment(Comment { id: "c-found".into(), author: "ada".into(), body: "found it, it is there".into(), body_truncated: false, created: NOW, reactions: vec![] })));
+    }
+    preview(&mut h, "did this arrive?");
+    h.click("forge:comment:send");
+    h.frame(vec![]);
+    h.click("forge:comment:check");
+    h.frame(vec![]);
+    assert_eq!(h.lookups(), 1);
+    assert!(h.has_part("It is there:") && h.has_part("found it, it is there"), "{:?}", h.text);
+    assert!(h.rect("forge:comment:clear-found").is_some() && h.rect("forge:comment:send-again").is_some());
+    assert_eq!((h.acts().len(), on_disk(&dir).len()), (1, 1), "found: nothing is cleared and nothing is sent until the person says");
+    h.click("forge:comment:clear-found");
+    assert!(on_disk(&dir).is_empty() && body_of(&h).is_empty(), "the person cleared the draft");
+    assert_eq!(h.acts().len(), 1);
+}
+
+// spec: FRG-183
+#[test]
+fn frg_183_a_look_that_finds_nothing_allows_sending_again_through_the_preview_and_a_failed_look_is_still_unknown() {
+    let (mut h, _dir) = open();
+    {
+        let mut plan = h.plan.lock().unwrap();
+        plan.acts.push_back(ActOutcome::Unsure("The connection broke".into()));
+        plan.lookups.push_back(Lookup::Failed("rate limit".into()));
+        plan.lookups.push_back(Lookup::NotFound);
+    }
+    preview(&mut h, "maybe");
+    h.click("forge:comment:send");
+    h.frame(vec![]);
+    h.click("forge:comment:check");
+    h.frame(vec![]);
+    assert!(h.has_part("still not known") && h.has_part("rate limit"), "{:?}", h.text);
+    assert!(h.rect("forge:comment:send-again").is_none() && h.rect("forge:comment:check").is_some(), "a failed look changes nothing");
+    h.click("forge:comment:check");
+    h.frame(vec![]);
+    assert!(h.has_part("not found on the forge"), "{:?}", h.text);
+    h.click("forge:comment:send-again");
+    assert_eq!(body_of(&h), "maybe", "the text is back in the box");
+    assert_eq!(h.acts().len(), 1, "send again opens the box, it does not send");
+    h.click("forge:comment:preview");
+    h.click("forge:comment:send");
+    assert_eq!(h.acts().len(), 2);
+}
+
+// spec: FRG-183, FRG-187
+#[test]
+fn frg_183_a_write_not_known_when_shale_ended_is_not_known_at_the_next_start_and_the_text_is_there() {
+    let (mut h, dir) = open();
+    h.plan.lock().unwrap().hold = true;
+    preview(&mut h, "sent just before the end");
+    h.click("forge:comment:send");
+    assert_eq!(h.acts().len(), 1);
+    drop(h);
+    let mut next = H::with_drafts_at(ItemKind::Issue, file_of(&dir));
+    next.open_item("1");
+    assert!(next.has_part("not known whether this arrived") && next.rect("forge:comment:check").is_some(), "{:?}", next.text);
+    assert!(next.acts().is_empty(), "the next start sends nothing");
+    next.click("forge:comment:check");
+    let lookups: Vec<_> = next.commands().into_iter().filter_map(|c| if let ForgeCommand::ActLookup { since, act, .. } = c { Some((since, act)) } else { None }).collect();
+    assert_eq!(lookups.len(), 1);
+    assert_eq!(lookups[0].1, comment_act(1, "sent just before the end"));
+    assert_eq!(lookups[0].0, on_disk_since(&dir) - 600, "the look starts ten minutes before the first press");
+}
+
+fn on_disk_since(dir: &test_dir::TestDir) -> i64 {
+    on_disk(dir)[0].sending_since.unwrap()
+}
+
+// spec: FRG-187
+#[test]
+fn frg_187_the_text_survives_a_closed_preview_a_closed_tab_and_a_restart() {
+    let held = crate::ui_test_support::HeldClock::new();
+    let (mut h, dir) = open();
+    preview(&mut h, "do not lose me");
+    h.click("forge:comment:close-preview");
+    assert!(h.rect("forge:comment:send").is_none() && body_of(&h) == "do not lose me", "closing the preview keeps the text");
+    h.click("forge:close");
+    assert!(h.rect("forge:comment:body").is_none(), "the detail is closed");
+    h.open_item("1");
+    assert_eq!(body_of(&h), "do not lose me", "a closed tab or item brings the text back");
+    assert!(on_disk(&dir).is_empty(), "the debounce has not run yet: nothing was written");
+    crate::scheduler::advance(DEBOUNCE);
+    h.frame(vec![]);
+    assert_eq!(on_disk(&dir).len(), 1, "after the debounce the draft is on disk");
+    let mut next = H::with_drafts_at(ItemKind::Issue, file_of(&dir));
+    next.open_item("1");
+    assert_eq!(body_of(&next), "do not lose me", "and a new start has it");
+    drop(held);
+}
+
+// spec: FRG-187
+#[test]
+fn frg_187_a_draft_is_flushed_when_the_window_ends_before_the_debounce_ran() {
+    let _held = crate::ui_test_support::HeldClock::new();
+    let (mut h, dir) = open();
+    h.type_into("forge:comment:body", "typed a moment before the end");
+    assert!(on_disk(&dir).is_empty());
+    h.st.flush_drafts();
+    assert_eq!(on_disk(&dir).len(), 1, "flushed at quit");
+}
+
+// spec: FRG-187
+#[test]
+fn frg_187_a_draft_that_cannot_be_saved_while_typing_says_so_keeps_the_text_and_clears_the_words_when_a_later_save_works() {
+    let _held = crate::ui_test_support::HeldClock::new();
+    let dir = test_dir::TestDir::new("forge-save-fails");
+    let mut c = composer_at(file_of(&dir));
+    let key = c.open("acc", Act::Comment { repo: "o/r".into(), kind: ItemKind::Issue, number: 1, body: String::new() }).unwrap();
+    c.entry_mut(&key).unwrap().fields.body = "typing on".into();
+    c.entry_mut(&key).unwrap().edited();
+    let armed = fault::arm(Step::OpenTemp, 0, Fault::Error);
+    crate::scheduler::advance(DEBOUNCE);
+    c.tick(crate::scheduler::now(), 1_000);
+    drop(armed);
+    let e = c.get(&key).unwrap();
+    assert_eq!(e.fields.body, "typing on", "the text stays in the box");
+    assert!(e.save_problem.as_deref().is_some_and(|p| p.contains("not saved yet")), "the composer says it is not saved: {:?}", e.save_problem);
+    assert!(c.waiting(), "it is tried again");
+    crate::scheduler::advance(DEBOUNCE);
+    c.tick(crate::scheduler::now(), 1_000);
+    assert!(c.get(&key).unwrap().save_problem.is_none(), "a later save that works clears the words");
+    assert_eq!(c.store.of_account("acc").unwrap().len(), 1);
+    assert!(!c.waiting());
+}
+
+// spec: FRG-183, FRG-187
+#[test]
+fn frg_183_when_the_mark_cannot_be_saved_nothing_is_sent_the_text_stays_and_the_person_is_told() {
+    let dir = test_dir::TestDir::new("forge-mark-fails");
+    let mut c = composer_at(file_of(&dir));
+    let key = ready(&mut c, 1, "must not leave");
+    let armed = fault::arm(Step::OpenTemp, 0, Fault::Error);
+    let cmd = c.apply(&key, Intent::Send, &env());
+    drop(armed);
+    assert!(cmd.is_none(), "no write leaves when the mark is not on disk");
+    let e = c.get(&key).unwrap();
+    assert!(matches!(e.phase, Phase::Preview { .. }), "the preview stays");
+    assert_eq!(e.fields.body, "must not leave");
+    assert!(e.notice.as_deref().is_some_and(|n| n.contains("Not sent") && n.contains("could not be saved")), "{:?}", e.notice);
+    sent(c.apply(&key, Intent::Send, &env()));
+    assert!(c.store.get(&key).unwrap().unwrap().sending_since.is_some(), "the mark was on disk when the write left");
+}
+
+// spec: FRG-183, FRG-187
+#[test]
+fn frg_187_without_a_place_for_drafts_sending_is_off_and_says_why_in_words() {
+    let mut c = Composer::default();
+    let key = ready(&mut c, 1, "text");
+    assert!(c.apply(&key, Intent::Send, &env()).is_none());
+    let notice = c.get(&key).unwrap().notice.clone().unwrap();
+    assert!(notice.contains("sending is off"), "{notice}");
+    // a vault around the place: nothing is written there, and the words say so
+    let dir = test_dir::TestDir::new("forge-in-vault");
+    let mut store = Store::at(dir.join("vault").join(".shale").join("drafts.json"));
+    store.set_vault(Some(&dir.join("vault")));
+    let mut c = Composer::new(store);
+    let key = ready(&mut c, 1, "text");
+    assert!(c.apply(&key, Intent::Send, &env()).is_none());
+    assert!(c.get(&key).unwrap().notice.clone().unwrap().contains("inside the open vault"));
+    assert!(!dir.join("vault").exists(), "nothing was written, not even a folder");
+}
+
+// spec: FRG-007, FRG-184
+#[test]
+fn frg_184_an_account_that_may_not_write_has_no_composer_and_no_write_button_and_the_box_does_not_send() {
+    let (mut h, _dir) = H::with_drafts(ItemKind::Issue);
+    h.r = Some(ForgeRef::new(GITHUB, "ada/notes-app", ItemKind::Issue));
+    h.open_item("1");
+    for name in ["forge:comment:body", "forge:state", "forge:labels", "forge:new-issue", "forge:react-add:item"] {
+        assert!(h.rect(name).is_none(), "{name} is not drawn for an account with the switch off");
+    }
+    assert!(h.rect_starting("forge:react").is_none(), "no reaction button, the counts are words only");
+    assert!(h.has("👍 2"), "{:?}", h.text);
+    // a hijacked state: the box of that account is asked to send anyway
+    let dir = test_dir::TestDir::new("forge-no-write");
+    let mut c = composer_at(file_of(&dir));
+    let key = ready(&mut c, 1, "text");
+    let off = Env { write: false, ..env() };
+    assert!(c.apply(&key, Intent::Send, &off).is_none(), "the host's own gate holds");
+    assert!(c.get(&key).unwrap().notice.clone().unwrap().contains("may not write"));
+}
+
+// spec: FRG-016
+#[test]
+fn frg_016_text_that_looks_like_a_token_warns_on_the_preview_and_needs_a_second_click() {
+    let (mut h, _dir) = open();
+    let text = "my token is ghp_0123456789abcdefghijABCDEFGHIJ012345 please";
+    preview(&mut h, text);
+    h.click("forge:comment:send");
+    assert!(h.acts().is_empty(), "the first click only warns");
+    assert!(h.has_part("looks like a password or a token") && !h.has_part("ABCDEFGHIJ012345"), "the warning does not repeat the secret: {:?}", h.text);
+    h.click("forge:comment:send");
+    assert_eq!(h.acts().len(), 1, "the second click sends");
+    assert_eq!(h.acts()[0].1, comment_act(1, text));
+    // what is not a secret is not warned about, and a commit hash is not one
+    for plain in ["see commit 4f9c2a1b8d3e5f60718293a4b5c6d7e8f9012345 for it", "a plain sentence with no secret at all"] {
+        assert!(super::secret::find(plain).is_none(), "{plain}");
+    }
+    for secret in ["glpat-abcdefghij0123456789", "github_pat_11AAAAAAA0abcdefghijkl", "-----BEGIN OPENSSH PRIVATE KEY-----\nxx", "token=ghp_aaaaaaaaaaaaaaaaaaaa"] {
+        assert!(super::secret::find(secret).is_some(), "{secret}");
+    }
+}
+
+// spec: FRG-182
+#[test]
+fn frg_182_close_asks_one_confirm_line_naming_the_target_and_a_cancelled_confirm_sends_nothing() {
+    let (mut h, _dir) = open();
+    h.click("forge:state");
+    assert!(h.has_part("Close ada/shale#1?"), "{:?}", h.text);
+    assert!(h.acts().is_empty(), "asking sends nothing");
+    h.click("forge:state:cancel");
+    assert!(!h.has_part("Close ada/shale#1?") && h.acts().is_empty(), "cancelled: gone, and nothing sent");
+    h.click("forge:state");
+    h.click("forge:state:confirm");
+    assert_eq!(h.acts().len(), 1);
+    assert_eq!(h.acts()[0].1, Act::SetState { repo: MAIN_REPO.into(), kind: ItemKind::Issue, number: 1, open: false });
+}
+
+// spec: FRG-182
+#[test]
+fn frg_182_labels_are_chosen_reviewed_in_one_confirm_line_and_sent_as_the_exact_list() {
+    let (mut h, _dir) = open();
+    h.click("forge:labels");
+    h.click("forge:labels:review");
+    assert!(h.has_part("Set the labels of ada/shale#1 to"), "{:?}", h.text);
+    assert!(h.acts().is_empty());
+    h.click("forge:labels:cancel");
+    h.click("forge:labels:review");
+    h.click("forge:labels:confirm");
+    let acts = h.acts();
+    assert_eq!(acts.len(), 1);
+    assert!(matches!(&acts[0].1, Act::SetLabels { number: 1, labels, .. } if labels.iter().any(|l| l == "addons") && labels.iter().any(|l| l == "search")), "{:?}", acts);
+}
+
+// spec: FRG-182, FRG-183
+#[test]
+fn frg_182_a_reaction_is_sent_by_its_click_and_taken_back_by_clicking_it_again_on_an_item_and_on_a_comment() {
+    let (mut h, _dir) = open();
+    h.click("forge:react:item:+1");
+    h.click("forge:react:item:heart");
+    h.click("forge:react:c0:rocket");
+    let acts = h.acts();
+    assert_eq!(acts.len(), 3, "one request for each click: {acts:?}");
+    let react = |comment: Option<&str>, content: &str, remove: bool| Act::React { repo: MAIN_REPO.into(), kind: ItemKind::Issue, number: 1, comment: comment.map(str::to_string), content: content.into(), remove };
+    assert_eq!(acts[0].1, react(None, "+1", false));
+    assert_eq!(acts[1].1, react(None, "heart", true), "my own reaction is taken back");
+    assert_eq!(acts[2].1, react(Some("c0"), "rocket", false));
+    // not known: the same rules as any write
+    h.plan.lock().unwrap().acts.push_back(ActOutcome::Unsure("broke".into()));
+    h.click("forge:react:item:+1");
+    assert!(h.has_part("not known whether this arrived") && h.rect("forge:react:check").is_some(), "{:?}", h.text);
+}
+
+// spec: FRG-183, FRG-187
+#[test]
+fn frg_183_a_box_is_read_only_while_its_write_is_on_its_way_so_nothing_typed_is_lost_when_it_is_done() {
+    let (mut h, dir) = open();
+    h.plan.lock().unwrap().hold = true;
+    preview(&mut h, "the sent text");
+    h.click("forge:comment:send");
+    h.type_into("forge:comment:body", " typed while sending");
+    assert_eq!(body_of(&h), "the sent text", "decision: the box is read-only while the write is in flight");
+    let send = h.acts()[0].0;
+    h.extra.lock().unwrap().push(ForgeUpdate::Acted { send, outcome: ActOutcome::Done(Done::Comment(Comment { id: "z".into(), author: "ada".into(), body: "the sent text".into(), body_truncated: false, created: NOW, reactions: vec![] })) });
+    h.frame(vec![]);
+    assert_eq!(body_of(&h), "", "the done write cleared the box");
+    h.type_into("forge:comment:body", "the next text");
+    h.st.flush_drafts();
+    assert_eq!(on_disk(&dir).len(), 1, "and what is typed after it is a draft of its own");
+}
+
+// spec: FRG-187
+#[test]
+fn frg_187_a_done_write_clears_exactly_its_own_draft() {
+    let dir = test_dir::TestDir::new("forge-own-draft");
+    let mut c = composer_at(file_of(&dir));
+    let (one, two) = (ready(&mut c, 1, "for item one"), ready(&mut c, 2, "for item two"));
+    c.flush_all(1);
+    assert_eq!(c.store.of_account("acc").unwrap().len(), 2);
+    let (send, act) = sent(c.apply(&one, Intent::Send, &env()));
+    let comment = Comment { id: "n1".into(), author: "ada".into(), body: "for item one".into(), body_truncated: false, created: 0, reactions: vec![] };
+    let applied = c.on_acted(send, ActOutcome::Done(Done::Comment(comment))).expect("a done write is applied");
+    assert_eq!(applied.act, act);
+    assert!(c.store.get(&one).unwrap().is_none(), "its own draft is gone");
+    assert_eq!(c.store.get(&two).unwrap().map(|d| d.key), Some(two), "the other one is not touched");
+    // an answer for a press that is not the one in flight does nothing
+    assert!(c.on_acted(send, ActOutcome::Refused("late".into())).is_none());
+}
+
+// spec: FRG-187
+#[test]
+fn frg_187_two_accounts_and_two_targets_have_drafts_that_do_not_mix_in_the_boxes() {
+    let dir = test_dir::TestDir::new("forge-mix-boxes");
+    let mut c = composer_at(file_of(&dir));
+    let mk = |c: &mut Composer, account: &str, n: u64, body: &str| {
+        let key = c.open(account, Act::Comment { repo: "o/r".into(), kind: ItemKind::Issue, number: n, body: String::new() }).unwrap();
+        c.entry_mut(&key).unwrap().fields.body = body.into();
+        c.entry_mut(&key).unwrap().edited();
+        key
+    };
+    let keys = [mk(&mut c, "a", 1, "a1"), mk(&mut c, "b", 1, "b1"), mk(&mut c, "a", 2, "a2")];
+    c.flush_all(1);
+    let mut next = composer_at(file_of(&dir));
+    for (account, n, body) in [("a", 1, "a1"), ("b", 1, "b1"), ("a", 2, "a2")] {
+        let key = next.open(account, Act::Comment { repo: "o/r".into(), kind: ItemKind::Issue, number: n, body: String::new() }).unwrap();
+        assert_eq!(next.get(&key).unwrap().fields.body, body);
+        assert!(keys.contains(&key));
+    }
+}
+
+// spec: FRG-010, FRG-187
+#[test]
+fn frg_010_removing_an_account_with_unsent_texts_tells_the_person_first_and_removes_its_drafts_only() {
+    let (mut h, dir) = open();
+    h.type_into("forge:comment:body", "an unsent text");
+    h.st.flush_drafts();
+    let other = Draft { key: "other|o/r|comment|issue|1".into(), account: "other".into(), act: comment_act(1, "other account"), sending_since: None, updated: 1 };
+    h.st.composer.store.put(other).unwrap();
+    assert_eq!(h.st.warn_removal(FORGEJO), Some(1), "the person is told how many there are, and nothing is removed yet");
+    assert_eq!(on_disk(&dir).len(), 1);
+    assert_eq!(h.st.warn_removal(FORGEJO), None, "the next press goes through");
+    h.st.account_removed(FORGEJO);
+    assert!(on_disk(&dir).is_empty(), "its drafts are gone");
+    assert_eq!(Store::at(file_of(&dir)).of_account("other").unwrap().len(), 1, "another account's draft stays");
+    assert_eq!(h.st.warn_removal("nobody"), None, "an account without drafts is removed at once");
+}
+
+// spec: FRG-180
+#[test]
+fn frg_180_a_new_issue_and_a_new_pull_request_are_composed_previewed_and_sent_with_what_the_person_typed() {
+    let (mut h, _dir) = open();
+    h.click("forge:new-issue");
+    for _ in 0..6 {
+        h.frame(vec![]);
+    }
+    h.type_into("forge:issue:title", "  The title  ");
+    h.type_into("forge:issue:body", "The body");
+    h.click("forge:issue:label:bug");
+    h.click("forge:issue:preview");
+    assert!(h.acts().is_empty());
+    assert!(h.has_part("New issue in ada/shale") && h.has_part("Labels: bug"), "{:?}", h.text);
+    h.click("forge:issue:send");
+    let acts = h.acts();
+    assert_eq!(acts.len(), 1);
+    assert_eq!(acts[0].1, Act::CreateIssue { repo: MAIN_REPO.into(), title: "The title".into(), body: "The body".into(), labels: vec!["bug".into()] });
+    h.frame(vec![]);
+    assert!(h.has_part("Created #"), "the dialog shows what the forge returned: {:?}", h.text);
+    // a pull request needs its branches
+    let dir = test_dir::TestDir::new("forge-new-pull");
+    let mut c = composer_at(file_of(&dir));
+    let key = c.open("acc", Act::CreatePull { repo: "o/r".into(), head: String::new(), base: String::new(), title: String::new(), body: String::new(), draft: false }).unwrap();
+    c.entry_mut(&key).unwrap().fields.title = "Fix".into();
+    c.apply(&key, Intent::Preview, &env());
+    assert!(matches!(c.get(&key).unwrap().phase, Phase::Editing), "no preview without a head and a base");
+    assert!(c.get(&key).unwrap().notice.clone().unwrap().contains("head branch"));
+    let e = c.entry_mut(&key).unwrap();
+    (e.fields.head, e.fields.base, e.fields.draft) = (" topic ".into(), "main".into(), true);
+    c.apply(&key, Intent::Preview, &env());
+    let (_, act) = sent(c.apply(&key, Intent::Send, &env()));
+    assert_eq!(act, Act::CreatePull { repo: "o/r".into(), head: "topic".into(), base: "main".into(), title: "Fix".into(), body: String::new(), draft: true });
+}
+
+// spec: FRG-185
+#[test]
+fn frg_185_a_found_write_and_a_done_write_are_put_into_the_item_the_view_holds() {
+    let (mut h, _dir) = open();
+    let key = ItemKey { r: h.r.clone().unwrap(), id: "1".into() };
+    let before = h.st.details[&key].comments.len();
+    preview(&mut h, "added now");
+    h.click("forge:comment:send");
+    h.frame(vec![]);
+    let d = &h.st.details[&key];
+    assert_eq!(d.comments.len(), before + 1);
+    assert_eq!(d.comments.last().unwrap().body, "added now");
+    h.extra
+        .lock()
+        .unwrap()
+        .push(ForgeUpdate::Acted { send: 999, outcome: ActOutcome::Done(Done::Comment(Comment { id: "ghost".into(), author: "x".into(), body: "never asked".into(), body_truncated: false, created: 0, reactions: vec![] })) });
+    h.frame(vec![]);
+    assert!(h.st.details[&key].comments.iter().all(|c| c.id != "ghost"), "an outcome of a press that was never made is not shown");
+}
