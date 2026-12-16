@@ -255,13 +255,49 @@ pub fn read_message(reader: &mut impl BufRead) -> Result<Option<Message>, FrameE
     }
 }
 
-/// Writes one message as one line and flushes. A message that would be a too long line is refused.
-pub fn write_message(writer: &mut impl Write, message: &Message) -> Result<(), FrameError> {
-    let mut bytes = serde_json::to_vec(&message.to_value()).map_err(|e| FrameError::InvalidJson(e.to_string()))?;
+/// Why a message has no line to write.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LineError {
+    /// The line of the message would be `bytes` long, more than [`MAX_LINE`]; nothing was written.
+    TooLong { bytes: usize },
+    /// The message could not be made JSON (it cannot happen for a [`Value`], but no panic).
+    Invalid(String),
+}
+
+impl fmt::Display for LineError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            LineError::TooLong { bytes } => write!(f, "{bytes} bytes, more than the {MAX_LINE} bytes of one line"),
+            LineError::Invalid(e) => write!(f, "not JSON: {e}"),
+        }
+    }
+}
+
+impl std::error::Error for LineError {}
+
+impl From<LineError> for FrameError {
+    fn from(e: LineError) -> FrameError {
+        match e {
+            LineError::TooLong { .. } => FrameError::TooLong,
+            LineError::Invalid(e) => FrameError::InvalidJson(e),
+        }
+    }
+}
+
+/// The line of a message as bytes, with its newline, or [`LineError::TooLong`] when the message (without the newline) is longer than [`MAX_LINE`]. A writer that
+/// checks the length before it hands the message on writes this, so a message is made JSON once, and a too long one fails alone (EXT-201).
+pub fn message_line(message: &Message) -> Result<Vec<u8>, LineError> {
+    let mut bytes = serde_json::to_vec(&message.to_value()).map_err(|e| LineError::Invalid(e.to_string()))?;
     if bytes.len() > MAX_LINE {
-        return Err(FrameError::TooLong);
+        return Err(LineError::TooLong { bytes: bytes.len() });
     }
     bytes.push(b'\n');
+    Ok(bytes)
+}
+
+/// Writes one message as one line and flushes. A message that would be a too long line is refused.
+pub fn write_message(writer: &mut impl Write, message: &Message) -> Result<(), FrameError> {
+    let bytes = message_line(message)?;
     writer.write_all(&bytes).and_then(|()| writer.flush()).map_err(|e| FrameError::Io(e.to_string()))
 }
 
@@ -326,6 +362,20 @@ mod tests {
         // a reader of tiny buffers: the line would take memory if it were collected
         let mut r = std::io::BufReader::with_capacity(16, Cursor::new(vec![b'y'; MAX_LINE * 3]));
         assert_eq!(read_line(&mut r, 64), Err(FrameError::TooLong));
+    }
+
+    // spec: EXT-201
+    #[test]
+    fn ext_201_the_line_of_a_message_is_made_once_a_message_at_the_limit_has_one_and_one_byte_more_has_none() {
+        let base = serde_json::to_vec(&Message::notification("n", "").to_value()).unwrap().len();
+        let at_limit = Message::notification("n", "z".repeat(MAX_LINE - base));
+        // the break: compare with `>=` in `message_line` and a message of exactly `MAX_LINE` bytes is refused
+        let line = message_line(&at_limit).unwrap();
+        assert_eq!((line.len(), line.last()), (MAX_LINE + 1, Some(&b'\n')), "the limit is the message without its newline");
+        assert_eq!(read_message(&mut Cursor::new(line)), Ok(Some(at_limit)), "what is written there is read back");
+        let over = Message::notification("n", "z".repeat(MAX_LINE - base + 1));
+        assert_eq!(message_line(&over), Err(LineError::TooLong { bytes: MAX_LINE + 1 }), "the size is named, not the content");
+        assert_eq!(write_message(&mut Vec::new(), &over), Err(FrameError::TooLong), "write_message still says what it said");
     }
 
     #[test]
