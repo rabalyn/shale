@@ -193,7 +193,7 @@ impl ShaleApp {
     }
 
     pub fn open_social_accounts(&mut self) {
-        self.modal = Some(Modal::social(crate::social::accounts_ui::SocialDialog::new().with_busy(&self.busy)));
+        self.open_modal(Modal::social(crate::social::accounts_ui::SocialDialog::new().with_busy(&self.busy)));
     }
 
     /// Every frame: collect finished jobs, show their messages, and open the Import dialog for
@@ -225,7 +225,7 @@ impl ShaleApp {
                     None => {
                         let mut d = crate::social::accounts_ui::SocialDialog::new().with_busy(&self.busy);
                         d.start_edit(&a);
-                        self.modal = Some(Modal::social(d));
+                        self.open_modal(Modal::social(d));
                     }
                 }
             }

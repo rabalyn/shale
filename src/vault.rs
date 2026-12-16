@@ -895,7 +895,7 @@ pub struct LinkUpdate {
 }
 
 /// Where the path `p` is after `from` became `to` (`from` a folder when `is_dir`); `None` when it did not move.
-fn moved_path(p: &Path, from: &Path, to: &Path, is_dir: bool) -> Option<PathBuf> {
+pub(crate) fn moved_path(p: &Path, from: &Path, to: &Path, is_dir: bool) -> Option<PathBuf> {
     if p == from {
         Some(to.to_path_buf())
     } else if is_dir {

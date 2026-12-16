@@ -192,7 +192,7 @@ pub(super) fn unsaved(path: &str, base: Option<&Value>, ours: Option<&Value>, no
             names.push(format!("{path}: {}", name_of(l, e)));
         }
     }
-    for (slot, e) in b.iter().filter(|(s, _)| !mine.contains_key(*s)) {
+    for (slot, e) in b.iter().filter(|(s, _)| !mine.contains_key(s)) {
         if in_file.contains_key(slot) {
             names.push(format!("{path}: {}", name_of(l, e)));
         }

@@ -319,7 +319,7 @@ impl ShaleApp {
         // the press is over: that frame counts as pressed too
         let pressed = ctx.input(|i| i.pointer.any_pressed() || i.pointer.any_down());
         let pressed_before = std::mem::replace(&mut self.panes.pressed_last, pressed);
-        if !lost || self.modal.is_some() || self.tree.sel.is_some() || self.search.sel.is_some() || self.search.focus {
+        if !lost || self.modal.is_some() || self.close_hold.asking() || self.tree.sel.is_some() || self.search.sel.is_some() || self.search.focus {
             return;
         }
         if pressed || pressed_before || !ctx.input(|i| i.focused) || eframe::egui::Popup::is_any_open(ctx) {

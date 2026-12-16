@@ -664,7 +664,7 @@ fn cfg_095_the_end_of_the_program_does_not_write_over_a_file_that_does_not_parse
     w.type_into_tab(mine.clone());
     w.app.sf.error = None;
     assert!(!w.app.sf.disk_changed, "the tab showed the broken text when the person repaired it");
-    // the break: in `end_saves` (program_end.rs) call `settings_file_flush(true)`, the person's own Save
+    // the break: in `settings_file_at_exit` (settings_file.rs) call `save_settings_file(true)`, the person's own Save
     eframe::App::on_exit(&mut w.app);
     assert_eq!(w.disk(), broken);
     assert!(w.copies().is_empty());
@@ -700,6 +700,31 @@ fn cfg_095_a_change_of_the_window_that_the_end_of_the_program_cannot_save_goes_t
             assert!(!rescued.exists(), "{tag}: nothing is lost, nothing is rescued");
         }
     }
+}
+
+// spec: CFG-095, DATA-011, DATA-037
+#[test]
+fn cfg_095_a_change_of_the_window_that_the_check_of_a_close_merges_away_is_in_the_recovery_folder_once() {
+    let mut w = W::new("check-clash");
+    let rec = w.dir.join("recovery-root");
+    w.app.recovery.root = rec.clone();
+    w.app.open_settings_file();
+    let good = w.disk();
+    w.app.cfg.toolbar_size = 15;
+    let mine = good.replace("show_left = true", "show_left = false");
+    assert_ne!(mine, good);
+    w.type_into_tab(mine.clone());
+    // another program saves another value for the setting that was changed in the window
+    w.write_outside(&good.replace("toolbar_size = 110", "toolbar_size = 21"));
+    // the check of a close, then the end of the program
+    assert!(w.app.keep_texts(std::time::Duration::ZERO).is_empty());
+    eframe::App::on_exit(&mut w.app);
+    assert!(w.disk().contains("toolbar_size = 21"), "the other program's value stays");
+    let day = rec.join(crate::today::today_string()).join("settings");
+    // the break: in `settings_tab_keep` (settings_file.rs) take out the `save_config_at_exit`
+    assert!(std::fs::read_to_string(day.join("unsaved-settings.toml")).unwrap().contains("toolbar_size = 15"));
+    assert_eq!(std::fs::read_to_string(day.join("config.toml")).unwrap(), mine, "and the text of the tab");
+    assert_eq!(std::fs::read_dir(&day).unwrap().count(), 2, "each of them once");
 }
 
 // spec: CFG-095, DATA-011
