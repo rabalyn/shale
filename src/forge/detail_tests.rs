@@ -140,3 +140,26 @@ fn frg_135_the_close_button_of_the_split_closes_the_detail_and_a_missing_item_sa
     h.click("forge:retry");
     assert_eq!(items(&h), sent + 1, "Try again asks once more");
 }
+
+// spec: FRG-231, FRG-232
+#[test]
+fn frg_231_the_detail_of_a_run_says_what_started_it_the_branch_and_how_long_and_lists_its_jobs_and_one_that_is_going_on_is_asked_again_every_10_seconds() {
+    let _held = crate::ui_test_support::HeldClock::new();
+    let h = open(ItemKind::Run, "9002");
+    assert!(h.has_part("schedule on main · 2m 55s"), "{:?}", h.text);
+    for job in ["compile · ✓ passed", "test · ✓ passed"] {
+        assert!(h.has(job), "{job}: {:?}", h.text);
+    }
+    let mut h = open(ItemKind::Run, "9001");
+    assert!(h.has("test · ● running") && h.has_part("pull_request on main"), "{:?}", h.text);
+    assert!(!h.has_part("pull_request on main ·"), "a run that is going on has no duration: {:?}", h.text);
+    let items = |h: &H| h.commands().iter().filter(|c| matches!(c, ForgeCommand::Item(k) if k.id == "9001")).count();
+    assert_eq!((items(&h), h.st.wake_in), (1, Some(crate::forge::ci::POLL_EVERY)), "asked once, and the window wakes when the next is due");
+    h.frame(vec![]);
+    h.frame(vec![]);
+    assert_eq!(items(&h), 1, "frames in between ask nothing");
+    crate::scheduler::advance(crate::forge::ci::POLL_EVERY);
+    h.frame(vec![]);
+    h.frame(vec![]);
+    assert_eq!(items(&h), 2, "10 seconds after its answer it is asked again");
+}

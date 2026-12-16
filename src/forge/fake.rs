@@ -69,6 +69,8 @@ fn issue(account: &str, repo: &str, n: u32) -> Item {
         ci: Ci::None,
         url: format!("{}/{repo}/issues/{n}", base_url(account)),
         head: String::new(),
+        sha: String::new(),
+        duration_s: None,
     }
 }
 
@@ -86,11 +88,23 @@ fn pull(account: &str, repo: &str, n: u32) -> Item {
         ci,
         url: format!("{}/{repo}/pulls/{}", base_url(account), 100 + n),
         head: format!("fix/topic-{n}"),
+        sha: pull_sha(n),
+        duration_s: None,
     }
 }
 
+/// The sha of commit `n` of the made-up repositories.
+pub fn commit_sha(n: u32) -> String {
+    format!("{n:02x}{:038x}", u64::from(n).wrapping_mul(0x9e37_79b9_7f4a_7c15))
+}
+
+/// The sha of the head of pull request `n`.
+pub fn pull_sha(n: u32) -> String {
+    format!("{:040x}", 0x5eed_0000u64 + u64::from(n))
+}
+
 fn commit(account: &str, repo: &str, n: u32) -> Item {
-    let sha = format!("{n:02x}{:038x}", u64::from(n).wrapping_mul(0x9e37_79b9_7f4a_7c15));
+    let sha = commit_sha(n);
     Item {
         url: format!("{}/{repo}/commit/{sha}", base_url(account)),
         id: sha,
@@ -103,6 +117,8 @@ fn commit(account: &str, repo: &str, n: u32) -> Item {
         comments: 0,
         ci: if n % 4 == 1 { Ci::Failed } else { Ci::Passed },
         head: String::new(),
+        sha: String::new(),
+        duration_s: None,
     }
 }
 
@@ -112,13 +128,19 @@ fn run(account: &str, repo: &str, n: u32) -> Item {
         title: ["build", "unused-deps", "coverage"][(n % 3) as usize].into(),
         state: ItemState::Unknown,
         labels: vec![],
-        author: user(n).into(),
+        author: ["push", "pull_request", "schedule"][(n % 3) as usize].into(),
         assignees: vec![],
         updated: FETCHED - 900 * i64::from(n),
         comments: 0,
-        ci: if n == 0 && repo == MAIN_REPO { Ci::Failed } else { Ci::Passed },
+        ci: match (n, repo == MAIN_REPO) {
+            (0, true) => Ci::Failed,
+            (1, true) => Ci::Running,
+            _ => Ci::Passed,
+        },
         url: format!("{}/{repo}/actions/runs/{}", base_url(account), 9000 + n),
         head: "main".into(),
+        sha: commit_sha(n + 1),
+        duration_s: if n == 1 { None } else { Some(35 + 70 * u64::from(n)) },
     }
 }
 
@@ -171,14 +193,14 @@ fn hostile_body() -> String {
 
 fn detail_of(account: &str, repo: &str, kind: ItemKind, id: &str) -> Option<Detail> {
     let item = all_items(account, repo, kind).into_iter().find(|i| i.id == id)?;
-    let checks = match kind {
-        ItemKind::Pull => vec![
-            Check { name: "build".into(), ci: Ci::Passed, url: format!("{}/{repo}/actions/runs/1", base_url(account)) },
-            Check { name: "lint".into(), ci: Ci::Failed, url: format!("{}/{repo}/actions/runs/2", base_url(account)) },
-            Check { name: "env-tests".into(), ci: Ci::Running, url: String::new() },
-        ],
-        ItemKind::Commit | ItemKind::Run => vec![Check { name: "build".into(), ci: item.ci, url: item.url.clone() }],
-        ItemKind::Issue => vec![],
+    // (the checks of a pull request and of a commit are asked for with `Checks`; the jobs of a run are its detail's)
+    let checks = if kind == ItemKind::Run {
+        vec![
+            Check { name: "compile".into(), ci: Ci::Passed, url: format!("{}/{repo}/actions/runs/{id}/jobs/0", base_url(account)) },
+            Check { name: "test".into(), ci: item.ci, url: format!("{}/{repo}/actions/runs/{id}/jobs/1", base_url(account)) },
+        ]
+    } else {
+        vec![]
     };
     let hostile = kind == ItemKind::Issue && id == HOSTILE;
     Some(Detail {
@@ -191,6 +213,17 @@ fn detail_of(account: &str, repo: &str, kind: ItemKind, id: &str) -> Option<Deta
         reactions: if kind == ItemKind::Issue { base_reactions(id, None) } else { vec![] },
         item,
     })
+}
+
+/// The checks of a commit and its state as a whole: a pull request's head has three (one of them failed, one is running), any other commit one that passed.
+fn checks_of(account: &str, repo: &str, sha: &str) -> (Ci, Vec<Check>) {
+    let url = |n: u32| format!("{}/{repo}/actions/runs/{n}", base_url(account));
+    let checks = if (1..=5).any(|n| pull_sha(n) == sha) {
+        vec![Check { name: "build".into(), ci: Ci::Passed, url: url(1) }, Check { name: "lint".into(), ci: Ci::Failed, url: url(2) }, Check { name: "env-tests".into(), ci: Ci::Running, url: String::new() }]
+    } else {
+        vec![Check { name: "build".into(), ci: Ci::Passed, url: url(1) }]
+    };
+    (super::ci::combine(checks.iter().map(|c| c.ci)), checks)
 }
 
 fn comments_of(item: &Item, page: u32) -> (Vec<Comment>, Option<u32>) {
@@ -278,6 +311,8 @@ fn done_of(act: &Act, account: &str, send: u64, plan: &mut Plan) -> Done {
         ci: Ci::None,
         url: format!("{}/{repo}/{}/{}", base_url(account), if kind == ItemKind::Pull { "pulls" } else { "issues" }, u64::from(ISSUES) + 1 + send),
         head: head.into(),
+        sha: String::new(),
+        duration_s: None,
     };
     match act {
         Act::Comment { repo, kind, number, body } => {
@@ -380,6 +415,10 @@ impl FakeSource {
                 None => vec![ForgeUpdate::Failed { what: Failed::Comments(key.clone()), why: "There is no such item.".into() }],
             },
             ForgeCommand::Runs { account, repo } => vec![ForgeUpdate::Runs { account: account.clone(), repo: repo.clone(), items: all_items(account, repo, ItemKind::Run) }],
+            ForgeCommand::Checks { account, repo, sha } => {
+                let (state, checks) = checks_of(account, repo, sha);
+                vec![ForgeUpdate::Checks { account: account.clone(), repo: repo.clone(), sha: sha.clone(), state, checks }]
+            }
             ForgeCommand::View { .. } => vec![],
             ForgeCommand::Act { .. } | ForgeCommand::ActLookup { .. } if self.plan.lock().unwrap_or_else(|e| e.into_inner()).hold => vec![],
             ForgeCommand::Act { send, account, act } => vec![ForgeUpdate::Acted { send: *send, outcome: self.act_outcome(*send, account, act) }],

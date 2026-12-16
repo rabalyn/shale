@@ -6,7 +6,7 @@ use super::*;
 use crate::extension::check::{check, Checked, Incoming};
 use serde_json::json;
 use shale_source_protocol::framing::Message;
-use shale_source_protocol::{FORGE_ACT, FORGE_ACT_LOOKUP, FORGE_CHANGED, FORGE_COMMENTS, FORGE_ITEM, FORGE_LIST, FORGE_RUNS, FORGE_VIEW};
+use shale_source_protocol::{FORGE_ACT, FORGE_ACT_LOOKUP, FORGE_CHANGED, FORGE_COMMENTS, FORGE_ITEM, FORGE_LIST, FORGE_RUN, FORGE_RUNS, FORGE_STATUSES, FORGE_VIEW};
 use std::collections::HashSet;
 
 fn rig() -> (Arc<RecordingLink>, ProtocolForgeSource) {
@@ -114,11 +114,16 @@ fn runs_answer() -> Value {
     }], "next_page": null, "fetched_at": "2026-12-10T10:00:00Z"})
 }
 
-// spec: FRG-137
+// spec: FRG-137, FRG-231
 #[test]
-fn frg_137_runs_are_listed_by_forge_runs_and_the_detail_of_a_run_is_the_run_with_its_jobs() {
+fn frg_137_runs_are_listed_by_forge_runs_and_the_detail_of_a_run_is_asked_with_forge_run_and_its_jobs_are_the_checks() {
     let (link, mut source) = rig();
     link.answer(FORGE_RUNS, runs_answer());
+    link.answer(
+        FORGE_RUN,
+        json!({"run": {"id": "9001", "name": "build", "branch": "main", "event": "push", "status": "failure", "started": "2026-12-10T09:00:00Z", "duration_s": 95, "sha": "abcdef0123",
+            "url": "https://x.test/runs/1", "jobs": [{"name": "compile", "ci": "success", "url": "https://x.test/j/1"}, {"name": "test", "ci": "failure"}]}, "stale": true, "fetched_at": "2026-12-10T10:00:00Z"}),
+    );
     source.command(ForgeCommand::List(ListKey { r: repo(ItemKind::Run), filter: forge::Filter::default(), page: 1 }));
     source.command(ForgeCommand::Runs { account: "a1".into(), repo: "o/n".into() });
     assert_eq!(link.sent(FORGE_RUNS).len(), 2);
@@ -127,14 +132,60 @@ fn frg_137_runs_are_listed_by_forge_runs_and_the_detail_of_a_run_is_the_run_with
     let ForgeUpdate::List { items, .. } = &got[0] else { panic!("{got:?}") };
     assert_eq!((items[0].id.as_str(), items[0].title.as_str(), items[0].ci, items[0].author.as_str(), items[0].head.as_str()), ("9001", "build", Ci::Failed, "push", "main"), "the event stands where the author does");
     assert!(matches!(&got[1], ForgeUpdate::Runs { items, .. } if items.len() == 1));
-    // the detail of a run needs no request: the run came in the list
+    // the detail of a run is asked for with its own request: the run, then its jobs
     source.command(ForgeCommand::Item(ItemKey { r: repo(ItemKind::Run), id: "9001".into() }));
-    assert!(link.sent(FORGE_ITEM).is_empty());
+    assert_eq!(link.sent(FORGE_RUN), [json!({"account": "a1", "repo": "o/n", "id": "9001"})]);
+    assert!(link.sent(FORGE_ITEM).is_empty(), "a run is not an item of forge/item");
     let got = polled(&mut source);
-    let ForgeUpdate::Item { detail, .. } = &got[0] else { panic!("{got:?}") };
+    let ForgeUpdate::Item { detail, stale, comments, .. } = &got[0] else { panic!("{got:?}") };
     assert_eq!(detail.checks.iter().map(|c| (c.name.as_str(), c.ci)).collect::<Vec<_>>(), [("compile", Ci::Passed), ("test", Ci::Failed)]);
+    assert_eq!((detail.item.id.as_str(), detail.item.ci, detail.item.duration_s, detail.item.sha.as_str(), *stale, comments.len()), ("9001", Ci::Failed, Some(95), "abcdef0123", true, 0));
+    // a run the forge does not have is a failure in words, and an unreadable answer a generic one
+    link.fail_with(FORGE_RUN, "The forge does not have this.");
     source.command(ForgeCommand::Item(ItemKey { r: repo(ItemKind::Run), id: "1".into() }));
-    assert!(matches!(&polled(&mut source)[0], ForgeUpdate::Failed { what: Failed::Item(_), .. }), "a run that is not held is a failure in words");
+    assert!(matches!(&polled(&mut source)[0], ForgeUpdate::Failed { what: Failed::Item(_), why } if why.contains("does not have")));
+}
+
+// spec: FRG-231
+#[test]
+fn frg_231_the_branch_typed_in_the_filter_box_of_a_list_of_runs_is_the_branch_asked_for() {
+    let (link, mut source) = rig();
+    link.answer(FORGE_RUNS, runs_answer());
+    let filter = forge::Filter { query: "  feature/x ".into(), ..Default::default() };
+    source.command(ForgeCommand::List(ListKey { r: repo(ItemKind::Run), filter, page: 2 }));
+    assert_eq!(link.sent(FORGE_RUNS), [json!({"account": "a1", "repo": "o/n", "branch": "feature/x", "page": 2})]);
+}
+
+// spec: FRG-230
+#[test]
+fn frg_230_checks_are_asked_with_forge_statuses_and_come_back_as_a_state_with_a_check_each_and_a_pull_request_has_the_sha_of_its_head() {
+    let (link, mut source) = rig();
+    link.answer(FORGE_STATUSES, json!({"state": "failure", "statuses": [{"context": "lint", "ci": "failure", "url": "https://x.test/1"}, {"context": "build", "ci": "success"}], "fetched_at": "2026-12-10T10:00:00Z"}));
+    source.command(ForgeCommand::Checks { account: "a1".into(), repo: "o/n".into(), sha: "abcdef0".into() });
+    assert_eq!(link.sent(FORGE_STATUSES), [json!({"account": "a1", "repo": "o/n", "sha": "abcdef0"})]);
+    let got = polled(&mut source);
+    let [ForgeUpdate::Checks { account, repo, sha, state, checks }] = got.as_slice() else { panic!("{got:?}") };
+    assert_eq!((account.as_str(), repo.as_str(), sha.as_str(), *state), ("a1", "o/n", "abcdef0", Ci::Failed));
+    assert_eq!(checks.iter().map(|c| (c.name.as_str(), c.ci, c.url.as_str())).collect::<Vec<_>>(), [("lint", Ci::Failed, "https://x.test/1"), ("build", Ci::Passed, "")]);
+    // a failure is a failure of these checks, in words
+    link.fail_with(FORGE_STATUSES, "The forge does not have this.");
+    source.command(ForgeCommand::Checks { account: "a1".into(), repo: "o/n".into(), sha: "abcdef1".into() });
+    assert!(matches!(&polled(&mut source)[0], ForgeUpdate::Failed { what: Failed::Checks { sha, .. }, .. } if sha == "abcdef1"));
+    // a pull request carries the sha of its head, a run the sha of its commit
+    let mut pull = item_json("7");
+    pull["kind"] = json!("pull");
+    pull["head_sha"] = json!("0123456789abcdef");
+    link.answer(FORGE_LIST, json!({"items": [pull], "fetched_at": "2026-12-10T10:00:00Z"}));
+    source.command(ForgeCommand::List(list_key(1)));
+    let got = polled(&mut source);
+    let ForgeUpdate::List { items, .. } = &got[0] else { panic!("{got:?}") };
+    assert_eq!(items[0].sha, "0123456789abcdef");
+    assert_eq!(items[0].duration_s, None);
+    link.answer(FORGE_RUNS, json!({"runs": [{"id": "1", "name": "ci", "sha": "fedcba9876", "duration_s": 12}]}));
+    source.command(ForgeCommand::Runs { account: "a1".into(), repo: "o/n".into() });
+    let got = polled(&mut source);
+    let ForgeUpdate::Runs { items, .. } = &got[0] else { panic!("{got:?}") };
+    assert_eq!((items[0].sha.as_str(), items[0].duration_s), ("fedcba9876", Some(12)));
 }
 
 // spec: FRG-130

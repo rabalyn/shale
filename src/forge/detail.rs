@@ -2,6 +2,7 @@
 //! Markdown after it was made inert ([`text`]), the comments in pages and the buttons. Links of a body and of a check open only through `opener::check_url`.
 //! What writes to the forge (the comment box, close, reopen, labels, reactions) is the composer's (FRG-180), drawn here for an account that may write only.
 
+use super::ci::{is_live, DetailRow, ShaKey};
 use super::list::{ci_chip, label_chips, state_text};
 use super::state::{DetailData, ForgeState};
 use super::text::{self, ago};
@@ -57,7 +58,7 @@ pub fn show(ui: &mut Ui, st: &mut ForgeState, key: &ItemKey, asks: &mut Vec<Ask>
             return;
         };
         header(ui, st, key, &data);
-        checks(ui, st, &data, asks);
+        checks(ui, st, key, &data, asks);
         buttons(ui, st, key, &data, asks);
         super::composer::item_actions(ui, st, key, &data);
         super::composer::reactions_row(ui, st, key, None, &data.detail.reactions);
@@ -95,7 +96,14 @@ fn header(ui: &mut Ui, st: &mut ForgeState, key: &ItemKey, data: &DetailData) {
         }
     });
     let opened = ago(st.now, d.created);
-    ui.label(RichText::new(crate::i18n::tr_args("forge-opened-by", &[("author", d.item.author.as_str()), ("age", opened.as_str())])).color(pal.muted).size(12.5));
+    if key.r.kind == ItemKind::Run {
+        // (a run: what started it, the branch, how long it took, and when it started)
+        let duration = d.item.duration_s.map(|secs| format!(" · {}", super::ci::duration_words(secs))).unwrap_or_default();
+        let line = crate::i18n::tr_args("forge-run-line", &[("event", d.item.author.as_str()), ("branch", d.item.head.as_str()), ("duration", duration.as_str()), ("age", opened.as_str())]);
+        ui.label(RichText::new(line).color(pal.muted).size(12.5));
+    } else {
+        ui.label(RichText::new(crate::i18n::tr_args("forge-opened-by", &[("author", d.item.author.as_str()), ("age", opened.as_str())])).color(pal.muted).size(12.5));
+    }
     if !d.item.labels.is_empty() {
         let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 22.0), Sense::hover());
         label_chips(ui, rect, &d.item.labels);
@@ -111,10 +119,56 @@ fn header(ui: &mut Ui, st: &mut ForgeState, key: &ItemKey, data: &DetailData) {
     }
 }
 
-/// The CI row: one chip per check, with its words, linking to the run (FRG-135). Without checks, the one state of the item.
-fn checks(ui: &mut Ui, st: &mut ForgeState, data: &DetailData, asks: &mut Vec<Ask>) {
+/// The commit whose checks the detail of `key` shows: a pull request's head, a commit itself; none for an issue, a run (it has its jobs) and a pull request without a head.
+fn detail_sha(key: &ItemKey, d: &Detail) -> Option<ShaKey> {
+    let sha = match key.r.kind {
+        ItemKind::Pull => d.item.sha.as_str(),
+        ItemKind::Commit => key.id.as_str(),
+        ItemKind::Issue | ItemKind::Run => "",
+    };
+    (!sha.is_empty()).then(|| ShaKey::new(&key.r.account, &key.r.repo, sha))
+}
+
+/// The CI row: one chip per check, with its words, linking to the run (FRG-135). The checks of a pull request or a commit are asked for once when it is shown (FRG-236): while
+/// they are on the way the row says so, and when the request failed it says the state is not known, with Try again; it never says passed for what it does not know. A run has its
+/// jobs in the detail. A run or a commit that is going on is asked for again every 10 s while it is drawn (FRG-232).
+fn checks(ui: &mut Ui, st: &mut ForgeState, key: &ItemKey, data: &DetailData, asks: &mut Vec<Ask>) {
     let d = &data.detail;
-    let shown: Vec<Check> = if d.checks.is_empty() && d.item.ci != Ci::None { vec![Check { name: crate::i18n::tr("forge-ci-overall"), ci: d.item.ci, url: d.item.url.clone() }] } else { d.checks.clone() };
+    if key.r.kind == ItemKind::Run && (is_live(d.item.ci) || d.checks.iter().any(|c| is_live(c.ci))) {
+        st.note_poll(ForgeCommand::Item(key.clone()));
+    }
+    let sha = detail_sha(key, d).filter(|_| d.checks.is_empty());
+    let row = sha.as_ref().map(|k| {
+        st.want_checks(k);
+        st.checks_row(k)
+    });
+    let shown: Vec<Check> = match &row {
+        Some(DetailRow::Checks { state, checks }) if checks.is_empty() && *state != Ci::None => vec![Check { name: crate::i18n::tr("forge-ci-overall"), ci: *state, url: d.item.url.clone() }],
+        Some(DetailRow::Checks { checks, .. }) => checks.clone(),
+        Some(DetailRow::Loading | DetailRow::NotKnown) => Vec::new(),
+        None if d.checks.is_empty() && d.item.ci != Ci::None => vec![Check { name: crate::i18n::tr("forge-ci-overall"), ci: d.item.ci, url: d.item.url.clone() }],
+        None => d.checks.clone(),
+    };
+    let pal = theme::palette();
+    match (&row, &sha) {
+        (Some(DetailRow::Loading), _) => {
+            ui.label(RichText::new(format!("{} {}", crate::i18n::tr("forge-ci"), crate::i18n::tr("forge-ci-loading"))).color(pal.muted).size(12.5));
+        }
+        (Some(DetailRow::NotKnown), Some(k)) => {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(format!("{} {}", crate::i18n::tr("forge-ci"), crate::i18n::tr("forge-ci-not-known"))).color(pal.warn).size(12.5));
+                let retry = ui.small_button(crate::i18n::tr("forge-retry"));
+                st.rects.push(("forge:ci-retry".into(), retry.rect));
+                if retry.clicked() {
+                    st.retry_checks(k);
+                }
+            });
+        }
+        (Some(DetailRow::Checks { state: Ci::None, checks }), _) if checks.is_empty() => {
+            ui.label(RichText::new(format!("{} {}", crate::i18n::tr("forge-ci"), crate::i18n::tr("forge-ci-hover-none"))).color(pal.muted).size(12.5));
+        }
+        _ => {}
+    }
     if shown.is_empty() {
         return;
     }

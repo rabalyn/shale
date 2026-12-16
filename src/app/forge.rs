@@ -132,6 +132,10 @@ impl ShaleApp {
         if self.forge.waiting() {
             ctx.request_repaint_after(Duration::from_millis(250));
         }
+        // a run or a list of checks that is going on is asked for again when it is due (FRG-232): the window wakes then, for the time that is left and not every frame
+        if let Some(wait) = self.forge.wake_in {
+            ctx.request_repaint_after(wait);
+        }
         for m in std::mem::take(&mut self.forge.messages) {
             self.toast(m);
         }

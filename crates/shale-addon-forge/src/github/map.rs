@@ -275,8 +275,8 @@ pub fn latest_attempts(list: &[Value], name_of: impl Fn(&Value) -> String, attem
     let mut best: Vec<(String, u64, Option<ForgeJob>)> = Vec::new();
     for v in list {
         let (name, attempt) = (name_of(v), attempt_of(v));
-        match best.iter_mut().find(|(n, _, _)| *n == name) {
-            Some(slot) if attempt > slot.1 => *slot = (name, attempt, make(v)),
+        match best.iter().position(|(n, _, _)| *n == name) {
+            Some(at) if attempt > best[at].1 => best[at] = (name, attempt, make(v)),
             Some(_) => {}
             None => best.push((name, attempt, make(v))),
         }

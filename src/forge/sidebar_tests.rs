@@ -149,3 +149,51 @@ fn frg_132_a_change_that_comes_while_the_repositories_are_on_their_way_asks_once
         assert_eq!(h.st.account(FORGEJO).unwrap().repo(MAIN_REPO).and_then(|r| r.open_pulls), Some(5), "the last answer is what is shown");
     }
 }
+
+fn commit_raw(ci: Ci, id: &str, updated: i64) -> super::index::Raw {
+    let mut r = super::index_tests::raw(FORGEJO, MAIN_REPO, super::index::Thing::Commit, id, "A commit", "");
+    r.item.ci = ci;
+    r.item.updated = updated;
+    r
+}
+
+fn snapshot_of(raws: &[super::index::Raw]) -> super::index::Snapshot {
+    let account = super::index_tests::account(FORGEJO, "https://git.home.example.test", Kind::Forgejo, &[MAIN_REPO]);
+    super::index::Snapshot::build(raws, &[account], 1)
+}
+
+// spec: FRG-233
+#[test]
+fn frg_233_the_red_dot_comes_from_the_newest_commit_of_the_index_and_clears_when_it_passed_again() {
+    let failed = snapshot_of(&[commit_raw(Ci::Passed, "aaaaaaa", 100), commit_raw(Ci::Failed, "bbbbbbb", 200)]);
+    let healed = snapshot_of(&[commit_raw(Ci::Passed, "aaaaaaa", 100), commit_raw(Ci::Passed, "bbbbbbb", 200)]);
+    let old_failure = snapshot_of(&[commit_raw(Ci::Failed, "aaaaaaa", 100), commit_raw(Ci::Passed, "bbbbbbb", 200)]);
+    let mut st = ForgeState::new();
+    st.sync_accounts(&accounts());
+    assert_eq!(st.ci_in(Some(&failed), FORGEJO, MAIN_REPO), Ci::Failed);
+    assert_eq!(st.ci_in(Some(&healed), FORGEJO, MAIN_REPO), Ci::Passed, "the next sync says passed: the dot is gone");
+    assert_eq!(st.ci_in(Some(&old_failure), FORGEJO, MAIN_REPO), Ci::Passed, "only the newest commit counts");
+    // a repository the index has no commit of takes the state of its latest run, once asked
+    st.ci.insert((FORGEJO.into(), "ada/docs".into()), Ci::Failed);
+    assert_eq!((st.ci_in(Some(&failed), FORGEJO, "ada/docs"), st.ci_in(None, FORGEJO, "ada/docs")), (Ci::Failed, Ci::Failed));
+    assert_eq!(st.ci_in(None, FORGEJO, MAIN_REPO), Ci::None);
+    // a commit the forge has no result for is no failure
+    let quiet = snapshot_of(&[commit_raw(Ci::None, "ccccccc", 300)]);
+    assert_eq!(quiet.head_ci(FORGEJO, MAIN_REPO), Some(Ci::None));
+}
+
+// spec: FRG-233
+#[test]
+fn frg_233_the_sidebar_asks_for_the_runs_of_a_followed_repository_only_when_its_newest_commit_is_not_in_the_index() {
+    let mut st = ForgeState::new();
+    let log: std::sync::Arc<std::sync::Mutex<Vec<ForgeCommand>>> = Default::default();
+    st.set_source(Box::new(super::testkit::Silent { log: log.clone(), extra: Default::default() }));
+    let indexed = snapshot_of(&[commit_raw(Ci::Passed, "aaaaaaa", 100)]);
+    st.want_head_ci_in(Some(&indexed), FORGEJO, MAIN_REPO);
+    assert!(log.lock().unwrap().is_empty(), "the index has its commit: no request");
+    st.want_head_ci_in(Some(&indexed), FORGEJO, "ada/docs");
+    st.want_head_ci_in(Some(&indexed), FORGEJO, "ada/docs");
+    st.want_head_ci_in(None, FORGEJO, "ada/website");
+    let asked: Vec<String> = log.lock().unwrap().iter().filter_map(|c| if let ForgeCommand::Runs { repo, .. } = c { Some(repo.clone()) } else { None }).collect();
+    assert_eq!(asked, ["ada/docs", "ada/website"], "a repository the index has no commit of is asked once, as before");
+}

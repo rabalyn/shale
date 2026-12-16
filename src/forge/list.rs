@@ -25,7 +25,7 @@ pub fn filter_rows(data: Option<&ListData>, text: &str) -> Vec<Item> {
     d.items
         .iter()
         .filter(|i| {
-            let hay = format!("#{} {} {} {}", i.id, i.title, i.labels.iter().map(|l| l.name.as_str()).collect::<Vec<_>>().join(" "), i.author);
+            let hay = format!("#{} {} {} {} {}", i.id, i.title, i.labels.iter().map(|l| l.name.as_str()).collect::<Vec<_>>().join(" "), i.author, i.head);
             crate::markdown::fuzzy_score(q, &hay).is_some()
         })
         .cloned()
@@ -60,6 +60,16 @@ pub fn ci_chip(ci: Ci) -> Option<(String, Color32, Color32)> {
     Some((format!("{glyph} {words}"), fg, bg))
 }
 
+/// What the CI chip of a row of a pull request or a commit says on hover, and to a screen reader: the words of its state, "no checks" when the forge has none, and that the
+/// state is not loaded yet when it is not known: a row that is not known never claims there is no CI (FRG-230).
+pub fn ci_hover(ci: Option<Ci>) -> String {
+    match ci {
+        None => crate::i18n::tr("forge-ci-hover-unknown"),
+        Some(Ci::None) => crate::i18n::tr("forge-ci-hover-none"),
+        Some(state) => ci_chip(state).map_or_else(String::new, |(words, _, _)| words),
+    }
+}
+
 fn state_colour(state: ItemState) -> Color32 {
     let pal = theme::palette();
     match state {
@@ -84,6 +94,12 @@ pub fn show(ui: &mut Ui, st: &mut ForgeState, r: &ForgeRef) {
     let data = st.lists.get(&key).cloned();
     let rows = filter_rows(data.as_ref(), &u.text);
     u.cursor = u.cursor.min(rows.len().saturating_sub(1));
+    // the CI of the rows of pull requests and commits comes from the page of runs, shared with the sidebar (FRG-235); a list of runs that has one going on is asked for again (FRG-232)
+    match r.kind {
+        ItemKind::Pull | ItemKind::Commit => st.want_runs(&r.account, &r.repo),
+        ItemKind::Run if data.as_ref().is_some_and(|d| d.items.iter().any(|i| super::ci::is_live(i.ci))) => st.note_poll(ForgeCommand::List(key.clone())),
+        ItemKind::Issue | ItemKind::Run => {}
+    }
     egui::Panel::bottom(egui::Id::unique(("forge-footer", r.account.as_str(), r.repo.as_str(), r.kind))).show(ui, |ui| footer(ui, st, &key, &mut u, data.as_ref()));
     notices(ui, st, &key, data.is_some());
     if data.is_some() && rows.is_empty() {
@@ -132,7 +148,7 @@ fn chips(ui: &mut Ui, st: &mut ForgeState, r: &ForgeRef, u: &mut ListUi) {
             }
             label_menu(ui, st, r, u);
         }
-        let hint = crate::i18n::tr("forge-filter-hint");
+        let hint = if r.kind == ItemKind::Run { crate::i18n::tr("forge-filter-hint-branch") } else { crate::i18n::tr("forge-filter-hint") };
         let resp = ui.add(egui::TextEdit::singleline(&mut u.text).id(filter_id()).hint_text(hint).desired_width(220.0));
         st.rects.push(("forge:filter".into(), resp.rect));
         if resp.lost_focus() {
@@ -283,6 +299,7 @@ fn footer(ui: &mut Ui, st: &mut ForgeState, key: &ListKey, u: &mut ListUi, data:
         st.rects.push(("forge:refresh".into(), refresh.rect));
         if refresh.clicked() {
             st.refresh_list(key);
+            st.refresh_rows(&key.r);
         }
         super::composer::new_buttons(ui, st, &key.r);
     });
@@ -304,7 +321,8 @@ fn rows_view(ui: &mut Ui, st: &mut ForgeState, r: &ForgeRef, u: &mut ListUi, row
         for i in range {
             let item = &rows[i];
             seen.push(r.item_key(&item.id));
-            let resp = row(ui, item, r.kind, now, sel.as_deref() == Some(item.id.as_str()), cursor == i);
+            let ci = st.row_ci(r, item);
+            let resp = row(ui, item, r.kind, now, sel.as_deref() == Some(item.id.as_str()), cursor == i, ci);
             row_rects.push((format!("forge:row:{}", item.id), resp.rect));
             if resp.clicked() {
                 clicked = Some(i);
@@ -339,8 +357,9 @@ fn chip(ui: &Ui, rect: Rect, text: &str, fg: Color32, bg: Color32) {
     cell(ui, rect.shrink2(Vec2::new(5.0, 0.0)), text, 11.5, fg, false);
 }
 
-/// One row: the state, the number, the title, and as many cells on the right as the width has room for.
-fn row(ui: &mut Ui, item: &Item, kind: ItemKind, now: i64, selected: bool, cursor: bool) -> egui::Response {
+/// One row: the state, the number, the title, and as many cells on the right as the width has room for. `ci` is the state of the row's CI as the window knows it: none when it
+/// is not known (no chip, and the hover says it is not loaded yet, never that there is no CI).
+fn row(ui: &mut Ui, item: &Item, kind: ItemKind, now: i64, selected: bool, cursor: bool, ci: Option<Ci>) -> egui::Response {
     let pal = theme::palette();
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), ROW_H), Sense::click());
     if selected || cursor || resp.hovered() {
@@ -349,13 +368,18 @@ fn row(ui: &mut Ui, item: &Item, kind: ItemKind, now: i64, selected: bool, curso
     }
     let mid = rect.center().y;
     let cell_rect = |x: f32, w: f32| Rect::from_min_max(egui::pos2(x, mid - ROW_H / 2.0 + 2.0), egui::pos2(x + w, mid + ROW_H / 2.0 - 2.0));
+    let shown = ci.unwrap_or(Ci::None);
     let mut x = rect.min.x + 6.0;
-    let lead = match kind {
-        ItemKind::Issue | ItemKind::Pull => state_text(item.state),
-        ItemKind::Commit => item.id.chars().take(7).collect(),
-        ItemKind::Run => item.ci_word(),
-    };
-    cell(ui, cell_rect(x, 84.0), &lead, 12.5, if matches!(kind, ItemKind::Issue | ItemKind::Pull) { state_colour(item.state) } else { pal.muted }, kind == ItemKind::Commit);
+    match kind {
+        ItemKind::Issue | ItemKind::Pull => cell(ui, cell_rect(x, 84.0), &state_text(item.state), 12.5, state_colour(item.state), false),
+        ItemKind::Commit => cell(ui, cell_rect(x, 84.0), &item.id.chars().take(7).collect::<String>(), 12.5, pal.muted, true),
+        // a run leads with its state (FRG-231)
+        ItemKind::Run => {
+            if let Some((text, fg, bg)) = ci_chip(shown) {
+                chip(ui, cell_rect(x, 84.0), &text, fg, bg);
+            }
+        }
+    }
     x += 88.0;
     if matches!(kind, ItemKind::Issue | ItemKind::Pull) {
         cell(ui, cell_rect(x, 52.0), &format!("#{}", item.id), 12.5, pal.muted, false);
@@ -364,8 +388,20 @@ fn row(ui: &mut Ui, item: &Item, kind: ItemKind, now: i64, selected: bool, curso
     // the cells on the right, from the right edge: each is left out when the title would get less than its minimum
     let mut right = rect.max.x - 6.0;
     let mut cells: Vec<(f32, Cell)> = Vec::new();
-    for (w, c) in [(104.0, Cell::Ci), (92.0, Cell::Comments), (104.0, Cell::Time), (84.0, Cell::Author), (170.0, Cell::Labels)] {
-        let needed = matches!(c, Cell::Ci) && item.ci != Ci::None || matches!(c, Cell::Comments) && item.comments > 0 || matches!(c, Cell::Time) && item.updated > 0 || matches!(c, Cell::Author | Cell::Labels);
+    let wanted: Vec<(f32, Cell)> = if kind == ItemKind::Run {
+        vec![(120.0, Cell::Branch), (64.0, Cell::Duration), (104.0, Cell::Time), (84.0, Cell::Author)]
+    } else {
+        vec![(104.0, Cell::Ci), (92.0, Cell::Comments), (104.0, Cell::Time), (84.0, Cell::Author), (170.0, Cell::Labels)]
+    };
+    for (w, c) in wanted {
+        let needed = match c {
+            Cell::Ci => shown != Ci::None,
+            Cell::Comments => item.comments > 0,
+            Cell::Time => item.updated > 0,
+            Cell::Branch => !item.head.is_empty(),
+            Cell::Duration => item.duration_s.is_some(),
+            Cell::Author | Cell::Labels => true,
+        };
         if needed && right - w - x >= TITLE_MIN {
             right -= w + 4.0;
             cells.push((right, c));
@@ -375,7 +411,7 @@ fn row(ui: &mut Ui, item: &Item, kind: ItemKind, now: i64, selected: bool, curso
     for (cx, c) in cells {
         match c {
             Cell::Ci => {
-                if let Some((text, fg, bg)) = ci_chip(item.ci) {
+                if let Some((text, fg, bg)) = ci_chip(shown) {
                     chip(ui, cell_rect(cx, 100.0), &text, fg, bg);
                 }
             }
@@ -383,8 +419,11 @@ fn row(ui: &mut Ui, item: &Item, kind: ItemKind, now: i64, selected: bool, curso
             Cell::Time => cell(ui, cell_rect(cx, 100.0), &ago(now, item.updated), 12.0, pal.muted, false),
             Cell::Author => cell(ui, cell_rect(cx, 80.0), &item.author, 12.0, pal.muted, false),
             Cell::Labels => label_chips(ui, cell_rect(cx, 166.0), &item.labels),
+            Cell::Branch => cell(ui, cell_rect(cx, 116.0), &item.head, 12.0, pal.muted, true),
+            Cell::Duration => cell(ui, cell_rect(cx, 60.0), &super::ci::duration_words(item.duration_s.unwrap_or(0)), 12.0, pal.muted, false),
         }
     }
+    let resp = if matches!(kind, ItemKind::Pull | ItemKind::Commit) { resp.on_hover_text(ci_hover(ci)) } else { resp };
     crate::clickable::pointer(resp)
 }
 
@@ -395,6 +434,8 @@ enum Cell {
     Time,
     Author,
     Labels,
+    Branch,
+    Duration,
 }
 
 /// The label chips of a row side by side, as many as the cell has room for.
@@ -412,12 +453,5 @@ pub fn label_chips(ui: &Ui, rect: Rect, labels: &[Label]) {
         ui.painter().rect_filled(chip_rect, CornerRadius::same(4), colour);
         ui.painter().with_clip_rect(chip_rect).text(chip_rect.left_center() + Vec2::new(5.0, 0.0), Align2::LEFT_CENTER, &l.name, crate::fonts::font(11.5), pal.text);
         x += w + 4.0;
-    }
-}
-
-impl Item {
-    /// The words of the CI state of a run (what a run's row leads with).
-    fn ci_word(&self) -> String {
-        ci_chip(self.ci).map_or_else(String::new, |(t, _, _)| t)
     }
 }

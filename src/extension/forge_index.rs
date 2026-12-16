@@ -64,6 +64,8 @@ fn repo_item(r: &ForgeRepo) -> Item {
         ci: Ci::None,
         url: r.url.clone(),
         head: String::new(),
+        sha: String::new(),
+        duration_s: None,
     }
 }
 

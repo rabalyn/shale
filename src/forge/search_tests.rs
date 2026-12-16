@@ -92,7 +92,21 @@ fn t0() -> Instant {
 }
 
 fn remote_row(id: &str) -> RemoteRow {
-    let item = Item { id: id.into(), title: format!("From the server {id}"), state: ItemState::Open, labels: vec![], author: "ada".into(), assignees: vec![], updated: 1, comments: 0, ci: Ci::None, url: String::new(), head: String::new() };
+    let item = Item {
+        id: id.into(),
+        title: format!("From the server {id}"),
+        state: ItemState::Open,
+        labels: vec![],
+        author: "ada".into(),
+        assignees: vec![],
+        updated: 1,
+        comments: 0,
+        ci: Ci::None,
+        url: String::new(),
+        head: String::new(),
+        sha: String::new(),
+        duration_s: None,
+    };
     RemoteRow::of("home", "ada/shale", ItemKind::Issue, item).expect("an issue row")
 }
 

@@ -317,6 +317,12 @@ impl Snapshot {
         self.entries.is_empty()
     }
 
+    /// The CI state of the newest commit of a repository of an account (FRG-233): the commit the sync saw last on its default branch. None when the index holds no commit of it
+    /// (then the sidebar asks the runs); a commit the forge has no CI result for is `Some(Ci::None)`.
+    pub fn head_ci(&self, account: &str, repo: &str) -> Option<Ci> {
+        self.entries.iter().filter(|e| e.thing == Thing::Commit && e.account == account && e.repo.eq_ignore_ascii_case(repo)).max_by_key(|e| e.updated).map(|e| e.ci)
+    }
+
     /// The entry an address of a note names (FRG-206): the normalised address is looked up in the map; an address of another host is refused before anything
     /// else is done. A commit may be named by its first seven or more characters when only one commit starts with them.
     pub fn find_address(&self, url: &str) -> Option<&Entry> {
