@@ -79,17 +79,30 @@ fn path_key(path: &Path) -> Vec<u8> {
 
 /// SYNC-143, pure: the pairs of `paths` that one disk takes as one. Candidates come from the keys (two paths with the same key, or a file and a path below a folder of the same
 /// key: `Note` and `note/x.md`; `A/x.md` and `a/y.md` are two files in one folder and no pair), a map by key, so the work grows with the number of names and the disk is asked
-/// only about candidates. Each candidate is then confirmed by `same`, name by name: every name that differs must be taken as one (what was answered for a folder and two names
-/// is not asked again).
+/// only about candidates. Each candidate is confirmed by `same`, name by name: every name that differs must be taken as one (what was answered for a folder and two names is not
+/// asked again). Of one key group (sorted first, so the order of `paths` decides nothing) each name is compared with the first name of every class found so far until one confirms
+/// it, because a disk may take some of the names of a key as one and not others (case told apart, the Unicode form not): on a disk that takes them all as one this is one question
+/// per name.
 pub fn find_pairs(paths: &[PathBuf], same: Same) -> Vec<Pair> {
     let mut by_key: HashMap<Vec<u8>, Vec<&PathBuf>> = HashMap::new();
     for p in paths {
         by_key.entry(path_key(p)).or_default().push(p);
     }
-    let mut candidates: Vec<(&PathBuf, &PathBuf)> = vec![];
+    let mut memo: HashMap<(PathBuf, OsString, OsString), bool> = HashMap::new();
+    let mut found: Vec<(&PathBuf, &PathBuf)> = vec![];
     for group in by_key.values().filter(|g| g.len() > 1) {
-        candidates.extend(group[1..].iter().map(|other| (group[0], *other)));
+        let mut group = group.clone();
+        group.sort();
+        let mut classes: Vec<&PathBuf> = vec![];
+        for other in group {
+            let hit: Option<&PathBuf> = classes.iter().find(|first| **first != other && confirmed(first, other, same, &mut memo)).map(|first| *first);
+            match hit {
+                Some(first) => found.push((first, other)),
+                None => classes.push(other),
+            }
+        }
     }
+    let mut candidates: Vec<(&PathBuf, &PathBuf)> = vec![];
     // a file against a folder of the same key: every path below the folder is one of the names
     for p in paths {
         let segments = parts(p);
@@ -104,10 +117,10 @@ pub fn find_pairs(paths: &[PathBuf], same: Same) -> Vec<Pair> {
             }
         }
     }
-    candidates.sort();
-    candidates.dedup();
-    let mut memo: HashMap<(PathBuf, OsString, OsString), bool> = HashMap::new();
-    candidates.into_iter().filter(|(a, b)| a != b && confirmed(a, b, same, &mut memo)).map(|(a, b)| Pair { first: a.clone(), second: b.clone() }).collect()
+    found.extend(candidates.into_iter().filter(|(a, b)| a != b && confirmed(a, b, same, &mut memo)));
+    found.sort();
+    found.dedup();
+    found.into_iter().map(|(a, b)| Pair { first: a.clone(), second: b.clone() }).collect()
 }
 
 /// Does the disk take every name of `a` that differs from the name of `b` at the same place as one name? (A file and a folder: as far as the shorter path goes.)
@@ -247,13 +260,27 @@ fn names_of_result(git: &Git, vault: &Path, local: Option<&str>, theirs: &str) -
 }
 
 /// The words for a person when the disk takes two names as one (one function, like `names::refuse_unholdable`): what happened, that nothing was changed, where the notes are safe
-/// and what to do.
-pub fn words(first: &Path, second: &Path) -> String {
+/// and what to do. `held`: both names are in `HEAD` already, so no commit holds a change of the one file, which stays as it is.
+pub fn words(first: &Path, second: &Path, held: bool) -> String {
+    let saved =
+        if held { "Your other local changes are in the last commit; what was changed in this one file is in no commit, it is only in the file here, and the file was left as it is." } else { "Your local changes are in the last commit." };
     format!(
-        "this disk takes the names “{}” and “{}” as one name, so only one of the two notes could be kept here. Nothing here was changed, and your local changes are in the last commit. Both notes are safe on the devices that can hold both. Rename one of them there so that the names differ in more than upper and lower case (or in the form of an accent), or, if only one of the two is on this device, rename it here; then sync again",
+        "this disk takes the names “{}” and “{}” as one name, so only one of the two notes could be kept here. Nothing here was changed. {saved} Both notes are safe on the devices that can hold both. Rename one of them there so that the names differ in more than upper and lower case (or in the form of an accent), or, if only one of the two is on this device, rename it here; then sync again",
         names::show(first),
         names::show(second)
     )
+}
+
+/// The error for `pairs` (not empty): a pair whose two names `local` holds already is reported first (its words say the one file is in no commit), so that it is never hidden behind another.
+fn refuse_pairs(git: &Git, vault: &Path, local: Option<&str>, pairs: &[Pair]) -> Result<(), String> {
+    let Some(first) = pairs.first() else { return Ok(()) };
+    let held: BTreeSet<PathBuf> = match local {
+        Some(l) => tree_of(git, vault, l)?.into_keys().collect(),
+        None => BTreeSet::new(),
+    };
+    let old = pairs.iter().find(|p| held.contains(&p.first) && held.contains(&p.second));
+    let pair = old.unwrap_or(first);
+    Err(words(&pair.first, &pair.second, old.is_some()))
 }
 
 /// SYNC-143: an error with the words, before anything is touched, when the result of taking `theirs` into `local` holds two names that the disk takes as one. `theirs` None: the
@@ -264,17 +291,14 @@ pub(crate) fn refuse_result(git: &Git, vault: &Path, local: Option<&str>, theirs
         (Some(l), None) => tree_of(git, vault, l)?.into_keys().collect(),
         (l, Some(t)) => names_of_result(git, vault, l, t)?,
     };
-    match pairs_among(vault, &result).first() {
-        None => Ok(()),
-        Some(pair) => Err(words(&pair.first, &pair.second)),
-    }
+    refuse_pairs(git, vault, local, &pairs_among(vault, &result))
 }
 
 /// SYNC-143, for a rewrite of the history that is about to be taken in (`purge::adopt`: it scrubs files, commits and may rebase or reset): a pair in `HEAD` stops it, also when the
 /// result would have none (rare, and the rewrite is not built to carry a pair through it), and so does a pair in the result.
 pub(crate) fn refuse_adopt(git: &Git, vault: &Path, theirs: &str) -> Result<(), String> {
     if let Some(pair) = head_pairs(git, vault)?.first() {
-        return Err(words(&pair.first, &pair.second));
+        return Err(words(&pair.first, &pair.second, true));
     }
     refuse_result(git, vault, rev(git, vault, "HEAD")?.as_deref(), Some(theirs))
 }

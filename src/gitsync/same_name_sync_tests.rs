@@ -55,9 +55,16 @@ fn renamed_away(tag: &str, text: &str) -> (Env, PathBuf, PathBuf, PathBuf) {
     (env, remote, a, b)
 }
 
-/// The error of a stopped sync names both notes; nothing of this device or of the remote was changed.
+/// The error of a stopped sync names both notes; nothing of this device or of the remote was changed, and the local changes are in the last commit.
 fn assert_stopped(e: &str, first: &str, second: &str) {
+    assert!(e.contains(first) && e.contains(second) && e.contains("as one name") && e.contains("Nothing here was changed") && e.contains("Your local changes are in the last commit"), "{e}");
+    assert!(!e.contains("in no commit"), "{e}");
+}
+
+/// The error for a pair that `HEAD` holds already: the other changes are in the last commit, the one file is in no commit and stays as it is.
+fn assert_stopped_old_pair(e: &str, first: &str, second: &str) {
     assert!(e.contains(first) && e.contains(second) && e.contains("as one name") && e.contains("Nothing here was changed"), "{e}");
+    assert!(e.contains("Your other local changes are in the last commit") && e.contains("in no commit") && e.contains("the file was left as it is"), "{e}");
 }
 
 // spec: SYNC-143
@@ -97,6 +104,8 @@ fn sync_143_a_second_name_that_arrives_by_a_merge_stops_the_sync_after_the_local
     write(&b, "Mine.md", "mine\n");
     let tip = env.git(&remote, &["rev-parse", "main"]);
     let _disk = mac_disk();
+    // the break: none of its own. It is the call of `same_name::refuse_result` in `cycle::cycle` again (the fast-forward test takes it out too); this test adds that the local
+    // commit of `Mine.md` is made first and no merge is started, which no other line of the call changes
     let e = env.try_sync(&b).unwrap_err();
     assert_stopped(&e, "Note.md", "note.md");
     assert!(names_at(&env, &b, "HEAD").contains(&"Mine.md".to_string()), "the local changes are in the last commit");
@@ -122,18 +131,21 @@ fn sync_143_a_pair_that_arrives_in_an_empty_vault_stops_the_sync_before_a_file_i
     assert!(!env.git.run(&c, &[std::ffi::OsStr::new("rev-parse"), std::ffi::OsStr::new("--verify"), std::ffi::OsStr::new("--quiet"), std::ffi::OsStr::new("HEAD")]).unwrap().ok, "no commit");
 }
 
-/// a and b hold the secret note; a purges it from the remote's history; then (`b_has_pair`) b holds the pair `Note.md` and `note.md` already, or a adds the pair after the
-/// purge. Returns the environment, the remote and b before its sync.
+/// a and b hold the secret note; a purges it from the remote's history; then a adds the pair `Pair.md` and `pair.md` (`b_has_pair` false), or (true) the pair `Note.md` and
+/// `note.md` was in the history long before the secret, b holds it, and a renames `note.md` away after the purge, so that the remote's result has no pair any more. The commits
+/// before the secret stay the same in the rewritten history, so b and the remote have a merge base that holds the pair. Returns the environment, the remote and b before its sync.
 fn purged_remote(tag: &str, b_has_pair: bool) -> (Env, PathBuf, PathBuf) {
     let env = Env::new(tag);
     let remote = env.bare();
     let (a, b) = (env.vault("a", &remote), env.vault("b", &remote));
-    write(&a, NOTE, &secret_note());
-    write(&a, PIC, "picture of a password");
     if b_has_pair {
         write(&a, "Note.md", "one\n");
         write(&a, "note.md", "two\n");
+        env.sync(&a);
+        env.sync(&b);
     }
+    write(&a, NOTE, &secret_note());
+    write(&a, PIC, "picture of a password");
     env.sync(&a);
     env.sync(&b);
     purge::scrub_tree(&a, &[red()]).unwrap();
@@ -141,7 +153,9 @@ fn purged_remote(tag: &str, b_has_pair: bool) -> (Env, PathBuf, PathBuf) {
     let repo = history::locate(&env.git, &a, &env.folder("data/history")).unwrap();
     let Outcome::NeedsConsent(ask) = purge::run(&repo, &env.opts("laptop"), &TreeLock::default(), &[red()], &Consent::No).unwrap() else { panic!("asks") };
     purge::run(&repo, &env.opts("laptop"), &TreeLock::default(), &[red()], &Consent::Given { tip: ask.tip.clone().unwrap() }).unwrap();
-    if !b_has_pair {
+    if b_has_pair {
+        fs::rename(a.join("note.md"), a.join("Renamed.md")).unwrap();
+    } else {
         write(&a, "Pair.md", "1\n");
         write(&a, "pair.md", "2\n");
     }
@@ -173,9 +187,12 @@ fn sync_143_a_pair_in_head_stops_a_rewrite_even_when_the_rewritten_history_has_n
     let tip = env.git(&remote, &["rev-parse", "main"]);
     fs::remove_file(b.join("note.md")).unwrap();
     let _disk = mac_disk();
-    // the break: in `purge::adopt` take the `same_name::refuse_adopt` call out: the text is scrubbed from the files and the history is rewritten under a pair that this disk holds as one file
+    // The remote's history has no pair any more (a renamed `note.md`), and the commits before the secret are the merge base, which holds the pair: base `{Note.md, note.md}`, b's
+    // `HEAD` the same, theirs `{Note.md, Renamed.md}`, so `names_of_result` gives no pair and `refuse_result` alone lets the rewrite through. That is read from the code, not run;
+    // it holds only while the rewrite keeps the commits before the secret (a base is found). If it did not, the union would have the pair and this test would not isolate the check.
+    // the break: in `same_name::refuse_adopt` take the `if let Some(pair) = head_pairs(git, vault)?.first() { … }` block out: the text is scrubbed and the history rewritten
     let e = env.try_sync(&b).unwrap_err();
-    assert_stopped(&e, "Note.md", "note.md");
+    assert_stopped_old_pair(&e, "Note.md", "note.md");
     assert!(read(&b, NOTE).contains("hunter2"), "no file was scrubbed");
     assert_eq!(head(&env, &b), head_b, "nothing was committed, nothing moved");
     assert_eq!(env.git(&remote, &["rev-parse", "main"]), tip);
@@ -192,7 +209,7 @@ fn sync_143_a_pair_in_head_with_one_file_on_disk_commits_every_other_note_and_ne
     let (head_b, tip) = (head(&env, &b), env.git(&remote, &["rev-parse", "main"]));
     // the break: in `cycle::cycle` take the line `add.extend(pair_names.iter().map(|p| literal_exclude(p)));` out: `Note.md` is committed as changed and `note.md` as deleted
     let e = env.try_sync(&b).unwrap_err();
-    assert_stopped(&e, "Note.md", "note.md");
+    assert_stopped_old_pair(&e, "Note.md", "note.md");
     assert_ne!(head(&env, &b), head_b, "the other notes were committed");
     assert_eq!(env.git(&b, &["diff", "--name-status", "--no-renames", &head_b, "HEAD"]), "A\tNew.md", "neither name is in the commit");
     assert_eq!(env.git(&remote, &["rev-parse", "main"]), tip, "nothing was pushed");
@@ -228,8 +245,9 @@ fn sync_143_without_a_remote_the_other_notes_are_committed_and_the_pair_is_said_
     fs::remove_file(v.join("note.md")).unwrap();
     write(&v, "New.md", "new\n");
     let head_v = head(&env, &v);
+    // the break: in `cycle::cycle` replace `return same_name::refuse_result(git, vault, rev(git, vault, "HEAD")?.as_deref(), None);` of the no-remote branch by `return Ok(());`
     let e = env.try_sync(&v).unwrap_err();
-    assert_stopped(&e, "Note.md", "note.md");
+    assert_stopped_old_pair(&e, "Note.md", "note.md");
     assert_eq!(env.git(&v, &["diff", "--name-status", "--no-renames", &head_v, "HEAD"]), "A\tNew.md");
 }
 
@@ -348,6 +366,8 @@ fn sync_143_a_merge_cut_off_before_its_commit_loses_nothing_and_the_next_sync_fi
     cut_off_before_the_commit(&env, &b, true);
     let r = env.sync(&b);
     assert!(r.pushed, "{r:?}");
+    // the break: in `cycle::merge_in` take the call `same_name::write_missing(git, vault, &pair_names)` after the merge out: the sync's own merge (made again after the undo, which
+    // writes both files on a disk of Linux, and `release` removes them) leaves `Note.md` missing
     assert_eq!(read(&b, "Note.md"), "one\n");
     assert_eq!(read(&b, "Renamed.md"), "two\n");
     assert_eq!(read(&b, "Note (conflict 2026-11-14 1200).md"), "edited\n", "the text of the one file was copied before it was removed");

@@ -161,7 +161,7 @@ On Windows git is not confined yet.
 - Two notes whose names differ only in upper and lower case (`Note.md` and `note.md`), or in the form of an accent, are two
   notes on Linux but one file on Windows and macOS. A computer that cannot hold both **stops the sync** and says, for example, that
   “this disk takes the names “Note.md” and “note.md” as one name, so only one of the two notes could be kept here”. Nothing on that
-  computer was changed, your other changes are in its last commit, and both notes are safe on the computers that can hold both. Rename
+  computer was changed, your other changes are in its last commit (an edit of this one file is not committed: it stays only in the file on that computer, as it is), and both notes are safe on the computers that can hold both. Rename
   one of the two there, so that the names differ in more than case or accent form, or, if only one of them is on this computer, rename
   it here; then sync again. If the repository holds such a pair already, Shale never commits the one file under either name, so nothing
   is deleted for the others. Once another computer has renamed one of the two, your next sync takes that in; the text of the one file is

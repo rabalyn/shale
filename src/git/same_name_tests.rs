@@ -155,17 +155,16 @@ fn sync_143_the_names_of_a_merges_result_follow_what_each_side_changed_since_the
 
 // spec: SYNC-143
 #[test]
-fn sync_143_the_words_name_both_notes_say_nothing_was_changed_and_what_to_do() {
+fn sync_143_the_words_name_both_notes_say_nothing_was_changed_and_what_to_do_and_for_an_old_pair_that_the_one_file_is_in_no_commit() {
     // the break: in `words` leave out one of the two names, or the sentence that nothing here was changed
-    let w = words(Path::new("Notes/Note.md"), Path::new("Notes/note.md"));
+    let w = words(Path::new("Notes/Note.md"), Path::new("Notes/note.md"), false);
     for part in [
         "“Notes/Note.md”",
         "“Notes/note.md”",
-        "takes",
-        "as one",
+        "as one name",
         "only one of the two notes could be kept here",
         "Nothing here was changed",
-        "your local changes are in the last commit",
+        "Your local changes are in the last commit",
         "safe on the devices that can hold both",
         "differ in more than upper and lower case",
         "if only one of the two is on this device, rename it here",
@@ -173,7 +172,35 @@ fn sync_143_the_words_name_both_notes_say_nothing_was_changed_and_what_to_do() {
     ] {
         assert!(w.contains(part), "{part}: {w}");
     }
-    assert!(!w.contains('—'), "{w}");
+    assert!(!w.contains("in no commit") && !w.contains('—'), "{w}");
+    // the break: in `words` give the same sentence about the last commit for `held`: an edit of the one file is in no commit
+    let old = words(Path::new("Note.md"), Path::new("note.md"), true);
+    for part in ["Your other local changes are in the last commit", "in no commit", "only in the file here", "the file was left as it is", "then sync again"] {
+        assert!(old.contains(part), "{part}: {old}");
+    }
+    assert!(!old.contains("Your local changes are in the last commit"), "{old}");
+}
+
+// spec: SYNC-143
+#[test]
+fn sync_143_a_disk_that_takes_some_names_of_one_key_as_one_and_not_others_still_finds_the_pair_whatever_the_order() {
+    // case is told apart, the Unicode form is not: `e` + accent is `é`, and `E` + accent is `É`; the first of the sorted names has no partner
+    let norm = |name: &OsStr| name.to_string_lossy().replace("e\u{301}", "\u{e9}").replace("E\u{301}", "\u{c9}");
+    let folds_form = |_: &Path, a: &OsStr, b: &OsStr| norm(a) == norm(b);
+    let names = ["E\u{301}.md", "e\u{301}.md", "\u{e9}.md"];
+    // the break: in `find_pairs` compare a name with `group[0]` only (the first of the sorted group) instead of the first name of every class found so far
+    for order in [[0, 1, 2], [2, 1, 0], [1, 2, 0]] {
+        let list: Vec<PathBuf> = order.iter().map(|i| PathBuf::from(names[*i])).collect();
+        assert_eq!(find_pairs(&list, &folds_form), vec![pair("e\u{301}.md", "\u{e9}.md")], "{order:?}");
+    }
+    // a disk that folds everything: still one question per name
+    let asked = RefCell::new(0usize);
+    let all = |_: &Path, _: &OsStr, _: &OsStr| {
+        *asked.borrow_mut() += 1;
+        true
+    };
+    let found = find_pairs(&paths(&["NOTE.md", "Note.md", "note.md"]), &all);
+    assert_eq!((found.len(), *asked.borrow()), (2, 2));
 }
 
 // spec: SYNC-143
