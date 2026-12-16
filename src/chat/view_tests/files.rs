@@ -469,6 +469,29 @@ fn chat_529_cancel_before_the_file_left_sends_nothing() {
     assert!(h.st.messages.iter().any(|m| m.contains("A.txt was cancelled")), "{:?}", h.st.messages);
 }
 
+// spec: CHAT-528, CHAT-509, #1532
+#[test]
+fn chat_528_a_late_file_notice_of_an_earlier_connection_neither_ends_the_upload_of_the_same_name_nor_lowers_the_count() {
+    let (mut h, s) = attaching("chat-528-late-file", Encryption::Encrypted, &[("A.txt", b"alpha")], "[[A.txt]]");
+    h.click("composer-send");
+    dialog_ready(&mut h, "A.txt");
+    h.click("file-confirm");
+    h.settle("the file given", |_| sent_files(&s).len() == 1);
+    let (uploads, counted) = (h.st.files.uploads.len(), h.st.in_flight());
+    assert!(uploads == 1 && counted >= 1, "{uploads} uploads, {counted} counted");
+    s.push(ChatUpdate::Earlier(Box::new(ChatUpdate::FileNotSent { room: "!a".into(), name: "A.txt".into(), why: "The file is 60 MB.".into() })));
+    s.push(ChatUpdate::Earlier(Box::new(ChatUpdate::FileQueued { room: "!a".into(), name: "A.txt".into() })));
+    h.frame(vec![]);
+    // (call `self.files.not_sent` for an earlier connection's refusal, or lower the count for its confirmation: the new upload is ended, or the count is short)
+    assert_eq!((h.st.files.uploads.len(), h.st.in_flight()), (uploads, counted));
+    assert!(h.st.messages.iter().any(|m| m.contains("A.txt was not sent: The file is 60 MB.")), "the person hears of it: {:?}", h.st.messages);
+    // its own refusal ends it
+    s.push(ChatUpdate::FileNotSent { room: "!a".into(), name: "A.txt".into(), why: "The store is full.".into() });
+    h.frame(vec![]);
+    assert!(h.st.files.uploads.is_empty());
+    assert_eq!(h.st.in_flight(), counted - 1);
+}
+
 // spec: CHAT-529
 #[test]
 fn chat_529_an_error_has_words_and_names_no_text_or_content() {
