@@ -2908,6 +2908,11 @@ fn mail_127_a_note_that_cannot_be_read_as_text_is_not_attached_and_says_so() {
         assert!(w.shows(&format!("“{name}” was not attached")), "{name}: {:?}", w.texts);
         assert!(!w.shows("SECRET"), "{name}: the text is nowhere: {:?}", w.texts);
         assert_eq!(&std::fs::read(w.dir.join(name)).unwrap(), bytes, "{name}: the file on disk is not changed");
+        // the picker stays open after a refusal, for another choice: close it before the next note
+        let c = w.app.mail.compose.as_mut().unwrap();
+        assert!(c.picker.take().is_some(), "{name}: the picker is still there");
+        c.error = None;
+        w.frame(vec![]);
     }
 }
 
