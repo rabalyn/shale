@@ -30,9 +30,7 @@ fn make_board(open: bool) -> (World, Expect) {
     let mut x = note_expect(if open { "edit_board of an open board" } else { "edit_board of a closed board" }, "Board.md", &old, &new);
     x.theirs = b"# Board\n\n## Written elsewhere\n".to_vec();
     x.buffered = open;
-    if open {
-        x.redo = Some(save_board_buffer);
-    }
+    x.redo = Some(if open { save_board_buffer } else { add_lane_unless_done });
     (w, x)
 }
 
@@ -46,6 +44,13 @@ fn make_board_closed() -> (World, Expect) {
 
 fn add_lane(w: &mut World) {
     w.app.edit_board(|b| b.add_lane(LANE));
+}
+
+/// The same change again, but only where the file does not hold it yet (a failing step need not fail the save): a second one would add a second lane.
+fn add_lane_unless_done(w: &mut World) {
+    if !crate::fsutil::read_to_string(w.dir.join("Board.md")).unwrap().contains(LANE) {
+        add_lane(w);
+    }
 }
 
 fn save_board_buffer(w: &mut World) {
@@ -112,7 +117,8 @@ fn make_move(open: bool) -> (World, Expect) {
     pinned.lanes[0].set_pins(&["[[Card]]".to_string()]);
     let mut x = note_expect(if open { "move a card, both notes open" } else { "move a card, both notes closed" }, "Card.md", card, &moved);
     x.also = vec![("Board.md".to_string(), vec![plain(board.as_bytes()), plain(pinned.write().as_bytes())])];
-    x.check = Some(pinned_only_when_moved);
+    // (an open card that could not be saved keeps the move in its buffer, which is saved later: the board may then be written before it)
+    x.check = if open { None } else { Some(pinned_only_when_moved) };
     x.buffered = open;
     if open {
         x.redo = Some(save_both_buffers);
@@ -149,12 +155,12 @@ fn save_both_buffers(w: &mut World) {
 }
 
 // spec: DATA-035
-// the break: src/app/boards.rs, ShaleApp::carry_out: remove the `return false;` after the toast “so it was not moved” (a card that could not be saved is pinned in the board all the same: `pinned_only_when_moved` fails); for Crash:
+// the break: src/app/boards.rs, ShaleApp::try_edit_note_text, open-note branch: remove `doc.dirty = true;` (the buffer holds the move, is called clean and nothing is saved); for Crash:
 // crates/shale-fsio/src/lib.rs, replace_by_exchange: call `fs::remove_file(path)` before `exchange_files(&swap, path)`
 three_kinds!(data_035_moving_a_card_between_open_notes_fails_with_an_error, data_035_moving_a_card_between_open_notes_fails_with_a_full_disk, data_035_moving_a_card_between_open_notes_survives_a_crash, make_move_open, move_card);
 
 // spec: DATA-035
-// the break: src/app/boards.rs, ShaleApp::carry_out: remove the `return false;` after the toast “so it was not moved”; for Crash: crates/shale-fsio/src/lib.rs, replace_by_exchange: call `fs::remove_file(path)` before `exchange_files(&swap, path)`
+// the break: src/app/boards.rs, ShaleApp::carry_out: remove the `return false;` after the toast “so it was not moved” (a card that could not be saved is pinned in the board all the same: `pinned_only_when_moved` fails); for Crash: crates/shale-fsio/src/lib.rs, replace_by_exchange: call `fs::remove_file(path)` before `exchange_files(&swap, path)`
 three_kinds!(data_035_moving_a_card_between_closed_notes_fails_with_an_error, data_035_moving_a_card_between_closed_notes_fails_with_a_full_disk, data_035_moving_a_card_between_closed_notes_survives_a_crash, make_move_closed, move_card);
 
 // spec: DATA-035

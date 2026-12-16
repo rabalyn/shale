@@ -68,6 +68,8 @@ mod settings;
 mod templates;
 mod texts;
 
+pub(super) use texts::text_expect;
+
 /// The window on a vault folder, and the folder of the rescued texts of its own (nothing is written to a real data folder).
 pub(super) struct World {
     pub app: ShaleApp,

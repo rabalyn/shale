@@ -321,7 +321,7 @@ fn data_035_quitting_with_three_unsaved_texts_stops_as_a_crash_would_and_the_fil
 }
 
 /// The vault folder is read-only, so no save works and every text must be rescued; then each step of the rescue fails in turn: that one text may be
-/// lost (the last resort says so on stderr, DATA-011), the others never.
+/// lost (it is only named on stderr: the open gap #1533), the others never.
 fn every_step_of_the_rescue(kind: Kind) {
     struct Unlock(PathBuf);
     impl Drop for Unlock {

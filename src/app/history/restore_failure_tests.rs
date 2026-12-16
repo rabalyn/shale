@@ -1,11 +1,14 @@
 //! Area 5 of DATA-035: the restores of the history (`history_apply_restore` for an open note, a closed note and an open drawing,
 //! `history_apply_restore_text` for a text file, `history_apply_restore_deleted` for a deleted note) with a failure at every step of the write.
-//! The apply functions are private to `app::history`, so these tests live below it. The history is off in these windows (as in every test
-//! that does not turn it on): the restore keeps nothing in it, and what the version replaces is checked in the file and in the buffer only.
+//! The apply functions are private to `app::history`, so these tests live below it. The history is off in the windows of `world` (as in every
+//! test that does not turn it on), so there what the version replaces is checked in the file and in the buffer only. The last tests turn it on: the file that the
+//! version replaces, which the history leaves out, must then be whole in the trash.
 //! The arming of the fault is right before the apply, on the thread of the test.
 
 use super::*;
-use crate::app::write_failure_tests::{drawing_expect, note_expect, plain, read_only_folder, text_expect, three_kinds, world, Expect, World};
+use crate::app::data_fuzz_tests::all_files;
+use crate::app::write_failure_tests::{drawing_expect, leftovers, note_expect, pairs, plain, read_only_folder, text_expect, three_kinds, world, Expect, Kind, World};
+use shale_fsio::fault::{self, Fault, Step};
 
 fn scene(n: usize) -> crate::drawing::Scene {
     let mut s = crate::drawing::Scene::parse(crate::drawing::SAMPLE_SCENE).unwrap();
@@ -162,4 +165,72 @@ three_kinds!(data_035_restore_a_deleted_note_fails_with_an_error, data_035_resto
 #[test]
 fn data_035_restore_a_deleted_note_in_a_read_only_folder_tells_the_person() {
     read_only_folder(&make_deleted, &restore_deleted, "");
+}
+
+/// The history is on and leaves `desktop.ini` out (SYNC-034), so the restore puts the file in the trash before it writes over it: whichever step fails,
+/// the text is at its place or whole in the trash, and nothing says "Restored" that was not.
+fn a_restore_keeps_what_it_replaces(kind: Kind) {
+    const FILE: &str = "desktop.ini";
+    let start = || {
+        let mut t = super::history_tests::setup("restore-keeps", false);
+        super::history_tests::write(&t.vault, FILE, "one\n");
+        t.app.vault.as_mut().unwrap().rescan();
+        t.start();
+        t
+    };
+    let restore = |t: &mut super::history_tests::T| t.app.history_apply_restore_text(Path::new(FILE), "0000000", TEXT_VERSION);
+    let seen = {
+        let mut t = start();
+        let armed = fault::arm(Step::OpenTemp, usize::MAX, Fault::Error);
+        restore(&mut t);
+        let seen = fault::seen();
+        drop(armed);
+        assert_eq!(crate::fsutil::read(t.vault.join(FILE)).unwrap(), TEXT_VERSION, "the run without a fault restores");
+        seen
+    };
+    assert!(seen.iter().filter(|s| **s == Step::OpenTemp).count() >= 2, "the copy in the trash and the file are both written here: {seen:?}");
+    for (step, nth) in pairs(&seen) {
+        let mut t = start();
+        let label = format!("restore of a file the history leaves out: {step:?} #{nth} {kind:?}");
+        let armed = fault::arm(step, nth, kind.fault());
+        restore(&mut t);
+        assert!(fault::seen().iter().filter(|s| **s == step).count() > nth, "{label}: the step was not reached");
+        drop(armed);
+        let now = crate::fsutil::read(t.vault.join(FILE)).unwrap();
+        assert!(now == b"one\n" || now == TEXT_VERSION, "{label}: the file is neither the old nor the new text whole: {:?}", String::from_utf8_lossy(&now));
+        if now == TEXT_VERSION {
+            let kept = all_files(&t.vault).iter().any(|(p, b)| p.starts_with(".trash") && b == b"one\n");
+            assert!(kept, "{label}: the text that was replaced is not in the trash");
+        } else {
+            assert!(!t.toasted("Restored"), "{label}: it says restored and is not: {:?}", t.app.toasts);
+        }
+        if kind != Kind::Crash {
+            let left = leftovers(&t.vault);
+            assert!(left.is_empty(), "{label}: a temporary file is left: {left:?}");
+        }
+    }
+}
+
+// spec: DATA-035
+// the break: src/app/history.rs, ShaleApp::history_apply_restore_text: ignore the error of `keep_original` (`let _ = self.keep_original(rel, false);`): the version is written
+// although the copy in the trash failed
+#[test]
+fn data_035_a_restore_that_fails_with_an_error_keeps_the_text_it_replaces() {
+    a_restore_keeps_what_it_replaces(Kind::Error);
+}
+
+// spec: DATA-035
+// the break: src/app/history.rs, ShaleApp::history_apply_restore_text: ignore the error of `keep_original` (`let _ = self.keep_original(rel, false);`): the version is written
+// although the copy in the trash failed
+#[test]
+fn data_035_a_restore_that_fails_with_a_full_disk_keeps_the_text_it_replaces() {
+    a_restore_keeps_what_it_replaces(Kind::NoSpace);
+}
+
+// spec: DATA-035
+// the break: src/app/history.rs, ShaleApp::history_apply_restore_text: ignore the error of `keep_original` (`let _ = self.keep_original(rel, false);`): the version is written
+// although the copy in the trash failed (for a crash nothing is written after it: call `keep_original` after `save_bytes_checked` instead)
+#[test]
+fn data_035_a_restore_that_fails_as_a_crash_would_keeps_the_text_it_replaces() {
+    a_restore_keeps_what_it_replaces(Kind::Crash);
 }

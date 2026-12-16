@@ -47,6 +47,7 @@ fn drive(what: &str, kind: Kind, make: &dyn Fn() -> Sv) {
         let label = format!("{what}: {step:?} #{nth} {kind:?}");
         let armed = fault::arm(step, nth, kind.fault());
         let result = (s.save)();
+        assert!(fault::seen().iter().filter(|s| **s == step).count() > nth, "{label}: the step was not reached");
         drop(armed);
         let disk = (s.disk)();
         assert!(disk == s.old || disk == s.new, "{label}: the file holds neither the old nor the new content whole: {:?}", String::from_utf8_lossy(&disk));
@@ -290,7 +291,7 @@ fn make_rescue() -> Sv {
     let (mut data, _) = VaultData::load(&root);
     data.settings.property_types.insert("kept".into(), "text".into());
     let data = Rc::new(RefCell::new(data));
-    let (d1, rd1, rd2, rd3, r3) = (data, rescue_dir.clone(), rescue_dir.clone(), rescue_dir.clone(), root.clone());
+    let (d1, rd1, rd2, rd3, rd4, r3) = (data, rescue_dir.clone(), rescue_dir.clone(), rescue_dir.clone(), rescue_dir.clone(), root.clone());
     // whatever is in the rescue folder, as one blob: empty when nothing is there
     let listing = move |rd: &Path| -> Vec<u8> {
         // (a cut-off write leaves a hidden temporary file: it is no rescue file)
@@ -305,6 +306,7 @@ fn make_rescue() -> Sv {
         std::fs::remove_file(&file).unwrap();
         bytes
     };
+    let wanted = new_blob.clone();
     Sv {
         root: dir.to_path_buf(),
         _keep: vec![Box::new(dir)],
@@ -312,7 +314,7 @@ fn make_rescue() -> Sv {
         old: Vec::new(),
         new: new_blob,
         save: Box::new(move || d1.borrow_mut().rescue_settings(&rd2).map(|_| ())),
-        pending: Box::new(|| true),
+        pending: Box::new(move || listing(&rd4) != wanted),
         starts: Box::new(move || {
             let (mut next, _) = VaultData::load(&r3);
             let said = next.take_rescued(&rd3);

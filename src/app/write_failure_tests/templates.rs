@@ -108,7 +108,18 @@ three_kinds!(data_035_restore_the_original_template_fails_with_an_error, data_03
 // the break: src/app/templates.rs, ShaleApp::restore_template: the `Err(e)` arm shows nothing (`Err(_) => {}`)
 #[test]
 fn data_035_restore_the_original_template_in_a_read_only_folder_tells_the_person() {
-    read_only_folder(&make_restore, &restore_shipped, "");
+    // (not `read_only_folder`: the copy is the person's text and stays at its place, so "kept" alone would hide a failure that is not told)
+    let (mut w, x) = make_restore();
+    if locks_do_not_hold(&w.dir) {
+        return;
+    }
+    locked(&w.dir, true);
+    restore_shipped(&mut w);
+    locked(&w.dir, false);
+    assert!(toasted(&w.app, "Could not restore the original"), "the person is not told: {:?}", w.app.toasts);
+    assert!(!toasted(&w.app, "Your copy is in the trash"), "nothing was moved: {:?}", w.app.toasts);
+    assert_eq!(crate::fsutil::read(w.dir.join(&x.file)).unwrap(), x.mine, "the copy is at its place, whole");
+    assert!(leftovers(&w.dir).is_empty());
 }
 
 const MADE: &str = "Hello from a template\n";

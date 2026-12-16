@@ -134,7 +134,8 @@ fn data_035_the_copy_of_a_shared_drawing_in_a_read_only_folder_keeps_the_edit() 
 fn data_035_a_canvas_is_never_written_whatever_the_buffer_says() {
     let canvas = r#"{"nodes":[],"edges":[]}"#;
     let mut w = world("draw-canvas", &[("Plan.canvas", canvas.as_bytes())]);
-    w.app.open(Path::new("Plan.canvas"), false);
+    // (`open` asks to convert a canvas: the read-only view is the buffer itself)
+    w.app.drawings.insert(PathBuf::from("Plan.canvas"), crate::drawing::DrawingDoc::new(PathBuf::from("Plan.canvas"), canvas));
     let d = w.app.drawings.get_mut(Path::new("Plan.canvas")).unwrap();
     assert!(d.read_only.is_some(), "a canvas is shown read-only");
     d.dirty = true;

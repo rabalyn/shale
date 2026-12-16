@@ -54,18 +54,6 @@ fn outside_bytes(name: &str, n: u64) -> Vec<u8> {
             v.extend(format!("\n<{n}> END\n").bytes());
             v
         }
-        .into_bytes()
-        .iter()
-        .flat_map(|b| {
-            if *b == 0xc3 {
-                vec![]
-            } else if *b == 0xa9 {
-                vec![0xe9]
-            } else {
-                vec![*b]
-            }
-        })
-        .collect(),
         "C.md" => format!("- [ ] outside <{n}>\n").into_bytes(),
         _ => format!("<{n}> outside\n<{n}> END\n").into_bytes(),
     }
@@ -77,7 +65,8 @@ fn holders(w: &World, marker: &[u8]) -> (Vec<PathBuf>, bool) {
     let mut files = Vec::new();
     for (p, b) in all_files(&w.dir) {
         // (the undo files of `.shale` keep typed text too, but they are no place the person looks)
-        if p.components().next().is_some_and(|c| c.as_os_str() == ".shale") {
+        // (nor is the hidden file that a cut-off write leaves)
+        if p.components().next().is_some_and(|c| c.as_os_str() == ".shale") || p.file_name().is_some_and(|n| n.to_string_lossy().starts_with(".shale-")) {
             continue;
         }
         if has(&b) {
@@ -204,6 +193,8 @@ impl Sim {
             self.release(target);
             self.next += 1000;
         }
+        // what a file holds now must still be in one after a crash (another program's target was released above)
+        let on_disk: Vec<u64> = self.required.iter().copied().filter(|t| !holders(&self.w, format!("<{t}>").as_bytes()).0.is_empty()).collect();
         match kind {
             0..=29 => {
                 if armed.is_some() && self.rng.below(2) == 0 {
@@ -236,12 +227,13 @@ impl Sim {
         let crashed = fault::crashed();
         drop(armed);
         if crashed {
-            self.crash();
+            self.crash(&on_disk);
         }
     }
 
-    /// The process is gone: no `on_exit`, a new window on the folder, and what only the memory held is gone.
-    fn crash(&mut self) {
+    /// The process is gone: no `on_exit`, a new window on the folder, and what only the memory held is gone; `on_disk`, the tokens that a file held
+    /// before the operation, are all still in one.
+    fn crash(&mut self, on_disk: &[u64]) {
         self.log.push("crash".into());
         self.crashed_ever = true;
         let World { app, dir, rec } = std::mem::replace(&mut self.w, world("fuzz-spare", &[]));
@@ -250,9 +242,14 @@ impl Sim {
         next.cfg.date_prefix_new_notes = false;
         next.recovery.root = rec.join("recovery");
         self.w = World { app: next, dir, rec };
-        self.pend.clear();
-        let lost: Vec<u64> = self.required.iter().copied().filter(|t| holders(&self.w, format!("<{t}>").as_bytes()).0.is_empty() && !holders(&self.w, format!("<{t}>").as_bytes()).1).collect();
+        // (`pend` stays: a text that was saved before the crash is still typed over by the next one)
+        let gone = |t: &u64| {
+            let (files, kept) = holders(&self.w, format!("<{t}>").as_bytes());
+            files.is_empty() && !kept
+        };
+        let lost: Vec<u64> = self.required.iter().copied().filter(gone).collect();
         for t in lost {
+            assert!(!on_disk.contains(&t), "seed {}: the crash lost <{t}>, which a file held before it\nlast operations:\n  {}", self.seed, self.log[self.log.len().saturating_sub(10)..].join("\n  "));
             self.required.remove(&t);
         }
     }

@@ -13,14 +13,13 @@ const TYPED_TASKS: &str = "- [ ] one\n- [ ] two\nunsaved typed line\n";
 /// The note `T.md` with two tasks. Open: its buffer holds one more typed line that is not saved yet, and the toggle saves it with the line.
 fn make_toggle(open: bool) -> (World, Expect) {
     let mut w = world(if open { "toggle-open" } else { "toggle-closed" }, &[("T.md", TASKS.as_bytes())]);
-    let (old, new, text) = if open {
+    let (old, new) = if open {
         w.app.open(Path::new("T.md"), false);
         crate::app::data_tests::type_text(&mut w.app, "T.md", TYPED_TASKS);
-        (TASKS, "- [x] one\n- [ ] two\nunsaved typed line\n", TYPED_TASKS)
+        (TASKS, "- [x] one\n- [ ] two\nunsaved typed line\n")
     } else {
-        (TASKS, "- [x] one\n- [ ] two\n", TASKS)
+        (TASKS, "- [x] one\n- [ ] two\n")
     };
-    let _ = text;
     let mut x = note_expect(if open { "toggle_task in an open note" } else { "toggle_task in a closed note" }, "T.md", old, new);
     x.theirs = b"- [ ] one\nwritten by another program\n".to_vec();
     x.buffered = open;
