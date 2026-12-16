@@ -754,7 +754,7 @@ impl DrawingDoc {
             scene,
             error,
             dirty: false,
-            last_edit: Instant::now(),
+            last_edit: crate::scheduler::now(),
             base: crate::vault::Stamp::of(text),
             seen: None,
             save_error: None,
@@ -815,9 +815,25 @@ impl DrawingDoc {
         true
     }
 
+    /// A gesture that changes the scene is going on (a shape being made, moved, resized, an end of a line dragged, the eraser): the limit of the
+    /// autosave waits for its end (DATA-001). Panning and a marquee change nothing and do not count.
+    pub fn gesture_running(&self) -> bool {
+        matches!(self.drag, Drag::Create { .. } | Drag::Move { .. } | Drag::Resize { .. } | Drag::ResizeMany { .. } | Drag::Endpoint { .. } | Drag::Erase)
+    }
+
+    /// A test sets the gesture that goes on: a move of the selection, or a pan (`None`: it ends).
+    #[cfg(test)]
+    pub(crate) fn set_test_gesture(&mut self, gesture: Option<bool>) {
+        self.drag = match gesture {
+            Some(true) => Drag::Pan,
+            Some(false) => Drag::Move { last: Pos2::ZERO },
+            None => Drag::None,
+        };
+    }
+
     fn changed(&mut self) {
         self.dirty = true;
-        self.last_edit = Instant::now();
+        self.last_edit = crate::scheduler::now();
     }
 
     pub fn undo(&mut self) {

@@ -722,7 +722,7 @@ impl ShaleApp {
                 doc.text = (text).into();
                 self.undo.of(rel).checkpoint(&doc.text);
                 doc.dirty = true;
-                doc.last_edit = std::time::Instant::now();
+                doc.last_edit = crate::scheduler::now();
             }
             self.save_note(rel);
             self.notes.get(rel).is_some_and(|d| !d.dirty)

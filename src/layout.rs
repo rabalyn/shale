@@ -1326,7 +1326,7 @@ impl ShaleApp {
                         tab.place.cursor = tab.editor.selection_chars(ui.ctx()).or(tab.place.cursor);
                         if changed {
                             doc.dirty = true;
-                            doc.last_edit = std::time::Instant::now();
+                            doc.last_edit = crate::scheduler::now();
                             self.thesis.after_key(vault, (rel.as_path(), &*doc), &mut tab.editor, before);
                         }
                         if let Some(a) = action {

@@ -141,6 +141,9 @@ pub struct AwayAccount {
     pub title: String,
 }
 
+/// What the compose window says when a save of the draft failed (the reason follows).
+const SAVE_FAILED: &str = "The draft could not be saved";
+
 /// The check of the mail index when the store opens (MAIL-006, JOB-015): started at app start, shown by the mail view through this key.
 pub const MAIL_INDEX: Key = Key::new("mail-index");
 
@@ -2576,7 +2579,7 @@ impl MailView {
     }
 
     /// Every frame: the lists, the autosave of the draft, and sending what is due.
-    fn tick_local(&mut self, cfg: &Config) {
+    pub(super) fn tick_local(&mut self, cfg: &Config) {
         for a in &cfg.mail_accounts {
             if !self.account_names.contains_key(&a.id) {
                 self.account_names.insert(a.id.clone(), if a.name.is_empty() { a.host.clone() } else { a.name.clone() });
@@ -2589,11 +2592,9 @@ impl MailView {
         if self.local_dirty || (busy_lists && self.last_local.is_none_or(|t| t.elapsed() >= Duration::from_millis(500))) {
             self.refresh_local();
         }
-        // the draft is saved after a pause in typing (MAIL-130)
-        if let Some(c) = &self.compose {
-            if c.unsaved() && c.ask.is_none() && c.last_edit.is_some_and(|t| t.elapsed() >= crate::mail::compose_ui::AUTOSAVE_AFTER) {
-                self.compose_save();
-            }
+        // the draft is saved after a pause in typing, or at the latest 5 s after the first change that is not saved (MAIL-130, #1458)
+        if self.compose.as_mut().is_some_and(|c| c.autosave_due(crate::scheduler::now())) {
+            self.compose_save();
         }
         self.hold_back_away();
         if !self.recovered {
@@ -2763,6 +2764,7 @@ impl MailView {
         let titles = self.compose_titles();
         let (Some(ob), Some(c)) = (self.outbox.clone(), self.compose.as_mut()) else { return false };
         if !c.has_content() && c.saved_rev.is_none() {
+            c.retry.clear();
             return true; // nothing typed that anyone would miss: no draft file
         }
         let now = crate::time::now();
@@ -2775,11 +2777,19 @@ impl MailView {
                 c.settle_old_copies(&ob, &crate::today::today_string(), &titles);
                 c.saved_rev = Some(c.rev);
                 c.saved_at = Some(now);
+                c.retry.clear();
+                // the failure of an earlier try is over: the window is as at the start
+                if c.error.as_deref().is_some_and(|e| e.starts_with(SAVE_FAILED)) {
+                    c.error = None;
+                }
                 self.local_dirty = true;
                 true
             }
             Err(e) => {
-                c.error = Some(format!("The draft could not be saved: {e}"));
+                // the next try is later and later, also while the person goes on writing (PERF-025)
+                let at = crate::scheduler::now();
+                c.retry.failed(c.last_edit.unwrap_or(at), at);
+                c.error = Some(format!("{SAVE_FAILED}: {e}"));
                 false
             }
         }
@@ -2916,6 +2926,11 @@ impl MailView {
     }
 
     fn compose_queue(&mut self, cfg: &Config) {
+        // the job below may wait for a passphrase for as long as the person likes, and no autosave runs meanwhile: what is not on disk yet is
+        // saved first (MAIL-130, #1458). A save that fails does not stop the mail, the outbox writes its own copy
+        if self.compose.as_ref().is_some_and(|c| (c.draft.sign || c.draft.encrypt) && c.unsaved()) {
+            self.compose_save();
+        }
         let (Some(ob), Some(c)) = (self.outbox.clone(), self.compose.as_mut()) else { return };
         let Some(a) = cfg.mail_accounts.iter().find(|a| a.id == c.draft.account) else { return };
         // "Send anyway" and the shortcut end here too (MAIL-253)
@@ -2987,6 +3002,10 @@ impl MailView {
             }
             None => {
                 c.stopped_by_files = false;
+                // the job put the draft's files away and the entry cannot be read: the window was saved just before it, so nothing would count as unsaved and the
+                // text would be in no draft any more; the change makes autosave and the flush write it again (`save_draft` does not refuse an entry that cannot be read), and
+                // comes before the words, as it clears the error (the save only clears errors of a failed save)
+                c.touch();
                 c.error = Some("Shale could not tell whether the mail was sent. Look in the Outbox and in Sent before you send it again.".into());
             }
         }

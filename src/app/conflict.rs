@@ -171,7 +171,7 @@ impl ShaleApp {
                 doc.text = (text.clone()).into();
                 self.undo.of(&original).checkpoint(&doc.text);
                 doc.dirty = true;
-                doc.last_edit = std::time::Instant::now();
+                doc.last_edit = crate::scheduler::now();
                 self.save_note(&original);
                 self.notes.get(&original).is_some_and(|d| !d.dirty)
             } else {
