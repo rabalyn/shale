@@ -254,7 +254,7 @@ pub(crate) fn read_own(root: &Path, books: &[OwnBook]) -> Own {
             }
             let Ok(rel) = p.strip_prefix(root) else { continue };
             let path = crate::vault::rel_to_string(&rel.with_extension(""));
-            notes.extend(OwnNote::from_text(&path, &String::from_utf8_lossy(&buf), &book.id_property));
+            notes.extend(OwnNote::from_text(&path, crate::vault::without_mark(&String::from_utf8_lossy(&buf)), &book.id_property));
         }
     }
     Own::new(notes)
@@ -286,7 +286,7 @@ pub(crate) fn family_notes(root: &Path, folder: &Path, identity_keys: &[String])
             if (&mut file).take(READ_BYTES).read_to_end(&mut buf).is_err() {
                 return false;
             }
-            let values = markdown::front_matter_values(&String::from_utf8_lossy(&buf));
+            let values = markdown::front_matter_values(crate::vault::without_mark(&String::from_utf8_lossy(&buf)));
             identity_keys.iter().all(|k| values.iter().any(|(key, v)| key == k && v.iter().any(|x| !x.trim().is_empty())))
         })
         .collect()
@@ -304,24 +304,26 @@ fn is_copy_of_a_note(p: &Path) -> bool {
 /// into them (ZAM-065). Only the Zammad notes are written, and only when their keys of the matching change; the own notes
 /// are not touched. Returns how many notes were changed.
 pub(crate) fn run(own: &Own, contacts: &[std::path::PathBuf]) -> Result<u32, String> {
-    let mut read: Vec<(&std::path::PathBuf, String)> = Vec::new();
+    // each note is read as a note and written back in its form: a byte order mark stays, and the front matter is seen (#1479)
+    let mut read: Vec<(&std::path::PathBuf, String, Option<crate::vault::NoteForm>)> = Vec::new();
     for p in contacts {
-        match crate::fsutil::read_to_string(p) {
-            Ok(t) => read.push((p, t)),
+        match crate::vault::read_note_file(p) {
+            Ok((t, form)) => read.push((p, t, form)),
             Err(e) => return Err(format!("could not read {}: {e}", p.display())),
         }
     }
-    let wanted: Vec<Wanted> = read.iter().map(|(_, t)| Wanted::from_text(t)).collect();
+    let wanted: Vec<Wanted> = read.iter().map(|(_, t, _)| Wanted::from_text(t)).collect();
     let mut same: HashMap<String, usize> = HashMap::new();
     for w in &wanted {
         *same.entry(name_key(&w.name)).or_default() += 1;
     }
     let mut changed = 0;
-    for ((path, text), w) in read.iter().zip(&wanted) {
+    for ((path, text, form), w) in read.iter().zip(&wanted) {
         let found = own.find(w, same.get(&name_key(&w.name)).copied().unwrap_or(0));
         let new = apply(text, &found);
         if new != *text {
-            crate::fsutil::write_atomic(path, new.as_bytes()).map_err(|e| format!("could not write {}: {e}", path.display()))?;
+            let bytes = crate::vault::encode_note(&new, *form).map_err(|e| format!("could not write {}: {e}", path.display()))?;
+            crate::fsutil::write_atomic(path, &bytes).map_err(|e| format!("could not write {}: {e}", path.display()))?;
             changed += 1;
         }
     }

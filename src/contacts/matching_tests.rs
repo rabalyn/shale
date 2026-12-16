@@ -239,3 +239,24 @@ fn zam_063_only_folders_inside_the_vault_are_read_and_the_own_books_are_the_fold
     };
     assert_eq!(own_books(&settings).iter().map(|b| b.folder.as_str()).collect::<Vec<_>>(), ["Adressbuch", "Kontakte"]);
 }
+
+// spec: ZAM-065, DATA-026
+#[test]
+fn data_026_a_contact_note_with_a_byte_order_mark_is_found_matched_and_written_with_its_mark_and_one_block() {
+    let (_d, root) = disk("zammad-matching-mark");
+    let book = root.join("addons/Zammad-Kontakte/2026/10");
+    let note = book.join("Max Mustermann.md");
+    std::fs::write(&note, format!("\u{feff}{ZAMMAD}")).unwrap();
+    std::fs::write(root.join("Adressbuch/Max Mustermann.md"), format!("\u{feff}{}", "---\ntype: person\nemail: max@kunde.example\n---\n\n# Max\n")).unwrap();
+    // the break: in `family_notes` and `run` read the text lossily or with `fsutil::read_to_string` without taking the mark off: the front matter is not seen, the note is no contact
+    let found = family_notes(&root, Path::new("addons"), &["zammad-user-id".to_string()]);
+    assert_eq!(found, vec![note.clone()], "the note is a contact of the family");
+    let own = read_own(&root, &[OwnBook { folder: "Adressbuch".into(), id_property: String::new() }]);
+    assert_eq!(run(&own, &found).unwrap(), 1);
+    let bytes = std::fs::read(&note).unwrap();
+    assert!(bytes.starts_with("\u{feff}".as_bytes()) && !bytes[3..].starts_with("\u{feff}".as_bytes()), "one mark");
+    let text = String::from_utf8(bytes[3..].to_vec()).unwrap();
+    assert!(text.starts_with("---\ntype: person\n") && text.matches("\n---\n").count() == 1, "one block: {text}");
+    assert!(text.contains("own-contact: \"[[Adressbuch/Max Mustermann|Max Mustermann]]\"\nown-contact-match: email\n"), "matched by the address of the own note, which has a mark too: {text}");
+    assert_eq!(run(&own, &found).unwrap(), 0, "a run again writes nothing");
+}

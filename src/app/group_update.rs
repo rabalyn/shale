@@ -81,7 +81,7 @@ fn run_batch(root: &Path, tree: &TreeLock, batch: &Batch) -> Result<update::Done
     let reads = std::cell::RefCell::new(std::collections::HashMap::new());
     let mut read = |rel: &Path| {
         let note = crate::vault::read_note_bytes(&root.join(rel)).map_err(|e| e.to_string())?;
-        reads.borrow_mut().insert(rel.to_path_buf(), (note.bytes, note.charset));
+        reads.borrow_mut().insert(rel.to_path_buf(), (note.bytes, note.form));
         Ok(note.text)
     };
     let mut write = |rel: &Path, text: &str| {
@@ -102,7 +102,7 @@ impl ShaleApp {
         let v = self.vault.as_ref().filter(|_| !self.history.groups.quiet)?;
         self.notes.get(rel).filter(|d| d.dirty && d.unreadable.is_none())?;
         crate::people::books::in_books(rel, &self.vdata.settings.book_folders()).then_some(())?;
-        crate::fsutil::read_to_string(v.abs(rel)).ok()
+        crate::vault::read_note_file(&v.abs(rel)).ok().map(|(text, _)| text)
     }
 
     /// Look at the saves since the last time (PPL-044): what really changed starts the update of the blocks.

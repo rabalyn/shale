@@ -51,7 +51,8 @@ fn make(root: &Path, folder: &Path, typed: &str, content: Option<&str>) -> io::R
     let kind = kind_of(&rel);
     // a note made from the text of another is a new note: its `created:` and `modified:` come with its first save (VAULT-045)
     let text = match content {
-        Some(t) if kind == FileKind::Note => crate::note_props::unstamped(t),
+        // (and it never starts with a byte order mark: its properties would be put above it, #1479)
+        Some(t) if kind == FileKind::Note => crate::note_props::unstamped(crate::vault::without_mark(t)),
         Some(t) => t.to_string(),
         None => String::new(),
     };

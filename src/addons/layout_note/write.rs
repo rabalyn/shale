@@ -94,7 +94,8 @@ fn locate(layout: &NoteLayout, ctx: &Ctx, index: &mut Index, identity: &[String]
     loop {
         let known = index.get(identity).cloned();
         if let Some(p) = &known {
-            match crate::fsutil::read_to_string(p) {
+            // read as a note: the text has no byte order mark, so its front matter is seen (#1479)
+            match crate::vault::read_note_file(p).map(|(text, _)| text) {
                 Ok(text) if carries(layout, &text, identity) => return Ok(Located { path: Some(p.clone()), text: Some(text) }),
                 Ok(_) => index.forget(identity, p),
                 Err(_) if !p.is_file() => index.forget(identity, p),
@@ -237,11 +238,15 @@ fn commit(_tree: &TreeGuard, job: &Job, index: &mut Index, got: &Fetched) -> Res
     }
     let place_rel = rel_of(&p.place_abs)?;
     let mut conflicts = 0;
+    // the form the note has on disk (a byte order mark or an encoding), which the write keeps (#1479)
+    let mut form = None;
     if let Some(old) = &p.old_text {
         // what is on disk right now is what was merged: a note saved since is read again, never replaced
-        if crate::fsutil::read_to_string(&p.place_abs).map_err(|e| format!("could not read {}: {e}", place_rel.display()))? != *old {
+        let now = crate::vault::read_note_bytes(&p.place_abs).map_err(|e| format!("could not read {}: {e}", place_rel.display()))?;
+        if now.text != *old {
             return Ok(Attempt::Again);
         }
+        form = now.form;
         // a part of unknown state is replaced: the note is copied whole first, in its own write (OWN-017, OWN-018)
         if merged.copy {
             keep_copy(root, &p.place_abs, old)?;
@@ -254,7 +259,8 @@ fn commit(_tree: &TreeGuard, job: &Job, index: &mut Index, got: &Fetched) -> Res
     // `updated:`), else the month folder, else now; the add-on keeps owning the keys it names, the dates are the host's
     let mut text = merged.text;
     let change = if p.old_text.is_some() {
-        crate::fsutil::write_atomic_in(root, &abs, text.as_bytes()).map_err(|e| format!("could not write {}: {e}", place_rel.display()))?;
+        let bytes = crate::vault::encode_note(&text, form).map_err(|e| format!("could not write {}: {e}", place_rel.display()))?;
+        crate::fsutil::write_atomic_in(root, &abs, &bytes).map_err(|e| format!("could not write {}: {e}", place_rel.display()))?;
         Change::Changed
     } else {
         if let Some(stamped) = crate::note_props::stamp(&place_rel, &text, None, crate::time::now()) {
