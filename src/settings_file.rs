@@ -185,12 +185,6 @@ impl SettingsFile {
         self.disk_changed = false;
         self.error = Config::parse_text(&self.text).err();
     }
-
-    /// Only note what is on disk (the tab does not exist yet, or shows something else).
-    fn mark(&mut self, path: &std::path::Path) {
-        self.seen = FileStamp::of(path);
-        self.base = crate::fsutil::read(path).ok();
-    }
 }
 
 impl ShaleApp {
