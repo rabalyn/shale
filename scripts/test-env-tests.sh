@@ -3,6 +3,7 @@
 # prints what each run of the tex_env suite says, a fake `tex-env.sh` records what is asked of it.
 # It also tests that `suites` picks forgejo_env for the sync wizard, the git credentials, the publish of a vault and tests/forgejo-env (SYNC-066, SITE-062).
 # It also tests that the matrix suite finds the Matrix tenant of the CI runner by its path and seeds it with `matrix-seed` (CHAT-560, #1103).
+# It also tests `check-covered` (DEV-173, #1345): no ignored test is left out of every run, on fixture trees and on this checkout.
 # It also tests the extension suite (extension_env, CLIP-016 to CLIP-031): `suites` names it for extension/ and tests/ext-env/, `run` sets up and runs it without cargo.
 #   bash scripts/test-env-tests.sh
 set -u
@@ -32,6 +33,7 @@ cat > "$TMP/bin/cargo" <<'CARGO'
 n=$(cat "$SCENARIO/cargo.count" 2>/dev/null || echo 0)
 n=$((n + 1))
 echo "$n" > "$SCENARIO/cargo.count"
+echo "$*" >> "$SCENARIO/cargo.args"
 cat "$SCENARIO/out.$n"
 # cargo's own exit status of run n (#1362): rc.n of the scenario folder, 0 when there is none
 exit "$(cat "$SCENARIO/rc.$n" 2>/dev/null || echo 0)"
@@ -97,6 +99,16 @@ $FONT"
 scenario "dev_011: a log with every binary ok passes" 0 "12 passed" 1 "" "$TWO_OK"
 scenario "dev_011: one ok binary and one FAILED binary fail the suite" 1 "no tex_env test passed" 1 "" "$MIXED"
 scenario "dev_011: a font failure next to an ok binary is still retried, and the second run decides" 0 "looks like a TeX environment problem" 2 "status,build --refresh" "$MIXED_FONT" "$OK"
+# spec: DEV-172 (#1290): a suite's cargo gets --no-fail-fast (before the `--`), or a failing binary of the root package would hide the
+# binaries of the crates that come after it; with one FAILED binary and a later ok one the suite still fails
+scenario "dev_172: one FAILED binary and a later ok one fail the suite" 1 "no tex_env test passed" 1 "" "$OTHER
+$OK"
+if [ "$(cat "$SCENARIO/cargo.args")" = "test --locked --no-fail-fast -- --ignored tex_env --test-threads=2" ]; then
+  echo "ok - dev_172: tex-suite calls cargo with --no-fail-fast before the --"
+else
+  echo "not ok - dev_172: tex-suite cargo arguments: $(cat "$SCENARIO/cargo.args")"
+  FAILED=1
+fi
 # cargo exits non-zero although every line says ok (a build or harness error after the tests): not a pass
 N=$((N + 1))
 export SCENARIO="$TMP/s$N"
@@ -382,31 +394,31 @@ run_case() {
 }
 CAL_UP="caldav up"
 MAIL_UP="mail up"
-CAL_RUN="cargo test --locked -- --ignored addon_caldav::env_tests --test-threads=1"
-MAIL_RUN="cargo test --locked -- --ignored mail_env --test-threads=1"
-TEX_RUN="cargo test --locked -- --ignored tex_env --test-threads=4"
+CAL_RUN="cargo test --locked --no-fail-fast -- --ignored addon_caldav::env_tests --test-threads=1"
+MAIL_RUN="cargo test --locked --no-fail-fast -- --ignored mail_env --test-threads=1"
+TEX_RUN="cargo test --locked --no-fail-fast -- --ignored tex_env --test-threads=4"
 FJ_UP="forgejo up"
-FJ_RUN="cargo test --locked -- --ignored forgejo_env --test-threads=1"
+FJ_RUN="cargo test --locked --no-fail-fast -- --ignored forgejo_env --test-threads=1"
 FJ_DOWN="forgejo reset"
 SMB_UP="smb up,smb fuse-mount"
-SMB_RUN="cargo test --locked -- --ignored smb_fuse_env --test-threads=1"
+SMB_RUN="cargo test --locked --no-fail-fast -- --ignored smb_fuse_env --test-threads=1"
 SMB_DOWN="smb reset"
 CAL_DOWN="caldav reset"
 MAIL_DOWN="mail reset"
 WARM="cargo test --locked --no-run --message-format=json-render-diagnostics"
-MATRIX_RUN="cargo test --locked -- --ignored matrix_env --test-threads=1"
+MATRIX_RUN="cargo test --locked --no-fail-fast -- --ignored matrix_env --test-threads=1"
 ZAM_BUILD="cargo build --locked -p shale-addon-zammad"
 CAL_BUILD="cargo build --locked -p shale-addon-caldav"
 ZAM_UP="zammad up"
-ZAM_RUN="cargo test --locked -- --ignored zammad::env_tests --test-threads=1"
+ZAM_RUN="cargo test --locked --no-fail-fast -- --ignored zammad::env_tests --test-threads=1"
 ZAM_DOWN="zammad reset"
 PAP_UP="paperless up"
-PAP_RUN="cargo test --locked -- --ignored dms::env_tests --test-threads=1"
+PAP_RUN="cargo test --locked --no-fail-fast -- --ignored dms::env_tests --test-threads=1"
 PAP_DOWN="paperless reset"
 run_case "a Paperless list starts only the Paperless stack, a plain up without the Office profile (DMS-009, DMS-008)" \
   "$WARM,$PAP_DOWN,$PAP_UP,$PAP_RUN,$PAP_DOWN" "SHALE_ENV_TESTS_SUITES=dms::env_tests"
 XW_UP="xwiki up"
-XW_RUN="cargo test --locked -- --ignored xwiki_env --test-threads=1"
+XW_RUN="cargo test --locked --no-fail-fast -- --ignored xwiki_env --test-threads=1"
 XW_DOWN="xwiki reset"
 run_case "an XWiki list starts only the XWiki stack, no image (DEV-100)" \
   "$WARM,$XW_DOWN,$XW_UP,$XW_RUN,$XW_DOWN" "SHALE_ENV_TESTS_SUITES=xwiki_env"
@@ -519,7 +531,7 @@ run_case "a TeX list starts no stack and builds the image" \
 run_case "CalDAV and TeX start the CalDAV stack and build the image" \
   "$WARM,$CAL_BUILD,$CAL_DOWN,$CAL_UP,tex build,$CAL_RUN,$TEX_RUN,$CAL_DOWN" "SHALE_ENV_TESTS_SUITES=addon_caldav::env_tests tex_env"
 run_case "tex_install and tex_import ask for the image, and run on top of the list" \
-  "$WARM,$MAIL_DOWN,$MAIL_UP,tex build,$MAIL_RUN,cargo test --locked -- --ignored tex_install --test-threads=1,cargo test --locked -- --ignored tex_import --test-threads=1,$MAIL_DOWN" \
+  "$WARM,$MAIL_DOWN,$MAIL_UP,tex build,$MAIL_RUN,cargo test --locked --no-fail-fast -- --ignored tex_install --test-threads=1,cargo test --locked --no-fail-fast -- --ignored tex_import --test-threads=1,$MAIL_DOWN" \
   "SHALE_ENV_TESTS_SUITES=mail_env" SHALE_ENV_TESTS_TEX_INSTALL=yes SHALE_ENV_TESTS_TEX_IMPORT=yes
 run_case "the refresh flag reaches the image build" \
   "$WARM,tex build --refresh,$TEX_RUN" "SHALE_ENV_TESTS_SUITES=tex_env" SHALE_ENV_TESTS_TEX_REFRESH=yes
@@ -542,7 +554,7 @@ run_case "an extension list runs the environment's setup and its tests, and neit
 run_case "the extension suite runs beside another one and the warm-up is for the other" \
   "$WARM,$MAIL_DOWN,$MAIL_UP,$MAIL_RUN,$MAIL_DOWN,ext setup,ext test" "SHALE_ENV_TESTS_SUITES=mail_env extension_env"
 run_case "unset runs every suite of the one list: the four stacks, Zammad, Paperless, XWiki, the image, the extension and Matrix (#880)" \
-  "$WARM,$SEED_BUILD,$MATRIX_HELPER,$ZAM_BUILD,$CAL_BUILD,caldav reset,mail reset,$FJ_DOWN,$SMB_DOWN,$CAL_UP,$MAIL_UP,$FJ_UP,$SMB_UP,tex build,$CAL_RUN,$MAIL_RUN,$FJ_RUN,$SMB_RUN,$TEX_RUN,$MATRIX_RUN,$CAL_DOWN,$MAIL_DOWN,$FJ_DOWN,$SMB_DOWN,ext setup,ext test,ui down,ui down,ui image,cargo test --locked -- --ignored ui_env --test-threads=1,$ZAM_RUN,$ZAM_DOWN,$ZAM_DOWN,$ZAM_UP,$PAP_RUN,$PAP_DOWN,$PAP_DOWN,$PAP_UP,$XW_RUN,$XW_DOWN,$XW_DOWN,$XW_UP"
+  "$WARM,$SEED_BUILD,$MATRIX_HELPER,$ZAM_BUILD,$CAL_BUILD,caldav reset,mail reset,$FJ_DOWN,$SMB_DOWN,$CAL_UP,$MAIL_UP,$FJ_UP,$SMB_UP,tex build,$CAL_RUN,$MAIL_RUN,$FJ_RUN,$SMB_RUN,$TEX_RUN,$MATRIX_RUN,$CAL_DOWN,$MAIL_DOWN,$FJ_DOWN,$SMB_DOWN,ext setup,ext test,ui down,ui down,ui image,cargo test --locked --no-fail-fast -- --ignored ui_env --test-threads=1,$ZAM_RUN,$ZAM_DOWN,$ZAM_DOWN,$ZAM_UP,$PAP_RUN,$PAP_DOWN,$PAP_DOWN,$PAP_UP,$XW_RUN,$XW_DOWN,$XW_DOWN,$XW_UP"
 # spec: DEV-011 (#880): `suites` for a change of the CI files and the default of `run` come from ONE list, and every suite the
 # `case` of `run` knows is in it (a suite added to `run` and forgotten in the list would not run when the CI files change)
 known=$(awk '/^  run\)/ {r=1} r && /for suite in \$suites; do/ {f=1} f && /^ +[a-z_:]+\) need_[a-z]+=yes/ {n=$1; sub(/\)$/, "", n); print n} f && /^    done/ {exit}' "$SCRIPT")
@@ -627,7 +639,7 @@ fi
 mkdir -p "$TMP/pbin"
 cat > "$TMP/pbin/cargo" <<'CARGO'
 #!/bin/sh
-# cargo test --locked -- --ignored <suite> --test-threads=<n>: three lines of output, FAKE_SLEEP apart; FAKE_FAIL names a suite that fails
+# cargo test --locked --no-fail-fast -- --ignored <suite> --test-threads=<n>: three lines of output, FAKE_SLEEP apart; FAKE_FAIL names a suite that fails
 # cargo build (the seeding tool of the Matrix suite): logged, FAKE_FAIL_SEED makes it fail
 if [ "$1" = build ]; then
   # the Matrix helper (EXT-183) is its own event, so that the builds of the seeding tool and the add-on helpers are counted as before
@@ -646,8 +658,9 @@ if [ "$3" = --no-run ]; then
   if [ -n "${FAKE_FAIL_WARMUP:-}" ]; then echo "warmup broke" >&2; exit 101; fi
   exit 0
 fi
-suite=$5
-echo "start $suite $6" >> "$SCENARIO/events"
+echo "$*" >> "$SCENARIO/cargo.args"
+suite=$6
+echo "start $suite $7" >> "$SCENARIO/events"
 for i in 1 2 3; do echo "out $suite $i"; sleep "${FAKE_SLEEP:-0}"; done
 echo "end $suite" >> "$SCENARIO/events"
 if [ "$suite" = "${FAKE_FAIL:-}" ]; then echo 'test result: FAILED. 0 passed; 1 failed; 0 ignored'; exit 101; fi
@@ -724,6 +737,9 @@ check "run: the other suites still ran to the end and are reported with their re
   grep -qx "end addon_caldav::env_tests" "$EVENTS" && grep -qx "end tex_env" "$EVENTS" &&
   printf "%s\n" "$OUT" | grep -q "^===== addon_caldav::env_tests: exit 0" && printf "%s\n" "$OUT" | grep -q "^===== tex_env: exit 0" &&
   printf "%s\n" "$OUT" | grep -q "^===== mail_env: exit 1" && printf "%s\n" "$OUT" | grep -q "test result: FAILED"'
+# spec: DEV-172 (#1290): every suite's cargo has --no-fail-fast before the `--`, so the failing mail_env above did not stop a later binary
+check "run: every suite's cargo runs with --no-fail-fast before the --, and the failing suite still fails the run" '
+  [ "$CODE" = 1 ] && [ "$(grep -c "^test --locked --no-fail-fast -- --ignored " "$SCENARIO/cargo.args")" = 7 ] && ! grep -v "^test --locked --no-fail-fast -- --ignored " "$SCENARIO/cargo.args" | grep -q .'
 par_run "two failing" FAKE_SLEEP=0 FAKE_FAIL=addon_caldav::env_tests SHALE_ENV_TESTS_SUITES="addon_caldav::env_tests mail_env"
 check "run: a suite that fails and one that passes: only the failing one is named" '[ "$CODE" = 1 ] && printf "%s\n" "$OUT" | grep -q "^FAILED suites: addon_caldav::env_tests$"'
 # a suite that ran no test (a filter that matches nothing) is a failure of that suite
@@ -896,7 +912,7 @@ matrix_run() {
   ( env -u SHALE_ENV_TESTS_SUITES "$@" SHALE_ENV_TESTS_SUITES=matrix_env PATH="${MATRIX_PATH:-$TMP/runbin:$PATH}" SCENARIO="$_sc" \
       SHALE_TEX_FAILED_LOGS="$_sc/failed" sh "$SCRIPT" run podman > "$_sc/out" 2>&1; echo $? > "$_sc/rc" ) &
 }
-mx_ran() { grep -q "^cargo test --locked -- --ignored matrix_env" "$1/calls"; }
+mx_ran() { grep -q "^cargo test --locked --no-fail-fast -- --ignored matrix_env" "$1/calls"; }
 
 if command -v flock >/dev/null 2>&1; then
   # the first run (another checkout, or a landing) holds the lock and wrote who it is into <lock>.who
@@ -1062,5 +1078,87 @@ if command -v flock >/dev/null 2>&1; then
 else
   echo "ok - dev_011: skipped, flock is not installed here"
 fi
+
+
+# --- the guard against ignored tests that no suite runs (`check-covered`, DEV-173, #1345): no cargo, fixture trees in a temp folder ---
+# cc_tree <name>: a fresh git tree $CC with a root package and one crate that is a default member; the tests below add files
+cc_tree() {
+  CC="$TMP/cc-$1"
+  mkdir -p "$CC/src/mail" "$CC/crates/ok/src" "$CC/.forgejo/scripts"
+  printf '[workspace]\nmembers = ["crates/ok", "crates/out"]\ndefault-members = [".",\n  "crates/ok"]\n' > "$CC/Cargo.toml"
+  # a suite name in the fn name, reasons on the attribute, attributes and a doc comment between #[ignore] and fn
+  printf '/// doc\n#[test]\n#[ignore = "needs the stack"]\n#[cfg(unix)]\n/// more doc\npub fn matrix_env_a() {}\n' > "$CC/crates/ok/src/lib.rs"
+  # a suite name in the module path (src/mail/env_tests.rs is mail::env_tests, the suite is mail_env: only the fn name matches it)
+  printf '// #[ignore]\n//! #[ignore]\nfn text() { let s = "#[ignore]"; }\n#[ignore]\n#[test]\nfn mail_env_b() {}\n' > "$CC/src/mail/env_tests.rs"
+}
+# cc_run: runs the check on $CC (git-tracked as it is), sets OUT and CODE
+cc_run() {
+  git -C "$CC" init -q 2>/dev/null
+  git -C "$CC" add -A
+  OUT=$(sh "$SCRIPT" check-covered "$CC" 2>&1)
+  CODE=$?
+}
+cc_check() { # <name> <exit code wanted> <text that must be in the output, or empty>
+  if [ "$CODE" = "$2" ] && { [ -z "$3" ] || printf '%s\n' "$OUT" | grep -Fq -- "$3"; }; then echo "ok - dev_173: $1"; else echo "not ok - dev_173: $1 (exit $CODE, wanted $2 and '$3'): $OUT"; FAILED=1; fi
+}
+
+cc_tree good
+cc_run
+cc_check "check-covered: ignored tests run by a suite pass, and attributes in comments and strings are not tests" 0 "checked 2 ignored tests"
+
+cc_tree outside
+mkdir -p "$CC/crates/out/src"
+printf '#[test]\n#[ignore]\nfn matrix_env_c() {}\n' > "$CC/crates/out/src/lib.rs"
+cc_run
+cc_check "check-covered: a crate with an ignored test outside default-members fails and names file, test and what to do" 1 "crates/out/src/lib.rs:2:"
+cc_check "check-covered: ... and says to add it to default-members" 1 'add "crates/out" to default-members'
+
+cc_tree nobody
+printf '#[test]\n#[ignore = "by hand"]\nfn nobody_runs_this() {}\n' > "$CC/src/lonely.rs"
+cc_run
+cc_check "check-covered: an ignored test that no suite matches fails, names file and test, and says how to list it" 1 'src/lonely.rs:2: the ignored test nobody_runs_this'
+cc_check "check-covered: ... with the line to add" 1 'add the line "src/lonely.rs::nobody_runs_this | <who runs it and how>"'
+
+cc_tree listed
+printf '#[test]\n#[ignore = "by hand"]\nfn nobody_runs_this() {}\n#[test]\n#[ignore]\nfn nobody_runs_that() {}\n' > "$CC/src/lonely.rs"
+printf '# a comment\n\nsrc/lonely.rs::nobody_runs_* | by hand: cargo test -- --ignored nobody\n' > "$CC/.forgejo/scripts/env-tests-elsewhere.txt"
+cc_run
+cc_check "check-covered: a listed test (a prefix line covers two) passes" 0 "checked 4 ignored tests"
+
+cc_tree stale
+printf 'src/gone.rs::old_test | by hand\nsrc/mail/env_tests.rs::mail_env_b | by hand\nno reason here\n' > "$CC/.forgejo/scripts/env-tests-elsewhere.txt"
+cc_run
+cc_check "check-covered: a stale line fails, names file, test and line, and says what to do" 1 'line 1: src/gone.rs::old_test matches no ignored test any more: remove the line'
+cc_check "check-covered: a line for a test that a suite runs is stale too" 1 'src/mail/env_tests.rs::mail_env_b is listed, but the suite mail_env runs it: remove the line'
+cc_check "check-covered: a line with no reason is refused" 1 'line 3: "no reason here" is not'
+
+# the module path counts: a suite name in the path of the file runs the tests of that file (the zammad suite's filter is a path)
+cc_tree path
+mkdir -p "$CC/src/addon_zammad/env_tests" "$CC/tests"
+printf '#[test]\n#[ignore]\nfn in_process() {}\n' > "$CC/src/addon_zammad/env_tests/cases.rs"
+printf '#[test]\n#[ignore]\nfn xwiki_env_x() {}\n#[test]\n#[ignore]\nfn mail_x() {}\n' > "$CC/tests/some.rs"
+cc_run
+cc_check "check-covered: a suite name in the module path of the file or in an integration test's fn name matches" 1 "tests/some.rs:5: the ignored test mail_x (mail_x) is run by no suite"
+if ! printf '%s\n' "$OUT" | grep -Fq "addon_zammad"; then echo "ok - dev_173: check-covered: addon_zammad/env_tests/cases.rs matches zammad::env_tests by its path"; else echo "not ok - dev_173: check-covered: a path match was missed: $OUT"; FAILED=1; fi
+
+# a guard that reads nothing must fail, never pass (DEV-173): no git repository, no ignored test, a tracked file missing on disk
+cc_tree nogit
+OUT=$(sh "$SCRIPT" check-covered "$CC" 2>&1); CODE=$?
+cc_check "check-covered: a folder that is no git repository fails and says what could not be read" 1 "git could not list the tracked files"
+cc_tree noignored
+rm -f "$CC/crates/ok/src/lib.rs" "$CC/src/mail/env_tests.rs"
+printf 'fn plain() {}\n' > "$CC/src/plain.rs"
+cc_run
+cc_check "check-covered: a git tree with no ignored test fails (0 found)" 1 "no #[ignore]d test was found"
+cc_tree missing
+git -C "$CC" init -q 2>/dev/null; git -C "$CC" add -A
+rm -f "$CC/src/mail/env_tests.rs"
+OUT=$(sh "$SCRIPT" check-covered "$CC" 2>&1); CODE=$?
+cc_check "check-covered: a tracked file that is missing on disk fails and names it" 1 "src/mail/env_tests.rs: tracked by git but cannot be read"
+
+# the real tree: every ignored test of this checkout is run by a suite or listed in env-tests-elsewhere.txt
+OUT=$(cd "$(dirname "$SCRIPT")/../.." && sh "$SCRIPT" check-covered 2>&1)
+CODE=$?
+cc_check "check-covered: this checkout passes" 0 "checked "
 
 exit "$FAILED"
