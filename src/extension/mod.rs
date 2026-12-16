@@ -30,6 +30,7 @@ pub mod chat;
 pub mod check;
 pub mod engine;
 pub mod forge;
+pub mod forge_index;
 pub mod helper_log;
 pub mod host;
 pub mod jar;

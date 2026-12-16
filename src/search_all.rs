@@ -183,7 +183,8 @@ impl Ctx<'_> {
     /// removed (or the vault is another). The mail and post indexes do not count their changes,
     /// so a new mail or post (and a chat message that was loaded) shows when the text is typed again.
     pub fn stamp(&self) -> (u64, u64) {
-        (self.vault.uid, self.vault.generation)
+        // (hits that an add-on's server search gave late move the second number too, so the list is made again for the same text, FRG-202)
+        (self.vault.uid, self.vault.generation ^ crate::search_sources::late_hits().rotate_left(40))
     }
 
     /// Is a chat account set up? Then Chat has a button and its loaded messages are searched.
@@ -597,7 +598,8 @@ pub fn search_within(notes: &Snapshot, mail: Option<&Connection>, posts: Option<
             Ok(text) => {
                 let found = match how {
                     Searches::Text { run, .. } => run(&stores, &Query { text: &text, ..*query }),
-                    Searches::Addon(addon) => Some(addon.run(&text, query.limit)),
+                    // (an add-on is told whether the person chose it alone: only then may it ask a server for the text, FRG-202)
+                    Searches::Addon(addon) => Some(addon.run_chosen(&text, query.limit, query.listed() == Selection::only(kind))),
                     Searches::Notes => None,
                 };
                 if let Some(mut found) = found {
@@ -1226,6 +1228,18 @@ mod tests {
         assert_eq!(hits.iter().map(|h| h.title.as_str()).collect::<Vec<_>>(), ["banana task", "more banana"]);
         assert_eq!(all_hits(&ctx, &Query::picker("m: subject:banana")).iter().map(|h| h.title.as_str()).collect::<Vec<_>>(), ["Banana order"], "a prefix, then a field of mail");
     }
+    // spec: FRG-202
+    #[test]
+    fn frg_202_the_state_of_the_data_moves_when_hits_of_an_add_on_come_late() {
+        let (v, _dir) = properties_fixture();
+        let posts = PostIndex::in_memory();
+        let ctx = Ctx { vault: &v, mail: None, posts: &posts, chat: None };
+        let before = ctx.stamp();
+        crate::search_sources::late_hits_arrived();
+        assert_ne!(ctx.stamp(), before, "late hits: the list is made again for the same text");
+        assert_eq!(ctx.stamp().0, before.0, "it is still the same vault");
+    }
+
     // spec: QUERY-006, QUERY-031
     // spec: QUERY-006
     #[test]

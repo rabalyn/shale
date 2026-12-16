@@ -494,3 +494,26 @@ fn frg_010_removing_an_account_of_a_wired_add_on_takes_its_rows_and_its_token_ou
     assert_eq!(handle.with(Index::len), 0, "a late batch of a removed account is not taken");
     f.app.pump(&[]);
 }
+
+// spec: EXT-017, EXT-090, FRG-202
+#[test]
+fn ext_090_an_add_on_with_a_window_of_its_own_gets_no_generic_view_for_the_families_of_its_index_and_searches_its_own_snapshot() {
+    use crate::view_sources::ViewSource;
+    let _g = crate::forge::index_tests::global();
+    crate::forge::index::install(None);
+    let mut f = plain("wire-window");
+    // an add-on without a window: the family of its index has a view
+    let other = started(&mut f, "wirewin", vec![batch(vec![item("t1", "Printer broken")])]);
+    invoke(&mut f, "wirewin", &other);
+    assert!(ViewSource::of_key(&Key::new("wirewin", "ticket").unwrap()).is_some(), "the generic view of a family");
+    // the forge add-on has the forge window: no generic view of the family of its index, and its search is its own
+    let enabled = started(&mut f, "forge", vec![batch(vec![item("t1", "Printer broken")])]);
+    invoke(&mut f, "forge", &enabled);
+    assert!(ViewSource::of_key(&Key::new("forge", "ticket").unwrap()).is_none(), "the forge window shows its items, not a generic list");
+    let key = Key::new("forge", "items").unwrap();
+    let group = Kind::of_key(&key).expect("it is a source of the search").group();
+    let vault = TestDir::new("wire-window-vault");
+    std::fs::write(vault.join("Other.md"), "cherry\n").unwrap();
+    assert!(found_in(&vault, "printer", group).is_empty(), "the generic index would find the item and open the generic view: its own search reads the snapshot, and there is none");
+    f.app.pump(&[]);
+}

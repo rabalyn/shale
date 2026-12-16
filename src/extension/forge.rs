@@ -239,7 +239,7 @@ fn colour_in(hex: &str) -> Option<[u8; 3]> {
     (hex.len() == 6).then(|| Some([byte(0)?, byte(2)?, byte(4)?])).flatten()
 }
 
-fn item_in(i: &ForgeItem) -> Item {
+pub(super) fn item_in(i: &ForgeItem) -> Item {
     let state = match i.state {
         ForgeItemState::Open if i.draft => ItemState::Draft,
         ForgeItemState::Open => ItemState::Open,
@@ -355,7 +355,7 @@ fn detail_in(a: &ForgeItemAnswer) -> Detail {
 }
 
 /// The answer as `T` that passed its checks; none when it is not one (what the add-on sent is not echoed).
-fn answer_of<T: DeserializeOwned + Validate>(value: Value) -> Option<T> {
+pub(super) fn answer_of<T: DeserializeOwned + Validate>(value: Value) -> Option<T> {
     let parsed: T = serde_json::from_value(value).ok()?;
     parsed.validate().ok()?;
     Some(parsed)

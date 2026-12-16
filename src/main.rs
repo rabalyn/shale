@@ -192,7 +192,13 @@ mod latex_engine;
 mod layout;
 mod limits;
 mod link_assist;
+mod link_chip;
+#[cfg(test)]
+mod link_chip_tests;
 mod link_list;
+mod link_prefix;
+#[cfg(test)]
+mod link_prefix_tests;
 mod link_preview;
 #[cfg(test)]
 mod link_preview_ui_tests;

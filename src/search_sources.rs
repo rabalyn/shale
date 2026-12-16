@@ -83,11 +83,45 @@ pub trait AddonSearch: Send + Sync {
     /// At most `limit` hits for `text`, best first; none while the index holds nothing for it.
     fn run(&self, text: &str, limit: usize) -> Vec<Hit>;
 
+    /// [`AddonSearch::run`] when the caller says whether the person chose this source alone (its prefix, or the list narrowed to it): an add-on that asks a server
+    /// for what is typed does so only then (FRG-202), since what a person looks for in their own notes is not for a server. The default does not use it.
+    fn run_chosen(&self, text: &str, limit: usize, chosen: bool) -> Vec<Hit> {
+        let _ = chosen;
+        self.run(text, limit)
+    }
+
     /// The notes of the add-on, when it is a layout-note add-on that sends no `changes` (EXT-282): the search also reads the notes that
     /// this admits, as the normal search of notes does. None for an add-on that has an index only.
     fn notes(&self) -> Option<std::sync::Arc<dyn NoteFilter>> {
         None
     }
+}
+
+/// How many times hits arrived late for a text that was searched already (the server search of an add-on that fills in below its local hits, FRG-202).
+static LATE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// An add-on has hits for a text that was searched already: the lists are made again for the text they show (the state of the data they read moved, [`late_hits`]).
+pub fn late_hits_arrived() {
+    LATE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The number of times [`late_hits_arrived`] was called: part of the state a list of hits is made for.
+pub fn late_hits() -> u64 {
+    LATE.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Whether a search view (the picker of everything, the sidebar's search) was drawn since the window last asked ([`take_search_drawn`]).
+static DRAWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// A view of the search over everything is drawn now: it is open.
+pub fn search_drawn() {
+    DRAWN.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Whether a search view was drawn since the last call (once per frame of the window): false means every one of them is closed, and what a source waits to ask for the
+/// text of a closed search is dropped (FRG-202).
+pub fn take_search_drawn() -> bool {
+    DRAWN.swap(false, std::sync::atomic::Ordering::Relaxed)
 }
 
 /// The prefix of a source that has none: no letter starts a query for it (an add-on's manifest names a letter or
@@ -1186,7 +1220,17 @@ mod tests {
         let Searches::Addon(addon) = kind.source().how else { panic!("an add-on's source searches its index") };
         let titles: Vec<String> = addon.run("printer", 10).into_iter().map(|h| h.title).collect();
         assert_eq!(titles, ["printer 0", "printer 1"]);
+        assert_eq!(addon.run_chosen("printer", 10, true).len(), 2, "a source that does not care whether it was chosen is run as before");
         assert!(field_words().all(|w| w != "printer"), "an add-on has no field words");
         assert!(unregister_live(&key));
+    }
+
+    // spec: FRG-202
+    #[test]
+    fn frg_202_hits_that_come_late_move_the_state_a_list_is_made_for() {
+        let before = late_hits();
+        late_hits_arrived();
+        late_hits_arrived();
+        assert!(late_hits() >= before + 2, "the picker and the sidebar search put it in the state their lists are made for (`search_all::Ctx::stamp`)");
     }
 }
