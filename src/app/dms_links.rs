@@ -60,7 +60,7 @@ impl ShaleApp {
         if self.vault.as_ref().is_some_and(|v| consent::given(&v.root)) {
             self.dms_start_link(doc.id, &title, note, Some(link), ctx);
         } else {
-            self.modal = Some(Modal::PaperlessConsent { id: doc.id, title, note: note.to_path_buf(), link: Some(link) });
+            self.open_modal(Modal::PaperlessConsent { id: doc.id, title, note: note.to_path_buf(), link: Some(link) });
         }
     }
 

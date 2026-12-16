@@ -1,5 +1,7 @@
 //! Text typed in an open dialog (DATA-033, VAULT-036, VAULT-037, #1509): what a dialog holds that the person would lose when the vault is left or Shale ends.
 //!
+//! The gate (#1519, DATA-035): [`ShaleApp::open_modal`] is the one way to show a dialog, and it refuses while the open one holds something; `put_back_modal` is the end of `modals()`.
+//!
 //! [`ShaleApp::open_dialog_text`] says, for the dialog that is open, which of three things it holds ([`DialogText`]). Leaving a vault ([`ShaleApp::leave_ready`], the
 //! vault that has loaded in `vault_load_tick`) is refused while a dialog holds `Text` or `Unwritten`; the end of the program puts the `Text` into the recovery folder
 //! ([`ShaleApp::keep_dialog_text_at_exit`]); the last net of `drop_vault_state` does the same and says so ([`ShaleApp::keep_dialog_text_when_dropped`]).
@@ -171,6 +173,91 @@ impl ShaleApp {
     /// A vault that has been read waits for the dialog that is open: the message says so (the caller asks for it once per load).
     pub(crate) fn dialog_holds_load(&mut self) -> bool {
         self.tell_open_dialog(|dialog| tr_args("dialog-text-load", &[("dialog", dialog)]))
+    }
+
+    /// Is a dialog open that holds text or input that is not written (#1519)? Things that come by themselves (a result in the background, a read that ended) wait
+    /// while it is, without a word, and are not asked again each frame.
+    pub(crate) fn dialog_in_the_way(&self) -> bool {
+        self.open_dialog_text().dialog().is_some()
+    }
+
+    /// A request of the person (a click, a command, a file opened) for another dialog: refused with a message that names the open dialog when it holds something (#1519).
+    /// True: refused, nothing was changed by the caller yet; a caller that changes state before it opens its dialog asks this first.
+    pub(crate) fn refuse_for_dialog(&mut self) -> bool {
+        self.tell_open_dialog(|dialog| tr_args("dialog-text-busy", &[("dialog", dialog)]))
+    }
+
+    /// Dropped files or a finished read for the Import dialog: refused when another dialog holds something; the message says that nothing was imported and that the files can
+    /// be dropped again. An Import dialog that is open takes more items, so it is never in the way of itself.
+    pub(crate) fn refuse_import_for_dialog(&mut self) -> bool {
+        !matches!(self.modal, Some(Modal::Import(_))) && self.tell_open_dialog(|dialog| tr_args("dialog-text-import", &[("dialog", dialog)]))
+    }
+
+    /// A paste that asks a question (headings to lift, files outside the vault): refused when a dialog holds something; the paste is not done, and the message says so.
+    pub(crate) fn refuse_paste_for_dialog(&mut self) -> bool {
+        self.tell_open_dialog(|dialog| tr_args("dialog-text-paste", &[("dialog", dialog)]))
+    }
+
+    /// The reason a capture cannot start now, when a dialog holds something (it is the error of `shale capture` and a toast).
+    pub(crate) fn capture_refusal(&self) -> Option<String> {
+        let held = self.open_dialog_text();
+        held.dialog().map(|dialog| tr_args("dialog-text-capture", &[("dialog", dialog)]))
+    }
+
+    /// The one way to show a dialog (#1519): refused, with a message that names the open dialog, when that holds text or input that is not written (see `dialog_text_of`);
+    /// else it is shown in place of the open one. No other code writes `ShaleApp::modal` with a dialog (`tests/modal_gate.rs`).
+    pub(crate) fn open_modal(&mut self, next: Modal) {
+        if !self.refuse_for_dialog() {
+            self.modal = Some(next);
+        }
+    }
+
+    /// A dialog that a paste asks for (headings to lift, files outside the vault): refused with the message that nothing was pasted when a dialog holds something.
+    pub(crate) fn open_paste_modal(&mut self, next: Modal) {
+        if !self.refuse_paste_for_dialog() {
+            self.modal = Some(next);
+        }
+    }
+
+    /// The box of the palette is shown (again): it is its own dialog, whose handler runs while the box is shut, so this replaces no dialog that holds something: the
+    /// callers asked [`ShaleApp::refuse_for_dialog`] before they started a flow of their own.
+    pub(crate) fn show_palette_box(&mut self) {
+        self.modal = Some(Modal::Palette);
+    }
+
+    /// The Import dialog that is open, taken out to add items to it ([`ShaleApp::put_import_dialog`] puts it back).
+    pub(crate) fn take_import_dialog(&mut self) -> Option<Box<crate::import::dialog::ImportDialog>> {
+        match self.modal.take() {
+            Some(Modal::Import(d)) => Some(d),
+            other => {
+                self.modal = other;
+                None
+            }
+        }
+    }
+
+    /// The Import dialog that was taken out, or a new one: it takes the place of a dialog that holds nothing (the caller asked [`ShaleApp::refuse_import_for_dialog`] first).
+    pub(crate) fn put_import_dialog(&mut self, d: Box<crate::import::dialog::ImportDialog>) {
+        self.modal = Some(Modal::Import(d));
+    }
+
+    /// The end of `modals()`, which takes the dialog out for its frame: `modal` stays open when `keep`. When another dialog was shown meanwhile (something asked by itself in
+    /// that frame) and the one that was taken out holds something, the one taken out stays and the new one is dropped with the message (#1519). A dialog that closes
+    /// itself (`keep` false) and shows its successor, as the Import dialog does for the page of an importer, is no case of this.
+    pub(crate) fn put_back_modal(&mut self, modal: Modal, keep: bool) {
+        if !keep {
+            return;
+        }
+        if self.modal.is_none() {
+            self.modal = Some(modal);
+            return;
+        }
+        let held = self.dialog_text_of(&modal);
+        if let Some(dialog) = held.dialog() {
+            let told = tr_args("dialog-text-busy", &[("dialog", dialog)]);
+            self.modal = Some(modal);
+            self.toast(told);
+        }
     }
 
     /// Tell `say` of the name of the open dialog when it holds something; true when it does.

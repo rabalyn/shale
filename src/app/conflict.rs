@@ -122,7 +122,7 @@ impl ShaleApp {
             return;
         };
         let view = View { copy: copy.to_path_buf(), original, client: client.label(), mode: Mode::Changes, rows: diff::compare(&old, &new), side: diff::side_by_side(&old, &new), same: old == new };
-        self.modal = Some(super::Modal::Conflict(Box::new(view)));
+        self.open_modal(super::Modal::Conflict(Box::new(view)));
     }
 
     /// "Keep the other": the original stays, the copy goes to the trash.

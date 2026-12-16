@@ -7,7 +7,7 @@ use super::dialog_text::{DialogText, Kept};
 use super::group_update_tests::{swapped, W};
 use super::vault_close::{Leave, Remove};
 use super::vault_load::After;
-use super::{Modal, ShaleApp};
+use super::{Action, Modal, ShaleApp};
 use crate::calendar::dialog::{CalendarDialog, EventDialog};
 use crate::calendar::store::{CalendarSource, SourceKind};
 use crate::config::MailAccount;
@@ -520,4 +520,178 @@ fn data_033_an_answer_is_still_held_when_other_questions_go_on_in_the_same_box()
     w.app.palette.close(&ctx);
     palette_asks_a_name(&mut w, &ctx);
     assert_eq!(w.app.open_dialog_text(), DialogText::Nothing);
+}
+
+// ---- a dialog that holds text is not replaced by another one (DATA-033, #1519)
+
+const BUSY: &str = "another dialog was not opened";
+
+/// A window with the capture text open (and the note `Meeting.md` open, for the commands that need one).
+fn with_capture(tag: &str) -> W {
+    let mut w = W::new(tag);
+    w.app.open(Path::new("Meeting.md"), false);
+    w.hl.frames(&mut w.app, 2);
+    w.app.modal = Some(capture_modal(CAPTURE_TEXT));
+    w
+}
+
+type Opener = Box<dyn Fn(&mut ShaleApp, &egui::Context)>;
+
+fn op(f: impl Fn(&mut ShaleApp, &egui::Context) + 'static) -> Opener {
+    Box::new(f)
+}
+
+/// Everything a person can ask for that opens a dialog, each as the function that does it (a click, a command, a file opened, an action of the queue).
+fn openers() -> Vec<(&'static str, Opener)> {
+    let queued = |action: fn() -> Action| {
+        op(move |app, _| {
+            app.actions.push(action());
+            app.process_actions();
+        })
+    };
+    vec![
+        ("settings", op(|app, _| app.open_settings(super::SettingsTab::Vault))),
+        ("data usage", op(|app, _| app.open_data_usage())),
+        ("vault menu", op(|app, _| app.open_vault_menu())),
+        ("calendar settings", op(|app, _| app.open_calendar_settings())),
+        ("feed accounts", op(|app, _| app.open_social_accounts())),
+        ("sync wizard", op(|app, _| app.open_sync_wizard())),
+        ("headings", op(|app, _| app.open_headings())),
+        ("palette", op(|app, ctx| app.open_palette(ctx))),
+        ("new note", op(|app, ctx| app.new_note_flow(ctx))),
+        ("rename", queued(|| Action::Rename(PathBuf::from("Meeting.md")))),
+        ("new folder", queued(|| Action::NewFolder(PathBuf::new()))),
+        ("trash", queued(|| Action::Trash(PathBuf::from("Meeting.md")))),
+    ]
+}
+
+// spec: DATA-035
+#[test]
+fn data_035_a_dialog_with_text_is_not_replaced_by_a_click_a_command_or_an_action_and_the_same_request_works_when_it_is_gone() {
+    let ctx = egui::Context::default();
+    for (name, open) in openers() {
+        let mut w = with_capture("replaced");
+        open(&mut w.app, &ctx);
+        // break: in `ShaleApp::open_modal` (dialog_text.rs) take out the test `refuse_for_dialog`, or in the opener `open_modal` becomes a plain assignment
+        assert!(capture_kept(&w.app), "{name}: the text is still in the window");
+        assert_eq!(told(&w.app, BUSY), 1, "{name}: told once: {:?}", w.app.toasts);
+        assert!(told(&w.app, "Capture “Todo”") == 1, "{name}: the message names the dialog");
+        assert!(!w.app.palette.is_open() && w.app.sync.setup.wizard.is_none(), "{name}: nothing of the opener was started");
+        // a frame says nothing more
+        w.hl.frames(&mut w.app, 2);
+        assert_eq!(told(&w.app, BUSY), 1, "{name}: not told again: {:?}", w.app.toasts);
+        // the dialog is gone: the same request works
+        w.app.modal = None;
+        open(&mut w.app, &ctx);
+        assert!(w.app.modal.is_some() && !matches!(w.app.modal, Some(Modal::Capture(_))), "{name}: it opens now");
+    }
+}
+
+// spec: DATA-035
+#[test]
+fn data_035_a_dialog_that_is_as_it_opened_is_replaced_as_before() {
+    let ctx = egui::Context::default();
+    for (name, open) in openers() {
+        let mut w = with_capture("untouched-replaced");
+        w.app.modal = Some(capture_modal(""));
+        open(&mut w.app, &ctx);
+        assert_eq!(told(&w.app, BUSY), 0, "{name}: {:?}", w.app.toasts);
+        assert!(!matches!(w.app.modal, Some(Modal::Capture(_))), "{name}: the window made way");
+    }
+}
+
+// spec: DATA-035
+#[test]
+fn data_035_dropped_files_are_refused_with_a_message_that_nothing_was_imported_and_an_import_dialog_that_is_open_takes_more() {
+    let mut w = with_capture("import");
+    let files = test_dir::TestDir::new("dialog-text-import-files");
+    for name in ["one.md", "two.md"] {
+        std::fs::write(files.join(name), "# note\n").unwrap();
+    }
+    let paths = |name: &str| vec![files.join(name)];
+    let (items, notes) = crate::import::items_from_paths(&paths("one.md"));
+    w.app.open_import(items, notes, None);
+    // break: in `open_import` (drops.rs) take out the test `refuse_import_for_dialog`
+    assert!(capture_kept(&w.app), "the capture window stays");
+    assert_eq!(told(&w.app, "so nothing was imported"), 1, "{:?}", w.app.toasts);
+    // the same drop works when the dialog is gone, and a second drop is added to the dialog that is open
+    w.app.modal = None;
+    let (items, notes) = crate::import::items_from_paths(&paths("one.md"));
+    w.app.open_import(items, notes, None);
+    let (items, notes) = crate::import::items_from_paths(&paths("two.md"));
+    // break: in `refuse_import_for_dialog` take out the test of `Modal::Import` (the dialog would refuse more files for itself)
+    w.app.open_import(items, notes, None);
+    match &w.app.modal {
+        Some(Modal::Import(d)) => assert_eq!(d.items.len(), 2, "the second drop was added"),
+        _ => panic!("the Import dialog is open"),
+    }
+    assert_eq!(told(&w.app, "so nothing was imported"), 1, "no new message: {:?}", w.app.toasts);
+}
+
+// spec: DATA-035
+#[test]
+fn data_035_a_paste_that_asks_a_question_is_refused_with_a_message_that_nothing_was_pasted() {
+    let mut w = with_capture("paste");
+    w.app.actions.push(Action::AskLiftHeadings("## pasted".to_string()));
+    w.app.actions.push(Action::AskOutsideFiles("file:///x".to_string()));
+    w.app.process_actions();
+    // break: in the arms of `AskLiftHeadings` and `AskOutsideFiles` (app.rs) call `open_modal` without the test `refuse_paste_for_dialog`: the second message is the generic one
+    assert!(capture_kept(&w.app));
+    assert_eq!(told(&w.app, "so nothing was pasted"), 2, "{:?}", w.app.toasts);
+    w.app.modal = None;
+    w.app.actions.push(Action::AskLiftHeadings("## pasted".to_string()));
+    w.app.process_actions();
+    assert!(matches!(&w.app.modal, Some(Modal::LiftPaste { text }) if text == "## pasted"));
+}
+
+// spec: DATA-035
+#[test]
+fn data_035_the_end_of_modals_keeps_the_dialog_that_was_taken_out_when_another_one_was_shown_in_the_frame() {
+    let mut w = with_capture("put-back");
+    let held = w.app.modal.take().unwrap();
+    // something showed a dialog while the capture window was drawn
+    w.app.modal = Some(Modal::DataUsage);
+    // break: in `put_back_modal` (dialog_text.rs) let it return after `self.modal.is_none()`
+    w.app.put_back_modal(held, true);
+    assert!(capture_kept(&w.app), "the window that holds text stays");
+    assert_eq!(told(&w.app, BUSY), 1, "{:?}", w.app.toasts);
+    // a window that holds nothing makes way, as before; and a window that closes itself leaves its successor
+    w.app.modal = Some(Modal::DataUsage);
+    w.app.put_back_modal(capture_modal(""), true);
+    assert!(matches!(w.app.modal, Some(Modal::DataUsage)));
+    w.app.put_back_modal(capture_modal(CAPTURE_TEXT), false);
+    assert!(matches!(w.app.modal, Some(Modal::DataUsage)), "the dialog closed itself and its successor stays");
+    assert_eq!(told(&w.app, BUSY), 1);
+}
+
+// spec: DATA-035
+#[test]
+fn data_035_the_button_of_an_add_on_link_in_the_import_dialog_closes_it_and_opens_the_page() {
+    let mut w = W::new("import-link");
+    w.app.open_import(vec![], vec![], None);
+    let mut d = w.app.take_import_dialog().expect("the Import dialog is open");
+    let closes = w.app.import_action(&mut d, crate::import::dialog::ImportAction::AddonLink(crate::link_row::Click::More));
+    // break: in `import_action` (drops.rs) let `ImportAction::AddonLink` return false: the dialog stays and the page is refused
+    assert!(closes, "the dialog the person chose to leave closes");
+    w.app.process_actions();
+    assert!(matches!(w.app.modal, Some(Modal::Settings { .. })), "the page of the add-ons opened");
+    assert_eq!(told(&w.app, BUSY), 0, "{:?}", w.app.toasts);
+}
+
+// spec: DATA-035
+#[test]
+fn data_035_a_question_that_waits_for_a_free_window_waits_silently_while_a_dialog_holds_text() {
+    let mut w = with_capture("waits");
+    let ask = Ask { request: Request { rel: PathBuf::from("Meeting.md"), abs: w.dir.join("Meeting.md"), local: None }, stage: Stage::Consent { details: false } };
+    w.app.dms.asks.push(ask);
+    let ctx = egui::Context::default();
+    for _ in 0..3 {
+        w.app.dms_upload_tick(&ctx);
+    }
+    // break: in `dms_upload_tick` take out the test `self.modal.is_none()`
+    assert_eq!(w.app.dms.asks.len(), 1, "the question is kept");
+    assert!(capture_kept(&w.app) && told(&w.app, BUSY) == 0, "{:?}", w.app.toasts);
+    w.app.modal = None;
+    w.app.dms_upload_tick(&ctx);
+    assert!(matches!(w.app.modal, Some(Modal::PaperlessUpload(_))) && w.app.dms.asks.is_empty());
 }

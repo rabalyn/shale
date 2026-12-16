@@ -704,7 +704,7 @@ impl ShaleApp {
                 self.cfg.show_left = true;
                 self.focus_editor_if_note();
             }
-            Item::Switcher => self.modal = Some(Modal::QuickSwitch { query: String::new(), sel: 0 }),
+            Item::Switcher => self.open_modal(Modal::QuickSwitch { query: String::new(), sel: 0 }),
             Item::Graph => self.actions.push(Action::ShowView(View::graph())),
             Item::Tasks => self.actions.push(Action::ShowView(View::Tasks)),
             Item::Boards => self.actions.push(Action::ShowView(View::Boards)),
@@ -1132,7 +1132,7 @@ impl ShaleApp {
                 self.actions.push(Action::NewNote { folder: folder.clone() });
             }
             if ui.link("Go to file (Ctrl+P)").clicked() {
-                self.modal = Some(Modal::QuickSwitch { query: String::new(), sel: 0 });
+                self.open_modal(Modal::QuickSwitch { query: String::new(), sel: 0 });
             }
             if ui.link("Open the to-do list").clicked() {
                 self.actions.push(Action::ShowView(View::Tasks));

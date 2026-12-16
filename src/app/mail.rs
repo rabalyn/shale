@@ -68,11 +68,15 @@ impl ShaleApp {
     }
 
     pub fn open_mail_settings(&mut self) {
+        // another dialog that holds something stays, before the sign-ins are probed (#1519)
+        if self.refuse_for_dialog() {
+            return;
+        }
         for a in self.cfg.mail_accounts.clone() {
             self.mail.probe_sign_in(&a);
         }
         self.mail.detect_gnupg();
-        self.modal = Some(Modal::mail_accounts(
+        self.open_modal(Modal::mail_accounts(
             MailDialog::new(self.cfg.mail_accounts.clone(), self.cfg.mail_sync_minutes, secrets::keyring_available())
                 .with_read_settings(self.cfg.mail_mark_read, self.cfg.mail_mark_read_secs)
                 .with_undo_secs(self.cfg.mail_undo_secs)

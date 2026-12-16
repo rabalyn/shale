@@ -24,8 +24,11 @@ impl ShaleApp {
 
     /// Open the dialog and count again (USE-001, USE-005).
     pub fn open_data_usage(&mut self) {
+        if self.refuse_for_dialog() {
+            return;
+        }
         self.usage_count();
-        self.modal = Some(Modal::DataUsage);
+        self.open_modal(Modal::DataUsage);
     }
 
     /// Count again in the background, for the vault that is open now: its outside links come from

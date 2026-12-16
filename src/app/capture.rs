@@ -56,7 +56,7 @@ impl ShaleApp {
             });
             return;
         }
-        self.modal = Some(Modal::CaptureMenu(Box::new(Menu::new(keys))));
+        self.open_modal(Modal::CaptureMenu(Box::new(Menu::new(keys))));
     }
 
     /// The menu, one frame; false: close it.
@@ -98,6 +98,10 @@ impl ShaleApp {
     }
 
     fn capture_start(&mut self, template: Template, text: Option<String>) -> Result<(), String> {
+        // a capture handed in from outside (`shale capture`) does not replace a dialog that holds something: it is refused before anything is recorded (#1519)
+        if let Some(why) = self.capture_refusal() {
+            return Err(why);
+        }
         let goal = target::parse(&template).map_err(|why| format!("The capture template “{}” cannot be used: {why}", template.name))?;
         // the capture belongs to this vault: moves are recorded from now on, and the answers never go into another vault (TPL-098)
         let root = self.vault.as_ref().ok_or("No vault is open")?.root.clone();
@@ -191,7 +195,7 @@ impl ShaleApp {
         window.props = props;
         window.front = front;
         window.set_given(given);
-        self.modal = Some(Modal::Capture(Box::new(window)));
+        self.open_modal(Modal::Capture(Box::new(window)));
     }
 
     /// The note an expanded `file` pattern names: the one of the vault when it is there (by name or by path), else where it is made.

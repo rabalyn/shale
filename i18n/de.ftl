@@ -621,6 +621,10 @@ dialog-text-load = Der Vault wurde gelesen, aber der Dialog „{ $dialog }“ is
 dialog-text-kept = Der Text des Dialogs „{ $dialog }“ wurde im Wiederherstellungsordner beiseitegelegt: { $path }
 dialog-text-lost = Der Text des Dialogs „{ $dialog }“ konnte nicht beiseitegelegt werden: { $why }
 dialog-text-unwritten = Der Dialog „{ $dialog }“ wurde mit dem geschlossen, was darin eingegeben war. Das wird nicht aufbewahrt
+dialog-text-busy = Der Dialog „{ $dialog }“ ist mit Text darin offen, deshalb wurde kein anderer Dialog geöffnet. Schließe ihn zuerst ab oder brich ihn ab
+dialog-text-import = Der Dialog „{ $dialog }“ ist mit Text darin offen, deshalb wurde nichts importiert. Schließe ihn zuerst ab oder brich ihn ab und lege die Dateien dann noch einmal ab
+dialog-text-paste = Der Dialog „{ $dialog }“ ist mit Text darin offen, deshalb wurde nichts eingefügt. Schließe ihn zuerst ab oder brich ihn ab und füge dann noch einmal ein
+dialog-text-capture = Der Dialog „{ $dialog }“ ist mit Text darin offen, deshalb wurde die Erfassung nicht gestartet. Schließe ihn zuerst ab oder brich ihn ab
 group-update-note-failed = Die Gruppenliste in „{ $name }“ konnte nicht aktualisiert werden: { $why }
 
 # Ein PDF in einer Notiz: Seiten, die die Grenzen eines Dokuments auslassen (PDF-048, #1277).

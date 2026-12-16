@@ -474,7 +474,7 @@ impl ShaleApp {
     /// The question is a dialog; it opens as soon as no other dialog is open, and not again after Not now.
     fn addons_move_show_question(&mut self) {
         if self.addons_move.phase == Phase::Asking && self.addons_move.question.is_some() && self.modal.is_none() {
-            self.modal = Some(super::Modal::AddonsMove);
+            self.open_modal(super::Modal::AddonsMove);
         }
     }
 

@@ -462,3 +462,38 @@ fn data_033_a_text_handed_in_is_held_while_only_the_differing_properties_are_ask
     // break: in `capture_prompted` (capture.rs) take out the call of `palette.carry`
     assert_eq!(holds(&app).as_deref(), Some("handed-in-1509"));
 }
+
+// spec: DATA-035
+#[test]
+fn data_035_a_capture_handed_in_from_outside_does_not_replace_a_dialog_that_holds_text_and_records_nothing() {
+    let root = vault_with_three_captures("capture-handed-over-dialog");
+    let mut app = app_on(&root);
+    let mut held = Window::new("Todo".to_string(), Dest::NewNote { folder: PathBuf::new(), name: "Idea".to_string(), prefix: false }, "start".to_string(), 0, Back { pane: 0, tab: 0, note: None, cursor: None });
+    held.text.push_str(" and the milk");
+    app.modal = Some(Modal::Capture(Box::new(held)));
+    let template = tpl::resolve(&root, &tpl::shipped(), "Inbox").unwrap();
+    let refused = app.capture_start(template, Some("handed-in-1509".to_string()));
+    // break: in `capture_start` take out the test `capture_refusal`
+    assert!(refused.as_ref().err().is_some_and(|why| why.contains("capture was not started") && why.contains("Capture")), "{refused:?}");
+    assert!(matches!(&app.modal, Some(Modal::Capture(w)) if w.text == "start and the milk"), "the window and its text stay");
+    assert!(!app.capture_follow.is_for(&root), "nothing was recorded for the capture");
+    app.modal = None;
+    let template = tpl::resolve(&root, &tpl::shipped(), "Inbox").unwrap();
+    assert!(app.capture_start(template, Some("handed-in-1509".to_string())).is_ok(), "the same capture works when the dialog is gone");
+}
+
+// spec: DATA-035
+#[test]
+fn data_035_a_capture_handed_in_does_not_take_over_the_box_of_the_palette_that_asks_with_typed_text() {
+    let root = vault_with_three_captures("capture-handed-over-palette");
+    let mut app = app_on(&root);
+    let ctx = egui::Context::default();
+    app.new_note_flow(&ctx);
+    app.palette.open.as_mut().expect("the name is asked").text = "name-typed-1509".to_string();
+    let template = tpl::resolve(&root, &tpl::shipped(), "Ask").unwrap();
+    let refused = app.capture_start(template, None);
+    // break: in `ShaleApp::dialog_text_of` (dialog_text.rs) give `Modal::Palette` the kind Nothing
+    assert!(refused.is_err(), "{refused:?}");
+    assert!(app.palette.is_open() && app.palette.open.as_ref().unwrap().text == "name-typed-1509", "the question is still open with its text");
+    assert!(matches!(app.modal, Some(Modal::Palette)));
+}

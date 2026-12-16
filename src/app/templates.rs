@@ -413,7 +413,7 @@ impl ShaleApp {
             self.toast("This template has no newer original");
             return;
         };
-        self.modal = Some(Modal::TemplateChanges(Box::new(Changes { key: n.key, rows: diff::compare(&n.mine, &n.original) })));
+        self.open_modal(Modal::TemplateChanges(Box::new(Changes { key: n.key, rows: diff::compare(&n.mine, &n.original) })));
     }
 
     /// "Keep my copy": its `template-base` becomes the newer original's, so the line goes (TPL-024).

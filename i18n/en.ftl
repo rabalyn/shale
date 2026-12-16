@@ -622,6 +622,10 @@ dialog-text-load = The vault has been read, but the dialog “{ $dialog }” is 
 dialog-text-kept = The text of the dialog “{ $dialog }” was put aside in the recovery folder: { $path }
 dialog-text-lost = The text of the dialog “{ $dialog }” could not be put aside: { $why }
 dialog-text-unwritten = The dialog “{ $dialog }” was closed with what was typed in it. That is not kept
+dialog-text-busy = The dialog “{ $dialog }” is open with text in it, so another dialog was not opened. Close or finish it first
+dialog-text-import = The dialog “{ $dialog }” is open with text in it, so nothing was imported. Close or finish it first, then drop the files again
+dialog-text-paste = The dialog “{ $dialog }” is open with text in it, so nothing was pasted. Close or finish it first, then paste again
+dialog-text-capture = The dialog “{ $dialog }” is open with text in it, so the capture was not started. Close or finish it first
 group-update-note-failed = Could not update the group list in “{ $name }”: { $why }
 
 # A PDF shown in a note: pages left out by the limits of one document (PDF-048, #1277).
