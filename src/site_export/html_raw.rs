@@ -168,6 +168,9 @@ pub struct Raw {
     pub code: Vec<Range<usize>>,
     /// the links in angle brackets (`<https://example.org>`, `<file:///x>`): where each one is and its address (SITE-105)
     pub autolinks: Vec<(Range<usize>, String)>,
+    /// the link reference definitions that count (`[r]: address "title"`, also in a quote or a list item, with the address on the next line): where the address
+    /// and the title stand, after the `:`, and the address (SITE-105)
+    pub definitions: Vec<(Range<usize>, String)>,
     /// what would hide the text below it
     pub problems: Vec<Problem>,
     /// the work of the scan of tags, in bytes read (the test of the linear bound)
@@ -195,11 +198,6 @@ impl Raw {
 
     pub fn in_literal(&self, pos: usize) -> bool {
         in_ranges(&self.literal, pos)
-    }
-
-    /// Whether `pos` is in code: a span, a fence or an indented block.
-    pub fn in_code(&self, pos: usize) -> bool {
-        in_ranges(&self.code, pos)
     }
 
     /// Whether `pos` is in raw HTML where no Markdown is read: an HTML block, a tag, or a text-only place.
@@ -236,14 +234,24 @@ struct Parsed {
     inline: Vec<Vec<Range<usize>>>,
     code: Vec<Range<usize>>,
     autolinks: Vec<(Range<usize>, String)>,
+    definitions: Vec<(Range<usize>, String)>,
 }
 
 fn parse(text: &str, mask: &[Range<usize>]) -> Parsed {
     let copy = copy_for_parser(text, mask);
     let options = Options::ENABLE_TABLES | Options::ENABLE_FOOTNOTES | Options::ENABLE_DEFINITION_LIST;
-    let mut found = Parsed { blocks: Vec::new(), inline: Vec::new(), code: Vec::new(), autolinks: Vec::new() };
+    let mut found = Parsed { blocks: Vec::new(), inline: Vec::new(), code: Vec::new(), autolinks: Vec::new(), definitions: Vec::new() };
     let mut open: Option<Vec<Range<usize>>> = None;
-    for (event, range) in Parser::new_ext(&copy, options).into_offset_iter() {
+    let parser = Parser::new_ext(&copy, options);
+    for (_, d) in parser.reference_definitions().iter() {
+        let span = copy.get(d.span.clone()).unwrap_or("");
+        if let Some(after) = after_label(span) {
+            found.definitions.push((d.span.start + after..d.span.start + span.trim_end().len().max(after), d.dest.to_string()));
+        }
+    }
+    // (the parser keeps them in a map, in no order)
+    found.definitions.sort_by_key(|(range, _)| range.start);
+    for (event, range) in parser.into_offset_iter() {
         match event {
             Event::Start(Tag::HtmlBlock) => open = Some(Vec::new()),
             Event::Html(_) => open.iter_mut().for_each(|lines| lines.push(range.clone())),
@@ -255,6 +263,16 @@ fn parse(text: &str, mask: &[Range<usize>]) -> Parsed {
         }
     }
     found
+}
+
+/// Where the address of the link reference definition `span` (`[label]: address`) may start: after the `:` that follows the first `]` without a `\` before it.
+fn after_label(span: &str) -> Option<usize> {
+    let b = span.as_bytes();
+    let mut i = 0;
+    while i < b.len() && b[i] != b']' {
+        i += if b[i] == b'\\' { 2 } else { 1 };
+    }
+    (b.get(i + 1) == Some(&b':')).then_some(i + 2)
 }
 
 /// The lines of an inline tag as a browser reads them: what `pulldown-cmark` gives for the tag has the marks of quotes and list items taken off the
@@ -649,10 +667,11 @@ fn merged(mut v: Vec<Range<usize>>) -> Vec<Range<usize>> {
 /// Look at `text`: its HTML blocks, its tags and text-only places, and what would hide the text below it. `math` are the
 /// ranges that Shale reads as math (`markdown::find_math`): Goldmark reads them before any HTML, so none is HTML here.
 pub fn analyse(text: &str, math: &[Range<usize>]) -> Raw {
-    if !text.contains('<') {
+    // (a text with no `<` can still have a link reference definition)
+    if !text.contains('<') && !text.contains("]:") {
         return Raw::default();
     }
-    let Parsed { blocks, inline, code, autolinks } = parse(text, math);
+    let Parsed { blocks, inline, code, autolinks, definitions } = parse(text, math);
     let mut segs: Vec<Seg> = Vec::new();
     let mut order: Vec<(usize, Seg)> = Vec::new();
     for b in &blocks {
@@ -680,6 +699,7 @@ pub fn analyse(text: &str, math: &[Range<usize>]) -> Raw {
     raw.literal = merged(std::mem::take(&mut raw.literal));
     raw.code = merged(code);
     raw.autolinks = autolinks;
+    raw.definitions = definitions;
     raw.blocks = blocks;
     raw
 }

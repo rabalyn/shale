@@ -112,13 +112,25 @@ const TAGS: &[&str] = &[
     "<a href=\"Private/Plan für Anna\">@</a>",
     "<base href=\"Private/Plan für Anna.md\">@",
     "<a href=\"Private/Plan für Anna.md\" onclick=\"x\">@</a>",
+    "<a\nhref=\"Private/Plan für Anna.md\">@</a>",
+    "<a\nhref=\"Private/Plan für Anna.md\" title=\"Private/Plan für Anna.md\"\nid=\"i\">@</a>",
+    "<a href=\"///home/anna/x.md\">@</a>",
+    "<a href=\"Private/\nPlan für\nAnna.md\">@</a>",
+    "<a title=\"file:///home/anna/x.md\">@</a>",
+    "<svg><rect fill=\"url(Private/photo of Anna.svg#g)\"/><text>@</text></svg>",
 ];
 
-/// The tags that CommonMark reads as a tag only in an HTML block (no blank between attributes, a `/` for the blank); in a paragraph they are text.
-const BLOCK_TAGS: &[&str] = &["<a href=\"Private/Plan für Anna.md\"title=\"t\">@</a>", "<a/href=\"Private/Plan für Anna.md\">@</a>", "<a/class=\"c\"/href='Private/Plan für Anna.md'/title=t>@</a>"];
+/// The tags that CommonMark reads as a tag only in an HTML block (no blank between attributes, a `/` for the blank, an end tag with attributes); in a paragraph they are text.
+const BLOCK_TAGS: &[&str] =
+    &["<a href=\"Private/Plan für Anna.md\"title=\"t\">@</a>", "<a/href=\"Private/Plan für Anna.md\">@</a>", "<a/class=\"c\"/href='Private/Plan für Anna.md'/title=t>@</a>", "<b>@</b href=\"Private/Plan für Anna.md\">"];
 
 /// What Markdown reads where an address is not in a tag: a link reference definition and a link in angle brackets (with no blank in it).
-const MARKDOWN: &[&str] = &["[@][r44]\n\n[r44]: <Private/Plan für Anna.md> \"Private/Plan für Anna.md\"", "<file:///home/anna/Private/Plan%20f%C3%BCr%20Anna.md> @"];
+const MARKDOWN: &[&str] = &[
+    "[@][r44]\n\n[r44]: <Private/Plan für Anna.md> \"Private/Plan für Anna.md\"",
+    "<file:///home/anna/Private/Plan%20f%C3%BCr%20Anna.md> @",
+    "- [@][r45]\n\n  [r45]:\n  Private/Plan%20für%20Anna.md",
+    "> [@][r46]\n>\n> [r46]: Private/Plan%20für%20Anna.md",
+];
 
 /// `text` with `first` in front of its first line and `rest` in front of the others.
 fn prefixed(text: &str, first: &str, rest: &str) -> String {
@@ -299,4 +311,15 @@ fn site_105_a_title_with_a_tag_with_an_address_is_its_words() {
     for never in NEVER {
         assert!(!site.contains(never), "{never} is in the site");
     }
+}
+
+// spec: SITE-105
+#[test]
+fn site_105_no_line_of_a_tag_is_left_empty_or_with_the_end_of_the_tag_in_front() {
+    let note = "<a\nhref=\"Private/Plan für Anna.md\">w0</a>\n\n<a href=\"Private/\nPlan für\nAnna.md\">w1</a>\n\n<a\nhref=\"Private/Plan für Anna.md\" title=\"Private/Plan für Anna.md\"\nid=\"i\">w2</a>\n\n\
+        <div>\n<b>w3</b href=\"Private/Plan für Anna.md\">\n</div>\n\n- [w4][r]\n\n  [r]:\n  Private/Plan%20für%20Anna.md \"t\"\n";
+    let e = vault("s105j", note, &[]).export();
+    let want = "<a\ndata-x>w0</a>\n\n<a\ndata-x\ndata-x>w1</a>\n\n<a\ndata-x\nid=\"i\">w2</a>\n\n<div>\n<b>w3</b>\n</div>\n\n- [w4][r]\n\n  [r]: <>\n";
+    assert_eq!(body(&page(&e, "n.md")), want);
+    assert!(e.warnings.iter().any(|w| w.contains("an end tag")), "{:?}", e.warnings);
 }

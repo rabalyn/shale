@@ -44,7 +44,11 @@ pub fn kind(raw: &str) -> Kind {
         };
     }
     if s.starts_with("//") {
-        return if s.contains('\\') { Kind::Other } else { Kind::WebOrPath(places(&slashed)) };
+        if s.contains('\\') {
+            return Kind::Other;
+        }
+        // (`///home/anna` has no host, and `//Private/Plan.md` has a name with no dot: no address of the web)
+        return if host_has_dot(&slashed[2..]) { Kind::WebOrPath(places(&slashed)) } else { Kind::Path(places(&slashed)) };
     }
     if slashed.starts_with("//") {
         return Kind::Other;
@@ -58,6 +62,11 @@ fn scheme_of(s: &str) -> Option<&str> {
     let mut chars = name.chars();
     let ok = chars.next().is_some_and(|c| c.is_ascii_alphabetic()) && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '.' | '-'));
     ok.then_some(name)
+}
+
+/// Whether the host at the start of `rest` (what follows `//`) has a dot, as every host of the web has.
+fn host_has_dot(rest: &str) -> bool {
+    rest.split(['/', '?', '#']).next().is_some_and(|host| host.trim_matches('.').contains('.'))
 }
 
 /// Whether `rest` (what follows `https:`) is `//` and a host.
@@ -175,6 +184,13 @@ fn legacy(name: &str) -> Option<&'static str> {
         "gt" | "GT" => ">",
         "quot" | "QUOT" => "\"",
         "nbsp" => "\u{a0}",
+        "auml" => "ä",
+        "ouml" => "ö",
+        "uuml" => "ü",
+        "Auml" => "Ä",
+        "Ouml" => "Ö",
+        "Uuml" => "Ü",
+        "szlig" => "ß",
         _ => return None,
     })
 }
@@ -304,7 +320,7 @@ pub fn style_is_safe(decoded: &str) -> bool {
 /// Whether `a` is a web address or a place of the page.
 fn is_web(a: &str) -> bool {
     let a: String = a.chars().filter(|c| !c.is_whitespace()).collect();
-    a.starts_with("http://") || a.starts_with("https://") || a.starts_with('#') || (a.starts_with("//") && !a.starts_with("///"))
+    a.starts_with("http://") || a.starts_with("https://") || a.starts_with('#') || a.strip_prefix("//").is_some_and(host_has_dot)
 }
 
 /// `s` without its `/* … */` comments (one that is never closed takes the rest).

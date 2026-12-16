@@ -34,10 +34,8 @@ pub fn tag_name(tag: &str) -> String {
 pub fn parse_attrs(tag: &str) -> Vec<Attr> {
     let b = tag.as_bytes();
     let mut out = Vec::new();
-    if b.get(1) == Some(&b'/') {
-        return out;
-    }
-    let mut i = 1;
+    // (an end tag has none for a browser, but what is typed in it is in the page)
+    let mut i = if b.get(1) == Some(&b'/') { 2 } else { 1 };
     while i < b.len() && !is_blank(b[i]) && !matches!(b[i], b'/' | b'>') {
         i += 1;
     }

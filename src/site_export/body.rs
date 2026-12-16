@@ -558,7 +558,7 @@ fn link_edits(env: &Env, st: &mut State, from: &Path, body: &str, raw: &Raw, mat
             let in_line = crate::reader::embed_is_in_a_line(body, &l.range);
             let piece = render_link(env, st, from, &l, in_line);
             let written = if form == Form::Html {
-                match piece.html(tag.map(img_attrs).as_ref()) {
+                match piece.html(tag.map(|t| own_attrs(env, from, t)).as_ref()) {
                     Html::Text(text) => late.clean(text),
                     Html::Short(code) => late.done(code),
                 }
@@ -615,6 +615,15 @@ pub fn convert(env: &Env, st: &mut State, from: &Path, body: &str) -> String {
     keep.extend(math);
     dollar_edits(&text, &keep, &raw, &mut edits);
     late.assemble(&apply(&text, &mut edits))
+}
+
+/// The attributes of a picture tag of the note that the page keeps; a text that is only the path of a note or file that is not published goes (SITE-105).
+fn own_attrs(env: &Env, from: &Path, tag: &str) -> super::html_form::ImgAttrs {
+    let mut a = img_attrs(tag);
+    for text in [&mut a.alt, &mut a.title] {
+        *text = text.take().filter(|t| !html_addr::unpublished_path(env, from, t));
+    }
+    a
 }
 
 /// Where line `k` (counted from 0) of `text` starts.

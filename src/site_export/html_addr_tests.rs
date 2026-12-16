@@ -304,3 +304,23 @@ fn site_105_a_title_or_a_property_shows_no_tag_with_an_address_that_is_not_a_web
         assert_eq!(without_address_tags(typed), shown, "{typed}");
     }
 }
+
+// spec: SITE-105
+#[test]
+fn site_105_an_address_without_a_host_of_the_web_is_a_path_and_an_end_tag_shows_its_attributes() {
+    for a in ["///home/anna/x.md", "//Private/Plan.md", "//home/anna/x.md", "//./x.md"] {
+        assert!(path(a), "{a:?}: {:?}", kind(a));
+    }
+    assert!(!style_is_safe("background: url(//home/anna/a.png)"));
+    assert_eq!(attrs("</a href=\"Private/x.md\">"), [pair("href", Some("Private/x.md"))]);
+}
+
+// spec: SITE-105
+#[test]
+fn site_105_a_link_definition_is_found_where_markdown_reads_one_and_nowhere_else() {
+    let text = "[a]: Private/a.md \"t\"\n\n- [b]: Private/b.md\n\n> [c]:\n> Private/c.md\n\n[d\\]d]: <Private/d e.md>\n\n    [code]: Private/f.md\n\n```\n[g]: Private/g.md\n```\n\nwords\n[h]: Private/h.md\n\n[^1]: Private/i.md\n";
+    let found = analyse(text, &[]).definitions;
+    assert_eq!(found.iter().map(|(_, a)| a.as_str()).collect::<Vec<_>>(), ["Private/a.md", "Private/b.md", "Private/c.md", "Private/d e.md"]);
+    assert_eq!(&text[found[0].0.clone()], " Private/a.md \"t\"", "the address and the title, after the `:`");
+    assert_eq!(&text[found[3].0.clone()], " <Private/d e.md>", "an escaped `]` does not end the label");
+}

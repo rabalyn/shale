@@ -96,7 +96,8 @@ Changing a rule changes no note. Shale reads the rules and your notes and never 
   two notes share, a path of your computer, `file:///home/…`, `javascript:` and every other kind of address) is taken out of the tag: the
   tag and its words stay, and the summary of the export names the note, the tag and the line, never the address. In the same way a
   `style` that loads a file which is not a web address, a `srcdoc` and any other attribute that is only the path of a note or file
-  that is not published (`title="Private/Plan.md"`) are taken out, and so are a reference link `[r]: Private/Plan.md` that points
+  that is not published (`title="Private/Plan.md"`), begins with `file:` or loads a file with `url(…)` are taken out, as are the
+  attributes of an end tag (`</a title="x">`), and so are a reference link `[r]: Private/Plan.md` that points
   there and a link in angle brackets such as `<file:///home/…>`. What stays as you typed it: a path in the middle of a sentence
   (`title="see Private/Plan.md"`), the text of a `<script>` or `<style>`, a comment that stays on the page, the title of a Markdown
   link, and a tag that Markdown does not read as a tag (no blank between its attributes, in a paragraph), which shows as characters.

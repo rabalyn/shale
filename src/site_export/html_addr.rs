@@ -130,8 +130,11 @@ pub fn clean(env: &Env, st: &mut State, from: &Path, text: &str, raw: &Raw, late
     let mut pass = Pass { env, st, from, text, late, edits: Vec::new(), held: Vec::new() };
     if !raw.texts.is_empty() {
         // (a picture tag that `markdown::find_links` reads is written whole by `html_form`: the theme's picture, with the address of the site)
-        let own: BTreeSet<usize> = markdown::find_links(text).into_iter().filter(|l| text.get(l.range.clone()).is_some_and(|t| t.starts_with('<'))).map(|l| l.range.start).collect();
-        for tag in raw.texts.iter().filter(|t| !own.contains(&t.start)) {
+        // (only when both read the same tag, and no math is in it: what one of them leaves of it would stay as typed)
+        let math = markdown::find_math(text);
+        let picture = |l: &markdown::LinkSpan| text[l.range.clone()].starts_with('<') && !math.iter().any(|m| m.range.start < l.range.end && l.range.start < m.range.end);
+        let own: BTreeSet<(usize, usize)> = markdown::find_links(text).into_iter().filter(picture).map(|l| (l.range.start, l.range.end)).collect();
+        for tag in raw.texts.iter().filter(|t| !own.contains(&(t.start, t.start + t.joined.len()))) {
             pass.tag(tag);
         }
     }
@@ -156,6 +159,15 @@ impl Pass<'_, '_> {
         let joined = tag.joined.as_str();
         let name = tag_name(joined);
         let attrs = parse_attrs(joined);
+        if joined.starts_with("</") {
+            // (an end tag has no attributes: a browser drops them, and the page would still hold them)
+            if let (Some(first), Some(last)) = (attrs.first(), attrs.last()) {
+                let edit = replace_in(self.text, tag, back_over_blanks(joined, first.whole.start)..last.whole.end, "", true);
+                self.edits.extend(edit);
+                self.hold("an end tag".into(), "</".into(), tag.start, "it has attributes, which an end tag cannot have".into());
+            }
+            return;
+        }
         let refresh = name == "meta" && attrs.iter().any(|a| is_refresh(joined, a));
         let who: String = name.chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | ':')).take(20).collect();
         for a in &attrs {
@@ -164,18 +176,14 @@ impl Pass<'_, '_> {
             let act = self.act(&attr, &joined[value], refresh);
             let (edit, held) = match act {
                 Act::Keep => continue,
-                Act::Replace { text, held } => (self.replace(tag, a.whole.clone(), &format!("{}=\"{}\"", &joined[a.name.clone()], text)), held),
-                Act::Drop => (self.replace(tag, back_over_blanks(joined, a.whole.start)..a.whole.end, filler(joined, a)), true),
+                Act::Replace { text, held } => (replace_in(self.text, tag, a.whole.clone(), &format!("{}=\"{}\"", &joined[a.name.clone()], text), true), held),
+                Act::Drop => (replace_in(self.text, tag, back_over_blanks(joined, a.whole.start)..a.whole.end, "", true), true),
             };
             self.edits.extend(edit);
             if held {
                 self.hold(format!("<{who}>"), format!("<{who}"), tag.start, said(&attr, refresh));
             }
         }
-    }
-
-    fn replace(&self, tag: &TagText, r: Range<usize>, with: &str) -> Vec<(Range<usize>, String)> {
-        replace_in(self.text, tag, r, with)
     }
 
     /// What becomes of the attribute `name` with the value `value` (as typed).
@@ -185,7 +193,7 @@ impl Pass<'_, '_> {
             "style" | "srcdoc" => Act::Drop,
             "content" if refresh => self.refresh(value),
             n if ADDRESS_ATTRS.contains(&n) => self.address(n, value),
-            _ if self.is_unpublished_path(value) => Act::Drop,
+            _ if self.is_unpublished_path(value) || loads_a_file(value) => Act::Drop,
             _ => Act::Keep,
         }
     }
@@ -262,24 +270,19 @@ impl Pass<'_, '_> {
     }
 
     /// The link reference definitions of the text (`[r]: Private/Plan.md "title"`): Goldmark reads them, and the address of one that a link of the page
-    /// uses is written by the theme as it is. One with a destination that is not a web address is rewritten (the address of the site) or has none (`<>`).
+    /// uses is written by the theme as it is. One with a destination that is not a web address is rewritten (the address of the site) or has none (`<>`), and
+    /// its title goes with it (it can be the path again).
     fn definitions(&mut self, raw: &Raw) {
-        let fenced = markdown::fenced_code_lines(self.text);
-        for (n, (off, line)) in markdown::lines_with_offsets(self.text).into_iter().enumerate() {
-            if fenced.get(n).copied().unwrap_or(false) || raw.in_code(off) || raw.block_at(off).is_some() || raw.in_literal(off) {
-                continue;
-            }
-            let Some(dest) = definition_destination(line) else { continue };
-            let typed = line[dest.clone()].trim_start_matches('<').trim_end_matches('>');
-            let written = match self.fate(typed) {
+        for (range, address) in &raw.definitions {
+            let written = match self.fate(address) {
                 Fate::Keep => continue,
-                Fate::Site(url) => format!("<{url}>"),
+                Fate::Site(url) => format!(" <{url}>"),
                 Fate::Held => {
-                    self.hold("a link definition".into(), "[".into(), off, "its address is not a web address".into());
-                    "<>".to_string()
+                    self.hold("a link definition".into(), "[".into(), range.start, "its address is not a web address".into());
+                    " <>".to_string()
                 }
             };
-            self.edits.push((off + dest.start..off + line.trim_end_matches('\r').len(), written));
+            self.edits.push((range.clone(), written));
         }
     }
 
@@ -299,15 +302,24 @@ impl Pass<'_, '_> {
     }
 }
 
+/// Whether the value of an attribute that is no `style` (`fill`, `filter` and `mask` of SVG) loads a file with `url(…)` that is not a web address.
+fn loads_a_file(value: &str) -> bool {
+    html_url::decode_entities(value).is_some_and(|d| d.to_ascii_lowercase().contains("url(") && !html_url::style_is_safe(&d))
+}
+
 /// The edits that put `with` in the place of the bytes `r` of the tag in `text`: in the first line of them; a line break in them stays, with the marks of a quote in
-/// front of the next line.
-fn replace_in(text: &str, tag: &TagText, r: Range<usize>, with: &str) -> Vec<(Range<usize>, String)> {
+/// front of the next line. `in_tag`: the tag around them stays, and a line that would be empty or begin with the `>` of the tag gets an attribute with no value,
+/// because an empty line would end the paragraph that the tag is in, and a `>` in front would begin a quote.
+fn replace_in(text: &str, tag: &TagText, r: Range<usize>, with: &str, in_tag: bool) -> Vec<(Range<usize>, String)> {
     tag.places(r)
         .into_iter()
         .enumerate()
         .map(|(i, p)| {
             let end = p.start + text[p.clone()].trim_end_matches(['\n', '\r']).len();
-            (p.start..end, if i == 0 { with.to_string() } else { String::new() })
+            let with = if i == 0 { with } else { "" };
+            let before = &text[text[..p.start].rfind('\n').map_or(0, |n| n + 1)..p.start];
+            let alone = before.trim_matches([' ', '\t', '>']).is_empty() && matches!(text.as_bytes().get(end), None | Some(b'\n' | b'\r' | b' ' | b'\t' | b'>' | b'/'));
+            (p.start..end, if in_tag && alone && with.is_empty() { "data-x".to_string() } else { with.to_string() })
         })
         .collect()
 }
@@ -328,7 +340,7 @@ pub fn without_address_tags(value: &str) -> String {
             (ADDRESS_ATTRS.contains(&name.as_str()) && html_url::kind(typed) != Kind::Plain) || name == "srcdoc" || (name == "style" && !html_url::decode_entities(typed).is_some_and(|d| html_url::style_is_safe(&d)))
         });
         if held {
-            edits.extend(replace_in(value, tag, 0..tag.joined.len(), ""));
+            edits.extend(replace_in(value, tag, 0..tag.joined.len(), "", false));
         }
     }
     edits.extend(raw.autolinks.iter().filter(|(_, address)| html_url::kind(address) == Kind::Other).map(|(range, _)| (range.clone(), String::new())));
@@ -353,7 +365,7 @@ fn said(name: &str, refresh: bool) -> String {
         "srcdoc" => "its srcdoc is a page of its own".into(),
         "content" if refresh => "the address of the refresh is not published or not a web address".into(),
         n if ADDRESS_ATTRS.contains(&n) => format!("the address in {n} is not published, is missing or is not a web address"),
-        _ => "an attribute is the path of a note or file that is not published".into(),
+        _ => "an attribute names a note or file that is not published".into(),
     }
 }
 
@@ -376,24 +388,14 @@ fn back_over_blanks(tag: &str, mut at: usize) -> usize {
     at
 }
 
-/// What stands where the attribute `a` of `tag` goes: nothing, or, when it is alone on its line, an attribute with no value, so that no line of the tag is empty:
-/// an empty line would end the paragraph that the tag is in (and a lone `/` would make it no tag for Markdown).
-fn filler(tag: &str, a: &Attr) -> &'static str {
-    let b = tag.as_bytes();
-    let line_start = b.get(back_over_blanks(tag, a.whole.start).wrapping_sub(1)) == Some(&b'\n');
-    let line_end = b.get(a.whole.end).is_none_or(|c| matches!(c, b'\n' | b'\r'));
-    if line_start && line_end {
-        "data-x"
-    } else {
-        ""
-    }
-}
-
 /// Whether `value`, whole, is the path of a note or file of the vault that is not published (`names_unpublished` of the module's rule for any other attribute).
-/// It has a `/` or a file extension; a value with more in it is free text.
+/// It has a `/` or a file extension; a value with more in it is free text. A `file:` address is one too, wherever it leads.
 pub fn unpublished_path(env: &Env, from: &Path, value: &str) -> bool {
     let Some(decoded) = html_url::decode_entities(value) else { return false };
     let s = decoded.trim();
+    if s.get(..5).is_some_and(|f| f.eq_ignore_ascii_case("file:")) {
+        return true;
+    }
     if s.is_empty() || !(s.contains('/') || s.contains('\\') || Path::new(s).extension().is_some()) {
         return false;
     }
@@ -411,26 +413,4 @@ fn published(env: &Env, from: &Path, rel: &Path, target: &str) -> bool {
         Some(FileKind::Text | FileKind::Other) => file_allowed(rel) && body::site_refusal(&env.vault.abs(rel)).is_none() && !env.private_files.contains(rel),
         _ => false,
     }
-}
-
-/// The destination of the link reference definition `line` (`[label]: dest "title"`, also behind the `>` of a quote), as a range of the line: `<…>` with its
-/// brackets, or the word.
-fn definition_destination(line: &str) -> Option<Range<usize>> {
-    let lead = line.len() - line.trim_start_matches([' ', '>']).len();
-    let rest = &line[lead..];
-    if !rest.starts_with('[') || rest.starts_with("[^") || rest.starts_with("[[") {
-        return None;
-    }
-    let close = rest.find("]:")?;
-    if rest[1..close].contains(['[', ']']) {
-        return None;
-    }
-    let after = &rest[close + 2..];
-    let start = lead + close + 2 + (after.len() - after.trim_start().len());
-    let tail = &line[start..];
-    let len = if tail.starts_with('<') { tail.find('>')? + 1 } else { tail.find(char::is_whitespace).unwrap_or(tail.len()) };
-    // (what follows the destination is a title, in `"`, `'` or `()`, or nothing: else the line is a paragraph)
-    let title = tail[len..].trim();
-    let is_title = title.is_empty() || [('"', '"'), ('\'', '\''), ('(', ')')].iter().any(|(open, close)| title.len() >= 2 && title.starts_with(*open) && title.ends_with(*close));
-    (len > 0 && is_title).then_some(start..start + len)
 }
