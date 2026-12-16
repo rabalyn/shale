@@ -5,11 +5,12 @@
 use super::device::{self, Devices};
 use super::grant::WriteGrant;
 use super::page::name_of;
+use super::runs::{Given, RunCall};
 use super::scheduler::{Done, Outcome, Target};
 use super::target::target_of;
 use super::AddonsApp;
 use crate::chat::Waker;
-use crate::extension::accounts::form::{secret_fields, Form};
+use crate::extension::accounts::form::{secret_fields, Answer, CallSecret, Form, RowState};
 use crate::extension::accounts::login_form::LoginForm;
 use crate::extension::accounts::{self, credential, model, Account};
 use crate::extension::services::propose::{Grant, Outcome as Written};
@@ -17,11 +18,12 @@ use crate::logins::Login;
 use crate::vault::Vault;
 use crate::vault_state::VaultSettings;
 use serde_json::{json, Map, Value};
-use shale_source_protocol::{methods, InvokeParams, Manifest, NeedsConfirm};
+use shale_source_protocol::{feature, methods, InvokeParams, Manifest, NeedsConfirm};
 use std::collections::BTreeMap;
 use std::io;
 use std::path::Path;
 use std::time::Instant;
+use zeroize::Zeroizing;
 
 /// What a scheduled cleanup asks of an add-on's cache (USE-029, EXT-102): which cache, how old a note may be and what happens to an older one.
 pub struct Prune<'a> {
@@ -72,6 +74,16 @@ fn run_was_clean(done: &Done) -> bool {
 /// Whether a manifest describes accounts: a schema or a credential (an add-on without either has none to draw).
 fn has_accounts(m: &Manifest) -> bool {
     m.account_schema.is_some() || m.credential.is_some()
+}
+
+/// The features a call of the form needs the add-on to speak (EXT-390): none for most add-ons; a calendar add-on's `invoke` asks the host for the versions of items,
+/// writes and the discovery of collections (EXT-192, CalDAV's `NEEDED`), which the call then announces.
+pub(super) fn form_needs(m: &Manifest) -> Vec<&'static str> {
+    if m.families.contains(&shale_source_protocol::Family::Icalendar) {
+        vec![feature::ITEM_VERSIONS, feature::ITEM_WRITE, feature::COLLECTION_DISCOVERY]
+    } else {
+        Vec::new()
+    }
 }
 
 /// Makes the entries of the busy list for the notes the writers write (`writing`, by add-on) say what `reports` (the finished and the handed over
@@ -283,10 +295,10 @@ impl AddonsApp {
         self.form = None;
     }
 
-    /// The request that a press of the row action of list `list` makes for row `row` of the open form (EXT-104): the add-on's id, the `invoke`
-    /// of the manifest action with the row's columns as its parameters (and the global fetch window as `horizon_months`, ZAM-049), the account's
-    /// record as the form holds it now (never a secret), and what the form remembers of the question (`Form::asked`). None: no such row action.
-    pub fn row_request(&self, list: &str, row: usize) -> Option<(String, InvokeParams, Value)> {
+    /// The request that a press of the row action of list `list` makes for row `row` of the open form (EXT-104): the id of the manifest action, its parameters
+    /// (the row's columns, and the global fetch window as `horizon_months`, ZAM-049) and what the form remembers of the question (`Form::asked`). None: no
+    /// such row action.
+    pub fn row_request(&self, list: &str, row: usize) -> Option<(String, Value, Value)> {
         let form = self.form.as_ref()?;
         let manifest = self.manifest(&form.addon)?;
         let action = manifest.account_schema.as_ref()?.fields.iter().find(|f| f.id == list)?.row_action.as_ref()?;
@@ -295,19 +307,65 @@ impl AddonsApp {
         if let (Some(months), Some(object)) = (self.horizons.get(&form.addon), params.as_object_mut()) {
             object.insert("horizon_months".into(), json!(months));
         }
-        let invoke = InvokeParams { account: form.account.id.clone(), action: action.action.clone(), items: vec![], params, record: Some(super::target::record_of(&accounts::logins::resolve(&form.account, &self.logins), Some(&manifest))) };
-        Some((form.addon.clone(), invoke, asked))
+        Some((action.action.clone(), params, asked))
     }
 
-    /// The request that a press of the button of account action `action` makes for the open form (EXT-104, #1101): the add-on's id and the `invoke`
-    /// of the manifest action (one with `account` set) with the account's record as the form holds it now (never a secret). None: no form, or no
-    /// such account action.
-    pub fn action_request(&self, action: &str) -> Option<(String, InvokeParams)> {
-        let form = self.form.as_ref()?;
-        let manifest = self.manifest(&form.addon)?;
-        manifest.actions.iter().find(|a| a.account && a.id == action)?;
-        let record = super::target::record_of(&accounts::logins::resolve(&form.account, &self.logins), Some(&manifest));
-        Some((form.addon.clone(), InvokeParams { account: form.account.id.clone(), action: action.to_string(), items: vec![], params: json!({}), record: Some(record) }))
+    /// The row action of list `list` was pressed for row `row` of the open form (EXT-104, ZAM-015, EXT-390): a call of its own is made from the account as the
+    /// form holds it, and runs on a job; its answer comes to [`Form::poll_calls`] and `notify` repaints the window when it is there. A row whose call is
+    /// running starts no second one.
+    pub fn press_row(&mut self, list: &str, row: usize, notify: impl FnOnce() + Send + 'static) {
+        let Some((action, params, asked)) = self.row_request(list, row) else { return };
+        if self.form.as_ref().is_some_and(|f| f.row_running(list, row)) {
+            return;
+        }
+        let started = self.start_form_call(&action, params, notify);
+        let Some(form) = self.form.as_mut() else { return };
+        match started {
+            Ok(answer) => form.start_call(list, row, asked, answer),
+            Err(why) => form.fail_call(list, row, asked, why),
+        }
+    }
+
+    /// The button of account action `action` of the open form was pressed (EXT-104, #1101, EXT-390): like [`AddonsApp::press_row`], with the account as the
+    /// parameters-less `invoke` of the manifest action (one with `account` set). No form, no such account action, or one that is running: nothing happens.
+    pub fn press_action(&mut self, action: &str, notify: impl FnOnce() + Send + 'static) {
+        let Some(form) = self.form.as_ref() else { return };
+        let declared = self.manifest(&form.addon).is_some_and(|m| m.actions.iter().any(|a| a.account && a.id == action));
+        if !declared || form.action_state(action) == RowState::Running {
+            return;
+        }
+        let started = self.start_form_call(action, json!({}), notify);
+        let Some(form) = self.form.as_mut() else { return };
+        match started {
+            Ok(answer) => form.start_action(action, answer),
+            Err(why) => form.fail_action(action, why),
+        }
+    }
+
+    /// Makes the call of the open form (see [`AddonsApp::form_call`]) and runs `invoke` of `action` on a job of its own; the answer comes through the result.
+    fn start_form_call(&self, action: &str, params: Value, notify: impl FnOnce() + Send + 'static) -> Result<Answer, String> {
+        let mut call = self.form_call()?;
+        let action = action.to_string();
+        Ok(crate::jobs::spawn(move || call.invoke(&action, params), notify))
+    }
+
+    /// The call a button of the open form makes (EXT-390): a short-lived helper of its own, made from the account as the form holds it now (never from the
+    /// settings) with its own connection service. Nothing is started, and the reason is in words, when the add-on is off or not installed, the address is
+    /// wrong, or there is no secret to use ([`Form::call_secret`]); nothing about the account stays behind, and nothing goes to the running add-on.
+    pub(super) fn form_call(&self) -> Result<RunCall, String> {
+        let form = self.form.as_ref().ok_or("There is no form.")?;
+        let manifest = self.manifest(&form.addon).ok_or_else(|| format!("{} is not installed any more.", name_of(&form.addon)))?;
+        let runner = self.runner();
+        runner.up(&form.addon)?;
+        if let Some(why) = form.call_problem(&manifest) {
+            return Err(why);
+        }
+        let secret = match form.call_secret(&manifest, &self.logins)? {
+            CallSecret::Typed(typed) => Some(Zeroizing::new(typed.expose().to_string())),
+            CallSecret::Stored | CallSecret::Login => None,
+        };
+        let given = Given { account: form.account.clone(), secret };
+        runner.call_given(&form.addon, given, &form_needs(&manifest), &|id, helper, caps| self.env.launchers.launcher(id, helper, caps))
     }
 
     /// A form for a new account of add-on `id`; false when the add-on has no manifest that describes accounts.
