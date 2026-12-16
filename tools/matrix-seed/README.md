@@ -38,6 +38,10 @@ The Forgejo CI has a tenant of its own (#1103, CHAT-560): other users (`alice-ci
 
 - `matrix-seed seed [--force]`, `status`, `verify-responder` (the other device of the verification tests),
   `check-restore`; `--help` says the rest.
+- The local stack of `tests/matrix-env` (DEV-178, #1349): `SHALE_MATRIX_TEST_LOGIN=password` in the env file (with `SHALE_MATRIX_TEST_<NAME>_PASSWORD` for alice,
+  bob and carol, who are `anna`, `tom` and `grace` there) makes the tool log in with the homeserver's password login instead of the MAS admin API;
+  `matrix-env.sh` writes that file into its own git-ignored folder, and `seed-stack` makes only what a real client must do there (cross-signing, key
+  backup, one encrypted room). The behaviour for the homelab stack is unchanged (no `LOGIN` value: MAS).
 - `seed-send` (#862; `seed` includes it; idempotent, only what is missing): the sending tests' stack. Bob gets
   cross-signing and alice (SEEDALICE) signs his identity, so a new device of alice that unlocks her keys counts him as
   verified (CHAT-516); bob gets a second device `SEEDBOB2` that nobody signs (manifest user `bob2`); the rooms

@@ -1,5 +1,5 @@
 //! Seeds the Matrix test stack (rabalyn/shale#757, epic #764). Subcommands: `seed [--force]`,
-//! `seed-notify`, `seed-send` (#862), `receipt-seen`, `status`, `verify-responder`, `check-restore`, `scratch-room`, `scratch-send`, `scratch-edit`,
+//! `seed-notify`, `seed-send` (#862), `seed-stack` (the local stack, DEV-178), `receipt-seen`, `status`, `verify-responder`, `check-restore`, `scratch-room`, `scratch-send`, `scratch-edit`,
 //! `scratch-redact`, `scratch-clean` (a room of bob's own for tests that change messages, rabalyn/shale#827); gaia-ansible runs it
 //! (`playbooks/matrix-test-seed.yml`).
 // matrix-sdk's futures nest deep enough for `tokio::spawn`'s Send check
@@ -13,6 +13,7 @@ mod notify;
 mod scratch;
 mod seed;
 mod send;
+mod stack;
 mod testfiles;
 mod verify;
 
@@ -56,6 +57,9 @@ enum Command {
     /// Add what is missing for the env tests of sending (#862): a bob whom alice has verified, a second device of bob
     /// that nobody signed, a second encrypted room and an unencrypted one (when the server allows it); `seed` includes it
     SeedSend,
+    /// The local stack of `tests/matrix-env` (DEV-178, login by password): cross-signing and the key backup of alice, and one encrypted room of
+    /// alice and bob; alice's seeding device stays for `verify-responder`. Not the rooms of `seed`
+    SeedStack,
     /// Bob waits for the public read receipt of alice on an event and prints `receipt: seen` or `receipt: none` (#862)
     ReceiptSeen {
         #[arg(long)]
@@ -157,6 +161,7 @@ async fn main() -> Result<()> {
     match cli.command {
         Command::Status => status(&dirs),
         Command::SeedNotify => notify::seed_notify(&envfile::Env::load(&env_file)?, &dirs).await,
+        Command::SeedStack => stack::seed_stack(&envfile::Env::load(&env_file)?, &dirs).await,
         Command::SeedSend => send::seed_send(&envfile::Env::load(&env_file)?, &dirs).await,
         Command::ReceiptSeen { room, event, wait_secs } => send::receipt_seen(&envfile::Env::load(&env_file)?, &dirs, &room, &event, Duration::from_secs(wait_secs)).await,
         Command::Seed { force } => seed::seed(&envfile::Env::load(&env_file)?, &dirs, force).await,

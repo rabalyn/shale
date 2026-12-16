@@ -141,11 +141,13 @@ def soft(what, *args, **kw):
 
 
 def seed():
+    if os.path.exists(os.path.join(STATE, "seeded-at")):  # written last
+        print("already seeded")
+        return
     tokens = {u: token_for(u) for u in USERS}
     me = api(tokens["anna"], "GET", "/api/v1/accounts/verify_credentials")
     if me.get("statuses_count", 0) > 0:
-        print("already seeded")
-        return
+        raise SystemExit("an earlier seeding stopped half way: run feeds-env.sh reset, then up")
     ids = {u: api(tokens[u], "GET", "/api/v1/accounts/verify_credentials")["id"] for u in USERS}
     for u, name in USERS.items():
         soft("profile of " + u, tokens[u], "PATCH", "/api/v1/accounts/update_credentials", {"display_name": name, "note": "An invented person of the Shale feeds test stack."})
@@ -176,7 +178,7 @@ def seed():
     post(tokens["grace"], "I finished it on the ferry. Worth the weight.", 12, in_reply_to_id=r1["id"])
     post(tokens["grace"], "The captain did it, and the cat knew all along.", 11, spoiler_text="Book club spoilers", sensitive=True)
     post(tokens["tom"], "Exactly this: small boards, small libraries, small joys.", 10, quoted_status_id=book["id"])
-    post(tokens["grace"], "Sourdough at the quay market on Saturday: bring your own jar. @anna saved you a loaf.", 6)
+    post(tokens["grace"], "Sourdough at the quay market on Saturday: bring your own jar. @anna, I saved you a loaf.", 6)
     poll = post(tokens["anna"], "Which evening for the harbour clean-up?", 5, poll={"options": ["Friday", "Saturday", "Sunday"], "expires_in": 604800, "multiple": False, "hide_totals": False})
     api(tokens["tom"], "POST", "/api/v1/polls/%s/votes" % poll["poll"]["id"], {"choices": [1]})
     api(tokens["grace"], "POST", "/api/v1/polls/%s/votes" % poll["poll"]["id"], {"choices": [1]})

@@ -250,6 +250,16 @@ fn python_part(part: &str) -> Option<String> {
     Some(text)
 }
 
+// spec: DEV-179
+#[test]
+fn dev_179_a_seed_that_stopped_half_way_is_refused_and_not_called_done() {
+    if let Some(text) = python_part("seed") {
+        for line in ["a half-made seed is refused", "a finished seed is left alone"] {
+            assert!(text.contains(&format!("ok {line}")), "{line}: {text}");
+        }
+    }
+}
+
 // spec: DEV-179, DEV-180
 #[test]
 fn dev_180_the_front_passes_a_request_and_its_answer_on_unchanged() {

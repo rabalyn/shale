@@ -7,6 +7,8 @@ notes/
 /tests/mail-env/certs/
 /tests/caldav-env/certs/
 /tests/forgejo-env/certs/
+/tests/matrix-env/certs/
+/tests/matrix-env/.work/
 /tests/zammad-env/.work/
 /tests/xwiki-env/.work/
 lcov.info

@@ -6,6 +6,7 @@ service (video.bsky.app) when the fence gives it those names. Python standard li
 """
 import argparse
 import base64
+import calendar
 import hashlib
 import json
 import os
@@ -39,7 +40,7 @@ def iso(t):
 
 
 def parse_iso(s):
-    return int(time.mktime(time.strptime(s[:19], "%Y-%m-%dT%H:%M:%S"))) - time.timezone
+    return calendar.timegm(time.strptime(s[:19], "%Y-%m-%dT%H:%M:%S"))
 
 
 def b32(data):

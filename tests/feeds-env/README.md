@@ -94,15 +94,9 @@ Invented, believable English: a self-thread of three posts (Grace, the ferry tim
 
 ## The fence (tests/ui-env)
 
-What `tests/ui-env/ui-env.sh` needs for this stack (not edited here, #1347 is rewriting it): the table entry
+`tests/ui-env/ui-env.sh run --stacks feeds` gives the stack its names on the internal network (project `shale-feeds-env`, the service `front` holds the network, the CA is `data/certs/ca.crt`; with another data folder the path changes), and mounts the CA at `/certs/feeds/ca.crt`. A recipe adds `env = SSL_CERT_FILE=/certs/feeds/ca.crt`, the account entries `out/accounts.toml` as the `--config`, and `out/fake-secrets` as `FAKE_SECRET_DIR` (a mount at the place the pretend tool reads). `plc.directory` and `video.bsky.app` are aliases only inside the fence, where they lead to this container and nowhere else.
 
-```
-feeds) echo "shale-feeds-env front social.shale.test bsky.shale.test plc.directory video.bsky.app tests/feeds-env/data/certs/ca.crt" ;;
-```
-
-(project `shale-feeds-env`, the service `front` holds the network, the CA is `data/certs/ca.crt`; with another data folder the path changes), the mount `-v <ca>:/certs/feeds/ca.crt:ro` and `env = SSL_CERT_FILE=/certs/feeds/ca.crt` in a recipe, the account entries `out/accounts.toml` as the `--config`, and `out/fake-secrets` as `FAKE_SECRET_DIR` (a mount at the place the pretend tool reads). `plc.directory` and `video.bsky.app` are aliases only inside the fence, where they lead to this container and nowhere else.
-
-**The fence must give the stack a public-looking address.** Shale loads every picture, avatar and video of a post with `media_download::download_up_to` (`src/media_download.rs:19`), which only talks to hosts whose addresses are *public* (`http_curl.rs:335`, `http_redirect.rs:103`, `netguard.rs:203`, always on outside the program's own tests, SEC-050). The network of the fence is made with `podman network create --internal` (`ui-env.sh:87`), whose default subnet is private: every picture would be refused ("not on the internet"). The same holds for the Bluesky DID lookup (`bluesky.rs:563`, `api_public`). `public_v4` (`netguard.rs:168`) treats an address as public unless it is loopback, private, link-local, shared, multicast or `0/8`, so a subnet such as `198.51.100.0/24` (TEST-NET-2, nobody routes it) passes: `network create --internal --subnet 198.51.100.0/24`. This is the most likely thing to stop the first recording with pictures.
+**The fence gives the stack a public-looking address.** Shale loads every picture, avatar and video of a post with `media_download::download_up_to`, which talks only to hosts whose addresses are *public* (`netguard.rs`, SEC-050), and so does the Bluesky DID lookup (`bluesky.rs`, `api_public`). Podman's default subnet is private, so every picture would be refused. `ui-env.sh` therefore makes the internal network with the subnet `198.51.100.0/24` (TEST-NET-2, which nobody on the internet has), which `netguard.rs::public_v4` takes as public.
 
 ## What the program fixes (listed, not changed)
 

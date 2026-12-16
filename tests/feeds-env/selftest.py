@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Self-test of the feeds stack's Python parts (run by tests/feeds_env_script.rs with `python3 -I`): front.py against a stand-in
-upstream and bsky.py in the process. No container, no network but 127.0.0.1, no wall clock. Usage: selftest.py front|gaps|bsky.
+upstream and bsky.py in the process. No container, no network but 127.0.0.1, no wall clock. Usage: selftest.py front|fills|gaps|bsky|seed.
 Each part prints `ok <name>` per check and exits 1 on the first failure."""
 import http.client
 import http.server
@@ -15,6 +15,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import bsky  # noqa: E402
 import front  # noqa: E402
+import seed  # noqa: E402
 
 ULID_A, ULID_B = "01HZZZZZZZ0000000000000001", "01J0000000000000000000000A"
 ME = "ACCT1"
@@ -320,10 +321,35 @@ def part_bsky():
     ok("state kept in a file")
 
 
+def part_seed():
+    """The seeding runs once, and what an earlier one left half made is not called done."""
+    tmp = tempfile.mkdtemp()
+    asked = []
+
+    def api(token, method, path, *args, **kw):
+        asked.append((method, path))
+        return {"id": "1", "statuses_count": 3}
+
+    seed.STATE, seed.api, seed.token_for = tmp, api, lambda user: "tok-" + user
+    try:
+        seed.seed()
+        stopped = ""
+    except SystemExit as e:
+        stopped = str(e)
+    check("reset" in stopped and all(m == "GET" for m, _ in asked), "a half-made seed is refused and nothing is posted (%r, %r)" % (stopped, asked))
+    ok("a half-made seed is refused")
+    with open(os.path.join(tmp, "seeded-at"), "w") as f:
+        f.write("2026-11-16T08:30:00\n")
+    asked.clear()
+    seed.seed()
+    check(asked == [], "a finished seed asks for nothing")
+    ok("a finished seed is left alone")
+
+
 if __name__ == "__main__":
     part = sys.argv[1] if len(sys.argv) > 1 else ""
-    parts = {"front": part_front, "fills": part_fills, "gaps": part_gaps, "bsky": part_bsky}
+    parts = {"front": part_front, "fills": part_fills, "gaps": part_gaps, "bsky": part_bsky, "seed": part_seed}
     if part not in parts:
-        sys.stderr.write("usage: selftest.py front|fills|gaps|bsky\n")
+        sys.stderr.write("usage: selftest.py front|fills|gaps|bsky|seed\n")
         sys.exit(2)
     parts[part]()
