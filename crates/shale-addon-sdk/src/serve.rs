@@ -10,14 +10,14 @@
 //! notification is never answered, and a request that arrives while a run waits for the host and is not a ping or a cancel is answered with an error
 //! at once, never left waiting.
 
-use crate::error::{internal, invalid};
+use crate::error::internal;
+use crate::hello::answer_host_hello;
 use crate::host::Host;
 use crate::long;
 use serde_json::{json, Value};
-use shale_source_protocol::framing::{FrameError, Id, Message, RpcError, INTERNAL_ERROR, METHOD_NOT_FOUND, NO_COMMON_VERSION};
+use shale_source_protocol::framing::{FrameError, Id, Message, RpcError, INTERNAL_ERROR, METHOD_NOT_FOUND};
 use shale_source_protocol::transport::Endpoint;
-use shale_source_protocol::validate::Validate;
-use shale_source_protocol::{check_build_id, methods, negotiate, Hello, Negotiated, TaskCancel};
+use shale_source_protocol::{methods, Hello, Negotiated, TaskCancel};
 use std::collections::BTreeSet;
 use std::io::{Read, Write};
 
@@ -170,12 +170,9 @@ impl Host for Session<'_> {
 
 /// `ssp/hello`: ours is negotiated with the host's; no common major is `NO_COMMON_VERSION` (EXT-004).
 fn answer_hello(state: &mut State, addon: &impl Addon, params: Value) -> Result<Value, RpcError> {
-    let theirs: Hello = serde_json::from_value(params).map_err(invalid)?;
-    theirs.validate().map_err(invalid)?;
-    let ours = addon.hello();
-    check_build_id(&ours, &theirs, cfg!(debug_assertions)).map_err(|e| RpcError::new(NO_COMMON_VERSION, e.to_string()))?;
-    state.negotiated = Some(negotiate(&ours, &theirs).map_err(|e| RpcError::new(NO_COMMON_VERSION, e.to_string()))?);
-    serde_json::to_value(ours).map_err(internal)
+    let (negotiated, answer) = answer_host_hello(addon.hello(), params)?;
+    state.negotiated = Some(negotiated);
+    Ok(answer)
 }
 
 fn answer(wire: &mut dyn Wire, state: &mut State, addon: &mut impl Addon, method: &str, params: Value) -> Result<Value, RpcError> {

@@ -7,11 +7,11 @@
 //! panics answers its request with an error instead of leaving the host waiting.
 
 use crate::error::internal;
+use crate::hello::answer_host_hello;
 use crate::long;
 use serde_json::{json, Value};
-use shale_source_protocol::framing::{read_message, write_message, FrameError, Id, Message, Request, RpcError, INTERNAL_ERROR, METHOD_NOT_FOUND, NO_COMMON_VERSION};
-use shale_source_protocol::validate::Validate;
-use shale_source_protocol::{methods, negotiate, Hello, Negotiated, TaskCancel};
+use shale_source_protocol::framing::{read_message, write_message, FrameError, Id, Message, Request, RpcError, INTERNAL_ERROR, METHOD_NOT_FOUND};
+use shale_source_protocol::{methods, Hello, Negotiated, TaskCancel};
 use std::collections::{BTreeSet, HashMap};
 use std::io::{BufReader, Read, Write};
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -176,11 +176,9 @@ impl Default for Options {
 }
 
 fn hello(out: &Outbox, service: &dyn Service, params: Value) -> Answer {
-    let theirs: Hello = serde_json::from_value(params).map_err(crate::error::invalid)?;
-    theirs.validate().map_err(crate::error::invalid)?;
-    let ours = service.hello();
-    *lock(&out.negotiated) = Some(negotiate(&ours, &theirs).map_err(|e| RpcError::new(NO_COMMON_VERSION, e.to_string()))?);
-    serde_json::to_value(ours).map_err(internal)
+    let (negotiated, answer) = answer_host_hello(service.hello(), params)?;
+    *lock(&out.negotiated) = Some(negotiated);
+    Ok(answer)
 }
 
 fn cancel(out: &Outbox, service: &dyn Service, params: Value) -> Answer {
