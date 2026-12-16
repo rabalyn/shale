@@ -17,6 +17,7 @@ mod runner;
 mod scen_data;
 mod scen_features;
 mod scen_io;
+mod scen_purge;
 mod scenarios;
 mod vault_gen;
 mod worst;
