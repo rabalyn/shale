@@ -621,6 +621,8 @@ fn chat_573_a_version_that_only_the_staging_area_holds_stops_every_path_that_wou
     // the break: in `purge::decide` and `local::check` leave out `guard_staged`: the refs move, the index is reset and the staged version is lost
     let e = run(&r.repo, &r.env.opts("laptop"), &TreeLock::default(), &[red()], &Consent::No).unwrap_err();
     assert!(e.contains(NOTE) && e.contains("staging area"), "{e}");
+    // the break: in `recovery::guard_staged` leave out the sentence about unstaging (or the one that names committing first)
+    assert!(e.contains("Nothing was changed") && e.contains("throw that version away") && e.contains("git commit"), "{e}");
     assert_eq!(g(&r.repo, &["for-each-ref"]), before, "own: nothing moved, no temporary ref");
     assert!(staged(&r.repo, NOTE).contains(ONLY_STAGED) && !note_file(&r).exists());
     g(&r.repo, &["add", "--", NOTE]);
@@ -635,6 +637,8 @@ fn chat_573_a_version_that_only_the_staging_area_holds_stops_every_path_that_wou
     // the break: in `recovery::finish` leave out `guard_staged` (the `reset` then takes the staged version)
     let e = finish_stopped(&r.repo, &TreeLock::default()).unwrap_err();
     assert!(e.contains(NOTE), "{e}");
+    // the break: in `recovery::finish` pass `stands::NOTHING_MOVED` to `guard_staged`: the branches have moved here and the message would say that nothing was changed
+    assert!(e.contains("already been moved") && !e.contains("Nothing was changed"), "{e}");
     assert!(note_file(&r).exists() && staged(&r.repo, NOTE).contains(ONLY_STAGED), "the note stays, the version stays");
     assert!(recover(&r.repo).is_ok() && staged(&r.repo, NOTE).contains(ONLY_STAGED), "the sync does not reset either");
     g(&r.repo, &["add", "--", NOTE]);

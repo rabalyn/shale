@@ -11,7 +11,7 @@
 
 use super::build::{build, clear_temp, move_refs, set_temp, Built, Reuse};
 use super::control::{self, crashed, unwatch, Point};
-use super::recovery::{abandon, complete_history, finish, guard_staged, lock, recovery_file, settle_note, write_recovery, Kind, Recovery};
+use super::recovery::{abandon, complete_history, finish, guard_staged, lock, recovery_file, settle_note, stands, write_recovery, Kind, Recovery};
 use super::{addons_of, assess_completed, commit_refs, complete_held, ensure_idle, held_sets, merge_remains, search, stashes_holding, targets, tips, with_in_vault, Assessment, MediaFolder, Outcome, Redaction, Remain, Repo};
 use crate::git::{TreeGuard, TreeLock};
 use std::collections::{BTreeSet, HashMap};
@@ -173,7 +173,7 @@ fn check(repo: &Repo, built: &Built, reds0: &[Redaction], held: &[Option<BTreeSe
     if repo.git_dir.is_none() {
         ensure_idle(&repo.git, &repo.vault)?;
     }
-    guard_staged(repo, None)?;
+    guard_staged(repo, None, stands::NOTHING_MOVED)?;
     if commit_refs(repo)? != built.seen {
         return Ok(Check::Moved);
     }

@@ -36,7 +36,7 @@ pub(crate) use objects::BLOBS_READ;
 #[cfg(test)]
 pub(crate) use recovery::wait_past;
 pub use recovery::{finish_stopped, note_pending, recover, release_note};
-use recovery::{guard_staged, head_old, recovery_file, still_there, write_recovery, Recovery};
+use recovery::{guard_staged, head_old, recovery_file, stands, still_there, write_recovery, Recovery};
 pub use report::{dismiss as dismiss_report, merge_remains, read as read_report, write as write_report, Reason, Remain, Report};
 #[cfg(test)]
 pub(crate) use search::HELD;
@@ -761,7 +761,7 @@ fn rewrite_in(repo: &Repo, reds: &[Redaction], adopt: Option<(&search::Scope, &H
         return Ok(Rewritten { old_refs: vec![], commits: 0, remains: built.remains, blobs: vec![] });
     }
     // a version that only the staging area holds is the person's: nothing moves (the index is made to follow the branch below)
-    guard_staged(repo, None)?;
+    guard_staged(repo, None, stands::NOTHING_MOVED)?;
     // all refs in one transaction: a ref that moved meanwhile moves none (CHAT-573)
     let moves = built.moves();
     let step: Vec<(&str, &str, Option<&str>)> = moves.iter().map(|(name, old, new)| (name.as_str(), new.as_str(), Some(old.as_str()))).collect();
@@ -774,7 +774,7 @@ fn rewrite_in(repo: &Repo, reds: &[Redaction], adopt: Option<(&search::Scope, &H
 
 /// Put the refs back as they were before [`rewrite`].
 pub fn restore(repo: &Repo, done: &Rewritten) -> Result<(), String> {
-    guard_staged(repo, head_old(repo, &done.old_refs).as_deref())?;
+    guard_staged(repo, head_old(repo, &done.old_refs).as_deref(), stands::STAY)?;
     // one transaction: all refs go back or none
     let step: Vec<(&str, &str, Option<&str>)> = done.old_refs.iter().map(|(name, old)| (name.as_str(), old.as_str(), None)).collect();
     build::move_refs(repo, &step)?;
@@ -927,7 +927,7 @@ fn decide(repo: &Repo, opts: &Options, tree: &TreeLock, reds: &[Redaction], cons
         return Ok((if a.unclear.is_empty() { Outcome::Clean } else { Outcome::Unclear(a.unclear) }, a.remains));
     }
     // before the work is done for nothing: a version that only the staging area holds stops the run (it is looked at again under the lock)
-    guard_staged(repo, None)?;
+    guard_staged(repo, None, stands::NOTHING_MOVED)?;
     if !a.pushed {
         return local::run(repo, tree, reds, Some(local::First { refs, reds: completed, held, a }), None);
     }
@@ -938,7 +938,7 @@ fn decide(repo: &Repo, opts: &Options, tree: &TreeLock, reds: &[Redaction], cons
     let refs = commit_refs(repo)?;
     let (completed, held) = complete_held(repo, reds)?;
     let branch = if repo.git_dir.is_none() { ensure_idle(&repo.git, &repo.vault)? } else { String::new() };
-    guard_staged(repo, None)?;
+    guard_staged(repo, None, stands::NOTHING_MOVED)?;
     let a = assess_completed(repo, &completed)?;
     if a.commits == 0 {
         return Ok((if a.unclear.is_empty() { Outcome::Clean } else { Outcome::Unclear(a.unclear) }, a.remains));
@@ -1100,7 +1100,7 @@ fn recover_synced(repo: &Repo, file: &Path, note: Recovery) -> Result<bool, Stri
             skipped = true;
         }
     }
-    guard_staged(repo, head_old(repo, &note.refs).as_deref())?;
+    guard_staged(repo, head_old(repo, &note.refs).as_deref(), stands::STAY)?;
     // one transaction: the refs that go back go back together, each only while it stands where it was seen
     let step: Vec<(&str, &str, Option<&str>)> = back.iter().map(|(n, o, c)| (*n, *o, c.as_deref())).collect();
     build::move_refs(repo, &step)?;
@@ -1299,7 +1299,7 @@ pub fn adopt(repo: &Repo, opts: &Options, tree: &TreeLock, before: Option<&str>,
     let frozen: HashSet<String> = list_commits(repo, &[theirs.to_string()])?.into_iter().map(|(sha, _)| sha).collect();
     let _tree = tree.hold();
     // adopt commits everything first (`add -A`), which would replace a version that only the staging area holds: it stops instead, and the sync says why
-    guard_staged(repo, None)?;
+    guard_staged(repo, None, stands::NOTHING_MOVED)?;
     let ident = repo.identity()?;
     scrub_tree_report(&repo.vault, &reds, &mut adopted.remains).map_err(|e| format!("could not take the deleted messages out of the files: {e}"))?;
     let head = repo.run(&os(&["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]))?;

@@ -5,7 +5,7 @@
 
 use super::ShaleApp;
 use crate::busy::{self, Cancel, Key};
-use crate::git::purge::{self, Assessment, Consent, Outcome, Remain};
+use crate::git::purge::{self, Assessment, Consent, Outcome, Redaction, Remain};
 use crate::git::{history, Git, Options, TreeLock};
 use crate::gitsync;
 use eframe::egui;
@@ -22,6 +22,13 @@ const EVERY_SECS: i64 = 3600;
 /// the first time after the window opened (`ran`), but a run that failed does not start the next one at once (CHAT-573).
 pub(crate) fn run_wanted(waiting: usize, note: bool, due: bool, ran: bool) -> bool {
     (waiting > 0 || note) && (due || (note && !ran))
+}
+
+/// Does the pace of this window hold an automatic run back (#1483, CHAT-447)? `since_start`: the seconds since the last run was started in this window (`None`: none yet). `last_run`
+/// is on the disk, in the folder of the queue, and a folder that cannot be written never moves it, so the window remembers the start itself: no other run starts within `EVERY_SECS`,
+/// unless the person asked (`asked`, "Purge now") or work was queued since (`fresh`). A clock that went back (a negative time) holds nothing back. Pure: the elapsed time is passed in.
+pub(crate) fn paced(since_start: Option<i64>, fresh: bool, asked: bool) -> bool {
+    !asked && !fresh && since_start.is_some_and(|s| (0..EVERY_SECS).contains(&s))
 }
 
 /// How often a frame looks at the queue.
@@ -46,6 +53,9 @@ pub struct PurgeState {
     left_told: (Vec<String>, Vec<Remain>),
     /// The lines of the lasting report of what a purge left (CHAT-571), as the settings show them; empty when there is none.
     pub(crate) report: Vec<String>,
+    /// The last run that a look started in this window: when (seconds since 1970) and what was queued then. The hourly pace holds in memory too, so a folder that cannot be written does
+    /// not start a run at every look (#1483).
+    auto: Option<(i64, Vec<Redaction>)>,
     /// A run was started since the window opened: the note of a stopped run starts one run at once only the first time, after that the hourly pace holds (CHAT-573).
     ran: bool,
     /// The error the last run ended with, so that the same one is told once.
@@ -188,16 +198,24 @@ impl ShaleApp {
             self.sync.purge.status = Some(msg.clone());
             self.toast(msg);
         }
-        let waiting = queue.map(|q| q.len()).unwrap_or(0);
+        let entries = queue.unwrap_or_default();
+        let waiting = entries.len();
         self.sync.purge.waiting = waiting;
-        let due = asked || crate::time::now() - purge::last_run(&dir) >= EVERY_SECS;
+        let now = crate::time::now();
+        let (since, fresh) = match &self.sync.purge.auto {
+            Some((at, seen)) => (Some(now - at), entries.iter().any(|r| !seen.contains(r))),
+            None => (None, false),
+        };
+        let due = asked || (now - purge::last_run(&dir) >= EVERY_SECS && !paced(since, fresh, asked));
         // the note of a run that was stopped is finished at once, also when nothing is queued (a file test, CHAT-573)
         let stopped = history::locate(&self.sync.git, &root, &self.usage.places.history).is_ok_and(|repo| purge::note_pending(&repo));
         if !run_wanted(waiting, stopped, due, self.sync.purge.ran) || self.sync.running() || self.sync.lfs_job_running() || self.history.busy() || self.git_version().is_none() {
             ctx.request_repaint_after(LOOK);
             return;
         }
-        self.purge_start(false);
+        if self.purge_start(false) {
+            self.sync.purge.auto = Some((now, entries));
+        }
     }
 
     /// The person dismissed the report of what a purge left (CHAT-571): the file is removed and the settings show none.
@@ -566,6 +584,40 @@ mod tests {
         assert!(e.contains("the collection failed"), "{e}");
         assert!(purge::last_run(&dir) >= before && purge::last_run(&dir) > 0 && purge::pending(&dir) == vec![red()], "the time is written, the queue is as it was");
         assert!(purge::note_pending(&repo), "the note stays");
+    }
+
+    // spec: CHAT-447
+    #[test]
+    fn chat_447_a_folder_that_cannot_be_written_does_not_start_a_run_at_every_look() {
+        // the break: in `paced` return false whatever `since_start` says (or take `(0..EVERY_SECS)` for a range that is never met): `last_run` stays 0 on a folder that cannot be written and a run starts at every look
+        assert!(!paced(None, false, false), "none started yet");
+        assert!(paced(Some(0), false, false) && paced(Some(EVERY_SECS - 1), false, false));
+        assert!(!paced(Some(EVERY_SECS), false, false), "the hour is up");
+        assert!(!paced(Some(10), true, false), "work was queued since");
+        assert!(!paced(Some(10), false, true), "the person asked");
+        assert!(!paced(Some(-5), false, false), "a clock that went back holds nothing back");
+        // the runs, counted: `last_run` never moves (the folder cannot be written), a look every 30 seconds for two hours: one run in each hour
+        let (mut started, mut runs) = (None::<i64>, 0);
+        for look in 0..240i64 {
+            let now = look * 30;
+            if paced(started.map(|at| now - at), false, false) {
+                continue;
+            }
+            runs += 1;
+            started = Some(now);
+        }
+        assert_eq!(runs, 2);
+        // new work starts a run at once, once
+        let mut seen = 0;
+        let mut again = 0;
+        for queued in [1, 1, 2, 2, 2, 3] {
+            if paced(Some(100), queued > seen, false) {
+                continue;
+            }
+            again += 1;
+            seen = queued;
+        }
+        assert_eq!(again, 3, "each time something new was queued, not at the other looks");
     }
 
     // spec: CHAT-563, CHAT-447, CHAT-571

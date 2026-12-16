@@ -464,8 +464,8 @@ while it searches and builds: nothing is changed and the deleted messages stay q
 for a stash, an annotated tag or a pack that is kept are named in the report by the note they belong to.
 **A version that only git's staging area holds** (you ran `git add` on a note and then edited it again, so the staged text is in no commit and no file) would be lost by the clean-up,
 which makes the staging area follow the branch. So when Shale finds such a version in your vault's own `.git` it **changes nothing**, names the files in the message and leaves the deleted
-messages queued: commit those files or unstage them (`git restore --staged <file>`), and the next run goes on. A run that was cut off and finds this waits the same way, with its note kept.
-If a run keeps failing, Shale tries again at the hourly pace, not at once, and tells you the same error once.
+messages queued: **commit those files first** (`git commit`), and the next run goes on. Do not unstage them with `git restore --staged`: that throws the staged version away, which is the one thing that exists nowhere else. The message says where the run stands: before anything moved it says that nothing was changed; a run that was cut off after the branches moved says that they have moved already and that its note stays, so the next run finishes the clean-up once you committed.
+If a run keeps failing, Shale tries again at the hourly pace, not at once, and tells you the same error once; it keeps that pace in memory too, so a folder it cannot write to does not start a run at every look (Purge now and a newly queued deletion start one at once).
 
 Most of this is not even needed: **chat notes wait before the history takes them.** A note of a chat and the
 files it links are **not committed** by the file history or by a git sync until they were unchanged for

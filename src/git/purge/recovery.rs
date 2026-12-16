@@ -237,10 +237,21 @@ pub(super) fn head_old(repo: &Repo, pairs: &[(String, String)]) -> Option<String
     pairs.iter().find(|(n, _)| *n == head).map(|(_, old)| old.clone())
 }
 
+/// What a caller of [`guard_staged`] tells the person about where the run stands when it stops: the error says what is true there, not always that nothing was changed (#1483).
+pub(super) mod stands {
+    /// Before anything moved.
+    pub const NOTHING_MOVED: &str = "Nothing was changed";
+    /// The branches were moved to the cleaned history already (the clean-up of the old versions is what is left, and the note of the run stays).
+    pub const MOVED: &str = "The branches have already been moved to the cleaned history and the old versions are not collected yet; the note of the run stays, and the next run finishes it";
+    /// A roll back that cannot be made: the branches stay where they are now.
+    pub const STAY: &str = "The branches were not put back and stay where they are now; the note of the run stays";
+}
+
 /// A version that only the staging area of the person holds (CHAT-573): in a vault's own `.git`, the paths whose index entry differs from `HEAD` (and from the commit `old`, when the
 /// refs have moved already: an entry that is the old commit's is not the person's) **and** from the file on disk (a file that is gone counts). The index is made to follow the branch by
-/// `git reset`, and the collection would then take that version: so nothing moves, and the error names the files. The names are read as bytes (`-z`).
-pub(super) fn guard_staged(repo: &Repo, old: Option<&str>) -> Result<(), String> {
+/// `git reset`, and the collection would then take that version: so nothing more moves, and the error names the files and says where the run stands (`stand`, [`stands`]: the caller knows
+/// whether the branches moved already). The names are read as bytes (`-z`).
+pub(super) fn guard_staged(repo: &Repo, old: Option<&str>, stand: &str) -> Result<(), String> {
     if repo.git_dir.is_some() {
         return Ok(());
     }
@@ -259,7 +270,7 @@ pub(super) fn guard_staged(repo: &Repo, old: Option<&str>) -> Result<(), String>
     let more = only.len().saturating_sub(5);
     let tail = if more > 0 { format!(" and {more} more") } else { String::new() };
     Err(format!(
-        "{} file(s) hold a version that only git's staging area has ({}{tail}); the clean-up would take it. Nothing was changed: commit those files, or unstage them (git restore --staged), and the purge is tried again",
+        "{} file(s) hold a version that only git's staging area has ({}{tail}); the clean-up would take it, and unstaging them (git restore --staged) would throw that version away. {stand}. Commit those files first (git commit), and the purge goes on",
         only.len(),
         shown.join(", ")
     ))
@@ -271,7 +282,7 @@ pub(super) fn guard_staged(repo: &Repo, old: Option<&str>) -> Result<(), String>
 /// T, the lock is held to the end and the collection is `--prune=now` (the last try of a run). The remains are the old blobs that git still keeps.
 pub(super) fn finish(repo: &Repo, tree: &TreeLock, guard: TreeGuard, refs: &[(String, String)], blobs: &[(String, String)], throughout: bool) -> Result<Vec<Remain>, String> {
     // the index follows the branch (the working tree stays as it is): an entry of the old index would keep an old blob alive; a version only the index holds is the person's
-    guard_staged(repo, head_old(repo, refs).as_deref())?;
+    guard_staged(repo, head_old(repo, refs).as_deref(), stands::MOVED)?;
     let _ = repo.run(&os(&["reset", "--quiet"]));
     let names: Vec<String> = refs.iter().map(|(n, _)| n.clone()).collect();
     super::forget_old(repo, &names)?;
