@@ -519,16 +519,13 @@ pub fn read_note_bytes(abs: &Path) -> io::Result<NoteRead> {
     Ok(NoteRead { bytes, text, form })
 }
 
-/// Could the file with these `bytes` hold the text `needle`? True when the bytes hold it as UTF-8 (which also covers a single-byte file, for an ASCII needle), or, when they start with a
-/// UTF-16 byte order mark (`FF FE` or `FE FF`), as UTF-16 in that byte order. For a file that [`decode_note`] cannot read: whether it may hold a block id or a name, so that it is said and not
-/// passed over (CHAT-577); a file that this says no to holds no such text in any encoding with a mark that Shale knows.
+/// Could the file with these `bytes` hold the text `needle`? True when the bytes hold it as UTF-8 (which also covers a single-byte file, for an ASCII needle), or as UTF-16 in either byte
+/// order, **whatever the start of the file says** (a mark or none). For a file that [`decode_note`] cannot read (it refuses UTF-16 with and without a mark): whether it may hold a block id or a
+/// name, so that it is said and not passed over (CHAT-577). A false hit is practically impossible and only stops a purge.
 pub fn bytes_may_hold(bytes: &[u8], needle: &str) -> bool {
     let has = |hay: &[u8], n: &[u8]| !n.is_empty() && hay.windows(n.len()).any(|w| w == n);
-    if has(bytes, needle.as_bytes()) {
-        return true;
-    }
     let wide = |f: fn(u16) -> [u8; 2]| needle.encode_utf16().flat_map(f).collect::<Vec<u8>>();
-    (bytes.starts_with(&[0xff, 0xfe]) && has(bytes, &wide(u16::to_le_bytes))) || (bytes.starts_with(&[0xfe, 0xff]) && has(bytes, &wide(u16::to_be_bytes)))
+    has(bytes, needle.as_bytes()) || has(bytes, &wide(u16::to_le_bytes)) || has(bytes, &wide(u16::to_be_bytes))
 }
 
 /// The text of the bytes `b` of a file on disk that a save looks at, `None` when they are no text: a single-byte set decoded (`single`); UTF-8 as it

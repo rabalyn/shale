@@ -99,34 +99,29 @@ pub fn block_values(text: &str, anchor: &str) -> Vec<String> {
 /// The check values of the blocks that the notes on disk hold below the message `anchor` now (OWN-016, CHAT-577): **every file that a block can be cut from has its blocks here**, so that
 /// what the person wrote after the answer is never taken for an older draft. They are
 /// - the note `rel`, and the copies `also` names (only a note path of the vault, SEC-032, and not through a link),
-/// - **every note of the vault outside `.trash/` that holds the message** (the note moved or renamed, a second copy, its conflict copies), and only when there is none, the notes in `.trash/` that do.
+/// - **every note of the vault outside `.trash/` that holds the message** (the note moved or renamed, a second copy, its conflict copies); `.trash/` at the root of the vault is not walked.
+///
+/// A copy in `.trash/` that `rel` or `also` names is read and its values are held (`scrub_tree` can cut there), but **it is not the real note**: where the person's note is now is not known
+/// (another device, behind a link, deleted), so a copy in `.trash/` alone does not make the answer `Some`.
 ///
 /// A note is read as the vault reads it (`decode_note`: a single-byte encoding and a byte order mark are read as they are, so the values agree with those of the history). A note that cannot be
-/// decoded and whose bytes hold the block id (also as UTF-16 with a mark) is an **error that names it**: its blocks cannot be told, so nothing is rewritten. One whose bytes do not hold the id holds
+/// decoded and whose bytes hold the block id (also as UTF-16, with or without a mark) is an **error that names it**: its blocks cannot be told, so nothing is rewritten. One whose bytes do not hold the id holds
 /// no block of this message and is passed over. A note or folder that cannot be read is an error, and so are more than 50,000 notes. Every run reads the bytes of every note of the vault once for
-/// each deletion that takes blocks out. **`None` when no note holds the message** (nothing is known of what the person holds); a note that holds it and no block is `Some` of an empty set.
+/// each deletion that takes blocks out. **`None` when no note outside the trash holds the message** (nothing is known of what the person holds); a note that holds it and no block is `Some` of an empty set.
 pub fn held_values(root: &Path, rel: &str, also: &[String], anchor: &str) -> Result<Option<std::collections::BTreeSet<String>>, String> {
     let of = |p: &str| crate::git::purge::note_path(p).and_then(|rel| crate::git::purge::confined(root, &rel));
+    let in_trash = |p: &Path| p.strip_prefix(root).is_ok_and(|r| r.starts_with(crate::vault::TRASH_DIR));
     let mut held = std::collections::BTreeSet::new();
     let note = of(rel);
-    let mut found = match &note {
-        Some(n) => values_in(n, anchor, &mut held)?,
-        None => false,
-    };
-    let mut any = found;
-    for copy in also.iter().filter_map(|c| of(c)) {
-        any |= values_in(&copy, anchor, &mut held)?;
+    let mut any = false;
+    // (a named copy is read wherever it is; only one outside the trash is the real note)
+    for named in note.iter().cloned().chain(also.iter().filter_map(|c| of(c))) {
+        any |= values_in(&named, anchor, &mut held)? && !in_trash(&named);
     }
-    let (mut outside, mut trashed) = (vec![], vec![]);
-    md_files(root, &mut outside, &mut trashed)?;
+    let mut outside = vec![];
+    md_files(root, &mut outside)?;
     for p in outside.iter().filter(|p| Some(*p) != note.as_ref()) {
-        found |= values_in(p, anchor, &mut held)?;
-    }
-    any |= found;
-    if !found {
-        for p in &trashed {
-            any |= values_in(p, anchor, &mut held)?;
-        }
+        any |= values_in(p, anchor, &mut held)?;
     }
     Ok(any.then_some(held))
 }
@@ -150,10 +145,10 @@ fn values_in(path: &Path, anchor: &str, held: &mut std::collections::BTreeSet<St
     Ok(true)
 }
 
-/// The Markdown files of the vault below `root` (no link followed, not `.git` and `.shale`): those outside the trash and those in `.trash/`. An error when a folder cannot be listed or there are too many.
-fn md_files(root: &Path, outside: &mut Vec<PathBuf>, trashed: &mut Vec<PathBuf>) -> Result<(), String> {
-    let mut stack = vec![(root.to_path_buf(), false)];
-    while let Some((dir, in_trash)) = stack.pop() {
+/// The Markdown files of the vault below `root` (no link followed, not `.git` and `.shale`, not `.trash/` at the root). An error when a folder cannot be listed or there are too many.
+fn md_files(root: &Path, files: &mut Vec<PathBuf>) -> Result<(), String> {
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
         let entries = std::fs::read_dir(&dir).map_err(|e| format!("the folder {} cannot be read: {e}", dir.display()))?;
         for e in entries {
             let e = e.map_err(|e| format!("the folder {} cannot be read: {e}", dir.display()))?;
@@ -163,18 +158,14 @@ fn md_files(root: &Path, outside: &mut Vec<PathBuf>, trashed: &mut Vec<PathBuf>)
                 continue;
             }
             if kind.is_dir() {
-                if name != ".git" && name != ".shale" {
-                    stack.push((path, in_trash || (dir == root && name == crate::vault::TRASH_DIR)));
+                if name != ".git" && name != ".shale" && !(dir == root && name == crate::vault::TRASH_DIR) {
+                    stack.push(path);
                 }
             } else if name.to_lowercase().ends_with(".md") {
-                if outside.len() + trashed.len() >= 50_000 {
+                if files.len() >= 50_000 {
                     return Err("too many notes to look for the moved note".into());
                 }
-                if in_trash {
-                    trashed.push(path);
-                } else {
-                    outside.push(path);
-                }
+                files.push(path);
             }
         }
     }

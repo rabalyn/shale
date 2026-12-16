@@ -82,7 +82,7 @@ impl Redaction {
 /// `reds` with the **complete** list of the blocks that go (see [`Redaction::blocks`]), for each deletion that takes blocks out: the values of the blocks the person deleted, and
 /// those of every block below the message in any version of the history (the older drafts of the deleted text), without the values of the blocks that the note **and its copies**
 /// on disk hold now (what the person wrote after the answer). Made under the lock of the run. `Err` when a note, a copy or a folder cannot be read or the history cannot be
-/// scanned: nothing is rewritten and nothing is said to be clean, never an empty answer. **When no note of the vault (the trash included) is found that holds the message, it is not
+/// scanned: nothing is rewritten and nothing is said to be clean, never an empty answer. **When no note of the vault outside `.trash/` is found that holds the message, it is not
 /// known what the person holds: no older draft goes then, only the values of the answer itself** (CHAT-577).
 pub fn complete(repo: &Repo, reds: &[Redaction]) -> Result<Vec<Redaction>, String> {
     complete_with(repo, reds).map(|(done, _)| done)

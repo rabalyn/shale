@@ -99,8 +99,9 @@ fn chat_577_a_latin1_block_written_again_after_the_answer_stays_in_complete_and_
 // spec: CHAT-577, OWN-016
 #[test]
 fn chat_577_a_note_that_was_moved_and_an_older_copy_in_the_trash_protect_what_the_person_wrote_in_the_real_note() {
-    // the break: in `owned::held_values` stop at the first note that holds the message (as the walk did before), or walk the trash with the rest: of three files that hold the message at
-    // most one is read, whatever order the folder lists them in, so a block of the others goes with the drafts (the first assert on the list fails), or the one in the trash is held
+    // the break: in `owned::held_values` stop at the first note that holds the message (as the walk did before): of two files outside the trash that hold the message at most one is read,
+    // whatever order the folder lists them in, so a block of the other goes with the drafts (the first assert on the list fails); or let `md_files` walk `.trash/` and count it: D3 is held
+    // and the second assert (trash alone) fails
     const D1: &str = "kept in the moved note D1TOKEN";
     const D2: &str = "kept in a second copy D2TOKEN";
     const D3: &str = "only in the trash D3TOKEN";
@@ -115,15 +116,40 @@ fn chat_577_a_note_that_was_moved_and_an_older_copy_in_the_trash_protect_what_th
     let done = complete(&repo, &reds).unwrap();
     let got: BTreeSet<String> = done[0].blocks.iter().cloned().collect();
     assert_eq!(got, BTreeSet::from([value(SECRET), value(D3)]), "the blocks of the notes outside the trash are held, the one that only the trash holds goes");
+    // a copy in the trash alone is not the real note: it is not known what the person holds, so no draft goes
+    fs::rename(vault.join("Moved/Dev moved.md"), vault.join("moved.keep")).unwrap();
+    fs::rename(vault.join("Elsewhere/Copy of Dev.md"), vault.join("copy.keep")).unwrap();
+    assert_eq!(crate::note_rules::held_values(&vault, NOTE, &[], TWO).unwrap(), None);
+    assert_eq!(complete(&repo, &reds).unwrap()[0].blocks, vec![value(SECRET)], "only the value of the answer: D3 stays too");
+    fs::rename(vault.join("moved.keep"), vault.join("Moved/Dev moved.md")).unwrap();
+    fs::rename(vault.join("copy.keep"), vault.join("Elsewhere/Copy of Dev.md")).unwrap();
     let Outcome::Purged { .. } = run(&repo, &env.opts("laptop"), &TreeLock::default(), &reds, &Consent::No).unwrap() else { panic!("purged") };
     let all = repo.run_for_test(&["cat-file", "--batch-all-objects", "--batch"]);
     assert!(all.contains("D1TOKEN") && all.contains("D2TOKEN"), "what the person holds stays in the history");
     assert!(!all.contains("D3TOKEN") && !all.contains(SECRET), "the deleted block and the draft that nothing holds go");
-    // with no note outside the trash, the trash is what the person has left
-    fs::remove_file(vault.join("Moved/Dev moved.md")).unwrap();
-    fs::remove_file(vault.join("Elsewhere/Copy of Dev.md")).unwrap();
-    let held = crate::note_rules::held_values(&vault, NOTE, &[], TWO).unwrap();
-    assert_eq!(held, Some(BTreeSet::from([value(D3)])));
+}
+
+// spec: CHAT-577
+#[test]
+fn chat_577_a_copy_in_the_trash_is_not_the_real_note_and_a_named_one_is_held_and_one_that_is_not_named_is_not_read() {
+    // the break: in `owned::held_values` leave out `&& !in_trash(&named)` (a named copy in the trash alone is `Some`), or skip the named copy in the trash (D4 is not held), or let
+    // `md_files` walk `.trash/` (the unnamed undecodable copy stops the purge)
+    const D1: &str = "in the real note D1TOKEN";
+    const D4: &str = "only in a copy in the trash D4TOKEN";
+    let env = Env::new("held-trash-copy");
+    let vault = env.folder("vault");
+    let in_trash = format!(".trash/2026-11-20/{NOTE}");
+    write(&vault, &in_trash, &with_blocks(&[D4]));
+    let named = std::slice::from_ref(&in_trash);
+    assert_eq!(crate::note_rules::held_values(&vault, NOTE, named, TWO).unwrap(), None, "a copy in the trash alone is no real note, named or not");
+    assert_eq!(crate::note_rules::held_values(&vault, &in_trash, &[], TWO).unwrap(), None);
+    write(&vault, "Real/Dev.md", &with_blocks(&[D1]));
+    assert_eq!(crate::note_rules::held_values(&vault, NOTE, named, TWO).unwrap(), Some(BTreeSet::from([value(D1), value(D4)])), "the copy that the deletion names is held too");
+    assert_eq!(crate::note_rules::held_values(&vault, NOTE, &[], TWO).unwrap(), Some(BTreeSet::from([value(D1)])), "one that is not named is not read");
+    // an undecodable file in the trash that nothing names stops nothing
+    let wide = vault.join(".trash/2026-11-20/Wide.md");
+    fs::write(&wide, utf16(&format!("hello ^{TWO}\n"), true)).unwrap();
+    assert_eq!(crate::note_rules::held_values(&vault, NOTE, &[], TWO).unwrap(), Some(BTreeSet::from([value(D1)])));
 }
 
 // spec: CHAT-577, DATA-026
@@ -146,6 +172,10 @@ fn chat_577_a_utf16_note_with_the_block_id_stops_the_purge_by_name_and_one_witho
         assert_eq!(repo.run_for_test(&["log", "--format=%H"]), log, "nothing was rewritten");
         assert!(repo.run_for_test(&["cat-file", "--batch-all-objects", "--batch"]).contains(SECRET));
         assert_eq!(fs::read(&wide).unwrap(), holding, "the note is as it was");
+        // the same without a byte order mark: `decode_note` refuses it too, and it is not passed over
+        fs::write(&wide, &holding[2..]).unwrap();
+        let err = complete(&repo, &[red()]).unwrap_err();
+        assert!(err.contains("Wide.md"), "{err}");
         // a UTF-16 note that does not hold the id is no reason to stop
         fs::write(&wide, utf16("an unrelated note\n", le)).unwrap();
         let Outcome::Purged { .. } = run(&repo, &env.opts("laptop"), &TreeLock::default(), &[red()], &Consent::No).unwrap() else { panic!("purged") };
@@ -156,7 +186,7 @@ fn chat_577_a_utf16_note_with_the_block_id_stops_the_purge_by_name_and_one_witho
 // spec: CHAT-577
 #[test]
 fn chat_577_a_file_may_hold_a_text_as_utf8_or_as_utf16_with_a_mark() {
-    // the break: in `bytes_may_hold` test the UTF-16 forms without looking at the mark, or the wrong byte order for a mark
+    // the break: in `bytes_may_hold` look for the UTF-16 forms only behind a mark (the unmarked and wrong-mark asserts fail), or for one byte order only (the other `le` fails)
     let id = "m-0000000000000002";
     assert!(crate::vault::bytes_may_hold(format!("x ^{id}\n").as_bytes(), id));
     assert!(crate::vault::bytes_may_hold(&latin1(&format!("für ^{id}")), id), "a single-byte note holds the id in ASCII");
@@ -166,19 +196,19 @@ fn chat_577_a_file_may_hold_a_text_as_utf8_or_as_utf16_with_a_mark() {
         assert!(crate::vault::bytes_may_hold(&utf16(&format!("x ^{id}"), le), id));
         assert!(!crate::vault::bytes_may_hold(&utf16("x ^m-0000000000000003", le), id));
     }
-    // without a mark there is no UTF-16 to look for, and a mark of the other order finds nothing
+    // whatever the start of the file says: no mark, or a mark of the other order, is still a hit (`decode_note` refuses such a file)
     let mut unmarked = utf16(&format!("x ^{id}"), true);
     unmarked.drain(..2);
-    assert!(!crate::vault::bytes_may_hold(&unmarked, id));
+    assert!(crate::vault::bytes_may_hold(&unmarked, id));
     let mut wrong = utf16(&format!("x ^{id}"), true);
     wrong[..2].copy_from_slice(&[0xfe, 0xff]);
-    assert!(!crate::vault::bytes_may_hold(&wrong, id));
+    assert!(crate::vault::bytes_may_hold(&wrong, id));
 }
 
 // spec: CHAT-577, OWN-016
 #[test]
 fn chat_577_with_no_note_that_holds_the_message_no_older_draft_goes_and_it_is_said() {
-    // The scene: version 1 holds the block DRAFT, version 2 the deleted block; then the note is gone from the vault (no note anywhere, the trash included).
+    // The scene: version 1 holds the block DRAFT, version 2 the deleted block; then the note is gone from the vault (no note anywhere).
     // With the old code the held list is empty, so DRAFT (a value of an older version) goes with the answer's value: the person's text is cut although it is not known what they hold.
     // the break: in `purge::complete_with` take `drafts` for the `None` of `held_values` too (a `Some(BTreeSet::new())` for it): the first assert fails, the draft is in the list
     const DRAFT: &str = "an older draft D5TOKEN";
