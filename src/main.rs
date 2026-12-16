@@ -185,6 +185,7 @@ mod inline_picture_ui_tests;
 mod insert_assist;
 mod instance;
 mod jobs;
+mod kept_file;
 mod key_badges;
 mod key_overlay;
 #[cfg(test)]

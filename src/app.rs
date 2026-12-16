@@ -1073,6 +1073,7 @@ fn data_places(persist: bool, tag: &str, n: u64, social_dir: &Path, mail_root: &
             addons: vec![],
             linked: Default::default(),
             matrix_root: crate::extension::chat::accounts_root(),
+            chat_held: crate::userdirs::data_dir().unwrap_or_else(crate::userdirs::no_home_dir).join("shale").join(crate::chat::undelivered::FILE_NAME),
         }
     } else {
         let mut places = crate::data_usage::Places {

@@ -264,8 +264,7 @@ impl Composer {
         self.drafts.entry(chat.into()).or_default()
     }
 
-    /// What is typed in a room's box (the tests look at it; the window draws it from the draft).
-    #[cfg(test)]
+    /// What is typed in a room's box (the window draws it from the draft; the end of the program looks at it, CHAT-565).
     pub fn text(&self, chat: impl Into<BoxRef>) -> &str {
         self.drafts.get(&chat.into()).map_or("", |d| d.text.as_str())
     }

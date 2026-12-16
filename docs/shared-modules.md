@@ -121,6 +121,7 @@ base and shared, never another feature.
 - `ui_text` helpers to shape a line of text for a label, a post's links and opening a web address; use it so no source uses another for this.
 - `encoding` base64 (standard and URL), percent and form encoding, and the character sets of text (UTF-8, UTF-16, Windows-1252, ISO-8859-1, -2 and -15, Windows-1250 and -1251, KOI8-R: hand-written tables, `Charset::decode_single`, `encode_single`, `from_label`, and `detect`, which finds the set a file is in, ADR-0079); use it for any text that is not UTF-8 and for base64 and percent encoding, never a crate or a second table.
 - `digest` SHA-256 (bytes or hex) and FNV-1a (a short stable file name for an address).
+- `kept_file` the read, the write and the remove of a file that Shale keeps on this computer for later, outside a vault (the kept post, the chat messages that could not leave): a read of at most a given size, a whole atomic write into a folder of 0700 with a file of 0600, and a remove that does not mind a missing file; use it for such a file, never your own `fs` calls.
 - `random` random bytes and ids from the operating system; use it for ids and nonces.
 - `time` date and time without a date library: civil dates, day numbers, local time, named time zones, a freezable clock; use it for every date calculation and for the month names (`MONTHS`, `MONTHS_SHORT`: English, also what RFC 2822 and IMAP need), never a list of your own.
 - `today` today's date as a name; use it to name folders and records by day.

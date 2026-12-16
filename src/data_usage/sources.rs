@@ -72,7 +72,7 @@ pub const SOURCES: &[Source] = &[
     },
     Source {
         name: "Matrix",
-        saved: Point::Has(&["Matrix store of "]),
+        saved: Point::Has(&["Matrix store of ", "Chat messages that could not be sent"]),
         caches: Point::Gap("the media cache row of an account is not a `CacheId` (CHAT-426): no prune routine and no last-cleanup record on its row (USE-006, USE-007)"),
         retention: Point::Gap("1 GiB and 30 days are fixed in the client (CHAT-423), not in the `caches` settings or in Settings -> How long caches are kept (USE-020)"),
         cleanup: Point::Gap("the SDK cleans its media cache itself once a day; the scheduled cleanup (USE-023) and its record (USE-024) do not know it"),
