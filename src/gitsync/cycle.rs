@@ -4,6 +4,7 @@
 //! commit, the history, the ignore rules, LFS, the purge's rollback and adoption) and is the add-on's part:
 //! the core never calls it.
 
+use super::conflict_file::{self, Failed, Made, Wanted};
 use super::interrupted;
 use super::own_merge;
 use crate::git::incoming::Saved;
@@ -357,15 +358,7 @@ fn integrate(git: &Git, vault: &Path, opts: &Options, ident: &[String], heads: H
             }
             let seen = merge_fingerprints(git, vault)?;
             if let Err(e) = tracing::info_span!("flow.git_sync.resolve", peer = "git").in_scope(|| resolve(git, vault, opts, ident, report, &seen)) {
-                // SYNC-123: the undo is checked, and the message says what is true
-                return Err(match git.run(vault, args!["merge", "--abort"]) {
-                    Ok(o) if o.ok => {
-                        let _ = interrupted::end(git, vault);
-                        format!("{e} (the merge was undone; local changes are in the last commit)")
-                    }
-                    Ok(o) => format!("{e} (the merge could NOT be undone: {}; the next sync tries again, or run `git merge --abort` in the vault folder)", o.stderr),
-                    Err(u) => format!("{e} (the merge could NOT be undone: {u}; the next sync tries again, or run `git merge --abort` in the vault folder)"),
-                });
+                return Err(undo_failed_merge(git, vault, e));
             }
         }
         interrupted::end(git, vault)?;
@@ -393,8 +386,28 @@ fn integrate(git: &Git, vault: &Path, opts: &Options, ident: &[String], heads: H
     Ok(())
 }
 
-/// Resolve every conflicted path without markers (SYNC-008…SYNC-010) and commit the merge.
-pub(super) fn resolve(git: &Git, vault: &Path, opts: &Options, ident: &[String], report: &mut Report, seen: &BTreeMap<String, Option<u64>>) -> Result<(), String> {
+/// The merge went wrong while its conflicts were settled (`resolve` failed). SYNC-123: the undo is checked, and the message says what is true. #1432: when a
+/// file holds a text that is kept nowhere else (`Failed::unkept`: tries used up, a copy that could not be written), `git merge --abort` would put the commit's text
+/// over it, so nothing is undone, and the note of the merge stays: the next sync finds the merge going (`interrupted::recover`), keeps that text as a copy first
+/// (`incoming::save_edits`, SYNC-124) and then resets the tree.
+fn undo_failed_merge(git: &Git, vault: &Path, e: Failed) -> String {
+    let message = e.message;
+    if let Some(path) = e.unkept {
+        return format!("{message} (the merge was NOT undone: “{path}” holds a text that is kept nowhere else and the undo would replace it; the next sync keeps that text as a copy first and then undoes the merge)");
+    }
+    match git.run(vault, args!["merge", "--abort"]) {
+        Ok(o) if o.ok => {
+            let _ = interrupted::end(git, vault);
+            format!("{message} (the merge was undone; local changes are in the last commit)")
+        }
+        Ok(o) => format!("{message} (the merge could NOT be undone: {}; the next sync tries again, or run `git merge --abort` in the vault folder)", o.stderr),
+        Err(u) => format!("{message} (the merge could NOT be undone: {u}; the next sync tries again, or run `git merge --abort` in the vault folder)"),
+    }
+}
+
+/// Resolve every conflicted path without markers (SYNC-008…SYNC-010) and commit the merge. The files are settled one by one by `conflict_file::settle`
+/// (#1432); an error says whether a file holds a text that is kept nowhere else (`Failed::unkept`), in which case the caller must not undo the merge.
+pub(super) fn resolve(git: &Git, vault: &Path, opts: &Options, ident: &[String], report: &mut Report, seen: &BTreeMap<String, Option<u64>>) -> Result<(), Failed> {
     // path → stage → (mode, blob)
     let mut unmerged: BTreeMap<String, BTreeMap<u8, (String, String)>> = BTreeMap::new();
     let ls = git.ok(vault, args!["ls-files", "--unmerged", "-z"])?;
@@ -409,88 +422,78 @@ pub(super) fn resolve(git: &Git, vault: &Path, opts: &Options, ident: &[String],
     if unmerged.is_empty() {
         return Err("git merge failed without conflicts".into());
     }
-    let mut taken: Vec<PathBuf> = vec![];
-    let mut add: Vec<String> = vec![];
+    let mut made = Made { vault, opts, add: vec![], taken: vec![], report };
     for (path, stages) in &unmerged {
         if stages.values().any(|(mode, _)| !mode.starts_with("100")) {
-            return Err(format!("“{path}” is a link or submodule in conflict; resolve it with git"));
+            return Err(format!("“{path}” is a link or submodule in conflict; resolve it with git").into());
         }
-        // the text of each side is the commit's own file, never git's stage: in a rename/rename conflict the stages hold the
-        // merged text with conflict markers (#1380, SYNC-122)
-        let side = |rev: &str| -> Result<Option<Vec<u8>>, String> {
-            let o = git.run(vault, args!["rev-parse", "--verify", "--quiet", format!("{rev}:{path}")])?;
-            if o.ok {
-                Ok(Some(git.ok(vault, args!["cat-file", "blob", o.text()])?.stdout))
-            } else {
-                Ok(None)
-            }
-        };
-        let (ours, theirs) = (side("HEAD")?, side("MERGE_HEAD")?);
-        // a link in the way (also in a folder of the path) is never written through (SEC-047)
-        let abs = crate::vault::write_path(vault, &vault.join(path)).map_err(|e| e.to_string())?;
-        // SYNC-126: a text that was put in this file since git's merge ended (another program, another computer on the shared folder) is kept
-        let now = digest(&abs);
-        if now.is_some() && seen.get(path) != Some(&now) {
-            let edited = crate::fsutil::read(&abs).map_err(|e| e.to_string())?;
-            let copy = git::conflict_name(Path::new(path), &opts.stamp, |p| std::fs::symlink_metadata(vault.join(p)).is_ok() || taken.iter().any(|x| x == p));
-            let copy_abs = crate::vault::write_path(vault, &vault.join(&copy)).map_err(|e| e.to_string())?;
-            crate::fsutil::create_new(&copy_abs, &edited).map_err(|e| format!("could not keep your changes of “{path}” as a copy: {e}"))?;
-            add.push(copy.to_string_lossy().into_owned());
-            report.conflicts.push((PathBuf::from(path), copy.clone()));
-            taken.push(copy);
+        // everything git has to say first, then the file is touched (conflict_file)
+        let wanted = wanted_for(git, vault, path, stages)?;
+        conflict_file::settle(&mut made, path, seen.get(path).copied().flatten(), &wanted)?;
+        // both deleted (renamed apart): nothing to keep at this path
+        if wanted.bytes.is_none() {
+            git.ok(vault, args!["rm", "--quiet", "--cached", "--ignore-unmatch", "--", format!(":(literal){path}")])?;
+            continue;
         }
-        match (ours, theirs) {
-            (Some(o), Some(t)) => {
-                // two devices that changed different parts of a note with a check line make one note, no copy (OWN-025). The base is the file of the merge base at this very
-                // path: all three stages must be here (in a rename/rename conflict stage 1 is of another path), else there is no merge and the copy is made as before.
-                let merged = match (stages.get(&1), stages.get(&2), stages.get(&3)) {
-                    (Some((_, b)), Some(_), Some(_)) if path != git::STATE_PATH => own_merge::resolved(path, Some(&git.ok(vault, args!["cat-file", "blob", b])?.stdout), &o, &t),
-                    _ => None,
-                };
-                if path == git::STATE_PATH {
-                    crate::fsutil::write_atomic_in(vault, &abs, &o).map_err(|e| e.to_string())?;
-                } else if let Some(m) = merged {
-                    crate::fsutil::write_atomic_in(vault, &abs, &m).map_err(|e| e.to_string())?;
-                } else {
-                    // a pointer whose file this repository holds is written as the file, so a
-                    // copy of an LFS file is playable and goes back into LFS (SYNC-022)
-                    crate::fsutil::write_atomic_in(vault, &abs, &lfs::expand(git, vault, t.clone())).map_err(|e| e.to_string())?;
-                    if o != t {
-                        let copy = git::conflict_name(Path::new(path), &opts.stamp, |p| std::fs::symlink_metadata(vault.join(p)).is_ok() || taken.iter().any(|x| x == p));
-                        let copy_abs = crate::vault::write_path(vault, &vault.join(&copy)).map_err(|e| e.to_string())?;
-                        crate::fsutil::write_atomic_in(vault, &copy_abs, &lfs::expand(git, vault, o)).map_err(|e| e.to_string())?;
-                        add.push(copy.to_string_lossy().into_owned());
-                        report.conflicts.push((PathBuf::from(path), copy.clone()));
-                        taken.push(copy);
-                    }
-                }
-            }
-            // one side deleted it, the other changed it: keep the changed version
-            (Some(c), None) | (None, Some(c)) => crate::fsutil::write_atomic_in(vault, &abs, &c).map_err(|e| e.to_string())?,
-            // both deleted (renamed apart): nothing to keep at this path
-            (None, None) => {
-                git.ok(vault, args!["rm", "--quiet", "--cached", "--ignore-unmatch", "--", format!(":(literal){path}")])?;
-                continue;
-            }
-        }
-        add.push(path.clone());
+        made.add.push(path.clone());
     }
+    let add = made.add;
     // a conflict copy that lies in a folder git ignores (a tracked file there that both sides changed) stays a local file: `git add` would refuse it
     let mut probe: Vec<OsString> = ["-c", "core.quotePath=false", "check-ignore", "--"].iter().map(OsString::from).collect();
     probe.extend(add.iter().map(OsString::from));
     let probe: Vec<&OsStr> = probe.iter().map(OsString::as_os_str).collect();
     // (exit 1: none is ignored; a name git has to quote is not recognised here and `git add` then says so)
     let ignored: Vec<String> = git.run(vault, &probe)?.text().lines().map(str::to_string).collect();
-    add.retain(|p| !ignored.contains(p));
+    let add: Vec<String> = add.into_iter().filter(|p| !ignored.contains(p)).collect();
     let specs: Vec<String> = add.iter().map(|p| format!(":(literal){p}")).collect();
     // (--force: a conflicted path that both sides track in a folder git ignores is no new file, but `git add` takes it for one)
     let mut a: Vec<&OsStr> = vec![OsStr::new("add"), OsStr::new("--force"), OsStr::new("--")];
     a.extend(specs.iter().map(OsStr::new));
     git.ok(vault, &a)?;
-    let n = report.conflicts.len();
+    let n = made.report.conflicts.len();
     let msg = opts.message(&format!("Sync from {}: merge, {n} conflict copy/copies", opts.host), history::Reason::Merge);
     commit(git, vault, ident, &["commit", "--quiet", "-m", &msg])?;
     Ok(())
+}
+
+/// What git has to say about the conflicted `path` (its `stages` as `ls-files --unmerged` lists them): the bytes wanted at it and our side as a copy
+/// (SYNC-008, SYNC-009, SYNC-022, OWN-025).
+fn wanted_for(git: &Git, vault: &Path, path: &str, stages: &BTreeMap<u8, (String, String)>) -> Result<Wanted, String> {
+    // the text of each side is the commit's own file, never git's stage: in a rename/rename conflict the stages hold the
+    // merged text with conflict markers (#1380, SYNC-122)
+    let side = |rev: &str| -> Result<Option<Vec<u8>>, String> {
+        let o = git.run(vault, args!["rev-parse", "--verify", "--quiet", format!("{rev}:{path}")])?;
+        if o.ok {
+            Ok(Some(git.ok(vault, args!["cat-file", "blob", o.text()])?.stdout))
+        } else {
+            Ok(None)
+        }
+    };
+    Ok(match (side("HEAD")?, side("MERGE_HEAD")?) {
+        (Some(o), Some(t)) => {
+            // two devices that changed different parts of a note with a check line make one note, no copy (OWN-025). The base is the file of the merge base at this very
+            // path: all three stages must be here (in a rename/rename conflict stage 1 is of another path), else there is no merge and the copy is made as before.
+            let merged = match (stages.get(&1), stages.get(&2), stages.get(&3)) {
+                (Some((_, b)), Some(_), Some(_)) if path != git::STATE_PATH => own_merge::resolved(path, Some(&git.ok(vault, args!["cat-file", "blob", b])?.stdout), &o, &t),
+                _ => None,
+            };
+            if path == git::STATE_PATH {
+                Wanted { bytes: Some(o), ours_copy: None }
+            } else if let Some(m) = merged {
+                Wanted { bytes: Some(m), ours_copy: None }
+            } else {
+                // a pointer whose file this repository holds is written as the file, so a
+                // copy of an LFS file is playable and goes back into LFS (SYNC-022)
+                let differ = o != t;
+                let bytes = Some(lfs::expand(git, vault, t));
+                Wanted { bytes, ours_copy: differ.then(|| lfs::expand(git, vault, o)) }
+            }
+        }
+        // one side deleted it, the other changed it: keep the changed version (a changed version beats a deletion, SYNC-009, and so does a file that is deleted
+        // meanwhile: `conflict_file::settle` makes it again)
+        (Some(c), None) | (None, Some(c)) => Wanted { bytes: Some(c), ours_copy: None },
+        (None, None) => Wanted { bytes: None, ours_copy: None },
+    })
 }
 
 /// The files `theirs` has and `new` (the merge of `ours` and `theirs`) lacks although the history of `ours` never had them:
@@ -538,14 +541,18 @@ pub(super) fn merge_fingerprints(git: &Git, vault: &Path) -> Result<BTreeMap<Str
 }
 
 fn digest(path: &Path) -> Option<u64> {
-    use std::hash::{Hash, Hasher};
     if !std::fs::symlink_metadata(path).is_ok_and(|m| m.is_file()) {
         return None;
     }
-    let bytes = crate::fsutil::read(path).ok()?;
+    crate::fsutil::read(path).ok().map(|bytes| digest_bytes(&bytes))
+}
+
+/// The digest of a text that `merge_fingerprints` and `conflict_file::settle` compare.
+pub(super) fn digest_bytes(bytes: &[u8]) -> u64 {
+    use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
     bytes.hash(&mut h);
-    Some(h.finish())
+    h.finish()
 }
 
 /// What an undo or a copy kept goes into the report at once: the copies as changed files and conflicts, the shelved files with their paths.
