@@ -433,7 +433,7 @@ section of Settings → Keybindings that holds them.
   `folder-note: true`) introduces a folder, the reading order is its `order:` list, else the order of its
   links, then the rest by name with numbers by value. The dialog has a folded **Reading order** to check the
   tree, which can be reordered by drag and drop or Alt+Up/Down and saved as the folder note's `order:` (BOOK-037, BOOK-038), and
-  warns about a note with book properties that is not its folder's note or a missing `.bib` file (BOOK-034, BOOK-035); the export is a background job with Cancel.
+  warns about a note with book properties that is not its folder's note (a PDF of the whole folder would not read them) or a missing `.bib` file (BOOK-034, BOOK-035); the export is a background job with Cancel.
   `shale export pdf <folder> -o <file.pdf>` does it without a window, and `scripts/userguide-pdf.sh` makes the PDF of this
   user guide (BOOK-001 to BOOK-012, BOOK-019), which every release has as `shale-userguide-<version>.pdf`. A subfolder whose folder
   note has `bibliography:`, `thesis-part:` or `latex-template:` is a book of its own: the enclosing book leaves it out unless the dialog's box
@@ -993,7 +993,8 @@ Every layer of every system as a picture is in [KEYMAP.md](KEYMAP.md); the same 
   note really changes (not a `created`, `modified`, `updated` or `synced` stamp), the blocks in the notes that link to the group are marked:
   `~~[[Anna]]~~ (removed 2026-12-14)`, a green `(added …)` line at the end, a yellow `(changed …)` line, the word in the app's language, only the
   latest state per person (PPL-043 to PPL-045). Open notes change in their buffer as one undo step, closed ones are written in a background
-  job, only notes the vault's backlinks name (PPL-046).
+  job, only notes the vault's backlinks name (PPL-046). A switch, Close and "back to the start screen" wait for the updates that run or wait, as
+  they wait for a sync; what could not be done is named in a message, or at the end of the program written to the recovery folder (PPL-057, #1431).
 - **Meeting notes from calendar events** (TPL-081 to TPL-088, PAL-042, PAL-043, CAL-043 to CAL-047, #1215): `{{event:title}}`,
   `{{event:start:HH:mm}}`, `{{event:attendees}}`, `{{event:description}}` and their kin ask once for an event of today (on now or next
   first; Tab opens a planner by day, week or month, and a search finds events a year back and ahead), read from the calendars as Shale has

@@ -1152,9 +1152,9 @@ fn a_merge_is_checked_for_deletions_of_files_the_person_never_had_here() {
     write(&v, "A.md", "a\n");
     let new = commit("result");
     // the line to undo: the `.filter(|p| !known.contains(p))` of `foreign_deletions` (every deletion then counts as the person's)
-    let foreign = crate::gitsync::cycle::foreign_deletions(&env.git, &v, &ours, &theirs, &new).unwrap();
+    let foreign = crate::gitsync::foreign::foreign_deletions(&env.git, &v, &ours, &theirs, &new).unwrap();
     assert_eq!(foreign, vec!["Theirs.md".to_string()], "Gone.md was deleted by the person, Theirs.md was never here");
-    assert!(crate::gitsync::cycle::foreign_deletions(&env.git, &v, &ours, &theirs, &theirs).unwrap().is_empty());
+    assert!(crate::gitsync::foreign::foreign_deletions(&env.git, &v, &ours, &theirs, &theirs).unwrap().is_empty());
 }
 
 // spec: SYNC-121

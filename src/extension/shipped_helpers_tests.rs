@@ -179,7 +179,8 @@ fn ext_069_the_caldav_helper_syncs_under_its_macos_profile() {
     let mut host = FakeHost::with_calendar();
     host.dav().write(CAL, "a.ics", &ics("a", "Lunch", "20261113"));
     host.dav().write(CAL, "b.ics", &ics("b", "Dinner", "20261114"));
-    let ours = Hello::new(vec![ProtocolVersion::CURRENT, ProtocolVersion::new(1, 1)], &[feature::ITEM_VERSIONS, feature::ITEM_WRITE, feature::COLLECTION_DISCOVERY, feature::ACCOUNT_SCHEMA, feature::HTTP_READ]);
+    // (the hello of the calendar's own calls, #1454)
+    let ours = super::app::runs::call_config("caldav", &super::accounts::CALENDAR_NEEDS).hello();
     host.request_over(&mut wire, 1, methods::HELLO, serde_json::to_value(&ours).unwrap()).unwrap();
     let sync = json!({"account": "Work", "collection": format!("{SERVER}{CAL}"), "record": record()});
     let done: SyncResult = serde_json::from_value(host.request_over(&mut wire, 2, methods::SYNC, sync).unwrap()).unwrap();

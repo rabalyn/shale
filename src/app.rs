@@ -4622,6 +4622,8 @@ impl eframe::App for ShaleApp {
         self.finish_dev_log();
         // flush_all waits for a running sync's merge step first
         self.flush_all();
+        // the updates of the group lists in closed notes that are left are finished or written to the recovery folder; before the history snapshot, which then holds them (PPL-057)
+        self.groups_finish_at_exit();
         self.history_flush_now();
         // a valid text of the settings tab is saved now; what is left is rescued (CFG-015)
         self.settings_file_flush(true);

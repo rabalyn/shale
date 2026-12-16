@@ -542,6 +542,9 @@ pub fn edit(io: &mut dyn NoteIo, rel: &Path, f: &dyn Fn(&str) -> Option<(String,
     let failed: Cell<Option<io::Error>> = Cell::new(None);
     let foreign = Cell::new(false);
     let changed = io.edit(rel, &|text| {
+        // the edit runs again when another program saved the note meanwhile (#1430): what an earlier run left is not this run's answer
+        foreign.set(false);
+        failed.set(None);
         if transcript::parse(text).foreign.is_some() {
             foreign.set(true);
             return None;

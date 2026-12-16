@@ -584,14 +584,15 @@ pub fn picked_bibliography(vault: &Vault, dir: &Path) -> Option<PathBuf> {
     crate::bibliography::resolve::picked(vault, Some((&note, &*cx.text(&note))), &default)
 }
 
-/// What a note has that only a folder's note reads (BOOK-034): the reading order, the template and the
-/// bibliography of a book, its parts' kind and its title page's subtitle and picture.
-const FOLDER_NOTE_KEYS: [&str; 6] = ["order", "latex-template", "bibliography", "thesis-part", "subtitle", "logo"];
+/// What a folder's PDF reads only from the folder's note (BOOK-034): the reading order, the template and the
+/// bibliography of a book and its title page's subtitle and picture. Not `thesis-part:`, which is read from every chapter.
+const FOLDER_NOTE_KEYS: [&str; 5] = ["order", "latex-template", "bibliography", "subtitle", "logo"];
 
 /// Something the export dialog says before the export starts (BOOK-034, BOOK-035).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Warning {
-    /// The note has properties of a book but is not the note of its folder, so they are not used.
+    /// The note has properties of a book but is not the note of its folder, so a PDF of the whole folder does not read them
+    /// (the export of the note on its own does not depend on that).
     NotFolderNote {
         note: PathBuf,
         /// the note's name without `.md`
@@ -613,8 +614,9 @@ impl Warning {
     pub fn text(&self) -> String {
         match self {
             Warning::NotFolderNote { name, keys, .. } => {
+                let them = if keys.len() == 1 { "it" } else { "them" };
                 let keys = keys.iter().map(|k| format!("`{k}:`")).collect::<Vec<_>>().join(", ");
-                format!("“{name}” has {keys} but isn't this folder's note, so its order and template are not used. Mark it with `folder-note: true` or name it like the folder.")
+                format!("“{name}” has {keys} but isn't this folder's note, so a PDF of the whole folder does not read {them}. Mark it with `folder-note: true` or name it like the folder.")
             }
             Warning::MissingBibliography { file, found, .. } if found.is_empty() => format!("The bibliography “{file}” is not a file of the vault; the folder has no .bib file."),
             Warning::MissingBibliography { file, found, .. } => format!("The bibliography “{file}” is not a file of the vault. The .bib files here: {}.", found.join(", ")),
