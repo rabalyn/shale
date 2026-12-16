@@ -233,3 +233,21 @@ fn ext_363_a_claimed_longer_suffix_of_a_note_a_drawing_or_a_base_makes_no_candid
     assert!(update.changed.contains(&PathBuf::from("Linker.md")), "a rename rewrites the links to it: {update:?}");
     assert!(v.edit_note(Path::new("real.plan"), |_| Some("y".to_string())).is_err(), "a real candidate is still refused");
 }
+
+// spec: EXT-363, EXT-403
+#[test]
+fn ext_363_an_id_with_a_space_a_zero_width_character_or_the_longest_length_stays_in_the_index_and_comes_back_unchanged() {
+    let (_d, mut v) = vault("diagram-vault-ids");
+    let ids = ["page 1".to_string(), "zero\u{200b}width".to_string(), "i".repeat(256)];
+    let found = Found { rel: PathBuf::from(CHART), text: "(A) one\n(B) two\n(C) three".to_string(), pages: ids.to_vec(), on: true };
+    assert!(v.put_diagrams(vec![found]), "the whole diagram is not dropped for an id the protocol allows");
+    for (line, id) in ids.iter().enumerate() {
+        assert_eq!(v.diagram_page_of_line(Path::new(CHART), line), Some(id.as_str()));
+    }
+    let bad = Found { rel: PathBuf::from(CHART), text: "(A) one".to_string(), pages: vec!["a\u{7}b".to_string()], on: true };
+    v.put_diagrams(vec![bad]);
+    assert!(!v.has_diagram(Path::new(CHART)), "a control character: refused");
+    let long = Found { rel: PathBuf::from(CHART), text: "(A) one".to_string(), pages: vec!["i".repeat(257)], on: true };
+    v.put_diagrams(vec![long]);
+    assert!(!v.has_diagram(Path::new(CHART)), "too long: refused");
+}

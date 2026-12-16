@@ -21,8 +21,6 @@ pub const MAX_LINE_CHARS: usize = 1000;
 pub const MAX_TEXT_BYTES: usize = 256 * 1024;
 /// The most characters of the name of a page in a line.
 pub const MAX_PAGE_CHARS: usize = 60;
-/// The most characters of the id of a page.
-const MAX_PAGE_ID_CHARS: usize = 200;
 /// The most characters of a link target.
 const MAX_TARGET_CHARS: usize = 512;
 /// The most texts and links looked at for one diagram, whatever they make of lines: a hostile answer of many empty texts costs this much and no more.
@@ -148,10 +146,11 @@ pub fn check_text(text: &str) -> bool {
     true
 }
 
-/// Whether `lines` is one [`index_text`] could have made: [`check_text`], and one plain page id for each line.
+/// Whether `lines` is one [`index_text`] could have made: [`check_text`], and for each line the id of its page by the **rule of the protocol** (`check_id`: not empty, at most 256 bytes, no control
+/// character), which is the rule the add-on's answer passed. An id is never shown and never part of a line, so it is not flattened: a page called `page 1` or with a zero-width character in its id is indexed.
 pub fn check_lines(lines: &PageLines) -> bool {
     let count = if lines.text.is_empty() { 0 } else { lines.text.split('\n').count() };
-    check_text(&lines.text) && lines.pages.len() == count && lines.pages.iter().all(|id| !id.is_empty() && id.chars().count() <= MAX_PAGE_ID_CHARS && flat(id, MAX_PAGE_ID_CHARS) == *id && !id.contains(' '))
+    check_text(&lines.text) && lines.pages.len() == count && lines.pages.iter().all(|id| shale_source_protocol::validate::check_id("page id", id).is_ok())
 }
 
 #[cfg(test)]
