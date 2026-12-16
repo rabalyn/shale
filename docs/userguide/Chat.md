@@ -462,6 +462,10 @@ history folder) and it removes the note last. If Shale is closed or the computer
 searches again: it never leaves a half-moved history behind and never says "clean" while the old text is still in the repository. **Cancel** in the corner indicator stops the run
 while it searches and builds: nothing is changed and the deleted messages stay queued; once the branches are about to move, it can no longer be stopped. Old versions that git keeps
 for a stash, an annotated tag or a pack that is kept are named in the report by the note they belong to.
+**A version that only git's staging area holds** (you ran `git add` on a note and then edited it again, so the staged text is in no commit and no file) would be lost by the clean-up,
+which makes the staging area follow the branch. So when Shale finds such a version in your vault's own `.git` it **changes nothing**, names the files in the message and leaves the deleted
+messages queued: commit those files or unstage them (`git restore --staged <file>`), and the next run goes on. A run that was cut off and finds this waits the same way, with its note kept.
+If a run keeps failing, Shale tries again at the hourly pace, not at once, and tells you the same error once.
 
 Most of this is not even needed: **chat notes wait before the history takes them.** A note of a chat and the
 files it links are **not committed** by the file history or by a git sync until they were unchanged for
