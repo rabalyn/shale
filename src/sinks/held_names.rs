@@ -87,18 +87,48 @@ fn may_name(n: &Note) -> bool {
     n.shown.iter().any(|t| is_held(n.vault, n.private, t)) || html_values(n.text).iter().any(|v| held_by(n, v).is_some()) || front_values(n, false).iter().any(|v| !held_by_value(n, v).is_empty())
 }
 
-/// The strings of the text nodes of a tree, which are the only place where HTML is written as the person typed it: a code block, a code span and a formula are other nodes.
-fn texts<'a>(node: &'a Value, out: &mut Vec<&'a str>) {
-    match node {
-        Value::Object(map) => {
-            if map.get("type").and_then(Value::as_str) == Some("text") {
-                out.extend(map.get("text").and_then(Value::as_str));
-            }
-            map.values().for_each(|child| texts(child, out));
-        }
-        Value::Array(list) => list.iter().for_each(|child| texts(child, out)),
-        _ => {}
+/// Whether the line is an embed on a line of its own, which the tree makes a figure or an embed and not text (`pdf::blocks`: one link that is an embed and fills the line, or one at the start
+/// of the line followed only by a figure label): an `<img>` of such a line writes no name. The same condition as there (that module is a feature and cannot be used from here).
+fn is_embed_line(line: &str) -> bool {
+    let links = markdown::find_links(line);
+    let [link] = links.as_slice() else { return false };
+    if !link.embed {
+        return false;
     }
+    let lead = line.len() - line.trim_start().len();
+    let rest = line[link.range.end..].trim_end();
+    let rest = rest.strip_prefix(' ').unwrap_or(rest);
+    let label = link.range.start == lead && markdown::citations::parse_label(rest).is_some_and(|(kind, _, len)| kind == markdown::citations::Kind::Figure && len == rest.len());
+    line.trim().len() == link.range.len() || label
+}
+
+/// The line with its code spans made blank.
+fn without_code_spans(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut at = 0;
+    for span in markdown::inline_code_ranges(line) {
+        out.push_str(&line[at..span.start]);
+        out.push(' ');
+        at = span.end;
+    }
+    out.push_str(&line[at..]);
+    out
+}
+
+/// The text the tree writes as it is, for the HTML in it: the gated text without its front matter, its fenced code blocks, its code spans and the `<img>` of a line that is an embed of
+/// its own; the lines stay in their order, so a tag over several lines is whole. Display math (`$$`) and a `$…$` formula stay: their source is sent as written.
+fn written_text(text: &str) -> String {
+    let fenced = markdown::fenced_code_lines(text);
+    let front = markdown::front_matter_lines(text);
+    let mut out = String::with_capacity(text.len());
+    for (i, (_, line)) in markdown::lines_with_offsets(text).into_iter().enumerate() {
+        let has_img = line.as_bytes().windows(4).any(|w| w.eq_ignore_ascii_case(b"<img"));
+        if i >= front && !fenced.get(i).copied().unwrap_or(false) && !(has_img && is_embed_line(line)) {
+            out.push_str(&without_code_spans(line));
+        }
+        out.push('\n');
+    }
+    out
 }
 
 /// Whether a tree is the one a tree that was not valid is replaced by: one `protected` block of the text the gate passed and nothing else. A `protected` block among others,
@@ -117,7 +147,7 @@ fn named_in_text(n: &Note) -> Vec<PathBuf> {
     files
 }
 
-/// The file and the place of each name that the tree `doc` of the note holds (the JSON the plan was made with): in a property, in HTML, or in the text of a note that is sent whole.
+/// The file and the place of each name that the note holds: in a property of the tree `doc` (the JSON the plan was made with), in HTML (read from the text), or in the text of a note that is sent whole.
 fn places(n: &Note, doc: &Value) -> Vec<(PathBuf, String)> {
     if is_fallback(doc, n.text) {
         return named_in_text(n).into_iter().map(|f| (f, IN_TEXT.to_string())).collect();
@@ -127,9 +157,8 @@ fn places(n: &Note, doc: &Value) -> Vec<(PathBuf, String)> {
         let (Some(key), Some(value)) = (property["key"].as_str(), property["value"].as_str()) else { continue };
         out.extend(held_by_value(n, value).into_iter().map(|f| (f, format!("in the property “{key}”"))));
     }
-    let mut text = Vec::new();
-    texts(doc, &mut text);
-    out.extend(text.into_iter().flat_map(html_values).filter_map(|v| held_by(n, &v)).map(|f| (f, "in HTML".to_string())));
+    // the HTML is read from the text, not from the tree: the tree splits a tag at an emphasis (`_`, `*`, `==`, `~~`), a formula and a line break, and the name stays on the page
+    out.extend(html_values(&written_text(n.text)).iter().filter_map(|v| held_by(n, v)).map(|f| (f, "in HTML".to_string())));
     out
 }
 

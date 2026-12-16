@@ -68,24 +68,38 @@ fn addon_046_a_property_that_is_not_the_held_file_says_nothing_another_folder_a_
     assert!(names(&built).is_empty(), "{:?}", built.warnings);
 }
 
+/// The words of the note `key` about names it holds, each without the start `key: the page still holds the name of ` and the end `, which is not sent, `.
+fn about<'a>(built: &'a Built, key: &str) -> Vec<&'a str> {
+    let start = format!("{key}: the page still holds the name of ");
+    let mut found: Vec<&str> = names(built).into_iter().filter_map(|w| w.strip_prefix(start.as_str())).filter_map(|w| w.split(", which is not sent, ").next()).collect();
+    found.sort_unstable();
+    found
+}
+
 // spec: ADDON-046
 #[test]
-fn addon_046_raw_html_that_names_a_held_file_is_said_and_an_img_a_code_block_and_a_code_span_are_not() {
+fn addon_046_raw_html_that_names_a_held_file_is_said_whatever_the_tree_makes_of_the_line_and_code_and_a_lone_img_are_not() {
     let dir = TestDir::new("held-names-html");
-    // (one `_` in a line only: two of them would be an emphasis of the tree and split the tag)
-    let html = "# H\n\nSee <a href=\"z_media/plan.pdf\">the plan</a> here.\n";
-    let encoded = "# E\n\nSee <a href=\"z_media/my%20plan.pdf\">the other</a> here.\n";
-    let img = "# I\n\n<img src=\"z_media/plan.pdf\" alt=\"the plan\">\n";
-    let code = "# C\n\n```html\n<a href=\"z_media/plan.pdf\">x</a>\n```\n\nand `<a href=\"z_media/plan.pdf\">y</a>` inline\n";
-    let mail2 = "---\ntype: email\n---\n[[z_media/my plan.pdf]]\n";
-    let files = [("A.md", html), ("B.md", img), ("C.md", code), ("E.md", encoded), ("Mail.md", MAIL), ("Mail2.md", mail2), (FILE, "pdf-bytes"), ("z_media/my plan.pdf", "other-bytes")];
+    let mail = "---\ntype: email\n---\n[[z_media/plan.pdf]] [[z_media/other.pdf]] [[z_media/my_plan.pdf]]\n";
+    let one = "# A\n\nOne <a href=\"z_media/my_plan.pdf\">x</a> here.\n";
+    let two = "# B\n\n<a href=\"z_media/plan.pdf\">a</a> and <a href=\"z_media/other.pdf\">b</a>\n";
+    let split = "# C\n\nSee <a\nhref=\"z_media/plan.pdf\">the plan</a> here.\n";
+    let inline_img = "# D\n\nLook <img src=\"z_media/plan.pdf\"> here.\n";
+    let lone_img = "# E\n\n<img src=\"z_media/plan.pdf\" alt=\"the plan\">\n";
+    let code = "# F\n\n```html\n<a href=\"z_media/plan.pdf\">x</a>\n```\n\nand `<a href=\"z_media/plan.pdf\">y</a>` inline\n";
+    let files = [("A.md", one), ("B.md", two), ("C.md", split), ("D.md", inline_img), ("E.md", lone_img), ("F.md", code), ("Mail.md", mail), (FILE, "pdf-bytes"), ("z_media/other.pdf", "other-bytes"), ("z_media/my_plan.pdf", "my-bytes")];
     let built = plan(&dir, &files, json!({}));
-    let mut found = names(&built);
-    found.sort_unstable();
-    // the break: read the HTML from the gated text (`n.text`) and not from the text nodes of the tree in `places`: the code block and the code span then say it too
-    // (and an `img` that the link scan reads is an embed of the tree, so it writes no name: take the `shown` link scan out of `held_by` and it has none either way)
-    let expected = ["A.md: the page still holds the name of plan.pdf, which is not sent, in HTML", "E.md: the page still holds the name of my plan.pdf, which is not sent, in HTML"];
-    assert_eq!(found, expected, "{:?}", built.warnings);
+    // the break: read the HTML from the text nodes of the tree again in `places`: the tree splits a tag at the `_` of `z_media` and the three notes below say nothing
+    assert_eq!(about(&built, "A.md"), ["my_plan.pdf"], "a file name with an underscore in a folder with one: {:?}", built.warnings);
+    assert_eq!(about(&built, "B.md"), ["other.pdf", "plan.pdf"], "two links into one folder on one line, both files named");
+    // the break: scan `text.lines()` one by one in `written_text` (no `\n` between the lines kept) and a tag over two lines is no tag
+    assert_eq!(about(&built, "C.md"), ["plan.pdf"], "a tag over two lines");
+    // the break: blank every line with an `<img` in `written_text`, and an `<img>` in the middle of a line is silent
+    assert_eq!(about(&built, "D.md"), ["plan.pdf"], "an img inside a line stays text in the tree");
+    // the break: take the `is_embed_line` test out of `written_text`: the tree makes the line a figure that writes no name, but this says it
+    assert!(about(&built, "E.md").is_empty(), "an img alone on its line is an embed: {:?}", built.warnings);
+    // the break: take the `fenced` test or `without_code_spans` out of `written_text` and the code block or the code span says it
+    assert!(about(&built, "F.md").is_empty(), "code is code: {:?}", built.warnings);
     assert!(built.warnings.iter().all(|w| !w.contains("Mail")), "never the private note: {:?}", built.warnings);
 }
 
