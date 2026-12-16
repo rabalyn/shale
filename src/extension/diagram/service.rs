@@ -1,0 +1,260 @@
+//! The calls the tab of a diagram makes (EXT-344, EXT-345, EXT-359, EXT-360), all **non-blocking**: [`Diagrams::open`] and the methods of a [`Session`] send a command to the worker of the
+//! add-on and return a [`Reply`] at once, which the window polls once per frame ([`Reply::poll`]); the worker's waker says when there is something to poll. Everything that blocks (reading the
+//! file, the helper's start, each call, reading the helper's files) runs on the worker thread of the add-on, never on the UI thread, and no lock is held across a call: the only lock is the
+//! map of the workers, held for the time it takes to clone a channel's sender.
+//!
+//! The parts: `worker` (one thread and one helper process per add-on, one session per open diagram, the restart rule), `files` (the folders and the safe reading), `formats` (the registry),
+//! `reload` (when to open again) and `error`.
+
+use super::error::DiagramError;
+use super::formats::{Disabled, Format, Match};
+use super::worker::Worker;
+use crate::busy::Cancel;
+use crate::chat::Waker;
+use crate::extension::engine::call::MakeLauncher;
+use crate::extension::engine::run::{Clock, WallClock};
+use shale_source_protocol::{DiagramPageInfo, DisplayPage};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{channel, Receiver, Sender, TryRecvError};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+/// The limit of one call to a helper, in seconds (EXT-360); `diagram/index` and `diagram/relink` would have it per file.
+pub const CALL_SECONDS: u64 = 10;
+
+/// How the time of a call is told: a new clock for each call. The real one is the wall clock; a test passes one that counts (DEV-130).
+pub type ClockMaker = Arc<dyn Fn() -> Box<dyn Clock> + Send + Sync>;
+
+/// The limits of a call.
+#[derive(Clone, Copy, Debug)]
+pub struct Rules {
+    /// How long a call (and the start of the helper) may take before the helper is ended (EXT-360).
+    pub call: Duration,
+    /// How long a helper has after Cancel before it is ended.
+    pub cancel_grace: Duration,
+}
+
+impl Default for Rules {
+    fn default() -> Rules {
+        Rules { call: Duration::from_secs(CALL_SECONDS), cancel_grace: Duration::from_secs(2) }
+    }
+}
+
+/// What every worker shares.
+pub(super) struct Shared {
+    pub(super) data_root: PathBuf,
+    pub(super) make: MakeLauncher,
+    pub(super) waker: Waker,
+    pub(super) clock: ClockMaker,
+    pub(super) rules: Rules,
+    pub(super) disabled: Disabled,
+    pub(super) next: AtomicU64,
+}
+
+/// Where the bytes of a diagram come from.
+#[derive(Debug, Clone)]
+pub enum Source {
+    /// A file of the vault, which the worker reads (never more than the limit of the format, checked before and while reading, EXT-360). Nothing ever writes it.
+    Path(PathBuf),
+    /// Bytes the caller has read already.
+    Bytes(Vec<u8>),
+}
+
+/// What `diagram/open` answered, checked (EXT-344). Every text is made inert (`remote_text`, EXT-017).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Opened {
+    pub pages: Vec<DiagramPageInfo>,
+    /// Why the diagram is read-only; a file of a read-only suffix always has a reason.
+    pub read_only: Option<String>,
+    pub notes: Vec<String>,
+    pub revision: u64,
+    /// The size of the file the helper was given.
+    pub file_bytes: u64,
+}
+
+/// A request to a worker.
+pub(super) enum Command {
+    Open { session: String, format: Box<Format>, suffix: String, source: Source, answer: Answer<Opened>, cancel: Cancel },
+    Reopen { session: String, source: Source, answer: Answer<Opened>, cancel: Cancel },
+    Page { session: String, page: String, answer: Answer<DisplayPage>, cancel: Cancel },
+    Picture { session: String, file: String, bytes: u64, answer: Answer<Vec<u8>>, cancel: Cancel },
+    Close { session: String },
+}
+
+/// The sending half of a [`Reply`].
+pub(super) struct Answer<T> {
+    tx: Sender<Result<T, DiagramError>>,
+    waker: Waker,
+}
+
+impl<T> Answer<T> {
+    /// Gives the answer and wakes the window.
+    pub(super) fn send(self, result: Result<T, DiagramError>) {
+        let _ = self.tx.send(result);
+        (self.waker)();
+    }
+}
+
+/// An answer that comes later. The window polls it once per frame; it never blocks.
+pub struct Reply<T> {
+    rx: Receiver<Result<T, DiagramError>>,
+    cancel: Cancel,
+    finished: bool,
+}
+
+impl<T> Reply<T> {
+    /// The answer when it is there (once; later calls give none), none while the worker is at it. A worker that ended without an answer is an error.
+    pub fn poll(&mut self) -> Option<Result<T, DiagramError>> {
+        if self.finished {
+            return None;
+        }
+        let got = match self.rx.try_recv() {
+            Ok(r) => r,
+            Err(TryRecvError::Empty) => return None,
+            Err(TryRecvError::Disconnected) => Err(DiagramError::Closed),
+        };
+        self.finished = true;
+        Some(got)
+    }
+
+    /// The person's Cancel: the call stops at its next step (a call that is running is asked to stop, and the helper is ended when it does not, EXT-225).
+    pub fn cancel(&self) {
+        self.cancel.cancel();
+    }
+}
+
+/// A reply and its answer, with the person's Cancel between them.
+fn make_reply<T>(waker: &Waker) -> (Answer<T>, Reply<T>, Cancel) {
+    let (tx, rx) = channel();
+    let cancel = Cancel::default();
+    (Answer { tx, waker: Arc::clone(waker) }, Reply { rx, cancel: cancel.clone(), finished: false }, cancel)
+}
+
+/// One open diagram. The calls of a session reach its own folders only; dropping it closes it (`diagram/close`, then its copy and its output are removed).
+pub struct Session {
+    id: String,
+    tx: Sender<Command>,
+    waker: Waker,
+    closed: bool,
+}
+
+impl Session {
+    /// The id of the session, which the helper knows it by.
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+
+    /// `diagram/page`: the display list of the page `page` (an id of [`Opened::pages`]), read from the session's own output folder and checked (EXT-345, EXT-348).
+    pub fn page(&self, page: &str) -> Reply<DisplayPage> {
+        let (answer, reply, cancel) = make_reply(&self.waker);
+        self.send(Command::Page { session: self.id.clone(), page: page.to_string(), answer, cancel });
+        reply
+    }
+
+    /// The bytes of the picture `file` of an item (`Picture::file`, with its `bytes`), read from the session's output folder under the rules of the display list, at most 64 MiB. Only on request.
+    pub fn picture(&self, file: &str, bytes: u64) -> Reply<Vec<u8>> {
+        let (answer, reply, cancel) = make_reply(&self.waker);
+        self.send(Command::Picture { session: self.id.clone(), file: file.to_string(), bytes, answer, cancel });
+        reply
+    }
+
+    /// Opens the diagram again with new bytes (the file changed on disk, [`super::reload::decide`]): the helper is asked to close the session and open it again, and the host keeps the new bytes for a
+    /// restart. When this fails the old bytes are kept and the diagram is still the old one.
+    pub fn reopen(&self, source: Source) -> Reply<Opened> {
+        let (answer, reply, cancel) = make_reply(&self.waker);
+        self.send(Command::Reopen { session: self.id.clone(), source, answer, cancel });
+        reply
+    }
+
+    /// Closes the diagram now (the same as dropping it).
+    pub fn close(mut self) {
+        self.end();
+    }
+
+    fn send(&self, command: Command) {
+        // (a worker that has ended answers nothing: the reply says so)
+        let _ = self.tx.send(command);
+    }
+
+    fn end(&mut self) {
+        if !std::mem::replace(&mut self.closed, true) {
+            self.send(Command::Close { session: self.id.clone() });
+        }
+    }
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        self.end();
+    }
+}
+
+/// A session being opened: use `session` for the later calls and poll `reply` for the answer of `diagram/open`.
+pub struct Opening {
+    pub session: Session,
+    pub reply: Reply<Opened>,
+}
+
+/// The diagram sessions of the window: one worker, with its helper process, per add-on (EXT-359).
+pub struct Diagrams {
+    shared: Arc<Shared>,
+    workers: Mutex<HashMap<String, Sender<Command>>>,
+}
+
+impl Diagrams {
+    /// The service over `data_root` (`userdirs::data_dir()`): `make` makes the launcher of a helper (the sandbox of EXT-031 with the folders it may read and write), `waker` is called when a
+    /// reply is ready.
+    pub fn new(data_root: PathBuf, make: MakeLauncher, waker: Waker) -> Diagrams {
+        let shared = Shared { data_root, make, waker, clock: Arc::new(|| Box::new(WallClock::start()) as Box<dyn Clock>), rules: Rules::default(), disabled: Disabled::default(), next: AtomicU64::new(1) };
+        Diagrams { shared: Arc::new(shared), workers: Mutex::new(HashMap::new()) }
+    }
+
+    /// The service with the launchers of this system, as the engines have them.
+    pub fn system(data_root: &Path, waker: Waker) -> Diagrams {
+        let root = data_root.to_path_buf();
+        let launch_root = root.clone();
+        let make: MakeLauncher = Arc::new(move |id, helper, caps, read, write| crate::extension::app::system_launchers(&launch_root).sink_launcher(id, helper, caps, read, write));
+        Diagrams::new(root, make, waker)
+    }
+
+    /// The service with the clock of a test and its limits (DEV-130: time is counted, never waited for).
+    #[cfg(test)]
+    pub(super) fn with_clock(mut self, clock: ClockMaker, rules: Rules) -> Diagrams {
+        let shared = Arc::get_mut(&mut self.shared).expect("the service has not been shared yet");
+        shared.clock = clock;
+        shared.rules = rules;
+        self
+    }
+
+    /// The add-ons whose helper did not negotiate the feature `diagrams` (EXT-343): pass it to [`Formats::list`](super::formats::Formats::list), so that their formats stay disabled.
+    pub fn disabled(&self) -> &Disabled {
+        &self.shared.disabled
+    }
+
+    /// Opens the diagram `source` of the format that `found` names (from [`Formats::format_for`](super::formats::Formats::format_for)). The worker of the add-on is started with the first diagram, reads the
+    /// file, starts the helper if it is not running, copies the bytes into the helper's input folder and calls `diagram/open`.
+    pub fn open(&self, found: Match<'_>, source: Source) -> Opening {
+        let id = format!("s{}", self.shared.next.fetch_add(1, Ordering::Relaxed));
+        let tx = self.worker_of(&found.format.addon);
+        let (answer, reply, cancel) = make_reply(&self.shared.waker);
+        let command = Command::Open { session: id.clone(), format: Box::new(found.format.clone()), suffix: found.suffix.to_string(), source, answer, cancel };
+        let _ = tx.send(command);
+        Opening { session: Session { id, tx, waker: Arc::clone(&self.shared.waker), closed: false }, reply }
+    }
+
+    /// The sender of the worker of `addon`, which is started when there is none (or when its thread has ended).
+    fn worker_of(&self, addon: &str) -> Sender<Command> {
+        let mut workers = self.workers.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(tx) = workers.get(addon) {
+            return tx.clone();
+        }
+        let (tx, rx) = channel();
+        let worker = Worker::new(Arc::clone(&self.shared), rx);
+        // (a worker that cannot be started leaves its channel without a reader: every reply of it says the diagram is closed)
+        let _ = std::thread::Builder::new().name("diagram-worker".into()).spawn(move || worker.run());
+        workers.insert(addon.to_string(), tx.clone());
+        tx
+    }
+}
