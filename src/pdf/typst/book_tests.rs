@@ -254,3 +254,18 @@ fn own_020_the_source_of_a_typst_book_holds_no_version_of_the_person_not_even_in
     assert!(!w.source.contains("SECRET"), "{}", w.source);
     assert!(w.warnings.iter().any(|x| x.contains("C.md") && x.contains("line 3")), "{:?}", w.warnings);
 }
+
+// spec: EDIT-316
+#[test]
+fn edit_316_no_comment_mark_pairs_across_the_notes_of_a_typst_book() {
+    use crate::block_cuts_tests::cross_note::*;
+    let dir = TestDir::with_name("typst-book-e316", "vault");
+    for (name, text) in [("E.md", E), ("E2.md", E2), ("Book/index.md", "Intro words\n"), ("Book/One.md", HOST_ONE), ("Book/Two.md", HOST_TWO)] {
+        let path = dir.join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    let v = Vault::open(&dir).unwrap();
+    let w = write_book(&v, Path::new("Book"), &opts(false), None).unwrap();
+    check("the Typst book", &|word| w.source.contains(word), &|word| w.source.contains(word));
+}
