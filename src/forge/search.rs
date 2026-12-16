@@ -142,12 +142,17 @@ impl Remote {
         self.flying.is_some()
     }
 
-    /// When the request for the typed text is due: the wait is over, no request is in flight, the text is long enough and not asked yet. Gives its generation and
-    /// the text, and counts the request as in flight.
+    /// Whether the typed text waits to be asked: it is long enough and no number, nothing is in flight and this very text was not asked yet. [`Remote::due`] and
+    /// [`Remote::wake_in`] both decide by it, so a text that is never asked never wakes the window.
+    fn waits(&self) -> bool {
+        self.changed.is_some() && self.flying.is_none() && self.typed.chars().count() >= MIN_CHARS && number_form(&self.typed).is_none() && self.asked.as_deref() != Some(self.typed.as_str())
+    }
+
+    /// When the request for the typed text is due: the wait is over and the text [waits](Remote::waits). Gives its generation and the text, and counts the request as
+    /// in flight.
     pub fn due(&mut self, now: Instant) -> Option<(u64, String)> {
         let waited = now.saturating_duration_since(self.changed?);
-        let fits = self.typed.chars().count() >= MIN_CHARS && number_form(&self.typed).is_none();
-        if self.flying.is_some() || waited < PAUSE || !fits || self.asked.as_deref() == Some(self.typed.as_str()) {
+        if !self.waits() || waited < PAUSE {
             return None;
         }
         self.flying = Some(self.generation);
@@ -155,10 +160,23 @@ impl Remote {
         Some((self.generation, self.typed.clone()))
     }
 
-    /// When the next request could be due, for a repaint: none when nothing waits for the pause.
+    /// When the next request could be due, for a repaint: none when nothing waits for the pause. Never zero for a text that [`Remote::due`] would not give.
     pub fn wake_in(&self, now: Instant) -> Option<Duration> {
         let changed = self.changed?;
-        (self.flying.is_none() && self.typed.chars().count() >= MIN_CHARS && self.asked.as_deref() != Some(self.typed.as_str())).then(|| PAUSE.saturating_sub(now.saturating_duration_since(changed)))
+        self.waits().then(|| PAUSE.saturating_sub(now.saturating_duration_since(changed)))
+    }
+
+    /// The person is not asking the server any more (a plain search, or the search was closed): what waits is dropped, an answer that is still to come is stale, and
+    /// no row is shown. A request in flight stays counted until its answer comes, so at most one is ever out.
+    pub fn cancel(&mut self) {
+        if self.changed.is_none() && self.answer.is_none() && self.typed.is_empty() && self.asked.is_none() {
+            return;
+        }
+        self.typed.clear();
+        self.changed = None;
+        self.answer = None;
+        self.asked = None;
+        self.generation += 1;
     }
 
     /// The answer of the request of `generation` (rows capped at [`MAX_REMOTE`]): kept when it is for the text that is typed now, dropped when the person typed on.

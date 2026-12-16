@@ -109,9 +109,13 @@ impl AddonSearch for IndexHandle {
     }
 
     fn run(&self, text: &str, limit: usize) -> Vec<Hit> {
+        self.run_chosen(text, limit, false)
+    }
+
+    fn run_chosen(&self, text: &str, limit: usize, chosen: bool) -> Vec<Hit> {
         let own = lock(&self.own).clone();
         if let Some(own) = own {
-            return own.run(text, limit);
+            return own.run_chosen(text, limit, chosen);
         }
         let index = lock(&self.index);
         index

@@ -157,7 +157,7 @@ fn frg_202_the_hits_come_from_the_snapshot_open_the_forge_window_and_the_rows_of
     index::install(Some(Arc::new(snapshot_with_one_issue())));
     lock(remote()).clear();
     let search = own_search(ADDON, "Forges").unwrap();
-    let hits = search.run("search crashes", 10);
+    let hits = search.run_chosen("search crashes", 10, true);
     assert_eq!(hits.len(), 1);
     assert_eq!((hits[0].group, hits[0].title.as_str()), ("Forges", "ada/shale#12 Search crashes"));
     assert!(hits[0].detail.ends_with("ada/shale · ada") && hits[0].detail.starts_with('●'), "{:?}", hits[0].detail);
@@ -171,10 +171,10 @@ fn frg_202_the_hits_come_from_the_snapshot_open_the_forge_window_and_the_rows_of
     let known = RemoteRow::of("home", "ada/shale", ItemKind::Issue, item_in(&good_issue())).unwrap();
     let new = RemoteRow::of("home", "ada/shale", ItemKind::Pull, item_in(&forge_item("40", ForgeItemKind::Pull, "Found on the server", ""))).unwrap();
     assert!(lock(remote()).answered(generation, vec![known, new]));
-    let hits = search.run("search crashes", 10);
+    let hits = search.run_chosen("search crashes", 10, true);
     assert_eq!(hits.iter().map(|h| h.title.as_str()).collect::<Vec<_>>(), ["ada/shale#12 Search crashes", "ada/shale#40 Found on the server"]);
-    assert_eq!(search.run("search crashes", 1).len(), 1, "the limit holds with the server's rows too");
-    assert_eq!(search.run("other text", 10).iter().filter(|h| h.title.contains("server")).count(), 0, "an answer is for the text it was asked for");
+    assert_eq!(search.run_chosen("search crashes", 1, true).len(), 1, "the limit holds with the server's rows too");
+    assert_eq!(search.run_chosen("other text", 10, true).iter().filter(|h| h.title.contains("server")).count(), 0, "an answer is for the text it was asked for");
     lock(remote()).clear();
     index::install(None);
 }
@@ -209,7 +209,7 @@ fn frg_202_the_server_is_asked_after_the_pause_one_account_at_a_time_and_its_row
     assert_eq!((sent[0]["account"].as_str(), sent[0]["query"].as_str()), (Some("home"), Some("shale search")));
     remote_tick(&link, &accounts(&["home", "work"]), t + search::PAUSE * 2);
     assert_eq!(link.sent(FORGE_SEARCH).len(), 1, "at most one in flight");
-    assert!(remote_wake_in(t).is_none());
+    assert_eq!(remote_wake_in(t), Some(JOB_POLL), "a request is out and its answer wakes nobody: the window looks again");
     link.complete(0, Ok(answer_for(vec![forge_item("40", ForgeItemKind::Pull, "Found on the server", &format!("{HOST}/ada/shale/pulls/40"))])));
     remote_tick(&link, &accounts(&["home", "work"]), t + search::PAUSE * 3);
     let sent = link.sent(FORGE_SEARCH);
@@ -294,5 +294,94 @@ fn frg_206_the_sources_are_registered_while_the_add_on_is_on_and_only_when_what_
     sync_sources(&Wanted::default());
     assert!(crate::link_chip::chip(&format!("{HOST}/ada/shale/issues/12")).is_none());
     assert_eq!(completion::style(), LabelStyle::Short);
+    index::install(None);
+}
+
+/// A source of the search over everything for the forge add-on's [`ForgeSearch`], registered under the letter `j` (the real one is `g`, and the registry is shared by the tests).
+fn registered_search() -> crate::registry::Key {
+    use crate::search_sources::{Gate, SearchSource, Searches};
+    static SEARCH: ForgeSearch = ForgeSearch { group: "Forges test" };
+    let key = crate::registry::Key::new("forgetest", "items").unwrap();
+    let src = SearchSource { key: key.clone(), group: "Forges test", word: "forgetest/items", prefix: 'j', prefix_setting: None, gate: Gate::Always, how: Searches::Addon(&SEARCH) };
+    crate::search_sources::register_live(src).expect("the test's source registers");
+    key
+}
+
+fn run_search(text: &str) -> Vec<crate::picker::Hit> {
+    let found = crate::search_all::search_in(&crate::search_all::Snapshot::default(), None, None, None, &crate::search_all::Query::picker(text), &std::sync::atomic::AtomicBool::new(false)).expect("nothing cancels it");
+    found.hits.into_iter().filter(|h| h.group == "Forges test").collect()
+}
+
+// spec: FRG-202, FRG-214
+#[test]
+fn frg_202_what_a_person_looks_for_goes_to_the_forge_only_after_the_prefix_chose_this_source() {
+    let _g = global();
+    index::install(Some(Arc::new(snapshot_with_one_issue())));
+    let key = registered_search();
+    let link = RecordingLink::default();
+    let later = crate::scheduler::now() + Duration::from_secs(600);
+    let ids = accounts(&["home"]);
+    drop(lock(job_cell()).take());
+    lock(remote()).clear();
+    // the plain search finds the entry of the snapshot and asks nobody: the link is asked 0 times
+    assert_eq!(run_search("search crashes").len(), 1, "the local search stays in a plain search");
+    remote_tick(&link, &ids, later);
+    assert!(link.sent(FORGE_SEARCH).is_empty(), "a plain search never goes to a forge");
+    assert!(remote_wake_in(crate::scheduler::now()).is_none());
+    // with the prefix it is asked once
+    assert_eq!(run_search("j: search crashes").len(), 1);
+    remote_tick(&link, &ids, later);
+    let sent = link.sent(FORGE_SEARCH);
+    assert_eq!((sent.len(), sent[0]["query"].as_str()), (1, Some("search crashes")));
+    // the answer is listed in a `j:` search and not in a plain one
+    link.complete(0, Ok(answer_for(vec![forge_item("40", ForgeItemKind::Pull, "Found on the server", &format!("{HOST}/ada/shale/pulls/40"))])));
+    remote_tick(&link, &ids, later);
+    assert_eq!(run_search("j: search crashes").len(), 2, "the row of the server follows the local one");
+    assert_eq!(run_search("search crashes").len(), 1, "a plain search shows no row of the server");
+    assert!(lock(remote()).rows_for("search crashes").is_empty(), "and what the server gave is dropped with the change");
+    assert!(crate::search_sources::unregister_live(&key));
+    lock(remote()).clear();
+    index::install(None);
+}
+
+// spec: FRG-202, FRG-214
+#[test]
+fn frg_202_a_change_from_the_prefix_to_a_plain_search_and_a_closed_search_drop_what_waits() {
+    let _g = global();
+    index::install(Some(Arc::new(snapshot_with_one_issue())));
+    let key = registered_search();
+    let later = crate::scheduler::now() + Duration::from_secs(600);
+    let ids = accounts(&["home"]);
+    let reset = || {
+        drop(lock(job_cell()).take());
+        lock(remote()).clear();
+    };
+    // typed with the prefix, then without it before the pause is over
+    reset();
+    let link = RecordingLink::default();
+    run_search("j: search crashes");
+    assert!(remote_wake_in(crate::scheduler::now()).is_some(), "it waits for the pause");
+    run_search("search crashes");
+    assert!(remote_wake_in(crate::scheduler::now()).is_none());
+    remote_tick(&link, &ids, later);
+    assert!(link.sent(FORGE_SEARCH).is_empty(), "the change dropped what waited");
+    // the search was closed before the pause was over: no view is drawn
+    reset();
+    run_search("j: search crashes");
+    remote_tick_real(&ids, later, false);
+    remote_tick(&link, &ids, later);
+    assert!(link.sent(FORGE_SEARCH).is_empty(), "nothing is asked after the search was closed");
+    assert!(remote_wake_in(crate::scheduler::now()).is_none());
+    // a request that was out when the search closed does not block the next search
+    reset();
+    run_search("j: search crashes");
+    remote_tick(&link, &ids, later);
+    assert_eq!(link.sent(FORGE_SEARCH).len(), 1);
+    search_closed();
+    run_search("j: other words");
+    remote_tick(&link, &ids, later);
+    assert_eq!(link.sent(FORGE_SEARCH).len(), 2, "the dropped request is no longer in flight");
+    assert!(crate::search_sources::unregister_live(&key));
+    reset();
     index::install(None);
 }

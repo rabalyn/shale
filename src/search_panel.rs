@@ -116,6 +116,7 @@ impl ShaleApp {
     }
 
     pub(crate) fn search_panel(&mut self, ui: &mut Ui) {
+        crate::search_sources::search_drawn();
         ui.label(egui::RichText::new("Search").size(13.0).color(theme::palette().muted));
         let id = egui::Id::unique("search-input");
         self.take_search_focus(ui, id);

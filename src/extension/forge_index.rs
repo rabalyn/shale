@@ -315,9 +315,20 @@ fn hit_of(group: &'static str, line: &Line, title: String) -> Hit {
 }
 
 impl AddonSearch for ForgeSearch {
+    /// A search of notes and everything else (no prefix of this source): from the snapshot only. What is typed is nobody's but the person's: it never goes to a forge (FRG-202).
     fn run(&self, text: &str, limit: usize) -> Vec<Hit> {
+        self.run_chosen(text, limit, false)
+    }
+
+    /// `chosen`: the person chose this source alone (`g:`, or the list narrowed to it). Only then is the text handed to the server search and its rows listed; else what
+    /// waits for the server and what it gave is dropped.
+    fn run_chosen(&self, text: &str, limit: usize, chosen: bool) -> Vec<Hit> {
         let Some(snap) = index::current() else { return Vec::new() };
-        lock(remote()).typed(text, crate::scheduler::now());
+        if chosen {
+            lock(remote()).typed(text, crate::scheduler::now());
+        } else {
+            lock(remote()).cancel();
+        }
         let mut hits: Vec<Hit> = search::local(&snap, text, limit)
             .into_iter()
             .map(|f| {
@@ -328,7 +339,7 @@ impl AddonSearch for ForgeSearch {
             .collect();
         // the server's rows for this very text come after the local ones, those the snapshot has already left out
         let room = limit.saturating_sub(hits.len());
-        let remote_rows: Vec<RemoteRow> = lock(remote()).rows_for(text).to_vec();
+        let remote_rows: Vec<RemoteRow> = if chosen { lock(remote()).rows_for(text).to_vec() } else { Vec::new() };
         let known = |row: &RemoteRow| snap.entries().iter().any(|e| e.account == row.account && e.repo == row.repo && e.thing == row.thing && e.id == row.item.id);
         hits.extend(remote_rows.iter().filter(|row| !known(*row)).take(room).map(|row| {
             let line = Line { thing: row.thing, account: &row.account, repo: &row.repo, id: &row.item.id, state: row.item.state, author: &row.item.author };
@@ -449,15 +460,40 @@ fn ask_next_of(link: &dyn ForgeLink, job: &mut Option<Job>) {
     ask_next(link, job, &text);
 }
 
-/// The server search with the real link of the add-on: what the window calls in a frame.
-pub fn remote_tick_real(accounts: &[String], now: Instant) {
+/// How often the window looks for the answer of a request that is out: the link does not wake it.
+pub const JOB_POLL: Duration = Duration::from_millis(250);
+
+/// The search was closed (or a plain one is typed): what waits for the server is dropped, the job that runs ends with its next step and no row stays (FRG-202).
+pub fn search_closed() {
+    let job = lock(job_cell()).take();
+    let mut r = lock(remote());
+    r.cancel();
+    // (the request that was out is no longer in flight: its answer is not waited for)
+    if let Some(job) = job {
+        r.failed(job.generation);
+    }
+}
+
+/// The server search with the real link of the add-on: what the window calls in a frame. `open`: a view of the search is drawn (`search_sources::take_search_drawn`); when none
+/// is, nothing is asked, whatever the pause was.
+pub fn remote_tick_real(accounts: &[String], now: Instant, open: bool) {
+    if !open {
+        search_closed();
+        return;
+    }
     let link = link_for(ADDON);
     remote_tick(&*link, accounts, now);
 }
 
-/// When the window should be drawn again for the pause of the server search; none when nothing waits.
+/// When the window should be drawn again for the server search: for the pause, and while a request is out (its answer wakes nobody); none when nothing waits.
 pub fn remote_wake_in(now: Instant) -> Option<Duration> {
-    lock(remote()).wake_in(now)
+    let job = lock(job_cell()).is_some();
+    let pause = lock(remote()).wake_in(now);
+    match (job, pause) {
+        (true, Some(p)) => Some(p.min(JOB_POLL)),
+        (true, None) => Some(JOB_POLL),
+        (false, p) => p,
+    }
 }
 
 #[cfg(test)]

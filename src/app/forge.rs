@@ -134,7 +134,7 @@ impl ShaleApp {
         if on {
             let ids: Vec<String> = entries.iter().map(|e| e.id.clone()).collect();
             let now = crate::scheduler::now();
-            remote_tick_real(&ids, now);
+            remote_tick_real(&ids, now, crate::search_sources::take_search_drawn());
             if let Some(wait) = remote_wake_in(now) {
                 ctx.request_repaint_after(wait);
             }

@@ -598,7 +598,8 @@ pub fn search_within(notes: &Snapshot, mail: Option<&Connection>, posts: Option<
             Ok(text) => {
                 let found = match how {
                     Searches::Text { run, .. } => run(&stores, &Query { text: &text, ..*query }),
-                    Searches::Addon(addon) => Some(addon.run(&text, query.limit)),
+                    // (an add-on is told whether the person chose it alone: only then may it ask a server for the text, FRG-202)
+                    Searches::Addon(addon) => Some(addon.run_chosen(&text, query.limit, query.listed() == Selection::only(kind))),
                     Searches::Notes => None,
                 };
                 if let Some(mut found) = found {

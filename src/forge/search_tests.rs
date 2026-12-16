@@ -163,3 +163,27 @@ fn frg_202_the_rows_of_the_server_are_capped_and_a_run_or_a_row_without_a_reposi
     let row = RemoteRow::of("home", "ada/shale", ItemKind::Pull, hostile).unwrap();
     assert_eq!((row.item.title.as_str(), row.item.author.as_str(), row.thing), ("evil", "ada", Thing::Pull), "what the server says is cleaned like the index");
 }
+
+// spec: FRG-202
+#[test]
+fn frg_202_a_number_typed_never_wakes_the_window_and_a_cancel_drops_what_waits() {
+    let t = Instant::now();
+    let mut r = Remote::default();
+    r.typed("1062", t);
+    assert!(r.wake_in(t).is_none() && r.wake_in(t + PAUSE * 9).is_none(), "a number is never asked, so it never asks for a repaint (it was Some(0) for ever)");
+    assert!(r.due(t + PAUSE * 9).is_none());
+    r.typed("shale crash", t);
+    assert_eq!(r.wake_in(t), Some(PAUSE));
+    let after_pause = t + PAUSE;
+    assert_eq!(r.wake_in(after_pause), Some(Duration::ZERO), "due now: the same rule as `due`");
+    assert!(r.due(after_pause).is_some(), "and `due` agrees");
+    assert!(r.wake_in(after_pause).is_none(), "asked: nothing waits");
+    // a text that waits is dropped by a cancel, and a request in flight stays counted until its answer comes
+    r.typed("shale crash again", t);
+    assert!(r.wake_in(t + PAUSE).is_none(), "one request is out: nothing waits");
+    r.cancel();
+    assert!(r.wake_in(t + PAUSE * 9).is_none() && r.due(t + PAUSE * 9).is_none(), "nothing waits after a cancel");
+    assert!(r.in_flight());
+    assert!(!r.answered(2, vec![]), "the answer of the request that was out is stale after a cancel");
+    assert!(!r.in_flight() && r.rows_for("shale crash again").is_empty());
+}
