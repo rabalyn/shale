@@ -174,7 +174,12 @@ fn soc_085_every_field_of_the_box_comes_back_through_the_file() {
     c.attempt = Some(("key-1".into(), "what".into()));
     assert_eq!(Keeper::at(dir.clone()).save_now(&c, &accounts(), Instant::now()), None);
     let bytes = std::fs::read_to_string(dir.join(FILE)).unwrap();
-    assert!(!bytes.contains("SECRET") && !bytes.contains("Secret Name") && !bytes.contains("bob@m.test\""), "{bytes}");
+    assert!(!bytes.contains("SECRET") && !bytes.contains("Secret Name"), "{bytes}");
+    // nothing of the answered post but its reference: the keys are exactly the fields of `SavedRef`
+    let json: serde_json::Value = serde_json::from_str(&bytes).unwrap();
+    let mut keys: Vec<&str> = json["reply"].as_object().unwrap().keys().map(String::as_str).collect();
+    keys.sort_unstable();
+    assert_eq!(keys, ["cid", "id", "root_cid", "root_uri", "url", "visibility"]);
     // the pasted picture exists only as a temporary file: it is kept beside the file
     std::fs::remove_file(&pasted).unwrap();
     let r = restored(&dir);
@@ -655,21 +660,19 @@ fn parent(visibility: &str) -> super::Post {
 
 // spec: SOC-085
 #[test]
-fn soc_085_the_answered_post_fills_the_box_when_it_arrives_never_more_public_and_the_key_of_the_draft_does_not_change() {
+fn soc_085_the_answered_post_fills_the_box_when_it_arrives_and_changes_neither_who_may_see_it_nor_the_key_of_the_draft() {
     let (store, mut c) = (test_dir::TestDir::new("draft-fill"), boxed("@dora@m.test hello"));
     c.reply = Some(Box::new(parent("private")));
     c.visibility = Visibility::Private;
     let mut r = restored_for(&store.join("d"), &c, &demo::account(), &info());
     assert!(r.unloaded && r.reply.as_ref().is_some_and(|p| p.author.name().is_empty() && p.text_markdown.is_empty()), "only the reference");
     let before = r.draft(Network::Mastodon, &info()).key;
-    for (loaded, want) in [("private", Visibility::Private), ("public", Visibility::Private), ("unlisted", Visibility::Private), ("direct", Visibility::Direct)] {
+    for loaded in ["private", "public", "unlisted", "direct"] {
         let mut b = r.clone();
         b.fill_answer(Role::Reply, parent(loaded));
-        assert_eq!((b.visibility, b.unloaded, b.text.as_str()), (want, false, "@dora@m.test hello"), "{loaded}");
+        assert_eq!((b.visibility, b.unloaded, b.text.as_str()), (Visibility::Private, false, "@dora@m.test hello"), "{loaded}: who may see it does not change");
         assert_eq!(b.reply.as_ref().map(|p| p.author.handle.as_str()), Some("dora@m.test"));
-        if want == Visibility::Private {
-            assert_eq!(b.draft(Network::Mastodon, &info()).key, before, "the same draft has the same key before and after the load: {loaded}");
-        }
+        assert_eq!(b.draft(Network::Mastodon, &info()).key, before, "the same draft has the same key before and after the load: {loaded}");
     }
     // a quote that an older server carries as a web address in the text: the address stays, so the key stays
     let mut q = boxed("see this");
@@ -714,7 +717,7 @@ fn soc_085_nothing_is_fetched_before_continue_then_the_answered_post_is_loaded_o
     w.click("kept-post:continue");
     wait_for(&mut w, |w| w.app.social.compose.as_ref().is_some_and(|c| !c.unloaded));
     let c = compose(&w);
-    assert_eq!((c.reply.as_ref().map(|p| p.author.handle.as_str()), c.visibility, c.text.as_str()), (Some("dora@m.test"), Visibility::Direct, "@dora@m.test my answer"), "loaded; more private than stored");
+    assert_eq!((c.reply.as_ref().map(|p| p.author.handle.as_str()), c.visibility, c.text.as_str()), (Some("dora@m.test"), Visibility::Private, "@dora@m.test my answer"), "loaded; the loaded post is more private, the box is not changed");
     assert_eq!(*w.script.post_calls.lock().unwrap(), ["p9".to_string()]);
     // the next writes hold the reference only
     crate::scheduler::advance(Duration::from_secs(2));

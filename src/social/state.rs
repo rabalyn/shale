@@ -245,101 +245,22 @@ pub struct Focus {
 }
 
 pub(super) enum Msg {
-    Feeds {
-        account: String,
-        client: Option<Client>,
-        result: Result<Vec<Feed>, String>,
-    },
-    Page {
-        key: (String, String),
-        client: Option<Client>,
-        replace: bool,
-        result: Result<Page, String>,
-    },
-    Check {
-        key: (String, String),
-        client: Option<Client>,
-        result: Result<Fresh, String>,
-    },
-    Gap {
-        key: (String, String),
-        above: String,
-        client: Option<Client>,
-        result: Result<Page, String>,
-    },
-    Saved {
-        post: String,
-        account: String,
-        feed: String,
-        label: &'static str,
-        result: Result<SavedPost, String>,
-    },
-    Thread {
-        account: String,
-        feed: String,
-        id: String,
-        client: Option<Client>,
-        result: Result<Box<ThreadView>, String>,
-    },
-    Fetched {
-        tab: u64,
-        account: String,
-        feed: String,
-        client: Option<Client>,
-        result: Result<Box<Post>, String>,
-    },
-    Reacted {
-        account: String,
-        post: String,
-        kind: Reaction,
-        on: bool,
-        client: Option<Client>,
-        result: Result<Reacted, ActionError>,
-    },
-    Sent {
-        account: String,
-        feed: String,
-        client: Option<Client>,
-        result: Result<Sent, ActionError>,
-    },
-    Voted {
-        account: String,
-        post: String,
-        client: Option<Client>,
-        result: Result<Poll, ActionError>,
-    },
-    ScheduledList {
-        account: String,
-        client: Option<Client>,
-        result: Result<Vec<Scheduled>, String>,
-    },
-    ScheduledCancelled {
-        account: String,
-        id: String,
-        client: Option<Client>,
-        result: Result<(), ActionError>,
-    },
-    Instance {
-        account: String,
-        client: Option<Client>,
-        result: Result<InstanceInfo, String>,
-    },
-    Marked {
-        account: String,
-        client: Option<Client>,
-        result: Result<(), String>,
-    },
-    Picked {
-        result: Result<Vec<std::path::PathBuf>, String>,
-    },
-    /// the post that a kept box answers or quotes, loaded after "Continue writing" (SOC-085)
-    Answer {
-        account: String,
-        role: super::compose::Role,
-        id: String,
-        client: Option<Client>,
-        result: Result<Box<Post>, String>,
-    },
+    Feeds { account: String, client: Option<Client>, result: Result<Vec<Feed>, String> },
+    Page { key: (String, String), client: Option<Client>, replace: bool, result: Result<Page, String> },
+    Check { key: (String, String), client: Option<Client>, result: Result<Fresh, String> },
+    Gap { key: (String, String), above: String, client: Option<Client>, result: Result<Page, String> },
+    Saved { post: String, account: String, feed: String, label: &'static str, result: Result<SavedPost, String> },
+    Thread { account: String, feed: String, id: String, client: Option<Client>, result: Result<Box<ThreadView>, String> },
+    Fetched { tab: u64, account: String, feed: String, client: Option<Client>, result: Result<Box<Post>, String> },
+    Reacted { account: String, post: String, kind: Reaction, on: bool, client: Option<Client>, result: Result<Reacted, ActionError> },
+    Sent { account: String, feed: String, client: Option<Client>, result: Result<Sent, ActionError> },
+    Voted { account: String, post: String, client: Option<Client>, result: Result<Poll, ActionError> },
+    ScheduledList { account: String, client: Option<Client>, result: Result<Vec<Scheduled>, String> },
+    ScheduledCancelled { account: String, id: String, client: Option<Client>, result: Result<(), ActionError> },
+    Instance { account: String, client: Option<Client>, result: Result<InstanceInfo, String> },
+    Marked { account: String, client: Option<Client>, result: Result<(), String> },
+    Picked { result: Result<Vec<std::path::PathBuf>, String> },
+    Answer { account: String, role: super::compose::Role, id: String, client: Option<Client>, result: Result<Box<Post>, String> },
 }
 
 pub struct SocialState {

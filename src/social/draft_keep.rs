@@ -249,7 +249,7 @@ fn same_account(s: &Saved, e: &SocialAccountEntry) -> bool {
 }
 
 /// How private a visibility is (0 is the most public).
-pub(super) fn rank(v: Visibility) -> u8 {
+fn rank(v: Visibility) -> u8 {
     match v {
         Visibility::Public => 0,
         Visibility::Unlisted => 1,

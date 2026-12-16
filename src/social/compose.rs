@@ -209,7 +209,7 @@ impl Compose {
     }
 
     /// The post that was answered arrived: it takes the place of the reference (the web address stays as it was, so the key of a draft that may be out already does not change).
-    /// A reply is never more public than the post it answers; the text and everything else is not touched.
+    /// Who may see the post, the text and everything else are not touched.
     pub fn fill_answer(&mut self, role: Role, mut post: Post) {
         let slot = match role {
             Role::Reply => &mut self.reply,
@@ -222,11 +222,6 @@ impl Compose {
             post.reply_root = post.reply_root.take().or(stub.reply_root.clone());
         }
         post.reposted_by = None;
-        if let (Role::Reply, Network::Mastodon, Some(v)) = (role, post.network, post.visibility.as_deref().and_then(Visibility::from_key)) {
-            if super::draft_keep::rank(v) > super::draft_keep::rank(self.visibility) {
-                self.visibility = v;
-            }
-        }
         *slot = Some(Box::new(post));
         self.unloaded = false;
         self.answer_error = None;
@@ -470,7 +465,7 @@ impl SocialState {
         self.compose = Some(c);
     }
 
-    /// Load the post that a kept box answers or quotes (SOC-085), with the fetch of one post that the search uses. Only after the box is open, never at the start.
+    /// Load the post that a kept box answers or quotes (SOC-085; the result arrives as `Msg::Answer` and is put in by `answered`), with the fetch of one post that the search uses. Only after the box is open, never at the start.
     pub fn fetch_answer(&mut self, ctx: &Context, e: &SocialAccountEntry, role: Role) {
         let Some(c) = self.compose.as_mut().filter(|c| c.unloaded && c.account == e.account.id) else { return };
         let Some(id) = c.answer_id(role).map(str::to_string).filter(|id| !id.is_empty()) else { return };
