@@ -138,7 +138,8 @@ pub fn read(path: &Path) -> Result<Option<(Status, Dropped)>, String> {
     Status::parse(&bytes).map(Some)
 }
 
-/// Write the status file at `path`, replacing the one there.
+/// Write the status file at `path`, replacing the one there (the tests that need a status in a state; the host writes it with `sinks::writeback`, checked, #1433).
+#[cfg(test)]
 pub fn write(path: &Path, status: &Status) -> Result<(), String> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| format!("{} could not be made ({e})", dir.display()))?;

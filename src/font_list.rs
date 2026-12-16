@@ -157,7 +157,8 @@ impl ListFonts {
             let (db, ctx) = (db.clone(), ctx.clone());
             let spawned = std::thread::Builder::new().name("font-list".into()).spawn(move || {
                 while let Ok(name) = rx.recv() {
-                    let face = read_face(&db, &name);
+                    // (a font that makes the reader panic is a face that cannot be read: the worker goes on, and the failure is told once, CRASH-012)
+                    let face = crate::jobs::catch_job(crate::job_failure::Job::Fonts, || read_face(&db, &name)).unwrap_or_default();
                     if rtx.send(Reply { name, face }).is_err() {
                         break;
                     }

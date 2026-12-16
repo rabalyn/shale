@@ -1188,7 +1188,7 @@ pub fn import(vault: &mut Vault, items: &[Item], o: &Options) -> Imported {
             if replacing {
                 save_again::save(&root, files, name, data, &mut used.borrow_mut())
             } else {
-                addon::save(&root, files, name, data, false)
+                addon::save(&root, files, name, data)
             }
         };
         // a note that must not be written (a line of a newer Shale, unreadable, a longer thread than the import) is refused before any file of the item is saved

@@ -750,6 +750,7 @@ impl Watch {
             ChatUpdate::FileQueued { name, .. } => self.files_queued.push(name),
             ChatUpdate::FileNotSent { name, why, .. } => self.files_refused.push((name, why)),
             ChatUpdate::UploadLimit(limit) => self.upload_limit = Some(limit),
+            ChatUpdate::Outcome { update, .. } => self.take(*update),
         }
     }
 
@@ -783,7 +784,7 @@ impl Signed {
     }
 
     fn chat(&self, account: &str, command: crate::model::ChatCommand) {
-        self.window.handle.send(Command::Chat { account: account.to_string(), command });
+        self.window.handle.send(Command::Chat { account: account.to_string(), command, connection: None });
     }
 }
 

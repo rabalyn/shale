@@ -16,6 +16,8 @@ impl ShaleApp {
         self.pick.frame(ctx, cfg.system_file_dialog, || place_inputs(cfg, vault));
         self.pick.vault_frame(ctx, self.vault.as_ref().map(|v| v.root.as_path()), self.cfg.system_file_dialog);
         self.vault_pick_tick();
+        // after the picker, so that the question of a close that would lose text is not drawn over the folder that it asked for (DATA-037)
+        self.close_hold_ui(ctx);
     }
 }
 

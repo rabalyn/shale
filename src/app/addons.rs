@@ -97,6 +97,10 @@ impl ShaleApp {
         if let Some(after) = tick.repaint_after {
             ctx.request_repaint_after(after);
         }
+        // a sync or a retention that waited for its add-on and did not start has an answer that the next frame takes in, also when nobody moves the mouse (EXT-412)
+        if self.addons_app.answers_waiting() {
+            ctx.request_repaint();
+        }
     }
 
     /// What the started add-ons are served every frame (EXT-057, EXT-102, EXT-103): their services are bound to the open vault, the notes
@@ -129,7 +133,7 @@ impl ShaleApp {
             if self.modal.is_none() {
                 let asks = self.addons_app.consent_asks(&self.vdata.settings.addon_grants, &self.cfg.addons);
                 if let Some(ask) = asks.into_iter().next() {
-                    self.modal = Some(crate::app::Modal::AddonConsent(ask));
+                    self.open_modal(crate::app::Modal::AddonConsent(ask));
                 }
             }
         }
@@ -388,6 +392,8 @@ impl ShaleApp {
                 let removed = self.addons_app.remove_account(&mut self.cfg.addons, &id, &account, &self.cfg.enabled_addons, &waker);
                 if removed {
                     self.toast("Removed the account. Its notes stay in the vault; its stored secrets are gone from the keyring.".to_string());
+                    // (what waited for the account was answered: the next frame takes it in, EXT-412)
+                    ctx.request_repaint();
                 }
                 removed
             }
@@ -403,7 +409,7 @@ impl ShaleApp {
                 false
             }
             AccountAction::CancelSync(id, account) => {
-                self.addons_app.cancel_sync(&id, &account);
+                self.addons_app.cancel_sync(&self.cfg.addons, &id, &account);
                 false
             }
             AccountAction::Answer(id, account, yes) => {

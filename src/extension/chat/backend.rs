@@ -17,7 +17,7 @@ use super::hosts::{hosts_for, refresh_own, RunHosts};
 use super::inbox::ChatInbox;
 use super::session;
 use super::source::{ChatLink, ProtocolChatSource, SourceEnv};
-use crate::chat::backend::{AccountCmd, AccountEvent, AccountRow, RealBackend, SignInStep};
+use crate::chat::backend::{AccountCmd, AccountCommand, AccountEvent, AccountRow, RealBackend, SignInStep};
 use crate::chat::{ChatAccountEntry, ChatSource, SendPolicy, Waker};
 use crate::extension::host::Status;
 use crate::extension::services::sign_in::{Reserved, SignIn, View};
@@ -103,8 +103,13 @@ impl Inner {
         (self.env.wake)();
     }
 
-    fn failed(&self, command: &str, message: impl Into<String>) {
-        self.push(AccountEvent::Failed { command: command.to_string(), message: message.into() });
+    fn failed(&self, command: AccountCommand, message: impl Into<String>) {
+        self.push(AccountEvent::Failed { command, message: message.into() });
+    }
+
+    /// A command panicked: it still ends with an answer, so that no wait of the settings lasts for ever (#1464). The window words it.
+    fn panicked(&self, command: AccountCommand, account: Option<String>) {
+        self.push(AccountEvent::Panicked { command, account });
     }
 
     /// A request of a worker thread, answered or not in time, as the words of an error.
@@ -137,12 +142,19 @@ impl ProtocolChatBackend {
         ProtocolChatBackend { inner: Arc::new(Inner { hosts: hosts_for(&env.addon), env, events: Mutex::new(VecDeque::new()), policy: Arc::default(), connected: Mutex::new(HashSet::new()), cancel: Mutex::new(None) }) }
     }
 
-    /// Runs `work` on a thread of its own; the window never waits for an add-on.
-    fn spawn(&self, command: &'static str, work: impl FnOnce(&Inner) + Send + 'static) {
+    /// Runs `work` on a thread of its own; the window never waits for an add-on. The command **always ends with an answer**: `work` gives its own, and a panic of `work` is caught
+    /// (a report, no second notice: the settings show the failure, `Job::tells_itself`) and ends with the failure of the command's name, or for `account` the answer of
+    /// the clear of its cache (#1464).
+    fn spawn(&self, command: AccountCommand, account: Option<String>, work: impl FnOnce(&Inner) + Send + 'static) {
         let inner = Arc::clone(&self.inner);
-        let started = std::thread::Builder::new().name("chat-account".into()).spawn(move || work(&inner));
+        let name = command.clone();
+        let started = std::thread::Builder::new().name("chat-account".into()).spawn(move || {
+            if crate::jobs::catch_job(crate::job_failure::Job::ChatAccounts, || work(&inner)).is_err() {
+                inner.panicked(command, account);
+            }
+        });
         if let Err(e) = started {
-            self.inner.failed(command, format!("could not start the work: {e}"));
+            self.inner.failed(name, format!("could not start the work: {e}"));
         }
     }
 }
@@ -254,15 +266,23 @@ fn clear_media(inner: &Inner, account: &str) -> Result<u64, String> {
     Ok(bytes)
 }
 
+#[cfg(test)]
+impl ProtocolChatBackend {
+    /// Tests: a command that panics at once, as a bug in one of the commands would.
+    pub(super) fn run_panicking(&self, command: AccountCommand, account: Option<String>) {
+        self.spawn(command, account, |_| panic!("the command broke"));
+    }
+}
+
 impl RealBackend for ProtocolChatBackend {
     fn account(&self, cmd: AccountCmd) {
         match cmd {
             AccountCmd::SignIn { target, legacy } => {
                 let cancel = Arc::new(AtomicBool::new(false));
                 *lock(&self.inner.cancel) = Some(Arc::clone(&cancel));
-                self.spawn("sign in", move |inner| match sign_in(inner, &target, legacy, &cancel) {
+                self.spawn(AccountCommand::SignIn, None, move |inner| match sign_in(inner, &target, legacy, &cancel) {
                     Ok(account) => inner.push(AccountEvent::SignedIn { account, restored: false }),
-                    Err(why) => inner.failed("sign in", why),
+                    Err(why) => inner.failed(AccountCommand::SignIn, why),
                 });
             }
             AccountCmd::CancelSignIn => {
@@ -270,7 +290,7 @@ impl RealBackend for ProtocolChatBackend {
                     cancel.store(true, Ordering::SeqCst);
                 }
             }
-            AccountCmd::Restore => self.spawn("restore", |inner| {
+            AccountCmd::Restore => self.spawn(AccountCommand::Restore, None, |inner| {
                 let rows = inner.env.book.rows();
                 for row in &rows {
                     match session::read(&inner.env.addon, &row.id) {
@@ -281,15 +301,15 @@ impl RealBackend for ProtocolChatBackend {
                 }
                 inner.push(AccountEvent::Accounts(rows));
             }),
-            AccountCmd::SignOut { account } => self.spawn("sign out", move |inner| match remove_account(inner, &account, true) {
+            AccountCmd::SignOut { account } => self.spawn(AccountCommand::SignOut, None, move |inner| match remove_account(inner, &account, true) {
                 Ok(row) => inner.push(AccountEvent::SignedOut(row)),
-                Err(why) => inner.failed("sign out", why),
+                Err(why) => inner.failed(AccountCommand::SignOut, why),
             }),
-            AccountCmd::ForgetLocally { account } => self.spawn("forget", move |inner| match remove_account(inner, &account, false) {
+            AccountCmd::ForgetLocally { account } => self.spawn(AccountCommand::ForgetLocally, None, move |inner| match remove_account(inner, &account, false) {
                 Ok(row) => inner.push(AccountEvent::Forgotten(row)),
-                Err(why) => inner.failed("forget", why),
+                Err(why) => inner.failed(AccountCommand::ForgetLocally, why),
             }),
-            AccountCmd::ClearMediaCache { account } => self.spawn("clear media", move |inner| {
+            AccountCmd::ClearMediaCache { account } => self.spawn(AccountCommand::ClearMedia, Some(account.clone()), move |inner| {
                 let result = clear_media(inner, &account);
                 inner.push(AccountEvent::MediaCacheCleared { account, result });
             }),
@@ -297,7 +317,7 @@ impl RealBackend for ProtocolChatBackend {
                 *lock(&self.inner.policy) = Some(policy);
                 let accounts: Vec<String> = lock(&self.inner.connected).iter().cloned().collect();
                 for account in accounts {
-                    let params = ChatCommandParams { account, command: super::map::policy_cmd(policy) };
+                    let params = ChatCommandParams { account, command: super::map::policy_cmd(policy), connection: None };
                     if let Ok(params) = serde_json::to_value(&params) {
                         // (no answer is waited for: an account that is not open takes the settings when it is opened)
                         let _ = self.inner.env.link.request(CHAT_COMMAND, params);

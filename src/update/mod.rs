@@ -564,9 +564,17 @@ impl UpdateState {
         false
     }
 
-    /// Start the program again if "Restart now" asked for it; called when the window has saved and is ending.
+    /// A close that "Restart now" began was cancelled (the question of a close was answered Cancel, DATA-037, CHAT-509): a later, normal close must not start a new Shale.
+    pub fn cancel_restart(&mut self) {
+        self.restart = None;
+    }
+
+    /// Start the program again if "Restart now" asked for it; called when the window has saved and is ending. The arguments get `--after-update <start of this run>`
+    /// after `--restarted`, so the new program can tell this Shale from another one when this one does not end (UPD-019, #1494); `relaunch_for` has no part in it,
+    /// the crash window uses it too.
     pub fn start_restart(&mut self) {
-        if let Some(r) = self.restart.take() {
+        if let Some(mut r) = self.restart.take() {
+            r.args.extend([std::ffi::OsString::from(install::AFTER_UPDATE), std::ffi::OsString::from(crate::instance::run_started().to_string())]);
             if let Err(e) = r.spawn() {
                 eprintln!("shale: {e}");
             }

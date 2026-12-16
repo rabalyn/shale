@@ -328,12 +328,16 @@ impl ShaleApp {
     /// Opens the sign-in dialog of `account` of add-on `addon` (Settings → Add-ons): the add-on is asked for the first step
     /// (EXT-012). Refused, in words, for an add-on that has no sign-in flow or is not switched on.
     pub(crate) fn addon_sign_in(&mut self, ctx: &Context, addon: &str, account: &str) {
+        // the add-on is not asked for a first step while a dialog that holds something is in the way (#1519)
+        if self.refuse_for_dialog() {
+            return;
+        }
         let Some(source) = Key::new(addon, super::register::SIGN_IN).ok().and_then(|k| ModalSource::of_key(&k)) else {
             self.toast(format!("{} has no sign-in, or is switched off.", name_of(addon)));
             return;
         };
         match self.addon_invoke(ctx, addon, &start_request(account)) {
-            Ok(first) => self.modal = Some(Modal::of_source(source, SignInDialog::new(addon, account, first))),
+            Ok(first) => self.open_modal(Modal::of_source(source, SignInDialog::new(addon, account, first))),
             Err(why) => self.toast(why),
         }
     }

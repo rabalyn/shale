@@ -16,6 +16,9 @@ use eframe::egui::{self, RichText, Ui};
 use serde_json::{json, Value};
 use shale_source_protocol::{FieldKind, RowAction, SchemaField};
 
+/// What a row says while its sync waits for another run of the add-on to end (EXT-412).
+const WAITING_HINT: &str = "Waiting for another sync of this add-on to end";
+
 /// What the person did.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Action {
@@ -384,7 +387,7 @@ pub fn show(ui: &mut Ui, views: &[AddonAccounts], mut form: Option<&mut Form>, r
                     if crate::clickable::pointer(ui.small_button("Remove")).on_hover_text("Its notes stay in the vault; its stored secrets are removed").clicked() {
                         actions.push(Action::Remove(v.id.clone(), a.id.clone()));
                     }
-                    if r.syncing {
+                    if r.syncing || r.waiting {
                         if crate::clickable::pointer(ui.small_button("Cancel sync")).clicked() {
                             actions.push(Action::CancelSync(v.id.clone(), a.id.clone()));
                         }
@@ -394,6 +397,9 @@ pub fn show(ui: &mut Ui, views: &[AddonAccounts], mut form: Option<&mut Form>, r
                 });
                 if r.syncing {
                     theme::hint(ui, "Syncing…");
+                }
+                if r.waiting {
+                    theme::hint(ui, WAITING_HINT);
                 }
                 if let Some(result) = &r.result {
                     theme::hint(ui, result);

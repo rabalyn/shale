@@ -2818,6 +2818,11 @@ impl MailView {
         Some((PathBuf::from("mail-drafts").join(format!("{}.txt", d.id)), format!("To: {}\nCc: {}\nSubject: {}\n\n{}\n", d.to, d.cc, d.subject, d.body)))
     }
 
+    /// The subject of the open draft, for its name in the list of the texts that are kept nowhere (DATA-037).
+    pub fn draft_subject(&self) -> Option<String> {
+        self.compose.as_ref().filter(|c| c.has_content()).map(|c| c.draft.subject.clone())
+    }
+
     /// Esc or Close: with changes the person is asked (MAIL-131).
     pub fn compose_close(&mut self) {
         let Some(c) = self.compose.as_mut() else { return };
@@ -3027,6 +3032,14 @@ impl MailView {
                         ob.drafts_folder(&old).display()
                     ));
                 }
+            }
+            // the mail is queued, but its draft (or a part of it) could not be put away (MAIL-257): said as it is, whatever the reason; the mail may be waiting
+            if let Some(why) = &item.draft_left {
+                told.push(format!(
+                    "The mail is queued and will be sent from the Outbox, but its draft under “{}” could not be moved to the trash ({why}). The draft, or a part of it, may still be in the folder {}: do not send it again.",
+                    self.account_title(&item.account),
+                    ob.drafts_folder(&item.account).display()
+                ));
             }
         }
         self.problems.extend(told);

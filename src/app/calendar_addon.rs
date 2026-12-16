@@ -26,7 +26,7 @@ impl ShaleApp {
         };
         let mut d = crate::calendar::dialog::EventDialog::new_from(id, prefill);
         d.week_monday = self.cfg.calendar.week_starts_monday;
-        self.modal = Some(super::Modal::event(d));
+        self.open_modal(super::Modal::event(d));
         true
     }
 

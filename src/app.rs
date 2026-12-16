@@ -257,10 +257,15 @@ mod clip_dialog_tests;
 mod clip_import;
 #[cfg(test)]
 mod clip_import_tests;
+mod close_hold;
 mod closed_tabs;
 pub mod conflict;
 #[cfg(test)]
 mod conflict_ui_tests;
+mod crash_note;
+pub(crate) mod dialog_text;
+#[cfg(test)]
+mod dialog_text_tests;
 mod dms;
 mod dms_links;
 #[cfg(test)]
@@ -288,8 +293,11 @@ mod heading_jump;
 mod importer;
 #[cfg(all(test, target_os = "linux"))]
 mod importer_tests;
+mod job_note;
+mod keep_texts;
 mod key_moves;
 mod key_overlay;
+mod program_end;
 #[cfg(test)]
 mod sink_cache_tests;
 mod sink_describe;
@@ -873,6 +881,8 @@ pub struct ShaleApp {
     pub status: crate::editor_cache::StatusCache,
     /// backlinks, unlinked mentions and tasks of the vault, kept while it does not change (PERF-001)
     pub vault_cache: crate::vault_cache::VaultCache,
+    /// the moves Shale made while a capture is on its way, which the capture window follows (TPL-098, #1405)
+    pub capture_follow: crate::templates::capture::Follow,
     /// the question before a file that several notes link to is changed (VAULT-063 to VAULT-066)
     pub shared_edit: shared_edit::SharedEdit,
     /// the calendar views, the jobs of their popups and the default calendar for new events
@@ -977,6 +987,10 @@ pub struct ShaleApp {
     pub(crate) state_tick: (Instant, Option<crate::vault_state::VaultState>, bool),
     /// How long a save at an exit or a leave waits for the vault's tree lock (30 seconds; a test makes it short).
     pub(crate) tree_wait: Duration,
+    /// The end of the program, by a close or by the system (DATA-038).
+    pub(crate) program_end: program_end::ProgramEnd,
+    /// What the window remembers of the texts that are kept in no place and of the question a close asks about them (DATA-037).
+    pub(crate) close_hold: close_hold::CloseHold,
     /// The export that the person was told would replace a file, and pressed Export again for: the note or folder and the file (DATA-016, #1387).
     /// (the file's size and time when the person was asked: the question is void when the file changed since).
     pub(crate) export_replace: Option<ExportReplace>,
@@ -1003,6 +1017,12 @@ pub struct ShaleApp {
     pub(crate) key_overlay: crate::key_overlay::KeyOverlay,
     /// where unsaved text is rescued to, and the rescues not dismissed yet (DATA-011)
     pub recovery: crate::recovery::RecoveryState,
+    /// the report of a crash whose window could not be shown, until the person dismisses the notice (CRASH-006)
+    pub(crate) crash_notice: Option<PathBuf>,
+    /// the last run did not end properly and no crash report explains it: the notice stays until the person closes it (CRASH-009)
+    pub(crate) unclean_notice: bool,
+    /// the jobs in the background that failed because of an error in Shale, and the notices of those that do not say it themselves (CRASH-012)
+    pub(crate) job_notes: job_note::JobNotes,
     /// The preview of the link under vim's cursor and the web pages it read (EDIT-033).
     pub link_preview: crate::link_preview::LinkPreview,
 }
@@ -1017,6 +1037,13 @@ fn autosave_wait() -> Duration {
         return Duration::from_secs(3600);
     }
     Duration::from_millis(800)
+}
+
+/// The script of `--keys`, or an empty one, with the folder of its servers.
+fn script_run(keys: Option<&str>, screenshot: bool) -> crate::script::ScriptRun {
+    let mut script = crate::script::ScriptRun::new(keys.map(|k| crate::script::parse(k).unwrap_or_default().into()).unwrap_or_default(), keys.unwrap_or_default());
+    script.server.dir = crate::script_live::server_dir(screenshot, keys.is_some());
+    script
 }
 
 /// When an open drawing is due: as a note, but while a gesture that changes the scene is going on only the rest rule counts, so that the limit never saves
@@ -1067,14 +1094,17 @@ fn data_places(persist: bool, tag: &str, n: u64, social_dir: &Path, mail_root: &
             calendars: calendar_dir.to_path_buf(),
             calendar_trash: crate::calendar::store::default_trash_dir(),
             recovery: recovery_root.to_path_buf(),
+            post_draft: crate::social::draft_keep::default_dir().unwrap_or_else(|| crate::userdirs::no_home_dir().join("shale").join("post-draft")),
             history: crate::git::history::default_root(),
             cleanup_file: crate::data_usage::cleanup::default_path(),
             typst_packages: crate::userdirs::data_dir().unwrap_or_else(crate::userdirs::no_home_dir).join("shale").join("typst-packages"),
+            crashes: crate::crash_report::default_dir(),
             mermaid: crate::mermaid::fonts::cache_home(),
             vault: None,
             addons: vec![],
             linked: Default::default(),
             matrix_root: crate::extension::chat::accounts_root(),
+            chat_held: crate::userdirs::data_dir().unwrap_or_else(crate::userdirs::no_home_dir).join("shale").join(crate::chat::undelivered::FILE_NAME),
         }
     } else {
         let mut places = crate::data_usage::Places {
@@ -1095,6 +1125,18 @@ fn data_places(persist: bool, tag: &str, n: u64, social_dir: &Path, mail_root: &
 }
 
 impl ShaleApp {
+    /// What the window says over its views: the toasts, and the notices that stay until the person closes them.
+    fn paint_notices(&mut self, ui: &mut Ui) {
+        self.sandbox_notice_toast();
+        self.paint_toasts(ui);
+        self.paint_recovery_notice(ui);
+        self.paint_crash_notice(ui);
+        self.paint_unclean_notice(ui);
+        self.paint_job_notices(ui);
+        self.paint_kept_post_notice(ui.ctx());
+        self.paint_update_notice(ui);
+    }
+
     /// The frame's work of the feeds of the window: the social feeds, the chat and the forge views.
     fn feed_ticks(&mut self, ctx: &egui::Context) {
         self.social_tick(ctx);
@@ -1228,16 +1270,22 @@ impl ShaleApp {
         self.shot.result = path;
     }
 
-    /// What only a real start (`persist`) does: the git state of the vault, and the language files a person dropped into the
-    /// config folder (LANG-003); a test or a screenshot run has none.
+    /// What only a real start (`persist`) does: the git state of the vault, the language files a person dropped into the
+    /// config folder (LANG-003), and the notices about the last run (CRASH-006, CRASH-009); a test or a screenshot run has none.
     fn start_persistent(&mut self, persist: bool) {
         if !persist {
             return;
         }
         self.refresh_git();
+        // the post that is being written is kept by the one Shale that holds the lock of the single instance (SOC-085)
+        if let Some(dir) = crate::social::draft_keep::default_dir().filter(|_| crate::social::draft_keep::should_keep(persist, crate::instance::is_owner())) {
+            self.social.start_keeping(dir);
+        }
         if let Some(dir) = crate::userdirs::config_dir() {
             crate::i18n::load_drop_ins(&dir.join("shale").join("i18n"));
         }
+        self.crash_notice = crate::crash_report::unseen(&crate::crash_report::default_dir()).pop();
+        self.unclean_notice = crate::instance::is_owner() && crate::run_mark::notice(&crate::run_mark::dir()).is_some();
     }
 
     /// The language and the theme of the window follow the settings, also ones changed in the settings file (LANG-010).
@@ -1402,6 +1450,7 @@ impl ShaleApp {
             mail: crate::mail::ui::MailView::new(mail_root),
             status: Default::default(),
             vault_cache: Default::default(),
+            capture_follow: Default::default(),
             shared_edit: Default::default(),
             cal: crate::calendar::ui::CalendarUi::new(),
             social: {
@@ -1446,6 +1495,8 @@ impl ShaleApp {
             wakes: crate::scheduler::Scheduler::default(),
             state_tick: (Instant::now(), None, false),
             tree_wait: sync::TREE_WAIT,
+            program_end: Default::default(),
+            close_hold: Default::default(),
             export_replace: None,
             // (the start screen of a screenshot shows no real home folder)
             welcome_path: if opts.view.as_deref() == Some("start") && screenshot.is_some() { "~/Notes".into() } else { default_welcome.to_string_lossy().into_owned() },
@@ -1458,12 +1509,11 @@ impl ShaleApp {
             sf: crate::settings_file::SettingsFile::new(),
             fonts: crate::fonts::FontState::new(),
             themes: crate::themes::ThemeState::new(persist),
-            script: {
-                let mut script = crate::script::ScriptRun::new(opts.keys.as_deref().map(|k| crate::script::parse(k).unwrap_or_default().into()).unwrap_or_default(), opts.keys.as_deref().unwrap_or_default());
-                script.server.dir = crate::script_live::server_dir(opts.screenshot.is_some(), opts.keys.is_some());
-                script
-            },
+            script: script_run(opts.keys.as_deref(), opts.screenshot.is_some()),
             recovery: crate::recovery::RecoveryState { root: recovery_root, notice: vec![] },
+            crash_notice: None,
+            unclean_notice: false,
+            job_notes: Default::default(),
             link_preview: Default::default(),
             usage: crate::data_usage::DataUsage::new(places),
             outside_copy: None,
@@ -1729,7 +1779,7 @@ impl ShaleApp {
         self.remember_open_files();
         if self.keeps_config_file() {
             // shown once per message, not at every save
-            if let Err(e) = self.cfg.save() {
+            if let Err(e) = self.save_settings_merged() {
                 if self.cfg_error.as_deref() != Some(e.as_str()) {
                     self.toast(e.clone());
                 }
@@ -1920,14 +1970,18 @@ impl ShaleApp {
                 self.toast(n.warning());
             }
         }
-        // (opening a note rewrites the saved list, so read it first)
-        let saved_panes: Vec<crate::vault_state::SavedPane> = if self.vdata.state.panes.is_empty() {
+        // (opening a note rewrites the saved list, so read it first; "Start without the open tabs" after a crash drops it, after a copy, CRASH-008)
+        let root = self.vault.as_ref().map_or_else(|| path.to_path_buf(), |v| v.root.clone());
+        let skip_tabs = self.drop_tabs_for_crash(&root);
+        let saved_panes: Vec<crate::vault_state::SavedPane> = if skip_tabs {
+            vec![]
+        } else if self.vdata.state.panes.is_empty() {
             // (a file from before panes: its last tab was the open one)
             vec![crate::vault_state::SavedPane { tabs: self.vdata.state.tabs.clone(), active: self.vdata.state.tabs.len().saturating_sub(1), ..Default::default() }]
         } else {
             self.vdata.state.panes.clone()
         };
-        let saved_focus = self.vdata.state.focused_pane;
+        let saved_focus = if skip_tabs { 0 } else { self.vdata.state.focused_pane };
         for (pi, sp) in saved_panes.iter().enumerate() {
             if pi > 0 {
                 self.add_pane_right();
@@ -1939,7 +1993,7 @@ impl ShaleApp {
             }
         }
         if self.tabbar.tabs.is_empty() && self.panes.len() == 1 {
-            let first = self.vault.as_ref().and_then(|v| v.files.iter().find(|f| f.link_name.eq_ignore_ascii_case("welcome")).or_else(|| v.files.iter().find(|f| f.kind == FileKind::Note)).map(|f| f.rel.clone()));
+            let first = self.vault.as_ref().filter(|_| !skip_tabs).and_then(|v| v.files.iter().find(|f| f.link_name.eq_ignore_ascii_case("welcome")).or_else(|| v.files.iter().find(|f| f.kind == FileKind::Note)).map(|f| f.rel.clone()));
             match first {
                 Some(r) => self.open(&r, false),
                 None => self.tabbar.new_tab(View::Empty),
@@ -2158,7 +2212,7 @@ impl ShaleApp {
                     None if self.cfg.auto_convert_canvas => {
                         self.convert_canvas(rel, new_tab);
                     }
-                    _ => self.modal = Some(Modal::ConvertCanvas { rel: rel.to_path_buf(), new_tab, always: false, existing }),
+                    _ => self.open_modal(Modal::ConvertCanvas { rel: rel.to_path_buf(), new_tab, always: false, existing }),
                 }
                 return;
             }
@@ -2805,7 +2859,7 @@ impl ShaleApp {
                 d.dirty = false;
                 d.save_error = None;
                 d.retry.clear();
-                self.scenes.put(rel, d.scene.clone());
+                self.scenes.put(rel, d.scene_as_closed().into_owned());
                 self.history.note_saved(rel);
                 None
             }
@@ -2840,42 +2894,6 @@ impl ShaleApp {
     /// Save every dirty buffer; the caller holds the tree lock.
     fn flush_dirty(&mut self) {
         self.flush_buffers();
-    }
-
-    /// At exit: what still could not be saved goes to the recovery folder instead of being lost
-    /// (DATA-011, and the text of the settings tab, CFG-015). Returns where each text went. Failures are the last resort: stderr.
-    pub fn rescue_unsaved(&mut self) -> Vec<PathBuf> {
-        let date = crate::today::today_string();
-        // every kind of buffer, from the one list (#1369)
-        let (mut texts, problems) = self.buffers_to_rescue();
-        for p in problems {
-            eprintln!("{p}");
-        }
-        // the settings tab: text with an error, or kept while the file changed outside (CFG-015)
-        if self.sf.dirty {
-            texts.push((PathBuf::from("settings/config.toml"), self.sf.text.clone().into_bytes()));
-        }
-        let mut out = Vec::new();
-        for (rel, bytes) in texts {
-            match crate::recovery::rescue(&self.recovery.root, &date, &rel, &bytes) {
-                Ok(p) => out.push(p),
-                Err(e) => eprintln!("could not save “{}” and could not rescue it either: {e}", rel_to_string(&rel)),
-            }
-        }
-        out
-    }
-
-    /// An open mail draft is saved when the window closes; if that fails its text goes to the recovery folder (MAIL-201).
-    fn save_mail_draft_at_exit(&mut self) {
-        if let Err(e) = self.mail.flush_draft() {
-            match self.mail.draft_rescue_text() {
-                Some((rel, text)) => match crate::recovery::rescue(&self.recovery.root, &crate::today::today_string(), &rel, text.as_bytes()) {
-                    Ok(_) => eprintln!("the mail draft could not be saved ({e}); its text is in the recovery folder"),
-                    Err(e2) => eprintln!("the mail draft could not be saved ({e}) and could not be rescued either: {e2}"),
-                },
-                None => eprintln!("the mail draft could not be saved: {e}"),
-            }
-        }
     }
 
     fn autosave(&mut self) {
@@ -3045,6 +3063,8 @@ impl ShaleApp {
     /// After a file or folder moved from `rel` to `to`: open notes, drawings and tabs follow it,
     /// and open notes whose text changed on disk (updated links) are reloaded.
     fn after_move(&mut self, rel: &Path, to: &Path, is_dir: bool, changed: &[PathBuf]) {
+        // a capture window that is open follows the move (TPL-098)
+        self.capture_follow.record(rel, to, is_dir);
         let to = to.to_path_buf();
         // move open buffers and tabs
         let remap = |p: &Path| -> Option<PathBuf> {
@@ -3439,7 +3459,7 @@ impl ShaleApp {
                 Some(id) => {
                     let mut d = crate::calendar::dialog::EventDialog::new_at(id, start);
                     d.week_monday = self.cfg.calendar.week_starts_monday;
-                    self.modal = Some(Modal::event(d));
+                    self.open_modal(Modal::event(d));
                 }
                 None => self.open_calendar_settings(),
             },
@@ -3451,7 +3471,7 @@ impl ShaleApp {
                     let ev = if ev.recurrence_id.is_some() { series.unwrap_or(ev) } else { ev };
                     let mut d = crate::calendar::dialog::EventDialog::edit(sid, ev);
                     d.week_monday = self.cfg.calendar.week_starts_monday;
-                    self.modal = Some(Modal::event(d));
+                    self.open_modal(Modal::event(d));
                 }
             }
             CalAction::EditOne(occ) => {
@@ -3461,7 +3481,7 @@ impl ShaleApp {
                     let one = if ev.recurrence_id.is_some() { ev } else { ev.override_at(occ.start, occ.end) };
                     let mut d = crate::calendar::dialog::EventDialog::edit(sid, one);
                     d.week_monday = self.cfg.calendar.week_starts_monday;
-                    self.modal = Some(Modal::event(d));
+                    self.open_modal(Modal::event(d));
                 }
             }
             CalAction::DeleteOne(occ) => {
@@ -3487,7 +3507,7 @@ impl ShaleApp {
 
     pub fn open_calendar_settings(&mut self) {
         let dialog = crate::calendar::dialog::CalendarDialog::new(self.cfg.calendars.clone(), self.cfg.calendar.week_starts_monday).with_accounts(self.calendar.calendar_accounts());
-        self.modal = Some(Modal::calendars(dialog));
+        self.open_modal(Modal::calendars(dialog));
     }
 
     /// Apply a calendar settings dialog action. Returns true when the dialog should close.
@@ -3542,6 +3562,10 @@ impl ShaleApp {
     /// The note of a folder that is a book of its own opens the dialog of that book, with a box
     /// "Only this note" for the note alone (BOOK-030).
     pub fn open_export_dialog(&mut self, rel: &Path) {
+        // before the notes are saved for it: a dialog that holds something stays (#1519)
+        if self.refuse_for_dialog() {
+            return;
+        }
         let Some(v) = &self.vault else { return };
         let Some(f) = v.file(rel) else { return };
         let drawing = f.kind == FileKind::Drawing;
@@ -3553,13 +3577,13 @@ impl ShaleApp {
             self.flush_all();
             if let Some(book) = self.vault.as_ref().and_then(|v| crate::pdf::book::book_of_note(v, rel)) {
                 if let Some(d) = self.book_note_dialog(book, false) {
-                    self.modal = Some(Modal::Export(Box::new(d)));
+                    self.open_modal(Modal::Export(Box::new(d)));
                     return;
                 }
             }
         }
         if let Some(d) = self.note_export_dialog(rel) {
-            self.modal = Some(Modal::Export(Box::new(d)));
+            self.open_modal(Modal::Export(Box::new(d)));
         }
     }
 
@@ -3590,7 +3614,7 @@ impl ShaleApp {
         let drawing = f.kind == FileKind::Drawing;
         let name = f.display_name();
         let opts = if drawing {
-            let scene = self.drawings.get(rel).map(|d| d.scene.clone()).or_else(|| crate::drawing::Scene::read_file(&v.abs(rel)).ok()).unwrap_or_default();
+            let scene = self.drawings.get(rel).map(|d| d.scene_as_closed().into_owned()).or_else(|| crate::drawing::Scene::read_file(&v.abs(rel)).ok()).unwrap_or_default();
             crate::pdf::export::ExportOptions::for_drawing(&scene)
         } else {
             // the dialog starts with what the note's `print-*` properties say (PDF-013, PDF-019)
@@ -3630,6 +3654,9 @@ impl ShaleApp {
     /// the LaTeX templates that can hold a book too (BOARD-031), starting as a folder's dialog does.
     pub fn open_export_board_dialog(&mut self, rel: &Path) {
         use crate::pdf::export_dialog::ExportEngine;
+        if self.refuse_for_dialog() {
+            return;
+        }
         self.flush_all();
         let text = self.note_text(rel);
         let Some(v) = &self.vault else { return };
@@ -3643,7 +3670,7 @@ impl ShaleApp {
         let prefer = noted.or_else(|| (!last.set.is_empty()).then(|| (last.set.clone(), last.kind.clone())));
         let title = v.file(rel).map(|f| f.title()).unwrap_or_else(|| name.clone());
         let tex = crate::pdf::tex::dialog::TexExport::for_folder(&v.root, title, &text, prefer);
-        self.modal = Some(Modal::Export(Box::new(crate::pdf::export_dialog::ExportDialog::new(rel.to_path_buf(), false, name, opts, path).with_book(book).with_latex(tex, engine))));
+        self.open_modal(Modal::Export(Box::new(crate::pdf::export_dialog::ExportDialog::new(rel.to_path_buf(), false, name, opts, path).with_book(book).with_latex(tex, engine))));
     }
 
     /// Show the export dialog for a folder as one PDF, a book (BOOK-010): `dir` is the folder, the
@@ -3651,9 +3678,12 @@ impl ShaleApp {
     /// templates that can hold a folder too (BOOK-013), starting as a note's dialog does: on the
     /// template the top folder note names, else on the last export's engine, set and kind.
     pub fn open_export_folder_dialog(&mut self, dir: &Path) {
+        if self.refuse_for_dialog() {
+            return;
+        }
         self.flush_all();
         if let Some(d) = self.folder_export_dialog(dir) {
-            self.modal = Some(Modal::Export(Box::new(d)));
+            self.open_modal(Modal::Export(Box::new(d)));
         }
     }
 
@@ -3748,7 +3778,7 @@ impl ShaleApp {
         let v = self.vault.as_ref().ok_or("No vault is open")?;
         let (what, opts) = if d.drawing {
             let scene = match self.drawings.get(&d.rel) {
-                Some(doc) => doc.scene.clone(),
+                Some(doc) => doc.scene_as_closed().into_owned(),
                 None => crate::drawing::Scene::read_file(&v.abs(&d.rel))?,
             };
             (What::Drawing(Box::new(scene)), d.opts.clone())
@@ -4249,17 +4279,17 @@ impl ShaleApp {
                 Action::CloseTab(i) => self.close_tab(i),
                 Action::SplitTabRight { pane, tab } => self.split_tab_right(pane, tab),
                 Action::Rename(rel) => {
-                    let name = self.vault.as_ref().and_then(|v| v.file(&rel).map(|f| f.display_name())).unwrap_or_else(|| rel.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
-                    self.modal = Some(Modal::Rename { rel, name, error: None });
+                    let name = self.rename_start_name(&rel);
+                    self.open_modal(Modal::Rename { rel, name, error: None });
                 }
                 Action::History(rel) => self.history_show(&rel),
-                Action::Trash(rel) => self.modal = Some(Modal::ConfirmTrash { rel }),
+                Action::Trash(rel) => self.open_modal(Modal::ConfirmTrash { rel }),
                 Action::OpenConflict(copy) => self.open_conflict(&copy),
                 Action::KeepConflict { copy, this: true } => self.conflict_keep_this(&copy),
                 Action::KeepConflict { copy, this: false } => self.conflict_keep_other(&copy),
                 Action::RestoreTrashed => self.restore_trashed(),
                 Action::OpenTrash => self.open_trash(),
-                Action::NewFolder(parent) => self.modal = Some(Modal::NewFolder { parent, name: String::new() }),
+                Action::NewFolder(parent) => self.open_modal(Modal::NewFolder { parent, name: String::new() }),
                 Action::OpenVault(p) => self.open_vault_in_background(&p, vault_load::After::Nothing),
                 Action::CloseVault { path, remove } => self.close_vault(&path, remove),
                 Action::OpenVaultMenu => self.open_vault_menu(),
@@ -4284,9 +4314,9 @@ impl ShaleApp {
                 Action::CreatePerson(name) => self.create_person(&name),
                 Action::CreateLinkedNote { name, from, cursor } => self.create_linked_note(&name, &from, cursor),
                 Action::ConvertCanvas { rel, new_tab } => drop(self.convert_canvas(&rel, new_tab)),
-                Action::AskLiftHeadings(text) => self.modal = Some(Modal::LiftPaste { text }),
+                Action::AskLiftHeadings(text) => self.open_paste_modal(Modal::LiftPaste { text }),
                 Action::ShiftHeadings(rel) => self.shift_headings(&rel),
-                Action::AskOutsideFiles(text) => self.modal = Some(Modal::OutsideFiles { text }),
+                Action::AskOutsideFiles(text) => self.open_paste_modal(Modal::OutsideFiles { text }),
                 Action::PasteFiles(text, how) => {
                     if let Some(tab) = self.tabbar.tabs.get_mut(self.tabbar.active) {
                         tab.editor.pending_files = Some((text, how));
@@ -4309,7 +4339,7 @@ impl ShaleApp {
     /// own keys (Enter, Tab, text, Esc, the key capture of the Keybindings tab) are no keymap
     /// action and are not affected.
     pub(crate) fn shortcuts_blocked(&self) -> bool {
-        self.modal.is_some() || self.repo_ask_shown() || self.publish_ask_shown() || self.remote_confirm_shown() || self.redirect_ask_shown()
+        self.modal.is_some() || self.close_hold.asking() || self.repo_ask_shown() || self.publish_ask_shown() || self.remote_confirm_shown() || self.redirect_ask_shown()
     }
 
     /// The key of *Open the user guide* (F1 by default) under a modal dialog (KEY-038): the dialog is
@@ -4323,6 +4353,11 @@ impl ShaleApp {
             return;
         }
         if ui.input_mut(|i| self.keymap.take(i, KeyAction::UserGuide)) {
+            // F1 is no Esc: a dialog that holds text or input that is not written is not closed for the guide (#1519); the key is used up, and the message says why
+            if self.refuse_for_dialog() {
+                self.guide_after_dialog = 0;
+                return;
+            }
             let esc = egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE };
             ui.input_mut(|i| i.events.push(esc));
             self.guide_after_dialog = 3;
@@ -4444,8 +4479,8 @@ impl ShaleApp {
                 Some(KeyAction::NormalPaneLeft) => pane_left = true,
                 Some(KeyAction::NormalPaneRight) => pane_right = true,
                 Some(a) if key_moves::is_vim_view_key(a) => self.vim_view_key(ui.ctx(), a),
-                Some(KeyAction::NormalFindFile) => self.modal = Some(Modal::Picker(crate::picker::Picker::new(crate::picker::Source::FileNames))),
-                Some(KeyAction::NormalSearchAll) => self.modal = Some(Modal::Picker(crate::picker::Picker::new(crate::picker::Source::Everything))),
+                Some(KeyAction::NormalFindFile) => self.open_modal(Modal::Picker(crate::picker::Picker::new(crate::picker::Source::FileNames))),
+                Some(KeyAction::NormalSearchAll) => self.open_modal(Modal::Picker(crate::picker::Picker::new(crate::picker::Source::Everything))),
                 Some(KeyAction::NormalToggleTask) => self.toggle_task_key(ui.ctx(), hovered_task),
                 Some(KeyAction::MainBoards) => self.show_view(View::Boards, false),
                 Some(KeyAction::NormalLinkPreview) => self.link_preview_key(ui.ctx()),
@@ -4461,7 +4496,7 @@ impl ShaleApp {
             self.show_view(View::mail(), false);
         }
         if quick {
-            self.modal = Some(Modal::QuickSwitch { query: String::new(), sel: 0 });
+            self.open_modal(Modal::QuickSwitch { query: String::new(), sel: 0 });
         }
         if new_note {
             self.new_note_flow(ui.ctx());
@@ -4505,7 +4540,7 @@ impl ShaleApp {
     /// Open the Settings dialog on this tab.
     pub fn open_settings(&mut self, tab: SettingsTab) {
         let vault_path = self.cfg.vault.as_ref().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
-        self.modal = Some(Modal::Settings { vault_path, tab, keys: Box::default(), find: Box::default() });
+        self.open_modal(Modal::Settings { vault_path, tab, keys: Box::default(), find: Box::default() });
     }
 
     /// Open the Settings dialog at the setting `id` of the table (`settings::registry`): its tab, scrolled to the row, which pulses (BOOK-033).
@@ -4721,35 +4756,21 @@ impl eframe::App for ShaleApp {
         self.events_frame(ctx, raw);
     }
 
+    /// Every pass, also one without a frame: the system may have asked the program to end (DATA-038).
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.session_end_tick(ctx);
+        // a close that would lose text is held and asked about (DATA-037), after the system's request had its way
+        self.close_hold_tick(ctx);
+        self.note_for_crash(ctx);
+    }
+
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         self.run_frame(ui);
     }
 
     fn on_exit(&mut self) {
-        self.finish_dev_log();
-        // flush_all waits for a running sync's merge step first
-        self.flush_all();
-        // the updates of the group lists in closed notes that are left are finished or written to the recovery folder; before the history snapshot, which then holds them (PPL-057)
-        self.groups_finish_at_exit();
-        self.history_flush_now();
-        // a valid text of the settings tab is saved now; what is left is rescued (CFG-015)
-        self.settings_file_flush(true);
-        self.undo.flush_all();
-        self.rescue_unsaved();
-        self.save_mail_draft_at_exit();
-        // the kept throw-away GnuPG home of the signature checks goes with the program (SEC-063)
-        self.mail.gnupg.forget_cached_home();
-        self.remember_open_files();
-        // every save first: the settings of the vault wait for a sync that holds the tree lock, and are kept for the next start when they cannot be saved (CFG-094)
-        self.save_vault_data_final();
-        self.save_config();
-        // "Restart now" of an update: the new program starts when everything is saved (UPD-019)
-        self.update.start_restart();
-        // SYNC-124: a merge that is running ends first (waiting up to half a minute); one that is about to start finds the lock taken
-        // and waits until the process is gone, so no merge is cut off in the middle and left with conflict markers
-        // NOTHING MAY SAVE AFTER THIS LINE: the hold is kept until the process ends, so anything that takes the tree lock (a save of the settings
-        // among them) would wait for ever. Keep it the last thing `on_exit` does, after `save_config`.
-        self.sync.exit_hold = sync::hold_tree_at_exit(&self.sync.tree, std::time::Duration::from_secs(30));
+        // the saving is `program_end::end_program`; after the end of a session it is done and this does nothing
+        self.leave_on_exit();
     }
 }
 
@@ -4764,6 +4785,10 @@ impl ShaleApp {
 
     /// One frame of the window (the body of `eframe::App::ui`; tests call it directly).
     pub(crate) fn run_frame(&mut self, ui: &mut Ui) {
+        // the end of a session saved everything and holds the vault's files until the process ends: nothing is drawn or saved any more (DATA-038)
+        if self.program_end.ended_by_system() {
+            return;
+        }
         // the open vault's own callout types are the ones every parse resolves a word through (EDIT-162)
         crate::callout::custom::set(&self.vdata.settings.callout_types);
         crate::properties_ui::set_week_monday(ui.ctx(), self.cfg.calendar.week_starts_monday);
@@ -4881,10 +4906,7 @@ impl ShaleApp {
         self.bib_tick(ui.ctx());
         self.usage_tick();
         self.paint_focus_overlay(ui);
-        self.sandbox_notice_toast();
-        self.paint_toasts(ui);
-        self.paint_recovery_notice(ui);
-        self.paint_update_notice(ui);
+        self.paint_notices(ui);
         self.observers_end(ui.ctx());
         if !self.script.steps.is_empty() {
             self.script.note_texts(ui.ctx());
@@ -5032,11 +5054,19 @@ pub fn muted(t: impl Into<String>) -> egui::RichText {
 #[cfg(test)]
 mod autosave_limit_tests;
 #[cfg(test)]
+mod close_hold_tests;
+#[cfg(test)]
 mod conflict_held_tests;
+#[cfg(test)]
+mod crash_note_tests;
+#[cfg(test)]
+mod crash_process_tests;
 #[cfg(test)]
 mod data_fuzz_tests;
 #[cfg(test)]
 mod data_tests;
+#[cfg(test)]
+mod drawing_text_tests;
 #[cfg(test)]
 mod graph_back_tests;
 #[cfg(test)]
@@ -5046,7 +5076,13 @@ mod graph_views_tests;
 #[cfg(test)]
 mod idle_tests;
 #[cfg(test)]
+mod job_note_tests;
+#[cfg(test)]
+mod program_end_tests;
+#[cfg(test)]
 mod rescan_tests;
+#[cfg(all(test, unix))]
+mod session_end_process_tests;
 #[cfg(test)]
 mod tree_vault_tests;
 #[cfg(test)]

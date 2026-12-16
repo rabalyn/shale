@@ -968,7 +968,7 @@ Every layer of every system as a picture is in [KEYMAP.md](KEYMAP.md); the same 
   choice) and `{{prompt:2}}` (an earlier answer again). There are no scripts (TPL-060): each value is written for the place it lands
   (a safe one-line value in the properties, no way out of a link, a heading or the folder, `/`, `\` and `..` out of a file name) and
   is never read for placeholders again. A file over 256 KB, not UTF-8 or with a NUL is not offered and named in the template problems of Settings → Templates.
-- **Capture** (TPL-030 to TPL-038, #1151): a template of `kind: capture` with a `key` is one key of the **Capture** menu (the action `capture.open`, no default key); its `capture:` block (`target: new-note`, `heading` with `file`, `heading` as a path and `position`, or `journal` with `file` and `date-heading`) says where the text goes, and a note or heading that is missing is made. A small window shows only the new text; Done writes it (one undo step in an open note, atomically in a closed one) and goes back to where you were, Cancel and Esc write nothing. `shale capture <key> [text]` starts it in the running Shale; `shale capture --list` lists the keys for the shell completions.
+- **Capture** (TPL-030 to TPL-038, #1151): a template of `kind: capture` with a `key` is one key of the **Capture** menu (the action `capture.open`, no default key); its `capture:` block (`target: new-note`, `heading` with `file`, `heading` as a path and `position`, or `journal` with `file` and `date-heading`) says where the text goes, and a note or heading that is missing is made. A small window shows only the new text; Done writes it (one undo step in an open note, atomically in a closed one) and goes back to where you were, Cancel and Esc write nothing. `shale capture <key> [text]` starts it in the running Shale; `shale capture --list` lists the keys for the shell completions. The window follows its note when Shale renames or moves it (TPL-098); a note that was there and is gone gets no second note, the window says so and keeps the text.
 - **New note from template ▸** in the file list's menus (below the list: the top of the vault or the template's own folder; on a
   folder: that folder), grouped as **Vault** (with its folders as sub-menus), **LaTeX** (the starters of TEX-071) and one group for each
   source of shipped templates; the questions are asked one after the other (the name of the note first, when the template uses
@@ -996,6 +996,8 @@ Every layer of every system as a picture is in [KEYMAP.md](KEYMAP.md); the same 
   latest state per person (PPL-043 to PPL-045). Open notes change in their buffer as one undo step, closed ones are written in a background
   job, only notes the vault's backlinks name (PPL-046). A switch, Close and "back to the start screen" wait for the updates that run or wait, as
   they wait for a sync; what could not be done is named in a message, or at the end of the program written to the recovery folder (PPL-057, #1431).
+- **Text typed in an open dialog is kept** (DATA-033, #1509): the capture window (also one opened from the answers of a template's questions or a text handed in), a question asked in the command palette (once something is answered or typed), the event dialog, the formula builder, a rename, a new folder, the details of a Paperless upload and the "Lift headings?" question refuse a switch, Close and "back to the start screen" while they hold what you typed (a message names the dialog; a vault that has loaded waits for the dialog), and the end of the program, a close or a logout, writes the text to the recovery folder as `open-dialog.txt`. What is typed in account dialogs (calendars, mail, feeds, add-on sign-in, "Turn on sync") and the import dialog is never written. No other dialog replaces such a dialog (DATA-036, #1519): dropped files, a paste that asks, a click on Settings and F1 are refused with a message that names the open dialog.
+- **A close that would lose text is held** (DATA-037, #1533): when a text can be saved neither to its file nor to the recovery folder (a full disk), closing the window is cancelled and a dialog lists every such text with its reason. **Try again**, **Save a copy elsewhere…** (a new folder in a folder you choose, never into one that is there), **Close without them** (asked twice, naming what is lost) or **Cancel**. The window can always be closed. A text that was put into the recovery folder or a copy is not written a second time at the end. Texts come before the chat's question about held messages. A logout asks nothing; the macOS app menu's Quit cannot be held.
 - **Meeting notes from calendar events** (TPL-081 to TPL-088, PAL-042, PAL-043, CAL-043 to CAL-047, #1215): `{{event:title}}`,
   `{{event:start:HH:mm}}`, `{{event:attendees}}`, `{{event:description}}` and their kin ask once for an event of today (on now or next
   first; Tab opens a planner by day, week or month, and a search finds events a year back and ahead), read from the calendars as Shale has
@@ -1842,7 +1844,10 @@ key or a passphrase, never looks a key up on the network by itself, and tells yo
   4.5 and later); for an older Mastodon server the post's web address is put into the text and
   the box says so. Bluesky links, mentions and hashtags become clickable. When it is sent the box
   closes and the post waits behind the "new posts" button (the view does not move); a failed send
-  keeps your text. **Mastodon accounts need the permission to write**: new sign-ins ask for it;
+  keeps your text. A post you are writing is **kept on this computer** (not in a vault, readable by you only), also at a
+  crash or a normal end: the next start offers **Continue writing** or **Discard** in a notice (nothing opens by itself; a post
+  that was being sent is marked "may be out already"; for a reply or quote only a reference to the post is kept, never its text; it is never sent for you and never more public than it was) (#1459). When the account of the post drops out of the settings, or the tab of the box is closed, the post is offered at once in the same notice (**Continue writing** for the same account, **Copy the text**, **Discard**); nothing is sent or dropped (#1511, #1525). When the post cannot be kept (the file in its folder cannot be read or set aside), the box says in a red line that it is not saved while you write, with the path of that file (#1529).
+  **Mastodon accounts need the permission to write**: new sign-ins ask for it;
   an account you signed in to before with read-only access keeps reading, and the first like,
   boost, reply or post says "Sign in again to allow writing" and opens that account's **Edit**
   sign-in.
@@ -1910,7 +1915,7 @@ a made-up university, Northfield University (`matrix.northfield.example`, login 
   browser (the password is typed there, never in Shale), the steps are shown, with the address as a link when the
   browser did not open, and **Cancel** (CHAT-151). The older single sign-on is under **Advanced**. Accounts come back
   at the next start; **Sign out** ends the device on the server, **Forget locally** removes it here only, and a
-  session the server ended offers **Sign in again**. **Add demo account** adds a made-up account with made-up
+  session the server ended offers **Sign in again** (which keeps the messages that were not sent yet). **Sign out**, **Forget locally** and **Remove** ask **Delete unsent messages?** first when messages, typed text or files of the account would be deleted (CHAT-575). **Add demo account** adds a made-up account with made-up
   rooms (no server is asked). The first account puts the speech-bubble **Chat** icon in the ribbon (it can be moved to
   the right sidebar like Mail and Feeds) (CHAT-104).
 - The real account's rooms, spaces (with their rooms), direct messages and timelines come from the Matrix server
@@ -2004,6 +2009,8 @@ a made-up university, Northfield University (`matrix.northfield.example`, login 
   message for six quick emoji and the full picker, or **React…** in its menu; a click on a chip toggles your own reaction, with no undo window and no question).
   The vault's notes follow all of it as they follow other people's messages (CHAT-538). A room's notification mode
   (all messages, mentions only, mute) can be changed from the room's menu.
+- **A message that could not leave** (CHAT-565, SEC-102, #1477): a sent message that the client did not confirm before Shale ended is kept in a plain, owner-only file in the data folder: not encrypted, readable by whoever can read your files or backups and comes back into its box at the next start with a notice that names the room, marked "may have been sent" when it was handed over; it is never sent by itself. Only sent messages are kept; Discard keeps nothing; the person's own sign-out, forget or removal deletes them after a question that counts them; the file goes when no message is left.
+- **Messages that wait for their account** (CHAT-575, #1495): when an account drops out of the settings (edited, damaged, rolled back or synced file) its held and unconfirmed messages are kept in that file at once, with the Matrix user ID and the room's name, shown by a line "N messages wait for an account that is not in the settings." and a window with Copy and Delete…, and go back to their boxes (never sent by themselves) when the account is back under its own id or the same Matrix user signs in again. Typed text stays in memory only.
 - **Files as attachments** (CHAT-524 to CHAT-529, #847): a `[[link]]` or an embed `![[…]]` in the box that names **exactly one file of the vault**
   becomes a chip under the box (name, kind, size, a cross to take it out); a link that names none, several or a folder is shown
   in red with the reason and goes as plain text. Pressing Send asks about **every** file in a dialog of its own, one after the
@@ -2241,6 +2248,9 @@ installer and `tlmgr` connect to the mirror only (SEC-060).
   are kept"): social pictures 30 days and 500 MB, social posts 365 days and 10 000 per account,
   the newest 3 mail index backups, damaged copies forever, undo histories 30 days, the debug log 10 MB. Every value can
   also be "forever" / "no limit".
+- **The mark of a run** (`<data folder>/shale/run-mark.json`, a few bytes: the version, when the run started and when the computer started) is written by the window of the one Shale that runs and removed when it ends in good order, at a logout or a shutdown, and for the restart after an update. A mark that is still there at the next start, of the same run of the computer and with no crash report of that run, gives the notice "Shale did not end properly last time" (no reason is known; the system may have ended it), which stays until it is closed. Nothing is said after a restart of the computer.
+- **Crash reports** (`<data folder>/shale/crashes`) are the reports that Shale writes when the window stops because of an error in the program (see the guide note "Notes and links", "When Shale crashes"). The row lists their size and clears them after asking; the writer keeps the 10 newest, so there is no retention setting. They are readable by you only and are never sent.
+- **Jobs in the background that fail** (#1451): a job that fails because of an error in Shale (the search, a command for a chat account, a chat file, the mail index, fetching mail, reading a font, the keyboard layout, a network request of an add-on) does not end Shale. It ends with an error, one report per place in the source and run is written beside the crash reports (`job-<time>-<n>.txt`, first line "Shale job report", kept apart: the 10 newest of each kind), and the window shows one notice for the kind of job, with how often and where the report is; a job whose feature shows its own error gets only the report. A search that failed says so in the lists and never "Nothing found"; every command of the chat accounts ends with a result or an error.
 - A cleanup runs in the background a minute after the start (when the last one is more than a
   day ago) and then daily, and 2 seconds after you change a setting. It never touches your notes,
   files or mail.
@@ -2263,6 +2273,7 @@ installer and `tlmgr` connect to the mirror only (SEC-060).
 - **Which vault**: `--vault <folder>`, else the vault that holds the path of the command (a folder with a `.shale` or
   `.obsidian` folder), else the one holding the current folder; a command that changes a vault never takes the vault opened last.
 - **Windows**: `shale.com` next to `shale.exe` makes `cmd.exe` wait for it and pass its exit code on.
+- **A window that cannot open** (BUILD-079, BUILD-080, #1441): Shale says why on stderr (with the system's own words) and on the desktop (a notification of urgency critical on Linux, else `zenity`, `kdialog` or `xmessage`; a message box on Windows; `osascript` on macOS), names what is missing and what to try (no display, missing Wayland, X11 or keyboard libraries with package names, no usable graphics driver with `WGPU_BACKEND=gl` or `vulkan`, any other error, or a window that had to close), and ends with exit code 1. No desktop message in a run of `--screenshot`, `--record` or `--keys`.
 - **A running Shale** (CLI-011, CLI-013, CLI-015, CLI-016; `--instance start` opens the window when none runs, #754; the setting **Start Shale when I log in**, CFG-090): the window listens on a socket only the same user can use (a Unix
   socket in `$XDG_RUNTIME_DIR/shale`, a named pipe on Windows; the TCP port of the second-start hand-over is gone). A second
   start, the web clipper's native host and the command line talk to it in JSON-RPC lines. `--instance require` needs a
@@ -2355,7 +2366,7 @@ installer and `tlmgr` connect to the mirror only (SEC-060).
   texts, numbers, boxes, secrets and lists of entries as a small table), saved as `[[addons.<id>.accounts]]` (kept as it is for an add-on that is not
   installed). A token or password goes into the keyring (`shale-addon/<id>/<account>/<field>`), never into the file or to the add-on: the host builds the
   account's grant and credentials from the manifest's `credential` and adds the login to the add-on's `http/request`. The host schedules the syncs: at
-  start, every N hours and by Sync now, only on the one computer that syncs the vault, one run per account, with Cancel, a question before a big first
+  start, every N hours and by Sync now, only on the one computer that syncs the vault, one run of an add-on at a time (the syncs and cleanups of its other accounts wait in a line and say so, EXT-412), with Cancel, a question before a big first
   sync, and the last result on the account. Removing an account clears its secrets, tells the add-on and keeps its notes. The add-on's own sign-in steps are drawn
   (see below, #1027); the retention and the move of the Zammad accounts are built (#1020).
 - **Shale draws what an add-on describes** (#1027, EXT-090, EXT-017, EXT-012, EXT-013, EXT-059, ADR-0056 decision 2): an add-on never draws or gets a webview; Shale
@@ -2376,7 +2387,7 @@ installer and `tlmgr` connect to the mirror only (SEC-060).
   and checks it (**Download**) or installs it (**Install**). **Off**, and `SHALE_UPDATES=off` in the environment, mean no
   request at all and no notice. Until you choose, the first update found asks. The notice has What's new (the release
   notes), Skip this version (that version only) and Later; a downloaded update offers Install now or At next start, an
-  installed one **Restart now**, which saves everything like quitting and starts the new version (UPD-001 to UPD-010,
+  installed one **Restart now**, which saves everything like quitting and starts the new version; if the old Shale has not ended after 20 seconds, a window says so and offers Try again (UPD-001 to UPD-010,
   UPD-019, UPD-020).
 - The download is checked against the release's `.sha256` file and nothing is installed when it does not match. That
   shows the file arrived whole, not who made it. For that the owner signs the release files with a key whose public

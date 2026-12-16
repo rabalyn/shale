@@ -4,11 +4,11 @@
 use crate::client::MAX_ATTACHMENT;
 use crate::config::{home_of, Config, Home, Login};
 use crate::plan::{build_page, layout, Entries};
-use crate::push::Outcome;
+use crate::push::{Outcome, Problem};
 use crate::result;
 use serde_json::json;
 use shale_source_protocol::doc::{Block as B, Doc, FileRef, Inline as I};
-use shale_source_protocol::{EntryKind, SinkEntry};
+use shale_source_protocol::{EntryKind, LineLevel, SinkEntry, MAX_LINES, MAX_RESULT_BYTES};
 
 fn entry(key: &str, kind: EntryKind, size: u64, sha: &str) -> SinkEntry {
     SinkEntry { key: key.into(), kind, size, sha256: sha.repeat(64)[..64].to_string(), title: key.into(), block: None, source_sha256: None, format: None }
@@ -225,4 +225,58 @@ fn xwiki_161_a_link_to_a_note_of_another_home_points_at_that_homes_page() {
     let page = build_page("Team A/One.md", &entries[0], &doc, &l, &by).unwrap();
     assert_eq!(page.page.reference(), "Main.A.One.WebHome");
     assert_eq!(page.content, "[[b>>doc:Main.B.Two.WebHome]] and l", "the other home's page; a note in no home is its text");
+}
+
+// spec: EXT-203, XWIKI-161
+#[test]
+fn ext_203_thousands_of_refused_notes_over_several_homes_make_a_result_that_fits_with_the_full_counts_and_says_what_is_left_out() {
+    let cfg = two_homes();
+    let notes: Vec<String> = (0..1500).flat_map(|i| [format!("Team A/Note {i}.md"), format!("Team B/Docs/Note {i}.md")]).collect();
+    let lay = layout(&cfg, &notes);
+    let refused: Vec<Problem> = notes.iter().map(|n| Problem { note: n.clone(), reference: lay.refs[n].reference(), why: "the page was changed in the XWiki since the last push, so it is not overwritten".into() }).collect();
+    let out = Outcome { refused, ..Outcome::default() };
+    let r = result::of(&cfg, &lay, &out, None, false, &[], false);
+    assert_eq!(r.lines.len(), 3000 + 2, "two headings, one for each home, and one line for each refused note");
+    // the break: leave `self.fit_lines()` out of `cleaned` in the protocol crate: the lines stay 3002 and the answer is no longer cut
+    let c = r.cleaned();
+    assert_eq!(c.lines.len(), MAX_LINES);
+    assert!(serde_json::to_vec(&c).unwrap().len() <= MAX_RESULT_BYTES);
+    assert_eq!(c.lines[0].level, LineLevel::Error);
+    assert_eq!(c.lines[0].text, "1003 more lines are not shown: 1001 errors, 2 others", "the refused notes are counted, none is cut without a word");
+    assert!(c.lines[1..].iter().all(|l| l.level == LineLevel::Error), "the errors come before the headings of the homes");
+    assert_eq!(c.counts.iter().find(|n| n.label == "refused").map(|n| n.n), Some(3000), "the counts are the whole run's");
+    assert_eq!(c.outcome, shale_source_protocol::SinkOutcome::Partly);
+}
+
+// spec: EXT-203
+#[test]
+fn ext_203_a_run_that_stops_on_the_way_says_what_it_did_before_in_its_summary_and_one_that_sent_nothing_has_the_message_alone() {
+    use crate::client::{Error, Kind};
+    let cfg = cfg("");
+    let lay = layout(&cfg, &[]);
+    let stop = Error { kind: Kind::Server, message: "the server could not be reached".into() };
+    let said = |out: &Outcome, error: &Error, dry_run: bool| result::of(&cfg, &lay, out, Some(error), dry_run, &[], false);
+    let sent = Outcome { created: (0..400).map(|i| format!("Docs.N{i}")).collect(), changed: (0..3).map(|i| format!("Docs.C{i}")).collect(), ..Outcome::default() };
+    // the break: leave `stopped_words` out of the two error arms of `of`: the summary is the message alone, as if nothing had gone
+    let r = said(&sent, &stop, false);
+    assert_eq!((r.outcome, r.summary.as_str()), (shale_source_protocol::SinkOutcome::Failed, "the server could not be reached. Before it stopped: 400 created, 3 changed. The next push leaves them alone."));
+    let login = Error { kind: Kind::Login, message: "the XWiki did not sign the user in.".into() };
+    let r = said(&Outcome { changed: vec!["Docs.C".into()], ..Outcome::default() }, &login, false);
+    assert_eq!((r.outcome, r.summary.as_str()), (shale_source_protocol::SinkOutcome::Auth, "the XWiki did not sign the user in. Before it stopped: 1 changed. The next push leaves them alone."));
+    // nothing sent, or a dry run: the message alone
+    // the break: drop the `parts.is_empty()` test: the summary then ends with "Before it stopped: ."
+    assert_eq!(said(&Outcome::default(), &stop, false).summary, "the server could not be reached");
+    assert_eq!(said(&sent, &stop, true).summary, "the server could not be reached");
+    // the state could not be saved: the next push does not leave them alone, so the sentence is left out
+    let lost = Error { kind: Kind::Server, message: "the server went away; and what was already pushed could not be recorded: disk full".into() };
+    assert_eq!(said(&sent, &lost, false).summary, "the server went away; and what was already pushed could not be recorded: disk full. Before it stopped: 400 created, 3 changed.");
+    // the break: look for the words in the cut message (`said`) and not in the whole one: they are behind the cut here, and the sentence is wrongly there
+    let lost_late = Error { kind: Kind::Server, message: format!("{}; and what was already pushed could not be recorded: disk full", "x".repeat(450)) };
+    assert!(!said(&sent, &lost_late, false).summary.contains("leaves them alone"));
+    let warned = Outcome { warnings: vec!["the state of the pages could not be recorded: disk full".into()], ..Outcome::default() };
+    assert!(!said(&Outcome { created: sent.created.clone(), ..warned }, &stop, false).summary.contains("leaves them alone"));
+    // a long message is cut and the whole stays under the 500 characters of a summary
+    let long = Error { kind: Kind::Server, message: "x".repeat(900) };
+    let summary = said(&sent, &long, false).summary;
+    assert!(summary.chars().count() < 500 && summary.ends_with("The next push leaves them alone."), "{}", summary.chars().count());
 }

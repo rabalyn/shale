@@ -21,6 +21,11 @@ Until you choose, Shale looks like **Notify**, and the first time it finds an up
   says it is ready: **Install now**, or **At next start** (the next start installs it by itself).
 - **Install**: Shale downloads, checks and installs it, then the notice says "Updated to Shale X.Y.Z."
   with **Restart now**. Restart saves everything the way quitting does, and starts the new version.
+  The new version waits up to 20 seconds for the old one to end. If the old one has not ended by
+  then (it hangs), a small window says so in plain words: the old Shale still holds your notes, so a
+  second one does not start; end it in the task manager or system monitor, or restart the computer, and
+  the number of its process when it is known. **Try again** waits again, **Quit** ends. Shale never ends
+  the old one by itself and never starts a second one on the same vault.
   **Later** just keeps working: the new version is used the next time you start Shale.
 
 Shale checks a short while after it starts and then every 24 hours; **Check for updates now** in

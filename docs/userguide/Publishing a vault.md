@@ -307,6 +307,10 @@ With the switch off the page shows only the switch. With it on:
   outside the home folder. It sends nothing and keeps nothing.
 - **Push to the XWiki** pushes in the background with **Cancel**; the page then lists what was made, changed and left alone,
   every page that was refused and why, and the pages that stay because their note is gone or moved out of the home folder.
+  A long report shows the refused pages and the warnings first, and a last line says how many lines are left out. A push that
+  ends without a result from the add-on is not shown as failed when it may have sent pages: the report says "Some notes may have
+  been sent", the file list marks what was sent, and the next push leaves those notes alone. When nothing shows that anything was
+  sent, the report says it is not known and asks you to do a dry run first.
 
 The same settings can be written in `<vault>/.shale/settings.json`:
 
@@ -368,6 +372,7 @@ The same settings can be written in `<vault>/.shale/settings.json`:
   gave it (in `.shale/sinks/xwiki/push.json`). A page that has another version now (a colleague edited it), that was deleted there, or
   that exists and was not made by Shale is **refused and listed** with who changed it and when; the other pages go on, and the
   command ends with exit code 3. To take Shale's version, delete that page in the XWiki. Nothing is read back from the XWiki into a note.
+  If a sync changes that file while a push runs, Shale keeps the other version beside it (as `… (conflict <date> <time>).json`) before it writes the state of the push, and the result of the push names the copy.
   **One exception, for a page nobody really changed:** when the page has another version, but its title and its text on the server are
   **exactly** what Shale would send now (and its files are the ones Shale sent, each in its version), the version is simply taken over: nothing is
   sent, and the page counts as unchanged. That is what happens after somebody opened the page in XWiki's editor and pressed "Done" with nothing

@@ -165,12 +165,24 @@ pub(crate) fn flush(root: &Path) -> io::Result<()> {
         s.to_bytes()
     });
     let Some(bytes) = bytes else { return Ok(()) };
+    let written = write_cache(root, &bytes);
+    if written.is_err() {
+        // the cache is not on disk: the next flush tries again (record asks only every FLUSH_EVERY seconds)
+        with(root, |s| s.dirty = true);
+    }
+    written
+}
+
+/// Write the cache file below the vault's local folder (NET-016, SEC-079): a link in the vault's `.shale` is refused,
+/// the folder outside the vault of a synced vault is Shale's own and is made when it is missing.
+fn write_cache(root: &Path, bytes: &[u8]) -> io::Result<()> {
     let file = file_in(root);
-    crate::fsutil::ensure_no_links(root, &file)?;
     if let Some(dir) = file.parent() {
+        crate::device_local::write_path(root, dir)?;
         fs::create_dir_all(dir)?;
     }
-    crate::fsutil::write_atomic_in(root, &file, &bytes)
+    crate::device_local::write_path(root, &file)?;
+    crate::fsutil::write_atomic(&file, bytes)
 }
 
 fn mtime_ns(meta: &fs::Metadata) -> u64 {

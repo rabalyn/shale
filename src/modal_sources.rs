@@ -10,6 +10,7 @@
 //!
 //! The built-in entries and the typed constructors and accessors of their state are in [`builtin`].
 
+use crate::app::dialog_text::DialogText;
 use crate::app::{Modal, ShaleApp};
 use crate::registry::{live::Live, Error, Key, Registry};
 use eframe::egui::Context;
@@ -26,6 +27,19 @@ pub struct ModalDesc {
     pub draw: fn(&mut ShaleApp, &Context, &mut dyn Any) -> bool,
     /// is a password typed in the dialog (MAIL-041, SEC-009)
     pub secret_input: bool,
+    /// what the open dialog holds that would be lost when the vault is left or Shale ends (#1509, DATA-033): a required answer, so a new dialog says it
+    pub held: fn(&dyn Any) -> DialogText,
+}
+
+impl ModalDesc {
+    /// What the dialog in `state` holds. A dialog with a password field ([`Self::secret_input`]) is never `Text`, whatever its function says: what is typed in it is
+    /// not written to disk (SEC-009).
+    pub fn held_in(&self, state: &dyn Any) -> DialogText {
+        match (self.held)(state) {
+            DialogText::Text { dialog, .. } if self.secret_input => DialogText::Unwritten { dialog },
+            other => other,
+        }
+    }
 }
 
 /// Add a dialog to a registry; a key that is there already is refused.

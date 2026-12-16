@@ -163,7 +163,8 @@ fn link_051_the_colour_mode_is_the_views_own_saved_in_its_file_and_not_copied_by
     assert!(text.contains("\"colours\": \"age\"") || text.contains("\"colours\":\"age\""), "{text}");
     let mut again = crate::graph::GraphView::with_id(main.clone(), false);
     let store = crate::graph::views::Store { root: app.vdata.root.clone(), write: false };
-    again.apply_file(store.load(&main).unwrap());
+    let (file, bytes) = store.load_raw(&main).unwrap();
+    again.apply_file(file, bytes);
     assert_eq!(again.colour_mode(), Mode::Age);
 }
 
@@ -222,4 +223,52 @@ fn sync_146_the_save_key_on_a_busy_lock_writes_nothing_tells_so_and_keeps_the_ch
     drop(other);
     app.save_graph_view();
     assert!(graph_file(&app, &main).exists(), "written when the lock is free");
+}
+
+// spec: LINK-046, LINK-072, DATA-032
+#[test]
+fn data_032_a_graph_view_that_was_changed_elsewhere_is_saved_and_the_other_version_is_told_as_a_kept_copy() {
+    let (mut app, _d) = writing("graph-kept");
+    let main = GraphId::main();
+    let file = graph_file(&app, &main);
+    assert!(event(&mut app, &main, GraphClick::Layout(Layout::Rings)));
+    assert!(app.graphs.save_now(&main).is_none(), "nothing to tell: the file is as it was written");
+    let copies = || std::fs::read_dir(file.parent().unwrap()).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().contains(".conflict-")).count();
+    assert_eq!(copies(), 0);
+    // a sync brings another version of the file; the Save key writes this view, and the person is told where the other one is
+    std::fs::write(&file, r#"{"name": "From a sync"}"#).unwrap();
+    assert!(event(&mut app, &main, GraphClick::Follow(true)));
+    // the break: in `GraphView::write` answer `None` for `said` (the copy is made, the person is not told)
+    let told = app.graphs.save_now(&main).expect("the kept copy is told");
+    assert!(told.contains(".conflict-") && told.contains("changed elsewhere"), "{told}");
+    assert_eq!(copies(), 1);
+    assert!(std::fs::read_to_string(&file).unwrap().contains("\"follow\": true"), "this view is the file");
+    // the frame step tells it too, and the save is counted as done (the Open menu is read again)
+    std::fs::write(&file, r#"{"name": "From a sync again"}"#).unwrap();
+    assert!(event(&mut app, &main, GraphClick::Follow(false)));
+    let problems = app.graphs.tick(crate::scheduler::now() + Duration::from_secs(60), crate::scheduler::unix_now());
+    assert!(problems.len() == 1 && problems[0].contains(".conflict-"), "{problems:?}");
+    assert_eq!(copies(), 2);
+    // closing the vault tells it too
+    std::fs::write(&file, r#"{"name": "And once more"}"#).unwrap();
+    assert!(event(&mut app, &main, GraphClick::Follow(true)));
+    let problems = app.graphs.flush_all();
+    assert!(problems.len() == 1 && problems[0].contains(".conflict-"), "{problems:?}");
+    assert_eq!(copies(), 3);
+    // the Save now button of the menu tells it as a toast too
+    std::fs::write(&file, r#"{"name": "Before the click"}"#).unwrap();
+    assert!(event(&mut app, &main, GraphClick::Follow(false)));
+    let mut actions = vec![];
+    // the break: in `graph_event` log the told text for `SaveNow` and push no `Action::Toast`
+    graph_event(&mut app.graphs, &main, &mut app.vdata, false, &mut actions, GraphClick::SaveNow);
+    assert!(matches!(actions.as_slice(), [super::Action::Toast(t)] if t.contains(".conflict-")), "a toast with the kept copy");
+    assert_eq!(copies(), 4);
+    // a file of a newer Shale is told as a problem, in words, and is not touched
+    let newer = r#"{"version": 9, "name": "Future"}"#;
+    std::fs::write(&file, newer).unwrap();
+    assert!(event(&mut app, &main, GraphClick::Follow(true)));
+    let told = app.graphs.save_now(&main).expect("told");
+    assert!(told.contains("newer version of Shale"), "{told}");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), newer);
+    assert_eq!(copies(), 4);
 }

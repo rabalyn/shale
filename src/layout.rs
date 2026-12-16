@@ -529,13 +529,13 @@ impl ShaleApp {
 
     /// Stores the width a sidebar was drawn at when a drag of its border ended (LAY-018).
     fn keep_width(&mut self, ui: &Ui, drawn: f32, left: bool) {
-        let (stored, default) = if left { (self.cfg.left_sidebar_width, LEFT_WIDTH) } else { (self.cfg.right_sidebar_width, RIGHT_WIDTH) };
+        let (stored, default) = if left { (self.cfg.widths.left_sidebar_width, LEFT_WIDTH) } else { (self.cfg.widths.right_sidebar_width, RIGHT_WIDTH) };
         if ui.ctx().input(|i| i.pointer.any_released()) && (drawn - stored.map_or(default, |w| w as f32)).abs() >= 1.0 {
             let width = Some(drawn.round() as u32);
             if left {
-                self.cfg.left_sidebar_width = width;
+                self.cfg.widths.left_sidebar_width = width;
             } else {
-                self.cfg.right_sidebar_width = width;
+                self.cfg.widths.right_sidebar_width = width;
             }
             self.save_config();
         }
@@ -557,7 +557,7 @@ impl ShaleApp {
             },
         );
         if self.cfg.show_left {
-            let left = sidebar_width(self.cfg.left_sidebar_width, LEFT_WIDTH, LEFT_RANGE);
+            let left = sidebar_width(self.cfg.widths.left_sidebar_width, LEFT_WIDTH, LEFT_RANGE);
             let panel = egui::Panel::left("left-sidebar").default_size(left).size_range(LEFT_RANGE);
             let panel = if std::mem::take(&mut self.side.reset_widths[0]) { panel.exact_size(LEFT_WIDTH) } else { panel };
             let shown = panel.frame(egui::Frame::new().fill(theme::palette().bg_secondary).inner_margin(egui::Margin::symmetric(8, 8)).stroke(Stroke::new(1.0, theme::palette().border))).show(ui, |ui| {
@@ -567,7 +567,7 @@ impl ShaleApp {
             self.keep_width(ui, shown.response.rect.width(), true);
         }
         if self.cfg.show_right {
-            let right = sidebar_width(self.cfg.right_sidebar_width, RIGHT_WIDTH, RIGHT_RANGE);
+            let right = sidebar_width(self.cfg.widths.right_sidebar_width, RIGHT_WIDTH, RIGHT_RANGE);
             let panel = egui::Panel::right("right-sidebar").default_size(right).size_range(RIGHT_RANGE);
             let panel = if std::mem::take(&mut self.side.reset_widths[1]) { panel.exact_size(RIGHT_WIDTH) } else { panel };
             let shown = panel.frame(egui::Frame::new().fill(theme::palette().bg_secondary).inner_margin(egui::Margin::symmetric(10, 8)).stroke(Stroke::new(1.0, theme::palette().border))).show(ui, |ui| {
@@ -704,7 +704,7 @@ impl ShaleApp {
                 self.cfg.show_left = true;
                 self.focus_editor_if_note();
             }
-            Item::Switcher => self.modal = Some(Modal::QuickSwitch { query: String::new(), sel: 0 }),
+            Item::Switcher => self.open_modal(Modal::QuickSwitch { query: String::new(), sel: 0 }),
             Item::Graph => self.actions.push(Action::ShowView(View::graph())),
             Item::Tasks => self.actions.push(Action::ShowView(View::Tasks)),
             Item::Boards => self.actions.push(Action::ShowView(View::Boards)),
@@ -1132,7 +1132,7 @@ impl ShaleApp {
                 self.actions.push(Action::NewNote { folder: folder.clone() });
             }
             if ui.link("Go to file (Ctrl+P)").clicked() {
-                self.modal = Some(Modal::QuickSwitch { query: String::new(), sel: 0 });
+                self.open_modal(Modal::QuickSwitch { query: String::new(), sel: 0 });
             }
             if ui.link("Open the to-do list").clicked() {
                 self.actions.push(Action::ShowView(View::Tasks));
@@ -1431,26 +1431,19 @@ impl ShaleApp {
     /// it is dismissed.
     pub fn paint_recovery_notice(&mut self, ui: &mut Ui) {
         let Some(first) = self.recovery.notice.last().cloned() else { return };
-        let screen = ui.ctx().content_rect();
         let mut dismissed = false;
-        egui::Area::new(egui::Id::unique("recovery-notice")).order(egui::Order::Tooltip).fixed_pos(Pos2::new(screen.min.x + 60.0, screen.max.y - 120.0)).show(ui.ctx(), |ui| {
-            egui::Frame::new().fill(theme::palette().banner_error_bg).stroke(Stroke::new(1.0, theme::palette().link_missing.gamma_multiply(0.7))).corner_radius(CornerRadius::same(8)).inner_margin(egui::Margin::symmetric(12, 8)).show(
-                ui,
-                |ui| {
-                    ui.set_max_width(420.0);
-                    ui.label(egui::RichText::new("Some changes could not be saved when Shale was closed last time. They were put aside so nothing is lost.").color(theme::palette().text));
-                    ui.horizontal(|ui| {
-                        if ui.link("Open the folder").clicked() {
-                            if let Err(e) = crate::opener::open_recovery_folder(&first, &self.recovery.root) {
-                                self.toasts.push((e, std::time::Instant::now()));
-                            }
-                        }
-                        if ui.link("Dismiss").clicked() {
-                            dismissed = true;
-                        }
-                    });
-                },
-            );
+        crate::notice_stack::notice(&ui.ctx().clone(), "recovery", crate::notice_stack::Look::Error, |ui| {
+            ui.label(egui::RichText::new("Some changes could not be saved when Shale was closed last time. They were put aside so nothing is lost.").color(theme::palette().text));
+            ui.horizontal(|ui| {
+                if ui.link("Open the folder").clicked() {
+                    if let Err(e) = crate::opener::open_recovery_folder(&first, &self.recovery.root) {
+                        self.toasts.push((e, std::time::Instant::now()));
+                    }
+                }
+                if ui.link("Dismiss").clicked() {
+                    dismissed = true;
+                }
+            });
         });
         if dismissed {
             crate::recovery::dismiss(&self.recovery.notice);
