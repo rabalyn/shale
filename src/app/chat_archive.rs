@@ -505,13 +505,18 @@ impl ShaleApp {
             self.chat.archive.open_retry = Some((root, Instant::now()));
             return;
         }
-        let Some(_tree) = self.archive_tree(ctx) else { return };
+        // the look at the notes and the change of one are made under one guard, and the guard is the one of this vault (SYNC-145): no move comes between
+        let Some(tree) = self.archive_tree(ctx) else { return };
+        if tree.covers(&root).is_err() {
+            return;
+        }
         self.chat.archive.open_retry = Some((root, Instant::now()));
         let Some(vault) = self.vault.as_mut() else { return };
         let mut io = AppIo { vault, notes: &mut self.notes, undo: &mut self.undo };
         if let Err(e) = crate::chat::archive::open::retry(&mut io) {
             self.toast(format!("Could not try the deleted messages that wait for a note again: {e}"));
         }
+        drop(tree);
     }
 
     /// The message whose menu is open: whether it is archived, and the link to it (CHAT-437), for the menu's next frame.
