@@ -767,3 +767,8 @@ forge-all-repos = Alle Repos…
 forge-picker-hint = Repository suchen
 forge-addon-missing = Die Forge-Ansichten brauchen das Add-on { $name }, das nicht installiert ist.
 forge-addon-off = Die Forge-Ansichten brauchen das Add-on { $name }, das ausgeschaltet ist.
+
+# Die Einstellungsdatei (config.toml), von einem anderen Programm geändert (CFG-095, #1534).
+settings-file-won = Die Einstellungsdatei wurde von einem anderen Programm gleichzeitig mit diesen Einstellungen geändert: { $names }. Der Wert aus der Datei gilt.
+settings-file-kept = Eine andere Fassung der Einstellungsdatei ist als { $path } gesichert.
+settings-file-tab-changed = Die Datei wurde von einem anderen Programm geändert. Speichern ersetzt ihren Text; diese Fassung wird vorher als Kopie neben der Datei gesichert.

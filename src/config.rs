@@ -961,7 +961,7 @@ fn same_file(disk: &[u8], text: &[u8]) -> bool {
 }
 
 /// Move the version `found` that a checked replace left under a hidden name to `config.toml.conflict-<date>` beside the file (never over one); where it is now.
-fn keep_aside(file: &Path, found: &Path) -> PathBuf {
+pub(crate) fn keep_aside(file: &Path, found: &Path) -> PathBuf {
     let to = crate::vault_state::aside_name(file, "conflict");
     match crate::fsutil::rename_noreplace(found, &to) {
         Ok(()) => to,
@@ -1015,7 +1015,7 @@ impl Config {
         }
         let mut c = l.value;
         c.read_only = false;
-        if let Err(e) = c.save_to(path) {
+        if let Err(e) = c.save_to(path, &mut SaveOutcome::default()) {
             return Some(format!("The settings of {} could not move to {}: {e}", old.display(), path.display()));
         }
         let done = old.with_file_name("config.json.migrated");
@@ -1037,7 +1037,12 @@ impl Config {
     /// The settings of a text (the settings file, or what is being typed into it); the second
     /// value says it was written by a newer Shale (CFG-007).
     pub fn parse_text(text: &str) -> Result<(Config, bool), String> {
-        crate::vault_state::parse_with::<Config>(text.as_bytes(), text::decode)
+        Self::parse_bytes(text.as_bytes())
+    }
+
+    /// [`parse_text`](Self::parse_text) for the bytes of a file (which must be UTF-8).
+    pub fn parse_bytes(bytes: &[u8]) -> Result<(Config, bool), String> {
+        crate::vault_state::parse_with::<Config>(bytes, text::decode)
     }
 
     /// The settings as the text of the file (CFG-009), calendar passwords as the keyring wants them.
@@ -1064,50 +1069,52 @@ impl Config {
     /// written as, it is taken in ([`take_in`](Self::take_in)) before anything is written. The write is a checked replace that expects exactly the bytes that were read; when
     /// another program saved in between, the whole save is made again from that read, at most `NOTE_TRIES` times, then it is an error that says nothing was written (the change
     /// stays in memory). A file that does not parse is neither taken in nor written (`broken` of the outcome), and one that cannot be read is an error.
-    pub fn save(&mut self) -> Result<SaveOutcome, String> {
+    /// What happened is told in `out` also when the save fails after a change of the file was taken in (the window follows it either way).
+    pub fn save(&mut self, out: &mut SaveOutcome) -> Result<(), String> {
         if self.read_only {
-            return Ok(SaveOutcome::default());
+            return Ok(());
         }
-        let Some(p) = config_path() else { return Ok(SaveOutcome::default()) };
-        self.save_to(&p)
+        let Some(p) = config_path() else { return Ok(()) };
+        self.save_to(&p, out)
     }
 
-    fn save_to(&mut self, p: &Path) -> Result<SaveOutcome, String> {
-        let mut out = SaveOutcome::default();
+    fn save_to(&mut self, p: &Path, out: &mut SaveOutcome) -> Result<(), String> {
         for _ in 0..crate::vault::NOTE_TRIES {
             let disk = match crate::fsutil::read(p) {
                 Ok(b) => Some(b),
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
                 Err(e) => return Err(format!("could not save the settings, the file cannot be read: {e}")),
             };
-            match disk.as_ref().filter(|b| self.base.0.as_ref() != Some(*b)) {
-                Some(bytes) => match self.take_in(bytes) {
+            // a file that was deleted is made anew: nothing is taken in, and the replace expects no file
+            if let Some(bytes) = disk.as_ref().filter(|b| self.base.0.as_ref() != Some(*b)) {
+                match self.take_in(bytes) {
                     Ok(won) => {
                         out.took_in = true;
-                        won.into_iter().for_each(|n| if !out.file_won.contains(&n) { out.file_won.push(n) });
+                        won.into_iter().for_each(|n| {
+                            if !out.file_won.contains(&n) {
+                                out.file_won.push(n);
+                            }
+                        });
                     }
                     Err(why) => {
                         // never written over, and never taken in, until it is valid again (CFG-014)
                         self.read_only = true;
                         out.broken = Some(why);
-                        return Ok(out);
+                        return Ok(());
                     }
-                },
-                // a file that was deleted is made anew
-                None if disk.is_none() => self.base.0 = None,
-                None => {}
+                }
             }
             if self.read_only {
                 // the file is of a newer Shale
-                return Ok(out);
+                return Ok(());
             }
             let text = self.file_text();
             if let Some(d) = disk.as_deref().filter(|d| same_file(d, text.as_bytes())) {
                 self.base.0 = Some(d.to_vec());
-                return Ok(out);
+                return Ok(());
             }
-            if self.replace_file(p, disk.as_deref(), &text, &mut out)? {
-                return Ok(out);
+            if self.replace_file(p, disk.as_deref(), &text, out)? {
+                return Ok(());
             }
         }
         Err("The settings file was changed by another program again and again; nothing was written. This change stays in memory and is saved at the next save.".into())
@@ -1165,7 +1172,7 @@ impl Config {
     /// nothing changes. A file of a newer Shale is taken in as far as it is understood and the settings are then read-only. The base is then the file's bytes. The calendar
     /// passwords and social secrets are not merged (the keyring holds them): each account gets the file's when the file has one, else the one of memory; `for_file` is not called here.
     pub fn take_in(&mut self, bytes: &[u8]) -> Result<Vec<String>, String> {
-        let (theirs, newer) = crate::vault_state::parse_with::<Config>(bytes, text::decode)?;
+        let (theirs, newer) = Self::parse_bytes(bytes)?;
         let base = self.base.0.as_deref().and_then(|b| crate::vault_state::parse_with::<Config>(b, text::decode).ok()).map(|(c, _)| c).unwrap_or_default();
         let (b, ours, t) = (base.merge_view(), self.merge_view(), theirs.merge_view());
         let mut clash = Vec::new();
@@ -1231,6 +1238,13 @@ mod tests {
     use super::testing::TestConfig;
     use super::*;
 
+    /// Save and say what it did; a failure fails the test.
+    fn save_ok(c: &mut Config) -> SaveOutcome {
+        let mut out = SaveOutcome::default();
+        c.save(&mut out).unwrap();
+        out
+    }
+
     // spec: DEV-007
     #[test]
     fn dev_007_the_build_stamp_is_the_build_time_unless_the_clock_is_frozen() {
@@ -1271,7 +1285,7 @@ mod tests {
         let (mut c, problem) = Config::load();
         assert_eq!(problem, None);
         assert!(c.vim_mode && !c.fonts.same_everywhere && c.fonts.editor_raw.size == 19.0);
-        c.save().unwrap();
+        save_ok(&mut c);
         let text = std::fs::read_to_string(t.file()).unwrap();
         assert!(!text.contains("font_size") && text.contains("version = 4") && text.contains("[fonts.editor_raw]\n# ") && text.contains("size = 19.0"), "{text}");
         assert_eq!(Config::load().0.fonts, c.fonts);
@@ -1777,7 +1791,7 @@ mod tests {
         let mut c = c;
         c.toolbar_size = 21;
         c.remember_vault("/some/vault".into());
-        c.save().unwrap();
+        save_ok(&mut c);
         assert!(t.file().exists());
         let (back, problem) = Config::load();
         assert!(problem.is_none());
@@ -1795,7 +1809,7 @@ mod tests {
         assert!(problem.unwrap().contains("config.toml.broken-"));
         assert!(!c.read_only, "a broken file is replaced by the defaults, the original is kept");
         c.toolbar_size = 19;
-        c.save().unwrap();
+        save_ok(&mut c);
         assert_eq!(Config::load().0.toolbar_size, 19);
     }
 
@@ -1808,7 +1822,7 @@ mod tests {
         let (mut c, problem) = Config::load();
         assert!(c.read_only && problem.is_some());
         c.toolbar_size = 12;
-        assert!(c.save().is_ok(), "nothing to report: saving is skipped on purpose");
+        assert!(c.save(&mut SaveOutcome::default()).is_ok(), "nothing to report: saving is skipped on purpose");
         assert_eq!(std::fs::read(t.file()).unwrap(), newer);
     }
 
@@ -1851,7 +1865,7 @@ mod tests {
         // a folder where the file should be: the replacing rename cannot succeed
         std::fs::create_dir_all(t.file().join("in-the-way")).unwrap();
         let mut c = Config { toolbar_size: 17, ..Config::default() };
-        let e = c.save().unwrap_err();
+        let e = c.save(&mut SaveOutcome::default()).unwrap_err();
         assert!(e.starts_with("could not save the settings"), "{e}");
         assert!(t.file().is_dir(), "what was there is left alone");
         assert_eq!(std::fs::read_dir(t.file().parent().unwrap()).unwrap().count(), 1, "no temporary file left");
@@ -1885,10 +1899,232 @@ mod tests {
         assert_eq!((c.version, c.toolbar_size, c.vault.clone()), (4, 19, Some(a.clone())));
         let listed: Vec<_> = c.vaults.entries().iter().map(|e| (e.name.clone(), e.path.clone())).collect();
         assert_eq!(listed, [("alpha".to_string(), crate::known_vaults::canonical(&a)), ("beta".to_string(), crate::known_vaults::canonical(&b))]);
-        c.save().unwrap();
+        save_ok(&mut c);
         let text = std::fs::read_to_string(t.file()).unwrap();
         assert!(!text.contains("recent = ") && text.contains("[[vaults]]") && text.contains("name = \"alpha\""), "{text}");
         let (back, _) = Config::load();
         assert_eq!(back.vaults, c.vaults, "and the file reads back the same");
+    }
+
+    // ---- CFG-095 (#1534): a change of another program is never overwritten
+
+    /// A settings file made by a first save, and the settings loaded from it.
+    fn fresh(tag: &str) -> (TestConfig, Config) {
+        let t = TestConfig::new(tag);
+        let (mut c, problem) = Config::load();
+        assert!(problem.is_none());
+        save_ok(&mut c);
+        (t, c)
+    }
+
+    fn disk(t: &TestConfig) -> String {
+        std::fs::read_to_string(t.file()).unwrap()
+    }
+
+    fn caldav(id: &str, url: &str, user: &str, password: &str) -> crate::calendar::store::CalendarSource {
+        use crate::calendar::store::{CalendarSource, SourceKind};
+        CalendarSource { id: id.into(), name: id.into(), color: "#000000".into(), enabled: true, sync_minutes: 15, kind: SourceKind::Caldav { url: url.into(), username: user.into(), password: password.into() } }
+    }
+
+    fn password_of(c: &Config, i: usize) -> String {
+        match &c.calendars[i].kind {
+            crate::calendar::store::SourceKind::Caldav { password, .. } => password.expose().to_string(),
+            _ => String::new(),
+        }
+    }
+
+    // spec: CFG-095
+    #[test]
+    fn cfg_095_an_edit_nobody_has_noticed_is_taken_in_by_the_next_save_and_both_changes_are_in_the_file() {
+        let (t, mut c) = fresh("unnoticed");
+        write_private(&t.file(), disk(&t).replace("toolbar_size = 110", "toolbar_size = 21").as_bytes()).unwrap();
+        c.ctrl_to_follow = true;
+        // the break: in `save_to` delete the `take_in` call (the file is replaced by the memory: "toolbar_size = 21" is gone)
+        let out = save_ok(&mut c);
+        let text = disk(&t);
+        assert!(text.contains("toolbar_size = 21") && text.contains("ctrl_to_follow = true"), "{text}");
+        assert_eq!((c.toolbar_size, c.ctrl_to_follow), (21, true), "memory follows the file");
+        assert!(out.took_in && out.written && out.file_won.is_empty(), "{out:?}");
+    }
+
+    // spec: CFG-095, DATA-032
+    #[test]
+    fn cfg_095_an_edit_between_the_read_and_the_replace_is_taken_in_again_with_and_without_an_exchange() {
+        use crate::vault::race_tests::{hidden_in, saves, their_moments};
+        for plain in [false, true] {
+            let (t, mut c) = fresh(&format!("race-{plain}"));
+            let dir = t.file().parent().unwrap().to_path_buf();
+            if !plain && !shale_fsio::exchange_supported(&dir) {
+                continue;
+            }
+            let theirs = disk(&t).replace("toolbar_size = 110", "toolbar_size = 21");
+            c.ctrl_to_follow = true;
+            // the break: in `replace_file` read the `Changed` answer as done (`Ok(true)`): the program's version stays and ours is lost
+            let armed = their_moments(&t.file(), &[saves(&theirs)], plain, 0);
+            let out = save_ok(&mut c);
+            drop(armed);
+            let text = disk(&t);
+            assert!(text.contains("toolbar_size = 21") && text.contains("ctrl_to_follow = true"), "plain {plain}: {text}");
+            assert!(out.took_in && out.written, "plain {plain}: {out:?}");
+            assert!(hidden_in(&dir).is_empty() && std::fs::read_dir(&dir).unwrap().count() == 1, "nothing is left beside the file, plain {plain}");
+        }
+    }
+
+    // spec: CFG-095, DATA-032
+    #[test]
+    fn cfg_095_a_file_that_is_saved_at_every_try_is_an_error_the_change_stays_and_the_next_save_writes_it() {
+        use crate::vault::race_tests::{saves, their_moments, Theirs};
+        let (t, mut c) = fresh("every-try");
+        if !shale_fsio::exchange_supported(t.file().parent().unwrap()) {
+            return;
+        }
+        c.ctrl_to_follow = true;
+        let theirs: Vec<Theirs> = (0..crate::vault::NOTE_TRIES).map(|i| saves(&disk(&t).replace("toolbar_size = 110", &format!("toolbar_size = {}", 20 + i)))).collect();
+        // the break: in `save_to` read `for _ in 0..1`, or end the function with `Ok(())` after the loop
+        let armed = their_moments(&t.file(), &theirs, false, 0);
+        let mut out = SaveOutcome::default();
+        let e = c.save(&mut out).unwrap_err();
+        drop(armed);
+        assert!(e.contains("again and again") && e.contains("nothing was written"), "{e}");
+        assert!(c.ctrl_to_follow && out.took_in && !out.written, "the change stays in memory, the window is told what was taken in: {out:?}");
+        let last = 20 + crate::vault::NOTE_TRIES - 1;
+        assert!(disk(&t).contains(&format!("toolbar_size = {last}")), "their last version stays whole");
+        save_ok(&mut c);
+        let text = disk(&t);
+        assert!(text.contains(&format!("toolbar_size = {last}")) && text.contains("ctrl_to_follow = true"), "{text}");
+    }
+
+    // spec: CFG-095
+    #[test]
+    fn cfg_095_a_value_changed_here_and_in_the_file_to_different_values_is_the_files_and_told_by_name() {
+        let (t, mut c) = fresh("clash");
+        let theirs = disk(&t).replace("toolbar_size = 110", "toolbar_size = 21");
+        write_private(&t.file(), theirs.as_bytes()).unwrap();
+        c.toolbar_size = 15;
+        // the break: in `take_in` give `merge_value` the sides in the other order (memory first): ours wins, the person's file edit is overwritten
+        let out = save_ok(&mut c);
+        assert_eq!(out.file_won, vec!["toolbar_size".to_string()]);
+        assert_eq!(c.toolbar_size, 21);
+        assert_eq!(disk(&t), theirs, "the file is as the other program left it");
+        assert!(!out.written);
+    }
+
+    // spec: CFG-095, CFG-007
+    #[test]
+    fn cfg_095_a_file_that_became_a_newer_shales_is_taken_in_as_far_as_understood_and_never_written() {
+        let (t, mut c) = fresh("newer-later");
+        let newer = b"version = 99\ntoolbar_size = 20\n";
+        write_private(&t.file(), newer).unwrap();
+        c.ctrl_to_follow = true;
+        // the break: in `save_to` delete the `if self.read_only { return Ok(()) }` after the take-in
+        let out = save_ok(&mut c);
+        assert_eq!(std::fs::read(t.file()).unwrap(), newer);
+        assert!(c.read_only && !out.written);
+        assert_eq!(c.toolbar_size, 20, "used as far as understood");
+    }
+
+    // spec: CFG-095, CFG-014
+    #[test]
+    fn cfg_095_a_file_that_does_not_parse_is_neither_taken_in_nor_written_and_stays_byte_for_byte() {
+        let (t, mut c) = fresh("broken-later");
+        let broken = b"toolbar_size = [\n";
+        write_private(&t.file(), broken).unwrap();
+        c.ctrl_to_follow = true;
+        // the break: in `save_to` let the `Err(why)` arm of the take-in fall through (the broken file is replaced)
+        let out = save_ok(&mut c);
+        assert_eq!(std::fs::read(t.file()).unwrap(), broken);
+        assert!(out.broken.is_some() && c.read_only && !out.written && !out.took_in, "{out:?}");
+        assert!(c.ctrl_to_follow && c.toolbar_size == 110, "memory is as it was");
+        assert_eq!(std::fs::read_dir(t.file().parent().unwrap()).unwrap().count(), 1, "no copy, no set-aside");
+    }
+
+    // spec: CFG-095
+    #[test]
+    fn cfg_095_a_file_with_comments_and_nothing_changed_here_stays_byte_for_byte() {
+        let (t, _) = fresh("comments");
+        let mine = format!("# my own note\n{}", disk(&t));
+        write_private(&t.file(), mine.as_bytes()).unwrap();
+        let (mut c, problem) = Config::load();
+        assert!(problem.is_none());
+        // the break: in `save_to` delete the `same_file` look (the file is written anew, without the comment)
+        let out = save_ok(&mut c);
+        assert_eq!(disk(&t), mine);
+        assert!(!out.written);
+        // a change that the file does not have is written
+        c.ctrl_to_follow = true;
+        assert!(save_ok(&mut c).written && disk(&t).contains("ctrl_to_follow = true"));
+    }
+
+    // spec: CFG-095
+    #[test]
+    fn cfg_095_a_deleted_file_is_made_anew() {
+        let (t, mut c) = fresh("deleted");
+        std::fs::remove_file(t.file()).unwrap();
+        c.toolbar_size = 13;
+        // the break: in `save_to` let the `NotFound` arm of the read be an error
+        let out = save_ok(&mut c);
+        assert!(out.written && disk(&t).contains("toolbar_size = 13"));
+    }
+
+    // spec: CFG-095, CFG-002
+    #[cfg(unix)]
+    #[test]
+    fn cfg_095_a_link_at_the_path_stays_a_link_its_target_gets_the_text_and_the_file_is_owner_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let t = TestConfig::new("link");
+        let real = t.file().with_file_name("dotfiles").join("real.toml");
+        std::fs::create_dir_all(real.parent().unwrap()).unwrap();
+        write_private(&real, Config::default().file_text().as_bytes()).unwrap();
+        std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o644)).unwrap();
+        std::os::unix::fs::symlink(&real, t.file()).unwrap();
+        let (mut c, problem) = Config::load();
+        assert!(problem.is_none());
+        c.toolbar_size = 13;
+        // the break: in `replace_if_unchanged_private` call `replace_checked(Some(path.parent().unwrap()), ...)` (a link is refused); or `Perms::Normal` (the mode stays 0644)
+        save_ok(&mut c);
+        assert!(std::fs::symlink_metadata(t.file()).unwrap().file_type().is_symlink(), "still a link");
+        assert!(std::fs::read_to_string(&real).unwrap().contains("toolbar_size = 13"), "its target got the text");
+        assert_eq!(std::fs::metadata(&real).unwrap().permissions().mode() & 0o777, 0o600);
+    }
+
+    // spec: CFG-095, SEC-011
+    #[test]
+    fn cfg_095_a_password_that_only_memory_holds_survives_a_merge_and_an_account_in_the_keyring_keeps_its_entry() {
+        let t = TestConfig::new("secrets-merge");
+        let mut c = Config::default();
+        c.calendars.push(caldav("a", "https://cfg095-merge.example.com/cal/", "ada095", "kept-pw"));
+        save_ok(&mut c);
+        assert!(!disk(&t).contains("kept-pw"), "the keyring took it");
+        // a password typed in the window and not saved yet, and an edit of another program that nobody noticed
+        c.calendars.push(caldav("n", "https://cfg095-new.example.com/cal/", "cy095", "typed-pw"));
+        write_private(&t.file(), disk(&t).replace("toolbar_size = 110", "toolbar_size = 21").as_bytes()).unwrap();
+        // the break: in `take_in` delete the `put_passwords(&mut result.calendars, &memory_pw, &file_pw)` line
+        save_ok(&mut c);
+        assert_eq!(c.toolbar_size, 21);
+        assert_eq!((password_of(&c, 0), password_of(&c, 1)), ("kept-pw".to_string(), "typed-pw".to_string()));
+        let text = disk(&t);
+        assert!(!text.contains("kept-pw") && !text.contains("typed-pw"), "no password in the file");
+        let (back, _) = Config::load();
+        assert_eq!((password_of(&back, 0), password_of(&back, 1)), ("kept-pw".to_string(), "typed-pw".to_string()), "both are in the keyring");
+    }
+
+    // spec: CFG-095, SEC-011
+    #[test]
+    fn cfg_095_a_password_is_no_change_on_both_sides() {
+        use crate::calendar::store::{CalendarSource, SourceKind};
+        let t = TestConfig::new("secrets-clash");
+        let mut c = Config::default();
+        let a = caldav("a", "https://cfg095-clash.example.com/cal/", "ada095c", "pw-only-here");
+        c.calendars.push(a.clone());
+        save_ok(&mut c);
+        // another program adds a local calendar; the account's password is in the keyring, not in the file
+        let mut other = Config::load().0;
+        other.calendars = vec![caldav("a", "https://cfg095-clash.example.com/cal/", "ada095c", ""), CalendarSource { id: "l".into(), name: "l".into(), color: "#111111".into(), enabled: true, sync_minutes: 15, kind: SourceKind::Local { file: "x.ics".into() } }];
+        write_private(&t.file(), text::to_toml(&other).as_bytes()).unwrap();
+        // the break: in `merge_view` delete the `password.clear()` (memory differs from the base by the password, the file by its list: "calendars" is a clash)
+        let out = save_ok(&mut c);
+        assert!(out.file_won.is_empty(), "{:?}", out.file_won);
+        assert_eq!(c.calendars.len(), 2);
+        assert_eq!(password_of(&c, 0), "pw-only-here");
     }
 }
