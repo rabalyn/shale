@@ -447,6 +447,11 @@ impl ChatState {
         }
     }
 
+    /// Every held message and every file has been given to the client and the client has put it in its stored send queue: what the end of a session waits for (DATA-026).
+    pub fn all_handed_over(&self) -> bool {
+        self.hold.is_empty() && self.in_flight == 0 && self.files.unqueued() == 0
+    }
+
     /// The window that is leaving (after Send now or Discard) may close now: every message that was handed over is in the
     /// stored send queue, or the fallback time is up (CHAT-509).
     pub fn may_close(&self) -> bool {

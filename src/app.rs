@@ -280,6 +280,7 @@ mod importer;
 mod importer_tests;
 mod key_moves;
 mod key_overlay;
+mod program_end;
 #[cfg(test)]
 mod sink_cache_tests;
 mod sink_describe;
@@ -965,6 +966,8 @@ pub struct ShaleApp {
     pub(crate) state_tick: (Instant, Option<crate::vault_state::VaultState>, bool),
     /// How long a save at an exit or a leave waits for the vault's tree lock (30 seconds; a test makes it short).
     pub(crate) tree_wait: Duration,
+    /// The end of the program, by a close or by the system (DATA-026).
+    pub(crate) program_end: program_end::ProgramEnd,
     /// The export that the person was told would replace a file, and pressed Export again for: the note or folder and the file (DATA-016, #1387).
     /// (the file's size and time when the person was asked: the question is void when the file changed since).
     pub(crate) export_replace: Option<ExportReplace>,
@@ -1434,6 +1437,7 @@ impl ShaleApp {
             wakes: crate::scheduler::Scheduler::default(),
             state_tick: (Instant::now(), None, false),
             tree_wait: sync::TREE_WAIT,
+            program_end: Default::default(),
             export_replace: None,
             // (the start screen of a screenshot shows no real home folder)
             welcome_path: if opts.view.as_deref() == Some("start") && screenshot.is_some() { "~/Notes".into() } else { default_welcome.to_string_lossy().into_owned() },
@@ -4652,33 +4656,18 @@ impl eframe::App for ShaleApp {
         self.events_frame(ctx, raw);
     }
 
+    /// Every pass, also one without a frame: the system may have asked the program to end (DATA-026).
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.session_end_tick(ctx);
+    }
+
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         self.run_frame(ui);
     }
 
     fn on_exit(&mut self) {
-        self.finish_dev_log();
-        // flush_all waits for a running sync's merge step first
-        self.flush_all();
-        self.history_flush_now();
-        // a valid text of the settings tab is saved now; what is left is rescued (CFG-015)
-        self.settings_file_flush(true);
-        self.undo.flush_all();
-        self.rescue_unsaved();
-        self.save_mail_draft_at_exit();
-        // the kept throw-away GnuPG home of the signature checks goes with the program (SEC-063)
-        self.mail.gnupg.forget_cached_home();
-        self.remember_open_files();
-        // every save first: the settings of the vault wait for a sync that holds the tree lock, and are kept for the next start when they cannot be saved (CFG-094)
-        self.save_vault_data_final();
-        self.save_config();
-        // "Restart now" of an update: the new program starts when everything is saved (UPD-019)
-        self.update.start_restart();
-        // SYNC-124: a merge that is running ends first (waiting up to half a minute); one that is about to start finds the lock taken
-        // and waits until the process is gone, so no merge is cut off in the middle and left with conflict markers
-        // NOTHING MAY SAVE AFTER THIS LINE: the hold is kept until the process ends, so anything that takes the tree lock (a save of the settings
-        // among them) would wait for ever. Keep it the last thing `on_exit` does, after `save_config`.
-        self.sync.exit_hold = sync::hold_tree_at_exit(&self.sync.tree, std::time::Duration::from_secs(30));
+        // the saving is `program_end::end_program`; after the end of a session it is done and this does nothing
+        self.leave_on_exit();
     }
 }
 
@@ -4693,6 +4682,10 @@ impl ShaleApp {
 
     /// One frame of the window (the body of `eframe::App::ui`; tests call it directly).
     pub(crate) fn run_frame(&mut self, ui: &mut Ui) {
+        // the end of a session saved everything and holds the vault's files until the process ends: nothing is drawn or saved any more (DATA-026)
+        if self.program_end.ended_by_system() {
+            return;
+        }
         // the open vault's own callout types are the ones every parse resolves a word through (EDIT-162)
         crate::callout::custom::set(&self.vdata.settings.callout_types);
         crate::properties_ui::set_week_monday(ui.ctx(), self.cfg.calendar.week_starts_monday);
@@ -4975,7 +4968,11 @@ mod graph_views_tests;
 #[cfg(test)]
 mod idle_tests;
 #[cfg(test)]
+mod program_end_tests;
+#[cfg(test)]
 mod rescan_tests;
+#[cfg(all(test, unix))]
+mod session_end_process_tests;
 #[cfg(test)]
 mod tree_wake_tests;
 

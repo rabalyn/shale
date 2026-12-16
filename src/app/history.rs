@@ -830,6 +830,10 @@ impl ShaleApp {
         if !self.history_active() {
             return Original::Kept;
         }
+        // the end of a session runs no git (it may be gone, and it may take longer than the time there is): the caller keeps the bytes in the trash (DATA-028)
+        if self.program_end.runs_no_git() {
+            return Original::Failed;
+        }
         #[cfg(test)]
         {
             let held_by_the_caller = self.sync.tree.try_hold().is_none();
