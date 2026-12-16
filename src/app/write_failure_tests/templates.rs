@@ -95,8 +95,13 @@ fn copy_is_somewhere(dir: &Path) -> Result<(), String> {
     }
 }
 
+/// (`after_failure` finds the person's text in the copy itself, so what is told about it is checked here)
 fn restore_shipped(w: &mut World) {
     w.app.restore_template(KEY);
+    if w.dir.join(copy_file()).exists() && !fault::crashed() {
+        assert!(toasted(&w.app, "Could not restore the original"), "the copy was not moved and the person is not told: {:?}", w.app.toasts);
+        assert!(!toasted(&w.app, "Your copy is in the trash"), "the copy is still at its place: {:?}", w.app.toasts);
+    }
 }
 
 // spec: DATA-035
@@ -114,7 +119,7 @@ fn data_035_restore_the_original_template_in_a_read_only_folder_tells_the_person
         return;
     }
     locked(&w.dir, true);
-    restore_shipped(&mut w);
+    w.app.restore_template(KEY);
     locked(&w.dir, false);
     assert!(toasted(&w.app, "Could not restore the original"), "the person is not told: {:?}", w.app.toasts);
     assert!(!toasted(&w.app, "Your copy is in the trash"), "nothing was moved: {:?}", w.app.toasts);
