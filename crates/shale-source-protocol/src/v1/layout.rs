@@ -337,6 +337,10 @@ pub struct LayoutProposal {
     /// Not used by `vault/retire`.
     #[serde(default)]
     pub month: String,
+    /// The proposal is an update of a note that is there (EXT-312): when the host finds no note of the identity right before it writes, it writes nothing and says so, and
+    /// never makes the note (a note the person deleted stays deleted). Not used by `vault/retire`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub update_only: bool,
 }
 
 /// The `{{file:<key>}}` placeholders of a text, in order.
@@ -793,7 +797,23 @@ mod tests {
             too_big: vec![TooBigFile { key: "f2".into(), section: "a2".into(), name: "big.iso".into(), size: 90_000_000, url: "https://z.example/#ticket/zoom/1".into() }],
             name: "10042 Printer".into(),
             month: "2026-11".into(),
+            update_only: false,
         }
+    }
+
+    // spec: EXT-312
+    #[test]
+    fn ext_312_a_proposal_says_whether_it_is_an_update_and_an_older_one_is_not() {
+        let mut p = proposal();
+        assert!(serde_json::to_value(&p).unwrap().get("update_only").is_none(), "not sent when false: a proposal of an older add-on is unchanged");
+        p.update_only = true;
+        let v = serde_json::to_value(&p).unwrap();
+        assert_eq!(v["update_only"], json!(true));
+        assert_eq!(serde_json::from_value::<LayoutProposal>(v).unwrap(), p);
+        let mut old = serde_json::to_value(proposal()).unwrap();
+        old.as_object_mut().unwrap().remove("update_only");
+        assert!(!serde_json::from_value::<LayoutProposal>(old).unwrap().update_only);
+        p.validate().expect("an update is a proposal like another");
     }
 
     // spec: EXT-095

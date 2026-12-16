@@ -9,7 +9,7 @@ use crate::social::FeedRef;
 #[test]
 fn ext_066_the_open_actions_are_registered_from_inside_the_binary_under_core_keys() {
     let keys: Vec<String> = sources().iter().map(|(k, _)| k.to_string()).collect();
-    assert_eq!(keys, ["shale/calendar_day", "shale/calendar_event", "shale/feed_post", "shale/feed", "shale/post", "shale/chat_room", "shale/chat_message", "shale/mail_message", "shale/mail_folder"]);
+    assert_eq!(keys, ["shale/calendar_day", "shale/calendar_event", "shale/feed_post", "shale/feed", "shale/post", "shale/chat_room", "shale/chat_message", "shale/mail_message", "shale/mail_folder", "shale/forge_item"]);
     for (op, name) in [
         (OpenOp::CALENDAR_DAY, "calendar_day"),
         (OpenOp::CALENDAR_EVENT, "calendar_event"),
@@ -20,6 +20,7 @@ fn ext_066_the_open_actions_are_registered_from_inside_the_binary_under_core_key
         (OpenOp::CHAT_MESSAGE, "chat_message"),
         (OpenOp::MAIL_MESSAGE, "mail_message"),
         (OpenOp::MAIL_FOLDER, "mail_folder"),
+        (OpenOp::FORGE_ITEM, "forge_item"),
     ] {
         assert_eq!(op.key(), &Key::core(name).unwrap());
         assert_eq!(OpenOp::of_key(op.key()), Some(op));
@@ -70,4 +71,41 @@ fn ext_066_running_an_open_action_does_what_the_variant_did() {
     run(&mut app, Action::open_source(OpenOp::CALENDAR_DAY, Payload::opaque("not a day")));
     run(&mut app, Action::open_source(OpenOp::MAIL_MESSAGE, Payload::none()));
     assert_eq!(app.tabbar.tabs.len(), tabs, "a payload of the wrong type does nothing");
+}
+
+// spec: FRG-202, FRG-206
+#[test]
+fn frg_202_the_open_action_of_a_forge_item_shows_its_list_with_the_item_selected_and_a_click_on_a_chip_does_the_same() {
+    use crate::forge::index::{self, Snapshot, Thing};
+    use crate::forge::index_tests::{account, global, raw};
+    use crate::forge::{ForgeRef, ItemKind, Kind};
+    let _g = global();
+    let (mut app, _d) = test_app("frg202-open");
+    let run = |app: &mut crate::app::ShaleApp, a: Action| match a {
+        Action::OpenSource(req) => app.run_open_source(req),
+        _ => unreachable!("an open action"),
+    };
+    let pull = ForgeRef::new("home", "ada/shale", ItemKind::Pull);
+    let action = Action::open_forge_item(pull.clone(), "7".into());
+    assert!(action.as_open_forge_item().is_some_and(|f| f.r == pull && f.id == "7") && action.is_open_source(OpenOp::FORGE_ITEM));
+    run(&mut app, action);
+    assert_eq!(app.forge.ui_of(&pull).sel.as_deref(), Some("7"));
+    assert_eq!(app.tabbar.tabs[app.tabbar.active].view.forge_list(), Some(&pull), "the window of the forges shows it, not a generic view");
+    // a repository alone: its list, with nothing selected
+    let docs = ForgeRef::new("home", "ada/docs", ItemKind::Issue);
+    run(&mut app, Action::open_forge_item(docs.clone(), String::new()));
+    assert_eq!((app.forge.ui_of(&docs).sel.clone(), app.tabbar.tabs[app.tabbar.active].view.forge_list()), (None, Some(&docs)));
+    // a payload of another type does nothing
+    let tabs = app.tabbar.tabs.len();
+    run(&mut app, Action::open_source(OpenOp::FORGE_ITEM, Payload::opaque(7_u8)));
+    assert_eq!(app.tabbar.tabs.len(), tabs);
+    // a click on an address the index knows opens the item the same way
+    let url = "https://git.example.test/ada/shale/issues/12";
+    let snap = Snapshot::build(&[raw("home", "ada/shale", Thing::Issue, "12", "Twelve", url)], &[account("home", "https://git.example.test", Kind::Forgejo, &["ada/shale"])], index::next_number());
+    index::install(Some(std::sync::Arc::new(snap)));
+    app.open_chip(url);
+    let issue = ForgeRef::new("home", "ada/shale", ItemKind::Issue);
+    assert_eq!(app.forge.ui_of(&issue).sel.as_deref(), Some("12"));
+    assert_eq!(app.tabbar.tabs[app.tabbar.active].view.forge_list(), Some(&issue));
+    index::install(None);
 }

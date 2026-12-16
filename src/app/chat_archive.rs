@@ -363,11 +363,10 @@ impl ShaleApp {
 
     /// Every frame: the saves that wait, and the rooms that have news for the automatic archive.
     pub fn archive_tick(&mut self, ctx: &eframe::egui::Context) {
-        // the saves that wait, and the window that waits to close for them (CHAT-580, CHAT-581)
+        // the saves that wait (CHAT-580); while the question of a close is open it follows them (`archive_follow_question`, CHAT-581)
         let now = Instant::now();
         self.archive_run(Some(ctx), now);
         self.archive_pending_repaint(ctx, now);
-        self.archive_close_tick(ctx);
         // the rooms to archive are loaded even when no tab shows them
         let rooms: Vec<(String, String)> = self.cfg.chat_accounts.iter().filter(|e| consent::given(e)).flat_map(|e| e.auto_archive.iter().map(|r| (e.id.clone(), r.room.clone()))).collect();
         for (account, room) in &rooms {

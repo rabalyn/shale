@@ -401,7 +401,7 @@ impl ShaleApp {
     }
 
     /// Record the yes of this device for the vault at `root` in the device settings and save them, before the first change of a move.
-    fn addons_move_keep_yes(&mut self, root: &Path) -> Result<(), String> {
+    pub(super) fn addons_move_keep_yes(&mut self, root: &Path) -> Result<(), String> {
         if consent::is_given(&self.cfg.addons_move_yes, root) {
             return Ok(());
         }
@@ -411,11 +411,15 @@ impl ShaleApp {
         }
         consent::give(&mut self.cfg.addons_move_yes, root);
         if saves {
-            if let Err(e) = self.cfg.save() {
+            // taken in first, never over a change of another program (CFG-095): the file's value may win over the yes, so it is looked at after the save
+            if let Err(e) = self.save_settings_merged() {
                 consent::withdraw(&mut self.cfg.addons_move_yes, root);
                 return Err(e);
             }
             self.settings_file_written();
+            if self.cfg.read_only || !consent::is_given(&self.cfg.addons_move_yes, root) {
+                return Err("the yes could not be kept in the settings file of this computer: another program changed it, or it cannot be read".into());
+            }
         }
         Ok(())
     }
@@ -474,7 +478,7 @@ impl ShaleApp {
     /// The question is a dialog; it opens as soon as no other dialog is open, and not again after Not now.
     fn addons_move_show_question(&mut self) {
         if self.addons_move.phase == Phase::Asking && self.addons_move.question.is_some() && self.modal.is_none() {
-            self.modal = Some(super::Modal::AddonsMove);
+            self.open_modal(super::Modal::AddonsMove);
         }
     }
 

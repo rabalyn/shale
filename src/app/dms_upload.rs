@@ -48,7 +48,7 @@ impl ShaleApp {
         if consent::given(&root) {
             self.dms_upload_next(request, details, ctx);
         } else {
-            self.modal = Some(Modal::PaperlessUpload(Box::new(Ask { request, stage: Stage::Consent { details } })));
+            self.open_modal(Modal::PaperlessUpload(Box::new(Ask { request, stage: Stage::Consent { details } })));
         }
     }
 
@@ -69,6 +69,10 @@ impl ShaleApp {
 
     /// The consent is there: the details dialog, or the upload at once with the file's name as the title (DMS-049).
     fn dms_upload_next(&mut self, request: Request, details: bool, ctx: &Context) {
+        // the details dialog is not opened over a dialog that holds something, and the list fetch is not started for it (#1519)
+        if details && self.refuse_for_dialog() {
+            return;
+        }
         let title = upload_ui::default_title(&request.rel);
         if !details {
             self.dms_upload_go(request, UploadMeta { title: Some(title), ..UploadMeta::default() }, ctx);
@@ -83,7 +87,7 @@ impl ShaleApp {
             }
             None => form.problem = Some("There is no token on this computer yet (Settings → Paperless)".to_string()),
         }
-        self.modal = Some(Modal::PaperlessUpload(Box::new(Ask { request, stage: Stage::Details(Box::new(form)) })));
+        self.open_modal(Modal::PaperlessUpload(Box::new(Ask { request, stage: Stage::Details(Box::new(form)) })));
     }
 
     /// Start the upload as a background job with Cancel (DMS-055).
@@ -124,7 +128,7 @@ impl ShaleApp {
         self.dms.uploads = waiting;
         if self.modal.is_none() && !self.dms.asks.is_empty() {
             let ask = self.dms.asks.remove(0);
-            self.modal = Some(Modal::PaperlessUpload(Box::new(ask)));
+            self.open_modal(Modal::PaperlessUpload(Box::new(ask)));
         }
     }
 

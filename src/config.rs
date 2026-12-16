@@ -2,6 +2,8 @@
 
 pub mod text;
 
+mod merge;
+
 use crate::vault_state::{LegacyVaultFields, Versioned};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -351,6 +353,17 @@ impl AddonRetention {
         let kept = if self.confirmed { self.months } else { None };
         [self.fetch_months, kept].into_iter().flatten().min()
     }
+
+    /// What the retention does now (EXT-102, EXT-412): the age limit in months and the action, only while the retention is on (`months` set) and the person said
+    /// yes (`confirmed`); none otherwise. The one place that makes this pair, for the start of a retention and for the line of what waits.
+    pub fn prune_job(&self) -> Option<(u32, shale_source_protocol::PruneAction)> {
+        let months = self.months.filter(|_| self.confirmed)?;
+        let action = match self.action {
+            RetentionAction::Delete => shale_source_protocol::PruneAction::Delete,
+            RetentionAction::Anonymize => shale_source_protocol::PruneAction::Anonymize,
+        };
+        Some((months, action))
+    }
 }
 
 /// What a retention does with an item that is older than its limit (ZAM-046).
@@ -416,6 +429,22 @@ impl Default for InterfaceCfg {
     fn default() -> Self {
         InterfaceCfg { dark_canvas: true, language: crate::i18n::SYSTEM.to_string() }
     }
+}
+
+/// The widths that the person drags in the window. Flattened into [`Config`], so the file keeps the keys `left_sidebar_width`, `right_sidebar_width` and
+/// `addon_tree_width`.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
+#[serde(default)]
+pub struct WidthsCfg {
+    /// The width of the left sidebar in points (LAY-018); none: the default width.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub left_sidebar_width: Option<u32>,
+    /// The width of the right sidebar in points (LAY-018); none: the default width.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub right_sidebar_width: Option<u32>,
+    /// The width of the tree beside the reading pane of an add-on's view in points (EXT-123); none: the default width.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub addon_tree_width: Option<u32>,
 }
 
 /// The troubleshooting settings. Flattened into [`Config`], so the file keeps the keys `input_log` and `recent_actions`.
@@ -520,15 +549,9 @@ pub struct Config {
     /// longest name.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub settings_tab_width: Option<u32>,
-    /// The width of the left sidebar in points (LAY-018); none: the default width.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub left_sidebar_width: Option<u32>,
-    /// The width of the right sidebar in points (LAY-018); none: the default width.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub right_sidebar_width: Option<u32>,
-    /// The width of the tree beside the reading pane of an add-on's view in points (EXT-123); none: the default width.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub addon_tree_width: Option<u32>,
+    /// The widths that the person drags (the sidebars, the tree of an add-on's view).
+    #[serde(flatten)]
+    pub widths: WidthsCfg,
     /// The preset font colours of the toolbar's palette (EDIT-028), as RGB.
     pub font_colours: Vec<[u8; 3]>,
     /// The preset highlight colours of the toolbar's palette (EDIT-028), as RGB.
@@ -705,6 +728,39 @@ pub struct Config {
     /// The file came from a newer Shale or could not be read: never overwrite it (CFG-007).
     #[serde(skip)]
     pub read_only: bool,
+    /// The bytes of the settings file as these settings were loaded from it or last written to it (CFG-095, #1534): what a save compares the file with, and the base of
+    /// the three-way merge when another program changed it. Never written to the file.
+    #[serde(skip)]
+    pub base: SettingsBase,
+}
+
+/// The bytes of the settings file that a [`Config`] stands on (`None`: there was no file). Not in the text of the file, not in a comparison, and not in the `Debug` output, which may
+/// not show a password the file holds.
+#[derive(Clone, Default)]
+pub struct SettingsBase(Option<Vec<u8>>);
+
+impl std::fmt::Debug for SettingsBase {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match &self.0 {
+            Some(b) => write!(f, "SettingsBase({} bytes)", b.len()),
+            None => f.write_str("SettingsBase(no file)"),
+        }
+    }
+}
+
+/// What a save of the settings did (CFG-095). The window follows it: tells the names, the copies and the file that does not parse, and uses what was taken in.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct SaveOutcome {
+    /// The file was replaced.
+    pub written: bool,
+    /// The file had been changed by another program, and its changes were taken into the settings in memory.
+    pub took_in: bool,
+    /// The settings that were changed here and in the file to different values: the file's value is used (named so the person is told).
+    pub file_won: Vec<String>,
+    /// The file does not parse: it was not taken in and not written, and the settings are read-only until it is valid (CFG-014). The words of the problem.
+    pub broken: Option<String>,
+    /// Versions of the file that another program saved at the moment of the replace, and that are kept beside it (`config.toml.conflict-<date>`): where they are.
+    pub kept: Vec<PathBuf>,
 }
 
 impl Default for Config {
@@ -741,9 +797,7 @@ impl Default for Config {
             peek_hover_delay_ms: crate::link_preview::DEFAULT_HOVER_DELAY_MS,
             keyboard_layout: None,
             settings_tab_width: None,
-            left_sidebar_width: None,
-            right_sidebar_width: None,
-            addon_tree_width: None,
+            widths: WidthsCfg::default(),
             font_colours: DEFAULT_FONT_COLOURS.to_vec(),
             highlight_colours: DEFAULT_HIGHLIGHT_COLOURS.to_vec(),
             note_type_colours: vec![],
@@ -811,6 +865,7 @@ impl Default for Config {
             legacy: Default::default(),
             other: serde_json::Map::new(),
             read_only: false,
+            base: SettingsBase::default(),
         }
     }
 }
@@ -913,6 +968,50 @@ fn legacy_json_path(current: &Path) -> PathBuf {
     current.with_file_name("config.json")
 }
 
+/// The secret that `from` holds for the social account `like` (by server and handle), when it holds one.
+fn social_secret_of(from: &Config, like: &crate::social::SocialAccountEntry) -> Option<crate::secret::Secret> {
+    from.social_accounts.iter().find(|x| x.account.server == like.account.server && x.account.handle == like.account.handle && !x.secret.is_empty()).map(|x| x.secret.clone())
+}
+
+/// Does the file `disk` already hold what `text` says (CFG-095)? The same bytes, or a file of the current version with the same settings: then it stays as it is, comments and
+/// all. A file of an older version is written anew (it moves to the current format).
+fn same_file(disk: &[u8], text: &[u8]) -> bool {
+    let meaning = |b: &[u8]| crate::vault_state::parse_with::<Config>(b, text::decode).ok().and_then(|(c, _)| serde_json::to_value(&c).ok());
+    let current = text::decode(disk).ok().and_then(|m| m.get("version").and_then(serde_json::Value::as_u64)) == Some(<Config as Versioned>::CURRENT);
+    disk == text || (current && meaning(disk).is_some() && meaning(disk) == meaning(text))
+}
+
+/// The names (dots between the keys of tables) of the settings that are changed in `ours` since `base` and that `now` does not hold.
+fn unsaved_names(path: &str, base: Option<&serde_json::Value>, ours: Option<&serde_json::Value>, now: Option<&serde_json::Value>, names: &mut Vec<String>) {
+    if ours == base || ours == now {
+        return;
+    }
+    // a list of entries with an identity: the entries are told apart, not the list (CFG-095)
+    if merge::unsaved(path, base, ours, now, names) {
+        return;
+    }
+    let table = |v: Option<&serde_json::Value>| v.is_none_or(serde_json::Value::is_object);
+    if !(table(base) && table(ours) && table(now)) || (base.is_none() && now.is_none()) {
+        names.push(path.to_string());
+        return;
+    }
+    let keys: std::collections::BTreeSet<&String> = [base, ours].into_iter().flatten().filter_map(serde_json::Value::as_object).flat_map(|m| m.keys()).collect();
+    for k in keys {
+        let at = if path.is_empty() { k.clone() } else { format!("{path}.{k}") };
+        let get = |v: Option<&serde_json::Value>| v.and_then(|v| v.get(k)).cloned();
+        unsaved_names(&at, get(base).as_ref(), get(ours).as_ref(), get(now).as_ref(), names);
+    }
+}
+
+/// Move the version `found` that a checked replace left under a hidden name to `config.toml.conflict-<date>` beside the file (never over one); where it is now.
+pub(crate) fn keep_aside(file: &Path, found: &Path) -> PathBuf {
+    let to = crate::vault_state::aside_name(file, "conflict");
+    match crate::fsutil::rename_noreplace(found, &to) {
+        Ok(()) => to,
+        Err(_) => found.to_path_buf(),
+    }
+}
+
 impl Config {
     /// The layout of the key labels of the keymap view: the setting, else `default`, the one the app read at startup (KEY-066).
     pub fn keyboard_layout(&self, default: crate::keymap_view::Layout) -> crate::keymap_view::Layout {
@@ -959,7 +1058,7 @@ impl Config {
         }
         let mut c = l.value;
         c.read_only = false;
-        if let Err(e) = c.save_to(path) {
+        if let Err(e) = c.save_to(path, &mut SaveOutcome::default()) {
             return Some(format!("The settings of {} could not move to {}: {e}", old.display(), path.display()));
         }
         let done = old.with_file_name("config.json.migrated");
@@ -973,16 +1072,26 @@ impl Config {
         let l = crate::vault_state::load_with::<Config>(path, text::decode);
         let mut c = l.value;
         c.read_only = !l.writable;
-        (c, l.problem)
+        // a file that is left alone is not written: the person hears that changes made in the window are not saved either (CFG-095)
+        let problem = l.problem.map(|p| if l.writable { p } else { format!("{p} {}", crate::i18n::tr("settings-file-start-left-alone")) });
+        // the bytes this was read from, not a second read: a change between the load and the first look of the window is then seen as one (CFG-095)
+        c.base = SettingsBase(l.bytes);
+        (c, problem)
     }
 
     /// The settings of a text (the settings file, or what is being typed into it); the second
     /// value says it was written by a newer Shale (CFG-007).
     pub fn parse_text(text: &str) -> Result<(Config, bool), String> {
-        crate::vault_state::parse_with::<Config>(text.as_bytes(), text::decode)
+        Self::parse_bytes(text.as_bytes())
     }
 
-    /// The settings as the text of the file (CFG-009), calendar passwords as the keyring wants them.
+    /// [`parse_text`](Self::parse_text) for the bytes of a file (which must be UTF-8).
+    pub fn parse_bytes(bytes: &[u8]) -> Result<(Config, bool), String> {
+        crate::vault_state::parse_with::<Config>(bytes, text::decode)
+    }
+
+    /// The settings as the text of the file (CFG-009), calendar passwords as the keyring wants them: a password goes into the keyring, and **nothing is removed from it**
+    /// (`secrets::forget_unused` does that, when the file holds the text, CFG-095), so this text may be made for show or as a fallback without a loss.
     pub fn file_text(&self) -> String {
         let mut out = self.clone();
         out.calendars = crate::secrets::for_file(&self.calendars);
@@ -999,22 +1108,162 @@ impl Config {
         self.legacy = l;
     }
 
-    /// Write the settings. A failure is returned for the caller to show (DATA-009). A file that
-    /// already holds this text is not touched.
-    pub fn save(&self) -> Result<(), String> {
+    /// Write the settings. A failure is returned for the caller to show (DATA-009). A file that already holds this text, or that holds the same settings (comments
+    /// and all), is not touched.
+    ///
+    /// **A change of another program is never overwritten** (CFG-095, #1534): the file is read first, and when it is not what these settings were loaded from or last
+    /// written as, it is taken in ([`take_in`](Self::take_in)) before anything is written. The write is a checked replace that expects exactly the bytes that were read; when
+    /// another program saved in between, the whole save is made again from that read, at most `NOTE_TRIES` times, then it is an error that says nothing was written (the change
+    /// stays in memory). A file that does not parse is neither taken in nor written (`broken` of the outcome), and one that cannot be read is an error.
+    /// What happened is told in `out` also when the save fails after a change of the file was taken in (the window follows it either way).
+    pub fn save(&mut self, out: &mut SaveOutcome) -> Result<(), String> {
         if self.read_only {
             return Ok(());
         }
         let Some(p) = config_path() else { return Ok(()) };
-        self.save_to(&p)
+        self.save_to(&p, out)
     }
 
-    fn save_to(&self, p: &Path) -> Result<(), String> {
-        let s = self.file_text();
-        if crate::fsutil::read(p).is_ok_and(|old| old == s.as_bytes()) {
-            return Ok(());
+    fn save_to(&mut self, p: &Path, out: &mut SaveOutcome) -> Result<(), String> {
+        for _ in 0..crate::vault::NOTE_TRIES {
+            let disk = match crate::fsutil::read(p) {
+                Ok(b) => Some(b),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+                Err(e) => return Err(format!("could not save the settings, the file cannot be read: {e}")),
+            };
+            // a file that was deleted is made anew: nothing is taken in, and the replace expects no file
+            if let Some(bytes) = disk.as_ref().filter(|b| self.base.0.as_ref() != Some(*b)) {
+                match self.take_in(bytes) {
+                    Ok(won) => {
+                        out.took_in = true;
+                        won.into_iter().for_each(|n| {
+                            if !out.file_won.contains(&n) {
+                                out.file_won.push(n);
+                            }
+                        });
+                    }
+                    Err(why) => {
+                        // never written over, and never taken in, until it is valid again (CFG-014)
+                        self.read_only = true;
+                        out.broken = Some(why);
+                        return Ok(());
+                    }
+                }
+            }
+            if self.read_only {
+                // the file is of a newer Shale
+                return Ok(());
+            }
+            let text = self.file_text();
+            if let Some(d) = disk.as_deref().filter(|d| same_file(d, text.as_bytes())) {
+                self.base.0 = Some(d.to_vec());
+                // the file holds these settings: the keyring entries of the accounts no calendar uses any more go now, not before (CFG-095)
+                crate::secrets::forget_unused(&self.calendars);
+                return Ok(());
+            }
+            if self.replace_file(p, disk.as_deref(), &text, out)? {
+                return Ok(());
+            }
         }
-        write_private(p, s.as_bytes()).map_err(|e| format!("could not save the settings: {e}"))
+        Err("The settings file was changed by another program again and again; nothing was written. This change stays in memory and is saved at the next save.".into())
+    }
+
+    /// One checked replace of the settings file by `text`, which expects `disk` (what was read). `Ok(false)`: another program saved in between, nothing of ours was written and the
+    /// caller reads again. A version that came out of the replace as a third one, or that could not be put back, is kept as `config.toml.conflict-<date>` (never over a file) and
+    /// is in `out.kept`; its values are only in that file, which the message says (the next save does not take them in: they are not the file).
+    fn replace_file(&mut self, p: &Path, disk: Option<&[u8]>, text: &str, out: &mut SaveOutcome) -> Result<bool, String> {
+        let fail = |e: std::io::Error| format!("could not save the settings: {e}");
+        if let Some(dir) = p.parent() {
+            crate::fsutil::ensure_private_dir(dir).map_err(fail)?;
+        }
+        match crate::fsutil::replace_if_unchanged_private(p, disk, text.as_bytes()).map_err(fail)? {
+            crate::fsutil::Replaced::Done => {}
+            crate::fsutil::Replaced::Changed { kept } => {
+                out.kept.extend(kept.map(|k| keep_aside(p, &k)));
+                return Ok(false);
+            }
+            // ours is at the path, theirs could not be put back
+            crate::fsutil::Replaced::Swapped { theirs } => out.kept.push(keep_aside(p, &theirs)),
+        }
+        self.base.0 = Some(text.as_bytes().to_vec());
+        out.written = true;
+        // the file holds these settings: the keyring entries of the accounts no calendar uses any more go now, not before (CFG-095)
+        crate::secrets::forget_unused(&self.calendars);
+        Ok(true)
+    }
+
+    /// The bytes of the settings file that these settings stand on (None: there was no file).
+    pub fn base_bytes(&self) -> Option<&[u8]> {
+        self.base.0.as_deref()
+    }
+
+    /// The settings as JSON for the three-way merge: without the passwords of the calendars and the secrets of the social accounts, which the keyring holds and the file does not
+    /// (a password that only memory has is no change on both sides).
+    fn merge_view(&self) -> serde_json::Value {
+        serde_json::to_value(self.without_passwords()).unwrap_or(serde_json::Value::Null)
+    }
+
+    /// A copy without the passwords of the calendars and the secrets of the social accounts.
+    fn without_passwords(&self) -> Config {
+        use crate::secrets::PasswordAccount;
+        let mut c = self.clone();
+        c.calendars.iter_mut().for_each(|cal| {
+            if let Some((_, _, password)) = cal.login() {
+                password.clear();
+            }
+        });
+        c.social_accounts.iter_mut().for_each(|e| e.secret.clear());
+        c
+    }
+
+    /// The text to rescue when the program ends (CFG-095): these settings, when some that were changed since they were loaded or written are not what the file, which holds
+    /// `disk` now, says (a file that is not there or does not parse says nothing of them). The first lines name the settings. Without passwords, and the keyring is not touched.
+    pub fn unsaved_text(&self, disk: Option<&[u8]>) -> Option<String> {
+        let view = |b: &[u8]| Self::parse_bytes(b).ok().map(|(c, _)| c.merge_view());
+        let base = self.base.0.as_deref().and_then(view).unwrap_or_else(|| Config::default().merge_view());
+        let now = disk.and_then(view).unwrap_or_else(|| base.clone());
+        let mut names = Vec::new();
+        unsaved_names("", Some(&base), Some(&self.merge_view()), Some(&now), &mut names);
+        if names.is_empty() {
+            return None;
+        }
+        let head = "# These are the settings of the Shale window when the program ended. The settings named here were changed in the window\n# and are not in the settings file. Passwords are left out.";
+        Some(format!("{head}\n# {}\n\n{}", names.join(", ").replace(['\n', '\r'], " "), text::to_toml(&self.without_passwords())))
+    }
+
+    /// Take the settings file, which another program changed and which holds `bytes`, into these settings (CFG-095, #1534): a three-way merge of what these settings were loaded
+    /// from (`base`, the defaults when there was no file), what is in memory and the file. A value changed on one side only is that side's; **one changed on both sides to different
+    /// values is the file's**, and its name is returned so the person is told (a table is merged key by key, a list whose entries have an identity entry by entry (`merge::LISTS`), any other list or a scalar is one value). A file that does not parse is an error and
+    /// nothing changes. A file of a newer Shale is taken in as far as it is understood and the settings are then read-only. The base is then the file's bytes. The calendar
+    /// passwords and social secrets are not merged (the keyring holds them): each account gets the file's when the file has one, else the one of memory; `for_file` is not called here.
+    pub fn take_in(&mut self, bytes: &[u8]) -> Result<Vec<String>, String> {
+        let (theirs, newer) = Self::parse_bytes(bytes)?;
+        let base = self.base.0.as_deref().and_then(|b| crate::vault_state::parse_with::<Config>(b, text::decode).ok()).map(|(c, _)| c).unwrap_or_default();
+        let (b, ours, t) = (base.merge_view(), self.merge_view(), theirs.merge_view());
+        let mut clash = Vec::new();
+        // the sides are swapped: `merge_value` takes its first side where both changed, and that is the file's
+        let merged = merge::merge(&b, &t, &ours, &mut clash).ok_or("The settings could not be merged with the file.")?;
+        let mut result: Config = serde_json::from_value(merged).map_err(|e| format!("The settings could not be merged with the file: {e}"))?;
+        result.read_only = newer;
+        result.base = SettingsBase(Some(bytes.to_vec()));
+        // the file's passwords first (a password in the file is from the file), then the keyring's, then a password that only memory holds
+        let (file_pw, memory_pw) = (crate::secrets::passwords_of(&theirs.calendars), crate::secrets::passwords_of(&self.calendars));
+        crate::secrets::put_passwords(&mut result.calendars, &file_pw, &Default::default());
+        let file_secrets: Vec<_> = result.social_accounts.iter().map(|e| social_secret_of(&theirs, e)).collect();
+        for (e, s) in result.social_accounts.iter_mut().zip(file_secrets) {
+            if let Some(s) = s {
+                e.secret = s;
+            }
+        }
+        result.load_secrets();
+        crate::secrets::put_passwords(&mut result.calendars, &memory_pw, &file_pw);
+        for e in result.social_accounts.iter_mut().filter(|e| e.secret.is_empty()) {
+            if let Some(s) = social_secret_of(self, e) {
+                e.secret = s;
+            }
+        }
+        *self = result;
+        Ok(clash)
     }
 
     pub fn remember_vault(&mut self, path: PathBuf) {
@@ -1054,6 +1303,13 @@ mod tests {
     use super::testing::TestConfig;
     use super::*;
 
+    /// Save and say what it did; a failure fails the test.
+    fn save_ok(c: &mut Config) -> SaveOutcome {
+        let mut out = SaveOutcome::default();
+        c.save(&mut out).unwrap();
+        out
+    }
+
     // spec: DEV-007
     #[test]
     fn dev_007_the_build_stamp_is_the_build_time_unless_the_clock_is_frozen() {
@@ -1091,10 +1347,10 @@ mod tests {
     fn cfg_034_a_settings_file_of_version_1_loads_and_is_written_with_fonts() {
         let t = TestConfig::new("fonts-migrate");
         write_private(&t.file(), b"version = 1\nfont_size = 19.0\nvim_mode = true\n").unwrap();
-        let (c, problem) = Config::load();
+        let (mut c, problem) = Config::load();
         assert_eq!(problem, None);
         assert!(c.vim_mode && !c.fonts.same_everywhere && c.fonts.editor_raw.size == 19.0);
-        c.save().unwrap();
+        save_ok(&mut c);
         let text = std::fs::read_to_string(t.file()).unwrap();
         assert!(!text.contains("font_size") && text.contains("version = 4") && text.contains("[fonts.editor_raw]\n# ") && text.contains("size = 19.0"), "{text}");
         assert_eq!(Config::load().0.fonts, c.fonts);
@@ -1288,15 +1544,15 @@ mod tests {
     #[test]
     fn lay_018_the_sidebar_widths_have_no_value_by_default_load_from_old_files_and_round_trip() {
         let (c, _) = crate::vault_state::parse::<Config>(br#"{"toolbar_size": 120}"#).unwrap();
-        assert_eq!((c.left_sidebar_width, c.right_sidebar_width), (None, None), "an old file has no widths");
+        assert_eq!((c.widths.left_sidebar_width, c.widths.right_sidebar_width), (None, None), "an old file has no widths");
         assert_eq!(c.version, 4, "a new field with a default needs no migration (CFG-001)");
         let none = text::to_toml(&Config::default());
         assert!(!none.contains("left_sidebar_width =") && !none.contains("right_sidebar_width ="), "no value: left out of the file");
-        let c = Config { left_sidebar_width: Some(300), right_sidebar_width: Some(350), ..Config::default() };
+        let c = Config { widths: WidthsCfg { left_sidebar_width: Some(300), right_sidebar_width: Some(350), ..Default::default() }, ..Config::default() };
         let text = text::to_toml(&c);
         assert!(text.contains("left_sidebar_width = 300") && text.contains("right_sidebar_width = 350"), "{text}");
         let (back, _) = Config::parse_text(&text).unwrap();
-        assert_eq!((back.left_sidebar_width, back.right_sidebar_width), (Some(300), Some(350)));
+        assert_eq!((back.widths.left_sidebar_width, back.widths.right_sidebar_width), (Some(300), Some(350)));
     }
 
     // spec: IMP-036, CFG-001
@@ -1600,7 +1856,7 @@ mod tests {
         let mut c = c;
         c.toolbar_size = 21;
         c.remember_vault("/some/vault".into());
-        c.save().unwrap();
+        save_ok(&mut c);
         assert!(t.file().exists());
         let (back, problem) = Config::load();
         assert!(problem.is_none());
@@ -1618,7 +1874,7 @@ mod tests {
         assert!(problem.unwrap().contains("config.toml.broken-"));
         assert!(!c.read_only, "a broken file is replaced by the defaults, the original is kept");
         c.toolbar_size = 19;
-        c.save().unwrap();
+        save_ok(&mut c);
         assert_eq!(Config::load().0.toolbar_size, 19);
     }
 
@@ -1631,7 +1887,7 @@ mod tests {
         let (mut c, problem) = Config::load();
         assert!(c.read_only && problem.is_some());
         c.toolbar_size = 12;
-        assert!(c.save().is_ok(), "nothing to report: saving is skipped on purpose");
+        assert!(c.save(&mut SaveOutcome::default()).is_ok(), "nothing to report: saving is skipped on purpose");
         assert_eq!(std::fs::read(t.file()).unwrap(), newer);
     }
 
@@ -1673,8 +1929,8 @@ mod tests {
         let t = TestConfig::new("unwritable");
         // a folder where the file should be: the replacing rename cannot succeed
         std::fs::create_dir_all(t.file().join("in-the-way")).unwrap();
-        let c = Config { toolbar_size: 17, ..Config::default() };
-        let e = c.save().unwrap_err();
+        let mut c = Config { toolbar_size: 17, ..Config::default() };
+        let e = c.save(&mut SaveOutcome::default()).unwrap_err();
         assert!(e.starts_with("could not save the settings"), "{e}");
         assert!(t.file().is_dir(), "what was there is left alone");
         assert_eq!(std::fs::read_dir(t.file().parent().unwrap()).unwrap().count(), 1, "no temporary file left");
@@ -1703,15 +1959,417 @@ mod tests {
         std::fs::create_dir_all(&b).unwrap();
         let old = format!("version = 2\nvault = {:?}\nrecent = [{:?}, {:?}]\ntoolbar_size = 19\n", a.to_string_lossy(), a.to_string_lossy(), b.to_string_lossy());
         std::fs::write(t.file(), old).unwrap();
-        let (c, problem) = Config::load();
+        let (mut c, problem) = Config::load();
         assert!(problem.is_none(), "{problem:?}");
         assert_eq!((c.version, c.toolbar_size, c.vault.clone()), (4, 19, Some(a.clone())));
         let listed: Vec<_> = c.vaults.entries().iter().map(|e| (e.name.clone(), e.path.clone())).collect();
         assert_eq!(listed, [("alpha".to_string(), crate::known_vaults::canonical(&a)), ("beta".to_string(), crate::known_vaults::canonical(&b))]);
-        c.save().unwrap();
+        save_ok(&mut c);
         let text = std::fs::read_to_string(t.file()).unwrap();
         assert!(!text.contains("recent = ") && text.contains("[[vaults]]") && text.contains("name = \"alpha\""), "{text}");
         let (back, _) = Config::load();
         assert_eq!(back.vaults, c.vaults, "and the file reads back the same");
+    }
+
+    // ---- CFG-095 (#1534): a change of another program is never overwritten
+
+    /// A settings file made by a first save, and the settings loaded from it.
+    fn fresh(tag: &str) -> (TestConfig, Config) {
+        let t = TestConfig::new(tag);
+        let (mut c, problem) = Config::load();
+        assert!(problem.is_none());
+        save_ok(&mut c);
+        (t, c)
+    }
+
+    fn disk(t: &TestConfig) -> String {
+        std::fs::read_to_string(t.file()).unwrap()
+    }
+
+    fn caldav(id: &str, url: &str, user: &str, password: &str) -> crate::calendar::store::CalendarSource {
+        use crate::calendar::store::{CalendarSource, SourceKind};
+        CalendarSource { id: id.into(), name: id.into(), color: "#000000".into(), enabled: true, sync_minutes: 15, kind: SourceKind::Caldav { url: url.into(), username: user.into(), password: password.into() } }
+    }
+
+    fn password_of(c: &Config, i: usize) -> String {
+        match &c.calendars[i].kind {
+            crate::calendar::store::SourceKind::Caldav { password, .. } => password.expose().to_string(),
+            _ => String::new(),
+        }
+    }
+
+    // spec: CFG-095
+    #[test]
+    fn cfg_095_an_edit_nobody_has_noticed_is_taken_in_by_the_next_save_and_both_changes_are_in_the_file() {
+        let (t, mut c) = fresh("unnoticed");
+        write_private(&t.file(), disk(&t).replace("toolbar_size = 110", "toolbar_size = 21").as_bytes()).unwrap();
+        c.ctrl_to_follow = true;
+        // the break: in `save_to` delete the `take_in` call (the file is replaced by the memory: "toolbar_size = 21" is gone)
+        let out = save_ok(&mut c);
+        let text = disk(&t);
+        assert!(text.contains("toolbar_size = 21") && text.contains("ctrl_to_follow = true"), "{text}");
+        assert_eq!((c.toolbar_size, c.ctrl_to_follow), (21, true), "memory follows the file");
+        assert!(out.took_in && out.written && out.file_won.is_empty(), "{out:?}");
+    }
+
+    // spec: CFG-095, DATA-032
+    #[test]
+    fn cfg_095_an_edit_between_the_read_and_the_replace_is_taken_in_again_with_and_without_an_exchange() {
+        use crate::vault::race_tests::{hidden_in, saves, their_moments};
+        for plain in [false, true] {
+            let (t, mut c) = fresh(&format!("race-{plain}"));
+            let dir = t.file().parent().unwrap().to_path_buf();
+            if !plain && !shale_fsio::exchange_supported(&dir) {
+                continue;
+            }
+            let theirs = disk(&t).replace("toolbar_size = 110", "toolbar_size = 21");
+            c.ctrl_to_follow = true;
+            // the break: in `replace_file` read the `Changed` answer as done (`Ok(true)`): the program's version stays and ours is lost
+            let armed = their_moments(&t.file(), &[saves(&theirs)], plain, 0);
+            let out = save_ok(&mut c);
+            drop(armed);
+            let text = disk(&t);
+            assert!(text.contains("toolbar_size = 21") && text.contains("ctrl_to_follow = true"), "plain {plain}: {text}");
+            assert!(out.took_in && out.written, "plain {plain}: {out:?}");
+            assert!(hidden_in(&dir).is_empty() && std::fs::read_dir(&dir).unwrap().count() == 1, "nothing is left beside the file, plain {plain}");
+        }
+    }
+
+    // spec: CFG-095, DATA-032
+    #[test]
+    fn cfg_095_a_file_that_is_saved_at_every_try_is_an_error_the_change_stays_and_the_next_save_writes_it() {
+        use crate::vault::race_tests::{saves, their_moments, Theirs};
+        let (t, mut c) = fresh("every-try");
+        if !shale_fsio::exchange_supported(t.file().parent().unwrap()) {
+            return;
+        }
+        c.ctrl_to_follow = true;
+        let theirs: Vec<Theirs> = (0..crate::vault::NOTE_TRIES).map(|i| saves(&disk(&t).replace("toolbar_size = 110", &format!("toolbar_size = {}", 20 + i)))).collect();
+        // the break: in `save_to` read `for _ in 0..1`, or end the function with `Ok(())` after the loop
+        let armed = their_moments(&t.file(), &theirs, false, 0);
+        let mut out = SaveOutcome::default();
+        let e = c.save(&mut out).unwrap_err();
+        drop(armed);
+        assert!(e.contains("again and again") && e.contains("nothing was written"), "{e}");
+        assert!(c.ctrl_to_follow && out.took_in && !out.written, "the change stays in memory, the window is told what was taken in: {out:?}");
+        let last = 20 + crate::vault::NOTE_TRIES - 1;
+        assert!(disk(&t).contains(&format!("toolbar_size = {last}")), "their last version stays whole");
+        save_ok(&mut c);
+        let text = disk(&t);
+        assert!(text.contains(&format!("toolbar_size = {last}")) && text.contains("ctrl_to_follow = true"), "{text}");
+    }
+
+    // spec: CFG-095
+    #[test]
+    fn cfg_095_a_value_changed_here_and_in_the_file_to_different_values_is_the_files_and_told_by_name() {
+        let (t, mut c) = fresh("clash");
+        let theirs = disk(&t).replace("toolbar_size = 110", "toolbar_size = 21");
+        write_private(&t.file(), theirs.as_bytes()).unwrap();
+        c.toolbar_size = 15;
+        // the break: in `take_in` give `merge_value` the sides in the other order (memory first): ours wins, the person's file edit is overwritten
+        let out = save_ok(&mut c);
+        assert_eq!(out.file_won, vec!["toolbar_size".to_string()]);
+        assert_eq!(c.toolbar_size, 21);
+        assert_eq!(disk(&t), theirs, "the file is as the other program left it");
+        assert!(!out.written);
+    }
+
+    // spec: CFG-095, DATA-032
+    #[test]
+    fn cfg_095_a_version_that_cannot_be_put_back_is_kept_beside_the_file_and_told() {
+        use crate::vault::race_tests::{hidden_in, saves, their_moments};
+        use shale_fsio::fault::{self, Fault, Step};
+        let (t, mut c) = fresh("swapped");
+        let dir = t.file().parent().unwrap().to_path_buf();
+        if !shale_fsio::exchange_supported(&dir) {
+            return;
+        }
+        let theirs = disk(&t).replace("toolbar_size = 110", "toolbar_size = 21");
+        c.ctrl_to_follow = true;
+        let armed = their_moments(&t.file(), &[saves(&theirs)], false, 0);
+        // the exchange that puts their version back fails
+        fault::also(Step::Exchange, 1, Fault::Error);
+        // the break: in `replace_file` ignore the `Swapped` answer (their version stays under a hidden name and nobody is told)
+        let out = save_ok(&mut c);
+        drop(armed);
+        assert!(out.written && disk(&t).contains("ctrl_to_follow = true"), "{out:?}");
+        assert_eq!(out.kept.len(), 1, "{out:?}");
+        assert!(out.kept[0].file_name().unwrap().to_string_lossy().starts_with("config.toml.conflict-"), "{out:?}");
+        assert_eq!(std::fs::read_to_string(&out.kept[0]).unwrap(), theirs, "their version is whole");
+        assert!(hidden_in(&dir).is_empty());
+    }
+
+    // spec: CFG-095, CFG-007
+    #[test]
+    fn cfg_095_a_file_that_became_a_newer_shales_is_taken_in_as_far_as_understood_and_never_written() {
+        let (t, mut c) = fresh("newer-later");
+        let newer = b"version = 99\ntoolbar_size = 20\n";
+        write_private(&t.file(), newer).unwrap();
+        c.ctrl_to_follow = true;
+        // the break: in `save_to` delete the `if self.read_only { return Ok(()) }` after the take-in
+        let out = save_ok(&mut c);
+        assert_eq!(std::fs::read(t.file()).unwrap(), newer);
+        assert!(c.read_only && !out.written);
+        assert_eq!(c.toolbar_size, 20, "used as far as understood");
+    }
+
+    // spec: CFG-095, CFG-014
+    #[test]
+    fn cfg_095_a_file_that_does_not_parse_is_neither_taken_in_nor_written_and_stays_byte_for_byte() {
+        let (t, mut c) = fresh("broken-later");
+        let broken = b"toolbar_size = [\n";
+        write_private(&t.file(), broken).unwrap();
+        c.ctrl_to_follow = true;
+        // the break: in `save_to` let the `Err(why)` arm of the take-in fall through (the broken file is replaced)
+        let out = save_ok(&mut c);
+        assert_eq!(std::fs::read(t.file()).unwrap(), broken);
+        assert!(out.broken.is_some() && c.read_only && !out.written && !out.took_in, "{out:?}");
+        assert!(c.ctrl_to_follow && c.toolbar_size == 110, "memory is as it was");
+        assert_eq!(std::fs::read_dir(t.file().parent().unwrap()).unwrap().count(), 1, "no copy, no set-aside");
+    }
+
+    // spec: CFG-095
+    #[test]
+    fn cfg_095_a_file_with_comments_and_nothing_changed_here_stays_byte_for_byte() {
+        let (t, _) = fresh("comments");
+        let mine = format!("# my own note\n{}", disk(&t));
+        write_private(&t.file(), mine.as_bytes()).unwrap();
+        let (mut c, problem) = Config::load();
+        assert!(problem.is_none());
+        // the break: in `save_to` delete the `same_file` look (the file is written anew, without the comment)
+        let out = save_ok(&mut c);
+        assert_eq!(disk(&t), mine);
+        assert!(!out.written);
+        // a change that the file does not have is written
+        c.ctrl_to_follow = true;
+        assert!(save_ok(&mut c).written && disk(&t).contains("ctrl_to_follow = true"));
+    }
+
+    // spec: CFG-095
+    #[test]
+    fn cfg_095_a_deleted_file_is_made_anew() {
+        let (t, mut c) = fresh("deleted");
+        std::fs::remove_file(t.file()).unwrap();
+        c.toolbar_size = 13;
+        // the break: in `save_to` let the `NotFound` arm of the read be an error
+        let out = save_ok(&mut c);
+        assert!(out.written && disk(&t).contains("toolbar_size = 13"));
+    }
+
+    // spec: CFG-095, CFG-002
+    #[cfg(unix)]
+    #[test]
+    fn cfg_095_a_link_at_the_path_stays_a_link_its_target_gets_the_text_and_the_file_is_owner_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let t = TestConfig::new("link");
+        let real = t.file().with_file_name("dotfiles").join("real.toml");
+        std::fs::create_dir_all(real.parent().unwrap()).unwrap();
+        write_private(&real, Config::default().file_text().as_bytes()).unwrap();
+        std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o644)).unwrap();
+        std::os::unix::fs::symlink(&real, t.file()).unwrap();
+        let (mut c, problem) = Config::load();
+        assert!(problem.is_none());
+        c.toolbar_size = 13;
+        // the break: in `replace_if_unchanged_private` call `replace_checked(Some(path.parent().unwrap()), ...)` (a link is refused); or `Perms::Normal` (the mode stays 0644)
+        save_ok(&mut c);
+        assert!(std::fs::symlink_metadata(t.file()).unwrap().file_type().is_symlink(), "still a link");
+        assert!(std::fs::read_to_string(&real).unwrap().contains("toolbar_size = 13"), "its target got the text");
+        assert_eq!(std::fs::metadata(&real).unwrap().permissions().mode() & 0o777, 0o600);
+    }
+
+    // spec: CFG-095, SEC-011
+    #[test]
+    fn cfg_095_a_password_that_only_memory_holds_survives_a_merge_and_an_account_in_the_keyring_keeps_its_entry() {
+        let t = TestConfig::new("secrets-merge");
+        let mut c = Config::default();
+        c.calendars.push(caldav("a", "https://cfg095-merge.example.com/cal/", "ada095", "kept-pw"));
+        save_ok(&mut c);
+        assert!(!disk(&t).contains("kept-pw"), "the keyring took it");
+        // a password typed in the window and not saved yet, and an edit of another program that nobody noticed
+        c.calendars.push(caldav("n", "https://cfg095-new.example.com/cal/", "cy095", "typed-pw"));
+        write_private(&t.file(), disk(&t).replace("toolbar_size = 110", "toolbar_size = 21").as_bytes()).unwrap();
+        // the break: in `take_in` delete the `put_passwords(&mut result.calendars, &memory_pw, &file_pw)` line
+        save_ok(&mut c);
+        assert_eq!(c.toolbar_size, 21);
+        assert_eq!((password_of(&c, 0), password_of(&c, 1)), ("kept-pw".to_string(), "typed-pw".to_string()));
+        let text = disk(&t);
+        assert!(!text.contains("kept-pw") && !text.contains("typed-pw"), "no password in the file");
+        let (back, _) = Config::load();
+        assert_eq!((password_of(&back, 0), password_of(&back, 1)), ("kept-pw".to_string(), "typed-pw".to_string()), "both are in the keyring");
+    }
+
+    // spec: CFG-095, SEC-011
+    #[test]
+    fn cfg_095_the_text_to_rescue_names_only_what_is_not_in_the_file_and_holds_no_password() {
+        let (t, mut c) = fresh("unsaved-text");
+        let loaded = disk(&t);
+        assert!(c.unsaved_text(Some(loaded.as_bytes())).is_none() && c.unsaved_text(None).is_none(), "nothing was changed");
+        c.toolbar_size = 15;
+        c.interface.dark_canvas = false;
+        c.calendars.push(caldav("a", "https://cfg095-unsaved.example.com/cal/", "ada095u", "secret-pw"));
+        // the file has one of the changes, and another value for a second one
+        let now = loaded.replace("dark_canvas = true", "dark_canvas = false").replace("toolbar_size = 110", "toolbar_size = 21");
+        // the break: in `unsaved_names` delete `|| ours == now` (the change that is in the file is named too); in `unsaved_text` write `self` instead of `without_passwords()`
+        let text = c.unsaved_text(Some(now.as_bytes())).unwrap();
+        let names = text.lines().nth(2).unwrap();
+        assert!(names.contains("toolbar_size") && names.contains("calendars") && !names.contains("dark_canvas"), "{names}");
+        assert!(text.contains("toolbar_size = 15") && text.contains("cfg095-unsaved.example.com") && !text.contains("secret-pw"), "{text}");
+        assert!(Config::parse_text(&text).is_ok(), "it can be used as a settings file");
+        // a file that does not parse, or that is gone, has none of them
+        for gone in [Some(&b"toolbar_size = [\n"[..]), None] {
+            let names = c.unsaved_text(gone).unwrap().lines().nth(2).unwrap().to_string();
+            assert!(names.contains("toolbar_size") && names.contains("dark_canvas") && names.contains("calendars"), "{names}");
+        }
+    }
+
+    // spec: CFG-095, SEC-011
+    #[test]
+    fn cfg_095_a_password_is_no_change_on_both_sides() {
+        use crate::calendar::store::{CalendarSource, SourceKind};
+        let t = TestConfig::new("secrets-clash");
+        let mut c = Config::default();
+        let a = caldav("a", "https://cfg095-clash.example.com/cal/", "ada095c", "pw-only-here");
+        c.calendars.push(a.clone());
+        save_ok(&mut c);
+        // another program adds a local calendar; the account's password is in the keyring, not in the file
+        let mut other = Config::load().0;
+        other.calendars = vec![
+            caldav("a", "https://cfg095-clash.example.com/cal/", "ada095c", ""),
+            CalendarSource { id: "l".into(), name: "l".into(), color: "#111111".into(), enabled: true, sync_minutes: 15, kind: SourceKind::Local { file: "x.ics".into() } },
+        ];
+        write_private(&t.file(), text::to_toml(&other).as_bytes()).unwrap();
+        // the break: in `merge_view` delete the `password.clear()` (memory differs from the base by the password, the file by its list: "calendars" is a clash)
+        let out = save_ok(&mut c);
+        assert!(out.file_won.is_empty(), "{:?}", out.file_won);
+        assert_eq!(c.calendars.len(), 2);
+        assert_eq!(password_of(&c, 0), "pw-only-here");
+    }
+
+    /// The password the keyring holds for the CalDAV account `url` and `user`, as a calendar that has none would get it.
+    fn keyring_password(url: &str, user: &str) -> String {
+        let mut probe = Config::default();
+        probe.calendars.push(caldav("probe", url, user, ""));
+        probe.load_secrets();
+        password_of(&probe, 0)
+    }
+
+    // spec: CFG-095, SEC-011
+    #[test]
+    fn cfg_095_a_save_that_fails_keeps_the_keyring_entry_of_a_removed_calendar_and_the_save_that_works_removes_it() {
+        use shale_fsio::fault::{self, Fault, Step};
+        let t = TestConfig::new("keyring-removed");
+        let (url, user) = ("https://cfg095-forget.example.com/cal/", "ada095f");
+        let mut c = Config::default();
+        c.calendars.push(caldav("a", url, user, "forget-pw"));
+        save_ok(&mut c);
+        assert_eq!(keyring_password(url, user), "forget-pw");
+        if !shale_fsio::exchange_supported(t.file().parent().unwrap()) {
+            return;
+        }
+        c.calendars.clear();
+        // the replace fails
+        let armed = fault::arm(Step::Exchange, 0, Fault::Error);
+        // the break: in `save_to` call `crate::secrets::forget_unused(&self.calendars)` before `replace_file` (or build the removal into `for_file` again)
+        assert!(c.save(&mut SaveOutcome::default()).is_err());
+        drop(armed);
+        assert!(disk(&t).contains("[[calendars]]"), "the file still lists the calendar");
+        assert_eq!(keyring_password(url, user), "forget-pw", "its password is still in the keyring");
+        save_ok(&mut c);
+        assert!(!disk(&t).contains("[[calendars]]"));
+        assert_eq!(keyring_password(url, user), "", "the save that went through removed it");
+    }
+
+    // spec: CFG-095, SEC-011
+    #[test]
+    fn cfg_095_an_account_that_another_calendar_of_the_merged_list_uses_keeps_its_keyring_entry() {
+        let t = TestConfig::new("keyring-shared");
+        let (url, user) = ("https://cfg095-shared.example.com/cal/", "ada095s");
+        let mut c = Config::default();
+        c.calendars.push(caldav("a", url, user, "shared-pw"));
+        c.calendars.push(caldav("b", url, user, "shared-pw"));
+        save_ok(&mut c);
+        c.calendars.remove(0);
+        // the break: in `forget_unused` start `used` as an empty set (nothing counts as used)
+        save_ok(&mut c);
+        assert_eq!(disk(&t).matches("[[calendars]]").count(), 1);
+        assert_eq!(keyring_password(url, user), "shared-pw");
+        // the same when a calendar that another program added, and nobody here knows, is the one that uses it
+        c.calendars.clear();
+        let mut theirs = Config::load().0;
+        theirs.calendars = vec![caldav("n", url, user, "")];
+        write_private(&t.file(), text::to_toml(&theirs).as_bytes()).unwrap();
+        save_ok(&mut c);
+        assert_eq!(c.calendars.len(), 1, "it is taken in");
+        assert_eq!(keyring_password(url, user), "shared-pw");
+    }
+
+    // spec: CFG-095, SEC-011
+    #[test]
+    fn cfg_095_a_file_that_does_not_parse_and_settings_that_are_read_only_leave_the_keyring_as_it_is() {
+        let t = TestConfig::new("keyring-broken");
+        let (url, user) = ("https://cfg095-broken.example.com/cal/", "ada095b");
+        let mut c = Config::default();
+        c.calendars.push(caldav("a", url, user, "broken-pw"));
+        save_ok(&mut c);
+        c.calendars.clear();
+        write_private(&t.file(), b"toolbar_size = [\n").unwrap();
+        // the break: in `save_to` call `forget_unused` before the take-in
+        let out = save_ok(&mut c);
+        assert!(out.broken.is_some());
+        assert_eq!(keyring_password(url, user), "broken-pw");
+        assert!(c.read_only);
+        save_ok(&mut c);
+        assert_eq!(keyring_password(url, user), "broken-pw", "read-only settings save nothing and remove nothing");
+        // the text for show (the tab's fallback) removes nothing either
+        let _ = Config::default().file_text();
+        assert_eq!(keyring_password(url, user), "broken-pw");
+    }
+
+    /// The first lines of the rescued text name the settings that are not in the file.
+    fn rescued_names(c: &Config, disk: &Config) -> Option<String> {
+        c.unsaved_text(Some(text::to_toml(disk).as_bytes())).map(|t| t.lines().nth(2).unwrap_or_default().to_string())
+    }
+
+    // spec: CFG-095, CFG-015
+    #[test]
+    fn cfg_095_the_rescue_names_the_entries_that_the_file_does_not_have_and_not_those_it_has() {
+        let t = TestConfig::new("rescue-entries");
+        let (home, work, extra) = (caldav("a", "https://cfg095-r1.example.com/c/", "u1", ""), caldav("b", "https://cfg095-r2.example.com/c/", "u2", ""), caldav("c", "https://cfg095-r3.example.com/c/", "u3", ""));
+        let mut c = Config::default();
+        c.calendars = vec![home.clone()];
+        save_ok(&mut c);
+        assert!(t.file().exists());
+        // an entry added here is in the file, which has another entry too: nothing is named
+        c.calendars.push(work.clone());
+        let mut file = Config::default();
+        file.calendars = vec![extra.clone(), home.clone(), work.clone()];
+        // the break: in `merge::unsaved` delete the `in_file.get(slot) != Some(e)` test (an entry that the file has is named too)
+        assert_eq!(rescued_names(&c, &file), None);
+        // the file has not this entry: it is named by its name
+        file.calendars = vec![extra.clone(), home.clone()];
+        let named = rescued_names(&c, &file).unwrap();
+        assert!(named.contains("calendars: b"), "{named}");
+        assert!(!named.contains("calendars: c"), "{named}");
+        // an entry removed here that the file still has is named too
+        c.calendars = vec![];
+        file.calendars = vec![home.clone()];
+        assert!(rescued_names(&c, &file).unwrap().contains("calendars: a"));
+    }
+
+    // spec: CFG-095, CFG-004
+    #[test]
+    fn cfg_095_a_file_that_is_left_alone_at_the_start_says_that_changes_in_the_window_are_not_saved() {
+        let dir = test_dir::TestDir::new("start-left-alone");
+        let p = dir.join("config.toml");
+        // a file of a newer Shale that this one cannot read is not set aside: it is left alone
+        write_private(&p, b"version = 99\ntoolbar_size = \"big\"\n").unwrap();
+        let (c, problem) = Config::load_from(&p);
+        let said = problem.unwrap();
+        // the break: in `load_from` do not add `settings-file-start-left-alone` to the problem
+        assert!(c.read_only && said.contains("Changes made in the settings window are not saved"), "{said}");
+        // a file that is set aside is replaced by a new one, and saving works: nothing of the kind is said
+        write_private(&p, b"[not toml").unwrap();
+        let said = Config::load_from(&p).1.unwrap();
+        assert!(!said.contains("are not saved"), "{said}");
     }
 }

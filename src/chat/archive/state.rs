@@ -47,18 +47,24 @@ pub struct Request {
 
 /// A request that waits for a timeline, for files, or for the lock on the vault's files (CHAT-580).
 pub struct Pending {
+    /// its own for as long as the program runs: what the question of a close knows it by (DATA-037), and the order of the clicks
+    pub id: u64,
     pub req: Request,
     pub since: Instant,
     /// the vault of the click (its canonical root): the save goes into that one and into no other (CHAT-581)
     pub root: PathBuf,
     /// what the request needs, once [`prepare`] said Ready: from then on it waits only for the lock and is written when it is free
     pub ready: Option<Prepared>,
+    /// why it could be written neither into the vault nor into the recovery folder while the window was asked to close: the question of the close lists it with these words
+    /// and only "Try again" tries it again (CHAT-581)
+    pub stuck: Option<String>,
 }
 
 impl Pending {
     /// A request just clicked, in the vault with this root.
     pub fn new(req: Request, since: Instant, root: PathBuf) -> Self {
-        Self { req, since, root, ready: None }
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        Self { id: NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed), req, since, root, ready: None, stuck: None }
     }
 
     /// What the line above the timeline says: how many messages, and what the save waits for.
@@ -72,17 +78,6 @@ impl Pending {
             (None, _) => "Saving the messages waits for their files".to_string(),
         }
     }
-}
-
-/// Where the closing of the window stands while a chat save waits (CHAT-581).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub enum Closing {
-    #[default]
-    No,
-    /// the window was asked to close: it closes when the saves are written, the question is on the screen
-    Waiting,
-    /// a save failed while the window waited to close: the window stays, with the reason
-    Failed(String),
 }
 
 /// The state of the vault and of the open buffers that a look at the notes is for: the vault's uid and generation, and the sum of the revisions of the buffers (OWN-029).
@@ -182,8 +177,10 @@ pub struct ArchiveState {
     pub follow: super::follow::Follow,
     /// why the last waiting save ended without being written: whoever waits for the saves (a leave, a close) takes it and stops (CHAT-581)
     pub failed: Option<String>,
-    /// the window was asked to close while a save waits (CHAT-581)
-    pub closing: Closing,
+    /// the saves that ended unwritten while the window was asked to close, in words: the question of the close lists them until it is answered (CHAT-581). `noting`: the run
+    /// of now is one of a close, so what ends is noted here
+    pub ended: Vec<String>,
+    pub noting: bool,
 }
 
 impl ArchiveState {
@@ -245,7 +242,7 @@ impl ArchiveState {
         self.note_hits = vec![];
         self.note_query = None;
         self.failed = None;
-        self.closing = Closing::No;
+        self.ended = vec![];
         // a question for the consent that carries a save goes with the vault: the save was asked for in this one
         if self.prompt.as_ref().is_some_and(|p| matches!(p.then, Some(Then::Save(_)))) {
             self.prompt = None;
@@ -604,14 +601,14 @@ mod tests {
         a.left_alone.insert(PathBuf::from("x.md"));
         a.note_query = Some((chat.clone(), "q".into()));
         a.failed = Some("no".into());
-        a.closing = Closing::Waiting;
+        a.ended = vec!["no".into()];
         a.selection.insert(chat.clone(), Select { from: "$a".into(), to: None });
         a.prompt = Some(Prompt { account: chat.account.clone(), typed: String::new(), then: Some(Then::Save(req(&chat, What::Range { from: "$a".into(), to: "$a".into() }))) });
         a.drop_vault();
         // the break: take out `self.questions_key = None` in `drop_vault` and the new vault is not looked at, its notes count as looked at
         assert!(a.pending.is_empty() && !a.questions_open && a.questions_total == 0 && a.questions_key.is_none() && !a.questions_show && a.answers_key.is_none());
         assert!(a.saved.is_none() && a.links.is_empty() && a.link_after_save.is_none() && a.left_alone.is_empty() && a.note_query.is_none());
-        assert!(a.failed.is_none() && a.closing == Closing::No && a.prompt.is_none());
+        assert!(a.failed.is_none() && a.ended.is_empty() && a.prompt.is_none());
         assert!(a.selection.contains_key(&chat), "a selection belongs to a room, not to the vault");
     }
 

@@ -4,22 +4,32 @@
 //!
 //! An entry is an intent, not a request: the account's record, the time zone, the horizon, the proposals that wait, the requester and above all the binding
 //! of the services to the vault are taken only when it really starts, by the code that starts what did not wait (EXT-410, EXT-411). This module
-//! knows no add-on, no services and no clock: it is a list with the questions the window asks of it, and the answers of what could not start.
+//! knows no add-on, no services and no clock: it is a list with the questions the window asks of it, and the answers of what could not start. The setting of a
+//! retention is no part of its entry either: its months and its action are read from [`Retentions`] when its turn comes.
 
 use super::scheduler::{Done, PruneDone};
 use shale_source_protocol::PruneAction;
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 /// What a retention that waited says when the vault it was asked for was left before it began (EXT-412): it retired nothing.
 pub const LEFT_WAITING: &str = "the retention did not begin because another vault was opened (or this one was closed): nothing was retired, the next cleanup goes on";
+
+/// What a retention that waited says when its setting was switched off, or waits for the person's yes again, before its turn came (EXT-412): it retired nothing.
+pub const RETENTION_OFF: &str = "the retention did not begin because it was switched off or waits for your yes again: nothing was retired, the next cleanup goes on when it is on";
+
+/// The retentions that are on now (EXT-412): for each add-on and cache (in this order) the months and the action of the setting of the frame. Only a retention that is
+/// switched on and that the person said yes to is in it.
+pub type Retentions = BTreeMap<(String, String), (u32, PruneAction)>;
 
 /// What an entry is for.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Work {
     /// A sync of the account: after the person's yes (`confirmed`) and by hand (`manual`), both as the run says them (EXT-105, ZAM-059).
     Sync { confirmed: bool, manual: bool },
-    /// The retention of the account's notes in the cache `cache` (EXT-102).
-    Retention { cache: String, months: u32, action: PruneAction },
+    /// The retention of the account's notes in the cache `cache` (EXT-102). It carries no months and no action: they are read from the setting when its turn
+    /// comes ([`Retentions`], EXT-412).
+    Retention { cache: String },
 }
 
 /// One thing that waits.
@@ -83,7 +93,7 @@ impl Waiting {
 
     /// A retention of the account's notes in `cache` waits.
     pub fn has_retention(&self, addon: &str, account: &str, cache: &str) -> bool {
-        self.entries.iter().any(|e| e.addon == addon && e.account == account && matches!(&e.work, Work::Retention { cache: c, .. } if c == cache))
+        self.entries.iter().any(|e| e.addon == addon && e.account == account && matches!(&e.work, Work::Retention { cache: c } if c == cache))
     }
 
     /// Asks again for the sync of the account that waits for `vault`: what it is for adds up (`confirmed` and `manual` stay when they were set). Whether there
@@ -149,7 +159,7 @@ mod tests {
     }
 
     fn retention(addon: &str, account: &str, cache: &str) -> Entry {
-        Entry { addon: addon.into(), account: account.into(), vault: PathBuf::from("v"), work: Work::Retention { cache: cache.into(), months: 12, action: PruneAction::Delete } }
+        Entry { addon: addon.into(), account: account.into(), vault: PathBuf::from("v"), work: Work::Retention { cache: cache.into() } }
     }
 
     // spec: EXT-412

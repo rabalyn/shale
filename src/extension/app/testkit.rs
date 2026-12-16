@@ -78,11 +78,11 @@ pub(crate) struct Script {
     pub(crate) features: Mutex<Vec<String>>,
     /// What `invoke` refuses for an action, one refusal (its message) each time, in order, before any answer is given.
     pub(crate) refusals: Mutex<std::collections::HashMap<String, std::collections::VecDeque<String>>>,
-    /// The methods whose request the add-on keeps without an answer (`sync`, `usage/prune`) until the test sends it [`RELEASE`] (or `tasks/cancel`), as the SDK's
+    /// The methods whose request the add-on keeps without an answer (`sync`, `usage/prune`, `invoke`) until the test sends it [`RELEASE`] (or `tasks/cancel`), as the SDK's
     /// add-on does while it waits for its server: every other request but a ping and `tasks/cancel` is answered `busy: a run is going on` meanwhile (EXT-412).
     pub(crate) held: Mutex<Vec<String>>,
     /// What the add-on did with `sync` and `usage/prune`, in order: `start:<method>:<account>` when the request came, `end:<method>:<account>` when it was answered,
-    /// `busy:<method>` for a request that was refused because one was held.
+    /// `busy:<method>` for a request that was refused because one was held. A held `invoke` writes only `end:invoke:<account>`, when it is answered.
     pub(crate) events: Mutex<Vec<String>>,
     /// While it holds a receiver, the next `invoke` waits for a message on it before it answers: a call that is running (EXT-390).
     pub(crate) gate: Mutex<Option<std::sync::mpsc::Receiver<()>>>,
@@ -171,6 +171,14 @@ pub(crate) fn source(id: String, broken: Arc<AtomicBool>, script: Arc<Script>, m
             other if flying.is_some() && other != methods::TASKS_CANCEL => {
                 script.events.lock().unwrap().push(format!("busy:{other}"));
                 Message::err(r.id, shale_source_protocol::framing::RpcError::new(shale_source_protocol::framing::INTERNAL_ERROR, "busy: a run is going on"))
+            }
+            // an action that the add-on keeps without an answer, as it does while it waits for its server, until the test sends it [`RELEASE`]: no event is written for it
+            // except its end, and a pending `invoke` is not blocking, so the pings are answered (EXT-411, EXT-412)
+            methods::INVOKE if script.held.lock().unwrap().iter().any(|m| m == methods::INVOKE) => {
+                script.seen.lock().unwrap().push((r.method.clone(), r.params.clone()));
+                let account = r.params.get("account").and_then(Value::as_str).unwrap_or_default().to_string();
+                flying = Some((r.id, r.method.clone(), account));
+                continue;
             }
             methods::INVOKE => {
                 script.seen.lock().unwrap().push((r.method.clone(), r.params.clone()));
@@ -472,4 +480,15 @@ fn fixture_wrapped(tag: &str, addon: &str, (kind, timing, refuse): (Kind, Timing
 
 pub(crate) fn plain(tag: &str) -> Fixture {
     fixture(tag, Kind::InApp, quick(), false)
+}
+
+/// The `ssp/hello` the window's host sends add-on `id` when it starts it (`AddonsApp::start`, #1467): the features of `host_features` for this manifest in a host
+/// config, so a test that plays the window's host says what Shale says and no more. The services are made for the list only (their spool is in a folder of its own).
+pub(crate) fn window_hello(id: &str, manifest: &shale_source_protocol::Manifest) -> Hello {
+    let dir = TestDir::new(&format!("window-hello-{id}"));
+    let spool = Arc::new(crate::extension::services::spool::Spool::new(&dir.join("spool")).expect("a spool folder"));
+    let services = super::services::Services::new(id, Some(manifest), Arc::new(crate::extension::net::NetService::new()), spool);
+    let mut config = crate::extension::host::Config::new(id, waker());
+    config.features = super::host_features(id, Some(manifest), &services);
+    config.hello()
 }

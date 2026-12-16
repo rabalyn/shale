@@ -37,17 +37,6 @@ pub(crate) struct PendingLeave {
     since: Instant,
 }
 
-/// Whether the vault that is open may be left now that another one has arrived.
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) enum Settled {
-    /// nothing waits: the saves are written and the buffers are saved
-    Yes,
-    /// a chat save, the lock or an update of the group lists waits: look again in the next frame
-    Wait,
-    /// it cannot be left (a save failed, a buffer could not be saved): the switch ends, with these words
-    No(String),
-}
-
 /// Which of Shale's folders Close removes from the vault's folder (VAULT-035).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Remove {
@@ -111,7 +100,11 @@ impl ShaleApp {
         self.groups_tell_left(&left);
         self.media.stop();
         self.undo.close();
+        // the last net for a dialog with text in it (DATA-033, #1509): the leaves refuse while one is open, so this is for a way that was not asked first
+        self.keep_dialog_text_when_dropped();
         self.modal = None;
+        // a capture that was asked in the vault being left goes with it (TPL-098)
+        self.capture_follow.end();
         self.tabbar.tabs.clear();
         self.tabbar.active = 0;
         self.panes.reset();
@@ -180,7 +173,13 @@ impl ShaleApp {
     /// wait for the sync, the updates and the chat saves, save what is open, and wait again when that save made a new update (a group note that is saved by the flush
     /// changes closed notes). True: the vault may be dropped now. False: it waits (`pending_leave`, and `what` is carried out when it is over), or a buffer
     /// could not be saved. After a wait everything runs again, so the history holds the notes the updates wrote.
+    ///
+    /// A dialog that holds text (or input that is not written) is asked first: the vault is not left, nothing waits, nothing is saved or dropped, and a message
+    /// names the dialog (DATA-033, #1509). A leave that waited and finds one now is refused the same way, once, and is over.
     pub(crate) fn leave_ready(&mut self, what: &Leave) -> bool {
+        if self.dialog_holds_leave() {
+            return false;
+        }
         if self.defer_leave(what.clone()) || !self.prepare_vault_switch() {
             return false;
         }
@@ -223,29 +222,6 @@ impl ShaleApp {
                 }
                 Leave::RestoreGuide => self.restore_guide_original(),
             }
-        }
-    }
-
-    /// The vault that is open when another one has arrived (`vault_load_step`): can it be left now? The chat saves that wait are tried, and the buffers saved, because the
-    /// automatic archive can write into a buffer in the very frame that the new vault arrives and `clear_buffers` would drop it. Nothing here waits for the lock.
-    pub(crate) fn old_vault_settled(&mut self, now: Instant) -> Settled {
-        let ctx = self.ctx.clone();
-        self.archive_run(ctx.as_ref(), now);
-        if let Some(why) = self.chat.archive.failed.take() {
-            return Settled::No(format!("A chat save failed ({why}), so the vault is not switched."));
-        }
-        if self.archive_waits() {
-            return Settled::Wait;
-        }
-        let Some(_tree) = self.try_hold_sync_tree_or_wake(ctx) else { return Settled::Wait };
-        self.flush_buffers();
-        // a group note that was saved just now changes closed notes: its update is finished before the vault is left (#1431)
-        if self.groups_pending() {
-            return Settled::Wait;
-        }
-        match self.first_dirty_buffer(Path::new("")) {
-            Some(bad) => Settled::No(format!("“{}” has changes that could not be saved, so the vault is not switched", crate::vault::rel_to_string(&bad))),
-            None => Settled::Yes,
         }
     }
 

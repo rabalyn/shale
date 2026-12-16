@@ -357,7 +357,7 @@ fn ppl_057_a_vault_that_has_loaded_is_not_taken_in_while_the_update_of_the_old_o
     assert!(w.app.history.groups.job.is_some());
     crate::ui_test_support::poll_until("the other vault has been read", || arrived.load(Ordering::SeqCst));
     w.app.vault_load_tick(&ctx);
-    // break: in `vault_load_step` take out the test of `groups_pending`
+    // break: in `vault_load_tick` take out the test of `groups_pending`
     assert_eq!(root_of(&w), a, "the loaded vault waits");
     assert!(w.app.vault_load.is_loading());
     drop(hold);
@@ -379,9 +379,9 @@ fn ppl_057_an_update_that_the_save_of_an_open_group_note_makes_when_the_other_va
         w.app.vault_load_tick(&ctx);
         w.app.history.groups.running() || is_open(&w.app, &other)
     });
-    // break: in `old_vault_settled` take out the test of `groups_pending`
+    // break: in `arrival_waits_for_text` (vault_load.rs) answer `false` after the buffers were saved
     assert_eq!(root_of(&w), a, "the loaded vault waits for the update");
-    assert!(w.app.vault_load.is_held());
+    assert!(w.app.vault_load.is_loading());
     frames_until(&mut w, "the other vault is open", |app| is_open(app, &other));
     assert_marked(&w);
 }

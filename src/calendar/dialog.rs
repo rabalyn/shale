@@ -403,6 +403,8 @@ pub struct EventDialog {
     start_seen: Option<(bool, i64, i64)>,
     /// the people invited, as chips, and the field they are typed into (CAL-048)
     pub attendees: AttendeeRow,
+    /// what the fields held when the dialog opened ([`Self::typed`]), to tell what the person changed (#1509)
+    opened: String,
 }
 
 /// How an event repeats, as the dialog shows it.
@@ -592,7 +594,32 @@ impl EventDialog {
             zone: String::new(),
             start_seen: None,
             attendees: AttendeeRow::default(),
+            opened: String::new(),
         }
+    }
+
+    /// The text of the fields the person types in, as plain lines: the title, the times, the place, the categories, the people invited and the description (#1509).
+    fn typed(&self) -> String {
+        let people: Vec<String> = self.attendees.chips.iter().map(|c| c.shown().to_string()).chain((!self.attendees.typed.is_empty()).then(|| self.attendees.typed.clone())).collect();
+        let all_day = if self.all_day { " (all day)" } else { "" };
+        format!(
+            "Title: {}\nStart: {} {}\nEnd: {} {}{all_day}\nPlace: {}\nCategories: {}\nInvited: {}\nDescription:\n{}",
+            self.title,
+            self.start_date,
+            self.start_time,
+            self.end_date,
+            self.end_time,
+            self.location,
+            self.categories,
+            people.join(", "),
+            self.description
+        )
+    }
+
+    /// What the person changed in the fields since the dialog opened, as text that can be put aside; none when no field differs (#1509).
+    pub fn unsaved_text(&self) -> Option<String> {
+        let now = self.typed();
+        (now != self.opened).then_some(now)
     }
 
     fn set_times(&mut self, start: i64, end: i64, all_day: bool) {
@@ -641,6 +668,7 @@ impl EventDialog {
     pub fn new_at(calendar: String, start: i64) -> Self {
         let mut d = Self::blank(calendar);
         d.set_times(start, start + DEFAULT_EVENT_SECS, false);
+        d.opened = d.typed();
         d
     }
 
@@ -658,6 +686,7 @@ impl EventDialog {
         d.reminders = prefill.alarms.iter().enumerate().map(|(i, a)| ReminderRow::of(i, a)).collect();
         d.categories = prefill.categories.join(", ");
         d.zone = prefill.tzid.clone().unwrap_or_default();
+        d.opened = d.typed();
         d
     }
 
@@ -696,6 +725,7 @@ impl EventDialog {
         d.zone = e.tzid.clone().unwrap_or_default();
         d.attendees = AttendeeRow::from_event(&e);
         d.original = Some((source_id, e));
+        d.opened = d.typed();
         d
     }
 

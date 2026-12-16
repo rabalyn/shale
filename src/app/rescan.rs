@@ -222,6 +222,7 @@ impl ShaleApp {
     /// come. Only one runs at a time, and the wait grows with the time a scan took (NET-013). A scan wakes the window only
     /// when it brings something or when a frame waits for its end; a result that brings nothing is taken in by the next frame (PERF-024).
     pub(super) fn rescan_tick(&mut self, ctx: &egui::Context) {
+        self.tell_unread_notes();
         if let Some(v) = self.vault.as_ref() {
             self.rescan.watch.tick(v.uid, &v.root, ctx, |p| v.note_is_as_indexed(p));
         }
@@ -297,7 +298,8 @@ impl ShaleApp {
         for rel in changed {
             if let Some(doc) = self.notes.get_mut(&rel) {
                 if !doc.dirty {
-                    if let Some(n) = v.notes.get(&rel) {
+                    // (not for a buffer that holds the very text Shale's reading failed on: the entry has none, DATA-034)
+                    if let Some(n) = v.notes.get(&rel).filter(|n| !doc.holds_failed_text(n)) {
                         doc.reload_dropping_edits(n.text.clone(), n.unreadable.clone());
                     }
                 }

@@ -6,7 +6,7 @@
 use shale_source_protocol::{cap_forge_body, MAX_FORGE_URL};
 
 /// A character that is invisible or reorders text: the bidi controls of the protocol check and the zero-width characters.
-fn is_hidden(c: char) -> bool {
+pub(crate) fn is_hidden(c: char) -> bool {
     matches!(c, '\u{061C}' | '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}' | '\u{2066}'..='\u{2069}' | '\u{FEFF}')
 }
 
@@ -30,6 +30,16 @@ pub fn url(text: &str) -> String {
     let plain = t.len() <= MAX_FORGE_URL && !t.chars().any(|c| c.is_control() || c.is_whitespace() || is_hidden(c));
     if plain && (t.starts_with("https://") || t.starts_with("http://")) {
         t.to_string()
+    } else {
+        String::new()
+    }
+}
+
+/// A commit id: 7 to 64 hex digits (lower case), else empty. A forge's own text is never put into an address or a key unless it is this.
+pub fn sha(text: &str) -> String {
+    let t = text.trim();
+    if (7..=64).contains(&t.len()) && t.bytes().all(|b| b.is_ascii_hexdigit()) {
+        t.to_ascii_lowercase()
     } else {
         String::new()
     }

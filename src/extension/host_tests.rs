@@ -6,7 +6,7 @@ use super::host::{for_negotiated, slow_answer, Config, Host, Status, SLOW_ANSWER
 use super::launch::{work_dir, InProcessLauncher, Launcher, ProcessLauncher};
 use super::supervise::{idle_expired, Next, Restarts, Timing};
 use serde_json::{json, Value};
-use shale_source_protocol::framing::{Id, Message, RpcError, METHOD_NOT_FOUND, NO_COMMON_VERSION};
+use shale_source_protocol::framing::{Id, Message, RpcError, ANSWER_MISSING, INTERNAL_ERROR, METHOD_NOT_FOUND, NO_COMMON_VERSION};
 use shale_source_protocol::transport::{Endpoint, PipeEndpoint};
 use shale_source_protocol::validate::MAX_TEXT;
 use shale_source_protocol::{feature, methods, Changes, Envelope, ExtensionInfo, Family, Hello, Item, Negotiated, Notify, ProtocolVersion, SyncParams, TaskProgress, Urgency};
@@ -491,6 +491,29 @@ fn ext_002_a_request_in_flight_when_the_extension_dies_gets_an_error_value() {
     let answer = host.request(methods::INVOKE, Value::Null).wait(Duration::from_secs(60)).unwrap();
     assert!(answer.is_err());
     wait_for("the restart", || host.starts() >= 2);
+}
+
+// spec: EXT-325, #1541
+#[test]
+fn ext_325_a_request_that_was_handed_to_the_link_and_has_no_answer_at_the_stop_is_in_doubt_and_the_others_are_certain() {
+    // To fail: answer the open requests of `stop_link` with `stopped()` instead of `unanswered()` (the doubt becomes a certainty).
+    let mut script = Script::new("mail");
+    script.die_on_invoke = true;
+    let host = script.host(quick());
+    let e = host.request(methods::INVOKE, Value::Null).wait(Duration::from_secs(60)).unwrap().unwrap_err();
+    assert_eq!(e.code, ANSWER_MISSING, "the add-on took the line and stopped: not known whether it did anything");
+    wait_for("the restart", || host.starts() >= 2);
+    // a request that waits for a helper that never comes up was never given to it: certain
+    let mut dead = Script::new("mail");
+    dead.die_first = usize::MAX;
+    let host = dead.host(quick());
+    // To fail: answer `queued` in `stop_link` with `unanswered()`.
+    let e = host.request(methods::INVOKE, Value::Null).wait(Duration::from_secs(60)).unwrap().unwrap_err();
+    assert_eq!(e.code, INTERNAL_ERROR, "a request that was queued and never sent is certain: {}", e.message);
+    wait_for("the crash loop", || host.status() == Status::CrashLoop);
+    // To fail: use `unanswered()` for the refusals of `on_request` (crash loop, refused, restarting).
+    let e = host.request(methods::INVOKE, Value::Null).wait(Duration::from_secs(60)).unwrap().unwrap_err();
+    assert_eq!(e.code, INTERNAL_ERROR, "no link: certain: {}", e.message);
 }
 
 #[test]

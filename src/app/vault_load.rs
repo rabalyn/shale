@@ -4,7 +4,6 @@
 //! screen shows a spinner and Cancel meanwhile, and the main window appears when the vault has
 //! arrived. The switch of the open vault (VAULT-037) uses the same state.
 
-use super::vault_close::{Settled, SYNC_WAIT};
 use super::ShaleApp;
 use crate::actions::lock::VaultLock;
 use crate::busy::{Busy, Cancel, Key, Task};
@@ -13,7 +12,7 @@ use eframe::egui;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 /// The task of a vault being read.
 pub const VAULT_OPEN: Key = Key::new("vault-open");
@@ -43,6 +42,8 @@ struct Flight {
     _task: Task,
     cancel: Cancel,
     rx: Receiver<Result<Opened, String>>,
+    /// what the worker has sent, looked at by [`VaultLoad::arrived`] and not yet taken in
+    ready: Option<Result<Opened, String>>,
     after: After,
 }
 
@@ -63,10 +64,12 @@ pub struct VaultLoad {
     opener: Opener,
     /// the data folder whose `locks` hold the vault locks (CLI-013); none: no lock is taken
     locks: Option<PathBuf>,
-    /// a vault that has arrived while the one that is open still has chat saves or buffers to be written (CHAT-581): it is kept and looked at again in the next frame,
-    /// and since when
-    held: Option<Loaded>,
-    held_since: Option<Instant>,
+    /// the message that the vault that has been read waits for a dialog was told for this load (#1509)
+    held_told: bool,
+    /// the message that the vault that has been read waits for unsaved text of the open vault was told for this load (DATA-037)
+    unsaved_told: bool,
+    /// the message that the vault that has been read waits for a chat save of the open vault was told for this load (CHAT-581)
+    save_told: bool,
 }
 
 impl Default for VaultLoad {
@@ -78,38 +81,16 @@ impl Default for VaultLoad {
 impl VaultLoad {
     /// `locks`: the data folder in which the vault is locked while it is open (CLI-013).
     pub fn new(locks: Option<PathBuf>) -> Self {
-        Self { flight: None, error: None, opener: Arc::new(|p| Vault::open(p).map_err(|e| e.to_string())), locks, held: None, held_since: None }
+        Self { flight: None, error: None, opener: Arc::new(|p| Vault::open(p).map_err(|e| e.to_string())), locks, held_told: false, unsaved_told: false, save_told: false }
     }
 
     pub fn is_loading(&self) -> bool {
-        self.flight.is_some() || self.held.is_some()
+        self.flight.is_some()
     }
 
-    /// The folder being read (or the one that has arrived and waits for the open vault to be left).
+    /// The folder being read.
     pub fn target(&self) -> Option<&Path> {
-        self.flight.as_ref().map(|f| f.path.as_path()).or_else(|| self.held.as_ref().map(|h| h.path.as_path()))
-    }
-
-    /// Keep a vault that has arrived until the open one can be left (CHAT-581): `poll` gives it back in the next frame. `now`: the time of the first frame it waited.
-    pub(crate) fn hold(&mut self, loaded: Loaded, now: Instant) {
-        self.held_since.get_or_insert(now);
-        self.held = Some(loaded);
-    }
-
-    /// Is a vault that has arrived kept until the open one can be left?
-    #[cfg(test)]
-    pub(crate) fn is_held(&self) -> bool {
-        self.held.is_some()
-    }
-
-    /// How long a vault that has arrived has been kept.
-    pub(crate) fn held_for(&self, now: Instant) -> Duration {
-        self.held_since.map_or(Duration::ZERO, |s| now.saturating_duration_since(s))
-    }
-
-    /// The vault that was kept is let go of (opened, or given up).
-    pub(crate) fn end_hold(&mut self) {
-        self.held_since = None;
+        self.flight.as_ref().map(|f| f.path.as_path())
     }
 
     /// The name the start screen shows: the folder's name.
@@ -127,6 +108,9 @@ impl VaultLoad {
         let Some(mut task) = busy.begin(VAULT_OPEN, format!("Opening {}…", folder_name(path))) else { return false };
         let cancel = task.cancellable();
         self.error = None;
+        self.held_told = false;
+        self.unsaved_told = false;
+        self.save_told = false;
         let (open, root, locks) = (self.opener.clone(), path.to_path_buf(), self.locks.clone());
         let (labeller, wait) = (task.labeller(), cancel.clone());
         let rx = crate::jobs::spawn(
@@ -140,22 +124,19 @@ impl VaultLoad {
                 }
             },
         );
-        self.flight = Some(Flight { path: path.to_path_buf(), _task: task, cancel, rx, after });
+        self.flight = Some(Flight { path: path.to_path_buf(), _task: task, cancel, rx, ready: None, after });
         true
     }
 
     /// Take in a finished load. A load that was cancelled (here or by the indicator) is dropped:
     /// its result is ignored when it arrives.
     pub fn poll(&mut self) -> Option<Loaded> {
-        if let Some(kept) = self.held.take() {
-            return Some(kept);
-        }
-        let f = self.flight.as_ref()?;
+        let f = self.flight.as_mut()?;
         if f.cancel.is_cancelled() {
             self.flight = None;
             return None;
         }
-        let result = match f.rx.try_recv() {
+        let result = match f.ready.take().map_or_else(|| f.rx.try_recv(), Ok) {
             Ok(r) => r.and_then(|r| r),
             Err(TryRecvError::Empty) => return None,
             Err(TryRecvError::Disconnected) => Err("the load stopped unexpectedly".to_string()),
@@ -168,6 +149,38 @@ impl VaultLoad {
         Some(Loaded { path: f.path, result, lock, after: f.after })
     }
 
+    /// Has the worker brought a vault, so that [`Self::poll`] would take it in now? A load that failed is not one: it goes on to `poll` as it always did, and nothing is dropped by an
+    /// error. The result is kept for `poll` (#1509: a vault that has been read can wait for a dialog).
+    pub fn arrived(&mut self) -> bool {
+        let Some(f) = self.flight.as_mut() else { return false };
+        if f.cancel.is_cancelled() {
+            return false;
+        }
+        if f.ready.is_none() {
+            f.ready = match f.rx.try_recv() {
+                Ok(r) => Some(r),
+                Err(TryRecvError::Empty) => None,
+                Err(TryRecvError::Disconnected) => Some(Err("the load stopped unexpectedly".to_string())),
+            };
+        }
+        matches!(f.ready, Some(Ok(Ok(_))))
+    }
+
+    /// True the first time it is asked in a load: the message that the vault that has been read waits for a dialog is told once per load (#1509).
+    pub fn tell_held_once(&mut self) -> bool {
+        !std::mem::replace(&mut self.held_told, true)
+    }
+
+    /// True the first time it is asked in a load: the message that the vault that has been read waits for unsaved text is told once per load (DATA-037).
+    pub fn tell_unsaved_once(&mut self) -> bool {
+        !std::mem::replace(&mut self.unsaved_told, true)
+    }
+
+    /// True the first time it is asked in a load: the message that the vault that has been read waits for a chat save is told once per load (CHAT-581).
+    pub fn tell_save_once(&mut self) -> bool {
+        !std::mem::replace(&mut self.save_told, true)
+    }
+
     /// Drop the load; the start screen is usable again at once.
     pub fn cancel(&mut self) {
         // (a worker that waits for the vault lock of a sync from the command line stops waiting)
@@ -175,8 +188,6 @@ impl VaultLoad {
             f.cancel.cancel();
         }
         self.flight = None;
-        self.held = None;
-        self.held_since = None;
     }
 
     #[cfg(test)]
@@ -228,15 +239,59 @@ impl ShaleApp {
         self.vault_load.start(&self.busy, path, after, must_exist, ctx);
     }
 
-    /// Every frame: take in a vault that has arrived and open it, or show why it did not load.
-    pub(crate) fn vault_load_tick(&mut self, ctx: &egui::Context) {
-        self.vault_load_step(ctx, Instant::now());
+    /// A vault that has been read must wait: the question of a close is open, a chat save of the open vault waits (`arrival_waits_for_saves`), or a buffer of the vault that is open has unsaved text (typed while the vault was read,
+    /// which `leave_ready` could not have saved). The buffers are saved now when the lock of the vault's files is free (never a wait: this is a frame), and the arrival
+    /// waits this frame either way, so the next one looks at the group lists again. A buffer that stays unsaved keeps the vault from being taken in; it is told once,
+    /// naming the file, and the vault comes in when the buffers are clean. Cancel of the load works meanwhile (DATA-037, VAULT-037).
+    fn arrival_waits_for_text(&mut self) -> bool {
+        if self.close_hold.asking() {
+            return true;
+        }
+        if self.vault.is_none() {
+            return false;
+        }
+        // before the buffers: a chat save may land in an open one
+        if self.arrival_waits_for_saves() {
+            return true;
+        }
+        if self.dirty_buffers().is_empty() {
+            return false;
+        }
+        // (once per load: a save that keeps failing is tried again by the autosave with its growing pauses, not every frame)
+        if !self.vault_load.unsaved_told {
+            if let Some(_tree) = self.try_hold_sync_tree() {
+                self.flush_buffers();
+            }
+        }
+        if let Some(bad) = self.first_dirty_buffer(Path::new("")) {
+            if self.vault_load.tell_unsaved_once() {
+                let file = crate::vault::rel_to_string(&bad);
+                let told = crate::i18n::tr_args("vault-load-unsaved", &[("file", file.as_str())]);
+                self.toast(told);
+            }
+        }
+        true
     }
 
-    /// [`Self::vault_load_tick`] at the time `now`. A vault that has arrived while another one is open waits until the chat saves of the open one are written and its buffers
-    /// are saved (`old_vault_settled`): the result is kept, not dropped, and looked at again in the next frame. It ends with a message after [`SYNC_WAIT`], or at once when
-    /// something cannot be saved: the open vault stays then.
-    pub(crate) fn vault_load_step(&mut self, ctx: &egui::Context, now: Instant) {
+    /// The chat saves of the open vault when another one has been read (CHAT-581): they are tried now (never a wait in this frame), and the arrival waits while one is left,
+    /// told once per load; Cancel of the load, or of the save, works meanwhile. A save that failed ends the load: the open vault stays, and the person is told why.
+    fn arrival_waits_for_saves(&mut self) -> bool {
+        let ctx = self.ctx.clone();
+        self.archive_run(ctx.as_ref(), Instant::now());
+        if let Some(why) = self.chat.archive.failed.take() {
+            self.vault_load.cancel();
+            self.toast(format!("A chat save failed ({why}), so the vault is not switched."));
+            return true;
+        }
+        let Some(line) = self.chat.archive.pending.first().map(|p| p.line()) else { return false };
+        if self.vault_load.tell_save_once() {
+            self.toast(format!("The vault has been read, but: {line}. The vault is opened when that is done"));
+        }
+        true
+    }
+
+    /// Every frame: take in a vault that has arrived and open it, or show why it did not load.
+    pub(crate) fn vault_load_tick(&mut self, ctx: &egui::Context) {
         if self.vault_load.is_loading() {
             ctx.request_repaint_after(std::time::Duration::from_millis(100));
         }
@@ -245,38 +300,21 @@ impl ShaleApp {
             ctx.request_repaint_after(std::time::Duration::from_millis(100));
             return;
         }
-        let Some(loaded) = self.vault_load.poll() else { return };
-        if loaded.result.is_ok() && self.vault.is_some() {
-            match self.old_vault_settled(now) {
-                Settled::Yes => {}
-                Settled::Wait if self.vault_load.held_for(now) < SYNC_WAIT => {
-                    self.vault_load.hold(loaded, now);
-                    return;
-                }
-                Settled::Wait => {
-                    self.vault_load.end_hold();
-                    self.toast(if self.archive_waits() {
-                        "A chat save is still waiting, so the vault is not switched. The save stays; try again when it is done".to_string()
-                    } else if self.groups_pending() {
-                        crate::i18n::tr("group-leave-still-updating")
-                    } else {
-                        "The sync is still changing files in the vault, so it is not switched. Try again when it is done".to_string()
-                    });
-                    return;
-                }
-                Settled::No(why) => {
-                    self.vault_load.end_hold();
-                    self.toast(why);
-                    return;
-                }
+        // a vault that has been read is not taken in while a dialog holds text: taking it in drops the dialog (#1509). It is told once, and the vault is taken in
+        // when the dialog is gone; Cancel of the load still works
+        if self.vault_load.arrived() && self.open_dialog_text().dialog().is_some() {
+            if self.vault_load.tell_held_once() {
+                self.dialog_holds_load();
             }
+            ctx.request_repaint_after(std::time::Duration::from_millis(100));
+            return;
         }
-        self.vault_load.end_hold();
-        self.vault_loaded(loaded);
-    }
-
-    /// A vault has arrived and the open one, if any, is settled: open it.
-    fn vault_loaded(&mut self, loaded: Loaded) {
+        // nor while text of the open vault is unsaved, or the question of a close is open (DATA-037): what was typed during the load is saved first
+        if self.vault_load.arrived() && self.arrival_waits_for_text() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(100));
+            return;
+        }
+        let Some(loaded) = self.vault_load.poll() else { return };
         match loaded.result {
             Ok(v) => {
                 let known = !matches!(loaded.after, After::Guide(..));

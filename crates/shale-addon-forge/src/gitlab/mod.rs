@@ -2,20 +2,23 @@
 //! URL-encoded into one path part (FRG-171); an issue or a merge request by its `iid`; merge requests are the pulls. Lists send `per_page` and are paged by number from
 //! `x-next-page`, `Link` or the short page, and `x-total` is the footer count (FRG-172); every read sends the `ETag` it has with `If-None-Match` and a 304 keeps the entry
 //! (FRG-173). CI is the pipelines (runs, with their jobs on the detail) and the statuses of a commit (FRG-174); notes GitLab wrote itself are no comments (FRG-175). The
-//! address of the account may carry a path prefix (a relative URL root, FRG-176). Reads only: a write is the lane of the writes.
+//! address of the account may carry a path prefix (a relative URL root, FRG-176). Writes (`write`) and the lookup of a write that was not answered (`lookup`) are FRG-180 to FRG-189.
 
+mod lookup;
 mod map;
+mod write;
 
 use crate::account::Checked;
 use crate::backend::{Backend, Cx, Fetch, Listed};
+use crate::cache::RepoCounts;
 use crate::client::{encode, Reply};
 use crate::error::ForgeError;
-use crate::page::next_page;
+use crate::page::{count_of_one_per_page, next_page};
 use map::Ctx;
 use serde_json::Value;
 use shale_source_protocol::{
-    ForgeActResult, ForgeAction, ForgeCommentsAnswer, ForgeCommentsParams, ForgeItem, ForgeItemDetail, ForgeItemKind, ForgeItemParams, ForgeListAnswer, ForgeListFilter, ForgeListParams, ForgeReposAnswer, ForgeReposParams, ForgeRunsAnswer,
-    ForgeRunsParams, ForgeSearchParams, ForgeStateFilter, ForgeStatusesAnswer, ForgeStatusesParams,
+    ForgeActResult, ForgeAction, ForgeCommentsAnswer, ForgeCommentsParams, ForgeItem, ForgeItemDetail, ForgeItemKind, ForgeItemParams, ForgeListAnswer, ForgeListFilter, ForgeListParams, ForgeReposAnswer, ForgeReposParams, ForgeRunAnswer,
+    ForgeRunParams, ForgeRunsAnswer, ForgeRunsParams, ForgeSearchParams, ForgeStateFilter, ForgeStatusesAnswer, ForgeStatusesParams,
 };
 use std::collections::HashMap;
 
@@ -171,24 +174,6 @@ impl Gitlab {
         })
     }
 
-    /// A pipeline with its jobs (the detail of a run).
-    fn run_detail(&self, cx: &Cx, p: &ForgeItemParams, etag: Option<&str>) -> Result<Fetch<ForgeItemDetail>, ForgeError> {
-        let repo = project(&p.repo);
-        let id = number_id(&p.id)?;
-        let reply = cx.get(&format!("/projects/{repo}/pipelines/{id}"), etag)?;
-        if reply.not_modified() {
-            return Ok(Fetch::NotModified);
-        }
-        let run = map::run(&reply.json()?).map_err(ForgeError::Parse)?;
-        let jobs = match cx.get(&format!("/projects/{repo}/pipelines/{id}/jobs?per_page=100"), None) {
-            Ok(r) => array(&r)?.iter().filter_map(map::job).take(shale_source_protocol::MAX_FORGE_JOBS).collect::<Vec<_>>(),
-            Err(ForgeError::NotFound(_) | ForgeError::Forbidden(_)) => vec![],
-            Err(e) => return Err(e),
-        };
-        let ctx = Ctx { account: &cx.account.id, repo: &p.repo };
-        Ok(Fetch::Fresh { value: map::run_detail(ctx, &run, &jobs), etag: reply.etag() })
-    }
-
     /// The project of a search result, by its id (one request for each project of a page).
     fn project_path(&self, cx: &Cx, id: u64, known: &mut HashMap<u64, Option<String>>) -> Result<Option<String>, ForgeError> {
         if let Some(path) = known.get(&id) {
@@ -253,6 +238,13 @@ impl Backend for Gitlab {
         })
     }
 
+    /// The project's `open_issues_count` counts issues only; the open merge requests are the pages of a list of one a page (`rel="last"`, which GitLab leaves out of a very
+    /// long list: then the number is not known).
+    fn counts(&self, cx: &Cx, repo: &str) -> Result<RepoCounts, ForgeError> {
+        let reply = cx.get(&format!("/projects/{}/merge_requests?state=opened&per_page=1", project(repo)), None)?;
+        Ok(RepoCounts { issues: None, pulls: count_of_one_per_page(reply.header("link"), array(&reply)?.len()) })
+    }
+
     fn list(&self, cx: &Cx, p: &ForgeListParams, etag: Option<&str>) -> Result<Fetch<Listed>, ForgeError> {
         match p.kind {
             ForgeItemKind::Issue | ForgeItemKind::Pull => self.items_page(cx, p, etag),
@@ -271,7 +263,7 @@ impl Backend for Gitlab {
                 (format!("/projects/{repo}/{seg}/{}", number_id(&p.id)?), Some(seg))
             }
             ForgeItemKind::Commit => (format!("/projects/{repo}/repository/commits/{}?stats=true", sha_id(&p.id)?), None),
-            ForgeItemKind::Run => return self.run_detail(cx, p, etag),
+            ForgeItemKind::Run => return Err(ForgeError::NotBuilt("Opening a single CI run is asked with its own request, forge/run.".into())),
             ForgeItemKind::Unknown => return Err(ForgeError::Setup("an item of a kind this add-on does not know".into())),
         };
         let reply = cx.get(&target, etag)?;
@@ -329,6 +321,20 @@ impl Backend for Gitlab {
         })
     }
 
+    /// One pipeline, then its jobs (`/pipelines/{id}/jobs`; GitLab leaves the retried attempts of a job out, so these are the latest). A token that may not read the jobs gives the
+    /// pipeline without them. It is asked without an `ETag`: its jobs move while the pipeline itself still says it is running.
+    fn run(&self, cx: &Cx, p: &ForgeRunParams, _etag: Option<&str>) -> Result<Fetch<ForgeRunAnswer>, ForgeError> {
+        let repo = project(&p.repo);
+        let id = number_id(&p.id)?;
+        let mut run = map::run(&cx.get(&format!("/projects/{repo}/pipelines/{id}"), None)?.json()?).map_err(ForgeError::Parse)?;
+        match cx.get(&format!("/projects/{repo}/pipelines/{id}/jobs?per_page=100"), None) {
+            Ok(reply) => run.jobs = array(&reply)?.iter().filter_map(map::job).take(shale_source_protocol::MAX_FORGE_JOBS).collect(),
+            Err(ForgeError::NotFound(_) | ForgeError::Forbidden(_)) => {}
+            Err(e) => return Err(e),
+        }
+        Ok(Fetch::Fresh { value: ForgeRunAnswer { run, stale: false, fetched_at: String::new() }, etag: None })
+    }
+
     fn statuses(&self, cx: &Cx, p: &ForgeStatusesParams, etag: Option<&str>) -> Result<Fetch<ForgeStatusesAnswer>, ForgeError> {
         let reply = cx.get(&format!("/projects/{}/repository/commits/{}/statuses?per_page=100", project(&p.repo), sha_id(&p.sha)?), etag)?;
         fetched(&reply, || {
@@ -362,8 +368,12 @@ impl Backend for Gitlab {
         }
     }
 
-    fn act(&self, _cx: &Cx, _action: &ForgeAction) -> Result<ForgeActResult, ForgeError> {
-        Err(ForgeError::NotBuilt("Writing to GitLab is not built yet: this version of the add-on only reads.".into()))
+    fn act(&self, cx: &Cx, action: &ForgeAction) -> ForgeActResult {
+        write::act(cx, action)
+    }
+
+    fn act_lookup(&self, cx: &Cx, action: &ForgeAction, since_ms: u64) -> Result<Option<ForgeActResult>, ForgeError> {
+        lookup::lookup(cx, action, since_ms)
     }
 
     fn check(&self, cx: &Cx) -> Result<Checked, ForgeError> {
@@ -390,7 +400,7 @@ impl Backend for Gitlab {
 }
 
 #[cfg(test)]
-mod fake_server;
+pub(crate) mod fake_server;
 #[cfg(test)]
 mod fixture_tests;
 #[cfg(test)]

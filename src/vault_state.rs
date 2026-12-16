@@ -181,6 +181,40 @@ pub fn aside_name(path: &Path, what: &str) -> PathBuf {
     out
 }
 
+/// Keep `bytes`, a version of the file `path` that is not replaced but must not be lost, as `<name>.conflict-<date>` beside it, **once per version**
+/// (CFG-094, CFG-095, #1534): a file beside `path` whose name starts with `<name>.conflict-`, a regular file (no link) of the same length with the same
+/// bytes is that copy already, and its path is returned and none is made. A save that fails after the copy was made, and is tried again, so makes no
+/// second copy; the helper keeps no state, so it holds across a restart too. A candidate that cannot be read only means "not this one". `private`: a copy that
+/// may hold secrets (the settings file `config.toml`) is owner-only. Never over a file (`aside_name` picks a free name).
+pub fn keep_copy(path: &Path, bytes: &[u8], private: bool) -> std::io::Result<PathBuf> {
+    if let Some(found) = find_copy(path, bytes) {
+        return Ok(found);
+    }
+    let copy = aside_name(path, "conflict");
+    if private {
+        crate::fsutil::create_new_private(&copy, bytes)?;
+    } else {
+        crate::fsutil::create_new(&copy, bytes)?;
+    }
+    Ok(copy)
+}
+
+/// The copy [`keep_copy`] made of `bytes` before, the first by name when there are several.
+fn find_copy(path: &Path, bytes: &[u8]) -> Option<PathBuf> {
+    let (dir, name) = (path.parent()?, path.file_name()?.to_string_lossy().into_owned());
+    let prefix = format!("{name}.conflict-");
+    let mut found: Vec<PathBuf> = std::fs::read_dir(dir)
+        .ok()?
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().starts_with(&prefix))
+        .map(|e| e.path())
+        .filter(|p| std::fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_file() && m.len() == bytes.len() as u64))
+        .filter(|p| crate::fsutil::read(p).is_ok_and(|b| b == bytes))
+        .collect();
+    found.sort();
+    found.into_iter().next()
+}
+
 // ---------------------------------------------------------------------------------------------
 // The vault's own files
 
@@ -1570,9 +1604,11 @@ impl VaultData {
         let mut merged_settings: VaultSettings = serde_json::from_value(Value::Object(merged)).map_err(|e| format!("The vault settings could not be merged with the file: {e}"))?;
         merged_settings.sync_people_dir();
         if !clash.is_empty() {
-            let copy = aside_name(&path, "conflict");
-            crate::fsutil::create_new(&copy, &disk_bytes).map_err(|e| format!("The vault settings were changed elsewhere and their copy could not be kept ({e}); this change is kept and the file is left alone."))?;
-            copies.push((copy, clash));
+            // one copy for each version of the other file: a save that failed after this and is tried again finds its copy (CFG-095, #1534)
+            let copy = keep_copy(&path, &disk_bytes, false).map_err(|e| format!("The vault settings were changed elsewhere and their copy could not be kept ({}); this change is kept and the file is left alone.", e.kind()))?;
+            if !copies.iter().any(|(c, _)| *c == copy) {
+                copies.push((copy, clash));
+            }
         }
         // `self.settings`, the stamp and the base are set only when the write went through
         self.write_settings(&path, Some(&disk_bytes), merged_settings)
@@ -1636,7 +1672,7 @@ fn rescue_file(dir: &Path, root: &Path) -> PathBuf {
 /// The three-way merge of one value (CFG-094): `base` is what was loaded, `ours` what is in memory and `theirs` what the file holds now. A value changed on one
 /// side only is that side's; objects changed on both sides are merged key by key (so two add-ons, or two keys of one table, never clash); arrays and scalars are whole
 /// values, and one changed on both sides to different values takes ours and is named in `clash` (its path, dots between the keys).
-fn merge_value(path: &str, base: Option<&Value>, ours: Option<&Value>, theirs: Option<&Value>, clash: &mut Vec<String>) -> Option<Value> {
+pub(crate) fn merge_value(path: &str, base: Option<&Value>, ours: Option<&Value>, theirs: Option<&Value>, clash: &mut Vec<String>) -> Option<Value> {
     if ours == base {
         return theirs.cloned();
     }
@@ -2444,6 +2480,116 @@ mod tests {
         assert_eq!(std::fs::read(&copies[0]).unwrap(), theirs.to_vec());
         assert_eq!(d.notices.len(), 1);
         assert!(d.notices[0].contains("bibliography") && d.notices[0].contains("settings.json.conflict-"), "{:?}", d.notices);
+    }
+
+    // spec: CFG-095, CFG-094
+    #[test]
+    fn cfg_095_a_clash_whose_write_fails_several_times_leaves_one_copy_and_the_notice_comes_once_when_a_save_goes_through() {
+        use shale_fsio::fault::{self, Fault, Step};
+        let theirs = r#"{"version": 1, "bibliography": "theirs.bib"}"#;
+        let (root, mut d) = vault_with("copy-once", r#"{"version": 1, "bibliography": "old.bib"}"#);
+        let file = VaultData::settings_path(&root);
+        if !shale_fsio::exchange_supported(file.parent().unwrap()) {
+            return;
+        }
+        crate::fsutil::write_atomic(&file, theirs.as_bytes()).unwrap();
+        d.settings.bibliography = "mine.bib".into();
+        let mut told = Vec::new();
+        for _ in 0..3 {
+            // the exchange is the step of the replace only, the copy is made without one
+            let armed = fault::arm(Step::Exchange, 0, Fault::Error);
+            told.push(d.save_settings().unwrap_err());
+            drop(armed);
+            // the break: in `save_settings_try` call `aside_name` and `create_new` as before instead of `keep_copy` (or delete the `find_copy` look at the start of `keep_copy`): one more copy at each try
+            assert_eq!(settings_copies(&root), [theirs.to_string()], "one copy for the one version of the other file, however often the write fails");
+            assert!(d.notices.is_empty(), "the notice comes when a save goes through");
+        }
+        assert!(told.iter().all(|t| *t == told[0]), "the same text each time, so the window tells it once: {told:?}");
+        d.save_settings().unwrap();
+        assert_eq!(on_disk(&root)["bibliography"], "mine.bib");
+        assert_eq!(settings_copies(&root), [theirs.to_string()]);
+        assert_eq!(d.notices.len(), 1, "{:?}", d.notices);
+        assert!(d.notices[0].contains("settings.json.conflict-"), "{:?}", d.notices);
+    }
+
+    // spec: CFG-095, CFG-094
+    #[test]
+    fn cfg_095_a_second_and_different_version_of_the_other_file_gets_its_own_copy() {
+        use shale_fsio::fault::{self, Fault, Step};
+        let (t1, t2) = (r#"{"version": 1, "bibliography": "theirs1.bib"}"#, r#"{"version": 1, "bibliography": "theirs2.bib"}"#);
+        let (root, mut d) = vault_with("copy-two", r#"{"version": 1, "bibliography": "old.bib"}"#);
+        let file = VaultData::settings_path(&root);
+        if !shale_fsio::exchange_supported(file.parent().unwrap()) {
+            return;
+        }
+        d.settings.bibliography = "mine.bib".into();
+        for theirs in [t1, t2] {
+            crate::fsutil::write_atomic(&file, theirs.as_bytes()).unwrap();
+            let armed = fault::arm(Step::Exchange, 0, Fault::Error);
+            assert!(d.save_settings().is_err());
+            drop(armed);
+        }
+        // the break: in `find_copy` delete the `crate::fsutil::read(p).is_ok_and(|b| b == bytes)` filter (any copy of the same length is taken for the copy: the second version is lost)
+        let mut want = [t1.to_string(), t2.to_string()];
+        want.sort();
+        assert_eq!(settings_copies(&root), want, "each version of the other file is kept once");
+    }
+
+    // spec: CFG-095
+    #[test]
+    fn cfg_095_keep_copy_uses_a_copy_of_the_same_bytes_and_ignores_what_is_no_regular_file_of_those_bytes() {
+        let dir = tmp("keep-copy");
+        let file = dir.join("settings.json");
+        std::fs::write(&file, b"current").unwrap();
+        // a folder of that name, a file of the same length with other bytes, and a file of other length
+        std::fs::create_dir(dir.join("settings.json.conflict-0-dir")).unwrap();
+        std::fs::write(dir.join("settings.json.conflict-1-other"), b"theirX0").unwrap();
+        std::fs::write(dir.join("settings.json.conflict-2-short"), b"the").unwrap();
+        let first = keep_copy(&file, b"theirs0", false).unwrap();
+        assert_eq!(std::fs::read(&first).unwrap(), b"theirs0");
+        assert!(first.file_name().unwrap().to_string_lossy().starts_with("settings.json.conflict-"));
+        // the break: in `keep_copy` delete the early `return Ok(found)` (a second copy is made)
+        assert_eq!(keep_copy(&file, b"theirs0", false).unwrap(), first, "found again, none made");
+        assert_eq!(keep_copy(&file, b"theirs0", true).unwrap(), first, "also for a private one: it is the same version");
+        let count = |d: &Path| std::fs::read_dir(d).unwrap().count();
+        assert_eq!(count(&dir), 5, "the file, three other entries, the copy and no more");
+        let second = keep_copy(&file, b"theirs1", false).unwrap();
+        assert_ne!(second, first, "other bytes, own copy");
+        assert_eq!(std::fs::read(&second).unwrap(), b"theirs1");
+        // a file that names the copy of another file is not a candidate
+        std::fs::write(dir.join("other.json.conflict-9"), b"theirs2").unwrap();
+        let third = keep_copy(&file, b"theirs2", false).unwrap();
+        assert_eq!(std::fs::read(&third).unwrap(), b"theirs2");
+        assert!(third.file_name().unwrap().to_string_lossy().starts_with("settings.json.conflict-"));
+    }
+
+    // spec: CFG-095
+    #[cfg(unix)]
+    #[test]
+    fn cfg_095_keep_copy_does_not_take_a_link_for_the_copy_and_a_private_copy_is_owner_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tmp("keep-copy-link");
+        let file = dir.join("settings.json");
+        let elsewhere = tmp("keep-copy-link-target");
+        std::fs::write(elsewhere.join("t"), b"theirs").unwrap();
+        std::os::unix::fs::symlink(elsewhere.join("t"), dir.join("settings.json.conflict-0-link")).unwrap();
+        // the break: in `find_copy` read the candidate with `std::fs::metadata` instead of `symlink_metadata` (a link to a file of the same bytes is taken)
+        let copy = keep_copy(&file, b"theirs", true).unwrap();
+        assert!(std::fs::symlink_metadata(&copy).unwrap().file_type().is_file(), "a file of its own, not the link");
+        assert_ne!(copy, dir.join("settings.json.conflict-0-link"));
+        // the break: in `keep_copy` call `create_new` also when `private` is set
+        assert_eq!(std::fs::metadata(&copy).unwrap().permissions().mode() & 0o777, 0o600);
+    }
+
+    // spec: CFG-094, CFG-095
+    #[test]
+    fn cfg_094_a_list_changed_on_both_sides_is_one_value_and_takes_ours_as_before() {
+        // the lists of entries with an identity are merged entry by entry for `config.toml` only (`config/merge.rs`, CFG-095): `merge_value` and the vault settings stay as they were
+        let (base, ours, theirs) = (serde_json::json!({"a": [1]}), serde_json::json!({"a": [2]}), serde_json::json!({"a": [3]}));
+        let mut clash = Vec::new();
+        // the break: in `merge_value` handle `(Value::Array, Value::Array)` entry by entry
+        let merged = merge_value("", Some(&base), Some(&ours), Some(&theirs), &mut clash).unwrap();
+        assert_eq!((merged, clash), (serde_json::json!({"a": [2]}), vec!["a".to_string()]));
     }
 
     // spec: CFG-094

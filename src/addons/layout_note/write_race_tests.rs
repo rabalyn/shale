@@ -24,7 +24,8 @@ impl Rig {
     /// The note of the ticket with the section body `body`, written now.
     fn write(&mut self, body: &str) -> Result<(PathBuf, Change), String> {
         let layout = zammad_layout();
-        let ctx = Ctx { layout: &layout, account: Path::new("addons/Zammad"), fetch: None, max_file_bytes: 1000, item: None, rescan: None, hold: &free_hold, scratch: &self.scratch };
+        let failed = crate::vault::FailedTexts::default();
+        let ctx = Ctx { layout: &layout, account: Path::new("addons/Zammad"), fetch: None, max_file_bytes: 1000, item: None, rescan: None, hold: &free_hold, scratch: &self.scratch, failed: &failed };
         let mut p = item(7, "Printer");
         p.sections = vec![section("1", body)];
         write(&self.root, &ctx, &mut self.index, &p).map(|w| (w.path, w.change))

@@ -14,11 +14,11 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-const NOTE: &str = "addons/Chat/ada-x/Dev/2026/11/Dev 2026-11-27.md";
-const SECRET: &str = "secret below two";
+pub(super) const NOTE: &str = "addons/Chat/ada-x/Dev/2026/11/Dev 2026-11-27.md";
+pub(super) const SECRET: &str = "secret below two";
 const NEIGHBOUR: &str = "neighbour below three";
 const MINE: &str = "mine, above every message";
-const TWO: &str = "m-0000000000000002";
+pub(super) const TWO: &str = "m-0000000000000002";
 /// An answer that is later than every commit of a test: all the history is "older than the answer".
 const ANSWERED: i64 = 4_000_000_000;
 
@@ -40,7 +40,7 @@ fn versions() -> [String; 3] {
     [text(&plain, &above), text(&blocks, &above), text(&later, &above)]
 }
 
-fn red() -> Redaction {
+pub(super) fn red() -> Redaction {
     Redaction { note: NOTE.into(), event_id: String::new(), also: vec![], files: vec![], blocks_of: Some(TWO.into()), blocks: vec![value(SECRET)], answered: ANSWERED }
 }
 
@@ -298,7 +298,7 @@ fn objects_of(env: &Env, dir: &Path) -> String {
     String::from_utf8_lossy(&env.git.run(dir, &[std::ffi::OsStr::new("cat-file"), std::ffi::OsStr::new("--batch-all-objects"), std::ffi::OsStr::new("--batch")]).unwrap().stdout).into_owned()
 }
 
-fn with_blocks(blocks: &[&str]) -> String {
+pub(super) fn with_blocks(blocks: &[&str]) -> String {
     text(&[msg(1, "hello", &[]), msg(2, "world", blocks), msg(3, "bye", &[NEIGHBOUR])], "")
 }
 

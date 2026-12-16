@@ -1442,7 +1442,10 @@ impl ShaleApp {
             let close_asked = resp.should_close();
             // the Word files are converted: go on with the import (IMP-035)
             let asked = st.1;
-            self.take_import_picks(d);
+            // the button of an importer: its add-on's page takes the place of this dialog (EXT-244)
+            if self.take_import_picks(d) {
+                keep = false;
+            }
             let action = asked.or_else(|| d.poll_conversion().then_some(crate::import::dialog::ImportAction::Import));
             if let Some(a) = action {
                 if self.import_action(d, a) {
@@ -1535,9 +1538,7 @@ impl ShaleApp {
         if let Modal::ExportDocx(d) = &mut modal {
             keep &= self.docx_export_modal(&ctx, d);
         }
-        if keep && self.modal.is_none() {
-            self.modal = Some(modal);
-        }
+        self.put_back_modal(modal, keep);
     }
 }
 

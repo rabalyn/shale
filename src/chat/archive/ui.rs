@@ -211,35 +211,6 @@ pub fn waiting_strip(ui: &mut Ui, line: &str, rects: &mut Vec<(String, Rect)>) -
     cancel
 }
 
-/// What the person chose in the window that waits for a chat save before the program closes (CHAT-581).
-#[derive(Debug, PartialEq, Eq)]
-pub enum CloseAnswer {
-    /// the save stays where it is and the window stays open
-    Stay,
-    /// the saves that wait are given up and the window closes
-    CloseWithoutSaving,
-}
-
-/// "A chat save is not finished": the window of a close that waits for a save (CHAT-581), with the reason (what it waits for, or why a save failed), "Close without
-/// saving" and "Stay".
-pub fn closing_window(ctx: &egui::Context, text: &str, rects: &mut Vec<(String, Rect)>) -> Option<CloseAnswer> {
-    let mut answer = None;
-    egui::Window::new("A chat save is not finished").collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO).show(ctx, |ui| {
-        ui.set_max_width(420.0);
-        ui.label(text);
-        ui.horizontal(|ui| {
-            for (name, label, a) in [("closing-discard", "Close without saving", CloseAnswer::CloseWithoutSaving), ("closing-stay", "Stay", CloseAnswer::Stay)] {
-                let b = ui.button(label);
-                rects.push((name.into(), b.rect));
-                if b.clicked() {
-                    answer = Some(a);
-                }
-            }
-        });
-    });
-    answer
-}
-
 /// "1 file" or "3 files".
 pub fn files_text(n: usize) -> String {
     format!("{n} {}", if n == 1 { "file" } else { "files" })

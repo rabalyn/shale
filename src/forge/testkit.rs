@@ -66,6 +66,8 @@ pub struct H {
     /// Every command the fake source was given.
     pub log: Arc<Mutex<Vec<ForgeCommand>>>,
     pub extra: Arc<Mutex<Vec<ForgeUpdate>>>,
+    /// What the fake source answers to a write and to a look.
+    pub plan: Arc<Mutex<fake::Plan>>,
 }
 
 impl H {
@@ -80,10 +82,53 @@ impl H {
         st.sync_accounts(&fake::accounts());
         let inner = FakeSource::new(st.waker());
         let log = inner.log.clone();
+        let plan = inner.plan.clone();
         let extra: Arc<Mutex<Vec<ForgeUpdate>>> = Arc::default();
         st.set_source(Box::new(Scripted { inner, extra: extra.clone() }));
         let r = Some(ForgeRef::new(fake::FORGEJO, fake::MAIN_REPO, kind));
-        H { ctx, t: 0.0, st, pane: ForgePane::default(), r, text: vec![], width: 1100.0, height: 700.0, copied: None, log, extra }
+        H { ctx, t: 0.0, st, pane: ForgePane::default(), r, text: vec![], width: 1100.0, height: 700.0, copied: None, log, extra, plan }
+    }
+
+    /// The same window with a file of drafts in a folder of its own (the folder goes when the returned guard is dropped).
+    pub fn with_drafts(kind: ItemKind) -> (H, test_dir::TestDir) {
+        let dir = test_dir::TestDir::new("forge-drafts");
+        let mut h = H::demo(kind);
+        h.st.composer = super::composer::Composer::new(super::drafts::Store::at(dir.join("forge-drafts").join("drafts.json")));
+        (h, dir)
+    }
+
+    /// The same window over the file of drafts at `path` (a window of the next run of Shale: what an earlier one saved is there).
+    pub fn with_drafts_at(kind: ItemKind, path: std::path::PathBuf) -> H {
+        let mut h = H::demo(kind);
+        h.st.composer = super::composer::Composer::new(super::drafts::Store::at(path));
+        h
+    }
+
+    /// Opens the detail of item `id` of the list in a window tall enough to paint what is far down the pane, until its comment box is there.
+    pub fn open_item(&mut self, id: &str) {
+        self.height = 4000.0;
+        let r = self.r.clone().unwrap();
+        self.st.ui_of(&r).sel = Some(id.into());
+        self.settle("the detail", |h| h.rect("forge:open-browser").is_some());
+        self.frame(vec![]);
+        self.frame(vec![]);
+    }
+
+    /// Types into a control of the tab: a click on it, then the text.
+    pub fn type_into(&mut self, key: &str, text: &str) {
+        self.click(key);
+        self.frame(vec![Event::Text(text.into())]);
+        self.frame(vec![]);
+    }
+
+    /// The writes the source was given, in order.
+    pub fn acts(&self) -> Vec<(u64, Act)> {
+        self.log.lock().unwrap().iter().filter_map(|c| if let ForgeCommand::Act { send, act, .. } = c { Some((*send, act.clone())) } else { None }).collect()
+    }
+
+    /// The looks the source was given.
+    pub fn lookups(&self) -> usize {
+        self.log.lock().unwrap().iter().filter(|c| matches!(c, ForgeCommand::ActLookup { .. })).count()
     }
 
     /// The same window over a source that never answers.

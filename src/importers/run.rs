@@ -229,9 +229,14 @@ pub fn run(job: &Job, launcher: &mut dyn Launcher, control: &mut dyn Control) ->
     Ok(collected)
 }
 
+/// The `ssp/hello` the host sends an importer's helper (a test that plays the host sends this one, #1467).
+pub(crate) fn hello() -> Hello {
+    Hello::new(vec![ProtocolVersion::CURRENT, ProtocolVersion::new(1, 1)], &[feature::IMPORTERS])
+}
+
 /// `ssp/hello` both ways: the helper must be the add-on it should be and list the feature `importers`.
 fn handshake(wire: &mut Wire, addon: &str, control: &mut dyn Control) -> Result<(), Stop> {
-    let ours = Hello::new(vec![ProtocolVersion::CURRENT, ProtocolVersion::new(1, 1)], &[feature::IMPORTERS]);
+    let ours = hello();
     let answer = wire.call(methods::HELLO, json!(ours), control)?;
     let theirs: Hello = serde_json::from_value(answer).map_err(|e| failed(format!("the importer's hello is not what the protocol says ({e})")))?;
     crate::extension::check::check_hello(&theirs, addon).map_err(|e| failed(format!("the importer is refused: {e}")))?;

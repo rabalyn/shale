@@ -762,4 +762,17 @@ What you may notice:
   frames.
 - **A screen reader reads the part in the text box**, not the whole note (a tree of the whole note for screen readers is planned, #914).
 
+# A note that cannot be read
+
+Shale never replaces a file it could not read. A note whose bytes are not text, and a note that makes Shale itself fail while it reads it
+(an error in Shale, not in your note), are both opened as **a note that cannot be read**: it stays in the file list, it opens read-only with
+the reason ("Shale had an error while reading it"), and Shale does not change the file. No save, rename of a note it links to, checkbox,
+property change or link fix touches it, and no sync or push treats it as deleted (a push to a wiki waits and names the note). A toast
+names it once: “Plan” could not be read because of an error in Shale. Its file is unchanged. Several at once are one toast with the count.
+When you change the file with another program, or fix it in a text editor, Shale reads it again and it is a normal note. Shale writes a report of the error in its folder of
+crash reports; please send it so that the error can be fixed.
+
+If the text you **type** makes the reading fail, nothing you typed is lost: the note stays open and editable, and it is saved as usual. Until
+the text reads again, search and the link lists do not see it.
+
 #userguide #editor
