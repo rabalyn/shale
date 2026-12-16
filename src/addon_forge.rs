@@ -4,10 +4,11 @@
 //! keyring) is what reaches it. Before #1467 the real add-on ran only in the crate's own `server_tests.rs`, with a hello that the test wrote itself, so a host that stopped
 //! offering `forge` would not have been noticed here.
 //!
-//! * [`frg_130_the_window_offers_the_forge_add_on_the_forge_feature_and_everything_its_hello_needs`]: the window's list of features against the add-on's own hello, no process.
+//! * [`ext_413_the_window_offers_the_forge_add_on_the_forge_feature_and_everything_its_hello_needs`]: the window's list of features against the add-on's own hello, no process.
 //! * [`ext_413_the_real_forge_add_on_behind_the_window_host_lists_rows_from_the_pretend_github_and_never_holds_the_token`]: the whole way, through `AddonsApp`.
 
 use crate::extension::accounts::{model, Account};
+use crate::extension::app::target::record_of;
 use crate::extension::app::testkit::{linux, waker, window_hello, VERSION};
 use crate::extension::app::{AddonsApp, Env, Launchers};
 use crate::extension::launch::{InProcessPipes, Launcher};
@@ -94,7 +95,7 @@ fn answer(github: &Mutex<FakeGithub>, method: &str, path: &str, headers: &str) -
 
 // spec: EXT-413, EXT-300, EXT-004
 #[test]
-fn frg_130_the_window_offers_the_forge_add_on_the_forge_feature_and_everything_its_hello_needs() {
+fn ext_413_the_window_offers_the_forge_add_on_the_forge_feature_and_everything_its_hello_needs() {
     let manifest: Manifest = toml::from_str(shale_addon_forge::MANIFEST).expect("the manifest of the add-on reads");
     // the hello the window sends this add-on, from the list `AddonsApp::start` uses, against the one the add-on's own code answers with
     let ours = window_hello(ID, &manifest);
@@ -135,8 +136,10 @@ fn ext_413_the_real_forge_add_on_behind_the_window_host_lists_rows_from_the_pret
     let mut account = Account::new(&schema);
     account.id = ACCOUNT.to_string();
     account.name = "Forge".to_string();
-    account.url = base.clone();
+    account.url = base;
     account.values.insert("kind".into(), json!("github"));
+    // the settings of the account as the window tells them, made by the code of the app (EXT-104)
+    let record = record_of(&account, app.manifest(ID).as_ref());
     let mut addons = Map::new();
     model::upsert(&mut addons, ID, account);
     let _token = Token;
@@ -147,8 +150,7 @@ fn ext_413_the_real_forge_add_on_behind_the_window_host_lists_rows_from_the_pret
     app.sync_accounts(&addons, &[], &crate::vault_state::VaultSettings::default());
     let ask = |method: &str, params: Value| app.request(ID, method, params).expect("the add-on is started").wait(Duration::from_secs(120)).expect("the add-on answered");
 
-    // the account's settings, as the window's source tells them (EXT-104: never the token), then a page of issues through the host's `http/request`
-    let record = json!({"name": "Forge", "url": base, "folder": "", "kind": "github", "write": false, "token": {"stored": true}});
+    // the account's settings, as the window's source sends them, then a page of issues through the host's `http/request`
     let told = ask(methods::INVOKE, json!({"account": ACCOUNT, "action": "account", "record": record})).expect("the account is told");
     let page = ask(FORGE_LIST, json!({"account": ACCOUNT, "repo": REPO, "kind": "issue", "page": 2, "per_page": 30})).expect("the list is answered");
     let list: ForgeListAnswer = serde_json::from_value(page.clone()).expect("a list answer");
