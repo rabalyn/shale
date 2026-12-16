@@ -3,7 +3,7 @@
 use crate::git::tests::{write, Env};
 use crate::git::*;
 use crate::gitsync::{connect, sync, Report};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 fn opts(env: &Env) -> Options {
     Options { private_folders: vec!["Adressbuch".into()], ..env.opts("test") }
@@ -241,7 +241,7 @@ fn the_list_of_checked_files_is_read_back_and_a_broken_one_is_empty() {
     assert!(!guard::Checked::load(&v).has("A/b.md", "abc"));
     write(&v, guard::CHECKED, "not json");
     assert!(!guard::Checked::load(&v).has("A/b.md", "abc"));
-    let f = guard::Finding { path: "A/b.md".into(), blob: "abc".into(), why: guard::Why::Folder("A".into()), committed: false };
+    let f = guard::Finding { path: "A/b.md".into(), at: "A/b.md".into(), blob: "abc".into(), why: guard::Why::Folder("A".into()), committed: false };
     guard::approve(&v, std::slice::from_ref(&f)).unwrap();
     let c = guard::Checked::load(&v);
     assert!(c.has("A/b.md", "abc") && !c.has("A/b.md", "abd") && !c.has("A/c.md", "abc"));
@@ -373,7 +373,7 @@ fn sync_102_a_vault_that_cannot_be_opened_holds_the_files_instead_of_letting_the
     // a file where the vault should be: it cannot be opened, so the contacts are not known
     let not_a_vault = dir.join("blocker");
     crate::fsutil::write_atomic(&not_a_vault, b"x").unwrap();
-    let files = [("Note.md".to_string(), "0".repeat(40)), ("Docs/picture.png".to_string(), "1".repeat(40))];
+    let files = [(PathBuf::from("Note.md"), "0".repeat(40)), (PathBuf::from("Docs/picture.png"), "1".repeat(40))];
     let held = guard::findings(&env.git, &not_a_vault, &[], &files, false);
     assert_eq!(held.iter().map(|f| (f.path.as_str(), f.why.clone())).collect::<Vec<_>>(), [("Note.md", guard::Why::Found(Kind::Unread, 0)), ("Docs/picture.png", guard::Why::Found(Kind::Unread, 0))]);
     assert!(guard::Why::Found(Kind::Unread, 0).words().contains("could not finish"));
