@@ -43,7 +43,11 @@ impl ShaleApp {
             ("the reading of Paperless documents for previews", self.dms.previews.busy()),
             (
                 "the Paperless transfers",
-                !self.dms.downloads.is_empty() || !self.dms.uploads.is_empty() || matches!(&self.modal, Some(super::Modal::PaperlessUpload(d)) if matches!(&d.stage, crate::dms::upload_ui::Stage::Details(f) if f.loading())),
+                !self.dms.downloads.is_empty()
+                    || !self.dms.uploads.is_empty()
+                    || !self.dms.arrived.is_empty()
+                    || !self.dms.uploaded.is_empty()
+                    || matches!(&self.modal, Some(super::Modal::PaperlessUpload(d)) if matches!(&d.stage, crate::dms::upload_ui::Stage::Details(f) if f.loading())),
             ),
             ("the accounts of the add-ons", self.addons_app.busy()),
             ("the loading of the feeds", self.social.feeds.values().any(|f| matches!(f, crate::social::state::FeedsState::Loading)) || self.social.timelines.values().any(|t| t.loading || t.checking || t.filling)),

@@ -63,6 +63,10 @@ impl ShaleApp {
         links::publish(ctx, Recogniser::of(&self.vdata.settings.paperless), &self.dms.previews.shared);
         self.dms.previews.pump(&self.busy, ctx);
         self.dms_upload_tick(ctx);
+        // what arrived while the files of the vault were busy is written as soon as they are free (SYNC-147)
+        for (r, blob) in std::mem::take(&mut self.dms.arrived) {
+            self.dms_arrived(r, blob);
+        }
         let mut waiting = Vec::new();
         for r in std::mem::take(&mut self.dms.downloads) {
             match r.job.try_recv() {
@@ -70,21 +74,31 @@ impl ShaleApp {
                 Err(TryRecvError::Disconnected) => self.toast("Paperless: the download stopped without an answer".to_string()),
                 Ok(Err(panic)) => self.toast(format!("Paperless: {panic}")),
                 Ok(Ok(Err(e))) => self.toast(format!("Paperless: {e}. The note keeps the link.")),
-                Ok(Ok(Ok(blob))) => self.dms_arrived(&r, blob),
+                Ok(Ok(Ok(blob))) => self.dms_arrived(r, blob),
             }
         }
-        if !waiting.is_empty() {
+        if !waiting.is_empty() || !self.dms.arrived.is_empty() {
             ctx.request_repaint_after(Duration::from_millis(200));
         }
         self.dms.downloads = waiting;
     }
 
     /// A file has arrived: into the media folder, its origin recorded, the placeholder of the note replaced (DMS-040 to DMS-042).
-    fn dms_arrived(&mut self, r: &Running, blob: crate::dms::seam::Blob) {
+    ///
+    /// The download ran without the lock on the vault's files. When the lock is busy the file is kept (its temporary file stays) with its
+    /// download and tried again in the next frame; nothing that was downloaded is dropped (SYNC-147, #1367).
+    fn dms_arrived(&mut self, r: Running, blob: crate::dms::seam::Blob) {
         let (name, len) = (blob.name.clone(), blob.len);
         let Some(root) = self.vault.as_ref().map(|v| v.root.clone()).filter(|root| *root == r.vault) else {
             // the vault was closed or changed: nothing is written into the one that is open now
             blob.discard();
+            return;
+        };
+        let Some(tree) = self.try_hold_sync_tree() else {
+            if self.dms.arrived.is_empty() {
+                self.toast(crate::i18n::tr("paperless-tree-busy"));
+            }
+            self.dms.arrived.push((r, blob));
             return;
         };
         let saved = match fetch::save(&root, blob, &r.base, r.id, crate::time::now(), crate::media::local_date()) {
@@ -97,12 +111,14 @@ impl ShaleApp {
         let replacement = pick::arrived(&crate::media::link_for(&saved.rel), &r.base, r.id, &r.title);
         let seen = self.notes.get(&r.note).map(|d| d.text.clone()).or_else(|| self.vault.as_ref().and_then(|v| v.notes.get(&r.note)).map(|n| n.text.clone())).unwrap_or_default();
         let mut replaced = false;
+        // the file and the change of the note are one hold: the lock is not taken again below it
         let failed = self
-            .try_edit_note_text(&r.note, &seen, |t| {
+            .edit_note_text_held(&tree, &r.note, &seen, |t| {
                 replaced = t.contains(&r.link);
                 replaced.then(|| t.replacen(&r.link, &replacement, 1))
             })
             .err();
+        drop(tree);
         let file = crate::vault::rel_to_string(&saved.rel);
         self.toast(match (failed, saved.reused, replaced) {
             // the change was made for a text that is gone and was not written: the link is still the placeholder

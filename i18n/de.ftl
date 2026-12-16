@@ -1008,3 +1008,6 @@ note-read-failed-many = { $count } Notizen konnten wegen eines Fehlers in Shale 
 search-failed-list = Die Suche ist fehlgeschlagen, das ist also kein Ergebnis: Passende Notizen kann es trotzdem geben.
 settings-file-broken = Die Einstellungsdatei { $path } hat einen Fehler und wird nicht benutzt, bis er behoben ist. Änderungen im Einstellungsfenster werden nicht gespeichert, bis die Datei in Ordnung ist. Der Fehler: { $why }
 settings-file-start-left-alone = Änderungen im Einstellungsfenster werden nicht gespeichert, solange die Datei unangetastet bleibt.
+paste-tree-busy = Es wurde nichts eingefügt: Die Dateien des Vaults sind gerade von einer Synchronisierung oder einem Speichern in Benutzung, daher wurde keine Datei kopiert und die Notiz ist unverändert. Füge gleich noch einmal ein
+mail-tree-busy = Der Anhang wurde nicht gespeichert: Die Dateien des Vaults sind gerade von einer Synchronisierung oder einem Speichern in Benutzung. Die Mail bleibt offen; versuche es gleich noch einmal
+paperless-tree-busy = Paperless: Die Datei ist angekommen, aber die Dateien des Vaults sind gerade von einer Synchronisierung oder einem Speichern in Benutzung. Sie wird aufbewahrt und in den Vault gelegt, sobald sie frei sind

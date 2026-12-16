@@ -1149,6 +1149,13 @@ impl LinkAssist {
     /// Bring the picked file `src` into the vault as `how` says and put its link in the text.
     fn media_finish(&mut self, ui: &Ui, text: &mut String, m: &MediaTyped, src: &Path, how: Choice) -> (bool, Option<EditorAction>) {
         let MediaTyped { vault, start, cursor, .. } = *m;
+        // a copy writes into the vault: with the lock busy nothing is copied and the text stays as it is (SYNC-147)
+        let mut tree = None;
+        if how == Choice::Copy && !crate::media::take_tree(&mut tree, &vault.root) {
+            self.media.asking = None;
+            self.media.error = Some(crate::i18n::tr("paste-tree-busy"));
+            return (false, None);
+        }
         match crate::media::intake::bring(&vault.root, vault.libraries(), src, how, crate::media::local_date()) {
             Ok(taken) => {
                 let link = taken.link();
