@@ -124,7 +124,8 @@ reads which files it leaves alone.
   does not remove the file from the history. The part lists the files that are **tracked and ignored**; **Stop tracking
   these files…** runs `git rm --cached` for them: they stay in your vault, the next sync removes them from the
   repository's current files, and **what was pushed before stays in the remote's history**. Another computer that
-  syncs removes its copy of those files from its vault.
+  syncs removes its copy of those files from its vault. Shale then asks git what it tracks: when git still tracks some of the
+  files, Shale says how many and the first name, as an error, instead of saying that all of them stopped.
 - **A public repository.** Shale cannot tell from an address whether a repository is public. On a service that hosts public
   repositories (GitHub, GitLab, Codeberg, …) it warns more strongly: check the repository's visibility before you sync personal data.
 

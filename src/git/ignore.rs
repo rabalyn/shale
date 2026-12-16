@@ -478,28 +478,39 @@ fn tracked_files(git: &Git, vault: &Path) -> Result<BTreeSet<String>, String> {
 
 // --- files that are tracked and ignored ------------------------------------------------------------------------
 
-/// The files git tracks that the vault's `.gitignore` now ignores (SYNC-093): ignoring does not remove them from git.
-pub fn tracked_but_ignored(git: &Git, vault: &Path) -> Result<Vec<String>, String> {
+/// The files git tracks that the vault's `.gitignore` now ignores (SYNC-093): ignoring does not remove them from git. Their paths are as git gives them, bytes
+/// included (a name that is not UTF-8 is still that file, #1484); [`super::names::show`] is for the words.
+pub fn tracked_but_ignored(git: &Git, vault: &Path) -> Result<Vec<PathBuf>, String> {
     if !is_repo(vault) {
         return Ok(vec![]);
     }
     let o = git.ok(vault, args!["ls-files", "-c", "-i", "--exclude-standard", "-z"])?;
-    let mut v: Vec<String> = o.stdout.split(|b| *b == 0).filter(|s| !s.is_empty()).map(|s| String::from_utf8_lossy(s).into_owned()).collect();
+    let mut v = super::names::paths(&o.stdout)?;
     v.sort();
     Ok(v)
 }
 
 /// `git rm --cached` for these files (SYNC-093): git stops tracking them and the files stay in the vault. The next
 /// sync commits the removal. What was pushed before stays in the history of the remote, and another device that
-/// syncs removes its copy of the file.
-pub fn stop_tracking(git: &Git, vault: &Path, files: &[String]) -> Result<(), String> {
+/// syncs removes its copy of the file. Each file is named by its own bytes (`:(literal)`, [`super::names::literal`]), so no other file is touched
+/// (#1484, SYNC-144). The answer is what git says afterwards (`ls-files` of the same names): the number of the files that are not tracked any more. When some
+/// still are, it is an error that says how many and the first name; the files stay in the vault in any case.
+pub fn stop_tracking(git: &Git, vault: &Path, files: &[PathBuf]) -> Result<usize, String> {
     if files.is_empty() {
-        return Ok(());
+        return Ok(0);
     }
+    let specs: Vec<OsString> = files.iter().map(|f| super::names::literal(f)).collect();
     let mut a: Vec<OsString> = ["rm", "--cached", "--quiet", "-r", "--ignore-unmatch", "--"].iter().map(OsString::from).collect();
-    a.extend(files.iter().map(|f| OsString::from(format!(":(literal){f}"))));
+    a.extend(specs.iter().cloned());
     let a: Vec<&OsStr> = a.iter().map(OsString::as_os_str).collect();
-    git.ok(vault, &a).map(|_| ())
+    git.ok(vault, &a)?;
+    let mut b: Vec<OsString> = ["ls-files", "-c", "-z", "--"].iter().map(OsString::from).collect();
+    b.extend(specs);
+    let b: Vec<&OsStr> = b.iter().map(OsString::as_os_str).collect();
+    let left = super::names::paths(&git.ok(vault, &b)?.stdout)?;
+    let Some(first) = left.first() else { return Ok(files.len()) };
+    let stayed = left.len().min(files.len());
+    Err(format!("Git still tracks {stayed} of the {} file(s), the first is “{}”; {} of them are not tracked any more. The files stay in this vault.", files.len(), super::names::show(first), files.len() - stayed))
 }
 
 // --- what can be told about a remote without the network ---------------------------------------------------------

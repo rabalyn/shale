@@ -71,6 +71,19 @@ pub fn raw_bytes(path: &Path) -> Vec<u8> {
     path.to_string_lossy().into_owned().into_bytes()
 }
 
+/// An argument or a name made of `bytes`: on Unix as they are, elsewhere as text (a name there is text; the bytes are UTF-8 when they come from [`arg`] or [`bytes_of`]).
+#[cfg(unix)]
+pub fn os_string(bytes: Vec<u8>) -> OsString {
+    use std::os::unix::ffi::OsStringExt;
+    OsString::from_vec(bytes)
+}
+
+/// An argument or a name made of `bytes`: on Unix as they are, elsewhere as text.
+#[cfg(not(unix))]
+pub fn os_string(bytes: Vec<u8>) -> OsString {
+    OsString::from(String::from_utf8_lossy(&bytes).into_owned())
+}
+
 /// The bytes of [`arg`]: what git reads on its standard input (`check-ignore --stdin -z`).
 pub fn bytes_of(path: &Path) -> Vec<u8> {
     if cfg!(unix) {
@@ -189,5 +202,15 @@ mod tests {
         assert_eq!(meta, "100644 0123 2");
         assert_eq!(p.as_os_str().as_bytes(), b"dir/a\tb\xe9.md");
         assert!(ls_entry(b"no tab here").is_err());
+    }
+
+    // spec: SYNC-144
+    #[cfg(unix)]
+    #[test]
+    fn sync_144_an_argument_made_of_bytes_keeps_every_byte() {
+        use std::os::unix::ffi::OsStrExt;
+        // the break: in `os_string` use `String::from_utf8_lossy` (the byte `\xe9` becomes the three bytes of U+FFFD, the name of another file)
+        assert_eq!(os_string(b"caf\xe9 ?1?\xff.bin".to_vec()).as_bytes(), b"caf\xe9 ?1?\xff.bin");
+        assert_eq!(os_string("caf\u{FFFD}".as_bytes().to_vec()).as_bytes(), "caf\u{FFFD}".as_bytes());
     }
 }

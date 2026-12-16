@@ -2491,7 +2491,7 @@ installer and `tlmgr` connect to the mirror only (SEC-060).
   `email`, `event`, `post` or `person`, is not committed or pushed and is listed with the reason; **Exclude them** adds a rule,
   **Push anyway (I checked)** lets it through and is remembered per file until the file changes (`.shale/push-checked.json`).
   Files that git tracks already but a rule ignores now are listed; **Stop tracking these files…** (`git rm --cached`) says that
-  they stay in the remote's history. On GitHub, GitLab, Codeberg and other services with public repositories a stronger warning
+  they stay in the remote's history, and afterwards says what git reports: when git still tracks some of them, how many and the first name (SYNC-144). On GitHub, GitLab, Codeberg and other services with public repositories a stronger warning
   says that Shale cannot tell from the address whether the repository is public.
 
   ![Settings → Sync: what is not synced](userguide/z_media/screenshots/settings-ignore.webp)
@@ -2620,7 +2620,7 @@ installer and `tlmgr` connect to the mirror only (SEC-060).
 - **Go back.** **Restore** snapshots the text you have, then puts the old text in the note as one new change (one
   undo step in an open note; an atomic save otherwise) and snapshots that with the version it came from;
   history is never reset or rewritten. Settings → Sync and the panel have **Restore a deleted note…**: notes deleted or moved
-  to the trash, newest first, written back at their path or at `Name (restored).md`. A rename or move and moving to the trash
+  to the trash, newest first, written back at their path or at `Name (restored).md` (a file name that is not valid text on Linux keeps its bytes, SYNC-144). A rename or move and moving to the trash
   make their own snapshots, so the history stays connected.
 - **Settings** (Settings → Sync, **File history**): on by default for every vault (`history.enabled`),
   `history.coalesce_minutes` (10), `history.idle_seconds` (60) and `history.show_panel` (the margin column). Without a usable git, history is off and
