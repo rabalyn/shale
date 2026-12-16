@@ -66,6 +66,9 @@ impl DiagramTab {
             Err(DiagramError::Cancelled) => {}
             Err(e) => {
                 self.mark_stale(&want.id);
+                if let Some((_, shown)) = self.cache.iter_mut().find(|(k, _)| *k == want.id) {
+                    shown.pictures.request_failed();
+                }
                 if want.why == Why::Gone {
                     if let Some((_, shown)) = self.cache.iter_mut().find(|(k, _)| *k == want.id) {
                         shown.regot = true;

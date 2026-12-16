@@ -82,6 +82,11 @@ pub(super) struct Polled {
 #[derive(Default)]
 pub(super) struct Pictures {
     slots: HashMap<String, Slot>,
+    /// The pictures of the page were asked for ([`Pictures::start`]): a file with no slot is then one over [`MAX_PICTURES`], which is failed. Before that (a page that was let go and is
+    /// asked for again) every picture is still on its way.
+    started: bool,
+    /// The request for the page failed: its pictures will not come.
+    failed: bool,
 }
 
 impl Pictures {
@@ -101,7 +106,7 @@ impl Pictures {
             };
             slots.insert(p.file.clone(), Slot::Fetching { reply: session.picture(&p.file, p.bytes), media: p.media.clone(), keep });
         }
-        Pictures { slots }
+        Pictures { slots, started: true, failed: false }
     }
 
     /// Takes in what came since the last frame: bytes become decode jobs, decoded images become textures. Never waits.
@@ -122,8 +127,14 @@ impl Pictures {
     pub(super) fn state(&self, pic: &Picture) -> PictureState {
         match self.slots.get(&pic.file) {
             Some(slot) => slot.kept().map(|h| PictureState::Ready(h.handle.id())).unwrap_or(if matches!(slot, Slot::Failed) { PictureState::Failed } else { PictureState::Loading }),
-            None => PictureState::Failed,
+            None if self.started || self.failed => PictureState::Failed,
+            None => PictureState::Loading,
         }
+    }
+
+    /// The request for the page whose pictures these are failed: until it is asked for again they are failed, not loading. A page whose pictures were asked for is left alone.
+    pub(super) fn request_failed(&mut self) {
+        self.failed = !self.started;
     }
 
     /// Whether some picture is still on its way (asked for, waiting for a decoder, or being decoded).
@@ -141,6 +152,8 @@ impl Pictures {
     pub(super) fn release(&mut self) -> bool {
         let any = !self.slots.is_empty();
         self.slots.clear();
+        self.started = false;
+        self.failed = false;
         any
     }
 
