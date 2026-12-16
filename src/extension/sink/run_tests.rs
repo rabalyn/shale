@@ -310,6 +310,23 @@ fn ext_200_the_push_and_its_dry_run_carry_the_files_held_back_and_never_open_the
     assert!(seen.params.lock().unwrap().clone().unwrap().held_back.is_empty());
 }
 
+// spec: EXT-201
+#[test]
+fn ext_201_a_push_whose_line_is_too_long_says_so_in_its_own_words_and_the_helper_is_never_asked() {
+    let r = rig("sink-run-too-long");
+    let (launcher, seen) = sink(Script::default());
+    let mut job = r.job(&[("A.md", "# A")]);
+    job.values.insert("note".to_string(), serde_json::Value::String("x".repeat(shale_source_protocol::framing::MAX_LINE)));
+    let report = push(launcher, job, &Cancel::default(), &no_progress).unwrap();
+    let s = &report.result.summary;
+    // the break: take the `MESSAGE_TOO_LONG` arm out of `ask_push` and the result blames the add-on: "the add-on stopped the push"
+    assert!(s.starts_with("Nothing was sent: what Shale has to tell the add-on about this push is too long (") && s.contains("bytes, at most 1048576"), "{s}");
+    assert!(!s.contains("stopped"), "{s}");
+    assert!(!s.contains("xxxx"), "no content: {s}");
+    assert_eq!(report.result.outcome, SinkOutcome::Failed);
+    assert!(seen.params.lock().unwrap().is_none(), "the helper never got sink/push");
+}
+
 // spec: EXT-159
 #[test]
 fn ext_159_the_warnings_of_the_plan_are_in_the_result_of_the_window_and_the_command_line_leaves_the_field_empty() {

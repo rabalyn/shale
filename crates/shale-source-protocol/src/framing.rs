@@ -15,6 +15,8 @@ pub const INVALID_PARAMS: i64 = -32602;
 pub const INTERNAL_ERROR: i64 = -32603;
 /// `ssp/hello` found no protocol major both sides speak (EXT-004).
 pub const NO_COMMON_VERSION: i64 = -32001;
+/// A message of the host was not sent because its line would be longer than [`MAX_LINE`] (EXT-201); `data` is `{"bytes": N}`, the size the line would have had.
+pub const MESSAGE_TOO_LONG: i64 = -32002;
 
 /// The id of a request: a number or a string, as in JSON-RPC.
 #[derive(Debug, Clone, PartialEq, Eq)]

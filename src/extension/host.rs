@@ -11,7 +11,7 @@ use super::services::ServiceHandler;
 use super::supervise::{idle_expired, Next, Restarts, Timing};
 use crate::chat::Waker;
 use serde_json::Value;
-use shale_source_protocol::framing::{message_line, FrameError, Id, LineError, Message, RpcError, INTERNAL_ERROR, MAX_LINE, METHOD_NOT_FOUND};
+use shale_source_protocol::framing::{message_line, FrameError, Id, LineError, Message, RpcError, INTERNAL_ERROR, MAX_LINE, MESSAGE_TOO_LONG, METHOD_NOT_FOUND};
 use shale_source_protocol::transport::Endpoint;
 use shale_source_protocol::{feature, methods, negotiate, Hello, Negotiated, ProtocolVersion};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -328,9 +328,14 @@ enum Unsent {
     TooLong(usize),
 }
 
+/// The error of a message of the host that is too long (EXT-201): the code is its own and the size is in `data`, so a caller can say it in its own words.
+fn too_long(bytes: usize, what: &str) -> RpcError {
+    RpcError { data: Some(serde_json::json!({ "bytes": bytes })), ..RpcError::new(MESSAGE_TOO_LONG, format!("{what} was not sent: its message is {bytes} bytes, more than the {MAX_LINE} bytes one line holds")) }
+}
+
 /// The error answer in place of an answer of the host that is too long (EXT-201): the helper that waits for the answer to `id` gets this, in words, and goes on.
 fn too_long_answer(id: Id, bytes: usize) -> Message {
-    Message::err(id, RpcError::new(INTERNAL_ERROR, format!("the host's answer is {bytes} bytes, more than the {MAX_LINE} bytes one line holds, so it was not sent")))
+    Message::err(id, too_long(bytes, "the host's answer"))
 }
 
 /// The line of a message that is no request of the host's own (an answer, a notification, the hello, a ping), or none (EXT-201): an answer that is too long is the
@@ -522,7 +527,7 @@ impl Supervisor {
             }
             Err(Unsent::TooLong(bytes)) => {
                 tracing::warn!(extension = %self.cfg.id, "the request {method} of {bytes} bytes was not sent: more than one line holds");
-                let _ = reply.send(Err(RpcError::new(INTERNAL_ERROR, format!("the request {method} was not sent: its message is {bytes} bytes, more than the {MAX_LINE} bytes one line holds"))));
+                let _ = reply.send(Err(too_long(bytes, &format!("the request {method}"))));
             }
             Err(Unsent::Closed) => drop(reply.send(Err(stopped()))),
         }

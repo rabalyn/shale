@@ -15,7 +15,7 @@ use crate::sinks::plan::Plan;
 use crate::sinks::spool::Spool;
 use crate::sinks::writeback::{self, Scope};
 use serde_json::{json, Map, Value};
-use shale_source_protocol::framing::{RpcError, INVALID_PARAMS};
+use shale_source_protocol::framing::{RpcError, INVALID_PARAMS, MAX_LINE, MESSAGE_TOO_LONG};
 use shale_source_protocol::{
     feature, methods, push_task_key, LineLevel, SinkChecked, SinkDecl, SinkEntriesParams, SinkHeld, SinkLine, SinkMode, SinkOpen, SinkOutcome, SinkPush, SinkResult, TaskCancel, TaskProgress, MAX_COPIED_BYTES, SINK_CHECK, SINK_ENTRIES,
     SINK_OPEN, SINK_PUSH,
@@ -204,9 +204,17 @@ fn ask_push(host: &Host, params: &SinkPush, (key, cancel, grace): (&str, &Cancel
             Ok(r) => (r, cancelled),
             Err(e) => (failed(format!("the add-on's result is not one: {e}"), SinkOutcome::Failed), cancelled),
         },
+        // EXT-201: the host could not send `sink/push` at all, which is no fault of the add-on
+        (Some(Err(e)), cancelled) if e.code == MESSAGE_TOO_LONG => (failed(too_long_words(&e), SinkOutcome::Failed), cancelled),
         (Some(Err(e)), cancelled) => (failed(format!("the add-on stopped the push: {}", e.message), SinkOutcome::Failed), cancelled),
         (None, _) => (failed("Cancelled: the add-on did not answer in time and was ended", SinkOutcome::Partly), true),
     }
+}
+
+/// What the person reads when the line of `sink/push` was too long (EXT-201): the size is in the error's `data`.
+fn too_long_words(e: &RpcError) -> String {
+    let bytes = e.data.as_ref().and_then(|d| d["bytes"].as_u64()).map_or_else(String::new, |n| format!("{n} bytes, "));
+    format!("Nothing was sent: what Shale has to tell the add-on about this push is too long ({bytes}at most {MAX_LINE}). Shorten the settings of the sink or narrow the notes it sends, then push again.")
 }
 
 /// The distinct files of the held-back list that a push writes the notes of (EXT-200): all of them for a full push, those of the chosen notes for a push of only some
