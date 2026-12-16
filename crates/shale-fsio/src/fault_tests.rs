@@ -942,6 +942,15 @@ fn data_004_the_mode_of_new_files_is_kept_for_a_folder_and_its_device() {
     assert_eq!(new_file_mode(&d), usual);
 }
 
+/// Whether the disk of the tests holds one file for `Plan.md` and `plan.md` (the usual disk of a Mac).
+#[cfg(unix)]
+fn ignores_letter_case(dir: &Path) -> bool {
+    fs::write(dir.join("Case-probe"), b"x").unwrap();
+    let one = fs::symlink_metadata(dir.join("case-probe")).is_ok();
+    fs::remove_file(dir.join("Case-probe")).unwrap();
+    one
+}
+
 /// Say again that the folder has neither a rename that never replaces nor a link (the plans of a test fire once, and the answer is not remembered).
 #[cfg(unix)]
 fn direct_again() {
@@ -955,15 +964,18 @@ fn direct_again() {
 #[test]
 fn data_013_where_the_folder_has_no_exclusive_rename_another_spelling_of_a_new_name_is_a_name_that_is_taken() {
     // A server that ignores letter case holds one file for `Plan.md` and `plan.md`: here the two are different files, so what stays tells whether the
-    // other spelling was refused (the old note whole, nothing made) or taken as an own file.
+    // other spelling was refused (the old note whole, nothing made) or taken as an own file. On a disk that ignores letter case itself (a Mac's)
+    // the name is found before any of that: it is refused all the same, the message says only that the file is there, and a plain
+    // `write_atomic` is a save of that very file, so it is not tried here.
     let d = quiet_dir("spelling-taken");
+    let one_name = ignores_letter_case(&d);
     let (other, mine) = (d.join("Plan.md"), d.join("plan.md"));
     fs::write(&other, b"the other note").unwrap();
     let armed = fault::arm(Step::OpenTemp, 99, Fault::Error);
     let refused = |what: &str, r: io::Result<()>| {
         let e = r.unwrap_err();
         assert_eq!(e.kind(), io::ErrorKind::AlreadyExists, "{what}: {e}");
-        assert!(e.to_string().contains("Plan.md"), "{what}: the error names the file that is there: {e}");
+        assert!(one_name || e.to_string().contains("Plan.md"), "{what}: the error names the file that is there: {e}");
         assert_eq!(fs::read(&other).unwrap(), b"the other note", "{what}");
         assert_eq!(names(&d), vec!["Plan.md"], "{what}: nothing was made");
     };
@@ -979,10 +991,12 @@ fn data_013_where_the_folder_has_no_exclusive_rename_another_spelling_of_a_new_n
     assert_eq!(r.unwrap_err().kind(), io::ErrorKind::AlreadyExists);
     assert_eq!(names(&d), vec!["Plan.md", "src.bin"]);
     fs::remove_file(d.join("src.bin")).unwrap();
-    direct_again();
-    refused("write_atomic to a missing file", write_atomic(&mine, b"mine"));
-    direct_again();
-    refused("write_atomic of an empty text", write_atomic(&mine, b""));
+    if !one_name {
+        direct_again();
+        refused("write_atomic to a missing file", write_atomic(&mine, b"mine"));
+        direct_again();
+        refused("write_atomic of an empty text", write_atomic(&mine, b""));
+    }
     direct_again();
     // a checked save of a file that is not there: the other spelling is "another program made it", so it is a conflict (the caller keeps its text
     // as a conflict copy), and nothing is written over the other note
@@ -997,8 +1011,15 @@ fn data_013_where_the_folder_has_no_exclusive_rename_another_spelling_of_a_new_n
     assert_eq!((fs::read(&other).unwrap(), fs::read(d.join("src.md")).unwrap()), (b"the other note".to_vec(), b"a third note".to_vec()));
     assert_eq!(names(&d), vec!["Plan.md", "src.md"]);
     drop(armed);
-    // a local disk has two files there, and is not asked anything new
-    create_new(&mine, b"mine").unwrap();
+    // a local disk that tells the two apart has two files there, and is not asked anything new; one that does not keeps the note that is there,
+    // with its own calls too
+    if one_name {
+        assert_eq!(create_new(&mine, b"mine").unwrap_err().kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(rename_noreplace(&d.join("src.md"), &mine).unwrap_err().kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(names(&d), vec!["Plan.md", "src.md"]);
+    } else {
+        create_new(&mine, b"mine").unwrap();
+    }
     assert_eq!(fs::read(&other).unwrap(), b"the other note");
 }
 
@@ -1158,32 +1179,39 @@ fn data_013_a_folder_that_only_changes_its_letter_case_goes_through_a_temporary_
 #[test]
 fn data_013_a_folder_with_another_spelling_above_a_new_name_makes_the_name_a_name_that_is_taken() {
     // `mkdir foo` next to `Foo` succeeded on the mount (the server holds ONE folder): here they are two folders, so what stays tells whether a new
-    // `foo/a.md` or a move into `foo` was refused (`Foo/a.md` whole, nothing made in `foo`) or taken as an own file
+    // `foo/a.md` or a move into `foo` was refused (`Foo/a.md` whole, nothing made in `foo`) or taken as an own file. A disk that ignores letter
+    // case itself (a Mac's) has the one folder `Foo` under both names: nothing new may be in it, and `write_atomic` is a save of `Foo/a.md`
     let d = quiet_dir("spelling-above");
+    let one_name = ignores_letter_case(&d);
     fs::create_dir_all(d.join("Foo/sub")).unwrap();
     fs::write(d.join("Foo/a.md"), b"the other note").unwrap();
-    fs::create_dir(d.join("foo")).unwrap();
+    if !one_name {
+        fs::create_dir(d.join("foo")).unwrap();
+    }
+    let untouched = if one_name { vec!["a.md", "sub"] } else { Vec::new() };
     let armed = fault::arm(Step::OpenTemp, 99, Fault::Error);
     let refused = |what: &str, r: io::Result<()>| {
         let e = r.unwrap_err();
         assert_eq!(e.kind(), io::ErrorKind::AlreadyExists, "{what}: {e}");
-        assert!(e.to_string().contains("Foo"), "{what}: the error names the folder that is there: {e}");
+        assert!((one_name && what == "create_new") || e.to_string().contains("Foo"), "{what}: the error names the folder that is there: {e}");
         assert_eq!(fs::read(d.join("Foo/a.md")).unwrap(), b"the other note", "{what}");
-        assert_eq!(names(&d.join("foo")), Vec::<String>::new(), "{what}: nothing was made in the new spelling");
+        assert_eq!(names(&d.join("foo")), untouched, "{what}: nothing was made in the new spelling");
     };
     // the break: delete the `folder_twin` block in `refuse_other_spelling` and in `case_twin_move`
     direct_again();
     refused("create_new", create_new(&d.join("foo/a.md"), b"mine"));
     direct_again();
     refused("create_new of another name", create_new(&d.join("foo/b.md"), b"mine"));
-    direct_again();
-    refused("write_atomic", write_atomic(&d.join("foo/a.md"), b"mine"));
-    direct_again();
-    refused("an empty text", write_atomic(&d.join("foo/a.md"), b""));
+    if !one_name {
+        direct_again();
+        refused("write_atomic", write_atomic(&d.join("foo/a.md"), b"mine"));
+        direct_again();
+        refused("an empty text", write_atomic(&d.join("foo/a.md"), b""));
+    }
     direct_again();
     // a checked save of a file that is not there: "another program made it", a conflict, nothing written
     assert_eq!(replace_if_unchanged_in(&d, &d.join("foo/a.md"), None, b"mine").unwrap(), Replaced::Changed { kept: None });
-    assert_eq!((fs::read(d.join("Foo/a.md")).unwrap(), names(&d.join("foo"))), (b"the other note".to_vec(), Vec::<String>::new()));
+    assert_eq!((fs::read(d.join("Foo/a.md")).unwrap(), names(&d.join("foo"))), (b"the other note".to_vec(), untouched.iter().map(|n| n.to_string()).collect()));
     direct_again();
     refused("a move into the folder", rename_noreplace(&d.join("Foo/a.md"), &d.join("foo/a.md")));
     assert_eq!(fs::read(d.join("Foo/a.md")).unwrap(), b"the other note");
@@ -1191,7 +1219,9 @@ fn data_013_a_folder_with_another_spelling_above_a_new_name_makes_the_name_a_nam
     direct_again();
     refused("a name two folders down", create_new(&d.join("foo/sub/x.md"), b"mine"));
     // a folder that is not made at all (the mkdir failed on the mount) is looked at the same way
-    fs::remove_dir(d.join("foo")).unwrap();
+    if !one_name {
+        fs::remove_dir(d.join("foo")).unwrap();
+    }
     direct_again();
     let e = create_new(&d.join("foo/a.md"), b"mine").unwrap_err();
     drop(armed);
