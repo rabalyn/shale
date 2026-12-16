@@ -826,10 +826,10 @@ impl Outbox {
                 s => format!("this mail is {}", s.label()),
             });
         }
-        // the person took it back: nothing marks it any more
-        self.release(account, id);
         item.state = State::Undone;
         self.write_item(&item)?;
+        // the person took it back and the mark `Undone` is written: nothing marks it any more (before that, a failed write leaves it Queued and held)
+        self.release(account, id);
         self.finish_undo(&item, now, date)
     }
 
@@ -870,8 +870,9 @@ impl Outbox {
         if matches!(item.state, State::Queued | State::Sending) {
             return Err("take it back first (Undo), it is waiting to be sent".into());
         }
+        self.put_away_all("outbox", account, id, date)?;
         self.release(account, id);
-        self.put_away_all("outbox", account, id, date)
+        Ok(())
     }
 
     /// The check at start-up (MAIL-130, MAIL-133). Run it once before anything is sent. Every entry is checked on its own: one that cannot be read
@@ -2117,6 +2118,7 @@ pub mod tests {
 
     // spec: MAIL-255, #1510
     // Take out the `self.release(…)` in `to_draft`, in the `Found::Absent` arm or in the `!= Queued` branch of `hold_for_person`: the mail stays in the held set.
+    // Move the `release` in `to_draft` back before `write_item`: the failed undo releases the mail, and the last three assertions fail.
     #[test]
     fn mail_255_a_held_mail_leaves_the_held_set_when_it_is_marked_gone_not_queued_any_more_taken_back_or_discarded() {
         let root = temp("held-leaves");
@@ -2142,5 +2144,13 @@ pub mod tests {
         std::fs::remove_file(entry_json(&root, &gone)).unwrap();
         assert!(!ob.hold_for_person("acct1", &gone, WHY).unwrap());
         assert!(ob.held_mails().is_empty(), "{:?}", ob.held_mails());
+        // an undo whose write fails leaves the entry Queued on disk, so it stays held and is not sent
+        let kept = q("kept");
+        ob.crash_at_step(0);
+        assert!(ob.undo("acct1", &kept, NOW, DATE).is_err());
+        ob.no_crash();
+        assert_eq!(ob.get("acct1", &kept).unwrap().state, State::Queued);
+        assert!(ob.is_held("acct1", &kept));
+        assert!(ob.begin_send("acct1", &kept, NOW + 1).is_err(), "still refused");
     }
 }

@@ -513,8 +513,9 @@ pub struct MailView {
     announced_local: bool,
     /// The ids of the accounts in the settings, as of the last frame (`None` before the first one).
     live_accounts: Option<HashSet<String>>,
-    /// The accounts that were in the settings in every frame since the start-up check began (`None` when no check runs). A queued mail of any other
-    /// account is held back when the check is done, though its account may be back by then (MAIL-255).
+    /// The accounts that were in the settings in every frame since Shale started, or since the last finished check (`None` after a check took it, until
+    /// the next frame while no check is done). A queued mail of any other account is held back when the next check is done, though its account may be
+    /// back by then (MAIL-255). `tick` makes and narrows it while `recovered` is false; `start_recovery` does not touch it, so two checks cannot reset it.
     live_throughout: Option<HashSet<String>>,
     /// The look for drafts and mails without an account in the settings was made (once per run, MAIL-255).
     away_checked: bool,
@@ -836,8 +837,9 @@ impl MailView {
     /// the app; returns true while something is going on (the window keeps repainting).
     pub fn tick(&mut self, cfg: &Config, wanted: bool) -> bool {
         let live: HashSet<String> = cfg.mail_accounts.iter().map(|a| a.id.clone()).collect();
-        if let Some(t) = self.live_throughout.as_mut() {
-            t.retain(|id| live.contains(id));
+        // from the first frame, and again after a new check began, until a check is done: nothing that happens in between can reset the set
+        if !self.recovered {
+            self.live_throughout.get_or_insert_with(|| live.clone()).retain(|id| live.contains(id));
         }
         self.live_accounts = Some(live);
         if wanted || !cfg.mail_accounts.is_empty() {
@@ -2366,7 +2368,6 @@ impl MailView {
         let ob = self.outbox.clone().unwrap_or_else(|| Arc::new(Outbox::new(&self.root)));
         self.outbox = Some(ob.clone());
         self.recovered = false;
-        self.live_throughout = Some(self.live_accounts.clone().unwrap_or_default());
         self.spawn(move || ob.recover(crate::time::now(), &crate::today::today_string()), |r| Event::Recovered(flatten(r)));
     }
 
@@ -3889,24 +3890,54 @@ mod tests {
     }
 
     // spec: MAIL-255, #1510
-    // Take out the `live_throughout` loop in `on_recovered` (or `self.live_throughout = Some(…)` in `start_recovery`): the account was away when the check started and is
-    // back when it ends, nothing holds the mail, and the connection counter is not 0.
+    // Take out the `live_throughout` loop in `on_recovered` (or make `tick` start the set only when a check starts): the account was away in the first frame and is back
+    // when the check ends, nothing holds the mail, and the connection counter is not 0.
+    // Which events can be taken in when: the first tick (no account, `wanted` false) only starts the look (`AwayMail`, a job); its answer and then the answer of the check
+    // (`Recovered`) are taken in by the later ticks, in which the account is back. The mail is in `local_items` only after `on_recovered`, so `hold_back_away` never sees it while
+    // the account is away; only `live_throughout` can hold it.
     #[test]
-    fn mail_255_an_account_that_was_away_while_the_start_up_check_ran_and_is_back_before_it_ends_holds_its_mail() {
-        let root = temp("away-during-check");
+    fn mail_255_an_account_that_was_away_in_the_first_frame_and_is_back_when_the_start_up_check_ends_holds_its_mail() {
+        let root = temp("away-first-frame");
         let acct = smtp_account("mail1");
         let item = queue_due(&root, &acct, "Away at the start");
         let on_disk = |state: State| Outbox::new(&root).get("mail1", &item.id).is_some_and(|i| i.state == state);
         let (mut v, connects) = counting_view(&root);
         let away = Config { mail_sync_minutes: 0, ..Config::default() };
         let back = Config { mail_accounts: vec![acct], mail_sync_minutes: 0, ..Config::default() };
-        // the check starts while the account is away; whether its answer is taken in with the next frame or a later one, the account is back by then
-        pump(&mut v, &away, true, "the store is open", |v| matches!(v.store, StoreState::Ready(_)));
+        v.tick(&away, false);
+        assert!(v.local_items.is_empty() && !v.recovered, "nothing has been taken in with the account away");
         pump(&mut v, &back, true, "the mail is marked", |_| on_disk(State::Failed));
         for _ in 0..200 {
             v.tick(&back, true);
         }
         assert_eq!(connects.load(Ordering::SeqCst), 0, "nothing was sent");
         assert!(on_disk(State::Failed));
+    }
+
+    // spec: MAIL-255, #1510
+    // Put `self.live_throughout = Some(…)` back into `start_recovery` (the second start overwrites the set with one that has the account): the mail is not held and `is_held` fails.
+    // Take out the `live_throughout.take()` in `on_recovered`'s loop: the same.
+    #[test]
+    fn mail_255_two_starts_of_the_check_do_not_reset_the_accounts_that_were_away() {
+        let root = temp("away-two-starts");
+        let acct = smtp_account("mail1");
+        let item = queue_due(&root, &acct, "Away, then back");
+        let (mut v, _connects) = counting_view(&root);
+        let away = Config { mail_sync_minutes: 0, ..Config::default() };
+        let back = Config { mail_accounts: vec![acct], mail_sync_minutes: 0, ..Config::default() };
+        // the first frame has no account; then the account is back, the store opens and the check starts a second time; the answer of the first one arrives
+        v.tick(&away, false);
+        v.live_accounts = Some(back.mail_accounts.iter().map(|a| a.id.clone()).collect());
+        v.start_recovery();
+        v.start_recovery();
+        // the answers are taken in by hand, with no tick in between that could hold the mail back by itself
+        let ob = v.outbox.clone().unwrap();
+        v.on_recovered(Ok(Recovery::default()));
+        assert_eq!(v.local_items.len(), 1);
+        assert!(ob.is_held("mail1", &item.id), "held although the account is back");
+        // a second answer finds nothing to take and changes nothing
+        v.on_recovered(Ok(Recovery::default()));
+        assert!(ob.is_held("mail1", &item.id));
+        assert!(ob.begin_send("mail1", &item.id, crate::time::now() + 1).is_err());
     }
 }
