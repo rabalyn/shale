@@ -177,7 +177,7 @@ fn cycle(git: &Git, vault: &Path, opts: &Options, tree: &TreeLock, report: &mut 
     // SYNC-143: the names of a pair that this disk takes as one (a clone, an older Shale, a vault moved here) are in no commit: what was staged for them goes back to `HEAD`, and the add leaves them out
     let pair_names = same_name::head_pair_names(git, vault)?;
     same_name::unstage(git, vault, &pair_names)?;
-    let mut add: Vec<OsString> = ["add", "-A", "--", ".", ":(exclude).shale/undo", ":(exclude).shale/personal-data.json", ":(exclude).shale/personal-scan.json", ":(exclude).shale/media-hashes.json"].iter().map(OsString::from).collect();
+    let mut add: Vec<OsString> = ["add", "-A", "--"].iter().chain(git::WHOLE_VAULT).map(OsString::from).collect();
     add.extend(git::temp_excludes().into_iter().map(OsString::from));
     add.extend(held.iter().map(|p| literal_exclude(p)));
     add.extend(pair_names.iter().map(|p| literal_exclude(p)));
