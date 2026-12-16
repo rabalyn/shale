@@ -86,13 +86,16 @@ impl ShaleApp {
             Modal::PaperlessUpload(ask) => ask.typed_details().map_or(DialogText::Nothing, |text| DialogText::text("Paperless upload", text)),
             Modal::Formula(f) if f.tex.trim() != f.place.tex() => DialogText::text("Formula builder", f.tex.clone()),
             Modal::Source(m) => m.source.descriptor().held_in(&*m.state),
+            // a question of a command is asked in the palette, and what was answered is only there; the list of commands with its search text, a choice and a folder hold nothing,
+            // and while a handler runs the box is shut, so a command that leaves a vault is never blocked by its own answers
+            Modal::Palette => self.palette.typed_text().map_or(DialogText::Nothing, |text| DialogText::text("Command palette", text)),
             // input that is never written: the sign-in of a server, and a dialog whose state is choices
             Modal::SyncWizard => DialogText::unwritten("Turn on sync"),
             Modal::Import(_) => DialogText::unwritten("Import"),
-            // a window of Shale that is as it opened (its text is what the window made, nothing typed): nothing to lose
+            // a window of Shale that is as it opened (its text is what the template made, nothing given or typed): nothing to lose
             Modal::Capture(_) | Modal::Rename { .. } | Modal::NewFolder { .. } | Modal::Formula(_) => DialogText::Nothing,
             // the ways to leave a vault: they must never block it
-            Modal::Settings { .. } | Modal::Vaults(_) | Modal::Palette | Modal::UserGuide(_) | Modal::Picker(_) | Modal::QuickSwitch { .. } => DialogText::Nothing,
+            Modal::Settings { .. } | Modal::Vaults(_) | Modal::UserGuide(_) | Modal::Picker(_) | Modal::QuickSwitch { .. } => DialogText::Nothing,
             // a search box or a list: what is typed is a query, made again in a second
             Modal::Headings { .. } => DialogText::Nothing,
             // the id of a new label is a suggestion that Shale made; no other free text (the key or label pickers hold a query)

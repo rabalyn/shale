@@ -96,6 +96,32 @@ impl Palette {
         self.asked = Some(step);
     }
 
+    /// The text that closing the box would lose (#1509), one line per answer and the field: the answers so far that are non-blank text, and the field of a
+    /// text or people step that is being asked when it holds typed text (for a text step, text that is not its default), with the label of the step. A choice, a
+    /// folder, an event, and the search text of the list of commands are not typed text. None while a handler runs (the box is shut then, `open` is none) and when
+    /// no step is asked. No step asks for a password or a token.
+    pub fn typed_text(&self) -> Option<String> {
+        let open = self.open.as_ref()?;
+        let active = open.step.as_ref()?;
+        let answers = self.flow.iter().flat_map(|f| f.answers.iter());
+        let mut lines: Vec<String> = answers
+            .filter_map(|a| match a {
+                Answer::Text(t) if !t.trim().is_empty() => Some(t.clone()),
+                Answer::Text(_) | Answer::Choice(_) | Answer::Folder(_) | Answer::Event(_) => None,
+            })
+            .collect();
+        let typed = !open.text.trim().is_empty();
+        let in_field = match &active.step {
+            Step::Text { default, .. } => typed && open.text != *default,
+            Step::Person { .. } => typed,
+            Step::Choice { .. } | Step::Folder { .. } | Step::Event { .. } => false,
+        };
+        if in_field {
+            lines.push(format!("{}: {}", active.step.label(), open.text));
+        }
+        (!lines.is_empty()).then(|| lines.join("\n"))
+    }
+
     /// The generation and the "as of" time of the list of the event step that is open (TPL-084), none when no event step is.
     pub fn event_state(&self) -> Option<(u64, Option<i64>)> {
         match &self.open.as_ref()?.step.as_ref()?.step {

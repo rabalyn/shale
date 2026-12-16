@@ -104,11 +104,12 @@ impl ShaleApp {
         self.capture_follow.begin(root);
         let new_note_in = (goal == Goal::NewNote).then(|| template.folder.as_deref().map(PathBuf::from).unwrap_or_default());
         let mode = if new_note_in.is_some() { Mode::NewNote } else { Mode::Capture };
+        let handed = text.clone();
         let selection = text.unwrap_or_else(|| self.capture_selection());
         let note = self.current_path();
         let ctx = self.template_context(&template, mode, selection, note.as_deref());
         // the folder rule is not applied: a capture makes its note from its own template (TPL-042)
-        self.start_template(Flow::new(template, Target::Capture { new_note_in }, ctx));
+        self.start_template(Flow::new(template, Target::Capture { new_note_in }, ctx).handed_in(handed.as_deref()));
         Ok(())
     }
 
@@ -122,6 +123,7 @@ impl ShaleApp {
         self.capture_follow.restart();
         let back = self.capture_here();
         let made = flow.expand();
+        let given = flow.gave_text();
         let goal = match target::parse(&flow.template) {
             Ok(g) => g,
             Err(why) => return self.toast(format!("The capture template “{}” cannot be used: {why}", flow.template.name)),
@@ -145,19 +147,19 @@ impl ShaleApp {
             // a new note: the window shows only the body, the front matter is kept aside and written in front of it unchanged (TPL-093)
             let (front, body) = merge::split(&made.text);
             let (front, body, cursor) = (front.to_string(), body.to_string(), made.cursor.saturating_sub(front.len()));
-            return self.capture_window(name, dest, (body, cursor), None, front, back);
+            return self.capture_window(name, dest, (body, cursor, given), None, front, back);
         };
         // a capture into a note merges the template's properties into the note's; the window shows only the body (TPL-092)
         let (front, body) = merge::split(&made.text);
         if front.is_empty() {
-            return self.capture_window(name, dest, (made.text, made.cursor), None, String::new(), back);
+            return self.capture_window(name, dest, (made.text, made.cursor, given), None, String::new(), back);
         }
         let note = self.capture_target_text(rel);
         let plan = merge::plan(&note, front, &self.merge_owned());
         let (body, cursor) = (body.to_string(), made.cursor.saturating_sub(front.len()));
         let title = tr_args("tpl-merge-title-capture", &[("template", name.as_str())]);
         let (questions, summary) = (plan.questions(), plan.summary());
-        self.ask_differing_keys(title, questions, summary, Box::new(move |app, decisions| app.capture_window(name, dest, (body, cursor), Some((plan, decisions)), String::new(), back)));
+        self.ask_differing_keys(title, questions, summary, Box::new(move |app, decisions| app.capture_window(name, dest, (body, cursor, given), Some((plan, decisions)), String::new(), back)));
     }
 
     /// The text of the target note as it is now: the buffer of an open note, else the file; empty for a note that is not there yet.
@@ -174,15 +176,16 @@ impl ShaleApp {
         self.notes.contains_key(rel) || self.vault.as_ref().is_some_and(|v| v.file(rel).is_some() || v.abs(rel).exists())
     }
 
-    /// Open the capture window with `text` and its cursor at the byte of the pair `body`, the merge of the properties that Done writes with it, the
+    /// Open the capture window with `text` and its cursor at the byte of the triple `body` (text, cursor, and whether the text was given by the answers or handed in, #1509), the merge of the properties that Done writes with it, the
     /// `front` matter of a new note, which the window does not show and Done writes in front of the text (TPL-093), and the way `back`
     /// (both taken when the questions were answered; the window follows the moves after that, TPL-098).
-    fn capture_window(&mut self, name: String, dest: Dest, body: (String, usize), props: Option<(Plan, Vec<Decision>)>, front: String, back: Back) {
-        let (text, cursor) = body;
+    fn capture_window(&mut self, name: String, dest: Dest, body: (String, usize, bool), props: Option<(Plan, Vec<Decision>)>, front: String, back: Back) {
+        let (text, cursor, given) = body;
         let at = crate::markdown::byte_to_char(&text, cursor);
         let mut window = Window::new(name, dest, text, at, back);
         window.props = props;
         window.front = front;
+        window.set_given(given);
         self.modal = Some(Modal::Capture(Box::new(window)));
     }
 

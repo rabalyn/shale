@@ -343,3 +343,93 @@ fn tpl_098_leaving_the_vault_closes_the_capture_window_and_ends_the_record() {
     assert!(app.modal.is_none());
     assert!(!app.capture_follow.is_for(&root), "the record of the left vault is gone");
 }
+
+// ---- the text a capture window opens with is nowhere else (DATA-033, #1509)
+
+/// A vault with `Tasks.md` and three capture templates into it: `Inbox` shows the selection, `Ask` asks a question, `Static` has a line of its own.
+fn vault_with_three_captures(tag: &str) -> test_dir::TestDir {
+    let root = test_dir::TestDir::new(tag);
+    crate::fsutil::write_atomic(&root.join("Tasks.md"), b"# Inbox\n").unwrap();
+    std::fs::create_dir_all(root.join("templates").join("notes")).unwrap();
+    for (name, key, body) in [("Inbox", "i", "{{selection}}\n"), ("Ask", "a", "{{prompt:Note}}\n"), ("Static", "s", "Static line\n")] {
+        let template = format!("---\ntemplate:\n  name: {name}\n  kind: capture\n  key: {key}\n  capture: {{target: heading, file: Tasks, heading: Inbox}}\n---\n{body}");
+        crate::fsutil::write_atomic(&root.join("templates").join("notes").join(format!("{name}.md")), template.as_bytes()).unwrap();
+    }
+    root
+}
+
+/// The questions of the template `id` are answered with `answers`, `selection` is the selection of the open note: the window opens.
+fn capture_answered(app: &mut ShaleApp, root: &Path, id: &str, answers: &[&str], selection: &str) {
+    asked(app);
+    let template = tpl::resolve(root, &tpl::shipped(), id).unwrap();
+    let ctx = app.template_context(&template, Mode::Capture, selection.to_string(), None);
+    let mut flow = Flow::new(template, Target::Capture { new_note_in: None }, ctx);
+    for a in answers {
+        flow.answer(a.to_string());
+    }
+    app.capture_prompted(flow);
+    assert!(matches!(app.modal, Some(Modal::Capture(_))), "the window is open");
+}
+
+fn holds(app: &ShaleApp) -> Option<String> {
+    match app.open_dialog_text() {
+        crate::app::dialog_text::DialogText::Text { text, .. } => Some(text),
+        _ => None,
+    }
+}
+
+// spec: DATA-033
+#[test]
+fn data_033_a_capture_window_opened_from_answers_holds_them_unchanged_and_the_end_of_the_program_rescues_them() {
+    use eframe::App as _;
+    let root = vault_with_three_captures("capture-given-answers");
+    let recovery = test_dir::TestDir::new("capture-given-recovery");
+    let mut app = app_on(&root);
+    app.recovery.root = recovery.to_path_buf();
+    capture_answered(&mut app, &root, "Ask", &["bought-milk-1509"], "");
+    // break: in `Flow::answer` (templates/ask.rs) take out the line that sets `given`
+    assert!(holds(&app).is_some_and(|t| t.contains("bought-milk-1509")), "{:?}", app.open_dialog_text());
+    assert!(!app.leave_open_vault(), "the vault is not left");
+    app.on_exit();
+    let text = std::fs::read_to_string(recovery.join(crate::today::today_string()).join("open-dialog.txt")).expect("rescued");
+    assert!(text.contains("bought-milk-1509"), "{text}");
+}
+
+// spec: DATA-033
+#[test]
+fn data_033_a_capture_window_opened_from_a_template_without_questions_or_with_only_the_selection_holds_nothing() {
+    let root = vault_with_three_captures("capture-given-none");
+    let mut app = app_on(&root);
+    capture_answered(&mut app, &root, "Static", &[], "");
+    // break: in `capture_prompted` let `given` be true
+    assert!(holds(&app).is_none(), "the template's own line is nothing typed");
+    capture_answered(&mut app, &root, "Inbox", &[], "selected-words-1509");
+    assert!(matches!(&app.modal, Some(Modal::Capture(w)) if w.text.contains("selected-words-1509")));
+    assert!(holds(&app).is_none(), "the selection is still in its note");
+}
+
+// spec: DATA-033
+#[test]
+fn data_033_a_text_handed_in_from_outside_is_held() {
+    let root = vault_with_three_captures("capture-given-handed");
+    let mut app = app_on(&root);
+    let template = tpl::resolve(&root, &tpl::shipped(), "Inbox").unwrap();
+    assert!(app.capture_start(template, Some("handed-in-1509".to_string())).is_ok());
+    // break: in `capture_start` take out the call of `.handed_in(..)`
+    assert!(holds(&app).is_some_and(|t| t.contains("handed-in-1509")));
+    app.modal = None;
+    let template = tpl::resolve(&root, &tpl::shipped(), "Inbox").unwrap();
+    assert!(app.capture_start(template, Some("  ".to_string())).is_ok());
+    assert!(holds(&app).is_none(), "a blank text is nothing");
+}
+
+// spec: DATA-033
+#[test]
+fn data_033_a_blank_window_holds_nothing_even_when_it_was_given_text() {
+    let mut w = window(Path::new("Tasks.md"), "  ");
+    w.set_given(true);
+    // break: in `Window::changed` take out the test of the blank text
+    assert!(!w.changed());
+    w.text = "x".to_string();
+    assert!(w.changed());
+}

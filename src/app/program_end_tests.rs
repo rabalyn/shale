@@ -557,3 +557,21 @@ fn data_033_what_is_typed_in_a_dialog_with_a_password_or_a_token_is_written_nowh
         }
     }
 }
+
+// spec: DATA-033, DATA-028
+#[test]
+fn data_033_the_answers_of_a_question_of_the_palette_are_in_the_recovery_folder_at_the_end_of_the_program() {
+    for session in [false, true] {
+        let (mut w, state, recovery) = window("dialog-palette");
+        let ctx = eframe::egui::Context::default();
+        w.app.new_note_flow(&ctx);
+        w.app.palette.open = None;
+        let mut flow = crate::palette::Flow::new("shale", "note.new", w.app.palette_context(&ctx));
+        flow.answers = vec![crate::palette::Answer::Text("palette-answer-1509".to_string())];
+        w.app.run_palette_command(&ctx, flow);
+        end_it(&mut w, state, session, false);
+        // break: in `dialog_text_of` (dialog_text.rs) give `Modal::Palette` the kind `DialogText::Nothing`
+        let text = std::fs::read_to_string(dialog_file(&recovery)).expect("the answer is in the recovery folder");
+        assert!(text.contains("palette-answer-1509") && text.contains("Command palette"), "{text}");
+    }
+}

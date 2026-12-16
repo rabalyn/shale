@@ -15,6 +15,7 @@ use crate::dms::upload_ui::{default_title, Ask, Form, Request, Stage};
 use crate::formula_builder::{FormulaBuilder, Place, Target};
 use crate::gitsync::wizard::Wizard;
 use crate::mail::dialog::MailDialog;
+use crate::palette::{Answer, Flow, Step};
 use crate::secret::Secret;
 use crate::social::accounts_ui::SocialDialog;
 use crate::templates::capture::{Back, Dest, Window};
@@ -382,4 +383,117 @@ fn data_033_a_text_that_cannot_be_put_aside_is_told_without_the_text() {
     // the dialog is still open with its text, and the end of the program goes on
     w.app.keep_dialog_text_at_exit();
     assert!(capture_kept(&w.app));
+}
+
+// spec: DATA-033, VAULT-037
+#[test]
+fn data_033_a_load_that_failed_is_not_held_for_a_dialog_and_the_error_is_shown() {
+    let mut w = W::new("failed-load");
+    let (a, other) = (root_of(&w), other_vault("failed-load"));
+    w.app.vault_load.with_opener(|_| Err("the folder is broken".to_string()));
+    let (load_ctx, arrived) = (egui::Context::default(), Arc::new(AtomicBool::new(false)));
+    let seen = arrived.clone();
+    load_ctx.set_request_repaint_callback(move |_| seen.store(true, Ordering::SeqCst));
+    let ctx_before = w.app.ctx.replace(load_ctx);
+    w.app.open_vault_in_background(&other, After::Nothing);
+    w.app.ctx = ctx_before;
+    w.app.modal = Some(capture_modal(CAPTURE_TEXT));
+    crate::ui_test_support::poll_until("the worker has answered", || arrived.load(Ordering::SeqCst));
+    w.app.vault_load_tick(&egui::Context::default());
+    // break: in `VaultLoad::arrived` (vault_load.rs) let a failed result count too (`f.ready.is_some()`)
+    assert_eq!(told(&w.app, "has been read"), 0, "{:?}", w.app.toasts);
+    assert!(told(&w.app, "the folder is broken") >= 1, "the error is shown: {:?}", w.app.toasts);
+    assert!(!w.app.vault_load.is_loading() && w.app.vault_load.error.is_some());
+    assert!(capture_kept(&w.app) && is_open(&w.app, &a), "the dialog and the open vault stay");
+}
+
+/// The palette asks "Name of the note" (Ctrl+N).
+fn palette_asks_a_name(w: &mut W, ctx: &egui::Context) {
+    w.app.new_note_flow(ctx);
+    assert!(w.app.palette.is_open() && matches!(w.app.modal, Some(Modal::Palette)));
+}
+
+/// The box is shut while a handler runs, as `palette::ui::show` leaves it; `answers` were given and the handler runs again.
+fn palette_answered(w: &mut W, ctx: &egui::Context, answers: Vec<Answer>) {
+    w.app.palette.open = None;
+    let mut flow = Flow::new("shale", "note.new", w.app.palette_context(ctx));
+    flow.answers = answers;
+    w.app.run_palette_command(ctx, flow);
+}
+
+// spec: DATA-033
+#[test]
+fn data_033_a_question_of_the_palette_with_typed_text_or_an_answer_refuses_a_leave_and_stays_open_and_answerable() {
+    let mut w = W::new("palette-text");
+    let other = other_vault("palette-text");
+    let ctx = egui::Context::default();
+    palette_asks_a_name(&mut w, &ctx);
+    assert_eq!(w.app.open_dialog_text(), DialogText::Nothing, "nothing typed yet");
+    w.app.palette.open.as_mut().unwrap().text = "name-typed-1509".to_string();
+    // break: in `dialog_text_of` (dialog_text.rs) give `Modal::Palette` the kind `DialogText::Nothing`
+    match w.app.open_dialog_text() {
+        DialogText::Text { dialog, text } => assert!(dialog == "Command palette" && text == "Name of the note: name-typed-1509", "{dialog}: {text}"),
+        other => panic!("{other:?}"),
+    }
+    w.app.open_vault_in_background(&other, After::Nothing);
+    assert!(!w.app.vault_load.is_loading() && told(&w.app, NOT_LEFT) == 1, "{:?}", w.app.toasts);
+    assert!(w.app.palette.is_open() && w.app.palette.open.as_ref().unwrap().text == "name-typed-1509", "the question is still open with its text");
+    // the name is answered and the next question (the folder) is open: the answer is only in the flow
+    palette_answered(&mut w, &ctx, vec![Answer::Text("answered-1509".to_string())]);
+    assert!(matches!(&w.app.palette.open.as_ref().expect("the folder is asked").step.as_ref().unwrap().step, Step::Folder { .. }));
+    match w.app.open_dialog_text() {
+        DialogText::Text { text, .. } => assert_eq!(text, "answered-1509"),
+        other => panic!("{other:?}"),
+    }
+    w.app.open_vault_in_background(&other, After::Nothing);
+    assert!(!w.app.vault_load.is_loading() && told(&w.app, NOT_LEFT) == 2, "{:?}", w.app.toasts);
+    assert_eq!(w.app.palette.flow.as_ref().unwrap().answers.len(), 1, "the answers are kept");
+    assert!(w.app.palette.is_open(), "the question can still be answered");
+}
+
+// spec: DATA-033
+#[test]
+fn data_033_the_list_of_commands_with_typed_search_text_and_a_choice_do_not_block() {
+    let mut w = W::new("palette-list");
+    let other = other_vault("palette-list");
+    let ctx = egui::Context::default();
+    w.app.open_palette(&ctx);
+    w.app.palette.open.as_mut().unwrap().text = "rename".to_string();
+    assert_eq!(w.app.open_dialog_text(), DialogText::Nothing);
+    // a choice with a search text, after a choice answer
+    w.app.palette.open = None;
+    let flow = Flow::new("shale", "settings.tab", w.app.palette_context(&ctx));
+    w.app.run_palette_command(&ctx, flow);
+    w.app.palette.open.as_mut().unwrap().text = "sync".to_string();
+    // break: in `Palette::typed_text` (palette/steps.rs) count the field of a choice step too
+    assert_eq!(w.app.open_dialog_text(), DialogText::Nothing);
+    w.app.open_vault_in_background(&other, After::Nothing);
+    assert!(w.app.vault_load.is_loading(), "{:?}", w.app.toasts);
+}
+
+// spec: DATA-033
+#[test]
+fn data_033_a_palette_command_that_leaves_the_vault_is_not_blocked_by_its_own_answers() {
+    let mut w = W::new("palette-leave");
+    let ctx = egui::Context::default();
+    w.app.register_palette_handler(
+        "test-leave",
+        Arc::new(|app: &mut ShaleApp, flow: &Flow| {
+            if flow.text(0).is_none() {
+                app.palette.ask(Step::Text { label: "Say it".to_string(), default: String::new(), links: false });
+            } else {
+                app.leave_open_vault();
+            }
+        }),
+    );
+    w.app.run_palette_command(&ctx, Flow::new("test-leave", "go", w.app.palette_context(&ctx)));
+    assert!(w.app.palette.is_open());
+    // the box is shut while the handler of the answer runs
+    w.app.palette.open = None;
+    let mut flow = Flow::new("test-leave", "go", w.app.palette_context(&ctx));
+    flow.answers = vec![Answer::Text("answer-1509".to_string())];
+    w.app.run_palette_command(&ctx, flow);
+    // break: in `Palette::typed_text` (palette/steps.rs) take out the test of `self.open` (the answers of the flow are read while the handler runs)
+    assert!(w.app.vault.is_none(), "the command left the vault: {:?}", w.app.toasts);
+    assert_eq!(told(&w.app, "is open with text in it"), 0, "{:?}", w.app.toasts);
 }

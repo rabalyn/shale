@@ -142,7 +142,8 @@ impl VaultLoad {
         Some(Loaded { path: f.path, result, lock, after: f.after })
     }
 
-    /// Has the worker finished reading, so that [`Self::poll`] would bring the vault now? The result is kept for `poll` (#1509: a vault that has been read can wait for a dialog).
+    /// Has the worker brought a vault, so that [`Self::poll`] would take it in now? A load that failed is not one: it goes on to `poll` as it always did, and nothing is dropped by an
+    /// error. The result is kept for `poll` (#1509: a vault that has been read can wait for a dialog).
     pub fn arrived(&mut self) -> bool {
         let Some(f) = self.flight.as_mut() else { return false };
         if f.cancel.is_cancelled() {
@@ -155,7 +156,7 @@ impl VaultLoad {
                 Err(TryRecvError::Disconnected) => Some(Err("the load stopped unexpectedly".to_string())),
             };
         }
-        f.ready.is_some()
+        matches!(f.ready, Some(Ok(Ok(_))))
     }
 
     /// True the first time it is asked in a load: the message that the vault that has been read waits for a dialog is told once per load (#1509).

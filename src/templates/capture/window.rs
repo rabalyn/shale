@@ -150,6 +150,8 @@ pub struct Window {
     assist: LinkAssist,
     /// the text the window opened with (#1509): what differs from it is what the person typed
     opened: String,
+    /// the window opened with text that is nowhere else: the answers of the template's questions, or a text handed in (#1509)
+    given: bool,
 }
 
 /// What the window did in a frame.
@@ -191,7 +193,7 @@ impl Window {
 
     /// The window for `text` with the cursor at the char index `cursor`.
     pub fn new(title: String, dest: Dest, text: String, cursor: usize, back: Back) -> Window {
-        Window { title, dest, back, props: None, front: String::new(), error: None, cursor: Some(cursor), followed: 0, assist: LinkAssist::for_text(text_id()), opened: text.clone(), text }
+        Window { title, dest, back, props: None, front: String::new(), error: None, cursor: Some(cursor), followed: 0, assist: LinkAssist::for_text(text_id()), opened: text.clone(), given: false, text }
     }
 
     /// Follow the `moves` the window has not seen yet, in order, each once: its target (or the folder of its new note) and the note of its way
@@ -268,8 +270,13 @@ impl Window {
 }
 
 impl Window {
-    /// Has the person typed in the window, so that the text would be lost with it (#1509)?
+    /// The window opened with text that is nowhere else (#1509).
+    pub fn set_given(&mut self, given: bool) {
+        self.given = given;
+    }
+
+    /// Does the window hold text that would be lost with it (#1509)? A blank window holds nothing; otherwise the text that was given at the start, or the person's typing.
     pub fn changed(&self) -> bool {
-        self.text != self.opened
+        !self.text.trim().is_empty() && (self.given || self.text != self.opened)
     }
 }
