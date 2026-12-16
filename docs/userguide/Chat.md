@@ -467,6 +467,23 @@ which makes the staging area follow the branch. So when Shale finds such a versi
 messages queued: **commit those files first** (`git commit`), and the next run goes on. Do not unstage them with `git restore --staged`: that throws the staged version away, which is the one thing that exists nowhere else. The message says where the run stands: before anything moved it says that nothing was changed; a run that was cut off after the branches moved says that they have moved already and that its note stays, so the next run finishes the clean-up once you committed.
 If a run keeps failing, Shale tries again at the hourly pace, not at once, and tells you the same error once; it keeps that pace in memory too, so a folder it cannot write to does not start a run at every look (Purge now and a newly queued deletion start one at once).
 
+**Messages that were deleted earlier: one search of the history, and one question.** A message can show "Message deleted" in its note while older versions of the note in the
+history still hold what it said, and nothing in the queue names it (the note came in by a sync, was written by another program, or was copied). Once for each vault and each
+device Shale looks once more through the whole history for such messages. It does this in the background, when nothing else runs (nothing queued, no sync, no snapshot), after
+Shale has been open for a few minutes; **Cancel** in the corner indicator stops it and changes nothing. **The search changes and writes nothing**: no queue entry, no object in the
+repository. What it looks for is only what your own notes on this computer say: a message block in a saved chat note whose text is exactly "Message deleted". **A message whose
+entry is still in the note's check line was typed by you** (Shale's own deletion takes that entry out), so it is left out and counted; a note with no check line, or one that cannot
+be read, cannot tell, and its message is listed. The marker of a remote (`.shale/rewrites.json`) is never a source. It then asks **one question, always, also for history that never
+left this computer**: how many messages, notes and commits, and the list of the notes with the day and time of each message, scrolled when it is long. **It never shows a text, a
+sender's words or an event id.** Look at the list: a vault that is synced or shared can hold a note whose "Message deleted" did not come from you, and Shale cannot tell. **Clean the
+history** replaces the text of exactly those messages in every older version and removes the old objects, as a normal purge does; what you wrote below those messages, and every note
+as it is now, keep their bytes (a version whose check line cannot be read for sure is counted and left as it is). The pictures and files of these messages are not known any more, so
+none is removed. If the history changed since you were asked (a new version with the text, another deleted message, a version taken away), nothing is changed and you are asked again;
+an unrelated commit or an autosave does not ask again. If the vault is synced, the first yes alone rewrites and pushes nothing: its own question (the one above, with the commit
+count, the branch and the remote) comes after it, and only the setting with the typed sentence allows it. **Not now** (or closing the window) is not asked again at a start; **Settings →
+Matrix → Deleted messages** shows a line with the numbers and **Search again and ask**. What the search finds is said once, with numbers, also when there is nothing to clean. **Update
+every device first:** a device with an older Shale takes in the rewritten history, but does not know the block ids in the marker and cleans nothing of its own unsynced commits.
+
 Most of this is not even needed: **chat notes wait before the history takes them.** A note of a chat and the
 files it links are **not committed** by the file history or by a git sync until they were unchanged for
 **24 hours** (**Keep chat notes out of the history for … hours**; 0 switches the wait off). A password that is

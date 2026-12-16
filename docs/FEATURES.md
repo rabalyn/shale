@@ -1875,7 +1875,11 @@ a made-up university, Northfield University (`matrix.northfield.example`, login 
   most deletions never reach a history. The search goes through every version of the history by the message's
   block id, also under an earlier name of the note, and changes a version only when it is the same chat note;
   what holds the id and is not cleaned (unreadable versions, copies made by hand, notes of another room) is
-  counted and kept in a report in the settings until it is dismissed (CHAT-571). The settings and the guide list
+  counted and kept in a report in the settings until it is dismissed (CHAT-571). Once per vault and device a
+  background search looks once more through the whole history for messages that were deleted earlier (their block ids
+  come from the notes on the disk, never from a marker; a message whose entry is still in the check line was typed and
+  is left out), changes nothing, and asks one question with the numbers and the list of notes and times (never a text)
+  before a yes cleans exactly that set; for the synced history its own question comes after it (CHAT-576). The settings and the guide list
   what cannot be reached.
 - **Settings → Matrix** signs in to Matrix accounts: type a user ID or a server, **Sign in** opens the
   browser (the password is typed there, never in Shale), the steps are shown, with the address as a link when the
