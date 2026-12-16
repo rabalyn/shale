@@ -60,16 +60,23 @@ pub struct PurgeState {
     ran: bool,
     /// The error the last run ended with, so that the same one is told once.
     last_error: Option<String>,
+    /// The one-time new search for messages deleted earlier (CHAT-576).
+    pub(crate) earlier: super::purge_earlier::EarlierState,
 }
 
 impl PurgeState {
     pub fn running(&self) -> bool {
         self.job.is_some()
     }
+
+    /// The next frame looks at the queue and at the new search at once, not after the pause (the button of the settings).
+    pub(crate) fn look_soon(&mut self) {
+        self.looked = None;
+    }
 }
 
 /// What the report says of earlier versions that were left as they are because their check line could not be read for sure.
-fn unclear_words(versions: &[(String, usize)]) -> String {
+pub(super) fn unclear_words(versions: &[(String, usize)]) -> String {
     let parts: Vec<String> = versions.iter().map(|(note, n)| format!("{n} earlier version(s) of “{note}”")).collect();
     format!("{} could not be read for sure and may still hold the text of a deleted message", parts.join(", "))
 }
@@ -88,7 +95,7 @@ fn remains_words(remains: &[Remain]) -> String {
 }
 
 /// What the report says of what a run left: the paths and the versions, or none.
-fn left_words(paths: &[String], remains: &[Remain]) -> Option<String> {
+pub(super) fn left_words(paths: &[String], remains: &[Remain]) -> Option<String> {
     let mut parts: Vec<String> = vec![];
     if !paths.is_empty() {
         parts.push(refused_words(paths));
@@ -101,7 +108,7 @@ fn left_words(paths: &[String], remains: &[Remain]) -> Option<String> {
 
 /// Is the run over (what it found is settled), or must the deletions be tried again? Only an error and a run that was cut off (it asked, or its last look still finds the text)
 /// are tried again: a deletion that is finished except for paths and versions that could not be cleaned is done, and says so in a lasting report (CHAT-447, CHAT-571).
-fn settled(o: &Outcome) -> bool {
+pub(super) fn settled(o: &Outcome) -> bool {
     match o {
         Outcome::Clean | Outcome::Unclear(_) | Outcome::Purged { .. } => true,
         Outcome::Left { rest, .. } => settled(rest),
@@ -173,11 +180,14 @@ pub(crate) fn run_job_with(git: &Git, root: &Path, history_root: &Path, opts: &O
 impl ShaleApp {
     /// Every frame: collect a finished purge, ask about the synced history, start the queue when it is due.
     pub(crate) fn purge_tick(&mut self, ctx: &egui::Context) {
-        if self.purge_collect(ctx) {
+        if self.purge_collect(ctx) || self.earlier_collect(ctx) {
             return;
         }
         if self.sync.purge.ask.is_some() {
             return self.purge_dialog(ctx);
+        }
+        if self.sync.purge.earlier.question.is_some() {
+            return self.earlier_dialog(ctx);
         }
         let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) else { return };
         let asked = std::mem::take(&mut self.sync.purge.now);
@@ -185,7 +195,12 @@ impl ShaleApp {
             return;
         }
         self.sync.purge.looked = Some(Instant::now());
-        let Some(dir) = purge::existing_store(&root) else { return };
+        let Some(dir) = purge::existing_store(&root) else {
+            // nothing was ever queued; the new search for messages deleted earlier may still be due (CHAT-576)
+            let quiet = !self.purge_blocked();
+            self.earlier_tick(&root, quiet);
+            return;
+        };
         self.sync.purge.report = purge::read_report(&dir).map(|r| r.lines()).unwrap_or_default();
         // a queue that cannot be read is no empty queue: the purges it names may still be due, and nothing says that the history is clean
         let queue = purge::pending_checked(&dir);
@@ -209,13 +224,21 @@ impl ShaleApp {
         let due = asked || (now - purge::last_run(&dir) >= EVERY_SECS && !paced(since, fresh, asked));
         // the note of a run that was stopped is finished at once, also when nothing is queued (a file test, CHAT-573)
         let stopped = history::locate(&self.sync.git, &root, &self.usage.places.history).is_ok_and(|repo| purge::note_pending(&repo));
-        if !run_wanted(waiting, stopped, due, self.sync.purge.ran) || self.sync.running() || self.sync.lfs_job_running() || self.history.busy() || self.git_version().is_none() {
+        let blocked = self.purge_blocked();
+        if !run_wanted(waiting, stopped, due, self.sync.purge.ran) || blocked {
+            // a quiet moment (nothing queued, no note of a stopped run, no sync, no LFS job, no snapshot): the new search for messages deleted earlier may be due (CHAT-576)
+            self.earlier_tick(&root, !blocked && waiting == 0 && !stopped);
             ctx.request_repaint_after(LOOK);
             return;
         }
         if self.purge_start(false) {
             self.sync.purge.auto = Some((now, entries));
         }
+    }
+
+    /// Does something else hold a run of the purge back: a sync, an LFS job, a snapshot or no git?
+    fn purge_blocked(&self) -> bool {
+        self.sync.running() || self.sync.lfs_job_running() || self.history.busy() || self.sync.purge.earlier.running() || self.git_version().is_none()
     }
 
     /// The person dismissed the report of what a purge left (CHAT-571): the file is removed and the settings show none.
@@ -359,7 +382,11 @@ impl ShaleApp {
     fn purge_dialog(&mut self, ctx: &egui::Context) {
         let Some(a) = self.sync.purge.ask.clone() else { return };
         let mut yes = false;
+        let earlier = self.sync.purge.earlier.synced.is_some();
         let resp = crate::dialog::Dialog::new("purge-synced-history", "Remove deleted chat messages from the synced history?").width(520.0).show(ctx, |ui| {
+            if earlier {
+                crate::theme::paragraph(ui, "This is the second question of the search for messages deleted earlier: the first one changed nothing of the synced history. Only the messages you were shown are cleaned; if the history changed since, nothing is changed and you are asked again from the start.");
+            }
             crate::theme::paragraph(ui, format!("{} commit(s) that other devices and the server already have hold the text or the files of deleted chat messages.", a.commits));
             let to = a.remote.clone().unwrap_or_else(|| "the remote".into());
             crate::theme::paragraph(ui, format!("Shale rewrites them and replaces the branch “{}” on {to} (a force push that is made only while the remote still is as it was a moment ago). Every commit after the first rewritten one gets a new id. Your other devices rewrite their copy the next time they sync; what they have not synced yet is kept.", a.branch));
@@ -373,11 +400,15 @@ impl ShaleApp {
                 }
             });
         });
+        // the second question of the new search (CHAT-576) runs the set that was shown, not the queue
         if yes {
             self.sync.purge.ask = None;
-            self.purge_start(true);
-        } else if resp.should_close() {
+            if !self.earlier_confirm() {
+                self.purge_start(true);
+            }
+        } else if resp.should_close() || self.sync.purge.ask.is_none() {
             self.sync.purge.ask = None;
+            self.earlier_declined();
         }
         ctx.request_repaint();
     }
@@ -416,7 +447,7 @@ mod tests {
     }
 
     fn red() -> Redaction {
-        Redaction { note: NOTE.into(), event_id: EVENT.into(), also: vec![], files: vec![], blocks_of: None, blocks: vec![], answered: 0 }
+        Redaction { note: NOTE.into(), event_id: EVENT.into(), also: vec![], files: vec![], blocks_of: None, blocks: vec![], answered: 0, block_ids: vec![] }
     }
 
     fn wait(app: &mut ShaleApp, ctx: &egui::Context) {
@@ -738,7 +769,7 @@ mod tests {
         let (mut app, _d) = test_app("purge-ask");
         let ctx = egui::Context::default();
         crate::theme::install_fonts(&ctx);
-        let a = Assessment { commits: 3, pushed: true, branch: "main".into(), remote: Some("https://example.test/vault.git".into()), tip: Some("abc".into()), unclear: vec![], remains: vec![] };
+        let a = Assessment { commits: 3, pushed: true, branch: "main".into(), remote: Some("https://example.test/vault.git".into()), tip: Some("abc".into()), unclear: vec![], remains: vec![], digest: String::new() };
         let finish = |app: &mut ShaleApp, r: Result<Outcome, String>| {
             app.sync.purge.job = app.busy.spawn(PURGE, "test", move || r, || {});
             wait(app, &ctx);

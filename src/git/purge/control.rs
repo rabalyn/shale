@@ -10,6 +10,9 @@ use std::cell::RefCell;
 /// The error of a run that was stopped on request: nothing was changed.
 pub(super) const STOPPED: &str = "the purge was stopped on request";
 
+/// The error of a run for a set that was asked about, when the set it finds is another one (CHAT-576): nothing was changed, and the person is asked about the new set.
+pub(super) const DIFFERS: &str = "the set that was asked about is not the one that is there now";
+
 thread_local!(static CANCEL: RefCell<Option<Cancel>> = const { RefCell::new(None) });
 
 /// The request to stop is looked at on this thread until the value is dropped or [`unwatch`] is called.

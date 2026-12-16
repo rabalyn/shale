@@ -11,6 +11,7 @@
 
 use super::build::{build, clear_temp, move_refs, set_temp, Built, Reuse};
 use super::control::{self, crashed, unwatch, Point};
+use super::earlier::{self, Expect};
 use super::recovery::{abandon, complete_history, finish, guard_staged, lock, recovery_file, settle_note, stands, write_recovery, Kind, Recovery};
 use super::{addons_of, assess_completed, commit_refs, complete_held, ensure_idle, held_sets, merge_remains, search, stashes_holding, targets, tips, with_in_vault, Assessment, MediaFolder, Outcome, Redaction, Remain, Repo};
 use crate::git::{TreeGuard, TreeLock};
@@ -60,6 +61,8 @@ enum Check {
     Read,
     /// an object of the new history is missing
     Missing,
+    /// the set that was asked about is not the one that is there (CHAT-576)
+    Differs,
 }
 
 /// The first look of a try that is not the first: the list of the blocks and the look at the history, made again.
@@ -72,7 +75,7 @@ fn first_of(repo: &Repo, reds0: &[Redaction]) -> Result<First, String> {
 }
 
 /// Run the purge of the local history of `reds0`; `first` is what the caller looked at already, `guard` is the lock when the caller holds it (then there is one try and the lock stays).
-pub(super) fn run(repo: &Repo, tree: &TreeLock, reds0: &[Redaction], mut first: Option<First>, mut guard: Option<TreeGuard>) -> Result<(Outcome, Vec<Remain>), String> {
+pub(super) fn run(repo: &Repo, tree: &TreeLock, reds0: &[Redaction], mut first: Option<First>, mut guard: Option<TreeGuard>, expect: Option<&Expect<'_>>) -> Result<(Outcome, Vec<Remain>), String> {
     let mut reuse: Reuse = HashMap::new();
     for attempt in 1..=TRIES + 1 {
         #[cfg(test)]
@@ -84,7 +87,7 @@ pub(super) fn run(repo: &Repo, tree: &TreeLock, reds0: &[Redaction], mut first: 
             Some(f) => f,
             None => cleaned(repo, first_of(repo, reds0))?,
         };
-        match cleaned(repo, prepare(repo, tree, reds0, f, guard.take(), &mut reuse))? {
+        match cleaned(repo, prepare(repo, tree, reds0, f, guard.take(), &mut reuse, expect))? {
             Prep::Done(done) => return Ok(done),
             Prep::Go(go) => return commit(repo, tree, *go),
             Prep::Again => {}
@@ -102,7 +105,7 @@ fn cleaned<T>(repo: &Repo, r: Result<T, String>) -> Result<T, String> {
 }
 
 /// Without the lock: the search and the new objects; then the lock and the check.
-fn prepare(repo: &Repo, tree: &TreeLock, reds0: &[Redaction], f: First, guard: Option<TreeGuard>, reuse: &mut Reuse) -> Result<Prep, String> {
+fn prepare(repo: &Repo, tree: &TreeLock, reds0: &[Redaction], f: First, guard: Option<TreeGuard>, reuse: &mut Reuse, expect: Option<&Expect<'_>>) -> Result<Prep, String> {
     let First { refs, reds, held, a } = f;
     // what an earlier try made, or a run that was cut off while it built, is taken away first
     clear_temp(repo)?;
@@ -116,7 +119,11 @@ fn prepare(repo: &Repo, tree: &TreeLock, reds0: &[Redaction], f: First, guard: O
     if repo.git_dir.is_none() {
         ensure_idle(&repo.git, &repo.vault)?;
     }
-    let built = make(repo, &reds, reuse)?;
+    let (built, digest) = make(repo, &reds, reuse, expect.is_some())?;
+    // the search of this try finds the set that was asked about, or nothing is built any further (CHAT-576)
+    if let (Some(e), Some(d)) = (expect, &digest) {
+        e.agrees(d)?;
+    }
     let throughout = guard.is_some();
     if built.seen != refs {
         // a commit came between the list of the blocks and the search: the list does not cover it
@@ -135,8 +142,9 @@ fn prepare(repo: &Repo, tree: &TreeLock, reds0: &[Redaction], f: First, guard: O
         Some(g) => g,
         None => lock(tree)?,
     };
-    match check(repo, &built, reds0, &held)? {
+    match check(repo, &built, reds0, &held, expect)? {
         Check::Fine => {}
+        Check::Differs => return Err(control::DIFFERS.into()),
         _ if throughout => return Err("the history changed while it was rewritten".into()),
         found => {
             drop(guard);
@@ -149,19 +157,20 @@ fn prepare(repo: &Repo, tree: &TreeLock, reds0: &[Redaction], f: First, guard: O
     Ok(Prep::Go(Box::new(Go { built, guard, reds, a, throughout })))
 }
 
-/// Without the lock: the search of the history and the new blobs, trees and commits.
-fn make(repo: &Repo, reds: &[Redaction], reuse: &Reuse) -> Result<Built, String> {
+/// Without the lock: the search of the history and the new blobs, trees and commits; with `digest` also the digest of the set the search found (CHAT-576).
+fn make(repo: &Repo, reds: &[Redaction], reuse: &Reuse, digest: bool) -> Result<(Built, Option<String>), String> {
     let t = targets(reds, &MediaFolder::load(&repo.vault), &addons_of(&repo.vault));
     let refs = commit_refs(repo)?;
     let scope = search::scope(repo, &t, search::Mode::Own)?;
     // every cleaned text is written as the search makes it, and none is kept
     let s = search::scan_with(repo, &t, &tips(&refs), &scope, &mut |_: &search::Visit<'_>| {}, true)?;
     control::at(Point::Searched)?;
-    build(repo, s, &refs, None, reuse, &digest(reds))
+    let found = digest.then(|| earlier::digest(&t, &s));
+    Ok((build(repo, s, &refs, None, reuse, &deletions_digest(reds))?, found))
 }
 
 /// What the deletions are, as a short text: two builds of one commit are the same only for the same list.
-fn digest(reds: &[Redaction]) -> String {
+fn deletions_digest(reds: &[Redaction]) -> String {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
     format!("{reds:?}").hash(&mut h);
@@ -169,7 +178,7 @@ fn digest(reds: &[Redaction]) -> String {
 }
 
 /// Under the lock: is everything as the search saw it, and is the new history complete?
-fn check(repo: &Repo, built: &Built, reds0: &[Redaction], held: &[Option<BTreeSet<String>>]) -> Result<Check, String> {
+fn check(repo: &Repo, built: &Built, reds0: &[Redaction], held: &[Option<BTreeSet<String>>], expect: Option<&Expect<'_>>) -> Result<Check, String> {
     if repo.git_dir.is_none() {
         ensure_idle(&repo.git, &repo.vault)?;
     }
@@ -179,6 +188,12 @@ fn check(repo: &Repo, built: &Built, reds0: &[Redaction], held: &[Option<BTreeSe
     }
     if held_sets(repo, reds0)? != held {
         return Ok(Check::Read);
+    }
+    // the refs are where the search saw them, so its set is the one that was found; the messages of the asked set must still be deleted messages that nothing vouches for as typed
+    if let Some(e) = expect {
+        if !e.still()? {
+            return Ok(Check::Differs);
+        }
     }
     if !complete_history(repo, &built.new_tips(), &built.old_tips())? {
         return Ok(Check::Missing);

@@ -20,7 +20,7 @@ const NOTE: &str = "addons/Chat/ada-x/Dev/2026/11/Dev 2026-11-27.md";
 const EVENT: &str = "$secret:x";
 
 fn redaction() -> Redaction {
-    Redaction { note: NOTE.into(), event_id: EVENT.into(), also: vec![], files: vec![], blocks_of: None, blocks: vec![], answered: 0 }
+    Redaction { note: NOTE.into(), event_id: EVENT.into(), also: vec![], files: vec![], blocks_of: None, blocks: vec![], answered: 0, block_ids: vec![] }
 }
 
 /// The text of a chat note of about `mb` MB (0: a short one): messages with block ids, the message of the deleted event when `secret`, and the number of the version at the end.

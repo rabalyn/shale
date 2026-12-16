@@ -319,12 +319,32 @@ fn redacted(text: &str, event_id: &str, keep: bool) -> Option<String> {
 }
 
 fn redacted_bare(text: &str, event_id: &str, keep: bool) -> Option<String> {
-    let id = anchor(event_id);
+    redacted_by_id(text, &anchor(event_id), &[event_id.to_string()], keep)
+}
+
+/// The text of a note with the message of the **block id** `id` deleted, for a message that was deleted earlier and whose event id is not known any more (the new search of the
+/// history, CHAT-576). The same steps as [`redact_text`]; the event ids of the list of the messages that could not be read whose block id is `id` leave that list. What the person wrote
+/// below the message stays (the blocks), and a note whose check line cannot be read for sure (a foreign, damaged or cut one: what is the person's cannot be told apart) is left as it
+/// is: None. Pure; the byte order mark stays (`behind_mark`).
+pub fn redact_by_block(text: &str, id: &str) -> Option<String> {
+    notes::behind_mark(text, |bare| {
+        if !owned::line_is_readable(bare) {
+            return None;
+        }
+        let events: Vec<String> = notes::undecrypted_ids(bare).into_iter().filter(|e| anchor(e) == id).collect();
+        redacted_by_id(bare, id, &events, false)
+    })
+}
+
+/// The one change of a deletion, for the block id `id`; `events` are the event ids that leave the list of the messages that could not be read (the one of the deletion, or those whose
+/// block id is `id`).
+fn redacted_by_id(text: &str, id: &str, events: &[String], keep: bool) -> Option<String> {
+    let untracked: Vec<(&str, bool)> = events.iter().map(|e| (e.as_str(), false)).collect();
     // a note of the first version (monthly) is changed where the messages are, with the same steps (OWN-017)
     if notes::front_value(text, "month").is_some() {
-        let done = owned::redact_legacy(text, &id, keep, &|body| forget_quote(body, &id));
-        let done = crate::own::line::forget(done.as_deref().unwrap_or(text), &id, &|l| anchor_of_line(l).is_some());
-        let done = notes::track_undecrypted(&done, &[(event_id, false)]);
+        let done = owned::redact_legacy(text, id, keep, &|body| forget_quote(body, id));
+        let done = crate::own::line::forget(done.as_deref().unwrap_or(text), id, &|l| anchor_of_line(l).is_some());
+        let done = notes::track_undecrypted(&done, &untracked);
         return (done != text).then_some(done);
     }
     let mut doc = transcript::parse(text);
@@ -335,7 +355,7 @@ fn redacted_bare(text: &str, event_id: &str, keep: bool) -> Option<String> {
     }
     for j in 0..doc.msgs.len() {
         if doc.msgs[j].anchor != id {
-            if let Some(body) = forget_quote(&doc.msgs[j].body, &id) {
+            if let Some(body) = forget_quote(&doc.msgs[j].body, id) {
                 owned::rewrite(&mut doc, j, body);
                 changed = true;
             }
@@ -343,8 +363,8 @@ fn redacted_bare(text: &str, event_id: &str, keep: bool) -> Option<String> {
     }
     // (a value in any line of the note, a broken one too, would confirm a guessed text)
     let base = if changed { transcript::render(&doc, !notes::is_daily(text)) } else { text.to_string() };
-    let done = crate::own::line::forget(&base, &id, &|l| anchor_of_line(l).is_some());
-    let done = notes::track_undecrypted(&done, &[(event_id, false)]);
+    let done = crate::own::line::forget(&base, id, &|l| anchor_of_line(l).is_some());
+    let done = notes::track_undecrypted(&done, &untracked);
     (done != text).then_some(done)
 }
 

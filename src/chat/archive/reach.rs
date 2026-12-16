@@ -3,12 +3,12 @@
 //! asks these through the registry and never names this module. All of it is pure: a text in, an answer out.
 
 use super::render::{anchor, DELETED};
-use super::{notes, transcript};
+use super::{follow, notes, owned, transcript};
 use crate::note_rules::{Held, Identity, Reach};
 
 /// The reach of the notes of the chat archive.
 pub fn reach() -> Reach {
-    Reach { block_id: anchor, identity, held, previews, copies, quotes }
+    Reach { block_id: anchor, identity, held, previews, copies, quotes, forget, unclear, deleted }
 }
 
 /// The day of a note: the first 10 characters of its `date`, or its `month` (7 characters) when it has none; None when the value is no date.
@@ -121,6 +121,46 @@ fn copies(text: &str, id: &str) -> usize {
     ends.saturating_sub(own)
 }
 
+/// The text with the message `id` taken out (CHAT-576): only a text that holds the message with its text, or a quote that still shows a preview of it, is changed (a version in which the
+/// message is deleted already, and the check line of a typed one, stay as they are, byte for byte), and one whose check line cannot be read for sure is not changed at all.
+fn forget(text: &str, id: &str) -> Option<String> {
+    let bare = crate::vault::without_mark(text);
+    if held(bare, id) != Held::Live && quotes(bare, id).is_empty() {
+        return None;
+    }
+    follow::redact_by_block(text, id)
+}
+
+/// Does the text hold the message `id` **with its text** and cannot be cleaned of it for sure, because its check line is foreign, damaged or cut (what the person wrote below it
+/// cannot be told apart then, OWN-016, OWN-027)? Such a version is counted by the search and never changed (CHAT-576). A version in which the message is deleted already has nothing
+/// to clean and is not unclear.
+fn unclear(text: &str, id: &str) -> bool {
+    let bare = crate::vault::without_mark(text);
+    bare.contains(&format!("^{id}")) && !owned::line_is_readable(bare) && held(bare, id) == Held::Live
+}
+
+/// The deleted messages of a note that nothing vouches for as typed by a person, `(block id, "day time")`, and how many deleted messages were left out because they were (CHAT-576).
+/// A message is deleted when its block is exactly the text of a deletion (`DELETED`). Shale's own deletion takes the entry of the message out of the check line, so **an entry that is
+/// still in a readable check line means that a person typed the text** (or a rule that does not delete): that message is left out and counted. No entry, or no readable line (missing,
+/// damaged, foreign): it cannot be told, and the message is returned. Pure: a text in, an answer out.
+fn deleted(text: &str) -> (Vec<(String, String)>, usize) {
+    let bare = crate::vault::without_mark(text);
+    let doc = transcript::parse(&crate::own::canon::unix(bare));
+    let mut found: Vec<(String, String)> = vec![];
+    let mut typed = 0;
+    for m in doc.msgs.iter().filter(|m| m.body == DELETED) {
+        if found.iter().any(|(id, _)| *id == m.anchor) {
+            continue;
+        }
+        if doc.line.iter().any(|e| e.id == m.anchor) {
+            typed += 1;
+        } else {
+            found.push((m.anchor.clone(), m.stamp.clone()));
+        }
+    }
+    (found, typed)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -184,5 +224,68 @@ mod tests {
         let text = format!("---\ntype: chat-archive\n---\n\n> ↩ **Ben**: [[Old name#^{ID}|the text]]\r\n> ↩ **Ben**: [[Done#^{ID}|message]]\n> not a quote [[Mine#^{ID}|text]]\n");
         assert_eq!(quotes(&text, ID), vec!["Old name".to_string()]);
         assert!(quotes(&text, "m-00000000000000bb").is_empty());
+    }
+
+    use crate::own::canon::value;
+    use crate::own::line::{attach, Entry};
+
+    fn gone_note(date: &str) -> String {
+        note(date, &format!("{DELETED} ^{ID}"))
+    }
+
+    fn entry(id: &str) -> Entry {
+        Entry { id: id.into(), value: value(id) }
+    }
+
+    // spec: CHAT-576
+    #[test]
+    fn chat_576_a_deleted_message_is_listed_unless_its_entry_is_still_in_a_readable_line_and_its_time_is_the_one_the_note_shows() {
+        // the break: in `deleted` list a message whose entry is in the line (or leave out the check of the entry), or take the time from anywhere but the message
+        let gone = gone_note("date: 2026-11-27");
+        assert_eq!(deleted(&gone), (vec![(ID.to_string(), "2026-11-27 09:12".to_string())], 0));
+        let typed = attach(&gone, &[entry(ID)]);
+        assert_eq!(deleted(&typed), (vec![], 1), "the entry is still there: a person typed it");
+        let other = attach(&gone, &[entry("m-00000000000000bb")]);
+        assert_eq!(deleted(&other).0.len(), 1, "the entry of another message vouches for nothing");
+        for line in ["<!-- shale: check 1 sha256-64 oops -->", "<!-- shale: check 2 other m-00000000000000aa=0000000000000000 -->"] {
+            assert_eq!(deleted(&format!("{gone}\n{line}\n")), (vec![(ID.to_string(), "2026-11-27 09:12".to_string())], 0), "a damaged or foreign line cannot tell: {line}");
+        }
+        assert_eq!(deleted(&format!("\u{feff}{gone}")).0.len(), 1, "behind a byte order mark");
+        assert_eq!(deleted(&gone.replace('\n', "\r\n")).0.len(), 1, "with CRLF line ends");
+        assert_eq!(deleted(&note("date: 2026-11-27", &format!("secret ^{ID}"))), (vec![], 0), "a live message is none");
+        let month = format!("---\ntype: chat-archive\naccount: \"@ada:x\"\nroom-id: \"!r:x\"\nmonth: 2026-11\n---\n\n**Ada** · 2026-11-20 14:05 · @ada:x ^{ID}\n\n{DELETED}\n");
+        assert_eq!(deleted(&month), (vec![(ID.to_string(), "2026-11-20 14:05".to_string())], 0), "the time the monthly note shows");
+    }
+
+    // spec: CHAT-576
+    #[test]
+    fn chat_576_a_message_is_taken_out_by_its_block_id_only_where_its_text_is_and_what_the_person_wrote_below_it_and_a_deleted_version_keep_every_byte() {
+        // the break: in `forget` change a version in which the message is deleted already, or in `redact_by_block` cut the blocks, or drop the check of the line
+        let own = crate::own::blocks::wrap("my own words");
+        let live = note("date: 2026-11-27", &format!("secret ^{ID}\n\n{own}"));
+        let done = forget(&live, ID).expect("the text is taken out");
+        assert!(done.contains(DELETED) && !done.contains("secret") && done.contains(&own), "{done}");
+        assert_eq!(forget(&done, ID), None, "a second time changes nothing");
+        let gone = gone_note("date: 2026-11-27");
+        assert_eq!(forget(&gone, ID), None, "a version in which it is deleted already keeps its bytes, also its check line");
+        assert_eq!(forget(&attach(&gone, &[entry(ID)]), ID), None, "even a typed one");
+        assert_eq!(forget(&live, "m-00000000000000bb"), None, "another message");
+        // a line that cannot be read: what is the person's cannot be told apart, the version is counted and left as it is
+        for line in ["<!-- shale: check 2 other m-00000000000000aa=0000000000000000 -->", "<!-- shale: check 1 sha256-64 oops -->"] {
+            let unreadable = format!("{live}\n{line}\n");
+            assert!(unclear(&unreadable, ID) && forget(&unreadable, ID).is_none(), "{line}");
+        }
+        assert!(!unclear(&live, ID) && !unclear(&gone, ID) && !unclear(&format!("{gone}\n<!-- shale: check 2 other x -->\n"), ID), "only a version with the text and a line that cannot be read");
+        // the mark stays, and a quote that still shows a preview of the message loses it without the message being in the note
+        let marked = forget(&format!("\u{feff}{live}"), ID).unwrap();
+        assert!(marked.starts_with('\u{feff}') && !marked[3..].starts_with('\u{feff}') && marked.contains(DELETED));
+        let quote = format!("---\ntype: chat-archive\naccount: \"@ada:x\"\nroom-id: \"!r:x\"\ndate: 2026-11-27\n---\n\n#### 09:12 · ben:x\n\n*@ben:x*\n\n> ↩ **Ada**: [[Dev#^{ID}|the secret]]\n\nanswer ^m-00000000000000cc\n");
+        assert!(forget(&quote, ID).is_some_and(|t| t.contains("|message]]") && !t.contains("the secret")));
+        // the event id of a message that could not be read leaves the list once its text goes
+        let event = "$e:x";
+        let id = anchor(event);
+        let waiting = crate::chat::archive::notes::track_undecrypted(&note("date: 2026-11-27", &format!("secret ^{id}")), &[(event, true), ("$other:x", true)]);
+        let after = forget(&waiting, &id).unwrap();
+        assert_eq!(crate::chat::archive::notes::undecrypted_ids(&after), vec!["$other:x".to_string()]);
     }
 }

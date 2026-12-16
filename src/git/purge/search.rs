@@ -201,6 +201,10 @@ struct Run<'a> {
     later: BTreeSet<u32>,
     /// the changed versions that decide whether a rewrite of the remote is believed: at a path of the deletions, plain UTF-8 without a byte order mark
     decisive: HashSet<(Vec<u8>, String)>,
+    /// block id → the deletions (places in `Targets::deletions`) that name it
+    by_id: HashMap<String, Vec<usize>>,
+    /// (deletion, block id) of the messages whose text a version that changes shows: the message itself, or the preview of a quote (CHAT-576)
+    touched: BTreeSet<(usize, String)>,
 }
 
 impl Run<'_> {
@@ -209,9 +213,24 @@ impl Run<'_> {
     }
 
     fn mentions(&self, raw: &[u8]) -> Vec<Hit> {
+        // the block ids that the bytes hold are looked up once for the whole list of deletions (`m-` and the 16 characters after it), so the work does not grow with their number (CHAT-576)
+        let mut found: BTreeMap<usize, Vec<String>> = BTreeMap::new();
+        let mut from = 0;
+        while let Some(p) = raw[from..].windows(2).position(|w| w == b"m-") {
+            let at = from + p;
+            if let Some(id) = raw.get(at..at + 18).and_then(|b| std::str::from_utf8(b).ok()) {
+                for d in self.by_id.get(id).into_iter().flatten() {
+                    let ids = found.entry(*d).or_default();
+                    if !ids.iter().any(|i| i == id) {
+                        ids.push(id.to_string());
+                    }
+                }
+            }
+            from = at + 1;
+        }
         let mut hits = vec![];
         for (d, del) in self.t.deletions.iter().enumerate() {
-            let ids: Vec<String> = del.ids.iter().filter(|i| contains(raw, i.as_bytes())).cloned().collect();
+            let ids = found.remove(&d).unwrap_or_default();
             let event = !del.red.event_id.is_empty() && contains(raw, del.red.event_id.as_bytes());
             if !ids.is_empty() || event {
                 hits.push(Hit { d, ids });
@@ -294,11 +313,25 @@ impl Run<'_> {
     fn note_unclear(&mut self, v: &NoteVersion, text: &str, apply: &[usize]) {
         let unclear = apply.iter().any(|d| {
             let r = self.t.deletions[*d].red;
-            r.blocks_of.as_deref().is_some_and(|anchor| note_rules::blocks_unclear(text, anchor, &r.blocks))
+            r.blocks_of.as_deref().is_some_and(|anchor| note_rules::blocks_unclear(text, anchor, &r.blocks)) || r.block_ids.iter().any(|id| note_rules::block_id_unclear(text, id))
         });
         if unclear {
             self.unclear.entry(v.path.clone()).or_default().insert(v.oid.clone());
             self.remain(v, Reason::Unclear);
+        }
+    }
+
+    /// The messages whose text this version shows and that the cleaning takes out: live in a note that the deletion applies to, or the preview of a quote that is made `message`.
+    fn note_touched(&mut self, text: &str, apply: &[usize], hits: &[Hit]) {
+        for h in hits {
+            for id in &h.ids {
+                let here = apply.contains(&h.d);
+                let live = here && note_rules::held_in(text, id).0 == Held::Live;
+                let quoted = (here && !note_rules::quote_targets(text, id).is_empty()) || (self.scope.mode == Mode::Own && note_rules::forget_previews(text, id, &self.known_names(h.d)).is_some());
+                if live || quoted {
+                    self.touched.insert((h.d, id.clone()));
+                }
+            }
         }
     }
 
@@ -350,6 +383,9 @@ impl Run<'_> {
         }
         if !apply.is_empty() || now != text {
             self.matched.insert(vi);
+        }
+        if now != text {
+            self.note_touched(&text, &apply, hits);
         }
         if now != text {
             match crate::vault::encode_note(&now, form) {
@@ -458,12 +494,18 @@ thread_local!(pub(crate) static HELD: std::cell::Cell<usize> = const { std::cell
 /// of the new blob. Without it nothing is written and the id is empty: the search only needs to know that the version changes.
 pub(super) fn scan_with(repo: &super::Repo, t: &Targets, tips: &[String], scope: &Scope, visit: &mut dyn FnMut(&Visit<'_>), store: bool) -> Result<Scan, String> {
     if tips.is_empty() || (t.notes.is_empty() && t.files.is_empty()) {
-        return Ok(Scan { commits: vec![], unclear: vec![], fixed: HashMap::new(), remains: vec![], decisive: HashSet::new(), file_blobs: BTreeSet::new() });
+        return Ok(Scan { commits: vec![], unclear: vec![], fixed: HashMap::new(), remains: vec![], decisive: HashSet::new(), file_blobs: BTreeSet::new(), touched: BTreeSet::new(), looked: 0 });
     }
     let mut commits: Vec<Seen> = list_commits(repo, tips)?.into_iter().map(|(sha, parents)| Seen { sha, parents, notes: vec![], files: vec![] }).collect();
     let shas: Vec<String> = commits.iter().map(|c| c.sha.clone()).collect();
     let file_blobs = fill_files(repo, t, &shas, &mut commits)?;
     let names = vec![BTreeSet::new(); t.deletions.len()];
+    let mut by_id: HashMap<String, Vec<usize>> = HashMap::new();
+    for (d, del) in t.deletions.iter().enumerate() {
+        for id in &del.ids {
+            by_id.entry(id.clone()).or_default().push(d);
+        }
+    }
     let mut run = Run {
         t,
         scope,
@@ -478,6 +520,8 @@ pub(super) fn scan_with(repo: &super::Repo, t: &Targets, tips: &[String], scope:
         names,
         later: BTreeSet::new(),
         decisive: HashSet::new(),
+        by_id,
+        touched: BTreeSet::new(),
     };
     let walk = if t.deletions.is_empty() { None } else { Some(objects::walk_notes(repo, &shas)?) };
     if let Some(walk) = &walk {
@@ -512,5 +556,6 @@ pub(super) fn scan_with(repo: &super::Repo, t: &Targets, tips: &[String], scope:
         }
     }
     let unclear = run.unclear.into_iter().map(|(p, b)| (String::from_utf8_lossy(&p).into_owned(), b.len())).collect();
-    Ok(Scan { commits, unclear, fixed: run.fixed, remains: remains_of(run.remains), decisive: run.decisive, file_blobs })
+    let looked = walk.as_ref().map_or(0, |w| w.versions.len());
+    Ok(Scan { commits, unclear, fixed: run.fixed, remains: remains_of(run.remains), decisive: run.decisive, file_blobs, touched: run.touched, looked })
 }

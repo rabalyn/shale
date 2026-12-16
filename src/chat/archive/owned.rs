@@ -58,7 +58,7 @@ fn redact_history_bare(text: &str, anchor: &str, blocks: &[String]) -> Option<St
 
 /// Whether the check line of a version can be trusted: there is none (and no trace of one), or it reads. A line that was cut short is taken out as if it were none, so a version
 /// with a trace of a line that is no line is not guessed at either.
-fn line_is_readable(text: &str) -> bool {
+pub(super) fn line_is_readable(text: &str) -> bool {
     let (taken, _) = crate::own::line::take_at(text, &is_part_start);
     match taken.state {
         crate::own::line::State::Entries(_) => true,

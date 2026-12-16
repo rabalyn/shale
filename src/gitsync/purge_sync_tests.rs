@@ -30,7 +30,7 @@ pub(super) fn secret_note() -> String {
 }
 
 pub(super) fn red() -> Redaction {
-    Redaction { note: NOTE.into(), event_id: EVENT.into(), also: vec![], files: vec![PIC.into()], blocks_of: None, blocks: vec![], answered: 0 }
+    Redaction { note: NOTE.into(), event_id: EVENT.into(), also: vec![], files: vec![PIC.into()], blocks_of: None, blocks: vec![], answered: 0, block_ids: vec![] }
 }
 
 /// Every object of the repository (also those no ref reaches) as text.
@@ -546,6 +546,7 @@ fn a_redaction_of_paths_outside_the_allowed_folders_changes_nothing_in_the_vault
         blocks_of: None,
         blocks: vec![],
         answered: 0,
+        block_ids: vec![],
     };
     scrub_tree(&vault, std::slice::from_ref(&hostile)).unwrap();
     assert_eq!(fs::read_to_string(&beside).unwrap(), secret_note());
@@ -564,7 +565,7 @@ fn a_redaction_does_not_follow_a_link_out_of_the_vault() {
     fs::write(outside.join("a.png"), "keep").unwrap();
     std::os::unix::fs::symlink(&outside, vault.join("z_media").join("2026")).unwrap();
     std::os::unix::fs::symlink(outside.join("a.png"), vault.join("z_media").join("b.png")).unwrap();
-    let r = Redaction { note: NOTE.into(), event_id: EVENT.into(), also: vec![], files: vec!["z_media/2026/a.png".into(), "z_media/b.png".into()], blocks_of: None, blocks: vec![], answered: 0 };
+    let r = Redaction { note: NOTE.into(), event_id: EVENT.into(), also: vec![], files: vec!["z_media/2026/a.png".into(), "z_media/b.png".into()], blocks_of: None, blocks: vec![], answered: 0, block_ids: vec![] };
     scrub_tree(&vault, &[r]).unwrap();
     assert!(outside.join("a.png").exists());
 }
@@ -604,7 +605,7 @@ fn sec_032_chat_444_a_file_below_the_addons_folder_may_be_removed_by_a_redaction
     fs::write(vault.join(file), "png").unwrap();
     fs::write(vault.join("addons/Chat/data/2026/12/Day files/keep.png"), "png").unwrap();
     assert_eq!(addons_of(&vault), "addons");
-    let r = Redaction { note: NOTE.into(), event_id: EVENT.into(), also: vec![], files: vec![file.into()], blocks_of: None, blocks: vec![], answered: 0 };
+    let r = Redaction { note: NOTE.into(), event_id: EVENT.into(), also: vec![], files: vec![file.into()], blocks_of: None, blocks: vec![], answered: 0, block_ids: vec![] };
     scrub_tree(&vault, &[r]).unwrap();
     assert!(!vault.join(file).exists() && vault.join("addons/Chat/data/2026/12/Day files/keep.png").exists());
     // another addons folder from the vault's settings
@@ -613,7 +614,7 @@ fn sec_032_chat_444_a_file_below_the_addons_folder_may_be_removed_by_a_redaction
     assert_eq!(addons_of(&vault), "Quellen");
     fs::create_dir_all(vault.join("Quellen/Chat/data")).unwrap();
     fs::write(vault.join("Quellen/Chat/data/b.png"), "png").unwrap();
-    let r = Redaction { note: NOTE.into(), event_id: EVENT.into(), also: vec![], files: vec!["Quellen/Chat/data/b.png".into(), file.into()], blocks_of: None, blocks: vec![], answered: 0 };
+    let r = Redaction { note: NOTE.into(), event_id: EVENT.into(), also: vec![], files: vec!["Quellen/Chat/data/b.png".into(), file.into()], blocks_of: None, blocks: vec![], answered: 0, block_ids: vec![] };
     scrub_tree(&vault, &[r]).unwrap();
     assert!(!vault.join("Quellen/Chat/data/b.png").exists());
 }

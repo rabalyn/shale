@@ -73,6 +73,16 @@ pub struct Reach {
     pub copies: fn(&str, &str) -> usize,
     /// The names of the notes that the quote previews of the item `block id` link to (the quote lines whose preview still shows a text), as a link writes them.
     pub quotes: fn(&str, &str) -> Vec<String>,
+    /// The text with the item of this **block id** taken out, as `NoteRules::redact` does for an event id, for an item that was deleted earlier and whose event id is not known any
+    /// more (CHAT-576); what the person wrote below it stays. None when nothing changes, and for a text whose check line cannot be read for sure ([`Reach::unclear`]).
+    pub forget: fn(&str, &str) -> Option<String>,
+    /// Does the text hold the item with this block id and cannot be cleaned of it for sure, because its check line is foreign, damaged or cut (what the person wrote below the item
+    /// cannot be told apart then)?
+    pub unclear: fn(&str, &str) -> bool,
+    /// The block ids of the items of the text that are deleted and have **no entry in a readable check line**, with the time of each as the note shows it (CHAT-576): what a
+    /// deletion of Shale leaves is a deleted item without an entry; an item whose entry is still there was typed by a person. The second number counts the deleted items that were
+    /// left out because their entry is still there.
+    pub deleted: fn(&str) -> (Vec<(String, String)>, usize),
 }
 
 /// The parts of a note of an add-on whose check line names them (OWN-013).
@@ -169,6 +179,39 @@ pub fn forget_previews(text: &str, id: &str, targets: &[String]) -> Option<Strin
         }
     }
     (now != text).then_some(now)
+}
+
+/// The text with the item of the block id `id` taken out by every rule that has a reach and knows the text for a note of its own (CHAT-576); None when nothing changes.
+pub fn redact_block_id(text: &str, id: &str) -> Option<String> {
+    let mut now = text.to_string();
+    for (_, r) in registry().iter() {
+        let Some(x) = r.reach else { continue };
+        if (r.is_note)(&now) {
+            if let Some(next) = (x.forget)(&now, id) {
+                now = next;
+            }
+        }
+    }
+    (now != text).then_some(now)
+}
+
+/// Does a rule that knows the text for a note of its own say that it holds the item `id` and cannot be cleaned of it for sure (CHAT-576)?
+pub fn block_id_unclear(text: &str, id: &str) -> bool {
+    registry().iter().any(|(_, r)| r.reach.is_some_and(|x| (r.is_note)(text) && (x.unclear)(text, id)))
+}
+
+/// The deleted items of a text that no entry of a readable check line vouches for, `(block id, time)`, and how many deleted items were left out because their entry is still in the
+/// line (CHAT-576); by every rule that has a reach and knows the text for a note of its own.
+pub fn deleted_items(text: &str) -> (Vec<(String, String)>, usize) {
+    let (mut found, mut typed) = (vec![], 0);
+    for (_, r) in registry().iter() {
+        if let Some(x) = r.reach.filter(|_| (r.is_note)(text)) {
+            let (f, t) = (x.deleted)(text);
+            found.extend(f);
+            typed += t;
+        }
+    }
+    (found, typed)
 }
 
 /// The names of the notes that the quote previews of the item `id` link to, in a text that is a note of a rule that has a reach (CHAT-571).

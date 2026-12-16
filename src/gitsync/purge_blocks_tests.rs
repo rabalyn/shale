@@ -41,7 +41,7 @@ fn versions() -> [String; 3] {
 }
 
 pub(super) fn red() -> Redaction {
-    Redaction { note: NOTE.into(), event_id: String::new(), also: vec![], files: vec![], blocks_of: Some(TWO.into()), blocks: vec![value(SECRET)], answered: ANSWERED }
+    Redaction { note: NOTE.into(), event_id: String::new(), also: vec![], files: vec![], blocks_of: Some(TWO.into()), blocks: vec![value(SECRET)], answered: ANSWERED, block_ids: vec![] }
 }
 
 fn all_objects(repo: &history::Repo) -> String {
@@ -131,7 +131,7 @@ fn own_016_the_purge_of_the_message_takes_the_text_and_the_value_out_of_every_ve
     let gone = crate::chat::archive::owned::drop_blocks(&gone, &anchor, &[value(SECRET)]).unwrap_or(gone);
     write(&vault, NOTE, &gone);
     snap();
-    let reds = [Redaction { note: NOTE.into(), event_id: event.into(), also: vec![], files: vec![], blocks_of: Some(anchor.clone()), blocks: vec![value(SECRET)], answered: ANSWERED }];
+    let reds = [Redaction { note: NOTE.into(), event_id: event.into(), also: vec![], files: vec![], blocks_of: Some(anchor.clone()), blocks: vec![value(SECRET)], answered: ANSWERED, block_ids: vec![] }];
     run(&repo, &env.opts("laptop"), &TreeLock::default(), &reds, &Consent::No).unwrap();
     let all = all_objects(&repo);
     // (the line that makes it fail: leave `crate::own::line::forget` out of `follow::redact_text`, or the first version out of the purge)

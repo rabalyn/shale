@@ -13,6 +13,8 @@
 //!   ([`adopt`]): its unsynced commits are rebased onto the rewritten branch, the text is scrubbed from them, the
 //!   old objects are collected. A device never loses work of its own.
 //!
+//! **A message that was deleted earlier and never queued** is looked for once in the whole history, with one question first (CHAT-576, [`earlier`], [`earlier_state`], [`earlier_words`]).
+//!
 //! **Every version is searched** (CHAT-571): a deleted message is found by its block id in every version of the history, not only in the note at the path it has now (`search`).
 //!
 //! The rewrite is done with git's plumbing (`rev-list`, `cat-file --batch`, `commit-tree`), commit by commit in
@@ -20,6 +22,10 @@
 
 mod build;
 mod control;
+pub mod earlier;
+pub mod earlier_disk;
+pub mod earlier_state;
+pub mod earlier_words;
 mod local;
 mod objects;
 mod recovery;
@@ -101,12 +107,18 @@ pub struct Redaction {
     /// of the later one (it deletes less). 0: not known, and then only the values of the answers go, no draft. The rewrite keeps author dates.
     #[serde(default)]
     pub answered: i64,
+    /// The block ids `m-…` of messages that were deleted **earlier** and whose event ids are not known any more (the new search of #1483, CHAT-576): found in the note, whose block holds
+    /// the deleted text, never from a marker of the remote. Searched and taken out like the block id of an event (`ids_of`, `redact_note`), in the note `note` and in every earlier version
+    /// of the same note. Empty for every other deletion. **A Shale of before this field reads a marker entry that has only it as one that names a note and nothing to look for**
+    /// (an unknown field is ignored, `event_id` is empty): it finds nothing and cleans nothing, see CHAT-576.
+    #[serde(default)]
+    pub block_ids: Vec<String>,
 }
 
 impl Redaction {
     /// The same deletion, whatever list of blocks each has made of it (the list grows when a purge completes it).
     pub fn same_as(&self, o: &Redaction) -> bool {
-        (&self.note, &self.event_id, &self.also, &self.files, &self.blocks_of) == (&o.note, &o.event_id, &o.also, &o.files, &o.blocks_of)
+        (&self.note, &self.event_id, &self.also, &self.files, &self.blocks_of, &self.block_ids) == (&o.note, &o.event_id, &o.also, &o.files, &o.blocks_of, &o.block_ids)
     }
 }
 
@@ -387,7 +399,7 @@ pub fn queue(dir: &Path, r: Redaction) -> io::Result<()> {
 /// Remember that the blocks of the message `anchor` below it in `note` are to be taken out of the history too (the person answered Delete, OWN-016): `blocks` are the values of
 /// what was deleted, `answered` the time of the answer. An entry that is queued already for the message gets the values added (a second answer is not lost).
 pub fn queue_blocks(dir: &Path, note: &str, anchor: &str, blocks: &[String], answered: i64) -> io::Result<()> {
-    queue(dir, Redaction { note: note.to_string(), event_id: String::new(), also: vec![], files: vec![], blocks_of: Some(anchor.to_string()), blocks: blocks.to_vec(), answered })
+    queue(dir, Redaction { note: note.to_string(), event_id: String::new(), also: vec![], files: vec![], blocks_of: Some(anchor.to_string()), blocks: blocks.to_vec(), answered, block_ids: vec![] })
 }
 
 /// The queue as a reader that must not mistake it for empty needs it (#1407): `Err` with the reason when `pending.json` cannot be read or is damaged (what it names may still be
@@ -514,11 +526,17 @@ fn is_block_id(s: &str) -> bool {
     s.strip_prefix("m-").is_some_and(|h| h.len() == 16 && h.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)))
 }
 
-/// The block ids of the message of a deletion: the one its event id has in a note, and the one of the message whose blocks go (CHAT-571).
+/// The block ids of the message of a deletion: the one its event id has in a note, the ones it names itself (`block_ids`, only those that are block ids: a marker of another device is
+/// input) and the one of the message whose blocks go (CHAT-571, CHAT-576).
 fn ids_of(r: &Redaction) -> Vec<String> {
     let mut ids: Vec<String> = vec![];
     if !r.event_id.is_empty() {
         ids.extend(crate::note_rules::block_id(&r.event_id));
+    }
+    for id in r.block_ids.iter().filter(|i| is_block_id(i)) {
+        if !ids.contains(id) {
+            ids.push(id.clone());
+        }
     }
     if let Some(a) = r.blocks_of.as_ref().filter(|a| is_block_id(a)) {
         if !ids.contains(a) {
@@ -602,6 +620,10 @@ struct Scan {
     decisive: HashSet<(Vec<u8>, String)>,
     /// The blobs of the files of the deletions that the commits hold: (path, blob).
     file_blobs: BTreeSet<(Vec<u8>, String)>,
+    /// (the place of the deletion in the list the targets were made from, block id) of the messages whose text a version that changes shows (CHAT-576).
+    touched: BTreeSet<(usize, String)>,
+    /// How many versions of notes the search looked at (every note of every commit, each blob once per path): the number the result of a new search says (CHAT-576).
+    looked: usize,
 }
 
 /// (path, old blob) → the id of the new blob of a changed version (empty when the search wrote nothing).
@@ -645,6 +667,11 @@ fn redact_note(text: &str, r: &Redaction) -> Option<String> {
             now = next;
         }
     }
+    for id in r.block_ids.iter().filter(|i| is_block_id(i)) {
+        if let Some(next) = crate::note_rules::redact_block_id(&now, id) {
+            now = next;
+        }
+    }
     (now != text).then_some(now)
 }
 
@@ -666,6 +693,9 @@ pub struct Assessment {
     pub unclear: Vec<(String, usize)>,
     /// What holds the block id of a deleted message and is not cleaned (CHAT-571): the note, how many versions, why. Said, and never "clean".
     pub remains: Vec<Remain>,
+    /// The digest of what the search found (the messages, the versions that change and the first commits that hold them): what a run for an asked set holds against what it was asked
+    /// about (CHAT-576, [`earlier::digest`]).
+    pub digest: String,
 }
 
 fn tips(refs: &[(String, String)]) -> Vec<String> {
@@ -698,7 +728,7 @@ fn assess_completed(repo: &Repo, reds: &[Redaction]) -> Result<Assessment, Strin
         }
         tip = refs.iter().find(|(n, _)| *n == format!("refs/remotes/{REMOTE}/{branch}")).map(|(_, s)| s.clone());
     }
-    Ok(Assessment { commits: bad.len(), pushed, branch, remote: super::remote_url(&repo.git, &repo.vault).map(|u| super::hide_passwords(&u)), tip, unclear: s.unclear.clone(), remains: s.remains.clone() })
+    Ok(Assessment { commits: bad.len(), pushed, branch, remote: super::remote_url(&repo.git, &repo.vault).map(|u| super::hide_passwords(&u)), tip, unclear: s.unclear.clone(), remains: s.remains.clone(), digest: earlier::digest(&t, &s) })
 }
 
 /// The refs as they were before a rewrite, to put them back.
@@ -891,7 +921,21 @@ pub fn run(repo: &Repo, opts: &Options, tree: &TreeLock, reds: &[Redaction], con
 
 /// [`run`] that stops when `cancel` says so, while it searches and builds (CHAT-573): [`Outcome::Stopped`], nothing changed.
 pub fn run_with(repo: &Repo, opts: &Options, tree: &TreeLock, reds: &[Redaction], consent: &Consent, cancel: &Cancel) -> Result<Outcome, String> {
-    let (out, remains) = match run_usable(repo, opts, tree, reds, consent, cancel) {
+    run_checked(repo, opts, tree, reds, consent, cancel, None)
+}
+
+/// [`run_with`] for a set that a person was asked about (CHAT-576): the run holds `expect` against what it finds, before it searches again and **under the lock, before the refs move**
+/// (`local::check`), so that nothing slips in between the question and the yes. A set that is not the one that was asked about is [`earlier::Asking::Different`]: nothing was changed,
+/// no queue entry was made, no temporary ref is left.
+pub fn run_asked(repo: &Repo, opts: &Options, tree: &TreeLock, reds: &[Redaction], consent: &Consent, cancel: &Cancel, expect: &earlier::Expect<'_>) -> Result<earlier::Asking, String> {
+    match run_checked(repo, opts, tree, reds, consent, cancel, Some(expect)) {
+        Err(e) if e == control::DIFFERS => Ok(earlier::Asking::Different),
+        other => other.map(earlier::Asking::Ran),
+    }
+}
+
+fn run_checked(repo: &Repo, opts: &Options, tree: &TreeLock, reds: &[Redaction], consent: &Consent, cancel: &Cancel, expect: Option<&earlier::Expect<'_>>) -> Result<Outcome, String> {
+    let (out, remains) = match run_usable(repo, opts, tree, reds, consent, cancel, expect) {
         Err(e) if e == control::STOPPED => return Ok(Outcome::Stopped),
         other => other?,
     };
@@ -903,7 +947,7 @@ pub fn run_with(repo: &Repo, opts: &Options, tree: &TreeLock, reds: &[Redaction]
 }
 
 /// What a run found, and the remains of its last look at the history.
-fn run_usable(repo: &Repo, opts: &Options, tree: &TreeLock, reds: &[Redaction], consent: &Consent, cancel: &Cancel) -> Result<(Outcome, Vec<Remain>), String> {
+fn run_usable(repo: &Repo, opts: &Options, tree: &TreeLock, reds: &[Redaction], consent: &Consent, cancel: &Cancel, expect: Option<&earlier::Expect<'_>>) -> Result<(Outcome, Vec<Remain>), String> {
     if repo.git_dir.as_ref().is_some_and(|g| !g.join("HEAD").exists()) {
         return Ok((Outcome::Clean, vec![])); // a local history that was never made holds nothing
     }
@@ -911,25 +955,29 @@ fn run_usable(repo: &Repo, opts: &Options, tree: &TreeLock, reds: &[Redaction], 
     // what a stopped run left is finished before anything is searched, and the temporary refs of a stop during the building are taken away (CHAT-573)
     let carried = finish_stopped(repo, tree)?;
     build::clear_temp(repo)?;
-    let (out, mut remains) = decide(repo, opts, tree, reds, consent)?;
+    let (out, mut remains) = decide(repo, opts, tree, reds, consent, expect)?;
     merge_remains(&mut remains, &carried);
     Ok((out, remains))
 }
 
 /// The look at the history, and the way of the run: nothing to do, a local history (without the lock for the long parts), or a synced one (with the person's consent).
-fn decide(repo: &Repo, opts: &Options, tree: &TreeLock, reds: &[Redaction], consent: &Consent) -> Result<(Outcome, Vec<Remain>), String> {
+fn decide(repo: &Repo, opts: &Options, tree: &TreeLock, reds: &[Redaction], consent: &Consent, expect: Option<&earlier::Expect<'_>>) -> Result<(Outcome, Vec<Remain>), String> {
     // the complete list of the blocks that go is made before anything is rewritten (it goes into the marker); a note that cannot be read stops the run
     let refs = commit_refs(repo)?;
     let (completed, held) = complete_held(repo, reds)?;
     control::at(control::Point::Listed)?;
     let a = assess_completed(repo, &completed)?;
+    // a set that is not the one that was asked about changes nothing (CHAT-576)
+    if let Some(e) = expect {
+        e.agrees(&a.digest)?;
+    }
     if a.commits == 0 {
         return Ok((if a.unclear.is_empty() { Outcome::Clean } else { Outcome::Unclear(a.unclear) }, a.remains));
     }
     // before the work is done for nothing: a version that only the staging area holds stops the run (it is looked at again under the lock)
     guard_staged(repo, None, stands::NOTHING_MOVED)?;
     if !a.pushed {
-        return local::run(repo, tree, reds, Some(local::First { refs, reds: completed, held, a }), None);
+        return local::run(repo, tree, reds, Some(local::First { refs, reds: completed, held, a }), None, expect);
     }
     let Consent::Given { tip } = consent else { return Ok((Outcome::NeedsConsent(a), vec![])) };
     // the lock is held to the end of a synced purge, and it cannot be stopped
@@ -940,12 +988,19 @@ fn decide(repo: &Repo, opts: &Options, tree: &TreeLock, reds: &[Redaction], cons
     let branch = if repo.git_dir.is_none() { ensure_idle(&repo.git, &repo.vault)? } else { String::new() };
     guard_staged(repo, None, stands::NOTHING_MOVED)?;
     let a = assess_completed(repo, &completed)?;
+    // under the lock again (CHAT-576): the set is the one that was asked about, and its messages are still there
+    if let Some(e) = expect {
+        e.agrees(&a.digest)?;
+        if !e.still()? {
+            return Err(control::DIFFERS.into());
+        }
+    }
     if a.commits == 0 {
         return Ok((if a.unclear.is_empty() { Outcome::Clean } else { Outcome::Unclear(a.unclear) }, a.remains));
     }
     if !a.pushed {
         // no remote has the commits any more: the local purge, with the lock held throughout
-        return local::run(repo, tree, reds, Some(local::First { refs, reds: completed, held, a }), Some(guard));
+        return local::run(repo, tree, reds, Some(local::First { refs, reds: completed, held, a }), Some(guard), expect);
     }
     let unclear = a.unclear.clone();
     let (commits, stashes, note, kept) = synced(repo, opts, &completed, &branch, tip)?;

@@ -69,6 +69,8 @@ mod no_loss_fault_tests;
 mod non_utf8_names_tests;
 #[cfg(test)]
 mod purge_blocks_tests;
+#[cfg(all(test, unix))]
+mod purge_earlier_tests;
 #[cfg(test)]
 mod purge_lock_tests;
 #[cfg(all(test, unix))]
