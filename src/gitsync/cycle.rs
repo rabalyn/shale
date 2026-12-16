@@ -84,10 +84,7 @@ impl Report {
             parts.push(format!("{} conflict copy/copies made", self.conflicts.len()));
         }
         if let Some(first) = self.brought_back.first() {
-            parts.push(format!(
-                "a merge that was left over from before would have deleted {} file(s) of your other devices (for example “{first}”); they were brought back from the remote's version and pushed again",
-                self.brought_back.len()
-            ));
+            parts.push(format!("a merge that was left over from before would have deleted {} file(s) of your other devices (for example “{first}”); they were brought back from the remote's version", self.brought_back.len()));
         }
         if !self.remote {
             parts.push("no remote (local history only)".into());

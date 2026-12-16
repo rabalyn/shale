@@ -6,8 +6,9 @@
 //!   [`foreign_deletions`] is asked about it. A file found is an error, and the caller undoes the merge that is still going (`undo_failed_merge`).
 //!   Nothing is committed, so a failed or cut-off undo can never leave a bad merge commit at `HEAD` (that was #1465).
 //! - [`before_push`], right before every push attempt: a merge of the sync in `<remote tip>..HEAD` (an older Shale undid a bad merge with a commit that
-//!   stayed, or the program ended) that deletes files of the others which `HEAD` does not hold is repaired: the files are written again from the merge's second
-//!   parent, only where nothing is on the disk, committed with Shale's message, checked once more, and then the push goes on.
+//!   stayed, or the program ended) that deletes files of the others which `HEAD` does not hold is repaired, but only for what the push would really delete, a file that
+//!   the remote's tip holds: the files are written again as the remote's tip has them, only where nothing is on the disk, committed with Shale's message, checked once
+//!   more, and then the push goes on. A file that cannot be written does not keep the others away.
 
 use super::cycle::Report;
 use crate::git::{commit, history, lfs, rev, Git, Options, TreeLock};
@@ -53,13 +54,32 @@ pub(super) fn check_merge(git: &Git, vault: &Path) -> Result<(), String> {
     }
 }
 
-/// A file of the others that a merge of the sync deleted and `HEAD` lacks, and the merge's second parent (the remote's side), where it can be found.
+/// A file of the others that a merge of the sync deleted, as the remote's tip holds it (mode and object).
 struct Missing {
     path: String,
-    second: String,
+    mode: String,
+    oid: String,
 }
 
-/// The merges of `base..HEAD` as (commit, parents, message), oldest last; none in the usual case (one git call).
+/// Why a file could not be brought back, in words that never advise an overwrite.
+struct Cant {
+    why: String,
+    /// `git checkout` may be advised: nothing stands at the path and its name is safe (checked again when the text is made).
+    command: bool,
+}
+
+impl Cant {
+    fn occupied(path: &str, at: &str) -> Cant {
+        let place = if at == path { format!("something of yours is at “{path}”") } else { format!("something of yours is at “{at}”, where the folder of “{path}” belongs") };
+        Cant { why: format!("{place}; rename it or move it away, then sync again, and the sync brings the file of the other device back itself"), command: false }
+    }
+
+    fn other(why: impl Into<String>, command: bool) -> Cant {
+        Cant { why: why.into(), command }
+    }
+}
+
+/// The merges of `base..HEAD` as (commit, parents, message); none in the usual case (one git call).
 fn merges_in(git: &Git, vault: &Path, base: &str) -> Result<Vec<(String, String, String)>, String> {
     let range = format!("{base}..HEAD");
     let out = git.ok(vault, args!["log", "--merges", "--format=%H%x1f%P%x1f%B%x1e", range])?;
@@ -85,43 +105,6 @@ fn added_since(git: &Git, vault: &Path, merge: &str) -> Result<BTreeSet<String>,
     Ok(names(&git.ok(vault, args!["log", "--format=", "--name-only", "-z", "--no-renames", "--diff-filter=A", range])?.stdout).into_iter().collect())
 }
 
-/// Every file that a merge of the sync in `base..HEAD` deleted although this device never had it, that `HEAD` lacks, and that no later commit added. A merge is the sync's when it
-/// carries the `Shale-Reason: merge` trailer of its message; one the person made in git is theirs and not looked at.
-fn left_over(git: &Git, vault: &Path, base: &str) -> Result<Vec<Missing>, String> {
-    let mut missing: BTreeMap<String, String> = BTreeMap::new();
-    let mut held: Option<BTreeSet<String>> = None;
-    for (id, parents, body) in merges_in(git, vault, base)? {
-        let sides: Vec<&str> = parents.split_whitespace().collect();
-        if sides.len() != 2 || history::parse_message(&body).reason != Some(history::Reason::Merge) {
-            continue;
-        }
-        let gone = foreign_deletions(git, vault, sides[0], sides[1], &id)?;
-        if gone.is_empty() {
-            continue;
-        }
-        if held.is_none() {
-            held = Some(head_files(git, vault)?);
-        }
-        let added = added_since(git, vault, &id)?;
-        for path in gone {
-            if !held.as_ref().is_some_and(|h| h.contains(&path)) && !added.contains(&path) {
-                missing.entry(path).or_insert_with(|| sides[1].to_string());
-            }
-        }
-    }
-    Ok(missing.into_iter().map(|(path, second)| Missing { path, second }).collect())
-}
-
-/// What the person is told when `n` files could not be brought back: no push, which file, and what to do.
-fn stuck(n: usize, m: &Missing, why: &str) -> String {
-    let short: String = m.second.chars().take(12).collect();
-    format!(
-        "a merge made earlier (by an older Shale, or by a sync that was cut off) deleted {n} file(s) of your other devices that were never here, and “{}” could not be brought back: {why}. Nothing was pushed. \
-         Put the file back yourself: run `git checkout {short} -- \"{}\"` in the vault folder (the files are still in the remote's version, commit {short}) and commit it, or move away what is in its place; the next sync looks again",
-        m.path, m.path
-    )
-}
-
 /// The entries of the tree `commit` as path → (mode, object).
 fn tree_entries(git: &Git, vault: &Path, commit: &str) -> Result<BTreeMap<String, (String, String)>, String> {
     let listed = git.ok(vault, args!["ls-tree", "-r", "-z", commit])?;
@@ -136,64 +119,171 @@ fn tree_entries(git: &Git, vault: &Path, commit: &str) -> Result<BTreeMap<String
     Ok(entries)
 }
 
-/// Write the file `path` as it is in `entry`, only where nothing is on the disk (never over a file, a link or a folder). A pointer of LFS is written as the file when this
-/// repository holds it, as `resolve` does (SYNC-022); the mode is the one a new file gets.
-fn write_back(git: &Git, vault: &Path, path: &str, entry: Option<&(String, String)>) -> Result<(), String> {
-    let Some((mode, oid)) = entry else { return Err("the remote's version has no such file".into()) };
-    if !mode.starts_with("100") {
-        return Err("it is a link or a submodule".into());
+/// Every file that a merge of the sync in `base..HEAD` deleted although this device never had it, that `HEAD` lacks, that no later commit added **and that the remote's tip
+/// `base` holds**: only that is what a push would delete (a file that another device deleted on purpose since, or a purge took out, is not in `base` and is never brought
+/// back). A merge is the sync's when it carries the `Shale-Reason: merge` trailer of its message; one the person made in git is theirs and not looked at. No tree is read when no
+/// merge has a foreign deletion.
+fn left_over(git: &Git, vault: &Path, base: &str) -> Result<Vec<Missing>, String> {
+    let mut gone: BTreeSet<String> = BTreeSet::new();
+    let mut held: Option<BTreeSet<String>> = None;
+    for (id, parents, body) in merges_in(git, vault, base)? {
+        let sides: Vec<&str> = parents.split_whitespace().collect();
+        if sides.len() != 2 || history::parse_message(&body).reason != Some(history::Reason::Merge) {
+            continue;
+        }
+        let deleted = foreign_deletions(git, vault, sides[0], sides[1], &id)?;
+        if deleted.is_empty() {
+            continue;
+        }
+        if held.is_none() {
+            held = Some(head_files(git, vault)?);
+        }
+        let added = added_since(git, vault, &id)?;
+        gone.extend(deleted.into_iter().filter(|p| !held.as_ref().is_some_and(|h| h.contains(p)) && !added.contains(p)));
     }
-    let bytes = lfs::expand(git, vault, git.ok(vault, args!["cat-file", "blob", oid])?.stdout);
-    let abs = crate::vault::write_path(vault, &vault.join(path)).map_err(|e| e.to_string())?;
-    if let Some(parent) = abs.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| format!("could not make {}: {e}", parent.display()))?;
+    if gone.is_empty() {
+        return Ok(vec![]);
     }
-    crate::fsutil::create_new(&abs, &bytes).map_err(|e| if e.kind() == std::io::ErrorKind::AlreadyExists { "something is in its place".to_string() } else { e.to_string() })
+    let at_base = tree_entries(git, vault, base)?;
+    let mut missing = vec![];
+    for path in gone {
+        if let Some((mode, oid)) = at_base.get(&path) {
+            missing.push(Missing { mode: mode.clone(), oid: oid.clone(), path });
+        }
+    }
+    Ok(missing)
 }
 
-/// Write every missing file back, stage them with literal paths and commit them once with Shale's message. A file that cannot be written ends the sync with an error that says
-/// what to do; the files written until then stay on the disk and the next sync commits them as ordinary new files.
-fn bring_back(git: &Git, vault: &Path, opts: &Options, ident: &[String], missing: &[Missing], report: &mut Report) -> Result<(), String> {
-    let mut written: Vec<&str> = vec![];
-    let mut entries: BTreeMap<&str, BTreeMap<String, (String, String)>> = BTreeMap::new();
+/// May Shale write this name that came from the remote? It is the one place that writes such names without git's own path check, so a part that is empty, `.` or `..`, one that
+/// git or Windows reads as git's folder (`.git`, `git~1`, with trailing dots or blanks, any case), or a backslash or colon (a drive or a stream on Windows) is refused.
+pub(super) fn safe_name(path: &str) -> bool {
+    !path.is_empty()
+        && !path.contains(['\\', ':'])
+        && path.split('/').all(|part| {
+            let bare = part.trim_end_matches(['.', ' ']).to_ascii_lowercase();
+            !part.is_empty() && part != "." && part != ".." && !bare.is_empty() && bare != ".git" && bare != "git~1"
+        })
+}
+
+/// What stands at `path` or at one of its folders: the first place that is no folder (a file, a link) or, for the file itself, anything. None: nothing in the way (a missing folder
+/// ends the look: nothing below it can exist).
+fn in_the_way(vault: &Path, path: &str) -> Result<Option<String>, Cant> {
+    let mut at = PathBuf::new();
+    let parts: Vec<&str> = path.split('/').collect();
+    for (i, part) in parts.iter().enumerate() {
+        at.push(part);
+        match std::fs::symlink_metadata(vault.join(&at)) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(Cant::other(format!("could not look at “{}”: {e}", crate::vault::rel_to_string(&at)), false)),
+            Ok(m) if i + 1 < parts.len() && m.is_dir() => {}
+            Ok(_) => return Ok(Some(crate::vault::rel_to_string(&at))),
+        }
+    }
+    Ok(None)
+}
+
+/// Write the file `m` as the remote's tip has it, only where nothing is on the disk (never over a file, a link or a folder). A plain file that holds exactly these bytes is
+/// already there, which counts as written (an ignored path, which `git add -A` does not take, would else stay in the way for ever). A pointer of LFS is written as the file
+/// when this repository holds it, as `resolve` does (SYNC-022); the mode is the one a new file gets.
+fn write_back(git: &Git, vault: &Path, m: &Missing) -> Result<(), Cant> {
+    if !safe_name(&m.path) {
+        return Err(Cant::other("its name is not one that is safe to write, so it was left alone", false));
+    }
+    if !m.mode.starts_with("100") {
+        return Err(Cant::other("it is a link or a submodule", true));
+    }
+    let bytes = git.ok(vault, args!["cat-file", "blob", m.oid]).map_err(|e| Cant::other(format!("its object could not be read: {e}"), true))?.stdout;
+    let bytes = lfs::expand(git, vault, bytes);
+    if let Some(at) = in_the_way(vault, &m.path)? {
+        let same = at == m.path && std::fs::symlink_metadata(vault.join(&at)).is_ok_and(|md| md.is_file()) && crate::fsutil::read(vault.join(&at)).is_ok_and(|now| now == bytes);
+        return if same { Ok(()) } else { Err(Cant::occupied(&m.path, &at)) };
+    }
+    let abs = crate::vault::write_path(vault, &vault.join(&m.path)).map_err(|e| Cant::other(e.to_string(), false))?;
+    if let Some(parent) = abs.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| Cant::other(format!("could not make {}: {e}", parent.display()), true))?;
+    }
+    match crate::fsutil::create_new(&abs, &bytes) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(Cant::occupied(&m.path, &m.path)),
+        Err(e) => Err(Cant::other(e.to_string(), true)),
+    }
+}
+
+/// The error when `left` of `n` files could not be brought back: `first` is the first of them. It says what happened and what to do; `git checkout` (which overwrites what
+/// stands at the path) is advised only when nothing stands there now.
+fn stuck(n: usize, left: usize, first: &Missing, cant: &Cant, base: &str) -> String {
+    let short: String = base.chars().take(12).collect();
+    format!(
+        "a merge made earlier (by an older Shale, or by a sync that was cut off) deleted {n} file(s) of your other devices that were never here; {} of them were brought back and {left} could not be, the first is “{}”: {}. Nothing was pushed; the next sync looks again{}",
+        n - left,
+        first.path,
+        cant.why,
+        short_advice(cant, &short, &first.path)
+    )
+}
+
+fn short_advice(cant: &Cant, short: &str, path: &str) -> String {
+    if cant.command {
+        format!(". To do it yourself, run `git checkout {short} -- \"{path}\"` in the vault folder and commit it")
+    } else {
+        String::new()
+    }
+}
+
+/// Write every missing file back, stage those that are there with literal paths and commit them once with Shale's message; a file that cannot be written does not keep the others
+/// away. The first that could not be is the error (with how many are left), after the others are committed and named in the report. A crash after the writes leaves files that
+/// the next sync's `add -A` commits, except an ignored path: there the file in the place with exactly these bytes counts as written and is staged then (`write_back`).
+fn bring_back(git: &Git, vault: &Path, opts: &Options, ident: &[String], missing: &[Missing], base: &str, report: &mut Report) -> Result<(), String> {
+    let mut ready: Vec<&str> = vec![];
+    let mut failed: Vec<(&Missing, Cant)> = vec![];
     for m in missing {
-        if let std::collections::btree_map::Entry::Vacant(slot) = entries.entry(m.second.as_str()) {
-            slot.insert(tree_entries(git, vault, &m.second)?);
-        }
-        let of_second = entries.get(m.second.as_str()).and_then(|e| e.get(&m.path));
-        write_back(git, vault, &m.path, of_second).map_err(|why| stuck(missing.len(), m, &why))?;
-        written.push(&m.path);
-    }
-    for chunk in written.chunks(CHUNK) {
-        let mut a: Vec<OsString> = ["add", "--force", "--"].iter().map(OsString::from).collect();
-        a.extend(chunk.iter().map(|p| OsString::from(format!(":(literal){p}"))));
-        let a: Vec<&OsStr> = a.iter().map(OsString::as_os_str).collect();
-        git.ok(vault, &a)?;
-    }
-    let msg = opts.message(&format!("Sync from {}: {} file(s) of other devices brought back", opts.host, written.len()), history::Reason::Sync);
-    commit(git, vault, ident, &["commit", "--quiet", "-m", &msg])?;
-    for p in written {
-        report.brought_back.push(p.to_string());
-        if !report.changed.contains(&PathBuf::from(p)) {
-            report.changed.push(PathBuf::from(p));
+        match write_back(git, vault, m) {
+            Ok(()) => ready.push(&m.path),
+            Err(mut cant) => {
+                // (a look right now: where something stands, no command that would overwrite it)
+                cant.command = cant.command && std::fs::symlink_metadata(vault.join(&m.path)).is_err();
+                failed.push((m, cant));
+            }
         }
     }
-    Ok(())
+    if !ready.is_empty() {
+        for chunk in ready.chunks(CHUNK) {
+            let mut a: Vec<OsString> = ["add", "--force", "--"].iter().map(OsString::from).collect();
+            a.extend(chunk.iter().map(|p| OsString::from(format!(":(literal){p}"))));
+            let a: Vec<&OsStr> = a.iter().map(OsString::as_os_str).collect();
+            git.ok(vault, &a)?;
+        }
+        let msg = opts.message(&format!("Sync from {}: {} file(s) of other devices brought back", opts.host, ready.len()), history::Reason::Sync);
+        commit(git, vault, ident, &["commit", "--quiet", "-m", &msg])?;
+        for p in ready {
+            report.brought_back.push(p.to_string());
+            if !report.changed.contains(&PathBuf::from(p)) {
+                report.changed.push(PathBuf::from(p));
+            }
+        }
+    }
+    match failed.first() {
+        Some((first, cant)) => Err(stuck(missing.len(), failed.len(), first, cant, base)),
+        None => Ok(()),
+    }
 }
 
 /// SYNC-120, right before a push attempt (and before the push of LFS files): `base` is the remote's tip, None before the first push (nothing of the others is on the remote then, and
-/// nothing is checked). A merge of the sync in `base..HEAD` that deleted files of the others which `HEAD` lacks is repaired (see the module): the files come back from the merge's
-/// second parent under the tree lock, and the check runs once more. An error means: no push.
+/// nothing is checked). A merge of the sync in `base..HEAD` that deleted files of the others which `HEAD` lacks and `base` holds is repaired (see the module): the files come back
+/// as `base` has them under the tree lock, and the check runs once more. An error means: no push. A `base` that is no ancestor of `HEAD` is a push that git refuses anyway.
 pub(super) fn before_push(git: &Git, vault: &Path, opts: &Options, ident: &[String], tree: &TreeLock, base: Option<&str>, report: &mut Report) -> Result<(), String> {
     let Some(base) = base else { return Ok(()) };
+    if !git.run(vault, args!["merge-base", "--is-ancestor", base, "HEAD"])?.ok {
+        return Ok(());
+    }
     let missing = left_over(git, vault, base)?;
     if missing.is_empty() {
         return Ok(());
     }
     let _tree = tree.hold();
-    bring_back(git, vault, opts, ident, &missing, report)?;
+    bring_back(git, vault, opts, ident, &missing, base, report)?;
     match left_over(git, vault, base)?.first() {
-        Some(m) => Err(stuck(missing.len(), m, "it is still missing after it was written")),
+        Some(m) => Err(stuck(missing.len(), 1, m, &Cant::other("it is still missing after it was written", false), base)),
         None => Ok(()),
     }
 }

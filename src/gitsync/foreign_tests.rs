@@ -23,6 +23,11 @@ fn git_as_t(env: &Env, dir: &Path, words: &[&str]) -> String {
 
 /// a and b share `Note.md`; a then adds `Theirs.md` and pushes; b has a commit of its own (`Mine.md`) and has fetched. Returns the environment, the remote, a and b.
 fn two_devices(tag: &str) -> (Env, PathBuf, PathBuf, PathBuf) {
+    two_devices_with(tag, &["Theirs.md"])
+}
+
+/// [`two_devices`] with the files that a adds (each holds "written by another device").
+fn two_devices_with(tag: &str, theirs: &[&str]) -> (Env, PathBuf, PathBuf, PathBuf) {
     let env = Env::new(tag);
     let remote = env.bare();
     let a = env.vault("a", &remote);
@@ -30,7 +35,9 @@ fn two_devices(tag: &str) -> (Env, PathBuf, PathBuf, PathBuf) {
     env.sync(&a);
     let b = env.vault("b", &remote);
     env.sync(&b);
-    write(&a, "Theirs.md", "written by another device\n");
+    for path in theirs {
+        write(&a, path, "written by another device\n");
+    }
     env.sync(&a);
     write(&b, "Mine.md", "mine\n");
     git_as_t(&env, &b, &["add", "-A"]);
@@ -42,8 +49,15 @@ fn two_devices(tag: &str) -> (Env, PathBuf, PathBuf, PathBuf) {
 /// What an older Shale left, built with plain git only: the merge of `origin/main` into b, committed with `message`, lacking `Theirs.md` (a file that b never had, so the
 /// merge deleted a file of another device). Returns the merge commit.
 fn bad_merge(env: &Env, b: &Path, message: &str) -> String {
+    bad_merge_of(env, b, message, &["Theirs.md"])
+}
+
+/// [`bad_merge`] that deletes the files `paths`.
+fn bad_merge_of(env: &Env, b: &Path, message: &str, paths: &[&str]) -> String {
     git_as_t(env, b, &["merge", "--no-ff", "--no-commit", "--quiet", "origin/main"]);
-    env.git(b, &["rm", "-f", "-q", "Theirs.md"]);
+    for path in paths {
+        env.git(b, &["rm", "-f", "-q", path]);
+    }
     git_as_t(env, b, &["commit", "-q", "-m", message]);
     env.git(b, &["rev-parse", "HEAD"])
 }
@@ -124,21 +138,116 @@ fn sync_120_a_file_that_came_back_and_was_deleted_by_the_person_is_their_deletio
 
 // spec: SYNC-120
 #[test]
-fn sync_120_a_file_that_cannot_be_brought_back_stops_the_push_names_the_file_and_the_next_sync_tries_again() {
+fn sync_120_a_folder_in_the_place_of_the_file_stops_the_push_without_advising_an_overwrite_and_the_next_sync_tries_again() {
     let (env, remote, _a, b) = two_devices("fo-stuck");
     bad_merge(&env, &b, MERGE_MESSAGE);
     let before = env.git(&remote, &["rev-parse", "main"]);
     // a folder stands where the file belongs: the file is never written over it
     write(&b, "Theirs.md/x.md", "in the way\n");
-    // the break: in `foreign::write_back` replace `create_new` by `write_atomic` (the folder's place is overwritten) or in `before_push` ignore the error of `bring_back` (the merge is pushed)
+    // the break: in `foreign::write_back` take the `in_the_way` look out and replace `create_new` by `write_atomic` (the folder's place is overwritten), or in `before_push` ignore the error of `bring_back` (the merge is pushed)
     let e = env.try_sync(&b).unwrap_err();
-    assert!(e.contains("Theirs.md") && e.contains("git checkout") && e.contains("Nothing was pushed"), "{e}");
+    assert!(e.contains("something of yours is at “Theirs.md”") && e.contains("rename it or move it away") && e.contains("Nothing was pushed"), "{e}");
+    assert!(!e.contains("git checkout"), "no command that would overwrite what stands there: {e}");
     assert_eq!(env.git(&remote, &["rev-parse", "main"]), before, "nothing was pushed");
     assert_eq!(read(&b, "Theirs.md/x.md"), "in the way\n", "what is on the disk is untouched");
     fs::remove_dir_all(b.join("Theirs.md")).unwrap();
     let r = env.sync(&b);
     assert!(r.pushed && r.brought_back == vec!["Theirs.md".to_string()], "{r:?}");
     assert_eq!(files_on(&env, &remote), vec!["Mine.md".to_string(), "Note.md".to_string(), "Theirs.md".to_string()]);
+}
+
+/// b ignores `Theirs.md` (a rule that its next sync commits), so `git add -A` never takes a file at that path.
+fn ignore_theirs(b: &Path) {
+    write(b, ".gitignore", "/Theirs.md\n");
+}
+
+// spec: SYNC-120, DATA-003
+#[test]
+fn sync_120_an_ignored_file_of_the_person_in_the_place_is_never_overwritten_or_advised_over_and_after_it_is_renamed_the_file_comes_back() {
+    let (env, remote, _a, b) = two_devices("fo-own-ignored");
+    bad_merge(&env, &b, MERGE_MESSAGE);
+    ignore_theirs(&b);
+    write(&b, "Theirs.md", "my own text, ignored and in no commit\n");
+    let before = env.git(&remote, &["rev-parse", "main"]);
+    // the break: in `foreign::write_back` write over the file (`write_atomic`), or in `foreign::stuck` advise `git checkout` also when `command` is false
+    let e = env.try_sync(&b).unwrap_err();
+    assert!(e.contains("something of yours is at “Theirs.md”") && e.contains("Nothing was pushed") && !e.contains("git checkout"), "{e}");
+    assert_eq!(read(&b, "Theirs.md"), "my own text, ignored and in no commit\n", "its bytes are unchanged");
+    assert_eq!(env.git(&remote, &["rev-parse", "main"]), before, "nothing was pushed");
+    fs::rename(b.join("Theirs.md"), b.join("My own.md")).unwrap();
+    let r = env.sync(&b);
+    assert!(r.pushed && r.brought_back == vec!["Theirs.md".to_string()], "{r:?}");
+    assert_eq!(read(&b, "Theirs.md"), "written by another device\n");
+    assert_eq!(read(&b, "My own.md"), "my own text, ignored and in no commit\n");
+    assert!(files_on(&env, &remote).contains(&"Theirs.md".to_string()));
+}
+
+// spec: SYNC-120, DATA-003
+#[test]
+fn sync_120_a_file_in_the_place_of_a_folder_of_the_missing_file_is_never_overwritten() {
+    let (env, remote, _a, b) = two_devices_with("fo-parent-file", &["Folder/Theirs.md"]);
+    bad_merge_of(&env, &b, MERGE_MESSAGE, &["Folder/Theirs.md"]);
+    write(&b, "Folder", "my own file, where the folder belongs\n");
+    let before = env.git(&remote, &["rev-parse", "main"]);
+    // the break: in `foreign::in_the_way` look only at the last part of the path (the folder is then made over the file: `create_dir_all` fails, or the text advises a command)
+    let e = env.try_sync(&b).unwrap_err();
+    assert!(e.contains("something of yours is at “Folder”, where the folder of “Folder/Theirs.md” belongs") && !e.contains("git checkout"), "{e}");
+    assert_eq!(read(&b, "Folder"), "my own file, where the folder belongs\n");
+    assert_eq!(env.git(&remote, &["rev-parse", "main"]), before, "nothing was pushed");
+}
+
+// spec: SYNC-120
+#[test]
+fn sync_120_a_file_that_another_device_deleted_on_purpose_since_is_not_brought_back() {
+    let (env, remote, a, b) = two_devices("fo-deleted-meanwhile");
+    bad_merge(&env, &b, MERGE_MESSAGE);
+    fs::remove_file(a.join("Theirs.md")).unwrap();
+    env.sync(&a);
+    // the break: in `foreign::left_over` take the `at_base.get(&path)` filter out (the file is written again from the merge's second parent, and the deletion of the other device is undone)
+    let r = env.sync(&b);
+    assert!(r.pushed && r.brought_back.is_empty(), "{r:?}");
+    assert!(!b.join("Theirs.md").exists());
+    assert_eq!(files_on(&env, &remote), vec!["Mine.md".to_string(), "Note.md".to_string()]);
+}
+
+// spec: SYNC-120, DATA-003
+#[test]
+fn sync_120_an_ignored_path_that_already_holds_the_bytes_counts_as_written_and_is_staged_and_pushed() {
+    let (env, remote, a, b) = two_devices("fo-ignored-same");
+    bad_merge(&env, &b, MERGE_MESSAGE);
+    // a crash after the write and before the commit: the file is there, `add -A` did not take it (ignored), and so nothing has it
+    ignore_theirs(&b);
+    write(&b, "Theirs.md", "written by another device\n");
+    // the break: in `foreign::write_back` answer `occupied` also for a plain file with exactly the bytes (the sync is stuck for good)
+    let r = env.sync(&b);
+    assert_repaired(&env, &remote, &a, &b, &r);
+}
+
+// spec: SYNC-120, DATA-003
+#[test]
+fn sync_120_one_file_that_cannot_be_brought_back_does_not_keep_the_others_away() {
+    let (env, remote, _a, b) = two_devices_with("fo-two-one-stuck", &["Aaa.md", "Theirs.md"]);
+    bad_merge_of(&env, &b, MERGE_MESSAGE, &["Aaa.md", "Theirs.md"]);
+    write(&b, "Aaa.md/x.md", "in the way\n");
+    let before = env.git(&remote, &["rev-parse", "main"]);
+    // the break: in `foreign::bring_back` return at the first failure (`?` on `write_back`): Theirs.md is not written or committed
+    let failure = super::sync_report(&env.git, &b, &env.opts("test"), &crate::git::TreeLock::default()).unwrap_err();
+    assert!(failure.error.contains("1 of them were brought back and 1 could not be, the first is “Aaa.md”"), "{}", failure.error);
+    assert_eq!(failure.report.brought_back, vec!["Theirs.md".to_string()], "the report names what was brought back");
+    assert_eq!(env.git(&b, &["ls-tree", "-r", "--name-only", "HEAD"]).lines().filter(|n| *n == "Theirs.md").count(), 1, "it is committed");
+    assert_eq!(env.git(&remote, &["rev-parse", "main"]), before, "nothing was pushed");
+    fs::remove_dir_all(b.join("Aaa.md")).unwrap();
+    let r = env.sync(&b);
+    assert!(r.pushed && r.brought_back == vec!["Aaa.md".to_string()], "{r:?}");
+    assert_eq!(files_on(&env, &remote), vec!["Aaa.md".to_string(), "Mine.md".to_string(), "Note.md".to_string(), "Theirs.md".to_string()]);
+}
+
+// spec: SYNC-120
+#[test]
+fn sync_120_the_summary_of_a_repair_does_not_claim_a_push() {
+    let report = super::Report { remote: true, brought_back: vec!["Theirs.md".into()], ..Default::default() };
+    // the break: put " and pushed again" back at the end of the sentence in `Report::summary`
+    assert_eq!(report.summary(), "a merge that was left over from before would have deleted 1 file(s) of your other devices (for example “Theirs.md”); they were brought back from the remote's version");
 }
 
 // spec: SYNC-120, SYNC-005
@@ -167,6 +276,19 @@ fn sync_007_a_sync_merge_with_and_without_a_conflict_is_pushed_with_its_message_
         assert!(message.contains("Shale-Reason: merge") && message.contains("Shale-Device: test"), "{message}");
         assert_eq!(env.git(&b, &["log", "-1", "--format=%P"]).split_whitespace().count(), 2, "a merge commit");
         assert_eq!(env.git(&remote, &["rev-parse", "main"]), env.git(&b, &["rev-parse", "HEAD"]));
+    }
+}
+
+// spec: SYNC-120, SEC-047
+#[test]
+fn a_name_from_the_remote_is_written_only_when_it_is_safe() {
+    use super::foreign::safe_name;
+    // the break: in `safe_name` take the `.git` / `git~1` comparison out
+    for bad in ["", ".git/config", "a/.GIT/x", "a/.git./x", "a/.git /x", "GIT~1/x", "a/../b", "./a", "a//b", "/a", "a\\b", "C:/x", "a/b/", "..", "sub/.Git..."] {
+        assert!(!safe_name(bad), "{bad:?} is refused");
+    }
+    for good in ["Note.md", "a/b/Note (conflict 2026-11-14 1200).md", ".shale/settings.json", "Adressbuch/Max.md", ".gitignore", "x/.github/y.md"] {
+        assert!(safe_name(good), "{good:?} is written");
     }
 }
 
