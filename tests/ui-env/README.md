@@ -92,6 +92,10 @@ and lines starting with `#` are skipped); the script calls the pretend `secret-t
 bad line ends the run with exit code 2, naming its number and not its text. Only test credentials of the stacks belong in such a file.
 `SHALE_UI_ENV_DRY_RUN=1` prints the engine command instead of running it.
 
+For the memory harness (DEV-208, #1448) `run` also takes `--name shale-ui-run-mem-<token>` and `--label KEY=VALUE` (the container is found, proved and removed by them), `--stack-project STACK=PROJECT`
+(attach the copy `shale-<stack>-mem-<name>` of a stack instead of its normal project; the normal project is refused) and `--stack-dir matrix=DIR` or `feeds=DIR` (the CA of that copy is in `DIR/certs/`), and
+the verb `image-tag` prints the image's tag without building it. Without them everything is as before.
+
 ## The image
 
 `Containerfile`: **Arch Linux** pinned by the digest of the image index (amd64: `docker.io/library/archlinux:base`),
