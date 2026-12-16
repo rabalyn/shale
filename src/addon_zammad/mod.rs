@@ -12,10 +12,12 @@
 //!   in the Linux sandbox (ignored unless asked for, like every env suite).
 //! * [`retention_tests`]: the retention through `usage/prune` and `vault/retire`, offline.
 //! * [`split_tests`]: a note too big for one message in parts.
+//! * [`switch_tests`]: another vault, no vault or another addons folder is bound while a sync or a retention waits (EXT-410).
 
 mod env_tests;
 mod kit;
 mod reference;
 mod retention_tests;
 mod split_tests;
+mod switch_tests;
 mod sync_tests;
