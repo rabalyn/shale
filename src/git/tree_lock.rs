@@ -25,6 +25,9 @@ struct Shared {
     /// How often a caller had to wait in [`TreeLock::hold_for`] because the lock was held (the tests of the window count its waits).
     #[cfg(test)]
     waits: AtomicU64,
+    /// How often the lock was taken (the tests count the holds of one action).
+    #[cfg(test)]
+    takes: AtomicU64,
 }
 
 /// Which files a lock stands for.
@@ -68,6 +71,8 @@ impl TreeLock {
             moves: AtomicU64::new(0),
             #[cfg(test)]
             waits: AtomicU64::new(0),
+            #[cfg(test)]
+            takes: AtomicU64::new(0),
         }))
     }
 
@@ -116,6 +121,20 @@ impl TreeLock {
         self.0.waits.load(Ordering::SeqCst)
     }
 
+    /// How often the lock was taken so far.
+    #[cfg(test)]
+    pub(crate) fn takes(&self) -> u64 {
+        self.0.takes.load(Ordering::SeqCst)
+    }
+
+    /// The lock is taken: `state` says so, and the guard is made.
+    fn grant(&self, state: &mut TreeState) -> TreeGuard {
+        state.held = true;
+        #[cfg(test)]
+        self.0.takes.fetch_add(1, Ordering::SeqCst);
+        TreeGuard(self.clone())
+    }
+
     #[cfg(test)]
     fn count_wait(&self, held: bool) {
         if held {
@@ -145,8 +164,7 @@ impl TreeLock {
         if state.held {
             return None;
         }
-        state.held = true;
-        Some(TreeGuard(self.clone()))
+        Some(self.grant(&mut state))
     }
 
     /// [`TreeLock::try_hold`] for the vault in `root`: none also while this is not the lock of that vault (the caller keeps what it has to write, SYNC-145).
@@ -166,8 +184,7 @@ impl TreeLock {
             state.wake = Some(Box::new(wake));
             return None;
         }
-        state.held = true;
-        Some(TreeGuard(self.clone()))
+        Some(self.grant(&mut state))
     }
 
     /// Whether somebody has the lock right now: for work that can wait for a better time. It says nothing about the next moment, so what
@@ -195,8 +212,7 @@ impl TreeLock {
             }
             state = self.0.freed.wait_timeout(state, left).unwrap_or_else(PoisonError::into_inner).0;
         }
-        state.held = true;
-        Some(TreeGuard(self.clone()))
+        Some(self.grant(&mut state))
     }
 
     /// Wait as long as it takes (the sync job, which has no window to keep alive).

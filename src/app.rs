@@ -2981,6 +2981,8 @@ impl ShaleApp {
         _tree.moved();
         let failed = v.failed_rewrites.clone();
         self.after_move(rel, to, is_dir, &changed.changed);
+        // (not in `after_move`, which the move of the source folders calls without the lock: only the file list and the rename mark the homes of sinks, XWIKI-148)
+        self.mark_moved_into_homes(&_tree, rel, to, is_dir);
         let failed = self.rewrite_reasons(failed);
         self.remember_open_files();
         Ok((changed, failed))
@@ -3091,7 +3093,6 @@ impl ShaleApp {
                 self.tree.expanded.insert(to.join(rest));
             }
         }
-        self.mark_moved_into_homes(rel, &to, is_dir);
         self.history_renamed(rel, &to, changed);
     }
 
@@ -3116,6 +3117,7 @@ impl ShaleApp {
         _tree.moved();
         let failed = v.failed_rewrites.clone();
         self.after_move(rel, &to, is_dir, &changed.changed);
+        self.mark_moved_into_homes(&_tree, rel, &to, is_dir);
         let failed = self.rewrite_reasons(failed);
         if let Some(m) = rewrite_problems("Moved", &changed.changed, &failed) {
             self.toast(format!("{m}{}", formula_problems(&changed)));
@@ -3127,10 +3129,9 @@ impl ShaleApp {
         let place = if into.as_os_str().is_empty() { "the vault".to_string() } else { format!("“{}”", rel_to_string(into)) };
         self.toast(format!("Moved “{name}” to {place}{}{}{}", links_message(&changed), formula_problems(&changed), self.left_addons_notice(rel, &to)));
         self.remember_open_files();
-        // the note edit takes the lock on the vault's files itself, so it is let go first
-        drop(_tree);
+        // the person note is made inside the same hold as the move: a sync cannot get in between (SYNC-145)
         if let Some(p) = &person {
-            self.make_person_note(&to, p.created.as_deref());
+            self.make_person_note(&_tree, &to, p.created.as_deref());
         }
         Ok(to)
     }
@@ -3143,7 +3144,12 @@ impl ShaleApp {
     }
 
     pub fn trash(&mut self, rel: &Path) {
-        let Some(_tree) = self.hold_sync_tree() else { return };
+        let Some(tree) = self.hold_sync_tree() else { return };
+        self.trash_held(&tree, rel);
+    }
+
+    /// [`Self::trash`] for a caller that has the lock on the vault's files already (`tree`): it takes none (SYNC-145).
+    pub(crate) fn trash_held(&mut self, tree: &crate::git::TreeGuard, rel: &Path) {
         self.flush_dirty();
         // unsaved edits that could not be saved must not go away with the buffer (DATA-009)
         if let Some(bad) = self.first_dirty_buffer(rel).map(|k| rel_to_string(&k)) {
@@ -3154,7 +3160,7 @@ impl ShaleApp {
         let Some(v) = self.vault.as_mut() else { return };
         match v.trash(rel) {
             Ok(in_trash) => {
-                _tree.moved();
+                tree.moved();
                 self.history_trashed(rel);
                 self.trashed.push(in_trash);
                 self.drop_buffers_below(rel);
@@ -5024,6 +5030,8 @@ pub fn muted(t: impl Into<String>) -> egui::RichText {
 
 #[cfg(test)]
 mod autosave_limit_tests;
+#[cfg(test)]
+mod conflict_held_tests;
 #[cfg(test)]
 mod data_fuzz_tests;
 #[cfg(test)]
