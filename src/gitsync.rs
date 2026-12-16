@@ -74,6 +74,8 @@ mod purge_earlier_tests;
 #[cfg(test)]
 mod purge_held_tests;
 #[cfg(test)]
+mod purge_held_tests;
+#[cfg(test)]
 mod purge_lock_tests;
 #[cfg(all(test, unix))]
 mod purge_names_tests;

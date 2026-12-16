@@ -6,7 +6,7 @@
 
 use super::accounts::Prune;
 use super::page::name_of;
-use super::queue::{Entry, Work, LEFT_WAITING};
+use super::queue::{Entry, Retentions, Work, LEFT_WAITING, RETENTION_OFF};
 use super::scheduler::{Done, Outcome, PruneDone};
 use super::{AddonsApp, RunEnv};
 use crate::chat::Waker;
@@ -22,6 +22,12 @@ enum Refused {
 }
 
 impl AddonsApp {
+    /// The retentions that are on now (EXT-412): the window hands them over every frame before [`AddonsApp::schedule`], from the settings of that frame, whole.
+    /// A retention that waits for its add-on to be free reads its months and its action here when its turn comes, and does not begin when it is not here.
+    pub fn set_retentions(&mut self, retentions: Retentions) {
+        self.retentions = retentions;
+    }
+
     /// Something waits for an add-on to be free.
     pub fn has_waiting(&self) -> bool {
         !self.queue.is_empty()
@@ -46,7 +52,8 @@ impl AddonsApp {
                 }
                 continue;
             }
-            if self.paused || self.scheduler.busy_for(&id) || self.matching.running(&id) {
+            // (a request of an earlier binding that is still open: the add-on's `vault/*` requests are refused until it ends, so what waits goes on waiting, EXT-411)
+            if self.paused || self.scheduler.busy_for(&id) || self.matching.running(&id) || self.earlier_request_open(&id) {
                 continue;
             }
             // the add-on died and is started again after a pause, in which the host refuses every request: what waits keeps its place, and the change of the
@@ -84,7 +91,11 @@ impl AddonsApp {
                 }
                 self.start_sync(addons, &entry.addon, &entry.account, root, (*confirmed, *manual), &RunEnv { enabled, waker }).map_err(Refused::Failed)
             }
-            Work::Retention { cache, months, action } => {
+            Work::Retention { cache } => {
+                // the setting of now, not the one of the moment of asking: a retention that was switched off, or waits for the person's yes again, does not begin
+                let Some((months, action)) = self.retentions.get(&(entry.addon.clone(), cache.clone())) else {
+                    return Err(Refused::Dropped(RETENTION_OFF.to_string()));
+                };
                 let job = Prune { addon: &entry.addon, cache, months: *months, action: action.clone() };
                 self.begin_prune(&account, &job, root, waker).map_err(Refused::Failed)
             }

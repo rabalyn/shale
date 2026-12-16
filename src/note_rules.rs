@@ -97,15 +97,16 @@ pub struct Parts {
     pub parts: fn(&str) -> Vec<(String, String)>,
 }
 
-/// What `Blocks::held` is: the note on disk, its conflict copies and the copies named, what they hold below a message.
-pub type Held = fn(&std::path::Path, &std::path::Path, &[std::path::PathBuf], &str) -> Result<std::collections::BTreeSet<String>, String>;
+/// What `Blocks::held` is: the note on disk, its conflict copies and the copies named, what they hold below a message. `None`: no note that holds the message was found, so it is not known
+/// what the person holds (CHAT-577); `Some` of an empty set: a note holds the message and no block.
+pub type Held = fn(&std::path::Path, &std::path::Path, &[std::path::PathBuf], &str) -> Result<Option<std::collections::BTreeSet<String>>, String>;
 
 /// The blocks of the person's below a deleted message, for the purge of the history (OWN-016): all pure but `held`, which reads the vault.
 #[derive(Clone, Copy)]
 pub struct Blocks {
     /// The check values of the blocks below the message `anchor` of a text.
     pub values: fn(&str, &str) -> Vec<String>,
-    /// The values the note on disk, its conflict copies and the copies named hold below the message now; an error when something cannot be read.
+    /// The values the notes on disk hold below the message now, `None` when no note holds the message; an error when something cannot be read.
     pub held: Held,
     /// A version of a note without the blocks whose values are in the list, or None when none goes.
     pub redact: fn(&str, &str, &[String]) -> Option<String>,
@@ -236,11 +237,14 @@ pub fn block_values(text: &str, anchor: &str) -> Vec<String> {
     registry().iter().filter_map(|(_, r)| r.blocks).flat_map(|b| (b.values)(text, anchor)).collect()
 }
 
-/// The values that the note on disk and its copies hold below the message now (OWN-016); an error when a note, a copy or a folder cannot be read.
-pub fn held_values(root: &std::path::Path, rel: &std::path::Path, also: &[std::path::PathBuf], anchor: &str) -> Result<std::collections::BTreeSet<String>, String> {
-    let mut all = std::collections::BTreeSet::new();
+/// The values that the notes on disk hold below the message now (OWN-016, CHAT-577); `None` when no note that holds the message was found (nothing is known of what the person holds),
+/// an error when a note, a copy or a folder cannot be read.
+pub fn held_values(root: &std::path::Path, rel: &std::path::Path, also: &[std::path::PathBuf], anchor: &str) -> Result<Option<std::collections::BTreeSet<String>>, String> {
+    let mut all: Option<std::collections::BTreeSet<String>> = None;
     for b in registry().iter().filter_map(|(_, r)| r.blocks) {
-        all.extend((b.held)(root, rel, also, anchor)?);
+        if let Some(held) = (b.held)(root, rel, also, anchor)? {
+            all.get_or_insert_with(Default::default).extend(held);
+        }
     }
     Ok(all)
 }

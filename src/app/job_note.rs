@@ -46,6 +46,18 @@ impl JobNotes {
 }
 
 impl ShaleApp {
+    /// Tell the person of the notes that Shale could not read because of an error in Shale since the last look (DATA-034, #1506): a toast that names the note, once for each
+    /// note of a run; several at once are one toast with how many and the first names. Their files are unchanged. The vault only keeps the list; the window draws the toasts.
+    pub(crate) fn tell_unread_notes(&mut self) {
+        let Some(failed) = self.vault.as_mut().map(|v| v.take_read_failures()).filter(|f| !f.is_empty()) else { return };
+        let names: Vec<String> = failed.iter().map(|r| crate::vault::rel_to_string(r)).collect();
+        let told = match names.as_slice() {
+            [one] => tr_args("note-read-failed-one", &[("name", one)]),
+            many => tr_args("note-read-failed-many", &[("count", &many.len().to_string()), ("names", &many.iter().take(3).map(|n| format!("“{n}”")).collect::<Vec<_>>().join(", "))]),
+        };
+        self.toast(told);
+    }
+
     /// Draw the notice of each failed job (stacked with the other notices of the window, `notice_stack`): its sentence, how often it happened when that was more than
     /// once, where the report is, and "Open the folder" and "Dismiss".
     pub(crate) fn paint_job_notices(&mut self, ui: &mut egui::Ui) {

@@ -28,8 +28,20 @@ pub struct AccountConfig {
     pub repos: Vec<String>,
     /// The account may write (FRG-007); off by default.
     pub write: bool,
-    /// How often the index looks for changes; 0: never by itself.
+    /// How often the index looks for changes (the host's scheduler runs it); 0: never by itself.
     pub poll_minutes: u32,
+}
+
+/// Minutes between two runs of the index sync unless the person says otherwise (FRG-201).
+pub const DEFAULT_POLL_MINUTES: u64 = 5;
+
+/// The interval the settings name, as the host's scheduler reads it too (EXT-310): 0 is "only when Shale starts and by hand", anything else is at least 2 and at most 1440.
+pub fn poll_minutes(typed: u64) -> u32 {
+    if typed == 0 {
+        0
+    } else {
+        u32::try_from(typed.clamp(2, 1440)).unwrap_or(1440)
+    }
 }
 
 /// What is wrong with an address a token would go to, in a sentence: https, or http on this computer; no user name.
@@ -147,7 +159,7 @@ impl AccountConfig {
     pub fn from_record(id: &str, record: &AccountRecord) -> Result<AccountConfig, ForgeError> {
         let origin = origin(&record.url)?;
         let kind = kind_of(record.values.get("kind").and_then(Value::as_str).unwrap_or(""), &origin)?;
-        let poll = record.values.get("poll_minutes").and_then(|n| n.as_u64().or_else(|| n.as_f64().filter(|f| *f >= 0.0).map(|f| f as u64))).unwrap_or(10);
+        let poll = record.values.get("poll_minutes").and_then(|n| n.as_u64().or_else(|| n.as_f64().filter(|f| *f >= 0.0).map(|f| f as u64))).unwrap_or(DEFAULT_POLL_MINUTES);
         Ok(AccountConfig {
             id: id.to_string(),
             kind,
@@ -155,7 +167,7 @@ impl AccountConfig {
             url: origin,
             repos: repos_of(record.values.get("repos")),
             write: record.values.get("write").and_then(Value::as_bool).unwrap_or(false),
-            poll_minutes: u32::try_from(poll).unwrap_or(u32::MAX),
+            poll_minutes: poll_minutes(poll),
         })
     }
 

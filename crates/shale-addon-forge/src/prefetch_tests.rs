@@ -26,6 +26,7 @@ fn row(kind: ForgeItemKind, id: &str, comments: u32) -> ForgeItem {
         draft: false,
         head: None,
         base: None,
+        head_sha: None,
     }
 }
 

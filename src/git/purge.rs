@@ -126,15 +126,30 @@ impl Redaction {
 /// `reds` with the **complete** list of the blocks that go (see [`Redaction::blocks`]), for each deletion that takes blocks out: the values of the blocks the person deleted, and
 /// those of every block below the message in any version of the history (the older drafts of the deleted text), without the values of the blocks that the note **and its copies**
 /// on disk hold now (what the person wrote after the answer). Made under the lock of the run. `Err` when a note, a copy or a folder cannot be read or the history cannot be
-/// scanned: nothing is rewritten and nothing is said to be clean, never an empty answer.
+/// scanned: nothing is rewritten and nothing is said to be clean, never an empty answer. **When no note of the vault outside `.trash/` is found that holds the message, it is not
+/// known what the person holds: no older draft goes then, only the values of the answer itself** (CHAT-577).
 pub fn complete(repo: &Repo, reds: &[Redaction]) -> Result<Vec<Redaction>, String> {
     complete_held(repo, reds).map(|(reds, _)| reds)
+}
+
+/// What the notes on disk hold below the message of a deletion that takes blocks out, as [`held_sets`] found it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum HeldNow {
+    /// the values of the blocks of the notes that hold the message
+    Values(BTreeSet<String>),
+    /// no note of the vault outside `.trash/` holds the message: nothing is known of what the person holds (CHAT-577)
+    Unknown,
+}
+
+/// The block ids of the messages for which no note was found (`HeldNow::Unknown`): the versions that keep a draft for them are said, not called clean.
+pub(super) fn unknown_of(reds: &[Redaction], held: &[Option<HeldNow>]) -> BTreeSet<String> {
+    reds.iter().zip(held).filter(|(_, h)| **h == Some(HeldNow::Unknown)).filter_map(|(r, _)| r.blocks_of.clone()).collect()
 }
 
 /// What the notes on disk hold below the message of each deletion that takes blocks out (`held_values`, OWN-016): the values of the blocks of the note and its copies. A deletion
 /// with a note or a copy that this system cannot use is refused as a whole (see `targets`) and has none. [`complete`] reads it, and a purge that builds without the lock reads it
 /// again under the lock to see that what it was made from is still true (CHAT-573).
-pub(super) fn held_sets(repo: &Repo, reds: &[Redaction]) -> Result<Vec<Option<BTreeSet<String>>>, String> {
+pub(super) fn held_sets(repo: &Repo, reds: &[Redaction]) -> Result<Vec<Option<HeldNow>>, String> {
     reds.iter()
         .map(|r| {
             let Some(anchor) = &r.blocks_of else { return Ok(None) };
@@ -143,13 +158,13 @@ pub(super) fn held_sets(repo: &Repo, reds: &[Redaction]) -> Result<Vec<Option<BT
             }
             let Some(note) = note_path(&r.note) else { return Ok(None) };
             let also: Vec<PathBuf> = r.also.iter().filter_map(|p| note_path(p)).collect();
-            crate::note_rules::held_values(&repo.vault, &note, &also, anchor).map(Some)
+            crate::note_rules::held_values(&repo.vault, &note, &also, anchor).map(|held| Some(held.map_or(HeldNow::Unknown, HeldNow::Values)))
         })
         .collect()
 }
 
 /// [`complete`] with the values the notes on disk held ([`held_sets`]) when it was made.
-pub(super) fn complete_held(repo: &Repo, reds: &[Redaction]) -> Result<(Vec<Redaction>, Vec<Option<BTreeSet<String>>>), String> {
+pub(super) fn complete_held(repo: &Repo, reds: &[Redaction]) -> Result<(Vec<Redaction>, Vec<Option<HeldNow>>), String> {
     let wants: Vec<&Redaction> = reds.iter().filter(|r| r.blocks_of.is_some()).collect();
     let mut drafts: BTreeMap<usize, BTreeSet<String>> = BTreeMap::new();
     if !wants.is_empty() {
@@ -166,7 +181,11 @@ pub(super) fn complete_held(repo: &Repo, reds: &[Redaction]) -> Result<(Vec<Reda
         .map(|(i, r)| {
             let mut r = r.clone();
             if let Some(held) = &held[i] {
-                let mut all: BTreeSet<String> = drafts.remove(&i).unwrap_or_default().into_iter().filter(|v| !held.contains(v)).collect();
+                // (no note that holds the message: it is not known what the person holds, so no older draft goes, only the values of the answer, CHAT-577)
+                let mut all: BTreeSet<String> = match held {
+                    HeldNow::Values(held) => drafts.remove(&i).unwrap_or_default().into_iter().filter(|v| !held.contains(v)).collect(),
+                    HeldNow::Unknown => BTreeSet::new(),
+                };
                 all.extend(r.blocks.iter().cloned());
                 r.blocks = all.into_iter().collect();
             }
@@ -507,6 +526,8 @@ struct Targets<'a> {
     refused: Vec<String>,
     /// The deletions that have a note to search, what the search by block id needs of each (CHAT-571).
     deletions: Vec<Deletion<'a>>,
+    /// The block ids of the messages for which no note was found: a version that keeps an older draft for them is counted, not called clean (CHAT-577).
+    unknown: BTreeSet<String>,
 }
 
 /// One deletion as the search by block id sees it.
@@ -554,7 +575,7 @@ fn stem_of(path: &[u8]) -> Option<String> {
 }
 
 fn targets<'a>(reds: &'a [Redaction], media: &MediaFolder, addons: &str) -> Targets<'a> {
-    let mut t = Targets { notes: BTreeMap::new(), files: BTreeSet::new(), refused: vec![], deletions: vec![] };
+    let mut t = Targets { notes: BTreeMap::new(), files: BTreeSet::new(), refused: vec![], deletions: vec![], unknown: BTreeSet::new() };
     for (index, r) in reds.iter().enumerate() {
         // a deletion that takes blocks out needs every copy of its note on disk to know what the person still holds: with one that cannot be used it is refused as a whole
         let unheld = unheld_paths(r, |p| note_path(p).is_some());
@@ -709,12 +730,14 @@ fn tips(refs: &[(String, String)]) -> Vec<String> {
 /// Look through the history for what the deletions left.
 pub fn assess(repo: &Repo, reds: &[Redaction]) -> Result<Assessment, String> {
     // the consent is asked for what the complete list finds, not for the answer's own values alone (a draft may be the only thing a remote holds)
-    assess_completed(repo, &complete(repo, reds)?)
+    let (done, held) = complete_held(repo, reds)?;
+    assess_completed(repo, &done, &unknown_of(&done, &held))
 }
 
-/// [`assess`] for deletions whose list is complete already (`run` made it under its lock).
-fn assess_completed(repo: &Repo, reds: &[Redaction]) -> Result<Assessment, String> {
-    let t = targets(reds, &MediaFolder::load(&repo.vault), &addons_of(&repo.vault));
+/// [`assess`] for deletions whose list is complete already (`run` made it under its lock); `unknown`: the messages for which no note was found ([`unknown_of`]).
+fn assess_completed(repo: &Repo, reds: &[Redaction], unknown: &BTreeSet<String>) -> Result<Assessment, String> {
+    let mut t = targets(reds, &MediaFolder::load(&repo.vault), &addons_of(&repo.vault));
+    t.unknown = unknown.clone();
     let refs = commit_refs(repo)?;
     let s = scan(repo, &t, &tips(&refs))?;
     let bad: Vec<&Seen> = s.commits.iter().filter(|c| c.bad(&s.fixed)).collect();
@@ -969,7 +992,7 @@ fn decide(repo: &Repo, opts: &Options, tree: &TreeLock, reds: &[Redaction], cons
     let refs = commit_refs(repo)?;
     let (completed, held) = complete_held(repo, reds)?;
     control::at(control::Point::Listed)?;
-    let a = assess_completed(repo, &completed)?;
+    let a = assess_completed(repo, &completed, &unknown_of(&completed, &held))?;
     // a set that is not the one that was asked about changes nothing (CHAT-576)
     if let Some(e) = expect {
         e.agrees(&a.digest)?;
@@ -990,7 +1013,7 @@ fn decide(repo: &Repo, opts: &Options, tree: &TreeLock, reds: &[Redaction], cons
     let (completed, held) = complete_held(repo, reds)?;
     let branch = if repo.git_dir.is_none() { ensure_idle(&repo.git, &repo.vault)? } else { String::new() };
     guard_staged(repo, None, stands::NOTHING_MOVED)?;
-    let a = assess_completed(repo, &completed)?;
+    let a = assess_completed(repo, &completed, &unknown_of(&completed, &held))?;
     // under the lock again (CHAT-576): the set is the one that was asked about, and its messages are still there
     if let Some(e) = expect {
         e.agrees(&a.digest)?;
@@ -1007,7 +1030,7 @@ fn decide(repo: &Repo, opts: &Options, tree: &TreeLock, reds: &[Redaction], cons
     }
     let unclear = a.unclear.clone();
     let (commits, stashes, note, kept) = synced(repo, opts, &completed, &branch, tip)?;
-    let after = assess_completed(repo, &completed)?;
+    let after = assess_completed(repo, &completed, &unknown_of(&completed, &held))?;
     let left = after.commits;
     drop(guard);
     let mut remains = with_in_vault(after.remains, &a.remains);

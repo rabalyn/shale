@@ -171,7 +171,7 @@ fn in_any_folder(path: &str, folders: &[String]) -> bool {
 }
 
 /// Why `path` looks like personal data, or None. **The one place of the personal-data check:** the folders, the note types of
-/// SITE-056 and the check of #835 (what the text of a note says, `personal_data::scan_files`, SYNC-092).
+/// SITE-056 and the check of #835 (what the text of a note says, `personal_data::scan_files_with`, SYNC-092).
 /// What a file is judged with: git, the vault, the private folders and the known contacts.
 struct Judge<'a> {
     git: &'a Git,

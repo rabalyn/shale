@@ -55,3 +55,13 @@ fn frg_012_addresses_colours_and_times_are_the_plain_shapes_or_empty() {
         assert!(check_forge_time("t", &time(bad)).is_ok());
     }
 }
+
+// spec: FRG-230
+#[test]
+fn frg_230_a_commit_id_from_a_forge_is_hex_of_7_to_64_digits_or_nothing() {
+    assert_eq!(sha("0123456789ABCDEF0123456789abcdef01234567"), "0123456789abcdef0123456789abcdef01234567");
+    assert_eq!(sha(" abcdef0 "), "abcdef0");
+    for bad in ["", "abc", "abcdef", "xyz12345", "abcdef0\n../..", "../../etc/passwd", &"a".repeat(65)] {
+        assert_eq!(sha(bad), "", "{bad:?}");
+    }
+}

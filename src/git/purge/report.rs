@@ -65,6 +65,8 @@ pub enum Reason {
     FileUndecodable,
     /// a note of the vault of today whose cleaned text its encoding cannot hold (CHAT-578); not a version of the history
     FileUnencodable,
+    /// the version keeps an older draft of the person's text below a deleted message, because no note that holds the message was found (CHAT-577)
+    NoNoteFound,
 }
 
 impl Reason {
@@ -89,6 +91,7 @@ impl Reason {
             Reason::FileKept => "a note or file that cannot be read may use it, so it was kept",
             Reason::FileUndecodable => "it cannot be read as text and may hold the deleted text",
             Reason::FileUnencodable => "the cleaned text cannot be written in its encoding",
+            Reason::NoNoteFound => "no note that holds the message was found, so it is not known what you hold below it and an older draft of it was kept",
         }
     }
 }

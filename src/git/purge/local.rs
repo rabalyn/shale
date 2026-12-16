@@ -13,7 +13,9 @@ use super::build::{build, clear_temp, move_refs, set_temp, Built, Reuse};
 use super::control::{self, crashed, unwatch, Point};
 use super::earlier::{self, Expect};
 use super::recovery::{abandon, complete_history, finish, guard_staged, lock, recovery_file, settle_note, stands, write_recovery, Kind, Recovery};
-use super::{addons_of, assess_completed, commit_refs, complete_held, ensure_idle, held_sets, merge_remains, search, stashes_holding, targets, tips, with_in_vault, Assessment, MediaFolder, Outcome, Redaction, Remain, Repo};
+use super::{
+    addons_of, assess_completed, commit_refs, complete_held, ensure_idle, held_sets, merge_remains, search, stashes_holding, targets, tips, unknown_of, with_in_vault, Assessment, HeldNow, MediaFolder, Outcome, Redaction, Remain, Repo,
+};
 use crate::git::{TreeGuard, TreeLock};
 use std::collections::{BTreeSet, HashMap};
 
@@ -30,7 +32,7 @@ pub(super) struct First {
     /// the refs as they were before the list was made: a commit between the list and the search is a ref that moved
     pub refs: Vec<(String, String)>,
     pub reds: Vec<Redaction>,
-    pub held: Vec<Option<BTreeSet<String>>>,
+    pub held: Vec<Option<HeldNow>>,
     pub a: Assessment,
 }
 
@@ -50,6 +52,8 @@ struct Go {
     reds: Vec<Redaction>,
     a: Assessment,
     throughout: bool,
+    /// the messages for which no note was found: the last look says the versions that keep a draft for them (CHAT-577)
+    unknown: BTreeSet<String>,
 }
 
 /// What the check under the lock found.
@@ -70,7 +74,7 @@ fn first_of(repo: &Repo, reds0: &[Redaction]) -> Result<First, String> {
     let refs = commit_refs(repo)?;
     let (reds, held) = complete_held(repo, reds0)?;
     control::at(Point::Listed)?;
-    let a = assess_completed(repo, &reds)?;
+    let a = assess_completed(repo, &reds, &unknown_of(&reds, &held))?;
     Ok(First { refs, reds, held, a })
 }
 
@@ -107,6 +111,7 @@ fn cleaned<T>(repo: &Repo, r: Result<T, String>) -> Result<T, String> {
 /// Without the lock: the search and the new objects; then the lock and the check.
 fn prepare(repo: &Repo, tree: &TreeLock, reds0: &[Redaction], f: First, guard: Option<TreeGuard>, reuse: &mut Reuse, expect: Option<&Expect<'_>>) -> Result<Prep, String> {
     let First { refs, reds, held, a } = f;
+    let unknown = unknown_of(&reds, &held);
     // what an earlier try made, or a run that was cut off while it built, is taken away first
     clear_temp(repo)?;
     if a.commits == 0 {
@@ -154,7 +159,7 @@ fn prepare(repo: &Repo, tree: &TreeLock, reds0: &[Redaction], f: First, guard: O
         }
     }
     control::at(Point::Locked)?;
-    Ok(Prep::Go(Box::new(Go { built, guard, reds, a, throughout })))
+    Ok(Prep::Go(Box::new(Go { built, guard, reds, a, throughout, unknown })))
 }
 
 /// Without the lock: the search of the history and the new blobs, trees and commits; with `digest` also the digest of the set the search found (CHAT-576).
@@ -178,7 +183,7 @@ fn deletions_digest(reds: &[Redaction]) -> String {
 }
 
 /// Under the lock: is everything as the search saw it, and is the new history complete?
-fn check(repo: &Repo, built: &Built, reds0: &[Redaction], held: &[Option<BTreeSet<String>>], expect: Option<&Expect<'_>>) -> Result<Check, String> {
+fn check(repo: &Repo, built: &Built, reds0: &[Redaction], held: &[Option<HeldNow>], expect: Option<&Expect<'_>>) -> Result<Check, String> {
     if repo.git_dir.is_none() {
         ensure_idle(&repo.git, &repo.vault)?;
     }
@@ -203,7 +208,7 @@ fn check(repo: &Repo, built: &Built, reds0: &[Redaction], held: &[Option<BTreeSe
 
 /// With the lock held and everything checked: the note, the move of the refs, the clean-up, the last look, and the removal of the temporary refs and the note.
 fn commit(repo: &Repo, tree: &TreeLock, go: Go) -> Result<(Outcome, Vec<Remain>), String> {
-    let Go { built, guard, reds, a, throughout } = go;
+    let Go { built, guard, reds, a, throughout, unknown } = go;
     let file = recovery_file(repo)?;
     let moves = built.moves();
     let mut note = Recovery { kind: Kind::Local, moves: moves.clone(), blobs: built.old_blobs.clone(), ..Default::default() };
@@ -222,7 +227,7 @@ fn commit(repo: &Repo, tree: &TreeLock, go: Go) -> Result<(Outcome, Vec<Remain>)
     let kept = finish(repo, tree, guard, &olds, &built.old_blobs, throughout)?;
     let stashes = stashes_holding(repo, &reds)?;
     // the last look: the same search on the new history
-    let after = assess_completed(repo, &reds)?;
+    let after = assess_completed(repo, &reds, &unknown)?;
     control::at(Point::Looked)?;
     // the note goes last; when old versions are kept it stays until the report of them is written (`release_note`)
     settle_note(repo, &file, &mut note, &kept)?;

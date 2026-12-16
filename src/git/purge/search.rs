@@ -353,6 +353,14 @@ impl Run<'_> {
             self.unclear.entry(v.path.clone()).or_default().insert(v.oid.clone());
             self.remain(v, Reason::Unclear);
         }
+        // no note was found that holds the message, so no older draft goes (CHAT-577): a version that keeps one for it is said, with a reason of its own
+        let kept = apply.iter().any(|d| {
+            let r = self.t.deletions[*d].red;
+            r.blocks_of.as_deref().is_some_and(|anchor| self.t.unknown.contains(anchor) && note_rules::block_values(text, anchor).iter().any(|v| !r.blocks.contains(v)))
+        });
+        if kept {
+            self.remain(v, Reason::NoNoteFound);
+        }
     }
 
     /// The messages whose text this version shows and that the cleaning takes out: live in a note that the deletion applies to, or the preview of a quote that is made `message`.

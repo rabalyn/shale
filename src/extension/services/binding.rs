@@ -127,6 +127,12 @@ impl Works {
         Asked { works: Arc::clone(self), key }
     }
 
+    /// Whether a request that was sent under another binding than `now` is still open (EXT-411, EXT-412); `now` none when no vault is bound, then every open
+    /// request is of another binding. The request of an action of the person, a run or a retention counts alike: all of them are remembered until answered.
+    pub fn other_open(&self, now: Option<u64>) -> bool {
+        lock(&self.table).open.values().any(|o| Some(o.binding) != now)
+    }
+
     /// Whether a request of the services of `binding` is answered. `account` is the account the request names, none for one that names none.
     /// In this order: a closed binding refuses with [`STALE_REQUEST`]. A request that names an account is refused with [`STALE_RUN`] when the run or
     /// retention of the account is of another binding, and with [`STALE_ACTION`] when an open request that names the account, or one that names none,
@@ -238,6 +244,32 @@ mod tests {
         assert!(works.admits(Some("two"), &b).is_ok() && works.admits(Some("one"), &b).is_ok() && works.admits(None, &b).is_ok());
         drop(second);
         assert!(works.admits(None, &b).is_ok(), "the table is empty again");
+    }
+
+    // spec: EXT-412, EXT-411
+    #[test]
+    fn ext_412_the_question_whether_a_request_of_another_binding_is_open_ignores_the_requests_of_the_bound_one_and_work_that_is_no_request() {
+        let works = Arc::new(Works::default());
+        let (a, b) = (Binding::default(), Binding::default());
+        works.open(&a);
+        assert!(!works.other_open(Some(a.number())), "nothing is open");
+        let mine = works.ask(Some("one"), a.number());
+        works.begin("one", &a, None);
+        assert!(!works.other_open(Some(a.number())), "a request of the bound binding makes nothing wait, and a run is no open request");
+        // another binding is bound: the request of the earlier one is the reason
+        a.close();
+        works.open(&b);
+        assert!(works.other_open(Some(b.number())));
+        assert!(works.other_open(None), "no vault is bound: every open request is of another binding");
+        let named_none = works.ask(None, b.number());
+        drop(mine);
+        assert!(!works.other_open(Some(b.number())), "the earlier request ended; the one of this binding that names no account is no reason");
+        drop(named_none);
+        // sent while no vault was bound: an earlier binding once a vault is open
+        let early = works.ask(Some("one"), 0);
+        assert!(works.other_open(Some(b.number())));
+        drop(early);
+        assert!(!works.other_open(Some(b.number())) && !works.other_open(None));
     }
 
     // spec: EXT-411

@@ -50,6 +50,10 @@ struct State {
     statuses: HashMap<String, u16>,
     /// The next this many answers are `429` with `Retry-After: 2`.
     throttle: u32,
+    /// How many open merge requests a list of them asked one a page (`per_page=1`) has, when it is not the fixtures' five.
+    open_mrs: Option<usize>,
+    /// The `Link` of that list names no last page (GitLab leaves it out of a list of more than 10,000).
+    hide_last: bool,
 }
 
 pub struct FakeGitlab {
@@ -86,7 +90,35 @@ fn paged(pages: &[&str], page: usize, path: &str) -> (String, Vec<Header>) {
     (body, headers)
 }
 
+/// The page `page` of the open merge requests asked one a page, as GitLab answers it: the one merge request of the page, a `Link` with the first page, the next one while there
+/// is one and the last one unless `hide_last`, and no body for a page past the end.
+fn one_mr(total: usize, hide_last: bool, page: usize, path: &str) -> (String, Vec<Header>) {
+    let all: Vec<Value> = serde_json::from_str(fixture!("mrs_p1")).unwrap_or_default();
+    let body = match all.first() {
+        Some(first) if (1..=total).contains(&page) => Value::Array(vec![first.clone()]).to_string(),
+        _ => "[]".to_string(),
+    };
+    let mut link = format!("<{HOST}{path}?page=1&per_page=1&state=opened>; rel=\"first\"");
+    if page < total {
+        link.push_str(&format!(", <{HOST}{path}?page={}&per_page=1&state=opened>; rel=\"next\"", page + 1));
+    }
+    if !hide_last {
+        link.push_str(&format!(", <{HOST}{path}?page={}&per_page=1&state=opened>; rel=\"last\"", total.max(1)));
+    }
+    (body, vec![Header { name: "Link".into(), value: link }])
+}
+
 impl FakeGitlab {
+    /// The open merge requests of a list asked one a page are this many from now on.
+    pub fn open_merge_requests(&self, n: usize) {
+        self.state(|s| s.open_mrs = Some(n));
+    }
+
+    /// The `Link` of that list names no last page from now on.
+    pub fn hide_last_page(&self) {
+        self.state(|s| s.hide_last = true);
+    }
+
     /// A pretend GitLab whose API is at `<HOST><prefix>/api/v4`.
     pub fn new(prefix: &str) -> FakeGitlab {
         FakeGitlab { prefix: format!("{prefix}/api/v4"), state: Mutex::new(State::default()) }
@@ -172,6 +204,10 @@ impl FakeGitlab {
             }),
             ["issues", "20", "award_emoji"] => plain(fixture!("award_20")),
             ["issues" | "merge_requests", _, "award_emoji"] => plain("[]"),
+            ["merge_requests"] if query_of(query, "per_page").as_deref() == Some("1") => {
+                let (total, hide_last) = self.state(|s| (s.open_mrs, s.hide_last));
+                Some(one_mr(total.unwrap_or(5), hide_last, page, path))
+            }
             ["merge_requests"] => Some(paged(&[fixture!("mrs_p1")], page, path)),
             ["merge_requests", "5"] => plain(fixture!("mr_5")),
             ["merge_requests", _, "notes"] => plain("[]"),

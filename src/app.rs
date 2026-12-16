@@ -155,6 +155,12 @@ impl NoteDoc {
         NoteDoc { base: crate::vault::Stamp::of(&text), text: text.into(), dirty: false, last_edit: crate::scheduler::now(), unreadable, kept: None, save_error: None, retry: Default::default(), heading_bar: Default::default(), reloads: 0 }
     }
 
+    /// Is the index's entry `n` one that has no text because Shale's reading failed on exactly the text of this buffer (DATA-034, #1506)? The buffer is the person's own copy of
+    /// the file then and is kept as it is: taking the entry's empty text would lose it.
+    pub fn holds_failed_text(&self, n: &crate::vault::NoteIndex) -> bool {
+        self.unreadable.is_none() && n.failed_on(self.base)
+    }
+
     /// Take the text now on disk and drop what the buffer held: its unsaved edits go with it. Only for a caller that has no edits to keep, or has put them
     /// somewhere else (a conflict copy that was written); for a file that Shale changed itself it is [`NoteDoc::reload_clean`] (#1372).
     ///
@@ -370,6 +376,9 @@ mod chat_questions_tests;
 mod chat_tests;
 mod event_people;
 mod forge;
+mod forge_palette;
+#[cfg(test)]
+mod forge_tests;
 mod idle;
 mod open_program;
 #[cfg(all(test, target_os = "linux"))]
@@ -385,6 +394,8 @@ mod person_note;
 mod pick;
 mod rescan;
 mod rescan_watch;
+#[cfg(test)]
+mod retention_window_tests;
 mod screenshot;
 mod settle;
 mod social;
@@ -768,6 +779,8 @@ pub enum Action {
     Toast(String),
     /// open a web or mail address (checked, see `opener`)
     OpenUrl(String),
+    /// a click on an address that an add-on knows (a chip, FRG-206): open the thing it names in the window of the add-on; the browser when it is not known any more
+    OpenChip(String),
     /// make a contact note in the people folder (from `[[p Name`)
     CreatePerson(String),
     /// the list of `[[` made the link `[[name]]` in `from` (the cursor is after it, at char `cursor`) and the note it names is to be made (EDIT-001)
@@ -2257,7 +2270,7 @@ impl ShaleApp {
         // a buffer without edits that is behind the index (the file was replaced since it
         // was loaded) takes the index text instead of showing a stale one
         if let (Some(doc), Some(n)) = (self.notes.get_mut(rel), self.vault.as_ref().and_then(|v| v.notes.get(rel))) {
-            if !doc.dirty && (doc.unreadable != n.unreadable || doc.base != crate::vault::Stamp::of(&n.text)) {
+            if !doc.dirty && !doc.holds_failed_text(n) && (doc.unreadable != n.unreadable || doc.base != crate::vault::Stamp::of(&n.text)) {
                 doc.reload_dropping_edits(n.text.clone(), n.unreadable.clone());
             }
         }
@@ -2795,11 +2808,12 @@ impl ShaleApp {
             doc.retry.failed(doc.last_edit, crate::scheduler::now());
             return;
         }
-        let msg = match v.save_checked(rel, &doc.text, doc.base) {
+        let msg = match v.save_buffer(rel, &doc.text, doc.base) {
             Ok(Saved::Written(stamp)) => {
                 doc.base = stamp;
-                // the note as written: a save adds `created:` and `modified:` (VAULT-045, VAULT-046), and the buffer has them too
-                if let Some(n) = v.notes.get(rel).filter(|n| n.text != doc.text) {
+                // the note as written: a save adds `created:` and `modified:` (VAULT-045, VAULT-046), and the buffer has them too. An entry that holds no text because Shale's
+                // reading of the text failed (DATA-034) is no copy of it: the person's text stays in the buffer
+                if let Some(n) = v.notes.get(rel).filter(|n| n.unreadable.is_none() && n.text != doc.text) {
                     self.undo.of(rel).rebase(&doc.text, &n.text);
                     doc.text = (n.text.clone()).into();
                 }
@@ -2814,6 +2828,8 @@ impl ShaleApp {
             }
             Ok(Saved::Conflict { copy, theirs }) => {
                 let (text, unreadable) = match theirs {
+                    // (their text may be one that Shale's reading fails on: it is shown as the scan shows it, DATA-034)
+                    Ok(t) if v.notes.get(rel).is_some_and(|n| n.failed_on(crate::vault::Stamp::of(&t))) => (String::new(), v.notes.get(rel).and_then(|n| n.unreadable.clone())),
                     Ok(t) => (t, None),
                     Err(why) => (String::new(), Some(why)),
                 };
@@ -3076,11 +3092,11 @@ impl ShaleApp {
         for t in self.all_tabs_mut() {
             t.editor.fold.moved(remap);
         }
-        for k in self.vdata.state.folds.keys().cloned().collect::<Vec<_>>() {
-            if let (Some(nk), Some(v)) = (remap(Path::new(&k)), self.vdata.state.folds.remove(&k)) {
-                self.vdata.state.folds.insert(rel_to_string(&nk), v);
-            }
-        }
+        // (asked first: the folds of a note that does not move stay, #1397; a stale entry at a target is replaced)
+        let folds = &mut self.vdata.state.folds;
+        let moves: Vec<(String, String)> = folds.keys().filter_map(|k| remap(Path::new(k)).map(|nk| (k.clone(), rel_to_string(&nk)))).collect();
+        let taken: Vec<(String, Vec<crate::fold::Key>)> = moves.into_iter().filter_map(|(k, nk)| folds.remove(&k).map(|v| (nk, v))).collect();
+        folds.extend(taken);
         // the notes the graphs leave out follow the move (LINK-030)
         crate::graph::left_out::moved(&mut self.vdata.settings.graph_left_out, remap);
         self.move_buffers(&remap);
@@ -4299,6 +4315,7 @@ impl ShaleApp {
                         self.toast(e);
                     }
                 }
+                Action::OpenChip(url) => self.open_chip(&url),
                 Action::CreatePerson(name) => self.create_person(&name),
                 Action::CreateLinkedNote { name, from, cursor } => self.create_linked_note(&name, &from, cursor),
                 Action::ConvertCanvas { rel, new_tab } => drop(self.convert_canvas(&rel, new_tab)),
@@ -4970,6 +4987,7 @@ pub fn handle_editor_action(app_actions: &mut Vec<Action>, a: EditorAction, from
         EditorAction::OpenLink { target, heading, new_tab, at } => app_actions.push(Action::OpenLink { target, heading, at, from: Some(from.to_path_buf()), new_tab }),
         EditorAction::PaperlessPick { id, title, flip } => app_actions.push(Action::PaperlessPick { id, title, note: from.to_path_buf(), flip }),
         EditorAction::OpenUrl(url) => app_actions.push(Action::OpenUrl(url)),
+        EditorAction::OpenChip(url) => app_actions.push(Action::OpenChip(url)),
         EditorAction::OpenDay(day) => app_actions.push(Action::open_calendar_day(day)),
         EditorAction::FilesChanged => app_actions.push(Action::Rescan),
         EditorAction::Pasted(msg) => {
@@ -5000,6 +5018,7 @@ pub fn handle_reader_action(app_actions: &mut Vec<Action>, a: ReaderAction, from
         ReaderAction::OpenFile(rel) => app_actions.push(Action::Open { rel, new_tab: false }),
         ReaderAction::OpenInProgram(rel) => app_actions.push(Action::OpenInProgram(rel)),
         ReaderAction::OpenUrl(url) => app_actions.push(Action::OpenUrl(url)),
+        ReaderAction::OpenChip(url) => app_actions.push(Action::OpenChip(url)),
         ReaderAction::OpenDay(day) => app_actions.push(Action::open_calendar_day(day)),
         ReaderAction::CopyOutside(target) => app_actions.push(Action::CopyOutside { rel: from.to_path_buf(), target: Some(target) }),
     }

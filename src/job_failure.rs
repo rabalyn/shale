@@ -46,12 +46,14 @@ pub enum Job {
     KeyboardLayout,
     /// a request of an add-on for the network
     AddonNetwork,
+    /// reading the text of one note for the index (its links, tasks, tags, front matter), when the vault loads or a note changes (DATA-034, #1506)
+    ReadNote,
 }
 
 impl Job {
     /// Every job, for the tests.
     #[cfg(test)]
-    pub const ALL: [Job; 8] = [Job::Search, Job::ChatAccounts, Job::ChatFiles, Job::MailIndex, Job::MailSync, Job::Fonts, Job::KeyboardLayout, Job::AddonNetwork];
+    pub const ALL: [Job; 9] = [Job::Search, Job::ChatAccounts, Job::ChatFiles, Job::MailIndex, Job::MailSync, Job::Fonts, Job::KeyboardLayout, Job::AddonNetwork, Job::ReadNote];
 
     /// The plain word of the job in the report (letters and `-`).
     pub fn code(self) -> &'static str {
@@ -64,6 +66,7 @@ impl Job {
             Job::Fonts => "fonts",
             Job::KeyboardLayout => "keyboard-layout",
             Job::AddonNetwork => "addon-network",
+            Job::ReadNote => "read-note",
         }
     }
 
@@ -78,13 +81,14 @@ impl Job {
             Job::Fonts => tr("job-failed-fonts"),
             Job::KeyboardLayout => tr("job-failed-keyboard-layout"),
             Job::AddonNetwork => tr("job-failed-addon-network"),
+            Job::ReadNote => tr("job-failed-read-note"),
         }
     }
 
-    /// Does the feature of the job show an error of its own when the job fails (the settings of the chat accounts, the lists of the mail, a chat file that cannot be loaded)?
+    /// Does the feature of the job show an error of its own when the job fails (the settings of the chat accounts, the lists of the mail, a chat file that cannot be loaded, a note that cannot be read: the window names it itself)?
     /// Then there is only the report, and no notice that says it a second time.
     pub fn tells_itself(self) -> bool {
-        matches!(self, Job::ChatAccounts | Job::ChatFiles | Job::MailIndex | Job::MailSync)
+        matches!(self, Job::ChatAccounts | Job::ChatFiles | Job::MailIndex | Job::MailSync | Job::ReadNote)
     }
 
     /// The line of the notice that says how often it happened, for `times` of two or more.

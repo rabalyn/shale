@@ -23,6 +23,33 @@ pub fn link_has_next(link: &str) -> bool {
     })
 }
 
+/// The number of the last page a `Link` header names (`rel="last"`, its `page` parameter), or none. Only the number is read: no address of a header is followed.
+pub fn link_last_page(link: &str) -> Option<u32> {
+    link.split(',').find_map(|part| {
+        let (target, params) = part.split_once(';')?;
+        let last = params.split(';').any(|p| {
+            let p = p.trim().replace(' ', "");
+            p.eq_ignore_ascii_case("rel=\"last\"") || p.eq_ignore_ascii_case("rel=last")
+        });
+        let query = target.trim().trim_start_matches('<').trim_end_matches('>').split_once('?')?.1;
+        let page = query.split('&').find_map(|pair| pair.split_once('=').filter(|(k, _)| *k == "page").map(|(_, v)| v))?;
+        last.then(|| page.parse().ok()).flatten()
+    })
+}
+
+/// How many items a query has, from its first page asked with `per_page=1` (#1417): the number of the last page the `Link` header names; without a `Link` header the items
+/// of the page itself (0 or 1); not known when the header has a next page but no last one (GitLab leaves the last page out of a very long list). `len` is the number of
+/// items the page held.
+pub fn count_of_one_per_page(link: Option<&str>, len: usize) -> Option<u32> {
+    if len == 0 {
+        return Some(0);
+    }
+    match link {
+        Some(l) => link_last_page(l).or_else(|| (!link_has_next(l)).then(|| u32::try_from(len).ok()).flatten()),
+        None => u32::try_from(len).ok(),
+    }
+}
+
 /// The page after `page` (counting from 1), or none. `link` and `x_next_page` are the headers of the answer when it had them (`x_next_page` is GitLab's: empty
 /// when there is no next page); with neither the rule is the short page: a page of fewer than `per_page` items is the last. `raw` counts the items as the forge sent
 /// them, before any were left out (GitHub lists pull requests among its issues).

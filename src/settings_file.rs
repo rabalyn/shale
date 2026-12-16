@@ -248,7 +248,7 @@ impl ShaleApp {
         self.sf.broken = true;
         // the next look reads the file whatever its stamp says: it may be put back as it was
         self.sf.seen = None;
-        let m = format!("The settings file {} has an error and is not used until it is fixed: {why}", path.display());
+        let m = tr_args("settings-file-broken", &[("path", path.display().to_string().as_str()), ("why", why)]);
         if self.sf.said.as_deref() != Some(m.as_str()) {
             self.toast(m.clone());
         }

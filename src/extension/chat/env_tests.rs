@@ -800,7 +800,7 @@ fn file_command(vault: &crate::vault::Vault, room: &str, link: &str) -> (crate::
     let links = attach::resolve(vault, link);
     let Link::Attach(cand) = &links.items[0].link else { panic!("{link} is not a file: {:?}", links.items) };
     let no = AtomicBool::new(false);
-    let prepared = attach::prepare(&vault.root, cand, &CheckEnv { private_folders: vec![], archive_folder: "Chat".into() }, attach::FALLBACK_CAP, &no).unwrap();
+    let prepared = attach::prepare(&vault.root, cand, &CheckEnv { private_folders: vec![], archive_folder: "Chat".into() }, crate::personal_data::KnownSource::empty(), attach::FALLBACK_CAP, &no).unwrap();
     let bytes = attach::read_confirmed(&vault.root, cand, &prepared, attach::FALLBACK_CAP, &no).unwrap_or_else(|e: ReadError| panic!("{e:?}"));
     let file = crate::chat::FileOut { name: cand.name.clone(), mime: cand.mime.clone(), bytes: std::sync::Arc::new(bytes) };
     (crate::chat::ChatCommand::SendFile { room: room.to_string(), file }, prepared)
@@ -1220,7 +1220,7 @@ fn matrix_env_send_a_note_with_planted_personal_data_is_blocked_until_checked_an
     let check = |link: &str| {
         let links = attach::resolve(&vault, link);
         let attach::Link::Attach(c) = &links.items[0].link else { panic!("{link}") };
-        (c.clone(), attach::prepare(&vault.root, c, &env, attach::FALLBACK_CAP, &no).unwrap())
+        (c.clone(), attach::prepare(&vault.root, c, &env, crate::personal_data::KnownSource::empty(), attach::FALLBACK_CAP, &no).unwrap())
     };
     // the note with the address: a finding, and the dialog's button is not enabled before the note was opened from there
     let (cand, prepared) = check("[[Planted]]");

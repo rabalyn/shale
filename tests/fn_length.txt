@@ -43,8 +43,8 @@ src/drawing.rs | paint_element | 112
 src/drawing.rs | ui | 286
 src/drawing/connect.rs | properties | 246
 src/drawing/layout.rs | layered | 189
-src/editor.rs | show_text | 426
-src/editor/format.rs | format_chunk | 328
+src/editor.rs | show_text | 422
+src/editor/format.rs | format_chunk | 326
 src/editor/format.rs | highlight_marked | 122
 src/fold_ui.rs | paint | 131
 src/gitsync/wizard/ui.rs | body | 210
@@ -105,5 +105,5 @@ src/social/state.rs | poll | 195
 src/social/thread_ui.rs | show | 140
 src/social/viewer.rs | show | 135
 src/table_grid.rs | cell_box | 123
-src/vault.rs | merge | 117
+src/vault.rs | merge | 112
 src/vault_menu.rs | vault_menu_dialog | 109
