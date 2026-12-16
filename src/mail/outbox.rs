@@ -23,6 +23,7 @@
 use crate::fsutil;
 use crate::mail::compose::{Att, BuildOptions, Built, Draft};
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
@@ -86,6 +87,8 @@ pub struct DraftInfo {
     pub account: String,
     pub subject: String,
     pub to: String,
+    /// The sender address the draft was written with (to name an account that is not in the settings, MAIL-255).
+    pub from: String,
     pub saved: i64,
     pub attachments: usize,
 }
@@ -150,6 +153,25 @@ pub struct Unreadable {
     pub path: PathBuf,
 }
 
+/// A folder of `drafts/` or `outbox/` that is there and cannot be read (a file in its place, no permission, a failing disk): how many entries are in it is unknown (#1516).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UnreadableFolder {
+    /// `outbox` or `drafts`.
+    pub kind: &'static str,
+    /// The account whose folder it is; `None` for the folder `drafts` or `outbox` itself, which hides the entries of every account.
+    pub account: Option<String>,
+    pub path: PathBuf,
+}
+
+/// What one look at the disk found for drafts or outbox entries: those that can be read, those that are there and cannot, and the folders that cannot be
+/// read. One pass reads each file once (#1516).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Listing<T> {
+    pub found: Vec<T>,
+    pub unreadable: Vec<Unreadable>,
+    pub folders: Vec<UnreadableFolder>,
+}
+
 /// What a look at a file of an entry, draft or record found. "Not there" and "there, but cannot be read" are never the same thing (#1512):
 /// the second is never written over, moved or taken for the first.
 enum Found<T> {
@@ -200,8 +222,23 @@ fn cannot_read(path: &Path, why: &str) -> String {
 /// Transitions are done one at a time (the check and the write of the state).
 static LOCK: Mutex<()> = Mutex::new(());
 
+/// What [`Outbox::retire_draft`] did with the old copy of a draft.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Retired {
+    /// The old copy is in the trash (or was not there).
+    Done,
+    /// The old copy stays: the draft under the new account lacks these attachments (their names).
+    Kept(Vec<String>),
+}
+
 pub struct Outbox {
     root: PathBuf,
+    /// The mails that must be marked as waiting for the person (MAIL-255): the single truth for "must be marked". A queued mail of an
+    /// account that is not in the settings goes in at once (`hold_back`) and leaves when its mark is written, when it is not `Queued` any
+    /// more or not there, or when the person queues, retries, undoes, edits or discards it. While a mail is in, `begin_send` refuses it,
+    /// so it is not sent in this run even when the mark could not be written or the account is back. In memory only; the mark on disk is
+    /// what survives a restart.
+    held: Mutex<HashSet<(String, String)>>,
     /// Tests: the n-th durable step fails (a crash at that point). `usize::MAX`: never.
     crash_at: AtomicUsize,
     steps: AtomicUsize,
@@ -217,7 +254,7 @@ fn valid_id(id: &str) -> bool {
 
 impl Outbox {
     pub fn new(root: &Path) -> Outbox {
-        Outbox { root: root.to_path_buf(), crash_at: AtomicUsize::new(usize::MAX), steps: AtomicUsize::new(0) }
+        Outbox { root: root.to_path_buf(), held: Mutex::new(HashSet::new()), crash_at: AtomicUsize::new(usize::MAX), steps: AtomicUsize::new(0) }
     }
 
     /// Tests: crash (fail) at the n-th durable step from now on, counting from 0.
@@ -476,15 +513,50 @@ impl Outbox {
 
     /// The drafts of one account, or of all (newest first). A damaged JSON is skipped; its files stay on disk.
     pub fn list_drafts(&self, account: Option<&str>) -> Vec<DraftInfo> {
-        let mut out = vec![];
-        for acct in self.accounts("drafts", account) {
-            for id in self.ids("drafts", &acct) {
-                let Ok(Found::Read(f)) = self.find_draft(&acct, &id) else { continue };
-                out.push(DraftInfo { id, account: acct.clone(), subject: f.draft.subject.clone(), to: f.draft.to.clone(), saved: f.saved, attachments: f.draft.attachments.len() });
+        self.drafts_listing(account).found
+    }
+
+    /// The same look, with the drafts that are there and cannot be read and the folders that cannot be read (#1516). Nothing is written.
+    pub fn drafts_listing(&self, account: Option<&str>) -> Listing<DraftInfo> {
+        let (pairs, folders) = self.survey("drafts", account);
+        let mut found = vec![];
+        let mut unreadable = vec![];
+        for (acct, id) in pairs {
+            match self.find_draft(&acct, &id) {
+                Ok(Found::Read(f)) => found.push(DraftInfo { id, account: acct, subject: f.draft.subject.clone(), to: f.draft.to.clone(), from: f.draft.from_addr.clone(), saved: f.saved, attachments: f.draft.attachments.len() }),
+                Ok(Found::Unreadable(path, _)) => unreadable.push(Unreadable { kind: "drafts", account: acct, id, path }),
+                Ok(Found::Absent) | Err(_) => {}
             }
         }
-        out.sort_by(|a, b| b.saved.cmp(&a.saved).then(b.id.cmp(&a.id)));
-        out
+        found.sort_by(|a, b| b.saved.cmp(&a.saved).then(b.id.cmp(&a.id)));
+        Listing { found, unreadable, folders }
+    }
+
+    /// The (account, id) pairs that have a `.json` in `drafts/` or `outbox/`, and the folders that are there and cannot be read (#1516).
+    fn survey(&self, kind: &'static str, only: Option<&str>) -> (Vec<(String, String)>, Vec<UnreadableFolder>) {
+        let mut pairs = vec![];
+        let mut folders = vec![];
+        let accounts = match only {
+            Some(a) => vec![a.to_string()],
+            None => match self.try_accounts(kind) {
+                Ok(v) => v,
+                Err(_) => {
+                    folders.push(UnreadableFolder { kind, account: None, path: self.root.join(kind) });
+                    vec![]
+                }
+            },
+        };
+        for acct in accounts {
+            match self.try_ids(kind, &acct) {
+                Ok(ids) => pairs.extend(ids.into_iter().map(|id| (acct.clone(), id))),
+                Err(_) => {
+                    if let Ok(path) = self.dir(kind, &acct) {
+                        folders.push(UnreadableFolder { kind, account: Some(acct), path });
+                    }
+                }
+            }
+        }
+        (pairs, folders)
     }
 
     /// Put a draft away (Discard): its files go to `.trash/<date>/drafts/…`.
@@ -493,11 +565,32 @@ impl Outbox {
         self.put_away_all("drafts", account, id, date)
     }
 
-    fn accounts(&self, kind: &str, only: Option<&str>) -> Vec<String> {
-        match only {
-            Some(a) => vec![a.to_string()],
-            None => self.try_accounts(kind).unwrap_or_default(),
+    /// The folder of the drafts of an account (to name it in a message).
+    pub fn drafts_folder(&self, account: &str) -> PathBuf {
+        self.root.join("drafts").join(account)
+    }
+
+    /// The names of the attachments that the saved draft under `account` names and whose file is not in its folder, whole (checked on disk now, MAIL-256).
+    /// An error when the saved draft is not there or cannot be read.
+    fn draft_gaps(&self, account: &str, id: &str) -> Result<Vec<String>> {
+        match self.find_draft(account, id)? {
+            Found::Read(f) => Ok(f.draft.attachments.iter().filter(|a| a.file.is_empty() || !self.att_whole("drafts", account, id, &a.file)).map(|a| a.name.clone()).collect()),
+            Found::Absent => Err(format!("the draft is not in the folder of the account {account}")),
+            Found::Unreadable(p, why) => Err(format!("the draft file cannot be read ({why}): {}", p.display())),
         }
+    }
+
+    /// The sender of a saved draft was changed (MAIL-256): the copy under the old account `old` is put away only when the draft under the new account `new` is whole,
+    /// that is when every attachment it names is in its folder, readable and with its length. Otherwise nothing is touched and the names of the attachments that
+    /// are not there are returned. The check and the move happen under one lock.
+    pub fn retire_draft(&self, old: &str, new: &str, id: &str, date: &str) -> Result<Retired> {
+        let _g = lock();
+        let gaps = self.draft_gaps(new, id)?;
+        if !gaps.is_empty() {
+            return Ok(Retired::Kept(gaps));
+        }
+        self.put_away_all("drafts", old, id, date)?;
+        Ok(Retired::Done)
     }
 
     /// The names in a folder: nothing when it is not there, an error with the folder's path when it is there and cannot be read (#1512).
@@ -515,11 +608,7 @@ impl Outbox {
         Ok(v)
     }
 
-    /// The ids that have a `.json` in the folder.
-    fn ids(&self, kind: &str, account: &str) -> Vec<String> {
-        self.try_ids(kind, account).unwrap_or_default()
-    }
-
+    /// The ids that have a `.json` in the folder: an error with the folder's path when it is there and cannot be read.
     fn try_ids(&self, kind: &str, account: &str) -> Result<Vec<String>> {
         let mut v: Vec<String> = Self::names_in(&self.dir(kind, account)?)?.into_iter().filter_map(|n| n.strip_suffix(".json").map(String::from)).filter(|id| valid_id(id)).collect();
         v.sort();
@@ -580,17 +669,24 @@ impl Outbox {
 
     /// The outbox entries of an account or of all, oldest first.
     pub fn list(&self, account: Option<&str>) -> Vec<Item> {
+        self.listing(account).found
+    }
+
+    /// The same look, with the entries that are there and cannot be read and the folders that cannot be read (#1516). Nothing is written.
+    pub fn listing(&self, account: Option<&str>) -> Listing<Item> {
         let _g = lock();
-        let mut out = vec![];
-        for acct in self.accounts("outbox", account) {
-            for id in self.ids("outbox", &acct) {
-                if let Ok(i) = self.read_item(&acct, &id) {
-                    out.push(i);
-                }
+        let (pairs, folders) = self.survey("outbox", account);
+        let mut found = vec![];
+        let mut unreadable = vec![];
+        for (acct, id) in pairs {
+            match self.find_item(&acct, &id) {
+                Ok(Found::Read(i)) => found.push(i),
+                Ok(Found::Unreadable(path, _)) => unreadable.push(Unreadable { kind: "outbox", account: acct, id, path }),
+                Ok(Found::Absent) | Err(_) => {}
             }
         }
-        out.sort_by(|a, b| a.created.cmp(&b.created).then(a.id.cmp(&b.id)));
-        out
+        found.sort_by(|a, b| a.created.cmp(&b.created).then(a.id.cmp(&b.id)));
+        Listing { found, unreadable, folders }
     }
 
     /// The bytes of an entry's message.
@@ -639,6 +735,8 @@ impl Outbox {
             draft: d,
         };
         self.write_item(&item)?;
+        // a mail of this id that was held and then taken back is queued by the person now
+        self.release(&item.account, &item.id);
         self.put_away_all("drafts", &item.account, &item.id, date)?;
         Ok(item)
     }
@@ -650,6 +748,10 @@ impl Outbox {
         let mut item = self.read_item(account, id)?;
         if item.state != State::Queued {
             return Err(format!("this mail is {} and is not sent again by itself", item.state.label()));
+        }
+        // its account was away and the mark could not be written: it waits for the person in this run too (MAIL-255)
+        if self.is_held(account, id) {
+            return Err("this mail waits for you: its mail account was not in Shale's settings".into());
         }
         if now < item.send_after {
             return Err("the time to take it back has not passed yet".into());
@@ -727,7 +829,68 @@ impl Outbox {
         item.send_after = now;
         item.error = None;
         self.write_item(&item)?;
+        // the person chose to send it: it is not held any more
+        self.release(account, id);
         Ok(item)
+    }
+
+    fn release(&self, account: &str, id: &str) {
+        self.held.lock().unwrap_or_else(|e| e.into_inner()).remove(&(account.to_string(), id.to_string()));
+    }
+
+    /// A queued mail of an account that is not in the settings must be marked as waiting for the person (`hold_for_person`) and is not sent
+    /// meanwhile (MAIL-255). Memory only, nothing is written.
+    pub fn hold_back(&self, account: &str, id: &str) {
+        self.held.lock().unwrap_or_else(|e| e.into_inner()).insert((account.to_string(), id.to_string()));
+    }
+
+    /// The mails that still have to be marked.
+    pub fn held_mails(&self) -> Vec<(String, String)> {
+        let mut v: Vec<(String, String)> = self.held.lock().unwrap_or_else(|e| e.into_inner()).iter().cloned().collect();
+        v.sort();
+        v
+    }
+
+    /// Is this mail held back in this run (the mark of `hold_for_person` could not be written)?
+    pub fn is_held(&self, account: &str, id: &str) -> bool {
+        self.held.lock().unwrap_or_else(|e| e.into_inner()).contains(&(account.to_string(), id.to_string()))
+    }
+
+    /// Mark a held mail (MAIL-255): a `Queued` entry becomes `Failed` with `why`, so that only the person's Retry sends it (`Ok(true)`). Any other
+    /// state is left exactly as it is, and an entry that is not there either; both leave the held set (`Ok(false)`). The mail is in the held set
+    /// until the write worked, so it is not sent in this run when the write fails (`Err`, and it is still held).
+    pub fn hold_for_person(&self, account: &str, id: &str, why: &str) -> Result<bool> {
+        let _g = lock();
+        let mut item = match self.find_item(account, id)? {
+            Found::Read(i) => i,
+            Found::Absent => {
+                self.release(account, id);
+                return Ok(false);
+            }
+            Found::Unreadable(p, why) => return Err(cannot_read(&p, &why)),
+        };
+        if item.state != State::Queued {
+            self.release(account, id);
+            return Ok(false);
+        }
+        self.hold_back(account, id);
+        item.state = State::Failed;
+        item.error = Some(why.to_string());
+        self.write_item(&item)?;
+        self.release(account, id);
+        Ok(true)
+    }
+
+    /// Does the store hold any draft or outbox folder with something in it? (a look at the disk, nothing is created)
+    pub fn holds_mail(&self) -> bool {
+        ["drafts", "outbox"].iter().any(|kind| match self.try_accounts(kind) {
+            Ok(accounts) => accounts.iter().any(|a| match self.try_ids(kind, a) {
+                Ok(ids) => !ids.is_empty(),
+                Err(_) => true,
+            }),
+            // a folder that cannot be read may hold mail: the check looks, and reports it
+            Err(_) => true,
+        })
     }
 
     /// Undo send (MAIL-134): only while `Queued`. The entry is marked `Undone` first (so a crash can never send
@@ -752,6 +915,8 @@ impl Outbox {
         }
         item.state = State::Undone;
         self.write_item(&item)?;
+        // the person took it back and the mark `Undone` is written: nothing marks it any more (before that, a failed write leaves it Queued and held)
+        self.release(account, id);
         self.finish_undo(&item, now, date)
     }
 
@@ -792,7 +957,9 @@ impl Outbox {
         if matches!(item.state, State::Queued | State::Sending) {
             return Err("take it back first (Undo), it is waiting to be sent".into());
         }
-        self.put_away_all("outbox", account, id, date)
+        self.put_away_all("outbox", account, id, date)?;
+        self.release(account, id);
+        Ok(())
     }
 
     /// The check at start-up (MAIL-130, MAIL-133). Run it once before anything is sent. Every entry is checked on its own: one that cannot be read
@@ -1624,6 +1791,67 @@ pub mod tests {
         assert_eq!(Outbox::new(&temp("folder-absent")).recover(NOW, DATE).unwrap(), Recovery::default());
     }
 
+    // spec: MAIL-254, #1516
+    // Make `listing` skip the `Found::Unreadable` arm (`Ok(Found::Unreadable(..)) => {}`): `unreadable` is empty and the first assertion fails.
+    // Make `drafts_listing` do the same: the assertion on the drafts fails.
+    // Let `listing` write (for example `self.put_away_all(..)` for an unreadable entry): the folder is not as it was.
+    #[test]
+    fn mail_254_one_look_gives_the_readable_and_the_unreadable_entries_and_drafts_and_writes_nothing() {
+        let root = temp("listing-both");
+        let ob = Outbox::new(&root);
+        let (a, b) = (draft("acct1", "A", "UNIQUE-TEXT-a"), draft("acct1", "B", "UNIQUE-TEXT-b"));
+        ob.queue(&a, &built(&a), NOW, NOW, DATE).unwrap();
+        ob.queue(&b, &built(&b), NOW + 1, NOW + 1, DATE).unwrap();
+        let (c, d) = (draft("acct1", "C", "UNIQUE-TEXT-c"), draft("acct2", "D", "UNIQUE-TEXT-d"));
+        ob.save_draft(&c, NOW).unwrap();
+        ob.save_draft(&d, NOW).unwrap();
+        let good = std::fs::read(entry_json(&root, &b.id)).unwrap();
+        std::fs::write(entry_json(&root, &b.id), b"{ not json").unwrap();
+        std::fs::write(root.join("drafts").join("acct1").join(format!("{}.json", c.id)), b"").unwrap();
+        let before = snap(&root);
+        let l = ob.listing(None);
+        assert_eq!(l.found.iter().map(|i| i.id.clone()).collect::<Vec<_>>(), vec![a.id.clone()]);
+        assert_eq!(l.unreadable, vec![Unreadable { kind: "outbox", account: "acct1".into(), id: b.id.clone(), path: entry_json(&root, &b.id) }]);
+        assert!(l.folders.is_empty());
+        let dl = ob.drafts_listing(None);
+        assert_eq!(dl.found.iter().map(|i| i.id.clone()).collect::<Vec<_>>(), vec![d.id.clone()]);
+        assert_eq!(dl.unreadable.iter().map(|u| (u.kind, u.account.as_str(), u.id.clone())).collect::<Vec<_>>(), vec![("drafts", "acct1", c.id.clone())]);
+        // the account filter and the old lists give the same readable ones
+        assert!(ob.listing(Some("acct2")).unreadable.is_empty() && ob.drafts_listing(Some("acct2")).unreadable.is_empty());
+        assert_eq!(ob.list(None), l.found);
+        assert_eq!(ob.list_drafts(None).len(), 1);
+        assert_eq!(snap(&root), before, "looking changes nothing");
+        // repaired: the entry is readable again, with nothing left over
+        std::fs::write(entry_json(&root, &b.id), good).unwrap();
+        let l = ob.listing(None);
+        assert!(l.unreadable.is_empty() && l.found.len() == 2, "{l:?}");
+    }
+
+    // spec: MAIL-254, #1516
+    // Make `survey` not push the folder of the account (leave the `Err(_)` arm of `try_ids` empty): `folders` is empty and the assertion fails.
+    // Make it push the folder `outbox` itself with an account (`account: Some(..)`): the second assertion fails.
+    // Unix only: Windows may answer NotFound (not NotADirectory) when a file stands where a folder should be, so the kind is not portable.
+    #[cfg(unix)]
+    #[test]
+    fn mail_254_a_folder_that_cannot_be_read_is_listed_with_its_path_and_the_others_are_still_listed() {
+        let root = temp("listing-folder");
+        let ob = Outbox::new(&root);
+        let a = draft("acct1", "A", "UNIQUE-TEXT-a");
+        ob.queue(&a, &built(&a), NOW, NOW, DATE).unwrap();
+        std::fs::create_dir_all(root.join("outbox")).unwrap();
+        std::fs::write(root.join("outbox").join("acct2"), b"in the way").unwrap();
+        let l = ob.listing(None);
+        assert_eq!(l.found.len(), 1, "the readable folder is listed");
+        assert_eq!(l.folders, vec![UnreadableFolder { kind: "outbox", account: Some("acct2".into()), path: root.join("outbox").join("acct2") }]);
+        assert_eq!(ob.listing(Some("acct2")).folders.len(), 1);
+        assert!(ob.drafts_listing(None).folders.is_empty(), "no drafts folder is not a fault");
+        // the folder `outbox` itself in the way: it hides every account
+        let root = temp("listing-top");
+        std::fs::write(root.join("outbox"), b"in the way").unwrap();
+        let l = Outbox::new(&root).listing(None);
+        assert_eq!(l.folders, vec![UnreadableFolder { kind: "outbox", account: None, path: root.join("outbox") }]);
+    }
+
     // spec: MAIL-130, MAIL-132
     #[test]
     fn a_draft_and_an_outbox_entry_with_the_same_id_leave_only_the_outbox_entry() {
@@ -1830,5 +2058,292 @@ pub mod tests {
         assert!(!files(&root2).iter().any(|p| p.starts_with("drafts/")), "{:?}", files(&root2));
         assert!(files(&root2).iter().any(|p| p.starts_with(".trash/") && p.ends_with(".attrepl")));
         assert_eq!(trashed_atts(&root2).iter().filter(|p| !p.ends_with(".attrepl")).count(), 1, "{:?}", trashed_atts(&root2));
+    }
+
+    // spec: MAIL-254, #1512
+    // Take out the `self.put_away(kind, account, &format!("{id}.attrepl"), …)` line in the `Found::Unreadable(..)` arm of `put_away_att`: the new record is written over
+    // the damaged one, so the trash has no copy of its bytes and the trash assertions fail.
+    #[test]
+    fn a_replace_record_that_cannot_be_read_goes_to_the_trash_as_it_is_before_the_new_record_is_written() {
+        let damaged: &[u8] = b"{ this is not a record";
+        // None: the save finishes; Some(1): cut off right after the record moved; Some(2): after the new record, before the old attachment moves
+        for (n, crash) in [None, Some(1usize), Some(2)].into_iter().enumerate() {
+            let root = temp(&format!("damaged-record-{n}"));
+            let ob = Outbox::new(&root);
+            let mut d = draft("acct1", "R", "text");
+            d.attachments.push(Att { name: "report.pdf".into(), mime: "application/pdf".into(), data: Arc::new(b"old-bytes".to_vec()), file: String::new(), choice: None });
+            ob.save_draft(&d, NOW).unwrap();
+            let folder = root.join("drafts").join("acct1");
+            let rec = folder.join(format!("{}.attrepl", d.id));
+            let att = folder.join(format!("{}.att", d.id)).join("0-9-report.pdf");
+            std::fs::write(&rec, damaged).unwrap();
+            d.attachments[0].data = Arc::new(b"new-bytes".to_vec());
+            if let Some(step) = crash {
+                ob.crash_at_step(step);
+            }
+            let saved = ob.save_draft(&d, NOW + 1);
+            ob.no_crash();
+            assert_eq!(saved.is_err(), crash.is_some(), "{crash:?}: {saved:?}");
+            // the old record is in the trash byte for byte, whatever happened after
+            let in_trash: Vec<String> = files(&root).into_iter().filter(|p| p.starts_with(".trash/") && p.ends_with(&format!("{}.attrepl", d.id))).collect();
+            assert_eq!(in_trash.len(), 1, "{crash:?}: {in_trash:?}");
+            assert_eq!(std::fs::read(root.join(&in_trash[0])).unwrap(), damaged, "{crash:?}");
+            match crash {
+                Some(1) => {
+                    assert!(!rec.exists(), "the damaged file is not left in place, and no new record is there yet");
+                    assert_eq!(std::fs::read(&att).unwrap(), b"old-bytes", "the old attachment has not moved");
+                }
+                Some(_) => {
+                    let text = std::fs::read_to_string(&rec).unwrap();
+                    assert!(text.contains("0-9-report.pdf") && text.contains(".trash/"), "the new record says where the old file goes: {text}");
+                    assert_eq!(std::fs::read(&att).unwrap(), b"old-bytes", "cut off before the move");
+                }
+                None => {
+                    assert!(!rec.exists(), "the new record has done its job and is gone");
+                    assert_eq!(std::fs::read(&att).unwrap(), b"new-bytes");
+                    assert_eq!(trashed_atts(&root).iter().filter(|p| !p.ends_with(".attrepl")).count(), 1, "the replaced attachment is in the trash too: {:?}", trashed_atts(&root));
+                    let old = files(&root).into_iter().find(|p| p.starts_with(".trash/") && p.ends_with("0-9-report.pdf")).unwrap();
+                    assert_eq!(std::fs::read(root.join(old)).unwrap(), b"old-bytes");
+                }
+            }
+        }
+    }
+
+    // spec: MAIL-254, #1512
+    // Take out the `Err(e) => return Err(err(e))` arm of `put_away` (so that every error but NotFound is "nothing there" again): the discard reports success for a draft
+    // that was never looked at, and the first assertion fails.
+    // Unix only: a file in place of a parent folder is "not a directory" there, an error that is not "not found"; Windows reports that as "not found".
+    #[cfg(unix)]
+    #[test]
+    fn discarding_where_it_cannot_be_told_whether_the_file_is_there_is_an_error_not_a_success() {
+        let root = temp("put-away-cannot-tell");
+        let ob = Outbox::new(&root);
+        std::fs::create_dir_all(root.join("drafts")).unwrap();
+        // `drafts/acct1` is a file, so nothing below it can be looked at
+        std::fs::write(root.join("drafts").join("acct1"), b"in the way").unwrap();
+        let before = snap(&root);
+        assert!(ob.discard_draft("acct1", "someid", DATE).is_err(), "not told as discarded");
+        assert_eq!(snap(&root), before, "nothing moved or written");
+        // a draft that really is not there is still nothing to discard
+        assert!(ob.discard_draft("acct2", "someid", DATE).is_ok());
+    }
+
+    // spec: MAIL-254, #1512
+    // Replace the `if let Err(e) = self.recover_item(…)` in `recover` by `?`: the first entry's failure ends the whole check, `recover` returns an `Err`, and the unwrap fails.
+    #[test]
+    fn the_start_up_check_goes_on_when_the_write_for_one_entry_fails() {
+        let root = temp("recover-one-fails");
+        let ob = Outbox::new(&root);
+        // three accounts, checked in this order: an undone entry that cannot be finished, one that can, a mail that was being sent
+        let queue = |account: &str| {
+            let d = draft(account, "S", &format!("text of {account}"));
+            ob.queue(&d, &built(&d), NOW, NOW, DATE).unwrap();
+            d
+        };
+        let (d1, d2, d3) = (queue("acct1"), queue("acct2"), queue("acct3"));
+        for (account, d) in [("acct1", &d1), ("acct2", &d2)] {
+            let p = root.join("outbox").join(account).join(format!("{}.json", d.id));
+            let text = std::fs::read_to_string(&p).unwrap();
+            assert!(text.contains("\"state\": \"Queued\""), "{text}");
+            std::fs::write(&p, text.replace("\"state\": \"Queued\"", "\"state\": \"Undone\"")).unwrap();
+        }
+        ob.begin_send("acct3", &d3.id, NOW).unwrap();
+        // the trash folder of the first account's outbox is a file: its entry cannot be put away, the draft is written first
+        let in_the_way = root.join(".trash").join(DATE).join("outbox");
+        std::fs::create_dir_all(&in_the_way).unwrap();
+        std::fs::write(in_the_way.join("acct1"), b"in the way").unwrap();
+        let before = |account: &str, d: &Draft| -> Vec<Vec<u8>> { ["json", "eml"].iter().map(|e| std::fs::read(root.join("outbox").join(account).join(format!("{}.{e}", d.id))).unwrap()).collect() };
+        let first_before = before("acct1", &d1);
+        let r = ob.recover(NOW + 60, DATE).unwrap();
+        // exactly one failure, named by account and id, and nothing else went wrong
+        assert_eq!(r.failed.len(), 1, "{:?}", r.failed);
+        assert!(r.failed[0].starts_with(&format!("acct1/{}: ", d1.id)), "{:?}", r.failed);
+        assert!(r.unreadable.is_empty() && r.drafts_superseded == 0, "{r:?}");
+        // the first entry is as it was: still Undone, its two outbox files unchanged (its draft was written back first, so the text is on disk twice, never lost)
+        assert_eq!(ob.get("acct1", &d1.id).unwrap().state, State::Undone);
+        assert_eq!(before("acct1", &d1), first_before);
+        assert_eq!(ob.list_drafts(Some("acct1")).len(), 1);
+        // the others were checked: the second is finished, the third is unsure
+        assert_eq!(r.undone_finished, 1);
+        assert!(ob.get("acct2", &d2.id).is_none() && ob.list_drafts(Some("acct2")).len() == 1);
+        assert_eq!(r.unsure, vec![d3.id.clone()]);
+        assert_eq!(ob.get("acct3", &d3.id).unwrap().state, State::Unsure);
+    }
+
+    const WHY: &str = "The mail account was not in Shale's settings, so this mail was not sent. Check it and choose Retry to send it.";
+
+    // spec: MAIL-255, #1510
+    // Take out the `if item.state != State::Queued { return Ok(false); }` of `hold_for_person`: the mails in the other states are written as Failed too, and the byte
+    // comparison of five of the six fails.
+    #[test]
+    fn mail_255_the_mark_changes_a_queued_mail_only_and_leaves_every_other_state_byte_for_byte() {
+        let root = temp("hold-states");
+        let ob = Outbox::new(&root);
+        let mut ids = vec![];
+        for subject in ["queued", "sending", "sent", "failed", "unsure", "undone"] {
+            let d = draft("acct1", subject, subject);
+            ob.queue(&d, &built(&d), NOW, NOW, DATE).unwrap();
+            match subject {
+                "sending" => drop(ob.begin_send("acct1", &d.id, NOW).unwrap()),
+                "sent" | "failed" | "unsure" => {
+                    ob.begin_send("acct1", &d.id, NOW).unwrap();
+                    let out = match subject {
+                        "sent" => Outcome::Sent,
+                        "failed" => Outcome::Failed("550 no".into()),
+                        _ => Outcome::Unsure("no answer".into()),
+                    };
+                    ob.finish("acct1", &d.id, out, NOW).unwrap();
+                }
+                "undone" => {
+                    let p = entry_json(&root, &d.id);
+                    let text = std::fs::read_to_string(&p).unwrap();
+                    std::fs::write(&p, text.replace("\"state\": \"Queued\"", "\"state\": \"Undone\"")).unwrap();
+                }
+                _ => {}
+            }
+            ids.push((subject, d.id));
+        }
+        for (subject, id) in &ids {
+            let before = snap(&root);
+            let marked = ob.hold_for_person("acct1", id, WHY).unwrap();
+            assert_eq!(marked, *subject == "queued", "{subject}");
+            if *subject == "queued" {
+                let it = ob.get("acct1", id).unwrap();
+                assert_eq!((it.state, it.error.as_deref()), (State::Failed, Some(WHY)));
+                // only its JSON changed
+                let after = snap(&root);
+                let changed: Vec<&String> = after.iter().zip(&before).filter(|(a, b)| a != b).map(|(a, _)| &a.0).collect();
+                assert_eq!(changed.len(), 1, "{changed:?}");
+                assert!(changed[0].ends_with(&format!("{id}.json")), "{changed:?}");
+            } else {
+                assert_eq!(snap(&root), before, "{subject} is left alone");
+            }
+        }
+        // marked once, a second mark finds a Failed mail and does nothing
+        let before = snap(&root);
+        assert!(!ob.hold_for_person("acct1", &ids[0].1, WHY).unwrap());
+        assert_eq!(snap(&root), before);
+    }
+
+    // spec: MAIL-255, #1510
+    // Take out the `insert` line of `hold_for_person` (the mail is held in memory before the write): after the failed write `begin_send` sends the mail.
+    // Take out the `is_held` check of `begin_send`: the same. Take out the `remove` in `requeue`: Retry would not send it in this run.
+    #[test]
+    fn mail_255_a_mail_whose_mark_cannot_be_written_is_not_sent_in_this_run_and_retry_by_the_person_frees_it() {
+        let root = temp("hold-crash");
+        let ob = Outbox::new(&root);
+        let d = draft("acct1", "S", "text");
+        ob.queue(&d, &built(&d), NOW, NOW, DATE).unwrap();
+        let before = snap(&root);
+        ob.crash_at_step(0);
+        assert!(ob.hold_for_person("acct1", &d.id, WHY).is_err());
+        ob.no_crash();
+        assert_eq!(snap(&root), before, "nothing was written");
+        assert_eq!(ob.get("acct1", &d.id).unwrap().state, State::Queued);
+        assert!(ob.is_held("acct1", &d.id));
+        assert!(ob.begin_send("acct1", &d.id, NOW + 1).is_err(), "not sent in this run, though the entry still says Queued");
+        assert_eq!(ob.get("acct1", &d.id).unwrap().state, State::Queued, "and begin_send changed nothing");
+        // the mark can be tried again, and written
+        assert!(ob.hold_for_person("acct1", &d.id, WHY).unwrap());
+        assert!(!ob.is_held("acct1", &d.id), "written: the entry says it");
+        assert!(ob.begin_send("acct1", &d.id, NOW + 2).is_err());
+        // a new run (a new Outbox) does not send it either: it is Failed on disk; only Retry queues it
+        let ob = Outbox::new(&root);
+        assert!(ob.begin_send("acct1", &d.id, NOW + 3).is_err());
+        ob.retry("acct1", &d.id, NOW + 4).unwrap();
+        ob.begin_send("acct1", &d.id, NOW + 4).unwrap();
+        // held and then retried by the person (the mark could not be written, the entry is still Queued: Retry is for Failed, Undo for Queued)
+        let d2 = draft("acct1", "T", "text");
+        ob.queue(&d2, &built(&d2), NOW, NOW, DATE).unwrap();
+        ob.crash_at_step(0);
+        assert!(ob.hold_for_person("acct1", &d2.id, WHY).is_err());
+        ob.no_crash();
+        ob.undo("acct1", &d2.id, NOW, DATE).unwrap();
+        ob.queue(&d2, &built(&d2), NOW, NOW, DATE).unwrap();
+        assert!(!ob.is_held("acct1", &d2.id), "the person queued it again");
+        ob.begin_send("acct1", &d2.id, NOW).unwrap();
+    }
+
+    // spec: MAIL-255, #1510
+    // Take out the `self.release(…)` in `to_draft`, in the `Found::Absent` arm or in the `!= Queued` branch of `hold_for_person`: the mail stays in the held set.
+    // Move the `release` in `to_draft` back before `write_item`: the failed undo releases the mail, and the last three assertions fail.
+    #[test]
+    fn mail_255_a_held_mail_leaves_the_held_set_when_it_is_marked_gone_not_queued_any_more_taken_back_or_discarded() {
+        let root = temp("held-leaves");
+        let ob = Outbox::new(&root);
+        let q = |subject: &str| {
+            let d = draft("acct1", subject, subject);
+            ob.queue(&d, &built(&d), NOW, NOW, DATE).unwrap();
+            ob.hold_back("acct1", &d.id);
+            d.id
+        };
+        let (marked, taken, failed, gone) = (q("marked"), q("taken"), q("failed"), q("gone"));
+        assert_eq!(ob.held_mails().len(), 4);
+        assert!(ob.hold_for_person("acct1", &marked, WHY).unwrap());
+        ob.undo("acct1", &taken, NOW, DATE).unwrap();
+        ob.begin_send("acct1", &failed, NOW).unwrap_err();
+        // a mail that is not Queued any more
+        let item = ob.get("acct1", &failed).unwrap();
+        std::fs::write(entry_json(&root, &failed), std::fs::read_to_string(entry_json(&root, &failed)).unwrap().replace("\"state\": \"Queued\"", "\"state\": \"Failed\"")).unwrap();
+        assert_eq!(item.state, State::Queued);
+        assert!(!ob.hold_for_person("acct1", &failed, WHY).unwrap());
+        // an entry that is not there
+        ob.discard("acct1", &failed, DATE).unwrap();
+        std::fs::remove_file(entry_json(&root, &gone)).unwrap();
+        assert!(!ob.hold_for_person("acct1", &gone, WHY).unwrap());
+        assert!(ob.held_mails().is_empty(), "{:?}", ob.held_mails());
+        // an undo whose write fails leaves the entry Queued on disk, so it stays held and is not sent
+        let kept = q("kept");
+        ob.crash_at_step(0);
+        assert!(ob.undo("acct1", &kept, NOW, DATE).is_err());
+        ob.no_crash();
+        assert_eq!(ob.get("acct1", &kept).unwrap().state, State::Queued);
+        assert!(ob.is_held("acct1", &kept));
+        assert!(ob.begin_send("acct1", &kept, NOW + 1).is_err(), "still refused");
+    }
+
+    // spec: MAIL-255, #1510, #1526
+    // Move the `self.release(account, id);` of `Outbox::discard` above `self.put_away_all(…)?;`: the mail leaves the held set although its files could not be put away,
+    // and the `is_held` assertion after the failed discard fails.
+    #[test]
+    fn mail_255_a_discard_releases_a_held_mail_only_after_its_files_were_put_away() {
+        let root = temp("held-discard");
+        let ob = Outbox::new(&root);
+        let d = draft("acct1", "held", "held");
+        ob.queue(&d, &built(&d), NOW, NOW, DATE).unwrap();
+        ob.hold_back("acct1", &d.id);
+        // not Queued any more (the mark of the person's choice), so that it can be discarded at all
+        std::fs::write(entry_json(&root, &d.id), std::fs::read_to_string(entry_json(&root, &d.id)).unwrap().replace("\"state\": \"Queued\"", "\"state\": \"Failed\"")).unwrap();
+        let before = snap(&root);
+        ob.crash_at_step(0);
+        assert!(ob.discard("acct1", &d.id, DATE).is_err());
+        ob.no_crash();
+        assert!(ob.is_held("acct1", &d.id), "the files were not put away: it is still held");
+        assert_eq!(snap(&root), before, "nothing moved");
+        ob.discard("acct1", &d.id, DATE).unwrap();
+        assert!(!ob.is_held("acct1", &d.id), "put away: released");
+    }
+
+    // spec: MAIL-256, #1526
+    // In `draft_gaps` let the `Found::Absent` and `Found::Unreadable` arms return `Ok(vec![])`: `retire_draft` puts the old copy away although the new draft is gone or
+    // cannot be read, and the first assertion (an `Err` and every file as before) fails.
+    #[test]
+    fn mail_256_when_the_draft_under_the_new_account_is_gone_or_cannot_be_read_the_old_copy_stays_byte_for_byte() {
+        for how in ["gone", "damaged"] {
+            let root = temp(&format!("retire-{how}"));
+            let ob = Outbox::new(&root);
+            let mut d = draft("acct1", "S", "old text");
+            d.attachments.push(Att { name: "a.txt".into(), mime: "text/plain".into(), data: Arc::new(b"hello".to_vec()), file: String::new(), choice: None });
+            ob.save_draft(&d, NOW).unwrap();
+            if how == "damaged" {
+                let mut n = d.clone();
+                n.account = "acct2".into();
+                ob.save_draft(&n, NOW).unwrap();
+                std::fs::write(root.join("drafts").join("acct2").join(format!("{}.json", d.id)), b"{ not json").unwrap();
+            }
+            let before = snap(&root);
+            assert!(ob.retire_draft("acct1", "acct2", &d.id, DATE).is_err(), "{how}");
+            assert_eq!(snap(&root), before, "{how}: nothing moved, nothing written");
+        }
     }
 }

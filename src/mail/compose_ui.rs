@@ -110,6 +110,13 @@ pub struct AttAlertState {
     pub dismissed: bool,
 }
 
+/// A copy of the open draft that is still in the folder of an account it was saved under before the sender was changed (MAIL-256).
+pub struct OldCopy {
+    pub account: String,
+    /// The line in `Compose::notes` that tells why it waits, so that it is told once and taken away when the copy is.
+    note: Option<String>,
+}
+
 pub struct Compose {
     pub draft: Draft,
     /// Counts every change the person made; 0 = untouched since it was opened.
@@ -118,6 +125,8 @@ pub struct Compose {
     pub saved_rev: Option<u64>,
     /// The account folder the draft files are in now (it changes when the sender does).
     pub saved_account: Option<String>,
+    /// The copies under the accounts the draft was saved under before, that wait to be put away until the draft under `saved_account` is whole (MAIL-256).
+    pub old_copies: Vec<OldCopy>,
     pub last_edit: Option<Instant>,
     pub error: Option<String>,
     pub ask: Option<Ask>,
@@ -167,6 +176,7 @@ impl Compose {
             rev: 0,
             saved_rev: None,
             saved_account: None,
+            old_copies: vec![],
             last_edit: None,
             error: None,
             ask: None,
@@ -247,6 +257,82 @@ impl Compose {
         c.saved_account = Some(c.draft.account.clone());
         c.saved_at = Some(now);
         c
+    }
+
+    /// The draft is on disk under `account` now (MAIL-256). The account it was saved under before holds an old copy that waits to be put away (nothing is
+    /// forgotten when the sender is changed several times); the account it is under now holds none, also when it was an old copy before (the sender was changed back).
+    pub fn saved_under(&mut self, account: &str) {
+        if let Some(prev) = self.saved_account.replace(account.to_string()) {
+            if prev != account && !self.old_copies.iter().any(|o| o.account == prev) {
+                self.old_copies.push(OldCopy { account: prev, note: None });
+            }
+        }
+        let notes = &mut self.notes;
+        self.old_copies.retain(|o| {
+            if o.account != account {
+                return true;
+            }
+            if let Some(n) = &o.note {
+                notes.retain(|x| x != n);
+            }
+            false
+        });
+    }
+
+    /// Every account folder an old copy of the draft may be in (the ones that wait, and the one it was last saved under when that is not `except`).
+    pub fn old_accounts(&self, except: &str) -> Vec<String> {
+        let mut out: Vec<String> = self.old_copies.iter().map(|o| o.account.clone()).collect();
+        if let Some(a) = self.saved_account.clone() {
+            if !out.contains(&a) {
+                out.push(a);
+            }
+        }
+        out.retain(|a| a != except);
+        out
+    }
+
+    /// Look at the old copies again (MAIL-256): each one is put away when the draft under `saved_account` is whole, checked on disk. One that is not put away
+    /// stays, and the window says why once (a line in `notes`, as long as the reason is the same); the line goes when the copy does. Cheap when no copy waits.
+    /// `titles` holds the names of the accounts that the words use (the account id when one is not in it); the state keeps the ids.
+    pub fn settle_old_copies(&mut self, ob: &crate::mail::outbox::Outbox, date: &str, titles: &std::collections::HashMap<String, String>) {
+        if self.old_copies.is_empty() {
+            return;
+        }
+        let Some(here) = self.saved_account.clone() else { return };
+        let title = |id: &str| titles.get(id).cloned().unwrap_or_else(|| id.to_string());
+        let id = self.draft.id.clone();
+        let mut waiting = vec![];
+        for mut o in std::mem::take(&mut self.old_copies) {
+            let words = match ob.retire_draft(&o.account, &here, &id, date) {
+                Ok(crate::mail::outbox::Retired::Done) => None,
+                Ok(crate::mail::outbox::Retired::Kept(names)) => {
+                    let list = names.iter().map(|n| format!("“{n}”")).collect::<Vec<_>>().join(", ");
+                    Some(format!(
+                        "The attachment {list} could not be read, so it is not in the saved draft under “{}”. The old draft stays as it is under “{}”. Attach the file again or remove it, and the old draft is put away.",
+                        title(&here),
+                        title(&o.account)
+                    ))
+                }
+                Err(e) => Some(format!(
+                    "The old draft under “{}” could not be moved to the trash: {e}. Shale tries again at the next save. Until then it, or a part of it, may still be in the folder {}.",
+                    title(&o.account),
+                    ob.drafts_folder(&o.account).display()
+                )),
+            };
+            if o.note != words {
+                if let Some(n) = o.note.take() {
+                    self.notes.retain(|x| *x != n);
+                }
+                if let Some(w) = &words {
+                    self.notes.push(w.clone());
+                }
+                o.note = words.clone();
+            }
+            if words.is_some() {
+                waiting.push(o);
+            }
+        }
+        self.old_copies = waiting;
     }
 
     pub fn touch(&mut self) {
@@ -489,6 +575,8 @@ impl MailView {
         let consent = self.consent;
         let acct = self.compose.as_ref().and_then(|c| cfg.mail_accounts.iter().find(|a| a.id == c.draft.account)).cloned();
         let accounts: Vec<(String, String)> = cfg.mail_accounts.iter().map(|a| (a.id.clone(), if a.name.is_empty() { a.host.clone() } else { a.name.clone() })).collect();
+        // the account of a draft that is not in the settings: it is named as such in From, never as the first account (MAIL-255)
+        let away_title = self.compose.as_ref().filter(|c| !accounts.iter().any(|a| a.0 == c.draft.account)).map(|c| format!("Not in the settings: {}", self.account_title(&c.draft.account)));
         let have_vault = self.vault.is_some();
         let Some(c) = self.compose.as_mut() else { return out };
         ui.painter().line_segment([body.left_top(), body.right_top()], egui::Stroke::new(1.0, theme::palette().border));
@@ -576,8 +664,8 @@ impl MailView {
                             if c.draft.from_name.is_empty() { String::new() } else { format!("{} ", c.draft.from_name) },
                             if c.draft.from_addr.is_empty() { "(no address: see the account settings)".to_string() } else { format!("<{}>", c.draft.from_addr) }
                         );
-                        if accounts.len() > 1 {
-                            let cur = accounts.iter().find(|a| a.0 == c.draft.account).map(|a| a.1.clone()).unwrap_or_default();
+                        if accounts.len() > 1 || (away_title.is_some() && !accounts.is_empty()) {
+                            let cur = accounts.iter().find(|a| a.0 == c.draft.account).map(|a| a.1.clone()).or_else(|| away_title.clone()).unwrap_or_default();
                             let r = egui::ComboBox::from_id_salt("mail-compose-account").selected_text(format!("{cur}  ·  {from}")).show_pointer(ui, |ui| {
                                 for (id, name) in &accounts {
                                     let r = ui.selectable_label(&c.draft.account == id, name.clone());
@@ -1031,7 +1119,9 @@ impl MailView {
                     ui.label(RichText::new(format!("Drafts  ·  {}", self.account_title(&account))).size(13.0).color(theme::palette().muted));
                 });
                 let list: Vec<DraftInfo> = self.local_drafts.iter().filter(|d| d.account == account).cloned().collect();
-                if list.is_empty() {
+                let damage = self.damage_line("drafts", &account);
+                damage_label(ui, damage.as_deref());
+                if list.is_empty() && damage.is_none() {
                     ui.horizontal(|ui| {
                         ui.add_space(10.0);
                         ui.label(muted("No drafts."));
@@ -1070,7 +1160,9 @@ impl MailView {
                     ui.label(RichText::new(format!("Outbox  ·  {}", self.account_title(&account))).size(13.0).color(theme::palette().muted));
                 });
                 let list: Vec<Item> = self.local_items.iter().filter(|i| i.account == account).cloned().collect();
-                if list.is_empty() {
+                let damage = self.damage_line("outbox", &account);
+                damage_label(ui, damage.as_deref());
+                if list.is_empty() && damage.is_none() {
                     ui.horizontal(|ui| {
                         ui.add_space(10.0);
                         ui.label(muted("Nothing waits to be sent."));
@@ -1079,11 +1171,13 @@ impl MailView {
                 for (i, it) in list.iter().enumerate() {
                     let selected = self.outbox_sel.as_ref() == Some(&(it.account.clone(), it.id.clone()));
                     let state = match it.state {
+                        State::Queued if self.waits_for_person(it) => "waits for you: not sent".to_string(),
                         State::Queued => wait_text(it.send_after, now),
                         s => s.label().to_string(),
                     };
                     let color = match it.state {
                         State::Failed | State::Unsure => theme::palette().link_missing,
+                        State::Queued if self.waits_for_person(it) => theme::palette().link_missing,
                         _ => theme::palette().text,
                     };
                     let r = ui.add(
@@ -1122,7 +1216,12 @@ impl MailView {
             ui.add_space(6.0);
             match it.state {
                 State::Queued => {
-                    ui.label(RichText::new(format!("Waiting: {}.", wait_text(it.send_after, now))).color(theme::palette().text));
+                    if self.waits_for_person(&it) {
+                        ui.label(RichText::new("This mail waits for you.").size(15.0).color(theme::palette().link_missing));
+                        crate::theme::prose(ui, muted("It is not sent by itself: its mail account is not in Shale's settings, or Shale could not mark it as waiting yet. Take it back into the editor to change it."));
+                    } else {
+                        ui.label(RichText::new(format!("Waiting: {}.", wait_text(it.send_after, now))).color(theme::palette().text));
+                    }
                     let r = self.key_button(ui, "Undo send", KeyAction::MAIL_UNDO_SEND);
                     rec(rects, "mail:outbox:undo", &r);
                     if r.on_hover_text(self.tip("Take the mail back into the editor", KeyAction::MAIL_UNDO_SEND)).clicked() {
@@ -1143,15 +1242,19 @@ impl MailView {
                 State::Failed => {
                     ui.label(RichText::new("This mail was not sent.").size(15.0).color(theme::palette().link_missing));
                     crate::theme::prose(ui, muted(it.error.clone().unwrap_or_default()));
+                    let away = self.is_away(&it.account);
                     ui.horizontal_wrapped(|ui| {
                         for (k, label, slot, action, tip) in [
                             ("mail:outbox:retry", "Retry", 0, KeyAction::MAIL_RETRY, self.tip("Send the mail again", KeyAction::MAIL_RETRY)),
                             ("mail:outbox:edit", "Edit", 1, KeyAction::MAIL_EDIT, self.tip("Take the mail back into the editor", KeyAction::MAIL_EDIT)),
                             ("mail:outbox:discard", "Discard", 2, KeyAction::MAIL_DELETE, self.tip("Remove this mail from the outbox", KeyAction::MAIL_DELETE)),
                         ] {
-                            let r = self.key_button(ui, label, action);
+                            // Retry is off for an account that is not in the settings, with the reason (MAIL-255)
+                            let off = away && slot == 0;
+                            let r = ui.add_enabled_ui(!off, |ui| self.key_button(ui, label, action)).inner;
                             rec(rects, k, &r);
-                            if r.on_hover_text(tip).clicked() {
+                            let r = if off { r.on_disabled_hover_text(crate::mail::ui::AWAY_NO_SEND) } else { r.on_hover_text(tip) };
+                            if r.clicked() {
                                 match slot {
                                     0 => out.retry = Some(key.clone()),
                                     1 => out.edit = Some(key.clone()),
@@ -1167,15 +1270,18 @@ impl MailView {
                     if let Some(e) = &it.error {
                         crate::theme::hint(ui, e.clone());
                     }
+                    let away = self.is_away(&it.account);
                     ui.horizontal_wrapped(|ui| {
                         for (k, label, slot, action, tip) in [
                             ("mail:outbox:send-again", "Send again", 0, KeyAction::MAIL_RETRY, self.tip("Send the mail again, after you looked in Sent", KeyAction::MAIL_RETRY)),
                             ("mail:outbox:edit", "Edit", 1, KeyAction::MAIL_EDIT, self.tip("Take the mail back into the editor", KeyAction::MAIL_EDIT)),
                             ("mail:outbox:discard", "Discard", 2, KeyAction::MAIL_DELETE, self.tip("Remove this mail from the outbox", KeyAction::MAIL_DELETE)),
                         ] {
-                            let r = self.key_button(ui, label, action);
+                            let off = away && slot == 0;
+                            let r = ui.add_enabled_ui(!off, |ui| self.key_button(ui, label, action)).inner;
                             rec(rects, k, &r);
-                            if r.on_hover_text(tip).clicked() {
+                            let r = if off { r.on_disabled_hover_text(crate::mail::ui::AWAY_NO_SEND) } else { r.on_hover_text(tip) };
+                            if r.clicked() {
                                 match slot {
                                     0 => out.send_again = Some(key.clone()),
                                     1 => out.edit = Some(key.clone()),
@@ -1195,18 +1301,35 @@ impl MailView {
         });
     }
 
-    fn account_title(&self, id: &str) -> String {
-        self.account_names.get(id).cloned().unwrap_or_else(|| id.to_string())
+    /// The name of an account for the lists: its name in the settings (as seen in this run), else the sender address of one of its mails or
+    /// drafts (an account that is not in the settings, MAIL-255), else its id.
+    pub(crate) fn account_title(&self, id: &str) -> String {
+        if let Some(n) = self.account_names.get(id) {
+            return n.clone();
+        }
+        let from = self.local_items.iter().find(|i| i.account == id).map(|i| i.from.clone()).or_else(|| self.local_drafts.iter().find(|d| d.account == id).map(|d| d.from.clone()));
+        from.filter(|f| !f.trim().is_empty()).unwrap_or_else(|| id.to_string())
     }
 }
 
 /// A strip above the panes while a mail waits in the outbox: the countdown and Undo (MAIL-134).
-pub fn queued_text(items: &[Item], now: i64) -> Option<(String, String, String)> {
+/// A mail that waits for the person (its account is not in the settings) is not in it: it is not sent, so no countdown promises it (MAIL-255).
+pub fn queued_text(items: &[Item], now: i64, waits_for_person: impl Fn(&Item) -> bool) -> Option<(String, String, String)> {
     items
         .iter()
-        .filter(|i| i.state == State::Queued && i.send_after > now)
+        .filter(|i| i.state == State::Queued && i.send_after > now && !waits_for_person(i))
         .max_by_key(|i| i.created)
         .map(|i| (i.account.clone(), i.id.clone(), format!("“{}” will be sent {}.", if i.subject.trim().is_empty() { "(no subject)" } else { i.subject.as_str() }, wait_text(i.send_after, now).replace("sent ", ""))))
+}
+
+/// The line above a list for what cannot be read (#1516): plain text in the warning colour, wrapped and selectable, so the path can be copied.
+/// It offers nothing that deletes, moves, repairs or sends.
+fn damage_label(ui: &mut Ui, words: Option<&str>) {
+    let Some(words) = words else { return };
+    ui.horizontal_wrapped(|ui| {
+        ui.add_space(10.0);
+        ui.add(egui::Label::new(RichText::new(words).size(13.0).color(theme::palette().link_missing)).wrap().selectable(true));
+    });
 }
 
 /// A colour for the unsure and failed entries of the folder list.
