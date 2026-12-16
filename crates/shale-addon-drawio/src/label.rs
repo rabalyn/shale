@@ -743,9 +743,15 @@ fn base_look(style: &Style) -> Look {
 /// The label of a cell as runs: the value with its placeholders put in (when the wrapper asks for it), read as HTML when the style says
 /// `html=1`, with the look of the style (`fontStyle`, `fontSize`, `fontColor`, `fontFamily`) under the tags.
 pub fn cell_label(cell: &Cell, style: &Style, limits: &Limits) -> Label {
+    cell_label_with(cell, style, limits, |_| None)
+}
+
+/// [`cell_label`] with a second place to look for a `%name%`: the attributes of the cell come first, then `elsewhere` (the parents of the cell up
+/// to the root, then `page`, `pagenumber` and `pagecount`, DIO-077). A name neither knows stays as written.
+pub fn cell_label_with<F: Fn(&str) -> Option<String>>(cell: &Cell, style: &Style, limits: &Limits, elsewhere: F) -> Label {
     let base = base_look(style);
     let expand = cell.wrapper.as_ref().is_some_and(|w| w.placeholders);
-    let (text, cut) = if expand { expand_placeholders(&cell.value, |name| cell.attribute(name).map(str::to_string), limits.label_source_chars) } else { (cell.value.clone(), false) };
+    let (text, cut) = if expand { expand_placeholders(&cell.value, |name| cell.attribute(name).map(str::to_string).or_else(|| elsewhere(name)), limits.label_source_chars) } else { (cell.value.clone(), false) };
     let mut label = if style.boolean("html") == Some(true) { read_html(&text, base, limits) } else { read_plain(&text, &base, limits) };
     label.truncated |= cut;
     label

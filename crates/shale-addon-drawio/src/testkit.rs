@@ -100,3 +100,44 @@ pub fn drawio_svg(xml: &str) -> String {
         attribute_escape(xml)
     )
 }
+
+/// A vertex in the layer `1` with a style and a box.
+pub fn shape(id: &str, style: &str, x: f64, y: f64, w: f64, h: f64) -> String {
+    shape_in(id, "1", style, x, y, w, h)
+}
+
+/// A vertex in any parent.
+pub fn shape_in(id: &str, parent: &str, style: &str, x: f64, y: f64, w: f64, h: f64) -> String {
+    format!("<mxCell id=\"{id}\" value=\"{id}\" style=\"{style}\" vertex=\"1\" parent=\"{parent}\"><mxGeometry x=\"{x}\" y=\"{y}\" width=\"{w}\" height=\"{h}\" as=\"geometry\"/></mxCell>")
+}
+
+/// An edge in the layer `1`; `inside` is the content of its geometry (points, offsets) and `geometry` the attributes of it.
+pub fn edge(id: &str, style: &str, source: &str, target: &str, geometry: &str, inside: &str) -> String {
+    format!("<mxCell id=\"{id}\" value=\"\" style=\"{style}\" edge=\"1\" parent=\"1\" source=\"{source}\" target=\"{target}\"><mxGeometry relative=\"1\" {geometry} as=\"geometry\">{inside}</mxGeometry></mxCell>")
+}
+
+/// The diagram of the cells, one page.
+pub fn diagram(cells: &str) -> crate::model::Diagram {
+    crate::model::Diagram::read(mxfile(&[("P", model(cells))]).as_bytes(), &small()).expect("the test file reads")
+}
+
+/// The first page of the cells as a display list.
+pub fn render(cells: &str) -> crate::scene::Rendered {
+    crate::scene::display_page(&diagram(cells), 0, &small()).expect("the test page renders")
+}
+
+/// The item with this id.
+pub fn item<'a>(rendered: &'a crate::scene::Rendered, id: &str) -> &'a shale_source_protocol::DisplayItem {
+    rendered.page.items.iter().find(|i| i.id == id).expect("the item is on the page")
+}
+
+/// A tiny PNG header as base64 (no image data: only the signature and the size are read), `w` by `h` pixels.
+pub fn png_base64(w: u32, h: u32) -> String {
+    let mut bytes = png::SIGNATURE.to_vec();
+    bytes.extend_from_slice(&13u32.to_be_bytes());
+    bytes.extend_from_slice(b"IHDR");
+    bytes.extend_from_slice(&w.to_be_bytes());
+    bytes.extend_from_slice(&h.to_be_bytes());
+    bytes.extend_from_slice(&[8, 6, 0, 0, 0, 0, 0, 0, 0]);
+    STANDARD.encode(bytes)
+}

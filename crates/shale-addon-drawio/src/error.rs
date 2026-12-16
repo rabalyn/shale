@@ -48,6 +48,8 @@ pub enum Error {
     BadPng(&'static str),
     /// The page with this number (counted from 1) could not be read, for the reason inside.
     InPage { page: usize, cause: Box<Error> },
+    /// The page cannot be turned into a display list (DIO-070 to DIO-089): a plain sentence about a limit, with no piece of the file in it.
+    Display(String),
 }
 
 /// A size in words: whole MiB from 1 MiB on, bytes below.
@@ -83,6 +85,7 @@ impl fmt::Display for Error {
             Error::BadPercent => write!(f, "The text of a compressed page or picture has a broken encoding."),
             Error::BadPng(why) => write!(f, "The PNG picture is damaged: {why}."),
             Error::InPage { page, cause } => write!(f, "Page {page} cannot be read. {cause}"),
+            Error::Display(sentence) => write!(f, "{sentence}"),
         }
     }
 }
