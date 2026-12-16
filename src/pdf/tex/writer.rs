@@ -383,6 +383,8 @@ fn write_in_shale(req: &Request) -> Result<Document, String> {
     let web = crate::web_images::for_export(&embedded, req.opts.web_images, None);
     let embedded = web.text;
     let prepared = markdown::export_prep::prepare_for_export(&embedded);
+    // a raw HTML tag with an address is not printed as characters (PDF-051, #1504)
+    let prepared = markdown::export_prep::raw_html_out(&prepared, &crate::vault::rel_to_string(req.rel), req.text);
     let text = &*prepared;
     let (vault, kind) = (req.vault, req.kind);
     let family = family_of(kind);

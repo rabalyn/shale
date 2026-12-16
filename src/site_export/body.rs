@@ -9,11 +9,11 @@
 use super::anchor::{self, Anchor};
 use super::html_addr;
 use super::html_form::{form_at, html_text, img_attrs, Form, Html, Late, Piece};
-use super::html_raw::{self, Raw};
 use super::slug::{encode_url, Layout};
 use super::svg;
 use crate::drawing::{self, ElementLink, Scene};
 use crate::markdown::export_scope::{FILE_NOT_AVAILABLE, NOT_AVAILABLE};
+use crate::markdown::html_raw::{self, Raw};
 use crate::markdown::{self, LinkSpan};
 use crate::media::outside::{self, Outside};
 use crate::media::{media_kind, Kind};

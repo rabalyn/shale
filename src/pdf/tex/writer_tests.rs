@@ -1430,6 +1430,25 @@ fn tex_067_a_comment_is_not_in_the_tex_but_a_percent_sign_in_code_is() {
     }
 }
 
+// spec: PDF-051
+#[test]
+fn pdf_051_a_raw_tag_with_an_address_is_not_printed_in_the_tex_but_its_words_are_and_other_tags_print_as_before() {
+    use crate::markdown::html_out_tests::{KEPT, NOTE, PRIVATE_BITS};
+    // (taking `markdown::export_prep::raw_html_out` out of `write_in_shale` prints every address)
+    let d = doc_with(NOTE, "pub", &ExportOptions::for_note(), &[("author", "A")], &[]).unwrap();
+    let b = body_of(&d.tex);
+    for bit in PRIVATE_BITS {
+        assert!(!d.tex.contains(bit), "{bit} is in the TeX: {}", d.tex);
+    }
+    for word in KEPT {
+        assert!(b.contains(word), "{word} is not in the TeX: {b}");
+    }
+    let said: Vec<&String> = d.warnings.iter().filter(|w| w.contains("not a web address")).collect();
+    assert!(said.len() == 1 && said[0].contains("lines 3, 5, 7, 9") && !said[0].contains("Private"), "{:?}", d.warnings);
+    let other = body_of(&doc_with("## S\n\nA <mark>markedword</mark> here\n", "pub", &ExportOptions::for_note(), &[("author", "A")], &[]).unwrap().tex);
+    assert!(other.contains("markedword") && other.contains("mark"), "{other}");
+}
+
 // spec: EDIT-317
 #[test]
 fn edit_317_the_latex_export_says_an_opener_that_is_never_closed_and_prints_the_comment_below_it_as_no_text() {

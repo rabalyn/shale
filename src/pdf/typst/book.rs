@@ -91,7 +91,9 @@ impl Walk<'_> {
                         self.warnings.push(w);
                     }
                 }
-                let text = labels::strip_heading_classes(&markdown::export_prep::prepare_for_export(&web.text)).0;
+                let prepared = markdown::export_prep::prepare_for_export(&web.text);
+                // a raw HTML tag with an address is not printed as characters (PDF-051, #1504)
+                let text = labels::strip_heading_classes(&markdown::export_prep::raw_html_out(&prepared, &r.to_string_lossy(), text)).0;
                 self.warnings.extend(markdown::export_prep::notices(&r.to_string_lossy()));
                 self.warnings.extend(markdown::export_prep::take_footnote_notices());
                 text

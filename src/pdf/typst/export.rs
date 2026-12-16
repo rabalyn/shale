@@ -84,6 +84,8 @@ pub fn export_note(vault: &Vault, rel: &Path, text: &str, opts: &ExportOptions, 
     let embedded = markdown::export_embeds::expand(vault, rel, text, crate::markdown::export_scope::Scope::All);
     let web = crate::web_images::for_export(&embedded, opts.web_images, None);
     let flat = markdown::export_prep::prepare_for_export(&web.text);
+    // a raw HTML tag with an address is not printed as characters (PDF-051, #1504)
+    let flat = markdown::export_prep::raw_html_out(&flat, &crate::vault::rel_to_string(rel), text);
     let mut warnings = web.warnings;
     warnings.extend(markdown::footnote_nest::warnings(&crate::vault::rel_to_string(rel), &markdown::footnote_nest::nested_texts(&flat).left));
     warnings.extend(markdown::export_prep::take_comment_notices());

@@ -2,6 +2,7 @@
 //! attributes, each with where its name, its value and the whole of it stand. The reading follows the tokenizer of the HTML standard: blanks and `/` between
 //! attributes (or none at all after a quote), a value in `"`, in `'` or with no quote, a name that may start with `=`, and no value after a name alone.
 
+use std::collections::BTreeSet;
 use std::ops::Range;
 
 /// One attribute of a tag. All ranges are in the text of the tag.
@@ -90,4 +91,43 @@ fn value_at(tag: &str, j: usize) -> (Range<usize>, usize) {
             (j..k, k)
         }
     }
+}
+
+/// The attributes that hold an address (the HTML standard's URL attributes, those of older HTML and of SVG), in lower case. `content` of
+/// `<meta http-equiv=refresh>` holds one too and is read apart. This is the one list: a test goes through all of it.
+pub const ADDRESS_ATTRS: &[&str] = &[
+    "href",
+    "src",
+    "srcset",
+    "imagesrcset",
+    "poster",
+    "data",
+    "cite",
+    "action",
+    "formaction",
+    "background",
+    "longdesc",
+    "xlink:href",
+    "ping",
+    "manifest",
+    "codebase",
+    "archive",
+    "classid",
+    "code",
+    "profile",
+    "icon",
+    "lowsrc",
+    "dynsrc",
+    "xml:base",
+    "usemap",
+    "itemid",
+    "itemtype",
+];
+
+/// Where the tags that `markdown::find_links` reads as a picture stand, as `(start, end)` in `text`: such a tag is drawn by the exports from its own reading, not as raw
+/// HTML. Only when both read the same tag and no math is in it (what one of them leaves of it would stay as typed).
+pub fn drawn_images(text: &str) -> BTreeSet<(usize, usize)> {
+    let math = crate::markdown::find_math(text);
+    let picture = |l: &crate::markdown::LinkSpan| text[l.range.clone()].starts_with('<') && !math.iter().any(|m| m.range.start < l.range.end && l.range.start < m.range.end);
+    crate::markdown::find_links(text).into_iter().filter(picture).map(|l| (l.range.start, l.range.end)).collect()
 }

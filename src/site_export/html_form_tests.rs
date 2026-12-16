@@ -2,7 +2,7 @@
 //! an HTML block, nothing in a tag or in the text of a script. Nothing here builds a site; `hugo_html_tests.rs` shows the pages.
 
 use super::html_form::{form_at, html_text, img_attrs, Form, Html, Late, Piece};
-use super::html_raw::analyse;
+use crate::markdown::html_raw::analyse;
 use serde_json::Value;
 
 /// The JSON a shortcode of the theme carries.

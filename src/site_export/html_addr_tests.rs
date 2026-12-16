@@ -2,10 +2,10 @@
 //! list item, the title and the properties of a note, and the one list of the attributes that hold an address. What an export makes of them is in
 //! `html_addr_export_tests.rs`.
 
-use super::html_addr::{without_address_tags, ADDRESS_ATTRS};
-use super::html_attrs::{parse_attrs, tag_name};
-use super::html_raw::analyse;
-use super::html_url::{decode_entities, kind, places, refresh, srcset, style_is_safe, unescape, Kind};
+use super::html_addr::without_address_tags;
+use crate::markdown::html_attrs::{parse_attrs, tag_name, ADDRESS_ATTRS};
+use crate::markdown::html_raw::analyse;
+use crate::markdown::html_url::{decode_entities, kind, places, refresh, srcset, style_is_safe, unescape, Kind};
 
 fn plain(a: &str) -> bool {
     kind(a) == Kind::Plain
@@ -210,7 +210,7 @@ fn site_107_the_attributes_of_a_tag_are_cut_as_the_tokenizer_of_html_cuts_them()
 }
 
 /// The text of the places of the bytes `r` of a tag, joined.
-fn placed(text: &str, tag: &super::html_raw::TagText, r: std::ops::Range<usize>) -> String {
+fn placed(text: &str, tag: &crate::markdown::html_raw::TagText, r: std::ops::Range<usize>) -> String {
     tag.places(r).iter().map(|p| &text[p.clone()]).collect()
 }
 

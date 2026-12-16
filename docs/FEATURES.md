@@ -44,6 +44,7 @@ section of Settings → Keybindings that holds them.
   Settings → Vault → Callout types: a name, a colour (adjusted in every theme until it reads), the shape of a built-in type and
   aliases. A built-in word always wins; a bad entry is skipped with the reason shown under its row. The reading view and the editor
   draw them like the built-in types; the exports follow with their callouts.
+- **Raw HTML tags with an address in the PDF, LaTeX, Typst and Word exports** (#1504, PDF-051, DOCX-029): the built-in PDF, LaTeX, Typst and their books no longer print the address of a tag typed as HTML (`<a href="Private/Plan.md">`, `<video src=…>`, `<file:///home/…>`): an `<a>` with a web, mail or phone address is a link with its words, any other address leaves the words alone, a tag that loads something and cannot be drawn goes with the words staying, and a link in angle brackets to a file is the word "(link to a file)", also in Word. The warnings name the note and the lines, never the address; other tags and all code and math stay as they were.
 - **Callouts in the built-in PDF, the site and Word** (#730, PDF-044, SITE-086, DOCX-021): the exports draw a callout as a box in the
   colours of its type (one light print palette, the same in every theme), with its title in bold and its body laid out as text; a
   folded callout is printed open. The PDF and the site draw the icon; the site uses the classes of Obsidian Publish and `<details>`
