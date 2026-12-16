@@ -302,16 +302,15 @@ impl ShaleApp {
         let (rel, text) = save::rescue_text(&job).ok_or("there is no message to keep")?;
         let (root, date) = (&self.recovery.root, crate::today::today_string());
         let note = crate::recovery::rescue(root, &date, &rel, text.as_bytes()).map_err(|e| e.to_string())?;
-        let beside = rel.with_extension("");
+        // the files go beside the note by the same function as the files of a save in the vault: a name from a server becomes one clean file name with the harmless suffix and the
+        // mark of a download, nothing is reached through a link or overwritten (SEC-047, SEC-091)
+        let day = root.join(&date);
+        let beside = note.strip_prefix(&day).map_err(|e| e.to_string())?.with_extension("");
         for e in &prepared.events {
             let Some(a) = save::attachment_of(e) else { continue };
             let Some(bytes) = prepared.files.get(&a.source) else { continue };
-            // a name from a server: one clean file name with the harmless suffix, and the mark of a download, as for a file in the vault (SEC-091)
-            match crate::recovery::rescue(root, &date, &beside.join(crate::opener::remote_file_name(&a.name)), bytes) {
-                Ok(path) => {
-                    let _ = crate::opener::mark_downloaded(&path, None);
-                }
-                Err(e) => eprintln!("a file of a chat save could not be rescued: {e}"),
+            if let Err(e) = crate::media::in_folder::save_private(&day, &beside, &a.name, bytes, false) {
+                eprintln!("a file of a chat save could not be rescued: {e}");
             }
         }
         Ok(note)

@@ -7,7 +7,7 @@ use super::vault_load::After;
 use super::*;
 use crate::chat::archive::state::{Closing, Request, What};
 use crate::chat::{fake, Content, TimelineId, TimelineItem};
-use eframe::egui::{Event, Modifiers, PointerButton, Pos2, RawInput, Rect, Vec2};
+use eframe::egui::{Event, Modifiers, PointerButton, Pos2, RawInput, Rect, Vec2, ViewportCommand};
 use std::time::{Duration, Instant};
 
 /// Every file below `dir`, folders walked.
@@ -442,10 +442,10 @@ fn chat_581_a_file_in_the_recovery_folder_has_a_clean_name_with_the_harmless_suf
             }
         });
         s.app.archive_finish_at_exit(Duration::ZERO);
-        // the break: take `remote_file_name` out of `archive_rescue` and the name of the server is the name of the file, a program that runs
+        // the break: write the file with `recovery::rescue` and `a.name` in `archive_rescue` and the name of the server is the name of the file, a program that runs
         let made = new_rescued(&s, &before);
-        let clean = Path::new(name).file_name().unwrap().to_string_lossy().into_owned();
-        assert!(made.iter().any(|p| p.file_name().is_some_and(|n| *n == *format!("{clean}.download"))), "{name}: {made:?}");
+        assert!(made.iter().any(|p| p.file_name().is_some_and(|n| n.to_string_lossy().ends_with(".pyz.download"))), "{name}: {made:?}");
+        assert!(made.iter().all(|p| !p.to_string_lossy().ends_with(".pyz")), "{name}: {made:?}");
         assert!(made.iter().all(|p| p.starts_with(&s.app.recovery.root)), "nothing outside the recovery folder: {made:?}");
         drop(held);
     }
@@ -479,8 +479,16 @@ fn chat_581_leaving_with_a_waiting_save_shows_the_window_and_a_failed_save_does_
     s.app.cfg.chat_archive_folder = "../outside".into();
     drop(held);
     s.app.chat_tick(&s.ctx);
-    // the break: take the `closing == No` test out of `archive_leaving_tick` and a failure is followed by a close
     assert!(matches!(&s.app.chat.archive.closing, Closing::Failed(_)), "{:?}", s.app.chat.archive.closing);
+    let closes = |s: &mut Setup| {
+        let mut out = s.ctx.run_ui(RawInput::default(), |ui| s.app.archive_leaving_tick(ui.ctx()));
+        out.textures_delta.clear();
+        out.viewport_output.values().any(|v| v.commands.contains(&ViewportCommand::Close))
+    };
+    // the break: take the `closing == No` test out of the close of `archive_leaving_tick` and a failure is followed by a close
+    assert!(!closes(&mut s), "a failed save keeps the window open");
+    s.app.chat.archive.closing = Closing::No;
+    assert!(closes(&mut s), "nothing waits and no window is open: the messages are stored, so it closes");
     assert!(s.app.chat.archive.pending.is_empty());
 }
 
@@ -489,7 +497,7 @@ fn chat_581_leaving_with_a_waiting_save_shows_the_window_and_a_failed_save_does_
 fn chat_581_the_two_buttons_of_the_closing_window_by_a_click() {
     use crate::chat::composer::hold::Quit;
     let mut s = setup("chat-close-buttons");
-    let (held, req) = click_while_held(&mut s, "Back from lunch");
+    let (held, _req) = click_while_held(&mut s, "Back from lunch");
     let mut t = 0.0;
     let mut frame = |s: &mut Setup, events: Vec<Event>| {
         t += 0.05;
@@ -498,6 +506,10 @@ fn chat_581_the_two_buttons_of_the_closing_window_by_a_click() {
         out.textures_delta.clear();
     };
     let mut click = |s: &mut Setup, name: &str| {
+        // the window is drawn first (a new window only measures itself in its first frame), then its button has a place
+        s.app.chat.rects.clear();
+        frame(s, vec![]);
+        frame(s, vec![]);
         let p = s.app.chat.rects.iter().rev().find(|r| r.0 == name).unwrap_or_else(|| panic!("no {name}")).1.center();
         let b = |pressed| Event::PointerButton { pos: p, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
         frame(s, vec![Event::PointerMoved(p)]);
@@ -516,6 +528,5 @@ fn chat_581_the_two_buttons_of_the_closing_window_by_a_click() {
     click(&mut s, "closing-discard");
     // the break: take `pending.clear()` out of `archive_give_up`
     assert!(s.app.chat.archive.closing == Closing::No && s.app.chat.archive.pending.is_empty());
-    let _ = req;
     drop(held);
 }
