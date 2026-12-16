@@ -2332,7 +2332,7 @@ mod tests {
         c.calendars.push(work.clone());
         let mut file = Config::default();
         file.calendars = vec![extra.clone(), home.clone(), work.clone()];
-        // the break: in `merge::unsaved` delete the `n.get(slot) != Some(e)` test (an entry that the file has is named too)
+        // the break: in `merge::unsaved` delete the `in_file.get(slot) != Some(e)` test (an entry that the file has is named too)
         assert_eq!(rescued_names(&c, &file), None);
         // the file has not this entry: it is named by its name
         file.calendars = vec![extra.clone(), home.clone()];

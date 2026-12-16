@@ -136,8 +136,13 @@ fn resolve<'a>(b: Option<&'a Value>, m: Option<&'a Value>, f: Option<&'a Value>)
     }
 }
 
-/// The merge of one list: the file's order, then the entries that only memory has, in memory's order.
+/// The merge of one list. A list that is unchanged on one side is the other side's, with its order (the known vaults have the one opened last first). Changed on both sides: the
+/// file's order, then the entries that only memory has, in memory's order.
 fn merge_list(l: &Listed, base: &[(Slot, Value)], memory: &[(Slot, Value)], file: &[(Slot, Value)], told: &mut Vec<String>) -> Value {
+    if file == base || memory == base {
+        let changed = if file == base { memory } else { file };
+        return Value::Array(changed.iter().map(|(_, v)| v.clone()).collect());
+    }
     let by = |list: &[(Slot, Value)]| list.iter().map(|(s, v)| (s.clone(), v.clone())).collect::<HashMap<Slot, Value>>();
     let (b, m, f) = (by(base), by(memory), by(file));
     let order = file.iter().map(|(s, _)| s).chain(memory.iter().map(|(s, _)| s).filter(|s| !f.contains_key(*s)));
@@ -181,15 +186,14 @@ pub(super) fn unsaved(path: &str, base: Option<&Value>, ours: Option<&Value>, no
     let Some(l) = LISTS.iter().find(|l| l.path == path) else { return false };
     let (Some(b), Some(o), Some(n)) = (entries(l, base), entries(l, ours), entries(l, now)) else { return false };
     let by = |list: &[(Slot, Value)]| list.iter().map(|(s, v)| (s.clone(), v.clone())).collect::<HashMap<Slot, Value>>();
-    let (b, n) = (by(&b), by(&n));
-    let mine = by(&o);
+    let (in_base, in_file, mine) = (by(&b), by(&n), by(&o));
     for (slot, e) in &o {
-        if b.get(slot) != Some(e) && n.get(slot) != Some(e) {
+        if in_base.get(slot) != Some(e) && in_file.get(slot) != Some(e) {
             names.push(format!("{path}: {}", name_of(l, e)));
         }
     }
     for (slot, e) in b.iter().filter(|(s, _)| !mine.contains_key(*s)) {
-        if n.contains_key(slot) {
+        if in_file.contains_key(slot) {
             names.push(format!("{path}: {}", name_of(l, e)));
         }
     }
@@ -246,6 +250,15 @@ mod tests {
         // the break: in `merge_list` chain the entries of `file` after those of `memory` in `order`
         let (got, said) = run("calendars", json!([]), json!([a, c, d]), json!([b, a]));
         assert_eq!((got, said), (json!([b, a, c, d]), vec![]));
+    }
+
+    // spec: CFG-095, VAULT-029
+    #[test]
+    fn cfg_095_a_list_that_only_one_side_put_in_another_order_has_that_order() {
+        let (a, b) = (json!({"name": "A", "path": "a"}), json!({"name": "B", "path": "b"}));
+        // the break: in `merge_list` delete the return for a list that is unchanged on one side (the vault opened last is not the first any more)
+        assert_eq!(run("vaults", json!([a, b]), json!([b, a]), json!([a, b])), (json!([b, a]), vec![]));
+        assert_eq!(run("vaults", json!([a, b]), json!([a, b]), json!([b, a])), (json!([b, a]), vec![]));
     }
 
     // spec: CFG-095

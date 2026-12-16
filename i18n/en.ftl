@@ -826,5 +826,5 @@ job-failed-keyboard-layout = Following the keyboard layout failed because of an 
 job-failed-addon-network = A network request of an add-on failed because of an error in Shale.
 job-failed-times = It happened { $count } times.
 search-failed-list = The search failed, so this is not a result: notes that match may exist.
-settings-file-broken = The settings file { $path } has an error and is not used until it is fixed: { $why }. Changes made in the settings window are not saved until the file is fixed.
+settings-file-broken = The settings file { $path } has an error and is not used until it is fixed. Changes made in the settings window are not saved until the file is fixed. The error: { $why }
 settings-file-start-left-alone = Changes made in the settings window are not saved while the file is left alone.

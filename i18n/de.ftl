@@ -825,5 +825,5 @@ job-failed-keyboard-layout = Das Verfolgen der Tastaturbelegung ist wegen eines 
 job-failed-addon-network = Eine Netzwerkanfrage eines Add-ons ist wegen eines Fehlers in Shale fehlgeschlagen.
 job-failed-times = Es ist { $count } Mal passiert.
 search-failed-list = Die Suche ist fehlgeschlagen, das ist also kein Ergebnis: Passende Notizen kann es trotzdem geben.
-settings-file-broken = Die Einstellungsdatei { $path } hat einen Fehler und wird nicht benutzt, bis er behoben ist: { $why }. Änderungen im Einstellungsfenster werden nicht gespeichert, bis die Datei in Ordnung ist.
+settings-file-broken = Die Einstellungsdatei { $path } hat einen Fehler und wird nicht benutzt, bis er behoben ist. Änderungen im Einstellungsfenster werden nicht gespeichert, bis die Datei in Ordnung ist. Der Fehler: { $why }
 settings-file-start-left-alone = Änderungen im Einstellungsfenster werden nicht gespeichert, solange die Datei unangetastet bleibt.
