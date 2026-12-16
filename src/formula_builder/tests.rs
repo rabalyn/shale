@@ -28,7 +28,10 @@ fn on_embed(root: &Path, text: &str, at: usize, file: &Path) -> Place {
     std::fs::create_dir_all(root.join(file).parent().unwrap()).unwrap();
     crate::fsutil::write_atomic(&root.join(file), &bytes).unwrap();
     let abs = root.join(file);
-    place(text, at).with_embed(|_| Some((file.to_path_buf(), svg::cached(&abs)?)))
+    place(text, at).with_embed(|_| {
+        let (parsed, bytes) = svg::open(&abs)?;
+        Some((file.to_path_buf(), parsed, bytes))
+    })
 }
 
 // spec: EDIT-150
@@ -223,7 +226,8 @@ fn edit_149_it_opens_on_the_embed_of_a_formula_svg_at_the_cursor_and_on_no_other
     assert!(matches!(png.at, At::Cursor(_)));
     let none = place(text, 8).with_embed(|_| None);
     assert!(matches!(none.at, At::Cursor(_)), "an SVG that is no formula SVG stays a plain embed");
-    let f = Place::on_file(file.to_path_buf(), svg::cached(&root.join(file)).unwrap());
+    let (parsed, bytes) = svg::open(&root.join(file)).unwrap();
+    let f = Place::on_file(file.to_path_buf(), parsed, bytes);
     assert_eq!((f.tex().as_str(), f.svg_file()), ("a+b", Some(file)), "a file alone");
     assert!(edit(&f, "x", false).is_none() && embed_edit(&f, file, false).is_none(), "a file alone has no text to change");
 }
@@ -369,4 +373,61 @@ fn edit_149_which_insert_is_the_default_and_which_are_allowed() {
     assert_eq!((b.allowed(How::Latex), b.default_insert()), (false, Some(How::Svg)), "a file alone has no LaTeX");
     b.display = true;
     assert_eq!(b.request(How::Svg), req(How::Svg, "a+b", true));
+}
+
+// ----- the file changes while the dialog is open (DATA-032, EDIT-149, #1433) -----
+
+/// A vault with the formula SVG `z_media/f.svg` (`a+b`, made in `src.md`) and a place opened on it, as the dialog does.
+fn opened_on_file(tag: &str) -> (test_dir::TestDir, PathBuf, Place) {
+    let root = tmp(tag);
+    let file = PathBuf::from("z_media/f.svg");
+    std::fs::create_dir_all(root.join("z_media")).unwrap();
+    std::fs::write(root.join(&file), svg::write("a+b", false, "src.md").unwrap()).unwrap();
+    let (parsed, bytes) = svg::open(&root.join(&file)).unwrap();
+    let place = Place::on_file(file.clone(), parsed, bytes);
+    (root, file, place)
+}
+
+// spec: DATA-032, EDIT-149
+#[test]
+fn data_032_insert_as_svg_replaces_the_file_only_if_it_still_holds_what_the_dialog_was_opened_on() {
+    let (root, file, place) = opened_on_file("open-changed");
+    // another program saves the picture while the dialog is open (a plain edit, no fault needed)
+    let theirs = svg::write("c+d", false, "src.md").unwrap();
+    std::fs::write(root.join(&file), &theirs).unwrap();
+    // the break: in `open::rewrite_in_place` call `crate::fsutil::write_atomic_in(root, &root.join(file), bytes)` (the unchecked write): their formula is overwritten
+    let err = insert(&root, Path::new("src.md"), &place, &req(How::Svg, "x", false), DATE).unwrap_err();
+    assert!(err.contains("changed by another program while the formula was open") && err.contains("Nothing was written") && err.contains("open the picture again"), "{err}");
+    assert_eq!(std::fs::read(root.join(&file)).unwrap(), theirs, "their version is whole");
+    // deleted: not made again
+    std::fs::remove_file(root.join(&file)).unwrap();
+    // the break: in `rewrite_in_place` answer the `NotFound` with `Ok(())` after a `write_atomic_in` (the deleted picture comes back)
+    let err = insert(&root, Path::new("src.md"), &place, &req(How::Svg, "x", false), DATE).unwrap_err();
+    assert!(err.contains("deleted by another program") && err.contains("Nothing was written"), "{err}");
+    assert!(!root.join(&file).exists());
+    // unchanged: written, and nothing is left beside it
+    let (root, file, place) = opened_on_file("open-same");
+    let w = insert(&root, Path::new("src.md"), &place, &req(How::Svg, "x", false), DATE).unwrap();
+    assert_eq!(w.file.as_deref(), Some(file.as_path()));
+    assert_eq!(svg::read(&std::fs::read(root.join(&file)).unwrap()).unwrap().tex, "x");
+    assert!(std::fs::read_dir(root.join("z_media")).unwrap().all(|e| !e.unwrap().file_name().to_string_lossy().starts_with(".shale-")));
+}
+
+// spec: DATA-032, EDIT-149
+#[test]
+fn data_032_a_picture_that_is_saved_between_the_read_and_the_replace_of_the_insert_is_kept_whole() {
+    use crate::vault::race_tests::{saves, their_moments};
+    for plain in [false, true] {
+        let (root, file, place) = opened_on_file(&format!("open-race-{plain}"));
+        if !plain && !shale_fsio::exchange_supported(&root.join("z_media")) {
+            continue;
+        }
+        let theirs = String::from_utf8(svg::write("c+d", false, "src.md").unwrap()).unwrap();
+        // the break: in `rewrite_in_place` answer `Ok(BytesWrite::Changed { .. })` with `Ok(())`: no error and the picture is not theirs
+        let armed = their_moments(&root.join(&file), &[saves(&theirs)], plain, 0);
+        let err = insert(&root, Path::new("src.md"), &place, &req(How::Svg, "x", false), DATE).unwrap_err();
+        drop(armed);
+        assert!(err.contains("Nothing was written"), "{err}");
+        assert_eq!(std::fs::read_to_string(root.join(&file)).unwrap(), theirs, "plain {plain}");
+    }
 }

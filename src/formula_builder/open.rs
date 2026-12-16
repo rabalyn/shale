@@ -33,7 +33,7 @@ pub fn insert(root: &Path, note: &Path, place: &Place, req: &Insert, date: (i32,
             Some((file, old)) => {
                 // rewritten in place: the note it was made in stays what the file says
                 let bytes = svg::write(&req.tex, req.display, &old.source)?;
-                crate::fsutil::write_atomic_in(root, &root.join(file), &bytes).map_err(|e| format!("could not write {}: {e}", file.display()))?;
+                rewrite_in_place(root, file, place.svg_bytes().unwrap_or_default(), &bytes)?;
                 Ok(Written { edit: None, file: Some(file.to_path_buf()) })
             }
             None => {
@@ -46,7 +46,21 @@ pub fn insert(root: &Path, note: &Path, place: &Place, req: &Insert, date: (i32,
     }
 }
 
-/// Write `bytes` to a new formula SVG for `note` (VAULT-048): the first free name, asked for again when it was taken in
+/// Replace the formula SVG `file` with `bytes` only if it still holds `read`, the bytes the dialog was opened on (`vault::replace_file_bytes`, #1433). The dialog can be
+/// open for minutes: when another program saved or deleted the file meanwhile, nothing is written, no retry, and the error says what to do; the dialog stays open with the
+/// typed formula.
+fn rewrite_in_place(root: &Path, file: &Path, read: &[u8], bytes: &[u8]) -> Result<(), String> {
+    let changed = |why: &str| format!("{} was {why} while the formula was open. Nothing was written. Copy your formula, close this window and open the picture again.", file.display());
+    match crate::vault::replace_file_bytes(root, file, read, bytes) {
+        Ok(crate::vault::BytesWrite::Written) => Ok(()),
+        Ok(crate::vault::BytesWrite::Changed { copy: None }) => Err(changed("changed by another program")),
+        Ok(crate::vault::BytesWrite::Changed { copy: Some(copy) }) => Err(format!("{} (A version that was saved at the same moment is kept as {}.)", changed("changed by another program"), copy.display())),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Err(changed("deleted by another program")),
+        Err(e) => Err(format!("could not write {}: {e}", file.display())),
+    }
+}
+
+/// Write `bytes` to a new formula SVG for `note" (VAULT-048): the first free name, asked for again when it was taken in
 /// the meantime. The path in the vault.
 fn new_file(root: &Path, note: &Path, bytes: &[u8], date: (i32, u32, u32)) -> Result<PathBuf, String> {
     for _ in 0..TRIES {
