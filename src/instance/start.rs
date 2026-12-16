@@ -2,13 +2,14 @@
 //!
 //! * a normal start: a second Shale hands its folders to the one that runs and ends (DATA-015);
 //! * the start after an update (`--restarted`): it waits up to [`RESTART_WAIT`] for the old Shale to let go, then does what a normal start does;
-//! * the start from the crash window (`--after-crash <start of the crashed run>`): it waits the same, but **never hands anything to the process that crashed**
-//!   (it may hang and still answer on its socket, and then the hand-over would end the new Shale with exit code 0 and show the person nothing). When the lock is not let
-//!   go, [`wait_for_old`] shows a window in plain words with "Try again". Shale never ends the old process by itself and never starts without the lock.
+//! * the start from the crash window (`--after-crash <start of the crashed run>` or `--after-crash unknown`): it waits the same, but **never hands anything to the
+//!   process that crashed** (it may hang and still answer on its socket, and then the hand-over would end the new Shale with exit code 0 and show the person nothing).
+//!   When the run that crashed is not known (its report could not be read), nothing that holds the lock can be told from it, so nothing is handed over at all. When the
+//!   lock is not let go, [`wait_for_old`] shows a window in plain words with "Try again". Shale never ends the old process by itself and never starts without the lock.
 //!
-//! The decision is [`decide`], a pure function.
+//! The decision is [`decide`], a pure function; what the window of the wait does is [`advance`], another one.
 
-use super::{acquire, hello, Claim, GRACE, RESTART_WAIT};
+use super::{acquire, hello, CallError, Claim, Running, GRACE, RESTART_WAIT};
 use crate::fsutil::FileLock;
 use crate::i18n::{tr, tr_args};
 use eframe::egui;
@@ -23,9 +24,10 @@ pub enum Start {
     Normal,
     /// `--restarted`: the restart of an update (UPD-019)
     AfterUpdate,
-    /// `--after-crash <started>`: "Start again" of the crash window; `started` is the start of the run that crashed (seconds since 1970, the `started` of its report)
+    /// `--after-crash <started>`: "Start again" of the crash window; `started` is the start of the run that crashed (seconds since 1970, the `started` of its report),
+    /// `None` (`--after-crash unknown`) when its report could not be read
     AfterCrash {
-        started: u64,
+        started: Option<u64>,
     },
 }
 
@@ -68,6 +70,19 @@ pub enum Who {
     Unreachable,
 }
 
+/// The run that crashed, from what a Shale that holds the lock answered to `shale/hello` (`answer`): the same start of the run is the crashed one; an answer without a start
+/// of the run (a Shale from before it was told) or no answer does not say which run it is.
+pub fn who_of(answer: Result<Running, CallError>, crashed_started: u64) -> Who {
+    match answer {
+        Ok(running) => match (running.started, running.pid) {
+            (Some(started), pid) if started == crashed_started => pid.map_or(Who::Unreachable, Who::Crashed),
+            (Some(_), _) => Who::Other,
+            (None, _) => Who::Unreachable,
+        },
+        Err(_) => Who::Unreachable,
+    }
+}
+
 /// What a start does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Step {
@@ -86,7 +101,9 @@ pub fn decide(found: Found, start: Start, who: impl FnOnce() -> Who) -> Step {
     match (found, start) {
         (Found::Owner, _) => Step::Run,
         (Found::Unchecked, _) => Step::RunUnlocked,
-        (Found::AlreadyRunning, Start::AfterCrash { .. }) => match who() {
+        // the run that crashed is not known: nothing that holds the lock can be told from it, so nothing is handed over
+        (Found::AlreadyRunning, Start::AfterCrash { started: None }) => Step::StillRunning(None),
+        (Found::AlreadyRunning, Start::AfterCrash { started: Some(_) }) => match who() {
             Who::Other => Step::HandOver,
             Who::Crashed(pid) => Step::StillRunning(Some(pid)),
             Who::Unreachable => Step::StillRunning(None),
@@ -95,13 +112,9 @@ pub fn decide(found: Found, start: Start, who: impl FnOnce() -> Who) -> Step {
     }
 }
 
-/// Ask the Shale of `dir` which run it is: the one that crashed (its `started` is `crashed_started`) or another.
+/// Ask the Shale of `dir` which run it is: the one that crashed (its `started` is `crashed_started`) or another ([`who_of`]).
 pub fn who_holds(dir: &Path, crashed_started: u64) -> Who {
-    match hello(dir) {
-        Ok(running) if running.started == Some(crashed_started) => running.pid.map_or(Who::Unreachable, Who::Crashed),
-        Ok(_) => Who::Other,
-        Err(_) => Who::Unreachable,
-    }
+    who_of(hello(dir), crashed_started)
 }
 
 static RUN_STARTED: OnceLock<u64> = OnceLock::new();
@@ -116,72 +129,158 @@ pub fn run_started() -> u64 {
 pub enum Waited {
     /// the old one let go: the lock
     Got(FileLock),
+    /// a Shale of another run holds the lock now (the old one ended and the person started another): hand the folders to it, as a normal start does
+    HandOver,
     /// the person quit
     Quit,
 }
 
-/// A try for the lock on a thread of its own: it says whether it got it (the lock is in `got`), after [`RESTART_WAIT`] at the most.
-fn poll(dir: &Path, got: &Arc<Mutex<Option<FileLock>>>) -> Receiver<bool> {
+/// Where the window of the wait is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Phase {
+    /// waiting for the lock
+    Waiting,
+    /// the wait ran out and the holder is still there: `pid` when it is known for certain to be the old one
+    TimedOut { pid: Option<u32> },
+    /// the lock is ours
+    Got,
+    /// another Shale holds it
+    HandOver,
+    /// the person ended it
+    Quit,
+}
+
+/// What happened to the window of the wait.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Event {
+    /// the lock was taken
+    Got,
+    /// the thread of the wait asked who holds the lock: when a wait began and when it ran out
+    Answered(Who),
+    /// "Try again"
+    TryAgain,
+    /// "Quit", or the window was closed
+    Quit,
+}
+
+/// What the window of the wait does when `event` happens in `phase`: a pure function, the window only draws its result. The holder is asked again each time (when a
+/// wait begins and when it runs out), so a Shale that the person started meanwhile is not blamed for the old one: it gets the folders as usual.
+pub fn advance(phase: Phase, event: Event) -> Phase {
+    match (phase, event) {
+        (Phase::Got | Phase::HandOver | Phase::Quit, _) => phase,
+        (_, Event::Got) => Phase::Got,
+        (_, Event::Quit) => Phase::Quit,
+        (_, Event::TryAgain) => Phase::Waiting,
+        (_, Event::Answered(Who::Other)) => Phase::HandOver,
+        (_, Event::Answered(Who::Crashed(pid))) => Phase::TimedOut { pid: Some(pid) },
+        (_, Event::Answered(Who::Unreachable)) => Phase::TimedOut { pid: None },
+    }
+}
+
+/// Who holds the lock now, for a crashed run that may not be known: when it is not known nothing can be told, so no Shale is "another".
+fn ask(dir: &Path, crashed_started: Option<u64>) -> Who {
+    crashed_started.map_or(Who::Unreachable, |started| who_holds(dir, started))
+}
+
+/// A wait on a thread of its own: it tries for the lock, asks who holds it (at "Try again" another Shale may have taken it), then tries for it up to [`RESTART_WAIT`], and
+/// when that runs out it asks again. The lock, when it got it, is in `got`.
+fn watch(dir: &Path, crashed_started: Option<u64>, got: &Arc<Mutex<Option<FileLock>>>) -> Receiver<Event> {
     let (tx, rx) = channel();
     let (dir, got) = (dir.to_path_buf(), got.clone());
     std::thread::spawn(move || {
-        let lock = acquire(&dir, RESTART_WAIT).ok().flatten();
-        let ok = lock.is_some();
-        *got.lock().unwrap_or_else(PoisonError::into_inner) = lock;
-        let _ = tx.send(ok);
+        let take = |wait: Duration| match acquire(&dir, wait).ok().flatten() {
+            Some(lock) => {
+                *got.lock().unwrap_or_else(PoisonError::into_inner) = Some(lock);
+                true
+            }
+            None => false,
+        };
+        let event = if take(Duration::ZERO) {
+            Event::Got
+        } else if let who @ Who::Other = ask(&dir, crashed_started) {
+            Event::Answered(who)
+        } else if take(RESTART_WAIT) {
+            Event::Got
+        } else {
+            Event::Answered(ask(&dir, crashed_started))
+        };
+        let _ = tx.send(event);
     });
     rx
 }
 
-/// The words of the window when the old Shale has not ended; `pid` when it is known for certain.
+/// The words of the window when the old Shale has not ended. With a `pid` the holder is known for certain to be the Shale that crashed; without it the words say only that
+/// a Shale still holds the notes, perhaps the one that crashed, and name no process.
 pub fn still_running_text(pid: Option<u32>) -> String {
     match pid {
         Some(pid) => format!("{} {}", tr("crash-old-running"), tr_args("crash-old-running-pid", &[("pid", &pid.to_string())])),
-        None => tr("crash-old-running"),
+        None => tr("crash-old-running-maybe"),
     }
 }
 
-/// Wait for the old Shale to let go of the lock, in a small window: "Waiting for the old Shale to end…", and when [`RESTART_WAIT`] is over, plain words (the old one has
-/// not ended, end it or restart the computer) with "Try again", which waits again, and "Quit". The person is never left with nothing: when no window can be opened the
-/// words go to stderr and the start ends. Shale never ends the old process by itself.
-pub fn wait_for_old(dir: &Path, pid: Option<u32>) -> Waited {
+/// Wait for the old Shale to let go of the lock, in a small window: "Waiting for the old Shale to end…", and when [`RESTART_WAIT`] is over, plain words (the old Shale has
+/// not ended, end it or restart the computer) with "Try again", which waits again, and "Quit". What the window does is [`advance`]; this only draws it. The person is never
+/// left with nothing: when no window can be opened the words go to stderr and the start ends. Shale never ends the old process by itself.
+pub fn wait_for_old(dir: &Path, crashed_started: Option<u64>) -> Waited {
     crate::i18n::select(crate::i18n::SYSTEM);
     let got: Arc<Mutex<Option<FileLock>>> = Arc::new(Mutex::new(None));
-    let (mut rx, mut timed_out) = (Some(poll(dir, &got)), false);
-    let (again_dir, again_got) = (dir.to_path_buf(), got.clone());
+    let phase = Arc::new(Mutex::new(Phase::Waiting));
+    let mut rx = Some(watch(dir, crashed_started, &got));
+    let (again_dir, again_got, shared) = (dir.to_path_buf(), got.clone(), phase.clone());
     let viewport = super::already_running_window();
     let ran = eframe::run_ui_native("Shale", eframe::NativeOptions { viewport, ..Default::default() }, move |ui, _frame| {
-        match rx.as_ref().map(Receiver::try_recv) {
-            Some(Ok(true)) => ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close),
-            Some(Ok(false)) | Some(Err(TryRecvError::Disconnected)) => {
-                rx = None;
-                timed_out = true;
-            }
-            Some(Err(TryRecvError::Empty)) | None => {}
-        }
+        let mut now = *shared.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut event = match rx.as_ref().map(Receiver::try_recv) {
+            Some(Ok(event)) => Some(event),
+            Some(Err(TryRecvError::Disconnected)) => Some(Event::Answered(Who::Unreachable)),
+            Some(Err(TryRecvError::Empty)) | None => None,
+        };
         ui.add_space(8.0);
-        if timed_out {
+        if let Phase::TimedOut { pid } = now {
             ui.label(still_running_text(pid));
             ui.add_space(12.0);
             ui.horizontal(|ui| {
                 if ui.button(tr("crash-try-again")).clicked() {
-                    rx = Some(poll(&again_dir, &again_got));
-                    timed_out = false;
+                    event = Some(Event::TryAgain);
                 }
                 if ui.button(tr("crash-quit")).clicked() {
-                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+                    event = Some(Event::Quit);
                 }
             });
         } else {
             ui.label(tr("crash-waiting-for-old"));
             ui.ctx().request_repaint_after(Duration::from_millis(100));
         }
+        if let Some(event) = event {
+            let next = advance(now, event);
+            // the thread that reported is done; "Try again" begins a new wait, which asks again
+            rx = match (event, next) {
+                (Event::TryAgain, Phase::Waiting) => Some(watch(&again_dir, crashed_started, &again_got)),
+                (Event::TryAgain, _) => rx.take(),
+                _ => None,
+            };
+            now = next;
+            *shared.lock().unwrap_or_else(PoisonError::into_inner) = now;
+        }
+        if matches!(now, Phase::Got | Phase::HandOver | Phase::Quit) {
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+        }
     });
+    let end = *phase.lock().unwrap_or_else(PoisonError::into_inner);
     if ran.is_err() {
-        eprintln!("{}", still_running_text(pid));
+        eprintln!(
+            "{}",
+            still_running_text(match end {
+                Phase::TimedOut { pid } => pid,
+                _ => None,
+            })
+        );
     }
-    match got.lock().unwrap_or_else(PoisonError::into_inner).take() {
-        Some(lock) => Waited::Got(lock),
-        None => Waited::Quit,
+    let lock = got.lock().unwrap_or_else(PoisonError::into_inner).take();
+    // (a window that was closed in the middle of a wait is a quit, whatever a thread got meanwhile)
+    match (end, lock) {
+        (Phase::Got, Some(lock)) => Waited::Got(lock),
+        (Phase::HandOver, _) => Waited::HandOver,
+        _ => Waited::Quit,
     }
 }

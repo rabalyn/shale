@@ -803,3 +803,4 @@ crash-old-running-pid = The old Shale is the process { $pid }.
 crash-try-again = Try again
 crash-quit = Quit
 crash-unclean = Shale did not end properly last time. No reason is known: the system may have ended it, for example because memory ran out.
+crash-old-running-maybe = A Shale still holds your notes, perhaps the one that crashed, which has not ended. A second Shale does not start: two of them on one vault could damage it. End the old one in the task manager or the system monitor, or restart the computer, then try again.

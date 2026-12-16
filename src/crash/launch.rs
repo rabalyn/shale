@@ -48,17 +48,16 @@ pub fn window_plan(own: &Own, report: &Path) -> Relaunch {
     Relaunch { program: own.program(), args: vec![WINDOW_ARG.into(), report.as_os_str().to_os_string()] }
 }
 
-/// How to start Shale again: the restart of an update for this kind of install, else this program with `--restarted`; `crashed_started` (the start of the run that
-/// crashed, from its report) adds `--after-crash <it>`, and `without_tabs` adds `--without-tabs`.
+/// How to start Shale again: the restart of an update for this kind of install, else this program with `--restarted`; `--after-crash <start of the run that crashed>`
+/// always follows (`crashed_started`, from its report), and `--after-crash unknown` when the report could not be read: a start from the crash window must never hand its
+/// folders to a Shale that crashed, and cannot tell which Shale that is without it. `without_tabs` adds `--without-tabs`.
 pub fn restart_plan(own: &Own, kind: &InstallKind, without_tabs: bool, crashed_started: Option<u64>) -> Relaunch {
     let mut plan = match (&own.appimage, relaunch_for(kind)) {
         (Some(image), _) => Relaunch { program: image.clone(), args: vec![RESTARTED.into()] },
         (None, Some(plan)) => plan,
         (None, None) => Relaunch { program: own.exe.clone(), args: vec![RESTARTED.into()] },
     };
-    if let Some(started) = crashed_started {
-        plan.args.extend([OsString::from(AFTER_CRASH_ARG), OsString::from(started.to_string())]);
-    }
+    plan.args.extend([OsString::from(AFTER_CRASH_ARG), OsString::from(crashed_started.map_or_else(|| "unknown".to_string(), |started| started.to_string()))]);
     if without_tabs {
         plan.args.push(OsString::from(WITHOUT_TABS_ARG));
     }

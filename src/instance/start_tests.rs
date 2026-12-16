@@ -1,5 +1,6 @@
 //! What each kind of start does when the lock is taken (CRASH-007, UPD-019, DATA-015, #1451).
 
+use super::start::*;
 use super::*;
 use std::time::Duration;
 
@@ -10,7 +11,7 @@ fn new_dir() -> test_dir::TestDir {
 // spec: CRASH-007
 #[test]
 fn crash_007_every_kind_of_start_does_what_the_table_says() {
-    let crash = Start::AfterCrash { started: 100 };
+    let crash = Start::AfterCrash { started: Some(100) };
     let never = || -> Who { panic!("nobody is asked when the lock is ours or the start is not from the crash window") };
     // the lock is ours: run, whatever the start
     for start in [Start::Normal, Start::AfterUpdate, crash] {
@@ -24,6 +25,11 @@ fn crash_007_every_kind_of_start_does_what_the_table_says() {
     assert_eq!(decide(Found::AlreadyRunning, crash, || Who::Other), Step::HandOver);
     assert_eq!(decide(Found::AlreadyRunning, crash, || Who::Crashed(4242)), Step::StillRunning(Some(4242)));
     assert_eq!(decide(Found::AlreadyRunning, crash, || Who::Unreachable), Step::StillRunning(None));
+    // the run that crashed is not known (its report could not be read): nothing can be told from it, so nobody is asked and nothing is handed over
+    let unknown = Start::AfterCrash { started: None };
+    assert_eq!(decide(Found::AlreadyRunning, unknown, never), Step::StillRunning(None));
+    assert_eq!(decide(Found::Owner, unknown, never), Step::Run);
+    assert_eq!(unknown.wait(), GRACE);
     // how long the first try lasts
     assert_eq!(Start::Normal.wait(), GRACE);
     assert_eq!(Start::AfterUpdate.wait(), RESTART_WAIT);
@@ -43,7 +49,7 @@ fn crash_007_a_lock_that_is_held_by_a_crashed_shale_that_still_answers_is_never_
     // the start from the crash window finds the lock taken, and nothing is passed on
     let claim = claim(&dir, GRACE);
     assert!(matches!(claim, Claim::AlreadyRunning));
-    let step = decide(Found::from(&claim), Start::AfterCrash { started: crashed_run }, || who_holds(&dir, crashed_run));
+    let step = decide(Found::from(&claim), Start::AfterCrash { started: Some(crashed_run) }, || who_holds(&dir, crashed_run));
     assert_eq!(step, Step::StillRunning(Some(std::process::id())));
     assert!(answering.take().is_empty(), "nothing was handed to the process that crashed");
     // (the same lock for a normal start hands its folder over, and the Shale that runs gets it)
@@ -67,7 +73,58 @@ fn claim_after_release(dir: &Path) -> Found {
 fn crash_007_the_window_that_waits_says_it_in_plain_words_and_names_the_process_only_when_it_is_known() {
     let known = still_running_text(Some(4242));
     assert!(known.contains("The old Shale has not ended") && known.contains("restart the computer") && known.contains("The old Shale is the process 4242"), "{known}");
+    // without a process id the words do not claim for certain that the holder is the one that crashed
     let unknown = still_running_text(None);
-    assert!(unknown.contains("The old Shale has not ended") && !unknown.contains("process"), "{unknown}");
+    assert!(unknown.contains("restart the computer") && unknown.contains("perhaps") && !unknown.contains("process") && !unknown.contains("has not ended. It crashed"), "{unknown}");
     assert!(!known.contains("kill") && !unknown.contains("kill"), "Shale never ends the old process by itself and does not offer to");
+}
+
+fn answer(pid: Option<u32>, started: Option<u64>) -> Result<Running, CallError> {
+    Ok(Running { protocol: PROTOCOL, version: "0.9.0".into(), vault: None, pid, started })
+}
+
+// spec: CRASH-007
+#[test]
+fn crash_007_the_run_that_holds_the_lock_is_told_by_its_start_and_an_answer_that_does_not_say_is_not_another_shale() {
+    assert_eq!(who_of(answer(Some(42), Some(100)), 100), Who::Crashed(42), "the same start of the run");
+    assert_eq!(who_of(answer(Some(43), Some(250)), 100), Who::Other, "a run that was started meanwhile");
+    assert_eq!(who_of(answer(None, Some(250)), 100), Who::Other);
+    // a Shale from before the start of the run was told: it may be the one that crashed
+    assert_eq!(who_of(answer(Some(42), None), 100), Who::Unreachable);
+    assert_eq!(who_of(answer(None, None), 100), Who::Unreachable);
+    // the same start without a process id is the one that crashed, which cannot be named for certain: nothing is handed to it
+    assert_eq!(who_of(answer(None, Some(100)), 100), Who::Unreachable);
+    assert_eq!(who_of(Err(CallError::NotRunning), 100), Who::Unreachable);
+    assert_eq!(who_of(Err(CallError::Failed("no".into())), 100), Who::Unreachable);
+}
+
+// spec: CRASH-007
+#[test]
+fn crash_007_the_window_of_the_wait_moves_by_what_happens_and_asks_the_holder_again_each_time() {
+    use Event as E;
+    use Phase as P;
+    let timed = P::TimedOut { pid: Some(7) };
+    // the lock is taken, in any phase that is not over
+    assert_eq!(advance(P::Waiting, E::Got), P::Got);
+    assert_eq!(advance(timed, E::Got), P::Got);
+    // the wait ran out: the holder is the old one (its process id is known) or cannot be told
+    assert_eq!(advance(P::Waiting, E::Answered(Who::Crashed(7))), timed);
+    assert_eq!(advance(P::Waiting, E::Answered(Who::Unreachable)), P::TimedOut { pid: None });
+    // the holder is another Shale now: the folders are handed to it, and nobody is blamed
+    assert_eq!(advance(P::Waiting, E::Answered(Who::Other)), P::HandOver);
+    assert_eq!(advance(timed, E::Answered(Who::Other)), P::HandOver);
+    // an answer later changes what the window says of the holder
+    assert_eq!(advance(timed, E::Answered(Who::Unreachable)), P::TimedOut { pid: None });
+    assert_eq!(advance(P::TimedOut { pid: None }, E::Answered(Who::Crashed(9))), P::TimedOut { pid: Some(9) });
+    // "Try again" waits again, from either place; "Quit" ends
+    assert_eq!(advance(timed, E::TryAgain), P::Waiting);
+    assert_eq!(advance(P::Waiting, E::TryAgain), P::Waiting);
+    assert_eq!(advance(timed, E::Quit), P::Quit);
+    assert_eq!(advance(P::Waiting, E::Quit), P::Quit);
+    // what is over stays over
+    for over in [P::Got, P::HandOver, P::Quit] {
+        for event in [E::Got, E::Answered(Who::Other), E::Answered(Who::Unreachable), E::TryAgain, E::Quit] {
+            assert_eq!(advance(over, event), over);
+        }
+    }
 }

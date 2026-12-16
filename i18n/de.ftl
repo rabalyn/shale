@@ -802,3 +802,4 @@ crash-old-running-pid = Das alte Shale ist der Prozess { $pid }.
 crash-try-again = Noch einmal versuchen
 crash-quit = Beenden
 crash-unclean = Shale wurde beim letzten Mal nicht ordentlich beendet. Ein Grund ist nicht bekannt: Das System kann es beendet haben, zum Beispiel weil der Speicher voll war.
+crash-old-running-maybe = Ein Shale hält deine Notizen noch fest, vielleicht das abgestürzte, das nicht beendet ist. Darum startet kein zweites Shale: zwei davon auf einem Vault könnten ihn beschädigen. Beende das alte im Task-Manager oder im Systemmonitor oder starte den Computer neu, dann versuche es noch einmal.

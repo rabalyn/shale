@@ -180,8 +180,7 @@ fn child_mark(dir: &Path, case: &str) {
         "mark_ends" => 222,
         _ => 333,
     };
-    let held = crate::run_mark::start_in(&folder, &crate::run_mark::boot::current(), started, "0.9.0", &[]).expect("the mark is written");
-    crate::run_mark::hold(held);
+    crate::run_mark::start_at(&folder, &crate::run_mark::boot::current(), started, "0.9.0", &[]).expect("the mark is written");
     say(&format!("ready\t\t\t\t\t{}", folder.display()));
     match case {
         "mark_killed" => loop {

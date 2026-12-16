@@ -124,8 +124,9 @@ fn crash_009_the_notice_that_the_last_run_did_not_end_stays_until_it_is_closed_a
     let mut w = W::new("crash-unclean");
     // the notice file that a start leaves when the old mark is of the same run of the computer and no report explains it
     let folder = crate::run_mark::dir();
-    crate::run_mark::start_in(&folder, "id:the-test-boot", 1, "0.9.0", &[]).unwrap();
-    crate::run_mark::start_in(&folder, "id:the-test-boot", 2, "0.9.0", &[]).unwrap();
+    // (two runs of their own: the second finds the mark of the first)
+    crate::run_mark::RunMark::default().start(&folder, "id:the-test-boot", 1, "0.9.0", &[]).unwrap();
+    crate::run_mark::RunMark::default().start(&folder, "id:the-test-boot", 2, "0.9.0", &[]).unwrap();
     assert!(crate::run_mark::notice(&folder).is_some());
     w.app.unclean_notice = true;
     w.app.recovery.notice = vec![folder.join("recovered")];

@@ -79,25 +79,27 @@ fn crash_005_the_crash_window_is_started_with_its_internal_argument_and_the_repo
 #[test]
 fn crash_007_start_again_is_the_restart_of_an_update_for_every_kind_of_install() {
     let restarted = OsString::from(RESTARTED);
+    // a report that could not be read: the start still says that it comes from the crash window, with no run to name
+    let after = [OsString::from(AFTER_CRASH_ARG), OsString::from("unknown")];
     let kinds =
         [InstallKind::LinuxInstalled { prefix: PathBuf::from("/opt/shale"), user_default: false }, InstallKind::LinuxPortable { dir: PathBuf::from("/opt/shale"), whole: true }, InstallKind::Windows { dir: PathBuf::from("/opt/shale") }];
     for kind in &kinds {
         let plan = restart_plan(&own(None), kind, false, None);
-        assert_eq!(plan.args, vec![restarted.clone()], "{kind:?}: it waits for the old Shale to let go of the lock");
+        assert_eq!(plan.args, vec![restarted.clone(), after[0].clone(), after[1].clone()], "{kind:?}: it waits for the old Shale to let go of the lock, and hands nothing to one that crashed");
         assert!(plan.program.starts_with("/opt/shale"), "{kind:?}: {}", plan.program.display());
     }
-    // a macOS bundle is started with `open`, the option after `--args`
+    // a macOS bundle is started with `open`, the options after `--args`
     let bundle = InstallKind::MacApp { bundle: PathBuf::from("/Applications/Shale.app") };
     let plan = restart_plan(&own(None), &bundle, false, None);
-    assert_eq!((plan.program, plan.args), (PathBuf::from("open"), vec![OsString::from("-n"), OsString::from("/Applications/Shale.app"), OsString::from("--args"), restarted.clone()]));
+    assert_eq!((plan.program, plan.args), (PathBuf::from("open"), vec![OsString::from("-n"), OsString::from("/Applications/Shale.app"), OsString::from("--args"), restarted.clone(), after[0].clone(), after[1].clone()]));
     // an install that an update never replaces (a package, a cargo build) is still started again, from the running program
     for kind in [InstallKind::PackageManaged, InstallKind::Development] {
         let plan = restart_plan(&own(None), &kind, false, None);
-        assert_eq!((plan.program, plan.args), (PathBuf::from("/opt/shale/shale"), vec![restarted.clone()]), "{kind:?}");
+        assert_eq!((plan.program, plan.args), (PathBuf::from("/opt/shale/shale"), vec![restarted.clone(), after[0].clone(), after[1].clone()]), "{kind:?}");
     }
     // from an AppImage: the AppImage
     let plan = restart_plan(&own(Some("/home/ann/Shale.AppImage")), &InstallKind::PackageManaged, false, None);
-    assert_eq!((plan.program, plan.args), (PathBuf::from("/home/ann/Shale.AppImage"), vec![restarted]));
+    assert_eq!((plan.program, plan.args), (PathBuf::from("/home/ann/Shale.AppImage"), vec![restarted, after[0].clone(), after[1].clone()]));
 }
 
 // spec: CRASH-008
@@ -148,8 +150,8 @@ fn crash_007_a_start_from_the_crash_window_tells_which_run_crashed() {
     assert_eq!(after(&InstallKind::PackageManaged, false), [OsString::from(RESTARTED), option[0].clone(), option[1].clone()], "it is the restart of an update with the option after it");
     let mac = InstallKind::MacApp { bundle: PathBuf::from("/Applications/Shale.app") };
     assert_eq!(after(&mac, true)[2..], [OsString::from("--args"), OsString::from(RESTARTED), option[0].clone(), option[1].clone(), OsString::from(WITHOUT_TABS_ARG)], "after `--args` on macOS, the option of the tabs last");
-    // without a run to name (a report that could not be read) it is the plain restart
-    assert_eq!(restart_plan(&own(None), &InstallKind::PackageManaged, false, None).args, [OsString::from(RESTARTED)]);
+    // without a run to name (a report that could not be read) the option says so: nothing that holds the lock can be told from the crashed one
+    assert_eq!(restart_plan(&own(None), &InstallKind::PackageManaged, false, None).args, [OsString::from(RESTARTED), OsString::from(AFTER_CRASH_ARG), OsString::from("unknown")]);
 }
 
 // spec: CRASH-001

@@ -1,6 +1,13 @@
 use super::boot::{same, TOLERANCE_SECS};
 use super::*;
 
+/// A run of its own: its own mark in its own folder.
+fn start_in(folder: &Path, boot: &str, started: u64, version: &str, reports: &[u64]) -> Result<RunMark, String> {
+    let mut mark = RunMark::default();
+    mark.start(folder, boot, started, version, reports)?;
+    Ok(mark)
+}
+
 const BOOT: &str = "id:2f6a-first-boot";
 
 fn mark_file(folder: &Path) -> PathBuf {
@@ -167,40 +174,49 @@ fn crash_010_the_mark_of_a_run_is_read_from_the_folder_of_the_reports_by_the_sta
 fn crash_010_each_end_that_is_no_crash_takes_the_mark_away_and_a_cancelled_session_end_puts_it_back() {
     let tmp = test_dir::TestDir::new("run-mark-ends");
     let folder = tmp.join("shale");
-    let hold = || {
-        let held = start_in(&folder, BOOT, 10, "0.9.0", &[]).unwrap();
-        assert!(held.on_disk());
-        hold(held);
-    };
     let there = || mark_file(&folder).exists();
     // the normal end: closed, saved, the restart of an update
-    hold();
-    assert!(there());
-    end();
+    let mut run = start_in(&folder, BOOT, 10, "0.9.0", &[]).unwrap();
+    assert!(there() && run.on_disk());
+    run.end();
     assert!(!there(), "end");
-    end();
+    run.end();
     // the system ends the session: the mark goes the moment it is heard, whatever follows
-    hold();
-    settle();
-    assert!(!there(), "settle");
-    settle();
+    let mut run = start_in(&folder, BOOT, 10, "0.9.0", &[]).unwrap();
+    run.settle();
+    assert!(!there() && !run.on_disk(), "settle");
+    run.settle();
     // ... and a session end that is cancelled puts it back, as it was
-    restore();
+    run.restore();
     assert_eq!(read(&mark_file(&folder)), Read::Mark(old_mark(10, BOOT)), "restore");
+    assert!(run.on_disk());
     // a restore of a run that has ended does nothing
-    end();
-    restore();
+    run.end();
+    run.restore();
     assert!(!there());
-    // the start of a window (the folder of the person's data, which a test has of its own) writes it and the end takes it away
-    start();
-    assert!(dir().join(MARK_FILE).exists(), "start");
-    end();
-    assert!(!dir().join(MARK_FILE).exists());
     // only the normal window that holds the lock writes it
     assert!(writes(true, true));
     assert!(!writes(true, false), "a second Shale");
     assert!(!writes(false, true), "a command or a run of the testing aids");
     assert!(!writes(false, false));
+}
+
+// spec: CRASH-009
+#[test]
+fn crash_009_a_mark_that_cannot_be_replaced_removes_the_old_one_so_that_the_same_end_is_not_said_again() {
+    let tmp = test_dir::TestDir::new("run-mark-not-replaced");
+    let folder = tmp.join("shale");
+    write_old(&folder, &old_mark(100, BOOT));
+    let mut run = RunMark::default();
+    let failed = run.start_with(&folder, BOOT, 200, "0.9.0", &[], |_, _| Err(std::io::Error::other("the disk is full")));
+    assert!(failed.unwrap_err().contains("the disk is full"));
+    assert_eq!(notice(&folder), Some(old_mark(100, BOOT)), "the end was said, once");
+    assert_eq!(read(&mark_file(&folder)), Read::Missing, "the old mark is used up and is removed, as the new one cannot take its place");
+    assert!(!run.on_disk());
+    dismiss_notice(&folder);
+    // the next start finds no mark and says nothing
+    start_in(&folder, BOOT, 300, "0.9.0", &[]).unwrap();
+    assert_eq!(notice(&folder), None, "not the same end again after the person closed the notice");
 }
 
 // spec: CRASH-009

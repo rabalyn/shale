@@ -77,12 +77,15 @@ impl State {
 
     /// The system asks the program to end: the flag is set and the window is woken, so that its `logic` runs (a minimised window gets no frame).
     pub fn request(&self) {
-        // a logout or a shutdown is never a crash: the system may end this process while it saves, so the mark of the run goes now (CRASH-010)
+        let _ = self.asked.set(Instant::now());
+        self.requested.store(true, Ordering::SeqCst);
+        // A logout or a shutdown is never a crash: the system may end this process while it saves, so the mark of the run goes the moment the end is heard (CRASH-010).
+        // The flag is set FIRST and the mark taken away after it, on purpose: `run_mark::start` writes the mark and then looks at the flag. A request that comes before the
+        // mark is held finds nothing to take away, and the start then sees the flag and takes it away; one that comes after finds it. With the order the other way round, a
+        // request between the two steps would be missed by both and the next start would report a crash after a logout.
         if std::ptr::eq(self, &PROCESS) {
             crate::run_mark::settle();
         }
-        let _ = self.asked.set(Instant::now());
-        self.requested.store(true, Ordering::SeqCst);
         crate::jobs::wake_window();
     }
 

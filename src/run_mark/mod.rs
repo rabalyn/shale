@@ -87,30 +87,85 @@ pub fn verdict(old: &Mark, boot_now: &str, reports: &[u64]) -> Verdict {
     }
 }
 
-/// The mark this process holds in the folder, while it holds one: [`settle`] takes the file away and [`restore`] puts it back, [`end`] ends it.
-pub struct Held {
+/// The mark of one run, as a value: it holds what was written, and [`settle`](RunMark::settle) takes the file away, [`restore`](RunMark::restore) puts it back and
+/// [`end`](RunMark::end) ends it. The process has one, in a static (the functions of this module act on it); a test makes one of its own and a folder of its own, so
+/// that nothing that runs in the same process (a close of another test's window calls [`end`]) can touch it.
+#[derive(Default)]
+pub struct RunMark {
+    held: Option<Held>,
+}
+
+/// What a mark is: where it is, what it holds and whether the file is there.
+struct Held {
     path: PathBuf,
     bytes: Vec<u8>,
     on_disk: bool,
 }
 
-impl Held {
-    /// Is the file of the mark there?
-    #[cfg(test)]
-    pub fn on_disk(&self) -> bool {
-        self.on_disk
+/// The mark of this process.
+static PROCESS: Mutex<RunMark> = Mutex::new(RunMark { held: None });
+
+fn process() -> std::sync::MutexGuard<'static, RunMark> {
+    PROCESS.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Take the mark file away. A file that is not there is fine; any other failure is told, because the next start would say that this run did not end properly.
+fn remove(path: &Path) {
+    if let Err(e) = std::fs::remove_file(path) {
+        if e.kind() != std::io::ErrorKind::NotFound {
+            eprintln!("shale: the mark of this run could not be removed ({e}); the next start will say that it did not end properly");
+        }
     }
 }
 
-static HELD: Mutex<Option<Held>> = Mutex::new(None);
+impl RunMark {
+    /// The start of a run in the folder `folder`: read the old mark, say what it says, write the new one ([`start_with`]). The new mark is held.
+    pub fn start(&mut self, folder: &Path, boot_now: &str, started: u64, version: &str, reports: &[u64]) -> Result<(), String> {
+        self.start_with(folder, boot_now, started, version, reports, fsutil::write_atomic_private)
+    }
 
-fn held() -> std::sync::MutexGuard<'static, Option<Held>> {
-    HELD.lock().unwrap_or_else(PoisonError::into_inner)
+    /// [`start`](RunMark::start) with the way the new mark is written named (a test makes it fail).
+    pub fn start_with(&mut self, folder: &Path, boot_now: &str, started: u64, version: &str, reports: &[u64], write: impl FnOnce(&Path, &[u8]) -> std::io::Result<()>) -> Result<(), String> {
+        self.held = Some(start_in(folder, boot_now, started, version, reports, write)?);
+        Ok(())
+    }
+
+    /// This run ends in good order (the window was closed and everything is saved, the restart after an update, a window that could not open and said why): the mark goes.
+    pub fn end(&mut self) {
+        if let Some(held) = self.held.take() {
+            remove(&held.path);
+        }
+    }
+
+    /// The system ends the session: a logout or a shutdown is never a crash, and the system may end this process while it saves, so the mark goes the moment the end
+    /// is heard. [`restore`](RunMark::restore) puts it back when the end is cancelled.
+    pub fn settle(&mut self) {
+        if let Some(held) = self.held.as_mut().filter(|h| h.on_disk) {
+            remove(&held.path);
+            held.on_disk = false;
+        }
+    }
+
+    /// The end of the session was cancelled and the program goes on: the mark is written again, as it was.
+    pub fn restore(&mut self) {
+        if let Some(held) = self.held.as_mut().filter(|h| !h.on_disk) {
+            if fsutil::write_atomic_private(&held.path, &held.bytes).is_ok() {
+                held.on_disk = true;
+            }
+        }
+    }
+
+    /// Is the file of the mark there, as far as this value knows?
+    #[cfg(test)]
+    pub fn on_disk(&self) -> bool {
+        self.held.as_ref().is_some_and(|h| h.on_disk)
+    }
 }
 
 /// The start of a run in the folder `folder`: read the old mark, say what it says (the notice file is written **before** the new mark, so a run that dies too does not
-/// lose it), and write the new mark. The error is why the new mark could not be written.
-pub fn start_in(folder: &Path, boot_now: &str, started: u64, version: &str, reports: &[u64]) -> Result<Held, String> {
+/// lose it), and write the new mark with `write`. When the new mark cannot be written the old one is removed too: its verdict is used, and it would be read again, and
+/// the same end said again after the person closed the notice. The error is why the new mark could not be written.
+fn start_in(folder: &Path, boot_now: &str, started: u64, version: &str, reports: &[u64], write: impl FnOnce(&Path, &[u8]) -> std::io::Result<()>) -> Result<Held, String> {
     let (mark_path, notice_path) = (folder.join(MARK_FILE), folder.join(NOTICE_FILE));
     match read(&mark_path) {
         Read::Missing => {}
@@ -127,10 +182,18 @@ pub fn start_in(folder: &Path, boot_now: &str, started: u64, version: &str, repo
         }
     }
     let new = Mark { format: FORMAT, version: version.chars().take(MAX_FIELD).collect(), started, boot: boot_now.chars().take(MAX_FIELD).collect() };
-    let bytes = serde_json::to_vec(&new).map_err(|e| e.to_string())?;
-    std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
-    fsutil::write_atomic_private(&mark_path, &bytes).map_err(|e| e.to_string())?;
-    Ok(Held { path: mark_path, bytes, on_disk: true })
+    let written = serde_json::to_vec(&new).map_err(|e| e.to_string()).and_then(|bytes| {
+        std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
+        write(&mark_path, &bytes).map_err(|e| e.to_string())?;
+        Ok(bytes)
+    });
+    match written {
+        Ok(bytes) => Ok(Held { path: mark_path, bytes, on_disk: true }),
+        Err(e) => {
+            let _ = std::fs::remove_file(&mark_path);
+            Err(e)
+        }
+    }
 }
 
 /// A file that is not there yet, for the user only: the notice of the run that did not end. An existing one stays.
@@ -142,24 +205,21 @@ fn write_new(path: &Path, old: &Mark) -> std::io::Result<()> {
     }
 }
 
+/// The start of a run in `folder` for **this process**: [`RunMark::start`] on the mark that the functions below act on.
+pub fn start_at(folder: &Path, boot_now: &str, started: u64, version: &str, reports: &[u64]) -> Result<(), String> {
+    process().start(folder, boot_now, started, version, reports)
+}
+
 /// The start of the window: `main` calls it for the normal window that holds the lock of the single instance. A mark that cannot be written is told on stderr only.
 pub fn start() {
     let reports = crate::crash_report::started_times(&crate::crash_report::default_dir());
-    match start_in(&dir(), &boot::current(), crate::instance::run_started(), env!("CARGO_PKG_VERSION"), &reports) {
-        Ok(mark) => {
-            hold(mark);
-            // the system asked the program to end before the mark was there: that end is no crash either
-            if crate::session_end::process().requested() {
-                settle();
-            }
-        }
+    match start_at(&dir(), &boot::current(), crate::instance::run_started(), env!("CARGO_PKG_VERSION"), &reports) {
+        // the system asked the program to end before the mark was there: that end is no crash either (`State::request` sets its flag first and settles after it, so
+        // either that call finds the mark held, or this one finds the flag)
+        Ok(()) if crate::session_end::process().requested() => settle(),
+        Ok(()) => {}
         Err(e) => eprintln!("shale: the mark of this run could not be written ({e})"),
     }
-}
-
-/// This process holds `mark`: [`end`], [`settle`] and [`restore`] act on it.
-pub fn hold(mark: Held) {
-    *held() = Some(mark);
 }
 
 /// Does this start write the mark? Only the normal window (`crash::takes_part`) that holds the lock of the single instance: not a second Shale, not a command, not a
@@ -168,31 +228,19 @@ pub fn writes(normal_window: bool, owner: bool) -> bool {
     normal_window && owner
 }
 
-/// This run ends in good order (the window was closed and everything is saved, the restart after an update, a window that could not open and said why): the mark goes.
+/// The mark of this process ends in good order ([`RunMark::end`]).
 pub fn end() {
-    if let Some(held) = held().take() {
-        let _ = std::fs::remove_file(&held.path);
-    }
+    process().end();
 }
 
-/// The system ends the session: a logout or a shutdown is never a crash, and the system may end this process while it saves, so the mark goes the moment the end is
-/// heard. [`restore`] puts it back when the end is cancelled.
+/// The system ended the session ([`RunMark::settle`]).
 pub fn settle() {
-    if let Some(held) = held().as_mut() {
-        if held.on_disk {
-            let _ = std::fs::remove_file(&held.path);
-            held.on_disk = false;
-        }
-    }
+    process().settle();
 }
 
-/// The end of the session was cancelled and the program goes on: the mark is written again, as it was.
+/// The end of the session was cancelled ([`RunMark::restore`]).
 pub fn restore() {
-    if let Some(held) = held().as_mut() {
-        if !held.on_disk && fsutil::write_atomic_private(&held.path, &held.bytes).is_ok() {
-            held.on_disk = true;
-        }
-    }
+    process().restore();
 }
 
 /// The notice that the last run did not end properly, until the person closes it: the run it is about. `None` when there is none, or the file cannot be used (it is

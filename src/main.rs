@@ -93,7 +93,6 @@ mod core_services_tests;
 // a crash of the window: the report and the window that shows it (CRASH-001 to CRASH-008, CRASH-011); the files of the reports (`crash_report`) are base code
 mod crash;
 mod crash_report;
-// the mark of a run: how the next start finds out that the last one did not end properly (CRASH-009, CRASH-010)
 mod cursor_style;
 #[cfg(test)]
 mod cursor_ui_tests;
@@ -127,7 +126,6 @@ mod exe_paths;
 mod eyeballs;
 mod field_select;
 mod file_drag;
-mod run_mark;
 // the host of the extension API (EXT-001, ADR-0056): the app starts the add-ons that are enabled (EXT-086); what it does not
 // use yet is built for tests only, submodule by submodule (`extension/mod.rs`)
 mod extension;
@@ -299,6 +297,8 @@ mod recovery;
 mod registry;
 mod release_notes;
 mod remote_text;
+// the mark of a run: how the next start finds out that the last one did not end properly (CRASH-009, CRASH-010)
+mod run_mark;
 mod sandbox;
 #[cfg(test)]
 mod sandbox_profile_tests;
@@ -488,7 +488,7 @@ struct Cli {
     /// `--without-tabs`: started by the crash window's "Start without the open tabs"; the first vault opens no tab (CRASH-008)
     without_tabs: bool,
     /// `--after-crash <start of the crashed run>`: started by the crash window's "Start again"; waits for the old Shale like `--restarted`, but hands nothing to a Shale that crashed (CRASH-007)
-    after_crash: Option<u64>,
+    after_crash: Option<Option<u64>>,
 }
 
 /// The result of reading the command line.
@@ -547,7 +547,10 @@ fn read_args(args: impl IntoIterator<Item = String>) -> Result<Parsed, String> {
             }
             "--restarted" => cli.restarted = true,
             "--without-tabs" => cli.without_tabs = true,
-            "--after-crash" => cli.after_crash = Some(value()?.parse::<u64>().map_err(|_| "--after-crash needs the start of the crashed run, in seconds since 1970".to_string())?),
+            "--after-crash" => {
+                let v = value()?;
+                cli.after_crash = Some(if v == "unknown" { None } else { Some(v.parse::<u64>().map_err(|_| format!("--after-crash needs the start of the crashed run in seconds since 1970, or unknown, not {v}"))?) });
+            }
             "--vault" => cli.vault = Some(PathBuf::from(value()?)),
             "--view" => cli.view = Some(value()?),
             "--keys" => cli.keys = Some(value()?),
@@ -888,9 +891,17 @@ fn claim_instance(wanted: bool, start: instance::Start, vault: &[PathBuf]) -> (O
     let dir = instance::default_dir();
     let claim = instance::claim(&dir, start.wait());
     let step = instance::decide(instance::Found::from(&claim), start, || match start {
-        instance::Start::AfterCrash { started } => instance::who_holds(&dir, started),
+        instance::Start::AfterCrash { started: Some(started) } => instance::who_holds(&dir, started),
         _ => instance::Who::Other,
     });
+    // DATA-015: the running Shale takes the folder or file and comes forward
+    let hand_over_and_end = || -> Option<fsutil::FileLock> {
+        if instance::hand_over(&dir, vault) {
+            std::process::exit(0);
+        }
+        instance::show_already_running();
+        std::process::exit(1)
+    };
     let owned = |lock, handover: &mut Option<instance::Handover>| {
         instance::mark_owner();
         match instance::listen(&dir) {
@@ -906,15 +917,14 @@ fn claim_instance(wanted: bool, start: instance::Start, vault: &[PathBuf]) -> (O
             eprintln!("Shale could not check whether it is already running ({e}); starting anyway.");
             None
         }
-        (_, instance::Step::StillRunning(pid)) => match instance::wait_for_old(&dir, pid) {
+        (_, instance::Step::StillRunning(_)) => match instance::wait_for_old(&dir, if let instance::Start::AfterCrash { started } = start { started } else { None }) {
             instance::Waited::Got(lock) => owned(lock, &mut handover),
+            // the old Shale ended and another one runs now: it is not blamed, it gets the folders as a normal start gives them
+            instance::Waited::HandOver => hand_over_and_end(),
             instance::Waited::Quit => std::process::exit(1),
         },
+        (_, instance::Step::HandOver) => hand_over_and_end(),
         (_, _) => {
-            // DATA-015: the running Shale takes the folder or file and comes forward
-            if matches!(step, instance::Step::HandOver) && instance::hand_over(&dir, vault) {
-                std::process::exit(0);
-            }
             instance::show_already_running();
             std::process::exit(1);
         }
@@ -1048,7 +1058,9 @@ mod tests {
     fn crash_007_after_crash_is_an_option_with_the_start_of_the_crashed_run() {
         assert_eq!(cli(parse(&[])).after_crash, None);
         let c = cli(parse(&["--restarted", "--after-crash", "1765900000", "--without-tabs"]));
-        assert_eq!((c.after_crash, c.restarted, c.without_tabs), (Some(1_765_900_000), true, true));
+        assert_eq!((c.after_crash, c.restarted, c.without_tabs), (Some(Some(1_765_900_000)), true, true));
+        // a report that could not be read: the run is not known, and the option still says that it is a start from the crash window
+        assert_eq!(cli(parse(&["--restarted", "--after-crash", "unknown"])).after_crash, Some(None));
         for bad in [&["--after-crash"][..], &["--after-crash", "soon"], &["--after-crash", "-1"]] {
             assert!(matches!(parse(bad), Parsed::Bad(_)), "{bad:?}");
         }

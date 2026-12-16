@@ -229,6 +229,10 @@ fn crash_005_a_report_that_cannot_be_read_still_gets_a_window() {
     crate::fsutil::write_atomic(&elsewhere, report(1, 2, "x").to_text().as_bytes()).unwrap();
     let mut window = CrashWindow::open(&dir, &elsewhere);
     assert!(screen.texts(&mut window).iter().any(|t| t.contains("not in the folder of crash reports")));
+    // "Start again" of such a window names no run that crashed (the start then says `--after-crash unknown`, CRASH-007)
+    let mut fake = Fake::default();
+    assert!(window.apply(Action::StartAgain, &mut fake));
+    assert_eq!(fake.crashed_started, [None]);
 }
 
 // spec: CRASH-006
