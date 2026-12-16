@@ -344,6 +344,8 @@ mod chat_archive;
 #[cfg(test)]
 mod chat_archive_tests;
 #[cfg(test)]
+mod chat_questions_tests;
+#[cfg(test)]
 mod chat_tests;
 mod event_people;
 mod forge;
