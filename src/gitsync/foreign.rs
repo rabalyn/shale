@@ -64,7 +64,8 @@ struct Missing {
 /// Why a file could not be brought back, in words that never advise an overwrite.
 struct Cant {
     why: String,
-    /// `git checkout` may be advised: nothing stands at the path and its name is safe (checked again when the text is made).
+    /// `git checkout` may be advised: the reason is none of an occupied place or an unsafe name. Checked again when the text is made: `bring_back` looks at the disk again (nothing
+    /// stands at the path now) and `short_advice` checks that the name may be shown in a command (`shell_safe_name`).
     command: bool,
 }
 
@@ -223,11 +224,19 @@ fn stuck(n: usize, left: usize, first: &Missing, cant: &Cant, base: &str) -> Str
     )
 }
 
+/// May this name from the remote be shown inside a command that the person copies into a terminal? Only letters, digits, blanks (the plain space only) and `/ . _ -`, and no
+/// leading `-`. A crafted name with a quote, `$(`, a backtick, a line break or a `;` would else run as a shell command in their terminal (the name comes from the remote).
+pub(super) fn shell_safe_name(path: &str) -> bool {
+    !path.is_empty() && !path.starts_with('-') && path.chars().all(|c| c.is_alphanumeric() || matches!(c, ' ' | '/' | '.' | '_' | '-'))
+}
+
 fn short_advice(cant: &Cant, short: &str, path: &str) -> String {
-    if cant.command {
+    if !cant.command {
+        String::new()
+    } else if shell_safe_name(path) {
         format!(". To do it yourself, run `git checkout {short} -- \"{path}\"` in the vault folder and commit it")
     } else {
-        String::new()
+        ". Bring it back with git, or ask whoever added it to rename it".to_string()
     }
 }
 

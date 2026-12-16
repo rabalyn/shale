@@ -296,6 +296,65 @@ fn a_name_from_the_remote_is_written_only_when_it_is_safe() {
     }
 }
 
+// spec: SYNC-120
+#[test]
+fn a_name_is_shown_in_a_command_only_when_it_is_plain() {
+    use super::foreign::shell_safe_name;
+    // the break: in `shell_safe_name` allow every character (a crafted name runs as a shell command in the person's terminal), or take the leading `-` check out
+    for good in ["Note.md", "Ordner/Grüße 2.md", "a_b-c/d.e"] {
+        assert!(shell_safe_name(good), "{good:?} may be shown");
+    }
+    for bad in ["a\"b.md", "a$(x).md", "a`x`.md", "a\nb.md", "a\tb.md", "a;b.md", "a&b.md", "a\\b.md", "-rf.md", "", "a'b.md", "a|b", "a>b", "a\u{a0}b.md"] {
+        assert!(!shell_safe_name(bad), "{bad:?} is never shown in a command");
+    }
+}
+
+/// A bad merge that deletes the symbolic link `name` of the other device (mode 120000), which the repair cannot write back.
+#[cfg(unix)]
+fn bad_merge_of_a_link(tag: &str, name: &str) -> (Env, PathBuf, PathBuf) {
+    let env = Env::new(tag);
+    let remote = env.bare();
+    let a = env.vault("a", &remote);
+    write(&a, "Note.md", "one\n");
+    env.sync(&a);
+    let b = env.vault("b", &remote);
+    env.sync(&b);
+    std::os::unix::fs::symlink("Note.md", a.join(name)).unwrap();
+    env.sync(&a);
+    write(&b, "Mine.md", "mine\n");
+    git_as_t(&env, &b, &["add", "-A"]);
+    git_as_t(&env, &b, &["commit", "-q", "-m", "b's change"]);
+    env.git(&b, &["fetch", "-q", "origin"]);
+    bad_merge_of(&env, &b, MERGE_MESSAGE, &[name]);
+    (env, remote, b)
+}
+
+// spec: SYNC-120
+#[cfg(unix)]
+#[test]
+fn sync_120_a_link_with_a_plain_name_that_cannot_be_brought_back_gets_the_command() {
+    // (a link is no file the repair writes: it stays a thing for the person)
+    let (env, remote, b) = bad_merge_of_a_link("fo-link-plain", "Link.md");
+    let before = env.git(&remote, &["rev-parse", "main"]);
+    // the break: in `foreign::short_advice` return an empty text for a plain name (the person has no way on)
+    let e = env.try_sync(&b).unwrap_err();
+    assert!(e.contains("Link.md") && e.contains("a link or a submodule") && e.contains("Nothing was pushed") && e.contains("git checkout"), "{e}");
+    assert_eq!(env.git(&remote, &["rev-parse", "main"]), before, "nothing was pushed");
+}
+
+// spec: SYNC-120
+#[cfg(unix)]
+#[test]
+fn sync_120_a_link_with_a_crafted_name_is_named_but_never_put_into_a_command() {
+    let name = "a\"$(touch x)\".md";
+    let (env, remote, b) = bad_merge_of_a_link("fo-link-crafted", name);
+    let before = env.git(&remote, &["rev-parse", "main"]);
+    // the break: in `foreign::short_advice` drop the `shell_safe_name` check (the name is put into the command)
+    let e = env.try_sync(&b).unwrap_err();
+    assert!(e.contains(name) && e.contains("Nothing was pushed") && !e.contains("git checkout") && e.contains("ask whoever added it to rename it"), "{e}");
+    assert_eq!(env.git(&remote, &["rev-parse", "main"]), before, "nothing was pushed");
+}
+
 /// Tests with a script in the place of git (Unix only: a shell script).
 #[cfg(unix)]
 mod scripted {
