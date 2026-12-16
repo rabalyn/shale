@@ -320,29 +320,19 @@ impl ShaleApp {
         }
     }
 
-    /// The button of a row of a list in the account form was pressed (EXT-104, ZAM-015): the add-on is asked in the background, the answer is taken
-    /// in by [`ShaleApp::addons_tick`] and shown under the row; the window is never held up.
+    /// The button of a row of a list in the account form was pressed (EXT-104, ZAM-015, EXT-390): a call of its own is made from the account as the form holds
+    /// it and runs in the background, the answer is taken in by [`ShaleApp::addons_tick`] and shown under the row; the window is never held up.
     fn addon_row_action(&mut self, ctx: &Context, list: &str, row: usize) {
-        let Some((addon, invoke, asked)) = self.addons_app.row_request(list, row) else { return };
-        let sent = self.addon_invoke(ctx, &addon, &invoke);
-        let Some(form) = self.addons_app.form_mut() else { return };
-        match sent {
-            Ok(pending) => form.start_call(list, row, asked, pending),
-            Err(why) => form.fail_call(list, row, asked, why),
-        }
+        let c = ctx.clone();
+        self.addons_app.press_row(list, row, move || c.request_repaint());
         ctx.request_repaint();
     }
 
-    /// The button of an account action of the form was pressed (EXT-104, #1101): the add-on is asked in the background and the answer is taken in
-    /// by [`ShaleApp::addons_tick`] and shown under the button.
+    /// The button of an account action of the form was pressed (EXT-104, #1101, EXT-390): like [`ShaleApp::addon_row_action`]; the answer is shown under the
+    /// button.
     fn addon_account_action(&mut self, ctx: &Context, action: &str) {
-        let Some((addon, invoke)) = self.addons_app.action_request(action) else { return };
-        let sent = self.addon_invoke(ctx, &addon, &invoke);
-        let Some(form) = self.addons_app.form_mut() else { return };
-        match sent {
-            Ok(pending) => form.start_action(action, pending),
-            Err(why) => form.fail_action(action, why),
-        }
+        let c = ctx.clone();
+        self.addons_app.press_action(action, move || c.request_repaint());
         ctx.request_repaint();
     }
 
