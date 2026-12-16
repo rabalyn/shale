@@ -1,0 +1,106 @@
+//! A diagram whose file changed on disk (EXT-364, EXT-382): the tab looks at the file only when the **vault's own index** says its modification time is another one (the scan and the
+//! system's file watcher of the vault already run; the tab polls nothing), takes the fingerprint on a job, and `reload::decide` says what to do: keep, open again, or the file is gone.
+//! Opening again is `Session::reopen`: the page, the camera and the layers the person chose stay when the page still exists; a picture that is gone after it keeps what was on screen and the
+//! tab says so; a failed reopen keeps the old diagram and says why. Nothing here writes the file.
+
+use super::tab::{DiagramTab, Env, Stage, Why};
+use crate::extension::diagram::{decide, Reload, Source};
+use crate::vault::FileStamp;
+use std::sync::mpsc::TryRecvError;
+
+impl DiagramTab {
+    /// Takes in the answers of the checks of the file and of a reopen, and starts a check when the index says the file changed.
+    pub(super) fn poll_watch(&mut self, env: &Env) {
+        self.poll_check(env);
+        self.poll_reopen();
+        let idle = self.watch.check.is_none() && self.watch.reopen.is_none();
+        if matches!(self.stage, Stage::Open) && idle && env.indexed != self.watch.seen {
+            self.watch.seen = env.indexed;
+            self.look_at_file(env);
+        }
+    }
+
+    /// The Reload button: the file is opened again whatever it looks like.
+    pub(super) fn reload_now(&mut self, env: &Env) {
+        if matches!(self.stage, Stage::Open) && self.watch.check.is_none() && self.watch.reopen.is_none() {
+            self.watch.force = true;
+            self.look_at_file(env);
+        }
+    }
+
+    /// The fingerprint of the file, taken on a job (a share can take seconds to answer).
+    fn look_at_file(&mut self, env: &Env) {
+        let (abs, ctx) = (env.abs.to_path_buf(), env.ctx.clone());
+        self.watch.check = Some(crate::jobs::spawn(move || FileStamp::of(&abs), move || ctx.request_repaint()));
+    }
+
+    fn poll_check(&mut self, env: &Env) {
+        let Some(rx) = &self.watch.check else { return };
+        let now = match rx.try_recv() {
+            Err(TryRecvError::Empty) => return,
+            Ok(Ok(now)) => now,
+            Ok(Err(_)) | Err(TryRecvError::Disconnected) => {
+                self.watch.check = None;
+                self.watch.force = false;
+                return;
+            }
+        };
+        self.watch.check = None;
+        let forced = std::mem::take(&mut self.watch.force);
+        let verdict = if now.is_none() {
+            Reload::Gone
+        } else if forced {
+            Reload::Reopen
+        } else {
+            decide(self.watch.opened.as_ref(), now.as_ref())
+        };
+        match verdict {
+            Reload::Keep => self.notes.file_gone = false,
+            Reload::Gone => self.notes.file_gone = true,
+            Reload::Reopen => {
+                self.notes.file_gone = false;
+                if let Some(session) = &self.session {
+                    self.watch.reopen = Some((session.reopen(Source::Path(env.abs.to_path_buf())), now));
+                }
+            }
+        }
+    }
+
+    fn poll_reopen(&mut self) {
+        let Some((reply, _)) = &mut self.watch.reopen else { return };
+        let Some(result) = reply.poll() else { return };
+        let Some((_, stamp)) = self.watch.reopen.take() else { return };
+        match result {
+            Ok(opened) => {
+                self.watch.opened = stamp;
+                self.notes.reload_error = None;
+                self.reopened(opened);
+            }
+            Err(e) => self.notes.reload_error = Some(e.to_string()),
+        }
+    }
+
+    /// The file was opened again: the page shown stays when it still exists (else the first), the other pages are read again when they are shown, and the pictures of the page are
+    /// asked for anew while the ones on screen stay until the new ones are there.
+    fn reopened(&mut self, opened: crate::extension::diagram::Opened) {
+        let keep = self.current.clone().filter(|id| opened.pages.iter().any(|p| p.id == *id));
+        let page = keep.clone().or_else(|| opened.pages.first().map(|p| p.id.clone()));
+        self.opened = Some(opened);
+        self.notes.picture_gone = false;
+        self.notes.page_error = None;
+        self.cache.retain(|(k, _)| Some(k) == keep.as_ref());
+        for (_, shown) in &mut self.cache {
+            shown.stale = true;
+        }
+        match page {
+            Some(id) => {
+                let why = if keep.is_some() { Why::Reload } else { Why::Switch };
+                if keep.is_none() {
+                    self.current = None;
+                }
+                self.request_page(id, why);
+            }
+            None => self.stage = Stage::Error(crate::i18n::tr("diagram-no-pages")),
+        }
+    }
+}

@@ -1,7 +1,7 @@
 //! The registry of the file formats of the installed add-ons (EXT-340, EXT-341, EXT-343, EXT-365). The add-ons are the fixture of `extension::app::testkit` and the made-up format `.boxes`
 //! of the test kit; no add-on of Shale is named.
 
-use super::formats::{Disabled, Format, Formats, Offer, Unavailable};
+use super::formats::{Disabled, Format, Formats, Unavailable};
 use super::testkit::{format_of, ADDON};
 use crate::extension::app::testkit::{strings, with_manifest};
 use std::path::Path;
@@ -31,7 +31,7 @@ fn ext_340_the_formats_of_an_installed_add_on_are_listed_with_key_name_version_a
     // an add-on that is off keeps its formats, marked off, and opens nothing
     let off = f.app.file_formats(&[], &disabled);
     assert!(!off.all()[0].on && key_of(&off, "Plan.boxes").is_none());
-    assert_eq!(off.unavailable_for(Path::new("Plan.boxes"), &[]), Some(Unavailable::Off { addon: "paper".into(), addon_name: "Paper".into() }));
+    assert_eq!(off.unavailable_for(Path::new("Plan.boxes")), Some(Unavailable::Off { addon: "paper".into(), addon_name: "Paper".into() }));
     // a helper that lacked the feature stays disabled when the list is made again, for the version it was asked at
     let version = format.version.clone();
     disabled.set("paper", &version, "no `diagrams`".to_string());
@@ -83,15 +83,14 @@ fn ext_341_a_suffix_two_add_ons_claim_stays_with_the_first_and_the_second_is_ref
     assert_eq!(key_of(&formats, "a.boxes").map(|k| k.0), Some("alpha/boxes".into()));
     assert_eq!(key_of(&formats, "a.beta").map(|k| k.0), Some("beta/more".into()), "the refused format keeps its other suffixes");
     let refusal = &formats.refusals()[0];
-    assert_eq!((refusal.suffix.as_str(), refusal.kept.as_str(), refusal.refused.as_str()), (".boxes", "alpha/boxes", "beta/more"));
     for named in [".boxes", "Add-on alpha", "alpha/boxes", "Add-on beta", "beta/more", "refused"] {
-        assert!(refusal.message.contains(named), "{named}: {}", refusal.message);
+        assert!(refusal.contains(named), "{named}: {refusal}");
     }
     assert_eq!(formats.refusals().len(), 1);
     // the order of the list is the order of the claims: the other way round, the other add-on keeps it
     let other_way = Formats::from_formats(vec![beta.clone(), alpha.clone()]);
     assert_eq!(key_of(&other_way, "a.boxes").map(|k| k.0), Some("beta/more".into()));
-    assert_eq!(other_way.refusals()[0].refused, "alpha/boxes");
+    assert!(other_way.refusals()[0].contains("the claim of Add-on alpha is refused"), "{}", other_way.refusals()[0]);
     // only formats that can be used claim: while the first add-on is off the second has the suffix and nobody is refused
     let mut off = alpha;
     off.on = false;
@@ -110,18 +109,15 @@ fn ext_365_a_path_no_format_opens_says_why_without_naming_an_add_on_in_the_code(
     let clash_first = format_of("gamma", "one", &[".clash"], &[]);
     let clash_second = format_of("delta", "two", &[".clash"], &[]);
     let formats = Formats::from_formats(vec![off, lacking, clash_first, clash_second]);
-    let offers = [Offer { addon: "epsilon".into(), addon_name: "Epsilon".into(), suffixes: vec![".far".into(), ".far.png".into()] }, Offer { addon: "zeta".into(), addon_name: "Zeta".into(), suffixes: vec![".far.png".into()] }];
-    let why = |name: &str| formats.unavailable_for(Path::new(name), &offers);
+    let why = |name: &str| formats.unavailable_for(Path::new(name));
     assert_eq!(why("a.boxes"), Some(Unavailable::Off { addon: "alpha".into(), addon_name: "Add-on alpha".into() }), "installed and switched off: the note says enable");
     match why("a.more") {
         Some(Unavailable::Disabled { addon, why, .. }) => assert_eq!((addon.as_str(), why.contains("`diagrams`")), ("beta", true)),
         other => panic!("{other:?}"),
     }
     assert!(formats.format_for(Path::new("a.clash")).is_some() && why("a.clash").is_none(), "a suffix that is opened needs no note");
-    assert_eq!(why("a.far"), Some(Unavailable::NotInstalled { addon: "epsilon".into(), addon_name: "Epsilon".into() }), "from the catalogue: the note says install");
-    assert_eq!(why("a.far.png"), Some(Unavailable::NotInstalled { addon: "epsilon".into(), addon_name: "Epsilon".into() }), "the first offer of the longest suffix");
+    assert_eq!(why("a.far"), None, "the catalogue has no suffix information: a file nobody claims has no note");
     assert_eq!(why("a.unknown"), None);
-    assert_eq!(formats.unavailable_for(Path::new("a.far"), &[]), None, "no catalogue, no note");
 }
 
 // spec: EXT-343
@@ -132,7 +128,7 @@ fn ext_343_a_format_whose_helper_lacks_the_feature_opens_nothing_and_the_note_na
     assert!(!lacking.usable());
     let formats = Formats::from_formats(vec![lacking]);
     assert!(formats.format_for(Path::new("a.boxes")).is_none());
-    match formats.unavailable_for(Path::new("a.boxes"), &[]) {
+    match formats.unavailable_for(Path::new("a.boxes")) {
         Some(Unavailable::Disabled { why, .. }) => assert!(why.contains("`diagrams`")),
         other => panic!("{other:?}"),
     }

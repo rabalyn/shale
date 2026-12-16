@@ -60,7 +60,8 @@ pub(super) struct Shared {
 pub enum Source {
     /// A file of the vault, which the worker reads (never more than the limit of the format, checked before and while reading, EXT-360). Nothing ever writes it.
     Path(PathBuf),
-    /// Bytes the caller has read already.
+    /// Bytes the caller has read already (a test hands them over; the tab names the file and the worker reads it).
+    #[cfg(test)]
     Bytes(Vec<u8>),
 }
 
@@ -172,6 +173,7 @@ pub struct Session {
 
 impl Session {
     /// The id of the session, which the helper knows it by.
+    #[cfg(test)]
     pub fn id(&self) -> &str {
         &self.id
     }

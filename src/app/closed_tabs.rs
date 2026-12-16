@@ -62,6 +62,7 @@ impl ShaleApp {
         let Some(c) = self.panes.closed.take_last_in(pane) else { return };
         let before = self.tabbar.tabs.len();
         match c.view.path().map(std::path::Path::to_path_buf) {
+            Some(rel) if matches!(c.view, super::View::Diagram(_)) => self.reopen_diagram(&rel, true),
             Some(rel) => self.open(&rel, true),
             None => self.show_view(c.view.clone(), true),
         }
