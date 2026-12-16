@@ -43,6 +43,9 @@ mod addon_zammad;
 // prefix `.forgejo/scripts/addon-envs.map` selects
 #[cfg(test)]
 mod addon_caldav;
+// the forge add-on run in process behind the window's own host (#1467): the hello, the features and the routing are the app's
+#[cfg(test)]
+mod addon_forge;
 // the typed settings of extensions (EXT-048), registered from the manifests of the installed add-ons
 mod addon_settings;
 // the note templates that add-ons ship, as a source for the template engine (EXT-127 to EXT-131, EXT-153)
@@ -201,7 +204,13 @@ mod latex_engine;
 mod layout;
 mod limits;
 mod link_assist;
+mod link_chip;
+#[cfg(test)]
+mod link_chip_tests;
 mod link_list;
+mod link_prefix;
+#[cfg(test)]
+mod link_prefix_tests;
 mod link_preview;
 #[cfg(test)]
 mod link_preview_ui_tests;
@@ -589,6 +598,13 @@ fn read_args(args: impl IntoIterator<Item = String>) -> Result<Parsed, String> {
             },
         }
     }
+    check_together(&cli)?;
+    script::parse(cli.keys.as_deref().unwrap_or("")).map_err(|e| format!("--keys: {e}"))?;
+    Ok(Parsed::Run(Box::new(cli)))
+}
+
+/// The options that do not go together, or go only with another one.
+fn check_together(cli: &Cli) -> Result<(), String> {
     if cli.screenshot.is_some() && cli.record.is_some() {
         return Err("--screenshot and --record are two modes; use one of them".into());
     }
@@ -613,8 +629,7 @@ fn read_args(args: impl IntoIterator<Item = String>) -> Result<Parsed, String> {
     if cli.dev && (cli.screenshot.is_some() || cli.record.is_some()) {
         return Err("--dev is for a normal window, not --screenshot or --record (--events writes the log of a script run)".into());
     }
-    script::parse(cli.keys.as_deref().unwrap_or("")).map_err(|e| format!("--keys: {e}"))?;
-    Ok(Parsed::Run(Box::new(cli)))
+    Ok(())
 }
 
 /// What a run adds to the app besides its options: the files and switches of the testing aids and of `--dev`.

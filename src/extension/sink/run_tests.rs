@@ -7,7 +7,7 @@ use crate::busy::Cancel;
 use crate::sinks::writeback::{state_path, status_path};
 use crate::ui_test_support::poll_until;
 use shale_source_protocol::framing::INTERNAL_ERROR;
-use shale_source_protocol::{feature, LineLevel, SinkLine, SinkMode, SinkOutcome};
+use shale_source_protocol::{feature, LineLevel, SinkLine, SinkMode, SinkOutcome, SinkOverwrite};
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 use std::sync::Mutex;
@@ -285,6 +285,27 @@ fn ext_156_the_push_and_its_dry_run_carry_outside_whatever_only_says() {
     }
 }
 
+// spec: EXT-329, XWIKI-186
+#[test]
+fn ext_329_a_helper_without_sink_review_is_never_sent_an_overwrite_and_the_run_does_not_start() {
+    let r = rig("sink-run-no-review");
+    let (launcher, seen) = sink(Script { features: vec![feature::SINKS], ..Script::default() });
+    let mut job = r.job(&[("A.md", "# A")]);
+    job.only = Some(vec!["A.md".into()]);
+    job.overwrite = vec![SinkOverwrite { key: "A.md".into(), version: "1.2".into(), modified: "m".into(), remote_sha256: hash('a'), new_sha256: hash('b'), files: vec![] }];
+    let report = push(launcher, job, &Cancel::default(), &no_progress).unwrap();
+    assert_eq!(report.result.outcome, SinkOutcome::Failed);
+    assert!(report.result.summary.contains("cannot overwrite a page") && report.result.summary.contains("nothing was written"), "{}", report.result.summary);
+    assert!(seen.params.lock().unwrap().is_none(), "sink/push was never sent: nothing is overwritten and nothing silently left out");
+    // a helper that lists the review gets the confirmation as it is
+    let (launcher, seen) = sink(Script { features: vec![feature::SINKS, feature::SINK_REVIEW], ..Script::default() });
+    let mut job = r.job(&[("A.md", "# A")]);
+    job.only = Some(vec!["A.md".into()]);
+    job.overwrite = vec![SinkOverwrite { key: "A.md".into(), version: "1.2".into(), modified: "m".into(), remote_sha256: hash('a'), new_sha256: hash('b'), files: vec![] }];
+    push(launcher, job, &Cancel::default(), &no_progress).unwrap();
+    assert_eq!(seen.params.lock().unwrap().clone().unwrap().overwrite.len(), 1);
+}
+
 // spec: EXT-200
 #[test]
 fn ext_200_the_push_and_its_dry_run_carry_the_files_held_back_and_never_open_them() {
@@ -362,7 +383,7 @@ fn ext_159_the_warnings_of_the_plan_are_in_the_result_of_the_window_and_the_comm
 fn ext_159_a_note_the_gate_refused_is_said_once_as_not_sent_and_a_push_of_only_that_note_is_refused_with_the_reason() {
     use crate::sinks::plan::LeftOut;
     let r = rig("sink-run-refused-note");
-    let refused = || LeftOut { key: "Open.md".into(), reason: "the comment that starts with %% in line 3 is never closed".into() };
+    let refused = || LeftOut { key: "Open.md".into(), reason: "the comment that starts with %% in line 3 is never closed".into(), note: true };
     let (launcher, _) = sink(Script::default());
     let mut job = r.job(&[("A.md", "# A")]);
     job.plan.left_out.push(refused());
@@ -483,4 +504,36 @@ fn ext_203_the_words_of_a_push_with_no_result_stay_under_the_500_characters_of_a
         assert!(result.summary.chars().count() < 500, "{}", result.summary.chars().count());
         assert!(result.summary.ends_with('.') && result.summary.contains("What it had recorded was kept: "), "{}", result.summary);
     }
+}
+
+// spec: EXT-204
+#[test]
+fn ext_204_the_push_and_its_dry_run_tell_the_notes_left_out_bounded_and_an_orphan_that_an_older_helper_made_of_one_is_dropped_from_the_status() {
+    use crate::sinks::plan::LeftOut;
+    let r = rig("sink-run-left-out");
+    let left = |key: &str| LeftOut { key: key.into(), reason: "the comment that starts with %% in line 3 is never closed".into(), note: true };
+    // an older helper calls the note that was left out gone: it writes an orphan entry for it, and for a note that is really gone
+    let status = serde_json::json!({"at": 1_700_000_000, "entries": [{"entry": "A.md", "state": "in_sync", "sent": hash('a'), "text": "ok"}, {"entry": "Open.md", "state": "orphan", "text": "Main.Open"}, {"entry": "Gone.md", "state": "orphan", "text": "Main.Gone"}]}).to_string();
+    for dry_run in [false, true] {
+        let (launcher, seen) = sink(Script { status: Some(status.clone()), ..Script::default() });
+        let mut job = r.job(&[("A.md", "# A")]);
+        job.plan.left_out = vec![left("Open.md"), LeftOut { key: "pic.png".into(), reason: "too big".into(), note: false }];
+        job.plan.outside_refused = vec!["Other/Bad.md".to_string()];
+        job.dry_run = dry_run;
+        push(launcher, job, &Cancel::default(), &no_progress).unwrap();
+        // the break: leave `left_out` out of the params in `run::push` and the helper calls the note gone
+        let p = seen.params.lock().unwrap().clone().unwrap();
+        assert_eq!((p.left_out, p.left_out_truncated), (vec!["Open.md".to_string(), "Other/Bad.md".to_string()], false), "notes only, by key (dry run {dry_run})");
+    }
+    // the status: the orphan of the note that was left out is dropped, the one of the note that is gone stays
+    let (st, _) = crate::push_status::model::read(&status_path(&r.vault, ADDON, "push")).unwrap().unwrap();
+    // the break: take the `scope.left_out` test out of `take_status` and Open.md is an orphan in the file list
+    assert_eq!(st.entries.iter().map(|e| e.entry.as_str()).collect::<Vec<_>>(), ["A.md", "Gone.md"]);
+    // too many: the first ones by key, and the list says it is cut
+    let (launcher, seen) = sink(Script::default());
+    let mut job = r.job(&[("A.md", "# A")]);
+    job.plan.left_out = (0..shale_source_protocol::MAX_LEFT_OUT + 5).map(|i| left(&format!("n{i:05}.md"))).collect();
+    push(launcher, job, &Cancel::default(), &no_progress).unwrap();
+    let p = seen.params.lock().unwrap().clone().unwrap();
+    assert!(p.left_out_truncated && p.left_out.len() == shale_source_protocol::MAX_LEFT_OUT && p.left_out[0] == "n00000.md", "{} {}", p.left_out.len(), p.left_out_truncated);
 }

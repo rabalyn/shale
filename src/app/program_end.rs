@@ -181,7 +181,7 @@ impl ShaleApp {
         // text the person sent goes first, whatever time is left: handing it over never blocks (CHAT-101), and it is no file that a lock could hold back
         self.step("the held chat messages", ShaleApp::hand_over_chat);
         // every text that was typed: the open files, the settings tab, what could not be saved (the recovery folder takes no lock, DATA-011), the text of the open
-        // dialog (DATA-033), the mail draft and the unsent post. The window's check of a close runs the same function (DATA-037); the end cannot ask, so what
+        // dialog (DATA-033), the mail draft, the unsent post and the unsent forge texts. The window's check of a close runs the same function (DATA-037); the end cannot ask, so what
         // is kept nowhere is told on stderr by the steps and is not listed here
         let wait = self.keep_wait(how, budget);
         self.keep_texts(wait);

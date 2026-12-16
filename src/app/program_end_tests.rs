@@ -92,6 +92,7 @@ fn data_028_the_steps_run_in_the_order_of_what_a_loss_would_cost_and_the_end_of_
     assert!(at("the open files") < at("the rescue of unsaved text") && at("the rescue of unsaved text") < at("the settings of the vault"));
     // break: in `end_saves` move the step "the text of the open dialog" before "the rescue of unsaved text", or after "the configuration"
     assert!(at("the rescue of unsaved text") < at("the text of the open dialog") && at("the text of the open dialog") < at("the mail draft"), "{steps:?}");
+    assert!(at("the unsent post") < at("the unsent forge texts") && at("the unsent forge texts") < at("the settings of the vault"), "a text that was typed goes before what may wait for the lock (FRG-187)");
     assert!(at("the settings of the vault") < at("the configuration") && at("the configuration") < at("the wait for the chat queue"));
     assert!(at("the configuration") < at("the group lists in closed notes") && at("the group lists in closed notes") < at("the hold of the vault's files"), "what the person typed goes first (PPL-057)");
     assert!(at("the wait for the chat queue") < at("the hold of the vault's files"));
@@ -950,4 +951,75 @@ fn soc_085_the_text_of_a_box_goes_to_the_recovery_folder_when_the_kept_file_is_o
     // to see it fail: make `Keeper::flush` return Ok when `writable` is false
     assert_eq!(count_holding(&recovery, EDIT), 1, "the text is in the recovery folder");
     assert_eq!(std::fs::read_to_string(dir.join("draft.json")).unwrap(), newer, "the kept file has the same bytes");
+}
+
+/// A window with a comment for an issue typed this very moment (the rest after the last key has not passed, so nothing was written yet) and a file of drafts in `dir`; the file.
+pub(super) fn with_unsent_comment(w: &mut W, dir: &Path) -> PathBuf {
+    let file = dir.join("drafts.json");
+    w.app.forge.composer = crate::forge::composer::Composer::new(crate::forge::drafts::Store::at(file.clone()));
+    type_comment(w, 7, EDIT);
+    file
+}
+
+/// Types `body` into the comment box of issue `number`.
+pub(super) fn type_comment(w: &mut W, number: u64, body: &str) {
+    let template = crate::forge::Act::Comment { repo: "ada/shale".into(), kind: crate::forge::ItemKind::Issue, number, body: String::new() };
+    let key = w.app.forge.composer.open("acc", template).expect("room for a box");
+    let entry = w.app.forge.composer.entry_mut(&key).expect("the box");
+    entry.fields.body = body.into();
+    entry.edited();
+}
+
+// spec: FRG-187, DATA-028
+#[test]
+fn frg_187_the_end_of_a_session_keeps_an_unsent_forge_text_without_the_lock_of_the_vault_and_with_no_time_left() {
+    let (mut w, state, recovery) = window("forge-session");
+    let store = test_dir::TestDir::new("program-end-forge-session");
+    let file = with_unsent_comment(&mut w, &store.join("forge-drafts"));
+    assert!(!file.exists(), "nothing written yet");
+    w.app.program_end.deadline = Duration::ZERO;
+    let held = w.app.sync.tree.try_hold().expect("the tree is free");
+    state.request();
+    logic(&mut w);
+    // to see it fail: take the step "the unsent forge texts" out of `keep_texts`
+    assert!(std::fs::read_to_string(&file).unwrap().contains(EDIT), "the draft is kept");
+    assert_eq!(count_holding(&recovery, EDIT), 0, "a text that was kept is not in the recovery folder too");
+    assert!(state.wait_finished(Duration::ZERO));
+    drop(held);
+}
+
+// spec: FRG-187, DATA-028
+#[test]
+fn frg_187_the_close_of_the_window_keeps_an_unsent_forge_text() {
+    let (mut w, _state, recovery) = window("forge-close");
+    let store = test_dir::TestDir::new("program-end-forge-close");
+    let file = with_unsent_comment(&mut w, &store.join("forge-drafts"));
+    eframe::App::on_exit(&mut w.app);
+    assert!(std::fs::read_to_string(&file).unwrap().contains(EDIT));
+    assert_eq!(count_holding(&recovery, EDIT), 0);
+}
+
+// spec: FRG-187, DATA-028
+#[test]
+fn frg_187_forge_texts_that_cannot_be_kept_go_to_the_recovery_folder_each_in_its_own_file_for_both_ways_of_leaving() {
+    for close in [true, false] {
+        let (mut w, state, recovery) = window(if close { "forge-blocked-close" } else { "forge-blocked-session" });
+        let store = test_dir::TestDir::new("program-end-forge-blocked");
+        let file = with_unsent_comment(&mut w, &store.join("forge-drafts"));
+        type_comment(&mut w, 8, "another text");
+        type_comment(&mut w, 9, "   ");
+        // the folder cannot be made any more (a box that is opened when its draft cannot be read takes no text, so it is blocked after the typing)
+        std::fs::write(store.join("forge-drafts"), b"in the way").unwrap();
+        if close {
+            eframe::App::on_exit(&mut w.app);
+        } else {
+            state.request();
+            logic(&mut w);
+        }
+        assert!(!file.exists());
+        // to see it fail: leave the texts of `unsaved` out of `keep_forge_drafts`
+        assert_eq!((count_holding(&recovery, EDIT), count_holding(&recovery, "another text")), (1, 1), "close: {close}");
+        assert_eq!(count_holding(&recovery, "Comment on issue 7 of ada/shale"), 1, "the file says what the text was for");
+        assert_eq!(count_holding(&recovery, "Comment on issue 9"), 0, "an empty box is no text");
+    }
 }

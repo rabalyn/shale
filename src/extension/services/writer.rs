@@ -200,6 +200,8 @@ pub struct Snapshot {
     pub scratch: PathBuf,
     /// The proposals accepted and not written yet (EXT-289): a note that was written leaves it, a refused one stays.
     pub ledger: Option<Arc<Ledger>>,
+    /// The texts that Shale's reading failed on (DATA-034): a note that holds one is refused, and the proposal stays in the ledger.
+    pub failed: crate::vault::FailedTexts,
 }
 
 /// The thread that writes the layout notes of one add-on in one vault; dropping it stops the thread after the note it is writing.
@@ -347,6 +349,28 @@ fn hold_tree(shared: &Shared, tree: &TreeLock, epoch: u64) -> Result<TreeGuard, 
 }
 
 fn write_one(shared: &Shared, snap: &Snapshot, epoch: u64, grant: &Grant, indexes: &mut HashMap<(PathBuf, String), Index>, p: &VaultPropose) -> Finished {
+    let mut round = 0;
+    loop {
+        // the count of moves, noted before the folder is worked out: when it is another one under the lock, a folder was renamed or moved while the writer waited, and the
+        // folder, the list of folders to skip and the index are worked out again; the folder is never made at the old place (SYNC-145)
+        let tries = Tries { noted: snap.tree.moves(), moved: std::cell::Cell::new(false) };
+        let finished = write_once(shared, snap, epoch, grant, indexes, p, &tries);
+        round += 1;
+        if !tries.moved.get() || round >= layout_write::ROUNDS {
+            return finished;
+        }
+        indexes.clear();
+    }
+}
+
+/// What one try of [`write_one`] knows about the moves: the count noted before the folder was worked out, and whether the lock was taken with another count.
+struct Tries {
+    noted: u64,
+    moved: std::cell::Cell<bool>,
+}
+
+/// One try of [`write_one`]: `tries.moved` is set when the lock was taken and the count of moves was not `tries.noted` any more, so nothing was written.
+fn write_once(shared: &Shared, snap: &Snapshot, epoch: u64, grant: &Grant, indexes: &mut HashMap<(PathBuf, String), Index>, p: &VaultPropose, tries: &Tries) -> Finished {
     let refused = |why: String| Finished { outcome: Outcome::Refused { id: p.id.clone(), why }, text: None };
     let (Some(support), Some(parts)) = (&snap.layout, &p.layout) else { return refused("the manifest of this add-on has no note_layout".into()) };
     let layout = match support.families.get(p.family.as_deref()) {
@@ -371,8 +395,15 @@ fn write_one(shared: &Shared, snap: &Snapshot, epoch: u64, grant: &Grant, indexe
         Index::scan(&snap.root.join(&folder), layout, &skip)
     };
     let index = index_of(shared, indexes, &snap.root, layout, &folder, &skip);
-    let hold = || hold_tree(shared, &snap.tree, epoch);
-    let ctx = layout_write::Ctx { layout, account: &folder, fetch: support.fetch.as_deref(), max_file_bytes: support.max_file_bytes, item, rescan: Some(&rescan), hold: &hold, scratch: &snap.scratch };
+    let hold = || {
+        let guard = hold_tree(shared, &snap.tree, epoch)?;
+        if guard.moves() != tries.noted {
+            tries.moved.set(true);
+            return Err("a folder of the vault was renamed or moved meanwhile: nothing was written, the note is worked out again".to_string());
+        }
+        Ok(guard)
+    };
+    let ctx = layout_write::Ctx { layout, account: &folder, fetch: support.fetch.as_deref(), max_file_bytes: support.max_file_bytes, item, rescan: Some(&rescan), hold: &hold, scratch: &snap.scratch, failed: &snap.failed };
     match layout_write::write(&snap.root, &ctx, index, parts) {
         Ok(w) => Finished {
             outcome: Outcome::Layout { account: p.account.clone(), family: layout.family_name().to_string(), id: p.id.clone(), path: w.path, change: w.change, conflicts: w.conflicts, files_skipped: w.files_skipped },

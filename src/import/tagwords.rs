@@ -395,12 +395,21 @@ impl TagLearner {
     /// state file, an undo history), so that opening a folder as a vault writes nothing into it
     /// (VAULT-033, #595). Until then they stay in memory, and the next `tick` after the folder is
     /// there saves them.
-    fn keep(&mut self, root: &std::path::Path, problems: &mut Vec<String>) {
+    fn keep(&mut self, root: &std::path::Path, tree: Option<&crate::git::TreeLock>, problems: &mut Vec<String>) {
         let Some(tw) = &self.words else { return };
         if !root.join(".shale").is_dir() {
             self.unsaved = true;
             return;
         }
+        // the file is written under the lock on the vault's files, tried once (SYNC-146): while another job has it the words stay unsaved, and the next tick tries again
+        let _held = match tree.map(crate::git::TreeLock::try_hold) {
+            Some(None) => {
+                self.unsaved = true;
+                return;
+            }
+            Some(held) => held,
+            None => None,
+        };
         self.unsaved = false;
         if let Err(e) = save(root, tw) {
             problems.push(format!("Could not save the tag words: {e}"));
@@ -431,9 +440,9 @@ impl TagLearner {
         self.job.is_some() || vault.is_some_and(|v| self.root.as_deref() != Some(v.root.as_path()) || self.due(v))
     }
 
-    /// Learn the words again now and then (in the background), and keep them in the vault.
-    /// Returns what went wrong, for the person to see.
-    pub fn tick(&mut self, vault: Option<&crate::vault::Vault>, busy: &crate::busy::Busy) -> Vec<String> {
+    /// Learn the words again now and then (in the background), and keep them in the vault, under `tree` (the lock on the vault's files; none: a test of the words
+    /// on their own). Returns what went wrong, for the person to see.
+    pub fn tick(&mut self, vault: Option<&crate::vault::Vault>, busy: &crate::busy::Busy, tree: Option<&crate::git::TreeLock>) -> Vec<String> {
         let mut problems = Vec::new();
         if let Some(l) = &self.job {
             match l.rx.try_recv() {
@@ -447,7 +456,7 @@ impl TagLearner {
                     self.words = Some(tw);
                     self.job = None;
                     if let Some(v) = vault {
-                        self.keep(&v.root, &mut problems);
+                        self.keep(&v.root, tree, &mut problems);
                     }
                 }
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => self.job = None,
@@ -456,7 +465,7 @@ impl TagLearner {
         }
         let Some(v) = vault else { return problems };
         if self.unsaved && self.root.as_deref() == Some(v.root.as_path()) {
-            self.keep(&v.root, &mut problems);
+            self.keep(&v.root, tree, &mut problems);
         }
         if self.root.as_deref() != Some(v.root.as_path()) {
             // another vault: start with what was learned there before
@@ -539,17 +548,17 @@ mod tests {
         let busy = Busy::default();
         let mut learner = TagLearner::new();
         let start = std::time::Instant::now();
-        learner.tick(Some(&v), &busy);
+        learner.tick(Some(&v), &busy, None);
         while busy.is_running(&TAG_LEARNING) {
             assert!(start.elapsed() < Duration::from_secs(20), "learning ends");
-            assert!(learner.tick(Some(&v), &busy).is_empty());
+            assert!(learner.tick(Some(&v), &busy, None).is_empty());
             std::thread::sleep(Duration::from_millis(2));
         }
         assert!(learner.words.is_some(), "the words are learned");
         assert!(!d.join(".shale").exists(), "a folder that is only opened gets no .shale/ for them");
         // the vault gets a `.shale/` (settings, state, an undo history): the next tick keeps the words in it
         std::fs::create_dir_all(d.join(".shale")).unwrap();
-        assert!(learner.tick(Some(&v), &busy).is_empty());
+        assert!(learner.tick(Some(&v), &busy, None).is_empty());
         assert!(file_in(&d).exists(), "kept once the vault has its own .shale/");
     }
 
@@ -561,7 +570,7 @@ mod tests {
         std::fs::create_dir_all(d.join(".shale")).unwrap();
         let busy = Busy::default();
         let mut learner = TagLearner::new();
-        learner.tick(Some(&v), &busy);
+        learner.tick(Some(&v), &busy, None);
         let info = busy.info(&TAG_LEARNING).expect("learning is a task from its start");
         assert_eq!((info.label.as_str(), info.cancellable), ("Learning the words of the tags…", true));
         // the clock is given: it is quick, so it is not shown at first, and shown when it has taken long
@@ -572,7 +581,7 @@ mod tests {
         let start = std::time::Instant::now();
         while busy.is_running(&TAG_LEARNING) {
             assert!(start.elapsed() < Duration::from_secs(20), "learning ends");
-            assert!(learner.tick(Some(&v), &busy).is_empty());
+            assert!(learner.tick(Some(&v), &busy, None).is_empty());
             std::thread::sleep(Duration::from_millis(2));
         }
         assert!(file_in(&d).exists(), "the words are written when the task has ended");
@@ -615,7 +624,7 @@ mod tests {
         assert!(cancel.is_cancelled());
         // the job ends early, with nothing
         tx.send(Ok(None)).unwrap();
-        assert!(learner.tick(Some(&v), &busy).is_empty(), "no message for a Cancel the person asked for");
+        assert!(learner.tick(Some(&v), &busy, None).is_empty(), "no message for a Cancel the person asked for");
         assert!(learner.words.is_none() && !learner.running() && !busy.is_running(&TAG_LEARNING));
         assert!(!file_in(&d).exists(), "nothing is written");
     }
@@ -658,5 +667,30 @@ mod tests {
         for note in &input {
             assert!(v.notes.values().any(|n| Arc::ptr_eq(note, n)), "the very Arc of the index, not a copy of its text");
         }
+    }
+
+    // spec: SYNC-146, TAG-003
+    #[test]
+    fn sync_146_learned_words_are_not_written_while_another_job_has_the_lock_and_are_written_once_when_it_is_let_go() {
+        let (v, d) = vault_with_notes("busy-lock");
+        std::fs::create_dir_all(d.join(".shale")).unwrap();
+        let (busy, tree) = (Busy::default(), crate::git::TreeLock::for_vault(&d));
+        let other = tree.try_hold().unwrap();
+        let mut learner = TagLearner::new();
+        let start = std::time::Instant::now();
+        learner.tick(Some(&v), &busy, Some(&tree));
+        while busy.is_running(&TAG_LEARNING) {
+            assert!(start.elapsed() < Duration::from_secs(20), "learning ends");
+            learner.tick(Some(&v), &busy, Some(&tree));
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        // the break: in `keep` write the file without `try_hold` on the lock
+        learner.tick(Some(&v), &busy, Some(&tree));
+        assert!(learner.words.is_some(), "the words are learned");
+        assert!(!file_in(&d).exists(), "nothing was written while the other job had the lock");
+        assert!(learner.unsaved, "and they stay unsaved");
+        drop(other);
+        assert!(learner.tick(Some(&v), &busy, Some(&tree)).is_empty());
+        assert!(file_in(&d).exists() && !learner.unsaved, "written when the lock was let go");
     }
 }

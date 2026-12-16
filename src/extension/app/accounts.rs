@@ -19,12 +19,15 @@ use crate::logins::Login;
 use crate::vault::Vault;
 use crate::vault_state::VaultSettings;
 use serde_json::{json, Map, Value};
-use shale_source_protocol::{feature, methods, InvokeParams, Manifest, NeedsConfirm};
+use shale_source_protocol::{methods, InvokeParams, Manifest, NeedsConfirm};
 use std::collections::BTreeMap;
 use std::io;
 use std::path::Path;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use zeroize::Zeroizing;
+
+/// How old the last run of an account may be before a view that is on screen asks for another (FRG-201).
+const STALE_AFTER: Duration = Duration::from_secs(60);
 
 /// What a scheduled cleanup asks of an add-on's cache (USE-029, EXT-102): which cache, how old a note may be and what happens to an older one.
 pub struct Prune<'a> {
@@ -80,13 +83,10 @@ fn has_accounts(m: &Manifest) -> bool {
 }
 
 /// The features a call of the form needs the add-on to speak (EXT-390): none for most add-ons; a calendar add-on's `invoke` asks the host for the versions of items,
-/// writes and the discovery of collections (EXT-192, CalDAV's `NEEDED`), which the call then announces.
+/// writes and the discovery of collections (EXT-192, CalDAV's `NEEDED`). They are the shared list of the calendar family (`accounts::family_features`, #1478), the one
+/// the other calls of the host announce.
 pub(super) fn form_needs(m: &Manifest) -> Vec<&'static str> {
-    if m.families.contains(&shale_source_protocol::Family::Icalendar) {
-        vec![feature::ITEM_VERSIONS, feature::ITEM_WRITE, feature::COLLECTION_DISCOVERY]
-    } else {
-        Vec::new()
-    }
+    accounts::family_features(Some(m)).to_vec()
 }
 
 /// The account `account` of add-on `addon` is gone: the answers about its redirects go too (SEC-066, #1455). A list that cannot be written keeps them, which
@@ -516,6 +516,17 @@ impl AddonsApp {
         self.scheduler.forget(id, account);
         self.drop_waiting_of_account(id, account);
         forget_redirects(id, account);
+        // the account's rows and its token leave the index, whether or not the helper runs (FRG-010): a wired add-on drops them from its index in memory and saves it, one
+        // that is not wired (switched off) has them taken out of its index file
+        match self.wired.get_mut(id) {
+            Some(w) => w.forget_account(account),
+            None => {
+                let file = crate::extension::launch::work_dir(&self.env.data_root, id).join("index.json");
+                if let Err(e) = crate::extension::services::index::Index::forget_in_file(&file, account) {
+                    tracing::warn!("the index of an add-on could not be cleaned of a removed account: {e}");
+                }
+            }
+        }
         if self.start(id, enabled, waker).is_ok() {
             if let (Some(r), Ok(params)) = (self.hosts.get(id), serde_json::to_value(InvokeParams { account: account.to_string(), action: methods::ACCOUNT_REMOVED.to_string(), items: vec![], params: json!({}), record: None })) {
                 // (the answer is not waited for: an add-on that does not know the action says so and nothing is lost)
@@ -609,9 +620,16 @@ impl AddonsApp {
         Ok(record)
     }
 
-    /// The add-on has a run or a retention going, or something waits for it: what is asked for now waits behind it (EXT-412).
+    /// The add-on has a run or a retention going, something waits for it, or a request that was sent under an earlier binding of the services to a vault is still
+    /// open: what is asked for now waits behind it (EXT-412).
     pub(super) fn waits_for_others(&self, id: &str) -> bool {
-        self.scheduler.busy_for(id) || self.queue.has_any(id)
+        self.scheduler.busy_for(id) || self.queue.has_any(id) || self.earlier_request_open(id)
+    }
+
+    /// A request of add-on `id` that was sent under an earlier binding of its services than the bound one has not ended (EXT-411, EXT-412): its `vault/*` requests of
+    /// a run that starts now would be refused, and the interval of the run lost.
+    pub(super) fn earlier_request_open(&self, id: &str) -> bool {
+        self.hosts.get(id).is_some_and(|r| r.services.earlier_open())
     }
 
     /// The refusals of a sync of an account that has a run or a retention of its own going: they hold whether or not the sync would have to wait.
@@ -632,11 +650,16 @@ impl AddonsApp {
         let running = self.hosts.get(id).ok_or("the add-on did not start")?;
         running.services.bind(Some(vault), &addons_folder);
         let requester = running.host.requester();
+        // the run asks for the cursors the index holds for `*` (EXT-310); an account that runs again takes its batches again (FRG-010)
+        if let Some(w) = self.wired.get(id) {
+            w.readmit_account(account);
+        }
+        let token = self.index(id).and_then(|handle| handle.with(|index| index.token(account, super::scheduler::COLLECTION).map(str::to_string)));
         // the proposals the host accepted and has not written (EXT-289): named to the run; never while a run of the account is going, whose
         // own list this would replace
         self.same_account_refusal(id, account)?;
         let pending = running.services.pending(account);
-        let target = Target { confirmed, manual, pending, ..target_of(vault, record, self.env.installer.manifest(id).as_ref(), self.horizons.get(id).copied()) };
+        let target = Target { confirmed, manual, pending, token, ..target_of(vault, record, self.env.installer.manifest(id).as_ref(), self.horizons.get(id).copied()) };
         let waker = env.waker.clone();
         self.scheduler.start(requester, id, account, vault, &target, move || waker())
     }
@@ -650,19 +673,60 @@ impl AddonsApp {
             self.drop_waiting_for_switch(None, false);
             return Vec::new();
         };
+        // (a run of the line that starts now counts its interval from this frame, not from the one it was asked for in)
+        self.scheduler.tell_time(now);
         let mut started = self.run_queue(addons, enabled, root, me, waker);
         for id in enabled {
             if !self.is_installed(id) || self.is_stopped_by_person(id) || !self.syncs_here(root, id, me) {
                 continue;
             }
+            // (an account saved before the add-on declared `poll_minutes` has the field's default, EXT-310)
+            let schema = self.manifest(id).and_then(|m| m.account_schema);
             for account in model::read(addons, id) {
+                let account = super::scheduler::with_poll_default(account, schema.as_ref());
                 // (a sync that waits is not due again: it starts when its turn comes, and its interval counts from then, EXT-412)
-                if !self.queue.has_sync(id, &account.id) && self.scheduler.due(id, &account, root, now) && self.sync_now(addons, id, &account.id, root, false, &RunEnv { enabled, waker }).is_ok() && !started.contains(id) {
-                    started.push(id.clone());
+                if self.queue.has_sync(id, &account.id) || !self.scheduler.due(id, &account, root, now) {
+                    continue;
+                }
+                match self.sync_now(addons, id, &account.id, root, false, &RunEnv { enabled, waker }) {
+                    Ok(()) if !started.contains(id) => started.push(id.clone()),
+                    Ok(()) => {}
+                    // (a start that fails before the run begins is not tried again for a minute, whatever the interval; one that waits in the line did not fail, EXT-412)
+                    Err(_) => self.scheduler.tried(id, &account.id, root, now),
                 }
             }
         }
         started
+    }
+
+    /// A view of add-on `id` is on screen: its accounts whose last run started a minute ago or more (or none in this session) are run again (FRG-201), like any run: one per
+    /// account, only on the computer that syncs the vault, and never while one goes or waits for a yes. The add-on is named by the caller; nothing here knows it.
+    pub fn refresh_when_stale(&mut self, addons: &Map<String, Value>, enabled: &[String], vault: Option<&Path>, me: &str, waker: &Waker, (now, id): (Instant, &str)) {
+        let Some(root) = vault else { return };
+        if !enabled.iter().any(|e| e == id) || !self.is_installed(id) || self.is_stopped_by_person(id) || !self.syncs_here(root, id, me) {
+            return;
+        }
+        self.scheduler.tell_time(now);
+        for account in model::read(addons, id) {
+            // (a run that waits for the add-on to be free is asked for already: it starts when its turn comes, EXT-412)
+            if self.queue.has_sync(id, &account.id) || !self.scheduler.stale(id, &account.id, root, now, STALE_AFTER) {
+                continue;
+            }
+            // (a run that cannot start says why in the account's row at the next try; the view does not tell the person, and the try is not made again for a minute)
+            if self.sync_now(addons, id, &account.id, root, false, &RunEnv { enabled, waker }).is_err() {
+                self.scheduler.tried(id, &account.id, root, now);
+            }
+        }
+    }
+
+    /// The index of add-on `id` for the comparison of its followed notes with it (FRG-203): only while the add-on is installed, switched on, not stopped by the person and wired, and
+    /// only on the computer that syncs the vault at `vault` (`me`); none otherwise, so the notes are left as they are. It reads nothing and starts nothing.
+    pub fn index_for_updates(&mut self, enabled: &[String], vault: Option<&Path>, me: &str, id: &str) -> Option<&'static super::IndexHandle> {
+        let root = vault?;
+        if !enabled.iter().any(|e| e == id) || !self.is_installed(id) || self.is_stopped_by_person(id) || !self.syncs_here(root, id, me) {
+            return None;
+        }
+        self.index(id)
     }
 
     /// Every frame: the syncs that ended (the window tells a failure once, ZAM-035).
@@ -730,7 +794,7 @@ impl AddonsApp {
             if self.queue.has_retention(id, &account.id, job.cache) {
                 return Err("the retention of this account is waiting already".to_string());
             }
-            let work = Work::Retention { cache: job.cache.to_string(), months: job.months, action: job.action.clone() };
+            let work = Work::Retention { cache: job.cache.to_string() };
             self.queue.push(Entry { addon: id.to_string(), account: account.id.clone(), vault: vault.to_path_buf(), work });
             return Ok(());
         }
@@ -802,8 +866,10 @@ impl AddonsApp {
             return;
         }
         let Some(record) = model::read(addons, id).into_iter().find(|a| a.id == account) else { return };
+        // (the interval is the one `schedule` counts with, the default of `poll_minutes` included, EXT-310)
+        let record = super::scheduler::with_poll_default(record, self.manifest(id).and_then(|m| m.account_schema).as_ref());
         for entry in taken {
-            self.scheduler.counts_as_started(id, &record, &entry.vault, Instant::now());
+            self.scheduler.counts_as_started(id, &record, &entry.vault);
         }
     }
 

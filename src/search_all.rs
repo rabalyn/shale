@@ -183,7 +183,8 @@ impl Ctx<'_> {
     /// removed (or the vault is another). The mail and post indexes do not count their changes,
     /// so a new mail or post (and a chat message that was loaded) shows when the text is typed again.
     pub fn stamp(&self) -> (u64, u64) {
-        (self.vault.uid, self.vault.generation)
+        // (hits that an add-on's server search gave late move the second number too, so the list is made again for the same text, FRG-202)
+        (self.vault.uid, self.vault.generation ^ crate::search_sources::late_hits().rotate_left(40))
     }
 
     /// Is a chat account set up? Then Chat has a button and its loaded messages are searched.
@@ -554,6 +555,28 @@ fn foreign_text(checked: &Checked, expr: &Expr, fields: &[(&str, &str)]) -> Resu
     Ok(parts.join(" "))
 }
 
+/// The one add-on source that `query` lists alone and the text [`search_within`] gives it, none when it lists anything else, is blank or is not valid. It gets the text the very
+/// same way, so what a view says is asked is what the search of its list is for. No add-on is named: the source is any whose search is an add-on's (FRG-202).
+pub fn chosen_addon(query: &Query) -> Option<(crate::registry::Key, String)> {
+    if query.is_blank() {
+        return None;
+    }
+    let checked = &*query.check();
+    let expr = checked.expr()?;
+    let listed = query.listed();
+    let kind = Kind::all().find(|k| matches!(k.source().how, Searches::Addon(_)) && listed == Selection::only(*k))?;
+    let text = foreign_text(checked, expr, &[]).ok()?;
+    let text = text.trim();
+    (!text.is_empty()).then(|| (kind.source().key.clone(), text.to_string()))
+}
+
+/// A view of the search draws `query`: says what it asks of an add-on's server ([`crate::search_sources::search_drawn`]) and gives the query back, so that a caller that must
+/// not grow has no line to add.
+pub fn note_drawn(query: Query<'_>) -> Query<'_> {
+    crate::search_sources::search_drawn(chosen_addon(&query));
+    query
+}
+
 /// Search every source for the query, without its prefix: notes, then mail (while the mail
 /// store is open), then posts. Which of them are listed is [`Query::listed`]'s to say. None when
 /// `cancel` was set: the search was given up and its hits are not to be used (QUERY-017).
@@ -606,7 +629,8 @@ pub fn search_within(notes: &Snapshot, mail: Option<&Connection>, posts: Option<
             Ok(text) => {
                 let found = match how {
                     Searches::Text { run, .. } => run(&stores, &Query { text: &text, ..*query }),
-                    Searches::Addon(addon) => Some(addon.run(&text, query.limit)),
+                    // (an add-on is told whether the person chose it alone: only then may it ask a server for the text, FRG-202)
+                    Searches::Addon(addon) => Some(addon.run_chosen(&text, query.limit, query.listed() == Selection::only(kind))),
                     Searches::Notes => None,
                 };
                 if let Some(mut found) = found {
@@ -1243,6 +1267,18 @@ mod tests {
         assert_eq!(hits.iter().map(|h| h.title.as_str()).collect::<Vec<_>>(), ["banana task", "more banana"]);
         assert_eq!(all_hits(&ctx, &Query::picker("m: subject:banana")).iter().map(|h| h.title.as_str()).collect::<Vec<_>>(), ["Banana order"], "a prefix, then a field of mail");
     }
+    // spec: FRG-202
+    #[test]
+    fn frg_202_the_state_of_the_data_moves_when_hits_of_an_add_on_come_late() {
+        let (v, _dir) = properties_fixture();
+        let posts = PostIndex::in_memory();
+        let ctx = Ctx { vault: &v, mail: None, posts: &posts, chat: None };
+        let before = ctx.stamp();
+        crate::search_sources::late_hits_arrived();
+        assert_ne!(ctx.stamp(), before, "late hits: the list is made again for the same text");
+        assert_eq!(ctx.stamp().0, before.0, "it is still the same vault");
+    }
+
     // spec: QUERY-006, QUERY-031
     // spec: QUERY-006
     #[test]

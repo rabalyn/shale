@@ -21,6 +21,8 @@ pub enum Ask {
     OpenUrl(String),
     /// the page of an add-on in the settings, to install or switch it on
     OpenAddon(String),
+    /// open the note that Follow made of an item (FRG-203): its vault-relative path
+    OpenNote(std::path::PathBuf),
 }
 
 /// The title of a forge tab.
@@ -112,4 +114,5 @@ fn with_account(ui: &mut Ui, st: &mut ForgeState, r: &ForgeRef, asks: &mut Vec<A
         }
         None => list::show(ui, st, r),
     }
+    super::composer::new_dialog(ui, st);
 }

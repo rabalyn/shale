@@ -155,6 +155,12 @@ impl NoteDoc {
         NoteDoc { base: crate::vault::Stamp::of(&text), text: text.into(), dirty: false, last_edit: crate::scheduler::now(), unreadable, kept: None, save_error: None, retry: Default::default(), heading_bar: Default::default(), reloads: 0 }
     }
 
+    /// Is the index's entry `n` one that has no text because Shale's reading failed on exactly the text of this buffer (DATA-034, #1506)? The buffer is the person's own copy of
+    /// the file then and is kept as it is: taking the entry's empty text would lose it.
+    pub fn holds_failed_text(&self, n: &crate::vault::NoteIndex) -> bool {
+        self.unreadable.is_none() && n.failed_on(self.base)
+    }
+
     /// Take the text now on disk and drop what the buffer held: its unsaved edits go with it. Only for a caller that has no edits to keep, or has put them
     /// somewhere else (a conflict copy that was written); for a file that Shale changed itself it is [`NoteDoc::reload_clean`] (#1372).
     ///
@@ -312,6 +318,9 @@ pub(crate) mod sink_note_bar;
 mod sink_note_bar_ui_tests;
 #[cfg(test)]
 mod sink_plan_cache_tests;
+mod sink_review;
+#[cfg(test)]
+mod sink_review_ui_tests;
 mod sinks;
 #[cfg(test)]
 mod sinks_rows_tests;
@@ -371,6 +380,9 @@ mod chat_questions_tests;
 mod chat_tests;
 mod event_people;
 mod forge;
+mod forge_palette;
+#[cfg(test)]
+mod forge_tests;
 mod idle;
 mod open_program;
 #[cfg(all(test, target_os = "linux"))]
@@ -386,6 +398,8 @@ mod person_note;
 mod pick;
 mod rescan;
 mod rescan_watch;
+#[cfg(test)]
+mod retention_window_tests;
 mod screenshot;
 mod settle;
 mod social;
@@ -769,6 +783,8 @@ pub enum Action {
     Toast(String),
     /// open a web or mail address (checked, see `opener`)
     OpenUrl(String),
+    /// a click on an address that an add-on knows (a chip, FRG-206): open the thing it names in the window of the add-on; the browser when it is not known any more
+    OpenChip(String),
     /// make a contact note in the people folder (from `[[p Name`)
     CreatePerson(String),
     /// the list of `[[` made the link `[[name]]` in `from` (the cursor is after it, at char `cursor`) and the note it names is to be made (EDIT-001)
@@ -1905,6 +1921,7 @@ impl ShaleApp {
         }
         self.vdata = d;
         // the graph views of the vault: their files are read, and the old keys of the settings become the first view (LINK-047)
+        self.graphs.set_tree(self.sync.tree.clone());
         let (migrated, problems) = self.graphs.open_vault(root, self.persist_config, &mut self.vdata.settings);
         for p in problems {
             self.toast(p);
@@ -1961,9 +1978,11 @@ impl ShaleApp {
         }
         // nothing of the vault being left stays (VAULT-037)
         self.drop_vault_state();
+        // the lock of this vault: a job of a vault that was left keeps its own, and a job of this same vault that still runs has this one (SYNC-145)
+        self.sync.tree.set(crate::git::TreeLock::for_vault(&v.root));
         self.load_vault_data(&v.root);
         self.calendar.vault_root = Some(v.root.clone());
-        self.calendar.tree = Some(self.sync.tree.clone());
+        self.calendar.tree = self.sync.tree.clone();
         self.vault = Some(v);
         if known {
             // a folder that is new to the list and lies in or around another vault: warned once (VAULT-039)
@@ -2262,7 +2281,7 @@ impl ShaleApp {
         // a buffer without edits that is behind the index (the file was replaced since it
         // was loaded) takes the index text instead of showing a stale one
         if let (Some(doc), Some(n)) = (self.notes.get_mut(rel), self.vault.as_ref().and_then(|v| v.notes.get(rel))) {
-            if !doc.dirty && (doc.unreadable != n.unreadable || doc.base != crate::vault::Stamp::of(&n.text)) {
+            if !doc.dirty && !doc.holds_failed_text(n) && (doc.unreadable != n.unreadable || doc.base != crate::vault::Stamp::of(&n.text)) {
                 doc.reload_dropping_edits(n.text.clone(), n.unreadable.clone());
             }
         }
@@ -2800,11 +2819,12 @@ impl ShaleApp {
             doc.retry.failed(doc.last_edit, crate::scheduler::now());
             return;
         }
-        let msg = match v.save_checked(rel, &doc.text, doc.base) {
+        let msg = match v.save_buffer(rel, &doc.text, doc.base) {
             Ok(Saved::Written(stamp)) => {
                 doc.base = stamp;
-                // the note as written: a save adds `created:` and `modified:` (VAULT-045, VAULT-046), and the buffer has them too
-                if let Some(n) = v.notes.get(rel).filter(|n| n.text != doc.text) {
+                // the note as written: a save adds `created:` and `modified:` (VAULT-045, VAULT-046), and the buffer has them too. An entry that holds no text because Shale's
+                // reading of the text failed (DATA-034) is no copy of it: the person's text stays in the buffer
+                if let Some(n) = v.notes.get(rel).filter(|n| n.unreadable.is_none() && n.text != doc.text) {
                     self.undo.of(rel).rebase(&doc.text, &n.text);
                     doc.text = (n.text.clone()).into();
                 }
@@ -2819,6 +2839,8 @@ impl ShaleApp {
             }
             Ok(Saved::Conflict { copy, theirs }) => {
                 let (text, unreadable) = match theirs {
+                    // (their text may be one that Shale's reading fails on: it is shown as the scan shows it, DATA-034)
+                    Ok(t) if v.notes.get(rel).is_some_and(|n| n.failed_on(crate::vault::Stamp::of(&t))) => (String::new(), v.notes.get(rel).and_then(|n| n.unreadable.clone())),
                     Ok(t) => (t, None),
                     Err(why) => (String::new(), Some(why)),
                 };
@@ -2994,14 +3016,17 @@ impl ShaleApp {
     /// setting is on), open buffers and tabs follow. Returns what happened to links and the notes
     /// that could not be updated. No toast: the callers tell.
     pub(crate) fn rename_path(&mut self, rel: &Path, to: &Path) -> Result<(crate::vault::LinkUpdate, Vec<(PathBuf, String)>), String> {
-        let _tree = self.hold_sync_tree().ok_or("The sync is still changing files in the vault; try again in a moment")?;
+        let tree = self.hold_sync_tree().ok_or("The sync is still changing files in the vault; try again in a moment")?;
         self.flush_dirty();
         let update_links = self.cfg.update_links_on_rename;
         let v = self.vault.as_mut().ok_or("no vault")?;
         let is_dir = v.abs(rel).is_dir();
         let changed = v.rename(rel, to, update_links).map_err(|e| e.to_string())?;
+        tree.moved();
         let failed = v.failed_rewrites.clone();
         self.after_move(rel, to, is_dir, &changed.changed);
+        // (not in `after_move`, which the move of the source folders calls without the lock: only the file list and the rename mark the homes of sinks, XWIKI-148)
+        self.mark_moved_into_homes(&tree, rel, to, is_dir);
         let failed = self.rewrite_reasons(failed);
         self.remember_open_files();
         Ok((changed, failed))
@@ -3081,11 +3106,11 @@ impl ShaleApp {
         for t in self.all_tabs_mut() {
             t.editor.fold.moved(remap);
         }
-        for k in self.vdata.state.folds.keys().cloned().collect::<Vec<_>>() {
-            if let (Some(nk), Some(v)) = (remap(Path::new(&k)), self.vdata.state.folds.remove(&k)) {
-                self.vdata.state.folds.insert(rel_to_string(&nk), v);
-            }
-        }
+        // (asked first: the folds of a note that does not move stay, #1397; a stale entry at a target is replaced)
+        let folds = &mut self.vdata.state.folds;
+        let moves: Vec<(String, String)> = folds.keys().filter_map(|k| remap(Path::new(k)).map(|nk| (k.clone(), rel_to_string(&nk)))).collect();
+        let taken: Vec<(String, Vec<crate::fold::Key>)> = moves.into_iter().filter_map(|(k, nk)| folds.remove(&k).map(|v| (nk, v))).collect();
+        folds.extend(taken);
         // the notes the graphs leave out follow the move (LINK-030)
         crate::graph::left_out::moved(&mut self.vdata.settings.graph_left_out, remap);
         self.move_buffers(&remap);
@@ -3114,7 +3139,6 @@ impl ShaleApp {
                 self.tree.expanded.insert(to.join(rest));
             }
         }
-        self.mark_moved_into_homes(rel, &to, is_dir);
         self.history_renamed(rel, &to, changed);
     }
 
@@ -3123,7 +3147,7 @@ impl ShaleApp {
         if rel.parent().unwrap_or(Path::new("")) == into {
             return Ok(rel.to_path_buf());
         }
-        let _tree = self.hold_sync_tree().ok_or("The sync is still changing files in the vault; try again in a moment")?;
+        let tree = self.hold_sync_tree().ok_or("The sync is still changing files in the vault; try again in a moment")?;
         self.flush_dirty();
         // a note moved into an own address book becomes a person note without its date prefix (PPL-024)
         let person = self.person_move(rel, into)?;
@@ -3136,8 +3160,10 @@ impl ShaleApp {
             None => v.move_into(rel, into),
         }
         .map_err(|e| e.to_string())?;
+        tree.moved();
         let failed = v.failed_rewrites.clone();
         self.after_move(rel, &to, is_dir, &changed.changed);
+        self.mark_moved_into_homes(&tree, rel, &to, is_dir);
         let failed = self.rewrite_reasons(failed);
         if let Some(m) = rewrite_problems("Moved", &changed.changed, &failed) {
             self.toast(format!("{m}{}", formula_problems(&changed)));
@@ -3149,10 +3175,9 @@ impl ShaleApp {
         let place = if into.as_os_str().is_empty() { "the vault".to_string() } else { format!("“{}”", rel_to_string(into)) };
         self.toast(format!("Moved “{name}” to {place}{}{}{}", links_message(&changed), formula_problems(&changed), self.left_addons_notice(rel, &to)));
         self.remember_open_files();
-        // the note edit takes the lock on the vault's files itself, so it is let go first
-        drop(_tree);
+        // the person note is made inside the same hold as the move: a sync cannot get in between (SYNC-145)
         if let Some(p) = &person {
-            self.make_person_note(&to, p.created.as_deref());
+            self.make_person_note(&tree, &to, p.created.as_deref());
         }
         Ok(to)
     }
@@ -3165,7 +3190,12 @@ impl ShaleApp {
     }
 
     pub fn trash(&mut self, rel: &Path) {
-        let Some(_tree) = self.hold_sync_tree() else { return };
+        let Some(tree) = self.hold_sync_tree() else { return };
+        self.trash_held(&tree, rel);
+    }
+
+    /// [`Self::trash`] for a caller that has the lock on the vault's files already (`tree`): it takes none (SYNC-145).
+    pub(crate) fn trash_held(&mut self, tree: &crate::git::TreeGuard, rel: &Path) {
         self.flush_dirty();
         // unsaved edits that could not be saved must not go away with the buffer (DATA-009)
         if let Some(bad) = self.first_dirty_buffer(rel).map(|k| rel_to_string(&k)) {
@@ -3176,6 +3206,7 @@ impl ShaleApp {
         let Some(v) = self.vault.as_mut() else { return };
         match v.trash(rel) {
             Ok(in_trash) => {
+                tree.moved();
                 self.history_trashed(rel);
                 self.trashed.push(in_trash);
                 self.drop_buffers_below(rel);
@@ -3203,7 +3234,7 @@ impl ShaleApp {
     /// Put the item moved to the trash last back at its original path (VAULT-020). Refuses, and
     /// keeps it in the trash, when something is there already.
     pub fn restore_trashed(&mut self) {
-        let Some(_tree) = self.hold_sync_tree() else { return };
+        let Some(tree) = self.hold_sync_tree() else { return };
         let Some(v) = self.vault.as_mut() else { return };
         while let Some(t) = self.trashed.last().cloned() {
             if std::fs::symlink_metadata(v.abs(&t)).is_err() {
@@ -3212,6 +3243,7 @@ impl ShaleApp {
             }
             match v.restore(&t) {
                 Ok(back) => {
+                    tree.moved();
                     self.trashed.pop();
                     self.toast(format!("Restored “{}”", rel_to_string(&back)));
                 }
@@ -4304,6 +4336,7 @@ impl ShaleApp {
                         self.toast(e);
                     }
                 }
+                Action::OpenChip(url) => self.open_chip(&url),
                 Action::CreatePerson(name) => self.create_person(&name),
                 Action::CreateLinkedNote { name, from, cursor } => self.create_linked_note(&name, &from, cursor),
                 Action::ConvertCanvas { rel, new_tab } => drop(self.convert_canvas(&rel, new_tab)),
@@ -4975,6 +5008,7 @@ pub fn handle_editor_action(app_actions: &mut Vec<Action>, a: EditorAction, from
         EditorAction::OpenLink { target, heading, new_tab, at } => app_actions.push(Action::OpenLink { target, heading, at, from: Some(from.to_path_buf()), new_tab }),
         EditorAction::PaperlessPick { id, title, flip } => app_actions.push(Action::PaperlessPick { id, title, note: from.to_path_buf(), flip }),
         EditorAction::OpenUrl(url) => app_actions.push(Action::OpenUrl(url)),
+        EditorAction::OpenChip(url) => app_actions.push(Action::OpenChip(url)),
         EditorAction::OpenDay(day) => app_actions.push(Action::open_calendar_day(day)),
         EditorAction::FilesChanged => app_actions.push(Action::Rescan),
         EditorAction::Pasted(msg) => {
@@ -5005,6 +5039,7 @@ pub fn handle_reader_action(app_actions: &mut Vec<Action>, a: ReaderAction, from
         ReaderAction::OpenFile(rel) => app_actions.push(Action::Open { rel, new_tab: false }),
         ReaderAction::OpenInProgram(rel) => app_actions.push(Action::OpenInProgram(rel)),
         ReaderAction::OpenUrl(url) => app_actions.push(Action::OpenUrl(url)),
+        ReaderAction::OpenChip(url) => app_actions.push(Action::OpenChip(url)),
         ReaderAction::OpenDay(day) => app_actions.push(Action::open_calendar_day(day)),
         ReaderAction::CopyOutside(target) => app_actions.push(Action::CopyOutside { rel: from.to_path_buf(), target: Some(target) }),
     }
@@ -5049,6 +5084,8 @@ mod autosave_limit_tests;
 #[cfg(test)]
 mod close_hold_tests;
 #[cfg(test)]
+mod conflict_held_tests;
+#[cfg(test)]
 mod crash_note_tests;
 #[cfg(test)]
 mod crash_process_tests;
@@ -5074,6 +5111,8 @@ mod program_end_tests;
 mod rescan_tests;
 #[cfg(all(test, unix))]
 mod session_end_process_tests;
+#[cfg(test)]
+mod tree_vault_tests;
 #[cfg(test)]
 mod tree_wake_tests;
 #[cfg(test)]

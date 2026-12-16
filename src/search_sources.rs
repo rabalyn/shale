@@ -83,11 +83,84 @@ pub trait AddonSearch: Send + Sync {
     /// At most `limit` hits for `text`, best first; none while the index holds nothing for it.
     fn run(&self, text: &str, limit: usize) -> Vec<Hit>;
 
+    /// [`AddonSearch::run`] when the caller says whether the person chose this source alone (its prefix, or the list narrowed to it): an add-on that asks a server
+    /// for what is typed does so only then (FRG-202), since what a person looks for in their own notes is not for a server. The default does not use it.
+    fn run_chosen(&self, text: &str, limit: usize, chosen: bool) -> Vec<Hit> {
+        let _ = chosen;
+        self.run(text, limit)
+    }
+
     /// The notes of the add-on, when it is a layout-note add-on that sends no `changes` (EXT-282): the search also reads the notes that
     /// this admits, as the normal search of notes does. None for an add-on that has an index only.
     fn notes(&self) -> Option<std::sync::Arc<dyn NoteFilter>> {
         None
     }
+}
+
+/// How many times hits arrived late for a text that was searched already (the server search of an add-on that fills in below its local hits, FRG-202).
+static LATE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// An add-on has hits for a text that was searched already: the lists are made again for the text they show (the state of the data they read moved, [`late_hits`]).
+pub fn late_hits_arrived() {
+    LATE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The number of times [`late_hits_arrived`] was called: part of the state a list of hits is made for.
+pub fn late_hits() -> u64 {
+    LATE.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// How many drawn texts are remembered: more than the views one window draws in a frame.
+const MAX_DRAWN: usize = 8;
+
+/// What the views of the search over everything that were drawn say a source is asked for: see [`search_drawn`].
+#[derive(Default)]
+struct Drawn {
+    /// the add-on source and the text that the last view drawn in this frame with one asks for
+    current: Option<(Key, String)>,
+    /// what was drawn since the window last took it
+    seen: Vec<(Key, String)>,
+    /// what was drawn before that
+    known: Vec<(Key, String)>,
+}
+
+impl Drawn {
+    /// A view draws `chosen`. Whether it is new: not drawn since the last take nor before it.
+    fn note(&mut self, chosen: (Key, String)) -> bool {
+        let new = !self.known.contains(&chosen) && !self.seen.contains(&chosen);
+        if !self.seen.contains(&chosen) {
+            // (nobody takes them while the add-on that does is off: the oldest goes, so the text that is drawn stays among them and wakes the window once only)
+            if self.seen.len() >= MAX_DRAWN {
+                self.seen.remove(0);
+            }
+            self.seen.push(chosen.clone());
+        }
+        self.current = Some(chosen);
+        new
+    }
+}
+
+fn drawn() -> std::sync::MutexGuard<'static, Drawn> {
+    static DRAWN: Mutex<Drawn> = Mutex::new(Drawn { current: None, seen: Vec::new(), known: Vec::new() });
+    DRAWN.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// A view of the search over everything (the picker, the sidebar's search) is drawn now; `chosen` is the one add-on source it lists alone and the text it gives that source
+/// (`search_all::chosen_addon`), none when it lists something else or nothing. An add-on that asks a server for what is typed asks it for this and for nothing else: running a
+/// search, for whatever list, never says what is asked (FRG-202). The last view drawn in a frame that has a `chosen` wins. A text that was not drawn the frame before wakes the
+/// window once: the tick of this frame has run already.
+pub fn search_drawn(chosen: Option<(Key, String)>) {
+    let Some(chosen) = chosen else { return };
+    if drawn().note(chosen) {
+        crate::jobs::wake_window();
+    }
+}
+
+/// What the views drawn since the last call chose, once (the window calls it in every frame of an add-on that is on): none means no view that lists one add-on source alone is open.
+pub fn take_search_drawn() -> Option<(Key, String)> {
+    let mut d = drawn();
+    d.known = std::mem::take(&mut d.seen);
+    d.current.take()
 }
 
 /// The prefix of a source that has none: no letter starts a query for it (an add-on's manifest names a letter or
@@ -1186,7 +1259,29 @@ mod tests {
         let Searches::Addon(addon) = kind.source().how else { panic!("an add-on's source searches its index") };
         let titles: Vec<String> = addon.run("printer", 10).into_iter().map(|h| h.title).collect();
         assert_eq!(titles, ["printer 0", "printer 1"]);
+        assert_eq!(addon.run_chosen("printer", 10, true).len(), 2, "a source that does not care whether it was chosen is run as before");
         assert!(field_words().all(|w| w != "printer"), "an add-on has no field words");
         assert!(unregister_live(&key));
+    }
+
+    // spec: FRG-202
+    #[test]
+    fn frg_202_hits_that_come_late_move_the_state_a_list_is_made_for() {
+        let before = late_hits();
+        late_hits_arrived();
+        late_hits_arrived();
+        assert!(late_hits() >= before + 2, "the picker and the sidebar search put it in the state their lists are made for (`search_all::Ctx::stamp`)");
+    }
+
+    // spec: FRG-202
+    #[test]
+    fn frg_202_a_drawn_text_is_new_once_also_after_many_texts_that_nobody_took() {
+        let mut d = Drawn::default();
+        let ask = |n: usize| (Key::new("other", "items").unwrap(), format!("words {n}"));
+        for n in 0..MAX_DRAWN * 3 {
+            assert!(d.note(ask(n)), "a text that was not drawn before wakes the window");
+            assert!((0..5).all(|_| !d.note(ask(n))), "the frames after it do not: {n}");
+        }
+        assert_eq!((d.seen.len(), d.current.clone()), (MAX_DRAWN, Some(ask(MAX_DRAWN * 3 - 1))));
     }
 }

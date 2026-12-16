@@ -7,14 +7,14 @@
 //! - [`checked_path`]: the file is reached only through the vault's path type ([`VaultPath`], VAULT-018): no `..`, no
 //!   absolute path, no symbolic link out of the vault, nothing hidden (`.shale/`, the credentials folders) (CHAT-527).
 //! - [`prepare`]: the file as it is now (size, a hash of its bytes) and, for a note, the personal-data check of #835,
-//!   **the same function** the publishing check uses ([`personal_data::scan_files`], CHAT-526).
+//!   **the same function** the publishing check uses ([`personal_data::scan_files_with`], CHAT-526).
 //! - [`read_confirmed`]: the bytes that go out are read **at the moment of sending**, and only when they are the bytes
 //!   that were confirmed (the size and the hash are rechecked, CHAT-524).
 
 use super::markdown;
 use crate::limits;
 use crate::markdown::private_count::{self, PrivateCount};
-use crate::personal_data::{self, Finding, Kind, ScanFile};
+use crate::personal_data::{self, Finding, Kind, KnownSource, ScanFile};
 use crate::vault::{rel_to_string, Lookup, Vault};
 use crate::vault_path::VaultPath;
 use std::ops::Range;
@@ -335,10 +335,14 @@ fn below(path: &str, dir: &str) -> bool {
 }
 
 /// Look at a file before the dialog asks (CHAT-525, CHAT-526): read it through the vault's path type, hash it, and for a
-/// note run **the personal-data check of #835** ([`personal_data::scan_files`], the function that publishing and the push
+/// note run **the personal-data check of #835** ([`personal_data::scan_files_with`], the function that publishing and the push
 /// of git sync call) on its text. **Fails closed** (CHAT-526 c): a note that cannot be read, is not text, is too large for the
 /// check, or a request to stop, is an error, and an error is not sendable. A decision that #835 remembers is not used here.
-pub fn prepare(root: &Path, c: &Candidate, env: &CheckEnv, cap: u64, cancel: &AtomicBool) -> Result<Prepared, String> {
+///
+/// `contacts` are the notes of the open vault, taken by the window: the list of the vault's known contacts is built from them
+/// here, on the worker thread, and the names and street addresses in it are findings too, as in publishing and the push of git
+/// sync (SITE-100). A list that was cut at its limit is a finding of its own, for every file, so the check step is needed.
+pub fn prepare(root: &Path, c: &Candidate, env: &CheckEnv, contacts: KnownSource, cap: u64, cancel: &AtomicBool) -> Result<Prepared, String> {
     let (abs, on_disk) = checked_path(root, Path::new(&c.rel))?;
     // read with a cap, while reading: the server's limit (`cap`), and for a note the 4 MB of the check
     let bytes = match read_within(&abs, if c.note { cap.min(NOTE_CAP) } else { cap }) {
@@ -376,7 +380,13 @@ pub fn prepare(root: &Path, c: &Candidate, env: &CheckEnv, cap: u64, cancel: &At
     } else {
         ScanFile::other(&c.rel, size)
     };
-    let findings = personal_data::scan_files(&[file], &env.private_folders);
+    let known = contacts.read();
+    // (a scan that was stopped is no answer, never "nothing found")
+    let Some(found) = personal_data::scan_files_with(&[file], &env.private_folders, &known, &mut |_| !cancel.load(Ordering::SeqCst)) else {
+        return Err("The check was stopped.".into());
+    };
+    // what is about the whole check comes first: the dialog lists only the first findings
+    let findings: Vec<Finding> = personal_data::list_cut_finding(&known).into_iter().chain(found).collect();
     if guarded.is_none() {
         guarded = findings.iter().find(|f| matches!(f.kind, Kind::ImportedNote | Kind::Attachment | Kind::Contact)).map(|f| format!("it is {}", f.kind.label()));
     }
@@ -572,7 +582,7 @@ mod tests {
         let (d, _v) = vault_with("chat527-cap-vault", &[("Big.bin", &[1u8; 2048]), ("Note.md", b"words")]);
         let no = AtomicBool::new(false);
         let c = cand(d.path(), "Big.bin");
-        assert_eq!(prepare(d.path(), &c, &env(), 1024, &no).unwrap_err(), "The file is 2.0 KB and the server takes 1.0 KB at most.");
+        assert_eq!(prepare(d.path(), &c, &env(), KnownSource::empty(), 1024, &no).unwrap_err(), "The file is 2.0 KB and the server takes 1.0 KB at most.");
         // the cap is the server's limit, never more than Shale's 25 MB, and the words name the limit that refuses
         let ceiling = limits::MAX_CHAT_ATTACHMENT_BYTES;
         assert_eq!(ceiling, 25 << 20);
@@ -585,14 +595,14 @@ mod tests {
         let sparse = d.path().join("Sparse.bin");
         std::fs::File::create(&sparse).unwrap().set_len(ceiling + 1).unwrap();
         let sp = cand(d.path(), "Sparse.bin");
-        assert_eq!(prepare(d.path(), &sp, &env(), 100 << 20, &no).unwrap_err(), format!("The file is {} and Shale sends 25.0 MB at most.", size_words(ceiling + 1)));
-        let ok = prepare(d.path(), &c, &env(), 4096, &no).unwrap();
+        assert_eq!(prepare(d.path(), &sp, &env(), KnownSource::empty(), 100 << 20, &no).unwrap_err(), format!("The file is {} and Shale sends 25.0 MB at most.", size_words(ceiling + 1)));
+        let ok = prepare(d.path(), &c, &env(), KnownSource::empty(), 4096, &no).unwrap();
         assert_eq!(read_confirmed(d.path(), &c, &ok, 1024, &no), Err(ReadError::Changed), "more than the cap is not the file that was confirmed");
         // a note has the cap of the check, whatever the server takes
         let big_note = vec![b'a'; NOTE_CAP as usize + 1];
         std::fs::write(d.path().join("Note.md"), &big_note).unwrap();
         let n = cand(d.path(), "Note.md");
-        assert!(prepare(d.path(), &n, &env(), u64::MAX, &no).unwrap_err().contains("too large to be checked"));
+        assert!(prepare(d.path(), &n, &env(), KnownSource::empty(), u64::MAX, &no).unwrap_err().contains("too large to be checked"));
         // the name that goes in the event is one line without control characters
         assert_eq!(plain_name("plain name.pdf"), "plain name.pdf");
         for name in ["two\nlines\r\u{1b}[31m.txt", "tab\there\u{2028}x", "zero\u{200B}width\u{202E}.txt"] {
@@ -610,9 +620,9 @@ mod tests {
         let pointer = crate::git::lfs::test_pointer(2_000_000);
         let (d, _v) = vault_with("sync099-chat", &[("Photo.png", pointer.as_bytes()), ("Real.png", b"\x89PNG....")]);
         let no = AtomicBool::new(false);
-        let why = prepare(d.path(), &cand(d.path(), "Photo.png"), &env(), FALLBACK_CAP, &no).unwrap_err();
+        let why = prepare(d.path(), &cand(d.path(), "Photo.png"), &env(), KnownSource::empty(), FALLBACK_CAP, &no).unwrap_err();
         assert!(why.contains("“Photo.png” is not downloaded (2 MB)") && why.contains("download it in Shale first"), "{why}");
-        assert!(prepare(d.path(), &cand(d.path(), "Real.png"), &env(), FALLBACK_CAP, &no).is_ok());
+        assert!(prepare(d.path(), &cand(d.path(), "Real.png"), &env(), KnownSource::empty(), FALLBACK_CAP, &no).is_ok());
     }
 
     fn env() -> CheckEnv {
@@ -628,15 +638,15 @@ mod tests {
     fn chat_526_a_note_with_a_finding_needs_the_check_step_and_a_clean_one_does_not() {
         let (dir, _v) = vault_with("chat526-findings", &[("Clean.md", b"# Clean\nnothing here\n"), ("Dirty.md", b"mail me at anna.beispiel@example.org\nor call +49 30 1234567\n"), ("pic.png", b"\x89PNG....")]);
         let no = AtomicBool::new(false);
-        let clean = prepare(dir.path(), &cand(dir.path(), "Clean.md"), &env(), FALLBACK_CAP, &no).unwrap();
+        let clean = prepare(dir.path(), &cand(dir.path(), "Clean.md"), &env(), KnownSource::empty(), FALLBACK_CAP, &no).unwrap();
         assert!(clean.findings.is_empty() && clean.guarded.is_none() && clean.scanned && !clean.needs_check(), "{clean:?}");
-        let dirty = prepare(dir.path(), &cand(dir.path(), "Dirty.md"), &env(), FALLBACK_CAP, &no).unwrap();
+        let dirty = prepare(dir.path(), &cand(dir.path(), "Dirty.md"), &env(), KnownSource::empty(), FALLBACK_CAP, &no).unwrap();
         assert!(dirty.needs_check() && dirty.findings.iter().any(|f| f.kind == Kind::Email), "{dirty:?}");
         // the same function as publishing: the findings are what `scan_files` gives for the note's text
         let direct = personal_data::scan_files(&[ScanFile::text("Dirty.md", String::from_utf8(std::fs::read(dir.path().join("Dirty.md")).unwrap()).unwrap())], &env().private_folders);
         assert_eq!(dirty.findings, direct);
         // a picture is not scanned by content: no finding, "not checked", and it needs no step where it lies
-        let pic = prepare(dir.path(), &cand(dir.path(), "pic.png"), &env(), FALLBACK_CAP, &no).unwrap();
+        let pic = prepare(dir.path(), &cand(dir.path(), "pic.png"), &env(), KnownSource::empty(), FALLBACK_CAP, &no).unwrap();
         assert!(!pic.scanned && pic.findings.is_empty() && !pic.needs_check());
     }
 
@@ -649,7 +659,7 @@ mod tests {
         let no = AtomicBool::new(false);
         let c = cand(dir.path(), "Brief.md");
         // the break: in `prepare` read the text with `String::from_utf8` again (or lossy): the note is then refused (or the 0xDF is U+FFFD) and the address is not found
-        let seen = prepare(dir.path(), &c, &env(), FALLBACK_CAP, &no).unwrap();
+        let seen = prepare(dir.path(), &c, &env(), KnownSource::empty(), FALLBACK_CAP, &no).unwrap();
         assert!(seen.findings.iter().any(|f| f.kind == Kind::Address && f.line == 1), "{seen:?}");
         assert!(seen.needs_check() && seen.scanned);
         assert_eq!(seen.private.comments, 1, "the comment is counted in the decoded text");
@@ -667,11 +677,11 @@ mod tests {
         let no = AtomicBool::new(false);
         // the break: in `prepare` let an `Err` of `personal_data::file_text` through as an empty text (or read the note lossy): the note is then sent unchecked
         for name in ["Le.md", "Be.md", "Damaged.md"] {
-            let why = prepare(dir.path(), &cand(dir.path(), name), &env(), FALLBACK_CAP, &no).unwrap_err();
+            let why = prepare(dir.path(), &cand(dir.path(), name), &env(), KnownSource::empty(), FALLBACK_CAP, &no).unwrap_err();
             assert!(why.contains("cannot be read as text") && why.contains("not sent"), "{name}: {why}");
         }
         // the reason of a damaged note names the place
-        assert!(prepare(dir.path(), &cand(dir.path(), "Damaged.md"), &env(), FALLBACK_CAP, &no).unwrap_err().contains("damaged UTF-8"));
+        assert!(prepare(dir.path(), &cand(dir.path(), "Damaged.md"), &env(), KnownSource::empty(), FALLBACK_CAP, &no).unwrap_err().contains("damaged UTF-8"));
     }
 
     // spec: CHAT-526, #1487
@@ -679,7 +689,7 @@ mod tests {
     fn chat_572_a_valid_utf8_note_with_a_nul_byte_is_refused() {
         // needs `decode_note` to refuse every NUL (#1487, the reader of the vault); `file_text` adds no second check for notes
         let (dir, _v) = vault_with("chat571-nul", &[("Nul.md", b"text with a NUL \0 in it\n")]);
-        let why = prepare(dir.path(), &cand(dir.path(), "Nul.md"), &env(), FALLBACK_CAP, &AtomicBool::new(false)).unwrap_err();
+        let why = prepare(dir.path(), &cand(dir.path(), "Nul.md"), &env(), KnownSource::empty(), FALLBACK_CAP, &AtomicBool::new(false)).unwrap_err();
         assert!(why.contains("cannot be read as text"), "{why}");
     }
 
@@ -698,20 +708,20 @@ mod tests {
         let (dir, _v) = vault_with("chat525-count", &[("Plan.md", first.as_bytes()), ("pic.png", b"\x89PNG %%x%%")]);
         let no = AtomicBool::new(false);
         let c = cand(dir.path(), "Plan.md");
-        let seen = prepare(dir.path(), &c, &env(), FALLBACK_CAP, &no).unwrap();
+        let seen = prepare(dir.path(), &c, &env(), KnownSource::empty(), FALLBACK_CAP, &no).unwrap();
         assert_eq!((seen.private.comments, seen.private.versions, seen.private.doubt), (2, 1, None), "{seen:?}");
         assert_eq!(seen.private.words().unwrap(), "This note holds 2 comments and 1 version of your own. They are sent with the file.");
         // the bytes that go out are the file, with every comment and version in them
         assert_eq!(read_confirmed(dir.path(), &c, &seen, FALLBACK_CAP, &no).unwrap(), first.as_bytes());
         // the file changes: the next preparation counts what is on disk now
         std::fs::write(dir.path().join("Plan.md"), "just %%SECRET%%\n").unwrap();
-        let again = prepare(dir.path(), &cand(dir.path(), "Plan.md"), &env(), FALLBACK_CAP, &no).unwrap();
+        let again = prepare(dir.path(), &cand(dir.path(), "Plan.md"), &env(), KnownSource::empty(), FALLBACK_CAP, &no).unwrap();
         assert_eq!((again.private.comments, again.private.versions), (1, 0));
         assert_eq!(again.private.words().unwrap(), "This note holds 1 comment. It is sent with the file.");
         std::fs::write(dir.path().join("Plan.md"), "nothing private\n").unwrap();
-        assert_eq!(prepare(dir.path(), &cand(dir.path(), "Plan.md"), &env(), FALLBACK_CAP, &no).unwrap().private.words(), None);
+        assert_eq!(prepare(dir.path(), &cand(dir.path(), "Plan.md"), &env(), KnownSource::empty(), FALLBACK_CAP, &no).unwrap().private.words(), None);
         // a file that is no note is not counted
-        let pic = prepare(dir.path(), &cand(dir.path(), "pic.png"), &env(), FALLBACK_CAP, &no).unwrap();
+        let pic = prepare(dir.path(), &cand(dir.path(), "pic.png"), &env(), KnownSource::empty(), FALLBACK_CAP, &no).unwrap();
         assert_eq!(pic.private, PrivateCount::default());
     }
 
@@ -729,7 +739,7 @@ mod tests {
             ],
         );
         let no = AtomicBool::new(false);
-        let p = |rel: &str| prepare(dir.path(), &cand(dir.path(), rel), &env(), FALLBACK_CAP, &no).unwrap();
+        let p = |rel: &str| prepare(dir.path(), &cand(dir.path(), rel), &env(), KnownSource::empty(), FALLBACK_CAP, &no).unwrap();
         // below the archive folder: guarded by its place, whatever it says
         let archive = p("Chat/ada/Room/2026-11-28.md");
         assert!(archive.guarded.as_deref().is_some_and(|g| g.contains("saved chats")) && archive.needs_check(), "{archive:?}");
@@ -748,7 +758,7 @@ mod tests {
         let (dir, _v) = vault_with("chat526-mark", &[("Notes/Marked.md", "\u{feff}---\ntype: chat-thread\n---\nplain words\n".as_bytes())]);
         let no = AtomicBool::new(false);
         // the break: take out BOTH `strip_mark` in `ScanFile::text` and `without_mark` in `note_types::type_value`: each one alone still gives the private type (`ImportedNote`), only both together hide it and nothing is guarded
-        let marked = prepare(dir.path(), &cand(dir.path(), "Notes/Marked.md"), &env(), FALLBACK_CAP, &no).unwrap();
+        let marked = prepare(dir.path(), &cand(dir.path(), "Notes/Marked.md"), &env(), KnownSource::empty(), FALLBACK_CAP, &no).unwrap();
         assert!(marked.guarded.is_some() && marked.needs_check(), "{marked:?}");
     }
 
@@ -758,19 +768,144 @@ mod tests {
         let (dir, _v) = vault_with("chat526-closed", &[("Binary.md", &[0xff, 0xfe, 0x00, 0x80]), ("Big.md", b"x"), ("Fine.md", b"words")]);
         let no = AtomicBool::new(false);
         // a note that is not text cannot be checked: an error, which is not sendable
-        let why = prepare(dir.path(), &cand(dir.path(), "Binary.md"), &env(), FALLBACK_CAP, &no).unwrap_err();
+        let why = prepare(dir.path(), &cand(dir.path(), "Binary.md"), &env(), KnownSource::empty(), FALLBACK_CAP, &no).unwrap_err();
         assert!(why.contains("cannot be checked"), "{why}");
         // a request to stop the check is not "no findings"
         let stop = AtomicBool::new(true);
-        assert!(prepare(dir.path(), &cand(dir.path(), "Fine.md"), &env(), FALLBACK_CAP, &stop).is_err());
+        assert!(prepare(dir.path(), &cand(dir.path(), "Fine.md"), &env(), KnownSource::empty(), FALLBACK_CAP, &stop).is_err());
         // a note that is too large for the check
         let big = vec![b'a'; 4 * 1024 * 1024 + 1];
         std::fs::write(dir.path().join("Big.md"), &big).unwrap();
-        let why = prepare(dir.path(), &cand(dir.path(), "Big.md"), &env(), FALLBACK_CAP, &no).unwrap_err();
+        let why = prepare(dir.path(), &cand(dir.path(), "Big.md"), &env(), KnownSource::empty(), FALLBACK_CAP, &no).unwrap_err();
         assert!(why.contains("too large"), "{why}");
         // a file that is gone since the link was resolved
         std::fs::remove_file(dir.path().join("Fine.md")).unwrap();
-        assert!(prepare(dir.path(), &cand_of("Fine.md"), &env(), FALLBACK_CAP, &no).is_err());
+        assert!(prepare(dir.path(), &cand_of("Fine.md"), &env(), KnownSource::empty(), FALLBACK_CAP, &no).is_err());
+    }
+
+    /// The notes of the vault for the check, with an address book folder `People`.
+    fn contacts_of(vault: &Vault) -> KnownSource {
+        let book = crate::vault_state::AddressBook { name: "Book".into(), folder: "People".into(), kind: crate::vault_state::BookKind::Own, ..Default::default() };
+        KnownSource::of_vault(vault, &crate::vault_state::VaultSettings { address_books: vec![book], ..Default::default() })
+    }
+
+    fn known_kinds(p: &Prepared) -> Vec<Kind> {
+        p.findings.iter().map(|f| f.kind).filter(|k| *k == Kind::KnownContact).collect()
+    }
+
+    // spec: CHAT-526, SITE-100
+    #[test]
+    fn chat_526_a_note_that_names_a_contact_has_a_finding_and_needs_the_check_step_and_one_that_names_nobody_does_not() {
+        let (dir, vault) = vault_with(
+            "chat526-contacts",
+            &[
+                ("People/Anna Schmidt.md", b"---\nname: Anna Schmidt\n---\n"),
+                ("Team/Bernd.md", b"---\ntype: person\nname: Bernd Vogelsang\n---\n"),
+                ("Plan.md", b"lunch with Anna Schmidt tomorrow\n"),
+                ("Call.md", b"Vogelsang, Bernd rang back\n"),
+                ("Clean.md", b"lunch with Anna tomorrow, Schmidt is away\n"),
+            ],
+        );
+        let no = AtomicBool::new(false);
+        let source = contacts_of(&vault);
+        let p = |rel: &str| prepare(dir.path(), &cand(dir.path(), rel), &env(), source.clone(), FALLBACK_CAP, &no).unwrap();
+        // a contact of an address book folder, and one of a note of the type person
+        let (plan, call) = (p("Plan.md"), p("Call.md"));
+        assert_eq!((known_kinds(&plan).len(), known_kinds(&call).len()), (1, 1), "{plan:?} {call:?}");
+        assert!(plan.needs_check() && call.needs_check() && plan.guarded.is_none());
+        // the two words of a name apart, with other words between them, name nobody
+        let clean = p("Clean.md");
+        assert!(clean.findings.is_empty() && !clean.needs_check(), "{clean:?}");
+    }
+
+    // spec: CHAT-526, SITE-100
+    #[test]
+    fn chat_526_a_contact_with_an_umlaut_is_found_whatever_the_encoding_of_its_note_and_the_way_the_mark_is_written() {
+        // the contact's own note is in Windows-1252 on disk; the vault reads it as the editor does
+        let (dir, vault) = vault_with(
+            "chat526-umlaut",
+            &[
+                ("People/Kontakt.md", b"---\nname: J\xfcrgen M\xfcller\n---\nGr\xf6\xdfe \xdcber alles\n"),
+                ("Plain.md", "Mail an Jürgen Müller\n".as_bytes()),
+                ("Combined.md", "Mail an Ju\u{308}rgen Mu\u{308}ller\n".as_bytes()),
+                ("Other.md", "Mail an Jurgen Muller\n".as_bytes()),
+            ],
+        );
+        let no = AtomicBool::new(false);
+        let source = contacts_of(&vault);
+        let p = |rel: &str| prepare(dir.path(), &cand(dir.path(), rel), &env(), source.clone(), FALLBACK_CAP, &no).unwrap();
+        assert_eq!(known_kinds(&p("Plain.md")).len(), 1);
+        assert_eq!(known_kinds(&p("Combined.md")).len(), 1, "a letter and a combining mark are the same name");
+        assert!(known_kinds(&p("Other.md")).is_empty(), "another name is not found");
+    }
+
+    // spec: CHAT-526, CHAT-572, SITE-100, #1498
+    #[test]
+    fn chat_526_a_note_in_windows_1252_that_names_a_contact_has_the_finding_and_its_bytes_go_out_as_they_are() {
+        // the note that is sent is in Windows-1252 itself: 0xFC is the "ü" of the contact's name
+        let disk: &[u8] = b"Gr\xfc\xdfe aus K\xf6ln\nMail an J\xfcrgen M\xfcller schreiben\n";
+        let other: &[u8] = b"Gr\xfc\xdfe aus K\xf6ln\nMail an J\xf6rgen M\xfcller schreiben\n";
+        let contact = "---\nname: Jürgen Müller\n---\n".as_bytes();
+        let (dir, vault) = vault_with("chat526-1252", &[("People/Kontakt.md", contact), ("Brief.md", disk), ("Brief.txt", disk), ("Anderer.md", other)]);
+        let no = AtomicBool::new(false);
+        let source = contacts_of(&vault);
+        for rel in ["Brief.md", "Brief.txt"] {
+            let c = cand(dir.path(), rel);
+            // the break: in `prepare` give the check `String::from_utf8_lossy(&bytes)` instead of the text of `personal_data::file_text`: the "ü" is U+FFFD and the name is not found
+            let seen = prepare(dir.path(), &c, &env(), source.clone(), FALLBACK_CAP, &no).unwrap();
+            assert!(seen.findings.iter().any(|f| f.kind == Kind::KnownContact && f.line == 2), "{rel}: {seen:?}");
+            assert!(seen.needs_check() && seen.scanned);
+            // what is confirmed and sent is the disk, byte for byte (CHAT-524)
+            assert_eq!(seen.hash, hash(disk));
+            assert_eq!(read_confirmed(dir.path(), &c, &seen, FALLBACK_CAP, &no).unwrap(), disk);
+        }
+        let clean = prepare(dir.path(), &cand(dir.path(), "Anderer.md"), &env(), source, FALLBACK_CAP, &no).unwrap();
+        assert!(known_kinds(&clean).is_empty() && !clean.needs_check(), "another name is not found: {clean:?}");
+    }
+
+    // spec: CHAT-526, SITE-100
+    #[test]
+    fn chat_526_a_street_address_of_a_contact_and_a_name_in_the_name_of_a_picture_are_findings() {
+        let (dir, vault) = vault_with(
+            "chat526-address",
+            &[
+                ("People/Ada.md", b"---\nname: Ada Lovelace\naddress: Am Wasserturm 7, 12345 Musterstadt\n---\n"),
+                ("Meet.md", b"we meet at Am Wasserturm 7 at eight\n"),
+                ("Elsewhere.md", b"we meet at the Wasserturm\n"),
+                ("pics/Ada Lovelace.png", b"\x89PNG...."),
+                ("pics/holiday.png", b"\x89PNG...."),
+            ],
+        );
+        let no = AtomicBool::new(false);
+        let source = contacts_of(&vault);
+        let p = |rel: &str| prepare(dir.path(), &cand(dir.path(), rel), &env(), source.clone(), FALLBACK_CAP, &no).unwrap();
+        assert_eq!(known_kinds(&p("Meet.md")).len(), 1);
+        assert!(known_kinds(&p("Elsewhere.md")).is_empty());
+        // a picture is not read, but its name is looked at: the name of a contact in it needs the check step
+        let named = p("pics/Ada Lovelace.png");
+        assert!(!named.scanned && named.needs_check() && known_kinds(&named).len() == 1, "{named:?}");
+        let other = p("pics/holiday.png");
+        assert!(!other.needs_check(), "{other:?}");
+    }
+
+    // spec: CHAT-526, SITE-100
+    #[test]
+    fn chat_526_a_list_of_contacts_that_was_cut_is_a_finding_for_a_note_and_for_a_picture() {
+        let (dir, vault) = vault_with(
+            "chat526-cut",
+            &[("People/Anna Schmidt.md", b"---\nname: Anna Schmidt\n---\n"), ("People/Bernd Vogel.md", b"---\nname: Bernd Vogel\n---\n"), ("Clean.md", b"nothing\n"), ("Mail.md", b"anna@example.org\n"), ("pic.png", b"\x89PNG....")],
+        );
+        let no = AtomicBool::new(false);
+        // the limit is a parameter of the source: two names are enough to reach it
+        let cut = contacts_of(&vault).with_limit(1);
+        // (first in the list, also before what is found in the file: the dialog shows only the first findings)
+        for rel in ["Clean.md", "Mail.md", "pic.png"] {
+            let p = prepare(dir.path(), &cand(dir.path(), rel), &env(), cut.clone(), FALLBACK_CAP, &no).unwrap();
+            assert!(p.needs_check() && p.findings.first().is_some_and(|f| f.kind == Kind::Unread && f.path == personal_data::VAULT_WIDE), "{rel}: {p:?}");
+        }
+        // a list that holds everything adds nothing
+        let whole = prepare(dir.path(), &cand(dir.path(), "Clean.md"), &env(), contacts_of(&vault), FALLBACK_CAP, &no).unwrap();
+        assert!(!whole.needs_check(), "{whole:?}");
     }
 
     fn cand_of(rel: &str) -> Candidate {
@@ -783,7 +918,7 @@ mod tests {
         let (dir, _v) = vault_with("chat524-changed", &[("a/Doc.txt", b"first version")]);
         let no = AtomicBool::new(false);
         let c = cand(dir.path(), "a/Doc.txt");
-        let seen = prepare(dir.path(), &c, &env(), FALLBACK_CAP, &no).unwrap();
+        let seen = prepare(dir.path(), &c, &env(), KnownSource::empty(), FALLBACK_CAP, &no).unwrap();
         // unchanged: the bytes that were confirmed are the bytes that are read
         assert_eq!(read_confirmed(dir.path(), &c, &seen, FALLBACK_CAP, &no).unwrap(), b"first version");
         // the same size, other bytes: the hash tells
@@ -813,7 +948,7 @@ mod tests {
         std::fs::remove_file(dir.path().join("Leaf.md")).unwrap();
         std::fs::remove_file(dir.path().join("leaf.png")).unwrap();
         let no = AtomicBool::new(false);
-        let prepared = prepare(dir.path(), &hub, &env(), FALLBACK_CAP, &no).unwrap();
+        let prepared = prepare(dir.path(), &hub, &env(), KnownSource::empty(), FALLBACK_CAP, &no).unwrap();
         assert_eq!(read_confirmed(dir.path(), &hub, &prepared, FALLBACK_CAP, &no).unwrap(), b"[[Leaf]] ![[leaf.png]] [[Missing]] [[Leaf]]");
         // the source of the preparation and the read names no walk over the links or the backlinks
         let code = include_str!("attach.rs");

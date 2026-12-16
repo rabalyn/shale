@@ -5,12 +5,13 @@
 
 use super::accounts::AccountRow;
 use super::accounts_tests::account;
+use super::queue::RETENTION_OFF;
 use super::scheduler::{Done, Outcome, PruneDone};
 use super::testkit::{wait_for, waker, with_settings, Fixture, CRASH, PAPER_ACCOUNTS, RELEASE};
 use super::{AddonsApp, Prune, RunEnv};
 use crate::chat::Waker;
 use crate::extension::accounts::model;
-use crate::extension::host::Status;
+use crate::extension::host::{Pending, Status};
 use serde_json::{json, Map, Value};
 use shale_source_protocol::{methods, PruneAction};
 use std::path::{Path, PathBuf};
@@ -62,10 +63,56 @@ impl Rig {
         self.f.app.sync_now(&self.addons, ADD_ON, id, &self.root, true, &RunEnv { enabled: &self.enabled, waker: &self.w })
     }
 
-    /// The cleanup of the cache for every account.
+    /// The cleanup of the cache for every account, with the months and the action of the job that is asked for (3 months, delete).
     fn prune(&mut self) -> Vec<(String, Result<(), String>)> {
+        let root = self.root.clone();
+        self.prune_in(&root)
+    }
+
+    /// The cleanup of the cache for every account in the vault `vault`.
+    fn prune_in(&mut self, vault: &Path) -> Vec<(String, Result<(), String>)> {
         let job = Prune { addon: ADD_ON, cache: CACHE, months: 3, action: PruneAction::Delete };
-        self.f.app.prune(&self.addons, &job, &self.root, &self.enabled, &self.w)
+        self.f.app.prune(&self.addons, &job, vault, &self.enabled, &self.w)
+    }
+
+    /// The retention of the cache is on with `job` (months and action) in the settings of this frame, as the window hands it over before the line starts something;
+    /// none: it is off, or waits for the person's yes again (EXT-412).
+    fn retention(&mut self, job: Option<(u32, PruneAction)>) {
+        let on = job.map(|j| ((ADD_ON.to_string(), CACHE.to_string()), j));
+        self.f.app.set_retentions(on.into_iter().collect());
+    }
+
+    /// "Sync now" on `id` in the vault `vault`.
+    fn by_hand_in(&mut self, vault: &Path, id: &str) -> Result<(), String> {
+        self.f.app.sync_by_hand(&self.addons, ADD_ON, id, vault, &RunEnv { enabled: &self.enabled, waker: &self.w })
+    }
+
+    /// One frame of the window with `vault` as the open one: the line, then the syncs that ended.
+    fn frame_in(&mut self, vault: &Path) -> Vec<Done> {
+        self.f.app.schedule(&self.addons, &self.enabled, Some(vault), "laptop", &self.w, Instant::now());
+        self.f.app.poll_syncs()
+    }
+
+    /// Whether the scheduler would ask for a sync of `id` in `vault` now.
+    fn due_in(&mut self, vault: &Path, id: &str) -> bool {
+        self.f.app.scheduler.due(ADD_ON, &account(id), vault, Instant::now())
+    }
+
+    /// The person starts an action of `a1` in the vault that is bound now, and the add-on keeps it without an answer, as it does while it waits for its server: every
+    /// other request but a ping is answered `busy` meanwhile. Returns when the add-on has it.
+    fn hold_action(&mut self) -> Pending {
+        self.f.script.hold(&[methods::INVOKE]);
+        let pending = self.f.app.request(ADD_ON, methods::INVOKE, json!({"action": "open", "account": "a1"})).expect("the add-on is started");
+        wait_for("the add-on to have the action", || !self.f.script.seen(methods::INVOKE).is_empty());
+        self.f.script.hold(&[]);
+        pending
+    }
+
+    /// The add-on answers the action it keeps; when this returns the host has forgotten the request.
+    fn end_action(&mut self, action: Pending) {
+        self.release();
+        let answer = action.wait(Duration::from_secs(60)).expect("an answer in time");
+        assert!(answer.is_ok(), "{answer:?}");
     }
 
     /// One frame of the window: the line and the due syncs, then the syncs that ended.
@@ -181,6 +228,7 @@ fn ext_412_sync_now_on_a_second_account_waits_and_runs_as_the_person_asked_and_a
 fn ext_412_the_retentions_of_two_accounts_and_a_sync_of_one_of_them_run_one_after_the_other_and_every_retention_is_answered() {
     let mut r = Rig::new("q-prune", &["a1", "a2"]);
     r.f.script.hold(&[methods::USAGE_PRUNE]);
+    r.retention(Some((3, PruneAction::Delete)));
     assert_eq!(r.prune(), [("a1".to_string(), Ok(())), ("a2".to_string(), Ok(()))], "the second account's retention waits and is no refusal");
     r.started(1);
     // a sync of the account whose retention waits is asked for too: it waits behind it
@@ -422,6 +470,7 @@ fn ext_412_a_retention_that_waits_and_is_dropped_leaves_the_remembered_work_of_a
 fn ext_412_what_is_refused_at_asking_stays_refused_and_a_retention_that_waits_cannot_wait_twice_and_nothing_starts_while_paused() {
     let mut r = Rig::new("q-refuse", &["a1", "a2"]);
     hold_sync(&r);
+    r.retention(Some((3, PruneAction::Delete)));
     r.sync("a1").unwrap();
     r.started(1);
     assert!(r.sync("a1").unwrap_err().contains("running already"));
@@ -472,4 +521,206 @@ fn ext_412_a_scheduled_sync_that_waits_is_dropped_when_another_computer_syncs_an
     assert!(done[1].account == "a2" && matches!(done[1].outcome, Outcome::Failed(_)), "the sync the person asked for is told like a run that failed: {done:?}");
     assert!(!r.f.app.has_waiting(), "the one after it was tried in the same frame: a scheduled sync is for the computer that syncs, which is not this one");
     assert_eq!(r.f.script.events(), ["start:sync:a1", "end:sync:a1"]);
+}
+
+// spec: EXT-412, DEV-130
+#[test]
+fn ext_412_the_interval_of_a_sync_that_waited_counts_from_the_frame_in_which_it_started() {
+    let mut r = Rig::new("q-clock", &["a1", "a2"]);
+    hold_sync(&r);
+    let t0 = Instant::now();
+    let frame = |r: &mut Rig, now: Instant| r.f.app.schedule(&r.addons, &r.enabled, Some(&r.root), "laptop", &r.w, now);
+    assert_eq!(frame(&mut r, t0), [ADD_ON]);
+    r.started(1);
+    r.f.script.hold(&[]);
+    r.release();
+    assert_eq!(r.ended(1)[0].account, "a1");
+    // a2 starts ten minutes after it was asked for
+    let late = t0 + Duration::from_secs(600);
+    // the break: take `tell_time` out of `schedule` and the run counts from the frame before, t0
+    assert_eq!(frame(&mut r, late), [ADD_ON]);
+    assert_eq!(r.ended(1)[0].account, "a2");
+    assert!(!r.due("a2", t0 + Duration::from_secs(3601)), "an hour after it was asked for it is not due");
+    assert!(r.due("a2", late + Duration::from_secs(3600)), "an hour after it started it is");
+}
+
+// spec: EXT-412, EXT-310
+#[test]
+fn ext_412_a_cancelled_sync_that_waits_of_an_account_with_poll_minutes_comes_back_after_its_interval_and_not_at_once() {
+    let mut r = Rig::new("q-cancel-poll", &["a1", "a2"]);
+    let mut polled = account("a2");
+    polled.sync_hours = 0;
+    polled.values.insert("poll_minutes".into(), json!(2));
+    model::upsert(&mut r.addons, ADD_ON, polled);
+    let frame = |r: &mut Rig, now: Instant| r.f.app.schedule(&r.addons, &r.enabled, Some(&r.root), "laptop", &r.w, now);
+    // both have run once
+    r.until(2, 0);
+    hold_sync(&r);
+    r.by_hand("a1").unwrap();
+    r.started(3);
+    // its two minutes have passed: a2 waits behind a1
+    let later = Instant::now() + Duration::from_secs(130);
+    frame(&mut r, later);
+    assert!(r.row("a2").waiting);
+    r.f.app.cancel_sync(&r.addons, ADD_ON, "a2");
+    assert!(!r.row("a2").waiting);
+    // the break: count with `sync_hours` in `counts_as_started` and the next frame asks for it again
+    for second in 0..3 {
+        frame(&mut r, later + Duration::from_secs(second));
+        assert!(!r.row("a2").waiting, "{second} s after the cancel");
+    }
+    frame(&mut r, later + Duration::from_secs(120));
+    assert!(r.row("a2").waiting, "two minutes after the cancel it is due again");
+    assert_eq!(r.asked(), 3);
+}
+
+// spec: EXT-412, FRG-201
+#[test]
+fn ext_412_a_view_that_asks_for_a_fresh_index_puts_one_sync_in_the_line_and_starts_nothing_past_it() {
+    let mut r = Rig::new("q-view", &["a1", "a2"]);
+    hold_sync(&r);
+    r.sync("a1").unwrap();
+    r.started(1);
+    let t0 = Instant::now();
+    // the view is drawn for ten minutes while the add-on is at the first run
+    for minute in 0..10 {
+        r.f.app.refresh_when_stale(&r.addons, &r.enabled, Some(&r.root), "laptop", &r.w, (t0 + Duration::from_secs(minute * 60), ADD_ON));
+        assert!(r.row("a2").waiting && !r.row("a2").syncing, "minute {minute}");
+    }
+    assert_eq!(r.f.script.events(), ["start:sync:a1"], "nothing left for the add-on while it has a run");
+    r.f.script.hold(&[]);
+    r.release();
+    r.until(2, 0);
+    assert!(!r.f.app.has_waiting());
+    assert_eq!(r.f.script.events(), ["start:sync:a1", "end:sync:a1", "start:sync:a2", "end:sync:a2"], "one sync of a2, in its turn");
+}
+
+// spec: EXT-412
+#[test]
+fn ext_412_a_retention_that_waits_does_not_begin_when_it_was_switched_off_meanwhile_and_is_answered_with_the_words() {
+    let mut r = Rig::new("q-ret-off", &["a1", "a2"]);
+    r.f.script.hold(&[methods::USAGE_PRUNE]);
+    r.retention(Some((3, PruneAction::Delete)));
+    assert_eq!(r.prune(), [("a1".to_string(), Ok(())), ("a2".to_string(), Ok(()))]);
+    r.started(1);
+    // the person switched the retention off (or took the yes back) while the second account waited: the frame hands over no retention
+    r.retention(None);
+    r.f.script.hold(&[]);
+    r.release();
+    let (_, answers) = r.until(0, 2);
+    let said: Vec<_> = answers.iter().map(|a| (a.account.as_str(), a.result.clone())).collect();
+    assert_eq!(said, [("a1", Ok(0)), ("a2", Err(RETENTION_OFF.to_string()))], "the one that began is answered by the add-on, the one that waited with the words");
+    assert!(RETENTION_OFF.contains("switched off") && RETENTION_OFF.contains("yes") && RETENTION_OFF.contains("nothing was retired"), "{RETENTION_OFF}");
+    assert_eq!(r.f.script.seen(methods::USAGE_PRUNE).len(), 1, "the add-on was never asked to retire anything for the second account");
+    assert_eq!(r.f.script.events(), ["start:usage/prune:a1", "end:usage/prune:a1"]);
+    assert!(!r.f.app.has_waiting());
+}
+
+// spec: EXT-412
+#[test]
+fn ext_412_a_retention_that_waits_begins_with_the_months_and_the_action_of_the_setting_of_its_turn_and_one_that_did_not_wait_with_its_job() {
+    let mut r = Rig::new("q-ret-changed", &["a1", "a2"]);
+    r.f.script.hold(&[methods::USAGE_PRUNE]);
+    r.retention(Some((3, PruneAction::Delete)));
+    assert_eq!(r.prune(), [("a1".to_string(), Ok(())), ("a2".to_string(), Ok(()))]);
+    r.started(1);
+    // the person changed the months and the action while the second account waited
+    r.retention(Some((9, PruneAction::Anonymize)));
+    r.f.script.hold(&[]);
+    r.release();
+    r.until(0, 2);
+    let sent = r.f.script.seen(methods::USAGE_PRUNE);
+    let params: Vec<_> = sent.iter().map(|p| (p["account"].clone(), p["months"].clone(), p["action"].clone())).collect();
+    assert_eq!(params, [(json!("a1"), json!(3), json!("delete")), (json!("a2"), json!(9), json!("anonymize"))], "the first account's retention left with the job it was asked with, the second one's with the setting of its turn");
+}
+
+// spec: EXT-412, EXT-411
+#[test]
+fn ext_412_a_sync_in_a_new_vault_waits_while_an_action_of_the_vault_before_is_open_and_starts_when_it_has_ended() {
+    let mut r = Rig::new("q-action-sync", &["a1", "a2"]);
+    let action = r.hold_action();
+    // another vault is opened while the add-on waits for its server, and a sync is asked for there
+    let b = r.other.to_path_buf();
+    r.f.app.bind_vault(Some(&b), "addons");
+    r.by_hand_in(&b, "a2").expect("a sync that has to wait is no refusal");
+    assert!(r.row("a2").waiting && !r.row("a2").syncing);
+    assert!(r.due_in(&b, "a2"), "a sync that waits has not started: its interval has not begun");
+    for _ in 0..3 {
+        assert!(r.frame_in(&b).is_empty(), "nothing starts or ends while the action is open");
+    }
+    assert!(r.row("a2").waiting && r.f.app.has_waiting());
+    // (a request would have been answered `busy` and recorded)
+    assert!(r.f.script.events().is_empty(), "no request left for the sync: {:?}", r.f.script.events());
+    assert!(r.due_in(&b, "a2"), "and the interval is still not used up");
+    r.end_action(action);
+    let mut done = Vec::new();
+    wait_for("the sync in the new vault to end", || {
+        done.extend(r.frame_in(&b));
+        !done.is_empty()
+    });
+    assert_eq!((done[0].account.as_str(), &done[0].outcome), ("a2", &Outcome::Done), "{done:?}");
+    assert_eq!(r.f.script.events(), ["end:invoke:a1", "start:sync:a2", "end:sync:a2"], "the sync left after the action had ended and was not refused");
+    assert!(!r.row("a2").waiting && !r.f.app.has_waiting());
+    assert!(!r.due_in(&b, "a2"), "its interval counts from the start it really had");
+}
+
+// spec: EXT-412, EXT-411
+#[test]
+fn ext_412_a_retention_in_a_new_vault_waits_while_an_action_of_the_vault_before_is_open_and_begins_when_it_has_ended() {
+    let mut r = Rig::new("q-action-prune", &["a1", "a2"]);
+    r.retention(Some((3, PruneAction::Delete)));
+    let action = r.hold_action();
+    let b = r.other.to_path_buf();
+    r.f.app.bind_vault(Some(&b), "addons");
+    assert_eq!(r.prune_in(&b), [("a1".to_string(), Ok(())), ("a2".to_string(), Ok(()))], "both wait, none is refused");
+    for _ in 0..3 {
+        r.frame_in(&b);
+        assert!(r.f.app.poll_prunes().is_empty());
+    }
+    assert!(r.f.app.has_waiting());
+    assert!(r.f.script.events().is_empty(), "no request left for a retention: {:?}", r.f.script.events());
+    r.end_action(action);
+    let mut got = Vec::new();
+    wait_for("both retentions to end", || {
+        r.frame_in(&b);
+        got.extend(r.f.app.poll_prunes());
+        got.len() >= 2
+    });
+    assert_eq!(got.iter().map(|p| (p.account.as_str(), p.result.clone())).collect::<Vec<_>>(), [("a1", Ok(0)), ("a2", Ok(0))]);
+    assert_eq!(r.f.script.events(), ["end:invoke:a1", "start:usage/prune:a1", "end:usage/prune:a1", "start:usage/prune:a2", "end:usage/prune:a2"], "the retentions left after the action had ended, one after the other");
+}
+
+// spec: EXT-412, EXT-411
+#[test]
+fn ext_412_an_action_of_the_vault_that_is_bound_makes_nothing_wait() {
+    let mut r = Rig::new("q-action-current", &["a1", "a2"]);
+    let action = r.hold_action();
+    // the action was started in this vault: the sync is sent at once (and the add-on, which is busy with the action, answers `busy`, as before; that is #1539)
+    r.by_hand("a2").unwrap();
+    assert!(!r.row("a2").waiting && !r.f.app.has_waiting(), "a request of the bound binding is no reason to wait");
+    wait_for("the add-on to refuse the sync as busy", || r.f.script.events() == ["busy:sync"]);
+    let done = r.ended(1);
+    assert!(matches!(done[0].outcome, Outcome::Failed(_)), "{done:?}");
+    r.end_action(action);
+}
+
+// spec: EXT-412, EXT-411
+#[test]
+fn ext_412_an_add_on_that_ends_while_it_holds_the_action_ends_the_request_and_the_sync_that_waited_starts_in_the_restarted_add_on() {
+    let mut r = Rig::new("q-action-crash", &["a1", "a2"]);
+    let action = r.hold_action();
+    let b = r.other.to_path_buf();
+    r.f.app.bind_vault(Some(&b), "addons");
+    r.by_hand_in(&b, "a2").unwrap();
+    assert!(r.f.app.has_waiting());
+    // the add-on ends without an answer: the host answers what was open and starts it again
+    let _ = r.f.app.request(ADD_ON, CRASH, json!({}));
+    assert!(action.wait(Duration::from_secs(60)).expect("an answer in time").is_err(), "the add-on stopped");
+    let mut done = Vec::new();
+    wait_for("the sync in the new vault to end", || {
+        done.extend(r.frame_in(&b));
+        !done.is_empty()
+    });
+    assert_eq!((done[0].account.as_str(), &done[0].outcome), ("a2", &Outcome::Done), "{done:?}");
+    assert_eq!(r.f.script.events(), ["start:sync:a2", "end:sync:a2"], "it was sent once, to the add-on that was started again");
 }

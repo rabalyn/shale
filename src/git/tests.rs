@@ -289,28 +289,28 @@ fn sync_098_the_block_of_an_older_shale_gets_the_pictures_and_pdfs_and_nothing_e
     let dir = test_dir::TestDir::new("lfs-refresh");
     let old = lfs::with_block("# mine\n*.md text eol=lf\n", lfs::Routes::Site).unwrap();
     crate::fsutil::write_atomic(&dir.join(".gitattributes"), format!("{old}# after\n*.txt text\n").as_bytes()).unwrap();
-    lfs::refresh_block(&dir).unwrap();
+    lfs::refresh_block(&TreeLock::default().hold(), &dir).unwrap();
     let now = crate::fsutil::read_to_string(dir.join(".gitattributes")).unwrap();
     assert_eq!(now, format!("{}# after\n*.txt text\n", lfs::with_block("# mine\n*.md text eol=lf\n", V).unwrap()), "only Shale's block changed");
     assert!(now.contains("*.png filter=lfs") && now.contains("*.PDF filter=lfs") && now.contains("*.mp3 filter=lfs"));
     // current: nothing is written (the file keeps its modification time)
     let before = fs::metadata(dir.join(".gitattributes")).unwrap().modified().unwrap();
-    lfs::refresh_block(&dir).unwrap();
+    lfs::refresh_block(&TreeLock::default().hold(), &dir).unwrap();
     assert_eq!(crate::fsutil::read_to_string(dir.join(".gitattributes")).unwrap(), now);
     assert_eq!(fs::metadata(dir.join(".gitattributes")).unwrap().modified().unwrap(), before);
     // no block of Shale's (the user's own LFS lines, or none): left alone
     for own in ["*.psd filter=lfs diff=lfs merge=lfs -text\n", "", "*.md text\n"] {
         crate::fsutil::write_atomic(&dir.join(".gitattributes"), own.as_bytes()).unwrap();
-        lfs::refresh_block(&dir).unwrap();
+        lfs::refresh_block(&TreeLock::default().hold(), &dir).unwrap();
         assert_eq!(crate::fsutil::read_to_string(dir.join(".gitattributes")).unwrap(), own);
     }
     fs::remove_file(dir.join(".gitattributes")).unwrap();
-    lfs::refresh_block(&dir).unwrap();
+    lfs::refresh_block(&TreeLock::default().hold(), &dir).unwrap();
     assert!(!dir.join(".gitattributes").exists());
     // a block without its end is no block (the setup reports it, SYNC-017): left alone
     let broken = "# shale-media-begin\n*.mp3 filter=lfs\n";
     crate::fsutil::write_atomic(&dir.join(".gitattributes"), broken.as_bytes()).unwrap();
-    lfs::refresh_block(&dir).unwrap();
+    lfs::refresh_block(&TreeLock::default().hold(), &dir).unwrap();
     assert_eq!(crate::fsutil::read_to_string(dir.join(".gitattributes")).unwrap(), broken);
 }
 
@@ -539,4 +539,22 @@ fn sync_020_git_lfs_saying_it_is_not_installed_with_a_good_exit_code_is_no_succe
     assert!(lfs::checked(&said("", "")).is_ok());
     assert!(lfs::checked(&said("Git LFS is not installed.\n", "")).unwrap_err().contains("filters are not set up"));
     assert!(lfs::checked(&said("", "Git LFS is not installed.")).is_err());
+}
+
+// spec: SYNC-146, SYNC-145
+#[test]
+fn sync_146_the_two_writes_of_the_sync_before_its_commit_refuse_the_guard_of_another_vault_and_write_nothing() {
+    let (a, b) = (test_dir::TestDir::new("sync-146-steps-a"), test_dir::TestDir::new("sync-146-steps-b"));
+    let old = lfs::with_block("# mine\n*.md text eol=lf\n", lfs::Routes::Site).unwrap();
+    crate::fsutil::write_atomic(&a.join(".gitattributes"), old.as_bytes()).unwrap();
+    let other = TreeLock::for_vault(&b).hold();
+    // the break: take the call of `covers` out of `refresh_block` and `settle_hidden_names`
+    assert!(lfs::refresh_block(&other, &a).is_err());
+    assert!(settle_hidden_names(&other, &a, &|_| false).is_err());
+    assert_eq!(crate::fsutil::read_to_string(a.join(".gitattributes")).unwrap(), old, "nothing was written");
+    drop(other);
+    let own = TreeLock::for_vault(&a).hold();
+    lfs::refresh_block(&own, &a).unwrap();
+    assert_ne!(crate::fsutil::read_to_string(a.join(".gitattributes")).unwrap(), old, "the block of the vault's own lock is brought up to date");
+    settle_hidden_names(&own, &a, &|_| false).unwrap();
 }

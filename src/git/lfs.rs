@@ -317,7 +317,7 @@ pub fn convert_documents(git: &Git, vault: &Path, opts: &Options, tree: &TreeLoc
     if !uses_repo(vault) {
         return Err("The vault is not a git repository".into());
     }
-    let _tree = tree.hold();
+    let held = tree.hold();
     ensure_idle(git, vault)?;
     if git.lfs_version().is_none() {
         return Err(missing());
@@ -329,7 +329,7 @@ pub fn convert_documents(git: &Git, vault: &Path, opts: &Options, tree: &TreeLoc
     let ident = identity(git, vault)?;
     install_local(git, vault)?;
     // an older Shale's block has no line for the pictures and PDFs: without it the filter would not turn them into pointers
-    refresh_block(vault)?;
+    refresh_block(&held, vault)?;
     let current = read_attributes(vault)?;
     if let Some(p) = both_cases(document_extensions()).into_iter().find(|p| !current.lines().any(|l| l.split_whitespace().next() == Some(p.as_str()) && l.contains("filter=lfs"))) {
         return Err(format!("{ATTRIBUTES} does not send “{p}” to Git LFS (a line `{p} filter=lfs diff=lfs merge=lfs -text`), so the pictures and PDFs cannot be moved"));
@@ -367,8 +367,9 @@ pub(crate) fn guard(git: &Git, vault: &Path) -> Result<(), String> {
 /// Brings Shale's block of a vault up to date before a sync commits (SYNC-098): a vault set up by an
 /// older Shale has only the sounds and videos in it, so its new pictures and PDFs would go into the history
 /// as plain files. Only the lines between Shale's markers change; a vault without the block, or with a
-/// block that is already current, is left alone. Needs the filter (the guard sets it up first).
-pub(crate) fn refresh_block(vault: &Path) -> Result<(), String> {
+/// block that is already current, is left alone. Needs the filter (the guard sets it up first). The caller holds the lock on the vault's files (SYNC-146).
+pub(crate) fn refresh_block(tree: &TreeGuard, vault: &Path) -> Result<(), String> {
+    tree.covers(vault).map_err(|e| e.to_string())?;
     edit_attributes(vault, |current| {
         if !has_block(current) {
             return Ok(None);
@@ -662,7 +663,7 @@ mod link_tests {
         std::fs::write(outside.join("target"), "keep\n").unwrap();
         std::os::unix::fs::symlink(outside.join("target"), vault.join(super::ATTRIBUTES)).unwrap();
         // the break: in `edit_attributes` delete the `write_path(...)` line before the read: the file is read through the link and the answer is `Ok(())`
-        assert!(super::refresh_block(&vault).is_err(), "a link is refused before the read");
+        assert!(super::refresh_block(&crate::git::TreeLock::default().hold(), &vault).is_err(), "a link is refused before the read");
         assert_eq!(std::fs::read_to_string(outside.join("target")).unwrap(), "keep\n");
     }
 }

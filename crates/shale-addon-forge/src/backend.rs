@@ -1,17 +1,21 @@
 //! One `Backend` per kind of forge (FRG-001, FRG-027): it turns the forge's REST answers into the plain types of the protocol. The engine (cache, prefetch, protocol) is
-//! the same for every kind; only the wire mapping differs. GitHub (`github`) and the Gitea family (`gitea`: Gitea, Forgejo, Codeberg) are built; GitLab is a later lane, and an account
-//! of a kind without a backend says so in words (FRG-027): there is no backend that pretends to work.
+//! the same for every kind; only the wire mapping differs. GitHub (`github`), the Gitea family (`gitea`: Gitea, Forgejo, Codeberg) and GitLab (`gitlab`) are built, and an account
+//! of a kind without a backend says so in words (FRG-027): there is no backend that pretends to work. Every backend also writes (`act`, FRG-180, FRG-186) and looks for a
+//! write that was not answered (`act_lookup`, FRG-189).
 //!
 //! A read gets the `ETag` the add-on has of the answer and returns [`Fetch::NotModified`] when the forge says 304 (FRG-107). A list also hands back the details of the items
 //! on the page ([`Listed`]) when the list answer holds them, so opening one of them needs no request of its own.
 
 use crate::account::{AccountConfig, Checked};
+use crate::cache::RepoCounts;
 use crate::client::{Client, Reply};
 use crate::error::ForgeError;
 use crate::net::Net;
+use crate::write::{Fail, Wrote};
+use serde_json::Value;
 use shale_source_protocol::{
-    ForgeActResult, ForgeAction, ForgeCommentsAnswer, ForgeCommentsParams, ForgeItemDetail, ForgeItemParams, ForgeKind, ForgeListAnswer, ForgeListParams, ForgeReposAnswer, ForgeReposParams, ForgeRunsAnswer, ForgeRunsParams,
-    ForgeSearchParams, ForgeStatusesAnswer, ForgeStatusesParams,
+    ForgeActResult, ForgeAction, ForgeCommentsAnswer, ForgeCommentsParams, ForgeItemDetail, ForgeItemParams, ForgeKind, ForgeListAnswer, ForgeListParams, ForgeReposAnswer, ForgeReposParams, ForgeRunAnswer, ForgeRunParams, ForgeRunsAnswer,
+    ForgeRunsParams, ForgeSearchParams, ForgeStatusesAnswer, ForgeStatusesParams,
 };
 use std::sync::Arc;
 
@@ -26,6 +30,16 @@ impl Cx<'_> {
     /// `GET target` of the account's API (see [`Client::get`]).
     pub fn get(&self, target: &str, etag: Option<&str>) -> Result<Reply, ForgeError> {
         self.client.get(self.net, self.account, target, etag)
+    }
+
+    /// One write to the account's API, sent once and never again (see [`Client::send`]).
+    pub fn send(&self, method: &str, target: &str, body: Option<&Value>) -> Wrote<Reply> {
+        self.client.send(self.net, self.account, method, target, body)
+    }
+
+    /// A `DELETE` whose 404 is handed back to look at (see [`Client::send_delete`]).
+    pub fn send_delete(&self, target: &str, body: Option<&Value>) -> Wrote<Result<Reply, Fail>> {
+        self.client.send_delete(self.net, self.account, target, body)
     }
 }
 
@@ -50,10 +64,22 @@ pub trait Backend: Send + Sync {
     fn detail(&self, cx: &Cx, params: &ForgeItemParams, etag: Option<&str>) -> Result<Fetch<ForgeItemDetail>, ForgeError>;
     fn comments(&self, cx: &Cx, params: &ForgeCommentsParams, etag: Option<&str>) -> Result<Fetch<ForgeCommentsAnswer>, ForgeError>;
     fn runs(&self, cx: &Cx, params: &ForgeRunsParams, etag: Option<&str>) -> Result<Fetch<ForgeRunsAnswer>, ForgeError>;
+    /// One run with its jobs, the latest attempt of each (#1337, FRG-231): the run, then the jobs of it. A forge that has no jobs to give (a 403 or a 404 of the jobs address) gives the run
+    /// without them, and never an error of the view.
+    fn run(&self, cx: &Cx, params: &ForgeRunParams, etag: Option<&str>) -> Result<Fetch<ForgeRunAnswer>, ForgeError>;
     fn statuses(&self, cx: &Cx, params: &ForgeStatusesParams, etag: Option<&str>) -> Result<Fetch<ForgeStatusesAnswer>, ForgeError>;
     fn search(&self, cx: &Cx, params: &ForgeSearchParams, etag: Option<&str>) -> Result<Fetch<Listed>, ForgeError>;
-    /// A write, after the account's write permission and the shape of the action were checked (`act`).
-    fn act(&self, cx: &Cx, action: &ForgeAction) -> Result<ForgeActResult, ForgeError>;
+    /// The open issues and pull requests of one repository the list of repositories did not give (#1417): GitHub and GitLab do not count pull requests in their
+    /// repositories, so each has its own few requests. The backend that gives both counts in the list (Gitea, Forgejo) has none to ask for.
+    fn counts(&self, _cx: &Cx, _repo: &str) -> Result<RepoCounts, ForgeError> {
+        Ok(RepoCounts::default())
+    }
+    /// A write, after the account's write permission and the shape of the action were checked (`act`). It sends one request per step and never repeats one (FRG-183), and
+    /// answers with the typed outcome of FRG-188: done, refused (certainly nothing was written) or unsure (it may have been).
+    fn act(&self, cx: &Cx, action: &ForgeAction) -> ForgeActResult;
+    /// Looks for what `action` would have made on the forge, by the account's own login, among what was made at or after `since_ms` (FRG-189). Only `GET` requests. `Some` is
+    /// a done result; `None` is "it is not there", and only after everything was looked through; a search that cannot be finished is an error.
+    fn act_lookup(&self, cx: &Cx, action: &ForgeAction, since_ms: u64) -> Result<Option<ForgeActResult>, ForgeError>;
     /// "Check the account" (FRG-006).
     fn check(&self, cx: &Cx) -> Result<Checked, ForgeError>;
 }

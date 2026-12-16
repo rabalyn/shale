@@ -257,7 +257,7 @@ impl ShaleApp {
 
     /// Let the tag learner work a step; what it reports is shown as toasts.
     pub fn learn_tags_tick(&mut self) {
-        for m in self.tag_learner.tick(self.vault.as_ref(), &self.busy) {
+        for m in self.tag_learner.tick(self.vault.as_ref(), &self.busy, Some(&*self.sync.tree)) {
             self.toast(m);
         }
     }
@@ -527,8 +527,7 @@ impl ShaleApp {
             doc.dirty = true;
             doc.last_edit = crate::scheduler::now() - std::time::Duration::from_secs(10);
         };
-        if let Some(doc) = self.notes.get_mut(note) {
-            append(doc);
+        if self.add_to_open_note(note, &append) {
             return;
         }
         let _own = if tree.is_some() {
@@ -540,8 +539,7 @@ impl ShaleApp {
                 // are not dropped. A buffer that is at the note now gets them; else a new one is made from the index; both are saved by the
                 // autosave as soon as the lock is free and flushed at the exit (SYNC-013, DATA-018)
                 TreeHold::Busy | TreeHold::Followed => {
-                    if let Some(doc) = self.notes.get_mut(note) {
-                        append(doc);
+                    if self.add_to_open_note(note, &append) {
                         return;
                     }
                     let from_index = self.vault.as_ref().and_then(|v| v.notes.get(note)).filter(|n| n.unreadable.is_none()).map(|n| n.text.clone());
@@ -562,6 +560,18 @@ impl ShaleApp {
         if let Err(e) = v.edit_note(note, |old| Some(join(old))) {
             self.links_not_added(note, &e.to_string());
         }
+    }
+
+    /// `append` the links to the open buffer of `note`; false when it is not open. A buffer of a note that could not be read is not edited (DATA-008, DATA-034): nothing
+    /// would ever save it, and the rescue at the end leaves it out, so the person is told now.
+    fn add_to_open_note(&mut self, note: &Path, append: &dyn Fn(&mut NoteDoc)) -> bool {
+        let Some(doc) = self.notes.get_mut(note) else { return false };
+        if doc.unreadable.is_some() {
+            self.links_not_added(note, "it could not be read");
+        } else {
+            append(doc);
+        }
+        true
     }
 
     /// Say that the links were not put into `note`. The imported files are in the vault, so the person must not import again.

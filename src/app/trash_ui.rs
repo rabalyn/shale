@@ -18,6 +18,16 @@ pub(super) struct Auto {
     pub(super) job: Option<Receiver<Result<Emptied, String>>>,
     /// "Empty trash now" (VAULT-060): the job and what it was told to remove
     pub(super) manual: Option<(Receiver<Result<Emptied, String>>, Totals)>,
+    /// Said when the vault is left: the jobs above stop at the next date folder (SYNC-146).
+    pub(super) left: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl Auto {
+    /// The vault was left: the running jobs stop, and the next vault has a flag of its own.
+    pub(super) fn leave(&mut self) {
+        self.left.store(true, std::sync::atomic::Ordering::SeqCst);
+        self.left = Default::default();
+    }
 }
 
 impl ShaleApp {
@@ -57,8 +67,8 @@ impl ShaleApp {
             Some(Empty::Cancel) => view.confirm = Confirm::Idle,
             Some(Empty::Go(totals)) => {
                 view.confirm = Confirm::Idle;
-                let c = ctx.clone();
-                self.trash_auto.manual = Some((crate::jobs::spawn(move || trash::empty_all(&root), move || c.request_repaint()), totals));
+                let (c, tree, left) = (ctx.clone(), self.sync.tree.clone(), self.trash_auto.left.clone());
+                self.trash_auto.manual = Some((crate::jobs::spawn(move || trash::empty_all(&root, &tree, &left), move || c.request_repaint()), totals));
             }
             None => {}
         }
@@ -71,10 +81,11 @@ impl ShaleApp {
     /// Put `trash_rel` (an entry of `.trash/<date>/`, a folder moved whole included) back at `orig`, its original path
     /// (VAULT-057, VAULT-059): never over something that is there; the message says so in the view and the item stays.
     pub(crate) fn restore_from_trash(&mut self, trash_rel: &Path, orig: &Path) {
-        let Some(_tree) = self.hold_sync_tree() else { return };
+        let Some(tree) = self.hold_sync_tree() else { return };
         let Some(v) = self.vault.as_mut() else { return };
         match v.restore_to(trash_rel, orig) {
             Ok(back) => {
+                tree.moved();
                 self.trashed.retain(|t| t != trash_rel);
                 let linking = v.backlinks(&back).len();
                 let again = match linking {
@@ -125,8 +136,8 @@ impl ShaleApp {
             return;
         }
         let root = v.root.clone();
-        let ctx = ctx.clone();
-        self.trash_auto.job = Some(crate::jobs::spawn(move || trash::empty_old(&root, keep, today), move || ctx.request_repaint()));
+        let (ctx, tree, left) = (ctx.clone(), self.sync.tree.clone(), self.trash_auto.left.clone());
+        self.trash_auto.job = Some(crate::jobs::spawn(move || trash::empty_old(&root, keep, today, &tree, &left), move || ctx.request_repaint()));
     }
 
     /// The emptying ended: say what it removed, or why it could not remove something.

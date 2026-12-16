@@ -77,7 +77,7 @@ use crate::update::kind::Os;
 use scheduler::Scheduler;
 use serde_json::{json, Value};
 use services::Services;
-use shale_source_protocol::{feature, methods, Capabilities, SinkDecl};
+use shale_source_protocol::{feature, methods, Capabilities, Manifest, SinkDecl};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
@@ -89,6 +89,13 @@ use wired::Wired;
 
 /// How often the index of an add-on is written to its data folder while batches arrive.
 const SAVE_EVERY: Duration = Duration::from_secs(5);
+
+/// The features the window offers add-on `id` in the `ssp/hello` of its host (EXT-094, EXT-104, EXT-105, EXT-300): the accounts', those of its families, the services' (EXT-101
+/// to EXT-103), the chat ones and the forge one. The one list: [`AddonsApp::start`] and the tests that play the window's host (`testkit::window_hello`, #1467) both make it here.
+pub(crate) fn host_features(id: &str, manifest: Option<&Manifest>, services: &Services) -> Vec<String> {
+    let accounts = super::accounts::FEATURES.iter().copied().chain(super::accounts::family_features(manifest).iter().copied());
+    accounts.chain(services.features()).chain(super::chat::services::features(id, manifest)).chain(super::forge::features(id)).map(str::to_string).collect()
+}
 
 /// Makes the launcher of an add-on's helper: a helper process in the app (EXT-107: the Zammad add-on in process on Windows and macOS), an in-process source in a test.
 pub trait Launchers {
@@ -239,6 +246,8 @@ pub struct AddonsApp {
     scheduler: Scheduler,
     /// The syncs and retentions that wait for their add-on to be free, one at a time per add-on (EXT-412).
     queue: queue::Waiting,
+    /// The retentions that are on now, from the setting of the frame the request of the line leaves in (EXT-412): what a retention that waited does when its turn comes.
+    retentions: queue::Retentions,
     /// The matching of the contacts of the address-book families with the own address books (EXT-115).
     matching: crate::contacts::service::Matching,
     /// The computers that sync the add-ons of the open vault, with the vault's folder (EXT-105).
@@ -305,10 +314,11 @@ impl AddonsApp {
             login_form: None,
             scheduler: Scheduler::default(),
             queue: queue::Waiting::default(),
+            retentions: queue::Retentions::new(),
             matching: crate::contacts::service::Matching::default(),
             devices: None,
             vault: None,
-            tree: crate::git::TreeLock::default(),
+            tree: crate::git::TreeLock::unbound(),
             paused: false,
             horizons: BTreeMap::new(),
             consent_declined: BTreeSet::new(),
@@ -512,6 +522,10 @@ impl AddonsApp {
         let services = Services::new(id, manifest.as_ref(), Arc::clone(&net), spool);
         services.set_tree(self.tree.clone());
         services.set_paused(self.paused);
+        // the notes of the forge add-on come only from a click of Follow: never into another vault than the one of the click (EXT-324)
+        if let Some(clicks) = super::forge::clicks_for(id) {
+            services.set_clicks(clicks);
+        }
         if let Some((root, addons_folder)) = &self.vault {
             services.bind(Some(root), addons_folder);
         }
@@ -520,8 +534,7 @@ impl AddonsApp {
         if is_chat {
             services.set_chat(super::chat::services::ChatServices::new(id));
         }
-        config.features =
-            super::accounts::FEATURES.iter().copied().chain(super::accounts::family_features(manifest.as_ref()).iter().copied()).chain(services.features()).chain(chat).chain(super::forge::features(id)).map(str::to_string).collect();
+        config.features = host_features(id, manifest.as_ref(), &services);
         config.net = Some(Arc::clone(&net));
         config.services = Some(Arc::clone(&services) as Arc<dyn ServiceHandler>);
         let host = Host::new(config, launcher).map_err(|e| format!("{name} could not be started: {e}"))?;
@@ -649,6 +662,12 @@ impl AddonsApp {
     /// Did the add-on agree to have its secrets kept by Shale (`credential-stored`, EXT-094)? Only a running add-on has agreed.
     pub fn keeps_secrets(&self, id: &str) -> bool {
         self.hosts.get(id).and_then(|r| r.host.negotiated()).is_some_and(|n| n.has(feature::CREDENTIAL_STORED))
+    }
+
+    /// Did the running add-on `id` agree with this host on `feature` (both listed it)? Only a started add-on that has answered its `hello` has.
+    #[cfg(test)]
+    pub fn agreed(&self, id: &str, feature: &str) -> bool {
+        self.hosts.get(id).and_then(|r| r.host.negotiated()).is_some_and(|n| n.has(feature))
     }
 
     /// Did the add-on agree to be handed its own session (`session-secret`, EXT-168, EXT-171)? Only a running chat add-on that is listed for it has: it is what lets a

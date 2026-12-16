@@ -18,7 +18,7 @@ fn vault() -> Vec<(String, Vec<u8>)> {
         files.push((format!("Layout {layout}.md"), golden(&format!("layout-{layout}"))));
     }
     // made-up bytes: the stack stores them and never looks at them
-    for name in ["pic.png", "clip.mp4", "clip.webm", "sound.mp3", "doc.pdf"] {
+    for name in ["pic.png", "clip.mp4", "clip.webm", "clip.mov", "clip.mkv", "sound.mp3", "doc.pdf"] {
         files.push((name.into(), format!("NOT-REAL-{name}").into_bytes()));
     }
     files
