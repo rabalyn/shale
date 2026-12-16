@@ -14,7 +14,7 @@ use crate::addons::layout_note::files::Fetch;
 use crate::addons::layout_note::Families;
 use crate::extension::chat::services::ChatServices;
 use crate::extension::net::NetService;
-use crate::extension::services::binding::{Binding, Works};
+use crate::extension::services::binding::{Asked, Binding, Works};
 use crate::extension::services::folders::AccountFolders;
 use crate::extension::services::ledger::Ledger;
 use crate::extension::services::net::NetFetch;
@@ -411,6 +411,18 @@ impl ServiceHandler for Services {
             None => Err(RpcError::new(INTERNAL_ERROR, "no vault is open: the notes of an add-on have nowhere to go")),
         }
     }
+
+    /// Every request of the host but `ssp/ping` and `tasks/cancel` (which belong to no action) is remembered with the account its params name and the number of
+    /// the binding that is bound now, taken while `bound` is held, so a bind is before or after it (EXT-411). `sync` and `usage/prune` are remembered too: their
+    /// run is, but the second entry keeps a late request refused when the window stopped waiting.
+    fn asked(&self, method: &str, params: &Value) -> Option<Asked> {
+        if matches!(method, methods::PING | methods::TASKS_CANCEL) {
+            return None;
+        }
+        let bound = lock(&self.bound);
+        let number = bound.as_ref().map_or(0, |b| b.binding.number());
+        Some(self.works.ask(params.get("account").and_then(Value::as_str), number))
+    }
 }
 
 #[cfg(test)]
@@ -642,3 +654,7 @@ mod tests {
 #[cfg(test)]
 #[path = "services_run_tests.rs"]
 mod run_tests;
+
+#[cfg(test)]
+#[path = "action_vault_tests.rs"]
+mod action_vault_tests;

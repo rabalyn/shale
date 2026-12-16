@@ -7,6 +7,7 @@
 use super::check::{admit_features, check, check_build, check_hello, refusal, Checked, Incoming};
 use super::launch::{Launcher, Link};
 use super::net::NetService;
+use super::services::binding::Asked;
 use super::services::ServiceHandler;
 use super::supervise::{idle_expired, Next, Restarts, Timing};
 use crate::chat::Waker;
@@ -19,7 +20,7 @@ use std::io;
 use std::process::Child;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{channel, sync_channel, Receiver, RecvTimeoutError, Sender, SyncSender};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::{Duration, Instant};
 
 /// The most checked notifications that wait to be read; more are dropped and counted (a flood is not trusted).
@@ -148,19 +149,24 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 #[derive(Clone)]
 pub struct Requester {
     tx: SyncSender<Input>,
+    /// The services of the extension (EXT-411): weak, so a handle that is kept somewhere does not keep the services of a stopped extension alive.
+    services: Option<Weak<dyn ServiceHandler>>,
 }
 
 impl Requester {
     /// Sends a request; the extension is started first when it is not running. The answer is in the [`Pending`].
     pub fn request(&self, method: &str, params: Value) -> Pending {
         let (reply, answer) = channel();
-        let _ = self.tx.send(Input::Request { method: method.to_string(), params, reply });
+        self.request_into(method, params, reply);
         Pending(answer)
     }
 
-    /// Sends a request whose answer goes to `reply` (a request that was queued while the extension was not there, see [`Pending::channel`]).
+    /// Sends a request whose answer goes to `reply` (a request that was queued while the extension was not there, see [`Pending::channel`]). Every request is
+    /// made here: the services are asked to remember it (EXT-411) before it leaves, and what they keep goes with the reply until it has been answered.
     pub fn request_into(&self, method: &str, params: Value, reply: Sender<Result<Value, RpcError>>) {
-        let _ = self.tx.send(Input::Request { method: method.to_string(), params, reply });
+        let held = self.services.as_ref().and_then(Weak::upgrade).and_then(|services| services.asked(method, &params));
+        // (when the host is gone the send fails and the input is dropped with its guard)
+        let _ = self.tx.send(Input::Request { method: method.to_string(), params, reply: Reply { to: reply, held } });
     }
 }
 
@@ -168,6 +174,7 @@ impl Requester {
 pub struct Host {
     shared: Arc<Shared>,
     tx: SyncSender<Input>,
+    services: Option<Weak<dyn ServiceHandler>>,
     thread: Option<std::thread::JoinHandle<()>>,
 }
 
@@ -185,6 +192,7 @@ impl Host {
             wake: config.waker.clone(),
         });
         let (tx, rx) = sync_channel(INBOX);
+        let services = config.services.as_ref().map(Arc::downgrade);
         let ours = Hello::new(versions_for(&config.features), &[]);
         let ours = Hello { features: admit_features(config.features.clone(), config.allow_experimental), ..ours };
         let supervisor = Supervisor {
@@ -207,7 +215,7 @@ impl Host {
             long_lived: false,
         };
         let thread = std::thread::Builder::new().name("extension-host".into()).spawn(move || supervisor.run())?;
-        Ok(Host { shared, tx, thread: Some(thread) })
+        Ok(Host { shared, tx, services, thread: Some(thread) })
     }
 
     /// Starts the extension if it is not running (EXT-002); it does not wait for it.
@@ -222,7 +230,7 @@ impl Host {
 
     /// A handle that sends requests from another thread.
     pub fn requester(&self) -> Requester {
-        Requester { tx: self.tx.clone() }
+        Requester { tx: self.tx.clone(), services: self.services.clone() }
     }
 
     pub fn status(&self) -> Status {
@@ -291,7 +299,7 @@ enum Input {
     Request {
         method: String,
         params: Value,
-        reply: Sender<Result<Value, RpcError>>,
+        reply: Reply,
     },
     LongLived(bool),
     Retry,
@@ -317,7 +325,20 @@ struct Live {
     process: Option<Child>,
 }
 
-type Reply = Sender<Result<Value, RpcError>>;
+/// Where the answer to a request of the host goes, with the request as the services remember it (EXT-411).
+struct Reply {
+    to: Sender<Result<Value, RpcError>>,
+    held: Option<Asked>,
+}
+
+impl Reply {
+    /// Gives the answer. What the services remember of the request goes first, so whoever sees the answer finds the request gone from their table.
+    fn answer(self, outcome: Result<Value, RpcError>) {
+        let Reply { to, held } = self;
+        drop(held);
+        let _ = to.send(outcome);
+    }
+}
 
 struct Supervisor {
     cfg: Config,
@@ -443,9 +464,9 @@ impl Supervisor {
         let refusal = |why: &str| RpcError::new(INTERNAL_ERROR, why);
         self.last_activity = now;
         match self.phase {
-            Phase::CrashLoop => drop(reply.send(Err(refusal("the add-on keeps crashing")))),
-            Phase::Refused => drop(reply.send(Err(refusal("the add-on was refused")))),
-            Phase::Waiting { .. } => drop(reply.send(Err(refusal("the add-on is restarting")))),
+            Phase::CrashLoop => reply.answer(Err(refusal("the add-on keeps crashing"))),
+            Phase::Refused => reply.answer(Err(refusal("the add-on was refused"))),
+            Phase::Waiting { .. } => reply.answer(Err(refusal("the add-on is restarting"))),
             Phase::Running => self.send_request(method, params, reply),
             Phase::Handshaking { .. } => self.queued.push((method, params, reply)),
             Phase::Stopped => {
@@ -471,7 +492,7 @@ impl Supervisor {
         if self.send(Message::request(id, &method, params)) {
             self.pending.insert(id, reply);
         } else {
-            let _ = reply.send(Err(stopped()));
+            reply.answer(Err(stopped()));
         }
     }
 
@@ -562,11 +583,12 @@ impl Supervisor {
         if let Some(net) = &self.cfg.net {
             net.end_link();
         }
+        // (every request that is open ends here, with its guard: after a stop nothing of the old link is remembered, EXT-411)
         for (_, reply) in self.pending.drain() {
-            let _ = reply.send(Err(stopped()));
+            reply.answer(Err(stopped()));
         }
         for (_, _, reply) in self.queued.drain(..) {
-            let _ = reply.send(Err(stopped()));
+            reply.answer(Err(stopped()));
         }
     }
 
@@ -675,7 +697,9 @@ impl Supervisor {
                     self.next_ping = now + self.cfg.timing.heartbeat;
                 } else if let Some(reply) = self.pending.remove(&n) {
                     self.last_activity = now;
-                    let _ = reply.send(r.outcome);
+                    // (what the add-on sent before this answer was handled before it, on this thread: a `vault/propose` of the action found its request still
+                    // remembered, EXT-411; from here on it is gone)
+                    reply.answer(r.outcome);
                     (self.shared.wake)();
                 } else {
                     self.drop_message("an answer to a request nobody made");

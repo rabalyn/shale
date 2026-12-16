@@ -2,21 +2,23 @@
 //! another addons folder, every request of such a run is refused, nothing is read or written in the vault that is open then, the ledger of the vault
 //! that was left is not changed, and the next run in that vault is told what was accepted. The requests go through `Services::handle`, as the add-on's
 //! host sends them; what the scheduler does about a run that left is `scheduler_tests.rs`, and the whole way with the Zammad add-on is `addon_zammad::switch_tests`.
+//! An action of the person that was started in a vault that is left (EXT-411, #1517) is remembered by `Services::asked`, which the host calls before the request
+//! leaves; its guard stands for the request until the add-on has answered it. The whole way over a real host is `action_vault_tests.rs`.
 
 use super::*;
 use crate::addons::layout_note::zammad_fixture::item;
-use crate::extension::services::binding::{STALE_REQUEST, STALE_RUN};
+use crate::extension::services::binding::{STALE_ACTION, STALE_REQUEST, STALE_RUN};
 use crate::extension::services::ledger::Key;
 use serde_json::json;
 use shale_source_protocol::framing::Id;
 use test_dir::TestDir;
 
-fn services(dir: &TestDir) -> Arc<Services> {
+pub(super) fn services(dir: &TestDir) -> Arc<Services> {
     let manifest: Manifest = toml::from_str(shale_addon_zammad::MANIFEST).expect("the manifest of the Zammad add-on reads");
     Services::new("zammad", Some(&manifest), Arc::new(NetService::new()), Arc::new(Spool::new(&dir.join("spool")).unwrap()))
 }
 
-fn grant() -> Grant {
+pub(super) fn grant() -> Grant {
     Grant { folders: vec!["addons".into()] }
 }
 
@@ -55,7 +57,7 @@ fn refused(answer: Result<Value, RpcError>, text: &str) {
 }
 
 /// The notes below the addons folder of the vault at `root`, in name order.
-fn notes_in(root: &Path) -> Vec<PathBuf> {
+pub(super) fn notes_in(root: &Path) -> Vec<PathBuf> {
     fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
         for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
             let p = e.path();
@@ -251,4 +253,156 @@ fn ext_410_a_retire_inside_a_run_is_served_in_its_vault_and_refused_after_the_sw
     s.bind(Some(&a), "addons");
     let on_its_way = old.handle(&Request { id: Id::Number(2), method: methods::VAULT_LIST.to_string(), params: json!({"account": "Work"}) }, &HashSet::from(["Work".to_string()]), &[feature::VAULT_RETIRE.to_string()]);
     refused(on_its_way, STALE_REQUEST);
+}
+
+/// What the host does before a request of the window leaves for the add-on: the services remember it. The guard stands for the open request.
+fn action(s: &Services, account: &str) -> Asked {
+    s.asked(methods::INVOKE, &json!({"account": account})).expect("an action is remembered")
+}
+
+/// Every file below `root` with its bytes, in name order.
+pub(super) fn snapshot(root: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+    fn walk(dir: &Path, out: &mut Vec<(PathBuf, Vec<u8>)>) {
+        for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                walk(&p, out);
+            } else {
+                let bytes = std::fs::read(&p).unwrap();
+                out.push((p, bytes));
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(root, &mut out);
+    out.sort();
+    out
+}
+
+/// The six requests of the add-on that may belong to an action (a layout note and a whole note proposed, the list, a retirement, `vault/state` read and written)
+/// are all refused with `text`.
+fn refused_all(s: &Services, text: &str) {
+    refused(propose(s, "Work", 8), text);
+    refused(propose_whole(s, "Work", "w1"), text);
+    refused(list(s, "Work"), text);
+    refused(retire(s, "Work", 7), text);
+    refused(state_get(s), text);
+    refused(ask(s, methods::VAULT_STATE, json!({"op": "set", "key": "k", "value": "v"})), text);
+}
+
+/// An action of `Work` is begun in vault `a`, `switch` binds the services to something else (and returns the vault and the addons folder that are bound then):
+/// every request is refused with [`STALE_ACTION`] whatever the person's vault is, nothing is read or written, and when the action has ended the same requests
+/// are served in the vault that is open.
+fn action_left(tag: &str, switch: impl Fn(&Services, &Path, &Path) -> (PathBuf, &'static str)) {
+    let (a, b) = (TestDir::new(&format!("{tag}-a")), TestDir::new(&format!("{tag}-b")));
+    let s = services(&a);
+    s.bind(Some(&a), "addons");
+    let started = action(&s, "Work");
+    assert!(list(&s, "Work").is_ok() && state_get(&s).is_ok(), "in the vault it was started in the action is served");
+    let (kept_a, kept_b) = (snapshot(&a), snapshot(&b));
+    let (now, folder) = switch(&s, &a, &b);
+    refused_all(&s, STALE_ACTION);
+    assert_eq!((snapshot(&a), snapshot(&b)), (kept_a, kept_b), "nothing was written, in either vault");
+    let grant = Grant { folders: vec![folder.to_string()] };
+    let mut vault = Vault::open(&now).unwrap();
+    assert!(s.apply(&mut vault, grant.clone()).is_empty(), "nothing was queued for the vault that is open");
+    let written = snapshot(&now).len();
+    // the add-on has answered the action: the same requests are served in the vault that is open now
+    drop(started);
+    assert!(propose(&s, "Work", 8).is_ok() && list(&s, "Work").is_ok() && state_get(&s).is_ok());
+    assert_eq!(retire(&s, "Work", 7).unwrap(), json!({"found": false}));
+    assert_eq!(s.apply(&mut vault, grant).len(), 1);
+    assert!(snapshot(&now).len() > written, "the note was written in the vault that is open");
+}
+
+// spec: EXT-411
+#[test]
+fn ext_411_an_action_started_in_one_vault_refuses_the_vault_requests_once_another_is_bound_and_they_are_served_when_it_has_ended() {
+    action_left("act-other", |s, _, b| {
+        s.bind(Some(b), "addons");
+        (b.to_path_buf(), "addons")
+    });
+}
+
+// spec: EXT-411
+#[test]
+fn ext_411_an_action_started_in_a_vault_that_is_left_and_taken_back_is_still_refused_as_the_binding_is_another() {
+    action_left("act-back", |s, a, b| {
+        s.bind(Some(b), "addons");
+        s.bind(Some(a), "addons");
+        (a.to_path_buf(), "addons")
+    });
+}
+
+// spec: EXT-411
+#[test]
+fn ext_411_an_action_started_in_a_vault_that_was_closed_and_opened_again_is_still_refused() {
+    action_left("act-closed", |s, a, _| {
+        s.bind(None, "addons");
+        let closed = list(s, "Work").unwrap_err();
+        assert!(closed.message.contains("no vault is open"), "{}", closed.message);
+        s.bind(Some(a), "addons");
+        (a.to_path_buf(), "addons")
+    });
+}
+
+// spec: EXT-411
+#[test]
+fn ext_411_an_action_started_in_a_vault_whose_addons_folder_changed_is_still_refused() {
+    action_left("act-folder", |s, a, _| {
+        s.bind(Some(a), "notes-of-addons");
+        (a.to_path_buf(), "notes-of-addons")
+    });
+}
+
+// spec: EXT-411
+#[test]
+fn ext_411_an_action_of_another_account_does_not_refuse_a_run_begun_in_the_new_vault_but_an_old_action_of_the_same_account_does() {
+    let (a, b) = (TestDir::new("act-two-a"), TestDir::new("act-two-b"));
+    let s = services(&a);
+    s.bind(Some(&a), "addons");
+    let (other, work) = (action(&s, "Other"), action(&s, "Work"));
+    s.bind(Some(&b), "addons");
+    s.pending("Work");
+    refused(list(&s, "Work"), STALE_ACTION);
+    refused(propose_whole(&s, "Work", "w1"), STALE_ACTION);
+    drop(work);
+    assert!(list(&s, "Work").is_ok() && propose_whole(&s, "Work", "w1").is_ok(), "the old action of `Other` does not belong to the run of `Work`");
+    // `vault/state` names no account: the host cannot tell whose it is while an action of the earlier vault is open
+    refused(state_get(&s), STALE_ACTION);
+    drop(other);
+    assert!(state_get(&s).is_ok());
+    s.run_ended("Work", false);
+}
+
+// spec: EXT-411
+#[test]
+fn ext_411_an_action_begun_with_no_vault_bound_belongs_to_no_vault_that_is_bound_later() {
+    let a = TestDir::new("act-none");
+    let s = services(&a);
+    let started = action(&s, "Work");
+    s.bind(Some(&a), "addons");
+    refused_all(&s, STALE_ACTION);
+    drop(started);
+    assert!(list(&s, "Work").is_ok() && state_get(&s).is_ok());
+}
+
+// spec: EXT-411
+#[test]
+fn ext_411_a_ping_and_a_cancel_are_not_remembered_and_every_other_request_is() {
+    let a = TestDir::new("act-kinds");
+    let s = services(&a);
+    s.bind(Some(&a), "addons");
+    assert!(s.asked(methods::PING, &Value::Null).is_none());
+    assert!(s.asked(methods::TASKS_CANCEL, &json!({"key": "sync:Work"})).is_none());
+    let sync = s.asked(methods::SYNC, &json!({"account": "Work"})).expect("a sync is remembered, with its run");
+    let usage = s.asked(methods::USAGE_PRUNE, &json!({"account": "Work"}));
+    assert!(usage.is_some(), "so is a retention");
+    s.bind(None, "addons");
+    s.bind(Some(&a), "addons");
+    refused(list(&s, "Work"), STALE_ACTION);
+    drop(sync);
+    refused(list(&s, "Work"), STALE_ACTION);
+    drop(usage);
+    assert!(list(&s, "Work").is_ok());
 }

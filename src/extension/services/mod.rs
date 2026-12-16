@@ -5,7 +5,8 @@
 //!   for every request an extension sends; a [`Dispatch`] routes by method, and a route of a protocol 1.1 feature
 //!   (`vault/list`, `vault/retire`, `vault/state`) answers only an add-on that negotiated that feature (EXT-094).
 //! * [`binding`] (EXT-410): the number of a binding of the services to a vault and the runs and retentions that belong to one; the gate of a
-//!   [`Dispatch`] asks it, so a request of a run is answered only for the vault that run was started for.
+//!   [`Dispatch`] asks it, so a request of a run is answered only for the vault that run was started for; and the requests of the window that are
+//!   still open (an action of the person, EXT-411) belong to the vault they were sent under ([`ServiceHandler::asked`]).
 //! * [`vault`] and [`state`] (EXT-102, EXT-103): the add-on's own notes (list, retire) and the per-vault state.
 //! * [`propose`] (EXT-057, EXT-096): `vault/propose`, queued for the UI thread that owns the vault; [`folders`] are the folders of the
 //!   accounts' notes, shared by `propose` and `vault`.
@@ -60,6 +61,13 @@ pub trait ServiceHandler: Send + Sync {
     /// `accounts` are the accounts this extension owns, as the host knows them (EXT-005); `features` are the features the
     /// two sides agreed on in `ssp/hello` (EXT-004), so a method of a feature the add-on did not negotiate is refused.
     fn handle(&self, request: &Request, accounts: &HashSet<String>, features: &[String]) -> Result<Value, RpcError>;
+
+    /// Called on the sender's thread right before a request of `method` leaves for the add-on (EXT-411). What it returns is kept until the add-on has
+    /// answered the request or has stopped, so the services can tell, for the requests the add-on sends meanwhile, which vault the request was sent under.
+    /// Most handlers remember nothing.
+    fn asked(&self, _method: &str, _params: &Value) -> Option<binding::Asked> {
+        None
+    }
 }
 
 mod route {
