@@ -1,4 +1,4 @@
-//! Swimlanes (DIO-076): a title bar of `startSize` pixels (23) and a body. `horizontal=0` puts the bar on the left side. `swimlaneFillColor` fills
+//! Swimlanes and tables (DIO-076): a title bar of `startSize` pixels (40 for `shape=swimlane`; the 23 comes from the style name `swimlane`) and a body. `horizontal=0` puts the bar on the left side. `swimlaneFillColor` fills
 //! the body, `swimlaneLine=0` leaves out the outline of the body, `separatorColor` draws the line between the bar and the body. The children of a
 //! swimlane are placed from its top left (not from its body), see `place.rs`; the class boxes of UML and the tables of ER are swimlanes with rows.
 
@@ -10,7 +10,7 @@ fn vertical_bar(a: &Args) -> bool {
 
 /// The size of the title bar as a fraction of the side it cuts.
 fn bar(a: &Args) -> f64 {
-    let size = a.num("startSize", 23.0).max(0.0);
+    let size = a.num("startSize", 40.0).max(0.0);
     if vertical_bar(a) {
         fr(size, a.w)
     } else {
@@ -41,5 +41,24 @@ pub fn swimlane_label(a: &Args) -> [f64; 4] {
         [0.0, 0.0, s, 1.0]
     } else {
         [0.0, 0.0, 1.0, s]
+    }
+}
+
+/// A table: with `startSize=0` a filled rectangle, else a swimlane with its title bar (40 when missing). The lines between its rows and columns are
+/// drawn by the item (`vertex.rs`), from the places of its children.
+pub fn table(a: &Args) -> Vec<Part> {
+    if bar(a) <= 0.0 {
+        vec![Part::fill_stroke(Pb::rect(0.0, 0.0, 1.0, 1.0).done())]
+    } else {
+        swimlane(a)
+    }
+}
+
+/// The title of a table (the whole box when it has no title bar).
+pub fn table_label(a: &Args) -> [f64; 4] {
+    if bar(a) <= 0.0 {
+        [0.0, 0.0, 1.0, 1.0]
+    } else {
+        swimlane_label(a)
     }
 }

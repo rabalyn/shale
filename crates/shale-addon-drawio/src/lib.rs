@@ -9,7 +9,6 @@
 //! - [`model`]: pages, layers, cells, geometry and wrappers, with a tolerant rule for each defect of the wild ([`Diagram::read`]).
 //! - [`style`]: the style string as a map with typed getters, colours and the defaults of the draw.io stylesheet.
 //! - [`label`]: HTML and plain labels reduced to runs of text with a look, and placeholders.
-//!
 //! - [`scene`]: the display list of the protocol crate made from a [`model::Page`] ([`display_page`]): placement, the table of shapes, paint, text,
 //!   pictures, and edges with their routes and heads; [`links`] gives the links of an item and the index of a file ([`index`]).
 //! - [`geom`]: the plane geometry both of them use.

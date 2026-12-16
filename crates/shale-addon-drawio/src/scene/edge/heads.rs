@@ -1,6 +1,7 @@
 //! Arrow heads (DIO-083), drawn by this add-on as paths in the size draw.io uses: `endSize` and `startSize` (6 when missing) plus the stroke
 //! width. They are paths of the edge and not the host's heads, which are larger (`start_head` and `end_head` stay empty). `endFill=0` and
-//! `startFill=0` make a head hollow: the line is then shortened to the back of the head so that it does not show through.
+//! `startFill=0` make a head hollow. The line is pulled back at its end for a filled head too (a thick line would stick out of the tip), by the same
+//! amount for both.
 
 use crate::geom::lerp;
 use crate::model::Point;
@@ -101,42 +102,51 @@ fn bar(f: &Frame, back: f64, hw: f64) -> HeadPath {
     line(f.open(&[(back, hw), (back, -hw)]))
 }
 
-/// The head `name` at `tip`, for a line that travels in the direction `d` (a unit vector) to it. `size` is `endSize` or `startSize`, `width` the stroke
-/// width. None for `none`.
+/// The head `name` at the end point `tip`, for a line that travels in the direction `d` (a unit vector) to it. `size` is `endSize` or `startSize`, `width`
+/// the stroke width, `L = size + width`. None for `none`. The numbers of the first group are draw.io's (read in its public source): the half width of
+/// a head, how far its tip is behind the end point, and how far the line is pulled back, which is the same for a filled and for a hollow head
+/// (`filled` only changes the fill). The other heads (`dash`, `cross`, `box`, `circle`, `circlePlus`, `async`, the ER ends) are from how they look.
 pub fn make(name: &str, filled: bool, tip: Point, d: Point, size: f64, width: f64) -> Option<Head> {
     if name == "none" {
         return None;
     }
-    let f = Frame { tip, d };
-    let l = size.max(0.0) + width.max(0.0);
+    let size = size.max(0.0);
+    let width = width.max(0.0);
+    let l = size + width;
     let u = l * 1.5;
-    let hollow = |back: f64| if filled { 0.0 } else { back };
+    let f = Frame { tip, d };
+    let t = 1.118 * width;
+    let arrow = |tb: f64, hw: f64, notch: f64| solid(f.poly(&[(tb, 0.0), (tb + l, hw), (tb + notch, 0.0), (tb + l, -hw)]), filled);
+    let triangle = |hw: f64| solid(f.poly(&[(t, 0.0), (t + l, hw), (t + l, -hw)]), filled);
+    let wings = |hw: f64| line(f.open(&[(t + l, hw), (t, 0.0), (t + l, -hw)]));
+    let diamond = |tb: f64, hw: f64| solid(f.poly(&[(tb, 0.0), (tb + l / 2.0, hw), (tb + l, 0.0), (tb + l / 2.0, -hw)]), filled);
     let (paths, shorten) = match name {
-        "block" => (vec![solid(f.poly(&[(0.0, 0.0), (l, l * 0.5), (l, -l * 0.5)]), filled)], hollow(l)),
-        "blockThin" => (vec![solid(f.poly(&[(0.0, 0.0), (l, l * 0.3), (l, -l * 0.3)]), filled)], hollow(l)),
-        "open" => (vec![line(f.open(&[(l, l * 0.5), (0.0, 0.0), (l, -l * 0.5)]))], 0.0),
-        "openThin" => (vec![line(f.open(&[(l, l * 0.3), (0.0, 0.0), (l, -l * 0.3)]))], 0.0),
-        "oval" | "circle" => (vec![solid(f.circle(l / 2.0, l / 2.0), filled)], hollow(l)),
+        "block" => (vec![triangle(l / 2.0)], l + t),
+        "blockThin" => (vec![triangle(l / 3.0)], l + t),
+        "open" => (vec![wings(l / 2.0)], 2.0 * t),
+        "openThin" => (vec![wings(l / 3.0)], 2.0 * t),
+        "oval" => (vec![solid(f.circle(0.0, size / 2.0), filled)], size / 2.0),
+        "circle" => (vec![solid(f.circle(l / 2.0, l / 2.0), filled)], l),
         "circlePlus" => (vec![solid(f.circle(l / 2.0, l / 2.0), filled), line(f.open(&[(0.0, 0.0), (l, 0.0)])), line(f.open(&[(l / 2.0, l / 2.0), (l / 2.0, -l / 2.0)]))], l),
-        "diamond" => (vec![solid(f.poly(&[(0.0, 0.0), (u / 2.0, l * 0.5), (u, 0.0), (u / 2.0, -l * 0.5)]), filled)], hollow(u)),
-        "diamondThin" => (vec![solid(f.poly(&[(0.0, 0.0), (u / 2.0, l * 0.3), (u, 0.0), (u / 2.0, -l * 0.3)]), filled)], hollow(u)),
+        "diamond" => (vec![diamond(0.7071 * width, l / 2.0)], l + 0.7071 * width),
+        "diamondThin" => (vec![diamond(0.9862 * width, l / 3.4)], l + 0.9862 * width),
         "dash" => (vec![bar(&f, l / 2.0, l / 2.0)], 0.0),
         "cross" => (vec![line(f.open(&[(l * 0.25, l * 0.25), (l * 0.75, -l * 0.25)])), line(f.open(&[(l * 0.25, -l * 0.25), (l * 0.75, l * 0.25)]))], 0.0),
-        "box" => (vec![solid(f.poly(&[(0.0, l / 2.0), (l, l / 2.0), (l, -l / 2.0), (0.0, -l / 2.0)]), filled)], hollow(l)),
-        "async" => (vec![solid(f.poly(&[(0.0, 0.0), (l, l * 0.5), (l, 0.0)]), filled)], hollow(l)),
+        "box" => (vec![solid(f.poly(&[(0.0, l / 2.0), (l, l / 2.0), (l, -l / 2.0), (0.0, -l / 2.0)]), filled)], l),
+        "async" => (vec![solid(f.poly(&[(0.0, 0.0), (l, l * 0.5), (l, 0.0)]), filled)], l),
         "ERone" => (vec![bar(&f, u * 0.5, u * 0.5)], 0.0),
         "ERmandOne" => (vec![bar(&f, u * 0.4, u * 0.5), bar(&f, u * 0.8, u * 0.5)], 0.0),
         "ERmany" => (foot(&f, u), 0.0),
         "ERoneToMany" => (foot(&f, u).into_iter().chain([bar(&f, u * 1.4, u * 0.5)]).collect::<Vec<_>>(), 0.0),
         "ERzeroToOne" => (vec![bar(&f, u * 0.5, u * 0.5), HeadPath { cmds: f.circle(u * 1.2, u * 0.4), solid: false, surface: true }], 0.0),
         "ERzeroToMany" => (foot(&f, u).into_iter().chain([HeadPath { cmds: f.circle(u * 1.5, u * 0.4), solid: false, surface: true }]).collect::<Vec<_>>(), 0.0),
-        "classicThin" => (vec![solid(f.poly(&[(0.0, 0.0), (l, l * 0.22), (l * 0.75, 0.0), (l, -l * 0.22)]), filled)], hollow(l * 0.75)),
-        _ => (vec![solid(f.poly(&[(0.0, 0.0), (l, l * 0.35), (l * 0.75, 0.0), (l, -l * 0.35)]), filled)], hollow(l * 0.75)),
+        "classicThin" => (vec![arrow(t, l / 3.0, 0.75 * l)], 0.75 * l + t),
+        _ => (vec![arrow(t, l / 2.0, 0.75 * l)], 0.75 * l + t),
     };
     Some(Head { paths, shorten })
 }
 
-/// The end point of a line of `points` whose last segment is shortened by `by`, never by more than a tenth short of the whole segment.
+/// The line of `points` with its last point pulled back by `by` along the last segment, never by more than nine tenths of it.
 pub fn shortened(points: &mut [Point], by: f64) {
     let n = points.len();
     if n < 2 || by <= 0.0 {

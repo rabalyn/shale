@@ -115,9 +115,11 @@ fn dio_070_a_point_on_a_route_is_found_by_length_with_the_offset_across() {
     assert_eq!(at(-1.0, 0.0), (0.0, 0.0));
     assert_eq!(at(1.0, 0.0), (100.0, 100.0));
     assert_eq!(at(0.0, 0.0), (100.0, 0.0));
-    assert_eq!(at(-0.5, 10.0), (50.0, 10.0), "a positive y is below a way that goes right");
-    assert_eq!(at(0.5, 10.0), (90.0, 50.0), "and to the left of a way that goes down");
+    assert_eq!(at(-0.5, 10.0), (50.0, -10.0), "a positive y is up on a way that goes right");
+    assert_eq!(at(0.5, 10.0), (110.0, 50.0), "and to the right of a way that goes down");
+    let back = [Point { x: 100.0, y: 0.0 }, Point { x: 0.0, y: 0.0 }];
+    assert_eq!((route_point(&back, 0.0, 10.0).x, route_point(&back, 0.0, 10.0).y), (50.0, 10.0), "and down on a way that goes left");
     assert_eq!(at(5.0, 0.0), (100.0, 100.0), "x is held between -1 and 1");
     assert_eq!(route_point(&[], 0.0, 0.0), Point { x: 0.0, y: 0.0 });
-    assert_eq!(route_point(&[Point { x: 3.0, y: 4.0 }], 0.0, 2.0), Point { x: 3.0, y: 6.0 });
+    assert_eq!(route_point(&[Point { x: 3.0, y: 4.0 }], 0.0, 2.0), Point { x: 3.0, y: 4.0 }, "a route with no length is its first point");
 }

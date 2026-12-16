@@ -18,10 +18,10 @@ pub fn rectangle(a: &Args) -> Vec<Part> {
     vec![Part::fill_stroke(Pb::rect(0.0, 0.0, 1.0, 1.0).done())]
 }
 
-/// A rectangle with rounded corners: `arcSize` is a percent of the shorter side (15 when missing), pixels with `absoluteArcSize=1`.
+/// A rectangle with rounded corners: `arcSize` is a percent of the shorter side (15 when missing); with `absoluteArcSize=1` the radius is half of
+/// `arcSize` in pixels (20 when missing).
 pub fn rounded(a: &Args) -> Vec<Part> {
-    let arc = a.num("arcSize", 15.0).max(0.0);
-    let r = if a.flag("absoluteArcSize", false) { arc } else { a.w.min(a.h) * arc / 100.0 };
+    let r = if a.flag("absoluteArcSize", false) { a.num("arcSize", 20.0).max(0.0) / 2.0 } else { a.w.min(a.h) * a.num("arcSize", 15.0).max(0.0) / 100.0 };
     let r = r.min(a.w / 2.0).min(a.h / 2.0).max(0.0);
     vec![Part::fill_stroke(Pb::rrect(0.0, 0.0, 1.0, 1.0, fr(r, a.w), fr(r, a.h)).done())]
 }
@@ -61,7 +61,7 @@ pub fn triangle(_: &Args) -> Vec<Part> {
 
 /// `size` (0.25 of the width) is the inset of the top and bottom edges.
 pub fn hexagon_points(a: &Args) -> Pts {
-    let s = a.size_frac(0.25, a.w);
+    let s = a.size_frac(0.25, a.w, 0.5);
     vec![(s, 0.0), (1.0 - s, 0.0), (1.0, 0.5), (1.0 - s, 1.0), (s, 1.0), (0.0, 0.5)]
 }
 
@@ -69,9 +69,9 @@ pub fn hexagon(a: &Args) -> Vec<Part> {
     vec![Part::fill_stroke(Pb::poly(&hexagon_points(a)).done())]
 }
 
-/// `size` (0.25 of the width) is how far the top edge is shifted.
+/// `size` (0.2 of the width) is how far the top edge is shifted.
 pub fn parallelogram_points(a: &Args) -> Pts {
-    let s = a.size_frac(0.25, a.w);
+    let s = a.size_frac(0.2, a.w, 1.0);
     vec![(s, 0.0), (1.0, 0.0), (1.0 - s, 1.0), (0.0, 1.0)]
 }
 
@@ -81,7 +81,7 @@ pub fn parallelogram(a: &Args) -> Vec<Part> {
 
 /// `size` (0.2 of the width) is the inset of the top edge.
 pub fn trapezoid_points(a: &Args) -> Pts {
-    let s = a.size_frac(0.2, a.w);
+    let s = a.size_frac(0.2, a.w, 0.5);
     vec![(s, 0.0), (1.0 - s, 0.0), (1.0, 1.0), (0.0, 1.0)]
 }
 
@@ -150,19 +150,18 @@ pub fn card(a: &Args) -> Vec<Part> {
     vec![Part::fill_stroke(Pb::poly(&[(f, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0), (0.0, g)]).done())]
 }
 
-/// A box with a pointer at the bottom: `size` (30) is the length of the pointer, `base` (20) its width, `position` (0.5) where it starts
-/// and `position2` (0.42) where its tip is, both as fractions of the width.
+/// A box with a pointer at the bottom: `size` (30) is the length of the pointer, `base` (20) its width, `position` (0.5) where its base starts (the base
+/// spans from there to `base` pixels on) and `position2` (0.5) where its tip is, both as fractions of the width.
 pub fn callout(a: &Args) -> Vec<Part> {
     let body = 1.0 - fr(a.num("size", 30.0), a.h);
-    let half = fr(a.num("base", 20.0) / 2.0, a.w).min(0.5);
-    let at = a.num("position", 0.5).clamp(0.0, 1.0);
-    let tip = a.num("position2", 0.42).clamp(0.0, 1.0);
-    let (x0, x1) = ((at - half).max(0.0), (at + half).min(1.0));
+    let x0 = a.num("position", 0.5).clamp(0.0, 1.0);
+    let x1 = (x0 + fr(a.num("base", 20.0), a.w)).min(1.0);
+    let tip = a.num("position2", 0.5).clamp(0.0, 1.0);
     vec![Part::fill_stroke(Pb::poly(&[(0.0, 0.0), (1.0, 0.0), (1.0, body), (x1, body), (tip, 1.0), (x0, body), (0.0, body)]).done())]
 }
 
 pub fn step_points(a: &Args) -> Pts {
-    let s = a.size_frac(0.25, a.w);
+    let s = a.size_frac(0.2, a.w, 1.0);
     vec![(0.0, 0.0), (1.0 - s, 0.0), (1.0, 0.5), (1.0 - s, 1.0), (0.0, 1.0), (s, 0.5)]
 }
 
@@ -171,18 +170,19 @@ pub fn step(a: &Args) -> Vec<Part> {
     vec![Part::fill_stroke(Pb::poly(&step_points(a)).done())]
 }
 
-/// A cube: the front face, the top face and the side face, each `size` pixels deep (20).
+/// A cube: the depth (`size`, 20 pixels) goes to the top left. The outline, the front face from (size, size) to the bottom right, the strip on top of it
+/// and the strip on its left.
 pub fn cube(a: &Args) -> Vec<Part> {
     let s = a.num("size", 20.0).max(0.0);
     let (f, g) = (fr(s.min(a.w), a.w), fr(s.min(a.h), a.h));
-    let outline = Pb::poly(&[(0.0, g), (f, 0.0), (1.0, 0.0), (1.0, 1.0 - g), (1.0 - f, 1.0), (0.0, 1.0)]).done();
-    let top = Pb::poly(&[(0.0, g), (f, 0.0), (1.0, 0.0), (1.0 - f, g)]).done();
-    let side = Pb::poly(&[(1.0 - f, g), (1.0, 0.0), (1.0, 1.0 - g), (1.0 - f, 1.0)]).done();
-    let edges = Pb::open(&[(0.0, g), (1.0 - f, g), (1.0, 0.0)]).m(1.0 - f, g).l(1.0 - f, 1.0).done();
-    vec![Part::fill_stroke(outline), Part::new(top, Fill::Light, Line::None), Part::new(side, Fill::Shade, Line::None), Part::stroke(edges)]
+    let outline = Pb::poly(&[(0.0, 0.0), (1.0 - f, 0.0), (1.0, g), (1.0, 1.0), (f, 1.0), (0.0, 1.0 - g)]).done();
+    let top = Pb::poly(&[(0.0, 0.0), (1.0 - f, 0.0), (1.0, g), (f, g)]).done();
+    let left = Pb::poly(&[(0.0, 0.0), (f, g), (f, 1.0), (0.0, 1.0 - g)]).done();
+    let edges = Pb::rect(f, g, 1.0, 1.0).m(0.0, 0.0).l(f, g).done();
+    vec![Part::fill_stroke(outline), Part::new(top, Fill::Light, Line::None), Part::new(left, Fill::Shade, Line::None), Part::stroke(edges)]
 }
 
-/// A folder with its tab at the top left (`tabWidth` 60, `tabHeight` 20, `tabPosition` left or right).
+/// A folder with a rectangular tab on top (`tabWidth` 60, `tabHeight` 20, `tabPosition` right when missing, or left).
 pub fn folder(a: &Args) -> Vec<Part> {
     tabbed(a, 60.0, 20.0)
 }
@@ -195,9 +195,8 @@ pub fn package(a: &Args) -> Vec<Part> {
 fn tabbed(a: &Args, tab_w: f64, tab_h: f64) -> Vec<Part> {
     let tw = fr(a.num("tabWidth", tab_w).min(a.w), a.w);
     let th = fr(a.num("tabHeight", tab_h).min(a.h), a.h);
-    let slope = fr(a.num("tabHeight", tab_h) * 0.4, a.w).min(1.0 - tw);
-    let right = a.style.get("tabPosition").map(str::trim) == Some("right");
-    let pts = if right { vec![(0.0, th), (1.0 - tw - slope, th), (1.0 - tw, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)] } else { vec![(0.0, 0.0), (tw, 0.0), (tw + slope, th), (1.0, th), (1.0, 1.0), (0.0, 1.0)] };
+    let pts =
+        if a.style.get("tabPosition").map(str::trim) == Some("left") { vec![(0.0, 0.0), (tw, 0.0), (tw, th), (1.0, th), (1.0, 1.0), (0.0, 1.0)] } else { vec![(0.0, th), (1.0 - tw, th), (1.0 - tw, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)] };
     vec![Part::fill_stroke(Pb::poly(&pts).done())]
 }
 
@@ -206,7 +205,7 @@ pub fn line(_: &Args) -> Vec<Part> {
     vec![Part::stroke(Pb::open(&[(0.0, 0.5), (1.0, 0.5)]).done())]
 }
 
-/// A block arrow to the east: `arrowWidth` (0.5 of the height) and `arrowSize` (0.2 of the shorter side, as the length of the head).
+/// A block arrow to the east: `arrowWidth` (0.3 of the height) and `arrowSize` (0.2 of the width, the length of the head).
 pub fn single_arrow(a: &Args) -> Vec<Part> {
     let (y0, hs) = arrow_dims(a);
     vec![Part::fill_stroke(Pb::poly(&[(0.0, y0), (1.0 - hs, y0), (1.0 - hs, 0.0), (1.0, 0.5), (1.0 - hs, 1.0), (1.0 - hs, 1.0 - y0), (0.0, 1.0 - y0)]).done())]
@@ -221,9 +220,8 @@ pub fn double_arrow(a: &Args) -> Vec<Part> {
 
 /// The top of the shaft and the length of the head as a fraction of the width.
 fn arrow_dims(a: &Args) -> (f64, f64) {
-    let width = a.num("arrowWidth", 0.5).clamp(0.0, 1.0);
-    let head = fr(a.num("arrowSize", 0.2).max(0.0) * a.w.min(a.h), a.w);
-    ((1.0 - width) / 2.0, head)
+    let width = a.num("arrowWidth", 0.3).clamp(0.0, 1.0);
+    ((1.0 - width) / 2.0, a.num("arrowSize", 0.2).clamp(0.0, 1.0))
 }
 
 /// A plus: the arms are `size` (0.2) times the shorter side thick.

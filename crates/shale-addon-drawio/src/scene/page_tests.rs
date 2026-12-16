@@ -519,3 +519,16 @@ fn dio_085_a_fixed_seed_of_random_styles_and_geometry_never_panics_and_always_va
     }
     assert!(shown > 100, "most random pages are shown: {shown} shown, {refused} refused");
 }
+
+// spec: DIO-081
+#[test]
+fn dio_081_a_message_between_lifelines_ends_on_their_centre_lines_at_the_height_of_its_waypoint() {
+    let d = Diagram::read(SEQUENCE.as_bytes(), &Limits::STANDARD).unwrap();
+    let r = display_page(&d, 0, &Limits::STANDARD).unwrap();
+    let cmds = &item(&r, "msg").paths[0].cmds;
+    let first = cmds.first().unwrap();
+    assert_eq!(*first, shale_source_protocol::PathCmd::Move(110.0, 150.0), "the centre line of the shopper at the height of the waypoint");
+    assert_eq!(cmds[1], shale_source_protocol::PathCmd::Line(200.0, 150.0));
+    let shale_source_protocol::PathCmd::Line(x, y) = cmds[2] else { panic!("a line") };
+    assert!(x > 280.0 && x < 290.0 && y == 150.0, "on the centre line of the shop (x 290), pulled back by the head: {x}");
+}

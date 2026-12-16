@@ -112,7 +112,7 @@ pub fn build(sc: &mut Scene, i: usize) -> Option<DisplayItem> {
             heads::shortened(&mut line, h.shorten);
             line.reverse();
         }
-        let round = (style.boolean("rounded") == Some(true)).then(|| style.number("arcSize", 0.0, 1000.0).unwrap_or(20.0));
+        let round = (style.boolean("rounded") == Some(true)).then(|| style.number("arcSize", 0.0, 1000.0).unwrap_or(20.0) / 2.0);
         shapes.push(PathShape { cmds: route::line_cmds(&line, round, style.boolean("curved") == Some(true)), fill: None, stroke: Some(stroke.clone()) });
         shapes.extend(start.iter().chain(end.iter()).flat_map(|h| head_paths(h, stroke)));
     }

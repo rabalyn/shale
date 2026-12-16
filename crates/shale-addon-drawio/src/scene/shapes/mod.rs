@@ -43,13 +43,12 @@ impl<'a> Args<'a> {
         self.style.boolean(key).unwrap_or(default)
     }
 
-    /// `size` as a fraction of `dim` between 0 and 0.5: a fraction, or pixels with `fixedSize=1`; `default` when missing.
-    pub fn size_frac(&self, default: f64, dim: f64) -> f64 {
-        let s = self.num("size", default).max(0.0);
+    /// `size` as a fraction of `dim` between 0 and `max`: `default` (a fraction) when it is missing, and with `fixedSize=1` pixels (20 when missing).
+    pub fn size_frac(&self, default: f64, dim: f64, max: f64) -> f64 {
         if self.flag("fixedSize", false) {
-            fr(s, dim).min(0.5)
+            fr(self.num("size", 20.0).max(0.0), dim).min(max)
         } else {
-            s.min(0.5)
+            self.num("size", default).clamp(0.0, max)
         }
     }
 }
@@ -284,11 +283,11 @@ pub static SHAPES: &[Shape] = &[
     plain("umlControl", uml::uml_control),
     plain("umlDestroy", uml::uml_destroy),
     plain("component", uml::component),
-    plain("module", uml::component),
+    plain("module", uml::module),
     plain("lollipop", uml::lollipop),
     plain("requires", uml::requires),
     labelled("swimlane", container::swimlane, container::swimlane_label),
-    plain("table", basic::rectangle),
+    labelled("table", container::table, container::table_label),
     plain("tableRow", er::partial_rectangle),
     plain("tableCell", er::partial_rectangle),
     plain("partialRectangle", er::partial_rectangle),

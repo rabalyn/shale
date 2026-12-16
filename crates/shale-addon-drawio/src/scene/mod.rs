@@ -284,6 +284,24 @@ impl<'a> Scene<'a> {
     }
 }
 
+/// The colours that are `inherit` (a table uses them): the value of the parent, which is resolved first (one pass in the order of the depth); the
+/// default colour when there is no parent shape.
+fn resolve_inherit(page: &Page, styles: &mut [Style]) {
+    const KEYS: [&str; 3] = ["strokeColor", "fillColor", "fontColor"];
+    for i in place::depth_order(page) {
+        for key in KEYS {
+            if styles[i].get(key).map(str::trim) != Some("inherit") {
+                continue;
+            }
+            let value = match page.cells[i].parent {
+                Some(p) if !page.cells[p].is_layer() => styles[p].get(key).map(str::to_string),
+                _ => None,
+            };
+            styles[i].set(key, value.as_deref().unwrap_or("default"));
+        }
+    }
+}
+
 /// The layers of the page, in order.
 fn layers_of(page: &Page) -> Result<Vec<DisplayLayer>, Error> {
     if page.layers.len() > MAX_DISPLAY_LAYERS {
@@ -322,7 +340,8 @@ pub fn display_page(diagram: &Diagram, index: usize, limits: &Limits) -> Result<
 pub fn display_page_with(diagram: &Diagram, index: usize, limits: &Limits, options: &Options) -> Result<Rendered, Error> {
     let page = diagram.pages.get(index).ok_or_else(|| Error::Display("The file has no such page.".to_string()))?;
     let n = page.cells.len();
-    let styles: Vec<Style> = page.cells.iter().map(|c| Style::parse(&c.style).with_defaults(c.kind)).collect();
+    let mut styles: Vec<Style> = page.cells.iter().map(|c| Style::parse(&c.style).with_defaults(c.kind)).collect();
+    resolve_inherit(page, &mut styles);
     let layout = place::layout(page, &styles);
     let mut scene = Scene {
         page,

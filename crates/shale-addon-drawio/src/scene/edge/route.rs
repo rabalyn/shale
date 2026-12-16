@@ -9,7 +9,7 @@
 //! - *`entityRelationEdgeStyle`*: a stub of `segment` (30) pixels at each end and a straight line between the stubs.
 //! - *`segmentEdgeStyle`*: like orthogonal with waypoints; with none, like an elbow.
 //! - *a loop* (source and target are one shape, no waypoint): out of the right side, up and back into the top.
-//! `rounded=1` rounds the corners (`arcSize`, 20), `curved=1` draws smooth curves through the points, `jumpStyle` is ignored.
+//! `rounded=1` rounds the corners (the radius is half of `arcSize`, 20, so 10), `curved=1` draws smooth curves through the points, `jumpStyle` is ignored.
 
 use super::ends::End;
 use crate::geom::{dist, lerp};

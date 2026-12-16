@@ -5,7 +5,7 @@ use super::{fr, Args, Part, Pb, K};
 
 /// A rectangle with a bar inside at each side: `size` (0.1 of the width).
 pub fn process(a: &Args) -> Vec<Part> {
-    let s = a.size_frac(0.1, a.w);
+    let s = a.size_frac(0.1, a.w, 1.0);
     vec![Part::fill_stroke(Pb::rect(0.0, 0.0, 1.0, 1.0).done()), Part::stroke(Pb::open(&[(s, 0.0), (s, 1.0)]).done()), Part::stroke(Pb::open(&[(1.0 - s, 0.0), (1.0 - s, 1.0)]).done())]
 }
 
@@ -17,17 +17,18 @@ pub fn document(a: &Args) -> Vec<Part> {
     vec![Part::fill_stroke(Pb::new().m(0.0, 0.0).l(1.0, 0.0).l(1.0, base).c(0.7, rise, 0.3, 1.0, 0.0, base).z().done())]
 }
 
-/// A band with a wave at the top and at the bottom: `size` (0.4) is how deep the waves are.
+/// A band with a wave at the top and at the bottom, both dipping down in the left half and rising in the right half: `size` (0.4) is how deep.
 pub fn tape(a: &Args) -> Vec<Part> {
     let d = a.num("size", 0.4).clamp(0.0, 1.0) * 0.25;
-    let pb = Pb::new().m(0.0, d).c(0.15, 0.0, 0.35, 0.0, 0.5, d).c(0.65, 2.0 * d, 0.85, 2.0 * d, 1.0, d).l(1.0, 1.0 - d).c(0.85, 1.0, 0.65, 1.0, 0.5, 1.0 - d).c(0.35, 1.0 - 2.0 * d, 0.15, 1.0 - 2.0 * d, 0.0, 1.0 - d).z();
+    let pb = Pb::new().m(0.0, d).c(0.15, 2.0 * d, 0.35, 2.0 * d, 0.5, d).c(0.65, 0.0, 0.85, 0.0, 1.0, d).l(1.0, 1.0 - d).c(0.85, 1.0 - 2.0 * d, 0.65, 1.0 - 2.0 * d, 0.5, 1.0 - d).c(0.35, 1.0, 0.15, 1.0, 0.0, 1.0 - d).z();
     vec![Part::fill_stroke(pb.done())]
 }
 
-/// A bar with a hollow left side and a rounded right side: `size` (0.1 of the width).
+/// A bar whose left side bulges out and whose right side is hollow (mirrored from what the name suggests): `size` (0.1 of the width). The control
+/// points of its two curves lie outside of the box, the curves do not.
 pub fn data_storage(a: &Args) -> Vec<Part> {
-    let s = a.size_frac(0.1, a.w).max(0.02);
-    let pb = Pb::new().m(0.0, 0.0).l(1.0 - s, 0.0).c(1.0, 0.0, 1.0, 1.0, 1.0 - s, 1.0).l(0.0, 1.0).c(s, 1.0, s, 0.0, 0.0, 0.0).z();
+    let s = a.size_frac(0.1, a.w, 1.0);
+    let pb = Pb::new().m(s, 0.0).l(1.0, 0.0).q(1.0 - 2.0 * s, 0.5, 1.0, 1.0).l(s, 1.0).q(-s, 0.5, s, 0.0).z();
     vec![Part::fill_stroke(pb.done())]
 }
 
@@ -48,9 +49,9 @@ pub fn internal_storage(a: &Args) -> Vec<Part> {
     vec![Part::fill_stroke(Pb::rect(0.0, 0.0, 1.0, 1.0).done()), Part::stroke(Pb::open(&[(f, 0.0), (f, 1.0)]).done()), Part::stroke(Pb::open(&[(0.0, g), (1.0, g)]).done())]
 }
 
-/// A rectangle with a slanted top: `size` (20 pixels) is the height of the slant.
+/// A rectangle with a slanted top: `size` (30 pixels) is the height of the slant.
 pub fn manual_input(a: &Args) -> Vec<Part> {
-    let g = fr(a.num("size", 20.0), a.h);
+    let g = fr(a.num("size", 30.0), a.h);
     vec![Part::fill_stroke(Pb::poly(&[(0.0, g), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)]).done())]
 }
 
@@ -67,17 +68,27 @@ pub fn off_page_connector(a: &Args) -> Vec<Part> {
     vec![Part::fill_stroke(Pb::poly(&[(0.0, 0.0), (1.0, 0.0), (1.0, 1.0 - g), (0.5, 1.0), (0.0, 1.0 - g)]).done())]
 }
 
+/// How far in, as a fraction of the width, the round end of a delay or a display reaches: `min(width, height / 2)` pixels.
+fn round_end(a: &Args) -> f64 {
+    fr(a.w.min(a.h / 2.0), a.w)
+}
+
+/// The round end from the top to the bottom, in the part of unit space that ends at 1 and starts `rx` before it.
+fn round_cmds(pb: Pb, rx: f64) -> Pb {
+    pb.c(1.0 - rx + K * rx, 0.0, 1.0, 0.5 - 0.5 * K, 1.0, 0.5).c(1.0, 0.5 + 0.5 * K, 1.0 - rx + K * rx, 1.0, 1.0 - rx, 1.0)
+}
+
 /// A D: flat on the left, round on the right.
-pub fn delay(_: &Args) -> Vec<Part> {
-    let pb = Pb::new().m(0.0, 0.0).l(0.5, 0.0).c(0.5 + 0.5 * K, 0.0, 1.0, 0.5 - 0.5 * K, 1.0, 0.5).c(1.0, 0.5 + 0.5 * K, 0.5 + 0.5 * K, 1.0, 0.5, 1.0).l(0.0, 1.0).z();
-    vec![Part::fill_stroke(pb.done())]
+pub fn delay(a: &Args) -> Vec<Part> {
+    let rx = round_end(a);
+    vec![Part::fill_stroke(round_cmds(Pb::new().m(0.0, 0.0).l(1.0 - rx, 0.0), rx).l(0.0, 1.0).z().done())]
 }
 
 /// A screen: pointed on the left, round on the right; `size` (0.25 of the width) is the length of the point.
 pub fn display(a: &Args) -> Vec<Part> {
-    let s = a.size_frac(0.25, a.w);
-    let pb = Pb::new().m(0.0, 0.5).l(s, 0.0).l(1.0 - s, 0.0).c(1.0, 0.0, 1.0, 1.0, 1.0 - s, 1.0).l(s, 1.0).z();
-    vec![Part::fill_stroke(pb.done())]
+    let rx = round_end(a);
+    let s = a.size_frac(0.25, a.w, 1.0).min(1.0 - rx);
+    vec![Part::fill_stroke(round_cmds(Pb::new().m(0.0, 0.5).l(s, 0.0).l(1.0 - rx, 0.0), rx).l(s, 1.0).z().done())]
 }
 
 /// The outline of an OR gate in the part of unit space from `x0` to 1.

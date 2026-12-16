@@ -244,6 +244,11 @@ impl Style {
         self
     }
 
+    /// Sets a key (the value `inherit` of a colour is replaced by the value of the parent, DIO-071).
+    pub fn set(&mut self, key: &str, value: &str) {
+        self.values.insert(key.to_string(), value.to_string());
+    }
+
     /// The bare names of the style, in order.
     pub fn names(&self) -> &[String] {
         &self.names

@@ -1,10 +1,11 @@
 //! Placement (DIO-070): where each cell is on the page. The coordinates of a child are relative to the top left of its parent (of a swimlane too,
 //! not of its content area); the points of an edge are relative to the edge's parent. A child with `relative="1"` of a vertex sits at the fraction
 //! `x`, `y` of the parent plus `offset`, and only such a child is turned about the centre of a rotated parent (its position, not its own
-//! rotation). A child with `relative="1"` of an edge is a label: `x` from -1 to 1 along the routed edge, `y` the distance across, plus `offset`.
+//! rotation). A child with `relative="1"` of an edge is a label: `x` from -1 to 1 along the routed edge, `y` the distance across (positive is up on an
+//! edge that goes right), plus `offset`; its top left is at that point.
 //! A hidden cell and the children of a collapsed cell are left out. All of it is one pass in the order of the depth, so the work is linear.
 
-use crate::geom::{bounds_of, centre, dist, lerp, norm, rotate};
+use crate::geom::{centre, dist, lerp, norm, rotate};
 use crate::model::{CellKind, Geometry, Page, Point, Rect};
 use crate::style::Style;
 
@@ -58,6 +59,11 @@ fn by_depth(depth: &[usize]) -> Vec<usize> {
         buckets[*d].push(i);
     }
     buckets.into_iter().flatten().collect()
+}
+
+/// The cells in the order of their depth: parents before children, one pass.
+pub fn depth_order(page: &Page) -> Vec<usize> {
+    by_depth(&depths(page))
 }
 
 /// The rotation of a style in degrees.
@@ -115,13 +121,14 @@ pub fn layout(page: &Page, styles: &[Style]) -> Layout {
     Layout { children, hidden, rects }
 }
 
-/// The point at `x` (-1 start, 0 middle, 1 end, along the length) and `y` (across, to the right of the way for a positive number, as seen on
-/// the page with y down) of a route.
+/// The point at `x` (-1 start, 0 middle, 1 end, along the length) and `y` (across) of a route. With the unit direction `d` of the segment the point is
+/// `p + (d.y * y, -d.x * y)`: on an edge that goes right a positive `y` is up, on one that goes left it is down, on one that goes down it is to the right.
+/// A route with no length is its first point (the `y` is not used).
 pub fn route_point(route: &[Point], x: f64, y: f64) -> Point {
     let Some(&first) = route.first() else { return Point { x: 0.0, y: 0.0 } };
     let total: f64 = route.windows(2).map(|w| dist(w[0], w[1])).sum();
     if route.len() < 2 || total < 1.0e-9 {
-        return Point { x: first.x, y: first.y + y };
+        return first;
     }
     let target = (x.clamp(-1.0, 1.0) + 1.0) / 2.0 * total;
     let mut walked = 0.0;
@@ -130,19 +137,31 @@ pub fn route_point(route: &[Point], x: f64, y: f64) -> Point {
         if len > 0.0 && walked + len >= target {
             let p = lerp(w[0], w[1], ((target - walked) / len).clamp(0.0, 1.0));
             let (dx, dy) = ((w[1].x - w[0].x) / len, (w[1].y - w[0].y) / len);
-            return Point { x: p.x - dy * y, y: p.y + dx * y };
+            return Point { x: p.x + dy * y, y: p.y - dx * y };
         }
         walked += len;
     }
-    let last = route[route.len() - 1];
-    Point { x: last.x, y: last.y + y }
+    route[route.len() - 1]
 }
 
-/// The bounds of a child of an edge: the box of its size centred on the point of the label (`offset` added).
+/// The point of the label of an edge: for a geometry with `relative="1"` the point `x`, `y` of the route, else the middle between the first and the
+/// last point of the route; the `offset` is added, not turned.
+pub fn label_point(route: &[Point], geometry: Option<&Geometry>) -> Point {
+    let off = geometry.and_then(|g| g.offset).unwrap_or(Point { x: 0.0, y: 0.0 });
+    let base = match geometry {
+        Some(g) if g.relative => route_point(route, g.x, g.y),
+        _ => match (route.first(), route.last()) {
+            (Some(a), Some(b)) => lerp(*a, *b, 0.5),
+            _ => Point { x: 0.0, y: 0.0 },
+        },
+    };
+    Point { x: base.x + off.x, y: base.y + off.y }
+}
+
+/// The bounds of a child of an edge: its top left is at the point of the label (`offset` added) and it has the size of its geometry; a label of no
+/// size is centred by its alignment.
 pub fn on_edge(route: &[Point], geometry: Option<&Geometry>) -> Rect {
-    let Some(g) = geometry else { return bounds_of(route).map_or(Rect { x: 0.0, y: 0.0, width: 0.0, height: 0.0 }, |b| Rect { x: b.x, y: b.y, width: 0.0, height: 0.0 }) };
-    let at = route_point(route, g.x, g.y);
-    let off = g.offset.unwrap_or(Point { x: 0.0, y: 0.0 });
-    let (w, h) = (g.width.abs(), g.height.abs());
-    Rect { x: at.x + off.x - w / 2.0, y: at.y + off.y - h / 2.0, width: w, height: h }
+    let at = label_point(route, geometry);
+    let (w, h) = geometry.map_or((0.0, 0.0), |g| (g.width.abs(), g.height.abs()));
+    Rect { x: at.x, y: at.y, width: w, height: h }
 }

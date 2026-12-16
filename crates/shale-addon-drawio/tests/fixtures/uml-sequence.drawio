@@ -16,6 +16,13 @@
         <mxCell id="bar" value="" style="html=1;points=[];perimeter=orthogonalPerimeter;" vertex="1" parent="1">
           <mxGeometry x="285" y="110" width="10" height="120" as="geometry" />
         </mxCell>
+        <mxCell id="msg" value="login" style="html=1;verticalAlign=bottom;endArrow=block;" edge="1" parent="1" source="shopper" target="shop">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="200" y="150" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
         <mxCell id="order" value="order(items)" style="html=1;verticalAlign=bottom;endArrow=block;entryX=0;entryY=0;rounded=0;" edge="1" parent="1">
           <mxGeometry relative="1" as="geometry">
             <mxPoint x="110" y="110" as="sourcePoint" />

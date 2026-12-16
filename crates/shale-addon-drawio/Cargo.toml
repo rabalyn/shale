@@ -3,7 +3,7 @@ name = "shale-addon-drawio"
 version.workspace = true
 edition = "2021"
 license = "GPL-3.0-or-later"
-description = "The draw.io add-on of Shale: the reader that turns the bytes of a .drawio, .dio, .drawio.svg or .drawio.png file into a checked model (#1436, ADR-0083, DIO-001 to DIO-066)"
+description = "The draw.io add-on of Shale: the reader that turns the bytes of a .drawio, .dio, .drawio.svg or .drawio.png file into a checked model, and the display list made from a page (#1436, ADR-0083, DIO-001 to DIO-089)"
 publish = false
 
 # One add-on, one crate (BUILD-054): the library holds everything the helper will do, so the host's tests can run it in process. The binary

@@ -1,10 +1,20 @@
-//! The ends of an edge (DIO-081): `exitX`, `exitY`, `exitDx`, `exitDy` and the `entry` ones put an end at a point of the shape; any other end is
-//! **floating**: it is where the line from the centre of the shape towards the next point leaves the perimeter. The perimeter is the shape's own
-//! (rectangle, ellipse, rhombus, triangle, hexagon, parallelogram, trapezoid, step; the others use their bounds), turned by the rotation and by
-//! `direction`. `perimeterSpacing` of the shape and `sourcePerimeterSpacing`, `targetPerimeterSpacing` of the edge move the end outwards. A free end
-//! is the `sourcePoint` or `targetPoint`; an end with none of these is dangling (the caller leaves the edge out).
+//! The ends of an edge (DIO-081). An end is one of three things.
+//!
+//! - **A point of the shape**: `exitX`, `exitY`, `exitDx`, `exitDy` (and the `entry` ones). The point is read in the shape's own axes and turned
+//!   with it by `direction` (`anchorPointDirection=0` leaves it out), mirrored by `flipH` and `flipV`, and, unless `exitPerimeter=0` (`entryPerimeter`),
+//!   projected on the perimeter along the ray from the centre; then the `rotation` turns it.
+//! - **A floating end**. For a straight edge (and for a rotated shape) it is where the line from the centre towards the next point leaves the
+//!   perimeter. For a right-angled edge (orthogonal, elbow, entity relation, segment) it is the orthogonal projection of the next point: straight
+//!   up or down at its x when that is within the width of the shape, straight sideways at its y when that is within the height, else the middle of the
+//!   side that faces the other shape (the larger gap of the two boxes decides the axis); when the two boxes overlap along the other axis and both ends
+//!   float, one straight line through the middle of the overlap. An entity relation always leaves by the middle of the left or right side. The
+//!   perimeter is the shape's own (rectangle, ellipse, rhombus, triangle, hexagon, parallelogram, trapezoid, step; a lifeline is its centre line from
+//!   the end of its box down; the others use their bounds). `perimeterSpacing` of the shape and `sourcePerimeterSpacing`, `targetPerimeterSpacing` of
+//!   the edge move the end outwards.
+//! - **A free end**: `sourcePoint` or `targetPoint`. An end with none of these is dangling (the caller leaves the edge out).
 
-use crate::geom::{centre, direction, rotate};
+use super::route::{self, Kind};
+use crate::geom::{centre, direction, dist, rotate};
 use crate::model::{Point, Rect};
 use crate::scene::shapes::{self, Args, Resolved, Xf};
 use crate::style::Style;
@@ -47,6 +57,8 @@ pub enum Perimeter {
     Ellipse,
     /// A convex or star-shaped polygon in page coordinates, before the rotation.
     Poly(Vec<Point>),
+    /// A lifeline: the centre line from the bottom of the box (its height in pixels) down.
+    Lifeline(f64),
 }
 
 /// A shape an edge is attached to.
@@ -57,6 +69,10 @@ pub struct Terminal {
     pub perimeter: Perimeter,
     /// `perimeterSpacing` of the shape.
     pub spacing: f64,
+    /// The quarter turns of `direction` and the flips, for the points that name a place of the shape.
+    pub turns: u8,
+    pub flip_h: bool,
+    pub flip_v: bool,
 }
 
 /// One end of an edge: the point and the side it leaves the shape by, when that is known.
@@ -76,6 +92,7 @@ fn outline_name(style: &Style) -> String {
         Some("parallelogramPerimeter") => Some("parallelogram"),
         Some("trapezoidPerimeter") => Some("trapezoid"),
         Some("stepPerimeter") => Some("step"),
+        Some("lifelinePerimeter") => Some("lifeline"),
         Some("rectanglePerimeter") => Some("rectangle"),
         _ => None,
     };
@@ -96,6 +113,8 @@ impl Terminal {
         let (w, h) = xf.args_size();
         let perimeter = if matches!(name.as_str(), "ellipse" | "doubleEllipse" | "orEllipse" | "sumEllipse") {
             Perimeter::Ellipse
+        } else if matches!(name.as_str(), "lifeline" | "umlLifeline") {
+            Perimeter::Lifeline(style.number("size", 0.0, 1.0e6).unwrap_or(40.0))
         } else {
             match shapes::outline(&name, &Args::new(style, w, h)) {
                 Some(unit) => Perimeter::Poly(
@@ -109,29 +128,44 @@ impl Terminal {
                 None => Perimeter::Rect,
             }
         };
-        Terminal { rect, rotation: crate::scene::place::rotation_of(style), perimeter, spacing: style.number("perimeterSpacing", -10_000.0, 10_000.0).unwrap_or(0.0) }
+        Terminal { rect, rotation: crate::scene::place::rotation_of(style), perimeter, spacing: style.number("perimeterSpacing", -10_000.0, 10_000.0).unwrap_or(0.0), turns: xf.turns, flip_h: xf.flip_h, flip_v: xf.flip_v }
     }
 
     pub fn centre(&self) -> Point {
         centre(&self.rect)
     }
 
-    /// Where the line from the centre towards `toward` leaves the perimeter.
-    pub fn edge_point(&self, toward: Point) -> Point {
+    /// Where the ray from the centre through `q` leaves the perimeter, in the frame of the shape before its rotation.
+    fn hit(&self, q: Point) -> Point {
         let c = self.centre();
-        let q = rotate(toward, c, -self.rotation);
-        let hit = match &self.perimeter {
+        match &self.perimeter {
             Perimeter::Rect => rect_hit(&self.rect, c, q),
             Perimeter::Ellipse => ellipse_hit(&self.rect, c, q),
             Perimeter::Poly(points) => poly_hit(points, c, q).unwrap_or_else(|| rect_hit(&self.rect, c, q)),
-        };
-        rotate(hit, c, self.rotation)
+            Perimeter::Lifeline(size) => {
+                let top = self.rect.y + size.min(self.rect.height);
+                Point { x: c.x, y: q.y.clamp(top, self.rect.y + self.rect.height) }
+            }
+        }
     }
 
-    /// The point `fx`, `fy` (fractions of the bounds) plus `dx`, `dy` pixels, turned with the shape.
-    pub fn constraint(&self, fx: f64, fy: f64, dx: f64, dy: f64) -> Point {
-        let p = Point { x: self.rect.x + fx * self.rect.width + dx, y: self.rect.y + fy * self.rect.height + dy };
-        rotate(p, self.centre(), self.rotation)
+    /// Where the line from the centre towards `toward` leaves the perimeter.
+    pub fn edge_point(&self, toward: Point) -> Point {
+        let c = self.centre();
+        rotate(self.hit(rotate(toward, c, -self.rotation)), c, self.rotation)
+    }
+
+    /// The point `fx`, `fy` (fractions of the bounds) plus `dx`, `dy` pixels. With `anchor` it is read in the shape's own axes and turned with
+    /// `direction` (the bounds are first turned by a quarter for north and south, so the pixels turn too); the flips mirror it; with `project` it
+    /// is moved along the ray from the centre onto the perimeter (a point in the centre stays); the rotation turns it last.
+    pub fn constraint(&self, fx: f64, fy: f64, dx: f64, dy: f64, project: bool, anchor: bool) -> Point {
+        let c = self.centre();
+        let (bw, bh) = if anchor && self.turns % 2 == 1 { (self.rect.height, self.rect.width) } else { (self.rect.width, self.rect.height) };
+        let own = Point { x: c.x - bw / 2.0 + fx * bw + dx, y: c.y - bh / 2.0 + fy * bh + dy };
+        let q = if anchor { rotate(own, c, 90.0 * f64::from(self.turns)) } else { own };
+        let q = Point { x: if self.flip_h { 2.0 * c.x - q.x } else { q.x }, y: if self.flip_v { 2.0 * c.y - q.y } else { q.y } };
+        let p = if project && dist(q, c) > 1.0e-9 { self.hit(q) } else { q };
+        rotate(p, c, self.rotation)
     }
 
     /// The side of the shape the point `p` (on or near its perimeter) is on.
@@ -152,6 +186,31 @@ impl Terminal {
             Side::North
         };
         side.turn((self.rotation / 90.0).round() as i32)
+    }
+
+    /// Where the vertical line `x = coord` (or the horizontal line `y = coord`) meets the perimeter on the side of larger (`positive`) or smaller
+    /// coordinates, in the frame before the rotation; none when the line misses the shape.
+    fn axis_hit(&self, vertical: bool, coord: f64, positive: bool) -> Option<Point> {
+        let (r, c) = (&self.rect, self.centre());
+        let ((lo, len), (olo, olen), given_centre) = if vertical { ((r.x, r.width), (r.y, r.height), c.x) } else { ((r.y, r.height), (r.x, r.width), c.y) };
+        if coord < lo - 1.0e-9 || coord > lo + len + 1.0e-9 {
+            return None;
+        }
+        let found = match &self.perimeter {
+            Perimeter::Ellipse if len > 1.0e-9 && olen > 1.0e-9 => {
+                let n = (coord - given_centre) / (len / 2.0);
+                let k = olen / 2.0 * (1.0 - n * n).max(0.0).sqrt();
+                if positive {
+                    olo + olen / 2.0 + k
+                } else {
+                    olo + olen / 2.0 - k
+                }
+            }
+            Perimeter::Poly(points) => poly_axis(points, vertical, coord, positive)?,
+            _ if positive => olo + olen,
+            _ => olo,
+        };
+        Some(if vertical { Point { x: coord, y: found } } else { Point { x: found, y: coord } })
     }
 }
 
@@ -201,28 +260,23 @@ fn poly_hit(points: &[Point], c: Point, q: Point) -> Option<Point> {
     best.map(|s| Point { x: c.x + dx * s, y: c.y + dy * s })
 }
 
-/// The side a point at the fractions `fx`, `fy` of a shape is on.
-fn side_of_fraction(fx: f64, fy: f64, rotation: f64) -> Side {
-    let side = if fy <= 0.0 {
-        Side::North
-    } else if fy >= 1.0 {
-        Side::South
-    } else if fx <= 0.0 {
-        Side::West
-    } else if fx >= 1.0 {
-        Side::East
-    } else if (fx - 0.5).abs() >= (fy - 0.5).abs() {
-        if fx >= 0.5 {
-            Side::East
-        } else {
-            Side::West
+/// Where the line `x = coord` (vertical) or `y = coord` crosses the polygon: the largest (`positive`) or smallest other coordinate.
+fn poly_axis(points: &[Point], vertical: bool, coord: f64, positive: bool) -> Option<f64> {
+    let get = |p: &Point| if vertical { (p.x, p.y) } else { (p.y, p.x) };
+    let mut best: Option<f64> = None;
+    for (k, p0) in points.iter().enumerate() {
+        let ((a0, b0), (a1, b1)) = (get(p0), get(&points[(k + 1) % points.len()]));
+        if (a1 - a0).abs() < 1.0e-12 {
+            continue;
         }
-    } else if fy >= 0.5 {
-        Side::South
-    } else {
-        Side::North
-    };
-    side.turn((rotation / 90.0).round() as i32)
+        let t = (coord - a0) / (a1 - a0);
+        if !(-1.0e-9..=1.0 + 1.0e-9).contains(&t) {
+            continue;
+        }
+        let b = b0 + (b1 - b0) * t;
+        best = Some(best.map_or(b, |o| if positive { o.max(b) } else { o.min(b) }));
+    }
+    best
 }
 
 /// What one end is made from.
@@ -243,14 +297,15 @@ fn fixed(style: &Style, input: &EndInput) -> Option<End> {
     if fx.is_none() && fy.is_none() {
         return None;
     }
-    let (fx, fy) = (fx.unwrap_or(0.5), fy.unwrap_or(0.5));
     let d = |axis: &str| style.number(&format!("{}D{axis}", input.prefix), -1.0e6, 1.0e6).unwrap_or(0.0);
-    Some(End { p: term.constraint(fx, fy, d("x"), d("y")), side: Some(side_of_fraction(fx, fy, term.rotation)) })
+    let project = style.boolean(&format!("{}Perimeter", input.prefix)) != Some(false);
+    let anchor = style.boolean("anchorPointDirection") != Some(false);
+    let p = term.constraint(fx.unwrap_or(0.5), fy.unwrap_or(0.5), d("x"), d("y"), project, anchor);
+    Some(End { p, side: Some(term.side_of(p)) })
 }
 
-/// The floating end of a terminal towards a point.
-fn floating(term: &Terminal, toward: Point, extra: f64) -> End {
-    let p = term.edge_point(toward);
+/// The end at `p` on the perimeter of a terminal, pushed outwards by the spacing.
+fn finish(term: &Terminal, p: Point, extra: f64) -> End {
     let spacing = term.spacing + extra;
     let p = if spacing != 0.0 {
         let v = direction(term.centre(), p);
@@ -261,26 +316,95 @@ fn floating(term: &Terminal, toward: Point, extra: f64) -> End {
     End { p, side: Some(term.side_of(p)) }
 }
 
+/// What is at the other end of the edge.
+enum Other {
+    Box(Rect),
+    Point(Point),
+}
+
+/// How far two boxes are apart along x and along y (negative when they overlap along that axis).
+fn gaps(a: &Rect, b: &Rect) -> (f64, f64) {
+    ((b.x - (a.x + a.width)).max(a.x - (b.x + b.width)), (b.y - (a.y + a.height)).max(a.y - (b.y + b.height)))
+}
+
+/// The orthogonal projection of `n` on the perimeter: straight up or down at its x when that is within the width, sideways at its y when that is
+/// within the height.
+fn project_on(term: &Terminal, n: Point) -> Option<Point> {
+    let (r, c) = (&term.rect, term.centre());
+    if (r.x..=r.x + r.width).contains(&n.x) {
+        term.axis_hit(true, n.x, n.y > c.y)
+    } else if (r.y..=r.y + r.height).contains(&n.y) {
+        term.axis_hit(false, n.y, n.x > c.x)
+    } else {
+        None
+    }
+}
+
+/// The floating end of a right-angled edge on a shape that is not rotated: see the module doc. None when the rule gives no point.
+fn orthogonal_end(term: &Terminal, entity: bool, next: Option<Point>, other: &Other) -> Option<Point> {
+    let c = term.centre();
+    let target = next.or(match other {
+        Other::Point(p) => Some(*p),
+        Other::Box(_) => None,
+    });
+    if let Some(n) = target {
+        return if entity { term.axis_hit(false, c.y, n.x > c.x) } else { project_on(term, n) };
+    }
+    let Other::Box(b) = other else { return None };
+    let (gx, gy) = gaps(&term.rect, b);
+    let oc = centre(b);
+    if entity || gx >= gy {
+        let y = if !entity && gy < 0.0 { (term.rect.y.max(b.y) + (term.rect.y + term.rect.height).min(b.y + b.height)) / 2.0 } else { c.y };
+        term.axis_hit(false, y, oc.x > c.x)
+    } else {
+        let x = if gx < 0.0 { (term.rect.x.max(b.x) + (term.rect.x + term.rect.width).min(b.x + b.width)) / 2.0 } else { c.x };
+        term.axis_hit(true, x, oc.y > c.y)
+    }
+}
+
+/// How an edge treats its ends.
+struct Mode {
+    orthogonal: bool,
+    entity: bool,
+}
+
+/// One end: the fixed point when the style names one, else the floating end of the terminal, else the free point.
+fn end_of(input: &EndInput, fixed: Option<End>, toward: Option<Point>, next: Option<Point>, other: Option<Other>, mode: &Mode) -> Option<End> {
+    if fixed.is_some() {
+        return fixed;
+    }
+    match (input.terminal, input.free) {
+        (Some(term), _) => {
+            let straight = mode.orthogonal && term.rotation.abs() < 1.0e-9 && !matches!(term.perimeter, Perimeter::Lifeline(_));
+            if let (true, Some(o)) = (straight, other) {
+                if let Some(p) = orthogonal_end(term, mode.entity, next, &o) {
+                    return Some(finish(term, p, input.spacing));
+                }
+            }
+            let c = term.centre();
+            Some(finish(term, term.edge_point(toward.unwrap_or(Point { x: c.x + 1.0, y: c.y })), input.spacing))
+        }
+        (None, Some(p)) => Some(End { p, side: None }),
+        (None, None) => None,
+    }
+}
+
 /// Both ends of an edge; none when one of them has neither a shape nor a free point. `via` are the waypoints on the page.
 pub fn resolve(style: &Style, source: &EndInput, target: &EndInput, via: &[Point]) -> Option<(End, End)> {
-    let s_fixed = fixed(style, source);
-    let t_fixed = fixed(style, target);
+    let (s_fixed, t_fixed) = (fixed(style, source), fixed(style, target));
     let centre_of = |i: &EndInput| i.terminal.map(Terminal::centre).or(i.free);
     let (s_centre, t_centre) = (centre_of(source), centre_of(target));
     let toward_s = via.first().copied().or_else(|| t_fixed.map(|e| e.p)).or(t_centre);
     let toward_t = via.last().copied().or_else(|| s_fixed.map(|e| e.p)).or(s_centre);
-    let make = |input: &EndInput, fixed: Option<End>, toward: Option<Point>| -> Option<End> {
-        if let Some(e) = fixed {
-            return Some(e);
-        }
-        match (input.terminal, input.free) {
-            (Some(term), _) => {
-                let c = term.centre();
-                Some(floating(term, toward.unwrap_or(Point { x: c.x + 1.0, y: c.y }), input.spacing))
-            }
-            (None, Some(p)) => Some(End { p, side: None }),
-            (None, None) => None,
-        }
+    let kind = route::kind_of(style);
+    let mode = Mode { orthogonal: kind != Kind::Straight, entity: kind == Kind::EntityRelation };
+    let other_of = |i: &EndInput, f: Option<End>| match (f, i.terminal, i.free) {
+        (Some(e), _, _) => Some(Other::Point(e.p)),
+        (None, Some(t), _) => Some(Other::Box(t.rect)),
+        (None, None, Some(p)) => Some(Other::Point(p)),
+        _ => None,
     };
-    Some((make(source, s_fixed, toward_s)?, make(target, t_fixed, toward_t)?))
+    let s = end_of(source, s_fixed, toward_s, via.first().copied(), other_of(target, t_fixed), &mode)?;
+    let t = end_of(target, t_fixed, toward_t, via.last().copied(), other_of(source, s_fixed), &mode)?;
+    Some((s, t))
 }

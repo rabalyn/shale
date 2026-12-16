@@ -51,15 +51,19 @@ fn dio_083_every_head_is_a_finite_path_behind_its_tip_and_a_hollow_one_shortens_
                         PathCmd::Cubic(a, b, c2, d, x, y) => vec![a, b, c2, d, x, y],
                         PathCmd::Close => vec![],
                     };
-                    assert!(xs.iter().all(|v| (70.0..=100.0 + 1.0e-6).contains(v) || (20.0..=80.0).contains(v)), "{name}: {xs:?}");
+                    assert!(xs.iter().all(|v| (70.0..=110.0).contains(v) || (20.0..=80.0).contains(v)), "{name}: {xs:?}");
                 }
             }
         }
     }
     assert!(heads::make("none", true, pt(0.0, 0.0), pt(1.0, 0.0), 6.0, 1.0).is_none());
-    for hollow in ["classic", "block", "oval", "diamond", "box"] {
-        assert!(heads::make(hollow, false, pt(0.0, 0.0), pt(1.0, 0.0), 6.0, 1.0).is_some_and(|h| h.shorten > 0.0), "{hollow} hollow");
-        assert!(heads::make(hollow, true, pt(0.0, 0.0), pt(1.0, 0.0), 6.0, 1.0).is_some_and(|h| h.shorten == 0.0), "{hollow} filled");
+    for name in ["classic", "classicThin", "block", "blockThin", "open", "openThin", "oval", "diamond", "diamondThin", "circle", "circlePlus", "box", "async"] {
+        for filled in [true, false] {
+            assert!(heads::make(name, filled, pt(0.0, 0.0), pt(1.0, 0.0), 6.0, 1.0).is_some_and(|h| h.shorten > 0.0), "{name} {filled}: the line is pulled back for a filled and a hollow head");
+        }
+    }
+    for name in ["ERone", "ERmandOne", "ERmany", "ERoneToMany", "ERzeroToOne", "ERzeroToMany", "dash", "cross"] {
+        assert!(heads::make(name, true, pt(0.0, 0.0), pt(1.0, 0.0), 6.0, 1.0).is_some_and(|h| h.shorten == 0.0), "{name}");
     }
     let mut line = [pt(0.0, 0.0), pt(100.0, 0.0)];
     heads::shortened(&mut line, 7.0);
@@ -67,6 +71,36 @@ fn dio_083_every_head_is_a_finite_path_behind_its_tip_and_a_hollow_one_shortens_
     let mut whole = [pt(0.0, 0.0), pt(100.0, 0.0)];
     heads::shortened(&mut whole, 1000.0);
     assert!(near(whole[1], 10.0, 0.0), "never the whole segment: {whole:?}");
+}
+
+// spec: DIO-083
+#[test]
+fn dio_083_the_sizes_and_the_pull_back_of_the_heads_are_those_of_drawio() {
+    // size 10, stroke width 2: L = 12, the tip of classic, block and open is 1.118 * 2 behind the end point
+    let at = |name: &str, filled: bool| heads::make(name, filled, pt(100.0, 50.0), pt(1.0, 0.0), 10.0, 2.0).unwrap();
+    let point = |h: &heads::Head, n: usize| match h.paths[0].cmds[n] {
+        PathCmd::Move(x, y) | PathCmd::Line(x, y) => pt(x, y),
+        other => panic!("{other:?}"),
+    };
+    let t = 1.118 * 2.0;
+    let classic = at("classic", true);
+    assert!(near(point(&classic, 0), 100.0 - t, 50.0) && near(point(&classic, 1), 100.0 - t - 12.0, 56.0), "half width L / 2");
+    assert!(near(point(&classic, 2), 100.0 - t - 9.0, 50.0), "the notch is at 0.75 L");
+    assert!((classic.shorten - (9.0 + t)).abs() < 1.0e-9);
+    assert!(near(point(&at("classicThin", true), 1), 100.0 - t - 12.0, 54.0), "thin is L / 3");
+    assert!(near(point(&at("block", false), 1), 100.0 - t - 12.0, 56.0) && (at("block", false).shorten - (12.0 + t)).abs() < 1.0e-9);
+    assert!(near(point(&at("blockThin", true), 1), 100.0 - t - 12.0, 54.0));
+    assert!(near(point(&at("open", true), 0), 100.0 - t - 12.0, 56.0) && (at("open", true).shorten - 2.0 * t).abs() < 1.0e-9);
+    assert!(near(point(&at("openThin", true), 0), 100.0 - t - 12.0, 54.0));
+    // an oval is as wide as `size` (without the stroke width) and centred on the end point
+    let oval = at("oval", true);
+    assert!(near(point(&oval, 0), 105.0, 50.0) && (oval.shorten - 5.0).abs() < 1.0e-9);
+    // a diamond is L long with the half width L / 2, thin L / 3.4, their tips 0.7071 and 0.9862 stroke widths back
+    let diamond = at("diamond", true);
+    assert!(near(point(&diamond, 0), 100.0 - 0.7071 * 2.0, 50.0) && near(point(&diamond, 2), 100.0 - 0.7071 * 2.0 - 12.0, 50.0) && near(point(&diamond, 1), 100.0 - 0.7071 * 2.0 - 6.0, 56.0));
+    assert!((diamond.shorten - (12.0 + 0.7071 * 2.0)).abs() < 1.0e-9);
+    let thin = at("diamondThin", false);
+    assert!(near(point(&thin, 1), 100.0 - 0.9862 * 2.0 - 6.0, 50.0 + 12.0 / 3.4) && (thin.shorten - (12.0 + 0.9862 * 2.0)).abs() < 1.0e-9);
 }
 
 // spec: DIO-083
@@ -92,9 +126,9 @@ fn dio_083_an_edge_has_its_own_heads_as_paths_and_none_of_the_hosts() {
     let ends = e.edge.as_ref().unwrap();
     assert!(ends.start_head.is_none() && ends.end_head.is_none());
     let line = line_of(&r, "e");
-    // the line ends at the back of the hollow head (11 pixels: size 10 and the stroke width)
-    assert!(near(line[1], 189.0, 25.0), "{line:?}");
-    assert_eq!(e.paths[2].cmds[0], PathCmd::Move(200.0, 25.0), "the tip of the end head is on the shape");
+    // the line is pulled back at the end by L + 1.118 (size 10 and the stroke width make 11) and at the start by the radius of the oval (3)
+    assert!(near(line[1], 200.0 - 11.0 - 1.118, 25.0) && near(line[0], 53.0, 25.0), "{line:?}");
+    assert!(matches!(e.paths[2].cmds[0], PathCmd::Move(x, y) if (x - 198.882).abs() < 1.0e-9 && y == 25.0), "the tip of the end head is 1.118 behind the end point: {:?}", e.paths[2].cmds[0]);
     assert!(e.paths[2].fill.is_none(), "a hollow head is not filled");
     assert!(e.paths[1].fill.is_some(), "a filled head (the start) takes the paint of the line");
 }
@@ -172,8 +206,10 @@ fn dio_081_exit_and_entry_points_put_the_end_at_the_named_point_of_the_shape() {
     let cells = format!("{}{}{}", shape("a", "", 0.0, 0.0, 100.0, 50.0), shape("b", "rotation=180;", 200.0, 100.0, 100.0, 50.0), edge("e", "exitX=0.5;exitY=1;exitDy=4;entryX=0;entryY=0.5;endArrow=none;", "a", "b", "", ""));
     let r = render(&cells);
     let line = line_of(&r, "e");
-    assert!(near(line[0], 50.0, 54.0), "{line:?}");
+    assert!(near(line[0], 50.0, 50.0), "projected on the perimeter, the 4 pixels are gone: {line:?}");
     assert!(near(*line.last().unwrap(), 300.0, 125.0), "the entry point is turned with the shape: {line:?}");
+    let loose = format!("{}{}{}", shape("a", "", 0.0, 0.0, 100.0, 50.0), shape("b", "", 200.0, 100.0, 100.0, 50.0), edge("e", "exitX=0.5;exitY=1;exitDy=4;exitPerimeter=0;endArrow=none;", "a", "b", "", ""));
+    assert!(near(line_of(&render(&loose), "e")[0], 50.0, 54.0), "exitPerimeter=0 keeps the point where it is");
 }
 
 fn end(x: f64, y: f64, side: Option<Side>) -> End {
@@ -316,7 +352,7 @@ fn dio_084_the_label_of_an_edge_is_at_minus_one_zero_and_one_along_the_edge_plus
     assert_eq!(at("m"), (54.0, 10.0));
     assert_eq!(at("t"), (104.0, 10.0));
     let across = render(&labelled_edge("a", "x=\"0\" y=\"-20\""));
-    assert_eq!(across.page.items[0].texts[0].rect[1], -10.0, "y is the distance across, plus the offset");
+    assert_eq!(across.page.items[0].texts[0].rect[1], 30.0, "y is the distance across (up on an edge that goes right), plus the offset, which is not turned");
     assert_eq!(item(&r, "m").texts[0].runs[0].size, 11.0, "the text of an edge is 11");
 }
 
@@ -326,11 +362,21 @@ fn dio_084_a_vertex_that_is_a_relative_child_of_an_edge_is_a_label_on_it() {
     let child =
         "<mxCell id=\"lab\" value=\"mid\" style=\"text;\" vertex=\"1\" parent=\"e\"><mxGeometry x=\"0.5\" y=\"0\" width=\"20\" height=\"10\" relative=\"1\" as=\"geometry\"><mxPoint x=\"0\" y=\"-6\" as=\"offset\"/></mxGeometry></mxCell>";
     let r = render(&format!("{}{}", labelled_edge("e", ""), child));
-    // the middle of the edge is at x 50; x 0.5 is three quarters along: 75; the box is centred on the point
-    assert!(close(item(&r, "lab").bounds, [65.0, -11.0, 20.0, 10.0]), "{:?}", item(&r, "lab").bounds);
+    // x 0.5 is three quarters along the edge: 75; the TOP LEFT of the child is there, plus the offset
+    assert!(close(item(&r, "lab").bounds, [75.0, -6.0, 20.0, 10.0]), "{:?}", item(&r, "lab").bounds);
     assert_eq!(item(&r, "lab").parent.as_deref(), Some("e"));
     let ids: Vec<&str> = r.page.items.iter().map(|i| i.id.as_str()).collect();
     assert_eq!(ids, ["e", "lab"]);
+}
+
+// spec: DIO-084
+#[test]
+fn dio_084_a_child_with_no_size_is_a_point_and_a_label_that_is_not_relative_is_in_the_middle_of_the_ends() {
+    let child = "<mxCell id=\"lab\" value=\"mid\" style=\"\" vertex=\"1\" parent=\"e\"><mxGeometry x=\"-1\" relative=\"1\" as=\"geometry\"/></mxCell>";
+    let r = render(&format!("{}{}", labelled_edge("e", ""), child));
+    assert_eq!(item(&r, "lab").bounds, [0.0, 0.0, 0.0, 0.0]);
+    let bent = "<mxCell id=\"n\" value=\"L\" style=\"endArrow=none;\" edge=\"1\" parent=\"1\"><mxGeometry as=\"geometry\"><mxPoint x=\"0\" y=\"0\" as=\"sourcePoint\"/><mxPoint x=\"100\" y=\"0\" as=\"targetPoint\"/><Array as=\"points\"><mxPoint x=\"50\" y=\"50\"/></Array><mxPoint x=\"3\" y=\"4\" as=\"offset\"/></mxGeometry></mxCell>";
+    assert_eq!(item(&render(bent), "n").texts[0].rect, [53.0, 4.0, 0.0, 0.0], "the middle of the first and the last point, not of the length");
 }
 
 // spec: DIO-081
@@ -342,4 +388,93 @@ fn dio_081_an_edge_with_an_end_that_is_nowhere_is_left_out_with_a_note_and_so_ar
     let ids: Vec<&str> = r.page.items.iter().map(|i| i.id.as_str()).collect();
     assert_eq!(ids, ["a", "ok"]);
     assert!(r.notes.iter().any(|n| n.starts_with("1 connector with an end that is attached to nothing")), "{:?}", r.notes);
+}
+
+/// The points of the line of an edge between two boxes, no head.
+fn between(a: &str, b: &str, edge_style: &str, extra: &str) -> Vec<Point> {
+    let cells = format!("{}{}{}", shape("a", a, 0.0, 0.0, 100.0, 50.0), shape("b", b, 200.0, 100.0, 100.0, 50.0), edge("e", &format!("{edge_style}endArrow=none;"), "a", "b", "", extra));
+    line_of(&render(&cells), "e")
+}
+
+// spec: DIO-081
+#[test]
+fn dio_081_a_right_angled_edge_between_boxes_that_are_offset_starts_in_the_middle_of_the_facing_sides() {
+    let r = between("", "", "edgeStyle=orthogonalEdgeStyle;", "");
+    assert_eq!(r, vec![pt(100.0, 25.0), pt(150.0, 25.0), pt(150.0, 125.0), pt(200.0, 125.0)]);
+    let vertical = format!("{}{}{}", shape("a", "", 0.0, 0.0, 100.0, 50.0), shape("b", "", 30.0, 200.0, 100.0, 50.0), edge("e", "edgeStyle=orthogonalEdgeStyle;endArrow=none;", "a", "b", "", ""));
+    let line = line_of(&render(&vertical), "e");
+    assert!(near(line[0], 65.0, 50.0) && near(*line.last().unwrap(), 65.0, 200.0), "the larger gap is vertical, the boxes overlap along x: {line:?}");
+}
+
+// spec: DIO-081
+#[test]
+fn dio_081_boxes_that_overlap_along_the_other_axis_get_one_straight_line_through_the_middle_of_the_overlap() {
+    let cells = format!("{}{}{}", shape("a", "", 0.0, 0.0, 100.0, 50.0), shape("b", "", 200.0, 25.0, 100.0, 50.0), edge("e", "edgeStyle=orthogonalEdgeStyle;endArrow=none;", "a", "b", "", ""));
+    assert_eq!(line_of(&render(&cells), "e"), vec![pt(100.0, 37.5), pt(200.0, 37.5)]);
+    let fixed = format!("{}{}{}", shape("a", "", 0.0, 0.0, 100.0, 50.0), shape("b", "", 200.0, 25.0, 100.0, 50.0), edge("e", "edgeStyle=orthogonalEdgeStyle;exitX=1;exitY=0.2;endArrow=none;", "a", "b", "", ""));
+    let line = line_of(&render(&fixed), "e");
+    assert!(near(line[0], 100.0, 10.0) && (line.last().unwrap().x - 200.0).abs() < 1.0e-9, "one fixed end: the other leaves the facing side: {line:?}");
+}
+
+// spec: DIO-081
+#[test]
+fn dio_081_a_waypoint_level_with_the_box_gives_a_sideways_end_and_an_ellipse_is_met_where_the_line_crosses_it() {
+    let cells = format!(
+        "{}{}{}",
+        shape("a", "", 0.0, 0.0, 100.0, 50.0),
+        shape("b", "", 300.0, 200.0, 100.0, 50.0),
+        edge("e", "edgeStyle=orthogonalEdgeStyle;endArrow=none;", "a", "b", "", "<Array as=\"points\"><mxPoint x=\"150\" y=\"10\"/></Array>")
+    );
+    assert!(near(line_of(&render(&cells), "e")[0], 100.0, 10.0), "level with the box: straight sideways at the height of the waypoint");
+    let (ellipse, other) = (terminal([0.0, 0.0, 100.0, 100.0], "ellipse;"), terminal([300.0, 0.0, 100.0, 100.0], ""));
+    let style = Style::parse("edgeStyle=orthogonalEdgeStyle;");
+    let ends = |via: &[Point]| {
+        let s = EndInput { terminal: Some(&ellipse), free: None, prefix: "exit", spacing: 0.0 };
+        let t = EndInput { terminal: Some(&other), free: None, prefix: "entry", spacing: 0.0 };
+        super::edge::ends::resolve(&style, &s, &t, via).unwrap().0.p
+    };
+    assert!(near(ends(&[pt(50.0, -100.0)]), 50.0, 0.0), "straight up at its x");
+    assert!(near(ends(&[pt(80.0, 300.0)]), 80.0, 90.0), "down to the ellipse at x 80");
+    assert!(near(ends(&[pt(-50.0, 50.0)]), 0.0, 50.0), "sideways at its y");
+    assert!(near(ends(&[]), 100.0, 50.0), "the boxes overlap along y: the middle of the overlap");
+}
+
+// spec: DIO-081
+#[test]
+fn dio_081_one_fixed_and_one_floating_end_and_the_entity_relation_edge() {
+    let (a, b) = (terminal([0.0, 0.0, 100.0, 50.0], ""), terminal([200.0, 0.0, 100.0, 100.0], ""));
+    let style = Style::parse("edgeStyle=orthogonalEdgeStyle;exitX=1;exitY=0.25;");
+    let s = EndInput { terminal: Some(&a), free: None, prefix: "exit", spacing: 0.0 };
+    let t = EndInput { terminal: Some(&b), free: None, prefix: "entry", spacing: 0.0 };
+    let (start, end) = super::edge::ends::resolve(&style, &s, &t, &[]).unwrap();
+    assert!(near(start.p, 100.0, 12.5) && near(end.p, 200.0, 12.5), "the floating end is the projection of the fixed point: {end:?}");
+    let entity = format!("{}{}{}", shape("a", "", 0.0, 0.0, 100.0, 50.0), shape("b", "", 200.0, 100.0, 100.0, 50.0), edge("e", "edgeStyle=entityRelationEdgeStyle;endArrow=none;", "a", "b", "", ""));
+    assert_eq!(line_of(&render(&entity), "e"), vec![pt(100.0, 25.0), pt(130.0, 25.0), pt(170.0, 125.0), pt(200.0, 125.0)]);
+}
+
+// spec: DIO-081
+#[test]
+fn dio_081_an_exit_point_is_projected_on_the_perimeter_turned_with_direction_and_mirrored_by_flips() {
+    let ellipse = terminal([0.0, 0.0, 100.0, 100.0], "ellipse;");
+    let p = ellipse.constraint(0.85, 0.85, 0.0, 0.0, true, true);
+    assert!((((p.x - 50.0) / 50.0).powi(2) + ((p.y - 50.0) / 50.0).powi(2) - 1.0).abs() < 1.0e-9, "on the ellipse: {p:?}");
+    assert!(near(ellipse.constraint(0.85, 0.85, 0.0, 0.0, false, true), 85.0, 85.0));
+    assert!(near(ellipse.constraint(0.5, 0.5, 0.0, 0.0, true, true), 50.0, 50.0), "a point in the centre stays");
+    let south = terminal([0.0, 0.0, 100.0, 50.0], "direction=south;");
+    assert!(near(south.constraint(1.0, 0.5, 0.0, 0.0, true, true), 50.0, 50.0), "the east of the shape's own axes is the south");
+    assert!(near(south.constraint(1.0, 0.5, 10.0, 0.0, false, true), 50.0, 60.0), "the pixels turn too");
+    assert!(near(south.constraint(1.0, 0.5, 0.0, 0.0, true, false), 100.0, 25.0), "anchorPointDirection=0 leaves the turn out");
+    let flipped = terminal([0.0, 0.0, 100.0, 50.0], "flipH=1;");
+    assert!(near(flipped.constraint(0.75, 0.5, 0.0, 0.0, false, true), 25.0, 25.0));
+}
+
+// spec: DIO-081
+#[test]
+fn dio_081_a_lifeline_is_met_on_its_centre_line_at_the_height_of_the_next_point() {
+    let lifeline = terminal([100.0, 60.0, 100.0, 260.0], "shape=umlLifeline;size=40;");
+    assert!(near(lifeline.edge_point(pt(500.0, 150.0)), 150.0, 150.0));
+    assert!(near(lifeline.edge_point(pt(-50.0, 70.0)), 150.0, 100.0), "not above the end of its box");
+    assert!(near(lifeline.edge_point(pt(500.0, 900.0)), 150.0, 320.0), "not under its bottom");
+    let by_key = terminal([100.0, 60.0, 100.0, 260.0], "perimeter=lifelinePerimeter;");
+    assert!(near(by_key.edge_point(pt(500.0, 150.0)), 150.0, 150.0));
 }

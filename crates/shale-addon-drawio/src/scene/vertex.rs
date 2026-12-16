@@ -8,7 +8,7 @@ use crate::geom::{arr, fin};
 use crate::links;
 use crate::model::Rect;
 use crate::style::Style;
-use shale_source_protocol::{DisplayItem, ItemKind, Paint, PathShape, Picture, Stroke};
+use shale_source_protocol::{DisplayItem, ItemKind, Paint, PathCmd, PathShape, Picture, Stroke};
 
 /// The dash of the life line of a lifeline, in points.
 const LIFE_LINE_DASH: [f64; 2] = [8.0, 6.0];
@@ -62,6 +62,31 @@ fn label_icon(pictures: &mut picture::Pictures, style: &Style, rect: &Rect) -> O
     Some((Picture { file: name, bytes, media, rect: Some(arr(&fitted)) }, shift))
 }
 
+/// The lines of a table between its rows (the bottom of each visible `tableRow` child but the last) and between its columns (the right of each visible
+/// cell of the first row but the last), unless `rowLines=0` or `columnLines=0`. One pass over the rows and the cells of the first row. The path is in
+/// the item of the table, so it is under its children: a cell with a fill may cover half of a line.
+fn table_grid(sc: &Scene, i: usize, table: &Rect, look: &Look) -> Option<PathShape> {
+    let stroke = look.stroke.clone()?;
+    let style = &sc.styles[i];
+    let visible = |c: usize| !sc.layout.hidden[c] && sc.layout.rects[c].is_some();
+    let rows: Vec<usize> = sc.layout.children[i].iter().copied().filter(|&c| visible(c) && sc.styles[c].get("shape").map(str::trim) == Some("tableRow")).collect();
+    let (Some(&first), Some(&last)) = (rows.first(), rows.last()) else { return None };
+    let (top, bottom) = (sc.layout.rects[first]?.y, sc.layout.rects[last].map(|r| r.y + r.height)?);
+    let mut cmds = Vec::new();
+    if style.boolean("rowLines") != Some(false) {
+        for r in rows[..rows.len() - 1].iter().filter_map(|&c| sc.layout.rects[c]) {
+            cmds.extend([PathCmd::Move(table.x, r.y + r.height), PathCmd::Line(table.x + table.width, r.y + r.height)]);
+        }
+    }
+    if style.boolean("columnLines") != Some(false) {
+        let cells: Vec<Rect> = sc.layout.children[first].iter().copied().filter(|&c| visible(c)).filter_map(|c| sc.layout.rects[c]).collect();
+        for c in cells.iter().take(cells.len().saturating_sub(1)) {
+            cmds.extend([PathCmd::Move(c.x + c.width, top), PathCmd::Line(c.x + c.width, bottom)]);
+        }
+    }
+    (!cmds.is_empty()).then_some(PathShape { cmds, fill: None, stroke: Some(stroke) })
+}
+
 /// The item of the vertex `i` with the bounds `rect`; the caller sets its parent.
 pub fn build(sc: &mut Scene, i: usize, rect: Rect, has_children: bool) -> DisplayItem {
     let page = sc.page;
@@ -92,6 +117,9 @@ pub fn build(sc: &mut Scene, i: usize, rect: Rect, has_children: bool) -> Displa
             let args = Args::new(style, w, h);
             item.kind = if has_children || style.boolean("container") == Some(true) || shape.name == "swimlane" { ItemKind::Container } else { ItemKind::Shape };
             item.paths = (shape.build)(&args).iter().filter(|p| !p.cmds.is_empty()).filter_map(|p| path_of(&xf, &look, p)).collect();
+            if shape.name == "table" {
+                item.paths.extend(table_grid(sc, i, &rect, &look));
+            }
             region = label_region(shape, &rect, &args);
             if style.get("shape").map(str::trim) == Some("label") {
                 if let Some((picture, shift)) = label_icon(&mut sc.pictures, style, &rect) {

@@ -22,12 +22,13 @@ pub fn lifeline_label(a: &Args) -> [f64; 4] {
     [0.0, 0.0, 1.0, fr(a.num("size", 40.0), a.h)]
 }
 
-/// A frame with a tag at the top left: `width` (60) and `height` (30) of the tag.
+/// A frame with a tag at the top left: `width` (60) and `height` (30) of the tag, its corner 10. The body is **not** filled with `fillColor` (only
+/// with `swimlaneFillColor` when the style has one), so a frame does not hide what is under it; the tag has the fill.
 pub fn uml_frame(a: &Args) -> Vec<Part> {
     let (tw, th) = (fr(a.num("width", 60.0), a.w), fr(a.num("height", 30.0), a.h));
-    let (cx, cy) = (fr(8.0, a.w).min(tw), fr(8.0, a.h).min(th));
+    let (cx, cy) = (fr(10.0, a.w).min(tw), fr(10.0, a.h).min(th));
     let tag = Pb::poly(&[(0.0, 0.0), (tw, 0.0), (tw, th - cy), (tw - cx, th), (0.0, th)]).done();
-    vec![Part::fill_stroke(Pb::rect(0.0, 0.0, 1.0, 1.0).done()), Part::fill_stroke(tag)]
+    vec![Part::new(Pb::rect(0.0, 0.0, 1.0, 1.0).done(), Fill::Body, Line::Main), Part::fill_stroke(tag)]
 }
 
 /// The tag of a frame.
@@ -55,11 +56,17 @@ pub fn uml_destroy(_: &Args) -> Vec<Part> {
     vec![Part::stroke(Pb::open(&[(0.0, 0.0), (1.0, 1.0)]).m(1.0, 0.0).l(0.0, 1.0).done())]
 }
 
-/// A box with two small boxes on its left side: `jettyWidth` (20) and `jettyHeight` (10).
+/// A UML component: a box with two tabs on its left side, centred at 0.3 and 0.7 of the height: `jettyWidth` (32) and `jettyHeight` (12).
 pub fn component(a: &Args) -> Vec<Part> {
-    let (jw, jh) = (fr(a.num("jettyWidth", 20.0), a.w).min(0.5), fr(a.num("jettyHeight", 10.0), a.h).min(0.25));
-    let x1 = (jw * 1.5).min(1.0);
-    vec![Part::fill_stroke(Pb::rect(jw / 2.0, 0.0, 1.0, 1.0).done()), Part::fill_stroke(Pb::rect(0.0, 0.25, x1, 0.25 + jh).done()), Part::fill_stroke(Pb::rect(0.0, 0.6, x1, 0.6 + jh).done())]
+    let (jw, jh) = (fr(a.num("jettyWidth", 32.0), a.w).min(0.5), fr(a.num("jettyHeight", 12.0), a.h).min(0.3));
+    vec![Part::fill_stroke(Pb::rect(jw / 2.0, 0.0, 1.0, 1.0).done()), Part::fill_stroke(Pb::rect(0.0, 0.3 - jh / 2.0, jw, 0.3 + jh / 2.0).done()), Part::fill_stroke(Pb::rect(0.0, 0.7 - jh / 2.0, jw, 0.7 + jh / 2.0).done())]
+}
+
+/// A module: a box with two tabs on its left side, the first `jettyHeight` (10) from the top and the second `2 * jettyHeight` below it; `jettyWidth` (20).
+pub fn module(a: &Args) -> Vec<Part> {
+    let (jw, jh) = (fr(a.num("jettyWidth", 20.0), a.w).min(0.5), a.num("jettyHeight", 10.0).max(0.0));
+    let tab = |y: f64| Part::fill_stroke(Pb::rect(0.0, fr(y, a.h), jw, fr(y + jh, a.h)).done());
+    vec![Part::fill_stroke(Pb::rect(jw / 2.0, 0.0, 1.0, 1.0).done()), tab(jh), tab(3.0 * jh)]
 }
 
 /// A provided interface: a circle (`size` 10 pixels across) at the right end of a line.

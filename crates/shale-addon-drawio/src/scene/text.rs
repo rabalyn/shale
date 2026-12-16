@@ -145,7 +145,7 @@ pub fn vertex_box(label: &Label, style: &Style, shape: &Rect, region: &Rect, ext
         rotation,
         align: align_of(style),
         valign: valign_of(style),
-        wrap: style.get("whiteSpace").map(str::trim) == Some("wrap"),
+        wrap: style.get("whiteSpace").map(str::trim) == Some("wrap") && rect.width > 0.0,
         background: paint::label_background(style),
         runs,
     })

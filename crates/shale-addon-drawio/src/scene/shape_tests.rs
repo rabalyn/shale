@@ -2,7 +2,7 @@ use super::paint;
 use super::shapes::{self, Args, Fill, Part, Resolved, Xf};
 use crate::model::Rect;
 use crate::style::Style;
-use crate::testkit::{item, render, shape};
+use crate::testkit::{item, render, shape, shape_in};
 use shale_source_protocol::{Color, GradientDirection, Paint, PathCmd, ThemeRole};
 
 fn style(text: &str) -> Style {
@@ -19,6 +19,31 @@ fn numbers(cmds: &[PathCmd]) -> Vec<f64> {
             PathCmd::Close => vec![],
         })
         .collect()
+}
+
+/// The points of the commands, and eleven points along each curve: the control points of a curve may lie outside of the box, the curve may not.
+fn samples(cmds: &[PathCmd]) -> Vec<(f64, f64)> {
+    let mut out = Vec::new();
+    let mut at = (0.0, 0.0);
+    for c in cmds {
+        match *c {
+            PathCmd::Move(x, y) | PathCmd::Line(x, y) => {
+                out.push((x, y));
+                at = (x, y);
+            }
+            PathCmd::Quad(cx, cy, x, y) => {
+                out.extend((0..=10).map(|k| f64::from(k) / 10.0).map(|t| ((1.0 - t).powi(2) * at.0 + 2.0 * t * (1.0 - t) * cx + t * t * x, (1.0 - t).powi(2) * at.1 + 2.0 * t * (1.0 - t) * cy + t * t * y)));
+                at = (x, y);
+            }
+            PathCmd::Cubic(a, b, c2, d, x, y) => {
+                let cube = |t: f64, p0: f64, p1: f64, p2: f64, p3: f64| (1.0 - t).powi(3) * p0 + 3.0 * t * (1.0 - t).powi(2) * p1 + 3.0 * t * t * (1.0 - t) * p2 + t.powi(3) * p3;
+                out.extend((0..=10).map(|k| f64::from(k) / 10.0).map(|t| (cube(t, at.0, a, c2, x), cube(t, at.1, b, d, y))));
+                at = (x, y);
+            }
+            PathCmd::Close => {}
+        }
+    }
+    out
 }
 
 fn parts_of(name: &str, extra: &str, w: f64, h: f64) -> Vec<Part> {
@@ -44,12 +69,11 @@ fn dio_072_every_shape_gives_closed_finite_paths_inside_its_bounds_also_at_no_wi
                 let Resolved::Shape(shape) = shapes::resolve(&st) else { panic!("{name}") };
                 for part in (shape.build)(&Args::new(&st, aw, ah)) {
                     let page = xf.cmds(&part.cmds);
-                    for v in numbers(&part.cmds) {
-                        assert!(v.is_finite() && (-1.0e-9..=1.0 + 1.0e-9).contains(&v), "{name} {extra}: {v} is outside unit space");
+                    for (x, y) in samples(&part.cmds) {
+                        assert!((-1.0e-9..=1.0 + 1.0e-9).contains(&x) && (-1.0e-9..=1.0 + 1.0e-9).contains(&y), "{name} {extra}: ({x}, {y}) is outside unit space");
                     }
-                    for (n, v) in numbers(&page).iter().enumerate() {
-                        let (lo, hi) = if n % 2 == 0 { (10.0, 10.0 + w) } else { (20.0, 20.0 + h) };
-                        assert!((lo - 1.0e-6..=hi + 1.0e-6).contains(v), "{name} {extra} {w}x{h}: {v} is outside the bounds");
+                    for (x, y) in samples(&page) {
+                        assert!((10.0 - 1.0e-6..=10.0 + w + 1.0e-6).contains(&x) && (20.0 - 1.0e-6..=20.0 + h + 1.0e-6).contains(&y), "{name} {extra} {w}x{h}: ({x}, {y}) is outside the bounds");
                     }
                     assert!(matches!(part.cmds.first(), Some(PathCmd::Move(..))) || part.cmds.is_empty(), "{name} does not start with a move");
                     if part.fill != Fill::None {
@@ -178,15 +202,21 @@ fn dio_072_parameters_are_read_with_their_defaults() {
     assert!((inset("") - 0.25).abs() < 1.0e-9);
     assert!((inset("size=0.1;") - 0.1).abs() < 1.0e-9);
     assert!((inset("size=10;fixedSize=1;") - 0.1).abs() < 1.0e-9);
+    assert!((inset("fixedSize=1;") - 0.2).abs() < 1.0e-9, "fixedSize with no size is 20 pixels");
+    assert!((inset("size=0.9;") - 0.5).abs() < 1.0e-9, "a hexagon is held to half");
+    let slant = |name: &str| numbers(&parts_of(name, "", 100.0, 40.0)[0].cmds)[0];
+    assert!((slant("parallelogram") - 0.2).abs() < 1.0e-9 && (slant("trapezoid") - 0.2).abs() < 1.0e-9);
+    assert!((numbers(&parts_of("step", "", 100.0, 40.0)[0].cmds)[2] - 0.8).abs() < 1.0e-9, "a step is 0.2");
     // a rounded rectangle: 15 percent of the shorter side
     let radius = |extra: &str| numbers(&parts_of("rectangle", extra, 100.0, 40.0)[0].cmds)[0];
     assert!((radius("rounded=1;") - 6.0 / 100.0).abs() < 1.0e-9);
     assert!((radius("rounded=1;arcSize=50;") - 20.0 / 100.0).abs() < 1.0e-9);
-    assert!((radius("rounded=1;arcSize=8;absoluteArcSize=1;") - 8.0 / 100.0).abs() < 1.0e-9);
-    // a swimlane bar of 23 pixels, 40 with startSize
+    assert!((radius("rounded=1;arcSize=8;absoluteArcSize=1;") - 4.0 / 100.0).abs() < 1.0e-9, "an absolute arc is half of arcSize");
+    assert!((radius("rounded=1;absoluteArcSize=1;") - 10.0 / 100.0).abs() < 1.0e-9, "and arcSize is 20 then");
+    // a swimlane bar of 40 pixels, 23 with startSize
     let bar = |extra: &str| numbers(&parts_of("swimlane", extra, 100.0, 200.0)[0].cmds)[5];
-    assert!((bar("") - 23.0 / 200.0).abs() < 1.0e-9);
-    assert!((bar("startSize=40;") - 0.2).abs() < 1.0e-9);
+    assert!((bar("") - 40.0 / 200.0).abs() < 1.0e-9, "shape=swimlane has 40; the 23 comes from the style name");
+    assert!((bar("startSize=23;") - 23.0 / 200.0).abs() < 1.0e-9);
 }
 
 // spec: DIO-075
@@ -303,4 +333,136 @@ fn dio_076_swimlane_line_separator_and_body_options() {
     assert_eq!(a.paths.len(), 3, "bar, body and separator");
     assert!(a.paths[1].stroke.is_none(), "the body has no outline with swimlaneLine=0");
     assert_eq!(a.paths[2].stroke.as_ref().map(|s| s.paint.clone()), Some(Paint::Solid(Color::rgb(255, 0, 0))));
+}
+
+fn unit_points(name: &str, extra: &str) -> Vec<(f64, f64)> {
+    samples(&parts_of(name, extra, 100.0, 100.0)[0].cmds)
+}
+
+// spec: DIO-072
+#[test]
+fn dio_072_the_cube_folder_callout_arrows_and_the_others_have_the_numbers_of_drawio() {
+    // a cube: the depth goes to the top left; the outline starts at (0, 0) and the front face is from (size, size)
+    let cube = parts_of("cube", "size=20;", 100.0, 100.0);
+    assert_eq!(numbers(&cube[0].cmds)[..6], [0.0, 0.0, 0.8, 0.0, 1.0, 0.2]);
+    assert_eq!(numbers(&cube[3].cmds)[..2], [0.2, 0.2]);
+    // a folder has a rectangular tab on the right, on the left with tabPosition=left
+    assert_eq!(numbers(&parts_of("folder", "tabWidth=40;tabHeight=10;", 100.0, 100.0)[0].cmds)[..8], [0.0, 0.1, 0.6, 0.1, 0.6, 0.0, 1.0, 0.0]);
+    assert_eq!(numbers(&parts_of("folder", "tabWidth=40;tabHeight=10;tabPosition=left;", 100.0, 100.0)[0].cmds)[..8], [0.0, 0.0, 0.4, 0.0, 0.4, 0.1, 1.0, 0.1]);
+    // a callout: the base spans from position to position + base, the tip is at 0.5
+    let callout = numbers(&parts_of("callout", "position=0.25;base=20;size=30;", 100.0, 100.0)[0].cmds);
+    assert_eq!(callout[4..12], [1.0, 0.7, 0.45, 0.7, 0.5, 1.0, 0.25, 0.7]);
+    // arrows: the shaft is 0.3 of the height and the head is arrowSize of the width
+    let arrow = numbers(&parts_of("singleArrow", "", 100.0, 100.0)[0].cmds);
+    assert!((arrow[1] - 0.35).abs() < 1.0e-9 && (arrow[2] - 0.8).abs() < 1.0e-9);
+    let wide = numbers(&parts_of("singleArrow", "", 100.0, 20.0)[0].cmds);
+    assert!((wide[2] - 0.8).abs() < 1.0e-9, "the head is a part of the width, not of the shorter side");
+    // a manual input has a slant of 30 pixels
+    assert!((numbers(&parts_of("manualInput", "", 100.0, 100.0)[0].cmds)[1] - 0.3).abs() < 1.0e-9);
+    // stored data: the left side bulges out to the left of the box, the right side is hollow
+    let stored = unit_points("dataStorage", "size=0.1;");
+    assert!(stored.iter().all(|p| p.0 >= -1.0e-9) && stored.iter().any(|p| p.0 < 1.0e-6 && p.1 > 0.4 && p.1 < 0.6), "the left bulge reaches the left edge in the middle");
+    assert!(stored.iter().filter(|p| p.1 > 0.49 && p.1 < 0.51).all(|p| p.0 < 0.95 || p.0 < 1.0 - 1.0e-9) && stored.iter().any(|p| (p.1 - 0.5).abs() < 0.01 && (p.0 - 0.9).abs() < 0.01), "the right side is hollow by `size`");
+    // a tape dips down at the left of its top edge and rises at the right
+    let tape = unit_points("tape", "");
+    assert!(tape[..11].iter().any(|p| p.1 > 0.12) && tape[11..22].iter().all(|p| p.1 < 0.101), "{:?}", &tape[..22]);
+}
+
+// spec: DIO-072
+#[test]
+fn dio_072_the_round_end_of_a_delay_reaches_min_width_and_half_the_height_inwards() {
+    let delay = |w: f64, h: f64| numbers(&parts_of("delay", "", w, h)[0].cmds)[2];
+    assert!((delay(100.0, 40.0) - 0.8).abs() < 1.0e-9, "20 pixels of 100");
+    assert!((delay(10.0, 40.0) - 0.0).abs() < 1.0e-9, "all of a narrow box");
+    assert!((numbers(&parts_of("display", "", 100.0, 40.0)[0].cmds)[4] - 0.8).abs() < 1.0e-9);
+}
+
+// spec: DIO-074
+#[test]
+fn dio_074_a_frame_does_not_fill_its_body_and_the_component_and_module_have_their_tabs() {
+    let r = render(&shape("f", "shape=umlFrame;fillColor=#ff0000;width=60;height=30;", 0.0, 0.0, 200.0, 100.0));
+    let frame = item(&r, "f");
+    assert_eq!(frame.paths.len(), 2);
+    assert!(frame.paths[0].fill.is_none() && frame.paths[0].stroke.is_some(), "the body has an outline and no fill");
+    assert_eq!(frame.paths[1].fill, Some(Paint::Solid(Color::rgb(255, 0, 0))), "the tag has the fill");
+    let with_body = render(&shape("f", "shape=umlFrame;swimlaneFillColor=#00ff00;", 0.0, 0.0, 200.0, 100.0));
+    assert!(item(&with_body, "f").paths[0].fill.is_some());
+    // component: jettyWidth 32 and jettyHeight 12, the tabs centred at 0.3 and 0.7 of the height
+    let component = parts_of("component", "", 100.0, 100.0);
+    assert_eq!(component.len(), 3);
+    let tab = numbers(&component[1].cmds);
+    assert!((tab[1] - 0.24).abs() < 1.0e-9 && (tab[5] - 0.36).abs() < 1.0e-9 && (tab[2] - 0.32).abs() < 1.0e-9);
+    // module: jettyWidth 20 and jettyHeight 10, the first tab one jettyHeight from the top, the second two below it
+    let module = parts_of("module", "", 100.0, 100.0);
+    assert!((numbers(&module[1].cmds)[1] - 0.1).abs() < 1.0e-9 && (numbers(&module[2].cmds)[1] - 0.3).abs() < 1.0e-9);
+}
+
+fn table(style: &str, rows: usize, columns: usize, extra: &str) -> String {
+    let mut cells = shape("t", style, 0.0, 0.0, 300.0, 100.0 * rows as f64 / 2.0);
+    for r in 0..rows {
+        cells.push_str(&shape_in(&format!("r{r}"), "t", "shape=tableRow;", 0.0, 50.0 * r as f64 + 0.0, 300.0, 50.0));
+        for c in 0..columns {
+            cells.push_str(&shape_in(&format!("c{r}{c}"), &format!("r{r}"), "shape=partialRectangle;top=0;left=0;bottom=0;right=0;fillColor=none;", 300.0 / columns as f64 * c as f64, 0.0, 300.0 / columns as f64, 50.0));
+        }
+    }
+    cells + extra
+}
+
+// spec: DIO-075
+#[test]
+fn dio_075_a_table_draws_the_lines_between_its_rows_and_columns_itself() {
+    let r = render(&table("shape=table;startSize=0;container=1;", 2, 3, ""));
+    let t = item(&r, "t");
+    assert_eq!(t.paths.len(), 2, "the outline and the grid");
+    assert_eq!(t.paths[1].cmds, vec![PathCmd::Move(0.0, 50.0), PathCmd::Line(300.0, 50.0), PathCmd::Move(100.0, 0.0), PathCmd::Line(100.0, 100.0), PathCmd::Move(200.0, 0.0), PathCmd::Line(200.0, 100.0)]);
+    assert_eq!(t.kind, shale_source_protocol::ItemKind::Container);
+    let no_rows = render(&table("shape=table;startSize=0;rowLines=0;", 2, 3, ""));
+    assert_eq!(item(&no_rows, "t").paths[1].cmds.len(), 4, "only the two column lines");
+    let no_lines = render(&table("shape=table;startSize=0;rowLines=0;columnLines=0;", 2, 3, ""));
+    assert_eq!(item(&no_lines, "t").paths.len(), 1);
+    let one = render(&table("shape=table;startSize=0;", 1, 1, ""));
+    assert_eq!(item(&one, "t").paths.len(), 1, "one row and one cell have no line between");
+}
+
+// spec: DIO-075
+#[test]
+fn dio_075_a_hidden_row_has_no_line_and_a_table_with_a_title_has_the_label_in_it() {
+    let hidden = "<mxCell id=\"gone\" value=\"\" style=\"shape=tableRow;\" vertex=\"1\" parent=\"t\" visible=\"0\"><mxGeometry y=\"100\" width=\"300\" height=\"50\" as=\"geometry\"/></mxCell>";
+    let r = render(&table("shape=table;startSize=0;", 2, 1, hidden));
+    assert_eq!(item(&r, "t").paths[1].cmds, vec![PathCmd::Move(0.0, 50.0), PathCmd::Line(300.0, 50.0)], "the hidden row is not counted");
+    // an ER table: a title of 30 and rows with one cell each
+    let er = shape("t", "shape=table;startSize=30;container=1;", 0.0, 0.0, 180.0, 90.0)
+        + &shape_in("r1", "t", "shape=tableRow;", 0.0, 30.0, 180.0, 30.0)
+        + &shape_in("k1", "r1", "shape=partialRectangle;fillColor=none;", 0.0, 0.0, 180.0, 30.0)
+        + &shape_in("r2", "t", "shape=tableRow;", 0.0, 60.0, 180.0, 30.0)
+        + &shape_in("k2", "r2", "shape=partialRectangle;fillColor=none;", 0.0, 0.0, 180.0, 30.0);
+    let r = render(&er);
+    let t = item(&r, "t");
+    assert_eq!(t.paths.last().unwrap().cmds, vec![PathCmd::Move(0.0, 60.0), PathCmd::Line(180.0, 60.0)], "one line between the rows and none between columns");
+    assert!(t.texts[0].rect.iter().zip([2.0, 2.0, 176.0, 26.0]).all(|(a, b)| (a - b).abs() < 1.0e-9), "the label is in the title: {:?}", t.texts[0].rect);
+}
+
+// spec: DIO-071
+#[test]
+fn dio_071_a_colour_that_is_inherit_is_the_one_of_the_parent_and_the_default_when_there_is_none() {
+    let cells = shape("p", "strokeColor=#ff0000;fillColor=#00ff00;", 0.0, 0.0, 100.0, 100.0)
+        + &shape_in("c", "p", "strokeColor=inherit;fillColor=inherit;fontColor=inherit;", 0.0, 0.0, 10.0, 10.0)
+        + &shape_in("g", "c", "strokeColor=inherit;", 0.0, 0.0, 5.0, 5.0)
+        + &shape("lone", "strokeColor=inherit;fillColor=inherit;", 0.0, 0.0, 5.0, 5.0);
+    let r = render(&cells);
+    let red = Some(Paint::Solid(Color::rgb(255, 0, 0)));
+    assert_eq!(item(&r, "c").paths[0].stroke.as_ref().map(|s| s.paint.clone()), red);
+    assert_eq!(item(&r, "c").paths[0].fill, Some(Paint::Solid(Color::rgb(0, 255, 0))));
+    assert_eq!(item(&r, "g").paths[0].stroke.as_ref().map(|s| s.paint.clone()), red, "a grandchild inherits what its parent inherited");
+    assert_eq!(item(&r, "lone").paths[0].stroke.as_ref().map(|s| s.paint.clone()), Some(Paint::Solid(Color::Role(ThemeRole::Line))));
+    assert_eq!(item(&r, "lone").paths[0].fill, Some(Paint::Solid(Color::Role(ThemeRole::Surface))));
+}
+
+// spec: DIO-077
+#[test]
+fn dio_077_a_text_with_no_width_does_not_wrap() {
+    let flat = render(&shape("z", "whiteSpace=wrap;", 5.0, 5.0, 0.0, 0.0));
+    assert!(!item(&flat, "z").texts[0].wrap);
+    let wide = render(&shape("w", "whiteSpace=wrap;", 5.0, 5.0, 50.0, 20.0));
+    assert!(item(&wide, "w").texts[0].wrap);
 }
