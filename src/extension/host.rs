@@ -182,6 +182,7 @@ impl Host {
     /// Nothing is started: the extension starts with [`Host::ensure_started`] or the first [`Host::request`]
     /// (EXT-002, lazy).
     pub fn new(config: Config, launcher: Box<dyn Launcher>) -> io::Result<Host> {
+        let services = config.services.as_ref().map(Arc::downgrade);
         let shared = Arc::new(Shared {
             status: Mutex::new(Status::Stopped),
             negotiated: Mutex::new(None),
@@ -192,7 +193,6 @@ impl Host {
             wake: config.waker.clone(),
         });
         let (tx, rx) = sync_channel(INBOX);
-        let services = config.services.as_ref().map(Arc::downgrade);
         let ours = Hello::new(versions_for(&config.features), &[]);
         let ours = Hello { features: admit_features(config.features.clone(), config.allow_experimental), ..ours };
         let supervisor = Supervisor {

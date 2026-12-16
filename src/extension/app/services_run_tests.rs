@@ -261,7 +261,7 @@ fn action(s: &Services, account: &str) -> Asked {
 }
 
 /// Every file below `root` with its bytes, in name order.
-pub(super) fn snapshot(root: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+fn snapshot(root: &Path) -> Vec<(PathBuf, Vec<u8>)> {
     fn walk(dir: &Path, out: &mut Vec<(PathBuf, Vec<u8>)>) {
         for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
             let p = e.path();
