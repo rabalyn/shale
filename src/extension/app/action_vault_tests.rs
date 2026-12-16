@@ -12,7 +12,7 @@ use crate::extension::launch::InProcessLauncher;
 use crate::extension::services::binding::STALE_ACTION;
 use crate::extension::supervise::Timing;
 use serde_json::json;
-use shale_source_protocol::framing::{Id, Message, METHOD_NOT_FOUND};
+use shale_source_protocol::framing::{Id, Message, MAX_LINE, MESSAGE_TOO_LONG, METHOD_NOT_FOUND};
 use shale_source_protocol::{ExtensionInfo, Hello, ProtocolVersion};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::time::Duration;
@@ -176,4 +176,24 @@ fn ext_411_an_add_on_that_ends_in_the_middle_of_an_action_frees_the_table_and_th
     let mut vb = Vault::open(&r.b).unwrap();
     assert_eq!(r.s.apply(&mut vb, grant()).len(), 1);
     assert_eq!(notes_in(&r.b).len(), 1);
+}
+
+// spec: EXT-411, EXT-201
+#[test]
+fn ext_411_an_action_whose_request_is_too_long_is_answered_at_once_with_the_hosts_error_and_forgotten_so_the_next_action_in_the_next_vault_is_served() {
+    let r = rig("e2e-too-long");
+    // the person starts an action of vault A whose params are over one line: the host cannot send it, and the add-on never gets it
+    let too_long = r.host.request(methods::INVOKE, json!({"account": "Work", "pad": "x".repeat(MAX_LINE)}));
+    // the break: in the `Unsent::TooLong` arm of `send_request` (host.rs) keep the reply (`self.pending.insert(id, reply)`) instead of `reply.answer(...)`: nothing answers, and this wait ends after 60 s without an answer
+    let e = too_long.wait(Duration::from_secs(60)).expect("an answer in time").unwrap_err();
+    assert_eq!(e.code, MESSAGE_TOO_LONG, "{}", e.message);
+    assert!(r.has_it.try_recv().is_err(), "the add-on never got the action");
+    // the request is forgotten at once: vault B is bound, and an ordinary action there is served
+    r.s.bind(Some(&r.b), "addons");
+    let second = r.start();
+    assert!(r.go().is_ok(), "nothing of the request that was not sent is remembered");
+    assert_eq!(finished(&second), json!("done"));
+    let mut vb = Vault::open(&r.b).unwrap();
+    assert_eq!(r.s.apply(&mut vb, grant()).len(), 1);
+    assert!(notes_in(&r.b).len() == 1 && notes_in(&r.a).is_empty(), "one note in B, none in A");
 }
