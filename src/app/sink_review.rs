@@ -128,7 +128,7 @@ impl ShaleApp {
             return self.start_sink_push(addon, sink, false, only, None);
         }
         let Ok((decl, _, _)) = self.addons_app.sink_target(addon, sink) else { return self.start_sink_push(addon, sink, false, only, None) };
-        // a dialog that holds what was typed is not in the way of a window of its own (DATA-036, #1519): refused before anything is saved or opened
+        // while a dialog holds what was typed the window does not open (DATA-036, #1519): refused before anything is saved
         if self.refuse_for_dialog() {
             return;
         }
