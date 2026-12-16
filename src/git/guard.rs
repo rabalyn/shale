@@ -28,6 +28,9 @@ pub enum Why {
     Found(crate::personal_data::Kind, usize),
     /// A private note links this file (ADDON-036); the file lies outside the private folders (`z_media/`, a shared file).
     Linked,
+    /// A private note (in a private folder) cannot be read, so its links are not known; this file is new in the push and no readable note links it, so it may be what that note links
+    /// (#1487). Carries the path of the (first) unreadable note.
+    LinkedUnknown(String),
 }
 
 impl Why {
@@ -39,6 +42,7 @@ impl Why {
             Why::Found(k, 0) => format!("a {} in its name or as a whole", k.label()),
             Why::Found(k, line) => format!("a {} on line {line}", k.label()),
             Why::Linked => "linked by a private note, so it counts as private".to_string(),
+            Why::LinkedUnknown(note) => format!("the private note “{note}” cannot be read, so Shale cannot tell whether it links this file"),
         }
     }
 }
@@ -154,11 +158,22 @@ fn chat_type(text: &str) -> Option<String> {
     crate::note_types::type_value(text).filter(|t| t.starts_with("chat-"))
 }
 
-/// The files that a private note of the vault links (ADDON-036): a note in one of the private `folders`, or of a private
-/// type. The link index (`Vault::linked_by`) decides, so the file may lie anywhere (`z_media/`, `addons/shared/`).
-fn private_links(vault: &Path, folders: &[String]) -> std::collections::BTreeSet<PathBuf> {
-    let Ok(index) = crate::vault::Vault::open(vault) else { return Default::default() };
-    index.linked_by(&|rel, text| in_any_folder(&crate::vault::rel_to_string(rel), folders) || private_type(text).is_some())
+/// What the link index says about the private notes, read once (ADDON-036, #1487).
+struct Links {
+    /// the files that a readable private note links (a note in one of the private folders, or of a private type): the link index decides, so the file may lie anywhere
+    private: std::collections::BTreeSet<PathBuf>,
+    /// the files that any readable note links
+    readable: std::collections::BTreeSet<PathBuf>,
+    /// the notes in a private folder that cannot be read, so their links are not known (sorted); one outside the private folders is not here: its type is not known either, and the note itself is held
+    unreadable: Vec<String>,
+}
+
+/// The link index of the vault, opened once and only when a file that is no note is in the push.
+fn private_links(vault: &Path, folders: &[String]) -> Option<Links> {
+    let index = crate::vault::Vault::open(vault).ok()?;
+    let mut unreadable: Vec<String> = index.notes.iter().filter(|(p, n)| n.unreadable.is_some() && !index.is_shadow_copy(p)).map(|(p, _)| crate::vault::rel_to_string(p)).filter(|p| in_any_folder(p, folders)).collect();
+    unreadable.sort();
+    Some(Links { private: index.linked_by(&|rel, text| in_any_folder(&crate::vault::rel_to_string(rel), folders) || private_type(text).is_some()), readable: index.linked_by(&|_, _| true), unreadable })
 }
 
 fn in_any_folder(path: &str, folders: &[String]) -> bool {
@@ -226,17 +241,20 @@ fn classify(j: &Judge, addons: &str, path: &str, at: &Path, blob: &str, committe
         .map(|f| Why::Found(f.kind, f.line))
 }
 
-/// (path, blob) of the files of a raw diff (`git diff --raw -z --no-abbrev`): added and changed ones.
-fn parse_raw(out: &[u8]) -> Result<Vec<(PathBuf, String)>, String> {
+/// A file the push would send: its path, the git blob id of the version, and whether the file is new in this push (the remote does not have it: status A, not M).
+pub type Changed = (PathBuf, String, bool);
+
+/// The files of a raw diff (`git diff --raw -z --no-abbrev`): added and changed ones.
+fn parse_raw(out: &[u8]) -> Result<Vec<Changed>, String> {
     let mut v = vec![];
     let mut it = out.split(|b| *b == 0).filter(|s| !s.is_empty());
     while let (Some(meta), Some(path)) = (it.next(), it.next()) {
         let meta = String::from_utf8_lossy(meta);
         let fields: Vec<&str> = meta.trim_start_matches(':').split_whitespace().collect();
         // old mode, new mode, old blob, new blob, status; a submodule (160000) has no blob to read
-        if let [_, new_mode, _, blob, _] = fields[..] {
+        if let [_, new_mode, _, blob, status] = fields[..] {
             if new_mode != "160000" {
-                v.push((names::path_of(path)?, blob.to_string()));
+                v.push((names::path_of(path)?, blob.to_string(), status.starts_with('A')));
             }
         }
     }
@@ -244,7 +262,7 @@ fn parse_raw(out: &[u8]) -> Result<Vec<(PathBuf, String)>, String> {
 }
 
 /// The files staged for the next commit.
-pub fn staged(git: &Git, vault: &Path) -> Result<Vec<(PathBuf, String)>, String> {
+pub fn staged(git: &Git, vault: &Path) -> Result<Vec<Changed>, String> {
     let o = git.ok(vault, args!["diff", "--cached", "--raw", "-z", "--no-abbrev", "--no-renames", "--diff-filter=AM"])?;
     parse_raw(&o.stdout)
 }
@@ -252,33 +270,49 @@ pub fn staged(git: &Git, vault: &Path) -> Result<Vec<(PathBuf, String)>, String>
 /// Every version of a file that the commits the remote does not have add or change (`log --raw` over `base..HEAD`, all
 /// of the history when the remote has no branch). A file that a later commit deleted or changed is listed with the
 /// version that is pushed, because the push sends every commit, not only the last tree.
-pub fn unpushed(git: &Git, vault: &Path, base: Option<&str>) -> Result<Vec<(PathBuf, String)>, String> {
+pub fn unpushed(git: &Git, vault: &Path, base: Option<&str>) -> Result<Vec<Changed>, String> {
     let range = base.map_or_else(|| "HEAD".to_string(), |b| format!("{b}..HEAD"));
     let o = git.ok(vault, args!["log", "--no-merges", "--format=", "--raw", "-z", "--no-abbrev", "--no-renames", "--diff-filter=AM", range])?;
     let mut v = parse_raw(&o.stdout)?;
+    // a file one of these commits adds is new in this push, every version of it, also one that a later commit changed (the remote does not have the file)
+    let added: std::collections::HashSet<PathBuf> = v.iter().filter(|(_, _, new)| *new).map(|(p, _, _)| p.clone()).collect();
+    for (p, _, new) in &mut v {
+        *new = added.contains(p);
+    }
     v.sort();
     v.dedup();
     Ok(v)
 }
 
 /// Of these files, those that look like personal data and that the person has not checked at this version.
-pub fn findings(git: &Git, vault: &Path, folders: &[String], files: &[(PathBuf, String)], committed: bool) -> Vec<Finding> {
+pub fn findings(git: &Git, vault: &Path, folders: &[String], files: &[Changed], committed: bool) -> Vec<Finding> {
     let checked = Checked::load(vault);
     let known = LazyKnown { cell: std::cell::OnceCell::new(), vault };
     let judge = Judge { git, vault, folders, known: &known };
     // the link index is read once, and only when a file that is no note is in the push (a media file a private note links, ADDON-036)
-    let links = std::cell::OnceCell::new();
+    let links: std::cell::OnceCell<Option<Links>> = std::cell::OnceCell::new();
     // the vault's addons folder, read once and only when a note is looked at (ADDON-039)
     let addons = std::cell::OnceCell::new();
     let addons_folder =
         || -> String { addons.get_or_init(|| crate::addons::path::check_addons_name(&crate::vault_state::VaultData::load(vault).0.settings.addons_folder).map(|p| crate::vault::rel_to_string(p.as_path())).unwrap_or_default()).clone() };
-    let linked = |p: &Path| !names::show(p).to_ascii_lowercase().ends_with(".md") && links.get_or_init(|| private_links(vault, folders)).contains(p);
+    let no_note = |p: &Path| !names::show(p).to_ascii_lowercase().ends_with(".md");
+    let index = || links.get_or_init(|| private_links(vault, folders)).as_ref();
+    let linked = |p: &Path| no_note(p) && index().is_some_and(|l| l.private.contains(p));
+    // (#1487) a private note that cannot be read may link this new file; no readable note does
+    let maybe_linked = |p: &Path, new: bool| -> Option<Why> {
+        if !new || !no_note(p) {
+            return None;
+        }
+        let l = index()?;
+        let note = l.unreadable.first()?;
+        (!l.readable.contains(p)).then(|| Why::LinkedUnknown(note.clone()))
+    };
     files
         .iter()
-        .filter(|(p, b)| !checked.has(p, b))
-        .filter_map(|(p, b)| {
+        .filter(|(p, b, _)| !checked.has(p, b))
+        .filter_map(|(p, b, new)| {
             let shown = names::show(p);
-            classify(&judge, &addons_folder(), &shown, p, b, committed).or_else(|| linked(p).then_some(Why::Linked)).map(|why| Finding { path: shown, at: p.clone(), blob: b.clone(), why, committed })
+            classify(&judge, &addons_folder(), &shown, p, b, committed).or_else(|| linked(p).then_some(Why::Linked)).or_else(|| maybe_linked(p, *new)).map(|why| Finding { path: shown, at: p.clone(), blob: b.clone(), why, committed })
         })
         .collect()
 }
