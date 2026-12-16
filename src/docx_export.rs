@@ -12,6 +12,7 @@ pub mod dialog;
 mod finish;
 pub mod look;
 mod package;
+mod pictures;
 mod reference;
 mod thesis;
 mod webp;
@@ -95,7 +96,7 @@ fn embeds(line: &str, resolve: &dyn Fn(&str) -> Option<String>, formula: &dyn Fn
                 i = end;
                 continue;
             }
-            if let Some(path) = resolve(inner[..at].trim()).filter(|p| !p.contains(['#', '|', '[', ']'])) {
+            if let Some(path) = resolve(inner[..at].trim()).filter(|p| !p.contains(pictures::UNWRITABLE)) {
                 out.push_str(&format!("![[{path}{}]]", &inner[at..]));
                 i += 3 + inner.len() + 2;
                 continue;
@@ -288,7 +289,11 @@ impl Job {
             crate::math::svg::cached(&abs).map(|f| f.tex.clone())
         };
         let with_callouts = crate::callout::export::pandoc_divs(&thesis.text, crate::thesis::Lang::property(text).unwrap_or_default());
-        let prepared = prepare_text_with(&with_callouts, &|target| vault.resolve(target, Some(rel)).map(|p| rel_to_string(&p)), &svg_tex);
+        // a Markdown picture is written with its vault path too, and a picture that will not be in the file is a warning (DOCX-026)
+        let (with_pictures, picture_warnings) = pictures::vault_paths(vault, rel, &with_callouts, &svg_tex);
+        let mut warnings = thesis.warnings;
+        warnings.extend(picture_warnings);
+        let prepared = prepare_text_with(&with_pictures, &|target| vault.resolve(target, Some(rel)).map(|p| rel_to_string(&p)), &svg_tex);
         // the dialog's box says whether the table of contents is followed by a page break (DOCX-013)
         let look = PrintLook { toc_page_break: Some(toc && toc_break), ..PrintLook::of(text) };
         Job {
@@ -300,7 +305,7 @@ impl Job {
             toc,
             timeout: TIMEOUT,
             thesis: thesis.setup,
-            warnings: thesis.warnings,
+            warnings,
             refused,
             web_images: false,
             web_warnings: Default::default(),
@@ -352,7 +357,7 @@ pub fn export(job: &Job, cancel: &AtomicBool) -> Result<Vec<u8>, String> {
     // the diagrams of the note as pictures of the work folder (MERM-013), then the text pandoc reads
     let note = diagram::embed(&note, &job.note, &work, width, &mut outside, &job.web_warnings);
     // the WebP pictures as PNG files of the work folder, which pandoc searches before the vault (DOCX-025)
-    let note = webp::as_png(&note, &job.root, &work);
+    let note = webp::as_png(&note, &job.root, &work, &job.note, &job.web_warnings);
     write("note.md", note.as_bytes())?;
     // the vault for its pictures (vetted by the filter, SEC-038), the folder of the web pictures Shale wrote, and the work folder, the only one pandoc writes in (SEC-060)
     let home = work.path().join("home");

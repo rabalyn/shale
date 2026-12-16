@@ -243,6 +243,8 @@ when it is whole; if pandoc fails, nothing is written and the dialog shows pando
 takes more than two minutes or needs more than 2 GB of memory, which is where it is stopped). The note is exported as
 the window has it, typing you have not saved yet included.
 
+A picture is found the same way whether you write `![[name.png]]` or `![](name.png)`: by its name anywhere in the vault, or by its path from the note's folder or the vault's top folder; only pictures of the vault go into the file. One that is not in the file (not found, outside the vault, or an `![[…]]` of a folder whose name holds `#`, `|`, `[` or `]`) is named in the message after the export.
+
 A formula SVG in the note (`![[… formula 1.svg]]`, see [[Editor#A formula as an SVG file]]) goes to Word as the math of the TeX in the file, `$…$` in a line and `$$…$$` alone on its line, so it becomes an equation that Word can edit, not a picture.
 
 A note that was imported from a Word file, with its original kept, has the box **Use the original Word file as the template**

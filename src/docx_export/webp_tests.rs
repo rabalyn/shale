@@ -26,7 +26,7 @@ fn docx_025_each_webp_embed_of_the_vault_is_written_as_the_name_of_a_png_of_the_
     std::fs::write(dir.join("outside.webp"), b"not for the document").unwrap();
     let work = WorkDir::new().unwrap();
     let text = "![[media/a.webp|alt|200]]\n\n![[b.WEBP]] and ![[media/a.webp]]\n\n![md](b.WEBP)\n\n![[missing.webp]] ![[../outside.webp]] ![[other.png]]\n";
-    let out = as_png(text, &root, &work);
+    let out = as_png(text, &root, &work, "", &Default::default());
     let names: Vec<String> = std::fs::read_dir(work.path()).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).filter(|n| n.starts_with("shale-webp-")).collect();
     assert_eq!(names.len(), 2, "one PNG for each file, however often it is embedded: {names:?}");
     for n in &names {
@@ -94,4 +94,36 @@ fn docx_025_a_webp_in_another_folder_is_found_by_its_bare_name_like_any_picture_
     let media: Vec<&(String, Vec<u8>)> = files.iter().filter(|(n, _)| n.starts_with("word/media/")).collect();
     assert_eq!(media.len(), 1, "{:?}", files.iter().map(|f| &f.0).collect::<Vec<_>>());
     assert!(media[0].0.ends_with(".png") && media[0].1.starts_with(&PNG));
+}
+
+// spec: DOCX-026
+#[test]
+fn docx_026_a_percent_encoded_markdown_target_becomes_a_png_and_the_angle_brackets_go() {
+    let dir = test_dir::TestDir::new("docxwebp-encoded");
+    let root = dir.join("vault");
+    std::fs::create_dir_all(root.join("my pics")).unwrap();
+    put_webp(&root.join("my pics"), "\u{e4} 50%.webp", 4);
+    let work = WorkDir::new().unwrap();
+    let text = "![a](my%20pics/%C3%A4%2050%25.webp \"T\") ![b](<my%20pics/%C3%A4%2050%25.webp>) ![c](<my%20pics/gone.webp>)\n";
+    let out = as_png(text, &root, &work, "", &Default::default());
+    // the links are read from the end, so the missing file of the last one has taken the number 0
+    assert_eq!(out, "![a](shale-webp-1.png \"T\") ![b](shale-webp-1.png) ![c](<my%20pics/gone.webp>)\n");
+    assert!(std::fs::read(work.path().join("shale-webp-1.png")).unwrap().starts_with(&PNG));
+}
+
+// spec: DOCX-026
+#[test]
+fn docx_026_a_webp_of_the_vault_that_cannot_be_converted_is_a_warning_once_and_stays_as_written() {
+    let dir = test_dir::TestDir::new("docxwebp-broken");
+    let root = dir.join("vault");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("broken.webp"), b"not a picture").unwrap();
+    let work = WorkDir::new().unwrap();
+    let told: std::sync::Arc<std::sync::Mutex<Vec<String>>> = Default::default();
+    let text = "![[broken.webp]] and ![](broken.webp) and ![[missing.webp]]\n";
+    let out = as_png(text, &root, &work, "Notes/A.md", &told);
+    assert_eq!(out, text);
+    let told = told.lock().unwrap();
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert!(told[0].starts_with("Notes/A.md: ") && told[0].contains("broken.webp"), "{told:?}");
 }
