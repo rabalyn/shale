@@ -147,6 +147,22 @@ fn query_037_an_export_writes_the_notes_as_a_list_or_a_table_and_an_error_as_one
     assert!(matches!(super::export::expand(&v, Path::new("Host.md"), "plain\n"), std::borrow::Cow::Borrowed(_)));
 }
 
+// spec: EDIT-316
+// spec: QUERY-037
+#[test]
+fn edit_316_a_matching_line_of_a_query_block_never_shows_a_comment_of_its_note() {
+    let notes = [("A.md", "needle open\nneedle kept %%needle PRIVATEA%% tail\n<!-- needle PRIVATEB -->\n%%\nneedle PRIVATEC\n%%\n"), ("B.md", "50 %% needle first\n"), ("C.md", "60 %% needle second\n")];
+    let (v, _d) = vault("query-comments", &notes);
+    let text = "before\n\n```query\nneedle\n```\n\nafter\n";
+    crate::markdown::export_prep::begin();
+    let out = crate::markdown::export_embeds::expand(&v, Path::new("Host.md"), text);
+    assert!(!out.contains("PRIVATE"), "{out}");
+    assert!(out.contains("  - needle open\n") && out.contains("  - needle kept  tail\n"), "{out}");
+    // two lone marks of two notes meet: what the last step takes out is said, never in silence
+    assert!(out.contains("needle first") && out.contains("needle second"), "{out}");
+    assert!(crate::markdown::export_prep::take_comment_notices().iter().any(|n| n.contains("two notes met")), "{out}");
+}
+
 // spec: QUERY-037
 #[test]
 fn query_037_the_pdf_of_a_note_has_the_block_written_out_with_the_embeds() {

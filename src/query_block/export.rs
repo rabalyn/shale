@@ -31,7 +31,7 @@ pub fn expand<'a>(vault: &Vault, host: &Path, text: &'a str) -> Cow<'a, str> {
     for block in &blocks {
         out.extend(lines[at..block.lines.start].iter().map(|l| l.to_string()));
         out.push(String::new());
-        out.extend(comments_out(written(vault, host, block, &snapshot)));
+        out.extend(written(vault, host, block, &snapshot));
         out.push(String::new());
         at = block.lines.end;
     }
@@ -39,14 +39,16 @@ pub fn expand<'a>(vault: &Vault, host: &Path, text: &'a str) -> Cow<'a, str> {
     Cow::Owned(out.join("\n"))
 }
 
-/// The lines a block is written as, without the comments of what they hold (a title or a line of a matched note may hold `%%`): one note's text at a time, so that
-/// the marks of the matched notes never pair with those of the host or of each other (#1461). The lines stay.
-fn comments_out(lines: Vec<String>) -> Vec<String> {
-    let joined = lines.join("\n");
-    match crate::markdown::comments::strip(&joined) {
-        Cow::Borrowed(_) => lines,
-        Cow::Owned(s) => s.split('\n').map(str::to_string).collect(),
+/// The matching line `l` of a note as an export may list it, from `open`, the note's text without its comments (`comments::strip` keeps the lines):
+/// as it was found when no comment is on the line, what is left of it when one is, and not at all when nothing is left (#1461). The search finds
+/// text in comments too, and a line of a comment over several lines has no mark of its own that the export could see.
+fn line_shown(l: &crate::search_all::MatchLine, raw: &str, open: &str) -> Option<String> {
+    let (raw, open) = (raw.split('\n').nth(l.line)?, open.split('\n').nth(l.line)?);
+    if raw == open {
+        return Some(l.text.clone());
     }
+    let left: String = open.trim().chars().take(crate::search_render::MAX_SHOWN_CHARS).collect();
+    (!left.is_empty()).then_some(left)
 }
 
 /// A line that says why there is no list: the muted line of the export.
@@ -119,8 +121,11 @@ fn lines_of(vault: &Vault, listed: &Listed, table: bool, columns: &[String]) -> 
             out.push(format!("- {}", escape(&e.title)));
             // the matching lines of an Obsidian search, under their note (QUERY-049)
             // (a line of a version of the person's, or of a note whose markers cannot be told, is never listed: OWN-020)
-            let private = vault.notes.get(&e.rel).map(|n| crate::own::output::private_lines(&n.text)).unwrap_or_default();
-            out.extend(e.lines.iter().filter(|l| !private.get(l.line).copied().unwrap_or(false)).map(|l| format!("  - {}", escape(&l.text))));
+            // (and a line of a comment of that note neither: EDIT-316)
+            let raw = vault.notes.get(&e.rel).filter(|_| !e.lines.is_empty()).map_or("", |n| n.text.as_str());
+            let private = crate::own::output::private_lines(raw);
+            let open = crate::markdown::comments::strip(raw);
+            out.extend(e.lines.iter().filter(|l| !private.get(l.line).copied().unwrap_or(false)).filter_map(|l| line_shown(l, raw, &open)).map(|t| format!("  - {}", escape(&t))));
         }
     }
     if listed.more > 0 {
