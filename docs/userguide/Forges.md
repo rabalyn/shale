@@ -56,6 +56,14 @@ With a forge account, the command palette (Ctrl+Shift+P) has three commands. **F
 
 The views never make you wait: while an answer is on its way you see "Loading…", and when the add-on is not running you see that, with what was loaded before.
 
+# Search and links in notes
+
+The items of your followed repositories are kept on this computer, so looking for them never waits for the forge. **Without repositories to follow nothing is kept**, and so there is no search, no completion and no chip: name them in the account.
+
+- **Search.** In the search over everything, `g:` finds issues, pull requests, commits and repositories by title, number, label, author and repository. A number comes first when you type it exactly: `1062`, `#1062`, `shale#1062`. Pick a line and the item opens in **Forges**. When you stop typing for a moment, the forge's own search adds what is not kept here, below the others.
+- **`[[g ` in a note.** Type `[[g ` and some words. The list shows your followed repositories first, then what you looked at lately, open items before closed ones. Pick one (Enter, Tab or a click) and what you typed is replaced by an ordinary Markdown link to the forge, `[shale#1062](https://…)`, or with the title in it when the setting **link_label** is `title`. Nothing else in the note changes, and the link is only an address, so the note works without the add-on. If another add-on already uses `g` after `[[`, Shale tells you once; choose another letter with the setting **link_prefix**.
+- **Chips.** In the reading view, a forge address of a followed repository looks like `● shale#1062 Add-on search, open`: the state as a sign **and** in words. If you wrote your own words in the link, they stay, with the sign before them. Rest the pointer on it for a card with the title, state, labels, last change and CI. A click opens the item in **Forges**; Ctrl+click (Cmd on a Mac) opens the browser. In the editor the same card and click work (Shift+click for the browser) and the address stays as you wrote it. A chip is only a look: the text of the note, copying, searching and exporting give the address. An address of another server, or of an item that is not kept here, stays an ordinary link, and so does every address when the add-on is off.
+
 # Privacy
 
 Shale sends requests to the forges you added and to nobody else, and writes only for an account with **May write** on, after you pressed Send or Confirm. Unsent texts are kept on this computer as described under "Writing". The token is kept in the system keyring and is never written into the settings file, a note, a log or a message of the add-on.
