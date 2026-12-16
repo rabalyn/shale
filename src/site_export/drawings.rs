@@ -5,7 +5,7 @@
 
 use super::body::{drawing_href, Env};
 use super::svg;
-use crate::drawing::{self, Scene};
+use crate::drawing::{self, Element, Scene};
 use crate::markdown::export_scope::{FILE_NOT_AVAILABLE, NOT_AVAILABLE};
 use crate::markdown::{self, LinkSpan};
 use crate::media::outside::Outside;
@@ -20,10 +20,11 @@ type Said = RefCell<Vec<String>>;
 /// The SVG picture of the drawing `rel` and its size, or why it cannot be drawn; what was held back is added to `warnings`.
 pub(super) fn draw(env: &Env, rel: &Path, warnings: &mut Vec<String>) -> Result<(String, (u32, u32)), String> {
     let mut scene = Scene::read_file(&env.vault.abs(rel))?;
-    let size = svg::size(&scene).ok_or("it is empty")?;
     let said = Said::default();
-    let pictures = drawing::pictures::images_where(&scene, env.vault, rel, &|shown| picture_allowed(env, rel, shown, &said));
     hold_back_cards(env, &mut scene, rel, &said);
+    // (after the cards: the size is that of the picture, with the words the cards have now)
+    let size = svg::size(&scene).ok_or("it is empty")?;
+    let pictures = drawing::pictures::images_where(&scene, env.vault, rel, &|shown| picture_allowed(env, rel, shown, &said));
     let svg = svg::scene_svg(&scene, &pictures, &|link| drawing_href(env, rel, link)).ok_or("it is empty")?;
     for w in said.into_inner() {
         if !warnings.contains(&w) {
@@ -75,23 +76,41 @@ fn card_words(env: &Env, drawing: &Path, link: &str, said: &Said) -> (String, bo
     }
 }
 
+/// The space between the edge of a card and its words.
+const CARD_PAD: f64 = 8.0;
+
+/// Give the label of a card its new words, in a box as wide as the card (the old one was as wide as the old text, so longer words would break into
+/// many short lines), in the middle of it. `[x, y, w, h]` is the box of the card; a narrow one keeps the width of the label.
+fn set_label(label: &mut Element, words: String, [x, y, w, h]: [f64; 4]) {
+    let size = label.font_size.unwrap_or(20.0);
+    if w > 8.0 * CARD_PAD {
+        label.x = x + CARD_PAD;
+        label.width = w - 2.0 * CARD_PAD;
+        // (a rough count of the lines, as the canvas reader has for the width of a text)
+        let lines = (words.chars().count() as f64 * size * 0.55 / label.width).ceil().max(1.0);
+        label.height = lines * size * 1.25;
+        label.y = y + (h - label.height) / 2.0;
+    }
+    label.extra.insert("originalText".into(), serde_json::json!(words));
+    label.text = Some(words);
+}
+
 /// The file cards of the scene (a shape whose `link` is a wiki link and whose label is that link, as Obsidian's canvas and a converted canvas have them)
 /// get the words of [`card_words`]; a card that is not published loses its link. A link and a text that a person typed (a label with other words, a text
 /// element) are not touched (SITE-007).
 fn hold_back_cards(env: &Env, scene: &mut Scene, drawing: &Path, said: &Said) {
-    let cards: Vec<(String, String)> = scene
+    let cards: Vec<(String, String, [f64; 4])> = scene
         .live()
         .filter_map(|e| {
             let link = e.extra.get("link")?.as_str()?.trim();
-            (link.starts_with("[[") && link.ends_with("]]")).then(|| (e.id.clone(), link.to_string()))
+            (link.starts_with("[[") && link.ends_with("]]")).then(|| (e.id.clone(), link.to_string(), [e.x, e.y, e.width, e.height]))
         })
         .collect();
-    for (id, link) in cards {
+    for (id, link, area) in cards {
         let label = scene.elements.iter().position(|t| !t.is_deleted && t.kind == "text" && t.extra.get("containerId").and_then(|v| v.as_str()) == Some(id.as_str()) && t.text.as_deref().map(str::trim) == Some(link.as_str()));
         let Some(label) = label else { continue };
         let (words, published) = card_words(env, drawing, &link, said);
-        scene.elements[label].extra.insert("originalText".into(), serde_json::json!(words));
-        scene.elements[label].text = Some(words);
+        set_label(&mut scene.elements[label], words, area);
         if !published {
             if let Some(card) = scene.elements.iter_mut().find(|e| e.id == id) {
                 card.extra.remove("link");

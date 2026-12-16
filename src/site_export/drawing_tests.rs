@@ -1,7 +1,7 @@
 //! Drawings in a site (SITE-037, SITE-038, SITE-006, SITE-007): what an export writes for a drawing
 //! that a published note embeds, in each of the three formats.
 
-use super::test_support::{everything, has, page, paths, text, Fixture};
+use super::test_support::{everything, has, page, paths, svg_words, text, Fixture};
 use crate::drawing::{excalidraw_md, Scene};
 
 const MAP: &str = r##"{"type":"excalidraw","version":2,"elements":[
@@ -85,7 +85,7 @@ fn site_037_links_in_a_drawing_follow_the_rule_of_links_in_notes() {
     let board = text(&e, "static/media/drawings/Board.canvas.svg");
     assert!(board.contains("<a href=\"../../public/\"") && board.contains("a card"), "{board}");
     // a card of a note that is not published is one phrase, not its path (SITE-108); a published one is its title
-    assert!(board.contains(&format!(">{}</text>", crate::markdown::export_scope::NOT_AVAILABLE)) && !board.contains("Hidden") && !board.contains("/hidden"), "{board}");
+    assert!(svg_words(&board).contains(crate::markdown::export_scope::NOT_AVAILABLE) && !board.contains("Hidden") && !board.contains("/hidden"), "{board}");
     assert!(board.contains(">Public</text>") && !board.contains("Public.md"), "{board}");
     // the drawing is no note and links nothing in the data files (SITE-038)
     assert_eq!(e.notes.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(), ["N.md", "Public.md"]);

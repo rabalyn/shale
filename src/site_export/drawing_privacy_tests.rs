@@ -1,7 +1,7 @@
 //! What a drawing, a canvas card and a `.bib` file may put into the site (SITE-108, SITE-106, SITE-037, SITE-077, #1513): the files they name pass the privacy test
 //! every other file passes before they are read, and no name or folder of a note or file that is not published reaches a file of the site.
 
-use super::test_support::{everything, has, page, paths, text, Fixture};
+use super::test_support::{everything, has, page, paths, svg_words, text, Fixture};
 use crate::drawing::{excalidraw_md, Scene};
 use crate::markdown::export_scope::{FILE_NOT_AVAILABLE, NOT_AVAILABLE};
 
@@ -135,16 +135,21 @@ fn site_108_a_file_card_of_a_canvas_names_no_note_or_file_that_is_not_published(
     f.bytes("Geheim/photo.png", &png(PRIVATE));
     let e = f.export();
     let board = text(&e, "static/media/drawings/Board.canvas.svg");
-    assert_eq!(board.matches(&format!(">{NOT_AVAILABLE}</text>")).count(), 2, "a note that is not published and one that is not there: {board}");
-    assert_eq!(board.matches(&format!(">{FILE_NOT_AVAILABLE}</text>")).count(), 1, "{board}");
-    assert!(board.contains(">Public &gt; Goals</text>") && board.contains("<a href=\"../../public/#goals\""), "a published note is its title and its heading, and a link: {board}");
-    assert!(board.contains(">see Annas plan</text>"), "what the person typed keeps its shown text: {board}");
+    let words = svg_words(&board);
+    assert_eq!(words.matches(NOT_AVAILABLE).count(), 2, "a note that is not published and one that is not there: {board}");
+    assert_eq!(words.matches(FILE_NOT_AVAILABLE).count(), 1, "{board}");
+    assert!(words.contains("Public &gt; Goals") && board.contains("<a href=\"../../public/#goals\""), "a published note is its title and its heading, and a link: {board}");
+    assert!(words.contains("see Annas plan"), "what the person typed keeps its shown text: {board}");
     assert_eq!(board.matches("<a href").count(), 2, "the shape and its label of the published card: {board}");
+    // the words fit their cards: one or two lines each, and the size said in the page is that of the picture
+    assert!(board.matches("<text").count() <= 8, "{board}");
+    let size = board.split("viewBox=\"0 0 ").nth(1).unwrap().split('"').next().unwrap().replace(' ', "x");
+    assert!(page(&e, "n.md").contains(&format!("shale:drawing={size}")), "{size}");
     let all = everything(&e).to_lowercase();
     for word in ["plan for anna", "geheim", "photo.png", "nirgends", "fehlt", "haushalt"] {
         assert!(!all.contains(word), "{word} is in a file of the site: {all}");
     }
-    for card in ["Geheim/Plan for Anna", "Geheim/photo.png", "Fehlt/Nirgends.md"] {
+    for card in ["Geheim/Plan for Anna", "Geheim/photo.png", "Fehlt/Nirgends"] {
         assert_eq!(e.warnings.iter().filter(|w| w.contains("Board.canvas") && w.contains(card) && w.contains("not published")).count(), 1, "{card}: {:?}", e.warnings);
     }
 }
@@ -156,7 +161,7 @@ fn site_108_a_canvas_that_was_converted_to_a_drawing_is_held_back_the_same_way()
     let f = Fixture::with("s108f", "\"include_tags\": [\"pub\"]", &[("N.md", "#pub\n![[Board.excalidraw.md]]\n"), ("Public.md", "#pub\n# Goals\n"), ("Geheim/Plan for Anna.md", "# Anna\n"), ("Board.excalidraw.md", &board)]);
     let e = f.export();
     let svg = text(&e, "static/media/drawings/Board.excalidraw.md.svg");
-    assert!(svg.contains(&format!(">{NOT_AVAILABLE}</text>")) && svg.contains(">Public &gt; Goals</text>"), "{svg}");
+    assert!(svg_words(&svg).contains(NOT_AVAILABLE) && svg_words(&svg).contains("Public &gt; Goals"), "{svg}");
     let all = everything(&e).to_lowercase();
     assert!(!all.contains("plan for anna") && !all.contains("geheim"), "{all}");
 }
@@ -177,7 +182,10 @@ fn site_108_a_bib_file_that_does_not_pass_the_privacy_test_is_no_bibliography() 
     for name in ["paper.md", "plain.md"] {
         let p = page(&e, name);
         assert!(!p.contains("Meier") && !p.contains("Alpha") && !p.contains("bib-entry"), "{name}: {p}");
-        assert_eq!(p, page(&none, name), "the citations are written as without a bibliography");
+        // (the two vaults are written at two moments, so the date of the last change may differ)
+        let undated = |t: String| t.lines().filter(|l| !l.contains("lastmod")).map(str::to_string).collect::<Vec<_>>();
+        assert!(undated(p.clone()).iter().any(|l| l.contains("says.")), "{p}");
+        assert_eq!(undated(p), undated(page(&none, name)), "the citations are written as without a bibliography");
     }
     assert!(!everything(&e).contains("Meier"));
     for note in ["Paper.md", "Plain.md"] {
