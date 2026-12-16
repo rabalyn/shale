@@ -29,6 +29,11 @@ impl Made {
         self.files.iter().find(|(n, _)| n == name).map(|f| String::from_utf8_lossy(&f.1).into_owned()).unwrap_or_default()
     }
 
+    /// Whether the paragraph with `words` is an item of a list.
+    fn listed(&self, words: &str) -> bool {
+        self.document.split("</w:p>").zip(&self.paragraphs).any(|(xml, text)| text.contains(words) && xml.contains("<w:numPr>"))
+    }
+
     fn warned(&self, words: &str) -> usize {
         self.warnings.iter().filter(|w| w.contains(words)).count()
     }
@@ -223,4 +228,87 @@ fn docx_028_hostile_tags_end_and_lose_no_text() {
     let hostile = format!("<div>\nbefore {} {} {} after\n", "<a \"x ".repeat(3000), "a<!-- ".repeat(3000), "< a <b <".repeat(3000));
     let Some(m) = made("docx028-hostile", &hostile) else { return };
     assert!(m.has("before") && m.has("after"), "{:?}", m.paragraphs.iter().map(|p| p.len()).collect::<Vec<_>>());
+}
+
+// spec: DOCX-028
+#[test]
+fn docx_028_a_footnote_keeps_all_its_paragraphs_lazy_lines_and_the_footnotes_it_uses_and_one_in_a_fence_is_no_definition() {
+    let text = "<p>word[^1] and lazy[^3] and chain[^4]</p>\n\n[^1]: first para\n\n    second para\n\n[^3]: first line\nlazy line\n\n[^4]: uses [^5] inside\n\n[^5]: inner note\n\n```\n[^6]: in a fence\n```\n\nafter\n";
+    let Some(m) = made("docx028-notes2", text) else { return };
+    let notes = m.file("word/footnotes.xml");
+    for words in ["first para", "second para", "first line", "lazy line", "uses (inner note) inside"] {
+        assert!(notes.contains(words), "{words:?} is in the footnotes");
+    }
+    assert!(m.has("[^6]: in a fence") && m.has("after"), "{:?}", m.paragraphs);
+    assert!(m.warnings.is_empty(), "{:?}", m.warnings);
+}
+
+// spec: DOCX-028
+#[test]
+fn docx_028_a_frame_a_video_and_a_picture_tag_inside_a_paragraph_a_heading_or_a_cell_are_links_or_a_warning() {
+    let text = "a <iframe src=\"https://e.com/x\"></iframe> b <video src=\"https://e.com/v.mp4\">inner</video> c\n\na <img src=x.png> b\n\n# Head <iframe src=\"https://e.com/h\"></iframe> end\n\n| a | b |\n| - | - |\n| <video src=\"https://e.com/c.mp4\">cell</video> | y |\n";
+    let Some(m) = made("docx028-inline-media", text) else { return };
+    assert!(m.has("inner c") && m.has("a  b") && m.has("Head") && m.has("cell"), "{:?}", m.paragraphs);
+    let rels = m.file("word/_rels/document.xml.rels");
+    for link in ["https://e.com/x", "https://e.com/v.mp4", "https://e.com/h", "https://e.com/c.mp4"] {
+        assert!(rels.contains(&format!("Target=\"{link}\"")), "{link}: {rels}");
+    }
+    assert_eq!(m.media(), 0);
+    assert_eq!(m.warned("not in the Word file"), 1, "{:?}", m.warnings);
+}
+
+// spec: DOCX-028
+#[test]
+fn docx_028_code_spans_and_fenced_code_inside_a_block_are_text_and_an_unclosed_tick_is_text_too() {
+    let text = "<div>use `<div>` and `<iframe>` and `<!-- x -->` here and ``double ` tick <b>`` end</div>\n\n<div>\n```\n<p>keep</p> <script>k</script>\n```\nand after fence\n</div>\n\n<div>unclosed `tick <b>bold</b> is text</div>\n";
+    let Some(m) = made("docx028-code", text) else { return };
+    for words in ["use <div> and <iframe> and <!-- x --> here and double ` tick <b> end", "<p>keep</p> <script>k</script>", "and after fence", "unclosed `tick bold is text"] {
+        assert!(m.has(words), "{words:?}: {:?}", m.paragraphs);
+    }
+    assert!(m.warnings.is_empty(), "{:?}", m.warnings);
+}
+
+// spec: DOCX-028
+#[test]
+fn docx_028_list_items_with_paragraphs_an_aligned_paragraph_a_pre_a_nested_list_and_many_items_stay_a_list() {
+    let text = "<ul><li><p>one</p><p>one b</p></li><li><p>two</p></li></ul>\n\n<ul>\n  <li><p align=\"center\">aligned in item</p></li>\n  <li><pre>code in item\n  second</pre></li>\n  <li>outer\n    <ol><li>nested ordered</li><li>nested two</li></ol>\n  </li>\n</ul>\n\n<ol>\n<li>i1</li><li>i2</li><li>i3</li><li>i4</li><li>i5</li><li>i6</li><li>i7</li><li>i8</li><li>i9</li><li>i10</li><li>i11</li>\n</ol>\n\nafter list\n";
+    let Some(m) = made("docx028-items", text) else { return };
+    for words in ["one", "one b", "two", "aligned in item", "code in item", "outer", "nested ordered", "nested two", "i1", "i9", "i10", "i11"] {
+        assert!(m.listed(words), "{words:?} is a list item: {:?}", m.paragraphs);
+    }
+    assert!(m.has("after list") && !m.listed("after list"));
+    assert!(m.document.contains("<w:jc w:val=\"center\"/>"), "the aligned paragraph of the item");
+    assert!(m.warnings.is_empty(), "{:?}", m.warnings);
+}
+
+// spec: DOCX-028
+#[test]
+fn docx_028_an_alignment_that_a_blank_line_ends_is_the_warning_layout_and_shales_own_wrapper_lines_are_not() {
+    let cases = ["<center>\n\nfirst\n\nsecond\n\n</center>\n", "<div align=\"center\">\nfirst\n\nsecond\n\nthird\n</div>\n", "<p align=\"center\">\nfirst\n\nsecond\n</p>\n"];
+    for (n, text) in cases.iter().enumerate() {
+        let Some(m) = made(&format!("docx028-align{n}"), text) else { return };
+        assert!(m.has("first") && m.has("second"), "{:?}", m.paragraphs);
+        assert_eq!(m.warned("Some layout"), 1, "case {n}: {:?}", m.warnings);
+    }
+    let own = "<div align=\"center\">\n\nshale own\n\n</div>\n\n<p align=\"right\">fine</p>\n";
+    let Some(m) = made("docx028-align-own", own) else { return };
+    assert!(m.document.contains("<w:jc w:val=\"center\"/>") && m.document.contains("<w:jc w:val=\"right\"/>"));
+    assert!(m.warnings.is_empty(), "{:?}", m.warnings);
+}
+
+// spec: DOCX-028
+#[test]
+fn docx_028_when_the_filter_cannot_write_a_warning_it_stops_instead_of_losing_it() {
+    let Some(pandoc) = crate::import::docx::locate("") else {
+        eprintln!("skipping: pandoc is not installed here");
+        return;
+    };
+    // a folder where the file of the warnings should be: it cannot be opened for writing
+    let dir = test_dir::TestDir::new("docx028-nowarnings");
+    std::fs::create_dir(dir.join(super::html_warnings::FILE)).unwrap();
+    std::fs::write(dir.join("filter.lua"), super::FILTER).unwrap();
+    std::fs::write(dir.join("note.md"), "<table><tr><td>x</td></tr></table>\n").unwrap();
+    let run = std::process::Command::new(pandoc).current_dir(&dir).args(["note.md", "-f", super::READER, "-t", "native", "--lua-filter=filter.lua", "-o", "out.native"]).output().unwrap();
+    assert!(!run.status.success(), "the filter stops");
+    assert!(String::from_utf8_lossy(&run.stderr).contains("cannot be written"), "{}", String::from_utf8_lossy(&run.stderr));
 }

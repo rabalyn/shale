@@ -17,6 +17,62 @@ local PICTURES = {png = true, jpg = true, jpeg = true, gif = true, bmp = true, t
 
 local function lower(s) return s:lower() end
 
+-- ---- shared by the filters of the inline tags and of the HTML blocks (DOCX-028) ----
+local WARNINGS_FILE = 'shale-html-warnings.txt'
+
+-- A loss the filter could not keep is told to Shale by a fixed key, once, as a line of a file of the work folder (never text of the
+-- note). When the line cannot be written the filter stops with an error, so that a loss is never unreported: the Word file is written
+-- to the same folder, so this does not happen when pandoc itself can write.
+local told = {}
+local function warn(key)
+  if told[key] then return end
+  told[key] = true
+  local f, err = io.open(WARNINGS_FILE, 'a')
+  if not f then error('shale: the warnings of the HTML blocks cannot be written to ' .. WARNINGS_FILE .. ': ' .. tostring(err)) end
+  f:write(key, '\n')
+  f:close()
+end
+
+local function set(list)
+  local t = {}
+  for _, v in ipairs(list) do t[v] = true end
+  return t
+end
+
+local function ascii_lower(s) return (s:gsub('[A-Z]', function(c) return string.char(c:byte() + 32) end)) end
+
+-- the tags that end a paragraph (CommonMark's block names, `ul`, `ol`, `li`, `table` parts and `h1`–`h6` are handled one by one)
+local BLOCK = set{'address', 'article', 'aside', 'blockquote', 'body', 'caption', 'center', 'colgroup', 'dd', 'details', 'dialog', 'dir', 'div', 'dl', 'dt',
+  'fieldset', 'figcaption', 'figure', 'footer', 'form', 'frameset', 'head', 'header', 'html', 'legend', 'main', 'menu', 'nav', 'noframes',
+  'noscript', 'optgroup', 'option', 'p', 'picture', 'search', 'section', 'summary', 'tbody', 'tfoot', 'thead', 'title', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6'}
+-- the tags of formatting that the filter reads from the text of a paragraph (`tag_of`, `tags`): they stay
+local KEEP = set{'span', 'mark', 'u', 'ins', 'sub', 'sup', 's', 'del', 'strike', 'b', 'strong', 'i', 'em'}
+-- nothing of these is loaded; a web address in them is a link
+local MEDIA = set{'iframe', 'video', 'audio', 'object', 'embed', 'svg', 'applet', 'canvas', 'source', 'img'}
+-- tags of a layout that is lost (the words stay)
+local LAYOUT = set{'blockquote', 'dl', 'dt', 'dd', 'details', 'summary'}
+local ALIGNS = set{'left', 'center', 'right', 'justify'}
+
+-- the value of the attribute `name` in the text of a tag after its name
+local function attr(raw, name)
+  local a, b = ascii_lower(raw):find('%f[%w%-]' .. name .. '%s*=%s*')
+  if not a then return nil end
+  local c = raw:sub(b + 1, b + 1)
+  if c == '"' or c == "'" then
+    local e = raw:find(c, b + 2, true)
+    return e and raw:sub(b + 2, e - 1) or nil
+  end
+  return raw:match('^[^%s>]+', b + 1)
+end
+
+local function esc(s) return (s:gsub('%p', '\\%0')) end
+local function address(s) return (s:gsub('[%s%(%)<>\\]', function(c) return string.format('%%%02X', c:byte()) end)) end
+local function is_web(src)
+  local l = ascii_lower(src)
+  return l:find('^https?://') ~= nil or l:find('^//') ~= nil
+end
+
+
 -- the width of a picture that is `size` pixels wide in the editor (the editor's column is COLUMN pixels): the same share of the
 -- page's text, for `![[x.png|300]]` and for the `<img width>` tag that Shale writes as a picture with the title `shale-size=300`
 local function set_width(attributes, size)
@@ -89,7 +145,7 @@ local function tag_of(raw)
   local name, rest = s:match('^<%s*(%a+)(.-)/?>$')
   if not name then return nil end
   name = lower(name)
-  local t = {name = name}
+  local t = {name = name, rest = rest}
   if name == 'a' then t.href = rest:match('href%s*=%s*"([^"]*)"') or rest:match("href%s*=%s*'([^']*)'") end
   local style = rest:match('style%s*=%s*"([^"]*)"') or rest:match("style%s*=%s*'([^']*)'") or ''
   if name == 'span' then t.fg = hex(style:match('[^-]color%s*:%s*([^;]+)') or style:match('^color%s*:%s*([^;]+)') or '') end
@@ -134,6 +190,15 @@ local function tags(list, fg, bg)
     local t = tag_of(el)
     if t and t.name == 'br' and not t.close then
       out:insert(pandoc.LineBreak()); i = i + 1
+    elseif t and MEDIA[t.name] then
+      -- a frame, a video, an object or a picture that is still a tag loads nothing: a web address is a link, the words inside stay (DOCX-028)
+      warn('media')
+      local src = not t.close and (attr(t.rest, 'src') or attr(t.rest, 'data'))
+      if src and is_web(src) then
+        local addr = src:find('^//') and ('https:' .. src) or src
+        out:insert(pandoc.Link({pandoc.Str(attr(t.rest, 'title') or addr)}, addr))
+      end
+      i = i + 1
     elseif t and not t.close then
       local depth, stop = 0, nil
       for j = i + 1, #list do
@@ -270,56 +335,11 @@ end
 
 -- the reader of the note (`docx_export::READER`, a test keeps the two the same)
 local READER = 'commonmark+pipe_tables+strikeout+footnotes+tex_math_dollars+fenced_divs+wikilinks_title_after_pipe+autolink_bare_uris+task_lists'
-local WARNINGS_FILE = 'shale-html-warnings.txt'
-
-local told = {}
-local function warn(key)
-  if told[key] then return end
-  told[key] = true
-  local ok, f = pcall(io.open, WARNINGS_FILE, 'a')
-  if ok and f then
-    f:write(key, '\n')
-    f:close()
-  end
-end
-
-local function set(list)
-  local t = {}
-  for _, v in ipairs(list) do t[v] = true end
-  return t
-end
-
-local function ascii_lower(s) return (s:gsub('[A-Z]', function(c) return string.char(c:byte() + 32) end)) end
-
--- the tags that end a paragraph (CommonMark's block names, `ul`, `ol`, `li`, `table` parts and `h1`–`h6` are handled one by one)
-local BLOCK = set{'address', 'article', 'aside', 'blockquote', 'body', 'caption', 'center', 'colgroup', 'dd', 'details', 'dialog', 'dir', 'div', 'dl', 'dt',
-  'fieldset', 'figcaption', 'figure', 'footer', 'form', 'frameset', 'head', 'header', 'html', 'legend', 'main', 'menu', 'nav', 'noframes',
-  'noscript', 'optgroup', 'option', 'p', 'picture', 'search', 'section', 'summary', 'tbody', 'tfoot', 'thead', 'title', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6'}
--- the tags of formatting that the filter reads from the text of a paragraph (`tag_of`, `tags`): they stay
-local KEEP = set{'span', 'mark', 'u', 'ins', 'sub', 'sup', 's', 'del', 'strike', 'b', 'strong', 'i', 'em'}
--- nothing of these is loaded; a web address in them is a link
-local MEDIA = set{'iframe', 'video', 'audio', 'object', 'embed', 'svg', 'applet', 'canvas', 'source', 'img'}
--- tags of a layout that is lost (the words stay)
-local LAYOUT = set{'blockquote', 'dl', 'dt', 'dd', 'details', 'summary'}
-local ALIGNS = set{'left', 'center', 'right', 'justify'}
-
--- the value of the attribute `name` in the text of a tag after its name
-local function attr(raw, name)
-  local a, b = ascii_lower(raw):find('%f[%w%-]' .. name .. '%s*=%s*')
-  if not a then return nil end
-  local c = raw:sub(b + 1, b + 1)
-  if c == '"' or c == "'" then
-    local e = raw:find(c, b + 2, true)
-    return e and raw:sub(b + 2, e - 1) or nil
-  end
-  return raw:match('^[^%s>]+', b + 1)
-end
-
 -- The pieces of a text: text, and tags. A tag is `<name …>` or `</name>`: its `>` is the first one that is not in a quoted value; a `<`
 -- that starts no tag (`a < b`) is text. Comments, `<?…?>` and declarations are pieces of their own. The scan goes from the left once: a
 -- tag is looked for from its `<` to its `>`, and when that fails (no closing quote, no `>`) it is remembered, so that text full of `<` and
 -- quotes is not searched again and again.
-local function scan(s)
+local function scan(s, ticks_are_text)
   local out, n = {}, #s
   local lower = ascii_lower(s)
   local i, tstart = 1, 1
@@ -334,9 +354,28 @@ local function scan(s)
   local function text_to(j)
     if j >= tstart then out[#out + 1] = {text = s:sub(tstart, j)} end
   end
+  -- the end of the code span that a run of `len` backticks opens: the next run of as many. With none, the backticks are text.
+  local function code_end(from, len)
+    local key = '`' .. len
+    if no_end[key] then return nil end
+    local p = from
+    while true do
+      local a, b = s:find('`+', p)
+      if not a then no_end[key] = true; return nil end
+      if b - a + 1 == len then return b end
+      p = b + 1
+    end
+  end
   while i <= n and not no_gt do
-    local lt = s:find('<', i, true)
+    local lt = s:find(ticks_are_text and '<' or '[<`]', i)
     if not lt then break end
+    if s:byte(lt) == 96 then
+      -- a code span is written as it is: no tag in it is one
+      local len = #s:match('^`+', lt)
+      local e = code_end(lt + len, len)
+      i = e and e + 1 or lt + len
+      goto continue
+    end
     local tok, last
     if s:sub(lt, lt + 3) == '<!--' then
       local _, e = find_end('-->', lt + 4)
@@ -394,16 +433,10 @@ local function scan(s)
     else
       i = lt + 1
     end
+    ::continue::
   end
   text_to(n)
   return out
-end
-
-local function esc(s) return (s:gsub('%p', '\\%0')) end
-local function address(s) return (s:gsub('[%s%(%)<>\\]', function(c) return string.format('%%%02X', c:byte()) end)) end
-local function is_web(src)
-  local l = ascii_lower(src)
-  return l:find('^https?://') ~= nil or l:find('^//') ~= nil
 end
 
 -- the alignment a tag asks for: `<center>`, `align="…"` or `style="text-align: …"`
@@ -421,17 +454,37 @@ local function alignment(tok)
 end
 
 local function new_state()
-  return {out = {}, stack = {}, lists = {}, cells = 0, heading = false, anchors = {}, structural = true}
+  return {out = {}, stack = {}, lists = {}, cells = 0, heading = false, anchors = {}, structural = true, fresh_item = false}
 end
 
-local function emit(st, s) st.out[#st.out + 1] = s end
+local function emit(st, s)
+  st.out[#st.out + 1] = s
+  if s:find('%S') then st.fresh_item = false end
+end
+
+-- the indentation of what follows inside the item of the lists that are open: the width of their markers
+local function cont(st)
+  local n = 0
+  for _, w in ipairs(st.lists) do n = n + w end
+  return string.rep(' ', n)
+end
+
+-- the break between two blocks; in an item it is followed by the indentation of the item's text, and right after the marker of an
+-- item there is none (an item that starts with a blank line is empty)
+local function para(st)
+  if st.fresh_item then return '' end
+  return '\n\n' .. cont(st)
+end
+
+-- `text` with every line after the first indented as the text of the item is
+local function indented(st, text) return (text:gsub('\n', '\n' .. cont(st))) end
 
 -- the end of the block tags that are open: the wrappers of an alignment are closed
 local function close_to(st, name)
   for j = #st.stack, 1, -1 do
     if st.stack[j].name == name then
       for k = #st.stack, j, -1 do
-        if st.stack[k].aligned then emit(st, '\n\n</div>\n\n') end
+        if st.stack[k].aligned then emit(st, para(st) .. '</div>' .. para(st)) end
         st.stack[k] = nil
       end
       return
@@ -468,9 +521,11 @@ local function list_tag(st, tok)
     for k = 1, #st.lists - 1 do indent = indent + st.lists[k] end
     local width = st.lists[#st.lists]
     emit(st, '\n' .. string.rep(' ', indent) .. (width == 3 and '1. ' or '- '))
+    st.fresh_item = true
   elseif tok.close then
     if #st.lists > 0 then st.lists[#st.lists] = nil end
-    emit(st, '\n\n')
+    st.fresh_item = false
+    emit(st, para(st))
   else
     emit(st, #st.lists == 0 and '\n\n' or '\n')
     st.lists[#st.lists + 1] = name == 'ol' and 3 or 2
@@ -487,7 +542,7 @@ local function table_tag(st, tok)
     end
   else
     st.cells = 0
-    emit(st, '\n\n')
+    emit(st, para(st))
   end
 end
 
@@ -496,13 +551,13 @@ local function block_tag(st, tok)
   if tok.close then
     if name:find('^h%d$') then st.heading = false end
     close_to(st, name)
-    emit(st, '\n\n')
+    emit(st, para(st))
     return
   end
   if LAYOUT[name] then warn('layout') end
   local a = alignment(tok)
-  if a then emit(st, '\n\n<div align="' .. a .. '">') end
-  emit(st, '\n\n')
+  if a then emit(st, para(st) .. '<div align="' .. a .. '">') end
+  emit(st, para(st))
   local level = tonumber(name:match('^h(%d)$') or '')
   if level then
     emit(st, string.rep('#', level) .. ' ')
@@ -519,7 +574,7 @@ local function tag(st, tok)
   elseif name == 'br' then
     emit(st, '\\\n')
   elseif name == 'hr' then
-    emit(st, '\n\n* * *\n\n')
+    emit(st, para(st) .. '* * *' .. para(st))
     return true
   elseif MEDIA[name] then
     media(st, tok)
@@ -561,7 +616,7 @@ end
 -- the text of `s` with its tags off, as written
 local function plain(s)
   local t = {}
-  for _, tok in ipairs(scan(s)) do
+  for _, tok in ipairs(scan(s, true)) do
     if tok.text then
       t[#t + 1] = tok.text
     elseif tok.kind == 'skip' and tok.unclosed then
@@ -571,38 +626,80 @@ local function plain(s)
   return table.concat(t)
 end
 
+-- the lines of `s` in runs: fenced code (kept as written, no tag in it is one) and the rest
+local function segments(s)
+  local out, cur, fence = {}, {}, nil
+  local function flush(fenced)
+    if #cur > 0 then out[#out + 1] = {fenced = fenced, text = table.concat(cur, '\n')} end
+    cur = {}
+  end
+  for line in (s .. '\n'):gmatch('([^\n]*)\n') do
+    if fence then
+      cur[#cur + 1] = line
+      local closing = line:match('^ ? ? ?([`~]+)%s*$')
+      if closing and closing:sub(1, 1) == fence:sub(1, 1) and #closing >= #fence then
+        flush(true)
+        fence = nil
+      end
+    else
+      local mark = line:match('^ ? ? ?([`~][`~][`~]+)')
+      if mark then
+        flush(false)
+        fence = mark
+      end
+      cur[#cur + 1] = line
+    end
+  end
+  flush(fence ~= nil)
+  return out
+end
+
+-- one piece of text or tag of a run written
+local function piece(st, tok)
+  if tok.text then
+    if tok.text:find('^%s*$') and st.structural then
+      -- the blanks between two structural tags are no text
+    else
+      local t = tok.text
+      if st.heading then t = t:gsub('%s*\n%s*', ' ') end
+      emit(st, t)
+      if t:find('%S') then st.structural = false end
+    end
+  elseif tok.kind == 'skip' then
+    if tok.unclosed then warn('unclosed') end
+  elseif tok.code then
+    -- `<pre>`: a code block with its text as written, the tags off
+    local code = decode(plain(tok.code)):gsub('^\n', ''):gsub('\n$', '')
+    if tok.unclosed then warn('unclosed') end
+    local f = fence_of(code)
+    emit(st, para(st) .. f .. '\n' .. cont(st) .. indented(st, code) .. '\n' .. cont(st) .. f .. para(st))
+    st.structural = true
+  else
+    st.structural = tag(st, tok)
+  end
+end
+
 -- the Markdown of a text with its tags
 local function markdown(s)
   local st = new_state()
-  for _, tok in ipairs(scan(s)) do
-    if tok.text then
-      if tok.text:find('^%s*$') and st.structural then
-        -- the blanks between two structural tags are no text
-      else
-        local t = tok.text
-        if st.heading then t = t:gsub('%s*\n%s*', ' ') end
-        emit(st, t)
-        if t:find('%S') then st.structural = false end
-      end
-    elseif tok.kind == 'skip' then
-      if tok.unclosed then warn('unclosed') end
-    elseif tok.code then
-      -- `<pre>`: a code block with its text as written, the tags off
-      local code = decode(plain(tok.code)):gsub('^\n', ''):gsub('\n$', '')
-      if tok.unclosed then warn('unclosed') end
-      local f = fence_of(code)
-      emit(st, '\n\n' .. f .. '\n' .. code .. '\n' .. f .. '\n\n')
+  for _, run in ipairs(segments(s)) do
+    if run.fenced then
+      emit(st, '\n' .. cont(st) .. indented(st, run.text) .. '\n')
       st.structural = true
     else
-      st.structural = tag(st, tok)
+      for _, tok in ipairs(scan(run.text)) do piece(st, tok) end
     end
   end
   for _ = 1, #st.anchors do
     local href = table.remove(st.anchors)
     if href then emit(st, '](' .. address(href) .. ')') end
   end
+  -- a tag with an alignment that the block ends before it is closed: the alignment is lost for what follows (a block ends at a blank line)
   for k = #st.stack, 1, -1 do
-    if st.stack[k].aligned then emit(st, '\n\n</div>\n\n') end
+    if st.stack[k].aligned then
+      warn('layout')
+      emit(st, para(st) .. '</div>' .. para(st))
+    end
   end
   return table.concat(st.out)
 end
@@ -613,15 +710,16 @@ local function dedent(s)
   local out, fence, in_list = {}, nil, false
   for raw in (s .. '\n'):gmatch('([^\n]*)\n') do
     local line = raw
-    local mark = line:match('^ ? ? ?([`~][`~][`~]+)')
+    -- a fence may stand after the marker of a list item, and indented as the item's text is
+    local mark = line:match('^ ? ? ?([`~][`~][`~]+)') or (in_list and line:match('^%s*([`~][`~][`~]+)'))
+      or line:match('^%s*[-*+]%s+([`~][`~][`~]+)') or line:match('^%s*%d+[.)]%s+([`~][`~][`~]+)')
     if fence then
       out[#out + 1] = line
-      local closing = line:match('^ ? ? ?([`~]+)%s*$')
+      local closing = line:match('^%s*([`~]+)%s*$')
       if closing and closing:sub(1, 1) == fence:sub(1, 1) and #closing >= #fence then fence = nil end
     elseif mark then
       fence = mark
-      out[#out + 1] = (line:gsub('^%s+', ''))
-      in_list = false
+      out[#out + 1] = in_list and line or (line:gsub('^%s+', ''))
     elseif not line:find('%S') then
       out[#out + 1] = ''
     else
@@ -639,8 +737,13 @@ local function dedent(s)
   return table.concat(out, '\n')
 end
 
+-- the label of a link reference as pandoc compares it: no case, one blank for any run of blanks
+local function ref_key(label) return (ascii_lower(label):gsub('%s+', ' '):gsub('^ ', ''):gsub(' $', '')) end
+
 -- the lines of the note itself: where a footnote or a link reference that a block uses is defined (a block is read apart, and
--- pandoc drops a definition that nothing uses, silently)
+-- pandoc drops a definition that nothing uses, silently). A footnote is its line and everything that belongs to it as pandoc reads it:
+-- the lines below it up to a blank line (a line that is not indented is a lazy continuation), and after a blank line the indented
+-- lines, as paragraphs of the footnote. What is in fenced code is no definition.
 local definitions
 local function source_definitions()
   if definitions then return definitions end
@@ -654,40 +757,85 @@ local function source_definitions()
     return all
   end)
   if not (ok and text) then return definitions end
-  local current
-  for line in (text .. '\n'):gmatch('([^\n]*)\n') do
-    local label = line:match('^%[%^([^%]%s]+)%]:')
-    if label then
-      current = {line}
-      definitions.notes[label] = current
-    elseif current and (line:find('^%s+%S') or (line == '' and false)) then
-      current[#current + 1] = line
+  local lines = {}
+  for line in (text .. '\n'):gmatch('([^\n]*)\n') do lines[#lines + 1] = (line:gsub('\r$', '')) end
+  local fence, i, n = nil, 1, #lines
+  while i <= n do
+    local line = lines[i]
+    local label = not fence and line:match('^%[%^([^%]%s]+)%]:')
+    if fence then
+      local closing = line:match('^ ? ? ?([`~]+)%s*$')
+      if closing and closing:sub(1, 1) == fence:sub(1, 1) and #closing >= #fence then fence = nil end
+      i = i + 1
+    elseif line:match('^ ? ? ?[`~][`~][`~]+') then
+      fence = line:match('^ ? ? ?([`~][`~][`~]+)')
+      i = i + 1
+    elseif label then
+      local def, j = {line}, i + 1
+      while j <= n do
+        local l = lines[j]
+        if not l:find('%S') then
+          -- blank lines belong to the footnote when an indented line follows them
+          local k = j + 1
+          while k <= n and not lines[k]:find('%S') do k = k + 1 end
+          if k > n or not (lines[k]:find('^    ') or lines[k]:find('^\t')) then break end
+          for m = j, k do def[#def + 1] = lines[m] end
+          j = k + 1
+        elseif l:find('^%[%^[^%]%s]+%]:') or l:find('^ ? ? ?%[[^%]]+%]:%s*%S') or l:find('^ ? ? ?[`~][`~][`~]') then
+          break
+        else
+          def[#def + 1] = l
+          j = j + 1
+        end
+      end
+      if not definitions.notes[label] then definitions.notes[label] = table.concat(def, '\n') end
+      i = j
     else
-      current = nil
       local ref = line:match('^ ? ? ?%[([^%]^][^%]]*)%]:%s*%S')
-      if ref and #definitions.refs < 1000 then definitions.refs[#definitions.refs + 1] = {label = ascii_lower(ref), line = line} end
+      if ref and not definitions.refs[ref_key(ref)] then definitions.refs[ref_key(ref)] = line end
+      i = i + 1
     end
   end
   return definitions
 end
 
--- the definitions of the footnotes and link references that the Markdown `s` uses, as lines to read after it
+-- The text of the definition of the footnote `label`. Word has no footnote in a footnote, and pandoc's reader makes a mark inside a
+-- definition an empty text, so the text of a footnote that another one uses is written into the definition of that one, in parentheses
+-- (a label that is being written, a cycle, stays as it is).
+local function note_text(defs, label, active)
+  local def = defs.notes[label]
+  active[label] = true
+  local text = def:gsub('%[%^([^%]%s]+)%]', function(inner)
+    if active[inner] or not defs.notes[inner] then return nil end
+    local body = note_text(defs, inner, active):gsub('^%[%^[^%]%s]+%]:%s*', ''):gsub('%s+', ' ')
+    return ' (' .. body .. ')'
+  end, 1000)
+  active[label] = nil
+  return text
+end
+
+-- `s` with the definitions of the footnotes and link references that it uses after it, to be read with it; a mark with no definition
+-- is a warning
 local function with_definitions(s)
   if not s:find('[', 1, true) then return s end
-  local defs, extra, seen = source_definitions(), {}, {}
+  local defs, extra = source_definitions(), {}
+  local seen_notes, seen_refs = {}, {}
   for label in s:gmatch('%[%^([^%]%s]+)%]') do
-    if not seen[label] then
-      seen[label] = true
+    if not seen_notes[label] then
+      seen_notes[label] = true
       if defs.notes[label] then
-        extra[#extra + 1] = table.concat(defs.notes[label], '\n')
+        extra[#extra + 1] = note_text(defs, label, {})
       elseif not s:find('[^' .. label .. ']:', 1, true) then
         warn('footnote')
       end
     end
   end
-  local lowered = ascii_lower(s)
-  for _, ref in ipairs(defs.refs) do
-    if lowered:find('[' .. ref.label .. ']', 1, true) then extra[#extra + 1] = ref.line end
+  for label in s:gmatch('%[([^%]%[]+)%]') do
+    local key = ref_key(label)
+    if label:sub(1, 1) ~= '^' and not seen_refs[key] then
+      seen_refs[key] = true
+      if defs.refs[key] then extra[#extra + 1] = defs.refs[key] end
+    end
   end
   if #extra == 0 then return s end
   return s .. '\n\n' .. table.concat(extra, '\n\n')
