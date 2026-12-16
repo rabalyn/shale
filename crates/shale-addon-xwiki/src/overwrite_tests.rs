@@ -367,3 +367,34 @@ fn xwiki_183_a_text_that_is_small_raw_but_too_large_as_json_is_too_large_in_the_
     assert_eq!((r.stale.clone(), saves_sent(&w)), (vec!["Guide.md".to_string()], 0), "{r:?}");
     assert!(r.lines.iter().any(|l| l.text.contains("too large to be shown")), "{:?}", r.lines);
 }
+
+// spec: XWIKI-190, XWIKI-183
+#[test]
+fn xwiki_190_a_confirmed_overwrite_of_a_page_with_a_comment_an_earlier_push_sent_says_so_also_in_a_dry_run_and_not_when_it_was_not_written() {
+    let comment_said = |r: &SinkResult| lines(r, LineLevel::Warn).into_iter().filter(|l| l.starts_with("Guide.md: a private comment was sent before")).collect::<Vec<_>>();
+    let mut w = refused("xwiki-overwrite-comment");
+    // an earlier Shale sent a private comment, which is on the page now (the writer escapes plain text, so `%%` is as it was written)
+    w.host.xwiki.pages.get_mut("Docs.Guide").unwrap().content.push_str(" %%SECRET%%");
+    let o = confirmation(&mut w, "Guide.md");
+    // a dry run says what the overwrite would do, and writes nothing
+    let mut p = w.params(true, SinkMode::Push);
+    p.only = Some(vec!["Guide.md".to_string()]);
+    p.overwrite = vec![o.clone()];
+    let dry = crate::sink::push(&mut w.host, &p);
+    // the break: take the `old_comment` line out of the dry-run branch of `overwrite::go` and the dry run says nothing of the comment
+    let said = comment_said(&dry);
+    assert!(said.len() == 1 && said[0].contains("this push would take it off the page") && !said[0].contains("SECRET"), "{:?}", dry.lines);
+    assert_eq!(saves_sent(&w), 0);
+    // written: once, in the words of an update, and the comment is not in the line
+    let r = overwrite(&mut w, "Guide.md", vec![o.clone()]);
+    // the break: take the `old_comment` line out of the `Ended::Saved` arm of `overwrite::go`
+    let said = comment_said(&r);
+    assert!(r.stale.is_empty() && count(&r, "changed") == 1 && said.len() == 1 && said[0].contains("this push takes it off the page") && said[0].contains("history of the page") && !said[0].contains("SECRET"), "{:?}", r.lines);
+    // a confirmation that is stale is not written and says nothing of the comment: the next push says it
+    let mut w = refused("xwiki-overwrite-comment-stale");
+    w.host.xwiki.pages.get_mut("Docs.Guide").unwrap().content.push_str(" %%SECRET%%");
+    let o = confirmation(&mut w, "Guide.md");
+    w.host.xwiki.pages.get_mut("Docs.Guide").unwrap().colleague_edit();
+    let r = overwrite(&mut w, "Guide.md", vec![o]);
+    assert_eq!((r.stale.clone(), saves_sent(&w), comment_said(&r).len()), (vec!["Guide.md".to_string()], 0, 0), "{:?}", r.lines);
+}

@@ -9,6 +9,7 @@ use crate::one_version::{self, Ended};
 use crate::plan::Page;
 use crate::push::{problem, text_hash, wanted_files, who, Decision, Outcome, Run, Seen, State, Stored};
 use crate::review::{sha, view};
+use crate::sent_before;
 use shale_addon_sdk::host::Host;
 use shale_source_protocol::{review_text_fits, SinkOverwrite, MAX_REVIEW_TEXT};
 
@@ -43,6 +44,12 @@ fn stale(out: &mut Outcome, (key, reference, refusal): (&str, &str, &str), why: 
     out.stale.push((key.to_string(), format!("{reference} was not overwritten: {why}; it is shown again")));
 }
 
+/// XWIKI-190: the page that existed and is overwritten (or, in a dry run, would be) may hold a private comment that an earlier push sent: the overwrite takes it off the page and the
+/// XWiki keeps it in the history, which is said as for any update. A page that did not exist, or that is not Shale's, says nothing.
+fn old_comment(key: &str, (remote, stored): (Option<&Remote>, Option<&Stored>), page: &Page, dry_run: bool) -> Option<String> {
+    sent_before::warning(key, stored, remote, (&page.title, &page.content), &Decision::Update, dry_run)
+}
+
 /// The confirmed overwrite of one refused page. `state` and `out` are the run's; `(key, reference, page, refusal)` the page and the words of its refusal; `remote`
 /// and `stored` what the server has and what the state holds. An `Err` is a login or server problem that ends the run.
 pub(crate) fn go(
@@ -63,6 +70,7 @@ pub(crate) fn go(
     let wanted = wanted_files(host, client, r, (reference, page), create, (&before, &*state, remote.and_then(|x| x.files.as_deref())), out)?;
     if r.dry_run {
         out.warnings.push(format!("{reference}: would be overwritten, as confirmed"));
+        out.warnings.extend(old_comment(key, (remote, stored), page, true));
         return Ok(());
     }
     let hash = text_hash(&page.title, &page.content);
@@ -79,6 +87,7 @@ pub(crate) fn go(
             };
             list.push(reference.to_string());
             out.overwritten.push((key.to_string(), said));
+            out.warnings.extend(old_comment(key, (remote, stored), page, false));
             out.attachments += arrived.len();
             now.note = key.to_string();
             now.sent = page.entry_hash.clone();
