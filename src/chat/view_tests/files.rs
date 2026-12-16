@@ -560,6 +560,19 @@ fn chat_526_a_list_of_contacts_that_was_cut_is_said_in_words_and_the_note_is_not
     assert!(h.has("Send anyway (I checked)") && h.rect("file-open").is_some());
 }
 
+// spec: CHAT-526, SITE-100, #1544
+#[test]
+fn chat_526_a_contact_note_that_cannot_be_read_is_said_in_words_naming_the_note() {
+    let (mut h, _s) = attaching("chat-526-unread", Encryption::Encrypted, &[("People/Anna.md", b"---\nname: Anna Schmidt\n---\nGr\xc3\xbc\xc3\x9fe \xff Byte\n"), ("Notes/Clean.md", b"nothing about anybody\n")], "[[Clean]]");
+    h.settings.address_books = vec![crate::vault_state::AddressBook { name: "Book".into(), folder: "People".into(), kind: crate::vault_state::BookKind::Own, ..Default::default() }];
+    h.click("composer-send");
+    dialog_ready(&mut h, "Notes/Clean.md");
+    // the break: let `finding_words` give every finding about the whole check the words of the cut list: the note is not named, and "too long" is said of a list that is whole
+    assert!(h.has_part("1 contact note cannot be read (People/Anna.md): its names and addresses were not looked for."), "{:?}", h.text);
+    assert!(!h.has_part("too long to be checked") && !h.has_part("nothing found") && !h.has_part("(address books)"), "{:?}", h.text);
+    assert!(h.has("Send anyway (I checked)") && h.rect("file-open").is_some());
+}
+
 // spec: CHAT-526
 #[test]
 fn chat_526_the_notes_of_the_vault_are_taken_once_per_check_and_on_no_other_frame() {

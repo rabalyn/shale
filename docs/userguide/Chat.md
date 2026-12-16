@@ -350,7 +350,7 @@ that you know who can read it.
   the ticket folder, imported mail and tickets) always need this step, finding or not. The check also looks for the full names and
   street addresses of your own contacts (your address books and the notes with `type: person`), in the note and in the name of the
   file, also of a picture. If your list of contacts is too long to be checked to the end, the question says so, and the step is needed
-  for every file. A choice that publishing remembers is not used
+  for every file. The same holds when a note in one of your address books cannot be read (for example its text is damaged): the question names the note and says that its names and addresses were not looked for; open the note, convert it to UTF-8, or check the file yourself. A choice that publishing remembers is not used
   here. A note is read the way the vault reads it, so a note in Windows-1252 is checked with its umlauts; one that cannot be read as text (for example UTF-16 or damaged text) is **not sent** and the question says why. If the check cannot run, fails or takes too long, the note is **not sent** and the question says why; there is no switch that
   skips it. A picture, a PDF or an archive is not read for personal data ("Not checked for personal data (a picture)"); it is only
   checked by where it lies.
