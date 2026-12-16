@@ -301,6 +301,10 @@ impl ShaleApp {
             };
             self.toast(told);
         }
+        // the question for the consent that carried a save is closed with the vault: the save was asked for in it, and nothing was written
+        if self.chat.archive.prompt.as_ref().is_some_and(|p| matches!(p.then, Some(state::Then::Save(_)))) {
+            self.toast("The question about saving chat messages was closed because the vault was left. Nothing was saved.".to_string());
+        }
         if !self.chat.archive.answers.is_empty() {
             self.toast("Your answer about text below deleted messages was not done. It is asked again when the vault is opened.".to_string());
         }

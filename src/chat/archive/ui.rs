@@ -178,6 +178,27 @@ pub fn saved_strip(ui: &mut Ui, saved: &(PathBuf, String), rects: &mut Vec<(Stri
     out
 }
 
+/// The lines above the timeline about saves: the one of the last save, and one for each save of this room that waits, with its Cancel (CHAT-414, CHAT-580). The note that
+/// was asked to be opened is returned.
+pub fn strips(ui: &mut Ui, st: &mut ChatState, chat: &ChatRef, rects: &mut Vec<(String, Rect)>) -> Option<PathBuf> {
+    let mut open = None;
+    if let Some(saved) = st.archive.saved.clone() {
+        match saved_strip(ui, &saved, rects) {
+            Some(Strip::Open(p)) => open = Some(p),
+            Some(Strip::Dismiss) => st.archive.saved = None,
+            None => {}
+        }
+    }
+    let waiting: Vec<(usize, String)> = st.archive.pending.iter().enumerate().filter(|(_, p)| p.req.chat == *chat).map(|(i, p)| (i, p.line())).collect();
+    for (i, line) in waiting {
+        if waiting_strip(ui, &line, rects) {
+            st.archive.cancel(i);
+            break;
+        }
+    }
+    open
+}
+
 /// "Saving 3 messages waits for the sync to finish   Cancel": the line of a save that waits (CHAT-580). True: Cancel was clicked.
 pub fn waiting_strip(ui: &mut Ui, line: &str, rects: &mut Vec<(String, Rect)>) -> bool {
     let mut cancel = false;

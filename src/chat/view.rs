@@ -309,20 +309,8 @@ fn room_view(ui: &mut Ui, st: &mut ChatState, entries: &[ChatAccountEntry], chat
     }
     super::trust_ui::banner(ui, st, &chat.account);
     // the archive's line, the bar of a selection and the search (CHAT-414)
-    if let Some(saved) = st.archive.saved.clone() {
-        match aui::saved_strip(ui, &saved, &mut out.rects) {
-            Some(aui::Strip::Open(p)) => asks.push(Ask::OpenNote(p)),
-            Some(aui::Strip::Dismiss) => st.archive.saved = None,
-            None => {}
-        }
-    }
-    // the saves of this room that wait: what they wait for, with Cancel (CHAT-580)
-    let waiting: Vec<(usize, String)> = st.archive.pending.iter().enumerate().filter(|(_, p)| p.req.chat == *chat).map(|(i, p)| (i, p.line())).collect();
-    for (i, line) in waiting {
-        if aui::waiting_strip(ui, &line, &mut out.rects) {
-            st.archive.cancel(i);
-            break;
-        }
+    if let Some(note) = aui::strips(ui, st, chat, &mut out.rects) {
+        asks.push(Ask::OpenNote(note));
     }
     if let Some(sel) = st.archive.selection.get(chat).cloned() {
         match aui::selection_bar(ui, selected.len(), &mut out.rects) {
