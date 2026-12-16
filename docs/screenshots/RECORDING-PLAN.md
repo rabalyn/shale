@@ -33,7 +33,7 @@ These must be done, or decided, before the unattended days start. Without them a
 | # | Item | State |
 |---|------|-------|
 | #1347 | `guide-video.sh` records inside the fence. Recipe keys `stacks`, `config`, `secrets`, `fence`; ffmpeg in the ui-env image; the fonts of a fenced take match those of a host take. | open |
-| #1348 | `guide-video.sh --coverage` and `--stale` | open |
+| #1348 | `guide-video.sh --coverage` and `--stale` (`scripts/guide-video-report.sh`, DEV-175, DEV-176): `scripts/guide-video.sh --coverage` lists the uncovered `IS NOW` rows and FEATURES sections and exits 1 on an unknown ID, section or bad entry of `docs/screenshots/not-showable.conf`; `scripts/guide-video.sh --stale ~/Videos/shale-review` names the takes to record again. Both need no program, ffmpeg or display. | done, needs the merge |
 | #1349 | a local Matrix homeserver stack (decided: local stack) | open |
 | #1350 | a local Mastodon-API and Bluesky stack (decided: GoToSocial plus a Bluesky stub) | open |
 | — | the open #1315 and #1320 lanes compiled and ready (the `tuda-thesis` clip needs #1320) | waiting for the build turn |

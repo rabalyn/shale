@@ -6,6 +6,8 @@
 #   scripts/guide-video.sh                  every recipe
 #   scripts/guide-video.sh link-completion  only these (by recipe name)
 #   scripts/guide-video.sh --list           the recipe names
+#   scripts/guide-video.sh --coverage       which spec rows and FEATURES sections no recipe shows (DEV-175, guide-video-report.sh)
+#   scripts/guide-video.sh --stale <folder> which takes of a review folder must be recorded again (DEV-176, guide-video-report.sh)
 #
 # A take is the folder `<review folder>/<name>-<UTC yyyymmdd-hhmmss>/` with
 #   video.webm      the recording (VP9, the size of the recipe, a caption under the picture and a drawn pointer)
@@ -32,6 +34,9 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 root=$(cd "$here/.." && pwd -P)
 shots="$root/docs/screenshots"
 recipes="$shots/videos.conf"
+
+# the two reports need no program, ffmpeg or display (DEV-175, DEV-176)
+case "${1:-}" in --coverage | --stale) exec "$here/guide-video-report.sh" "$@" ;; esac
 
 # prints one recipe per line as: name^Asize^Aview^Asteps^Avault^Aenv^Atitle^Afeature^Aspec^Alimit^Aoverlay
 read_recipes() {
