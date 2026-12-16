@@ -1,0 +1,26 @@
+[package]
+name = "shale-addon-drawio"
+version.workspace = true
+edition = "2021"
+license = "GPL-3.0-or-later"
+description = "The draw.io add-on of Shale, first half: the reader that turns the bytes of a .drawio, .dio, .drawio.svg or .drawio.png file into a checked model (#1436, ADR-0083, DIO-001 to DIO-066)"
+publish = false
+
+# One add-on, one crate (BUILD-054): the library holds everything the helper will do, so the host's tests can run it in process. The binary
+# `shale-source-drawio`, the manifest and the display list come with the second half (#1436); this half is bytes in, values out.
+[lib]
+name = "shale_addon_drawio"
+path = "src/lib.rs"
+
+# External crates only (BUILD-056), all of them already in Cargo.lock:
+#  - roxmltree: reads the XML of a file, always through `xml.rs`, which refuses a DTD and limits depth and nodes (DEV-038, DIO-015)
+#  - miniz_oxide: inflates compressed pages and compressed PNG text, always with a limit (`compress.rs`, DIO-012)
+#  - base64: decodes the text of a compressed page (`compress.rs`)
+[dependencies]
+roxmltree = "0.20"
+miniz_oxide = "0.8"
+base64 = "0.22"
+
+[dev-dependencies]
+# reads the Cargo.toml of the crate in the guard of `tests/crate_rules.rs`
+toml = { version = "1", default-features = false, features = ["parse", "serde"] }
