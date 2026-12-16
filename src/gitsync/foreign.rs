@@ -11,7 +11,7 @@
 //!   more, and then the push goes on. A file that cannot be written does not keep the others away.
 
 use super::cycle::Report;
-use crate::git::{commit, history, lfs, rev, Git, Options, TreeLock};
+use crate::git::{commit, history, lfs, names, rev, Git, Options, TreeLock};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
@@ -23,20 +23,17 @@ macro_rules! args {
 /// How many paths one git call gets.
 const CHUNK: usize = 100;
 
-fn names(bytes: &[u8]) -> Vec<String> {
-    bytes.split(|b| *b == 0).map(|s| String::from_utf8_lossy(s).trim_start_matches('\n').to_string()).filter(|s| !s.is_empty()).collect()
-}
-
 /// The files `theirs` has and `new` (the merge of `ours` and `theirs`: a commit or the tree that is about to become one) lacks although the history of `ours` never had them:
 /// the person cannot have deleted what this device never held (SYNC-120, #1378).
-pub(super) fn foreign_deletions(git: &Git, vault: &Path, ours: &str, theirs: &str, new: &str) -> Result<Vec<String>, String> {
-    let gone = names(&git.ok(vault, args!["diff", "--name-only", "-z", "--no-renames", "--diff-filter=D", theirs, new])?.stdout);
-    let mut known: BTreeSet<String> = BTreeSet::new();
+pub(super) fn foreign_deletions(git: &Git, vault: &Path, ours: &str, theirs: &str, new: &str) -> Result<Vec<PathBuf>, String> {
+    // (names are bytes, #1475: a name that is not UTF-8 is found under exactly its bytes, so a person's deletion of it is theirs)
+    let gone = names::paths(&git.ok(vault, args!["diff", "--name-only", "-z", "--no-renames", "--diff-filter=D", theirs, new])?.stdout)?;
+    let mut known: BTreeSet<PathBuf> = BTreeSet::new();
     for chunk in gone.chunks(CHUNK) {
         let mut a: Vec<OsString> = ["log", "-m", "--format=", "--name-only", "-z", "--no-renames", ours, "--"].iter().map(OsString::from).collect();
-        a.extend(chunk.iter().map(|p| OsString::from(format!(":(literal){p}"))));
+        a.extend(chunk.iter().map(|p| names::literal(p)));
         let a: Vec<&OsStr> = a.iter().map(OsString::as_os_str).collect();
-        known.extend(names(&git.ok(vault, &a)?.stdout));
+        known.extend(names::paths(&git.ok(vault, &a)?.stdout)?);
     }
     Ok(gone.into_iter().filter(|p| !known.contains(p)).collect())
 }
@@ -50,13 +47,13 @@ pub(super) fn check_merge(git: &Git, vault: &Path) -> Result<(), String> {
     let foreign = foreign_deletions(git, vault, &ours, &theirs, &tree)?;
     match foreign.first() {
         None => Ok(()),
-        Some(first) => Err(format!("the merge would have deleted {} file(s) of the others that were never here (for example “{first}”); nothing was pushed", foreign.len())),
+        Some(first) => Err(format!("the merge would have deleted {} file(s) of the others that were never here (for example “{}”); nothing was pushed", foreign.len(), names::show(first))),
     }
 }
 
 /// A file of the others that a merge of the sync deleted, as the remote's tip holds it (mode and object).
 struct Missing {
-    path: String,
+    path: PathBuf,
     mode: String,
     oid: String,
 }
@@ -70,8 +67,10 @@ struct Cant {
 }
 
 impl Cant {
-    fn occupied(path: &str, at: &str) -> Cant {
-        let place = if at == path { format!("something of yours is at “{path}”") } else { format!("something of yours is at “{at}”, where the folder of “{path}” belongs") };
+    fn occupied(path: &Path, at: &Path) -> Cant {
+        let same = at == path;
+        let (path, shown_at) = (names::show(path), names::show(at));
+        let place = if same { format!("something of yours is at “{path}”") } else { format!("something of yours is at “{shown_at}”, where the folder of “{path}” belongs") };
         Cant { why: format!("{place}; rename it or move it away, then sync again, and the sync brings the file of the other device back itself"), command: false }
     }
 
@@ -96,26 +95,25 @@ fn merges_in(git: &Git, vault: &Path, base: &str) -> Result<Vec<(String, String,
 }
 
 /// The files of `HEAD`'s tree.
-fn head_files(git: &Git, vault: &Path) -> Result<BTreeSet<String>, String> {
-    Ok(names(&git.ok(vault, args!["ls-tree", "-r", "--name-only", "-z", "HEAD"])?.stdout).into_iter().collect())
+fn head_files(git: &Git, vault: &Path) -> Result<BTreeSet<PathBuf>, String> {
+    Ok(names::paths(&git.ok(vault, args!["ls-tree", "-r", "--name-only", "-z", "HEAD"])?.stdout)?.into_iter().collect())
 }
 
 /// The files that a commit of `merge..HEAD` added (a file that came back after the merge and was deleted again by the person is their deletion).
-fn added_since(git: &Git, vault: &Path, merge: &str) -> Result<BTreeSet<String>, String> {
+fn added_since(git: &Git, vault: &Path, merge: &str) -> Result<BTreeSet<PathBuf>, String> {
     let range = format!("{merge}..HEAD");
-    Ok(names(&git.ok(vault, args!["log", "--format=", "--name-only", "-z", "--no-renames", "--diff-filter=A", range])?.stdout).into_iter().collect())
+    Ok(names::paths(&git.ok(vault, args!["log", "--format=", "--name-only", "-z", "--no-renames", "--diff-filter=A", range])?.stdout)?.into_iter().collect())
 }
 
 /// The entries of the tree `commit` as path → (mode, object).
-fn tree_entries(git: &Git, vault: &Path, commit: &str) -> Result<BTreeMap<String, (String, String)>, String> {
+fn tree_entries(git: &Git, vault: &Path, commit: &str) -> Result<BTreeMap<PathBuf, (String, String)>, String> {
     let listed = git.ok(vault, args!["ls-tree", "-r", "-z", commit])?;
     let mut entries = BTreeMap::new();
     for entry in listed.stdout.split(|b| *b == 0).filter(|s| !s.is_empty()) {
-        let entry = String::from_utf8_lossy(entry);
-        let (meta, path) = entry.split_once('\t').ok_or("unexpected git ls-tree output")?;
+        let (meta, path) = names::ls_entry(entry)?;
         let mut it = meta.split(' ');
         let (mode, _kind, oid) = (it.next().unwrap_or(""), it.next(), it.next().unwrap_or(""));
-        entries.insert(path.to_string(), (mode.to_string(), oid.to_string()));
+        entries.insert(path, (mode.to_string(), oid.to_string()));
     }
     Ok(entries)
 }
@@ -125,8 +123,8 @@ fn tree_entries(git: &Git, vault: &Path, commit: &str) -> Result<BTreeMap<String
 /// back). A merge is the sync's when it carries the `Shale-Reason: merge` trailer of its message; one the person made in git is theirs and not looked at. No tree is read when no
 /// merge has a foreign deletion.
 fn left_over(git: &Git, vault: &Path, base: &str) -> Result<Vec<Missing>, String> {
-    let mut gone: BTreeSet<String> = BTreeSet::new();
-    let mut held: Option<BTreeSet<String>> = None;
+    let mut gone: BTreeSet<PathBuf> = BTreeSet::new();
+    let mut held: Option<BTreeSet<PathBuf>> = None;
     for (id, parents, body) in merges_in(git, vault, base)? {
         let sides: Vec<&str> = parents.split_whitespace().collect();
         if sides.len() != 2 || history::parse_message(&body).reason != Some(history::Reason::Merge) {
@@ -158,27 +156,30 @@ fn left_over(git: &Git, vault: &Path, base: &str) -> Result<Vec<Missing>, String
 /// May Shale write this name that came from the remote? It is the one place that writes such names without git's own path check, so a part that is empty, `.` or `..`, one that
 /// git or Windows reads as git's folder (`.git`, `git~1`, with trailing dots or blanks, any case) is refused. A backslash or a colon is refused **only on Windows** (a separator,
 /// a drive or a stream there); on Linux and macOS they are ordinary characters of a name ("Meeting 10:30.md"), and refusing them would block the push for good.
-pub(super) fn safe_name(path: &str) -> bool {
-    !path.is_empty()
-        && !(cfg!(windows) && path.contains(['\\', ':']))
-        && path.split('/').all(|part| {
-            let bare = part.trim_end_matches(['.', ' ']).to_ascii_lowercase();
-            !part.is_empty() && part != "." && part != ".." && !bare.is_empty() && bare != ".git" && bare != "git~1"
+pub(super) fn safe_name(path: &Path) -> bool {
+    // (the bytes are compared, #1475: a name that is not UTF-8 may be written back on Linux when its parts pass the same checks)
+    let bytes = names::raw_bytes(path);
+    !bytes.is_empty()
+        && !(cfg!(windows) && bytes.iter().any(|b| matches!(b, b'\\' | b':')))
+        && bytes.split(|b| *b == b'/').all(|part| {
+            let end = part.iter().rposition(|b| !matches!(b, b'.' | b' ')).map_or(0, |i| i + 1);
+            let bare = part[..end].to_ascii_lowercase();
+            !part.is_empty() && part != b".".as_slice() && part != b"..".as_slice() && !bare.is_empty() && bare != b".git".as_slice() && bare != b"git~1".as_slice()
         })
 }
 
 /// What stands at `path` or at one of its folders: the first place that is no folder (a file, a link) or, for the file itself, anything. None: nothing in the way (a missing folder
 /// ends the look: nothing below it can exist).
-fn in_the_way(vault: &Path, path: &str) -> Result<Option<String>, Cant> {
+fn in_the_way(vault: &Path, path: &Path) -> Result<Option<PathBuf>, Cant> {
     let mut at = PathBuf::new();
-    let parts: Vec<&str> = path.split('/').collect();
-    for (i, part) in parts.iter().enumerate() {
+    let total = path.components().count();
+    for (i, part) in path.components().enumerate() {
         at.push(part);
         match std::fs::symlink_metadata(vault.join(&at)) {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-            Err(e) => return Err(Cant::other(format!("could not look at “{}”: {e}", crate::vault::rel_to_string(&at)), false)),
-            Ok(m) if i + 1 < parts.len() && m.is_dir() => {}
-            Ok(_) => return Ok(Some(crate::vault::rel_to_string(&at))),
+            Err(e) => return Err(Cant::other(format!("could not look at “{}”: {e}", names::show(&at)), false)),
+            Ok(m) if i + 1 < total && m.is_dir() => {}
+            Ok(_) => return Ok(Some(at)),
         }
     }
     Ok(None)
@@ -218,7 +219,7 @@ fn stuck(n: usize, left: usize, first: &Missing, cant: &Cant, base: &str) -> Str
     format!(
         "a merge made earlier (by an older Shale, or by a sync that was cut off) deleted {n} file(s) of your other devices that were never here; {} of them were brought back and {left} could not be, the first is “{}”: {}. Nothing was pushed; the next sync looks again{}",
         n - left,
-        first.path,
+        names::show(&first.path),
         cant.why,
         short_advice(cant, &short, &first.path)
     )
@@ -230,11 +231,12 @@ pub(super) fn shell_safe_name(path: &str) -> bool {
     !path.is_empty() && !path.starts_with('-') && path.chars().all(|c| c.is_alphanumeric() || matches!(c, ' ' | '/' | '.' | '_' | '-'))
 }
 
-fn short_advice(cant: &Cant, short: &str, path: &str) -> String {
+fn short_advice(cant: &Cant, short: &str, path: &Path) -> String {
     if !cant.command {
         String::new()
-    } else if shell_safe_name(path) {
-        format!(". To do it yourself, run `git checkout {short} -- \"{path}\"` in the vault folder and commit it")
+    // (a name that is not UTF-8 is never shown in a command)
+    } else if let Some(text) = path.to_str().filter(|t| shell_safe_name(t)) {
+        format!(". To do it yourself, run `git checkout {short} -- \"{text}\"` in the vault folder and commit it")
     } else {
         ". Bring it back with git, or ask whoever added it to rename it".to_string()
     }
@@ -244,7 +246,7 @@ fn short_advice(cant: &Cant, short: &str, path: &str) -> String {
 /// away. The first that could not be is the error (with how many are left), after the others are committed and named in the report. A crash after the writes leaves files that
 /// the next sync's `add -A` commits, except an ignored path: there the file in the place with exactly these bytes counts as written and is staged then (`write_back`).
 fn bring_back(git: &Git, vault: &Path, opts: &Options, ident: &[String], missing: &[Missing], base: &str, report: &mut Report) -> Result<(), String> {
-    let mut ready: Vec<&str> = vec![];
+    let mut ready: Vec<&Path> = vec![];
     let mut failed: Vec<(&Missing, Cant)> = vec![];
     for m in missing {
         match write_back(git, vault, m) {
@@ -259,16 +261,16 @@ fn bring_back(git: &Git, vault: &Path, opts: &Options, ident: &[String], missing
     if !ready.is_empty() {
         for chunk in ready.chunks(CHUNK) {
             let mut a: Vec<OsString> = ["add", "--force", "--"].iter().map(OsString::from).collect();
-            a.extend(chunk.iter().map(|p| OsString::from(format!(":(literal){p}"))));
+            a.extend(chunk.iter().map(|p| names::literal(p)));
             let a: Vec<&OsStr> = a.iter().map(OsString::as_os_str).collect();
             git.ok(vault, &a)?;
         }
         let msg = opts.message(&format!("Sync from {}: {} file(s) of other devices brought back", opts.host, ready.len()), history::Reason::Sync);
         commit(git, vault, ident, &["commit", "--quiet", "-m", &msg])?;
         for p in ready {
-            report.brought_back.push(p.to_string());
-            if !report.changed.contains(&PathBuf::from(p)) {
-                report.changed.push(PathBuf::from(p));
+            report.brought_back.push(names::show(p));
+            if !report.changed.iter().any(|c| c == p) {
+                report.changed.push(p.to_path_buf());
             }
         }
     }

@@ -195,27 +195,27 @@ pub fn setup(git: &Git, vault: &Path, opts: &Options, tree: &TreeLock) -> Result
 }
 
 /// The tracked files whose names match `patterns` (`git ls-files`).
-fn tracked_matching(git: &Git, vault: &Path, patterns: &[String]) -> Result<Vec<String>, String> {
+fn tracked_matching(git: &Git, vault: &Path, patterns: &[String]) -> Result<Vec<PathBuf>, String> {
     let mut ls: Vec<&OsStr> = vec![OsStr::new("ls-files"), OsStr::new("-z"), OsStr::new("--")];
     ls.extend(patterns.iter().map(OsStr::new));
     let listing = git.ok(vault, &ls)?;
-    Ok(listing.stdout.split(|b| *b == 0).filter(|s| !s.is_empty()).map(|p| String::from_utf8_lossy(p).into_owned()).collect())
+    super::names::paths(&listing.stdout)
 }
 
 /// `git add --renormalize` of tracked files, so the clean filter turns them into pointers (staged, not committed).
-fn renormalize(git: &Git, vault: &Path, tracked: &[String]) -> Result<(), String> {
+fn renormalize(git: &Git, vault: &Path, tracked: &[PathBuf]) -> Result<(), String> {
     for chunk in tracked.chunks(100) {
-        let specs: Vec<String> = chunk.iter().map(|p| format!(":(literal){p}")).collect();
+        let specs: Vec<OsString> = chunk.iter().map(|p| super::names::literal(p)).collect();
         let mut a: Vec<&OsStr> = vec![OsStr::new("add"), OsStr::new("--renormalize"), OsStr::new("--")];
-        a.extend(specs.iter().map(OsStr::new));
+        a.extend(specs.iter().map(OsString::as_os_str));
         tracing::info_span!("flow.git_lfs_setup.convert", peer = "git").in_scope(|| git.ok(vault, &a))?;
     }
     Ok(())
 }
 
 /// The files staged for the next commit, with their names.
-fn staged_names(git: &Git, vault: &Path) -> Result<Vec<String>, String> {
-    Ok(git.ok(vault, args!["diff", "--cached", "--name-only", "-z"])?.stdout.split(|b| *b == 0).filter(|s| !s.is_empty()).map(|p| String::from_utf8_lossy(p).into_owned()).collect())
+fn staged_names(git: &Git, vault: &Path) -> Result<Vec<PathBuf>, String> {
+    super::names::paths(&git.ok(vault, args!["diff", "--cached", "--name-only", "-z"])?.stdout)
 }
 
 fn staged_count(git: &Git, vault: &Path) -> Result<usize, String> {
@@ -225,7 +225,10 @@ fn staged_count(git: &Git, vault: &Path) -> Result<usize, String> {
 /// The pictures and PDFs that a repository holds as plain files (SYNC-100), with their size in the work tree.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Plain {
+    /// The names for a person to read (a name that is not UTF-8 shows U+FFFD).
     pub files: Vec<String>,
+    /// The same files as paths, as git has them: what is renormalized (#1475).
+    pub paths: Vec<PathBuf>,
     pub bytes: u64,
 }
 
@@ -250,7 +253,7 @@ fn plain_documents_in(git: &Git, vault: &Path) -> Result<Plain, String> {
     let stored = git.ok(vault, args!["lfs", "ls-files", "--name-only"])?;
     let stored: std::collections::HashSet<String> = String::from_utf8_lossy(&stored.stdout).lines().map(str::to_string).collect();
     let mut plain = Plain::default();
-    for file in tracked.into_iter().filter(|f| !stored.contains(f)) {
+    for file in tracked.into_iter().filter(|f| !stored.contains(&super::names::show(f))) {
         // gone from the work tree, or a pointer already (not downloaded): nothing to convert
         let abs = vault.join(&file);
         let Ok(meta) = std::fs::metadata(&abs) else { continue };
@@ -258,7 +261,8 @@ fn plain_documents_in(git: &Git, vault: &Path) -> Result<Plain, String> {
             continue;
         }
         plain.bytes += meta.len();
-        plain.files.push(file);
+        plain.files.push(super::names::show(&file));
+        plain.paths.push(file);
     }
     Ok(plain)
 }
@@ -289,9 +293,9 @@ pub fn convert_documents(git: &Git, vault: &Path, opts: &Options, tree: &TreeLoc
     }
     git.ok(vault, args!["add", "--", ATTRIBUTES])?;
     let found = plain_documents_in(git, vault)?;
-    renormalize(git, vault, &found.files)?;
+    renormalize(git, vault, &found.paths)?;
     let staged = staged_names(git, vault)?;
-    let moved = staged.iter().filter(|n| *n != ATTRIBUTES).count();
+    let moved = staged.iter().filter(|n| n.as_path() != Path::new(ATTRIBUTES)).count();
     if !staged.is_empty() {
         let msg = opts.message("Move pictures and PDFs to Git LFS", super::history::Reason::Sync);
         commit(git, vault, &ident, &["commit", "--quiet", "-m", &msg])?;

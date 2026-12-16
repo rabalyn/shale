@@ -378,17 +378,36 @@ pub fn list_files(vault: &Path, limit: usize) -> (Vec<String>, bool) {
 
 /// Run `git check-ignore --no-index --stdin -z` in `dir` for these paths: those that git reads as ignored.
 fn check_ignore(git: &Git, dir: &Path, paths: &[String]) -> Result<BTreeSet<String>, String> {
+    let inputs: Vec<Vec<u8>> = paths.iter().map(|p| p.as_bytes().to_vec()).collect();
+    Ok(check_ignore_bytes(git, dir, true, &inputs)?.into_iter().map(|s| String::from_utf8_lossy(&s).into_owned()).collect())
+}
+
+/// Which of `paths` (vault-relative) the ignore rules of the repository in `vault` ignore, as git reads them (the index counts: a tracked file is not ignored). The names go to git
+/// as the bytes they have, and come back as such: a name that is not UTF-8 is found again (#1475, SYNC-140).
+pub(crate) fn ignored_among(git: &Git, vault: &Path, paths: &[PathBuf]) -> Result<BTreeSet<PathBuf>, String> {
+    let inputs: Vec<Vec<u8>> = paths.iter().map(|p| super::names::bytes_of(p)).collect();
+    check_ignore_bytes(git, vault, false, &inputs)?.iter().map(|s| super::names::path_of(s)).collect()
+}
+
+/// The common part: the names (bytes, without NUL) go to `git check-ignore --stdin -z` (with `--no-index` when `no_index`), the names it prints come back as bytes.
+fn check_ignore_bytes(git: &Git, dir: &Path, no_index: bool, names: &[Vec<u8>]) -> Result<Vec<Vec<u8>>, String> {
     use std::io::Write;
-    if paths.is_empty() {
-        return Ok(BTreeSet::new());
+    if names.is_empty() {
+        return Ok(vec![]);
     }
-    let mut c = git.command(dir, args!["check-ignore", "--no-index", "--stdin", "-z"]);
+    let mut words = vec!["check-ignore"];
+    if no_index {
+        words.push("--no-index");
+    }
+    words.extend(["--stdin", "-z"]);
+    let words: Vec<&OsStr> = words.into_iter().map(OsStr::new).collect();
+    let mut c = git.command(dir, &words);
     c.stdin(Stdio::piped());
     let mut child = c.spawn().map_err(|e| format!("git could not be started ({}): {e}", git.program.display()))?;
     let mut stdin = child.stdin.take().ok_or("git has no input")?;
     let mut input = Vec::new();
-    for p in paths {
-        input.extend_from_slice(p.as_bytes());
+    for p in names {
+        input.extend_from_slice(p);
         input.push(0);
     }
     // the writer runs beside the reader: a long list must not fill the pipe while git fills its own
@@ -401,7 +420,7 @@ fn check_ignore(git: &Git, dir: &Path, paths: &[String]) -> Result<BTreeSet<Stri
     if !o.status.success() && o.status.code() != Some(1) {
         return Err(format!("git check-ignore: {}", hide_passwords(String::from_utf8_lossy(&o.stderr).trim())));
     }
-    Ok(o.stdout.split(|b| *b == 0).filter(|s| !s.is_empty()).map(|s| String::from_utf8_lossy(s).into_owned()).collect())
+    Ok(o.stdout.split(|b| *b == 0).filter(|s| !s.is_empty()).map(<[u8]>::to_vec).collect())
 }
 
 static SCRATCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
