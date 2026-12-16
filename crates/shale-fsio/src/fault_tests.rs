@@ -1462,6 +1462,7 @@ fn data_024_a_read_only_file_is_refused_by_every_function_that_replaces_and_noth
         ("write_atomic_follow", write_atomic_follow(&p, NEW)),
         ("write_atomic_in", write_atomic_in(&d, &p, NEW)),
         ("replace_if_unchanged_in", replace_if_unchanged_in(&d, &p, Some(OLD), NEW).map(|_| ())),
+        ("replace_existing_if_unchanged_in", replace_existing_if_unchanged_in(&d, &p, OLD, NEW).map(|_| ())),
     ] {
         let e = r.unwrap_err();
         assert_eq!(e.kind(), io::ErrorKind::PermissionDenied, "{what}: {e}");

@@ -274,6 +274,9 @@ pub fn delete(io: &mut dyn NoteIo, dir: &Path, q: &Question, now: i64) -> io::Re
     })?;
     let answered = read(dir)?.iter().find(|r| r.anchor == q.anchor && r.note == key).map_or(now, |r| r.answered);
     let changed = io.edit(&q.note, &|text| {
+        // the edit runs again when another program saved the note meanwhile (#1430): what an earlier run left is not this run's answer
+        stale.set(false);
+        finishing.set(false);
         let doc = transcript::parse(text);
         let Some(m) = doc.msgs.iter().find(|m| m.anchor == q.anchor) else {
             stale.set(true);

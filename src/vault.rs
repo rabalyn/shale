@@ -386,6 +386,22 @@ pub fn read_note_file(abs: &Path) -> io::Result<(String, Option<Charset>)> {
     decode_note(bytes).map_err(|why| io::Error::new(io::ErrorKind::InvalidData, format!("{}: {why}", abs.display())))
 }
 
+/// A note file as it was read: its bytes, exactly as they were on disk, and the text and encoding they decode to ([`read_note_bytes`]).
+pub struct NoteRead {
+    /// the file's bytes, never re-encoded text: what a checked replace compares with the file (EDIT-315, #1430)
+    pub bytes: Vec<u8>,
+    pub text: String,
+    pub charset: Option<Charset>,
+}
+
+/// [`read_note_file`] that keeps the bytes that were read: for a write that replaces the note only if it still holds these bytes
+/// ([`replace_note_file`]). The error says which file.
+pub fn read_note_bytes(abs: &Path) -> io::Result<NoteRead> {
+    let bytes = fsutil::read(abs)?;
+    let (text, charset) = decode_note(bytes.clone()).map_err(|why| io::Error::new(io::ErrorKind::InvalidData, format!("{}: {why}", abs.display())))?;
+    Ok(NoteRead { bytes, text, charset })
+}
+
 /// The bytes of the note text `text` in the note's encoding: a character that the encoding cannot hold fails the write, naming it and its line,
 /// so a file is never written with two encodings (EDIT-315).
 pub fn encode_note(text: &str, charset: Option<Charset>) -> io::Result<std::borrow::Cow<'_, [u8]>> {
@@ -397,10 +413,12 @@ pub fn encode_note(text: &str, charset: Option<Charset>) -> io::Result<std::borr
     })
 }
 
-// Every writer of an existing note goes through here (`Vault::save_checked`, `edit_note`, `write_rewrite`, `write_note_file`) or fails on a note that
+// Every writer of an existing note goes through here (`Vault::save_checked`, `edit_note`, `write_rewrite`, `convert_note_to_utf8`, `replace_note_file`) or fails on a note that
 // is not UTF-8; audited in #1320 (every non-test call of `write_atomic*`, `fs::write`, `File::create`, `OpenOptions` and `create_new*` in `src/` and `crates/`):
 // - through the chokepoint: editor save, autosave, stamps, task and property edits, link rewrites on rename and move, refactors (`vault.rs`), and the update
-//   of the groups of an address book (`app/group_update.rs`, rerouted in #1320);
+//   of the groups of an address book (`app/group_update.rs`, rerouted in #1320); since #1430 `edit_note`, `write_rewrite`, `convert_note_to_utf8` and that
+//   update replace the note only if it still holds the bytes that were read (`replace_note_file`, `fsutil::replace_existing_if_unchanged_in`): an edit that
+//   another program saved meanwhile is kept, and a note deleted meanwhile is not made again;
 // - read with `read_to_string`, so a non-UTF-8 note fails before anything is written (safe): `sinks/new_note.rs` (after-create properties),
 //   `contacts/engine.rs`, `addons/layout_note/write.rs`, `chat/archive/purge.rs` (copies in the trash), the add-on migrations that read notes as text;
 // - bytes copied as they are, never re-encoded: git merge and conflict copies (`gitsync/cycle.rs`), `addons/migrate_*` (files moved), history restore of a
@@ -410,10 +428,79 @@ pub fn encode_note(text: &str, charset: Option<Charset>) -> io::Result<std::borr
 //   decoded is not shown or restored as text;
 // - new files only (`create_new*`): note creation, templates, imports, the clipper, recovery, add-on and chat archives; and files that are no notes (state,
 //   settings, manifests, pictures, exports).
-/// Write the note text `text` over the file `abs` in `charset` through the safe write: the one write of an existing note's text for code
-/// that does not go through a [`Vault`] (the update of the groups of an address book).
-pub fn write_note_file(root: &Path, abs: &Path, text: &str, charset: Option<Charset>) -> io::Result<()> {
-    fsutil::write_atomic_in(root, abs, &encode_note(text, charset)?)
+/// How many times a change of a note that is not open reads it and applies the change again when another program saved it between the read and
+/// the replace (`Vault::edit_note`, the update of the groups of an address book, #1430); then it is reported.
+pub const NOTE_TRIES: usize = 3;
+
+/// The result of [`replace_note_file`].
+#[derive(Debug, PartialEq, Eq)]
+pub enum NoteWrite {
+    /// The note held the bytes that were read; it holds the new text now.
+    Written,
+    /// Another program changed the note after it was read: its version is at the path (or, when a third version came out of the exchange,
+    /// kept as a conflict copy next to it), nothing of ours was written. The caller reads again.
+    Changed,
+}
+
+/// Replace the existing note `rel` (under `root`) with the note text `text` in `charset`, only if the file still holds `read`, **the bytes that
+/// were read** (never the text encoded again: a note in a single-byte set that holds a byte the table does not round-trip would never match,
+/// EDIT-315). The one write of an existing note's text for everything that changes a note it has read: `Vault::edit_note`, `write_rewrite`,
+/// `convert_note_to_utf8` and the update of the groups of an address book. It goes through `fsutil::replace_existing_if_unchanged_in`, which
+/// exchanges the two files and looks at what came out, so a program that saved between the read and the replace loses nothing (DATA-003, #1430);
+/// every answer of that call is settled with the care of a checked save ([`settle_replaced`]). Our own text needs no conflict copy: it is derived
+/// from what was read and is applied again to the new version. A note that was deleted meanwhile is an error of kind `NotFound`: it is not made again.
+pub fn replace_note_file(root: &Path, rel: &Path, read: &[u8], text: &str, charset: Option<Charset>) -> io::Result<NoteWrite> {
+    let abs = abs_checked_in(root, rel)?;
+    let bytes = encode_note(text, charset)?;
+    match fsutil::replace_existing_if_unchanged_in(root, &abs, read, &bytes)? {
+        fsutil::Replaced::Done => Ok(NoteWrite::Written),
+        replaced => {
+            settle_replaced(root, rel, &abs, replaced, &bytes)?;
+            Ok(NoteWrite::Changed)
+        }
+    }
+}
+
+/// Where the version of another program is kept hidden after a checked replace that did not end `Done` (nothing otherwise).
+fn hidden_version(replaced: &fsutil::Replaced) -> Option<PathBuf> {
+    match replaced {
+        fsutil::Replaced::Changed { kept } => kept.clone(),
+        fsutil::Replaced::Swapped { theirs } => Some(theirs.clone()),
+        fsutil::Replaced::Done => None,
+    }
+}
+
+/// The error `e` of a step after which a version of another program may sit in the hidden file `hidden`: it says where that is.
+fn said_hidden(hidden: &Option<PathBuf>, e: io::Error) -> io::Error {
+    match hidden {
+        Some(h) => io::Error::new(e.kind(), format!("{e}; the version of the other program is kept as {}", h.display())),
+        None => e,
+    }
+}
+
+/// Settle what a checked replace of the note `rel` (at `abs`, where `mine` was to go) that did not end `Done` left: a third version that came out
+/// of the exchange, kept hidden, becomes a conflict copy; when the exchange could not be undone (`Swapped`) their version goes back to the path
+/// if the path still holds exactly our bytes, else it becomes a conflict copy as well (the microseconds between that look and the rename are a window
+/// left). No step may fail without the error saying where the hidden version is. Shared by the checked save ([`Vault::write_checked`]) and
+/// [`replace_note_file`].
+fn settle_replaced(root: &Path, rel: &Path, abs: &Path, replaced: fsutil::Replaced, mine: &[u8]) -> io::Result<()> {
+    let hidden = hidden_version(&replaced);
+    match replaced {
+        // a third version came out of the exchange, kept in a hidden file: it is a conflict copy too
+        fsutil::Replaced::Changed { kept: Some(third) } => {
+            keep_as_conflict(root, rel, &third).map_err(|e| said_hidden(&hidden, e))?;
+        }
+        // the exchange could not be undone: our text is at the path and theirs is kept hidden
+        fsutil::Replaced::Swapped { theirs } => {
+            if fsutil::read(abs).is_ok_and(|now| now == mine) {
+                fsutil::rename_replace(&theirs, abs).map_err(|e| said_hidden(&hidden, e))?;
+            } else {
+                keep_as_conflict(root, rel, &theirs).map_err(|e| said_hidden(&hidden, e))?;
+            }
+        }
+        _ => {}
+    }
+    Ok(())
 }
 
 /// Write `bytes` as `Name (conflict YYYY-MM-DD HHMM).ext` next to `rel` (under `root`), with a
@@ -2379,7 +2466,16 @@ impl Vault {
             return Err(io::Error::other("it was changed on disk since it was opened"));
         }
         let kept = self.trash_bytes(rel, &format!("original, {}", set.name()), &bytes)?;
-        fsutil::write_atomic_in(&self.root, &abs, text.as_bytes())?;
+        // replaced only if the file still holds the bytes that were read (#1430); when it does not, or the write fails, the note is as it was and
+        // the copy just put in the trash is not needed (a retry would make another)
+        let written = replace_note_file(&self.root, rel, &bytes, text, None);
+        if !matches!(written, Ok(NoteWrite::Written)) {
+            let _ = std::fs::remove_file(self.abs(&kept));
+        }
+        match written? {
+            NoteWrite::Written => {}
+            NoteWrite::Changed => return Err(io::Error::other("it was changed on disk since it was opened")),
+        }
         if let Some(n) = self.notes.get_mut(rel).map(Arc::make_mut) {
             n.charset = None;
         }
@@ -2475,33 +2571,9 @@ impl Vault {
             fsutil::Replaced::Done => Ok(None),
             replaced => {
                 // a version of another program may sit in a hidden file: no step below may fail without the error saying where it is
-                let hidden: Option<PathBuf> = match &replaced {
-                    fsutil::Replaced::Changed { kept } => kept.clone(),
-                    fsutil::Replaced::Swapped { theirs } => Some(theirs.clone()),
-                    fsutil::Replaced::Done => None,
-                };
-                let said = |e: io::Error| match &hidden {
-                    Some(h) => io::Error::new(e.kind(), format!("{e}; the version of the other program is kept as {}", h.display())),
-                    None => e,
-                };
-                let copy = write_conflict_copy(&self.root, rel, bytes).map_err(said)?;
-                match replaced {
-                    // a third version came out of the exchange, kept in a hidden file: it is a conflict copy too
-                    fsutil::Replaced::Changed { kept: Some(third) } => {
-                        keep_as_conflict(&self.root, rel, &third).map_err(said)?;
-                    }
-                    // the exchange could not be undone: our text is at the path (and safe in the copy) and theirs is kept hidden. Theirs goes
-                    // back to the path only if the path still holds exactly our bytes; else the path is not touched and theirs becomes a
-                    // conflict copy as well. (The microseconds between that look and the rename are a window left.)
-                    fsutil::Replaced::Swapped { theirs } => {
-                        if fsutil::read(abs).is_ok_and(|now| now == bytes) {
-                            fsutil::rename_replace(&theirs, abs).map_err(|e| io::Error::new(e.kind(), format!("{e}; the version of the other program is kept as {}", theirs.display())))?;
-                        } else {
-                            keep_as_conflict(&self.root, rel, &theirs).map_err(said)?;
-                        }
-                    }
-                    _ => {}
-                }
+                let hidden = hidden_version(&replaced);
+                let copy = write_conflict_copy(&self.root, rel, bytes).map_err(|e| said_hidden(&hidden, e))?;
+                settle_replaced(&self.root, rel, abs, replaced, bytes)?;
                 let theirs = match Self::read_disk(abs)? {
                     Some(b) => decode(&b).ok_or_else(|| "it is not readable text".to_string()),
                     None => Err("it was deleted".to_string()),
@@ -2515,16 +2587,25 @@ impl Vault {
     /// Change a note that has no open buffer: `f` gets the text on disk (read now, not from the
     /// index) and returns the new text, or `None` for no change. A note that can't be read is
     /// an error and stays as it is. Returns whether the file changed.
-    pub fn edit_note(&mut self, rel: &Path, f: impl FnOnce(&str) -> Option<String>) -> io::Result<bool> {
+    ///
+    /// The note is replaced only if it still holds the bytes that were read ([`replace_note_file`]): when another program saved in between, its version
+    /// stays, the note is read again and `f` is applied to the **new** text, at most [`NOTE_TRIES`] times in all; then the answer is an error, and
+    /// nothing was written. So `f` may run more than once and must make its answer from the text it is given, with no state left from an earlier run.
+    /// A note deleted meanwhile is an error too and is not made again (DATA-003, #1430).
+    pub fn edit_note(&mut self, rel: &Path, mut f: impl FnMut(&str) -> Option<String>) -> io::Result<bool> {
         let abs = self.abs_checked(rel)?;
-        let (old, charset) = read_note_file(&abs)?;
-        let Some(new) = f(&old) else { return Ok(false) };
-        if new == old {
-            return Ok(false);
+        for _ in 0..NOTE_TRIES {
+            let read = read_note_bytes(&abs)?;
+            let Some(new) = f(&read.text) else { return Ok(false) };
+            if new == read.text {
+                return Ok(false);
+            }
+            if replace_note_file(&self.root, rel, &read.bytes, &new, read.charset)? == NoteWrite::Written {
+                self.index_written(rel, &new);
+                return Ok(true);
+            }
         }
-        write_note_file(&self.root, &abs, &new, charset)?;
-        self.index_written(rel, &new);
-        Ok(true)
+        Err(io::Error::other("it was changed by another program meanwhile"))
     }
 
     /// Keep the index in step with a note just written (so the write is not seen as an outside change, DATA-002). The public form of what
@@ -3070,18 +3151,24 @@ impl Vault {
         }
     }
 
-    /// Write `new` over the note `rel` if it still holds `old` on disk, and update the index.
+    /// Write `new` over the note `rel` if it still holds `old` on disk, and update the index. Checked twice: the text is compared, and the replace
+    /// itself ([`replace_note_file`]) happens only if the file still holds the bytes that were compared, so a program that saved in between is not
+    /// overwritten (DATA-003, #1430). No second try: the plan's offsets belong to `old`.
     fn write_rewrite(&mut self, rel: &Path, old: &str, new: &str) -> io::Result<()> {
         let abs = self.abs(rel);
-        let (on_disk, charset) = read_note_file(&abs)?;
-        if on_disk != old {
+        let read = read_note_bytes(&abs)?;
+        if read.text != old {
             return Err(io::Error::other("it was changed by another program meanwhile"));
         }
         // a rewrite by the host is no edit of a part that an add-on, an import or the chat archive keeps a check value for (OWN-013)
         let new = &crate::note_rules::rewritten(old, new);
-        write_note_file(&self.root, &abs, new, charset)?;
-        self.index_written(rel, new);
-        Ok(())
+        match replace_note_file(&self.root, rel, &read.bytes, new, read.charset)? {
+            NoteWrite::Written => {
+                self.index_written(rel, new);
+                Ok(())
+            }
+            NoteWrite::Changed => Err(io::Error::other("it was changed by another program meanwhile")),
+        }
     }
 
     /// Apply `edits` (range in `text` -> new text) to the note `rel`, whose text is `text`, write
@@ -3391,6 +3478,9 @@ fn walk(root: &Path, rel: &Path, files: &mut Vec<FileEntry>, folders: &mut Vec<P
         }
     }
 }
+
+#[cfg(test)]
+pub(crate) mod race_tests;
 
 #[cfg(test)]
 mod tests {

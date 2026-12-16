@@ -110,6 +110,8 @@ pub fn write(vault: &mut Vault, job: Job) -> Result<(PathBuf, bool, String), Str
         let (mut why, mut foreign) = (None, false);
         let mut left: Option<String> = None;
         let changed = vault.edit_note(&rel, |old| {
+            // the edit runs again when another program saved the note meanwhile (#1430): what an earlier run left is not this run's answer
+            (foreign, why, left) = (false, None, None);
             // the host kept the hash of what it left in it: for a note **without** a line, nobody edited it since (OWN-017 b); a value in the line always wins
             let proven = mine.as_deref() == Some(crate::digest::sha256_hex(old.as_bytes()).as_str());
             match whole::merge(old, &version, proven) {
@@ -152,5 +154,49 @@ pub fn write(vault: &mut Vault, job: Job) -> Result<(PathBuf, bool, String), Str
             Ok((path, false, String::new()))
         }
         None => Err(done.errors.join("; ")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use shale_fsio::fault::{self, Fault, Step};
+    use std::fs;
+
+    fn proposal(text: &str) -> VaultPropose {
+        VaultPropose { account: "a".into(), id: "t1".into(), title: "One".into(), text: text.into(), tags: vec![], time: None, folder: None, layout: None, family: None }
+    }
+
+    fn job<'a>(root: &'a Path, p: &'a VaultPropose) -> Job<'a> {
+        Job { root, source: Path::new("addons"), notes: PathBuf::from("addons").join("zammad"), addons_folder: "addons", extension: "zammad", p, utc: 0, known: None }
+    }
+
+    // spec: EXT-057, OWN-009, DATA-003
+    #[test]
+    fn ext_057_a_whole_note_that_the_person_saved_between_the_read_and_the_replace_is_merged_again_and_keeps_both_texts() {
+        let d = test_dir::TestDir::new("whole-race");
+        if !shale_fsio::exchange_supported(&d) {
+            return;
+        }
+        let root: &Path = &d;
+        let mut v = Vault::open(root).unwrap();
+        let (rel, replaced, _) = write(&mut v, job(root, &proposal("first"))).unwrap();
+        assert!(!replaced);
+        let abs = d.join(&rel);
+        let mut typed = fs::read_to_string(&abs).unwrap();
+        typed.push_str("\nTyped by the person.\n");
+        fs::write(&abs, &typed).unwrap();
+        v.rescan();
+        // the person saves again in the moment between the read of `edit_note` and its replace
+        let more = format!("{typed}Typed meanwhile.\n");
+        let at = abs.clone();
+        // the break: in `Vault::edit_note` write with `fsutil::write_atomic_in` (the unchecked write): "Typed meanwhile." is gone
+        let armed = fault::arm(Step::Exchange, 0, Fault::Run(Box::new(move || fs::write(&at, &more).unwrap())));
+        let (rel2, replaced, hash) = write(&mut v, job(root, &proposal("second"))).unwrap();
+        drop(armed);
+        assert!(replaced && rel2 == rel);
+        let now = fs::read_to_string(&abs).unwrap();
+        assert!(now.contains("second") && !now.contains("first") && now.contains("Typed by the person.") && now.contains("Typed meanwhile."), "{now}");
+        assert_eq!(hash, crate::digest::sha256_hex(now.as_bytes()), "the hash is of the text of the run that was written, not of the first one");
     }
 }

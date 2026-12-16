@@ -337,7 +337,7 @@ impl ShaleApp {
 
     /// Change the board file as `f` changes the lanes: read from the note as it is now, written back
     /// as it is, so that every line the view does not know stays (BOARD-006). Gives the board as written.
-    fn edit_board(&mut self, f: impl FnOnce(&mut Board)) -> Option<Board> {
+    fn edit_board(&mut self, mut f: impl FnMut(&mut Board)) -> Option<Board> {
         let mut made = None;
         self.edit_board_text(|text| {
             let mut b = Board::parse(text);
@@ -350,7 +350,7 @@ impl ShaleApp {
     }
 
     /// Change the text of the board note with `f`.
-    fn edit_board_text(&mut self, f: impl FnOnce(&str) -> String) {
+    fn edit_board_text(&mut self, mut f: impl FnMut(&str) -> String) {
         let Some(rel) = self.boards.current.clone() else { return };
         let Some(seen) = self.vault.as_ref().and_then(|v| v.notes.get(&rel)).map(|n| n.text.clone()) else { return };
         self.edit_note_text(&rel, &seen, |t| Some(f(t)));
@@ -360,8 +360,9 @@ impl ShaleApp {
     /// with the new text, or none. `expected` is the text the change was made for (what the view
     /// drew): when the note says something else now, nothing changes and the next frame shows
     /// the new state. An open buffer is changed and saved as the editor saves it (DATA-003, an
-    /// undo step each side), a note without one is edited on disk.
-    pub(crate) fn edit_note_text(&mut self, rel: &Path, expected: &str, f: impl FnOnce(&str) -> Option<String>) {
+    /// undo step each side), a note without one is edited on disk, where `f` may run more than once (`Vault::edit_note` reads the note again when another
+    /// program saved it meanwhile, #1430): it must work from the text it is given and set what it captures afresh on each run.
+    pub(crate) fn edit_note_text(&mut self, rel: &Path, expected: &str, f: impl FnMut(&str) -> Option<String>) {
         if let Err(why) = self.try_edit_note_text(rel, expected, f) {
             self.toast(why);
         }
@@ -371,7 +372,7 @@ impl ShaleApp {
     /// tree, the buffer could not be read, the file could not be written): `Ok` is a change that was made or one
     /// that was not wanted (the note said something else than `expected`, or `f` gave no new text). A caller that
     /// tells the person "done" calls this, so that a failure is never reported as success (#1373).
-    pub(crate) fn try_edit_note_text(&mut self, rel: &Path, expected: &str, f: impl FnOnce(&str) -> Option<String>) -> Result<(), String> {
+    pub(crate) fn try_edit_note_text(&mut self, rel: &Path, expected: &str, mut f: impl FnMut(&str) -> Option<String>) -> Result<(), String> {
         let Some(_tree) = self.hold_sync_tree() else { return Err("The sync is still changing files in the vault; try again in a moment".to_string()) };
         if let Some(doc) = self.notes.get_mut(rel) {
             if doc.unreadable.is_some() {
