@@ -386,7 +386,7 @@ pub fn prepare(root: &Path, c: &Candidate, env: &CheckEnv, contacts: KnownSource
         return Err("The check was stopped.".into());
     };
     // what is about the whole check comes first: the dialog lists only the first findings
-    let findings: Vec<Finding> = personal_data::list_cut_finding(&known).into_iter().chain(found).collect();
+    let findings: Vec<Finding> = personal_data::list_findings(&known).into_iter().chain(found).collect();
     if guarded.is_none() {
         guarded = findings.iter().find(|f| matches!(f.kind, Kind::ImportedNote | Kind::Attachment | Kind::Contact)).map(|f| format!("it is {}", f.kind.label()));
     }
@@ -904,6 +904,23 @@ mod tests {
             assert!(p.needs_check() && p.findings.first().is_some_and(|f| f.kind == Kind::Unread && f.path == personal_data::VAULT_WIDE), "{rel}: {p:?}");
         }
         // a list that holds everything adds nothing
+        let whole = prepare(dir.path(), &cand(dir.path(), "Clean.md"), &env(), contacts_of(&vault), FALLBACK_CAP, &no).unwrap();
+        assert!(!whole.needs_check(), "{whole:?}");
+    }
+
+    // spec: CHAT-526, SITE-100, #1544
+    #[test]
+    fn chat_526_a_contact_note_that_cannot_be_read_is_a_finding_for_a_note_and_for_a_picture() {
+        let (dir, vault) = vault_with("chat526-unread", &[("People/Anna Schmidt.md", b"---\nname: Anna Schmidt\n---\nGr\xc3\xbc\xc3\x9fe \xff Byte\n"), ("Clean.md", b"nothing\n"), ("pic.png", b"\x89PNG....")]);
+        let no = AtomicBool::new(false);
+        // the break: in `prepare` take `list_findings` back to `list_cut_finding` only: a note that cannot be read is said nowhere, and the clean note and the picture go without the check step
+        for rel in ["Clean.md", "pic.png"] {
+            let p = prepare(dir.path(), &cand(dir.path(), rel), &env(), contacts_of(&vault), FALLBACK_CAP, &no).unwrap();
+            let first = p.findings.first();
+            assert!(p.needs_check() && first.is_some_and(|f| f.kind == Kind::Unread && f.path == personal_data::VAULT_WIDE && f.id == personal_data::UNREAD_CONTACTS_ID && f.preview.contains("People/Anna Schmidt.md")), "{rel}: {p:?}");
+        }
+        // a book that can be read adds nothing
+        let (dir, vault) = vault_with("chat526-readable", &[("People/Anna Schmidt.md", b"---\nname: Anna Schmidt\n---\n"), ("Clean.md", b"nothing\n")]);
         let whole = prepare(dir.path(), &cand(dir.path(), "Clean.md"), &env(), contacts_of(&vault), FALLBACK_CAP, &no).unwrap();
         assert!(!whole.needs_check(), "{whole:?}");
     }

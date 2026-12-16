@@ -1,6 +1,6 @@
 //! The scan and the memory of the personal-data check (SITE-090, SITE-093), with invented data.
 
-use super::{file_text, month_folder_root, scan_files, scan_files_with, scan_vault, Finding, Kind, Known, Memory, ScanFile};
+use super::{file_text, list_findings, month_folder_root, scan_files, scan_files_with, scan_vault, Finding, Kind, Known, KnownSource, Memory, ScanFile};
 use std::path::Path;
 
 fn kinds(findings: &[Finding]) -> Vec<(&str, Kind)> {
@@ -271,6 +271,99 @@ fn site_100_a_contact_list_that_was_cut_at_its_limit_is_a_finding_and_a_scan_tha
     crate::fsutil::write_atomic(&other.join("Clean.md"), b"nothing\n").unwrap();
     super::scan_vault(&other, &[Path::new("Clean.md")], &[], &Known::default(), false, &mut |_, _| true).unwrap();
     assert!(!other.join(".shale").exists());
+}
+
+/// A contact note that the vault cannot read: damaged UTF-8 (DATA-034).
+const DAMAGED_CONTACT: &[u8] = b"---\nname: Anna Schmidt\n---\nGr\xc3\xbc\xc3\x9fe \xff Byte\n";
+
+/// A vault on disk with these files, and the list of its contacts: the folder `People` is an address book.
+fn contacts_source(tag: &str, files: &[(&str, &[u8])]) -> (test_dir::TestDir, KnownSource) {
+    let dir = test_dir::TestDir::new(tag);
+    for (rel, bytes) in files {
+        let p = dir.path().join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, bytes).unwrap();
+    }
+    let source = source_of(dir.path());
+    (dir, source)
+}
+
+/// The list of contacts of the vault at `root`, as it is now (the vault is opened again).
+fn source_of(root: &Path) -> KnownSource {
+    let vault = crate::vault::Vault::open(root).unwrap();
+    let book = crate::vault_state::AddressBook { name: "Book".into(), folder: "People".into(), kind: crate::vault_state::BookKind::Own, ..Default::default() };
+    KnownSource::of_vault(&vault, &crate::vault_state::VaultSettings { address_books: vec![book], ..Default::default() })
+}
+
+fn list_ids(known: &Known) -> Vec<String> {
+    list_findings(known).into_iter().map(|f| f.id).collect()
+}
+
+// spec: SITE-100
+#[test]
+fn site_100_a_contact_note_that_cannot_be_read_is_a_finding_and_its_file_name_is_still_looked_for() {
+    let panic = format!("{}\n", crate::vault::PANIC_MARKER);
+    let (_dir, source) =
+        contacts_source("personal-unread", &[("People/Anna Schmidt.md", DAMAGED_CONTACT), ("People/Bernd Vogel.md", panic.as_bytes()), ("People/Carla Weiss.md", b"---\nname: Carla Weiss\n---\n"), ("Clean.md", b"nothing\n")]);
+    let known = source.read();
+    // the break: in `KnownSource::read` leave `unread` empty: no finding for a note that cannot be read (damaged text and a failed reading both)
+    assert_eq!(known.unread, ["People/Anna Schmidt.md", "People/Bernd Vogel.md"]);
+    let found = list_findings(&known);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!((found[0].path.as_str(), found[0].kind, found[0].id.as_str()) == (super::VAULT_WIDE, Kind::Unread, "unread-contacts"), "{found:?}");
+    assert!(found[0].preview.starts_with("2 contact notes cannot be read (People/Anna Schmidt.md, People/Bernd Vogel.md): their names and addresses were not looked for"), "{}", found[0].preview);
+    // the file name of such a note still gives its name, and a readable note its own
+    let text = "lunch with Anna Schmidt and Bernd Vogel and Carla Weiss\n";
+    let hits = scan_files_with(&[ScanFile::text("Notes/Plan.md", text.into())], &[], &known, &mut |_| true).unwrap();
+    assert_eq!(hits.iter().filter(|f| f.kind == Kind::KnownContact).count(), 3, "{hits:?}");
+    // a list of more than three notes names three and counts the rest
+    let many: Vec<String> = (1..=5).map(|i| format!("People/N{i}.md")).collect();
+    let words = super::unread_contacts_words(&many);
+    assert_eq!(words, "5 contact notes cannot be read (People/N1.md, People/N2.md, People/N3.md and 2 more): their names and addresses were not looked for");
+}
+
+// spec: SITE-100
+#[test]
+fn site_100_a_note_that_cannot_be_read_outside_the_address_books_is_no_contact_and_a_readable_book_has_no_finding() {
+    let (_dir, source) = contacts_source("personal-unread-outside", &[("Other/Damaged.md", DAMAGED_CONTACT), ("People/Anna Schmidt.md", b"---\nname: Anna Schmidt\n---\n")]);
+    let known = source.read();
+    // the break: take out the test of the book folders in `KnownSource::read`: every unreadable note counts, and its type is not known
+    assert!(known.unread.is_empty() && list_findings(&known).is_empty(), "{:?}", known.unread);
+    // a list that is cut and has unread contacts gives both findings, the cut one first
+    let (_dir, source) = contacts_source("personal-unread-cut", &[("People/Anna Schmidt.md", DAMAGED_CONTACT), ("People/Bernd Vogel.md", b"---\nname: Bernd Vogel\n---\n")]);
+    let both = source.with_limit(1).read();
+    assert_eq!(list_ids(&both), ["unread", "unread-contacts"]);
+}
+
+// spec: SITE-100, SITE-093
+#[test]
+fn site_100_the_decision_about_unread_contacts_holds_until_a_file_or_the_set_changes() {
+    let (dir, source) = contacts_source("personal-unread-memory", &[("People/Anna Schmidt.md", DAMAGED_CONTACT), ("Clean.md", b"nothing\n")]);
+    let known = source.read();
+    // the scan of the publish carries the finding
+    let found = scan_vault(dir.path(), &[Path::new("Clean.md")], &[], &known, false, &mut |_, _| true).unwrap();
+    assert_eq!(found.iter().map(|f| f.id.as_str()).collect::<Vec<_>>(), ["unread-contacts"], "{found:?}");
+    let mut memory = Memory::load(dir.path());
+    assert_eq!(memory.open("publish", found.clone()), found);
+    memory.allow("publish", &found);
+    memory.save(dir.path()).unwrap();
+    // nothing changed: not asked again, also when the vault is read again
+    let memory = Memory::load(dir.path());
+    let again = list_findings(&source_of(dir.path()).read());
+    assert!(memory.open("publish", again).is_empty());
+    // the break: let the stamp of `unread-contacts` be a constant: a changed note is not asked about again
+    std::fs::write(dir.path().join("People/Anna Schmidt.md"), [DAMAGED_CONTACT, b"and \xff more\n"].concat()).unwrap();
+    let changed = list_findings(&source_of(dir.path()).read());
+    assert_eq!(memory.open("publish", changed.clone()), changed, "the file changed, and is still damaged");
+    // the cut finding has a decision of its own: allowing one does not take the other
+    let mut memory = memory;
+    memory.allow("publish", &changed);
+    let (_other, cut_source) = contacts_source("personal-unread-two", &[("People/Anna Schmidt.md", DAMAGED_CONTACT), ("People/Bernd Vogel.md", b"---\nname: Bernd Vogel\n---\n")]);
+    let both = list_findings(&cut_source.with_limit(1).read());
+    assert_eq!(both.len(), 2);
+    memory.allow("publish", &both[..1]);
+    memory.allow("publish", &both[1..]);
+    assert!(memory.allowed("publish", &both[0]) && memory.allowed("publish", &both[1]), "a decision about the second does not drop the first: {both:?}");
 }
 
 // spec: SITE-090, DATA-026

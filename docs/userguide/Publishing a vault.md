@@ -179,7 +179,7 @@ Open **Settings → Publishing**. With the switch off the page shows only the sw
   and chats are left out of publishing by default (a private note needs `publish: true` or a ticked kind, above).
   The check also looks for the full names and street addresses of the people in your address books (also the Zammad
   contacts) and in notes of the type `person` or `contact`, and for phone numbers and postal addresses in the common
-  European formats. It would rather find too much than too little. It reads notes and text files (also your
+  European formats. When a note in one of your address books cannot be read (its text is damaged, for example), the names and addresses in it cannot be looked for: the check says so in a finding named “(address books)” that lists the note, and asks about it once, again when that note changes. Convert the note to UTF-8 to fix it. A note that cannot be read in another folder is not counted. It would rather find too much than too little. It reads notes and text files (also your
   attachments, up to 4 MB) and looks at every file name; **it does not look into pictures, PDFs or other files**, and it
   does not find everything, so look at what you publish. It reads a file the way the vault does (Windows-1252 and the other single-byte encodings too); a file it cannot read as text (for example UTF-16, or a note with damaged text) is listed as not looked into, so the dialog asks about it, and it is never remembered as clean. It works in the background with a progress and Cancel, and skips
   notes that were clean and have not changed; Shale keeps that list, and what you allowed, on this computer only (in

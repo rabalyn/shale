@@ -34,6 +34,13 @@ pub struct Known {
     lengths: Vec<usize>,
     /// more phrases than [`MAX_PERSONAL_KNOWN_PHRASES`] were there: the rest is not looked for
     pub truncated: bool,
+    /// The notes in an address book folder that cannot be read (damaged text, or its reading failed, DATA-034), as paths in the vault, sorted: their
+    /// text counted as empty, so only their file name gave names, and the names and addresses in them were not looked for (SITE-100). Only [`KnownSource::read`]
+    /// fills it. A note that cannot be read **outside** the address book folders is not here: its type cannot be known, so nobody can say it is a contact
+    /// (the same line as SYNC-141 draws for the links of an unreadable note).
+    pub unread: Vec<String>,
+    /// What the unreadable notes are, as a number: the paths and the file stamp of each, so that it changes when the set or one of the files changes (SITE-093).
+    pub unread_stamp: u64,
     /// what the set is, as a hash: a stored result is only good for the set it was made with
     print: String,
 }
@@ -166,7 +173,7 @@ impl Known {
         let mut sorted: Vec<&String> = phrases.iter().collect();
         sorted.sort();
         let joined = sorted.iter().map(|s| s.as_str()).collect::<Vec<_>>().join("\n");
-        Known { print: crate::digest::sha256_hex(joined.as_bytes()), phrases, lengths, truncated }
+        Known { print: crate::digest::sha256_hex(joined.as_bytes()), phrases, lengths, truncated, unread: Vec::new(), unread_stamp: 0 }
     }
 
     /// A hash of what is looked for: a result that was stored for another set is not used.
@@ -212,11 +219,48 @@ pub struct KnownSource {
     max: usize,
 }
 
+/// The limit of the tests that set one for a thread ([`KnownSource::limit_on_this_thread`]).
+#[cfg(test)]
+thread_local! {
+    static TEST_LIMIT: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+}
+
+/// Takes the limit of the thread off again.
+#[cfg(test)]
+struct ResetLimit;
+
+#[cfg(test)]
+impl Drop for ResetLimit {
+    fn drop(&mut self) {
+        TEST_LIMIT.with(|l| l.set(None));
+    }
+}
+
+/// The most phrases a list keeps: [`MAX_PERSONAL_KNOWN_PHRASES`], or what a test set for its thread.
+#[cfg(test)]
+fn default_limit() -> usize {
+    TEST_LIMIT.with(std::cell::Cell::get).unwrap_or(MAX_PERSONAL_KNOWN_PHRASES)
+}
+
+/// The most phrases a list keeps: [`MAX_PERSONAL_KNOWN_PHRASES`].
+#[cfg(not(test))]
+fn default_limit() -> usize {
+    MAX_PERSONAL_KNOWN_PHRASES
+}
+
 impl KnownSource {
     /// The notes of the open vault and the address books of its settings.
     pub fn of_vault(vault: &Vault, settings: &VaultSettings) -> KnownSource {
         let notes = vault.notes.iter().filter(|(p, _)| !vault.is_shadow_copy(p)).map(|(p, n)| (p.clone(), Arc::clone(n))).collect();
-        KnownSource { notes, books: settings.book_folders(), max: MAX_PERSONAL_KNOWN_PHRASES }
+        KnownSource { notes, books: settings.book_folders(), max: default_limit() }
+    }
+
+    /// For the tests of a caller that builds the list itself (the push check of git sync): until the guard is dropped, a source made on this thread by
+    /// [`KnownSource::of_vault`] has this limit, so a few notes cut the list.
+    #[cfg(test)]
+    pub fn limit_on_this_thread(max: usize) -> impl Drop {
+        TEST_LIMIT.with(|l| l.set(Some(max)));
+        ResetLimit
     }
 
     /// A source with no notes: no contacts (tests that do not look for them).
@@ -234,7 +278,14 @@ impl KnownSource {
 
     /// Build the list: reads the text of every note of the source, so it belongs on a worker thread.
     pub fn read(self) -> Known {
-        Known::from_notes_limited(self.notes.iter().map(|(p, n)| (rel_to_string(p), n.text.as_str())), &self.books, self.max)
+        let mut known = Known::from_notes_limited(self.notes.iter().map(|(p, n)| (rel_to_string(p), n.text.as_str())), &self.books, self.max);
+        let mut unread: Vec<(String, String)> =
+            self.notes.iter().filter(|(_, n)| n.unreadable.is_some()).map(|(p, n)| (rel_to_string(p), format!("{:?}", n.mtime))).filter(|(p, _)| p.to_lowercase().ends_with(".md") && self.books.iter().any(|b| below(p, b))).collect();
+        unread.sort();
+        let joined: String = unread.iter().map(|(p, stamp)| format!("{p}\n{stamp}\n")).collect();
+        known.unread_stamp = crate::digest::fnv(&joined);
+        known.unread = unread.into_iter().map(|(p, _)| p).collect();
+        known
     }
 }
 
