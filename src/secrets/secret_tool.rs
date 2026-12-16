@@ -115,6 +115,8 @@ impl Tool {
             } else if app.starts_with("shale-addon/") {
                 // (the namespaced layer, `addon.rs`: the built-in sources and the extensions)
                 "Shale source"
+            } else if app == super::CHAT_UNDELIVERED {
+                "Shale chat"
             } else if app == "shale-matrix" {
                 // (the name of the Matrix accounts' keyring layer of the first client, which the move to the add-on reads, EXT-174)
                 "Shale Matrix"

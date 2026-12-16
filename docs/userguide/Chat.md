@@ -221,7 +221,7 @@ that you know who can read it.
   in time, Shale keeps it in an **encrypted file** in its data folder (the key is in your system keyring; nothing is
   readable in the file) and puts it back into its box at the next start, with a notice that names the room. It is **never
   sent by itself**. If the notice says it **may have been sent**, look in the room first. Files that went with it are not
-  kept: add them again. If the file cannot be read (the key is gone), you are told, and the file is kept aside. Only
+  kept: add them again. If the keyring gives no key at the start, the file is left as it is and Shale tells you once; it tries again when you send a message. If the key is really gone, or the file is damaged, you are told, and the file is kept aside. Only
   messages you sent are kept, never what you merely typed. Signing out or removing the account deletes them.
 - **Sending, failing, retrying**: once the hold is over the message shows in the timeline at once, as yours, with
   "Sending…". When the server has it, it is a normal message (no second copy). If the connection is down it says "Waiting for

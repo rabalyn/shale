@@ -251,7 +251,8 @@ impl ChatState {
     /// never touch the accounts of the person who runs them).
     pub fn with_real(mut self, real: bool) -> ChatState {
         self.real = real;
-        if real {
+        // only the Shale that holds the lock of the single instance reads, writes or removes the file (a second one would restore the same messages)
+        if real && crate::instance::is_owner() {
             self.undelivered = super::undelivered::Undelivered::system();
         }
         self
@@ -363,7 +364,6 @@ impl ChatState {
             }
         }
         self.accounts.sort_by_key(|a| entries.iter().position(|e| e.id == a.entry.id));
-        self.undelivered.synced = true;
         self.flush_undelivered();
     }
 
@@ -680,6 +680,8 @@ impl ChatState {
 
     /// Start an account with this source (or the reason it has none).
     pub fn attach(&mut self, entry: ChatAccountEntry, source: Result<Box<dyn ChatSource>, String>) {
+        // (a message that the old source did not confirm will not be confirmed by this one, CHAT-565)
+        self.undelivered.source_replaced(&entry.id);
         self.accounts.retain(|a| a.entry.id != entry.id);
         let (source, problem) = match source {
             Ok(s) => (Some(s), None),

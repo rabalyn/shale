@@ -16,14 +16,25 @@ impl ChatState {
         self
     }
 
-    /// What the file holds now: the messages that came back at the start and are still in their box as they were (or whose account is not
-    /// there yet), the ones handed over and not confirmed, and, when `with_hold`, the held ones (the file is written before they are handed over).
+    /// What the file holds now: the messages that came back at the start and stay (their account is not there, or the box is not empty and no message was
+    /// sent from it since), the ones handed over and not confirmed, and, when `with_hold`, the held ones (the file is written before they are handed over).
+    /// A message that is both (a restored one that was sent again from its box) is listed once, in its newer form.
     fn undelivered_list(&self, with_hold: bool) -> Vec<Entry> {
-        let mut list: Vec<Entry> = self.undelivered.restored.iter().filter(|r| r.placed_at.is_none() || self.composer.text(r.entry.boxref()).contains(&r.entry.text)).map(|r| r.entry.clone()).collect();
-        list.extend(self.undelivered.sent.iter().cloned());
+        let mut newer: Vec<Entry> = self.undelivered.sent.clone();
         if with_hold {
-            list.extend(self.hold.iter().map(|h| Entry::from_held(h, true)));
+            newer.extend(self.hold.iter().map(|h| Entry::from_held(h, true)));
         }
+        let mut list: Vec<Entry> = self
+            .undelivered
+            .restored
+            .iter()
+            .filter(|r| {
+                let again = newer.iter().any(|e| e.boxref() == r.entry.boxref() && e.text.contains(&r.entry.text));
+                !again && (r.placed_at.is_none() || !self.composer.text(r.entry.boxref()).trim().is_empty())
+            })
+            .map(|r| r.entry.clone())
+            .collect();
+        list.extend(newer);
         list
     }
 
@@ -49,7 +60,7 @@ impl ChatState {
 
     /// The change of what is kept (a confirmation, a refusal, an account that is gone) goes to the file, when the end wrote it or a file is there.
     pub(super) fn flush_undelivered(&mut self) {
-        if !self.undelivered.dirty || !self.undelivered.is_kept() || !self.undelivered.has_file() {
+        if !self.undelivered.dirty || !self.undelivered.is_kept() || !self.undelivered.has_file() || self.undelivered.blocked() {
             return;
         }
         let list = self.undelivered_list(false);
@@ -65,7 +76,7 @@ impl ChatState {
             return;
         }
         self.restore_undelivered();
-        if !self.undelivered.has_file() {
+        if !self.undelivered.has_file() || self.undelivered.blocked() {
             return;
         }
         let list = self.undelivered_list(false);
@@ -89,11 +100,14 @@ impl ChatState {
             Some(Err(why)) => self.messages.push(format!("A message that was waiting to be sent when Shale closed could not be restored: {why}")),
             None => {}
         }
-        let (synced, clock) = (self.undelivered.synced, self.clock);
+        if self.undelivered.take_waiting_notice() {
+            self.messages.push("A message that did not leave when Shale closed is still kept, but the system keyring gave no key to read it. Shale asks again when you send a message.".into());
+        }
+        let clock = self.clock;
         let mut list = std::mem::take(&mut self.undelivered.restored);
-        let before = list.len();
-        list.retain_mut(|r| {
-            let Some(account) = self.accounts.iter().find(|a| a.entry.id == r.entry.account) else { return !synced };
+        for r in &mut list {
+            // (an account that is not there stays in the file, unplaced and with no notice: its settings may not have been read)
+            let Some(account) = self.accounts.iter().find(|a| a.entry.id == r.entry.account) else { continue };
             if r.placed_at.is_none() {
                 place_back(&mut self.composer, &r.entry);
                 r.placed_at = Some(clock);
@@ -104,11 +118,6 @@ impl ChatState {
                     r.told = true;
                 }
             }
-            true
-        });
-        // (an entry of an account that is not there any more was dropped: the file is written without it)
-        if list.len() < before {
-            self.undelivered.dirty = true;
         }
         self.undelivered.restored.extend(list);
         self.flush_undelivered();
@@ -141,6 +150,6 @@ fn notice(a: &AccountRt, e: &Entry, waited: bool) -> Option<String> {
     if room.is_some_and(|r| e.encrypted && r.encryption == Encryption::Plain) {
         text.push_str(" The room is not encrypted any more: read the line above the box before you send it.");
     }
-    text.push_str(" Files that went with it are not kept: add them again if you need them.");
+    text.push_str(" If you added files to it, add them again: they are not kept.");
     Some(text)
 }

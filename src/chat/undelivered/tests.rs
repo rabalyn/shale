@@ -112,6 +112,13 @@ fn end(st: &mut ChatState) {
     st.poll();
 }
 
+/// What the file of `dir` holds, read the way the next start reads it.
+fn kept(dir: &TestDir, keys: &FakeKeys) -> Result<Vec<Entry>, String> {
+    let mut u = Undelivered::new(dir.path().join(FILE_NAME), Arc::new(keys.clone()));
+    u.settle();
+    u.take_loaded().unwrap_or(Ok(vec![]))
+}
+
 fn file_bytes(dir: &TestDir) -> Option<Vec<u8>> {
     std::fs::read(dir.path().join(FILE_NAME)).ok()
 }
@@ -306,16 +313,208 @@ fn chat_565_a_message_comes_back_once_into_its_own_box_also_after_a_second_start
     assert_eq!((second.composer.text(&chat_of("!b")), second.composer.text(thread.clone())), ("reply text", "in the thread"));
     assert_eq!(second.composer.replying(&chat_of("!b")).map(|r| r.event.as_str()), Some("$e:x"), "the strip of the reply is back");
     second.finish_undelivered();
-    // start 3: not twice
+    // start 3: not twice. The person changes one letter in one box, sends from another, and empties the thread's box.
     let (mut third, probe3) = restart(&dir, &keys);
     assert_eq!((third.composer.text(&chat_of("!a")), third.composer.text(&chat_of("!b")), third.composer.text(thread.clone())), ("room message", "reply text", "in the thread"), "once, not twice");
-    // the person sends or edits two of them: they are not kept again
-    third.composer.draft(&chat_of("!b")).text.clear();
-    third.composer.draft(&thread).text = "edited into something else".into();
+    third.composer.draft(&chat_of("!a")).text = "room messagE".into();
+    third.composer.draft(&thread).text.clear();
+    third.clock = 100.0;
+    assert!(third.send_message(&chat_of("!b")));
+    third.clock = 200.0;
+    third.tick_hold();
+    third.poll();
+    // (the message that was sent from its box is not in the file in this run already, a crash now does not bring it back)
+    let in_file = kept(&dir, &keys).unwrap();
+    assert!(in_file.iter().all(|e| e.room != "!b" || e.may_have_been_sent), "{in_file:?}");
+    probe3.push(ChatUpdate::Queued { room: "!b".into() });
+    third.poll();
     third.finish_undelivered();
+    let texts: Vec<String> = kept(&dir, &keys).unwrap().into_iter().map(|e| e.text).collect();
+    assert_eq!(texts, ["room message"], "an edited one stays with its first text; the sent one and the emptied one are gone");
     let (fourth, _) = restart(&dir, &keys);
     assert_eq!((fourth.composer.text(&chat_of("!a")), fourth.composer.text(&chat_of("!b")), fourth.composer.text(thread)), ("room message", "", ""));
-    assert!(probe.given().is_empty() && probe3.given().is_empty(), "never sent by itself");
+    assert!(probe.given().is_empty() && probe3.given() == ["reply text"], "only what the person sent went out");
+}
+
+// spec: CHAT-565
+#[test]
+fn chat_565_an_undone_message_and_a_refused_one_that_came_back_to_its_box_are_still_kept() {
+    let (dir, keys) = (TestDir::new("chat-565-undo"), FakeKeys::default());
+    let (mut st, _probe) = start(&dir, &keys);
+    send(&mut st, "!a", "keep me");
+    end(&mut st);
+    st.finish_undelivered();
+    let (mut second, probe) = restart(&dir, &keys);
+    // sent from the box and undone: the text is back, the file still has it
+    assert!(second.send_message(&chat_of("!a")));
+    second.undo_held(0);
+    assert_eq!(second.composer.text(&chat_of("!a")), "keep me");
+    second.finish_undelivered();
+    assert_eq!(kept(&dir, &keys).unwrap().len(), 1);
+    // sent from the box, handed over, refused: back in the box, and kept
+    second.clock = 100.0;
+    assert!(second.send_message(&chat_of("!a")));
+    second.clock = 200.0;
+    second.tick_hold();
+    probe.push(ChatUpdate::NotSent { room: "!a".into(), message: Outgoing { body: "keep me".into(), html: None }, why: "The room is gone.".into() });
+    second.poll();
+    assert_eq!(second.composer.text(&chat_of("!a")), "keep me");
+    second.finish_undelivered();
+    let list = kept(&dir, &keys).unwrap();
+    assert_eq!((list.len(), list[0].text.as_str(), list[0].may_have_been_sent), (1, "keep me", false), "{list:?}");
+}
+
+// spec: CHAT-565
+#[test]
+fn chat_565_a_message_that_is_restored_and_sent_again_is_listed_once() {
+    let (dir, keys) = (TestDir::new("chat-565-twice"), FakeKeys::default());
+    let (mut st, _probe) = start(&dir, &keys);
+    send(&mut st, "!a", "one");
+    end(&mut st);
+    st.finish_undelivered();
+    let (mut second, _p) = restart(&dir, &keys);
+    second.composer.draft(&chat_of("!a")).text.push_str("\nand more");
+    assert!(second.send_message(&chat_of("!a")));
+    second.undelivered.settle();
+    second.keep_undelivered();
+    let list = kept(&dir, &keys).unwrap();
+    assert_eq!(list.len(), 1, "{list:?}");
+    assert!(list[0].text.contains("and more"));
+}
+
+// spec: CHAT-565
+#[test]
+fn chat_565_a_key_that_is_missing_at_the_start_leaves_the_file_alone_and_it_comes_back_with_the_key() {
+    let (dir, keys) = (TestDir::new("chat-565-waiting"), FakeKeys::default());
+    let (mut st, _probe) = start(&dir, &keys);
+    send(&mut st, "!a", "waits for the key");
+    end(&mut st);
+    let before = file_bytes(&dir).unwrap();
+    let key = keys.stored.lock().unwrap().clone();
+    *keys.stored.lock().unwrap() = None;
+    // start 2 without the key: one notice, nothing set aside, nothing restored
+    let (mut second, probe) = restart(&dir, &keys);
+    second.poll();
+    assert_eq!(second.messages.iter().filter(|m| m.contains("still kept")).count(), 1, "{:?}", second.messages);
+    assert_eq!(second.composer.text(&chat_of("!a")), "");
+    // the end: nothing writes or removes it, also not with nothing to keep, nor when everything is removed
+    second.finish_undelivered();
+    second.keep_undelivered();
+    assert_eq!(file_bytes(&dir).unwrap(), before, "the file is byte for byte the same");
+    assert_eq!(files_in(&dir), [FILE_NAME]);
+    assert!(probe.given().is_empty());
+    // start 3, the key is back: restored
+    *keys.stored.lock().unwrap() = key;
+    let (third, _) = restart(&dir, &keys);
+    assert_eq!(third.composer.text(&chat_of("!a")), "waits for the key");
+}
+
+// spec: CHAT-565
+#[test]
+fn chat_565_a_key_that_comes_back_when_a_message_is_held_reads_the_waiting_file_and_makes_no_new_key() {
+    let (dir, keys) = (TestDir::new("chat-565-late"), FakeKeys::default());
+    let (mut st, _probe) = start(&dir, &keys);
+    send(&mut st, "!a", "first run");
+    end(&mut st);
+    let key = keys.stored.lock().unwrap().clone();
+    *keys.stored.lock().unwrap() = None;
+    let (mut second, _p) = restart(&dir, &keys);
+    // the keyring answers again: a message is held, and the worker finds the key and reads the file
+    *keys.stored.lock().unwrap() = key;
+    send(&mut second, "!b", "second run");
+    second.undelivered.settle();
+    second.poll();
+    assert_eq!(second.composer.text(&chat_of("!a")), "first run");
+    assert_eq!(keys.made.load(Ordering::SeqCst), 1, "no new key was made");
+    assert_eq!(files_in(&dir), [FILE_NAME]);
+}
+
+// spec: CHAT-565
+#[test]
+fn chat_565_a_key_that_is_still_missing_when_a_message_is_held_is_gone_so_the_file_is_set_aside_and_a_new_key_is_made() {
+    let (dir, keys) = (TestDir::new("chat-565-gone"), FakeKeys::default());
+    let (mut st, _probe) = start(&dir, &keys);
+    send(&mut st, "!a", "first run");
+    end(&mut st);
+    keys.forget();
+    let (mut second, _p) = restart(&dir, &keys);
+    assert_eq!(files_in(&dir), [FILE_NAME], "not set aside at the start");
+    send(&mut second, "!b", "second run");
+    second.undelivered.settle();
+    second.poll();
+    assert!(said(&second, "could not be restored") && said(&second, "not in the system keyring"), "{:?}", second.messages);
+    assert_eq!(keys.made.load(Ordering::SeqCst), 2, "a new key, made only after the file was set aside");
+    let files = files_in(&dir);
+    assert!(files.len() == 1 && files[0].starts_with(&format!("{FILE_NAME}.broken-")), "{files:?}");
+    // the new key keeps what is sent now
+    end(&mut second);
+    assert_eq!(kept(&dir, &keys).unwrap().len(), 1);
+}
+
+// spec: CHAT-565
+#[test]
+fn chat_565_the_messages_of_an_account_that_is_not_in_the_settings_stay_in_the_file() {
+    let (dir, keys) = (TestDir::new("chat-565-unknown"), FakeKeys::default());
+    let (mut st, _probe) = start(&dir, &keys);
+    send(&mut st, "!a", "of an account");
+    end(&mut st);
+    st.finish_undelivered();
+    // a start whose settings could not be read: no account
+    let mut none = ChatState::new().with_undelivered(Undelivered::new(dir.path().join(FILE_NAME), Arc::new(keys.clone())));
+    none.undelivered.settle();
+    none.poll();
+    none.sync_accounts(&[]);
+    none.poll();
+    assert!(none.messages.is_empty(), "no notice: {:?}", none.messages);
+    none.finish_undelivered();
+    let (again, _) = restart(&dir, &keys);
+    assert_eq!(again.composer.text(&chat_of("!a")), "of an account");
+}
+
+// spec: CHAT-565
+#[test]
+fn chat_565_a_confirmation_that_never_comes_does_not_hold_back_the_later_messages_of_a_new_source() {
+    let (dir, keys) = (TestDir::new("chat-565-frozen"), FakeKeys::default());
+    let (mut st, _probe) = start(&dir, &keys);
+    send(&mut st, "!a", "m1");
+    st.clock = 100.0;
+    st.tick_hold();
+    // the add-on was restarted: a new source, whose confirmations are about the messages it was given
+    let fresh = Probe { file: dir.path().join(FILE_NAME), given: Arc::default(), updates: Arc::default() };
+    st.attach(entry("a"), Ok(Box::new(fresh.clone())));
+    fresh.push(ChatUpdate::Rooms(vec![the_room("!a", Encryption::Encrypted)]));
+    st.poll();
+    send(&mut st, "!a", "m2");
+    send(&mut st, "!a", "m3");
+    st.clock = 200.0;
+    st.tick_hold();
+    fresh.push(ChatUpdate::Queued { room: "!a".into() });
+    fresh.push(ChatUpdate::Queued { room: "!a".into() });
+    st.poll();
+    st.undelivered.settle();
+    st.answer_quit(QuitAnswer::SendNow);
+    st.finish_undelivered();
+    let texts: Vec<String> = kept(&dir, &keys).unwrap().into_iter().map(|e| e.text).collect();
+    assert_eq!(texts, ["m1"], "only the first, whose confirmation was lost, is kept");
+}
+
+// spec: CHAT-565
+#[test]
+fn chat_565_the_writer_keeps_the_newest_messages_that_the_reader_accepts() {
+    let (dir, keys) = (TestDir::new("chat-565-limits"), FakeKeys::default());
+    let mut u = Undelivered::new(dir.path().join(FILE_NAME), Arc::new(keys.clone()));
+    u.want_key();
+    u.settle();
+    let entry_of = |text: String| Entry { account: "acct".into(), room: "!r".into(), thread: None, text, edit: None, reply: None, encrypted: true, may_have_been_sent: true, body: String::new(), frozen: false };
+    let many: Vec<Entry> = (0..600).map(|i| entry_of(format!("m{i}"))).collect();
+    u.write(&many).unwrap();
+    let list = kept(&dir, &keys).unwrap();
+    assert_eq!((list.len(), list[0].text.as_str(), list[499].text.as_str()), (500, "m100", "m599"));
+    let big: Vec<Entry> = (0..3).map(|i| entry_of(format!("{i}{}", "x".repeat(1_572_864)))).collect();
+    u.write(&big).unwrap();
+    let list = kept(&dir, &keys).unwrap();
+    assert_eq!(list.len(), 2, "the oldest does not fit");
+    assert!(list[0].text.starts_with('1') && list[1].text.starts_with('2'));
 }
 
 // spec: CHAT-565, CHAT-514
@@ -336,7 +535,7 @@ fn chat_565_a_message_of_a_room_that_is_not_encrypted_any_more_comes_back_as_a_d
 
 // spec: CHAT-565
 #[test]
-fn chat_565_a_damaged_file_a_wrong_key_a_cut_file_and_a_lost_key_are_told_and_set_aside_once() {
+fn chat_565_a_damaged_file_a_wrong_key_a_cut_file_and_a_file_that_is_too_big_are_told_and_set_aside_once() {
     fn written(tag: &str) -> (TestDir, FakeKeys) {
         let (dir, keys) = (TestDir::new(tag), FakeKeys::default());
         let (mut st, _p) = start(&dir, &keys);
@@ -345,7 +544,7 @@ fn chat_565_a_damaged_file_a_wrong_key_a_cut_file_and_a_lost_key_are_told_and_se
         (dir, keys)
     }
     type Damage = fn(&TestDir, &FakeKeys);
-    let damages: [(&str, Damage); 5] = [
+    let damages: [(&str, Damage); 4] = [
         ("flipped", |d, _| {
             let mut b = file_bytes(d).unwrap();
             let last = b.len() - 1;
@@ -357,7 +556,6 @@ fn chat_565_a_damaged_file_a_wrong_key_a_cut_file_and_a_lost_key_are_told_and_se
             crate::fsutil::write_atomic(&d.path().join(FILE_NAME), &b[..b.len() / 2]).unwrap();
         }),
         ("other-key", |_, k| *k.stored.lock().unwrap() = Some(crypt::new_key().unwrap().as_str().to_string())),
-        ("key-gone", |_, k| k.forget()),
         ("too-big", |d, _| crate::fsutil::write_atomic(&d.path().join(FILE_NAME), &vec![7u8; crate::limits::MAX_CHAT_UNDELIVERED_BYTES + 1]).unwrap()),
     ];
     for (name, damage) in damages {
