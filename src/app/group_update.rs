@@ -10,6 +10,7 @@ use crate::git::TreeLock;
 use crate::people::groups::change::{self, Lookup};
 use crate::people::groups::markers::Words;
 use crate::people::groups::{model, update, Change};
+use crate::scheduler;
 use crate::vault::rel_to_string;
 use eframe::egui;
 use std::collections::VecDeque;
@@ -128,18 +129,25 @@ impl GroupWatch {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    static LAST_BATCH_TREE_WAIT: std::cell::Cell<Option<Duration>> = const { std::cell::Cell::new(None) };
+}
+
 /// The job: every note of the batch read, changed and written once, while the tree lock keeps a sync out. A note is replaced only if it still holds
 /// the bytes that were read (`vault::replace_note_file`): another program that saved it in between is kept, and the note is read again (#1430).
 /// It works in the batch's own vault (#1431) and waits at most `wait` for the tree lock. A note is written only while `gate` allows it, and when `until`
 /// is given, none is begun after that moment; a note it does not write is reported as failed, so the caller knows which are left.
 fn run_batch(tree: &TreeLock, wait: Duration, batch: &Batch, gate: &Gate, until: Option<Instant>) -> Result<update::Done, String> {
     let root = batch.root.as_path();
+    #[cfg(test)]
+    LAST_BATCH_TREE_WAIT.set(Some(wait));
     let Some(_held) = tree.hold_for(wait) else { return Err("the sync was still changing files".to_string()) };
     // a note in another encoding is read and written back in it, as everywhere (EDIT-315); the bytes that were read are what the write checks against
     let reads = std::cell::RefCell::new(std::collections::HashMap::new());
     let mut read = |rel: &Path| {
         // looked at before each read, so a large batch on the window's thread does not go on reading after the bound
-        if until.is_some_and(|end| Instant::now() >= end) {
+        if until.is_some_and(|end| scheduler::now() >= end) {
             return Err(STOPPED.to_string());
         }
         let note = crate::vault::read_note_bytes(&root.join(rel)).map_err(|e| e.to_string())?;
@@ -340,7 +348,7 @@ impl ShaleApp {
     /// the batches that did not start are dropped. The window is held for at most that bound; the leaves wait for the updates without freezing first, so
     /// this is a last net (#1431).
     pub(crate) fn groups_finish_now(&mut self) -> Vec<Left> {
-        let end = Instant::now() + self.sync.tree_wait.unwrap_or(self.tree_wait);
+        let end = scheduler::now() + self.sync.tree_wait.unwrap_or(self.tree_wait);
         let open = self.vault.as_ref().map(|v| v.root.clone());
         let mut left = Vec::new();
         if let Some(running) = self.history.groups.job.take() {
@@ -354,7 +362,7 @@ impl ShaleApp {
 
     /// The running job: its result when it ends before `end`, else it is stopped. The notes that are not done.
     fn groups_finish_job(&mut self, running: Running, open: Option<&Path>, end: Instant) -> Vec<Left> {
-        let outcome = running.job.recv_timeout(end.saturating_duration_since(Instant::now()));
+        let outcome = running.job.recv_timeout(end.saturating_duration_since(scheduler::now()));
         match outcome {
             Ok(Ok(Ok(done))) => {
                 let failed = if open == Some(running.root.as_path()) { self.groups_apply(done) } else { done.failed };
@@ -375,7 +383,7 @@ impl ShaleApp {
     /// A batch that waits, run on this thread before `end`, in the open vault only. The notes that are not done.
     fn groups_run_here(&mut self, batch: Batch, open: Option<&Path>, end: Instant) -> Vec<Left> {
         let left = batch.left();
-        let wait = end.saturating_duration_since(Instant::now());
+        let wait = end.saturating_duration_since(scheduler::now());
         if open != Some(batch.root.as_path()) || wait.is_zero() {
             return left;
         }

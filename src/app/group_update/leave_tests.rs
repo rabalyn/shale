@@ -186,12 +186,32 @@ fn told(app: &ShaleApp) -> String {
 
 // spec: PPL-057
 #[test]
+fn ppl_057_a_waiting_batch_uses_only_the_time_left_until_the_leave_deadline_for_the_tree_lock() {
+    let mut w = waiting("remaining-tree-wait");
+    let root = root_of(&w);
+    let batch = w.app.history.groups.waiting.pop_front().unwrap();
+
+    let _clock = crate::ui_test_support::HeldClock::new();
+    let deadline = scheduler::now() + Duration::from_secs(5);
+    scheduler::advance(Duration::from_secs(3));
+    LAST_BATCH_TREE_WAIT.set(None);
+
+    // The tree is free. Observe the requested wait without waiting for a lock to time out.
+    let left = w.app.groups_run_here(batch, Some(root.as_path()), deadline);
+    // break: in `groups_run_here` call `run_batch` with `TREE_WAIT` instead of `wait`.
+    assert_eq!(LAST_BATCH_TREE_WAIT.take(), Some(Duration::from_secs(2)));
+    assert!(left.is_empty(), "{left:?}");
+    assert_marked(&w);
+}
+
+// spec: PPL-057
+#[test]
 fn ppl_057_a_batch_that_cannot_get_the_tree_lock_within_the_bound_writes_nothing_and_is_named() {
     let mut w = waiting("busy-waiting");
     w.app.tree_wait = Duration::from_millis(50);
     let hold = w.app.sync.tree.try_hold().expect("the lock is free");
     w.app.drop_vault_state();
-    // break: in `groups_run_here` call `run_batch` with `TREE_WAIT` instead of `wait`, or take out the call of `groups_finish_now`
+    // break: in `drop_vault_state` take out the call of `groups_finish_now`.
     assert!(w.app.history.groups.waiting.is_empty());
     let said = told(&w.app);
     assert!(said.contains("Meeting.md") && said.contains("Plan.md"), "{said}");
