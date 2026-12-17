@@ -2922,12 +2922,16 @@ pub(crate) mod tests {
         // the width a link asks for, or the picture's own (400 points of the 720 of the editor's column)
         let address = crate::media::testdata::file_address(&lib.join("My Pics/wide.png"));
         let cases = [("![[@Media/My Pics/wide.png|360]]".to_string(), cw * 0.5), (format!("![](<{}>)", address.replace("%20", " ")), cw * 400.0 / col), (format!("![]({address})"), cw * 400.0 / col)];
+        let caption_size = crate::caption::size(ExportOptions::for_note().font_pt);
         for (link, width) in cases {
-            let got = sized(&v, &link);
+            let (bytes, text) = export_text(&v, &format!("{link}\n"));
+            let got = image_sizes(&bytes);
             assert_eq!(got.len(), 1, "{link}: the picture is in the PDF");
             near(got[0].0, width, &link);
-            let (_, text) = export_text(&v, &format!("{link}\n"));
-            assert!(text.contains(&hex(&crate::caption::text(&crate::markdown::find_links(&link)[0]))), "{link}: its caption is its link");
+            // A long temporary directory can make the file address too wide for a one-line caption.
+            let caption = crate::caption::text(&crate::markdown::find_links(&link)[0]);
+            let shown = crate::caption::fit(&caption, cw, |s| crate::pdf::write::text_width(FontKind::Sans, caption_size, s));
+            assert!(text.contains(&format!("<{}> Tj", hex(&shown))), "{link}: expected the fitted caption {shown:?}");
         }
         // the pages of a PDF, and the card of a sound
         assert!(!sized(&v, "![[@Media/doc.pdf]]").is_empty(), "the pages of the PDF");
