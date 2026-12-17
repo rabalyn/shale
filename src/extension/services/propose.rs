@@ -203,7 +203,7 @@ impl Propose {
             layout,
             state: Mutex::new(State::default()),
             tree: Mutex::new(TreeLock::default()),
-            scratch: Mutex::new(std::env::temp_dir().join("shale-addon-scratch")),
+            scratch: Mutex::new(crate::userdirs::temp_dir().join("shale-addon-scratch")),
             shared: Arc::new(Shared::default()),
             ledger: Mutex::new(None),
         }))

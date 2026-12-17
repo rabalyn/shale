@@ -144,7 +144,7 @@ fn ext_118_a_held_backlog_of_1000_proposals_is_handed_over_at_once_after_allow_a
     assert!(v.rescan().is_empty(), "the vault's index was kept in step: the writes are no outside change (DATA-002)");
 }
 
-// spec: EXT-118, DATA-002
+// spec: EXT-118, DATA-002, DEV-055
 #[test]
 fn ext_118_the_ui_thread_takes_the_finished_outcomes_and_keeps_the_vault_index_in_step() {
     let (mut v, dir) = vault("index");

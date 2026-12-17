@@ -133,15 +133,20 @@ fn other_vault(tag: &str) -> test_dir::TestDir {
     other
 }
 
-// spec: PERF-027, SYNC-013, DATA-009
+// spec: PERF-027, SYNC-013, DATA-009, DEV-055
 #[test]
 fn perf_027_switching_the_vault_during_the_backoff_with_the_tree_free_again_saves_the_note_first() {
-    let (mut w, rel, held) = held_for_long("switch-free");
-    drop(held);
-    let other = other_vault("tree-wake-other-a");
-    w.app.open_vault(&other);
-    assert!(saved(&w, &rel), "the note of the vault that was left is saved");
-    assert_ne!(w.app.vault.as_ref().map(|v| v.root.clone()), Some(w.dir.to_path_buf()), "and the switch went on");
+    let other_path = {
+        // The window runs its final frames in W::drop, while the second vault still exists.
+        let other = other_vault("tree-wake-other-a");
+        let (mut w, rel, held) = held_for_long("switch-free");
+        drop(held);
+        w.app.open_vault(&other);
+        assert!(saved(&w, &rel), "the note of the vault that was left is saved");
+        assert_eq!(w.app.vault.as_ref().map(|v| v.root.as_path()), Some(other.path()), "and the switch went on");
+        other.to_path_buf()
+    };
+    assert!(!other_path.try_exists().unwrap(), "the second vault is gone after the window settles");
 }
 
 // spec: PERF-027, SYNC-013, DATA-009
